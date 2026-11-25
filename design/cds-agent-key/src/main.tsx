@@ -1,5 +1,5 @@
 /* Agent Key 管理原型入口：直接运行正式 CDS Web（基线 db09b441a）的系统设置页和项目列表，挂在正式的 ConsoleLayout（AppShell）里；
- * 本版改动的文件在 src/overrides/，构建时替换原文件；数据来自 设计文档/演示数据.json（src/fixtures.ts）。只用于预览，不属于源码差异。
+ * 本版改动的文件在 src/overrides/，构建时替换原文件；数据来自 src/data-design.ts（经 src/fixtures.ts 换成接口形状）。只用于预览，不属于源码差异。
  *
  * 画面地址写在 # 后面，例如 #/cds-settings#access-keys、#/cds-settings?project=prd-agent#access-keys。
  * 需要点击才能到的状态用 demo 参数，由本入口按正式控件依次点击（与 CDS 的 entryActions 同一做法）：

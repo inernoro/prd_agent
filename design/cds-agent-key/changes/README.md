@@ -4,4 +4,4 @@
 
 | 从 | 验收项 新增/删除/改写 | 画面 新增/删除/改动 | 源码文件 | 文件 |
 |---|---|---|---|---|
-| V1 | 0/0/1 | 1/0/8 | 10 | `changes/v1-v2/summary.json`、`changes/v1-v2/changes.md`、`changes/v1-v2/source.diff` |
+| V1 | 0/0/1 | 1/0/8 | 11 | `changes/v1-v2/summary.json`、`changes/v1-v2/changes.md`、`changes/v1-v2/source.diff` |

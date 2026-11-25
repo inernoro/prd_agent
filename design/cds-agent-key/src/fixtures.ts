@@ -1,6 +1,6 @@
 /* 封闭的请求边界：预览不调用任何业务接口，按路径返回虚构数据。只用于预览，不属于源码差异。
- * Key 数据的唯一来源是 设计文档/演示数据.json；这里只把它换成目录接口（GET /api/global-agent-keys/catalog）的返回形状。 */
-import demo from '../设计文档/演示数据.json';
+ * Key 数据的唯一来源是 src/data-design.ts；这里只把它换成目录接口（GET /api/global-agent-keys/catalog）的返回形状。 */
+import { demo } from './data-design';
 import type { AgentKeyCatalogEntry, AgentKeySource } from '@/lib/agentKeyCatalog';
 import { installSandboxStorage } from './sandbox';
 

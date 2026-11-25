@@ -1,11 +1,233 @@
+diff --git a/src/data-design.ts b/src/data-design.ts
+new file mode 100644
+--- /dev/null
++++ b/src/data-design.ts
+@@ -0,0 +1,217 @@
++/* 演示数据（唯一来源）：9 把虚构 Key，人名、编号和项目都是示例。原型（src/fixtures.ts）与实现取证共用这一份；时间以 now 为基准。
++ * 只用于预览与取证，不属于源码差异。 */
++export const demo = {
++  "note": "虚构演示数据：人名、编号和项目均为示例。原型 dist/index.html 与实现取证共用这一份；时间以 now 为基准。",
++  "now": "2026-11-25T02:00:00.000Z",
++  "projects": [
++    "prd-agent",
++    "map-web",
++    "cds-self",
++    "llmgw",
++    "demo-shop"
++  ],
++  "keys": [
++    {
++      "id": "a91c40e2",
++      "kind": "project",
++      "label": "Claude Code · prd-agent",
++      "createdAt": "2026-11-25T01:48:00.000Z",
++      "lastUsedAt": "2026-11-25T01:57:00.000Z",
++      "expiry": "never",
++      "access": {
++        "scope": "project",
++        "projects": [
++          "prd-agent"
++        ],
++        "canCreateProjects": false,
++        "permission": "full"
++      },
++      "source": {
++        "type": "agent",
++        "via": "access-request",
++        "agent": "Claude Code",
++        "approvedBy": "owner-alice",
++        "requestId": "req5e21a0"
++      },
++      "status": "active"
++    },
++    {
++      "id": "5d07b3aa",
++      "kind": "project",
++      "label": "设计稿发布 · map-web",
++      "createdAt": "2026-11-24T23:00:00.000Z",
++      "lastUsedAt": "2026-11-25T01:20:00.000Z",
++      "expiresAt": "2026-11-27T02:00:00.000Z",
++      "expiry": "sliding",
++      "access": {
++        "scope": "project",
++        "projects": [
++          "map-web"
++        ],
++        "canCreateProjects": false,
++        "permission": "design-publish"
++      },
++      "source": {
++        "type": "agent",
++        "via": "self-service",
++        "agent": "Codex（li.wei 的工作站）",
++        "credential": "uc_3f9a1c"
++      },
++      "status": "expiring"
++    },
++    {
++      "id": "e4410c9d",
++      "kind": "project",
++      "label": "建项目时签发 2026-11-24 08:50",
++      "createdAt": "2026-11-24T00:00:00.000Z",
++      "lastUsedAt": "2026-11-24T01:00:00.000Z",
++      "expiry": "never",
++      "access": {
++        "scope": "project",
++        "projects": [
++          "demo-shop"
++        ],
++        "canCreateProjects": false,
++        "permission": "full"
++      },
++      "source": {
++        "type": "agent",
++        "via": "project-create",
++        "agent": "Claude Code",
++        "parentKey": "7b2e90f1"
++      },
++      "status": "active"
++    },
++    {
++      "id": "7b2e90f1",
++      "kind": "global",
++      "label": "一次性新项目接入 (申请 9f00aa · Claude Code)",
++      "createdAt": "2026-11-23T23:00:00.000Z",
++      "revokedAt": "2026-11-24T00:00:00.000Z",
++      "expiresAt": "2026-11-23T23:05:00.000Z",
++      "expiry": "fixed",
++      "access": {
++        "scope": "create",
++        "projects": [],
++        "canCreateProjects": true,
++        "permission": "full",
++        "oneTime": true
++      },
++      "source": {
++        "type": "agent",
++        "via": "access-request",
++        "agent": "Claude Code",
++        "approvedBy": "owner-alice",
++        "requestId": "9f00aa"
++      },
++      "status": "revoked"
++    },
++    {
++      "id": "c3f8d215",
++      "kind": "global",
++      "label": "周报机器人",
++      "createdAt": "2026-11-22T02:00:00.000Z",
++      "lastUsedAt": "2026-11-24T12:00:00.000Z",
++      "expiry": "never",
++      "access": {
++        "scope": "all",
++        "projects": [],
++        "canCreateProjects": false,
++        "permission": "full"
++      },
++      "source": {
++        "type": "user",
++        "actor": "li.wei"
++      },
++      "status": "active"
++    },
++    {
++      "id": "19aa6b70",
++      "kind": "project",
++      "label": "授权密钥 (申请 a1b2c3 · Codex)",
++      "createdAt": "2026-11-19T02:00:00.000Z",
++      "revokedAt": "2026-11-20T02:00:00.000Z",
++      "expiry": "never",
++      "access": {
++        "scope": "project",
++        "projects": [
++          "cds-self"
++        ],
++        "canCreateProjects": false,
++        "permission": "full"
++      },
++      "source": {
++        "type": "agent",
++        "via": "access-request",
++        "agent": "Codex",
++        "approvedBy": "li.wei",
++        "requestId": "a1b2c3"
++      },
++      "status": "revoked"
++    },
++    {
++      "id": "2c6e11b8",
++      "kind": "project",
++      "label": "llmgw 灰度巡检",
++      "createdAt": "2026-11-13T02:00:00.000Z",
++      "expiresAt": "2026-12-13T02:00:00.000Z",
++      "expiry": "sliding",
++      "access": {
++        "scope": "project",
++        "projects": [
++          "llmgw"
++        ],
++        "canCreateProjects": false,
++        "permission": "full"
++      },
++      "source": {
++        "type": "agent",
++        "via": "self-service",
++        "agent": "Cursor",
++        "credential": "uc_88d0e2"
++      },
++      "status": "principal-disabled"
++    },
++    {
++      "id": "0f3d2a61",
++      "kind": "project",
++      "label": "签发于 2026-04-18 10:32",
++      "createdAt": "2026-04-18T02:00:00.000Z",
++      "lastUsedAt": "2026-10-15T02:00:00.000Z",
++      "expiry": "never",
++      "access": {
++        "scope": "project",
++        "projects": [
++          "prd-agent"
++        ],
++        "canCreateProjects": false,
++        "permission": "full"
++      },
++      "source": {
++        "type": "unknown",
++        "recordedAccount": "li.wei",
++        "claimedBy": "li.wei"
++      },
++      "status": "active"
++    },
++    {
++      "id": "8be7c4f0",
++      "kind": "global",
++      "label": "bootstrap for prd-agent Claude",
++      "createdAt": "2026-04-09T02:00:00.000Z",
++      "lastUsedAt": "2026-11-23T02:00:00.000Z",
++      "expiry": "never",
++      "access": {
++        "scope": "all",
++        "projects": [],
++        "canCreateProjects": true,
++        "permission": "full",
++        "legacyFullAccess": true
++      },
++      "source": {
++        "type": "unknown"
++      },
++      "status": "active"
++    }
++  ]
++};
 diff --git a/src/fixtures.ts b/src/fixtures.ts
 new file mode 100644
 --- /dev/null
 +++ b/src/fixtures.ts
 @@ -0,0 +1,114 @@
 +/* 封闭的请求边界：预览不调用任何业务接口，按路径返回虚构数据。只用于预览，不属于源码差异。
-+ * Key 数据的唯一来源是 设计文档/演示数据.json；这里只把它换成目录接口（GET /api/global-agent-keys/catalog）的返回形状。 */
-+import demo from '../设计文档/演示数据.json';
++ * Key 数据的唯一来源是 src/data-design.ts；这里只把它换成目录接口（GET /api/global-agent-keys/catalog）的返回形状。 */
++import { demo } from './data-design';
 +import type { AgentKeyCatalogEntry, AgentKeySource } from '@/lib/agentKeyCatalog';
 +import { installSandboxStorage } from './sandbox';
 +
@@ -123,7 +345,7 @@ new file mode 100644
 +++ b/src/main.tsx
 @@ -0,0 +1,108 @@
 +/* Agent Key 管理原型入口：直接运行正式 CDS Web（基线 db09b441a）的系统设置页和项目列表，挂在正式的 ConsoleLayout（AppShell）里；
-+ * 本版改动的文件在 src/overrides/，构建时替换原文件；数据来自 设计文档/演示数据.json（src/fixtures.ts）。只用于预览，不属于源码差异。
++ * 本版改动的文件在 src/overrides/，构建时替换原文件；数据来自 src/data-design.ts（经 src/fixtures.ts 换成接口形状）。只用于预览，不属于源码差异。
 + *
 + * 画面地址写在 # 后面，例如 #/cds-settings#access-keys、#/cds-settings?project=prd-agent#access-keys。
 + * 需要点击才能到的状态用 demo 参数，由本入口按正式控件依次点击（与 CDS 的 entryActions 同一做法）：

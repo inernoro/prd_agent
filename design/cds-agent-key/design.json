@@ -12,16 +12,15 @@
   "docs": [
     "交付说明.md",
     "设计文档/目标与验收.md",
-    "设计文档/源码差异.diff",
-    "设计文档/演示数据.json"
+    "设计文档/源码差异.diff"
   ],
   "demoData": {
     "files": [
-      "设计文档/演示数据.json",
-      "src/fixtures.ts"
+      "src/fixtures.ts",
+      "src/data-design.ts"
     ],
-    "sha256": "f24978f46a75a452a9156c639945ebda7266b998c3f57d91ece96488998e3add",
-    "note": "演示数据：9 把虚构 Key（设计文档/演示数据.json），原型经 src/fixtures.ts 换成目录接口的返回形状；对照图两边都用这份数据渲染，证据的 cell.dataset 必须等于这个摘要"
+    "sha256": "6afd7b29868a4dc6aa298f094c30d776acb1187e363d3e045ffc3f2ec635faf3",
+    "note": "演示数据：9 把虚构 Key（src/data-design.ts），原型经 src/fixtures.ts 换成目录接口的返回形状；对照图两边都用这份数据渲染，证据的 cell.dataset 必须等于这个摘要"
   },
   "notes": "V2：原型改由正式 CDS Web（基线 db09b441a）构建，挂在正式 AppShell 里，本版改动以 src/overrides/ 覆盖正式文件；框架规则 R-01、R-02、R-03、R-04、R-07、R-11 在 CDS 预览容器里逐条实测通过，不再登记例外；源码差异改为已推送的一期提交 a5ac6a310 相对基线的差异，在基线上 git apply 后前后端类型检查零错误。",
   "goals": [

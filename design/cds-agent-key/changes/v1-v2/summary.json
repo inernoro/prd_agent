@@ -141,7 +141,9 @@
  },
  "docs": {
   "added": [],
-  "removed": []
+  "removed": [
+   "设计文档/演示数据.json"
+  ]
  },
  "meta": {
   "prototypeVersion": {
@@ -158,6 +160,10 @@
    {
     "path": "prototype.json",
     "area": "其他"
+   },
+   {
+    "path": "src/data-design.ts",
+    "area": "源码"
    },
    {
     "path": "src/fixtures.ts",
@@ -208,7 +214,12 @@
     "area": "文档"
    }
   ],
-  "removed": [],
+  "removed": [
+   {
+    "path": "设计文档/演示数据.json",
+    "area": "文档"
+   }
+  ],
   "changed": [
    {
     "path": "checks/result.json",
@@ -264,7 +275,7 @@
   }
  },
  "source": {
-  "files": 10,
-  "bytes": 307961
+  "files": 11,
+  "bytes": 314058
  }
 }
