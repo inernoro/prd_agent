@@ -4,7 +4,7 @@
   "group": "CDS 接入与授权",
   "framework": "FW-CDS-UI",
   "frameworkVersion": 3,
-  "prototypeVersion": 1,
+  "prototypeVersion": 2,
   "date": "2026-11-25",
   "rationale": "思路.md",
   "prototype": "dist/index.html",
@@ -19,7 +19,7 @@
     "file": "设计文档/演示数据.json",
     "note": "9 把虚构 Key，覆盖用户签发、三种 AI Agent 通道、来源未记录（含人工核对归属）、即将过期、已吊销、主体停用、旧版全权；原型与实现取证都用这一份。"
   },
-  "notes": "首版。把项目卡、项目列表与系统设置三处 Agent Key 入口合成一页；签发三步加实时能力说明；列表区分用户签发、AI Agent 签发和来源未记录，状态与鉴权同一判据；页面签发可设固定到期日。附一期实现的完整源码差异（基线 db09b441a）。",
+  "notes": "V2：原型改由正式 CDS Web（基线 db09b441a）构建，挂在正式 AppShell 里，本版改动以 src/overrides/ 覆盖正式文件；框架规则 R-01、R-02、R-03、R-04、R-07、R-11 在 CDS 预览容器里逐条实测通过，不再登记例外；源码差异改为已推送的一期提交 a5ac6a310 相对基线的差异，在基线上 git apply 后前后端类型检查零错误。",
   "goals": [
     {
       "id": "T-01",
@@ -82,7 +82,7 @@
     {
       "id": "keys-desktop",
       "name": "Key 列表",
-      "route": "#/list",
+      "route": "#/cds-settings#access-keys",
       "viewport": "desktop",
       "themes": [
         "light",
@@ -90,12 +90,12 @@
       ],
       "impl": "/cds-settings#access-keys",
       "readySelector": "section[aria-label=\"已签发 Key\"]",
-      "entryReadySelector": "main[data-screen-ready=\"1\"]"
+      "entryReadySelector": "[data-cds-design-ready]"
     },
     {
       "id": "detail-desktop",
       "name": "Key 详情（来源未记录）",
-      "route": "#/detail",
+      "route": "#/cds-settings?demo=detail#access-keys",
       "viewport": "desktop",
       "themes": [
         "light",
@@ -103,12 +103,12 @@
       ],
       "impl": "/cds-settings#access-keys",
       "readySelector": "section[aria-label=\"已签发 Key\"]",
-      "entryReadySelector": "main[data-screen-ready=\"1\"]"
+      "entryReadySelector": "[data-cds-design-ready]"
     },
     {
       "id": "project-desktop",
       "name": "从项目卡进入（prd-agent）",
-      "route": "#/project",
+      "route": "#/cds-settings?project=prd-agent#access-keys",
       "viewport": "desktop",
       "themes": [
         "light",
@@ -116,12 +116,25 @@
       ],
       "impl": "/cds-settings?project=prd-agent#access-keys",
       "readySelector": "section[aria-label=\"已签发 Key\"]",
-      "entryReadySelector": "main[data-screen-ready=\"1\"]"
+      "entryReadySelector": "[data-cds-design-ready]"
+    },
+    {
+      "id": "card-menu-desktop",
+      "name": "项目卡菜单里的 Agent Key",
+      "route": "#/project-list?demo=card-menu",
+      "viewport": "desktop",
+      "themes": [
+        "light",
+        "dark"
+      ],
+      "impl": "/project-list",
+      "readySelector": "[aria-label$=\"项目操作\"]",
+      "entryReadySelector": "[data-cds-design-ready]"
     },
     {
       "id": "sign-desktop",
       "name": "签发新 Key",
-      "route": "#/sign",
+      "route": "#/cds-settings?demo=sign#access-keys",
       "viewport": "desktop",
       "themes": [
         "light",
@@ -129,12 +142,12 @@
       ],
       "impl": "/cds-settings#access-keys",
       "readySelector": "section[aria-label=\"已签发 Key\"]",
-      "entryReadySelector": "main[data-screen-ready=\"1\"]"
+      "entryReadySelector": "[data-cds-design-ready]"
     },
     {
       "id": "sign-all-desktop",
       "name": "签发全部项目 Key（高风险提示）",
-      "route": "#/sign-all",
+      "route": "#/cds-settings?demo=sign-all#access-keys",
       "viewport": "desktop",
       "themes": [
         "light",
@@ -142,12 +155,12 @@
       ],
       "impl": "/cds-settings#access-keys",
       "readySelector": "section[aria-label=\"已签发 Key\"]",
-      "entryReadySelector": "main[data-screen-ready=\"1\"]"
+      "entryReadySelector": "[data-cds-design-ready]"
     },
     {
       "id": "receipt-desktop",
       "name": "签发回执",
-      "route": "#/receipt",
+      "route": "#/cds-settings?demo=receipt#access-keys",
       "viewport": "desktop",
       "themes": [
         "light",
@@ -155,12 +168,12 @@
       ],
       "impl": "/cds-settings#access-keys",
       "readySelector": "section[aria-label=\"已签发 Key\"]",
-      "entryReadySelector": "main[data-screen-ready=\"1\"]"
+      "entryReadySelector": "[data-cds-design-ready]"
     },
     {
       "id": "keys-phone",
       "name": "Key 列表（手机）",
-      "route": "#/list",
+      "route": "#/cds-settings#access-keys",
       "viewport": "phone",
       "themes": [
         "light",
@@ -168,12 +181,12 @@
       ],
       "impl": "/cds-settings#access-keys",
       "readySelector": "section[aria-label=\"已签发 Key\"]",
-      "entryReadySelector": "main[data-screen-ready=\"1\"]"
+      "entryReadySelector": "[data-cds-design-ready]"
     },
     {
       "id": "sign-phone",
       "name": "签发新 Key（手机）",
-      "route": "#/sign",
+      "route": "#/cds-settings?demo=sign#access-keys",
       "viewport": "phone",
       "themes": [
         "light",
@@ -181,7 +194,7 @@
       ],
       "impl": "/cds-settings#access-keys",
       "readySelector": "section[aria-label=\"已签发 Key\"]",
-      "entryReadySelector": "main[data-screen-ready=\"1\"]"
+      "entryReadySelector": "[data-cds-design-ready]"
     }
   ],
   "acceptance": [
@@ -268,7 +281,7 @@
       "rule": "项目卡「Agent Key」进入同一页并按项目筛选，签发时默认选中该项目",
       "how": "human",
       "priority": "high",
-      "screenId": "project-desktop",
+      "screenId": "card-menu-desktop",
       "slots": [
         "desktop-light"
       ],

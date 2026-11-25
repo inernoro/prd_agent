@@ -1,4 +1,25 @@
 {
- "to": 1,
- "from": []
+ "to": 2,
+ "from": [
+  {
+   "version": 1,
+   "commit": "d79b482f4c470663768f830bb971118ed9e3181b",
+   "files": [
+    "changes/v1-v2/summary.json",
+    "changes/v1-v2/changes.md",
+    "changes/v1-v2/source.diff"
+   ],
+   "acceptance": {
+    "added": 0,
+    "removed": 0,
+    "changed": 1
+   },
+   "screens": {
+    "added": 1,
+    "removed": 0,
+    "changed": 8
+   },
+   "sourceFiles": 10
+  }
+ ]
 }

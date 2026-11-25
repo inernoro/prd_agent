@@ -1,45 +1,51 @@
 {
   "runAt": "2026-11-25",
-  "browser": "Chrome（DevTools 协议驱动），本机还原 CDS 预览容器（正式 CSP 响应头 + decorateDesignPrototype 桥接脚本），桌面与 375×812 手机、浅色与深色；实现侧证据来自本机测试与真实后端路由走查",
+  "browser": "Chrome，本机还原 CDS 预览容器：正式 CSP 响应头（sandbox allow-scripts 等）+ decorateDesignPrototype 注入的桥接脚本；桌面 1280×800 与手机 375×812，浅色与深色；9 个画面控制台 0 条错误",
   "url": "dist/index.html",
   "total": 29,
-  "passed": 23,
+  "passed": 26,
   "items": [
     {
       "id": "A-01",
       "name": "A-01 R-01 公共导航",
-      "pass": false,
-      "note": "原型用简化的导航栏和设置目录示意位置；实现复用正式 AppShell 与 SettingsDirectory，要在预览域名上核对"
+      "pass": true,
+      "ruleId": "R-01",
+      "evidence": "1280×800：原型含正式 AppShell（.cds-main），左侧设置目录选中「Agent Key」；375×812：顶部「打开导航菜单」展开 15 个主导航入口全部在视口内，关闭后焦点回到「打开导航菜单」，设置目录下拉显示「接入 · Agent Key」；项目卡菜单「Agent Key」进入 /cds-settings?project=prd-agent#access-keys，页签选中 Agent Key，标题「prd-agent 的 Agent Key」"
     },
     {
       "id": "A-02",
       "name": "A-02 R-02 双主题和表面层级",
       "pass": true,
-      "evidence": "8 个画面浅色、深色在预览容器还原下核对，颜色全部取 FW-CDS-UI V3 令牌"
+      "evidence": "浅色 body 背景 rgb(248, 245, 242)，深色 rgb(13, 14, 17)、正文 rgb(228, 228, 231)；颜色全部来自正式 index.css 令牌，覆盖文件里没有颜色字面量（检索 #hex、rgb(、hsl( 为 0）",
+      "ruleId": "R-02"
     },
     {
       "id": "A-03",
       "name": "A-03 R-03 字体和界面尺度",
-      "pass": false,
-      "note": "原型未还原整站 85% 根字号与 Windows 125%、150% 缩放，要在预览域名上核对"
+      "pass": true,
+      "ruleId": "R-03",
+      "evidence": "正文字体 Inter Variable，编号用 JetBrains Mono Variable；根字号 13.6px（整站 85% 尺度）"
     },
     {
       "id": "A-04",
       "name": "A-04 R-04 模块规则",
       "pass": true,
-      "evidence": "模块差异写在 交付说明.md「模块差异」"
+      "evidence": "签发用公共 Dialog（Radix，data-state=open，1280 宽下 850px）；吊销用公共 ConfirmAction，弹出「吊销 签发于 2026-04-18 10:32？」；来源标签与风险标记只用 ok、warn、bad、info 令牌；模块差异写在交付说明",
+      "ruleId": "R-04"
     },
     {
       "id": "A-05",
       "name": "A-05 R-07 窄屏的可达性",
       "pass": true,
-      "evidence": "375×812 列表、签发、回执无横向溢出，手机签发底部按钮可点"
+      "evidence": "375×812：列表与签发文档横向溢出 0；可见控件越界 0（越界的 15 个只在关闭状态的手机导航抽屉里，aria-hidden）；签发底部按钮底边 760/812、高 44，弹窗正文可滚动",
+      "ruleId": "R-07"
     },
     {
       "id": "A-06",
       "name": "A-06 R-11 框架版本与对照依据",
-      "pass": false,
-      "note": "实现尚未部署到预览域名，没有实拍可与原型校准"
+      "pass": true,
+      "ruleId": "R-11",
+      "evidence": "稿件记录 FW-CDS-UI V3；原型构建指纹的基线 db09b441a 与 prototype.json 一致；覆盖副本与源码差异应用后的文件逐字一致（checks/source-diff.json 的 overridesMatchDiff=true），基线上前后端类型检查 0 错误"
     },
     {
       "id": "A-07",

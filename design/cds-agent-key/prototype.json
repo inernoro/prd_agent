@@ -1,0 +1,24 @@
+{
+ "web": "cds/web",
+ "baseline": "db09b441a51fca42259a992ba95ad4209cf2f3ee",
+ "entry": "src/main.tsx",
+ "shared": "cds/src/shared",
+ "overrides": {
+  "src/pages/cds-settings/tabs/AccessKeysTab.tsx": "src/overrides/tabs/AccessKeysTab.tsx",
+  "src/pages/CdsSettingsPage.tsx": "src/overrides/CdsSettingsPage.tsx",
+  "src/pages/ProjectListPage.tsx": "src/overrides/ProjectListPage.tsx",
+  "src/lib/settingsSearchIndex.ts": "src/overrides/settingsSearchIndex.ts",
+  "src/components/CommandPalette.tsx": "src/overrides/CommandPalette.tsx"
+ },
+ "added": {
+  "src/lib/": "src/overrides/lib/"
+ },
+ "skipPreloads": [
+  "@/pages/ReleaseCenterPage",
+  "@/pages/ReportsPage",
+  "@/pages/CodeReviewsPage",
+  "@/pages/TaskSchedulePage",
+  "@/pages/StatusPage"
+ ],
+ "title": "Agent Key 管理 · CDS 原型"
+}
