@@ -82,6 +82,36 @@
       ]
     }
   ],
+  "acceptancePlan": {
+    "mece": {
+      "applicable": true
+    },
+    "compare": {
+      "applicable": true
+    },
+    "visual": {
+      "applicable": true
+    },
+    "regress": {
+      "applicable": true,
+      "reason": "原页的易错保护必须原样保留：签发或吊销结果不明时禁止重复提交（A-25）、明文只显示一次且 30 分钟内可回看（A-26）"
+    },
+    "flow": {
+      "applicable": true,
+      "reason": "签发是三步表单加回执，吊销是展开、确认两步，需要按真人顺序走完"
+    },
+    "human": {
+      "applicable": true
+    },
+    "smoke": {
+      "applicable": true,
+      "reason": "新增目录接口 GET /api/global-agent-keys/catalog 和改版后的系统设置页，部署后各打一次"
+    },
+    "debt": {
+      "applicable": true,
+      "reason": "A-23、A-25、A-26 需要在预览上造出过期、主体停用和结果不明的状态才能核对，未核对前记为验收债务"
+    }
+  },
   "screens": [
     {
       "id": "keys-desktop",
@@ -211,7 +241,8 @@
       "slots": [
         "desktop-light",
         "desktop-dark"
-      ]
+      ],
+      "dimension": "experience"
     },
     {
       "id": "A-02",
@@ -222,7 +253,8 @@
       "slots": [
         "desktop-light",
         "desktop-dark"
-      ]
+      ],
+      "dimension": "experience"
     },
     {
       "id": "A-03",
@@ -233,7 +265,8 @@
       "slots": [
         "desktop-light",
         "desktop-dark"
-      ]
+      ],
+      "dimension": "experience"
     },
     {
       "id": "A-04",
@@ -244,7 +277,8 @@
       "slots": [
         "desktop-light",
         "desktop-dark"
-      ]
+      ],
+      "dimension": "experience"
     },
     {
       "id": "A-05",
@@ -255,7 +289,8 @@
       "slots": [
         "phone-light",
         "phone-dark"
-      ]
+      ],
+      "dimension": "compatibility"
     },
     {
       "id": "A-06",
@@ -266,7 +301,8 @@
       "slots": [
         "desktop-light",
         "desktop-dark"
-      ]
+      ],
+      "dimension": "compatibility"
     },
     {
       "id": "A-07",
@@ -278,7 +314,8 @@
         "desktop-light",
         "desktop-dark"
       ],
-      "expected": "页头右侧一个主按钮「签发新 Key」和一个次级「让 Agent 自己申请」；首屏可见至少两行 Key；页面上没有展开的签发表单"
+      "expected": "页头右侧一个主按钮「签发新 Key」和一个次级「让 Agent 自己申请」；首屏可见至少两行 Key；页面上没有展开的签发表单",
+      "dimension": "experience"
     },
     {
       "id": "A-08",
@@ -289,7 +326,8 @@
       "slots": [
         "desktop-light"
       ],
-      "expected": "从项目列表某项目的菜单点「Agent Key」，地址带 ?project=<项目ID>#access-keys；标题为「<项目名> 的 Agent Key」；只列该项目的 Key 和全部项目授权的 Key；打开签发时该项目已选中；点「显示全部 Key」后恢复全量"
+      "expected": "从项目列表某项目的菜单点「Agent Key」，地址带 ?project=<项目ID>#access-keys；标题为「<项目名> 的 Agent Key」；只列该项目的 Key 和全部项目授权的 Key；打开签发时该项目已选中；点「显示全部 Key」后恢复全量",
+      "dimension": "experience"
     },
     {
       "id": "A-09",
@@ -299,7 +337,8 @@
       "slots": [
         "desktop-light"
       ],
-      "expected": "检查：逐行读签发时间，后一行不晚于前一行；分组标题只出现今天、最近 7 天、更早，且各组计数之和等于可见行数"
+      "expected": "检查：逐行读签发时间，后一行不晚于前一行；分组标题只出现今天、最近 7 天、更早，且各组计数之和等于可见行数",
+      "dimension": "correctness"
     },
     {
       "id": "A-10",
@@ -309,7 +348,8 @@
       "slots": [
         "desktop-light"
       ],
-      "expected": "三个问题依次标 1/3、2/3、3/3；不填名称也能签发，系统自动生成名称"
+      "expected": "三个问题依次标 1/3、2/3、3/3；不填名称也能签发，系统自动生成名称",
+      "dimension": "experience"
     },
     {
       "id": "A-11",
@@ -321,7 +361,8 @@
         "desktop-light",
         "desktop-dark"
       ],
-      "expected": "说明栏有「拿到这把 Key 的 Agent」标题、风险标记（低、中、高并写原因）和四段内容；切换任一选项后说明立即变化，不需要点击别处"
+      "expected": "说明栏有「拿到这把 Key 的 Agent」标题、风险标记（低、中、高并写原因）和四段内容；切换任一选项后说明立即变化，不需要点击别处",
+      "dimension": "experience"
     },
     {
       "id": "A-12",
@@ -333,7 +374,8 @@
         "desktop-light",
         "desktop-dark"
       ],
-      "expected": "风险标记为「高风险」；能访问写明当前项目数和「以后新建的项目也包括在内」；出现更安全的替代建议"
+      "expected": "风险标记为「高风险」；能访问写明当前项目数和「以后新建的项目也包括在内」；出现更安全的替代建议",
+      "dimension": "security"
     },
     {
       "id": "A-13",
@@ -344,7 +386,8 @@
       "slots": [
         "desktop-light"
       ],
-      "expected": "签发后对照回执里的四段说明与列表中这把 Key 展开后的四段说明，文字完全相同；实现中两处调用同一个说明函数"
+      "expected": "签发后对照回执里的四段说明与列表中这把 Key 展开后的四段说明，文字完全相同；实现中两处调用同一个说明函数",
+      "dimension": "correctness"
     },
     {
       "id": "A-14",
@@ -354,7 +397,8 @@
       "slots": [
         "desktop-light"
       ],
-      "expected": "三种范围互斥；指定项目时列出项目供选择；「同时允许创建新项目」只在前两种范围出现"
+      "expected": "三种范围互斥；指定项目时列出项目供选择；「同时允许创建新项目」只在前两种范围出现",
+      "dimension": "correctness"
     },
     {
       "id": "A-15",
@@ -364,7 +408,8 @@
       "slots": [
         "desktop-light"
       ],
-      "expected": "单项目时出现完整读写与工程规划、设计稿共六种权限，受限权限标明由系统所有者签发；全部项目或可建项目时显示说明而不是可选项"
+      "expected": "单项目时出现完整读写与工程规划、设计稿共六种权限，受限权限标明由系统所有者签发；全部项目或可建项目时显示说明而不是可选项",
+      "dimension": "correctness"
     },
     {
       "id": "A-16",
@@ -374,7 +419,8 @@
       "slots": [
         "desktop-light"
       ],
-      "expected": "未选项目时签发按钮不可用，底部写「请在第 1 步选择一个项目」；指定日期早于今天时写「请选择晚于今天的失效日期」"
+      "expected": "未选项目时签发按钮不可用，底部写「请在第 1 步选择一个项目」；指定日期早于今天时写「请选择晚于今天的失效日期」",
+      "dimension": "experience"
     },
     {
       "id": "A-17",
@@ -384,7 +430,8 @@
       "slots": [
         "desktop-light"
       ],
-      "expected": "默认选中「永久（默认）」；选 7 天后说明栏显示具体日期与剩余天数"
+      "expected": "默认选中「永久（默认）」；选 7 天后说明栏显示具体日期与剩余天数",
+      "dimension": "correctness"
     },
     {
       "id": "A-18",
@@ -396,7 +443,8 @@
       "slots": [
         "desktop-light",
         "desktop-dark"
-      ]
+      ],
+      "dimension": "correctness"
     },
     {
       "id": "A-19",
@@ -408,7 +456,8 @@
         "desktop-light",
         "desktop-dark"
       ],
-      "expected": "每行一个来源标签和一句话，例如「Claude Code 申请，owner-alice 批准」「li.wei 在页面签发」「签发时未记录来源」"
+      "expected": "每行一个来源标签和一句话，例如「Claude Code 申请，owner-alice 批准」「li.wei 在页面签发」「签发时未记录来源」",
+      "dimension": "correctness"
     },
     {
       "id": "A-20",
@@ -418,7 +467,8 @@
       "slots": [
         "desktop-light"
       ],
-      "expected": "展开 Agent 申请批准的 Key，看到三步来源；展开自助签发的 Key，看到用户凭据编号和「该用户凭据被吊销或主体停用时，这把 Key 同时失效」"
+      "expected": "展开 Agent 申请批准的 Key，看到三步来源；展开自助签发的 Key，看到用户凭据编号和「该用户凭据被吊销或主体停用时，这把 Key 同时失效」",
+      "dimension": "correctness"
     },
     {
       "id": "A-21",
@@ -430,7 +480,8 @@
         "desktop-light",
         "desktop-dark"
       ],
-      "expected": "名称形如「授权密钥 (申请 … · Codex)」但没有结构化来源的 Key，标签仍是「来源未记录」；人工核对过的显示「归属已由 … 人工核对；核对的是归属，签发来源仍未记录」"
+      "expected": "名称形如「授权密钥 (申请 … · Codex)」但没有结构化来源的 Key，标签仍是「来源未记录」；人工核对过的显示「归属已由 … 人工核对；核对的是归属，签发来源仍未记录」",
+      "dimension": "correctness"
     },
     {
       "id": "A-22",
@@ -440,7 +491,8 @@
       "slots": [
         "desktop-light"
       ],
-      "expected": "检查：读来源筛选上的四个数字，用户签发、AI Agent、来源未记录三者之和等于「全部」"
+      "expected": "检查：读来源筛选上的四个数字，用户签发、AI Agent、来源未记录三者之和等于「全部」",
+      "dimension": "correctness"
     },
     {
       "id": "A-23",
@@ -451,7 +503,8 @@
       "slots": [
         "desktop-light"
       ],
-      "expected": "构造过期、主体停用、授权收回三种 Key，用它们调用接口均被拒绝，列表分别显示已过期、所属主体已停用、项目授权已收回；即将过期（3 天内）显示剩余时间"
+      "expected": "构造过期、主体停用、授权收回三种 Key，用它们调用接口均被拒绝，列表分别显示已过期、所属主体已停用、项目授权已收回；即将过期（3 天内）显示剩余时间",
+      "dimension": "security"
     },
     {
       "id": "A-24",
@@ -462,7 +515,8 @@
       "slots": [
         "desktop-light"
       ],
-      "expected": "点「吊销」出现确认，写明编号与影响；确认后状态变为「已吊销」，行仍在列表中，详情显示吊销时间，何时失效改为「已吊销，不能再用于认证」"
+      "expected": "点「吊销」出现确认，写明编号与影响；确认后状态变为「已吊销」，行仍在列表中，详情显示吊销时间，何时失效改为「已吊销，不能再用于认证」",
+      "dimension": "security"
     },
     {
       "id": "A-25",
@@ -473,7 +527,8 @@
         "desktop-light"
       ],
       "expected": "模拟签发响应丢失：显示「签发结果未确认」和原请求快照，签发按钮不可用，重新读取后需手动确认才能准备新的签发；吊销响应丢失时该行显示「吊销结果未确认」",
-      "screenId": "keys-desktop"
+      "screenId": "keys-desktop",
+      "dimension": "correctness"
     },
     {
       "id": "A-26",
@@ -483,7 +538,8 @@
       "slots": [
         "desktop-light"
       ],
-      "expected": "签发后显示完整明文与复制按钮；切到其他设置页再回来仍可见；超过 30 分钟或刷新后只剩编号和处理提示；明文不进入浏览器存储"
+      "expected": "签发后显示完整明文与复制按钮；切到其他设置页再回来仍可见；超过 30 分钟或刷新后只剩编号和处理提示；明文不进入浏览器存储",
+      "dimension": "security"
     },
     {
       "id": "A-27",
@@ -497,7 +553,8 @@
       "probe": {
         "type": "horizontal-overflow"
       },
-      "expected": "检查：375×812 下页面不能横向滚动，文档宽度不超过视口宽度"
+      "expected": "检查：375×812 下页面不能横向滚动，文档宽度不超过视口宽度",
+      "dimension": "compatibility"
     },
     {
       "id": "A-28",
@@ -508,7 +565,8 @@
         "phone-light",
         "phone-dark"
       ],
-      "expected": "检查：375×812 下打开签发，取消与签发按钮底边不超过视口高度，按钮高度不小于 44px；表单与说明栏可滚动到底"
+      "expected": "检查：375×812 下打开签发，取消与签发按钮底边不超过视口高度，按钮高度不小于 44px；表单与说明栏可滚动到底",
+      "dimension": "compatibility"
     },
     {
       "id": "A-29",
@@ -520,7 +578,20 @@
       "slots": [
         "desktop-light",
         "desktop-dark"
-      ]
+      ],
+      "dimension": "security"
+    }
+  ],
+  "risks": [
+    {
+      "dimension": "performance",
+      "risk": "目录接口一次返回实例里全部 Key，Key 很多时列表变慢",
+      "reason": "一个实例的 Key 通常是几十到几百把，接口和页面不分页即可；本版没有改变数据规模，不单列性能验收"
+    },
+    {
+      "dimension": "operations",
+      "risk": "部署后存量 Key 没有签发来源字段",
+      "reason": "新增字段全部可选，存量 Key 显示为「来源未记录」，没有数据迁移，部署步骤不变"
     }
   ]
 }
