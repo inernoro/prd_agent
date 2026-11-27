@@ -9,6 +9,7 @@
   "rationale": "思路.md",
   "prototype": "dist/index.html",
   "checks": "checks/result.json",
+  "source": "src",
   "docs": [
     "交付说明.md",
     "设计文档/目标与验收.md",
