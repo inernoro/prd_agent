@@ -9,6 +9,13 @@
    "tag": "design/DSN-2A3B7293/v1",
    "committedAt": "2026-11-25T16:07:07+08:00",
    "subject": "docs(cds): [设计稿件] Agent Key 管理去掉含正式站点的框架附件，源码差异里的测试明文改为拼接（CDS G-08）"
+  },
+  {
+   "version": 2,
+   "commit": "060bfae2832b2a3d1727897d4a8a4299085cc869",
+   "tag": "design/DSN-2A3B7293/v2",
+   "committedAt": "2026-11-27T15:33:59+08:00",
+   "subject": "docs(cds): [设计稿件] Agent Key 管理 V2 补验收计划与覆盖维度（CDS G-11）"
   }
  ]
 }
