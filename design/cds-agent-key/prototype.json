@@ -13,6 +13,12 @@
  "added": {
   "src/lib/": "src/overrides/lib/"
  },
+ "stubs": {
+  "src/pages/cds-settings/AlarmChannelsPanel.tsx": "src/stubs/AlarmChannelsPanel.tsx",
+  "src/pages/cds-settings/tabs/AlarmNotifyTab.tsx": "src/stubs/AlarmNotifyTab.tsx",
+  "src/pages/cds-settings/tabs/RemoteHostsTab.tsx": "src/stubs/RemoteHostsTab.tsx",
+  "src/pages/release-center/InlineHostCreator.tsx": "src/stubs/InlineHostCreator.tsx"
+ },
  "skipPreloads": [
   "@/pages/ReleaseCenterPage",
   "@/pages/ReportsPage",

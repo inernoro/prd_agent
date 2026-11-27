@@ -6699,3 +6699,39 @@ new file mode 100644
 +    if (!usable) { try { Object.defineProperty(window, name, { value: new MemoryStorage(), configurable: true }); } catch { /* 浏览器不允许覆盖时保持原样 */ } }
 +  }
 +}
+diff --git a/src/stubs/AlarmChannelsPanel.tsx b/src/stubs/AlarmChannelsPanel.tsx
+new file mode 100644
+--- /dev/null
++++ b/src/stubs/AlarmChannelsPanel.tsx
+@@ -0,0 +1,4 @@
++/* 原型占位：本稿未改这个模块，只是会被一起打包。只用于预览，不属于源码差异。 */
++export function AlarmChannelsPanel(_props: Record<string, unknown> = {}): JSX.Element {
++  return <p className="px-4 py-6 text-sm text-muted-foreground">本稿未涉及</p>;
++}
+diff --git a/src/stubs/AlarmNotifyTab.tsx b/src/stubs/AlarmNotifyTab.tsx
+new file mode 100644
+--- /dev/null
++++ b/src/stubs/AlarmNotifyTab.tsx
+@@ -0,0 +1,4 @@
++/* 原型占位：本稿未改这个模块，只是会被一起打包。只用于预览，不属于源码差异。 */
++export function AlarmNotifyTab(_props: Record<string, unknown> = {}): JSX.Element {
++  return <p className="px-4 py-6 text-sm text-muted-foreground">本稿未涉及</p>;
++}
+diff --git a/src/stubs/InlineHostCreator.tsx b/src/stubs/InlineHostCreator.tsx
+new file mode 100644
+--- /dev/null
++++ b/src/stubs/InlineHostCreator.tsx
+@@ -0,0 +1,4 @@
++/* 原型占位：本稿未改这个模块，只是会被一起打包。只用于预览，不属于源码差异。 */
++export function InlineHostCreator(_props: Record<string, unknown> = {}): JSX.Element {
++  return <p className="px-4 py-6 text-sm text-muted-foreground">本稿未涉及</p>;
++}
+diff --git a/src/stubs/RemoteHostsTab.tsx b/src/stubs/RemoteHostsTab.tsx
+new file mode 100644
+--- /dev/null
++++ b/src/stubs/RemoteHostsTab.tsx
+@@ -0,0 +1,4 @@
++/* 原型占位：本稿未改这个模块，只是会被一起打包。只用于预览，不属于源码差异。 */
++export function RemoteHostsTab(_props: Record<string, unknown> = {}): JSX.Element {
++  return <p className="px-4 py-6 text-sm text-muted-foreground">本稿未涉及</p>;
++}

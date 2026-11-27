@@ -206,6 +206,22 @@
     "area": "源码"
    },
    {
+    "path": "src/stubs/AlarmChannelsPanel.tsx",
+    "area": "源码"
+   },
+   {
+    "path": "src/stubs/AlarmNotifyTab.tsx",
+    "area": "源码"
+   },
+   {
+    "path": "src/stubs/InlineHostCreator.tsx",
+    "area": "源码"
+   },
+   {
+    "path": "src/stubs/RemoteHostsTab.tsx",
+    "area": "源码"
+   },
+   {
     "path": "tools/check-source-diff.mjs",
     "area": "工具"
    },
@@ -275,7 +291,7 @@
   }
  },
  "source": {
-  "files": 11,
-  "bytes": 314058
+  "files": 15,
+  "bytes": 315894
  }
 }

@@ -16,11 +16,11 @@
 
 ## 三、文件
 
-- 新增 15：自检 1（checks/source-diff.json）；其他 1（prototype.json）；源码 11（src/data-design.ts、src/fixtures.ts、src/main.tsx、src/overrides/CdsSettingsPage.tsx、src/overrides/CommandPalette.tsx、src/overrides/ProjectListPage.tsx…）；工具 1（tools/check-source-diff.mjs）；文档 1（交接清单.md）
+- 新增 19：自检 1（checks/source-diff.json）；其他 1（prototype.json）；源码 15（src/data-design.ts、src/fixtures.ts、src/main.tsx、src/overrides/CdsSettingsPage.tsx、src/overrides/CommandPalette.tsx、src/overrides/ProjectListPage.tsx…）；工具 1（tools/check-source-diff.mjs）；文档 1（交接清单.md）
 - 删除 1：文档 1（设计文档/演示数据.json）
 - 改动 7：自检 1（checks/result.json）；其他 2（design.json、versions.json）；原型 1（dist/index.html）；工具 1（tools/gate-allow.json）；文档 2（交付说明.md、思路.md）
 
-源码差异在 `source.diff`：11 个文件。
+源码差异在 `source.diff`：15 个文件。
 
 ## 四、自检
 
