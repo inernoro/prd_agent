@@ -23,7 +23,9 @@ export function isValidBrowserSceneProgram(code: Buffer): boolean {
 
 export function makeBrowserFilmContract(target: number, scenes: number, trial: boolean) {
   return {
-    mode: trial ? 'trial' : 'complete', targetSeconds: target, expectedScenes: scenes,
+    mode: trial ? 'trial' : 'complete',
+    targetSeconds: trial ? Math.max(12, Math.min(45, Math.round(target * 2 / scenes))) : target,
+    expectedScenes: trial ? 2 : scenes,
     delivery: 'Organize a playable project with the original style and skill. Render the user\'s source as deterministic Canvas frames and audio assets. Do not encode or render video on the server.',
     projectFolder: '<film-slug>', treatment: 'TREATMENT.md',
     deliverables: {
@@ -70,6 +72,84 @@ export function findBrowserFilm(workspace: string): { root: string; indexes: num
   const indexes = parseBrowserFilmSceneIndexes(regular(path.join(root, 'browser-film.json'), 8 * 1024).toString('utf8'));
   if (!indexes) invalid('Browser film scene order is invalid');
   return { root, indexes };
+}
+
+/** The live preview reads artifacts from the active task's isolated workspace. */
+export class BrowserFilmProgress {
+  private readonly revisions = new Map<string, { signature: string; digest: string | null }>();
+
+  constructor(private readonly workspace: string, private readonly count: number) {}
+
+  snapshot() {
+    const project = this.project();
+    if (!project) return [];
+    return Array.from({ length: this.count }, (_, offset) => {
+      const index = offset + 1;
+      const modulePath = path.join(project, 'scenes', `${index}.mjs`);
+      const revision = this.revision(modulePath);
+      const status = revision ? this.voiceState(path.join(project, 'voice', 'out', `${index}.wav`)) : 'waiting';
+      return { index, status, ...(revision ? { previewRevision: revision } : {}) };
+    });
+  }
+
+  read(index: number, revision: string): Buffer | undefined {
+    if (index < 1 || index > this.count || !/^[a-f0-9]{64}$/.test(revision)) return;
+    const project = this.project();
+    if (!project) return;
+    try {
+      const file = path.join(project, 'scenes', `${index}.mjs`);
+      if (this.revision(file) !== revision || fs.realpathSync(file) !== file) return;
+      const bytes = regular(file, 2 * MiB);
+      if (sha256(bytes) === revision) return bytes;
+    } catch {
+      // The producer can replace a file between the snapshot and the preview request.
+    }
+  }
+
+  private project(): string | undefined {
+    const projects = fs.readdirSync(this.workspace, { withFileTypes: true })
+      .filter(entry => entry.isDirectory() && /^[a-z0-9][a-z0-9-]{0,79}$/.test(entry.name))
+      .map(entry => path.join(this.workspace, entry.name))
+      .filter(root => fs.lstatSync(path.join(root, 'TREATMENT.md'), { throwIfNoEntry: false })?.isFile()
+        || fs.lstatSync(path.join(root, 'browser-film.json'), { throwIfNoEntry: false })?.isFile());
+    return projects.length === 1 ? projects[0] : undefined;
+  }
+
+  private revision(file: string): string | undefined {
+    try {
+      const stat = fs.lstatSync(file, { throwIfNoEntry: false });
+      if (!stat?.isFile() || stat.size === 0 || stat.size > 2 * MiB || fs.realpathSync(file) !== file) return;
+      const signature = `${stat.dev}/${stat.ino}/${stat.size}/${stat.mtimeMs}/${stat.ctimeMs}`;
+      const cached = this.revisions.get(file);
+      if (cached?.signature === signature) return cached.digest ?? undefined;
+      const bytes = regular(file, 2 * MiB);
+      const digest = isValidBrowserSceneProgram(bytes) ? sha256(bytes) : null;
+      this.revisions.set(file, { signature, digest });
+      return digest ?? undefined;
+    } catch {
+      // A preview must not interrupt generation while files are being written.
+    }
+  }
+
+  private voiceState(file: string): 'drawn' | 'voicing' | 'ready' {
+    try {
+      const stat = fs.lstatSync(file, { throwIfNoEntry: false });
+      if (!stat?.isFile() || fs.realpathSync(file) !== file) return 'drawn';
+      if (stat.size < 44 || stat.size > 16 * MiB) return 'voicing';
+      const handle = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+      try {
+        const header = Buffer.alloc(12);
+        const size = fs.fstatSync(handle).size;
+        return fs.readSync(handle, header, 0, header.length, 0) === header.length
+          && header.toString('ascii', 0, 4) === 'RIFF' && header.toString('ascii', 8, 12) === 'WAVE'
+          && header.readUInt32LE(4) + 8 === size ? 'ready' : 'voicing';
+      } finally {
+        fs.closeSync(handle);
+      }
+    } catch {
+      return 'drawn';
+    }
+  }
 }
 
 function file(path: string, mediaType: string, bytes: Buffer): WorkspacePackageFile {

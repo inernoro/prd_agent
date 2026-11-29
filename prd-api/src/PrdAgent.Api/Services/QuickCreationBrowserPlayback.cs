@@ -64,6 +64,28 @@ internal static class QuickCreationBrowserPlayback
         return Sandbox.Replace("__MAP_FILM_DATA__", data, StringComparison.Ordinal);
     }
 
+    internal static string RenderScenePreview(byte[] source) =>
+        ScenePreview.Replace("__MAP_SCENE__", Convert.ToBase64String(source), StringComparison.Ordinal);
+
+    private const string ScenePreview = """
+        <!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
+        <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' blob:; style-src 'unsafe-inline'; img-src data: blob:; font-src data: blob:; connect-src 'none'; form-action 'none'; base-uri 'none'">
+        <style>html,body{margin:0;background:#18191b;color:#fff}canvas{display:block;width:100%;height:auto}p{position:absolute;inset:auto .5em .5em;margin:0;font:13px system-ui}</style></head>
+        <body><canvas width="1920" height="1080" aria-label="当前生成画面"></canvas><p role="status"></p>
+        <script type="module">
+        const bytes=Uint8Array.from(atob('__MAP_SCENE__'),character=>character.charCodeAt(0));
+        const url=URL.createObjectURL(new Blob([bytes],{type:'text/javascript'}));
+        const canvas=document.querySelector('canvas');
+        try {
+          const scene=await import(url);
+          await scene.prepare(canvas);
+          await scene.renderFrame(canvas,3);
+          canvas.dataset.ready='true';
+        } catch { document.querySelector('p').textContent='画面预览暂不可用'; }
+        finally { URL.revokeObjectURL(url); }
+        </script></body></html>
+        """;
+
     internal static byte[] BuildPublishedZip(string title, byte[] bundle)
     {
         var shell = RenderSandbox(bundle);

@@ -118,9 +118,10 @@ export interface QcScene {
   index: number;
   title: string;
   /** 模板画面编号 */
-  frameScene: number;
-  startSec: number;
-  caption: string;
+  frameScene?: number;
+  startSec?: number;
+  caption?: string;
+  previewRevision?: string;
   /** waiting 尚未开始；drawing 正在画；drawn 画好待配音；voicing 配音中；ready 已完成 */
   status: 'ready' | 'drawing' | 'drawn' | 'voicing' | 'failed' | 'waiting';
 }

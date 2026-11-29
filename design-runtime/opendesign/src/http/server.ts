@@ -113,7 +113,7 @@ async function handle(context: ServerContext, req: http.IncomingMessage, res: ht
     return;
   }
 
-  const taskMatch = /^\/v1\/tasks(?:\/([a-zA-Z0-9][a-zA-Z0-9_-]{0,127})(?:\/(events|cancel|film-recovery|film-project))?)?$/.exec(url.pathname);
+  const taskMatch = /^\/v1\/tasks(?:\/([a-zA-Z0-9][a-zA-Z0-9_-]{0,127})(?:\/(events|cancel|film-recovery|film-project|film-preview))?)?$/.exec(url.pathname);
   const filmExport = method === 'POST' && url.pathname === '/v1/film-exports';
   if (!taskMatch && !filmExport) {
     sendError(res, 404, { code: 'not_found', message: `没有这个接口：${method} ${url.pathname}` });
@@ -232,6 +232,30 @@ async function handle(context: ServerContext, req: http.IncomingMessage, res: ht
       'X-Content-Sha256': sha256(bytes),
     });
     res.end(bytes);
+    return;
+  }
+
+  if (action === 'film-preview' && method === 'GET') {
+    const progress = tasks.activeFilmProgress(taskId);
+    const scene = url.searchParams.get('scene');
+    const revision = url.searchParams.get('revision');
+    if (progress && scene === null) {
+      sendJson(res, 200, { scenes: progress.snapshot() });
+      return;
+    }
+    const source = progress && scene && /^[1-9][0-9]?$/.test(scene) && revision
+      ? progress.read(Number(scene), revision) : undefined;
+    if (!source) {
+      sendError(res, 404, { code: 'film_preview_unavailable', message: '这一幕的预览暂未就绪' });
+      return;
+    }
+    res.writeHead(200, {
+      'Content-Type': 'application/octet-stream',
+      'Content-Length': source.length,
+      'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff',
+    });
+    res.end(source);
     return;
   }
 

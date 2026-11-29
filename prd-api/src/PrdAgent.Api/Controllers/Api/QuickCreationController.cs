@@ -347,7 +347,8 @@ public sealed partial class DesignArtifactsController
                 (browserFilm ? " 交付方式以随任务提供的 brief/film-delivery.json 为准。" : "交付可播放的 MP4。")
             : $"把附件稿件做成可阅读的网页。完整读取 {template.PromptRef}，按「{template.Name}」借鉴配色、字体与版式。正文以稿件为准。";
         if (duration is not null)
-            instruction += $" 成片目标约 {QuickCreationDuration.Label(duration.TargetSec)}，约 {duration.Scenes} 幕。以配音实测时长确定画面和字幕的时间轴。";
+            instruction += browserFilm ? " 以配音实测时长确定画面和字幕的时间轴。"
+                : $" 成片目标约 {QuickCreationDuration.Label(duration.TargetSec)}，约 {duration.Scenes} 幕。以配音实测时长确定画面和字幕的时间轴。";
         if (input.BriefUserRequests is { Length: > 0 })
             instruction += $" 另请读取 {QuickCreationInput.BriefUserRequestsPath}，里面按顺序保留用户对作品的原话。";
         if (ask.Length > 0)
@@ -376,6 +377,19 @@ public sealed partial class DesignArtifactsController
         if (run != null) return Ok(ApiResponse<object>.Ok(await ToQuickRunAsync(run, ct)));
         var shared = await FindSharedQuickRunAsync(runId, ct);
         return shared == null ? NotFound() : Ok(ApiResponse<object>.Ok(await ToQuickRunAsync(shared, ct, includePrivate: false)));
+    }
+
+    [HttpGet("/api/quick-creation/runs/{runId}/scenes/{scene:int}/preview")]
+    public async Task<IActionResult> GetQuickCreationScenePreview(string runId, int scene, [FromQuery] string revision,
+        [FromServices] OpenDesignServiceArtifactExecutor executor, CancellationToken ct)
+    {
+        if (!QuickCreationEnabled()) return NotFound();
+        var run = await FindOwnedQuickRunAsync(runId, ct);
+        if (run is not { Status: RunStatuses.Running, QuickCreation: { BrowserFilm: true } }) return NotFound();
+        var source = await executor.ReadFilmSceneAsync(run, scene, revision, ct);
+        if (source == null) return NotFound();
+        Response.Headers.CacheControl = "private, no-store";
+        return Ok(ApiResponse<object>.Ok(new { html = QuickCreationBrowserPlayback.RenderScenePreview(source) }));
     }
 
     [HttpGet("/api/quick-creation/works")]
@@ -718,6 +732,14 @@ public sealed partial class DesignArtifactsController
                 }),
             };
         }
+        var sceneProgress = includePrivate && run.Status == RunStatuses.Running && input.BrowserFilm
+            ? await HttpContext.RequestServices.GetRequiredService<OpenDesignServiceArtifactExecutor>().ReadFilmSceneProgressAsync(run, ct)
+            : null;
+        var scenes = sceneProgress?.Select(scene => new
+        {
+            scene.Index, scene.Status, scene.PreviewRevision,
+            title = scene.Index == 1 ? "片头" : $"第 {scene.Index - 1} 幕",
+        });
         var stageStatus = status switch { "done" or "trial-ready" => "done", "failed" => "failed", "running" => "running", _ => "pending" };
         var checkpoint = includePrivate && run.Status == RunStatuses.Error && run.ArtifactType == DesignArtifactTypes.CodeFilm
             ? await HttpContext.RequestServices.GetRequiredService<OpenDesignServiceArtifactExecutor>().ReadFilmProjectAsync(run, ct)
@@ -767,6 +789,7 @@ public sealed partial class DesignArtifactsController
             captionsBurnedIn = run.QuickCreationMedia?.CaptionsBurnedIn,
             hasSubtitleFreePreview = run.QuickCreationMedia?.HasSubtitleFreePreview,
             stages = new[] { new { key = run.PhaseCode, label = run.Phase, status = stageStatus, run.Progress } },
+            scenes,
             media = run.ArtifactType == DesignArtifactTypes.CodeFilm && !input.BrowserFilm && status == "done"
                 ? new { url = $"/api/design-artifacts/runs/{run.Id}/film.mp4", mime = "video/mp4" } : null,
             previewSiteId = run.ArtifactType == DesignArtifactTypes.WebPage ? run.ArtifactSiteId : null,
