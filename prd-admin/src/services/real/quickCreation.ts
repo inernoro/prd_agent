@@ -28,6 +28,10 @@ export function getQuickCreationRun(runId: string, signal?: AbortSignal) {
   return apiRequest<QcRun>(`${base}/runs/${encodeURIComponent(runId)}`, { signal });
 }
 
+export function readQuickCreationScenePreview(runId: string, index: number, revision: string, signal: AbortSignal) {
+  return apiRequest<{ html: string }>(`${base}/runs/${encodeURIComponent(runId)}/scenes/${index}/preview?revision=${encodeURIComponent(revision)}`, { signal });
+}
+
 export function estimateQuickCreation(attachmentIds: string[], duration: DurationChoice, signal?: AbortSignal) {
   return apiRequest<QcEstimate>(`${base}/estimate`, { method: 'POST', body: { kind: 'video', attachmentIds, duration }, signal });
 }

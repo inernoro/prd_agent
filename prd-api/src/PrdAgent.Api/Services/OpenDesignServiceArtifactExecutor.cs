@@ -155,6 +155,65 @@ public sealed class OpenDesignServiceArtifactExecutor : IDesignArtifactExecutor,
         }
     }
 
+    internal sealed record FilmSceneProgress(int Index, string Status, string? PreviewRevision);
+
+    internal async Task<IReadOnlyList<FilmSceneProgress>?> ReadFilmSceneProgressAsync(DesignArtifactRun run, CancellationToken ct)
+    {
+        var bytes = await ReadFilmPreviewAsync(run, "", 8192, ct);
+        if (bytes == null) return null;
+        try
+        {
+            using var doc = JsonDocument.Parse(bytes);
+            if (!doc.RootElement.TryGetProperty("scenes", out var array) || array.ValueKind != JsonValueKind.Array
+                || array.GetArrayLength() > 40) return null;
+            var rows = JsonSerializer.Deserialize<FilmSceneProgress[]>(array, QuickCreationBrowserPlayback.CompactJsonOptions);
+            return rows?.Where(row => row.Index is >= 1 and <= 40
+                && row.Status is "waiting" or "drawn" or "voicing" or "ready"
+                && (row.PreviewRevision == null || IsFilmPreviewRevision(row.PreviewRevision))).ToArray();
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    internal static bool IsFilmPreviewRevision(string? value) =>
+        value is { Length: 64 } && value.All(Uri.IsHexDigit);
+
+    internal async Task<byte[]?> ReadFilmSceneAsync(DesignArtifactRun run, int scene, string revision, CancellationToken ct)
+    {
+        if (scene is < 1 or > 40 || !IsFilmPreviewRevision(revision)) return null;
+        var bytes = await ReadFilmPreviewAsync(run, $"?scene={scene}&revision={revision}", 2 * 1024 * 1024 + 1, ct);
+        return bytes is { Length: > 0 } && Convert.ToHexString(SHA256.HashData(bytes)).Equals(revision, StringComparison.OrdinalIgnoreCase)
+            ? bytes : null;
+    }
+
+    private async Task<byte[]?> ReadFilmPreviewAsync(DesignArtifactRun run, string query, int limit, CancellationToken ct)
+    {
+        var transport = OpenDesignTransportResolver.ResolveForCodeFilmSlot(_configuration, run.CodeFilmRuntimeSlot);
+        if (transport.Transport != OpenDesignTransport.Service || transport.Problem != null
+            || transport.BaseUrl == null || transport.ApiKey == null) return null;
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(TimeSpan.FromSeconds(2));
+        using var request = new HttpRequestMessage(HttpMethod.Get,
+            Endpoint(transport, $"v1/tasks/{Uri.EscapeDataString(run.Id)}/film-preview{query}"));
+        Authorize(request, transport);
+        try
+        {
+            using var response = await CreateClient().SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+            if (!response.IsSuccessStatusCode || response.Content.Headers.ContentLength >= limit) return null;
+            await using var stream = await response.Content.ReadAsStreamAsync(timeout.Token);
+            var buffer = new byte[limit];
+            var size = await stream.ReadAtLeastAsync(buffer, limit, false, timeout.Token);
+            return size < limit ? buffer.AsSpan(0, size).ToArray() : null;
+        }
+        catch (Exception error) when (error is HttpRequestException or IOException
+            || (error is OperationCanceledException && !ct.IsCancellationRequested))
+        {
+            return null;
+        }
+    }
+
     internal sealed record FilmProjectCheckpointSummary(int CompletedScenes, int NarrationClips, int? IncompleteScene);
 
     // ───────────────────────── 能力探针 ─────────────────────────
