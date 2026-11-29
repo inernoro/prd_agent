@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { execFile, spawnSync } from 'node:child_process';
+import { execFile, spawn, spawnSync } from 'node:child_process';
 import { promisify } from 'node:util';
 import { AgentWorkspaceRuntimeError } from '../errors.js';
 import { readRegularFileNoFollow } from '../workspace/output-preflight.js';
@@ -13,12 +13,28 @@ const exec = promisify(execFile);
 const MiB = 1024 * 1024;
 const unsafeAnimation = /\b(?:Date\.now|performance\.now|Math\.random|requestAnimationFrame|fetch|XMLHttpRequest|WebSocket|localStorage|sessionStorage|indexedDB|importScripts)\b/;
 
+function browserSceneCodeAllowed(code: Buffer): boolean {
+  return code.length > 0 && code.length <= 2 * MiB && !unsafeAnimation.test(code.toString('utf8'));
+}
+
 export function isValidBrowserSceneProgram(code: Buffer): boolean {
-  if (code.length === 0 || code.length > 2 * MiB || unsafeAnimation.test(code.toString('utf8'))) return false;
+  if (!browserSceneCodeAllowed(code)) return false;
   // 检查模块语法，不加载或执行用户产出的模块。
   return spawnSync(process.execPath, ['--input-type=module', '--check'], {
     input: code, timeout: 2000, env: {}, stdio: ['pipe', 'ignore', 'ignore'],
   }).status === 0;
+}
+
+function checkLiveSceneSyntax(code: Buffer): Promise<boolean> {
+  return new Promise(resolve => {
+    const child = spawn(process.execPath, ['--input-type=module', '--check'], {
+      timeout: 2000, env: {}, stdio: ['pipe', 'ignore', 'ignore'],
+    });
+    child.once('error', () => resolve(false));
+    child.once('close', status => resolve(status === 0));
+    child.stdin.on('error', () => {});
+    child.stdin.end(code);
+  });
 }
 
 export function makeBrowserFilmContract(target: number, scenes: number, trial: boolean) {
@@ -76,7 +92,8 @@ export function findBrowserFilm(workspace: string): { root: string; indexes: num
 
 /** The live preview reads artifacts from the active task's isolated workspace. */
 export class BrowserFilmProgress {
-  private readonly revisions = new Map<string, { signature: string; digest: string | null }>();
+  private readonly revisions = new Map<string, { signature: string; digest?: string }>();
+  private checking = 0;
 
   constructor(private readonly workspace: string, private readonly count: number) {}
 
@@ -121,11 +138,16 @@ export class BrowserFilmProgress {
       if (!stat?.isFile() || stat.size === 0 || stat.size > 2 * MiB || fs.realpathSync(file) !== file) return;
       const signature = `${stat.dev}/${stat.ino}/${stat.size}/${stat.mtimeMs}/${stat.ctimeMs}`;
       const cached = this.revisions.get(file);
-      if (cached?.signature === signature) return cached.digest ?? undefined;
+      if (cached?.signature === signature) return cached.digest;
+      if (this.checking >= 2) return;
       const bytes = regular(file, 2 * MiB);
-      const digest = isValidBrowserSceneProgram(bytes) ? sha256(bytes) : null;
-      this.revisions.set(file, { signature, digest });
-      return digest ?? undefined;
+      const revision: { signature: string; digest?: string } = { signature };
+      this.revisions.set(file, revision);
+      if (!browserSceneCodeAllowed(bytes)) return;
+      this.checking++;
+      void checkLiveSceneSyntax(bytes).then(valid => {
+        if (valid) revision.digest = sha256(bytes);
+      }).finally(() => { this.checking--; });
     } catch {
       // A preview must not interrupt generation while files are being written.
     }

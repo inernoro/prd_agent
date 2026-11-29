@@ -1,7 +1,7 @@
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { BrowserFilmProgress, makeBrowserFilmContract } from '../src/engine/browser-film.js';
 
 describe('browser film delivery and live preview', () => {
@@ -10,7 +10,7 @@ describe('browser film delivery and live preview', () => {
     expect(makeBrowserFilmContract(60, 4, false)).toMatchObject({ mode: 'complete', targetSeconds: 60, expectedScenes: 4 });
   });
 
-  it('publishes only actual work and rejects obsolete file revisions', () => {
+  it('publishes only actual work and rejects obsolete file revisions', async () => {
     const workspace = mkdtempSync(path.join(os.tmpdir(), 'map-progress-'));
     try {
       const project = path.join(workspace, 'adr-film');
@@ -24,6 +24,8 @@ describe('browser film delivery and live preview', () => {
       const scenePath = path.join(scenes, '1.mjs');
       const program = 'export const prepare = () => {}; export const renderFrame = () => {};';
       writeFileSync(scenePath, program);
+      expect(progress.snapshot()[0].status).toBe('waiting');
+      await vi.waitFor(() => expect(progress.snapshot()[0].status).toBe('drawn'));
       const ready = progress.snapshot();
       expect(ready[0]).toMatchObject({ index: 1, status: 'drawn' });
       expect(ready[1]).toEqual({ index: 2, status: 'waiting' });
@@ -41,6 +43,7 @@ describe('browser film delivery and live preview', () => {
       expect(progress.snapshot()[0].status).toBe('ready');
       writeFileSync(scenePath, program + '\n// another revision');
       expect(progress.read(1, revision)).toBeUndefined();
+      await vi.waitFor(() => expect(progress.snapshot()[0].status).toBe('ready'));
       expect(progress.snapshot()[0].previewRevision).not.toBe(revision);
     } finally {
       rmSync(workspace, { recursive: true, force: true });

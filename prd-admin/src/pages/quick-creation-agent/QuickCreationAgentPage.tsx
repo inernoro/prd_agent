@@ -120,6 +120,7 @@ export function QuickCreationAgentPage() {
   const [assetsLoading, setAssetsLoading] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
   const askRef = useRef<HTMLTextAreaElement>(null);
+  const focusChatOnOpen = useRef(false);
   const restoreBrief = useCallback((value: QcBriefSession) => {
     setKind(value.kind);
     setDuration(value.durationChoice ?? 'auto');
@@ -412,7 +413,10 @@ export function QuickCreationAgentPage() {
     if (!text || !template || pendingBrief || restoringBrief || syncingBrief || adding || sum.reading || submitLock.current) return;
     speech.cancel();
     const id = briefId ?? crypto.randomUUID().replaceAll('-', '');
-    if (!briefId) showPage({ brief: id }, true);
+    if (!briefId) {
+      focusChatOnOpen.current = !isMobile;
+      showPage({ brief: id }, true);
+    }
     if (ask.trim() === text) setAsk('');
     await continueBrief(await briefFlow.send({ id, turnId: crypto.randomUUID().replaceAll('-', ''), mode: 'message', text, context: briefContext }));
   };
@@ -435,6 +439,11 @@ export function QuickCreationAgentPage() {
   };
 
   const chatting = Boolean(briefId || brief || pendingBrief);
+  useEffect(() => {
+    if (!chatting || !focusChatOnOpen.current || !askRef.current) return;
+    focusChatOnOpen.current = false;
+    askRef.current.focus({ preventScroll: true });
+  }, [chatting]);
   const badge = run && view !== 'works' ? runBadge(run) : null;
   const header = (
     <header className={`flex min-h-14 shrink-0 items-center gap-2 px-2 py-2 md:gap-3 md:px-5 ${runId || view === 'works' ? 'border-b border-token-subtle' : ''}`}>
@@ -493,7 +502,7 @@ export function QuickCreationAgentPage() {
     </>
   );
 
-  const showSend = !!ask.trim() && !hasText;
+  const showSend = !!ask.trim() && (!hasText || (!!brief && !brief.brief.ready));
   const composerBusy = !!pendingBrief || restoringBrief || syncingBrief || adding || sum.reading > 0 || submitting;
   const quickBlockReason = blockReason ?? (brief && (!briefMatches || !brief.brief.ready) ? '请确认当前创作简报后再生成' : !template ? '正在读取风格，请稍候' : null);
   const outputSwitch = (
