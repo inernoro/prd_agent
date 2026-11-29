@@ -359,6 +359,30 @@ async function verifyV9Player(page, view, row) {
     element.addEventListener('loadedmetadata', resolve, { once: true });
     element.addEventListener('error', reject, { once: true });
   }));
+  const play = frame.getByRole('button', { name: '播放', exact: true });
+  const playerBox = await page.locator('[data-qc=browser-player]').boundingBox();
+  const fits = async (element) => {
+    const bounds = await element.boundingBox();
+    return playerBox && bounds && bounds.y >= playerBox.y && bounds.y + bounds.height <= playerBox.y + playerBox.height
+      && page.viewportSize() && bounds.y + bounds.height <= page.viewportSize().height;
+  };
+  assert.ok(await fits(play), 'Play is visible without scrolling the preview');
+  assert.ok(await fits(timeline), 'The timeline is visible without scrolling the preview');
+  await play.click();
+  await timeline.evaluate(element => {
+    if (element.currentTime > 0 && !element.paused) return;
+    return new Promise((resolve, reject) => {
+      const timeout = window.setTimeout(() => reject(new Error('Playback did not start')), 5000);
+      element.addEventListener('timeupdate', () => {
+        window.clearTimeout(timeout);
+        resolve();
+      }, { once: true });
+    });
+  });
+  assert.ok(await timeline.evaluate(element => !element.paused && element.currentTime > 0));
+  await timeline.evaluate(element => element.pause());
+  await play.waitFor();
+  row.playFromPreview = 'pass';
   await timeline.evaluate((element, time) => { element.currentTime = time; }, (cue.fromSec + cue.toSec) / 2);
   await frame.locator('figcaption span:visible').filter({ hasText: cue.text.replace(/\s+/g, ' ') }).waitFor();
   await frame.getByRole('button', { name: '字幕' }).click();
