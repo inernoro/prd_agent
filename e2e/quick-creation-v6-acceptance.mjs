@@ -15,6 +15,7 @@ const existingWebId = process.env.E2E_QC_EXISTING_WEB || '';
 const acceptanceOrigins = new Set([
   'https://dsn-1400e277-v6-codex-prd-agent.miduo.org',
   'https://dsn-1400e277-v10-codex-prd-agent.miduo.org',
+  'https://main-prd-agent.miduo.org',
 ]);
 assert.ok(origin.protocol === 'https:' && acceptanceOrigins.has(origin.origin), 'Use an authorized CDS acceptance preview');
 assert.equal(origin.href, origin.origin + '/', 'Use the preview root');
