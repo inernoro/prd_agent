@@ -23,6 +23,7 @@ export async function verifyWatercolor({page, api, data, match, openV9Run, verif
     const deadline = Date.now() + 55 * 60_000;
     row.progress = [];
     let lastSample;
+    let capturedLiveFrame = false;
     while (Date.now() < deadline) {
       const run = await getRun(row.id);
       const stage = run.stages.find(item => item.status === 'running');
@@ -31,6 +32,13 @@ export async function verifyWatercolor({page, api, data, match, openV9Run, verif
       const storyboard = page.locator('[data-qc=storyboard-preview]');
       sample.visibleStoryboard = await storyboard.isVisible();
       sample.visibleScenes = await storyboard.locator('[data-scene]').count();
+      const liveFrame = storyboard.frameLocator('iframe[data-qc=live-scene-frame]').first().locator('canvas[data-ready=true]');
+      sample.renderedLiveFrame = run.status === 'running' && await liveFrame.count() > 0;
+      if (!capturedLiveFrame && sample.renderedLiveFrame) {
+        await storyboard.screenshot({ path: join(out, row.id + '-actual-scene.png') });
+        capturedLiveFrame = true;
+      }
+
       const state = JSON.stringify(sample);
       if (state !== lastSample) {
         lastSample = state;
@@ -43,7 +51,7 @@ export async function verifyWatercolor({page, api, data, match, openV9Run, verif
         row.failure = { code: run.failure?.code, stage: run.failure?.stageKey, message: run.failure?.message };
         assert.fail(row.id + ' failed ' + JSON.stringify(row.failure));
       }
-      await delay(16_000);
+      await delay(8_000);
     }
     assert.fail(row.id + ' exceeded the cloud acceptance time bound');
   }
@@ -80,6 +88,35 @@ export async function verifyWatercolor({page, api, data, match, openV9Run, verif
     assert.ok(Math.abs(from - bundle.durationSec) < .1);
   }
 
+  async function verifyHostedPlayer(original, finalRow) {
+    const link = new URL(page.url());
+    link.searchParams.set('openSite', finalRow.siteId);
+    await page.goto(link.href);
+    const wrapper = page.frameLocator('[role=dialog][data-review-layout] iframe').first();
+    const player = wrapper.frameLocator('iframe[title=影片]');
+    const audio = player.locator('audio');
+    await player.locator('canvas').waitFor();
+    await audio.waitFor();
+    const durationSec = await audio.evaluate(async media => {
+      if (media.readyState === 0) {
+        await new Promise((resolve, reject) => {
+          media.addEventListener('loadedmetadata', resolve, { once: true });
+          media.addEventListener('error', reject, { once: true });
+        });
+      }
+      return media.duration;
+    });
+    assert.ok(Math.abs(durationSec - original.durationSec) < .1);
+    const cue = original.captions.find(item => item.toSec - item.fromSec > .2);
+    assert.ok(cue);
+    await audio.evaluate((media, time) => { media.currentTime = time; }, (cue.fromSec + cue.toSec) / 2);
+    await player.locator('figcaption span:visible').filter({ hasText: cue.text.replace(/\s+/g, ' ') }).waitFor();
+    finalRow.hostedDurationSec = durationSec;
+    finalRow.hostedTimedCaption = true;
+    await page.screenshot({ path: join(out, '10-watercolor-hosted-player.png') });
+    receipt.cases.push('Opened and seeked the already-published film inside the real hosting preview');
+  }
+
   async function verifyPublication(final, finalRow) {
     const [published] = await Promise.all([
       page.waitForResponse(match(base + '/runs/' + final.id + '/publish', 'POST')),
@@ -94,6 +131,7 @@ export async function verifyWatercolor({page, api, data, match, openV9Run, verif
     assert.equal(new URL(page.url()).searchParams.get('focusSite'), finalRow.siteId);
     await page.screenshot({ path: join(out, '08-watercolor-published.png') });
     receipt.cases.push('Opened the published work from its final-film page');
+    await verifyHostedPlayer(final, finalRow);
   }
 
   const original = await getRun(id);
@@ -105,32 +143,7 @@ export async function verifyWatercolor({page, api, data, match, openV9Run, verif
       finalRow.siteId = original.publish.siteId;
       await page.locator('[data-qc=open-hosting]').click();
       await page.locator('[data-hosted-site-id="' + finalRow.siteId + '"]').waitFor();
-      const link = new URL(page.url());
-      link.searchParams.set('openSite', finalRow.siteId);
-      await page.goto(link.href);
-      const wrapper = page.frameLocator('[role=dialog][data-review-layout] iframe').first();
-      const player = wrapper.frameLocator('iframe[title=影片]');
-      const audio = player.locator('audio');
-      await player.locator('canvas').waitFor();
-      await audio.waitFor();
-      const durationSec = await audio.evaluate(async media => {
-        if (media.readyState === 0) {
-          await new Promise((resolve, reject) => {
-            media.addEventListener('loadedmetadata', resolve, { once: true });
-            media.addEventListener('error', reject, { once: true });
-          });
-        }
-        return media.duration;
-      });
-      assert.ok(Math.abs(durationSec - original.durationSec) < .1);
-      const cue = original.captions.find(item => item.toSec - item.fromSec > .2);
-      assert.ok(cue);
-      await audio.evaluate((media, time) => { media.currentTime = time; }, (cue.fromSec + cue.toSec) / 2);
-      await player.locator('figcaption span:visible').filter({ hasText: cue.text.replace(/\s+/g, ' ') }).waitFor();
-      finalRow.hostedDurationSec = durationSec;
-      finalRow.hostedTimedCaption = true;
-      await page.screenshot({ path: join(out, '10-watercolor-hosted-player.png') });
-      receipt.cases.push('Opened and seeked the already-published film inside the real hosting preview');
+      await verifyHostedPlayer(original, finalRow);
       return;
     }
     const final = await waitForOutput(finalRow, 'done');
@@ -170,7 +183,9 @@ export async function verifyWatercolor({page, api, data, match, openV9Run, verif
   }
   if (Math.abs(finalRow.durationSec - 60) > 9) receipt.failures.push({ code: 'duration_target', actual: finalRow.durationSec });
   await verifyPublication(final, finalRow);
-  if (![trialRow, finalRow].some(row => row.progress.some(sample => sample.visibleScenes && sample.scenes.length))) {
-    receipt.failures.push({ code: 'live_scene_preview_absent' });
+  for (const row of [trialRow, finalRow]) {
+    if (!row.progress.some(sample => sample.visibleScenes && sample.scenes.length && sample.renderedLiveFrame)) {
+      receipt.failures.push({ id: row.id, code: 'live_scene_preview_absent' });
+    }
   }
 }
