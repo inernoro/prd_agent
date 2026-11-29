@@ -71,8 +71,8 @@ public sealed partial class DesignArtifactsController
     private bool BrowserFilmEnabled() => _configuration.GetValue<bool?>("DesignRuntime:QuickCreation:BrowserFilmEnabled")
         ?? QuickCreationAcceptanceBranch();
 
-    private string? QuickCreationModel() => _configuration["DesignRuntime:QuickCreation:Model"]
-        ?? (QuickCreationAcceptanceBranch() ? "gpt-6.2-sol" : null);
+    private string QuickCreationModel() =>
+        _configuration["DesignRuntime:QuickCreation:Model"]?.Trim() is { Length: > 0 } model ? model : "gpt-6.2-sol";
 
     private bool QuickCreationEnabled() => _configuration.GetValue<bool>("DesignRuntime:QuickCreation:Enabled")
         || QuickCreationAcceptanceBranch();
