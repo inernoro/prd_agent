@@ -140,6 +140,7 @@ internal static class QuickCreationBrowserPlayback
         const caption=document.querySelector('figcaption span');
         const toggle=document.querySelector('#caption-toggle');
         const play=document.querySelector('#play-film');
+        const playLabel=play.querySelector('span');
         const aac=audio.canPlayType('audio/mp4; codecs="mp4a.40.2"');
         audio.src=aac?'data:audio/mp4;base64,'+film.aac:'data:audio/webm;base64,'+film.opus;
         let showCaptions=true, raf=0, rendering=false, asked=false, activeScene=-1, duration=film.durationSec;
@@ -172,10 +173,14 @@ internal static class QuickCreationBrowserPlayback
           try{status.textContent='';if(audio.ended)audio.currentTime=0;await audio.play();}
           catch{if(!audio.error)status.textContent='暂时无法播放，请再试一次';}
         };
-        audio.addEventListener('play',()=>{play.hidden=true;cancelAnimationFrame(raf);paint();});
-        audio.addEventListener('pause',()=>{play.hidden=asked;cancelAnimationFrame(raf);});
-        audio.addEventListener('ended',()=>{play.hidden=asked;play.querySelector('span').textContent='重播';});
-        audio.addEventListener('seeked',paint);
+        function updatePlayButton(){
+          play.hidden=asked||!audio.paused;
+          playLabel.textContent=audio.ended?'重播':'播放';
+        }
+        audio.addEventListener('play',()=>{updatePlayButton();cancelAnimationFrame(raf);paint();});
+        audio.addEventListener('pause',()=>{updatePlayButton();cancelAnimationFrame(raf);});
+        audio.addEventListener('ended',updatePlayButton);
+        audio.addEventListener('seeked',()=>{updatePlayButton();paint();});
         audio.addEventListener('error',()=>{status.textContent='配音暂时无法播放';});
         toggle.onclick=()=>{showCaptions=!showCaptions;toggle.setAttribute('aria-pressed',String(showCaptions));paint();};
         let frames=Promise.resolve();
