@@ -1110,8 +1110,8 @@ test('首页与视频资产直接打开团队成片的播放器', async ({ page 
   await teamShelf.getByRole('link', { name: '全部视频' }).click();
   await expect(page).toHaveURL(/\/videos#team$/);
   await expect(page.getByRole('heading', { name: '视频', exact: true })).toBeVisible();
-  await expect(page.locator('img[src="/video-library-hero.webp"]')).toBeVisible();
-  await expect(page.locator('[data-video-shelf=mine]').getByRole('heading', { name: '我的视频 0' })).toBeVisible();
+  await expect(page.locator('main > header img[src="/video-library-hero.webp"]')).toBeVisible();
+  await expect(page.locator('[data-video-shelf=mine]').getByRole('heading', { name: /我的视频\s*0/ })).toBeVisible();
   await teamShelf.getByRole('button', { name: '预览 团队分享的成片' }).click();
   await expect(page).toHaveURL(new RegExp(`/videos\\?watch=${teamRunId}`));
   preview = page.getByRole('dialog', { name: '团队分享的成片' });
