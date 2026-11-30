@@ -285,6 +285,7 @@ describe('V28 记录中的反馈和资料取证', () => {
     expect(openBuild).not.toHaveBeenCalled();
   });
 
+  // Chromium 启动与实际取证分别计时。测试总时限留出启动和退出浏览器的时间。
   it.each([
     { name: '等待稍后出现的指定反馈控件并生成双图', feedback: 'FDB-demo', showAfter: 2800, entryTimeoutMs: undefined, expectPair: true },
     { name: '拒绝打开其他反馈', feedback: 'FDB-other', showAfter: 0, entryTimeoutMs: undefined, expectPair: false },
@@ -340,7 +341,7 @@ describe('V28 记录中的反馈和资料取证', () => {
         status: 422, code: 'design_capture_implementation_unavailable', message: expect.stringContaining(message),
       });
     }
-  }, 30_000);
+  }, 60_000);
 });
 
 describe('程序验收的签收门槛', () => {
