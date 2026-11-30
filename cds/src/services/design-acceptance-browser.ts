@@ -3,6 +3,7 @@ import { readFile, readdir, realpath } from 'node:fs/promises';
 import { extname, resolve, sep } from 'node:path';
 import type { Browser, Page, Route } from 'playwright';
 import { designPixelDifference } from '../shared/design-pixels.js';
+import previewContract from '../shared/design-preview-contract.json' with { type: 'json' };
 import { designViewports, isDesignRecordDelivery, type DesignRule, type DesignScreen, type DesignTheme } from '../shared/design-workspace.js';
 import { designBrowserPath, launchDesignBrowser, readPrototypeScreen } from './design-framework-browser.js';
 import { designDigest, localDesignPath } from './design-package.js';
@@ -223,13 +224,16 @@ async function serveImplementation(route: Route, target: URL, build: DesignBuild
 }
 
 async function readImplementation(browser: Browser, build: DesignBuild, target: URL, project: string,
-  runtime: ProgramCaptureInput, fixtures: FixtureSnapshot, reference: Buffer, date: Date, expectRecordDelivery: boolean) {
+  runtime: ProgramCaptureInput, fixtures: FixtureSnapshot, reference: Buffer, date: Date, expectRecordDelivery: boolean,
+  onFailure: (message: string) => void) {
   const { screen, theme } = runtime;
   const context = await browser.newContext({
     viewport: designViewports[screen.viewport], hasTouch: screen.viewport === 'phone', colorScheme: theme,
     locale: 'zh-CN', timezoneId: 'Asia/Shanghai', reducedMotion: 'reduce',
     offline: true, serviceWorkers: 'block', deviceScaleFactor: 1,
   });
+  let problem = '无法打开已部署的实现页面。';
+  const unavailable = () => { onFailure(problem); return undefined; };
   try {
     await context.route('**/*', route => serveImplementation(route, target, build, project, fixtures).catch(() => route.abort()));
     await context.addInitScript(value => {
@@ -240,7 +244,10 @@ async function readImplementation(browser: Browser, build: DesignBuild, target: 
     await page.goto(target.href, { timeout: captureTimeout, waitUntil: 'domcontentloaded' });
     // Reuse the implementation's ordinary entry controls. The browser has no connection to a write API.
     const entered = new URL(target);
-    for (const selector of screen.entryActions ?? []) {
+    const deadline = Date.now() + (screen.entryTimeoutMs ?? previewContract.entryTimeoutMs);
+    const remaining = () => Math.max(1, deadline - Date.now());
+    for (const [index, selector] of (screen.entryActions ?? []).entries()) {
+      problem = `实现页面第 ${index + 1} 步进入动作未完成。请核对控件、遮挡和稿件的进入时限。`;
       const control = page.locator('css=' + selector);
       const transition = await control.evaluate(node => {
         const comparison = node.closest('.dw-vs-row[data-compare-slot]');
@@ -252,15 +259,15 @@ async function readImplementation(browser: Browser, build: DesignBuild, target: 
           comparedSlot: comparison?.getAttribute('data-compare-slot'),
           recordFeedback: topic?.startsWith('f:') ? topic.slice(2) : undefined,
         };
-      }, undefined, { timeout: 1800 });
-      await control.click({ timeout: 1800 });
+      }, undefined, { timeout: remaining() });
+      await control.click({ timeout: remaining() });
       if (transition.nextScreen) {
         entered.searchParams.set('screen', transition.nextScreen);
         entered.searchParams.delete('comment');
-        await control.and(page.locator('[aria-current="step"]')).waitFor({ state: 'visible', timeout: captureTimeout });
+        await control.and(page.locator('[aria-current="step"]')).waitFor({ state: 'visible', timeout: remaining() });
       } else if (transition.action === 'history-timeline') {
         entered.searchParams.set('log', 'timeline');
-        await page.locator('[data-history-view="timeline"]').waitFor({ state: 'visible', timeout: captureTimeout });
+        await page.locator('[data-history-view="timeline"]').waitFor({ state: 'visible', timeout: remaining() });
       } else if (transition.action === 'record-open' && transition.recordFeedback) {
         // The record opens the selected feedback in the embedded delivery panel.
         for (const key of ['full', 'file', 'about', 'compare', 'thread']) entered.searchParams.delete(key);
@@ -271,13 +278,13 @@ async function readImplementation(browser: Browser, build: DesignBuild, target: 
         entered.hash = '';
       } else if (transition.action === 'disable-method') {
         entered.searchParams.set('panel', 'disable-method');
-        await page.locator('.dw-disable-dialog').waitFor({ state: 'visible', timeout: captureTimeout });
+        await page.locator('.dw-disable-dialog').waitFor({ state: 'visible', timeout: remaining() });
       } else if (transition.action === 'show-demo' && target.searchParams.has('check')) {
         entered.searchParams.set('demo', target.searchParams.get('check')!);
       } else if (transition.action === 'visual-open' && transition.comparedScreen && transition.comparedSlot) {
         entered.searchParams.set('compare-screen', transition.comparedScreen);
         entered.searchParams.set('compare-slot', transition.comparedSlot);
-        await page.locator('.dw-vc').waitFor({ state: 'visible', timeout: captureTimeout });
+        await page.locator('.dw-vc').waitFor({ state: 'visible', timeout: remaining() });
       }
     }
     const selectedTab = target.searchParams.get('tab');
@@ -290,10 +297,12 @@ async function readImplementation(browser: Browser, build: DesignBuild, target: 
         : target.searchParams.has('brief') ? '.dw-brief' : '.dw-library';
     const ready = screen.entryReadySelector
       && !screen.entryReadySelector.startsWith('[data-cds-design-ready=') ? screen.entryReadySelector : view;
-    await page.locator('css=' + ready).first().waitFor({ state: 'visible', timeout: captureTimeout });
+    problem = '实现页面在稿件的进入时限内未显示声明的就绪状态。';
+    await page.locator('css=' + ready).first().waitFor({ state: 'visible', timeout: remaining() });
     if (expectRecordDelivery) {
-      await page.locator('css=' + recordDeliveryReady(target)).first().waitFor({ state: 'visible', timeout: captureTimeout });
+      await page.locator('css=' + recordDeliveryReady(target)).first().waitFor({ state: 'visible', timeout: remaining() });
     }
+    problem = '实现页面未显示指定版本，或页面内容仍在加载。';
     const expectedVersion = target.searchParams.get('version');
     if (target.searchParams.has('design') && expectedVersion) {
       await page.waitForFunction(version => document.querySelector<HTMLSelectElement>('.dw-version-select')?.value === version,
@@ -308,15 +317,18 @@ async function readImplementation(browser: Browser, build: DesignBuild, target: 
       current.searchParams.sort();
       return current.href === entered.href;
     };
-    if (!samePage() || await page.locator('.dw-frame[data-preview-state="failed"]').count()) return undefined;
+    problem = '实现页面的实际地址或预览状态与稿件声明的画面不一致。';
+    if (!samePage() || await page.locator('.dw-frame[data-preview-state="failed"]').count()) return unavailable();
+    problem = '已进入目标实现画面，截图或测量未完成。';
     const image = await takeScreenshot(page);
     const difference = await page.evaluate(designPixelDifference, {
       before: `data:image/png;base64,${reference.toString('base64')}`, after: `data:image/png;base64,${image.toString('base64')}`,
     });
     const observed = await measureDesignPage(page, theme);
-    return samePage() ? { observed, image, pixelDifference: difference.area } : undefined;
+    problem = '取证期间实现页面离开了目标地址。';
+    return samePage() ? { observed, image, pixelDifference: difference.area } : unavailable();
   } catch {
-    return undefined;
+    return unavailable();
   } finally {
     await context.close();
   }
@@ -367,9 +379,11 @@ export function createDesignAcceptanceBrowser(webDist: string, executablePath?: 
       if (!prior) return rejectPlanning(422, 'design_capture_reference_unavailable', referenceFailure);
       // An explicit record entry must render the embedded panel. Older bindings can still use the original overlay.
       const expectRecordDelivery = recordDelivery && [target, bound].some(url => url.searchParams.get('tab') === 'log');
-      const actual = await readImplementation(browser, build, target, project, input, prior.fixtures, prior.image, date, expectRecordDelivery);
+      let implementationFailure = '实现未到达同数据画面。';
+      const actual = await readImplementation(browser, build, target, project, input, prior.fixtures, prior.image, date,
+        expectRecordDelivery, message => { implementationFailure = message; });
       if (!await build.current()) return rejectPlanning(409, 'design_capture_commit_changed', '实现提交在截图时变化，请创建新的验收运行。');
-      if (!actual) return rejectPlanning(422, 'design_capture_implementation_unavailable', '实现未到达同数据画面。请实现方核对路由或进入动作。');
+      if (!actual) return rejectPlanning(422, 'design_capture_implementation_unavailable', implementationFailure);
       return { fixtureDigest: designDigest(JSON.stringify(prior.fixtures)), reference: prior.image, implementation: actual.image,
         checks: compareDesignObservations(prior.observed, actual.observed, actual.pixelDifference, theme === 'light' && screen.themes.includes('dark')),
         rules: observeDesignRules(rules, actual.observed) };
