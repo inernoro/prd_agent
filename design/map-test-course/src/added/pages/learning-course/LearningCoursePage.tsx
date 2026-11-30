@@ -86,13 +86,15 @@ export default function LearningCoursePage() {
   return (
     <div className="lc-root lc-scroll h-full" data-lc-ready="course">
       <div className="lc-col pb-6">
-        <div className="flex items-center gap-3 flex-wrap pt-2">
-          <Link to="/learning-center" className="lc-link" data-lc="back-center"><ChevronLeft size={16} />学习中心</Link>
-          <span className="t-s t-mute">/</span>
-          <span className="t-s">{course.title}</span>
-          {course.wip && <span className="t-xs t-mute px-2 rounded-full" style={{ border: '1px solid var(--line)' }}>试运行</span>}
+        <div className="flex gap-x-3 gap-y-0 pt-2 max-md:flex-col md:items-center">
+          <div className="flex items-center gap-3 min-w-0">
+            <Link to="/learning-center" className="lc-link" data-lc="back-center"><ChevronLeft size={16} />学习中心</Link>
+            <span className="t-s t-mute">/</span>
+            <span className="t-s truncate">{course.title}</span>
+            {course.wip && <span className="t-xs t-mute px-2 rounded-full whitespace-nowrap" style={{ border: '1px solid var(--line)' }}>试运行</span>}
+          </div>
           <span className="flex-1" />
-          <span className="t-s t-mute lc-num" data-lc="course-progress">已学 {done}/{course.lessons.length} 课 · 练习 {practicesDone}/{course.practices.length} · 约 {minutes} 分钟</span>
+          <span className="t-s t-mute lc-num whitespace-nowrap" data-lc="course-progress">已学 {done}/{course.lessons.length} 课 · 练习 {practicesDone}/{course.practices.length} · 约 {minutes} 分钟</span>
         </div>
 
         <header className="lc-chapter">

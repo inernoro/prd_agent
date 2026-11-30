@@ -6,6 +6,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
+import { audit } from './order-audit.mjs';
 
 const dir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const argv = process.argv.slice(2); const opt = k => { const i = argv.indexOf(`--${k}`); return i >= 0 ? argv[i + 1] : undefined; };
@@ -112,8 +113,9 @@ for (const screen of design.screens) {
     };
     const bg = toRgb(m.vars[3]);
     const contrast = bg ? m.vars.slice(0, 3).map(v => { const c = toRgb(v, bg); return c ? Number(ratio(c, bg).toFixed(2)) : null; }) : [];
+    const order = await audit(frame);
     if (shots) await page.screenshot({ path: path.join(shots, `${screen.id}-${theme}.png`) });
-    screens.push({ id: screen.id, theme, viewport: screen.viewport, errors, overflow: m.overflow, small: m.small, contrast, inShell: m.inShell, emojiInText: emoji.test(m.text), primaries: m.primaries, wipBadge: m.wipBadge, text: m.text, type: m.type });
+    screens.push({ id: screen.id, theme, viewport: screen.viewport, errors, overflow: m.overflow, small: m.small, contrast, inShell: m.inShell, emojiInText: emoji.test(m.text), primaries: m.primaries, wipBadge: m.wipBadge, text: m.text, type: m.type, order });
     await ctx.close();
   }
 }
@@ -292,6 +294,8 @@ const SCALE = new Set(['13px', '14px', '16px', '24px', '40px']);
 const typeBad = screens.filter(s => s.type.sizes.length > 5 || s.type.weights.some(w => !['400', '600'].includes(w)) || s.type.sans.some(x => !SCALE.has(x)));
 const maxSizes = Math.max(...screens.map(s => s.type.sizes.length));
 measure['A-41'] = { pass: typeBad.length === 0, note: typeBad.length ? typeBad.map(s => `${s.id}/${s.theme}：字号 ${s.type.sizes.join('、')}；字重 ${s.type.weights.join('、')}`).join('；') : `${screens.length} 次打开：字号全部落在 13 / 14 / 16 / 24 / 40（与 Next.js Learn 实测刻度一致，代码 13）；每屏最多 ${maxSizes} 种字号；字重只有 400 / 600` };
+const orderBad = screens.filter(s => s.order.wraps.length || s.order.baselines.length);
+measure['A-42'] = { pass: orderBad.length === 0, note: orderBad.length ? orderBad.map(s => `${s.id}/${s.theme}：${[...s.order.wraps, ...s.order.baselines].slice(0, 3).join('；')}`).join('；') : `${screens.length} 次打开：按钮、页签与单行标签无折行；同一行内不同字号的文字基线差均 ≤ 2.5px` };
 for (const [id, r] of Object.entries(flows)) measure[id] = r;
 const errorsTotal = screens.reduce((n, s) => n + s.errors.length, 0);
 const primaryNote = [...new Set(screens.filter(s => s.viewport === 'desktop').map(s => `${s.id}：${s.primaries.join('、') || '无'}`))].join('；');

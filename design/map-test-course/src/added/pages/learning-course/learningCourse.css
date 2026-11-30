@@ -23,14 +23,14 @@
 .lc-num { font-variant-numeric: tabular-nums; }
 .lc-scroll { min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
 .lc-col { width: 100%; max-width: var(--col); margin: 0 auto; padding: 0 24px; }
-.lc-link { display: inline-flex; align-items: center; gap: 4px; min-height: 44px; font-size: var(--fs-s); color: var(--ink-2); }
+.lc-link { white-space: nowrap; display: inline-flex; align-items: center; gap: 4px; min-height: 44px; font-size: var(--fs-s); color: var(--ink-2); }
 .lc-link:hover { color: var(--ink); }
 .lc-sec { margin-top: 48px; padding-top: 40px; border-top: 1px solid var(--line); }
 .lc-block { background: var(--bg-card); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
 .lc-block-head { display: flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 16px; border-bottom: 1px solid var(--line); font-size: var(--fs-xs); color: var(--ink-2); }
 
 /* 胶囊按钮：以 design/Button 为载体 */
-.lc-act.map-btn { height: 44px; padding: 0 20px; border-radius: 999px; font-size: var(--fs-m); font-weight: 600; border: 1px solid var(--line); background: var(--bg-card); color: var(--ink); box-shadow: none; transition: opacity 150ms ease, background 150ms ease; }
+.lc-act.map-btn { white-space: nowrap; flex-shrink: 0; height: 44px; padding: 0 20px; border-radius: 999px; font-size: var(--fs-m); font-weight: 600; border: 1px solid var(--line); background: var(--bg-card); color: var(--ink); box-shadow: none; transition: opacity 150ms ease, background 150ms ease; }
 .lc-act.map-btn:hover:not(:disabled) { background: var(--bg-card-hover); }
 .lc-act.map-btn.button-primary { background: var(--hi); border-color: var(--hi); color: var(--bg-base); }
 .lc-act.map-btn.button-primary:hover:not(:disabled) { background: var(--hi); opacity: 0.9; }
@@ -67,7 +67,7 @@
 .lc-paper-stack { display: flex; flex-direction: column; align-items: center; gap: 24px; padding: 24px; background: var(--nested-block-bg); }
 .lc-page { flex: none; width: 100%; max-width: 640px; aspect-ratio: 794 / 1123; border-radius: 4px; overflow: hidden; background: var(--bg-elevated); border: 1px solid var(--line); }
 .lc-page img { display: block; width: 100%; height: 100%; object-fit: contain; }
-.lc-tool { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-width: 44px; min-height: 44px; padding: 0 10px; border-radius: 999px; font-size: var(--fs-s); color: var(--ink-2); }
+.lc-tool { white-space: nowrap; flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-width: 44px; min-height: 44px; padding: 0 10px; border-radius: 999px; font-size: var(--fs-s); color: var(--ink-2); }
 .lc-tool:hover:not(:disabled) { color: var(--ink); background: var(--nested-block-bg); }
 .lc-tool:disabled { opacity: 0.4; cursor: not-allowed; }
 .lc-tool[aria-pressed='true'] { color: var(--ink); font-weight: 600; }
@@ -101,6 +101,10 @@
 .lc-radio { width: 16px; height: 16px; border-radius: 99px; border: 1.5px solid var(--line); }
 .lc-outline-row[aria-checked='true'] .lc-radio { border: 5px solid var(--hi); }
 
+/* 学习中心教程行：编号、标题与说明、元信息、按钮各占一格，按钮固定单行 */
+.lc-tut-row { grid-template-columns: 16px 32px minmax(0, 1fr) auto auto; gap: 16px; min-height: 72px; padding: 12px 4px; cursor: default; }
+.lc-tut-row:hover { background: transparent; }
+
 /* 底部悬浮条 */
 .lc-dockbar { position: sticky; bottom: 16px; z-index: 5; display: flex; align-items: center; gap: 12px; width: calc(100% - 48px); max-width: calc(var(--col) - 48px); margin: 24px auto 0; min-height: 64px; padding: 8px 8px 8px 12px; border-radius: 999px; background: var(--panel-solid); border: 1px solid var(--line); box-shadow: 0 8px 28px -12px var(--text-primary); }
 .lc-dockbar .lc-sep { width: 1px; height: 28px; background: var(--line); }
@@ -108,8 +112,9 @@
 
 /* 练习页 */
 .lc-bench { display: grid; grid-template-columns: minmax(0, 1fr) 440px; gap: 32px; min-height: 0; }
-.lc-steps { display: flex; align-items: center; gap: 16px; font-size: var(--fs-xs); color: var(--ink-2); overflow-x: auto; scrollbar-width: none; }
-.lc-step { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.lc-steps { display: flex; align-items: baseline; gap: 16px; font-size: var(--fs-xs); color: var(--ink-2); overflow-x: auto; scrollbar-width: none; }
+.lc-step { display: inline-flex; align-items: baseline; gap: 6px; white-space: nowrap; }
+.lc-step i { align-self: center; }
 .lc-step i { font-style: normal; width: 8px; height: 8px; border-radius: 99px; border: 1.5px solid var(--line); }
 .lc-step[data-state='done'] i { background: var(--pass); border-color: var(--pass); }
 .lc-step[data-state='current'] { color: var(--ink); font-weight: 600; }
@@ -143,11 +148,11 @@
 .lc-work[data-selected='true'] .lc-work-title { text-decoration: underline; text-decoration-color: var(--hi); text-underline-offset: 4px; }
 .lc-sev { font-size: var(--fs-xs); font-weight: 600; }
 .lc-choice-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-.lc-choice { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 44px; border-radius: 999px; border: 1px solid var(--line); background: var(--bg-card); font-size: var(--fs-s); color: var(--ink); }
+.lc-choice { white-space: nowrap; display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 44px; border-radius: 999px; border: 1px solid var(--line); background: var(--bg-card); font-size: var(--fs-s); color: var(--ink); }
 .lc-choice:hover:not(:disabled) { background: var(--bg-card-hover); }
 .lc-choice[aria-pressed='true'][data-kind='accept'] { border-color: var(--pass); color: var(--pass); font-weight: 600; }
 .lc-choice[aria-pressed='true'][data-kind='reject'] { border-color: var(--warn); color: var(--warn); font-weight: 600; }
-.lc-reason-chip { display: inline-flex; align-items: center; min-height: 44px; padding: 0 14px; border-radius: 999px; border: 1px solid var(--line); font-size: var(--fs-xs); color: var(--ink-2); }
+.lc-reason-chip { white-space: nowrap; display: inline-flex; align-items: center; min-height: 44px; padding: 0 14px; border-radius: 999px; border: 1px solid var(--line); font-size: var(--fs-xs); color: var(--ink-2); }
 .lc-reason-chip:hover { color: var(--ink); }
 .lc-input { width: 100%; min-height: 44px; padding: 10px 14px; border-radius: 8px; background: var(--bg-input); border: 1px solid var(--line); color: var(--ink); font-size: var(--fs-s); line-height: 22px; outline: none; }
 .lc-input:focus { border-color: var(--ink-2); }
@@ -161,7 +166,7 @@
 .lc-dotpulse { display: inline-block; width: 6px; height: 6px; border-radius: 99px; background: currentColor; animation: lc-blink 0.9s steps(1) infinite; }
 
 /* 学习中心课程卡：左标题与按钮，右目录 */
-.lc-banner { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); gap: 48px; align-items: center; padding: 40px; border-radius: 12px; background: var(--bg-card); border: 1px solid var(--line); }
+.lc-banner { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); gap: 48px; align-items: start; padding: 32px 40px 40px; border-radius: 12px; background: var(--bg-card); border: 1px solid var(--line); }
 
 @media (max-width: 767px) {
   .lc-col { padding: 0 16px; }
@@ -170,6 +175,8 @@
   .lc-root .t-xl, .lc-root .t-display { font-size: var(--fs-l); line-height: 32px; }
   .lc-bench { grid-template-columns: minmax(0, 1fr); }
   .lc-banner { grid-template-columns: minmax(0, 1fr); gap: 24px; padding: 24px; }
+  .lc-tut-row { grid-template-columns: 16px minmax(0, 1fr) auto; }
+  .lc-tut-row > .lc-outline-no, .lc-tut-row > .lc-num { display: none; }
   .lc-dockbar { width: calc(100% - 16px); bottom: 8px; }
   .lc-pdf-viewer { height: 70vh; }
 }

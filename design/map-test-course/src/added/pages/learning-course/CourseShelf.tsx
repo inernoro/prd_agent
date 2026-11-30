@@ -17,13 +17,13 @@ export function CourseShelf() {
   if (!items?.length) return null;
   const go = (c: CourseSummary, lessonId?: string) => navigate(`/learning-center/courses/${encodeURIComponent(c.id)}${lessonId ? `?lesson=${encodeURIComponent(lessonId)}` : ''}`);
   return (
-    <section className="lc-root flex flex-col gap-3" data-tour-id="learning-courses" data-lc-ready="center" aria-label="课程">
+    <div className="flex flex-col gap-3" data-tour-id="learning-courses" data-lc-ready="center">
       {items.map(c => {
         const nextIdx = c.lessons.findIndex(l => l.id === c.progress.nextLessonId);
         return (
           <div key={c.id} className="lc-banner">
             <div className="flex flex-col items-start gap-4">
-              <span className="t-s t-mute">课程 · {c.lessonCount} 课 · 约 {c.minutes} 分钟{c.wip ? ' · 试运行' : ''}</span>
+              <span className="t-s t-mute" style={{ lineHeight: '48px' }}>{c.lessonCount} 课 · 约 {c.minutes} 分钟{c.wip ? ' · 试运行' : ''}</span>
               <h2 className="t-xl">{c.title}</h2>
               <p className="t-mute">{c.subtitle}</p>
               <Act tone="primary" data-lc="course-card" onClick={() => go(c, c.progress.nextLessonId)}>
@@ -42,6 +42,6 @@ export function CourseShelf() {
           </div>
         );
       })}
-    </section>
+    </div>
   );
 }

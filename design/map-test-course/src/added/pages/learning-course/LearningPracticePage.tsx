@@ -224,16 +224,18 @@ export default function LearningPracticePage() {
   }
 
   return (
-    <div className="lc-root h-full min-h-0 flex flex-col gap-6" data-lc-ready="practice" data-practice-id={practice.id}>
-      <header className="shrink-0 flex items-center gap-4 flex-wrap pt-2">
-        <Link to={`/learning-center/courses/${courseId}`} className="lc-link" data-lc="back-to-course" aria-label="回到课程"><ChevronLeft size={16} /><span className="max-sm:hidden">自动化测试实践</span></Link>
-        <div className="min-w-0 flex-1 flex items-center gap-2">
-          <span className="t-s t-mute shrink-0">练习 · {skill.label}</span>
-          <h1 className="t-l truncate">{practice.title}</h1>
+    <div className="lc-root h-full min-h-0 flex flex-col gap-6 max-md:px-4" data-lc-ready="practice" data-practice-id={practice.id}>
+      <header className="shrink-0 pt-2">
+        <div className="flex items-center gap-2 t-s t-mute">
+          <Link to={`/learning-center/courses/${courseId}`} className="lc-link" data-lc="back-to-course" aria-label="回到课程"><ChevronLeft size={16} />自动化测试实践</Link>
+          <span aria-hidden>/</span><span className="whitespace-nowrap">练习 · {skill.label}</span>
         </div>
-        {isMobile ? (
-          <span className="t-meta t-mute" data-lc="stepper-compact">{step === 'done' ? '已完成' : `第 ${PRACTICE_STEPS.findIndex(s => s.key === step) + 1}/${PRACTICE_STEPS.length} 步 · ${PRACTICE_STEPS.find(s => s.key === step)?.label}`}</span>
-        ) : <Steps current={step} />}
+        <div className={`flex gap-x-6 gap-y-1 ${isMobile ? 'flex-col' : 'items-baseline justify-between'}`}>
+          <h1 className="t-l min-w-0 truncate">{practice.title}</h1>
+          {isMobile ? (
+            <span className="t-s t-mute whitespace-nowrap" data-lc="stepper-compact">{step === 'done' ? '已完成' : `第 ${PRACTICE_STEPS.findIndex(s => s.key === step) + 1}/${PRACTICE_STEPS.length} 步 · ${PRACTICE_STEPS.find(s => s.key === step)?.label}`}</span>
+          ) : <Steps current={step} />}
+        </div>
       </header>
 
       {isMobile && (
@@ -254,7 +256,7 @@ export default function LearningPracticePage() {
         )}
         {(!isMobile || pane === 'task') && (
           <aside className="lc-console" aria-label="当前步骤" data-tour-id="practice-step-panel">
-            <div className="lc-scroll flex-1 pr-2">
+            <div className="lc-scroll flex-1">
               {error && <p className="mb-4 pl-3" style={{ borderLeft: '2px solid var(--fail)', color: 'var(--fail)' }} role="alert">{error}。已保存你的进度，可以再试一次。</p>}
               {body}
             </div>
