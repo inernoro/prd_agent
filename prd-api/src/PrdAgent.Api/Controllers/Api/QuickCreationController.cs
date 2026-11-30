@@ -849,7 +849,7 @@ public sealed partial class DesignArtifactsController
             estimateBasis = estimate.HasValue ? "近期同风格成功任务的执行时长中位数" : null,
             durationSec = run.QuickCreationNarrationMix?.DurationSec ?? run.QuickCreationMedia?.DurationSec,
             voice = run.QuickCreationNarrationMix?.Choice.VoiceName,
-            narration = includePrivate ? run.QuickCreationNarrationMix?.Choice : null,
+            narration = includePrivate ? run.QuickCreationNarrationMix?.Choice ?? input.Narration : null,
             narrationRevision = run.QuickCreationNarrationMix?.Revision,
             narrationError = includePrivate ? run.QuickCreationNarrationError : null,
             targetDurationSec = input.TargetDurationSec,

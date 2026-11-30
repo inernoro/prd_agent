@@ -549,7 +549,8 @@ export function QuickCreationAgentPage() {
   const openReview = (id?: string) => { setPanel({ mode: 'review', id }); setPane('preview'); };
 
   const chatFeed = (
-    <BriefConversation session={brief} pending={pendingBrief} templates={templates} disabled={briefDisabled} ready={briefReady}
+    <BriefConversation session={brief} pending={pendingBrief} templates={templates} disabled={briefDisabled}
+      ready={briefReady || !!brief?.script.length}
       onSend={text => void sendToBrief(text)} onPick={selectStyle} targetDuration={estimate?.targetSec}
       trialControl={browserFilm && kind === 'video' ? <TrialToggle on={trialChoice ?? estimate?.trialDefault ?? false} estimate={estimate} onChange={setTrialChoice} /> : null}
       trialOn={trialWillRun}

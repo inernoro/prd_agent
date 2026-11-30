@@ -229,10 +229,8 @@ async function verifyBriefJourney(page, api) {
   };
   page.on('request', observe);
   const sendButton = page.getByRole('button', { name: '发给快速创作', exact: true });
-  async function send(text, verifyWaiting = false) {
+  async function send(text, duringSend) {
     await page.getByRole('textbox', { name: '发给快速创作', exact: true }).fill(text);
-    const waitingStatus = page.locator('[data-qc=composer-status]').getByRole('status')
-      .filter({ hasText: '正在整理创作简报，回复完成后可继续' });
     const [response] = await Promise.all([
       page.waitForResponse(candidate => {
         const url = new URL(candidate.url());
@@ -241,7 +239,7 @@ async function verifyBriefJourney(page, api) {
           && candidate.request().postDataJSON().text === text;
       }, { timeout: 105_000 }),
       sendButton.click(),
-      verifyWaiting ? waitingStatus.waitFor({ timeout: 2000 }) : undefined,
+      duringSend?.(),
     ]);
     assert.ok(response.ok(), `Brief message HTTP ${response.status()}`);
     assert.equal(await response.finished(), null, 'The current brief reply must finish streaming');
@@ -255,7 +253,8 @@ async function verifyBriefJourney(page, api) {
     return saved;
   }
   try {
-    await send('可以开始了', verifyNarrationPreview);
+    await send('可以开始了', verifyNarrationPreview ? () => page.locator('[data-qc=composer-status]').getByRole('status')
+      .filter({ hasText: '正在整理创作简报，回复完成后可继续' }).waitFor({ timeout: 2000 }) : undefined);
     await page.locator('[data-qc=brief][data-ready=false]').waitFor();
     if (verifyNarrationPreview) {
       await page.locator('[data-qc=composer-status]').getByRole('status')
@@ -271,6 +270,7 @@ async function verifyBriefJourney(page, api) {
     assert.equal(beforePick.kind, 'video');
     const reply = beforePick.messages.at(-1);
     assert.ok(reply?.model && reply.platform);
+    if (verifyNarrationPreview) assert.equal(reply.model, 'gpt-6.2-sol');
     assert.equal(reply.recommendations?.length, 3);
     const briefId = beforePick.id;
     const secondStyle = reply.recommendations[1].templateId;
@@ -300,7 +300,9 @@ async function verifyBriefJourney(page, api) {
     if (receipt.version >= 9) {
       const initialSeconds = planned.script.reduce((sum, scene) => sum + scene.durationSec, 0);
       assert.ok(initialSeconds >= 51 && initialSeconds <= 69);
-      planned = await send('长一点');
+      planned = await send('长一点', verifyNarrationPreview ? async () => {
+        await page.locator('[data-qc=script-draft] button[data-qc=script-confirm]:disabled').waitFor({ timeout: 2000 });
+      } : undefined);
       assert.equal(planned.durationChoice, 180);
       const adjustedSeconds = planned.script.reduce((sum, scene) => sum + scene.durationSec, 0);
       assert.ok(adjustedSeconds >= 153 && adjustedSeconds <= 207);
