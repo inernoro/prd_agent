@@ -244,11 +244,13 @@ async function readImplementation(browser: Browser, build: DesignBuild, target: 
       const control = page.locator('css=' + selector);
       const transition = await control.evaluate(node => {
         const comparison = node.closest('.dw-vs-row[data-compare-slot]');
+        const topic = node.closest('[data-topic]')?.getAttribute('data-topic');
         return {
           action: node.getAttribute('data-action'),
           nextScreen: node.closest('.dw-sp-thumbs') ? node.getAttribute('data-screen') : null,
           comparedScreen: comparison?.getAttribute('data-screen'),
           comparedSlot: comparison?.getAttribute('data-compare-slot'),
+          recordFeedback: topic?.startsWith('f:') ? topic.slice(2) : undefined,
         };
       }, undefined, { timeout: 1800 });
       await control.click({ timeout: 1800 });
@@ -259,6 +261,14 @@ async function readImplementation(browser: Browser, build: DesignBuild, target: 
       } else if (transition.action === 'history-timeline') {
         entered.searchParams.set('log', 'timeline');
         await page.locator('[data-history-view="timeline"]').waitFor({ state: 'visible', timeout: captureTimeout });
+      } else if (transition.action === 'record-open' && transition.recordFeedback) {
+        // The record opens the selected feedback in the embedded delivery panel.
+        for (const key of ['full', 'file', 'about', 'compare', 'thread']) entered.searchParams.delete(key);
+        entered.searchParams.set('tab', 'log');
+        entered.searchParams.set('log', 'delivery');
+        entered.searchParams.set('part', 'feedback');
+        entered.searchParams.set('fb', transition.recordFeedback);
+        entered.hash = '';
       } else if (transition.action === 'disable-method') {
         entered.searchParams.set('panel', 'disable-method');
         await page.locator('.dw-disable-dialog').waitFor({ state: 'visible', timeout: captureTimeout });
