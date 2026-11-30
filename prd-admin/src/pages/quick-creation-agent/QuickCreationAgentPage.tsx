@@ -424,7 +424,7 @@ export function QuickCreationAgentPage() {
   else if (loadingBrief) quickBlockReason = '正在恢复创作简报，请稍候';
   else if (attachmentBlockReason) quickBlockReason = attachmentBlockReason;
   else if (updatingBrief) quickBlockReason = '正在同步资料和设置，请稍候';
-  else if (briefError) quickBlockReason = '简报更新没有完成，点「重试」继续';
+  else if (briefError) quickBlockReason = briefError;
   else if (!template) quickBlockReason = '正在加载风格，请稍候';
   else if (brief && !brief.brief.ready) quickBlockReason = `请补充${brief.brief.missing.join('、') || '创作要求'}，然后发送`;
   else if (!brief && !hasText) quickBlockReason = '写下想做什么，或添加一份稿件';

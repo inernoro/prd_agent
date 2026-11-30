@@ -207,8 +207,10 @@ async function verifyMaterialsBeforeGeneration(page, api, original) {
     assert.equal(payload.title, '需求评审的三个习惯');
     assert.equal(await page.locator('#qc-ask').inputValue(), requirement);
     await pickOutput(page, '视频');
+    const narration = verifyNarrationPreview ? (await data(await api(base + '/narration'), 'read deployed narration options')).options : null;
     const film = await stopAtSubmission(page, () => submit.click());
-    assert.deepEqual(film, { ...payload, kind: 'video', ...(receipt.version >= 9 ? { duration: 'auto' } : {}) });
+    const voice = narration ? { profileId: narration.profileId, profileRevision: narration.profileRevision, voiceId: narration.defaultVoiceId, speed: 1 } : undefined;
+    assert.deepEqual(film, { ...payload, kind: 'video', ...(receipt.version >= 9 ? { duration: 'auto' } : {}), ...(voice ? { narration: voice } : {}) });
     receipt.preSubmission = { generatedJobs: 0, sourceSha256: digest(longSource), referenceSha256: digest(imageBytes),
       readable: expectedIds.length, rejected: 2, sourceCharacters: longSource.length, referenceBytes: imageBytes.length,
       referenceCount: [reference, ...extras.filter(item => item.kind === 'image')].length, requestCharacters: requirement.length,
