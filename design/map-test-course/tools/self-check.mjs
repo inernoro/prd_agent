@@ -72,6 +72,9 @@ async function open(screen, theme) {
   for (const a of screen.entryActions ?? []) { try { await frame.click(a, { timeout: 5000 }); } catch { errors.push(`入口动作失败：${a}`); } await page.waitForTimeout(400); }
   try { await frame.waitForSelector(screen.entryReadySelector, { timeout: 8000 }); } catch { errors.push(`未就绪：${screen.entryReadySelector}`); }
   await page.waitForTimeout(600);
+  /* CDS 桥接只认恰好命中一个可见元素的就绪选择器 */
+  const hits = await frame.$$eval(screen.entryReadySelector, els => els.filter(e => e.getClientRects().length > 0).length).catch(() => 0);
+  if (hits !== 1) errors.push(`就绪选择器须恰好命中 1 个可见元素，实际 ${hits}：${screen.entryReadySelector}`);
   return { ctx, page, frame, errors };
 }
 

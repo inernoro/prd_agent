@@ -31,7 +31,7 @@
       "applicable": true
     }
   },
-  "prototypeVersion": 6,
+  "prototypeVersion": 7,
   "date": "2026-11-30",
   "prototype": "dist/index.html",
   "rationale": "思路.md",
@@ -55,7 +55,7 @@
         "light",
         "dark"
       ],
-      "entryReadySelector": "[data-lc-ready=agent-home] [data-lc=mine-row]",
+      "entryReadySelector": "[data-lc-ready=agent-home] [data-tutorial=draft-test]",
       "impl": "/tutorial-agent"
     },
     {
@@ -67,7 +67,7 @@
         "light",
         "dark"
       ],
-      "entryReadySelector": "[data-lc-ready=agent-new] [data-template]",
+      "entryReadySelector": "[data-lc-ready=agent-new] [data-template=tpl-onboarding]",
       "impl": "/tutorial-agent/new"
     },
     {
@@ -262,7 +262,7 @@
         "light",
         "dark"
       ],
-      "entryReadySelector": "[data-lc-ready=agent-new] [data-template]",
+      "entryReadySelector": "[data-lc-ready=agent-new] [data-template=tpl-onboarding]",
       "impl": "/tutorial-agent/new"
     }
   ],

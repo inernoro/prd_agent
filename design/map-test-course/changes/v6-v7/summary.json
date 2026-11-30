@@ -1,0 +1,101 @@
+{
+ "from": {
+  "label": "V6",
+  "version": 6,
+  "commit": "9cdcb316ea35f9e1de50e28ba1f006092f2606d2",
+  "title": "MAP 教程智能体 · 交付说明（V6）"
+ },
+ "to": {
+  "label": "V7",
+  "version": 7,
+  "commit": null,
+  "title": "MAP 教程智能体 · 交付说明（V7）"
+ },
+ "direction": "upgrade",
+ "acceptance": {
+  "added": [],
+  "removed": [],
+  "changed": []
+ },
+ "screens": {
+  "added": [],
+  "removed": [],
+  "changed": []
+ },
+ "docs": {
+  "added": [],
+  "removed": []
+ },
+ "meta": {
+  "prototypeVersion": {
+   "from": 6,
+   "to": 7
+  }
+ },
+ "files": {
+  "added": [],
+  "removed": [],
+  "changed": [
+   {
+    "path": "checks/result.json",
+    "area": "自检"
+   },
+   {
+    "path": "design.json",
+    "area": "其他"
+   },
+   {
+    "path": "dist/index.html",
+    "area": "原型"
+   },
+   {
+    "path": "src/added/pages/learning-course/TutorialAgentPage.tsx",
+    "area": "源码"
+   },
+   {
+    "path": "tools/self-check.mjs",
+    "area": "工具"
+   },
+   {
+    "path": "versions.json",
+    "area": "其他"
+   },
+   {
+    "path": "交付说明.md",
+    "area": "文档"
+   },
+   {
+    "path": "思路.md",
+    "area": "文档"
+   },
+   {
+    "path": "设计文档/源码差异.diff",
+    "area": "文档"
+   },
+   {
+    "path": "设计文档/目标与验收.md",
+    "area": "文档"
+   },
+   {
+    "path": "设计文档/验收计划.md",
+    "area": "文档"
+   }
+  ]
+ },
+ "checks": {
+  "from": {
+   "passed": 38,
+   "total": 38,
+   "failed": []
+  },
+  "to": {
+   "passed": 38,
+   "total": 38,
+   "failed": []
+  }
+ },
+ "source": {
+  "files": 1,
+  "bytes": 1197
+ }
+}

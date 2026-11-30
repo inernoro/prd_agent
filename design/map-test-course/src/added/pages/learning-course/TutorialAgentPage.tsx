@@ -49,7 +49,7 @@ export default function TutorialAgentPage() {
                 <ul className="lc-outline mt-6">
                   {data.mine.map((t, i) => (
                     <li key={t.id}>
-                      <div className="lc-outline-row lc-tut-row" data-lc="mine-row" data-status={t.status === 'published' ? 'done' : undefined}>
+                      <div className="lc-outline-row lc-tut-row" data-lc="mine-row" data-tutorial={t.id} data-status={t.status === 'published' ? 'done' : undefined}>
                         <span className="lc-outline-dot" style={t.status === 'published' ? undefined : { background: TONE_COLOR[DRAFT_STATUS_REGISTRY[t.status].tone] }} />
                         <span className="lc-outline-no">{String(i + 1).padStart(2, '0')}</span>
                         <span className="min-w-0"><span className="block truncate">{t.title}</span><span className="block t-s t-mute truncate">{statusLine(t)}</span></span>
