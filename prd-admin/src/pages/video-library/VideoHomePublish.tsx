@@ -32,7 +32,6 @@ export default function VideoHomePublish({ run, onPublished }: { run: QcRun; onP
     const response = await listMyTeams().finally(() => setLoadingTeams(false));
     if (!response.success) {
       setTeamError(true);
-      setTeamId('');
       return;
     }
     const available = response.data.items;
@@ -43,6 +42,7 @@ export default function VideoHomePublish({ run, onPublished }: { run: QcRun; onP
   };
 
   const save = async () => {
+    if (teamError) return;
     setSaving(true);
     setError('');
     const response = await publishQuickCreationVideoToHome(run.id, teamId || null).finally(() => setSaving(false));
@@ -65,7 +65,7 @@ export default function VideoHomePublish({ run, onPublished }: { run: QcRun; onP
       )}
       {editing ? (
         <div className="space-y-2">
-          {loadingTeams ? <p role="status" className="text-sm text-token-secondary">正在读取可见范围</p> : (
+          {loadingTeams ? <p role="status" className="text-sm text-token-secondary">正在读取可见范围</p> : !teamError && (
             <label className="block text-sm text-token-secondary">
               <span className="mb-1 flex items-center gap-2"><Users size={14} aria-hidden />谁可以预览</span>
               <select value={teamId} onChange={event => setTeamId(event.target.value)} disabled={saving}
@@ -75,10 +75,10 @@ export default function VideoHomePublish({ run, onPublished }: { run: QcRun; onP
               </select>
             </label>
           )}
-          {teamError && <p role="status" className="text-sm text-token-secondary">团队列表暂时没读到。可以<button type="button" className="ml-1 underline" onClick={() => void open()}>重试读取</button>，或发布到自己的首页。</p>}
+          {teamError && <p role="status" className="text-sm text-token-secondary">暂时无法读取可见范围。<button type="button" className="ml-1 underline" onClick={() => void open()}>重新读取</button></p>}
           {error && <p role="alert" className="text-sm text-token-secondary">{error}</p>}
           <div className="flex flex-wrap gap-2">
-            <Button size="sm" variant="primary" onClick={() => void save()} disabled={loadingTeams || saving}>
+            <Button size="sm" variant="primary" onClick={() => void save()} disabled={loadingTeams || teamError || saving}>
               {saving ? '正在发布' : '确认发布到首页'}
             </Button>
             <Button size="sm" variant="ghost" onClick={() => setEditing(false)} disabled={saving}>取消</Button>

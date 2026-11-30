@@ -515,9 +515,11 @@ public sealed partial class DesignArtifactsController
         if (run.QuickCreationVideoHomeAt.HasValue && run.QuickCreationVideoHomeTeamId == teamId)
             return Ok(ApiResponse<object>.Ok(await ToQuickRunAsync(run, ct)));
 
+        var publishedAt = DateTime.UtcNow;
         var update = Builders<DesignArtifactRun>.Update.Set(row => row.QuickCreationVideoHomeTeamId, teamId)
-            .Set(row => row.QuickCreationVideoHomeAt, DateTime.UtcNow);
-        var updated = await _db.DesignArtifactRuns.FindOneAndUpdateAsync(row => row.Id == run.Id && row.UserId == run.UserId,
+            .Set(row => row.QuickCreationVideoHomeAt, publishedAt).Max(row => row.UpdatedAt, publishedAt);
+        var scope = Builders<DesignArtifactRun>.Filter.Where(row => row.Id == run.Id && row.UserId == run.UserId);
+        var updated = await _db.DesignArtifactRuns.FindOneAndUpdateAsync(scope,
             update, new FindOneAndUpdateOptions<DesignArtifactRun> { ReturnDocument = ReturnDocument.After }, ct);
         return updated == null ? NotFound() : Ok(ApiResponse<object>.Ok(await ToQuickRunAsync(updated, ct)));
     }
