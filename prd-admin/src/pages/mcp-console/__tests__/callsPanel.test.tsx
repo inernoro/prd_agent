@@ -3,10 +3,12 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 import { listMcpCalls } from '@/services';
+import { authorizeMcpCall } from '@/services/real/mcpConsole';
 import { McpCallsPanel } from '../McpCallsPanel';
 import type { McpCallLogDto, McpClientDto } from '@/services/contracts/mcpConsole';
 
 vi.mock('@/services', () => ({ listMcpCalls: vi.fn() }));
+vi.mock('@/services/real/mcpConsole', () => ({ authorizeMcpCall: vi.fn() }));
 vi.mock('@/components/ui/PrdLoader', () => ({ PrdLoader: () => <span>正在加载</span> }));
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 let root: Root;
@@ -94,4 +96,27 @@ it('分组内语音每一步也依据业务状态显示，不把已入队的步�
   const steps = [...document.querySelectorAll('code')].filter(node => node.textContent?.startsWith('map_speech_')).map(node => node.parentElement?.textContent);
   expect(steps).toHaveLength(2);
   steps.forEach(text => { expect(text).toContain('还没出结果'); expect(text).not.toContain('成功'); });
+});
+
+it('列表直接显示所需权限和原因，快捷授权只在确认后发送', async () => {
+  const denied = { ...call, status: 'denied', requestedScope: 'document-store:read', authorizationScope: 'document-store:read',
+    permissionDenied: true, errorMessage: '调用时客户端缺少所需权限。' };
+  vi.mocked(listMcpCalls).mockResolvedValueOnce(result([denied])).mockResolvedValueOnce(result([{ ...denied, authorizationScope: null }]));
+  vi.mocked(authorizeMcpCall).mockResolvedValue({ success: true, error: null, data: { keyId: call.keyId, grantedScope: 'document-store:read' } });
+  await mount();
+  expect(document.body.textContent).toContain('所需权限 · document-store:read');
+  expect(document.body.textContent).toContain('调用时客户端缺少所需权限。');
+  expect(document.querySelector('.mcp-event-row')?.getAttribute('aria-expanded')).toBe('false');
+
+  await click('快捷授权');
+  expect(document.querySelector('[role="dialog"]')?.textContent).toContain('历史客户端');
+  expect(authorizeMcpCall).not.toHaveBeenCalled();
+  await click('取消');
+  expect(authorizeMcpCall).not.toHaveBeenCalled();
+
+  await click('快捷授权');
+  await click('确认授权');
+  expect(authorizeMcpCall).toHaveBeenCalledTimes(1);
+  expect(authorizeMcpCall).toHaveBeenCalledWith(call.id, denied.requestedScope);
+  expect(document.querySelector('.mcp-event-actions')).toBeNull();
 });

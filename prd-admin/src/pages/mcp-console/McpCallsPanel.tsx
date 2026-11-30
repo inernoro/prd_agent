@@ -1,13 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, ChevronRight, ExternalLink } from 'lucide-react';
+import { ChevronRight, ExternalLink, ShieldCheck } from 'lucide-react';
+import { Button } from '@/components/design/Button';
+import { Dialog } from '@/components/ui/Dialog';
 import { PrdLoader } from '@/components/ui/PrdLoader';
 import { authorizeMcpCall } from '@/services/real/mcpConsole';
 import { toast } from '@/lib/toast';
 import { listMcpCalls } from '@/services';
-import type { McpCallLogDto, McpClientDto } from '@/services/contracts/mcpConsole';
+import type { McpCallLogDto, McpCapabilityDto, McpClientDto } from '@/services/contracts/mcpConsole';
 import { safeArtifactHref } from './artifactHref';
 import { eventTime, groupCalls, outcomeOf, soloGroup, type CallGroup } from './callGroups';
 import { eventClock } from './eventClock';
+import { accessLabel } from './editAuthorization';
 
 const STATUS_STYLE: Record<string, { label: string; color: string; bg: string; border: string }> = {
   success: {
@@ -44,7 +47,7 @@ const STATUS_STYLE: Record<string, { label: string; color: string; bg: string; b
  */
 const NEXT_STEP: Record<string, string> = {
   denied:
-    '它没这块权限，或者今天的额度用完了。在「客户端」中点击对应的「管理」，检查授权范围和每日额度。',
+    '请根据拦截原因检查客户端的授权或使用额度，再重新发起调用。',
   error: '请根据错误原因检查参数或服务状态；重试写入前先确认是否已产生结果。',
 };
 
@@ -65,6 +68,7 @@ function statusStyle(status: string, artifact: McpCallLogDto['artifact']) {
  */
 export function McpCallsPanel({
   clients,
+  capabilities = [],
   refreshToken = 0,
   initialStatus = '',
   initialKeyId = '',
@@ -73,6 +77,7 @@ export function McpCallsPanel({
   onViewAll,
 }: {
   clients: McpClientDto[];
+  capabilities?: McpCapabilityDto[];
   /** 页面顶部「刷新」每点一次加一。记录列表自己拉自己的数据，不进依赖就永远是旧的。 */
   refreshToken?: number;
   initialStatus?: string;
@@ -100,7 +105,7 @@ export function McpCallsPanel({
   // 回来时不是最新那次就整段丢弃（错误态同理，否则旧请求的失败会盖掉新请求的成功）。
   const loadGenRef = useRef(0);
 
-  // 选中的客户端被吊销/删除之后，它不再出现在 clients 里，而 keyId 还留着 ——
+  // 选中的客户端被删除之后，它不再出现在 clients 里，而 keyId 还留着 ——
   // 受控 <select> 找不到对应 option 时浏览器会显示第一项「全部客户端」，
   // 请求却还带着那个 keyId：**看到的筛选条件和实际在筛的不是一回事**，
   // 而这块面板是审计用的，它一旦开始说谎就不如没有。所以跟着 clients 收回来。
@@ -171,7 +176,7 @@ export function McpCallsPanel({
           <option value="">全部客户端</option>
           {clients.map((c) => (
             <option key={c.keyId} value={c.keyId}>
-              {c.name}
+              {c.name}{!c.isActive ? '（历史）' : ''}
             </option>
           ))}
         </select>
@@ -258,11 +263,12 @@ export function McpCallsPanel({
           )}
         </div>
       ) : (
-        <div className={`flex min-h-0 flex-col gap-2 pr-0.5 ${compact ? '' : 'flex-1 overflow-auto'}`}>
+        <div className={`mcp-call-list flex min-h-0 flex-col gap-2 pr-0.5 ${compact ? '' : 'flex-1 overflow-auto'}`}>
           {groups.map((group) => (
             <EventRow
               key={group.id}
               group={group}
+              capabilities={capabilities}
               compact={compact}
               onAuthorized={() => { void load(); onAuthorized?.(); }}
               expanded={expandedId === group.id}
@@ -276,19 +282,28 @@ export function McpCallsPanel({
   );
 }
 
+function permissionName(capabilities: McpCapabilityDto[], scope: string) {
+  const cap = capabilities.find(capability => capability.readScope === scope || capability.writeScope === scope
+    || capability.tools.some(tool => tool.requiredScope === scope));
+  return cap ? `${cap.title} · ${accessLabel(cap, cap.writeScope === scope ? 'write' : 'read')}` : scope;
+}
+
 function EventRow({
   group,
+  capabilities,
   compact = false,
   onAuthorized,
   expanded,
   onToggle,
 }: {
   group: CallGroup;
+  capabilities: McpCapabilityDto[];
   onAuthorized?: () => void;
   compact?: boolean;
   expanded: boolean;
   onToggle: () => void;
 }) {
+  const [grantOpen, setGrantOpen] = useState(false);
   const [granting, setGranting] = useState(false);
   const [grantError, setGrantError] = useState<string | null>(null);
   const st = statusStyle(group.status, group.artifact);
@@ -298,9 +313,34 @@ function EventRow({
   const bad = group.status === 'error' || group.status === 'denied';
   const href = safeArtifactHref(group.artifact?.url);
   const title = group.first.toolName;
-  const nextStep = group.last.authorizationScope
-    ? '点击「授权」补充该工具所需权限，然后在客户端重新发起调用。'
+  const { authorizationScope, errorMessage, permissionDenied } = group.last;
+  const requestedScope = group.multiStep ? null : group.last.requestedScope ?? authorizationScope;
+  const reason = bad ? errorMessage || (uncertainAudio ? '语音任务结果待核查。'
+    : audioRun ? '语音生成失败，请打开任务历史查看原因。' : '这条记录没有可用的失败原因。') : null;
+  const nextStep = authorizationScope
+    ? '确认授权后，请在客户端重新发起调用。'
+    : permissionDenied ? '请检查客户端现有授权，或联系管理员确认你的账号权限。'
     : uncertainAudio ? '请打开语音任务历史核查上游结果，确认前不要再次提交生成，避免重复计费。' : NEXT_STEP[group.status];
+
+  async function confirmGrant() {
+    if (!authorizationScope || granting) return;
+    setGranting(true);
+    setGrantError(null);
+    try {
+      const result = await authorizeMcpCall(group.last.id, authorizationScope);
+      if (!result.success) {
+        setGrantError('授权未完成，请刷新调用记录后重试。');
+        return;
+      }
+      setGrantOpen(false);
+      toast.success('已授权，可在客户端重新发起调用');
+      onAuthorized?.();
+    } catch {
+      setGrantError('连接中断。请刷新调用记录，确认授权结果。');
+    } finally {
+      setGranting(false);
+    }
+  }
 
   return (
     <div
@@ -327,57 +367,49 @@ function EventRow({
           {eventClock(eventTime(group))}
         </time>
         <span className="mcp-event-client" title={group.first.keyName}>{group.first.keyName}</span>
-        <span className="mcp-event-tool" title={title}>{title}{group.artifact?.title && <small>{group.artifact.title}</small>}</span>
+        <span className="mcp-event-tool">
+          <span className="mcp-event-tool-name" title={title}>{title}</span>
+          {requestedScope && <small>所需权限 · {permissionName(capabilities, requestedScope)}</small>}
+          {reason && <small style={{ color: st.color }}>{reason}</small>}
+          {group.artifact?.title && <small>{group.artifact.title}</small>}
+        </span>
         <span className="mcp-event-kind">{group.multiStep ? `${group.steps.length} 步` : group.imageCount > 0 ? `${group.imageCount} 张图` : group.isWrite ? '写入' : '读取'}</span>
         <span className="mcp-event-duration">{group.elapsedMs > 0 && group.elapsedMs < 1000 ? `${Math.round(group.elapsedMs)}ms` : group.elapsedMs >= 1000 ? `${(group.elapsedMs / 1000).toFixed(1)}s` : '—'}</span>
         <span className="mcp-event-status" style={{ background: st.bg, border: `1px solid ${st.border}`, color: st.color }}>{st.label}</span>
       </button>
+      {(authorizationScope || href) && <div className="mcp-event-actions">
+      {authorizationScope && <Button size="sm" onClick={() => { setGrantError(null); setGrantOpen(true); }}>
+        <ShieldCheck size={14} aria-hidden />快捷授权
+      </Button>}
       {href && (
         <a
           href={href}
           target="_blank"
           rel="noreferrer"
-          className="flex shrink-0 items-center gap-1 py-2.5 pr-3.5 text-[11.5px] font-medium"
+          className="flex shrink-0 items-center gap-1 py-2.5 text-[11.5px] font-medium"
           style={{ color: 'var(--accent-primary)' }}
         >
           <ExternalLink size={12} aria-hidden />
           {audioRun ? '查看语音任务' : '打开'}
         </a>
       )}
+      </div>}
       </div>
 
-      {/* 统一行高；状态始终可见，原因与参数在展开区展示。 */}
-      {bad && expanded && (
-        <div className="flex flex-col gap-1 px-3.5 pb-2.5" style={{ paddingLeft: 46 }}>
-          <span className="flex items-start gap-1.5 text-[12px] leading-relaxed" style={{ color: st.color }}>
-            <AlertTriangle size={12} className="mt-0.5 shrink-0" aria-hidden />
-            {group.last.errorMessage || (uncertainAudio ? '上游结果尚未确认，需要核查任务。' : audioRun ? '语音生成失败，请打开任务历史查看原因。' : '服务端没有留下可读的原因。')}
-            {group.last.authorizationScope && <button className="mcp-authorize" disabled={granting} title={`为此 Key 增加 ${group.last.authorizationScope}`} onClick={async () => {
-              setGranting(true); setGrantError(null);
-              try {
-                const result = await authorizeMcpCall(group.last.id);
-                if (!result.success) throw new Error(result.error?.message || '授权失败');
-                toast.success('已授权，可在客户端重新发起调用'); onAuthorized?.();
-              } catch (error) { setGrantError(error instanceof Error ? error.message : '授权失败，请重试'); }
-              finally { setGranting(false); }
-            }}>{granting ? '授权中…' : '授权'}</button>}
-
-          </span>
-          {grantError && <span role="alert" className="text-[11px]">{grantError}</span>}
-          {nextStep && (
-            <span className="text-[11.5px] leading-relaxed" style={{ color: 'var(--text-muted)' }}>
-              {nextStep}
-            </span>
-          )}
-        </div>
-      )}
+      {authorizationScope && <Dialog open={grantOpen} onOpenChange={open => { if (!granting) setGrantOpen(open); }} title="确认授权"
+        description={`为「${group.last.keyName}」授予「${permissionName(capabilities, authorizationScope)}」。该权限会用于客户端后续的调用。`}
+        content={grantError ? <p role="alert" className="mcp-action-error">{grantError}</p> : undefined}
+        actions={<><Button size="sm" disabled={granting} onClick={() => setGrantOpen(false)}>取消</Button><Button size="sm" variant="primary"
+          disabled={granting} onClick={() => void confirmGrant()}>{granting ? '正在授权…' : '确认授权'}</Button></>} />}
 
       {expanded && (
         <div
           className="flex flex-col gap-2.5 rounded-b-[11px] px-3.5 py-3"
           style={{ background: 'var(--bg-sunken)', borderTop: '1px solid var(--border-faint)' }}
         >
+          {bad && nextStep && <p className="mcp-event-next-step">{nextStep}</p>}
           <DetailRow label="工具" value={group.first.toolName} mono />
+          {requestedScope && <DetailRow label="所需权限" value={requestedScope} mono />}
           <DetailRow label="记录编号" value={group.first.id} mono />
           <DetailRow label="它发过来的参数" value={group.first.argumentsPreview || '（无参数）'} mono />
           {group.artifact?.url && <DetailRow label={audioRun ? '任务历史' : '产物地址'} value={group.artifact.url} mono />}
