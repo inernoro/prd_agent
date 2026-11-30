@@ -15,6 +15,8 @@ const acceptanceOrigins = new Set([
   'https://dsn-1400e277-v6-codex-prd-agent.miduo.org',
   'https://dsn-1400e277-v10-codex-prd-agent.miduo.org',
 ]);
+// 配音预览只验证现有作品与生成前交互，单独限定到 CDS 实际发布的地址。
+if (!generate) acceptanceOrigins.add('https://quick-creation-narration-codex-prd-agent.miduo.org');
 assert.ok(origin.protocol === 'https:' && acceptanceOrigins.has(origin.origin), 'Use an authorized CDS acceptance preview');
 assert.equal(origin.href, origin.origin + '/', 'Use the preview root');
 assert.match(commit, /^[a-f0-9]{40}$/);
