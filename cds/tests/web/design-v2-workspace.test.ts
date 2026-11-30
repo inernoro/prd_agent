@@ -886,11 +886,11 @@ describe('已发布的演示、评论和交付布局', () => {
     });
   }, 20_000);
 
-  it('V-07 深色反馈中退回和严重停滞的文字达到 4.5:1', async () => {
+  it('V-07 深色反馈中退回、严重停滞和不好读的文字达到 4.5:1', async () => {
     const markup = `<main class="dw-workspace"><div class="dr-delivery"><button class="dw-fl-row" aria-current="true" type="button">
       <span class="dw-fl-l2"><span class="dw-fl-stage" data-stage="returned">退回重做</span>
       <span class="dw-fl-stall" data-stall="bad">停了 8 天</span></span>
-    </button></div></main>`;
+    </button><p class="dw-fl-head"><span class="dw-fl-hard">不好读 · 首句过长</span></p></div></main>`;
     const css = await layoutStyles(markup, [...draftHeaderStyles, 'web/src/pages/design-workspace/design-v25.css',
       'web/src/pages/design-workspace/design-v26-record.css']);
     const page = await fixturePage({ colorScheme: 'dark' });
@@ -899,7 +899,7 @@ describe('已发布的演示、评论和交付布局', () => {
       await applyFixtureStyles(page, css);
       await page.screenshot({ animations: 'disabled' });
       const { darkText } = await measureDesignPage(page, 'dark');
-      expect(darkText).toMatchObject({ measured: 2, low: 0 });
+      expect(darkText).toMatchObject({ measured: 3, low: 0 });
       expect(darkText?.lowest).toBeGreaterThanOrEqual(4.5);
     } finally {
       await page.close();
