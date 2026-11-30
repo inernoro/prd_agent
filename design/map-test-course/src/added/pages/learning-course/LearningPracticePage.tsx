@@ -93,7 +93,7 @@ export default function LearningPracticePage() {
   if (error && !practice) {
     return (
       <div className="lc-root h-full min-h-0 flex items-center justify-center">
-        <div className="lc-panel p-6 max-w-md flex flex-col gap-3">
+        <div className="lc-block p-6 max-w-md flex flex-col gap-3">
           <Kicker>练习暂时打不开</Kicker>
           <div className="t-strong">{error}</div>
           <Act tone="primary" onClick={() => navigate(`/learning-center/courses/${courseId}`)}>回到课程</Act>
@@ -107,7 +107,6 @@ export default function LearningPracticePage() {
 
   const skill = SKILL_REGISTRY[practice.skill];
   const words = DECISION_REGISTRY[practice.skill];
-  const SkillIcon = skill.icon;
   const retestFailed = step === 'retest' && pr?.retest && !pr.retest.passed && pr.run?.status === 'done';
   const accepted = Object.values(pr?.decisions ?? {}).filter(d => d === 'accept').length;
 
@@ -225,12 +224,12 @@ export default function LearningPracticePage() {
   }
 
   return (
-    <div className="lc-root h-full min-h-0 flex flex-col gap-4" data-lc-ready="practice" data-practice-id={practice.id}>
-      <header className="lc-panel shrink-0 flex items-center gap-4 px-4 py-2 flex-wrap">
-        <Link to={`/learning-center/courses/${courseId}`} className="lc-link t-meta" data-lc="back-to-course" aria-label="回到课程"><ChevronLeft size={14} /><span className="max-sm:hidden">自动化测试实践</span></Link>
+    <div className="lc-root h-full min-h-0 flex flex-col gap-6" data-lc-ready="practice" data-practice-id={practice.id}>
+      <header className="shrink-0 flex items-center gap-4 flex-wrap pt-2">
+        <Link to={`/learning-center/courses/${courseId}`} className="lc-link" data-lc="back-to-course" aria-label="回到课程"><ChevronLeft size={16} /><span className="max-sm:hidden">自动化测试实践</span></Link>
         <div className="min-w-0 flex-1 flex items-center gap-2">
-          <SkillIcon size={16} className="shrink-0" style={{ color: 'var(--ink-2)' }} />
-          <h1 className="t-strong truncate">练习：{practice.title}</h1>
+          <span className="t-s t-mute shrink-0">练习 · {skill.label}</span>
+          <h1 className="t-l truncate">{practice.title}</h1>
         </div>
         {isMobile ? (
           <span className="t-meta t-mute" data-lc="stepper-compact">{step === 'done' ? '已完成' : `第 ${PRACTICE_STEPS.findIndex(s => s.key === step) + 1}/${PRACTICE_STEPS.length} 步 · ${PRACTICE_STEPS.find(s => s.key === step)?.label}`}</span>
@@ -238,9 +237,9 @@ export default function LearningPracticePage() {
       </header>
 
       {isMobile && (
-        <div className="lc-panel shrink-0 grid grid-cols-2 p-1 gap-1" role="tablist" aria-label="练习页面切换">
+        <div className="lc-tabs shrink-0" role="tablist" aria-label="练习页面切换">
           {(['task', 'bench'] as const).map(k => (
-            <button key={k} type="button" role="tab" aria-selected={pane === k} className="lc-tool" aria-pressed={pane === k} onClick={() => setPane(k)}>
+            <button key={k} type="button" role="tab" aria-selected={pane === k} className="lc-tab" aria-pressed={pane === k} onClick={() => setPane(k)}>
               {k === 'task' ? '这一步' : `${practice.subject.kind === 'code' ? '代码' : '截图'} · ${findings.length} 处标注`}
             </button>
           ))}
@@ -254,12 +253,12 @@ export default function LearningPracticePage() {
           </div>
         )}
         {(!isMobile || pane === 'task') && (
-          <aside className="lc-panel lc-console" aria-label="当前步骤" data-tour-id="practice-step-panel">
-            <div className="lc-scroll flex-1 px-5 py-5">
+          <aside className="lc-console" aria-label="当前步骤" data-tour-id="practice-step-panel">
+            <div className="lc-scroll flex-1 pr-2">
               {error && <p className="mb-4 pl-3" style={{ borderLeft: '2px solid var(--fail)', color: 'var(--fail)' }} role="alert">{error}。已保存你的进度，可以再试一次。</p>}
               {body}
             </div>
-            {dock && <div className="lc-dock">{dock}</div>}
+            {dock && <div className="pt-4 mt-2" style={{ borderTop: '1px solid var(--line)' }}>{dock}</div>}
           </aside>
         )}
       </div>

@@ -160,7 +160,7 @@ export function summaryOf(course: Course): CourseSummary {
   const next = course.lessons.find(l => l.status !== 'done');
   return {
     id: course.id, title: course.title, subtitle: course.subtitle, wip: course.wip, level: '入门到实战',
-    lessonCount: course.lessons.length, lessonShortTitles: course.lessons.map(l => l.title.split('：')[0]), minutes: course.lessons.reduce((s, l) => s + l.minutes, 0), coverUrl: courseCover,
+    lessonCount: course.lessons.length, lessons: course.lessons.map(l => ({ id: l.id, shortTitle: l.title.split('：')[0] })), minutes: course.lessons.reduce((s, l) => s + l.minutes, 0), coverUrl: courseCover,
     progress: { lessonsDone: course.lessons.filter(l => l.status === 'done').length, practicesDone: course.practices.filter(p => p.status === 'done').length, nextLessonId: next?.id, nextLessonTitle: next ? `第 ${next.index} 课` : undefined },
   };
 }

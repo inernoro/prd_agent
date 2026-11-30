@@ -37,7 +37,7 @@ function CodeView({ practice, findings, decisions, selected, onSelect, showFixes
   return (
     <div className="flex flex-col h-full min-h-0">
       <div className="lc-object-head overflow-x-auto shrink-0" style={{ scrollbarWidth: 'none' }}>
-        <span className="lc-kicker shrink-0">被检物</span>
+        <span className="shrink-0">待检查</span>
         {files.map((f, i) => (
           <button key={f.path} type="button" className="lc-file" aria-current={i === fileIdx} onClick={() => setFileIdx(i)} data-qc-touch-exempt>{f.path}</button>
         ))}
@@ -87,7 +87,7 @@ function VisualView({ practice, findings, decisions, selected, onSelect, showFix
   return (
     <div className="flex flex-col h-full min-h-0 p-4 gap-3" data-lc="visual-view">
       <div className="flex items-center gap-2 flex-wrap shrink-0">
-        <span className="lc-kicker">被检物</span>
+        <span className="t-xs t-mute">待检查</span>
         <div className="flex gap-1" role="group" aria-label="对照方式">
           <button type="button" className="lc-tool" aria-pressed={mode === 'side'} onClick={() => setMode('side')}><Columns2 size={14} />并排</button>
           <button type="button" className="lc-tool" aria-pressed={mode === 'overlay'} onClick={() => setMode('overlay')}><Layers size={14} />叠加</button>
@@ -137,7 +137,7 @@ export interface WorkbenchProps {
 export function PracticeWorkbench(props: WorkbenchProps) {
   const { practice } = props;
   return (
-    <div className="lc-panel lc-object h-full" data-tour-id="practice-workbench">
+    <div className="lc-block lc-object h-full" data-tour-id="practice-workbench">
       {practice.subject.kind === 'code'
         ? <CodeView {...props} practice={practice as Practice & { subject: { kind: 'code' } }} />
         : <VisualView {...props} practice={practice as Practice & { subject: { kind: 'visual' } }} />}

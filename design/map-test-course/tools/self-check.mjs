@@ -155,10 +155,10 @@ await flow('A-15', 'lesson-no-video', 'light', async f => {
   return { pass: p1 === '第 4 / 8 页' && visible && p2 === '第 5 / 8 页' && hint && href.startsWith('data:application/pdf'), note: `打开「${p1}」且第 4 页在视口内；下一页「${p2}」，提示本课页码与「回到本课」；下载链接 ${href}…` };
 });
 await flow('A-16', 'lesson-article', 'light', async f => {
-  await f.$eval('[data-lc=article]', el => el.scrollTo({ top: el.scrollHeight }));
+  await f.$eval('[data-lc=article-end]', el => el.scrollIntoView({ block: 'center' }));
   await wait(700);
   const fin = await f.$eval('[data-lc=article-end]', el => el.dataset.finished);
-  return { pass: fin === 'true', note: `滚到底部后 data-finished=${fin}，文末显示「本篇已读完，进度已记下」` };
+  return { pass: fin === 'true', note: `滚动到文末后 data-finished=${fin}，文末显示「本篇已读完，进度已记下」` };
 });
 await flow('A-19', 'lesson-article', 'dark', async f => {
   const before = await f.evaluate(() => document.querySelector('[data-lc=course-progress]').innerText.match(/已学\s*(\d)\/5/)?.[1]);
@@ -177,8 +177,8 @@ await flow('A-18', 'lesson-article', 'light', async f => {
   return { pass: pressed === 'true', note: `用地址 ?lesson=l1&media=article 打开即为第 1 课图文（aria-pressed=${pressed}）；切换时写回同两个参数` };
 });
 await flow('A-20', 'lesson-pdf', 'light', async f => {
-  const lazy = await f.$$eval('.lc-thumb img', imgs => imgs.every(i => i.loading === 'lazy'));
-  return { pass: lazy, note: `缩略图 ${lazy ? '全部' : '未全部'} loading=lazy；视频 preload=metadata（见 VideoLesson.tsx）` };
+  const lazy = await f.$$eval('[data-page] img', imgs => imgs.length > 0 && imgs.every(i => i.loading === 'lazy'));
+  return { pass: lazy, note: `教材页图 ${lazy ? '全部' : '未全部'} loading=lazy；视频 preload=metadata（见 VideoLesson.tsx）` };
 });
 await flow('A-08', 'practice-review', 'light', async f => {
   const t = await f.evaluate(() => document.body.innerText);
@@ -288,10 +288,10 @@ const measure = {
   'A-07': { pass: navOk && every(S('center'), s => s.wipBadge) && every(S('lesson-video'), s => s.wipBadge), note: 'navRegistry 有课程与练习两条路由；课程数据 wip: true，课程卡与课程页顶栏显示「试运行」' },
   'A-10': { pass: svcOk && pagesUseSuccess >= 3, note: `learningCourses.ts 全部经 apiRequest（无裸 fetch）；${pagesUseSuccess} 个页面文件按 res.success 分支、错误取 res.error?.message` },
 };
-const SCALE = new Set(['12px', '14px', '16px', '20px', '28px']);
-const typeBad = screens.filter(s => s.type.sizes.length > 6 || s.type.weights.some(w => !['400', '600'].includes(w)) || s.type.sans.some(x => !SCALE.has(x)));
+const SCALE = new Set(['13px', '14px', '16px', '24px', '40px']);
+const typeBad = screens.filter(s => s.type.sizes.length > 5 || s.type.weights.some(w => !['400', '600'].includes(w)) || s.type.sans.some(x => !SCALE.has(x)));
 const maxSizes = Math.max(...screens.map(s => s.type.sizes.length));
-measure['A-41'] = { pass: typeBad.length === 0, note: typeBad.length ? typeBad.map(s => `${s.id}/${s.theme}：字号 ${s.type.sizes.join('、')}；字重 ${s.type.weights.join('、')}`).join('；') : `${screens.length} 次打开：正文字号全部落在 12 / 14 / 16 / 20 / 28，代码 13；每屏最多 ${maxSizes} 种字号；字重只有 400 / 600` };
+measure['A-41'] = { pass: typeBad.length === 0, note: typeBad.length ? typeBad.map(s => `${s.id}/${s.theme}：字号 ${s.type.sizes.join('、')}；字重 ${s.type.weights.join('、')}`).join('；') : `${screens.length} 次打开：字号全部落在 13 / 14 / 16 / 24 / 40（与 Next.js Learn 实测刻度一致，代码 13）；每屏最多 ${maxSizes} 种字号；字重只有 400 / 600` };
 for (const [id, r] of Object.entries(flows)) measure[id] = r;
 const errorsTotal = screens.reduce((n, s) => n + s.errors.length, 0);
 const primaryNote = [...new Set(screens.filter(s => s.viewport === 'desktop').map(s => `${s.id}：${s.primaries.join('、') || '无'}`))].join('；');

@@ -2,42 +2,44 @@ import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ArrowRight } from 'lucide-react';
 import { listCourses } from '@/services/real/learningCourses';
+import { Act } from './primitives';
 import type { CourseSummary } from './types';
 import './learningCourse.css';
 
-/* 学习中心的「课程」区：每门课一张卡，路线标出学到哪、下一课是哪。 */
+/* 学习中心的「课程」区：左边课程名、一句说明与开始按钮，右边课程目录（灰色编号，下一课一个圆点）。 */
 export function CourseShelf() {
   const navigate = useNavigate();
   const [items, setItems] = useState<CourseSummary[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => { void listCourses().then(res => (res.success ? setItems(res.data.items) : setError(res.error?.message ?? '课程列表没有加载出来'))); }, []);
 
-  if (error) return <div className="t-meta" style={{ color: 'var(--text-muted)' }}>课程暂时没加载出来（{error}），稍后刷新即可，短教程不受影响。</div>;
+  if (error) return <div className="t-xs" style={{ color: 'var(--text-muted)' }}>课程暂时没加载出来（{error}），稍后刷新即可，短教程不受影响。</div>;
   if (!items?.length) return null;
+  const go = (c: CourseSummary, lessonId?: string) => navigate(`/learning-center/courses/${encodeURIComponent(c.id)}${lessonId ? `?lesson=${encodeURIComponent(lessonId)}` : ''}`);
   return (
     <section className="lc-root flex flex-col gap-3" data-tour-id="learning-courses" data-lc-ready="center" aria-label="课程">
-      <div className="flex items-baseline gap-3"><h2 className="t-strong">课程</h2><span className="t-meta t-mute">成体系地学一项技能，视频、PDF 教材、图文任选，配动手练习</span></div>
       {items.map(c => {
-        const nextIdx = c.progress.nextLessonId ? Number(c.progress.nextLessonId.replace(/\D/g, '')) - 1 : c.lessonCount;
+        const nextIdx = c.lessons.findIndex(l => l.id === c.progress.nextLessonId);
         return (
-          <button key={c.id} type="button" className="lc-banner" data-lc="course-card"
-            onClick={() => navigate(`/learning-center/courses/${encodeURIComponent(c.id)}${c.progress.nextLessonId ? `?lesson=${encodeURIComponent(c.progress.nextLessonId)}` : ''}`)}>
-            <span className="flex items-end justify-between gap-4 flex-wrap">
-              <span className="min-w-0">
-                <span className="flex items-center gap-3"><span className="t-title t-strong">{c.title}</span>{c.wip && <span className="t-meta t-mute px-2 rounded-[6px]" style={{ border: '1px solid var(--line-2)' }}>试运行</span>}</span>
-                <span className="block t-mute mt-1">{c.subtitle}</span>
-              </span>
-              <span className="t-meta t-mute lc-num">{c.lessonCount} 课 · 约 {c.minutes} 分钟 · 练习完成 {c.progress.practicesDone} 次</span>
-            </span>
-            <span className="lc-mini-metro" style={{ ['--n' as string]: c.lessonCount }}>
-              {Array.from({ length: c.lessonCount }, (_, i) => (
-                <span key={i} className="lc-mini-stop" data-done={i < c.progress.lessonsDone} data-next={i === nextIdx}><i />{c.lessonShortTitles[i] ?? `第 ${i + 1} 课`}</span>
+          <div key={c.id} className="lc-banner">
+            <div className="flex flex-col items-start gap-4">
+              <span className="t-s t-mute">课程 · {c.lessonCount} 课 · 约 {c.minutes} 分钟{c.wip ? ' · 试运行' : ''}</span>
+              <h2 className="t-xl">{c.title}</h2>
+              <p className="t-mute">{c.subtitle}</p>
+              <Act tone="primary" data-lc="course-card" onClick={() => go(c, c.progress.nextLessonId)}>
+                {c.progress.lessonsDone > 0 ? '继续学习' : '开始学习'}<ArrowRight size={16} />
+              </Act>
+            </div>
+            <ul className="lc-outline">
+              {c.lessons.map((l, i) => (
+                <li key={l.id}>
+                  <button type="button" className="lc-outline-row" aria-current={i === nextIdx} data-status={i < c.progress.lessonsDone ? 'done' : undefined} onClick={() => go(c, l.id)}>
+                    <span className="lc-outline-dot" /><span className="lc-outline-no">{String(i + 1).padStart(2, '0')}</span><span className="truncate">{l.shortTitle}</span><span />
+                  </button>
+                </li>
               ))}
-            </span>
-            <span className="flex items-center justify-end gap-1.5 t-strong" style={{ color: 'var(--hi)' }}>
-              {c.progress.lessonsDone > 0 ? '继续' : '开始'}{c.progress.nextLessonTitle ? `：${c.progress.nextLessonTitle}` : ''}<ArrowRight size={15} />
-            </span>
-          </button>
+            </ul>
+          </div>
         );
       })}
     </section>

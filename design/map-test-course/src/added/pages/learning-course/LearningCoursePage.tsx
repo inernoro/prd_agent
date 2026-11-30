@@ -1,10 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { ArrowLeft, ArrowRight, CheckCircle2, ChevronLeft, RefreshCw } from 'lucide-react';
-import { useIsMobile } from '@/hooks/useBreakpoint';
+import { ArrowLeft, ArrowRight, Check, ChevronLeft, List, RefreshCw } from 'lucide-react';
 import { getCourse, saveLessonProgress } from '@/services/real/learningCourses';
 import { ArticleLesson } from './ArticleLesson';
-import { CourseMetro } from './CourseMetro';
 import { PdfLesson } from './PdfLesson';
 import { PracticeTicket } from './PracticeTicket';
 import { Act, SheetSkeleton } from './primitives';
@@ -16,19 +14,19 @@ import './learningCourse.css';
 function unitOf(lesson: Lesson, kind: LessonMediaKind): string | null {
   const m = lesson.media;
   if (kind === 'video') return m.video ? MEDIA_REGISTRY.video.unit(m.video.durationSec) : null;
-  if (kind === 'pdf') return m.pdf ? `P${m.pdf.lessonRange[0]}${m.pdf.lessonRange[1] > m.pdf.lessonRange[0] ? `–${m.pdf.lessonRange[1]}` : ''}` : null;
+  if (kind === 'pdf') return m.pdf ? `第 ${m.pdf.lessonRange[0]}${m.pdf.lessonRange[1] > m.pdf.lessonRange[0] ? `–${m.pdf.lessonRange[1]}` : ''} 页` : null;
   return m.article ? `${m.article.readMinutes} 分钟` : null;
 }
 
-/* 课程页（检验台）：上面是课程路线，下面是书桌——主舞台放这一课的材料，伴读栏跟着材料变。
- * 地址记住当前课与材料（?lesson=&media=），刷新或分享后回到同一处。 */
+/* 课程页：像读一本书的一章。单栏居中——章节头、本课要点、材料（视频 / PDF / 图文任选）、章末练习、全部课程；
+ * 底部悬浮条随时显示当前第几课、进度与上下课。地址记住当前课与材料（?lesson=&media=）。 */
 export default function LearningCoursePage() {
   const { courseId = '' } = useParams();
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
-  const isMobile = useIsMobile();
   const [course, setCourse] = useState<Course | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [outlineOpen, setOutlineOpen] = useState(false);
 
   const load = useCallback(async () => {
     setError(null);
@@ -53,6 +51,8 @@ export default function LearningCoursePage() {
     if (next.lesson) { p.set('lesson', next.lesson); p.delete('media'); }
     if (next.media) p.set('media', next.media);
     setParams(p);
+    setOutlineOpen(false);
+    if (next.lesson) document.querySelector('[data-lc-ready=course]')?.scrollTo({ top: 0, behavior: 'smooth' });
   };
   const report = useCallback(async (body: { media: LessonMediaKind; positionSec?: number; page?: number; completed?: boolean }) => {
     if (!course || !lesson) return;
@@ -65,12 +65,11 @@ export default function LearningCoursePage() {
 
   if (error) {
     return (
-      <div className="lc-root h-full min-h-0 flex items-center justify-center">
-        <div className="lc-panel p-6 max-w-md flex flex-col gap-3">
-          <div className="t-meta t-mute">课程暂时打不开</div>
-          <div className="t-strong">{error}</div>
-          <div className="t-ui lc-ink2">你的学习进度已保存在服务端，重新加载即可接着学。</div>
-          <Act tone="primary" onClick={() => void load()}><RefreshCw size={15} />重新加载</Act>
+      <div className="lc-root h-full min-h-0">
+        <div className="lc-col pt-16 flex flex-col items-start gap-4">
+          <h1 className="t-l">课程暂时打不开</h1>
+          <p className="t-mute">{error}。你的学习进度已保存在服务端，重新加载即可接着学。</p>
+          <Act tone="primary" onClick={() => void load()}><RefreshCw size={16} />重新加载</Act>
         </div>
       </div>
     );
@@ -84,58 +83,91 @@ export default function LearningCoursePage() {
   const prev = course.lessons[idx - 1];
   const next = course.lessons[idx + 1];
 
-  const head = (
-    <div className="lc-sheet-head">
-      <div className="t-meta t-mute flex items-center gap-2">
-        第 {lesson.index} 课 · {lesson.minutes} 分钟
-        {lesson.status === 'done' && <span className="inline-flex items-center gap-1" style={{ color: 'var(--pass)' }}><CheckCircle2 size={12} />已学完</span>}
-      </div>
-      <h2 className="t-title mt-1">{lesson.title}</h2>
-      <div className="lc-ruler" role="group" aria-label="学习材料" data-tour-id="course-media-switch">
-        {MEDIA_ORDER.map(kind => {
-          const unit = unitOf(lesson, kind);
-          return (
-            <button key={kind} type="button" className="lc-ruler-tab" aria-pressed={media === kind} disabled={!unit} title={unit ? undefined : lesson.missingReason?.[kind] ?? '本课没有这类材料'} data-lc={`media-${kind}`} onClick={() => pick({ media: kind })}>
-              {MEDIA_REGISTRY[kind].label}<span className="lc-unit t-mute">{unit ?? '无'}</span>
-            </button>
-          );
-        })}
-      </div>
-    </div>
-  );
-  const ticket = <PracticeTicket key={lesson.id} practices={course.practices} suggestedId={lesson.practiceIds[0]} onStart={openPractice} />;
-  const common = { head, keyPoints: lesson.keyPoints, ticket };
-
   return (
-    <div className={`lc-root h-full min-h-0 flex flex-col gap-3 ${isMobile ? 'lc-mobile lc-scroll' : ''}`} data-lc-ready="course">
-      <header className="lc-panel lc-head shrink-0">
-        <Link to="/learning-center" className="lc-link t-meta" data-lc="back-center" aria-label="回到学习中心"><ChevronLeft size={14} />学习中心</Link>
-        <div className={`flex gap-4 ${isMobile ? 'flex-col' : 'items-end justify-between'}`}>
-          <div className="min-w-0">
-            <div className="flex items-center gap-3 flex-wrap">
-              <h1 className="t-display">{course.title}</h1>
-              {course.wip && <span className="t-meta t-mute px-2 rounded-[6px]" style={{ border: '1px solid var(--line-2)' }}>试运行</span>}
-            </div>
-            {!isMobile && <p className="t-mute mt-1">{course.subtitle}</p>}
-          </div>
-          <div className="flex items-center gap-4 t-meta t-mute lc-num shrink-0" data-lc="course-progress">
-            <span>已学 {done}/{course.lessons.length} 课</span>
-            <span>练习 {practicesDone}/{course.practices.length}</span>
-            <span>约 {minutes} 分钟</span>
-            {!isMobile && <span className="flex items-center">
-              <Act tone="ghost" disabled={!prev} onClick={() => prev && pick({ lesson: prev.id })} aria-label="上一课"><ArrowLeft size={15} /></Act>
-              <Act tone="ghost" disabled={!next} onClick={() => next && pick({ lesson: next.id })} aria-label="下一课"><ArrowRight size={15} /></Act>
-            </span>}
-          </div>
+    <div className="lc-root lc-scroll h-full" data-lc-ready="course">
+      <div className="lc-col pb-6">
+        <div className="flex items-center gap-3 flex-wrap pt-2">
+          <Link to="/learning-center" className="lc-link" data-lc="back-center"><ChevronLeft size={16} />学习中心</Link>
+          <span className="t-s t-mute">/</span>
+          <span className="t-s">{course.title}</span>
+          {course.wip && <span className="t-xs t-mute px-2 rounded-full" style={{ border: '1px solid var(--line)' }}>试运行</span>}
+          <span className="flex-1" />
+          <span className="t-s t-mute lc-num" data-lc="course-progress">已学 {done}/{course.lessons.length} 课 · 练习 {practicesDone}/{course.practices.length} · 约 {minutes} 分钟</span>
         </div>
-        <CourseMetro course={course} activeId={lesson.id} onLesson={l => pick({ lesson: l.id })} />
-      </header>
 
-      <div className={isMobile ? 'flex flex-col' : 'flex-1 min-h-0 flex flex-col'} key={`${lesson.id}-${media}`}>
-        {media === 'video' && lesson.media.video && <VideoLesson {...common} video={lesson.media.video} onProgress={(sec, completed) => void report({ media: 'video', positionSec: sec, completed })} />}
-        {media === 'pdf' && lesson.media.pdf && <PdfLesson {...common} pdf={lesson.media.pdf} onPage={page => void report({ media: 'pdf', page })} />}
-        {media === 'article' && lesson.media.article && <ArticleLesson {...common} article={lesson.media.article} onFinished={() => void report({ media: 'article', completed: true })} />}
+        <header className="lc-chapter">
+          <span className="lc-chapter-no lc-num" data-done={lesson.status === 'done'} aria-hidden>{lesson.status === 'done' ? <Check size={32} /> : lesson.index}</span>
+          <div className="min-w-0">
+            <div className="t-s t-mute">第 {lesson.index} 课 · {lesson.minutes} 分钟{lesson.status === 'done' ? ' · 已学完' : ''}</div>
+            <h1 className="t-xl">{lesson.title}</h1>
+          </div>
+        </header>
+
+        <p className="t-mute mt-6">{lesson.summary}</p>
+        <ul className="mt-4 flex flex-col gap-1" style={{ listStyle: 'disc', paddingLeft: 22 }} aria-label="本课要点">
+          {lesson.keyPoints.map(k => <li key={k}>{k}</li>)}
+        </ul>
+
+        <div className="lc-tabs mt-10" role="group" aria-label="学习材料" data-tour-id="course-media-switch">
+          {MEDIA_ORDER.map(kind => {
+            const unit = unitOf(lesson, kind);
+            return (
+              <button key={kind} type="button" className="lc-tab" aria-pressed={media === kind} disabled={!unit} title={unit ? undefined : lesson.missingReason?.[kind] ?? '本课没有这类材料'} data-lc={`media-${kind}`} onClick={() => pick({ media: kind })}>
+                {MEDIA_REGISTRY[kind].label}<span className="lc-unit">{unit ?? '无'}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="mt-6" key={`${lesson.id}-${media}`}>
+          {media === 'video' && lesson.media.video && <VideoLesson video={lesson.media.video} onProgress={(sec, completed) => void report({ media: 'video', positionSec: sec, completed })} />}
+          {media === 'pdf' && lesson.media.pdf && <PdfLesson pdf={lesson.media.pdf} onPage={page => void report({ media: 'pdf', page })} />}
+          {media === 'article' && lesson.media.article && <ArticleLesson article={lesson.media.article} onFinished={() => void report({ media: 'article', completed: true })} />}
+        </div>
+
+        <PracticeTicket key={lesson.id} practices={course.practices} suggestedId={lesson.practiceIds[0]} onStart={openPractice} />
+
+        <section className="lc-sec" aria-label="全部课程" data-tour-id="course-lessons">
+          <h2 className="t-l">全部课程</h2>
+          <ul className="lc-outline mt-6">
+            {course.lessons.map(l => (
+              <li key={l.id}>
+                <button type="button" className="lc-outline-row" aria-current={l.id === lesson.id} data-status={l.status} data-lc="lesson-row" data-lesson={l.id} onClick={() => pick({ lesson: l.id })}>
+                  <span className="lc-outline-dot" />
+                  <span className="lc-outline-no">{String(l.index).padStart(2, '0')}</span>
+                  <span className="truncate">{l.title}</span>
+                  <span className="t-s t-mute pr-2">{l.status === 'done' ? '已学完' : `${l.minutes} 分钟`}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
       </div>
+
+      <div className="lc-dockbar" role="navigation" aria-label="课程进度">
+        <button type="button" className="lc-tool" aria-label="打开课程目录" aria-expanded={outlineOpen} onClick={() => setOutlineOpen(o => !o)} data-lc="open-outline"><List size={18} /></button>
+        <span className="lc-sep" aria-hidden />
+        <div className="min-w-0 flex-1">
+          <div className="t-xs t-mute whitespace-nowrap lc-num">第 {lesson.index}/{course.lessons.length} 课</div>
+          <div className="t-s truncate" style={{ color: 'var(--ink)' }}>{lesson.title.split('：')[0]}</div>
+        </div>
+        <Act tone="ghost" disabled={!prev} onClick={() => prev && pick({ lesson: prev.id })} aria-label="上一课"><ArrowLeft size={16} /></Act>
+        <Act disabled={!next} onClick={() => next && pick({ lesson: next.id })} aria-label="下一课">下一课<ArrowRight size={16} /></Act>
+        {outlineOpen && (
+          <div className="lc-pop">
+            <ul className="lc-outline">
+              {course.lessons.map(l => (
+                <li key={l.id}>
+                  <button type="button" className="lc-outline-row" aria-current={l.id === lesson.id} data-status={l.status} data-lc="outline-pop-row" onClick={() => pick({ lesson: l.id })}>
+                    <span className="lc-outline-dot" /><span className="lc-outline-no">{String(l.index).padStart(2, '0')}</span><span className="truncate">{l.title}</span><span />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+      </div>
+      <div style={{ height: 24 }} />
     </div>
   );
 }

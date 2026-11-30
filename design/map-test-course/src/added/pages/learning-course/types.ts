@@ -10,8 +10,8 @@ export interface CourseSummary {
   title: string;
   subtitle: string;
   lessonCount: number;
-  /** 每课的短名，课程卡的迷你路线用 */
-  lessonShortTitles: string[];
+  /** 每课的编号与短名，课程卡的目录用 */
+  lessons: { id: string; shortTitle: string }[];
   minutes: number;
   level: string;
   /** 试运行：真人验收前为 true，学习中心课程卡显示「试运行」 */
