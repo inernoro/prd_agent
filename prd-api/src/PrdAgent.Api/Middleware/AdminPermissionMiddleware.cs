@@ -79,19 +79,16 @@ public sealed class AdminPermissionMiddleware
         return false;
     }
 
-    // 历史 .write 权限也用于设计创作。由网页托管 .read 升级的凭证只获得托管管理权。
-    private static async Task<bool> AllowsSharedWebWriteAsync(HttpContext context, string permission, string path,
-        IAdminPermissionService permissionService)
+    // 分享期限和范围由 MCP 使用会核查私有资料的开放端点。
+    private static bool UsesNativeShareSettings(PathString path, string method)
     {
-        if (permission != AdminPermissionCatalog.WebPagesWrite || McpDestructiveActions.IsHostedSiteManagementPath(path))
-            return true;
+        if (!path.StartsWithSegments("/api/web-pages/shares", StringComparison.OrdinalIgnoreCase, out var remaining))
+            return false;
 
-        var owner = context.User.FindFirst("boundUserId")?.Value;
-        if (string.IsNullOrEmpty(owner)) return false;
-        var permissions = await permissionService.GetEffectivePermissionsAsync(owner,
-            owner == AdminPermissionCatalog.RootUserId, context.RequestAborted);
-        return permissions.Contains(AdminPermissionCatalog.Super, StringComparer.OrdinalIgnoreCase)
-            || permissions.Contains(AdminPermissionCatalog.WebPagesWrite, StringComparer.OrdinalIgnoreCase);
+        var parts = (remaining.Value ?? string.Empty).Trim('/').Split('/');
+        return parts[0].Length > 0 && ((HttpMethods.IsPatch(method) && parts.Length == 1)
+            || (HttpMethods.IsPost(method) && parts.Length == 2
+                && string.Equals(parts[1], "renew", StringComparison.OrdinalIgnoreCase)));
     }
 
     internal static bool HasDefectShareScopeGrant(
@@ -181,6 +178,16 @@ public sealed class AdminPermissionMiddleware
             return;
         }
 
+        if (isAgentKey && UsesNativeShareSettings(context.Request.Path, method))
+        {
+            context.Response.StatusCode = StatusCodes.Status403Forbidden;
+            context.Response.ContentType = "application/json; charset=utf-8";
+            var response = ApiResponse<object>.Fail(ErrorCodes.PERMISSION_DENIED,
+                "请用 map_web_update_share 或 map_web_renew_share 管理分享设置");
+            await context.Response.WriteAsync(JsonSerializer.Serialize(response, _jsonOptions));
+            return;
+        }
+
         // 使用扫描器获取所需权限
         var required = _scanner.GetRequiredPermission(path, method);
 
@@ -211,8 +218,10 @@ public sealed class AdminPermissionMiddleware
         // scope "a:b"（冒号）精确满足 admin 权限 "a.b"（点分），不跨资源泄漏。
         if (isAgentKey)
         {
-            if ((HasScopeGrant(context, required)
-                    && await AllowsSharedWebWriteAsync(context, required, path, permissionService))
+            var moduleAllowsWrite = !string.Equals(required, AdminPermissionCatalog.WebPagesWrite, StringComparison.OrdinalIgnoreCase)
+                || McpDestructiveActions.IsHostedSiteManagementPath(path)
+                || context.User.HasClaim(Authentication.ApiKeyAuthenticationHandler.DesignWriteClaim, "1");
+            if ((moduleAllowsWrite && HasScopeGrant(context, required))
                 || HasDefectShareScopeGrant(context, required, path, method))
             {
                 // 仅在通过 scope 门禁后，才把 owner 身份(sub)注入到本次请求的 principal，

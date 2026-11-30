@@ -9,6 +9,7 @@ using MongoDB.Bson.Serialization;
 using MongoDB.Driver;
 using Moq;
 using PrdAgent.Api.Controllers.Api;
+using PrdAgent.Api.Authentication;
 using PrdAgent.Api.Mcp;
 using PrdAgent.Core.Interfaces;
 using PrdAgent.Core.Models;
@@ -43,6 +44,22 @@ public sealed class McpWebHostingPermissionTests
         McpCapabilityCatalog.EffectiveScopesForKey(key, [AdminPermissionCatalog.Access], now)
             .ShouldNotContain(McpCapabilityCatalog.ScopeWebPagesWrite);
         McpCapabilityCatalog.AllScopes.ShouldNotContain(McpCapabilityCatalog.ScopeWebPagesPublish);
+    }
+
+    [Theory]
+    [InlineData(false, McpCapabilityCatalog.ScopeWebPagesRead, AdminPermissionCatalog.WebPagesWrite, false)]
+    [InlineData(false, McpCapabilityCatalog.ScopeWebPagesWrite, AdminPermissionCatalog.WebPagesWrite, true)]
+    [InlineData(false, McpCapabilityCatalog.ScopeWebPagesWrite, AdminPermissionCatalog.WebPagesRead, false)]
+    [InlineData(true, McpCapabilityCatalog.ScopeWebPagesRead, AdminPermissionCatalog.WebPagesWrite, true)]
+    public void 只读迁移不为已有手动密钥附加设计写入权限(
+        bool autoScope, string storedScope, string ownerPermission, bool designWrite)
+    {
+        string[] scopes = [storedScope];
+        string[] permissions = [AdminPermissionCatalog.Access, ownerPermission];
+        var effective = McpCapabilityCatalog.EffectiveScopesFor(
+            autoScope ? AgentApiKeyScopeMode.Auto : AgentApiKeyScopeMode.Manual, scopes, permissions);
+        effective.ShouldContain(McpCapabilityCatalog.ScopeWebPagesWrite);
+        ApiKeyAuthenticationHandler.AllowsDesignWrite(autoScope, scopes, effective, permissions).ShouldBe(designWrite);
     }
 
     [Fact]

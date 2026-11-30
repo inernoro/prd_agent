@@ -10,6 +10,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using PrdAgent.Api.Controllers.Api;
+using PrdAgent.Api.Authentication;
 using PrdAgent.Api.Middleware;
 using PrdAgent.Api.Mcp;
 using PrdAgent.Api.Services;
@@ -29,18 +30,18 @@ public class AdminPermissionMiddlewareTests
     [InlineData("DELETE", "/api/web-pages/s", false, false, false)]
     [InlineData("PUT", "/api/design-artifacts/generation-settings", false, true, false)]
     [InlineData("PUT", "/api/design-artifacts/generation-settings", true, true, true)]
+    [InlineData("PATCH", "/api/web-pages/shares/s", true, true, false)]
+    [InlineData("POST", "/api/web-pages/shares/s/renew/", true, true, false)]
+    [InlineData("POST", "/api/web-pages/shares/s/short-link", true, true, true)]
     public async Task AgentWebHostingPermissionGrantsSiteManagementWithinItsModule(
-        string method, string path, bool ownerHasDesignWrite, bool hasWebScope, bool allowed)
+        string method, string path, bool hasDesignGrant, bool hasWebScope, bool allowed)
     {
         var scanner = new Mock<IAdminControllerScanner>();
         scanner.Setup(x => x.GetRequiredPermission(path, method)).Returns(AdminPermissionCatalog.WebPagesWrite);
-        var permissionService = new Mock<IAdminPermissionService>();
-        permissionService.Setup(x => x.GetEffectivePermissionsAsync("owner", false, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(ownerHasDesignWrite
-                ? [AdminPermissionCatalog.Access, AdminPermissionCatalog.WebPagesWrite]
-                : [AdminPermissionCatalog.Access, AdminPermissionCatalog.WebPagesRead]);
+        var permissionService = new Mock<IAdminPermissionService>(MockBehavior.Strict);
         var claims = new List<Claim> { new("authType", "agent-apikey"), new("boundUserId", "owner") };
         if (hasWebScope) claims.Add(new("scope", McpCapabilityCatalog.ScopeWebPagesWrite));
+        if (hasDesignGrant) claims.Add(new(ApiKeyAuthenticationHandler.DesignWriteClaim, "1"));
         var context = new DefaultHttpContext { User = new ClaimsPrincipal(new ClaimsIdentity(claims, "ApiKey")) };
         context.Request.Method = method;
         context.Request.Path = path;
