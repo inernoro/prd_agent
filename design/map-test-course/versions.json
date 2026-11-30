@@ -23,6 +23,13 @@
    "tag": "design/DSN-4B17A376/v3",
    "committedAt": "2026-11-28T12:21:23+00:00",
    "subject": "docs(design): 自动化测试实践课程稿件 V3，按排版刻度重排"
+  },
+  {
+   "version": 4,
+   "commit": "32592c8cf97fa52339f3a8dadc91f6b7c9891535",
+   "tag": "design/DSN-4B17A376/v4",
+   "committedAt": "2026-11-30T08:55:32+00:00",
+   "subject": "docs(design): 自动化测试实践课程稿件 V4，以 Next.js Learn 为视觉锚点"
   }
  ]
 }
