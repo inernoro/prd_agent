@@ -41,7 +41,8 @@ test('网页托管生成入口与 V10 手机输入框', async ({ page }, testInf
     }] };
     if (path === `${base}/runs/${runId}`) data = {
       id: runId, kind: 'video', title: '测试中的影片', templateId: 'sketchnote', status: 'running',
-      ask: '', attachments: [], elapsedSec: 132, remainSec: 480, publish: { status: 'none' },
+      ask: '用户确认的分镜：\n' + '画面与旁白的完整分镜内容。\n'.repeat(40),
+      briefUserRequests: '为新同事做培训视频', attachments: [], elapsedSec: 132, remainSec: 480, publish: { status: 'none' },
       stages: [{ key: 'composing-page', status: 'running', progress: 42, label: 'OpenDesign 正在创作视频 · 已调用模型 7 次' }],
     };
     if (path === `${base}/attachments/knowledge`) data = {
@@ -79,7 +80,7 @@ test('网页托管生成入口与 V10 手机输入框', async ({ page }, testInf
   const input = page.getByRole('textbox', { name: '发给快速创作', exact: true });
   await expect(page.getByRole('region', { name: '预览' })).toHaveCount(0);
   await expect(submit).toBeDisabled();
-  await expect(submit).toHaveAttribute('title', /放进稿件/);
+  await expect(submit).toHaveAttribute('title', /添加一份稿件/);
   await expect(send).toHaveCount(0);
   await expect(page.locator('[data-qc=block-reason]')).toHaveCount(0);
   await input.fill('我想做一个培训短片');
@@ -129,6 +130,19 @@ test('网页托管生成入口与 V10 手机输入框', async ({ page }, testInf
   await work.click();
   await expect(page.locator('[data-qc=stage-title]')).toHaveText('正在创作');
   await expect(page.getByRole('progressbar', { name: '总进度' })).toHaveAttribute('aria-valuenow', '42');
+  const requests = page.locator('[data-qc=brief-run-requests]');
+  const scriptText = page.getByText(/用户确认的分镜/);
+  await expect(requests).toBeVisible();
+  await expect(scriptText).toBeHidden();
+  await expect(page.getByRole('progressbar', { name: '总进度' })).toBeInViewport();
+  await requests.getByText('创作要求', { exact: true }).click();
+  await expect(scriptText).toBeVisible();
+  await expect.poll(() => scriptText.evaluate(node => {
+    const panel = node.parentElement!;
+    return panel.clientHeight <= 128 && panel.scrollHeight > panel.clientHeight;
+  })).toBe(true);
+  await requests.getByText('创作要求', { exact: true }).click();
+  await expect(scriptText).toBeHidden();
   await expect(page.getByText(/已调用模型 7 次/)).toBeHidden();
   await page.locator('[data-qc=process-toggle]').click();
   await expect(page.getByText(/已调用模型 7 次/)).toBeVisible();
@@ -148,6 +162,8 @@ for (const resume of ['点重试', '读回已保存回复']) {
     };
     const turns: Array<{ mode: string; turnId: string; context: { revision: number } }> = [];
     let runRequests = 0;
+    let releaseReply!: () => void;
+    const allowReply = new Promise<void>(resolve => { releaseReply = resolve; });
     await page.addInitScript(() => {
       localStorage.setItem('prd-admin-auth', JSON.stringify({ state: {
         isAuthenticated: true, user: { userId: 'brief-qa', username: 'brief-qa', role: 'ADMIN' },
@@ -170,6 +186,7 @@ for (const resume of ['点重试', '读回已保存回复']) {
       if (pathname === `${briefPath}/messages`) {
         const turn = request.postDataJSON() as (typeof turns)[number];
         turns.push(turn);
+        if (turns.length === 1) await allowReply;
         const respond = (event: string, payload: object) => route.fulfill({ contentType: 'text/event-stream',
           body: `event: ${event}\ndata: ${JSON.stringify(payload)}\n\n` });
         if (resume === '点重试' && turns.length === 1) {
@@ -193,12 +210,24 @@ for (const resume of ['点重试', '读回已保存回复']) {
     });
 
     await page.goto(`/quick-creation-agent?from=web-pages&brief=${briefId}`);
+    const composerStatus = page.locator('[data-qc=composer-status]');
+    await expect(composerStatus).toContainText('简报已就绪');
+    await expect(page.locator('[data-qc=brief-start]')).toHaveText('生成分镜');
     await expect(page.locator('[data-qc=brief-start]')).toBeEnabled();
     await page.getByRole('textbox', { name: '发给快速创作', exact: true }).fill('可以开始了');
     await page.getByRole('button', { name: '发给快速创作', exact: true }).click();
-    if (resume === '点重试') {
-      await page.getByRole('button', { name: '重试', exact: true }).click();
+    try {
+      await expect(composerStatus).toContainText('正在整理创作简报', { timeout: 2000 });
+      await expect(page.locator('[data-qc=submit]')).toBeDisabled();
+      await expect(page.locator('[data-qc=brief-start]')).toHaveCount(0);
+    } finally {
+      releaseReply();
     }
+    if (resume === '点重试') {
+      await expect(composerStatus).toContainText('简报更新没有完成');
+      await composerStatus.getByRole('button', { name: '重试', exact: true }).click();
+    }
+    await expect(composerStatus).toContainText('分镜已就绪');
     await expect(page.locator('[data-qc=script-confirm]')).toBeEnabled();
     if (resume === '点重试') expect(turns[1]).toEqual(turns[0]);
     expect(turns.at(-1)).toMatchObject({ mode: 'script', context: { revision: 2 } });

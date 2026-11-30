@@ -28,7 +28,7 @@ import { AttachmentTray, MaterialsPanel, SentAttachments } from './AttachmentTra
 import { AgentTurn, UserTurn } from './Conversation';
 import { BriefConversation, BriefStrip } from './BriefChat';
 import { useQuickCreationBrief } from './useQuickCreationBrief';
-import { FailureCard, QueueCard, RunProgress, stageName } from './RunProgress';
+import { FailureCard, QueueCard, RunProgress } from './RunProgress';
 import { ProgressPreview, VideoPlayer, WebPreview } from './ResultPanel';
 import { DurationOptions, durationShort, minutesLabel, TrialToggle } from './Duration';
 import { BrowserExport, BrowserFilmPlayer } from './BrowserExport';
@@ -408,10 +408,6 @@ export function QuickCreationAgentPage() {
     if (!res.success) { toast.error('没有提交成功', `${res.error?.message || '请稍后重试'}，稿件仍在输入框里`); return; }
     openRun(res.data.id);
   };
-  const quickSubmit = () => {
-    if (pendingBrief || restoringBrief || syncingBrief || (brief && (!briefMatches || !brief.brief.ready))) return;
-    void submit(brief ?? undefined);
-  };
   const acceptBrief = (value: QcBriefSession) => {
     setKind(value.kind);
     setDuration(value.durationChoice ?? 'auto');
@@ -450,7 +446,34 @@ export function QuickCreationAgentPage() {
     await continueBrief(await briefFlow.send({ id, turnId: crypto.randomUUID().replaceAll('-', ''), mode: 'message', text, context: briefContext }));
   };
   const selectStyle = (id: string) => { setStylePicked(true); setTemplateId(id); setPanel(null); };
-  const briefDisabled = !!pendingBrief || syncingBrief || restoringBrief || !!attachmentBlockReason || submitting || !briefMatches;
+  const loadingBrief = restoringBrief || (!!briefId && !brief && !pendingBrief && !briefError);
+  const briefNeedsSync = !!brief && !briefMatches;
+  const updatingBrief = syncingBrief || (briefNeedsSync && !!template && !briefError);
+  const briefBusy = !!pendingBrief || loadingBrief || updatingBrief || !!attachmentBlockReason || submitting;
+  const briefDisabled = briefBusy || briefNeedsSync || !!briefError;
+  const briefReady = !!brief?.brief.ready && !briefDisabled;
+  let quickBlockReason: string | null = null;
+  if (submitting) quickBlockReason = '正在提交生成任务，请稍候';
+  else if (pendingBrief) quickBlockReason = pendingBrief.mode === 'script'
+    ? '正在编写分镜，完成后可以确认并生成' : '正在整理创作简报，回复完成后可继续';
+  else if (loadingBrief) quickBlockReason = '正在恢复创作简报，请稍候';
+  else if (attachmentBlockReason) quickBlockReason = attachmentBlockReason;
+  else if (updatingBrief) quickBlockReason = '正在同步资料和设置，请稍候';
+  else if (briefError) quickBlockReason = '简报更新没有完成，点「重试」继续';
+  else if (!template) quickBlockReason = '正在加载风格，请稍候';
+  else if (brief && !brief.brief.ready) quickBlockReason = `请补充${brief.brief.missing.join('、') || '创作要求'}，然后发送`;
+  else if (!brief && !hasText) quickBlockReason = '写下想做什么，或添加一份稿件';
+
+  const retryBrief = () => {
+    if (briefNeedsSync && briefContext.templateId) {
+      void syncBrief(briefContext);
+      return;
+    }
+    void briefFlow.recover().then(continueBrief);
+  };
+  const quickSubmit = () => {
+    if (!quickBlockReason) void submit(brief ?? undefined);
+  };
 
   /* ---------- 任务动作 ---------- */
   const onRecover = async (action: QcFailure['actions'][number]) => {
@@ -518,22 +541,17 @@ export function QuickCreationAgentPage() {
   const openReview = (id?: string) => { setPanel({ mode: 'review', id }); setPane('preview'); };
 
   const chatFeed = (
-    <>
-    {restoringBrief && <AgentTurn><span className="inline-flex items-center gap-2 text-[13px] text-token-secondary" role="status">
-      <MapSpinner size={14} />正在接回创作简报
-    </span></AgentTurn>}
-    <BriefConversation session={brief} pending={pendingBrief} error={briefError} templates={templates} disabled={briefDisabled}
-      onRetry={() => void briefFlow.recover().then(continueBrief)}
+    <BriefConversation session={brief} pending={pendingBrief} templates={templates} disabled={briefDisabled} ready={briefReady}
       onSend={text => void sendToBrief(text)} onPick={selectStyle} targetDuration={estimate?.targetSec}
       trialControl={browserFilm && kind === 'video' ? <TrialToggle on={trialChoice ?? estimate?.trialDefault ?? false} estimate={estimate} onChange={setTrialChoice} /> : null}
       onScript={() => { if (brief && !briefDisabled) void requestScript(brief); }}
       onGenerate={mode => { if (brief && !briefDisabled) void submit(brief, mode); }} />
-    </>
   );
 
   const showSend = !!ask.trim() && (!hasText || (!!brief && !brief.brief.ready));
-  const composerBusy = !!pendingBrief || restoringBrief || syncingBrief || adding || sum.reading > 0 || submitting;
-  const quickBlockReason = blockReason ?? (brief && (!briefMatches || !brief.brief.ready) ? '请确认当前创作简报后再生成' : !template ? '正在读取风格，请稍候' : null);
+  const showComposerStatus = !!briefId || !!brief || briefBusy || !!briefError || attachments.length > 0;
+  const composerStatus = quickBlockReason ?? (brief?.script.length ? '分镜已就绪，可以按脚本生成，也可以直接生成'
+    : kind === 'video' && briefReady ? '简报已就绪，可以生成分镜或直接生成视频' : `可以生成${OUTPUT_LABEL[kind]}`);
   const outputSwitch = (
     <span data-qc-touch-exempt className="inline-flex shrink-0">
       <Segmented<OutputKind> label="选择产出" value={kind} onChange={setKind}
@@ -580,7 +598,17 @@ export function QuickCreationAgentPage() {
     : hasText ? '补充要求（可不填）；想问问题按 Enter' : '说说想做什么，或者放进一份稿件';
   const composer = (
     <div>
-      {brief && <BriefStrip session={brief} />}
+      {showComposerStatus && (
+        <div className="mb-2 flex flex-wrap items-center gap-x-2 gap-y-1 px-1" data-qc="composer-status">
+          <div id="qc-composer-status" role="status" className="inline-flex min-w-0 items-center gap-1.5 text-[13px] leading-5 text-token-primary">
+            {briefBusy && <MapSpinner size={14} />}
+            {!quickBlockReason && <CircleCheck size={14} className="shrink-0 text-[color:var(--accent-fg-success)]" aria-hidden />}
+            {composerStatus}
+          </div>
+          {briefError && !briefBusy && <Button size="sm" variant="secondary" onClick={retryBrief}>重试</Button>}
+        </div>
+      )}
+      {brief && briefMatches && <BriefStrip session={brief} ready={briefReady} />}
       <div className="qc-composer relative flex flex-col" data-listening={speech.listening ? 'true' : undefined}>
         <AttachmentTray items={attachments} managing={panel?.mode === 'manage'} onRemove={removeAttachment} onManage={openManage} onOpen={openMaterial} />
         {attachments.length > 0 && <div className="mx-3 h-px bg-[var(--border-subtle)]" />}
@@ -635,14 +663,14 @@ export function QuickCreationAgentPage() {
             )}
             {showSend ? (
               <button className="qc-face qc-face-send relative inline-flex items-center justify-center" type="button"
-                aria-label="发给快速创作" title="发给快速创作" data-qc="brief-send" disabled={composerBusy || !template}
+                aria-label="发给快速创作" title="发给快速创作" data-qc="brief-send" disabled={briefBusy || briefNeedsSync || !template}
                 onClick={() => void sendToBrief(ask)}>{pendingBrief ? <MapSpinner size={13} /> : <ArrowUp size={16} strokeWidth={2.4} aria-hidden />}</button>
             ) : (
               <Button variant={brief?.brief.ready ? 'secondary' : 'primary'} size="sm"
                 className={`qc-face relative shrink-0 px-3 ${brief?.brief.ready ? 'qc-face-secondary' : 'qc-face-primary'}`}
-                disabled={!!quickBlockReason || composerBusy || !template} onClick={quickSubmit} data-qc="submit"
+                disabled={!!quickBlockReason} onClick={quickSubmit} data-qc="submit"
                 data-block-reason={quickBlockReason ?? undefined} title={quickBlockReason ?? '直接生成（Ctrl / ⌘ + Enter）'}
-                aria-label={quickBlockReason ? `生成：${quickBlockReason}` : '生成'}>
+                aria-describedby={showComposerStatus ? 'qc-composer-status' : undefined}>
                 {submitting ? <MapSpinner size={13} /> : <Send size={13} aria-hidden />}生成
               </Button>
             )}
@@ -699,15 +727,14 @@ export function QuickCreationAgentPage() {
   const runConversation = run && (
     <>
       <UserTurn meta={<>{run.kind === 'video' ? <Video size={12} aria-hidden /> : <Globe size={12} aria-hidden />}{OUTPUT_LABEL[run.kind]}{run.targetDurationSec ? ` · 约 ${minutesLabel(run.targetDurationSec)}` : ''} · {runTemplate?.name}</>}>
-        {run.contentSource === 'chat' && <p className="m-0 px-1 text-[12px] text-token-secondary">没有稿件，内容来自和快速创作的对话</p>}
-        {run.briefUserRequests && (
-          <details className="px-1 text-sm text-token-primary" data-qc="brief-run-requests">
-            <summary className="cursor-pointer">对话中的创作要求</summary>
-            <p className="my-1 max-h-40 overflow-y-auto whitespace-pre-wrap break-words leading-6">{run.briefUserRequests}</p>
+        {(run.briefUserRequests || run.ask) && (
+          <details className="group px-1 text-[13px] text-token-primary" data-qc="brief-run-requests">
+            <summary className="cursor-pointer py-0.5">创作要求</summary>
+            <div className="mt-1 hidden max-h-32 space-y-2 overflow-y-auto overscroll-contain whitespace-pre-wrap break-words leading-5 group-open:block">
+              {run.briefUserRequests && run.briefUserRequests !== run.ask && <p className="m-0">{run.briefUserRequests}</p>}
+              {run.ask && <p className="m-0">{run.ask}</p>}
+            </div>
           </details>
-        )}
-        {(run.ask || !run.briefUserRequests) && (
-          <p className="m-0 px-1 text-[14px] leading-6 text-token-primary">{run.ask || '没有补充要求，按模板默认节奏生成'}</p>
         )}
         <SentAttachments items={run.attachments} onOpenAll={() => openReview()} onOpen={id => openReview(id)} />
       </UserTurn>
@@ -818,7 +845,6 @@ export function QuickCreationAgentPage() {
   let toolbar: ReactNode = null;
   let actions: ReactNode = null;
   let body: ReactNode = null;
-  const liveStage = run?.stages.find(s => s.status === 'running' || s.status === 'failed');
 
   if (runError) {
     previewTitle = '没有找到任务'; previewNote = runError; nextHint = '';
@@ -851,8 +877,8 @@ export function QuickCreationAgentPage() {
       body = run.kind === 'video' ? run.bundleUrl ? <BrowserFilmPlayer run={run} /> : <VideoPlayer run={run} template={runTemplate} /> : <WebPreview run={run} template={runTemplate} />;
     } else {
       previewTitle = run.kind === 'video' ? run.scenes?.length ? '分镜' : '视频进度' : '页面';
-      previewNote = run.status === 'queued' ? '轮到后会自动开始' : run.status === 'failed' ? run.failure?.message ?? '没有完成' : liveStage ? `正在${stageName(run.kind, liveStage.key)}` : '正在生成';
-      nextHint = run.status === 'failed' ? '可回看原稿与要求并重新排队。' : '执行器有可预览的结果时会显示在这里。';
+      previewNote = run.status === 'failed' ? run.failure?.message ?? '没有完成' : '';
+      nextHint = run.status === 'failed' ? '可回看原稿与要求，再重试。' : '';
       body = run.kind === 'web' && run.previewHtml
         ? <WebPreview run={run} template={runTemplate} /> : <ProgressPreview run={run} template={runTemplate} />;
     }
