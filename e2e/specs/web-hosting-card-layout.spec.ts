@@ -248,7 +248,7 @@ for (const resume of ['点重试', '读回已保存回复']) {
       releaseReply();
     }
     if (resume === '点重试') {
-      await expect(composerStatus.getByRole('status')).toHaveText('这次没有收到回复，请重试');
+      await expect(page.locator('#qc-composer-status')).toHaveText('这次没有收到回复，请重试');
       await expect(primaryAction).toBeDisabled();
       await composerStatus.getByRole('button', { name: '重试', exact: true }).click();
     }
