@@ -101,6 +101,8 @@ public sealed class QuickCreationNarrationService(
                 }
             }
             mix.DurationSec = samples / (double)SampleRate;
+            if (!run.QuickCreation!.Trial && mix.DurationSec > QuickCreationExportWorker.MaximumBrowserFilmSeconds)
+                throw new SpeechException("NARRATION_TOO_LONG_TO_EXPORT", "所选语速使成片超出云端导出的时长。原配音仍可播放和导出。", 409);
             var aac = Path.Combine(workspace.FullName, "audio.mp4");
             var opus = Path.Combine(workspace.FullName, "audio.webm");
             await EncodeAsync(pcmPath, aac, "aac", "96k", ct);

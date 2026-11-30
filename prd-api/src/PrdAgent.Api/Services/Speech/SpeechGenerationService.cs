@@ -21,7 +21,8 @@ public sealed class SpeechGenerationService(
     SpeechQuotaService quota,
     IHostEnvironment host,
     ILogger<SpeechGenerationService> logger,
-    ITaskExecutionCoordinator? taskExecutions = null)
+    ITaskExecutionCoordinator? taskExecutions = null,
+    LlmGatewayDataContext? gatewayData = null)
 {
     public const string AppKey = "mcp-speech";
     private static readonly DateTime ProcessStartedAt = DateTime.UtcNow;
@@ -54,6 +55,16 @@ public sealed class SpeechGenerationService(
         var prepared = lines.Select(line => line.Trim()).ToList();
         if (prepared.Count == 0 || prepared.Any(line => line.Length == 0 || SpeechCapabilityPolicy.CountCharacters(line) > profile.MaxTextChars))
             throw new SpeechException("NARRATION_TEXT_UNAVAILABLE", "当前字幕中存在无法合成的段落。原配音仍可播放。", 409);
+        var remainingCalls = GatewayTaskPermitRecord.MaximumCalls;
+        if (gatewayData != null && TaskExecutionContext.Current is { } execution)
+        {
+            var budget = await gatewayData.Database.GetCollection<GatewayTaskPermitRecord>(GatewayTaskPermitRecord.CollectionName)
+                .Find(permit => permit.Id == execution.PermitId)
+                .Project(permit => new { permit.MaxCalls, permit.CallCount }).FirstOrDefaultAsync(ct);
+            if (budget != null) remainingCalls = budget.MaxCalls - budget.CallCount;
+        }
+        if (prepared.Count > remainingCalls)
+            throw new SpeechException("NARRATION_CALL_BUDGET", "当前任务剩余配音额度不足以覆盖全部字幕。原配音仍可播放。", 409);
         var resolution = await gateway.ResolveModelMetadataAsync(AppCallerRegistry.McpSpeech.Synthesize, ModelTypes.Tts, profile.ModelPoolId, ct: ct);
         ValidateResolution(profile, resolution);
         if (string.IsNullOrEmpty(resolution.OfferingId))

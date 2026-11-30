@@ -591,6 +591,10 @@ public sealed partial class DesignArtifactsController
             return Ok(ApiResponse<object>.Ok(await ToQuickRunAsync(run, CancellationToken.None)));
         }
         catch (SpeechException error) { return StatusCode(error.StatusCode, ApiResponse<object>.Fail(error.Code, error.Message)); }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            return StatusCode(504, ApiResponse<object>.Fail("NARRATION_TIMEOUT", "这次配音没有及时完成，原配音仍可播放。可以重试。"));
+        }
         catch (InvalidOperationException) { return Conflict(ApiResponse<object>.Fail("NARRATION_UPDATE_FAILED", "配音没有换成功，原配音仍可播放。")); }
     }
 

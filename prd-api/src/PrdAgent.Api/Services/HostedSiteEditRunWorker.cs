@@ -7,6 +7,7 @@ using MongoDB.Driver;
 using PrdAgent.Api.Filters;
 using PrdAgent.Core.Interfaces;
 using PrdAgent.Core.Models;
+using PrdAgent.Core.Services;
 using PrdAgent.Infrastructure.Database;
 using PrdAgent.Infrastructure.Services.AssetStorage;
 
@@ -504,7 +505,8 @@ public sealed class HostedSiteEditRunWorker : BackgroundService
                     catch (Exception error) when (!executionCts.IsCancellationRequested)
                     {
                         _logger.LogWarning("快速创作配音失败 run={RunId} kind={ErrorType}", run.Id, error.GetType().Name);
-                        narrationError = "所选豆包配音暂未生成成功，当前播放的是原配音。";
+                        narrationError = error is SpeechException speechError ? speechError.Message
+                            : "所选豆包配音暂未生成成功，当前播放的是原配音。";
                     }
                 }
                 if (!await CompleteRunAsync(db, run.Id, leaseOwner, null, null,

@@ -13,6 +13,8 @@ namespace PrdAgent.Api.Services;
 public sealed class QuickCreationExportWorker(IServiceScopeFactory scopes, IHttpClientFactory http,
     IConfiguration config, ILogger<QuickCreationExportWorker> logger) : BackgroundService
 {
+    // 与 OpenDesign browser-film-export 的受管渲染边界一致。
+    internal const int MaximumBrowserFilmSeconds = 690;
     private const int MaxExportBytes = 384 * 1024 * 1024;
     private static readonly TimeSpan LeaseTime = TimeSpan.FromMinutes(50);
     private static readonly TimeSpan Poll = TimeSpan.FromSeconds(4);

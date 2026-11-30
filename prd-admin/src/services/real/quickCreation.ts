@@ -49,7 +49,7 @@ export function sampleQuickCreationNarration(choice: QcNarrationChoice) {
 }
 
 export function replaceQuickCreationTrialNarration(runId: string, choice: QcNarrationChoice) {
-  return apiRequest<QcRun>(`${base}/runs/${encodeURIComponent(runId)}/trial/narration`, { method: 'POST', body: choice, timeoutMs: 120000 });
+  return apiRequest<QcRun>(`${base}/runs/${encodeURIComponent(runId)}/trial/narration`, { method: 'POST', body: choice });
 }
 
 export function approveQuickCreationTrial(runId: string) {
