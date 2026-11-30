@@ -44,6 +44,13 @@
    "tag": "design/DSN-4B17A376/v6",
    "committedAt": "2026-11-30T14:02:16+00:00",
    "subject": "feat(design): 课程原型扩为教程智能体（V6）"
+  },
+  {
+   "version": 7,
+   "commit": "c53293315f1b998eb88d889c3eb7ff964b4c548d",
+   "tag": "design/DSN-4B17A376/v7",
+   "committedAt": "2026-11-30T14:08:36+00:00",
+   "subject": "fix(design): 教程智能体就绪选择器改为唯一命中（V7）"
   }
  ]
 }
