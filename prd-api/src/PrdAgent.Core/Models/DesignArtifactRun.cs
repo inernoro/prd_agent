@@ -80,6 +80,8 @@ public class DesignArtifactRun : PrdAgent.Core.Interfaces.ITaskAuthorizedRun
     public DateTime? ExecutionStartedAt { get; set; }
     public string? QuickCreationPublishedSiteId { get; set; }
     public DateTime? QuickCreationPublishedAt { get; set; }
+    public DateTime? QuickCreationVideoHomeAt { get; set; }
+    public string? QuickCreationVideoHomeTeamId { get; set; }
     public QuickCreationMedia? QuickCreationMedia { get; set; }
     [System.Text.Json.Serialization.JsonIgnore]
     public QuickCreationNarrationMix? QuickCreationNarrationMix { get; set; }

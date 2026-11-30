@@ -3,6 +3,7 @@ import { ChevronRight, Globe, Plus, Video } from 'lucide-react';
 import { Badge } from '@/components/design/Badge';
 import { Button } from '@/components/design/Button';
 import { SegmentedTabs } from '@/components/design/SegmentedTabs';
+import { RelativeTime } from '@/components/ui/RelativeTime';
 import { StyleFrame } from './TemplateFrames';
 import type { QcTemplate, QcWork } from './types';
 
@@ -18,8 +19,9 @@ export function workStatus(w: QcWork): { label: string; variant: 'subtle' | 'suc
   return { label: '已生成', variant: 'subtle' };
 }
 
-export function WorksList({ works, templates, onOpen, onCreate }: {
+export function WorksList({ works, total, templates, onOpen, onCreate }: {
   works: QcWork[];
+  total: number | null;
   templates: QcTemplate[];
   onOpen: (runId: string) => void;
   onCreate: () => void;
@@ -41,7 +43,8 @@ export function WorksList({ works, templates, onOpen, onCreate }: {
       <div className="flex flex-wrap items-end gap-3">
         <div className="min-w-0 flex-1">
           <div className="text-[12px] text-token-muted">快速创作 · 我的作品</div>
-          <h1 className="m-0 mt-1 text-[20px] font-semibold text-token-primary">文稿视频与网页 · {works.length}</h1>
+          <h1 className="m-0 mt-1 text-[20px] font-semibold text-token-primary">创作任务{total != null ? ` · ${total}` : ''}</h1>
+          <p className="mb-0 mt-1 text-xs text-token-secondary">此环境的网页、视频和待确认试看。成片可在视频库单独查看。</p>
         </div>
         <Button variant="primary" className="max-md:min-h-11" onClick={onCreate}><Plus size={15} />新建</Button>
       </div>
@@ -52,7 +55,7 @@ export function WorksList({ works, templates, onOpen, onCreate }: {
           value={filter}
           onChange={setFilter}
           items={[
-            { key: 'all', label: `全部 ${works.length}` },
+            { key: 'all', label: total != null && total > works.length ? `最近 ${works.length}` : `全部 ${works.length}` },
             { key: 'active', label: `进行中 ${counts.active}` },
             { key: 'attention', label: `需要处理 ${counts.attention}` },
             { key: 'published', label: `已发布 ${counts.published}` },
@@ -77,7 +80,7 @@ export function WorksList({ works, templates, onOpen, onCreate }: {
                     <span className="min-w-0 truncate">{t?.name ?? ''} · {w.summary}</span>
                   </span>
                 </span>
-                <span className="hidden shrink-0 text-[12px] text-token-muted md:block">{w.updatedAt}</span>
+                <span className="hidden shrink-0 text-[12px] text-token-muted md:block"><RelativeTime value={w.updatedAt} refreshIntervalMs={0} /></span>
                 <ChevronRight size={16} className="shrink-0 text-token-muted" aria-hidden />
               </button>
             </li>

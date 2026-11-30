@@ -20,8 +20,12 @@ export function listQuickCreationWorks() {
 }
 
 /* 产物：已生成的成品，按「我的 / 团队」取；用于创作时回看与复用风格 */
-export function listQuickCreationAssets(scope: AssetScope) {
-  return apiRequest<{ items: QcAsset[]; total: number }>(`${base}/assets?scope=${scope}`);
+export function listQuickCreationAssets(scope: AssetScope, kind?: 'video') {
+  return apiRequest<{ items: QcAsset[]; total: number }>(`${base}/assets?scope=${scope}${kind ? '&kind=video' : ''}`);
+}
+
+export function publishQuickCreationVideoToHome(runId: string, teamId: string | null) {
+  return apiRequest<QcRun>(`${base}/runs/${encodeURIComponent(runId)}/video-home`, { method: 'PUT', body: { teamId } });
 }
 
 export function getQuickCreationRun(runId: string, signal?: AbortSignal) {

@@ -16,6 +16,8 @@ import { Button } from '@/components/design/Button';
 import { Badge } from '@/components/design/Badge';
 import { MapSpinner } from '@/components/ui/VideoLoader';
 import { Dialog } from '@/components/ui/Dialog';
+import VideoHomePublish from '@/pages/video-library/VideoHomePublish';
+import { VideoShelf } from '@/pages/video-library/VideoShelf';
 import KnowledgeEntryPicker, { type KnowledgeEntrySelection } from '@/components/knowledge/KnowledgeEntryPicker';
 import { listRecentDocumentEntries } from '@/services/real/documentStore';
 import type { RecentDocumentEntry } from '@/services/contracts/documentStore';
@@ -50,7 +52,7 @@ function runBadge(run: QcRun) {
   if (run.status === 'running') return { label: '生成中', variant: 'new' as const };
   if (run.status === 'trial-ready') return { label: '试看待确认', variant: 'warning' as const };
   if (run.status === 'failed') return { label: '需要处理', variant: 'danger' as const };
-  if (run.publish.status === 'done') return { label: '已发布', variant: 'success' as const };
+  if (run.videoHome || run.publish.status === 'done') return { label: '已发布', variant: 'success' as const };
   if (run.publish.status === 'failed') return { label: '发布未完成', variant: 'warning' as const };
   return { label: '已生成', variant: 'subtle' as const };
 }
@@ -64,6 +66,7 @@ export function QuickCreationAgentPage() {
   const view = params.get('view');
   const filmComparison = params.get('filmComparison') ?? undefined;
   const fromHosting = params.get('from') === 'web-pages';
+  const fromVideos = params.get('from') === 'videos';
   const requestedTeam = params.get('destTeam');
   const destinationTeamId = fromHosting && requestedTeam && TEAM_ID_PATTERN.test(requestedTeam) ? requestedTeam : undefined;
 
@@ -71,6 +74,7 @@ export function QuickCreationAgentPage() {
   const [categories, setCategories] = useState<QcTemplateCategory[]>([]);
   const [styleSource, setStyleSource] = useState<QcTemplateSource | undefined>();
   const [works, setWorks] = useState<QcWork[]>([]);
+  const [worksTotal, setWorksTotal] = useState<number | null>(null);
   const [run, setRun] = useState<QcRun | null>(null);
   const [runError, setRunError] = useState<string | null>(null);
   const [reconnecting, setReconnecting] = useState(false);
@@ -162,7 +166,12 @@ export function QuickCreationAgentPage() {
   }, [browserFilm]);
   useEffect(() => { setTrialVoiceChoice(undefined); setNarrationChangeError(undefined); }, [runId]);
   const refreshWorks = useCallback(() => {
-    void listQuickCreationWorks().then(res => { if (res.success) setWorks(res.data.items); });
+    void listQuickCreationWorks().then(res => {
+      if (res.success) {
+        setWorks(res.data.items);
+        setWorksTotal(res.data.total);
+      }
+    });
   }, []);
   useEffect(() => { refreshWorks(); }, [refreshWorks, runId, view]);
   /* 产物在打开「产物」页签或切换范围时读取 */
@@ -229,6 +238,7 @@ export function QuickCreationAgentPage() {
   const showPage = (target: Record<string, string>, replace = false) => {
     const query = new URLSearchParams(target);
     if (fromHosting) query.set('from', 'web-pages');
+    if (fromVideos) query.set('from', 'videos');
     if (destinationTeamId) query.set('destTeam', destinationTeamId);
     setParams(query, { replace });
   };
@@ -507,7 +517,7 @@ export function QuickCreationAgentPage() {
   const badge = run && view !== 'works' ? runBadge(run) : null;
   const header = (
     <header className={`flex min-h-14 shrink-0 items-center gap-2 px-2 py-2 md:gap-3 md:px-5 ${runId || view === 'works' ? 'border-b border-token-subtle' : ''}`}>
-      <button type="button" aria-label={fromHosting ? '返回网页托管' : '返回百宝箱'} onClick={() => navigate(fromHosting ? '/web-pages' : '/ai-toolbox')} className="qc-icon-btn"><ChevronLeft size={18} /></button>
+      <button type="button" aria-label={fromHosting ? '返回网页托管' : fromVideos ? '返回视频库' : '返回百宝箱'} onClick={() => navigate(fromHosting ? '/web-pages' : fromVideos ? '/videos' : '/ai-toolbox')} className="qc-icon-btn"><ChevronLeft size={18} /></button>
       <div className="min-w-0 flex-1">
         {runId && <div className="flex items-center gap-2">
           <span className="text-[11px] text-token-muted">快速创作</span>
@@ -525,8 +535,8 @@ export function QuickCreationAgentPage() {
             setRecentTab('mine');
             recentWorks.current.scrollIntoView({ block: 'start' });
           } else showPage({ view: 'works' });
-        }} aria-label={`我的作品，共 ${works.length} 个`}>
-          <LayoutList size={15} /><span className="hidden sm:inline">我的作品</span> {works.length}
+        }} aria-label={`我的作品${worksTotal != null ? `，共 ${worksTotal} 个` : ''}`}>
+          <LayoutList size={15} /><span className="hidden sm:inline">我的作品</span> {worksTotal ?? ''}
         </Button>
       )}
       {(runId || chatting) && view !== 'works' && <Button variant="secondary" size="sm" className="max-md:min-h-11" onClick={startNew} aria-label="新建"><Plus size={14} /><span className="hidden sm:inline">新建</span></Button>}
@@ -538,7 +548,7 @@ export function QuickCreationAgentPage() {
       <div className="qc-scope flex h-full min-h-0 flex-col" data-qc-ready="works">
         {header}
         <div className="min-h-0 flex-1 overflow-y-auto">
-          <WorksList works={works} templates={templates} onOpen={openRun} onCreate={startNew} />
+          <WorksList works={works} total={worksTotal} templates={templates} onOpen={openRun} onCreate={startNew} />
         </div>
       </div>
     );
@@ -698,7 +708,8 @@ export function QuickCreationAgentPage() {
           <Button variant="ghost" size="sm" onClick={() => navigate('/web-pages?legacyCreate=1')}>参考网页或制作网页 PPT</Button>
         </div>}
         <StyleInspiration templates={templates} selectedId={template?.id} onSelect={selectStyle} onBrowseAll={() => setStyleSheetOpen(true)} />
-        <RecentWorks sectionRef={recentWorks} tab={recentTab} onTabChange={setRecentTab} works={works} templates={templates} onOpenWork={openRun} onAllWorks={() => showPage({ view: 'works' })} currentStyleId={template?.id}
+        {browserFilm && <div className="mt-12"><VideoShelf scope="team" compact /></div>}
+        <RecentWorks sectionRef={recentWorks} tab={recentTab} onTabChange={setRecentTab} works={works} total={worksTotal} templates={templates} onOpenWork={openRun} onAllWorks={() => showPage({ view: 'works' })} currentStyleId={template?.id}
           onUseStyle={a => { selectStyle(a.templateId); toast.info(`已换成「${templates.find(t => t.id === a.templateId)?.name ?? ''}」风格`, '放进你自己的稿件就能用这个风格生成'); }}
           onOpenAsset={a => openRun(a.runId)}
           onOpenHosting={a => navigate(`/web-pages?focusSite=${encodeURIComponent(a.siteId ?? '')}`)} />
@@ -799,10 +810,13 @@ export function QuickCreationAgentPage() {
                 </div>
               </div>
             </div>
-            <div className="mt-3.5">
+            {run.kind === 'video' && run.bundleUrl && run.isOwner !== false && <div className="mt-3.5">
+              <VideoHomePublish key={run.id} run={run} onPublished={setRun} />
+            </div>}
+            {run.isOwner !== false && <div className="mt-3.5">
               {run.publish.status === 'none' && (
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-                  <Button variant="primary" className="max-md:min-h-11" onClick={() => void onPublish()} data-qc="publish"><Globe size={14} />发布到网页托管</Button>
+                  <Button variant={run.bundleUrl ? 'ghost' : 'primary'} className="max-md:min-h-11" onClick={() => void onPublish()} data-qc="publish"><Globe size={14} />发布到网页托管</Button>
                   <span className="text-[12px] text-token-muted">{run.bundleUrl
                     ? `发布的是能播放的网页${run.bundleBytes ? `（约 ${Math.max(1, Math.round(run.bundleBytes / (1024 * 1024)))} MB）` : ''}，不传视频文件`
                     : '发布后得到可分享的链接'}</span>
@@ -827,8 +841,8 @@ export function QuickCreationAgentPage() {
                   </Button>
                 </div>
               )}
-            </div>
-            {run.bundleUrl && <BrowserExport key={run.id} run={run} />}
+            </div>}
+            {run.bundleUrl && run.isOwner !== false && <BrowserExport key={run.id} run={run} />}
           </section>
         )}
       </AgentTurn>
@@ -887,7 +901,9 @@ export function QuickCreationAgentPage() {
       previewTitle = run.status === 'trial-ready' ? '试看' : run.kind === 'video' ? '成片' : '网页';
       previewNote = [run.kind === 'video' && run.durationSec ? formatClock(run.durationSec) : null,
         run.kind === 'video' && run.voice ? `配音 ${run.voice}` : null, `风格 ${runTemplate.name}`].filter(Boolean).join(' · ');
-      nextHint = run.status === 'trial-ready' ? '试看满意后，在对话里继续做完。' : run.publish.status === 'done' ? '已发布，网页托管里能找到它；改了稿件可以用同一份资料再做一个。' : '满意的话在左边发布到网页托管；发布只上传，不会重新生成。';
+      nextHint = run.status === 'trial-ready' ? '试看满意后，在对话里继续做完。'
+        : run.kind === 'video' && run.bundleUrl ? (run.videoHome ? '已发布到首页，可以在视频库回看。' : '在左边发布到首页，可以选择谁能预览。')
+          : run.publish.status === 'done' ? '已发布，网页托管里能找到它；改了稿件可以用同一份资料再做一个。' : '满意的话在左边发布到网页托管；发布只上传，不会重新生成。';
       body = run.kind === 'video' ? run.bundleUrl ? <BrowserFilmPlayer run={run} /> : <VideoPlayer run={run} template={runTemplate} /> : <WebPreview run={run} template={runTemplate} />;
     } else {
       previewTitle = run.kind === 'video' ? run.scenes?.length ? '分镜' : '视频进度' : '页面';

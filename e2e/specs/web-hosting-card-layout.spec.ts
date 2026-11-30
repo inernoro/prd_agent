@@ -1066,3 +1066,54 @@ for (const theme of ['light', 'dark'] as const) {
     await expect(page.locator('.ledger-directory .hosted-share-member')).toHaveCount(4);
   });
 }
+
+test('首页与视频资产直接打开团队成片的播放器', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const teamRunId = 'd'.repeat(32);
+  const customerRun = {
+    id: teamRunId, runId: teamRunId, title: '团队分享的成片', kind: 'video', templateId: 'sketchnote',
+    templateName: '视觉笔记', ownerName: '同事', mine: false, durationSec: 59, updatedAt: '2026-11-30T01:00:00Z',
+  };
+  await page.addInitScript(() => {
+    localStorage.setItem('prd-admin-auth', JSON.stringify({ state: {
+      isAuthenticated: true, user: { userId: 'video-qa', username: 'video-qa', role: 'ADMIN' },
+      token: 'video-qa-session', permissions: ['access', 'web-pages.read'], permissionsLoaded: true,
+      menuCatalog: [], menuCatalogLoaded: true,
+    }, version: 0 }));
+  });
+  await page.route('**/api/**', async route => {
+    const url = new URL(route.request().url());
+    let data: unknown = { items: [], total: 0, folders: [], tags: [], teams: [], fragments: [] };
+    if (url.pathname === '/api/authz/me') data = { effectivePermissions: ['access', 'web-pages.read'], menuCatalog: [], isRoot: false };
+    if (url.pathname === '/api/quick-creation/assets' && url.searchParams.get('kind') === 'video' && url.searchParams.get('scope') === 'team') {
+      data = { items: [customerRun], total: 1 };
+    }
+    if (url.pathname === `/api/quick-creation/runs/${teamRunId}`) data = {
+      ...customerRun, status: 'done', isOwner: false, bundleUrl: `/api/quick-creation/runs/${teamRunId}/film-bundle`,
+      publish: { status: 'none' },
+    };
+    if (url.pathname === `/api/quick-creation/runs/${teamRunId}/film-bundle`) {
+      return route.fulfill({ contentType: 'text/html', body: '<!doctype html><button>播放团队成片</button>' });
+    }
+    return route.fulfill({ json: { success: true, data, error: null } });
+  });
+
+  await page.goto('/');
+  const teamShelf = page.locator('[data-video-shelf=team]');
+  await expect(teamShelf.getByRole('heading', { name: '看看别人在做什么' })).toBeVisible();
+  await teamShelf.getByRole('button', { name: '预览 团队分享的成片' }).click();
+  let preview = page.getByRole('dialog', { name: '团队分享的成片' });
+  await expect(preview.frameLocator('iframe').getByRole('button', { name: '播放团队成片' })).toBeVisible();
+  await expect(preview.getByRole('link', { name: '打开创作记录' })).toHaveCount(0);
+  await preview.getByRole('button', { name: '关闭预览' }).click();
+
+  await teamShelf.getByRole('link', { name: '全部视频' }).click();
+  await expect(page).toHaveURL(/\/videos#team$/);
+  await expect(page.getByRole('heading', { name: '视频', exact: true })).toBeVisible();
+  await expect(page.locator('img[src="/video-library-hero.webp"]')).toBeVisible();
+  await expect(page.locator('[data-video-shelf=mine]').getByRole('heading', { name: '我的视频 0' })).toBeVisible();
+  await teamShelf.getByRole('button', { name: '预览 团队分享的成片' }).click();
+  await expect(page).toHaveURL(new RegExp(`/videos\\?watch=${teamRunId}`));
+  preview = page.getByRole('dialog', { name: '团队分享的成片' });
+  await expect(preview.frameLocator('iframe').getByRole('button', { name: '播放团队成片' })).toBeVisible();
+});

@@ -406,27 +406,29 @@ public sealed partial class DesignArtifactsController
     {
         if (!QuickCreationEnabled()) return NotFound();
         var userId = this.GetRequiredUserId();
-        var runs = await _db.DesignArtifactRuns.Find(QuickCreationScope() & Builders<DesignArtifactRun>.Filter.Eq(row => row.UserId, userId))
+        var owned = QuickCreationScope() & Builders<DesignArtifactRun>.Filter.Eq(row => row.UserId, userId);
+        var runs = await _db.DesignArtifactRuns.Find(owned)
             .SortByDescending(row => row.CreatedAt).Limit(60).ToListAsync(ct);
         return Ok(ApiResponse<object>.Ok(new
         {
             items = runs.Select(run => new
             {
                 runId = run.Id, run.Title, kind = QuickKind(run), templateId = run.QuickCreation!.TemplateId,
-                status = QuickStatus(run), publishStatus = run.QuickCreationPublishedAt.HasValue ? "done" : "none",
+                status = QuickStatus(run), publishStatus = run.QuickCreationPublishedAt.HasValue || run.QuickCreationVideoHomeAt.HasValue ? "done" : "none",
                 summary = QuickStatus(run) == "failed" ? "原稿和要求已保存" : run.Phase,
                 run.UpdatedAt,
             }),
-            total = runs.Count,
+            total = await _db.DesignArtifactRuns.CountDocumentsAsync(owned, cancellationToken: ct),
         }));
     }
 
     [HttpGet("/api/quick-creation/assets")]
     public async Task<IActionResult> ListQuickCreationAssets([FromQuery] string? scope,
-        [FromServices] ITeamService teams, CancellationToken ct)
+        [FromServices] ITeamService teams, CancellationToken ct, [FromQuery] string? kind = null)
     {
         if (!QuickCreationEnabled()) return NotFound();
         if (scope is not ("mine" or "team")) return QuickCreationError("请选择我的产物或团队产物");
+        if (kind is not (null or "video")) return QuickCreationError("请选择可用的产物类型");
         const int pageSize = 80;
         var userId = this.GetRequiredUserId();
         var teamScope = scope == "team";
@@ -438,8 +440,10 @@ public sealed partial class DesignArtifactsController
         var filter = Builders<DesignArtifactRun>.Filter;
         var completed = QuickCreationScope() & filter.Eq(row => row.Status, RunStatuses.Done)
             & filter.Ne(row => row.QuickCreation!.Trial, true);
+        if (kind == "video") completed &= filter.Eq(row => row.ArtifactType, DesignArtifactTypes.CodeFilm);
         completed &= teamScope
-            ? filter.Ne(row => row.UserId, userId) & filter.Ne(row => row.QuickCreationPublishedSiteId, null)
+            ? filter.Ne(row => row.UserId, userId) & (filter.Ne(row => row.QuickCreationPublishedSiteId, null)
+                | filter.In(row => row.QuickCreationVideoHomeTeamId, teamIds.Select(id => (string?)id)))
             : filter.Eq(row => row.UserId, userId);
         var query = _db.DesignArtifactRuns.Find(completed, new FindOptions { BatchSize = pageSize })
             .SortByDescending(row => row.UpdatedAt);
@@ -453,8 +457,9 @@ public sealed partial class DesignArtifactsController
             if (teamScope)
             {
                 var siteFilter = Builders<HostedSite>.Filter;
+                var hostedIds = runs.Select(run => run.QuickCreationPublishedSiteId).OfType<string>();
                 var siteIds = await _db.HostedSites.Find(
-                        siteFilter.In(site => site.Id, runs.Select(run => run.QuickCreationPublishedSiteId!))
+                        siteFilter.In(site => site.Id, hostedIds)
                         & siteFilter.AnyIn(site => site.SharedTeamIds, teamIds))
                     .Project(site => site.Id).ToListAsync(ct);
                 candidateIds.UnionWith(siteIds);
@@ -465,25 +470,56 @@ public sealed partial class DesignArtifactsController
                 var ownerName = "我";
                 if (teamScope)
                 {
-                    // 复用站点权限，受限分组中的作品必须通过单站点可见性检查。
-                    var siteId = run.QuickCreationPublishedSiteId!;
-                    if (!candidateIds.Contains(siteId)) continue;
-                    var site = await _sites.GetByIdAsync(siteId, userId, ct);
-                    if (site == null || !site.SharedTeamIds.Any(teamIds.Contains)) continue;
+                    if (run.QuickCreationVideoHomeTeamId is not { } homeTeamId || !teamIds.Contains(homeTeamId))
+                    {
+                        // 历史网页式发布继续遵循站点分组可见性。
+                        var siteId = run.QuickCreationPublishedSiteId;
+                        if (siteId == null || !candidateIds.Contains(siteId)) continue;
+                        var site = await _sites.GetByIdAsync(siteId, userId, ct);
+                        if (site == null || !site.SharedTeamIds.Any(teamIds.Contains)) continue;
+                    }
                     ownerName = await _db.Users.Find(user => user.UserId == run.UserId)
                         .Project(user => user.DisplayName).FirstOrDefaultAsync(ct) ?? "团队成员";
                 }
+                var input = run.QuickCreation!;
+                var template = QuickCreationCatalog.Find(input.TemplateId);
                 result.Add(new
                 {
-                    id = run.Id, runId = run.Id, run.Title, kind = QuickKind(run), templateId = run.QuickCreation!.TemplateId,
-                    ownerName, mine = !teamScope, durationSec = run.QuickCreationMedia?.DurationSec,
-                    publishStatus = run.QuickCreationPublishedAt.HasValue ? "done" : "none",
+                    id = run.Id, runId = run.Id, run.Title, kind = QuickKind(run), templateId = input.TemplateId,
+                    ownerName, mine = !teamScope, durationSec = run.QuickCreationNarrationMix?.DurationSec ?? run.QuickCreationMedia?.DurationSec,
+                    templateName = template?.Name, posterUrl = template?.PosterUrl, homeAt = run.QuickCreationVideoHomeAt,
+                    publishStatus = run.QuickCreationPublishedAt.HasValue || run.QuickCreationVideoHomeAt.HasValue ? "done" : "none",
                     siteId = run.QuickCreationPublishedSiteId, run.UpdatedAt,
                 });
                 if (result.Count == pageSize) break;
             }
         }
-        return Ok(ApiResponse<object>.Ok(new { items = result, total = result.Count }));
+        return Ok(ApiResponse<object>.Ok(new { items = result, total = teamScope ? result.Count
+            : await _db.DesignArtifactRuns.CountDocumentsAsync(completed, cancellationToken: ct) }));
+    }
+
+    public sealed record QuickCreationVideoHomeRequest(string? TeamId);
+
+    [HttpPut("/api/quick-creation/runs/{runId}/video-home")]
+    public async Task<IActionResult> PublishQuickCreationVideoToHome(string runId, [FromBody] QuickCreationVideoHomeRequest request,
+        [FromServices] ITeamService teams, CancellationToken ct)
+    {
+        if (!QuickCreationEnabled()) return NotFound();
+        var run = await FindOwnedQuickRunAsync(runId, ct);
+        if (run == null || run.ArtifactType != DesignArtifactTypes.CodeFilm) return NotFound();
+        if (run.Status != RunStatuses.Done || run.QuickCreation is not { Trial: false, BrowserFilm: true })
+            return Conflict(ApiResponse<object>.Fail("RUN_NOT_COMPLETE", "成片准备好后就可以发布到首页"));
+        var teamId = string.IsNullOrWhiteSpace(request.TeamId) ? null : request.TeamId.Trim();
+        if (teamId != null && !(await teams.GetMyTeamIdsAsync(run.UserId, ct)).Contains(teamId))
+            return QuickCreationError("这个团队目前不可发布，请重新选择可见范围");
+        if (run.QuickCreationVideoHomeAt.HasValue && run.QuickCreationVideoHomeTeamId == teamId)
+            return Ok(ApiResponse<object>.Ok(await ToQuickRunAsync(run, ct)));
+
+        var update = Builders<DesignArtifactRun>.Update.Set(row => row.QuickCreationVideoHomeTeamId, teamId)
+            .Set(row => row.QuickCreationVideoHomeAt, DateTime.UtcNow);
+        var updated = await _db.DesignArtifactRuns.FindOneAndUpdateAsync(row => row.Id == run.Id && row.UserId == run.UserId,
+            update, new FindOneAndUpdateOptions<DesignArtifactRun> { ReturnDocument = ReturnDocument.After }, ct);
+        return updated == null ? NotFound() : Ok(ApiResponse<object>.Ok(await ToQuickRunAsync(updated, ct)));
     }
 
     [HttpGet("/api/quick-creation/runs/{runId}/film-bundle")]
@@ -742,10 +778,16 @@ public sealed partial class DesignArtifactsController
     {
         var filter = Builders<DesignArtifactRun>.Filter;
         var run = await _db.DesignArtifactRuns.Find(QuickCreationScope() & filter.Where(row => row.Id == runId
-                && row.Status == RunStatuses.Done && row.QuickCreationPublishedSiteId != null))
+                && row.Status == RunStatuses.Done && row.QuickCreation!.Trial != true
+                && (row.QuickCreationPublishedSiteId != null || row.QuickCreationVideoHomeTeamId != null)))
             .FirstOrDefaultAsync(ct);
-        if (run?.QuickCreationPublishedSiteId == null) return null;
-        var site = await _sites.GetByIdAsync(run.QuickCreationPublishedSiteId, this.GetRequiredUserId(), ct);
+        if (run == null) return null;
+        var userId = this.GetRequiredUserId();
+        if (run.QuickCreationVideoHomeTeamId is { } homeTeamId
+            && (await HttpContext.RequestServices.GetRequiredService<ITeamService>().GetMyTeamIdsAsync(userId, ct)).Contains(homeTeamId))
+            return run;
+        if (run.QuickCreationPublishedSiteId == null) return null;
+        var site = await _sites.GetByIdAsync(run.QuickCreationPublishedSiteId, userId, ct);
         return site is { SharedTeamIds.Count: > 0 } ? run : null;
     }
 
@@ -839,6 +881,9 @@ public sealed partial class DesignArtifactsController
         return new
         {
             run.Id, run.Title, kind = QuickKind(run), templateId = input.TemplateId,
+            isOwner = includePrivate,
+            videoHome = includePrivate && run.QuickCreationVideoHomeAt.HasValue
+                ? new { at = run.QuickCreationVideoHomeAt, teamId = run.QuickCreationVideoHomeTeamId } : null,
             recoveryFromRunId = includePrivate ? run.ResumeFilmFromRunId : null,
             contentSource = includePrivate ? input.BriefContentSource : null,
             ask = includePrivate ? input.Ask : string.Empty,

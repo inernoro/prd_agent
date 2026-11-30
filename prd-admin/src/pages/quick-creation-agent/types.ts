@@ -184,6 +184,8 @@ export interface QcTrial {
 }
 
 export interface QcRun {
+  isOwner?: boolean;
+  videoHome?: { at: string; teamId?: string | null } | null;
   contentSource?: 'chat' | 'doc';
   briefUserRequests?: string | null;
   id: string;
@@ -249,6 +251,9 @@ export interface QcAsset {
   title: string;
   kind: OutputKind;
   templateId: string;
+  templateName?: string | null;
+  posterUrl?: string | null;
+  homeAt?: string | null;
   /** 视频时长（秒） */
   durationSec?: number;
   /** 网页节数 */
