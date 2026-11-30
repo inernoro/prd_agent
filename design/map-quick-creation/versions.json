@@ -93,6 +93,13 @@
    "tag": "design/DSN-1400E277/v13",
    "committedAt": "2026-11-30T09:24:00+00:00",
    "subject": "feat(design): 快速创作 V13 任务页做到和新建页一样精致"
+  },
+  {
+   "version": 14,
+   "commit": "2aa09d6bfe369b891b3f9a57328ce632708e73ba",
+   "tag": "design/DSN-1400E277/v14",
+   "committedAt": "2026-11-30T09:47:05+00:00",
+   "subject": "feat(design): 快速创作 V14 配色跟着外壳走，去掉装饰渐变"
   }
  ]
 }
