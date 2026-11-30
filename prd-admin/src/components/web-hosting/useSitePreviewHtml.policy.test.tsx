@@ -41,6 +41,19 @@ it('多文件站不请求正文，也不产生正文错误或等待状态', asyn
   expect(observed).toMatchObject({ srcDoc: null, error: null, loading: false, settled: true });
 });
 
+it('只在阅读器内预览静态资源包，并对依赖网页源的入口回退直链', async () => {
+  const media: SitePreviewHtmlSite = { ...site, contentShape: 'multi-file', canPreviewPassivePackage: true };
+  vi.mocked(getSiteContent)
+    .mockResolvedValueOnce(ok(content('<!doctype html><title>资源目录</title><a href="clip.mp4">视频</a>')))
+    .mockResolvedValueOnce(ok(content('<!doctype html><title>应用</title><script>fetch("./data.json")</script>')));
+  await act(async () => root.render(<Probe value={media} />));
+  expect(getSiteContent).not.toHaveBeenCalled();
+  await act(async () => root.render(<Probe value={media} review />));
+  expect(observed.srcDoc).toBe('<!doctype html><base href="https://storage.example/test/"><title>资源目录</title><a href="clip.mp4">视频</a>');
+  await act(async () => root.render(<Probe value={{ ...media, siteUrl: media.siteUrl + '?v=2' }} review />));
+  expect(observed).toMatchObject({ srcDoc: null, error: null, settled: true });
+});
+
 it('仅阅读器请求生成网页的批注副本，服务端未生成时保留直链', async () => {
   const generated: SitePreviewHtmlSite = { ...site, contentShape: 'multi-file', canPrepareGeneratedReview: true };
   vi.mocked(getSiteContent)

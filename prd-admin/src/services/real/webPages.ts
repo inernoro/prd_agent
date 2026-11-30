@@ -65,6 +65,7 @@ export interface HostedSite {
   contentShape?: 'self-contained-html' | 'multi-file';
   requiresPreviewBridge?: boolean;
   canPrepareGeneratedReview?: boolean;
+  canPreviewPassivePackage?: boolean;
   totalSize: number;
   tags: string[];
   folder?: string;
@@ -1345,6 +1346,7 @@ export interface SharedSiteInfo {
   contentShape?: HostedSite['contentShape'];
   requiresPreviewBridge?: boolean;
   canPrepareGeneratedReview?: boolean;
+  canPreviewPassivePackage?: boolean;
   totalSize: number;
   /** 入口文件自己的字节数（不是 totalSize 那个所有文件之和）。后端取不到时为 0 */
   entrySize: number;

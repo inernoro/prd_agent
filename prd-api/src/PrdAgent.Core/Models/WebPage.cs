@@ -77,6 +77,9 @@ public class HostedSite
     public bool CanPrepareGeneratedReview => HostedSiteContentShapeRules.CanPrepareGeneratedReview(this);
 
     [BsonIgnore]
+    public bool CanPreviewPassivePackage => HostedSiteContentShapeRules.CanPreviewPassivePackage(this);
+
+    [BsonIgnore]
     public string? ZipHomepageAssetPath => Files?.FirstOrDefault(file => file.IsZipHomepageAsset)?.Path;
 
     /// <summary>
@@ -320,6 +323,11 @@ public static class HostedSiteContentShapeRules
     {
         ".json", ".css", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico",
     };
+    private static readonly HashSet<string> PassivePackageAssets = new(ReviewPackageAssets, StringComparer.OrdinalIgnoreCase)
+    {
+        ".svg", ".avif", ".mp4", ".webm", ".mp3", ".wav", ".ogg",
+        ".woff", ".woff2", ".ttf", ".otf", ".txt", ".md", ".pdf", ".zip",
+    };
 
     private static readonly string[] GeneratedPackagePaths =
     [
@@ -349,6 +357,20 @@ public static class HostedSiteContentShapeRules
         IsSelfContainedHtml(site)
             ? HostedSiteContentShapes.SelfContainedHtml
             : HostedSiteContentShapes.MultiFile;
+
+    public static bool CanPreviewPassivePackage(HostedSite site)
+    {
+        if (!string.IsNullOrEmpty(site.WrappedAssetType) || site.Files is not { Count: > 1 } files
+            || !IsHtmlPath(site.EntryFile) || files.Count(file => IsHtmlPath(file.Path)) != 1
+            || !files.Any(file => file.Path == site.EntryFile))
+            return false;
+        // 文件清单只允许静态配套资源，入口内的脚本由阅读器继续检查。
+        return files.All(file => file.Path == site.EntryFile || PassivePackageAssets.Contains(Path.GetExtension(file.Path)));
+    }
+
+    private static bool IsHtmlPath(string path) =>
+        string.Equals(Path.GetExtension(path), ".html", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(Path.GetExtension(path), ".htm", StringComparison.OrdinalIgnoreCase);
 
     public static bool CanPrepareGeneratedReview(HostedSite site)
     {

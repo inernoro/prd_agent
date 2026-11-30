@@ -111,8 +111,12 @@ export function shouldFetchPreviewHtml(site: Parameters<typeof hasFetchableHtml>
       || Boolean(site.pdfFilePaths?.length) || site.contentShape !== 'multi-file');
 }
 
-export function shouldFetchReviewHtml(site: Parameters<typeof shouldFetchPreviewHtml>[0] & { canPrepareGeneratedReview?: boolean }) {
-  return shouldFetchPreviewHtml(site) || (site.canPrepareGeneratedReview === true && hasFetchableHtml(site));
+export function shouldFetchReviewHtml(site: Parameters<typeof shouldFetchPreviewHtml>[0] & {
+  canPrepareGeneratedReview?: boolean;
+  canPreviewPassivePackage?: boolean;
+}) {
+  return shouldFetchPreviewHtml(site)
+    || ((site.canPrepareGeneratedReview === true || site.canPreviewPassivePackage === true) && hasFetchableHtml(site));
 }
 
 /**
@@ -161,6 +165,24 @@ export function stripInjectedTelemetry(html: string): string {
     out = out.replace(re, '');
   }
   return out;
+}
+
+export function stripAnnotationRuntime(html: string): string {
+  return html.replace(/<script\b[^>]*\bdata-map-annotations\s*=\s*(["'])[^"']*\1[^>]*>[\s\S]*?<\/script\s*>/gi, '');
+}
+
+/** 仅把资源目录送入无同源权限的阅读器，依赖页面源的应用继续直链。 */
+export function canUsePassiveReviewHtml(html: string): boolean {
+  const source = stripAnnotationRuntime(stripInjectedTelemetry(html))
+    .replace(/<!--map-slide-nav-compat-->\s*(?:<!--map-slide-nav-bridge-only-->\s*)?<script\b[^>]*>[\s\S]*?<\/script\s*>/gi, '');
+  return scanHtmlStartTags(source).every(({ name, text }) => {
+    if (name === 'form' || name === 'iframe' || name === 'object' || name === 'embed') return false;
+    const attributes = parseAttributes(text);
+    if (name === 'script') return /^application\/(?:ld\+)?json$/.test(attributes.type ?? '');
+    if (name === 'meta' && attributes['http-equiv']) return false;
+    return !Object.keys(attributes).some(key => /^on[a-z]/.test(key))
+      && !Object.values(attributes).some(value => /^\s*javascript:/i.test(decodeHtmlCharacterReferences(value)));
+  });
 }
 
 /**
@@ -470,7 +492,11 @@ export function withPreviewBase(html: string, siteUrl: string, parentOrigin = ty
   if (headTag) {
     return `${html.slice(0, headTag.end)}${baseTag}${html.slice(headTag.end)}`;
   }
-  return `${baseTag}${html}`;
+  // HTML 允许省略 head。把 base 放在 DOCTYPE 后面，避免把已有的标准模式切到 Quirks Mode。
+  const htmlTag = scanHtmlStartTags(html, new Set(['html']))[0];
+  const prefix = html.match(/^\uFEFF?\s*(?:<!--[\s\S]*?-->\s*)*<!doctype\s+html[^>]*>/i)?.[0];
+  const insertionAt = htmlTag?.end ?? prefix?.length ?? 0;
+  return `${html.slice(0, insertionAt)}${baseTag}${html.slice(insertionAt)}`;
 }
 
 /**

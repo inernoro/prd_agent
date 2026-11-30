@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { getSiteContent, getShareSiteContent } from '@/services/real/webPages';
-import { canUseSrcDocPreview, shouldFetchPreviewHtml, shouldFetchReviewHtml, stripInjectedTelemetry, withPreviewBase } from './previewHtml';
+import { canUsePassiveReviewHtml, canUseSrcDocPreview, shouldFetchPreviewHtml, shouldFetchReviewHtml, stripInjectedTelemetry, withPreviewBase } from './previewHtml';
 
 /**
  * 取回托管站点入口 HTML，备好可以直接塞进 iframe `srcDoc` 的字符串。
@@ -35,15 +35,16 @@ export interface SitePreviewHtmlSite {
   contentShape?: 'self-contained-html' | 'multi-file';
   requiresPreviewBridge?: boolean;
   canPrepareGeneratedReview?: boolean;
+  canPreviewPassivePackage?: boolean;
   shareAccess?: { token: string; password?: string };
 }
 
-function cacheKey(site: SitePreviewHtmlSite, generatedReview: boolean) {
-  return `${site.shareAccess?.token ?? 'account'}::${site.shareAccess?.password ?? ''}::${site.id}::${site.siteUrl}::${site.contentShape ?? ''}::${site.wrappedAssetType ?? ''}::${shouldFetchPreviewHtml(site)}::${generatedReview}`;
+function cacheKey(site: SitePreviewHtmlSite, generatedReview: boolean, passiveReview: boolean) {
+  return `${site.shareAccess?.token ?? 'account'}::${site.shareAccess?.password ?? ''}::${site.id}::${site.siteUrl}::${site.contentShape ?? ''}::${site.wrappedAssetType ?? ''}::${shouldFetchPreviewHtml(site)}::${generatedReview}::${passiveReview}`;
 }
 
-async function loadSrcDoc(site: SitePreviewHtmlSite, generatedReview: boolean): Promise<CacheEntry> {
-  const key = cacheKey(site, generatedReview);
+async function loadSrcDoc(site: SitePreviewHtmlSite, generatedReview: boolean, passiveReview: boolean): Promise<CacheEntry> {
+  const key = cacheKey(site, generatedReview, passiveReview);
   const cached = cache.get(key);
   if (cached) return cached;
 
@@ -59,6 +60,7 @@ async function loadSrcDoc(site: SitePreviewHtmlSite, generatedReview: boolean): 
       if (res.success && res.data?.html) {
         const html = res.data.html;
         if (generatedReview && !res.data.preparedGeneratedReview) return { srcDoc: null, error: null };
+        if (passiveReview && !canUsePassiveReviewHtml(html)) return { srcDoc: null, error: null };
         // 打包型 SPA（入口是外链 module 脚本）必须留在直链：srcDoc 的不透明源会让模块脚本
         // 因缺 CORS 被拦，整页白屏。判据见 canUseSrcDocPreview。
         if (!canUseSrcDocPreview(html)) return { srcDoc: null, error: null };
@@ -91,7 +93,8 @@ export function useSitePreviewHtml(site: SitePreviewHtmlSite | null, enabled: bo
   const [attempt, setAttempt] = useState(0);
 
   const generatedReview = review && site?.canPrepareGeneratedReview === true;
-  const key = site ? cacheKey(site, generatedReview) : '';
+  const passiveReview = review && !generatedReview && site?.canPreviewPassivePackage === true && !shouldFetchPreviewHtml(site);
+  const key = site ? cacheKey(site, generatedReview, passiveReview) : '';
   const fetchable = !!site && (review ? shouldFetchReviewHtml(site) : shouldFetchPreviewHtml(site));
   const retry = useCallback(() => {
     if (!enabled || !fetchable) return;
@@ -116,13 +119,13 @@ export function useSitePreviewHtml(site: SitePreviewHtmlSite | null, enabled: bo
 
     let alive = true;
     setLoading(true);
-    loadSrcDoc(site, generatedReview)
+    loadSrcDoc(site, generatedReview, passiveReview)
       .then((res) => { if (alive) setEntry({ key, ...res }); })
       .finally(() => { if (alive) setLoading(false); });
     return () => { alive = false; };
     // site 是每次渲染新建的对象字面量，依赖它会无限重取；key 已经涵盖 id + siteUrl 的变化。
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key, enabled, fetchable, attempt, generatedReview]);
+  }, [key, enabled, fetchable, attempt, generatedReview, passiveReview]);
 
   const current = entryForKey(entry, key);
   return {

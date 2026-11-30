@@ -101,7 +101,7 @@ for (const width of [1440, 900, 390]) test(`${width}px 合集两份工具栏只�
 });
 
 async function serve(page: Page, options: { shape?: string; wrapper?: string; html?: string; staleArchiveShape?: boolean;
-  pdfFilePaths?: string[]; requiresPreviewBridge?: boolean; sameOrigin?: boolean; nativeHtml?: string; modal?: boolean; inlineHistory?: boolean; extraHistory?: boolean; unarchivedHistory?: boolean; multiFileHistory?: boolean; metadataLag?: boolean; ask?: boolean; noPublicAssetUrl?: boolean; generatedReview?: boolean } = {}) {
+  pdfFilePaths?: string[]; requiresPreviewBridge?: boolean; sameOrigin?: boolean; nativeHtml?: string; modal?: boolean; inlineHistory?: boolean; extraHistory?: boolean; unarchivedHistory?: boolean; multiFileHistory?: boolean; metadataLag?: boolean; ask?: boolean; noPublicAssetUrl?: boolean; generatedReview?: boolean; passivePackage?: boolean } = {}) {
   const requests: string[] = [];
   let contentRequests = 0;
   let listRequests = 0;
@@ -116,6 +116,7 @@ async function serve(page: Page, options: { shape?: string; wrapper?: string; ht
     contentShape: options.shape, wrappedAssetType: options.wrapper,
     pdfFilePaths: options.pdfFilePaths, requiresPreviewBridge: options.requiresPreviewBridge,
     canPrepareGeneratedReview: options.generatedReview,
+    canPreviewPassivePackage: options.passivePackage,
     totalSize: 3000, entrySize: 600, fileCount: 10, viewerCanEdit: !!options.inlineHistory,
     ownerUserId: 'qa-preview-user', files: [], tags: [], folder: '', sourceType: 'upload',
     createdAt: '2026-11-03T00:00:00Z', updatedAt: '2026-11-03T00:00:00Z', askEnabled: false,
@@ -218,6 +219,25 @@ async function serve(page: Page, options: { shape?: string; wrapper?: string; ht
 }
 
 for (const modal of [true, false]) {
+  test(`${modal ? '站内' : '分享'}资源目录只在阅读时加载一份批注脚本，并按原址打开资源`, async ({ page }) => {
+    const { preview, frame } = await serve(page, { modal, inlineHistory: true, passivePackage: true, shape: 'multi-file',
+      html: `<!doctype html><title>资源目录</title><h1>资源目录</h1>
+        <a href="./图片 空格.svg">打开原资源</a>
+        <script data-map-annotations="v0">window.legacyAnnotations = true</script>` });
+    await expect(preview).toHaveAttribute('srcdoc', /<!doctype html><base/);
+    await expect(frame.locator('[data-map-annotation-layer]')).toHaveCount(1);
+    await expect(frame.locator('script[data-map-annotations]')).toHaveCount(1);
+    await expect(frame.locator('script[data-map-annotations]')).toHaveAttribute('src', /annotation-runtime\.js/);
+    expect(await frame.locator('html').evaluate(() => ({ mode: document.compatMode, legacyRan: 'legacyAnnotations' in window })))
+      .toEqual({ mode: 'CSS1Compat', legacyRan: false });
+    const resource = new URL('图片 空格.svg', entry).href;
+    const link = frame.getByRole('link', { name: '打开原资源' });
+    expect(await link.evaluate((element: HTMLAnchorElement) => element.href)).toBe(resource);
+    const loaded = page.waitForResponse(response => response.url() === resource && response.request().isNavigationRequest());
+    await link.click();
+    expect((await loaded).ok()).toBe(true);
+  });
+
   test(`${modal ? '站内' : '分享'}生成网页加载批注脚本并保留同包图片和目录`, async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     const runtime = await readFile(new URL('../../prd-api/src/PrdAgent.Infrastructure/Services/Assets/hostedAnnotations.js', import.meta.url), 'utf8');

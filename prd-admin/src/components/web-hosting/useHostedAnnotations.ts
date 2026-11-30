@@ -2,12 +2,13 @@ import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } fro
 import { flushSync } from 'react-dom';
 import { buildApiUrl } from '@/services/real/webPages';
 import type { HostedSiteCommentAnchor, HostedSiteCommentDto } from '@/services/real/webPages';
+import { stripAnnotationRuntime } from './previewHtml';
 
 /** srcDoc remains an opaque origin. Only the public runtime enters the frame, never authentication. */
 export function withAnnotationRuntime(html: string): string {
   if (!html || /data-map-artifact-mode\s*=\s*["']declarative-only["']/i.test(html)
     || /http-equiv\s*=\s*["']content-security-policy["']/i.test(html)) return html;
-  html = html.replace(/<script\b[^>]*\bdata-map-annotations\s*=\s*(["'])[^"']*\1[^>]*>[\s\S]*?<\/script\s*>/gi, '');
+  html = stripAnnotationRuntime(html);
   const url = new URL(buildApiUrl('/api/web-pages/annotation-runtime.js?v=20'), window.location.href);
   const safeUrl = url.href.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
   return `${html}<script data-map-annotations="v1" src="${safeUrl}"></script>`;

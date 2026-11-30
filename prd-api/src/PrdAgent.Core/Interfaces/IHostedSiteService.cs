@@ -799,6 +799,7 @@ public class SharedSiteInfo
     public string ContentShape { get; set; } = string.Empty;
     public bool RequiresPreviewBridge { get; set; }
     public bool CanPrepareGeneratedReview { get; set; }
+    public bool CanPreviewPassivePackage { get; set; }
     public string? ZipHomepageAssetPath { get; set; }
     public long TotalSize { get; set; }
 

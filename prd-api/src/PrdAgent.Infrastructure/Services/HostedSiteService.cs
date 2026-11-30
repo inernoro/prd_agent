@@ -3412,6 +3412,7 @@ public class HostedSiteService : IHostedSiteService
                 ContentShape = HostedSiteContentShapeRules.Resolve(s),
                 RequiresPreviewBridge = s.RequiresPreviewBridge,
                 CanPrepareGeneratedReview = s.CanPrepareGeneratedReview,
+                CanPreviewPassivePackage = s.CanPreviewPassivePackage,
                 ZipHomepageAssetPath = s.ZipHomepageAssetPath,
                 TotalSize = s.TotalSize,
                 // 入口那一份自己的大小。前端拿它判「取正文的代理装不装得下」——
@@ -5201,7 +5202,9 @@ public class HostedSiteService : IHostedSiteService
 
     private static byte[] InjectSlideNavCompat(byte[] htmlBytes, bool bridgeOnly = false)
     {
-        var html = System.Text.Encoding.UTF8.GetString(htmlBytes);
+        var original = System.Text.Encoding.UTF8.GetString(htmlBytes);
+        // 发布文件只保留原内容和既有翻页桥。批注由阅读器加载；重传也清除旧托管副本的批注脚本。
+        var html = HostedSiteAnnotationRuntime.Strip(original);
 
         // 可信 OpenDesign 演示稿已经浏览器质检证明自带导航。托管层只保留父窗口桥接，
         // 不再叠加角落邀请条或键盘接管。标记随注入块一起移除，但先记住其语义，
@@ -5213,7 +5216,7 @@ public class HostedSiteService : IHostedSiteService
         if (html.LastIndexOf("</body>", StringComparison.OrdinalIgnoreCase) < 0 &&
             html.LastIndexOf("</html>", StringComparison.OrdinalIgnoreCase) < 0 &&
             html.IndexOf("<html", StringComparison.OrdinalIgnoreCase) < 0)
-            return htmlBytes;
+            return html == original ? htmlBytes : System.Text.Encoding.UTF8.GetBytes(html);
 
         // 1) 剥离已有注入块（任何旧版本）：从 marker 到其后第一个 </script>
         var start = html.IndexOf(SlideNavMarker, StringComparison.Ordinal);
@@ -5229,7 +5232,7 @@ public class HostedSiteService : IHostedSiteService
         // 即使浏览器不执行，也会破坏“产物不含可执行内容”的可审计合同。
         // 先剥离历史垫片再返回，保证曾被旧版本污染的页面下一次发布也能恢复干净。
         if (HasDeclarativeOnlyPolicy(html))
-            return System.Text.Encoding.UTF8.GetBytes(HostedSiteAnnotationRuntime.Strip(html));
+            return System.Text.Encoding.UTF8.GetBytes(html);
 
         // 2) 插入当前版本注入块（剥离后重新定位锚点）
         var bodyIdx = html.LastIndexOf("</body>", StringComparison.OrdinalIgnoreCase);
@@ -5240,7 +5243,7 @@ public class HostedSiteService : IHostedSiteService
             : (htmlIdx >= 0 ? html[..htmlIdx] + compatScript + html[htmlIdx..]
                             : html + compatScript);
 
-        return System.Text.Encoding.UTF8.GetBytes(HostedSiteAnnotationRuntime.Inject(injected));
+        return System.Text.Encoding.UTF8.GetBytes(injected);
     }
 
     public static bool HasDeclarativeOnlyPolicy(string html)

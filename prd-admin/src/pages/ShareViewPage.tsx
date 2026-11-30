@@ -48,6 +48,7 @@ import {
 import {
   directPreviewSandbox,
   SRCDOC_PREVIEW_SANDBOX,
+  canUsePassiveReviewHtml,
   canUseSrcDocPreview,
   shouldFetchPreviewHtml,
   shouldFetchReviewHtml,
@@ -317,6 +318,7 @@ function ShareViewContent({ tokenOverride, siteIdOverride, passwordOverride, emb
         contentShape: updated.contentShape,
         requiresPreviewBridge: updated.requiresPreviewBridge,
         canPrepareGeneratedReview: updated.canPrepareGeneratedReview,
+        canPreviewPassivePackage: updated.canPreviewPassivePackage,
         totalSize: updated.totalSize,
         fileCount: updated.files.length,
         coverImageUrl: updated.coverImageUrl,
@@ -534,11 +536,13 @@ function ShareViewContent({ tokenOverride, siteIdOverride, passwordOverride, emb
       setDirectFallbackFor(site.siteUrl);
     }, DIRECT_FALLBACK_TIMEOUT_MS);
     const generatedReview = site.canPrepareGeneratedReview === true;
+    const passiveReview = !generatedReview && site.canPreviewPassivePackage === true && !shouldFetchPreviewHtml(site);
     getShareSiteContent(token, site.id, password || undefined, generatedReview)
       .then((res) => {
         if (!alive) return;
         if (res.success && res.data?.html) {
           if (generatedReview && !res.data.preparedGeneratedReview) return;
+          if (passiveReview && !canUsePassiveReviewHtml(res.data.html)) return;
           // 「是不是幻灯片」必须在这里就判掉，不能等 embeddedHtml。
           // 下面那条早退（已经转直链就不自动换）会让 embeddedHtml 停在 null，
           // 于是 deck 邀请条在「原文回得比那个窗口慢」的每一次都静默消失——
