@@ -1,0 +1,88 @@
+{
+ "from": {
+  "label": "V13",
+  "version": 13,
+  "commit": "d7ba4c3d33e0e5ec670389241222d9990ad34d34",
+  "title": "快速创作 · 交付说明（V13）"
+ },
+ "to": {
+  "label": "V14",
+  "version": 14,
+  "commit": null,
+  "title": "快速创作 · 交付说明（V14）"
+ },
+ "direction": "upgrade",
+ "acceptance": {
+  "added": [],
+  "removed": [],
+  "changed": []
+ },
+ "screens": {
+  "added": [],
+  "removed": [],
+  "changed": []
+ },
+ "docs": {
+  "added": [],
+  "removed": []
+ },
+ "meta": {},
+ "files": {
+  "added": [],
+  "removed": [],
+  "changed": [
+   {
+    "path": "dist/index.html",
+    "area": "原型"
+   },
+   {
+    "path": "src/added/pages/quick-creation-agent/Landing.tsx",
+    "area": "源码"
+   },
+   {
+    "path": "src/added/pages/quick-creation-agent/QuickCreationAgentPage.tsx",
+    "area": "源码"
+   },
+   {
+    "path": "src/added/pages/quick-creation-agent/quickCreation.css",
+    "area": "源码"
+   },
+   {
+    "path": "versions.json",
+    "area": "其他"
+   },
+   {
+    "path": "交付说明.md",
+    "area": "文档"
+   },
+   {
+    "path": "思路.md",
+    "area": "文档"
+   },
+   {
+    "path": "设计文档/源码差异.diff",
+    "area": "文档"
+   },
+   {
+    "path": "设计文档/验收计划.md",
+    "area": "文档"
+   }
+  ]
+ },
+ "checks": {
+  "from": {
+   "passed": 61,
+   "total": 61,
+   "failed": []
+  },
+  "to": {
+   "passed": 61,
+   "total": 61,
+   "failed": []
+  }
+ },
+ "source": {
+  "files": 3,
+  "bytes": 12620
+ }
+}

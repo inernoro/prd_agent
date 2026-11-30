@@ -503,7 +503,7 @@ export function QuickCreationAgentPage() {
     <div className="h-full overflow-y-auto overflow-x-hidden" data-qc="landing">
       <div className="qc-landing mx-auto w-full max-w-[780px] px-4 pb-24 pt-[min(13vh,112px)] max-md:pt-8">
         <div className="mb-4 flex justify-center max-md:mb-3">
-          <span className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[12px] text-token-secondary" style={{ background: 'color-mix(in srgb, var(--hosting-surface) 80%, transparent)' }}>
+          <span className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[12px] text-token-secondary" style={{ background: 'color-mix(in srgb, var(--qc-surface) 80%, transparent)' }}>
             <span className="h-1.5 w-1.5 rounded-full bg-[color:var(--accent-primary)]" aria-hidden />快速创作 · {templates.length} 种风格
           </span>
         </div>

@@ -20,7 +20,7 @@ export function Sheet({ open, onOpenChange, title, qc, wide, attrs, children }: 
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-[100] bg-[var(--hosting-scrim)]" />
+        <Dialog.Overlay className="fixed inset-0 z-[100] bg-[var(--qc-scrim)]" />
         <Dialog.Content data-qc={qc} aria-describedby={undefined} {...attrs}
           className={cn('qc-menu-surface fixed left-1/2 top-1/2 z-[101] flex -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-2xl shadow-2xl',
             wide ? 'h-[min(86vh,820px)] w-[min(1100px,calc(100vw-24px))]' : 'max-h-[86vh] w-[min(720px,calc(100vw-24px))]')}>

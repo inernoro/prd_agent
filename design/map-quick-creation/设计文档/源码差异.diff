@@ -902,7 +902,7 @@ index 00000000..38431577
 +}
 diff --git a/prd-admin/src/pages/quick-creation-agent/Landing.tsx b/prd-admin/src/pages/quick-creation-agent/Landing.tsx
 new file mode 100644
-index 00000000..dd53925c
+index 00000000..ff52795a
 --- /dev/null
 +++ b/prd-admin/src/pages/quick-creation-agent/Landing.tsx
 @@ -0,0 +1,192 @@
@@ -928,7 +928,7 @@ index 00000000..dd53925c
 +  return (
 +    <Dialog.Root open={open} onOpenChange={onOpenChange}>
 +      <Dialog.Portal>
-+        <Dialog.Overlay className="fixed inset-0 z-[100] bg-[var(--hosting-scrim)]" />
++        <Dialog.Overlay className="fixed inset-0 z-[100] bg-[var(--qc-scrim)]" />
 +        <Dialog.Content data-qc={qc} aria-describedby={undefined} {...attrs}
 +          className={cn('qc-menu-surface fixed left-1/2 top-1/2 z-[101] flex -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-2xl shadow-2xl',
 +            wide ? 'h-[min(86vh,820px)] w-[min(1100px,calc(100vw-24px))]' : 'max-h-[86vh] w-[min(720px,calc(100vw-24px))]')}>
@@ -1100,7 +1100,7 @@ index 00000000..dd53925c
 +}
 diff --git a/prd-admin/src/pages/quick-creation-agent/QuickCreationAgentPage.tsx b/prd-admin/src/pages/quick-creation-agent/QuickCreationAgentPage.tsx
 new file mode 100644
-index 00000000..399cb129
+index 00000000..78f29612
 --- /dev/null
 +++ b/prd-admin/src/pages/quick-creation-agent/QuickCreationAgentPage.tsx
 @@ -0,0 +1,804 @@
@@ -1609,7 +1609,7 @@ index 00000000..399cb129
 +    <div className="h-full overflow-y-auto overflow-x-hidden" data-qc="landing">
 +      <div className="qc-landing mx-auto w-full max-w-[780px] px-4 pb-24 pt-[min(13vh,112px)] max-md:pt-8">
 +        <div className="mb-4 flex justify-center max-md:mb-3">
-+          <span className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[12px] text-token-secondary" style={{ background: 'color-mix(in srgb, var(--hosting-surface) 80%, transparent)' }}>
++          <span className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[12px] text-token-secondary" style={{ background: 'color-mix(in srgb, var(--qc-surface) 80%, transparent)' }}>
 +            <span className="h-1.5 w-1.5 rounded-full bg-[color:var(--accent-primary)]" aria-hidden />快速创作 · {templates.length} 种风格
 +          </span>
 +        </div>
@@ -3088,10 +3088,10 @@ index 00000000..8232e08e
 +export const CHAR_BUDGET = 20000;
 diff --git a/prd-admin/src/pages/quick-creation-agent/quickCreation.css b/prd-admin/src/pages/quick-creation-agent/quickCreation.css
 new file mode 100644
-index 00000000..3f9d563b
+index 00000000..9c038e71
 --- /dev/null
 +++ b/prd-admin/src/pages/quick-creation-agent/quickCreation.css
-@@ -0,0 +1,264 @@
+@@ -0,0 +1,251 @@
 +/* 快速创作页的少量局部样式；颜色只取 tokens.css 语义变量 */
 +/* 放进 components 层：Tailwind 工具类（hidden、sm:inline-flex 等）可以覆盖这里 */
 +@layer components {
@@ -3222,7 +3222,6 @@ index 00000000..3f9d563b
 +}
 +
 +/* 弹出菜单的底：浅色主题 --bg-input 是实色（白），深色主题它是半透明，叠在 --bg-elevated 上才不透出下面的字 */
-+.qc-menu-surface { background: linear-gradient(var(--bg-input), var(--bg-input)), var(--bg-elevated); }
 +.qc-face-chip[aria-checked="true"] { --qc-face-ring: inset 0 0 0 1.5px var(--accent-primary); }
 +
 +/* V10：安静的文字按钮（起头、次要动作）：平时没有底和框，悬停才出一层浅底 */
@@ -3241,36 +3240,41 @@ index 00000000..3f9d563b
 +}
 +.qc-composer:focus-within { box-shadow: 0 0 0 1.5px var(--accent-primary), 0 16px 40px -24px var(--border-default); }
 +
-+/* ---------- V11 深邃底 ----------
-+ * 页面与它的弹出层、浮层沿用网页托管的配色（--hosting-*，深浅两档都定义好了）：
-+ * 深色是近黑的冷灰底 + 一层实色面，不再用通用的暖灰半透明玻璃（看起来像塑料）。
-+ * 与 HostedCollectionManager 同一个做法：在作用域里把通用令牌指向托管令牌，组件照常写语义令牌。 */
++/* ---------- V14 跟着外壳走的实色面 ----------
++ * 颜色全部取外壳自己的令牌（底、抬升面、主色），和左侧导航同一套色相与主色；
++ * 只把通用令牌里半透明的那几样（卡片、输入、次级底）换成由外壳底色混出来的实色——半透明叠在底上才显得像塑料。
++ * 派生值定义在 :root 上（data-theme 也在 html 上），作用域里再把通用令牌指过来，避免同一元素上互相引用成环。 */
++:root {
++  --qc-bg: var(--bg-base);
++  --qc-surface: var(--bg-elevated);
++  --qc-inset: color-mix(in srgb, var(--bg-elevated) 94%, var(--text-primary));
++  --qc-border: color-mix(in srgb, var(--bg-elevated) 88%, var(--text-primary));
++  --qc-border-strong: color-mix(in srgb, var(--bg-elevated) 80%, var(--text-primary));
++  --qc-scrim: color-mix(in srgb, black 55%, transparent);
++}
++[data-theme="light"] {
++  --qc-surface: var(--bg-card);
++  --qc-inset: color-mix(in srgb, var(--bg-card) 55%, var(--bg-base));
++  --qc-border: color-mix(in srgb, var(--bg-card) 90%, var(--text-primary));
++  --qc-border-strong: color-mix(in srgb, var(--bg-card) 82%, var(--text-primary));
++  --qc-scrim: color-mix(in srgb, black 28%, transparent);
++}
 +.qc-scope, .qc-menu-surface {
-+  --text-primary: var(--hosting-text);
-+  --text-secondary: var(--hosting-secondary);
-+  --text-muted: var(--hosting-muted);
-+  --bg-base: var(--hosting-bg);
-+  --bg-elevated: var(--hosting-surface);
-+  --bg-card: var(--hosting-surface);
-+  --bg-card-hover: var(--hosting-inset);
-+  --bg-input: var(--hosting-inset);
-+  --bg-secondary: var(--hosting-surface);
-+  --bg-tertiary: var(--hosting-inset);
-+  --border-subtle: var(--hosting-border);
-+  --border-default: var(--hosting-border-strong);
-+  --accent-primary: var(--hosting-accent);
-+  --accent-on-primary: var(--hosting-on-accent);
-+  --selection-bg: var(--hosting-accent-soft);
-+  --button-primary-bg: var(--hosting-accent);
-+  --button-primary-bg-hover: color-mix(in srgb, var(--hosting-accent) 86%, var(--hosting-text));
-+  --button-primary-fg: var(--hosting-on-accent);
-+  --shadow-card-sm: 0 1px 2px var(--hosting-scrim);
++  --bg-card: var(--qc-surface);
++  --bg-card-hover: var(--qc-inset);
++  --bg-input: var(--qc-inset);
++  --bg-secondary: var(--qc-surface);
++  --bg-tertiary: var(--qc-inset);
++  --border-subtle: var(--qc-border);
++  --border-default: var(--qc-border-strong);
++  --shadow-card-sm: 0 1px 2px var(--qc-scrim);
 +  color: var(--text-primary);
 +}
-+.qc-scope { background: var(--hosting-bg); }
-+/* 输入框用实色面（比底亮一档），在深底上浮起来 */
-+.qc-scope .qc-composer, .qc-composer { background: var(--hosting-surface); box-shadow: 0 0 0 1px var(--hosting-border), 0 24px 48px -28px var(--hosting-scrim); }
-+.qc-scope .qc-composer:focus-within, .qc-composer:focus-within { box-shadow: 0 0 0 1.5px var(--hosting-accent), 0 24px 48px -28px var(--hosting-scrim); }
++.qc-menu-surface { background: var(--qc-surface); }
++.qc-scope { background: var(--qc-bg); }
++/* 输入框用实色面（比底亮一档），在底上浮起来 */
++.qc-scope .qc-composer, .qc-composer { background: var(--qc-surface); box-shadow: 0 0 0 1px var(--qc-border), 0 24px 48px -28px var(--qc-scrim); }
++.qc-scope .qc-composer:focus-within, .qc-composer:focus-within { box-shadow: 0 0 0 1.5px var(--accent-primary), 0 24px 48px -28px var(--qc-scrim); }
 +
 +/* ---------- V11 字重 ----------
 + * 600 只给页面标题、状态标题与分区标题；500 给卡片标题、名字与按钮；正文与说明 400。
@@ -3278,48 +3282,31 @@ index 00000000..3f9d563b
 +.qc-face, .qc-scope .map-btn { font-weight: 500; }
 +.qc-face-quiet { font-weight: 400; }
 +
-+/* ---------- V11 新建页的光与质感 ----------
-+ * 只加很克制的两样：标题后面一团极淡的主色光（像舞台顶灯），底部一层渐暗；都取托管令牌，深浅两档各自成立。 */
-+.qc-landing { position: relative; isolation: isolate; }
-+.qc-landing::before {
-+  content: '';
-+  position: absolute;
-+  top: 0;
-+  left: 50%;
-+  width: min(1400px, 180%);
-+  height: 620px;
-+  transform: translateX(-50%);
-+  /* closest-side：光在自己的框里就淡到透明，不会露出方形的边 */
-+  background: radial-gradient(closest-side, color-mix(in srgb, var(--hosting-accent) 16%, transparent), transparent);
-+  pointer-events: none;
-+  z-index: -1;
-+}
++/* ---------- 新建页的质感 ----------
++ * 不加渐变光：和外壳的其它页面一样是平的底，层次只靠实色面、留白与字重。 */
++.qc-landing { position: relative; }
 +/* 横向滑动的一排：右侧渐隐，提示还有 */
 +.qc-fade-x { -webkit-mask-image: linear-gradient(to right, black 86%, transparent); mask-image: linear-gradient(to right, black 86%, transparent); }
 +/* 海报：一圈极细的内描边，深底上边缘不糊 */
 +.qc-poster { position: relative; }
-+.qc-poster::after { content: ''; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 1px var(--hosting-border); pointer-events: none; }
++.qc-poster::after { content: ''; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 1px var(--qc-border); pointer-events: none; }
 +/* 起头：实色小胶囊，不用描边 */
-+.qc-pill { --qc-face-h: 34px; --qc-face-bg: color-mix(in srgb, var(--hosting-surface) 80%, transparent); font-weight: 400; }
-+.qc-pill:hover:not(:disabled) { --qc-face-bg: var(--hosting-inset); color: var(--text-primary); }
++.qc-pill { --qc-face-h: 34px; --qc-face-bg: color-mix(in srgb, var(--qc-surface) 80%, transparent); font-weight: 400; }
++.qc-pill:hover:not(:disabled) { --qc-face-bg: var(--qc-inset); color: var(--text-primary); }
 +
-+/* ---------- 任务页右栏：深一档的「放映厅」，作品是唯一的面 ---------- */
-+.qc-scope [data-workbench-pane="preview"] { background: var(--hosting-bg); position: relative; isolation: isolate; }
-+.qc-scope [data-workbench-pane="preview"]::before {
-+  content: ''; position: absolute; inset: 0 0 auto 0; height: 70%; z-index: -1; pointer-events: none;
-+  background: radial-gradient(55% 60% at 50% 0%, color-mix(in srgb, var(--hosting-accent) 10%, transparent), transparent);
-+}
++/* ---------- 任务页右栏：外壳的底色，作品是唯一的面（不加渐变） ---------- */
++.qc-scope [data-workbench-pane="preview"] { background: var(--qc-bg); }
 +/* 画面：没有边框，一圈极淡的描边只为在深色底上收住边缘，投影让它浮起来 */
 +.qc-film {
 +  border-radius: 16px; background: black;
-+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--hosting-text) 7%, transparent), 0 36px 80px -36px var(--hosting-scrim), 0 12px 24px -16px var(--hosting-scrim);
++  box-shadow: 0 0 0 1px color-mix(in srgb, var(--text-primary) 7%, transparent), 0 36px 80px -36px var(--qc-scrim), 0 12px 24px -16px var(--qc-scrim);
 +}
 +/* 网页预览的纸面：同一套浮起，底色跟随主题 */
 +.qc-sheet {
-+  border-radius: 16px; background: var(--hosting-surface);
-+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--hosting-text) 6%, transparent), 0 36px 80px -40px var(--hosting-scrim);
++  border-radius: 16px; background: var(--qc-surface);
++  box-shadow: 0 0 0 1px color-mix(in srgb, var(--text-primary) 6%, transparent), 0 36px 80px -40px var(--qc-scrim);
 +}
-+.qc-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--hosting-border-strong); }
++.qc-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--qc-border-strong); }
 +.qc-film-play {
 +  color: black; background: color-mix(in srgb, white 92%, transparent);
 +  box-shadow: 0 10px 30px -8px color-mix(in srgb, black 50%, transparent);
@@ -3350,12 +3337,12 @@ index 00000000..3f9d563b
 +.qc-film-range:focus-visible { outline: 2px solid white; outline-offset: 2px; border-radius: 4px; }
 +/* 重点行：没有边框；悬停浮出底色，当前那条左侧一道强调色 */
 +.qc-point { transition: background-color .15s; }
-+.qc-point:hover:not(:disabled) { background: color-mix(in srgb, var(--hosting-surface) 70%, transparent); }
-+.qc-point.is-active { background: var(--hosting-surface); }
-+.qc-point.is-active::before { content: ''; position: absolute; left: 0; top: 10px; bottom: 10px; width: 2px; border-radius: 2px; background: var(--hosting-accent); }
-+.qc-strip-rest { background: color-mix(in srgb, var(--hosting-muted) 22%, transparent); }
++.qc-point:hover:not(:disabled) { background: color-mix(in srgb, var(--qc-surface) 70%, transparent); }
++.qc-point.is-active { background: var(--qc-surface); }
++.qc-point.is-active::before { content: ''; position: absolute; left: 0; top: 10px; bottom: 10px; width: 2px; border-radius: 2px; background: var(--accent-primary); }
++.qc-strip-rest { background: color-mix(in srgb, var(--text-muted) 22%, transparent); }
 +/* 右栏的面板（资料、产物）：放映厅里也是一张不带边框的面 */
-+.qc-stage-panel { border-radius: 16px; background: var(--hosting-surface); box-shadow: 0 0 0 1px color-mix(in srgb, var(--hosting-text) 5%, transparent); }
++.qc-stage-panel { border-radius: 16px; background: var(--qc-surface); box-shadow: 0 0 0 1px color-mix(in srgb, var(--text-primary) 5%, transparent); }
 diff --git a/prd-admin/src/pages/quick-creation-agent/types.ts b/prd-admin/src/pages/quick-creation-agent/types.ts
 new file mode 100644
 index 00000000..6f92e95c
