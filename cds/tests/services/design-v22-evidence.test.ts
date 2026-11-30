@@ -6,10 +6,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { deflateSync } from 'node:zlib';
 import express from 'express';
-import type { Page } from 'playwright';
+import { chromium, type Page } from 'playwright';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createDesignWorkspaceRouter } from '../../src/routes/design-workspace.js';
 import { createDesignAcceptanceBrowser, takeScreenshot, type OpenDesignPreviewBuild } from '../../src/services/design-acceptance-browser.js';
+import { designBrowserPath } from '../../src/services/design-framework-browser.js';
 import { DesignWorkspaceService, type DesignActor, type DesignWorkspaceCommit } from '../../src/services/design-workspace.js';
 import { FileProjectRevisionStore } from '../../src/services/project-revision-store.js';
 import type { DesignVisualChecks } from '../../src/shared/design-visual.js';
@@ -283,6 +284,52 @@ describe('V28 记录中的反馈和资料取证', () => {
     await expect(take()).rejects.toMatchObject({ status: 422, code: 'design_capture_binding_mismatch' });
     expect(openBuild).not.toHaveBeenCalled();
   });
+
+  it.each(['FDB-demo', 'FDB-other'])('从记录打开反馈 %s 时核对实际进入的反馈', async feedback => {
+    const demoProject = 'fixture-virtual';
+    const fixtures = {
+      '/api/auth/status': { authenticated: true },
+      '/api/projects': { projects: [{ id: demoProject }] },
+      [`/api/projects/${demoProject}/design`]: { projectId: demoProject, designs: [] },
+    };
+    const body = `<article data-topic="f:FDB-demo"><button type="button" data-action="record-open">打开</button></article>
+      <select class="dw-version-select"><option value="4">V4</option></select>
+      <main class="dw-fl-handover" hidden>交接反馈</main>`;
+    const reference = Buffer.from(`${body}<script>
+      const fixtures = ${JSON.stringify(fixtures)};
+      window.fetch = async path => Object.hasOwn(fixtures, path)
+        ? Response.json(fixtures[path]) : new Response('', { status: 404 });
+      document.querySelector('button').onclick = () => { document.querySelector('main').hidden = false; };
+    </script>`);
+    const implementationPage = Buffer.from(`${body}<script>
+      document.querySelector('button').onclick = () => {
+        const url = new URL(location.href);
+        url.searchParams.set('log', 'delivery');
+        url.searchParams.set('part', 'feedback');
+        url.searchParams.set('fb', ${JSON.stringify(feedback)});
+        history.pushState(null, '', url);
+        document.querySelector('main').hidden = false;
+      };
+    </script>`);
+    const browserPath = designBrowserPath(process.env.CDS_CHROMIUM_PATH) ?? chromium.executablePath();
+    const capture = createDesignAcceptanceBrowser('', browserPath,
+      async () => ({ current: async () => true, read: async file => file === 'index.html' ? implementationPage : undefined }),
+      (executablePath, args) => chromium.launch({ executablePath, args }))!;
+    const result = capture({ prototype: reference, screen: {
+      ...published(28).screens[0], route: `#/design?project=${demoProject}&design=DSN-demo&version=4&tab=log`,
+      impl: `/design?project=${projectId}&design=${designId}&tab=log`,
+      entryActions: ['[data-topic="f:FDB-demo"] [data-action="record-open"]'], entryReadySelector: '.dw-fl-handover',
+    }, theme: 'light', rules: [], commit, projectId, preview: privatePreview,
+    version: { createdAt: frozenAt, delivery: { files: demoData.files.map(path => ({ path })) } } });
+
+    if (feedback === 'FDB-demo') {
+      const pair = await result;
+      expect(pair?.reference.length).toBeGreaterThan(0);
+      expect(pair?.implementation.length).toBeGreaterThan(0);
+    } else {
+      await expect(result).rejects.toMatchObject({ status: 422, code: 'design_capture_implementation_unavailable' });
+    }
+  }, 30_000);
 });
 
 describe('程序验收的签收门槛', () => {
