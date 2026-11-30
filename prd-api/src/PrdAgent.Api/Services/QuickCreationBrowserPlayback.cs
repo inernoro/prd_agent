@@ -112,9 +112,25 @@ internal static class QuickCreationBrowserPlayback
         <!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
         <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' blob:; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data: blob:; connect-src 'none'; form-action 'none'; base-uri 'none'">
         <meta name="viewport" content="width=device-width, initial-scale=1"><title>影片播放器</title>
-        <style>html{color-scheme:dark;background:#131416;color:#fff}body{font:14px system-ui;margin:0}main{margin:auto;max-width:1200px}figure{margin:0;position:relative}canvas{width:100%;height:auto;display:block;aspect-ratio:16/9}figcaption{position:absolute;bottom:5%;left:8%;right:8%;text-align:center;white-space:pre-line}figcaption span{background:#171819e6;padding:.3em .65em;border-radius:.4em}.controls{display:flex;align-items:center;gap:.5rem;padding:.55rem}audio{width:100%}button{padding:.35rem .55rem;white-space:nowrap}#status{padding:0 .6rem}</style></head>
-        <body><main><figure><canvas aria-label="影片画面"></canvas><figcaption><span hidden></span></figcaption></figure>
-        <div class="controls"><audio controls preload="metadata" aria-label="影片播放"></audio><button type="button" aria-pressed="true">字幕</button></div>
+        <style>
+        html{color-scheme:dark;background:#131416;color:#fff}
+        body{font:14px system-ui;margin:0}
+        main{display:grid;grid-template-rows:minmax(0,1fr) auto auto;height:100dvh;margin:auto;max-width:1200px}
+        figure{min-height:0;margin:0;position:relative}
+        canvas{display:block;width:100%;height:100%;object-fit:contain}
+        figcaption{position:absolute;bottom:5%;left:8%;right:8%;text-align:center;white-space:pre-line}
+        figcaption span{background:#171819e6;padding:.3em .65em;border-radius:.4em}
+        .controls{display:flex;align-items:center;gap:.5rem;padding:.55rem}
+        audio{flex:1;min-width:0}
+        button{padding:.35rem .55rem;white-space:nowrap;cursor:pointer}
+        #play-film{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);min-height:44px;padding:.55rem 1.15rem;border:1px solid #ffffff70;border-radius:999px;background:#131416eb;color:#fff;font:600 16px system-ui}
+        #play-film svg{width:16px;height:16px;vertical-align:-2px;margin-right:.4rem}
+        #status{margin:0}
+        #status:not(:empty){padding:0 .6rem .55rem}
+        </style></head>
+        <body><main><figure><canvas aria-label="影片画面"></canvas><figcaption><span hidden></span></figcaption>
+        <button id="play-film" type="button"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 4v16l14-8z"></path></svg><span>播放</span></button></figure>
+        <div class="controls"><audio controls preload="metadata" aria-label="影片播放"></audio><button id="caption-toggle" type="button" aria-pressed="true">字幕</button></div>
         <p id="status" role="status"></p></main><script type="application/json" id="film">__MAP_FILM_DATA__</script>
         <script type="module">
         const film=JSON.parse(document.querySelector('#film').textContent);
@@ -122,7 +138,9 @@ internal static class QuickCreationBrowserPlayback
         const audio=document.querySelector('audio');
         const status=document.querySelector('#status');
         const caption=document.querySelector('figcaption span');
-        const toggle=document.querySelector('button');
+        const toggle=document.querySelector('#caption-toggle');
+        const play=document.querySelector('#play-film');
+        const playLabel=play.querySelector('span');
         const aac=audio.canPlayType('audio/mp4; codecs="mp4a.40.2"');
         audio.src=aac?'data:audio/mp4;base64,'+film.aac:'data:audio/webm;base64,'+film.opus;
         let showCaptions=true, raf=0, rendering=false, asked=false, activeScene=-1, duration=film.durationSec;
@@ -151,9 +169,18 @@ internal static class QuickCreationBrowserPlayback
           try{await draw(audio.currentTime,showCaptions);}catch{status.textContent='这一幕暂时无法显示';audio.pause();}
           finally{rendering=false;if(!audio.paused&&!asked)raf=requestAnimationFrame(paint);}
         }
-        audio.addEventListener('play',()=>{cancelAnimationFrame(raf);paint();});
-        audio.addEventListener('pause',()=>cancelAnimationFrame(raf));
-        audio.addEventListener('seeked',paint);
+        play.onclick=async()=>{
+          try{status.textContent='';if(audio.ended)audio.currentTime=0;await audio.play();}
+          catch{if(!audio.error)status.textContent='暂时无法播放，请再试一次';}
+        };
+        function updatePlayButton(){
+          play.hidden=asked||!audio.paused;
+          playLabel.textContent=audio.ended?'重播':'播放';
+        }
+        audio.addEventListener('play',()=>{updatePlayButton();cancelAnimationFrame(raf);paint();});
+        audio.addEventListener('pause',()=>{updatePlayButton();cancelAnimationFrame(raf);});
+        audio.addEventListener('ended',updatePlayButton);
+        audio.addEventListener('seeked',()=>{updatePlayButton();paint();});
         audio.addEventListener('error',()=>{status.textContent='配音暂时无法播放';});
         toggle.onclick=()=>{showCaptions=!showCaptions;toggle.setAttribute('aria-pressed',String(showCaptions));paint();};
         let frames=Promise.resolve();
