@@ -119,7 +119,7 @@ export function VideoShelf({ scope, compact = false, hideEmpty = false, onWatch 
               <button type="button" aria-label={`预览 ${asset.title}`} data-video-card={asset.runId}
                 onClick={() => onWatch ? onWatch(asset.runId) : setSelected(asset.runId)}
                 className="group w-full overflow-hidden rounded-xl border border-token-subtle bg-[var(--bg-secondary)] text-left transition-colors hover:bg-[var(--bg-tertiary)]">
-                <span className="relative block aspect-video overflow-hidden bg-[#0c1623]">
+                <span className="relative block aspect-video overflow-hidden bg-[var(--media-card-base)]">
                   <img src={asset.posterUrl || '/video-library-hero.webp'} alt="" loading="lazy" decoding="async"
                     className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105" />
                   <span className="absolute inset-0 bg-gradient-to-t from-black/50 to-transparent" aria-hidden />

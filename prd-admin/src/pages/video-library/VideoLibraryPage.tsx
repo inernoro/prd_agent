@@ -15,12 +15,12 @@ export default function VideoLibraryPage() {
 
   return (
     <main className="mx-auto flex w-full max-w-[1440px] flex-col gap-7 px-4 pb-12 pt-5 md:gap-9 md:px-8 md:pt-7">
-      <header className="relative isolate flex min-h-48 flex-col justify-end overflow-hidden rounded-2xl bg-[#080f1c] px-6 py-7 text-white md:min-h-60 md:px-10">
+      <header className="relative isolate flex min-h-48 flex-col justify-end overflow-hidden rounded-2xl bg-[var(--media-card-base)] px-6 py-7 text-[var(--text-on-media)] md:min-h-60 md:px-10">
         <img alt="" src="/video-library-hero.webp" className="absolute inset-0 -z-20 h-full w-full object-cover object-center" />
-        <div className="absolute inset-0 -z-10 bg-gradient-to-r from-[#070f1b]/95 via-[#070f1b]/35 to-transparent" aria-hidden />
-        <Clapperboard className="mb-2 text-white/75" size={20} aria-hidden />
+        <div className="absolute inset-0 -z-10 bg-gradient-to-r from-[var(--media-card-base)] via-[var(--media-card-glass)] to-transparent" aria-hidden />
+        <Clapperboard className="mb-2 text-[var(--text-on-media-muted)]" size={20} aria-hidden />
         <h1 className="m-0 text-3xl font-semibold tracking-tight md:text-4xl">视频</h1>
-        <Link to="/quick-creation-agent?from=videos" className="mt-5 inline-flex min-h-10 w-fit items-center gap-2 rounded-lg bg-white px-3 text-sm font-semibold text-[#0d1522] hover:bg-white/90">
+        <Link to="/quick-creation-agent?from=videos" className="mt-5 inline-flex min-h-10 w-fit items-center gap-2 rounded-lg bg-[var(--button-primary-bg)] px-3 text-sm font-semibold text-[var(--button-primary-fg)] hover:bg-[var(--button-primary-bg-hover)]">
           <Plus size={16} aria-hidden />生成视频
         </Link>
       </header>
