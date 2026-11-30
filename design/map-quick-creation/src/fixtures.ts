@@ -41,7 +41,7 @@ export const attachmentQueue: QcAttachment[] = [
 export const runAttachments: QcAttachment[] = [sampleDoc, attachmentQueue[0], attachmentQueue[1], attachmentQueue[2], attachmentQueue[5]];
 
 const sceneDefs: Array<[string, number, number, string]> = [
-  ['片头', 1, 0, '需求评审，其实只要养成三个习惯。'],
+  ['封面', 1, 0, '需求评审，其实只要养成三个习惯。'],
   ['三个重点', 2, 12, '先记住三件事：目标、边界、验收。'],
   ['先读目标', 3, 26, '第一分钟只问一句：做完之后，谁的什么会变好？'],
   ['再画边界', 2, 40, '第二个习惯：写清楚这次不做什么。'],
@@ -49,7 +49,8 @@ const sceneDefs: Array<[string, number, number, string]> = [
   ['收尾', 1, 86, '目标、边界、验收，下次评审试试看。'],
 ];
 export function scenes(statusOf: (i: number) => QcScene['status']): QcScene[] {
-  return sceneDefs.map(([title, frameScene, startSec, caption], i) => ({ index: i + 1, title, frameScene, startSec, caption, status: statusOf(i) }));
+  /* 第 1 幕是封面幕：第一帧就是完整画面 */
+  return sceneDefs.map(([title, frameScene, startSec, caption], i) => ({ index: i + 1, title, frameScene, startSec, caption, status: statusOf(i), ...(i === 0 ? { role: 'cover' as const } : {}) }));
 }
 
 export const webSections: QcWebSection[] = [
@@ -139,9 +140,9 @@ export const fixedRuns: Record<string, QcRun> = {
     scenes: scenes(i => (i < 3 ? 'drawn' : 'waiting')),
     failure: { stageKey: 'storyboard', message: '用满 2 小时上限，系统已停下', saved: ['原稿与要求', '已画好的第 1–3 幕分镜'], actions: ['requeue', 'retry-step'] },
   }),
-  /* 试看好了：片头和第 1 幕已做完并配好音，等确认；确认前任务暂停、不占排队名额 */
+  /* 试看好了：封面和第 1 幕已做完并配好音，等确认；确认前任务暂停、不占排队名额 */
   'run-trial': baseRun({ id: 'run-trial', status: 'running', targetSec: 180, elapsedSec: 6 * MIN, durationSec: 28,
-    stages: stagesAt('video', 1).map(s => (s.status === 'running' ? { ...s, detail: '试看好了：片头和第 1 幕，等你确认' } : s)),
+    stages: stagesAt('video', 1).map(s => (s.status === 'running' ? { ...s, detail: '试看好了：封面和第 1 幕，等你确认' } : s)),
     scenes: scenes(i => (i < 2 ? 'ready' : 'waiting')), trial: { status: 'ready', scenes: 2, seconds: 28, restScenes: 11, restMin: [30, 45] } }),
   'run-done': baseRun({ id: 'run-done', status: 'done', stages: stagesAt('video', 4), elapsedSec: 41 * MIN, durationSec: 96, scenes: scenes(() => 'ready') }),
   'run-publish-failed': baseRun({ id: 'run-publish-failed', status: 'done', stages: stagesAt('video', 4), elapsedSec: 41 * MIN, durationSec: 96, scenes: scenes(() => 'ready'), publish: { status: 'failed', error: '网页托管这次没有响应（14:21）' } }),

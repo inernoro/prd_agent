@@ -77,7 +77,7 @@ const agent = (m: Omit<QcChatMessage, 'id' | 'role'>): QcChatMessage => { msgSeq
 /* 按目标时长写脚本：幕数 = 目标 ÷ 每幕约 14 秒；每幕旁白字数 = 每幕秒数 × 配音语速。
  * 正式实现由模型写，服务端用同一个公式校验总时长，差得多就补写或压缩，不交给模型自觉。 */
 const BEATS = [
-  ['片头：「{t}」大字出现', '{who}，花几分钟带你把{t}讲清楚。'],
+  ['开场：一句话说清这支片子讲什么', '{who}，花几分钟带你把{t}讲清楚。'],
   ['提出问题：现在大家卡在哪', '先说说为什么要做这件事，大家平时最容易卡在哪一步。'],
   ['第一个要点：概念图', '第一个要点：先把目标说成一句话，让所有人对齐要解决的问题。'],
   ['第一个要点：一个真实例子', '举个例子，上周的评审里，目标写成三段，大家各说各的，最后改了两轮。'],
@@ -103,17 +103,19 @@ function script(s: Session): QcScriptScene[] {
   const who = s.slots.audience ?? '大家';
   const target = est(s).targetSec;
   const n = scenesFor(target);
-  const perScene = Math.round((target * CHARS_PER_SEC) / n);
+  const perScene = Math.round(((target - 2) * CHARS_PER_SEC) / n);
   let detail = 0;
-  return Array.from({ length: n }, (_, i) => {
+  /* 封面幕放在最前：完整的标题、副标题与主视觉，没有旁白，停留约 2 秒；成片第一帧就是它 */
+  const cover: QcScriptScene = { index: 1, role: 'cover', visual: `封面：「${t}」大字 + 一句副标题 + 主视觉，第一帧就完整`, narration: '（不配旁白，停留约 2 秒）', seconds: 2 };
+  return [cover, ...Array.from({ length: n }, (_, i) => {
     const beat = i === 0 ? BEATS[0] : i === n - 1 ? BEATS[BEATS.length - 1] : BEATS[1 + ((i - 1) % (BEATS.length - 2))];
     const round = i === 0 || i === n - 1 ? 0 : Math.floor((i - 1) / (BEATS.length - 2));
     const fill = (x: string) => x.replace(/\{t\}/g, t).replace(/\{who\}/g, who);
     /* 原型用固定句子拼到目标字数；秒数由字数按配音语速算出 */
     let narration = fill(beat[1]);
     while (narration.length < perScene * 0.85) { narration += DETAILS[detail % DETAILS.length]; detail += 1; }
-    return { index: i + 1, visual: fill(beat[0]) + (round ? `（续 ${round + 1}）` : ''), narration, seconds: Math.max(4, Math.round(narration.length / CHARS_PER_SEC)) };
-  });
+    return { index: i + 2, visual: fill(beat[0]) + (round ? `（续 ${round + 1}）` : ''), narration, seconds: Math.max(4, Math.round(narration.length / CHARS_PER_SEC)) };
+  })];
 }
 
 function next(s: Session): QcChatMessage {

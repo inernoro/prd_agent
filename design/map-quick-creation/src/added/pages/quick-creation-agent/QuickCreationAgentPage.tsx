@@ -15,7 +15,7 @@ import { Badge } from '@/components/design/Badge';
 import { MapSpinner } from '@/components/ui/VideoLoader';
 import { PaneTabs, Segmented, WorkbenchLayout, WorkbenchPreview, fitComposerHeight, type WorkbenchPane } from '@/components/web-hosting/workbench/WorkbenchParts';
 import {
-  addKnowledgeAttachment, addQuickCreationRunNote, approveQuickCreationTrial, createQuickCreationRun, estimateQuickCreation, getQuickCreationRun, listQuickCreationAssets, listQuickCreationTemplates, listQuickCreationWorks, requestBriefScript, sendBriefMessage, updateBriefContext,
+  addKnowledgeAttachment, addQuickCreationRunNote, approveQuickCreationTrial, setQuickCreationCover, createQuickCreationRun, estimateQuickCreation, getQuickCreationRun, listQuickCreationAssets, listQuickCreationTemplates, listQuickCreationWorks, requestBriefScript, sendBriefMessage, updateBriefContext,
   addTextAttachment, publishQuickCreationRun, retryAttachmentRead, retryQuickCreationRun, uploadQuickCreationAttachment,
 } from '@/services/real/quickCreation';
 import { AttachmentTray, MaterialsPanel, SentAttachments } from './AttachmentTray';
@@ -27,6 +27,7 @@ import { AssetLibrary } from './AssetLibrary';
 import { BriefConversation, BriefStrip } from './BriefChat';
 import { DurationOptions, TrialToggle, durationShort, minutesLabel } from './Duration';
 import { BrowserExport } from './BrowserExport';
+import { StyleFrame } from './TemplateFrames';
 import { WorksList } from './WorksList';
 import { RecentWorks, Sheet, Starters, StyleInspiration } from './Landing';
 import { MAX_ATTACHMENTS, formatClock, summarizeAttachments } from './format';
@@ -65,6 +66,7 @@ export function QuickCreationAgentPage() {
   const [ask, setAsk] = useState('');
   const [plusOpen, setPlusOpen] = useState(false);
   const [outputOpen, setOutputOpen] = useState(false);
+  const [coverOpen, setCoverOpen] = useState(false);
   /* 生成中补要求的输入框 */
   const [note, setNote] = useState('');
   const [noteBusy, setNoteBusy] = useState(false);
@@ -286,6 +288,13 @@ export function QuickCreationAgentPage() {
     const res = await retryQuickCreationRun(run.id, { action, unitIndex: run.failure?.unitIndex });
     if (res.success) { setRun(res.data); setParams({ run: run.id }, { replace: true }); }
     else toast.error('没有重新开始', res.error?.message || '请稍后再试');
+  };
+  /* 换封面：选一幕做封面帧，作品卡、分享图、导出文件的封面跟着换 */
+  const changeCover = async (sceneIndex: number) => {
+    if (!run) return;
+    setCoverOpen(false);
+    const res = await setQuickCreationCover(run.id, sceneIndex);
+    if (res.success) setRun(res.data); else toast.error('封面没有换成', res.error?.message || '请稍后再试');
   };
   /* 生成中补一句要求：只用在还没做好的部分，回复如实说用在哪、哪些不重做 */
   const sendNote = async () => {
@@ -545,12 +554,12 @@ export function QuickCreationAgentPage() {
           </div>
         ))}
         {run.trial?.status === 'making' && (
-          <p className="m-0 text-[12.5px] leading-5 text-token-secondary" data-qc="trial-note">先做试看：片头和第 1 幕，带配音。做好后在右边播放给你看，满意再做完剩下的 {run.trial.restScenes} 幕。</p>
+          <p className="m-0 text-[12.5px] leading-5 text-token-secondary" data-qc="trial-note">先做试看：封面和第 1 幕，带配音。做好后在右边播放给你看，满意再做完剩下的 {run.trial.restScenes} 幕。</p>
         )}
         {run.trial?.status === 'ready' && (
           <section className="qc-rise" data-qc="trial-card">
             <div className="text-[20px] font-semibold tracking-tight text-token-primary">试看好了</div>
-            <div className="mt-1 text-[13px] text-token-secondary">片头和第 1 幕，约 {run.trial.seconds} 秒</div>
+            <div className="mt-1 text-[13px] text-token-secondary">封面和第 1 幕，约 {run.trial.seconds} 秒</div>
             <p className="m-0 mt-3 text-[13px] leading-5 text-token-secondary">
               满意就接着做完剩下的 {run.trial.restScenes} 幕（约 {run.trial.restMin[0]}–{run.trial.restMin[1]} 分钟），试看的两幕直接沿用；等你确认时不占排队名额。
             </p>
@@ -574,6 +583,35 @@ export function QuickCreationAgentPage() {
                 <div className="mt-1 text-[13px] leading-5 text-token-secondary">
                   {run.kind === 'video' ? `${formatClock(run.durationSec ?? 0)}${run.targetSec ? `（目标约 ${minutesLabel(run.targetSec)}）` : ''} · ${run.scenes?.length ?? 0} 幕 · 1080p` : `${run.sections?.length ?? 0} 节 · 适配手机`}，右边可以直接{run.kind === 'video' ? '播放' : '浏览'}。
                 </div>
+                {run.kind === 'video' && run.cover && runTemplate && (() => {
+                  const cs = run.scenes?.find(x => x.index === run.cover?.sceneIndex);
+                  return cs ? (
+                    <div className="mt-3 flex items-center gap-2.5 text-[13px]" data-qc="cover-row" data-scene={cs.index}>
+                      <span className="qc-poster w-16 shrink-0 overflow-hidden rounded-md"><StyleFrame template={runTemplate} scene={cs.frameScene} /></span>
+                      <span className="min-w-0 flex-1 truncate text-token-secondary">{cs.role === 'cover' ? '封面：成片第一帧（封面幕）' : `封面：第 ${cs.index} 幕「${cs.title}」`}</span>
+                      <Popover.Root open={coverOpen} onOpenChange={setCoverOpen}>
+                        <Popover.Trigger asChild>
+                          <button type="button" data-qc="cover-change" className="qc-face qc-face-quiet relative inline-flex shrink-0 items-center px-2.5 text-[13px] text-token-secondary">换一张</button>
+                        </Popover.Trigger>
+                        <Popover.Portal>
+                          <Popover.Content side="top" align="end" sideOffset={6} collisionPadding={12} data-qc="cover-popover"
+                            className="qc-menu-surface z-[110] w-[340px] max-w-[calc(100vw-24px)] rounded-2xl border border-[var(--border-default)] p-3 shadow-lg">
+                            <div className="mb-2 text-[12.5px] text-token-muted">选一幕做封面，作品卡、分享图和导出文件的封面都会换</div>
+                            <div role="radiogroup" aria-label="选封面" className="grid grid-cols-3 gap-2">
+                              {(run.scenes ?? []).filter(x => x.status === 'ready').map(x => (
+                                <button key={x.index} type="button" role="radio" aria-checked={x.index === cs.index} data-qc="cover-option" data-scene={x.index} onClick={() => void changeCover(x.index)}
+                                  className="min-w-0 text-left">
+                                  <span className={`qc-poster block overflow-hidden rounded-md ${x.index === cs.index ? 'shadow-[0_0_0_2px_var(--accent-primary)]' : ''}`}><StyleFrame template={runTemplate} scene={x.frameScene} /></span>
+                                  <span className="mt-1 block truncate text-[11.5px] text-token-secondary">{x.index} {x.title}</span>
+                                </button>
+                              ))}
+                            </div>
+                          </Popover.Content>
+                        </Popover.Portal>
+                      </Popover.Root>
+                    </div>
+                  ) : null;
+                })()}
               </div>
             </div>
             <div className="mt-3.5">
@@ -679,7 +717,7 @@ export function QuickCreationAgentPage() {
   } else if (run && runTemplate) {
     if (run.trial?.status === 'ready' && run.kind === 'video') {
       previewTitle = '试看';
-      previewNote = `片头和第 1 幕 · 约 ${run.trial.seconds} 秒 · 配音 ${run.voice ?? '女声'} · 风格 ${runTemplate.name}`;
+      previewNote = `封面和第 1 幕 · 约 ${run.trial.seconds} 秒 · 配音 ${run.voice ?? '女声'} · 风格 ${runTemplate.name}`;
       nextHint = '';
       body = <VideoPlayer run={run} template={runTemplate} />;
     } else if (run.status === 'done') {

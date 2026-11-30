@@ -43,6 +43,11 @@ export function addQuickCreationRunNote(runId: string, text: string) {
   return apiRequest<QcRun>(`${base}/runs/${encodeURIComponent(runId)}/notes`, { method: 'POST', body: { text } });
 }
 
+/** 换封面：选另一幕做封面帧（取那一幕画面完整的时刻），作品卡与分享图随之更新 */
+export function setQuickCreationCover(runId: string, sceneIndex: number) {
+  return apiRequest<QcRun>(`${base}/runs/${encodeURIComponent(runId)}/cover`, { method: 'POST', body: { sceneIndex } });
+}
+
 /** 试看满意：从断点接着做完，试看的两幕沿用 */
 export function approveQuickCreationTrial(runId: string) {
   return apiRequest<QcRun>(`${base}/runs/${encodeURIComponent(runId)}/trial/approve`, { method: 'POST', body: {} });

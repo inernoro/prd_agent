@@ -1409,11 +1409,12 @@
    "scenes": [
     {
      "index": 1,
-     "title": "片头",
+     "title": "封面",
      "frameScene": 1,
      "startSec": 0,
      "caption": "需求评审，其实只要养成三个习惯。",
-     "status": "waiting"
+     "status": "waiting",
+     "role": "cover"
     },
     {
      "index": 2,
@@ -1567,11 +1568,12 @@
    "scenes": [
     {
      "index": 1,
-     "title": "片头",
+     "title": "封面",
      "frameScene": 1,
      "startSec": 0,
      "caption": "需求评审，其实只要养成三个习惯。",
-     "status": "ready"
+     "status": "ready",
+     "role": "cover"
     },
     {
      "index": 2,
@@ -1722,11 +1724,12 @@
    "scenes": [
     {
      "index": 1,
-     "title": "片头",
+     "title": "封面",
      "frameScene": 1,
      "startSec": 0,
      "caption": "需求评审，其实只要养成三个习惯。",
-     "status": "ready"
+     "status": "ready",
+     "role": "cover"
     },
     {
      "index": 2,
@@ -1891,11 +1894,12 @@
    "scenes": [
     {
      "index": 1,
-     "title": "片头",
+     "title": "封面",
      "frameScene": 1,
      "startSec": 0,
      "caption": "需求评审，其实只要养成三个习惯。",
-     "status": "drawn"
+     "status": "drawn",
+     "role": "cover"
     },
     {
      "index": 2,
@@ -2014,7 +2018,7 @@
      "key": "storyboard",
      "label": "分镜",
      "status": "running",
-     "detail": "试看好了：片头和第 1 幕，等你确认"
+     "detail": "试看好了：封面和第 1 幕，等你确认"
     },
     {
      "key": "voice",
@@ -2060,11 +2064,12 @@
    "scenes": [
     {
      "index": 1,
-     "title": "片头",
+     "title": "封面",
      "frameScene": 1,
      "startSec": 0,
      "caption": "需求评审，其实只要养成三个习惯。",
-     "status": "ready"
+     "status": "ready",
+     "role": "cover"
     },
     {
      "index": 2,
@@ -2226,11 +2231,12 @@
    "scenes": [
     {
      "index": 1,
-     "title": "片头",
+     "title": "封面",
      "frameScene": 1,
      "startSec": 0,
      "caption": "需求评审，其实只要养成三个习惯。",
-     "status": "ready"
+     "status": "ready",
+     "role": "cover"
     },
     {
      "index": 2,
@@ -2383,11 +2389,12 @@
    "scenes": [
     {
      "index": 1,
-     "title": "片头",
+     "title": "封面",
      "frameScene": 1,
      "startSec": 0,
      "caption": "需求评审，其实只要养成三个习惯。",
-     "status": "ready"
+     "status": "ready",
+     "role": "cover"
     },
     {
      "index": 2,
@@ -2542,11 +2549,12 @@
    "scenes": [
     {
      "index": 1,
-     "title": "片头",
+     "title": "封面",
      "frameScene": 1,
      "startSec": 0,
      "caption": "需求评审，其实只要养成三个习惯。",
-     "status": "ready"
+     "status": "ready",
+     "role": "cover"
     },
     {
      "index": 2,

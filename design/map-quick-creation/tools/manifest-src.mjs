@@ -33,7 +33,7 @@ const screens = [
   { id: 'failed-scene', name: '单幕失败 · 只重做这一幕', route: `#${Q}?run=run-failed`, viewport: 'desktop', themes: both, entryReadySelector: ready('run-failed') },
   { id: 'timeout', name: '整条超时 · 保留已完成部分', route: `#${Q}?run=run-timeout`, viewport: 'desktop', themes: both, entryReadySelector: ready('run-failed') },
   { id: 'done-video', name: '成片 · 有声播放、字幕与重点', route: `#${Q}?run=run-done`, viewport: 'desktop', themes: both, entryReadySelector: '[data-qc=video-player]' },
-  { id: 'trial-ready', name: '试看好了：先看片头和第 1 幕，满意再做完', route: `#${Q}?run=run-trial`, viewport: 'desktop', themes: both, entryReadySelector: '[data-qc=trial-card]', impl: `${Q}?run=<编号>` },
+  { id: 'trial-ready', name: '试看好了：先看封面和第 1 幕，满意再做完', route: `#${Q}?run=run-trial`, viewport: 'desktop', themes: both, entryReadySelector: '[data-qc=trial-card]', impl: `${Q}?run=<编号>` },
   { id: 'duration-picker', name: '开工前定时长：「做成什么」按钮的面板里，自动写出估算值，可选 1 / 3 / 5 / 10 分钟', route: `#${Q}`, viewport: 'desktop', themes: both, entryReadySelector: '[data-qc=duration-basis]', entryActions: ['[data-qc=sample-doc]', '[data-qc=output-chip]'], impl: Q },
   { id: 'export-progress', name: '成片在浏览器里导出：帧数进度与还需时间', route: `#${Q}?run=run-done`, viewport: 'desktop', themes: both, entryReadySelector: '[data-qc=export-card][data-state=exporting]', entryActions: ['[data-qc=export-start]'], impl: `${Q}?run=<编号>` },
   { id: 'export-done', name: '成片导出完成，可下载', route: `#${Q}?run=run-done`, viewport: 'desktop', themes: both, entryReadySelector: '[data-qc=export-card][data-state=done]', entryActions: ['[data-qc=export-start]'], impl: `${Q}?run=<编号>` },
@@ -100,8 +100,7 @@ const rows = [
   ['A-38', null, 'toolbox', 'screenshot', D, '百宝箱里是一张独立的「快速创作」入口卡片，带开发中标记', '卡片名、简介与「开发中」标记可见，点击进入快速创作'],
   ['A-39', null, 'compose-web', 'screenshot', D, '切到网页后风格保持不变，标题与风格按钮同步', '「做成什么」面板里「网页」高亮，面板写「网页按内容分 4–5 节」；风格仍是「视觉笔记」'],
   ['A-40', null, 'hosting', 'screenshot', D, '网页托管里新发布的记录高亮，并提示默认可见范围', '高亮卡片带「刚刚发布」，右下提示「默认仅团队成员可看」'],
-  ['A-41', null, 'compose', 'human', D, '直接粘贴正文：一次粘贴 300 字以上的长文自动作为一份稿件附件，输入框只留给要求', '粘贴后输入框清空，附件托盘多一份「粘贴的正文」，快捷生成可用'],
-  ['A-42', null, 'compose', 'human', D, '上传 Markdown / TXT 稿件或图片：读出文字的可直接生成，空文件或不支持的格式显示原因', '上传「评审要点.md」后附件托盘出现该文件且显示已读取，快捷生成可用'],
+  ['A-41', null, 'compose', 'human', D, '粘贴或上传稿件都能直接生成：一次粘贴 300 字以上的长文自动作为一份稿件附件，输入框只留给要求；上传 Markdown / TXT 稿件或图片，读出文字的可直接生成，空文件或不支持的格式显示原因', '粘贴后输入框清空、附件托盘多一份「粘贴的正文」，「生成」可用；上传「评审要点.md」后附件 1 份，「生成」可用'],
   ['A-43', null, 'compose', 'human', D, '风格库按 Lemo-Opuscar 的分类：15 类 99 种，可按类别筛选、按名字或类别搜索；选中风格显示样片海报、样片名与时长、一句话说明和来源署名；从新建页「全部 99 种」或风格按钮面板底部打开，是浮层，关掉回到原处', '类别行「全部 99」与 15 类各带数量；搜「水墨」只剩「中国水墨」；选中后大图、样片与署名同步，输入框里的风格按钮同步'],
   ['A-44', null, 'style-picker', 'human', D, '输入框里的风格按钮就地弹出选择面板（搜索 + 类别 + 列表），选中后面板关闭，按钮与新建页的风格灵感同步；面板底部可打开风格库看大图', '点风格按钮 → 面板含搜索、类别行与风格列表；点「中国水墨」后按钮写「中国水墨」，风格灵感里同一张海报被选中'],
   ['A-45', null, 'compose', 'human', D, '产出在输入框的「做成什么」里切换，风格与产出相互独立：切换产出不改风格，切换风格不改产出', '切到网页后风格按钮仍是原风格；再选别的风格，产出仍是网页'],
@@ -118,19 +117,20 @@ const rows = [
   ['A-56', null, 'chat-script', 'human', D, '分镜脚本按目标时长写：每幕写秒数，顶部写合计与目标；「短一点 / 长一点」在 1–10 分钟的档位间重写这版脚本；对话里说「5 分钟」「长一点」同样生效；培训、教程类先问一次想要多长；服务端校验脚本总时长落在目标的 ±15%，不够就补写', '宣传片聊完出脚本：4 幕、合计约 1 分钟（目标约 1 分钟）；点「长一点」后 13 幕、合计约 3 分钟（目标约 3 分钟），输入框里的时长同步为约 3 分钟'],
   ['A-57', null, 'export-progress', 'human', D, '服务器不渲染视频：成片是能播放的网页（画面代码 + 配音），播放与导出都在用户浏览器里；完成卡写实际时长与目标；「导出 MP4 文件」显示帧数进度、已用与还需时间、保持前台的提醒，可取消，完成后可下载；发布到网页托管发布的是能播放的网页（约几 MB），不传视频文件', '点「导出 MP4 文件」后出现「正在用你的浏览器合成 MP4」、第 x / 2,304 帧、还需时间与「保持这个页面在前台」；完成后写「已导出 需求评审的三个习惯.mp4」并可下载；发布按钮旁写「发布的是能播放的网页（约 2 MB），不传视频文件」'],
   ['A-58', null, 'export-unsupported', 'human', D, '浏览器不能本机合成时（没有 WebCodecs，或 H.264 与 VP9 都编不了）说明原因并给两条路：换电脑上的 Chrome / Edge / Safari 打开这一页，或请服务器代为导出（排队，作为兜底）', '没有 WebCodecs 时写「这个浏览器不能在本机合成视频」并给「请服务器导出」；点它后写「已交给服务器导出：前面还有 2 个，预计 12 分钟后可以下载」'],
-  ['A-59', null, 'trial-ready', 'human', D, '先试看再做完：3 分钟及以上默认先只做片头和第 1 幕（带配音），约占整片一成的时间；做好后在右边播放，满意就从断点接着做完（试看的两幕沿用），不满意回去换风格或改要求；等确认时任务暂停、不占排队名额；时长与风格面板和分镜脚本卡都能开关', 'trial-ready 左栏写「试看好了：片头和第 1 幕（约 28 秒）」与「满意，继续做完」「不满意，回去换风格或改要求」，右栏标题「试看」并能播放；点「满意，继续做完」后写「试看已确认，接着做剩下的 11 幕」；放入示例稿件（约 3 分钟）时面板里「先试看」默认开，改成约 1 分钟后默认关'],
+  ['A-59', null, 'trial-ready', 'human', D, '先试看再做完：3 分钟及以上默认先只做封面和第 1 幕（带配音），约占整片一成的时间；做好后在右边播放，满意就从断点接着做完（试看的两幕沿用），不满意回去换风格或改要求；等确认时任务暂停、不占排队名额；时长与风格面板和分镜脚本卡都能开关', 'trial-ready 左栏写「试看好了：封面和第 1 幕（约 28 秒）」与「满意，继续做完」「不满意，回去换风格或改要求」，右栏标题「试看」并能播放；点「满意，继续做完」后写「试看已确认，接着做剩下的 11 幕」；放入示例稿件（约 3 分钟）时面板里「先试看」默认开，改成约 1 分钟后默认关'],
   ['A-60', null, 'generating', 'human', D, '生成中可以补一句要求：任务页底部是一个小输入框（不是「离开」按钮）；服务端判断能用在哪些还没做好的幕上并如实回复，做好的不重做；排队中补的要求整支照做', 'generating 底部输入框写「还想改什么？会用在还没做好的部分」；配音到第 3 幕时说「结尾加一句口号」，回复「收到，会用在第 3–6 幕；第 1–2 幕已经做好，不重做」'],
+  ['A-61', null, 'done-video', 'human', D, '视频保留一个完整的封面帧，而不是空的第一帧：脚本最前面是封面幕（标题、副标题、主视觉，不配旁白，停留约 2 秒），成片第一帧就是完整封面；播放器开播前显示封面，作品卡、网页托管分享图、导出文件的封面都用这一帧；完成后可以换成别的幕', 'done-video 开播前画面是封面幕（data-scene=1）而不是空白；完成卡写「封面：成片第一帧（封面幕）」，点「换一张」选第 3 幕后播放器封面与完成卡都换成第 3 幕；分镜脚本第 1 行带「封面」标记'],
 ];
 
 /* 关键操作：CDS 交接检查按 handoff.cases 实际执行 */
-const INTERACTIVE = new Set(['A-12', 'A-15', 'A-17', 'A-18', 'A-19', 'A-20', 'A-23', 'A-24', 'A-25', 'A-26', 'A-27', 'A-29', 'A-30', 'A-32', 'A-33', 'A-39', 'A-40', 'A-41', 'A-42', 'A-43', 'A-44', 'A-45', 'A-47', 'A-48', 'A-49', 'A-51', 'A-52', 'A-53', 'A-54', 'A-55', 'A-56', 'A-57', 'A-58', 'A-59', 'A-60']);
+const INTERACTIVE = new Set(['A-12', 'A-15', 'A-17', 'A-18', 'A-19', 'A-20', 'A-23', 'A-24', 'A-25', 'A-26', 'A-27', 'A-29', 'A-30', 'A-32', 'A-33', 'A-39', 'A-40', 'A-41', 'A-43', 'A-44', 'A-45', 'A-47', 'A-48', 'A-49', 'A-51', 'A-52', 'A-53', 'A-54', 'A-55', 'A-56', 'A-57', 'A-58', 'A-59', 'A-60', 'A-61']);
 /* 覆盖维度（CDS 六维）：每条验收项归一个维度，缺规则的维度在 risks 里写风险与理由 */
 const DIM = {
   compatibility: ['A-01', 'A-02', 'A-03', 'A-06', 'A-35', 'A-36', 'A-37', 'A-58'],
   security: ['A-10', 'A-46'],
   operations: ['A-07', 'A-08', 'A-23'],
   performance: ['A-16', 'A-20', 'A-34', 'A-57', 'A-59'],
-  correctness: ['A-12', 'A-13', 'A-15', 'A-17', 'A-24', 'A-25', 'A-26', 'A-27', 'A-29', 'A-30', 'A-32', 'A-33', 'A-39', 'A-41', 'A-42', 'A-44', 'A-45', 'A-48', 'A-50', 'A-51', 'A-52', 'A-53', 'A-54', 'A-56', 'A-60'],
+  correctness: ['A-12', 'A-13', 'A-15', 'A-17', 'A-24', 'A-25', 'A-26', 'A-27', 'A-29', 'A-30', 'A-32', 'A-33', 'A-39', 'A-41', 'A-44', 'A-45', 'A-48', 'A-50', 'A-51', 'A-52', 'A-53', 'A-54', 'A-56', 'A-60', 'A-61'],
 };
 const dimensionOf = id => Object.entries(DIM).find(([, ids]) => ids.includes(id))?.[0] ?? 'experience';
 const acceptance = rows.map(([id, ruleId, screenId, how, slots, rule, expected, extra]) => ({ id, ...(ruleId ? { ruleId } : {}), screenId, how, slots, rule, expected, dimension: dimensionOf(id), ...(extra ?? {}), ...(INTERACTIVE.has(id) ? { interaction: true } : {}) }));
@@ -263,7 +263,7 @@ const cases = [
     { action: 'click', selector: '[data-qc=submit]' },
     { action: 'expect', selector: '[data-qc=queue-card]', check: 'visible' },
   ] },
-  { id: 'submit-uploaded-file', title: '上传 Markdown 稿件后生成', screenId: 'compose', theme: 'light', ruleIds: ['A-42'], steps: [
+  { id: 'submit-uploaded-file', title: '上传 Markdown 稿件后生成', screenId: 'compose', theme: 'light', ruleIds: ['A-41'], steps: [
     { action: 'attach', selector: '[data-qc=file-input]', name: '评审要点.md', value: '# 评审要点\n先读目标，再画边界，最后对验收。' },
     { action: 'expect', selector: '[data-qc=attachment-tray]', check: 'attribute', attribute: 'data-count', equals: '1' },
     { action: 'expect', selector: '[data-qc=submit]', check: 'enabled' },
@@ -312,7 +312,12 @@ const cases = [
     { action: 'expect', selector: '[data-qc=queue-card]', check: 'visible' },
     { action: 'expect', selector: '[data-scene="3"]', check: 'attribute', attribute: 'data-scene-status', sameAs: 'scene3' },
   ] },
-  { id: 'play-film', title: '播放成片：画面与声音在走，重点跳转与字幕开关；再在浏览器里导出视频文件', screenId: 'done-video', theme: 'light', ruleIds: ['A-26', 'A-27', 'A-57'], steps: [
+  { id: 'play-film', title: '开播前是完整封面，可换封面；播放成片：画面与声音在走，重点跳转与字幕开关；再在浏览器里导出视频文件', screenId: 'done-video', theme: 'light', ruleIds: ['A-26', 'A-27', 'A-57', 'A-61'], steps: [
+    { action: 'expect', selector: '[data-qc=film-cover]', check: 'attribute', attribute: 'data-scene', equals: '1' },
+    { action: 'click', selector: '[data-qc=cover-change]' },
+    { action: 'expect', selector: '[data-qc=cover-option][data-scene="3"]', check: 'visible' },
+    { action: 'click', selector: '[data-qc=cover-option][data-scene="3"]' },
+    { action: 'expect', selector: '[data-qc=film-cover]', check: 'attribute', attribute: 'data-scene', equals: '3' },
     { action: 'click', selector: '[data-qc=play-toggle]' },
     { action: 'expect', selector: '[data-qc=film]', check: 'media-playing' },
     { action: 'expect', selector: '[data-qc=film]', check: 'audio-playing' },
@@ -350,12 +355,13 @@ const cases = [
   ] },
 ];
 const goals = [
-  { id: 'G-01', goal: '一份文档 + 一个模板，最快路径得到成品', doneWhen: '首次打开即可选产出与模板，用示例、上传、知识库或粘贴放进稿件并快捷生成；没有稿件时按钮不可用且说明原因', items: ['A-11', 'A-12', 'A-13', 'A-39', 'A-41', 'A-42'] },
+  { id: 'G-01', goal: '一份文档 + 一个模板，最快路径得到成品', doneWhen: '首次打开即可选产出与模板，用示例、上传、知识库或粘贴放进稿件并快捷生成；没有稿件时按钮不可用且说明原因', items: ['A-11', 'A-12', 'A-13', 'A-39', 'A-41'] },
   { id: 'G-12', goal: '不知道选什么的人也能通过对话开工', doneWhen: '可以直接说想做什么，助手逐个问清并推荐风格；创作简报显示开工条件；条件齐了出现「准备好了」，也能说「可以开始了」；开工前确认分镜脚本；没有稿件也能出片', items: ['A-49', 'A-50', 'A-51', 'A-52', 'A-53', 'A-54'] },
   { id: 'G-13', goal: '开工前就知道成片多长，并能定长短', doneWhen: '输入框里能看到并改时长（自动时写出估算值与依据）；分镜脚本按目标写、每幕有秒数，能「短一点 / 长一点」；任务与成片写明目标', items: ['A-55', 'A-56'] },
   { id: 'G-14', goal: '服务器不渲染视频：在用户浏览器里播放与导出', doneWhen: '成片以能播放的网页交付；导出在用户浏览器里合成并有进度；浏览器不支持时有兜底', items: ['A-57', 'A-58'] },
-  { id: 'G-15', goal: '方向不对时只白做一成', doneWhen: '长片默认先出片头和第 1 幕的试看，满意再从断点做完；不满意回去换风格或改要求；等确认时不占排队名额', items: ['A-59'] },
+  { id: 'G-15', goal: '方向不对时只白做一成', doneWhen: '长片默认先出封面和第 1 幕的试看，满意再从断点做完；不满意回去换风格或改要求；等确认时不占排队名额', items: ['A-59'] },
   { id: 'G-16', goal: '一眼看懂、历史就在手边、生成中只说重点', doneWhen: '新建页居中一列、输入框下不放字；最近作品就在新建页上；生成中一行大字一行进展，细节收进「过程」', items: ['A-11', 'A-21', 'A-35', 'A-47'] },
+  { id: 'G-17', goal: '视频有一张完整的封面', doneWhen: '成片第一帧就是完整封面；开播前、作品卡、分享图、导出文件都用它；可以换', items: ['A-61'] },
   { id: 'G-11', goal: '右栏同时承担选择与资产：创作时能回看自己和团队生成过的产物', doneWhen: '右栏有「产物」页签，可按我的 / 团队与产出类型浏览已生成的成品，能打开原任务、把风格带回输入框、去网页托管', items: ['A-47', 'A-48'] },
   { id: 'G-10', goal: '模板按 Lemo-Opuscar 风格库选择，并在输入框里决定产出与风格', doneWhen: '15 类 99 种风格可筛选、搜索、看样片说明；输入框里就地切换视频 / 网页与风格，两者相互独立；风格说明只按编号引用并署名来源', items: ['A-43', 'A-44', 'A-45', 'A-46'] },
   { id: 'G-02', goal: '附件再多也清楚、不堆一大把', doneWhen: '收起时只占一行，展开可分组管理，失败项单独处理；发送后可回看', items: ['A-14', 'A-15', 'A-16', 'A-17', 'A-18'] },

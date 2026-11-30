@@ -38,6 +38,8 @@ const live = new Map<string, Live>();
 const publishTries = new Map<string, number>();
 /* 生成中补的要求（按任务编号存） */
 const runNotes = new Map<string, NonNullable<QcRun['notes']>>();
+/* 换过的封面（按任务编号存）；没换过就是封面幕的第 0 秒 */
+const runCovers = new Map<string, number>();
 /* 恢复：只重做没完成的部分。keep 是保留下来的幕（索引 → 状态），重做的幕按时间推进 */
 type Recovery = { kind: 'scene' | 'requeue' | 'step'; startedAt: number; base: QcRun; keep: Map<number, QcScene['status']>; redo: number[] };
 const recovering = new Map<string, Recovery>();
@@ -48,7 +50,7 @@ const publishedAt = new Map<string, string>();
 const VIDEO_STEPS = [8, 16, 26, 31];
 const WEB_STEPS = [6, 11, 16, 22];
 
-/* 试看在第 12 秒做完（片头和第 1 幕），之后暂停到用户确认 */
+/* 试看在第 12 秒做完（封面和第 1 幕），之后暂停到用户确认 */
 const TRIAL_END = 12;
 
 function liveRun(id: string, l: Live): QcRun {
@@ -79,7 +81,7 @@ function liveRun(id: string, l: Live): QcRun {
     const trial = { status: l.trial, scenes: 2, seconds: 28, restScenes: Math.max(1, total - 2), restMin: [Math.round(gen[0] * 0.85), Math.round(gen[1] * 0.85)] as [number, number] };
     if (l.trial !== 'approved' && stage >= 1) {
       const ready = l.trial === 'ready';
-      const stagesT = base.stages.map(s => (s.status === 'running' ? { ...s, detail: ready ? '试看好了：片头和第 1 幕，等你确认' : '先做试看：片头和第 1 幕', progress: ready ? undefined : s.progress } : s));
+      const stagesT = base.stages.map(s => (s.status === 'running' ? { ...s, detail: ready ? '试看好了：封面和第 1 幕，等你确认' : '先做试看：封面和第 1 幕', progress: ready ? undefined : s.progress } : s));
       return { ...base, stages: stagesT, remainSec: ready ? undefined : Math.max(60, Math.round((TRIAL_END - t) * SCALE)), voice: '女声 · 稍快', durationSec: ready ? 28 : 96, trial,
         ...(ready ? { media: { url: filmUrl, mime: 'video/webm' } } : {}),
         scenes: scenes(i => (i < 2 ? (ready || t > 10 ? 'ready' : 'drawing') : 'waiting')) };
@@ -102,6 +104,11 @@ const bundleOf = (run: QcRun) => ({ codeUrl: `/bundles/${run.id}/scenes.js`, aud
 function withPublish(run: QcRun): QcRun {
   const notes = runNotes.get(run.id);
   if (notes?.length) run = { ...run, notes };
+  if (run.kind === 'video' && run.scenes?.length) {
+    const picked = runCovers.get(run.id);
+    const sc = run.scenes.find(x => x.index === picked) ?? run.scenes.find(x => x.role === 'cover') ?? run.scenes[0];
+    run = { ...run, cover: { sceneIndex: sc.index, atSec: sc.startSec + (sc.role === 'cover' ? 0 : 3) } };
+  }
   const at = publishedAt.get(run.id);
   const withMedia = run.kind === 'video' && run.status === 'done' ? { ...run, media: { url: filmUrl, mime: 'video/webm' }, bundle: bundleOf(run) }
     /* 试看好了：右边先播试看的两幕 */
@@ -182,6 +189,14 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
   if (path.endsWith('/estimate') && method === 'POST') {
     const docs = [sampleDoc, ...attachmentQueue, ...createdAttachments.values()].filter(a => (body.attachmentIds ?? []).includes(a.id) && a.kind !== 'image' && a.status === 'ready');
     return ok(estimate({ kind: body.kind, docs, duration: body.duration ?? 'auto' }));
+  }
+  const coverMatch = path.match(/\/runs\/([^/]+)\/cover$/);
+  if (coverMatch && method === 'POST') {
+    const id = coverMatch[1];
+    const r = getRun(id);
+    if (!r?.scenes?.some(sc => sc.index === body.sceneIndex && sc.status === 'ready')) return fail('这一幕还没做好，做好后才能当封面', 'INVALID');
+    runCovers.set(id, body.sceneIndex);
+    return ok(getRun(id));
   }
   const noteMatch = path.match(/\/runs\/([^/]+)\/notes$/);
   if (noteMatch && method === 'POST') {

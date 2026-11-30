@@ -156,8 +156,8 @@ function AgentMessage({ m, latest, revealing, templates, session, busy, onReply,
               <li key={sc.index} className="flex gap-3 border-b border-token-subtle px-3.5 py-2 text-[12.5px] last:border-b-0">
                 <span className="w-5 shrink-0 tabular-nums text-token-muted">{sc.index}</span>
                 <div className="min-w-0 flex-1">
-                  <div className="text-token-primary">{sc.visual}</div>
-                  <div className="line-clamp-2 text-token-secondary">旁白：{sc.narration}</div>
+                  <div className="text-token-primary">{sc.role === 'cover' && <span className="mr-1.5 rounded bg-[var(--selection-bg)] px-1.5 text-[11px] font-medium text-[color:var(--accent-primary)]">封面</span>}{sc.visual}</div>
+                  <div className="line-clamp-2 text-token-secondary">{sc.role === 'cover' ? '成片第一帧就是这张完整的封面，也用作作品卡和分享图' : `旁白：${sc.narration}`}</div>
                 </div>
                 {sc.seconds != null && <span className="shrink-0 tabular-nums text-[12px] text-token-muted">{sc.seconds} 秒</span>}
               </li>

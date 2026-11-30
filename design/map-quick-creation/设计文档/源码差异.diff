@@ -442,7 +442,7 @@ index 00000000..f377f892
 +}
 diff --git a/prd-admin/src/pages/quick-creation-agent/BriefChat.tsx b/prd-admin/src/pages/quick-creation-agent/BriefChat.tsx
 new file mode 100644
-index 00000000..bad1de29
+index 00000000..d9352f83
 --- /dev/null
 +++ b/prd-admin/src/pages/quick-creation-agent/BriefChat.tsx
 @@ -0,0 +1,217 @@
@@ -604,8 +604,8 @@ index 00000000..bad1de29
 +              <li key={sc.index} className="flex gap-3 border-b border-token-subtle px-3.5 py-2 text-[12.5px] last:border-b-0">
 +                <span className="w-5 shrink-0 tabular-nums text-token-muted">{sc.index}</span>
 +                <div className="min-w-0 flex-1">
-+                  <div className="text-token-primary">{sc.visual}</div>
-+                  <div className="line-clamp-2 text-token-secondary">旁白：{sc.narration}</div>
++                  <div className="text-token-primary">{sc.role === 'cover' && <span className="mr-1.5 rounded bg-[var(--selection-bg)] px-1.5 text-[11px] font-medium text-[color:var(--accent-primary)]">封面</span>}{sc.visual}</div>
++                  <div className="line-clamp-2 text-token-secondary">{sc.role === 'cover' ? '成片第一帧就是这张完整的封面，也用作作品卡和分享图' : `旁白：${sc.narration}`}</div>
 +                </div>
 +                {sc.seconds != null && <span className="shrink-0 tabular-nums text-[12px] text-token-muted">{sc.seconds} 秒</span>}
 +              </li>
@@ -820,7 +820,7 @@ index 00000000..3dab6960
 +}
 diff --git a/prd-admin/src/pages/quick-creation-agent/Duration.tsx b/prd-admin/src/pages/quick-creation-agent/Duration.tsx
 new file mode 100644
-index 00000000..700a3a7b
+index 00000000..38431577
 --- /dev/null
 +++ b/prd-admin/src/pages/quick-creation-agent/Duration.tsx
 @@ -0,0 +1,76 @@
@@ -883,7 +883,7 @@ index 00000000..700a3a7b
 +}
 +
 +/**
-+ * 先试看：只做片头和第 1 幕（带配音），满意再做完。3 分钟及以上默认开：越长，方向不对时白做得越多。
++ * 先试看：只做封面和第 1 幕（带配音），满意再做完。3 分钟及以上默认开：越长，方向不对时白做得越多。
 + * 用户手动改过就以用户为准，不再随时长自动变。
 + */
 +export function TrialToggle({ on, estimate, onChange }: { on: boolean; estimate?: QcEstimate | null; onChange: (v: boolean) => void }) {
@@ -894,7 +894,7 @@ index 00000000..700a3a7b
 +        <span className={cn('absolute top-[2px] h-[14px] w-[14px] rounded-full bg-[var(--bg-input)] shadow-sm transition-[left]', on ? 'left-[16px]' : 'left-[2px]')} />
 +      </span>
 +      <span className="min-w-0 flex-1">
-+        <span className="block text-[12.5px] text-token-primary">先试看片头和第 1 幕，满意再做完</span>
++        <span className="block text-[12.5px] text-token-primary">先试看封面和第 1 幕，满意再做完</span>
 +        <span className="block text-[11.5px] text-token-muted">{estimate ? `约 ${estimate.trialMin[0]}–${estimate.trialMin[1]} 分钟出试看；` : ''}方向不对时只白做一成</span>
 +      </span>
 +    </button>
@@ -1100,10 +1100,10 @@ index 00000000..dd53925c
 +}
 diff --git a/prd-admin/src/pages/quick-creation-agent/QuickCreationAgentPage.tsx b/prd-admin/src/pages/quick-creation-agent/QuickCreationAgentPage.tsx
 new file mode 100644
-index 00000000..5010bdb9
+index 00000000..d3c41893
 --- /dev/null
 +++ b/prd-admin/src/pages/quick-creation-agent/QuickCreationAgentPage.tsx
-@@ -0,0 +1,734 @@
+@@ -0,0 +1,772 @@
 +/**
 + * 快速创作智能体：一份文档 + 一个模板 → 能播放的视频或能浏览的网页，并发布到网页托管。
 + * - 生成在服务端排队执行，离开页面不取消；地址里的 ?run= 让用户回到同一个任务。
@@ -1121,7 +1121,7 @@ index 00000000..5010bdb9
 +import { MapSpinner } from '@/components/ui/VideoLoader';
 +import { PaneTabs, Segmented, WorkbenchLayout, WorkbenchPreview, fitComposerHeight, type WorkbenchPane } from '@/components/web-hosting/workbench/WorkbenchParts';
 +import {
-+  addKnowledgeAttachment, addQuickCreationRunNote, approveQuickCreationTrial, createQuickCreationRun, estimateQuickCreation, getQuickCreationRun, listQuickCreationAssets, listQuickCreationTemplates, listQuickCreationWorks, requestBriefScript, sendBriefMessage, updateBriefContext,
++  addKnowledgeAttachment, addQuickCreationRunNote, approveQuickCreationTrial, setQuickCreationCover, createQuickCreationRun, estimateQuickCreation, getQuickCreationRun, listQuickCreationAssets, listQuickCreationTemplates, listQuickCreationWorks, requestBriefScript, sendBriefMessage, updateBriefContext,
 +  addTextAttachment, publishQuickCreationRun, retryAttachmentRead, retryQuickCreationRun, uploadQuickCreationAttachment,
 +} from '@/services/real/quickCreation';
 +import { AttachmentTray, MaterialsPanel, SentAttachments } from './AttachmentTray';
@@ -1133,6 +1133,7 @@ index 00000000..5010bdb9
 +import { BriefConversation, BriefStrip } from './BriefChat';
 +import { DurationOptions, TrialToggle, durationShort, minutesLabel } from './Duration';
 +import { BrowserExport } from './BrowserExport';
++import { StyleFrame } from './TemplateFrames';
 +import { WorksList } from './WorksList';
 +import { RecentWorks, Sheet, Starters, StyleInspiration } from './Landing';
 +import { MAX_ATTACHMENTS, formatClock, summarizeAttachments } from './format';
@@ -1171,6 +1172,7 @@ index 00000000..5010bdb9
 +  const [ask, setAsk] = useState('');
 +  const [plusOpen, setPlusOpen] = useState(false);
 +  const [outputOpen, setOutputOpen] = useState(false);
++  const [coverOpen, setCoverOpen] = useState(false);
 +  /* 生成中补要求的输入框 */
 +  const [note, setNote] = useState('');
 +  const [noteBusy, setNoteBusy] = useState(false);
@@ -1392,6 +1394,13 @@ index 00000000..5010bdb9
 +    const res = await retryQuickCreationRun(run.id, { action, unitIndex: run.failure?.unitIndex });
 +    if (res.success) { setRun(res.data); setParams({ run: run.id }, { replace: true }); }
 +    else toast.error('没有重新开始', res.error?.message || '请稍后再试');
++  };
++  /* 换封面：选一幕做封面帧，作品卡、分享图、导出文件的封面跟着换 */
++  const changeCover = async (sceneIndex: number) => {
++    if (!run) return;
++    setCoverOpen(false);
++    const res = await setQuickCreationCover(run.id, sceneIndex);
++    if (res.success) setRun(res.data); else toast.error('封面没有换成', res.error?.message || '请稍后再试');
 +  };
 +  /* 生成中补一句要求：只用在还没做好的部分，回复如实说用在哪、哪些不重做 */
 +  const sendNote = async () => {
@@ -1651,12 +1660,12 @@ index 00000000..5010bdb9
 +          </div>
 +        ))}
 +        {run.trial?.status === 'making' && (
-+          <p className="m-0 text-[12.5px] leading-5 text-token-secondary" data-qc="trial-note">先做试看：片头和第 1 幕，带配音。做好后在右边播放给你看，满意再做完剩下的 {run.trial.restScenes} 幕。</p>
++          <p className="m-0 text-[12.5px] leading-5 text-token-secondary" data-qc="trial-note">先做试看：封面和第 1 幕，带配音。做好后在右边播放给你看，满意再做完剩下的 {run.trial.restScenes} 幕。</p>
 +        )}
 +        {run.trial?.status === 'ready' && (
 +          <section className="qc-rise" data-qc="trial-card">
 +            <div className="text-[20px] font-semibold tracking-tight text-token-primary">试看好了</div>
-+            <div className="mt-1 text-[13px] text-token-secondary">片头和第 1 幕，约 {run.trial.seconds} 秒</div>
++            <div className="mt-1 text-[13px] text-token-secondary">封面和第 1 幕，约 {run.trial.seconds} 秒</div>
 +            <p className="m-0 mt-3 text-[13px] leading-5 text-token-secondary">
 +              满意就接着做完剩下的 {run.trial.restScenes} 幕（约 {run.trial.restMin[0]}–{run.trial.restMin[1]} 分钟），试看的两幕直接沿用；等你确认时不占排队名额。
 +            </p>
@@ -1680,6 +1689,35 @@ index 00000000..5010bdb9
 +                <div className="mt-1 text-[13px] leading-5 text-token-secondary">
 +                  {run.kind === 'video' ? `${formatClock(run.durationSec ?? 0)}${run.targetSec ? `（目标约 ${minutesLabel(run.targetSec)}）` : ''} · ${run.scenes?.length ?? 0} 幕 · 1080p` : `${run.sections?.length ?? 0} 节 · 适配手机`}，右边可以直接{run.kind === 'video' ? '播放' : '浏览'}。
 +                </div>
++                {run.kind === 'video' && run.cover && runTemplate && (() => {
++                  const cs = run.scenes?.find(x => x.index === run.cover?.sceneIndex);
++                  return cs ? (
++                    <div className="mt-3 flex items-center gap-2.5 text-[13px]" data-qc="cover-row" data-scene={cs.index}>
++                      <span className="qc-poster w-16 shrink-0 overflow-hidden rounded-md"><StyleFrame template={runTemplate} scene={cs.frameScene} /></span>
++                      <span className="min-w-0 flex-1 truncate text-token-secondary">{cs.role === 'cover' ? '封面：成片第一帧（封面幕）' : `封面：第 ${cs.index} 幕「${cs.title}」`}</span>
++                      <Popover.Root open={coverOpen} onOpenChange={setCoverOpen}>
++                        <Popover.Trigger asChild>
++                          <button type="button" data-qc="cover-change" className="qc-face qc-face-quiet relative inline-flex shrink-0 items-center px-2.5 text-[13px] text-token-secondary">换一张</button>
++                        </Popover.Trigger>
++                        <Popover.Portal>
++                          <Popover.Content side="top" align="end" sideOffset={6} collisionPadding={12} data-qc="cover-popover"
++                            className="qc-menu-surface z-[110] w-[340px] max-w-[calc(100vw-24px)] rounded-2xl border border-[var(--border-default)] p-3 shadow-lg">
++                            <div className="mb-2 text-[12.5px] text-token-muted">选一幕做封面，作品卡、分享图和导出文件的封面都会换</div>
++                            <div role="radiogroup" aria-label="选封面" className="grid grid-cols-3 gap-2">
++                              {(run.scenes ?? []).filter(x => x.status === 'ready').map(x => (
++                                <button key={x.index} type="button" role="radio" aria-checked={x.index === cs.index} data-qc="cover-option" data-scene={x.index} onClick={() => void changeCover(x.index)}
++                                  className="min-w-0 text-left">
++                                  <span className={`qc-poster block overflow-hidden rounded-md ${x.index === cs.index ? 'shadow-[0_0_0_2px_var(--accent-primary)]' : ''}`}><StyleFrame template={runTemplate} scene={x.frameScene} /></span>
++                                  <span className="mt-1 block truncate text-[11.5px] text-token-secondary">{x.index} {x.title}</span>
++                                </button>
++                              ))}
++                            </div>
++                          </Popover.Content>
++                        </Popover.Portal>
++                      </Popover.Root>
++                    </div>
++                  ) : null;
++                })()}
 +              </div>
 +            </div>
 +            <div className="mt-3.5">
@@ -1785,7 +1823,7 @@ index 00000000..5010bdb9
 +  } else if (run && runTemplate) {
 +    if (run.trial?.status === 'ready' && run.kind === 'video') {
 +      previewTitle = '试看';
-+      previewNote = `片头和第 1 幕 · 约 ${run.trial.seconds} 秒 · 配音 ${run.voice ?? '女声'} · 风格 ${runTemplate.name}`;
++      previewNote = `封面和第 1 幕 · 约 ${run.trial.seconds} 秒 · 配音 ${run.voice ?? '女声'} · 风格 ${runTemplate.name}`;
 +      nextHint = '';
 +      body = <VideoPlayer run={run} template={runTemplate} />;
 +    } else if (run.status === 'done') {
@@ -1840,10 +1878,10 @@ index 00000000..5010bdb9
 +export default QuickCreationAgentPage;
 diff --git a/prd-admin/src/pages/quick-creation-agent/ResultPanel.tsx b/prd-admin/src/pages/quick-creation-agent/ResultPanel.tsx
 new file mode 100644
-index 00000000..a2581102
+index 00000000..bf9b85e4
 --- /dev/null
 +++ b/prd-admin/src/pages/quick-creation-agent/ResultPanel.tsx
-@@ -0,0 +1,262 @@
+@@ -0,0 +1,275 @@
 +import { useMemo, useRef, useState } from 'react';
 +import { Captions, Check, Maximize, Monitor, Pause, Play, SkipBack, SkipForward, Smartphone, Volume2, VolumeX } from 'lucide-react';
 +import { cn } from '@/lib/cn';
@@ -1952,7 +1990,8 @@ index 00000000..a2581102
 +                <div title={s.title} className={cn('overflow-hidden rounded-[8px]',
 +                  s.status === 'failed' ? 'shadow-[0_0_0_2px_var(--accent-fg-error)]' : on ? 'shadow-[0_0_0_2px_var(--accent-primary)]' : '',
 +                  s.status === 'drawing' && 'qc-shimmer')}>
-+                  {s.status === 'waiting' ? <FrameSkeleton /> : <div className={cn(s.status === 'drawn' && 'opacity-80')}><StyleFrame template={template} scene={s.frameScene} /></div>}
++                  {s.status === 'waiting' ? <FrameSkeleton /> : <div className={cn('relative', s.status === 'drawn' && 'opacity-80')}><StyleFrame template={template} scene={s.frameScene} />
++                    {(run.cover ? run.cover.sceneIndex === s.index : s.role === 'cover') && <span className="qc-menu-surface absolute left-1 top-1 rounded px-1.5 text-[10.5px] font-medium leading-4 text-token-primary">封面</span>}</div>}
 +                </div>
 +                <figcaption className="mt-1.5 flex items-center gap-1.5 px-0.5 text-[11.5px] leading-4">
 +                  <span className="tabular-nums text-token-muted">{s.index}</span>
@@ -1984,7 +2023,7 @@ index 00000000..a2581102
 +  const [captions, setCaptions] = useState(true);
 +  const [blocked, setBlocked] = useState<string | null>(null);
 +  const media = run.media;
-+  /* 试看只放片头和第 1 幕：时长、进度条与重点都只到试看的长度 */
++  /* 试看只放封面和第 1 幕：时长、进度条与重点都只到试看的长度 */
 +  const limit = run.trial?.status === 'ready' ? run.trial.seconds : undefined;
 +  const keyPoints = (run.keyPoints ?? []).filter(k => limit == null || (k.atSec ?? 0) < limit);
 +  const current = useMemo(() => [...scenes].reverse().find(s => t >= s.startSec) ?? scenes[0], [scenes, t]);
@@ -1995,6 +2034,9 @@ index 00000000..a2581102
 +    el.currentTime = Math.max(0, Math.min(duration || el.duration || 0, sec));
 +    setT(el.currentTime);
 +  };
++  /* 开播前显示封面帧（不是第一帧的空白）；一开播就让位给视频 */
++  const [started, setStarted] = useState(false);
++  const coverScene = run.cover ? scenes.find(s => s.index === run.cover?.sceneIndex) : undefined;
 +  const play = async () => {
 +    const el = video.current;
 +    if (!el) return;
@@ -2018,11 +2060,20 @@ index 00000000..a2581102
 +              className="block aspect-video w-full bg-black" aria-label={`${run.title} 成片`}
 +              onLoadedMetadata={e => { const d = e.currentTarget.duration || run.durationSec || 0; setDuration(limit != null ? Math.min(limit, d) : d); }}
 +              onTimeUpdate={e => { const el = e.currentTarget; if (limit != null && el.currentTime >= limit) { el.pause(); el.currentTime = limit; } setT(el.currentTime); }}
-+              onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)} onEnded={() => setPlaying(false)} />
++              onPlay={() => { setPlaying(true); setStarted(true); }} onPause={() => setPlaying(false)} onEnded={() => setPlaying(false)} />
 +          ) : (
 +            <StyleFrame template={template} scene={1} />
 +          )}
-+          {captions && current && media && (
++          {media && !started && coverScene && (
++            <button type="button" data-qc="film-cover" data-scene={coverScene.index} aria-label={`封面：${coverScene.title}，点击播放`} onClick={() => void play()}
++              className="group absolute inset-0 block">
++              <StyleFrame template={template} scene={coverScene.frameScene} />
++              <span className="absolute inset-0 flex items-center justify-center" aria-hidden>
++                <span className="inline-flex h-14 w-14 items-center justify-center rounded-full bg-black/55 text-white backdrop-blur transition-transform group-hover:scale-105"><Play size={22} className="ml-0.5" /></span>
++              </span>
++            </button>
++          )}
++          {captions && current && media && started && (
 +            <div data-qc="caption" className="pointer-events-none absolute bottom-[6%] left-1/2 max-w-[90%] -translate-x-1/2 rounded-md bg-black/75 px-2.5 py-1 text-center text-[12px] leading-5 text-white sm:px-3 sm:py-1.5 sm:text-[15px] sm:leading-6">{current.caption}</div>
 +          )}
 +        </div>
@@ -3162,10 +3213,10 @@ index 00000000..2bbb13d9
 +.qc-pill:hover:not(:disabled) { --qc-face-bg: var(--hosting-inset); color: var(--text-primary); }
 diff --git a/prd-admin/src/pages/quick-creation-agent/types.ts b/prd-admin/src/pages/quick-creation-agent/types.ts
 new file mode 100644
-index 00000000..c1a053bb
+index 00000000..7b97be29
 --- /dev/null
 +++ b/prd-admin/src/pages/quick-creation-agent/types.ts
-@@ -0,0 +1,389 @@
+@@ -0,0 +1,404 @@
 +/** 快速创作：一份文档 + 一个模板 → 能播放（视频）或能浏览（网页）、能发布到网页托管的成品。 */
 +
 +export type OutputKind = 'video' | 'web';
@@ -3277,6 +3328,17 @@ index 00000000..c1a053bb
 +  caption: string;
 +  /** waiting 尚未开始；drawing 正在画；drawn 画好待配音；voicing 配音中；ready 已完成 */
 +  status: 'ready' | 'drawing' | 'drawn' | 'voicing' | 'failed' | 'waiting';
++  /** cover：封面幕——第一帧就是完整画面（不从空白淡入），停留约 2 秒再进入正文 */
++  role?: 'cover';
++}
++
++/**
++ * 成片的封面帧：哪一幕、第几秒。默认是封面幕的第 0 秒（成片第一帧就是完整封面）；
++ * 播放器开播前、作品卡、网页托管的分享图、导出文件的封面都用这一帧；用户可以换成别的幕。
++ */
++export interface QcCover {
++  sceneIndex: number;
++  atSec: number;
 +}
 +
 +export interface QcKeyPoint {
@@ -3340,10 +3402,12 @@ index 00000000..c1a053bb
 +  targetSec?: number;
 +  /** 成片的可播放形态：画面代码 + 配音 + 时间轴。播放与导出都在用户浏览器里完成，服务器不渲染视频 */
 +  bundle?: QcPlayBundle;
-+  /** 试看：先做片头和第 1 幕，满意再做完 */
++  /** 试看：先做封面和第 1 幕，满意再做完 */
 +  trial?: QcTrial;
 +  /** 生成过程中补的要求：只用在还没做好的部分，做好的不重做 */
 +  notes?: QcRunNote[];
++  /** 封面帧（视频） */
++  cover?: QcCover;
 +  keyPoints?: QcKeyPoint[];
 +  voice?: string;
 +  /** 成片媒体（视频产出完成后才有）：播放器直接播放它，字幕与重点随 currentTime 切换 */
@@ -3431,10 +3495,12 @@ index 00000000..c1a053bb
 +  visual: string;
 +  narration: string;
 +  seconds?: number;
++  /** 封面幕：完整的标题、副标题与主视觉，没有旁白，停留约 2 秒 */
++  role?: 'cover';
 +}
 +
 +/**
-+ * 试看：先只做片头和第 1 幕（带配音），约占整片一成的时间。最费资源的是智能体写画面代码，
++ * 试看：先只做封面和第 1 幕（带配音），约占整片一成的时间。最费资源的是智能体写画面代码，
 + * 方向不对时在这里拦下，只白做一成。等用户确认时任务暂停、不占排队名额；满意就从断点做完，试看的两幕沿用。
 + */
 +export interface QcTrial {
@@ -3552,15 +3618,15 @@ index 00000000..c1a053bb
 +  script?: QcScriptScene[];
 +  /** 目标时长：自动或指定；服务端按它决定幕数与旁白字数 */
 +  duration?: DurationChoice;
-+  /** 先试看片头和第 1 幕，满意再做完 */
++  /** 先试看封面和第 1 幕，满意再做完 */
 +  trial?: boolean;
 +}
 diff --git a/prd-admin/src/services/real/quickCreation.ts b/prd-admin/src/services/real/quickCreation.ts
 new file mode 100644
-index 00000000..9093bc51
+index 00000000..6f13b8b2
 --- /dev/null
 +++ b/prd-admin/src/services/real/quickCreation.ts
-@@ -0,0 +1,107 @@
+@@ -0,0 +1,112 @@
 +import { apiRequest } from '@/services/real/apiClient';
 +import { useAuthStore } from '@/stores/authStore';
 +import { fail, type ApiResponse } from '@/types/api';
@@ -3604,6 +3670,11 @@ index 00000000..9093bc51
 +/** 生成中补一句要求：服务端判断能用在哪些还没做好的部分，回复写在任务的 notes 里 */
 +export function addQuickCreationRunNote(runId: string, text: string) {
 +  return apiRequest<QcRun>(`${base}/runs/${encodeURIComponent(runId)}/notes`, { method: 'POST', body: { text } });
++}
++
++/** 换封面：选另一幕做封面帧（取那一幕画面完整的时刻），作品卡与分享图随之更新 */
++export function setQuickCreationCover(runId: string, sceneIndex: number) {
++  return apiRequest<QcRun>(`${base}/runs/${encodeURIComponent(runId)}/cover`, { method: 'POST', body: { sceneIndex } });
 +}
 +
 +/** 试看满意：从断点接着做完，试看的两幕沿用 */

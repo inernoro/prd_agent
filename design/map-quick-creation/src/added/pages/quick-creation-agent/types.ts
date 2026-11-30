@@ -109,6 +109,17 @@ export interface QcScene {
   caption: string;
   /** waiting 尚未开始；drawing 正在画；drawn 画好待配音；voicing 配音中；ready 已完成 */
   status: 'ready' | 'drawing' | 'drawn' | 'voicing' | 'failed' | 'waiting';
+  /** cover：封面幕——第一帧就是完整画面（不从空白淡入），停留约 2 秒再进入正文 */
+  role?: 'cover';
+}
+
+/**
+ * 成片的封面帧：哪一幕、第几秒。默认是封面幕的第 0 秒（成片第一帧就是完整封面）；
+ * 播放器开播前、作品卡、网页托管的分享图、导出文件的封面都用这一帧；用户可以换成别的幕。
+ */
+export interface QcCover {
+  sceneIndex: number;
+  atSec: number;
 }
 
 export interface QcKeyPoint {
@@ -172,10 +183,12 @@ export interface QcRun {
   targetSec?: number;
   /** 成片的可播放形态：画面代码 + 配音 + 时间轴。播放与导出都在用户浏览器里完成，服务器不渲染视频 */
   bundle?: QcPlayBundle;
-  /** 试看：先做片头和第 1 幕，满意再做完 */
+  /** 试看：先做封面和第 1 幕，满意再做完 */
   trial?: QcTrial;
   /** 生成过程中补的要求：只用在还没做好的部分，做好的不重做 */
   notes?: QcRunNote[];
+  /** 封面帧（视频） */
+  cover?: QcCover;
   keyPoints?: QcKeyPoint[];
   voice?: string;
   /** 成片媒体（视频产出完成后才有）：播放器直接播放它，字幕与重点随 currentTime 切换 */
@@ -263,10 +276,12 @@ export interface QcScriptScene {
   visual: string;
   narration: string;
   seconds?: number;
+  /** 封面幕：完整的标题、副标题与主视觉，没有旁白，停留约 2 秒 */
+  role?: 'cover';
 }
 
 /**
- * 试看：先只做片头和第 1 幕（带配音），约占整片一成的时间。最费资源的是智能体写画面代码，
+ * 试看：先只做封面和第 1 幕（带配音），约占整片一成的时间。最费资源的是智能体写画面代码，
  * 方向不对时在这里拦下，只白做一成。等用户确认时任务暂停、不占排队名额；满意就从断点做完，试看的两幕沿用。
  */
 export interface QcTrial {
@@ -384,6 +399,6 @@ export interface CreateRunInput {
   script?: QcScriptScene[];
   /** 目标时长：自动或指定；服务端按它决定幕数与旁白字数 */
   duration?: DurationChoice;
-  /** 先试看片头和第 1 幕，满意再做完 */
+  /** 先试看封面和第 1 幕，满意再做完 */
   trial?: boolean;
 }

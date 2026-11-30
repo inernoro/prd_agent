@@ -106,7 +106,8 @@ export function ProgressPreview({ run, template }: { run: QcRun; template: QcTem
                 <div title={s.title} className={cn('overflow-hidden rounded-[8px]',
                   s.status === 'failed' ? 'shadow-[0_0_0_2px_var(--accent-fg-error)]' : on ? 'shadow-[0_0_0_2px_var(--accent-primary)]' : '',
                   s.status === 'drawing' && 'qc-shimmer')}>
-                  {s.status === 'waiting' ? <FrameSkeleton /> : <div className={cn(s.status === 'drawn' && 'opacity-80')}><StyleFrame template={template} scene={s.frameScene} /></div>}
+                  {s.status === 'waiting' ? <FrameSkeleton /> : <div className={cn('relative', s.status === 'drawn' && 'opacity-80')}><StyleFrame template={template} scene={s.frameScene} />
+                    {(run.cover ? run.cover.sceneIndex === s.index : s.role === 'cover') && <span className="qc-menu-surface absolute left-1 top-1 rounded px-1.5 text-[10.5px] font-medium leading-4 text-token-primary">封面</span>}</div>}
                 </div>
                 <figcaption className="mt-1.5 flex items-center gap-1.5 px-0.5 text-[11.5px] leading-4">
                   <span className="tabular-nums text-token-muted">{s.index}</span>
@@ -138,7 +139,7 @@ export function VideoPlayer({ run, template }: { run: QcRun; template: QcTemplat
   const [captions, setCaptions] = useState(true);
   const [blocked, setBlocked] = useState<string | null>(null);
   const media = run.media;
-  /* 试看只放片头和第 1 幕：时长、进度条与重点都只到试看的长度 */
+  /* 试看只放封面和第 1 幕：时长、进度条与重点都只到试看的长度 */
   const limit = run.trial?.status === 'ready' ? run.trial.seconds : undefined;
   const keyPoints = (run.keyPoints ?? []).filter(k => limit == null || (k.atSec ?? 0) < limit);
   const current = useMemo(() => [...scenes].reverse().find(s => t >= s.startSec) ?? scenes[0], [scenes, t]);
@@ -149,6 +150,9 @@ export function VideoPlayer({ run, template }: { run: QcRun; template: QcTemplat
     el.currentTime = Math.max(0, Math.min(duration || el.duration || 0, sec));
     setT(el.currentTime);
   };
+  /* 开播前显示封面帧（不是第一帧的空白）；一开播就让位给视频 */
+  const [started, setStarted] = useState(false);
+  const coverScene = run.cover ? scenes.find(s => s.index === run.cover?.sceneIndex) : undefined;
   const play = async () => {
     const el = video.current;
     if (!el) return;
@@ -172,11 +176,20 @@ export function VideoPlayer({ run, template }: { run: QcRun; template: QcTemplat
               className="block aspect-video w-full bg-black" aria-label={`${run.title} 成片`}
               onLoadedMetadata={e => { const d = e.currentTarget.duration || run.durationSec || 0; setDuration(limit != null ? Math.min(limit, d) : d); }}
               onTimeUpdate={e => { const el = e.currentTarget; if (limit != null && el.currentTime >= limit) { el.pause(); el.currentTime = limit; } setT(el.currentTime); }}
-              onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)} onEnded={() => setPlaying(false)} />
+              onPlay={() => { setPlaying(true); setStarted(true); }} onPause={() => setPlaying(false)} onEnded={() => setPlaying(false)} />
           ) : (
             <StyleFrame template={template} scene={1} />
           )}
-          {captions && current && media && (
+          {media && !started && coverScene && (
+            <button type="button" data-qc="film-cover" data-scene={coverScene.index} aria-label={`封面：${coverScene.title}，点击播放`} onClick={() => void play()}
+              className="group absolute inset-0 block">
+              <StyleFrame template={template} scene={coverScene.frameScene} />
+              <span className="absolute inset-0 flex items-center justify-center" aria-hidden>
+                <span className="inline-flex h-14 w-14 items-center justify-center rounded-full bg-black/55 text-white backdrop-blur transition-transform group-hover:scale-105"><Play size={22} className="ml-0.5" /></span>
+              </span>
+            </button>
+          )}
+          {captions && current && media && started && (
             <div data-qc="caption" className="pointer-events-none absolute bottom-[6%] left-1/2 max-w-[90%] -translate-x-1/2 rounded-md bg-black/75 px-2.5 py-1 text-center text-[12px] leading-5 text-white sm:px-3 sm:py-1.5 sm:text-[15px] sm:leading-6">{current.caption}</div>
           )}
         </div>
