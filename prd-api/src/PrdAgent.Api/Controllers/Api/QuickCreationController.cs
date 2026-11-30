@@ -6,6 +6,7 @@ using MongoDB.Driver;
 using PrdAgent.Api.Authentication;
 using PrdAgent.Api.Extensions;
 using PrdAgent.Api.Services;
+using PrdAgent.Core.Services;
 using PrdAgent.Core.Interfaces;
 using PrdAgent.Core.Models;
 using PrdAgent.Core.Security;
@@ -243,7 +244,8 @@ public sealed partial class DesignArtifactsController
 
     [HttpPost("/api/quick-creation/runs")]
     public async Task<IActionResult> CreateQuickCreationRun([FromBody] QuickCreationRunRequest request, CancellationToken ct,
-        [FromServices] IAdminPermissionService permissionService, [FromQuery] string? filmComparison = null)
+        [FromServices] IAdminPermissionService permissionService, [FromQuery] string? filmComparison = null,
+        [FromServices] QuickCreationNarrationService? narration = null)
     {
         if (!QuickCreationEnabled()) return NotFound();
         if (request.Kind is not ("video" or "web")) return QuickCreationError("请选择网页或视频");
@@ -330,6 +332,12 @@ public sealed partial class DesignArtifactsController
             ask = string.Join("\n", confirmed.Where(value => !string.IsNullOrWhiteSpace(value)));
         }
         var browserFilm = film && BrowserFilmEnabled();
+        QuickCreationNarrationChoice? voice = null;
+        if (browserFilm && filmComparison == null && narration != null)
+        {
+            try { voice = await narration.ResolveAsync(request.Narration, required: false); }
+            catch (SpeechException error) { return StatusCode(error.StatusCode, ApiResponse<object>.Fail(error.Code, error.Message)); }
+        }
         var input = new QuickCreationInput
         {
             TemplateId = template.Id, StyleSha256 = QuickCreationCatalog.Hash(guide), Ask = ask, AttachmentIds = ids,
@@ -341,6 +349,7 @@ public sealed partial class DesignArtifactsController
             PlannedScenes = duration?.Scenes, BrowserFilm = browserFilm,
             Trial = browserFilm && (request.Trial ?? duration?.TrialDefault ?? false),
             FilmComparison = filmComparison,
+            Narration = voice,
         };
         var instruction = film
             ? $"用原版 Lemo-Opuscar 技能把附件稿件做成代码视频。风格：{template.Name}（{template.Id}）。完整读取随任务提供的 {template.PromptRef}，按原样说明执行。使用中文配音和同步字幕。" +
@@ -479,17 +488,72 @@ public sealed partial class DesignArtifactsController
 
     [HttpGet("/api/quick-creation/runs/{runId}/film-bundle")]
     public async Task<IActionResult> ReadQuickCreationBrowserFilm(string runId, [FromQuery] bool player,
-        [FromServices] IDesignArtifactWorkspaceBroker broker, CancellationToken ct)
+        [FromServices] IDesignArtifactWorkspaceBroker broker, [FromServices] QuickCreationNarrationService narration, CancellationToken ct)
     {
         if (!QuickCreationEnabled()) return NotFound();
         var run = await FindOwnedQuickRunAsync(runId, ct) ?? await FindSharedQuickRunAsync(runId, ct);
         if (run?.QuickCreation?.BrowserFilm != true || run.Status != RunStatuses.Done) return NotFound();
-        var bytes = await ReadBrowserFilmBundleAsync(run, broker, ct);
+        var bytes = await narration.ReadPlaybackAsync(run, broker, ct);
         Response.Headers.CacheControl = "private, no-store";
         Response.Headers.Append("X-Content-Type-Options", "nosniff");
         if (!player) return File(bytes, "application/json");
         Response.Headers.Append("Content-Security-Policy", "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline' blob:; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data: blob:; connect-src 'none'; form-action 'none'; base-uri 'none'");
         return Content(QuickCreationBrowserPlayback.RenderSandbox(bytes), "text/html", Encoding.UTF8);
+    }
+
+    [HttpGet("/api/quick-creation/narration")]
+    public async Task<IActionResult> GetQuickCreationNarration([FromServices] QuickCreationNarrationService narration)
+    {
+        if (!QuickCreationEnabled() || !BrowserFilmEnabled()) return NotFound();
+        Response.Headers.CacheControl = "private, no-store";
+        return Ok(ApiResponse<object>.Ok(new { options = await narration.GetOptionsAsync() }));
+    }
+
+    [HttpPost("/api/quick-creation/narration/preview")]
+    public async Task<IActionResult> PreviewQuickCreationNarration([FromBody] QuickCreationVoiceRequest request,
+        [FromServices] QuickCreationNarrationService narration, CancellationToken ct)
+    {
+        if (!QuickCreationEnabled() || !BrowserFilmEnabled()) return NotFound();
+        try
+        {
+            var choice = await narration.ResolveAsync(request, required: true);
+            var sample = await narration.PreviewAsync(this.GetRequiredUserId(), choice!, ct);
+            Response.Headers.CacheControl = "private, no-store";
+            return Ok(ApiResponse<object>.Ok(new { mime = sample.Mime, audio = Convert.ToBase64String(sample.Audio) }));
+        }
+        catch (SpeechException error) { return StatusCode(error.StatusCode, ApiResponse<object>.Fail(error.Code, error.Message)); }
+    }
+
+    [HttpPost("/api/quick-creation/runs/{runId}/trial/narration")]
+    public async Task<IActionResult> ReplaceQuickCreationTrialNarration(string runId, [FromBody] QuickCreationVoiceRequest request,
+        [FromServices] IDesignArtifactWorkspaceBroker broker, [FromServices] QuickCreationNarrationService narration, CancellationToken ct)
+    {
+        if (!QuickCreationEnabled()) return NotFound();
+        var owner = await FindOwnedQuickRunAsync(runId, ct);
+        if (owner?.QuickCreation is not { BrowserFilm: true, Trial: true } || owner.Status != RunStatuses.Done) return NotFound();
+        await using var lease = await VideoAssetMutationLease.AcquireAsync(_db, "quick-creation-trial:" + runId, ct);
+        var run = await FindOwnedQuickRunAsync(runId, ct);
+        if (run?.QuickCreation is not { BrowserFilm: true, Trial: true } || run.Status != RunStatuses.Done) return NotFound();
+        var started = await _db.DesignArtifactRuns.Find(QuickCreationScope() & Builders<DesignArtifactRun>.Filter.Where(row =>
+            row.UserId == run.UserId && row.ResumeFilmFromRunId == run.Id && row.QuickCreation != null && !row.QuickCreation.Trial)).AnyAsync(ct);
+        if (started) return Conflict(ApiResponse<object>.Fail("TRIAL_ALREADY_APPROVED", "这条试看已经续做，原试看仍可播放。"));
+        try
+        {
+            var choice = await narration.ResolveAsync(request, required: true);
+            if (run.QuickCreationNarrationMix?.Choice == choice) return Ok(ApiResponse<object>.Ok(await ToQuickRunAsync(run, ct)));
+            var original = await ReadBrowserFilmBundleAsync(run, broker, ct);
+            var mix = await narration.CreateMixAsync(run, original, choice!, ct);
+            var update = await _db.DesignArtifactRuns.UpdateOneAsync(row => row.Id == run.Id && row.UserId == run.UserId,
+                Builders<DesignArtifactRun>.Update.Set(row => row.QuickCreationNarrationMix, mix)
+                    .Set(row => row.QuickCreationNarrationError, null).Max(row => row.UpdatedAt, DateTime.UtcNow),
+                cancellationToken: CancellationToken.None);
+            if (update.ModifiedCount != 1) return Conflict(ApiResponse<object>.Fail("NARRATION_SAVE_FAILED", "配音没有保存，旧版本仍可播放。"));
+            run.QuickCreationNarrationMix = mix;
+            run.QuickCreationNarrationError = null;
+            return Ok(ApiResponse<object>.Ok(await ToQuickRunAsync(run, CancellationToken.None)));
+        }
+        catch (SpeechException error) { return StatusCode(error.StatusCode, ApiResponse<object>.Fail(error.Code, error.Message)); }
+        catch (InvalidOperationException) { return Conflict(ApiResponse<object>.Fail("NARRATION_UPDATE_FAILED", "配音没有换成功，原配音仍可播放。")); }
     }
 
     private static async Task<byte[]> ReadBrowserFilmBundleAsync(DesignArtifactRun run, IDesignArtifactWorkspaceBroker broker, CancellationToken ct)
@@ -548,7 +612,7 @@ public sealed partial class DesignArtifactsController
     [HttpPost("/api/quick-creation/runs/{runId}/publish")]
     public async Task<IActionResult> PublishQuickCreationRun(
         string runId, [FromServices] IDesignArtifactWorkspaceBroker broker,
-        [FromServices] OpenDesignServiceArtifactExecutor recovery, CancellationToken ct)
+        [FromServices] OpenDesignServiceArtifactExecutor recovery, [FromServices] QuickCreationNarrationService narration, CancellationToken ct)
     {
         if (!QuickCreationEnabled()) return NotFound();
         var run = await FindOwnedQuickRunAsync(runId, ct);
@@ -565,7 +629,7 @@ public sealed partial class DesignArtifactsController
             var site = await _db.HostedSites.Find(row => row.OwnerUserId == run.UserId && row.SourceRef == sourceRef).FirstOrDefaultAsync(ct);
             if (site == null)
             {
-                var bytes = await ReadBrowserFilmBundleAsync(run, broker, ct);
+                var bytes = await narration.ReadPlaybackAsync(run, broker, ct);
                 var zip = QuickCreationBrowserPlayback.BuildPublishedZip(run.Title, bytes);
                 site = await _sites.CreateFromZipAsync(run.UserId, zip, run.Title, null, null, null, "html",
                     CancellationToken.None, sourceRef: sourceRef);
@@ -645,11 +709,14 @@ public sealed partial class DesignArtifactsController
         var checkpoint = await recovery.ReadFilmProjectAsync(run, ct);
         if (checkpoint is not { CompletedScenes: 2, NarrationClips: >= 2 })
             return Conflict(ApiResponse<object>.Fail("FILM_CHECKPOINT_UNAVAILABLE", "试看仍可播放，暂时取不到续做素材。请稍后再试"));
+        var resumedInput = input.ApproveTrial();
+        var current = await FindOwnedQuickRunAsync(run.Id, ct);
+        resumedInput.Narration = current?.QuickCreationNarrationMix?.Choice ?? input.Narration;
         return await CreateRunCoreAsync(new CreateDesignArtifactRunRequest
         {
             ArtifactType = run.ArtifactType, Instruction = run.Instruction, Title = run.Title,
             AttachmentIds = run.UploadedSources?.Select(item => item.AttachmentId).ToList(),
-        }, input.ApproveTrial(), run.ReferenceImages, run.DesignDirection, retryOfRunId: run.Id, resumeFilm: run);
+        }, resumedInput, run.ReferenceImages, run.DesignDirection, retryOfRunId: run.Id, resumeFilm: run);
     }
 
     private FilterDefinition<DesignArtifactRun> QuickCreationScope()
@@ -776,16 +843,20 @@ public sealed partial class DesignArtifactsController
             status, queue, elapsedSec = ElapsedSeconds(run, now), failure,
             remainSec = status == "running" && estimate is { } seconds ? Math.Max(0, seconds - ElapsedSeconds(run, now)) : (int?)null,
             estimateBasis = estimate.HasValue ? "近期同风格成功任务的执行时长中位数" : null,
-            durationSec = run.QuickCreationMedia?.DurationSec,
+            durationSec = run.QuickCreationNarrationMix?.DurationSec ?? run.QuickCreationMedia?.DurationSec,
+            voice = run.QuickCreationNarrationMix?.Choice.VoiceName,
+            narration = includePrivate ? run.QuickCreationNarrationMix?.Choice : null,
+            narrationRevision = run.QuickCreationNarrationMix?.Revision,
+            narrationError = includePrivate ? run.QuickCreationNarrationError : null,
             targetDurationSec = input.TargetDurationSec,
             bundleUrl = input.BrowserFilm && (status is "done" or "trial-ready") ? $"/api/quick-creation/runs/{run.Id}/film-bundle" : null,
             bundleBytes = run.QuickCreationMedia?.BundleBytes,
             trial = input.Trial || run.ResumeFilmFromRunId != null && input.BrowserFilm
                 ? new { status = input.Trial ? status == "trial-ready" ? "ready" : "making" : "approved",
-                    scenes = 2, seconds = run.QuickCreationMedia?.DurationSec, restScenes = Math.Max(0, (input.PlannedScenes ?? 4) - 2) }
+                    scenes = 2, seconds = run.QuickCreationNarrationMix?.DurationSec ?? run.QuickCreationMedia?.DurationSec, restScenes = Math.Max(0, (input.PlannedScenes ?? 4) - 2) }
                 : null,
             durationChoice = input.DurationChoiceSec,
-            captions = run.QuickCreationMedia?.Captions,
+            captions = run.QuickCreationNarrationMix?.Captions ?? run.QuickCreationMedia?.Captions,
             captionsBurnedIn = run.QuickCreationMedia?.CaptionsBurnedIn,
             hasSubtitleFreePreview = run.QuickCreationMedia?.HasSubtitleFreePreview,
             stages = new[] { new { key = run.PhaseCode, label = run.Phase, status = stageStatus, run.Progress } },
@@ -911,5 +982,6 @@ public sealed partial class DesignArtifactsController
 public sealed record QuickCreationTextRequest(string? Name, string? Text);
 public sealed record QuickCreationEstimateRequest(string? Kind, List<string>? AttachmentIds, JsonElement? Duration);
 public sealed record QuickCreationRunRequest(string? Kind, string? TemplateId, string? Ask, List<string>? AttachmentIds, string? Title,
-    string? DestinationTeamId = null, string? BriefId = null, int? BriefRevision = null, string? BriefMode = null, JsonElement? Duration = null, bool? Trial = null);
+    string? DestinationTeamId = null, string? BriefId = null, int? BriefRevision = null, string? BriefMode = null, JsonElement? Duration = null, bool? Trial = null,
+    QuickCreationVoiceRequest? Narration = null);
 public sealed record QuickCreationRetryRequest(string? Action, int? UnitIndex = null);

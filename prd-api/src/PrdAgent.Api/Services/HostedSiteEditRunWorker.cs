@@ -490,8 +490,26 @@ public sealed class HostedSiteEditRunWorker : BackgroundService
                     verifiedFiles?.SingleOrDefault(file => file.Path == "film.json")
                     ?? throw new InvalidOperationException("没有取得成片的音轨验证结果"));
                 if (browserFilm && filmMetadata != null) filmMetadata.BundleBytes = film.Size;
+                QuickCreationNarrationMix? mix = null;
+                string? narrationError = null;
+                if (browserFilm && run.QuickCreation?.Narration is { } voice)
+                {
+                    await UpdatePhaseAsync(db, run, leaseOwner, publicLifecycle, projection,
+                        Math.Max(run.Progress, 96), "正在合成配音并对齐字幕", DesignArtifactPhaseCodes.ComposingPage);
+                    try
+                    {
+                        var narration = scope.ServiceProvider.GetRequiredService<QuickCreationNarrationService>();
+                        mix = await narration.CreateMixAsync(run, Convert.FromBase64String(film.ContentBase64), voice, executionCts.Token);
+                    }
+                    catch (Exception error) when (!executionCts.IsCancellationRequested)
+                    {
+                        _logger.LogWarning("快速创作配音失败 run={RunId} kind={ErrorType}", run.Id, error.GetType().Name);
+                        narrationError = "所选豆包配音暂未生成成功，当前播放的是原配音。";
+                    }
+                }
                 if (!await CompleteRunAsync(db, run.Id, leaseOwner, null, null,
-                        run.QuickCreation?.Trial == true ? "试看待确认" : "影片已生成", DateTime.UtcNow, CancellationToken.None, codeFilm: true, filmMetadata: filmMetadata))
+                        run.QuickCreation?.Trial == true ? "试看待确认" : "影片已生成", DateTime.UtcNow, CancellationToken.None,
+                        codeFilm: true, filmMetadata: filmMetadata, narrationMix: mix, narrationError: narrationError))
                     throw new DesignArtifactRunLeaseLostException(run.Id);
 
                 meta.Status = RunStatuses.Done;
@@ -2241,7 +2259,9 @@ public sealed class HostedSiteEditRunWorker : BackgroundService
         DateTime completedAt,
         CancellationToken ct,
         bool codeFilm = false,
-        QuickCreationMedia? filmMetadata = null)
+        QuickCreationMedia? filmMetadata = null,
+        QuickCreationNarrationMix? narrationMix = null,
+        string? narrationError = null)
     {
         var write = await db.DesignArtifactRuns.UpdateOneAsync(
             x => x.DeploymentSlug == DeploymentScope.Current && (x.Id == runId
@@ -2260,6 +2280,8 @@ public sealed class HostedSiteEditRunWorker : BackgroundService
                 .Set(x => x.ArtifactSiteId, artifactSiteId)
                 .Set(x => x.ArtifactRevisionId, artifactRevisionId)
                 .Set(x => x.QuickCreationMedia, filmMetadata)
+                .Set(x => x.QuickCreationNarrationMix, narrationMix)
+                .Set(x => x.QuickCreationNarrationError, narrationError)
                 .Set(x => x.CleanupPending, false)
                 .Set(x => x.CleanupArtifactSiteId, null)
                 .Set(x => x.CleanupPublishAttemptId, null)

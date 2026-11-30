@@ -2,7 +2,7 @@ import { apiDownload, apiRequest, resolveApiUrl } from '@/services/real/apiClien
 import { useAuthStore } from '@/stores/authStore';
 import { connectSse } from '@/lib/useSseStream';
 import { fail, type ApiResponse } from '@/types/api';
-import type { AssetScope, CreateRunInput, DurationChoice, QcAsset, QcAttachment, QcBriefContext, QcBriefEvent, QcBriefSession, QcEstimate, QcPlayBundle, QcRun, QcTemplate, QcTemplateCategory, QcTemplateSource, QcWork } from '@/pages/quick-creation-agent/types';
+import type { AssetScope, CreateRunInput, DurationChoice, QcAsset, QcAttachment, QcBriefContext, QcBriefEvent, QcBriefSession, QcEstimate, QcNarrationChoice, QcNarrationOptions, QcPlayBundle, QcRun, QcTemplate, QcTemplateCategory, QcTemplateSource, QcWork } from '@/pages/quick-creation-agent/types';
 
 /**
  * 快速创作接口。生成在服务端排队与执行（Run/Worker），离开页面不取消；页面按任务编号恢复。
@@ -34,6 +34,18 @@ export function readQuickCreationScenePreview(runId: string, index: number, revi
 
 export function estimateQuickCreation(attachmentIds: string[], duration: DurationChoice, signal?: AbortSignal) {
   return apiRequest<QcEstimate>(`${base}/estimate`, { method: 'POST', body: { kind: 'video', attachmentIds, duration }, signal });
+}
+
+export function getQuickCreationNarration() {
+  return apiRequest<{ options: QcNarrationOptions | null }>(`${base}/narration`);
+}
+
+export function sampleQuickCreationNarration(choice: QcNarrationChoice) {
+  return apiRequest<{ mime: string; audio: string }>(`${base}/narration/preview`, { method: 'POST', body: choice, timeoutMs: 65000 });
+}
+
+export function replaceQuickCreationTrialNarration(runId: string, choice: QcNarrationChoice) {
+  return apiRequest<QcRun>(`${base}/runs/${encodeURIComponent(runId)}/trial/narration`, { method: 'POST', body: choice, timeoutMs: 120000 });
 }
 
 export function approveQuickCreationTrial(runId: string) {

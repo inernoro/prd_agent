@@ -22,7 +22,7 @@ import type { RecentDocumentEntry } from '@/services/contracts/documentStore';
 import { PaneTabs, Segmented, WorkbenchLayout, WorkbenchPreview, fitComposerHeight, type WorkbenchPane } from '@/components/web-hosting/workbench/WorkbenchParts';
 import {
   addKnowledgeAttachment, approveQuickCreationTrial, createQuickCreationRun, estimateQuickCreation, getQuickCreationRun, listQuickCreationAssets, listQuickCreationTemplates, listQuickCreationWorks,
-  addTextAttachment, publishQuickCreationRun, retryAttachmentRead, retryQuickCreationRun, uploadQuickCreationAttachment,
+  addTextAttachment, getQuickCreationNarration, publishQuickCreationRun, replaceQuickCreationTrialNarration, retryAttachmentRead, retryQuickCreationRun, uploadQuickCreationAttachment,
 } from '@/services/real/quickCreation';
 import { AttachmentTray, MaterialsPanel, SentAttachments } from './AttachmentTray';
 import { AgentTurn, UserTurn } from './Conversation';
@@ -32,12 +32,13 @@ import { FailureCard, QueueCard, RunProgress, stageName } from './RunProgress';
 import { ProgressPreview, VideoPlayer, WebPreview } from './ResultPanel';
 import { DurationOptions, durationShort, minutesLabel, TrialToggle } from './Duration';
 import { BrowserExport, BrowserFilmPlayer } from './BrowserExport';
+import { defaultNarration, NarrationSettings } from './NarrationSettings';
 import { StyleLibrary, StylePickerChip } from './StyleLibrary';
 import { AssetLibrary } from './AssetLibrary';
 import { WorksList } from './WorksList';
 import { RecentWorks, Sheet, Starters, StyleInspiration } from './Landing';
 import { formatClock, summarizeAttachments } from './format';
-import type { AssetScope, DurationChoice, OutputKind, QcAsset, QcAttachment, QcBriefContext, QcBriefSession, QcEstimate, QcFailure, QcRun, QcTemplate, QcTemplateCategory, QcTemplateSource, QcWork } from './types';
+import type { AssetScope, DurationChoice, OutputKind, QcAsset, QcAttachment, QcBriefContext, QcBriefSession, QcEstimate, QcFailure, QcNarrationChoice, QcNarrationOptions, QcRun, QcTemplate, QcTemplateCategory, QcTemplateSource, QcWork } from './types';
 import './quickCreation.css';
 
 const OUTPUT_LABEL: Record<OutputKind, string> = { video: '视频', web: '网页' };
@@ -84,6 +85,11 @@ export function QuickCreationAgentPage() {
   const [browserFilm, setBrowserFilm] = useState(false);
   const [trialChoice, setTrialChoice] = useState<boolean | null>(null);
   const [approving, setApproving] = useState(false);
+  const [narrationOptions, setNarrationOptions] = useState<QcNarrationOptions | null>();
+  const [narrationChoice, setNarrationChoice] = useState<QcNarrationChoice>();
+  const [trialVoiceChoice, setTrialVoiceChoice] = useState<QcNarrationChoice>();
+  const [changingNarration, setChangingNarration] = useState(false);
+  const [narrationChangeError, setNarrationChangeError] = useState<string>();
   const [attachments, setAttachments] = useState<QcAttachment[]>([]);
   const [ask, setAsk] = useState('');
   const [plusOpen, setPlusOpen] = useState(false);
@@ -145,6 +151,15 @@ export function QuickCreationAgentPage() {
   useEffect(() => {
     void listQuickCreationTemplates().then(res => { if (res.success) { setTemplates(res.data.items); setCategories(res.data.categories); setStyleSource(res.data.source); setBrowserFilm(res.data.browserFilm === true); } });
   }, []);
+  useEffect(() => {
+    if (!browserFilm) return;
+    void getQuickCreationNarration().then(result => {
+      const options = result.success ? result.data.options : null;
+      setNarrationOptions(options);
+      if (options) setNarrationChoice(current => current ?? defaultNarration(options));
+    });
+  }, [browserFilm]);
+  useEffect(() => { setTrialVoiceChoice(undefined); setNarrationChangeError(undefined); }, [runId]);
   const refreshWorks = useCallback(() => {
     void listQuickCreationWorks().then(res => { if (res.success) setWorks(res.data.items); });
   }, []);
@@ -227,6 +242,19 @@ export function QuickCreationAgentPage() {
     showPage({}); setKind(item.kind); setTemplateId(item.templateId); setStylePicked(true);
     setDuration(item.durationChoice ?? 'auto'); setTrialChoice(true); setAsk(item.briefUserRequests ?? item.ask);
     setAttachments(item.attachments); setPane('chat'); setPanel(null); setRightTab('select');
+    if (item.narration) setNarrationChoice(item.narration);
+  };
+  const changeTrialNarration = async (item: QcRun, choice: QcNarrationChoice) => {
+    setChangingNarration(true);
+    setNarrationChangeError(undefined);
+    const result = await replaceQuickCreationTrialNarration(item.id, choice).finally(() => setChangingNarration(false));
+    if (result.success) {
+      setRun(current => current?.id === item.id ? result.data : current);
+      setTrialVoiceChoice(undefined);
+      toast.success('已换配音', '原画面已保留，字幕已对齐');
+    } else {
+      setNarrationChangeError(result.error?.message || '这次配音没有换成功，原试看仍可播放。');
+    }
   };
   const startNew = () => {
     speech.cancel();
@@ -374,6 +402,7 @@ export function QuickCreationAgentPage() {
       destinationTeamId: output === 'web' ? destinationTeamId : undefined,
       duration: output === 'video' ? (fromBrief ? fromBrief.durationChoice ?? 'auto' : duration) : undefined,
       trial: browserFilm && output === 'video' ? (filmComparison ? false : trialChoice ?? undefined) : undefined,
+      narration: browserFilm && output === 'video' && !filmComparison ? narrationChoice : undefined,
       ...(fromBrief ? { briefId: fromBrief.id, briefRevision: fromBrief.revision, briefMode: mode } : {}),
     }, filmComparison).finally(() => { submitLock.current = false; setSubmitting(false); });
     if (!res.success) { toast.error('没有提交成功', `${res.error?.message || '请稍后重试'}，稿件仍在输入框里`); return; }
@@ -533,6 +562,10 @@ export function QuickCreationAgentPage() {
             <>
               <div className="mt-4 text-[12.5px] text-token-muted">多长</div>
               <div className="mt-2"><DurationOptions compact value={duration} estimate={estimate} onChange={setDuration} /></div>
+              {browserFilm && narrationOptions && narrationChoice && <div className="mt-4">
+                <NarrationSettings options={narrationOptions} value={narrationChoice} onChange={setNarrationChoice} disabled={submitting} />
+              </div>}
+              {browserFilm && narrationOptions === null && <p className="mt-3 text-xs text-token-muted">豆包配音设置暂不可用</p>}
               {browserFilm && <div className="mt-2"><TrialToggle on={trialChoice ?? estimate?.trialDefault ?? false} estimate={estimate} onChange={setTrialChoice} /></div>}
               {estimateError && <div className="mt-2 flex items-center gap-2 text-[12px] text-token-muted" role="status">
                 {estimateError}<button type="button" className="underline" onClick={() => setEstimateRetry(n => n + 1)}>重新估算</button>
@@ -692,11 +725,23 @@ export function QuickCreationAgentPage() {
             <div className="text-[13px] text-token-secondary">片头和第 1 幕{run.trial.seconds ? `，约 ${Math.round(run.trial.seconds)} 秒` : ''}</div>
             <p className="m-0 text-xs text-token-secondary">可以先在右侧看画面和配音。等你确认时，任务暂停。</p>
             <div className="flex flex-wrap gap-2">
-              <Button size="sm" data-qc="trial-approve" disabled={approving} onClick={() => void approveTrial(run)}>满意，继续做完</Button>
+              <Button size="sm" data-qc="trial-approve" disabled={approving || changingNarration} onClick={() => void approveTrial(run)}>满意，继续做完</Button>
               <Button size="sm" variant="secondary" data-qc="trial-revise" disabled={approving} onClick={() => reviseTrial(run)}>不满意，回去换风格或改要求</Button>
+              {run.bundleUrl && narrationOptions && !trialVoiceChoice && <Button size="sm" variant="secondary" disabled={approving}
+                onClick={() => setTrialVoiceChoice(run.narration ?? defaultNarration(narrationOptions))}>换配音</Button>}
             </div>
+            {trialVoiceChoice && narrationOptions && <div className="max-w-sm space-y-2 rounded-lg border border-token-subtle p-3">
+              <NarrationSettings options={narrationOptions} value={trialVoiceChoice} onChange={setTrialVoiceChoice} disabled={changingNarration} />
+              <div className="flex flex-wrap gap-2">
+                <Button size="sm" disabled={changingNarration || approving} onClick={() => void changeTrialNarration(run, trialVoiceChoice)}>只换配音</Button>
+                <Button size="sm" variant="secondary" disabled={changingNarration} onClick={() => { setTrialVoiceChoice(undefined); setNarrationChangeError(undefined); }}>取消</Button>
+              </div>
+              {changingNarration && <p role="status" className="flex items-center gap-2 text-xs"><MapSpinner size={14} />正在换配音和对齐字幕</p>}
+              {narrationChangeError && <p role="alert" className="text-xs">{narrationChangeError}</p>}
+            </div>}
           </section>
         )}
+        {run.narrationError && <p role="status" className="text-xs text-token-secondary">{run.narrationError}</p>}
         {run.trial?.status === 'approved' && run.status !== 'done' && <p className="m-0 text-xs" data-qc="trial-approved">试看已确认，接着做剩下的 {run.trial.restScenes} 幕。</p>}
         {run.status === 'done' && (
           <section className="qc-rise" data-qc="done-card">
