@@ -212,14 +212,15 @@ for (const resume of ['点重试', '读回已保存回复']) {
     await page.goto(`/quick-creation-agent?from=web-pages&brief=${briefId}`);
     const composerStatus = page.locator('[data-qc=composer-status]');
     await expect(composerStatus).toContainText('简报已就绪');
-    await expect(page.locator('[data-qc=brief-start]')).toHaveText('生成分镜');
-    await expect(page.locator('[data-qc=brief-start]')).toBeEnabled();
+    const primaryAction = page.locator('[data-qc=submit]');
+    await expect(primaryAction).toHaveText('生成分镜');
+    await expect(primaryAction).toBeEnabled();
+    await expect(primaryAction).toBeInViewport();
     await page.getByRole('textbox', { name: '发给快速创作', exact: true }).fill('可以开始了');
     await page.getByRole('button', { name: '发给快速创作', exact: true }).click();
     try {
       await expect(composerStatus).toContainText('正在整理创作简报', { timeout: 2000 });
-      await expect(page.locator('[data-qc=submit]')).toBeDisabled();
-      await expect(page.locator('[data-qc=brief-start]')).toHaveCount(0);
+      await expect(primaryAction).toBeDisabled();
     } finally {
       releaseReply();
     }
@@ -229,6 +230,8 @@ for (const resume of ['点重试', '读回已保存回复']) {
     }
     await expect(composerStatus).toContainText('分镜已就绪');
     await expect(page.locator('[data-qc=script-confirm]')).toBeEnabled();
+    await expect(primaryAction).toHaveText('生成视频');
+    await expect(primaryAction).toBeEnabled();
     if (resume === '点重试') expect(turns[1]).toEqual(turns[0]);
     expect(turns.at(-1)).toMatchObject({ mode: 'script', context: { revision: 2 } });
     expect(turns.filter(turn => turn.mode === 'script')).toHaveLength(1);

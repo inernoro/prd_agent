@@ -43,7 +43,7 @@ export interface BriefPending {
   platform?: string;
 }
 
-export function BriefConversation({ session, pending, templates, disabled, ready, onSend, onPick, onScript, onGenerate, targetDuration, trialControl }: {
+export function BriefConversation({ session, pending, templates, disabled, ready, onSend, onPick, onGenerate, targetDuration, trialControl, trialOn }: {
   session: QcBriefSession | null;
   pending: BriefPending | null;
   templates: QcTemplate[];
@@ -53,9 +53,10 @@ export function BriefConversation({ session, pending, templates, disabled, ready
   trialControl?: ReactNode;
   onSend: (text: string) => void;
   onPick: (styleId: string) => void;
-  onScript: () => void;
+  trialOn: boolean;
   onGenerate: (mode: 'skip' | 'confirm') => void;
 }) {
+  const generateLabel = trialOn ? '先做试看' : '生成视频';
   const end = useRef<HTMLDivElement>(null);
   const hasPending = !!pending;
   useEffect(() => { end.current?.scrollIntoView({ block: 'nearest' }); }, [session?.revision, hasPending, ready]);
@@ -123,9 +124,9 @@ export function BriefConversation({ session, pending, templates, disabled, ready
               </ol>
               {trialControl && <div className="px-2.5 pt-2">{trialControl}</div>}
               <div className="flex flex-wrap items-center gap-2 p-2.5">
-                <Button size="sm" data-qc="script-confirm" className="qc-face qc-face-primary relative px-3.5" disabled={disabled} onClick={() => onGenerate('confirm')}><Play size={14} aria-hidden />按这个脚本开始生成</Button>
+                <Button size="sm" variant="secondary" data-qc="script-confirm" className="qc-face qc-face-secondary relative px-3.5" disabled={disabled} onClick={() => onGenerate('confirm')}><Play size={14} aria-hidden />按分镜{generateLabel}</Button>
                 <Button size="sm" variant="ghost" data-qc="brief-skip-script" className="max-md:min-h-11" disabled={disabled}
-                  onClick={() => onGenerate('skip')}>跳过脚本，直接开始</Button>
+                  onClick={() => onGenerate('skip')}>跳过分镜，{generateLabel}</Button>
                 <Button size="sm" variant="ghost" disabled={disabled || targetDuration === 60} onClick={() => onSend('短一点')}>短一点</Button>
                 <Button size="sm" variant="ghost" disabled={disabled || targetDuration === 600} onClick={() => onSend('长一点')}>长一点</Button>
               </div>
@@ -134,12 +135,8 @@ export function BriefConversation({ session, pending, templates, disabled, ready
             <section className="qc-card space-y-2 p-3" data-qc="ready-card">
               <div className="flex items-center gap-2 text-[14px] font-semibold"><Sparkles size={15} aria-hidden />准备好了</div>
               <p className="m-0 text-[13px] leading-5 text-token-secondary">{session.brief.summary.join(' · ')}</p>
-              <div className="flex flex-wrap gap-2">
-                <Button size="sm" data-qc="brief-start" className="qc-face qc-face-primary relative px-3.5" disabled={disabled}
-                  onClick={session.kind === 'video' ? onScript : () => onGenerate('skip')}><Play size={14} />{session.kind === 'video' ? '生成分镜' : '生成网页'}</Button>
-                {session.kind === 'video' && <Button size="sm" variant="ghost" data-qc="brief-skip-script" className="max-md:min-h-11"
-                  disabled={disabled} onClick={() => onGenerate('skip')}>跳过脚本，直接开始</Button>}
-              </div>
+              {session.kind === 'video' && <Button size="sm" variant="ghost" data-qc="brief-skip-script" className="max-md:min-h-11"
+                disabled={disabled} onClick={() => onGenerate('skip')}>跳过分镜，{generateLabel}</Button>}
             </section>
           )}
         </AgentTurn>

@@ -471,8 +471,13 @@ export function QuickCreationAgentPage() {
     }
     void briefFlow.recover().then(continueBrief);
   };
+  const hasScript = !!brief?.script.length;
+  const trialWillRun = browserFilm && !filmComparison && (trialChoice ?? estimate?.trialDefault ?? false);
+  const submitLabel = !brief ? '生成' : kind === 'web' ? '生成网页' : !hasScript ? '生成分镜' : trialWillRun ? '先做试看' : '生成视频';
   const quickSubmit = () => {
-    if (!quickBlockReason) void submit(brief ?? undefined);
+    if (quickBlockReason) return;
+    if (brief?.kind === 'video' && !hasScript) void requestScript(brief);
+    else void submit(brief ?? undefined, hasScript ? 'confirm' : 'skip');
   };
 
   /* ---------- 任务动作 ---------- */
@@ -544,14 +549,14 @@ export function QuickCreationAgentPage() {
     <BriefConversation session={brief} pending={pendingBrief} templates={templates} disabled={briefDisabled} ready={briefReady}
       onSend={text => void sendToBrief(text)} onPick={selectStyle} targetDuration={estimate?.targetSec}
       trialControl={browserFilm && kind === 'video' ? <TrialToggle on={trialChoice ?? estimate?.trialDefault ?? false} estimate={estimate} onChange={setTrialChoice} /> : null}
-      onScript={() => { if (brief && !briefDisabled) void requestScript(brief); }}
+      trialOn={trialWillRun}
       onGenerate={mode => { if (brief && !briefDisabled) void submit(brief, mode); }} />
   );
 
-  const showSend = !!ask.trim() && (!hasText || (!!brief && !brief.brief.ready));
+  const showSend = !!ask.trim() && (!hasText || chatting);
   const showComposerStatus = !!briefId || !!brief || briefBusy || !!briefError || attachments.length > 0;
-  const composerStatus = quickBlockReason ?? (brief?.script.length ? '分镜已就绪，可以按脚本生成，也可以直接生成'
-    : kind === 'video' && briefReady ? '简报已就绪，可以生成分镜或直接生成视频' : `可以生成${OUTPUT_LABEL[kind]}`);
+  const composerStatus = quickBlockReason ?? (hasScript ? '分镜已就绪，可以确认并继续'
+    : briefReady ? '简报已就绪' : `可以生成${OUTPUT_LABEL[kind]}`);
   const outputSwitch = (
     <span data-qc-touch-exempt className="inline-flex shrink-0">
       <Segmented<OutputKind> label="选择产出" value={kind} onChange={setKind}
@@ -623,7 +628,7 @@ export function QuickCreationAgentPage() {
             if (e.metaKey || e.ctrlKey) quickSubmit();
             else void sendToBrief(ask);
           }}
-          title="Enter 发给快速创作；Ctrl / ⌘ + Enter 直接生成"
+          title={`Enter 发给快速创作；Ctrl / ⌘ + Enter ${submitLabel}`}
           placeholder={placeholder}
           className="block w-full resize-none overflow-y-auto bg-transparent px-4 pb-1 pt-3.5 text-base leading-relaxed text-token-primary outline-none placeholder:text-token-muted sm:text-[15px]" />
         <div className="flex min-w-0 items-center gap-0.5 px-2 pb-2 pt-1" data-qc="composer-tools">
@@ -666,12 +671,11 @@ export function QuickCreationAgentPage() {
                 aria-label="发给快速创作" title="发给快速创作" data-qc="brief-send" disabled={briefBusy || briefNeedsSync || !template}
                 onClick={() => void sendToBrief(ask)}>{pendingBrief ? <MapSpinner size={13} /> : <ArrowUp size={16} strokeWidth={2.4} aria-hidden />}</button>
             ) : (
-              <Button variant={brief?.brief.ready ? 'secondary' : 'primary'} size="sm"
-                className={`qc-face relative shrink-0 px-3 ${brief?.brief.ready ? 'qc-face-secondary' : 'qc-face-primary'}`}
+              <Button variant="primary" size="sm" className="qc-face qc-face-primary relative shrink-0 px-3"
                 disabled={!!quickBlockReason} onClick={quickSubmit} data-qc="submit"
-                data-block-reason={quickBlockReason ?? undefined} title={quickBlockReason ?? '直接生成（Ctrl / ⌘ + Enter）'}
+                data-block-reason={quickBlockReason ?? undefined} title={quickBlockReason ?? `${submitLabel}（Ctrl / ⌘ + Enter）`}
                 aria-describedby={showComposerStatus ? 'qc-composer-status' : undefined}>
-                {submitting ? <MapSpinner size={13} /> : <Send size={13} aria-hidden />}生成
+                {submitting ? <MapSpinner size={13} /> : <Send size={13} aria-hidden />}{submitLabel}
               </Button>
             )}
           </div>

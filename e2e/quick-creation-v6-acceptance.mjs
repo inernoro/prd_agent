@@ -273,7 +273,13 @@ async function verifyBriefJourney(page, api) {
     assert.equal(picked.styleId, secondStyle);
     await page.waitForFunction(name => document.querySelector('[data-qc=style-chip]')?.getAttribute('aria-label')?.includes(name),
       selectedName, { timeout: 105_000 });
-    await page.locator('[data-qc=brief-start]:enabled').click();
+    const primary = page.locator('[data-qc=composer-tools] [data-qc=submit]');
+    await primary.and(page.getByRole('button', { name: '生成分镜', exact: true })).waitFor();
+    assert.ok(await primary.evaluate(element => {
+      const { top, bottom } = element.getBoundingClientRect();
+      return top >= 0 && bottom <= window.innerHeight;
+    }), 'The storyboard action must be visible without scrolling the conversation');
+    await primary.click();
     await page.locator('[data-qc=script-draft] [data-qc=script-confirm]').waitFor({ timeout: 105_000 });
     let planned = await data(await api(`${base}/brief/${briefId}`), 'read rendered script');
     assert.ok(planned.script.length > 0 && planned.script.every(scene => scene.visual && scene.narration));
@@ -294,7 +300,7 @@ async function verifyBriefJourney(page, api) {
     receipt.brief = { id: briefId, model: planned.messages.at(-1)?.model, selectedStyle: planned.styleId,
       revision: planned.revision, scenes: planned.script.length, admittedBeforeConfirm: createdRuns.length };
     if (!generate) {
-      const confirm = await stopAtSubmission(page, () => page.locator('[data-qc=script-confirm]').click());
+      const confirm = await stopAtSubmission(page, () => primary.click());
       const skip = await stopAtSubmission(page, () => page.locator('[data-qc=brief-skip-script]').click());
       assert.equal(confirm.briefId, briefId);
       assert.equal(confirm.briefRevision, planned.revision);

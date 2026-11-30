@@ -282,6 +282,7 @@ export function MaterialsPanel({ mode, items, activeId, onSelect, onRemove, onRe
 /** 已发送消息里的资料：两张资料卡 + 「全部 N 份」，点开在右栏回看 */
 export function SentAttachments({ items, onOpenAll, onOpen }: { items: QcAttachment[]; onOpenAll: () => void; onOpen: (id: string) => void }) {
   const used = sortAttachments(items.filter(a => a.status === 'ready'));
+  if (!used.length) return null;
   const first = used.slice(0, 2);
   return (
     <div className="flex w-full items-center gap-1.5" data-qc="sent-attachments">
