@@ -52,6 +52,19 @@ describe('review discussion', () => {
 
   beforeEach(() => { auth.isAuthenticated = true; auth.token = 'session'; });
 
+  it('按站点的 AI 回复开关显示机器人，并保留批注导航按钮', async () => {
+    const anchored = { ...original, anchor: { kind: 'text', text: '正文' } };
+    list.mockResolvedValue({ success: true, data: { ...response([anchored]).data, aiReplyEnabled: true } });
+    await mount({ readerLayout: true });
+    expect(container.querySelector('.review-talk-title [aria-label="AI 回复已开启"]')).not.toBeNull();
+    expect(container.querySelector('.review-talk-nav span')).toBeNull();
+    expect(button('上一条未解决')).toBeTruthy();
+    expect(button('下一条未解决')).toBeTruthy();
+    list.mockResolvedValue({ success: true, data: { ...response([anchored]).data, aiReplyEnabled: false } });
+    await act(async () => window.dispatchEvent(new Event('focus')));
+    expect(container.querySelector('.review-talk-title strong')?.textContent).toBe('讨论');
+  });
+
   it('opens the discussion at the newest root, with anchored and page comments ordered by time', async () => {
     const height = vi.spyOn(Element.prototype, 'scrollHeight', 'get').mockReturnValue(1200);
     try {
