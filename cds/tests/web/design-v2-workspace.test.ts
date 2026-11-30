@@ -853,6 +853,39 @@ describe('V17 交付工作区', () => {
 });
 
 describe('已发布的演示、评论和交付布局', () => {
+  it('演示标题较长时两列缩略图和从头开始按钮均留在右栏内', async () => {
+    const next = historyScreen('long-demo-step', '在快速创作的输入区域保持当前状态并打开可切换整套网页样式和模板的选择面板');
+    const screens = [currentScreen, next, historyScreen('demo-result', '预览生成结果')];
+    const version = { ...guidedVersion, screens, demo: screens.map(screen => ({ screen: screen.id, title: screen.name })) };
+    const input = { ...guidedWorkspace, designs: [{ ...guidedDraft, versions: [version] }] };
+    const markup = design(`&design=${guidedDraft.id}&version=${version.version}&screen=${currentScreen.id}`, input);
+    expect(markup).toContain('data-sec="flow"');
+    await withLayout(markup, draftHeaderStyles, async page => {
+      const side = page.getByRole('complementary', { name: '画面、要点和评论' });
+      for (const width of [2048, 1280, 1024]) {
+        await page.setViewportSize({ width, height: 800 });
+        const layout = await side.evaluate(panel => {
+          const body = panel.querySelector('.dw-sp-body')!;
+          const limits = body.getBoundingClientRect();
+          return {
+            horizontalOverflow: body.scrollWidth - body.clientWidth,
+            cardsPastEdge: [...body.querySelectorAll('.dw-sp-thumbs button')].some(card => card.getBoundingClientRect().right > limits.right + 1),
+            restartRight: body.querySelector('[data-action="demo-restart"]')!.getBoundingClientRect().right - limits.right,
+          };
+        });
+        expect(layout.horizontalOverflow, `${width}px 右栏溢出`).toBeLessThanOrEqual(1);
+        expect(layout.cardsPastEdge, `${width}px 缩略图裁切`).toBe(false);
+        expect(layout.restartRight, `${width}px 从头开始按钮裁切`).toBeLessThanOrEqual(1);
+      }
+      await page.setViewportSize({ width: 375, height: 812 });
+      const mobile = await side.locator('.dw-sp-thumbs').evaluate(list => ({
+        overflow: getComputedStyle(list).overflowX, scrolls: list.scrollWidth > list.clientWidth,
+        pageWidth: document.documentElement.scrollWidth,
+      }));
+      expect(mobile).toEqual({ overflow: 'auto', scrolls: true, pageWidth: 375 });
+    });
+  }, 20_000);
+
   it('V-07 深色反馈中退回和严重停滞的文字达到 4.5:1', async () => {
     const markup = `<main class="dw-workspace"><div class="dr-delivery"><button class="dw-fl-row" aria-current="true" type="button">
       <span class="dw-fl-l2"><span class="dw-fl-stage" data-stage="returned">退回重做</span>

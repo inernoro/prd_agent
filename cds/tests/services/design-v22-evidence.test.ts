@@ -285,7 +285,11 @@ describe('V28 记录中的反馈和资料取证', () => {
     expect(openBuild).not.toHaveBeenCalled();
   });
 
-  it.each(['FDB-demo', 'FDB-other'])('从记录打开反馈 %s 时核对实际进入的反馈', async feedback => {
+  it.each([
+    { name: '等待稍后出现的指定反馈控件并生成双图', feedback: 'FDB-demo', showAfter: 2800, entryTimeoutMs: undefined, expectPair: true },
+    { name: '拒绝打开其他反馈', feedback: 'FDB-other', showAfter: 0, entryTimeoutMs: undefined, expectPair: false },
+    { name: '拒绝超过稿件进入时限的反馈控件', feedback: 'FDB-demo', showAfter: 2800, entryTimeoutMs: 2000, expectPair: false },
+  ])('$name', async ({ feedback, showAfter, entryTimeoutMs, expectPair }) => {
     const demoProject = 'fixture-virtual';
     const fixtures = {
       '/api/auth/status': { authenticated: true },
@@ -302,7 +306,9 @@ describe('V28 记录中的反馈和资料取证', () => {
       document.querySelector('button').onclick = () => { document.querySelector('main').hidden = false; };
     </script>`);
     const implementationPage = Buffer.from(`${body}<script>
-      document.querySelector('button').onclick = () => {
+      const topic = document.querySelector('article');
+      topic.remove();
+      topic.querySelector('button').onclick = () => {
         const url = new URL(location.href);
         url.searchParams.set('log', 'delivery');
         url.searchParams.set('part', 'feedback');
@@ -310,6 +316,7 @@ describe('V28 记录中的反馈和资料取证', () => {
         history.pushState(null, '', url);
         document.querySelector('main').hidden = false;
       };
+      setTimeout(() => document.body.prepend(topic), ${showAfter});
     </script>`);
     const browserPath = designBrowserPath(process.env.CDS_CHROMIUM_PATH) ?? chromium.executablePath();
     const capture = createDesignAcceptanceBrowser('', browserPath,
@@ -319,15 +326,19 @@ describe('V28 记录中的反馈和资料取证', () => {
       ...published(28).screens[0], route: `#/design?project=${demoProject}&design=DSN-demo&version=4&tab=log`,
       impl: `/design?project=${projectId}&design=${designId}&tab=log`,
       entryActions: ['[data-topic="f:FDB-demo"] [data-action="record-open"]'], entryReadySelector: '.dw-fl-handover',
+      entryTimeoutMs,
     }, theme: 'light', rules: [], commit, projectId, preview: privatePreview,
     version: { createdAt: frozenAt, delivery: { files: demoData.files.map(path => ({ path })) } } });
 
-    if (feedback === 'FDB-demo') {
+    if (expectPair) {
       const pair = await result;
       expect(pair?.reference.length).toBeGreaterThan(0);
       expect(pair?.implementation.length).toBeGreaterThan(0);
     } else {
-      await expect(result).rejects.toMatchObject({ status: 422, code: 'design_capture_implementation_unavailable' });
+      const message = feedback === 'FDB-other' ? '实际地址' : '第 1 步进入动作';
+      await expect(result).rejects.toMatchObject({
+        status: 422, code: 'design_capture_implementation_unavailable', message: expect.stringContaining(message),
+      });
     }
   }, 30_000);
 });
