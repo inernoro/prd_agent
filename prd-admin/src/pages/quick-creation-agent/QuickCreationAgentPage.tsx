@@ -85,6 +85,7 @@ export function QuickCreationAgentPage() {
   const [browserFilm, setBrowserFilm] = useState(false);
   const [trialChoice, setTrialChoice] = useState<boolean | null>(null);
   const [approving, setApproving] = useState(false);
+  const [trialApprovalError, setTrialApprovalError] = useState<{ runId: string; message: string; notRetained: boolean }>();
   const [narrationOptions, setNarrationOptions] = useState<QcNarrationOptions | null>();
   const [narrationChoice, setNarrationChoice] = useState<QcNarrationChoice>();
   const [trialVoiceChoice, setTrialVoiceChoice] = useState<QcNarrationChoice>();
@@ -234,9 +235,11 @@ export function QuickCreationAgentPage() {
   const openRun = (id: string) => showPage({ run: id });
   const approveTrial = async (item: QcRun) => {
     setApproving(true);
+    setTrialApprovalError(undefined);
     const result = await approveQuickCreationTrial(item.id).finally(() => setApproving(false));
     if (result.success) openRun(result.data.id);
-    else toast.error('没有继续生成', result.error?.message ?? '试看仍保留，可以稍后再试');
+    else setTrialApprovalError({ runId: item.id, message: result.error?.message ?? '试看仍可播放，可以重试续做',
+      notRetained: result.error?.code === 'FILM_CHECKPOINT_NOT_RETAINED' });
   };
   const reviseTrial = (item: QcRun) => {
     showPage({}); setKind(item.kind); setTemplateId(item.templateId); setStylePicked(true);
@@ -727,7 +730,9 @@ export function QuickCreationAgentPage() {
 
   /* ---------- 左栏 · 任务：你的那一条 + 助手这一轮 ---------- */
   const runTemplate = templates.find(t => t.id === run?.templateId);
-  const agentStatus = run?.status === 'failed' ? '需要你处理' : run?.status === 'trial-ready' ? '等你确认试看' : null;
+  const approvalIssue = trialApprovalError?.runId === run?.id ? trialApprovalError : undefined;
+  const agentStatus = run?.status === 'failed' ? '需要你处理'
+    : run?.status === 'trial-ready' ? (approvalIssue?.notRetained ? '试看可播放' : '等你确认试看') : null;
   const runConversation = run && (
     <>
       <UserTurn meta={<>{run.kind === 'video' ? <Video size={12} aria-hidden /> : <Globe size={12} aria-hidden />}{OUTPUT_LABEL[run.kind]}{run.targetDurationSec ? ` · 约 ${minutesLabel(run.targetDurationSec)}` : ''} · {runTemplate?.name}</>}>
@@ -754,13 +759,17 @@ export function QuickCreationAgentPage() {
           <section className="qc-rise space-y-2" data-qc="trial-ready">
             <div className="text-[20px] font-semibold tracking-tight text-token-primary">试看好了</div>
             <div className="text-[13px] text-token-secondary">片头和第 1 幕{run.trial.seconds ? `，约 ${Math.round(run.trial.seconds)} 秒` : ''}</div>
-            <p className="m-0 text-xs text-token-secondary">可以先在右侧看画面和配音。等你确认时，任务暂停。</p>
+            {!approvalIssue?.notRetained && <p className="m-0 text-xs text-token-secondary">可以先在右侧看画面和配音。等你确认时，任务暂停。</p>}
             <div className="flex flex-wrap gap-2">
-              <Button size="sm" data-qc="trial-approve" disabled={approving || changingNarration} onClick={() => void approveTrial(run)}>满意，继续做完</Button>
-              <Button size="sm" variant="secondary" data-qc="trial-revise" disabled={approving} onClick={() => reviseTrial(run)}>不满意，回去换风格或改要求</Button>
+              {!approvalIssue?.notRetained && <Button size="sm" data-qc="trial-approve" disabled={approving || changingNarration}
+                onClick={() => void approveTrial(run)}>{approvalIssue ? '重试续做' : '满意，继续做完'}</Button>}
+              <Button size="sm" variant="secondary" data-qc="trial-revise" disabled={approving} onClick={() => reviseTrial(run)}>
+                {approvalIssue?.notRetained ? (run.attachments.some(item => item.status === 'ready') ? '回去用原稿重新开始' : '回去添加原稿') : '不满意，回去换风格或改要求'}
+              </Button>
               {run.bundleUrl && narrationOptions && !trialVoiceChoice && <Button size="sm" variant="secondary" disabled={approving}
                 onClick={() => setTrialVoiceChoice(run.narration ?? defaultNarration(narrationOptions))}>换配音</Button>}
             </div>
+            {approvalIssue && <p role="alert" className="m-0 text-xs text-token-secondary">{approvalIssue.message}</p>}
             {trialVoiceChoice && narrationOptions && <div className="max-w-sm space-y-2 rounded-lg border border-token-subtle p-3">
               <NarrationSettings options={narrationOptions} value={trialVoiceChoice} onChange={setTrialVoiceChoice} disabled={changingNarration} />
               <div className="flex flex-wrap gap-2">

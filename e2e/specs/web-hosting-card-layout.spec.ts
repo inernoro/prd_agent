@@ -26,6 +26,8 @@ test('网页托管生成入口与 V10 手机输入框', async ({ page }, testInf
   });
   const base = '/api/quick-creation';
   const runId = 'b'.repeat(32);
+  let trialReady = false;
+  let approvals = 0;
   await page.route('**/api/**', async route => {
     const path = new URL(route.request().url()).pathname;
     let data: unknown = { items: [], total: 0, folders: [], tags: [], teams: [], fragments: [] };
@@ -40,11 +42,18 @@ test('网页托管生成入口与 V10 手机输入框', async ({ page }, testInf
       publishStatus: 'none', summary: '生成中', updatedAt: '2026-11-29T01:00:00Z',
     }] };
     if (path === `${base}/runs/${runId}`) data = {
-      id: runId, kind: 'video', title: '测试中的影片', templateId: 'sketchnote', status: 'running',
+      id: runId, kind: 'video', title: '测试中的影片', templateId: 'sketchnote', status: trialReady ? 'trial-ready' : 'running',
+      trial: trialReady ? { status: 'ready', seconds: 28, restScenes: 4 } : undefined,
       ask: '用户确认的分镜：\n' + '画面与旁白的完整分镜内容。\n'.repeat(40),
-      briefUserRequests: '为新同事做培训视频', attachments: [], elapsedSec: 132, remainSec: 480, publish: { status: 'none' },
+      briefUserRequests: '为新同事做培训视频', attachments: [], elapsedSec: trialReady ? 0 : 132, remainSec: 480, publish: { status: 'none' },
       stages: [{ key: 'composing-page', status: 'running', progress: 42, label: 'OpenDesign 正在创作视频 · 已调用模型 7 次' }],
     };
+    if (path === `${base}/runs/${runId}/trial/approve`) {
+      const error = ++approvals === 1
+        ? { code: 'FILM_CHECKPOINT_UNAVAILABLE', message: '试看仍可播放，暂时取不到续做素材。请稍后再试' }
+        : { code: 'FILM_CHECKPOINT_NOT_RETAINED', message: '续做素材已不在，原试看仍可播放。请回到创作页检查稿件' };
+      return route.fulfill({ status: 409, json: { success: false, error } });
+    }
     if (path === `${base}/attachments/knowledge`) data = {
       id: 'a'.repeat(32), name: '需求评审的三个习惯.md', kind: 'kb', status: 'ready', meta: '示例稿件', chars: 1840,
     } satisfies QcAttachment;
@@ -147,6 +156,20 @@ test('网页托管生成入口与 V10 手机输入框', async ({ page }, testInf
   await page.locator('[data-qc=process-toggle]').click();
   await expect(page.getByText(/已调用模型 7 次/)).toBeVisible();
   await testInfo.attach('手机任务进展', { body: await page.screenshot(), contentType: 'image/png' });
+
+  trialReady = true;
+  await page.reload();
+  const trial = page.locator('[data-qc=trial-ready]');
+  await expect(trial).toBeVisible();
+  await expect(page.locator('[data-qc=sent-attachments]')).toHaveCount(0);
+  await expect(page.locator('[data-qc=run-progress]')).not.toContainText('用时 0 秒');
+  await trial.getByRole('button', { name: '满意，继续做完' }).click();
+  await expect(trial.getByRole('alert')).toContainText('暂时取不到续做素材');
+  await trial.getByRole('button', { name: '重试续做' }).click();
+  await expect(trial.getByRole('alert')).toContainText('续做素材已不在');
+  await expect(trial.getByRole('button', { name: '重试续做' })).toHaveCount(0);
+  await expect(trial.getByRole('button', { name: '回去添加原稿' })).toBeEnabled();
+  expect(approvals).toBe(2);
 });
 
 for (const resume of ['点重试', '读回已保存回复']) {

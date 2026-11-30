@@ -680,7 +680,9 @@ public sealed partial class DesignArtifactsController
         if (already != null) return Accepted(ApiResponse<object>.Ok(await ToQuickRunAsync(already, ct)));
         if (resume)
         {
-            var checkpoint = await recovery.ReadFilmProjectAsync(run, ct);
+            var (checkpoint, notRetained) = await recovery.ReadFilmProjectAsync(run, ct);
+            if (notRetained)
+                return Conflict(ApiResponse<object>.Fail("FILM_CHECKPOINT_NOT_RETAINED", "续做素材已不在。原稿仍保留，可以用原稿重新排队"));
             if (checkpoint == null || (retryFilmScene.HasValue && checkpoint.IncompleteScene != retryFilmScene))
                 return Conflict(ApiResponse<object>.Fail("FILM_CHECKPOINT_UNAVAILABLE", "暂时取不到对应的分镜或配音。稍后重试，或用原稿重新排队"));
         }
@@ -706,7 +708,9 @@ public sealed partial class DesignArtifactsController
             row.UserId == run.UserId && row.ResumeFilmFromRunId == run.Id && row.QuickCreation != null && !row.QuickCreation.Trial))
             .SortByDescending(row => row.CreatedAt).FirstOrDefaultAsync(ct);
         if (already != null) return Accepted(ApiResponse<object>.Ok(await ToQuickRunAsync(already, ct)));
-        var checkpoint = await recovery.ReadFilmProjectAsync(run, ct);
+        var (checkpoint, notRetained) = await recovery.ReadFilmProjectAsync(run, ct);
+        if (notRetained)
+            return Conflict(ApiResponse<object>.Fail("FILM_CHECKPOINT_NOT_RETAINED", "续做素材已不在，原试看仍可播放。请回到创作页检查稿件"));
         if (checkpoint is not { CompletedScenes: 2, NarrationClips: >= 2 })
             return Conflict(ApiResponse<object>.Fail("FILM_CHECKPOINT_UNAVAILABLE", "试看仍可播放，暂时取不到续做素材。请稍后再试"));
         var resumedInput = input.ApproveTrial();
@@ -809,7 +813,7 @@ public sealed partial class DesignArtifactsController
         });
         var stageStatus = status switch { "done" or "trial-ready" => "done", "failed" => "failed", "running" => "running", _ => "pending" };
         var checkpoint = includePrivate && run.Status == RunStatuses.Error && run.ArtifactType == DesignArtifactTypes.CodeFilm
-            ? await HttpContext.RequestServices.GetRequiredService<OpenDesignServiceArtifactExecutor>().ReadFilmProjectAsync(run, ct)
+            ? (await HttpContext.RequestServices.GetRequiredService<OpenDesignServiceArtifactExecutor>().ReadFilmProjectAsync(run, ct)).Checkpoint
             : null;
         var saved = new List<string> { "稿件", "创作要求", "所选风格" };
         if (checkpoint is { CompletedScenes: > 0 }) saved.Add($"已完成的 {checkpoint.CompletedScenes} 幕");

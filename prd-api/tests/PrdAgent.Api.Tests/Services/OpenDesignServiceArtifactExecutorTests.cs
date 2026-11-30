@@ -29,6 +29,41 @@ public sealed class OpenDesignServiceArtifactExecutorTests
     private const string ApiKey = "internal-design-key";
     private const string IndexHtml = "<!doctype html><html><body>服务交回的页面</body></html>";
 
+    [Theory]
+    [InlineData(HttpStatusCode.NotFound, "checkpoint_not_retained", true)]
+    [InlineData(HttpStatusCode.NotFound, "not_found", false)]
+    [InlineData(HttpStatusCode.ServiceUnavailable, "unavailable", false)]
+    public async Task FilmProject_OnlyConfirmedMissingCheckpointIsMarkedNotRetained(HttpStatusCode status, string code, bool missing)
+    {
+        using var service = new FakeDesignService();
+        service.OnFilmProject(() => Json(status, new JsonObject { ["error"] = new JsonObject { ["code"] = code } }));
+        var executor = BuildExecutor(service, BuildBroker().Object);
+
+        var result = await executor.ReadFilmProjectAsync(BuildRun(), CancellationToken.None);
+
+        result.Checkpoint.ShouldBeNull();
+        result.NotRetained.ShouldBe(missing);
+    }
+
+    [Fact]
+    public async Task FilmProject_StillReadsTheRetainedScenesAndNarration()
+    {
+        using var service = new FakeDesignService();
+        service.OnFilmProject(() => Json(HttpStatusCode.OK, new JsonObject
+        {
+            ["checkpoint"] = new JsonObject { ["completedScenes"] = 2, ["narrationClips"] = 2 },
+        }));
+        var executor = BuildExecutor(service, BuildBroker().Object);
+
+        var result = await executor.ReadFilmProjectAsync(BuildRun(), CancellationToken.None);
+
+        var checkpoint = result.Checkpoint;
+        Assert.NotNull(checkpoint);
+        checkpoint.CompletedScenes.ShouldBe(2);
+        checkpoint.NarrationClips.ShouldBe(2);
+        result.NotRetained.ShouldBeFalse();
+    }
+
     [Fact]
     public void CodeFilmSlots_KeepWebAndLegacyRecoveryOnTheOriginalService()
     {
@@ -1198,6 +1233,8 @@ public sealed class OpenDesignServiceArtifactExecutorTests
         private Func<HttpResponseMessage> _capabilities = () => new HttpResponseMessage(HttpStatusCode.NotImplemented);
         private Func<string?, HttpResponseMessage> _filmRecovery = _ => new HttpResponseMessage(HttpStatusCode.NotFound);
 
+        private Func<HttpResponseMessage> _filmProject = () => new HttpResponseMessage(HttpStatusCode.NotFound);
+
         public List<Submission> Submissions { get; } = new();
         public List<EventsRequest> EventRequests { get; } = new();
         public int CancelCalls { get; private set; }
@@ -1208,6 +1245,7 @@ public sealed class OpenDesignServiceArtifactExecutorTests
         public void OnEvents(Func<string?, HttpResponseMessage> respond) => _events = respond;
         public void OnCapabilities(Func<HttpResponseMessage> respond) => _capabilities = respond;
         public void OnFilmRecovery(Func<string?, HttpResponseMessage> respond) => _filmRecovery = respond;
+        public void OnFilmProject(Func<HttpResponseMessage> respond) => _filmProject = respond;
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
@@ -1220,6 +1258,8 @@ public sealed class OpenDesignServiceArtifactExecutorTests
             }
             if (request.Method == HttpMethod.Get && path == $"/v1/tasks/{RunId}/film-recovery")
                 return _filmRecovery(authorization);
+            if (request.Method == HttpMethod.Get && path == $"/v1/tasks/{RunId}/film-project")
+                return _filmProject();
             if (request.Method == HttpMethod.Post && path == "/v1/tasks")
             {
                 var body = JsonNode.Parse(await request.Content!.ReadAsStringAsync(ct)) as JsonObject;
