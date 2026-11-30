@@ -479,7 +479,7 @@ function ScopeDisclosure({
     >
       <div className="flex items-center gap-2">
         <span className="flex-1 text-[12px] font-semibold" style={{ color: 'var(--text-primary)' }}>
-          {scopeMode === 'auto' ? '默认把你有的能力都给它' : '按你选的这几块给它'}
+          {scopeMode === 'auto' ? '默认授权账号可用的全部操作' : '按你选的这几块给它'}
         </span>
         <button
           type="button"
@@ -572,7 +572,7 @@ function ScopeDisclosure({
                         [cap.key]: next
                           ? {
                               read: !!cap.readScope,
-                              write: !!cap.writeScope && cap.writeAvailableToMe && (writeOnly || pick.write),
+                              write: !!cap.writeScope && cap.writeAvailableToMe,
                             }
                           : { read: false, write: false },
                       });
