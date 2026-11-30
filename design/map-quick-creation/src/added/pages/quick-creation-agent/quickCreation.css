@@ -183,3 +183,28 @@
  * 中文在 600 下发闷，按钮一律 500；安静的文字按钮 400。 */
 .qc-face, .qc-scope .map-btn { font-weight: 500; }
 .qc-face-quiet { font-weight: 400; }
+
+/* ---------- V11 新建页的光与质感 ----------
+ * 只加很克制的两样：标题后面一团极淡的主色光（像舞台顶灯），底部一层渐暗；都取托管令牌，深浅两档各自成立。 */
+.qc-landing { position: relative; isolation: isolate; }
+.qc-landing::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 50%;
+  width: min(1400px, 180%);
+  height: 620px;
+  transform: translateX(-50%);
+  /* closest-side：光在自己的框里就淡到透明，不会露出方形的边 */
+  background: radial-gradient(closest-side, color-mix(in srgb, var(--hosting-accent) 16%, transparent), transparent);
+  pointer-events: none;
+  z-index: -1;
+}
+/* 横向滑动的一排：右侧渐隐，提示还有 */
+.qc-fade-x { -webkit-mask-image: linear-gradient(to right, black 86%, transparent); mask-image: linear-gradient(to right, black 86%, transparent); }
+/* 海报：一圈极细的内描边，深底上边缘不糊 */
+.qc-poster { position: relative; }
+.qc-poster::after { content: ''; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 1px var(--hosting-border); pointer-events: none; }
+/* 起头：实色小胶囊，不用描边 */
+.qc-pill { --qc-face-h: 34px; --qc-face-bg: color-mix(in srgb, var(--hosting-surface) 80%, transparent); font-weight: 400; }
+.qc-pill:hover:not(:disabled) { --qc-face-bg: var(--hosting-inset); color: var(--text-primary); }

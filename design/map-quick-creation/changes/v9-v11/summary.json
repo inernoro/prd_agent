@@ -1,73 +1,25 @@
 {
  "from": {
-  "label": "V7",
-  "version": 7,
-  "commit": "cab85382a3cc6dea667aa85e339e7ba589728d99",
-  "title": "快速创作 · 交付说明（V7）"
+  "label": "V9",
+  "version": 9,
+  "commit": "f2a55d367d690a105de3019c3ed5264e96376f46",
+  "title": "快速创作 · 交付说明（V9）"
  },
  "to": {
-  "label": "V10",
-  "version": 10,
+  "label": "V11",
+  "version": 11,
   "commit": null,
-  "title": "快速创作 · 交付说明（V10）"
+  "title": "快速创作 · 交付说明（V11）"
  },
  "direction": "upgrade",
  "acceptance": {
   "added": [
    {
-    "id": "A-55",
-    "rule": "开工前就知道成片多长，也能自己定：时长和风格收在输入框里同一个按钮上（按钮写「约 3 分钟 · 视觉笔记」），面板顶部是时长，默认自动并直接写出估算值；可选约 1 / 3 / 5 / 10 分钟；面板写明依据（稿件字数、全文照念多长）、幕数和预计生成耗时；估算由服务端给出，前端不自己算",
-    "expected": "放入示例稿件后按钮写「约 3 分钟 · 视觉笔记」；面板写「自动 · 约 3 分钟」与「稿件 1,840 字，全文照念约 7 分钟；自动取约 3 分钟讲重点。分成约 13 幕，生成约 35–54 分钟」；选「约 10 分钟」后按钮变为「约 10 分钟 · 视觉笔记」，提交后任务里写「视频 · 约 10 分钟」",
+    "id": "A-60",
+    "rule": "生成中可以补一句要求：任务页底部是一个小输入框（不是「离开」按钮）；服务端判断能用在哪些还没做好的幕上并如实回复，做好的不重做；排队中补的要求整支照做",
+    "expected": "generating 底部输入框写「还想改什么？会用在还没做好的部分」；配音到第 3 幕时说「结尾加一句口号」，回复「收到，会用在第 3–6 幕；第 1–2 幕已经做好，不重做」",
     "how": "human",
-    "screenId": "duration-picker",
-    "slots": [
-     "desktop-light",
-     "desktop-dark"
-    ],
-    "interaction": true
-   },
-   {
-    "id": "A-56",
-    "rule": "分镜脚本按目标时长写：每幕写秒数，顶部写合计与目标；「短一点 / 长一点」在 1–10 分钟的档位间重写这版脚本；对话里说「5 分钟」「长一点」同样生效；培训、教程类先问一次想要多长；服务端校验脚本总时长落在目标的 ±15%，不够就补写",
-    "expected": "宣传片聊完出脚本：4 幕、合计约 1 分钟（目标约 1 分钟）；点「长一点」后 13 幕、合计约 3 分钟（目标约 3 分钟），输入框里的时长同步为约 3 分钟",
-    "how": "human",
-    "screenId": "chat-script",
-    "slots": [
-     "desktop-light",
-     "desktop-dark"
-    ],
-    "interaction": true
-   },
-   {
-    "id": "A-57",
-    "rule": "服务器不渲染视频：成片是能播放的网页（画面代码 + 配音），播放与导出都在用户浏览器里；完成卡写实际时长与目标；「导出 MP4 文件」显示帧数进度、已用与还需时间、保持前台的提醒，可取消，完成后可下载；发布到网页托管发布的是能播放的网页（约几 MB），不传视频文件",
-    "expected": "点「导出 MP4 文件」后出现「正在用你的浏览器合成 MP4」、第 x / 2,304 帧、还需时间与「保持这个页面在前台」；完成后写「已导出 需求评审的三个习惯.mp4」并可下载；发布按钮旁写「发布的是能播放的网页（约 2 MB），不传视频文件」",
-    "how": "human",
-    "screenId": "export-progress",
-    "slots": [
-     "desktop-light",
-     "desktop-dark"
-    ],
-    "interaction": true
-   },
-   {
-    "id": "A-58",
-    "rule": "浏览器不能本机合成时（没有 WebCodecs，或 H.264 与 VP9 都编不了）说明原因并给两条路：换电脑上的 Chrome / Edge / Safari 打开这一页，或请服务器代为导出（排队，作为兜底）",
-    "expected": "没有 WebCodecs 时写「这个浏览器不能在本机合成视频」并给「请服务器导出」；点它后写「已交给服务器导出：前面还有 2 个，预计 12 分钟后可以下载」",
-    "how": "human",
-    "screenId": "export-unsupported",
-    "slots": [
-     "desktop-light",
-     "desktop-dark"
-    ],
-    "interaction": true
-   },
-   {
-    "id": "A-59",
-    "rule": "先试看再做完：3 分钟及以上默认先只做片头和第 1 幕（带配音），约占整片一成的时间；做好后在右边播放，满意就从断点接着做完（试看的两幕沿用），不满意回去换风格或改要求；等确认时任务暂停、不占排队名额；时长与风格面板和分镜脚本卡都能开关",
-    "expected": "trial-ready 左栏写「试看好了：片头和第 1 幕（约 28 秒）」与「满意，继续做完」「不满意，回去换风格或改要求」，右栏标题「试看」并能播放；点「满意，继续做完」后写「试看已确认，接着做剩下的 11 幕」；放入示例稿件（约 3 分钟）时面板里「先试看」默认开，改成约 1 分钟后默认关",
-    "how": "human",
-    "screenId": "trial-ready",
+    "screenId": "generating",
     "slots": [
      "desktop-light",
      "desktop-dark"
@@ -160,8 +112,8 @@
      "expected": "配音阶段有说明与进度；计时 22:00、「还需约 18 分钟」；预计依据写最近 20 次同风格任务的中位数（约 42 分钟）"
     },
     "to": {
-     "rule": "生成中只说重点：一行大字写正在做什么（阶段名不超过四个字），一行写这一步的具体进展，右侧写还需多久，下面一条总进度；各阶段、计时与预计依据收在「过程」里",
-     "expected": "配音阶段大字「正在配音」，下一行「正在为第 3 / 6 幕配旁白」，右侧「还需约 18 分钟」；展开「过程」才看到各阶段与预计依据；标题里不出现模型调用次数等内部信息"
+     "rule": "生成中只说重点，同时管好预期：一行大字写正在做什么（阶段名不超过四个字），右侧写还需多久；第二行写这一步的具体进展与已用时间、预计几点好；下面一条总进度；各阶段、计时与预计依据收在「过程」里",
+     "expected": "配音阶段大字「正在配音」，右侧「还需约 18 分钟」；下一行左边「正在为第 3 / 6 幕配旁白」、右边「已用 22:00 · 预计 HH:MM 好」（已用与预计完成都写）；排队写「约 n 分钟后开始」与「已等 x 分钟 · 预计 HH:MM 开始」；展开「过程」才看到各阶段与预计依据；标题里不出现模型调用次数等内部信息"
     }
    },
    {
@@ -171,8 +123,8 @@
      "expected"
     ],
     "from": {
-     "rule": "手机上「对话 / 预览」切换，输入框与「快捷生成」在底部可达；产出切换与风格按钮在输入框里单独一行",
-     "expected": "390×844 下底部可见输入框、资料托盘、「视频 / 网页」、风格按钮与「快捷生成」"
+     "rule": "手机上「对话 / 预览」切换；输入框做减法：左下「+」（上传、知识库）与「视频 · 风格」按钮（产出切换收在它的面板顶部），右下语音与一个动作（有字是发送，没字且稿件齐了是「生成」）；输入框下不放说明文字",
+     "expected": "390×844 下输入框工具行只有 +、「视频 · 风格」、语音、一个动作；点 + 出现「上传稿件或图片 / 从知识库选择」；输入框下没有文字"
     },
     "to": {
      "rule": "手机输入框做减法：左下「+」（上传、知识库、示例稿件）、「做成什么」（产出、时长与先试看收在面板里）与风格缩略图，右下语音与一个动作（还没有稿件且有字时是发送，其他时候是「生成」）；输入框下不放文字；任务页用「对话 / 预览」切换",
@@ -269,66 +221,7 @@
   ]
  },
  "screens": {
-  "added": [
-   {
-    "id": "duration-picker",
-    "name": "开工前定时长：「做成什么」按钮的面板里，自动写出估算值，可选 1 / 3 / 5 / 10 分钟",
-    "route": "#/quick-creation-agent",
-    "viewport": "desktop",
-    "entryActions": [
-     "[data-qc=sample-doc]",
-     "[data-qc=output-chip]"
-    ]
-   },
-   {
-    "id": "export-done",
-    "name": "成片导出完成，可下载",
-    "route": "#/quick-creation-agent?run=run-done",
-    "viewport": "desktop",
-    "entryActions": [
-     "[data-qc=export-start]"
-    ]
-   },
-   {
-    "id": "export-progress",
-    "name": "成片在浏览器里导出：帧数进度与还需时间",
-    "route": "#/quick-creation-agent?run=run-done",
-    "viewport": "desktop",
-    "entryActions": [
-     "[data-qc=export-start]"
-    ]
-   },
-   {
-    "id": "export-unsupported",
-    "name": "浏览器不能本机合成：换浏览器或请服务器导出",
-    "route": "#/quick-creation-agent?run=run-done&export=unsupported",
-    "viewport": "desktop"
-   },
-   {
-    "id": "phone-plus",
-    "name": "手机 · 输入框左下的「+」：上传与知识库",
-    "route": "#/quick-creation-agent",
-    "viewport": "phone",
-    "entryActions": [
-     "[data-qc=composer-plus]"
-    ]
-   },
-   {
-    "id": "phone-style",
-    "name": "手机 · 「做成什么」按钮：产出、时长与先试看",
-    "route": "#/quick-creation-agent",
-    "viewport": "phone",
-    "entryActions": [
-     "[data-qc=output-chip]"
-    ]
-   },
-   {
-    "id": "trial-ready",
-    "name": "试看好了：先看片头和第 1 幕，满意再做完",
-    "route": "#/quick-creation-agent?run=run-trial",
-    "viewport": "desktop"
-   }
-  ],
+  "added": [],
   "removed": [],
   "changed": [
    {
@@ -389,6 +282,27 @@
     }
    },
    {
+    "id": "duration-picker",
+    "fields": [
+     "name",
+     "entryActions"
+    ],
+    "from": {
+     "name": "开工前定时长：「时长 · 风格」按钮的面板顶部，自动写出估算值，可选 1 / 3 / 5 / 10 分钟",
+     "entryActions": [
+      "[data-qc=sample-doc]",
+      "[data-qc=style-chip]"
+     ]
+    },
+    "to": {
+     "name": "开工前定时长：「做成什么」按钮的面板里，自动写出估算值，可选 1 / 3 / 5 / 10 分钟",
+     "entryActions": [
+      "[data-qc=sample-doc]",
+      "[data-qc=output-chip]"
+     ]
+    }
+   },
+   {
     "id": "phone-assets",
     "fields": [
      "name",
@@ -409,26 +323,21 @@
     }
    },
    {
-    "id": "phone-compose",
+    "id": "phone-style",
     "fields": [
+     "name",
      "entryActions"
     ],
     "from": {
+     "name": "手机 · 「视频 · 风格」按钮：产出切换在面板顶部",
      "entryActions": [
-      "[data-qc=sample-doc]",
-      "[data-qc=pick-knowledge]",
-      "[data-qc=pick-knowledge]",
-      "[data-qc=pick-knowledge]",
-      "[data-qc=pick-knowledge]"
+      "[data-qc=style-chip]"
      ]
     },
     "to": {
+     "name": "手机 · 「做成什么」按钮：产出、时长与先试看",
      "entryActions": [
-      "[data-qc=sample-doc]",
-      "[data-qc=composer-plus]",
-      "[data-qc=plus-knowledge]",
-      "[data-qc=composer-plus]",
-      "[data-qc=plus-knowledge]"
+      "[data-qc=output-chip]"
      ]
     }
    }
@@ -442,28 +351,8 @@
  "files": {
   "added": [
    {
-    "path": "src/added/pages/quick-creation-agent/BrowserExport.tsx",
-    "area": "源码"
-   },
-   {
-    "path": "src/added/pages/quick-creation-agent/Duration.tsx",
-    "area": "源码"
-   },
-   {
     "path": "src/added/pages/quick-creation-agent/Landing.tsx",
     "area": "源码"
-   },
-   {
-    "path": "src/added/pages/quick-creation-agent/browserExport.ts",
-    "area": "源码"
-   },
-   {
-    "path": "src/estimate.ts",
-    "area": "源码"
-   },
-   {
-    "path": "设计文档/成片时长与浏览器渲染.md",
-    "area": "文档"
    }
   ],
   "removed": [],
@@ -489,6 +378,10 @@
     "area": "源码"
    },
    {
+    "path": "src/added/pages/quick-creation-agent/BrowserExport.tsx",
+    "area": "源码"
+   },
+   {
     "path": "src/added/pages/quick-creation-agent/Conversation.tsx",
     "area": "源码"
    },
@@ -502,10 +395,6 @@
    },
    {
     "path": "src/added/pages/quick-creation-agent/RunProgress.tsx",
-    "area": "源码"
-   },
-   {
-    "path": "src/added/pages/quick-creation-agent/StyleLibrary.tsx",
     "area": "源码"
    },
    {
@@ -576,18 +465,18 @@
  },
  "checks": {
   "from": {
-   "passed": 55,
-   "total": 55,
+   "passed": 60,
+   "total": 60,
    "failed": []
   },
   "to": {
-   "passed": 60,
-   "total": 60,
+   "passed": 61,
+   "total": 61,
    "failed": []
   }
  },
  "source": {
-  "files": 17,
-  "bytes": 173440
+  "files": 13,
+  "bytes": 98413
  }
 }

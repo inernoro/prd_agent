@@ -36,6 +36,8 @@ type Live = { kind: 'video' | 'web'; startedAt: number; title: string; templateI
   trial?: 'making' | 'ready' | 'approved'; approvedAt?: number };
 const live = new Map<string, Live>();
 const publishTries = new Map<string, number>();
+/* 生成中补的要求（按任务编号存） */
+const runNotes = new Map<string, NonNullable<QcRun['notes']>>();
 /* 恢复：只重做没完成的部分。keep 是保留下来的幕（索引 → 状态），重做的幕按时间推进 */
 type Recovery = { kind: 'scene' | 'requeue' | 'step'; startedAt: number; base: QcRun; keep: Map<number, QcScene['status']>; redo: number[] };
 const recovering = new Map<string, Recovery>();
@@ -98,6 +100,8 @@ const bundleOf = (run: QcRun) => ({ codeUrl: `/bundles/${run.id}/scenes.js`, aud
   width: 1920, height: 1080, fps: 24, bytes: Math.round(300_000 + ((run.durationSec ?? 60) / 60) * 1_000_000) });
 
 function withPublish(run: QcRun): QcRun {
+  const notes = runNotes.get(run.id);
+  if (notes?.length) run = { ...run, notes };
   const at = publishedAt.get(run.id);
   const withMedia = run.kind === 'video' && run.status === 'done' ? { ...run, media: { url: filmUrl, mime: 'video/webm' }, bundle: bundleOf(run) }
     /* 试看好了：右边先播试看的两幕 */
@@ -178,6 +182,27 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
   if (path.endsWith('/estimate') && method === 'POST') {
     const docs = [sampleDoc, ...attachmentQueue, ...createdAttachments.values()].filter(a => (body.attachmentIds ?? []).includes(a.id) && a.kind !== 'image' && a.status === 'ready');
     return ok(estimate({ kind: body.kind, docs, duration: body.duration ?? 'auto' }));
+  }
+  const noteMatch = path.match(/\/runs\/([^/]+)\/notes$/);
+  if (noteMatch && method === 'POST') {
+    const id = noteMatch[1];
+    const r = getRun(id);
+    if (!r) return fail('这个任务找不到了', 'NOT_FOUND');
+    const text = String(body.text ?? '').trim();
+    if (!text) return fail('先写一句要改什么', 'INVALID');
+    /* 判断能用在哪里：排队中整支都照做；生成中只用在还没配好音的幕；做完了不在这里改 */
+    const scenesAll = r.scenes ?? [];
+    const pending = scenesAll.filter(sc => sc.status !== 'ready').map(sc => sc.index);
+    const done = scenesAll.filter(sc => sc.status === 'ready').map(sc => sc.index);
+    const span = (xs: number[]) => (xs.length > 1 ? `第 ${xs[0]}–${xs[xs.length - 1]} 幕` : `第 ${xs[0]} 幕`);
+    const reply = r.status === 'queued' ? '收到。还没开始，整支都会照这个做。'
+      : r.kind === 'web' ? '收到，会用在还没写好的几节上；写好的不重写。'
+      : pending.length === 0 ? '这一支的每一幕都做好了，正在合成。想改的话，做完后在成片上改，只重做改到的幕。'
+      : `收到，会用在${span(pending)}${done.length ? `；${span(done)}已经做好，不重做。做完后还想改，可以在成片上只改那几幕` : ''}。`;
+    const list = runNotes.get(id) ?? [];
+    list.push({ id: `note-${list.length + 1}`, text, at: '刚刚', reply, ...(r.status === 'queued' ? {} : { appliesTo: pending }) });
+    runNotes.set(id, list);
+    return ok(getRun(id));
   }
   const trialApprove = path.match(/\/runs\/([^/]+)\/trial\/approve$/);
   if (trialApprove && method === 'POST') {

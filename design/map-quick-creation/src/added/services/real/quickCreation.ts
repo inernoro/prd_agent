@@ -38,6 +38,11 @@ export function estimateQuickCreation(input: { kind: OutputKind; attachmentIds: 
   return apiRequest<QcEstimate>(`${base}/estimate`, { method: 'POST', body: input });
 }
 
+/** 生成中补一句要求：服务端判断能用在哪些还没做好的部分，回复写在任务的 notes 里 */
+export function addQuickCreationRunNote(runId: string, text: string) {
+  return apiRequest<QcRun>(`${base}/runs/${encodeURIComponent(runId)}/notes`, { method: 'POST', body: { text } });
+}
+
 /** 试看满意：从断点接着做完，试看的两幕沿用 */
 export function approveQuickCreationTrial(runId: string) {
   return apiRequest<QcRun>(`${base}/runs/${encodeURIComponent(runId)}/trial/approve`, { method: 'POST', body: {} });

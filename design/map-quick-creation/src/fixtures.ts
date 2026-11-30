@@ -69,7 +69,7 @@ const webStageDefs = [
 const videoDetail: Record<string, [string, string]> = {
   queued: ['等待开始', '等了 12 分钟，曾排第 4 位'],
   storyboard: ['已拆成 6 幕，正在画第 4 幕的画面', '6 幕分镜已保存'],
-  voice: ['正在为第 3 / 6 幕配旁白，字幕与旁白同步生成', '6 幕旁白与字幕已完成'],
+  voice: ['正在为第 3 / 6 幕配旁白', '6 幕旁白与字幕已完成'],
   compose: ['正在混音并合成 1080p 成片', '1 分 36 秒 · 1080p'],
   done: ['', ''],
 };

@@ -996,7 +996,7 @@ diff --git a/src/added/pages/quick-creation-agent/Landing.tsx b/src/added/pages/
 new file mode 100644
 --- /dev/null
 +++ b/src/added/pages/quick-creation-agent/Landing.tsx
-@@ -0,0 +1,190 @@
+@@ -0,0 +1,192 @@
 +/**
 + * 新建页（还没开始对话、也没有任务时）：居中一列，输入框是主角。
 + * - 输入框下面：几个起头（放稿件或直接开聊），安静的文字按钮；
@@ -1006,7 +1006,7 @@ new file mode 100644
 + */
 +import { useEffect, useState } from 'react';
 +import * as Dialog from '@radix-ui/react-dialog';
-+import { ArrowRight, ExternalLink, FolderOpen, Globe, Palette, Video, X } from 'lucide-react';
++import { ArrowRight, BookOpen, ExternalLink, FileText, FolderOpen, Globe, Megaphone, Palette, Sparkles, Users, Video, X } from 'lucide-react';
 +import { cn } from '@/lib/cn';
 +import { MapSpinner } from '@/components/ui/VideoLoader';
 +import { listQuickCreationAssets } from '@/services/real/quickCreation';
@@ -1036,13 +1036,15 @@ new file mode 100644
 +
 +/** 起头：放稿件的两种方式 + 直接开聊的三句话 */
 +export function Starters({ onSample, onKnowledge, onSay, showSay }: { onSample: () => void; onKnowledge: () => void; onSay: (t: string) => void; showSay: boolean }) {
-+  const chip = 'qc-face qc-face-quiet relative inline-flex items-center px-3 text-[13px] text-token-secondary';
++  const chip = 'qc-face qc-pill relative inline-flex items-center gap-1.5 px-3.5 text-[13px] text-token-secondary';
++  /* 按钮上写短的，发出去的是完整的一句 */
++  const say: [string, string, typeof Megaphone][] = [['我想做一个宣传片', '做宣传片', Megaphone], ['给新同事做个培训短片', '做培训短片', Users], ['不知道选什么风格', '帮我挑风格', Sparkles]];
 +  return (
-+    <div className="mt-4 flex flex-wrap items-center justify-center gap-x-1.5 gap-y-1" aria-label="从这里开始">
-+      <button type="button" data-qc="sample-doc" className={chip} onClick={onSample}>用示例稿件试一下</button>
-+      <button type="button" data-qc="pick-knowledge" className={chip} onClick={onKnowledge}>从知识库选</button>
-+      {showSay && ['我想做一个宣传片', '给新同事做个培训短片', '不知道选什么风格'].map(t => (
-+        <button key={t} type="button" data-qc="starter" data-value={t} className={chip} onClick={() => onSay(t)}>{t}</button>
++    <div className="mt-5 flex flex-wrap items-center justify-center gap-2" aria-label="从这里开始">
++      <button type="button" data-qc="sample-doc" className={chip} onClick={onSample}><FileText size={14} className="text-token-muted" aria-hidden />示例稿件</button>
++      <button type="button" data-qc="pick-knowledge" className={chip} onClick={onKnowledge}><BookOpen size={14} className="text-token-muted" aria-hidden />从知识库选</button>
++      {showSay && say.map(([t, label, Icon]) => (
++        <button key={t} type="button" data-qc="starter" data-value={t} title={t} className={chip} onClick={() => onSay(t)}><Icon size={14} className="text-token-muted" aria-hidden />{label}</button>
 +      ))}
 +    </div>
 +  );
@@ -1064,15 +1066,15 @@ new file mode 100644
 +  const picks: QcTemplate[] = [];
 +  for (const t of templates) if (!picks.some(p => p.categoryId === t.categoryId)) picks.push(t);
 +  return (
-+    <section className="mt-14" aria-label="风格灵感" data-qc="style-inspiration">
++    <section className="mt-20" aria-label="风格灵感" data-qc="style-inspiration">
 +      <SectionHead title="风格灵感" action={<button type="button" className={linkCls} data-qc="style-library-open" onClick={onBrowseAll}>全部 {templates.length} 种<ArrowRight size={14} /></button>} />
-+      <div role="radiogroup" aria-label="挑一个风格" className="flex snap-x gap-4 overflow-x-auto pb-2" style={{ scrollbarWidth: 'none' }}>
++      <div role="radiogroup" aria-label="挑一个风格" className="qc-fade-x flex snap-x gap-4 overflow-x-auto pb-2 pr-16" style={{ scrollbarWidth: 'none' }}>
 +        {picks.slice(0, 10).map(t => {
 +          const on = t.id === selectedId;
 +          return (
 +            <button key={t.id} type="button" role="radio" aria-checked={on} data-style={t.id} onClick={() => onSelect(t.id)}
 +              className="group w-[200px] shrink-0 snap-start text-left max-md:w-[160px]">
-+              <span className={cn('block overflow-hidden rounded-xl transition-[box-shadow,transform] duration-200 group-hover:-translate-y-0.5', on ? 'shadow-[0_0_0_2px_var(--accent-primary)]' : 'shadow-[var(--shadow-card-sm)]')}>
++              <span className={cn('qc-poster block overflow-hidden rounded-xl transition-[box-shadow,transform] duration-200 group-hover:-translate-y-0.5', on ? 'shadow-[0_0_0_2px_var(--accent-primary)]' : 'shadow-[var(--shadow-card-sm)]')}>
 +                <StyleFrame template={{ ...t, frame: undefined }} />
 +              </span>
 +              <span className={cn('mt-2.5 block truncate text-[13px] font-medium', on ? 'text-[color:var(--accent-primary)]' : 'text-token-primary')}>{t.name}</span>
@@ -1119,7 +1121,7 @@ new file mode 100644
 +  const tabCls = (on: boolean) => cn('relative inline-flex min-h-8 items-center text-[15px] max-md:min-h-11', on ? 'font-semibold text-token-primary' : 'font-semibold text-token-muted hover:text-token-secondary');
 +  const detailStyle = detail ? style(detail.templateId) : undefined;
 +  return (
-+    <section className="mt-12" aria-label="最近作品" data-qc="recent-works" data-tab={tab}>
++    <section className="mt-16" aria-label="最近作品" data-qc="recent-works" data-tab={tab}>
 +      <div className="mb-3 flex items-end justify-between gap-3">
 +        <div role="tablist" aria-label="最近作品" className="flex items-center gap-5">
 +          <button type="button" role="tab" aria-selected={tab === 'mine'} data-qc="recent-tab-mine" className={tabCls(tab === 'mine')} onClick={() => setTab('mine')}>我的作品</button>
@@ -1134,7 +1136,7 @@ new file mode 100644
 +              const st = workStatus(w);
 +              return (
 +                <button key={w.runId} type="button" data-work={w.runId} onClick={() => onOpenWork(w.runId)} className="group min-w-0 text-left">
-+                  <span className="relative block overflow-hidden rounded-xl shadow-[var(--shadow-card-sm)] transition-transform duration-200 group-hover:-translate-y-0.5">
++                  <span className="qc-poster relative block overflow-hidden rounded-xl shadow-[var(--shadow-card-sm)] transition-transform duration-200 group-hover:-translate-y-0.5">
 +                    <Poster template={style(w.templateId)} />
 +                    {st && (
 +                      <span className={cn('qc-menu-surface absolute left-2 top-2 inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium shadow-sm',
@@ -1159,7 +1161,7 @@ new file mode 100644
 +        <div className="grid grid-cols-2 gap-x-4 gap-y-6 sm:grid-cols-3 lg:grid-cols-4" data-qc="team-assets">
 +          {team.slice(0, 8).map(a => (
 +            <button key={a.id} type="button" data-asset={a.id} onClick={() => setDetail(a)} className="group min-w-0 text-left">
-+              <span className="block overflow-hidden rounded-xl shadow-[var(--shadow-card-sm)] transition-transform duration-200 group-hover:-translate-y-0.5"><Poster template={style(a.templateId)} /></span>
++              <span className="qc-poster block overflow-hidden rounded-xl shadow-[var(--shadow-card-sm)] transition-transform duration-200 group-hover:-translate-y-0.5"><Poster template={style(a.templateId)} /></span>
 +              <span className="mt-2.5 block truncate text-[13px] font-medium text-token-primary">{a.title}</span>
 +              <span className="block truncate text-[12px] text-token-muted">{a.ownerName} · {style(a.templateId)?.name ?? ''}</span>
 +            </button>
@@ -1216,7 +1218,7 @@ diff --git a/src/added/pages/quick-creation-agent/QuickCreationAgentPage.tsx b/s
  import {
 -  addKnowledgeAttachment, createQuickCreationRun, getQuickCreationRun, listQuickCreationTemplates, listQuickCreationWorks,
 -  publishQuickCreationRun, retryAttachmentRead, retryQuickCreationRun, uploadQuickCreationAttachment,
-+  addKnowledgeAttachment, approveQuickCreationTrial, createQuickCreationRun, estimateQuickCreation, getQuickCreationRun, listQuickCreationAssets, listQuickCreationTemplates, listQuickCreationWorks, requestBriefScript, sendBriefMessage, updateBriefContext,
++  addKnowledgeAttachment, addQuickCreationRunNote, approveQuickCreationTrial, createQuickCreationRun, estimateQuickCreation, getQuickCreationRun, listQuickCreationAssets, listQuickCreationTemplates, listQuickCreationWorks, requestBriefScript, sendBriefMessage, updateBriefContext,
 +  addTextAttachment, publishQuickCreationRun, retryAttachmentRead, retryQuickCreationRun, uploadQuickCreationAttachment,
  } from '@/services/real/quickCreation';
 -import { AttachmentReview, AttachmentTray, SentAttachmentSummary } from './AttachmentTray';
@@ -1256,12 +1258,15 @@ diff --git a/src/added/pages/quick-creation-agent/QuickCreationAgentPage.tsx b/s
    const [works, setWorks] = useState<QcWork[]>([]);
    const [run, setRun] = useState<QcRun | null>(null);
    const [runError, setRunError] = useState<string | null>(null);
-@@ -54,44 +63,99 @@ export function QuickCreationAgentPage() {
+@@ -54,44 +63,102 @@ export function QuickCreationAgentPage() {
    const [templateId, setTemplateId] = useState<string>('');
    const [attachments, setAttachments] = useState<QcAttachment[]>([]);
    const [ask, setAsk] = useState('');
 +  const [plusOpen, setPlusOpen] = useState(false);
 +  const [outputOpen, setOutputOpen] = useState(false);
++  /* 生成中补要求的输入框 */
++  const [note, setNote] = useState('');
++  const [noteBusy, setNoteBusy] = useState(false);
 +  const [styleSheetOpen, setStyleSheetOpen] = useState(false);
 +  /* 成片时长：默认自动，按内容估算；估算值由服务端给出 */
 +  const [duration, setDuration] = useState<DurationChoice>('auto');
@@ -1375,7 +1380,7 @@ diff --git a/src/added/pages/quick-creation-agent/QuickCreationAgentPage.tsx b/s
  
    /* ---------- 附件 ---------- */
    const addFile = async (file: File) => {
-@@ -108,11 +172,23 @@ export function QuickCreationAgentPage() {
+@@ -108,11 +175,23 @@ export function QuickCreationAgentPage() {
    const retryRead = async (id: string) => {
      setAttachments(list => list.map(a => (a.id === id ? { ...a, status: 'reading', progress: 0, error: undefined } : a)));
      const res = await retryAttachmentRead(id);
@@ -1401,7 +1406,7 @@ diff --git a/src/added/pages/quick-creation-agent/QuickCreationAgentPage.tsx b/s
    const draftTitle = attachments.find(a => a.status === 'ready' && a.kind !== 'image')?.name.replace(/\.(md|markdown|txt)$/i, '') ?? (template ? `未命名 · ${template.name}` : '未命名');
  
    const submit = async () => {
-@@ -120,13 +196,87 @@ export function QuickCreationAgentPage() {
+@@ -120,13 +199,87 @@ export function QuickCreationAgentPage() {
      setSubmitting(true);
      const res = await createQuickCreationRun({
        kind, templateId: template.id, ask: ask.trim(),
@@ -1490,10 +1495,20 @@ diff --git a/src/added/pages/quick-creation-agent/QuickCreationAgentPage.tsx b/s
    /* ---------- 任务动作 ---------- */
    const onRecover = async (action: QcFailure['actions'][number]) => {
      if (!run) return;
-@@ -134,6 +284,21 @@ export function QuickCreationAgentPage() {
+@@ -134,6 +287,31 @@ export function QuickCreationAgentPage() {
      if (res.success) { setRun(res.data); setParams({ run: run.id }, { replace: true }); }
      else toast.error('没有重新开始', res.error?.message || '请稍后再试');
    };
++  /* 生成中补一句要求：只用在还没做好的部分，回复如实说用在哪、哪些不重做 */
++  const sendNote = async () => {
++    const t = note.trim();
++    if (!run || !t || noteBusy) return;
++    setNoteBusy(true);
++    const res = await addQuickCreationRunNote(run.id, t);
++    setNoteBusy(false);
++    if (!res.success) { toast.error('这句没有发出去', `${res.error?.message || '请稍后重试'}，内容还在输入框里`); return; }
++    setNote(''); setRun(res.data);
++  };
 +  const [approving, setApproving] = useState(false);
 +  const onApproveTrial = async () => {
 +    if (!run || approving) return;
@@ -1512,7 +1527,7 @@ diff --git a/src/added/pages/quick-creation-agent/QuickCreationAgentPage.tsx b/s
    const onPublish = async () => {
      if (!run) return;
      setRun({ ...run, publish: { ...run.publish, status: 'publishing', error: undefined } });
-@@ -144,21 +309,26 @@ export function QuickCreationAgentPage() {
+@@ -144,21 +322,26 @@ export function QuickCreationAgentPage() {
  
    const badge = run && view !== 'works' ? runBadge(run) : null;
    const header = (
@@ -1543,7 +1558,7 @@ diff --git a/src/added/pages/quick-creation-agent/QuickCreationAgentPage.tsx b/s
            <LayoutList size={15} /><span className="hidden sm:inline">我的作品</span> {works.length}
          </Button>
        )}
-@@ -168,7 +338,7 @@ export function QuickCreationAgentPage() {
+@@ -168,7 +351,7 @@ export function QuickCreationAgentPage() {
  
    if (view === 'works') {
      return (
@@ -1552,7 +1567,7 @@ diff --git a/src/added/pages/quick-creation-agent/QuickCreationAgentPage.tsx b/s
          {header}
          <div className="min-h-0 flex-1 overflow-y-auto">
            <WorksList works={works} templates={templates} onOpen={openRun} onCreate={startNew} />
-@@ -177,188 +347,348 @@ export function QuickCreationAgentPage() {
+@@ -177,188 +360,373 @@ export function QuickCreationAgentPage() {
      );
    }
  
@@ -1750,11 +1765,93 @@ diff --git a/src/added/pages/quick-creation-agent/QuickCreationAgentPage.tsx b/s
 -        <div className="qc-rise flex items-center gap-2 rounded-[var(--radius-field)] border border-token-subtle bg-token-nested px-3 py-2 text-[12.5px] text-token-secondary">
 -          <Check size={14} className="shrink-0 text-[color:var(--accent-fg-success)]" aria-hidden />
 -          稿件和要求已保存。生成在后台进行，离开页面也会继续。
--        </div>
--        {run.status === 'queued' && <QueueCard run={run} />}
++  const landingBody = (
++    <div className="h-full overflow-y-auto overflow-x-hidden" data-qc="landing">
++      <div className="qc-landing mx-auto w-full max-w-[780px] px-4 pb-24 pt-[min(13vh,112px)] max-md:pt-8">
++        <div className="mb-4 flex justify-center max-md:mb-3">
++          <span className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[12px] text-token-secondary" style={{ background: 'color-mix(in srgb, var(--hosting-surface) 80%, transparent)' }}>
++            <span className="h-1.5 w-1.5 rounded-full bg-[color:var(--accent-primary)]" aria-hidden />快速创作 · {templates.length} 种风格
++          </span>
+         </div>
++        <h1 className="m-0 text-center text-[36px] font-semibold leading-[1.15] tracking-[-0.025em] text-token-primary max-md:text-[26px]">把一份文档，变成视频或网页</h1>
++        <div className="mt-8 max-md:mt-6">{composer}</div>
++        <Starters onSample={() => void addKnowledge(SAMPLE_KB_ENTRY)} onKnowledge={() => void addKnowledge('kb-picker')} onSay={t => void sendChat(t)} showSay={!attachments.length} />
++        <StyleInspiration templates={templates} selectedId={template?.id} onSelect={setTemplateId} onBrowseAll={() => setStyleSheetOpen(true)} />
++        <RecentWorks works={works} templates={templates} onOpenWork={openRun} onAllWorks={() => setParams({ view: 'works' })} currentStyleId={template?.id}
++          onUseStyle={a => { setTemplateId(a.templateId); toast.info(`已换成「${templates.find(t => t.id === a.templateId)?.name ?? ''}」风格`, '放进你自己的稿件就能用这个风格生成'); }}
++          onOpenAsset={a => setParams({ run: a.runId })}
++          onOpenHosting={a => navigate(`/web-pages?focusSite=${encodeURIComponent(a.siteId ?? '')}`)} />
++      </div>
++    </div>
++  );
++  const chatBody = (
++    <div className="flex h-full min-h-0 flex-col" data-qc="chat">
++      <div className="min-h-0 flex-1 overflow-y-auto">
++        <div className="mx-auto flex w-full max-w-[780px] flex-col gap-6 px-4 py-8">{chatFeed}</div>
++      </div>
++      <div className="mx-auto w-full max-w-[780px] shrink-0 px-4 pb-4 pt-2">{composer}</div>
++    </div>
++  );
++  /* 新建时的两个浮层：风格库（全部 99 种）与资料管理 */
++  const composeSheets = (
++    <>
++      <Sheet open={styleSheetOpen} onOpenChange={setStyleSheetOpen} title={`风格库 · ${templates.length} 种`} qc="style-sheet" wide>
++        {template && <StyleLibrary templates={templates} categories={categories} source={styleSource} selected={template} onSelect={setTemplateId} kind={kind} />}
++      </Sheet>
++      <Sheet open={!run && panel?.mode === 'manage'} onOpenChange={v => { if (!v) setPanel(null); }} title={`资料 · ${sum.total} 份`} qc="materials-sheet" wide>
++        <MaterialsPanel mode="manage" items={attachments} activeId={panel?.id} onSelect={id => setPanel({ mode: 'manage', id })}
++          onRemove={id => setAttachments(l => l.filter(a => a.id !== id))} onRetry={id => void retryRead(id)} onClearFailed={() => setAttachments(l => l.filter(a => a.status !== 'failed'))} />
++      </Sheet>
++    </>
++  );
++
++  /* ---------- 左栏 · 任务：你的那一条 + 助手这一轮 ---------- */
++  const runTemplate = templates.find(t => t.id === run?.templateId);
++  const agentStatus = !run ? null : run.status === 'queued' || run.status === 'done' || (run.status === 'running' && run.trial?.status !== 'ready') ? null : run.status === 'running' && run.trial?.status === 'ready' ? '试看好了 · 等你确认' : run.status === 'running' ? '后台进行中 · 可以离开' : run.status === 'failed' ? '需要你处理' : '已完成';
++  const runConversation = run && (
++    <>
++      <UserTurn meta={<>{run.kind === 'video' ? <Video size={12} aria-hidden /> : <Globe size={12} aria-hidden />}{OUTPUT_LABEL[run.kind]}{run.targetSec ? <span data-qc="run-target"> · 约 {minutesLabel(run.targetSec)}</span> : null} · {runTemplate?.name}</>}>
++        <p className="m-0 px-1 text-[14px] leading-6 text-token-primary">{run.ask || '没有补充要求，按模板默认节奏生成'}</p>
++        {run.attachments.some(x => x.status === 'ready')
++          ? <SentAttachments items={run.attachments} onOpenAll={() => openReview()} onOpen={id => openReview(id)} />
++          : <p className="m-0 px-1 text-[12px] text-token-secondary">没有稿件：内容来自和快速创作的对话，文案按对话先写。</p>}
++      </UserTurn>
++      <AgentTurn status={agentStatus}>
+         {run.status === 'queued' && <QueueCard run={run} />}
 -        <RunProgress run={run} />
--        {run.status === 'failed' && run.failure && <FailureCard failure={run.failure} onAction={a => void onRecover(a)} />}
--        {run.status === 'done' && (
++        {run.status !== 'queued' && run.trial?.status !== 'ready' && <RunProgress run={run} />}
++        {run.status !== 'done' && <p className="m-0 flex items-center gap-1.5 text-[12.5px] text-token-muted" data-qc="saved-notice">
++          <Check size={13} className="shrink-0 text-[color:var(--accent-fg-success)]" aria-hidden />{run.status === 'queued' || (run.status === 'running' && run.trial?.status !== 'ready') ? '已保存，可以离开，做好了会通知你' : run.trial?.status === 'ready' ? '已保存，试看会一直保留' : '稿件和要求已保存'}
++        </p>}
++        {(run.notes ?? []).map(n => (
++          <div key={n.id} className="flex flex-col gap-2" data-qc="run-note" data-applies={(n.appliesTo ?? []).join(',')}>
++            <div className="ml-auto w-fit max-w-[88%] rounded-[18px_18px_4px_18px] bg-[var(--selection-bg)] px-3 py-2 text-[13.5px] leading-6 text-token-primary">{n.text}</div>
++            <p className="m-0 text-[13px] leading-5 text-token-secondary" data-qc="run-note-reply">{n.reply}</p>
++          </div>
++        ))}
++        {run.trial?.status === 'making' && (
++          <p className="m-0 text-[12.5px] leading-5 text-token-secondary" data-qc="trial-note">先做试看：片头和第 1 幕，带配音。做好后在右边播放给你看，满意再做完剩下的 {run.trial.restScenes} 幕。</p>
++        )}
++        {run.trial?.status === 'ready' && (
++          <section className="qc-rise" data-qc="trial-card">
++            <div className="text-[20px] font-semibold tracking-tight text-token-primary">试看好了</div>
++            <div className="mt-1 text-[13px] text-token-secondary">片头和第 1 幕，约 {run.trial.seconds} 秒</div>
++            <p className="m-0 mt-3 text-[13px] leading-5 text-token-secondary">
++              满意就接着做完剩下的 {run.trial.restScenes} 幕（约 {run.trial.restMin[0]}–{run.trial.restMin[1]} 分钟），试看的两幕直接沿用；等你确认时不占排队名额。
++            </p>
++            <div className="mt-3 flex flex-wrap items-center gap-2">
++              <Button variant="primary" className="qc-face qc-face-primary relative px-3.5" data-qc="trial-approve" disabled={approving} onClick={() => void onApproveTrial()}>
++                {approving ? <MapSpinner size={13} /> : <Check size={14} />}满意，继续做完
++              </Button>
++              <Button variant="ghost" size="sm" className="max-md:min-h-11" data-qc="trial-back" onClick={backFromTrial}>不满意，回去换风格或改要求</Button>
++            </div>
++          </section>
++        )}
++        {run.trial?.status === 'approved' && run.status !== 'done' && (
++          <p className="m-0 flex items-center gap-1.5 text-[12.5px] text-token-secondary" data-qc="trial-approved"><Check size={14} className="shrink-0 text-[color:var(--accent-fg-success)]" aria-hidden />试看已确认，接着做剩下的 {run.trial.restScenes} 幕。</p>
++        )}
+         {run.status === 'failed' && run.failure && <FailureCard failure={run.failure} onAction={a => void onRecover(a)} />}
+         {run.status === 'done' && (
 -          <div className="qc-rise space-y-2.5 rounded-[var(--radius-card)] border border-token-subtle bg-[var(--bg-card)] p-3.5" data-qc="done-card">
 -            <div className="flex flex-wrap items-center gap-2">
 -              <span className="text-[14px] font-semibold text-token-primary">{run.kind === 'video' ? '成片已生成' : '网页已生成'}</span>
@@ -1779,124 +1876,6 @@ diff --git a/src/added/pages/quick-creation-agent/QuickCreationAgentPage.tsx b/s
 -                <Button size="sm" variant="secondary" className="max-md:min-h-11" onClick={() => navigate(`/web-pages?focusSite=${encodeURIComponent(run.publish.siteId ?? '')}`)}>
 -                  <ExternalLink size={13} />在网页托管中查看
 -                </Button>
--              </div>
--            )}
--          </div>
--        )}
-+  const landingBody = (
-+    <div className="h-full overflow-y-auto" data-qc="landing">
-+      <div className="mx-auto w-full max-w-[780px] px-4 pb-24 pt-[min(13vh,112px)] max-md:pt-8">
-+        <h1 className="m-0 text-center text-[34px] font-semibold leading-tight tracking-[-0.02em] text-token-primary max-md:text-[24px]">把一份文档，变成视频或网页</h1>
-+        <div className="mt-8 max-md:mt-6">{composer}</div>
-+        <Starters onSample={() => void addKnowledge(SAMPLE_KB_ENTRY)} onKnowledge={() => void addKnowledge('kb-picker')} onSay={t => void sendChat(t)} showSay={!attachments.length} />
-+        <StyleInspiration templates={templates} selectedId={template?.id} onSelect={setTemplateId} onBrowseAll={() => setStyleSheetOpen(true)} />
-+        <RecentWorks works={works} templates={templates} onOpenWork={openRun} onAllWorks={() => setParams({ view: 'works' })} currentStyleId={template?.id}
-+          onUseStyle={a => { setTemplateId(a.templateId); toast.info(`已换成「${templates.find(t => t.id === a.templateId)?.name ?? ''}」风格`, '放进你自己的稿件就能用这个风格生成'); }}
-+          onOpenAsset={a => setParams({ run: a.runId })}
-+          onOpenHosting={a => navigate(`/web-pages?focusSite=${encodeURIComponent(a.siteId ?? '')}`)} />
-       </div>
--      <div className="flex shrink-0 flex-wrap items-center gap-2 border-t border-token-subtle px-4 py-3 text-[12px] text-token-muted md:px-5">
--        {run.status === 'queued' || run.status === 'running' ? (
--          <>
--            <span className="min-w-0 flex-1">可以离开，完成后会发站内通知，也能在「我的作品」找到它。</span>
--            <Button size="sm" variant="secondary" className="max-md:min-h-11" onClick={() => setParams({ view: 'works' })}>离开，稍后回来</Button>
--          </>
--        ) : run.status === 'failed' ? (
--          <span className="min-w-0 flex-1">已完成的部分都已保存，可以现在处理，也可以稍后在「我的作品」里继续。</span>
--        ) : (
--          <>
--            <span className="min-w-0 flex-1">想换个模板或产出？用同一份稿件再做一个。</span>
--            <Button size="sm" variant="secondary" className="max-md:min-h-11" onClick={() => { setAttachments(run.attachments.filter(a => a.status === 'ready')); setAsk(run.ask); setKind(run.kind === 'video' ? 'web' : 'video'); setTemplateId(''); setParams({}); }}>
--              用这份稿件做{run.kind === 'video' ? '网页' : '视频'}
--            </Button>
--          </>
--        )}
-+    </div>
-+  );
-+  const chatBody = (
-+    <div className="flex h-full min-h-0 flex-col" data-qc="chat">
-+      <div className="min-h-0 flex-1 overflow-y-auto">
-+        <div className="mx-auto flex w-full max-w-[780px] flex-col gap-6 px-4 py-8">{chatFeed}</div>
-       </div>
-+      <div className="mx-auto w-full max-w-[780px] shrink-0 px-4 pb-4 pt-2">{composer}</div>
-     </div>
-   );
-+  /* 新建时的两个浮层：风格库（全部 99 种）与资料管理 */
-+  const composeSheets = (
-+    <>
-+      <Sheet open={styleSheetOpen} onOpenChange={setStyleSheetOpen} title={`风格库 · ${templates.length} 种`} qc="style-sheet" wide>
-+        {template && <StyleLibrary templates={templates} categories={categories} source={styleSource} selected={template} onSelect={setTemplateId} kind={kind} />}
-+      </Sheet>
-+      <Sheet open={!run && panel?.mode === 'manage'} onOpenChange={v => { if (!v) setPanel(null); }} title={`资料 · ${sum.total} 份`} qc="materials-sheet" wide>
-+        <MaterialsPanel mode="manage" items={attachments} activeId={panel?.id} onSelect={id => setPanel({ mode: 'manage', id })}
-+          onRemove={id => setAttachments(l => l.filter(a => a.id !== id))} onRetry={id => void retryRead(id)} onClearFailed={() => setAttachments(l => l.filter(a => a.status !== 'failed'))} />
-+      </Sheet>
-+    </>
-+  );
- 
--  /* ---------- 右栏：预览 ---------- */
--  const rightTitle = review.open ? '附件回看' : !run ? '模板预览'
--    : run.status === 'done' ? (run.kind === 'video' ? '成片预览' : '网页预览')
--      : run.kind === 'video' ? '分镜预览' : '大纲预览';
--  const right = (
--    <div className="flex h-full min-h-0 flex-col gap-3 overflow-y-auto px-4 py-4 md:px-6">
--      <div className="flex flex-wrap items-center gap-2">
--        <span className="text-[12px] font-medium text-token-secondary">{rightTitle}</span>
--        {run?.status === 'done' && !review.open && (
--          <span className="ml-auto flex flex-wrap justify-end gap-1.5">
--            <button type="button" className="inline-flex items-center max-md:min-h-11" onClick={() => setReview({ open: true })}><Badge size="sm" icon={<Paperclip size={11} />}>原稿 · {run.attachments.filter(a => a.status === 'ready').length} 个附件</Badge></button>
--            <Badge size="sm">模板 · {template?.name}</Badge>
--            {run.voice && <Badge size="sm">配音 · {run.voice}</Badge>}
--          </span>
-+  /* ---------- 左栏 · 任务：你的那一条 + 助手这一轮 ---------- */
-+  const runTemplate = templates.find(t => t.id === run?.templateId);
-+  const agentStatus = !run ? null : run.status === 'queued' || run.status === 'done' || (run.status === 'running' && run.trial?.status !== 'ready') ? null : run.status === 'running' && run.trial?.status === 'ready' ? '试看好了 · 等你确认' : run.status === 'running' ? '后台进行中 · 可以离开' : run.status === 'failed' ? '需要你处理' : '已完成';
-+  const runConversation = run && (
-+    <>
-+      <UserTurn meta={<>{run.kind === 'video' ? <Video size={12} aria-hidden /> : <Globe size={12} aria-hidden />}{OUTPUT_LABEL[run.kind]}{run.targetSec ? <span data-qc="run-target"> · 约 {minutesLabel(run.targetSec)}</span> : null} · {runTemplate?.name}</>}>
-+        <p className="m-0 px-1 text-[14px] leading-6 text-token-primary">{run.ask || '没有补充要求，按模板默认节奏生成'}</p>
-+        {run.attachments.some(x => x.status === 'ready')
-+          ? <SentAttachments items={run.attachments} onOpenAll={() => openReview()} onOpen={id => openReview(id)} />
-+          : <p className="m-0 px-1 text-[12px] text-token-secondary">没有稿件：内容来自和快速创作的对话，文案按对话先写。</p>}
-+      </UserTurn>
-+      <AgentTurn status={agentStatus}>
-+        {run.status === 'queued' && <QueueCard run={run} />}
-+        {run.status !== 'queued' && run.trial?.status !== 'ready' && <RunProgress run={run} />}
-+        {run.status !== 'done' && <p className="m-0 flex items-center gap-1.5 text-[12.5px] text-token-muted" data-qc="saved-notice">
-+          <Check size={13} className="shrink-0 text-[color:var(--accent-fg-success)]" aria-hidden />{run.status === 'queued' || (run.status === 'running' && run.trial?.status !== 'ready') ? '已保存，可以离开，做好了会通知你' : run.trial?.status === 'ready' ? '已保存，试看会一直保留' : '稿件和要求已保存'}
-+        </p>}
-+        {run.trial?.status === 'making' && (
-+          <p className="m-0 text-[12.5px] leading-5 text-token-secondary" data-qc="trial-note">先做试看：片头和第 1 幕，带配音。做好后在右边播放给你看，满意再做完剩下的 {run.trial.restScenes} 幕。</p>
-         )}
--      </div>
--      {runError && <div className="rounded-[var(--radius-field)] border border-token-subtle p-4 text-[13px] text-token-secondary">{runError}。可以从「我的作品」重新进入，或新建一个。</div>}
--      {!runError && review.open && run && (
--        <AttachmentReview items={run.attachments} activeId={review.id} onSelect={id => setReview({ open: true, id })} onBack={() => setReview({ open: false })} />
--      )}
--      {!runError && !review.open && template && (
--        !run ? <TemplatePreview template={template} />
--          : run.status === 'done' ? (run.kind === 'video' ? <VideoPlayer run={run} template={template} /> : <WebPreview run={run} template={template} />)
--            : <ProgressPreview run={run} template={template} />
-+        {run.trial?.status === 'ready' && (
-+          <section className="qc-rise" data-qc="trial-card">
-+            <div className="text-[20px] font-semibold tracking-tight text-token-primary">试看好了</div>
-+            <div className="mt-1 text-[13px] text-token-secondary">片头和第 1 幕，约 {run.trial.seconds} 秒</div>
-+            <p className="m-0 mt-3 text-[13px] leading-5 text-token-secondary">
-+              满意就接着做完剩下的 {run.trial.restScenes} 幕（约 {run.trial.restMin[0]}–{run.trial.restMin[1]} 分钟），试看的两幕直接沿用；等你确认时不占排队名额。
-+            </p>
-+            <div className="mt-3 flex flex-wrap items-center gap-2">
-+              <Button variant="primary" className="qc-face qc-face-primary relative px-3.5" data-qc="trial-approve" disabled={approving} onClick={() => void onApproveTrial()}>
-+                {approving ? <MapSpinner size={13} /> : <Check size={14} />}满意，继续做完
-+              </Button>
-+              <Button variant="ghost" size="sm" className="max-md:min-h-11" data-qc="trial-back" onClick={backFromTrial}>不满意，回去换风格或改要求</Button>
-+            </div>
-+          </section>
-+        )}
-+        {run.trial?.status === 'approved' && run.status !== 'done' && (
-+          <p className="m-0 flex items-center gap-1.5 text-[12.5px] text-token-secondary" data-qc="trial-approved"><Check size={14} className="shrink-0 text-[color:var(--accent-fg-success)]" aria-hidden />试看已确认，接着做剩下的 {run.trial.restScenes} 幕。</p>
-+        )}
-+        {run.status === 'failed' && run.failure && <FailureCard failure={run.failure} onAction={a => void onRecover(a)} />}
-+        {run.status === 'done' && (
 +          <section className="qc-rise" data-qc="done-card">
 +            <div>
 +              <div className="min-w-0">
@@ -1904,7 +1883,9 @@ diff --git a/src/added/pages/quick-creation-agent/QuickCreationAgentPage.tsx b/s
 +                <div className="mt-1 text-[13px] leading-5 text-token-secondary">
 +                  {run.kind === 'video' ? `${formatClock(run.durationSec ?? 0)}${run.targetSec ? `（目标约 ${minutesLabel(run.targetSec)}）` : ''} · ${run.scenes?.length ?? 0} 幕 · 1080p` : `${run.sections?.length ?? 0} 节 · 适配手机`}，右边可以直接{run.kind === 'video' ? '播放' : '浏览'}。
 +                </div>
-+              </div>
+               </div>
+-            )}
+-          </div>
 +            </div>
 +            <div className="mt-3.5">
 +              {run.publish.status === 'none' && (
@@ -1935,24 +1916,79 @@ diff --git a/src/added/pages/quick-creation-agent/QuickCreationAgentPage.tsx b/s
 +            </div>
 +            <BrowserExport run={run} />
 +          </section>
-+        )}
+         )}
 +      </AgentTurn>
 +    </>
 +  );
++  /* 任务页底部：生成中是一个小输入框（补要求，用在还没做好的部分）；完成后是「用这份稿件做另一种」。
++     不放「离开」按钮：任务在服务端跑，关掉页面也会继续，进度下方那行已经说了 */
 +  const runFooter = run && (
-+    <div className="flex items-center justify-end gap-2 px-1">
-+      {run.status === 'queued' || run.status === 'running' ? (
-+        <Button size="sm" variant="ghost" className="max-md:min-h-11" data-qc="leave" onClick={() => setParams({ view: 'works' })}>离开，稍后回来</Button>
-+      ) : run.status === 'failed' ? (
-+        <span className="text-[12px] text-token-muted">已完成的部分都已保存，也可以稍后在「我的作品」里继续。</span>
-+      ) : (
-+        <Button size="sm" variant="ghost" className="max-md:min-h-11" data-qc="redo-other" onClick={() => { setAttachments(run.attachments.filter(a => a.status === 'ready')); setAsk(run.ask); setKind(run.kind === 'video' ? 'web' : 'video'); setTemplateId(run.templateId); setParams({}); setPane('chat'); }}>
-+          用这份稿件做{run.kind === 'video' ? '网页' : '视频'}
-+        </Button>
-       )}
-     </div>
++    run.status === 'queued' || run.status === 'running' ? (
++      <div className="qc-composer flex items-end gap-1 px-2 py-1.5" data-qc="run-note-box">
++        <label htmlFor="qc-run-note" className="sr-only">还想改什么</label>
++        <textarea id="qc-run-note" rows={1} value={note} onChange={e => setNote(e.target.value)} data-qc="run-note-input"
++          onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void sendNote(); } }}
++          placeholder={run.trial?.status === 'ready' ? '试看哪里不满意？说一句，会用在后面的幕上' : '还想改什么？会用在还没做好的部分'}
++          className="block min-h-[40px] w-full resize-none bg-transparent px-2.5 py-2 text-[14px] max-md:min-h-[44px] max-md:text-base leading-6 text-token-primary outline-none placeholder:text-token-muted" />
++        <button type="button" data-qc="run-note-send" aria-label="发给快速创作" disabled={!note.trim() || noteBusy} onClick={() => void sendNote()}
++          className="qc-face qc-face-send relative mb-1 inline-flex shrink-0 items-center justify-center">
++          {noteBusy ? <MapSpinner size={13} /> : <ArrowUp size={16} strokeWidth={2.4} />}
++        </button>
+       </div>
+-      <div className="flex shrink-0 flex-wrap items-center gap-2 border-t border-token-subtle px-4 py-3 text-[12px] text-token-muted md:px-5">
+-        {run.status === 'queued' || run.status === 'running' ? (
+-          <>
+-            <span className="min-w-0 flex-1">可以离开，完成后会发站内通知，也能在「我的作品」找到它。</span>
+-            <Button size="sm" variant="secondary" className="max-md:min-h-11" onClick={() => setParams({ view: 'works' })}>离开，稍后回来</Button>
+-          </>
+-        ) : run.status === 'failed' ? (
+-          <span className="min-w-0 flex-1">已完成的部分都已保存，可以现在处理，也可以稍后在「我的作品」里继续。</span>
++    ) : (
++      <div className="flex items-center justify-end gap-2 px-1">
++        {run.status === 'failed' ? (
++          <span className="text-[12px] text-token-muted">已完成的部分都已保存，也可以稍后在「我的作品」里继续。</span>
+         ) : (
+-          <>
+-            <span className="min-w-0 flex-1">想换个模板或产出？用同一份稿件再做一个。</span>
+-            <Button size="sm" variant="secondary" className="max-md:min-h-11" onClick={() => { setAttachments(run.attachments.filter(a => a.status === 'ready')); setAsk(run.ask); setKind(run.kind === 'video' ? 'web' : 'video'); setTemplateId(''); setParams({}); }}>
+-              用这份稿件做{run.kind === 'video' ? '网页' : '视频'}
+-            </Button>
+-          </>
++          <Button size="sm" variant="ghost" className="max-md:min-h-11" data-qc="redo-other" onClick={() => { setAttachments(run.attachments.filter(a => a.status === 'ready')); setAsk(run.ask); setKind(run.kind === 'video' ? 'web' : 'video'); setTemplateId(run.templateId); setParams({}); setPane('chat'); }}>
++            用这份稿件做{run.kind === 'video' ? '网页' : '视频'}
++          </Button>
+         )}
+       </div>
+-    </div>
++    )
    );
  
+-  /* ---------- 右栏：预览 ---------- */
+-  const rightTitle = review.open ? '附件回看' : !run ? '模板预览'
+-    : run.status === 'done' ? (run.kind === 'video' ? '成片预览' : '网页预览')
+-      : run.kind === 'video' ? '分镜预览' : '大纲预览';
+-  const right = (
+-    <div className="flex h-full min-h-0 flex-col gap-3 overflow-y-auto px-4 py-4 md:px-6">
+-      <div className="flex flex-wrap items-center gap-2">
+-        <span className="text-[12px] font-medium text-token-secondary">{rightTitle}</span>
+-        {run?.status === 'done' && !review.open && (
+-          <span className="ml-auto flex flex-wrap justify-end gap-1.5">
+-            <button type="button" className="inline-flex items-center max-md:min-h-11" onClick={() => setReview({ open: true })}><Badge size="sm" icon={<Paperclip size={11} />}>原稿 · {run.attachments.filter(a => a.status === 'ready').length} 个附件</Badge></button>
+-            <Badge size="sm">模板 · {template?.name}</Badge>
+-            {run.voice && <Badge size="sm">配音 · {run.voice}</Badge>}
+-          </span>
+-        )}
+-      </div>
+-      {runError && <div className="rounded-[var(--radius-field)] border border-token-subtle p-4 text-[13px] text-token-secondary">{runError}。可以从「我的作品」重新进入，或新建一个。</div>}
+-      {!runError && review.open && run && (
+-        <AttachmentReview items={run.attachments} activeId={review.id} onSelect={id => setReview({ open: true, id })} onBack={() => setReview({ open: false })} />
+-      )}
+-      {!runError && !review.open && template && (
+-        !run ? <TemplatePreview template={template} />
+-          : run.status === 'done' ? (run.kind === 'video' ? <VideoPlayer run={run} template={template} /> : <WebPreview run={run} template={template} />)
+-            : <ProgressPreview run={run} template={template} />
+-      )}
+-    </div>
 +  /* ---------- 右栏 ---------- */
 +  let previewTitle = '风格库';
 +  let previewNote = `${categories.length} 类 · ${templates.length} 种风格，按画面像什么分类；当前做${OUTPUT_LABEL[kind]}`;
@@ -2023,8 +2059,8 @@ diff --git a/src/added/pages/quick-creation-agent/QuickCreationAgentPage.tsx b/s
 +    <WorkbenchPreview title={previewTitle} note={previewNote} toolbar={toolbar} actions={actions} nextHint={nextHint}>
 +      {body}
 +    </WorkbenchPreview>
-+  );
-+
+   );
+ 
    const loading = runId && !run && !runError;
 -  const ready = loading ? undefined : run ? `run-${run.status}` : 'compose';
 +  /* 风格目录读到之前不标「可以创作」：输入框里的风格按钮和右栏风格库都依赖它 */
@@ -2392,7 +2428,7 @@ diff --git a/src/added/pages/quick-creation-agent/ResultPanel.tsx b/src/added/pa
 diff --git a/src/added/pages/quick-creation-agent/RunProgress.tsx b/src/added/pages/quick-creation-agent/RunProgress.tsx
 --- a/src/added/pages/quick-creation-agent/RunProgress.tsx
 +++ b/src/added/pages/quick-creation-agent/RunProgress.tsx
-@@ -1,115 +1,189 @@
+@@ -1,115 +1,206 @@
 +/**
 + * 对话里助手一侧的过程卡：排队、生成进度、失败恢复、完成。
 + * 写法对齐网页生成工作台的 RunProgressCard：标题行说「此刻在做什么」，右上角是走动的计时，
@@ -2421,6 +2457,14 @@ diff --git a/src/added/pages/quick-creation-agent/RunProgress.tsx b/src/added/pa
 +  return h ? `${h}:${mmss}` : mmss;
  }
  
++/** 预计完成的钟点：今天写 HH:MM，跨天写「明天 HH:MM」 */
++function finishAt(remainSec: number) {
++  const now = new Date();
++  const t = new Date(now.getTime() + remainSec * 1000);
++  const hm = `${String(t.getHours()).padStart(2, '0')}:${String(t.getMinutes()).padStart(2, '0')}`;
++  return t.getDate() === now.getDate() ? hm : `明天 ${hm}`;
++}
++
 +/** 排队看板里的分钟数：只写到分钟，不足 1 分钟写「1 分钟内」 */
 +function mins(sec: number) {
 +  const m = Math.round(sec / 60);
@@ -2460,7 +2504,7 @@ diff --git a/src/added/pages/quick-creation-agent/RunProgress.tsx b/src/added/pa
 +    <section className="qc-rise" data-qc="queue-card" data-position={q.position}>
 +      <div className="flex items-baseline justify-between gap-3">
 +        <div className="text-[20px] font-semibold tracking-tight text-token-primary">排队中 · 第 {q.position} 位</div>
-+        <div className="shrink-0 text-[13px] tabular-nums text-token-secondary">约 {mins(q.startInSec)}后开始</div>
++        <div className="shrink-0 text-right text-[13px] tabular-nums text-token-primary" data-qc="queue-start">约 {mins(q.startInSec)}后开始</div>
        </div>
 -      <div className="mt-2.5 flex gap-1" aria-hidden>
 -        {cells.map((c, i) => (
@@ -2469,6 +2513,7 @@ diff --git a/src/added/pages/quick-creation-agent/RunProgress.tsx b/src/added/pa
 -            c === 'wait' && 'bg-[color:var(--accent-fg-info)]/40',
 -            c === 'me' && 'bg-[color:var(--accent-primary)]',
 -            c === 'after' && 'bg-token-nested border border-dashed border-token-subtle')} />
++      <div className="mt-1 text-right text-[13px] tabular-nums text-token-muted" data-qc="queue-waited">已等 {mins(run.elapsedSec)} · 预计 {finishAt(q.startInSec)} 开始</div>
 +      <p className="m-0 mt-1.5 text-[13px] leading-5 text-token-secondary" data-qc="queue-reason">
 +        团队同时最多生成 {q.capacity} 个，现在都在用，所以要等一等；这和你的稿件无关，轮到你会自动开始。
 +      </p>
@@ -2600,15 +2645,23 @@ diff --git a/src/added/pages/quick-creation-agent/RunProgress.tsx b/src/added/pa
 +          {failed && <AlertTriangle size={18} className="shrink-0" style={{ color: 'var(--accent-fg-error)' }} aria-hidden />}
 +          <span className="truncate">{title}</span>
 +        </div>
-+        <div className="shrink-0 text-[13px] tabular-nums text-token-secondary">
-+          {failed ? `运行 ${formatDuration(run.elapsedSec)}后停下` : run.remainSec != null ? `还需${formatRemain(run.remainSec)}` : `已用 ${clock(run.elapsedSec)}`}
++        <div className="shrink-0 text-right text-[13px] tabular-nums text-token-primary" data-qc="run-remain">
++          {failed ? `运行 ${formatDuration(run.elapsedSec)}后停下` : run.remainSec != null ? `还需${formatRemain(run.remainSec)}` : '正在估算'}
 +        </div>
++      </div>
++      <div className="mt-1 flex items-baseline justify-between gap-3 text-[13px]">
++        <span className="min-w-0 truncate text-token-secondary">{!failed && current?.detail}</span>
++        {/* 已用与预计完成都写出来：等多久、什么时候好，一眼能对上 */}
++        {!failed && (
++          <span className="shrink-0 tabular-nums text-token-muted" data-qc="run-elapsed">
++            已用 {clock(run.elapsedSec)}{run.remainSec != null && <> · 预计 {finishAt(run.remainSec)} 好</>}
++          </span>
++        )}
        </div>
 -      <ol>
 -        {run.stages.map((s, i) => {
 -          const last = i === run.stages.length - 1;
 -          const active = s.status === 'running' || s.status === 'failed';
-+      {current?.detail && !failed && <div className="mt-1 truncate text-[13px] text-token-secondary">{current.detail}</div>}
 +      <div className="mt-3 h-1 overflow-hidden rounded-full bg-[var(--bg-tertiary)]" role="progressbar" aria-valuenow={overall} aria-valuemin={0} aria-valuemax={100} aria-label="总进度">
 +        <div className={cn('h-full rounded-full transition-[width] duration-700', failed ? '' : 'qc-bar-live')} style={{ width: `${Math.max(4, overall)}%`, ...(failed ? { background: 'var(--accent-fg-error)' } : {}) }} />
 +      </div>
@@ -3039,7 +3092,7 @@ diff --git a/src/added/pages/quick-creation-agent/quickCreation.css b/src/added/
  
  .qc-range { appearance: none; background: transparent; cursor: pointer; margin: 0; }
  .qc-range::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: var(--border-default); }
-@@ -27,9 +37,149 @@
+@@ -27,9 +37,174 @@
  .qc-pulse { animation: qc-pulse 1.4s ease-in-out infinite; }
  @keyframes qc-rise { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
  .qc-rise { animation: qc-rise .32s ease-out both; }
@@ -3190,6 +3243,31 @@ diff --git a/src/added/pages/quick-creation-agent/quickCreation.css b/src/added/
 + * 中文在 600 下发闷，按钮一律 500；安静的文字按钮 400。 */
 +.qc-face, .qc-scope .map-btn { font-weight: 500; }
 +.qc-face-quiet { font-weight: 400; }
++
++/* ---------- V11 新建页的光与质感 ----------
++ * 只加很克制的两样：标题后面一团极淡的主色光（像舞台顶灯），底部一层渐暗；都取托管令牌，深浅两档各自成立。 */
++.qc-landing { position: relative; isolation: isolate; }
++.qc-landing::before {
++  content: '';
++  position: absolute;
++  top: 0;
++  left: 50%;
++  width: min(1400px, 180%);
++  height: 620px;
++  transform: translateX(-50%);
++  /* closest-side：光在自己的框里就淡到透明，不会露出方形的边 */
++  background: radial-gradient(closest-side, color-mix(in srgb, var(--hosting-accent) 16%, transparent), transparent);
++  pointer-events: none;
++  z-index: -1;
++}
++/* 横向滑动的一排：右侧渐隐，提示还有 */
++.qc-fade-x { -webkit-mask-image: linear-gradient(to right, black 86%, transparent); mask-image: linear-gradient(to right, black 86%, transparent); }
++/* 海报：一圈极细的内描边，深底上边缘不糊 */
++.qc-poster { position: relative; }
++.qc-poster::after { content: ''; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 1px var(--hosting-border); pointer-events: none; }
++/* 起头：实色小胶囊，不用描边 */
++.qc-pill { --qc-face-h: 34px; --qc-face-bg: color-mix(in srgb, var(--hosting-surface) 80%, transparent); font-weight: 400; }
++.qc-pill:hover:not(:disabled) { --qc-face-bg: var(--hosting-inset); color: var(--text-primary); }
 diff --git a/src/added/pages/quick-creation-agent/types.ts b/src/added/pages/quick-creation-agent/types.ts
 --- a/src/added/pages/quick-creation-agent/types.ts
 +++ b/src/added/pages/quick-creation-agent/types.ts
@@ -3272,7 +3350,7 @@ diff --git a/src/added/pages/quick-creation-agent/types.ts b/src/added/pages/qui
  }
  
  export interface QcScene {
-@@ -127,8 +168,16 @@ export interface QcRun {
+@@ -127,8 +168,18 @@ export interface QcRun {
    scenes?: QcScene[];
    sections?: QcWebSection[];
    durationSec?: number;
@@ -3282,6 +3360,8 @@ diff --git a/src/added/pages/quick-creation-agent/types.ts b/src/added/pages/qui
 +  bundle?: QcPlayBundle;
 +  /** 试看：先做片头和第 1 幕，满意再做完 */
 +  trial?: QcTrial;
++  /** 生成过程中补的要求：只用在还没做好的部分，做好的不重做 */
++  notes?: QcRunNote[];
    keyPoints?: QcKeyPoint[];
    voice?: string;
 +  /** 成片媒体（视频产出完成后才有）：播放器直接播放它，字幕与重点随 currentTime 切换 */
@@ -3289,7 +3369,7 @@ diff --git a/src/added/pages/quick-creation-agent/types.ts b/src/added/pages/qui
    publish: QcPublish;
    createdAt: string;
    updatedAt: string;
-@@ -146,10 +195,179 @@ export interface QcWork {
+@@ -146,10 +197,193 @@ export interface QcWork {
    updatedAt: string;
  }
  
@@ -3375,6 +3455,20 @@ diff --git a/src/added/pages/quick-creation-agent/types.ts b/src/added/pages/qui
 +  restScenes: number;
 +  /** 确认后预计还要多久（分钟，下限与上限） */
 +  restMin: [number, number];
++}
++
++/**
++ * 生成中补的一句要求。服务端判断它能用在哪些还没做好的幕（或网页的节）上，并如实回复；
++ * 已经做好的部分不重做，想改要等做完后从成片上改。
++ */
++export interface QcRunNote {
++  id: string;
++  text: string;
++  at: string;
++  /** 快速创作的回复：用在哪里、哪些不受影响 */
++  reply: string;
++  /** 会用在哪些幕上（视频） */
++  appliesTo?: number[];
 +}
 +
 +/** 成片时长：自动（服务端按内容估算）或指定目标 */
@@ -3481,7 +3575,7 @@ diff --git a/src/added/services/real/quickCreation.ts b/src/added/services/real/
  
  /**
   * 快速创作接口。生成在服务端排队与执行（Run/Worker），离开页面不取消；页面按任务编号恢复。
-@@ -10,13 +10,49 @@ import type { CreateRunInput, QcAttachment, QcRun, QcTemplate, QcWork } from '@/
+@@ -10,13 +10,54 @@ import type { CreateRunInput, QcAttachment, QcRun, QcTemplate, QcWork } from '@/
  const base = '/api/quick-creation';
  
  export function listQuickCreationTemplates() {
@@ -3514,6 +3608,11 @@ diff --git a/src/added/services/real/quickCreation.ts b/src/added/services/real/
 +  return apiRequest<QcEstimate>(`${base}/estimate`, { method: 'POST', body: input });
 +}
 +
++/** 生成中补一句要求：服务端判断能用在哪些还没做好的部分，回复写在任务的 notes 里 */
++export function addQuickCreationRunNote(runId: string, text: string) {
++  return apiRequest<QcRun>(`${base}/runs/${encodeURIComponent(runId)}/notes`, { method: 'POST', body: { text } });
++}
++
 +/** 试看满意：从断点接着做完，试看的两幕沿用 */
 +export function approveQuickCreationTrial(runId: string) {
 +  return apiRequest<QcRun>(`${base}/runs/${encodeURIComponent(runId)}/trial/approve`, { method: 'POST', body: {} });
@@ -3532,7 +3631,7 @@ diff --git a/src/added/services/real/quickCreation.ts b/src/added/services/real/
  export function getQuickCreationRun(runId: string) {
    return apiRequest<QcRun>(`${base}/runs/${encodeURIComponent(runId)}`);
  }
-@@ -43,6 +79,11 @@ export function retryAttachmentRead(attachmentId: string) {
+@@ -43,6 +84,11 @@ export function retryAttachmentRead(attachmentId: string) {
    return apiRequest<QcAttachment>(`${base}/attachments/${encodeURIComponent(attachmentId)}/read`, { method: 'POST', body: {} });
  }
  
@@ -3806,7 +3905,7 @@ diff --git a/src/env.ts b/src/env.ts
  
  class MemStorage {
    private m = new Map<string, string>();
-@@ -17,22 +21,39 @@ for (const k of ['localStorage', 'sessionStorage']) {
+@@ -17,22 +21,41 @@ for (const k of ['localStorage', 'sessionStorage']) {
    try { Object.defineProperty(window, k, { value: new MemStorage(), configurable: true }); } catch { /* 已可用 */ }
  }
  
@@ -3826,6 +3925,8 @@ diff --git a/src/env.ts b/src/env.ts
 +  trial?: 'making' | 'ready' | 'approved'; approvedAt?: number };
  const live = new Map<string, Live>();
  const publishTries = new Map<string, number>();
++/* 生成中补的要求（按任务编号存） */
++const runNotes = new Map<string, NonNullable<QcRun['notes']>>();
 +/* 恢复：只重做没完成的部分。keep 是保留下来的幕（索引 → 状态），重做的幕按时间推进 */
 +type Recovery = { kind: 'scene' | 'requeue' | 'step'; startedAt: number; base: QcRun; keep: Map<number, QcScene['status']>; redo: number[] };
 +const recovering = new Map<string, Recovery>();
@@ -3848,7 +3949,7 @@ diff --git a/src/env.ts b/src/env.ts
    const steps = l.kind === 'video' ? VIDEO_STEPS : WEB_STEPS;
    let stage = steps.findIndex(s => t < s);
    if (stage < 0) stage = 4;
-@@ -44,27 +65,90 @@ function liveRun(id: string, l: Live): QcRun {
+@@ -44,27 +67,92 @@ function liveRun(id: string, l: Live): QcRun {
    const status = stage === 0 ? 'queued' : stage < 4 ? 'running' : 'done';
    const base: QcRun = {
      id, title: l.title, kind: l.kind, templateId: l.templateId, ask: l.ask, attachments: l.attachments, status,
@@ -3888,6 +3989,8 @@ diff --git a/src/env.ts b/src/env.ts
 +  width: 1920, height: 1080, fps: 24, bytes: Math.round(300_000 + ((run.durationSec ?? 60) / 60) * 1_000_000) });
 +
  function withPublish(run: QcRun): QcRun {
++  const notes = runNotes.get(run.id);
++  if (notes?.length) run = { ...run, notes };
    const at = publishedAt.get(run.id);
 -  return at ? { ...run, publish: { status: 'done', siteId: `site-${run.id}`, siteTitle: run.title, at } } : run;
 +  const withMedia = run.kind === 'video' && run.status === 'done' ? { ...run, media: { url: filmUrl, mime: 'video/webm' }, bundle: bundleOf(run) }
@@ -3943,7 +4046,7 @@ diff --git a/src/env.ts b/src/env.ts
    const f = fixedRuns[id];
    return f ? withPublish(f) : undefined;
  }
-@@ -77,12 +161,46 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+@@ -77,12 +165,67 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
    const method = (init?.method ?? 'GET').toUpperCase();
    const path = url.pathname;
    const body = typeof init?.body === 'string' ? JSON.parse(init.body || '{}') : {};
@@ -3966,6 +4069,27 @@ diff --git a/src/env.ts b/src/env.ts
 +  if (path.endsWith('/estimate') && method === 'POST') {
 +    const docs = [sampleDoc, ...attachmentQueue, ...createdAttachments.values()].filter(a => (body.attachmentIds ?? []).includes(a.id) && a.kind !== 'image' && a.status === 'ready');
 +    return ok(estimate({ kind: body.kind, docs, duration: body.duration ?? 'auto' }));
++  }
++  const noteMatch = path.match(/\/runs\/([^/]+)\/notes$/);
++  if (noteMatch && method === 'POST') {
++    const id = noteMatch[1];
++    const r = getRun(id);
++    if (!r) return fail('这个任务找不到了', 'NOT_FOUND');
++    const text = String(body.text ?? '').trim();
++    if (!text) return fail('先写一句要改什么', 'INVALID');
++    /* 判断能用在哪里：排队中整支都照做；生成中只用在还没配好音的幕；做完了不在这里改 */
++    const scenesAll = r.scenes ?? [];
++    const pending = scenesAll.filter(sc => sc.status !== 'ready').map(sc => sc.index);
++    const done = scenesAll.filter(sc => sc.status === 'ready').map(sc => sc.index);
++    const span = (xs: number[]) => (xs.length > 1 ? `第 ${xs[0]}–${xs[xs.length - 1]} 幕` : `第 ${xs[0]} 幕`);
++    const reply = r.status === 'queued' ? '收到。还没开始，整支都会照这个做。'
++      : r.kind === 'web' ? '收到，会用在还没写好的几节上；写好的不重写。'
++      : pending.length === 0 ? '这一支的每一幕都做好了，正在合成。想改的话，做完后在成片上改，只重做改到的幕。'
++      : `收到，会用在${span(pending)}${done.length ? `；${span(done)}已经做好，不重做。做完后还想改，可以在成片上只改那几幕` : ''}。`;
++    const list = runNotes.get(id) ?? [];
++    list.push({ id: `note-${list.length + 1}`, text, at: '刚刚', reply, ...(r.status === 'queued' ? {} : { appliesTo: pending }) });
++    runNotes.set(id, list);
++    return ok(getRun(id));
 +  }
 +  const trialApprove = path.match(/\/runs\/([^/]+)\/trial\/approve$/);
 +  if (trialApprove && method === 'POST') {
@@ -3992,7 +4116,7 @@ diff --git a/src/env.ts b/src/env.ts
    if (path.endsWith('/works')) {
      const mine = [...live.entries()].reverse().map(([id, l]) => {
        const r = getRun(id)!;
-@@ -96,6 +214,13 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+@@ -96,6 +239,13 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
      kbCursor += 1;
      return ok(next);
    }
@@ -4006,7 +4130,7 @@ diff --git a/src/env.ts b/src/env.ts
    const reread = path.match(/\/attachments\/([^/]+)\/read$/);
    if (reread) {
      const item = attachmentQueue.find(a => a.id === reread[1]);
-@@ -103,22 +228,42 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+@@ -103,22 +253,42 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
    }
    if (path.endsWith('/attachments') && method === 'POST') {
      seq += 1;
@@ -4056,7 +4180,7 @@ diff --git a/src/env.ts b/src/env.ts
      return ok(getRun(retry[1]));
    }
    const publish = path.match(/\/runs\/([^/]+)\/publish$/);
-@@ -126,7 +271,7 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+@@ -126,7 +296,7 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
      const id = publish[1];
      const tries = (publishTries.get(id) ?? 0) + 1;
      publishTries.set(id, tries);
@@ -4145,8 +4269,9 @@ diff --git a/src/fixtures.ts b/src/fixtures.ts
 -  queued: ['等待开始', '等了 4 分 06 秒，曾排第 4 位'],
 +  queued: ['等待开始', '等了 12 分钟，曾排第 4 位'],
    storyboard: ['已拆成 6 幕，正在画第 4 幕的画面', '6 幕分镜已保存'],
-   voice: ['正在为第 3 / 6 幕配旁白，字幕与旁白同步生成', '6 幕旁白与字幕已完成'],
+-  voice: ['正在为第 3 / 6 幕配旁白，字幕与旁白同步生成', '6 幕旁白与字幕已完成'],
 -  compose: ['正在合成 1080p 成片', '1 分 36 秒 · 1080p'],
++  voice: ['正在为第 3 / 6 幕配旁白', '6 幕旁白与字幕已完成'],
 +  compose: ['正在混音并合成 1080p 成片', '1 分 36 秒 · 1080p'],
    done: ['', ''],
  };

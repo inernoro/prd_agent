@@ -902,10 +902,10 @@ index 00000000..700a3a7b
 +}
 diff --git a/prd-admin/src/pages/quick-creation-agent/Landing.tsx b/prd-admin/src/pages/quick-creation-agent/Landing.tsx
 new file mode 100644
-index 00000000..13cb7322
+index 00000000..dd53925c
 --- /dev/null
 +++ b/prd-admin/src/pages/quick-creation-agent/Landing.tsx
-@@ -0,0 +1,190 @@
+@@ -0,0 +1,192 @@
 +/**
 + * 新建页（还没开始对话、也没有任务时）：居中一列，输入框是主角。
 + * - 输入框下面：几个起头（放稿件或直接开聊），安静的文字按钮；
@@ -915,7 +915,7 @@ index 00000000..13cb7322
 + */
 +import { useEffect, useState } from 'react';
 +import * as Dialog from '@radix-ui/react-dialog';
-+import { ArrowRight, ExternalLink, FolderOpen, Globe, Palette, Video, X } from 'lucide-react';
++import { ArrowRight, BookOpen, ExternalLink, FileText, FolderOpen, Globe, Megaphone, Palette, Sparkles, Users, Video, X } from 'lucide-react';
 +import { cn } from '@/lib/cn';
 +import { MapSpinner } from '@/components/ui/VideoLoader';
 +import { listQuickCreationAssets } from '@/services/real/quickCreation';
@@ -945,13 +945,15 @@ index 00000000..13cb7322
 +
 +/** 起头：放稿件的两种方式 + 直接开聊的三句话 */
 +export function Starters({ onSample, onKnowledge, onSay, showSay }: { onSample: () => void; onKnowledge: () => void; onSay: (t: string) => void; showSay: boolean }) {
-+  const chip = 'qc-face qc-face-quiet relative inline-flex items-center px-3 text-[13px] text-token-secondary';
++  const chip = 'qc-face qc-pill relative inline-flex items-center gap-1.5 px-3.5 text-[13px] text-token-secondary';
++  /* 按钮上写短的，发出去的是完整的一句 */
++  const say: [string, string, typeof Megaphone][] = [['我想做一个宣传片', '做宣传片', Megaphone], ['给新同事做个培训短片', '做培训短片', Users], ['不知道选什么风格', '帮我挑风格', Sparkles]];
 +  return (
-+    <div className="mt-4 flex flex-wrap items-center justify-center gap-x-1.5 gap-y-1" aria-label="从这里开始">
-+      <button type="button" data-qc="sample-doc" className={chip} onClick={onSample}>用示例稿件试一下</button>
-+      <button type="button" data-qc="pick-knowledge" className={chip} onClick={onKnowledge}>从知识库选</button>
-+      {showSay && ['我想做一个宣传片', '给新同事做个培训短片', '不知道选什么风格'].map(t => (
-+        <button key={t} type="button" data-qc="starter" data-value={t} className={chip} onClick={() => onSay(t)}>{t}</button>
++    <div className="mt-5 flex flex-wrap items-center justify-center gap-2" aria-label="从这里开始">
++      <button type="button" data-qc="sample-doc" className={chip} onClick={onSample}><FileText size={14} className="text-token-muted" aria-hidden />示例稿件</button>
++      <button type="button" data-qc="pick-knowledge" className={chip} onClick={onKnowledge}><BookOpen size={14} className="text-token-muted" aria-hidden />从知识库选</button>
++      {showSay && say.map(([t, label, Icon]) => (
++        <button key={t} type="button" data-qc="starter" data-value={t} title={t} className={chip} onClick={() => onSay(t)}><Icon size={14} className="text-token-muted" aria-hidden />{label}</button>
 +      ))}
 +    </div>
 +  );
@@ -973,15 +975,15 @@ index 00000000..13cb7322
 +  const picks: QcTemplate[] = [];
 +  for (const t of templates) if (!picks.some(p => p.categoryId === t.categoryId)) picks.push(t);
 +  return (
-+    <section className="mt-14" aria-label="风格灵感" data-qc="style-inspiration">
++    <section className="mt-20" aria-label="风格灵感" data-qc="style-inspiration">
 +      <SectionHead title="风格灵感" action={<button type="button" className={linkCls} data-qc="style-library-open" onClick={onBrowseAll}>全部 {templates.length} 种<ArrowRight size={14} /></button>} />
-+      <div role="radiogroup" aria-label="挑一个风格" className="flex snap-x gap-4 overflow-x-auto pb-2" style={{ scrollbarWidth: 'none' }}>
++      <div role="radiogroup" aria-label="挑一个风格" className="qc-fade-x flex snap-x gap-4 overflow-x-auto pb-2 pr-16" style={{ scrollbarWidth: 'none' }}>
 +        {picks.slice(0, 10).map(t => {
 +          const on = t.id === selectedId;
 +          return (
 +            <button key={t.id} type="button" role="radio" aria-checked={on} data-style={t.id} onClick={() => onSelect(t.id)}
 +              className="group w-[200px] shrink-0 snap-start text-left max-md:w-[160px]">
-+              <span className={cn('block overflow-hidden rounded-xl transition-[box-shadow,transform] duration-200 group-hover:-translate-y-0.5', on ? 'shadow-[0_0_0_2px_var(--accent-primary)]' : 'shadow-[var(--shadow-card-sm)]')}>
++              <span className={cn('qc-poster block overflow-hidden rounded-xl transition-[box-shadow,transform] duration-200 group-hover:-translate-y-0.5', on ? 'shadow-[0_0_0_2px_var(--accent-primary)]' : 'shadow-[var(--shadow-card-sm)]')}>
 +                <StyleFrame template={{ ...t, frame: undefined }} />
 +              </span>
 +              <span className={cn('mt-2.5 block truncate text-[13px] font-medium', on ? 'text-[color:var(--accent-primary)]' : 'text-token-primary')}>{t.name}</span>
@@ -1028,7 +1030,7 @@ index 00000000..13cb7322
 +  const tabCls = (on: boolean) => cn('relative inline-flex min-h-8 items-center text-[15px] max-md:min-h-11', on ? 'font-semibold text-token-primary' : 'font-semibold text-token-muted hover:text-token-secondary');
 +  const detailStyle = detail ? style(detail.templateId) : undefined;
 +  return (
-+    <section className="mt-12" aria-label="最近作品" data-qc="recent-works" data-tab={tab}>
++    <section className="mt-16" aria-label="最近作品" data-qc="recent-works" data-tab={tab}>
 +      <div className="mb-3 flex items-end justify-between gap-3">
 +        <div role="tablist" aria-label="最近作品" className="flex items-center gap-5">
 +          <button type="button" role="tab" aria-selected={tab === 'mine'} data-qc="recent-tab-mine" className={tabCls(tab === 'mine')} onClick={() => setTab('mine')}>我的作品</button>
@@ -1043,7 +1045,7 @@ index 00000000..13cb7322
 +              const st = workStatus(w);
 +              return (
 +                <button key={w.runId} type="button" data-work={w.runId} onClick={() => onOpenWork(w.runId)} className="group min-w-0 text-left">
-+                  <span className="relative block overflow-hidden rounded-xl shadow-[var(--shadow-card-sm)] transition-transform duration-200 group-hover:-translate-y-0.5">
++                  <span className="qc-poster relative block overflow-hidden rounded-xl shadow-[var(--shadow-card-sm)] transition-transform duration-200 group-hover:-translate-y-0.5">
 +                    <Poster template={style(w.templateId)} />
 +                    {st && (
 +                      <span className={cn('qc-menu-surface absolute left-2 top-2 inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium shadow-sm',
@@ -1068,7 +1070,7 @@ index 00000000..13cb7322
 +        <div className="grid grid-cols-2 gap-x-4 gap-y-6 sm:grid-cols-3 lg:grid-cols-4" data-qc="team-assets">
 +          {team.slice(0, 8).map(a => (
 +            <button key={a.id} type="button" data-asset={a.id} onClick={() => setDetail(a)} className="group min-w-0 text-left">
-+              <span className="block overflow-hidden rounded-xl shadow-[var(--shadow-card-sm)] transition-transform duration-200 group-hover:-translate-y-0.5"><Poster template={style(a.templateId)} /></span>
++              <span className="qc-poster block overflow-hidden rounded-xl shadow-[var(--shadow-card-sm)] transition-transform duration-200 group-hover:-translate-y-0.5"><Poster template={style(a.templateId)} /></span>
 +              <span className="mt-2.5 block truncate text-[13px] font-medium text-token-primary">{a.title}</span>
 +              <span className="block truncate text-[12px] text-token-muted">{a.ownerName} · {style(a.templateId)?.name ?? ''}</span>
 +            </button>
@@ -1098,10 +1100,10 @@ index 00000000..13cb7322
 +}
 diff --git a/prd-admin/src/pages/quick-creation-agent/QuickCreationAgentPage.tsx b/prd-admin/src/pages/quick-creation-agent/QuickCreationAgentPage.tsx
 new file mode 100644
-index 00000000..d1ffd5e5
+index 00000000..5010bdb9
 --- /dev/null
 +++ b/prd-admin/src/pages/quick-creation-agent/QuickCreationAgentPage.tsx
-@@ -0,0 +1,696 @@
+@@ -0,0 +1,734 @@
 +/**
 + * 快速创作智能体：一份文档 + 一个模板 → 能播放的视频或能浏览的网页，并发布到网页托管。
 + * - 生成在服务端排队执行，离开页面不取消；地址里的 ?run= 让用户回到同一个任务。
@@ -1119,7 +1121,7 @@ index 00000000..d1ffd5e5
 +import { MapSpinner } from '@/components/ui/VideoLoader';
 +import { PaneTabs, Segmented, WorkbenchLayout, WorkbenchPreview, fitComposerHeight, type WorkbenchPane } from '@/components/web-hosting/workbench/WorkbenchParts';
 +import {
-+  addKnowledgeAttachment, approveQuickCreationTrial, createQuickCreationRun, estimateQuickCreation, getQuickCreationRun, listQuickCreationAssets, listQuickCreationTemplates, listQuickCreationWorks, requestBriefScript, sendBriefMessage, updateBriefContext,
++  addKnowledgeAttachment, addQuickCreationRunNote, approveQuickCreationTrial, createQuickCreationRun, estimateQuickCreation, getQuickCreationRun, listQuickCreationAssets, listQuickCreationTemplates, listQuickCreationWorks, requestBriefScript, sendBriefMessage, updateBriefContext,
 +  addTextAttachment, publishQuickCreationRun, retryAttachmentRead, retryQuickCreationRun, uploadQuickCreationAttachment,
 +} from '@/services/real/quickCreation';
 +import { AttachmentTray, MaterialsPanel, SentAttachments } from './AttachmentTray';
@@ -1169,6 +1171,9 @@ index 00000000..d1ffd5e5
 +  const [ask, setAsk] = useState('');
 +  const [plusOpen, setPlusOpen] = useState(false);
 +  const [outputOpen, setOutputOpen] = useState(false);
++  /* 生成中补要求的输入框 */
++  const [note, setNote] = useState('');
++  const [noteBusy, setNoteBusy] = useState(false);
 +  const [styleSheetOpen, setStyleSheetOpen] = useState(false);
 +  /* 成片时长：默认自动，按内容估算；估算值由服务端给出 */
 +  const [duration, setDuration] = useState<DurationChoice>('auto');
@@ -1388,6 +1393,16 @@ index 00000000..d1ffd5e5
 +    if (res.success) { setRun(res.data); setParams({ run: run.id }, { replace: true }); }
 +    else toast.error('没有重新开始', res.error?.message || '请稍后再试');
 +  };
++  /* 生成中补一句要求：只用在还没做好的部分，回复如实说用在哪、哪些不重做 */
++  const sendNote = async () => {
++    const t = note.trim();
++    if (!run || !t || noteBusy) return;
++    setNoteBusy(true);
++    const res = await addQuickCreationRunNote(run.id, t);
++    setNoteBusy(false);
++    if (!res.success) { toast.error('这句没有发出去', `${res.error?.message || '请稍后重试'}，内容还在输入框里`); return; }
++    setNote(''); setRun(res.data);
++  };
 +  const [approving, setApproving] = useState(false);
 +  const onApproveTrial = async () => {
 +    if (!run || approving) return;
@@ -1573,9 +1588,14 @@ index 00000000..d1ffd5e5
 +  );
 +
 +  const landingBody = (
-+    <div className="h-full overflow-y-auto" data-qc="landing">
-+      <div className="mx-auto w-full max-w-[780px] px-4 pb-24 pt-[min(13vh,112px)] max-md:pt-8">
-+        <h1 className="m-0 text-center text-[34px] font-semibold leading-tight tracking-[-0.02em] text-token-primary max-md:text-[24px]">把一份文档，变成视频或网页</h1>
++    <div className="h-full overflow-y-auto overflow-x-hidden" data-qc="landing">
++      <div className="qc-landing mx-auto w-full max-w-[780px] px-4 pb-24 pt-[min(13vh,112px)] max-md:pt-8">
++        <div className="mb-4 flex justify-center max-md:mb-3">
++          <span className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[12px] text-token-secondary" style={{ background: 'color-mix(in srgb, var(--hosting-surface) 80%, transparent)' }}>
++            <span className="h-1.5 w-1.5 rounded-full bg-[color:var(--accent-primary)]" aria-hidden />快速创作 · {templates.length} 种风格
++          </span>
++        </div>
++        <h1 className="m-0 text-center text-[36px] font-semibold leading-[1.15] tracking-[-0.025em] text-token-primary max-md:text-[26px]">把一份文档，变成视频或网页</h1>
 +        <div className="mt-8 max-md:mt-6">{composer}</div>
 +        <Starters onSample={() => void addKnowledge(SAMPLE_KB_ENTRY)} onKnowledge={() => void addKnowledge('kb-picker')} onSay={t => void sendChat(t)} showSay={!attachments.length} />
 +        <StyleInspiration templates={templates} selectedId={template?.id} onSelect={setTemplateId} onBrowseAll={() => setStyleSheetOpen(true)} />
@@ -1624,6 +1644,12 @@ index 00000000..d1ffd5e5
 +        {run.status !== 'done' && <p className="m-0 flex items-center gap-1.5 text-[12.5px] text-token-muted" data-qc="saved-notice">
 +          <Check size={13} className="shrink-0 text-[color:var(--accent-fg-success)]" aria-hidden />{run.status === 'queued' || (run.status === 'running' && run.trial?.status !== 'ready') ? '已保存，可以离开，做好了会通知你' : run.trial?.status === 'ready' ? '已保存，试看会一直保留' : '稿件和要求已保存'}
 +        </p>}
++        {(run.notes ?? []).map(n => (
++          <div key={n.id} className="flex flex-col gap-2" data-qc="run-note" data-applies={(n.appliesTo ?? []).join(',')}>
++            <div className="ml-auto w-fit max-w-[88%] rounded-[18px_18px_4px_18px] bg-[var(--selection-bg)] px-3 py-2 text-[13.5px] leading-6 text-token-primary">{n.text}</div>
++            <p className="m-0 text-[13px] leading-5 text-token-secondary" data-qc="run-note-reply">{n.reply}</p>
++          </div>
++        ))}
 +        {run.trial?.status === 'making' && (
 +          <p className="m-0 text-[12.5px] leading-5 text-token-secondary" data-qc="trial-note">先做试看：片头和第 1 幕，带配音。做好后在右边播放给你看，满意再做完剩下的 {run.trial.restScenes} 幕。</p>
 +        )}
@@ -1689,18 +1715,32 @@ index 00000000..d1ffd5e5
 +      </AgentTurn>
 +    </>
 +  );
++  /* 任务页底部：生成中是一个小输入框（补要求，用在还没做好的部分）；完成后是「用这份稿件做另一种」。
++     不放「离开」按钮：任务在服务端跑，关掉页面也会继续，进度下方那行已经说了 */
 +  const runFooter = run && (
-+    <div className="flex items-center justify-end gap-2 px-1">
-+      {run.status === 'queued' || run.status === 'running' ? (
-+        <Button size="sm" variant="ghost" className="max-md:min-h-11" data-qc="leave" onClick={() => setParams({ view: 'works' })}>离开，稍后回来</Button>
-+      ) : run.status === 'failed' ? (
-+        <span className="text-[12px] text-token-muted">已完成的部分都已保存，也可以稍后在「我的作品」里继续。</span>
-+      ) : (
-+        <Button size="sm" variant="ghost" className="max-md:min-h-11" data-qc="redo-other" onClick={() => { setAttachments(run.attachments.filter(a => a.status === 'ready')); setAsk(run.ask); setKind(run.kind === 'video' ? 'web' : 'video'); setTemplateId(run.templateId); setParams({}); setPane('chat'); }}>
-+          用这份稿件做{run.kind === 'video' ? '网页' : '视频'}
-+        </Button>
-+      )}
-+    </div>
++    run.status === 'queued' || run.status === 'running' ? (
++      <div className="qc-composer flex items-end gap-1 px-2 py-1.5" data-qc="run-note-box">
++        <label htmlFor="qc-run-note" className="sr-only">还想改什么</label>
++        <textarea id="qc-run-note" rows={1} value={note} onChange={e => setNote(e.target.value)} data-qc="run-note-input"
++          onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void sendNote(); } }}
++          placeholder={run.trial?.status === 'ready' ? '试看哪里不满意？说一句，会用在后面的幕上' : '还想改什么？会用在还没做好的部分'}
++          className="block min-h-[40px] w-full resize-none bg-transparent px-2.5 py-2 text-[14px] max-md:min-h-[44px] max-md:text-base leading-6 text-token-primary outline-none placeholder:text-token-muted" />
++        <button type="button" data-qc="run-note-send" aria-label="发给快速创作" disabled={!note.trim() || noteBusy} onClick={() => void sendNote()}
++          className="qc-face qc-face-send relative mb-1 inline-flex shrink-0 items-center justify-center">
++          {noteBusy ? <MapSpinner size={13} /> : <ArrowUp size={16} strokeWidth={2.4} />}
++        </button>
++      </div>
++    ) : (
++      <div className="flex items-center justify-end gap-2 px-1">
++        {run.status === 'failed' ? (
++          <span className="text-[12px] text-token-muted">已完成的部分都已保存，也可以稍后在「我的作品」里继续。</span>
++        ) : (
++          <Button size="sm" variant="ghost" className="max-md:min-h-11" data-qc="redo-other" onClick={() => { setAttachments(run.attachments.filter(a => a.status === 'ready')); setAsk(run.ask); setKind(run.kind === 'video' ? 'web' : 'video'); setTemplateId(run.templateId); setParams({}); setPane('chat'); }}>
++            用这份稿件做{run.kind === 'video' ? '网页' : '视频'}
++          </Button>
++        )}
++      </div>
++    )
 +  );
 +
 +  /* ---------- 右栏 ---------- */
@@ -2068,10 +2108,10 @@ index 00000000..a2581102
 +}
 diff --git a/prd-admin/src/pages/quick-creation-agent/RunProgress.tsx b/prd-admin/src/pages/quick-creation-agent/RunProgress.tsx
 new file mode 100644
-index 00000000..49b465b8
+index 00000000..30d8c139
 --- /dev/null
 +++ b/prd-admin/src/pages/quick-creation-agent/RunProgress.tsx
-@@ -0,0 +1,189 @@
+@@ -0,0 +1,206 @@
 +/**
 + * 对话里助手一侧的过程卡：排队、生成进度、失败恢复、完成。
 + * 写法对齐网页生成工作台的 RunProgressCard：标题行说「此刻在做什么」，右上角是走动的计时，
@@ -2090,6 +2130,14 @@ index 00000000..49b465b8
 +  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), r = s % 60;
 +  const mmss = `${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`;
 +  return h ? `${h}:${mmss}` : mmss;
++}
++
++/** 预计完成的钟点：今天写 HH:MM，跨天写「明天 HH:MM」 */
++function finishAt(remainSec: number) {
++  const now = new Date();
++  const t = new Date(now.getTime() + remainSec * 1000);
++  const hm = `${String(t.getHours()).padStart(2, '0')}:${String(t.getMinutes()).padStart(2, '0')}`;
++  return t.getDate() === now.getDate() ? hm : `明天 ${hm}`;
 +}
 +
 +/** 排队看板里的分钟数：只写到分钟，不足 1 分钟写「1 分钟内」 */
@@ -2126,8 +2174,9 @@ index 00000000..49b465b8
 +    <section className="qc-rise" data-qc="queue-card" data-position={q.position}>
 +      <div className="flex items-baseline justify-between gap-3">
 +        <div className="text-[20px] font-semibold tracking-tight text-token-primary">排队中 · 第 {q.position} 位</div>
-+        <div className="shrink-0 text-[13px] tabular-nums text-token-secondary">约 {mins(q.startInSec)}后开始</div>
++        <div className="shrink-0 text-right text-[13px] tabular-nums text-token-primary" data-qc="queue-start">约 {mins(q.startInSec)}后开始</div>
 +      </div>
++      <div className="mt-1 text-right text-[13px] tabular-nums text-token-muted" data-qc="queue-waited">已等 {mins(run.elapsedSec)} · 预计 {finishAt(q.startInSec)} 开始</div>
 +      <p className="m-0 mt-1.5 text-[13px] leading-5 text-token-secondary" data-qc="queue-reason">
 +        团队同时最多生成 {q.capacity} 个，现在都在用，所以要等一等；这和你的稿件无关，轮到你会自动开始。
 +      </p>
@@ -2226,11 +2275,19 @@ index 00000000..49b465b8
 +          {failed && <AlertTriangle size={18} className="shrink-0" style={{ color: 'var(--accent-fg-error)' }} aria-hidden />}
 +          <span className="truncate">{title}</span>
 +        </div>
-+        <div className="shrink-0 text-[13px] tabular-nums text-token-secondary">
-+          {failed ? `运行 ${formatDuration(run.elapsedSec)}后停下` : run.remainSec != null ? `还需${formatRemain(run.remainSec)}` : `已用 ${clock(run.elapsedSec)}`}
++        <div className="shrink-0 text-right text-[13px] tabular-nums text-token-primary" data-qc="run-remain">
++          {failed ? `运行 ${formatDuration(run.elapsedSec)}后停下` : run.remainSec != null ? `还需${formatRemain(run.remainSec)}` : '正在估算'}
 +        </div>
 +      </div>
-+      {current?.detail && !failed && <div className="mt-1 truncate text-[13px] text-token-secondary">{current.detail}</div>}
++      <div className="mt-1 flex items-baseline justify-between gap-3 text-[13px]">
++        <span className="min-w-0 truncate text-token-secondary">{!failed && current?.detail}</span>
++        {/* 已用与预计完成都写出来：等多久、什么时候好，一眼能对上 */}
++        {!failed && (
++          <span className="shrink-0 tabular-nums text-token-muted" data-qc="run-elapsed">
++            已用 {clock(run.elapsedSec)}{run.remainSec != null && <> · 预计 {finishAt(run.remainSec)} 好</>}
++          </span>
++        )}
++      </div>
 +      <div className="mt-3 h-1 overflow-hidden rounded-full bg-[var(--bg-tertiary)]" role="progressbar" aria-valuenow={overall} aria-valuemin={0} aria-valuemax={100} aria-label="总进度">
 +        <div className={cn('h-full rounded-full transition-[width] duration-700', failed ? '' : 'qc-bar-live')} style={{ width: `${Math.max(4, overall)}%`, ...(failed ? { background: 'var(--accent-fg-error)' } : {}) }} />
 +      </div>
@@ -2889,10 +2946,10 @@ index 00000000..8232e08e
 +export const CHAR_BUDGET = 20000;
 diff --git a/prd-admin/src/pages/quick-creation-agent/quickCreation.css b/prd-admin/src/pages/quick-creation-agent/quickCreation.css
 new file mode 100644
-index 00000000..0d50cfdc
+index 00000000..2bbb13d9
 --- /dev/null
 +++ b/prd-admin/src/pages/quick-creation-agent/quickCreation.css
-@@ -0,0 +1,185 @@
+@@ -0,0 +1,210 @@
 +/* 快速创作页的少量局部样式；颜色只取 tokens.css 语义变量 */
 +/* 放进 components 层：Tailwind 工具类（hidden、sm:inline-flex 等）可以覆盖这里 */
 +@layer components {
@@ -3078,12 +3135,37 @@ index 00000000..0d50cfdc
 + * 中文在 600 下发闷，按钮一律 500；安静的文字按钮 400。 */
 +.qc-face, .qc-scope .map-btn { font-weight: 500; }
 +.qc-face-quiet { font-weight: 400; }
++
++/* ---------- V11 新建页的光与质感 ----------
++ * 只加很克制的两样：标题后面一团极淡的主色光（像舞台顶灯），底部一层渐暗；都取托管令牌，深浅两档各自成立。 */
++.qc-landing { position: relative; isolation: isolate; }
++.qc-landing::before {
++  content: '';
++  position: absolute;
++  top: 0;
++  left: 50%;
++  width: min(1400px, 180%);
++  height: 620px;
++  transform: translateX(-50%);
++  /* closest-side：光在自己的框里就淡到透明，不会露出方形的边 */
++  background: radial-gradient(closest-side, color-mix(in srgb, var(--hosting-accent) 16%, transparent), transparent);
++  pointer-events: none;
++  z-index: -1;
++}
++/* 横向滑动的一排：右侧渐隐，提示还有 */
++.qc-fade-x { -webkit-mask-image: linear-gradient(to right, black 86%, transparent); mask-image: linear-gradient(to right, black 86%, transparent); }
++/* 海报：一圈极细的内描边，深底上边缘不糊 */
++.qc-poster { position: relative; }
++.qc-poster::after { content: ''; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 1px var(--hosting-border); pointer-events: none; }
++/* 起头：实色小胶囊，不用描边 */
++.qc-pill { --qc-face-h: 34px; --qc-face-bg: color-mix(in srgb, var(--hosting-surface) 80%, transparent); font-weight: 400; }
++.qc-pill:hover:not(:disabled) { --qc-face-bg: var(--hosting-inset); color: var(--text-primary); }
 diff --git a/prd-admin/src/pages/quick-creation-agent/types.ts b/prd-admin/src/pages/quick-creation-agent/types.ts
 new file mode 100644
-index 00000000..aed5c1fb
+index 00000000..c1a053bb
 --- /dev/null
 +++ b/prd-admin/src/pages/quick-creation-agent/types.ts
-@@ -0,0 +1,373 @@
+@@ -0,0 +1,389 @@
 +/** 快速创作：一份文档 + 一个模板 → 能播放（视频）或能浏览（网页）、能发布到网页托管的成品。 */
 +
 +export type OutputKind = 'video' | 'web';
@@ -3260,6 +3342,8 @@ index 00000000..aed5c1fb
 +  bundle?: QcPlayBundle;
 +  /** 试看：先做片头和第 1 幕，满意再做完 */
 +  trial?: QcTrial;
++  /** 生成过程中补的要求：只用在还没做好的部分，做好的不重做 */
++  notes?: QcRunNote[];
 +  keyPoints?: QcKeyPoint[];
 +  voice?: string;
 +  /** 成片媒体（视频产出完成后才有）：播放器直接播放它，字幕与重点随 currentTime 切换 */
@@ -3365,6 +3449,20 @@ index 00000000..aed5c1fb
 +  restMin: [number, number];
 +}
 +
++/**
++ * 生成中补的一句要求。服务端判断它能用在哪些还没做好的幕（或网页的节）上，并如实回复；
++ * 已经做好的部分不重做，想改要等做完后从成片上改。
++ */
++export interface QcRunNote {
++  id: string;
++  text: string;
++  at: string;
++  /** 快速创作的回复：用在哪里、哪些不受影响 */
++  reply: string;
++  /** 会用在哪些幕上（视频） */
++  appliesTo?: number[];
++}
++
 +/** 成片时长：自动（服务端按内容估算）或指定目标 */
 +export type DurationChoice = 'auto' | 60 | 180 | 300 | 600;
 +
@@ -3459,10 +3557,10 @@ index 00000000..aed5c1fb
 +}
 diff --git a/prd-admin/src/services/real/quickCreation.ts b/prd-admin/src/services/real/quickCreation.ts
 new file mode 100644
-index 00000000..9e052fd2
+index 00000000..9093bc51
 --- /dev/null
 +++ b/prd-admin/src/services/real/quickCreation.ts
-@@ -0,0 +1,102 @@
+@@ -0,0 +1,107 @@
 +import { apiRequest } from '@/services/real/apiClient';
 +import { useAuthStore } from '@/stores/authStore';
 +import { fail, type ApiResponse } from '@/types/api';
@@ -3501,6 +3599,11 @@ index 00000000..9e052fd2
 +/** 开工前的时长与耗时预估：按产出、资料与时长选择算出目标时长、幕数和预计生成耗时 */
 +export function estimateQuickCreation(input: { kind: OutputKind; attachmentIds: string[]; duration: DurationChoice; briefId?: string }) {
 +  return apiRequest<QcEstimate>(`${base}/estimate`, { method: 'POST', body: input });
++}
++
++/** 生成中补一句要求：服务端判断能用在哪些还没做好的部分，回复写在任务的 notes 里 */
++export function addQuickCreationRunNote(runId: string, text: string) {
++  return apiRequest<QcRun>(`${base}/runs/${encodeURIComponent(runId)}/notes`, { method: 'POST', body: { text } });
 +}
 +
 +/** 试看满意：从断点接着做完，试看的两幕沿用 */

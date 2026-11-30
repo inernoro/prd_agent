@@ -15,7 +15,7 @@ import { Badge } from '@/components/design/Badge';
 import { MapSpinner } from '@/components/ui/VideoLoader';
 import { PaneTabs, Segmented, WorkbenchLayout, WorkbenchPreview, fitComposerHeight, type WorkbenchPane } from '@/components/web-hosting/workbench/WorkbenchParts';
 import {
-  addKnowledgeAttachment, approveQuickCreationTrial, createQuickCreationRun, estimateQuickCreation, getQuickCreationRun, listQuickCreationAssets, listQuickCreationTemplates, listQuickCreationWorks, requestBriefScript, sendBriefMessage, updateBriefContext,
+  addKnowledgeAttachment, addQuickCreationRunNote, approveQuickCreationTrial, createQuickCreationRun, estimateQuickCreation, getQuickCreationRun, listQuickCreationAssets, listQuickCreationTemplates, listQuickCreationWorks, requestBriefScript, sendBriefMessage, updateBriefContext,
   addTextAttachment, publishQuickCreationRun, retryAttachmentRead, retryQuickCreationRun, uploadQuickCreationAttachment,
 } from '@/services/real/quickCreation';
 import { AttachmentTray, MaterialsPanel, SentAttachments } from './AttachmentTray';
@@ -65,6 +65,9 @@ export function QuickCreationAgentPage() {
   const [ask, setAsk] = useState('');
   const [plusOpen, setPlusOpen] = useState(false);
   const [outputOpen, setOutputOpen] = useState(false);
+  /* 生成中补要求的输入框 */
+  const [note, setNote] = useState('');
+  const [noteBusy, setNoteBusy] = useState(false);
   const [styleSheetOpen, setStyleSheetOpen] = useState(false);
   /* 成片时长：默认自动，按内容估算；估算值由服务端给出 */
   const [duration, setDuration] = useState<DurationChoice>('auto');
@@ -284,6 +287,16 @@ export function QuickCreationAgentPage() {
     if (res.success) { setRun(res.data); setParams({ run: run.id }, { replace: true }); }
     else toast.error('没有重新开始', res.error?.message || '请稍后再试');
   };
+  /* 生成中补一句要求：只用在还没做好的部分，回复如实说用在哪、哪些不重做 */
+  const sendNote = async () => {
+    const t = note.trim();
+    if (!run || !t || noteBusy) return;
+    setNoteBusy(true);
+    const res = await addQuickCreationRunNote(run.id, t);
+    setNoteBusy(false);
+    if (!res.success) { toast.error('这句没有发出去', `${res.error?.message || '请稍后重试'}，内容还在输入框里`); return; }
+    setNote(''); setRun(res.data);
+  };
   const [approving, setApproving] = useState(false);
   const onApproveTrial = async () => {
     if (!run || approving) return;
@@ -469,9 +482,14 @@ export function QuickCreationAgentPage() {
   );
 
   const landingBody = (
-    <div className="h-full overflow-y-auto" data-qc="landing">
-      <div className="mx-auto w-full max-w-[780px] px-4 pb-24 pt-[min(13vh,112px)] max-md:pt-8">
-        <h1 className="m-0 text-center text-[34px] font-semibold leading-tight tracking-[-0.02em] text-token-primary max-md:text-[24px]">把一份文档，变成视频或网页</h1>
+    <div className="h-full overflow-y-auto overflow-x-hidden" data-qc="landing">
+      <div className="qc-landing mx-auto w-full max-w-[780px] px-4 pb-24 pt-[min(13vh,112px)] max-md:pt-8">
+        <div className="mb-4 flex justify-center max-md:mb-3">
+          <span className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[12px] text-token-secondary" style={{ background: 'color-mix(in srgb, var(--hosting-surface) 80%, transparent)' }}>
+            <span className="h-1.5 w-1.5 rounded-full bg-[color:var(--accent-primary)]" aria-hidden />快速创作 · {templates.length} 种风格
+          </span>
+        </div>
+        <h1 className="m-0 text-center text-[36px] font-semibold leading-[1.15] tracking-[-0.025em] text-token-primary max-md:text-[26px]">把一份文档，变成视频或网页</h1>
         <div className="mt-8 max-md:mt-6">{composer}</div>
         <Starters onSample={() => void addKnowledge(SAMPLE_KB_ENTRY)} onKnowledge={() => void addKnowledge('kb-picker')} onSay={t => void sendChat(t)} showSay={!attachments.length} />
         <StyleInspiration templates={templates} selectedId={template?.id} onSelect={setTemplateId} onBrowseAll={() => setStyleSheetOpen(true)} />
@@ -520,6 +538,12 @@ export function QuickCreationAgentPage() {
         {run.status !== 'done' && <p className="m-0 flex items-center gap-1.5 text-[12.5px] text-token-muted" data-qc="saved-notice">
           <Check size={13} className="shrink-0 text-[color:var(--accent-fg-success)]" aria-hidden />{run.status === 'queued' || (run.status === 'running' && run.trial?.status !== 'ready') ? '已保存，可以离开，做好了会通知你' : run.trial?.status === 'ready' ? '已保存，试看会一直保留' : '稿件和要求已保存'}
         </p>}
+        {(run.notes ?? []).map(n => (
+          <div key={n.id} className="flex flex-col gap-2" data-qc="run-note" data-applies={(n.appliesTo ?? []).join(',')}>
+            <div className="ml-auto w-fit max-w-[88%] rounded-[18px_18px_4px_18px] bg-[var(--selection-bg)] px-3 py-2 text-[13.5px] leading-6 text-token-primary">{n.text}</div>
+            <p className="m-0 text-[13px] leading-5 text-token-secondary" data-qc="run-note-reply">{n.reply}</p>
+          </div>
+        ))}
         {run.trial?.status === 'making' && (
           <p className="m-0 text-[12.5px] leading-5 text-token-secondary" data-qc="trial-note">先做试看：片头和第 1 幕，带配音。做好后在右边播放给你看，满意再做完剩下的 {run.trial.restScenes} 幕。</p>
         )}
@@ -585,18 +609,32 @@ export function QuickCreationAgentPage() {
       </AgentTurn>
     </>
   );
+  /* 任务页底部：生成中是一个小输入框（补要求，用在还没做好的部分）；完成后是「用这份稿件做另一种」。
+     不放「离开」按钮：任务在服务端跑，关掉页面也会继续，进度下方那行已经说了 */
   const runFooter = run && (
-    <div className="flex items-center justify-end gap-2 px-1">
-      {run.status === 'queued' || run.status === 'running' ? (
-        <Button size="sm" variant="ghost" className="max-md:min-h-11" data-qc="leave" onClick={() => setParams({ view: 'works' })}>离开，稍后回来</Button>
-      ) : run.status === 'failed' ? (
-        <span className="text-[12px] text-token-muted">已完成的部分都已保存，也可以稍后在「我的作品」里继续。</span>
-      ) : (
-        <Button size="sm" variant="ghost" className="max-md:min-h-11" data-qc="redo-other" onClick={() => { setAttachments(run.attachments.filter(a => a.status === 'ready')); setAsk(run.ask); setKind(run.kind === 'video' ? 'web' : 'video'); setTemplateId(run.templateId); setParams({}); setPane('chat'); }}>
-          用这份稿件做{run.kind === 'video' ? '网页' : '视频'}
-        </Button>
-      )}
-    </div>
+    run.status === 'queued' || run.status === 'running' ? (
+      <div className="qc-composer flex items-end gap-1 px-2 py-1.5" data-qc="run-note-box">
+        <label htmlFor="qc-run-note" className="sr-only">还想改什么</label>
+        <textarea id="qc-run-note" rows={1} value={note} onChange={e => setNote(e.target.value)} data-qc="run-note-input"
+          onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void sendNote(); } }}
+          placeholder={run.trial?.status === 'ready' ? '试看哪里不满意？说一句，会用在后面的幕上' : '还想改什么？会用在还没做好的部分'}
+          className="block min-h-[40px] w-full resize-none bg-transparent px-2.5 py-2 text-[14px] max-md:min-h-[44px] max-md:text-base leading-6 text-token-primary outline-none placeholder:text-token-muted" />
+        <button type="button" data-qc="run-note-send" aria-label="发给快速创作" disabled={!note.trim() || noteBusy} onClick={() => void sendNote()}
+          className="qc-face qc-face-send relative mb-1 inline-flex shrink-0 items-center justify-center">
+          {noteBusy ? <MapSpinner size={13} /> : <ArrowUp size={16} strokeWidth={2.4} />}
+        </button>
+      </div>
+    ) : (
+      <div className="flex items-center justify-end gap-2 px-1">
+        {run.status === 'failed' ? (
+          <span className="text-[12px] text-token-muted">已完成的部分都已保存，也可以稍后在「我的作品」里继续。</span>
+        ) : (
+          <Button size="sm" variant="ghost" className="max-md:min-h-11" data-qc="redo-other" onClick={() => { setAttachments(run.attachments.filter(a => a.status === 'ready')); setAsk(run.ask); setKind(run.kind === 'video' ? 'web' : 'video'); setTemplateId(run.templateId); setParams({}); setPane('chat'); }}>
+            用这份稿件做{run.kind === 'video' ? '网页' : '视频'}
+          </Button>
+        )}
+      </div>
+    )
   );
 
   /* ---------- 右栏 ---------- */

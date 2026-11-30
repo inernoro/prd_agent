@@ -80,7 +80,7 @@ const rows = [
   ['A-18', null, 'attachment-review', 'screenshot', D, '发送后资料收在你的消息气泡里（两张资料卡 + 「全部 N 份」），点开在右栏按类型回看原文，可回到预览', '右栏出现资料分组列表与原文，顶部有「回到预览」'],
   ['A-19', null, 'queued', 'human', D, '提交后确认稿件和要求已保存，说明离开也会继续', '进度下方一行写「已保存，可以离开，做好了会通知你」'],
   ['A-20', null, 'queued', 'screenshot', D, '排队写清楚：第几位、前面几个人、预计多久开始；先说明为什么要等（团队同时生成的上限满了，与稿件和操作无关），再列出正在生成的是谁、各自还要多久，排在前面的是谁、各自预计何时开始，最后是你自己', '排队卡写「排队中 · 第 4 位」「前面还有 3 人，预计 38 分钟后开始」；原因一句；正在生成 4 / 4 列出林夏、周远、陈一帆、宋知与各自还需；排在你前面列出何岚、林夏、周远与预计开始；最后一行「你」高亮'],
-  ['A-21', null, 'generating', 'screenshot', D, '生成中只说重点：一行大字写正在做什么（阶段名不超过四个字），一行写这一步的具体进展，右侧写还需多久，下面一条总进度；各阶段、计时与预计依据收在「过程」里', '配音阶段大字「正在配音」，下一行「正在为第 3 / 6 幕配旁白」，右侧「还需约 18 分钟」；展开「过程」才看到各阶段与预计依据；标题里不出现模型调用次数等内部信息'],
+  ['A-21', null, 'generating', 'screenshot', D, '生成中只说重点，同时管好预期：一行大字写正在做什么（阶段名不超过四个字），右侧写还需多久；第二行写这一步的具体进展与已用时间、预计几点好；下面一条总进度；各阶段、计时与预计依据收在「过程」里', '配音阶段大字「正在配音」，右侧「还需约 18 分钟」；下一行左边「正在为第 3 / 6 幕配旁白」、右边「已用 22:00 · 预计 HH:MM 好」（已用与预计完成都写）；排队写「约 n 分钟后开始」与「已等 x 分钟 · 预计 HH:MM 开始」；展开「过程」才看到各阶段与预计依据；标题里不出现模型调用次数等内部信息'],
   ['A-22', null, 'generating', 'screenshot', D, '生成中右栏是作品本身在生长：当前这一幕放大显示（配音中带声波与正在配的字幕），下方分镜胶片逐幕亮起，区分正在画、待配音、配音中、已完成、没有完成', '右栏大画面为第 3 幕并标「配音中」，下方 6 幕各带状态，当前幕描边'],
   ['A-23', null, 'works', 'human', D, '离开后在作品列表看到任务仍在进行，点它回到同一个任务', '作品列表第一组是进行中的任务，点开回到 ?run=<编号> 的同一任务'],
   ['A-24', null, 'failed-scene', 'screenshot', D, '单幕失败只标出失败的那一幕，写明已保存的内容，主按钮只重做这一幕', '第 4 幕红框；失败卡写「已保存：原稿与要求、6 幕分镜与画面、其余旁白」，主按钮「重试第 4 幕」'],
@@ -119,17 +119,18 @@ const rows = [
   ['A-57', null, 'export-progress', 'human', D, '服务器不渲染视频：成片是能播放的网页（画面代码 + 配音），播放与导出都在用户浏览器里；完成卡写实际时长与目标；「导出 MP4 文件」显示帧数进度、已用与还需时间、保持前台的提醒，可取消，完成后可下载；发布到网页托管发布的是能播放的网页（约几 MB），不传视频文件', '点「导出 MP4 文件」后出现「正在用你的浏览器合成 MP4」、第 x / 2,304 帧、还需时间与「保持这个页面在前台」；完成后写「已导出 需求评审的三个习惯.mp4」并可下载；发布按钮旁写「发布的是能播放的网页（约 2 MB），不传视频文件」'],
   ['A-58', null, 'export-unsupported', 'human', D, '浏览器不能本机合成时（没有 WebCodecs，或 H.264 与 VP9 都编不了）说明原因并给两条路：换电脑上的 Chrome / Edge / Safari 打开这一页，或请服务器代为导出（排队，作为兜底）', '没有 WebCodecs 时写「这个浏览器不能在本机合成视频」并给「请服务器导出」；点它后写「已交给服务器导出：前面还有 2 个，预计 12 分钟后可以下载」'],
   ['A-59', null, 'trial-ready', 'human', D, '先试看再做完：3 分钟及以上默认先只做片头和第 1 幕（带配音），约占整片一成的时间；做好后在右边播放，满意就从断点接着做完（试看的两幕沿用），不满意回去换风格或改要求；等确认时任务暂停、不占排队名额；时长与风格面板和分镜脚本卡都能开关', 'trial-ready 左栏写「试看好了：片头和第 1 幕（约 28 秒）」与「满意，继续做完」「不满意，回去换风格或改要求」，右栏标题「试看」并能播放；点「满意，继续做完」后写「试看已确认，接着做剩下的 11 幕」；放入示例稿件（约 3 分钟）时面板里「先试看」默认开，改成约 1 分钟后默认关'],
+  ['A-60', null, 'generating', 'human', D, '生成中可以补一句要求：任务页底部是一个小输入框（不是「离开」按钮）；服务端判断能用在哪些还没做好的幕上并如实回复，做好的不重做；排队中补的要求整支照做', 'generating 底部输入框写「还想改什么？会用在还没做好的部分」；配音到第 3 幕时说「结尾加一句口号」，回复「收到，会用在第 3–6 幕；第 1–2 幕已经做好，不重做」'],
 ];
 
 /* 关键操作：CDS 交接检查按 handoff.cases 实际执行 */
-const INTERACTIVE = new Set(['A-12', 'A-15', 'A-17', 'A-18', 'A-19', 'A-20', 'A-23', 'A-24', 'A-25', 'A-26', 'A-27', 'A-29', 'A-30', 'A-32', 'A-33', 'A-39', 'A-40', 'A-41', 'A-42', 'A-43', 'A-44', 'A-45', 'A-47', 'A-48', 'A-49', 'A-51', 'A-52', 'A-53', 'A-54', 'A-55', 'A-56', 'A-57', 'A-58', 'A-59']);
+const INTERACTIVE = new Set(['A-12', 'A-15', 'A-17', 'A-18', 'A-19', 'A-20', 'A-23', 'A-24', 'A-25', 'A-26', 'A-27', 'A-29', 'A-30', 'A-32', 'A-33', 'A-39', 'A-40', 'A-41', 'A-42', 'A-43', 'A-44', 'A-45', 'A-47', 'A-48', 'A-49', 'A-51', 'A-52', 'A-53', 'A-54', 'A-55', 'A-56', 'A-57', 'A-58', 'A-59', 'A-60']);
 /* 覆盖维度（CDS 六维）：每条验收项归一个维度，缺规则的维度在 risks 里写风险与理由 */
 const DIM = {
   compatibility: ['A-01', 'A-02', 'A-03', 'A-06', 'A-35', 'A-36', 'A-37', 'A-58'],
   security: ['A-10', 'A-46'],
   operations: ['A-07', 'A-08', 'A-23'],
   performance: ['A-16', 'A-20', 'A-34', 'A-57', 'A-59'],
-  correctness: ['A-12', 'A-13', 'A-15', 'A-17', 'A-24', 'A-25', 'A-26', 'A-27', 'A-29', 'A-30', 'A-32', 'A-33', 'A-39', 'A-41', 'A-42', 'A-44', 'A-45', 'A-48', 'A-50', 'A-51', 'A-52', 'A-53', 'A-54', 'A-56'],
+  correctness: ['A-12', 'A-13', 'A-15', 'A-17', 'A-24', 'A-25', 'A-26', 'A-27', 'A-29', 'A-30', 'A-32', 'A-33', 'A-39', 'A-41', 'A-42', 'A-44', 'A-45', 'A-48', 'A-50', 'A-51', 'A-52', 'A-53', 'A-54', 'A-56', 'A-60'],
 };
 const dimensionOf = id => Object.entries(DIM).find(([, ids]) => ids.includes(id))?.[0] ?? 'experience';
 const acceptance = rows.map(([id, ruleId, screenId, how, slots, rule, expected, extra]) => ({ id, ...(ruleId ? { ruleId } : {}), screenId, how, slots, rule, expected, dimension: dimensionOf(id), ...(extra ?? {}), ...(INTERACTIVE.has(id) ? { interaction: true } : {}) }));
@@ -283,13 +284,17 @@ const cases = [
     { action: 'expect', selector: '[data-qc=attachment-tray]', check: 'attribute', attribute: 'data-failed-count', equals: '0' },
     { action: 'expect', selector: '[data-att-id=att-doc-habits]', check: 'attribute', attribute: 'data-att-status', sameAs: 'habits' },
   ] },
-  { id: 'leave-and-return', title: '排队中离开，从作品列表回到同一任务', screenId: 'queued', theme: 'light', ruleIds: ['A-23'], steps: [
+  { id: 'leave-and-return', title: '排队中补一句要求，再去作品列表、回到同一任务（要求还在）', screenId: 'queued', theme: 'light', ruleIds: ['A-23', 'A-60'], steps: [
     { action: 'remember', selector: '[data-qc-ready]', check: 'attribute', attribute: 'data-run-id', as: 'task' },
-    { action: 'click', selector: '[data-qc=leave]' },
+    { action: 'fill', selector: '[data-qc=run-note-input]', value: '第 3 幕换成客户案例' },
+    { action: 'click', selector: '[data-qc=run-note-send]' },
+    { action: 'expect', selector: '[data-qc=run-note-reply]', check: 'visible' },
+    { action: 'click', selector: '[data-qc=works-link]' },
     { action: 'expect', selector: '[data-qc=works]', check: 'visible' },
     { action: 'click', selector: '[data-qc=works] [data-run-id=run-queued]' },
     { action: 'expect', selector: '[data-qc-ready]', check: 'attribute', attribute: 'data-run-id', sameAs: 'task' },
     { action: 'expect', selector: '[data-qc=queue-card]', check: 'visible' },
+    { action: 'expect', selector: '[data-qc=run-note-reply]', check: 'visible' },
   ] },
   { id: 'retry-failed-scene', title: '单幕配音失败只重做这一幕，其余幕保留，任务回到配音阶段', screenId: 'failed-scene', theme: 'light', ruleIds: ['A-24'], steps: [
     { action: 'remember', selector: '[data-scene="1"]', check: 'attribute', attribute: 'data-scene-status', as: 'scene1' },

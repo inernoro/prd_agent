@@ -174,6 +174,8 @@ export interface QcRun {
   bundle?: QcPlayBundle;
   /** 试看：先做片头和第 1 幕，满意再做完 */
   trial?: QcTrial;
+  /** 生成过程中补的要求：只用在还没做好的部分，做好的不重做 */
+  notes?: QcRunNote[];
   keyPoints?: QcKeyPoint[];
   voice?: string;
   /** 成片媒体（视频产出完成后才有）：播放器直接播放它，字幕与重点随 currentTime 切换 */
@@ -277,6 +279,20 @@ export interface QcTrial {
   restScenes: number;
   /** 确认后预计还要多久（分钟，下限与上限） */
   restMin: [number, number];
+}
+
+/**
+ * 生成中补的一句要求。服务端判断它能用在哪些还没做好的幕（或网页的节）上，并如实回复；
+ * 已经做好的部分不重做，想改要等做完后从成片上改。
+ */
+export interface QcRunNote {
+  id: string;
+  text: string;
+  at: string;
+  /** 快速创作的回复：用在哪里、哪些不受影响 */
+  reply: string;
+  /** 会用在哪些幕上（视频） */
+  appliesTo?: number[];
 }
 
 /** 成片时长：自动（服务端按内容估算）或指定目标 */

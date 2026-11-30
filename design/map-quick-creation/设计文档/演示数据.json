@@ -1312,7 +1312,7 @@
      "key": "voice",
      "label": "配音",
      "status": "pending",
-     "detail": "正在为第 3 / 6 幕配旁白，字幕与旁白同步生成"
+     "detail": "正在为第 3 / 6 幕配旁白"
     },
     {
      "key": "compose",
@@ -1526,7 +1526,7 @@
      "key": "voice",
      "label": "配音",
      "status": "running",
-     "detail": "正在为第 3 / 6 幕配旁白，字幕与旁白同步生成",
+     "detail": "正在为第 3 / 6 幕配旁白",
      "progress": 42
     },
     {
@@ -1853,7 +1853,7 @@
      "key": "voice",
      "label": "配音",
      "status": "pending",
-     "detail": "正在为第 3 / 6 幕配旁白，字幕与旁白同步生成"
+     "detail": "正在为第 3 / 6 幕配旁白"
     },
     {
      "key": "compose",
@@ -2020,7 +2020,7 @@
      "key": "voice",
      "label": "配音",
      "status": "pending",
-     "detail": "正在为第 3 / 6 幕配旁白，字幕与旁白同步生成"
+     "detail": "正在为第 3 / 6 幕配旁白"
     },
     {
      "key": "compose",

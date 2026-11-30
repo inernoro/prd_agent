@@ -18,6 +18,14 @@ function clock(sec: number) {
   return h ? `${h}:${mmss}` : mmss;
 }
 
+/** 预计完成的钟点：今天写 HH:MM，跨天写「明天 HH:MM」 */
+function finishAt(remainSec: number) {
+  const now = new Date();
+  const t = new Date(now.getTime() + remainSec * 1000);
+  const hm = `${String(t.getHours()).padStart(2, '0')}:${String(t.getMinutes()).padStart(2, '0')}`;
+  return t.getDate() === now.getDate() ? hm : `明天 ${hm}`;
+}
+
 /** 排队看板里的分钟数：只写到分钟，不足 1 分钟写「1 分钟内」 */
 function mins(sec: number) {
   const m = Math.round(sec / 60);
@@ -52,8 +60,9 @@ export function QueueCard({ run }: { run: QcRun }) {
     <section className="qc-rise" data-qc="queue-card" data-position={q.position}>
       <div className="flex items-baseline justify-between gap-3">
         <div className="text-[20px] font-semibold tracking-tight text-token-primary">排队中 · 第 {q.position} 位</div>
-        <div className="shrink-0 text-[13px] tabular-nums text-token-secondary">约 {mins(q.startInSec)}后开始</div>
+        <div className="shrink-0 text-right text-[13px] tabular-nums text-token-primary" data-qc="queue-start">约 {mins(q.startInSec)}后开始</div>
       </div>
+      <div className="mt-1 text-right text-[13px] tabular-nums text-token-muted" data-qc="queue-waited">已等 {mins(run.elapsedSec)} · 预计 {finishAt(q.startInSec)} 开始</div>
       <p className="m-0 mt-1.5 text-[13px] leading-5 text-token-secondary" data-qc="queue-reason">
         团队同时最多生成 {q.capacity} 个，现在都在用，所以要等一等；这和你的稿件无关，轮到你会自动开始。
       </p>
@@ -152,11 +161,19 @@ export function RunProgress({ run }: { run: QcRun }) {
           {failed && <AlertTriangle size={18} className="shrink-0" style={{ color: 'var(--accent-fg-error)' }} aria-hidden />}
           <span className="truncate">{title}</span>
         </div>
-        <div className="shrink-0 text-[13px] tabular-nums text-token-secondary">
-          {failed ? `运行 ${formatDuration(run.elapsedSec)}后停下` : run.remainSec != null ? `还需${formatRemain(run.remainSec)}` : `已用 ${clock(run.elapsedSec)}`}
+        <div className="shrink-0 text-right text-[13px] tabular-nums text-token-primary" data-qc="run-remain">
+          {failed ? `运行 ${formatDuration(run.elapsedSec)}后停下` : run.remainSec != null ? `还需${formatRemain(run.remainSec)}` : '正在估算'}
         </div>
       </div>
-      {current?.detail && !failed && <div className="mt-1 truncate text-[13px] text-token-secondary">{current.detail}</div>}
+      <div className="mt-1 flex items-baseline justify-between gap-3 text-[13px]">
+        <span className="min-w-0 truncate text-token-secondary">{!failed && current?.detail}</span>
+        {/* 已用与预计完成都写出来：等多久、什么时候好，一眼能对上 */}
+        {!failed && (
+          <span className="shrink-0 tabular-nums text-token-muted" data-qc="run-elapsed">
+            已用 {clock(run.elapsedSec)}{run.remainSec != null && <> · 预计 {finishAt(run.remainSec)} 好</>}
+          </span>
+        )}
+      </div>
       <div className="mt-3 h-1 overflow-hidden rounded-full bg-[var(--bg-tertiary)]" role="progressbar" aria-valuenow={overall} aria-valuemin={0} aria-valuemax={100} aria-label="总进度">
         <div className={cn('h-full rounded-full transition-[width] duration-700', failed ? '' : 'qc-bar-live')} style={{ width: `${Math.max(4, overall)}%`, ...(failed ? { background: 'var(--accent-fg-error)' } : {}) }} />
       </div>
