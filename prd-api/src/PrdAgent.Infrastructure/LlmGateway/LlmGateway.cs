@@ -830,6 +830,14 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
         CancellationToken ct = default)
         => StreamCoreAsync(request, null, ct);
 
+    internal static int StreamFirstOutputTimeoutSeconds(GatewayRequest request, int defaultSeconds)
+    {
+        // 快速创作在等待模型初稿时会立即向用户返回进度。本调用方允许长分镜多等一段，仍受整轮预算约束。
+        var firstOutputSeconds = request.AppCallerCode == AppCallerRegistry.Admin.WebHosting.QuickCreationBrief
+            ? 60 : defaultSeconds;
+        return Math.Min(firstOutputSeconds, request.TimeoutSeconds > 0 ? request.TimeoutSeconds : 120);
+    }
+
     private static int ReadPhysicalOutputCap(JsonObject body)
         => new[] { "max_tokens", "max_completion_tokens", "max_output_tokens" }
             .Select(name => body[name] is { } node && TryReadInt(node, out var value) && value > 0 ? value : int.MaxValue)
@@ -858,8 +866,7 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
         var callerCancellation = ct;
         using var deadline = CreateRequestDeadline(ct, request.TimeoutSeconds);
         ct = deadline.Token;
-        using var firstByteDeadline = CreateRequestDeadline(ct, Math.Min(_firstByteTimeoutSeconds,
-            request.TimeoutSeconds > 0 ? request.TimeoutSeconds : 120));
+        using var firstByteDeadline = CreateRequestDeadline(ct, StreamFirstOutputTimeoutSeconds(request, _firstByteTimeoutSeconds));
         var startedAt = DateTime.UtcNow;
         string? logId = null;
         DateTime? firstByteAt = null;
