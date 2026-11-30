@@ -76,7 +76,7 @@ export default function LearningCenterPage() {
         </dl>
 
         <section className="mt-12" aria-label="课程">
-          <div className="flex items-baseline gap-3 mb-6"><h2 className="t-l">课程</h2><span className="t-s t-mute">成体系地学一项技能，视频、PDF 教材、图文任选，配动手练习</span></div>
+          <div className="flex items-baseline gap-3 mb-6"><h2 className="t-l">课程</h2><span className="t-s t-mute">成体系地学一项技能，视频、PDF 教材、图文任选，每课跟着做</span></div>
           <CourseShelf />
         </section>
 

@@ -17,7 +17,9 @@ export interface CourseSummary {
   /** 试运行：真人验收前为 true，学习中心课程卡显示「试运行」 */
   wip?: boolean;
   coverUrl?: string;
-  progress: { lessonsDone: number; practicesDone: number; nextLessonId?: string; nextLessonTitle?: string };
+  progress: { lessonsDone: number; stepsDone: number; stepsTotal: number; nextLessonId?: string; nextLessonTitle?: string };
+  /** 由教程智能体生成时的作者与模板 */
+  origin?: { author: string; template: string };
 }
 
 export interface VideoChapter { atSec: number; title: string }
@@ -67,19 +69,10 @@ export interface Lesson {
   media: { video?: VideoMedia; pdf?: PdfMedia; article?: ArticleMedia };
   /** 没有某种材料时的原因，按材料类型给出（例如本课没有视频，图文已覆盖） */
   missingReason?: Partial<Record<LessonMediaKind, string>>;
-  practiceIds: string[];
-}
-
-export interface PracticeSummary {
-  id: string;
-  title: string;
-  skill: PracticeSkill;
-  minutes: number;
-  summary: string;
-  lessonIds: string[];
-  status: 'todo' | 'doing' | 'done';
-  /** 进行中时，回来能续上 */
-  runId?: string;
+  /** 跟着做：每课末尾的操作步骤 */
+  steps: TutorialStep[];
+  /** 已完成的步骤编号（服务端保存） */
+  stepsDone: string[];
 }
 
 export interface Course {
@@ -89,51 +82,28 @@ export interface Course {
   wip?: boolean;
   outcomes: string[];
   lessons: Lesson[];
-  practices: PracticeSummary[];
+  origin?: { author: string; template: string };
+  /** 发布前预览 */
+  draftId?: string;
 }
 
-/* ---------------- 练习 ---------------- */
+/* ---------------- 跟着做 ---------------- */
 
-export interface CodeFile { path: string; lang: string; lines: string[] }
-
-export type PracticeSubject =
-  | { kind: 'code'; files: CodeFile[] }
-  | { kind: 'visual'; baselineUrl: string; actualUrl: string; viewport: string; theme: string };
-
-export interface Practice {
+export interface TutorialStep {
   id: string;
-  courseId: string;
   title: string;
-  skill: PracticeSkill;
-  minutes: number;
-  scenario: string;
-  /** 交付时要满足的条件 */
-  acceptance: string[];
-  /** 你要练的判断 */
-  focus: string;
-  agentLabel: string;
-  subject: PracticeSubject;
-}
-
-export type FindingSeverity = 'P0' | 'P1' | 'P2';
-
-export interface Finding {
-  id: string;
-  severity: FindingSeverity;
-  title: string;
-  /** 代码类：文件与行号；视觉类：截图上的区域（百分比） */
-  location: { file?: string; line?: number; region?: { x: number; y: number; w: number; h: number } };
-  evidence: string;
-  suggestion: string;
-  /** 采纳后要应用的修复（代码类为 diff 行） */
-  fix?: string[];
+  /** 做什么 */
+  instruction: string;
+  /** 做完应该看到什么 */
+  expected: string;
+  /** 给智能体的话：学员一键复制，粘贴给自己的智能体代劳；花括号里是要替换的内容 */
+  agentPrompt?: string;
 }
 
 export type RunStageStatus = 'waiting' | 'running' | 'done' | 'failed';
 
 export interface AgentRun {
   id: string;
-  purpose: 'review' | 'retest';
   status: 'queued' | 'running' | 'done' | 'failed';
   stages: { key: string; label: string; status: RunStageStatus; detail?: string }[];
   progress: number;
@@ -145,28 +115,78 @@ export interface AgentRun {
   failure?: { message: string; retryable: boolean };
 }
 
-export type Decision = 'accept' | 'reject';
-
-export interface RetestResult {
-  passed: boolean;
-  checks: { name: string; status: 'pass' | 'fail'; message?: string }[];
-  /** 判断出错时，逐条告诉学员错在哪 */
-  feedback: { findingId: string; message: string }[];
-  summary: string;
+/** 贴回结果后，智能体对照「做完应该看到」给出的结论 */
+export interface StepCheck {
+  id: string;
+  run: AgentRun;
+  verdict?: 'pass' | 'needs-work';
+  notes?: string;
 }
 
-export interface PracticeRun {
+/* ---------------- 教程智能体（作者侧） ---------------- */
+
+export interface TutorialTemplate {
   id: string;
-  practiceId: string;
-  step: 'brief' | 'review' | 'triage' | 'retest' | 'deliver' | 'done';
-  attempt: number;
+  name: string;
+  summary: string;
+  /** 一句话说明结构，例如「3–5 课，每课：说明 + 跟着做 5–8 步」 */
+  structure: string;
+}
+
+export interface TutorialSource {
+  id: string;
+  kind: 'upload' | 'paste' | 'knowledge' | 'sample';
+  name: string;
+  meta: string;
+  status: 'ready' | 'failed';
+  error?: string;
+}
+
+export interface TutorialFormats { pdf: boolean; video: boolean }
+
+export interface OutlineLesson {
+  id: string;
+  title: string;
+  goal: string;
+  stepTitles: string[];
+}
+
+export type LessonPart = 'article' | 'steps' | 'pdf' | 'video';
+
+export interface LessonGeneration {
+  lessonId: string;
+  title: string;
+  status: RunStageStatus;
+  parts: { kind: LessonPart; status: RunStageStatus | 'skipped'; detail?: string }[];
+}
+
+export interface TutorialDraft {
+  id: string;
+  title: string;
+  templateId: string;
+  templateName: string;
+  sources: TutorialSource[];
+  formats: TutorialFormats;
+  status: 'outlining' | 'outline' | 'generating' | 'ready' | 'published';
+  outline: OutlineLesson[];
+  /** 拟大纲或整体生成的运行记录 */
   run?: AgentRun;
-  findings: Finding[];
-  decisions: Record<string, Decision>;
-  reasons: Record<string, string>;
-  retest?: RetestResult;
-  delivery?: { note: string; submittedAt?: string };
-  /** 服务端按本次判断与复测生成的交付说明草稿 */
-  deliveryDraft?: string;
-  outcome?: { xp: number; timeline: { at: string; text: string }[] };
+  lessons?: LessonGeneration[];
+  /** 生成完成后可预览、发布后可学习的课程 */
+  courseId?: string;
+  publishedAt?: string;
+  stats?: { learners: number; finished: number; stuckAt?: string };
+}
+
+export interface TutorialListItem {
+  id: string;
+  title: string;
+  templateName: string;
+  status: TutorialDraft['status'];
+  lessonCount: number;
+  updatedAt: string;
+  draftId?: string;
+  courseId?: string;
+  stats?: TutorialDraft['stats'];
+  generating?: { done: number; total: number };
 }

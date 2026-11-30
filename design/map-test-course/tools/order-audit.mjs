@@ -19,7 +19,7 @@ export async function audit(page) {
     while (tw.nextNode()) {
       const n = tw.currentNode; const t = n.textContent.trim();
       if (!t || t.length > 30) continue;
-      const el = n.parentElement; if (!vis(el) || el.closest('[data-lc=transcript], .lc-log')) continue;
+      const el = n.parentElement; if (!vis(el) || el.closest('[data-lc=transcript], .lc-log, [data-order-prose]')) continue;
       const inCtl = el.closest('button, a, [role=tab], [role=radio]');
       const meta = parseFloat(getComputedStyle(el).fontSize) <= 14;
       if (!inCtl && !meta) continue;

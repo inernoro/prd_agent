@@ -1,8 +1,8 @@
 /* 原型运行环境（只用于原型，不进源码差异）。
  * CDS 预览容器是不透明源：访问 localStorage / sessionStorage 会抛错、不能发网络请求。
- * 这里先装内存存储，再把 fetch 换成模拟服务端（课程进度、练习 Run 按时间推进、判定在「服务端」完成）。 */
-import type { AgentRun, Course, Decision, PracticeRun, RetestResult } from '@/pages/learning-course/types';
-import { COURSE_ID, initialCourse, practiceFindings, practices, retestChecks, runStages, summaryOf } from './fixtures';
+ * 这里先装内存存储，再把 fetch 换成模拟服务端：课程进度与跟着做、贴回结果核对、教程草稿的拟大纲 / 逐课生成 / 发布，都按时间推进。 */
+import type { AgentRun, Course, LessonGeneration, OutlineLesson, StepCheck, TutorialDraft, TutorialListItem, TutorialSource } from '@/pages/learning-course/types';
+import { COURSE_ID, draftSeeds, initialCourse, kbCourse, sourceLibrary, summaryOf, templates } from './fixtures';
 
 class MemStorage {
   private m = new Map<string, string>();
@@ -20,133 +20,109 @@ for (const k of ['localStorage', 'sessionStorage']) {
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 const ok = (data: unknown) => json({ success: true, data, error: null });
 const fail = (message: string, code = 'NOT_FOUND') => json({ success: false, data: null, error: { code, message } });
-
+const MODEL = { model: 'anthropic/claude-sonnet-4.5', platform: 'OpenRouter' };
 /* 演示时间压缩：原型里 1 秒按真实 8 秒显示 */
 const SCALE = 8;
-const MODEL = { model: 'anthropic/claude-sonnet-4.5', platform: 'OpenRouter' };
-const clock = () => new Date().toTimeString().slice(0, 5);
+const now = () => Date.now();
+const clockText = () => new Date().toTimeString().slice(0, 5);
 
-const course: Course = initialCourse();
+/* ---------- 课程 ---------- */
+const courses = new Map<string, Course>([[COURSE_ID, initialCourse()], ['kb-team-docs', kbCourse()]]);
+const published = new Set<string>([COURSE_ID]);
 
-type State = {
-  id: string; practiceId: string; attempt: number;
-  phase: 'brief' | 'review' | 'review-failed' | 'triage' | 'retest' | 'deliver' | 'done';
-  startedAt: number; frozenAt?: number;
-  decisions: Record<string, Decision>; reasons: Record<string, string>;
-  retest?: RetestResult; note?: string; submittedAt?: string; timeline: { at: string; text: string }[];
-};
-const runs = new Map<string, State>();
-let seq = 0;
-
-function evaluate(s: State): RetestResult {
-  const all = practiceFindings[s.practiceId];
-  const wrong = new Map<string, string>();
-  for (const f of all) {
-    const d = s.decisions[f.id];
-    if (f.truth.decision === 'either') continue;
-    if (d !== f.truth.decision) wrong.set(f.id, (d === 'accept' ? f.truth.wrongAccept : f.truth.wrongReject) ?? '这条判断和复测结果不一致。');
-  }
-  const checks = retestChecks[s.practiceId].map(c => {
-    const bad = c.dependsOn.find(id => wrong.has(id));
-    return bad ? { name: c.name, status: 'fail' as const } : { name: c.name, status: 'pass' as const, message: c.okMessage };
-  });
-  const passed = wrong.size === 0;
-  return {
-    passed, checks,
-    feedback: [...wrong].map(([findingId, message]) => ({ findingId, message })),
-    summary: passed ? '所有检查通过，修复只覆盖了被证实的问题。' : `${wrong.size} 条判断和复测结果不一致，对应的检查没有通过。`,
-  };
-}
-
-function stagesAt(defs: [string, string, number][], t: number, failAt?: number) {
-  let acc = 0;
-  const total = defs.reduce((s, d) => s + d[2], 0);
-  const stages = defs.map(([key, label, dur], i) => {
-    const start = acc; acc += dur;
-    if (failAt != null && i === failAt) return { key, label, status: 'failed' as const, detail: '上游模型 30 秒没有响应' };
-    if (failAt != null && i > failAt) return { key, label, status: 'waiting' as const };
-    return { key, label, status: t >= acc ? 'done' as const : t >= start ? 'running' as const : 'waiting' as const };
-  });
+function stagesAt(defs: [string, string, number][], t: number) {
+  let acc = 0; const total = defs.reduce((s, d) => s + d[2], 0);
+  const stages = defs.map(([key, label, dur]) => { const start = acc; acc += dur; return { key, label, status: t >= acc ? 'done' as const : t >= start ? 'running' as const : 'waiting' as const }; });
   return { stages, total, progress: Math.min(99, Math.round((t / total) * 100)) };
 }
+function runAt(id: string, defs: [string, string, number][], t: number, basis: string): AgentRun {
+  const { stages, total, progress } = stagesAt(defs, t);
+  const done = t >= total;
+  return { id, status: done ? 'done' : 'running', stages, progress: done ? 100 : progress, elapsedSec: Math.round(Math.min(t, total) * SCALE), remainSec: done ? undefined : Math.max(5, Math.round((total - t) * SCALE)), estimateBasis: basis, model: MODEL };
+}
 
-function view(s: State): PracticeRun {
-  const now = s.frozenAt ?? (Date.now() - s.startedAt) / 1000;
-  const defs = runStages[s.practiceId];
-  const all = practiceFindings[s.practiceId];
-  const strip = ({ truth: _t, appearAt: _a, ...f }: (typeof all)[number]) => f;
-  const base: PracticeRun = { id: s.id, practiceId: s.practiceId, step: 'brief', attempt: s.attempt, findings: [], decisions: s.decisions, reasons: s.reasons };
+/* ---------- 贴回结果核对 ---------- */
+const checks = new Map<string, { startedAt: number; text: string; expected: string }>();
+const CHECK_STAGES: [string, string, number][] = [['read', '读取你贴回的结果', 0.8], ['compare', '对照「做完应该看到」', 1.2], ['verdict', '给出结论', 0.6]];
+function checkView(id: string): StepCheck {
+  const c = checks.get(id)!;
+  const run = runAt(id, CHECK_STAGES, (now() - c.startedAt) / 1000, '最近 50 次核对的中位数');
+  if (run.status !== 'done') return { id, run };
+  const enough = c.text.trim().length >= 30;
+  return { id, run, verdict: enough ? 'pass' : 'needs-work', notes: enough ? `你贴回的内容和预期一致：${c.expected}` : `预期是「${c.expected}」，你贴的内容还太短，看不出来。可以把智能体的完整回复贴进来再核对一次。` };
+}
 
-  if (s.phase === 'review' || s.phase === 'review-failed') {
-    const failed = s.phase === 'review-failed';
-    const { stages, total, progress } = stagesAt(defs.review, failed ? 4.2 : now, failed ? 1 : undefined);
-    if (!failed && now >= total) { s.phase = 'triage'; return view(s); }
-    const run: AgentRun = {
-      id: `${s.id}-review`, purpose: 'review', status: failed ? 'failed' : 'running', stages, progress,
-      elapsedSec: Math.round((failed ? 4.2 : now) * SCALE), remainSec: failed ? undefined : Math.max(5, Math.round((total - now) * SCALE)),
-      estimateBasis: '最近 30 次同类练习的中位数', model: MODEL,
-      failure: failed ? { message: '评审 Agent 这次没有在时限内返回（上游模型 30 秒无响应）。已保存这次练习，重新评审会从头开始，不会重复计费。', retryable: true } : undefined,
-    };
-    return { ...base, step: 'review', run, findings: all.filter(f => f.appearAt <= (failed ? 3.3 : now)).map(strip) };
+/* ---------- 教程草稿 ---------- */
+type DraftState = TutorialDraft & { startedAt: number; frozenAt?: number; failVideo?: Set<string>; createdBy: 'me' };
+const drafts = new Map<string, DraftState>();
+const OUTLINE_STAGES: [string, string, number][] = [['read', '读取资料', 1], ['plan', '按模板安排课程', 2.4], ['steps', '为每课列出跟着做的步骤', 1.2]];
+const partDur = { article: 0.8, steps: 0.6, pdf: 0.5, video: 1.4 } as const;
+
+function genLessons(d: DraftState, t: number): LessonGeneration[] {
+  let acc = 0;
+  return d.outline.map(l => {
+    const parts = (['article', 'steps', 'pdf', 'video'] as const).map(kind => {
+      const on = kind === 'pdf' ? d.formats.pdf : kind === 'video' ? d.formats.video : true;
+      if (!on) return { kind, status: 'skipped' as const };
+      const start = acc; acc += partDur[kind];
+      if (kind === 'video' && d.failVideo?.has(l.id) && t >= start) return { kind, status: 'failed' as const, detail: '快速创作这次没有在时限内返回（配音服务 10 分钟无响应）。' };
+      return { kind, status: t >= acc ? 'done' as const : t >= start ? 'running' as const : 'waiting' as const };
+    });
+    const active = parts.filter(p => p.status !== 'skipped');
+    const status = active.some(p => p.status === 'failed') ? 'failed' as const : active.every(p => p.status === 'done') ? 'done' as const : active.some(p => p.status === 'running' || p.status === 'done') ? 'running' as const : 'waiting' as const;
+    return { lessonId: l.id, title: l.title, status, parts };
+  });
+}
+function genTotal(d: DraftState) { return d.outline.length * (partDur.article + partDur.steps + (d.formats.pdf ? partDur.pdf : 0) + (d.formats.video ? partDur.video : 0)); }
+
+function draftView(d: DraftState): TutorialDraft {
+  const t = d.frozenAt ?? (now() - d.startedAt) / 1000;
+  if (d.status === 'outlining') {
+    const run = runAt(`${d.id}-outline`, OUTLINE_STAGES, t, '最近 30 次拟大纲的中位数');
+    if (run.status === 'done') { d.status = 'outline'; return draftView(d); }
+    const shown = Math.min(d.outline.length, Math.floor(Math.max(0, t - 1) / 0.8));
+    return { ...strip(d), run, outline: d.outline.slice(0, shown) };
   }
-  if (s.phase === 'triage') return { ...base, step: 'triage', findings: all.map(strip), retest: s.retest };
-  if (s.phase === 'retest') {
-    const { stages, total, progress } = stagesAt(defs.retest, now);
-    const done = now >= total;
-    if (done && !s.retest) s.retest = evaluate(s);
-    if (done && s.retest?.passed) { s.phase = 'deliver'; s.timeline.push({ at: clock(), text: '复测全部通过' }); return view(s); }
-    const run: AgentRun = {
-      id: `${s.id}-retest`, purpose: 'retest', status: done ? 'done' : 'running',
-      stages: done ? stages.map(x => ({ ...x, status: 'done' as const })) : stages, progress: done ? 100 : progress,
-      elapsedSec: Math.round(now * SCALE), remainSec: done ? undefined : Math.max(5, Math.round((total - now) * SCALE)),
-      estimateBasis: '本练习复测的固定用例耗时', model: MODEL,
-    };
-    return { ...base, step: 'retest', run, findings: all.map(strip), retest: done ? s.retest : undefined };
+  if (d.status === 'generating') {
+    const lessons = genLessons(d, t);
+    const total = genTotal(d);
+    const run = runAt(`${d.id}-gen`, [['gen', `逐课生成（${lessons.filter(l => l.status === 'done').length}/${lessons.length} 课完成）`, total]], t, d.formats.video ? '视频按快速创作最近 20 次中位数，其余按最近 30 次生成的中位数' : '最近 30 次生成的中位数');
+    run.stages = [
+      { key: 'gen', label: `逐课生成，已完成 ${lessons.filter(l => l.status === 'done').length}/${lessons.length} 课`, status: lessons.some(l => l.status === 'failed') && lessons.every(l => l.status === 'done' || l.status === 'failed') ? 'failed' : run.status === 'done' ? 'done' : 'running' },
+    ];
+    const finished = lessons.every(l => l.status === 'done' || l.status === 'failed');
+    if (finished && !lessons.some(l => l.status === 'failed') && !d.frozenAt) { d.status = 'ready'; d.lessons = lessons; d.courseId ??= 'kb-team-docs'; return draftView(d); }
+    if (finished) return { ...strip(d), status: 'ready', lessons };
+    return { ...strip(d), run, lessons };
   }
-  const draft = deliveryDraft(s);
-  if (s.phase === 'deliver') return { ...base, step: 'deliver', findings: all.map(strip), retest: s.retest, deliveryDraft: draft, delivery: s.note ? { note: s.note } : undefined };
-  if (s.phase === 'done') return { ...base, step: 'done', findings: all.map(strip), retest: s.retest, delivery: { note: s.note ?? draft, submittedAt: s.submittedAt }, outcome: { xp: 40, timeline: s.timeline } };
-  return base;
+  return strip(d);
+}
+function strip(d: DraftState): TutorialDraft {
+  const { startedAt: _s, frozenAt: _f, failVideo: _v, createdBy: _c, ...rest } = d;
+  if ((d.status === 'ready' || d.status === 'published') && !rest.lessons) rest.lessons = genLessons(d, 9999);
+  return rest;
+}
+function seed(id: string, title: string, templateId: string, status: DraftState['status'], outline: OutlineLesson[], patch: Partial<DraftState> = {}) {
+  const tpl = templates.find(x => x.id === templateId)!;
+  drafts.set(id, { id, title, templateId, templateName: tpl.name, sources: [sourceLibrary.sample], formats: { pdf: true, video: false }, status, outline, startedAt: now(), createdBy: 'me', ...patch });
+}
+seed('draft-test', '自动化测试实践', 'tpl-practice', 'published', draftSeeds.testOutline, { courseId: COURSE_ID, formats: { pdf: true, video: true }, publishedAt: '11 月 27 日', stats: { learners: 12, finished: 5, stuckAt: '第 2 课第 2 步' } });
+seed('draft-onboard', '新同事用 MAP 知识库整理团队文档', 'tpl-onboarding', 'ready', draftSeeds.kbOutline, { courseId: 'kb-team-docs' });
+seed('draft-ticket', '客服工单处理入门', 'tpl-onboarding', 'generating', draftSeeds.ticketOutline, { formats: { pdf: true, video: true }, frozenAt: 4.2, failVideo: new Set(['tk1']), sources: [sourceLibrary.knowledge] });
+seed('draft-weekly', '用周报智能体写周报', 'tpl-practice', 'outline', draftSeeds.weeklyOutline);
+seed('draft-defect', '提交一条好缺陷', 'tpl-training', 'outlining', draftSeeds.defectOutline, { frozenAt: 2.2 });
+
+function listItem(d: DraftState): TutorialListItem {
+  const v = draftView(d);
+  const doneLessons = (v.lessons ?? []).filter(l => l.status === 'done').length;
+  return { id: d.id, draftId: d.id, title: d.title, templateName: d.templateName, status: v.status, lessonCount: d.outline.length, updatedAt: d.status === 'published' ? d.publishedAt ?? '今天' : '今天', courseId: d.courseId, stats: d.stats, generating: v.status === 'generating' ? { done: doneLessons, total: d.outline.length } : undefined };
 }
 
-function deliveryDraft(s: State): string {
-  const all = practiceFindings[s.practiceId];
-  const p = practices[s.practiceId];
-  const accepted = all.filter(f => s.decisions[f.id] === 'accept');
-  const rejected = all.filter(f => s.decisions[f.id] === 'reject');
-  const checks = (s.retest?.checks ?? []).map(c => `  - ${c.name}${c.message ? `（${c.message}）` : ''}`).join('\n');
-  return [
-    `能做什么：${p.acceptance.join('；')}。`,
-    `  采纳 ${accepted.length} 处：${accepted.map(f => f.title).join('；') || '无'}`,
-    `怎么证明：复测通过 ${s.retest?.checks.length ?? 0} 项`,
-    checks,
-    `还没做到什么：`,
-    ...rejected.map(f => `  - 未处理「${f.title}」：${s.reasons[f.id] || '已驳回'}`),
-    rejected.length ? '' : '  - 无',
-  ].filter(x => x !== '').join('\n');
-}
+/* ---------- 资料 ---------- */
+let seq = 0;
+const sources = new Map<string, TutorialSource>();
 
-function syncPractice(practiceId: string, status: 'doing' | 'done', runId: string) {
-  course.practices = course.practices.map(p => (p.id === practiceId ? { ...p, status: p.status === 'done' ? 'done' : status, runId: status === 'done' ? undefined : runId } : p));
-}
-
-/* 画面清单用的固定状态（冻结在某一刻，便于截图核对）；用户在其上操作后按真实流程推进 */
-function seed(id: string, practiceId: string, phase: State['phase'], patch: Partial<State> = {}) {
-  runs.set(id, { id, practiceId, attempt: 1, phase, startedAt: Date.now(), decisions: {}, reasons: {}, timeline: [{ at: '14:02', text: 'Agent 开始检查' }], ...patch });
-}
-seed('run-reviewing', 'p-review', 'review', { frozenAt: 5.1 });
-seed('run-review-failed', 'p-review', 'review-failed');
-seed('run-triage', 'p-review', 'triage', { decisions: { R1: 'accept' }, reasons: {} });
-seed('run-retest-failed', 'p-review', 'retest', { frozenAt: 99, decisions: { R1: 'accept', R2: 'accept', R3: 'accept', R4: 'reject' }, reasons: { R4: '属于风格偏好，不影响结果' } });
-seed('run-deliver', 'p-review', 'deliver', { decisions: { R1: 'accept', R2: 'accept', R3: 'reject', R4: 'reject' }, reasons: { R3: '前提不成立：函数没有共享状态', R4: '属于风格偏好，不影响结果' } });
-seed('run-done', 'p-review', 'done', { decisions: { R1: 'accept', R2: 'accept', R3: 'reject', R4: 'reject' }, reasons: { R3: '前提不成立：函数没有共享状态', R4: '属于风格偏好，不影响结果' }, submittedAt: '14:11',
-  timeline: [{ at: '14:02', text: 'Agent 开始评审' }, { at: '14:03', text: '报告 4 处意见' }, { at: '14:06', text: '采纳 2 处、驳回 2 处' }, { at: '14:07', text: '第 1 次复测未通过：误采纳了加锁建议' }, { at: '14:09', text: '改判后复测全部通过' }, { at: '14:11', text: '提交交付说明' }] });
-seed('run-visual-triage', 'p-visual', 'triage');
-seed('run-unit-triage', 'p-unit', 'triage', { decisions: { U1: 'accept', U2: 'accept' } });
-for (const s of runs.values()) if (s.phase === 'retest' || s.phase === 'deliver' || s.phase === 'done') { s.retest = evaluate(s); if (s.phase === 'retest') s.startedAt = Date.now() - 99000; }
-const deliverSeed = runs.get('run-deliver')!; deliverSeed.retest = evaluate(deliverSeed);
-
-/* 学习中心原有的短教程进度（与服务端 /api/daily-tips/progress 同形） */
+/* ---------- 学习中心原有的短教程进度（与 /api/daily-tips/progress 同形） ---------- */
 const tutorialProgress = {
   total: 6, learned: 2, xp: 120, level: 2, levelName: '熟手', xpToNext: 80, levelFloorXp: 100, nextLevelXp: 200,
   items: [
@@ -167,60 +143,84 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
   if (/user-preferences\/?$/.test(path)) return ok({ navOrder: [], navHidden: [], defaultNavOrder: [], defaultNavHidden: [] });
   if (path.endsWith('/daily-tips/progress')) return ok(tutorialProgress);
   if (path.endsWith('/daily-tips/visible')) return ok({ items: [] });
-  if (!path.startsWith('/api/learning')) return ok(null);
 
-  if (path === '/api/learning/courses') return ok({ items: [summaryOf(course)] });
-  const progress = path.match(/^\/api\/learning\/courses\/([^/]+)\/lessons\/([^/]+)\/progress$/);
-  if (progress && method === 'PUT') {
-    const lesson = course.lessons.find(l => l.id === progress[2]);
+  /* ----- 学员侧 ----- */
+  if (path === '/api/learning/courses') return ok({ items: [...published].map(id => summaryOf(courses.get(id)!)) });
+  let m = path.match(/^\/api\/learning\/courses\/([^/]+)\/lessons\/([^/]+)\/progress$/);
+  if (m && method === 'PUT') {
+    const lesson = courses.get(m[1])?.lessons.find(l => l.id === m![2]);
     if (!lesson) return fail('没有找到这一课');
     if (body.media === 'video' && lesson.media.video && typeof body.positionSec === 'number') lesson.media.video.resumeAtSec = body.positionSec;
     if (body.media === 'pdf' && lesson.media.pdf && body.page) lesson.media.pdf.lastPage = body.page;
-    if (body.completed) {
+    return ok({ status: lesson.status === 'done' ? 'done' : 'current' });
+  }
+  m = path.match(/^\/api\/learning\/courses\/([^/]+)\/lessons\/([^/]+)\/steps\/([^/]+)\/checks$/);
+  if (m && method === 'POST') {
+    const step = courses.get(m[1])?.lessons.find(l => l.id === m![2])?.steps.find(s => s.id === m![3]);
+    if (!step) return fail('没有找到这一步');
+    seq += 1; const id = `chk-${seq}`;
+    checks.set(id, { startedAt: now(), text: String(body.result ?? ''), expected: step.expected });
+    return ok(checkView(id));
+  }
+  m = path.match(/^\/api\/learning\/step-checks\/([^/]+)$/);
+  if (m) return checks.has(m[1]) ? ok(checkView(m[1])) : fail('没有找到这次核对');
+  m = path.match(/^\/api\/learning\/courses\/([^/]+)\/lessons\/([^/]+)\/steps\/([^/]+)$/);
+  if (m && method === 'PUT') {
+    const course = courses.get(m[1]); const lesson = course?.lessons.find(l => l.id === m![2]);
+    if (!course || !lesson || !lesson.steps.some(s => s.id === m![3])) return fail('没有找到这一步');
+    lesson.stepsDone = body.done ? [...new Set([...lesson.stepsDone, m[3]])] : lesson.stepsDone.filter(x => x !== m![3]);
+    if (lesson.stepsDone.length === lesson.steps.length) {
       lesson.status = 'done';
       const next = course.lessons.find(l => l.status === 'todo');
       if (next && !course.lessons.some(l => l.status === 'current')) next.status = 'current';
-    }
-    return ok({ status: lesson.status === 'done' ? 'done' : 'current' });
+    } else if (lesson.status === 'done') lesson.status = 'current';
+    return ok({ stepsDone: lesson.stepsDone, lessonStatus: lesson.status === 'done' ? 'done' : 'current' });
   }
-  const practice = path.match(/^\/api\/learning\/courses\/([^/]+)\/practices\/([^/]+)$/);
-  if (practice) return practices[practice[2]] ? ok(practices[practice[2]]) : fail('没有找到这个练习');
-  const courseMatch = path.match(/^\/api\/learning\/courses\/([^/]+)$/);
-  if (courseMatch) return courseMatch[1] === COURSE_ID ? ok(course) : fail('没有找到这门课程');
+  m = path.match(/^\/api\/learning\/courses\/([^/]+)$/);
+  if (m) return courses.has(m[1]) ? ok(courses.get(m[1])) : fail('没有找到这门课程');
 
-  if (path === '/api/learning/practice-runs' && method === 'POST') {
-    if (!practices[body.practiceId]) return fail('没有找到这个练习');
+  /* ----- 作者侧 ----- */
+  if (path === '/api/tutorial-agent/templates') return ok({ items: templates });
+  if (path === '/api/tutorial-agent/tutorials') {
+    return ok({ mine: [...drafts.values()].reverse().map(listItem), learnable: [...published].map(id => { const c = courses.get(id)!; return { id, courseId: id, title: c.title, templateName: c.origin?.template ?? '课程', status: 'published', lessonCount: c.lessons.length, updatedAt: c.origin ? `${c.origin.author}制作` : '' }; }) });
+  }
+  if (path === '/api/tutorial-agent/sources/upload' && method === 'POST') {
+    const file = init?.body instanceof FormData ? init.body.get('file') : null;
+    if (!(file instanceof File)) return fail('没有收到文件，请重新选择', 'INVALID_FORMAT');
     seq += 1;
-    const id = `run-live-${seq}`;
-    runs.set(id, { id, practiceId: body.practiceId, attempt: 1, phase: 'review', startedAt: Date.now(), decisions: {}, reasons: {}, timeline: [{ at: clock(), text: 'Agent 开始检查' }] });
-    syncPractice(body.practiceId, 'doing', id);
-    return ok(view(runs.get(id)!));
+    const okType = /\.(md|txt|pdf|docx?)$/i.test(file.name);
+    const src: TutorialSource = okType && file.size > 0
+      ? { id: `src-${seq}`, kind: 'upload', name: file.name, meta: `${(file.size / 1024).toFixed(1)} KB`, status: 'ready' }
+      : { id: `src-${seq}`, kind: 'upload', name: file.name, meta: '未读取', status: 'failed', error: okType ? '文件是空的，换一个文件再试。' : '只支持 Markdown、TXT、PDF 和 Word 文档。' };
+    sources.set(src.id, src); return ok(src);
   }
-  const action = path.match(/^\/api\/learning\/practice-runs\/([^/]+)(?:\/(review|decisions|reopen|delivery))?$/);
-  if (!action) return ok(null);
-  const s = runs.get(action[1]);
-  if (!s) return fail('没有找到这次练习，可能已被重置');
-  const verb = action[2];
-  if (!verb) return ok(view(s));
-  if (verb === 'review') { Object.assign(s, { phase: 'review', startedAt: Date.now(), frozenAt: undefined }); return ok(view(s)); }
-  if (verb === 'decisions') {
-    const all = practiceFindings[s.practiceId];
-    if (all.some(f => !body.decisions?.[f.id])) return fail('还有意见没有判断', 'INVALID_FORMAT');
-    Object.assign(s, { decisions: body.decisions, reasons: body.reasons ?? {}, phase: 'retest', startedAt: Date.now(), frozenAt: undefined, retest: undefined });
-    const acc = Object.values(s.decisions).filter(d => d === 'accept').length;
-    s.timeline.push({ at: clock(), text: `采纳 ${acc} 处、驳回 ${all.length - acc} 处，开始复测` });
-    return ok(view(s));
+  if (path === '/api/tutorial-agent/sources' && method === 'POST') {
+    seq += 1;
+    const src: TutorialSource = body.kind === 'paste' ? { id: `src-${seq}`, kind: 'paste', name: `粘贴的文字（${String(body.text).slice(0, 12)}…）`, meta: `粘贴 · ${String(body.text).length} 字`, status: 'ready' }
+      : { ...(body.kind === 'sample' ? sourceLibrary.sample : sourceLibrary.knowledge), id: `src-${seq}` };
+    sources.set(src.id, src); return ok(src);
   }
-  if (verb === 'reopen') {
-    s.timeline.push({ at: clock(), text: `第 ${s.attempt} 次复测未通过，回到判断` });
-    Object.assign(s, { phase: 'triage', attempt: s.attempt + 1, frozenAt: undefined });
-    return ok(view(s));
+  if (path === '/api/tutorial-agent/drafts' && method === 'POST') {
+    const tpl = templates.find(t => t.id === body.templateId);
+    if (!tpl) return fail('没有找到这个模板');
+    seq += 1; const id = `draft-live-${seq}`;
+    drafts.set(id, { id, title: body.title, templateId: tpl.id, templateName: tpl.name, sources: (body.sourceIds ?? []).map((s: string) => sources.get(s)).filter(Boolean), formats: body.formats, status: 'outlining', outline: draftSeeds.kbOutline.map(o => ({ ...o })), startedAt: now(), createdBy: 'me', courseId: undefined });
+    return ok(draftView(drafts.get(id)!));
   }
-  if (verb === 'delivery') {
-    Object.assign(s, { note: String(body.note ?? ''), phase: 'done', submittedAt: clock() });
-    s.timeline.push({ at: clock(), text: '提交交付说明' });
-    syncPractice(s.practiceId, 'done', s.id);
-    return ok(view(s));
+  m = path.match(/^\/api\/tutorial-agent\/drafts\/([^/]+)(?:\/(outline|generate|publish|lessons\/([^/]+)\/retry))?$/);
+  if (m) {
+    const d = drafts.get(m[1]);
+    if (!d) return fail('没有找到这份草稿，可能已被删除');
+    const verb = m[2];
+    if (!verb) return ok(draftView(d));
+    if (verb === 'outline') { d.outline = body.outline; return ok(draftView(d)); }
+    if (verb === 'generate') { Object.assign(d, { status: 'generating', startedAt: now(), frozenAt: undefined, lessons: undefined }); return ok(draftView(d)); }
+    if (verb.startsWith('lessons/')) { d.failVideo?.delete(m[3]); Object.assign(d, { status: 'generating', startedAt: now() - genTotal(d) * 1000 + 1500, frozenAt: undefined }); return ok(draftView(d)); }
+    if (verb === 'publish') {
+      if (d.courseId) published.add(d.courseId);
+      Object.assign(d, { status: 'published', publishedAt: `今天 ${clockText()}`, stats: { learners: 0, finished: 0 } });
+      return ok(draftView(d));
+    }
   }
   return ok(null);
 };

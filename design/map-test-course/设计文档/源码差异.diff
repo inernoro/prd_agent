@@ -1,31 +1,53 @@
 diff --git a/prd-admin/src/app/navRegistry.tsx b/prd-admin/src/app/navRegistry.tsx
 --- a/prd-admin/src/app/navRegistry.tsx
 +++ b/prd-admin/src/app/navRegistry.tsx
-@@ -92,6 +92,8 @@ const SpeechAgentCreatePage = lazy(() => import('@/pages/speech-agent').then(m =
+@@ -92,6 +92,10 @@ const SpeechAgentCreatePage = lazy(() => import('@/pages/speech-agent').then(m =
  const SpeechAgentEditorPage = lazy(() => import('@/pages/speech-agent').then(m => ({ default: m.SpeechAgentEditorPage })));
  const SpeechAgentPlayPage = lazy(() => import('@/pages/speech-agent').then(m => ({ default: m.SpeechAgentPlayPage })));
  const LearningCenterPage = lazy(() => import('@/pages/learning-center/LearningCenterPage'));
 +const LearningCoursePage = lazy(() => import('@/pages/learning-course/LearningCoursePage'));
-+const LearningPracticePage = lazy(() => import('@/pages/learning-course/LearningPracticePage'));
++const TutorialAgentPage = lazy(() => import('@/pages/learning-course/TutorialAgentPage'));
++const TutorialCreatePage = lazy(() => import('@/pages/learning-course/TutorialCreatePage'));
++const TutorialDraftPage = lazy(() => import('@/pages/learning-course/TutorialDraftPage'));
  const ModelLeaderboardPage = lazy(() => import('@/pages/model-leaderboard/ModelLeaderboardPage'));
  const BookshelfPage = lazy(() => import('@/pages/bookshelf/BookshelfPage'));
  const DataSyncPage = lazy(() => import('@/pages/data-sync/DataSyncPage'));
-@@ -478,6 +480,19 @@ export const NAV_REGISTRY: NavRegistryEntry[] = [
+@@ -478,6 +482,39 @@ export const NAV_REGISTRY: NavRegistryEntry[] = [
        tags: ['教程', '新手引导', '学习进度', '帮助'],
      },
    },
-+  // 课程（2026-11-27 设计稿 map/test-course）：挂在学习中心下的子页，不另进导航与命令面板。
-+  // 课程本身的「试运行」标记走课程数据的 wip 字段（学习中心课程卡显示「试运行」），
-+  // 真人在预览域名验收课程页与练习页后再把课程数据的 wip 去掉。
++  // 课程（设计稿 map/test-course）：挂在学习中心下的子页，不另进导航与命令面板。
 +  {
 +    path: '/learning-center/courses/:courseId',
 +    permission: 'access',
 +    element: shellGuarded('access', <LearningCoursePage />),
 +  },
++  // 教程智能体（设计稿 map/test-course V6）：选模板、给资料，先拟大纲再生成图文与跟着做步骤，发布到学习中心。
 +  {
-+    path: '/learning-center/courses/:courseId/practice/:practiceId',
++    path: '/tutorial-agent',
 +    permission: 'access',
-+    element: shellGuarded('access', <LearningPracticePage />),
++    element: shellGuarded('access', <TutorialAgentPage />),
++    nav: {
++      label: '教程智能体',
++      shortLabel: '教程',
++      description: '选模板、给资料，智能体先拟大纲再生成图文和跟着做的步骤，可选 PDF 与视频，发布到学习中心',
++      icon: 'BookOpenCheck',
++      section: 'toolbox',
++      appKey: 'tutorial-agent',
++      tags: ['教程', '课程', '培训', '跟着做', '学习中心'],
++      // 规则 #9：新功能先带 wip，等真人在预览域名验收过再转正式
++      wip: true,
++    },
++  },
++  {
++    path: '/tutorial-agent/new',
++    permission: 'access',
++    element: shellGuarded('access', <TutorialCreatePage />),
++  },
++  {
++    path: '/tutorial-agent/drafts/:draftId',
++    permission: 'access',
++    element: shellGuarded('access', <TutorialDraftPage />),
 +  },
    {
      path: '/bookshelf',
@@ -289,7 +311,7 @@ diff --git a/prd-admin/src/pages/learning-center/LearningCenterPage.tsx b/prd-ad
 -  );
 -}
 +        <section className="mt-12" aria-label="课程">
-+          <div className="flex items-baseline gap-3 mb-6"><h2 className="t-l">课程</h2><span className="t-s t-mute">成体系地学一项技能，视频、PDF 教材、图文任选，配动手练习</span></div>
++          <div className="flex items-baseline gap-3 mb-6"><h2 className="t-l">课程</h2><span className="t-s t-mute">成体系地学一项技能，视频、PDF 教材、图文任选，每课跟着做</span></div>
 +          <CourseShelf />
 +        </section>
  
@@ -452,7 +474,7 @@ new file mode 100644
 +        return (
 +          <div key={c.id} className="lc-banner">
 +            <div className="flex flex-col items-start gap-4">
-+              <span className="t-s t-mute" style={{ lineHeight: '48px' }}>{c.lessonCount} 课 · 约 {c.minutes} 分钟{c.wip ? ' · 试运行' : ''}</span>
++              <span className="t-s t-mute" style={{ lineHeight: '48px' }}>{c.lessonCount} 课 · 约 {c.minutes} 分钟{c.origin ? ` · ${c.origin.author}用教程智能体制作` : ''}{c.wip ? ' · 试运行' : ''}</span>
 +              <h2 className="t-xl">{c.title}</h2>
 +              <p className="t-mute">{c.subtitle}</p>
 +              <Act tone="primary" data-lc="course-card" onClick={() => go(c, c.progress.nextLessonId)}>
@@ -474,53 +496,142 @@ new file mode 100644
 +    </div>
 +  );
 +}
-diff --git a/prd-admin/src/pages/learning-course/FindingTicket.tsx b/prd-admin/src/pages/learning-course/FindingTicket.tsx
+diff --git a/prd-admin/src/pages/learning-course/FollowSteps.tsx b/prd-admin/src/pages/learning-course/FollowSteps.tsx
 new file mode 100644
 --- /dev/null
-+++ b/prd-admin/src/pages/learning-course/FindingTicket.tsx
-@@ -0,0 +1,37 @@
-+import { Check, X } from 'lucide-react';
-+import { DECISION_REGISTRY, SEVERITY_REGISTRY } from './registry';
-+import type { Decision, Finding, PracticeSkill } from './types';
++++ b/prd-admin/src/pages/learning-course/FollowSteps.tsx
+@@ -0,0 +1,126 @@
++import { useEffect, useRef, useState } from 'react';
++import { Check, ClipboardCheck, Copy, RotateCcw } from 'lucide-react';
++import { checkStep, getStepCheck, setStepDone } from '@/services/real/learningCourses';
++import { Act, Busy } from './primitives';
++import { RunConsole } from './RunConsole';
++import type { Lesson, StepCheck, TutorialStep } from './types';
 +
-+/* 一条意见：证据在前、建议在后；学员决定采纳或驳回，驳回要写理由（常用理由一键填入）。 */
-+export function FindingTicket({ index, finding, skill, decision, reason, feedback, selected, locked, onSelect, onDecide, onReason }: {
-+  index: number; finding: Finding; skill: PracticeSkill; decision?: Decision; reason?: string; feedback?: string;
-+  selected: boolean; locked: boolean; onSelect: () => void; onDecide: (d: Decision) => void; onReason: (t: string) => void;
++const POLL_MS = 1200;
++
++/* 复制：优先系统剪贴板；被宿主拦截时退回选区复制；都不行就选中文字请学员手动复制 */
++async function copyText(text: string, fallbackEl: HTMLElement | null): Promise<'ok' | 'manual'> {
++  /* 宿主的权限策略禁用剪贴板时直接走退路，避免浏览器记一条策略违规 */
++  const policy = (document as Document & { permissionsPolicy?: { allowsFeature(f: string): boolean }; featurePolicy?: { allowsFeature(f: string): boolean } });
++  const allowed = (policy.permissionsPolicy ?? policy.featurePolicy)?.allowsFeature('clipboard-write') ?? true;
++  if (allowed && navigator.clipboard) { try { await navigator.clipboard.writeText(text); return 'ok'; } catch { /* 继续退路 */ } }
++  try {
++    const ta = document.createElement('textarea'); ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
++    document.body.appendChild(ta); ta.select(); const ok = document.execCommand('copy'); ta.remove();
++    if (ok) return 'ok';
++  } catch { /* 继续退路 */ }
++  if (fallbackEl) { const r = document.createRange(); r.selectNodeContents(fallbackEl); const sel = getSelection(); sel?.removeAllRanges(); sel?.addRange(r); }
++  return 'manual';
++}
++
++function Step({ index, step, done, current, busy, onToggle, onCheck, check }: {
++  index: number; step: TutorialStep; done: boolean; current: boolean; busy: boolean;
++  onToggle: () => void; onCheck: (text: string) => void; check?: StepCheck;
 +}) {
-+  const sev = SEVERITY_REGISTRY[finding.severity];
-+  const words = DECISION_REGISTRY[skill];
-+  const where = finding.location.file ? `${finding.location.file.split('/').pop()}:${finding.location.line}` : '截图标注区';
++  const [copied, setCopied] = useState<'' | 'ok' | 'manual'>('');
++  const [open, setOpen] = useState(false);
++  const [result, setResult] = useState('');
++  const promptRef = useRef<HTMLDivElement>(null);
++  const checking = check && (check.run.status === 'queued' || check.run.status === 'running');
 +  return (
-+    <article className="lc-work flex flex-col gap-3" data-selected={selected} data-lc="finding" data-finding={finding.id}>
-+      <header className="flex items-baseline gap-3 t-meta">
-+        <span className="lc-num t-mute">{index}</span>
-+        <span className="lc-sev" style={{ color: sev.color }}>{sev.label}</span>
-+        <button type="button" className="lc-mono t-mute hover:underline" onClick={onSelect} data-qc-touch-exempt>{where}</button>
-+        {decision && <span className="ml-auto t-strong" style={{ color: decision === 'accept' ? 'var(--pass)' : 'var(--warn)' }}>{decision === 'accept' ? '已采纳' : '已驳回'}</span>}
-+      </header>
-+      <h3 className="lc-work-title t-strong">{finding.title}</h3>
-+      <p className="t-mute">{finding.evidence}</p>
-+      <p><span className="t-mute">建议：</span>{finding.suggestion}</p>
-+      {feedback && <p className="pl-3" style={{ borderLeft: '2px solid var(--warn)' }} data-lc="finding-feedback"><span style={{ color: 'var(--warn)' }}>复测看到：</span>{feedback}</p>}
-+      <div className="lc-choice-row" role="group" aria-label={`第 ${index} 条的判断`}>
-+        <button type="button" className="lc-choice" data-kind="accept" aria-pressed={decision === 'accept'} disabled={locked} onClick={() => onDecide('accept')} data-lc="decide-accept"><Check size={15} />{words.accept}</button>
-+        <button type="button" className="lc-choice" data-kind="reject" aria-pressed={decision === 'reject'} disabled={locked} onClick={() => onDecide('reject')} data-lc="decide-reject"><X size={15} />{words.reject}</button>
-+      </div>
-+      {decision === 'reject' && (
-+        <div className="flex flex-col gap-2">
-+          <input className="lc-input" placeholder="写一句理由，复测时会核对它" value={reason ?? ''} disabled={locked} onChange={e => onReason(e.target.value)} data-lc="reject-reason" />
-+          {!locked && <div className="flex gap-2 flex-wrap">{words.quickReasons.map(q => <button key={q} type="button" className="lc-reason-chip" onClick={() => onReason(q)}>{q}</button>)}</div>}
++    <li className="lc-follow" data-step={step.id} data-done={done} data-current={current}>
++      <button type="button" role="checkbox" aria-checked={done} aria-label={`第 ${index} 步：${done ? '已完成，点一下撤销' : '标为已完成'}`} className="lc-follow-check" onClick={onToggle} disabled={busy} data-lc="step-check">
++        {done ? <Check size={16} strokeWidth={2.5} /> : <span className="lc-num">{index}</span>}
++      </button>
++      <div className="min-w-0 flex flex-col gap-3">
++        <h3 className="t-strong">{step.title}</h3>
++        <p>{step.instruction}</p>
++        <p className="t-s"><span className="t-mute">做完应该看到：</span>{step.expected}</p>
++        {step.agentPrompt && (
++          <div className="lc-block">
++            <div className="lc-block-head">
++              <span>给智能体的话</span>
++              <span className="ml-auto t-xs" aria-live="polite" data-lc="copy-state">
++                {copied === 'ok' ? '已复制，粘贴给你的智能体即可' : copied === 'manual' ? '复制没成功，已选中文字，请手动复制' : '花括号里换成你自己的内容'}
++              </span>
++            </div>
++            <div ref={promptRef} className="t-s px-4 py-3" style={{ whiteSpace: 'pre-wrap' }} data-lc="agent-prompt">{step.agentPrompt}</div>
++            <div className="px-4 pb-4"><Act onClick={async () => setCopied(await copyText(step.agentPrompt!, promptRef.current))} data-lc="copy-prompt" data-copied={copied}><Copy size={16} />复制给智能体</Act></div>
++          </div>
++        )}
++        <div className="flex items-center gap-2 flex-wrap max-md:flex-col max-md:items-start">
++          {done
++            ? <Act tone="ghost" onClick={onToggle} disabled={busy} data-lc="step-undo"><RotateCcw size={16} />撤销完成</Act>
++            : <Act tone={current ? 'primary' : 'secondary'} onClick={onToggle} disabled={busy} data-lc="step-done"><Check size={16} />我做完了</Act>}
++          <Act tone="ghost" onClick={() => setOpen(o => !o)} aria-expanded={open} data-lc="open-check"><ClipboardCheck size={16} />贴回结果核对</Act>
 +        </div>
-+      )}
-+    </article>
++        {open && (
++          <div className="flex flex-col gap-3" data-lc="check-panel">
++            <textarea className="lc-input" rows={4} placeholder="把智能体的回复或你看到的结果贴在这里，智能体会对照「做完应该看到」帮你核对" value={result} onChange={e => setResult(e.target.value)} data-lc="check-input" />
++            <div><Act disabled={!result.trim() || !!checking} onClick={() => onCheck(result)} data-lc="check-submit">{checking ? <Busy /> : <ClipboardCheck size={16} />}让智能体核对</Act></div>
++            {check && <RunConsole run={check.run} title={checking ? '智能体正在核对' : '核对完成'} />}
++            {check?.verdict && (
++              <p className="pl-3" style={{ borderLeft: `2px solid ${check.verdict === 'pass' ? 'var(--pass)' : 'var(--warn)'}` }} data-lc="check-verdict" data-verdict={check.verdict}>
++                <span className="t-strong" style={{ color: check.verdict === 'pass' ? 'var(--pass)' : 'var(--warn)' }}>{check.verdict === 'pass' ? '看起来做对了。' : '还差一点。'}</span>{check.notes}
++              </p>
++            )}
++          </div>
++        )}
++      </div>
++    </li>
++  );
++}
++
++/* 跟着做：每课末尾的操作步骤。每步写清做什么、做完应该看到什么、给智能体的话；
++ * 「我做完了」即完成，想确认可以贴回结果让智能体核对。全部完成由服务端把本课记为学完。 */
++export function FollowSteps({ courseId, lesson, onLessonStatus }: { courseId: string; lesson: Lesson; onLessonStatus: (stepsDone: string[], status: 'done' | 'current') => void }) {
++  const [done, setDone] = useState<string[]>(lesson.stepsDone);
++  const [busy, setBusy] = useState(false);
++  const [error, setError] = useState<string | null>(null);
++  const [checks, setChecks] = useState<Record<string, StepCheck>>({});
++  useEffect(() => { setDone(lesson.stepsDone); }, [lesson.id, lesson.stepsDone]);
++
++  const runningIds = Object.entries(checks).filter(([, c]) => c.run.status === 'queued' || c.run.status === 'running').map(([k]) => k);
++  useEffect(() => {
++    if (!runningIds.length) return;
++    const t = window.setTimeout(() => {
++      runningIds.forEach(stepId => void getStepCheck(checks[stepId].id).then(res => { if (res.success) setChecks(c => ({ ...c, [stepId]: res.data })); }));
++    }, POLL_MS);
++    return () => window.clearTimeout(t);
++  }, [checks]); // eslint-disable-line react-hooks/exhaustive-deps
++
++  const toggle = async (step: TutorialStep) => {
++    setBusy(true); setError(null);
++    const res = await setStepDone(courseId, lesson.id, step.id, !done.includes(step.id));
++    setBusy(false);
++    if (res.success) { setDone(res.data.stepsDone); onLessonStatus(res.data.stepsDone, res.data.lessonStatus); }
++    else setError(res.error?.message ?? '没有保存上');
++  };
++  const check = async (step: TutorialStep, text: string) => {
++    setError(null);
++    const res = await checkStep(courseId, lesson.id, step.id, text);
++    if (res.success) setChecks(c => ({ ...c, [step.id]: res.data })); else setError(res.error?.message ?? '核对没有开始');
++  };
++
++  const firstOpen = lesson.steps.find(s => !done.includes(s.id))?.id;
++  return (
++    <section className="lc-sec" aria-label="跟着做" data-tour-id="course-follow" data-lc="follow">
++      <div className="flex items-baseline justify-between gap-4 flex-wrap">
++        <h2 className="t-l">跟着做</h2>
++        <span className="t-s t-mute lc-num" data-lc="follow-progress">{done.length === lesson.steps.length ? '本课的步骤都做完了' : `已完成 ${done.length} / ${lesson.steps.length} 步`}</span>
++      </div>
++      <p className="t-mute mt-2">不用写代码。照着一步步做；要动手的地方，可以点「复制给智能体」让你的智能体代劳。</p>
++      {error && <p className="mt-4 pl-3" style={{ borderLeft: '2px solid var(--fail)', color: 'var(--fail)' }} role="alert">{error}。已做完的步骤都保存着，可以再点一次。</p>}
++      <ol className="lc-follow-list mt-6">
++        {lesson.steps.map((s, i) => (
++          <Step key={s.id} index={i + 1} step={s} done={done.includes(s.id)} current={s.id === firstOpen} busy={busy}
++            onToggle={() => void toggle(s)} onCheck={text => void check(s, text)} check={checks[s.id]} />
++        ))}
++      </ol>
++    </section>
 +  );
 +}
 diff --git a/prd-admin/src/pages/learning-course/learningCourse.css b/prd-admin/src/pages/learning-course/learningCourse.css
 new file mode 100644
 --- /dev/null
 +++ b/prd-admin/src/pages/learning-course/learningCourse.css
-@@ -0,0 +1,183 @@
+@@ -0,0 +1,221 @@
 +/* 课程与练习页样式（V4）。视觉锚点：Next.js Learn（2026-11-30 实测 nextjs.org/learn）。
 + * 单栏居中阅读（栏宽 880）、章节大编号、小节上方细线与大留白、灰色编号目录、胶囊按钮、底部悬浮条。
 + * 字号只用 13 / 14 / 16 / 24 / 40，字重 400 / 600；颜色只取 tokens.css 语义变量，强调色只给主按钮与「当前」。 */
@@ -704,22 +815,60 @@ new file mode 100644
 +  .lc-pdf-viewer { height: 70vh; }
 +}
 +@media (prefers-reduced-motion: reduce) { .lc-log-line, .lc-work, .lc-caret, .lc-skel, .lc-dotpulse { animation: none; } }
++
++/* 跟着做 */
++.lc-follow-list { list-style: none; margin: 0; padding: 0; }
++.lc-follow { position: relative; display: grid; grid-template-columns: 44px minmax(0, 1fr); gap: 16px; padding: 24px 0; border-top: 1px solid var(--line); }
++.lc-follow:last-child { border-bottom: 1px solid var(--line); }
++.lc-follow::before { content: ''; position: absolute; left: 21px; top: 76px; bottom: 0; width: 2px; background: var(--line); }
++.lc-follow:last-child::before { display: none; }
++.lc-follow-check { width: 44px; height: 44px; border-radius: 999px; display: inline-flex; align-items: center; justify-content: center; border: 1.5px solid var(--line); background: var(--bg-card); font-size: var(--fs-s); color: var(--ink-2); }
++.lc-follow-check:hover:not(:disabled) { border-color: var(--ink-2); }
++.lc-follow[data-current='true'] .lc-follow-check { border-color: var(--hi); color: var(--hi); }
++.lc-follow[data-done='true'] .lc-follow-check { background: var(--pass); border-color: var(--pass); color: var(--bg-base); }
++.lc-follow[data-done='true'] h3 { color: var(--ink-2); }
++
++.lc-preview-bar { position: sticky; top: 0; z-index: 6; display: flex; align-items: center; justify-content: center; gap: 16px; min-height: 44px; padding: 0 16px; background: var(--hi); color: var(--bg-base); font-size: var(--fs-s); }
++
++/* 教程智能体 */
++.lc-tpl-row { min-height: 72px; padding: 12px 4px; grid-template-columns: 16px 32px minmax(0, 1fr) auto; }
++@media (max-width: 767px) { .lc-tpl-row { grid-template-columns: 16px 32px minmax(0, 1fr); } .lc-tpl-structure { grid-column: 3; padding-right: 0; } }
++.lc-tpl-row:disabled { cursor: default; opacity: 1; }
++.lc-checkbox { width: 16px; height: 16px; border-radius: 4px; border: 1.5px solid var(--line); display: inline-flex; align-items: center; justify-content: center; font-size: 11px; line-height: 1; color: var(--bg-base); }
++.lc-outline-row[aria-checked='true'] .lc-checkbox { background: var(--hi); border-color: var(--hi); }
++.lc-outline-row:disabled[aria-checked='true'] .lc-checkbox { background: var(--ink-2); border-color: var(--ink-2); }
++.lc-steps-mini { display: flex; align-items: baseline; gap: 16px; font-size: var(--fs-xs); color: var(--ink-2); }
++.lc-edit { width: 100%; min-height: 44px; padding: 0 10px; margin-left: -10px; border-radius: 8px; border: 1px solid transparent; background: transparent; color: var(--ink); font-size: var(--fs-m); font-weight: 600; outline: none; }
++.lc-edit:hover { border-color: var(--line); }
++.lc-edit:focus { border-color: var(--ink-2); background: var(--bg-input); }
++.lc-part { display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-xs); color: var(--ink-2); white-space: nowrap; }
++.lc-part i { font-style: normal; width: 8px; height: 8px; border-radius: 99px; border: 1.5px solid var(--line); }
++.lc-part[data-status='done'] i { background: var(--pass); border-color: var(--pass); }
++.lc-part[data-status='running'] i { background: var(--hi); border-color: var(--hi); animation: lc-blink 1s steps(1) infinite; }
++.lc-part[data-status='failed'] { color: var(--fail); }
++.lc-part[data-status='failed'] i { background: var(--fail); border-color: var(--fail); }
++.lc-part[data-status='skipped'] { opacity: 0.6; }
++.lc-outline-edit { display: grid; grid-template-columns: 32px minmax(0, 1fr) auto; gap: 12px; padding: 12px 4px 16px; border-top: 1px solid var(--line); }
++.lc-outline-edit:last-child { border-bottom: 1px solid var(--line); }
++.lc-gen-row { grid-template-columns: 16px 32px minmax(0, 1fr) auto; min-height: 56px; cursor: default; }
++.lc-gen-row:hover { background: transparent; }
++@media (max-width: 767px) { .lc-gen-row { grid-template-columns: 16px minmax(0, 1fr); } .lc-gen-row > .lc-outline-no { display: none; } .lc-gen-row > :last-child { grid-column: 2; justify-content: flex-start; } }
 diff --git a/prd-admin/src/pages/learning-course/LearningCoursePage.tsx b/prd-admin/src/pages/learning-course/LearningCoursePage.tsx
 new file mode 100644
 --- /dev/null
 +++ b/prd-admin/src/pages/learning-course/LearningCoursePage.tsx
-@@ -0,0 +1,175 @@
+@@ -0,0 +1,186 @@
 +import { useCallback, useEffect, useMemo, useState } from 'react';
-+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
++import { Link, useParams, useSearchParams } from 'react-router-dom';
 +import { ArrowLeft, ArrowRight, Check, ChevronLeft, List, RefreshCw } from 'lucide-react';
 +import { getCourse, saveLessonProgress } from '@/services/real/learningCourses';
 +import { ArticleLesson } from './ArticleLesson';
 +import { PdfLesson } from './PdfLesson';
-+import { PracticeTicket } from './PracticeTicket';
++import { FollowSteps } from './FollowSteps';
 +import { Act, SheetSkeleton } from './primitives';
 +import { MEDIA_ORDER, MEDIA_REGISTRY } from './registry';
 +import { VideoLesson } from './VideoLesson';
-+import type { Course, Lesson, LessonMediaKind, PracticeSummary } from './types';
++import type { Course, Lesson, LessonMediaKind } from './types';
 +import './learningCourse.css';
 +
 +function unitOf(lesson: Lesson, kind: LessonMediaKind): string | null {
@@ -729,12 +878,11 @@ new file mode 100644
 +  return m.article ? `${m.article.readMinutes} 分钟` : null;
 +}
 +
-+/* 课程页：像读一本书的一章。单栏居中——章节头、本课要点、材料（视频 / PDF / 图文任选）、章末练习、全部课程；
++/* 课程页：像读一本书的一章。单栏居中——章节头、本课要点、材料（视频 / PDF / 图文任选）、跟着做、全部课程；
 + * 底部悬浮条随时显示当前第几课、进度与上下课。地址记住当前课与材料（?lesson=&media=）。 */
 +export default function LearningCoursePage() {
 +  const { courseId = '' } = useParams();
 +  const [params, setParams] = useSearchParams();
-+  const navigate = useNavigate();
 +  const [course, setCourse] = useState<Course | null>(null);
 +  const [error, setError] = useState<string | null>(null);
 +  const [outlineOpen, setOutlineOpen] = useState(false);
@@ -765,6 +913,11 @@ new file mode 100644
 +    setOutlineOpen(false);
 +    if (next.lesson) document.querySelector('[data-lc-ready=course]')?.scrollTo({ top: 0, behavior: 'smooth' });
 +  };
++  /* ?focus=follow：直达本课「跟着做」 */
++  useEffect(() => {
++    if (!course || params.get('focus') !== 'follow') return;
++    requestAnimationFrame(() => document.querySelector('[data-lc=follow]')?.scrollIntoView({ block: 'start' }));
++  }, [course, lesson?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 +  const report = useCallback(async (body: { media: LessonMediaKind; positionSec?: number; page?: number; completed?: boolean }) => {
 +    if (!course || !lesson) return;
 +    const res = await saveLessonProgress(course.id, lesson.id, body);
@@ -772,7 +925,6 @@ new file mode 100644
 +      setCourse(c => c && { ...c, lessons: c.lessons.map(l => (l.id === lesson.id ? { ...l, status: 'done' } : l)) });
 +    }
 +  }, [course, lesson]);
-+  const openPractice = (p: PracticeSummary) => navigate(`/learning-center/courses/${encodeURIComponent(courseId)}/practice/${encodeURIComponent(p.id)}${p.runId ? `?run=${encodeURIComponent(p.runId)}` : ''}`);
 +
 +  if (error) {
 +    return (
@@ -788,7 +940,9 @@ new file mode 100644
 +  if (!course || !lesson) return <SheetSkeleton label="正在打开课程…" />;
 +
 +  const done = course.lessons.filter(l => l.status === 'done').length;
-+  const practicesDone = course.practices.filter(p => p.status === 'done').length;
++  const stepsTotal = course.lessons.reduce((n, l) => n + l.steps.length, 0);
++  const stepsDone = course.lessons.reduce((n, l) => n + l.stepsDone.length, 0);
++  const preview = params.get('preview') === '1' && course.draftId;
 +  const minutes = course.lessons.reduce((s, l) => s + l.minutes, 0);
 +  const idx = course.lessons.findIndex(l => l.id === lesson.id);
 +  const prev = course.lessons[idx - 1];
@@ -796,6 +950,12 @@ new file mode 100644
 +
 +  return (
 +    <div className="lc-root lc-scroll h-full" data-lc-ready="course">
++      {preview && (
++        <div className="lc-preview-bar" data-lc="preview-bar">
++          <span>预览：这是发布到学习中心后学员看到的样子</span>
++          <Link to={`/tutorial-agent/drafts/${encodeURIComponent(course.draftId!)}`} className="lc-link" style={{ color: 'inherit' }}>回到教程智能体<ArrowRight size={16} /></Link>
++        </div>
++      )}
 +      <div className="lc-col pb-6">
 +        <div className="flex gap-x-3 gap-y-0 pt-2 max-md:flex-col md:items-center">
 +          <div className="flex items-center gap-3 min-w-0">
@@ -805,7 +965,7 @@ new file mode 100644
 +            {course.wip && <span className="t-xs t-mute px-2 rounded-full whitespace-nowrap" style={{ border: '1px solid var(--line)' }}>试运行</span>}
 +          </div>
 +          <span className="flex-1" />
-+          <span className="t-s t-mute lc-num whitespace-nowrap" data-lc="course-progress">已学 {done}/{course.lessons.length} 课 · 练习 {practicesDone}/{course.practices.length} · 约 {minutes} 分钟</span>
++          <span className="t-s t-mute lc-num whitespace-nowrap" data-lc="course-progress">已学 {done}/{course.lessons.length} 课 · 做完 {stepsDone}/{stepsTotal} 步 · 约 {minutes} 分钟</span>
 +        </div>
 +
 +        <header className="lc-chapter">
@@ -838,7 +998,7 @@ new file mode 100644
 +          {media === 'article' && lesson.media.article && <ArticleLesson article={lesson.media.article} onFinished={() => void report({ media: 'article', completed: true })} />}
 +        </div>
 +
-+        <PracticeTicket key={lesson.id} practices={course.practices} suggestedId={lesson.practiceIds[0]} onStart={openPractice} />
++        <FollowSteps key={lesson.id} courseId={course.id} lesson={lesson} onLessonStatus={(stepsDoneNow, status) => setCourse(c => c && { ...c, lessons: c.lessons.map(l => (l.id === lesson.id ? { ...l, stepsDone: stepsDoneNow, status: status === 'done' ? 'done' : l.status === 'done' ? 'current' : l.status } : l)) })} />
 +
 +        <section className="lc-sec" aria-label="全部课程" data-tour-id="course-lessons">
 +          <h2 className="t-l">全部课程</h2>
@@ -881,280 +1041,6 @@ new file mode 100644
 +        )}
 +      </div>
 +      <div style={{ height: 24 }} />
-+    </div>
-+  );
-+}
-diff --git a/prd-admin/src/pages/learning-course/LearningPracticePage.tsx b/prd-admin/src/pages/learning-course/LearningPracticePage.tsx
-new file mode 100644
---- /dev/null
-+++ b/prd-admin/src/pages/learning-course/LearningPracticePage.tsx
-@@ -0,0 +1,269 @@
-+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-+import { ArrowRight, Check, ChevronLeft, CircleAlert, Play, RefreshCw, RotateCcw, Send, Target } from 'lucide-react';
-+import { useIsMobile } from '@/hooks/useBreakpoint';
-+import {
-+  getPractice, getPracticeRun, reopenPracticeTriage, runPracticeReview, startPracticeRun, submitPracticeDecisions, submitPracticeDelivery,
-+} from '@/services/real/learningCourses';
-+import { FindingTicket } from './FindingTicket';
-+import { PracticeWorkbench } from './PracticeWorkbench';
-+import { Act, Busy, Kicker } from './primitives';
-+import { DECISION_REGISTRY, PRACTICE_STEPS, SKILL_REGISTRY } from './registry';
-+import { RunConsole } from './RunConsole';
-+import type { Decision, Practice, PracticeRun } from './types';
-+import './learningCourse.css';
-+
-+const POLL_MS = 1500;
-+type StepKey = typeof PRACTICE_STEPS[number]['key'];
-+
-+function Steps({ current }: { current: StepKey | 'done' }) {
-+  const at = current === 'done' ? PRACTICE_STEPS.length : PRACTICE_STEPS.findIndex(s => s.key === current);
-+  return (
-+    <ol className="lc-steps" aria-label="练习进度" data-lc="stepper">
-+      {PRACTICE_STEPS.map((s, i) => {
-+        const state = i < at ? 'done' : i === at ? 'current' : 'todo';
-+        return (
-+          <li key={s.key} className="flex items-center">
-+            <span className="lc-step" data-state={state} aria-current={state === 'current' ? 'step' : undefined}><i />{s.label}</span>
-+          </li>
-+        );
-+      })}
-+    </ol>
-+  );
-+}
-+
-+/* 练习页（检验台）：左边是被检物，Agent 的意见作为编号旗标插在上面；右边是控制台——
-+ * 读任务、看 Agent 打日志、给工单盖章、看复测记分板、写交付单、领合格证。
-+ * 一次练习是一条服务端记录（?run=），评审与复测在服务端跑，离开再回来从原处继续。 */
-+export default function LearningPracticePage() {
-+  const { courseId = '', practiceId = '' } = useParams();
-+  const [params, setParams] = useSearchParams();
-+  const navigate = useNavigate();
-+  const isMobile = useIsMobile();
-+  const runId = params.get('run');
-+  const [practice, setPractice] = useState<Practice | null>(null);
-+  const [pr, setPr] = useState<PracticeRun | null>(null);
-+  const [error, setError] = useState<string | null>(null);
-+  const [busy, setBusy] = useState(false);
-+  const [selected, setSelected] = useState<string>();
-+  const [decisions, setDecisions] = useState<Record<string, Decision>>({});
-+  const [reasons, setReasons] = useState<Record<string, string>>({});
-+  const [note, setNote] = useState('');
-+  const [pane, setPane] = useState<'task' | 'bench'>('task');
-+  const synced = useRef('');
-+
-+  useEffect(() => { void getPractice(courseId, practiceId).then(res => (res.success ? setPractice(res.data) : setError(res.error?.message ?? '练习没有加载出来'))); }, [courseId, practiceId]);
-+
-+  /* 服务端记录是唯一事实；只在步骤变化时同步本地草稿，避免轮询冲掉正在写的内容 */
-+  const accept = useCallback((next: PracticeRun) => {
-+    setPr(next);
-+    const key = `${next.id}:${next.step}:${next.attempt}`;
-+    if (synced.current !== key) {
-+      synced.current = key;
-+      setDecisions(next.decisions); setReasons(next.reasons);
-+      if (next.deliveryDraft && !next.delivery?.submittedAt) setNote(next.delivery?.note ?? next.deliveryDraft);
-+    }
-+  }, []);
-+  useEffect(() => {
-+    if (!runId) { setPr(null); return; }
-+    let alive = true;
-+    void getPracticeRun(runId).then(res => { if (!alive) return; if (res.success) accept(res.data); else setError(res.error?.message ?? '没有找到这次练习'); });
-+    return () => { alive = false; };
-+  }, [runId, accept]);
-+  const running = pr?.run && (pr.run.status === 'queued' || pr.run.status === 'running');
-+  useEffect(() => {
-+    if (!running || !pr) return;
-+    const t = window.setTimeout(() => { void getPracticeRun(pr.id).then(res => { if (res.success) accept(res.data); }); }, POLL_MS);
-+    return () => window.clearTimeout(t);
-+  }, [running, pr, accept]);
-+
-+  const act = async (fn: () => ReturnType<typeof getPracticeRun>, after?: (r: PracticeRun) => void) => {
-+    setBusy(true); setError(null);
-+    const res = await fn();
-+    setBusy(false);
-+    if (res.success) { accept(res.data); after?.(res.data); } else setError(res.error?.message ?? '这一步没有完成');
-+  };
-+  const start = () => act(() => startPracticeRun(courseId, practiceId), r => { const p = new URLSearchParams(params); p.set('run', r.id); setParams(p, { replace: true }); });
-+
-+  const findings = useMemo(() => pr?.findings ?? [], [pr]);
-+  const step: StepKey | 'done' = pr ? pr.step : 'brief';
-+  const undecided = findings.filter(f => !decisions[f.id] || (decisions[f.id] === 'reject' && !(reasons[f.id] ?? '').trim()));
-+  const feedbackOf = (id: string) => (pr?.retest && !pr.retest.passed ? pr.retest.feedback.find(x => x.findingId === id)?.message : undefined);
-+
-+  if (error && !practice) {
-+    return (
-+      <div className="lc-root h-full min-h-0 flex items-center justify-center">
-+        <div className="lc-block p-6 max-w-md flex flex-col gap-3">
-+          <Kicker>练习暂时打不开</Kicker>
-+          <div className="t-strong">{error}</div>
-+          <Act tone="primary" onClick={() => navigate(`/learning-center/courses/${courseId}`)}>回到课程</Act>
-+        </div>
-+      </div>
-+    );
-+  }
-+  if (!practice || (runId && !pr)) {
-+    return <div className="lc-root h-full min-h-0 flex flex-col gap-3" aria-busy="true"><div className="lc-skel" style={{ height: 64 }} /><div className="lc-bench flex-1"><div className="lc-skel" /><div className="lc-skel" /></div><Kicker>正在打开练习…</Kicker></div>;
-+  }
-+
-+  const skill = SKILL_REGISTRY[practice.skill];
-+  const words = DECISION_REGISTRY[practice.skill];
-+  const retestFailed = step === 'retest' && pr?.retest && !pr.retest.passed && pr.run?.status === 'done';
-+  const accepted = Object.values(pr?.decisions ?? {}).filter(d => d === 'accept').length;
-+
-+  /* ---------- 右栏：当前这一步 ---------- */
-+  let body: ReactNode = null;
-+  let dock: ReactNode = null;
-+  if (step === 'brief') {
-+    body = (
-+      <div className="flex flex-col gap-6" data-lc-ready="practice-brief">
-+        <p>{practice.scenario}</p>
-+        <section>
-+          <h3 className="t-strong flex items-center gap-2"><Target size={16} style={{ color: 'var(--hi)' }} />你要练的判断</h3>
-+          <p className="t-mute mt-1">{practice.focus}</p>
-+        </section>
-+        <section>
-+          <h3 className="t-strong">交付时要满足</h3>
-+          <ol className="mt-2 flex flex-col gap-1.5 t-mute" style={{ listStyle: 'decimal', paddingLeft: 20 }}>{practice.acceptance.map(a => <li key={a}>{a}</li>)}</ol>
-+        </section>
-+        <section>
-+          <h3 className="t-strong">怎么进行</h3>
-+          <p className="t-mute mt-1">{practice.agentLabel}先{words.runLabel}，意见会标在左边的{practice.subject.kind === 'code' ? '代码' : '截图'}上。你逐条决定「{words.accept}」还是「{words.reject}」，然后复测、写交付说明。约 {practice.minutes} 分钟。</p>
-+        </section>
-+      </div>
-+    );
-+    dock = <Act tone="primary" className="w-full" disabled={busy} onClick={() => void start()} data-lc="start-run">{busy ? <Busy /> : <Play size={15} />}让 Agent 开始{words.runLabel}</Act>;
-+  } else if (pr && step === 'review' && pr.run) {
-+    const failed = pr.run.status === 'failed';
-+    body = (
-+      <div className="flex flex-col gap-4" data-lc-ready={failed ? 'practice-review-failed' : 'practice-review'}>
-+        <RunConsole run={pr.run} findings={findings} title={failed ? `${practice.agentLabel}的${words.runLabel}停在第 ${pr.run.stages.findIndex(s => s.status === 'failed') + 1} 步` : `${practice.agentLabel}正在${words.runLabel}`} />
-+        {failed && pr.run.failure && (
-+          <div className="pl-3" style={{ borderLeft: '2px solid var(--fail)' }} data-lc="run-failed">
-+            <div className="t-strong flex items-center gap-2"><CircleAlert size={16} style={{ color: 'var(--fail)' }} />这次{words.runLabel}没有完成</div>
-+            <p className="t-mute mt-1">{pr.run.failure.message}</p>
-+          </div>
-+        )}
-+      </div>
-+    );
-+    if (failed && pr.run.failure?.retryable) dock = <Act tone="primary" className="w-full" disabled={busy} onClick={() => void act(() => runPracticeReview(pr.id))} data-lc="retry-run">{busy ? <Busy /> : <RotateCcw size={15} />}重新{words.runLabel}</Act>;
-+  } else if (pr && step === 'triage') {
-+    const before = pr.retest && !pr.retest.passed;
-+    body = (
-+      <div className="flex flex-col" data-lc-ready="practice-triage">
-+        <p className="t-mute pb-4" data-lc={before ? 'retest-failed-banner' : undefined}>
-+          {before ? <><span style={{ color: 'var(--warn)' }}>上次复测没通过。</span>{pr.retest!.summary} 看各条下面的「复测看到」，改判后再复测。</>
-+            : <>{practice.agentLabel}报了 {findings.length} 条意见。「{words.accept}」会应用它的修复，「{words.reject}」要写理由。Agent 也会误报，看证据，不看语气。</>}
-+        </p>
-+        {findings.map((f, i) => (
-+          <FindingTicket key={f.id} index={i + 1} finding={f} skill={practice.skill} decision={decisions[f.id]} reason={reasons[f.id]} feedback={feedbackOf(f.id)}
-+            selected={selected === f.id} locked={busy}
-+            onSelect={() => { setSelected(f.id); if (isMobile) setPane('bench'); }}
-+            onDecide={d => { setDecisions(x => ({ ...x, [f.id]: d })); setSelected(f.id); }}
-+            onReason={t => setReasons(x => ({ ...x, [f.id]: t }))} />
-+        ))}
-+      </div>
-+    );
-+    dock = (
-+      <div className="flex flex-col gap-2">
-+        <Act tone="primary" className="w-full" disabled={busy || undecided.length > 0} onClick={() => void act(() => submitPracticeDecisions(pr.id, decisions, reasons))} data-lc="submit-decisions">{busy ? <Busy /> : <RefreshCw size={15} />}应用修复并复测</Act>
-+        <div className="t-meta t-mute text-center" data-lc="undecided-hint" data-remaining={undecided.length}>
-+          {undecided.length > 0 ? `还有 ${undecided.length} 条没判断（驳回的需要写理由）` : `${findings.length} 条都判断了，复测会用同一组输入重跑`}
-+        </div>
-+      </div>
-+    );
-+  } else if (pr && step === 'retest' && pr.run) {
-+    body = (
-+      <div className="flex flex-col gap-4" data-lc-ready={retestFailed ? 'practice-retest-failed' : 'practice-retest'}>
-+        <RunConsole run={pr.run} title={retestFailed ? '复测没通过' : '正在应用修复并复测'} retest={pr.retest} />
-+        <p className="t-meta t-mute">你的判断：{words.accept} {accepted} 条，{words.reject} {findings.length - accepted} 条</p>
-+        {retestFailed && <p className="t-mute">{pr.retest!.summary} 回到判断后，判错的那条下面会写明复测看到了什么，其余判断都保留。</p>}
-+      </div>
-+    );
-+    if (retestFailed) dock = <Act tone="primary" className="w-full" disabled={busy} onClick={() => void act(() => reopenPracticeTriage(pr.id))} data-lc="reopen-triage">{busy ? <Busy /> : <RotateCcw size={15} />}回到判断，看哪条判错了</Act>;
-+  } else if (pr && step === 'deliver') {
-+    body = (
-+      <div className="flex flex-col gap-5" data-lc-ready="practice-deliver">
-+        {pr.retest && (
-+          <section>
-+            <h3 className="t-strong flex items-center gap-2"><Check size={16} style={{ color: 'var(--pass)' }} />复测通过</h3>
-+            <div className="lc-checks mt-2" data-lc="retest-passed">
-+              {pr.retest.checks.map(c => <div key={c.name}><span className="lc-verdict" style={{ color: 'var(--pass)' }}>PASS</span><span>{c.name}{c.message && <span className="t-mute"> · {c.message}</span>}</span></div>)}
-+            </div>
-+          </section>
-+        )}
-+        <label className="flex flex-col gap-2">
-+          <span className="t-strong">交付说明</span>
-+          <span className="t-meta t-mute">已按你的判断和复测结果起草：能做什么、怎么证明、还没做到什么。可以直接改。</span>
-+          <textarea className="lc-input" rows={11} value={note} onChange={e => setNote(e.target.value)} disabled={busy} data-lc="delivery-note" style={{ resize: 'vertical' }} />
-+        </label>
-+      </div>
-+    );
-+    dock = <Act tone="primary" className="w-full" disabled={busy || !note.trim()} onClick={() => void act(() => submitPracticeDelivery(pr.id, note))} data-lc="submit-delivery">{busy ? <Busy /> : <Send size={15} />}提交交付</Act>;
-+  } else if (pr && step === 'done' && pr.outcome) {
-+    body = (
-+      <div className="flex flex-col gap-6" data-lc-ready="practice-done">
-+        <section className="flex flex-col items-start gap-2 pt-2">
-+          <span className="inline-flex items-center justify-center rounded-full" style={{ width: 40, height: 40, border: '1.5px solid var(--pass)', color: 'var(--pass)' }}><Check size={20} /></span>
-+          <h3 className="t-title">练习完成</h3>
-+          <p className="t-mute">完整走了一遍：检查、判断、修复、复测、交付。获得 {pr.outcome.xp} 经验，已计入学习中心。</p>
-+        </section>
-+        <section>
-+          <h3 className="t-strong">过程记录</h3>
-+          <ol className="lc-log mt-2" data-lc="timeline">
-+            {pr.outcome.timeline.map(t => <li key={t.at + t.text} className="lc-log-line" style={{ gridTemplateColumns: '48px 1fr' }}><span>{t.at}</span><span style={{ color: 'var(--ink)' }}>{t.text}</span></li>)}
-+          </ol>
-+        </section>
-+      </div>
-+    );
-+    dock = (
-+      <div className="flex flex-col gap-1">
-+        <Act tone="primary" className="w-full" onClick={() => navigate(`/learning-center/courses/${courseId}`)} data-lc="back-course">回到课程，换一个练习<ArrowRight size={15} /></Act>
-+        <Act tone="ghost" className="w-full" onClick={() => setParams(new URLSearchParams(), { replace: true })}><RotateCcw size={15} />重新做一遍</Act>
-+      </div>
-+    );
-+  }
-+
-+  return (
-+    <div className="lc-root h-full min-h-0 flex flex-col gap-6 max-md:px-4" data-lc-ready="practice" data-practice-id={practice.id}>
-+      <header className="shrink-0 pt-2">
-+        <div className="flex items-center gap-2 t-s t-mute">
-+          <Link to={`/learning-center/courses/${courseId}`} className="lc-link" data-lc="back-to-course" aria-label="回到课程"><ChevronLeft size={16} />自动化测试实践</Link>
-+          <span aria-hidden>/</span><span className="whitespace-nowrap">练习 · {skill.label}</span>
-+        </div>
-+        <div className={`flex gap-x-6 gap-y-1 ${isMobile ? 'flex-col' : 'items-baseline justify-between'}`}>
-+          <h1 className="t-l min-w-0 truncate">{practice.title}</h1>
-+          {isMobile ? (
-+            <span className="t-s t-mute whitespace-nowrap" data-lc="stepper-compact">{step === 'done' ? '已完成' : `第 ${PRACTICE_STEPS.findIndex(s => s.key === step) + 1}/${PRACTICE_STEPS.length} 步 · ${PRACTICE_STEPS.find(s => s.key === step)?.label}`}</span>
-+          ) : <Steps current={step} />}
-+        </div>
-+      </header>
-+
-+      {isMobile && (
-+        <div className="lc-tabs shrink-0" role="tablist" aria-label="练习页面切换">
-+          {(['task', 'bench'] as const).map(k => (
-+            <button key={k} type="button" role="tab" aria-selected={pane === k} className="lc-tab" aria-pressed={pane === k} onClick={() => setPane(k)}>
-+              {k === 'task' ? '这一步' : `${practice.subject.kind === 'code' ? '代码' : '截图'} · ${findings.length} 处标注`}
-+            </button>
-+          ))}
-+        </div>
-+      )}
-+
-+      <div className="lc-bench flex-1">
-+        {(!isMobile || pane === 'bench') && (
-+          <div className="min-w-0 min-h-0" style={isMobile ? { height: '70vh' } : undefined}>
-+            <PracticeWorkbench practice={practice} findings={findings} decisions={decisions} selected={selected} onSelect={setSelected} showFixes={step === 'retest' || step === 'deliver' || step === 'done'} />
-+          </div>
-+        )}
-+        {(!isMobile || pane === 'task') && (
-+          <aside className="lc-console" aria-label="当前步骤" data-tour-id="practice-step-panel">
-+            <div className="lc-scroll flex-1">
-+              {error && <p className="mb-4 pl-3" style={{ borderLeft: '2px solid var(--fail)', color: 'var(--fail)' }} role="alert">{error}。已保存你的进度，可以再试一次。</p>}
-+              {body}
-+            </div>
-+            {dock && <div className="pt-4 mt-2" style={{ borderTop: '1px solid var(--line)' }}>{dock}</div>}
-+          </aside>
-+        )}
-+      </div>
 +    </div>
 +  );
 +}
@@ -1230,199 +1116,6 @@ new file mode 100644
 +    </div>
 +  );
 +}
-diff --git a/prd-admin/src/pages/learning-course/PracticeTicket.tsx b/prd-admin/src/pages/learning-course/PracticeTicket.tsx
-new file mode 100644
---- /dev/null
-+++ b/prd-admin/src/pages/learning-course/PracticeTicket.tsx
-@@ -0,0 +1,37 @@
-+import { useState } from 'react';
-+import { ArrowRight, RotateCcw } from 'lucide-react';
-+import { Act } from './primitives';
-+import { SKILL_REGISTRY } from './registry';
-+import type { PracticeSummary } from './types';
-+
-+const STATUS: Record<PracticeSummary['status'], string> = { todo: '未开始', doing: '进行中', done: '已完成' };
-+
-+/* 章末练习：三选一（默认本课配套），像目录一样一行一个，下面一个开始按钮。 */
-+export function PracticeTicket({ practices, suggestedId, onStart }: { practices: PracticeSummary[]; suggestedId?: string; onStart: (p: PracticeSummary) => void }) {
-+  const [pick, setPick] = useState(suggestedId ?? practices[0]?.id);
-+  const chosen = practices.find(p => p.id === pick) ?? practices[0];
-+  if (!chosen) return null;
-+  return (
-+    <section className="lc-sec" data-tour-id="course-practice-cta" aria-label="动手练习">
-+      <h2 className="t-l">动手练习</h2>
-+      <p className="t-mute mt-2">选一个，约 10 分钟走完一遍：Agent 检查、你判断、修复、复测、交付。</p>
-+      <ul className="lc-outline mt-6" role="radiogroup">
-+        {practices.map((p, i) => (
-+          <li key={p.id}>
-+            <button type="button" role="radio" aria-checked={p.id === chosen.id} className="lc-outline-row" data-pick={p.id} data-lc="practice-card" data-practice={p.id} data-status={p.status} onClick={() => setPick(p.id)}>
-+              <span className="lc-radio" />
-+              <span className="lc-outline-no">{String(i + 1).padStart(2, '0')}</span>
-+              <span className="truncate">{p.title}</span>
-+              <span className="t-s t-mute pr-2">{SKILL_REGISTRY[p.skill].label} · {STATUS[p.status]}{p.id === suggestedId ? ' · 本课配套' : ''}</span>
-+            </button>
-+          </li>
-+        ))}
-+      </ul>
-+      <div className="mt-6">
-+        <Act tone="primary" onClick={() => onStart(chosen)} data-lc="start-practice">
-+          {chosen.status === 'doing' ? <><RotateCcw size={16} />接着做</> : chosen.status === 'done' ? <><RotateCcw size={16} />再做一遍</> : <>开始练习<ArrowRight size={16} /></>}
-+        </Act>
-+      </div>
-+    </section>
-+  );
-+}
-diff --git a/prd-admin/src/pages/learning-course/PracticeWorkbench.tsx b/prd-admin/src/pages/learning-course/PracticeWorkbench.tsx
-new file mode 100644
---- /dev/null
-+++ b/prd-admin/src/pages/learning-course/PracticeWorkbench.tsx
-@@ -0,0 +1,146 @@
-+import { useEffect, useMemo, useRef, useState } from 'react';
-+import { Columns2, Layers } from 'lucide-react';
-+import { SEVERITY_REGISTRY } from './registry';
-+import type { CodeFile, Decision, Finding, Practice } from './types';
-+
-+type Row = { n: number | null; text: string; diff?: 'add' | 'del'; finding?: Finding };
-+
-+/* 把被采纳的修复按 diff 行插回源码：'-' 行标删除，'+' 行标新增，其余原样 */
-+function buildRows(file: CodeFile, findings: Finding[], decisions: Record<string, Decision>, showFixes: boolean): Row[] {
-+  const byLine = new Map<number, Finding>();
-+  findings.filter(f => f.location.file === file.path && f.location.line).forEach(f => byLine.set(f.location.line!, f));
-+  const rows: Row[] = [];
-+  file.lines.forEach((text, i) => {
-+    const n = i + 1;
-+    const f = byLine.get(n);
-+    if (showFixes && f && decisions[f.id] === 'accept' && f.fix?.length) {
-+      f.fix.forEach(d => rows.push({ n: d.startsWith('-') ? n : null, text: d.slice(1), diff: d.startsWith('-') ? 'del' : 'add', finding: f }));
-+    } else rows.push({ n, text, finding: f });
-+  });
-+  return rows;
-+}
-+
-+function CodeView({ practice, findings, decisions, selected, onSelect, showFixes }: WorkbenchProps & { practice: Practice & { subject: { kind: 'code' } } }) {
-+  const files = practice.subject.files;
-+  const [fileIdx, setFileIdx] = useState(0);
-+  const file = files[Math.min(fileIdx, files.length - 1)];
-+  const rows = useMemo(() => buildRows(file, findings, decisions, showFixes), [file, findings, decisions, showFixes]);
-+  const box = useRef<HTMLDivElement>(null);
-+
-+  useEffect(() => {
-+    const f = findings.find(x => x.id === selected);
-+    if (f?.location.file && f.location.file !== file.path) { const i = files.findIndex(x => x.path === f.location.file); if (i >= 0) setFileIdx(i); }
-+    const row = box.current?.querySelector<HTMLElement>(`[data-finding-row="${selected}"]`);
-+    if (row && box.current) box.current.scrollTo({ top: Math.max(0, row.offsetTop - 60), behavior: 'smooth' });
-+  }, [selected, findings, file.path, files]);
-+
-+  return (
-+    <div className="flex flex-col h-full min-h-0">
-+      <div className="lc-object-head overflow-x-auto shrink-0" style={{ scrollbarWidth: 'none' }}>
-+        <span className="shrink-0">待检查</span>
-+        {files.map((f, i) => (
-+          <button key={f.path} type="button" className="lc-file" aria-current={i === fileIdx} onClick={() => setFileIdx(i)} data-qc-touch-exempt>{f.path}</button>
-+        ))}
-+        <span className="flex-1" />
-+        <span className="t-meta lc-ink3 shrink-0">{findings.length ? `${findings.length} 处标注` : '等待检查'}</span>
-+      </div>
-+      <div ref={box} className="lc-scroll flex-1 lc-code" data-lc="code-view" style={{ overflowX: 'auto' }}>
-+        {rows.map((r, i) => {
-+          const sev = r.finding ? SEVERITY_REGISTRY[r.finding.severity] : null;
-+          const first = r.finding && (i === 0 || rows[i - 1].finding?.id !== r.finding.id);
-+          return (
-+            <div key={i} className="lc-code-row" data-flag={!!r.finding} data-selected={!!r.finding && r.finding.id === selected} data-diff={r.diff} data-finding-row={first ? r.finding!.id : undefined}>
-+              <span>
-+                {first && sev && (
-+                  <button type="button" className="lc-flag" style={{ color: sev.color }} onClick={() => onSelect(r.finding!.id)} aria-label={`${sev.label}：${r.finding!.title}`} data-qc-touch-exempt>
-+                    <span>{findings.indexOf(r.finding!) + 1}</span>
-+                  </button>
-+                )}
-+              </span>
-+              <span className="lc-ln">{r.n ?? ''}</span>
-+              <span className="lc-src">{r.diff === 'add' ? '+ ' : r.diff === 'del' ? '- ' : '  '}{r.text}</span>
-+            </div>
-+          );
-+        })}
-+      </div>
-+    </div>
-+  );
-+}
-+
-+function VisualView({ practice, findings, decisions, selected, onSelect, showFixes }: WorkbenchProps & { practice: Practice & { subject: { kind: 'visual' } } }) {
-+  const s = practice.subject;
-+  const [mode, setMode] = useState<'side' | 'overlay'>('side');
-+  const [mix, setMix] = useState(50);
-+  const regions = (
-+    findings.filter(f => f.location.region).map((f, i) => {
-+      const r = f.location.region!;
-+      const fixed = showFixes && decisions[f.id] === 'accept';
-+      return (
-+        <button key={f.id} type="button" className="lc-region" data-severity={f.severity} data-selected={f.id === selected}
-+          style={{ left: `${r.x}%`, top: `${r.y}%`, width: `${r.w}%`, height: `${r.h}%`, color: SEVERITY_REGISTRY[f.severity].color, opacity: fixed ? 0.3 : 1 }}
-+          onClick={() => onSelect(f.id)} aria-label={f.title} data-qc-touch-exempt>
-+          <span className="lc-region-tag"><span>{i + 1}</span></span>
-+        </button>
-+      );
-+    })
-+  );
-+  return (
-+    <div className="flex flex-col h-full min-h-0 p-4 gap-3" data-lc="visual-view">
-+      <div className="flex items-center gap-2 flex-wrap shrink-0">
-+        <span className="t-xs t-mute">待检查</span>
-+        <div className="flex gap-1" role="group" aria-label="对照方式">
-+          <button type="button" className="lc-tool" aria-pressed={mode === 'side'} onClick={() => setMode('side')}><Columns2 size={14} />并排</button>
-+          <button type="button" className="lc-tool" aria-pressed={mode === 'overlay'} onClick={() => setMode('overlay')}><Layers size={14} />叠加</button>
-+        </div>
-+        <span className="t-meta lc-ink3">{s.viewport} · {s.theme} · 同一份演示数据</span>
-+      </div>
-+      {mode === 'side' ? (
-+        <div className="grid gap-3 flex-1 min-h-0 content-start" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))' }}>
-+          <figure className="flex flex-col gap-1.5">
-+            <figcaption className="lc-kicker">基线（上一版）</figcaption>
-+            <img src={s.baselineUrl} alt="基线截图" className="w-full rounded-[8px]" style={{ boxShadow: '0 0 0 1px var(--line-2)' }} />
-+          </figure>
-+          <figure className="flex flex-col gap-1.5">
-+            <figcaption className="lc-kicker">实际（本次改动）</figcaption>
-+            <div className="relative">
-+              <img src={s.actualUrl} alt="实际截图" className="w-full rounded-[8px] block" style={{ boxShadow: '0 0 0 1px var(--line-2)' }} />
-+              {regions}
-+            </div>
-+          </figure>
-+        </div>
-+      ) : (
-+        <div className="flex flex-col gap-2 flex-1 min-h-0">
-+          <div className="relative max-w-[720px] w-full">
-+            <img src={s.baselineUrl} alt="基线截图" className="w-full rounded-[8px] block" style={{ boxShadow: '0 0 0 1px var(--line-2)' }} />
-+            <img src={s.actualUrl} alt="实际截图" className="w-full rounded-[8px] absolute inset-0" style={{ opacity: mix / 100 }} />
-+            {regions}
-+          </div>
-+          <label className="flex items-center gap-3 t-meta lc-ink2 max-w-[720px]">
-+            基线<input type="range" min={0} max={100} value={mix} onChange={e => setMix(Number(e.target.value))} className="flex-1" style={{ minHeight: 44 }} />实际
-+          </label>
-+        </div>
-+      )}
-+    </div>
-+  );
-+}
-+
-+export interface WorkbenchProps {
-+  practice: Practice;
-+  findings: Finding[];
-+  decisions: Record<string, Decision>;
-+  selected?: string;
-+  onSelect: (id: string) => void;
-+  /** 复测后展示已应用的修复 */
-+  showFixes: boolean;
-+}
-+
-+export function PracticeWorkbench(props: WorkbenchProps) {
-+  const { practice } = props;
-+  return (
-+    <div className="lc-block lc-object h-full" data-tour-id="practice-workbench">
-+      {practice.subject.kind === 'code'
-+        ? <CodeView {...props} practice={practice as Practice & { subject: { kind: 'code' } }} />
-+        : <VisualView {...props} practice={practice as Practice & { subject: { kind: 'visual' } }} />}
-+    </div>
-+  );
-+}
 diff --git a/prd-admin/src/pages/learning-course/primitives.tsx b/prd-admin/src/pages/learning-course/primitives.tsx
 new file mode 100644
 --- /dev/null
@@ -1461,11 +1154,11 @@ diff --git a/prd-admin/src/pages/learning-course/registry.ts b/prd-admin/src/pag
 new file mode 100644
 --- /dev/null
 +++ b/prd-admin/src/pages/learning-course/registry.ts
-@@ -0,0 +1,53 @@
-+import { BookOpenText, Bug, Eye, FileText, FlaskConical, Network, PlayCircle, type LucideIcon } from 'lucide-react';
-+import type { FindingSeverity, LessonMediaKind, PracticeSkill } from './types';
+@@ -0,0 +1,44 @@
++import { BookOpenText, FileText, PlayCircle, type LucideIcon } from 'lucide-react';
++import type { LessonMediaKind } from './types';
 +
-+/* 课程页的类型映射统一放在这里（注册表模式），组件里不写 switch。 */
++/* 课程页与教程智能体的类型映射统一放在这里（注册表模式），组件里不写 switch。 */
 +
 +export const MEDIA_REGISTRY: Record<LessonMediaKind, { label: string; icon: LucideIcon; unit: (n: number) => string }> = {
 +  video: { label: '视频', icon: PlayCircle, unit: n => formatClock(n) },
@@ -1475,26 +1168,25 @@ new file mode 100644
 +
 +export const MEDIA_ORDER: LessonMediaKind[] = ['video', 'pdf', 'article'];
 +
-+export const SKILL_REGISTRY: Record<PracticeSkill, { label: string; icon: LucideIcon; verb: string }> = {
-+  review: { label: '代码评审', icon: Bug, verb: '评审' },
-+  visual: { label: '视觉验收', icon: Eye, verb: '对照' },
-+  unit: { label: '单元测试', icon: FlaskConical, verb: '生成测试' },
-+  integration: { label: '联合测试', icon: Network, verb: '串链路' },
++export const PART_REGISTRY: Record<string, { label: string }> = {
++  article: { label: '图文' },
++  steps: { label: '跟着做步骤' },
++  pdf: { label: 'PDF 教材' },
++  video: { label: '视频' },
 +};
 +
-+/* 严重级只用语义色 token，深浅主题各自成立 */
-+export const SEVERITY_REGISTRY: Record<FindingSeverity, { label: string; color: string }> = {
-+  P0: { label: 'P0 阻断', color: 'var(--accent-fg-error)' },
-+  P1: { label: 'P1 严重', color: 'var(--accent-fg-warning)' },
-+  P2: { label: 'P2 建议', color: 'var(--accent-fg-info)' },
++export const DRAFT_STATUS_REGISTRY: Record<string, { label: string; tone: 'hi' | 'pass' | 'mute' }> = {
++  outlining: { label: '正在拟大纲', tone: 'hi' },
++  outline: { label: '大纲待确认', tone: 'hi' },
++  generating: { label: '生成中', tone: 'hi' },
++  ready: { label: '待发布', tone: 'hi' },
++  published: { label: '已发布', tone: 'pass' },
 +};
 +
-+export const PRACTICE_STEPS = [
-+  { key: 'brief', label: '读任务' },
-+  { key: 'review', label: 'Agent 检查' },
-+  { key: 'triage', label: '判断与修复' },
-+  { key: 'retest', label: '复测' },
-+  { key: 'deliver', label: '交付' },
++export const AUTHOR_STEPS = [
++  { key: 'outline', label: '拟大纲' },
++  { key: 'generate', label: '生成教材' },
++  { key: 'publish', label: '发布' },
 +] as const;
 +
 +export function formatClock(sec: number): string {
@@ -1507,26 +1199,18 @@ new file mode 100644
 +  const m = Math.round(sec / 60);
 +  return m < 60 ? `${m} 分钟` : `${Math.floor(m / 60)} 小时 ${m % 60} 分钟`;
 +}
-+
-+/* 逐条判断的说法随练习类型变化，判定口径相同：采纳 = 应用修复 / 保留；驳回必须写理由 */
-+export const DECISION_REGISTRY: Record<PracticeSkill, { accept: string; reject: string; quickReasons: string[]; runLabel: string }> = {
-+  review: { accept: '采纳修复', reject: '驳回', runLabel: '评审', quickReasons: ['前提不成立：函数没有共享状态', '属于风格偏好，不影响结果', '不在本次范围，已登记后续'] },
-+  visual: { accept: '判为缺陷', reject: '在容差内', runLabel: '对照', quickReasons: ['偏差在 1px 容差内', '与设计稿一致', '不在本次改动范围'] },
-+  unit: { accept: '保留这条测试', reject: '删掉这条', runLabel: '生成测试', quickReasons: ['依赖当前时间，结果不稳定', '与已有测试重复', '断言的是实现细节'] },
-+  integration: { accept: '保留这条测试', reject: '删掉这条', runLabel: '串链路', quickReasons: ['打的是本地桩，不是真实部署', '与已有测试重复', '断言的是实现细节'] },
-+};
 diff --git a/prd-admin/src/pages/learning-course/RunConsole.tsx b/prd-admin/src/pages/learning-course/RunConsole.tsx
 new file mode 100644
 --- /dev/null
 +++ b/prd-admin/src/pages/learning-course/RunConsole.tsx
-@@ -0,0 +1,52 @@
+@@ -0,0 +1,42 @@
 +import { formatDuration } from './registry';
-+import type { AgentRun, Finding, RetestResult } from './types';
++import type { AgentRun } from './types';
 +
 +const TAG = { done: ['OK', 'ok'], running: ['RUN', 'run'], failed: ['FAIL', 'bad'], waiting: ['', ''] } as const;
 +
-+/* Agent 运行：阶段像日志一样逐行出现，发现的问题即时插入；跑完后复测给出逐项结果。模型名来自运行记录（网关返回）。 */
-+export function RunConsole({ run, title, findings = [], retest }: { run: AgentRun; title: string; findings?: Finding[]; retest?: RetestResult }) {
++/* 智能体运行日志：阶段逐行出现，可插入产出行（例如拟出的一课）；进度与预计时间做配角。模型名来自运行记录（网关返回）。 */
++export function RunConsole({ run, title, lines = [] }: { run: AgentRun; title: string; lines?: { tag: string; text: string }[] }) {
 +  const live = run.status === 'queued' || run.status === 'running';
 +  const shown = run.stages.filter(s => s.status !== 'waiting');
 +  const pending = run.stages.length - shown.length;
@@ -1534,7 +1218,7 @@ new file mode 100644
 +    <div className="flex flex-col gap-3" data-lc="agent-run" data-run-status={run.status}>
 +      <div>
 +        <div className="t-strong">{title}</div>
-+        {run.model && <div className="t-meta t-mute lc-mono" data-lc="run-model">{run.model.model} · {run.model.platform}</div>}
++        {run.model && <div className="t-xs t-mute lc-mono" data-lc="run-model">{run.model.model} · {run.model.platform}</div>}
 +      </div>
 +      {live && <div className="lc-meter"><span style={{ width: `${run.progress}%` }} /></div>}
 +      <div className="lc-log" aria-live="polite">
@@ -1548,27 +1232,428 @@ new file mode 100644
 +            </div>
 +          );
 +        })}
-+        {findings.map((f, i) => (
-+          <div key={f.id} className="lc-log-line"><span>#{i + 1}</span><span className="lc-log-tag" data-tone="find">{f.severity}</span><span style={{ color: 'var(--ink)' }}>{f.title}</span></div>
++        {lines.map((l, i) => (
++          <div key={`${l.tag}-${i}`} className="lc-log-line"><span>#{i + 1}</span><span className="lc-log-tag" data-tone="find">{l.tag}</span><span style={{ color: 'var(--ink)' }}>{l.text}</span></div>
 +        ))}
 +        {pending > 0 && live && <div className="lc-log-line"><span>…</span><span /><span>还有 {pending} 步</span></div>}
 +      </div>
 +      {live && (
-+        <div className="t-meta t-mute">
-+          {run.status === 'queued' ? '排队中' : `已用 ${formatDuration(run.elapsedSec)}`}{run.remainSec != null ? ` · 预计还需约 ${formatDuration(run.remainSec)}` : ''}{findings.length ? ` · 已发现 ${findings.length} 处` : ''}
++        <div className="t-xs t-mute">
++          {run.status === 'queued' ? '排队中' : `已用 ${formatDuration(run.elapsedSec)}`}{run.remainSec != null ? ` · 预计还需约 ${formatDuration(run.remainSec)}` : ''}
 +          <br />依据{run.estimateBasis}。可以先离开，回来会接着显示。
 +        </div>
 +      )}
-+      {retest && run.status === 'done' && (
-+        <div className="lc-checks" data-lc="retest-board">
-+          {retest.checks.map(c => (
-+            <div key={c.name}>
-+              <span className="lc-verdict" style={{ color: c.status === 'pass' ? 'var(--pass)' : 'var(--fail)' }}>{c.status === 'pass' ? 'PASS' : 'FAIL'}</span>
-+              <span>{c.name}{c.message && <span className="t-mute"> · {c.message}</span>}</span>
-+            </div>
-+          ))}
++    </div>
++  );
++}
+diff --git a/prd-admin/src/pages/learning-course/TutorialAgentPage.tsx b/prd-admin/src/pages/learning-course/TutorialAgentPage.tsx
+new file mode 100644
+--- /dev/null
++++ b/prd-admin/src/pages/learning-course/TutorialAgentPage.tsx
+@@ -0,0 +1,88 @@
++import { useEffect, useState } from 'react';
++import { useNavigate } from 'react-router-dom';
++import { ArrowRight, Plus, RefreshCw } from 'lucide-react';
++import { listTutorials } from '@/services/real/tutorialAgent';
++import { Act } from './primitives';
++import { DRAFT_STATUS_REGISTRY } from './registry';
++import type { TutorialListItem } from './types';
++import './learningCourse.css';
++
++const TONE_COLOR = { hi: 'var(--hi)', pass: 'var(--pass)', mute: 'var(--ink-2)' } as const;
++
++function statusLine(t: TutorialListItem): string {
++  if (t.status === 'generating' && t.generating) return `生成中 · ${t.generating.done}/${t.generating.total} 课`;
++  if (t.status === 'published' && t.stats) return `已发布 · ${t.stats.learners} 人在学 · ${t.stats.finished} 人学完${t.stats.stuckAt ? ` · 最常卡在${t.stats.stuckAt}` : ''}`;
++  return DRAFT_STATUS_REGISTRY[t.status].label;
++}
++
++/* 教程智能体首页：我做的教程（每份在哪一步、发布后多少人在学、卡在哪）与可以学的教程。 */
++export default function TutorialAgentPage() {
++  const navigate = useNavigate();
++  const [data, setData] = useState<{ mine: TutorialListItem[]; learnable: TutorialListItem[] } | null>(null);
++  const [error, setError] = useState<string | null>(null);
++  const load = () => { setError(null); void listTutorials().then(res => (res.success ? setData(res.data) : setError(res.error?.message ?? '列表没有加载出来'))); };
++  useEffect(load, []);
++
++  return (
++    <div className="lc-root lc-scroll h-full" style={{ ['--col' as string]: '1120px' }} data-lc-ready="agent-home">
++      <div className="lc-col pb-16">
++        <header className="pt-8 flex items-end justify-between gap-6 flex-wrap">
++          <div className="min-w-0">
++            <h1 className="t-xl">教程智能体</h1>
++            <p className="t-mute mt-2">选一个模板、给一份资料，智能体先拟大纲，你确认后生成图文和跟着做的步骤，可选 PDF 与视频，发布到学习中心。</p>
++          </div>
++          <Act tone="primary" onClick={() => navigate('/tutorial-agent/new')} data-lc="new-tutorial"><Plus size={16} />新建教程</Act>
++        </header>
++
++        {error && (
++          <div className="lc-sec flex items-center gap-4"><p className="t-mute">{error}。已有的教程不受影响。</p><Act onClick={load}><RefreshCw size={16} />重新加载</Act></div>
++        )}
++        {!data && !error && <div className="lc-sec flex flex-col gap-3" aria-busy="true">{[0, 1, 2].map(i => <div key={i} className="lc-skel" style={{ height: 56 }} />)}</div>}
++
++        {data && (
++          <>
++            <section className="lc-sec" aria-label="我做的教程">
++              <div className="flex items-baseline gap-3"><h2 className="t-l">我做的教程</h2><span className="t-s t-mute">{data.mine.length} 份</span></div>
++              {data.mine.length === 0 ? (
++                <p className="t-mute mt-6">还没有做过教程。点「新建教程」，选一个模板、放一份资料就能开始。</p>
++              ) : (
++                <ul className="lc-outline mt-6">
++                  {data.mine.map((t, i) => (
++                    <li key={t.id}>
++                      <div className="lc-outline-row lc-tut-row" data-lc="mine-row" data-status={t.status === 'published' ? 'done' : undefined}>
++                        <span className="lc-outline-dot" style={t.status === 'published' ? undefined : { background: TONE_COLOR[DRAFT_STATUS_REGISTRY[t.status].tone] }} />
++                        <span className="lc-outline-no">{String(i + 1).padStart(2, '0')}</span>
++                        <span className="min-w-0"><span className="block truncate">{t.title}</span><span className="block t-s t-mute truncate">{statusLine(t)}</span></span>
++                        <span className="t-s t-mute lc-num whitespace-nowrap">{t.templateName} · {t.lessonCount} 课 · {t.updatedAt}</span>
++                        <Act tone={t.status === 'published' ? 'ghost' : 'secondary'} onClick={() => navigate(`/tutorial-agent/drafts/${encodeURIComponent(t.draftId ?? t.id)}`)}>
++                          {t.status === 'published' ? '查看' : '继续'}<ArrowRight size={16} />
++                        </Act>
++                      </div>
++                    </li>
++                  ))}
++                </ul>
++              )}
++            </section>
++
++            <section className="lc-sec" aria-label="可以学的教程">
++              <div className="flex items-baseline gap-3"><h2 className="t-l">可以学的教程</h2><span className="t-s t-mute">发布后也会出现在学习中心</span></div>
++              <ul className="lc-outline mt-6">
++                {data.learnable.map((t, i) => (
++                  <li key={t.id}>
++                    <div className="lc-outline-row lc-tut-row">
++                      <span className="lc-outline-dot" />
++                      <span className="lc-outline-no">{String(i + 1).padStart(2, '0')}</span>
++                      <span className="min-w-0"><span className="block truncate">{t.title}</span><span className="block t-s t-mute truncate">{t.templateName} · {t.lessonCount} 课</span></span>
++                      <span className="t-s t-mute whitespace-nowrap">{t.updatedAt}</span>
++                      <Act onClick={() => navigate(`/learning-center/courses/${encodeURIComponent(t.courseId ?? t.id)}`)}>去学习<ArrowRight size={16} /></Act>
++                    </div>
++                  </li>
++                ))}
++              </ul>
++            </section>
++          </>
++        )}
++      </div>
++    </div>
++  );
++}
+diff --git a/prd-admin/src/pages/learning-course/TutorialCreatePage.tsx b/prd-admin/src/pages/learning-course/TutorialCreatePage.tsx
+new file mode 100644
+--- /dev/null
++++ b/prd-admin/src/pages/learning-course/TutorialCreatePage.tsx
+@@ -0,0 +1,137 @@
++import { useEffect, useRef, useState } from 'react';
++import { Link, useNavigate } from 'react-router-dom';
++import { ArrowRight, BookOpen, Check, ChevronLeft, ClipboardPaste, FileUp, Sparkles, X } from 'lucide-react';
++import { addSource, createDraft, listTemplates, uploadSource } from '@/services/real/tutorialAgent';
++import { Act, Busy } from './primitives';
++import type { TutorialFormats, TutorialSource, TutorialTemplate } from './types';
++import './learningCourse.css';
++
++/* 新建教程：一页三段——选模板、给资料、生成什么；点「拟大纲」后交给智能体，进入草稿页看它拟大纲。 */
++export default function TutorialCreatePage() {
++  const navigate = useNavigate();
++  const [templates, setTemplates] = useState<TutorialTemplate[] | null>(null);
++  const [templateId, setTemplateId] = useState<string>();
++  const [title, setTitle] = useState('');
++  const [sources, setSources] = useState<TutorialSource[]>([]);
++  const [pasteOpen, setPasteOpen] = useState(false);
++  const [pasteText, setPasteText] = useState('');
++  const [formats, setFormats] = useState<TutorialFormats>({ pdf: true, video: false });
++  const [busy, setBusy] = useState<string | null>(null);
++  const [error, setError] = useState<string | null>(null);
++  const fileRef = useRef<HTMLInputElement>(null);
++
++  useEffect(() => { void listTemplates().then(res => { if (res.success) { setTemplates(res.data.items); setTemplateId(res.data.items[0]?.id); } else setError(res.error?.message ?? '模板没有加载出来'); }); }, []);
++
++  const add = async (fn: () => ReturnType<typeof addSource>, label: string) => {
++    setBusy(label); setError(null);
++    const res = await fn();
++    setBusy(null);
++    if (res.success) setSources(s => [...s, res.data]); else setError(res.error?.message ?? '资料没有加上');
++  };
++  const ready = sources.filter(s => s.status === 'ready');
++  const blocker = !templateId ? '先选一个模板' : !title.trim() ? '写一句教程主题' : !ready.length ? '至少放一份资料，智能体按资料拟大纲' : null;
++
++  const submit = async () => {
++    if (blocker || !templateId) return;
++    setBusy('submit'); setError(null);
++    const res = await createDraft({ templateId, title: title.trim(), sourceIds: ready.map(s => s.id), formats });
++    setBusy(null);
++    if (res.success) navigate(`/tutorial-agent/drafts/${encodeURIComponent(res.data.id)}`); else setError(res.error?.message ?? '没有开始拟大纲');
++  };
++
++  return (
++    <div className="lc-root lc-scroll h-full" data-lc-ready="agent-new">
++      <div className="lc-col pb-16">
++        <div className="flex items-center gap-2 pt-2 t-s t-mute">
++          <Link to="/tutorial-agent" className="lc-link" data-lc="back-agent"><ChevronLeft size={16} />教程智能体</Link><span>/</span><span>新建教程</span>
 +        </div>
-+      )}
++        <h1 className="t-xl mt-4">新建教程</h1>
++        <p className="t-mute mt-2">三步说清楚，智能体先拟大纲给你确认，确认后才开始生成。</p>
++
++        <section className="lc-sec" aria-label="选模板">
++          <h2 className="t-l"><span className="t-mute lc-num mr-3">1</span>选模板</h2>
++          <ul className="lc-outline mt-6" role="radiogroup" aria-label="模板">
++            {(templates ?? []).map((t, i) => (
++              <li key={t.id}>
++                <button type="button" role="radio" aria-checked={t.id === templateId} className="lc-outline-row lc-tpl-row" data-template={t.id} onClick={() => setTemplateId(t.id)}>
++                  <span className="lc-radio" />
++                  <span className="lc-outline-no">{String(i + 1).padStart(2, '0')}</span>
++                  <span className="min-w-0"><span className="block">{t.name}</span><span className="block t-s t-mute" data-order-prose>{t.summary}</span></span>
++                  <span className="t-s t-mute whitespace-nowrap pr-2 lc-tpl-structure">{t.structure}</span>
++                </button>
++              </li>
++            ))}
++            {!templates && [0, 1, 2].map(i => <li key={i}><div className="lc-skel my-2" style={{ height: 56 }} /></li>)}
++          </ul>
++        </section>
++
++        <section className="lc-sec" aria-label="给资料">
++          <h2 className="t-l"><span className="t-mute lc-num mr-3">2</span>给资料</h2>
++          <label className="flex flex-col gap-2 mt-6">
++            <span className="t-strong">教程主题</span>
++            <input className="lc-input" value={title} onChange={e => setTitle(e.target.value)} placeholder="例如：新同事用 MAP 知识库整理团队文档" data-lc="topic" />
++          </label>
++          <div className="mt-6">
++            <div className="t-strong">资料</div>
++            <p className="t-s t-mute mt-1">智能体只按这些资料写，不会编资料里没有的内容。可以放多份。</p>
++            <div className="flex gap-2 flex-wrap mt-4">
++              <input ref={fileRef} type="file" accept=".md,.txt,.pdf,.doc,.docx" hidden onChange={e => { const f = e.target.files?.[0]; if (f) void add(() => uploadSource(f), 'upload'); e.target.value = ''; }} data-lc="file-input" />
++              <Act onClick={() => fileRef.current?.click()} disabled={!!busy}>{busy === 'upload' ? <Busy /> : <FileUp size={16} />}上传文件</Act>
++              <Act onClick={() => setPasteOpen(o => !o)} aria-expanded={pasteOpen} data-lc="paste-toggle"><ClipboardPaste size={16} />粘贴文字</Act>
++              <Act onClick={() => void add(() => addSource({ kind: 'knowledge', entryId: 'kb-team-docs' }), 'kb')} disabled={!!busy}>{busy === 'kb' ? <Busy /> : <BookOpen size={16} />}从知识库选</Act>
++              <Act tone="ghost" onClick={() => { setTitle(t => t || '新同事用 MAP 知识库整理团队文档'); void add(() => addSource({ kind: 'sample', entryId: 'sample-kb-guide' }), 'sample'); }} disabled={!!busy} data-lc="use-sample">{busy === 'sample' ? <Busy /> : <Sparkles size={16} />}用示例资料</Act>
++            </div>
++            {pasteOpen && (
++              <div className="flex flex-col gap-3 mt-4">
++                <textarea className="lc-input" rows={5} value={pasteText} onChange={e => setPasteText(e.target.value)} placeholder="把操作说明、会议纪要或制度原文贴在这里" data-lc="paste-input" />
++                <div><Act disabled={!pasteText.trim() || !!busy} onClick={() => void add(() => addSource({ kind: 'paste', text: pasteText }), 'paste').then(() => { setPasteText(''); setPasteOpen(false); })}>加入资料</Act></div>
++              </div>
++            )}
++            {sources.length > 0 && (
++              <ul className="lc-outline mt-6" data-lc="source-list">
++                {sources.map(s => (
++                  <li key={s.id}>
++                    <div className="lc-outline-row" style={{ gridTemplateColumns: '16px minmax(0, 1fr) auto auto' }} data-status={s.status === 'ready' ? 'done' : undefined}>
++                      <span className="lc-outline-dot" style={s.status === 'failed' ? { background: 'var(--fail)' } : undefined} />
++                      <span className="min-w-0"><span className="block truncate">{s.name}</span>{s.error && <span className="block t-s" style={{ color: 'var(--fail)' }}>{s.error}</span>}</span>
++                      <span className="t-s t-mute whitespace-nowrap">{s.meta}</span>
++                      <button type="button" className="lc-tool" aria-label={`移除 ${s.name}`} onClick={() => setSources(list => list.filter(x => x.id !== s.id))}><X size={16} /></button>
++                    </div>
++                  </li>
++                ))}
++              </ul>
++            )}
++          </div>
++        </section>
++
++        <section className="lc-sec" aria-label="生成什么">
++          <h2 className="t-l"><span className="t-mute lc-num mr-3">3</span>生成什么</h2>
++          <ul className="lc-outline mt-6">
++            {([
++              ['base', '图文与跟着做步骤', '每课必有：讲清楚的图文，加上一步步照着做的步骤和给智能体的话', null],
++              ['pdf', 'PDF 教材', '由图文一键导出，方便下载和打印，约 1 分钟', 'pdf'],
++              ['video', '视频', '用「快速创作」按图文生成讲解视频，每课约 30–60 分钟', 'video'],
++            ] as const).map(([key, name, desc, f]) => {
++              const on = f ? formats[f] : true;
++              return (
++                <li key={key}>
++                  <button type="button" role="checkbox" aria-checked={on} disabled={!f} className="lc-outline-row lc-tpl-row" data-format={key} onClick={() => f && setFormats(x => ({ ...x, [f]: !x[f] }))}>
++                    <span className="lc-checkbox" aria-hidden>{on ? <Check size={12} strokeWidth={3} /> : null}</span>
++                    <span />
++                    <span className="min-w-0"><span className="block">{name}</span><span className="block t-s t-mute">{desc}</span></span>
++                    <span className="t-s t-mute whitespace-nowrap pr-2">{f ? (on ? '生成' : '不生成') : '必有'}</span>
++                  </button>
++                </li>
++              );
++            })}
++          </ul>
++        </section>
++
++        <div className="lc-sec flex items-center gap-4 flex-wrap">
++          <Act tone="primary" disabled={!!blocker || !!busy} onClick={() => void submit()} data-lc="start-outline">{busy === 'submit' ? <Busy /> : null}让智能体拟大纲<ArrowRight size={16} /></Act>
++          <span className="t-s t-mute" data-lc="create-hint">{error ? <span style={{ color: 'var(--fail)' }}>{error}。填好的内容都还在，可以再点一次。</span> : blocker ?? '大纲约 1 分钟拟好，你确认后才开始生成教材'}</span>
++        </div>
++      </div>
++    </div>
++  );
++}
+diff --git a/prd-admin/src/pages/learning-course/TutorialDraftPage.tsx b/prd-admin/src/pages/learning-course/TutorialDraftPage.tsx
+new file mode 100644
+--- /dev/null
++++ b/prd-admin/src/pages/learning-course/TutorialDraftPage.tsx
+@@ -0,0 +1,171 @@
++import { useCallback, useEffect, useState } from 'react';
++import { Link, useNavigate, useParams } from 'react-router-dom';
++import { ArrowDown, ArrowRight, ArrowUp, Check, ChevronLeft, Eye, Plus, RotateCcw, Send, Trash2 } from 'lucide-react';
++import { generateDraft, getDraft, publishDraft, retryLessonPart, saveOutline } from '@/services/real/tutorialAgent';
++import { Act, Busy } from './primitives';
++import { AUTHOR_STEPS, PART_REGISTRY } from './registry';
++import { RunConsole } from './RunConsole';
++import type { OutlineLesson, TutorialDraft } from './types';
++import './learningCourse.css';
++
++const POLL_MS = 1500;
++const STEP_OF: Record<TutorialDraft['status'], number> = { outlining: 0, outline: 0, generating: 1, ready: 2, published: 3 };
++
++/* 教程草稿：拟大纲（看智能体一课课拟出来）→ 改大纲 → 逐课生成（每课的图文、步骤、PDF、视频各自显示进度）→ 预览 → 发布。
++ * 草稿与运行都在服务端，离开再回来从原处继续。 */
++export default function TutorialDraftPage() {
++  const { draftId = '' } = useParams();
++  const navigate = useNavigate();
++  const [draft, setDraft] = useState<TutorialDraft | null>(null);
++  const [outline, setOutline] = useState<OutlineLesson[]>([]);
++  const [dirty, setDirty] = useState(false);
++  const [busy, setBusy] = useState(false);
++  const [error, setError] = useState<string | null>(null);
++
++  const accept = useCallback((d: TutorialDraft, force = false) => {
++    setDraft(d);
++    setOutline(o => (force || !dirty || d.status !== 'outline' ? d.outline : o));
++  }, [dirty]);
++  useEffect(() => { void getDraft(draftId).then(res => (res.success ? accept(res.data, true) : setError(res.error?.message ?? '没有找到这份草稿'))); }, [draftId]); // eslint-disable-line react-hooks/exhaustive-deps
++  const live = draft && (draft.status === 'outlining' || draft.status === 'generating');
++  useEffect(() => {
++    if (!live) return;
++    const t = window.setTimeout(() => { void getDraft(draftId).then(res => { if (res.success) accept(res.data); }); }, POLL_MS);
++    return () => window.clearTimeout(t);
++  }, [draft, live, draftId, accept]);
++
++  const act = async (fn: () => ReturnType<typeof getDraft>) => {
++    setBusy(true); setError(null);
++    const res = await fn();
++    setBusy(false);
++    if (res.success) { setDirty(false); accept(res.data, true); } else setError(res.error?.message ?? '这一步没有完成');
++  };
++  const edit = (fn: (o: OutlineLesson[]) => OutlineLesson[]) => { setOutline(fn); setDirty(true); };
++  const move = (i: number, d: number) => edit(o => { const n = [...o]; const [x] = n.splice(i, 1); n.splice(i + d, 0, x); return n; });
++
++  if (error && !draft) {
++    return <div className="lc-root h-full"><div className="lc-col pt-16 flex flex-col items-start gap-4"><h1 className="t-l">草稿暂时打不开</h1><p className="t-mute">{error}。</p><Act tone="primary" onClick={() => navigate('/tutorial-agent')}>回到教程智能体</Act></div></div>;
++  }
++  if (!draft) return <div className="lc-root h-full"><div className="lc-col pt-16 flex flex-col gap-4" aria-busy="true"><div className="lc-skel" style={{ height: 48, width: '60%' }} /><div className="lc-skel" style={{ height: 240 }} /></div></div>;
++
++  const at = STEP_OF[draft.status];
++  const stepsTotal = outline.reduce((n, l) => n + l.stepTitles.length, 0);
++  const formatsText = ['图文与步骤', draft.formats.pdf ? 'PDF 教材' : null, draft.formats.video ? '视频' : null].filter(Boolean).join(' · ');
++  const failedParts = (draft.lessons ?? []).flatMap(l => l.parts.filter(p => p.status === 'failed').map(p => ({ lesson: l, part: p })));
++
++  return (
++    <div className="lc-root lc-scroll h-full" data-lc-ready={`draft-${draft.status}`}>
++      <div className="lc-col pb-16">
++        <div className="flex items-center gap-2 pt-2 t-s t-mute">
++          <Link to="/tutorial-agent" className="lc-link" data-lc="back-agent"><ChevronLeft size={16} />教程智能体</Link><span>/</span><span>草稿</span>
++        </div>
++        <h1 className="t-xl mt-4">{draft.title}</h1>
++        <div className="mt-4">
++          <ol className="lc-steps-mini" aria-label="制作进度" data-lc="author-steps">
++            {AUTHOR_STEPS.map((s, i) => (
++              <li key={s.key} className="lc-step" data-state={i < at ? 'done' : i === at ? 'current' : 'todo'}><i />{s.label}</li>
++            ))}
++          </ol>
++        </div>
++        <p className="t-mute mt-2">{draft.templateName} · {draft.sources.length} 份资料 · {formatsText}</p>
++        {error && <p className="mt-4 pl-3" style={{ borderLeft: '2px solid var(--fail)', color: 'var(--fail)' }} role="alert">{error}。草稿已保存，可以再试一次。</p>}
++
++        {draft.status === 'outlining' && draft.run && (
++          <section className="lc-sec">
++            <RunConsole run={draft.run} title="智能体正在按资料拟大纲" lines={draft.outline.map(l => ({ tag: '课', text: l.title }))} />
++          </section>
++        )}
++
++        {draft.status === 'outline' && (
++          <section className="lc-sec" aria-label="大纲">
++            <div className="flex items-baseline justify-between gap-4 flex-wrap">
++              <h2 className="t-l">大纲</h2>
++              <span className="t-s t-mute lc-num">{outline.length} 课 · {stepsTotal} 步 · 课名可以直接改</span>
++            </div>
++            <p className="t-mute mt-2">智能体按你给的资料拟了下面的课程。改课名、调顺序、删掉不要的课，满意后再生成。</p>
++            <ol className="lc-outline mt-6" data-lc="outline">
++              {outline.map((l, i) => (
++                <li key={l.id} className="lc-outline-edit" data-lesson-outline={l.id}>
++                  <span className="lc-outline-no pt-3">{String(i + 1).padStart(2, '0')}</span>
++                  <div className="min-w-0">
++                    <input className="lc-edit" value={l.title} aria-label={`第 ${i + 1} 课课名`} onChange={e => edit(o => o.map(x => (x.id === l.id ? { ...x, title: e.target.value } : x)))} data-lc="outline-title" />
++                    <p className="t-s t-mute">{l.goal}</p>
++                    <p className="t-s t-mute mt-1">跟着做：{l.stepTitles.join(' → ')}</p>
++                  </div>
++                  <div className="flex items-start">
++                    <button type="button" className="lc-tool" aria-label="上移" disabled={i === 0} onClick={() => move(i, -1)}><ArrowUp size={16} /></button>
++                    <button type="button" className="lc-tool" aria-label="下移" disabled={i === outline.length - 1} onClick={() => move(i, 1)}><ArrowDown size={16} /></button>
++                    <button type="button" className="lc-tool" aria-label={`删除第 ${i + 1} 课`} disabled={outline.length <= 1} onClick={() => edit(o => o.filter(x => x.id !== l.id))} data-lc="outline-delete"><Trash2 size={16} /></button>
++                  </div>
++                </li>
++              ))}
++            </ol>
++            <div className="mt-4"><Act tone="ghost" onClick={() => edit(o => [...o, { id: `new-${Date.now()}`, title: '新的一课', goal: '生成时由智能体按资料补全', stepTitles: ['生成时补全'] }])}><Plus size={16} />加一课</Act></div>
++            <div className="lc-sec flex items-center gap-4 flex-wrap">
++              <Act tone="primary" disabled={busy || !outline.length} data-lc="generate" onClick={() => void act(async () => {
++                if (dirty) { const saved = await saveOutline(draft.id, outline); if (!saved.success) return saved; }
++                return generateDraft(draft.id);
++              })}>{busy ? <Busy /> : null}按这个大纲生成<ArrowRight size={16} /></Act>
++              <span className="t-s t-mute">{dirty ? '改动会先保存再生成' : `预计约 ${draft.formats.video ? '1–2 小时（视频耗时最长）' : '5 分钟'}，可以离开，回来接着看`}</span>
++            </div>
++          </section>
++        )}
++
++        {(draft.status === 'generating' || draft.status === 'ready' || draft.status === 'published') && (
++          <section className="lc-sec" aria-label="生成进度">
++            {draft.status === 'generating' && draft.run && <RunConsole run={draft.run} title="智能体正在逐课生成教材" />}
++            {draft.status !== 'generating' && (
++              <div className="flex items-baseline justify-between gap-4 flex-wrap">
++                <h2 className="t-l">{draft.status === 'published' ? '已发布' : '教材已生成'}</h2>
++                <span className="t-s t-mute lc-num">{outline.length} 课 · {stepsTotal} 步</span>
++              </div>
++            )}
++            <ol className="lc-outline mt-6" data-lc="lesson-progress">
++              {(draft.lessons ?? []).map((l, i) => (
++                <li key={l.lessonId}>
++                  <div className="lc-outline-row lc-gen-row" data-status={l.status === 'done' ? 'done' : undefined} data-gen={l.status}>
++                    <span className="lc-outline-dot" style={l.status === 'running' ? { background: 'var(--hi)' } : l.status === 'failed' ? { background: 'var(--fail)' } : undefined} />
++                    <span className="lc-outline-no">{String(i + 1).padStart(2, '0')}</span>
++                    <span className="min-w-0 truncate">{l.title}</span>
++                    <span className="flex gap-4 flex-wrap justify-end">
++                      {l.parts.map(p => <span key={p.kind} className="lc-part" data-status={p.status} title={p.detail}><i />{PART_REGISTRY[p.kind].label}{p.status === 'skipped' ? ' · 未选' : ''}</span>)}
++                    </span>
++                  </div>
++                </li>
++              ))}
++            </ol>
++            {failedParts.map(({ lesson, part }) => (
++              <div key={`${lesson.lessonId}-${part.kind}`} className="mt-4 pl-3 flex flex-col items-start gap-3" style={{ borderLeft: '2px solid var(--fail)' }} data-lc="part-failed">
++                <p className="min-w-0 flex-1"><span className="t-strong">「{lesson.title}」的{PART_REGISTRY[part.kind].label}没有生成出来。</span><span className="t-mute">{part.detail} 其余内容已保存，只重做这一项。</span></p>
++                <Act disabled={busy} onClick={() => void act(() => retryLessonPart(draft.id, lesson.lessonId, part.kind))} data-lc="retry-part"><RotateCcw size={16} />重做这一项</Act>
++              </div>
++            ))}
++          </section>
++        )}
++
++        {draft.status === 'ready' && draft.courseId && (
++          <section className="lc-sec flex items-center gap-3 flex-wrap" aria-label="发布">
++            <Act onClick={() => navigate(`/learning-center/courses/${encodeURIComponent(draft.courseId!)}?preview=1`)} data-lc="preview"><Eye size={16} />先预览</Act>
++            <Act tone="primary" disabled={busy || failedParts.length > 0} onClick={() => void act(() => publishDraft(draft.id))} data-lc="publish">{busy ? <Busy /> : <Send size={16} />}发布到学习中心</Act>
++            <span className="t-s t-mute">{failedParts.length ? '还有内容没生成出来，重做后才能发布' : '发布后全员可在学习中心学习；之后改了可以再发布'}</span>
++          </section>
++        )}
++
++        {draft.status === 'published' && draft.courseId && (
++          <section className="lc-sec" aria-label="学习情况" data-lc="published">
++            <h2 className="t-l">学习情况</h2>
++            <dl className="grid mt-6" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', borderTop: '1px solid var(--line)', borderBottom: '1px solid var(--line)' }}>
++              {[['在学', `${draft.stats?.learners ?? 0} 人`], ['学完', `${draft.stats?.finished ?? 0} 人`], ['最常卡在', draft.stats?.stuckAt ?? '还没有数据']].map(([k, v], i) => (
++                <div key={k} className="py-5" style={{ paddingLeft: i ? 24 : 0, borderLeft: i ? '1px solid var(--line)' : undefined }}><dt className="t-s t-mute">{k}</dt><dd className="t-l lc-num mt-1">{v}</dd></div>
++              ))}
++            </dl>
++            <div className="mt-6 flex items-center gap-3 flex-wrap">
++              <Act tone="primary" onClick={() => navigate(`/learning-center/courses/${encodeURIComponent(draft.courseId!)}`)} data-lc="open-published"><Check size={16} />在学习中心打开</Act>
++              <span className="t-s t-mute">发布于 {draft.publishedAt}</span>
++            </div>
++          </section>
++        )}
++      </div>
 +    </div>
 +  );
 +}
@@ -1576,7 +1661,7 @@ diff --git a/prd-admin/src/pages/learning-course/types.ts b/prd-admin/src/pages/
 new file mode 100644
 --- /dev/null
 +++ b/prd-admin/src/pages/learning-course/types.ts
-@@ -0,0 +1,172 @@
+@@ -0,0 +1,192 @@
 +/* 课程与练习的数据契约（与 services/real/learningCourses.ts 的接口一一对应）。
 + * 业务判定（练习的对错、复测结果、经验值）全部由服务端给出，前端只展示。 */
 +
@@ -1596,7 +1681,9 @@ new file mode 100644
 +  /** 试运行：真人验收前为 true，学习中心课程卡显示「试运行」 */
 +  wip?: boolean;
 +  coverUrl?: string;
-+  progress: { lessonsDone: number; practicesDone: number; nextLessonId?: string; nextLessonTitle?: string };
++  progress: { lessonsDone: number; stepsDone: number; stepsTotal: number; nextLessonId?: string; nextLessonTitle?: string };
++  /** 由教程智能体生成时的作者与模板 */
++  origin?: { author: string; template: string };
 +}
 +
 +export interface VideoChapter { atSec: number; title: string }
@@ -1646,19 +1733,10 @@ new file mode 100644
 +  media: { video?: VideoMedia; pdf?: PdfMedia; article?: ArticleMedia };
 +  /** 没有某种材料时的原因，按材料类型给出（例如本课没有视频，图文已覆盖） */
 +  missingReason?: Partial<Record<LessonMediaKind, string>>;
-+  practiceIds: string[];
-+}
-+
-+export interface PracticeSummary {
-+  id: string;
-+  title: string;
-+  skill: PracticeSkill;
-+  minutes: number;
-+  summary: string;
-+  lessonIds: string[];
-+  status: 'todo' | 'doing' | 'done';
-+  /** 进行中时，回来能续上 */
-+  runId?: string;
++  /** 跟着做：每课末尾的操作步骤 */
++  steps: TutorialStep[];
++  /** 已完成的步骤编号（服务端保存） */
++  stepsDone: string[];
 +}
 +
 +export interface Course {
@@ -1668,51 +1746,28 @@ new file mode 100644
 +  wip?: boolean;
 +  outcomes: string[];
 +  lessons: Lesson[];
-+  practices: PracticeSummary[];
++  origin?: { author: string; template: string };
++  /** 发布前预览 */
++  draftId?: string;
 +}
 +
-+/* ---------------- 练习 ---------------- */
++/* ---------------- 跟着做 ---------------- */
 +
-+export interface CodeFile { path: string; lang: string; lines: string[] }
-+
-+export type PracticeSubject =
-+  | { kind: 'code'; files: CodeFile[] }
-+  | { kind: 'visual'; baselineUrl: string; actualUrl: string; viewport: string; theme: string };
-+
-+export interface Practice {
++export interface TutorialStep {
 +  id: string;
-+  courseId: string;
 +  title: string;
-+  skill: PracticeSkill;
-+  minutes: number;
-+  scenario: string;
-+  /** 交付时要满足的条件 */
-+  acceptance: string[];
-+  /** 你要练的判断 */
-+  focus: string;
-+  agentLabel: string;
-+  subject: PracticeSubject;
-+}
-+
-+export type FindingSeverity = 'P0' | 'P1' | 'P2';
-+
-+export interface Finding {
-+  id: string;
-+  severity: FindingSeverity;
-+  title: string;
-+  /** 代码类：文件与行号；视觉类：截图上的区域（百分比） */
-+  location: { file?: string; line?: number; region?: { x: number; y: number; w: number; h: number } };
-+  evidence: string;
-+  suggestion: string;
-+  /** 采纳后要应用的修复（代码类为 diff 行） */
-+  fix?: string[];
++  /** 做什么 */
++  instruction: string;
++  /** 做完应该看到什么 */
++  expected: string;
++  /** 给智能体的话：学员一键复制，粘贴给自己的智能体代劳；花括号里是要替换的内容 */
++  agentPrompt?: string;
 +}
 +
 +export type RunStageStatus = 'waiting' | 'running' | 'done' | 'failed';
 +
 +export interface AgentRun {
 +  id: string;
-+  purpose: 'review' | 'retest';
 +  status: 'queued' | 'running' | 'done' | 'failed';
 +  stages: { key: string; label: string; status: RunStageStatus; detail?: string }[];
 +  progress: number;
@@ -1724,30 +1779,80 @@ new file mode 100644
 +  failure?: { message: string; retryable: boolean };
 +}
 +
-+export type Decision = 'accept' | 'reject';
-+
-+export interface RetestResult {
-+  passed: boolean;
-+  checks: { name: string; status: 'pass' | 'fail'; message?: string }[];
-+  /** 判断出错时，逐条告诉学员错在哪 */
-+  feedback: { findingId: string; message: string }[];
-+  summary: string;
++/** 贴回结果后，智能体对照「做完应该看到」给出的结论 */
++export interface StepCheck {
++  id: string;
++  run: AgentRun;
++  verdict?: 'pass' | 'needs-work';
++  notes?: string;
 +}
 +
-+export interface PracticeRun {
++/* ---------------- 教程智能体（作者侧） ---------------- */
++
++export interface TutorialTemplate {
 +  id: string;
-+  practiceId: string;
-+  step: 'brief' | 'review' | 'triage' | 'retest' | 'deliver' | 'done';
-+  attempt: number;
++  name: string;
++  summary: string;
++  /** 一句话说明结构，例如「3–5 课，每课：说明 + 跟着做 5–8 步」 */
++  structure: string;
++}
++
++export interface TutorialSource {
++  id: string;
++  kind: 'upload' | 'paste' | 'knowledge' | 'sample';
++  name: string;
++  meta: string;
++  status: 'ready' | 'failed';
++  error?: string;
++}
++
++export interface TutorialFormats { pdf: boolean; video: boolean }
++
++export interface OutlineLesson {
++  id: string;
++  title: string;
++  goal: string;
++  stepTitles: string[];
++}
++
++export type LessonPart = 'article' | 'steps' | 'pdf' | 'video';
++
++export interface LessonGeneration {
++  lessonId: string;
++  title: string;
++  status: RunStageStatus;
++  parts: { kind: LessonPart; status: RunStageStatus | 'skipped'; detail?: string }[];
++}
++
++export interface TutorialDraft {
++  id: string;
++  title: string;
++  templateId: string;
++  templateName: string;
++  sources: TutorialSource[];
++  formats: TutorialFormats;
++  status: 'outlining' | 'outline' | 'generating' | 'ready' | 'published';
++  outline: OutlineLesson[];
++  /** 拟大纲或整体生成的运行记录 */
 +  run?: AgentRun;
-+  findings: Finding[];
-+  decisions: Record<string, Decision>;
-+  reasons: Record<string, string>;
-+  retest?: RetestResult;
-+  delivery?: { note: string; submittedAt?: string };
-+  /** 服务端按本次判断与复测生成的交付说明草稿 */
-+  deliveryDraft?: string;
-+  outcome?: { xp: number; timeline: { at: string; text: string }[] };
++  lessons?: LessonGeneration[];
++  /** 生成完成后可预览、发布后可学习的课程 */
++  courseId?: string;
++  publishedAt?: string;
++  stats?: { learners: number; finished: number; stuckAt?: string };
++}
++
++export interface TutorialListItem {
++  id: string;
++  title: string;
++  templateName: string;
++  status: TutorialDraft['status'];
++  lessonCount: number;
++  updatedAt: string;
++  draftId?: string;
++  courseId?: string;
++  stats?: TutorialDraft['stats'];
++  generating?: { done: number; total: number };
 +}
 diff --git a/prd-admin/src/pages/learning-course/VideoLesson.tsx b/prd-admin/src/pages/learning-course/VideoLesson.tsx
 new file mode 100644
@@ -1818,56 +1923,124 @@ diff --git a/prd-admin/src/services/real/learningCourses.ts b/prd-admin/src/serv
 new file mode 100644
 --- /dev/null
 +++ b/prd-admin/src/services/real/learningCourses.ts
-@@ -0,0 +1,52 @@
+@@ -0,0 +1,34 @@
 +import { apiRequest } from '@/services/real/apiClient';
 +import type { ApiResponse } from '@/types/api';
-+import type { Course, CourseSummary, Decision, LessonMediaKind, Practice, PracticeRun } from '@/pages/learning-course/types';
++import type { Course, CourseSummary, LessonMediaKind, StepCheck } from '@/pages/learning-course/types';
 +
-+/* 课程与练习接口。全部走 apiRequest：以 success 判断，错误取 error.message。
-+ * 练习的评审与复测由服务端 Run 执行（离开页面不取消），前端按 runId 轮询。 */
-+
++/* 学员侧：课程、学习进度、跟着做。全部走 apiRequest：以 success 判断，错误取 error.message。 */
 +const base = '/api/learning';
++const seg = encodeURIComponent;
 +
 +export function listCourses(): Promise<ApiResponse<{ items: CourseSummary[] }>> {
 +  return apiRequest(`${base}/courses`);
 +}
 +
 +export function getCourse(courseId: string): Promise<ApiResponse<Course>> {
-+  return apiRequest(`${base}/courses/${encodeURIComponent(courseId)}`);
++  return apiRequest(`${base}/courses/${seg(courseId)}`);
 +}
 +
-+/** 记录学习位置：视频秒数、PDF 页码或图文读完；completed=true 标记本课学完 */
++/** 记录学习位置：视频秒数、PDF 页码或图文读完 */
 +export function saveLessonProgress(courseId: string, lessonId: string, body: { media: LessonMediaKind; positionSec?: number; page?: number; completed?: boolean }) {
-+  return apiRequest<{ status: 'done' | 'current' }>(`${base}/courses/${encodeURIComponent(courseId)}/lessons/${encodeURIComponent(lessonId)}/progress`, { method: 'PUT', body });
++  return apiRequest<{ status: 'done' | 'current' }>(`${base}/courses/${seg(courseId)}/lessons/${seg(lessonId)}/progress`, { method: 'PUT', body });
 +}
 +
-+export function getPractice(courseId: string, practiceId: string): Promise<ApiResponse<Practice>> {
-+  return apiRequest(`${base}/courses/${encodeURIComponent(courseId)}/practices/${encodeURIComponent(practiceId)}`);
++/** 勾选或撤销「我做完了」；全部步骤完成时服务端把本课记为学完 */
++export function setStepDone(courseId: string, lessonId: string, stepId: string, done: boolean) {
++  return apiRequest<{ stepsDone: string[]; lessonStatus: 'done' | 'current' }>(`${base}/courses/${seg(courseId)}/lessons/${seg(lessonId)}/steps/${seg(stepId)}`, { method: 'PUT', body: { done } });
 +}
 +
-+export function startPracticeRun(courseId: string, practiceId: string): Promise<ApiResponse<PracticeRun>> {
-+  return apiRequest(`${base}/practice-runs`, { method: 'POST', body: { courseId, practiceId } });
++/** 贴回结果，请智能体对照「做完应该看到」核对；服务端 Run 执行，前端按编号轮询 */
++export function checkStep(courseId: string, lessonId: string, stepId: string, result: string): Promise<ApiResponse<StepCheck>> {
++  return apiRequest(`${base}/courses/${seg(courseId)}/lessons/${seg(lessonId)}/steps/${seg(stepId)}/checks`, { method: 'POST', body: { result } });
 +}
 +
-+export function getPracticeRun(runId: string): Promise<ApiResponse<PracticeRun>> {
-+  return apiRequest(`${base}/practice-runs/${encodeURIComponent(runId)}`);
++export function getStepCheck(checkId: string): Promise<ApiResponse<StepCheck>> {
++  return apiRequest(`${base}/step-checks/${seg(checkId)}`);
++}
+diff --git a/prd-admin/src/services/real/tutorialAgent.ts b/prd-admin/src/services/real/tutorialAgent.ts
+new file mode 100644
+--- /dev/null
++++ b/prd-admin/src/services/real/tutorialAgent.ts
+@@ -0,0 +1,54 @@
++import { apiMultipartRequest, apiRequest } from '@/services/real/apiClient';
++import type { ApiResponse } from '@/types/api';
++import type { OutlineLesson, TutorialDraft, TutorialFormats, TutorialListItem, TutorialSource, TutorialTemplate } from '@/pages/learning-course/types';
++
++/* 教程智能体（作者侧）：模板、资料、拟大纲、生成、发布。拟大纲与生成在服务端 Run 执行，离开页面不取消。 */
++const base = '/api/tutorial-agent';
++const seg = encodeURIComponent;
++
++export function listTemplates(): Promise<ApiResponse<{ items: TutorialTemplate[] }>> {
++  return apiRequest(`${base}/templates`);
 +}
 +
-+/** 让 Agent 开始评审（或在失败后重试评审） */
-+export function runPracticeReview(runId: string): Promise<ApiResponse<PracticeRun>> {
-+  return apiRequest(`${base}/practice-runs/${encodeURIComponent(runId)}/review`, { method: 'POST', body: {} });
++export function listTutorials(): Promise<ApiResponse<{ mine: TutorialListItem[]; learnable: TutorialListItem[] }>> {
++  return apiRequest(`${base}/tutorials`);
 +}
 +
-+/** 提交逐条判断：服务端应用被采纳的修复并开始复测 */
-+export function submitPracticeDecisions(runId: string, decisions: Record<string, Decision>, reasons: Record<string, string>): Promise<ApiResponse<PracticeRun>> {
-+  return apiRequest(`${base}/practice-runs/${encodeURIComponent(runId)}/decisions`, { method: 'POST', body: { decisions, reasons } });
++/** 上传资料文件（Markdown / TXT / PDF / Word） */
++export function uploadSource(file: File): Promise<ApiResponse<TutorialSource>> {
++  return apiMultipartRequest(`${base}/sources/upload`, {
++    createFormData: () => { const form = new FormData(); form.append('file', file); return form; },
++  });
 +}
 +
-+/** 复测没通过时回到判断这一步，保留已作的判断 */
-+export function reopenPracticeTriage(runId: string): Promise<ApiResponse<PracticeRun>> {
-+  return apiRequest(`${base}/practice-runs/${encodeURIComponent(runId)}/reopen`, { method: 'POST', body: {} });
++/** 粘贴的文字或知识库里选的文档 */
++export function addSource(body: { kind: 'paste'; text: string } | { kind: 'knowledge' | 'sample'; entryId: string }): Promise<ApiResponse<TutorialSource>> {
++  return apiRequest(`${base}/sources`, { method: 'POST', body });
 +}
 +
-+export function submitPracticeDelivery(runId: string, note: string): Promise<ApiResponse<PracticeRun>> {
-+  return apiRequest(`${base}/practice-runs/${encodeURIComponent(runId)}/delivery`, { method: 'POST', body: { note } });
++/** 新建草稿并开始拟大纲 */
++export function createDraft(body: { templateId: string; title: string; sourceIds: string[]; formats: TutorialFormats }): Promise<ApiResponse<TutorialDraft>> {
++  return apiRequest(`${base}/drafts`, { method: 'POST', body });
 +}
++
++export function getDraft(draftId: string): Promise<ApiResponse<TutorialDraft>> {
++  return apiRequest(`${base}/drafts/${seg(draftId)}`);
++}
++
++export function saveOutline(draftId: string, outline: OutlineLesson[]): Promise<ApiResponse<TutorialDraft>> {
++  return apiRequest(`${base}/drafts/${seg(draftId)}/outline`, { method: 'PUT', body: { outline } });
++}
++
++/** 按确认的大纲逐课生成 */
++export function generateDraft(draftId: string): Promise<ApiResponse<TutorialDraft>> {
++  return apiRequest(`${base}/drafts/${seg(draftId)}/generate`, { method: 'POST', body: {} });
++}
++
++/** 单课某部分失败后只重做那一部分 */
++export function retryLessonPart(draftId: string, lessonId: string, part: string): Promise<ApiResponse<TutorialDraft>> {
++  return apiRequest(`${base}/drafts/${seg(draftId)}/lessons/${seg(lessonId)}/retry`, { method: 'POST', body: { part } });
++}
++
++export function publishDraft(draftId: string): Promise<ApiResponse<TutorialDraft>> {
++  return apiRequest(`${base}/drafts/${seg(draftId)}/publish`, { method: 'POST', body: {} });
++}
+diff --git a/prd-admin/src/stores/toolboxStore.ts b/prd-admin/src/stores/toolboxStore.ts
+--- a/prd-admin/src/stores/toolboxStore.ts
++++ b/prd-admin/src/stores/toolboxStore.ts
+@@ -188,6 +188,23 @@ export const BUILTIN_TOOLS: ToolboxItem[] = [
+     wip: true,
+   },
+   // ========== 智能体（定制版，有专门页面 + 完备生命周期 + 存储）==========
++  // 教程智能体（设计稿 map/test-course V6）：先带 wip，按 CLAUDE.md 规则 #8 验收通过后再转正式
++  {
++    id: 'builtin-tutorial-agent',
++    name: '教程智能体',
++    description: '选模板、给资料，先拟大纲再生成图文和跟着做的步骤，可选 PDF 与视频，发布到学习中心',
++    icon: 'BookOpenCheck',
++    category: 'builtin',
++    type: 'builtin',
++    kind: 'agent',
++    agentKey: 'tutorial-agent',
++    routePath: '/tutorial-agent',
++    permission: 'access',
++    tags: ['教程', '课程', '培训', '跟着做', '学习中心'],
++    usageCount: 0,
++    createdAt: new Date().toISOString(),
++    wip: true,
++  },
+   // 注：PRD 解读智能体 Web 端已下线，统一改为下载桌面端体验，不再注册到百宝箱
+   {
+     id: 'builtin-visual-agent',

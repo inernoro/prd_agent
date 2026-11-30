@@ -3,47 +3,52 @@
   "note": "本机预跑，结论以 CDS 交接检查回执为准",
   "results": [
     {
+      "id": "create-from-sample",
+      "status": "passed",
+      "errors": []
+    },
+    {
+      "id": "edit-outline-generate",
+      "status": "passed",
+      "errors": []
+    },
+    {
+      "id": "retry-failed-part",
+      "status": "passed",
+      "errors": []
+    },
+    {
+      "id": "preview-then-publish",
+      "status": "passed",
+      "errors": []
+    },
+    {
+      "id": "publish",
+      "status": "passed",
+      "errors": []
+    },
+    {
+      "id": "copy-to-agent",
+      "status": "passed",
+      "errors": []
+    },
+    {
+      "id": "mark-step-done",
+      "status": "passed",
+      "errors": []
+    },
+    {
+      "id": "paste-back-check",
+      "status": "passed",
+      "errors": []
+    },
+    {
       "id": "watch-and-seek",
       "status": "passed",
       "errors": []
     },
     {
-      "id": "switch-to-pdf",
-      "status": "passed",
-      "errors": []
-    },
-    {
       "id": "pdf-page-nav",
-      "status": "passed",
-      "errors": []
-    },
-    {
-      "id": "article-finish",
-      "status": "passed",
-      "errors": []
-    },
-    {
-      "id": "start-review",
-      "status": "passed",
-      "errors": []
-    },
-    {
-      "id": "triage-gating",
-      "status": "passed",
-      "errors": []
-    },
-    {
-      "id": "retest-failed-reopen",
-      "status": "passed",
-      "errors": []
-    },
-    {
-      "id": "deliver-and-back",
-      "status": "passed",
-      "errors": []
-    },
-    {
-      "id": "pick-other-practice",
       "status": "passed",
       "errors": []
     }

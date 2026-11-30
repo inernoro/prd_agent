@@ -23,7 +23,7 @@ export function CourseShelf() {
         return (
           <div key={c.id} className="lc-banner">
             <div className="flex flex-col items-start gap-4">
-              <span className="t-s t-mute" style={{ lineHeight: '48px' }}>{c.lessonCount} 课 · 约 {c.minutes} 分钟{c.wip ? ' · 试运行' : ''}</span>
+              <span className="t-s t-mute" style={{ lineHeight: '48px' }}>{c.lessonCount} 课 · 约 {c.minutes} 分钟{c.origin ? ` · ${c.origin.author}用教程智能体制作` : ''}{c.wip ? ' · 试运行' : ''}</span>
               <h2 className="t-xl">{c.title}</h2>
               <p className="t-mute">{c.subtitle}</p>
               <Act tone="primary" data-lc="course-card" onClick={() => go(c, c.progress.nextLessonId)}>

@@ -1,6 +1,6 @@
 /* 演示数据（只用于原型，不进源码差异；同一份导出到 设计文档/演示数据.json，实现取证共用）。
- * 课程、练习都是虚构示例；「真相」（每条意见该采纳还是驳回）只在模拟服务端使用，不下发给页面。 */
-import type { Course, CourseSummary, Finding, Practice } from '@/pages/learning-course/types';
+ * 课程与教程草稿都是虚构示例，只在模拟服务端使用。 */
+import type { Course, CourseSummary, OutlineLesson, TutorialStep, TutorialTemplate } from '@/pages/learning-course/types';
 import reviewVideo from './assets/lesson-review.webm';
 import reviewPoster from './assets/lesson-review-poster.webp';
 import loopVideo from './assets/lesson-loop.webm';
@@ -14,8 +14,10 @@ import p5 from './assets/handbook-p5.webp';
 import p6 from './assets/handbook-p6.webp';
 import p7 from './assets/handbook-p7.webp';
 import p8 from './assets/handbook-p8.webp';
-import visualBaseline from './assets/visual-baseline.webp';
-import visualActual from './assets/visual-actual.webp';
+import kbHandbook from './assets/kb-handbook.pdf';
+import kb1 from './assets/kb-p1.webp';
+import kb2 from './assets/kb-p2.webp';
+import kb3 from './assets/kb-p3.webp';
 import courseCover from './assets/course-cover.webp';
 
 export const COURSE_ID = 'automation-testing';
@@ -35,14 +37,15 @@ export function initialCourse(): Course {
     subtitle: '用 Agent 做代码评审、视觉验收、单元测试与联合测试，发现问题后修复、复测、交付',
     wip: true,
     outcomes: ['给 Agent 足够的上下文，让意见带证据', '分清真问题与误报', '用同一组输入复测证明修好了', '写出三段式交付说明'],
-    practices: [
-      { id: 'p-review', title: '评审优惠券叠加计算的改动', skill: 'review', minutes: 10, summary: 'Agent 报了 4 处，其中有误报。', lessonIds: ['l1', 'l5'], status: 'todo' },
-      { id: 'p-visual', title: '验收结算卡片的深色改版', skill: 'visual', minutes: 8, summary: '基线与实际两张截图，判断哪些差异是缺陷。', lessonIds: ['l2'], status: 'todo' },
-      { id: 'p-unit', title: '审 Agent 生成的单元与联合测试', skill: 'unit', minutes: 10, summary: '留下能证明问题的测试，删掉会时好时坏的。', lessonIds: ['l3', 'l4'], status: 'todo' },
-    ],
+    origin: { author: '周妍', template: '实战演练' },
     lessons: [
       {
-        id: 'l1', index: 1, title: '代码评审：让 Agent 先读懂改动，再下结论', minutes: 18, status: 'current', practiceIds: ['p-review'],
+        id: 'l1', index: 1, title: '代码评审：让 Agent 先读懂改动，再下结论', minutes: 18, status: 'current', stepsDone: [], steps: [
+          { id: 'l1s1', title: '找到要评审的改动', instruction: '打开这次要评审的改动（合并请求链接或改动说明），用一句话写下它要解决的需求。', expected: '手上有两样东西：改动链接、一句话需求。' },
+          { id: 'l1s2', title: '让智能体评审', instruction: '把下面这段话复制给你的智能体，花括号换成你的链接和需求。', expected: '智能体返回一份带编号的意见清单，每条都有文件、行号和能复现的输入。', agentPrompt: '请评审这个改动：{改动链接}\n需求是：{一句话需求}\n只报会让用户拿到错误结果、或让已有功能坏掉的问题。每条给出文件和行号、能复现的输入、期望与实际，按严重程度排序。没有证据的猜测不要报。' },
+          { id: 'l1s3', title: '逐条判断', instruction: '对清单里每一条写上「采纳」或「驳回」。驳回的写一句理由，例如「函数没有共享状态，不需要加锁」。', expected: '清单每条后面都有你的结论，驳回的都有理由。' },
+          { id: 'l1s4', title: '让智能体修复并复测', instruction: '把采纳的几条交给智能体修复，并让它用同一组输入重跑测试。', expected: '智能体说明改了哪几处，测试全部通过。', agentPrompt: '请修复下面这几条意见：{采纳的意见编号和内容}\n只改这几处，不要顺手改别的。改完后用同一组输入重跑相关测试，告诉我改了哪些文件、测试结果如何。' },
+        ],
         keyPoints: ['上下文给全：diff、需求、测试三样一起交', '每条意见要有文件、行号和能复现的输入', '判断归你，复测归测试'],
         summary: '把 diff、需求和测试一起交给 Agent，要求每条意见带文件、行号和能复现的输入，再由你逐条判断。',
         media: {
@@ -72,13 +75,17 @@ export function initialCourse(): Course {
               { type: 'p', text: '采纳：证据可复现，影响用户结果。驳回：前提不成立，比如函数是纯计算，却被建议加锁。记录：有价值但不在本次范围，登记到后续。' },
               { type: 'callout', tone: 'warn', title: '最容易误报的三类', text: '并发、性能、安全类意见最容易「听起来很对」。先问：这段代码真的有共享状态、真的在热路径、真的接收外部输入吗？' },
               { type: 'h2', id: 'next', text: '四、下一步' },
-              { type: 'p', text: '读完可以直接做练习「评审优惠券叠加计算的改动」：Agent 报了 4 处，其中有一处误报，找出来。' },
+              { type: 'p', text: '读完往下看「跟着做」：把优惠券叠加计算的改动交给你的智能体评审，再一起找出那一处误报。' },
             ],
           },
         },
       },
       {
-        id: 'l2', index: 2, title: '视觉验收：截图、对照、标注', minutes: 15, status: 'todo', practiceIds: ['p-visual'],
+        id: 'l2', index: 2, title: '视觉验收：截图、对照、标注', minutes: 15, status: 'todo', stepsDone: [], steps: [
+          { id: 'l2s1', title: '截两张图', instruction: '用同一份演示数据，在改动前和改动后的页面各截一张图；浅色和深色主题各来一组。', expected: '有四张图：改动前后 × 浅色深色。' },
+          { id: 'l2s2', title: '让智能体对照', instruction: '把两张图交给智能体，请它列出差异。', expected: '一份差异清单，每条写明位置和看到了什么。', agentPrompt: '这是同一个页面改动前（第一张）和改动后（第二张）的截图。请逐处列出两者的差异，每条写明位置、改动前是什么、改动后是什么，并判断是否影响用户使用（文字截断、遮挡、对比度不足算影响）。' },
+          { id: 'l2s3', title: '判断哪些是缺陷', instruction: '在清单上标出缺陷和「在容差内」。1px 左右的阴影或间距偏差算容差内。', expected: '缺陷都有标记，容差内的写了理由。' },
+        ],
         keyPoints: ['基线与实际用同一份演示数据截图', '桌面与手机、浅色与深色都要截', '截断、遮挡、对比度不足是缺陷；1px 偏差在容差内'],
         summary: '同一份演示数据下截基线与实际两张图，让 Agent 标出差异，你判断哪些是缺陷、哪些在容差内。',
         missingReason: { video: '本课没有视频：操作都在图文里一步步截了图' },
@@ -90,7 +97,7 @@ export function initialCourse(): Course {
               { type: 'p', text: '视觉问题很难用断言写出来：按钮文字被截断、深色主题下明细看不清。最可靠的方法是对照两张截图。' },
               { type: 'h2', id: 'shoot', text: '一、怎么截' },
               { type: 'list', items: ['基线与实际用同一份演示数据', '桌面与 375 宽手机各截一张', '浅色与深色主题都要截'] },
-              { type: 'figure', imageUrl: visualActual, caption: '实际截图：按钮文案被截断，明细文字在深色背景上几乎看不清' },
+              { type: 'callout', tone: 'warn', title: '最常见的两种缺陷', text: '按钮文案被截断看不到金额；深色主题下明细文字几乎看不清。这两种都要判为缺陷。' },
               { type: 'h2', id: 'tolerance', text: '二、容差怎么定' },
               { type: 'p', text: '文字截断、遮挡、对比度低于 4.5 一律是缺陷；阴影 1px 偏差这类肉眼难辨的差异，在容差内。' },
             ],
@@ -98,7 +105,11 @@ export function initialCourse(): Course {
         },
       },
       {
-        id: 'l3', index: 3, title: '单元测试：先写一条会失败的测试', minutes: 16, status: 'todo', practiceIds: ['p-unit'],
+        id: 'l3', index: 3, title: '单元测试：先写一条会失败的测试', minutes: 16, status: 'todo', stepsDone: [], steps: [
+          { id: 'l3s1', title: '让智能体写测试', instruction: '把被测的功能说明交给智能体，请它补测试。', expected: '智能体给出几条测试，每条写明测什么。', agentPrompt: '请为 {功能名称} 补单元测试，覆盖：{要覆盖的情况}。每条测试先在旧代码上失败、修复后通过；不要依赖当前时间和随机数。' },
+          { id: 'l3s2', title: '删掉会时好时坏的测试', instruction: '逐条看测试：只要它的结果会随日期、随机数或执行顺序变化，就删掉。', expected: '留下的每条测试，失败时都能说明代码坏了。' },
+          { id: 'l3s3', title: '跑一遍', instruction: '让智能体把测试跑三遍。', expected: '三遍结果一致，全部通过。', agentPrompt: '请把刚才保留的测试连续运行三次，告诉我每次的结果。如果有任何一次结果不同，指出是哪条测试。' },
+        ],
         keyPoints: ['每条测试先在旧代码上失败，再在修复后通过', '不依赖当前时间与随机数', '审测试和审代码一样严'],
         summary: '让 Agent 生成测试，但每条都要先在旧代码上失败、修复后通过；依赖时间或随机数的测试要删掉。',
         missingReason: { video: '本课没有视频：图文与教材已覆盖' },
@@ -114,7 +125,10 @@ export function initialCourse(): Course {
         },
       },
       {
-        id: 'l4', index: 4, title: '联合测试：把真实链路串起来', minutes: 14, status: 'todo', practiceIds: ['p-unit'],
+        id: 'l4', index: 4, title: '联合测试：把真实链路串起来', minutes: 14, status: 'todo', stepsDone: [], steps: [
+          { id: 'l4s1', title: '写下要串起来的链路', instruction: '用一行写清用户要走的路，例如「加购 → 选券 → 下单 → 订单详情」。', expected: '有一行链路说明。' },
+          { id: 'l4s2', title: '让智能体在预览地址上走一遍', instruction: '把链路和预览地址交给智能体，请它按真实页面走一遍并核对。', expected: '智能体报告每一步页面上看到的内容，最后的金额与接口返回一致。', agentPrompt: '请在 {预览地址} 上按这条链路走一遍：{链路}。每一步告诉我页面上看到了什么；最后核对页面显示的金额是否等于接口返回的金额。不要用本地模拟数据。' },
+        ],
         keyPoints: ['单元测试证明不了接口与页面对得上', '联合测试打真实预览地址，不打本地桩', '断言页面显示 = 接口返回'],
         summary: '每个函数都对，拼在一起仍可能错。联合测试打真实部署的预览地址，断言页面显示与接口返回一致。',
         missingReason: { video: '本课没有视频：图文与教材已覆盖' },
@@ -129,7 +143,11 @@ export function initialCourse(): Course {
         },
       },
       {
-        id: 'l5', index: 5, title: '闭环：修复、复测、交付', minutes: 12, status: 'todo', practiceIds: ['p-review'],
+        id: 'l5', index: 5, title: '闭环：修复、复测、交付', minutes: 12, status: 'todo', stepsDone: [], steps: [
+          { id: 'l5s1', title: '整理改了什么', instruction: '把这次采纳并修复的问题列成清单，驳回的单独列出并附理由。', expected: '两份清单：已修复、已驳回（带理由）。' },
+          { id: 'l5s2', title: '让智能体起草交付说明', instruction: '把清单和测试结果交给智能体，请它按三段式起草。', expected: '一份三段式交付说明：能做什么、怎么证明、还没做到什么。', agentPrompt: '请根据下面的内容起草交付说明，分三段：现在能做什么、怎么证明（写测试数量和结果）、还没做到什么（写已知边界）。不要写「应该没问题」这类没有证据的话。\n已修复：{清单}\n已驳回：{清单和理由}\n测试结果：{结果}' },
+          { id: 'l5s3', title: '自己读一遍再交', instruction: '逐句读：每一句都要能指到一条证据，指不到的删掉或挪到「还没做到」。', expected: '交付说明里每句话都有出处。' },
+        ],
         keyPoints: ['只改被证实的问题，驳回写理由', '用同一组输入复测', '交付说明三段：能做什么 · 怎么证明 · 还没做到'],
         summary: '只改被证实的问题，用同一组输入复测，写出三段式交付说明：能做什么、怎么证明、还没做到什么。',
         media: {
@@ -160,169 +178,89 @@ export function summaryOf(course: Course): CourseSummary {
   const next = course.lessons.find(l => l.status !== 'done');
   return {
     id: course.id, title: course.title, subtitle: course.subtitle, wip: course.wip, level: '入门到实战',
-    lessonCount: course.lessons.length, lessons: course.lessons.map(l => ({ id: l.id, shortTitle: l.title.split('：')[0] })), minutes: course.lessons.reduce((s, l) => s + l.minutes, 0), coverUrl: courseCover,
-    progress: { lessonsDone: course.lessons.filter(l => l.status === 'done').length, practicesDone: course.practices.filter(p => p.status === 'done').length, nextLessonId: next?.id, nextLessonTitle: next ? `第 ${next.index} 课` : undefined },
+    lessonCount: course.lessons.length, lessons: course.lessons.map(l => ({ id: l.id, shortTitle: l.title.split('：')[0] })), minutes: course.lessons.reduce((s, l) => s + l.minutes, 0), coverUrl: course.id === COURSE_ID ? courseCover : undefined,
+    progress: { lessonsDone: course.lessons.filter(l => l.status === 'done').length, stepsDone: course.lessons.reduce((n, l) => n + l.stepsDone.length, 0), stepsTotal: course.lessons.reduce((n, l) => n + l.steps.length, 0), nextLessonId: next?.id, nextLessonTitle: next ? `第 ${next.index} 课` : undefined },
+    origin: course.origin,
   };
 }
 
-/* ---------------- 练习 ---------------- */
+/* ---------------- 教程智能体 ---------------- */
 
-const couponFile = {
-  path: 'src/checkout/applyCoupons.ts', lang: 'ts',
-  lines: [
-    "import type { Coupon } from './types';",
-    '',
-    '/** 计算叠加优惠后的应付金额（单位：元） */',
-    'export function applyCoupons(price: number, coupons: Coupon[]): number {',
-    '  const minus = coupons',
-    "    .filter(c => c.type === 'minus' && price >= c.threshold)",
-    '    .reduce((sum, c) => sum + c.amount, 0);',
-    '  const rate = coupons',
-    "    .filter(c => c.type === 'rate')",
-    '    .reduce((r, c) => r * c.rate, 1);',
-    '',
-    '  // 需求：先减满减，再打折',
-    '  const total = price - minus * rate;',
-    '  return total;',
-    '}',
-    '',
-    'export function formatPayable(total: number): string {',
-    "  return '¥ ' + total.toFixed(2);",
-    '}',
+export const templates: TutorialTemplate[] = [
+  { id: 'tpl-onboarding', name: '上手教程', summary: '让新人从零把一件事做成，适合工具、系统、流程的入门', structure: '3–5 课 · 每课 3–5 步' },
+  { id: 'tpl-practice', name: '实战演练', summary: '围绕一个真实任务，从准备到交付走一遍完整闭环', structure: '4–6 课 · 每课 3–6 步' },
+  { id: 'tpl-training', name: '培训课程', summary: '讲清概念与规则，每课配一个小练习巩固', structure: '5–8 课 · 每课 2–3 步' },
+  { id: 'tpl-manual', name: '操作手册', summary: '按场景查用的分步手册，不追求顺序学完', structure: '按场景分课 · 每课 4–8 步' },
+];
+
+export const sourceLibrary = {
+  sample: { id: 'src-sample', kind: 'sample' as const, name: '示例资料：MAP 知识库使用说明.md', meta: '示例 · 4,820 字', status: 'ready' as const },
+  knowledge: { id: 'src-kb', kind: 'knowledge' as const, name: '知识库 · 客服组操作手册', meta: '知识库文档 · 12 条', status: 'ready' as const },
+};
+
+export const kbOutline: OutlineLesson[] = [
+  { id: 'kb1', title: '建一个团队知识库', goal: '给团队建一个名称清楚、范围合适的知识库', stepTitles: ['新建知识库', '设定可见范围', '请智能体写库说明'] },
+  { id: 'kb2', title: '上传与整理文档', goal: '把散落的资料变成「一条讲一件事」的条目', stepTitles: ['上传整份资料', '请智能体拆分并起标题', '检查拆分结果'] },
+  { id: 'kb3', title: '用标签和目录让人找得到', goal: '让同事三下之内找到要的那一条', stepTitles: ['定标签', '整理目录', '找同事试搜一次'] },
+  { id: 'kb4', title: '分享给同事并收集反馈', goal: '把知识库用起来，并持续改掉没帮助的条目', stepTitles: ['生成分享链接', '开启反馈', '每周改一条'] },
+];
+
+const kbPdf = (lessonRange: [number, number]) => ({ title: '新同事用 MAP 知识库整理团队文档', url: kbHandbook, sizeLabel: '62 KB', pages: [[kb1, '封面'], [kb2, '建库与整理'], [kb3, '找得到、用得上']].map(([imageUrl, title]) => ({ imageUrl, title })), lessonRange });
+const kbSteps: Record<string, TutorialStep[]> = {
+  kb1: [
+    { id: 'kb1s1', title: '新建知识库', instruction: '在 MAP 左侧点「知识库」，再点「新建」，名称写成「团队 · 用途」，例如「客服组 · 操作手册」。', expected: '知识库列表里出现你新建的库。' },
+    { id: 'kb1s2', title: '设定可见范围', instruction: '先选「团队内可见」。等内容整理好，再决定是否对全员开放。', expected: '知识库名称旁显示「团队内」。' },
+    { id: 'kb1s3', title: '请智能体写库说明', instruction: '复制下面的话给你的智能体，把生成的说明贴到知识库简介里。', expected: '简介里写清这个库放什么、不放什么、谁来维护。', agentPrompt: '请帮我为团队知识库写一段 100 字以内的简介。知识库名称：{名称}。写清三件事：这里放什么、不放什么、有问题找谁（{维护人}）。' },
+  ],
+  kb2: [
+    { id: 'kb2s1', title: '上传整份资料', instruction: '把手头的操作文档整份上传，不用先自己拆。', expected: '资料出现在知识库里，系统显示已读取的字数。' },
+    { id: 'kb2s2', title: '请智能体拆分并起标题', instruction: '复制下面的话，把资料原文一起交给智能体。', expected: '得到若干条目，每条一个问题式标题。', agentPrompt: '请把下面这份资料拆成若干条知识条目，每条只讲一件事；标题写成同事会问的问题，例如「怎么给客户退款？」。保留原文的关键步骤，不要补充资料里没有的内容。\n资料：{粘贴原文}' },
+    { id: 'kb2s3', title: '检查拆分结果', instruction: '逐条看：一条里讲了两件事的就再拆；标题看不出讲什么的就改。', expected: '每条标题一看就知道它回答什么问题。' },
+  ],
+  kb3: [
+    { id: 'kb3s1', title: '定标签', instruction: '按业务对象定 3–6 个标签，例如订单、退款、发票，给每条打上。', expected: '每条至少有一个标签。' },
+    { id: 'kb3s2', title: '整理目录', instruction: '目录最多两层。超过两层的，说明该拆成两个知识库。', expected: '目录不超过两层。' },
+    { id: 'kb3s3', title: '找同事试搜一次', instruction: '请一位同事用他自己的说法搜三个问题，记下没搜到的。', expected: '三个问题都搜到了；没搜到的已补关键词。' },
+  ],
+  kb4: [
+    { id: 'kb4s1', title: '生成分享链接', instruction: '在知识库右上角点「分享」，复制链接发到团队群。', expected: '同事能用链接打开知识库。' },
+    { id: 'kb4s2', title: '开启反馈', instruction: '在设置里打开「有帮助 / 没帮助」。', expected: '每条底部出现两个反馈按钮。' },
+    { id: 'kb4s3', title: '每周改一条', instruction: '每周看一次「没帮助」最多的条目，请智能体帮你改写。', expected: '那一条的「没帮助」次数开始下降。', agentPrompt: '下面这条知识条目被同事标了很多次「没帮助」。请站在第一次遇到这个问题的新同事角度改写：先给结论，再给步骤，最后写常见错误。不要加入原文没有的事实。\n原文：{条目内容}' },
   ],
 };
 
-const testFile = {
-  path: 'src/checkout/applyCoupons.test.ts', lang: 'ts',
-  lines: [
-    "import { applyCoupons } from './applyCoupons';",
-    "import { placeOrder, openOrderPage } from '../../e2e/helpers';",
-    '',
-    "test('满减后再打折：299 元，满 200 减 30，9 折', () => {",
-    '  expect(applyCoupons(299, [minus(200, 30), rate(0.9)])).toBe(242.1);',
-    '});',
-    '',
-    "test('满减大于价格时应付为 0', () => {",
-    '  expect(applyCoupons(20, [minus(0, 30)])).toBe(0);',
-    '});',
-    '',
-    "test('促销期内会员折扣生效', () => {",
-    '  const inPromo = new Date().getDate() <= 15;',
-    '  expect(applyCoupons(100, [rate(0.9)])).toBe(inPromo ? 90 : 100);',
-    '});',
-    '',
-    "test('联合：下单接口的 payable 与订单详情页显示一致', async () => {",
-    "  const order = await placeOrder({ sku: 'demo-book', coupons: ['M200-30', 'VIP9'] });",
-    '  const page = await openOrderPage(order.id);',
-    "  expect(await page.text('[data-testid=payable]')).toBe(`¥ ${order.payable.toFixed(2)}`);",
-    '});',
-  ],
-};
+export function kbCourse(): Course {
+  return {
+    id: 'kb-team-docs', title: '新同事用 MAP 知识库整理团队文档', subtitle: '建库、上传整理、让人找得到、分享收反馈，四课跟着做', wip: false,
+    outcomes: [], origin: { author: '林知夏', template: '上手教程' }, draftId: 'draft-onboard',
+    lessons: kbOutline.map((o, i) => ({
+      id: o.id, index: i + 1, title: o.title, summary: o.goal + '。', keyPoints: o.stepTitles, minutes: 8 + i * 2, status: i === 0 ? 'current' : 'todo',
+      missingReason: { video: '作者没有选择生成视频' },
+      media: { pdf: kbPdf(i < 2 ? [2, 2] : [3, 3]), article: { readMinutes: 3, blocks: [
+        { type: 'p', text: `${o.goal}。这一课只做三件事：${o.stepTitles.join('、')}。` },
+        { type: 'h2', id: `${o.id}-why`, text: '为什么这样做' },
+        { type: 'p', text: i === 1 ? '一条讲一件事、标题写成问题，同事搜的时候用自己的话也能搜到。' : i === 2 ? '找不到的知识等于不存在。标签按业务对象定，目录最多两层，搜索才稳定。' : i === 3 ? '知识库要被用起来才会越来越好，「没帮助」就是最直接的改进清单。' : '名称和范围定清楚，后面的人才知道什么该放进来。' },
+        { type: 'callout', tone: 'tip', title: '可以让智能体代劳', text: '下面「跟着做」里带「给智能体的话」的步骤，复制给你常用的智能体即可。' },
+      ] } },
+      steps: kbSteps[o.id], stepsDone: [],
+    })),
+  };
+}
 
-export const practices: Record<string, Practice> = {
-  'p-review': {
-    id: 'p-review', courseId: COURSE_ID, title: '评审优惠券叠加计算的改动', skill: 'review', minutes: 10, agentLabel: '代码评审 Agent ',
-    scenario: '同事改了结算页的优惠券叠加逻辑，需求是「先减满减，再打折」。这次改动只有一个文件，请让 Agent 评审，然后决定采纳哪些意见，修复后复测并交付。',
-    focus: 'Agent 会报 4 处，其中至少一处是误报。只采纳有证据、会影响用户结果的意见；驳回的写清理由。',
-    acceptance: ['299 元、满 200 减 30、9 折时应付 242.10', '任何组合下应付不小于 0，金额精确到分', '没有为不存在的问题增加代码'],
-    subject: { kind: 'code', files: [couponFile] },
-  },
-  'p-visual': {
-    id: 'p-visual', courseId: COURSE_ID, title: '验收结算卡片的深色改版', skill: 'visual', minutes: 8, agentLabel: '视觉验收 Agent ',
-    scenario: '结算卡片做了深色主题改版。基线是上一版截图，实际是本次改动在同一份演示数据下的截图。让 Agent 对照，你判断哪些差异是缺陷。',
-    focus: '文字截断、对比度不足是缺陷；肉眼难辨的 1px 偏差在容差内。不要把容差内的差异当缺陷让同事返工。',
-    acceptance: ['按钮文案完整显示', '明细文字对比度不低于 4.5', '375 宽下没有横向溢出'],
-    subject: { kind: 'visual', baselineUrl: visualBaseline, actualUrl: visualActual, viewport: '桌面 1280', theme: '深色主题' },
-  },
-  'p-unit': {
-    id: 'p-unit', courseId: COURSE_ID, title: '审 Agent 生成的单元与联合测试', skill: 'unit', minutes: 10, agentLabel: '测试生成 Agent ',
-    scenario: '为优惠计算补测试。Agent 生成了 3 条单元测试和 1 条联合测试，请逐条决定保留还是删掉，然后跑一遍并交付。',
-    focus: '留下的每条测试，失败时都应该说明代码坏了。依赖当前时间的测试会时好时坏，要删掉。',
-    acceptance: ['覆盖满减后再打折与金额归零', '没有依赖当前时间或随机数的测试', '至少一条联合测试打真实预览地址'],
-    subject: { kind: 'code', files: [testFile] },
-  },
-};
+const testOutline: OutlineLesson[] = initialCourse().lessons.map(l => ({ id: l.id, title: l.title, goal: l.summary, stepTitles: l.steps.map(s => s.title) }));
+const ticketOutline: OutlineLesson[] = [
+  { id: 'tk1', title: '看懂一张工单', goal: '读懂工单里的客户诉求、订单与优先级', stepTitles: ['打开工单列表', '读懂一张工单'] },
+  { id: 'tk2', title: '查订单与历史', goal: '在回复前找全订单与历史沟通', stepTitles: ['查订单', '请智能体总结历史沟通'] },
+  { id: 'tk3', title: '回复与升级', goal: '按话术回复，超出权限的及时升级', stepTitles: ['请智能体起草回复', '判断是否升级'] },
+];
+const weeklyOutline: OutlineLesson[] = [
+  { id: 'wk1', title: '准备本周素材', goal: '把本周做的事收集到一处', stepTitles: ['导出提交记录', '列出会议与决定'] },
+  { id: 'wk2', title: '让周报智能体起草', goal: '用周报智能体按团队模板起草', stepTitles: ['选模板', '贴入素材', '检查初稿'] },
+  { id: 'wk3', title: '改成自己的话并提交', goal: '删掉空话，补上数字与下周计划', stepTitles: ['删空话', '补数字', '提交'] },
+];
+const defectOutline: OutlineLesson[] = [
+  { id: 'df1', title: '一条好缺陷长什么样', goal: '知道标题、复现步骤、期望与实际怎么写', stepTitles: ['看一条好例子'] },
+  { id: 'df2', title: '在缺陷管理里提交', goal: '用缺陷智能体提交并补全截图', stepTitles: ['打开提交面板', '请智能体整理描述'] },
+];
 
-type Truth = { decision: 'accept' | 'reject' | 'either'; wrongAccept?: string; wrongReject?: string };
-
-export const practiceFindings: Record<string, (Finding & { truth: Truth; appearAt: number })[]> = {
-  'p-review': [
-    { id: 'R1', severity: 'P0', title: '满减被乘上了折扣率，和需求顺序相反', appearAt: 3.2, location: { file: couponFile.path, line: 13 },
-      evidence: '输入 299 元、满 200 减 30、9 折：期望 (299 − 30) × 0.9 = 242.10，实际 299 − 30 × 0.9 = 272.00，用户多付 29.90 元。',
-      suggestion: '先减满减再整体打折。', fix: ['-  const total = price - minus * rate;', '+  const total = (price - minus) * rate;'],
-      truth: { decision: 'accept', wrongReject: '复测用例「299 元满 200 减 30 再 9 折」仍得到 272.00，这条是真问题。' } },
-    { id: 'R2', severity: 'P1', title: '没有兜底负数，也没有精确到分', appearAt: 4.6, location: { file: couponFile.path, line: 14 },
-      evidence: '输入 20 元、满 0 减 30：返回 −10；输入 33.3 元打 9 折：返回 29.970000000000002。',
-      suggestion: '返回前取不小于 0 的值，并按分四舍五入。', fix: ['-  return total;', '+  return Math.max(0, Math.round(total * 100) / 100);'],
-      truth: { decision: 'accept', wrongReject: '复测用例「满减大于价格」得到 −10，「33.3 元 9 折」得到 29.970000000000002。' } },
-    { id: 'R3', severity: 'P1', title: 'applyCoupons 可能被并发调用，建议对 coupons 加锁', appearAt: 6.0, location: { file: couponFile.path, line: 4 },
-      evidence: '结算页可能同时发起多次计算。',
-      suggestion: '引入互斥锁保护 coupons 数组。', fix: ['-export function applyCoupons(price: number, coupons: Coupon[]): number {', '+export async function applyCoupons(price: number, coupons: Coupon[]): Promise<number> {', '+  await couponLock.acquire();'],
-      truth: { decision: 'reject', wrongAccept: '这是误报：applyCoupons 是纯函数，只读入参、没有共享状态。加锁把同步函数改成了异步，结算页 3 处调用会拿到 Promise，联合测试显示「¥ [object Promise]」。' } },
-    { id: 'R4', severity: 'P2', title: '金额格式化建议改用 Intl.NumberFormat', appearAt: 7.2, location: { file: couponFile.path, line: 18 },
-      evidence: '手写拼接 ¥ 不便于以后支持多币种。',
-      suggestion: '用 Intl.NumberFormat("zh-CN", { style: "currency", currency: "CNY" })。', fix: ["-  return '¥ ' + total.toFixed(2);", "+  return new Intl.NumberFormat('zh-CN', { style: 'currency', currency: 'CNY' }).format(total);"],
-      truth: { decision: 'either' } },
-  ],
-  'p-visual': [
-    { id: 'V1', severity: 'P0', title: '支付按钮文案被截断，看不到金额', appearAt: 2.6, location: { region: { x: 13, y: 71, w: 28, h: 14 } },
-      evidence: '按钮宽度固定 170px 且单行省略，「确认支付 ¥ 242.10，预计 30 分钟送达」只显示中间一段。',
-      suggestion: '按钮恢复为整行宽度，文案完整显示。', fix: ['-  width: 170px; text-overflow: ellipsis;', '+  width: 100%;'],
-      truth: { decision: 'accept', wrongReject: '复测「按钮文案完整显示」失败：用户看不到要付多少钱。' } },
-    { id: 'V2', severity: 'P1', title: '明细文字对比度只有 2.1:1', appearAt: 4.0, location: { region: { x: 13, y: 24, w: 74, h: 26 } },
-      evidence: '深色背景上明细文字色值过暗，实测对比度 2.1:1，低于 4.5。',
-      suggestion: '明细文字改用次级文字色。', fix: ['-  color: 过暗的固定色;', '+  color: var(--text-secondary);'],
-      truth: { decision: 'accept', wrongReject: '复测「明细文字对比度 ≥ 4.5」失败：实测仍是 2.1:1。' } },
-    { id: 'V3', severity: 'P2', title: '卡片阴影向下偏移了 1px', appearAt: 5.4, location: { region: { x: 9, y: 8, w: 82, h: 84 } },
-      evidence: '阴影 y 偏移 6px → 7px。',
-      suggestion: '恢复为 6px。', fix: ['-  box-shadow: 0 7px 24px;', '+  box-shadow: 0 6px 24px;'],
-      truth: { decision: 'reject', wrongAccept: '1px 阴影偏差在容差内，肉眼几乎无法分辨。判成缺陷会让同事为不影响用户的差异返工。' } },
-  ],
-  'p-unit': [
-    { id: 'U1', severity: 'P1', title: '单元：满减后再打折', appearAt: 2.4, location: { file: testFile.path, line: 4 },
-      evidence: '旧代码得到 272，修复后 242.1；能直接证明顺序问题。', suggestion: '保留。',
-      truth: { decision: 'accept', wrongReject: '删掉后没有任何测试守住「先减后折」，复测覆盖检查失败。' } },
-    { id: 'U2', severity: 'P1', title: '单元：满减大于价格时应付为 0', appearAt: 3.6, location: { file: testFile.path, line: 8 },
-      evidence: '旧代码返回 −10，修复后返回 0。', suggestion: '保留。',
-      truth: { decision: 'accept', wrongReject: '删掉后「金额归零」边界无人守住，复测覆盖检查失败。' } },
-    { id: 'U3', severity: 'P1', title: '单元：促销期内会员折扣生效', appearAt: 4.8, location: { file: testFile.path, line: 12 },
-      evidence: '期望值随运行当天日期变化：每月 1–15 日与 16 日之后结果不同。', suggestion: '保留，并在 CI 固定时区。',
-      truth: { decision: 'reject', wrongAccept: '这条测试依赖当前日期，连续跑 3 次模拟不同日期，结果是 绿 / 红 / 绿。它失败时不能说明代码坏了。' } },
-    { id: 'U4', severity: 'P0', title: '联合：下单接口 payable 与详情页一致', appearAt: 6.4, location: { file: testFile.path, line: 17 },
-      evidence: '打预览地址，覆盖加购 → 选券 → 下单 → 详情页整条链路。', suggestion: '保留。',
-      truth: { decision: 'accept', wrongReject: '删掉后没有测试覆盖真实链路，交付要求「至少一条联合测试」不满足。' } },
-  ],
-};
-
-export const retestChecks: Record<string, { name: string; dependsOn: string[]; okMessage?: string }[]> = {
-  'p-review': [
-    { name: '单元测试 · 299 元满 200 减 30 再 9 折 = 242.10', dependsOn: ['R1'] },
-    { name: '单元测试 · 满减大于价格时为 0、金额精确到分', dependsOn: ['R2'] },
-    { name: '联合测试 · 结算页显示的应付与接口一致', dependsOn: ['R3'], okMessage: '3/3 通过' },
-  ],
-  'p-visual': [
-    { name: '按钮文案完整显示', dependsOn: ['V1'] },
-    { name: '明细文字对比度 ≥ 4.5', dependsOn: ['V2'], okMessage: '实测 7.9:1' },
-    { name: '没有为容差内的差异返工', dependsOn: ['V3'] },
-  ],
-  'p-unit': [
-    { name: '覆盖：先减后折、金额归零', dependsOn: ['U1', 'U2'] },
-    { name: '稳定性：连续 3 次结果一致', dependsOn: ['U3'] },
-    { name: '联合测试打真实预览地址', dependsOn: ['U4'], okMessage: '1/1 通过' },
-  ],
-};
-
-export const runStages: Record<string, { review: [string, string, number][]; retest: [string, string, number][] }> = {
-  'p-review': {
-    review: [['read', '读取改动与需求', 1.5], ['analyze', '逐行分析 applyCoupons.ts', 3.5], ['verify', '用输入复现每条问题', 2.5], ['sort', '按严重级整理意见', 1]],
-    retest: [['apply', '应用被采纳的修复', 1.2], ['unit', '运行单元测试', 2], ['e2e', '运行联合测试（预览地址）', 2.4], ['reasons', '核对驳回理由', 0.8]],
-  },
-  'p-visual': {
-    review: [['shoot', '在同一份演示数据下截图', 1.5], ['diff', '逐像素对照基线', 3], ['measure', '测量对比度与溢出', 1.5], ['sort', '整理差异', 0.8]],
-    retest: [['apply', '应用被判为缺陷的修复', 1], ['shoot', '重新截图（桌面与手机）', 2], ['measure', '复测对比度与溢出', 1.6], ['reasons', '核对容差判断', 0.8]],
-  },
-  'p-unit': {
-    review: [['read', '读取被测函数与需求', 1.2], ['gen', '生成单元测试', 3], ['e2e', '生成联合测试', 2.4], ['dry', '在旧代码上试跑', 1.2]],
-    retest: [['apply', '保留选中的测试', 0.8], ['old', '在旧代码上运行（应失败）', 1.6], ['new', '在修复后运行（应通过）', 1.6], ['repeat', '连续运行 3 次看稳定性', 1.6]],
-  },
-};
+export const draftSeeds = { testOutline, ticketOutline, weeklyOutline, defectOutline, kbOutline };

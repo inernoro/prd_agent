@@ -1,14 +1,14 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, ArrowRight, Check, ChevronLeft, List, RefreshCw } from 'lucide-react';
 import { getCourse, saveLessonProgress } from '@/services/real/learningCourses';
 import { ArticleLesson } from './ArticleLesson';
 import { PdfLesson } from './PdfLesson';
-import { PracticeTicket } from './PracticeTicket';
+import { FollowSteps } from './FollowSteps';
 import { Act, SheetSkeleton } from './primitives';
 import { MEDIA_ORDER, MEDIA_REGISTRY } from './registry';
 import { VideoLesson } from './VideoLesson';
-import type { Course, Lesson, LessonMediaKind, PracticeSummary } from './types';
+import type { Course, Lesson, LessonMediaKind } from './types';
 import './learningCourse.css';
 
 function unitOf(lesson: Lesson, kind: LessonMediaKind): string | null {
@@ -18,12 +18,11 @@ function unitOf(lesson: Lesson, kind: LessonMediaKind): string | null {
   return m.article ? `${m.article.readMinutes} 分钟` : null;
 }
 
-/* 课程页：像读一本书的一章。单栏居中——章节头、本课要点、材料（视频 / PDF / 图文任选）、章末练习、全部课程；
+/* 课程页：像读一本书的一章。单栏居中——章节头、本课要点、材料（视频 / PDF / 图文任选）、跟着做、全部课程；
  * 底部悬浮条随时显示当前第几课、进度与上下课。地址记住当前课与材料（?lesson=&media=）。 */
 export default function LearningCoursePage() {
   const { courseId = '' } = useParams();
   const [params, setParams] = useSearchParams();
-  const navigate = useNavigate();
   const [course, setCourse] = useState<Course | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [outlineOpen, setOutlineOpen] = useState(false);
@@ -54,6 +53,11 @@ export default function LearningCoursePage() {
     setOutlineOpen(false);
     if (next.lesson) document.querySelector('[data-lc-ready=course]')?.scrollTo({ top: 0, behavior: 'smooth' });
   };
+  /* ?focus=follow：直达本课「跟着做」 */
+  useEffect(() => {
+    if (!course || params.get('focus') !== 'follow') return;
+    requestAnimationFrame(() => document.querySelector('[data-lc=follow]')?.scrollIntoView({ block: 'start' }));
+  }, [course, lesson?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   const report = useCallback(async (body: { media: LessonMediaKind; positionSec?: number; page?: number; completed?: boolean }) => {
     if (!course || !lesson) return;
     const res = await saveLessonProgress(course.id, lesson.id, body);
@@ -61,7 +65,6 @@ export default function LearningCoursePage() {
       setCourse(c => c && { ...c, lessons: c.lessons.map(l => (l.id === lesson.id ? { ...l, status: 'done' } : l)) });
     }
   }, [course, lesson]);
-  const openPractice = (p: PracticeSummary) => navigate(`/learning-center/courses/${encodeURIComponent(courseId)}/practice/${encodeURIComponent(p.id)}${p.runId ? `?run=${encodeURIComponent(p.runId)}` : ''}`);
 
   if (error) {
     return (
@@ -77,7 +80,9 @@ export default function LearningCoursePage() {
   if (!course || !lesson) return <SheetSkeleton label="正在打开课程…" />;
 
   const done = course.lessons.filter(l => l.status === 'done').length;
-  const practicesDone = course.practices.filter(p => p.status === 'done').length;
+  const stepsTotal = course.lessons.reduce((n, l) => n + l.steps.length, 0);
+  const stepsDone = course.lessons.reduce((n, l) => n + l.stepsDone.length, 0);
+  const preview = params.get('preview') === '1' && course.draftId;
   const minutes = course.lessons.reduce((s, l) => s + l.minutes, 0);
   const idx = course.lessons.findIndex(l => l.id === lesson.id);
   const prev = course.lessons[idx - 1];
@@ -85,6 +90,12 @@ export default function LearningCoursePage() {
 
   return (
     <div className="lc-root lc-scroll h-full" data-lc-ready="course">
+      {preview && (
+        <div className="lc-preview-bar" data-lc="preview-bar">
+          <span>预览：这是发布到学习中心后学员看到的样子</span>
+          <Link to={`/tutorial-agent/drafts/${encodeURIComponent(course.draftId!)}`} className="lc-link" style={{ color: 'inherit' }}>回到教程智能体<ArrowRight size={16} /></Link>
+        </div>
+      )}
       <div className="lc-col pb-6">
         <div className="flex gap-x-3 gap-y-0 pt-2 max-md:flex-col md:items-center">
           <div className="flex items-center gap-3 min-w-0">
@@ -94,7 +105,7 @@ export default function LearningCoursePage() {
             {course.wip && <span className="t-xs t-mute px-2 rounded-full whitespace-nowrap" style={{ border: '1px solid var(--line)' }}>试运行</span>}
           </div>
           <span className="flex-1" />
-          <span className="t-s t-mute lc-num whitespace-nowrap" data-lc="course-progress">已学 {done}/{course.lessons.length} 课 · 练习 {practicesDone}/{course.practices.length} · 约 {minutes} 分钟</span>
+          <span className="t-s t-mute lc-num whitespace-nowrap" data-lc="course-progress">已学 {done}/{course.lessons.length} 课 · 做完 {stepsDone}/{stepsTotal} 步 · 约 {minutes} 分钟</span>
         </div>
 
         <header className="lc-chapter">
@@ -127,7 +138,7 @@ export default function LearningCoursePage() {
           {media === 'article' && lesson.media.article && <ArticleLesson article={lesson.media.article} onFinished={() => void report({ media: 'article', completed: true })} />}
         </div>
 
-        <PracticeTicket key={lesson.id} practices={course.practices} suggestedId={lesson.practiceIds[0]} onStart={openPractice} />
+        <FollowSteps key={lesson.id} courseId={course.id} lesson={lesson} onLessonStatus={(stepsDoneNow, status) => setCourse(c => c && { ...c, lessons: c.lessons.map(l => (l.id === lesson.id ? { ...l, stepsDone: stepsDoneNow, status: status === 'done' ? 'done' : l.status === 'done' ? 'current' : l.status } : l)) })} />
 
         <section className="lc-sec" aria-label="全部课程" data-tour-id="course-lessons">
           <h2 className="t-l">全部课程</h2>

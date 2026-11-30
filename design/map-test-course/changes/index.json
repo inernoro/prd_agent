@@ -1,82 +1,101 @@
 {
- "to": 5,
+ "to": 6,
  "from": [
   {
    "version": 1,
    "commit": "c934126ee54a25a138cd8319476d26558967f889",
    "files": [
-    "changes/v1-v5/summary.json",
-    "changes/v1-v5/changes.md",
-    "changes/v1-v5/source.diff"
+    "changes/v1-v6/summary.json",
+    "changes/v1-v6/changes.md",
+    "changes/v1-v6/source.diff"
    ],
    "acceptance": {
-    "added": 6,
-    "removed": 0,
-    "changed": 16
-   },
-   "screens": {
     "added": 0,
     "removed": 0,
-    "changed": 0
+    "changed": 36
    },
-   "sourceFiles": 20
+   "screens": {
+    "added": 12,
+    "removed": 10,
+    "changed": 4
+   },
+   "sourceFiles": 37
   },
   {
    "version": 2,
    "commit": "35bb8fb01a143de792d7010880f8f1550aa591bc",
    "files": [
-    "changes/v2-v5/summary.json",
-    "changes/v2-v5/changes.md"
+    "changes/v2-v6/summary.json",
+    "changes/v2-v6/changes.md"
    ],
    "acceptance": {
-    "added": 2,
-    "removed": 0,
-    "changed": 19
+    "added": 0,
+    "removed": 4,
+    "changed": 36
    },
    "screens": {
-    "added": 0,
-    "removed": 0,
-    "changed": 0
+    "added": 12,
+    "removed": 10,
+    "changed": 4
    },
-   "sourceFiles": 17
+   "sourceFiles": 37
   },
   {
    "version": 3,
    "commit": "96caf9e6dfa6100c7f035a46194067f60edce574",
    "files": [
-    "changes/v3-v5/summary.json",
-    "changes/v3-v5/changes.md"
+    "changes/v3-v6/summary.json",
+    "changes/v3-v6/changes.md"
    ],
    "acceptance": {
-    "added": 1,
-    "removed": 0,
-    "changed": 10
+    "added": 0,
+    "removed": 5,
+    "changed": 36
    },
    "screens": {
-    "added": 0,
-    "removed": 0,
-    "changed": 0
+    "added": 12,
+    "removed": 10,
+    "changed": 4
    },
-   "sourceFiles": 15
+   "sourceFiles": 37
   },
   {
    "version": 4,
    "commit": "32592c8cf97fa52339f3a8dadc91f6b7c9891535",
    "files": [
-    "changes/v4-v5/summary.json",
-    "changes/v4-v5/changes.md"
+    "changes/v4-v6/summary.json",
+    "changes/v4-v6/changes.md"
    ],
    "acceptance": {
-    "added": 1,
-    "removed": 0,
-    "changed": 2
+    "added": 0,
+    "removed": 5,
+    "changed": 36
    },
    "screens": {
-    "added": 0,
-    "removed": 0,
-    "changed": 0
+    "added": 12,
+    "removed": 10,
+    "changed": 4
    },
-   "sourceFiles": 5
+   "sourceFiles": 31
+  },
+  {
+   "version": 5,
+   "commit": "9f9d3cf854400c52508927b1ef8fe3f4da307b21",
+   "files": [
+    "changes/v5-v6/summary.json",
+    "changes/v5-v6/changes.md"
+   ],
+   "acceptance": {
+    "added": 0,
+    "removed": 6,
+    "changed": 36
+   },
+   "screens": {
+    "added": 12,
+    "removed": 10,
+    "changed": 4
+   },
+   "sourceFiles": 31
   }
  ]
 }

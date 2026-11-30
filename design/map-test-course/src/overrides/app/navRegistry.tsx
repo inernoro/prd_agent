@@ -93,7 +93,9 @@ const SpeechAgentEditorPage = lazy(() => import('@/pages/speech-agent').then(m =
 const SpeechAgentPlayPage = lazy(() => import('@/pages/speech-agent').then(m => ({ default: m.SpeechAgentPlayPage })));
 const LearningCenterPage = lazy(() => import('@/pages/learning-center/LearningCenterPage'));
 const LearningCoursePage = lazy(() => import('@/pages/learning-course/LearningCoursePage'));
-const LearningPracticePage = lazy(() => import('@/pages/learning-course/LearningPracticePage'));
+const TutorialAgentPage = lazy(() => import('@/pages/learning-course/TutorialAgentPage'));
+const TutorialCreatePage = lazy(() => import('@/pages/learning-course/TutorialCreatePage'));
+const TutorialDraftPage = lazy(() => import('@/pages/learning-course/TutorialDraftPage'));
 const ModelLeaderboardPage = lazy(() => import('@/pages/model-leaderboard/ModelLeaderboardPage'));
 const BookshelfPage = lazy(() => import('@/pages/bookshelf/BookshelfPage'));
 const DataSyncPage = lazy(() => import('@/pages/data-sync/DataSyncPage'));
@@ -480,18 +482,38 @@ export const NAV_REGISTRY: NavRegistryEntry[] = [
       tags: ['教程', '新手引导', '学习进度', '帮助'],
     },
   },
-  // 课程（2026-11-27 设计稿 map/test-course）：挂在学习中心下的子页，不另进导航与命令面板。
-  // 课程本身的「试运行」标记走课程数据的 wip 字段（学习中心课程卡显示「试运行」），
-  // 真人在预览域名验收课程页与练习页后再把课程数据的 wip 去掉。
+  // 课程（设计稿 map/test-course）：挂在学习中心下的子页，不另进导航与命令面板。
   {
     path: '/learning-center/courses/:courseId',
     permission: 'access',
     element: shellGuarded('access', <LearningCoursePage />),
   },
+  // 教程智能体（设计稿 map/test-course V6）：选模板、给资料，先拟大纲再生成图文与跟着做步骤，发布到学习中心。
   {
-    path: '/learning-center/courses/:courseId/practice/:practiceId',
+    path: '/tutorial-agent',
     permission: 'access',
-    element: shellGuarded('access', <LearningPracticePage />),
+    element: shellGuarded('access', <TutorialAgentPage />),
+    nav: {
+      label: '教程智能体',
+      shortLabel: '教程',
+      description: '选模板、给资料，智能体先拟大纲再生成图文和跟着做的步骤，可选 PDF 与视频，发布到学习中心',
+      icon: 'BookOpenCheck',
+      section: 'toolbox',
+      appKey: 'tutorial-agent',
+      tags: ['教程', '课程', '培训', '跟着做', '学习中心'],
+      // 规则 #9：新功能先带 wip，等真人在预览域名验收过再转正式
+      wip: true,
+    },
+  },
+  {
+    path: '/tutorial-agent/new',
+    permission: 'access',
+    element: shellGuarded('access', <TutorialCreatePage />),
+  },
+  {
+    path: '/tutorial-agent/drafts/:draftId',
+    permission: 'access',
+    element: shellGuarded('access', <TutorialDraftPage />),
   },
   {
     path: '/bookshelf',

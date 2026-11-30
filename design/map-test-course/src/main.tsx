@@ -1,4 +1,4 @@
-/* 原型入口（只用于原型，不进源码差异）：在正式的 AppShell 里挂载学习中心、课程页与练习页，数据走 src/env.ts 的模拟服务端。
+/* 原型入口（只用于原型，不进源码差异）：在正式的 AppShell 里挂载教程智能体（首页、新建、草稿）、学习中心与课程页，数据走 src/env.ts 的模拟服务端。
  * 画面由地址 hash 决定起始路由，例如 #/learning-center/courses/automation-testing?lesson=l1&media=pdf。
  * 构建：node <技能根>/cds/scripts/design/prototype-build.mjs --dir design/map-test-course --checkout <仓库根> */
 import './env';
@@ -12,7 +12,9 @@ import AppShell from '@/layouts/AppShell';
 import { useAuthStore } from '@/stores/authStore';
 import LearningCenterPage from '@/pages/learning-center/LearningCenterPage';
 import LearningCoursePage from '@/pages/learning-course/LearningCoursePage';
-import LearningPracticePage from '@/pages/learning-course/LearningPracticePage';
+import TutorialAgentPage from '@/pages/learning-course/TutorialAgentPage';
+import TutorialCreatePage from '@/pages/learning-course/TutorialCreatePage';
+import TutorialDraftPage from '@/pages/learning-course/TutorialDraftPage';
 
 /* 菜单目录与服务端 AdminMenuCatalog 的侧栏分组一致（prd-api/src/PrdAgent.Core/Security/AdminMenuCatalog.cs） */
 const menu = [
@@ -28,7 +30,7 @@ useAuthStore.setState({
   user: { userId: 'u-demo', username: 'zhouyan', displayName: '周妍', role: 'QA' } as never,
 } as never);
 
-const initialPath = () => (location.hash.replace(/^#/, '') || '/learning-center/courses/automation-testing');
+const initialPath = () => (location.hash.replace(/^#/, '') || '/tutorial-agent');
 
 function Prototype() {
   const [entry, setEntry] = useState(initialPath);
@@ -43,7 +45,9 @@ function Prototype() {
         <Route element={<AppShell />}>
           <Route path="/learning-center" element={<LearningCenterPage />} />
           <Route path="/learning-center/courses/:courseId" element={<LearningCoursePage />} />
-          <Route path="/learning-center/courses/:courseId/practice/:practiceId" element={<LearningPracticePage />} />
+          <Route path="/tutorial-agent" element={<TutorialAgentPage />} />
+          <Route path="/tutorial-agent/new" element={<TutorialCreatePage />} />
+          <Route path="/tutorial-agent/drafts/:draftId" element={<TutorialDraftPage />} />
           <Route path="*" element={<Navigate to="/learning-center/courses/automation-testing" replace />} />
         </Route>
       </Routes>

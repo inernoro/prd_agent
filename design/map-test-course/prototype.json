@@ -5,14 +5,20 @@
  "shellFile": "src/layouts/AppShell.tsx",
  "overrides": {
   "src/app/navRegistry.tsx": "src/overrides/app/navRegistry.tsx",
-  "src/pages/learning-center/LearningCenterPage.tsx": "src/overrides/pages/learning-center/LearningCenterPage.tsx"
+  "src/pages/learning-center/LearningCenterPage.tsx": "src/overrides/pages/learning-center/LearningCenterPage.tsx",
+  "src/stores/toolboxStore.ts": "src/overrides/stores/toolboxStore.ts"
  },
  "added": {
   "src/pages/learning-course/": "src/added/pages/learning-course/",
-  "src/services/real/learningCourses.ts": "src/added/services/real/learningCourses.ts"
+  "src/services/real/learningCourses.ts": "src/added/services/real/learningCourses.ts",
+  "src/services/real/tutorialAgent.ts": "src/added/services/real/tutorialAgent.ts"
  },
- "lazyPlaceholders": ["src/app/navRegistry.tsx"],
- "omitAssets": ["src/assets/agent-card-art/"],
+ "lazyPlaceholders": [
+  "src/app/navRegistry.tsx"
+ ],
+ "omitAssets": [
+  "src/assets/agent-card-art/"
+ ],
  "skipPreloads": [],
- "title": "MAP 课程 · 自动化测试实践 · 原型"
+ "title": "MAP 教程智能体 · 原型"
 }

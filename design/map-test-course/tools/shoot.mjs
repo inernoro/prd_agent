@@ -22,8 +22,9 @@ for (const s of design.screens.filter(x => !only.length || only.includes(x.id)))
       document.addEventListener('DOMContentLoaded', () => { pin(); new MutationObserver(pin).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] }); });
     }, theme);
     await page.goto(file + s.route);
+    try { await page.waitForSelector('[data-lc-ready]', { timeout: 8000 }); } catch { /* 下面统一报 */ }
+    for (const a of s.entryActions ?? []) { try { await page.click(a, { timeout: 5000 }); } catch { errors.push(`${s.id}/${theme}: 入口动作失败 ${a}`); } await page.waitForTimeout(400); }
     try { await page.waitForSelector(s.entryReadySelector, { timeout: 8000 }); } catch { errors.push(`${s.id}/${theme}: 未就绪 ${s.entryReadySelector}`); }
-    for (const a of s.entryActions ?? []) { await page.click(a); await page.waitForTimeout(400); }
     await page.waitForTimeout(s.settleMs ?? 700);
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
     if (overflow > 0) errors.push(`${s.id}/${theme}: 横向溢出 ${overflow}px`);

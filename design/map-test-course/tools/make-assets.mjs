@@ -1,5 +1,5 @@
 /* 生成原型示例素材（只用于原型，不进源码差异）：
- *   课程视频两段（WebM，无旁白，字幕由页面的逐字稿面板呈现）、PDF 教材（原文件 + 逐页图）、视觉练习的基线与实际截图。
+ *   课程视频两段（WebM，无旁白，字幕由页面的逐字稿呈现）、两份 PDF 教材（原文件 + 逐页图）、课程封面。
  *   node tools/make-assets.mjs   需要 playwright 与 ffmpeg */
 import { createRequire } from 'node:module';
 const { chromium } = createRequire(import.meta.url)('playwright');
@@ -80,14 +80,6 @@ export function applyCoupons(price, coupons) { ... }</pre>`],
 ];
 
 /* ---------- 视觉练习截图 ---------- */
-const cardCss = (dark, broken) => `${base}
-body{background:${dark ? '#141418' : '#f3efe8'};width:640px;height:400px;display:flex;align-items:center;justify-content:center}
-.card{width:520px;border-radius:14px;padding:28px;background:${dark ? '#1e1e24' : '#fffdf9'};box-shadow:0 ${broken ? 7 : 6}px 24px rgba(0,0,0,.18);color:${dark ? '#f2f2f6' : '#1d1f24'}}
-.h{font-size:20px;font-weight:700} .r{display:flex;justify-content:space-between;font-size:15px;margin-top:14px;color:${dark ? (broken ? '#55565e' : '#b9b9c4') : '#5b5e66'}}
-.sum{display:flex;justify-content:space-between;align-items:baseline;margin-top:20px;padding-top:16px;border-top:1px solid ${dark ? '#2f2f38' : '#ebe5da'}}
-.sum b{font-size:30px} .btn{margin-top:22px;height:48px;border-radius:12px;background:#b0523a;color:#fff;font-size:16px;font-weight:700;display:flex;align-items:center;justify-content:center;${broken ? 'width:170px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;padding:0 14px' : 'width:100%'}}`;
-const cardHtml = `<div class="card"><div class="h">订单结算</div><div class="r"><span>商品合计</span><span>¥ 299.00</span></div><div class="r"><span>满 200 减 30</span><span>- ¥ 30.00</span></div><div class="r"><span>会员 9 折</span><span>- ¥ 26.90</span></div><div class="sum"><span>应付</span><b>¥ 242.10</b></div><div class="btn">确认支付 ¥ 242.10，预计 30 分钟送达</div></div>`;
-
 const browser = await chromium.launch();
 const shot = async (html, file, w, h, scale = 1) => {
   const page = await browser.newPage({ viewport: { width: w, height: h }, deviceScaleFactor: scale });
@@ -129,10 +121,22 @@ for (const [i, [, b]] of pages.entries()) {
   webp(f, path.join(out, `handbook-p${i + 1}.webp`), 58);
 }
 
-for (const [file, dark, broken] of [['visual-baseline', true, false], ['visual-actual', true, true]]) {
-  const f = path.join(tmp, `${file}.png`);
-  await shot(`<style>${cardCss(dark, broken)}</style>${cardHtml}`, f, 640, 400, 1.5);
-  webp(f, path.join(out, `${file}.webp`), 70);
+{
+  /* 教程智能体生成的示例教程《新同事用 MAP 知识库整理团队文档》的 PDF 教材（3 页） */
+  const kb = [
+    ['<div class="p cover"><div class="meta">由教程智能体生成 · 上手教程</div><h1>新同事用 MAP 知识库整理团队文档</h1><p>建库、上传整理、让人找得到、分享收反馈，四课跟着做。</p><div class="foot" style="color:#7d786f;border-color:#2e323d"><span>示例教材 · 共 3 页</span><span>2026 版</span></div></div>'],
+    ['<h1>第 1–2 课 · 建库与整理</h1><h2>建一个团队知识库</h2><ul><li>名称写清团队与用途，例如「客服组 · 操作手册」</li><li>可见范围先选「团队内」，确认后再放开</li></ul><h2>上传与整理文档</h2><ul><li>一次上传整份资料，系统自动切成条目</li><li>每条只讲一件事，标题写成问题：「怎么退款？」</li></ul><div class="box">让智能体代劳：把散落的会议纪要贴给它，请它按「一条一件事」拆分并起标题。</div>'],
+    ['<h1>第 3–4 课 · 找得到、用得上</h1><h2>标签与目录</h2><ul><li>标签按业务对象：订单、退款、发票</li><li>目录最多两层，超过就拆知识库</li></ul><h2>分享与反馈</h2><ul><li>分享链接给同事，开启「有帮助 / 没帮助」</li><li>每周看一次「没帮助」最多的条目，改掉它</li></ul>'],
+  ];
+  const kbPage = await browser.newPage({ viewport: { width: 794, height: 1123 } });
+  await kbPage.setContent(`<style>${pageCss}</style>${kb.map(([b], i) => wrap(b).replace('{n}', String(i + 1)).replace('/ 8', '/ 3').replace('自动化测试实践 · 示例教材', '知识库上手 · 示例教材')).join('')}`);
+  await kbPage.pdf({ path: path.join(out, 'kb-handbook.pdf'), width: '794px', height: '1123px', printBackground: true });
+  await kbPage.close();
+  for (const [i, [b]] of kb.entries()) {
+    const f = path.join(tmp, `kb-${i + 1}.png`);
+    await shot(`<style>${pageCss}</style>${wrap(b).replace('{n}', String(i + 1)).replace('/ 8', '/ 3').replace('自动化测试实践 · 示例教材', '知识库上手 · 示例教材')}`, f, 794, 1123, 1.25);
+    webp(f, path.join(out, `kb-p${i + 1}.webp`), 58);
+  }
 }
 {
   const f = path.join(tmp, 'cover.png');

@@ -30,6 +30,7 @@ const pageDir = path.join(dir, 'src/added/pages/learning-course');
 const pageFiles = readdirSync(pageDir).filter(f => /\.(tsx?|css)$/.test(f)).map(f => path.join(pageDir, f));
 const center = path.join(dir, 'src/overrides/pages/learning-center/LearningCenterPage.tsx');
 const svcFile = path.join(dir, 'src/added/services/real/learningCourses.ts');
+const svcFile2 = path.join(dir, 'src/added/services/real/tutorialAgent.ts');
 const centerBase = read(path.join(checkout, 'prd-admin/src/pages/learning-center/LearningCenterPage.tsx'));
 const colorRe = /#[0-9a-fA-F]{3,8}\b|rgba?\(\s*\d/g;
 const hexHits = pageFiles.flatMap(f => (strip(read(f)).match(colorRe) ?? []).map(m => `${path.basename(f)}: ${m}`));
@@ -37,12 +38,13 @@ const hexHits = pageFiles.flatMap(f => (strip(read(f)).match(colorRe) ?? []).map
 const centerAdded = read(center).split('\n').filter(l => !centerBase.includes(l));
 const centerHits = centerAdded.flatMap(l => l.match(colorRe) ?? []);
 const emoji = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{1F000}-\u{1F2FF}]/u;
-const emojiHits = [...pageFiles, svcFile, center].filter(f => emoji.test(read(f))).map(f => path.basename(f));
+const emojiHits = [...pageFiles, svcFile, svcFile2, center].filter(f => emoji.test(read(f))).map(f => path.basename(f));
 const nav = read(path.join(dir, 'src/overrides/app/navRegistry.tsx'));
 const fixtures = read(path.join(dir, 'src/fixtures.ts'));
-const navOk = nav.includes("path: '/learning-center/courses/:courseId'") && nav.includes("path: '/learning-center/courses/:courseId/practice/:practiceId'") && /wip: true/.test(fixtures);
-const svc = strip(read(svcFile));
-const svcOk = svc.includes("from '@/services/real/apiClient'") && !/\bfetch\(/.test(svc) && (svc.match(/apiRequest/g) ?? []).length >= 10;
+const toolbox = read(path.join(dir, 'src/overrides/stores/toolboxStore.ts'));
+const navOk = nav.includes("path: '/tutorial-agent'") && nav.includes("path: '/tutorial-agent/new'") && nav.includes("path: '/tutorial-agent/drafts/:draftId'") && /path: '\/tutorial-agent',[\s\S]{0,700}section: 'toolbox'[\s\S]{0,300}wip: true/.test(nav) && /builtin-tutorial-agent[\s\S]{0,600}wip: true/.test(toolbox);
+const svc = strip(read(svcFile)), svc2 = strip(read(svcFile2));
+const svcOk = [svc, svc2].every(x => x.includes("from '@/services/real/apiClient'") && !/\bfetch\(/.test(x)) && /apiMultipartRequest/.test(svc2);
 const pagesUseSuccess = pageFiles.filter(f => /res\.success/.test(read(f))).length;
 
 /* ---------- 容器 ---------- */
@@ -66,7 +68,9 @@ async function open(screen, theme) {
   page.on('pageerror', e => errors.push(`pageerror: ${String(e).slice(0, 240)}`));
   await page.goto(`http://127.0.0.1:${port}/?theme=${theme}&route=${encodeURIComponent(screen.route)}`);
   const frame = page.frame({ url: /\/proto/ }) ?? page.frames()[1];
-  try { await frame.waitForSelector(screen.entryReadySelector, { timeout: 15000 }); } catch { errors.push(`未就绪：${screen.entryReadySelector}`); }
+  try { await frame.waitForSelector('[data-lc-ready]', { timeout: 15000 }); } catch { /* 下面统一报 */ }
+  for (const a of screen.entryActions ?? []) { try { await frame.click(a, { timeout: 5000 }); } catch { errors.push(`入口动作失败：${a}`); } await page.waitForTimeout(400); }
+  try { await frame.waitForSelector(screen.entryReadySelector, { timeout: 8000 }); } catch { errors.push(`未就绪：${screen.entryReadySelector}`); }
   await page.waitForTimeout(600);
   return { ctx, page, frame, errors };
 }
@@ -132,147 +136,124 @@ async function flow(id, screenId, theme, fn) {
 const wait = ms => new Promise(r => setTimeout(r, ms));
 const text = (f, s) => f.$eval(s, el => el.textContent.trim());
 
-await flow('A-13', 'lesson-video', 'light', async f => {
+const bodyText = f => f.evaluate(() => document.body.innerText);
+await flow('A-08', 'draft-generating', 'light', async (f, page) => {
+  const t = await bodyText(f);
+  await page.reload(); const g = page.frame({ url: /\/proto/ }) ?? page.frames()[1];
+  await g.waitForSelector('[data-lc-ready=draft-generating]', { timeout: 15000 });
+  const again = await g.$$eval('[data-lc=lesson-progress] [data-gen]', els => els.length);
+  return { pass: /已用 /.test(t) && /预计还需约/.test(t) && /依据/.test(t) && again > 0, note: `生成画面有「已用 / 预计还需约 / 依据」；刷新后仍是同一份草稿，${again} 课的进度原样恢复` };
+});
+await flow('A-13', 'agent-new', 'light', async f => {
+  const dis0 = await f.$eval('[data-lc=start-outline]', b => b.disabled);
+  const hint0 = await text(f, '[data-lc=create-hint]');
+  await f.click('[data-lc=use-sample]'); await f.waitForSelector('[data-lc=source-list]');
+  await wait(300);
+  const topic = await f.$eval('[data-lc=topic]', i => i.value);
+  const en = await f.$eval('[data-lc=start-outline]', b => !b.disabled);
+  return { pass: dis0 && /主题|模板|资料/.test(hint0) && topic.length > 0 && en, note: `打开时主按钮 disabled，提示「${hint0}」；点「用示例资料」后主题「${topic}」、资料列表出现、主按钮可用` };
+});
+await flow('A-14', 'agent-new', 'dark', async f => {
+  await f.click('[data-lc=use-sample]'); await f.waitForSelector('[data-lc=source-list]'); await wait(300);
+  await f.click('[data-lc=start-outline]');
+  await f.waitForSelector('[data-lc-ready=draft-outlining]', { timeout: 8000 });
+  const run = await f.evaluate(() => /RUN/.test(document.querySelector('[data-lc=agent-run]')?.innerText ?? ''));
+  const model = await text(f, '[data-lc=run-model]');
+  const t0 = Date.now();
+  await f.waitForSelector('[data-lc-ready=draft-outline]', { timeout: 15000 });
+  const n = await f.$$eval('[data-lc=outline-title]', els => els.length);
+  return { pass: run && model.length > 3 && n > 0, note: `提交后进入拟大纲，日志有 RUN 行、模型「${model}」；约 ${Math.round((Date.now() - t0) / 1000)} 秒后出现可编辑大纲（${n} 课）` };
+});
+await flow('A-15', 'draft-outline', 'light', async f => {
+  const n0 = await f.$$eval('[data-lc=outline-title]', els => els.length);
+  await f.fill('[data-lesson-outline=wk1] [data-lc=outline-title]', '收集本周素材');
+  await f.click('[data-lesson-outline=wk3] [data-lc=outline-delete]');
+  await f.click('[data-lc=generate]');
+  await f.waitForSelector('[data-lc=lesson-progress]', { timeout: 8000 });
+  const rows = await f.$$eval('[data-lc=lesson-progress] [data-gen]', els => els.map(e => e.innerText.split('\n').find(x => x.trim().length > 2)));
+  return { pass: rows.length === n0 - 1 && rows.some(r => r?.includes('收集本周素材')), note: `大纲 ${n0} 课；改第 1 课课名、删第 3 课后生成，进度里 ${rows.length} 课，第 1 课为「${rows[0]}」` };
+});
+await flow('A-17', 'draft-generating', 'dark', async f => {
+  const failed = await f.$$eval('[data-lc=part-failed]', els => els.length);
+  await f.click('[data-lc=retry-part]');
+  await f.waitForSelector('[data-lc-ready=draft-ready]', { timeout: 15000 });
+  const left = await f.$$eval('[data-lc=part-failed]', els => els.length);
+  const pub = await f.$eval('[data-lc=publish]', b => !b.disabled);
+  return { pass: failed === 1 && left === 0 && pub, note: `失败 ${failed} 项（第 1 课视频）；点「重做这一项」后进入待发布，失败 ${left} 项，发布按钮可用（失败存在时代码里 disabled）` };
+});
+await flow('A-18', 'draft-ready', 'light', async f => {
+  await f.click('[data-lc=preview]'); await f.waitForSelector('[data-lc=preview-bar]', { timeout: 8000 });
+  const bar = await text(f, '[data-lc=preview-bar]');
+  await f.click('[data-lc=preview-bar] a'); await f.waitForSelector('[data-lc=publish]', { timeout: 8000 });
+  await f.click('[data-lc=publish]'); await f.waitForSelector('[data-lc=published]', { timeout: 8000 });
+  const stats = await text(f, '[data-lc=published]');
+  const inCenter = await f.evaluate(async () => { const r = await fetch('/api/tutorial-agent/tutorials'); const j = await r.json(); return j.data.learnable.some(x => x.courseId === 'kb-team-docs'); });
+  return { pass: /预览/.test(bar) && /在学/.test(stats) && inCenter, note: `预览条「${bar.slice(0, 30)}」；发布后显示「${stats.replace(/\s+/g, ' ').slice(0, 40)}」，学习中心可学列表出现这门教程` };
+});
+await flow('A-22', 'lesson-video', 'light', async f => {
+  const note = await text(f, '[data-lc=resume-note]');
   await f.click('[data-line="3"]'); await wait(500);
   const t = await f.$eval('video', v => v.currentTime);
   const cur = await f.$eval('[data-line="3"]', el => el.getAttribute('aria-current'));
-  return { pass: Math.abs(t - 13.2) < 0.8 && cur === 'true', note: `点第 4 行（0:13）后 currentTime=${t.toFixed(1)}，该行 aria-current=${cur}` };
+  return { pass: Math.abs(t - 13.2) < 0.8 && cur === 'true' && /0:09/.test(note), note: `打开提示「${note.slice(0, 18)}」；点第 4 行后 currentTime=${t.toFixed(1)}，aria-current=${cur}` };
 });
-await flow('A-14', 'lesson-video', 'dark', async f => {
-  const t = await f.$eval('video', v => v.currentTime);
-  const note = await text(f, '[data-lc=resume-note]');
-  const reqs = []; await f.evaluate(() => { const o = window.fetch; window.__puts = []; window.fetch = (u, i) => { if (i?.method === 'PUT') window.__puts.push(i.body); return o(u, i); }; });
-  await f.$eval('video', v => { v.muted = true; return v.play().then(() => new Promise(r => setTimeout(() => { v.pause(); r(); }, 600))); });
-  await wait(400);
-  const puts = await f.evaluate(() => window.__puts);
-  return { pass: Math.abs(t - 9) < 0.5 && /0:09/.test(note) && puts.some(b => /"positionSec"/.test(b)), note: `打开即 currentTime=${t.toFixed(1)}，提示「${note.slice(0, 20)}」；播放后暂停发出 ${puts.length} 次 PUT（含 positionSec）${reqs.length ? '' : ''}` };
-});
-await flow('A-15', 'lesson-no-video', 'light', async f => {
+await flow('A-23', 'lesson-no-video', 'light', async f => {
   const p1 = await text(f, '[data-lc=pdf-page]');
-  const visible = await f.$eval('[data-page="4"]', el => { const r = el.getBoundingClientRect(); const box = el.closest('[data-lc=pdf-pages]').getBoundingClientRect(); return r.top < box.bottom && r.bottom > box.top; });
   await f.click('[aria-label=下一页]'); await wait(700);
   const p2 = await text(f, '[data-lc=pdf-page]');
-  const hint = await f.evaluate(() => document.body.innerText.includes('本课在第 4–4 页') && document.body.innerText.includes('回到本课'));
-  const href = await f.$eval('[data-lc=pdf-download]', a => a.getAttribute('href').slice(0, 28));
-  return { pass: p1 === '第 4 / 8 页' && visible && p2 === '第 5 / 8 页' && hint && href.startsWith('data:application/pdf'), note: `打开「${p1}」且第 4 页在视口内；下一页「${p2}」，提示本课页码与「回到本课」；下载链接 ${href}…` };
+  const v = await f.$eval('[data-lc=media-video]', b => ({ dis: b.disabled, unit: b.querySelector('.lc-unit')?.textContent }));
+  const href = await f.$eval('[data-lc=pdf-download]', a => a.getAttribute('href').slice(0, 20));
+  return { pass: p1 === '第 4 / 8 页' && p2 === '第 5 / 8 页' && v.dis && v.unit === '无' && href.startsWith('data:application/pdf'), note: `打开「${p1}」，下一页「${p2}」；视频页签 disabled 显示「${v.unit}」；可下载` };
 });
-await flow('A-16', 'lesson-article', 'light', async f => {
-  await f.$eval('[data-lc=article-end]', el => el.scrollIntoView({ block: 'center' }));
-  await wait(700);
-  const fin = await f.$eval('[data-lc=article-end]', el => el.dataset.finished);
-  return { pass: fin === 'true', note: `滚动到文末后 data-finished=${fin}，文末显示「本篇已读完，进度已记下」` };
-});
-await flow('A-19', 'lesson-article', 'dark', async f => {
-  const before = await f.evaluate(() => document.querySelector('[data-lc=course-progress]').innerText.match(/已学\s*(\d)\/5/)?.[1]);
-  await f.click('[data-lc=article-end]'); await wait(600);
-  const status = await f.$eval('[data-lesson=l1]', el => el.dataset.status);
-  const after = await f.evaluate(() => document.querySelector('[data-lc=course-progress]').innerText.match(/已学\s*(\d)\/5/)?.[1]);
-  return { pass: status === 'done' && before === '0' && after === '1', note: `已学 ${before}/5 → ${after}/5，目录第 1 课 data-status=${status}（服务端返回 done 后只更新这一课）` };
-});
-await flow('A-17', 'lesson-no-video', 'dark', async f => {
-  const v = await f.$eval('[data-lc=media-video]', b => ({ dis: b.disabled, title: b.title, unit: b.querySelector('.lc-unit')?.textContent }));
-  const pdf = await f.$eval('[data-lc=media-pdf]', b => b.getAttribute('aria-pressed'));
-  return { pass: v.dis && v.unit === '无' && v.title.length > 4 && pdf === 'true', note: `视频按钮 disabled、显示「${v.unit}」、提示「${v.title}」；默认打开 PDF 教材` };
-});
-await flow('A-18', 'lesson-article', 'light', async f => {
+await flow('A-24', 'lesson-article', 'light', async f => {
   const pressed = await f.$eval('[data-lc=media-article]', b => b.getAttribute('aria-pressed'));
-  return { pass: pressed === 'true', note: `用地址 ?lesson=l1&media=article 打开即为第 1 课图文（aria-pressed=${pressed}）；切换时写回同两个参数` };
+  await f.$eval('[data-lc=article-end]', el => el.scrollIntoView({ block: 'center' })); await wait(700);
+  const fin = await f.$eval('[data-lc=article-end]', el => el.dataset.finished);
+  return { pass: pressed === 'true' && fin === 'true', note: `用 ?lesson=l1&media=article 打开即为图文；滚动到文末 data-finished=${fin}` };
 });
-await flow('A-20', 'lesson-pdf', 'light', async f => {
-  const lazy = await f.$$eval('[data-page] img', imgs => imgs.length > 0 && imgs.every(i => i.loading === 'lazy'));
-  return { pass: lazy, note: `教材页图 ${lazy ? '全部' : '未全部'} loading=lazy；视频 preload=metadata（见 VideoLesson.tsx）` };
+await flow('A-26', 'lesson-follow', 'light', async f => {
+  await f.click('[data-step=l1s2] [data-lc=copy-prompt]'); await wait(400);
+  const st = await f.$eval('[data-step=l1s2] [data-lc=copy-prompt]', b => b.dataset.copied);
+  const msg = await text(f, '[data-step=l1s2] [data-lc=copy-state]');
+  return { pass: ['ok', 'manual'].includes(st) && /已复制|手动复制/.test(msg), note: `点「复制给智能体」后 data-copied=${st}，提示「${msg}」（预览沙箱可能拦截剪贴板，此时选中文字请手动复制）` };
 });
-await flow('A-08', 'practice-review', 'light', async f => {
-  const t = await f.evaluate(() => document.body.innerText);
-  const stages = await f.$$eval('[data-stage]', els => els.map(e => e.dataset.stageStatus).join(','));
-  return { pass: /已用 /.test(t) && /预计还需约/.test(t) && /依据/.test(t) && stages.includes('running'), note: `阶段 ${stages}；有「已用 / 预计还需约 / 依据」` };
+await flow('A-27', 'lesson-follow', 'dark', async f => {
+  const ids = await f.$$eval('[data-step]', els => els.map(e => e.dataset.step));
+  for (const id of ids) { await f.click(`[data-step=${id}] [data-lc=step-done]`); await f.waitForSelector(`[data-step=${id}][data-done=true]`, { timeout: 5000 }); }
+  await wait(400);
+  const lesson = await f.$eval('[data-lesson=l1]', el => el.dataset.status);
+  const top = await text(f, '[data-lc=course-progress]');
+  await f.click(`[data-step=${ids[0]}] [data-lc=step-undo]`); await f.waitForSelector(`[data-step=${ids[0]}][data-done=false]`, { timeout: 5000 }); await wait(400);
+  const top2 = await text(f, '[data-lc=course-progress]');
+  return { pass: lesson === 'done' && /已学 1\/5/.test(top) && /已学 0\/5/.test(top2), note: `点完 ${ids.length} 步后目录第 1 课 data-status=${lesson}，顶部「${top}」；撤销第 1 步后「${top2}」` };
 });
-await flow('A-22', 'practice-review', 'dark', async f => {
-  const flags = await f.$$eval('[data-finding-row]', els => els.map(e => e.querySelector('.lc-ln')?.textContent).join(','));
-  const model = await text(f, '[data-lc=run-model]');
-  return { pass: flags === '13,14' && /claude-sonnet-4\.5 · OpenRouter/.test(model), note: `代码第 ${flags} 行带编号标记；模型「${model}」来自运行记录` };
+await flow('A-28', 'lesson-follow', 'light', async f => {
+  const run = async (txt) => {
+    if (!(await f.$('[data-step=l1s2] [data-lc=check-input]'))) await f.click('[data-step=l1s2] [data-lc=open-check]');
+    await f.fill('[data-step=l1s2] [data-lc=check-input]', txt);
+    await f.click('[data-step=l1s2] [data-lc=check-submit]');
+    await f.waitForSelector('[data-step=l1s2] [data-lc=check-verdict]', { timeout: 10000 });
+    return f.$eval('[data-step=l1s2] [data-lc=check-verdict]', el => [el.dataset.verdict, el.textContent.trim()]);
+  };
+  const short = await run('找到了');
+  await f.$eval('[data-step=l1s2] [data-lc=check-verdict]', el => el.removeAttribute('data-lc'));
+  const full = await run('1. src/checkout/applyCoupons.ts:13 满减被乘上折扣率，输入 299 元满 200 减 30 再 9 折，期望 242.10 实际 272.00');
+  return { pass: short[0] === 'needs-work' && full[0] === 'pass', note: `短内容→${short[0]}「${short[1].slice(0, 24)}」；完整回复→${full[0]}「${full[1].slice(0, 20)}」` };
 });
-await flow('A-23', 'practice-triage', 'light', async f => {
-  const r = async () => f.$eval('[data-lc=undecided-hint]', el => el.dataset.remaining);
-  const seq = [await r()];
-  const disabled0 = await f.$eval('[data-lc=submit-decisions]', b => b.disabled);
-  await f.click('[data-finding=R2] [data-lc=decide-accept]'); seq.push(await r());
-  await f.click('[data-finding=R3] [data-lc=decide-reject]'); seq.push(await r());
-  await f.click('[data-finding=R3] .lc-reason-chip'); seq.push(await r());
-  await f.click('[data-finding=R4] [data-lc=decide-accept]'); seq.push(await r());
-  const enabled = await f.$eval('[data-lc=submit-decisions]', b => !b.disabled);
-  return { pass: seq.join('') === '32210' && disabled0 && enabled, note: `未判断数 ${seq.join(' → ')}；初始主按钮不可用，全部判断后可用` };
+await flow('A-30', 'agent-new', 'light', async f => {
+  await f.setInputFiles('[data-lc=file-input]', { name: 'empty.md', mimeType: 'text/markdown', buffer: Buffer.alloc(0) });
+  await f.waitForSelector('[data-lc=source-list]'); await wait(300);
+  const row = await f.$eval('[data-lc=source-list]', el => el.innerText);
+  await f.fill('[data-lc=topic]', '测试主题');
+  const dis = await f.$eval('[data-lc=start-outline]', b => b.disabled);
+  return { pass: /文件是空的/.test(row) && dis, note: `上传空文件后资料列表写「${row.split('\n').find(l => /空/.test(l))}」；填了主题主按钮仍 disabled（至少要一份可用资料）` };
 });
-await flow('A-24', 'practice-triage', 'dark', async f => {
-  await f.click('[data-finding=R2] [data-lc=decide-accept]');
-  await f.click('[data-finding=R3] [data-lc=decide-accept]');
-  await f.click('[data-finding=R4] [data-lc=decide-accept]');
-  await f.click('[data-lc=submit-decisions]');
-  await f.waitForSelector('[data-lc=reopen-triage]', { timeout: 15000 });
-  const failed = await f.evaluate(() => /FAIL\s*联合测试 · 结算页显示的应付与接口一致/.test(document.querySelector('[data-lc=retest-board]')?.innerText ?? ''));
-  await f.click('[data-lc=reopen-triage]'); await wait(500);
-  const fb = await f.$$eval('[data-lc=finding-feedback]', els => els.map(e => e.closest('[data-finding]').dataset.finding));
-  const kept = await f.$eval('[data-finding=R1] [data-lc=decide-accept]', b => b.getAttribute('aria-pressed'));
-  return { pass: failed && fb.join() === 'R3' && kept === 'true', note: `误采纳第 3 条（加锁）→ 复测「联合测试」失败 → 回到判断后只有 ${fb.join()} 出现复测反馈，第 1 条仍为采纳` };
-});
-await flow('A-26', 'practice-deliver', 'light', async f => {
-  const v = await f.$eval('[data-lc=delivery-note]', t => t.value);
-  const ok = /能做什么：/.test(v) && /怎么证明：复测通过 3 项/.test(v) && /还没做到什么：/.test(v) && /前提不成立/.test(v) && /风格偏好/.test(v);
-  await f.fill('[data-lc=delivery-note]', '');
-  const dis = await f.$eval('[data-lc=submit-delivery]', b => b.disabled);
-  return { pass: ok && dis, note: `草稿含三段、复测 3 项与两条驳回理由；清空后「提交交付」不可用=${dis}` };
-});
-await flow('A-27', 'practice-deliver', 'dark', async f => {
-  await f.click('[data-lc=submit-delivery]');
-  await f.waitForSelector('[data-lc-ready=practice-done]');
-  const xp = await f.evaluate(() => document.body.innerText.match(/获得 \d+ 经验/)?.[0]);
-  await f.click('[data-lc=back-course]');
-  await f.waitForSelector('[data-practice=p-review]');
-  const st = await f.$eval('[data-practice=p-review]', el => el.dataset.status);
-  const top = await f.evaluate(() => document.querySelector('[data-lc=course-progress]').innerText.match(/练习\s*(\d)\/3/)?.[1]);
-  return { pass: st === 'done' && top === '1' && !!xp, note: `提交后完成页「${xp}」与时间线；回到课程练习卡 data-status=${st}，顶部「${top}」` };
-});
-await flow('A-29', 'practice-unit', 'light', async f => {
-  await f.click('[data-finding=U3] [data-lc=decide-accept]');
-  await f.click('[data-finding=U4] [data-lc=decide-accept]');
-  const words = await f.$eval('[data-finding=U1] [data-lc=decide-accept]', b => b.textContent.trim());
-  await f.click('[data-lc=submit-decisions]');
-  await f.waitForSelector('[data-lc=reopen-triage]', { timeout: 15000 });
-  const t = await f.evaluate(() => document.body.innerText);
-  await f.click('[data-lc=reopen-triage]'); await wait(400);
-  const fb = await f.$eval('[data-finding=U3] [data-lc=finding-feedback]', el => el.textContent);
-  return { pass: words === '保留这条测试' && /FAIL\s*稳定性：连续 3 次结果一致/.test(t) && /绿 \/ 红 \/ 绿/.test(fb), note: `按钮为「${words}」；保留第 3 条后「稳定性」失败，反馈「${fb.slice(5, 40)}…」` };
-});
-await flow('A-30', 'practice-triage', 'light', async f => {
-  const keys = await f.evaluate(async () => { const r = await fetch('/api/learning/practice-runs/run-triage'); const j = await r.json(); return [...new Set(j.data.findings.flatMap(x => Object.keys(x)))]; });
-  return { pass: !keys.some(k => /truth|answer|appear/.test(k)), note: `意见字段：${keys.join('、')}；不含答案字段` };
-});
-await flow('A-31', 'practice-brief', 'light', async (f, page) => {
-  await f.click('[data-lc=start-run]');
-  await f.waitForSelector('[data-lc=agent-run]');
-  await f.click('[data-lc=back-to-course]');
-  await f.waitForSelector('[data-practice=p-review]');
-  const card = await f.$eval('[data-practice=p-review]', el => ({ st: el.dataset.status, t: el.textContent }));
-  const btn = await f.evaluate(() => document.querySelector('[data-lc=start-practice]')?.textContent.trim());
-  await f.click('[data-lc=start-practice]');
-  await f.waitForSelector('[data-lc=agent-run], [data-lc-ready=practice-triage]', { timeout: 8000 });
-  return { pass: card.st === 'doing' && /进行中/.test(card.t) && btn === '接着做', note: `练习选项 ${card.st}「${card.t}」；底部按钮「${btn}」；点回去仍是同一次评审` };
-});
-await flow('A-38', 'lesson-video', 'light', async f => {
-  const def = await f.$eval('[role=radio][aria-checked=true]', el => el.dataset.pick);
-  const tag = await f.$eval('[data-pick=p-review]', el => el.textContent.includes('本课配套'));
-  await f.click('[data-pick=p-visual]');
-  await f.click('[data-lc=start-practice]');
-  await f.waitForSelector('[data-lc-ready=practice]');
-  const id = await f.$eval('[data-lc-ready=practice]', el => el.dataset.practiceId);
-  return { pass: def === 'p-review' && tag && id === 'p-visual', note: `第 1 课默认选中 ${def}（标「本课配套」）；改选视觉练习后进入 ${id}` };
-});
-await flow('A-39', 'practice-review', 'dark', async f => {
-  const caret = await f.$$eval('.lc-caret', els => els.length);
-  const finds = await f.$$eval('.lc-log-tag[data-tone=find]', els => els.length);
-  const flags = await f.$$eval('.lc-flag', els => els.length);
-  const spinner = await f.$$eval('[class*=animate-spin]', els => els.length);
-  return { pass: caret === 1 && finds === flags && finds > 0 && spinner === 0, note: `RUN 行光标 ${caret}，日志发现 ${finds} 条，代码旗标 ${flags} 个，转圈 ${spinner}` };
+await flow('A-31', 'agent-home', 'light', async f => {
+  const row = await f.$eval('[data-lc=mine-row]', el => el.innerText.replace(/\s+/g, ' '));
+  await f.click('[data-lc=mine-row] button');
+  await f.waitForSelector('[data-lc-ready^=draft-]', { timeout: 8000 });
+  const st = await f.$eval('[data-lc-ready^=draft-]', el => el.dataset.lcReady);
+  return { pass: !!st, note: `首页第一份「${row.slice(0, 40)}」，点「继续」打开草稿页，就绪状态 ${st}` };
 });
 await browser.close(); server.close();
 
@@ -280,22 +261,22 @@ await browser.close(); server.close();
 const S = id => screens.filter(s => s.id === id);
 const every = (rows, fn) => rows.length > 0 && rows.every(fn);
 const phones = screens.filter(s => s.viewport === 'phone');
-const desktopContrast = screens.filter(s => ['lesson-video', 'practice-triage'].includes(s.id));
+const desktopContrast = screens.filter(s => ['lesson-follow', 'agent-home'].includes(s.id));
 const measure = {
   'A-01': { pass: every(screens, s => s.inShell), note: screens.every(s => s.inShell) ? `${screens.length} 次打开都在 AppShell 主区内，壳的导航在页面之外` : '不在壳内：' + screens.filter(s => !s.inShell).map(s => s.id + '/' + s.theme).join('、') },
   'A-02': { pass: hexHits.length === 0 && centerHits.length === 0, note: hexHits.length || centerHits.length ? [...hexHits, ...centerHits].join('；') : `pages/learning-course ${pageFiles.length} 个文件与学习中心页新增行无颜色字面量` },
   'A-03': { pass: every(desktopContrast, s => s.contrast.length === 3 && s.contrast.every(c => c >= 4.5)), note: desktopContrast.map(s => `${s.id}/${s.theme}：正文 ${s.contrast[0]}，次要 ${s.contrast[1]}，弱化 ${s.contrast[2]}`).join('；') },
   'A-04': { pass: emojiHits.length === 0 && screens.every(s => !s.emojiInText), note: emojiHits.length ? emojiHits.join('、') : '源码与全部画面渲染文本无 emoji' },
   'A-06': { pass: every(phones, s => s.overflow <= 0 && s.small.length === 0), note: phones.map(s => `${s.id}/${s.theme}：溢出 ${s.overflow}px${s.small.length ? '，小于 44px：' + [...new Set(s.small)].join('、') : '，新增可点元素均 ≥ 44px'}`).join('；') },
-  'A-07': { pass: navOk && every(S('center'), s => s.wipBadge) && every(S('lesson-video'), s => s.wipBadge), note: 'navRegistry 有课程与练习两条路由；课程数据 wip: true，课程卡与课程页顶栏显示「试运行」' },
-  'A-10': { pass: svcOk && pagesUseSuccess >= 3, note: `learningCourses.ts 全部经 apiRequest（无裸 fetch）；${pagesUseSuccess} 个页面文件按 res.success 分支、错误取 res.error?.message` },
+  'A-07': { pass: navOk, note: navOk ? 'navRegistry 有 /tutorial-agent（section: toolbox、wip: true）与 /new、/drafts/:draftId 两条子路由；toolboxStore 有 builtin-tutorial-agent（wip: true）' : '注册不全' },
+  'A-10': { pass: svcOk && pagesUseSuccess >= 3, note: `learningCourses.ts 与 tutorialAgent.ts 只经 apiRequest / apiMultipartRequest（无裸 fetch）；${pagesUseSuccess} 个页面文件按 res.success 分支、错误取 res.error?.message` },
 };
 const SCALE = new Set(['13px', '14px', '16px', '24px', '40px']);
 const typeBad = screens.filter(s => s.type.sizes.length > 5 || s.type.weights.some(w => !['400', '600'].includes(w)) || s.type.sans.some(x => !SCALE.has(x)));
 const maxSizes = Math.max(...screens.map(s => s.type.sizes.length));
-measure['A-41'] = { pass: typeBad.length === 0, note: typeBad.length ? typeBad.map(s => `${s.id}/${s.theme}：字号 ${s.type.sizes.join('、')}；字重 ${s.type.weights.join('、')}`).join('；') : `${screens.length} 次打开：字号全部落在 13 / 14 / 16 / 24 / 40（与 Next.js Learn 实测刻度一致，代码 13）；每屏最多 ${maxSizes} 种字号；字重只有 400 / 600` };
+measure['A-34'] = { pass: typeBad.length === 0, note: typeBad.length ? typeBad.map(s => `${s.id}/${s.theme}：字号 ${s.type.sizes.join('、')}；字重 ${s.type.weights.join('、')}`).join('；') : `${screens.length} 次打开：字号全部落在 13 / 14 / 16 / 24 / 40（与 Next.js Learn 实测刻度一致，代码 13）；每屏最多 ${maxSizes} 种字号；字重只有 400 / 600` };
 const orderBad = screens.filter(s => s.order.wraps.length || s.order.baselines.length);
-measure['A-42'] = { pass: orderBad.length === 0, note: orderBad.length ? orderBad.map(s => `${s.id}/${s.theme}：${[...s.order.wraps, ...s.order.baselines].slice(0, 3).join('；')}`).join('；') : `${screens.length} 次打开：按钮、页签与单行标签无折行；同一行内不同字号的文字基线差均 ≤ 2.5px` };
+measure['A-35'] = { pass: orderBad.length === 0, note: orderBad.length ? orderBad.map(s => `${s.id}/${s.theme}：${[...s.order.wraps, ...s.order.baselines].slice(0, 3).join('；')}`).join('；') : `${screens.length} 次打开：按钮、页签与单行标签无折行；同一行内不同字号的文字基线差均 ≤ 2.5px` };
 for (const [id, r] of Object.entries(flows)) measure[id] = r;
 const errorsTotal = screens.reduce((n, s) => n + s.errors.length, 0);
 const primaryNote = [...new Set(screens.filter(s => s.viewport === 'desktop').map(s => `${s.id}：${s.primaries.join('、') || '无'}`))].join('；');
