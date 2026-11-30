@@ -1,8 +1,9 @@
-import { readFile, realpath } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { readFile, readdir, realpath } from 'node:fs/promises';
 import { extname, resolve, sep } from 'node:path';
 import type { Browser, Page, Route } from 'playwright';
 import { designPixelDifference } from '../shared/design-pixels.js';
-import { designViewports, type DesignRule, type DesignScreen, type DesignTheme, type DesignVersion } from '../shared/design-workspace.js';
+import { designViewports, isDesignRecordDelivery, type DesignRule, type DesignScreen, type DesignTheme } from '../shared/design-workspace.js';
 import { designBrowserPath, launchDesignBrowser, readPrototypeScreen } from './design-framework-browser.js';
 import { designDigest, localDesignPath } from './design-package.js';
 import { decorateDesignPrototype, designPrototypeCsp } from './design-prototype.js';
@@ -15,18 +16,27 @@ export type OpenDesignPreviewBuild = (input: PreviewBuildInput) => Promise<Desig
 
 type ProgramCaptureInput = {
   prototype: Buffer; screen: DesignScreen; theme: DesignTheme; rules: DesignRule[];
-  commit: string; version: DesignVersion; projectId: string; preview?: PreviewBuildInput['preview'];
+  commit: string; projectId: string; preview?: PreviewBuildInput['preview'];
+  version: { createdAt: string; delivery?: { files: Array<{ path: string }> } };
 };
 type ProgramCapture = {
   fixtureDigest: string; reference: Buffer; implementation: Buffer;
   checks: ReturnType<typeof compareDesignObservations>; rules: ReturnType<typeof observeDesignRules>;
 };
 export type DesignAcceptanceCapture = (input: ProgramCaptureInput) => Promise<ProgramCapture | undefined>;
+export type InstalledDesignCaptureRequest = Omit<ProgramCaptureInput, 'prototype' | 'preview'> & {
+  kind: 'installed-acceptance'; prototype: string; buildDigest: string;
+};
+type EncodedCapture = Omit<ProgramCapture, 'reference' | 'implementation'> & { reference: string; implementation: string };
+export type InstalledDesignCaptureReply = { ok: true; result: EncodedCapture }
+  | { ok: false; code: string; message: string };
 
 const renderOrigin = 'https://cds-design-implementation.invalid';
 const snapshotLimit = 2 * 1024 * 1024;
 const captureTimeout = 5500;
 const screenshotOptions = { animations: 'disabled', caret: 'hide', timeout: captureTimeout } as const;
+const sceneParameters = ['tab', 'full', 'check', 'pane', 'panel', 'part', 'view', 'mode', 'side', 'status', 'log', 'demo', 'compare-screen', 'compare-slot'];
+const recordDeliveryParameters = [...sceneParameters, 'fb', 'file', 'about'];
 // Rounded subpixel borders can rasterize differently across compositor runs.
 // Use the same software rendering path for the two images and their exact replay.
 const evidenceRenderArgs = [
@@ -39,7 +49,37 @@ const mimeTypes: Record<string, string> = {
   '.png': 'image/png', '.svg': 'image/svg+xml', '.webp': 'image/webp', '.ico': 'image/x-icon',
 };
 
-async function takeScreenshot(page: Page) {
+function acceptanceSceneQuery(url: URL) {
+  const query = new URLSearchParams(url.searchParams);
+  const tab = query.get('tab');
+  if (isDesignRecordDelivery(query, url.hash)) {
+    query.set('tab', 'log');
+    query.set('log', 'delivery');
+    if (query.get('full') === 'delivery') query.delete('full');
+  } else if (tab === 'preview' || tab === null) {
+    query.set('tab', 'delivery');
+  } else if (tab === 'delivery' && query.has('part') && !query.has('full')) {
+    query.set('full', 'delivery');
+  }
+  return query;
+}
+
+function sameAcceptanceScene(target: URL, bound: URL, recordDelivery: boolean) {
+  const expected = acceptanceSceneQuery(target);
+  const actual = acceptanceSceneQuery(bound);
+  const parameters = recordDelivery ? recordDeliveryParameters : sceneParameters;
+  return parameters.every(name => actual.get(name) === expected.get(name))
+    && (!recordDelivery || target.hash === bound.hash);
+}
+
+function recordDeliveryReady(target: URL) {
+  const panel = '.dr-delivery .dw-delivery-panel';
+  const part = target.searchParams.get('part');
+  return (part === 'files' || part === 'feedback') && !target.searchParams.has('fb') && !target.hash
+    ? `${panel} .dw-dl-parts [data-part="${part}"][aria-selected="true"]` : panel;
+}
+
+export async function takeScreenshot(page: Page) {
   await page.waitForFunction(() => !Array.from(document.querySelectorAll('.dw-frame-loading')).some(element => {
     const box = element.getBoundingClientRect();
     return box.height > 0 && box.width > 0 && box.top < innerHeight && box.bottom > 0
@@ -47,9 +87,16 @@ async function takeScreenshot(page: Page) {
   }), undefined, { timeout: captureTimeout });
   await page.evaluate(async () => {
     await document.fonts.ready;
-    await Promise.all(Array.from(document.images)
-      .filter(image => image.getClientRects().length > 0 && image.getBoundingClientRect().top < innerHeight)
-      .map(image => image.decode().catch(() => undefined)));
+    const images = Array.from(document.images).filter(image => {
+      const box = image.getBoundingClientRect();
+      return box.width > 0 && box.height > 0 && box.left < innerWidth && box.right > 0
+        && box.top < innerHeight && box.bottom > 0 && getComputedStyle(image).visibility === 'visible';
+    });
+    // Chromium can postpone lazy loads in a background capture context.
+    for (const image of images) {
+      if (image.loading === 'lazy') image.loading = 'eager';
+    }
+    await Promise.all(images.map(image => image.decode().catch(() => undefined)));
     await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
   });
   return page.screenshot(screenshotOptions);
@@ -118,6 +165,32 @@ async function openInstalledBuild(webDist: string, commit: string): Promise<Desi
   return { read, current: async () => (await read('.build-sha'))?.toString('utf8').trim() === commit };
 }
 
+// Compare the actual installed output with the immutable renderer image without a host mount.
+export async function fingerprintInstalledDesignBuild(webDist: string, commit: string): Promise<string | undefined> {
+  const build = await openInstalledBuild(webDist, commit);
+  if (!build || !await build.current() || !await build.read('index.html')) return undefined;
+  const root = await realpath(webDist);
+  const readAsset = build.read;
+  const digest = createHash('sha256');
+  async function visit(directory: string) {
+    const entries = await readdir(resolve(root, directory), { withFileTypes: true });
+    for (const entry of entries.sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0)) {
+      const key = directory ? directory + '/' + entry.name : entry.name;
+      // Source-mode installs add bookkeeping that is never served as a frontend asset.
+      if (key === '.build-sha' || key === '.web-input-sha') continue;
+      if (entry.isDirectory()) {
+        await visit(key);
+      } else {
+        const file = entry.isFile() && await readAsset(key);
+        if (!file) throw new Error('Invalid installed build asset');
+        digest.update(JSON.stringify([key, designDigest(file)]) + '\n');
+      }
+    }
+  }
+  await visit('');
+  return await build.current() ? digest.digest('hex') : undefined;
+}
+
 async function serveImplementation(route: Route, target: URL, build: DesignBuild, project: string, fixtures: FixtureSnapshot) {
   const request = route.request();
   const url = new URL(request.url());
@@ -150,7 +223,7 @@ async function serveImplementation(route: Route, target: URL, build: DesignBuild
 }
 
 async function readImplementation(browser: Browser, build: DesignBuild, target: URL, project: string,
-  runtime: ProgramCaptureInput, fixtures: FixtureSnapshot, reference: Buffer, date: Date) {
+  runtime: ProgramCaptureInput, fixtures: FixtureSnapshot, reference: Buffer, date: Date, expectRecordDelivery: boolean) {
   const { screen, theme } = runtime;
   const context = await browser.newContext({
     viewport: designViewports[screen.viewport], hasTouch: screen.viewport === 'phone', colorScheme: theme,
@@ -208,6 +281,9 @@ async function readImplementation(browser: Browser, build: DesignBuild, target: 
     const ready = screen.entryReadySelector
       && !screen.entryReadySelector.startsWith('[data-cds-design-ready=') ? screen.entryReadySelector : view;
     await page.locator('css=' + ready).first().waitFor({ state: 'visible', timeout: captureTimeout });
+    if (expectRecordDelivery) {
+      await page.locator('css=' + recordDeliveryReady(target)).first().waitFor({ state: 'visible', timeout: captureTimeout });
+    }
     const expectedVersion = target.searchParams.get('version');
     if (target.searchParams.has('design') && expectedVersion) {
       await page.waitForFunction(version => document.querySelector<HTMLSelectElement>('.dw-version-select')?.value === version,
@@ -237,7 +313,7 @@ async function readImplementation(browser: Browser, build: DesignBuild, target: 
 }
 
 export function createDesignAcceptanceBrowser(webDist: string, executablePath?: string,
-  openPreviewBuild?: OpenDesignPreviewBuild): DesignAcceptanceCapture | undefined {
+  openPreviewBuild?: OpenDesignPreviewBuild, launchBrowser = launchDesignBrowser): DesignAcceptanceCapture | undefined {
   const executable = designBrowserPath(executablePath);
   if (!executable) return undefined;
   return async input => {
@@ -256,16 +332,9 @@ export function createDesignAcceptanceBrowser(webDist: string, executablePath?: 
       || project === projectId || !/^[a-z0-9-]{1,100}$/.test(project)) {
       return rejectPlanning(422, 'design_capture_invalid_scene', '设计方需提供不同于实际项目的演示场景，且与实现绑定使用同一入口。');
     }
-    const tab = (url: URL) => {
-      const value = url.searchParams.get('tab');
-      return value === 'preview' || value === null ? 'delivery' : value;
-    };
-    const overlay = (url: URL) => url.searchParams.get('full')
-      ?? (url.searchParams.get('tab') === 'delivery' && url.searchParams.has('part') ? 'delivery' : null);
-    const states = ['check', 'pane', 'panel', 'part', 'view', 'mode', 'side', 'status', 'log', 'demo', 'compare-screen', 'compare-slot'];
+    const recordDelivery = isDesignRecordDelivery(target.searchParams, target.hash);
     if (bound.href !== target.href && (bound.searchParams.get('project') !== projectId
-      || tab(bound) !== tab(target) || overlay(bound) !== overlay(target)
-      || states.some(name => bound.searchParams.get(name) !== target.searchParams.get(name)))) {
+      || !sameAcceptanceScene(target, bound, recordDelivery))) {
       return rejectPlanning(422, 'design_capture_binding_mismatch', '实现方需核对绑定的页签或面板，与稿件演示场景对齐后再运行。');
     }
     const date = new Date(version.createdAt);
@@ -275,7 +344,7 @@ export function createDesignAcceptanceBrowser(webDist: string, executablePath?: 
       if (preview) return rejectPlanning(409, 'design_capture_preview_build_unavailable', '当前 PR 预览的 CDS 构建无法核对。请从同一提交部署受管的 CDS 预览后重试。');
       return undefined;
     }
-    const browser = await launchDesignBrowser(executable, evidenceRenderArgs);
+    const browser = await launchBrowser(executable, evidenceRenderArgs);
     const expires = setTimeout(() => { void browser.close().catch(() => {}); }, 24_000);
     try {
       let referenceFailure = '原型未到达声明画面。';
@@ -286,7 +355,9 @@ export function createDesignAcceptanceBrowser(webDist: string, executablePath?: 
           return { fixtures, observed: await measureDesignPage(page), image };
         }, date, message => { referenceFailure = message; });
       if (!prior) return rejectPlanning(422, 'design_capture_reference_unavailable', referenceFailure);
-      const actual = await readImplementation(browser, build, target, project, input, prior.fixtures, prior.image, date);
+      // An explicit record entry must render the embedded panel. Older bindings can still use the original overlay.
+      const expectRecordDelivery = recordDelivery && [target, bound].some(url => url.searchParams.get('tab') === 'log');
+      const actual = await readImplementation(browser, build, target, project, input, prior.fixtures, prior.image, date, expectRecordDelivery);
       if (!await build.current()) return rejectPlanning(409, 'design_capture_commit_changed', '实现提交在截图时变化，请创建新的验收运行。');
       if (!actual) return rejectPlanning(422, 'design_capture_implementation_unavailable', '实现未到达同数据画面。请实现方核对路由或进入动作。');
       return { fixtureDigest: designDigest(JSON.stringify(prior.fixtures)), reference: prior.image, implementation: actual.image,
