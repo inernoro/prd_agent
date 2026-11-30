@@ -1821,6 +1821,7 @@ describe('工程规划与设计 V2 前端回归', () => {
       await frameworks.click();
       const drawer = page.getByRole('dialog', { name: '框架', exact: true });
       expect(await drawer.locator('.dw-fwc').count()).toBe(1);
+      expect(await drawer.locator('.dw-fwc-meta em').innerText()).toBe('2 份稿件 · 1 份可升级');
       await drawer.getByRole('button', { name: '打开框架页' }).click();
       await page.waitForURL(url => url.searchParams.get('view') === 'frameworks');
       const card = page.locator('.dw-framework-card');
@@ -2332,7 +2333,9 @@ describe('工程规划与设计 V2 前端回归', () => {
 
   it('V29 展开此前往来后为完整列表提供唯一的就绪标记', async () => {
     const thread = { ...previousFeedback, replies: Array.from({ length: 6 }, (_, index) => ({
-      author, at: `2026-11-${20 + index}T00:00:00.000Z`, body: `历史往来 ${index + 1}`,
+      author: index === 1 ? { id: 'fixture-implementer', label: '示例实现者', kind: 'impl-agent' as const } : author,
+      at: `2026-11-${20 + index}T00:00:00.000Z`,
+      body: index === 0 ? '历史往来 1\n\n`a` `b` `c` `d` `e` `f`' : `历史往来 ${index + 1}`,
     })) };
     const input = { ...historyWorkspace, designs: [{ ...historyDraft, feedback: [thread] }] };
     await withDesignBrowser(() => input, async (page, commands) => {
@@ -2349,6 +2352,10 @@ describe('工程规划与设计 V2 前端回归', () => {
       await list.getByText('历史往来 1', { exact: true }).waitFor();
       expect(await ready.count()).toBe(1);
       expect(await ready.locator('.dw-fl-msg').count()).toBe(6);
+      const authors = ready.locator('.dw-fl-head .dw-fl-who');
+      expect(await authors.locator('em').allTextContents()).toEqual(['实现智能体']);
+      const issue = ready.getByText(/不好读 · 全文有 6 处/);
+      expect(await issue.getAttribute('title')).toContain('全文有 6 处');
       expect(commands).toHaveLength(0);
     });
   }, 20_000);
