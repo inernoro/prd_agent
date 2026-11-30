@@ -79,6 +79,13 @@
    "tag": "design/DSN-1400E277/v11",
    "committedAt": "2026-11-30T08:38:34+00:00",
    "subject": "feat(design): 快速创作 V11 新建页再精致、生成中能补要求、已用与预计都写"
+  },
+  {
+   "version": 12,
+   "commit": "0bec4860b11b5f262658e19f9953ea6b6728e7f2",
+   "tag": "design/DSN-1400E277/v12",
+   "committedAt": "2026-11-30T08:55:47+00:00",
+   "subject": "feat(design): 快速创作 V12 视频保留完整的封面帧"
   }
  ]
 }
