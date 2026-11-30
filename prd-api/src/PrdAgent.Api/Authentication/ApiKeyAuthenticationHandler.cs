@@ -16,6 +16,8 @@ namespace PrdAgent.Api.Authentication;
 /// </summary>
 public class ApiKeyAuthenticationHandler : AuthenticationHandler<ApiKeyAuthenticationOptions>
 {
+    internal const string DesignWriteClaim = "agentWebDesignWrite";
+
     private readonly IOpenPlatformService _openPlatformService;
     private readonly IAgentApiKeyService _agentApiKeyService;
     private readonly IConfiguration _configuration;
@@ -42,6 +44,14 @@ public class ApiKeyAuthenticationHandler : AuthenticationHandler<ApiKeyAuthentic
         _mcpLoopback = mcpLoopback;
         _uploadProtection = uploadProtection;
     }
+
+    internal static bool AllowsDesignWrite(bool autoScope, IReadOnlyCollection<string> storedScopes,
+        IReadOnlyCollection<string> effectiveScopes, IReadOnlyList<string>? permissions)
+        => effectiveScopes.Contains(McpCapabilityCatalog.ScopeWebPagesWrite, StringComparer.OrdinalIgnoreCase)
+            && (autoScope || storedScopes.Contains(McpCapabilityCatalog.ScopeWebPagesWrite, StringComparer.OrdinalIgnoreCase))
+            && permissions != null
+            && (permissions.Contains(AdminPermissionCatalog.WebPagesWrite, StringComparer.OrdinalIgnoreCase)
+                || permissions.Contains(AdminPermissionCatalog.Super, StringComparer.OrdinalIgnoreCase));
 
     protected override async Task<AuthenticateResult> HandleAuthenticateAsync()
     {
@@ -151,13 +161,17 @@ public class ApiKeyAuthenticationHandler : AuthenticationHandler<ApiKeyAuthentic
 
             // 被剥掉的那几个要留痕：权限回收之后智能体会突然少几个工具，
             // 日志里没有这一行的话，排障时只看得到「它就是调不动」。
-            foreach (var dropped in storedScopes.Except(declaredScopes, StringComparer.OrdinalIgnoreCase))
+            foreach (var dropped in storedScopes.Select(s => McpCapabilityCatalog.NormalizeScope(s, ownerPermissions ?? Array.Empty<string>()))
+                         .Except(declaredScopes, StringComparer.OrdinalIgnoreCase))
             {
                 Logger.LogWarning("AgentApiKey {KeyId} 携带的 scope {Scope} 已失效：主人 {UserId} 当前没有对应权限位，本次请求按未授权处理",
                     key.Id, dropped, key.OwnerUserId);
             }
 
             foreach (var scope in declaredScopes) keyClaims.Add(new Claim("scope", scope));
+            if (AllowsDesignWrite(isAutoScope, storedScopes, declaredScopes, ownerPermissions))
+                keyClaims.Add(new Claim(DesignWriteClaim, "1"));
+
 
             // 若处于宽限期，通过响应头提示续期（不阻断请求）
             if (lookup.InGracePeriod)

@@ -6,10 +6,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { deflateSync } from 'node:zlib';
 import express from 'express';
-import type { Page } from 'playwright';
+import { chromium, type Page } from 'playwright';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createDesignWorkspaceRouter } from '../../src/routes/design-workspace.js';
 import { createDesignAcceptanceBrowser, takeScreenshot, type OpenDesignPreviewBuild } from '../../src/services/design-acceptance-browser.js';
+import { designBrowserPath } from '../../src/services/design-framework-browser.js';
 import { DesignWorkspaceService, type DesignActor, type DesignWorkspaceCommit } from '../../src/services/design-workspace.js';
 import { FileProjectRevisionStore } from '../../src/services/project-revision-store.js';
 import type { DesignVisualChecks } from '../../src/shared/design-visual.js';
@@ -283,6 +284,64 @@ describe('V28 记录中的反馈和资料取证', () => {
     await expect(take()).rejects.toMatchObject({ status: 422, code: 'design_capture_binding_mismatch' });
     expect(openBuild).not.toHaveBeenCalled();
   });
+
+  // Chromium 启动与实际取证分别计时。测试总时限留出启动和退出浏览器的时间。
+  it.each([
+    { name: '等待稍后出现的指定反馈控件并生成双图', feedback: 'FDB-demo', showAfter: 2800, entryTimeoutMs: undefined, expectPair: true },
+    { name: '拒绝打开其他反馈', feedback: 'FDB-other', showAfter: 0, entryTimeoutMs: undefined, expectPair: false },
+    { name: '拒绝超过稿件进入时限的反馈控件', feedback: 'FDB-demo', showAfter: 2800, entryTimeoutMs: 2000, expectPair: false },
+  ])('$name', async ({ feedback, showAfter, entryTimeoutMs, expectPair }) => {
+    const demoProject = 'fixture-virtual';
+    const fixtures = {
+      '/api/auth/status': { authenticated: true },
+      '/api/projects': { projects: [{ id: demoProject }] },
+      [`/api/projects/${demoProject}/design`]: { projectId: demoProject, designs: [] },
+    };
+    const body = `<article data-topic="f:FDB-demo"><button type="button" data-action="record-open">打开</button></article>
+      <select class="dw-version-select"><option value="4">V4</option></select>
+      <main class="dw-fl-handover" hidden>交接反馈</main>`;
+    const reference = Buffer.from(`${body}<script>
+      const fixtures = ${JSON.stringify(fixtures)};
+      window.fetch = async path => Object.hasOwn(fixtures, path)
+        ? Response.json(fixtures[path]) : new Response('', { status: 404 });
+      document.querySelector('button').onclick = () => { document.querySelector('main').hidden = false; };
+    </script>`);
+    const implementationPage = Buffer.from(`${body}<script>
+      const topic = document.querySelector('article');
+      topic.remove();
+      topic.querySelector('button').onclick = () => {
+        const url = new URL(location.href);
+        url.searchParams.set('log', 'delivery');
+        url.searchParams.set('part', 'feedback');
+        url.searchParams.set('fb', ${JSON.stringify(feedback)});
+        history.pushState(null, '', url);
+        document.querySelector('main').hidden = false;
+      };
+      setTimeout(() => document.body.prepend(topic), ${showAfter});
+    </script>`);
+    const browserPath = designBrowserPath(process.env.CDS_CHROMIUM_PATH) ?? chromium.executablePath();
+    const capture = createDesignAcceptanceBrowser('', browserPath,
+      async () => ({ current: async () => true, read: async file => file === 'index.html' ? implementationPage : undefined }),
+      (executablePath, args) => chromium.launch({ executablePath, args }))!;
+    const result = capture({ prototype: reference, screen: {
+      ...published(28).screens[0], route: `#/design?project=${demoProject}&design=DSN-demo&version=4&tab=log`,
+      impl: `/design?project=${projectId}&design=${designId}&tab=log`,
+      entryActions: ['[data-topic="f:FDB-demo"] [data-action="record-open"]'], entryReadySelector: '.dw-fl-handover',
+      entryTimeoutMs,
+    }, theme: 'light', rules: [], commit, projectId, preview: privatePreview,
+    version: { createdAt: frozenAt, delivery: { files: demoData.files.map(path => ({ path })) } } });
+
+    if (expectPair) {
+      const pair = await result;
+      expect(pair?.reference.length).toBeGreaterThan(0);
+      expect(pair?.implementation.length).toBeGreaterThan(0);
+    } else {
+      const message = feedback === 'FDB-other' ? '实际地址' : '第 1 步进入动作';
+      await expect(result).rejects.toMatchObject({
+        status: 422, code: 'design_capture_implementation_unavailable', message: expect.stringContaining(message),
+      });
+    }
+  }, 60_000);
 });
 
 describe('程序验收的签收门槛', () => {
