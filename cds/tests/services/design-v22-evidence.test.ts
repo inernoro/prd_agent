@@ -10,6 +10,7 @@ import { chromium, type Page } from 'playwright';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createDesignWorkspaceRouter } from '../../src/routes/design-workspace.js';
 import { createDesignAcceptanceBrowser, takeScreenshot, type OpenDesignPreviewBuild } from '../../src/services/design-acceptance-browser.js';
+import { designBrowserPath } from '../../src/services/design-framework-browser.js';
 import { DesignWorkspaceService, type DesignActor, type DesignWorkspaceCommit } from '../../src/services/design-workspace.js';
 import { FileProjectRevisionStore } from '../../src/services/project-revision-store.js';
 import type { DesignVisualChecks } from '../../src/shared/design-visual.js';
@@ -310,7 +311,8 @@ describe('V28 记录中的反馈和资料取证', () => {
         document.querySelector('main').hidden = false;
       };
     </script>`);
-    const capture = createDesignAcceptanceBrowser('', process.env.CDS_CHROMIUM_PATH ?? chromium.executablePath(),
+    const browserPath = designBrowserPath(process.env.CDS_CHROMIUM_PATH) ?? chromium.executablePath();
+    const capture = createDesignAcceptanceBrowser('', browserPath,
       async () => ({ current: async () => true, read: async file => file === 'index.html' ? implementationPage : undefined }),
       (executablePath, args) => chromium.launch({ executablePath, args }))!;
     const result = capture({ prototype: reference, screen: {
