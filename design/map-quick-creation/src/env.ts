@@ -33,7 +33,9 @@ const fail = (message: string, code = 'UPSTREAM_UNAVAILABLE') => json({ success:
 /* ---------- 运行中的任务：按提交后的秒数推进 ---------- */
 type Live = { kind: 'video' | 'web'; startedAt: number; title: string; templateId: string; ask: string; attachments: QcAttachment[]; fromStage?: number; targetSec?: number;
   /* 试看：making → ready（暂停等确认）→ approved（从断点接着做） */
-  trial?: 'making' | 'ready' | 'approved'; approvedAt?: number };
+  trial?: 'making' | 'ready' | 'approved'; approvedAt?: number;
+  /* 试看时换过的配音；revoiceUntil 之前算「正在换」 */
+  voice?: string; revoiceTo?: string; revoiceUntil?: number };
 const live = new Map<string, Live>();
 const publishTries = new Map<string, number>();
 /* 生成中补的要求（按任务编号存） */
@@ -49,6 +51,14 @@ const publishedAt = new Map<string, string>();
 /* 视频：排队 0–8 秒 → 分镜 8–16 → 配音 16–26 → 合成 26–31 → 已生成 */
 const VIDEO_STEPS = [8, 16, 26, 31];
 const WEB_STEPS = [6, 11, 16, 22];
+
+const VOICES = ['女声 · 稍快', '女声 · 平稳', '男声 · 沉稳', '男声 · 轻快'];
+/* 固定任务的换配音（演示用） */
+const fixedVoice = new Map<string, { voice: string; until: number }>();
+const revoiceState = (voice: string | undefined, to: string | undefined, until: number | undefined) => {
+  const busy = !!to && !!until && Date.now() < until;
+  return { voice: busy ? voice ?? VOICES[0] : to ?? voice ?? VOICES[0], revoicing: busy ? { voice: to!, etaSec: Math.max(1, Math.round(((until! - Date.now()) / 1000) * 5)) } : undefined };
+};
 
 /* 试看在第 12 秒做完（封面和第 1 幕），之后暂停到用户确认 */
 const TRIAL_END = 12;
@@ -78,11 +88,14 @@ function liveRun(id: string, l: Live): QcRun {
     const target = l.targetSec ?? 180;
     const total = scenesFor(target);
     const gen = estimate({ kind: 'video', docs: [], duration: target as 60 }).generateMin;
-    const trial = { status: l.trial, scenes: 2, seconds: 28, restScenes: Math.max(1, total - 2), restMin: [Math.round(gen[0] * 0.85), Math.round(gen[1] * 0.85)] as [number, number] };
+    const rv = revoiceState(l.voice, l.revoiceTo, l.revoiceUntil);
+    if (rv.voice !== l.voice && !rv.revoicing) { l.voice = rv.voice; l.revoiceTo = undefined; }
+    const trial = { status: l.trial, scenes: 2, seconds: 28, restScenes: Math.max(1, total - 2), restMin: [Math.round(gen[0] * 0.85), Math.round(gen[1] * 0.85)] as [number, number],
+      voiceOptions: VOICES, ...(rv.revoicing && l.trial === 'ready' ? { revoicing: rv.revoicing } : {}) };
     if (l.trial !== 'approved' && stage >= 1) {
       const ready = l.trial === 'ready';
       const stagesT = base.stages.map(s => (s.status === 'running' ? { ...s, detail: ready ? '试看好了：封面和第 1 幕，等你确认' : '先做试看：封面和第 1 幕', progress: ready ? undefined : s.progress } : s));
-      return { ...base, stages: stagesT, remainSec: ready ? undefined : Math.max(60, Math.round((TRIAL_END - t) * SCALE)), voice: '女声 · 稍快', durationSec: ready ? 28 : 96, trial,
+      return { ...base, stages: stagesT, remainSec: ready ? undefined : Math.max(60, Math.round((TRIAL_END - t) * SCALE)), voice: rv.voice, durationSec: ready ? 28 : 96, trial,
         ...(ready ? { media: { url: filmUrl, mime: 'video/webm' } } : {}),
         scenes: scenes(i => (i < 2 ? (ready || t > 10 ? 'ready' : 'drawing') : 'waiting')) };
     }
@@ -91,7 +104,7 @@ function liveRun(id: string, l: Live): QcRun {
   if (l.kind === 'video') {
     const drawn = stage < 1 ? 0 : stage === 1 ? Math.min(6, 1 + Math.floor(((t - steps[0]) / (steps[1] - steps[0])) * 6)) : 6;
     const voiced = stage < 2 ? 0 : stage === 2 ? Math.min(6, Math.floor(((t - steps[1]) / (steps[2] - steps[1])) * 6)) : 6;
-    return { ...base, voice: '女声 · 稍快', durationSec: 96, keyPoints: fixedRuns['run-done'].keyPoints,
+    return { ...base, voice: l.voice ?? VOICES[0], durationSec: 96, keyPoints: fixedRuns['run-done'].keyPoints,
       scenes: scenes(i => (l.trial === 'approved' && i < 2 ? 'ready' : i < voiced ? 'ready' : stage === 2 && i === voiced ? 'voicing' : i < drawn ? (stage === 1 && i === drawn - 1 ? 'drawing' : 'drawn') : 'waiting')) };
   }
   return { ...base, sections: stage >= 1 ? webSections : [], keyPoints: webKeyPoints };
@@ -102,6 +115,12 @@ const bundleOf = (run: QcRun) => ({ codeUrl: `/bundles/${run.id}/scenes.js`, aud
   width: 1920, height: 1080, fps: 24, bytes: Math.round(300_000 + ((run.durationSec ?? 60) / 60) * 1_000_000) });
 
 function withPublish(run: QcRun): QcRun {
+  /* 固定的试看任务：补上可换的配音与换配音进度 */
+  if (run.trial?.status === 'ready' && !run.trial.voiceOptions) {
+    const fv = fixedVoice.get(run.id);
+    const rv = revoiceState(run.voice, fv?.voice, fv?.until);
+    run = { ...run, voice: rv.voice, trial: { ...run.trial, voiceOptions: VOICES, ...(rv.revoicing ? { revoicing: rv.revoicing } : {}) } };
+  }
   const notes = runNotes.get(run.id);
   if (notes?.length) run = { ...run, notes };
   if (run.kind === 'video' && run.scenes?.length) {
@@ -230,6 +249,16 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
       live.set(id, { kind: f.kind, startedAt: Date.now() - TRIAL_END * 1000, title: f.title, templateId: f.templateId, ask: f.ask, attachments: f.attachments, targetSec: f.targetSec, trial: 'approved', approvedAt: Date.now() });
       return ok(getRun(id));
     }
+    return fail('这个任务现在不在等试看确认', 'NOT_FOUND');
+  }
+  const trialVoice = path.match(/\/runs\/([^/]+)\/trial\/voice$/);
+  if (trialVoice && method === 'POST') {
+    const id = trialVoice[1];
+    const voice = String((body as { voice?: string }).voice ?? '');
+    if (!VOICES.includes(voice)) return fail('没有这个配音', 'INVALID_ARGUMENT');
+    const l = live.get(id);
+    if (l && l.trial === 'ready') { l.revoiceTo = voice; l.revoiceUntil = Date.now() + 4000; return ok(getRun(id)); }
+    if (fixedRuns[id]?.trial?.status === 'ready') { fixedVoice.set(id, { voice, until: Date.now() + 4000 }); return ok(getRun(id)); }
     return fail('这个任务现在不在等试看确认', 'NOT_FOUND');
   }
   const serverExport = path.match(/\/runs\/([^/]+)\/server-export$/);

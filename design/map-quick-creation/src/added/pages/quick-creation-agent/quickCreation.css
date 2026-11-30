@@ -208,3 +208,57 @@
 /* 起头：实色小胶囊，不用描边 */
 .qc-pill { --qc-face-h: 34px; --qc-face-bg: color-mix(in srgb, var(--hosting-surface) 80%, transparent); font-weight: 400; }
 .qc-pill:hover:not(:disabled) { --qc-face-bg: var(--hosting-inset); color: var(--text-primary); }
+
+/* ---------- 任务页右栏：深一档的「放映厅」，作品是唯一的面 ---------- */
+.qc-scope [data-workbench-pane="preview"] { background: var(--hosting-bg); position: relative; isolation: isolate; }
+.qc-scope [data-workbench-pane="preview"]::before {
+  content: ''; position: absolute; inset: 0 0 auto 0; height: 70%; z-index: -1; pointer-events: none;
+  background: radial-gradient(55% 60% at 50% 0%, color-mix(in srgb, var(--hosting-accent) 10%, transparent), transparent);
+}
+/* 画面：没有边框，一圈极淡的描边只为在深色底上收住边缘，投影让它浮起来 */
+.qc-film {
+  border-radius: 16px; background: black;
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--hosting-text) 7%, transparent), 0 36px 80px -36px var(--hosting-scrim), 0 12px 24px -16px var(--hosting-scrim);
+}
+/* 网页预览的纸面：同一套浮起，底色跟随主题 */
+.qc-sheet {
+  border-radius: 16px; background: var(--hosting-surface);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--hosting-text) 6%, transparent), 0 36px 80px -40px var(--hosting-scrim);
+}
+.qc-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--hosting-border-strong); }
+.qc-film-play {
+  color: black; background: color-mix(in srgb, white 92%, transparent);
+  box-shadow: 0 10px 30px -8px color-mix(in srgb, black 50%, transparent);
+}
+/* 浮在画面上的控件：底部一道渐暗，暂停时常显；播放时移开鼠标就退场；手机常显 */
+.qc-film-controls {
+  background: linear-gradient(to top, color-mix(in srgb, black 72%, transparent), transparent);
+  transition: opacity .25s ease;
+}
+.qc-film[data-controls="auto"] .qc-film-controls { opacity: 0; }
+.qc-film[data-controls="auto"]:hover .qc-film-controls,
+.qc-film[data-controls="auto"]:focus-within .qc-film-controls { opacity: 1; }
+@media (hover: none) { .qc-film[data-controls="auto"] .qc-film-controls { opacity: 1; } }
+.qc-film-btn {
+  display: inline-flex; align-items: center; justify-content: center; flex: none;
+  width: 36px; height: 36px; border: 0; border-radius: 10px; background: transparent;
+  color: color-mix(in srgb, white 88%, transparent); cursor: pointer; transition: background-color .15s, color .15s;
+}
+.qc-film-btn:hover { background: color-mix(in srgb, white 14%, transparent); color: white; }
+.qc-film-btn:focus-visible { outline: 2px solid white; outline-offset: 1px; }
+.qc-film-btn:disabled { opacity: .4; cursor: not-allowed; }
+@media (max-width: 767px) { .qc-film-btn { width: 44px; height: 44px; } }
+.qc-film-range { appearance: none; background: transparent; cursor: pointer; margin: 0; opacity: 1; }
+.qc-film-range::-webkit-slider-runnable-track { height: 16px; background: transparent; }
+.qc-film-range::-webkit-slider-thumb { appearance: none; width: 12px; height: 12px; margin-top: 2px; border-radius: 50%; background: white; box-shadow: 0 1px 4px color-mix(in srgb, black 40%, transparent); }
+.qc-film-range::-moz-range-track { height: 16px; background: transparent; }
+.qc-film-range::-moz-range-thumb { width: 12px; height: 12px; border: 0; border-radius: 50%; background: white; }
+.qc-film-range:focus-visible { outline: 2px solid white; outline-offset: 2px; border-radius: 4px; }
+/* 重点行：没有边框；悬停浮出底色，当前那条左侧一道强调色 */
+.qc-point { transition: background-color .15s; }
+.qc-point:hover:not(:disabled) { background: color-mix(in srgb, var(--hosting-surface) 70%, transparent); }
+.qc-point.is-active { background: var(--hosting-surface); }
+.qc-point.is-active::before { content: ''; position: absolute; left: 0; top: 10px; bottom: 10px; width: 2px; border-radius: 2px; background: var(--hosting-accent); }
+.qc-strip-rest { background: color-mix(in srgb, var(--hosting-muted) 22%, transparent); }
+/* 右栏的面板（资料、产物）：放映厅里也是一张不带边框的面 */
+.qc-stage-panel { border-radius: 16px; background: var(--hosting-surface); box-shadow: 0 0 0 1px color-mix(in srgb, var(--hosting-text) 5%, transparent); }

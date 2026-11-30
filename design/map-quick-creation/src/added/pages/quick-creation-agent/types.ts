@@ -294,6 +294,10 @@ export interface QcTrial {
   restScenes: number;
   /** 确认后预计还要多久（分钟，下限与上限） */
   restMin: [number, number];
+  /** 可换的配音（服务端给出，前端不维护清单） */
+  voiceOptions?: string[];
+  /** 正在换成的配音：只重配试看两幕的旁白，画面不重画，约 20 秒 */
+  revoicing?: { voice: string; etaSec: number };
 }
 
 /**

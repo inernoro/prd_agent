@@ -53,6 +53,11 @@ export function approveQuickCreationTrial(runId: string) {
   return apiRequest<QcRun>(`${base}/runs/${encodeURIComponent(runId)}/trial/approve`, { method: 'POST', body: {} });
 }
 
+/** 试看时换配音：只重配试看两幕的旁白，画面不重画；确认后剩下的幕也用新配音 */
+export function revoiceQuickCreationTrial(runId: string, voice: string) {
+  return apiRequest<QcRun>(`${base}/runs/${encodeURIComponent(runId)}/trial/voice`, { method: 'POST', body: { voice } });
+}
+
 /** 浏览器不能本机合成时，请服务器代为导出视频文件（排队执行，占服务器资源，只作兜底） */
 export function requestServerExport(runId: string) {
   return apiRequest<{ position: number; etaMin: number }>(`${base}/runs/${encodeURIComponent(runId)}/server-export`, { method: 'POST', body: {} });

@@ -13,15 +13,15 @@ import { toast } from '@/lib/toast';
 import { Button } from '@/components/design/Button';
 import { Badge } from '@/components/design/Badge';
 import { MapSpinner } from '@/components/ui/VideoLoader';
-import { PaneTabs, Segmented, WorkbenchLayout, WorkbenchPreview, fitComposerHeight, type WorkbenchPane } from '@/components/web-hosting/workbench/WorkbenchParts';
+import { PaneTabs, Segmented, WorkbenchLayout, fitComposerHeight, type WorkbenchPane } from '@/components/web-hosting/workbench/WorkbenchParts';
 import {
-  addKnowledgeAttachment, addQuickCreationRunNote, approveQuickCreationTrial, setQuickCreationCover, createQuickCreationRun, estimateQuickCreation, getQuickCreationRun, listQuickCreationAssets, listQuickCreationTemplates, listQuickCreationWorks, requestBriefScript, sendBriefMessage, updateBriefContext,
+  addKnowledgeAttachment, addQuickCreationRunNote, approveQuickCreationTrial, revoiceQuickCreationTrial, setQuickCreationCover, createQuickCreationRun, estimateQuickCreation, getQuickCreationRun, listQuickCreationAssets, listQuickCreationTemplates, listQuickCreationWorks, requestBriefScript, sendBriefMessage, updateBriefContext,
   addTextAttachment, publishQuickCreationRun, retryAttachmentRead, retryQuickCreationRun, uploadQuickCreationAttachment,
 } from '@/services/real/quickCreation';
 import { AttachmentTray, MaterialsPanel, SentAttachments } from './AttachmentTray';
 import { AgentTurn, UserTurn } from './Conversation';
 import { FailureCard, QueueCard, RunProgress } from './RunProgress';
-import { ProgressPreview, VideoPlayer, WebPreview } from './ResultPanel';
+import { ProgressPreview, RunStage, VideoPlayer, WebPreview } from './ResultPanel';
 import { StyleLibrary, StylePickerChip } from './StyleLibrary';
 import { AssetLibrary } from './AssetLibrary';
 import { BriefConversation, BriefStrip } from './BriefChat';
@@ -91,7 +91,7 @@ export function QuickCreationAgentPage() {
   /* 右栏此刻显示什么：资料面板（发送前管理 / 发送后回看）优先，否则按任务状态显示模板、过程或成品 */
   const [panel, setPanel] = useState<{ mode: 'manage' | 'review'; id?: string } | null>(null);
   const [pane, setPane] = useState<WorkbenchPane>('chat');
-  /* 右栏「选择与资产」：select 是选风格（新建）或看本次（任务中），assets 是回看已生成的产物 */
+  /* 任务页右栏「本次与产物」：select 是本次的过程与成品，assets 是回看已生成的产物 */
   const [rightTab, setRightTab] = useState<'select' | 'assets'>('select');
   const [assetScope, setAssetScope] = useState<AssetScope>('mine');
   const [assets, setAssets] = useState<QcAsset[]>([]);
@@ -315,6 +315,15 @@ export function QuickCreationAgentPage() {
     if (res.success) setRun(res.data);
     else toast.error('没有接着做', `${res.error?.message || '请稍后再试'}，试看仍保留`);
   };
+  /* 试看时换配音：只重配两幕旁白，画面不动；换好前「满意」先置灰，避免确认了旧配音 */
+  const [voiceOpen, setVoiceOpen] = useState(false);
+  const changeVoice = async (voice: string) => {
+    if (!run) return;
+    setVoiceOpen(false);
+    if (voice === run.voice) return;
+    const res = await revoiceQuickCreationTrial(run.id, voice);
+    if (res.success) setRun(res.data); else toast.error('配音没有换成', `${res.error?.message || '请稍后再试'}，试看仍是原来的配音`);
+  };
   /* 试看不满意：回到新建，稿件、要求、产出与时长都带回，换风格或改要求后重新开始；试看只花了一成 */
   const backFromTrial = () => {
     if (!run) return;
@@ -532,7 +541,7 @@ export function QuickCreationAgentPage() {
 
   /* ---------- 左栏 · 任务：你的那一条 + 助手这一轮 ---------- */
   const runTemplate = templates.find(t => t.id === run?.templateId);
-  const agentStatus = !run ? null : run.status === 'queued' || run.status === 'done' || (run.status === 'running' && run.trial?.status !== 'ready') ? null : run.status === 'running' && run.trial?.status === 'ready' ? '试看好了 · 等你确认' : run.status === 'running' ? '后台进行中 · 可以离开' : run.status === 'failed' ? '需要你处理' : '已完成';
+  const agentStatus = !run ? null : run.status === 'queued' || run.status === 'done' || (run.status === 'running' && run.trial?.status !== 'ready') ? null : run.status === 'running' && run.trial?.status === 'ready' ? null : run.status === 'running' ? '后台进行中 · 可以离开' : run.status === 'failed' ? '需要你处理' : '已完成';
   const runConversation = run && (
     <>
       <UserTurn meta={<>{run.kind === 'video' ? <Video size={12} aria-hidden /> : <Globe size={12} aria-hidden />}{OUTPUT_LABEL[run.kind]}{run.targetSec ? <span data-qc="run-target"> · 约 {minutesLabel(run.targetSec)}</span> : null} · {runTemplate?.name}</>}>
@@ -544,8 +553,9 @@ export function QuickCreationAgentPage() {
       <AgentTurn status={agentStatus}>
         {run.status === 'queued' && <QueueCard run={run} />}
         {run.status !== 'queued' && run.trial?.status !== 'ready' && <RunProgress run={run} />}
-        {run.status !== 'done' && <p className="m-0 flex items-center gap-1.5 text-[12.5px] text-token-muted" data-qc="saved-notice">
-          <Check size={13} className="shrink-0 text-[color:var(--accent-fg-success)]" aria-hidden />{run.status === 'queued' || (run.status === 'running' && run.trial?.status !== 'ready') ? '已保存，可以离开，做好了会通知你' : run.trial?.status === 'ready' ? '已保存，试看会一直保留' : '稿件和要求已保存'}
+        {/* 只在排队和生成时说一次「可以离开」；试看等确认、失败、完成时各自的卡片已经说清，不再叠一行 */}
+        {(run.status === 'queued' || (run.status === 'running' && run.trial?.status !== 'ready')) && <p className="m-0 flex items-center gap-1.5 text-[12.5px] text-token-muted" data-qc="saved-notice">
+          <Check size={13} className="shrink-0 text-[color:var(--accent-fg-success)]" aria-hidden />已保存，可以离开，做好了会通知你
         </p>}
         {(run.notes ?? []).map(n => (
           <div key={n.id} className="flex flex-col gap-2" data-qc="run-note" data-applies={(n.appliesTo ?? []).join(',')}>
@@ -556,21 +566,60 @@ export function QuickCreationAgentPage() {
         {run.trial?.status === 'making' && (
           <p className="m-0 text-[12.5px] leading-5 text-token-secondary" data-qc="trial-note">先做试看：封面和第 1 幕，带配音。做好后在右边播放给你看，满意再做完剩下的 {run.trial.restScenes} 幕。</p>
         )}
-        {run.trial?.status === 'ready' && (
-          <section className="qc-rise" data-qc="trial-card">
-            <div className="text-[20px] font-semibold tracking-tight text-token-primary">试看好了</div>
-            <div className="mt-1 text-[13px] text-token-secondary">封面和第 1 幕，约 {run.trial.seconds} 秒</div>
-            <p className="m-0 mt-3 text-[13px] leading-5 text-token-secondary">
-              满意就接着做完剩下的 {run.trial.restScenes} 幕（约 {run.trial.restMin[0]}–{run.trial.restMin[1]} 分钟），试看的两幕直接沿用；等你确认时不占排队名额。
-            </p>
-            <div className="mt-3 flex flex-wrap items-center gap-2">
-              <Button variant="primary" className="qc-face qc-face-primary relative px-3.5" data-qc="trial-approve" disabled={approving} onClick={() => void onApproveTrial()}>
-                {approving ? <MapSpinner size={13} /> : <Check size={14} />}满意，继续做完
-              </Button>
-              <Button variant="ghost" size="sm" className="max-md:min-h-11" data-qc="trial-back" onClick={backFromTrial}>不满意，回去换风格或改要求</Button>
-            </div>
-          </section>
-        )}
+        {run.trial?.status === 'ready' && (() => {
+          const tr = run.trial;
+          const busy = !!tr.revoicing;
+          return (
+            <section className="qc-rise" data-qc="trial-card" data-revoicing={busy ? 'true' : 'false'}>
+              <div className="text-[22px] font-semibold tracking-tight text-token-primary">试看好了</div>
+              <div className="mt-1 flex flex-wrap items-center gap-x-2 text-[13px] text-token-muted" data-qc="trial-meta">
+                <span>封面和第 1 幕</span><span aria-hidden>·</span><span className="tabular-nums">{formatClock(tr.seconds)}</span><span aria-hidden>·</span>
+                <span className={busy ? 'line-through decoration-[var(--text-muted)]' : ''} data-qc="trial-voice">{run.voice ?? '女声'}</span>
+              </div>
+              {busy ? (
+                <p role="status" className="m-0 mt-4 flex items-center gap-2 text-[13.5px] leading-6 text-token-secondary" data-qc="trial-revoicing">
+                  <span className="qc-wave" aria-hidden><i /><i /><i /><i /><i /></span>正在换成「{tr.revoicing!.voice}」，只重配旁白、画面不动，约 {tr.revoicing!.etaSec} 秒，好了右边自动换上
+                </p>
+              ) : (
+                <p className="m-0 mt-4 text-[14px] leading-6 text-token-secondary">
+                  右边先看一遍。满意就接着做完剩下的 {tr.restScenes} 幕，约 <span className="tabular-nums text-token-primary">{tr.restMin[0]}–{tr.restMin[1]}</span> 分钟；试看的两幕直接沿用，等你确认时不占排队名额。
+                </p>
+              )}
+              <div className="mt-4 flex flex-wrap items-center gap-2">
+                <Button variant="primary" className="qc-face qc-face-primary relative px-4" data-qc="trial-approve" disabled={approving || busy} onClick={() => void onApproveTrial()}>
+                  {approving ? <MapSpinner size={13} /> : <Check size={14} />}满意，继续做完
+                </Button>
+                {!!tr.voiceOptions?.length && (
+                  <Popover.Root open={voiceOpen} onOpenChange={setVoiceOpen}>
+                    <Popover.Trigger asChild>
+                      <button type="button" data-qc="trial-voice-change" disabled={busy || approving}
+                        className="qc-face qc-face-secondary relative inline-flex items-center gap-1.5 px-3.5 text-[13.5px] text-token-primary">
+                        <Mic size={14} className="text-token-muted" aria-hidden />换配音<ChevronDown size={14} className="text-token-muted" aria-hidden />
+                      </button>
+                    </Popover.Trigger>
+                    <Popover.Portal>
+                      <Popover.Content side="bottom" align="start" sideOffset={6} collisionPadding={12} data-qc="voice-popover"
+                        className="qc-menu-surface z-[110] w-[264px] max-w-[calc(100vw-24px)] rounded-2xl border border-[var(--border-default)] p-1.5 shadow-lg">
+                        <div className="px-2.5 pb-1.5 pt-1 text-[12px] leading-5 text-token-muted">只重配试看两幕的旁白，画面不重画；剩下的幕也会用新配音</div>
+                        <div role="radiogroup" aria-label="配音">
+                          {tr.voiceOptions.map(v => (
+                            <button key={v} type="button" role="radio" aria-checked={v === run.voice} data-qc="voice-option" data-voice={v} onClick={() => void changeVoice(v)}
+                              className="flex min-h-11 w-full items-center gap-2 rounded-xl px-2.5 text-left text-[13.5px] text-token-primary hover-bg-soft">
+                              <span className="min-w-0 flex-1 truncate">{v}</span>
+                              {v === run.voice && <Check size={14} className="shrink-0 text-[color:var(--accent-primary)]" aria-label="当前" />}
+                            </button>
+                          ))}
+                        </div>
+                      </Popover.Content>
+                    </Popover.Portal>
+                  </Popover.Root>
+                )}
+                <button type="button" data-qc="trial-back" onClick={backFromTrial}
+                  className="qc-face qc-face-quiet relative inline-flex items-center px-2.5 text-[13.5px] text-token-muted hover:text-token-primary">不满意，回去改</button>
+              </div>
+            </section>
+          );
+        })()}
         {run.trial?.status === 'approved' && run.status !== 'done' && (
           <p className="m-0 flex items-center gap-1.5 text-[12.5px] text-token-secondary" data-qc="trial-approved"><Check size={14} className="shrink-0 text-[color:var(--accent-fg-success)]" aria-hidden />试看已确认，接着做剩下的 {run.trial.restScenes} 幕。</p>
         )}
@@ -675,76 +724,59 @@ export function QuickCreationAgentPage() {
     )
   );
 
-  /* ---------- 右栏 ---------- */
-  let previewTitle = '风格库';
-  let previewNote = `${categories.length} 类 · ${templates.length} 种风格，按画面像什么分类；当前做${OUTPUT_LABEL[kind]}`;
-  let nextHint = '选好风格后，在左边放进稿件，点「快捷生成」；也可以在输入框的风格按钮里就地换。';
-  let toolbar: ReactNode = null;
+  /* ---------- 右栏（只在任务页出现）：放映厅，标题一行，作品直接放在深色底上 ---------- */
+  let stageTitle = '';
+  let stageMeta = '';
+  let stagePanel = false;
   let actions: ReactNode = null;
   let body: ReactNode = null;
 
   if (runError) {
-    previewTitle = '没有找到任务'; previewNote = runError; nextHint = '';
+    stageTitle = '没有找到任务';
     body = <div className="flex h-full items-center justify-center p-6 text-center text-[13px] text-token-secondary">{runError}。可以从「我的作品」重新进入，或新建一个。</div>;
-  } else if (panel?.mode === 'manage') {
-    previewTitle = `资料 · ${sum.total} 份`;
-    previewNote = '读取失败的资料不会用于生成；重试只重新读取这一份';
-    nextHint = '';
-    actions = <Button size="sm" variant="secondary" className="max-md:min-h-11" onClick={() => { setPanel(null); setPane('chat'); }}>完成</Button>;
-    body = <MaterialsPanel mode="manage" items={attachments} activeId={panel.id} onSelect={id => setPanel({ mode: 'manage', id })}
-      onRemove={id => setAttachments(l => l.filter(a => a.id !== id))} onRetry={id => void retryRead(id)} onClearFailed={() => setAttachments(l => l.filter(a => a.status !== 'failed'))} />;
   } else if (panel?.mode === 'review' && run) {
-    previewTitle = `原稿 · ${run.attachments.filter(a => a.status === 'ready').length} 份资料`;
-    previewNote = '提交时交给生成的资料，只读';
-    nextHint = '';
+    stageTitle = '原稿'; stageMeta = `${run.attachments.filter(a => a.status === 'ready').length} 份资料 · 提交时交给生成的内容，只读`; stagePanel = true;
     actions = <Button size="sm" variant="secondary" className="max-md:min-h-11" data-qc="review-back" onClick={() => setPanel(null)}>回到预览</Button>;
     body = <MaterialsPanel mode="review" items={run.attachments} activeId={panel.id} onSelect={id => setPanel({ mode: 'review', id })} />;
   } else if (rightTab === 'assets') {
-    previewTitle = '产物';
-    previewNote = `${assetScope === 'mine' ? '我' : '团队'}生成过的视频与网页，可回看、打开原任务或把风格带回输入框`;
-    nextHint = '';
-    body = <AssetLibrary assets={assets} loading={assetsLoading} scope={assetScope} onScopeChange={setAssetScope} templates={templates} currentStyleId={run ? undefined : template?.id}
+    stageTitle = '产物'; stageMeta = `${assetScope === 'mine' ? '我' : '团队'}生成过的视频与网页`; stagePanel = true;
+    body = <AssetLibrary assets={assets} loading={assetsLoading} scope={assetScope} onScopeChange={setAssetScope} templates={templates}
       onOpen={a => setParams({ run: a.runId })}
       onUseStyle={a => {
         const name = templates.find(t => t.id === a.templateId)?.name ?? '';
-        setTemplateId(a.templateId); setRightTab('select');
-        if (run) { setParams({}); setPane('chat'); }
-        toast.info(`已换成「${name}」风格`, run ? '放进稿件后即可用这个风格生成' : '输入框里的风格已同步');
+        setTemplateId(a.templateId); setRightTab('select'); setParams({}); setPane('chat');
+        toast.info(`已换成「${name}」风格`, '放进稿件后即可用这个风格生成');
       }}
       onOpenHosting={a => navigate(`/web-pages?focusSite=${encodeURIComponent(a.siteId ?? '')}`)} />;
-  } else if (!run && template) {
-    body = <StyleLibrary templates={templates} categories={categories} source={styleSource} selected={template} onSelect={setTemplateId} kind={kind} />;
   } else if (run && runTemplate) {
     if (run.trial?.status === 'ready' && run.kind === 'video') {
-      previewTitle = '试看';
-      previewNote = `封面和第 1 幕 · 约 ${run.trial.seconds} 秒 · 配音 ${run.voice ?? '女声'} · 风格 ${runTemplate.name}`;
-      nextHint = '';
-      body = <VideoPlayer run={run} template={runTemplate} />;
+      stageTitle = '试看';
+      stageMeta = `风格 ${runTemplate.name}`;
+      /* 换好配音后重新挂载：回到封面，从头听新的旁白 */
+      body = <VideoPlayer key={run.voice} run={run} template={runTemplate} />;
     } else if (run.status === 'done') {
-      previewTitle = run.kind === 'video' ? '成片' : '网页';
-      previewNote = `${run.kind === 'video' ? `${formatClock(run.durationSec ?? 0)} · ${run.scenes?.length ?? 0} 幕 · 1080p${run.voice ? ` · 配音 ${run.voice}` : ''}` : `${run.sections?.length ?? 0} 节 · 桌面与手机都能读`} · 风格 ${runTemplate.name}`;
-      nextHint = '';
+      stageTitle = run.kind === 'video' ? '成片' : '网页';
+      stageMeta = `${run.kind === 'video' ? `${formatClock(run.durationSec ?? 0)} · ${run.scenes?.length ?? 0} 幕 · 1080p${run.voice ? ` · ${run.voice}` : ''}` : `${run.sections?.length ?? 0} 节 · 桌面与手机都能读`} · ${runTemplate.name}`;
       body = run.kind === 'video' ? <VideoPlayer run={run} template={runTemplate} /> : <WebPreview run={run} template={runTemplate} />;
     } else {
-      previewTitle = run.kind === 'video' ? '分镜' : '页面';
-      previewNote = run.status === 'failed' ? '已完成的部分保留' : '';
-      nextHint = '';
+      stageTitle = run.kind === 'video' ? '分镜' : '页面';
+      stageMeta = run.status === 'failed' ? '已完成的部分保留' : run.status === 'queued' ? '排到后开始出画面' : `风格 ${runTemplate.name}`;
       body = <ProgressPreview run={run} template={runTemplate} />;
     }
   }
 
-  /* 选择与资产的页签：资料面板打开时让位给面板的动作 */
-  if (!panel && !runError) toolbar = (
+  /* 本次与产物的页签：看原稿时让位给「回到预览」 */
+  const toolbar: ReactNode = panel || runError ? null : (
     /* 公共组件 Segmented 沿用正式实现（28px），触控高度差异记为框架债务 */
     <span data-qc-touch-exempt>
-      <Segmented<'select' | 'assets'> label="选择与资产" value={rightTab} onChange={setRightTab}
-        options={[{ value: 'select', label: run ? '本次' : '风格', title: run ? '这次任务的过程与成品' : '选这次用的风格' }, { value: 'assets', label: '产物', title: '回看已生成的视频与网页' }]} />
+      <Segmented<'select' | 'assets'> label="本次与产物" value={rightTab} onChange={setRightTab}
+        options={[{ value: 'select', label: '本次', title: '这次任务的过程与成品' }, { value: 'assets', label: '产物', title: '回看已生成的视频与网页' }]} />
     </span>
   );
   const preview = (
-    <WorkbenchPreview title={previewTitle} note={previewNote} toolbar={toolbar} actions={actions} nextHint={nextHint}>
+    <RunStage title={stageTitle} meta={stageMeta} toolbar={toolbar} actions={actions} panel={stagePanel}>
       {body}
-    </WorkbenchPreview>
+    </RunStage>
   );
 
   const loading = runId && !run && !runError;
