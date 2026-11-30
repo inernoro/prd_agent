@@ -72,6 +72,13 @@
    "tag": "design/DSN-1400E277/v10",
    "committedAt": "2026-11-28T12:16:00+00:00",
    "subject": "style(design): 快速创作 V10 改用网页托管的深邃配色、理顺字重（未发布到 CDS）"
+  },
+  {
+   "version": 11,
+   "commit": "53561349a957b55d0c68037795d9f8356492641c",
+   "tag": "design/DSN-1400E277/v11",
+   "committedAt": "2026-11-30T08:38:34+00:00",
+   "subject": "feat(design): 快速创作 V11 新建页再精致、生成中能补要求、已用与预计都写"
   }
  ]
 }
