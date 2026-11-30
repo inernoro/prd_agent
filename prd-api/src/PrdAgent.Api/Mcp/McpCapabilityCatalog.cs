@@ -121,7 +121,9 @@ public static class McpCapabilityCatalog
             Key = "web",
             Title = "网页托管",
             Summary = "上传、编辑、删除、发布和分享账号有权操作的网页。",
+            ReadScope = ScopeWebPagesRead,
             WriteScope = ScopeWebPagesWrite,
+            WriteImpliesRead = true,
         },
         new()
         {
@@ -193,8 +195,9 @@ public static class McpCapabilityCatalog
     public static bool IsIssuancePermissionChecked(string scope) =>
         PermissionCheckedScopes.Contains(scope) || IssuanceOnlyPermissionCheckedScopes.Contains(scope);
 
-    public static string NormalizeScope(string scope) =>
-        string.Equals(scope, ScopeWebPagesRead, StringComparison.OrdinalIgnoreCase) ? ScopeWebPagesWrite : scope;
+    internal static string NormalizeScope(string scope, IReadOnlyCollection<string> ownedPermissions) =>
+        string.Equals(scope, ScopeWebPagesRead, StringComparison.OrdinalIgnoreCase)
+        && PermissionsAllowScope(ownedPermissions, ScopeWebPagesWrite) ? ScopeWebPagesWrite : scope;
 
     /// <summary>
     /// 自动模式的密钥此刻拿得到哪些 scope —— 平台开放的全部可授予 scope 里，主人当前权限允许的那些。
@@ -210,6 +213,8 @@ public static class McpCapabilityCatalog
     public static IReadOnlyList<string> AutoScopesFor(IReadOnlyCollection<string> ownedPermissions) =>
         All.SelectMany(c => c.AllScopes())
            .Where(s => !IsIssuancePermissionChecked(s) || PermissionsAllowScope(ownedPermissions, s))
+           .Select(s => NormalizeScope(s, ownedPermissions))
+           .Distinct(StringComparer.OrdinalIgnoreCase)
            .ToList();
 
     /// <summary>
@@ -233,7 +238,7 @@ public static class McpCapabilityCatalog
             : (storedScopes ?? Enumerable.Empty<string>())
                 .Where(s => !string.IsNullOrWhiteSpace(s))
                 .Where(s => !string.Equals(s, ScopeWebPagesPublish, StringComparison.OrdinalIgnoreCase))
-                .Select(NormalizeScope)
+                .Select(s => NormalizeScope(s, ownedPermissions))
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .Where(s => !PermissionCheckedScopes.Contains(s) || PermissionsAllowScope(ownedPermissions, s))
                 .ToList();
@@ -260,7 +265,7 @@ public static class McpCapabilityCatalog
     }
 
     public static McpCapability? ByScope(string scope) =>
-        All.FirstOrDefault(c => c.AllScopes().Contains(NormalizeScope(scope), StringComparer.OrdinalIgnoreCase));
+        All.FirstOrDefault(c => c.AllScopes().Contains(scope, StringComparer.OrdinalIgnoreCase));
 
     /// <summary>归属某块能力的内置工具（按 scope 反查，不另维护清单）。</summary>
     public static IReadOnlyList<McpToolDef> ToolsOf(McpCapability capability)
@@ -296,10 +301,6 @@ public static class McpCapabilityCatalog
             string.Equals(p, AdminPermissionCatalog.Access, StringComparison.OrdinalIgnoreCase));
         if (!hasAccess) return false;
 
-        if (string.Equals(NormalizeScope(scope), ScopeWebPagesWrite, StringComparison.OrdinalIgnoreCase))
-            return ownedPermissions.Any(p => string.Equals(p, AdminPermissionCatalog.WebPagesRead, StringComparison.OrdinalIgnoreCase)
-                || string.Equals(p, AdminPermissionCatalog.WebPagesWrite, StringComparison.OrdinalIgnoreCase));
-
         foreach (var owned in ownedPermissions)
         {
             if (string.Equals(owned, required, StringComparison.OrdinalIgnoreCase)) return true;
@@ -317,9 +318,8 @@ public static class McpCapabilityCatalog
     /// </summary>
     public static bool ScopeSatisfies(IReadOnlyCollection<string> owned, string required)
     {
-        required = NormalizeScope(required);
         foreach (var s in owned)
-            if (string.Equals(NormalizeScope(s), required, StringComparison.OrdinalIgnoreCase))
+            if (string.Equals(s, required, StringComparison.OrdinalIgnoreCase))
                 return true;
 
         // 写蕴含读只在那块能力的真实闸门也蕴含时才成立（见 McpCapability.WriteImpliesRead）。

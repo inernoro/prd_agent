@@ -88,13 +88,14 @@ public class McpConsoleController : ControllerBase
         {
             var tools = McpCapabilityCatalog.ToolsOf(cap);
             var scopes = cap.AllScopes().ToList();
+            var canWrite = ScopeAvailable(cap.WriteScope, ownedPermissions);
             return new
             {
                 key = cap.Key,
                 title = cap.Title,
                 summary = cap.Summary,
-                readScope = cap.ReadScope,
-                writeScope = cap.WriteScope,
+                readScope = cap.Key == "web" && canWrite ? null : cap.ReadScope,
+                writeScope = cap.Key == "web" && !canWrite ? null : cap.WriteScope,
                 writeNeedsApproval = cap.WriteNeedsApproval,
                 // 我自己有没有这块能力的权限位 —— 没有的话向导里勾了也签不出密钥，得先说清楚。
                 // 判据与签发校验同一个（IsIssuancePermissionChecked）：真正没有权限位的 scope
@@ -105,7 +106,7 @@ public class McpConsoleController : ControllerBase
                 // 合成一个 Any() 会让向导把写入勾选框也点亮，勾了之后在后端交集校验那里才失败 ——
                 // 用户在最后一步才知道自己不该勾，这是把系统本来就知道的事推给他去撞。
                 availableToMe = ScopeAvailable(cap.ReadScope ?? cap.WriteScope, ownedPermissions),
-                writeAvailableToMe = ScopeAvailable(cap.WriteScope, ownedPermissions),
+                writeAvailableToMe = canWrite,
                 granted = scopes.Any(s => McpCapabilityCatalog.ScopeSatisfies(grantedScopes, s)),
                 todayCalls = tally.ByCapability.TryGetValue(cap.Key, out var capCalls) ? capCalls : 0,
                 tools = tools.Select(t => new

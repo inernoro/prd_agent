@@ -22,7 +22,7 @@ namespace PrdAgent.Api.Tests.Mcp;
 
 public sealed class McpWebHostingPermissionTests
 {
-    private static readonly string[] OwnerPermissions = [AdminPermissionCatalog.Access, AdminPermissionCatalog.WebPagesRead];
+    private static readonly string[] OwnerPermissions = [AdminPermissionCatalog.Access, AdminPermissionCatalog.WebPagesWrite];
 
     [Theory]
     [InlineData(AgentApiKeyScopeMode.Manual, false)]
@@ -58,8 +58,23 @@ public sealed class McpWebHostingPermissionTests
         string[] permissions = [AdminPermissionCatalog.Access, ownerPermission];
         var effective = McpCapabilityCatalog.EffectiveScopesFor(
             autoScope ? AgentApiKeyScopeMode.Auto : AgentApiKeyScopeMode.Manual, scopes, permissions);
-        effective.ShouldContain(McpCapabilityCatalog.ScopeWebPagesWrite);
+        if (ownerPermission == AdminPermissionCatalog.WebPagesWrite)
+            effective.ShouldContain(McpCapabilityCatalog.ScopeWebPagesWrite);
+        else
+            effective.ShouldNotContain(McpCapabilityCatalog.ScopeWebPagesWrite);
         ApiKeyAuthenticationHandler.AllowsDesignWrite(autoScope, scopes, effective, permissions).ShouldBe(designWrite);
+    }
+
+    [Theory]
+    [InlineData(AgentApiKeyScopeMode.Auto)]
+    [InlineData(AgentApiKeyScopeMode.Manual)]
+    public void 只有查看权限的账号仍能读取站点而不会获得写入(AgentApiKeyScopeMode mode)
+    {
+        string[] permissions = [AdminPermissionCatalog.Access, AdminPermissionCatalog.WebPagesRead];
+        var scopes = McpCapabilityCatalog.EffectiveScopesFor(mode,
+            [McpCapabilityCatalog.ScopeWebPagesRead, McpCapabilityCatalog.ScopeWebPagesWrite], permissions);
+        McpCapabilityCatalog.ScopeSatisfies(scopes, McpCapabilityCatalog.ScopeWebPagesRead).ShouldBeTrue();
+        McpCapabilityCatalog.ScopeSatisfies(scopes, McpCapabilityCatalog.ScopeWebPagesWrite).ShouldBeFalse();
     }
 
     [Fact]
@@ -88,7 +103,8 @@ public sealed class McpWebHostingPermissionTests
             Scopes = [McpCapabilityCatalog.ScopeWebPagesRead, "agent.example:invoke"] };
         AgentApiKeysController.TryApplyMcpCapabilityAccess(key, OwnerPermissions,
             new Dictionary<string, string> { ["web"] = level }, out var scopes, out _).ShouldBeTrue();
-        scopes.ShouldNotContain(McpCapabilityCatalog.ScopeWebPagesRead);
+        McpCapabilityCatalog.EffectiveScopesFor(key.ScopeMode, scopes, OwnerPermissions)
+            .ShouldNotContain(McpCapabilityCatalog.ScopeWebPagesRead);
         scopes.ShouldContain("agent.example:invoke");
         scopes.Contains(McpCapabilityCatalog.ScopeWebPagesWrite).ShouldBe(level != "none");
     }

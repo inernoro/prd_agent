@@ -166,13 +166,13 @@ public partial class WebPagesOpenApiController
             SHA256.HashData(Encoding.UTF8.GetBytes(GetBoundUserId() + ":" + id))).ToLowerInvariant();
 
     [HttpGet("upload-progress/{uploadId}")]
-    [RequireScope(ScopeWrite)]
+    [RequireScope(ScopeRead, ScopeWrite)]
     public async Task<IActionResult> GetUploadProgress(string uploadId)
         => Ok(ApiResponse<object>.Ok(new { progress = _uploadProgress == null ? null
             : await _uploadProgress.GetAsync(ScopedUploadId(uploadId)!, CancellationToken.None) }));
 
     [HttpGet("pages/{siteId}")]
-    [RequireScope(ScopeWrite)]
+    [RequireScope(ScopeRead, ScopeWrite)]
     public async Task<IActionResult> GetPage(string siteId, [FromQuery] int offset = 0, [FromQuery] int limit = 200)
     {
         if (offset < 0 || limit is < 1 or > 1000)
@@ -182,7 +182,7 @@ public partial class WebPagesOpenApiController
     }
 
     [HttpGet("pages/{siteId}/content")]
-    [RequireScope(ScopeWrite)]
+    [RequireScope(ScopeRead, ScopeWrite)]
     public async Task<IActionResult> GetPageContent(string siteId)
     {
         try
@@ -209,25 +209,26 @@ public partial class WebPagesOpenApiController
     }
 
     [HttpGet("pages/{siteId}/settings")]
-    [RequireScope(ScopeWrite)]
+    [RequireScope(ScopeRead, ScopeWrite)]
     public async Task<IActionResult> GetPageSettings(string siteId, CancellationToken ct)
     {
         var userId = GetBoundUserId();
         var site = await _sites.GetByIdAsync(siteId, userId, ct);
         if (site == null || !await _sites.CanEditSiteAsync(site, userId, ct)) return MissingSite();
         var externalAccess = await IsSiteExternallyAccessibleAsync(site, ct);
+        var canWrite = User.FindAll("scope").Any(claim => string.Equals(claim.Value, ScopeWrite, StringComparison.OrdinalIgnoreCase));
         return Ok(ApiResponse<object>.Ok(new
         {
             siteId, title = site.Title, visibility = site.Visibility, site.CommentsEnabled, externalAccess,
-            canWrite = true, canPublish = true, canSetVisibility = _sites.CanSetVisibility(site, userId),
-            canUpdateContent = true,
+            canWrite, canPublish = canWrite, canSetVisibility = canWrite && _sites.CanSetVisibility(site, userId),
+            canUpdateContent = canWrite,
             requiresExposureConfirmation = false,
             clientSettingsUrl = Request.ResolveAbsoluteUrl("/mcp-console"),
         }));
     }
 
     [HttpGet("organization")]
-    [RequireScope(ScopeWrite)]
+    [RequireScope(ScopeRead, ScopeWrite)]
     public async Task<IActionResult> GetPageOrganization([FromQuery] int limit = 50, CancellationToken ct = default)
     {
         var userId = GetBoundUserId();
@@ -310,7 +311,7 @@ public partial class WebPagesOpenApiController
     }
 
     [HttpGet("shares")]
-    [RequireScope(ScopeWrite)]
+    [RequireScope(ScopeRead, ScopeWrite)]
     public async Task<IActionResult> ListPageShares([FromQuery] string? siteId = null)
     {
         var items = await _sites.ListSharesAsync(GetBoundUserId(), CancellationToken.None, includeRevoked: true, siteId: siteId);

@@ -26,6 +26,7 @@ namespace PrdAgent.Api.Controllers.Api;
 [Authorize(AuthenticationSchemes = "ApiKey")]
 public partial class WebPagesOpenApiController : ControllerBase
 {
+    public const string ScopeRead = McpCapabilityCatalog.ScopeWebPagesRead;
     public const string ScopeWrite = McpCapabilityCatalog.ScopeWebPagesWrite;
 
     /// <summary>
@@ -156,7 +157,7 @@ public partial class WebPagesOpenApiController : ControllerBase
 
     /// <summary>列出我托管的站点（最新在前）。</summary>
     [HttpGet("pages")]
-    [RequireScope(ScopeWrite)]
+    [RequireScope(ScopeRead, ScopeWrite)]
     public async Task<IActionResult> ListPages([FromQuery] string? keyword, [FromQuery] int limit, CancellationToken ct)
     {
         var userId = GetBoundUserId();

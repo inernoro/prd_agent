@@ -649,7 +649,7 @@ public static class McpBuiltinTools
         {
             Name = "map_web_list_pages",
             Description = "列出用户托管的站点（最新在前），可按关键词过滤。用于找到之前发布过的页面。",
-            RequiredScope = McpCapabilityCatalog.ScopeWebPagesWrite,
+            RequiredScope = McpCapabilityCatalog.ScopeWebPagesRead,
             Method = "GET",
             PathTemplate = "/api/open/web-pages/pages",
             Params = new List<McpToolParam>
@@ -703,7 +703,7 @@ public static class McpBuiltinTools
         {
             Name = "map_web_get_upload_progress",
             Description = "查询上传解包进度，计数来自真实上传。只查询当前用户发起的 uploadId。",
-            RequiredScope = McpCapabilityCatalog.ScopeWebPagesWrite,
+            RequiredScope = McpCapabilityCatalog.ScopeWebPagesRead,
             Method = "GET", PathTemplate = "/api/open/web-pages/upload-progress/{uploadId}",
             Params = new List<McpToolParam>
             {
@@ -714,7 +714,7 @@ public static class McpBuiltinTools
         {
             Name = "map_web_get_page",
             Description = "读取有权访问的站点详情、可见性、入口和资源文件清单；用于确认 ZIP 多页面与图片保留情况。",
-            RequiredScope = McpCapabilityCatalog.ScopeWebPagesWrite,
+            RequiredScope = McpCapabilityCatalog.ScopeWebPagesRead,
             Method = "GET", PathTemplate = "/api/open/web-pages/pages/{siteId}",
             Params = new List<McpToolParam>
             {
@@ -727,7 +727,7 @@ public static class McpBuiltinTools
         {
             Name = "map_web_get_page_content",
             Description = "读取有编辑权限的站点入口 HTML 源码，最多2MB；PDF、视频等包装站请读取详情中的原文件，不支持源码读取。",
-            RequiredScope = McpCapabilityCatalog.ScopeWebPagesWrite,
+            RequiredScope = McpCapabilityCatalog.ScopeWebPagesRead,
             Method = "GET", PathTemplate = "/api/open/web-pages/pages/{siteId}/content",
             Params = new List<McpToolParam>
             {
@@ -754,7 +754,7 @@ public static class McpBuiltinTools
         {
             Name = "map_web_get_page_settings",
             Description = "在更新前读取有编辑权的站点的可见性、评论开关和当前客户端权限。externalAccess 包括现有对外分享。",
-            RequiredScope = McpCapabilityCatalog.ScopeWebPagesWrite,
+            RequiredScope = McpCapabilityCatalog.ScopeWebPagesRead,
             Method = "GET", PathTemplate = "/api/open/web-pages/pages/{siteId}/settings",
             Params = new List<McpToolParam>
             {
@@ -765,7 +765,7 @@ public static class McpBuiltinTools
         {
             Name = "map_web_get_organization",
             Description = "读取本人站点使用的文件夹和标签。在移动站点或修改标签前核对已有名称。",
-            RequiredScope = McpCapabilityCatalog.ScopeWebPagesWrite,
+            RequiredScope = McpCapabilityCatalog.ScopeWebPagesRead,
             Method = "GET", PathTemplate = "/api/open/web-pages/organization",
             Params = new List<McpToolParam>
             {
@@ -814,7 +814,7 @@ public static class McpBuiltinTools
         {
             Name = "map_web_list_shares",
             Description = "列出当前用户创建的分享，包含已撤销条目。可按站点筛选；读回实际可见范围、到期时间、链接状态。",
-            RequiredScope = McpCapabilityCatalog.ScopeWebPagesWrite,
+            RequiredScope = McpCapabilityCatalog.ScopeWebPagesRead,
             Method = "GET", PathTemplate = "/api/open/web-pages/shares",
             Params = new List<McpToolParam>
             {

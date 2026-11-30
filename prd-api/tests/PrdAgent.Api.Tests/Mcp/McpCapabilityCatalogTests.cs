@@ -215,10 +215,10 @@ public class McpCapabilityCatalogTests
     }
 
     [Fact]
-    public void PermissionsAllowScope_WebModulePermissionGrantsItsUnifiedScope()
+    public void PermissionsAllowScope_ReadDoesNotImplyWrite()
     {
         var owned = new[] { "access", "web-pages.read" };
-        McpCapabilityCatalog.PermissionsAllowScope(owned, McpCapabilityCatalog.ScopeWebPagesWrite).ShouldBeTrue();
+        McpCapabilityCatalog.PermissionsAllowScope(owned, McpCapabilityCatalog.ScopeWebPagesWrite).ShouldBeFalse();
     }
 
     [Fact]

@@ -321,7 +321,9 @@ public class AgentApiKeysController : ControllerBase
         foreach (var (capability, requestedLevel) in changes)
         {
             var cap = McpCapabilityCatalog.All.FirstOrDefault(item => item.Key == capability);
-            var level = capability == "web" && requestedLevel == "read" ? "write" : requestedLevel;
+            var level = capability == "web" && requestedLevel == "read"
+                && McpCapabilityCatalog.PermissionsAllowScope(permissions, McpCapabilityCatalog.ScopeWebPagesWrite)
+                ? "write" : requestedLevel;
             if (cap == null || level is not ("none" or "read" or "write")
                 || (level == "read" && cap.ReadScope == null) || (level == "write" && cap.WriteScope == null))
             {
@@ -338,7 +340,7 @@ public class AgentApiKeysController : ControllerBase
                 return false;
             }
             var replaced = cap.AllScopes().ToHashSet(StringComparer.OrdinalIgnoreCase);
-            scopes.RemoveAll(scope => replaced.Contains(McpCapabilityCatalog.NormalizeScope(scope)));
+            scopes.RemoveAll(replaced.Contains);
             scopes.AddRange(added);
         }
         return true;
