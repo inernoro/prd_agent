@@ -408,6 +408,24 @@ export function QuickCreationAgentPage() {
     if (!res.success) { toast.error('没有提交成功', `${res.error?.message || '请稍后重试'}，稿件仍在输入框里`); return; }
     openRun(res.data.id);
   };
+  const loadingBrief = restoringBrief || (!!briefId && !brief && !pendingBrief && !briefError);
+  const briefNeedsSync = !!brief && !briefMatches;
+  const updatingBrief = syncingBrief || (briefNeedsSync && !!template && !briefError);
+  const briefBusy = !!pendingBrief || loadingBrief || updatingBrief || !!attachmentBlockReason || submitting;
+  const briefDisabled = briefBusy || briefNeedsSync || !!briefError;
+  const briefReady = !!brief?.brief.ready && !briefDisabled;
+  let quickBlockReason: string | null = null;
+  if (submitting) quickBlockReason = '正在提交生成任务，请稍候';
+  else if (pendingBrief) quickBlockReason = pendingBrief.mode === 'script'
+    ? '正在编写分镜，完成后可以确认并生成' : '正在整理创作简报，回复完成后可继续';
+  else if (loadingBrief) quickBlockReason = '正在恢复创作简报，请稍候';
+  else if (attachmentBlockReason) quickBlockReason = attachmentBlockReason;
+  else if (updatingBrief) quickBlockReason = '正在同步资料和设置，请稍候';
+  else if (briefError) quickBlockReason = '简报更新没有完成，点「重试」继续';
+  else if (!template) quickBlockReason = '正在加载风格，请稍候';
+  else if (brief && !brief.brief.ready) quickBlockReason = `请补充${brief.brief.missing.join('、') || '创作要求'}，然后发送`;
+  else if (!brief && !hasText) quickBlockReason = '写下想做什么，或添加一份稿件';
+
   const acceptBrief = (value: QcBriefSession) => {
     setKind(value.kind);
     setDuration(value.durationChoice ?? 'auto');
@@ -435,7 +453,7 @@ export function QuickCreationAgentPage() {
   };
   const sendToBrief = async (value: string) => {
     const text = value.trim();
-    if (!text || !template || pendingBrief || restoringBrief || syncingBrief || adding || sum.reading || submitLock.current) return;
+    if (!text || !template || briefBusy || briefNeedsSync || submitLock.current) return;
     speech.cancel();
     const id = briefId ?? crypto.randomUUID().replaceAll('-', '');
     if (!briefId) {
@@ -446,24 +464,6 @@ export function QuickCreationAgentPage() {
     await continueBrief(await briefFlow.send({ id, turnId: crypto.randomUUID().replaceAll('-', ''), mode: 'message', text, context: briefContext }));
   };
   const selectStyle = (id: string) => { setStylePicked(true); setTemplateId(id); setPanel(null); };
-  const loadingBrief = restoringBrief || (!!briefId && !brief && !pendingBrief && !briefError);
-  const briefNeedsSync = !!brief && !briefMatches;
-  const updatingBrief = syncingBrief || (briefNeedsSync && !!template && !briefError);
-  const briefBusy = !!pendingBrief || loadingBrief || updatingBrief || !!attachmentBlockReason || submitting;
-  const briefDisabled = briefBusy || briefNeedsSync || !!briefError;
-  const briefReady = !!brief?.brief.ready && !briefDisabled;
-  let quickBlockReason: string | null = null;
-  if (submitting) quickBlockReason = '正在提交生成任务，请稍候';
-  else if (pendingBrief) quickBlockReason = pendingBrief.mode === 'script'
-    ? '正在编写分镜，完成后可以确认并生成' : '正在整理创作简报，回复完成后可继续';
-  else if (loadingBrief) quickBlockReason = '正在恢复创作简报，请稍候';
-  else if (attachmentBlockReason) quickBlockReason = attachmentBlockReason;
-  else if (updatingBrief) quickBlockReason = '正在同步资料和设置，请稍候';
-  else if (briefError) quickBlockReason = '简报更新没有完成，点「重试」继续';
-  else if (!template) quickBlockReason = '正在加载风格，请稍候';
-  else if (brief && !brief.brief.ready) quickBlockReason = `请补充${brief.brief.missing.join('、') || '创作要求'}，然后发送`;
-  else if (!brief && !hasText) quickBlockReason = '写下想做什么，或添加一份稿件';
-
   const retryBrief = () => {
     if (briefNeedsSync && briefContext.templateId) {
       void syncBrief(briefContext);
