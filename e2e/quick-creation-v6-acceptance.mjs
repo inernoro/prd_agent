@@ -11,12 +11,14 @@ const generate = process.env.E2E_QC_GENERATE === 'true';
 const verifyBrief = process.env.E2E_QC_BRIEF === 'true';
 const retryFilmId = process.env.E2E_QC_RETRY_FILM || '';
 const existingWebId = process.env.E2E_QC_EXISTING_WEB || '';
+const narrationPreview = 'https://quick-creation-narration-codex-prd-agent.miduo.org';
+const verifyNarrationPreview = origin.origin === narrationPreview;
 const acceptanceOrigins = new Set([
   'https://dsn-1400e277-v6-codex-prd-agent.miduo.org',
   'https://dsn-1400e277-v10-codex-prd-agent.miduo.org',
 ]);
 // 配音预览只验证现有作品与生成前交互，单独限定到 CDS 实际发布的地址。
-if (!generate) acceptanceOrigins.add('https://quick-creation-narration-codex-prd-agent.miduo.org');
+if (!generate) acceptanceOrigins.add(narrationPreview);
 assert.ok(origin.protocol === 'https:' && acceptanceOrigins.has(origin.origin), 'Use an authorized CDS acceptance preview');
 assert.equal(origin.href, origin.origin + '/', 'Use the preview root');
 assert.match(commit, /^[a-f0-9]{40}$/);
@@ -225,8 +227,10 @@ async function verifyBriefJourney(page, api) {
   };
   page.on('request', observe);
   const sendButton = page.getByRole('button', { name: '发给快速创作', exact: true });
-  async function send(text) {
+  async function send(text, verifyWaiting = false) {
     await page.getByRole('textbox', { name: '发给快速创作', exact: true }).fill(text);
+    const waitingStatus = page.locator('[data-qc=composer-status]').getByRole('status')
+      .filter({ hasText: '正在整理创作简报，回复完成后可继续' });
     const [response] = await Promise.all([
       page.waitForResponse(candidate => {
         const url = new URL(candidate.url());
@@ -235,6 +239,7 @@ async function verifyBriefJourney(page, api) {
           && candidate.request().postDataJSON().text === text;
       }, { timeout: 105_000 }),
       sendButton.click(),
+      verifyWaiting ? waitingStatus.waitFor({ timeout: 2000 }) : undefined,
     ]);
     assert.ok(response.ok(), `Brief message HTTP ${response.status()}`);
     assert.equal(await response.finished(), null, 'The current brief reply must finish streaming');
@@ -248,8 +253,12 @@ async function verifyBriefJourney(page, api) {
     return saved;
   }
   try {
-    await send('可以开始了');
+    await send('可以开始了', verifyNarrationPreview);
     await page.locator('[data-qc=brief][data-ready=false]').waitFor();
+    if (verifyNarrationPreview) {
+      await page.locator('[data-qc=composer-status]').getByRole('status')
+        .filter({ hasText: '请补充讲什么，然后发送' }).waitFor();
+    }
     assert.equal(createdRuns.length, 0, 'An incomplete brief must never start a generation job');
     assert.equal(await page.locator('[data-qc=submit]').isEnabled(), false);
     await page.screenshot({ path: join(out, '11-brief-missing.png') });
@@ -463,7 +472,7 @@ try {
   assert.equal(await page.locator('[data-qc=submit]').isEnabled(), false);
   if (receipt.version === 10) {
     const submit = page.locator('[data-qc=submit]');
-    assert.match(await submit.getAttribute('title'), /放进稿件/);
+    assert.match(await submit.getAttribute('title'), verifyNarrationPreview ? /写下想做什么，或添加一份稿件/ : /放进稿件/);
     assert.equal(await submit.getAttribute('data-block-reason'), await submit.getAttribute('title'));
     assert.equal(await page.getByRole('region', { name: '预览' }).count(), 0);
     assert.equal(await page.locator('[data-qc=composer-tools] [data-qc=submit], [data-qc=composer-tools] [data-qc=brief-send]').count(), 1);
