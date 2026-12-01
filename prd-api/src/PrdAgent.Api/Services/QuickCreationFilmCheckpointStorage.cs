@@ -28,8 +28,8 @@ public sealed class QuickCreationFilmCheckpointStorage(MongoDbContext db, IAsset
     {
         if (run.BrowserFilmCheckpoint?.ContentSha256 == sha256) return;
         var encrypted = Protector(run).Protect(bytes);
-        var saved = await storage.SaveAsync(encrypted, "application/octet-stream", ct, domain: "prd-agent",
-            type: "film-recovery", fileName: "film-project.bin");
+        var saved = await storage.SaveAsync(encrypted, "application/octet-stream", ct, AppDomainPaths.DomainWebHosting,
+            AppDomainPaths.TypeBin, extensionHint: ".bin");
         if (string.IsNullOrEmpty(saved.Key)) throw new InvalidDataException("Film checkpoint storage returned no asset key");
         var entry = new QuickCreationFilmCheckpoint(saved.Key, sha256, capturedAt,
             summary.CompletedScenes, summary.NarrationClips, summary.IncompleteScene);
