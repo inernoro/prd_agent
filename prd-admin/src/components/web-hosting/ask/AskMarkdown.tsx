@@ -60,7 +60,7 @@ export const AskMarkdown = memo(function AskMarkdown({ content, sourceTitle = 'æ
     ul: ({ children }) => <ul style={{ margin: 0, paddingLeft: 18, listStyle: 'disc' }}>{children}</ul>,
     ol: ({ children }) => <ol style={{ margin: 0, paddingLeft: 18, listStyle: 'decimal' }}>{children}</ol>,
     li: ({ id, children, node }) => id?.startsWith(`${prefix}fn-`) && node
-      ? <AskCitationNote id={id} node={node} prefix={prefix} onNavigate={navigateCitation}>{children}</AskCitationNote>
+      ? <AskCitationNote id={id} node={node} prefix={prefix} onNavigate={navigateCitation} />
       : <li id={id} style={{ margin: '2px 0' }}>{children}</li>,
     section: ({ children, node }) => {
       if (node?.properties.dataFootnotes === undefined) return <section>{children}</section>;

@@ -544,6 +544,7 @@ public class SiteCommentsResult
 {
     public string SiteId { get; set; } = string.Empty;
     public bool CommentsEnabled { get; set; } = true;
+    public bool AiReplyEnabled { get; set; }
     /// <summary>当前 viewer 是否可发表（已登录 + 评论开启）</summary>
     public bool CanComment { get; set; }
     public List<HostedSiteCommentDto> Comments { get; set; } = new();
