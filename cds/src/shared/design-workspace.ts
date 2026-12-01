@@ -244,6 +244,7 @@ export type DesignReviewNotice = {
 export type DesignUpgrade = {
   id: string; fromVersion?: number; targetVersion: number; startedAt: string; startedBy: string;
   status: 'active' | 'completed' | 'cancelled'; completedAt?: string; signoffRunId?: string; reason?: string;
+  replaces?: { id: string; targetVersion: number };
 };
 export type DesignVersionGap = { direction: 'behind' | 'ahead' | 'aligned'; count: number };
 

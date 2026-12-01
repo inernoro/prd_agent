@@ -6,6 +6,7 @@
 .dw-head--draft .dw-draft-actions > select:disabled { opacity: .68; }
 .dw-implementation-mark { display: flex; align-items: center; flex: 0 1 auto; gap: 8px; min-width: 0; overflow: hidden; }
 .dw-implementation-mark > span { font-size: 12px; color: var(--dw-muted); white-space: nowrap; }
+.dw-switch-implementation { flex: none; white-space: nowrap; }
 .dw-implementation-mark > [data-gap] { color: var(--dw-warn); font-weight: 650; }
 .dw-draft-tabbar > .dw-tablinks { flex-shrink: 0; }
 

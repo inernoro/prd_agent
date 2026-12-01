@@ -337,13 +337,17 @@ public class McpGatewayController : ControllerBase
         var bt = McpBuiltinTools.All.FirstOrDefault(t => t.Name == name);
         if (bt != null)
         {
+            log.RequestedScope = bt.RequiredScope;
             log.Capability = McpCapabilityCatalog.ByScope(bt.RequiredScope)?.Key;
             log.IsWrite = McpUsageService.IsWriteTool(bt);
             log.ImageCount = bt.Name == "map_literary_generate_image" ? ReadLiteraryImageCount(args)
                 : McpUsageService.IsImageTool(bt) ? ReadRequestedImageCount(args) : 0;
 
             if (!ScopeSatisfies(scopes, bt.RequiredScope))
+            {
+                log.ScopeDenied = true;
                 return await DeniedAsync(id, log, $"权限不足：此工具需要 scope {bt.RequiredScope}，当前密钥未授权。", ct);
+            }
 
             // 闸门放行时会为日额度原子占坑；下面任何一条没真跑成的路径都要把坑退回去，
             // 否则一次参数写错就白扣一张图的额度。
