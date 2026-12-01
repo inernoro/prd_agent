@@ -6,10 +6,10 @@
   "title": "MAP 教程智能体 · 交付说明（V6）"
  },
  "to": {
-  "label": "V8",
-  "version": 8,
+  "label": "V9",
+  "version": 9,
   "commit": null,
-  "title": "MAP 教程智能体 · 交付说明（V8）"
+  "title": "MAP 教程智能体 · 交付说明（V9）"
  },
  "direction": "upgrade",
  "acceptance": {
@@ -43,7 +43,7 @@
  "meta": {
   "prototypeVersion": {
    "from": 6,
-   "to": 8
+   "to": 9
   }
  },
  "files": {
@@ -295,6 +295,6 @@
  },
  "source": {
   "files": 41,
-  "bytes": 108690
+  "bytes": 109718
  }
 }

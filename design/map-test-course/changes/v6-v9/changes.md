@@ -1,4 +1,4 @@
-# 版本差异：V6 → V8
+# 版本差异：V6 → V9
 
 > 程序生成（version-diff.mjs），不要手改。方向：升级。只列净变化：中间版本加了又删的不出现。
 
@@ -25,10 +25,10 @@
 ## 四、自检
 
 - V6：38/38
-- V8：39/39
+- V9：39/39
 
 ## 五、稿件属性
 
-- prototypeVersion：6 → 8
+- prototypeVersion：6 → 9
 
-源码差异没有附在包里（41 个文件）。需要时运行 `node version-diff.mjs --dir <稿件目录> --from v6 --to v8`；没有 git 时，从 CDS 下载两版归档，用 --from-dir、--to-dir 比较。
+源码差异没有附在包里（41 个文件）。需要时运行 `node version-diff.mjs --dir <稿件目录> --from v6 --to v9`；没有 git 时，从 CDS 下载两版归档，用 --from-dir、--to-dir 比较。

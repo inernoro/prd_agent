@@ -51,3 +51,11 @@ export const TEMPLATE_TONE: Record<string, string> = {
   'tpl-manual': 'var(--shelf-box-violet)',
 };
 export const toneOf = (templateId?: string) => TEMPLATE_TONE[templateId ?? ''] ?? 'var(--shelf-box-gold)';
+/* 封面图形的着色：与封面底色同一色相、对比更强的前景色 */
+export const TEMPLATE_INK: Record<string, string> = {
+  'tpl-onboarding': 'var(--accent-fg-emerald)',
+  'tpl-practice': 'var(--accent-fg-amber)',
+  'tpl-training': 'var(--accent-fg-blue)',
+  'tpl-manual': 'var(--accent-fg-violet)',
+};
+export const inkOf = (templateId?: string) => TEMPLATE_INK[templateId ?? ''] ?? 'var(--accent-fg-warning)';

@@ -44,7 +44,7 @@ export default function TutorialAgentPage() {
               <span className="t-xs t-mute">2 智能体拟大纲，你改</span>
             </li>
             <li aria-hidden className="lc-howto-arrow"><ChevronRight size={20} /></li>
-            <li><div className="lc-howto-obj" style={{ width: 120 }}><Cover title="团队知识库上手" kicker="上手教程" lessons={4} templateId="tpl-onboarding" size="m" /></div><span className="t-xs t-mute">3 生成并发布</span></li>
+            <li><div className="lc-howto-obj" style={{ width: 200 }}><Cover title="团队知识库上手" kicker="上手教程" lessons={4} templateId="tpl-onboarding" steps={[3, 3, 3, 3]} size="m" /></div><span className="t-xs t-mute">3 生成并发布</span></li>
           </ol>
         </div>
       </div>
@@ -87,7 +87,7 @@ export default function TutorialAgentPage() {
               <ul className="lc-learn-grid mt-6">
                 {data.learnable.map(t => (
                   <li key={t.id} className="lc-paper lc-learn-card">
-                    <div style={{ width: 72 }}><Cover title={t.title} kicker={t.templateName} lessons={t.lessonCount} templateId={t.templateId} size="s" /></div>
+                    <div style={{ width: 112 }}><Cover title={t.title} kicker={t.templateName} lessons={t.lessonCount} templateId={t.templateId} size="s" /></div>
                     <div className="min-w-0 flex-1">
                       <div className="t-strong truncate">{t.title}</div>
                       <div className="t-s t-mute mt-1 lc-num">{t.templateName} · {t.lessonCount} 课 · {t.updatedAt}</div>

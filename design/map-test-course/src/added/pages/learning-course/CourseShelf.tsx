@@ -23,7 +23,7 @@ export function CourseShelf() {
         const nextIdx = c.lessons.findIndex(l => l.id === c.progress.nextLessonId);
         return (
           <div key={c.id} className="lc-banner lc-paper">
-            <div className="lc-banner-cover"><Cover title={c.title} kicker={c.origin?.template ?? '课程'} lessons={c.lessonCount} templateId={c.origin?.templateId} size="l" tilt={-2} /></div>
+            <div className="lc-banner-cover"><Cover title={c.title} kicker={c.origin?.template ?? '课程'} lessons={c.lessonCount} templateId={c.origin?.templateId} size="m" /></div>
             <div className="flex flex-col items-start gap-4">
               <span className="t-s t-mute">{c.lessonCount} 课 · 约 {c.minutes} 分钟{c.origin ? ` · ${c.origin.author}用教程智能体制作` : ''}{c.wip ? ' · 试运行' : ''}</span>
               <h2 className="t-xl">{c.title}</h2>

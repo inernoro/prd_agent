@@ -6,10 +6,10 @@
   "title": "MAP 课程 · 自动化测试实践 · 交付说明（V5）"
  },
  "to": {
-  "label": "V8",
-  "version": 8,
+  "label": "V9",
+  "version": 9,
   "commit": null,
-  "title": "MAP 教程智能体 · 交付说明（V8）"
+  "title": "MAP 教程智能体 · 交付说明（V9）"
  },
  "direction": "upgrade",
  "acceptance": {
@@ -1012,7 +1012,7 @@
  "meta": {
   "prototypeVersion": {
    "from": 5,
-   "to": 8
+   "to": 9
   }
  },
  "files": {
@@ -1357,6 +1357,6 @@
  },
  "source": {
   "files": 60,
-  "bytes": 265011
+  "bytes": 266039
  }
 }

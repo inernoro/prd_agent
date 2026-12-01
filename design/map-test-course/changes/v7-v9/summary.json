@@ -6,10 +6,10 @@
   "title": "MAP 教程智能体 · 交付说明（V7）"
  },
  "to": {
-  "label": "V8",
-  "version": 8,
+  "label": "V9",
+  "version": 9,
   "commit": null,
-  "title": "MAP 教程智能体 · 交付说明（V8）"
+  "title": "MAP 教程智能体 · 交付说明（V9）"
  },
  "direction": "upgrade",
  "acceptance": {
@@ -43,7 +43,7 @@
  "meta": {
   "prototypeVersion": {
    "from": 7,
-   "to": 8
+   "to": 9
   }
  },
  "files": {
@@ -256,6 +256,10 @@
     "area": "文档"
    },
    {
+    "path": "交接清单.md",
+    "area": "文档"
+   },
+   {
     "path": "思路.md",
     "area": "文档"
    },
@@ -291,6 +295,6 @@
  },
  "source": {
   "files": 41,
-  "bytes": 108711
+  "bytes": 109739
  }
 }

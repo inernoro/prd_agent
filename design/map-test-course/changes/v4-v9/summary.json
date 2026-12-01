@@ -1,15 +1,15 @@
 {
  "from": {
-  "label": "V3",
-  "version": 3,
-  "commit": "96caf9e6dfa6100c7f035a46194067f60edce574",
-  "title": "MAP 课程 · 自动化测试实践 · 交付说明（V3）"
+  "label": "V4",
+  "version": 4,
+  "commit": "32592c8cf97fa52339f3a8dadc91f6b7c9891535",
+  "title": "MAP 课程 · 自动化测试实践 · 交付说明（V4）"
  },
  "to": {
-  "label": "V8",
-  "version": 8,
+  "label": "V9",
+  "version": 9,
   "commit": null,
-  "title": "MAP 教程智能体 · 交付说明（V8）"
+  "title": "MAP 教程智能体 · 交付说明（V9）"
  },
  "direction": "upgrade",
  "acceptance": {
@@ -17,7 +17,7 @@
   "removed": [
    {
     "id": "A-38",
-    "rule": "动手练习：三个练习三选一，默认选中本课配套的那个并标「本课配套」；主按钮文案随选中练习的状态变化（开始 / 接着做 / 再做一遍）",
+    "rule": "章末练习：三个练习三选一，默认选中本课配套的那个并标「本课配套」；主按钮文案随选中练习的状态变化（开始 / 接着做 / 再做一遍）",
     "expected": "检查：第 1 课默认选中「评审优惠券叠加计算的改动」；改选视觉练习后点「开始练习」进入视觉练习",
     "how": "measure",
     "screenId": "lesson-video",
@@ -51,7 +51,7 @@
    },
    {
     "id": "A-41",
-    "rule": "排版刻度：正文字号只用 12 / 14 / 16 / 20 / 28，代码 13；每屏最多 6 种字号；字重只用 400 与 600；强调色只给当前状态与主按钮",
+    "rule": "排版刻度（与 Next.js Learn 实测一致）：字号只用 13 / 14 / 16 / 24 / 40，代码 13；每屏最多 5 种字号；字重只用 400 与 600；强调色只给当前状态与主按钮",
     "expected": "检查：16 个画面 × 两个主题，可见文字的计算字号与字重全部落在刻度内",
     "how": "measure",
     "screenId": "lesson-video",
@@ -237,8 +237,8 @@
      "screenId"
     ],
     "from": {
-     "rule": "学习中心在短教程之前有「课程」区；每门课一张卡：标题、一句说明、课数与时长，路线标出已学与下一课，点击直达那一课",
-     "expected": "1440×900 首屏同时看到掌握度总览、课程卡（试运行、5 站路线、「开始：第 1 课」）和本页教程标题",
+     "rule": "学习中心在短教程之前有「课程」卡：左侧课程名、一句说明与「开始学习」，右侧课程目录（灰色编号、行间细线，下一课一个圆点），点目录行直达那一课",
+     "expected": "1440×900 首屏同时看到掌握度总览、课程卡（课程名 40 号、开始学习按钮、5 行目录）和本页教程标题",
      "screenId": "center"
     },
     "to": {
@@ -255,8 +255,8 @@
      "screenId"
     ],
     "from": {
-     "rule": "课程页首屏：上方课程标题与 5 站路线；下方左侧是本课材料，右侧是本课要点、跟随材料的导航和动手练习",
-     "expected": "1440×900 不滚动看到课程标题、路线 5 站、本课标题、「视频 / PDF 教材 / 图文」页签、播放器与当前这句、右侧要点、逐字稿、3 个练习选项与「开始练习」",
+     "rule": "课程页是单栏阅读：顶部面包屑与进度，章节头（圆底编号 + 第几课 + 40 号标题），本课说明与要点，材料页签，材料本身；往下是章末练习与全部课程；底部悬浮条显示当前课与上下课",
+     "expected": "1440×900 首屏看到面包屑与进度、章节头、说明与 3 条要点、「视频 / PDF 教材 / 图文」页签、播放器顶部与底部悬浮条",
      "screenId": "lesson-video"
     },
     "to": {
@@ -273,7 +273,7 @@
      "screenId"
     ],
     "from": {
-     "rule": "视频可播放；右侧逐字稿按章节分组，播放时当前行高亮并滚到可见，播放器下方同步显示当前这句；点任一行跳到那一秒",
+     "rule": "视频可播放；播放器下方是逐字稿，章节名标在该章第一句前，播放时当前行高亮并滚到可见；点任一行跳到那一秒",
      "expected": "检查：点第 4 行后 video.currentTime ≈ 该行时间，且该行 aria-current=true；所在章节标题为高亮色",
      "screenId": "lesson-video"
     },
@@ -437,7 +437,7 @@
     ],
     "from": {
      "rule": "读任务：场景、你要练的判断、交付时要满足、怎么进行；唯一主动作「让 Agent 开始评审」在右栏底部",
-     "expected": "1440×900 右栏完整看到四段与底部主按钮；左侧是被检查的 applyCoupons.ts",
+     "expected": "1440×900 右栏完整看到四段与底部主按钮；左侧是待检查的 applyCoupons.ts",
      "screenId": "practice-brief"
     },
     "to": {
@@ -633,8 +633,8 @@
      "screenId"
     ],
     "from": {
-     "rule": "一次练习是一条服务端记录（?run=），离开课程或刷新后从原处继续；课程页该练习选项显示「进行中」，按钮变为「接着做」",
-     "expected": "检查：开始练习后地址带 run；回到课程，练习选项写「进行中」，按钮「接着做」并带回同一 run",
+     "rule": "一次练习是一条服务端记录（?run=），离开课程或刷新后从原处继续；课程页章末练习里该练习写「进行中」，按钮变为「接着做」",
+     "expected": "检查：开始练习后地址带 run；回到课程，章末练习该行写「进行中」，按钮「接着做」并带回同一 run",
      "screenId": "practice-review"
     },
     "to": {
@@ -678,8 +678,8 @@
      "screenId"
     ],
     "from": {
-     "rule": "手机课程页：头部返回、课名、进度，路线横向滚动；本课内容、要点、逐字稿、练习整体一起滚动",
-     "expected": "375×812 首屏：头部、可横滑的路线、本课标题、材料页签、播放器与当前这句；无横向溢出",
+     "rule": "手机课程页：同一套单栏，章节头缩为 48 号圆底编号与 24 号标题，底部悬浮条缩短为「第 n/5 课 + 下一课」",
+     "expected": "375×812 首屏：面包屑、进度、章节头、说明、要点、材料页签与悬浮条；无横向溢出",
      "screenId": "phone-lesson"
     },
     "to": {
@@ -698,7 +698,7 @@
      "slots"
     ],
     "from": {
-     "rule": "手机练习页：一条顶栏（返回 + 标题 + 第 n/5 步），「这一步 / 代码」切换，主按钮在右栏底部",
+     "rule": "手机练习页：顶部返回、标题与第 n/5 步，「这一步 / 代码」页签切换，主按钮在底部",
      "expected": "375×812 顶栏写「第 3/5 步 · 判断与修复」，意见完整可读，主按钮在底部",
      "how": "screenshot",
      "screenId": "phone-practice",
@@ -777,8 +777,8 @@
      "slots"
     ],
     "from": {
-     "rule": "课程路线：五课是一条线上的五站，已学实心、当前站强调色，轨道填到当前站；点站切课",
-     "expected": "路线第 1 站为强调色并加粗，其余为空心；点第 2 站切到第 2 课",
+     "rule": "课程目录：页面末尾「全部课程」与悬浮条目录按钮都列出 5 课（灰色两位编号、行间细线），当前课一个强调色圆点，已学课绿色圆点；点行切课",
+     "expected": "全部课程第 1 行带圆点并加粗；点第 2 行切到第 2 课并回到页顶",
      "how": "screenshot",
      "screenId": "lesson-video",
      "slots": [
@@ -998,8 +998,8 @@
  },
  "meta": {
   "prototypeVersion": {
-   "from": 3,
-   "to": 8
+   "from": 4,
+   "to": 9
   }
  },
  "files": {
@@ -1175,14 +1175,6 @@
   ],
   "removed": [
    {
-    "path": "src/added/pages/learning-course/CourseMetro.tsx",
-    "area": "源码"
-   },
-   {
-    "path": "src/added/pages/learning-course/Desk.tsx",
-    "area": "源码"
-   },
-   {
     "path": "src/added/pages/learning-course/FindingTicket.tsx",
     "area": "源码"
    },
@@ -1229,10 +1221,6 @@
     "area": "其他"
    },
    {
-    "path": "src/added/pages/learning-course/ArticleLesson.tsx",
-    "area": "源码"
-   },
-   {
     "path": "src/added/pages/learning-course/CourseShelf.tsx",
     "area": "源码"
    },
@@ -1241,23 +1229,11 @@
     "area": "源码"
    },
    {
-    "path": "src/added/pages/learning-course/PdfLesson.tsx",
-    "area": "源码"
-   },
-   {
     "path": "src/added/pages/learning-course/RunConsole.tsx",
     "area": "源码"
    },
    {
-    "path": "src/added/pages/learning-course/VideoLesson.tsx",
-    "area": "源码"
-   },
-   {
     "path": "src/added/pages/learning-course/learningCourse.css",
-    "area": "源码"
-   },
-   {
-    "path": "src/added/pages/learning-course/primitives.tsx",
     "area": "源码"
    },
    {
@@ -1367,7 +1343,7 @@
   }
  },
  "source": {
-  "files": 66,
-  "bytes": 349798
+  "files": 60,
+  "bytes": 291026
  }
 }

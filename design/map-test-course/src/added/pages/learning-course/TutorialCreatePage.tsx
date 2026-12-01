@@ -147,7 +147,7 @@ export default function TutorialCreatePage() {
         </section>
         </div>
         <aside className="lc-create-aside max-md:hidden" aria-label="教程预览">
-          <div className="lc-create-cover"><Cover title={title.trim() || '你的教程'} kicker={tpl?.name ?? '选一个模板'} lessons={tpl?.shape.lessons ?? 4} templateId={templateId} size="l" tilt={-2} /></div>
+          <div className="lc-create-cover"><Cover title={title.trim() || '你的教程'} kicker={tpl?.name ?? '选一个模板'} lessons={tpl?.shape.lessons ?? 4} templateId={templateId} steps={tpl ? Array(tpl.shape.lessons).fill(tpl.shape.steps) : undefined} size="m" /></div>
           <dl className="lc-create-facts">
             <div><dt>模板</dt><dd>{tpl?.name ?? '未选'}</dd></div>
             <div><dt>资料</dt><dd className="lc-num">{ready.length ? `${ready.length} 份` : '还没有'}</dd></div>

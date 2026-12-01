@@ -254,21 +254,21 @@
 .lc-icon-tile[data-tone='pass'] { background: var(--semantic-success-soft); color: var(--pass); }
 .lc-icon-tile[data-tone='fail'] { background: var(--semantic-danger-soft); color: var(--fail); }
 
-/* 封面 */
-.lc-cover { position: relative; width: 100%; aspect-ratio: 3 / 4; border-radius: 4px 12px 12px 4px; overflow: hidden; color: var(--text-primary);
-  background: linear-gradient(160deg, var(--cv) 0%, var(--cv) 45%, color-mix(in srgb, var(--cv) 80%, var(--text-primary)) 100%);
-  box-shadow: var(--float), inset 0 0 0 1px color-mix(in srgb, var(--text-primary) 8%, transparent); transition: transform 300ms ease; }
-.lc-cover-spine { position: absolute; left: 0; top: 0; bottom: 0; width: 9%; background: color-mix(in srgb, var(--cv) 72%, var(--text-primary)); box-shadow: 2px 0 0 color-mix(in srgb, var(--text-primary) 10%, transparent); }
-.lc-cover-body { position: absolute; inset: 0 0 0 9%; display: flex; flex-direction: column; gap: 6px; padding: 14% 12% 12%; }
-.lc-cover-kicker { font-size: var(--fs-xs); line-height: 20px; color: var(--text-secondary); }
-.lc-cover-title { font-size: var(--fs-m); line-height: 24px; font-weight: 600; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
-.lc-cover[data-size='l'] .lc-cover-title { font-size: var(--fs-l); line-height: 32px; }
-.lc-cover-foot { margin-top: auto; display: flex; align-items: center; justify-content: space-between; font-size: var(--fs-xs); color: var(--text-secondary); }
-.lc-cover-mark { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: 999px; background: var(--text-primary); color: var(--cv); }
-.lc-cover[data-size='s'] .lc-cover-body { padding: 12% 10%; gap: 2px; }
-.lc-cover[data-size='s'] .lc-cover-title { font-size: var(--fs-xs); line-height: 16px; -webkit-line-clamp: 3; }
-.lc-cover[data-size='s'] .lc-cover-kicker, .lc-cover[data-size='s'] .lc-num { display: none; }
-.lc-cover[data-size='s'] .lc-cover-mark { width: 18px; height: 18px; }
+/* 封面：平面卡片，右上角结构图形（每列一课，块是步骤），左下文字。无书脊、无倾斜 */
+.lc-cover { position: relative; width: 100%; aspect-ratio: 4 / 3; border-radius: 12px; overflow: hidden; color: var(--text-primary); background: var(--cv); border: 1px solid color-mix(in srgb, var(--ci) 18%, transparent); }
+.lc-cover-art { position: absolute; right: -6%; top: -8%; display: flex; gap: 6%; width: 74%; transform: rotate(-8deg); transform-origin: top right; }
+.lc-cover-col { flex: 1; display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+.lc-cover-col i { display: block; height: 11px; border-radius: 4px; background: var(--ci); opacity: 0.2; }
+.lc-cover-col .lc-cover-head { height: 20px; opacity: 0.85; }
+.lc-cover-col[data-extra='true'] .lc-cover-head { opacity: 0.35; }
+.lc-cover-body { position: absolute; left: 0; right: 0; bottom: 0; display: flex; flex-direction: column; gap: 2px; padding: 0 14px 12px; }
+.lc-cover-kicker { font-size: var(--fs-xs); line-height: 20px; font-weight: 600; color: var(--ci); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lc-cover-title { font-size: var(--fs-m); line-height: 22px; font-weight: 600; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.lc-cover[data-size='s'] { border-radius: 10px; }
+.lc-cover[data-size='s'] .lc-cover-col i { height: 6px; border-radius: 3px; }
+.lc-cover[data-size='s'] .lc-cover-col .lc-cover-head { height: 10px; }
+.lc-cover[data-size='s'] .lc-cover-col { gap: 3px; }
+.lc-cover[data-size='s'] .lc-cover-body { display: none; }
 
 /* 模板结构示意 */
 .lc-shape { display: flex; align-items: flex-end; gap: 6px; height: 96px; padding: 14px; border-radius: 12px; background: color-mix(in srgb, var(--cv) 70%, var(--paper)); }
@@ -288,7 +288,6 @@
 .lc-tut-grid { list-style: none; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 16px; }
 .lc-tut-card { display: flex; flex-direction: column; gap: 12px; padding: 16px; transition: transform 200ms ease, box-shadow 200ms ease; }
 .lc-tut-card:hover { transform: translateY(-2px); box-shadow: var(--float); }
-.lc-tut-card .lc-cover { box-shadow: var(--lift), inset 0 0 0 1px color-mix(in srgb, var(--text-primary) 8%, transparent); }
 .lc-learn-grid { list-style: none; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(420px, 1fr)); gap: 16px; }
 .lc-learn-card { display: flex; align-items: center; gap: 16px; padding: 16px 20px 16px 16px; }
 
@@ -364,8 +363,8 @@
 .lc-bar-x { font-size: var(--fs-xs); color: var(--ink-2); white-space: nowrap; }
 
 /* 学习中心课程卡 */
-.lc-banner.lc-paper { grid-template-columns: 168px minmax(0, 1fr) minmax(0, 1fr); gap: 40px; align-items: center; padding: 32px 40px; }
-.lc-banner-cover { width: 168px; }
+.lc-banner.lc-paper { grid-template-columns: 240px minmax(0, 1fr) minmax(0, 1fr); gap: 40px; align-items: center; padding: 32px 40px; }
+.lc-banner-cover { width: 240px; }
 
 /* 课程页：要点与「你会做出这些」 */
 .lc-points { list-style: none; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
@@ -413,7 +412,7 @@
   .lc-follow-layout { grid-template-columns: minmax(0, 1fr); }
   .lc-follow-sec { padding: 32px 0 40px; }
   .lc-banner.lc-paper { grid-template-columns: minmax(0, 1fr); padding: 24px; gap: 24px; }
-  .lc-banner-cover { width: 120px; }
+  .lc-banner-cover { width: 100%; max-width: 280px; }
   .lc-ocard { grid-template-columns: 32px minmax(0, 1fr); padding: 16px; }
   .lc-ocard .lc-badge { width: 32px; height: 32px; font-size: var(--fs-xs); }
   .lc-ocard-tools { grid-column: 2; }
@@ -425,7 +424,7 @@
 .lc-stat-text { font-weight: 600; margin-top: 8px; }
 .lc-create-layout { --col: 1120px; display: grid; grid-template-columns: minmax(0, 1fr) 208px; gap: 48px; align-items: start; }
 .lc-create-aside { position: sticky; top: 24px; margin-top: 48px; display: flex; flex-direction: column; gap: 24px; }
-.lc-create-cover { width: 176px; margin: 0 auto; }
+.lc-create-cover { width: 100%; }
 .lc-create-facts { display: flex; flex-direction: column; gap: 10px; padding: 16px; border-radius: 16px; background: var(--paper); border: 1px solid var(--line); box-shadow: var(--lift); font-size: var(--fs-s); }
 .lc-create-facts > div { display: flex; justify-content: space-between; gap: 12px; }
 .lc-create-facts dt { color: var(--ink-2); white-space: nowrap; }
@@ -435,3 +434,6 @@
 .lc-points { flex-direction: column; flex-wrap: nowrap; gap: 6px; }
 .lc-points li { height: auto; min-height: 28px; padding: 0; background: transparent; white-space: normal; }
 @media (max-width: 767px) { .lc-actionbar { flex-direction: column; align-items: stretch; gap: 10px; } .lc-actionbar > .lc-act { justify-content: center; } }
+/* 封面图形在文字区之前淡出，标题再长也不压在色块上 */
+.lc-cover-art { -webkit-mask-image: linear-gradient(to bottom, black 0%, black 34%, transparent 58%); mask-image: linear-gradient(to bottom, black 0%, black 34%, transparent 58%); }
+.lc-cover[data-size='s'] .lc-cover-art { -webkit-mask-image: none; mask-image: none; }

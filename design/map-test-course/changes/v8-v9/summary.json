@@ -1,0 +1,125 @@
+{
+ "from": {
+  "label": "V8",
+  "version": 8,
+  "commit": "f18f7ef0f0e0431033f5853d6b7fe79f1b9461b6",
+  "title": "MAP 教程智能体 · 交付说明（V8）"
+ },
+ "to": {
+  "label": "V9",
+  "version": 9,
+  "commit": null,
+  "title": "MAP 教程智能体 · 交付说明（V9）"
+ },
+ "direction": "upgrade",
+ "acceptance": {
+  "added": [],
+  "removed": [],
+  "changed": []
+ },
+ "screens": {
+  "added": [],
+  "removed": [],
+  "changed": []
+ },
+ "docs": {
+  "added": [],
+  "removed": []
+ },
+ "meta": {
+  "prototypeVersion": {
+   "from": 8,
+   "to": 9
+  }
+ },
+ "files": {
+  "added": [],
+  "removed": [],
+  "changed": [
+   {
+    "path": "checks/result.json",
+    "area": "自检"
+   },
+   {
+    "path": "design.json",
+    "area": "其他"
+   },
+   {
+    "path": "dist/index.html",
+    "area": "原型"
+   },
+   {
+    "path": "src/added/pages/learning-course/CourseShelf.tsx",
+    "area": "源码"
+   },
+   {
+    "path": "src/added/pages/learning-course/TutorialAgentPage.tsx",
+    "area": "源码"
+   },
+   {
+    "path": "src/added/pages/learning-course/TutorialCreatePage.tsx",
+    "area": "源码"
+   },
+   {
+    "path": "src/added/pages/learning-course/TutorialDraftPage.tsx",
+    "area": "源码"
+   },
+   {
+    "path": "src/added/pages/learning-course/learningCourse.css",
+    "area": "源码"
+   },
+   {
+    "path": "src/added/pages/learning-course/registry.ts",
+    "area": "源码"
+   },
+   {
+    "path": "src/added/pages/learning-course/visuals.tsx",
+    "area": "源码"
+   },
+   {
+    "path": "tools/walkthrough.json",
+    "area": "工具"
+   },
+   {
+    "path": "versions.json",
+    "area": "其他"
+   },
+   {
+    "path": "交付说明.md",
+    "area": "文档"
+   },
+   {
+    "path": "思路.md",
+    "area": "文档"
+   },
+   {
+    "path": "设计文档/源码差异.diff",
+    "area": "文档"
+   },
+   {
+    "path": "设计文档/目标与验收.md",
+    "area": "文档"
+   },
+   {
+    "path": "设计文档/验收计划.md",
+    "area": "文档"
+   }
+  ]
+ },
+ "checks": {
+  "from": {
+   "passed": 39,
+   "total": 39,
+   "failed": []
+  },
+  "to": {
+   "passed": 39,
+   "total": 39,
+   "failed": []
+  }
+ },
+ "source": {
+  "files": 7,
+  "bytes": 16289
+ }
+}

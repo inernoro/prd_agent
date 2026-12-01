@@ -61,8 +61,8 @@ export default function TutorialDraftPage() {
     <div className="lc-root lc-scroll h-full" data-lc-ready={`draft-${draft.status}`}>
       <div className="lc-stage">
         <div className="lc-col lc-hero" style={{ alignItems: 'center' }}>
-          <div className="lc-hero-object" style={{ width: 168 }}>
-            <Cover title={draft.title} kicker={draft.templateName} lessons={outline.length} templateId={draft.templateId} size="l" />
+          <div className="lc-hero-object" style={{ width: 240 }}>
+            <Cover title={draft.title} kicker={draft.templateName} lessons={outline.length} templateId={draft.templateId} steps={outline.map(l => l.stepTitles.length)} size="m" />
           </div>
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-2 t-s t-mute">

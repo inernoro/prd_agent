@@ -230,7 +230,7 @@ diff --git a/src/added/pages/learning-course/CourseShelf.tsx b/src/added/pages/l
 +        const nextIdx = c.lessons.findIndex(l => l.id === c.progress.nextLessonId);
 +        return (
 +          <div key={c.id} className="lc-banner lc-paper">
-+            <div className="lc-banner-cover"><Cover title={c.title} kicker={c.origin?.template ?? '课程'} lessons={c.lessonCount} templateId={c.origin?.templateId} size="l" tilt={-2} /></div>
++            <div className="lc-banner-cover"><Cover title={c.title} kicker={c.origin?.template ?? '课程'} lessons={c.lessonCount} templateId={c.origin?.templateId} size="m" /></div>
 +            <div className="flex flex-col items-start gap-4">
 +              <span className="t-s t-mute">{c.lessonCount} 课 · 约 {c.minutes} 分钟{c.origin ? ` · ${c.origin.author}用教程智能体制作` : ''}{c.wip ? ' · 试运行' : ''}</span>
 +              <h2 className="t-xl">{c.title}</h2>
@@ -1633,7 +1633,7 @@ new file mode 100644
 +              <span className="t-xs t-mute">2 智能体拟大纲，你改</span>
 +            </li>
 +            <li aria-hidden className="lc-howto-arrow"><ChevronRight size={20} /></li>
-+            <li><div className="lc-howto-obj" style={{ width: 120 }}><Cover title="团队知识库上手" kicker="上手教程" lessons={4} templateId="tpl-onboarding" size="m" /></div><span className="t-xs t-mute">3 生成并发布</span></li>
++            <li><div className="lc-howto-obj" style={{ width: 200 }}><Cover title="团队知识库上手" kicker="上手教程" lessons={4} templateId="tpl-onboarding" steps={[3, 3, 3, 3]} size="m" /></div><span className="t-xs t-mute">3 生成并发布</span></li>
 +          </ol>
 +        </div>
 +      </div>
@@ -1676,7 +1676,7 @@ new file mode 100644
 +              <ul className="lc-learn-grid mt-6">
 +                {data.learnable.map(t => (
 +                  <li key={t.id} className="lc-paper lc-learn-card">
-+                    <div style={{ width: 72 }}><Cover title={t.title} kicker={t.templateName} lessons={t.lessonCount} templateId={t.templateId} size="s" /></div>
++                    <div style={{ width: 112 }}><Cover title={t.title} kicker={t.templateName} lessons={t.lessonCount} templateId={t.templateId} size="s" /></div>
 +                    <div className="min-w-0 flex-1">
 +                      <div className="t-strong truncate">{t.title}</div>
 +                      <div className="t-s t-mute mt-1 lc-num">{t.templateName} · {t.lessonCount} 课 · {t.updatedAt}</div>
@@ -1846,7 +1846,7 @@ new file mode 100644
 +        </section>
 +        </div>
 +        <aside className="lc-create-aside max-md:hidden" aria-label="教程预览">
-+          <div className="lc-create-cover"><Cover title={title.trim() || '你的教程'} kicker={tpl?.name ?? '选一个模板'} lessons={tpl?.shape.lessons ?? 4} templateId={templateId} size="l" tilt={-2} /></div>
++          <div className="lc-create-cover"><Cover title={title.trim() || '你的教程'} kicker={tpl?.name ?? '选一个模板'} lessons={tpl?.shape.lessons ?? 4} templateId={templateId} steps={tpl ? Array(tpl.shape.lessons).fill(tpl.shape.steps) : undefined} size="m" /></div>
 +          <dl className="lc-create-facts">
 +            <div><dt>模板</dt><dd>{tpl?.name ?? '未选'}</dd></div>
 +            <div><dt>资料</dt><dd className="lc-num">{ready.length ? `${ready.length} 份` : '还没有'}</dd></div>
@@ -1931,8 +1931,8 @@ new file mode 100644
 +    <div className="lc-root lc-scroll h-full" data-lc-ready={`draft-${draft.status}`}>
 +      <div className="lc-stage">
 +        <div className="lc-col lc-hero" style={{ alignItems: 'center' }}>
-+          <div className="lc-hero-object" style={{ width: 168 }}>
-+            <Cover title={draft.title} kicker={draft.templateName} lessons={outline.length} templateId={draft.templateId} size="l" />
++          <div className="lc-hero-object" style={{ width: 240 }}>
++            <Cover title={draft.title} kicker={draft.templateName} lessons={outline.length} templateId={draft.templateId} steps={outline.map(l => l.stepTitles.length)} size="m" />
 +          </div>
 +          <div className="min-w-0 flex-1">
 +            <div className="flex items-center gap-2 t-s t-mute">
@@ -2240,7 +2240,7 @@ diff --git a/src/added/pages/learning-course/VideoLesson.tsx b/src/added/pages/l
 diff --git a/src/added/pages/learning-course/learningCourse.css b/src/added/pages/learning-course/learningCourse.css
 --- a/src/added/pages/learning-course/learningCourse.css
 +++ b/src/added/pages/learning-course/learningCourse.css
-@@ -1,123 +1,437 @@
+@@ -1,123 +1,439 @@
 -/* 课程与练习页样式：颜色只取 tokens.css 语义变量，深浅主题各自成立。 */
 -.lc-page { --lc-rail: 300px; --lc-gap: 12px; color: var(--text-primary); }
 -.lc-surface { background: var(--bg-card); border: 1px solid var(--border-subtle); border-radius: var(--radius-card, 12px); }
@@ -2603,21 +2603,21 @@ diff --git a/src/added/pages/learning-course/learningCourse.css b/src/added/page
 +.lc-icon-tile[data-tone='pass'] { background: var(--semantic-success-soft); color: var(--pass); }
 +.lc-icon-tile[data-tone='fail'] { background: var(--semantic-danger-soft); color: var(--fail); }
 +
-+/* 封面 */
-+.lc-cover { position: relative; width: 100%; aspect-ratio: 3 / 4; border-radius: 4px 12px 12px 4px; overflow: hidden; color: var(--text-primary);
-+  background: linear-gradient(160deg, var(--cv) 0%, var(--cv) 45%, color-mix(in srgb, var(--cv) 80%, var(--text-primary)) 100%);
-+  box-shadow: var(--float), inset 0 0 0 1px color-mix(in srgb, var(--text-primary) 8%, transparent); transition: transform 300ms ease; }
-+.lc-cover-spine { position: absolute; left: 0; top: 0; bottom: 0; width: 9%; background: color-mix(in srgb, var(--cv) 72%, var(--text-primary)); box-shadow: 2px 0 0 color-mix(in srgb, var(--text-primary) 10%, transparent); }
-+.lc-cover-body { position: absolute; inset: 0 0 0 9%; display: flex; flex-direction: column; gap: 6px; padding: 14% 12% 12%; }
-+.lc-cover-kicker { font-size: var(--fs-xs); line-height: 20px; color: var(--text-secondary); }
-+.lc-cover-title { font-size: var(--fs-m); line-height: 24px; font-weight: 600; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
-+.lc-cover[data-size='l'] .lc-cover-title { font-size: var(--fs-l); line-height: 32px; }
-+.lc-cover-foot { margin-top: auto; display: flex; align-items: center; justify-content: space-between; font-size: var(--fs-xs); color: var(--text-secondary); }
-+.lc-cover-mark { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: 999px; background: var(--text-primary); color: var(--cv); }
-+.lc-cover[data-size='s'] .lc-cover-body { padding: 12% 10%; gap: 2px; }
-+.lc-cover[data-size='s'] .lc-cover-title { font-size: var(--fs-xs); line-height: 16px; -webkit-line-clamp: 3; }
-+.lc-cover[data-size='s'] .lc-cover-kicker, .lc-cover[data-size='s'] .lc-num { display: none; }
-+.lc-cover[data-size='s'] .lc-cover-mark { width: 18px; height: 18px; }
++/* 封面：平面卡片，右上角结构图形（每列一课，块是步骤），左下文字。无书脊、无倾斜 */
++.lc-cover { position: relative; width: 100%; aspect-ratio: 4 / 3; border-radius: 12px; overflow: hidden; color: var(--text-primary); background: var(--cv); border: 1px solid color-mix(in srgb, var(--ci) 18%, transparent); }
++.lc-cover-art { position: absolute; right: -6%; top: -8%; display: flex; gap: 6%; width: 74%; transform: rotate(-8deg); transform-origin: top right; }
++.lc-cover-col { flex: 1; display: flex; flex-direction: column; gap: 5px; min-width: 0; }
++.lc-cover-col i { display: block; height: 11px; border-radius: 4px; background: var(--ci); opacity: 0.2; }
++.lc-cover-col .lc-cover-head { height: 20px; opacity: 0.85; }
++.lc-cover-col[data-extra='true'] .lc-cover-head { opacity: 0.35; }
++.lc-cover-body { position: absolute; left: 0; right: 0; bottom: 0; display: flex; flex-direction: column; gap: 2px; padding: 0 14px 12px; }
++.lc-cover-kicker { font-size: var(--fs-xs); line-height: 20px; font-weight: 600; color: var(--ci); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
++.lc-cover-title { font-size: var(--fs-m); line-height: 22px; font-weight: 600; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
++.lc-cover[data-size='s'] { border-radius: 10px; }
++.lc-cover[data-size='s'] .lc-cover-col i { height: 6px; border-radius: 3px; }
++.lc-cover[data-size='s'] .lc-cover-col .lc-cover-head { height: 10px; }
++.lc-cover[data-size='s'] .lc-cover-col { gap: 3px; }
++.lc-cover[data-size='s'] .lc-cover-body { display: none; }
 +
 +/* 模板结构示意 */
 +.lc-shape { display: flex; align-items: flex-end; gap: 6px; height: 96px; padding: 14px; border-radius: 12px; background: color-mix(in srgb, var(--cv) 70%, var(--paper)); }
@@ -2637,7 +2637,6 @@ diff --git a/src/added/pages/learning-course/learningCourse.css b/src/added/page
 +.lc-tut-grid { list-style: none; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 16px; }
 +.lc-tut-card { display: flex; flex-direction: column; gap: 12px; padding: 16px; transition: transform 200ms ease, box-shadow 200ms ease; }
 +.lc-tut-card:hover { transform: translateY(-2px); box-shadow: var(--float); }
-+.lc-tut-card .lc-cover { box-shadow: var(--lift), inset 0 0 0 1px color-mix(in srgb, var(--text-primary) 8%, transparent); }
 +.lc-learn-grid { list-style: none; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(420px, 1fr)); gap: 16px; }
 +.lc-learn-card { display: flex; align-items: center; gap: 16px; padding: 16px 20px 16px 16px; }
 +
@@ -2713,8 +2712,8 @@ diff --git a/src/added/pages/learning-course/learningCourse.css b/src/added/page
 +.lc-bar-x { font-size: var(--fs-xs); color: var(--ink-2); white-space: nowrap; }
 +
 +/* 学习中心课程卡 */
-+.lc-banner.lc-paper { grid-template-columns: 168px minmax(0, 1fr) minmax(0, 1fr); gap: 40px; align-items: center; padding: 32px 40px; }
-+.lc-banner-cover { width: 168px; }
++.lc-banner.lc-paper { grid-template-columns: 240px minmax(0, 1fr) minmax(0, 1fr); gap: 40px; align-items: center; padding: 32px 40px; }
++.lc-banner-cover { width: 240px; }
 +
 +/* 课程页：要点与「你会做出这些」 */
 +.lc-points { list-style: none; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
@@ -2767,7 +2766,7 @@ diff --git a/src/added/pages/learning-course/learningCourse.css b/src/added/page
 +  .lc-follow-layout { grid-template-columns: minmax(0, 1fr); }
 +  .lc-follow-sec { padding: 32px 0 40px; }
 +  .lc-banner.lc-paper { grid-template-columns: minmax(0, 1fr); padding: 24px; gap: 24px; }
-+  .lc-banner-cover { width: 120px; }
++  .lc-banner-cover { width: 100%; max-width: 280px; }
 +  .lc-ocard { grid-template-columns: 32px minmax(0, 1fr); padding: 16px; }
 +  .lc-ocard .lc-badge { width: 32px; height: 32px; font-size: var(--fs-xs); }
 +  .lc-ocard-tools { grid-column: 2; }
@@ -2782,7 +2781,7 @@ diff --git a/src/added/pages/learning-course/learningCourse.css b/src/added/page
 +.lc-stat-text { font-weight: 600; margin-top: 8px; }
 +.lc-create-layout { --col: 1120px; display: grid; grid-template-columns: minmax(0, 1fr) 208px; gap: 48px; align-items: start; }
 +.lc-create-aside { position: sticky; top: 24px; margin-top: 48px; display: flex; flex-direction: column; gap: 24px; }
-+.lc-create-cover { width: 176px; margin: 0 auto; }
++.lc-create-cover { width: 100%; }
 +.lc-create-facts { display: flex; flex-direction: column; gap: 10px; padding: 16px; border-radius: 16px; background: var(--paper); border: 1px solid var(--line); box-shadow: var(--lift); font-size: var(--fs-s); }
 +.lc-create-facts > div { display: flex; justify-content: space-between; gap: 12px; }
 +.lc-create-facts dt { color: var(--ink-2); white-space: nowrap; }
@@ -2792,6 +2791,9 @@ diff --git a/src/added/pages/learning-course/learningCourse.css b/src/added/page
 +.lc-points { flex-direction: column; flex-wrap: nowrap; gap: 6px; }
 +.lc-points li { height: auto; min-height: 28px; padding: 0; background: transparent; white-space: normal; }
 +@media (max-width: 767px) { .lc-actionbar { flex-direction: column; align-items: stretch; gap: 10px; } .lc-actionbar > .lc-act { justify-content: center; } }
++/* 封面图形在文字区之前淡出，标题再长也不压在色块上 */
++.lc-cover-art { -webkit-mask-image: linear-gradient(to bottom, black 0%, black 34%, transparent 58%); mask-image: linear-gradient(to bottom, black 0%, black 34%, transparent 58%); }
++.lc-cover[data-size='s'] .lc-cover-art { -webkit-mask-image: none; mask-image: none; }
 diff --git a/src/added/pages/learning-course/primitives.tsx b/src/added/pages/learning-course/primitives.tsx
 new file mode 100644
 --- /dev/null
@@ -2882,7 +2884,7 @@ diff --git a/src/added/pages/learning-course/registry.ts b/src/added/pages/learn
  ] as const;
  
  export function formatClock(sec: number): string {
-@@ -44,10 +43,11 @@ export function formatDuration(sec: number): string {
+@@ -44,10 +43,19 @@ export function formatDuration(sec: number): string {
    return m < 60 ? `${m} 分钟` : `${Math.floor(m / 60)} 小时 ${m % 60} 分钟`;
  }
  
@@ -2900,6 +2902,14 @@ diff --git a/src/added/pages/learning-course/registry.ts b/src/added/pages/learn
 +  'tpl-manual': 'var(--shelf-box-violet)',
  };
 +export const toneOf = (templateId?: string) => TEMPLATE_TONE[templateId ?? ''] ?? 'var(--shelf-box-gold)';
++/* 封面图形的着色：与封面底色同一色相、对比更强的前景色 */
++export const TEMPLATE_INK: Record<string, string> = {
++  'tpl-onboarding': 'var(--accent-fg-emerald)',
++  'tpl-practice': 'var(--accent-fg-amber)',
++  'tpl-training': 'var(--accent-fg-blue)',
++  'tpl-manual': 'var(--accent-fg-violet)',
++};
++export const inkOf = (templateId?: string) => TEMPLATE_INK[templateId ?? ''] ?? 'var(--accent-fg-warning)';
 diff --git a/src/added/pages/learning-course/types.ts b/src/added/pages/learning-course/types.ts
 --- a/src/added/pages/learning-course/types.ts
 +++ b/src/added/pages/learning-course/types.ts
@@ -3121,24 +3131,33 @@ diff --git a/src/added/pages/learning-course/visuals.tsx b/src/added/pages/learn
 new file mode 100644
 --- /dev/null
 +++ b/src/added/pages/learning-course/visuals.tsx
-@@ -0,0 +1,52 @@
-+import { BookOpenCheck } from 'lucide-react';
-+import { toneOf } from './registry';
+@@ -0,0 +1,61 @@
++import { inkOf, toneOf } from './registry';
 +
 +/* 画面部件：让一份教程、一个模板、一组学习数据以「实物」出现，而不是一行字。
 + * 颜色只取 tokens.css 变量；data-visual 供层次审计识别为画面。 */
 +
-+/** 教程封面：书脊 + 封面色 + 标题与课数，像一本放在桌上的小册子 */
-+export function Cover({ title, kicker, lessons, templateId, size = 'm', tilt = 0 }: {
-+  title: string; kicker: string; lessons: number; templateId?: string; size?: 's' | 'm' | 'l'; tilt?: number;
++/** 教程封面：平面卡片，右上角是这份教程自己的结构图形（每列一课，列里的块是步骤），左下是模板、课数与标题。
++ * 步骤数取自真实大纲；没有时按标题稳定地生成，同一份教程每次都长一样。 */
++export function Cover({ title, kicker, lessons, templateId, size = 'm', steps }: {
++  title: string; kicker: string; lessons: number; templateId?: string; size?: 's' | 'm' | 'l'; steps?: number[];
 +}) {
++  let h = 0; for (const ch of title) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
++  const cols = Math.max(3, Math.min(7, lessons + 1));
++  const stepOf = (i: number) => steps?.[i] ?? 2 + ((h >> (i * 3)) % 4);
 +  return (
-+    <div className="lc-cover" data-size={size} data-visual style={{ ['--cv' as string]: toneOf(templateId), transform: tilt ? `rotate(${tilt}deg)` : undefined }} aria-hidden>
-+      <i className="lc-cover-spine" />
++    <div className="lc-cover" data-size={size} data-visual style={{ ['--cv' as string]: toneOf(templateId), ['--ci' as string]: inkOf(templateId) }} aria-hidden>
++      <div className="lc-cover-art">
++        {Array.from({ length: cols }, (_, i) => (
++          <div key={i} className="lc-cover-col" data-extra={i >= lessons}>
++            <i className="lc-cover-head" />
++            {Array.from({ length: stepOf(i) }, (_, j) => <i key={j} />)}
++          </div>
++        ))}
++      </div>
 +      <div className="lc-cover-body">
-+        <span className="lc-cover-kicker">{kicker}</span>
++        <span className="lc-cover-kicker lc-num">{kicker} · {lessons} 课</span>
 +        <strong className="lc-cover-title">{title}</strong>
-+        <span className="lc-cover-foot"><span className="lc-num">{lessons} 课</span><span className="lc-cover-mark"><BookOpenCheck size={size === 's' ? 12 : 16} /></span></span>
 +      </div>
 +    </div>
 +  );
