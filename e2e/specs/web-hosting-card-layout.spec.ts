@@ -16,24 +16,27 @@ test('代码视频播放器用空格暂停和继续，焦点在字幕按钮时�
     HTMLMediaElement.prototype.play = async function () { paused = false; this.dispatchEvent(new Event('play')); };
     HTMLMediaElement.prototype.pause = function () { paused = true; this.dispatchEvent(new Event('pause')); };
   </script>`;
-  const film = sandbox.replace('__MAP_FILM_DATA__', JSON.stringify({
-    durationSec: 18, width: 1920, height: 1080, scenes: [{ code, durationSec: 18 }], captions: [], aac: '', opus: '',
-  })).replace('<script type="module">', `${controls}<script type="module">`);
+  const film = sandbox.replace('__MAP_FILM_COVER__', 'hidden')
+    .replace('__MAP_CAPTURE_ONLY__', 'false')
+    .replace('__MAP_FILM_DATA__', JSON.stringify({
+      durationSec: 18, width: 1920, height: 1080, scenes: [{ code, durationSec: 18 }], captions: [], aac: '', opus: '',
+    })).replace('<script type="module">', `${controls}<script type="module">`);
   await page.setContent('<iframe title="播放器" sandbox="allow-scripts"></iframe>');
   await page.locator('iframe').evaluate((iframe: HTMLIFrameElement, html) => { iframe.srcdoc = html; }, film);
   const player = page.frameLocator('iframe');
-  const play = player.getByRole('button', { name: '播放', exact: true });
-  await play.click();
-  await expect(play).toBeHidden();
+  const audio = player.locator('audio');
+  const paused = () => audio.evaluate((element: HTMLAudioElement) => element.paused);
+  await player.locator('#play-film').click();
+  await expect.poll(paused).toBe(false);
   await page.keyboard.press('Space');
-  await expect(play).toBeVisible();
+  await expect.poll(paused).toBe(true);
   await page.keyboard.press('Space');
-  await expect(play).toBeHidden();
+  await expect.poll(paused).toBe(false);
   const captions = player.getByRole('button', { name: '字幕' });
   await captions.focus();
   await page.keyboard.press('Space');
   await expect(captions).toHaveAttribute('aria-pressed', 'false');
-  await expect(play).toBeHidden();
+  await expect.poll(paused).toBe(false);
 });
 
 test('网页托管生成入口与 V10 手机输入框', async ({ page }, testInfo) => {
