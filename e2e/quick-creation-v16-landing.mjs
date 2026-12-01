@@ -20,6 +20,7 @@ await mkdir(out, { recursive: true });
 
 const browser = await chromium.launch();
 const rows = [];
+const failures = [];
 let sessionState;
 let accessToken;
 const safeURL = (id) => `${origin}/quick-creation-agent?run=${id}&from=web-pages`;
@@ -134,9 +135,20 @@ try {
         rows.push({ device, theme, viewport, isMobile: device === 'phone', touchPoints, run: id, kind, poster: kind === 'done',
           playAndPause: true, transport: 'floating', seek: true, nextAndPrevious: true, figureAspectRatio: bounds.width / bounds.height });
       }
-      if (device === 'desktop') {
+    } catch (error) {
+      failures.push(error);
+      rows.push({ device, theme, failure: error.message.split('\n').slice(0, 6).join('\n') });
+      await shot(page, `${device}-${theme}-failed`);
+    } finally { await page.close(); }
+  }
         for (const [surface, route] of [['hosting', `/web-pages?openSite=${previousSiteId}`], ['share', previousShare]]) {
-          if (surface === 'hosting' && !canReadSite) continue;
+          const page = await browser.newPage({ storageState: sessionState, viewport: { width: 1440, height: 900 } });
+          const responses = [];
+          page.on('response', response => {
+            const path = new URL(response.url()).pathname;
+            if (/preview|web-pages|\/s\/wp/.test(path)) responses.push({ path, status: response.status() });
+          });
+          try {
           await page.goto(origin + route);
           const host = page.frameLocator('iframe[title="architectural-decision-records"]').last();
           const film = host.frameLocator('iframe[title="影片"]');
@@ -151,10 +163,15 @@ try {
           await page.keyboard.press('Space');
           await shot(page, `retained-${surface}-paused`);
           rows.push({ surface, retained: true, spacePauseAndResume: true });
+          } catch (error) {
+            failures.push(error);
+            const frames = await page.locator('iframe').evaluateAll(els => els.map(el => ({ title: el.title, sandbox: el.getAttribute('sandbox') })));
+            const output = await page.locator('body').innerText().then(body => body.split('\n').filter(line => /加载|错误|网页预览|暂无|登陆|登录|失败|分享/.test(line)).slice(-20));
+            rows.push({ surface, failed: true, frames, responses, output });
+            await shot(page, `${surface}-failed`);
+          } finally { await page.close(); }
         }
-      }
-    } finally { await page.close(); }
-  }
+  if (failures.length) throw new AggregateError(failures, `${failures.length} cloud playback scenario(s) failed`);
 } finally {
   await writeFile(join(out, 'result.json'), JSON.stringify({ commit, origin, rows }, null, 2));
   await browser.close();
