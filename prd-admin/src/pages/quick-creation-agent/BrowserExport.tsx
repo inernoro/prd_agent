@@ -19,7 +19,7 @@ export function BrowserFilmPlayer({ run }: { run: QcRun }) {
       if (current) setError('播放器暂时没读到，作品仍在。');
     });
     return () => { current = false; };
-  }, [attempt, run.id]);
+  }, [attempt, run.id, run.narrationRevision]);
   return (
     <div className="flex h-full min-h-0 flex-col p-3 sm:p-5" data-qc="browser-player">
       {html ? <iframe title={run.status === 'trial-ready' ? '试看' : run.title} sandbox="allow-scripts" srcDoc={html}

@@ -21,7 +21,8 @@ public sealed class SpeechGenerationService(
     SpeechQuotaService quota,
     IHostEnvironment host,
     ILogger<SpeechGenerationService> logger,
-    ITaskExecutionCoordinator? taskExecutions = null)
+    ITaskExecutionCoordinator? taskExecutions = null,
+    LlmGatewayDataContext? gatewayData = null)
 {
     public const string AppKey = "mcp-speech";
     private static readonly DateTime ProcessStartedAt = DateTime.UtcNow;
@@ -35,6 +36,79 @@ public sealed class SpeechGenerationService(
 
     public async Task<List<AvailableModelPool>> GetModelPoolsAsync()
         => await gateway.GetAvailablePoolsAsync(AppCallerRegistry.McpSpeech.Synthesize, ModelTypes.Tts, CancellationToken.None);
+
+    internal async Task<SpeechProfile?> GetQuickCreationProfileAsync(string? profileId = null)
+        => (await GetSettingsAsync()).Profiles.Where(p => p.Enabled && p.Protocol == "doubao-tts"
+                && (p.Formats.Contains("pcm") || p.Formats.Contains("mp3")))
+            .OrderByDescending(p => p.IsDefault).FirstOrDefault(p => profileId == null || p.Id == profileId);
+
+    internal async Task<(List<byte[]> Clips, string Format, List<string> LogIds)> SynthesizeNarrationAsync(
+        string owner, string businessId, QuickCreationNarrationChoice choice, IReadOnlyList<string> lines, CancellationToken ct)
+    {
+        var profile = await GetQuickCreationProfileAsync(choice.ProfileId)
+            ?? throw new SpeechException("VOICE_UNAVAILABLE", "当前环境的豆包配音暂不可用。", 503);
+        var options = SpeechCapabilityPolicy.ResolveOptions(profile, new SpeechOptions
+        {
+            ProfileRevision = choice.ProfileRevision, VoiceId = choice.VoiceId, Speed = choice.Speed,
+            Format = profile.Formats.Contains("pcm") ? "pcm" : "mp3",
+        });
+        var prepared = lines.Select(line => line.Trim()).ToList();
+        if (prepared.Count == 0 || prepared.Any(line => line.Length == 0 || SpeechCapabilityPolicy.CountCharacters(line) > profile.MaxTextChars))
+            throw new SpeechException("NARRATION_TEXT_UNAVAILABLE", "当前字幕中存在无法合成的段落。原配音仍可播放。", 409);
+        var remainingCalls = GatewayTaskPermitRecord.MaximumCalls;
+        if (gatewayData != null && TaskExecutionContext.Current is { } execution)
+        {
+            var budget = await gatewayData.Database.GetCollection<GatewayTaskPermitRecord>(GatewayTaskPermitRecord.CollectionName)
+                .Find(permit => permit.Id == execution.PermitId)
+                .Project(permit => new { permit.MaxCalls, permit.CallCount }).FirstOrDefaultAsync(ct);
+            if (budget != null) remainingCalls = budget.MaxCalls - budget.CallCount;
+        }
+        if (prepared.Count > remainingCalls)
+            throw new SpeechException("NARRATION_CALL_BUDGET", "当前任务剩余配音额度不足以覆盖全部字幕。原配音仍可播放。", 409);
+        var resolution = await gateway.ResolveModelMetadataAsync(AppCallerRegistry.McpSpeech.Synthesize, ModelTypes.Tts, profile.ModelPoolId, ct: ct);
+        ValidateResolution(profile, resolution);
+        if (string.IsNullOrEmpty(resolution.OfferingId))
+            throw new SpeechException("ROUTE_NOT_PINNABLE", "当前配音音色没有绑定可验证的豆包资源。", 503);
+        var quotaRun = new SpeechRun { OwnerUserId = owner, Environment = EnvironmentId, ProfileId = profile.Id,
+            ProfileSnapshot = profile, CharacterCount = prepared.Sum(SpeechCapabilityPolicy.CountCharacters),
+            VoiceId = options.VoiceId!, Speed = options.Speed!.Value, Format = options.Format! };
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        deadline.CancelAfter(TimeSpan.FromMinutes(20));
+        ct = deadline.Token;
+        if (!await quota.ReserveAsync(quotaRun, DateTime.UtcNow.AddMinutes(21)))
+            throw new SpeechException("SPEECH_QUOTA_EXCEEDED", "配音额度或并发已达上限，请稍后重试。", 429);
+        var sent = false;
+        try
+        {
+            var clips = new List<byte[]>(prepared.Count);
+            var logIds = new List<string>(prepared.Count);
+            foreach (var line in prepared)
+            {
+                ct.ThrowIfCancellationRequested();
+                var requestId = Guid.NewGuid().ToString("N");
+                var chars = SpeechCapabilityPolicy.CountCharacters(line);
+                var hash = SpeechCapabilityPolicy.Hash(line);
+                using var context = contextAccessor.BeginScope(new LlmRequestContext(requestId, null, null, owner, null,
+                    chars, hash, null, RequestType: ModelTypes.Tts, AppCallerCode: AppCallerRegistry.McpSpeech.Synthesize, RunId: businessId));
+                quotaRun.Text = line;
+                sent = true;
+                var result = await gateway.SendRawWithResolutionAsync(new GatewayRawRequest
+                {
+                    AppCallerCode = AppCallerRegistry.McpSpeech.Synthesize, ModelType = ModelTypes.Tts,
+                    ExpectedModel = profile.ModelPoolId, RequiredLogicalModelPublicId = profile.ModelPoolId,
+                    RequiredOfferingId = resolution.OfferingId, RequestBody = SpeechCapabilityPolicy.BuildRequestBody(quotaRun),
+                    TimeoutSeconds = 60, Context = new GatewayRequestContext { RequestId = requestId, RunId = businessId,
+                        UserId = owner, DocumentChars = chars, DocumentHash = hash },
+                }, resolution, ct);
+                if (!result.Success || result.BinaryContent is not { Length: > 0 and <= SpeechCapabilityPolicy.MaxAudioBytes } audio)
+                    throw new SpeechException("NARRATION_SYNTHESIS_FAILED", "这次配音没能生成完整。原配音仍可播放。", 502);
+                clips.Add(audio);
+                if (result.LogId is { Length: > 0 } logId) logIds.Add(logId);
+            }
+            return (clips, quotaRun.Format, logIds);
+        }
+        finally { await quota.ReleaseAsync(quotaRun, refund: !sent); }
+    }
 
     public async Task<SpeechSettings> SaveSettingsAsync(long revision, List<SpeechProfile> profiles)
     {

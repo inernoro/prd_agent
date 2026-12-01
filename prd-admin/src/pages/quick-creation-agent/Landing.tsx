@@ -10,6 +10,7 @@ import * as Dialog from '@radix-ui/react-dialog';
 import { ArrowRight, ExternalLink, FolderOpen, Globe, Palette, Video, X } from 'lucide-react';
 import { cn } from '@/lib/cn';
 import { MapSpinner } from '@/components/ui/VideoLoader';
+import { RelativeTime } from '@/components/ui/RelativeTime';
 import { listQuickCreationAssets } from '@/services/real/quickCreation';
 import { StyleFrame } from './TemplateFrames';
 import { formatClock } from './format';
@@ -100,11 +101,12 @@ function Poster({ template }: { template?: QcTemplate }) {
 }
 
 /** 最近作品：历史就在新建页上。我的 = 全部任务；团队 = 同事做好的成品（点开可以把风格带回来） */
-export function RecentWorks({ works, templates, onOpenWork, onAllWorks, onUseStyle, onOpenAsset, onOpenHosting, currentStyleId, sectionRef, tab, onTabChange }: {
+export function RecentWorks({ works, total, templates, onOpenWork, onAllWorks, onUseStyle, onOpenAsset, onOpenHosting, currentStyleId, sectionRef, tab, onTabChange }: {
   sectionRef: Ref<HTMLElement>;
   tab: 'mine' | 'team';
   onTabChange: (tab: 'mine' | 'team') => void;
   works: QcWork[];
+  total: number | null;
   templates: QcTemplate[];
   onOpenWork: (runId: string) => void;
   onAllWorks: () => void;
@@ -137,7 +139,7 @@ export function RecentWorks({ works, templates, onOpenWork, onAllWorks, onUseSty
           <button type="button" role="tab" aria-selected={tab === 'mine'} data-qc="recent-tab-mine" className={tabCls(tab === 'mine')} onClick={() => onTabChange('mine')}>我的作品</button>
           <button type="button" role="tab" aria-selected={tab === 'team'} data-qc="recent-tab-team" className={tabCls(tab === 'team')} onClick={() => onTabChange('team')}>团队在做</button>
         </div>
-        {tab === 'mine' && <button type="button" className={linkCls} data-qc="all-works" onClick={onAllWorks}>全部 {works.length}<ArrowRight size={14} /></button>}
+        {tab === 'mine' && <button type="button" className={linkCls} data-qc="all-works" onClick={onAllWorks}>全部{total != null ? ` ${total}` : ''}<ArrowRight size={14} /></button>}
       </div>
       {tab === 'mine' ? (
         works.length ? (
@@ -158,7 +160,7 @@ export function RecentWorks({ works, templates, onOpenWork, onAllWorks, onUseSty
                   <span className="mt-2.5 block truncate text-[13px] font-medium text-token-primary">{w.title}</span>
                   <span className="flex items-center gap-1 truncate text-[12px] text-token-muted">
                     {w.kind === 'video' ? <Video size={11} className="shrink-0" aria-label="视频" /> : <Globe size={11} className="shrink-0" aria-label="网页" />}
-                    <span className="truncate">{w.updatedAt}</span>
+                    <RelativeTime value={w.updatedAt} refreshIntervalMs={0} />
                   </span>
                 </button>
               );

@@ -184,6 +184,8 @@ export interface QcTrial {
 }
 
 export interface QcRun {
+  isOwner?: boolean;
+  videoHome?: { at: string; teamId?: string | null } | null;
   contentSource?: 'chat' | 'doc';
   briefUserRequests?: string | null;
   id: string;
@@ -214,6 +216,9 @@ export interface QcRun {
   captionsBurnedIn?: boolean;
   hasSubtitleFreePreview?: boolean;
   voice?: string;
+  narration?: QcNarrationChoice | null;
+  narrationRevision?: string | null;
+  narrationError?: string | null;
   /** 成片媒体（视频产出完成后才有）：播放器直接播放它，字幕与重点随 currentTime 切换 */
   media?: { url: string; mime: string };
   previewSiteId?: string;
@@ -246,6 +251,9 @@ export interface QcAsset {
   title: string;
   kind: OutputKind;
   templateId: string;
+  templateName?: string | null;
+  posterUrl?: string | null;
+  homeAt?: string | null;
   /** 视频时长（秒） */
   durationSec?: number;
   /** 网页节数 */
@@ -261,6 +269,22 @@ export interface QcAsset {
 
 export type AssetScope = 'mine' | 'team';
 
+export interface QcNarrationChoice {
+  profileId: string;
+  profileRevision: number;
+  voiceId: string;
+  speed: number;
+}
+
+export interface QcNarrationOptions {
+  profileId: string;
+  profileRevision: number;
+  defaultVoiceId: string;
+  minSpeed: number;
+  maxSpeed: number;
+  voices: Array<{ id: string; name: string }>;
+}
+
 export interface CreateRunInput {
   kind: OutputKind;
   templateId: string;
@@ -273,6 +297,7 @@ export interface CreateRunInput {
   briefMode?: 'confirm' | 'skip';
   duration?: DurationChoice;
   trial?: boolean;
+  narration?: QcNarrationChoice;
 }
 
 export interface QcBriefContext {

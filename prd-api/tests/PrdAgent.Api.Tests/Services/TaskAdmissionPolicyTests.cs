@@ -15,15 +15,29 @@ public sealed class TaskAdmissionPolicyTests
     [Theory]
     [InlineData("CreateQuickCreationRun")]
     [InlineData("RetryQuickCreationRun")]
-    public void QuickCreation_RequiresTheExistingDesignGenerationPermit(string action)
+    [InlineData("ApproveQuickCreationTrial")]
+    public void QuickCreation_UsesOnlyDesignGenerationAndNarrationCallers(string action)
     {
         const string controller = "PrdAgent.Api.Controllers.Api.DesignArtifactsController";
         var policy = TaskAdmissionPolicies.Find(controller, action);
         Assert.NotNull(policy);
-        Assert.Equal(new[] { AppCallerRegistry.Admin.WebHosting.GenerateHtml }, policy.AppCallers);
+        Assert.Equal(new[] { AppCallerRegistry.Admin.WebHosting.GenerateHtml, AppCallerRegistry.McpSpeech.Synthesize }, policy.AppCallers);
         Assert.Equal(TaskAdmissionTiming.Middleware, policy.Timing);
         Assert.Null(TaskAdmissionPolicies.Find(controller, "GetQuickCreationRun"));
         Assert.Null(TaskAdmissionPolicies.Find(controller, "PublishQuickCreationRun"));
+    }
+
+    [Theory]
+    [InlineData("PreviewQuickCreationNarration", 1, 1)]
+    [InlineData("ReplaceQuickCreationTrialNarration", 256, 16)]
+    public void QuickCreationNarration_UsesOnlySpeechCallerWithFiniteBudget(string action, int interactiveMaxCalls, int agentMaxCalls)
+    {
+        const string controller = "PrdAgent.Api.Controllers.Api.DesignArtifactsController";
+        var policy = TaskAdmissionPolicies.Find(controller, action)!;
+        Assert.Equal(new[] { AppCallerRegistry.McpSpeech.Synthesize }, policy.AppCallers);
+        Assert.Equal(interactiveMaxCalls, policy.InteractiveMaxCalls);
+        Assert.Equal(agentMaxCalls, policy.AgentMaxCalls);
+        Assert.Null(TaskAdmissionPolicies.Find(controller, "GetQuickCreationNarration"));
     }
 
     [Theory]

@@ -1,4 +1,5 @@
 import { Badge } from '@/components/design/Badge';
+import { VideoShelf } from '@/pages/video-library/VideoShelf';
 /**
  * 移动端首页（<768px）—— 「摘要」仪表盘（iOS 健康摘要风,2026-07-15 定稿）。
  *
@@ -269,6 +270,11 @@ export default function MobileHomePage() {
         </Section>
 
 
+
+        <div className="flex flex-col gap-5">
+          <VideoShelf scope="mine" compact hideEmpty />
+          <VideoShelf scope="team" compact />
+        </div>
 
         {/* ── 近 7 日（健康摘要式:大数 + 真实七日迷你柱） ── */}
         <Section C={C} title="近 7 日">

@@ -447,6 +447,7 @@ builder.Services.AddSingleton<PrdAgent.Api.Services.IDesignArtifactProviderDefin
 builder.Services.AddScoped<PrdAgent.Api.Services.IDesignArtifactProviderCatalog, PrdAgent.Api.Services.DesignArtifactProviderCatalog>();
 builder.Services.AddHostedService<PrdAgent.Api.Services.HostedSiteEditRunWorker>();
 builder.Services.AddSingleton<PrdAgent.Api.Services.QuickCreationExportWorker>();
+builder.Services.AddScoped<PrdAgent.Api.Services.QuickCreationNarrationService>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<PrdAgent.Api.Services.QuickCreationExportWorker>());
 builder.Services.AddHostedService<PrdAgent.Api.Services.HostedCommentReplyWorker>();
 

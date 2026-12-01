@@ -181,6 +181,14 @@ export function buildStaticInfra(p: LauncherPerms): ToolboxItem[] {
       routePath: '/web-pages',
     } as ToolboxItem,
     {
+      id: '__videos__',
+      name: '视频',
+      description: '查看我的成片，预览团队发布的视频',
+      icon: 'Clapperboard',
+      tags: ['视频', '资产', '成片'],
+      routePath: '/videos',
+    } as ToolboxItem,
+    {
       // 权限门交给路由（navRegistry 上是 access，后端再判管理员），这里不再加第二道
       // 判据——两处各判一次迟早会漂移，而这份清单本来就已经和 navRegistry 分家了。
       id: '__data-sync__',
