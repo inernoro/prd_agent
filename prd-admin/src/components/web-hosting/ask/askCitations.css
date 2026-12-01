@@ -16,8 +16,16 @@
 .ask-md .ask-citation-note:last-child { margin-bottom: 0; }
 .ask-md .ask-citation-note:focus { outline: none; box-shadow: inset 2px 0 var(--accent-primary); background: var(--selection-bg); }
 .ask-md .ask-citation-note::marker { color: var(--text-muted); font-size: 10px; }
-.ask-md .ask-citation-preview:not([hidden]) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
-.ask-md .ask-citation-full { white-space: normal; overflow-wrap: anywhere; }
+.ask-citation-excerpt { overflow-wrap: anywhere; }
+.ask-citation-excerpt > * { margin: 0; }
+.ask-citation-excerpt > * + * { margin-top: 4px; }
+.ask-citation-excerpt :is(h1, h2, h3, h4, h5, h6) { color: var(--text-primary); font-weight: 600; }
+.ask-citation-excerpt :is(ul, ol) { padding-inline-start: 1.4em; list-style: revert; }
+.ask-citation-excerpt blockquote { border-inline-start: 2px solid var(--border-subtle); padding-inline-start: 8px; }
+.ask-citation-excerpt :is(pre, .ask-citation-table) { overflow-x: auto; }
+.ask-citation-excerpt :is(th, td) { border: 1px solid var(--border-subtle); padding: 3px 6px; }
+.ask-citation-excerpt a { color: var(--accent-primary); text-decoration: underline; }
+.ask-citation-excerpt.ask-citation-preview { max-height: 4.65em; overflow: hidden; }
 .ask-md .ask-citation-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin-top: 5px; font-size: 11px; }
 .ask-md .ask-citation-actions button, .ask-md .ask-citation-actions a { display: inline-flex; align-items: center; gap: 2px; color: var(--text-muted); cursor: pointer; }
 .ask-md .ask-citation-actions button:hover, .ask-md .ask-citation-actions a:hover { color: var(--text-primary); }
@@ -52,8 +60,6 @@
 .ask-citation-card { padding: 10px 0; }
 .ask-citation-card + .ask-citation-card { border-top: 1px solid var(--border-subtle); }
 .ask-citation-card-label { margin-bottom: 4px; color: var(--text-muted); font-size: 10px; }
-.ask-citation-card p { margin: 0; overflow-wrap: anywhere; }
-.ask-citation-card-full { white-space: pre-wrap; }
 .ask-citation-card > button { margin-top: 6px; color: var(--text-muted); font-size: 11px; cursor: pointer; }
 .ask-citation-popover button:hover { color: var(--text-primary); background: var(--bg-tertiary); }
 .ask-citation-popover button:focus-visible { outline: 1px solid var(--border-focus); outline-offset: 2px; }

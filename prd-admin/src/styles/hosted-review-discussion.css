@@ -54,6 +54,12 @@
   font-weight: 600;
 }
 
+.review-talk-bot {
+  align-self: center;
+  display: inline-flex;
+  color: var(--talk-action);
+}
+
 .review-talk-title > span {
   overflow: hidden;
   text-overflow: ellipsis;

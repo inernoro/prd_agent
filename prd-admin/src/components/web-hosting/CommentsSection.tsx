@@ -1,6 +1,6 @@
 import { annotationPreviewText } from './annotationPreviewText';
 import { Fragment, useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo, useId, type CSSProperties, type ReactNode } from 'react';
-import { MessageSquare, ArrowUp, Trash2, Lock, LogIn, MousePointer2, Link2, X, Check, RotateCcw, CornerDownRight, History, Eye, EyeOff, PanelRightClose, ChevronUp, ChevronDown, CircleAlert, Mic, MicOff, Paperclip } from 'lucide-react';
+import { MessageSquare, ArrowUp, Trash2, Lock, LogIn, MousePointer2, Link2, X, Check, RotateCcw, CornerDownRight, History, Eye, EyeOff, PanelRightClose, ChevronUp, ChevronDown, CircleAlert, Mic, MicOff, Paperclip, Bot } from 'lucide-react';
 import { MapSpinner, MapSectionLoader } from '../ui/VideoLoader';
 import { ReviewCommentAvatar } from './ReviewReaderChrome';
 import { useAuthStore } from '../../stores/authStore';
@@ -77,6 +77,7 @@ export default function CommentsSection(props: Props) {
   const [loading, setLoading] = useState(true);
   const [comments, setComments] = useState<HostedSiteCommentDto[]>([]);
   const [commentsEnabled, setCommentsEnabled] = useState(true);
+  const [aiReplyEnabled, setAiReplyEnabled] = useState(false);
   const [canComment, setCanComment] = useState(false);
   const [replyTo, setReplyTo] = useState<string | null>(null);
   const [pendingPageDraft, setPendingPageDraft] = useState<{ scope: string; id: string; text: string; files: readonly File[] } | null>(null);
@@ -237,6 +238,7 @@ export default function CommentsSection(props: Props) {
     setNewThreads(new Map());
     setShowOlderReplies(new Set());
     setNotice(null);
+    setAiReplyEnabled(false);
   }, [identity]);
   useEffect(() => {
     if (!notice) return;
@@ -333,6 +335,7 @@ export default function CommentsSection(props: Props) {
         }
         seen.current = { identity, ids };
         setComments(comments); setCommentsEnabled(res.data.commentsEnabled); setCanComment(res.data.canComment);
+        setAiReplyEnabled(res.data.aiReplyEnabled === true);
         setLastSync(Date.now()); setSyncFailed(false);
         callbacks.current.onStateLoaded?.(res.data.commentsEnabled);
         return true;
@@ -696,13 +699,15 @@ export default function CommentsSection(props: Props) {
   return (
     <section aria-label="批注与讨论" className={`review-discussion${props.readerLayout ? ' review-discussion--b' : ''}`}>
       {props.readerLayout && <header className="review-talk-header">
-        <div className="review-talk-title"><strong>讨论</strong>
+        <div className="review-talk-title">
+          {aiReplyEnabled
+            ? <strong className="review-talk-bot" role="img" aria-label="AI 回复已开启" title="AI 回复已开启"><Bot size={17} aria-hidden="true" /></strong>
+            : <strong>讨论</strong>}
           <span>{openCount} 条未解决{lastSync !== null && ' · '}{syncFailed
             ? <button type="button" onClick={() => void poll()}>同步失败，点此重试</button>
             : <DiscussionSyncTime value={lastSync} />}</span>
         </div>
         {walkable.length > 0 && annotations?.ready && <div className="review-talk-nav">
-          <span>批注 {picked < 0 ? '–' : picked + 1} / {walkable.length}</span>
           <button type="button" aria-label="上一条未解决" onClick={() => walk(-1)}><ChevronUp size={15} /></button>
           <button type="button" aria-label="下一条未解决" onClick={() => walk(1)}><ChevronDown size={15} /></button>
         </div>}

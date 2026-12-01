@@ -5653,6 +5653,7 @@ public class HostedSiteService : IHostedSiteService
         {
             SiteId = site.Id,
             CommentsEnabled = site.CommentsEnabled,
+            AiReplyEnabled = site.AiReplyEnabled,
             CanComment = !string.IsNullOrWhiteSpace(viewerUserId) && site.CommentsEnabled,
             Comments = comments,
         };
@@ -5672,6 +5673,7 @@ public class HostedSiteService : IHostedSiteService
         {
             SiteId = site.Id,
             CommentsEnabled = site.CommentsEnabled,
+            AiReplyEnabled = site.AiReplyEnabled,
             // 公开分享下发表评论必须登录（viewerUserId 非空）且站点开启评论
             CanComment = !string.IsNullOrWhiteSpace(viewerUserId) && site.CommentsEnabled,
             Comments = comments,

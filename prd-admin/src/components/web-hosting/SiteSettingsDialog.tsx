@@ -105,7 +105,7 @@ export function PageSettingsForm({ siteId, onClose, onSaved, onBusyChange }: {
 
   return <div className="flex min-h-0 w-full flex-col">
     <div className="min-h-0 flex-1 overflow-y-auto pr-1">
-      {loading ? <MapSectionLoader text="正在读取网页信息…" /> : baseline && <fieldset onChange={() => setSaved(false)} onClick={() => setSaved(false)} disabled={saving}>
+      {loading ? <MapSectionLoader text="正在读取网页信息…" /> : baseline && <fieldset className="min-w-0" onChange={() => setSaved(false)} onClick={() => setSaved(false)} disabled={saving}>
         <div className="site-settings-group">
           <SiteSettingsRow icon={<Type size={12} />} label="标题" value={title || '未填写'}>
             <input aria-label="网页标题" value={title} maxLength={200} onChange={(event) => setTitle(event.target.value)} className={fieldClass} />
