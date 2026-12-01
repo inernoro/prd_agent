@@ -127,6 +127,7 @@ public class McpConsoleController : ControllerBase
         var clientRows = allKeys.Select(k =>
         {
             var usable = AgentApiKey.IsUsableAt(k, nowUtc, out _);
+            var expired = !usable && !k.RevokedAt.HasValue && k.HasExpiredAt(nowUtc);
             var scopes = McpCapabilityCatalog.EffectiveScopesForKey(k, ownedPermissions, nowUtc);
             return new
             {
@@ -154,7 +155,11 @@ public class McpConsoleController : ControllerBase
                     : MissingCapabilitiesOf(k, ownedPermissions),
                 isActive = usable,
                 unusableReason = usable ? null : k.RevokedAt.HasValue ? "revoked"
-                    : k.HasExpiredAt(nowUtc) ? "expired" : "disabled",
+                    : expired ? "expired" : "disabled",
+                // 存量凭证没有停用时间，按最后一次使用或创建时间排序。
+                historyAt = usable ? (DateTime?)null : k.RevokedAt ?? (expired
+                    ? k.ExpiresAt!.Value.AddDays(Math.Max(0, k.GracePeriodDays))
+                    : k.LastUsedAt ?? k.CreatedAt),
                 cleanupReason = CleanupReason(k, nowUtc, usedKeys),
                 expiresAt = k.ExpiresAt,
                 lastUsedAt = k.LastUsedAt,

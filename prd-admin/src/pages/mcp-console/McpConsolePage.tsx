@@ -92,6 +92,9 @@ export default function McpConsolePage() {
     return matches && (showHistory || filter === 'all' || (filter === 'manual' && client.scopeMode === 'manual')
       || (filter.startsWith('cap:') && clientSignal(client, capabilities).dots.some(cap => cap.key === filter.slice(4) && cap.tier !== 'none')));
   });
+  if (showHistory) {
+    visibleClients.sort((a, b) => (Date.parse(b.historyAt ?? '') || 0) - (Date.parse(a.historyAt ?? '') || 0));
+  }
   const viewCalls = (status = '', keyId = '') => { setCallsKeyId(keyId); setCallsStatus(status); setCallsView(n => n + 1); setTab('calls'); };
 
   if (loading) return <div className="flex h-full items-center justify-center"><PrdLoader size={44} /></div>;

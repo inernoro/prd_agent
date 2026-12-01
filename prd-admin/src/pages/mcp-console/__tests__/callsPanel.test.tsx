@@ -2,12 +2,15 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
-import { listMcpCalls } from '@/services';
+import { getMcpConsoleOverview, listMcpCalls } from '@/services';
+import { MemoryRouter } from 'react-router-dom';
 import { authorizeMcpCall } from '@/services/real/mcpConsole';
 import { McpCallsPanel } from '../McpCallsPanel';
+import McpConsolePage from '../McpConsolePage';
 import type { McpCallLogDto, McpClientDto } from '@/services/contracts/mcpConsole';
 
-vi.mock('@/services', () => ({ listMcpCalls: vi.fn() }));
+vi.mock('@/services', () => ({ getMcpConsoleOverview: vi.fn(), listMcpCalls: vi.fn() }));
+vi.mock('../MapAgentSkillPanel', () => ({ MapAgentSkillPanel: () => null, useMapAgentSkillManifest: () => ({}) }));
 vi.mock('@/services/real/mcpConsole', () => ({ authorizeMcpCall: vi.fn() }));
 vi.mock('@/components/ui/PrdLoader', () => ({ PrdLoader: () => <span>正在加载</span> }));
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -119,4 +122,20 @@ it('列表直接显示所需权限和原因，快捷授权只在确认后发送'
   expect(authorizeMcpCall).toHaveBeenCalledTimes(1);
   expect(authorizeMcpCall).toHaveBeenCalledWith(call.id, denied.requestedScope);
   expect(document.querySelector('.mcp-event-actions')).toBeNull();
+});
+
+it('历史列表按失效时间排序，刚断开的客户端出现在较早的过期记录前', async () => {
+  const expired = { ...client, keyId: 'expired', name: '较早过期', isActive: false, unusableReason: 'expired' as const, historyAt: '2026-11-01T00:00:00Z' };
+  const revoked = { ...client, keyId: 'revoked', name: '刚刚断开', isActive: false, unusableReason: 'revoked' as const, historyAt: '2026-12-01T00:00:00Z' };
+  vi.mocked(getMcpConsoleOverview).mockResolvedValue({ success: true, error: null, data: {
+    endpointUrl: 'https://map.example.test/api/mcp', clients: [client, expired], revokedClients: [revoked],
+    capabilities: [], recentCalls: [], hasHistory: true,
+    today: { sinceUtc: '2026-12-01T00:00:00Z', calls: 0, images: 0, writes: 0, denied: 0, failed: 0 },
+  } });
+  document.body.innerHTML = '<div id="root"></div>';
+  root = createRoot(document.getElementById('root')!);
+  await act(async () => root.render(<MemoryRouter><McpConsolePage /></MemoryRouter>));
+  await click('查看历史（2）');
+  const names = [...document.querySelectorAll('[aria-label="历史客户端"] .mcp-client-heading strong')].map(item => item.textContent);
+  expect(names).toEqual(['刚刚断开', '较早过期']);
 });

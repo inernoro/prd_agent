@@ -53,6 +53,8 @@ export interface McpClientDto {
   missingCapabilities: Array<{ key: string; title: string }>;
   isActive: boolean;
   unusableReason?: 'disabled' | 'expired' | 'revoked' | null;
+  /** 失效历史用于排序的时间。 */
+  historyAt?: string | null;
   cleanupReason?: 'unused' | 'expired' | null;
   expiresAt?: string | null;
   lastUsedAt?: string | null;
