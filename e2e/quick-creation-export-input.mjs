@@ -16,7 +16,9 @@ const url = `${base}/api/quick-creation/runs/${runId}/film-bundle`;
 const [raw, player] = await Promise.all([fetch(url, { headers }), fetch(url + '?player=true', { headers })]);
 assert.equal(raw.status, 200);
 assert.equal(player.status, 200);
-const film = (await raw.json()).data;
+const payload = await raw.json();
+const film = payload.data ?? payload;
+assert.ok(Array.isArray(film.scenes) && film.scenes.length > 0 && typeof film.aac === 'string');
 const html = await player.text();
 console.log(JSON.stringify({ scenes: film.scenes.length, seconds: film.durationSec,
   aacBox: Buffer.from(film.aac, 'base64').toString('ascii', 4, 8), htmlBytes: Buffer.byteLength(html) }));
