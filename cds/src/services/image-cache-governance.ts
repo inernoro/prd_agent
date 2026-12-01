@@ -47,6 +47,7 @@ export class ImageCacheGovernance {
   private overdue = false;
   private slotsFull = false;
   private headroom: 'normal' | 'low' | 'blocked' = 'normal';
+  private localBootProof?: boolean;
   constructor(readonly options: { shell: IShellExecutor; catalog: string; instanceId: string; budgetBytes: number; diskReserveBytes?: number; protectedReferences: () => string[]; peakBytes?: number; audit?: ServerEventLogSink | null; journal?: ReclaimExecutionJournal }) { this.execution = resumedReclaimExecution(options.journal); }
   private persist() { recordReclaimExecution(this.options.journal, this.execution); }
   private async registryManifest(reference: string, audit: ReturnType<typeof createExternalResponseAudit>) {
@@ -134,7 +135,7 @@ export class ImageCacheGovernance {
     }), assertCurrent, limit);
   }
   async settlePulls(token?: string, releaseUnstarted = false): Promise<PullSettlement[]> {
-    const result: { settled: PullSettlement[]; clientStops?: string[] } = await this.request('settle-pulls',
+    const result: { settled: PullSettlement[]; clientStops?: string[]; localBootProof?: boolean | null } = await this.request('settle-pulls',
       token ? { token, releaseUnstarted } : {}, undefined, releaseUnstarted ? 3_000 : IMAGE_CACHE_REQUEST_TIMEOUT_MS);
     if (!token && result.settled.length) {
       this.options.audit?.record({
@@ -146,6 +147,14 @@ export class ImageCacheGovernance {
       this.options.audit?.record({
         category: 'system', severity: 'warn', source: 'image-cache-retention', action: 'image.cache.pulls.client-stopped',
         message: '已终止身份匹配的超时拉取进程，等待 Docker 侧结果对账。', details: { reservations: result.clientStops },
+      });
+    }
+    if (typeof result.localBootProof === 'boolean' && result.localBootProof !== this.localBootProof) {
+      this.localBootProof = result.localBootProof;
+      this.options.audit?.record({
+        category: 'system', severity: result.localBootProof ? 'info' : 'warn', source: 'image-cache-retention',
+        action: result.localBootProof ? 'image.cache.pulls.local-boot-confirmed' : 'image.cache.pulls.local-boot-unconfirmed',
+        message: result.localBootProof ? 'Docker 宿主启动证据已核对。' : 'Docker 宿主启动证据待确认，相关历史预留保留。',
       });
     }
     return result.settled;
