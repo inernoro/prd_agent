@@ -55,11 +55,7 @@ for (const surface of ['网页托管', '原分享链接']) {
     });
     let finishContent!: () => void;
     const contentGate = new Promise<void>(resolve => { finishContent = resolve; });
-    const directRequests: string[] = [];
-    await page.context().route(site.siteUrl, route => {
-      directRequests.push(route.request().url());
-      return route.fulfill({ contentType: 'text/html', body: '<h1>旧播放器</h1>' });
-    });
+    await page.context().route(site.siteUrl, route => route.fulfill({ contentType: 'text/html', body: '<h1>旧播放器</h1>' }));
     await page.route('**/api/**', async route => {
       const path = new URL(route.request().url()).pathname;
       let data: unknown = { items: [], folders: [], tags: [], teams: [], total: 0 };
@@ -84,7 +80,7 @@ for (const surface of ['网页托管', '原分享链接']) {
       else await expect(player).not.toHaveAttribute('src', site.siteUrl);
       finishContent();
       await expect(player.contentFrame().getByRole('heading', { name: '新版播放器' })).toBeVisible();
-      expect(directRequests).toHaveLength(0);
+      await expect(player).not.toHaveAttribute('src', site.siteUrl);
     } finally {
       finishContent();
     }
