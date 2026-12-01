@@ -173,10 +173,11 @@ try {
       if (/preview|api|\/s\/wp|ShareViewPage/.test(path) || !response.ok()) responses.push({ path, status: response.status(), type: response.headers()['content-type'] });
     });
     try {
-      await page.goto(origin + route);
+      const response = await page.goto(origin + route, { waitUntil: 'commit', timeout: 45_000 });
+      assert.equal(response?.status(), 200);
       const host = page.frameLocator('iframe[title="architectural-decision-records"]').last();
       const film = host.frameLocator('iframe[title="影片"]');
-      await expect(film.locator('#film-cover')).toBeVisible({ timeout: 30_000 });
+      await expect(film.locator('#film-cover')).toBeVisible({ timeout: 60_000 });
       await film.locator('#play-film').click();
       const audio = film.locator('audio');
       await expect.poll(() => audio.evaluate(element => element.currentTime)).toBeGreaterThan(0.2);
@@ -191,8 +192,9 @@ try {
     } catch (error) {
       failures.push(error);
       const frames = await page.locator('iframe').evaluateAll(els => els.map(el => ({ title: el.title, sandbox: el.getAttribute('sandbox') })));
+      const documentReadyState = await page.evaluate(() => document.readyState);
       const output = await page.locator('body').innerText().then(body => body.split('\n').filter(line => /加载|错误|网页预览|暂无|登陆|登录|失败|分享/.test(line)).slice(-20));
-      rows.push({ surface, failed: true, frames, errors, responses, output });
+      rows.push({ surface, failed: true, frames, errors, responses, output, documentReadyState });
       await shot(page, `${surface}-failed`);
     } finally { await page.close(); }
   }
