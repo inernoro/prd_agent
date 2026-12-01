@@ -63,7 +63,7 @@ export function McpCallTrendChart({ trend }: { trend?: McpCallTrendDto }) {
   return <section className="mcp-call-trend" aria-label="调用频率">
     <header><b>调用频率</b><span>近 24 个小时 · 次/小时 · 当前小时未结束</span>{trend && <span>合计 {total} 次</span>}</header>
     {trend ? <>
-      <div ref={host} className="mcp-call-trend-chart" />
+      <div ref={host} className="mcp-call-trend-chart" style={{ width: '100%', height: 104 }} />
       <span className="sr-only">{trend.points.map(point => `${point.hourUtc}：${point.calls} 次`).join('；')}</span>
     </> : <p>趋势数据暂不可用，请刷新重试。</p>}
   </section>;
