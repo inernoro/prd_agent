@@ -74,7 +74,9 @@ public sealed class QuickCreationHostingWorker(IServiceScopeFactory scopes, ILog
                 var bytes = await narration.ReadPlaybackAsync(run, broker, token);
                 using var bundle = JsonDocument.Parse(bytes);
                 var coverTimes = SelectCoverTimes(bundle.RootElement.GetProperty("scenes"));
-                var image = await renderer.RenderFilmCoverAsync(run.CodeFilmRuntimeSlot, bytes, coverTimes, attempt, token);
+                var hasOpeningCover = bundle.RootElement.TryGetProperty("openingCover", out var opening) && opening.ValueKind == JsonValueKind.True;
+                var image = hasOpeningCover ? await renderer.RenderFilmCoverAsync(run.CodeFilmRuntimeSlot, bytes, [0], attempt, token) : null;
+                image ??= await renderer.RenderFilmCoverAsync(run.CodeFilmRuntimeSlot, bytes, coverTimes, attempt, token);
                 if (image != null)
                 {
                     var cover = "data:image/webp;base64," + Convert.ToBase64String(image);

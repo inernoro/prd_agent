@@ -198,14 +198,16 @@ export function RunProgress({ run }: { run: QcRun }) {
           <span className="truncate" data-qc="stage-title">{title}</span>
         </div>
         <div className="shrink-0 text-[13px] tabular-nums text-token-secondary">
-          {finished ? finishedTime : failed ? `运行 ${formatDuration(run.elapsedSec)}后停下` : null}
+          {finished ? finishedTime : failed ? `运行 ${formatDuration(run.elapsedSec)}后停下` : run.remainSec != null && run.remainSec > 0 ? `还需约 ${mins(run.remainSec)}` : null}
         </div>
       </div>
       {!finished && !failed && <>
-        <p className="m-0 mt-1 text-[13px] text-token-secondary" data-qc="stage-detail">{detail}</p>
-        <p className="m-0 mt-1 text-xs tabular-nums text-token-muted" data-qc="run-timing">
-          已用 {clock(run.elapsedSec)} · {run.expectedCompleteAt ? `预计 ${estimateTime(run.expectedCompleteAt)} 好` : '暂无预计完成时间'}
-        </p>
+        <div className="mt-1 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+          <p className="m-0 text-[13px] text-token-secondary" data-qc="stage-detail">{detail}</p>
+          <p className="m-0 text-xs tabular-nums text-token-muted" data-qc="run-timing">
+            已用 {clock(run.elapsedSec)} · {run.expectedCompleteAt ? `预计 ${estimateTime(run.expectedCompleteAt)} 好` : '暂无预计完成时间'}
+          </p>
+        </div>
       </>}
       <div className="mt-3 h-1 overflow-hidden rounded-full bg-[var(--bg-tertiary)]" role="progressbar" aria-valuenow={overall} aria-valuemin={0} aria-valuemax={100} aria-label="总进度">
         <div className={cn('h-full rounded-full transition-[width] duration-700', failed ? '' : 'qc-bar-live')} style={{ width: `${overall ?? 6}%`, ...(failed ? { background: 'var(--accent-fg-error)' } : {}) }} />

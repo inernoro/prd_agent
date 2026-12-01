@@ -88,9 +88,9 @@ internal static class QuickCreationBrowserPlayback
         </script></body></html>
         """;
 
-    internal static byte[] BuildHostedHtml(string title, byte[] bundle, string? cover = null)
+    internal static byte[] BuildHostedHtml(string title, byte[] bundle)
     {
-        var shell = RenderSandbox(bundle, cover);
+        var shell = RenderSandbox(bundle);
         // 发布包只有沙箱外壳入口，避免同源直接访问画面模块入口。
         var index = "<!doctype html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
             + $"<title>{HtmlEncoder.Default.Encode(title)}</title><style>html,body,iframe{{margin:0;width:100%;height:100%;border:0;background:#131416}}</style></head>"
@@ -122,7 +122,9 @@ internal static class QuickCreationBrowserPlayback
         @media(hover:none){.playing .controls{opacity:1!important;pointer-events:auto!important}}
         .controls input{display:block;width:100%;margin:.25rem 0;accent-color:#fff}
         .control-row{display:flex;align-items:center;gap:.45rem;min-height:44px}
-        .control-row button{min-height:44px;min-width:44px}
+        .control-row button{min-height:44px;min-width:36px;padding:0 .25rem}
+        @media(max-width:360px){.control-row{gap:.15rem;font-size:12px}.control-row button{min-width:32px}}
+        .control-row button:disabled{opacity:.4;cursor:default}
         .control-row button:hover,.control-row button[aria-pressed="true"]{background:#ffffff24}
         #elapsed{margin-right:auto;font-variant-numeric:tabular-nums}
         #status{margin:0}
@@ -136,7 +138,10 @@ internal static class QuickCreationBrowserPlayback
         <div class="controls" hidden>
           <input type="range" aria-label="播放进度" min="0" step="0.05" value="0">
           <div class="control-row">
-            <button id="playback-toggle" type="button" aria-label="播放">▶</button><span id="elapsed"></span>
+            <button id="previous-scene" type="button" aria-label="上一幕">|◀</button>
+            <button id="playback-toggle" type="button" aria-label="播放">▶</button>
+            <button id="next-scene" type="button" aria-label="下一幕">▶|</button>
+            <span id="elapsed"></span>
             <button id="caption-toggle" type="button" aria-pressed="true">字幕</button>
             <button id="mute-toggle" type="button" aria-label="静音" aria-pressed="false">声音</button>
             <button id="fullscreen-toggle" type="button">全屏</button>
@@ -156,6 +161,8 @@ internal static class QuickCreationBrowserPlayback
         const coverDuration=document.querySelector('#cover-duration');
         const controls=document.querySelector('.controls');
         const playback=document.querySelector('#playback-toggle');
+        const previous=document.querySelector('#previous-scene');
+        const next=document.querySelector('#next-scene');
         const seek=controls.querySelector('input');
         const elapsed=document.querySelector('#elapsed');
         const mute=document.querySelector('#mute-toggle');
@@ -172,6 +179,7 @@ internal static class QuickCreationBrowserPlayback
         const modules=new Map();
         const end=film.scenes.map((s,i)=>i===0?s.durationSec:0);
         for(let i=1;i<end.length;i++)end[i]=end[i-1]+film.scenes[i].durationSec;
+        const sceneAt=time=>{const index=end.findIndex(value=>time<value);return index<0?end.length-1:index;};
         async function getScene(i){
           if(!modules.has(i)){
             const code=Uint8Array.from(atob(film.scenes[i].code),v=>v.charCodeAt(0));
@@ -181,7 +189,7 @@ internal static class QuickCreationBrowserPlayback
           return modules.get(i);
         }
         async function draw(time,subtitles){
-          const t=Math.max(0,Math.min(time,duration));let i=end.findIndex(value=>t<value);if(i<0)i=end.length-1;
+          const t=Math.max(0,Math.min(time,duration));const i=sceneAt(t);
           const module=await getScene(i);
           if(activeScene!==i){await module.prepare(canvas);activeScene=i;}
           const local=t-(i?end[i-1]:0);
@@ -202,7 +210,7 @@ internal static class QuickCreationBrowserPlayback
           if(rendering){needsPaint=true;return;}
           rendering=true;
           try{
-            if(started||cover.hidden)await draw(started?audio.currentTime:Math.min(1.5,end[0]*0.6),started&&showCaptions);
+            if(started||cover.hidden)await draw(started?audio.currentTime:film.openingCover?0:Math.min(1.5,end[0]*0.6),started&&showCaptions);
           }catch{status.textContent='这一幕暂时无法显示';audio.pause();}
           finally{
             rendering=false;
@@ -230,6 +238,9 @@ internal static class QuickCreationBrowserPlayback
           coverDuration.hidden=asked||started;
           controls.hidden=asked||!started;
           picture.classList.toggle('playing',!audio.paused);
+          const current=sceneAt(audio.currentTime);
+          previous.disabled=current===0;
+          next.disabled=current===end.length-1;
           playback.textContent=audio.paused?'▶':'❚❚';
           playback.setAttribute('aria-label',audio.ended?'重播':audio.paused?'播放':'暂停');
           seek.value=String(audio.currentTime);
@@ -243,6 +254,8 @@ internal static class QuickCreationBrowserPlayback
         audio.addEventListener('seeked',()=>{updateControls();paint();});
         audio.addEventListener('error',()=>{status.textContent='配音暂时无法播放';});
         seek.oninput=()=>{audio.currentTime=Number(seek.value);};
+        previous.onclick=()=>{audio.currentTime=end[sceneAt(audio.currentTime)-2]??0;};
+        next.onclick=()=>{audio.currentTime=end[sceneAt(audio.currentTime)];};
         toggle.onclick=()=>{showCaptions=!showCaptions;toggle.setAttribute('aria-pressed',String(showCaptions));paint();};
         mute.onclick=()=>{
           audio.muted=!audio.muted;

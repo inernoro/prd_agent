@@ -235,7 +235,7 @@ export async function packageBrowserFilm(project: { root: string; indexes: numbe
     const captions = parseFilmCaptions(regular(path.join(project.root, 'subtitles_zh.srt'), 128 * 1024).toString('utf8'), elapsed);
     if (!captions.length) invalid('Browser film is missing timed captions');
     const metadata = { durationSec: elapsed, hasAudio: true, captionsBurnedIn: false, hasSubtitleFreePreview: false, captions };
-    const bundle = { version: 1, width: 1920, height: 1080, fps: 24, durationSec: elapsed, scenes,
+    const bundle = { version: 1, width: 1920, height: 1080, fps: 24, durationSec: elapsed, openingCover: true, scenes,
       aac: aac.toString('base64'), opus: opus.toString('base64'), captions };
     return [file('film-bundle.json', 'application/json', Buffer.from(JSON.stringify(bundle))),
       file('film.json', 'application/json', Buffer.from(JSON.stringify(metadata)))];
