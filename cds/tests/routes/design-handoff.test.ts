@@ -231,6 +231,42 @@ describe('设计交接服务端门禁', () => {
     expect((await api.read(designId, 1)).frozen).toBeUndefined();
   });
 
+  it('用一次操作切换实施版，交接未通过或轮次变化时保留原轮次', async () => {
+    checkHandoff.mockResolvedValueOnce([{ caseId: fixtureCase.id, status: 'passed' }]);
+    const api = await openApi();
+    const designId = await api.publish(draft(1, { handoff: handoffPlan }));
+    await api.readHandoff(designId, 1, 'passed');
+    expect((await api.command('implementation.start', { designId, version: 1, expectedBaseline: null })).status).toBe(201);
+    const before = await api.read(designId, 1);
+    await api.publish(draft(2, { handoff: handoffPlan }), designId);
+    await api.readHandoff(designId, 2, 'unavailable');
+    const change = { designId, version: 2, expectedUpgradeId: before.upgrade.id };
+    expect((await api.command('implementation.switch', change, project, 'designer')).status).toBe(403);
+    const blocked = await api.command('implementation.switch', change, project, 'collaborator');
+    expect(blocked.status).toBe(409);
+    expect(await blocked.json()).toMatchObject({ error: 'design_handoff_required' });
+    expect(await api.read(designId, 2)).toMatchObject({ frozen: 1, upgrade: before.upgrade });
+
+    checkHandoff.mockResolvedValueOnce([{ caseId: fixtureCase.id, status: 'passed' }]);
+    expect((await api.command('handoff.check', { designId, version: 2 }, project, 'collaborator')).status).toBe(201);
+    await api.readHandoff(designId, 2, 'passed');
+    const requestId = 'switch-reviewed-version';
+    const response = await api.command('implementation.switch', change, project, 'collaborator', requestId);
+    expect(response.status).toBe(201);
+    const receipt = await response.json();
+    expect(receipt.result).toMatchObject({ type: 'implementation.switch', designId, version: 2, upgradeId: expect.any(String) });
+    expect(await api.read(designId, 2)).toMatchObject({
+      frozen: 2, upgrade: { id: receipt.result.upgradeId, status: 'active', targetVersion: 2,
+        replaces: { id: before.upgrade.id, targetVersion: 1 } },
+    });
+    const retry = await api.command('implementation.switch', change, project, 'collaborator', requestId);
+    expect(retry.status).toBe(200);
+    expect(await retry.json()).toEqual({ ...receipt, reused: true });
+    const stale = await api.command('implementation.switch', { ...change, version: 1 }, project, 'collaborator');
+    expect(stale.status).toBe(409);
+    expect(await api.read(designId, 2)).toMatchObject({ frozen: 2, upgrade: { id: receipt.result.upgradeId } });
+  });
+
   it('拒绝提交者在稿件或执行请求里声明检查已通过', async () => {
     const api = await openApi();
     const forged = { status: 'passed', result: { status: 'passed' } };

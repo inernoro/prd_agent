@@ -29,6 +29,7 @@ class DesignVersionCli(unittest.TestCase):
         self.addCleanup(env.stop)
         self.calls = []
         self.can_record = True
+        self.upgrade = {'id': 'UPG-former', 'targetVersion': 11, 'status': 'active'}
         changes = {'added': [], 'removed': [], 'changed': []}
         self.diff = {'projectId': 'fixture', 'designId': DESIGN_ID, 'fromVersion': 11, 'toVersion': 17,
                      'acceptance': {**changes, 'added': [{'id': 'A-64'}]}, 'screens': changes, 'files': changes}
@@ -37,6 +38,8 @@ class DesignVersionCli(unittest.TestCase):
             self.calls.append((method, path, body))
             if method == 'GET' and path.startswith(BASE + '/diff?'):
                 return 200, self.diff, {}
+            if method == 'GET' and path == BASE + '/intake':
+                return 200, {'projectId': 'fixture', 'designs': [{'designId': DESIGN_ID, 'upgrade': self.upgrade}]}, {}
             if method == 'POST' and path.startswith(BASE + '/packages?'):
                 return 400, {'error': 'G-07', 'message': '不应回显的原附件上下文'}, {}
             if method == 'GET' and path == BASE:
@@ -181,6 +184,20 @@ class DesignVersionCli(unittest.TestCase):
         self.assertEqual(status, 0, payload)
         self.assertEqual(self.calls[-1], ('POST', BASE + '/commands', {'type': 'implementation.start', 'designId': DESIGN_ID,
                           'requestId': 'lock-latest'}))
+
+    def test_switch_upgrade_reads_the_current_round_and_reuses_it_on_retry(self):
+        args = ('switch-upgrade', DESIGN_ID, '--version', '17', '--request-id', 'switch-fixture')
+        status, payload = self.command(*args)
+        self.assertEqual(status, 0, payload)
+        steps = [('GET', BASE + '/intake', None), ('POST', BASE + '/commands', {
+            'type': 'implementation.switch', 'designId': DESIGN_ID, 'version': 17,
+            'expectedUpgradeId': 'UPG-former', 'requestId': 'switch-fixture'})]
+        self.assertEqual(self.calls, steps)
+        self.upgrade = {'id': 'UP-fixture', 'targetVersion': 17, 'status': 'active',
+                        'replaces': {'id': 'UPG-former', 'targetVersion': 11}}
+        status, payload = self.command(*args)
+        self.assertEqual(status, 0, payload)
+        self.assertEqual(self.calls, steps + steps)
 
     def test_cancel_upgrade_targets_current_lock_with_reason(self):
         status, payload = self.command('cancel-upgrade', DESIGN_ID, '--upgrade', 'UP-fixture', '--reason', '改排期',
