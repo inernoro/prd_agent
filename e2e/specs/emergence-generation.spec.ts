@@ -85,6 +85,7 @@ test('第二层继续探索失败时提示重试，重试后生成第三层', as
   let attempts = 0;
   await page.route('**/api/emergence/nodes/child/explore', route => {
     expect(route.request().method()).toBe('POST');
+    expect(route.request().postDataJSON()).toEqual({});
     attempts += 1;
     return attempts === 1
       ? route.fulfill({ status: 503 })

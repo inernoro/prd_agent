@@ -607,7 +607,7 @@ function EmergenceCanvasInner({ treeId, onBack }: CanvasProps) {
     const gen = slotsRef.current.get(nodeId);
     if (gen) centerOnNode(gen.slotId);
 
-    const body = userPrompt?.trim() ? { userPrompt: userPrompt.trim() } : undefined;
+    const prompt = userPrompt?.trim();
     const isCurrent = () => activeExploresRef.current.get(nodeId) === state;
     const showError = (error: unknown, code?: string) => {
       state.phase = 'error';
@@ -622,7 +622,7 @@ function EmergenceCanvasInner({ treeId, onBack }: CanvasProps) {
       const result = await connectSse({
         url: api.emergence.nodes.explore(nodeId),
         method: 'POST',
-        body,
+        body: prompt ? { userPrompt: prompt } : {},
         signal: controller.signal,
         onEvent: (evt) => {
           if (!evt.data || !isCurrent() || state.phase === 'done' || state.phase === 'error') return;
