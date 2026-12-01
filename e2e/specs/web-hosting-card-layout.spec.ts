@@ -1085,6 +1085,7 @@ test('首页作品广场和视频资产都能预览团队发布的成片', async
     const url = new URL(route.request().url());
     let data: unknown = { items: [], total: 0, folders: [], tags: [], teams: [], fragments: [] };
     if (url.pathname === '/api/authz/me') data = { effectivePermissions: ['access', 'web-pages.read'], menuCatalog: [], isRoot: false };
+    if (url.pathname === '/api/submissions/public/creators') data = { creators: [] };
     if (url.pathname === '/api/quick-creation/assets' && url.searchParams.get('kind') === 'video' && ['showcase', 'team'].includes(url.searchParams.get('scope') ?? '')) {
       data = { items: [customerRun], total: 1 };
     }
