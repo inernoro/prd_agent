@@ -1,0 +1,90 @@
+name: MCP Console Expiry QA
+
+on:
+  push:
+    branches: [codex/mcp-console-expiry-qa]
+
+permissions:
+  contents: read
+
+jobs:
+  preview-path:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    services:
+      mongodb:
+        image: mongo:8.0
+        ports:
+          - 27017:27017
+        options: >-
+          --health-cmd "mongosh --quiet --eval 'db.runCommand({ ping: 1 }).ok'"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 15
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - uses: pnpm/action-setup@v4
+        with:
+          version: '10.28.2'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Build the branch applications
+        run: |
+          dotnet publish prd-api/src/PrdAgent.Api -c Release -o "$RUNNER_TEMP/mcp-qa-api"
+          pnpm -C prd-admin install --frozen-lockfile
+          pnpm -C prd-admin build
+          pnpm -C e2e install --frozen-lockfile
+          pnpm -C e2e exec playwright install --with-deps chromium
+      - name: Start branch services and verify the real browser path
+        env:
+          QA_MONGO_CONTAINER: ${{ job.services.mongodb.id }}
+          ASPNETCORE_ENVIRONMENT: Testing
+          ASPNETCORE_URLS: http://localhost:5001
+          MongoDB__ConnectionString: mongodb://127.0.0.1:27017
+          MongoDB__DatabaseName: mcp_expiry_qa
+          LlmGateway__MongoConnectionString: mongodb://127.0.0.1:27017
+          LlmGateway__DatabaseName: mcp_expiry_qa_gateway
+          LlmGateway__ServeBaseUrl: http://127.0.0.1:9
+          Redis__ConnectionString: 127.0.0.1:6379
+          MAP_INITIAL_ADMIN_USERNAME: mcpqa
+          ASSETS_PROVIDER: local
+        run: |
+          export MAP_INITIAL_ADMIN_PASSWORD="Qa9!$(openssl rand -hex 24)"
+          export Jwt__Secret="$(openssl rand -hex 32)"
+          echo "::add-mask::$MAP_INITIAL_ADMIN_PASSWORD"
+          echo "::add-mask::$Jwt__Secret"
+          export ASSETS_LOCAL_DIR="$RUNNER_TEMP/mcp-qa-assets"
+          dotnet "$RUNNER_TEMP/mcp-qa-api/PrdAgent.Api.dll" > "$RUNNER_TEMP/mcp-qa-api.log" 2>&1 &
+          api_pid=$!
+          pnpm -C prd-admin exec vite preview --host 127.0.0.1 --port 5538 --strictPort > "$RUNNER_TEMP/mcp-qa-web.log" 2>&1 &
+          web_pid=$!
+          trap 'kill "$api_pid" "$web_pid" 2>/dev/null || true' EXIT
+          for attempt in {1..120}; do
+            if curl -fsS http://127.0.0.1:5538/api/version > "$RUNNER_TEMP/mcp-qa-version.json"; then break; fi
+            sleep 1
+          done
+          jq -e --arg sha "$GITHUB_SHA" '.actualCommit == $sha' "$RUNNER_TEMP/mcp-qa-version.json"
+          pnpm -C e2e exec node mcp-console-expiry-qa.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mcp-console-expiry-qa-evidence
+          path: |
+            ${{ runner.temp }}/mcp-qa-api.log
+            ${{ runner.temp }}/mcp-qa-web.log
+            ${{ runner.temp }}/mcp-qa-version.json
+            ${{ runner.temp }}/mcp-qa-evidence/
