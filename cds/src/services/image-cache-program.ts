@@ -4,7 +4,7 @@ export const IMAGE_CACHE_PULL_RECEIPT_WINDOW_MS = 9_000;
 
 /** Host image-ID receipts and cross-master pins. Never accesses Docker layer directories. */
 export const IMAGE_CACHE_PROGRAM = DISK_RESOURCE_NATIVE + String.raw`
-import datetime,http.client,re,socket,subprocess,tempfile
+import datetime,http.client,re,signal,socket,struct,subprocess,tempfile
 PULL_OVERDUE_MS=10*60*1000
 MAX_UNSETTLED_PULLS=32
 DEFAULT_PULL_PEAK_BYTES=4*1024**3
@@ -107,6 +107,46 @@ def reserved_pull_bytes():
 def check_disk_headroom(verified_socket,additional=0):
  if docker_filesystem_available(verified_socket)<disk_reserve+reserved_pull_bytes()+additional:
   raise ValueError('host-image-cache-budget-exceeded')
+
+def verified_docker_host_boot_ms():
+ # A CLI response alone can come from a proxy or remote daemon. A kernel
+ # reboot proves a write ended only when the Docker daemon is on this kernel.
+ try:
+  endpoint=matched_local_docker_socket()
+  if not endpoint:return None
+  with socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as connection:
+   connection.settimeout(1)
+   connection.connect(endpoint)
+   peer=connection.getsockopt(socket.SOL_SOCKET,socket.SO_PEERCRED,struct.calcsize('3i'))
+   pid,_,_=struct.unpack('3i',peer)
+   if pid<=1 or pathlib.Path(os.readlink('/proc/'+str(pid)+'/exe')).name!='dockerd':return None
+  with open('/proc/stat') as source:
+   return next(int(line.split()[1])*1000 for line in source if line.startswith('btime '))
+ except (OSError,AttributeError,ValueError,StopIteration):return None
+
+def pull_client_birth(pid):
+ try:
+  proc=pathlib.Path('/proc',str(pid))
+  fields=(proc/'stat').read_text().rsplit(') ',1)[1].split()
+  scope=str(pathlib.Path('/proc/self/ns/pid').readlink())
+  boot=pathlib.Path('/proc/sys/kernel/random/boot_id').read_text().strip()
+  return {'pid':pid,'start':fields[19],'boot':boot,'scope':scope,'uid':proc.stat().st_uid}
+ except (OSError,AttributeError,IndexError,ValueError):return None
+
+def stop_expired_pull_client(pull):
+ identity=pull.get('clientBirth')
+ expires=pull.get('clientStopAt')
+ if not identity or type(expires) is not int or now<=expires or pull.get('clientStopRequestedAt'):return False
+ try:
+  fd=os.pidfd_open(identity['pid'])
+  try:
+   current=pull_client_birth(identity['pid'])
+   if identity!=current or current['uid']!=os.getuid():return False
+   signal.pidfd_send_signal(fd,signal.SIGKILL)
+  finally:os.close(fd)
+ except (OSError,AttributeError,KeyError,TypeError,ValueError):return False
+ pull['clientStopRequestedAt']=now
+ return True
 
 def docker_summary(endpoint):
  try:
@@ -292,20 +332,26 @@ if action=='execute-pull':
   check_disk_headroom(matched_local_docker_socket())
   if time.monotonic()>=pull_stop:
    print(json.dumps({'outcome':'verification-unavailable','recorded':False}));sys.exit(0)
- pull['startedAt']=max(pull['createdAt'],int(time.time()*1000));save()
- # The reservation is already durable and remains a cross-master pin.
- # Holding the ledger lock during network I/O would block all other deployments.
- os.close(lock)
  execution_state='exited';exit_code=None
  with tempfile.TemporaryFile() as out,tempfile.TemporaryFile() as err:
+  # The subprocess cannot enter Docker before its birth and deadline are durable.
+  launch='import os,sys\nif sys.stdin.buffer.read(1)==b"1":os.execvp("docker",["docker","pull",sys.argv[1]])'
+  child=subprocess.Popen([sys.executable,'-c',launch,image],stdin=subprocess.PIPE,stdout=out,stderr=err)
   try:
+   pull['startedAt']=max(pull['createdAt'],int(time.time()*1000))
+   birth=pull_client_birth(child.pid)
+   if birth:pull['clientBirth']=birth
+   pull['clientStopAt']=int((time.time()+pull_stop-time.monotonic())*1000)
+   save();os.close(lock)
    seconds=pull_stop-time.monotonic()
    if seconds<=0:raise subprocess.TimeoutExpired(['docker','pull'],0)
-   result=subprocess.run(['docker','pull',image],stdout=out,stderr=err,timeout=seconds)
-   if result.returncode>=0:exit_code=result.returncode
+   child.communicate(b'1',timeout=seconds)
+   if child.returncode>=0:exit_code=child.returncode
    else:execution_state='interrupted'
   except subprocess.TimeoutExpired:execution_state='timeout'
-  except OSError:execution_state='unavailable'
+  finally:
+   if child.poll() is None:child.kill()
+   child.wait()
   stdout_bytes,stderr_bytes=pull_output(out),pull_output(err)
  stdout,stderr=(output.decode('utf8',errors='replace') for output in (stdout_bytes,stderr_bytes))
  completed=execution_state=='exited'
@@ -361,7 +407,7 @@ def publish_references(references):
 if action=='publish':
  publish_references(req['references']);print(json.dumps({'published':True}));sys.exit(0)
 def pull_slot_state(pull):
- if pull.get('confirmed') or pull.get('reserveBytes')==0 and not pull.get('nativePull'):
+ if pull.get('confirmed') or pull.get('capacitySettledAt') or pull.get('reserveBytes')==0 and not pull.get('nativePull'):
   return 'reference-only'
  # An expired reservation belongs to reconciliation. Its bytes and references
  # are still reserved. Without a byte budget, keep the original count guard.
@@ -454,6 +500,14 @@ if action=='abort':
 
 def pull_public_id(token):return 'pull:'+hashlib.sha256(token.encode()).hexdigest()[:16]
 
+def settle_preboot_capacity(pull,boot):
+ created=pull.get('createdAt')
+ started=pull.get('startedAt',created)
+ if not boot or not pull.get('reserveBytes') or type(created) is not int or type(started) is not int:return None
+ if max(created,started)>=boot-PULL_OVERDUE_MS or not pull_has_been_overdue(pull):return None
+ pull['capacitySettledAt']=now
+ return {'outcome':'host-reboot-ended-write','completedAt':boot,'referenceRetained':True}
+
 def settle_pull(token,pull,release_unstarted=False):
  if not pull or pull['instanceId']!=instance or not pull.get('nativePull') or pull.get('confirmed'):
   return None
@@ -478,29 +532,33 @@ def settle_pull(token,pull,release_unstarted=False):
 
 if action=='settle-pulls':
  specific=cache_token(req['token']) if 'token' in req else None
- settled=[];written=[];pending=[]
+ settled=[];written=[];pending=[];client_stops=[]
  candidates=[(specific,state['pulls'].get(specific))] if specific else list(state['pulls'].items())
  history=state.setdefault('settledPulls',{})
+ boot=verified_docker_host_boot_ms() if not specific and any(p.get('reserveBytes') and not p.get('confirmed') and pull_has_been_overdue(p) for _,p in candidates) else None
  for token,pull in candidates:
   if specific:
    prior=history.get(token)
    if prior and prior['instanceId']==instance:
     settled.append(prior);continue
-  if not pull or not pull.get('nativePull') or pull['instanceId']!=instance or pull.get('confirmed'):continue
+  if not pull or pull['instanceId']!=instance or pull.get('confirmed') or pull.get('capacitySettledAt'):continue
   if time.monotonic()>deadline-4:break
   try:
    cache_token(token)
-   receipt=settle_pull(token,pull,bool(specific) and req.get('releaseUnstarted') is True)
+   receipt=settle_preboot_capacity(pull,boot) or settle_pull(token,pull,bool(specific) and req.get('releaseUnstarted') is True)
   except (OSError,ValueError,KeyError,TypeError):
    pending.append(pull_public_id(token));continue
-  if not receipt:continue
+  if not receipt:
+   if not specific and stop_expired_pull_client(pull):client_stops.append(pull_public_id(token))
+   continue
   entry={**receipt,'identity':pull_public_id(token),'instanceId':instance,'image':pull['image'],
          'reservedBytesEstimate':pull['reserveBytes'],'reconciledAt':now,'source':'caller' if specific else 'scheduled'}
   if pull.get('recovery'):entry['recovery']=True
   history[token]=entry
-  if not pull.get('confirmed'):del state['pulls'][token]
+  if receipt.get('referenceRetained'):pull['reserveBytes']=0
+  elif not pull.get('confirmed'):del state['pulls'][token]
   settled.append(entry);written.append(token)
- if written:
+ if written or client_stops:
   while len(history)>64:del history[next(iter(history))]
   save()
   # The receipt now lives in the atomic ledger. A crash before unlink leaves
@@ -509,7 +567,7 @@ if action=='settle-pulls':
    try:os.unlink('pull-receipt-'+token,dir_fd=root_fd)
    except FileNotFoundError:pass
   os.fsync(root_fd)
- print(json.dumps({'settled':settled,'unreadable':pending}));sys.exit(0)
+ print(json.dumps({'settled':settled,'unreadable':pending,'clientStops':client_stops}));sys.exit(0)
 
 if action not in ['preview','reconcile','adopt']:raise ValueError('cache-action-unsupported')
 rows=images();by_ref={reference_key(value):row for row in rows for value in refs(row)}
@@ -529,9 +587,10 @@ def pull_reservation_report(token,pull):
  confirmed=bool(pull.get('confirmed'))
  report={'identity':pull_public_id(token),'image':pull['image'],'instanceId':pull['instanceId'],'createdAt':pull['createdAt'],
          'confirmed':confirmed,'reservedBytesEstimate':pull.get('reserveBytes',0),'slotState':pull_slot_state(pull),
-         'overdue':not confirmed and pull_has_been_overdue(pull),
-         'reason':'awaiting-current-and-inflight-reference-publication' if confirmed else 'native-pull-result-unconfirmed'}
+         'overdue':not confirmed and not pull.get('capacitySettledAt') and pull_has_been_overdue(pull),
+         'reason':'awaiting-current-and-inflight-reference-publication' if confirmed or pull.get('capacitySettledAt') else 'native-pull-result-unconfirmed'}
  if pull.get('recovery'):report['recovery']=True
+ if pull.get('clientStopRequestedAt'):report['clientStopRequestedAt']=pull['clientStopRequestedAt']
  if not confirmed and pull.get('nativePull') and 'startedAt' in pull:
   try:
    receipt=read_pull_receipt(cache_token(token),pull)

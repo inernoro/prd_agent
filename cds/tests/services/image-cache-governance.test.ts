@@ -72,13 +72,66 @@ elif a[:2]==['image','rm']:
  v['removed']=True;p.write_text(json.dumps(v));print('deleted')
 else:sys.exit(2)
 `, { mode: 0o700 });
-  const request = (input: any, dockerHost?: string) => JSON.parse(execFileSync('python3', ['-c', IMAGE_CACHE_PROGRAM], { input: JSON.stringify({ action: 'preview', catalog: path.join(root, 'catalog'), instanceId: 'master-a', budgetBytes: 1024 ** 3, nowMs: now, ...input }), env: { ...process.env, PATH: root + ':' + process.env.PATH, ...(dockerHost ? { DOCKER_HOST: dockerHost } : {}) }, encoding: 'utf8', timeout: 30_000 }));
+  const request = (input: any, dockerHost?: string, program = IMAGE_CACHE_PROGRAM) => JSON.parse(execFileSync('python3', ['-c', program], { input: JSON.stringify({ action: 'preview', catalog: path.join(root, 'catalog'), instanceId: 'master-a', budgetBytes: 1024 ** 3, nowMs: now, ...input }), env: { ...process.env, PATH: root + ':' + process.env.PATH, ...(dockerHost ? { DOCKER_HOST: dockerHost } : {}) }, encoding: 'utf8', timeout: 30_000 }));
   const image = (aliases = ['registry.example/test:old']) => ({ Id: id, Created: '2026-10-01T00:00:00Z', RepoTags: aliases, RepoDigests: [digest], Size: 1024, Os: 'linux', Architecture: 'amd64', Config: { Labels: {} } });
   const born = () => { request({ action: 'publish', references: [] });const pin = request({ action: 'prepare', image: 'registry.example/test:old', peakBytes: 1024 });values.images = [image()];save();request({ action: 'confirm', token: pin.token });request({ action: 'publish', references: [], nowMs: now + 600001 }); };
   const reconcile = () => request({ action: 'reconcile', targetIdentities: [id], registryProofs: { [digest]: { manifest: { config: { digest: id } }, verifiedAt: Date.now() } } });
   return { root, request, image, born, reconcile, save, values, calls };
 }
 describe('image ID governance native protocol with a simulated Docker CLI', () => {
+  it('settles only local pre-boot bytes after a verified host reboot and keeps their image references', () => {
+    const f = fixture();
+    const boot = now - 2_000_000;
+    const diagnostic = IMAGE_CACHE_PROGRAM.replace('def settle_preboot_capacity(pull,boot):',
+      `def verified_docker_host_boot_ms():return ${boot}\ndef settle_preboot_capacity(pull,boot):`);
+    const image = 'registry.example/test:old';
+    f.request({ action: 'prepare', image, peakBytes: 1024, nowMs: boot - 700_000 });
+    f.request({ action: 'prepare', image, peakBytes: 2048, nowMs: boot + 1 });
+    f.request({ action: 'prepare', image, instanceId: 'other-master', peakBytes: 4096, nowMs: boot - 700_000 });
+    expect(f.request({ action: 'settle-pulls' }).settled).toEqual([]);
+    const first = f.request({ action: 'settle-pulls' }, undefined, diagnostic);
+    expect(first.settled).toMatchObject([{ outcome: 'host-reboot-ended-write', completedAt: boot, referenceRetained: true, reservedBytesEstimate: 1024 }]);
+    expect(f.request({ action: 'settle-pulls' }, undefined, diagnostic).settled).toEqual([]);
+    expect(f.request({}).pullReservations).toMatchObject([
+      { image, reservedBytesEstimate: 0, slotState: 'reference-only' },
+      { image, reservedBytesEstimate: 2048 },
+      { image, reservedBytesEstimate: 4096 },
+    ]);
+  });
+  it('stops the verified expired Docker client after its native caller is killed, while preserving unknown bytes', async () => {
+    const f = fixture();
+    f.values.pullDelay = 30;
+    f.save();
+    const image = 'registry.example/test:interrupted';
+    const pin = f.request({ action: 'prepare', image, nativePull: true, peakBytes: 4096 });
+    const catalog = path.join(f.root, 'catalog');
+    const worker = spawn('python3', ['-c', IMAGE_CACHE_PROGRAM], {
+      env: { ...process.env, PATH: f.root + ':' + process.env.PATH },
+      stdio: ['pipe', 'ignore', 'ignore'],
+    });
+    const exited = once(worker, 'exit');
+    worker.stdin!.end(JSON.stringify({
+      action: 'execute-pull', image, token: pin.token, catalog, instanceId: 'master-a',
+      budgetBytes: 1024 ** 3, pullTimeoutMs: 25_000,
+    }));
+    const hypotheticalFuture = Date.now() + 50_000;
+    try {
+      await vi.waitFor(() => expect(fs.readFileSync(f.calls, 'utf8')).toContain(JSON.stringify(['pull', image]).replace(',', ', ')),
+        { timeout: 4000 });
+      worker.kill('SIGKILL');
+      await exited;
+      expect(f.request({ action: 'settle-pulls', nowMs: hypotheticalFuture }))
+        .toMatchObject({ settled: [], clientStops: [expect.stringMatching(/^pull:[a-f0-9]{16}$/)] });
+      expect(f.request({ action: 'settle-pulls', nowMs: hypotheticalFuture + 1000 }).clientStops).toEqual([]);
+      expect(f.request({}).pullReservations).toMatchObject([
+        { image, confirmed: false, reservedBytesEstimate: 4096, clientStopRequestedAt: hypotheticalFuture },
+      ]);
+    } finally {
+      worker.kill('SIGKILL');
+      await exited;
+      f.request({ action: 'settle-pulls', nowMs: hypotheticalFuture + 1000 });
+    }
+  }, 15_000);
   it('uses the same daemon’s bulk inventory, preserving existing size units and stopped references', async () => {
     const f = fixture();
     const socket = path.join(f.root, 'engine.sock');
