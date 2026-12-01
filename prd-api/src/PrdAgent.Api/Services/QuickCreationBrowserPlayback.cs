@@ -54,7 +54,7 @@ internal static class QuickCreationBrowserPlayback
         }
     }
 
-    internal static string RenderSandbox(byte[] bundle, string? cover = null)
+    internal static string RenderSandbox(byte[] bundle, string? cover = null, bool captureOnly = false)
     {
         using var document = JsonDocument.Parse(bundle);
         // JSON is inert inside the HTML script element. Escape each less-than sign to
@@ -64,6 +64,7 @@ internal static class QuickCreationBrowserPlayback
         var coverAttribute = cover?.StartsWith("data:image/webp;base64,", StringComparison.Ordinal) == true
             ? $"src=\"{HtmlEncoder.Default.Encode(cover)}\"" : "hidden";
         return Sandbox.Replace("__MAP_FILM_COVER__", coverAttribute, StringComparison.Ordinal)
+            .Replace("__MAP_CAPTURE_ONLY__", captureOnly ? "true" : "false", StringComparison.Ordinal)
             .Replace("__MAP_FILM_DATA__", data, StringComparison.Ordinal);
     }
 
@@ -187,6 +188,7 @@ internal static class QuickCreationBrowserPlayback
         <p id="status" role="status"></p></main><script type="application/json" id="film">__MAP_FILM_DATA__</script>
         <script type="module">
         const film=JSON.parse(document.querySelector('#film').textContent);
+        const captureOnly=__MAP_CAPTURE_ONLY__;
         const canvas=document.querySelector('canvas'); canvas.width=film.width; canvas.height=film.height;
         const audio=document.querySelector('audio');
         const status=document.querySelector('#status');
@@ -208,7 +210,8 @@ internal static class QuickCreationBrowserPlayback
         cover.addEventListener('error',()=>{cover.removeAttribute('src');cover.hidden=true;paint();});
         const aac=audio.canPlayType('audio/mp4; codecs="mp4a.40.2"');
         audio.src=aac?'data:audio/mp4;base64,'+film.aac:'data:audio/webm;base64,'+film.opus;
-        let showCaptions=true, raf=0, rendering=false, asked=false, started=false, needsPaint=false, activeScene=-1;
+        let showCaptions=true, raf=0, rendering=false, asked=captureOnly, started=false, needsPaint=false, activeScene=-1;
+        let previewFrame=Promise.resolve();
         const duration=film.durationSec;
         const clock=value=>{const s=Math.max(0,Math.floor(value));return Math.floor(s/60)+':'+String(s%60).padStart(2,'0');};
         seek.max=String(duration);
@@ -248,7 +251,10 @@ internal static class QuickCreationBrowserPlayback
           if(rendering){needsPaint=true;return;}
           rendering=true;
           try{
-            if(started||cover.hidden)await draw(started?audio.currentTime:film.openingCover?0:Math.min(1.5,end[0]*0.6),started&&showCaptions);
+            if(started||cover.hidden){
+              previewFrame=draw(started?audio.currentTime:film.openingCover?0:Math.min(1.5,end[0]*0.6),started&&showCaptions);
+              await previewFrame;
+            }
           }catch{status.textContent='这一幕暂时无法显示';audio.pause();}
           finally{
             rendering=false;
@@ -308,7 +314,7 @@ internal static class QuickCreationBrowserPlayback
           const reply=(msg,transfer=[])=>parent.postMessage({id:req.id,...msg},'*',transfer);
           asked=true;audio.pause();cancelAnimationFrame(raf);updateControls();
           frames=frames.then(async()=>{
-            try{await draw(req.time,false);const bitmap=await createImageBitmap(canvas);const caption=film.captions.find(item=>item.fromSec<=req.time&&req.time<item.toSec)?.text??'';reply({type:'map-film-bitmap',bitmap,caption},[bitmap]);}
+            try{await previewFrame.catch(()=>{});await draw(req.time,false);const bitmap=await createImageBitmap(canvas);const caption=film.captions.find(item=>item.fromSec<=req.time&&req.time<item.toSec)?.text??'';reply({type:'map-film-bitmap',bitmap,caption},[bitmap]);}
             catch{reply({type:'map-film-frame-error'});}
           });
         });

@@ -101,7 +101,7 @@ public sealed class OpenDesignServiceArtifactExecutor : IDesignArtifactExecutor,
         timeout.CancelAfter(TimeSpan.FromSeconds(40));
         using var request = new HttpRequestMessage(HttpMethod.Post, Endpoint(transport, "v1/film-covers"))
         {
-            Content = JsonContent.Create(new { html = QuickCreationBrowserPlayback.RenderSandbox(bundle), coverTimes },
+            Content = JsonContent.Create(new { html = QuickCreationBrowserPlayback.RenderSandbox(bundle, captureOnly: true), coverTimes },
                 options: QuickCreationBrowserPlayback.CompactJsonOptions),
         };
         Authorize(request, transport);

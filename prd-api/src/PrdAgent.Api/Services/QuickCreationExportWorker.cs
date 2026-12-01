@@ -131,7 +131,7 @@ public sealed class QuickCreationExportWorker(IServiceScopeFactory scopes, IHttp
             throw new InvalidOperationException("Cloud film export service is unavailable");
         using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(transport.BaseUrl, "/v1/film-exports"))
         {
-            Content = JsonContent.Create(new { html = QuickCreationBrowserPlayback.RenderSandbox(bytes),
+            Content = JsonContent.Create(new { html = QuickCreationBrowserPlayback.RenderSandbox(bytes, captureOnly: true),
                 aac = bundle.RootElement.GetProperty("aac").GetString(), durationSec = bundle.RootElement.GetProperty("durationSec").GetDouble() },
                 options: QuickCreationBrowserPlayback.CompactJsonOptions),
         };

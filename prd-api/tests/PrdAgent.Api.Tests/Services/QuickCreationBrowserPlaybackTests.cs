@@ -38,10 +38,16 @@ public sealed class QuickCreationBrowserPlaybackTests
         var player = QuickCreationBrowserPlayback.RenderSandbox(bundle, "data:image/webp;base64,abcd");
         Assert.Contains("src=\"data:image/webp;base64,abcd\"", player);
         Assert.Contains("aria-label=\"播放进度\"", player);
+        Assert.Contains("const captureOnly=false;", player);
         Assert.DoesNotContain("<audio controls", player);
         var unsafeCover = QuickCreationBrowserPlayback.RenderSandbox(bundle, "https://example.test/poster.webp");
         Assert.Contains("alt=\"影片封面\" hidden", unsafeCover);
         Assert.DoesNotContain("example.test", unsafeCover);
+
+        var capture = QuickCreationBrowserPlayback.RenderSandbox(bundle, captureOnly: true);
+        Assert.Contains("const captureOnly=true;", capture);
+        Assert.Contains("asked=captureOnly", capture);
+        Assert.Contains("await previewFrame.catch", capture);
     }
 
     [Fact]
