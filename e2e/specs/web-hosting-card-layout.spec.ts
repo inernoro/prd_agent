@@ -131,11 +131,17 @@ test('网页托管生成入口与 V10 手机输入框', async ({ page }, testInf
   await testInfo.attach('网页托管工具条', { body: await toolbar.screenshot(), contentType: 'image/png' });
   await toolbar.getByRole('button', { name: '生成', exact: true }).click();
   await expect(page.locator('[data-qc-ready=compose]')).toHaveAttribute('data-output', 'web');
+  const landingBackground = page.locator('img.qc-landing-background');
+  await expect(landingBackground).toBeVisible();
+  await expect.poll(() => landingBackground.evaluate((image: HTMLImageElement) => image.complete && image.naturalWidth > 1000)).toBe(true);
+  await expect(page.getByRole('heading', { name: '把一份文档，变成视频或网页' })).toBeInViewport();
+  await testInfo.attach('快速创作首页背景', { body: await page.screenshot(), contentType: 'image/png' });
   await page.getByRole('button', { name: '返回网页托管', exact: true }).click();
 
   await page.setViewportSize({ width: 390, height: 844 });
   await page.getByRole('button', { name: '生成', exact: true }).click();
   await expect(page.locator('[data-qc-ready=compose]')).toHaveAttribute('data-output', 'web');
+  await expect(landingBackground).toBeVisible();
   const tools = page.locator('[data-qc=composer-tools]');
   await expect(tools.getByRole('button')).toHaveCount(5);
   const submit = tools.locator('[data-qc=submit]');
@@ -217,6 +223,7 @@ test('网页托管生成入口与 V10 手机输入框', async ({ page }, testInf
   await expect(page.locator('[data-qc-ready=compose]')).toBeVisible();
   await page.goto(taskUrl);
   await expect(page.locator('[data-qc=stage-title]')).toHaveText('正在创作');
+  await expect(landingBackground).toHaveCount(0);
 
   trialReady = true;
   await page.reload();
