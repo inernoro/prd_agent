@@ -18,6 +18,7 @@ import '@xyflow/react/dist/style.css';
 import { Sparkle, TreePine, Download, Plus, Star, MousePointerClick, Zap, X, Info, Wand2, StopCircle } from 'lucide-react';
 import { useSseStream, connectSse, type SsePhase } from '@/lib/useSseStream';
 import { toast } from '@/lib/toast';
+import { toUserReadableErrorMessage } from '@/lib/userReadableError';
 import { TabBar } from '@/components/design/TabBar';
 import { Button } from '@/components/design/Button';
 import { MapSectionLoader } from '@/components/ui/VideoLoader';
@@ -516,7 +517,7 @@ function EmergenceCanvasInner({ treeId, onBack }: CanvasProps) {
   // ── 涌现 SSE ──
   const {
     isStreaming: isEmerging,
-    typing: emergeTyping, start: startEmerge, abort: abortEmerge,
+    typing: emergeTyping, start: startEmerge, reset: resetEmerge,
   } =
     useSseStream<EmergenceNodeType>({
       url: '',
@@ -607,15 +608,24 @@ function EmergenceCanvasInner({ treeId, onBack }: CanvasProps) {
     if (gen) centerOnNode(gen.slotId);
 
     const body = userPrompt?.trim() ? { userPrompt: userPrompt.trim() } : undefined;
+    const isCurrent = () => activeExploresRef.current.get(nodeId) === state;
+    const showError = (error: unknown, code?: string) => {
+      state.phase = 'error';
+      toast.error('探索失败', toUserReadableErrorMessage(error, {
+        code,
+        fallbackMessage: '本次探索未完成',
+        recoveryMessage: '请稍后重试。',
+      }));
+    };
 
     try {
-      await connectSse({
+      const result = await connectSse({
         url: api.emergence.nodes.explore(nodeId),
         method: 'POST',
         body,
         signal: controller.signal,
         onEvent: (evt) => {
-          if (!evt.data) return;
+          if (!evt.data || !isCurrent() || state.phase === 'done' || state.phase === 'error') return;
           try {
             const data = JSON.parse(evt.data);
             if (evt.event === 'stage') {
@@ -631,29 +641,29 @@ function EmergenceCanvasInner({ treeId, onBack }: CanvasProps) {
               // 推理模型的思考阶段可长达几十秒，之前被整段丢弃导致纯 shimmer 干等
               appendThinking(nodeId, (data as { text?: string }).text || '');
             } else if (evt.event === 'node') {
-              // abort 后 SSE 可能仍递送已缓冲的 node 事件：本流已非该父的活跃流
-              // （stopAll 清空 / 已重启新流）则丢弃，避免塞进无槽 key 孤立（Codex P1）
-              if (activeExploresRef.current.get(nodeId) !== state) return;
               enqueueArrival(data as EmergenceNodeType);
             } else if (evt.event === 'done') {
               state.phase = 'done';
               const d = data as { totalNew?: number; error?: string };
-              if (d.error) toast.error('探索失败', d.error);
-              else if (!d.totalNew) toast.warning('探索未生成节点', '可能是种子内容过短，请尝试提供更详细的描述。');
+              if (d.error) showError(d.error);
+              else if (!d.totalNew) toast.warning('探索未生成节点', '请尝试为当前节点增加灵感，再继续探索。');
               else toast.success('探索完成', `新增 ${d.totalNew} 个节点`);
             } else if (evt.event === 'error') {
-              state.phase = 'error';
-              toast.error('探索失败', (data as { message?: string }).message || '出错');
+              showError(data);
             }
           } catch { /* ignore JSON parse */ }
         },
       });
+      if (isCurrent() && state.phase !== 'done' && state.phase !== 'error') {
+        showError(result.errorMessage, result.errorCode);
+      }
     } finally {
-      activeExploresRef.current.delete(nodeId);
-      bumpExplore();
-      // 生成"播放"结束：临时面板消失 → 等 1s → 逐个出节点
-      // （若用户手动停止，slot 已被 stopAll 清掉，这里安全 no-op）
-      finishGeneration(nodeId);
+      // 停止后可能已经重试，同一节点的新请求接管了这一条生成槽。
+      if (isCurrent()) {
+        activeExploresRef.current.delete(nodeId);
+        bumpExplore();
+        finishGeneration(nodeId);
+      }
     }
   }, [isEmerging, bumpExplore, reserveBand, buildFlow, pokeSlotText, appendThinking, enqueueArrival, finishGeneration, centerOnNode]);
 
@@ -661,7 +671,7 @@ function EmergenceCanvasInner({ treeId, onBack }: CanvasProps) {
   const stopAll = useCallback(() => {
     for (const s of activeExploresRef.current.values()) s.controller.abort();
     activeExploresRef.current.clear();
-    abortEmerge();
+    resetEmerge();
     for (const t of revealTimersRef.current.values()) clearTimeout(t);
     revealTimersRef.current.clear();
     // 丢弃前先把已到达的持久化节点落位（Bugbot medium）：停止 ≠ 删除已生成的节点
@@ -674,7 +684,7 @@ function EmergenceCanvasInner({ treeId, onBack }: CanvasProps) {
     emergeAnchorRef.current = null;
     bumpExplore();
     buildFlow();
-  }, [abortEmerge, bumpExplore, buildFlow, flushPending]);
+  }, [resetEmerge, bumpExplore, buildFlow, flushPending]);
 
   const handleExplore = useCallback((nodeId: string) => { fireExplore(nodeId); }, [fireExplore]);
 

@@ -16,22 +16,25 @@ interface Props {
 export function EmergenceEmergePopover({ disabled, onEmerge }: Props) {
   const [open, setOpen] = useState(false);
   const btnRef = useRef<HTMLDivElement>(null);
-  const [anchor, setAnchor] = useState<{ x: number; y: number; w: number }>({ x: 0, y: 0, w: 0 });
+  const popoverRef = useRef<HTMLDivElement>(null);
+  const [anchor, setAnchor] = useState({ right: 0, top: 0 });
 
   useEffect(() => {
     if (!open) return;
     const rect = btnRef.current?.getBoundingClientRect();
-    if (rect) setAnchor({ x: rect.left, y: rect.bottom + 6, w: rect.width });
-    const onClick = (e: MouseEvent) => {
-      if (!btnRef.current?.contains(e.target as Node)) setOpen(false);
+    if (rect) setAnchor({ right: rect.right, top: rect.bottom + 6 });
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target as Node;
+      if (btnRef.current?.contains(target) || popoverRef.current?.contains(target)) return;
+      setOpen(false);
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') setOpen(false);
     };
-    document.addEventListener('mousedown', onClick);
+    document.addEventListener('pointerdown', onPointerDown, true);
     document.addEventListener('keydown', onKey);
     return () => {
-      document.removeEventListener('mousedown', onClick);
+      document.removeEventListener('pointerdown', onPointerDown, true);
       document.removeEventListener('keydown', onKey);
     };
   }, [open]);
@@ -44,7 +47,7 @@ export function EmergenceEmergePopover({ disabled, onEmerge }: Props) {
   return (
     <>
       <div ref={btnRef} className="inline-flex">
-        <Button variant="ghost" size="xs" disabled={disabled} onClick={() => setOpen(v => !v)}>
+        <Button variant="ghost" size="xs" disabled={disabled} aria-expanded={open} onClick={() => setOpen(v => !v)}>
           <Sparkle size={13} /> 涌现
           <ChevronDown size={11} style={{ opacity: 0.6, marginLeft: 2 }} />
         </Button>
@@ -53,11 +56,12 @@ export function EmergenceEmergePopover({ disabled, onEmerge }: Props) {
       {open &&
         createPortal(
           <div
+            ref={popoverRef}
             className="surface-popover fixed z-[90] overflow-hidden rounded-[14px]"
             style={{
-              top: anchor.y,
-              right: `calc(100vw - ${anchor.x + 340}px)`,
-              width: 340,
+              top: anchor.top,
+              left: `clamp(8px, ${anchor.right - 340}px, calc(100vw - 348px))`,
+              width: 'min(340px, calc(100vw - 16px))',
               backdropFilter: 'blur(40px) saturate(180%)',
             }}
           >
