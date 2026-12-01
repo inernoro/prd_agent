@@ -35,6 +35,7 @@ export interface HostedSiteFile {
 }
 
 export interface HostedSite {
+  isCodeVideo?: boolean;
   id: string;
   title: string;
   description?: string;

@@ -870,7 +870,7 @@ public sealed partial class DesignArtifactsController : ControllerBase
             var title = string.IsNullOrWhiteSpace(run.Title) ? "视觉笔记" : run.Title;
             var zip = WebPagesController.BuildWrapperZip("film.mp4", bytes, ".mp4", title);
             // 客户端断线时允许这次保存收尾，重试会返回同一个站点。
-            var site = await _sites.CreateFromZipAsync(userId, zip, title, null, null, null, "video",
+            var site = await _sites.CreateFromZipAsync(userId, zip, title, null, null, [QuickCreationHostingWorker.VideoTag], "video",
                 CancellationToken.None, sourceRef: sourceRef);
             return Ok(ApiResponse<object>.Ok(new { siteId = site.Id }));
         }

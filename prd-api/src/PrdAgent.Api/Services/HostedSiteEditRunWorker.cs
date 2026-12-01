@@ -28,7 +28,7 @@ public sealed class HostedSiteEditRunWorker : BackgroundService
     private const int MaxModelInputChars = 240_000;
 
     /// <summary>同一 revision 的执行进程退出后（进程重启）给用户的原因。</summary>
-    internal const string RestartInterruptedMessage = "服务重启中断了本次设计任务，请重新发起";
+    internal const string RestartInterruptedMessage = "生成服务中途失去连接，请重新发起";
 
     /// <summary>
     /// 分支推了新 commit、CDS 重新部署后，上一版进程留下的任务已无人执行时给用户的原因。
@@ -486,7 +486,8 @@ public sealed class HostedSiteEditRunWorker : BackgroundService
             {
                 var browserFilm = run.QuickCreation?.BrowserFilm == true;
                 var film = verifiedFiles?.SingleOrDefault(file => file.Path == (browserFilm ? "film-bundle.json" : "film.mp4"))
-                    ?? throw new InvalidOperationException("OpenDesign 没有交付可播放的成片");
+                    ?? throw new InvalidOperationException("生成后没有收到可播放的影片",
+                        new OpenDesignRemoteDiagnosticException("design_output_missing", "Expected film output is missing"));
                 var filmMetadata = run.QuickCreation == null ? null : DesignArtifactWorkspaceContract.ParseQuickCreationMedia(
                     verifiedFiles?.SingleOrDefault(file => file.Path == "film.json")
                     ?? throw new InvalidOperationException("没有取得成片的音轨验证结果"));
@@ -511,7 +512,8 @@ public sealed class HostedSiteEditRunWorker : BackgroundService
                 }
                 if (!await CompleteRunAsync(db, run.Id, leaseOwner, null, null,
                         run.QuickCreation?.Trial == true ? "试看待确认" : "影片已生成", DateTime.UtcNow, CancellationToken.None,
-                        codeFilm: true, filmMetadata: filmMetadata, narrationMix: mix, narrationError: narrationError))
+                        codeFilm: true, filmMetadata: filmMetadata, narrationMix: mix, narrationError: narrationError,
+                        hostingStatus: run.QuickCreation is { BrowserFilm: true, Trial: false } ? QuickCreationHostingWorker.Pending : null))
                     throw new DesignArtifactRunLeaseLostException(run.Id);
 
                 meta.Status = RunStatuses.Done;
@@ -2263,7 +2265,8 @@ public sealed class HostedSiteEditRunWorker : BackgroundService
         bool codeFilm = false,
         QuickCreationMedia? filmMetadata = null,
         QuickCreationNarrationMix? narrationMix = null,
-        string? narrationError = null)
+        string? narrationError = null,
+        string? hostingStatus = null)
     {
         var write = await db.DesignArtifactRuns.UpdateOneAsync(
             x => x.DeploymentSlug == DeploymentScope.Current && (x.Id == runId
@@ -2284,6 +2287,7 @@ public sealed class HostedSiteEditRunWorker : BackgroundService
                 .Set(x => x.QuickCreationMedia, filmMetadata)
                 .Set(x => x.QuickCreationNarrationMix, narrationMix)
                 .Set(x => x.QuickCreationNarrationError, narrationError)
+                .Set(x => x.QuickCreationHostingStatus, hostingStatus)
                 .Set(x => x.CleanupPending, false)
                 .Set(x => x.CleanupArtifactSiteId, null)
                 .Set(x => x.CleanupPublishAttemptId, null)

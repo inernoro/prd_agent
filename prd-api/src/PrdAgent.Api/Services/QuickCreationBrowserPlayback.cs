@@ -1,4 +1,3 @@
-using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Encodings.Web;
@@ -86,26 +85,14 @@ internal static class QuickCreationBrowserPlayback
         </script></body></html>
         """;
 
-    internal static byte[] BuildPublishedZip(string title, byte[] bundle)
+    internal static byte[] BuildHostedHtml(string title, byte[] bundle)
     {
         var shell = RenderSandbox(bundle);
         // 发布包只有沙箱外壳入口，避免同源直接访问画面模块入口。
         var index = "<!doctype html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
             + $"<title>{HtmlEncoder.Default.Encode(title)}</title><style>html,body,iframe{{margin:0;width:100%;height:100%;border:0;background:#131416}}</style></head>"
             + $"<body><iframe title=\"影片\" sandbox=\"allow-scripts\" srcdoc=\"{HtmlEncoder.Default.Encode(shell)}\" allowfullscreen></iframe></body></html>";
-        using var stream = new MemoryStream();
-        using (var zip = new ZipArchive(stream, ZipArchiveMode.Create, leaveOpen: true))
-        {
-            WriteEntry(zip, "index.html", index);
-
-        }
-        return stream.ToArray();
-    }
-
-    private static void WriteEntry(ZipArchive archive, string name, string content)
-    {
-        using var entry = archive.CreateEntry(name, CompressionLevel.Fastest).Open();
-        entry.Write(Encoding.UTF8.GetBytes(content));
+        return Encoding.UTF8.GetBytes(index);
     }
 
     private const string Sandbox = """

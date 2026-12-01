@@ -276,13 +276,18 @@ export interface QcNarrationChoice {
   speed: number;
 }
 
-export interface QcNarrationOptions {
+export interface QcNarrationProfile {
   profileId: string;
   profileRevision: number;
+  profileName?: string;
   defaultVoiceId: string;
   minSpeed: number;
   maxSpeed: number;
-  voices: Array<{ id: string; name: string }>;
+  voices: Array<{ id: string; name: string; recommended?: boolean }>;
+}
+
+export interface QcNarrationOptions extends QcNarrationProfile {
+  profiles?: QcNarrationProfile[];
 }
 
 export interface CreateRunInput {

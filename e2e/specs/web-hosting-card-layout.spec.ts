@@ -157,6 +157,13 @@ test('网页托管生成入口与 V10 手机输入框', async ({ page }, testInf
   await expect(page.getByText(/已调用模型 7 次/)).toBeVisible();
   await testInfo.attach('手机任务进展', { body: await page.screenshot(), contentType: 'image/png' });
 
+  const taskUrl = page.url();
+  await page.getByRole('button', { name: '返回快速创作首页', exact: true }).click();
+  await expect(page).toHaveURL(/\/quick-creation-agent\?from=web-pages$/);
+  await expect(page.locator('[data-qc-ready=compose]')).toBeVisible();
+  await page.goto(taskUrl);
+  await expect(page.locator('[data-qc=stage-title]')).toHaveText('正在创作');
+
   trialReady = true;
   await page.reload();
   const trial = page.locator('[data-qc=trial-ready]');

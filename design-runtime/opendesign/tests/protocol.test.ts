@@ -429,7 +429,14 @@ describe('POST /v1/tasks', () => {
       const store = new FilmProjectCheckpointStore(path.join(directory, 'checkpoints'));
       expect(store.capture('first', 'owner', 'inputs', work)).toBe(true);
       expect(store.inspect('first')).toEqual({ completedScenes: 1, narrationClips: 2 });
-      const restored = store.restore('first', 'owner', 'inputs', next)!;
+      // A previous process may be terminated after staging a write but before renaming it.
+      fs.writeFileSync(path.join(store.directory, 'first.json.pending'), 'abandoned');
+      expect(store.capture('first', 'owner', 'inputs', work)).toBe(true);
+      fs.rmSync(work, { recursive: true, force: true });
+      const recoveredStore = new FilmProjectCheckpointStore(store.directory);
+      expect(recoveredStore.restore('first', 'another-owner', 'inputs', next)).toBeUndefined();
+      expect(recoveredStore.restore('first', 'owner', 'other-inputs', next)).toBeUndefined();
+      const restored = recoveredStore.restore('first', 'owner', 'inputs', next)!;
       expect(restored.protectedMedia.filter(asset => asset.absolute.endsWith('.mjs'))
         .map(asset => path.basename(asset.absolute))).toEqual(['1.mjs']);
       const draft = path.join(restored.root, 'scenes', '2.mjs');

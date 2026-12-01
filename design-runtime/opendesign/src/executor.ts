@@ -654,6 +654,16 @@ export class DesignTaskExecutor {
           }
           return false;
         };
+        const captureProject = () => {
+          if (!filmInputHash || !this.options.filmProjects) return false;
+          daemon.freeze();
+          try {
+            verifyCodeFilmInput(dataDir, workspaceDir, inputs);
+            return this.options.filmProjects.capture(sessionId, model.userId, filmInputHash, workspaceDir);
+          } finally {
+            daemon.thaw();
+          }
+        };
         this.captureInterruptedFilm = () => {
           try {
             const film = getFilm();
@@ -661,17 +671,17 @@ export class DesignTaskExecutor {
           } catch {
             // A partial final render must not prevent retaining its source and finished clips.
           }
-          if (!filmInputHash) return;
-          daemon.freeze();
-          try {
-            verifyCodeFilmInput(dataDir, workspaceDir, inputs);
-            if (this.options.filmProjects?.capture(sessionId, model.userId, filmInputHash, workspaceDir)) {
-              onStage('code_film_workspace_retained');
-            }
-          } finally {
-            daemon.thaw();
-          }
+          if (captureProject()) onStage('code_film_workspace_retained');
         };
+        const checkpointTimer = task.browserFilm && filmInputHash && this.options.filmProjects
+          ? setInterval(() => {
+            try {
+              captureProject();
+            } catch {
+              this.options.log?.(`[code-film] could not checkpoint active task ${sessionId}`);
+            }
+          }, 60_000).unref()
+          : undefined;
         let finalRunId = firstRunId;
         const startedAt = performance.now();
         const stopTiming = observeCodeFilmWork(this.options.daemon.describe().pid ?? undefined);
@@ -696,6 +706,8 @@ export class DesignTaskExecutor {
               browserProject = getBrowserProject();
             }
           }
+          // Packaging runs with the daemon frozen, so periodic work must stop before entering it.
+          if (checkpointTimer) clearInterval(checkpointTimer);
           if (task.browserFilm) {
             if (!browserProject) throw new AgentWorkspaceRuntimeError('design_output_missing', 'OpenDesign did not return a playable browser film project');
             daemon.freeze();
@@ -734,6 +746,7 @@ export class DesignTaskExecutor {
             await client.captureRunTranscriptDigest([firstRunId, finalRunId], () => Math.max(0, executionDeadline - Date.now())));
           throw error;
         } finally {
+          if (checkpointTimer) clearInterval(checkpointTimer);
           this.captureInterruptedFilm = undefined;
           const timing = { totalMs: Math.round(performance.now() - startedAt), ...stopTiming() };
           this.options.log?.(`[code-film-timing] ${JSON.stringify({runId: sessionId, ...timing})}`);

@@ -158,6 +158,7 @@ export class FilmProjectCheckpointStore {
       }
     }
     const pending = output + '.pending';
+    fs.rmSync(pending, { force: true });
     try {
       fs.writeFileSync(pending, serialized, { flag: 'wx', mode: 0o600 });
       fs.renameSync(pending, output);

@@ -34,7 +34,7 @@ import { FailureCard, QueueCard, RunProgress } from './RunProgress';
 import { ProgressPreview, VideoPlayer, WebPreview } from './ResultPanel';
 import { DurationOptions, durationShort, minutesLabel, TrialToggle } from './Duration';
 import { BrowserExport, BrowserFilmPlayer } from './BrowserExport';
-import { defaultNarration, NarrationSettings } from './NarrationSettings';
+import { defaultNarration, NarrationSettings, refreshNarrationChoice } from './NarrationSettings';
 import { StyleLibrary, StylePickerChip } from './StyleLibrary';
 import { AssetLibrary } from './AssetLibrary';
 import { WorksList } from './WorksList';
@@ -251,16 +251,19 @@ export function QuickCreationAgentPage() {
     else setTrialApprovalError({ runId: item.id, message: result.error?.message ?? '试看仍可播放，可以重试续做',
       notRetained: result.error?.code === 'FILM_CHECKPOINT_NOT_RETAINED' });
   };
-  const reviseTrial = (item: QcRun) => {
+  const reviseRun = (item: QcRun) => {
     showPage({}); setKind(item.kind); setTemplateId(item.templateId); setStylePicked(true);
-    setDuration(item.durationChoice ?? 'auto'); setTrialChoice(true); setAsk(item.briefUserRequests ?? item.ask);
+    setDuration(item.durationChoice ?? 'auto'); setTrialChoice(item.status === 'trial-ready' ? true : null); setAsk(item.briefUserRequests ?? item.ask);
     setAttachments(item.attachments); setPane('chat'); setPanel(null); setRightTab('select');
-    if (item.narration) setNarrationChoice(item.narration);
+    const choice = item.narration;
+    setNarrationChoice(narrationOptions
+      ? choice ? refreshNarrationChoice(narrationOptions, choice) : defaultNarration(narrationOptions)
+      : undefined);
   };
   const changeTrialNarration = async (item: QcRun, choice: QcNarrationChoice) => {
     setChangingNarration(true);
     setNarrationChangeError(undefined);
-    const result = await replaceQuickCreationTrialNarration(item.id, choice).finally(() => setChangingNarration(false));
+    const result = await replaceQuickCreationTrialNarration(item.id, narrationOptions ? refreshNarrationChoice(narrationOptions, choice) : choice).finally(() => setChangingNarration(false));
     if (result.success) {
       setRun(current => current?.id === item.id ? result.data : current);
       setTrialVoiceChoice(undefined);
@@ -281,6 +284,7 @@ export function QuickCreationAgentPage() {
     setPanel(null);
     setPane('chat');
     setRecentTab('mine');
+    if (narrationOptions) setNarrationChoice(defaultNarration(narrationOptions));
   };
 
   /* ---------- 附件 ---------- */
@@ -515,9 +519,10 @@ export function QuickCreationAgentPage() {
     askRef.current.focus({ preventScroll: true });
   }, [chatting]);
   const badge = run && view !== 'works' ? runBadge(run) : null;
+  const inCreationProject = Boolean(runId || view === 'works' || chatting);
   const header = (
     <header className={`flex min-h-14 shrink-0 items-center gap-2 px-2 py-2 md:gap-3 md:px-5 ${runId || view === 'works' ? 'border-b border-token-subtle' : ''}`}>
-      <button type="button" aria-label={fromHosting ? '返回网页托管' : fromVideos ? '返回视频库' : '返回百宝箱'} onClick={() => navigate(fromHosting ? '/web-pages' : fromVideos ? '/videos' : '/ai-toolbox')} className="qc-icon-btn"><ChevronLeft size={18} /></button>
+      <button type="button" aria-label={inCreationProject ? '返回快速创作首页' : fromHosting ? '返回网页托管' : fromVideos ? '返回视频库' : '返回百宝箱'} onClick={() => inCreationProject ? startNew() : navigate(fromHosting ? '/web-pages' : fromVideos ? '/videos' : '/ai-toolbox')} className="qc-icon-btn"><ChevronLeft size={18} /></button>
       <div className="min-w-0 flex-1">
         {runId && <div className="flex items-center gap-2">
           <span className="text-[11px] text-token-muted">快速创作</span>
@@ -775,7 +780,7 @@ export function QuickCreationAgentPage() {
             <div className="flex flex-wrap gap-2">
               {!approvalIssue?.notRetained && <Button size="sm" data-qc="trial-approve" disabled={approving || changingNarration}
                 onClick={() => void approveTrial(run)}>{approvalIssue ? '重试续做' : '满意，继续做完'}</Button>}
-              <Button size="sm" variant="secondary" data-qc="trial-revise" disabled={approving} onClick={() => reviseTrial(run)}>
+              <Button size="sm" variant="secondary" data-qc="trial-revise" disabled={approving} onClick={() => reviseRun(run)}>
                 {approvalIssue?.notRetained ? (run.attachments.some(item => item.status === 'ready') ? '回去用原稿重新开始' : '回去添加原稿') : '不满意，回去换风格或改要求'}
               </Button>
               {run.bundleUrl && narrationOptions && !trialVoiceChoice && <Button size="sm" variant="secondary" disabled={approving}
@@ -793,7 +798,7 @@ export function QuickCreationAgentPage() {
             </div>}
           </section>
         )}
-        {run.narrationError && <p role="status" className="text-xs text-token-secondary">{run.narrationError}</p>}
+        {run.narrationError && <div role="status" className="text-xs text-token-secondary"><p>所选配音未完成，当前可播放原音轨。</p><p>{run.narrationError}</p></div>}
         {run.trial?.status === 'approved' && run.status !== 'done' && <p className="m-0 text-xs" data-qc="trial-approved">试看已确认，接着做剩下的 {run.trial.restScenes} 幕。</p>}
         {run.status === 'done' && (
           <section className="qc-rise" data-qc="done-card">
@@ -822,25 +827,29 @@ export function QuickCreationAgentPage() {
                     : '发布后得到可分享的链接'}</span>
                 </div>
               )}
-              {run.publish.status === 'publishing' && <div className="flex h-9 items-center gap-2 text-[12.5px] text-token-secondary"><MapSpinner size={13} />正在上传到网页托管…</div>}
+              {run.publish.status === 'publishing' && <div className="flex h-9 items-center gap-2 text-[12.5px] text-token-secondary"><MapSpinner size={13} />正在保存到网页托管…</div>}
               {run.publish.status === 'failed' && (
                 <div className="rounded-[10px] border p-3" style={{ borderColor: 'var(--semantic-danger-border)', background: 'var(--semantic-danger-soft)' }} role="alert" data-qc="publish-failed">
-                  <div className="text-[13px] font-medium" style={{ color: 'var(--accent-fg-error)' }}>发布没有完成</div>
-                  <div className="mt-0.5 text-[12px] leading-5 text-token-secondary">{run.publish.error}。{run.kind === 'video' ? '成片' : '网页'}已保存在作品里，右边照常可看；重试只上传，不会重新生成。</div>
-                  <Button size="sm" variant="primary" className="mt-2.5 max-md:min-h-11" data-qc="publish-retry" onClick={() => void onPublish()}>重试发布</Button>
+                  <div className="text-[13px] font-medium" style={{ color: 'var(--accent-fg-error)' }}>网页托管未保存</div>
+                  <div className="mt-0.5 text-[12px] leading-5 text-token-secondary">{run.publish.error}。{run.kind === 'video' ? '成片' : '网页'}已保存在作品里，右边照常可看；可以单独重试保存。</div>
+                  <Button size="sm" variant="primary" className="mt-2.5 max-md:min-h-11" data-qc="publish-retry" onClick={() => void onPublish()}>重试保存</Button>
                 </div>
               )}
               {run.publish.status === 'done' && (
                 <div className="rounded-[10px] border p-3" style={{ borderColor: 'var(--semantic-success-border)', background: 'var(--semantic-success-soft)' }} data-qc="published">
                   <div className="flex items-center gap-2 text-[13px] font-medium text-token-primary">
-                    <Check size={15} className="shrink-0 text-[color:var(--accent-fg-success)]" aria-hidden />已发布到网页托管
+                    <Check size={15} className="shrink-0 text-[color:var(--accent-fg-success)]" aria-hidden />已保存到网页托管
                   </div>
-                  <div className="mt-0.5 truncate pl-[23px] text-[12px] text-token-secondary">{run.publish.siteTitle} · 拿到链接的人都能打开</div>
+                  <div className="mt-0.5 truncate pl-[23px] text-[12px] text-token-secondary">{run.publish.siteTitle}</div>
                   <Button size="sm" variant="secondary" className="ml-[23px] mt-2.5 max-md:min-h-11" data-qc="open-hosting" onClick={() => navigate(`/web-pages?focusSite=${encodeURIComponent(run.publish.siteId ?? '')}`)}>
                     <ExternalLink size={13} />在网页托管中查看
                   </Button>
                 </div>
               )}
+            </div>}
+            {run.isOwner !== false && <div className="mt-3 flex flex-wrap items-center gap-2">
+              <Button size="sm" variant="secondary" data-qc="edit-new-version" onClick={() => reviseRun(run)}>编辑新版本</Button>
+              <span className="text-xs text-token-muted">原成品会保留</span>
             </div>}
             {run.bundleUrl && run.isOwner !== false && <BrowserExport key={run.id} run={run} />}
           </section>

@@ -37,10 +37,16 @@ public sealed class SpeechGenerationService(
     public async Task<List<AvailableModelPool>> GetModelPoolsAsync()
         => await gateway.GetAvailablePoolsAsync(AppCallerRegistry.McpSpeech.Synthesize, ModelTypes.Tts, CancellationToken.None);
 
-    internal async Task<SpeechProfile?> GetQuickCreationProfileAsync(string? profileId = null)
-        => (await GetSettingsAsync()).Profiles.Where(p => p.Enabled && p.Protocol == "doubao-tts"
+    internal async Task<IReadOnlyList<SpeechProfile>> GetQuickCreationProfilesAsync()
+        => SelectQuickCreationProfiles((await GetSettingsAsync()).Profiles);
+
+    internal static IReadOnlyList<SpeechProfile> SelectQuickCreationProfiles(IEnumerable<SpeechProfile> profiles)
+        => profiles.Where(p => p.Enabled && p.Protocol == "doubao-tts"
                 && (p.Formats.Contains("pcm") || p.Formats.Contains("mp3")))
-            .OrderByDescending(p => p.IsDefault).FirstOrDefault(p => profileId == null || p.Id == profileId);
+            .OrderByDescending(p => p.IsDefault).ToArray();
+
+    internal async Task<SpeechProfile?> GetQuickCreationProfileAsync(string? profileId = null)
+        => (await GetQuickCreationProfilesAsync()).FirstOrDefault(p => profileId == null || p.Id == profileId);
 
     internal async Task<(List<byte[]> Clips, string Format, List<string> LogIds)> SynthesizeNarrationAsync(
         string owner, string businessId, QuickCreationNarrationChoice choice, IReadOnlyList<string> lines, CancellationToken ct)

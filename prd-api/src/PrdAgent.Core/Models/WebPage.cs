@@ -37,6 +37,9 @@ public class HostedSite
     /// <summary>来源引用（如 workflowExecutionId）</summary>
     public string? SourceRef { get; set; }
 
+    [BsonIgnore]
+    public bool IsCodeVideo => SourceRef?.StartsWith("code-film:", StringComparison.Ordinal) == true;
+
     /// <summary>最近一次内容重传的幂等引用；普通重传会清空。</summary>
     [JsonIgnore]
     public string? LastReuploadRef { get; set; }

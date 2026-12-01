@@ -498,7 +498,7 @@ public sealed partial class DesignArtifactsController
                     ownerName, mine, durationSec = run.QuickCreationNarrationMix?.DurationSec ?? run.QuickCreationMedia?.DurationSec,
                     templateName = template?.Name, posterUrl = template?.PosterUrl, homeAt = run.QuickCreationVideoHomeAt,
                     publishStatus = run.QuickCreationPublishedAt.HasValue || run.QuickCreationVideoHomeAt.HasValue ? "done" : "none",
-                    siteId = run.QuickCreationPublishedSiteId, run.UpdatedAt,
+                    siteId = hostedSiteId, run.UpdatedAt,
                 });
                 if (result.Count == pageSize) break;
             }
@@ -675,17 +675,11 @@ public sealed partial class DesignArtifactsController
         var siteId = run.ArtifactSiteId;
         if (run.QuickCreation?.BrowserFilm == true)
         {
-            await using var lease = await VideoAssetMutationLease.AcquireAsync(_db, "quick-creation-publish:" + run.Id, ct);
-            var sourceRef = "code-film:" + run.Id;
-            var site = await _db.HostedSites.Find(row => row.OwnerUserId == run.UserId && row.SourceRef == sourceRef).FirstOrDefaultAsync(ct);
-            if (site == null)
-            {
-                var bytes = await narration.ReadPlaybackAsync(run, broker, ct);
-                var zip = QuickCreationBrowserPlayback.BuildPublishedZip(run.Title, bytes);
-                site = await _sites.CreateFromZipAsync(run.UserId, zip, run.Title, null, null, null, "html",
-                    CancellationToken.None, sourceRef: sourceRef);
-            }
-            siteId = site.Id;
+            var logger = HttpContext.RequestServices.GetRequiredService<ILogger<QuickCreationHostingWorker>>();
+            if (!await QuickCreationHostingWorker.SaveBrowserFilmAsync(_db, run, _sites, broker, narration, logger, ct))
+                return StatusCode(503, ApiResponse<object>.Fail("QUICK_CREATION_HOSTING_FAILED", "成片可播放，网页托管保存失败。可单独重试保存"));
+            var savedRun = await FindOwnedQuickRunAsync(run.Id, ct) ?? run;
+            return Ok(ApiResponse<object>.Ok(await ToQuickRunAsync(savedRun, ct)));
         }
         else if (run.ArtifactType == DesignArtifactTypes.CodeFilm)
         {
@@ -726,7 +720,8 @@ public sealed partial class DesignArtifactsController
         var resumeFrom = resume ? run.Id : null;
         var already = await _db.DesignArtifactRuns.Find(row => row.UserId == run.UserId
                 && row.QuickCreation != null && row.RetryOfRunId == run.Id && row.DeploymentSlug == DeploymentScope.Current
-                && row.ResumeFilmFromRunId == resumeFrom && row.RetryFilmSceneIndex == retryFilmScene)
+                && row.ResumeFilmFromRunId == resumeFrom && row.RetryFilmSceneIndex == retryFilmScene
+                && row.Status != RunStatuses.Error && row.Status != RunStatuses.Cancelled)
             .SortByDescending(row => row.CreatedAt).FirstOrDefaultAsync(ct);
         if (already != null) return Accepted(ApiResponse<object>.Ok(await ToQuickRunAsync(already, ct)));
         if (resume)
@@ -877,17 +872,27 @@ public sealed partial class DesignArtifactsController
         if (checkpoint is { NarrationClips: > 0 }) saved.Add($"已生成的 {checkpoint.NarrationClips} 段配音");
         var timedOut = run.RuntimeFailure?.Code == "open_design_run_timeout";
         var incompleteScene = timedOut ? null : checkpoint?.IncompleteScene;
+        var hostedSiteId = run.QuickCreationPublishedSiteId
+            ?? (status == "done" && run.ArtifactType == DesignArtifactTypes.WebPage ? run.ArtifactSiteId : null);
+        var failureCode = run.RuntimeFailure?.Code;
         object? failure = status == "failed" ? new
         {
             stageKey = incompleteScene.HasValue ? "scene" : run.PhaseCode,
             unitIndex = incompleteScene,
             completedScenes = checkpoint?.CompletedScenes,
             message = run.Status == RunStatuses.Cancelled ? "任务已停止，稿件和要求仍可回看"
-                : timedOut ? "生成超时，已停止"
+                : timedOut ? "生成在规定时间内没有交付成品。可用原稿重新排队"
+                : run.PhaseCode == DesignArtifactPhaseCodes.Interrupted ? "生成服务中途失去连接，稿件和要求仍保留"
+                : failureCode is "design_output_missing" or "design_output_invalid" ? "生成后没有收到可用的成品。可用原稿重新排队"
+                : failureCode is "workspace_runtime_unavailable" or "open_design_not_ready" or "workspace_container_start_failed"
+                    ? "生成服务当时没有就绪，请稍后用原稿重试"
+                : failureCode is "workspace_package_invalid" or "workspace_package_hash_mismatch" or "workspace_commit_invalid_response"
+                    ? "取回成品时校验没有通过。可用原稿重新排队"
                 : run.RuntimeFailure?.Code == "code_film_checkpoint_unavailable" ? "没能取回上次保留的分镜或配音"
                 : run.RuntimeFailure?.Code == "code_film_checkpoint_changed" ? "这次恢复改动了已完成的部分，原检查点仍保留"
                 : incompleteScene.HasValue ? $"第 {incompleteScene} 幕没有完成"
-                : "这次没有生成完，原稿和要求已保存",
+                : failureCode != null ? "生成服务没有完成这次任务。可用原稿重试，连续失败时可提供本次任务链接供排查"
+                : "任务未完成，系统未能确认原因。稿件仍保留，可用原稿重新排队",
             saved,
             actions = run.Status != RunStatuses.Error ? Array.Empty<string>()
                 : incompleteScene.HasValue ? new[] { "retry-unit", "requeue" }
@@ -929,7 +934,16 @@ public sealed partial class DesignArtifactsController
                 ? new { url = $"/api/design-artifacts/runs/{run.Id}/film.mp4", mime = "video/mp4" } : null,
             previewSiteId = run.ArtifactType == DesignArtifactTypes.WebPage ? run.ArtifactSiteId : null,
             previewHtml = run.ArtifactType == DesignArtifactTypes.WebPage && run.ArtifactSiteId == null ? run.LatestPreviewHtml : null,
-            publish = new { status = run.QuickCreationPublishedAt.HasValue ? "done" : "none", siteId = run.QuickCreationPublishedSiteId,
+            publish = new
+            {
+                status = hostedSiteId != null ? "done" : run.QuickCreationHostingStatus switch
+                {
+                    QuickCreationHostingWorker.Pending => "publishing",
+                    QuickCreationHostingWorker.Failed => "failed",
+                    _ => "none",
+                },
+                error = run.QuickCreationHostingStatus == QuickCreationHostingWorker.Failed ? "网页托管没有保存成功" : null,
+                siteId = run.QuickCreationPublishedSiteId,
                 siteTitle = run.Title, at = run.QuickCreationPublishedAt },
             run.CreatedAt, run.UpdatedAt,
         };

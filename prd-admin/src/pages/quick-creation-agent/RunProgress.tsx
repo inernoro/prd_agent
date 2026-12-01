@@ -147,7 +147,7 @@ export function stageName(kind: OutputKind, key?: string) {
 
 export function RunProgress({ run }: { run: QcRun }) {
   const finished = run.status === 'done' || run.status === 'trial-ready';
-  const completionLabel = run.status === 'trial-ready' ? '试看已完成' : '全部完成';
+  const completionLabel = run.status === 'trial-ready' ? '试看已完成' : run.narrationError ? '成片可播放' : '全部完成';
   const finishedTime = run.elapsedSec > 0 ? `用时 ${formatDuration(run.elapsedSec)}` : undefined;
   const failed = run.status === 'failed';
   const [showSteps, setShowSteps] = useState(false);
@@ -168,7 +168,7 @@ export function RunProgress({ run }: { run: QcRun }) {
   }
 
   const name = stageName(run.kind, current?.key);
-  const title = finished ? completionLabel : failed ? (current ? `停在${name}` : '生成暂停') : `正在${name}`;
+  const title = finished ? completionLabel : failed ? (current?.key === 'interrupted' ? '生成中断' : current ? `停在${name}` : '生成暂停') : `正在${name}`;
   const currentScene = run.scenes?.find(scene => scene.status === 'voicing' || scene.status === 'drawing');
   const detail = currentScene
     ? currentScene.status === 'voicing' ? `正在为第 ${currentScene.index} / ${run.scenes?.length} 幕配旁白` : `正在绘制第 ${currentScene.index} / ${run.scenes?.length} 幕`

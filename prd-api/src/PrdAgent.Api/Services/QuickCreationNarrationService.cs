@@ -17,13 +17,24 @@ public sealed class QuickCreationNarrationService(
     private static readonly JsonSerializerOptions Json = QuickCreationBrowserPlayback.CompactJsonOptions;
     private static readonly string SampleText = "大家好，接下来用一个简短的故事，和你一起了解今天的重点。";
 
+    private const string RecommendedVoiceId = "zh_female_wanwanxiaohe_moon_bigtts";
+
     public async Task<object?> GetOptionsAsync()
     {
-        var profile = await speech.GetQuickCreationProfileAsync();
-        return profile == null ? null : new
+        var profiles = (await speech.GetQuickCreationProfilesAsync()).Select(profile => new
         {
-            profileId = profile.Id, profileRevision = profile.Revision, profile.DefaultVoiceId,
-            profile.MinSpeed, profile.MaxSpeed, voices = profile.Voices.Select(voice => new { voice.Id, voice.Name }),
+            profileId = profile.Id, profileRevision = profile.Revision, profileName = profile.Name, profile.DefaultVoiceId,
+            profile.MinSpeed, profile.MaxSpeed,
+            voices = profile.Voices.OrderByDescending(voice => voice.Id == RecommendedVoiceId).Select(voice => new
+            {
+                voice.Id, voice.Name, recommended = voice.Id == RecommendedVoiceId,
+            }).ToArray(),
+        }).ToArray();
+        if (profiles.FirstOrDefault() is not { } selected) return null;
+        return new
+        {
+            selected.profileId, selected.profileRevision, selected.profileName, selected.DefaultVoiceId,
+            selected.MinSpeed, selected.MaxSpeed, selected.voices, profiles,
         };
     }
 
@@ -38,6 +49,7 @@ public sealed class QuickCreationNarrationService(
         var options = SpeechCapabilityPolicy.ResolveOptions(profile, new SpeechOptions
         {
             ProfileRevision = request?.ProfileRevision, VoiceId = request?.VoiceId, Speed = request?.Speed,
+            Format = profile.Formats.Contains("pcm") ? "pcm" : "mp3",
         });
         var voice = profile.Voices.Single(item => item.Id == options.VoiceId);
         return new(profile.Id, profile.Revision, voice.Id, voice.Name, options.Speed!.Value);
