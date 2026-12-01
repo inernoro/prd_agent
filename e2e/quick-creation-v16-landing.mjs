@@ -198,6 +198,62 @@ try {
       await shot(page, `${surface}-failed`);
     } finally { await page.close(); }
   }
+  const projectPage = await browser.newPage({ storageState: sessionState, viewport: { width: 1440, height: 900 } });
+  try {
+    await projectPage.goto(safeURL(completeId));
+    await expect(projectPage.locator('[data-qc-ready=run-done]')).toBeVisible({ timeout: 40_000 });
+    const retained = await projectPage.request.get(`${origin}/api/quick-creation/runs/${completeId}`, {
+      headers: { Authorization: 'Bearer ' + accessToken, 'X-Client': 'admin' },
+    });
+    assert.equal(retained.status(), 200);
+    const item = (await retained.json()).data;
+    assert.ok(item.attachments.length > 0, 'Use the retained work with its original document');
+
+    await projectPage.getByRole('button', { name: '在作品广场查看', exact: true }).click();
+    await expect(projectPage).toHaveURL(`${origin}/showcase?type=video`);
+    await projectPage.getByPlaceholder('搜索作品...').fill(item.title);
+    const squareCard = projectPage.locator(`[data-video-shelf=showcase] [data-video-card="${completeId}"]`);
+    await expect(squareCard).toBeVisible({ timeout: 25_000 });
+    await squareCard.click();
+    const player = projectPage.getByRole('dialog').frameLocator('iframe');
+    await expect(player.locator('#play-film')).toBeVisible({ timeout: 30_000 });
+    await player.locator('#play-film').click();
+    await expect.poll(() => player.locator('audio').evaluate(element => element.currentTime)).toBeGreaterThan(0.2);
+    await shot(projectPage, 'showcase-retained-video');
+    rows.push({ surface: 'showcase', run: completeId, playsExistingVideo: true });
+
+    await projectPage.goto(safeURL(completeId));
+    await projectPage.getByRole('button', { name: '编辑新版本', exact: true }).click();
+    await expect(projectPage).toHaveURL(`${origin}/quick-creation-agent?from=web-pages`);
+    await expect(projectPage.locator('[data-qc=attachment-tray]')).toHaveAttribute('data-count', String(item.attachments.length));
+    await expect(projectPage.locator('[data-qc=style-chip]')).toHaveAttribute('data-template', item.templateId);
+    await expect(projectPage.locator('#qc-ask')).toHaveValue(item.briefUserRequests ?? item.ask ?? '');
+    await projectPage.locator('[data-qc=output-chip]').click();
+    const voice = projectPage.locator('[data-qc=narration-settings]');
+    await expect(voice.locator('select option')).toHaveCount(8);
+    await expect(voice.getByRole('option', { name: /湾湾小何/ })).toHaveCount(1);
+    await expect(voice.getByRole('slider')).toBeVisible();
+    await expect(voice.getByRole('button', { name: '试听', exact: true })).toBeEnabled();
+    await shot(projectPage, 'edit-retains-settings');
+    rows.push({ surface: 'edit-existing', run: completeId, attachments: item.attachments.length, style: item.templateId,
+      requestsRetained: true, availableVoiceChoices: 8 });
+
+    await projectPage.goto(safeURL(completeId));
+    await expect(projectPage.locator('[data-qc-ready=run-done]')).toBeVisible();
+    await projectPage.getByRole('button', { name: '返回快速创作首页', exact: true }).click();
+    await expect(projectPage).toHaveURL(`${origin}/quick-creation-agent?from=web-pages`);
+    await expect(projectPage.locator('[data-qc=landing]')).toBeVisible();
+    await expect.poll(() => projectPage.locator('.qc-landing-background').evaluate(image => image.complete && image.naturalWidth > 0)).toBe(true);
+    const generate = projectPage.locator('[data-qc=submit]');
+    await expect(generate).toBeDisabled();
+    await expect(generate).toHaveAttribute('data-block-reason', /稿件|想做什么/);
+    await shot(projectPage, 'return-to-creation-home');
+    rows.push({ surface: 'return-to-creation-home', run: completeId, keepsEntry: true, backgroundLoaded: true, emptyReasonVisible: true });
+  } catch (error) {
+    failures.push(error);
+    rows.push({ surface: 'retained-creation-journey', failure: error.message.split('\n').slice(0, 8).join('\n') });
+    await shot(projectPage, 'retained-creation-journey-failed');
+  } finally { await projectPage.close(); }
   if (failures.length) throw new AggregateError(failures, `${failures.length} cloud playback scenario(s) failed`);
 } finally {
   await writeFile(join(out, 'result.json'), JSON.stringify({ commit, origin, rows }, null, 2));
