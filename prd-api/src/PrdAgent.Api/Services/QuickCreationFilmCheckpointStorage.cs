@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using System.Text.Json;
 using Microsoft.AspNetCore.DataProtection;
 using MongoDB.Driver;
 using PrdAgent.Core.Models;
@@ -27,9 +28,8 @@ public sealed class QuickCreationFilmCheckpointStorage(MongoDbContext db, IAsset
         OpenDesignServiceArtifactExecutor.FilmProjectCheckpointSummary summary, DateTime capturedAt, CancellationToken ct)
     {
         if (run.BrowserFilmCheckpoint?.ContentSha256 == sha256) return;
-        var encrypted = Protector(run).Protect(bytes);
-        var saved = await storage.SaveAsync(encrypted, "application/octet-stream", ct, AppDomainPaths.DomainWebHosting,
-            AppDomainPaths.TypeBin, extensionHint: ".bin");
+        var encrypted = JsonSerializer.SerializeToUtf8Bytes(Protector(run).Protect(bytes));
+        var saved = await DesignArtifactWorkspaceBroker.SaveWorkspaceMetadataAsync(storage, encrypted, "film-project.json", ct);
         if (string.IsNullOrEmpty(saved.Key)) throw new InvalidDataException("Film checkpoint storage returned no asset key");
         var entry = new QuickCreationFilmCheckpoint(saved.Key, sha256, capturedAt,
             summary.CompletedScenes, summary.NarrationClips, summary.IncompleteScene);
@@ -49,7 +49,11 @@ public sealed class QuickCreationFilmCheckpointStorage(MongoDbContext db, IAsset
         if (Available(run) is not { } checkpoint) return null;
         var stored = await storage.TryDownloadBytesAsync(checkpoint.AssetKey, ct);
         if (stored is null) return null;
-        var bytes = Protector(run).Unprotect(stored);
+        // Earlier previews stored the protected payload as a raw binary object.
+        var encrypted = checkpoint.AssetKey.EndsWith(".json", StringComparison.OrdinalIgnoreCase)
+            ? JsonSerializer.Deserialize<byte[]>(stored) : stored;
+        if (encrypted is null) return null;
+        var bytes = Protector(run).Unprotect(encrypted);
         return bytes.Length <= MaxSnapshotBytes && string.Equals(Convert.ToHexString(SHA256.HashData(bytes)),
             checkpoint.ContentSha256, StringComparison.OrdinalIgnoreCase) ? bytes : null;
     }
