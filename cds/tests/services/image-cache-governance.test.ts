@@ -79,6 +79,28 @@ else:sys.exit(2)
   return { root, request, image, born, reconcile, save, values, calls };
 }
 describe('image ID governance native protocol with a simulated Docker CLI', () => {
+  it('accepts a socket-activated daemon only when dockerd holds the exact kernel listener', () => {
+    const f = fixture();
+    const proc = path.join(f.root, 'proc');
+    const endpoint = path.join(f.root, 'docker.sock');
+    const table = path.join(proc, 'net', 'unix');
+    const processFd = path.join(proc, '123', 'fd', '4');
+    fs.mkdirSync(path.dirname(table), { recursive: true });
+    fs.mkdirSync(path.dirname(processFd), { recursive: true });
+    fs.symlinkSync('/usr/bin/dockerd (deleted)', path.join(proc, '123', 'exe'));
+    fs.symlinkSync('socket:[901]', processFd);
+    const program = IMAGE_CACHE_PROGRAM.replace('def docker_summary(endpoint):', `
+print(json.dumps({'verified':local_docker_listener(${JSON.stringify(endpoint)},1,pathlib.Path(${JSON.stringify(proc)}))}))
+sys.exit(0)
+def docker_summary(endpoint):`);
+    const check = () => f.request({}, undefined, program).verified;
+    fs.writeFileSync(table, `0: 2 0 00010000 0001 01 900 ${endpoint}\n`);
+    expect(check()).toBe(false);
+    fs.writeFileSync(table, `0: 2 0 00010000 0001 01 901 ${endpoint}\n`);
+    expect(check()).toBe(true);
+    fs.appendFileSync(table, `0: 2 0 00010000 0001 01 902 ${endpoint}\n`);
+    expect(check()).toBe(false);
+  });
   it('settles only local pre-boot bytes after a verified host reboot and keeps their image references', () => {
     const f = fixture();
     const boot = now - 2_000_000;
