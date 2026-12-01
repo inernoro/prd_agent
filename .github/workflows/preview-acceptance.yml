@@ -53,6 +53,10 @@ on:
         description: Exact cloud OpenDesign image SHA for the retained ADR export diagnostic
         required: false
         default: ''
+      quick_creation_verify_report:
+        description: 在云端打开 V16 已归档报告并检查证据定位
+        type: boolean
+        default: false
       perf_ref:
         description: '隔离性能回归的候选提交或 ref；留空跳过，不接受 URL'
         required: false
@@ -72,6 +76,34 @@ env:
   PNPM_VERSION: '9'
 
 jobs:
+  quick-creation-report:
+    name: V16 CDS 验收报告打开校验
+    if: github.event_name == 'workflow_dispatch' && inputs.quick_creation_verify_report
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: ${{ env.PNPM_VERSION }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - name: Prepare Chromium in the cloud
+        run: |
+          pnpm -C e2e install --frozen-lockfile
+          pnpm -C e2e exec playwright install --with-deps chromium
+      - name: Open the archived CDS report and follow its evidence links
+        env:
+          CDS_HOST: https://cds.miduo.org
+          AI_ACCESS_KEY: ${{ secrets.AI_ACCESS_KEY }}
+        working-directory: e2e
+        run: |
+          export PWPATH="$(node -p 'require.resolve("playwright", { paths: [require.resolve("@playwright/test")] })')"
+          node ../.claude/skills/create-visual-test-to-kb/scripts/verify-open.mjs \
+            'https://cds.miduo.org/reports?project=prd-agent&folder=2fc82d31fbc44a638c766e01ddf43054&report=dc80ecab7ec44384adb0716f35b4dc90' \
+            '快速创作 V16 存量播放与续做' 4
+
   performance-isolated:
     name: MAP Performance (Isolated)
     if: github.event_name == 'push' || github.event_name == 'pull_request' || github.event.inputs.perf_ref != ''

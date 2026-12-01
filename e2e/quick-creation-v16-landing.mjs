@@ -223,8 +223,12 @@ try {
     await squareCard.click();
     const player = projectPage.getByRole('dialog').frameLocator('iframe');
     await expect(player.locator('#play-film')).toBeVisible({ timeout: 30_000 });
+    await expect.poll(() => player.locator('#film-cover').evaluate(image => image.complete && image.naturalWidth > 0)).toBe(true);
+    await shot(projectPage, 'showcase-retained-cover');
     await player.locator('#play-film').click();
     await expect.poll(() => player.locator('audio').evaluate(element => element.currentTime)).toBeGreaterThan(0.2);
+    await player.getByRole('button', { name: '下一幕' }).click();
+    await expect.poll(() => player.locator('audio').evaluate(element => element.currentTime)).toBeGreaterThan(1);
     await shot(projectPage, 'showcase-retained-video');
     rows.push({ surface: 'showcase', run: completeId, playsExistingVideo: true, dismissedGuide });
 
