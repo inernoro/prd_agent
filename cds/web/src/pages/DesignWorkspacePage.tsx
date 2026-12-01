@@ -57,7 +57,7 @@ export function DesignWorkspacePage() {
   const [upload, setUpload] = useState(false);
   const [assignReviewers, setAssignReviewers] = useState<string>();
   const [extract, setExtract] = useState(false);
-  const [freezeTarget, setFreezeTarget] = useState<{ id: string; version: number }>();
+  const [freezeTarget, setFreezeTarget] = useState<{ id: string; version: number; expectedUpgradeId?: string }>();
   const [freezeReason, setFreezeReason] = useState('');
   const [cancelUpgrade, setCancelUpgrade] = useState<{ id: string; entryId: string }>();
   const [cancelReason, setCancelReason] = useState('');
@@ -122,6 +122,7 @@ export function DesignWorkspacePage() {
     return () => window.clearTimeout(timer);
   }, [version?.handoff?.status, refreshWorkspace, reload]);
   const canFreeze = permissions?.review && (!entry?.reviewers?.length || entry.reviewers.some(reviewer => reviewer.id === permissions.actorId));
+  const canSwitch = canFreeze || permissions?.implementation;
   const canUnfreeze = permissions?.review && (permissions.steward || canFreeze);
   const activeUpgrade = entry?.upgrade?.status === 'active' ? entry.upgrade : undefined;
   const versionGap = entry?.versionGap;
@@ -131,7 +132,10 @@ export function DesignWorkspacePage() {
   const linkedUnfreeze = draftVisible && canUnfreeze && panel === 'unfreeze' && entry && entry.frozen === requestedBaseline
     ? { id: entry.id, version: requestedBaseline } : undefined;
   const unfreeze = unfreezeTarget ?? linkedUnfreeze;
-  const freeze = freezeTarget ?? (draftVisible && panel === 'freeze' && entry && version ? { id: entry.id, version: version.version } : undefined);
+  const freeze: typeof freezeTarget = freezeTarget ?? (draftVisible && panel === 'freeze' && entry && version
+    ? { id: entry.id, version: version.version } : undefined);
+  const fromUpgradeId = freeze?.expectedUpgradeId;
+  const canEditBaseline = fromUpgradeId ? canSwitch && activeUpgrade?.id === fromUpgradeId : canFreeze && !activeUpgrade;
   const showCandidates = draftVisible && permissions?.review && entry?.frozen === version?.version
     && (extract || (panel === 'framework-candidates' && (!versionParam || Number(versionParam) === version?.version)));
   const canAssign = permissions?.write && entry && (permissions.steward || latestDesign(entry).publisher.id === permissions.actorId);
@@ -324,10 +328,15 @@ export function DesignWorkspacePage() {
       if (response.projectId !== project) throw new Error('操作回执与当前项目不符');
       pending.current = undefined;
       setNotice(type === 'reference.generate' ? '已提交补图，请在画廊查看进度。'
-        : type === 'handoff.check' ? '已提交交接检查。' : '操作已保存');
+        : type === 'handoff.check' ? '已提交交接检查。'
+        : type === 'implementation.switch' ? `已改为实施 V${fields.version}` : '操作已保存');
       if (type !== 'reference.generate') refreshWorkspace();
       return true;
-    } catch (error) { setIssue(error instanceof Error ? error.message : '未能保存操作，请重试'); return false; }
+    } catch (error) {
+      setIssue(error instanceof Error ? error.message : '未能保存操作，请重试');
+      if (type === 'implementation.switch') refreshWorkspace();
+      return false;
+    }
     finally { writing.current = false; setBusy(false); }
   };
 
@@ -382,14 +391,19 @@ export function DesignWorkspacePage() {
     actorId: permissions?.actorId ?? '', steward: Boolean(permissions?.steward), commandBusy: busy,
     selectedTheme: canvasTheme, onThemeChange: setCanvasTheme, onThumbnailsUpdated: refreshWorkspace, revision: reload,
   };
+  const switchFrom = activeUpgrade && canSwitch && tab === 'delivery' && !comparing && version && activeUpgrade.targetVersion !== version.version
+    ? activeUpgrade : undefined;
   const draftActions = entry && version && <div className="dw-tools dw-draft-actions">
     <select className="dw-version-select" value={version.version} aria-label="稿件版本" disabled={comparing}
       title={comparing ? '对比时请在画布选择左右版本' : undefined}
       onChange={event => onChange({ version: event.target.value, screen: '', compareFrom: '', from: '', run: '', panel: '',
         ...deliveryQuery, ...(fullView === 'need' || fullView === 'notes' ? { full: fullView } : {}) })}>
       {[...entry.versions].reverse().map(row => {
-        const label = `V${row.version}${row.version === currentVersion ? ' · 最新' : ''}${entry.frozen === row.version ? ' · 实施基线'
-          : row.version === version.version && entry.frozen !== undefined ? ` · 基线 V${entry.frozen}` : ''}`;
+        const implementation = activeUpgrade?.targetVersion === row.version ? ' · 正在实施'
+          : entry.frozen === row.version ? ' · 实施基线'
+          : row.version === version.version && entry.frozen !== undefined
+            ? ` · ${activeUpgrade ? '实施' : '基线'} V${entry.frozen}` : '';
+        const label = `V${row.version}${row.version === currentVersion ? ' · 最新' : ''}${implementation}`;
         return <option key={row.version} value={row.version}>{label}</option>;
       })}
     </select>
@@ -404,12 +418,11 @@ export function DesignWorkspacePage() {
           <dt>稿件</dt><dd>{version.title}</dd>
           <dt>发布</dt><dd>{designPublisherLabel(version.publisher.label)}</dd>
           <dt>来源</dt><dd><code>{version.sourceCommit.slice(0, 12)}</code> · {designSourceNames[version.sourceVerification ?? 'declared']}</dd>
-          <dt>基线</dt><dd>{entry.frozen === undefined ? '尚未定稿' : `实施基线 V${entry.frozen}`}。同一稿件可以继续发布新版本。</dd>
+          <dt>{activeUpgrade ? '实施' : '基线'}</dt><dd>{activeUpgrade ? `正在实施 V${activeUpgrade.targetVersion}`
+            : entry.frozen === undefined ? '尚未定稿' : `实施基线 V${entry.frozen}`}</dd>
           <dt>已实现</dt><dd>{entry.implementedVersion === undefined ? '待首次签收' : `V${entry.implementedVersion}`}
             {versionGap?.direction === 'behind' && ` · 落后 ${versionGap.count} 版`}
             {versionGap?.direction === 'ahead' && ` · 待回退 ${versionGap.count} 版`}</dd>
-          {activeUpgrade && <><dt>升级</dt><dd>目标已锁定为 V{activeUpgrade.targetVersion}
-            {activeUpgrade.fromVersion !== undefined && ` · 自 V${activeUpgrade.fromVersion} 开始`}</dd></>}
           <dt>需求</dt><dd>{draftRequirement
             ? <button className="ep-link" type="button" onClick={event => openFull('need', undefined, event.currentTarget)}>查看来源需求</button> : '无交接记录'}</dd>
           <dt>框架</dt><dd>{version.framework ? <Link className="ep-link" to={frameworkVersionPath(project, version)}>
@@ -457,11 +470,23 @@ export function DesignWorkspacePage() {
     </div>
     <div className="dw-draft-tabbar">
       {summaryTabLinks}
-      {!guidedDelivery && entry.implementedVersion !== undefined &&
+      {(switchFrom || !guidedDelivery && entry.implementedVersion !== undefined) &&
         <div className="dw-implementation-mark" aria-label="实现进度">
-          <span>已实现 V{entry.implementedVersion}</span>
-          {versionGap?.direction === 'behind' && <span data-gap="behind">落后 {versionGap.count} 版</span>}
-          {versionGap?.direction === 'ahead' && <span data-gap="ahead">待回退 {versionGap.count} 版</span>}
+          {switchFrom && (handoffBlocks
+            ? <button className="ep-button dw-switch-implementation" type="button" title={`V${version.version} 通过交接检查后可开始实施`}
+              onClick={event => openFull('delivery', { part: 'handoff' }, event.currentTarget)}>查看交接检查</button>
+            : <button className="ep-button dw-switch-implementation" type="button" disabled={busy} data-action="switch-upgrade"
+              title={`结束 V${switchFrom.targetVersion} 的实施轮次，保留已有验收记录`}
+              onClick={() => {
+                if (version.version !== currentVersion) {
+                  setFreezeTarget({ id: entry.id, version: version.version, expectedUpgradeId: switchFrom.id });
+                } else {
+                  void command('implementation.switch', { designId: entry.id, version: version.version, expectedUpgradeId: switchFrom.id });
+                }
+              }}>{busy ? '正在保存' : `改为实施 V${version.version}`}</button>)}
+          {entry.implementedVersion !== undefined && <span>已实现 V{entry.implementedVersion}</span>}
+          {!switchFrom && versionGap?.direction === 'behind' && <span data-gap="behind">落后 {versionGap.count} 版</span>}
+          {!switchFrom && versionGap?.direction === 'ahead' && <span data-gap="ahead">待回退 {versionGap.count} 版</span>}
         </div>}
     </div>
   </header>;
@@ -618,25 +643,30 @@ export function DesignWorkspacePage() {
     </DialogContent></Dialog>}
     {showCandidates && entry && version && workspace && <ExtractFramework key={`${entry.id}/${version.version}`} entry={entry} version={version} workspace={workspace} command={command}
       busy={busy} issue={issue} close={() => { setIssue(''); setExtract(false); dismissPanel('framework-candidates'); }} />}
-    {draftVisible && canFreeze && !handoffBlocks && !activeUpgrade && entry && version && freeze?.id === entry.id && freeze.version === version.version
+    {draftVisible && canEditBaseline && !handoffBlocks && entry && version && freeze?.id === entry.id && freeze.version === version.version
       && entry.frozen !== version.version && <Dialog open onOpenChange={open => { if (!open && !busy) closeFreeze(); }}>
       <DialogContent className="dw-modal dw-surface" data-design-panel="freeze">
-        <DialogTitle>将 V{version.version} 定为实施基线</DialogTitle>
-        <DialogDescription>{entry.frozen === undefined ? '实现方将以此版本作为对照。' : `实施基线将从 V${entry.frozen} 移到 V${version.version}。`}</DialogDescription>
-        <ul className="dw-consequences">
+        <DialogTitle>{fromUpgradeId ? `改为实施 V${version.version}` : `将 V${version.version} 定为实施基线`}</DialogTitle>
+        <DialogDescription>{fromUpgradeId ? `结束 V${activeUpgrade?.targetVersion} 的实施轮次，保留已有验收记录。`
+          : entry.frozen === undefined ? '实现方将以此版本作为对照。' : `实施基线将从 V${entry.frozen} 移到 V${version.version}。`}</DialogDescription>
+        {!fromUpgradeId && <ul className="dw-consequences">
           <li>原基线的验收和签收继续保留在原版本。</li>
           <li>本次定稿会记入稿件记录，保留操作者和时间。</li>
           <li>同一稿件可继续续版，续版不会移动实施基线。</li>
-        </ul>
-        {version.version !== currentVersion && <label>选择历史版本的理由
+        </ul>}
+        {(fromUpgradeId || version.version !== currentVersion) && <label>选择历史版本的理由
           <textarea value={freezeReason} required maxLength={1000} onChange={event => setFreezeReason(event.target.value)} />
         </label>}
         <footer className="dw-row">
           <button className="ep-button" type="button" disabled={busy} onClick={closeFreeze}>取消</button>
-          <button className="ep-button ep-button--primary" type="button" disabled={busy || version.version !== currentVersion && !freezeReason.trim()} onClick={async () => {
-            if (await command('design.freeze', { designId: entry.id, version: version.version, expectedBaseline: entry.frozen ?? null,
-              ...(freezeReason.trim() ? { reason: freezeReason.trim() } : {}) })) closeFreeze();
-          }}>确认实施基线</button>
+          <button className="ep-button ep-button--primary" type="button" disabled={busy || Boolean(fromUpgradeId || version.version !== currentVersion) && !freezeReason.trim()} onClick={async () => {
+            const selection = { designId: entry.id, version: version.version };
+            const reason = freezeReason.trim();
+            const saved = fromUpgradeId
+              ? await command('implementation.switch', { ...selection, expectedUpgradeId: fromUpgradeId, reason })
+              : await command('design.freeze', { ...selection, expectedBaseline: entry.frozen ?? null, ...(reason ? { reason } : {}) });
+            if (saved) closeFreeze();
+          }}>{fromUpgradeId ? `改为实施 V${version.version}` : '确认实施基线'}</button>
         </footer>
       </DialogContent>
     </Dialog>}
