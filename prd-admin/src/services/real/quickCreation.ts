@@ -52,6 +52,14 @@ export function replaceQuickCreationTrialNarration(runId: string, choice: QcNarr
   return apiRequest<QcRun>(`${base}/runs/${encodeURIComponent(runId)}/trial/narration`, { method: 'POST', body: choice });
 }
 
+export function addQuickCreationRunNote(runId: string, id: string, text: string) {
+  return apiRequest<QcRun>(`${base}/runs/${encodeURIComponent(runId)}/notes`, { method: 'POST', body: { id, text } });
+}
+
+export function changeQuickCreationCover(runId: string, scene: number) {
+  return apiRequest<QcRun>(`${base}/runs/${encodeURIComponent(runId)}/cover`, { method: 'POST', body: { scene }, timeoutMs: 65000 });
+}
+
 export function approveQuickCreationTrial(runId: string) {
   return apiRequest<QcRun>(`${base}/runs/${encodeURIComponent(runId)}/trial/approve`, {
     method: 'POST', body: {}, headers: { 'Idempotency-Key': `qc-trial-${runId}` },

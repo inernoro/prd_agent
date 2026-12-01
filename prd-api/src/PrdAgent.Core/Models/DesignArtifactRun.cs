@@ -93,6 +93,8 @@ public class DesignArtifactRun : PrdAgent.Core.Interfaces.ITaskAuthorizedRun
     public List<QuickCreationExportAttempt> BrowserFilmExportAttempts { get; set; } = new();
     public QuickCreationCoverAttempt? BrowserFilmCover { get; set; }
     [System.Text.Json.Serialization.JsonIgnore]
+    public List<QuickCreationRunNote> QuickCreationNotes { get; set; } = new();
+    [System.Text.Json.Serialization.JsonIgnore]
     public long BrowserFilmExportAttemptCount { get; set; }
     public string? RetryOfRunId { get; set; }
     public string? ResumeFilmFromRunId { get; set; }

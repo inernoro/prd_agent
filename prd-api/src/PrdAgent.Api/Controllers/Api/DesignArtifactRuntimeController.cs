@@ -76,6 +76,58 @@ public sealed class DesignArtifactRuntimeController : ControllerBase
         }
     }
 
+    [HttpGet("workspace/film-notes")]
+    public async Task<IActionResult> ReadFilmNotes(string runId, CancellationToken ct)
+    {
+        try
+        {
+            await _broker.ValidatePreviewAsync(runId, ReadBearerToken(), ct);
+            if (_db == null) return StatusCode(503);
+            var run = await _db.DesignArtifactRuns.Find(row => row.Id == runId && row.Status == RunStatuses.Running
+                && row.QuickCreation != null && row.QuickCreation.BrowserFilm).FirstOrDefaultAsync(ct);
+            Response.Headers.CacheControl = "no-store";
+            return run == null ? NotFound() : Ok(run.QuickCreationNotes.Select(note => new { note.Id, note.Text }));
+        }
+        catch (Exception ex)
+        {
+            return MapRuntimeError(ex, runId);
+        }
+    }
+
+    [HttpPost("workspace/film-notes")]
+    public async Task<IActionResult> ConfirmFilmNotes(string runId, [FromBody] FilmNoteDelivery delivery, CancellationToken ct)
+    {
+        try
+        {
+            await _broker.ValidatePreviewAsync(runId, ReadBearerToken(), ct);
+            if (_db == null) return StatusCode(503);
+            if (delivery.Scenes is not { Length: > 0 } || delivery.Scenes.Any(index => index < 1))
+                return BadRequest();
+            var filter = Builders<DesignArtifactRun>.Filter;
+            var run = await _db.DesignArtifactRuns.Find(row => row.Id == runId && row.Status == RunStatuses.Running
+                && row.QuickCreation != null && row.QuickCreation.BrowserFilm).FirstOrDefaultAsync(ct);
+            if (run?.QuickCreation is not { PlannedScenes: { } planned } quick) return NotFound();
+            var last = quick.Trial ? 2 : planned;
+            if (delivery.Scenes.Any(index => index > last)) return BadRequest();
+            var notes = run.QuickCreationNotes.Where(note => note.DeliveredAt == null && delivery.Ids.Contains(note.Id));
+            foreach (var note in notes)
+            {
+                var match = filter.Eq(row => row.Id, runId) & filter.Eq(row => row.Status, RunStatuses.Running)
+                    & filter.ElemMatch(row => row.QuickCreationNotes, item => item.Id == note.Id && item.DeliveredAt == null);
+                await _db.DesignArtifactRuns.UpdateOneAsync(match, Builders<DesignArtifactRun>.Update
+                    .Set("QuickCreationNotes.$.DeliveredAt", DateTime.UtcNow)
+                    .Set("QuickCreationNotes.$.Scenes", delivery.Scenes), cancellationToken: ct);
+            }
+            return NoContent();
+        }
+        catch (Exception ex)
+        {
+            return MapRuntimeError(ex, runId);
+        }
+    }
+
+    public sealed record FilmNoteDelivery(string[] Ids, int[] Scenes);
+
     [HttpPost("workspace/result")]
     [RequestSizeLimit(DesignArtifactWorkspaceBroker.MaxCodeFilmOutputBytes)]
     public async Task<IActionResult> CommitWorkspaceResult(string runId, CancellationToken ct)

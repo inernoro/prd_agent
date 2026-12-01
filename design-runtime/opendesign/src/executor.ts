@@ -32,7 +32,7 @@ import {
 } from './artifact/public-package.js';
 import { runtimeDiagnosticPreview } from './diagnostics.js';
 import { OpenDesignClient, signalForDeadline, type OpenDesignRunOutcome } from './engine/client.js';
-import { findBrowserFilm, makeBrowserFilmContract, packageBrowserFilm } from './engine/browser-film.js';
+import { BrowserFilmProgress, findBrowserFilm, makeBrowserFilmContract, packageBrowserFilm } from './engine/browser-film.js';
 import { codeFilmDefaultAnswers, collectCodeFilm, collectCodeFilmMetadata, registerCodeFilmSkill, verifyCodeFilmInput } from './engine/code-film.js';
 import { observeCodeFilmWork } from './engine/code-film-timing.js';
 import type { FilmRecoveryStore } from './engine/film-recovery.js';
@@ -541,6 +541,7 @@ export class DesignTaskExecutor {
       return checkArtifactQuality(outputHtml.toString('utf8'), files.map((file) => file.path));
     };
     let activeRunId: string | undefined;
+    let closeFilmNotes: (() => void) | undefined;
     let previewPusher: PreviewPusher | undefined;
     try {
       this.writeCodexConfig(buildOpenDesignCodexConfig(relay.proxiedBaseUrl, model.model));
@@ -629,6 +630,7 @@ export class DesignTaskExecutor {
           this.chownForEngine(deliveryFile);
           attachments.push(deliveryPath);
         }
+        let pollFilmNotes: ((status: string) => Promise<void>) | undefined;
         if (task.browserFilm) {
           const deliveryPath = 'brief/film-delivery.json';
           const deliveryFile = path.join(workspaceDir, deliveryPath);
@@ -637,6 +639,11 @@ export class DesignTaskExecutor {
           fs.writeFileSync(deliveryFile, JSON.stringify(makeBrowserFilmContract(target, scenes, trial)), { flag: 'wx', mode: 0o644 });
           this.chownForEngine(deliveryFile);
           attachments.push(deliveryPath);
+          const notesPath = 'brief/user-film-notes.ndjson';
+          const notes = this.openFilmNotes(transfer, workspaceDir, notesPath, trial ? 2 : scenes, executionDeadline, signal, onStage);
+          closeFilmNotes = notes.close;
+          pollFilmNotes = notes.poll;
+          await pollFilmNotes('starting');
         }
         const firstRunId = await startFilmTurn(instruction, assistantMessageId, attachments);
         onStage('code_film_input_verified', {
@@ -686,7 +693,7 @@ export class DesignTaskExecutor {
         const startedAt = performance.now();
         const stopTiming = observeCodeFilmWork(this.options.daemon.describe().pid ?? undefined);
         try {
-          await client.waitForRun(firstRunId, budget.finalizationDeadline, signal, onStage);
+          await client.waitForRun(firstRunId, budget.finalizationDeadline, signal, onStage, pollFilmNotes);
           let film = task.browserFilm ? undefined : getFilm();
           let browserProject = getBrowserProject();
           if (!film && !browserProject) {
@@ -701,7 +708,7 @@ export class DesignTaskExecutor {
             if (answers) {
               finalRunId = await startFilmTurn(answers, randomUUID(), []);
               onStage('code_film_form_answered', { runId: finalRunId, previousRunId: firstRunId });
-              await client.waitForRun(finalRunId, budget.finalizationDeadline, signal, onStage);
+              await client.waitForRun(finalRunId, budget.finalizationDeadline, signal, onStage, pollFilmNotes);
               film = task.browserFilm ? undefined : getFilm();
               browserProject = getBrowserProject();
             }
@@ -1005,6 +1012,7 @@ export class DesignTaskExecutor {
       }
       return await this.commitOutputs(task, prepared, files, finalRunId, executionDeadline, signal, onStage);
     } finally {
+      closeFilmNotes?.();
       previewPusher?.close();
       if (activeRunId) await client.cancelRun(activeRunId);
       await relay.close().catch(() => undefined);
@@ -1299,6 +1307,71 @@ export class DesignTaskExecutor {
       // 取证失败不能把原始故障顶替掉——原始故障才是要报的那个。
       return ['<listing unavailable>'];
     }
+  }
+
+  private openFilmNotes(
+    transfer: WorkspaceTransferRequest,
+    workspace: string,
+    relative: string,
+    count: number,
+    deadline: number,
+    signal: AbortSignal | undefined,
+    onStage: StageReporter,
+  ) {
+    const file = path.join(workspace, relative);
+    // Open once before the untrusted producer starts. Later writes use the same descriptor
+    // so replacing the workspace path cannot redirect a privileged write.
+    const fd = fs.openSync(file, fs.constants.O_WRONLY | fs.constants.O_APPEND | fs.constants.O_CREAT
+      | fs.constants.O_EXCL | fs.constants.O_NOFOLLOW, 0o644);
+    const progress = new BrowserFilmProgress(workspace, count);
+    const written = new Set<string>();
+    const pending = new Map<string, number[]>();
+    const url = new URL(transfer.resultCommitUrl);
+    const expectedSuffix = '/workspace/result';
+    if (!url.pathname.endsWith(expectedSuffix)) {
+      onStage('code_film_notes_sync_failed', { reason: 'workspace result route is unavailable' });
+      return { poll: async () => {}, close: () => fs.closeSync(fd) };
+    }
+    url.pathname = url.pathname.slice(0, -expectedSuffix.length) + '/workspace/film-notes';
+    const headers = { Authorization: `Bearer ${transfer.transferToken}` };
+    let last = 0;
+    let reportedError = false;
+    const poll = async (status: string) => {
+      if (status === 'succeeded' || status === 'failed' || status === 'canceled' || Date.now() - last < 4000) return;
+      if (remainingExecutionMs(deadline) < 8000 || signal?.aborted) return;
+      last = Date.now();
+      try {
+        const timeout = signalForDeadline(Math.min(deadline, last + 3000), signal);
+        const response = await this.fetchPartnerTransfer(url.href, { headers, signal: timeout }, 'workspace film notes');
+        if (!response.ok) throw new Error(`read HTTP ${response.status}`);
+        const data = JSON.parse((await readResponseLimited(response, MAX_PACKAGE_OVERHEAD_BYTES)).toString('utf8')) as { id: string; text: string }[];
+        const scenes = progress.unfinishedScenes();
+        const currentFile = fs.lstatSync(file, { throwIfNoEntry: false });
+        if (currentFile?.ino !== fs.fstatSync(fd).ino || fs.realpathSync(file) !== file)
+          throw new Error('notes file changed');
+        for (const note of data) {
+          if (!scenes.length || written.has(note.id)) continue;
+          fs.writeFileSync(fd, JSON.stringify({ id: note.id, text: note.text, scenes }) + '\n', { encoding: 'utf8' });
+          written.add(note.id);
+          pending.set(note.id, scenes);
+        }
+        for (const [id, appliedScenes] of pending) {
+          const confirmation = await this.fetchPartnerTransfer(url.href, {
+            method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' },
+            body: JSON.stringify({ ids: [id], scenes: appliedScenes }), signal: timeout,
+          }, 'workspace film note receipt');
+          if (!confirmation.ok) throw new Error(`receipt HTTP ${confirmation.status}`);
+          pending.delete(id);
+          onStage('code_film_note_delivered', { noteId: id, scenes: appliedScenes });
+        }
+      } catch (error) {
+        if (!reportedError && !signal?.aborted) {
+          reportedError = true;
+          onStage('code_film_notes_sync_failed', { reason: error instanceof Error ? error.message : 'unknown' });
+        }
+      }
+    };
+    return { poll, close: () => fs.closeSync(fd) };
   }
 
   /**

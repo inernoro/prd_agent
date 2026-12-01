@@ -108,6 +108,8 @@ export interface QcQueueInfo {
   capacity: number;
   /** 预计多少秒后开始 */
   startInSec?: number;
+  expectedStartAt?: string | null;
+  waitedSec?: number;
   /** 正在生成的任务（团队同时生成上限内） */
   runningItems?: QcQueueEntry[];
   /** 排在你前面的任务，按先后 */
@@ -173,6 +175,7 @@ export interface QcPlayBundle {
   durationSec: number;
   aac: string;
   opus: string;
+  scenes: Array<{ durationSec: number }>;
   captions: Array<{ fromSec: number; toSec: number; text: string }>;
 }
 
@@ -183,9 +186,20 @@ export interface QcTrial {
   restScenes: number;
 }
 
+export interface QcRunNote {
+  id: string;
+  text: string;
+  createdAt: string;
+  deliveredAt?: string | null;
+  scenes?: number[] | null;
+}
+
 export interface QcRun {
   isOwner?: boolean;
   videoHome?: { at: string; teamId?: string | null } | null;
+  notes?: QcRunNote[];
+  canAddNotes?: boolean;
+  cover?: { scene?: number | null; revision?: string | null };
   contentSource?: 'chat' | 'doc';
   briefUserRequests?: string | null;
   id: string;
@@ -200,6 +214,7 @@ export interface QcRun {
   elapsedSec: number;
   /** 预计还需多少秒；给不出时为空 */
   remainSec?: number;
+  expectedCompleteAt?: string | null;
   /** 预计依据，例如「最近 20 次的中位数」 */
   estimateBasis?: string;
   failure?: QcFailure;

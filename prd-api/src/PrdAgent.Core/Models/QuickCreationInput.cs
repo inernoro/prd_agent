@@ -66,6 +66,9 @@ public sealed class QuickCreationBrowserExport
     public string? Error { get; set; }
 }
 
+public sealed record QuickCreationRunNote(
+    string Id, string Text, DateTime CreatedAt, DateTime? DeliveredAt = null, int[]? Scenes = null);
+
 public sealed class QuickCreationCoverAttempt
 {
     public DateTime At { get; set; }
@@ -73,6 +76,7 @@ public sealed class QuickCreationCoverAttempt
     public string Result { get; set; } = "";
     public int? HttpStatus { get; set; }
     public string? ContentSha256 { get; set; }
+    public int? Scene { get; set; }
 }
 
 public sealed class QuickCreationExportAttempt

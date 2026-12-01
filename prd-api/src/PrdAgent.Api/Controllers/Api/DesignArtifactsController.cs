@@ -194,7 +194,8 @@ public sealed partial class DesignArtifactsController : ControllerBase
     private async Task<IActionResult> CreateRunCoreAsync(
         CreateDesignArtifactRunRequest request, QuickCreationInput? quickCreation = null,
         List<DesignReferenceImage>? quickImages = null, DesignArtifactDesignDirection? quickDirection = null,
-        string? retryOfRunId = null, DesignArtifactRun? resumeFilm = null, int? retryFilmScene = null)
+        string? retryOfRunId = null, DesignArtifactRun? resumeFilm = null, int? retryFilmScene = null,
+        List<QuickCreationRunNote>? quickCreationNotes = null)
     {
         var userId = this.GetRequiredUserId();
         var taskPermitId = TaskExecutionContext.Current?.PermitId;
@@ -393,6 +394,7 @@ public sealed partial class DesignArtifactsController : ControllerBase
             UploadedSources = uploadedSources.Count > 0 ? uploadedSources : null,
             ReferenceImages = quickImages,
             QuickCreation = quickCreation,
+            QuickCreationNotes = quickCreationNotes ?? [],
             RetryOfRunId = retryOfRunId,
             ResumeFilmFromRunId = resumeFilm?.Id,
             RetryFilmSceneIndex = retryFilmScene,

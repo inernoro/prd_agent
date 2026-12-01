@@ -50,6 +50,14 @@ export function makeBrowserFilmContract(target: number, scenes: number, trial: b
       voiceFile: 'voice/out/<number>.wav (natural narration and any soundtrack for that scene, already aligned)',
       captions: 'subtitles_zh.srt (complete timed subtitle cues synchronized to the delivered narration. For a silent title, the voice WAV still sets its actual duration.)',
     },
+    opening: {
+      scene: 1, firstFrame: 'A complete, readable cover with title, subtitle, and a visual cue in the original style.',
+      hold: 'Keep the full cover visible for about two seconds before the narration and main action.',
+    },
+    userNotes: {
+      file: 'brief/user-film-notes.ndjson',
+      scope: 'Read this file before starting each unfinished scene. Each line contains the original user note and the 1-based scenes it can affect. Never revise already finished scenes.',
+    },
     canvas: { width: 1920, height: 1080, fps: 24 },
     required: trial ? 'Deliver only the complete title and first content scene. Stop after these two scenes and their audio. The next approved run will resume the project.'
       : 'Deliver all scenes and the complete narration. Preserve any completed source modules and WAV tracks from the checkpoint. Agent writes the project files, the application packages playback.',
@@ -107,6 +115,13 @@ export class BrowserFilmProgress {
       const status = revision ? this.voiceState(path.join(project, 'voice', 'out', `${index}.wav`)) : 'waiting';
       return { index, status, ...(revision ? { previewRevision: revision } : {}) };
     });
+  }
+
+  unfinishedScenes() {
+    const project = this.project();
+    return Array.from({ length: this.count }, (_, offset) => offset + 1)
+      // Existing WAVs also exclude resumed scenes while their source modules warm up.
+      .filter(index => !project || this.voiceState(path.join(project, 'voice', 'out', `${index}.wav`)) !== 'ready');
   }
 
   read(index: number, revision: string): Buffer | undefined {

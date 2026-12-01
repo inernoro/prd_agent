@@ -34,6 +34,8 @@ import { FailureCard, QueueCard, RunProgress } from './RunProgress';
 import { ProgressPreview, VideoPlayer, WebPreview } from './ResultPanel';
 import { DurationOptions, durationShort, minutesLabel, TrialToggle } from './Duration';
 import { BrowserExport, BrowserFilmPlayer } from './BrowserExport';
+import { RunNoteComposer, RunNoteHistory } from './RunNotes';
+import { FilmCoverSettings } from './FilmCoverSettings';
 import { defaultNarration, NarrationSettings, refreshNarrationChoice } from './NarrationSettings';
 import { StyleLibrary, StylePickerChip } from './StyleLibrary';
 import { AssetLibrary } from './AssetLibrary';
@@ -774,14 +776,17 @@ export function QuickCreationAgentPage() {
             </div>
           </details>
         )}
-        <SentAttachments items={run.attachments} onOpenAll={() => openReview()} onOpen={id => openReview(id)} />
+        {run.attachments.length
+          ? <SentAttachments items={run.attachments} onOpenAll={() => openReview()} onOpen={id => openReview(id)} />
+          : run.contentSource === 'chat' ? <p className="px-1 text-[13px] text-token-secondary">没有稿件，内容来自和快速创作的对话</p> : null}
       </UserTurn>
+      <RunNoteHistory run={run} />
       <AgentTurn status={agentStatus}>
         {run.status === 'queued' && <QueueCard run={run} />}
         {run.status !== 'queued' && <RunProgress run={run} />}
-        {run.status !== 'done' && <p className="m-0 flex items-center gap-1.5 text-[12.5px] text-token-muted" data-qc="saved-notice">
+        {(run.status === 'queued' || run.status === 'running') && <p className="m-0 flex items-center gap-1.5 text-[12.5px] text-token-muted" data-qc="saved-notice">
           <Check size={13} className="shrink-0 text-[color:var(--accent-fg-success)]" aria-hidden />
-          {run.status === 'queued' || run.status === 'running' ? '已保存，可以离开，做好后在「我的作品」查看' : run.status === 'trial-ready' ? '已保存，试看会一直保留' : '稿件和要求已保存'}
+          已保存，可以离开，做好后在「我的作品」查看
         </p>}
         {run.status === 'failed' && run.failure && <FailureCard failure={run.failure} onAction={a => void onRecover(a)} />}
         {run.status === 'trial-ready' && run.trial && (
@@ -790,13 +795,13 @@ export function QuickCreationAgentPage() {
             <div className="text-[13px] text-token-secondary">片头和第 1 幕{run.trial.seconds ? `，约 ${Math.round(run.trial.seconds)} 秒` : ''}</div>
             {!approvalIssue?.notRetained && <p className="m-0 text-xs text-token-secondary">可以先在右侧看画面和配音。等你确认时，任务暂停。</p>}
             <div className="flex flex-wrap gap-2">
-              {!approvalIssue?.notRetained && <Button size="sm" data-qc="trial-approve" disabled={approving || changingNarration}
+              {!approvalIssue?.notRetained && <Button size="sm" variant="primary" className="max-md:min-h-11" data-qc="trial-approve" disabled={approving || changingNarration}
                 onClick={() => void approveTrial(run)}>{approvalIssue ? '重试续做' : '满意，继续做完'}</Button>}
-              <Button size="sm" variant="secondary" data-qc="trial-revise" disabled={approving} onClick={() => reviseRun(run)}>
-                {approvalIssue?.notRetained ? (run.attachments.some(item => item.status === 'ready') ? '回去用原稿重新开始' : '回去添加原稿') : '不满意，回去换风格或改要求'}
-              </Button>
-              {run.bundleUrl && narrationOptions && !trialVoiceChoice && <Button size="sm" variant="secondary" disabled={approving}
+              {run.bundleUrl && narrationOptions && !trialVoiceChoice && <Button size="sm" variant="secondary" className="max-md:min-h-11" disabled={approving}
                 onClick={() => setTrialVoiceChoice(run.narration ?? defaultNarration(narrationOptions))}>换配音</Button>}
+              <Button size="sm" variant="ghost" className="max-md:min-h-11" data-qc="trial-revise" disabled={approving || changingNarration} onClick={() => reviseRun(run)}>
+                {approvalIssue?.notRetained ? (run.attachments.some(item => item.status === 'ready') ? '回去用原稿重新开始' : '回去添加原稿') : '不满意，回去改'}
+              </Button>
             </div>
             {approvalIssue && <p role="alert" className="m-0 text-xs text-token-secondary">{approvalIssue.message}</p>}
             {trialVoiceChoice && narrationOptions && <div className="max-w-sm space-y-2 rounded-lg border border-token-subtle p-3">
@@ -864,13 +869,17 @@ export function QuickCreationAgentPage() {
               <span className="text-xs text-token-muted">原成品会保留</span>
               {run.videoHome && <Button size="sm" variant="ghost" onClick={() => navigate('/showcase?type=video')}>在作品广场查看</Button>}
             </div>}
+            {run.cover && run.publish.siteId && run.isOwner !== false && <FilmCoverSettings key={run.id} run={run}
+              onSaved={updated => setRun(current => current?.id === updated.id ? updated : current)} />}
             {run.bundleUrl && run.isOwner !== false && <BrowserExport key={run.id} run={run} />}
           </section>
         )}
       </AgentTurn>
     </>
   );
-  const runFooter = run && (
+  const runFooter = run && (run.canAddNotes ? (
+    <RunNoteComposer key={run.id} run={run} onSaved={updated => setRun(current => current?.id === updated.id ? updated : current)} />
+  ) : (
     <div className="flex flex-wrap items-center justify-end gap-2 px-1 text-[12px] leading-5 text-token-muted">
       {run.status === 'queued' || run.status === 'running' ? (
         <>
@@ -886,7 +895,7 @@ export function QuickCreationAgentPage() {
         </>
       )}
     </div>
-  );
+  ));
 
   /* ---------- 右栏 ---------- */
   let previewTitle = '风格库';
@@ -923,7 +932,7 @@ export function QuickCreationAgentPage() {
       previewTitle = run.status === 'trial-ready' ? '试看' : run.kind === 'video' ? '成片' : '网页';
       previewNote = [run.kind === 'video' && run.durationSec ? formatClock(run.durationSec) : null,
         run.kind === 'video' && run.voice ? `配音 ${run.voice}` : null, `风格 ${runTemplate.name}`].filter(Boolean).join(' · ');
-      nextHint = run.status === 'trial-ready' ? '试看满意后，在对话里继续做完。'
+      nextHint = run.status === 'trial-ready' ? ''
         : run.kind === 'video' && run.bundleUrl ? (run.videoHome ? '已发布到作品广场。' : '在左边发布到作品广场，可以选择谁能预览。')
           : run.publish.status === 'done' ? '已发布，网页托管里能找到它；改了稿件可以用同一份资料再做一个。' : '满意的话在左边发布到网页托管；发布只上传，不会重新生成。';
       body = run.kind === 'video' ? run.bundleUrl ? <BrowserFilmPlayer run={run} /> : <VideoPlayer run={run} template={runTemplate} /> : <WebPreview run={run} template={runTemplate} />;
@@ -944,7 +953,34 @@ export function QuickCreationAgentPage() {
         options={[{ value: 'select', label: '本次', title: '这次任务的过程与成品' }, { value: 'assets', label: '产物', title: '回看已生成的视频与网页' }]} />
     </span>
   );
-  const preview = (
+  const trial = run?.status === 'trial-ready' && rightTab === 'select' && !panel ? run.trial : undefined;
+  const preview = run && rightTab === 'select' && !panel && !runError ? (
+    <div className="flex h-full min-h-0 flex-col gap-3" data-qc="run-stage">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="min-w-0">
+          <h2 className="m-0 truncate text-sm font-semibold text-token-primary">{previewTitle}</h2>
+          {previewNote && <p className="m-0 text-xs text-token-muted">{previewNote}</p>}
+        </div>
+        {toolbar}
+      </div>
+      <div className="relative min-h-0 flex-1 overflow-hidden">{body}</div>
+      {trial && (
+        <div className="space-y-1.5 pb-1" data-qc="trial-coverage">
+          <div className="flex flex-wrap justify-between gap-1 text-xs text-token-secondary">
+            <span>已做好 {trial.scenes} / {trial.scenes + trial.restScenes} 幕</span>
+            {trial.restScenes > 0 && <span>确认后做剩下 {trial.restScenes} 幕</span>}
+          </div>
+          <div aria-hidden="true" className="flex gap-1">
+            {Array.from({ length: trial.scenes + trial.restScenes }, (_, index) => (
+              <span key={index} className="h-1.5 min-w-0 flex-1 rounded-full"
+                style={{ background: index < trial.scenes ? 'var(--accent-primary)' : 'var(--border-subtle)' }} />
+            ))}
+          </div>
+        </div>
+      )}
+      {nextHint && <p className="m-0 text-xs text-token-secondary">{nextHint}</p>}
+    </div>
+  ) : (
     <WorkbenchPreview title={previewTitle} note={previewNote} toolbar={toolbar} actions={actions} nextHint={nextHint}>
       {body}
     </WorkbenchPreview>

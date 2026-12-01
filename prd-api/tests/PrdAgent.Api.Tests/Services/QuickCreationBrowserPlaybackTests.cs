@@ -32,6 +32,31 @@ public sealed class QuickCreationBrowserPlaybackTests
     }
 
     [Fact]
+    public void PlayerOnlyInsertsAValidatedInlineCover()
+    {
+        var bundle = Encoding.UTF8.GetBytes("{}");
+        var player = QuickCreationBrowserPlayback.RenderSandbox(bundle, "data:image/webp;base64,abcd");
+        Assert.Contains("src=\"data:image/webp;base64,abcd\"", player);
+        Assert.Contains("aria-label=\"播放进度\"", player);
+        Assert.DoesNotContain("<audio controls", player);
+        var unsafeCover = QuickCreationBrowserPlayback.RenderSandbox(bundle, "https://example.test/poster.webp");
+        Assert.Contains("alt=\"影片封面\" hidden", unsafeCover);
+        Assert.DoesNotContain("example.test", unsafeCover);
+    }
+
+    [Fact]
+    public void ChosenCoverSamplesOnlyTheRequestedScene()
+    {
+        using var scenes = JsonDocument.Parse("""[{"durationSec":8},{"durationSec":10},{"durationSec":20}]""");
+
+        var times = QuickCreationHostingWorker.SelectCoverTimes(scenes.RootElement, 3);
+
+        Assert.Equal(3, times.Length);
+        Assert.All(times, time => Assert.InRange(time, 18, 38));
+        Assert.Empty(QuickCreationHostingWorker.SelectCoverTimes(scenes.RootElement, 4));
+    }
+
+    [Fact]
     public void CoverCandidatesSkipTheUnpaintedOpeningAndStayWithinFirstTwoScenes()
     {
         using var scenes = JsonDocument.Parse("""[{"durationSec":8},{"durationSec":10},{"durationSec":20}]""");

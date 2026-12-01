@@ -53,14 +53,17 @@ internal static class QuickCreationBrowserPlayback
         }
     }
 
-    internal static string RenderSandbox(byte[] bundle)
+    internal static string RenderSandbox(byte[] bundle, string? cover = null)
     {
         using var document = JsonDocument.Parse(bundle);
         // JSON is inert inside the HTML script element. Escape each less-than sign to
         // prevent supplied captions from ending the element or inserting markup.
         var data = JsonSerializer.Serialize(document.RootElement, CompactJsonOptions)
             .Replace("<", "\\u003c", StringComparison.Ordinal);
-        return Sandbox.Replace("__MAP_FILM_DATA__", data, StringComparison.Ordinal);
+        var coverAttribute = cover?.StartsWith("data:image/webp;base64,", StringComparison.Ordinal) == true
+            ? $"src=\"{HtmlEncoder.Default.Encode(cover)}\"" : "hidden";
+        return Sandbox.Replace("__MAP_FILM_COVER__", coverAttribute, StringComparison.Ordinal)
+            .Replace("__MAP_FILM_DATA__", data, StringComparison.Ordinal);
     }
 
     internal static string RenderScenePreview(byte[] source) =>
@@ -85,9 +88,9 @@ internal static class QuickCreationBrowserPlayback
         </script></body></html>
         """;
 
-    internal static byte[] BuildHostedHtml(string title, byte[] bundle)
+    internal static byte[] BuildHostedHtml(string title, byte[] bundle, string? cover = null)
     {
-        var shell = RenderSandbox(bundle);
+        var shell = RenderSandbox(bundle, cover);
         // 发布包只有沙箱外壳入口，避免同源直接访问画面模块入口。
         var index = "<!doctype html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
             + $"<title>{HtmlEncoder.Default.Encode(title)}</title><style>html,body,iframe{{margin:0;width:100%;height:100%;border:0;background:#131416}}</style></head>"
@@ -102,22 +105,43 @@ internal static class QuickCreationBrowserPlayback
         <style>
         html{color-scheme:dark;background:#131416;color:#fff}
         body{font:14px system-ui;margin:0}
-        main{display:grid;grid-template-rows:minmax(0,1fr) auto auto;height:100dvh;margin:auto;max-width:1200px}
-        figure{min-height:0;margin:0;position:relative}
-        canvas{display:block;width:100%;height:100%;object-fit:contain}
-        figcaption{position:absolute;bottom:5%;left:8%;right:8%;text-align:center;white-space:pre-line}
+        main{height:100dvh;margin:auto;display:grid;grid-template-rows:minmax(0,1fr) auto}
+        figure{min-height:0;margin:0;position:relative;isolation:isolate}
+        canvas,#film-cover{display:block;width:100%;height:100%;object-fit:contain}
+        #film-cover{position:absolute;inset:0;pointer-events:none}
+        [hidden]{display:none!important}
+        figcaption{position:absolute;bottom:12%;left:8%;right:8%;text-align:center;white-space:pre-line;pointer-events:none}
         figcaption span{background:#171819e6;padding:.3em .65em;border-radius:.4em}
-        .controls{display:flex;align-items:center;gap:.5rem;padding:.55rem}
-        audio{flex:1;min-width:0}
-        button{padding:.35rem .55rem;white-space:nowrap;cursor:pointer}
-        #play-film{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);min-height:44px;padding:.55rem 1.15rem;border:1px solid #ffffff70;border-radius:999px;background:#131416eb;color:#fff;font:600 16px system-ui}
-        #play-film svg{width:16px;height:16px;vertical-align:-2px;margin-right:.4rem}
+        button{background:transparent;border:0;color:inherit;cursor:pointer;border-radius:6px}
+        button:focus-visible,input:focus-visible{outline:2px solid #fff;outline-offset:1px}
+        #play-film{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);display:grid;place-items:center;width:56px;height:56px;border:1px solid #ffffff70;border-radius:50%;background:#131416eb}
+        #play-film svg{width:24px;height:24px}
+        #cover-duration{position:absolute;right:1rem;bottom:1rem;padding:.3rem .6rem;border-radius:6px;background:#131416eb}
+        .controls{position:absolute;inset:auto 0 0;padding:.5rem .85rem .25rem;background:linear-gradient(transparent,#131416ed);transition:opacity .16s}
+        .playing:not(:hover):not(:has(:focus-visible)) .controls{opacity:0;pointer-events:none}
+        @media(hover:none){.playing .controls{opacity:1!important;pointer-events:auto!important}}
+        .controls input{display:block;width:100%;margin:.25rem 0;accent-color:#fff}
+        .control-row{display:flex;align-items:center;gap:.45rem;min-height:44px}
+        .control-row button{min-height:44px;min-width:44px}
+        .control-row button:hover,.control-row button[aria-pressed="true"]{background:#ffffff24}
+        #elapsed{margin-right:auto;font-variant-numeric:tabular-nums}
         #status{margin:0}
         #status:not(:empty){padding:0 .6rem .55rem}
         </style></head>
-        <body><main><figure tabindex="0" aria-label="播放画面" aria-keyshortcuts="Space"><canvas aria-label="影片画面"></canvas><figcaption><span hidden></span></figcaption>
-        <button id="play-film" type="button"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 4v16l14-8z"></path></svg><span>播放</span></button></figure>
-        <div class="controls"><audio controls preload="metadata" aria-label="影片播放"></audio><button id="caption-toggle" type="button" aria-pressed="true">字幕</button></div>
+        <body><main><figure tabindex="0" aria-label="播放画面" aria-keyshortcuts="Space">
+        <canvas aria-label="影片画面"></canvas><img id="film-cover" alt="影片封面" __MAP_FILM_COVER__>
+        <figcaption><span hidden></span></figcaption>
+        <button id="play-film" type="button" aria-label="播放"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 4v16l14-8z"></path></svg></button>
+        <span id="cover-duration"></span>
+        <div class="controls" hidden>
+          <input type="range" aria-label="播放进度" min="0" step="0.05" value="0">
+          <div class="control-row">
+            <button id="playback-toggle" type="button" aria-label="播放">▶</button><span id="elapsed"></span>
+            <button id="caption-toggle" type="button" aria-pressed="true">字幕</button>
+            <button id="mute-toggle" type="button" aria-label="静音" aria-pressed="false">声音</button>
+            <button id="fullscreen-toggle" type="button">全屏</button>
+          </div>
+        </div><audio preload="metadata" aria-label="影片播放"></audio></figure>
         <p id="status" role="status"></p></main><script type="application/json" id="film">__MAP_FILM_DATA__</script>
         <script type="module">
         const film=JSON.parse(document.querySelector('#film').textContent);
@@ -128,10 +152,23 @@ internal static class QuickCreationBrowserPlayback
         const toggle=document.querySelector('#caption-toggle');
         const play=document.querySelector('#play-film');
         const picture=document.querySelector('figure');
-        const playLabel=play.querySelector('span');
+        const cover=document.querySelector('#film-cover');
+        const coverDuration=document.querySelector('#cover-duration');
+        const controls=document.querySelector('.controls');
+        const playback=document.querySelector('#playback-toggle');
+        const seek=controls.querySelector('input');
+        const elapsed=document.querySelector('#elapsed');
+        const mute=document.querySelector('#mute-toggle');
+        const fullscreen=document.querySelector('#fullscreen-toggle');
+        if(!document.fullscreenEnabled)fullscreen.hidden=true;
+        cover.addEventListener('error',()=>{cover.removeAttribute('src');cover.hidden=true;paint();});
         const aac=audio.canPlayType('audio/mp4; codecs="mp4a.40.2"');
         audio.src=aac?'data:audio/mp4;base64,'+film.aac:'data:audio/webm;base64,'+film.opus;
-        let showCaptions=true, raf=0, rendering=false, asked=false, activeScene=-1, duration=film.durationSec;
+        let showCaptions=true, raf=0, rendering=false, asked=false, started=false, needsPaint=false, activeScene=-1;
+        const duration=film.durationSec;
+        const clock=value=>{const s=Math.max(0,Math.floor(value));return Math.floor(s/60)+':'+String(s%60).padStart(2,'0');};
+        seek.max=String(duration);
+        coverDuration.textContent=clock(duration);
         const modules=new Map();
         const end=film.scenes.map((s,i)=>i===0?s.durationSec:0);
         for(let i=1;i<end.length;i++)end[i]=end[i-1]+film.scenes[i].durationSec;
@@ -161,10 +198,16 @@ internal static class QuickCreationBrowserPlayback
           caption.hidden=!cue;caption.textContent=cue?.text??'';
         }
         async function paint(){
-          if(rendering||asked)return;
+          if(asked)return;
+          if(rendering){needsPaint=true;return;}
           rendering=true;
-          try{await draw(audio.currentTime,showCaptions);}catch{status.textContent='这一幕暂时无法显示';audio.pause();}
-          finally{rendering=false;if(!audio.paused&&!asked)raf=requestAnimationFrame(paint);}
+          try{
+            if(started||cover.hidden)await draw(started?audio.currentTime:Math.min(1.5,end[0]*0.6),started&&showCaptions);
+          }catch{status.textContent='这一幕暂时无法显示';audio.pause();}
+          finally{
+            rendering=false;
+            if(!asked&&(needsPaint||!audio.paused)){needsPaint=false;cancelAnimationFrame(raf);raf=requestAnimationFrame(paint);}
+          }
         }
         async function togglePlayback(){
           if(asked)return;
@@ -172,36 +215,54 @@ internal static class QuickCreationBrowserPlayback
           try{status.textContent='';if(audio.ended)audio.currentTime=0;await audio.play();}
           catch{if(!audio.error)status.textContent='暂时无法播放，请再试一次';}
         }
-        play.onclick=()=>{picture.focus({preventScroll:true});void togglePlayback();};
-        canvas.onclick=()=>{picture.focus({preventScroll:true});void togglePlayback();};
+        const playFromPicture=()=>{picture.focus({preventScroll:true});void togglePlayback();};
+        play.onclick=playFromPicture;
+        canvas.onclick=playFromPicture;
+        playback.onclick=()=>void togglePlayback();
         document.addEventListener('keydown',event=>{
           if(event.code!=='Space'||event.defaultPrevented||event.repeat||event.altKey||event.ctrlKey||event.metaKey||event.shiftKey
             ||event.target.closest?.('button,input,textarea,select,audio,[contenteditable]'))return;
           event.preventDefault();void togglePlayback();
         });
-        function updatePlayButton(){
-          play.hidden=asked||!audio.paused;
-          playLabel.textContent=audio.ended?'重播':'播放';
+        function updateControls(){
+          play.hidden=asked||started;
+          cover.hidden=asked||started||!cover.hasAttribute('src');
+          coverDuration.hidden=asked||started;
+          controls.hidden=asked||!started;
+          picture.classList.toggle('playing',!audio.paused);
+          playback.textContent=audio.paused?'▶':'❚❚';
+          playback.setAttribute('aria-label',audio.ended?'重播':audio.paused?'播放':'暂停');
+          seek.value=String(audio.currentTime);
+          seek.setAttribute('aria-valuetext',clock(audio.currentTime));
+          elapsed.textContent=clock(audio.currentTime)+' / '+clock(duration);
         }
-        audio.addEventListener('play',()=>{updatePlayButton();cancelAnimationFrame(raf);paint();});
-        audio.addEventListener('pause',()=>{updatePlayButton();cancelAnimationFrame(raf);});
-        audio.addEventListener('ended',updatePlayButton);
-        audio.addEventListener('seeked',()=>{updatePlayButton();paint();});
+        audio.addEventListener('play',()=>{started=true;updateControls();cancelAnimationFrame(raf);paint();});
+        audio.addEventListener('pause',()=>{updateControls();cancelAnimationFrame(raf);});
+        audio.addEventListener('ended',updateControls);
+        audio.addEventListener('timeupdate',updateControls);
+        audio.addEventListener('seeked',()=>{updateControls();paint();});
         audio.addEventListener('error',()=>{status.textContent='配音暂时无法播放';});
+        seek.oninput=()=>{audio.currentTime=Number(seek.value);};
         toggle.onclick=()=>{showCaptions=!showCaptions;toggle.setAttribute('aria-pressed',String(showCaptions));paint();};
+        mute.onclick=()=>{
+          audio.muted=!audio.muted;
+          mute.setAttribute('aria-pressed',String(audio.muted));
+          mute.setAttribute('aria-label',audio.muted?'取消静音':'静音');
+        };
+        fullscreen.onclick=()=>{void (document.fullscreenElement?document.exitFullscreen():picture.requestFullscreen()).catch(()=>{});};
         let frames=Promise.resolve();
         window.addEventListener('message',event=>{
           const req=event.data;
           if(event.source!==parent||!req||req.type!=='map-film-frame'||typeof req.id!=='string'||!Number.isFinite(req.time))return;
           const reply=(msg,transfer=[])=>parent.postMessage({id:req.id,...msg},'*',transfer);
-          asked=true;audio.pause();cancelAnimationFrame(raf);
+          asked=true;audio.pause();cancelAnimationFrame(raf);updateControls();
           frames=frames.then(async()=>{
             try{await draw(req.time,false);const bitmap=await createImageBitmap(canvas);const caption=film.captions.find(item=>item.fromSec<=req.time&&req.time<item.toSec)?.text??'';reply({type:'map-film-bitmap',bitmap,caption},[bitmap]);}
             catch{reply({type:'map-film-frame-error'});}
           });
         });
         window.parent.postMessage({type:'map-film-ready'},'*');
-        paint();
+        updateControls();paint();
         </script></body></html>
         """;
 }

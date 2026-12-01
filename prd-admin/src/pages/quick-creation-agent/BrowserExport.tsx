@@ -19,11 +19,11 @@ export function BrowserFilmPlayer({ run }: { run: QcRun }) {
       if (current) setError('播放器暂时没读到，作品仍在。');
     });
     return () => { current = false; };
-  }, [attempt, run.id, run.narrationRevision]);
+  }, [attempt, run.id, run.narrationRevision, run.cover?.revision]);
   return (
-    <div className="flex h-full min-h-0 flex-col p-3 sm:p-5" data-qc="browser-player">
-      {html ? <iframe title={run.status === 'trial-ready' ? '试看' : run.title} sandbox="allow-scripts" srcDoc={html}
-        className="block min-h-0 w-full flex-1 rounded-xl border border-token-subtle bg-[var(--bg-secondary)]" />
+    <div className="flex h-full min-h-0 flex-col" data-qc="browser-player">
+      {html ? <iframe title={run.status === 'trial-ready' ? '试看' : run.title} sandbox="allow-scripts" allowFullScreen srcDoc={html}
+        className="block min-h-0 w-full flex-1 border-0 bg-[var(--bg-secondary)]" />
         : error ? <p role="status" className="flex items-center gap-2 text-sm">{error}<Button size="sm" variant="secondary" onClick={() => setAttempt(n => n + 1)}>重新打开</Button></p>
           : <p role="status" className="flex items-center gap-2 text-sm"><MapSpinner size={14} />正在读影片画面和配音</p>}
     </div>

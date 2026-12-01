@@ -108,6 +108,15 @@ public sealed class QuickCreationHostingWorker(IServiceScopeFactory scopes, ILog
         return times.ToArray();
     }
 
+    internal static double[] SelectCoverTimes(JsonElement scenes, int sceneIndex)
+    {
+        if (sceneIndex < 1 || sceneIndex > scenes.GetArrayLength()) return [];
+        var start = 0.0;
+        for (var index = 0; index < sceneIndex - 1; index++) start += scenes[index].GetProperty("durationSec").GetDouble();
+        var duration = scenes[sceneIndex - 1].GetProperty("durationSec").GetDouble();
+        return [start + duration * .35, start + duration * .62, start + duration * .88];
+    }
+
     internal static async Task<bool> SaveBrowserFilmAsync(MongoDbContext db, DesignArtifactRun run, IHostedSiteService sites,
         IDesignArtifactWorkspaceBroker broker, QuickCreationNarrationService narration, ILogger logger, CancellationToken ct)
     {

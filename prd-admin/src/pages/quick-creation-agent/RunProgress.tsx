@@ -6,7 +6,7 @@ import { AlertTriangle, ChevronDown, Circle, CircleCheck, Clock3, Globe, RotateC
 import { cn } from '@/lib/cn';
 import { Button } from '@/components/design/Button';
 import type { OutputKind, QcFailure, QcRun } from './types';
-import { formatDuration, formatRemain } from './format';
+import { formatDuration } from './format';
 
 /** 计时：不到 1 小时写 mm:ss，超过写 h:mm:ss（出片常要 30–60 分钟，超时上限 2 小时） */
 function clock(sec: number) {
@@ -14,6 +14,15 @@ function clock(sec: number) {
   const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), r = s % 60;
   const mmss = `${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`;
   return h ? `${h}:${mmss}` : mmss;
+}
+
+function estimateTime(iso: string) {
+  const time = new Date(iso);
+  const isToday = time.toDateString() === new Date().toDateString();
+  return new Intl.DateTimeFormat('zh-CN', {
+    ...(isToday ? {} : { month: 'numeric', day: 'numeric' }),
+    hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+  }).format(time);
 }
 
 /** 排队看板里的分钟数：只写到分钟，不足 1 分钟写「1 分钟内」 */
@@ -50,10 +59,13 @@ export function QueueCard({ run }: { run: QcRun }) {
     <section className="qc-rise" data-qc="queue-card" data-position={q.position}>
       <div className="flex items-baseline justify-between gap-3">
         <div className="text-[20px] font-semibold tracking-tight text-token-primary">排队中 · 第 {q.position} 位</div>
-        <div className="shrink-0 text-[13px] tabular-nums text-token-secondary">{q.startInSec == null ? '正在估算' : `约 ${mins(q.startInSec)}后开始`}</div>
+        <div className="shrink-0 text-[13px] tabular-nums text-token-secondary">{q.startInSec == null ? '暂无法估算' : q.startInSec === 0 ? '即将开始' : `约 ${mins(q.startInSec)}后开始`}</div>
       </div>
       <p className="m-0 mt-1.5 text-[13px] leading-5 text-token-secondary" data-qc="queue-reason">
         当前有 {q.running} 个任务执行中，同时最多运行 {q.capacity} 个。轮到你会自动开始。
+      </p>
+      <p className="m-0 mt-1 text-xs tabular-nums text-token-muted" data-qc="queue-timing">
+        已等 {clock(q.waitedSec ?? 0)} · {q.expectedStartAt ? `预计 ${estimateTime(q.expectedStartAt)} 开始` : q.startInSec === 0 ? '正在等待执行槽' : '暂无预计开始时间'}
       </p>
       {q.ahead > 0 && <p className="m-0 mt-3 text-[12px] text-token-muted">前面还有 {q.ahead} 个任务</p>}
       <ol className="m-0 mt-4 list-none p-0" aria-label="排队顺序">
@@ -186,10 +198,15 @@ export function RunProgress({ run }: { run: QcRun }) {
           <span className="truncate" data-qc="stage-title">{title}</span>
         </div>
         <div className="shrink-0 text-[13px] tabular-nums text-token-secondary">
-          {finished ? finishedTime : failed ? `运行 ${formatDuration(run.elapsedSec)}后停下` : run.remainSec != null ? `还需${formatRemain(run.remainSec)}` : `已用 ${clock(run.elapsedSec)}`}
+          {finished ? finishedTime : failed ? `运行 ${formatDuration(run.elapsedSec)}后停下` : null}
         </div>
       </div>
-      {!finished && !failed && <p className="m-0 mt-1 text-[13px] text-token-secondary" data-qc="stage-detail">{detail}</p>}
+      {!finished && !failed && <>
+        <p className="m-0 mt-1 text-[13px] text-token-secondary" data-qc="stage-detail">{detail}</p>
+        <p className="m-0 mt-1 text-xs tabular-nums text-token-muted" data-qc="run-timing">
+          已用 {clock(run.elapsedSec)} · {run.expectedCompleteAt ? `预计 ${estimateTime(run.expectedCompleteAt)} 好` : '暂无预计完成时间'}
+        </p>
+      </>}
       <div className="mt-3 h-1 overflow-hidden rounded-full bg-[var(--bg-tertiary)]" role="progressbar" aria-valuenow={overall} aria-valuemin={0} aria-valuemax={100} aria-label="总进度">
         <div className={cn('h-full rounded-full transition-[width] duration-700', failed ? '' : 'qc-bar-live')} style={{ width: `${overall ?? 6}%`, ...(failed ? { background: 'var(--accent-fg-error)' } : {}) }} />
       </div>

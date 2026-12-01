@@ -143,7 +143,7 @@ export class OpenDesignClient {
     deadline: number,
     signal: AbortSignal | undefined,
     onStage: StageReporter,
-    onPoll?: () => Promise<void>,
+    onPoll?: (status: string) => Promise<void>,
   ): Promise<OpenDesignRunOutcome> {
     const startedAt = Date.now();
     let lastStatus = '';
@@ -182,7 +182,7 @@ export class OpenDesignClient {
           elapsedSeconds: Math.max(0, Math.floor((now - startedAt) / 1000)),
         });
       }
-      if (onPoll) await onPoll();
+      if (onPoll) await onPoll(value);
       if (value === 'succeeded') {
         return {
           deliverableValid: status.deliverableValid !== false,
