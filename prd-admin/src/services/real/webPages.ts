@@ -1345,6 +1345,7 @@ export interface SharedSiteInfo {
   /** 与站内预览共用服务端文件结构分类；旧服务端缺字段时沿用原策略。 */
   contentShape?: HostedSite['contentShape'];
   requiresPreviewBridge?: boolean;
+  isCodeVideo?: boolean;
   showVersionHistory?: boolean;
   totalSize: number;
   /** 入口文件自己的字节数（不是 totalSize 那个所有文件之和）。后端取不到时为 0 */
@@ -1642,6 +1643,7 @@ export async function getShareSiteContent(
   token: string,
   siteId?: string,
   password?: string,
+  signal?: AbortSignal,
 ): Promise<ApiResponse<{ siteId: string; title: string; contentType: string; siteUrl: string; html: string }>> {
   const params = new URLSearchParams();
   if (siteId) params.set('siteId', siteId);
@@ -1652,7 +1654,7 @@ export async function getShareSiteContent(
   const authToken = useAuthStore.getState().token;
   if (authToken) headers.Authorization = `Bearer ${authToken}`;
   try {
-    const res = await fetch(url, { headers });
+    const res = await fetch(url, { headers, signal });
     return (await res.json()) as ApiResponse<{ siteId: string; title: string; contentType: string; siteUrl: string; html: string }>;
   } catch {
     return { success: false, data: null as never, error: { code: 'NETWORK_ERROR', message: '网络请求失败' } };

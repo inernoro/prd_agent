@@ -267,6 +267,7 @@ function ShareViewContent({ tokenOverride, siteIdOverride, passwordOverride, emb
    *    （predicate-and-wiring-discipline 形状 1）。带上 siteUrl 之后，对不上就一律当没开始。
    */
   const [previewFetch, setPreviewFetch] = useState<{ siteUrl: string; settled: boolean } | null>(null);
+  const [previewAttempt, setPreviewAttempt] = useState(0);
   /** 等正文超时的那个 siteUrl。带 URL 同理：上一趟的超时不许污染下一趟 */
   const [directFallbackFor, setDirectFallbackFor] = useState<string | null>(null);
   /** 直链 iframe 是否**真的加载出了内容**（有真实 src 且 load 事件到过）。
@@ -513,6 +514,7 @@ function ShareViewContent({ tokenOverride, siteIdOverride, passwordOverride, emb
     }
 
     let alive = true;
+    const playerRequest = site.isCodeVideo ? new AbortController() : null;
     setEmbeddedHtml(null);
     setIsDeck(false);
     setEmbeddedHtmlError(null);
@@ -525,10 +527,11 @@ function ShareViewContent({ tokenOverride, siteIdOverride, passwordOverride, emb
     // 到点转直链：此时才第一次向托管域名发文档请求（pending 期间一次都没发过）。
     const fallbackTimer = window.setTimeout(() => {
       if (!alive) return;
+      if (playerRequest) { playerRequest.abort(); return; }
       directExposedAtRef.current = Date.now();
       setDirectFallbackFor(site.siteUrl);
-    }, DIRECT_FALLBACK_TIMEOUT_MS);
-    getShareSiteContent(token, site.id, password || undefined)
+    }, playerRequest ? 25_000 : DIRECT_FALLBACK_TIMEOUT_MS);
+    getShareSiteContent(token, site.id, password || undefined, playerRequest?.signal)
       .then((res) => {
         if (!alive) return;
         if (res.success && res.data?.html) {
@@ -573,8 +576,8 @@ function ShareViewContent({ tokenOverride, siteIdOverride, passwordOverride, emb
         if (alive) setPreviewFetch({ siteUrl: site.siteUrl, settled: true });
       });
 
-    return () => { alive = false; window.clearTimeout(fallbackTimer); };
-  }, [data, token, password, readsSingleSite]);
+    return () => { alive = false; window.clearTimeout(fallbackTimer); playerRequest?.abort(); };
+  }, [data, token, password, readsSingleSite, previewAttempt]);
 
   const handlePasswordSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -892,16 +895,20 @@ function ShareViewContent({ tokenOverride, siteIdOverride, passwordOverride, emb
     const fetchedHtml = review.historical ? (review.preview && site.contentShape === 'self-contained-html' && shouldFetchPreviewHtml(site) ? withPreviewBase(review.preview.html, new URL(review.previewBaseUrl || site.siteUrl, window.location.href).href) : null)
       : embeddedHtml?.siteUrl === site.siteUrl ? embeddedHtml.html : null;
     const iframeHtml = fetchedHtml && canUseSrcDocPreview(fetchedHtml) ? fetchedHtml : null;
+    const managedCodeVideo = !review.historical && liveSite.isCodeVideo === true;
+    const previewSettled = previewFetch?.siteUrl === site.siteUrl && previewFetch.settled;
+    const videoPreviewFailed = managedCodeVideo && previewSettled && !iframeHtml;
     /**
      * 这一刻 iframe 该拿什么当内容源。pending 时**什么都不给**——不知道走哪条路之前
      * 不向托管域名发文档请求，那一次请求正是 2026-09-18 弹窗事故的来源。
      * 判据本体在 previewHtml.ts 的 resolvePreviewSource（那里有完整缘由）。
      */
-    const previewSource = review.historical ? (review.loading ? 'pending' : iframeHtml ? 'srcdoc' : 'direct') : resolvePreviewSource({
+    const previewSource = review.historical ? (review.loading ? 'pending' : iframeHtml ? 'srcdoc' : 'direct')
+      : managedCodeVideo ? (iframeHtml ? 'srcdoc' : 'pending') : resolvePreviewSource({
       fetchable: shouldFetchPreviewHtml(site),
       inlineHtml: iframeHtml,
       // 对不上 siteUrl 就当这一趟还没开始，绝不拿上一趟的结论去判 direct
-      settled: previewFetch?.siteUrl === site.siteUrl && previewFetch.settled,
+      settled: previewSettled,
       waitedOut: directFallbackFor === site.siteUrl,
     });
     // 按钮的提示语在**按下之前**就说清会拿到什么：多文件站下到的只是入口那一份，
@@ -1209,8 +1216,17 @@ function ShareViewContent({ tokenOverride, siteIdOverride, passwordOverride, emb
               fontSize: 14,
             }}>
               {/* 静止的「加载中」超过 2 秒就是体验缺陷（CLAUDE.md §6），这一段最长可到 6 秒 */}
-              <MapSpinner size={22} />
-              <div>正在取回网页原文…</div>
+              {videoPreviewFailed ? (
+                <>
+                  <div role="status">暂时打不开视频播放器</div>
+                  <button type="button" className="rounded-lg border border-token-subtle px-4 py-2 text-sm" onClick={() => setPreviewAttempt(value => value + 1)}>重新打开</button>
+                </>
+              ) : (
+                <>
+                  <MapSpinner size={22} />
+                  <div role="status">{managedCodeVideo ? '正在加载视频播放器…' : '正在取回网页原文…'}</div>
+                </>
+              )}
             </div>
           )}
           {/* 幻灯片邀请条：这是一套 deck，告诉访客键盘能翻页，几秒后自己淡出不挡内容 */}

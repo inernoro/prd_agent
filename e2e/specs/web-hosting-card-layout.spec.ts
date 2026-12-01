@@ -39,6 +39,58 @@ test('代码视频播放器用空格暂停和继续，焦点在字幕按钮时�
   await expect.poll(paused).toBe(false);
 });
 
+for (const surface of ['网页托管', '原分享链接']) {
+  test(`旧代码视频等待新版播放器：${surface}`, async ({ page }) => {
+    const site = { id: 'retained-code-film', title: '已保存的代码视频', siteUrl: 'https://hosting.example/retained-code-film/index.html',
+      entryFile: 'index.html', contentShape: 'self-contained-html', sourceType: 'quick-creation', isCodeVideo: true,
+      ownerUserId: 'hosting-video-qa', coverImageUrl: '/qa-code-film-cover.webp', files: [], tags: [], totalSize: 1024, askEnabled: false,
+      createdAt: '2026-11-30T00:00:00Z', updatedAt: '2026-11-30T00:00:00Z' };
+    await page.addInitScript(() => {
+      if (window.top !== window) return;
+      localStorage.setItem('prd-admin-auth', JSON.stringify({ state: {
+        isAuthenticated: true, user: { userId: 'hosting-video-qa', username: 'hosting-video-qa', role: 'ADMIN' },
+        token: 'hosting-video-session', permissions: ['access', 'web-pages.read'], permissionsLoaded: true,
+        menuCatalog: [], menuCatalogLoaded: true,
+      }, version: 0 }));
+    });
+    let finishContent!: () => void;
+    const contentGate = new Promise<void>(resolve => { finishContent = resolve; });
+    const directRequests: string[] = [];
+    await page.context().route(site.siteUrl, route => {
+      directRequests.push(route.request().url());
+      return route.fulfill({ contentType: 'text/html', body: '<h1>旧播放器</h1>' });
+    });
+    await page.route('**/api/**', async route => {
+      const path = new URL(route.request().url()).pathname;
+      let data: unknown = { items: [], folders: [], tags: [], teams: [], total: 0 };
+      if (path === '/api/authz/me') data = { effectivePermissions: ['access', 'web-pages.read'], menuCatalog: [], isRoot: false };
+      if (path === '/api/web-pages/shares/view/qa-retained-video') data = { title: site.title, shareType: 'single', sites: [site] };
+      if (path === '/api/web-pages') data = { items: [site], total: 1 };
+      if (path === `/api/web-pages/${site.id}`) data = site;
+      if (path === `/api/web-pages/${site.id}/revisions`) data = [];
+      if (path === `/api/web-pages/${site.id}/content` || path === '/api/web-pages/shares/view/qa-retained-video/content') {
+        await contentGate;
+        data = { siteId: site.id, title: site.title, contentType: 'text/html', html: '<!doctype html><h1>新版播放器</h1>' };
+      }
+      await route.fulfill({ json: { success: true, data, error: null } });
+    });
+    try {
+      const hosting = surface === '网页托管';
+      await page.goto(hosting ? `/web-pages?openSite=${site.id}` : '/s/wp/qa-retained-video');
+      const reader = hosting ? page.getByRole('dialog', { name: site.title, exact: true }) : page;
+      await expect(reader.getByText('正在加载视频播放器…', { exact: true })).toBeVisible();
+      const player = reader.locator(`iframe[title="${site.title}"]`);
+      if (hosting) await expect(player).toHaveCount(0);
+      else await expect(player).not.toHaveAttribute('src', site.siteUrl);
+      finishContent();
+      await expect(player.contentFrame().getByRole('heading', { name: '新版播放器' })).toBeVisible();
+      expect(directRequests).toHaveLength(0);
+    } finally {
+      finishContent();
+    }
+  });
+}
+
 test('网页托管生成入口与 V10 手机输入框', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.addInitScript(() => {
