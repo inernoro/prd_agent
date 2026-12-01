@@ -111,6 +111,7 @@ export function useQuickCreationBrief(briefId: string | null, onRestore: (sessio
   const sync = useCallback(async (context: QcBriefContext) => {
     if (!briefId || request.current) return;
     setSyncing(true);
+    setError(null);
     try {
       const result = await syncQuickCreationBrief(briefId, context);
       if (result.success) {

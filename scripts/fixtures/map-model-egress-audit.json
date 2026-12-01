@@ -392,6 +392,13 @@
       },
       "purpose": "固定 OpenDesign 服务的已认证成片导出路由，仅从已保存的画面包和配音合成 MP4。复用受守卫的 HTTP 工厂，单次调用结果脱敏落库。"
     },
+    "prd-api/src/PrdAgent.Api/Services/QuickCreationNarrationService.cs": {
+      "calls": {
+        "new:ProcessStartInfo:9c54a43c8eda46f98015a704": 1,
+        "static:Process.Start:5837e3d79eaf72047c9cdc4b": 1
+      },
+      "purpose": "快速创作云端换配音使用 ffmpeg 转码已经接收的音频。固定程序名，参数通过 ArgumentList 传入，输入和输出是服务端临时文件，输入协议仅 file 和 pipe，60 秒超时终止进程树。此登记仅覆盖两个进程指纹，语音合成仍经统一模型网关。"
+    },
     "prd-api/src/PrdAgent.Api/Services/OpenDesignServiceArtifactExecutor.cs": {
       "calls": {
         "call:CreateClient:3052ddbc8eb0d0a47c730678": 1

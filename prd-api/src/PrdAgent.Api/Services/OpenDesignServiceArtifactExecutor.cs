@@ -120,11 +120,11 @@ public sealed class OpenDesignServiceArtifactExecutor : IDesignArtifactExecutor,
         return bytes;
     }
 
-    internal async Task<FilmProjectCheckpointSummary?> ReadFilmProjectAsync(DesignArtifactRun run, CancellationToken ct)
+    internal async Task<(FilmProjectCheckpointSummary? Checkpoint, bool NotRetained)> ReadFilmProjectAsync(DesignArtifactRun run, CancellationToken ct)
     {
         var transport = OpenDesignTransportResolver.ResolveForCodeFilmSlot(_configuration, run.CodeFilmRuntimeSlot);
         if (transport.Transport != OpenDesignTransport.Service || transport.Problem != null
-            || transport.BaseUrl == null || transport.ApiKey == null) return null;
+            || transport.BaseUrl == null || transport.ApiKey == null) return default;
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(ProbeTimeout);
         using var request = new HttpRequestMessage(HttpMethod.Get,
@@ -133,24 +133,85 @@ public sealed class OpenDesignServiceArtifactExecutor : IDesignArtifactExecutor,
         try
         {
             using var response = await CreateClient().SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
-            if (response.StatusCode == HttpStatusCode.NotFound) return null;
-            response.EnsureSuccessStatusCode();
+            if (response.StatusCode != HttpStatusCode.NotFound) response.EnsureSuccessStatusCode();
             await using var stream = await response.Content.ReadAsStreamAsync(timeout.Token);
             var buffer = new byte[4096];
             var size = await stream.ReadAtLeastAsync(buffer, buffer.Length, false, timeout.Token);
-            if (size == buffer.Length) return null;
-            var checkpoint = JsonNode.Parse(buffer.AsSpan(0, size))?["checkpoint"];
+            if (size == buffer.Length) return default;
+            var document = JsonNode.Parse(buffer.AsSpan(0, size));
+            if (response.StatusCode == HttpStatusCode.NotFound)
+                return (null, document?["error"]?["code"]?.GetValue<string>() == "checkpoint_not_retained");
+            var checkpoint = document?["checkpoint"];
             var scenes = checkpoint?["completedScenes"]?.GetValue<int>() ?? 0;
             var voice = checkpoint?["narrationClips"]?.GetValue<int>() ?? 0;
-            if (scenes is < 0 or > 160 || voice is < 0 or > 160 || scenes + voice == 0) return null;
+            if (scenes is < 0 or > 160 || voice is < 0 or > 160 || scenes + voice == 0) return default;
             var incompleteScene = checkpoint?["incompleteScene"]?.GetValue<int>();
-            return new FilmProjectCheckpointSummary(scenes, voice,
-                incompleteScene >= 1 && incompleteScene <= scenes + 1 && scenes < 100 ? incompleteScene : null);
+            return (new FilmProjectCheckpointSummary(scenes, voice,
+                incompleteScene >= 1 && incompleteScene <= scenes + 1 && scenes < 100 ? incompleteScene : null), false);
         }
         catch (Exception error) when (error is HttpRequestException or IOException or JsonException or FormatException or InvalidOperationException
             || (error is OperationCanceledException && !ct.IsCancellationRequested))
         {
             _logger.LogWarning(error, "暂时无法确认原视频项目的检查点 run={RunId}", run.Id);
+            return default;
+        }
+    }
+
+    internal sealed record FilmSceneProgress(int Index, string Status, string? PreviewRevision);
+
+    internal async Task<IReadOnlyList<FilmSceneProgress>?> ReadFilmSceneProgressAsync(DesignArtifactRun run, CancellationToken ct)
+    {
+        var bytes = await ReadFilmPreviewAsync(run, "", 8192, ct);
+        if (bytes == null) return null;
+        try
+        {
+            using var doc = JsonDocument.Parse(bytes);
+            if (!doc.RootElement.TryGetProperty("scenes", out var array) || array.ValueKind != JsonValueKind.Array
+                || array.GetArrayLength() > 40) return null;
+            var rows = JsonSerializer.Deserialize<FilmSceneProgress[]>(array, QuickCreationBrowserPlayback.CompactJsonOptions);
+            return rows?.Where(row => row.Index is >= 1 and <= 40
+                && row.Status is "waiting" or "drawn" or "voicing" or "ready"
+                && (row.PreviewRevision == null || IsFilmPreviewRevision(row.PreviewRevision))).ToArray();
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    internal static bool IsFilmPreviewRevision(string? value) =>
+        value is { Length: 64 } && value.All(Uri.IsHexDigit);
+
+    internal async Task<byte[]?> ReadFilmSceneAsync(DesignArtifactRun run, int scene, string revision, CancellationToken ct)
+    {
+        if (scene is < 1 or > 40 || !IsFilmPreviewRevision(revision)) return null;
+        var bytes = await ReadFilmPreviewAsync(run, $"?scene={scene}&revision={revision}", 2 * 1024 * 1024 + 1, ct);
+        return bytes is { Length: > 0 } && Convert.ToHexString(SHA256.HashData(bytes)).Equals(revision, StringComparison.OrdinalIgnoreCase)
+            ? bytes : null;
+    }
+
+    private async Task<byte[]?> ReadFilmPreviewAsync(DesignArtifactRun run, string query, int limit, CancellationToken ct)
+    {
+        var transport = OpenDesignTransportResolver.ResolveForCodeFilmSlot(_configuration, run.CodeFilmRuntimeSlot);
+        if (transport.Transport != OpenDesignTransport.Service || transport.Problem != null
+            || transport.BaseUrl == null || transport.ApiKey == null) return null;
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(TimeSpan.FromSeconds(2));
+        using var request = new HttpRequestMessage(HttpMethod.Get,
+            Endpoint(transport, $"v1/tasks/{Uri.EscapeDataString(run.Id)}/film-preview{query}"));
+        Authorize(request, transport);
+        try
+        {
+            using var response = await CreateClient().SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+            if (!response.IsSuccessStatusCode || response.Content.Headers.ContentLength >= limit) return null;
+            await using var stream = await response.Content.ReadAsStreamAsync(timeout.Token);
+            var buffer = new byte[limit];
+            var size = await stream.ReadAtLeastAsync(buffer, limit, false, timeout.Token);
+            return size < limit ? buffer.AsSpan(0, size).ToArray() : null;
+        }
+        catch (Exception error) when (error is HttpRequestException or IOException
+            || (error is OperationCanceledException && !ct.IsCancellationRequested))
+        {
             return null;
         }
     }
@@ -615,6 +676,7 @@ public sealed class OpenDesignServiceArtifactExecutor : IDesignArtifactExecutor,
                 ? new JsonObject { ["schemaVersion"] = "map-code-film-command-v1", ["runId"] = run.Id,
                     ["command"] = run.Instruction, ["resumeFilmFrom"] = run.ResumeFilmFromRunId,
                     ["retryFilmScene"] = run.RetryFilmSceneIndex,
+                    ["includeOpenDesignPrompt"] = run.QuickCreation?.FilmComparison == "charter-default",
                     ["browserFilm"] = run.QuickCreation is { BrowserFilm: true, TargetDurationSec: { } target, PlannedScenes: { } scenes } quick
                         ? new JsonObject { ["target"] = target, ["scenes"] = scenes, ["trial"] = quick.Trial } : null }
                 : JsonNode.Parse(DesignArtifactPromptBuilder.BuildRemoteEnvelope(run)),

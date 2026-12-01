@@ -10,16 +10,16 @@ import type { QcBriefSession, QcTemplate } from './types';
 
 export const BRIEF_STARTERS = ['我想做一个宣传片', '给新同事做个培训短片', '不知道选什么风格'];
 
-export function BriefStrip({ session }: { session: QcBriefSession }) {
-  const { fields, ready, missing } = session.brief;
+export function BriefStrip({ session, ready }: { session: QcBriefSession; ready: boolean }) {
+  const { fields } = session.brief;
   const required = fields.filter(field => field.required);
+  const filled = required.filter(field => field.value).length;
   return (
     <div className="mb-2 flex items-center gap-2 overflow-x-auto px-1 pb-0.5 text-[12px] [scrollbar-width:none]" aria-label="创作简报"
-      data-qc="brief" data-ready={ready} data-filled={3 - missing.length}>
+      data-qc="brief" data-ready={ready} data-filled={filled}>
       <span className="shrink-0 font-medium text-token-secondary max-md:hidden">创作简报</span>
-      <span className={`shrink-0 rounded-full px-1.5 leading-[18px] tabular-nums ${ready ? 'bg-[var(--semantic-success-soft)] text-[color:var(--accent-fg-success)]' : 'bg-[var(--bg-tertiary)] text-token-secondary'}`}>{ready ? '可以开工' : `必填 ${3 - missing.length}/3`}</span>
       <span className="min-w-0 truncate text-token-secondary md:hidden" data-qc="brief-line">
-        {ready ? required.map(field => field.value).join(' · ') : `还缺${missing.join('、')}`}
+        {required.map(field => field.value).filter(Boolean).join(' · ')}
       </span>
       {fields.map(field => (
         <span key={field.key} data-brief-field={field.key} data-filled={!!field.value}
@@ -43,23 +43,23 @@ export interface BriefPending {
   platform?: string;
 }
 
-export function BriefConversation({ session, pending, error, templates, disabled, onRetry, onSend, onPick, onScript, onGenerate, targetDuration, trialControl }: {
+export function BriefConversation({ session, pending, templates, disabled, ready, onSend, onPick, onGenerate, targetDuration, trialControl, trialOn }: {
   session: QcBriefSession | null;
   pending: BriefPending | null;
-  error: string | null;
   templates: QcTemplate[];
   disabled: boolean;
+  ready: boolean;
   targetDuration?: number;
   trialControl?: ReactNode;
-  onRetry: () => void;
   onSend: (text: string) => void;
   onPick: (styleId: string) => void;
-  onScript: () => void;
+  trialOn: boolean;
   onGenerate: (mode: 'skip' | 'confirm') => void;
 }) {
+  const generateLabel = trialOn ? '先做试看' : '生成视频';
   const end = useRef<HTMLDivElement>(null);
   const hasPending = !!pending;
-  useEffect(() => { end.current?.scrollIntoView({ block: 'nearest' }); }, [session?.revision, hasPending, error]);
+  useEffect(() => { end.current?.scrollIntoView({ block: 'nearest' }); }, [session?.revision, hasPending, ready]);
   const messages = session?.messages ?? [];
   const lastMessage = messages.at(-1);
   return (
@@ -81,9 +81,9 @@ export function BriefConversation({ session, pending, error, templates, disabled
                   const template = templates.find(style => style.id === item.templateId);
                   if (!template) return null;
                   return (
-                    <div key={template.id} className={`qc-card flex flex-col overflow-hidden max-sm:flex-row ${session?.styleId === template.id ? 'ring-1 ring-[color:var(--accent-primary)]' : ''}`} data-qc="rec-style" data-style={template.id}>
-                      <div className="max-sm:w-28 max-sm:shrink-0 max-sm:self-stretch max-sm:[&>div]:!aspect-auto max-sm:[&>div]:!h-full"><StyleFrame template={{ ...template, frame: undefined }} /></div>
-                      <div className="min-w-0 flex-1 space-y-1 p-2.5">
+                    <div key={template.id} className="flex flex-col gap-2 max-sm:flex-row max-sm:gap-3" data-qc="rec-style" data-style={template.id}>
+                      <div className={`overflow-hidden rounded-xl max-sm:w-28 max-sm:shrink-0 max-sm:self-start ${session?.styleId === template.id ? 'shadow-[0_0_0_2px_var(--accent-primary)]' : 'shadow-[var(--shadow-card-sm)]'}`}><StyleFrame template={{ ...template, frame: undefined }} /></div>
+                      <div className="min-w-0 flex-1 space-y-1">
                         <div className="text-[13px] font-medium">{index + 1}. {template.name}</div>
                         <p className="m-0 text-[12px] leading-5 text-token-secondary">{item.reason}</p>
                         {message === lastMessage && <button type="button" className="-ml-1 inline-flex h-7 items-center gap-1 rounded-md px-1 text-[12.5px] font-medium text-[color:var(--accent-primary)] hover:underline disabled:no-underline max-md:h-11" data-qc="rec-use"
@@ -106,7 +106,7 @@ export function BriefConversation({ session, pending, error, templates, disabled
             : <span className="inline-flex items-center gap-2 text-[13px] text-token-secondary" role="status"><MapSpinner size={14} />{pending.phase}</span>}
         </AgentTurn>
       </>}
-      {!pending && !error && session?.brief.ready && (
+      {ready && session?.brief.ready && (
         <AgentTurn>
           {session.script.length ? (
             <section className="qc-card overflow-hidden" data-qc="script-draft">
@@ -116,7 +116,7 @@ export function BriefConversation({ session, pending, error, templates, disabled
                   {targetDuration ? ` · 目标约 ${formatClock(targetDuration)}` : ''}
                 </span>}
               </header>
-              <ol className="m-0 list-none p-0">
+              <ol className="m-0 max-h-56 list-none overflow-y-auto overscroll-contain p-0">
                 {session.script.map(scene => <li key={scene.index} className="border-b border-token-subtle p-2.5 text-[13px]">
                   <p className="m-0">{scene.index}. {scene.visual}{scene.durationSec != null && <span className="ml-2 text-token-muted">约 {scene.durationSec} 秒</span>}</p>
                   <p className="m-0 mt-0.5 text-token-secondary">旁白 · {scene.narration}</p>
@@ -124,9 +124,9 @@ export function BriefConversation({ session, pending, error, templates, disabled
               </ol>
               {trialControl && <div className="px-2.5 pt-2">{trialControl}</div>}
               <div className="flex flex-wrap items-center gap-2 p-2.5">
-                <Button size="sm" data-qc="script-confirm" className="qc-face qc-face-primary relative px-3.5" disabled={disabled} onClick={() => onGenerate('confirm')}><Play size={14} aria-hidden />按这个脚本开始生成</Button>
+                <Button size="sm" variant="secondary" data-qc="script-confirm" className="qc-face qc-face-secondary relative px-3.5" disabled={disabled} onClick={() => onGenerate('confirm')}><Play size={14} aria-hidden />按分镜{generateLabel}</Button>
                 <Button size="sm" variant="ghost" data-qc="brief-skip-script" className="max-md:min-h-11" disabled={disabled}
-                  onClick={() => onGenerate('skip')}>跳过脚本，直接开始</Button>
+                  onClick={() => onGenerate('skip')}>跳过分镜，{generateLabel}</Button>
                 <Button size="sm" variant="ghost" disabled={disabled || targetDuration === 60} onClick={() => onSend('短一点')}>短一点</Button>
                 <Button size="sm" variant="ghost" disabled={disabled || targetDuration === 600} onClick={() => onSend('长一点')}>长一点</Button>
               </div>
@@ -135,18 +135,12 @@ export function BriefConversation({ session, pending, error, templates, disabled
             <section className="qc-card space-y-2 p-3" data-qc="ready-card">
               <div className="flex items-center gap-2 text-[14px] font-semibold"><Sparkles size={15} aria-hidden />准备好了</div>
               <p className="m-0 text-[13px] leading-5 text-token-secondary">{session.brief.summary.join(' · ')}</p>
-              <div className="flex flex-wrap gap-2">
-                <Button size="sm" data-qc="brief-start" className="qc-face qc-face-primary relative px-3.5" disabled={disabled}
-                  onClick={session.kind === 'video' ? onScript : () => onGenerate('skip')}><Play size={14} />开始生成</Button>
-                {session.kind === 'video' && <Button size="sm" variant="ghost" data-qc="brief-skip-script" className="max-md:min-h-11"
-                  disabled={disabled} onClick={() => onGenerate('skip')}>跳过脚本，直接开始</Button>}
-              </div>
-              <p className="m-0 text-[12px] text-token-muted">预计耗时会按实际排队和历史完成时间显示</p>
+              {session.kind === 'video' && <Button size="sm" variant="ghost" data-qc="brief-skip-script" className="max-md:min-h-11"
+                disabled={disabled} onClick={() => onGenerate('skip')}>跳过分镜，{generateLabel}</Button>}
             </section>
           )}
         </AgentTurn>
       )}
-      {error && <AgentTurn><div role="status" className="text-[13px]">{error}</div><Button size="sm" variant="secondary" onClick={onRetry}>重试</Button></AgentTurn>}
       <div ref={end} aria-hidden />
     </>
   );

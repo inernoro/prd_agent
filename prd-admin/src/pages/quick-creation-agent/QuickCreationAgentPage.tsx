@@ -6,7 +6,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent, type ReactNode } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { ArrowUp, BookOpen, Check, ChevronLeft, ChevronRight, CircleCheck, ExternalLink, FileText, Globe, LayoutList, Mic, Paperclip, Plus, Send, Upload, Video } from 'lucide-react';
+import { ArrowUp, BookOpen, Check, ChevronDown, ChevronLeft, CircleCheck, ExternalLink, FileText, Globe, LayoutList, Mic, Paperclip, Plus, Send, Video } from 'lucide-react';
 import * as Popover from '@radix-ui/react-popover';
 import { useIsMobile } from '@/hooks/useBreakpoint';
 import { useSpeechInput } from '@/lib/useSpeechInput';
@@ -16,27 +16,31 @@ import { Button } from '@/components/design/Button';
 import { Badge } from '@/components/design/Badge';
 import { MapSpinner } from '@/components/ui/VideoLoader';
 import { Dialog } from '@/components/ui/Dialog';
+import VideoHomePublish from '@/pages/video-library/VideoHomePublish';
+import { VideoShelf } from '@/pages/video-library/VideoShelf';
 import KnowledgeEntryPicker, { type KnowledgeEntrySelection } from '@/components/knowledge/KnowledgeEntryPicker';
 import { listRecentDocumentEntries } from '@/services/real/documentStore';
 import type { RecentDocumentEntry } from '@/services/contracts/documentStore';
 import { PaneTabs, Segmented, WorkbenchLayout, WorkbenchPreview, fitComposerHeight, type WorkbenchPane } from '@/components/web-hosting/workbench/WorkbenchParts';
 import {
   addKnowledgeAttachment, approveQuickCreationTrial, createQuickCreationRun, estimateQuickCreation, getQuickCreationRun, listQuickCreationAssets, listQuickCreationTemplates, listQuickCreationWorks,
-  addTextAttachment, publishQuickCreationRun, retryAttachmentRead, retryQuickCreationRun, uploadQuickCreationAttachment,
+  addTextAttachment, getQuickCreationNarration, publishQuickCreationRun, replaceQuickCreationTrialNarration, retryAttachmentRead, retryQuickCreationRun, uploadQuickCreationAttachment,
 } from '@/services/real/quickCreation';
 import { AttachmentTray, MaterialsPanel, SentAttachments } from './AttachmentTray';
 import { AgentTurn, UserTurn } from './Conversation';
-import { BRIEF_STARTERS, BriefConversation, BriefStrip } from './BriefChat';
+import { BriefConversation, BriefStrip } from './BriefChat';
 import { useQuickCreationBrief } from './useQuickCreationBrief';
 import { FailureCard, QueueCard, RunProgress } from './RunProgress';
 import { ProgressPreview, VideoPlayer, WebPreview } from './ResultPanel';
 import { DurationOptions, durationShort, minutesLabel, TrialToggle } from './Duration';
 import { BrowserExport, BrowserFilmPlayer } from './BrowserExport';
+import { defaultNarration, NarrationSettings } from './NarrationSettings';
 import { StyleLibrary, StylePickerChip } from './StyleLibrary';
 import { AssetLibrary } from './AssetLibrary';
 import { WorksList } from './WorksList';
-import { formatChars, formatClock, summarizeAttachments } from './format';
-import type { AssetScope, DurationChoice, OutputKind, QcAsset, QcAttachment, QcBriefContext, QcBriefSession, QcEstimate, QcFailure, QcRun, QcTemplate, QcTemplateCategory, QcTemplateSource, QcWork } from './types';
+import { RecentWorks, Sheet, Starters, StyleInspiration } from './Landing';
+import { formatClock, summarizeAttachments } from './format';
+import type { AssetScope, DurationChoice, OutputKind, QcAsset, QcAttachment, QcBriefContext, QcBriefSession, QcEstimate, QcFailure, QcNarrationChoice, QcNarrationOptions, QcRun, QcTemplate, QcTemplateCategory, QcTemplateSource, QcWork } from './types';
 import './quickCreation.css';
 
 const OUTPUT_LABEL: Record<OutputKind, string> = { video: '视频', web: '网页' };
@@ -45,10 +49,10 @@ const RETRY_RUN_READ_ERRORS = new Set(['DISCONNECTED', 'NETWORK_ERROR', 'SERVER_
 
 function runBadge(run: QcRun) {
   if (run.status === 'queued') return { label: `排队中 · 第 ${run.queue?.position ?? '-'} 位`, variant: 'new' as const };
-  if (run.status === 'running') return { label: `生成中 · ${run.stages.find(s => s.status === 'running')?.label ?? ''}`, variant: 'new' as const };
+  if (run.status === 'running') return { label: '生成中', variant: 'new' as const };
   if (run.status === 'trial-ready') return { label: '试看待确认', variant: 'warning' as const };
   if (run.status === 'failed') return { label: '需要处理', variant: 'danger' as const };
-  if (run.publish.status === 'done') return { label: '已发布', variant: 'success' as const };
+  if (run.videoHome || run.publish.status === 'done') return { label: '已发布', variant: 'success' as const };
   if (run.publish.status === 'failed') return { label: '发布未完成', variant: 'warning' as const };
   return { label: '已生成', variant: 'subtle' as const };
 }
@@ -60,7 +64,9 @@ export function QuickCreationAgentPage() {
   const runId = params.get('run');
   const briefId = params.get('brief');
   const view = params.get('view');
+  const filmComparison = params.get('filmComparison') ?? undefined;
   const fromHosting = params.get('from') === 'web-pages';
+  const fromVideos = params.get('from') === 'videos';
   const requestedTeam = params.get('destTeam');
   const destinationTeamId = fromHosting && requestedTeam && TEAM_ID_PATTERN.test(requestedTeam) ? requestedTeam : undefined;
 
@@ -68,6 +74,7 @@ export function QuickCreationAgentPage() {
   const [categories, setCategories] = useState<QcTemplateCategory[]>([]);
   const [styleSource, setStyleSource] = useState<QcTemplateSource | undefined>();
   const [works, setWorks] = useState<QcWork[]>([]);
+  const [worksTotal, setWorksTotal] = useState<number | null>(null);
   const [run, setRun] = useState<QcRun | null>(null);
   const [runError, setRunError] = useState<string | null>(null);
   const [reconnecting, setReconnecting] = useState(false);
@@ -82,9 +89,18 @@ export function QuickCreationAgentPage() {
   const [browserFilm, setBrowserFilm] = useState(false);
   const [trialChoice, setTrialChoice] = useState<boolean | null>(null);
   const [approving, setApproving] = useState(false);
+  const [trialApprovalError, setTrialApprovalError] = useState<{ runId: string; message: string; notRetained: boolean }>();
+  const [narrationOptions, setNarrationOptions] = useState<QcNarrationOptions | null>();
+  const [narrationChoice, setNarrationChoice] = useState<QcNarrationChoice>();
+  const [trialVoiceChoice, setTrialVoiceChoice] = useState<QcNarrationChoice>();
+  const [changingNarration, setChangingNarration] = useState(false);
+  const [narrationChangeError, setNarrationChangeError] = useState<string>();
   const [attachments, setAttachments] = useState<QcAttachment[]>([]);
   const [ask, setAsk] = useState('');
   const [plusOpen, setPlusOpen] = useState(false);
+  const [styleSheetOpen, setStyleSheetOpen] = useState(false);
+  const recentWorks = useRef<HTMLElement>(null);
+  const [recentTab, setRecentTab] = useState<'mine' | 'team'>('mine');
   const speechBase = useRef('');
   const speech = useSpeechInput({
     onResult: (finalText, interim) => setAsk(speechBase.current + finalText + interim),
@@ -115,6 +131,7 @@ export function QuickCreationAgentPage() {
   const [assetsLoading, setAssetsLoading] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
   const askRef = useRef<HTMLTextAreaElement>(null);
+  const focusChatOnOpen = useRef(false);
   const restoreBrief = useCallback((value: QcBriefSession) => {
     setKind(value.kind);
     setDuration(value.durationChoice ?? 'auto');
@@ -139,8 +156,22 @@ export function QuickCreationAgentPage() {
   useEffect(() => {
     void listQuickCreationTemplates().then(res => { if (res.success) { setTemplates(res.data.items); setCategories(res.data.categories); setStyleSource(res.data.source); setBrowserFilm(res.data.browserFilm === true); } });
   }, []);
+  useEffect(() => {
+    if (!browserFilm) return;
+    void getQuickCreationNarration().then(result => {
+      const options = result.success ? result.data.options : null;
+      setNarrationOptions(options);
+      if (options) setNarrationChoice(current => current ?? defaultNarration(options));
+    });
+  }, [browserFilm]);
+  useEffect(() => { setTrialVoiceChoice(undefined); setNarrationChangeError(undefined); }, [runId]);
   const refreshWorks = useCallback(() => {
-    void listQuickCreationWorks().then(res => { if (res.success) setWorks(res.data.items); });
+    void listQuickCreationWorks().then(res => {
+      if (res.success) {
+        setWorks(res.data.items);
+        setWorksTotal(res.data.total);
+      }
+    });
   }, []);
   useEffect(() => { refreshWorks(); }, [refreshWorks, runId, view]);
   /* 产物在打开「产物」页签或切换范围时读取 */
@@ -207,22 +238,50 @@ export function QuickCreationAgentPage() {
   const showPage = (target: Record<string, string>, replace = false) => {
     const query = new URLSearchParams(target);
     if (fromHosting) query.set('from', 'web-pages');
+    if (fromVideos) query.set('from', 'videos');
     if (destinationTeamId) query.set('destTeam', destinationTeamId);
     setParams(query, { replace });
   };
   const openRun = (id: string) => showPage({ run: id });
   const approveTrial = async (item: QcRun) => {
     setApproving(true);
+    setTrialApprovalError(undefined);
     const result = await approveQuickCreationTrial(item.id).finally(() => setApproving(false));
     if (result.success) openRun(result.data.id);
-    else toast.error('没有继续生成', result.error?.message ?? '试看仍保留，可以稍后再试');
+    else setTrialApprovalError({ runId: item.id, message: result.error?.message ?? '试看仍可播放，可以重试续做',
+      notRetained: result.error?.code === 'FILM_CHECKPOINT_NOT_RETAINED' });
   };
   const reviseTrial = (item: QcRun) => {
     showPage({}); setKind(item.kind); setTemplateId(item.templateId); setStylePicked(true);
     setDuration(item.durationChoice ?? 'auto'); setTrialChoice(true); setAsk(item.briefUserRequests ?? item.ask);
     setAttachments(item.attachments); setPane('chat'); setPanel(null); setRightTab('select');
+    if (item.narration) setNarrationChoice(item.narration);
   };
-  const startNew = () => { failedUploads.current.clear(); showPage({}); setKind(fromHosting ? 'web' : 'video'); setDuration('auto'); setTrialChoice(null); setAsk(''); setAttachments([]); setPane('chat'); };
+  const changeTrialNarration = async (item: QcRun, choice: QcNarrationChoice) => {
+    setChangingNarration(true);
+    setNarrationChangeError(undefined);
+    const result = await replaceQuickCreationTrialNarration(item.id, choice).finally(() => setChangingNarration(false));
+    if (result.success) {
+      setRun(current => current?.id === item.id ? result.data : current);
+      setTrialVoiceChoice(undefined);
+      toast.success('已换配音', '原画面已保留，字幕已对齐');
+    } else {
+      setNarrationChangeError(result.error?.message || '这次配音没有换成功，原试看仍可播放。');
+    }
+  };
+  const startNew = () => {
+    speech.cancel();
+    failedUploads.current.clear();
+    showPage({});
+    setKind(fromHosting ? 'web' : 'video');
+    setDuration('auto');
+    setTrialChoice(null);
+    setAsk('');
+    setAttachments([]);
+    setPanel(null);
+    setPane('chat');
+    setRecentTab('mine');
+  };
 
   /* ---------- 附件 ---------- */
   const uploadFileRow = async (id: string, file: File) => {
@@ -304,7 +363,7 @@ export function QuickCreationAgentPage() {
   const sum = summarizeAttachments(attachments);
   const hasText = attachments.some(a => a.status === 'ready' && a.kind !== 'image');
   const attachmentBlockReason = adding || sum.reading ? '还有附件在读取，读完即可生成' : null;
-  const blockReason = attachmentBlockReason ?? (!hasText ? '放进至少一份稿件或知识库文档后即可生成' : null);
+  const blockReason = attachmentBlockReason ?? (!hasText ? '放进稿件才能生成，或者直接说想做什么' : null);
   const draftTitle = attachments.find(a => a.status === 'ready' && a.kind !== 'image')?.name.replace(/\.(md|markdown|txt)$/i, '') ?? (template ? `未命名 · ${template.name}` : '未命名');
   const briefContext = useMemo<QcBriefContext>(() => ({
     revision: brief?.revision ?? 0, kind, templateId: template?.id ?? '', stylePicked,
@@ -355,16 +414,31 @@ export function QuickCreationAgentPage() {
       attachmentIds: fromBrief?.attachments.map(a => a.id) ?? briefContext.attachmentIds, title: fromBrief?.brief.title ?? draftTitle,
       destinationTeamId: output === 'web' ? destinationTeamId : undefined,
       duration: output === 'video' ? (fromBrief ? fromBrief.durationChoice ?? 'auto' : duration) : undefined,
-      trial: browserFilm && output === 'video' ? trialChoice ?? undefined : undefined,
+      trial: browserFilm && output === 'video' ? (filmComparison ? false : trialChoice ?? undefined) : undefined,
+      narration: browserFilm && output === 'video' && !filmComparison ? narrationChoice : undefined,
       ...(fromBrief ? { briefId: fromBrief.id, briefRevision: fromBrief.revision, briefMode: mode } : {}),
-    }).finally(() => { submitLock.current = false; setSubmitting(false); });
+    }, filmComparison).finally(() => { submitLock.current = false; setSubmitting(false); });
     if (!res.success) { toast.error('没有提交成功', `${res.error?.message || '请稍后重试'}，稿件仍在输入框里`); return; }
     openRun(res.data.id);
   };
-  const quickSubmit = () => {
-    if (pendingBrief || restoringBrief || syncingBrief || (brief && (!briefMatches || !brief.brief.ready))) return;
-    void submit(brief ?? undefined);
-  };
+  const loadingBrief = restoringBrief || (!!briefId && !brief && !pendingBrief && !briefError);
+  const briefNeedsSync = !!brief && !briefMatches;
+  const updatingBrief = syncingBrief || (briefNeedsSync && !!template && !briefError);
+  const briefBusy = !!pendingBrief || loadingBrief || updatingBrief || !!attachmentBlockReason || submitting;
+  const briefDisabled = briefBusy || briefNeedsSync || !!briefError;
+  const briefReady = !!brief?.brief.ready && !briefDisabled;
+  let quickBlockReason: string | null = null;
+  if (submitting) quickBlockReason = '正在提交生成任务，请稍候';
+  else if (pendingBrief) quickBlockReason = pendingBrief.mode === 'script'
+    ? '正在编写分镜，完成后可以确认并生成' : '正在整理创作简报，回复完成后可继续';
+  else if (loadingBrief) quickBlockReason = '正在恢复创作简报，请稍候';
+  else if (attachmentBlockReason) quickBlockReason = attachmentBlockReason;
+  else if (updatingBrief) quickBlockReason = '正在同步资料和设置，请稍候';
+  else if (briefError) quickBlockReason = briefError;
+  else if (!template) quickBlockReason = '正在加载风格，请稍候';
+  else if (brief && !brief.brief.ready) quickBlockReason = `请补充${brief.brief.missing.join('、') || '创作要求'}，然后发送`;
+  else if (!brief && !hasText) quickBlockReason = '写下想做什么，或添加一份稿件';
+
   const acceptBrief = (value: QcBriefSession) => {
     setKind(value.kind);
     setDuration(value.durationChoice ?? 'auto');
@@ -392,15 +466,32 @@ export function QuickCreationAgentPage() {
   };
   const sendToBrief = async (value: string) => {
     const text = value.trim();
-    if (!text || !template || pendingBrief || restoringBrief || syncingBrief || adding || sum.reading || submitLock.current) return;
+    if (!text || !template || briefBusy || briefNeedsSync || submitLock.current) return;
     speech.cancel();
     const id = briefId ?? crypto.randomUUID().replaceAll('-', '');
-    if (!briefId) showPage({ brief: id }, true);
+    if (!briefId) {
+      focusChatOnOpen.current = !isMobile;
+      showPage({ brief: id }, true);
+    }
     if (ask.trim() === text) setAsk('');
     await continueBrief(await briefFlow.send({ id, turnId: crypto.randomUUID().replaceAll('-', ''), mode: 'message', text, context: briefContext }));
   };
   const selectStyle = (id: string) => { setStylePicked(true); setTemplateId(id); setPanel(null); };
-  const briefDisabled = !!pendingBrief || syncingBrief || restoringBrief || !!attachmentBlockReason || submitting || !briefMatches;
+  const retryBrief = () => {
+    if (briefNeedsSync && briefContext.templateId) {
+      void syncBrief(briefContext);
+      return;
+    }
+    void briefFlow.recover().then(continueBrief);
+  };
+  const hasScript = !!brief?.script.length;
+  const trialWillRun = browserFilm && !filmComparison && (trialChoice ?? estimate?.trialDefault ?? false);
+  const submitLabel = !brief ? '生成' : kind === 'web' ? '生成网页' : !hasScript ? '生成分镜' : trialWillRun ? '先做试看' : '生成视频';
+  const quickSubmit = () => {
+    if (quickBlockReason) return;
+    if (brief?.kind === 'video' && !hasScript) void requestScript(brief);
+    else void submit(brief ?? undefined, hasScript ? 'confirm' : 'skip');
+  };
 
   /* ---------- 任务动作 ---------- */
   const onRecover = async (action: QcFailure['actions'][number]) => {
@@ -417,120 +508,131 @@ export function QuickCreationAgentPage() {
     else setRun({ ...run, publish: { status: 'failed', error: res.error?.message || '网页托管这次没有响应' } });
   };
 
+  const chatting = Boolean(briefId || brief || pendingBrief);
+  useEffect(() => {
+    if (!chatting || !focusChatOnOpen.current || !askRef.current) return;
+    focusChatOnOpen.current = false;
+    askRef.current.focus({ preventScroll: true });
+  }, [chatting]);
   const badge = run && view !== 'works' ? runBadge(run) : null;
   const header = (
-    <header className="flex min-h-14 shrink-0 items-center gap-2 border-b border-token-subtle px-2 py-2 md:gap-3 md:px-5">
-      <button type="button" aria-label={fromHosting ? '返回网页托管' : '返回百宝箱'} onClick={() => navigate(fromHosting ? '/web-pages' : '/ai-toolbox')} className="qc-icon-btn"><ChevronLeft size={18} /></button>
+    <header className={`flex min-h-14 shrink-0 items-center gap-2 px-2 py-2 md:gap-3 md:px-5 ${runId || view === 'works' ? 'border-b border-token-subtle' : ''}`}>
+      <button type="button" aria-label={fromHosting ? '返回网页托管' : fromVideos ? '返回视频库' : '返回百宝箱'} onClick={() => navigate(fromHosting ? '/web-pages' : fromVideos ? '/videos' : '/ai-toolbox')} className="qc-icon-btn"><ChevronLeft size={18} /></button>
       <div className="min-w-0 flex-1">
-        <div className="flex items-center gap-2">
+        {runId && <div className="flex items-center gap-2">
           <span className="text-[11px] text-token-muted">快速创作</span>
           {/* 窄屏把状态放到标题上方这一行，标题保持完整宽度 */}
           {badge && <span className="md:hidden"><Badge size="sm" variant={badge.variant}>{badge.label}</Badge></span>}
-        </div>
+        </div>}
         <div className="truncate text-[15px] font-semibold text-token-primary" data-qc="project-title">
-          {view === 'works' ? '我的作品' : run?.title ?? draftTitle}
+          {view === 'works' ? '我的作品' : run?.title ?? (runId || chatting || attachments.length ? draftTitle : '快速创作')}
         </div>
       </div>
       {badge && <span className="hidden md:inline-flex"><Badge variant={badge.variant}>{badge.label}</Badge></span>}
       {view !== 'works' && (
-        <Button variant="ghost" size="sm" className="max-md:min-h-11" onClick={() => showPage({ view: 'works' })} aria-label={`我的作品，共 ${works.length} 个`}>
-          <LayoutList size={15} /><span className="hidden sm:inline">我的作品</span> {works.length}
+        <Button variant="ghost" size="sm" className="max-md:min-h-11" data-qc="works-link" onClick={() => {
+          if (recentWorks.current) {
+            setRecentTab('mine');
+            recentWorks.current.scrollIntoView({ block: 'start' });
+          } else showPage({ view: 'works' });
+        }} aria-label={`我的作品${worksTotal != null ? `，共 ${worksTotal} 个` : ''}`}>
+          <LayoutList size={15} /><span className="hidden sm:inline">我的作品</span> {worksTotal ?? ''}
         </Button>
       )}
-      {runId && view !== 'works' && <Button variant="secondary" size="sm" className="max-md:min-h-11" onClick={startNew} aria-label="新建"><Plus size={14} /><span className="hidden sm:inline">新建</span></Button>}
+      {(runId || chatting) && view !== 'works' && <Button variant="secondary" size="sm" className="max-md:min-h-11" onClick={startNew} aria-label="新建"><Plus size={14} /><span className="hidden sm:inline">新建</span></Button>}
     </header>
   );
 
   if (view === 'works') {
     return (
-      <div className="flex h-full min-h-0 flex-col" data-qc-ready="works">
+      <div className="qc-scope flex h-full min-h-0 flex-col" data-qc-ready="works">
         {header}
         <div className="min-h-0 flex-1 overflow-y-auto">
-          <WorksList works={works} templates={templates} onOpen={openRun} onCreate={startNew} />
+          <WorksList works={works} total={worksTotal} templates={templates} onOpen={openRun} onCreate={startNew} />
         </div>
       </div>
     );
   }
 
-  const openManage = () => { setPanel(p => (p?.mode === 'manage' ? null : { mode: 'manage' })); setPane('preview'); };
-  const openMaterial = (id: string) => { setPanel({ mode: 'manage', id }); setPane('preview'); };
+  const openManage = () => { setPanel({ mode: 'manage' }); };
+  const openMaterial = (id: string) => { setPanel({ mode: 'manage', id }); };
   const openReview = (id?: string) => { setPanel({ mode: 'review', id }); setPane('preview'); };
 
-  /* ---------- 左栏 · 新建：助手的开场 + 输入框 ---------- */
-  const startOptions = (
-    <div className="overflow-hidden rounded-[12px] border border-token-subtle bg-[var(--bg-input)] shadow-[var(--shadow-site-card)]">
-      {[
-        { key: 'sample', icon: FileText, title: '用示例稿件试一下', sub: '需求评审的三个习惯 · Markdown', qc: 'sample-doc', on: () => void addKnowledge(SAMPLE_KB_ENTRY) },
-        { key: 'kb', icon: BookOpen, title: '从知识库选择', sub: '引用个人或团队知识库里的文档', on: openKnowledge, desktopOnly: true },
-        { key: 'upload', icon: Upload, title: '上传稿件', sub: 'Markdown、TXT；图片作为画面参考', on: () => fileInput.current?.click(), desktopOnly: true },
-      ].map((o, i) => (
-        <button key={o.key} type="button" data-qc={o.qc} onClick={o.on}
-          className={`flex min-h-[52px] w-full items-center gap-3 px-3 py-2 text-left hover-bg-soft ${i ? 'border-t border-token-subtle' : ''} ${o.desktopOnly ? 'max-md:hidden' : ''}`}>
-          <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[9px] bg-[var(--selection-bg)] text-[color:var(--accent-primary)]"><o.icon size={15} aria-hidden /></span>
-          <span className="min-w-0 flex-1">
-            <span className="block text-[13px] font-medium text-token-primary">{o.title}</span>
-            <span className="block truncate text-[11.5px] text-token-muted">{o.sub}</span>
-          </span>
-          <ChevronRight size={15} className="shrink-0 text-token-muted" aria-hidden />
-        </button>
-      ))}
-    </div>
-  );
-  const composeConversation = (
-    <>
-    <AgentTurn>
-      <div>
-        <p className="m-0 text-[15px] font-semibold leading-6 text-token-primary">把一份文档交给我</p>
-        <p className="m-0 mt-1 text-[13px] leading-6 text-token-secondary">选视频或网页、挑一个风格（{templates.length} 种），做完可以直接发布。</p>
-      </div>
-      {!attachments.length ? (
-        <>
-          {startOptions}
-          {!brief && !pendingBrief && <div className="flex flex-wrap gap-1.5" aria-label="从一句话开始">
-            {BRIEF_STARTERS.map(text => <button type="button" key={text} className="qc-face qc-face-chip relative inline-flex items-center px-3 text-[12.5px] text-token-primary disabled:opacity-50"
-              data-qc="starter" data-value={text} disabled={!template || restoringBrief}
-              onClick={() => void sendToBrief(text)}>{text}</button>)}
-          </div>}
-          <p className="m-0 text-[12px] leading-5 text-token-muted max-md:hidden">长正文直接粘贴进来，会自动变成稿件。</p>
-        </>
-      ) : (
-        <div className="qc-card px-3.5 py-3 text-[13px] leading-6 text-token-secondary" data-qc="materials-note">
-          收到 <span className="font-medium text-token-primary">{sum.total} 份资料</span>，可用 {formatChars(sum.chars)} 字。
-          {sum.failed > 0 && <>{sum.failed} 份读取失败，不会用于生成，点资料栏的「管理」重试或移除。</>}
-          {sum.reading > 0 ? <>{sum.reading} 份还在读取，读完就能生成。</> : sum.failed === 0 && <>确认风格后点「{isMobile ? '生成' : '快捷生成'}」。</>}
-        </div>
-      )}
-      {fromHosting && <Button variant="ghost" size="sm" onClick={() => navigate('/web-pages?legacyCreate=1')}>参考网页或制作网页 PPT</Button>}
-    </AgentTurn>
-    {restoringBrief && <AgentTurn><span className="inline-flex items-center gap-2 text-[13px] text-token-secondary" role="status">
-      <MapSpinner size={14} />正在接回创作简报
-    </span></AgentTurn>}
-    <BriefConversation session={brief} pending={pendingBrief} error={briefError} templates={templates} disabled={briefDisabled}
-      onRetry={() => void briefFlow.recover().then(continueBrief)}
+  const chatFeed = (
+    <BriefConversation session={brief} pending={pendingBrief} templates={templates} disabled={briefDisabled}
+      ready={briefReady || !!brief?.script.length}
       onSend={text => void sendToBrief(text)} onPick={selectStyle} targetDuration={estimate?.targetSec}
       trialControl={browserFilm && kind === 'video' ? <TrialToggle on={trialChoice ?? estimate?.trialDefault ?? false} estimate={estimate} onChange={setTrialChoice} /> : null}
-      onScript={() => { if (brief && !briefDisabled) void requestScript(brief); }}
+      trialOn={trialWillRun}
       onGenerate={mode => { if (brief && !briefDisabled) void submit(brief, mode); }} />
-    </>
   );
 
-  const mobileGenerate = !ask.trim() && !blockReason && !brief?.brief.ready;
-  const composerBusy = !!pendingBrief || restoringBrief || syncingBrief || adding || sum.reading > 0 || submitting;
-  const quickBlockReason = blockReason ?? (brief && (!briefMatches || !brief.brief.ready) ? '请确认当前创作简报后再生成' : null);
+  const showSend = !!ask.trim() && (!hasText || chatting);
+  const showComposerStatus = !!briefId || !!brief || briefBusy || !!briefError || attachments.length > 0;
+  const composerStatus = quickBlockReason ?? (hasScript ? '分镜已就绪，可以确认并继续'
+    : briefReady ? '简报已就绪' : `可以生成${OUTPUT_LABEL[kind]}`);
   const outputSwitch = (
-    <span data-qc-touch-exempt className="shrink-0">
+    <span data-qc-touch-exempt className="inline-flex shrink-0">
       <Segmented<OutputKind> label="选择产出" value={kind} onChange={setKind}
         options={[{ value: 'video', label: '视频', title: '能播放的成片：配音、字幕与画面' }, { value: 'web', label: '网页', title: '能浏览的网页：桌面与手机都能读' }]} />
     </span>
   );
+  /* 「做成什么」按钮：产出、时长、先试看都收在这里，输入框上只露一个词 */
+  const durationLabel = durationShort(duration, estimate);
+  const outputChip = (
+    <Popover.Root>
+      <Popover.Trigger asChild>
+        <button type="button" data-qc="output-chip" data-output={kind} data-duration={kind === 'video' ? String(duration) : undefined}
+          aria-label={`做成${OUTPUT_LABEL[kind]}${kind === 'video' ? `，${durationLabel}` : ''}，点此更换`}
+          className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-2 text-[13px] text-token-primary hover-bg-soft max-md:h-11 max-md:px-1">
+          {kind === 'video' ? <Video size={15} className="text-token-muted" aria-hidden /> : <Globe size={15} className="text-token-muted" aria-hidden />}
+          {OUTPUT_LABEL[kind]}{kind === 'video' && <span className="text-token-muted">{durationLabel.replace(/^约 /, '')}</span>}
+          <ChevronDown size={13} className="text-token-muted" aria-hidden />
+        </button>
+      </Popover.Trigger>
+      <Popover.Portal>
+        <Popover.Content side="top" align="start" sideOffset={8} collisionPadding={12} data-qc="output-popover" aria-label="做成什么"
+          className="qc-menu-surface max-h-[var(--radix-popover-content-available-height)] overflow-y-auto z-[110] w-[360px] max-w-[calc(100vw-24px)] rounded-2xl border border-[var(--border-default)] p-4 shadow-lg">
+          <div className="text-[12.5px] text-token-muted">做成什么</div>
+          <div className="mt-2">{outputSwitch}</div>
+          {kind === 'video' ? (
+            <>
+              <div className="mt-4 text-[12.5px] text-token-muted">多长</div>
+              <div className="mt-2"><DurationOptions compact value={duration} estimate={estimate} onChange={setDuration} /></div>
+              {browserFilm && narrationOptions && narrationChoice && <div className="mt-4">
+                <NarrationSettings options={narrationOptions} value={narrationChoice} onChange={setNarrationChoice} disabled={submitting} />
+              </div>}
+              {browserFilm && narrationOptions === null && <p className="mt-3 text-xs text-token-muted">豆包配音设置暂不可用</p>}
+              {browserFilm && <div className="mt-2"><TrialToggle on={trialChoice ?? estimate?.trialDefault ?? false} estimate={estimate} onChange={setTrialChoice} /></div>}
+              {estimateError && <div className="mt-2 flex items-center gap-2 text-[12px] text-token-muted" role="status">
+                {estimateError}<button type="button" className="underline" onClick={() => setEstimateRetry(n => n + 1)}>重新估算</button>
+              </div>}
+            </>
+          ) : <p className="m-0 mt-3 text-[12.5px] leading-5 text-token-secondary">网页按内容分 4–5 节，桌面和手机都能读。</p>}
+        </Popover.Content>
+      </Popover.Portal>
+    </Popover.Root>
+  );
+  const placeholder = speech.listening ? '正在听，直接说…'
+    : hasText ? '补充要求（可不填）；想问问题按 Enter' : '说说想做什么，或者放进一份稿件';
   const composer = (
     <div>
-      {brief && <BriefStrip session={brief} />}
-      <div className="flex flex-col rounded-2xl border border-[var(--border-default)] bg-[var(--bg-input)] shadow-[var(--shadow-input-inset)] transition-[border-color,box-shadow] has-[textarea:focus]:border-[color:var(--accent-primary)] has-[textarea:focus]:shadow-[0_0_0_3px_var(--selection-bg)]">
+      {showComposerStatus && (
+        <div className="mb-2 flex flex-wrap items-center gap-x-2 gap-y-1 px-1" data-qc="composer-status">
+          <div id="qc-composer-status" role="status" className="inline-flex min-w-0 items-center gap-1.5 text-[13px] leading-5 text-token-primary">
+            {briefBusy && <MapSpinner size={14} />}
+            {!quickBlockReason && <CircleCheck size={14} className="shrink-0 text-[color:var(--accent-fg-success)]" aria-hidden />}
+            {composerStatus}
+          </div>
+          {briefError && !briefBusy && <Button size="sm" variant="secondary" onClick={retryBrief}>重试</Button>}
+        </div>
+      )}
+      {brief && briefMatches && <BriefStrip session={brief} ready={briefReady} />}
+      <div className="qc-composer relative flex flex-col" data-listening={speech.listening ? 'true' : undefined}>
         <AttachmentTray items={attachments} managing={panel?.mode === 'manage'} onRemove={removeAttachment} onManage={openManage} onOpen={openMaterial} />
         {attachments.length > 0 && <div className="mx-3 h-px bg-[var(--border-subtle)]" />}
         <label htmlFor="qc-ask" className="sr-only">发给快速创作</label>
-        <textarea id="qc-ask" ref={askRef} rows={isMobile ? 1 : 2} value={ask} onChange={e => {
+        <textarea id="qc-ask" ref={askRef} rows={chatting ? 1 : 2} value={ask} onChange={e => {
           speech.cancel();
           setAsk(e.target.value);
         }} onPaste={e => void onAskPaste(e)}
@@ -540,50 +642,37 @@ export function QuickCreationAgentPage() {
             if (e.metaKey || e.ctrlKey) quickSubmit();
             else void sendToBrief(ask);
           }}
-          placeholder="说说你想做什么，或者补充生成要求"
-          className="block w-full resize-none overflow-y-auto bg-transparent px-3.5 pb-1 pt-3 text-base leading-relaxed text-token-primary outline-none placeholder:text-token-muted sm:text-[14px]" />
-        <div className="flex items-center gap-1 px-2 pb-2 pt-1 md:flex-wrap" data-qc="composer-tools">
+          title={`Enter 发给快速创作；Ctrl / ⌘ + Enter ${submitLabel}`}
+          placeholder={placeholder}
+          className="block w-full resize-none overflow-y-auto bg-transparent px-4 pb-1 pt-3.5 text-base leading-relaxed text-token-primary outline-none placeholder:text-token-muted sm:text-[15px]" />
+        <div className="flex min-w-0 items-center gap-0.5 px-2 pb-2 pt-1" data-qc="composer-tools">
           <input ref={fileInput} type="file" accept=".md,.markdown,.txt,.png,.jpg,.jpeg,.webp" multiple hidden data-qc="file-input"
             onChange={e => {
               const files = Array.from(e.target.files ?? []);
               e.target.value = '';
               void addFiles(files);
             }} />
-          {isMobile ? (
-            <Popover.Root open={plusOpen} onOpenChange={setPlusOpen}>
-              <Popover.Trigger asChild>
-                <button type="button" aria-label="添加稿件" data-qc="composer-plus" className="qc-icon-btn"><Plus size={20} /></button>
-              </Popover.Trigger>
-              <Popover.Portal>
-                <Popover.Content side="top" align="start" sideOffset={6} collisionPadding={12} aria-label="添加稿件" data-qc="plus-menu"
-                  className="qc-menu-surface z-[110] flex w-56 flex-col rounded-xl border border-[var(--border-default)] p-1 shadow-lg">
-                  <button type="button" data-qc="plus-upload" className="flex h-11 items-center gap-2.5 rounded-lg px-2.5 text-left text-[14px] text-token-primary hover-bg-soft"
-                    onClick={() => { setPlusOpen(false); fileInput.current?.click(); }}><Paperclip size={16} aria-hidden />上传稿件或图片</button>
-                  <button type="button" data-qc="plus-knowledge" className="flex h-11 items-center gap-2.5 rounded-lg px-2.5 text-left text-[14px] text-token-primary hover-bg-soft"
-                    onClick={() => { setPlusOpen(false); openKnowledge(); }}><BookOpen size={16} aria-hidden />从知识库选择</button>
-                </Popover.Content>
-              </Popover.Portal>
-            </Popover.Root>
-          ) : (
-            <>
-              <button type="button" aria-label="上传稿件或图片" title="上传稿件或图片" className="qc-icon-btn" onClick={() => fileInput.current?.click()}><Paperclip size={16} /></button>
-              <button type="button" aria-label="从知识库选择" title="从知识库选择" data-qc="pick-knowledge" className="qc-icon-btn" onClick={openKnowledge}><BookOpen size={16} /></button>
-            </>
-          )}
-          <div className="flex min-w-0 items-center gap-1.5 md:ml-1 md:border-l md:border-[var(--border-subtle)] md:pl-2">
-            {!isMobile && outputSwitch}
-            <StylePickerChip templates={templates} categories={categories} selected={template} onSelect={selectStyle}
-              onBrowse={() => { setPanel(null); setPane('preview'); }}
-              outputLabel={kind === 'video' ? durationShort(duration, estimate) : isMobile ? OUTPUT_LABEL[kind] : undefined}
-              outputControl={isMobile ? outputSwitch : undefined}
-              durationControl={kind === 'video' ? <>
-                <DurationOptions value={duration} estimate={estimate} onChange={setDuration} compact={isMobile} />
-                {browserFilm && <TrialToggle on={trialChoice ?? estimate?.trialDefault ?? false} estimate={estimate} onChange={setTrialChoice} />}
-                {estimateError && <div className="mt-1 flex items-center gap-2 text-[12px] text-token-muted" role="status">
-                  {estimateError}<button type="button" className="underline" onClick={() => setEstimateRetry(n => n + 1)}>重新估算</button>
-                </div>}
-              </> : null} />
-          </div>
+          <Popover.Root open={plusOpen} onOpenChange={setPlusOpen}>
+            <Popover.Trigger asChild>
+              <button type="button" aria-label="放进稿件" title="放进稿件" data-qc="composer-plus" className="qc-icon-btn"><Plus size={19} /></button>
+            </Popover.Trigger>
+            <Popover.Portal>
+              <Popover.Content side="top" align="start" sideOffset={6} collisionPadding={12} data-qc="plus-menu"
+                className="qc-menu-surface z-[110] flex w-60 flex-col rounded-xl border border-[var(--border-default)] p-1 shadow-lg">
+                {[
+                  { qc: 'plus-upload', icon: Paperclip, label: '上传稿件或图片', on: () => fileInput.current?.click() },
+                  { qc: 'plus-knowledge', icon: BookOpen, label: '从知识库选择', on: openKnowledge },
+                  { qc: 'plus-sample', icon: FileText, label: '用示例稿件试一下', on: () => void addKnowledge(SAMPLE_KB_ENTRY) },
+                ].map(o => (
+                  <button key={o.qc} type="button" data-qc={o.qc} className="flex h-11 items-center gap-2.5 rounded-lg px-2.5 text-left text-[14px] text-token-primary hover-bg-soft md:h-10"
+                    onClick={() => { setPlusOpen(false); o.on(); }}><o.icon size={16} className="text-token-secondary" aria-hidden />{o.label}</button>
+                ))}
+              </Popover.Content>
+            </Popover.Portal>
+          </Popover.Root>
+          {outputChip}
+          <StylePickerChip templates={templates} categories={categories} selected={template} onSelect={selectStyle}
+            onBrowse={() => setStyleSheetOpen(true)} />
           <div className="ml-auto flex shrink-0 items-center gap-1">
             {speech.supported && (
               <button type="button" data-qc="voice" className="qc-icon-btn" aria-pressed={speech.listening}
@@ -591,67 +680,126 @@ export function QuickCreationAgentPage() {
                 {speech.listening ? <span className="qc-wave" aria-hidden><i /><i /><i /></span> : <Mic size={17} aria-hidden />}
               </button>
             )}
-            {(!isMobile || !mobileGenerate) && (
+            {showSend ? (
               <button className="qc-face qc-face-send relative inline-flex items-center justify-center" type="button"
-                aria-label="发给快速创作" title="发给快速创作" data-qc="brief-send" disabled={!ask.trim() || composerBusy}
+                aria-label="发给快速创作" title="发给快速创作" data-qc="brief-send" disabled={briefBusy || briefNeedsSync || !template}
                 onClick={() => void sendToBrief(ask)}>{pendingBrief ? <MapSpinner size={13} /> : <ArrowUp size={16} strokeWidth={2.4} aria-hidden />}</button>
-            )}
-            {(!isMobile || mobileGenerate) && (
-              <Button variant={brief?.brief.ready ? 'secondary' : 'primary'} size="sm"
-                className={`qc-face relative shrink-0 ${brief?.brief.ready ? 'qc-face-secondary' : 'qc-face-primary'}`}
-                disabled={!!quickBlockReason || composerBusy} onClick={quickSubmit} data-qc="submit">
-                {submitting ? <MapSpinner size={13} /> : <Send size={13} aria-hidden />}{isMobile ? '生成' : '快捷生成'}
+            ) : (
+              <Button variant="primary" size="sm" className="qc-face qc-face-primary relative shrink-0 px-3"
+                disabled={!!quickBlockReason} onClick={quickSubmit} data-qc="submit"
+                data-block-reason={quickBlockReason ?? undefined} title={quickBlockReason ?? `${submitLabel}（Ctrl / ⌘ + Enter）`}
+                aria-describedby={showComposerStatus ? 'qc-composer-status' : undefined}>
+                {submitting ? <MapSpinner size={13} /> : <Send size={13} aria-hidden />}{submitLabel}
               </Button>
             )}
           </div>
         </div>
       </div>
-      {quickBlockReason && !isMobile && <p className="m-0 px-2 pt-1.5 text-[11.5px] text-token-muted" data-qc="block-reason">{quickBlockReason}</p>}
     </div>
+  );
+
+  const landingBody = (
+    <div className="h-full overflow-y-auto" data-qc="landing">
+      <div className="mx-auto w-full max-w-[780px] px-4 pb-24 pt-[min(13vh,112px)] max-md:pt-8">
+        <h1 className="m-0 text-center text-[34px] font-semibold leading-tight tracking-[-0.02em] text-token-primary max-md:text-[24px]">把一份文档，变成视频或网页</h1>
+        <div className="mt-8 max-md:mt-6">{composer}</div>
+        <Starters onSample={() => void addKnowledge(SAMPLE_KB_ENTRY)} onKnowledge={openKnowledge} onSay={t => void sendToBrief(t)} showSay={!attachments.length && !!template} />
+        {fromHosting && <div className="mt-3 text-center">
+          <Button variant="ghost" size="sm" onClick={() => navigate('/web-pages?legacyCreate=1')}>参考网页或制作网页 PPT</Button>
+        </div>}
+        <StyleInspiration templates={templates} selectedId={template?.id} onSelect={selectStyle} onBrowseAll={() => setStyleSheetOpen(true)} />
+        {browserFilm && <div className="mt-12"><VideoShelf scope="team" compact /></div>}
+        <RecentWorks sectionRef={recentWorks} tab={recentTab} onTabChange={setRecentTab} works={works} total={worksTotal} templates={templates} onOpenWork={openRun} onAllWorks={() => showPage({ view: 'works' })} currentStyleId={template?.id}
+          onUseStyle={a => { selectStyle(a.templateId); toast.info(`已换成「${templates.find(t => t.id === a.templateId)?.name ?? ''}」风格`, '放进你自己的稿件就能用这个风格生成'); }}
+          onOpenAsset={a => openRun(a.runId)}
+          onOpenHosting={a => navigate(`/web-pages?focusSite=${encodeURIComponent(a.siteId ?? '')}`)} />
+      </div>
+    </div>
+  );
+  const chatBody = (
+    <div className="flex h-full min-h-0 flex-col" data-qc="chat">
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        <div className="mx-auto flex w-full max-w-[780px] flex-col gap-6 px-4 py-8">{chatFeed}</div>
+      </div>
+      <div className="mx-auto w-full max-w-[780px] shrink-0 px-4 pb-4 pt-2">{composer}</div>
+    </div>
+  );
+  /* 新建时的两个浮层：风格库（全部 99 种）与资料管理 */
+  const composeSheets = (
+    <>
+      <Sheet open={styleSheetOpen} onOpenChange={setStyleSheetOpen} title={`风格库 · ${templates.length} 种`} qc="style-sheet" wide>
+        {template && <StyleLibrary templates={templates} categories={categories} source={styleSource} selected={template} onSelect={selectStyle} kind={kind} />}
+      </Sheet>
+      <Sheet open={!run && panel?.mode === 'manage'} onOpenChange={v => { if (!v) setPanel(null); }} title={`资料 · ${sum.total} 份`} qc="materials-sheet" wide>
+        <MaterialsPanel mode="manage" items={attachments} activeId={panel?.id} onSelect={id => setPanel({ mode: 'manage', id })}
+          onRemove={removeAttachment} onRetry={id => void retryRead(id)} onClearFailed={() => {
+            attachments.filter(item => item.status === 'failed').forEach(item => failedUploads.current.delete(item.id));
+            setAttachments(list => list.filter(item => item.status !== 'failed'));
+          }} />
+      </Sheet>
+    </>
   );
 
   /* ---------- 左栏 · 任务：你的那一条 + 助手这一轮 ---------- */
   const runTemplate = templates.find(t => t.id === run?.templateId);
-  const agentStatus = !run ? null : run.status === 'queued' ? '已排队 · 后台进行' : run.status === 'running' ? '后台进行中 · 可以离开' : run.status === 'failed' ? '需要你处理' : run.status === 'trial-ready' ? '等你确认试看' : '已完成';
+  const approvalIssue = trialApprovalError?.runId === run?.id ? trialApprovalError : undefined;
+  const agentStatus = run?.status === 'failed' ? '需要你处理'
+    : run?.status === 'trial-ready' ? (approvalIssue?.notRetained ? '试看可播放' : '等你确认试看') : null;
   const runConversation = run && (
     <>
       <UserTurn meta={<>{run.kind === 'video' ? <Video size={12} aria-hidden /> : <Globe size={12} aria-hidden />}{OUTPUT_LABEL[run.kind]}{run.targetDurationSec ? ` · 约 ${minutesLabel(run.targetDurationSec)}` : ''} · {runTemplate?.name}</>}>
-        {run.contentSource === 'chat' && <p className="m-0 px-1 text-[12px] text-token-secondary">没有稿件，内容来自和快速创作的对话</p>}
-        {run.briefUserRequests && (
-          <details className="px-1 text-sm text-token-primary" data-qc="brief-run-requests">
-            <summary className="cursor-pointer">对话中的创作要求</summary>
-            <p className="my-1 max-h-40 overflow-y-auto whitespace-pre-wrap break-words leading-6">{run.briefUserRequests}</p>
+        {(run.briefUserRequests || run.ask) && (
+          <details className="group px-1 text-[13px] text-token-primary" data-qc="brief-run-requests">
+            <summary className="cursor-pointer py-0.5">创作要求</summary>
+            <div className="mt-1 hidden max-h-32 space-y-2 overflow-y-auto overscroll-contain whitespace-pre-wrap break-words leading-5 group-open:block">
+              {run.briefUserRequests && run.briefUserRequests !== run.ask && <p className="m-0">{run.briefUserRequests}</p>}
+              {run.ask && <p className="m-0">{run.ask}</p>}
+            </div>
           </details>
-        )}
-        {(run.ask || !run.briefUserRequests) && (
-          <p className="m-0 px-1 text-[14px] leading-6 text-token-primary">{run.ask || '没有补充要求，按模板默认节奏生成'}</p>
         )}
         <SentAttachments items={run.attachments} onOpenAll={() => openReview()} onOpen={id => openReview(id)} />
       </UserTurn>
       <AgentTurn status={agentStatus}>
-        <p className="m-0 flex items-center gap-1.5 text-[12.5px] text-token-secondary" data-qc="saved-notice">
-          <Check size={14} className="shrink-0 text-[color:var(--accent-fg-success)]" aria-hidden />稿件和要求已保存。{run.status === 'queued' || run.status === 'running' ? '任务会在后台继续，稍后可以从「我的作品」回看。' : ''}
-        </p>
         {run.status === 'queued' && <QueueCard run={run} />}
         {run.status !== 'queued' && <RunProgress run={run} />}
+        {run.status !== 'done' && <p className="m-0 flex items-center gap-1.5 text-[12.5px] text-token-muted" data-qc="saved-notice">
+          <Check size={13} className="shrink-0 text-[color:var(--accent-fg-success)]" aria-hidden />
+          {run.status === 'queued' || run.status === 'running' ? '已保存，可以离开，做好后在「我的作品」查看' : run.status === 'trial-ready' ? '已保存，试看会一直保留' : '稿件和要求已保存'}
+        </p>}
         {run.status === 'failed' && run.failure && <FailureCard failure={run.failure} onAction={a => void onRecover(a)} />}
         {run.status === 'trial-ready' && run.trial && (
-          <section className="qc-card space-y-2 p-3" data-qc="trial-ready">
-            <div className="text-sm font-semibold">试看好了：片头和第 1 幕{run.trial.seconds ? `（约 ${Math.round(run.trial.seconds)} 秒）` : ''}</div>
-            <p className="m-0 text-xs text-token-secondary">可以先在右侧看画面和配音。等你确认时，任务暂停。</p>
+          <section className="qc-rise space-y-2" data-qc="trial-ready">
+            <div className="text-[20px] font-semibold tracking-tight text-token-primary">试看好了</div>
+            <div className="text-[13px] text-token-secondary">片头和第 1 幕{run.trial.seconds ? `，约 ${Math.round(run.trial.seconds)} 秒` : ''}</div>
+            {!approvalIssue?.notRetained && <p className="m-0 text-xs text-token-secondary">可以先在右侧看画面和配音。等你确认时，任务暂停。</p>}
             <div className="flex flex-wrap gap-2">
-              <Button size="sm" data-qc="trial-approve" disabled={approving} onClick={() => void approveTrial(run)}>满意，继续做完</Button>
-              <Button size="sm" variant="secondary" data-qc="trial-revise" disabled={approving} onClick={() => reviseTrial(run)}>不满意，回去换风格或改要求</Button>
+              {!approvalIssue?.notRetained && <Button size="sm" data-qc="trial-approve" disabled={approving || changingNarration}
+                onClick={() => void approveTrial(run)}>{approvalIssue ? '重试续做' : '满意，继续做完'}</Button>}
+              <Button size="sm" variant="secondary" data-qc="trial-revise" disabled={approving} onClick={() => reviseTrial(run)}>
+                {approvalIssue?.notRetained ? (run.attachments.some(item => item.status === 'ready') ? '回去用原稿重新开始' : '回去添加原稿') : '不满意，回去换风格或改要求'}
+              </Button>
+              {run.bundleUrl && narrationOptions && !trialVoiceChoice && <Button size="sm" variant="secondary" disabled={approving}
+                onClick={() => setTrialVoiceChoice(run.narration ?? defaultNarration(narrationOptions))}>换配音</Button>}
             </div>
+            {approvalIssue && <p role="alert" className="m-0 text-xs text-token-secondary">{approvalIssue.message}</p>}
+            {trialVoiceChoice && narrationOptions && <div className="max-w-sm space-y-2 rounded-lg border border-token-subtle p-3">
+              <NarrationSettings options={narrationOptions} value={trialVoiceChoice} onChange={setTrialVoiceChoice} disabled={changingNarration} />
+              <div className="flex flex-wrap gap-2">
+                <Button size="sm" disabled={changingNarration || approving} onClick={() => void changeTrialNarration(run, trialVoiceChoice)}>只换配音</Button>
+                <Button size="sm" variant="secondary" disabled={changingNarration} onClick={() => { setTrialVoiceChoice(undefined); setNarrationChangeError(undefined); }}>取消</Button>
+              </div>
+              {changingNarration && <p role="status" className="flex items-center gap-2 text-xs"><MapSpinner size={14} />正在换配音和对齐字幕</p>}
+              {narrationChangeError && <p role="alert" className="text-xs">{narrationChangeError}</p>}
+            </div>}
           </section>
         )}
+        {run.narrationError && <p role="status" className="text-xs text-token-secondary">{run.narrationError}</p>}
         {run.trial?.status === 'approved' && run.status !== 'done' && <p className="m-0 text-xs" data-qc="trial-approved">试看已确认，接着做剩下的 {run.trial.restScenes} 幕。</p>}
         {run.status === 'done' && (
-          <section className="qc-card qc-rise p-4" data-qc="done-card">
-            <div className="flex items-start gap-3">
-              <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] bg-[var(--semantic-success-soft)] text-[color:var(--accent-fg-success)]"><CircleCheck size={17} aria-hidden /></span>
+          <section className="qc-rise" data-qc="done-card">
+            <div className="flex items-start">
               <div className="min-w-0 flex-1">
-                <div className="text-[15px] font-semibold text-token-primary">{run.kind === 'video' ? '成片已生成' : '网页已生成'}</div>
+                <div className="flex items-center gap-2 text-[20px] font-semibold tracking-tight text-token-primary"><CircleCheck size={19} className="shrink-0 text-[color:var(--accent-fg-success)]" aria-hidden />{run.kind === 'video' ? '成片好了' : '网页好了'}</div>
                 <div className="mt-0.5 text-[12.5px] leading-5 text-token-secondary">
                   {run.kind === 'video' ? [
                     run.durationSec ? `实际 ${formatClock(run.durationSec)}` : null,
@@ -662,10 +810,13 @@ export function QuickCreationAgentPage() {
                 </div>
               </div>
             </div>
-            <div className="mt-3.5">
+            {run.kind === 'video' && run.bundleUrl && run.isOwner !== false && <div className="mt-3.5">
+              <VideoHomePublish key={run.id} run={run} onPublished={setRun} />
+            </div>}
+            {run.isOwner !== false && <div className="mt-3.5">
               {run.publish.status === 'none' && (
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-                  <Button variant="primary" className="max-md:min-h-11" onClick={() => void onPublish()} data-qc="publish"><Globe size={14} />发布到网页托管</Button>
+                  <Button variant={run.bundleUrl ? 'ghost' : 'primary'} className="max-md:min-h-11" onClick={() => void onPublish()} data-qc="publish"><Globe size={14} />发布到网页托管</Button>
                   <span className="text-[12px] text-token-muted">{run.bundleUrl
                     ? `发布的是能播放的网页${run.bundleBytes ? `（约 ${Math.max(1, Math.round(run.bundleBytes / (1024 * 1024)))} MB）` : ''}，不传视频文件`
                     : '发布后得到可分享的链接'}</span>
@@ -690,26 +841,24 @@ export function QuickCreationAgentPage() {
                   </Button>
                 </div>
               )}
-            </div>
-            {run.bundleUrl && <BrowserExport key={run.id} run={run} />}
+            </div>}
+            {run.bundleUrl && run.isOwner !== false && <BrowserExport key={run.id} run={run} />}
           </section>
         )}
       </AgentTurn>
     </>
   );
   const runFooter = run && (
-    <div className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-secondary)] px-3.5 py-2.5 text-[12px] leading-5 text-token-secondary">
+    <div className="flex flex-wrap items-center justify-end gap-2 px-1 text-[12px] leading-5 text-token-muted">
       {run.status === 'queued' || run.status === 'running' ? (
         <>
-          <span className="min-w-0 flex-1">可以离开，稍后从「我的作品」查看结果。</span>
-          <Button size="sm" variant="secondary" className="max-md:min-h-11" data-qc="leave" onClick={() => showPage({ view: 'works' })}>离开，稍后回来</Button>
+          <Button size="sm" variant="ghost" className="max-md:min-h-11" data-qc="leave" onClick={() => showPage({ view: 'works' })}>离开，稍后回来</Button>
         </>
       ) : run.status === 'failed' ? (
         <span className="min-w-0 flex-1">已完成的部分都已保存，可以现在处理，也可以稍后在「我的作品」里继续。</span>
       ) : (
         <>
-          <span className="min-w-0 flex-1">想换个模板或产出？用同一份稿件再做一个。</span>
-          <Button size="sm" variant="secondary" className="max-md:min-h-11" data-qc="redo-other" onClick={() => { setAttachments(run.attachments.filter(a => a.status === 'ready')); setAsk(run.ask); setKind(run.kind === 'video' ? 'web' : 'video'); setTemplateId(run.templateId); showPage({}); setPane('chat'); }}>
+          <Button size="sm" variant="ghost" className="max-md:min-h-11" data-qc="redo-other" onClick={() => { setAttachments(run.attachments.filter(a => a.status === 'ready')); setAsk(run.ask); setKind(run.kind === 'video' ? 'web' : 'video'); setTemplateId(run.templateId); showPage({}); setPane('chat'); }}>
             用这份稿件做{run.kind === 'video' ? '网页' : '视频'}
           </Button>
         </>
@@ -724,21 +873,10 @@ export function QuickCreationAgentPage() {
   let toolbar: ReactNode = null;
   let actions: ReactNode = null;
   let body: ReactNode = null;
-  const liveStage = run?.stages.find(s => s.status === 'running' || s.status === 'failed');
 
   if (runError) {
     previewTitle = '没有找到任务'; previewNote = runError; nextHint = '';
     body = <div className="flex h-full items-center justify-center p-6 text-center text-[13px] text-token-secondary">{runError}。可以从「我的作品」重新进入，或新建一个。</div>;
-  } else if (panel?.mode === 'manage') {
-    previewTitle = `资料 · ${sum.total} 份`;
-    previewNote = '读取失败的资料不会用于生成；重试只重新读取这一份';
-    nextHint = '';
-    actions = <Button size="sm" variant="secondary" className="max-md:min-h-11" onClick={() => { setPanel(null); setPane('chat'); }}>完成</Button>;
-    body = <MaterialsPanel mode="manage" items={attachments} activeId={panel.id} onSelect={id => setPanel({ mode: 'manage', id })}
-      onRemove={removeAttachment} onRetry={id => void retryRead(id)} onClearFailed={() => {
-        attachments.filter(item => item.status === 'failed').forEach(item => failedUploads.current.delete(item.id));
-        setAttachments(list => list.filter(item => item.status !== 'failed'));
-      }} />;
   } else if (panel?.mode === 'review' && run) {
     previewTitle = `原稿 · ${run.attachments.filter(a => a.status === 'ready').length} 份资料`;
     previewNote = '提交时交给生成的资料，只读';
@@ -758,30 +896,30 @@ export function QuickCreationAgentPage() {
         toast.info(`已换成「${name}」风格`, run ? '放进稿件后即可用这个风格生成' : '输入框里的风格已同步');
       }}
       onOpenHosting={a => navigate(`/web-pages?focusSite=${encodeURIComponent(a.siteId ?? '')}`)} />;
-  } else if (!run && template) {
-    body = <StyleLibrary templates={templates} categories={categories} source={styleSource} selected={template} onSelect={selectStyle} kind={kind} />;
   } else if (run && runTemplate) {
     if (run.status === 'done' || run.status === 'trial-ready') {
       previewTitle = run.status === 'trial-ready' ? '试看' : run.kind === 'video' ? '成片' : '网页';
       previewNote = [run.kind === 'video' && run.durationSec ? formatClock(run.durationSec) : null,
         run.kind === 'video' && run.voice ? `配音 ${run.voice}` : null, `风格 ${runTemplate.name}`].filter(Boolean).join(' · ');
-      nextHint = run.status === 'trial-ready' ? '试看满意后，在对话里继续做完。' : run.publish.status === 'done' ? '已发布，网页托管里能找到它；改了稿件可以用同一份资料再做一个。' : '满意的话在左边发布到网页托管；发布只上传，不会重新生成。';
+      nextHint = run.status === 'trial-ready' ? '试看满意后，在对话里继续做完。'
+        : run.kind === 'video' && run.bundleUrl ? (run.videoHome ? '已发布到首页，可以在视频库回看。' : '在左边发布到首页，可以选择谁能预览。')
+          : run.publish.status === 'done' ? '已发布，网页托管里能找到它；改了稿件可以用同一份资料再做一个。' : '满意的话在左边发布到网页托管；发布只上传，不会重新生成。';
       body = run.kind === 'video' ? run.bundleUrl ? <BrowserFilmPlayer run={run} /> : <VideoPlayer run={run} template={runTemplate} /> : <WebPreview run={run} template={runTemplate} />;
     } else {
       previewTitle = run.kind === 'video' ? run.scenes?.length ? '分镜' : '视频进度' : '页面';
-      previewNote = run.status === 'queued' ? '轮到后会自动开始' : run.status === 'failed' ? run.failure?.message ?? '没有完成' : liveStage?.detail || liveStage?.label || '正在生成';
-      nextHint = run.status === 'failed' ? '可回看原稿与要求并重新排队。' : '执行器有可预览的结果时会显示在这里。';
+      previewNote = run.status === 'failed' ? run.failure?.message ?? '没有完成' : '';
+      nextHint = run.status === 'failed' ? '可回看原稿与要求，再重试。' : '';
       body = run.kind === 'web' && run.previewHtml
         ? <WebPreview run={run} template={runTemplate} /> : <ProgressPreview run={run} template={runTemplate} />;
     }
   }
 
   /* 选择与资产的页签：资料面板打开时让位给面板的动作 */
-  if (!panel && !runError) toolbar = (
+  if (run && !panel && !runError) toolbar = (
     /* 公共组件 Segmented 沿用正式实现（28px），触控高度差异记为框架债务 */
     <span data-qc-touch-exempt>
       <Segmented<'select' | 'assets'> label="选择与资产" value={rightTab} onChange={setRightTab}
-        options={[{ value: 'select', label: run ? '本次' : '风格', title: run ? '这次任务的过程与成品' : '选这次用的风格' }, { value: 'assets', label: '产物', title: '回看已生成的视频与网页' }]} />
+        options={[{ value: 'select', label: '本次', title: '这次任务的过程与成品' }, { value: 'assets', label: '产物', title: '回看已生成的视频与网页' }]} />
     </span>
   );
   const preview = (
@@ -794,7 +932,7 @@ export function QuickCreationAgentPage() {
   /* 风格目录读到之前不标「可以创作」：输入框里的风格按钮和右栏风格库都依赖它 */
   const ready = loading ? undefined : run ? `run-${run.status}` : templates.length ? 'compose' : undefined;
   return (
-    <div className="flex h-full min-h-0 flex-col" data-qc-ready={ready} data-output={run?.kind ?? kind} data-run-id={run?.id ?? ''}>
+    <div className="qc-scope flex h-full min-h-0 flex-col" data-qc-ready={ready} data-output={run?.kind ?? kind} data-run-id={run?.id ?? ''}>
       {header}
       <Dialog open={knowledgeOpen} onOpenChange={setKnowledgeOpen} title="选择知识库稿件"
         content={<KnowledgeEntryPicker recentEntries={recentKnowledge} selectedEntries={knowledgeSelection} onChange={setKnowledgeSelection} />}
@@ -802,19 +940,20 @@ export function QuickCreationAgentPage() {
           加入资料
         </Button>} />
       {/* 窄屏：对话 / 预览切换（公共组件 PaneTabs，32px 触控高度记为框架债务） */}
-      <div className="flex shrink-0 items-center border-b border-token-subtle px-3 py-1.5 lg:hidden" data-qc-touch-exempt>
+      {run && <div className="flex shrink-0 items-center border-b border-token-subtle px-3 py-1.5 lg:hidden" data-qc-touch-exempt>
         <PaneTabs pane={pane} onChange={setPane} previewBadge={run?.status === 'done' ? (run.kind === 'video' ? '成片' : '网页') : undefined} />
-      </div>
+      </div>}
       <div className="min-h-0 flex-1">
         {loading ? (
           <div role="status" className="flex h-full items-center justify-center gap-2 text-[13px] text-token-muted"><MapSpinner size={14} />{reconnecting ? '任务状态暂时没有读到，正在重新连接…' : '正在打开任务…'}</div>
-        ) : (
+        ) : runId ? (
           <div className="flex h-full min-h-0 flex-col">
             {reconnecting && <p role="status" data-qc="reconnecting" className="m-0 shrink-0 px-3 py-2 text-[13px] text-token-secondary">连接暂时中断，正在恢复状态。这里保留了上一次读到的进度。</p>}
-            <div className="min-h-0 flex-1"><WorkbenchLayout pane={pane} conversation={run ? runConversation : composeConversation} composer={run ? runFooter : composer} preview={preview} /></div>
+            <div className="min-h-0 flex-1"><WorkbenchLayout pane={runError ? 'preview' : pane} conversation={runConversation} composer={runFooter} preview={preview} /></div>
           </div>
-        )}
+        ) : chatting ? chatBody : landingBody}
       </div>
+      {!runId && composeSheets}
     </div>
   );
 }

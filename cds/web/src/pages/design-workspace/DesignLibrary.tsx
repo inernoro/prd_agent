@@ -188,7 +188,7 @@ export function DesignLibrary({ workspace, query, onChange, mode, theme, viewer,
     ...scoped.map(row => latestDesign(row).framework)] : frameworks.map(row => row.id));
   const visibleFrameworks = frameworks.filter(row => visibleFrameworkIds.has(row.id));
   const [frameworksOpen, setFrameworksOpen] = useState(false);
-  const frameworkTiles = (overview: boolean) => visibleFrameworks.map(row => {
+  const frameworkTiles = (surface: 'drawer' | 'page' | 'tile') => visibleFrameworks.map(row => {
     const latest = row.versions.at(-1)!;
     const charter = charterOf(latest);
     const used = frameworkUses(row.id, drafts);
@@ -196,13 +196,13 @@ export function DesignLibrary({ workspace, query, onChange, mode, theme, viewer,
     const outdated = adopted === undefined ? 0 : used.filter(({ binding }) => binding.frameworkVersion !== undefined && binding.frameworkVersion < adopted).length;
     /* V25（用户：框架卡片有明显问题）：原来标题行没有内边距、贴着卡片边，上白下灰像两块拼起来。
      * 改成和稿件卡片同一种结构：上面是预览（配色、字号），下面两行——名称；状态 · 编号版本 · 几份稿件在用。初衷放到悬停提示和框架页 */
-    if (overview) return <button type="button" key={row.id} className="dw-surface dw-framework-card dw-fwc" data-framework={row.id}
+    if (surface !== 'tile') return <button type="button" key={row.id} className="dw-surface dw-framework-card dw-fwc" data-framework={row.id}
       title={charter?.intent} onClick={() => onFramework(row.id)}>
       <span className="dw-fwc-preview"><FrameworkPreview material={latest.material} /></span>
       <span className="dw-fwc-info">
         <strong>{latest.title}</strong>
         <span className="dw-fwc-meta"><FrameworkStatus revision={latest} /><code>{row.id} v{latest.version}</code>
-          <em>{used.length} 份稿件在用{outdated ? ` · ${outdated} 份可升级` : ''}</em></span>
+          <em>{used.length} 份稿件{surface === 'page' && '在用'}{outdated ? ` · ${outdated} 份可升级` : ''}</em></span>
       </span>
     </button>;
     return <button type="button" key={row.id} className="dw-surface dw-fw-tile" onClick={() => onFramework(row.id)}>
@@ -255,12 +255,12 @@ export function DesignLibrary({ workspace, query, onChange, mode, theme, viewer,
         <header><h2>框架<small>{visibleFrameworks.length}</small></h2>
           <button type="button" className="ep-button ep-icon-button" aria-label="关闭" onClick={() => setFrameworksOpen(false)}><X /></button></header>
         <p className="dw-muted">稿件按框架出稿：框架定公共壳、令牌和规则，门禁按它检查。</p>
-        <div className="dw-fw-drawer-list">{frameworkTiles(true)}</div>
+        <div className="dw-fw-drawer-list">{frameworkTiles('drawer')}</div>
         <button type="button" className="ep-link" onClick={() => { setFrameworksOpen(false); onChange({ view: 'frameworks', framework: '', frameworkFilter: '' }); }}>打开框架页</button>
       </aside>
     </>}
     <div className="dw-gallery dw-library">
-      {frameworkList ? (visibleFrameworks.length ? <div className="dw-card-grid">{frameworkTiles(true)}</div>
+      {frameworkList ? (visibleFrameworks.length ? <div className="dw-card-grid">{frameworkTiles('page')}</div>
         : <p className="dw-placeholder">此范围还没有已登记的设计框架。</p>)
         : <>
           {(home && (scoped.length > 0 || pendingTotal > 0)
@@ -316,7 +316,7 @@ export function DesignLibrary({ workspace, query, onChange, mode, theme, viewer,
             </section>)}
           </>}
           {module && visibleFrameworks.length > 0 && <section className="dw-fw-strip" aria-label="适用框架">
-            <h2>适用框架 <small>{visibleFrameworks.length}</small></h2><div>{frameworkTiles(false)}</div>
+            <h2>适用框架 <small>{visibleFrameworks.length}</small></h2><div>{frameworkTiles('tile')}</div>
           </section>}
           {home && !populatedFolders.length && !selected.length && <p className="dw-placeholder">{system ? '此系统还没有稿件。' : '此项目还没有稿件。'}可以发布第一版设计。</p>}
         </>}

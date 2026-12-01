@@ -93,6 +93,7 @@ export async function createDesignRuntime(config: ServiceConfig, overrides: Desi
   const tasks = new TaskManager({
     run: (task, signal, onCreatingStage, onStage) => executor.run(task, signal, onCreatingStage, onStage),
     lifecycle,
+    workspaceDir: config.workspaceDir,
     resetRetryBaseMs: overrides.resetRetryBaseMs,
     log,
   });

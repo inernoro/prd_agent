@@ -80,6 +80,7 @@ const TeamActivityPage = lazy(() => import('@/pages/team-activity/TeamActivityPa
 const LabPage = lazy(() => import('@/pages/LabPage'));
 const AutomationRulesPage = lazy(() => import('@/pages/AutomationRulesPage'));
 const WebPagesPage = lazy(() => import('@/pages/WebPagesPage'));
+const VideoLibraryPage = lazy(() => import('@/pages/video-library/VideoLibraryPage'));
 const CdsDesignSharePage = lazy(() => import('@/pages/CdsDesignSharePage'));
 const MyAssetsPage = lazy(() => import('@/pages/MyAssetsPage'));
 const CdsAgentPage = lazy(() => import('@/pages/cds-agent').then(m => ({ default: m.CdsAgentPage })));
@@ -1065,6 +1066,19 @@ export const NAV_REGISTRY: NavRegistryEntry[] = [
       icon: 'Globe',
       section: 'infra',
       tags: ['托管', '网页', 'hosting'],
+    },
+  },
+  {
+    path: '/videos',
+    permission: 'access',
+    element: shellGuarded('access', <VideoLibraryPage />),
+    nav: {
+      label: '视频',
+      shortLabel: '视频',
+      description: '查看我的成片，预览团队发布的视频',
+      icon: 'Clapperboard',
+      section: 'infra',
+      tags: ['视频', '资产', '成片'],
     },
   },
   {

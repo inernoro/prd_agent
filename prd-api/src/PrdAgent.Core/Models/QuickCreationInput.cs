@@ -20,6 +20,8 @@ public sealed class QuickCreationInput
     public int? PlannedScenes { get; set; }
     public bool BrowserFilm { get; set; }
     public bool Trial { get; set; }
+    public string? FilmComparison { get; set; }
+    public QuickCreationNarrationChoice? Narration { get; set; }
 
     public QuickCreationInput ApproveTrial()
     {
@@ -40,6 +42,19 @@ public sealed class QuickCreationMedia
 }
 
 public sealed record QuickCreationCaption(double FromSec, double ToSec, string Text);
+
+public sealed record QuickCreationNarrationChoice(string ProfileId, long ProfileRevision, string VoiceId, string VoiceName, double Speed);
+
+public sealed class QuickCreationNarrationMix
+{
+    public string Revision { get; set; } = Guid.NewGuid().ToString("N");
+    public QuickCreationNarrationChoice Choice { get; set; } = null!;
+    public string AssetKey { get; set; } = string.Empty;
+    public double DurationSec { get; set; }
+    public List<QuickCreationCaption> Captions { get; set; } = new();
+    public string SceneSourcesSha256 { get; set; } = string.Empty;
+    public List<string> SpeechLogIds { get; set; } = new();
+}
 
 public sealed class QuickCreationBrowserExport
 {

@@ -9,6 +9,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest
 import type { DesignComment, DesignEntry, DesignFeedback, DesignRequirement, DesignRun, DesignScreen, DesignThumbnailStatus, DesignVersion, DesignViewerState, DesignWorkspace } from '../../src/shared/design-workspace';
 import type { PlanningBoard } from '../../src/shared/engineering-planning';
 import { measureDesignPage } from '../../src/services/design-acceptance-observations';
+import { measureDesignTextContrast } from '../../src/services/design-text-contrast';
 import { decorateDesignPrototype } from '../../src/services/design-prototype';
 import { DesignWorkspacePage } from '../../web/src/pages/DesignWorkspacePage';
 import { EngineeringPlanningPage } from '../../web/src/pages/EngineeringPlanningPage';
@@ -853,21 +854,75 @@ describe('V17 交付工作区', () => {
 });
 
 describe('已发布的演示、评论和交付布局', () => {
-  it('V-07 深色反馈中退回和严重停滞的文字达到 4.5:1', async () => {
-    const markup = `<main class="dw-workspace"><div class="dr-delivery"><button class="dw-fl-row" aria-current="true" type="button">
-      <span class="dw-fl-l2"><span class="dw-fl-stage" data-stage="returned">退回重做</span>
-      <span class="dw-fl-stall" data-stall="bad">停了 8 天</span></span>
-    </button></div></main>`;
-    const css = await layoutStyles(markup, [...draftHeaderStyles, 'web/src/pages/design-workspace/design-v25.css',
-      'web/src/pages/design-workspace/design-v26-record.css']);
-    const page = await fixturePage({ colorScheme: 'dark' });
+  it('演示标题较长时两列缩略图和从头开始按钮均留在右栏内', async () => {
+    const next = historyScreen('long-demo-step', '在快速创作的输入区域保持当前状态并打开可切换整套网页样式和模板的选择面板');
+    const screens = [currentScreen, next, historyScreen('demo-result', '预览生成结果')];
+    const version = { ...guidedVersion, screens, demo: screens.map(screen => ({ screen: screen.id, title: screen.name })) };
+    const input = { ...guidedWorkspace, designs: [{ ...guidedDraft, versions: [version] }] };
+    const markup = design(`&design=${guidedDraft.id}&version=${version.version}&screen=${currentScreen.id}`, input);
+    expect(markup).toContain('data-sec="flow"');
+    await withLayout(markup, draftHeaderStyles, async page => {
+      const side = page.getByRole('complementary', { name: '画面、要点和评论' });
+      for (const width of [2048, 1280, 1024]) {
+        await page.setViewportSize({ width, height: 800 });
+        const layout = await side.evaluate(panel => {
+          const body = panel.querySelector('.dw-sp-body')!;
+          const limits = body.getBoundingClientRect();
+          return {
+            horizontalOverflow: body.scrollWidth - body.clientWidth,
+            cardsPastEdge: [...body.querySelectorAll('.dw-sp-thumbs button')].some(card => card.getBoundingClientRect().right > limits.right + 1),
+            restartRight: body.querySelector('[data-action="demo-restart"]')!.getBoundingClientRect().right - limits.right,
+          };
+        });
+        expect(layout.horizontalOverflow, `${width}px 右栏溢出`).toBeLessThanOrEqual(1);
+        expect(layout.cardsPastEdge, `${width}px 缩略图裁切`).toBe(false);
+        expect(layout.restartRight, `${width}px 从头开始按钮裁切`).toBeLessThanOrEqual(1);
+      }
+      await page.setViewportSize({ width: 375, height: 812 });
+      const mobile = await side.locator('.dw-sp-thumbs').evaluate(list => ({
+        overflow: getComputedStyle(list).overflowX, scrolls: list.scrollWidth > list.clientWidth,
+        pageWidth: document.documentElement.scrollWidth,
+      }));
+      expect(mobile).toEqual({ overflow: 'auto', scrolls: true, pageWidth: 375 });
+    });
+  }, 20_000);
+
+  it.each(['light', 'dark'] as const)('V-07 在 %s 主题下测量反馈各处的红色状态文字', async theme => {
+    const feedbackBadges = `<span class="dw-fl-l2"><span class="dw-fl-stage" data-stage="returned">退回重做</span>
+      <span class="dw-fl-stall" data-stall="bad">停了 8 天</span></span>`;
+    const markup = `<main class="dw-workspace">
+      <div class="dr-delivery">
+        <button class="dw-fl-row" type="button">${feedbackBadges}</button>
+        <button class="dw-fl-row" aria-current="true" type="button">${feedbackBadges}</button>
+        <p class="dw-fl-head"><span class="dw-fl-hard">不好读 · 首句过长</span></p>
+      </div>
+      <div class="dw-cv-card"><span class="dw-cv-hand"><b class="dw-cv-stall" data-stall="bad">停了 10 天</b></span></div>
+      <div class="dr-ai" data-state="returned"><span class="dr-ai-why">
+        <span class="dr-stage" data-stage="returned">退回重做</span>
+        <span class="dr-stall" data-stall="bad">停了 10 天，需要人介入</span>
+      </span></div>
+      <article class="dr-thread"><ol>
+        <li><p class="dr-line"><span class="dr-act" data-act="退回">退回</span></p></li>
+        <li data-before><p class="dr-line"><span class="dr-act" data-act="退回">退回</span></p></li>
+        <li data-before data-dim><p class="dr-line"><span class="dr-act" data-act="退回">退回</span></p></li>
+      </ol></article>
+      <article class="dr-thread" data-dim>
+        <span class="dr-now" data-state="returned">现在退回重做</span>
+        <ol><li data-before data-dim><p class="dr-line"><span class="dr-act" data-act="重开">重开</span></p></li></ol>
+      </article>
+      <article class="dr-it" data-dim><span class="dr-act" data-act="退回">退回</span></article>
+      <div class="dr-tokens"><button class="dr-tok" data-state="returned" aria-pressed="true" type="button"><b>1</b></button></div>
+      <p class="dr-now" data-state="returned">现在退回重做</p>
+    </main>`;
+    const css = await layoutStyles(markup, draftHeaderStyles);
+    const page = await fixturePage({ colorScheme: theme });
     try {
-      await page.setContent('<!doctype html><html data-theme="dark"><body>' + markup + '</body></html>');
+      await page.setContent(`<!doctype html><html data-theme="${theme}"><body>${markup}</body></html>`);
       await applyFixtureStyles(page, css);
       await page.screenshot({ animations: 'disabled' });
-      const { darkText } = await measureDesignPage(page, 'dark');
-      expect(darkText).toMatchObject({ measured: 2, low: 0 });
-      expect(darkText?.lowest).toBeGreaterThanOrEqual(4.5);
+      const contrast = await measureDesignTextContrast(page);
+      expect(contrast).toMatchObject({ measured: 16, low: 0, unknown: 0 });
+      expect(contrast.lowest).toBeGreaterThanOrEqual(4.5);
     } finally {
       await page.close();
     }
@@ -1788,6 +1843,7 @@ describe('工程规划与设计 V2 前端回归', () => {
       await frameworks.click();
       const drawer = page.getByRole('dialog', { name: '框架', exact: true });
       expect(await drawer.locator('.dw-fwc').count()).toBe(1);
+      expect(await drawer.locator('.dw-fwc-meta em').innerText()).toBe('2 份稿件 · 1 份可升级');
       await drawer.getByRole('button', { name: '打开框架页' }).click();
       await page.waitForURL(url => url.searchParams.get('view') === 'frameworks');
       const card = page.locator('.dw-framework-card');
@@ -2294,6 +2350,35 @@ describe('工程规划与设计 V2 前端回归', () => {
       await page.goto(browserDesignUrl({ ...draftPath, fb: previousFeedback.id }));
       await detail.getByText(reply, { exact: true }).waitFor();
       expect(await page.getByRole('combobox', { name: '稿件版本' }).inputValue()).toBe('2');
+    });
+  }, 20_000);
+
+  it('V29 展开此前往来后为完整列表提供唯一的就绪标记', async () => {
+    const thread = { ...previousFeedback, replies: Array.from({ length: 6 }, (_, index) => ({
+      author: index === 1 ? { id: 'fixture-implementer', label: '示例实现者', kind: 'impl-agent' as const } : author,
+      at: `2026-11-${20 + index}T00:00:00.000Z`,
+      body: index === 0 ? '历史往来 1\n\n`a` `b` `c` `d` `e` `f`' : `历史往来 ${index + 1}`,
+    })) };
+    const input = { ...historyWorkspace, designs: [{ ...historyDraft, feedback: [thread] }] };
+    await withDesignBrowser(() => input, async (page, commands) => {
+      await page.goto(browserDesignUrl({ design: historyDraft.id, tab: 'log', log: 'delivery', part: 'feedback', fb: thread.id }));
+      const detail = page.locator('.dw-dl-detail');
+      const list = detail.locator('.dw-fl-talk');
+      const ready = detail.locator('.dw-fl-talk[data-history="all"]');
+      await list.waitFor();
+      expect(await list.getAttribute('data-history')).toBe('recent');
+      expect(await ready.count()).toBe(0);
+      expect(await list.getByText('历史往来 1', { exact: true }).count()).toBe(0);
+
+      await detail.getByRole('button', { name: /此前 2 条/ }).click();
+      await list.getByText('历史往来 1', { exact: true }).waitFor();
+      expect(await ready.count()).toBe(1);
+      expect(await ready.locator('.dw-fl-msg').count()).toBe(6);
+      const authors = ready.locator('.dw-fl-head .dw-fl-who');
+      expect(await authors.locator('em').allTextContents()).toEqual(['实现智能体']);
+      const issue = ready.getByText(/不好读 · 全文有 6 处/);
+      expect(await issue.getAttribute('title')).toContain('全文有 6 处');
+      expect(commands).toHaveLength(0);
     });
   }, 20_000);
 

@@ -15,6 +15,7 @@ import { resumedReclaimExecution, recordReclaimExecution, type ReclaimExecutionJ
 
 export class ImageCacheBudgetError extends Error {}
 export class ImageCachePullSlotLimitError extends Error {}
+export const IMAGE_CACHE_DISK_RESERVE_BYTES = 50 * 1024 ** 3;
 const IMAGE_CACHE_REQUEST_TIMEOUT_MS = 30_000;
 const IMAGE_CACHE_LOCK_RETRY_MS = 150;
 const NATIVE_PULL_LIMIT_MS = 90_000;
@@ -23,7 +24,7 @@ const NATIVE_PULL_STARTUP_WINDOW_MS = 9_000;
 type NativePullOutcome = 'success' | 'missing' | 'access-denied' | 'verification-unavailable';
 interface PullSettlement {
   identity: string;
-  outcome: NativePullOutcome | 'never-started';
+  outcome: NativePullOutcome | 'never-started' | 'host-reboot-ended-write';
   source: 'caller' | 'scheduled';
   reservedBytesEstimate: number;
 }
@@ -37,6 +38,8 @@ interface PullBudget {
   activeSlotCount?: number;
   slotLimit?: number;
   reconciliationCount?: number;
+  diskReserveBytes?: number;
+  filesystemAvailableBytes?: number;
 }
 
 export class ImageCacheGovernance {
@@ -44,7 +47,8 @@ export class ImageCacheGovernance {
   private overdue = false;
   private slotsFull = false;
   private headroom: 'normal' | 'low' | 'blocked' = 'normal';
-  constructor(readonly options: { shell: IShellExecutor; catalog: string; instanceId: string; budgetBytes: number; protectedReferences: () => string[]; peakBytes?: number; audit?: ServerEventLogSink | null; journal?: ReclaimExecutionJournal }) { this.execution = resumedReclaimExecution(options.journal); }
+  private localBootProof?: boolean;
+  constructor(readonly options: { shell: IShellExecutor; catalog: string; instanceId: string; budgetBytes: number; diskReserveBytes?: number; protectedReferences: () => string[]; peakBytes?: number; audit?: ServerEventLogSink | null; journal?: ReclaimExecutionJournal }) { this.execution = resumedReclaimExecution(options.journal); }
   private persist() { recordReclaimExecution(this.options.journal, this.execution); }
   private async registryManifest(reference: string, audit: ReturnType<typeof createExternalResponseAudit>) {
     audit.assertAvailable();const started = Date.now();let result: Awaited<ReturnType<IShellExecutor['exec']>> | undefined;
@@ -95,7 +99,7 @@ export class ImageCacheGovernance {
       if (timeout <= 0) break;
       const payload = typeof input === 'function' ? input(timeout) : input;
       result = await this.options.shell.exec(command, {
-        stdin: JSON.stringify({ ...payload, action, catalog: this.options.catalog, instanceId: this.options.instanceId, budgetBytes: this.options.budgetBytes, peakBytes: this.options.peakBytes }),
+        stdin: JSON.stringify({ ...payload, action, catalog: this.options.catalog, instanceId: this.options.instanceId, budgetBytes: this.options.budgetBytes, diskReserveBytes: this.options.diskReserveBytes, peakBytes: this.options.peakBytes }),
         executionLane: action === 'preview' ? 'observation' : 'operation',
         timeout,
         beforeStart: assertCurrent,
@@ -131,12 +135,26 @@ export class ImageCacheGovernance {
     }), assertCurrent, limit);
   }
   async settlePulls(token?: string, releaseUnstarted = false): Promise<PullSettlement[]> {
-    const result: { settled: PullSettlement[] } = await this.request('settle-pulls',
+    const result: { settled: PullSettlement[]; clientStops?: string[]; localBootProof?: boolean | null } = await this.request('settle-pulls',
       token ? { token, releaseUnstarted } : {}, undefined, releaseUnstarted ? 3_000 : IMAGE_CACHE_REQUEST_TIMEOUT_MS);
     if (!token && result.settled.length) {
       this.options.audit?.record({
         category: 'system', severity: 'info', source: 'image-cache-retention', action: 'image.cache.pulls.settled',
         message: '宿主已自动结清有证据的拉取预留。', status: 'success', details: { settlements: result.settled },
+      });
+    }
+    if (!token && result.clientStops?.length) {
+      this.options.audit?.record({
+        category: 'system', severity: 'warn', source: 'image-cache-retention', action: 'image.cache.pulls.client-stopped',
+        message: '已终止身份匹配的超时拉取进程，等待 Docker 侧结果对账。', details: { reservations: result.clientStops },
+      });
+    }
+    if (typeof result.localBootProof === 'boolean' && result.localBootProof !== this.localBootProof) {
+      this.localBootProof = result.localBootProof;
+      this.options.audit?.record({
+        category: 'system', severity: result.localBootProof ? 'info' : 'warn', source: 'image-cache-retention',
+        action: result.localBootProof ? 'image.cache.pulls.local-boot-confirmed' : 'image.cache.pulls.local-boot-unconfirmed',
+        message: result.localBootProof ? 'Docker 宿主启动证据已核对。' : 'Docker 宿主启动证据待确认，相关历史预留保留。',
       });
     }
     return result.settled;

@@ -75,7 +75,7 @@ import {
 } from './services/infra-backup-schedule.js';
 import { BackupRetentionService } from './services/backup-retention.js';
 import { OwnedResourceLifecycle } from './services/owned-resource-task.js';
-import { ImageCacheGovernance, collectImageCacheReferences, configureImageCacheGovernance } from './services/image-cache-governance.js';
+import { IMAGE_CACHE_DISK_RESERVE_BYTES, ImageCacheGovernance, collectImageCacheReferences, configureImageCacheGovernance } from './services/image-cache-governance.js';
 import { startReclaimSchedule } from './services/reclaim-lock.js';
 import { r2BackupConfigFromEnv, uploadAndVerifyR2Backup } from './services/infra-backup-r2.js';
 import { evaluateInfrastructureHealth, infrastructureContainerHealth } from './services/infrastructure-health.js';
@@ -3692,6 +3692,7 @@ const imageCacheGovernance = new ImageCacheGovernance({ shell, catalog: path.joi
   audit: activeServerEventLogStore,
   journal: stateService.resourceRetirementJournal(config.storageInstanceId, 'images'),
   instanceId: computeCdsInstanceId(config.repoRoot), budgetBytes: configuredImageCacheBudgetGiB * 1024 ** 3,
+  diskReserveBytes: configuredImageCacheBudgetGiB > 0 ? IMAGE_CACHE_DISK_RESERVE_BYTES : undefined,
   protectedReferences: () => collectImageCacheReferences(stateService, config.scheduler?.pinnedBranches || [], 5,
     7, Date.now(), (profile, branch) => resolveEffectiveProfile(profile, branch).dockerImage) });
 if (configuredImageCacheBudgetGiB > 0) configureImageCacheGovernance(imageCacheGovernance);

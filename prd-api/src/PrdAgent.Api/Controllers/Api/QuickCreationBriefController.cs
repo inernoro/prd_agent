@@ -134,7 +134,8 @@ public sealed partial class DesignArtifactsController
                         result = (accepted.Reply, accepted.Update with { Scenes = scenes }, accepted.Resolution);
                         break;
                     }
-                    correction = $"上一稿合计约 {scriptLength} 秒，目标 {timing.TargetSec} 秒。保留稿件事实，重写完整分镜，调整旁白长短使总时长在目标上下 15% 内。";
+                    var narrationCharacters = QuickCreationDuration.CountCharacters(scenes.Select(scene => scene.Narration));
+                    correction = QuickCreationDuration.StoryboardCorrection(timing.TargetSec, narrationCharacters, scriptLength.Value);
                     result = null;
                     if (attempt < 2)
                         await WriteBriefEventAsync("phase", new { message = "正在按目标时长调整分镜", resetReply = true });
@@ -388,10 +389,10 @@ public sealed partial class DesignArtifactsController
                 ["role"] = "user",
                 ["content"] = "本次提供的原稿材料：" + JsonSerializer.Serialize(sources.Select(item => new { item.FileName, item.Content }), BriefJson),
             });
+        var instruction = mode == "script" ? "按照当前创作简报给我看分镜脚本。" : text;
         if (timing != null)
-            messages.Add(new JsonObject { ["role"] = "user", ["content"] =
-                $"分镜目标 {timing.TargetSec} 秒，约 {timing.Scenes} 幕，每秒约 4.2 个中文字，总旁白约 {Math.Round(timing.TargetSec * 4.2)} 字。分幕各讲一件事。{correction}" });
-        messages.Add(new JsonObject { ["role"] = "user", ["content"] = mode == "script" ? "按照当前创作简报给我看分镜脚本。" : text });
+            instruction += "\n" + QuickCreationDuration.StoryboardNarrationBudget(timing.TargetSec, timing.Scenes) + correction;
+        messages.Add(new JsonObject { ["role"] = "user", ["content"] = instruction });
         return new GatewayRequest
         {
             AppCallerCode = AppCallerRegistry.Admin.WebHosting.QuickCreationBrief,

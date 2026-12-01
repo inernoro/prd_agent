@@ -19,11 +19,11 @@ export function BrowserFilmPlayer({ run }: { run: QcRun }) {
       if (current) setError('播放器暂时没读到，作品仍在。');
     });
     return () => { current = false; };
-  }, [attempt, run.id]);
+  }, [attempt, run.id, run.narrationRevision]);
   return (
-    <div className="space-y-3 p-3 sm:p-5" data-qc="browser-player">
+    <div className="flex h-full min-h-0 flex-col p-3 sm:p-5" data-qc="browser-player">
       {html ? <iframe title={run.status === 'trial-ready' ? '试看' : run.title} sandbox="allow-scripts" srcDoc={html}
-        className="aspect-[16/10] w-full rounded-xl border border-token-subtle bg-[var(--bg-secondary)]" />
+        className="block min-h-0 w-full flex-1 rounded-xl border border-token-subtle bg-[var(--bg-secondary)]" />
         : error ? <p role="status" className="flex items-center gap-2 text-sm">{error}<Button size="sm" variant="secondary" onClick={() => setAttempt(n => n + 1)}>重新打开</Button></p>
           : <p role="status" className="flex items-center gap-2 text-sm"><MapSpinner size={14} />正在读影片画面和配音</p>}
     </div>
@@ -143,7 +143,7 @@ export function BrowserExport({ run }: { run: QcRun }) {
     <CloudExport run={run} offerRequest />
   </div>;
   return (
-    <section className="mt-3 space-y-2" data-qc="export-card" data-state={download ? 'done' : busy ? 'exporting' : 'ready'}>
+    <section className="mt-4 space-y-2" data-qc="export-card" data-state={download ? 'done' : busy ? 'exporting' : 'ready'}>
       <iframe ref={iframe} title="导出画面" sandbox="allow-scripts" srcDoc={frameHtml} hidden />
       {busy ? <div className="qc-card space-y-2 p-3" role="status">
         <div className="flex items-center gap-2 text-sm"><MapSpinner size={14} />正在用你的浏览器合成 {container?.toUpperCase()}</div>
