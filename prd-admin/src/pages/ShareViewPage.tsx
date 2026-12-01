@@ -983,6 +983,7 @@ function ShareViewContent({ tokenOverride, siteIdOverride, passwordOverride, emb
               {relatedAccountSite && <SitePreviewModal key={relatedAccountSite.id} site={relatedAccountSite}
                 canToggleComments={relatedAccountSite.ownerUserId === currentUserId}
                 onNavigateRelated={relatedPreview.open}
+                onSiteVersionChanged={updated => setRelatedAccountSite(current => current?.id === updated.id ? updated : current)}
                 onClose={() => { relatedPreview.cancel(); setRelatedAccountSite(null); }} />}
               <Dialog open={!!relatedSharedSite} onOpenChange={open => { if (!open) setRelatedSharedSite(null); }}
                 title="关联文档预览" maxWidth={1400} contentStyle={{ width: '90vw', height: '90dvh', maxHeight: '90dvh' }}

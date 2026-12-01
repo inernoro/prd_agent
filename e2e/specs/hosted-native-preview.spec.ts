@@ -56,7 +56,7 @@ test.use({ trace: 'off', video: 'off' });
 
 for (const width of [1440, 900, 390]) test(`${width}px 合集两份工具栏只打开一个历史阅读上下文`, async ({ page }) => {
   await page.setViewportSize({ width, height: 900 });
-  const site = { id: 'collection-doc', title: '合集唯一预览样例', siteUrl: entry, entryFile: 'index.html', contentShape: 'self-contained-html', showVersionHistory: true, canEdit: false, canShare: true };
+  const site = { id: 'collection-doc', title: '合集唯一预览样例', siteUrl: entry, entryFile: 'index.html', contentShape: 'self-contained-html', showVersionHistory: true, versionNumber: 2, canEdit: false, canShare: true };
   const current = { id: 'cv2', siteId: site.id, versionLabel: 'V2', contentVersionKey: '20000', isCurrent: true, canPreview: true, siteUrl: entry, entryFile: 'index.html', contentShape: 'self-contained-html' };
   const old = { ...current, id: 'cv1', versionLabel: 'V1', contentVersionKey: '10000', isCurrent: false };
   let previews = 0;
@@ -72,6 +72,7 @@ for (const width of [1440, 900, 390]) test(`${width}px 合集两份工具栏只�
     await route.fulfill({ json: { success: true, data, error: null } });
   });
   await page.goto('/s/collection/qa-collection');
+  if (width <= 700) await expect(page.locator('.hc-primary-mobile-meta')).toHaveText(/^v2 · \d+ 分钟$/);
   await page.getByRole('button', { name: '从主文档开始阅读', exact: true }).click();
   if (width <= 700) await page.locator('[data-tool="notes"]').click();
   await page.getByRole('button', { name: '网页版本：V2', exact: true }).filter({ visible: true }).click();
@@ -96,6 +97,9 @@ for (const width of [1440, 900, 390]) test(`${width}px 合集两份工具栏只�
     await expect(page.getByRole('dialog', { name: '合集阅读面板', exact: true })).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(page.getByRole('dialog', { name: '合集阅读面板', exact: true })).toHaveCount(0);
+    site.showVersionHistory = false;
+    await page.goto('/s/collection/qa-collection');
+    await expect(page.locator('.hc-primary-mobile-meta')).toHaveText(/^\d+ 分钟$/);
   } else await page.getByRole('dialog', { name: 'V1 · 版本预览', exact: true }).getByRole('button', { name: '关闭', exact: true }).click();
   if (width > 700) await expect(page.getByRole('button', { name: '网页版本：V2', exact: true }).filter({ visible: true })).toBeFocused();
 });
