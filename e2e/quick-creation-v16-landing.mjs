@@ -9,6 +9,7 @@ const completeId = process.env.E2E_QC_RETRY_FILM;
 const trialId = process.env.E2E_QC_EXISTING_WEB;
 const previousSiteId = '9e459942e3750a72c4b6301166f996f6';
 const previousShare = '/s/wp/1OJdm-QNTgU5';
+const priorCommit = 'cd51385864fe9f3b94646ade9621b9f63421a102';
 assert.equal(process.env.E2E_BASE_URL, origin);
 assert.match(commit ?? '', /^[a-f0-9]{40}$/);
 assert.match(completeId ?? '', /^[a-f0-9]{32}$/);
@@ -80,7 +81,8 @@ try {
           await page.getByRole('tab', { name: /^预览/ }).filter({ visible: true }).first().click();
         }
         await expect(page.locator('[data-qc=run-stage]')).toBeVisible();
-        const film = page.frameLocator('[data-qc=browser-player] iframe');
+        const frame = page.locator('[data-qc=browser-player] iframe');
+        const film = frame.contentFrame();
         const poster = film.locator('#film-cover');
         const play = film.locator('#play-film');
         const controls = film.locator('.controls');
@@ -90,6 +92,14 @@ try {
         await expect(controls).toBeHidden();
         const bounds = await film.locator('figure').boundingBox();
         assert.ok(bounds && Math.abs(bounds.width / bounds.height - 16 / 9) < 0.08, 'Controls and poster must share the video canvas footprint');
+        if (device === 'phone' && commit !== priorCommit) {
+          const stage = await frame.boundingBox();
+          assert.ok(stage && Math.abs(stage.height - bounds.height) < 2, 'Phone embeds the frame without unused black space');
+        }
+        const compact = page.getByRole('button', { name: /^显示分支信息/ });
+        if (await compact.isVisible()) await compact.click();
+        const dismiss = page.getByRole('button', { name: '关闭 CDS 调试工具', exact: true });
+        if (await dismiss.isVisible()) await dismiss.click();
         const notice = page.getByRole('button', { name: '收起本次弹窗', exact: true }).filter({ visible: true }).first();
         if (await notice.isVisible()) await notice.click();
         await expect(film.locator('#cover-duration')).toHaveText(/^\d+:\d{2}$/);
@@ -105,7 +115,8 @@ try {
           })).toBeGreaterThan(10);
         }
         await shot(page, `${kind}-${device}-${theme}-before-play`);
-        await play.click();
+        if (device === 'phone') await play.tap();
+        else await play.click();
         await expect.poll(() => audio.evaluate(element => element.currentTime)).toBeGreaterThan(0.2);
         if (device === 'desktop') {
           await page.keyboard.press('Space');
@@ -120,13 +131,18 @@ try {
         } else {
           await expect(controls).toHaveCSS('opacity', '1');
           await expect(seek).toBeVisible();
-          await film.locator('#playback-toggle').click();
+          await film.locator('#playback-toggle').tap();
           await expect.poll(() => audio.evaluate(element => element.paused)).toBe(true);
         }
         const forward = film.getByRole('button', { name: '下一幕' });
-        await forward.click();
-        await expect.poll(() => audio.evaluate(element => element.currentTime)).toBeGreaterThan(1);
-        await film.getByRole('button', { name: '上一幕' }).click();
+        const initialTime = await audio.evaluate(element => element.currentTime);
+        const back = film.getByRole('button', { name: '上一幕' });
+        if (device === 'phone') await forward.tap();
+        else await forward.click();
+        await expect.poll(() => audio.evaluate(element => element.currentTime)).toBeGreaterThan(initialTime + 0.5);
+        await expect(back).toBeEnabled();
+        if (device === 'phone') await back.tap();
+        else await back.click();
         await expect.poll(() => audio.evaluate(element => element.currentTime)).toBeLessThan(1);
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), viewport.width);
         await shot(page, `${kind}-${device}-${theme}-paused`);
@@ -141,36 +157,41 @@ try {
       await shot(page, `${device}-${theme}-failed`);
     } finally { await page.close(); }
   }
-        for (const [surface, route] of [['hosting', `/web-pages?openSite=${previousSiteId}`], ['share', previousShare]]) {
-          const page = await browser.newPage({ storageState: sessionState, viewport: { width: 1440, height: 900 } });
-          const responses = [];
-          page.on('response', response => {
-            const path = new URL(response.url()).pathname;
-            if (/preview|web-pages|\/s\/wp/.test(path)) responses.push({ path, status: response.status() });
-          });
-          try {
-          await page.goto(origin + route);
-          const host = page.frameLocator('iframe[title="architectural-decision-records"]').last();
-          const film = host.frameLocator('iframe[title="影片"]');
-          await expect(film.locator('#film-cover')).toBeVisible({ timeout: 30_000 });
-          await film.locator('#play-film').click();
-          const audio = film.locator('audio');
-          await expect.poll(() => audio.evaluate(element => element.currentTime)).toBeGreaterThan(0.2);
-          await page.keyboard.press('Space');
-          await expect.poll(() => audio.evaluate(element => element.paused)).toBe(true);
-          await page.keyboard.press('Space');
-          await expect.poll(() => audio.evaluate(element => element.paused)).toBe(false);
-          await page.keyboard.press('Space');
-          await shot(page, `retained-${surface}-paused`);
-          rows.push({ surface, retained: true, spacePauseAndResume: true });
-          } catch (error) {
-            failures.push(error);
-            const frames = await page.locator('iframe').evaluateAll(els => els.map(el => ({ title: el.title, sandbox: el.getAttribute('sandbox') })));
-            const output = await page.locator('body').innerText().then(body => body.split('\n').filter(line => /加载|错误|网页预览|暂无|登陆|登录|失败|分享/.test(line)).slice(-20));
-            rows.push({ surface, failed: true, frames, responses, output });
-            await shot(page, `${surface}-failed`);
-          } finally { await page.close(); }
-        }
+  for (const [surface, route] of [['hosting', `/web-pages?openSite=${previousSiteId}`], ['share', previousShare]]) {
+    const page = await browser.newPage({ storageState: sessionState, viewport: { width: 1440, height: 900 } });
+    const responses = [], errors = [];
+    page.on('pageerror', error => { errors.push(error.message.slice(0, 200)); });
+    page.on('requestfailed', request => {
+      responses.push({ path: new URL(request.url()).pathname, failure: request.failure()?.errorText });
+    });
+    page.on('response', response => {
+      const path = new URL(response.url()).pathname;
+      if (/preview|api|\/s\/wp|ShareViewPage/.test(path) || !response.ok()) responses.push({ path, status: response.status(), type: response.headers()['content-type'] });
+    });
+    try {
+      await page.goto(origin + route);
+      const host = page.frameLocator('iframe[title="architectural-decision-records"]').last();
+      const film = host.frameLocator('iframe[title="影片"]');
+      await expect(film.locator('#film-cover')).toBeVisible({ timeout: 30_000 });
+      await film.locator('#play-film').click();
+      const audio = film.locator('audio');
+      await expect.poll(() => audio.evaluate(element => element.currentTime)).toBeGreaterThan(0.2);
+      await page.keyboard.press('Space');
+      await expect.poll(() => audio.evaluate(element => element.paused)).toBe(true);
+      await page.keyboard.press('Space');
+      await expect.poll(() => audio.evaluate(element => element.paused)).toBe(false);
+      await page.keyboard.press('Space');
+      await expect.poll(() => audio.evaluate(element => element.paused)).toBe(true);
+      await shot(page, `retained-${surface}-paused`);
+      rows.push({ surface, retained: true, spacePauseAndResume: true, errors });
+    } catch (error) {
+      failures.push(error);
+      const frames = await page.locator('iframe').evaluateAll(els => els.map(el => ({ title: el.title, sandbox: el.getAttribute('sandbox') })));
+      const output = await page.locator('body').innerText().then(body => body.split('\n').filter(line => /加载|错误|网页预览|暂无|登陆|登录|失败|分享/.test(line)).slice(-20));
+      rows.push({ surface, failed: true, frames, errors, responses, output });
+      await shot(page, `${surface}-failed`);
+    } finally { await page.close(); }
+  }
   if (failures.length) throw new AggregateError(failures, `${failures.length} cloud playback scenario(s) failed`);
 } finally {
   await writeFile(join(out, 'result.json'), JSON.stringify({ commit, origin, rows }, null, 2));
