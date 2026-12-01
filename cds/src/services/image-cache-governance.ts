@@ -24,7 +24,7 @@ const NATIVE_PULL_STARTUP_WINDOW_MS = 9_000;
 type NativePullOutcome = 'success' | 'missing' | 'access-denied' | 'verification-unavailable';
 interface PullSettlement {
   identity: string;
-  outcome: NativePullOutcome | 'never-started';
+  outcome: NativePullOutcome | 'never-started' | 'host-reboot-ended-write';
   source: 'caller' | 'scheduled';
   reservedBytesEstimate: number;
 }
@@ -134,12 +134,18 @@ export class ImageCacheGovernance {
     }), assertCurrent, limit);
   }
   async settlePulls(token?: string, releaseUnstarted = false): Promise<PullSettlement[]> {
-    const result: { settled: PullSettlement[] } = await this.request('settle-pulls',
+    const result: { settled: PullSettlement[]; clientStops?: string[] } = await this.request('settle-pulls',
       token ? { token, releaseUnstarted } : {}, undefined, releaseUnstarted ? 3_000 : IMAGE_CACHE_REQUEST_TIMEOUT_MS);
     if (!token && result.settled.length) {
       this.options.audit?.record({
         category: 'system', severity: 'info', source: 'image-cache-retention', action: 'image.cache.pulls.settled',
         message: '宿主已自动结清有证据的拉取预留。', status: 'success', details: { settlements: result.settled },
+      });
+    }
+    if (!token && result.clientStops?.length) {
+      this.options.audit?.record({
+        category: 'system', severity: 'warn', source: 'image-cache-retention', action: 'image.cache.pulls.client-stopped',
+        message: '已终止身份匹配的超时拉取进程，等待 Docker 侧结果对账。', details: { reservations: result.clientStops },
       });
     }
     return result.settled;
