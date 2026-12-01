@@ -29,7 +29,7 @@ import {
   exportEmergenceTree,
 } from '@/services';
 import type { EmergenceNode as EmergenceNodeType } from '@/services/contracts/emergence';
-import { EmergenceFlowNode, type EmergenceNodeData } from './EmergenceNode';
+import { EmergenceFlowNode, type EmergenceGenerationProgress, type EmergenceNodeData } from './EmergenceNode';
 import { EmergenceCreateDialog } from './EmergenceCreateDialog';
 import { EmergenceIntroPage } from './EmergenceIntroPage';
 import { EmergenceInspireDialog } from './EmergenceInspireDialog';
@@ -158,6 +158,7 @@ interface GenSlot {
   dim: 1 | 2 | 3;
   /** 是否仍在"生成播放"中：true 显示临时面板；false 面板消失，准备逐个出节点 */
   generating: boolean;
+  progress: EmergenceGenerationProgress;
 }
 
 // ── 涌现画布 ──
@@ -175,6 +176,7 @@ function EmergenceCanvasInner({ treeId, onBack }: CanvasProps) {
   const positionsRef = useRef<Map<string, XY>>(new Map());
   // 活跃临时面板（按 parentId 索引，并行探索可有多个）
   const slotsRef = useRef<Map<string, GenSlot>>(new Map());
+  const recentGenerationTimesRef = useRef(new Map<GenSlot['dim'], number[]>());
   // 每个 parentId 的临时面板实时 LLM 文本（固定尺寸，绝不影响布局）
   const liveTextRef = useRef<Map<string, string>>(new Map());
   // 每个 parentId 的 LLM 思考过程文本（thinking 事件），JSON 正文开始前填充等待期
@@ -204,8 +206,6 @@ function EmergenceCanvasInner({ treeId, onBack }: CanvasProps) {
     controller: AbortController;
     typing: string;
     phase: SsePhase;
-    message: string;
-    startedAt: number;
   }
   const activeExploresRef = useRef<Map<string, ActiveExplore>>(new Map());
   const [exploreTick, setExploreTick] = useState(0);
@@ -294,6 +294,7 @@ function EmergenceCanvasInner({ treeId, onBack }: CanvasProps) {
           tags: [],
           isPlaceholder: true,
           placeholderIndex: 0,
+          generationProgress: slot.progress,
           liveText: liveTextRef.current.get(slot.parentId) || undefined,
           liveThinking: liveThinkingRef.current.get(slot.parentId) || undefined,
         } satisfies EmergenceNodeData,
@@ -337,23 +338,31 @@ function EmergenceCanvasInner({ treeId, onBack }: CanvasProps) {
     setEdges(flowEdges);
   }, [setNodes, setEdges]);
 
-  // 只更新某个生成槽的实时文本（绝不触发布局，槽尺寸固定）
-  const pokeSlotText = useCallback((parentId: string) => {
+  // 阶段和实时内容只刷新对应的生成卡，不触发布局。
+  const refreshSlot = useCallback((parentId: string) => {
     const slot = slotsRef.current.get(parentId);
-    if (!slot) return;
+    if (!slot?.generating) return;
     const text = liveTextRef.current.get(parentId) || undefined;
     const thinking = liveThinkingRef.current.get(parentId) || undefined;
+    const progress = slot.progress;
     setNodes(prev => prev.map(n =>
-      n.id === slot.slotId ? { ...n, data: { ...n.data, liveText: text, liveThinking: thinking } } : n,
+      n.id === slot.slotId ? { ...n, data: { ...n.data, generationProgress: progress, liveText: text, liveThinking: thinking } } : n,
     ));
   }, [setNodes]);
+
+  const updateGenerationStage = useCallback((parentId: string, message: string) => {
+    const slot = slotsRef.current.get(parentId);
+    if (!slot?.generating || !message.trim() || slot.progress.stageMessage === message) return;
+    slot.progress = { ...slot.progress, stageMessage: message };
+    refreshSlot(parentId);
+  }, [refreshSlot]);
 
   // 累积 LLM 思考文本并刷新生成槽（explore / emerge 共用）
   const appendThinking = useCallback((parentId: string, text: string) => {
     if (!text) return;
     liveThinkingRef.current.set(parentId, (liveThinkingRef.current.get(parentId) ?? '') + text);
-    pokeSlotText(parentId);
-  }, [pokeSlotText]);
+    refreshSlot(parentId);
+  }, [refreshSlot]);
 
   // 标记新到达节点，0.65s 后清除入场动画（只刷该节点，不重排）
   const markArrived = useCallback((nodeId: string) => {
@@ -389,6 +398,12 @@ function EmergenceCanvasInner({ treeId, onBack }: CanvasProps) {
     const baseX = maxChildX > -Infinity
       ? maxChildX + LEAF_WIDTH
       : parentPos.x - ((EXPECTED_CHILDREN - 1) / 2) * LEAF_WIDTH;
+    const startedAt = performance.now();
+    const recentTimes = [...(recentGenerationTimesRef.current.get(dim) ?? [])].sort((a, b) => a - b);
+    const middle = (recentTimes.length - 1) / 2;
+    const estimatedSeconds = recentTimes.length >= 3
+      ? Math.max(5, Math.round((recentTimes[Math.floor(middle)] + recentTimes[Math.ceil(middle)]) / 10000) * 5)
+      : undefined;
     slotsRef.current.set(parentId, {
       parentId,
       slotId: `__gen_${parentId}_${Date.now()}`,
@@ -398,6 +413,7 @@ function EmergenceCanvasInner({ treeId, onBack }: CanvasProps) {
       filled: 0,
       dim,
       generating: true,
+      progress: { startedAt, stageMessage: '正在连接生成服务…', estimatedSeconds },
     });
   }, []);
 
@@ -500,9 +516,14 @@ function EmergenceCanvasInner({ treeId, onBack }: CanvasProps) {
   }, [markArrived, buildFlow, centerOnNode, cleanupParent]);
 
   // 生成"播放"结束：临时面板消失 → 等 1s → 开始逐个出节点
-  const finishGeneration = useCallback((parentId: string) => {
+  const finishGeneration = useCallback((parentId: string, succeeded: boolean) => {
     const slot = slotsRef.current.get(parentId);
     if (!slot) return;
+    if (succeeded && pendingByParentRef.current.get(parentId)?.length) {
+      const recentTimes = recentGenerationTimesRef.current.get(slot.dim) ?? [];
+      const elapsedMs = performance.now() - slot.progress.startedAt;
+      recentGenerationTimesRef.current.set(slot.dim, [...recentTimes.slice(-4), elapsedMs]);
+    }
     slot.generating = false;            // 临时面板立即消失
     liveTextRef.current.delete(parentId);
     liveThinkingRef.current.delete(parentId);
@@ -524,6 +545,10 @@ function EmergenceCanvasInner({ treeId, onBack }: CanvasProps) {
       method: 'POST',
       phaseEvent: 'stage',
       itemEvent: 'node',
+      onPhase: (message) => {
+        const parentId = emergeAnchorRef.current;
+        if (parentId) updateGenerationStage(parentId, message);
+      },
       onEvent: {
         thinking: (data) => {
           const t = (data as { text?: string })?.text;
@@ -541,8 +566,8 @@ function EmergenceCanvasInner({ treeId, onBack }: CanvasProps) {
       onDone: (data) => {
         const pid = emergeAnchorRef.current;
         emergeAnchorRef.current = null; // 防止陈旧锚点把后续探索的节点误导到无槽 key
-        if (pid) finishGeneration(pid);
         const d = data as { totalNew?: number; error?: string };
+        if (pid) finishGeneration(pid, !d.error);
         if (d.error) toast.error('涌现失败', d.error);
         else if (!d.totalNew) toast.warning('涌现未生成节点', '已有节点可能不足以组合，请先探索更多节点。');
         else toast.success('涌现完成', `新增 ${d.totalNew} 个组合节点`);
@@ -561,9 +586,9 @@ function EmergenceCanvasInner({ treeId, onBack }: CanvasProps) {
     const pid = emergeAnchorRef.current;
     if (pid && isEmerging) {
       liveTextRef.current.set(pid, emergeTyping ?? '');
-      pokeSlotText(pid);
+      refreshSlot(pid);
     }
-  }, [emergeTyping, isEmerging, pokeSlotText]);
+  }, [emergeTyping, isEmerging, refreshSlot]);
 
   // ── 加载树 ──
   const loadTree = useCallback(async () => {
@@ -596,8 +621,6 @@ function EmergenceCanvasInner({ treeId, onBack }: CanvasProps) {
       controller,
       typing: '',
       phase: 'connecting',
-      message: '连接中…',
-      startedAt: Date.now(),
     };
     activeExploresRef.current.set(nodeId, state);
     bumpExplore();
@@ -630,13 +653,12 @@ function EmergenceCanvasInner({ treeId, onBack }: CanvasProps) {
             const data = JSON.parse(evt.data);
             if (evt.event === 'stage') {
               state.phase = 'streaming';
-              state.message = (data as { message?: string }).message || '';
-              bumpExplore();
+              updateGenerationStage(nodeId, (data as { message?: string }).message || '');
             } else if (evt.event === 'typing') {
               const t = (data as { text?: string; content?: string }).text || (data as { content?: string }).content || '';
               state.typing += t;
               liveTextRef.current.set(nodeId, state.typing);
-              pokeSlotText(nodeId);
+              refreshSlot(nodeId);
             } else if (evt.event === 'thinking') {
               // 推理模型的思考阶段可长达几十秒，之前被整段丢弃导致纯 shimmer 干等
               appendThinking(nodeId, (data as { text?: string }).text || '');
@@ -662,10 +684,10 @@ function EmergenceCanvasInner({ treeId, onBack }: CanvasProps) {
       if (isCurrent()) {
         activeExploresRef.current.delete(nodeId);
         bumpExplore();
-        finishGeneration(nodeId);
+        finishGeneration(nodeId, state.phase === 'done');
       }
     }
-  }, [isEmerging, bumpExplore, reserveBand, buildFlow, pokeSlotText, appendThinking, enqueueArrival, finishGeneration, centerOnNode]);
+  }, [isEmerging, bumpExplore, reserveBand, buildFlow, updateGenerationStage, refreshSlot, appendThinking, enqueueArrival, finishGeneration, centerOnNode]);
 
   // 中止所有活跃流
   const stopAll = useCallback(() => {

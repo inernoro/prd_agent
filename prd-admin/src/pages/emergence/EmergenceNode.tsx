@@ -1,8 +1,14 @@
-import { memo, useMemo } from 'react';
+import { memo, useEffect, useMemo, useState } from 'react';
 import { Handle, Position, type NodeProps } from '@xyflow/react';
 import { Sparkle, Zap, Star, CheckCircle2, Pencil, Clock, Lightbulb, AlertTriangle, BrainCircuit } from 'lucide-react';
 import { MapSpinner } from '@/components/ui/VideoLoader';
 import { parseLiveNodePreview, stableThinkingWindow } from './liveNodePreview';
+
+export interface EmergenceGenerationProgress {
+  startedAt: number;
+  stageMessage: string;
+  estimatedSeconds?: number;
+}
 
 // ── 节点数据类型 ──
 export interface EmergenceNodeData {
@@ -40,6 +46,7 @@ export interface EmergenceNodeData {
    * JSON 正文还没开始前用它填充等待期，消灭推理模型思考阶段的空白。
    */
   liveThinking?: string;
+  generationProgress?: EmergenceGenerationProgress;
 }
 
 type EmergenceNodeType = NodeProps & { data: EmergenceNodeData };
@@ -120,6 +127,34 @@ function StreamTailWindow({ height, fade = 18, children }: {
 // → 评分/标签解析到即显示 → 已完成节点变成勾选 chip。
 // 原始 JSON token 流不再裸露给用户（.claude/rules/artifact-is-experience.md）。
 // 注: 不接 <StreamingText> 动效 — 曾导致父节点消失（issue #603），此处全部裸文本渲染。
+function generationElapsedSeconds(startedAt: number) {
+  return Math.floor((performance.now() - startedAt) / 1000);
+}
+
+function GenerationTiming({ startedAt, estimatedSeconds }: Pick<EmergenceGenerationProgress, 'startedAt' | 'estimatedSeconds'>) {
+  const [elapsedSeconds, setElapsedSeconds] = useState(() => generationElapsedSeconds(startedAt));
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      setElapsedSeconds(generationElapsedSeconds(startedAt));
+    }, 500);
+    return () => window.clearInterval(timer);
+  }, [startedAt]);
+
+  const estimate = estimatedSeconds === undefined
+    ? '估时数据积累中'
+    : elapsedSeconds >= estimatedSeconds
+      ? '已超过近期估时'
+      : `同类近期约 ${estimatedSeconds} 秒`;
+
+  return (
+    <div className="mt-1 flex flex-wrap gap-x-2 text-[11px]" style={{ color: 'var(--text-muted)' }}>
+      <span className="tabular-nums">已等待 {elapsedSeconds} 秒</span>
+      <span>{estimate}</span>
+    </div>
+  );
+}
+
 function PlaceholderNode({ data }: EmergenceNodeType) {
   const dim = dimensionConfig[data.dimension] ?? dimensionConfig[1];
   const idx = data.placeholderIndex ?? 0;
@@ -127,6 +162,7 @@ function PlaceholderNode({ data }: EmergenceNodeType) {
   const delay = `${idx * 0.18}s`;
   const liveText = data.liveText ?? '';
   const liveThinking = (data.liveThinking ?? '').trim();
+  const progress = data.generationProgress;
 
   // 增量解析 LLM 原文 → 节点卡形状（解析失败自动退化为 shimmer）
   const preview = useMemo(() => parseLiveNodePreview(liveText), [liveText]);
@@ -140,9 +176,6 @@ function PlaceholderNode({ data }: EmergenceNodeType) {
   const headerLabel = showLive
     ? (draft ? `正在构思第 ${doneCount + 1} 个` : doneCount > 0 ? '正在酝酿下一个' : 'AI 正在构思')
     : showThinking ? 'AI 深度思考中' : '';
-  const footerLabel = showLive
-    ? (doneCount > 0 ? `已构思 ${doneCount} 个，继续生成中…` : '构思成形中…')
-    : showThinking ? '思路整理后开始构思…' : '即将涌现…';
 
   // 光标位置：跟着正在打字的那一段文字走
   const cursorOnTitle = Boolean(draft?.title) && !draft?.titleDone;
@@ -298,13 +331,15 @@ function PlaceholderNode({ data }: EmergenceNodeType) {
         </>
       )}
 
-      {/* 底部进度文案（随生成进度变化，不再是静止占位文案） */}
-      <div className="pt-2 flex items-center justify-center gap-1.5"
+      <div className="pt-2"
         style={{ borderTop: '1px solid rgba(255,255,255,0.05)' }}>
-        <Sparkle size={11} className="emergence-twinkle" style={{ color: dim.accent, animationDelay: delay }} />
-        <span className="text-[10px] emergence-pulse" style={{ color: 'var(--text-muted)', animationDelay: delay }}>
-          {footerLabel}
-        </span>
+        <div className="flex items-center gap-1.5">
+          <Sparkle size={11} className="emergence-twinkle flex-shrink-0" style={{ color: dim.accent }} />
+          <span role="status" className="text-xs" style={{ color: 'var(--text-primary)' }}>
+            {progress?.stageMessage ?? '正在生成节点…'}
+          </span>
+        </div>
+        {progress && <GenerationTiming key={progress.startedAt} startedAt={progress.startedAt} estimatedSeconds={progress.estimatedSeconds} />}
       </div>
 
       <Handle type="source" position={Position.Bottom}
