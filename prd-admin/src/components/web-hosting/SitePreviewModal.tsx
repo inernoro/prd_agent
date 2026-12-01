@@ -3,13 +3,13 @@ import { ReviewSidebarResizeHandle, useReviewSidebarWidth } from './ReviewSideba
 import RelatedDocumentsBar from './RelatedDocumentsBar';
 import { useHostedSiteWindow } from './useHostedSiteWindow';
 import { useHostedPdfDownload, HostedPdfDownloadStatus } from './useHostedPdfDownload';
-import { useEffect, useLayoutEffect, useRef, useState, useId } from 'react';
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, useId } from 'react';
 import { shouldCloseOnEscape } from '@/lib/escapeLayering';
 import { createPortal } from 'react-dom';
 import { X, ExternalLink, FileWarning, BookOpen, MessageCircleQuestion, Settings2, WandSparkles } from 'lucide-react';
 import { MapSpinner, MapSectionLoader } from '@/components/ui/VideoLoader';
 import type { HostedSite } from '../../services/real/webPages';
-import { getSiteAskConfig, setSiteCommentsEnabled } from '../../services/real/webPages';
+import { getSite, getSiteAskConfig, setSiteCommentsEnabled } from '../../services/real/webPages';
 import CommentsSection from './CommentsSection';
 import { withAnnotationRuntime } from './useHostedAnnotations';
 import { AnnotationModeBar } from './AnnotationModeBar';
@@ -25,6 +25,8 @@ import AskConfigDrawer from './ask/AskConfigDrawer';
 import { resolveSitePreviewSource, supportsNativePdfViewer } from './sitePreviewSource';
 import { directPreviewSandbox, SRCDOC_PREVIEW_SANDBOX, canUseSrcDocPreview, shouldFetchPreviewHtml, withPreviewBase } from './previewHtml';
 import { useSitePreviewHtml } from './useSitePreviewHtml';
+
+const SiteSettingsDialog = lazy(() => import('./SiteSettingsDialog'));
 
 /** 多久之后提示「加载较慢」。只影响提示，不影响是否判定失败。 */
 const SLOW_HINT_MS = 8000;
@@ -103,6 +105,7 @@ export default function SitePreviewModal({
   };
   /** 提问设置抽屉（owner/editor 才有入口） */
   const [showAskConfig, setShowAskConfig] = useState(false);
+  const [showSettings, setShowSettings] = useState(false);
   /** 提问面板打开过至少一次；之后常驻挂载，切走只藏不卸（见渲染处注释） */
   const [askEverOpened, setAskEverOpened] = useState(false);
   /** 站点提问开关的本地镜像：配置抽屉保存后即时回填，不必等父级刷新列表 */
@@ -291,13 +294,13 @@ export default function SitePreviewModal({
           </div>
           {!originalSite.wrappedAssetType && <ReviewVersionBar review={review} canUpload={canToggleComments} readerToolbar readerStage={iframeRef} />}
           <div className="review-reader-actions">
-            {!isMobile && historyHint && !review.historical && <ReviewHistoryHint value={historyHint} onOpen={id => review.setVersionPreview({ id })} />}
+            {review.showVersionHistory && !isMobile && historyHint && !review.historical && <ReviewHistoryHint value={historyHint} onOpen={id => review.setVersionPreview({ id })} />}
             <RelatedDocumentsBar siteId={originalSite.id} variant="toolbar" reviewReader
               onNavigate={onNavigateRelated ? item => onNavigateRelated(item.id) : undefined} />
             {!isMobile && <ReviewToolbarControls review={review} canUpload={canToggleComments} onOpen={() => setShowComments(value => !value)}
               expanded={showComments} count={commentCount} showVersions={false} showBubbleToggle={!originalSite.wrappedAssetType} readerLayout />}
             <ShareMoreMenu adaptive>
-              {isMobile && historyHint && !review.historical && <ReviewHistoryHint menu value={historyHint} onOpen={id => review.setVersionPreview({ id })} />}
+              {review.showVersionHistory && isMobile && historyHint && !review.historical && <ReviewHistoryHint menu value={historyHint} onOpen={id => review.setVersionPreview({ id })} />}
               {askEnabled && !review.historical && <button type="button" role="menuitem" className="share-topbar-btn" onClick={() => {
                 setAskEverOpened(true);
                 setRightPanel(rightPanel === 'ask' ? 'none' : 'ask');
@@ -309,6 +312,9 @@ export default function SitePreviewModal({
                 </button>}
               {canToggleComments && <button type="button" role="menuitem" className="share-topbar-btn" onClick={() => setShowAskConfig(true)}>
                 <Settings2 size={16} />提问设置
+              </button>}
+              {canToggleComments && <button type="button" role="menuitem" className="share-topbar-btn" onClick={() => setShowSettings(true)}>
+                <Settings2 size={16} />设置
               </button>}
               <button type="button" role="menuitem" className="share-topbar-btn" onClick={handleOpenExternal}
                 disabled={siteWindow.opening || review.loading}>
@@ -458,6 +464,14 @@ export default function SitePreviewModal({
         </div>
       </div>
 
+      {showSettings && canToggleComments && <Suspense fallback={<MapSectionLoader text="正在打开设置…" />}>
+        <SiteSettingsDialog siteId={site.id} siteTitle={site.title} onClose={() => setShowSettings(false)} onSaved={async () => {
+          const result = await getSite(site.id);
+          if (!result.success) throw new Error('设置已保存，页面刷新失败，请重试或重新打开网页。');
+          setCommentsEnabled(result.data.commentsEnabled !== false);
+          onSiteVersionChanged?.(result.data);
+        }} />
+      </Suspense>}
       {showAskConfig && (
         <AskConfigDrawer
           siteId={site.id}

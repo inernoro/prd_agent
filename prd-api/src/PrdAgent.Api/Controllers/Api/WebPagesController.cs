@@ -1400,11 +1400,13 @@ public partial class WebPagesController : ControllerBase
     [HttpPut("{id}")]
     public async Task<IActionResult> Update(string id, [FromBody] UpdateHostedSiteRequest req)
     {
-        if (req.Title == null && req.Description == null && req.Tags == null && req.Folder == null && req.CoverImageUrl == null)
+        if (req.Title == null && req.Description == null && req.Tags == null && req.Folder == null
+            && req.CoverImageUrl == null && req.ShowVersionHistory == null)
             return BadRequest(ApiResponse<object>.Fail(ErrorCodes.INVALID_FORMAT, "没有需要更新的字段"));
 
         var updated = await _siteService.UpdateAsync(
-            id, GetUserId(), req.Title, req.Description, req.Tags, req.Folder, req.CoverImageUrl);
+            id, GetUserId(), req.Title, req.Description, req.Tags, req.Folder, req.CoverImageUrl,
+            showVersionHistory: req.ShowVersionHistory);
 
         if (updated == null)
             return NotFound(ApiResponse<object>.Fail(ErrorCodes.NOT_FOUND, "站点不存在"));
@@ -2261,6 +2263,7 @@ public class UpdateHostedSiteRequest
     public List<string>? Tags { get; set; }
     public string? Folder { get; set; }
     public string? CoverImageUrl { get; set; }
+    public bool? ShowVersionHistory { get; set; }
 }
 
 public class BatchDeleteRequest

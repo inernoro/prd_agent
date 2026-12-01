@@ -20,6 +20,7 @@ export function ReviewVersionBar({ review, canUpload, renderPreview = true, read
   const historyPosition = useRef<{ x: number; y: number } | null>(null);
   const [open, setOpen] = useState(false);
   const [historyUpload, setHistoryUpload] = useState(false);
+  const [replacementFailed, setReplacementFailed] = useState(false);
   const busy = review.loading || review.uploading;
   const directHistory = readerToolbar && !!review.selected;
   const expanded = directHistory ? !!review.versionPreview : open;
@@ -31,6 +32,25 @@ export function ReviewVersionBar({ review, canUpload, renderPreview = true, read
     if (open) list.current?.querySelector<HTMLButtonElement>('[aria-selected="true"]')?.focus();
   }, [open]);
   useEffect(() => { if (!review.versionPreview) setHistoryUpload(false); }, [review.versionPreview]);
+  const uploadInput = canUpload && <input ref={input} type="file" accept=".html,.htm,.zip" className="hidden"
+    aria-label={review.showVersionHistory ? '上传新版本文件' : '替换内容文件'} onChange={event => {
+      const file = event.target.files?.[0]; event.target.value = '';
+      if (!file) return;
+      const fromHistory = readerToolbar && !!review.versionPreview;
+      if (!review.showVersionHistory) setReplacementFailed(false);
+      setHistoryUpload(fromHistory);
+      void review.upload(file).then(success => {
+        if (success && fromHistory) review.setVersionPreview(null);
+        if (!success && !review.showVersionHistory) setReplacementFailed(true);
+      });
+    }} />;
+  if (!review.showVersionHistory) return canUpload ? <div className="review-version-control">
+    <button type="button" className="review-tool max-sm:min-h-11" onClick={() => input.current?.click()} disabled={busy}>
+      {review.uploading ? <MapSpinner size={14} /> : <Upload size={14} />}{review.uploading ? '正在替换…' : '替换内容'}
+    </button>
+    {uploadInput}
+    {replacementFailed && <span className="review-version-error" role="alert">{review.error || '替换未完成，请重试。'}</span>}
+  </div> : null;
   return <div className="review-version-control" onKeyDownCapture={event => {
     if (open && event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); setOpen(false); trigger.current?.focus(); }
   }}>
@@ -82,13 +102,7 @@ export function ReviewVersionBar({ review, canUpload, renderPreview = true, read
       {review.error && <div role="alert" className="review-version-error"><span>{review.error}</span><button type="button" aria-label="重试加载版本" onClick={() => void review.refresh()}><RefreshCw size={14} /></button></div>}
     </AnchoredMenu>
     {readerToolbar && directHistory && !review.versionPreview && review.error && <span className="review-version-error" role="alert">{review.error}</span>}
-    {canUpload && <input ref={input} type="file" accept=".html,.htm,.zip" className="hidden" aria-label="上传新版本文件" onChange={event => {
-      const file = event.target.files?.[0]; event.target.value = '';
-      if (!file) return;
-      const fromHistory = readerToolbar && !!review.versionPreview;
-      setHistoryUpload(fromHistory);
-      void review.upload(file).then(success => { if (success && fromHistory) review.setVersionPreview(null); });
-    }} />}
+    {uploadInput}
     {renderPreview && <ReviewVersionPreviewHost review={review} canRestore={canUpload}
       placement={readerToolbar ? { trigger, stage: readerStage, lastPosition: historyPosition } : undefined}
       uploadError={historyUpload ? review.error : null} uploading={historyUpload && review.uploading}

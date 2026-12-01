@@ -83,6 +83,8 @@ export interface HostedSite {
   publishedAt?: string | null;
   /** 是否允许被评论（默认 true，owner 可关闭） */
   commentsEnabled?: boolean;
+  /** 阅读页的版本入口。缺字段时默认关闭。 */
+  showVersionHistory?: boolean;
   /**
    * 是否开放「向我提问」。**三态**，别当 boolean 用：
    * null / 缺字段 = 站点没单独表过态（含全部存量站点与新上传）→ 读取 owner 个人默认；
@@ -1030,6 +1032,7 @@ export async function updateSite(id: string, data: {
   tags?: string[];
   folder?: string;
   coverImageUrl?: string;
+  showVersionHistory?: boolean;
 }): Promise<ApiResponse<HostedSite>> {
   return apiRequest(api.webPages.byId(encodeURIComponent(id)), { method: 'PUT', body: data });
 }
@@ -1342,6 +1345,7 @@ export interface SharedSiteInfo {
   /** 与站内预览共用服务端文件结构分类；旧服务端缺字段时沿用原策略。 */
   contentShape?: HostedSite['contentShape'];
   requiresPreviewBridge?: boolean;
+  showVersionHistory?: boolean;
   totalSize: number;
   /** 入口文件自己的字节数（不是 totalSize 那个所有文件之和）。后端取不到时为 0 */
   entrySize: number;
