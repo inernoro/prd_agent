@@ -11,7 +11,7 @@ const messages: AskMessage[] = [
     content: '### 检查项\n\n| 项目 | 结果 |\n| --- | --- |\n| MAP | **完成**[^1] |\n\n[^1]: \\#\\# 发布记录\n    支持 List\\<T\\>。 [危险](javascript:alert%281%29) ![远程图片](https://example.com/tracker.png)',
   },
   { id: 'u2', role: 'user', content: '下一步是什么？' },
-  { id: 'a2', role: 'assistant', content: '查看回归[^1]。\n\n[^1]: 回归记录。' },
+  { id: 'a2', role: 'assistant', content: '查看回归[^1]。支持 List<T>。\n\n<script>原文标签示例</script>\n\n[^1]: 回归记录。' },
 ];
 
 it('HTML 是独立文档，保留对话、表格与来源，链接定位只命中各自回答', () => {
@@ -25,6 +25,8 @@ it('HTML 是独立文档，保留对话、表格与来源，链接定位只命�
   expect(document.querySelector('td strong')?.textContent).toBe('完成');
   expect(document.querySelector('details h2:not(.sr-only)')?.textContent).toBe('发布记录');
   expect(document.querySelector('details')?.textContent).toContain('支持 List<T>。');
+  expect(document.querySelectorAll('.assistant .bubble')[1]?.textContent).toContain('支持 List<T>。');
+  expect(document.querySelectorAll('.assistant .bubble')[1]?.textContent).toContain('<script>原文标签示例</script>');
   expect(document.querySelectorAll('img, script, a[href^="javascript:"]')).toHaveLength(0);
   expect(document.querySelector('.user .bubble')?.textContent).toBe(messages[0].content);
   expect(markup).not.toMatch(/private-rating-token|internal-thinking/);
@@ -42,7 +44,8 @@ it('Markdown 保留各轮正文和独立的脚注，保留中断前的内容并�
   expect(markdown).toContain('## 我\n\n下一步是什么？');
   expect(markdown).toContain('**完成**[^2-1]');
   expect(markdown).toContain('[^2-1]: \\#\\# 发布记录');
-  expect(markdown).toContain('查看回归[^4-1]。\n\n[^4-1]: 回归记录。');
+  expect(markdown).toContain('查看回归[^4-1]。支持 List<T>。');
+  expect(markdown).toContain('[^4-1]: 回归记录。');
   expect(markdown).toContain('AI 助手（回答未完成）\n\n未完成的正文');
   expect(markdown).not.toMatch(/\[引用:|private-rating-token|internal-thinking/);
 });

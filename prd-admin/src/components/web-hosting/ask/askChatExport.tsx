@@ -95,7 +95,7 @@ export function formatAskChat(title: string, messages: AskMessage[], format: Ask
 }
 
 function ExportAnswer({ content, prefix }: { content: string; prefix: string }) {
-  return <ReactMarkdown skipHtml remarkPlugins={[remarkGfm, remarkBreaks, remarkLooseStrong]}
+  return <ReactMarkdown remarkPlugins={[remarkGfm, remarkBreaks, remarkLooseStrong]}
     remarkRehypeOptions={{ clobberPrefix: prefix, footnoteLabel: '引用原文', footnoteBackLabel: '返回正文' }}
     components={{
       section: ({ children, node }) => node?.properties.dataFootnotes !== undefined

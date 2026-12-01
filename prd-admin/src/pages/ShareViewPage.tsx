@@ -1250,7 +1250,7 @@ function ShareViewContent({ tokenOverride, siteIdOverride, passwordOverride, emb
               <div style={{ flex: 1, minHeight: 0, overflow: 'hidden' }}>
                 <CommentsSection splitLayout readerLayout visible={showComments && !isFullscreen} key={`${token}:${password}:${liveSite.id}`}
                   mode="share" siteId={liveSite.id} token={token} password={password || undefined} annotations={annotations} review={liveSite.wrappedAssetType ? undefined : review}
-                  onClose={!isMobile ? () => setShowComments(false) : undefined} onPickElement={isMobile ? () => setShowComments(false) : undefined} onHistoryHint={setHistoryHint}
+                  onClose={!isMobile ? () => setShowComments(false) : undefined} onPickElement={sideBySide ? undefined : () => setShowComments(false)} onHistoryHint={setHistoryHint}
                   onLocateAnchor={isMobile ? focus => { setShowComments(false); requestAnimationFrame(focus); } : undefined} onLogin={loginToReview} />
               </div>
             </aside>
