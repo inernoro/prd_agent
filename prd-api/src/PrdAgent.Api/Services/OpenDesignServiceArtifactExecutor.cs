@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Headers;
+using System.Net.Http.Json;
 using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text;
@@ -89,6 +90,34 @@ public sealed class OpenDesignServiceArtifactExecutor : IDesignArtifactExecutor,
             ? operation == DesignArtifactOperations.Generate
             : artifactType is DesignArtifactTypes.WebPage or DesignArtifactTypes.HtmlPpt
               && operation is DesignArtifactOperations.Generate or DesignArtifactOperations.Edit;
+
+    internal async Task<byte[]?> RenderFilmCoverAsync(string? codeFilmSlot, byte[] bundle, double[] coverTimes,
+        QuickCreationCoverAttempt attempt, CancellationToken ct)
+    {
+        var transport = OpenDesignTransportResolver.ResolveForCodeFilmSlot(_configuration, codeFilmSlot);
+        if (transport.Transport != OpenDesignTransport.Service || transport.BaseUrl == null || transport.ApiKey == null || transport.Problem != null)
+            throw new InvalidOperationException("Cloud cover service is unavailable");
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(TimeSpan.FromSeconds(40));
+        using var request = new HttpRequestMessage(HttpMethod.Post, Endpoint(transport, "v1/film-covers"))
+        {
+            Content = JsonContent.Create(new { html = QuickCreationBrowserPlayback.RenderSandbox(bundle), coverTimes },
+                options: QuickCreationBrowserPlayback.CompactJsonOptions),
+        };
+        Authorize(request, transport);
+        using var response = await CreateClient().SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+        attempt.HttpStatus = (int)response.StatusCode;
+        attempt.Result = response.IsSuccessStatusCode ? "invalid_image" : $"http_{attempt.HttpStatus}";
+        if (response.Content.Headers.ContentLength is > 96 * 1024) return null;
+        await using var stream = await response.Content.ReadAsStreamAsync(timeout.Token);
+        var buffer = new byte[96 * 1024 + 1];
+        var length = await stream.ReadAtLeastAsync(buffer, buffer.Length, throwOnEndOfStream: false, cancellationToken: timeout.Token);
+        if (length == buffer.Length) return null;
+        attempt.ContentSha256 = Convert.ToHexString(SHA256.HashData(buffer.AsSpan(0, length))).ToLowerInvariant();
+        return response.IsSuccessStatusCode && response.Content.Headers.ContentType?.MediaType == "image/webp"
+            && length >= 24 && buffer.AsSpan(0, 4).SequenceEqual("RIFF"u8) && buffer.AsSpan(8, 4).SequenceEqual("WEBP"u8)
+            ? buffer[..length] : null;
+    }
 
     internal async Task<byte[]?> ReadRetainedFilmAsync(string runId, CancellationToken ct, string? codeFilmSlot = null)
     {

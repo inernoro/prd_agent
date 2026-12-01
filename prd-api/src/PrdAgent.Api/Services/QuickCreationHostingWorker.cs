@@ -1,6 +1,3 @@
-using System.Net.Http.Headers;
-using System.Net.Http.Json;
-using System.Security.Cryptography;
 using System.Text.Json;
 using MongoDB.Driver;
 using PrdAgent.Core.Interfaces;
@@ -10,8 +7,7 @@ using PrdAgent.Infrastructure.Services;
 
 namespace PrdAgent.Api.Services;
 
-public sealed class QuickCreationHostingWorker(IServiceScopeFactory scopes, IHttpClientFactory http,
-    IConfiguration configuration, ILogger<QuickCreationHostingWorker> logger) : BackgroundService
+public sealed class QuickCreationHostingWorker(IServiceScopeFactory scopes, ILogger<QuickCreationHostingWorker> logger) : BackgroundService
 {
     internal const string Pending = "pending";
     internal const string Failed = "failed";
@@ -46,7 +42,8 @@ public sealed class QuickCreationHostingWorker(IServiceScopeFactory scopes, IHtt
                     && (row.BrowserFilmCover == null || (row.BrowserFilmCover.Result != "saved"
                         && row.BrowserFilmCover.Attempts < 3 && row.BrowserFilmCover.At < retryAfter)));
                 var cover = await db.DesignArtifactRuns.Find(needsCover).SortByDescending(row => row.CompletedAt).FirstOrDefaultAsync(stoppingToken);
-                if (cover != null) await SaveCoverAsync(db, cover, broker, narration, stoppingToken);
+                if (cover != null) await SaveCoverAsync(db, cover, broker, narration,
+                    scope.ServiceProvider.GetRequiredService<OpenDesignServiceArtifactExecutor>(), stoppingToken);
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { break; }
             catch (Exception ex)
@@ -57,7 +54,7 @@ public sealed class QuickCreationHostingWorker(IServiceScopeFactory scopes, IHtt
     }
 
     private async Task SaveCoverAsync(MongoDbContext db, DesignArtifactRun run, IDesignArtifactWorkspaceBroker broker,
-        QuickCreationNarrationService narration, CancellationToken ct)
+        QuickCreationNarrationService narration, OpenDesignServiceArtifactExecutor renderer, CancellationToken ct)
     {
         var sourceRef = "code-film:" + run.Id;
         await using var lease = await VideoAssetMutationLease.AcquireAsync(db, sourceRef, ct);
@@ -74,37 +71,16 @@ public sealed class QuickCreationHostingWorker(IServiceScopeFactory scopes, IHtt
             try
             {
                 var token = deadline.Token;
-                var transport = OpenDesignTransportResolver.ResolveForCodeFilmSlot(configuration, run.CodeFilmRuntimeSlot);
-                if (transport.BaseUrl == null || transport.ApiKey == null || transport.Problem != null)
-                    throw new InvalidOperationException("Cloud cover service is unavailable");
                 var bytes = await narration.ReadPlaybackAsync(run, broker, token);
                 using var bundle = JsonDocument.Parse(bytes);
                 var coverTimes = SelectCoverTimes(bundle.RootElement.GetProperty("scenes"));
-                using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(transport.BaseUrl, "/v1/film-covers"))
+                var image = await renderer.RenderFilmCoverAsync(run.CodeFilmRuntimeSlot, bytes, coverTimes, attempt, token);
+                if (image != null)
                 {
-                    Content = JsonContent.Create(new { html = QuickCreationBrowserPlayback.RenderSandbox(bytes), coverTimes },
-                        options: QuickCreationBrowserPlayback.CompactJsonOptions),
-                };
-                request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", transport.ApiKey);
-                using var client = http.CreateClient(OpenDesignTransportServiceCollectionExtensions.ServiceHttpClientName);
-                client.Timeout = Timeout.InfiniteTimeSpan;
-                using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token);
-                attempt.HttpStatus = (int)response.StatusCode;
-                attempt.Result = response.IsSuccessStatusCode ? "invalid_image" : $"http_{attempt.HttpStatus}";
-                if (response.Content.Headers.ContentLength is not > 96 * 1024)
-                {
-                    await using var stream = await response.Content.ReadAsStreamAsync(token);
-                    var buffer = new byte[96 * 1024 + 1];
-                    var length = await stream.ReadAtLeastAsync(buffer, buffer.Length, throwOnEndOfStream: false, cancellationToken: token);
-                    if (length < buffer.Length) attempt.ContentSha256 = Convert.ToHexString(SHA256.HashData(buffer.AsSpan(0, length))).ToLowerInvariant();
-                    if (response.IsSuccessStatusCode && response.Content.Headers.ContentType?.MediaType == "image/webp"
-                        && length >= 24 && length < buffer.Length && buffer.AsSpan(0, 4).SequenceEqual("RIFF"u8) && buffer.AsSpan(8, 4).SequenceEqual("WEBP"u8))
-                    {
-                        var cover = "data:image/webp;base64," + Convert.ToBase64String(buffer, 0, length);
-                        var missing = siteFilter & Builders<HostedSite>.Filter.In(row => row.CoverImageUrl, new string?[] { null, "" });
-                        await db.HostedSites.UpdateOneAsync(missing, Builders<HostedSite>.Update.Set(row => row.CoverImageUrl, cover), cancellationToken: token);
-                        attempt.Result = "saved";
-                    }
+                    var cover = "data:image/webp;base64," + Convert.ToBase64String(image);
+                    var missing = siteFilter & Builders<HostedSite>.Filter.In(row => row.CoverImageUrl, new string?[] { null, "" });
+                    await db.HostedSites.UpdateOneAsync(missing, Builders<HostedSite>.Update.Set(row => row.CoverImageUrl, cover), cancellationToken: token);
+                    attempt.Result = "saved";
                 }
             }
             catch (Exception error) when (!ct.IsCancellationRequested)
