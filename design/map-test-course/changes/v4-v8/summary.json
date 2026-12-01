@@ -1,0 +1,1349 @@
+{
+ "from": {
+  "label": "V4",
+  "version": 4,
+  "commit": "32592c8cf97fa52339f3a8dadc91f6b7c9891535",
+  "title": "MAP 课程 · 自动化测试实践 · 交付说明（V4）"
+ },
+ "to": {
+  "label": "V8",
+  "version": 8,
+  "commit": null,
+  "title": "MAP 教程智能体 · 交付说明（V8）"
+ },
+ "direction": "upgrade",
+ "acceptance": {
+  "added": [],
+  "removed": [
+   {
+    "id": "A-38",
+    "rule": "章末练习：三个练习三选一，默认选中本课配套的那个并标「本课配套」；主按钮文案随选中练习的状态变化（开始 / 接着做 / 再做一遍）",
+    "expected": "检查：第 1 课默认选中「评审优惠券叠加计算的改动」；改选视觉练习后点「开始练习」进入视觉练习",
+    "how": "measure",
+    "screenId": "lesson-video",
+    "slots": [
+     "desktop-light",
+     "desktop-dark"
+    ],
+    "interaction": true
+   },
+   {
+    "id": "A-39",
+    "rule": "等待期主视觉是产物：评审中日志行与发现即时出现、代码编号同步出现，不用静止的加载圈；进度与预计时间做配角",
+    "expected": "检查：评审进行中日志有 RUN 行与闪烁光标，发现数与代码编号数一致；页面没有居中转圈",
+    "how": "measure",
+    "screenId": "practice-review",
+    "slots": [
+     "desktop-light",
+     "desktop-dark"
+    ]
+   },
+   {
+    "id": "A-40",
+    "rule": "判断有可见反馈：选择后按钮同色描边，该条右上角写「已采纳 / 已驳回」；改判时随之更新",
+    "expected": "practice-triage 第 1 条右上角写「已采纳」，「采纳修复」按钮为绿色描边",
+    "how": "screenshot",
+    "screenId": "practice-triage",
+    "slots": [
+     "desktop-light",
+     "desktop-dark"
+    ]
+   },
+   {
+    "id": "A-41",
+    "rule": "排版刻度（与 Next.js Learn 实测一致）：字号只用 13 / 14 / 16 / 24 / 40，代码 13；每屏最多 5 种字号；字重只用 400 与 600；强调色只给当前状态与主按钮",
+    "expected": "检查：16 个画面 × 两个主题，可见文字的计算字号与字重全部落在刻度内",
+    "how": "measure",
+    "screenId": "lesson-video",
+    "slots": [
+     "desktop-light",
+     "desktop-dark",
+     "phone-light",
+     "phone-dark"
+    ]
+   }
+  ],
+  "changed": [
+   {
+    "id": "A-01",
+    "fields": [
+     "expected",
+     "screenId"
+    ],
+    "from": {
+     "expected": "检查：学习中心、课程页、练习页的 DOM 都在 AppShell 主区 Outlet 内，侧栏为壳自带",
+     "screenId": "lesson-video"
+    },
+    "to": {
+     "expected": "检查：教程智能体三页、学习中心与课程页的 DOM 都在 AppShell 主区内，侧栏为壳自带",
+     "screenId": "agent-home"
+    }
+   },
+   {
+    "id": "A-02",
+    "fields": [
+     "rule",
+     "expected",
+     "screenId"
+    ],
+    "from": {
+     "rule": "页面组件颜色只取 tokens.css 语义变量；课程素材（视频帧、教材页图、截图）是作品画面，不受此限",
+     "expected": "检查：pages/learning-course 与改动的学习中心页源码里十六进制与 rgb 字面量为 0",
+     "screenId": "lesson-video"
+    },
+    "to": {
+     "rule": "页面组件颜色只取 tokens.css 语义变量；课程素材（视频帧、教材页）是作品画面，不受此限",
+     "expected": "检查：pages/learning-course 与学习中心页源码里十六进制与 rgb 字面量为 0",
+     "screenId": "agent-home"
+    }
+   },
+   {
+    "id": "A-03",
+    "fields": [
+     "expected",
+     "screenId"
+    ],
+    "from": {
+     "expected": "检查：两个主题下课程页与练习页正文、次要文字与背景的对比度均 ≥ 4.5",
+     "screenId": "practice-triage"
+    },
+    "to": {
+     "expected": "检查：两个主题下正文、次要文字与背景的对比度均 ≥ 4.5",
+     "screenId": "lesson-follow"
+    }
+   },
+   {
+    "id": "A-04",
+    "fields": [
+     "expected",
+     "screenId"
+    ],
+    "from": {
+     "expected": "检查：源码与 16 个画面的渲染文本扫描 emoji 为 0",
+     "screenId": "lesson-video"
+    },
+    "to": {
+     "expected": "检查：源码与全部画面渲染文本扫描 emoji 为 0",
+     "screenId": "agent-home"
+    }
+   },
+   {
+    "id": "A-05",
+    "fields": [
+     "rule",
+     "expected",
+     "screenId"
+    ],
+    "from": {
+     "rule": "动作按钮以 design/Button 为载体（外观由页面自定义），每一屏只有一个 primary 主动作",
+     "expected": "逐画面数 primary：课程页练习票「开始练习」、读任务「让 Agent 开始评审」、评审失败「重新评审」、判断「应用修复并复测」、复测失败「回到判断」、交付「提交交付」、完成「回到课程，换一个练习」，各一个",
+     "screenId": "practice-brief"
+    },
+    "to": {
+     "rule": "按钮以 design/Button 为载体，每一屏只有一个 primary 主动作",
+     "expected": "逐画面数 primary：首页「新建教程」、新建页「让智能体拟大纲」、大纲「按这个大纲生成」、待发布「发布到学习中心」、已发布「在学习中心打开」、课程卡「开始学习」、跟着做当前步骤「我做完了」",
+     "screenId": "agent-new-filled"
+    }
+   },
+   {
+    "id": "A-06",
+    "fields": [
+     "rule",
+     "screenId"
+    ],
+    "from": {
+     "rule": "窄屏两栏改为页内切换，375 宽无整页横向溢出；本页新增的可点元素触控高度不小于 44px，公共组件 SegmentedTabs 用 data-qc-touch-exempt 标出",
+     "screenId": "phone-lesson"
+    },
+    "to": {
+     "rule": "窄屏单栏，375 宽无整页横向溢出；本页新增的可点元素触控高度不小于 44px",
+     "screenId": "phone-follow"
+    }
+   },
+   {
+    "id": "A-07",
+    "fields": [
+     "rule",
+     "expected",
+     "screenId"
+    ],
+    "from": {
+     "rule": "课程与练习路由在 navRegistry 注册（学习中心子页，不另进导航）；课程数据带 wip，学习中心课程卡与课程页显示「试运行」，验收后去掉",
+     "expected": "检查：navRegistry 有 /learning-center/courses/:courseId 与练习路由；课程卡与课程页顶栏都有「试运行」",
+     "screenId": "center"
+    },
+    "to": {
+     "rule": "教程智能体在 navRegistry（section: toolbox）与百宝箱 BUILTIN_TOOLS 注册，带 wip: true；新建与草稿为其子路由",
+     "expected": "检查：navRegistry 有 /tutorial-agent（toolbox、wip）与两条子路由；toolboxStore 有 builtin-tutorial-agent（wip）",
+     "screenId": "agent-home"
+    }
+   },
+   {
+    "id": "A-08",
+    "fields": [
+     "rule",
+     "expected",
+     "screenId"
+    ],
+    "from": {
+     "rule": "Agent 评审与复测显示当前阶段、进度、已用与预计剩余及依据；任务在服务端跑，离开页面不取消，回来能恢复",
+     "expected": "检查：评审中画面有阶段列表、进度条、「已用 / 预计还需约 / 依据」；带 ?run 重新打开仍是同一次练习",
+     "screenId": "practice-review"
+    },
+    "to": {
+     "rule": "拟大纲、逐课生成、贴回核对都显示当前阶段、进度、已用与预计剩余及依据；在服务端跑，离开页面不取消，回来能恢复",
+     "expected": "检查：拟大纲与生成画面有阶段日志、进度条、「已用 / 预计还需约 / 依据」；草稿地址重新打开仍是同一份草稿与进度",
+     "screenId": "draft-generating"
+    }
+   },
+   {
+    "id": "A-09",
+    "fields": [
+     "expected",
+     "screenId"
+    ],
+    "from": {
+     "expected": "评审失败写「已保存这次练习，重新评审会从头开始，不会重复计费」并给「重新评审」；课程与练习加载失败写进度已保存并给「重新加载 / 回到课程」",
+     "screenId": "practice-review-failed"
+    },
+    "to": {
+     "expected": "生成失败写「其余内容已保存，只重做这一项」并给「重做这一项」；新建失败说明填好的内容还在；加载失败给重新加载",
+     "screenId": "draft-generating"
+    }
+   },
+   {
+    "id": "A-10",
+    "fields": [
+     "rule",
+     "expected",
+     "screenId"
+    ],
+    "from": {
+     "rule": "前端请求走 services/real 与 apiRequest，响应以 success 判断，错误取 error.message",
+     "expected": "检查：services/real/learningCourses.ts 只经 apiRequest 发请求，页面只读 res.success 与 res.error?.message",
+     "screenId": "lesson-video"
+    },
+    "to": {
+     "rule": "前端请求走 services/real 与 apiRequest，响应以 success 判断，错误取 error.message；文件上传用 apiMultipartRequest",
+     "expected": "检查：learningCourses.ts 与 tutorialAgent.ts 只经 apiRequest / apiMultipartRequest 发请求，页面只读 res.success 与 res.error?.message",
+     "screenId": "agent-new"
+    }
+   },
+   {
+    "id": "A-11",
+    "fields": [
+     "rule",
+     "expected",
+     "screenId"
+    ],
+    "from": {
+     "rule": "学习中心在短教程之前有「课程」卡：左侧课程名、一句说明与「开始学习」，右侧课程目录（灰色编号、行间细线，下一课一个圆点），点目录行直达那一课",
+     "expected": "1440×900 首屏同时看到掌握度总览、课程卡（课程名 40 号、开始学习按钮、5 行目录）和本页教程标题",
+     "screenId": "center"
+    },
+    "to": {
+     "rule": "教程智能体首页：标题与一句说明，右侧唯一主按钮「新建教程」；「我做的教程」按编号列出每份在哪一步（拟大纲中 / 大纲待确认 / 生成中 x/n 课 / 待发布 / 已发布 · 多少人在学 · 最常卡在哪）；「可以学的教程」列出已发布的",
+     "expected": "1440×900 首屏看到标题、新建教程、我做的 5 份教程各自状态与「继续 / 查看」",
+     "screenId": "agent-home"
+    }
+   },
+   {
+    "id": "A-12",
+    "fields": [
+     "rule",
+     "expected",
+     "screenId"
+    ],
+    "from": {
+     "rule": "课程页是单栏阅读：顶部面包屑与进度，章节头（圆底编号 + 第几课 + 40 号标题），本课说明与要点，材料页签，材料本身；往下是章末练习与全部课程；底部悬浮条显示当前课与上下课",
+     "expected": "1440×900 首屏看到面包屑与进度、章节头、说明与 3 条要点、「视频 / PDF 教材 / 图文」页签、播放器顶部与底部悬浮条",
+     "screenId": "lesson-video"
+    },
+    "to": {
+     "rule": "新建教程一页三段：1 选模板（4 个，各写适合什么与结构）、2 给资料（主题 + 上传 / 粘贴 / 知识库 / 示例资料）、3 生成什么（图文与步骤必有，PDF、视频可选并写清耗时）",
+     "expected": "页面自上而下三段编号小节，底部「让智能体拟大纲」与当前缺什么的提示",
+     "screenId": "agent-new"
+    }
+   },
+   {
+    "id": "A-13",
+    "fields": [
+     "rule",
+     "expected",
+     "screenId"
+    ],
+    "from": {
+     "rule": "视频可播放；播放器下方是逐字稿，章节名标在该章第一句前，播放时当前行高亮并滚到可见；点任一行跳到那一秒",
+     "expected": "检查：点第 4 行后 video.currentTime ≈ 该行时间，且该行 aria-current=true；所在章节标题为高亮色",
+     "screenId": "lesson-video"
+    },
+    "to": {
+     "rule": "条件不齐时主按钮不可用，并直接写出还缺什么（模板 / 主题 / 资料）；用示例资料一键填好主题与资料",
+     "expected": "检查：打开新建页主按钮 disabled，提示「写一句教程主题」；点「用示例资料」后主题与资料列表出现，主按钮可用",
+     "screenId": "agent-new"
+    }
+   },
+   {
+    "id": "A-14",
+    "fields": [
+     "rule",
+     "expected",
+     "screenId",
+     "interaction"
+    ],
+    "from": {
+     "rule": "再次打开视频从上次位置继续，并提示「已从上次看到的 m:ss 继续」与「从头看」；位置每 10 秒与暂停时由服务端保存",
+     "expected": "检查：打开第 1 课视频时 currentTime = 9 并显示继续提示；暂停后 PUT progress 带 positionSec",
+     "screenId": "lesson-video"
+    },
+    "to": {
+     "rule": "拟大纲时日志逐行出现阶段，拟出的每一课即时插入，模型名来自运行记录；拟完自动进入可编辑的大纲",
+     "expected": "检查：拟大纲画面日志有 RUN 行与已拟出的课；从新建页提交后约 5 秒内出现可编辑大纲",
+     "screenId": "draft-outlining",
+     "interaction": true
+    }
+   },
+   {
+    "id": "A-15",
+    "fields": [
+     "rule",
+     "expected",
+     "screenId"
+    ],
+    "from": {
+     "rule": "PDF 教材逐页连续阅读：缩略图标出本课页码；打开定位到上次读到的页，没有记录则到本课第一页；可翻页、切换适合宽度 / 整页、下载原文件",
+     "expected": "检查：第 2 课打开即显示「第 4 / 8 页」且主区可见第 4 页；下一页变为 5 并提示「本课在第 4–4 页」与「回到本课」；下载链接指向 PDF 原文件",
+     "screenId": "lesson-pdf"
+    },
+    "to": {
+     "rule": "改大纲：课名可直接改，可上移、下移、删除、加一课；生成前自动保存改动",
+     "expected": "检查：改第 1 课课名、删掉最后一课后点「按这个大纲生成」，生成进度里第 1 课是新课名、课数少一课",
+     "screenId": "draft-outline"
+    }
+   },
+   {
+    "id": "A-16",
+    "fields": [
+     "rule",
+     "expected",
+     "how",
+     "screenId",
+     "interaction"
+    ],
+    "from": {
+     "rule": "图文：阅读栏加本篇目录，目录随滚动高亮；读到底记为读完",
+     "expected": "检查：滚到底部或点文末「读到这里就算读完」后出现「本篇已读完，进度已记下」，并发出 completed=true 的进度请求",
+     "how": "measure",
+     "screenId": "lesson-article",
+     "interaction": true
+    },
+    "to": {
+     "rule": "逐课生成：每课一行，图文、跟着做步骤、PDF、视频各自显示状态（完成 / 进行中 / 等待 / 失败 / 未选）",
+     "expected": "生成画面三行课程，每行四个部分的状态点与名称，未选的写「未选」",
+     "how": "screenshot",
+     "screenId": "draft-generating"
+    }
+   },
+   {
+    "id": "A-17",
+    "fields": [
+     "rule",
+     "expected",
+     "screenId",
+     "interaction"
+    ],
+    "from": {
+     "rule": "本课缺某类材料时，按钮留在原位、不可点，写「无」并提示原因；默认打开本课已有的第一种材料",
+     "expected": "检查：第 2 课「视频」页签 disabled、单位写「无」、title 为原因；默认打开 PDF 教材",
+     "screenId": "lesson-no-video"
+    },
+    "to": {
+     "rule": "某课某部分失败时只重做那一项，其余已完成内容保留；有失败未处理时不能发布",
+     "expected": "检查：点「重做这一项」后失败项消失并最终进入待发布；失败存在时发布按钮不可用",
+     "screenId": "draft-generating",
+     "interaction": true
+    }
+   },
+   {
+    "id": "A-18",
+    "fields": [
+     "rule",
+     "expected",
+     "screenId",
+     "interaction"
+    ],
+    "from": {
+     "rule": "地址记住当前课与材料（?lesson=&media=），刷新或分享后回到同一处",
+     "expected": "检查：切到图文后地址带 lesson=l1&media=article，用该地址重新打开仍是第 1 课图文",
+     "screenId": "lesson-video"
+    },
+    "to": {
+     "rule": "生成完成后可先预览学员看到的样子（顶部写明是预览并可回到草稿），再发布到学习中心；发布后草稿显示学习情况",
+     "expected": "检查：点「先预览」打开课程页且顶部有预览提示；发布后学习中心出现这门教程、草稿页显示在学 / 学完 / 最常卡在",
+     "screenId": "draft-ready",
+     "interaction": true
+    }
+   },
+   {
+    "id": "A-19",
+    "fields": [
+     "rule",
+     "expected",
+     "how",
+     "screenId",
+     "interaction"
+    ],
+    "from": {
+     "rule": "本课是否学完由服务端判定（视频看到 90%、图文读到底），目录勾选与顶部「已学 x/5 课」随之更新，不整页重载",
+     "expected": "检查：读完第 1 课图文后，目录第 1 课变为勾选、顶部变为「已学 1/5 课」，页面其余部分不闪烁重载",
+     "how": "measure",
+     "screenId": "lesson-article",
+     "interaction": true
+    },
+    "to": {
+     "rule": "已发布教程的学习情况：在学人数、学完人数、最常卡在哪一课哪一步，一行三格",
+     "expected": "已发布画面三格数字与「在学习中心打开」",
+     "how": "screenshot",
+     "screenId": "draft-published"
+    }
+   },
+   {
+    "id": "A-20",
+    "fields": [
+     "rule",
+     "expected",
+     "how",
+     "screenId"
+    ],
+    "from": {
+     "rule": "素材按需加载：视频 preload=metadata，缩略图懒加载，首屏不下载整段视频",
+     "expected": "检查：video 元素 preload=metadata；缩略图 img 带 loading=lazy",
+     "how": "measure",
+     "screenId": "lesson-pdf"
+    },
+    "to": {
+     "rule": "学习中心：掌握度四格、课程卡（左侧课程名、说明、制作者与「开始学习」，右侧课程目录）、本页教程编号列表；按钮不折行",
+     "expected": "1440×900 首屏看到标题、四格掌握度与课程卡",
+     "how": "screenshot",
+     "screenId": "center"
+    }
+   },
+   {
+    "id": "A-21",
+    "fields": [
+     "rule",
+     "expected",
+     "screenId"
+    ],
+    "from": {
+     "rule": "读任务：场景、你要练的判断、交付时要满足、怎么进行；唯一主动作「让 Agent 开始评审」在右栏底部",
+     "expected": "1440×900 右栏完整看到四段与底部主按钮；左侧是待检查的 applyCoupons.ts",
+     "screenId": "practice-brief"
+    },
+    "to": {
+     "rule": "课程页单栏阅读：章节头（圆底编号、第几课、40 号标题）、说明与要点、视频 / PDF 教材 / 图文页签、材料、跟着做、全部课程，底部悬浮条",
+     "expected": "1440×900 首屏看到面包屑与进度、章节头、要点、页签与播放器顶部",
+     "screenId": "lesson-video"
+    }
+   },
+   {
+    "id": "A-22",
+    "fields": [
+     "rule",
+     "expected",
+     "how",
+     "screenId",
+     "interaction"
+    ],
+    "from": {
+     "rule": "评审进行中：阶段像日志一样逐行出现（OK / RUN / FAIL），发现的问题即时插入，同时以编号圈标在代码行上；模型名与平台来自运行记录",
+     "expected": "评审中画面日志有 1/4 OK、2/4 OK、3/4 RUN 与两条发现，左侧第 13、14 行带编号；标题下写「anthropic/claude-sonnet-4.5 · OpenRouter」",
+     "how": "screenshot",
+     "screenId": "practice-review"
+    },
+    "to": {
+     "rule": "视频可播放，逐字稿随播放高亮并可点击跳转；再次打开从上次位置继续",
+     "expected": "检查：点第 4 行后 currentTime ≈ 该行时间且高亮；打开时从 0:09 继续并提示",
+     "how": "measure",
+     "screenId": "lesson-video",
+     "interaction": true
+    }
+   },
+   {
+    "id": "A-23",
+    "fields": [
+     "rule",
+     "expected",
+     "screenId"
+    ],
+    "from": {
+     "rule": "逐条判断：每条先证据后建议，定位可跳到代码行或截图区域；选「采纳」或「驳回」，驳回必须写理由（常用理由一键填入）；全部判断完主按钮才可用，否则写明还差几条",
+     "expected": "检查：第 1 条已采纳时提示「还有 3 处没判断完」；采纳第 2 条后为 2；驳回第 3 条不写理由仍为 2；点常用理由后为 1；全部判断完主按钮可用",
+     "screenId": "practice-triage"
+    },
+    "to": {
+     "rule": "PDF 教材定位到本课页并可翻页、下载；缺视频时页签留在原位不可点并写原因",
+     "expected": "检查：第 2 课打开为「第 4 / 8 页」，下一页为 5；视频页签 disabled 且写「无」",
+     "screenId": "lesson-no-video"
+    }
+   },
+   {
+    "id": "A-24",
+    "fields": [
+     "rule",
+     "expected",
+     "screenId",
+     "interaction"
+    ],
+    "from": {
+     "rule": "复测用同一组输入，对错由服务端判定；判错时对应检查失败，回到判断后判错那条下面写明复测看到了什么，已作判断保留",
+     "expected": "检查：误采纳第 3 条后复测「联合测试」失败；点「回到判断」后第 3 条出现「复测反馈」，其余判断不变",
+     "screenId": "practice-retest-failed",
+     "interaction": true
+    },
+    "to": {
+     "rule": "图文读到文末记为读完；地址记住课与材料（?lesson=&media=）",
+     "expected": "检查：滚动到文末后显示「本篇已读完」；用 media=article 打开即为图文",
+     "screenId": "lesson-article"
+    }
+   },
+   {
+    "id": "A-25",
+    "fields": [
+     "rule",
+     "expected",
+     "screenId"
+    ],
+    "from": {
+     "rule": "复测后，被采纳的修复以删除（划线）/ 新增两种标记插回代码",
+     "expected": "左侧第 4、13、14 行原文划掉，下方是新增行；没采纳的第 18 行保持原样",
+     "screenId": "practice-retest-failed"
+    },
+    "to": {
+     "rule": "跟着做：每步写清做什么、做完应该看到什么；需要动手的步骤带「给智能体的话」与「复制给智能体」；当前步骤编号高亮，按钮「我做完了」为主动作",
+     "expected": "跟着做画面看到第 1、2 步完整内容，第 2 步有给智能体的话与复制按钮",
+     "screenId": "lesson-follow"
+    }
+   },
+   {
+    "id": "A-26",
+    "fields": [
+     "rule",
+     "expected",
+     "screenId",
+     "interaction"
+    ],
+    "from": {
+     "rule": "复测通过后先列出 PASS 的检查项，再给交付说明草稿（能做什么 / 怎么证明 / 还没做到什么），驳回理由自动进入「还没做到」，可编辑后提交",
+     "expected": "检查：草稿含三段标题、复测项列表和两条驳回理由；清空后「提交交付」不可用",
+     "screenId": "practice-deliver"
+    },
+    "to": {
+     "rule": "复制给智能体：一键复制那段话并就地提示「已复制，粘贴给你的智能体即可」；宿主拦截剪贴板时选中文字请学员手动复制，不静默失败",
+     "expected": "检查：点「复制给智能体」后提示变为已复制或「已选中文字，请手动复制」",
+     "screenId": "lesson-follow",
+     "interaction": true
+    }
+   },
+   {
+    "id": "A-27",
+    "fields": [
+     "rule",
+     "expected",
+     "screenId"
+    ],
+    "from": {
+     "rule": "完成后给出完成说明、经验值与过程记录，主按钮回课程换练习；课程页练习选项里这个练习显示「已完成」",
+     "expected": "检查：完成后回到课程，练习选项 data-status=done，顶部练习 1/3",
+     "screenId": "practice-done"
+    },
+    "to": {
+     "rule": "「我做完了」即完成并可撤销；本课全部步骤完成由服务端记为学完，目录与顶部进度随之更新",
+     "expected": "检查：依次点完 4 步后第 1 课在目录记为已学完，顶部「已学 1/5 课 · 做完 4/…步」；撤销一步后进度回退",
+     "screenId": "lesson-follow"
+    }
+   },
+   {
+    "id": "A-28",
+    "fields": [
+     "rule",
+     "expected",
+     "how",
+     "screenId",
+     "interaction"
+    ],
+    "from": {
+     "rule": "视觉练习：基线与实际并排或叠加对照，差异区域以编号框标在实际截图上；判断说法换成「判为缺陷 / 在容差内」",
+     "expected": "并排模式下实际截图有 3 个编号框，右侧每张工单两个按钮为「判为缺陷」「在容差内」",
+     "how": "screenshot",
+     "screenId": "practice-visual"
+    },
+    "to": {
+     "rule": "贴回结果核对（可选）：智能体对照「做完应该看到」给出「看起来做对了」或「还差一点」及原因，过程显示阶段与模型",
+     "expected": "检查：贴入很短的内容得到「还差一点」并说明原因；贴入完整回复得到「看起来做对了」",
+     "how": "measure",
+     "screenId": "lesson-follow",
+     "interaction": true
+    }
+   },
+   {
+    "id": "A-29",
+    "fields": [
+     "rule",
+     "expected",
+     "how",
+     "screenId"
+    ],
+    "from": {
+     "rule": "测试练习：说法为「保留这条测试 / 删掉这条」；保留依赖当前日期的测试会在复测「稳定性」检查失败",
+     "expected": "检查：保留第 3 条后复测「稳定性：连续 3 次结果一致」失败，并给出反馈",
+     "how": "measure",
+     "screenId": "practice-unit"
+    },
+    "to": {
+     "rule": "由教程智能体生成的教程与示例课程用同一套课程页；未选视频的课在视频页签写「作者没有选择生成视频」",
+     "expected": "预览画面顶部预览提示条，章节头、要点、PDF 教材与跟着做",
+     "how": "screenshot",
+     "screenId": "kb-preview"
+    }
+   },
+   {
+    "id": "A-30",
+    "fields": [
+     "rule",
+     "expected",
+     "screenId"
+    ],
+    "from": {
+     "rule": "判定口径在服务端：前端拿不到每条意见的「正确答案」，只收复测结果与逐条反馈",
+     "expected": "检查：练习接口返回的意见不含 truth 等答案字段；对错只出现在复测结果里",
+     "screenId": "practice-triage"
+    },
+    "to": {
+     "rule": "资料以服务端条目登记（上传 / 粘贴 / 知识库），文件类型不支持或为空时就地说明，不进入大纲",
+     "expected": "检查：上传空文件或不支持的类型，资料列表该行标红并写原因，主按钮仍要求至少一份可用资料",
+     "screenId": "agent-new"
+    }
+   },
+   {
+    "id": "A-31",
+    "fields": [
+     "rule",
+     "expected",
+     "screenId"
+    ],
+    "from": {
+     "rule": "一次练习是一条服务端记录（?run=），离开课程或刷新后从原处继续；课程页章末练习里该练习写「进行中」，按钮变为「接着做」",
+     "expected": "检查：开始练习后地址带 run；回到课程，章末练习该行写「进行中」，按钮「接着做」并带回同一 run",
+     "screenId": "practice-review"
+    },
+    "to": {
+     "rule": "一份教程是一条服务端草稿记录，首页每份显示当前所在步骤，点「继续」回到原处",
+     "expected": "检查：首页「继续」打开对应草稿地址，草稿页显示与列表一致的步骤",
+     "screenId": "agent-home"
+    }
+   },
+   {
+    "id": "A-32",
+    "fields": [
+     "rule",
+     "expected",
+     "screenId",
+     "slots"
+    ],
+    "from": {
+     "rule": "评审失败：日志在失败那一步写 FAIL 与原因，标题写「停在第 n 步」，说明已保存与不重复计费，底部主按钮「重新评审」",
+     "expected": "失败画面日志第 2 行为 FAIL 并带原因，标题「代码评审 Agent 的评审停在第 2 步」，说明与底部「重新评审」同屏",
+     "screenId": "practice-review-failed",
+     "slots": [
+      "desktop-light",
+      "desktop-dark"
+     ]
+    },
+    "to": {
+     "rule": "手机课程页与跟着做：单栏，步骤编号圆点 44px，复制与「我做完了」按钮不折行",
+     "expected": "375×812 跟着做画面完整可读，无横向溢出",
+     "screenId": "phone-follow",
+     "slots": [
+      "phone-light",
+      "phone-dark"
+     ]
+    }
+   },
+   {
+    "id": "A-33",
+    "fields": [
+     "rule",
+     "expected",
+     "screenId"
+    ],
+    "from": {
+     "rule": "手机课程页：同一套单栏，章节头缩为 48 号圆底编号与 24 号标题，底部悬浮条缩短为「第 n/5 课 + 下一课」",
+     "expected": "375×812 首屏：面包屑、进度、章节头、说明、要点、材料页签与悬浮条；无横向溢出",
+     "screenId": "phone-lesson"
+    },
+    "to": {
+     "rule": "手机新建教程：三段依次向下，模板行、资料按钮可换行排列但单个按钮不折行",
+     "expected": "375×812 新建页完整可读",
+     "screenId": "phone-agent-new"
+    }
+   },
+   {
+    "id": "A-34",
+    "fields": [
+     "rule",
+     "expected",
+     "how",
+     "screenId",
+     "slots"
+    ],
+    "from": {
+     "rule": "手机练习页：顶部返回、标题与第 n/5 步，「这一步 / 代码」页签切换，主按钮在底部",
+     "expected": "375×812 顶栏写「第 3/5 步 · 判断与修复」，意见完整可读，主按钮在底部",
+     "how": "screenshot",
+     "screenId": "phone-practice",
+     "slots": [
+      "phone-light",
+      "phone-dark"
+     ]
+    },
+    "to": {
+     "rule": "排版刻度（与 Next.js Learn 实测一致）：字号只用 13 / 14 / 16 / 24 / 40，代码 13；每屏最多 5 种字号；字重 400 / 600",
+     "expected": "检查：全部画面 × 两个主题，可见文字的字号与字重落在刻度内",
+     "how": "measure",
+     "screenId": "lesson-video",
+     "slots": [
+      "desktop-light",
+      "desktop-dark",
+      "phone-light",
+      "phone-dark"
+     ]
+    }
+   },
+   {
+    "id": "A-35",
+    "fields": [
+     "rule",
+     "expected",
+     "how",
+     "screenId",
+     "slots"
+    ],
+    "from": {
+     "rule": "课程或练习加载失败时说明原因与「重新加载 / 回到课程」，并说明进度已保存",
+     "expected": "断网打开课程页，看到原因、「你的学习进度已保存在服务端」与「重新加载」",
+     "how": "human",
+     "screenId": "lesson-video",
+     "slots": [
+      "desktop-light",
+      "desktop-dark"
+     ]
+    },
+    "to": {
+     "rule": "秩序：按钮、页签与单行标签不折行；同一行里不同字号的文字按基线对齐",
+     "expected": "检查：全部画面 × 两个主题，控件与短标签无折行，同一行文字基线差 ≤ 2.5px",
+     "how": "measure",
+     "screenId": "agent-home",
+     "slots": [
+      "desktop-light",
+      "desktop-dark",
+      "phone-light",
+      "phone-dark"
+     ]
+    }
+   },
+   {
+    "id": "A-36",
+    "fields": [
+     "rule",
+     "screenId"
+    ],
+    "from": {
+     "rule": "课程卡、课程页、练习页文案用学员的话：不出现 runId、appCallerCode 等内部名",
+     "screenId": "center"
+    },
+    "to": {
+     "rule": "文案用作者与学员的话：不出现 runId、AppCallerCode、truth 等内部名",
+     "screenId": "agent-home"
+    }
+   },
+   {
+    "id": "A-37",
+    "fields": [
+     "rule",
+     "expected",
+     "how",
+     "screenId",
+     "slots"
+    ],
+    "from": {
+     "rule": "课程目录：页面末尾「全部课程」与悬浮条目录按钮都列出 5 课（灰色两位编号、行间细线），当前课一个强调色圆点，已学课绿色圆点；点行切课",
+     "expected": "全部课程第 1 行带圆点并加粗；点第 2 行切到第 2 课并回到页顶",
+     "how": "screenshot",
+     "screenId": "lesson-video",
+     "slots": [
+      "desktop-light",
+      "desktop-dark"
+     ]
+    },
+    "to": {
+     "rule": "层次：每屏首屏有画面或实物（封面、模板结构、步骤示意图、数据图、视频与教材页）；有凸起的纸面层；说明文字用次要色，弱化色只给时间与计数",
+     "expected": "检查：全部画面 × 两个主题，首屏画面面积 ≥ 3%、凸起层 ≥ 2、弱化色文字占比 ≤ 40%（改前 V7：11 个画面画面为 0，弱化字 25%–90%）",
+     "how": "measure",
+     "screenId": "agent-home",
+     "slots": [
+      "desktop-light",
+      "desktop-dark",
+      "phone-light",
+      "phone-dark"
+     ]
+    }
+   }
+  ]
+ },
+ "screens": {
+  "added": [
+   {
+    "id": "agent-home",
+    "name": "教程智能体 · 首页",
+    "route": "#/tutorial-agent",
+    "viewport": "desktop"
+   },
+   {
+    "id": "agent-new",
+    "name": "新建教程 · 空白",
+    "route": "#/tutorial-agent/new",
+    "viewport": "desktop"
+   },
+   {
+    "id": "agent-new-filled",
+    "name": "新建教程 · 用示例资料填好",
+    "route": "#/tutorial-agent/new",
+    "viewport": "desktop",
+    "entryActions": [
+     "[data-lc=use-sample]"
+    ]
+   },
+   {
+    "id": "draft-generating",
+    "name": "草稿 · 逐课生成（一课视频失败）",
+    "route": "#/tutorial-agent/drafts/draft-ticket",
+    "viewport": "desktop"
+   },
+   {
+    "id": "draft-outline",
+    "name": "草稿 · 改大纲",
+    "route": "#/tutorial-agent/drafts/draft-weekly",
+    "viewport": "desktop"
+   },
+   {
+    "id": "draft-outlining",
+    "name": "草稿 · 智能体正在拟大纲",
+    "route": "#/tutorial-agent/drafts/draft-defect",
+    "viewport": "desktop"
+   },
+   {
+    "id": "draft-published",
+    "name": "草稿 · 已发布与学习情况",
+    "route": "#/tutorial-agent/drafts/draft-test",
+    "viewport": "desktop"
+   },
+   {
+    "id": "draft-ready",
+    "name": "草稿 · 生成完成待发布",
+    "route": "#/tutorial-agent/drafts/draft-onboard",
+    "viewport": "desktop"
+   },
+   {
+    "id": "kb-preview",
+    "name": "生成的教程 · 发布前预览",
+    "route": "#/learning-center/courses/kb-team-docs?preview=1",
+    "viewport": "desktop"
+   },
+   {
+    "id": "lesson-follow",
+    "name": "第 1 课 · 跟着做",
+    "route": "#/learning-center/courses/automation-testing?lesson=l1&media=article&focus=follow",
+    "viewport": "desktop"
+   },
+   {
+    "id": "phone-agent-new",
+    "name": "手机 · 新建教程",
+    "route": "#/tutorial-agent/new",
+    "viewport": "phone"
+   },
+   {
+    "id": "phone-follow",
+    "name": "手机 · 跟着做",
+    "route": "#/learning-center/courses/automation-testing?lesson=l1&media=article&focus=follow",
+    "viewport": "phone"
+   }
+  ],
+  "removed": [
+   {
+    "id": "phone-practice",
+    "name": "手机 · 逐条判断",
+    "route": "#/learning-center/courses/automation-testing/practice/p-review?run=run-triage",
+    "viewport": "phone"
+   },
+   {
+    "id": "practice-brief",
+    "name": "练习 · 读任务",
+    "route": "#/learning-center/courses/automation-testing/practice/p-review",
+    "viewport": "desktop"
+   },
+   {
+    "id": "practice-deliver",
+    "name": "练习 · 写交付说明",
+    "route": "#/learning-center/courses/automation-testing/practice/p-review?run=run-deliver",
+    "viewport": "desktop"
+   },
+   {
+    "id": "practice-done",
+    "name": "练习 · 完成",
+    "route": "#/learning-center/courses/automation-testing/practice/p-review?run=run-done",
+    "viewport": "desktop"
+   },
+   {
+    "id": "practice-retest-failed",
+    "name": "练习 · 复测没通过",
+    "route": "#/learning-center/courses/automation-testing/practice/p-review?run=run-retest-failed",
+    "viewport": "desktop"
+   },
+   {
+    "id": "practice-review",
+    "name": "练习 · Agent 评审中（意见逐条出现）",
+    "route": "#/learning-center/courses/automation-testing/practice/p-review?run=run-reviewing",
+    "viewport": "desktop"
+   },
+   {
+    "id": "practice-review-failed",
+    "name": "练习 · 评审没有完成",
+    "route": "#/learning-center/courses/automation-testing/practice/p-review?run=run-review-failed",
+    "viewport": "desktop"
+   },
+   {
+    "id": "practice-triage",
+    "name": "练习 · 逐条判断",
+    "route": "#/learning-center/courses/automation-testing/practice/p-review?run=run-triage",
+    "viewport": "desktop"
+   },
+   {
+    "id": "practice-unit",
+    "name": "练习 · 审生成的测试",
+    "route": "#/learning-center/courses/automation-testing/practice/p-unit?run=run-unit-triage",
+    "viewport": "desktop"
+   },
+   {
+    "id": "practice-visual",
+    "name": "练习 · 视觉验收逐条判断",
+    "route": "#/learning-center/courses/automation-testing/practice/p-visual?run=run-visual-triage",
+    "viewport": "desktop"
+   }
+  ],
+  "changed": [
+   {
+    "id": "center",
+    "fields": [
+     "name"
+    ],
+    "from": {
+     "name": "学习中心 · 课程区"
+    },
+    "to": {
+     "name": "学习中心"
+    }
+   },
+   {
+    "id": "lesson-article",
+    "fields": [
+     "name"
+    ],
+    "from": {
+     "name": "第 1 课 · 图文教程"
+    },
+    "to": {
+     "name": "第 1 课 · 图文"
+    }
+   },
+   {
+    "id": "lesson-video",
+    "fields": [
+     "name"
+    ],
+    "from": {
+     "name": "第 1 课 · 视频与逐字稿"
+    },
+    "to": {
+     "name": "第 1 课 · 视频"
+    }
+   },
+   {
+    "id": "phone-lesson",
+    "fields": [
+     "name"
+    ],
+    "from": {
+     "name": "手机 · 第 1 课视频"
+    },
+    "to": {
+     "name": "手机 · 第 1 课"
+    }
+   }
+  ]
+ },
+ "docs": {
+  "added": [],
+  "removed": []
+ },
+ "meta": {
+  "prototypeVersion": {
+   "from": 4,
+   "to": 8
+  }
+ },
+ "files": {
+  "added": [
+   {
+    "path": "src/added/pages/learning-course/FollowSteps.tsx",
+    "area": "源码"
+   },
+   {
+    "path": "src/added/pages/learning-course/TutorialAgentPage.tsx",
+    "area": "源码"
+   },
+   {
+    "path": "src/added/pages/learning-course/TutorialCreatePage.tsx",
+    "area": "源码"
+   },
+   {
+    "path": "src/added/pages/learning-course/TutorialDraftPage.tsx",
+    "area": "源码"
+   },
+   {
+    "path": "src/added/pages/learning-course/visuals.tsx",
+    "area": "源码"
+   },
+   {
+    "path": "src/added/services/real/tutorialAgent.ts",
+    "area": "源码"
+   },
+   {
+    "path": "src/assets/kb-handbook.pdf",
+    "area": "源码"
+   },
+   {
+    "path": "src/assets/kb-p1.webp",
+    "area": "源码"
+   },
+   {
+    "path": "src/assets/kb-p2.webp",
+    "area": "源码"
+   },
+   {
+    "path": "src/assets/kb-p3.webp",
+    "area": "源码"
+   },
+   {
+    "path": "src/assets/steps/kb1s1.webp",
+    "area": "源码"
+   },
+   {
+    "path": "src/assets/steps/kb1s2.webp",
+    "area": "源码"
+   },
+   {
+    "path": "src/assets/steps/kb1s3.webp",
+    "area": "源码"
+   },
+   {
+    "path": "src/assets/steps/kb2s1.webp",
+    "area": "源码"
+   },
+   {
+    "path": "src/assets/steps/kb2s2.webp",
+    "area": "源码"
+   },
+   {
+    "path": "src/assets/steps/kb2s3.webp",
+    "area": "源码"
+   },
+   {
+    "path": "src/assets/steps/kb3s1.webp",
+    "area": "源码"
+   },
+   {
+    "path": "src/assets/steps/kb3s2.webp",
+    "area": "源码"
+   },
+   {
+    "path": "src/assets/steps/kb3s3.webp",
+    "area": "源码"
+   },
+   {
+    "path": "src/assets/steps/kb4s1.webp",
+    "area": "源码"
+   },
+   {
+    "path": "src/assets/steps/kb4s2.webp",
+    "area": "源码"
+   },
+   {
+    "path": "src/assets/steps/kb4s3.webp",
+    "area": "源码"
+   },
+   {
+    "path": "src/assets/steps/l1s1.webp",
+    "area": "源码"
+   },
+   {
+    "path": "src/assets/steps/l1s2.webp",
+    "area": "源码"
+   },
+   {
+    "path": "src/assets/steps/l1s3.webp",
+    "area": "源码"
+   },
+   {
+    "path": "src/assets/steps/l1s4.webp",
+    "area": "源码"
+   },
+   {
+    "path": "src/assets/steps/l2s1.webp",
+    "area": "源码"
+   },
+   {
+    "path": "src/assets/steps/l2s2.webp",
+    "area": "源码"
+   },
+   {
+    "path": "src/assets/steps/l2s3.webp",
+    "area": "源码"
+   },
+   {
+    "path": "src/assets/steps/l3s1.webp",
+    "area": "源码"
+   },
+   {
+    "path": "src/assets/steps/l3s2.webp",
+    "area": "源码"
+   },
+   {
+    "path": "src/assets/steps/l3s3.webp",
+    "area": "源码"
+   },
+   {
+    "path": "src/assets/steps/l4s1.webp",
+    "area": "源码"
+   },
+   {
+    "path": "src/assets/steps/l4s2.webp",
+    "area": "源码"
+   },
+   {
+    "path": "src/assets/steps/l5s1.webp",
+    "area": "源码"
+   },
+   {
+    "path": "src/assets/steps/l5s2.webp",
+    "area": "源码"
+   },
+   {
+    "path": "src/assets/steps/l5s3.webp",
+    "area": "源码"
+   },
+   {
+    "path": "src/overrides/stores/toolboxStore.ts",
+    "area": "源码"
+   },
+   {
+    "path": "src/stepShots.ts",
+    "area": "源码"
+   },
+   {
+    "path": "tools/depth-audit.mjs",
+    "area": "工具"
+   },
+   {
+    "path": "tools/make-step-shots.mjs",
+    "area": "工具"
+   },
+   {
+    "path": "tools/order-audit.mjs",
+    "area": "工具"
+   }
+  ],
+  "removed": [
+   {
+    "path": "src/added/pages/learning-course/FindingTicket.tsx",
+    "area": "源码"
+   },
+   {
+    "path": "src/added/pages/learning-course/LearningPracticePage.tsx",
+    "area": "源码"
+   },
+   {
+    "path": "src/added/pages/learning-course/PracticeTicket.tsx",
+    "area": "源码"
+   },
+   {
+    "path": "src/added/pages/learning-course/PracticeWorkbench.tsx",
+    "area": "源码"
+   },
+   {
+    "path": "src/assets/visual-actual.webp",
+    "area": "源码"
+   },
+   {
+    "path": "src/assets/visual-baseline.webp",
+    "area": "源码"
+   }
+  ],
+  "changed": [
+   {
+    "path": "checks/handoff-local.json",
+    "area": "自检"
+   },
+   {
+    "path": "checks/result.json",
+    "area": "自检"
+   },
+   {
+    "path": "design.json",
+    "area": "其他"
+   },
+   {
+    "path": "dist/index.html",
+    "area": "原型"
+   },
+   {
+    "path": "prototype.json",
+    "area": "其他"
+   },
+   {
+    "path": "src/added/pages/learning-course/CourseShelf.tsx",
+    "area": "源码"
+   },
+   {
+    "path": "src/added/pages/learning-course/LearningCoursePage.tsx",
+    "area": "源码"
+   },
+   {
+    "path": "src/added/pages/learning-course/RunConsole.tsx",
+    "area": "源码"
+   },
+   {
+    "path": "src/added/pages/learning-course/learningCourse.css",
+    "area": "源码"
+   },
+   {
+    "path": "src/added/pages/learning-course/registry.ts",
+    "area": "源码"
+   },
+   {
+    "path": "src/added/pages/learning-course/types.ts",
+    "area": "源码"
+   },
+   {
+    "path": "src/added/services/real/learningCourses.ts",
+    "area": "源码"
+   },
+   {
+    "path": "src/assets/handbook.pdf",
+    "area": "源码"
+   },
+   {
+    "path": "src/assets/lesson-loop.webm",
+    "area": "源码"
+   },
+   {
+    "path": "src/assets/lesson-review.webm",
+    "area": "源码"
+   },
+   {
+    "path": "src/env.ts",
+    "area": "源码"
+   },
+   {
+    "path": "src/fixtures.ts",
+    "area": "源码"
+   },
+   {
+    "path": "src/main.tsx",
+    "area": "源码"
+   },
+   {
+    "path": "src/overrides/app/navRegistry.tsx",
+    "area": "源码"
+   },
+   {
+    "path": "src/overrides/pages/learning-center/LearningCenterPage.tsx",
+    "area": "源码"
+   },
+   {
+    "path": "tools/make-assets.mjs",
+    "area": "工具"
+   },
+   {
+    "path": "tools/self-check.mjs",
+    "area": "工具"
+   },
+   {
+    "path": "tools/shoot.mjs",
+    "area": "工具"
+   },
+   {
+    "path": "tools/walkthrough.json",
+    "area": "工具"
+   },
+   {
+    "path": "versions.json",
+    "area": "其他"
+   },
+   {
+    "path": "交付说明.md",
+    "area": "文档"
+   },
+   {
+    "path": "交接清单.md",
+    "area": "文档"
+   },
+   {
+    "path": "思路.md",
+    "area": "文档"
+   },
+   {
+    "path": "设计文档/源码差异.diff",
+    "area": "文档"
+   },
+   {
+    "path": "设计文档/演示数据.json",
+    "area": "文档"
+   },
+   {
+    "path": "设计文档/目标与验收.md",
+    "area": "文档"
+   },
+   {
+    "path": "设计文档/验收计划.md",
+    "area": "文档"
+   }
+  ]
+ },
+ "checks": {
+  "from": {
+   "passed": 43,
+   "total": 43,
+   "failed": []
+  },
+  "to": {
+   "passed": 39,
+   "total": 39,
+   "failed": []
+  }
+ },
+ "source": {
+  "files": 60,
+  "bytes": 289998
+ }
+}

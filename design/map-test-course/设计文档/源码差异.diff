@@ -213,14 +213,14 @@ diff --git a/prd-admin/src/pages/learning-center/LearningCenterPage.tsx b/prd-ad
 -                  {maxed ? '已达最高等级' : `距 Lv.${level + 1} 还差 ${xpToNext} 经验`}
 -                </div>
 -              </div>
-+    <div className="lc-root lc-scroll h-full" style={{ ['--col' as string]: '1120px' }}>
++    <div className="lc-root lc-scroll h-full" style={{ ['--col' as string]: '1120px' }} data-lc-ready="center-page">
 +      <div className="lc-col pb-16">
 +        <header className="pt-8">
 +          <h1 className="t-xl">学习中心</h1>
 +          <p className="t-mute mt-2">课程、官方教程与你的掌握进度</p>
 +        </header>
 +
-+        <dl className="grid mt-8" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', borderTop: '1px solid var(--line)', borderBottom: '1px solid var(--line)' }} aria-label="掌握进度">
++        <dl className="grid mt-8 lc-paper" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', padding: '0 24px' }} aria-label="掌握进度">
 +          {[
 +            ['本页教程', progress ? `${learned} / ${total} 套` : '—'],
 +            ['等级', progress ? `Lv.${progress.level ?? 1} ${progress.levelName ?? '新手'}` : '—'],
@@ -448,13 +448,14 @@ diff --git a/prd-admin/src/pages/learning-course/CourseShelf.tsx b/prd-admin/src
 new file mode 100644
 --- /dev/null
 +++ b/prd-admin/src/pages/learning-course/CourseShelf.tsx
-@@ -0,0 +1,47 @@
+@@ -0,0 +1,49 @@
 +import { useEffect, useState } from 'react';
 +import { useNavigate } from 'react-router-dom';
 +import { ArrowRight } from 'lucide-react';
 +import { listCourses } from '@/services/real/learningCourses';
 +import { Act } from './primitives';
 +import type { CourseSummary } from './types';
++import { Cover } from './visuals';
 +import './learningCourse.css';
 +
 +/* 学习中心的「课程」区：左边课程名、一句说明与开始按钮，右边课程目录（灰色编号，下一课一个圆点）。 */
@@ -472,9 +473,10 @@ new file mode 100644
 +      {items.map(c => {
 +        const nextIdx = c.lessons.findIndex(l => l.id === c.progress.nextLessonId);
 +        return (
-+          <div key={c.id} className="lc-banner">
++          <div key={c.id} className="lc-banner lc-paper">
++            <div className="lc-banner-cover"><Cover title={c.title} kicker={c.origin?.template ?? '课程'} lessons={c.lessonCount} templateId={c.origin?.templateId} size="l" tilt={-2} /></div>
 +            <div className="flex flex-col items-start gap-4">
-+              <span className="t-s t-mute" style={{ lineHeight: '48px' }}>{c.lessonCount} 课 · 约 {c.minutes} 分钟{c.origin ? ` · ${c.origin.author}用教程智能体制作` : ''}{c.wip ? ' · 试运行' : ''}</span>
++              <span className="t-s t-mute">{c.lessonCount} 课 · 约 {c.minutes} 分钟{c.origin ? ` · ${c.origin.author}用教程智能体制作` : ''}{c.wip ? ' · 试运行' : ''}</span>
 +              <h2 className="t-xl">{c.title}</h2>
 +              <p className="t-mute">{c.subtitle}</p>
 +              <Act tone="primary" data-lc="course-card" onClick={() => go(c, c.progress.nextLessonId)}>
@@ -500,7 +502,7 @@ diff --git a/prd-admin/src/pages/learning-course/FollowSteps.tsx b/prd-admin/src
 new file mode 100644
 --- /dev/null
 +++ b/prd-admin/src/pages/learning-course/FollowSteps.tsx
-@@ -0,0 +1,126 @@
+@@ -0,0 +1,147 @@
 +import { useEffect, useRef, useState } from 'react';
 +import { Check, ClipboardCheck, Copy, RotateCcw } from 'lucide-react';
 +import { checkStep, getStepCheck, setStepDone } from '@/services/real/learningCourses';
@@ -525,9 +527,9 @@ new file mode 100644
 +  return 'manual';
 +}
 +
-+function Step({ index, step, done, current, busy, onToggle, onCheck, check }: {
-+  index: number; step: TutorialStep; done: boolean; current: boolean; busy: boolean;
-+  onToggle: () => void; onCheck: (text: string) => void; check?: StepCheck;
++function Step({ index, step, done, current, focused, busy, onToggle, onCheck, onFocus, check }: {
++  index: number; step: TutorialStep; done: boolean; current: boolean; focused: boolean; busy: boolean;
++  onToggle: () => void; onCheck: (text: string) => void; onFocus: () => void; check?: StepCheck;
 +}) {
 +  const [copied, setCopied] = useState<'' | 'ok' | 'manual'>('');
 +  const [open, setOpen] = useState(false);
@@ -535,14 +537,15 @@ new file mode 100644
 +  const promptRef = useRef<HTMLDivElement>(null);
 +  const checking = check && (check.run.status === 'queued' || check.run.status === 'running');
 +  return (
-+    <li className="lc-follow" data-step={step.id} data-done={done} data-current={current}>
++    <li className="lc-follow" data-step={step.id} data-done={done} data-current={current} data-focused={focused} onMouseEnter={onFocus} onFocusCapture={onFocus}>
 +      <button type="button" role="checkbox" aria-checked={done} aria-label={`第 ${index} 步：${done ? '已完成，点一下撤销' : '标为已完成'}`} className="lc-follow-check" onClick={onToggle} disabled={busy} data-lc="step-check">
 +        {done ? <Check size={16} strokeWidth={2.5} /> : <span className="lc-num">{index}</span>}
 +      </button>
 +      <div className="min-w-0 flex flex-col gap-3">
 +        <h3 className="t-strong">{step.title}</h3>
 +        <p>{step.instruction}</p>
-+        <p className="t-s"><span className="t-mute">做完应该看到：</span>{step.expected}</p>
++        <p className="t-s lc-expect"><span className="t-strong">做完应该看到：</span>{step.expected}</p>
++        {step.expectedImage && <figure className="lc-expect-inline md:hidden" data-visual><img src={step.expectedImage} alt={`第 ${index} 步做完应该看到：${step.expected}`} loading="lazy" /></figure>}
 +        {step.agentPrompt && (
 +          <div className="lc-block">
 +            <div className="lc-block-head">
@@ -610,20 +613,40 @@ new file mode 100644
 +  };
 +
 +  const firstOpen = lesson.steps.find(s => !done.includes(s.id))?.id;
++  const [focusId, setFocusId] = useState<string | undefined>();
++  const shownId = focusId ?? firstOpen ?? lesson.steps[lesson.steps.length - 1]?.id;
++  const shown = lesson.steps.find(s => s.id === shownId);
++  const shownIndex = lesson.steps.findIndex(s => s.id === shownId) + 1;
++  const pct = lesson.steps.length ? Math.round((done.length / lesson.steps.length) * 100) : 0;
 +  return (
-+    <section className="lc-sec" aria-label="跟着做" data-tour-id="course-follow" data-lc="follow">
-+      <div className="flex items-baseline justify-between gap-4 flex-wrap">
-+        <h2 className="t-l">跟着做</h2>
-+        <span className="t-s t-mute lc-num" data-lc="follow-progress">{done.length === lesson.steps.length ? '本课的步骤都做完了' : `已完成 ${done.length} / ${lesson.steps.length} 步`}</span>
++    <section className="lc-follow-sec" aria-label="跟着做" data-tour-id="course-follow" data-lc="follow">
++      <div className="lc-col" style={{ ['--col' as string]: '1120px' }}>
++        <div className="flex items-center justify-between gap-4 flex-wrap">
++          <h2 className="t-l">跟着做</h2>
++          <div className="flex items-center gap-3"><div className="lc-progress" style={{ width: 120 }} aria-hidden><i style={{ width: `${pct}%` }} data-tone="pass" /></div><span className="t-s lc-num whitespace-nowrap" data-lc="follow-progress">{done.length === lesson.steps.length ? '本课的步骤都做完了' : `已完成 ${done.length} / ${lesson.steps.length} 步`}</span></div>
++        </div>
++        <p className="t-mute mt-2">不用写代码。照着一步步做；要动手的地方，点「复制给智能体」让你的智能体代劳。<span className="max-md:hidden">右边是这一步做完应该看到的样子。</span></p>
++        {error && <p className="mt-4 lc-alert" role="alert">{error}。已做完的步骤都保存着，可以再点一次。</p>}
++        <div className="lc-follow-layout mt-6">
++          <ol className="lc-follow-list">
++            {lesson.steps.map((s, i) => (
++              <Step key={s.id} index={i + 1} step={s} done={done.includes(s.id)} current={s.id === firstOpen} focused={s.id === shownId} busy={busy}
++                onToggle={() => void toggle(s)} onCheck={text => void check(s, text)} onFocus={() => setFocusId(s.id)} check={checks[s.id]} />
++            ))}
++          </ol>
++          <aside className="lc-follow-aside max-md:hidden" aria-label="这一步做完应该看到">
++            {shown && (
++              <div className="lc-paper lc-expect-card" key={shown.id}>
++                <div className="flex items-center gap-2"><span className="lc-badge lc-num">{shownIndex}</span><span className="t-strong min-w-0 truncate">做完应该看到</span></div>
++                {shown.expectedImage
++                  ? <figure className="lc-expect-shot" data-visual data-lc="expect-shot"><img src={shown.expectedImage} alt={`第 ${shownIndex} 步做完应该看到：${shown.expected}`} /></figure>
++                  : <div className="lc-expect-shot lc-expect-none t-s t-mute">这一步没有示意图，按下面的描述核对</div>}
++                <p className="t-s">{shown.expected}</p>
++              </div>
++            )}
++          </aside>
++        </div>
 +      </div>
-+      <p className="t-mute mt-2">不用写代码。照着一步步做；要动手的地方，可以点「复制给智能体」让你的智能体代劳。</p>
-+      {error && <p className="mt-4 pl-3" style={{ borderLeft: '2px solid var(--fail)', color: 'var(--fail)' }} role="alert">{error}。已做完的步骤都保存着，可以再点一次。</p>}
-+      <ol className="lc-follow-list mt-6">
-+        {lesson.steps.map((s, i) => (
-+          <Step key={s.id} index={i + 1} step={s} done={done.includes(s.id)} current={s.id === firstOpen} busy={busy}
-+            onToggle={() => void toggle(s)} onCheck={text => void check(s, text)} check={checks[s.id]} />
-+        ))}
-+      </ol>
 +    </section>
 +  );
 +}
@@ -631,7 +654,7 @@ diff --git a/prd-admin/src/pages/learning-course/learningCourse.css b/prd-admin/
 new file mode 100644
 --- /dev/null
 +++ b/prd-admin/src/pages/learning-course/learningCourse.css
-@@ -0,0 +1,221 @@
+@@ -0,0 +1,437 @@
 +/* 课程与练习页样式（V4）。视觉锚点：Next.js Learn（2026-11-30 实测 nextjs.org/learn）。
 + * 单栏居中阅读（栏宽 880）、章节大编号、小节上方细线与大留白、灰色编号目录、胶囊按钮、底部悬浮条。
 + * 字号只用 13 / 14 / 16 / 24 / 40，字重 400 / 600；颜色只取 tokens.css 语义变量，强调色只给主按钮与「当前」。 */
@@ -853,11 +876,227 @@ new file mode 100644
 +.lc-gen-row { grid-template-columns: 16px 32px minmax(0, 1fr) auto; min-height: 56px; cursor: default; }
 +.lc-gen-row:hover { background: transparent; }
 +@media (max-width: 767px) { .lc-gen-row { grid-template-columns: 16px minmax(0, 1fr); } .lc-gen-row > .lc-outline-no { display: none; } .lc-gen-row > :last-child { grid-column: 2; justify-content: flex-start; } }
++
++/* ===================== V8 层次 =====================
++ * 用户 2026-12-01：「全是字，没有层次感，浅浅的像洼地」。
++ * 三层：舞台（--stage，比页面深一档的整宽色带，放标题与实物）→ 页面 → 纸面（--paper，比页面亮、带投影的卡片）。
++ * 每屏首屏都有一个「实物」：封面、模板结构、步骤示意图或数据图；说明文字用次要色（--text-secondary），
++ * 只有时间、计数这类旁注才用弱化色（.t-faint）。 */
++.lc-root { --ink-2: var(--text-secondary); --ink-3: var(--text-muted); --stage: var(--bg-elevated); --paper: var(--bg-card); --lift: var(--media-card-shadow); --float: var(--shadow-glass-panel); }
++.t-faint { color: var(--ink-3); }
++.lc-stage { background: var(--stage); border-bottom: 1px solid var(--line); }
++.lc-paper { background: var(--paper); border: 1px solid var(--line); border-radius: 16px; box-shadow: var(--lift); }
++.lc-hero { display: flex; align-items: flex-end; gap: 48px; padding-top: 32px; padding-bottom: 40px; }
++.lc-hero-object { flex: none; width: 176px; }
++.lc-sec-open { margin-top: 48px; }
++.lc-sec-no { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; margin-right: 12px; border-radius: 999px; background: var(--ink); color: var(--bg-base); font-size: var(--fs-s); vertical-align: 3px; }
++.lc-alert { padding: 12px 16px; border-radius: 12px; background: var(--semantic-danger-soft); color: var(--fail); }
++.lc-in { animation: lc-in 320ms ease both; }
++
++/* 状态胶囊与进度条 */
++.lc-chip { display: inline-flex; align-items: center; height: 26px; padding: 0 10px; border-radius: 999px; font-size: var(--fs-xs); font-weight: 600; white-space: nowrap; background: var(--semantic-neutral-soft); color: var(--semantic-neutral-text); }
++.lc-chip[data-tone='hi'] { background: color-mix(in srgb, var(--hi) 14%, transparent); color: var(--hi); }
++.lc-chip[data-tone='pass'] { background: var(--semantic-success-soft); color: var(--pass); }
++.lc-chip[data-tone='fail'] { background: var(--semantic-danger-soft); color: var(--fail); }
++.lc-progress { height: 6px; border-radius: 99px; background: color-mix(in srgb, var(--ink) 9%, transparent); overflow: hidden; }
++.lc-progress > i { display: block; height: 100%; border-radius: inherit; background: var(--hi); transition: width 600ms ease; }
++.lc-progress > i[data-tone='pass'] { background: var(--pass); }
++.lc-badge { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: 999px; background: color-mix(in srgb, var(--ink) 8%, transparent); font-size: var(--fs-xs); font-weight: 600; color: var(--ink); }
++.lc-badge[data-size='l'] { width: 44px; height: 44px; font-size: var(--fs-m); }
++.lc-badge[data-state='done'] { background: var(--pass); color: var(--bg-base); }
++.lc-badge[data-state='running'] { background: var(--hi); color: var(--bg-base); }
++.lc-badge[data-state='failed'] { background: var(--fail); color: var(--bg-base); }
++.lc-icon-tile { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; border-radius: 12px; background: color-mix(in srgb, var(--ink) 7%, transparent); color: var(--ink); }
++.lc-icon-tile[data-tone='hi'] { background: color-mix(in srgb, var(--hi) 15%, transparent); color: var(--hi); }
++.lc-icon-tile[data-tone='pass'] { background: var(--semantic-success-soft); color: var(--pass); }
++.lc-icon-tile[data-tone='fail'] { background: var(--semantic-danger-soft); color: var(--fail); }
++
++/* 封面 */
++.lc-cover { position: relative; width: 100%; aspect-ratio: 3 / 4; border-radius: 4px 12px 12px 4px; overflow: hidden; color: var(--text-primary);
++  background: linear-gradient(160deg, var(--cv) 0%, var(--cv) 45%, color-mix(in srgb, var(--cv) 80%, var(--text-primary)) 100%);
++  box-shadow: var(--float), inset 0 0 0 1px color-mix(in srgb, var(--text-primary) 8%, transparent); transition: transform 300ms ease; }
++.lc-cover-spine { position: absolute; left: 0; top: 0; bottom: 0; width: 9%; background: color-mix(in srgb, var(--cv) 72%, var(--text-primary)); box-shadow: 2px 0 0 color-mix(in srgb, var(--text-primary) 10%, transparent); }
++.lc-cover-body { position: absolute; inset: 0 0 0 9%; display: flex; flex-direction: column; gap: 6px; padding: 14% 12% 12%; }
++.lc-cover-kicker { font-size: var(--fs-xs); line-height: 20px; color: var(--text-secondary); }
++.lc-cover-title { font-size: var(--fs-m); line-height: 24px; font-weight: 600; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
++.lc-cover[data-size='l'] .lc-cover-title { font-size: var(--fs-l); line-height: 32px; }
++.lc-cover-foot { margin-top: auto; display: flex; align-items: center; justify-content: space-between; font-size: var(--fs-xs); color: var(--text-secondary); }
++.lc-cover-mark { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: 999px; background: var(--text-primary); color: var(--cv); }
++.lc-cover[data-size='s'] .lc-cover-body { padding: 12% 10%; gap: 2px; }
++.lc-cover[data-size='s'] .lc-cover-title { font-size: var(--fs-xs); line-height: 16px; -webkit-line-clamp: 3; }
++.lc-cover[data-size='s'] .lc-cover-kicker, .lc-cover[data-size='s'] .lc-num { display: none; }
++.lc-cover[data-size='s'] .lc-cover-mark { width: 18px; height: 18px; }
++
++/* 模板结构示意 */
++.lc-shape { display: flex; align-items: flex-end; gap: 6px; height: 96px; padding: 14px; border-radius: 12px; background: color-mix(in srgb, var(--cv) 70%, var(--paper)); }
++.lc-shape-lesson { flex: 1; display: flex; flex-direction: column; gap: 5px; min-width: 0; }
++.lc-shape-head { display: block; height: 12px; border-radius: 4px; background: color-mix(in srgb, var(--cv) 55%, var(--text-primary)); }
++.lc-shape-steps { display: flex; flex-direction: column; gap: 3px; }
++.lc-shape-steps i { display: block; height: 6px; border-radius: 3px; background: color-mix(in srgb, var(--cv) 78%, var(--text-primary)); }
++
++/* 首页：怎么做出一份教程 */
++.lc-howto { display: flex; align-items: flex-end; gap: 12px; list-style: none; padding: 0; }
++.lc-howto > li { display: flex; flex-direction: column; align-items: center; gap: 10px; }
++.lc-howto-obj { width: 168px; }
++.lc-howto-arrow { align-self: center; color: var(--ink-3); padding-bottom: 28px; }
++.lc-mini-outline { display: flex; flex-direction: column; gap: 6px; padding: 14px; height: 160px; justify-content: center; }
++.lc-mini-outline span { display: flex; align-items: center; gap: 8px; font-size: var(--fs-xs); line-height: 20px; white-space: nowrap; }
++.lc-mini-outline b { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; border-radius: 99px; background: color-mix(in srgb, var(--hi) 16%, transparent); color: var(--hi); font-weight: 600; }
++.lc-tut-grid { list-style: none; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 16px; }
++.lc-tut-card { display: flex; flex-direction: column; gap: 12px; padding: 16px; transition: transform 200ms ease, box-shadow 200ms ease; }
++.lc-tut-card:hover { transform: translateY(-2px); box-shadow: var(--float); }
++.lc-tut-card .lc-cover { box-shadow: var(--lift), inset 0 0 0 1px color-mix(in srgb, var(--text-primary) 8%, transparent); }
++.lc-learn-grid { list-style: none; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(420px, 1fr)); gap: 16px; }
++.lc-learn-card { display: flex; align-items: center; gap: 16px; padding: 16px 20px 16px 16px; }
++
++/* 新建教程 */
++.lc-tpl-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
++.lc-tpl-card { display: block; text-align: left; padding: 16px 20px 20px 16px; transition: border-color 200ms ease, box-shadow 200ms ease, transform 200ms ease; }
++.lc-tpl-card:hover { transform: translateY(-2px); }
++.lc-tpl-card[aria-checked='true'] { border-color: var(--hi); box-shadow: 0 0 0 2px var(--hi), var(--lift); }
++.lc-pick { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; border-radius: 99px; border: 1.5px solid var(--line); color: var(--bg-base); }
++.lc-tpl-card[aria-checked='true'] .lc-pick { background: var(--hi); border-color: var(--hi); }
++.lc-src-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
++.lc-src-tile { display: flex; align-items: center; gap: 12px; min-height: 72px; padding: 12px; border-radius: 12px; border: 1px dashed var(--border-default); text-align: left; transition: background 150ms ease, border-color 150ms ease; }
++.lc-src-tile:hover:not(:disabled) { background: color-mix(in srgb, var(--ink) 4%, transparent); border-style: solid; }
++.lc-src-tile[aria-expanded='true'] { border-style: solid; border-color: var(--hi); }
++.lc-src-list { list-style: none; padding: 0; display: flex; flex-direction: column; gap: 8px; }
++.lc-src-row { display: flex; align-items: center; gap: 12px; padding: 8px 8px 8px 8px; border-radius: 12px; background: color-mix(in srgb, var(--ink) 4%, transparent); animation: lc-in 280ms ease both; }
++.lc-fmt-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
++.lc-fmt-card { display: block; text-align: left; padding: 20px; }
++.lc-fmt-card:disabled { cursor: default; opacity: 1; }
++.lc-fmt-card[aria-checked='true']:not(:disabled) { border-color: var(--hi); box-shadow: 0 0 0 2px var(--hi), var(--lift); }
++.lc-actionbar { position: sticky; bottom: 16px; z-index: 5; display: flex; align-items: center; gap: 12px; width: calc(100% - 48px); max-width: calc(var(--col) - 48px); margin: 40px auto 0; min-height: 68px; padding: 10px 10px 10px 24px; border-radius: 999px; background: var(--panel-solid); border: 1px solid var(--line); box-shadow: var(--float); }
++
++/* 草稿页 */
++.lc-stepper { display: flex; align-items: center; gap: 8px; list-style: none; padding: 0; flex-wrap: wrap; }
++.lc-stepper .lc-step { display: inline-flex; align-items: center; gap: 8px; font-size: var(--fs-s); color: var(--ink-2); white-space: nowrap; }
++.lc-stepper .lc-step + .lc-step::before { content: ''; width: 32px; height: 2px; border-radius: 2px; background: var(--line); margin-right: 0; }
++.lc-stepper .lc-step i { font-style: normal; display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: 999px; border: 1.5px solid var(--border-default); font-size: var(--fs-xs); font-weight: 600; background: var(--paper); }
++.lc-stepper .lc-step[data-state='done'] i { background: var(--pass); border-color: var(--pass); color: var(--bg-base); }
++.lc-stepper .lc-step[data-state='done']::before { background: var(--pass); }
++.lc-stepper .lc-step[data-state='current'] { color: var(--ink); font-weight: 600; }
++.lc-stepper .lc-step[data-state='current'] i { background: var(--hi); border-color: var(--hi); color: var(--bg-base); box-shadow: 0 0 0 4px color-mix(in srgb, var(--hi) 18%, transparent); }
++.lc-step-chip { margin-left: 16px; }
++.lc-ocard-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 12px; }
++.lc-ocard-mini { display: flex; align-items: center; gap: 12px; min-height: 64px; padding: 12px 16px; }
++.lc-ocard-ghost { border-radius: 16px; border: 1.5px dashed var(--border-default); }
++.lc-ocard-ghost .lc-badge { animation: lc-breath 1.6s ease-in-out infinite; }
++.lc-ocard-list { list-style: none; padding: 0; display: flex; flex-direction: column; gap: 12px; }
++.lc-ocard { display: grid; grid-template-columns: 44px minmax(0, 1fr) auto; gap: 16px; padding: 16px 12px 20px 20px; animation: lc-in 280ms ease both; }
++.lc-ocard .lc-edit { font-size: var(--fs-m); }
++.lc-step-chips { list-style: none; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
++.lc-step-chips li { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 12px 0 4px; border-radius: 999px; background: color-mix(in srgb, var(--ink) 6%, transparent); font-size: var(--fs-xs); white-space: nowrap; }
++.lc-step-chips b { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; border-radius: 99px; background: var(--paper); font-weight: 600; }
++.lc-ocard-add { display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; min-height: 56px; border-radius: 16px; border: 1.5px dashed var(--border-default); color: var(--ink-2); font-size: var(--fs-s); }
++.lc-ocard-add:hover { color: var(--ink); border-color: var(--ink-2); }
++.lc-overall { padding: 20px 24px 8px; }
++.lc-overall-head { display: flex; align-items: center; gap: 20px; margin-bottom: 8px; }
++.lc-stat-v { font-size: var(--fs-xl); line-height: 48px; font-weight: 600; letter-spacing: -0.02em; }
++.lc-board { list-style: none; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 16px; }
++.lc-gen-card { display: flex; flex-direction: column; gap: 16px; padding: 16px; }
++.lc-tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
++.lc-board .lc-part { position: relative; display: flex; align-items: center; gap: 10px; padding: 10px; border-radius: 12px; background: color-mix(in srgb, var(--ink) 4%, transparent); overflow: hidden; white-space: normal; font-size: var(--fs-s); color: var(--ink); }
++.lc-part-icon { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; border-radius: 10px; background: var(--paper); color: var(--ink-2); }
++.lc-board .lc-part[data-status='done'] { background: var(--semantic-success-soft); }
++.lc-board .lc-part[data-status='done'] .lc-part-icon { background: var(--pass); color: var(--bg-base); }
++.lc-board .lc-part[data-status='running'] { background: color-mix(in srgb, var(--hi) 10%, transparent); }
++.lc-board .lc-part[data-status='running'] .lc-part-icon { color: var(--hi); }
++.lc-board .lc-part[data-status='running']::after { content: ''; position: absolute; left: 0; bottom: 0; height: 3px; width: 40%; background: var(--hi); border-radius: 3px; animation: lc-sweep 1.4s ease-in-out infinite; }
++.lc-board .lc-part[data-status='failed'] { background: var(--semantic-danger-soft); }
++.lc-board .lc-part[data-status='failed'] .lc-part-icon { background: var(--fail); color: var(--bg-base); }
++.lc-board .lc-part[data-status='skipped'] { opacity: 0.5; background: transparent; outline: 1px dashed var(--border-default); outline-offset: -1px; }
++@keyframes lc-sweep { 0% { transform: translateX(-100%); } 100% { transform: translateX(260%); } }
++.lc-fail-card { display: flex; align-items: center; gap: 16px; padding: 16px 16px 16px 20px; border-color: var(--fail); }
++.lc-fail-card p { flex: 1; min-width: 0; }
++.lc-stats-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
++.lc-stat { display: flex; flex-direction: column; gap: 4px; padding: 20px 24px; }
++.lc-bars { display: flex; align-items: stretch; gap: 16px; height: 220px; margin-top: 16px; }
++.lc-bar { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 8px; min-width: 0; }
++.lc-bar-n { font-size: var(--fs-m); font-weight: 600; }
++.lc-bar-col { flex: 1; width: 100%; max-width: 72px; display: flex; align-items: flex-end; }
++.lc-bar-col i { display: block; width: 100%; border-radius: 10px 10px 4px 4px; background: color-mix(in srgb, var(--pass) 55%, var(--paper)); transition: height 600ms ease; }
++.lc-bar[data-worst='true'] .lc-bar-col i { background: var(--warn); }
++.lc-bar[data-worst='true'] .lc-bar-n { color: var(--warn); }
++.lc-bar-x { font-size: var(--fs-xs); color: var(--ink-2); white-space: nowrap; }
++
++/* 学习中心课程卡 */
++.lc-banner.lc-paper { grid-template-columns: 168px minmax(0, 1fr) minmax(0, 1fr); gap: 40px; align-items: center; padding: 32px 40px; }
++.lc-banner-cover { width: 168px; }
++
++/* 课程页：要点与「你会做出这些」 */
++.lc-points { list-style: none; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
++.lc-points li { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 12px; border-radius: 999px; background: color-mix(in srgb, var(--ink) 6%, transparent); font-size: var(--fs-s); white-space: nowrap; }
++.lc-points svg { color: var(--pass); }
++.lc-film { list-style: none; padding: 4px 4px 12px; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(180px, 1fr); gap: 12px; overflow-x: auto; scrollbar-width: thin; }
++.lc-film-item { display: flex; flex-direction: column; gap: 8px; width: 100%; text-align: left; }
++.lc-film-shot { display: block; aspect-ratio: 16 / 10; border-radius: 12px; overflow: hidden; background: var(--stage); box-shadow: var(--lift); border: 1px solid var(--line); transition: transform 200ms ease, box-shadow 200ms ease; }
++.lc-film-shot img { display: block; width: 100%; height: 100%; object-fit: cover; }
++.lc-film-item:hover .lc-film-shot { transform: translateY(-2px); box-shadow: var(--float); }
++.lc-film-cap { display: flex; align-items: center; gap: 8px; font-size: var(--fs-s); min-width: 0; }
++.lc-film-cap b { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; border-radius: 99px; background: color-mix(in srgb, var(--ink) 8%, transparent); font-size: var(--fs-xs); }
++.lc-film-item[data-done='true'] .lc-film-cap b { background: var(--pass); color: var(--bg-base); }
++
++/* 跟着做：工作台色带，左步骤、右示意图 */
++.lc-follow-sec { margin-top: 56px; padding: 48px 0 56px; background: var(--stage); border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
++.lc-follow-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr); gap: 32px; align-items: start; }
++.lc-follow-sec .lc-follow-list { display: flex; flex-direction: column; gap: 12px; }
++.lc-follow-sec .lc-follow { padding: 20px 20px 20px 16px; border: 1px solid var(--line); border-radius: 16px; background: color-mix(in srgb, var(--paper) 55%, transparent); transition: background 200ms ease, box-shadow 200ms ease, border-color 200ms ease; }
++.lc-follow-sec .lc-follow:last-child { border-bottom: 1px solid var(--line); }
++.lc-follow-sec .lc-follow::before { display: none; }
++.lc-follow-sec .lc-follow[data-current='true'] { background: var(--paper); box-shadow: var(--lift); border-color: color-mix(in srgb, var(--hi) 45%, var(--line)); }
++.lc-follow-sec .lc-follow[data-focused='true']:not([data-current='true']) { background: var(--paper); }
++.lc-follow-sec .lc-follow[data-done='true'] { background: transparent; }
++.lc-follow-check { background: var(--paper); }
++.lc-follow[data-current='true'] .lc-follow-check { background: var(--hi); border-color: var(--hi); color: var(--bg-base); box-shadow: 0 0 0 4px color-mix(in srgb, var(--hi) 18%, transparent); }
++.lc-expect { padding: 10px 12px; border-radius: 10px; background: color-mix(in srgb, var(--pass) 9%, transparent); }
++.lc-expect .t-strong { color: var(--pass); }
++.lc-follow-aside { position: sticky; top: 24px; }
++.lc-expect-card { display: flex; flex-direction: column; gap: 14px; padding: 16px; animation: lc-in 260ms ease both; }
++.lc-expect-shot { display: block; margin: 0; aspect-ratio: 16 / 10; border-radius: 10px; overflow: hidden; background: var(--stage); border: 1px solid var(--line); }
++.lc-expect-shot img { display: block; width: 100%; height: 100%; object-fit: cover; }
++.lc-expect-none { display: flex; align-items: center; justify-content: center; padding: 16px; text-align: center; }
++.lc-expect-inline { margin: 0; border-radius: 10px; overflow: hidden; border: 1px solid var(--line); box-shadow: var(--lift); }
++.lc-expect-inline img { display: block; width: 100%; }
++.lc-follow-sec .lc-block { background: var(--paper); }
++
++@media (max-width: 767px) {
++  .lc-hero { flex-direction: column; align-items: flex-start; gap: 24px; padding-top: 16px; padding-bottom: 24px; }
++  .lc-tpl-grid, .lc-fmt-grid, .lc-stats-grid { grid-template-columns: minmax(0, 1fr); }
++  .lc-src-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
++  .lc-learn-grid { grid-template-columns: minmax(0, 1fr); }
++  .lc-tut-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
++  .lc-actionbar { width: calc(100% - 16px); bottom: 8px; border-radius: 20px; flex-wrap: wrap; padding: 12px; }
++  .lc-follow-layout { grid-template-columns: minmax(0, 1fr); }
++  .lc-follow-sec { padding: 32px 0 40px; }
++  .lc-banner.lc-paper { grid-template-columns: minmax(0, 1fr); padding: 24px; gap: 24px; }
++  .lc-banner-cover { width: 120px; }
++  .lc-ocard { grid-template-columns: 32px minmax(0, 1fr); padding: 16px; }
++  .lc-ocard .lc-badge { width: 32px; height: 32px; font-size: var(--fs-xs); }
++  .lc-ocard-tools { grid-column: 2; }
++  .lc-fail-card { flex-direction: column; align-items: flex-start; }
++  .lc-step-chip { margin-left: 0; }
++  .lc-film { grid-auto-columns: 160px; }
++}
++@media (prefers-reduced-motion: reduce) { .lc-in, .lc-ocard, .lc-src-row, .lc-expect-card, .lc-board .lc-part[data-status='running']::after, .lc-ocard-ghost .lc-badge { animation: none; } .lc-cover, .lc-tut-card, .lc-tpl-card { transition: none; } }
++.lc-stat-text { font-weight: 600; margin-top: 8px; }
++.lc-create-layout { --col: 1120px; display: grid; grid-template-columns: minmax(0, 1fr) 208px; gap: 48px; align-items: start; }
++.lc-create-aside { position: sticky; top: 24px; margin-top: 48px; display: flex; flex-direction: column; gap: 24px; }
++.lc-create-cover { width: 176px; margin: 0 auto; }
++.lc-create-facts { display: flex; flex-direction: column; gap: 10px; padding: 16px; border-radius: 16px; background: var(--paper); border: 1px solid var(--line); box-shadow: var(--lift); font-size: var(--fs-s); }
++.lc-create-facts > div { display: flex; justify-content: space-between; gap: 12px; }
++.lc-create-facts dt { color: var(--ink-2); white-space: nowrap; }
++.lc-create-facts dd { font-weight: 600; text-align: right; }
++@media (max-width: 767px) { .lc-create-layout { grid-template-columns: minmax(0, 1fr); } }
++.lc-film-cap b, .lc-step-chips b, .lc-mini-outline b { font-weight: 600; }
++.lc-points { flex-direction: column; flex-wrap: nowrap; gap: 6px; }
++.lc-points li { height: auto; min-height: 28px; padding: 0; background: transparent; white-space: normal; }
++@media (max-width: 767px) { .lc-actionbar { flex-direction: column; align-items: stretch; gap: 10px; } .lc-actionbar > .lc-act { justify-content: center; } }
 diff --git a/prd-admin/src/pages/learning-course/LearningCoursePage.tsx b/prd-admin/src/pages/learning-course/LearningCoursePage.tsx
 new file mode 100644
 --- /dev/null
 +++ b/prd-admin/src/pages/learning-course/LearningCoursePage.tsx
-@@ -0,0 +1,186 @@
+@@ -0,0 +1,203 @@
 +import { useCallback, useEffect, useMemo, useState } from 'react';
 +import { Link, useParams, useSearchParams } from 'react-router-dom';
 +import { ArrowLeft, ArrowRight, Check, ChevronLeft, List, RefreshCw } from 'lucide-react';
@@ -976,10 +1215,25 @@ new file mode 100644
 +          </div>
 +        </header>
 +
-+        <p className="t-mute mt-6">{lesson.summary}</p>
-+        <ul className="mt-4 flex flex-col gap-1" style={{ listStyle: 'disc', paddingLeft: 22 }} aria-label="本课要点">
-+          {lesson.keyPoints.map(k => <li key={k}>{k}</li>)}
++        <p className="mt-6">{lesson.summary}</p>
++        <ul className="lc-points mt-4" aria-label="本课要点">
++          {lesson.keyPoints.map(k => <li key={k}><Check size={14} strokeWidth={2.5} />{k}</li>)}
 +        </ul>
++        {lesson.steps.some(s => s.expectedImage) && (
++          <div className="mt-8">
++            <div className="t-s t-mute">本课跟着做，你会做出这些</div>
++            <ol className="lc-film mt-3" aria-label="本课跟着做的步骤">
++              {lesson.steps.map((s, i) => (
++                <li key={s.id}>
++                  <button type="button" className="lc-film-item" onClick={() => document.querySelector(`[data-step="${s.id}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })} data-done={lesson.stepsDone.includes(s.id)}>
++                    <span className="lc-film-shot" data-visual>{s.expectedImage && <img src={s.expectedImage} alt="" loading="lazy" />}</span>
++                    <span className="lc-film-cap"><b className="lc-num">{i + 1}</b><span className="truncate">{s.title}</span></span>
++                  </button>
++                </li>
++              ))}
++            </ol>
++          </div>
++        )}
 +
 +        <div className="lc-tabs mt-10" role="group" aria-label="学习材料" data-tour-id="course-media-switch">
 +          {MEDIA_ORDER.map(kind => {
@@ -998,9 +1252,11 @@ new file mode 100644
 +          {media === 'article' && lesson.media.article && <ArticleLesson article={lesson.media.article} onFinished={() => void report({ media: 'article', completed: true })} />}
 +        </div>
 +
-+        <FollowSteps key={lesson.id} courseId={course.id} lesson={lesson} onLessonStatus={(stepsDoneNow, status) => setCourse(c => c && { ...c, lessons: c.lessons.map(l => (l.id === lesson.id ? { ...l, stepsDone: stepsDoneNow, status: status === 'done' ? 'done' : l.status === 'done' ? 'current' : l.status } : l)) })} />
++      </div>
++      <FollowSteps key={lesson.id} courseId={course.id} lesson={lesson} onLessonStatus={(stepsDoneNow, status) => setCourse(c => c && { ...c, lessons: c.lessons.map(l => (l.id === lesson.id ? { ...l, stepsDone: stepsDoneNow, status: status === 'done' ? 'done' : l.status === 'done' ? 'current' : l.status } : l)) })} />
 +
-+        <section className="lc-sec" aria-label="全部课程" data-tour-id="course-lessons">
++      <div className="lc-col pb-6">
++        <section className="lc-sec-open" aria-label="全部课程" data-tour-id="course-lessons">
 +          <h2 className="t-l">全部课程</h2>
 +          <ul className="lc-outline mt-6">
 +            {course.lessons.map(l => (
@@ -1154,8 +1410,8 @@ diff --git a/prd-admin/src/pages/learning-course/registry.ts b/prd-admin/src/pag
 new file mode 100644
 --- /dev/null
 +++ b/prd-admin/src/pages/learning-course/registry.ts
-@@ -0,0 +1,44 @@
-+import { BookOpenText, FileText, PlayCircle, type LucideIcon } from 'lucide-react';
+@@ -0,0 +1,53 @@
++import { BookOpenText, FileText, ListChecks, PlayCircle, type LucideIcon } from 'lucide-react';
 +import type { LessonMediaKind } from './types';
 +
 +/* 课程页与教程智能体的类型映射统一放在这里（注册表模式），组件里不写 switch。 */
@@ -1168,11 +1424,11 @@ new file mode 100644
 +
 +export const MEDIA_ORDER: LessonMediaKind[] = ['video', 'pdf', 'article'];
 +
-+export const PART_REGISTRY: Record<string, { label: string }> = {
-+  article: { label: '图文' },
-+  steps: { label: '跟着做步骤' },
-+  pdf: { label: 'PDF 教材' },
-+  video: { label: '视频' },
++export const PART_REGISTRY: Record<string, { label: string; icon: LucideIcon }> = {
++  article: { label: '图文', icon: BookOpenText },
++  steps: { label: '跟着做步骤', icon: ListChecks },
++  pdf: { label: 'PDF 教材', icon: FileText },
++  video: { label: '视频', icon: PlayCircle },
 +};
 +
 +export const DRAFT_STATUS_REGISTRY: Record<string, { label: string; tone: 'hi' | 'pass' | 'mute' }> = {
@@ -1199,6 +1455,15 @@ new file mode 100644
 +  const m = Math.round(sec / 60);
 +  return m < 60 ? `${m} 分钟` : `${Math.floor(m / 60)} 小时 ${m % 60} 分钟`;
 +}
++
++/* 模板的封面色：取书架色板（tokens.css 的 --shelf-box-*），深浅主题各自成立 */
++export const TEMPLATE_TONE: Record<string, string> = {
++  'tpl-onboarding': 'var(--shelf-box-emerald)',
++  'tpl-practice': 'var(--shelf-box-amber)',
++  'tpl-training': 'var(--shelf-box-blue)',
++  'tpl-manual': 'var(--shelf-box-violet)',
++};
++export const toneOf = (templateId?: string) => TEMPLATE_TONE[templateId ?? ''] ?? 'var(--shelf-box-gold)';
 diff --git a/prd-admin/src/pages/learning-course/RunConsole.tsx b/prd-admin/src/pages/learning-course/RunConsole.tsx
 new file mode 100644
 --- /dev/null
@@ -1250,25 +1515,27 @@ diff --git a/prd-admin/src/pages/learning-course/TutorialAgentPage.tsx b/prd-adm
 new file mode 100644
 --- /dev/null
 +++ b/prd-admin/src/pages/learning-course/TutorialAgentPage.tsx
-@@ -0,0 +1,88 @@
+@@ -0,0 +1,105 @@
 +import { useEffect, useState } from 'react';
 +import { useNavigate } from 'react-router-dom';
-+import { ArrowRight, Plus, RefreshCw } from 'lucide-react';
++import { ArrowRight, ChevronRight, Plus, RefreshCw } from 'lucide-react';
 +import { listTutorials } from '@/services/real/tutorialAgent';
 +import { Act } from './primitives';
-+import { DRAFT_STATUS_REGISTRY } from './registry';
++import { AUTHOR_STEPS, DRAFT_STATUS_REGISTRY } from './registry';
 +import type { TutorialListItem } from './types';
++import { Cover, TemplateShape } from './visuals';
 +import './learningCourse.css';
 +
-+const TONE_COLOR = { hi: 'var(--hi)', pass: 'var(--pass)', mute: 'var(--ink-2)' } as const;
++const STEP_AT: Record<TutorialListItem['status'], number> = { outlining: 0, outline: 0, generating: 1, ready: 2, published: 3 };
 +
-+function statusLine(t: TutorialListItem): string {
-+  if (t.status === 'generating' && t.generating) return `生成中 · ${t.generating.done}/${t.generating.total} 课`;
-+  if (t.status === 'published' && t.stats) return `已发布 · ${t.stats.learners} 人在学 · ${t.stats.finished} 人学完${t.stats.stuckAt ? ` · 最常卡在${t.stats.stuckAt}` : ''}`;
-+  return DRAFT_STATUS_REGISTRY[t.status].label;
++/** 卡片下方那一行：现在在哪一步、还差多少 */
++function progressOf(t: TutorialListItem): { pct: number; text: string } {
++  if (t.status === 'generating' && t.generating) return { pct: Math.round(((1 + t.generating.done / t.generating.total) / 3) * 100), text: `生成中 · 已完成 ${t.generating.done}/${t.generating.total} 课` };
++  if (t.status === 'published') return { pct: 100, text: t.stats ? `${t.stats.learners} 人在学 · ${t.stats.finished} 人学完` : '已发布' };
++  return { pct: Math.round((STEP_AT[t.status] / 3) * 100) + (t.status === 'outlining' ? 8 : 0), text: `第 ${Math.min(3, STEP_AT[t.status] + 1)} / 3 步 · ${AUTHOR_STEPS[Math.min(2, STEP_AT[t.status])].label}` };
 +}
 +
-+/* 教程智能体首页：我做的教程（每份在哪一步、发布后多少人在学、卡在哪）与可以学的教程。 */
++/* 教程智能体首页：上方一眼看懂它怎么工作（模板 → 大纲 → 教程），下方是我做的教程（封面 + 在哪一步）与可以学的教程。 */
 +export default function TutorialAgentPage() {
 +  const navigate = useNavigate();
 +  const [data, setData] = useState<{ mine: TutorialListItem[]; learnable: TutorialListItem[] } | null>(null);
@@ -1278,57 +1545,72 @@ new file mode 100644
 +
 +  return (
 +    <div className="lc-root lc-scroll h-full" style={{ ['--col' as string]: '1120px' }} data-lc-ready="agent-home">
-+      <div className="lc-col pb-16">
-+        <header className="pt-8 flex items-end justify-between gap-6 flex-wrap">
-+          <div className="min-w-0">
++      <div className="lc-stage">
++        <div className="lc-col lc-hero">
++          <div className="min-w-0 flex-1">
 +            <h1 className="t-xl">教程智能体</h1>
-+            <p className="t-mute mt-2">选一个模板、给一份资料，智能体先拟大纲，你确认后生成图文和跟着做的步骤，可选 PDF 与视频，发布到学习中心。</p>
++            <p className="t-mute mt-3" style={{ maxWidth: 460 }}>选一个模板、给一份资料，智能体先拟大纲，你确认后生成图文和跟着做的步骤，可选 PDF 与视频，发布到学习中心。</p>
++            <div className="mt-6"><Act tone="primary" onClick={() => navigate('/tutorial-agent/new')} data-lc="new-tutorial"><Plus size={16} />新建教程</Act></div>
 +          </div>
-+          <Act tone="primary" onClick={() => navigate('/tutorial-agent/new')} data-lc="new-tutorial"><Plus size={16} />新建教程</Act>
-+        </header>
++          <ol className="lc-howto max-md:hidden" aria-label="怎么做出一份教程">
++            <li><div className="lc-howto-obj"><TemplateShape lessons={4} steps={4} templateId="tpl-onboarding" /></div><span className="t-xs t-mute">1 选模板、给资料</span></li>
++            <li aria-hidden className="lc-howto-arrow"><ChevronRight size={20} /></li>
++            <li>
++              <div className="lc-howto-obj lc-paper lc-mini-outline" data-visual>
++                {['建一个团队知识库', '上传并整理文档', '让同事找得到'].map((x, i) => <span key={x}><b className="lc-num">{i + 1}</b>{x}</span>)}
++              </div>
++              <span className="t-xs t-mute">2 智能体拟大纲，你改</span>
++            </li>
++            <li aria-hidden className="lc-howto-arrow"><ChevronRight size={20} /></li>
++            <li><div className="lc-howto-obj" style={{ width: 120 }}><Cover title="团队知识库上手" kicker="上手教程" lessons={4} templateId="tpl-onboarding" size="m" /></div><span className="t-xs t-mute">3 生成并发布</span></li>
++          </ol>
++        </div>
++      </div>
 +
++      <div className="lc-col pb-16">
 +        {error && (
-+          <div className="lc-sec flex items-center gap-4"><p className="t-mute">{error}。已有的教程不受影响。</p><Act onClick={load}><RefreshCw size={16} />重新加载</Act></div>
++          <div className="lc-sec-open flex items-center gap-4"><p className="t-mute">{error}。已有的教程不受影响。</p><Act onClick={load}><RefreshCw size={16} />重新加载</Act></div>
 +        )}
-+        {!data && !error && <div className="lc-sec flex flex-col gap-3" aria-busy="true">{[0, 1, 2].map(i => <div key={i} className="lc-skel" style={{ height: 56 }} />)}</div>}
++        {!data && !error && <div className="lc-sec-open lc-tut-grid" aria-busy="true">{[0, 1, 2, 3].map(i => <div key={i} className="lc-skel" style={{ height: 320 }} />)}</div>}
 +
 +        {data && (
 +          <>
-+            <section className="lc-sec" aria-label="我做的教程">
-+              <div className="flex items-baseline gap-3"><h2 className="t-l">我做的教程</h2><span className="t-s t-mute">{data.mine.length} 份</span></div>
++            <section className="lc-sec-open" aria-label="我做的教程">
++              <div className="flex items-baseline gap-3"><h2 className="t-l">我做的教程</h2><span className="t-s t-mute lc-num">{data.mine.length} 份</span></div>
 +              {data.mine.length === 0 ? (
 +                <p className="t-mute mt-6">还没有做过教程。点「新建教程」，选一个模板、放一份资料就能开始。</p>
 +              ) : (
-+                <ul className="lc-outline mt-6">
-+                  {data.mine.map((t, i) => (
-+                    <li key={t.id}>
-+                      <div className="lc-outline-row lc-tut-row" data-lc="mine-row" data-tutorial={t.id} data-status={t.status === 'published' ? 'done' : undefined}>
-+                        <span className="lc-outline-dot" style={t.status === 'published' ? undefined : { background: TONE_COLOR[DRAFT_STATUS_REGISTRY[t.status].tone] }} />
-+                        <span className="lc-outline-no">{String(i + 1).padStart(2, '0')}</span>
-+                        <span className="min-w-0"><span className="block truncate">{t.title}</span><span className="block t-s t-mute truncate">{statusLine(t)}</span></span>
-+                        <span className="t-s t-mute lc-num whitespace-nowrap">{t.templateName} · {t.lessonCount} 课 · {t.updatedAt}</span>
-+                        <Act tone={t.status === 'published' ? 'ghost' : 'secondary'} onClick={() => navigate(`/tutorial-agent/drafts/${encodeURIComponent(t.draftId ?? t.id)}`)}>
-+                          {t.status === 'published' ? '查看' : '继续'}<ArrowRight size={16} />
++                <ul className="lc-tut-grid mt-6">
++                  {data.mine.map(t => {
++                    const p = progressOf(t);
++                    const st = DRAFT_STATUS_REGISTRY[t.status];
++                    return (
++                      <li key={t.id} className="lc-paper lc-tut-card" data-lc="mine-row" data-tutorial={t.id} data-status={t.status === 'published' ? 'done' : undefined}>
++                        <Cover title={t.title} kicker={t.templateName} lessons={t.lessonCount} templateId={t.templateId} />
++                        <div className="flex items-center gap-2"><span className="lc-chip" data-tone={st.tone}>{st.label}</span><span className="flex-1" /><span className="t-xs t-faint whitespace-nowrap">{t.updatedAt}</span></div>
++                        <div className="lc-progress" aria-hidden><i style={{ width: `${p.pct}%` }} data-tone={st.tone} /></div>
++                        <span className="t-s truncate">{p.text}</span>
++                        <Act className="w-full justify-center" onClick={() => navigate(`/tutorial-agent/drafts/${encodeURIComponent(t.draftId ?? t.id)}`)}>
++                          {t.status === 'published' ? '看学习情况' : '继续'}<ArrowRight size={16} />
 +                        </Act>
-+                      </div>
-+                    </li>
-+                  ))}
++                      </li>
++                    );
++                  })}
 +                </ul>
 +              )}
 +            </section>
 +
-+            <section className="lc-sec" aria-label="可以学的教程">
++            <section className="lc-sec-open" aria-label="可以学的教程">
 +              <div className="flex items-baseline gap-3"><h2 className="t-l">可以学的教程</h2><span className="t-s t-mute">发布后也会出现在学习中心</span></div>
-+              <ul className="lc-outline mt-6">
-+                {data.learnable.map((t, i) => (
-+                  <li key={t.id}>
-+                    <div className="lc-outline-row lc-tut-row">
-+                      <span className="lc-outline-dot" />
-+                      <span className="lc-outline-no">{String(i + 1).padStart(2, '0')}</span>
-+                      <span className="min-w-0"><span className="block truncate">{t.title}</span><span className="block t-s t-mute truncate">{t.templateName} · {t.lessonCount} 课</span></span>
-+                      <span className="t-s t-mute whitespace-nowrap">{t.updatedAt}</span>
-+                      <Act onClick={() => navigate(`/learning-center/courses/${encodeURIComponent(t.courseId ?? t.id)}`)}>去学习<ArrowRight size={16} /></Act>
++              <ul className="lc-learn-grid mt-6">
++                {data.learnable.map(t => (
++                  <li key={t.id} className="lc-paper lc-learn-card">
++                    <div style={{ width: 72 }}><Cover title={t.title} kicker={t.templateName} lessons={t.lessonCount} templateId={t.templateId} size="s" /></div>
++                    <div className="min-w-0 flex-1">
++                      <div className="t-strong truncate">{t.title}</div>
++                      <div className="t-s t-mute mt-1 lc-num">{t.templateName} · {t.lessonCount} 课 · {t.updatedAt}</div>
 +                    </div>
++                    <Act onClick={() => navigate(`/learning-center/courses/${encodeURIComponent(t.courseId ?? t.id)}`)}>去学习<ArrowRight size={16} /></Act>
 +                  </li>
 +                ))}
 +              </ul>
@@ -1343,14 +1625,17 @@ diff --git a/prd-admin/src/pages/learning-course/TutorialCreatePage.tsx b/prd-ad
 new file mode 100644
 --- /dev/null
 +++ b/prd-admin/src/pages/learning-course/TutorialCreatePage.tsx
-@@ -0,0 +1,137 @@
+@@ -0,0 +1,166 @@
 +import { useEffect, useRef, useState } from 'react';
 +import { Link, useNavigate } from 'react-router-dom';
-+import { ArrowRight, BookOpen, Check, ChevronLeft, ClipboardPaste, FileUp, Sparkles, X } from 'lucide-react';
++import { ArrowRight, BookOpen, Check, ChevronLeft, ClipboardPaste, FileText, FileUp, ListChecks, PlayCircle, Sparkles, X, type LucideIcon } from 'lucide-react';
 +import { addSource, createDraft, listTemplates, uploadSource } from '@/services/real/tutorialAgent';
 +import { Act, Busy } from './primitives';
 +import type { TutorialFormats, TutorialSource, TutorialTemplate } from './types';
++import { Cover, TemplateShape } from './visuals';
 +import './learningCourse.css';
++
++const SOURCE_ICON: Record<TutorialSource['kind'], LucideIcon> = { upload: FileUp, paste: ClipboardPaste, knowledge: BookOpen, sample: Sparkles };
 +
 +/* 新建教程：一页三段——选模板、给资料、生成什么；点「拟大纲」后交给智能体，进入草稿页看它拟大纲。 */
 +export default function TutorialCreatePage() {
@@ -1385,47 +1670,70 @@ new file mode 100644
 +    if (res.success) navigate(`/tutorial-agent/drafts/${encodeURIComponent(res.data.id)}`); else setError(res.error?.message ?? '没有开始拟大纲');
 +  };
 +
-+  return (
-+    <div className="lc-root lc-scroll h-full" data-lc-ready="agent-new">
-+      <div className="lc-col pb-16">
-+        <div className="flex items-center gap-2 pt-2 t-s t-mute">
-+          <Link to="/tutorial-agent" className="lc-link" data-lc="back-agent"><ChevronLeft size={16} />教程智能体</Link><span>/</span><span>新建教程</span>
-+        </div>
-+        <h1 className="t-xl mt-4">新建教程</h1>
-+        <p className="t-mute mt-2">三步说清楚，智能体先拟大纲给你确认，确认后才开始生成。</p>
++  const tpl = templates?.find(t => t.id === templateId);
++  const formatCards: { key: string; name: string; desc: string; icon: LucideIcon; f: keyof TutorialFormats | null }[] = [
++    { key: 'base', name: '图文与跟着做', desc: '每课必有：图文讲清楚，再加一步步照着做的步骤与给智能体的话', icon: ListChecks, f: null },
++    { key: 'pdf', name: 'PDF 教材', desc: '由图文一键导出，方便下载打印，约 1 分钟', icon: FileText, f: 'pdf' },
++    { key: 'video', name: '讲解视频', desc: '交给「快速创作」按图文生成，每课约 30–60 分钟', icon: PlayCircle, f: 'video' },
++  ];
++  const sourceActions: { key: string; label: string; desc: string; icon: LucideIcon; onClick: () => void; lc?: string; expanded?: boolean }[] = [
++    { key: 'upload', label: '上传文件', desc: 'MD、TXT、PDF、Word', icon: FileUp, onClick: () => fileRef.current?.click() },
++    { key: 'paste', label: '粘贴文字', desc: '操作说明、会议纪要、制度原文', icon: ClipboardPaste, onClick: () => setPasteOpen(o => !o), lc: 'paste-toggle', expanded: pasteOpen },
++    { key: 'kb', label: '从知识库选', desc: '直接引用已整理的文档', icon: BookOpen, onClick: () => void add(() => addSource({ kind: 'knowledge', entryId: 'kb-team-docs' }), 'kb') },
++    { key: 'sample', label: '用示例资料', desc: '先用一份示例看看效果', icon: Sparkles, onClick: () => { setTitle(t => t || '新同事用 MAP 知识库整理团队文档'); void add(() => addSource({ kind: 'sample', entryId: 'sample-kb-guide' }), 'sample'); }, lc: 'use-sample' },
++  ];
 +
-+        <section className="lc-sec" aria-label="选模板">
-+          <h2 className="t-l"><span className="t-mute lc-num mr-3">1</span>选模板</h2>
-+          <ul className="lc-outline mt-6" role="radiogroup" aria-label="模板">
-+            {(templates ?? []).map((t, i) => (
-+              <li key={t.id}>
-+                <button type="button" role="radio" aria-checked={t.id === templateId} className="lc-outline-row lc-tpl-row" data-template={t.id} onClick={() => setTemplateId(t.id)}>
-+                  <span className="lc-radio" />
-+                  <span className="lc-outline-no">{String(i + 1).padStart(2, '0')}</span>
-+                  <span className="min-w-0"><span className="block">{t.name}</span><span className="block t-s t-mute" data-order-prose>{t.summary}</span></span>
-+                  <span className="t-s t-mute whitespace-nowrap pr-2 lc-tpl-structure">{t.structure}</span>
-+                </button>
-+              </li>
++  return (
++    <div className="lc-root lc-scroll h-full" style={{ ['--col' as string]: '1120px' }} data-lc-ready="agent-new">
++      <div className="lc-stage">
++        <div className="lc-col lc-hero">
++          <div className="min-w-0 flex-1">
++            <div className="flex items-center gap-2 t-s t-mute">
++              <Link to="/tutorial-agent" className="lc-link" data-lc="back-agent"><ChevronLeft size={16} />教程智能体</Link><span>/</span><span>新建教程</span>
++            </div>
++            <h1 className="t-xl mt-4">新建教程</h1>
++            <p className="t-mute mt-3">三步说清楚：选模板、给资料、选生成什么。智能体先拟大纲给你确认，确认后才开始生成。<span className="max-md:hidden">右边是这份教程的封面，随你的选择变化。</span></p>
++          </div>
++        </div>
++      </div>
++
++      <div className="lc-col pb-6 lc-create-layout">
++        <div className="min-w-0">
++        <section className="lc-sec-open" aria-label="选模板">
++          <h2 className="t-l"><span className="lc-sec-no lc-num">1</span>选模板</h2>
++          <div className="lc-tpl-grid mt-6" role="radiogroup" aria-label="模板">
++            {(templates ?? []).map(t => (
++              <button key={t.id} type="button" role="radio" aria-checked={t.id === templateId} className="lc-paper lc-tpl-card" data-template={t.id} onClick={() => setTemplateId(t.id)}>
++                <TemplateShape lessons={t.shape.lessons} steps={t.shape.steps} templateId={t.id} />
++                <span className="flex items-center gap-2 mt-4"><span className="t-strong">{t.name}</span><span className="flex-1" /><span className="lc-pick" aria-hidden>{t.id === templateId && <Check size={14} strokeWidth={3} />}</span></span>
++                <span className="block t-s t-mute mt-1" data-order-prose>{t.summary}</span>
++                <span className="block t-xs t-faint mt-3 lc-num">{t.structure}</span>
++              </button>
 +            ))}
-+            {!templates && [0, 1, 2].map(i => <li key={i}><div className="lc-skel my-2" style={{ height: 56 }} /></li>)}
-+          </ul>
++            {!templates && [0, 1, 2, 3].map(i => <div key={i} className="lc-skel" style={{ height: 200 }} />)}
++          </div>
 +        </section>
 +
-+        <section className="lc-sec" aria-label="给资料">
-+          <h2 className="t-l"><span className="t-mute lc-num mr-3">2</span>给资料</h2>
-+          <label className="flex flex-col gap-2 mt-6">
-+            <span className="t-strong">教程主题</span>
-+            <input className="lc-input" value={title} onChange={e => setTitle(e.target.value)} placeholder="例如：新同事用 MAP 知识库整理团队文档" data-lc="topic" />
-+          </label>
-+          <div className="mt-6">
-+            <div className="t-strong">资料</div>
++        <section className="lc-sec-open" aria-label="给资料">
++          <h2 className="t-l"><span className="lc-sec-no lc-num">2</span>给资料</h2>
++          <div className="lc-paper p-6 mt-6 max-md:p-4">
++            <label className="flex flex-col gap-2">
++              <span className="t-strong">教程主题</span>
++              <input className="lc-input" value={title} onChange={e => setTitle(e.target.value)} placeholder="例如：新同事用 MAP 知识库整理团队文档" data-lc="topic" />
++            </label>
++            <div className="t-strong mt-6">资料</div>
 +            <p className="t-s t-mute mt-1">智能体只按这些资料写，不会编资料里没有的内容。可以放多份。</p>
-+            <div className="flex gap-2 flex-wrap mt-4">
-+              <input ref={fileRef} type="file" accept=".md,.txt,.pdf,.doc,.docx" hidden onChange={e => { const f = e.target.files?.[0]; if (f) void add(() => uploadSource(f), 'upload'); e.target.value = ''; }} data-lc="file-input" />
-+              <Act onClick={() => fileRef.current?.click()} disabled={!!busy}>{busy === 'upload' ? <Busy /> : <FileUp size={16} />}上传文件</Act>
-+              <Act onClick={() => setPasteOpen(o => !o)} aria-expanded={pasteOpen} data-lc="paste-toggle"><ClipboardPaste size={16} />粘贴文字</Act>
-+              <Act onClick={() => void add(() => addSource({ kind: 'knowledge', entryId: 'kb-team-docs' }), 'kb')} disabled={!!busy}>{busy === 'kb' ? <Busy /> : <BookOpen size={16} />}从知识库选</Act>
-+              <Act tone="ghost" onClick={() => { setTitle(t => t || '新同事用 MAP 知识库整理团队文档'); void add(() => addSource({ kind: 'sample', entryId: 'sample-kb-guide' }), 'sample'); }} disabled={!!busy} data-lc="use-sample">{busy === 'sample' ? <Busy /> : <Sparkles size={16} />}用示例资料</Act>
++            <input ref={fileRef} type="file" accept=".md,.txt,.pdf,.doc,.docx" hidden onChange={e => { const f = e.target.files?.[0]; if (f) void add(() => uploadSource(f), 'upload'); e.target.value = ''; }} data-lc="file-input" />
++            <div className="lc-src-grid mt-4">
++              {sourceActions.map(a => {
++                const Icon = a.icon;
++                return (
++                  <button key={a.key} type="button" className="lc-src-tile" onClick={a.onClick} disabled={!!busy && a.key !== 'paste'} aria-expanded={a.expanded} data-lc={a.lc}>
++                    <span className="lc-icon-tile">{busy === a.key ? <Busy /> : <Icon size={20} />}</span>
++                    <span className="min-w-0"><span className="block t-strong">{a.label}</span><span className="block t-xs t-faint" data-order-prose>{a.desc}</span></span>
++                  </button>
++                );
++              })}
 +            </div>
 +            {pasteOpen && (
 +              <div className="flex flex-col gap-3 mt-4">
@@ -1434,50 +1742,53 @@ new file mode 100644
 +              </div>
 +            )}
 +            {sources.length > 0 && (
-+              <ul className="lc-outline mt-6" data-lc="source-list">
-+                {sources.map(s => (
-+                  <li key={s.id}>
-+                    <div className="lc-outline-row" style={{ gridTemplateColumns: '16px minmax(0, 1fr) auto auto' }} data-status={s.status === 'ready' ? 'done' : undefined}>
-+                      <span className="lc-outline-dot" style={s.status === 'failed' ? { background: 'var(--fail)' } : undefined} />
-+                      <span className="min-w-0"><span className="block truncate">{s.name}</span>{s.error && <span className="block t-s" style={{ color: 'var(--fail)' }}>{s.error}</span>}</span>
-+                      <span className="t-s t-mute whitespace-nowrap">{s.meta}</span>
++              <ul className="lc-src-list mt-4" data-lc="source-list">
++                {sources.map(s => {
++                  const Icon = SOURCE_ICON[s.kind];
++                  return (
++                    <li key={s.id} className="lc-src-row" data-status={s.status}>
++                      <span className="lc-icon-tile" data-tone={s.status === 'failed' ? 'fail' : 'pass'}><Icon size={18} /></span>
++                      <span className="min-w-0 flex-1"><span className="block truncate">{s.name}</span><span className="block t-xs" style={{ color: s.error ? 'var(--fail)' : undefined }}>{s.error ?? <span className="t-faint">{s.meta}</span>}</span></span>
 +                      <button type="button" className="lc-tool" aria-label={`移除 ${s.name}`} onClick={() => setSources(list => list.filter(x => x.id !== s.id))}><X size={16} /></button>
-+                    </div>
-+                  </li>
-+                ))}
++                    </li>
++                  );
++                })}
 +              </ul>
 +            )}
 +          </div>
 +        </section>
 +
-+        <section className="lc-sec" aria-label="生成什么">
-+          <h2 className="t-l"><span className="t-mute lc-num mr-3">3</span>生成什么</h2>
-+          <ul className="lc-outline mt-6">
-+            {([
-+              ['base', '图文与跟着做步骤', '每课必有：讲清楚的图文，加上一步步照着做的步骤和给智能体的话', null],
-+              ['pdf', 'PDF 教材', '由图文一键导出，方便下载和打印，约 1 分钟', 'pdf'],
-+              ['video', '视频', '用「快速创作」按图文生成讲解视频，每课约 30–60 分钟', 'video'],
-+            ] as const).map(([key, name, desc, f]) => {
++        <section className="lc-sec-open" aria-label="生成什么">
++          <h2 className="t-l"><span className="lc-sec-no lc-num">3</span>生成什么</h2>
++          <div className="lc-fmt-grid mt-6">
++            {formatCards.map(({ key, name, desc, icon: Icon, f }) => {
 +              const on = f ? formats[f] : true;
 +              return (
-+                <li key={key}>
-+                  <button type="button" role="checkbox" aria-checked={on} disabled={!f} className="lc-outline-row lc-tpl-row" data-format={key} onClick={() => f && setFormats(x => ({ ...x, [f]: !x[f] }))}>
-+                    <span className="lc-checkbox" aria-hidden>{on ? <Check size={12} strokeWidth={3} /> : null}</span>
-+                    <span />
-+                    <span className="min-w-0"><span className="block">{name}</span><span className="block t-s t-mute">{desc}</span></span>
-+                    <span className="t-s t-mute whitespace-nowrap pr-2">{f ? (on ? '生成' : '不生成') : '必有'}</span>
-+                  </button>
-+                </li>
++                <button key={key} type="button" role="checkbox" aria-checked={on} disabled={!f} className="lc-paper lc-fmt-card" data-format={key} onClick={() => f && setFormats(x => ({ ...x, [f]: !x[f] }))}>
++                  <span className="flex items-center gap-3"><span className="lc-icon-tile" data-tone={on ? 'hi' : undefined}><Icon size={20} /></span><span className="flex-1" /><span className="lc-chip" data-tone={on ? (f ? 'hi' : 'pass') : undefined}>{f ? (on ? '生成' : '不生成') : '必有'}</span></span>
++                  <span className="block t-strong mt-4">{name}</span>
++                  <span className="block t-s t-mute mt-1" data-order-prose>{desc}</span>
++                </button>
 +              );
 +            })}
-+          </ul>
++          </div>
 +        </section>
-+
-+        <div className="lc-sec flex items-center gap-4 flex-wrap">
-+          <Act tone="primary" disabled={!!blocker || !!busy} onClick={() => void submit()} data-lc="start-outline">{busy === 'submit' ? <Busy /> : null}让智能体拟大纲<ArrowRight size={16} /></Act>
-+          <span className="t-s t-mute" data-lc="create-hint">{error ? <span style={{ color: 'var(--fail)' }}>{error}。填好的内容都还在，可以再点一次。</span> : blocker ?? '大纲约 1 分钟拟好，你确认后才开始生成教材'}</span>
 +        </div>
++        <aside className="lc-create-aside max-md:hidden" aria-label="教程预览">
++          <div className="lc-create-cover"><Cover title={title.trim() || '你的教程'} kicker={tpl?.name ?? '选一个模板'} lessons={tpl?.shape.lessons ?? 4} templateId={templateId} size="l" tilt={-2} /></div>
++          <dl className="lc-create-facts">
++            <div><dt>模板</dt><dd>{tpl?.name ?? '未选'}</dd></div>
++            <div><dt>资料</dt><dd className="lc-num">{ready.length ? `${ready.length} 份` : '还没有'}</dd></div>
++            <div><dt>生成</dt><dd>{['图文与步骤', formats.pdf ? 'PDF' : null, formats.video ? '视频' : null].filter(Boolean).join('、')}</dd></div>
++          </dl>
++        </aside>
 +      </div>
++
++      <div className="lc-actionbar">
++        <span className="t-s min-w-0 flex-1" data-lc="create-hint">{error ? <span style={{ color: 'var(--fail)' }}>{error}。填好的内容都还在，可以再点一次。</span> : blocker ? <span className="t-mute">还差一步：{blocker}</span> : <span className="t-mute">大纲约 1 分钟拟好，你确认后才开始生成教材</span>}</span>
++        <Act tone="primary" disabled={!!blocker || !!busy} onClick={() => void submit()} data-lc="start-outline">{busy === 'submit' ? <Busy /> : null}让智能体拟大纲<ArrowRight size={16} /></Act>
++      </div>
++      <div style={{ height: 24 }} />
 +    </div>
 +  );
 +}
@@ -1485,15 +1796,16 @@ diff --git a/prd-admin/src/pages/learning-course/TutorialDraftPage.tsx b/prd-adm
 new file mode 100644
 --- /dev/null
 +++ b/prd-admin/src/pages/learning-course/TutorialDraftPage.tsx
-@@ -0,0 +1,171 @@
+@@ -0,0 +1,215 @@
 +import { useCallback, useEffect, useState } from 'react';
 +import { Link, useNavigate, useParams } from 'react-router-dom';
-+import { ArrowDown, ArrowRight, ArrowUp, Check, ChevronLeft, Eye, Plus, RotateCcw, Send, Trash2 } from 'lucide-react';
++import { ArrowDown, ArrowRight, ArrowUp, Check, ChevronLeft, Eye, Plus, RotateCcw, Send, Trash2, X } from 'lucide-react';
 +import { generateDraft, getDraft, publishDraft, retryLessonPart, saveOutline } from '@/services/real/tutorialAgent';
 +import { Act, Busy } from './primitives';
-+import { AUTHOR_STEPS, PART_REGISTRY } from './registry';
++import { AUTHOR_STEPS, DRAFT_STATUS_REGISTRY, PART_REGISTRY } from './registry';
 +import { RunConsole } from './RunConsole';
 +import type { OutlineLesson, TutorialDraft } from './types';
++import { Cover, FinishBars } from './visuals';
 +import './learningCourse.css';
 +
 +const POLL_MS = 1500;
@@ -1539,121 +1851,164 @@ new file mode 100644
 +  const at = STEP_OF[draft.status];
 +  const stepsTotal = outline.reduce((n, l) => n + l.stepTitles.length, 0);
 +  const formatsText = ['图文与步骤', draft.formats.pdf ? 'PDF 教材' : null, draft.formats.video ? '视频' : null].filter(Boolean).join(' · ');
++  const activeParts = (draft.lessons ?? []).flatMap(l => l.parts.filter(p => p.status !== 'skipped'));
++  const pct = activeParts.length ? Math.round((activeParts.filter(p => p.status === 'done').length / activeParts.length) * 100) : 0;
++  const st = DRAFT_STATUS_REGISTRY[draft.status];
 +  const failedParts = (draft.lessons ?? []).flatMap(l => l.parts.filter(p => p.status === 'failed').map(p => ({ lesson: l, part: p })));
 +
 +  return (
 +    <div className="lc-root lc-scroll h-full" data-lc-ready={`draft-${draft.status}`}>
-+      <div className="lc-col pb-16">
-+        <div className="flex items-center gap-2 pt-2 t-s t-mute">
-+          <Link to="/tutorial-agent" className="lc-link" data-lc="back-agent"><ChevronLeft size={16} />教程智能体</Link><span>/</span><span>草稿</span>
++      <div className="lc-stage">
++        <div className="lc-col lc-hero" style={{ alignItems: 'center' }}>
++          <div className="lc-hero-object" style={{ width: 168 }}>
++            <Cover title={draft.title} kicker={draft.templateName} lessons={outline.length} templateId={draft.templateId} size="l" />
++          </div>
++          <div className="min-w-0 flex-1">
++            <div className="flex items-center gap-2 t-s t-mute">
++              <Link to="/tutorial-agent" className="lc-link" data-lc="back-agent"><ChevronLeft size={16} />教程智能体</Link><span>/</span><span>草稿</span>
++            </div>
++            <h1 className="t-xl mt-2">{draft.title}</h1>
++            <p className="t-mute mt-2">{draft.templateName} · {draft.sources.length} 份资料 · {formatsText}</p>
++            <ol className="lc-stepper mt-6" aria-label="制作进度" data-lc="author-steps">
++              {AUTHOR_STEPS.map((x, i) => (
++                <li key={x.key} className="lc-step" data-state={i < at ? 'done' : i === at ? 'current' : 'todo'}>
++                  <i className="lc-num">{i < at ? <Check size={14} strokeWidth={3} /> : i + 1}</i><span>{x.label}</span>
++                </li>
++              ))}
++              <li className="lc-step-chip"><span className="lc-chip" data-tone={st.tone}>{st.label}</span></li>
++            </ol>
++          </div>
 +        </div>
-+        <h1 className="t-xl mt-4">{draft.title}</h1>
-+        <div className="mt-4">
-+          <ol className="lc-steps-mini" aria-label="制作进度" data-lc="author-steps">
-+            {AUTHOR_STEPS.map((s, i) => (
-+              <li key={s.key} className="lc-step" data-state={i < at ? 'done' : i === at ? 'current' : 'todo'}><i />{s.label}</li>
-+            ))}
-+          </ol>
-+        </div>
-+        <p className="t-mute mt-2">{draft.templateName} · {draft.sources.length} 份资料 · {formatsText}</p>
-+        {error && <p className="mt-4 pl-3" style={{ borderLeft: '2px solid var(--fail)', color: 'var(--fail)' }} role="alert">{error}。草稿已保存，可以再试一次。</p>}
++      </div>
++
++      <div className="lc-col pb-6">
++        {error && <p className="mt-6 lc-alert" role="alert">{error}。草稿已保存，可以再试一次。</p>}
 +
 +        {draft.status === 'outlining' && draft.run && (
-+          <section className="lc-sec">
-+            <RunConsole run={draft.run} title="智能体正在按资料拟大纲" lines={draft.outline.map(l => ({ tag: '课', text: l.title }))} />
++          <section className="lc-sec-open" aria-label="正在拟大纲">
++            <div className="lc-paper p-6 max-md:p-4"><RunConsole run={draft.run} title="智能体正在按资料拟大纲" lines={draft.outline.map(l => ({ tag: '课', text: l.title }))} /></div>
++            <div className="lc-ocard-grid mt-6">
++              {draft.outline.map((l, i) => (
++                <div key={l.id} className="lc-paper lc-ocard-mini lc-in"><span className="lc-badge lc-num">{i + 1}</span><span className="t-strong min-w-0 truncate">{l.title}</span></div>
++              ))}
++              <div className="lc-ocard-mini lc-ocard-ghost"><span className="lc-badge lc-num">{draft.outline.length + 1}</span><span className="t-s t-mute">正在拟下一课…</span></div>
++            </div>
 +          </section>
 +        )}
 +
 +        {draft.status === 'outline' && (
-+          <section className="lc-sec" aria-label="大纲">
++          <section className="lc-sec-open" aria-label="大纲">
 +            <div className="flex items-baseline justify-between gap-4 flex-wrap">
 +              <h2 className="t-l">大纲</h2>
-+              <span className="t-s t-mute lc-num">{outline.length} 课 · {stepsTotal} 步 · 课名可以直接改</span>
++              <span className="t-s t-mute lc-num">{outline.length} 课 · {stepsTotal} 步</span>
 +            </div>
-+            <p className="t-mute mt-2">智能体按你给的资料拟了下面的课程。改课名、调顺序、删掉不要的课，满意后再生成。</p>
-+            <ol className="lc-outline mt-6" data-lc="outline">
++            <p className="t-mute mt-2">智能体按你给的资料拟了下面的课程。课名可以直接改，也可以调顺序、删掉不要的课，满意后再生成。</p>
++            <ol className="lc-ocard-list mt-6" data-lc="outline">
 +              {outline.map((l, i) => (
-+                <li key={l.id} className="lc-outline-edit" data-lesson-outline={l.id}>
-+                  <span className="lc-outline-no pt-3">{String(i + 1).padStart(2, '0')}</span>
++                <li key={l.id} className="lc-paper lc-ocard" data-lesson-outline={l.id}>
++                  <span className="lc-badge lc-num" data-size="l">{i + 1}</span>
 +                  <div className="min-w-0">
 +                    <input className="lc-edit" value={l.title} aria-label={`第 ${i + 1} 课课名`} onChange={e => edit(o => o.map(x => (x.id === l.id ? { ...x, title: e.target.value } : x)))} data-lc="outline-title" />
 +                    <p className="t-s t-mute">{l.goal}</p>
-+                    <p className="t-s t-mute mt-1">跟着做：{l.stepTitles.join(' → ')}</p>
++                    <ol className="lc-step-chips mt-3" aria-label="跟着做的步骤">
++                      {l.stepTitles.map((x, j) => <li key={x + j}><b className="lc-num">{j + 1}</b>{x}</li>)}
++                    </ol>
 +                  </div>
-+                  <div className="flex items-start">
++                  <div className="flex items-start lc-ocard-tools">
 +                    <button type="button" className="lc-tool" aria-label="上移" disabled={i === 0} onClick={() => move(i, -1)}><ArrowUp size={16} /></button>
 +                    <button type="button" className="lc-tool" aria-label="下移" disabled={i === outline.length - 1} onClick={() => move(i, 1)}><ArrowDown size={16} /></button>
 +                    <button type="button" className="lc-tool" aria-label={`删除第 ${i + 1} 课`} disabled={outline.length <= 1} onClick={() => edit(o => o.filter(x => x.id !== l.id))} data-lc="outline-delete"><Trash2 size={16} /></button>
 +                  </div>
 +                </li>
 +              ))}
++              <li><button type="button" className="lc-ocard-add" onClick={() => edit(o => [...o, { id: `new-${Date.now()}`, title: '新的一课', goal: '生成时由智能体按资料补全', stepTitles: ['生成时补全'] }])}><Plus size={16} />加一课</button></li>
 +            </ol>
-+            <div className="mt-4"><Act tone="ghost" onClick={() => edit(o => [...o, { id: `new-${Date.now()}`, title: '新的一课', goal: '生成时由智能体按资料补全', stepTitles: ['生成时补全'] }])}><Plus size={16} />加一课</Act></div>
-+            <div className="lc-sec flex items-center gap-4 flex-wrap">
-+              <Act tone="primary" disabled={busy || !outline.length} data-lc="generate" onClick={() => void act(async () => {
-+                if (dirty) { const saved = await saveOutline(draft.id, outline); if (!saved.success) return saved; }
-+                return generateDraft(draft.id);
-+              })}>{busy ? <Busy /> : null}按这个大纲生成<ArrowRight size={16} /></Act>
-+              <span className="t-s t-mute">{dirty ? '改动会先保存再生成' : `预计约 ${draft.formats.video ? '1–2 小时（视频耗时最长）' : '5 分钟'}，可以离开，回来接着看`}</span>
++          </section>
++        )}
++
++        {draft.status === 'published' && draft.courseId && (
++          <section className="lc-sec-open" aria-label="学习情况" data-lc="published">
++            <h2 className="t-l">学习情况</h2>
++            <div className="lc-stats-grid mt-6">
++              {[['在学', `${draft.stats?.learners ?? 0}`, '人'], ['学完', `${draft.stats?.finished ?? 0}`, '人'], ['最常卡在', draft.stats?.stuckAt ?? '还没有数据', '']].map(([k, v, u]) => (
++                <div key={k} className="lc-paper lc-stat"><span className="t-s t-mute">{k}</span>{u ? <span className="lc-stat-v lc-num">{v}<span className="t-m t-mute"> {u}</span></span> : <span className="t-l lc-stat-text">{v}</span>}</div>
++              ))}
 +            </div>
++            {draft.stats?.lessonFinished && (
++              <div className="lc-paper mt-4 p-6 max-md:p-4">
++                <div className="flex items-baseline justify-between gap-4 flex-wrap"><span className="t-strong">每课学完人数</span><span className="t-xs t-faint">标橙的那一课掉的人最多，先改它</span></div>
++                <FinishBars counts={draft.stats.lessonFinished} learners={draft.stats.learners} titles={outline.map(l => l.title)} />
++              </div>
++            )}
 +          </section>
 +        )}
 +
 +        {(draft.status === 'generating' || draft.status === 'ready' || draft.status === 'published') && (
-+          <section className="lc-sec" aria-label="生成进度">
-+            {draft.status === 'generating' && draft.run && <RunConsole run={draft.run} title="智能体正在逐课生成教材" />}
-+            {draft.status !== 'generating' && (
-+              <div className="flex items-baseline justify-between gap-4 flex-wrap">
-+                <h2 className="t-l">{draft.status === 'published' ? '已发布' : '教材已生成'}</h2>
-+                <span className="t-s t-mute lc-num">{outline.length} 课 · {stepsTotal} 步</span>
++          <section className="lc-sec-open" aria-label="生成进度">
++            <div className="flex items-baseline justify-between gap-4 flex-wrap">
++              <h2 className="t-l">{draft.status === 'generating' ? '正在生成教材' : draft.status === 'published' ? '已发布的教材' : '教材已生成'}</h2>
++              <span className="t-s t-mute lc-num">{outline.length} 课 · {stepsTotal} 步</span>
++            </div>
++            {draft.status === 'generating' && (
++              <div className="lc-paper lc-overall mt-6">
++                <div className="lc-overall-head"><span className="lc-stat-v lc-num">{pct}<span className="t-m t-mute">%</span></span><div className="lc-progress flex-1" aria-hidden><i style={{ width: `${pct}%` }} data-tone="hi" /></div></div>
++                {draft.run && <RunConsole run={draft.run} title="智能体正在逐课生成教材" />}
 +              </div>
 +            )}
-+            <ol className="lc-outline mt-6" data-lc="lesson-progress">
++            <ol className="lc-board mt-6" data-lc="lesson-progress">
 +              {(draft.lessons ?? []).map((l, i) => (
-+                <li key={l.lessonId}>
-+                  <div className="lc-outline-row lc-gen-row" data-status={l.status === 'done' ? 'done' : undefined} data-gen={l.status}>
-+                    <span className="lc-outline-dot" style={l.status === 'running' ? { background: 'var(--hi)' } : l.status === 'failed' ? { background: 'var(--fail)' } : undefined} />
-+                    <span className="lc-outline-no">{String(i + 1).padStart(2, '0')}</span>
-+                    <span className="min-w-0 truncate">{l.title}</span>
-+                    <span className="flex gap-4 flex-wrap justify-end">
-+                      {l.parts.map(p => <span key={p.kind} className="lc-part" data-status={p.status} title={p.detail}><i />{PART_REGISTRY[p.kind].label}{p.status === 'skipped' ? ' · 未选' : ''}</span>)}
-+                    </span>
++                <li key={l.lessonId} className="lc-paper lc-gen-card" data-status={l.status === 'done' ? 'done' : undefined} data-gen={l.status}>
++                  <div className="flex items-center gap-3 min-w-0">
++                    <span className="lc-badge lc-num" data-state={l.status}>{l.status === 'done' ? <Check size={14} strokeWidth={3} /> : i + 1}</span>
++                    <span className="t-strong min-w-0 flex-1 truncate">{l.title}</span>
++                  </div>
++                  <div className="lc-tiles" data-visual>
++                    {l.parts.map(p => {
++                      const Icon = PART_REGISTRY[p.kind].icon;
++                      return (
++                        <div key={p.kind} className="lc-part" data-status={p.status} title={p.detail}>
++                          <span className="lc-part-icon">{p.status === 'done' ? <Check size={16} strokeWidth={2.5} /> : p.status === 'failed' ? <X size={16} strokeWidth={2.5} /> : <Icon size={16} />}</span>
++                          <span className="min-w-0"><span className="block t-s truncate">{PART_REGISTRY[p.kind].label}</span><span className="block t-xs t-faint">{{ done: '完成', running: '生成中', waiting: '等待', failed: '没生成出来', skipped: '未选' }[p.status]}</span></span>
++                        </div>
++                      );
++                    })}
 +                  </div>
 +                </li>
 +              ))}
 +            </ol>
 +            {failedParts.map(({ lesson, part }) => (
-+              <div key={`${lesson.lessonId}-${part.kind}`} className="mt-4 pl-3 flex flex-col items-start gap-3" style={{ borderLeft: '2px solid var(--fail)' }} data-lc="part-failed">
-+                <p className="min-w-0 flex-1"><span className="t-strong">「{lesson.title}」的{PART_REGISTRY[part.kind].label}没有生成出来。</span><span className="t-mute">{part.detail} 其余内容已保存，只重做这一项。</span></p>
++              <div key={`${lesson.lessonId}-${part.kind}`} className="lc-paper lc-fail-card mt-4" data-lc="part-failed">
++                <p><span className="t-strong">「{lesson.title}」的{PART_REGISTRY[part.kind].label}没有生成出来。</span><span className="t-mute">{part.detail} 其余内容已保存，只重做这一项。</span></p>
 +                <Act disabled={busy} onClick={() => void act(() => retryLessonPart(draft.id, lesson.lessonId, part.kind))} data-lc="retry-part"><RotateCcw size={16} />重做这一项</Act>
 +              </div>
 +            ))}
 +          </section>
 +        )}
-+
-+        {draft.status === 'ready' && draft.courseId && (
-+          <section className="lc-sec flex items-center gap-3 flex-wrap" aria-label="发布">
-+            <Act onClick={() => navigate(`/learning-center/courses/${encodeURIComponent(draft.courseId!)}?preview=1`)} data-lc="preview"><Eye size={16} />先预览</Act>
-+            <Act tone="primary" disabled={busy || failedParts.length > 0} onClick={() => void act(() => publishDraft(draft.id))} data-lc="publish">{busy ? <Busy /> : <Send size={16} />}发布到学习中心</Act>
-+            <span className="t-s t-mute">{failedParts.length ? '还有内容没生成出来，重做后才能发布' : '发布后全员可在学习中心学习；之后改了可以再发布'}</span>
-+          </section>
-+        )}
-+
-+        {draft.status === 'published' && draft.courseId && (
-+          <section className="lc-sec" aria-label="学习情况" data-lc="published">
-+            <h2 className="t-l">学习情况</h2>
-+            <dl className="grid mt-6" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', borderTop: '1px solid var(--line)', borderBottom: '1px solid var(--line)' }}>
-+              {[['在学', `${draft.stats?.learners ?? 0} 人`], ['学完', `${draft.stats?.finished ?? 0} 人`], ['最常卡在', draft.stats?.stuckAt ?? '还没有数据']].map(([k, v], i) => (
-+                <div key={k} className="py-5" style={{ paddingLeft: i ? 24 : 0, borderLeft: i ? '1px solid var(--line)' : undefined }}><dt className="t-s t-mute">{k}</dt><dd className="t-l lc-num mt-1">{v}</dd></div>
-+              ))}
-+            </dl>
-+            <div className="mt-6 flex items-center gap-3 flex-wrap">
-+              <Act tone="primary" onClick={() => navigate(`/learning-center/courses/${encodeURIComponent(draft.courseId!)}`)} data-lc="open-published"><Check size={16} />在学习中心打开</Act>
-+              <span className="t-s t-mute">发布于 {draft.publishedAt}</span>
-+            </div>
-+          </section>
-+        )}
 +      </div>
++
++      {draft.status === 'outline' && (
++        <div className="lc-actionbar">
++          <span className="t-s t-mute min-w-0 flex-1">{dirty ? '改动会先保存再生成' : `预计约 ${draft.formats.video ? '1–2 小时（视频耗时最长）' : '5 分钟'}，可以离开，回来接着看`}</span>
++          <Act tone="primary" disabled={busy || !outline.length} data-lc="generate" onClick={() => void act(async () => {
++            if (dirty) { const saved = await saveOutline(draft.id, outline); if (!saved.success) return saved; }
++            return generateDraft(draft.id);
++          })}>{busy ? <Busy /> : null}按这个大纲生成<ArrowRight size={16} /></Act>
++        </div>
++      )}
++      {draft.status === 'ready' && draft.courseId && (
++        <div className="lc-actionbar" aria-label="发布">
++          <span className="t-s t-mute min-w-0 flex-1">{failedParts.length ? '还有内容没生成出来，重做后才能发布' : '先预览学员看到的样子；发布后全员可在学习中心学习'}</span>
++          <Act onClick={() => navigate(`/learning-center/courses/${encodeURIComponent(draft.courseId!)}?preview=1`)} data-lc="preview"><Eye size={16} />先预览</Act>
++          <Act tone="primary" disabled={busy || failedParts.length > 0} onClick={() => void act(() => publishDraft(draft.id))} data-lc="publish">{busy ? <Busy /> : <Send size={16} />}发布到学习中心</Act>
++        </div>
++      )}
++      {draft.status === 'published' && draft.courseId && (
++        <div className="lc-actionbar">
++          <span className="t-s t-mute min-w-0 flex-1">发布于 {draft.publishedAt}</span>
++          <Act tone="primary" onClick={() => navigate(`/learning-center/courses/${encodeURIComponent(draft.courseId!)}`)} data-lc="open-published"><Check size={16} />在学习中心打开</Act>
++        </div>
++      )}
++      <div style={{ height: 24 }} />
 +    </div>
 +  );
 +}
@@ -1661,7 +2016,7 @@ diff --git a/prd-admin/src/pages/learning-course/types.ts b/prd-admin/src/pages/
 new file mode 100644
 --- /dev/null
 +++ b/prd-admin/src/pages/learning-course/types.ts
-@@ -0,0 +1,192 @@
+@@ -0,0 +1,197 @@
 +/* 课程与练习的数据契约（与 services/real/learningCourses.ts 的接口一一对应）。
 + * 业务判定（练习的对错、复测结果、经验值）全部由服务端给出，前端只展示。 */
 +
@@ -1683,7 +2038,7 @@ new file mode 100644
 +  coverUrl?: string;
 +  progress: { lessonsDone: number; stepsDone: number; stepsTotal: number; nextLessonId?: string; nextLessonTitle?: string };
 +  /** 由教程智能体生成时的作者与模板 */
-+  origin?: { author: string; template: string };
++  origin?: { author: string; template: string; templateId: string };
 +}
 +
 +export interface VideoChapter { atSec: number; title: string }
@@ -1746,7 +2101,7 @@ new file mode 100644
 +  wip?: boolean;
 +  outcomes: string[];
 +  lessons: Lesson[];
-+  origin?: { author: string; template: string };
++  origin?: { author: string; template: string; templateId: string };
 +  /** 发布前预览 */
 +  draftId?: string;
 +}
@@ -1762,6 +2117,8 @@ new file mode 100644
 +  expected: string;
 +  /** 给智能体的话：学员一键复制，粘贴给自己的智能体代劳；花括号里是要替换的内容 */
 +  agentPrompt?: string;
++  /** 「做完应该看到」的示意画面：智能体按这一步生成，作者可换成真实截图 */
++  expectedImage?: string;
 +}
 +
 +export type RunStageStatus = 'waiting' | 'running' | 'done' | 'failed';
@@ -1795,6 +2152,8 @@ new file mode 100644
 +  summary: string;
 +  /** 一句话说明结构，例如「3–5 课，每课：说明 + 跟着做 5–8 步」 */
 +  structure: string;
++  /** 典型形状：几课、每课几步，模板卡用它画结构示意 */
++  shape: { lessons: number; steps: number };
 +}
 +
 +export interface TutorialSource {
@@ -1839,13 +2198,14 @@ new file mode 100644
 +  /** 生成完成后可预览、发布后可学习的课程 */
 +  courseId?: string;
 +  publishedAt?: string;
-+  stats?: { learners: number; finished: number; stuckAt?: string };
++  stats?: { learners: number; finished: number; stuckAt?: string; /** 每课学完的人数，按课序 */ lessonFinished?: number[] };
 +}
 +
 +export interface TutorialListItem {
 +  id: string;
 +  title: string;
 +  templateName: string;
++  templateId: string;
 +  status: TutorialDraft['status'];
 +  lessonCount: number;
 +  updatedAt: string;
@@ -1916,6 +2276,63 @@ new file mode 100644
 +          })}
 +        </div>
 +      </div>
++    </div>
++  );
++}
+diff --git a/prd-admin/src/pages/learning-course/visuals.tsx b/prd-admin/src/pages/learning-course/visuals.tsx
+new file mode 100644
+--- /dev/null
++++ b/prd-admin/src/pages/learning-course/visuals.tsx
+@@ -0,0 +1,52 @@
++import { BookOpenCheck } from 'lucide-react';
++import { toneOf } from './registry';
++
++/* 画面部件：让一份教程、一个模板、一组学习数据以「实物」出现，而不是一行字。
++ * 颜色只取 tokens.css 变量；data-visual 供层次审计识别为画面。 */
++
++/** 教程封面：书脊 + 封面色 + 标题与课数，像一本放在桌上的小册子 */
++export function Cover({ title, kicker, lessons, templateId, size = 'm', tilt = 0 }: {
++  title: string; kicker: string; lessons: number; templateId?: string; size?: 's' | 'm' | 'l'; tilt?: number;
++}) {
++  return (
++    <div className="lc-cover" data-size={size} data-visual style={{ ['--cv' as string]: toneOf(templateId), transform: tilt ? `rotate(${tilt}deg)` : undefined }} aria-hidden>
++      <i className="lc-cover-spine" />
++      <div className="lc-cover-body">
++        <span className="lc-cover-kicker">{kicker}</span>
++        <strong className="lc-cover-title">{title}</strong>
++        <span className="lc-cover-foot"><span className="lc-num">{lessons} 课</span><span className="lc-cover-mark"><BookOpenCheck size={size === 's' ? 12 : 16} /></span></span>
++      </div>
++    </div>
++  );
++}
++
++/** 模板结构示意：几课 × 每课几步，一眼看出这个模板生成的教程是什么形状 */
++export function TemplateShape({ lessons, steps, templateId }: { lessons: number; steps: number; templateId: string }) {
++  return (
++    <div className="lc-shape" data-visual style={{ ['--cv' as string]: toneOf(templateId) }} aria-hidden>
++      {Array.from({ length: lessons }, (_, i) => (
++        <div key={i} className="lc-shape-lesson">
++          <i className="lc-shape-head" />
++          <div className="lc-shape-steps">{Array.from({ length: steps }, (_, j) => <i key={j} />)}</div>
++        </div>
++      ))}
++    </div>
++  );
++}
++
++/** 每课学完人数：柱子越矮学完的人越少；掉得最多的那一课标出来 */
++export function FinishBars({ counts, learners, titles }: { counts: number[]; learners: number; titles: string[] }) {
++  const drops = counts.map((c, i) => (i === 0 ? learners - c : counts[i - 1] - c));
++  const worst = learners > 0 ? drops.indexOf(Math.max(...drops)) : -1;
++  return (
++    <div className="lc-bars" data-visual role="img" aria-label={`每课学完人数：${counts.map((c, i) => `第 ${i + 1} 课 ${c} 人`).join('，')}`}>
++      {counts.map((c, i) => (
++        <div key={i} className="lc-bar" data-worst={i === worst && drops[i] > 0} title={titles[i]}>
++          <span className="lc-bar-n lc-num">{c}</span>
++          <span className="lc-bar-col"><i style={{ height: `${learners ? Math.max(4, (c / learners) * 100) : 4}%` }} /></span>
++          <span className="lc-bar-x lc-num">第 {i + 1} 课</span>
++        </div>
++      ))}
 +    </div>
 +  );
 +}

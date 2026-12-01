@@ -1,6 +1,7 @@
 /* 演示数据（只用于原型，不进源码差异；同一份导出到 设计文档/演示数据.json，实现取证共用）。
  * 课程与教程草稿都是虚构示例，只在模拟服务端使用。 */
 import type { Course, CourseSummary, OutlineLesson, TutorialStep, TutorialTemplate } from '@/pages/learning-course/types';
+import { stepShots } from './stepShots';
 import reviewVideo from './assets/lesson-review.webm';
 import reviewPoster from './assets/lesson-review-poster.webp';
 import loopVideo from './assets/lesson-loop.webm';
@@ -31,13 +32,13 @@ const pdf = (lessonRange: [number, number]) => ({ title: '自动化测试实践 
 const at = (i: number) => Math.round(i * 4.4 * 10) / 10;
 
 export function initialCourse(): Course {
-  return {
+  const c: Course = {
     id: COURSE_ID,
     title: '自动化测试实践',
     subtitle: '用 Agent 做代码评审、视觉验收、单元测试与联合测试，发现问题后修复、复测、交付',
     wip: true,
     outcomes: ['给 Agent 足够的上下文，让意见带证据', '分清真问题与误报', '用同一组输入复测证明修好了', '写出三段式交付说明'],
-    origin: { author: '周妍', template: '实战演练' },
+    origin: { author: '周妍', template: '实战演练', templateId: 'tpl-practice' },
     lessons: [
       {
         id: 'l1', index: 1, title: '代码评审：让 Agent 先读懂改动，再下结论', minutes: 18, status: 'current', stepsDone: [], steps: [
@@ -172,6 +173,7 @@ export function initialCourse(): Course {
       },
     ],
   };
+  return { ...c, lessons: c.lessons.map(l => ({ ...l, steps: l.steps.map(st => ({ ...st, expectedImage: stepShots[st.id] })) })) };
 }
 
 export function summaryOf(course: Course): CourseSummary {
@@ -187,10 +189,10 @@ export function summaryOf(course: Course): CourseSummary {
 /* ---------------- 教程智能体 ---------------- */
 
 export const templates: TutorialTemplate[] = [
-  { id: 'tpl-onboarding', name: '上手教程', summary: '让新人从零把一件事做成，适合工具、系统、流程的入门', structure: '3–5 课 · 每课 3–5 步' },
-  { id: 'tpl-practice', name: '实战演练', summary: '围绕一个真实任务，从准备到交付走一遍完整闭环', structure: '4–6 课 · 每课 3–6 步' },
-  { id: 'tpl-training', name: '培训课程', summary: '讲清概念与规则，每课配一个小练习巩固', structure: '5–8 课 · 每课 2–3 步' },
-  { id: 'tpl-manual', name: '操作手册', summary: '按场景查用的分步手册，不追求顺序学完', structure: '按场景分课 · 每课 4–8 步' },
+  { id: 'tpl-onboarding', name: '上手教程', summary: '让新人从零把一件事做成，适合工具、系统、流程的入门', structure: '3–5 课 · 每课 3–5 步', shape: { lessons: 4, steps: 4 } },
+  { id: 'tpl-practice', name: '实战演练', summary: '围绕一个真实任务，从准备到交付走一遍完整闭环', structure: '4–6 课 · 每课 3–6 步', shape: { lessons: 5, steps: 5 } },
+  { id: 'tpl-training', name: '培训课程', summary: '讲清概念与规则，每课配一个小练习巩固', structure: '5–8 课 · 每课 2–3 步', shape: { lessons: 6, steps: 2 } },
+  { id: 'tpl-manual', name: '操作手册', summary: '按场景查用的分步手册，不追求顺序学完', structure: '按场景分课 · 每课 4–8 步', shape: { lessons: 3, steps: 6 } },
 ];
 
 export const sourceLibrary = {
@@ -232,7 +234,7 @@ const kbSteps: Record<string, TutorialStep[]> = {
 export function kbCourse(): Course {
   return {
     id: 'kb-team-docs', title: '新同事用 MAP 知识库整理团队文档', subtitle: '建库、上传整理、让人找得到、分享收反馈，四课跟着做', wip: false,
-    outcomes: [], origin: { author: '林知夏', template: '上手教程' }, draftId: 'draft-onboard',
+    outcomes: [], origin: { author: '林知夏', template: '上手教程', templateId: 'tpl-onboarding' }, draftId: 'draft-onboard',
     lessons: kbOutline.map((o, i) => ({
       id: o.id, index: i + 1, title: o.title, summary: o.goal + '。', keyPoints: o.stepTitles, minutes: 8 + i * 2, status: i === 0 ? 'current' : 'todo',
       missingReason: { video: '作者没有选择生成视频' },
@@ -242,7 +244,7 @@ export function kbCourse(): Course {
         { type: 'p', text: i === 1 ? '一条讲一件事、标题写成问题，同事搜的时候用自己的话也能搜到。' : i === 2 ? '找不到的知识等于不存在。标签按业务对象定，目录最多两层，搜索才稳定。' : i === 3 ? '知识库要被用起来才会越来越好，「没帮助」就是最直接的改进清单。' : '名称和范围定清楚，后面的人才知道什么该放进来。' },
         { type: 'callout', tone: 'tip', title: '可以让智能体代劳', text: '下面「跟着做」里带「给智能体的话」的步骤，复制给你常用的智能体即可。' },
       ] } },
-      steps: kbSteps[o.id], stepsDone: [],
+      steps: kbSteps[o.id].map(s => ({ ...s, expectedImage: stepShots[s.id] })), stepsDone: [],
     })),
   };
 }

@@ -19,7 +19,7 @@ export interface CourseSummary {
   coverUrl?: string;
   progress: { lessonsDone: number; stepsDone: number; stepsTotal: number; nextLessonId?: string; nextLessonTitle?: string };
   /** 由教程智能体生成时的作者与模板 */
-  origin?: { author: string; template: string };
+  origin?: { author: string; template: string; templateId: string };
 }
 
 export interface VideoChapter { atSec: number; title: string }
@@ -82,7 +82,7 @@ export interface Course {
   wip?: boolean;
   outcomes: string[];
   lessons: Lesson[];
-  origin?: { author: string; template: string };
+  origin?: { author: string; template: string; templateId: string };
   /** 发布前预览 */
   draftId?: string;
 }
@@ -98,6 +98,8 @@ export interface TutorialStep {
   expected: string;
   /** 给智能体的话：学员一键复制，粘贴给自己的智能体代劳；花括号里是要替换的内容 */
   agentPrompt?: string;
+  /** 「做完应该看到」的示意画面：智能体按这一步生成，作者可换成真实截图 */
+  expectedImage?: string;
 }
 
 export type RunStageStatus = 'waiting' | 'running' | 'done' | 'failed';
@@ -131,6 +133,8 @@ export interface TutorialTemplate {
   summary: string;
   /** 一句话说明结构，例如「3–5 课，每课：说明 + 跟着做 5–8 步」 */
   structure: string;
+  /** 典型形状：几课、每课几步，模板卡用它画结构示意 */
+  shape: { lessons: number; steps: number };
 }
 
 export interface TutorialSource {
@@ -175,13 +179,14 @@ export interface TutorialDraft {
   /** 生成完成后可预览、发布后可学习的课程 */
   courseId?: string;
   publishedAt?: string;
-  stats?: { learners: number; finished: number; stuckAt?: string };
+  stats?: { learners: number; finished: number; stuckAt?: string; /** 每课学完的人数，按课序 */ lessonFinished?: number[] };
 }
 
 export interface TutorialListItem {
   id: string;
   title: string;
   templateName: string;
+  templateId: string;
   status: TutorialDraft['status'];
   lessonCount: number;
   updatedAt: string;

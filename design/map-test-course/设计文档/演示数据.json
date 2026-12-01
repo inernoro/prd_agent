@@ -5,25 +5,41 @@
    "id": "tpl-onboarding",
    "name": "上手教程",
    "summary": "让新人从零把一件事做成，适合工具、系统、流程的入门",
-   "structure": "3–5 课 · 每课 3–5 步"
+   "structure": "3–5 课 · 每课 3–5 步",
+   "shape": {
+    "lessons": 4,
+    "steps": 4
+   }
   },
   {
    "id": "tpl-practice",
    "name": "实战演练",
    "summary": "围绕一个真实任务，从准备到交付走一遍完整闭环",
-   "structure": "4–6 课 · 每课 3–6 步"
+   "structure": "4–6 课 · 每课 3–6 步",
+   "shape": {
+    "lessons": 5,
+    "steps": 5
+   }
   },
   {
    "id": "tpl-training",
    "name": "培训课程",
    "summary": "讲清概念与规则，每课配一个小练习巩固",
-   "structure": "5–8 课 · 每课 2–3 步"
+   "structure": "5–8 课 · 每课 2–3 步",
+   "shape": {
+    "lessons": 6,
+    "steps": 2
+   }
   },
   {
    "id": "tpl-manual",
    "name": "操作手册",
    "summary": "按场景查用的分步手册，不追求顺序学完",
-   "structure": "按场景分课 · 每课 4–8 步"
+   "structure": "按场景分课 · 每课 4–8 步",
+   "shape": {
+    "lessons": 3,
+    "steps": 6
+   }
   }
  ],
  "sources": {
@@ -265,7 +281,14 @@
    "stats": {
     "learners": 12,
     "finished": 5,
-    "stuckAt": "第 2 课第 2 步"
+    "stuckAt": "第 2 课第 2 步",
+    "lessonFinished": [
+     11,
+     6,
+     6,
+     5,
+     5
+    ]
    }
   }
  ],
@@ -283,7 +306,8 @@
    ],
    "origin": {
     "author": "周妍",
-    "template": "实战演练"
+    "template": "实战演练",
+    "templateId": "tpl-practice"
    },
    "lessons": [
     {
@@ -298,27 +322,31 @@
        "id": "l1s1",
        "title": "找到要评审的改动",
        "instruction": "打开这次要评审的改动（合并请求链接或改动说明），用一句话写下它要解决的需求。",
-       "expected": "手上有两样东西：改动链接、一句话需求。"
+       "expected": "手上有两样东西：改动链接、一句话需求。",
+       "expectedImage": "src/assets/steps/l1s1.webp"
       },
       {
        "id": "l1s2",
        "title": "让智能体评审",
        "instruction": "把下面这段话复制给你的智能体，花括号换成你的链接和需求。",
        "expected": "智能体返回一份带编号的意见清单，每条都有文件、行号和能复现的输入。",
-       "agentPrompt": "请评审这个改动：{改动链接}\n需求是：{一句话需求}\n只报会让用户拿到错误结果、或让已有功能坏掉的问题。每条给出文件和行号、能复现的输入、期望与实际，按严重程度排序。没有证据的猜测不要报。"
+       "agentPrompt": "请评审这个改动：{改动链接}\n需求是：{一句话需求}\n只报会让用户拿到错误结果、或让已有功能坏掉的问题。每条给出文件和行号、能复现的输入、期望与实际，按严重程度排序。没有证据的猜测不要报。",
+       "expectedImage": "src/assets/steps/l1s2.webp"
       },
       {
        "id": "l1s3",
        "title": "逐条判断",
        "instruction": "对清单里每一条写上「采纳」或「驳回」。驳回的写一句理由，例如「函数没有共享状态，不需要加锁」。",
-       "expected": "清单每条后面都有你的结论，驳回的都有理由。"
+       "expected": "清单每条后面都有你的结论，驳回的都有理由。",
+       "expectedImage": "src/assets/steps/l1s3.webp"
       },
       {
        "id": "l1s4",
        "title": "让智能体修复并复测",
        "instruction": "把采纳的几条交给智能体修复，并让它用同一组输入重跑测试。",
        "expected": "智能体说明改了哪几处，测试全部通过。",
-       "agentPrompt": "请修复下面这几条意见：{采纳的意见编号和内容}\n只改这几处，不要顺手改别的。改完后用同一组输入重跑相关测试，告诉我改了哪些文件、测试结果如何。"
+       "agentPrompt": "请修复下面这几条意见：{采纳的意见编号和内容}\n只改这几处，不要顺手改别的。改完后用同一组输入重跑相关测试，告诉我改了哪些文件、测试结果如何。",
+       "expectedImage": "src/assets/steps/l1s4.webp"
       }
      ],
      "keyPoints": [
@@ -506,20 +534,23 @@
        "id": "l2s1",
        "title": "截两张图",
        "instruction": "用同一份演示数据，在改动前和改动后的页面各截一张图；浅色和深色主题各来一组。",
-       "expected": "有四张图：改动前后 × 浅色深色。"
+       "expected": "有四张图：改动前后 × 浅色深色。",
+       "expectedImage": "src/assets/steps/l2s1.webp"
       },
       {
        "id": "l2s2",
        "title": "让智能体对照",
        "instruction": "把两张图交给智能体，请它列出差异。",
        "expected": "一份差异清单，每条写明位置和看到了什么。",
-       "agentPrompt": "这是同一个页面改动前（第一张）和改动后（第二张）的截图。请逐处列出两者的差异，每条写明位置、改动前是什么、改动后是什么，并判断是否影响用户使用（文字截断、遮挡、对比度不足算影响）。"
+       "agentPrompt": "这是同一个页面改动前（第一张）和改动后（第二张）的截图。请逐处列出两者的差异，每条写明位置、改动前是什么、改动后是什么，并判断是否影响用户使用（文字截断、遮挡、对比度不足算影响）。",
+       "expectedImage": "src/assets/steps/l2s2.webp"
       },
       {
        "id": "l2s3",
        "title": "判断哪些是缺陷",
        "instruction": "在清单上标出缺陷和「在容差内」。1px 左右的阴影或间距偏差算容差内。",
-       "expected": "缺陷都有标记，容差内的写了理由。"
+       "expected": "缺陷都有标记，容差内的写了理由。",
+       "expectedImage": "src/assets/steps/l2s3.webp"
       }
      ],
      "keyPoints": [
@@ -627,20 +658,23 @@
        "title": "让智能体写测试",
        "instruction": "把被测的功能说明交给智能体，请它补测试。",
        "expected": "智能体给出几条测试，每条写明测什么。",
-       "agentPrompt": "请为 {功能名称} 补单元测试，覆盖：{要覆盖的情况}。每条测试先在旧代码上失败、修复后通过；不要依赖当前时间和随机数。"
+       "agentPrompt": "请为 {功能名称} 补单元测试，覆盖：{要覆盖的情况}。每条测试先在旧代码上失败、修复后通过；不要依赖当前时间和随机数。",
+       "expectedImage": "src/assets/steps/l3s1.webp"
       },
       {
        "id": "l3s2",
        "title": "删掉会时好时坏的测试",
        "instruction": "逐条看测试：只要它的结果会随日期、随机数或执行顺序变化，就删掉。",
-       "expected": "留下的每条测试，失败时都能说明代码坏了。"
+       "expected": "留下的每条测试，失败时都能说明代码坏了。",
+       "expectedImage": "src/assets/steps/l3s2.webp"
       },
       {
        "id": "l3s3",
        "title": "跑一遍",
        "instruction": "让智能体把测试跑三遍。",
        "expected": "三遍结果一致，全部通过。",
-       "agentPrompt": "请把刚才保留的测试连续运行三次，告诉我每次的结果。如果有任何一次结果不同，指出是哪条测试。"
+       "agentPrompt": "请把刚才保留的测试连续运行三次，告诉我每次的结果。如果有任何一次结果不同，指出是哪条测试。",
+       "expectedImage": "src/assets/steps/l3s3.webp"
       }
      ],
      "keyPoints": [
@@ -738,14 +772,16 @@
        "id": "l4s1",
        "title": "写下要串起来的链路",
        "instruction": "用一行写清用户要走的路，例如「加购 → 选券 → 下单 → 订单详情」。",
-       "expected": "有一行链路说明。"
+       "expected": "有一行链路说明。",
+       "expectedImage": "src/assets/steps/l4s1.webp"
       },
       {
        "id": "l4s2",
        "title": "让智能体在预览地址上走一遍",
        "instruction": "把链路和预览地址交给智能体，请它按真实页面走一遍并核对。",
        "expected": "智能体报告每一步页面上看到的内容，最后的金额与接口返回一致。",
-       "agentPrompt": "请在 {预览地址} 上按这条链路走一遍：{链路}。每一步告诉我页面上看到了什么；最后核对页面显示的金额是否等于接口返回的金额。不要用本地模拟数据。"
+       "agentPrompt": "请在 {预览地址} 上按这条链路走一遍：{链路}。每一步告诉我页面上看到了什么；最后核对页面显示的金额是否等于接口返回的金额。不要用本地模拟数据。",
+       "expectedImage": "src/assets/steps/l4s2.webp"
       }
      ],
      "keyPoints": [
@@ -840,20 +876,23 @@
        "id": "l5s1",
        "title": "整理改了什么",
        "instruction": "把这次采纳并修复的问题列成清单，驳回的单独列出并附理由。",
-       "expected": "两份清单：已修复、已驳回（带理由）。"
+       "expected": "两份清单：已修复、已驳回（带理由）。",
+       "expectedImage": "src/assets/steps/l5s1.webp"
       },
       {
        "id": "l5s2",
        "title": "让智能体起草交付说明",
        "instruction": "把清单和测试结果交给智能体，请它按三段式起草。",
        "expected": "一份三段式交付说明：能做什么、怎么证明、还没做到什么。",
-       "agentPrompt": "请根据下面的内容起草交付说明，分三段：现在能做什么、怎么证明（写测试数量和结果）、还没做到什么（写已知边界）。不要写「应该没问题」这类没有证据的话。\n已修复：{清单}\n已驳回：{清单和理由}\n测试结果：{结果}"
+       "agentPrompt": "请根据下面的内容起草交付说明，分三段：现在能做什么、怎么证明（写测试数量和结果）、还没做到什么（写已知边界）。不要写「应该没问题」这类没有证据的话。\n已修复：{清单}\n已驳回：{清单和理由}\n测试结果：{结果}",
+       "expectedImage": "src/assets/steps/l5s2.webp"
       },
       {
        "id": "l5s3",
        "title": "自己读一遍再交",
        "instruction": "逐句读：每一句都要能指到一条证据，指不到的删掉或挪到「还没做到」。",
-       "expected": "交付说明里每句话都有出处。"
+       "expected": "交付说明里每句话都有出处。",
+       "expectedImage": "src/assets/steps/l5s3.webp"
       }
      ],
      "keyPoints": [
@@ -986,7 +1025,8 @@
    "outcomes": [],
    "origin": {
     "author": "林知夏",
-    "template": "上手教程"
+    "template": "上手教程",
+    "templateId": "tpl-onboarding"
    },
    "draftId": "draft-onboard",
    "lessons": [
@@ -1059,20 +1099,23 @@
        "id": "kb1s1",
        "title": "新建知识库",
        "instruction": "在 MAP 左侧点「知识库」，再点「新建」，名称写成「团队 · 用途」，例如「客服组 · 操作手册」。",
-       "expected": "知识库列表里出现你新建的库。"
+       "expected": "知识库列表里出现你新建的库。",
+       "expectedImage": "src/assets/steps/kb1s1.webp"
       },
       {
        "id": "kb1s2",
        "title": "设定可见范围",
        "instruction": "先选「团队内可见」。等内容整理好，再决定是否对全员开放。",
-       "expected": "知识库名称旁显示「团队内」。"
+       "expected": "知识库名称旁显示「团队内」。",
+       "expectedImage": "src/assets/steps/kb1s2.webp"
       },
       {
        "id": "kb1s3",
        "title": "请智能体写库说明",
        "instruction": "复制下面的话给你的智能体，把生成的说明贴到知识库简介里。",
        "expected": "简介里写清这个库放什么、不放什么、谁来维护。",
-       "agentPrompt": "请帮我为团队知识库写一段 100 字以内的简介。知识库名称：{名称}。写清三件事：这里放什么、不放什么、有问题找谁（{维护人}）。"
+       "agentPrompt": "请帮我为团队知识库写一段 100 字以内的简介。知识库名称：{名称}。写清三件事：这里放什么、不放什么、有问题找谁（{维护人}）。",
+       "expectedImage": "src/assets/steps/kb1s3.webp"
       }
      ],
      "stepsDone": []
@@ -1146,20 +1189,23 @@
        "id": "kb2s1",
        "title": "上传整份资料",
        "instruction": "把手头的操作文档整份上传，不用先自己拆。",
-       "expected": "资料出现在知识库里，系统显示已读取的字数。"
+       "expected": "资料出现在知识库里，系统显示已读取的字数。",
+       "expectedImage": "src/assets/steps/kb2s1.webp"
       },
       {
        "id": "kb2s2",
        "title": "请智能体拆分并起标题",
        "instruction": "复制下面的话，把资料原文一起交给智能体。",
        "expected": "得到若干条目，每条一个问题式标题。",
-       "agentPrompt": "请把下面这份资料拆成若干条知识条目，每条只讲一件事；标题写成同事会问的问题，例如「怎么给客户退款？」。保留原文的关键步骤，不要补充资料里没有的内容。\n资料：{粘贴原文}"
+       "agentPrompt": "请把下面这份资料拆成若干条知识条目，每条只讲一件事；标题写成同事会问的问题，例如「怎么给客户退款？」。保留原文的关键步骤，不要补充资料里没有的内容。\n资料：{粘贴原文}",
+       "expectedImage": "src/assets/steps/kb2s2.webp"
       },
       {
        "id": "kb2s3",
        "title": "检查拆分结果",
        "instruction": "逐条看：一条里讲了两件事的就再拆；标题看不出讲什么的就改。",
-       "expected": "每条标题一看就知道它回答什么问题。"
+       "expected": "每条标题一看就知道它回答什么问题。",
+       "expectedImage": "src/assets/steps/kb2s3.webp"
       }
      ],
      "stepsDone": []
@@ -1233,19 +1279,22 @@
        "id": "kb3s1",
        "title": "定标签",
        "instruction": "按业务对象定 3–6 个标签，例如订单、退款、发票，给每条打上。",
-       "expected": "每条至少有一个标签。"
+       "expected": "每条至少有一个标签。",
+       "expectedImage": "src/assets/steps/kb3s1.webp"
       },
       {
        "id": "kb3s2",
        "title": "整理目录",
        "instruction": "目录最多两层。超过两层的，说明该拆成两个知识库。",
-       "expected": "目录不超过两层。"
+       "expected": "目录不超过两层。",
+       "expectedImage": "src/assets/steps/kb3s2.webp"
       },
       {
        "id": "kb3s3",
        "title": "找同事试搜一次",
        "instruction": "请一位同事用他自己的说法搜三个问题，记下没搜到的。",
-       "expected": "三个问题都搜到了；没搜到的已补关键词。"
+       "expected": "三个问题都搜到了；没搜到的已补关键词。",
+       "expectedImage": "src/assets/steps/kb3s3.webp"
       }
      ],
      "stepsDone": []
@@ -1319,20 +1368,23 @@
        "id": "kb4s1",
        "title": "生成分享链接",
        "instruction": "在知识库右上角点「分享」，复制链接发到团队群。",
-       "expected": "同事能用链接打开知识库。"
+       "expected": "同事能用链接打开知识库。",
+       "expectedImage": "src/assets/steps/kb4s1.webp"
       },
       {
        "id": "kb4s2",
        "title": "开启反馈",
        "instruction": "在设置里打开「有帮助 / 没帮助」。",
-       "expected": "每条底部出现两个反馈按钮。"
+       "expected": "每条底部出现两个反馈按钮。",
+       "expectedImage": "src/assets/steps/kb4s2.webp"
       },
       {
        "id": "kb4s3",
        "title": "每周改一条",
        "instruction": "每周看一次「没帮助」最多的条目，请智能体帮你改写。",
        "expected": "那一条的「没帮助」次数开始下降。",
-       "agentPrompt": "下面这条知识条目被同事标了很多次「没帮助」。请站在第一次遇到这个问题的新同事角度改写：先给结论，再给步骤，最后写常见错误。不要加入原文没有的事实。\n原文：{条目内容}"
+       "agentPrompt": "下面这条知识条目被同事标了很多次「没帮助」。请站在第一次遇到这个问题的新同事角度改写：先给结论，再给步骤，最后写常见错误。不要加入原文没有的事实。\n原文：{条目内容}",
+       "expectedImage": "src/assets/steps/kb4s3.webp"
       }
      ],
      "stepsDone": []
@@ -1381,7 +1433,8 @@
    },
    "origin": {
     "author": "周妍",
-    "template": "实战演练"
+    "template": "实战演练",
+    "templateId": "tpl-practice"
    }
   },
   {
@@ -1419,7 +1472,8 @@
    },
    "origin": {
     "author": "林知夏",
-    "template": "上手教程"
+    "template": "上手教程",
+    "templateId": "tpl-onboarding"
    }
   }
  ]

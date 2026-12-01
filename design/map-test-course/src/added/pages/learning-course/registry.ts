@@ -1,4 +1,4 @@
-import { BookOpenText, FileText, PlayCircle, type LucideIcon } from 'lucide-react';
+import { BookOpenText, FileText, ListChecks, PlayCircle, type LucideIcon } from 'lucide-react';
 import type { LessonMediaKind } from './types';
 
 /* 课程页与教程智能体的类型映射统一放在这里（注册表模式），组件里不写 switch。 */
@@ -11,11 +11,11 @@ export const MEDIA_REGISTRY: Record<LessonMediaKind, { label: string; icon: Luci
 
 export const MEDIA_ORDER: LessonMediaKind[] = ['video', 'pdf', 'article'];
 
-export const PART_REGISTRY: Record<string, { label: string }> = {
-  article: { label: '图文' },
-  steps: { label: '跟着做步骤' },
-  pdf: { label: 'PDF 教材' },
-  video: { label: '视频' },
+export const PART_REGISTRY: Record<string, { label: string; icon: LucideIcon }> = {
+  article: { label: '图文', icon: BookOpenText },
+  steps: { label: '跟着做步骤', icon: ListChecks },
+  pdf: { label: 'PDF 教材', icon: FileText },
+  video: { label: '视频', icon: PlayCircle },
 };
 
 export const DRAFT_STATUS_REGISTRY: Record<string, { label: string; tone: 'hi' | 'pass' | 'mute' }> = {
@@ -42,3 +42,12 @@ export function formatDuration(sec: number): string {
   const m = Math.round(sec / 60);
   return m < 60 ? `${m} 分钟` : `${Math.floor(m / 60)} 小时 ${m % 60} 分钟`;
 }
+
+/* 模板的封面色：取书架色板（tokens.css 的 --shelf-box-*），深浅主题各自成立 */
+export const TEMPLATE_TONE: Record<string, string> = {
+  'tpl-onboarding': 'var(--shelf-box-emerald)',
+  'tpl-practice': 'var(--shelf-box-amber)',
+  'tpl-training': 'var(--shelf-box-blue)',
+  'tpl-manual': 'var(--shelf-box-violet)',
+};
+export const toneOf = (templateId?: string) => TEMPLATE_TONE[templateId ?? ''] ?? 'var(--shelf-box-gold)';

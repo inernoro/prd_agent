@@ -4,6 +4,7 @@ import { ArrowRight } from 'lucide-react';
 import { listCourses } from '@/services/real/learningCourses';
 import { Act } from './primitives';
 import type { CourseSummary } from './types';
+import { Cover } from './visuals';
 import './learningCourse.css';
 
 /* 学习中心的「课程」区：左边课程名、一句说明与开始按钮，右边课程目录（灰色编号，下一课一个圆点）。 */
@@ -21,9 +22,10 @@ export function CourseShelf() {
       {items.map(c => {
         const nextIdx = c.lessons.findIndex(l => l.id === c.progress.nextLessonId);
         return (
-          <div key={c.id} className="lc-banner">
+          <div key={c.id} className="lc-banner lc-paper">
+            <div className="lc-banner-cover"><Cover title={c.title} kicker={c.origin?.template ?? '课程'} lessons={c.lessonCount} templateId={c.origin?.templateId} size="l" tilt={-2} /></div>
             <div className="flex flex-col items-start gap-4">
-              <span className="t-s t-mute" style={{ lineHeight: '48px' }}>{c.lessonCount} 课 · 约 {c.minutes} 分钟{c.origin ? ` · ${c.origin.author}用教程智能体制作` : ''}{c.wip ? ' · 试运行' : ''}</span>
+              <span className="t-s t-mute">{c.lessonCount} 课 · 约 {c.minutes} 分钟{c.origin ? ` · ${c.origin.author}用教程智能体制作` : ''}{c.wip ? ' · 试运行' : ''}</span>
               <h2 className="t-xl">{c.title}</h2>
               <p className="t-mute">{c.subtitle}</p>
               <Act tone="primary" data-lc="course-card" onClick={() => go(c, c.progress.nextLessonId)}>

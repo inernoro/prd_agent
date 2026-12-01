@@ -1,0 +1,296 @@
+{
+ "from": {
+  "label": "V7",
+  "version": 7,
+  "commit": "c53293315f1b998eb88d889c3eb7ff964b4c548d",
+  "title": "MAP 教程智能体 · 交付说明（V7）"
+ },
+ "to": {
+  "label": "V8",
+  "version": 8,
+  "commit": null,
+  "title": "MAP 教程智能体 · 交付说明（V8）"
+ },
+ "direction": "upgrade",
+ "acceptance": {
+  "added": [
+   {
+    "id": "A-37",
+    "rule": "层次：每屏首屏有画面或实物（封面、模板结构、步骤示意图、数据图、视频与教材页）；有凸起的纸面层；说明文字用次要色，弱化色只给时间与计数",
+    "expected": "检查：全部画面 × 两个主题，首屏画面面积 ≥ 3%、凸起层 ≥ 2、弱化色文字占比 ≤ 40%（改前 V7：11 个画面画面为 0，弱化字 25%–90%）",
+    "how": "measure",
+    "screenId": "agent-home",
+    "slots": [
+     "desktop-light",
+     "desktop-dark",
+     "phone-light",
+     "phone-dark"
+    ]
+   }
+  ],
+  "removed": [],
+  "changed": []
+ },
+ "screens": {
+  "added": [],
+  "removed": [],
+  "changed": []
+ },
+ "docs": {
+  "added": [],
+  "removed": []
+ },
+ "meta": {
+  "prototypeVersion": {
+   "from": 7,
+   "to": 8
+  }
+ },
+ "files": {
+  "added": [
+   {
+    "path": "src/added/pages/learning-course/visuals.tsx",
+    "area": "源码"
+   },
+   {
+    "path": "src/assets/steps/kb1s1.webp",
+    "area": "源码"
+   },
+   {
+    "path": "src/assets/steps/kb1s2.webp",
+    "area": "源码"
+   },
+   {
+    "path": "src/assets/steps/kb1s3.webp",
+    "area": "源码"
+   },
+   {
+    "path": "src/assets/steps/kb2s1.webp",
+    "area": "源码"
+   },
+   {
+    "path": "src/assets/steps/kb2s2.webp",
+    "area": "源码"
+   },
+   {
+    "path": "src/assets/steps/kb2s3.webp",
+    "area": "源码"
+   },
+   {
+    "path": "src/assets/steps/kb3s1.webp",
+    "area": "源码"
+   },
+   {
+    "path": "src/assets/steps/kb3s2.webp",
+    "area": "源码"
+   },
+   {
+    "path": "src/assets/steps/kb3s3.webp",
+    "area": "源码"
+   },
+   {
+    "path": "src/assets/steps/kb4s1.webp",
+    "area": "源码"
+   },
+   {
+    "path": "src/assets/steps/kb4s2.webp",
+    "area": "源码"
+   },
+   {
+    "path": "src/assets/steps/kb4s3.webp",
+    "area": "源码"
+   },
+   {
+    "path": "src/assets/steps/l1s1.webp",
+    "area": "源码"
+   },
+   {
+    "path": "src/assets/steps/l1s2.webp",
+    "area": "源码"
+   },
+   {
+    "path": "src/assets/steps/l1s3.webp",
+    "area": "源码"
+   },
+   {
+    "path": "src/assets/steps/l1s4.webp",
+    "area": "源码"
+   },
+   {
+    "path": "src/assets/steps/l2s1.webp",
+    "area": "源码"
+   },
+   {
+    "path": "src/assets/steps/l2s2.webp",
+    "area": "源码"
+   },
+   {
+    "path": "src/assets/steps/l2s3.webp",
+    "area": "源码"
+   },
+   {
+    "path": "src/assets/steps/l3s1.webp",
+    "area": "源码"
+   },
+   {
+    "path": "src/assets/steps/l3s2.webp",
+    "area": "源码"
+   },
+   {
+    "path": "src/assets/steps/l3s3.webp",
+    "area": "源码"
+   },
+   {
+    "path": "src/assets/steps/l4s1.webp",
+    "area": "源码"
+   },
+   {
+    "path": "src/assets/steps/l4s2.webp",
+    "area": "源码"
+   },
+   {
+    "path": "src/assets/steps/l5s1.webp",
+    "area": "源码"
+   },
+   {
+    "path": "src/assets/steps/l5s2.webp",
+    "area": "源码"
+   },
+   {
+    "path": "src/assets/steps/l5s3.webp",
+    "area": "源码"
+   },
+   {
+    "path": "src/stepShots.ts",
+    "area": "源码"
+   },
+   {
+    "path": "tools/depth-audit.mjs",
+    "area": "工具"
+   },
+   {
+    "path": "tools/make-step-shots.mjs",
+    "area": "工具"
+   }
+  ],
+  "removed": [],
+  "changed": [
+   {
+    "path": "checks/handoff-local.json",
+    "area": "自检"
+   },
+   {
+    "path": "checks/result.json",
+    "area": "自检"
+   },
+   {
+    "path": "design.json",
+    "area": "其他"
+   },
+   {
+    "path": "dist/index.html",
+    "area": "原型"
+   },
+   {
+    "path": "src/added/pages/learning-course/CourseShelf.tsx",
+    "area": "源码"
+   },
+   {
+    "path": "src/added/pages/learning-course/FollowSteps.tsx",
+    "area": "源码"
+   },
+   {
+    "path": "src/added/pages/learning-course/LearningCoursePage.tsx",
+    "area": "源码"
+   },
+   {
+    "path": "src/added/pages/learning-course/TutorialAgentPage.tsx",
+    "area": "源码"
+   },
+   {
+    "path": "src/added/pages/learning-course/TutorialCreatePage.tsx",
+    "area": "源码"
+   },
+   {
+    "path": "src/added/pages/learning-course/TutorialDraftPage.tsx",
+    "area": "源码"
+   },
+   {
+    "path": "src/added/pages/learning-course/learningCourse.css",
+    "area": "源码"
+   },
+   {
+    "path": "src/added/pages/learning-course/registry.ts",
+    "area": "源码"
+   },
+   {
+    "path": "src/added/pages/learning-course/types.ts",
+    "area": "源码"
+   },
+   {
+    "path": "src/env.ts",
+    "area": "源码"
+   },
+   {
+    "path": "src/fixtures.ts",
+    "area": "源码"
+   },
+   {
+    "path": "src/overrides/pages/learning-center/LearningCenterPage.tsx",
+    "area": "源码"
+   },
+   {
+    "path": "tools/self-check.mjs",
+    "area": "工具"
+   },
+   {
+    "path": "tools/walkthrough.json",
+    "area": "工具"
+   },
+   {
+    "path": "versions.json",
+    "area": "其他"
+   },
+   {
+    "path": "交付说明.md",
+    "area": "文档"
+   },
+   {
+    "path": "思路.md",
+    "area": "文档"
+   },
+   {
+    "path": "设计文档/源码差异.diff",
+    "area": "文档"
+   },
+   {
+    "path": "设计文档/演示数据.json",
+    "area": "文档"
+   },
+   {
+    "path": "设计文档/目标与验收.md",
+    "area": "文档"
+   },
+   {
+    "path": "设计文档/验收计划.md",
+    "area": "文档"
+   }
+  ]
+ },
+ "checks": {
+  "from": {
+   "passed": 38,
+   "total": 38,
+   "failed": []
+  },
+  "to": {
+   "passed": 39,
+   "total": 39,
+   "failed": []
+  }
+ },
+ "source": {
+  "files": 41,
+  "bytes": 108711
+ }
+}

@@ -54,14 +54,14 @@ export default function LearningCenterPage() {
   }
 
   return (
-    <div className="lc-root lc-scroll h-full" style={{ ['--col' as string]: '1120px' }}>
+    <div className="lc-root lc-scroll h-full" style={{ ['--col' as string]: '1120px' }} data-lc-ready="center-page">
       <div className="lc-col pb-16">
         <header className="pt-8">
           <h1 className="t-xl">学习中心</h1>
           <p className="t-mute mt-2">课程、官方教程与你的掌握进度</p>
         </header>
 
-        <dl className="grid mt-8" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', borderTop: '1px solid var(--line)', borderBottom: '1px solid var(--line)' }} aria-label="掌握进度">
+        <dl className="grid mt-8 lc-paper" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', padding: '0 24px' }} aria-label="掌握进度">
           {[
             ['本页教程', progress ? `${learned} / ${total} 套` : '—'],
             ['等级', progress ? `Lv.${progress.level ?? 1} ${progress.levelName ?? '新手'}` : '—'],

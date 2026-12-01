@@ -106,7 +106,7 @@ function seed(id: string, title: string, templateId: string, status: DraftState[
   const tpl = templates.find(x => x.id === templateId)!;
   drafts.set(id, { id, title, templateId, templateName: tpl.name, sources: [sourceLibrary.sample], formats: { pdf: true, video: false }, status, outline, startedAt: now(), createdBy: 'me', ...patch });
 }
-seed('draft-test', '自动化测试实践', 'tpl-practice', 'published', draftSeeds.testOutline, { courseId: COURSE_ID, formats: { pdf: true, video: true }, publishedAt: '11 月 27 日', stats: { learners: 12, finished: 5, stuckAt: '第 2 课第 2 步' } });
+seed('draft-test', '自动化测试实践', 'tpl-practice', 'published', draftSeeds.testOutline, { courseId: COURSE_ID, formats: { pdf: true, video: true }, publishedAt: '11 月 27 日', stats: { learners: 12, finished: 5, stuckAt: '第 2 课第 2 步', lessonFinished: [11, 6, 6, 5, 5] } });
 seed('draft-onboard', '新同事用 MAP 知识库整理团队文档', 'tpl-onboarding', 'ready', draftSeeds.kbOutline, { courseId: 'kb-team-docs' });
 seed('draft-ticket', '客服工单处理入门', 'tpl-onboarding', 'generating', draftSeeds.ticketOutline, { formats: { pdf: true, video: true }, frozenAt: 4.2, failVideo: new Set(['tk1']), sources: [sourceLibrary.knowledge] });
 seed('draft-weekly', '用周报智能体写周报', 'tpl-practice', 'outline', draftSeeds.weeklyOutline);
@@ -115,7 +115,7 @@ seed('draft-defect', '提交一条好缺陷', 'tpl-training', 'outlining', draft
 function listItem(d: DraftState): TutorialListItem {
   const v = draftView(d);
   const doneLessons = (v.lessons ?? []).filter(l => l.status === 'done').length;
-  return { id: d.id, draftId: d.id, title: d.title, templateName: d.templateName, status: v.status, lessonCount: d.outline.length, updatedAt: d.status === 'published' ? d.publishedAt ?? '今天' : '今天', courseId: d.courseId, stats: d.stats, generating: v.status === 'generating' ? { done: doneLessons, total: d.outline.length } : undefined };
+  return { id: d.id, draftId: d.id, title: d.title, templateName: d.templateName, templateId: d.templateId, status: v.status, lessonCount: d.outline.length, updatedAt: d.status === 'published' ? d.publishedAt ?? '今天' : '今天', courseId: d.courseId, stats: d.stats, generating: v.status === 'generating' ? { done: doneLessons, total: d.outline.length } : undefined };
 }
 
 /* ---------- 资料 ---------- */
@@ -182,7 +182,7 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
   /* ----- 作者侧 ----- */
   if (path === '/api/tutorial-agent/templates') return ok({ items: templates });
   if (path === '/api/tutorial-agent/tutorials') {
-    return ok({ mine: [...drafts.values()].reverse().map(listItem), learnable: [...published].map(id => { const c = courses.get(id)!; return { id, courseId: id, title: c.title, templateName: c.origin?.template ?? '课程', status: 'published', lessonCount: c.lessons.length, updatedAt: c.origin ? `${c.origin.author}制作` : '' }; }) });
+    return ok({ mine: [...drafts.values()].reverse().map(listItem), learnable: [...published].map(id => { const c = courses.get(id)!; return { id, courseId: id, title: c.title, templateName: c.origin?.template ?? '课程', templateId: c.origin?.templateId ?? 'tpl-practice', status: 'published', lessonCount: c.lessons.length, updatedAt: c.origin ? `${c.origin.author}制作` : '' }; }) });
   }
   if (path === '/api/tutorial-agent/sources/upload' && method === 'POST') {
     const file = init?.body instanceof FormData ? init.body.get('file') : null;
@@ -218,7 +218,7 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     if (verb.startsWith('lessons/')) { d.failVideo?.delete(m[3]); Object.assign(d, { status: 'generating', startedAt: now() - genTotal(d) * 1000 + 1500, frozenAt: undefined }); return ok(draftView(d)); }
     if (verb === 'publish') {
       if (d.courseId) published.add(d.courseId);
-      Object.assign(d, { status: 'published', publishedAt: `今天 ${clockText()}`, stats: { learners: 0, finished: 0 } });
+      Object.assign(d, { status: 'published', publishedAt: `今天 ${clockText()}`, stats: { learners: 0, finished: 0, lessonFinished: d.outline.map(() => 0) } });
       return ok(draftView(d));
     }
   }

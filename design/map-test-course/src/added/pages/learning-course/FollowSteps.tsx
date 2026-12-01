@@ -22,9 +22,9 @@ async function copyText(text: string, fallbackEl: HTMLElement | null): Promise<'
   return 'manual';
 }
 
-function Step({ index, step, done, current, busy, onToggle, onCheck, check }: {
-  index: number; step: TutorialStep; done: boolean; current: boolean; busy: boolean;
-  onToggle: () => void; onCheck: (text: string) => void; check?: StepCheck;
+function Step({ index, step, done, current, focused, busy, onToggle, onCheck, onFocus, check }: {
+  index: number; step: TutorialStep; done: boolean; current: boolean; focused: boolean; busy: boolean;
+  onToggle: () => void; onCheck: (text: string) => void; onFocus: () => void; check?: StepCheck;
 }) {
   const [copied, setCopied] = useState<'' | 'ok' | 'manual'>('');
   const [open, setOpen] = useState(false);
@@ -32,14 +32,15 @@ function Step({ index, step, done, current, busy, onToggle, onCheck, check }: {
   const promptRef = useRef<HTMLDivElement>(null);
   const checking = check && (check.run.status === 'queued' || check.run.status === 'running');
   return (
-    <li className="lc-follow" data-step={step.id} data-done={done} data-current={current}>
+    <li className="lc-follow" data-step={step.id} data-done={done} data-current={current} data-focused={focused} onMouseEnter={onFocus} onFocusCapture={onFocus}>
       <button type="button" role="checkbox" aria-checked={done} aria-label={`第 ${index} 步：${done ? '已完成，点一下撤销' : '标为已完成'}`} className="lc-follow-check" onClick={onToggle} disabled={busy} data-lc="step-check">
         {done ? <Check size={16} strokeWidth={2.5} /> : <span className="lc-num">{index}</span>}
       </button>
       <div className="min-w-0 flex flex-col gap-3">
         <h3 className="t-strong">{step.title}</h3>
         <p>{step.instruction}</p>
-        <p className="t-s"><span className="t-mute">做完应该看到：</span>{step.expected}</p>
+        <p className="t-s lc-expect"><span className="t-strong">做完应该看到：</span>{step.expected}</p>
+        {step.expectedImage && <figure className="lc-expect-inline md:hidden" data-visual><img src={step.expectedImage} alt={`第 ${index} 步做完应该看到：${step.expected}`} loading="lazy" /></figure>}
         {step.agentPrompt && (
           <div className="lc-block">
             <div className="lc-block-head">
@@ -107,20 +108,40 @@ export function FollowSteps({ courseId, lesson, onLessonStatus }: { courseId: st
   };
 
   const firstOpen = lesson.steps.find(s => !done.includes(s.id))?.id;
+  const [focusId, setFocusId] = useState<string | undefined>();
+  const shownId = focusId ?? firstOpen ?? lesson.steps[lesson.steps.length - 1]?.id;
+  const shown = lesson.steps.find(s => s.id === shownId);
+  const shownIndex = lesson.steps.findIndex(s => s.id === shownId) + 1;
+  const pct = lesson.steps.length ? Math.round((done.length / lesson.steps.length) * 100) : 0;
   return (
-    <section className="lc-sec" aria-label="跟着做" data-tour-id="course-follow" data-lc="follow">
-      <div className="flex items-baseline justify-between gap-4 flex-wrap">
-        <h2 className="t-l">跟着做</h2>
-        <span className="t-s t-mute lc-num" data-lc="follow-progress">{done.length === lesson.steps.length ? '本课的步骤都做完了' : `已完成 ${done.length} / ${lesson.steps.length} 步`}</span>
+    <section className="lc-follow-sec" aria-label="跟着做" data-tour-id="course-follow" data-lc="follow">
+      <div className="lc-col" style={{ ['--col' as string]: '1120px' }}>
+        <div className="flex items-center justify-between gap-4 flex-wrap">
+          <h2 className="t-l">跟着做</h2>
+          <div className="flex items-center gap-3"><div className="lc-progress" style={{ width: 120 }} aria-hidden><i style={{ width: `${pct}%` }} data-tone="pass" /></div><span className="t-s lc-num whitespace-nowrap" data-lc="follow-progress">{done.length === lesson.steps.length ? '本课的步骤都做完了' : `已完成 ${done.length} / ${lesson.steps.length} 步`}</span></div>
+        </div>
+        <p className="t-mute mt-2">不用写代码。照着一步步做；要动手的地方，点「复制给智能体」让你的智能体代劳。<span className="max-md:hidden">右边是这一步做完应该看到的样子。</span></p>
+        {error && <p className="mt-4 lc-alert" role="alert">{error}。已做完的步骤都保存着，可以再点一次。</p>}
+        <div className="lc-follow-layout mt-6">
+          <ol className="lc-follow-list">
+            {lesson.steps.map((s, i) => (
+              <Step key={s.id} index={i + 1} step={s} done={done.includes(s.id)} current={s.id === firstOpen} focused={s.id === shownId} busy={busy}
+                onToggle={() => void toggle(s)} onCheck={text => void check(s, text)} onFocus={() => setFocusId(s.id)} check={checks[s.id]} />
+            ))}
+          </ol>
+          <aside className="lc-follow-aside max-md:hidden" aria-label="这一步做完应该看到">
+            {shown && (
+              <div className="lc-paper lc-expect-card" key={shown.id}>
+                <div className="flex items-center gap-2"><span className="lc-badge lc-num">{shownIndex}</span><span className="t-strong min-w-0 truncate">做完应该看到</span></div>
+                {shown.expectedImage
+                  ? <figure className="lc-expect-shot" data-visual data-lc="expect-shot"><img src={shown.expectedImage} alt={`第 ${shownIndex} 步做完应该看到：${shown.expected}`} /></figure>
+                  : <div className="lc-expect-shot lc-expect-none t-s t-mute">这一步没有示意图，按下面的描述核对</div>}
+                <p className="t-s">{shown.expected}</p>
+              </div>
+            )}
+          </aside>
+        </div>
       </div>
-      <p className="t-mute mt-2">不用写代码。照着一步步做；要动手的地方，可以点「复制给智能体」让你的智能体代劳。</p>
-      {error && <p className="mt-4 pl-3" style={{ borderLeft: '2px solid var(--fail)', color: 'var(--fail)' }} role="alert">{error}。已做完的步骤都保存着，可以再点一次。</p>}
-      <ol className="lc-follow-list mt-6">
-        {lesson.steps.map((s, i) => (
-          <Step key={s.id} index={i + 1} step={s} done={done.includes(s.id)} current={s.id === firstOpen} busy={busy}
-            onToggle={() => void toggle(s)} onCheck={text => void check(s, text)} check={checks[s.id]} />
-        ))}
-      </ol>
     </section>
   );
 }

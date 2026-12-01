@@ -116,10 +116,25 @@ export default function LearningCoursePage() {
           </div>
         </header>
 
-        <p className="t-mute mt-6">{lesson.summary}</p>
-        <ul className="mt-4 flex flex-col gap-1" style={{ listStyle: 'disc', paddingLeft: 22 }} aria-label="本课要点">
-          {lesson.keyPoints.map(k => <li key={k}>{k}</li>)}
+        <p className="mt-6">{lesson.summary}</p>
+        <ul className="lc-points mt-4" aria-label="本课要点">
+          {lesson.keyPoints.map(k => <li key={k}><Check size={14} strokeWidth={2.5} />{k}</li>)}
         </ul>
+        {lesson.steps.some(s => s.expectedImage) && (
+          <div className="mt-8">
+            <div className="t-s t-mute">本课跟着做，你会做出这些</div>
+            <ol className="lc-film mt-3" aria-label="本课跟着做的步骤">
+              {lesson.steps.map((s, i) => (
+                <li key={s.id}>
+                  <button type="button" className="lc-film-item" onClick={() => document.querySelector(`[data-step="${s.id}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })} data-done={lesson.stepsDone.includes(s.id)}>
+                    <span className="lc-film-shot" data-visual>{s.expectedImage && <img src={s.expectedImage} alt="" loading="lazy" />}</span>
+                    <span className="lc-film-cap"><b className="lc-num">{i + 1}</b><span className="truncate">{s.title}</span></span>
+                  </button>
+                </li>
+              ))}
+            </ol>
+          </div>
+        )}
 
         <div className="lc-tabs mt-10" role="group" aria-label="学习材料" data-tour-id="course-media-switch">
           {MEDIA_ORDER.map(kind => {
@@ -138,9 +153,11 @@ export default function LearningCoursePage() {
           {media === 'article' && lesson.media.article && <ArticleLesson article={lesson.media.article} onFinished={() => void report({ media: 'article', completed: true })} />}
         </div>
 
-        <FollowSteps key={lesson.id} courseId={course.id} lesson={lesson} onLessonStatus={(stepsDoneNow, status) => setCourse(c => c && { ...c, lessons: c.lessons.map(l => (l.id === lesson.id ? { ...l, stepsDone: stepsDoneNow, status: status === 'done' ? 'done' : l.status === 'done' ? 'current' : l.status } : l)) })} />
+      </div>
+      <FollowSteps key={lesson.id} courseId={course.id} lesson={lesson} onLessonStatus={(stepsDoneNow, status) => setCourse(c => c && { ...c, lessons: c.lessons.map(l => (l.id === lesson.id ? { ...l, stepsDone: stepsDoneNow, status: status === 'done' ? 'done' : l.status === 'done' ? 'current' : l.status } : l)) })} />
 
-        <section className="lc-sec" aria-label="全部课程" data-tour-id="course-lessons">
+      <div className="lc-col pb-6">
+        <section className="lc-sec-open" aria-label="全部课程" data-tour-id="course-lessons">
           <h2 className="t-l">全部课程</h2>
           <ul className="lc-outline mt-6">
             {course.lessons.map(l => (
