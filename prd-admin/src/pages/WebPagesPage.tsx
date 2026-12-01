@@ -2328,8 +2328,8 @@ export default function WebPagesPage() {
               >
                 <AlertTriangle size={16} className="mt-0.5 shrink-0" style={{ color: '#fb923c' }} />
                 <span>
-                  即将用新文件覆盖「<span className="text-token-primary">{replaceTarget.site.title}</span>」的全部网页内容，
-                  原有文件将被清理且<span className="text-token-primary">无法恢复</span>。访问链接保持不变。
+                  新文件会更新「<span className="text-token-primary">{replaceTarget.site.title}</span>」的当前发布内容。
+                  上一版会保留在历史记录中，原分享链接仍然有效。
                 </span>
               </div>
               <div

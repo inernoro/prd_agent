@@ -374,7 +374,7 @@ test('右侧快捷上传直接提交 ZIP，普通上传仍可搜索并指定首�
 
 test('合集切换到较早版本成员时不复制上一成员的预览地址', async ({ page }) => {
   const sites = ['a', 'b'].map((id, index) => ({ id, title: `来源文档 ${id}`, siteUrl: `https://hosting.example/${id}/${id}.html?v=${index ? '10000' : '20000'}`,
-    entryFile: `${id}.html`, contentShape: 'self-contained-html', totalSize: 1024, entrySize: 1024, fileCount: 1 }));
+    entryFile: `${id}.html`, contentShape: 'self-contained-html', showVersionHistory: true, totalSize: 1024, entrySize: 1024, fileCount: 1 }));
   const versions: string[] = [];
   let holdShare = false, release!: () => void;
   const waiting = new Promise<void>(resolve => { release = resolve; });
@@ -758,6 +758,7 @@ for (const mode of ['list', 'account-share', 'guest-share'] as const) {
     await page.setViewportSize({ width: 1440, height: 900 });
     const sites = ['source', 'target'].map(id => ({ id, title: id === 'source' ? '来源文档' : '关联目标',
       siteUrl: `https://hosting.example/${id}/index.html`, entryFile: 'index.html', contentShape: 'self-contained-html',
+      showVersionHistory: false,
       ownerUserId: 'qa-related-user', sourceType: 'upload', files: [], tags: [], totalSize: 1024,
       cosPrefix: '', folderCanonicalName: '', createdAt: '2026-11-05T00:00:00Z', updatedAt: '2026-11-05T00:00:00Z', askEnabled: false }));
     const apiRequests: string[] = [];
@@ -807,7 +808,13 @@ for (const mode of ['list', 'account-share', 'guest-share'] as const) {
       else if (path.endsWith('/comments')) data = { commentsEnabled: true, canComment: false,
         comments: path.includes('/target/') || path.includes('/qa-visit/') ? [{ id: 'target-comment', siteId: 'target', contentVersion: '2026-11-05',
           content: '预览文档已有评论', authorUserId: 'reviewer', authorName: '审阅者', createdAt: sites[0].createdAt, canDelete: false }] : [] };
-      else if (path === '/api/web-pages/target') data = sites[1];
+      else if (path === '/api/web-pages/target') {
+        if (route.request().method() === 'PUT') {
+          expect(route.request().postDataJSON()).toEqual({ showVersionHistory: !sites[1].showVersionHistory });
+          sites[1].showVersionHistory = !sites[1].showVersionHistory;
+        }
+        data = sites[1];
+      }
       await route.fulfill({ json: { success: true, data, error: null } });
     });
     await page.goto(mode === 'list' ? '/web-pages?keepFilter=1' : '/s/wp/qa-related');
@@ -840,6 +847,21 @@ for (const mode of ['list', 'account-share', 'guest-share'] as const) {
     expect(page.context().pages()).toHaveLength(1);
     expect(apiRequests.filter(path => path === '/api/web-pages')).toHaveLength(listReads);
     if (mode === 'guest-share') expect(apiRequests).not.toContain('/api/web-pages/target');
+    if (mode === 'account-share') {
+      const version = modal.getByRole('button', { name: '网页版本：V1', exact: true });
+      await expect(version).toHaveCount(0);
+      for (const enabled of [true, false]) {
+        await modal.getByRole('button', { name: '更多', exact: true }).click();
+        await page.getByRole('menuitem', { name: '设置', exact: true }).click();
+        const settings = page.getByRole('dialog', { name: '设置', exact: true });
+        await settings.getByRole('switch', { name: '显示历史版本' }).click();
+        await settings.getByRole('button', { name: '保存网页信息', exact: true }).click();
+        await expect(settings.getByRole('status')).toHaveText('网页信息已保存');
+        await settings.getByRole('button', { name: '关闭', exact: true }).last().click();
+        await expect(version).toHaveCount(enabled ? 1 : 0);
+      }
+      await expect(sourceFrame!.getByLabel('保留输入')).toHaveValue('原页面状态');
+    }
     if (mode === 'list') {
       await expect(discussion).toHaveAccessibleDescription('1 条评论');
       await expect(modal.getByText('预览文档已有评论')).toBeHidden();

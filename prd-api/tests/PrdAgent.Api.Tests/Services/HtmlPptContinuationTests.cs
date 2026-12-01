@@ -636,9 +636,9 @@ public sealed class HtmlPptContinuationTests
             .Returns(async () => { await store.Db.DesignArtifactRuns.UpdateOneAsync(x=>x.Id==manual.Id,
                 Builders<DesignArtifactRun>.Update.Set(x=>x.ArtifactSiteId,f.Site.Id).Set(x=>x.ArtifactRevisionId,"manual-draft")); });
         sites.Setup(x => x.UpdateAsync(f.Site.Id, "owner", It.IsAny<string?>(), It.IsAny<string?>(),
-                It.IsAny<List<string>?>(), null, null, It.IsAny<CancellationToken>()))
+                It.IsAny<List<string>?>(), null, null, It.IsAny<CancellationToken>(), null))
             .Returns(async (string _, string _, string? title, string? description, List<string>? tags,
-                string? _, string? _, CancellationToken _) =>
+                string? _, string? _, CancellationToken _, bool? _) =>
             {
                 f.Site.Title = title!;
                 f.Site.Description = description;
@@ -688,7 +688,7 @@ public sealed class HtmlPptContinuationTests
         Assert.Equal(published.Revision.Id,replayed.Revision.Id);
         sites.Verify(x => x.UpdateAsync(f.Site.Id, "owner", "冻结发布标题", "冻结发布描述",
             It.Is<List<string>?>(tags => tags != null && tags.SequenceEqual(new[] { "交付标签" })),
-            null, null, It.IsAny<CancellationToken>()), Times.Once);
+            null, null, It.IsAny<CancellationToken>(), null), Times.Once);
         sites.Verify(x=>x.ReplaceWithVerifiedFilesAsync(f.Site.Id,"owner",It.IsAny<IReadOnlyList<HostedSiteVerifiedFile>>(),
             It.IsAny<DateTime>(),"manual-draft",It.IsAny<CancellationToken>()),Times.Once);
         Assert.Equal("manual-draft",(await store.Db.HostedSites.Find(x=>x.Id==f.Site.Id).SingleAsync()).PublishedRevisionId);
