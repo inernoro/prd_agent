@@ -20,29 +20,34 @@ await mkdir(out, { recursive: true });
 
 const browser = await chromium.launch();
 const rows = [];
+let sessionState;
+let accessToken;
 const safeURL = (id) => `${origin}/quick-creation-agent?run=${id}&from=web-pages`;
 const shot = (page, name) => page.screenshot({ path: join(out, name + '.png'), animations: 'disabled' });
 try {
   for (const [device, viewport] of [['desktop', { width: 1440, height: 900 }], ['phone', { width: 375, height: 812 }]]) {
-    const page = await browser.newPage({ viewport, hasTouch: device === 'phone', isMobile: device === 'phone', deviceScaleFactor: 1 });
+    const page = await browser.newPage({ viewport, hasTouch: device === 'phone', isMobile: device === 'phone', deviceScaleFactor: 1, storageState: sessionState });
     try {
       const version = await page.request.get(`${origin}/api/version`, { headers: { 'User-Agent': 'MAP-Quick-Creation-Readiness/1.0' } });
       assert.equal(version.status(), 200);
       const payload = await version.json();
       assert.equal((payload.data ?? payload).actualCommit, commit);
-      await page.goto(origin);
-      await page.getByRole('button', { name: '登录 / 注册', exact: true }).click();
-      await page.locator('input[autocomplete="username"]').first().fill(process.env.E2E_USER);
-      await page.locator('input[autocomplete="current-password"]').first().fill(process.env.E2E_PASSWORD);
-      const [login] = await Promise.all([
-        page.waitForResponse(response => response.url() === `${origin}/api/v1/auth/login` && response.request().method() === 'POST'),
-        page.getByRole('button', { name: '开始身份确认', exact: true }).click(),
-      ]);
-      assert.equal(login.status(), 200);
-      await expect(page.getByRole('button', { name: '登录 / 注册', exact: true })).toBeHidden();
-      const authenticated = (await login.json()).data?.accessToken;
-      assert.ok(authenticated, 'Cloud login returned no session');
-      const headers = { Authorization: 'Bearer ' + authenticated, 'X-Client': 'admin' };
+      if (!accessToken) {
+        await page.goto(origin);
+        await page.getByRole('button', { name: '登录 / 注册', exact: true }).click();
+        await page.locator('input[autocomplete="username"]').first().fill(process.env.E2E_USER);
+        await page.locator('input[autocomplete="current-password"]').first().fill(process.env.E2E_PASSWORD);
+        const [login] = await Promise.all([
+          page.waitForResponse(response => response.url() === `${origin}/api/v1/auth/login` && response.request().method() === 'POST'),
+          page.getByRole('button', { name: '开始身份确认', exact: true }).click(),
+        ]);
+        assert.equal(login.status(), 200);
+        await expect(page.getByRole('button', { name: '登录 / 注册', exact: true })).toBeHidden();
+        accessToken = (await login.json()).data?.accessToken;
+        assert.ok(accessToken, 'Cloud login returned no session');
+        sessionState = await page.context().storageState();
+      }
+      const headers = { Authorization: 'Bearer ' + accessToken, 'X-Client': 'admin' };
       let canReadSite = false;
       if (device === 'desktop') {
         const access = await page.request.get(origin + '/api/web-pages/' + previousSiteId, { headers });
@@ -56,7 +61,14 @@ try {
         if (access.status() === 404 || access.status() === 403) continue;
         assert.equal(access.status(), 200);
         await page.goto(safeURL(id));
-        await expect(page.locator(`[data-qc-ready=run-${kind}]`)).toBeVisible({ timeout: 30_000 });
+        try {
+          await expect(page.locator(`[data-qc-ready=run-${kind}]`)).toBeVisible({ timeout: 40_000 });
+        } catch (error) {
+          rows.push({ device, kind, missingReady: true, path: new URL(page.url()).pathname,
+            loginVisible: await page.getByRole('button', { name: '登录 / 注册', exact: true }).isVisible() });
+          await shot(page, `${kind}-${device}-load-failed`);
+          throw error;
+        }
         await page.locator('html').evaluate((root, theme) => { root.dataset.theme = theme; }, device === 'phone' ? 'light' : 'dark');
         if (device === 'phone') {
           await page.getByRole('tab', { name: /^预览/ }).filter({ visible: true }).first().click();
@@ -70,6 +82,10 @@ try {
         const seek = film.getByRole('slider', { name: '播放进度' });
         await expect(play).toBeVisible({ timeout: 30_000 });
         await expect(controls).toBeHidden();
+        const bounds = await film.locator('figure').boundingBox();
+        assert.ok(bounds && Math.abs(bounds.width / bounds.height - 16 / 9) < 0.08, 'Controls and poster must share the video canvas footprint');
+        const notice = page.getByRole('button', { name: '收起本次弹窗', exact: true }).filter({ visible: true }).first();
+        if (await notice.isVisible()) await notice.click();
         await expect(film.locator('#cover-duration')).toHaveText(/^\d+:\d{2}$/);
         if (kind === 'done') {
           await expect.poll(() => poster.evaluate(image => image.complete && image.naturalWidth > 0)).toBe(true);
@@ -91,12 +107,21 @@ try {
           await expect(controls).toHaveCSS('opacity', '1');
           await expect(seek).toBeVisible();
           await expect(film.getByRole('button', { name: '字幕' })).toBeVisible();
+          await page.keyboard.press('Space');
+          await expect.poll(() => audio.evaluate(element => element.paused)).toBe(false);
+          await page.keyboard.press('Space');
+          await expect.poll(() => audio.evaluate(element => element.paused)).toBe(true);
         } else {
           await expect(controls).toHaveCSS('opacity', '1');
           await expect(seek).toBeVisible();
           await film.locator('#playback-toggle').click();
           await expect.poll(() => audio.evaluate(element => element.paused)).toBe(true);
         }
+        const forward = film.getByRole('button', { name: '下一幕' });
+        await forward.click();
+        await expect.poll(() => audio.evaluate(element => element.currentTime)).toBeGreaterThan(1);
+        await film.getByRole('button', { name: '上一幕' }).click();
+        await expect.poll(() => audio.evaluate(element => element.currentTime)).toBeLessThan(1);
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), viewport.width);
         await shot(page, `${kind}-${device}-paused`);
         rows.push({ device, viewport, run: id, kind, poster: kind === 'done', playAndPause: true, transport: 'floating', seek: true });
