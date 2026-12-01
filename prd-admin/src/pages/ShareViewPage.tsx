@@ -337,12 +337,12 @@ function ShareViewContent({ tokenOverride, siteIdOverride, passwordOverride, emb
   const versionsForLogin = review.versions;
   const restoreSelectedVersion = review.selectVersion;
   useEffect(() => {
-    if (!requestedReview || requestedReview === 'current' || !versionsForLogin.some(version => version.id === requestedReview)) return;
+    if (!review.showVersionHistory || !requestedReview || requestedReview === 'current' || !versionsForLogin.some(version => version.id === requestedReview)) return;
     const identity = `${token}:${requestedReview}`;
     if (restoredReview.current === identity) return;
     restoredReview.current = identity;
     void restoreSelectedVersion(requestedReview);
-  }, [requestedReview, token, versionsForLogin, restoreSelectedVersion]);
+  }, [review.showVersionHistory, requestedReview, token, versionsForLogin, restoreSelectedVersion]);
   const loginToReview = () => {
     const destination = new URL(window.location.href);
     destination.searchParams.set('review', !isAuthenticated && requestedReview && requestedReview !== 'current'
@@ -971,10 +971,10 @@ function ShareViewContent({ tokenOverride, siteIdOverride, passwordOverride, emb
                   : site.description && <span className="review-reader-source" title={site.description}>{site.description}</span>}
               </div>
             </div>
-            {token && !liveSite.wrappedAssetType && <ReviewVersionBar review={review} canUpload={liveSite.viewerCanEdit === true} readerToolbar readerStage={reviewFrameRef} />}
+            {token && review.showVersionHistory && <ReviewVersionBar review={review} canUpload={liveSite.viewerCanEdit === true} readerToolbar readerStage={reviewFrameRef} />}
             {/* 常用操作用图标直达；低频操作收进更多，避免挤压网页标题。 */}
             <div className="share-topbar-actions">
-              {!isMobile && historyHint && !review.historical && <ReviewHistoryHint value={historyHint} onOpen={id => review.setVersionPreview({ id })} />}
+              {review.showVersionHistory && !isMobile && historyHint && !review.historical && <ReviewHistoryHint value={historyHint} onOpen={id => review.setVersionPreview({ id })} />}
               {!isMobile && !embedded && data.shareType === 'collection' && requestedRelatedSiteId && <a className="share-topbar-btn" href={`/s/wp/${encodeURIComponent(token!)}`}>返回合集</a>}
               {!isMobile && !embedded && isOwner && data.shareType === 'collection' && <button className="share-topbar-btn" onClick={() => openCollectionManager()}>管理合集</button>}
               {collectionManagerOpen && <HostedCollectionEditor shareToken={token} initialSharing={collectionShareFirst} onClose={() => { setCollectionManagerOpen(false); void fetchShare(password || undefined); }} />}
@@ -1010,7 +1010,7 @@ function ShareViewContent({ tokenOverride, siteIdOverride, passwordOverride, emb
               {isMobile && !embedded && isOwner && data.shareType === 'collection' && <button type="button" role="menuitem" className="share-topbar-btn" onClick={() => openCollectionManager()}>
                 <Settings2 size={15} />管理合集
               </button>}
-              {isMobile && historyHint && !review.historical && <ReviewHistoryHint menu value={historyHint} onOpen={id => review.setVersionPreview({ id })} />}
+              {review.showVersionHistory && isMobile && historyHint && !review.historical && <ReviewHistoryHint menu value={historyHint} onOpen={id => review.setVersionPreview({ id })} />}
               {!site.pdfAssetUrl && (
                 <button
                   role="menuitem"

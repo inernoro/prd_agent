@@ -56,7 +56,7 @@ test.use({ trace: 'off', video: 'off' });
 
 for (const width of [1440, 900, 390]) test(`${width}px 合集两份工具栏只打开一个历史阅读上下文`, async ({ page }) => {
   await page.setViewportSize({ width, height: 900 });
-  const site = { id: 'collection-doc', title: '合集唯一预览样例', siteUrl: entry, entryFile: 'index.html', contentShape: 'self-contained-html', canEdit: false, canShare: true };
+  const site = { id: 'collection-doc', title: '合集唯一预览样例', siteUrl: entry, entryFile: 'index.html', contentShape: 'self-contained-html', showVersionHistory: true, canEdit: false, canShare: true };
   const current = { id: 'cv2', siteId: site.id, versionLabel: 'V2', contentVersionKey: '20000', isCurrent: true, canPreview: true, siteUrl: entry, entryFile: 'index.html', contentShape: 'self-contained-html' };
   const old = { ...current, id: 'cv1', versionLabel: 'V1', contentVersionKey: '10000', isCurrent: false };
   let previews = 0;
@@ -101,7 +101,7 @@ for (const width of [1440, 900, 390]) test(`${width}px 合集两份工具栏只�
 });
 
 async function serve(page: Page, options: { shape?: string; wrapper?: string; html?: string; staleArchiveShape?: boolean;
-  pdfFilePaths?: string[]; requiresPreviewBridge?: boolean; sameOrigin?: boolean; nativeHtml?: string; modal?: boolean; inlineHistory?: boolean; extraHistory?: boolean; unarchivedHistory?: boolean; multiFileHistory?: boolean; metadataLag?: boolean; ask?: boolean; noPublicAssetUrl?: boolean } = {}) {
+  pdfFilePaths?: string[]; requiresPreviewBridge?: boolean; sameOrigin?: boolean; nativeHtml?: string; modal?: boolean; inlineHistory?: boolean; extraHistory?: boolean; unarchivedHistory?: boolean; multiFileHistory?: boolean; metadataLag?: boolean; ask?: boolean; noPublicAssetUrl?: boolean; versionSettings?: boolean } = {}) {
   const requests: string[] = [];
   let contentRequests = 0;
   let listRequests = 0;
@@ -116,6 +116,7 @@ async function serve(page: Page, options: { shape?: string; wrapper?: string; ht
     contentShape: options.shape, wrappedAssetType: options.wrapper,
     pdfFilePaths: options.pdfFilePaths, requiresPreviewBridge: options.requiresPreviewBridge,
     totalSize: 3000, entrySize: 600, fileCount: 10, viewerCanEdit: !!options.inlineHistory,
+    showVersionHistory: options.versionSettings ? undefined : true,
     ownerUserId: 'qa-preview-user', files: [], tags: [], folder: '', sourceType: 'upload',
     createdAt: '2026-11-03T00:00:00Z', updatedAt: '2026-11-03T00:00:00Z', askEnabled: false,
   };
@@ -147,6 +148,13 @@ async function serve(page: Page, options: { shape?: string; wrapper?: string; ht
     } else if (path === '/api/web-pages') {
       listRequests++;
       data = { items: [site], total: 1, activity: { [site.id]: { editCount: listRequests, isNew: false } } };
+    } else if (path === '/api/web-pages/qa-native' && options.versionSettings) {
+      if (route.request().method() === 'PUT') {
+        const patch = route.request().postDataJSON();
+        expect(patch).toEqual({ showVersionHistory: !site.showVersionHistory });
+        site.showVersionHistory = patch.showVersionHistory;
+      }
+      data = site;
     } else if (path === '/api/changelog/current-week') {
       data = { weekStart: '2026-11-02', weekEnd: '2026-11-08', fetchedAt: site.createdAt,
         dataSourceAvailable: true, source: 'local', totalDays: 0, totalEntries: 0,
@@ -214,6 +222,38 @@ async function serve(page: Page, options: { shape?: string; wrapper?: string; ht
   await expect(preview).toBeVisible();
   return { releaseVersions, requests, contentRequests: () => contentRequests, listRequests: () => listRequests, frame: preview.contentFrame(), preview };
 }
+
+test('网页设置默认隐藏版本切换，开关可反复保存并看到原有历史版', async ({ page }) => {
+  await serve(page, { modal: true, inlineHistory: true, shape: 'self-contained-html', versionSettings: true });
+  const reader = page.getByRole('dialog', { name: '临时预览测试', exact: true });
+  const version = reader.getByRole('button', { name: '网页版本：V2', exact: true });
+  await expect(version).toHaveCount(0);
+
+  async function setHistory(enabled: boolean) {
+    await reader.getByRole('button', { name: '更多', exact: true }).click();
+    await reader.getByRole('menuitem', { name: '设置', exact: true }).click();
+    const settings = page.getByRole('dialog', { name: '设置', exact: true });
+    const toggle = settings.getByRole('switch', { name: '显示历史版本' });
+    await expect(toggle).toHaveAttribute('aria-checked', String(!enabled));
+    await toggle.click();
+    await settings.getByRole('button', { name: '保存网页信息' }).click();
+    await expect(settings.getByRole('status')).toHaveText('网页信息已保存');
+    await settings.getByRole('button', { name: '关闭', exact: true }).last().click();
+  }
+
+  await setHistory(true);
+  await expect(version).toBeVisible();
+  await version.click();
+  const history = page.getByRole('dialog', { name: '历史版本', exact: true });
+  await expect(history.frameLocator('iframe').getByText('仅保留 HTML 的旧版正文', { exact: true })).toBeVisible();
+  await history.getByRole('button', { name: '关闭历史版本' }).click();
+  await setHistory(false);
+  await expect(version).toHaveCount(0);
+  await setHistory(true);
+  await expect(version).toBeVisible();
+  await version.click();
+  await expect(history.frameLocator('iframe').getByText('仅保留 HTML 的旧版正文', { exact: true })).toBeVisible();
+});
 
 for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
   test.describe(`托管对抗样本 ${viewport.width}px`, () => {
@@ -581,7 +621,7 @@ test.describe('长文批注连续跟随与菜单外点', () => {
     const sourceHtml = compactRange
       ? '<meta name="viewport" content="width=device-width,initial-scale=1"><p id="note-one" style="margin:22px 42px 0 16px;font:16px/20px sans-serif">上一行' + '文字'.repeat(8) + '<br>批注目标' + '继续'.repeat(7) + '</p>'
       : html;
-    const site = { id: 'qa-follow', title, siteUrl: 'https://hosting.example/sites/qa-follow/index.html?v=20000', entryFile: 'index.html', contentShape: 'self-contained-html', viewerCanEdit: false, totalSize: sourceHtml.length, fileCount: 1, files: [], tags: [] };
+    const site = { id: 'qa-follow', title, siteUrl: 'https://hosting.example/sites/qa-follow/index.html?v=20000', entryFile: 'index.html', contentShape: 'self-contained-html', showVersionHistory: true, viewerCanEdit: false, totalSize: sourceHtml.length, fileCount: 1, files: [], tags: [] };
     const version = { id: 'v2', siteId: site.id, versionLabel: 'V2', contentVersionKey: '20000', isCurrent: true, canPreview: true, entryFile: site.entryFile, siteUrl: site.siteUrl, contentShape: site.contentShape };
     const names = denseCount ? ['one', ...Array.from({ length: denseCount - 1 }, (_, index) => 'dense-' + index)] : ['one', 'two'];
     const comments = names.map((name, index) => ({ id: name, siteId: site.id, revisionId: 'v2', contentVersion: '20000',

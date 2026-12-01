@@ -374,7 +374,7 @@ test('右侧快捷上传直接提交 ZIP，普通上传仍可搜索并指定首�
 
 test('合集切换到较早版本成员时不复制上一成员的预览地址', async ({ page }) => {
   const sites = ['a', 'b'].map((id, index) => ({ id, title: `来源文档 ${id}`, siteUrl: `https://hosting.example/${id}/${id}.html?v=${index ? '10000' : '20000'}`,
-    entryFile: `${id}.html`, contentShape: 'self-contained-html', totalSize: 1024, entrySize: 1024, fileCount: 1 }));
+    entryFile: `${id}.html`, contentShape: 'self-contained-html', showVersionHistory: true, totalSize: 1024, entrySize: 1024, fileCount: 1 }));
   const versions: string[] = [];
   let holdShare = false, release!: () => void;
   const waiting = new Promise<void>(resolve => { release = resolve; });
