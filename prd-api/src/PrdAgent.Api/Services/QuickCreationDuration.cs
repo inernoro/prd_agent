@@ -29,6 +29,25 @@ internal static class QuickCreationDuration
 
     internal static bool IsWithinTarget(int actual, int target) => Math.Abs(actual - target) <= target * 0.15;
 
+    private static int NarrationBudget(int seconds) => (int)Math.Round(seconds * CharactersPerSecond);
+
+    internal static string StoryboardNarrationBudget(int seconds, int scenes)
+    {
+        var total = NarrationBudget(seconds);
+        var perScene = (int)Math.Round((double)total / scenes);
+        return $"本轮整片目标 {seconds} 秒，以此为准。约 {scenes} 幕，每幕旁白平均 {perScene} 个非空白字符。"
+            + $"仅计算各幕 narration，标点也计入，画面描述和其他字段不计。全片旁白合计以 {total} 个非空白字符为目标。"
+            + "分幕各讲一件事，按以上预算写完并检查每幕旁白长度后再提交。";
+    }
+
+    internal static string StoryboardCorrection(int seconds, long lastCharacters, int lastSeconds)
+    {
+        var difference = NarrationBudget(seconds) - lastCharacters;
+        var adjustment = difference < 0 ? $"删减约 {-difference} 个字符" : $"增加约 {difference} 个字符";
+        return $"上一次回复旁白共 {lastCharacters} 个非空白字符，估算 {lastSeconds} 秒。"
+            + $"相对上次旁白{adjustment}，保留稿件事实，返回调整后的完整分镜。";
+    }
+
     internal static int Adjust(int target, bool longer)
     {
         var index = Array.IndexOf(Options, target);

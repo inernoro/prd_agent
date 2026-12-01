@@ -159,7 +159,16 @@ internal static class QuickCreationBrowserPlayback
           const t=Math.max(0,Math.min(time,duration));let i=end.findIndex(value=>t<value);if(i<0)i=end.length-1;
           const module=await getScene(i);
           if(activeScene!==i){await module.prepare(canvas);activeScene=i;}
-          await module.renderFrame(canvas, t-(i?end[i-1]:0));
+          const local=t-(i?end[i-1]:0);
+          const anchors=film.scenes[i].timeMap;
+          let frameTime=local;
+          if(anchors?.length){
+            const j=anchors.findIndex(anchor=>anchor.at>local);
+            if(j<0)frameTime=anchors.at(-1).source;
+            else if(j===0)frameTime=anchors[0].source;
+            else {const a=anchors[j-1],b=anchors[j];frameTime=a.source+(b.source-a.source)*(local-a.at)/(b.at-a.at);}
+          }
+          await module.renderFrame(canvas,frameTime);
           const cue=subtitles?film.captions.find(item=>item.fromSec<=t&&t<item.toSec):null;
           caption.hidden=!cue;caption.textContent=cue?.text??'';
         }

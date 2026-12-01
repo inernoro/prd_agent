@@ -11,10 +11,14 @@ const generate = process.env.E2E_QC_GENERATE === 'true';
 const verifyBrief = process.env.E2E_QC_BRIEF === 'true';
 const retryFilmId = process.env.E2E_QC_RETRY_FILM || '';
 const existingWebId = process.env.E2E_QC_EXISTING_WEB || '';
+const narrationPreview = 'https://quick-creation-narration-codex-prd-agent.miduo.org';
+const verifyNarrationPreview = origin.origin === narrationPreview;
 const acceptanceOrigins = new Set([
   'https://dsn-1400e277-v6-codex-prd-agent.miduo.org',
   'https://dsn-1400e277-v10-codex-prd-agent.miduo.org',
 ]);
+// 配音预览只验证现有作品与生成前交互，单独限定到 CDS 实际发布的地址。
+if (!generate) acceptanceOrigins.add(narrationPreview);
 assert.ok(origin.protocol === 'https:' && acceptanceOrigins.has(origin.origin), 'Use an authorized CDS acceptance preview');
 assert.equal(origin.href, origin.origin + '/', 'Use the preview root');
 assert.match(commit, /^[a-f0-9]{40}$/);
@@ -203,8 +207,10 @@ async function verifyMaterialsBeforeGeneration(page, api, original) {
     assert.equal(payload.title, '需求评审的三个习惯');
     assert.equal(await page.locator('#qc-ask').inputValue(), requirement);
     await pickOutput(page, '视频');
+    const narration = verifyNarrationPreview ? (await data(await api(base + '/narration'), 'read deployed narration options')).options : null;
     const film = await stopAtSubmission(page, () => submit.click());
-    assert.deepEqual(film, { ...payload, kind: 'video', ...(receipt.version >= 9 ? { duration: 'auto' } : {}) });
+    const voice = narration ? { profileId: narration.profileId, profileRevision: narration.profileRevision, voiceId: narration.defaultVoiceId, speed: 1 } : undefined;
+    assert.deepEqual(film, { ...payload, kind: 'video', ...(receipt.version >= 9 ? { duration: 'auto' } : {}), ...(voice ? { narration: voice } : {}) });
     receipt.preSubmission = { generatedJobs: 0, sourceSha256: digest(longSource), referenceSha256: digest(imageBytes),
       readable: expectedIds.length, rejected: 2, sourceCharacters: longSource.length, referenceBytes: imageBytes.length,
       referenceCount: [reference, ...extras.filter(item => item.kind === 'image')].length, requestCharacters: requirement.length,
@@ -223,7 +229,7 @@ async function verifyBriefJourney(page, api) {
   };
   page.on('request', observe);
   const sendButton = page.getByRole('button', { name: '发给快速创作', exact: true });
-  async function send(text) {
+  async function send(text, duringSend) {
     await page.getByRole('textbox', { name: '发给快速创作', exact: true }).fill(text);
     const [response] = await Promise.all([
       page.waitForResponse(candidate => {
@@ -233,6 +239,7 @@ async function verifyBriefJourney(page, api) {
           && candidate.request().postDataJSON().text === text;
       }, { timeout: 105_000 }),
       sendButton.click(),
+      duringSend?.(),
     ]);
     assert.ok(response.ok(), `Brief message HTTP ${response.status()}`);
     assert.equal(await response.finished(), null, 'The current brief reply must finish streaming');
@@ -246,8 +253,13 @@ async function verifyBriefJourney(page, api) {
     return saved;
   }
   try {
-    await send('可以开始了');
+    await send('可以开始了', verifyNarrationPreview ? () => page.locator('[data-qc=composer-status]').getByRole('status')
+      .filter({ hasText: '正在整理创作简报，回复完成后可继续' }).waitFor({ timeout: 2000 }) : undefined);
     await page.locator('[data-qc=brief][data-ready=false]').waitFor();
+    if (verifyNarrationPreview) {
+      await page.locator('[data-qc=composer-status]').getByRole('status')
+        .filter({ hasText: '请补充讲什么，然后发送' }).waitFor();
+    }
     assert.equal(createdRuns.length, 0, 'An incomplete brief must never start a generation job');
     assert.equal(await page.locator('[data-qc=submit]').isEnabled(), false);
     await page.screenshot({ path: join(out, '11-brief-missing.png') });
@@ -258,6 +270,7 @@ async function verifyBriefJourney(page, api) {
     assert.equal(beforePick.kind, 'video');
     const reply = beforePick.messages.at(-1);
     assert.ok(reply?.model && reply.platform);
+    if (verifyNarrationPreview) assert.equal(reply.model, 'gpt-6.2-sol');
     assert.equal(reply.recommendations?.length, 3);
     const briefId = beforePick.id;
     const secondStyle = reply.recommendations[1].templateId;
@@ -273,7 +286,13 @@ async function verifyBriefJourney(page, api) {
     assert.equal(picked.styleId, secondStyle);
     await page.waitForFunction(name => document.querySelector('[data-qc=style-chip]')?.getAttribute('aria-label')?.includes(name),
       selectedName, { timeout: 105_000 });
-    await page.locator('[data-qc=brief-start]:enabled').click();
+    const primary = page.locator('[data-qc=composer-tools] [data-qc=submit]');
+    await primary.and(page.getByRole('button', { name: '生成分镜', exact: true })).waitFor();
+    assert.ok(await primary.evaluate(element => {
+      const { top, bottom } = element.getBoundingClientRect();
+      return top >= 0 && bottom <= window.innerHeight;
+    }), 'The storyboard action must be visible without scrolling the conversation');
+    await primary.click();
     await page.locator('[data-qc=script-draft] [data-qc=script-confirm]').waitFor({ timeout: 105_000 });
     let planned = await data(await api(`${base}/brief/${briefId}`), 'read rendered script');
     assert.ok(planned.script.length > 0 && planned.script.every(scene => scene.visual && scene.narration));
@@ -281,7 +300,9 @@ async function verifyBriefJourney(page, api) {
     if (receipt.version >= 9) {
       const initialSeconds = planned.script.reduce((sum, scene) => sum + scene.durationSec, 0);
       assert.ok(initialSeconds >= 51 && initialSeconds <= 69);
-      planned = await send('长一点');
+      planned = await send('长一点', verifyNarrationPreview ? async () => {
+        await page.locator('[data-qc=script-draft] button[data-qc=script-confirm]:disabled').waitFor({ timeout: 2000 });
+      } : undefined);
       assert.equal(planned.durationChoice, 180);
       const adjustedSeconds = planned.script.reduce((sum, scene) => sum + scene.durationSec, 0);
       assert.ok(adjustedSeconds >= 153 && adjustedSeconds <= 207);
@@ -290,11 +311,14 @@ async function verifyBriefJourney(page, api) {
     await page.reload();
     await page.locator('[data-qc=script-draft] [data-qc=script-confirm]').waitFor();
     assert.equal(new URL(page.url()).searchParams.get('brief'), briefId);
+    // 只收起测试账号的全局提醒，保留通知列表和确认状态。
+    const collapseNotices = page.getByRole('button', { name: /^收起 \d+ 条弹窗$/ });
+    if (await collapseNotices.isVisible()) await collapseNotices.click();
     await page.screenshot({ path: join(out, '13-brief-script-restored.png') });
     receipt.brief = { id: briefId, model: planned.messages.at(-1)?.model, selectedStyle: planned.styleId,
       revision: planned.revision, scenes: planned.script.length, admittedBeforeConfirm: createdRuns.length };
     if (!generate) {
-      const confirm = await stopAtSubmission(page, () => page.locator('[data-qc=script-confirm]').click());
+      const confirm = await stopAtSubmission(page, () => primary.click());
       const skip = await stopAtSubmission(page, () => page.locator('[data-qc=brief-skip-script]').click());
       assert.equal(confirm.briefId, briefId);
       assert.equal(confirm.briefRevision, planned.revision);
@@ -455,7 +479,7 @@ try {
   assert.equal(await page.locator('[data-qc=submit]').isEnabled(), false);
   if (receipt.version === 10) {
     const submit = page.locator('[data-qc=submit]');
-    assert.match(await submit.getAttribute('title'), /放进稿件/);
+    assert.match(await submit.getAttribute('title'), verifyNarrationPreview ? /写下想做什么，或添加一份稿件/ : /放进稿件/);
     assert.equal(await submit.getAttribute('data-block-reason'), await submit.getAttribute('title'));
     assert.equal(await page.getByRole('region', { name: '预览' }).count(), 0);
     assert.equal(await page.locator('[data-qc=composer-tools] [data-qc=submit], [data-qc=composer-tools] [data-qc=brief-send]').count(), 1);

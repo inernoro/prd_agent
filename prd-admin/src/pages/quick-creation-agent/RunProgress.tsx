@@ -148,6 +148,7 @@ export function stageName(kind: OutputKind, key?: string) {
 export function RunProgress({ run }: { run: QcRun }) {
   const finished = run.status === 'done' || run.status === 'trial-ready';
   const completionLabel = run.status === 'trial-ready' ? '试看已完成' : '全部完成';
+  const finishedTime = run.elapsedSec > 0 ? `用时 ${formatDuration(run.elapsedSec)}` : undefined;
   const failed = run.status === 'failed';
   const [showSteps, setShowSteps] = useState(false);
   const steps = run.stages;
@@ -160,7 +161,7 @@ export function RunProgress({ run }: { run: QcRun }) {
       <button type="button" onClick={() => setShowSteps(true)} data-qc="run-progress"
         className="flex w-full items-center gap-2 rounded-[10px] px-1 py-1.5 text-left text-[12.5px] hover-bg-soft max-md:min-h-11">
         <CircleCheck size={15} className="shrink-0 text-[color:var(--accent-fg-success)]" aria-hidden />
-        <span className="min-w-0 truncate text-token-secondary">{completionLabel}，用时 {formatDuration(run.elapsedSec)}</span>
+        <span className="min-w-0 truncate text-token-secondary">{completionLabel}{finishedTime && `，${finishedTime}`}</span>
         <span className="ml-auto inline-flex shrink-0 items-center gap-0.5 text-token-muted">过程<ChevronDown size={13} /></span>
       </button>
     );
@@ -185,7 +186,7 @@ export function RunProgress({ run }: { run: QcRun }) {
           <span className="truncate" data-qc="stage-title">{title}</span>
         </div>
         <div className="shrink-0 text-[13px] tabular-nums text-token-secondary">
-          {finished ? `用时 ${formatDuration(run.elapsedSec)}` : failed ? `运行 ${formatDuration(run.elapsedSec)}后停下` : run.remainSec != null ? `还需${formatRemain(run.remainSec)}` : `已用 ${clock(run.elapsedSec)}`}
+          {finished ? finishedTime : failed ? `运行 ${formatDuration(run.elapsedSec)}后停下` : run.remainSec != null ? `还需${formatRemain(run.remainSec)}` : `已用 ${clock(run.elapsedSec)}`}
         </div>
       </div>
       {!finished && !failed && <p className="m-0 mt-1 text-[13px] text-token-secondary" data-qc="stage-detail">{detail}</p>}
@@ -215,7 +216,9 @@ export function RunProgress({ run }: { run: QcRun }) {
           );
         })}
       </ol>
-      {showSteps && <div className="pt-1 text-[12px] text-token-muted">已用 {clock(run.elapsedSec)}{run.estimateBasis && ` · 预计依据：${run.estimateBasis}`}</div>}
+      {showSteps && (run.elapsedSec > 0 || run.estimateBasis) && <div className="pt-1 text-[12px] text-token-muted">
+        {[run.elapsedSec > 0 ? `已用 ${clock(run.elapsedSec)}` : null, run.estimateBasis ? `预计依据：${run.estimateBasis}` : null].filter(Boolean).join(' · ')}
+      </div>}
     </section>
   );
 }

@@ -120,11 +120,11 @@ public sealed class OpenDesignServiceArtifactExecutor : IDesignArtifactExecutor,
         return bytes;
     }
 
-    internal async Task<FilmProjectCheckpointSummary?> ReadFilmProjectAsync(DesignArtifactRun run, CancellationToken ct)
+    internal async Task<(FilmProjectCheckpointSummary? Checkpoint, bool NotRetained)> ReadFilmProjectAsync(DesignArtifactRun run, CancellationToken ct)
     {
         var transport = OpenDesignTransportResolver.ResolveForCodeFilmSlot(_configuration, run.CodeFilmRuntimeSlot);
         if (transport.Transport != OpenDesignTransport.Service || transport.Problem != null
-            || transport.BaseUrl == null || transport.ApiKey == null) return null;
+            || transport.BaseUrl == null || transport.ApiKey == null) return default;
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(ProbeTimeout);
         using var request = new HttpRequestMessage(HttpMethod.Get,
@@ -133,25 +133,27 @@ public sealed class OpenDesignServiceArtifactExecutor : IDesignArtifactExecutor,
         try
         {
             using var response = await CreateClient().SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
-            if (response.StatusCode == HttpStatusCode.NotFound) return null;
-            response.EnsureSuccessStatusCode();
+            if (response.StatusCode != HttpStatusCode.NotFound) response.EnsureSuccessStatusCode();
             await using var stream = await response.Content.ReadAsStreamAsync(timeout.Token);
             var buffer = new byte[4096];
             var size = await stream.ReadAtLeastAsync(buffer, buffer.Length, false, timeout.Token);
-            if (size == buffer.Length) return null;
-            var checkpoint = JsonNode.Parse(buffer.AsSpan(0, size))?["checkpoint"];
+            if (size == buffer.Length) return default;
+            var document = JsonNode.Parse(buffer.AsSpan(0, size));
+            if (response.StatusCode == HttpStatusCode.NotFound)
+                return (null, document?["error"]?["code"]?.GetValue<string>() == "checkpoint_not_retained");
+            var checkpoint = document?["checkpoint"];
             var scenes = checkpoint?["completedScenes"]?.GetValue<int>() ?? 0;
             var voice = checkpoint?["narrationClips"]?.GetValue<int>() ?? 0;
-            if (scenes is < 0 or > 160 || voice is < 0 or > 160 || scenes + voice == 0) return null;
+            if (scenes is < 0 or > 160 || voice is < 0 or > 160 || scenes + voice == 0) return default;
             var incompleteScene = checkpoint?["incompleteScene"]?.GetValue<int>();
-            return new FilmProjectCheckpointSummary(scenes, voice,
-                incompleteScene >= 1 && incompleteScene <= scenes + 1 && scenes < 100 ? incompleteScene : null);
+            return (new FilmProjectCheckpointSummary(scenes, voice,
+                incompleteScene >= 1 && incompleteScene <= scenes + 1 && scenes < 100 ? incompleteScene : null), false);
         }
         catch (Exception error) when (error is HttpRequestException or IOException or JsonException or FormatException or InvalidOperationException
             || (error is OperationCanceledException && !ct.IsCancellationRequested))
         {
             _logger.LogWarning(error, "暂时无法确认原视频项目的检查点 run={RunId}", run.Id);
-            return null;
+            return default;
         }
     }
 
