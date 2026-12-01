@@ -386,11 +386,19 @@ describe('POST /v1/tasks', () => {
       const store = new FilmProjectCheckpointStore(path.join(directory, 'checkpoints'));
       const hash = filmProjectInputHash('original', [{ path: 'source-1.md', sha256: 'source' }]);
       expect(store.capture('first', 'owner', hash, work)).toBe(true);
+      const snapshot = store.exportSnapshot('first')!;
       fs.rmSync(work, { recursive: true });
       expect(store.inspect('first')).toEqual({ completedScenes: 0, narrationClips: 1 });
-      expect(store.restore('first', 'someone-else', hash, next)).toBeUndefined();
-      expect(store.restore('first', 'owner', 'changed-input', next)).toBeUndefined();
-      const restored = store.restore('first', 'owner', hash, next);
+      const replacedRunner = new FilmProjectCheckpointStore(path.join(directory, 'replaced-runner'));
+      const damaged = JSON.parse(snapshot.toString('utf8'));
+      damaged.files[0].sha = 'invalid';
+      expect(replacedRunner.importSnapshot('first', Buffer.from(JSON.stringify(damaged)))).toBe(false);
+      expect(replacedRunner.inspect('first')).toBeUndefined();
+      expect(replacedRunner.importSnapshot('first', snapshot)).toBe(true);
+      expect(replacedRunner.exportSnapshot('first')).toEqual(snapshot);
+      expect(replacedRunner.restore('first', 'someone-else', hash, next)).toBeUndefined();
+      expect(replacedRunner.restore('first', 'owner', 'changed-input', next)).toBeUndefined();
+      const restored = replacedRunner.restore('first', 'owner', hash, next);
       expect(restored?.protectedMedia).toEqual([{ absolute: path.join(next, 'review', 'voice', 'out', 'v01.wav'), sha: sha256(clip), size: 46 }]);
       expect(fs.readFileSync(restored!.protectedMedia[0].absolute)).toEqual(clip);
       expect(fs.readdirSync(path.dirname(restored!.protectedMedia[0].absolute))).toEqual(['v01.wav']);
@@ -429,6 +437,10 @@ describe('POST /v1/tasks', () => {
       const store = new FilmProjectCheckpointStore(path.join(directory, 'checkpoints'));
       expect(store.capture('first', 'owner', 'inputs', work)).toBe(true);
       expect(store.inspect('first')).toEqual({ completedScenes: 1, narrationClips: 2 });
+      fs.writeFileSync(path.join(voice, '3.wav'), clip);
+      expect(store.capture('first', 'owner', 'inputs', work)).toBe(true);
+      expect(store.inspect('first')).toEqual({ completedScenes: 2, narrationClips: 3, incompleteScene: 2 });
+      fs.rmSync(path.join(voice, '3.wav'));
       // A previous process may be terminated after staging a write but before renaming it.
       fs.writeFileSync(path.join(store.directory, 'first.json.pending'), 'abandoned');
       expect(store.capture('first', 'owner', 'inputs', work)).toBe(true);

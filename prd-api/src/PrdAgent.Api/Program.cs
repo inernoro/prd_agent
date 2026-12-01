@@ -448,6 +448,7 @@ builder.Services.AddScoped<PrdAgent.Api.Services.IDesignArtifactProviderCatalog,
 builder.Services.AddHostedService<PrdAgent.Api.Services.HostedSiteEditRunWorker>();
 builder.Services.AddSingleton<PrdAgent.Api.Services.QuickCreationExportWorker>();
 builder.Services.AddScoped<PrdAgent.Api.Services.QuickCreationNarrationService>();
+builder.Services.AddScoped<PrdAgent.Api.Services.QuickCreationFilmCheckpointStorage>();
 builder.Services.AddHostedService<PrdAgent.Api.Services.QuickCreationHostingWorker>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<PrdAgent.Api.Services.QuickCreationExportWorker>());
 builder.Services.AddHostedService<PrdAgent.Api.Services.HostedCommentReplyWorker>();

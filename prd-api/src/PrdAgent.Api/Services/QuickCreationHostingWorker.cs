@@ -15,12 +15,18 @@ public sealed class QuickCreationHostingWorker(IServiceScopeFactory scopes, ILog
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        var nextCheckpointPrune = DateTime.UtcNow.AddMinutes(10);
         using var timer = new PeriodicTimer(TimeSpan.FromSeconds(10));
         while (await timer.WaitForNextTickAsync(stoppingToken))
         {
             try
             {
                 await using var scope = scopes.CreateAsyncScope();
+                if (DateTime.UtcNow >= nextCheckpointPrune)
+                {
+                    nextCheckpointPrune = DateTime.UtcNow.AddMinutes(10);
+                    await scope.ServiceProvider.GetRequiredService<QuickCreationFilmCheckpointStorage>().PruneAsync(stoppingToken);
+                }
                 var db = scope.ServiceProvider.GetRequiredService<MongoDbContext>();
                 var scopeFilter = DesignArtifactTimingStats.ScopeFilter(DeploymentScope.CurrentDurable)
                     & Builders<DesignArtifactRun>.Filter.Where(row => row.Status == RunStatuses.Done

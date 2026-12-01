@@ -45,6 +45,9 @@ public sealed record QuickCreationCaption(double FromSec, double ToSec, string T
 
 public sealed record QuickCreationNarrationChoice(string ProfileId, long ProfileRevision, string VoiceId, string VoiceName, double Speed);
 
+public sealed record QuickCreationFilmCheckpoint(string AssetKey, string ContentSha256, DateTime CapturedAt,
+    int CompletedScenes, int NarrationClips, int? IncompleteScene);
+
 public sealed class QuickCreationNarrationMix
 {
     public string Revision { get; set; } = Guid.NewGuid().ToString("N");

@@ -981,6 +981,7 @@ public sealed partial class DesignArtifactsController
             unitIndex = incompleteScene,
             completedScenes = checkpoint?.CompletedScenes,
             message = run.Status == RunStatuses.Cancelled ? "任务已停止，稿件和要求仍可回看"
+                : timedOut && checkpoint != null ? "生成超时，已完成的分镜仍保留，可以从断点继续"
                 : timedOut ? "生成在规定时间内没有交付成品。可用原稿重新排队"
                 : run.PhaseCode == DesignArtifactPhaseCodes.Interrupted ? "生成服务中途失去连接，稿件和要求仍保留"
                 : failureCode is "design_output_missing" or "design_output_invalid" ? "生成后没有收到可用的成品。可用原稿重新排队"

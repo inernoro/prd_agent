@@ -85,6 +85,8 @@ public class DesignArtifactRun : PrdAgent.Core.Interfaces.ITaskAuthorizedRun
     public string? QuickCreationVideoHomeTeamId { get; set; }
     public QuickCreationMedia? QuickCreationMedia { get; set; }
     [System.Text.Json.Serialization.JsonIgnore]
+    public QuickCreationFilmCheckpoint? BrowserFilmCheckpoint { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore]
     public QuickCreationNarrationMix? QuickCreationNarrationMix { get; set; }
     [System.Text.Json.Serialization.JsonIgnore]
     public string? QuickCreationNarrationError { get; set; }

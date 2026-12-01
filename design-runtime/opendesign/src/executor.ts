@@ -683,7 +683,7 @@ export class DesignTaskExecutor {
         const checkpointTimer = task.browserFilm && filmInputHash && this.options.filmProjects
           ? setInterval(() => {
             try {
-              captureProject();
+              if (captureProject()) onStage('code_film_workspace_retained');
             } catch {
               this.options.log?.(`[code-film] could not checkpoint active task ${sessionId}`);
             }
@@ -720,7 +720,9 @@ export class DesignTaskExecutor {
             daemon.freeze();
             try {
               verifyCodeFilmInput(dataDir, workspaceDir, inputs);
-              if (restoredFilm && (browserProject.root !== restoredFilm.root || restoredFilm.protectedMedia.some(file =>
+              if (restoredFilm && (browserProject.root !== restoredFilm.root
+                || (task.retryFilmScene !== undefined && !browserProject.indexes.includes(task.retryFilmScene))
+                || restoredFilm.protectedMedia.some(file =>
                 fs.realpathSync(file.absolute) !== file.absolute || sha256(readRegularFileNoFollow(file.absolute, file.size)) !== file.sha))) {
                 throw new AgentWorkspaceRuntimeError('code_film_checkpoint_changed', 'Completed browser film scenes changed after approval');
               }
