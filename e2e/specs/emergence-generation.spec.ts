@@ -55,8 +55,10 @@ for (const { name, dimension, query } of [
   test(`点击${name}发送生成请求并展示结果`, async ({ page }) => {
     const endpoint = `/api/emergence/trees/${tree.id}/emerge${query}`;
     const title = `${name}生成结果`;
-    await page.route(url => url.pathname + url.search === endpoint, route =>
-      route.fulfill(generationStream(node('combination', title, 'child', dimension))));
+    await page.route(url => url.pathname + url.search === endpoint, route => {
+      expect(route.request().postDataJSON()).toEqual({});
+      return route.fulfill(generationStream(node('combination', title, 'child', dimension)));
+    });
     const trigger = page.getByRole('button', { name: '涌现', exact: true });
     const option = page.getByRole('button', { name: new RegExp(`^${name}`) });
 

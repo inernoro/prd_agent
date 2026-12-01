@@ -727,7 +727,7 @@ function EmergenceCanvasInner({ treeId, onBack }: CanvasProps) {
       const gen = slotsRef.current.get(anchorId);
       if (gen) centerOnNode(gen.slotId);
     }
-    startEmerge({ url: `${api.emergence.trees.emerge(treeId)}${fantasy ? '?fantasy=true' : ''}` });
+    startEmerge({ url: `${api.emergence.trees.emerge(treeId)}${fantasy ? '?fantasy=true' : ''}`, body: {} });
   }, [treeId, isEmerging, startEmerge, reserveBand, buildFlow, centerOnNode]);
 
   // 手动整理：唯一会移动既有节点的入口，平滑滑行
