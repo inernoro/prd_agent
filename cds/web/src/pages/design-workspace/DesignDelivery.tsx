@@ -115,7 +115,7 @@ function LongNotes({ source }: { source: string }) {
 }
 export function ActorTag({ author }: { author: { label: string; kind?: string } }) {
   const kind = actorOf(author);
-  return <span className="dw-fl-who" data-kind={kind}><b>{designPublisherLabel(author.label)}</b><em>{actorNames[kind]}</em></span>;
+  return <span className="dw-fl-who" data-kind={kind}><b>{designPublisherLabel(author.label)}</b>{kind !== 'person' && <em>{actorNames[kind]}</em>}</span>;
 }
 function FeedbackList({ rows, selected, onSelect, onCreate, entry, permissions }: {
   rows: DesignFeedback[]; selected?: string; filter: 'pending' | 'all'; setFilter: (value: 'pending' | 'all') => void;

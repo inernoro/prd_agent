@@ -22,7 +22,7 @@
     "cds/cli/design_preview.py": "64bff0257bb9fa1bacaacc13460341671b621e09cc0b6a9758ff8b603a31207e",
     "cds/cli/design-acceptance-policy.json": "b69c9a397a679b7738d8a3addef4fbd1571ed6bbfd0957eee359be9040eb899c",
     "cds/cli/design-acceptance-standard.mjs": "8d9bd9ff954afeac44c0ddfd548cdd8935c8bb389cb163450c535e6121a69ba2",
-    "cds/cli/design-preview-contract.json": "9448f84780f5131c4e46476fd95c4dc9d39f240d32fae880c10d2dd0f42b6704",
+    "cds/cli/design-preview-contract.json": "ad2001c40666678216f45c6c9b6fab496a87f34a77f946ac3596ae42aa853a2e",
     "cds/reference/acceptance-reports.md": "dc7a834ec6e41a4eb51be4054cf7e3dea5752a0f4a2892e928c5457cc4ac31d5",
     "cds/reference/api.md": "6309ef6683f7e4b73779c69c0c3b37efb8fa69403ccb63bf4cec5c9fb27ca708",
     "cds/reference/auth.md": "958f28c4f5eaa60e3b245984cd978110b4969f1baf54fd00ed59ef579fe189bd",
@@ -43,8 +43,6 @@
     "cds/scripts/design/prototype-build.mjs": "09bc6cb162342cd53e036b948fd460b849c410c6f6e37d435b67d7fd5be61c43",
     "cds/scripts/design/release.mjs": "48028a24e1181834d675dfabcffce6f57de2f39a74e96c6c8a7cc00050c902b1",
     "cds/scripts/design/version-diff.mjs": "8c20ff8e54981a7321d3709afbb3f47897304bc648c2cbbdd82f90f5e5ad4bca",
-    "cds/scripts/design/watch.mjs": "f4d05664776de9173fde4f4dfe4f7af786deccfd7fc7ffb62ac1b449babf6415",
-    "cds/scripts/design/watch.test.mjs": "97c6003f1e44c56ebc68afdeb6e32a2eb6f1829b0d75386e9f9726d78bd50773",
     "cds/scripts/refresh_manifest.py": "48913d12887e76b01f564f7439a53b1326abed070a547101f8f97ddbf458252f",
     "cds/scripts/skill-fresh.mjs": "c992eae49eeeb442da344b7097c3cf5ee9d0bf492d5b928dd2fcc2e693997968",
     "cds/SKILL.md": "1da5201ca5b4c9513679c41bd3bb067b1696cb3db32a3df763fc9c5456b54e5f",
@@ -95,7 +93,9 @@
     "cds-deploy-pipeline/SKILL.md": "5e7f3ba287a319e47e286bab215ed298854f6ddf4da129de3c701bcea17868c5",
     "cds-release/references/configuration-contract.md": "f25c5b7650f5410780120a56472131dfecd9f3e754d136df4a1706caaf6b572e",
     "cds-release/SKILL.md": "7a80c34792d75c327d360f5c84963de33b78e43b818465cfbe6213db6b70ee90",
+    "cds/scripts/design/watch.mjs": "f4d05664776de9173fde4f4dfe4f7af786deccfd7fc7ffb62ac1b449babf6415",
+    "cds/scripts/design/watch.test.mjs": "97c6003f1e44c56ebc68afdeb6e32a2eb6f1829b0d75386e9f9726d78bd50773",
     "preview-url/SKILL.md": "cba546b198bc1e0bad384d447078663d0e6906f1d080722dd29db7b14a33f65b"
   },
-  "generatedAt": "2026-12-01T07:24:32.814Z"
+  "generatedAt": "2026-12-01T09:48:44.635Z"
 }
