@@ -93,6 +93,21 @@ def matched_local_docker_socket():
  return None
 
 local_socket=matched_local_docker_socket() if action in ('preview','reconcile','adopt') else None
+disk_reserve=req.get('diskReserveBytes',0)
+if type(disk_reserve) is not int or disk_reserve<0:raise ValueError('image-disk-reserve-invalid')
+def docker_filesystem_available(verified_socket):
+ if not verified_socket:preview_unavailable('docker-filesystem-identity-unconfirmed')
+ point,_=directory(info['DockerRootDir'])
+ space=os.statvfs(point)
+ return space.f_bavail*space.f_frsize
+
+def reserved_pull_bytes():
+ return sum(p.get('reserveBytes',0) for p in state['pulls'].values() if not p.get('confirmed'))
+
+def check_disk_headroom(verified_socket,additional=0):
+ if docker_filesystem_available(verified_socket)<disk_reserve+reserved_pull_bytes()+additional:
+  raise ValueError('host-image-cache-budget-exceeded')
+
 def docker_summary(endpoint):
  try:
   rows=local_docker_json(local_socket,endpoint)
@@ -273,6 +288,10 @@ if action=='execute-pull':
  pull_stop=min(pull_now+min(90,req['pullTimeoutMs']/1000),pull_deadline-receipt_window)
  if pull_stop<=pull_now:
   print(json.dumps({'outcome':'verification-unavailable','recorded':False}));sys.exit(0)
+ if disk_reserve and pull['reserveBytes']:
+  check_disk_headroom(matched_local_docker_socket())
+  if time.monotonic()>=pull_stop:
+   print(json.dumps({'outcome':'verification-unavailable','recorded':False}));sys.exit(0)
  pull['startedAt']=max(pull['createdAt'],int(time.time()*1000));save()
  # The reservation is already durable and remains a cross-master pin.
  # Holding the ledger lock during network I/O would block all other deployments.
@@ -406,9 +425,9 @@ if action=='prepare':
  for row in rows:
   if row['Id'] not in state['images'] and not any(reference_key(value) in starting for value in refs(row)):foreign.add(row['Id'])
  state['seenForeignIds']=sorted(foreign)
- reserved=sum(p.get('reserveBytes',0) for p in state['pulls'].values() if not p.get('confirmed'))
  peak=peak_limit if not present or force_new else 0
- if peak and budget and sum(r['Size'] for r in rows)+reserved+peak>budget:raise ValueError('host-image-cache-budget-exceeded')
+ if peak and disk_reserve:check_disk_headroom(local_socket,peak)
+ elif peak and budget and sum(r['Size'] for r in rows)+reserved_pull_bytes()+peak>budget:raise ValueError('host-image-cache-budget-exceeded')
  reserve_pull(image,present,peak)
 def confirm_pull(pull,row):
  if row['Id']!=pull['beforeId'] and row['Id'] not in state.get('seenForeignIds',[]):
@@ -523,13 +542,15 @@ out['pullReservations']=[pull_reservation_report(token,pull) for token,pull in s
 unconfirmed=[p for p in out['pullReservations'] if not p['confirmed']]
 reserved=sum(p['reservedBytesEstimate'] for p in unconfirmed)
 overdue=[p for p in unconfirmed if p['overdue']]
-available=out['budgetBytes']-out['imageBytesEstimate']-reserved if out['budgetBytes'] else None
+filesystem_available=docker_filesystem_available(local_socket) if disk_reserve else None
+available=max(0,filesystem_available-disk_reserve-reserved) if disk_reserve else out['budgetBytes']-out['imageBytesEstimate']-reserved if out['budgetBytes'] else None
 default_peak=req.get('peakBytes',DEFAULT_PULL_PEAK_BYTES)
 headroom=None if available is None else 'blocked' if available<default_peak else 'low' if available<2*default_peak else 'normal'
 out['pullBudget']={'reservedBytes':reserved,'overdueCount':len(overdue),'overdueReservedBytes':sum(p['reservedBytesEstimate'] for p in overdue),
                    'availableBytes':available,'headroom':headroom,'peakBytes':default_peak,'overdueAfterMs':PULL_OVERDUE_MS,
                    'activeSlotCount':sum(p['slotState']=='active' for p in unconfirmed),'slotLimit':MAX_UNSETTLED_PULLS,
                    'reconciliationCount':sum(p['slotState']=='awaiting-reconciliation' for p in unconfirmed)}
+if disk_reserve:out['pullBudget'].update({'diskReserveBytes':disk_reserve,'filesystemAvailableBytes':filesystem_available})
 out['recentPullSettlements']=list(state.get('settledPulls',{}).values())[-16:][::-1]
 out['unknown'].extend({'identity':pull['identity'],'reason':pull['reason']} for pull in out['pullReservations'] if not pull['confirmed'])
 for row in rows:
@@ -638,7 +659,7 @@ if action=='reconcile' and req.get('executionId'):
  try:os.unlink('cancel-'+req['executionId'],dir_fd=root_fd)
  except FileNotFoundError:pass
 if out['unknown'] or out['pending']:out['scanStatus']='partial'
-out['capacityGapEstimate']=max(0,out['protectedBytesEstimate']-req.get('budgetBytes',0)) if req.get('budgetBytes') else None
+out['capacityGapEstimate']=max(0,out['protectedBytesEstimate']-req['budgetBytes']) if req.get('budgetBytes') and not disk_reserve else None
 out['counts']={key:len(out[key]) for key in ['candidates','held','removed','failed','pending','unknown']}
 print(json.dumps(out,separators=(',',':')))
 `;
