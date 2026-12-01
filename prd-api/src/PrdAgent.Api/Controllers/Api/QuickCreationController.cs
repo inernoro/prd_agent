@@ -498,7 +498,7 @@ public sealed partial class DesignArtifactsController
                     ownerName, mine, durationSec = run.QuickCreationNarrationMix?.DurationSec ?? run.QuickCreationMedia?.DurationSec,
                     templateName = template?.Name, posterUrl = template?.PosterUrl, homeAt = run.QuickCreationVideoHomeAt,
                     publishStatus = run.QuickCreationPublishedAt.HasValue || run.QuickCreationVideoHomeAt.HasValue ? "done" : "none",
-                    siteId = hostedSiteId, run.UpdatedAt,
+                    siteId = run.QuickCreationPublishedSiteId, run.UpdatedAt,
                 });
                 if (result.Count == pageSize) break;
             }
@@ -943,8 +943,8 @@ public sealed partial class DesignArtifactsController
                     _ => "none",
                 },
                 error = run.QuickCreationHostingStatus == QuickCreationHostingWorker.Failed ? "网页托管没有保存成功" : null,
-                siteId = run.QuickCreationPublishedSiteId,
-                siteTitle = run.Title, at = run.QuickCreationPublishedAt },
+                siteId = hostedSiteId, siteTitle = run.Title, at = run.QuickCreationPublishedAt,
+            },
             run.CreatedAt, run.UpdatedAt,
         };
     }
