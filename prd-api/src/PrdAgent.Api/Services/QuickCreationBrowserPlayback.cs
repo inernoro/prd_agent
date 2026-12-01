@@ -137,10 +137,12 @@ internal static class QuickCreationBrowserPlayback
         <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' blob:; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data: blob:; connect-src 'none'; form-action 'none'; base-uri 'none'">
         <meta name="viewport" content="width=device-width, initial-scale=1"><title>影片播放器</title>
         <style>
-        html{color-scheme:dark;background:#131416;color:#fff}
+        html{color-scheme:dark;background:transparent;color:#fff}
         body{font:14px system-ui;margin:0}
-        main{height:100dvh;margin:auto;display:grid;grid-template-rows:minmax(0,1fr) auto}
-        figure{min-height:0;margin:0;position:relative;isolation:isolate}
+        main{height:100dvh;margin:auto;display:grid;grid-template-rows:minmax(0,1fr) auto;place-items:center}
+        figure{width:min(100%,calc(100dvh * 16 / 9));aspect-ratio:16/9;max-height:100%;min-height:0;margin:0;position:relative;isolation:isolate;background:#131416}
+        figure:fullscreen{width:100%;height:100%;max-height:none}
+        @media(max-width:640px){main{align-items:start}}
         canvas,#film-cover{display:block;width:100%;height:100%;object-fit:contain}
         #film-cover{position:absolute;inset:0;pointer-events:none}
         [hidden]{display:none!important}
@@ -209,7 +211,8 @@ internal static class QuickCreationBrowserPlayback
         const duration=film.durationSec;
         const clock=value=>{const s=Math.max(0,Math.floor(value));return Math.floor(s/60)+':'+String(s%60).padStart(2,'0');};
         seek.max=String(duration);
-        coverDuration.textContent=clock(duration);
+        const durationLabel=clock(Math.round(duration));
+        coverDuration.textContent=durationLabel;
         const modules=new Map();
         const end=film.scenes.map((s,i)=>i===0?s.durationSec:0);
         for(let i=1;i<end.length;i++)end[i]=end[i-1]+film.scenes[i].durationSec;
@@ -279,7 +282,7 @@ internal static class QuickCreationBrowserPlayback
           playback.setAttribute('aria-label',audio.ended?'重播':audio.paused?'播放':'暂停');
           seek.value=String(audio.currentTime);
           seek.setAttribute('aria-valuetext',clock(audio.currentTime));
-          elapsed.textContent=clock(audio.currentTime)+' / '+clock(duration);
+          elapsed.textContent=(audio.ended?durationLabel:clock(audio.currentTime))+' / '+durationLabel;
         }
         audio.addEventListener('play',()=>{started=true;updateControls();cancelAnimationFrame(raf);paint();});
         audio.addEventListener('pause',()=>{updateControls();cancelAnimationFrame(raf);});
