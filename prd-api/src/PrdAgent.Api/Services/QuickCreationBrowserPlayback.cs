@@ -147,6 +147,7 @@ internal static class QuickCreationBrowserPlayback
         #film-cover{position:absolute;inset:0;pointer-events:none}
         [hidden]{display:none!important}
         figcaption{position:absolute;bottom:12%;left:8%;right:8%;text-align:center;white-space:pre-line;pointer-events:none}
+        figure:has(.controls:not([hidden])) figcaption{bottom:max(12%,4.5rem)}
         figcaption span{background:#171819e6;padding:.3em .65em;border-radius:.4em}
         button{background:transparent;border:0;color:inherit;cursor:pointer;border-radius:6px}
         button:focus-visible,input:focus-visible{outline:2px solid #fff;outline-offset:1px}

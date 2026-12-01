@@ -21,9 +21,9 @@ export function BrowserFilmPlayer({ run }: { run: QcRun }) {
     return () => { current = false; };
   }, [attempt, run.id, run.narrationRevision, run.cover?.revision]);
   return (
-    <div className="flex h-full min-h-0 flex-col" data-qc="browser-player">
+    <div className="flex min-h-0 flex-col lg:h-full" data-qc="browser-player">
       {html ? <iframe title={run.status === 'trial-ready' ? '试看' : run.title} sandbox="allow-scripts" allowFullScreen srcDoc={html}
-        className="block min-h-0 w-full flex-1 border-0 bg-[var(--bg-secondary)]" />
+        className="block aspect-video h-auto min-h-0 w-full border-0 bg-[var(--bg-secondary)] lg:aspect-auto lg:flex-1" />
         : error ? <p role="status" className="flex items-center gap-2 text-sm">{error}<Button size="sm" variant="secondary" onClick={() => setAttempt(n => n + 1)}>重新打开</Button></p>
           : <p role="status" className="flex items-center gap-2 text-sm"><MapSpinner size={14} />正在读影片画面和配音</p>}
     </div>

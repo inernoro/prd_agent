@@ -954,6 +954,7 @@ export function QuickCreationAgentPage() {
     </span>
   );
   const trial = run?.status === 'trial-ready' && rightTab === 'select' && !panel ? run.trial : undefined;
+  const showingCodeFilm = run?.kind === 'video' && !!run.bundleUrl && (run.status === 'trial-ready' || run.status === 'done');
   const preview = run && rightTab === 'select' && !panel && !runError ? (
     <div className="flex h-full min-h-0 flex-col gap-3" data-qc="run-stage">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -963,7 +964,7 @@ export function QuickCreationAgentPage() {
         </div>
         {toolbar}
       </div>
-      <div className="relative min-h-0 flex-1 overflow-hidden">{body}</div>
+      <div className={`relative min-h-0 overflow-hidden ${showingCodeFilm ? 'shrink-0 lg:flex-1' : 'flex-1'}`}>{body}</div>
       {trial && (
         <div className="space-y-1.5 pb-1" data-qc="trial-coverage">
           <div className="flex flex-wrap justify-between gap-1 text-xs text-token-secondary">
