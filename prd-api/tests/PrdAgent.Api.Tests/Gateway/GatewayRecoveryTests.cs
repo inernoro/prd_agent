@@ -228,6 +228,16 @@ public class GatewayRecoveryTests
         Assert.Equal(new[] { "model-a" }, upstream.Models);
     }
 
+    [Theory]
+    [InlineData(AppCallerRegistry.Admin.WebHosting.QuickCreationBrief, 90, 60)]
+    [InlineData(AppCallerRegistry.Admin.WebHosting.QuickCreationBrief, 45, 45)]
+    [InlineData("prd-agent-web.lab::chat", 90, 30)]
+    public void StreamFirstOutputDeadlineIsExtendedOnlyForQuickCreation(string caller, int totalSeconds, int expected)
+    {
+        var request = new GatewayRequest { AppCallerCode = caller, ModelType = ModelTypes.Chat, TimeoutSeconds = totalSeconds };
+        Assert.Equal(expected, LlmGateway.StreamFirstOutputTimeoutSeconds(request, 30));
+    }
+
     [Fact]
     public async Task RecoveryAndUnknownOutcome_AreQueryableThroughRealMongoLogWriter()
     {

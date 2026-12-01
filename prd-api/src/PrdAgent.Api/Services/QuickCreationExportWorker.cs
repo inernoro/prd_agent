@@ -13,6 +13,8 @@ namespace PrdAgent.Api.Services;
 public sealed class QuickCreationExportWorker(IServiceScopeFactory scopes, IHttpClientFactory http,
     IConfiguration config, ILogger<QuickCreationExportWorker> logger) : BackgroundService
 {
+    // 与 OpenDesign browser-film-export 的受管渲染边界一致。
+    internal const int MaximumBrowserFilmSeconds = 690;
     private const int MaxExportBytes = 384 * 1024 * 1024;
     private static readonly TimeSpan LeaseTime = TimeSpan.FromMinutes(50);
     private static readonly TimeSpan Poll = TimeSpan.FromSeconds(4);
@@ -121,9 +123,8 @@ public sealed class QuickCreationExportWorker(IServiceScopeFactory scopes, IHttp
         var token = deadline.Token;
         var broker = scope.GetRequiredService<IDesignArtifactWorkspaceBroker>();
         var storage = scope.GetRequiredService<IAssetStorage>();
-        var package = await broker.ReadCommittedCodeFilmAsync(run, token);
-        var file = package.Files.Single(item => item.Path == "film-bundle.json");
-        var bytes = Convert.FromBase64String(file.ContentBase64);
+        var narration = scope.GetRequiredService<QuickCreationNarrationService>();
+        var bytes = await narration.ReadPlaybackAsync(run, broker, token);
         using var bundle = JsonDocument.Parse(bytes);
         var transport = OpenDesignTransportResolver.ResolveForCodeFilmSlot(config, run.CodeFilmRuntimeSlot);
         if (transport.BaseUrl == null || transport.ApiKey == null || transport.Problem != null)
@@ -131,7 +132,7 @@ public sealed class QuickCreationExportWorker(IServiceScopeFactory scopes, IHttp
         using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(transport.BaseUrl, "/v1/film-exports"))
         {
             Content = JsonContent.Create(new { html = QuickCreationBrowserPlayback.RenderSandbox(bytes),
-                aac = bundle.RootElement.GetProperty("aac").GetString(), durationSec = run.QuickCreationMedia!.DurationSec },
+                aac = bundle.RootElement.GetProperty("aac").GetString(), durationSec = bundle.RootElement.GetProperty("durationSec").GetDouble() },
                 options: QuickCreationBrowserPlayback.CompactJsonOptions),
         };
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", transport.ApiKey);

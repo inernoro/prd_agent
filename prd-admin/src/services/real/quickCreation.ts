@@ -2,7 +2,7 @@ import { apiDownload, apiRequest, resolveApiUrl } from '@/services/real/apiClien
 import { useAuthStore } from '@/stores/authStore';
 import { connectSse } from '@/lib/useSseStream';
 import { fail, type ApiResponse } from '@/types/api';
-import type { AssetScope, CreateRunInput, DurationChoice, QcAsset, QcAttachment, QcBriefContext, QcBriefEvent, QcBriefSession, QcEstimate, QcPlayBundle, QcRun, QcTemplate, QcTemplateCategory, QcTemplateSource, QcWork } from '@/pages/quick-creation-agent/types';
+import type { AssetScope, CreateRunInput, DurationChoice, QcAsset, QcAttachment, QcBriefContext, QcBriefEvent, QcBriefSession, QcEstimate, QcNarrationChoice, QcNarrationOptions, QcPlayBundle, QcRun, QcTemplate, QcTemplateCategory, QcTemplateSource, QcWork } from '@/pages/quick-creation-agent/types';
 
 /**
  * 快速创作接口。生成在服务端排队与执行（Run/Worker），离开页面不取消；页面按任务编号恢复。
@@ -20,8 +20,12 @@ export function listQuickCreationWorks() {
 }
 
 /* 产物：已生成的成品，按「我的 / 团队」取；用于创作时回看与复用风格 */
-export function listQuickCreationAssets(scope: AssetScope) {
-  return apiRequest<{ items: QcAsset[]; total: number }>(`${base}/assets?scope=${scope}`);
+export function listQuickCreationAssets(scope: AssetScope, kind?: 'video') {
+  return apiRequest<{ items: QcAsset[]; total: number }>(`${base}/assets?scope=${scope}${kind ? '&kind=video' : ''}`);
+}
+
+export function publishQuickCreationVideoToHome(runId: string, teamId: string | null) {
+  return apiRequest<QcRun>(`${base}/runs/${encodeURIComponent(runId)}/video-home`, { method: 'PUT', body: { teamId } });
 }
 
 export function getQuickCreationRun(runId: string, signal?: AbortSignal) {
@@ -34,6 +38,18 @@ export function readQuickCreationScenePreview(runId: string, index: number, revi
 
 export function estimateQuickCreation(attachmentIds: string[], duration: DurationChoice, signal?: AbortSignal) {
   return apiRequest<QcEstimate>(`${base}/estimate`, { method: 'POST', body: { kind: 'video', attachmentIds, duration }, signal });
+}
+
+export function getQuickCreationNarration() {
+  return apiRequest<{ options: QcNarrationOptions | null }>(`${base}/narration`);
+}
+
+export function sampleQuickCreationNarration(choice: QcNarrationChoice) {
+  return apiRequest<{ mime: string; audio: string }>(`${base}/narration/preview`, { method: 'POST', body: choice, timeoutMs: 65000 });
+}
+
+export function replaceQuickCreationTrialNarration(runId: string, choice: QcNarrationChoice) {
+  return apiRequest<QcRun>(`${base}/runs/${encodeURIComponent(runId)}/trial/narration`, { method: 'POST', body: choice });
 }
 
 export function approveQuickCreationTrial(runId: string) {

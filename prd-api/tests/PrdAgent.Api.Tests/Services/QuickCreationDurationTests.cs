@@ -41,4 +41,14 @@ public sealed class QuickCreationDurationTests
     [InlineData(208, false)]
     public void StoryboardToleranceIsFifteenPercent(int seconds, bool accepted) =>
         Assert.Equal(accepted, QuickCreationDuration.IsWithinTarget(seconds, 180));
+
+    [Fact]
+    public void StoryboardBudgetCorrectsActualNarrationLengthRatherThanModelStatedDuration()
+    {
+        var budget = QuickCreationDuration.StoryboardNarrationBudget(180, 13);
+        Assert.Contains("每幕旁白平均 58 个非空白字符", budget);
+        Assert.Contains("全片旁白合计以 756 个非空白字符为目标", budget);
+        Assert.Contains("删减约 117 个字符", QuickCreationDuration.StoryboardCorrection(180, 873, 208));
+        Assert.Contains("增加约 126 个字符", QuickCreationDuration.StoryboardCorrection(180, 630, 150));
+    }
 }
