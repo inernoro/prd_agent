@@ -360,6 +360,10 @@ export function SiteCard({
         >
           {site.coverImageUrl ? (
             <img src={site.coverImageUrl} alt="" className="absolute inset-0 h-full w-full object-cover" />
+          ) : form === 'code-video' ? (
+            <div className="absolute inset-0 grid place-items-center bg-[var(--bg-secondary)] text-token-muted" aria-label="视频封面待就绪">
+              <FormIcon size={30} />
+            </div>
           ) : isPdfSite(site) ? (
             <PdfThumbnail
               sizeBytes={site.files.find((f) => f.path?.toLowerCase().endsWith('.pdf'))?.size ?? site.totalSize}

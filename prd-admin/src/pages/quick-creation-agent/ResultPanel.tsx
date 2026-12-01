@@ -247,10 +247,16 @@ export function VideoPlayer({ run, template }: { run: QcRun; template: QcTemplat
   return (
     <div className="h-full space-y-4 overflow-y-auto p-2.5 sm:p-4 lg:p-5" style={{ overscrollBehavior: 'contain' }} data-qc="video-player" data-scene-index={current?.index ?? 1} data-playing={playing ? 'true' : 'false'}>
       <div ref={box} className="mx-auto overflow-hidden rounded-[12px] border border-token-subtle bg-[var(--bg-elevated)] shadow-[var(--shadow-card-sm)]" style={{ maxWidth: 'min(100%, calc((100dvh - 400px) * 16 / 9))' }}>
-        <div className="relative">
+        <div className="relative" tabIndex={media ? 0 : undefined} aria-label="影片画面" aria-keyshortcuts="Space"
+          onKeyDown={event => {
+            if (!media || event.code !== 'Space' || event.repeat || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+            event.preventDefault();
+            toggle();
+          }}>
           {media ? (
             <video ref={video} src={media.url} preload="auto" playsInline muted={muted} data-qc="film"
               className="block aspect-video w-full bg-black" aria-label={`${run.title} 成片`}
+              onClick={event => { event.currentTarget.parentElement?.focus({ preventScroll: true }); toggle(); }}
               onLoadedMetadata={e => setDuration(e.currentTarget.duration || run.durationSec || 0)}
               onTimeUpdate={e => setT(e.currentTarget.currentTime)}
               onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)} onEnded={() => setPlaying(false)} />
@@ -268,7 +274,10 @@ export function VideoPlayer({ run, template }: { run: QcRun; template: QcTemplat
         </div>
         <div className="flex flex-wrap items-center gap-1 bg-[var(--bg-elevated)] px-2 py-1.5">
           <button type="button" aria-label="上一幕" disabled={!media} onClick={() => sceneJump(-1)} className="qc-icon-btn hidden sm:inline-flex"><SkipBack size={16} /></button>
-          <button type="button" aria-label={playing ? '暂停' : '播放'} data-qc="play-toggle" disabled={!media} onClick={toggle} className="qc-icon-btn text-token-primary">
+          <button type="button" aria-label={playing ? '暂停' : '播放'} data-qc="play-toggle" disabled={!media} onClick={event => {
+            if (event.detail > 0) box.current?.querySelector<HTMLElement>('[aria-keyshortcuts="Space"]')?.focus({ preventScroll: true });
+            toggle();
+          }} className="qc-icon-btn text-token-primary">
             {playing ? <Pause size={18} /> : <Play size={18} />}
           </button>
           <button type="button" aria-label="下一幕" disabled={!media} onClick={() => sceneJump(1)} className="qc-icon-btn hidden sm:inline-flex"><SkipForward size={16} /></button>

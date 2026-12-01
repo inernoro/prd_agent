@@ -462,16 +462,20 @@ public sealed partial class DesignArtifactsController
         {
             var runs = cursor.Current.ToList();
             var candidateIds = new HashSet<string>(StringComparer.Ordinal);
+            var hostedIds = runs.Select(run => run.QuickCreationPublishedSiteId).OfType<string>().ToArray();
             if (includesTeam && teamIds.Count > 0)
             {
                 var siteFilter = Builders<HostedSite>.Filter;
-                var hostedIds = runs.Select(run => run.QuickCreationPublishedSiteId).OfType<string>();
                 var siteIds = await _db.HostedSites.Find(
                         siteFilter.In(site => site.Id, hostedIds)
                         & siteFilter.AnyIn(site => site.SharedTeamIds, teamIds))
                     .Project(site => site.Id).ToListAsync(ct);
                 candidateIds.UnionWith(siteIds);
             }
+            var sites = await _db.HostedSites.Find(Builders<HostedSite>.Filter.In(site => site.Id, hostedIds)
+                    & Builders<HostedSite>.Filter.Ne(site => site.CoverImageUrl, null))
+                .Project(site => new { site.Id, site.CoverImageUrl, site.SourceRef, site.OwnerUserId }).ToListAsync(ct);
+            var covers = sites.ToDictionary(site => site.Id, StringComparer.Ordinal);
 
             foreach (var run in runs)
             {
@@ -492,11 +496,15 @@ public sealed partial class DesignArtifactsController
                 }
                 var input = run.QuickCreation!;
                 var template = QuickCreationCatalog.Find(input.TemplateId);
+                var cover = run.QuickCreationPublishedSiteId is { } publishedSiteId && covers.TryGetValue(publishedSiteId, out var sourceSite)
+                    && sourceSite.OwnerUserId == run.UserId && sourceSite.SourceRef == "code-film:" + run.Id
+                    ? sourceSite.CoverImageUrl : null;
                 result.Add(new
                 {
                     id = run.Id, runId = run.Id, run.Title, kind = QuickKind(run), templateId = input.TemplateId,
                     ownerName, mine, durationSec = run.QuickCreationNarrationMix?.DurationSec ?? run.QuickCreationMedia?.DurationSec,
-                    templateName = template?.Name, posterUrl = template?.PosterUrl, homeAt = run.QuickCreationVideoHomeAt,
+                    templateName = template?.Name,
+                    posterUrl = cover ?? template?.PosterUrl, homeAt = run.QuickCreationVideoHomeAt,
                     publishStatus = run.QuickCreationPublishedAt.HasValue || run.QuickCreationVideoHomeAt.HasValue ? "done" : "none",
                     siteId = run.QuickCreationPublishedSiteId, run.UpdatedAt,
                 });

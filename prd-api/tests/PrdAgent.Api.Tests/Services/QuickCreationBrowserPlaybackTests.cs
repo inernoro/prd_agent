@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.Json;
 using PrdAgent.Api.Services;
 using Xunit;
 
@@ -28,5 +29,17 @@ public sealed class QuickCreationBrowserPlaybackTests
         Assert.Contains("""{"aac":"++++","captions":""", html);
         Assert.Contains("""\u003c/script>\u003cimg src=x>""", html);
         Assert.DoesNotContain("</script><img", html);
+    }
+
+    [Fact]
+    public void CoverCandidatesSkipTheUnpaintedOpeningAndStayWithinFirstTwoScenes()
+    {
+        using var scenes = JsonDocument.Parse("""[{"durationSec":8},{"durationSec":10},{"durationSec":20}]""");
+
+        var times = QuickCreationHostingWorker.SelectCoverTimes(scenes.RootElement);
+
+        Assert.Equal(5, times.Length);
+        Assert.All(times[..3], time => Assert.InRange(time, 2, 7.5));
+        Assert.All(times[3..], time => Assert.InRange(time, 14, 17));
     }
 }

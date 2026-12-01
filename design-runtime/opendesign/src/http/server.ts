@@ -12,7 +12,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
-import { MAX_BROWSER_FILM_EXPORT_REQUEST_BYTES, parseBrowserFilmExport, runBrowserFilmExport, type ExportIsolation } from '../engine/browser-film-export.js';
+import { MAX_BROWSER_FILM_COVER_REQUEST_BYTES, MAX_BROWSER_FILM_EXPORT_REQUEST_BYTES, parseBrowserFilmCover, parseBrowserFilmExport, runBrowserFilmExport, type ExportIsolation } from '../engine/browser-film-export.js';
 
 import { describeCapabilities, type CapabilitiesContext } from '../capabilities.js';
 import { renderCondition } from '../conditions.js';
@@ -34,6 +34,7 @@ export interface ServerContext extends CapabilitiesContext {
   filmProjects?: FilmProjectCheckpointStore;
   exportIsolation?: ExportIsolation;
   exportBusy?: boolean;
+  coverBusy?: boolean;
 }
 
 function sendJson(res: http.ServerResponse, status: number, body: unknown, headers: Record<string, string> = {}): void {
@@ -115,7 +116,8 @@ async function handle(context: ServerContext, req: http.IncomingMessage, res: ht
 
   const taskMatch = /^\/v1\/tasks(?:\/([a-zA-Z0-9][a-zA-Z0-9_-]{0,127})(?:\/(events|cancel|film-recovery|film-project|film-preview))?)?$/.exec(url.pathname);
   const filmExport = method === 'POST' && url.pathname === '/v1/film-exports';
-  if (!taskMatch && !filmExport) {
+  const filmCover = method === 'POST' && url.pathname === '/v1/film-covers';
+  if (!taskMatch && !filmExport && !filmCover) {
     sendError(res, 404, { code: 'not_found', message: `没有这个接口：${method} ${url.pathname}` });
     return;
   }
@@ -135,6 +137,30 @@ async function handle(context: ServerContext, req: http.IncomingMessage, res: ht
       retryable: false,
       technical: {},
     }), {}, { 'WWW-Authenticate': 'Bearer' });
+    return;
+  }
+
+  if (filmCover) {
+    if (!context.exportIsolation) { sendError(res, 503, { code: 'cover_unavailable', message: '云端封面未启用' }); return; }
+    if (context.coverBusy) { sendError(res, 409, { code: 'cover_busy', message: '另一张封面正在生成' }); return; }
+    context.coverBusy = true;
+    let work: string | undefined;
+    const controller = new AbortController();
+    res.once('close', () => controller.abort());
+    try {
+      const payload = parseBrowserFilmCover(await readJsonBody(req, MAX_BROWSER_FILM_COVER_REQUEST_BYTES));
+      work = fs.mkdtempSync(path.join(os.tmpdir(), 'map-browser-cover-'));
+      const output = await runBrowserFilmExport(payload, work, context.exportIsolation,
+        AbortSignal.any([controller.signal, AbortSignal.timeout(30_000)]));
+      const data = fs.readFileSync(output);
+      res.writeHead(200, { 'Content-Type': 'image/webp', 'Content-Length': data.length, 'Cache-Control': 'no-store' });
+      res.end(data);
+    } catch {
+      if (!res.headersSent && !res.destroyed) sendError(res, 422, { code: 'cover_failed', message: '无法取得清晰的影片封面' });
+    } finally {
+      if (work) fs.rmSync(work, { recursive: true, force: true });
+      context.coverBusy = false;
+    }
     return;
   }
 

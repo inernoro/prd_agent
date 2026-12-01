@@ -6,6 +6,36 @@ import type { QcAttachment } from '../../prd-admin/src/pages/quick-creation-agen
 // 布局与阅读回归使用静止背景；动态画布单独由三档演示用例验证。
 test.beforeEach(async ({ page }) => { await page.emulateMedia({ reducedMotion: 'reduce' }); });
 
+test('代码视频播放器用空格暂停和继续，焦点在字幕按钮时保持按钮行为', async ({ page }) => {
+  const source = await readFile(new URL('../../prd-api/src/PrdAgent.Api/Services/QuickCreationBrowserPlayback.cs', import.meta.url), 'utf8');
+  const sandbox = source.split('private const string Sandbox = """')[1].split('""";')[0];
+  const code = Buffer.from('export async function prepare(){} export async function renderFrame(){}').toString('base64');
+  const controls = `<script>
+    let paused = true;
+    Object.defineProperty(HTMLMediaElement.prototype, 'paused', { get: () => paused });
+    HTMLMediaElement.prototype.play = async function () { paused = false; this.dispatchEvent(new Event('play')); };
+    HTMLMediaElement.prototype.pause = function () { paused = true; this.dispatchEvent(new Event('pause')); };
+  </script>`;
+  const film = sandbox.replace('__MAP_FILM_DATA__', JSON.stringify({
+    durationSec: 18, width: 1920, height: 1080, scenes: [{ code, durationSec: 18 }], captions: [], aac: '', opus: '',
+  })).replace('<script type="module">', `${controls}<script type="module">`);
+  await page.setContent('<iframe title="播放器" sandbox="allow-scripts"></iframe>');
+  await page.locator('iframe').evaluate((iframe: HTMLIFrameElement, html) => { iframe.srcdoc = html; }, film);
+  const player = page.frameLocator('iframe');
+  const play = player.getByRole('button', { name: '播放', exact: true });
+  await play.click();
+  await expect(play).toBeHidden();
+  await page.keyboard.press('Space');
+  await expect(play).toBeVisible();
+  await page.keyboard.press('Space');
+  await expect(play).toBeHidden();
+  const captions = player.getByRole('button', { name: '字幕' });
+  await captions.focus();
+  await page.keyboard.press('Space');
+  await expect(captions).toHaveAttribute('aria-pressed', 'false');
+  await expect(play).toBeHidden();
+});
+
 test('网页托管生成入口与 V10 手机输入框', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.addInitScript(() => {

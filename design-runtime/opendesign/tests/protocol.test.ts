@@ -6,7 +6,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { codeFilmDefaultAnswers, parseFilmCaptions, readFilmCaptionSidecar } from '../src/engine/code-film.js';
-import { MAX_BROWSER_FILM_EXPORT_REQUEST_BYTES, parseBrowserFilmExport } from '../src/engine/browser-film-export.js';
+import { MAX_BROWSER_FILM_EXPORT_REQUEST_BYTES, parseBrowserFilmCover, parseBrowserFilmExport } from '../src/engine/browser-film-export.js';
 import { FilmRecoveryStore } from '../src/engine/film-recovery.js';
 import { FilmProjectCheckpointStore, filmProjectInputHash } from '../src/engine/film-project-checkpoint.js';
 import { normalizeTaskRequest } from '../src/protocol.js';
@@ -453,6 +453,9 @@ describe('POST /v1/tasks', () => {
     expect(Buffer.byteLength(JSON.stringify(payload))).toBeLessThan(MAX_BROWSER_FILM_EXPORT_REQUEST_BYTES);
     expect(parseBrowserFilmExport(payload)).toEqual(payload);
     expect(() => parseBrowserFilmExport({ ...payload, durationSec: 691 })).toThrow('input is invalid');
+    const cover = { html: payload.html, coverTimes: [2, 6, 11] };
+    expect(parseBrowserFilmCover(cover)).toEqual(cover);
+    expect(() => parseBrowserFilmCover({ ...cover, coverTimes: [1, -2] })).toThrow('input is invalid');
   });
 
   it('identifies one missing scene and keeps all completed clips beyond the former 16 MiB checkpoint ceiling', () => {

@@ -13,6 +13,7 @@ const MiB = 1024 * 1024;
 // The 80 MiB wire workspace package wraps the playback bundle in Base64.
 // Decoded playback JSON is under 60 MiB. The export also sends AAC separately.
 const MaxPlaybackHtmlBytes = 64 * MiB;
+export const MAX_BROWSER_FILM_COVER_REQUEST_BYTES = MaxPlaybackHtmlBytes + 2 * MiB;
 const MaxExportAacChars = 16 * MiB;
 export const MAX_BROWSER_FILM_EXPORT_REQUEST_BYTES = MaxPlaybackHtmlBytes + MaxExportAacChars + 2 * MiB;
 export interface BrowserFilmExportRequest {
@@ -20,7 +21,19 @@ export interface BrowserFilmExportRequest {
   aac: string;
   durationSec: number;
 }
+interface BrowserFilmCoverRequest { html: string; coverTimes: number[] }
 export interface ExportIsolation { uid: number; gid: number; home: string }
+
+export function parseBrowserFilmCover(value: unknown): BrowserFilmCoverRequest {
+  const request = value as Partial<BrowserFilmCoverRequest> | null;
+  if (request == null || typeof request.html !== 'string' || !request.html.startsWith('<!doctype html>')
+      || Buffer.byteLength(request.html) > MaxPlaybackHtmlBytes || !Array.isArray(request.coverTimes)
+      || request.coverTimes.length < 1 || request.coverTimes.length > 6
+      || request.coverTimes.some(time => !Number.isFinite(time) || time < 0 || time > 690)) {
+    throw new Error('Browser film cover input is invalid');
+  }
+  return { html: request.html, coverTimes: request.coverTimes };
+}
 
 export function parseBrowserFilmExport(value: unknown): BrowserFilmExportRequest {
   const request = value as Partial<BrowserFilmExportRequest> | null;
@@ -33,7 +46,7 @@ export function parseBrowserFilmExport(value: unknown): BrowserFilmExportRequest
   return { html: request.html, aac: request.aac, durationSec: request.durationSec };
 }
 
-export async function runBrowserFilmExport(job: BrowserFilmExportRequest, work: string, isolation: ExportIsolation, signal: AbortSignal) {
+export async function runBrowserFilmExport(job: BrowserFilmExportRequest | BrowserFilmCoverRequest, work: string, isolation: ExportIsolation, signal: AbortSignal) {
   signal.throwIfAborted();
   if (process.getuid?.() === 0) fs.chownSync(work, isolation.uid, isolation.gid);
   const browserWorker = fork(new URL('./browser-film-export.js', import.meta.url), [], {
@@ -55,7 +68,7 @@ export async function runBrowserFilmExport(job: BrowserFilmExportRequest, work: 
         try { process.kill(-browserWorker.pid, 'SIGKILL'); } catch { /* already closed */ }
       }
       if (error) reject(error);
-      else resolve(path.join(work, 'film.mp4'));
+      else resolve(path.join(work, 'coverTimes' in job ? 'cover.webp' : 'film.mp4'));
     };
     const abort = () => finish(new DOMException('Film export cancelled', 'AbortError'));
     signal.addEventListener('abort', abort, { once: true });
@@ -68,6 +81,58 @@ export async function runBrowserFilmExport(job: BrowserFilmExportRequest, work: 
     if (signal.aborted) abort();
     else browserWorker.send({ job, work });
   });
+}
+
+async function renderCover(job: BrowserFilmCoverRequest, work: string) {
+  const browser = await chromium.launch({ headless: true, executablePath: resolveBrowserExecutablePath(),
+    args: ['--disable-dev-shm-usage', '--disable-background-networking'] });
+  try {
+    const context = await browser.newContext({ serviceWorkers: 'block' });
+    await context.route('**/*', route => route.abort());
+    const page = await context.newPage();
+    await page.setContent('<!doctype html><iframe sandbox="allow-scripts" hidden></iframe><canvas width="480" height="270"></canvas>');
+    const cover = await page.evaluate(async ({ html, times }) => {
+      const iframe = document.querySelector('iframe')!;
+      const canvas = document.querySelector('canvas')!;
+      const context = canvas.getContext('2d', { willReadFrequently: true })!;
+      type FrameMessage = { type?: string; id?: string; bitmap?: ImageBitmap };
+      const waitFor = (accept: (data: FrameMessage | undefined) => boolean, start: () => void) => new Promise<ImageBitmap | undefined>((resolve, reject) => {
+        const cleanup = () => { clearTimeout(timeout); removeEventListener('message', receive); };
+        const timeout = setTimeout(() => { cleanup(); reject(new Error('Cover frame timed out')); }, 4_000);
+        const receive = (event: MessageEvent<FrameMessage>) => {
+          if (event.source !== iframe.contentWindow || !accept(event.data)) return;
+          cleanup(); resolve(event.data.bitmap);
+        };
+        addEventListener('message', receive); start();
+      });
+      await waitFor(data => data?.type === 'map-film-ready', () => { iframe.srcdoc = html; });
+      let best = { score: 0, data: '' };
+      for (const [index, time] of times.entries()) {
+        const id = String(index);
+        const bitmap = await waitFor(data => data?.id === id,
+          () => iframe.contentWindow!.postMessage({ type: 'map-film-frame', id, time }, '*')).catch(() => undefined);
+        if (!(bitmap instanceof ImageBitmap)) continue;
+        context.fillStyle = '#131416'; context.fillRect(0, 0, canvas.width, canvas.height);
+        context.drawImage(bitmap, 0, 0, canvas.width, canvas.height); bitmap.close();
+        const { data } = context.getImageData(0, 0, canvas.width, canvas.height);
+        let score = 0;
+        for (let y = 8; y < canvas.height - 8; y += 4) {
+          for (let x = 8; x < canvas.width - 8; x += 4) {
+            const a = (y * canvas.width + x) * 4;
+            const b = a + 8;
+            const contrast = Math.abs(data[a] - data[b]) + Math.abs(data[a + 1] - data[b + 1]) + Math.abs(data[a + 2] - data[b + 2]);
+            score += Math.max(0, Math.min(120, contrast) - 30);
+          }
+        }
+        if (score > best.score) best = { score, data: canvas.toDataURL('image/webp', .8).split(',')[1] };
+      }
+      return best.data;
+    }, { html: job.html, times: job.coverTimes });
+    const bytes = Buffer.from(cover, 'base64');
+    if (bytes.length < 24 || bytes.length > 96 * 1024 || bytes.toString('ascii', 8, 12) !== 'WEBP') throw Error('Browser film cover is empty or invalid');
+    fs.writeFileSync(path.join(work, 'cover.webp'), bytes, { flag: 'wx' });
+    return { ok: true };
+  } finally { await browser.close(); }
 }
 
 async function renderInIsolatedWorker(job: BrowserFilmExportRequest, work: string) {
@@ -147,8 +212,9 @@ async function renderInIsolatedWorker(job: BrowserFilmExportRequest, work: strin
 }
 
 if (process.env.MAP_FILM_EXPORT === '1') {
-  process.once('message', async (value: { job: BrowserFilmExportRequest; work: string }) => {
-    const result = await renderInIsolatedWorker(value.job, value.work).catch(() => ({ ok: false }));
+  process.once('message', async (value: { job: BrowserFilmExportRequest | BrowserFilmCoverRequest; work: string }) => {
+    const result = await ('coverTimes' in value.job ? renderCover(value.job, value.work)
+      : renderInIsolatedWorker(value.job, value.work)).catch(() => ({ ok: false }));
     process.send?.(result);
   });
 }

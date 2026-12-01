@@ -66,6 +66,15 @@ public sealed class QuickCreationBrowserExport
     public string? Error { get; set; }
 }
 
+public sealed class QuickCreationCoverAttempt
+{
+    public DateTime At { get; set; }
+    public int Attempts { get; set; }
+    public string Result { get; set; } = "";
+    public int? HttpStatus { get; set; }
+    public string? ContentSha256 { get; set; }
+}
+
 public sealed class QuickCreationExportAttempt
 {
     public string Id { get; set; } = "";

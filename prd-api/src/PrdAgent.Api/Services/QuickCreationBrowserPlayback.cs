@@ -115,7 +115,7 @@ internal static class QuickCreationBrowserPlayback
         #status{margin:0}
         #status:not(:empty){padding:0 .6rem .55rem}
         </style></head>
-        <body><main><figure><canvas aria-label="影片画面"></canvas><figcaption><span hidden></span></figcaption>
+        <body><main><figure tabindex="0" aria-label="播放画面" aria-keyshortcuts="Space"><canvas aria-label="影片画面"></canvas><figcaption><span hidden></span></figcaption>
         <button id="play-film" type="button"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 4v16l14-8z"></path></svg><span>播放</span></button></figure>
         <div class="controls"><audio controls preload="metadata" aria-label="影片播放"></audio><button id="caption-toggle" type="button" aria-pressed="true">字幕</button></div>
         <p id="status" role="status"></p></main><script type="application/json" id="film">__MAP_FILM_DATA__</script>
@@ -127,6 +127,7 @@ internal static class QuickCreationBrowserPlayback
         const caption=document.querySelector('figcaption span');
         const toggle=document.querySelector('#caption-toggle');
         const play=document.querySelector('#play-film');
+        const picture=document.querySelector('figure');
         const playLabel=play.querySelector('span');
         const aac=audio.canPlayType('audio/mp4; codecs="mp4a.40.2"');
         audio.src=aac?'data:audio/mp4;base64,'+film.aac:'data:audio/webm;base64,'+film.opus;
@@ -165,10 +166,19 @@ internal static class QuickCreationBrowserPlayback
           try{await draw(audio.currentTime,showCaptions);}catch{status.textContent='这一幕暂时无法显示';audio.pause();}
           finally{rendering=false;if(!audio.paused&&!asked)raf=requestAnimationFrame(paint);}
         }
-        play.onclick=async()=>{
+        async function togglePlayback(){
+          if(asked)return;
+          if(!audio.paused){audio.pause();return;}
           try{status.textContent='';if(audio.ended)audio.currentTime=0;await audio.play();}
           catch{if(!audio.error)status.textContent='暂时无法播放，请再试一次';}
-        };
+        }
+        play.onclick=()=>{picture.focus({preventScroll:true});void togglePlayback();};
+        canvas.onclick=()=>{picture.focus({preventScroll:true});void togglePlayback();};
+        document.addEventListener('keydown',event=>{
+          if(event.code!=='Space'||event.defaultPrevented||event.repeat||event.altKey||event.ctrlKey||event.metaKey||event.shiftKey
+            ||event.target.closest?.('button,input,textarea,select,audio,[contenteditable]'))return;
+          event.preventDefault();void togglePlayback();
+        });
         function updatePlayButton(){
           play.hidden=asked||!audio.paused;
           playLabel.textContent=audio.ended?'重播':'播放';
