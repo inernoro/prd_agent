@@ -119,6 +119,9 @@ public class HostedSite
     /// <summary>封面图 URL</summary>
     public string? CoverImageUrl { get; set; }
 
+    /// <summary>是否在阅读页展示历史版本入口。旧站点默认关闭，版本仍正常归档。</summary>
+    public bool ShowVersionHistory { get; set; }
+
     /// <summary>
     /// PDF 包装站的原始 PDF 直链。不入库（由 CosKey + ContentVersion 算出），只在返回给前端前挂上。
     ///
