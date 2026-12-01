@@ -24,6 +24,15 @@ export interface BrowserFilmExportRequest {
 interface BrowserFilmCoverRequest { html: string; coverTimes: number[] }
 export interface ExportIsolation { uid: number; gid: number; home: string }
 
+type ExportStage = 'initialize' | 'renderer_ready' | 'capture_frame' | 'encode_frame' | 'finish_encoder' | 'verify_tracks' | 'worker_stopped';
+type ExportResult = { ok: true } | { ok: false; frame?: number; stage?: ExportStage };
+
+export class BrowserFilmExportFailure extends Error {
+  constructor(readonly stage: ExportStage, readonly frame?: number) {
+    super('云端无法完成视频渲染');
+  }
+}
+
 export function parseBrowserFilmCover(value: unknown): BrowserFilmCoverRequest {
   const request = value as Partial<BrowserFilmCoverRequest> | null;
   if (request == null || typeof request.html !== 'string' || !request.html.startsWith('<!doctype html>')
@@ -73,10 +82,10 @@ export async function runBrowserFilmExport(job: BrowserFilmExportRequest | Brows
     const abort = () => finish(new DOMException('Film export cancelled', 'AbortError'));
     signal.addEventListener('abort', abort, { once: true });
     browserWorker.once('error', error => finish(error));
-    browserWorker.once('exit', () => finish(new Error('Film export worker stopped')));
+    browserWorker.once('exit', () => finish(new BrowserFilmExportFailure('worker_stopped')));
     browserWorker.once('message', (message: unknown) => {
-      const result = message as { ok?: boolean; frame?: number };
-      finish(result.ok ? undefined : new Error(`Film export failed at frame ${result.frame ?? 0}`));
+      const result = message as ExportResult;
+      finish(result.ok ? undefined : new BrowserFilmExportFailure(result.stage ?? 'initialize', result.frame));
     });
     if (signal.aborted) abort();
     else browserWorker.send({ job, work });
@@ -135,7 +144,7 @@ async function renderCover(job: BrowserFilmCoverRequest, work: string) {
   } finally { await browser.close(); }
 }
 
-async function renderInIsolatedWorker(job: BrowserFilmExportRequest, work: string) {
+async function renderInIsolatedWorker(job: BrowserFilmExportRequest, work: string): Promise<ExportResult> {
   const audio = Buffer.from(job.aac, 'base64');
   if (audio.toString('ascii', 4, 8) !== 'ftyp') throw new Error('Invalid film audio');
   const audioPath = path.join(work, 'voice.m4a');
@@ -154,6 +163,7 @@ async function renderInIsolatedWorker(job: BrowserFilmExportRequest, work: strin
   const encoderDone = once(ffmpeg, 'exit');
   ffmpeg.stdin.on('error', () => { /* encoderDone reports the cause */ });
   let frame = 0;
+  let stage: ExportStage = 'renderer_ready';
   try {
     await page.setContent('<!doctype html><iframe sandbox="allow-scripts" hidden></iframe><canvas width="1920" height="1080"></canvas>');
     await page.evaluate(html => new Promise<void>((resolve, reject) => {
@@ -167,6 +177,7 @@ async function renderInIsolatedWorker(job: BrowserFilmExportRequest, work: strin
       iframe.srcdoc = html;
     }), job.html);
     for (frame = 0; frame < Math.ceil(job.durationSec * fps); frame++) {
+      stage = 'capture_frame';
       const png = await page.evaluate(({ time, id }) => new Promise<string>((resolve, reject) => {
         const iframe = document.querySelector('iframe')!;
         const canvas = document.querySelector('canvas')!;
@@ -194,17 +205,20 @@ async function renderInIsolatedWorker(job: BrowserFilmExportRequest, work: strin
         addEventListener('message', receive);
         iframe.contentWindow!.postMessage({ type: 'map-film-frame', id, time }, '*');
       }), { time: frame / fps, id: randomUUID() });
+      stage = 'encode_frame';
       await new Promise<void>((resolve, reject) => ffmpeg.stdin.write(Buffer.from(png, 'base64'), error => error ? reject(error) : resolve()));
     }
+    stage = 'finish_encoder';
     ffmpeg.stdin.end();
     const [exit] = await encoderDone;
     if (exit !== 0) throw new Error('FFmpeg could not finish the video');
+    stage = 'verify_tracks';
     const probe = await exec('ffprobe', ['-v', 'error', '-protocol_whitelist', 'file,pipe', '-show_entries',
       'stream=codec_type', '-of', 'csv=p=0', output], { timeout: 8_000, maxBuffer: 16_384 });
     if (!probe.stdout.includes('video') || !probe.stdout.includes('audio')) throw new Error('Export is missing media tracks');
     return { ok: true };
   } catch {
-    return { ok: false, frame };
+    return { ok: false, frame, stage };
   } finally {
     ffmpeg.kill('SIGKILL');
     await browser.close();

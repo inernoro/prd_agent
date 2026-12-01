@@ -88,6 +88,8 @@ public sealed class QuickCreationExportAttempt
     public string? MediaType { get; set; }
     public long? ContentBytes { get; set; }
     public string? ResponseCode { get; set; }
+    public string? ResponseStage { get; set; }
+    public int? ResponseFrame { get; set; }
     public string? ContentSha256 { get; set; }
     public string Outcome { get; set; } = "no_response";
 }

@@ -12,7 +12,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
-import { MAX_BROWSER_FILM_COVER_REQUEST_BYTES, MAX_BROWSER_FILM_EXPORT_REQUEST_BYTES, parseBrowserFilmCover, parseBrowserFilmExport, runBrowserFilmExport, type ExportIsolation } from '../engine/browser-film-export.js';
+import { BrowserFilmExportFailure, MAX_BROWSER_FILM_COVER_REQUEST_BYTES, MAX_BROWSER_FILM_EXPORT_REQUEST_BYTES, parseBrowserFilmCover, parseBrowserFilmExport, runBrowserFilmExport, type ExportIsolation } from '../engine/browser-film-export.js';
 
 import { describeCapabilities, type CapabilitiesContext } from '../capabilities.js';
 import { renderCondition } from '../conditions.js';
@@ -181,7 +181,8 @@ async function handle(context: ServerContext, req: http.IncomingMessage, res: ht
       res.writeHead(200, { 'Content-Type': 'video/mp4', 'Content-Length': file.size, 'Cache-Control': 'no-store' });
       await pipeline(fs.createReadStream(output), res);
     } catch (error) {
-      if (!res.headersSent && !res.destroyed) sendError(res, 422, { code: 'export_failed', message: error instanceof Error ? error.message : '云端导出未完成' });
+      if (!res.headersSent && !res.destroyed) sendError(res, 422, { code: 'export_failed', message: '云端导出未完成',
+        ...(error instanceof BrowserFilmExportFailure ? { details: { stage: error.stage, frame: error.frame } } : {}) });
     } finally {
       if (work) fs.rmSync(work, { recursive: true, force: true });
       context.exportBusy = false;
