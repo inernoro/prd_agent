@@ -7,6 +7,8 @@ const origin = 'https://quick-creation-readiness-codex-prd-agent.miduo.org';
 const commit = process.env.E2E_EXPECTED_COMMIT;
 const completeId = process.env.E2E_QC_RETRY_FILM;
 const trialId = process.env.E2E_QC_EXISTING_WEB;
+const previousSiteId = '9e459942e3750a72c4b6301166f996f6';
+const previousShare = '/s/wp/1OJdm-QNTgU5';
 assert.equal(process.env.E2E_BASE_URL, origin);
 assert.match(commit ?? '', /^[a-f0-9]{40}$/);
 assert.match(completeId ?? '', /^[a-f0-9]{32}$/);
@@ -43,7 +45,7 @@ try {
         await expect(page.locator(`[data-qc-ready=run-${kind}]`)).toBeVisible({ timeout: 30_000 });
         await page.locator('html').evaluate((root, theme) => { root.dataset.theme = theme; }, device === 'phone' ? 'light' : 'dark');
         if (device === 'phone') {
-          await page.getByRole('button', { name: /^预览/ }).filter({ visible: true }).first().click();
+          await page.getByRole('tab', { name: /^预览/ }).filter({ visible: true }).first().click();
         }
         await expect(page.locator('[data-qc=run-stage]')).toBeVisible();
         const film = page.frameLocator('[data-qc=browser-player] iframe');
@@ -84,6 +86,24 @@ try {
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), viewport.width);
         await shot(page, `${kind}-${device}-paused`);
         rows.push({ device, viewport, run: id, kind, poster: kind === 'done', playAndPause: true, transport: 'floating', seek: true });
+      }
+      if (device === 'desktop') {
+        for (const [surface, route] of [['hosting', `/web-pages?openSite=${previousSiteId}`], ['share', previousShare]]) {
+          await page.goto(origin + route);
+          const host = page.frameLocator('iframe[title="architectural-decision-records"]').last();
+          const film = host.frameLocator('iframe[title="影片"]');
+          await expect(film.locator('#film-cover')).toBeVisible({ timeout: 30_000 });
+          await film.locator('#play-film').click();
+          const audio = film.locator('audio');
+          await expect.poll(() => audio.evaluate(element => element.currentTime)).toBeGreaterThan(0.2);
+          await page.keyboard.press('Space');
+          await expect.poll(() => audio.evaluate(element => element.paused)).toBe(true);
+          await page.keyboard.press('Space');
+          await expect.poll(() => audio.evaluate(element => element.paused)).toBe(false);
+          await page.keyboard.press('Space');
+          await shot(page, `retained-${surface}-paused`);
+          rows.push({ surface, retained: true, spacePauseAndResume: true });
+        }
       }
     } finally { await page.close(); }
   }
