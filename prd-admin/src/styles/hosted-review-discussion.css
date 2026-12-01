@@ -329,13 +329,6 @@
   line-height: 1.65;
 }
 
-.review-discussion--b .review-message-body.is-collapsed {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 4;
-  overflow: hidden;
-}
-
 .review-discussion--b .review-discussion-expand,
 .review-discussion--b .review-older-replies {
   justify-content: flex-start;
@@ -479,7 +472,7 @@
   gap: 6px;
 }
 
-.review-discussion--b .review-composer-anchor strong {
+.review-discussion--b .review-composer-anchor > span > strong {
   flex-shrink: 0;
   font-size: 12px;
   font-weight: 400;

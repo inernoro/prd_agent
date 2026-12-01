@@ -113,7 +113,7 @@ it('连续几何更新保持同一气泡节点，自动位置和拖动偏移都�
 it('气泡提供全显全隐图标，超长内容只渲染短摘要', async () => {
   const { container, annotations, render } = await setup();
   annotations.threads = annotations.threads.map(thread => ({ ...thread, content: '长内容'.repeat(100000) })); await render();
-  expect(container.querySelector('[data-bubble-id="one"] p')!.textContent!.length).toBeLessThanOrEqual(281);
+  expect(container.querySelector('[data-bubble-id="one"] .annotation-chat-body')!.textContent!.length).toBeLessThanOrEqual(281);
   await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="隐藏全部气泡"]')!.click()); expect(annotations.hideAllPreviews).toHaveBeenCalledOnce();
   annotations.allPreviewsHidden = true; await render();
   await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="显示全部气泡"]')!.click()); expect(annotations.showAllPreviews).toHaveBeenCalledOnce();
