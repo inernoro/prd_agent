@@ -60,6 +60,16 @@ description: CDS 设计（精准技能）。用户说「/cds-design」、「发�
 
 在稿件「交付」右上角复制实现提示词，交给实现智能体。实现方使用 [`cds-build`](../cds-build/SKILL.md) 回读固定目标并接手，实施反馈和验收记录留在原稿。
 
+## 无人值守：用户不传话
+
+用户说「你们自己去取」「定时去拿」「睡一觉起来做完」时，按 [无人值守接棒](../cds/reference/design-intake.md#无人值守接棒) 循环：
+
+1. `node <技能根>/cds/scripts/design/watch.mjs check --design <稿件> --side design --feedback <实施线程>`。
+2. `act`：`claim --expect <预计时长>`，按这一手的内容做（独立复验、改稿续版、回复），每完成一步 `beat`；回复的最后一行写下一手；`release --next <下一手>`。
+3. `wait`、`busy`：20–30 分钟后再查。`human`、`stop`：写摘要给用户，停止循环。
+
+续版照常走门禁、发布、交接检查和登记，只是不等用户转述。
+
 ## 五、告诉用户（最多五行）
 
 1. 稿件地址；
