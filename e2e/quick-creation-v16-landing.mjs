@@ -215,12 +215,15 @@ try {
     const squareCard = projectPage.locator(`[data-video-shelf=showcase] [data-video-card="${completeId}"]`);
     await expect(squareCard).toBeVisible({ timeout: 25_000 });
     const guide = projectPage.locator('[aria-label="关闭高亮引导"]');
-    const dismissedGuide = await guide.count() > 0;
-    if (dismissedGuide) {
+    let dismissedGuide = false;
+    try { await squareCard.click({ timeout: 4_000 }); }
+    catch (error) {
+      if (!await guide.first().isVisible()) throw error;
       await projectPage.keyboard.press('Escape');
       await expect(guide.first()).toBeHidden();
+      dismissedGuide = true;
+      await squareCard.click();
     }
-    await squareCard.click();
     const player = projectPage.getByRole('dialog').frameLocator('iframe');
     await expect(player.locator('#play-film')).toBeVisible({ timeout: 30_000 });
     await expect.poll(() => player.locator('#film-cover').evaluate(image => image.complete && image.naturalWidth > 0)).toBe(true);

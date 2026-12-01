@@ -102,7 +102,7 @@ jobs:
           export PWPATH="$(node -p 'require.resolve("playwright", { paths: [require.resolve("@playwright/test")] })')"
           node ../.claude/skills/create-visual-test-to-kb/scripts/verify-open.mjs \
             'https://cds.miduo.org/reports?project=prd-agent&folder=2fc82d31fbc44a638c766e01ddf43054&report=dc80ecab7ec44384adb0716f35b4dc90' \
-            '快速创作 V16 存量播放与续做' 4
+            '旧网页托管播放并暂停' 4
 
   performance-isolated:
     name: MAP Performance (Isolated)
