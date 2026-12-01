@@ -9,6 +9,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest
 import type { DesignComment, DesignEntry, DesignFeedback, DesignRequirement, DesignRun, DesignScreen, DesignThumbnailStatus, DesignVersion, DesignViewerState, DesignWorkspace } from '../../src/shared/design-workspace';
 import type { PlanningBoard } from '../../src/shared/engineering-planning';
 import { measureDesignPage } from '../../src/services/design-acceptance-observations';
+import { measureDesignTextContrast } from '../../src/services/design-text-contrast';
 import { decorateDesignPrototype } from '../../src/services/design-prototype';
 import { DesignWorkspacePage } from '../../web/src/pages/DesignWorkspacePage';
 import { EngineeringPlanningPage } from '../../web/src/pages/EngineeringPlanningPage';
@@ -886,21 +887,33 @@ describe('已发布的演示、评论和交付布局', () => {
     });
   }, 20_000);
 
-  it('V-07 深色反馈中退回、严重停滞和不好读的文字达到 4.5:1', async () => {
-    const markup = `<main class="dw-workspace"><div class="dr-delivery"><button class="dw-fl-row" aria-current="true" type="button">
-      <span class="dw-fl-l2"><span class="dw-fl-stage" data-stage="returned">退回重做</span>
-      <span class="dw-fl-stall" data-stall="bad">停了 8 天</span></span>
-    </button><p class="dw-fl-head"><span class="dw-fl-hard">不好读 · 首句过长</span></p></div></main>`;
-    const css = await layoutStyles(markup, [...draftHeaderStyles, 'web/src/pages/design-workspace/design-v25.css',
-      'web/src/pages/design-workspace/design-v26-record.css']);
-    const page = await fixturePage({ colorScheme: 'dark' });
+  it.each(['light', 'dark'] as const)('V-07 在 %s 主题下测量反馈各处的红色状态文字', async theme => {
+    const feedbackBadges = `<span class="dw-fl-l2"><span class="dw-fl-stage" data-stage="returned">退回重做</span>
+      <span class="dw-fl-stall" data-stall="bad">停了 8 天</span></span>`;
+    const markup = `<main class="dw-workspace">
+      <div class="dr-delivery">
+        <button class="dw-fl-row" type="button">${feedbackBadges}</button>
+        <button class="dw-fl-row" aria-current="true" type="button">${feedbackBadges}</button>
+        <p class="dw-fl-head"><span class="dw-fl-hard">不好读 · 首句过长</span></p>
+      </div>
+      <div class="dw-cv-card"><span class="dw-cv-hand"><b class="dw-cv-stall" data-stall="bad">停了 10 天</b></span></div>
+      <div class="dr-ai" data-state="returned"><span class="dr-ai-why">
+        <span class="dr-stage" data-stage="returned">退回重做</span>
+        <span class="dr-stall" data-stall="bad">停了 10 天，需要人介入</span>
+      </span></div>
+      <div class="dr-thread"><span class="dr-act" data-act="退回">退回</span></div>
+      <div class="dr-tokens"><button class="dr-tok" data-state="returned" aria-pressed="true" type="button"><b>1</b></button></div>
+      <p class="dr-now" data-state="returned">现在退回重做</p>
+    </main>`;
+    const css = await layoutStyles(markup, draftHeaderStyles);
+    const page = await fixturePage({ colorScheme: theme });
     try {
-      await page.setContent('<!doctype html><html data-theme="dark"><body>' + markup + '</body></html>');
+      await page.setContent(`<!doctype html><html data-theme="${theme}"><body>${markup}</body></html>`);
       await applyFixtureStyles(page, css);
       await page.screenshot({ animations: 'disabled' });
-      const { darkText } = await measureDesignPage(page, 'dark');
-      expect(darkText).toMatchObject({ measured: 3, low: 0 });
-      expect(darkText?.lowest).toBeGreaterThanOrEqual(4.5);
+      const contrast = await measureDesignTextContrast(page);
+      expect(contrast).toMatchObject({ measured: 11, low: 0 });
+      expect(contrast.lowest).toBeGreaterThanOrEqual(4.5);
     } finally {
       await page.close();
     }
