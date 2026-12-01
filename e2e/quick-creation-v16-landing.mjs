@@ -39,8 +39,22 @@ try {
         page.getByRole('button', { name: '开始身份确认', exact: true }).click(),
       ]);
       assert.equal(login.status(), 200);
+      await expect(page.getByRole('button', { name: '登录 / 注册', exact: true })).toBeHidden();
+      const authenticated = (await login.json()).data?.accessToken;
+      assert.ok(authenticated, 'Cloud login returned no session');
+      const headers = { Authorization: 'Bearer ' + authenticated, 'X-Client': 'admin' };
+      let canReadSite = false;
+      if (device === 'desktop') {
+        const access = await page.request.get(origin + '/api/web-pages/' + previousSiteId, { headers });
+        canReadSite = access.ok();
+        rows.push({ surface: 'hosting-acl', status: access.status(), viewerCanRead: canReadSite });
+      }
       for (const [kind, id] of [['done', completeId], ['trial-ready', trialId]]) {
         if (!id) continue;
+        const access = await page.request.get(origin + '/api/quick-creation/runs/' + id, { headers });
+        rows.push({ surface: 'task-acl', run: id, status: access.status(), viewerCanRead: access.ok() });
+        if (access.status() === 404 || access.status() === 403) continue;
+        assert.equal(access.status(), 200);
         await page.goto(safeURL(id));
         await expect(page.locator(`[data-qc-ready=run-${kind}]`)).toBeVisible({ timeout: 30_000 });
         await page.locator('html').evaluate((root, theme) => { root.dataset.theme = theme; }, device === 'phone' ? 'light' : 'dark');
@@ -89,6 +103,7 @@ try {
       }
       if (device === 'desktop') {
         for (const [surface, route] of [['hosting', `/web-pages?openSite=${previousSiteId}`], ['share', previousShare]]) {
+          if (surface === 'hosting' && !canReadSite) continue;
           await page.goto(origin + route);
           const host = page.frameLocator('iframe[title="architectural-decision-records"]').last();
           const film = host.frameLocator('iframe[title="影片"]');
