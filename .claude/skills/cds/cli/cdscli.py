@@ -56,7 +56,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any, Optional
 
-VERSION = "0.26.34"  # ← bundled cli 变更时 bump；服务端自动读这一行
+VERSION = "0.26.35"  # ← bundled cli 变更时 bump；服务端自动读这一行
 
 CDS_SKILLS = ("cds", "cds-design", "cds-build", "cds-project-scan", "cds-deploy-pipeline", "cds-release", "preview-url")
 
@@ -4906,12 +4906,31 @@ def cmd_design_workspace(args: argparse.Namespace) -> None:
         if args.left is None or args.right is None:
             die("请提供稿件存在的两个版本")
 
-    if action in ("freeze", "unfreeze", "start-upgrade", "cancel-upgrade", "bind"):
+    if action in ("freeze", "unfreeze", "start-upgrade", "switch-upgrade", "cancel-upgrade", "bind"):
         workflow_types = {"freeze": "design.freeze", "unfreeze": "design.unfreeze", "start-upgrade": "implementation.start",
-                          "cancel-upgrade": "implementation.cancel", "bind": "implementation.bind"}
+                          "switch-upgrade": "implementation.switch", "cancel-upgrade": "implementation.cancel",
+                          "bind": "implementation.bind"}
         command = {"type": workflow_types[action], "designId": args.id}
         if action == "cancel-upgrade":
             command.update(upgradeId=args.upgrade, reason=args.reason)
+        elif action == "switch-upgrade":
+            if args.version < 1:
+                die("请选择要实施的正整数版本")
+            intake = request("GET", "/intake")
+            draft = next((row for row in intake.get("designs", []) if row.get("designId") == args.id), None)
+            if not draft:
+                die("当前项目没有该稿件")
+            upgrade = draft.get("upgrade")
+            if not isinstance(upgrade, dict) or upgrade.get("status") != "active" or not upgrade.get("id"):
+                die("当前没有进行中的实施，请从所选版本开始实施")
+            # If a response was lost, reconstruct the original request from the new round.
+            previous = upgrade.get("replaces") if upgrade.get("targetVersion") == args.version else None
+            expected = previous.get("id") if isinstance(previous, dict) else upgrade["id"]
+            if not isinstance(expected, str) or not expected:
+                die("CDS 返回的实施轮次编号无效，请重新读取接入清单")
+            command.update(version=args.version, expectedUpgradeId=expected)
+            if args.reason is not None:
+                command["reason"] = args.reason
         elif action == "bind":
             command.update(version=args.version, screens=read_input(args.file))
         else:
@@ -4926,7 +4945,7 @@ def cmd_design_workspace(args: argparse.Namespace) -> None:
         if (not isinstance(result, dict) or result.get("type") != command["type"] or result.get("designId") != args.id
                 or type(result.get("version")) is not int or result["version"] < 1
                 or ("version" in command and result["version"] != command["version"])
-                or (action == "start-upgrade" and (not isinstance(result.get("upgradeId"), str) or not result["upgradeId"]))
+                or (action in ("start-upgrade", "switch-upgrade") and (not isinstance(result.get("upgradeId"), str) or not result["upgradeId"]))
                 or (action == "cancel-upgrade" and result.get("upgradeId") != args.upgrade)):
             die("CDS 返回的实施回执与稿件或指定版本不符")
         ok(receipt)
@@ -5273,7 +5292,7 @@ def _register_design_parser(sub: Any) -> None:
     preview.add_argument("--theme", choices=("light", "dark"), default="light")
     preview.add_argument("--port", type=int, default=0, help="环回端口，默认自动选择")
     framework = sub.add_parser("framework", help="项目设计框架").add_subparsers(dest="design_action", required=True)
-    for routes, actions in ((design, ("intake", "delivery", "handoff", "brief-reply", "brief-claim", "brief-release", "feedback", "inbox", "feedback-assignees", "feedback-create", "feedback-reply", "feedback-stage", "feedback-resolve", "attach-evidence", "publish", "list", "reviewers", "request-review", "comments", "diff", "accept", "record", "visual", "capture", "recheck", "flow", "smoke", "coverage", "regress", "known-create", "result", "freeze", "unfreeze", "start-upgrade", "cancel-upgrade", "bind", "sign", "scaffold", "extract", "enable-method", "disable-method")),
+    for routes, actions in ((design, ("intake", "delivery", "handoff", "brief-reply", "brief-claim", "brief-release", "feedback", "inbox", "feedback-assignees", "feedback-create", "feedback-reply", "feedback-stage", "feedback-resolve", "attach-evidence", "publish", "list", "reviewers", "request-review", "comments", "diff", "accept", "record", "visual", "capture", "recheck", "flow", "smoke", "coverage", "regress", "known-create", "result", "freeze", "unfreeze", "start-upgrade", "switch-upgrade", "cancel-upgrade", "bind", "sign", "scaffold", "extract", "enable-method", "disable-method")),
                             (framework, ("show", "list", "publish", "import"))):
         for action in actions:
             parser = routes.add_parser(action, help="发布项目框架版本" if action == "publish" and routes is framework else None)
@@ -5283,7 +5302,7 @@ def _register_design_parser(sub: Any) -> None:
             parser.add_argument("--as-user", help="由 CDS 成员在交互终端登录后执行")
             if action not in ("intake", "list", "publish", "reviewers", "scaffold", "inbox", "feedback-assignees") or (routes is framework and action == "publish"):
                 parser.add_argument("id")
-            if action in ("publish", "request-review", "accept", "record", "visual", "capture", "recheck", "flow", "smoke", "coverage", "regress", "known-create", "freeze", "unfreeze", "start-upgrade", "cancel-upgrade", "bind", "sign", "extract", "import"):
+            if action in ("publish", "request-review", "accept", "record", "visual", "capture", "recheck", "flow", "smoke", "coverage", "regress", "known-create", "freeze", "unfreeze", "start-upgrade", "switch-upgrade", "cancel-upgrade", "bind", "sign", "extract", "import"):
                 parser.add_argument("--request-id")
             if action in ("handoff", "delivery"):
                 parser.add_argument("--version", required=True, type=int, help="已发布的稿件版本")
@@ -5363,8 +5382,8 @@ def _register_design_parser(sub: Any) -> None:
                 parser.add_argument("right", type=int, nargs="?", help="旧版对比终点")
                 parser.add_argument("--from", dest="from_version", type=int, help="净变化起点")
                 parser.add_argument("--to", dest="to_version", type=int, help="净变化终点")
-            if action in ("accept", "extract", "start-upgrade"):
-                parser.add_argument("--version", type=int)
+            if action in ("accept", "extract", "start-upgrade", "switch-upgrade"):
+                parser.add_argument("--version", type=int, required=action == "switch-upgrade")
             if action == "accept":
                 target = parser.add_mutually_exclusive_group()
                 target.add_argument("--pr", type=int)
@@ -5391,8 +5410,8 @@ def _register_design_parser(sub: Any) -> None:
                 parser.add_argument("--file", required=True, help="包含 screenId、path、readySelector 的 JSON 数组")
             if action in ("freeze", "start-upgrade"):
                 parser.add_argument("--expected-baseline", type=int, help="已读到的实施基线，0 表示没有基线")
-            if action in ("freeze", "cancel-upgrade"):
-                parser.add_argument("--reason", required=action == "cancel-upgrade", help="历史版本定稿或取消升级的原因")
+            if action in ("freeze", "switch-upgrade", "cancel-upgrade"):
+                parser.add_argument("--reason", required=action == "cancel-upgrade", help="选择历史版本或取消实施的原因")
             if action == "cancel-upgrade":
                 parser.add_argument("--upgrade", required=True, help="正在进行的升级编号")
             if action == "scaffold":

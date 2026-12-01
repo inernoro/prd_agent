@@ -1498,7 +1498,9 @@ export class DesignWorkspaceService {
       if (type === 'acceptance.enable' || type === 'acceptance.disable') return this.setMethod(type, input, context, entry);
       if (type.startsWith('acceptance.')) return this.acceptance(type, input, context, entry);
       if (type === 'implementation.bind') return this.bindImplementation(input, context, entry);
-      if (type === 'implementation.start' || type === 'implementation.cancel') return this.upgrade(type, input, context, entry);
+      if (type === 'implementation.start' || type === 'implementation.switch' || type === 'implementation.cancel') {
+        return this.upgrade(type, input, context, entry);
+      }
       if (type === 'known.create') return this.recordKnownIssue(input, context, entry);
       if (type === 'share.prepare') return this.prepareShare(input, context, entry);
       const result = { type, designId: id };
@@ -1517,7 +1519,9 @@ export class DesignWorkspaceService {
         expectBaseline(entry, input.expectedBaseline, canManageImplementation(actor));
         const version = versionOf(entry, input.version).version;
         const reason = optionalText(input.reason, '基线变更理由', 1000);
-        if (entry.upgrade?.status === 'active' && entry.upgrade.targetVersion !== version) conflict('升级目标已锁定，请先完成签收或取消本次升级');
+        if (entry.upgrade?.status === 'active' && entry.upgrade.targetVersion !== version) {
+          conflict(`正在实施 V${entry.upgrade.targetVersion}。请使用「改为实施 V${version}」切换版本。`);
+        }
         if (entry.frozen === version) return { result: { ...result, version }, changes: {} };
         if (entry.versions.at(-1)!.version !== version && !reason) conflict('选择历史版本作为基线时，请说明回退或固定版本的理由');
         this.requireHandoff(projectId, entry, version);
@@ -1555,9 +1559,9 @@ export class DesignWorkspaceService {
       || !await this.deps.reviewer?.(projectId, actor.id))) forbidden('请由此稿件的指定评审人定稿');
   }
 
-  private async upgrade(type: 'implementation.start' | 'implementation.cancel', input: Record<string, unknown>, context: Context, entry: DesignEntry): Promise<Update> {
+  private async upgrade(type: 'implementation.start' | 'implementation.switch' | 'implementation.cancel', input: Record<string, unknown>, context: Context, entry: DesignEntry): Promise<Update> {
     const { actor, now } = context;
-    const designId = entry.id;
+    const id = entry.id;
     if (type === 'implementation.cancel') {
       designRecord(input, '取消实施升级', ['type', 'requestId', 'designId', 'upgradeId', 'reason']);
       if (actor.steward) review(actor);
@@ -1565,27 +1569,46 @@ export class DesignWorkspaceService {
       const reason = planningText(input.reason, '取消升级理由', 1000);
       const active = entry.upgrade;
       if (active?.status !== 'active' || active.id !== input.upgradeId) return conflict('当前没有这条锁定的升级');
-      return { result: { type, designId, version: active.targetVersion, upgradeId: active.id }, changes: {
-        design: { id: designId, upgrade: { ...active, status: 'cancelled', completedAt: now, reason } },
+      return { result: { type, designId: id, version: active.targetVersion, upgradeId: active.id }, changes: {
+        design: { id, upgrade: { ...active, status: 'cancelled', completedAt: now, reason } },
       } };
     }
 
-    designRecord(input, '开始实施升级', ['type', 'requestId', 'designId', 'version', 'expectedBaseline']);
+    const switching = type === 'implementation.switch';
+    designRecord(input, switching ? '切换实施版本' : '开始实施升级', ['type', 'requestId', 'designId', 'version',
+      ...(switching ? ['expectedUpgradeId', 'reason'] : ['expectedBaseline'])]);
     await this.reviewBaseline(context, entry);
-    expectBaseline(entry, input.expectedBaseline, canManageImplementation(actor));
     const active = entry.upgrade?.status === 'active' ? entry.upgrade : undefined;
     const latest = entry.versions.at(-1)!.version;
-    const version = input.version === undefined ? active?.targetVersion ?? latest : versionOf(entry, input.version).version;
-    if (active) {
-      if (version !== active.targetVersion) conflict('升级目标已锁定，请先完成签收或取消本次升级');
-      return { result: { type, designId, version, upgradeId: active.id }, changes: {} };
+    let version: number;
+    let replaces: DesignUpgrade['replaces'];
+    let reason: string | undefined;
+    if (switching) {
+      version = versionOf(entry, number(input.version, '要实施的版本')).version;
+      const expected = designId(input.expectedUpgradeId, '原实施轮次');
+      reason = optionalText(input.reason, '切换实施版本的理由', 1000);
+      if (!active) return conflict('当前没有进行中的实施。请刷新后从所选版本开始实施。');
+      if (active.targetVersion === version && (active.id === expected || active.replaces?.id === expected)) {
+        return { result: { type, designId: id, version, upgradeId: active.id }, changes: {} };
+      }
+      if (active.id !== expected) return conflict('实施轮次已经变化。请刷新稿件并核对当前实施版本。');
+      if (version !== latest && !reason) conflict('改为实施历史版本时，请填写理由');
+      replaces = { id: active.id, targetVersion: active.targetVersion };
+      reason ??= `实施版本从 V${active.targetVersion} 改为 V${version}`;
+    } else {
+      expectBaseline(entry, input.expectedBaseline, canManageImplementation(actor));
+      version = input.version === undefined ? active?.targetVersion ?? latest : versionOf(entry, input.version).version;
+      if (active) {
+        if (version !== active.targetVersion) conflict(`正在实施 V${active.targetVersion}。请使用「改为实施 V${version}」切换版本。`);
+        return { result: { type, designId: id, version, upgradeId: active.id }, changes: {} };
+      }
+      if (version !== latest && version !== entry.frozen) conflict('锁定历史目标前，请先说明理由并设为实施基线');
     }
-    if (version !== latest && version !== entry.frozen) conflict('锁定历史目标前，请先说明理由并设为实施基线');
     this.requireHandoff(context.projectId, entry, version);
-    const upgrade = newUpgrade(entry, version, context);
-    return { result: { type, designId, version, upgradeId: upgrade.id }, changes: {
-      design: { id: designId, upgrade, ...(entry.frozen === version ? {} : {
-        frozen: version, freeze: { version, at: now, by: actor.label }, reviewRequested: false,
+    const upgrade = { ...newUpgrade(entry, version, context), ...(replaces ? { replaces } : {}) };
+    return { result: { type, designId: id, version, upgradeId: upgrade.id }, changes: {
+      design: { id, upgrade, ...(entry.frozen === version ? {} : {
+        frozen: version, freeze: { version, at: now, by: actor.label, ...(reason ? { reason } : {}) }, reviewRequested: false,
       }) },
     } };
   }

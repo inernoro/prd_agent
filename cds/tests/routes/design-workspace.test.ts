@@ -1485,6 +1485,34 @@ describe('private CDS design workspace', () => {
         runs: [{ id: runId, signed: { by: 'author' } }, { id: forwardRunId, signed: { by: 'author' } }, { id: rollbackRunId, signed: { by: 'author' } }] });
     });
 
+    it('switches the target without moving earlier signoff or evidence to the new round', async () => {
+      const { designId, runId, record } = await runWithScreenshot();
+      expect((await command('acceptance.sign', { designId, runId })).status).toBe(201);
+      await releaseVersion(designId, 2);
+      expect((await command('implementation.start', { designId, version: 2, expectedBaseline: 1 })).status).toBe(201);
+      activeCommit = 'd'.repeat(40);
+      const started = await command('acceptance.start', { designId, version: 2, pullRequest: 7 });
+      expect(started.status).toBe(201);
+      const oldRunId = (await started.json()).result.runId;
+      expect((await command('acceptance.record', { ...record, runId: oldRunId, commit: activeCommit })).status).toBe(201);
+      await releaseVersion(designId, 3);
+      const before = await entry();
+      const switchTo = { designId, version: 3, expectedUpgradeId: before.upgrade.id };
+      expect((await command('implementation.switch', switchTo)).status).toBe(201);
+      const after = await entry();
+      expect(after).toMatchObject({ frozen: 3, implementedVersion: 1,
+        upgrade: { fromVersion: 1, targetVersion: 3, status: 'active',
+          replaces: { id: before.upgrade.id, targetVersion: 2 } } });
+      expect(after.runs).toEqual(before.runs);
+      expect(after.freezes.at(-1)).toMatchObject({ version: 3, reason: '实施版本从 V2 改为 V3' });
+      expect((await command('acceptance.sign', { designId, runId: oldRunId })).status).toBe(409);
+      const rollback = { designId, version: 1, expectedUpgradeId: after.upgrade.id };
+      expect((await command('implementation.switch', rollback)).status).toBe(409);
+      expect((await command('implementation.switch', { ...rollback, reason: '回到最后签收的版本' })).status).toBe(201);
+      expect(await entry()).toMatchObject({ frozen: 1, implementedVersion: 1, runs: before.runs,
+        upgrade: { targetVersion: 1, replaces: { id: after.upgrade.id, targetVersion: 3 } } });
+    });
+
     it('keeps the baseline while cancellation invalidates the discarded run, even when restarting the same target', async () => {
       const { designId, runId, record } = await runWithScreenshot();
       const { upgrade } = await entry();
