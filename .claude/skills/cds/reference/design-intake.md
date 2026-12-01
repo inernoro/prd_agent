@@ -344,11 +344,11 @@ node <技能根>/cds/scripts/design/release.mjs register --dir design/<目录> -
 1. 从稿件读取最新版本、实施基线和最近签收的已实现版本。已实现版本只由 CDS 按签收更新。历史稿还没有签收时显示未知，实际分支和提交可用于独立核对升级起点。
 2. 在开始时锁定本轮目标。接入清单的 `permissions.implementation` 为 `true` 时，沿用现有项目凭据执行 `cdscli --workspace-credential design start-upgrade <稿件> --version <目标> --expected-baseline <当前基线>`。其他项目可由有权成员加 `--as-user <账号>` 执行。基线缺失时 `--expected-baseline` 传 `0`。`--version` 省略时由服务端读取当前目标或最新版本。新稿发布后，本轮继续使用已锁定的版本。
 3. 调 MCP `cds_design_read`，传 `{"view":"diff","id":"<稿件>","fromVersion":11,"toVersion":17}`，或运行 `cdscli design diff <稿件> --from 11 --to 17`。CDS 用两端清单计算画面、验收项和交付文件的新增、删除和改动。调换两端即可核对回退。稿件附源码差异时，从固定目标版读取对应目录，再在实际起点核对能否应用。
-4. `design freeze <稿件> <版号> --expected-baseline <当前基线>` 确认实施基线。选择历史版时加 `--reason <原因>`。`design unfreeze <稿件> <当前基线>` 撤回基线。已有进行中的升级可以完成后切换，或用 `design cancel-upgrade <稿件> --upgrade <编号> --reason <原因>` 取消本轮。
+4. 进行中明确改版时，在交付页选定新版并点「改为实施」，或执行 `cdscli --workspace-credential design switch-upgrade <稿件> --version <目标版>`。CLI 读取当前轮次，CDS 核对新版的交接检查，一次记录旧轮次接续和新目标。旧验收继续挂在原版，已实现版在签收时更新。选择历史版需填理由，CLI 加 `--reason <原因>`。单独结束当前轮次用 `design cancel-upgrade <稿件> --upgrade <编号> --reason <原因>`。已有实施目标的日常续版仍按该目标交接。
 5. `design bind <稿件> --version <目标> --file <页面绑定.json>` 绑定本轮实现画面。文件是包含 `screenId`、`path`、`readySelector` 的 JSON 数组。绑定和验收都使用固定的实施版本。有权成员签收后回读运行和已实现版本。
 6. 验收主用 CDS 自身代码时，`cdscli design accept <稿件> --installed --version <目标> --commit <已部署提交>` 只创建验收运行，锁定服务端实际读取到的构建。用 `design result` 回读运行、提交和入口后再取证。PR 预览沿用 `--pr`，两种入口分别选择。
 
-MCP 用 `cds_design_acceptance` 提交 `design.freeze`、`design.unfreeze`、`implementation.start`、`implementation.cancel` 或 `implementation.bind`。固定基线和升级带 `expectedBaseline`，尚无基线时传 `null`。HTTP 写入统一走当前项目的 `/design/commands`。程序核对交接回执、现行基线和目标版，并记录操作者。签收由项目成员确认。
+`design freeze <稿件> <版号> --expected-baseline <当前基线>` 确认实施基线，`design unfreeze <稿件> <当前基线>` 撤回。MCP 用 `cds_design_acceptance` 提交 `design.freeze`、`design.unfreeze`、`implementation.start`、`implementation.switch`、`implementation.cancel` 或 `implementation.bind`。定基线和开始实施带 `expectedBaseline`，尚无基线时传 `null`。切换时传明确的 `version` 和读到的 `upgrade.id` 作为 `expectedUpgradeId`。同一切换重试沿用原请求编号。HTTP 写入统一走当前项目的 `/design/commands`。签收由项目成员确认。
 
 ## 发布门禁
 
@@ -379,6 +379,39 @@ CDS 按以下规则校验稿件。驳回回执返回规则编号。用 `intake` 
 3. 原反馈者回读新版和同一线程，按证据验证。用 `feedback.resolve` 的 `close` 或 `reopen` 加说明保留复核结果。项目管理者也可处理。发布、反馈、实际做法验收和人类签收各自按项目权限执行。重试沿用原请求编号。
 
 新反馈的 `body` 用 Markdown 的「## 诉求」和「## 怎么算解决」写清目标与完成标准，可以附「## 问题」。旧反馈由提出人或可访问项目的管理者在原线程补写这两个章节。页面选择「补写诉求和完成标准」，CLI 给 `design feedback-reply` 加 `--supplement`，MCP 的 `feedback.reply` 传 `supplement: true`。补写保留原正文、处理状态和回执。
+
+### 无人值守接棒
+
+用户不当传话人。设计方和实现方各自定时读同一条反馈线程，只在轮到自己时动手，双方一致或需要人时停下。判定由 `scripts/design/watch.mjs` 做，智能体只负责每一手的内容。
+
+**每条回复的最后一行写下一手**，只能是这四种之一：
+
+- `下一手：设计方`
+- `下一手：实现方`
+- `下一手：人（原因）`：签收、真机核验、需要人取舍时
+- `下一手：无（双方一致）`：这条反馈不再需要谁做什么
+
+**一次检查**（在稿件工作区运行，沿用已自检的项目授权）：
+
+```
+node <技能根>/cds/scripts/design/watch.mjs check --design <稿件> --side <design|impl> --feedback <反馈编号>
+```
+
+| `action` | 做什么 |
+| --- | --- |
+| `act` | 轮到自己。先 `claim --expect <预计时长>`，做，做完发回复（最后一行写下一手），再 `release --next <下一手>`。带 `unclear` 时对方没写下一手：先读，确实没有要自己做的就 `release --skip`，不回空话 |
+| `busy` | 自己这一边已有会话在做这一手。什么也不做 |
+| `wait` | 轮到对方，或这一条已处理过。过一段时间再查 |
+| `human` | 轮到人，或今天已走满 3 手。写一段摘要给用户（做了什么、卡在哪、要人做什么），停止 |
+| `stop` | 双方一致或反馈已关闭。停止 |
+
+**长任务**：实现常常超过 2 小时。`claim --expect 3h` 声明预计时长，做的过程中每完成一步（构建、测量、部署、取证）跑一次 `beat` 续心跳。认领在声明时长内一直有效，超时后只要 45 分钟内续过心跳也有效。所以定时检查只会看到 `busy`，不会再开第二个会话。会话中断、超过声明时长又 45 分钟没有心跳时，下一次检查可以重新认领。
+
+**怎么循环**：一个会话按「检查 → 轮到就做完 → 再等」自己排下一次检查（Claude Code 用 `/loop` 自定节奏；其他智能体用各自的定时或自动化），做完这一手才排下一次，不会和自己重叠。也可以用系统定时任务每 20–30 分钟起一次检查，重叠由认领挡住。等待间隔 20–30 分钟即可。
+
+**不做的事**：签收、删除、公开发布、改用户的设置。这些写成 `下一手：人（原因）` 留给用户。
+
+服务端有交接字段（`stage`、`handler`）的新反馈，`check` 直接看 `design inbox`：出现在收件箱里就是轮到自己，不看回复里的「下一手」。
 
 针对交付文件提反馈时，从该版本的 `delivery.files` 读取完整 `path`，用 `feedback.create` 的 `filePath` 关联。服务端核对文件属于所选稿件版本。
 
