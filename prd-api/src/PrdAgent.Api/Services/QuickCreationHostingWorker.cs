@@ -66,6 +66,7 @@ public sealed class QuickCreationHostingWorker(IServiceScopeFactory scopes, ILog
             await db.DesignArtifactRuns.UpdateOneAsync(unhosted,
                 Builders<DesignArtifactRun>.Update.Set(row => row.QuickCreationPublishedAt, DateTime.UtcNow)
                     .Set(row => row.QuickCreationPublishedSiteId, site.Id)
+                    .Max(row => row.QuickCreationVideoHomeAt, current.CompletedAt ?? DateTime.UtcNow)
                     .Set(row => row.QuickCreationHostingStatus, null), cancellationToken: CancellationToken.None);
             return true;
         }

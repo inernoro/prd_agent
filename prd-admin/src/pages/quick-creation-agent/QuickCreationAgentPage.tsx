@@ -504,13 +504,23 @@ export function QuickCreationAgentPage() {
     if (res.success) { setRun(res.data); showPage({ run: res.data.id }, true); }
     else toast.error('没有重新开始', res.error?.message || '请稍后再试');
   };
-  const onPublish = async () => {
-    if (!run) return;
-    setRun({ ...run, publish: { ...run.publish, status: 'publishing', error: undefined } });
-    const res = await publishQuickCreationRun(run.id);
-    if (res.success) setRun(res.data);
-    else setRun({ ...run, publish: { status: 'failed', error: res.error?.message || '网页托管这次没有响应' } });
-  };
+  const publishStoredRun = useCallback(async (item: QcRun) => {
+    setRun(current => current?.id === item.id
+      ? { ...current, publish: { ...current.publish, status: 'publishing', error: undefined } } : current);
+    const res = await publishQuickCreationRun(item.id);
+    setRun(current => current?.id !== item.id ? current
+      : res.success ? res.data
+      : { ...current, publish: { status: 'failed', error: res.error?.message || '网页托管这次没有响应' } });
+  }, []);
+  const backfilledHostingRun = useRef<string>();
+  useEffect(() => {
+    // 新任务的保存由后台排队。先前已完成的代码视频在作者回看时补存。
+    if (!run || run.id !== runId || run.kind !== 'video' || run.status !== 'done'
+      || !run.bundleUrl || run.isOwner === false || run.publish.status !== 'none'
+      || backfilledHostingRun.current === run.id) return;
+    backfilledHostingRun.current = run.id;
+    void publishStoredRun(run);
+  }, [run, runId, publishStoredRun]);
 
   const chatting = Boolean(briefId || brief || pendingBrief);
   useEffect(() => {
@@ -816,20 +826,20 @@ export function QuickCreationAgentPage() {
               </div>
             </div>
             {run.isOwner !== false && <div className="mt-3.5">
-              {run.publish.status === 'none' && (
+              {run.publish.status === 'none' && !run.bundleUrl && (
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-                  <Button variant={run.bundleUrl ? 'ghost' : 'primary'} className="max-md:min-h-11" onClick={() => void onPublish()} data-qc="publish"><Globe size={14} />发布到网页托管</Button>
+                  <Button variant={run.bundleUrl ? 'ghost' : 'primary'} className="max-md:min-h-11" onClick={() => void publishStoredRun(run)} data-qc="publish"><Globe size={14} />发布到网页托管</Button>
                   <span className="text-[12px] text-token-muted">{run.bundleUrl
                     ? `发布的是能播放的网页${run.bundleBytes ? `（约 ${Math.max(1, Math.round(run.bundleBytes / (1024 * 1024)))} MB）` : ''}，不传视频文件`
                     : '发布后得到可分享的链接'}</span>
                 </div>
               )}
-              {run.publish.status === 'publishing' && <div className="flex h-9 items-center gap-2 text-[12.5px] text-token-secondary"><MapSpinner size={13} />正在保存到网页托管…</div>}
+              {(run.publish.status === 'publishing' || (run.bundleUrl && run.publish.status === 'none')) && <div className="flex h-9 items-center gap-2 text-[12.5px] text-token-secondary"><MapSpinner size={13} />正在保存到网页托管…</div>}
               {run.publish.status === 'failed' && (
                 <div className="rounded-[10px] border p-3" style={{ borderColor: 'var(--semantic-danger-border)', background: 'var(--semantic-danger-soft)' }} role="alert" data-qc="publish-failed">
                   <div className="text-[13px] font-medium" style={{ color: 'var(--accent-fg-error)' }}>网页托管未保存</div>
                   <div className="mt-0.5 text-[12px] leading-5 text-token-secondary">{run.publish.error}。{run.kind === 'video' ? '成片' : '网页'}已保存在作品里，右边照常可看；可以单独重试保存。</div>
-                  <Button size="sm" variant="primary" className="mt-2.5 max-md:min-h-11" data-qc="publish-retry" onClick={() => void onPublish()}>重试保存</Button>
+                  <Button size="sm" variant="primary" className="mt-2.5 max-md:min-h-11" data-qc="publish-retry" onClick={() => void publishStoredRun(run)}>重试保存</Button>
                 </div>
               )}
               {run.publish.status === 'done' && run.kind === 'video' && run.publish.siteId && (

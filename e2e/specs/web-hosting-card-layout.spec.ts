@@ -28,6 +28,8 @@ test('网页托管生成入口与 V10 手机输入框', async ({ page }, testInf
   const runId = 'b'.repeat(32);
   let trialReady = false;
   let completed = false;
+  let hostingSaved = false;
+  let hostingRequests = 0;
   let shareCreated = false;
   let approvals = 0;
   const hostedSiteId = 'finished-code-video';
@@ -47,14 +49,22 @@ test('网页托管生成入口与 V10 手机输入框', async ({ page }, testInf
       runId, title: '测试中的影片', kind: 'video', templateId: 'sketchnote', status: 'running',
       publishStatus: 'none', summary: '生成中', updatedAt: '2026-11-29T01:00:00Z',
     }] };
-    if (path === `${base}/runs/${runId}`) data = {
+    if (path === `${base}/runs/${runId}` || path === `${base}/runs/${runId}/publish`) {
+      if (path.endsWith('/publish')) {
+        expect(route.request().method()).toBe('POST');
+        hostingRequests++;
+        hostingSaved = true;
+      }
+      data = {
       id: runId, kind: 'video', title: '测试中的影片', templateId: 'sketchnote', status: completed ? 'done' : trialReady ? 'trial-ready' : 'running',
       trial: !completed && trialReady ? { status: 'ready', seconds: 28, restScenes: 4 } : undefined,
       videoHome: completed ? { at: '2026-11-29T01:00:00Z' } : undefined,
       ask: '用户确认的分镜：\n' + '画面与旁白的完整分镜内容。\n'.repeat(40),
-      briefUserRequests: '为新同事做培训视频', attachments: [], elapsedSec: trialReady ? 0 : 132, remainSec: 480, publish: completed ? { status: 'done', siteId: hostedSiteId } : { status: 'none' },
+      briefUserRequests: '为新同事做培训视频', attachments: [], elapsedSec: trialReady ? 0 : 132, remainSec: 480, publish: hostingSaved ? { status: 'done', siteId: hostedSiteId } : { status: 'none' },
+      bundleUrl: completed ? `${base}/runs/${runId}/film-bundle` : undefined,
       stages: [{ key: 'composing-page', status: 'running', progress: 42, label: 'OpenDesign 正在创作视频 · 已调用模型 7 次' }],
-    };
+      };
+    }
     if (path === '/api/web-pages/shares') data = { items: shareCreated ? [share] : [] };
     if (path === '/api/web-pages/private-sources') data = { items: [], requiresConfirmation: false };
     if (path === '/api/web-pages/share') {
@@ -198,6 +208,7 @@ test('网页托管生成入口与 V10 手机输入框', async ({ page }, testInf
   await expect(shareCard.getByRole('button', { name: '生成链接并复制' })).toBeVisible();
   await expect(page.getByRole('button', { name: '确认发布到作品广场' })).toHaveCount(0);
   await expect(page.getByRole('button', { name: '在作品广场查看' })).toBeVisible();
+  expect(hostingRequests).toBe(1);
   expect(shareCreated).toBe(false);
   await shareCard.getByRole('button', { name: '生成链接并复制' }).click();
   await expect(shareCard.getByRole('textbox', { name: '分享链接' })).toHaveValue(/\/s\/wp\/code-video-share$/);
@@ -205,6 +216,7 @@ test('网页托管生成入口与 V10 手机输入框', async ({ page }, testInf
   await expect(shareCard.getByRole('button', { name: '撤销这条链接' })).toBeVisible();
   await page.reload();
   await expect(shareCard.getByRole('textbox', { name: '分享链接' })).toHaveValue(/\/s\/wp\/code-video-share$/);
+  expect(hostingRequests).toBe(1);
 });
 
 for (const resume of ['点重试', '读回已保存回复']) {
