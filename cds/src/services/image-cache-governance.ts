@@ -15,6 +15,7 @@ import { resumedReclaimExecution, recordReclaimExecution, type ReclaimExecutionJ
 
 export class ImageCacheBudgetError extends Error {}
 export class ImageCachePullSlotLimitError extends Error {}
+export const IMAGE_CACHE_DISK_RESERVE_BYTES = 50 * 1024 ** 3;
 const IMAGE_CACHE_REQUEST_TIMEOUT_MS = 30_000;
 const IMAGE_CACHE_LOCK_RETRY_MS = 150;
 const NATIVE_PULL_LIMIT_MS = 90_000;
@@ -37,6 +38,8 @@ interface PullBudget {
   activeSlotCount?: number;
   slotLimit?: number;
   reconciliationCount?: number;
+  diskReserveBytes?: number;
+  filesystemAvailableBytes?: number;
 }
 
 export class ImageCacheGovernance {
@@ -44,7 +47,7 @@ export class ImageCacheGovernance {
   private overdue = false;
   private slotsFull = false;
   private headroom: 'normal' | 'low' | 'blocked' = 'normal';
-  constructor(readonly options: { shell: IShellExecutor; catalog: string; instanceId: string; budgetBytes: number; protectedReferences: () => string[]; peakBytes?: number; audit?: ServerEventLogSink | null; journal?: ReclaimExecutionJournal }) { this.execution = resumedReclaimExecution(options.journal); }
+  constructor(readonly options: { shell: IShellExecutor; catalog: string; instanceId: string; budgetBytes: number; diskReserveBytes?: number; protectedReferences: () => string[]; peakBytes?: number; audit?: ServerEventLogSink | null; journal?: ReclaimExecutionJournal }) { this.execution = resumedReclaimExecution(options.journal); }
   private persist() { recordReclaimExecution(this.options.journal, this.execution); }
   private async registryManifest(reference: string, audit: ReturnType<typeof createExternalResponseAudit>) {
     audit.assertAvailable();const started = Date.now();let result: Awaited<ReturnType<IShellExecutor['exec']>> | undefined;
@@ -95,7 +98,7 @@ export class ImageCacheGovernance {
       if (timeout <= 0) break;
       const payload = typeof input === 'function' ? input(timeout) : input;
       result = await this.options.shell.exec(command, {
-        stdin: JSON.stringify({ ...payload, action, catalog: this.options.catalog, instanceId: this.options.instanceId, budgetBytes: this.options.budgetBytes, peakBytes: this.options.peakBytes }),
+        stdin: JSON.stringify({ ...payload, action, catalog: this.options.catalog, instanceId: this.options.instanceId, budgetBytes: this.options.budgetBytes, diskReserveBytes: this.options.diskReserveBytes, peakBytes: this.options.peakBytes }),
         executionLane: action === 'preview' ? 'observation' : 'operation',
         timeout,
         beforeStart: assertCurrent,
