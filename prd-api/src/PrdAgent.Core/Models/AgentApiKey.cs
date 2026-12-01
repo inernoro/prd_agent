@@ -91,6 +91,9 @@ public class AgentApiKey
     /// </summary>
     public int GracePeriodDays { get; set; } = 7;
 
+    public bool HasExpiredAt(DateTime nowUtc) =>
+        ExpiresAt is { } expiry && expiry.AddDays(Math.Max(0, GracePeriodDays)) < nowUtc;
+
     /// <summary>
     /// 这把钥匙此刻还打不打得开门 —— 「能用」的唯一判据。
     ///
@@ -105,8 +108,7 @@ public class AgentApiKey
         if (!key.IsActive || key.RevokedAt.HasValue) return false;
         if (!key.ExpiresAt.HasValue) return true;
         if (key.ExpiresAt.Value >= nowUtc) return true;
-        var graceEnd = key.ExpiresAt.Value.AddDays(Math.Max(0, key.GracePeriodDays));
-        if (graceEnd < nowUtc) return false;
+        if (key.HasExpiredAt(nowUtc)) return false;
         inGrace = true;
         return true;
     }

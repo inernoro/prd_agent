@@ -2507,6 +2507,40 @@ describe('工程规划与设计 V2 前端回归', () => {
     });
   }, 20_000);
 
+  it('从交付页选中新版后，一次点击便切换实施版', async () => {
+    const active = { id: 'UPG-fixture-v2', startedAt: at, startedBy: author.id, targetVersion: 2, status: 'active' as const };
+    const input = { ...workspace, designs: [{ ...layoutDraft, frozen: 2, upgrade: active }] };
+    let recorded: RecordedDesignCommand[] = [];
+    const updated = { ...input, designs: [{ ...layoutDraft, frozen: 4,
+      upgrade: { ...active, id: 'UPG-fixture-v4', targetVersion: 4 } }] };
+    const css = await layoutStyles(design(`&design=${layoutDraft.id}&tab=delivery`, input), draftHeaderStyles);
+    await withDesignBrowser(() => recorded.some(row => row.type === 'implementation.switch') ? updated : input, async (page, commands) => {
+      recorded = commands;
+      await page.goto(browserDesignUrl({ design: layoutDraft.id, version: '2', tab: 'delivery' }));
+      await applyFixtureStyles(page, css);
+      const version = page.getByRole('combobox', { name: '稿件版本' });
+      const change = page.getByRole('button', { name: '改为实施 V4', exact: true });
+      await version.waitFor();
+      expect(await change.count()).toBe(0);
+      await version.selectOption('4');
+      await change.waitFor();
+      expect(await version.locator('option:checked').textContent()).toContain('实施 V2');
+      expect(await change.getAttribute('title')).toContain('保留');
+      expect(commands).toEqual([]);
+      for (const width of [1280, 375]) {
+        await page.setViewportSize({ width, height: 812 });
+        await change.click({ trial: true, timeout: 2_500 });
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+      }
+      await change.click();
+      await page.getByRole('status').getByText('已改为实施 V4', { exact: false }).waitFor();
+      await expect.poll(() => version.locator('option:checked').textContent()).toContain('正在实施');
+      expect(commands).toEqual([{ type: 'implementation.switch', designId: layoutDraft.id, version: 4,
+        expectedUpgradeId: active.id, requestId: expect.any(String) }]);
+      expect(await page.getByRole('dialog').count()).toBe(0);
+    });
+  }, 20_000);
+
   it('默认以锁定版对照同版、同画面和同主题的真实截图，提示和取证入口对应实际缺项', async () => {
     const approved: DesignScreen = { id: 'approved-view', name: '获准版界面', route: '#approved', impl: '/fixture/approved',
       viewport: 'desktop', themes: ['light', 'dark'] };
