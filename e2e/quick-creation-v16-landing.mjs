@@ -96,10 +96,16 @@ try {
           const stage = await frame.boundingBox();
           assert.ok(stage && Math.abs(stage.height - bounds.height) < 2, 'Phone embeds the frame without unused black space');
         }
-        const compact = page.getByRole('button', { name: /^显示分支信息/ });
-        if (await compact.isVisible()) await compact.click();
-        const dismiss = page.getByRole('button', { name: '关闭 CDS 调试工具', exact: true });
-        if (await dismiss.isVisible()) await dismiss.click();
+        if (device === 'phone') {
+          const widget = page.locator('#cds-widget[data-cds-widget-root]');
+          await expect(widget).toBeVisible({ timeout: 10_000 });
+          const compact = widget.getByRole('button', { name: /^显示分支信息/ });
+          const dismiss = widget.getByRole('button', { name: '关闭 CDS 调试工具', exact: true });
+          await expect(dismiss.or(compact)).toBeVisible({ timeout: 8_000 });
+          if (await compact.isVisible()) await compact.tap();
+          await dismiss.tap();
+          await expect(widget).toHaveCount(0);
+        }
         const notice = page.getByRole('button', { name: '收起本次弹窗', exact: true }).filter({ visible: true }).first();
         if (await notice.isVisible()) await notice.click();
         await expect(film.locator('#cover-duration')).toHaveText(/^\d+:\d{2}$/);
