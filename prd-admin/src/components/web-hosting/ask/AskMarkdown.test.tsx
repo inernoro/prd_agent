@@ -143,6 +143,18 @@ describe('问答来源小标', () => {
     }
   });
 
+  it('引用中的原文脚注标记和定义完整可读，且不会生成新的跳转链接', () => {
+    const excerpt = '信息来自资料\\[^原注\\]。\n    \n    \\[^原注\\]: 记录了备案日期。';
+    act(() => root.render(<AskMarkdown content={`依据[^1]。\n\n[^1]: ${excerpt}`} />));
+    act(() => badge().click());
+    for (const source of [popup(), container.querySelector('.ask-citation-note')!]) {
+      const contentNode = source.querySelector('.ask-citation-excerpt')!;
+      expect(contentNode.textContent).toContain('信息来自资料[^原注]。');
+      expect(contentNode.textContent).toContain('[^原注]: 记录了备案日期。');
+      expect(contentNode.querySelector('a[href^="#"]')).toBeNull();
+    }
+  });
+
   it('小标和浮层不执行原始HTML或危险链接，正常外链仍安全打开', () => {
     act(() => root.render(<AskMarkdown sourceTitle={'<img src=x onerror=alert(1)>'} content={'结论[^1]。[来源](https://example.com)\n\n[^1]: 引文 [危险](javascript:alert(1)) <script>alert(1)</script>'} />));
     act(() => badge().click());
