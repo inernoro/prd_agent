@@ -158,12 +158,17 @@ export async function inspectDeploymentArtifacts(
         if (!pin) return { reason: 'verification-unavailable' };
         const token = pin.token;
         measurement?.requestPull();
-        const pull = await time('pull', () => cache.executePull(token, image, checkInspection, options.remainingMs)).catch(() => undefined);
+        let budgetChanged = false;
+        const pull = await time('pull', () => cache.executePull(token, image, checkInspection, options.remainingMs)).catch(error => {
+          budgetChanged = error instanceof ImageCacheBudgetError;
+          if (budgetChanged) measurement?.signal('image-budget');
+          return undefined;
+        });
         if (!pull?.recorded) {
           // The host lock fences late launches. Started pulls with no proof remain reserved.
           const settled = await time('receipt', () => cache.settlePulls(token, true)).catch(() => []);
           measurement?.signal(settled.some(item => item.outcome === 'never-started') ? 'pull-never-started' : 'pull-result-unknown');
-          assertCurrent(); return { reason: 'verification-unavailable' };
+          assertCurrent(); return { reason: budgetChanged ? 'cache-budget' : 'verification-unavailable' };
         }
         // The native receipt is durable. Try the fast path before rechecking
         // this caller's deadline. The scheduled pass can finish without it.

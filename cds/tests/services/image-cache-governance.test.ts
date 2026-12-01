@@ -105,6 +105,25 @@ with socketserver.UnixStreamServer(${JSON.stringify(socket)},Handler) as server:
       expect(report.imageBytesEstimate).toBe(1024);
       expect(report.held[0]).toMatchObject({ identity: id, reason: 'running-or-stopped-container-reference' });
       expect(fs.readFileSync(f.calls, 'utf8')).not.toContain('inspect');
+      const host = 'unix://' + socket;
+      const peakBytes = 8 * 1024 ** 2;
+      const diskReserveBytes = report.filesystem.availableBefore - peakBytes * 3 / 2;
+      const dynamic = { budgetBytes: 1, peakBytes, diskReserveBytes };
+      const image = 'registry.example/test:new';
+      const pin = f.request({ ...dynamic, action: 'prepare', image, nativePull: true }, host);
+      expect(pin.token).toBeTruthy();
+      const budget = f.request(dynamic, host).pullBudget;
+      expect(budget).toMatchObject({ reservedBytes: peakBytes, diskReserveBytes, headroom: 'blocked' });
+      expect(budget.availableBytes).toBe(budget.filesystemAvailableBytes - diskReserveBytes - peakBytes);
+      expect(() => f.request({ ...dynamic, action: 'prepare', image: image + 'er', nativePull: true }, host))
+        .toThrow(/host-image-cache-budget-exceeded/);
+      expect(() => f.request({
+        ...dynamic, diskReserveBytes: budget.filesystemAvailableBytes, action: 'execute-pull',
+        image, token: pin.token, pullTimeoutMs: 1000, pullDeadlineMs: Date.now() + 10_000,
+      }, host)).toThrow(/host-image-cache-budget-exceeded/);
+      expect(f.request({ action: 'settle-pulls', token: pin.token, releaseUnstarted: true }, host).settled)
+        .toMatchObject([{ outcome: 'never-started' }]);
+      expect(f.request(dynamic, 'tcp://127.0.0.1:1').catalogError).toBe('docker-filesystem-identity-unconfirmed');
     } finally { server.kill(); await exited; }
   });
   it('retires all known aliases once by physical identity with exact registry config proof', () => {
