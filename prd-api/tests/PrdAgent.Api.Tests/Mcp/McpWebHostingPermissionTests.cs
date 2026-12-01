@@ -116,7 +116,7 @@ public sealed class McpWebHostingPermissionTests
         var sites = new Mock<IHostedSiteService>(MockBehavior.Strict);
         sites.Setup(x => x.GetByIdAsync("s", "u", CancellationToken.None)).ReturnsAsync(site);
         sites.Setup(x => x.CanEditSiteAsync(site, "u", CancellationToken.None)).ReturnsAsync(true);
-        sites.Setup(x => x.UpdateAsync("s", "u", "changed", null, null, null, null, CancellationToken.None)).ReturnsAsync(site);
+        sites.Setup(x => x.UpdateAsync("s", "u", "changed", null, null, null, null, CancellationToken.None, null)).ReturnsAsync(site);
         using var services = new ServiceCollection()
             .AddSingleton<IDataProtectionProvider>(new EphemeralDataProtectionProvider()).BuildServiceProvider();
         var controller = WebController(sites.Object);

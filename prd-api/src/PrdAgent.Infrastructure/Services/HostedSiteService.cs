@@ -1653,7 +1653,7 @@ public class HostedSiteService : IHostedSiteService
         string siteId, string userId,
         string? title, string? description,
         List<string>? tags, string? folder, string? coverImageUrl,
-        CancellationToken ct)
+        CancellationToken ct, bool? showVersionHistory = null)
     {
         var ub = Builders<HostedSite>.Update;
         var updates = new List<UpdateDefinition<HostedSite>>();
@@ -1663,6 +1663,7 @@ public class HostedSiteService : IHostedSiteService
         if (tags != null) updates.Add(ub.Set(x => x.Tags, tags));
         if (folder != null) updates.Add(ub.Set(x => x.Folder, folder.Trim()));
         if (coverImageUrl != null) updates.Add(ub.Set(x => x.CoverImageUrl, coverImageUrl.Trim()));
+        if (showVersionHistory.HasValue) updates.Add(ub.Set(x => x.ShowVersionHistory, showVersionHistory.Value));
 
         if (updates.Count == 0) return null;
 
@@ -3394,6 +3395,7 @@ public class HostedSiteService : IHostedSiteService
                 EntryFile = s.EntryFile,
                 ContentShape = HostedSiteContentShapeRules.Resolve(s),
                 RequiresPreviewBridge = s.RequiresPreviewBridge,
+                ShowVersionHistory = s.ShowVersionHistory,
                 ZipHomepageAssetPath = s.ZipHomepageAssetPath,
                 TotalSize = s.TotalSize,
                 // 入口那一份自己的大小。前端拿它判「取正文的代理装不装得下」——

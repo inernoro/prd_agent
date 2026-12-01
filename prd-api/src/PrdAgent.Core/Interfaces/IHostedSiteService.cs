@@ -209,7 +209,7 @@ public interface IHostedSiteService
         string siteId, string userId,
         string? title, string? description,
         List<string>? tags, string? folder, string? coverImageUrl,
-        CancellationToken ct = default);
+        CancellationToken ct = default, bool? showVersionHistory = null);
 
     Task<bool> DeleteAsync(string siteId, string userId, CancellationToken ct = default);
 
@@ -797,6 +797,7 @@ public class SharedSiteInfo
     /// <summary>与站内预览相同的文件结构判据；多文件网站需要真实文档 URL。</summary>
     public string ContentShape { get; set; } = string.Empty;
     public bool RequiresPreviewBridge { get; set; }
+    public bool ShowVersionHistory { get; set; }
     public string? ZipHomepageAssetPath { get; set; }
     public long TotalSize { get; set; }
 

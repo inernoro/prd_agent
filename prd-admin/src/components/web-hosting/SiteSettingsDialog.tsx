@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
-import { FileText, Folder, MessageSquare, Settings2, Tags, Type } from 'lucide-react';
+import { FileText, Folder, History, MessageSquare, Settings2, Tags, Type } from 'lucide-react';
 import { SiteSettingsRow, SiteSettingsToggleRow } from './SiteSettingsRows';
 import { Dialog } from '@/components/ui/Dialog';
 import { Button } from '@/components/design/Button';
@@ -56,6 +56,7 @@ export function PageSettingsForm({ siteId, onClose, onSaved, onBusyChange }: {
   const [tags, setTags] = useState('');
   const [folder, setFolder] = useState('');
   const [comments, setComments] = useState(true);
+  const [showVersionHistory, setShowVersionHistory] = useState(false);
   const [folders, setFolders] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -69,6 +70,7 @@ export function PageSettingsForm({ siteId, onClose, onSaved, onBusyChange }: {
       const site = result.data;
       setBaseline(site); setTitle(site.title); setDescription(site.description ?? '');
       setTags(site.tags.join('，')); setFolder(site.folder ?? ''); setComments(site.commentsEnabled !== false);
+      setShowVersionHistory(site.showVersionHistory === true);
       if (options?.success) setFolders(options.data.folders);
     }).catch((reason: unknown) => {
       if (active) setError(reason instanceof Error ? reason.message : '读取网页信息失败');
@@ -86,6 +88,7 @@ export function PageSettingsForm({ siteId, onClose, onSaved, onBusyChange }: {
       if (description !== (baseline.description ?? '')) patch.description = description;
       if (tags !== baseline.tags.join('，')) patch.tags = [...new Set(tags.split(/[,，]/).map((tag) => tag.trim()).filter(Boolean))];
       if (!baseline.sharedTeamIds?.length && folder !== (baseline.folder ?? '')) patch.folder = folder;
+      if (showVersionHistory !== (baseline.showVersionHistory === true)) patch.showVersionHistory = showVersionHistory;
       let updated = baseline;
       if (Object.keys(patch).length) {
         const result = await updateSite(siteId, patch);
@@ -123,6 +126,9 @@ export function PageSettingsForm({ siteId, onClose, onSaved, onBusyChange }: {
           <SiteSettingsToggleRow icon={<MessageSquare size={12} />} label="允许评论" hint="关闭后保留已有评论，停止新增评论。">
             <Switch checked={comments} onCheckedChange={setComments} disabled={saving} ariaLabel="允许评论" />
           </SiteSettingsToggleRow>
+          {!baseline.wrappedAssetType && <SiteSettingsToggleRow icon={<History size={12} />} label="显示历史版本" hint="开启后可在阅读页切换版本。每次更新都会保留上一版。">
+            <Switch checked={showVersionHistory} onCheckedChange={setShowVersionHistory} disabled={saving} ariaLabel="显示历史版本" />
+          </SiteSettingsToggleRow>}
         </div>
         {!!baseline.sharedTeamIds?.length && <p className="mt-2 text-[11px] text-token-muted">团队分组可在网页托管列表中调整。</p>}
       </fieldset>}

@@ -453,8 +453,9 @@ public sealed class WorkflowWebpageDesignServiceTests
                 .Returns(async (string id, string _, CancellationToken _) => { var site = await f.Db.HostedSites.Find(item => item.Id == id).SingleAsync(); return new HostedSiteEditableEntry(site, StubOpenDesign.Html, site.ContentVersion == default ? site.CreatedAt : site.ContentVersion); });
             sites.Setup(item => item.GetByIdAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
                 .Returns(async (string id, string owner, CancellationToken _) => (HostedSite?)await f.Db.HostedSites.Find(item => item.Id == id && item.OwnerUserId == owner).FirstOrDefaultAsync());
-            sites.Setup(item => item.UpdateAsync(It.IsAny<string>(), "workflow-owner", It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<List<string>?>(), It.IsAny<string?>(), null, It.IsAny<CancellationToken>()))
-                .Returns(async (string id, string _, string? _, string? _, List<string>? _, string? _, string? _, CancellationToken _) => (HostedSite?)await f.Db.HostedSites.Find(item => item.Id == id).FirstOrDefaultAsync());
+            sites.Setup(item => item.UpdateAsync(It.IsAny<string>(), "workflow-owner", It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<List<string>?>(), It.IsAny<string?>(), null, It.IsAny<CancellationToken>(), null))
+                .Returns(async (string id, string _, string? _, string? _, List<string>? _, string? _, string? _, CancellationToken _, bool? _) =>
+                    (HostedSite?)await f.Db.HostedSites.Find(item => item.Id == id).FirstOrDefaultAsync());
             var lifecycle = new DesignArtifactLifecycleService(f.Db, f.Events);
             var adapter = new WebPageDesignArtifactLifecycleAdapter(f.Db, lifecycle, Mock.Of<IDesignArtifactWorkspaceBroker>(), NullLogger<WebPageDesignArtifactLifecycleAdapter>.Instance);
             f.cancellation = new DesignArtifactCancellationCoordinator(f.Db, lifecycle, f.Events);
