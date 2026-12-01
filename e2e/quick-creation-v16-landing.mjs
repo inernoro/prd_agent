@@ -25,7 +25,12 @@ let accessToken;
 const safeURL = (id) => `${origin}/quick-creation-agent?run=${id}&from=web-pages`;
 const shot = (page, name) => page.screenshot({ path: join(out, name + '.png'), animations: 'disabled' });
 try {
-  for (const [device, viewport] of [['desktop', { width: 1440, height: 900 }], ['phone', { width: 375, height: 812 }]]) {
+  const cases = [
+    { device: 'desktop', theme: 'dark', viewport: { width: 1440, height: 900 } },
+    { device: 'phone', theme: 'light', viewport: { width: 375, height: 812 } },
+    { device: 'phone', theme: 'dark', viewport: { width: 375, height: 812 } },
+  ];
+  for (const { device, theme, viewport } of cases) {
     const page = await browser.newPage({ viewport, hasTouch: device === 'phone', isMobile: device === 'phone', deviceScaleFactor: 1, storageState: sessionState });
     try {
       const version = await page.request.get(`${origin}/api/version`, { headers: { 'User-Agent': 'MAP-Quick-Creation-Readiness/1.0' } });
@@ -66,10 +71,10 @@ try {
         } catch (error) {
           rows.push({ device, kind, missingReady: true, path: new URL(page.url()).pathname,
             loginVisible: await page.getByRole('button', { name: '登录 / 注册', exact: true }).isVisible() });
-          await shot(page, `${kind}-${device}-load-failed`);
+          await shot(page, `${kind}-${device}-${theme}-load-failed`);
           throw error;
         }
-        await page.locator('html').evaluate((root, theme) => { root.dataset.theme = theme; }, device === 'phone' ? 'light' : 'dark');
+        await page.locator('html').evaluate((root, theme) => { root.dataset.theme = theme; }, theme);
         if (device === 'phone') {
           await page.getByRole('tab', { name: /^预览/ }).filter({ visible: true }).first().click();
         }
@@ -98,7 +103,7 @@ try {
             return visible;
           })).toBeGreaterThan(10);
         }
-        await shot(page, `${kind}-${device}-before-play`);
+        await shot(page, `${kind}-${device}-${theme}-before-play`);
         await play.click();
         await expect.poll(() => audio.evaluate(element => element.currentTime)).toBeGreaterThan(0.2);
         if (device === 'desktop') {
@@ -123,8 +128,11 @@ try {
         await film.getByRole('button', { name: '上一幕' }).click();
         await expect.poll(() => audio.evaluate(element => element.currentTime)).toBeLessThan(1);
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), viewport.width);
-        await shot(page, `${kind}-${device}-paused`);
-        rows.push({ device, viewport, run: id, kind, poster: kind === 'done', playAndPause: true, transport: 'floating', seek: true });
+        await shot(page, `${kind}-${device}-${theme}-paused`);
+        const touchPoints = await page.evaluate(() => navigator.maxTouchPoints);
+        if (device === 'phone') assert.ok(touchPoints >= 1);
+        rows.push({ device, theme, viewport, isMobile: device === 'phone', touchPoints, run: id, kind, poster: kind === 'done',
+          playAndPause: true, transport: 'floating', seek: true, nextAndPrevious: true, figureAspectRatio: bounds.width / bounds.height });
       }
       if (device === 'desktop') {
         for (const [surface, route] of [['hosting', `/web-pages?openSite=${previousSiteId}`], ['share', previousShare]]) {
