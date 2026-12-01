@@ -55,8 +55,10 @@ describe('回答完成后的操作与本页续问', () => {
     expect(container.querySelector('[aria-label="已复制回答"]')).toBeNull();
   });
 
-  it('复制清除所有连续的服务端引用提示', async () => {
-    const answer = '这是回答。\n\n> 部分引用无法对应已读取的原文，已移除无效编号。\n\n> 本次回答未提供可核对的原文引用。';
+  it.each([
+    '这是回答。\n> 本次回答未提供可核对的原文引用。',
+    '这是回答。\r\n> 部分引用无法对应已读取的原文，已移除无效编号。\r\n\r\n> 本次回答未提供可核对的原文引用。',
+  ])('复制清除服务端在正文后附加的引用提示：%s', async (answer) => {
     render({ messages: [messages[0], { ...messages[1], content: answer }] });
     await act(async () => button('复制回答').click());
     expect(copyWithFeedback).toHaveBeenCalledWith('这是回答。', expect.anything());
