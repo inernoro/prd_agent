@@ -589,7 +589,8 @@ public sealed partial class DesignArtifactsController
             var result = await _db.HostedSites.UpdateOneAsync(filter, Builders<HostedSite>.Update.Set(site => site.CoverImageUrl, cover), cancellationToken: ct);
             if (result.MatchedCount != 1) return NotFound();
             attempt.Result = "saved";
-            var updated = await _db.DesignArtifactRuns.FindOneAndUpdateAsync(row => row.Id == run.Id && row.UserId == run.UserId,
+            var runFilter = Builders<DesignArtifactRun>.Filter.Where(row => row.Id == run.Id && row.UserId == run.UserId);
+            var updated = await _db.DesignArtifactRuns.FindOneAndUpdateAsync(runFilter,
                 Builders<DesignArtifactRun>.Update.Set(row => row.BrowserFilmCover, attempt),
                 new FindOneAndUpdateOptions<DesignArtifactRun> { ReturnDocument = ReturnDocument.After }, CancellationToken.None);
             return Ok(ApiResponse<object>.Ok(await ToQuickRunAsync(updated ?? run, ct)));
