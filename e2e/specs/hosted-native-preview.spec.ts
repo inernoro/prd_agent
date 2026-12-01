@@ -1070,7 +1070,7 @@ test.describe('长文批注连续跟随与菜单外点', () => {
       const pin = frame.getByRole('button', { name: '打开批注 1', exact: true });
       const followed = mobile ? pin : card;
       if (!mobile) {
-        expect(await card.locator('p').innerText()).toHaveLength(281);
+        expect(await card.locator('.annotation-chat-body').innerText()).toHaveLength(281);
         const grip = await card.getByRole('button', { name: /移动批注气泡/ }).boundingBox();
         expect(grip).not.toBeNull();
         await page.mouse.move(grip!.x + 5, grip!.y + 5);
