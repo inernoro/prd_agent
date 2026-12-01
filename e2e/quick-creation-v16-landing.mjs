@@ -135,11 +135,13 @@ try {
           await expect.poll(() => audio.evaluate(element => element.paused)).toBe(true);
         }
         const forward = film.getByRole('button', { name: '下一幕' });
-        const initialTime = await audio.evaluate(element => element.currentTime);
+        await seek.fill('0');
+        await expect.poll(() => audio.evaluate(element => element.currentTime)).toBeLessThan(0.1);
         const back = film.getByRole('button', { name: '上一幕' });
+        await expect(back).toBeDisabled();
         if (device === 'phone') await forward.tap();
         else await forward.click();
-        await expect.poll(() => audio.evaluate(element => element.currentTime)).toBeGreaterThan(initialTime + 0.5);
+        await expect.poll(() => audio.evaluate(element => element.currentTime)).toBeGreaterThan(0.5);
         await expect(back).toBeEnabled();
         if (device === 'phone') await back.tap();
         else await back.click();
