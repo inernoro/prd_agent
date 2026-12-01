@@ -267,8 +267,10 @@ export default function CommentsSection(props: Props) {
     [scopedRoots, props.threadKind]);
   const openCount = roots.filter(c => !c.isResolved).length;
   const resolvedCount = roots.length - openCount;
-  const reportedCount = allRoots.filter(comment => !props.threadKind || (props.threadKind === 'annotation' ? !!comment.anchor : !comment.anchor)).length;
   const currentCount = versionRoots.filter(comment => !props.threadKind || (props.threadKind === 'annotation' ? !!comment.anchor : !comment.anchor)).length;
+  const reportedCount = showVersionHistory
+    ? allRoots.filter(comment => !props.threadKind || (props.threadKind === 'annotation' ? !!comment.anchor : !comment.anchor)).length
+    : currentCount;
   const versionReady = !versionPending;
   useEffect(() => { if (!loading && versionReady && !error) callbacks.current.onCountChange?.(reportedCount); }, [reportedCount, loading, versionReady, error]);
   const annotationCount = versionRoots.filter(comment => !!comment.anchor).length;

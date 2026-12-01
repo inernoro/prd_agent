@@ -54,6 +54,15 @@ test.beforeAll(async ({}, testInfo) => {
 test.afterAll(async () => { if (directory) await rm(directory, { recursive: true, force: true }); });
 test.use({ trace: 'off', video: 'off' });
 
+async function signInForPreview(page: Page) {
+  await page.addInitScript(() => localStorage.setItem('prd-admin-auth', JSON.stringify({
+    state: { isAuthenticated: true, user: { userId: 'qa-preview-user', username: 'qa-preview-user', displayName: '预览验收用户', role: 'ADMIN' },
+      token: 'qa-preview-token', refreshToken: 'qa-preview-refresh', sessionKey: 'qa-preview-session',
+      permissions: ['access', 'web-pages.read'], permissionsLoaded: true, isRoot: false,
+      menuCatalog: [], menuCatalogLoaded: true, cdnBaseUrl: '', permFingerprint: 'qa-preview' }, version: 0,
+  })));
+}
+
 for (const width of [1440, 900, 390]) test(`${width}px 合集两份工具栏只打开一个历史阅读上下文`, async ({ page }) => {
   await page.setViewportSize({ width, height: 900 });
   const site = { id: 'collection-doc', title: '合集唯一预览样例', siteUrl: entry, entryFile: 'index.html', contentShape: 'self-contained-html', showVersionHistory: true, versionNumber: 2, canEdit: false, canShare: true };
@@ -64,7 +73,8 @@ for (const width of [1440, 900, 390]) test(`${width}px 合集两份工具栏只�
     const path = new URL(route.request().url()).pathname;
     if (path.endsWith('/annotation-runtime.js')) { await route.fulfill({ contentType: 'text/javascript', body: await readFile(new URL('../../prd-api/src/PrdAgent.Infrastructure/Services/Assets/hostedAnnotations.js', import.meta.url), 'utf8') }); return; }
     let data: unknown = {};
-    if (path.endsWith('/shares/view/qa-collection/collection')) data = { collection: { id: 'qa-collection', name: '单一历史预览', description: '', siteIds: [site.id], mainSiteId: site.id, sections: [], version: 1 }, items: [site], canManage: false };
+    if (path.endsWith('/shares/view/qa-collection/collection') || path === '/api/web-pages/collections/qa-collection') data = { collection: { id: 'qa-collection', name: '单一历史预览', description: '', siteIds: [site.id], mainSiteId: site.id, sections: [], version: 1 }, items: [site], canManage: false };
+    else if (path === '/api/authz/me') data = { effectivePermissions: ['access', 'web-pages.read'], menuCatalog: [], isRoot: false };
     else if (path.endsWith('/content')) data = { html: '<h1>合集当前正文</h1><p>当前阅读上下文。</p>' };
     else if (path.endsWith('/comments')) data = { comments: [], commentsEnabled: true, canComment: false };
     else if (path.endsWith('/revisions')) data = [current, old];
@@ -100,6 +110,17 @@ for (const width of [1440, 900, 390]) test(`${width}px 合集两份工具栏只�
     site.showVersionHistory = false;
     await page.goto('/s/collection/qa-collection');
     await expect(page.locator('.hc-primary-mobile-meta')).toHaveText(/^\d+ 分钟$/);
+    await page.getByRole('button', { name: '从主文档开始阅读', exact: true }).click();
+    await page.locator('[data-tool="notes"]').click();
+    await expect(page.getByRole('button', { name: '替换内容', exact: true })).toHaveCount(0);
+    site.canEdit = true;
+    await signInForPreview(page);
+    await page.goto('/web-pages/collections/qa-collection');
+    await page.getByRole('button', { name: '从主文档开始阅读', exact: true }).click();
+    await page.locator('[data-tool="notes"]').click();
+    const tools = page.getByRole('dialog', { name: '合集阅读面板', exact: true });
+    await expect(tools.getByRole('button', { name: /^网页版本：/ })).toHaveCount(0);
+    await expect(tools.getByRole('button', { name: '替换内容', exact: true })).toBeEnabled();
   } else await page.getByRole('dialog', { name: 'V1 · 版本预览', exact: true }).getByRole('button', { name: '关闭', exact: true }).click();
   if (width > 700) await expect(page.getByRole('button', { name: '网页版本：V2', exact: true }).filter({ visible: true })).toBeFocused();
 });
@@ -159,6 +180,9 @@ async function serve(page: Page, options: { shape?: string; wrapper?: string; ht
         site.showVersionHistory = patch.showVersionHistory;
       }
       data = site;
+    } else if (path === '/api/web-pages/qa-native/reupload' && options.versionSettings) {
+      expect(route.request().postData()).toContain('<h1>替换正文</h1>');
+      data = site;
     } else if (path === '/api/changelog/current-week') {
       data = { weekStart: '2026-11-02', weekEnd: '2026-11-08', fetchedAt: site.createdAt,
         dataSourceAvailable: true, source: 'local', totalDays: 0, totalEntries: 0,
@@ -195,14 +219,7 @@ async function serve(page: Page, options: { shape?: string; wrapper?: string; ht
     }
     await route.fulfill({ json: { success: true, data, error: null } });
   });
-  if (options.modal || options.inlineHistory) {
-    await page.addInitScript(() => localStorage.setItem('prd-admin-auth', JSON.stringify({
-      state: { isAuthenticated: true, user: { userId: 'qa-preview-user', username: 'qa-preview-user', displayName: '预览验收用户', role: 'ADMIN' },
-        token: 'qa-preview-token', refreshToken: 'qa-preview-refresh', sessionKey: 'qa-preview-session',
-        permissions: ['access', 'web-pages.read'], permissionsLoaded: true, isRoot: false,
-        menuCatalog: [], menuCatalogLoaded: true, cdnBaseUrl: '', permFingerprint: 'qa-preview' }, version: 0,
-    })));
-  }
+  if (options.modal || options.inlineHistory) await signInForPreview(page);
   if (options.modal) {
     await page.goto('/web-pages');
     const card = page.locator('[data-tour-id="webpages-card"]').filter({ hasText: site.title });
@@ -232,6 +249,13 @@ test('网页设置默认隐藏版本切换，开关可反复保存并看到原�
   const reader = page.getByRole('dialog', { name: '临时预览测试', exact: true });
   const version = reader.getByRole('button', { name: '网页版本：V2', exact: true });
   await expect(version).toHaveCount(0);
+  const replace = reader.getByRole('button', { name: '替换内容', exact: true });
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), replace.click()]);
+  const uploaded = page.waitForResponse(response => response.url().endsWith('/api/web-pages/qa-native/reupload') && response.request().method() === 'POST');
+  await chooser.setFiles({ name: '替换.html', mimeType: 'text/html', buffer: Buffer.from('<h1>替换正文</h1>') });
+  expect((await uploaded).ok()).toBe(true);
+  await expect(replace).toBeEnabled();
+  await expect(version).toHaveCount(0);
 
   async function setHistory(enabled: boolean) {
     await reader.getByRole('button', { name: '更多', exact: true }).click();
@@ -247,12 +271,14 @@ test('网页设置默认隐藏版本切换，开关可反复保存并看到原�
 
   await setHistory(true);
   await expect(version).toBeVisible();
+  await expect(replace).toHaveCount(0);
   await version.click();
   const history = page.getByRole('dialog', { name: '历史版本', exact: true });
   await expect(history.frameLocator('iframe').getByText('仅保留 HTML 的旧版正文', { exact: true })).toBeVisible();
   await history.getByRole('button', { name: '关闭历史版本' }).click();
   await setHistory(false);
   await expect(version).toHaveCount(0);
+  await expect(replace).toBeEnabled();
   await setHistory(true);
   await expect(version).toBeVisible();
   await version.click();

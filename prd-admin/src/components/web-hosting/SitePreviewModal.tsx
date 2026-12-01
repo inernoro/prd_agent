@@ -292,7 +292,7 @@ export default function SitePreviewModal({
               {site.description && <span className="review-reader-source">{site.description}</span>}
             </div>
           </div>
-          {review.showVersionHistory && <ReviewVersionBar review={review} canUpload={canToggleComments} readerToolbar readerStage={iframeRef} />}
+          {!originalSite.wrappedAssetType && <ReviewVersionBar review={review} canUpload={canToggleComments} readerToolbar readerStage={iframeRef} />}
           <div className="review-reader-actions">
             {review.showVersionHistory && !isMobile && historyHint && !review.historical && <ReviewHistoryHint value={historyHint} onOpen={id => review.setVersionPreview({ id })} />}
             <RelatedDocumentsBar siteId={originalSite.id} variant="toolbar" reviewReader
