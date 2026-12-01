@@ -1,3 +1,4 @@
+using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Encodings.Web;
@@ -88,13 +89,46 @@ internal static class QuickCreationBrowserPlayback
         </script></body></html>
         """;
 
+    private const string HostedPlayerFramePrefix = "<iframe title=\"影片\" sandbox=\"allow-scripts\" srcdoc=\"";
+    private const string HostedPlayerDataPrefix = "<script type=\"application/json\" id=\"film\">";
+
+    internal static string RefreshHostedPlayer(string html, string? cover)
+    {
+        // A retained site can carry the old player forever. Replace only the inner
+        // shell of a recognized generated player, preserving the saved film and outer site.
+        var frame = html.IndexOf(HostedPlayerFramePrefix, StringComparison.Ordinal);
+        if (frame < 0) return html;
+        var attributeStart = frame + HostedPlayerFramePrefix.Length;
+        var attributeEnd = html.IndexOf('"', attributeStart);
+        if (attributeEnd < 0) return html;
+        var player = WebUtility.HtmlDecode(html[attributeStart..attributeEnd]);
+        var data = player.IndexOf(HostedPlayerDataPrefix, StringComparison.Ordinal);
+        if (data < 0) return html;
+        var dataStart = data + HostedPlayerDataPrefix.Length;
+        var dataEnd = player.IndexOf("</script>", dataStart, StringComparison.Ordinal);
+        if (dataEnd < 0) return html;
+        try
+        {
+            using var bundle = JsonDocument.Parse(player[dataStart..dataEnd]);
+            var root = bundle.RootElement;
+            if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("version", out var version) || version.ValueKind != JsonValueKind.Number || !version.TryGetInt32(out var number) || number != 1
+                || !root.TryGetProperty("scenes", out var scenes) || scenes.ValueKind != JsonValueKind.Array
+                || !root.TryGetProperty("aac", out var aac) || aac.ValueKind != JsonValueKind.String
+                || !root.TryGetProperty("opus", out var opus) || opus.ValueKind != JsonValueKind.String)
+                return html;
+            var shell = HtmlEncoder.Default.Encode(RenderSandbox(Encoding.UTF8.GetBytes(root.GetRawText()), cover));
+            return string.Concat(html.AsSpan(0, attributeStart), shell.AsSpan(), html.AsSpan(attributeEnd));
+        }
+        catch (JsonException) { return html; }
+    }
+
     internal static byte[] BuildHostedHtml(string title, byte[] bundle)
     {
         var shell = RenderSandbox(bundle);
         // 发布包只有沙箱外壳入口，避免同源直接访问画面模块入口。
         var index = "<!doctype html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
             + $"<title>{HtmlEncoder.Default.Encode(title)}</title><style>html,body,iframe{{margin:0;width:100%;height:100%;border:0;background:#131416}}</style></head>"
-            + $"<body><iframe title=\"影片\" sandbox=\"allow-scripts\" srcdoc=\"{HtmlEncoder.Default.Encode(shell)}\" allowfullscreen></iframe></body></html>";
+            + $"<body>{HostedPlayerFramePrefix}{HtmlEncoder.Default.Encode(shell)}\" allowfullscreen></iframe></body></html>";
         return Encoding.UTF8.GetBytes(index);
     }
 

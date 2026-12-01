@@ -1377,7 +1377,12 @@ public partial class WebPagesController : ControllerBase
             var length = (int)buffered.Length;
             var bom = length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF ? 3 : 0;
             var html = Encoding.UTF8.GetString(bytes, bom, length - bom);
-            if (preview && !holdsLargeSlot)
+            if (preview && site.IsCodeVideo && site.SourceType == "quick-creation")
+            {
+                Response.Headers.CacheControl = "private, no-store";
+                html = QuickCreationBrowserPlayback.RefreshHostedPlayer(html, site.CoverImageUrl);
+            }
+            else if (preview && !holdsLargeSlot)
                 html = await WithCourseDirectoryAsync(site, html, ct);
             return Ok(ApiResponse<object>.Ok(new { siteId = site.Id, title = site.Title,
                 contentType = "text/html", siteUrl = site.SiteUrl, html }));

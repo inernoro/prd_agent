@@ -45,6 +45,26 @@ public sealed class QuickCreationBrowserPlaybackTests
     }
 
     [Fact]
+    public void HostedPreviewUpgradesOnlyTheSavedPlayerShell()
+    {
+        const string data = """{"version":1,"aac":"AAC-original","opus":"Opus-original","scenes":[{"code":"KEEP"}]}""";
+        const string trailer = "<p>作者补充的站点内容</p>";
+        const string oldShell = "<script type=\"application/json\" id=\"film\">" + data + "</script><button>旧播放器</button>";
+        var hosted = "<iframe title=\"影片\" sandbox=\"allow-scripts\" srcdoc=\""
+            + System.Text.Encodings.Web.HtmlEncoder.Default.Encode(oldShell) + "\" allowfullscreen></iframe>" + trailer;
+
+        var html = QuickCreationBrowserPlayback.RefreshHostedPlayer(hosted, "data:image/webp;base64,abcd");
+
+        Assert.Contains("AAC-original", html);
+        Assert.Contains("Opus-original", html);
+        Assert.Contains("KEEP", html);
+        Assert.Contains("id=&quot;play-film&quot;", html);
+        Assert.Contains("data:image/webp;base64,abcd", html);
+        Assert.EndsWith(trailer, html);
+        Assert.Equal(trailer, QuickCreationBrowserPlayback.RefreshHostedPlayer(trailer, "data:image/webp;base64,abcd"));
+    }
+
+    [Fact]
     public void ChosenCoverSamplesOnlyTheRequestedScene()
     {
         using var scenes = JsonDocument.Parse("""[{"durationSec":8},{"durationSec":10},{"durationSec":20}]""");
