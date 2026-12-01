@@ -15,6 +15,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createDesignWorkspaceRouter } from '../../src/routes/design-workspace.js';
 import { readPrototypeScreen } from '../../src/services/design-framework-browser.js';
+import { decorateDesignPrototype } from '../../src/services/design-prototype.js';
 import { DesignWorkspaceService, type DesignActor, type DesignWorkspaceCommit } from '../../src/services/design-workspace.js';
 import { FileProjectRevisionStore } from '../../src/services/project-revision-store.js';
 import { designViewports, type DesignScreen, type DesignVersion, type DesignWorkspace } from '../../src/shared/design-workspace.js';
@@ -507,6 +508,25 @@ describe('prototype host in Chromium', () => {
     expect(failures).toHaveLength(1);
     for (const text of expected) expect(failures[0]).toContain(text);
   });
+
+  it('切换预览主题时尊重原型的表单配色', async () => {
+    const screen = { ...captureEntry, entryActions: [], entryReadySelector: 'input' };
+    const palettes = [
+      { style: '', scheme: 'normal', background: 'rgb(255, 255, 255)' },
+      { style: 'color-scheme: only light', scheme: 'light only', background: 'rgb(255, 255, 255)' },
+      { style: 'color-scheme: dark', scheme: 'dark', background: 'rgb(59, 59, 59)' },
+    ];
+    for (const { style, scheme, background } of palettes) {
+      const html = decorateDesignPrototype(`<!doctype html><html><head><style>:root{${style}}</style></head>
+        <body style="background: white"><input value="示例邮箱"></body></html>`);
+      const result = await readPrototypeScreen(browser, html, screen, 'dark', page => page.locator('input').evaluate(input => ({
+        theme: document.documentElement.dataset.theme,
+        scheme: getComputedStyle(document.documentElement).colorScheme,
+        background: getComputedStyle(input).backgroundColor,
+      })));
+      expect(result).toEqual({ theme: 'dark', scheme, background });
+    }
+  }, 20_000);
 
   it('浏览器取证成功点击唯一控件时回读就绪内容', async () => {
     const failures: string[] = [];

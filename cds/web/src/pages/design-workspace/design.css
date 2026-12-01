@@ -9,7 +9,11 @@
   --dw-warn: hsl(var(--warn));
   --dw-danger: hsl(var(--destructive));
   --dw-danger-text: color-mix(in srgb, var(--dw-danger) 78%, var(--dw-ink));
+  --dw-feedback-danger-text: var(--dw-danger-text);
   --dw-ok: hsl(var(--ok));
+}
+[data-theme=dark] :is(.dw-workspace, .dw-surface, .dw-stage) {
+  --dw-feedback-danger-text: color-mix(in srgb, var(--dw-danger) 62%, var(--dw-ink));
 }
 .cds-workspace.dw-workspace { gap: 0; min-width: 0; min-height: 0; }
 .cds-workspace.ep-workspace.dw-workspace--detail { padding-top: 0; }
