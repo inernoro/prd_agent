@@ -108,6 +108,37 @@ def check_disk_headroom(verified_socket,additional=0):
  if docker_filesystem_available(verified_socket)<disk_reserve+reserved_pull_bytes()+additional:
   raise ValueError('host-image-cache-budget-exceeded')
 
+def is_dockerd_process(process):
+ try:
+  executable=os.readlink(process/'exe')
+  if executable.endswith(' (deleted)'):executable=executable[:-10]
+  return pathlib.Path(executable).name=='dockerd'
+ except OSError:return False
+
+def local_docker_listener(endpoint,peer_pid,proc=pathlib.Path('/proc')):
+ if peer_pid>1 and is_dockerd_process(proc/str(peer_pid)):return True
+ # On socket-activated installations the recorded Unix peer is the original
+ # listener (systemd). The daemon must hold the exact live listening FD here.
+ address=os.path.realpath(endpoint)
+ listeners=[]
+ with open(proc/'net'/'unix') as devices:
+  for line in devices:
+   row=line.strip().split(None,7)
+   if len(row)!=8 or row[3]!='00010000' or row[4]!='0001' or not row[6].isdecimal():continue
+   if row[7].startswith('/') and os.path.realpath(row[7])==address:listeners.append(row[6])
+ if len(listeners)!=1:return False
+ identity='socket:['+listeners[0]+']'
+ for process in proc.iterdir():
+  if not process.name.isdecimal() or not is_dockerd_process(process):continue
+  check()
+  try:
+   for fd in (process/'fd').iterdir():
+    try:
+     if os.readlink(fd)==identity and is_dockerd_process(process):return True
+    except FileNotFoundError:continue
+  except FileNotFoundError:continue
+ return False
+
 def verified_docker_host_boot_ms():
  # A CLI response alone can come from a proxy or remote daemon. A kernel
  # reboot proves a write ended only when the Docker daemon is on this kernel.
@@ -119,7 +150,7 @@ def verified_docker_host_boot_ms():
    connection.connect(endpoint)
    peer=connection.getsockopt(socket.SOL_SOCKET,socket.SO_PEERCRED,struct.calcsize('3i'))
    pid,_,_=struct.unpack('3i',peer)
-   if pid<=1 or pathlib.Path(os.readlink('/proc/'+str(pid)+'/exe')).name!='dockerd':return None
+   if not local_docker_listener(endpoint,pid):return None
   with open('/proc/stat') as source:
    return next(int(line.split()[1])*1000 for line in source if line.startswith('btime '))
  except (OSError,AttributeError,ValueError,StopIteration):return None
@@ -535,7 +566,8 @@ if action=='settle-pulls':
  settled=[];written=[];pending=[];client_stops=[]
  candidates=[(specific,state['pulls'].get(specific))] if specific else list(state['pulls'].items())
  history=state.setdefault('settledPulls',{})
- boot=verified_docker_host_boot_ms() if not specific and any(p.get('reserveBytes') and not p.get('confirmed') and pull_has_been_overdue(p) for _,p in candidates) else None
+ need_boot_proof=not specific and any(p.get('reserveBytes') and not p.get('confirmed') and pull_has_been_overdue(p) for _,p in candidates)
+ boot=verified_docker_host_boot_ms() if need_boot_proof else None
  for token,pull in candidates:
   if specific:
    prior=history.get(token)
@@ -567,7 +599,7 @@ if action=='settle-pulls':
    try:os.unlink('pull-receipt-'+token,dir_fd=root_fd)
    except FileNotFoundError:pass
   os.fsync(root_fd)
- print(json.dumps({'settled':settled,'unreadable':pending,'clientStops':client_stops}));sys.exit(0)
+ print(json.dumps({'settled':settled,'unreadable':pending,'clientStops':client_stops,'localBootProof':bool(boot) if need_boot_proof else None}));sys.exit(0)
 
 if action not in ['preview','reconcile','adopt']:raise ValueError('cache-action-unsupported')
 rows=images();by_ref={reference_key(value):row for row in rows for value in refs(row)}

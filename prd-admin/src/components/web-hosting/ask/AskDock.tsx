@@ -4,6 +4,7 @@ import { MapMarkGlyph } from '@/components/ui/MapBrandMark';
 import { MapSpinner } from '@/components/ui/VideoLoader';
 import { useAuthStore } from '@/stores/authStore';
 import AskThread from './AskThread';
+import { AskExportMenu } from './AskExportMenu';
 import { AskResizeHandle, useAskWidth } from './AskResizeHandle';
 import { useImeSubmit } from '@/hooks/useImeSubmit';
 import { ASK_REFUSAL_REGISTRY, resolveAskRefusal } from './askRefusal';
@@ -255,7 +256,7 @@ export default function AskDock({
   useEffect(() => {
     if (dockHidden) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.isComposing || e.keyCode === 229) return;
+      if (e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         if (stateRef.current === 'collapsed') openFromPill();
@@ -549,6 +550,7 @@ export default function AskDock({
                 {model ? `${model.model}${model.platform ? ` · ${model.platform}` : ''}` : title}
               </div>
             </div>
+            <AskExportMenu title={title} messages={messages} busy={isBusy} buttonStyle={iconBtn} />
             <button
               type="button" className="ask-dock-icon-btn" title="这一页问过的"
               onClick={() => setHistoryOpen((v) => !v)}

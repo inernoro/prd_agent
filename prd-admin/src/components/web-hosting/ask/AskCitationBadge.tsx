@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { FileText, X } from 'lucide-react';
 import { AnchoredMenu } from '@/components/ui/AnchoredMenu';
-import { compactExcerpt } from './citationNodes';
+import { AskCitationExcerpt } from './AskCitationExcerpt';
 
 export function AskCitationBadge({ references, notes, sourceTitle }: {
   references: { id: string; href: string; label: string }[];
@@ -47,9 +47,12 @@ export function AskCitationBadge({ references, notes, sourceTitle }: {
 
 function CitationCard({ text, label }: { text: string; label: string }) {
   const [expanded, setExpanded] = useState(false);
+  const excerptId = useId();
   return <div className="ask-citation-card">
     <div className="ask-citation-card-label">原文片段 {label}</div>
-    <p className={expanded ? 'ask-citation-card-full' : 'ask-citation-preview'}>{expanded ? text : compactExcerpt(text)}</p>
-    <button type="button" aria-expanded={expanded} onClick={() => setExpanded((value) => !value)}>{expanded ? '收起片段' : '展开片段'}</button>
+    <div id={excerptId} className={`ask-citation-excerpt${expanded ? '' : ' ask-citation-preview'}`}>
+      <AskCitationExcerpt text={text} expanded={expanded} />
+    </div>
+    <button type="button" aria-controls={excerptId} aria-expanded={expanded} onClick={() => setExpanded((value) => !value)}>{expanded ? '收起片段' : '展开片段'}</button>
   </div>;
 }
