@@ -16,6 +16,7 @@ vi.mock('@/services/real/quickCreation', () => ({
 it('作品广场读取已发布视频，卡片可预览并链接到广场的视频分类', async () => {
   vi.mocked(listQuickCreationAssets).mockResolvedValue({
     success: true,
+    error: null,
     data: {
       total: 1,
       items: [{
