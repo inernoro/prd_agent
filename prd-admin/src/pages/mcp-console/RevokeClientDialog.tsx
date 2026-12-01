@@ -1,4 +1,6 @@
 import { useState } from 'react';
+import { Button } from '@/components/design/Button';
+import { revokeMcpClients } from '@/services/real/mcpConsole';
 import { Dialog } from '@/components/ui/Dialog';
 import { revokeAgentApiKey } from '@/services';
 import type { McpClientDto } from '@/services/contracts/mcpConsole';
@@ -95,4 +97,62 @@ export function RevokeClientDialog({
       }
     />
   );
+}
+
+const CLEANUP_GROUPS = [
+  { reason: 'unused', label: '从未使用', description: '凭证没有使用或工具调用记录。' },
+  { reason: 'expired', label: '已过期', description: '凭证已过续期宽限期。' },
+] as const;
+
+export function BatchRevokeClientDialog({ clients, onClose, onRevoked }: {
+  clients: McpClientDto[];
+  onClose: () => void;
+  onRevoked: () => void;
+}) {
+  const [unused, setUnused] = useState(true);
+  const [expired, setExpired] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const selected = clients.filter(client => client.cleanupReason === 'unused' ? unused : expired);
+
+  async function confirm() {
+    if (busy || selected.length === 0) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const request = Object.fromEntries(selected.map(client => [client.keyId, client.cleanupReason!]));
+      const response = await revokeMcpClients(request);
+      if (!response.success || !response.data) {
+        setError('未能确认断开结果。请关闭窗口并刷新客户端列表后重试。');
+        return;
+      }
+      const { revoked, skipped } = response.data;
+      if (revoked > 0) toast.success(`已断开 ${revoked} 个客户端，可在历史中查看`);
+      if (skipped > 0) toast.info(`${skipped} 个客户端的状态已变化，已跳过`);
+      onClose();
+      onRevoked();
+    } catch {
+      setError('连接中断。请关闭窗口并刷新客户端列表，确认断开结果。');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <Dialog open onOpenChange={open => { if (!open && !busy) onClose(); }} title="批量断开客户端" tone="danger"
+    description="选中的凭证将永久失效。重新接入需要更换凭证，已有调用记录可在历史中查看。"
+    content={<div className="flex flex-col gap-3">
+      {CLEANUP_GROUPS.map(group => {
+        const candidates = clients.filter(client => client.cleanupReason === group.reason);
+        if (!candidates.length) return null;
+        const [checked, setChecked] = group.reason === 'unused' ? [unused, setUnused] : [expired, setExpired];
+        return <section key={group.reason} className="mcp-cleanup-group">
+          <label><input type="checkbox" checked={checked} disabled={busy} onChange={event => setChecked(event.target.checked)} />{group.label}（{candidates.length}）</label>
+          <p>{group.description}</p>
+          <ul>{candidates.map(client => <li key={client.keyId}>{client.name} <code>{client.keyPrefix}…</code></li>)}</ul>
+        </section>;
+      })}
+      {error && <p role="alert" className="mcp-action-error">{error}</p>}
+    </div>}
+    actions={<><Button size="sm" disabled={busy} onClick={onClose}>取消</Button><Button size="sm" variant="danger"
+      disabled={busy || selected.length === 0} onClick={() => void confirm()}>{busy ? '正在断开…' : `确认断开 ${selected.length} 个客户端`}</Button></>} />;
 }
