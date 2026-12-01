@@ -219,6 +219,10 @@ div.hosted-comment-markdown { white-space: normal; }
 .annotation-chat-bubble.is-active > .annotation-chat-body {
   color: var(--text-primary); white-space: normal; max-height: 7lh;
 }
+/* 单行 Markdown 图片也可能超过气泡高度。 */
+.annotation-chat-bubble.is-active > .annotation-chat-body:has(img) {
+  overflow-y: auto; touch-action: pan-y;
+}
 .annotation-chat-select { position: absolute; inset: 9px 8px 8px; cursor: pointer; border-radius: 6px; }
 .annotation-chat-bubble:has(.annotation-chat-select:hover) { border-color: var(--border-default); }
 .annotation-chat-controls { position: absolute; right: 6px; top: 7px; display: flex; }
