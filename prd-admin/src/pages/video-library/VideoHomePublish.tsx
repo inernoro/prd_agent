@@ -47,7 +47,7 @@ export default function VideoHomePublish({ run, onPublished }: { run: QcRun; onP
     setError('');
     const response = await publishQuickCreationVideoToHome(run.id, teamId || null).finally(() => setSaving(false));
     if (!response.success) {
-      setError(response.error.message || '首页发布没有完成，请重试。');
+      setError(response.error.message || '作品广场发布没有完成，请重试。');
       return;
     }
     onPublished(response.data);
@@ -58,9 +58,9 @@ export default function VideoHomePublish({ run, onPublished }: { run: QcRun; onP
     <div className="rounded-xl border border-token-subtle p-3" data-video-home-publish>
       {run.videoHome && (
         <div className="mb-2 flex flex-wrap items-center gap-2 text-sm font-medium">
-          <Check size={15} aria-hidden />已发布到首页
+          <Check size={15} aria-hidden />已发布到作品广场
           <span className="font-normal text-token-secondary">{liveTeam?.team.name ?? (run.videoHome.teamId ? '所选团队可见' : '仅自己可见')}</span>
-          <Link to={`/videos?watch=${encodeURIComponent(run.id)}`} className="ml-auto text-sm text-token-secondary underline">在视频库查看</Link>
+          <Link to="/showcase?type=video" className="ml-auto text-sm text-token-secondary underline">在广场查看</Link>
         </div>
       )}
       {editing ? (
@@ -79,14 +79,14 @@ export default function VideoHomePublish({ run, onPublished }: { run: QcRun; onP
           {error && <p role="alert" className="text-sm text-token-secondary">{error}</p>}
           <div className="flex flex-wrap gap-2">
             <Button size="sm" variant="primary" onClick={() => void save()} disabled={loadingTeams || teamError || saving}>
-              {saving ? '正在发布' : '确认发布到首页'}
+              {saving ? '正在发布' : '确认发布到作品广场'}
             </Button>
             <Button size="sm" variant="ghost" onClick={() => setEditing(false)} disabled={saving}>取消</Button>
           </div>
         </div>
       ) : (
         <Button variant={run.videoHome ? 'secondary' : 'primary'} size="sm" onClick={() => void open()} data-qc="publish-video-home">
-          <Globe size={14} aria-hidden />{run.videoHome ? '调整可见范围' : '发布到首页'}
+          <Globe size={14} aria-hidden />{run.videoHome ? '调整可见范围' : '发布到作品广场'}
         </Button>
       )}
     </div>

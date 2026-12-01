@@ -427,12 +427,14 @@ public sealed partial class DesignArtifactsController
         [FromServices] ITeamService teams, CancellationToken ct, [FromQuery] string? kind = null)
     {
         if (!QuickCreationEnabled()) return NotFound();
-        if (scope is not ("mine" or "team")) return QuickCreationError("请选择我的产物或团队产物");
+        if (scope is not ("mine" or "team" or "showcase")) return QuickCreationError("请选择可用的产物范围");
         if (kind is not (null or "video")) return QuickCreationError("请选择可用的产物类型");
         const int pageSize = 80;
         var userId = this.GetRequiredUserId();
         var teamScope = scope == "team";
-        var teamIds = teamScope ? await teams.GetMyTeamIdsAsync(userId, ct) : [];
+        var showcase = scope == "showcase";
+        var includesTeam = teamScope || showcase;
+        var teamIds = includesTeam ? await teams.GetMyTeamIdsAsync(userId, ct) : [];
         var result = new List<object>();
         if (teamScope && teamIds.Count == 0)
             return Ok(ApiResponse<object>.Ok(new { items = result, total = result.Count }));
@@ -440,21 +442,27 @@ public sealed partial class DesignArtifactsController
         var filter = Builders<DesignArtifactRun>.Filter;
         var completed = QuickCreationScope() & filter.Eq(row => row.Status, RunStatuses.Done)
             & filter.Ne(row => row.QuickCreation!.Trial, true);
-        if (kind == "video") completed &= filter.Eq(row => row.ArtifactType, DesignArtifactTypes.CodeFilm);
-        completed &= teamScope
-            ? filter.Ne(row => row.UserId, userId) & (filter.Ne(row => row.QuickCreationPublishedSiteId, null)
-                | filter.In(row => row.QuickCreationVideoHomeTeamId, teamIds.Select(id => (string?)id)))
-            : filter.Eq(row => row.UserId, userId);
+        if (kind == "video" || showcase) completed &= filter.Eq(row => row.ArtifactType, DesignArtifactTypes.CodeFilm);
+        var owned = filter.Eq(row => row.UserId, userId);
+        var visible = owned;
+        if (includesTeam)
+        {
+            var shared = filter.Ne(row => row.UserId, userId) & (filter.Ne(row => row.QuickCreationPublishedSiteId, null)
+                | filter.In(row => row.QuickCreationVideoHomeTeamId, teamIds.Select(id => (string?)id)));
+            visible = teamScope ? shared : owned & filter.Ne(row => row.QuickCreationVideoHomeAt, null);
+            if (showcase && teamIds.Count > 0) visible |= shared;
+        }
+        completed &= visible;
         var query = _db.DesignArtifactRuns.Find(completed, new FindOptions { BatchSize = pageSize })
             .SortByDescending(row => row.UpdatedAt);
-        if (!teamScope) query.Limit(pageSize);
+        if (!includesTeam) query.Limit(pageSize);
 
         using var cursor = await query.ToCursorAsync(ct);
         while (result.Count < pageSize && await cursor.MoveNextAsync(ct))
         {
             var runs = cursor.Current.ToList();
             var candidateIds = new HashSet<string>(StringComparer.Ordinal);
-            if (teamScope)
+            if (includesTeam && teamIds.Count > 0)
             {
                 var siteFilter = Builders<HostedSite>.Filter;
                 var hostedIds = runs.Select(run => run.QuickCreationPublishedSiteId).OfType<string>();
@@ -467,8 +475,9 @@ public sealed partial class DesignArtifactsController
 
             foreach (var run in runs)
             {
+                var mine = run.UserId == userId;
                 var ownerName = "我";
-                if (teamScope)
+                if (!mine)
                 {
                     if (run.QuickCreationVideoHomeTeamId is not { } homeTeamId || !teamIds.Contains(homeTeamId))
                     {
@@ -486,7 +495,7 @@ public sealed partial class DesignArtifactsController
                 result.Add(new
                 {
                     id = run.Id, runId = run.Id, run.Title, kind = QuickKind(run), templateId = input.TemplateId,
-                    ownerName, mine = !teamScope, durationSec = run.QuickCreationNarrationMix?.DurationSec ?? run.QuickCreationMedia?.DurationSec,
+                    ownerName, mine, durationSec = run.QuickCreationNarrationMix?.DurationSec ?? run.QuickCreationMedia?.DurationSec,
                     templateName = template?.Name, posterUrl = template?.PosterUrl, homeAt = run.QuickCreationVideoHomeAt,
                     publishStatus = run.QuickCreationPublishedAt.HasValue || run.QuickCreationVideoHomeAt.HasValue ? "done" : "none",
                     siteId = run.QuickCreationPublishedSiteId, run.UpdatedAt,
@@ -494,7 +503,7 @@ public sealed partial class DesignArtifactsController
                 if (result.Count == pageSize) break;
             }
         }
-        return Ok(ApiResponse<object>.Ok(new { items = result, total = teamScope ? result.Count
+        return Ok(ApiResponse<object>.Ok(new { items = result, total = includesTeam ? result.Count
             : await _db.DesignArtifactRuns.CountDocumentsAsync(completed, cancellationToken: ct) }));
     }
 
@@ -508,7 +517,7 @@ public sealed partial class DesignArtifactsController
         var run = await FindOwnedQuickRunAsync(runId, ct);
         if (run == null || run.ArtifactType != DesignArtifactTypes.CodeFilm) return NotFound();
         if (run.Status != RunStatuses.Done || run.QuickCreation is not { Trial: false, BrowserFilm: true })
-            return Conflict(ApiResponse<object>.Fail("RUN_NOT_COMPLETE", "成片准备好后就可以发布到首页"));
+            return Conflict(ApiResponse<object>.Fail("RUN_NOT_COMPLETE", "成片准备好后就可以发布到作品广场"));
         var teamId = string.IsNullOrWhiteSpace(request.TeamId) ? null : request.TeamId.Trim();
         if (teamId != null && !(await teams.GetMyTeamIdsAsync(run.UserId, ct)).Contains(teamId))
             return QuickCreationError("这个团队目前不可发布，请重新选择可见范围");
