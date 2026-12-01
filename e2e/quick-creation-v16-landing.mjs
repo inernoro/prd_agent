@@ -214,13 +214,19 @@ try {
     await projectPage.getByPlaceholder('搜索作品...').fill(item.title);
     const squareCard = projectPage.locator(`[data-video-shelf=showcase] [data-video-card="${completeId}"]`);
     await expect(squareCard).toBeVisible({ timeout: 25_000 });
+    const guide = projectPage.locator('[aria-label="关闭高亮引导"]');
+    const dismissedGuide = await guide.count() > 0;
+    if (dismissedGuide) {
+      await projectPage.keyboard.press('Escape');
+      await expect(guide.first()).toBeHidden();
+    }
     await squareCard.click();
     const player = projectPage.getByRole('dialog').frameLocator('iframe');
     await expect(player.locator('#play-film')).toBeVisible({ timeout: 30_000 });
     await player.locator('#play-film').click();
     await expect.poll(() => player.locator('audio').evaluate(element => element.currentTime)).toBeGreaterThan(0.2);
     await shot(projectPage, 'showcase-retained-video');
-    rows.push({ surface: 'showcase', run: completeId, playsExistingVideo: true });
+    rows.push({ surface: 'showcase', run: completeId, playsExistingVideo: true, dismissedGuide });
 
     await projectPage.goto(safeURL(completeId));
     await projectPage.getByRole('button', { name: '编辑新版本', exact: true }).click();
