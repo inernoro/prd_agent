@@ -916,7 +916,8 @@ public sealed partial class DesignArtifactsController
                 && input.AttachmentIds.Contains(row.AttachmentId)).ToListAsync(ct) : new List<Attachment>();
         var byId = attachments.ToDictionary(row => row.AttachmentId);
         var now = DateTime.UtcNow;
-        var estimate = status is "queued" or "running" ? await QuickCreationMedianAsync(run, ct) : null;
+        var workEstimate = status is "queued" or "running" ? await QuickCreationWorkEstimateAsync(run, ct) : null;
+        var estimate = workEstimate?.Seconds;
         object? queue = null;
         if (status == "queued")
         {
@@ -1012,7 +1013,7 @@ public sealed partial class DesignArtifactsController
             attachments = input.AttachmentIds.Where(byId.ContainsKey).Select(id => ToQuickAttachment(byId[id])),
             status, queue, elapsedSec, failure, remainSec,
             expectedCompleteAt = remainSec is > 0 && run.ExecutionStartedAt.HasValue ? now.AddSeconds(remainSec.Value) : (DateTime?)null,
-            estimateBasis = estimate.HasValue ? "近期同风格成功任务的执行时长中位数" : null,
+            estimateBasis = workEstimate?.Basis,
             durationSec = run.QuickCreationNarrationMix?.DurationSec ?? run.QuickCreationMedia?.DurationSec,
             voice = run.QuickCreationNarrationMix?.Choice.VoiceName,
             narration = includePrivate ? run.QuickCreationNarrationMix?.Choice ?? input.Narration : null,
@@ -1054,22 +1055,27 @@ public sealed partial class DesignArtifactsController
         };
     }
 
-    private Task<int?> QuickCreationMedianAsync(DesignArtifactRun run, CancellationToken ct)
+    private Task<QuickCreationWorkEstimate?> QuickCreationWorkEstimateAsync(DesignArtifactRun run, CancellationToken ct)
     {
         var cache = HttpContext.RequestServices.GetRequiredService<IMemoryCache>();
-        var templateId = run.QuickCreation!.TemplateId;
-        return cache.GetOrCreateAsync<int?>($"quick-creation-duration:{run.DeploymentSlug}:{run.ArtifactType}:{templateId}", async entry =>
+        var input = run.QuickCreation!;
+        var trial = input.Trial;
+        var target = input.TargetDurationSec;
+        var film = run.ArtifactType == DesignArtifactTypes.CodeFilm;
+        var cacheKey = $"quick-creation-duration:{run.DeploymentSlug}:{run.ArtifactType}:{input.TemplateId}:{trial}:{target}";
+        return cache.GetOrCreateAsync<QuickCreationWorkEstimate?>(cacheKey, async entry =>
         {
             entry.AbsoluteExpirationRelativeToNow = TimeSpan.FromMinutes(1);
             var samples = await _db.DesignArtifactRuns.Find(QuickCreationScope()
                     & Builders<DesignArtifactRun>.Filter.Where(row => row.Status == RunStatuses.Done
-                        && row.ArtifactType == run.ArtifactType && row.QuickCreation!.TemplateId == templateId
+                        && row.ArtifactType == run.ArtifactType
+                        && (!film || row.QuickCreation!.Trial == trial && row.QuickCreation!.TargetDurationSec == target)
                         && row.ExecutionStartedAt != null && row.CompletedAt != null))
                 .SortByDescending(row => row.CompletedAt).Limit(20)
-                .Project(row => new { row.ExecutionStartedAt, row.CompletedAt }).ToListAsync(ct);
-            var durations = samples.Select(row => (int)(row.CompletedAt!.Value - row.ExecutionStartedAt!.Value).TotalSeconds)
-                .Where(value => value > 0).Order().ToArray();
-            return durations.Length >= 3 ? durations[durations.Length / 2] : null;
+                .Project(row => new { row.QuickCreation!.TemplateId, row.ExecutionStartedAt, row.CompletedAt }).ToListAsync(ct);
+            var timings = samples.Select(row => new QuickCreationTimingSample(row.TemplateId,
+                (int)(row.CompletedAt!.Value - row.ExecutionStartedAt!.Value).TotalSeconds));
+            return QuickCreationDuration.EstimateWork(timings, input.TemplateId, film, trial, target);
         });
     }
 

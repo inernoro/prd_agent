@@ -182,6 +182,7 @@ export function RunProgress({ run }: { run: QcRun }) {
   const name = stageName(run.kind, current?.key);
   const title = finished ? completionLabel : failed ? (current?.key === 'interrupted' ? '生成中断' : current ? `停在${name}` : '生成暂停') : `正在${name}`;
   const currentScene = run.scenes?.find(scene => scene.status === 'voicing' || scene.status === 'drawing');
+  const overdue = run.status === 'running' && run.remainSec === 0;
   const detail = currentScene
     ? currentScene.status === 'voicing' ? `正在为第 ${currentScene.index} / ${run.scenes?.length} 幕配旁白` : `正在绘制第 ${currentScene.index} / ${run.scenes?.length} 幕`
     : STAGE_DETAILS[current?.key ?? ''] ?? (run.kind === 'video' ? '正在制作这段影片' : '正在制作网页');
@@ -205,7 +206,8 @@ export function RunProgress({ run }: { run: QcRun }) {
         <div className="mt-1 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
           <p className="m-0 text-[13px] text-token-secondary" data-qc="stage-detail">{detail}</p>
           <p className="m-0 text-xs tabular-nums text-token-muted" data-qc="run-timing">
-            已用 {clock(run.elapsedSec)} · {run.expectedCompleteAt ? `预计 ${estimateTime(run.expectedCompleteAt)} 好` : '暂无预计完成时间'}
+            已用 {clock(run.elapsedSec)} · {run.expectedCompleteAt ? `预计 ${estimateTime(run.expectedCompleteAt)} 好`
+              : overdue ? '已超过预计，仍在生成' : '暂无预计完成时间'}
           </p>
         </div>
       </>}

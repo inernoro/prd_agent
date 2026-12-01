@@ -22,6 +22,33 @@ public sealed class QuickCreationDurationTests
         Assert.Equal(40, selected.Scenes);
     }
 
+    [Fact]
+    public void NewStyleUsesSimilarRunsWhenItHasNoOwnTimingHistory()
+    {
+        var estimate = QuickCreationDuration.EstimateWork([
+            new("sketchnote", 690), new("subtitles", 480), new("watercolor", 0),
+        ], "watercolor", film: true, trial: true, targetSeconds: 60);
+
+        Assert.NotNull(estimate);
+        Assert.Equal(690, estimate.Seconds);
+        Assert.Contains("样本较少", estimate.Basis);
+    }
+
+    [Fact]
+    public void EstablishedStyleUsesItsOwnTimingAndEmptyVideoHistoryUsesTheTrialEstimate()
+    {
+        var history = QuickCreationDuration.EstimateWork([
+            new("watercolor", 450), new("watercolor", 550), new("watercolor", 650), new("sketchnote", 760),
+        ], "watercolor", film: true, trial: true, targetSeconds: 60);
+        var firstTrial = QuickCreationDuration.EstimateWork([], "watercolor", film: true, trial: true, targetSeconds: 60);
+        var firstFilm = QuickCreationDuration.EstimateWork([], "watercolor", film: true, trial: false, targetSeconds: 60);
+
+        Assert.Equal(550, history?.Seconds);
+        Assert.Equal(QuickCreationDuration.Estimate(0, 60).TrialMin[1] * 60, firstTrial?.Seconds);
+        Assert.Equal(QuickCreationDuration.Estimate(0, 60).GenerateMin[1] * 60, firstFilm?.Seconds);
+        Assert.Null(QuickCreationDuration.EstimateWork([], "watercolor", film: false, trial: false, targetSeconds: null));
+    }
+
     [Theory]
     [InlineData("\"auto\"", true, null)]
     [InlineData("300", true, 300)]
