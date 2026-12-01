@@ -901,7 +901,16 @@ describe('已发布的演示、评论和交付布局', () => {
         <span class="dr-stage" data-stage="returned">退回重做</span>
         <span class="dr-stall" data-stall="bad">停了 10 天，需要人介入</span>
       </span></div>
-      <div class="dr-thread"><span class="dr-act" data-act="退回">退回</span></div>
+      <article class="dr-thread"><ol>
+        <li><p class="dr-line"><span class="dr-act" data-act="退回">退回</span></p></li>
+        <li data-before><p class="dr-line"><span class="dr-act" data-act="退回">退回</span></p></li>
+        <li data-before data-dim><p class="dr-line"><span class="dr-act" data-act="退回">退回</span></p></li>
+      </ol></article>
+      <article class="dr-thread" data-dim>
+        <span class="dr-now" data-state="returned">现在退回重做</span>
+        <ol><li data-before data-dim><p class="dr-line"><span class="dr-act" data-act="重开">重开</span></p></li></ol>
+      </article>
+      <article class="dr-it" data-dim><span class="dr-act" data-act="退回">退回</span></article>
       <div class="dr-tokens"><button class="dr-tok" data-state="returned" aria-pressed="true" type="button"><b>1</b></button></div>
       <p class="dr-now" data-state="returned">现在退回重做</p>
     </main>`;
@@ -912,7 +921,7 @@ describe('已发布的演示、评论和交付布局', () => {
       await applyFixtureStyles(page, css);
       await page.screenshot({ animations: 'disabled' });
       const contrast = await measureDesignTextContrast(page);
-      expect(contrast).toMatchObject({ measured: 11, low: 0 });
+      expect(contrast).toMatchObject({ measured: 16, low: 0, unknown: 0 });
       expect(contrast.lowest).toBeGreaterThanOrEqual(4.5);
     } finally {
       await page.close();
