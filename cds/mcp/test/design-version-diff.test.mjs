@@ -85,3 +85,26 @@ test('the existing project binding can send implementation workflow commands and
   responseVersion = 7;
   await assert.rejects(bridge.call('cds_design_acceptance', command), /版本|回执/);
 });
+
+test('switches the explicitly selected implementation version using the observed old round', async t => {
+  const projectId = 'fixture-design';
+  const designId = 'DSN-fixture';
+  const calls = [];
+  const command = { type: 'implementation.switch', designId, version: 16,
+    expectedUpgradeId: 'UPG-fixture-v9', requestId: 'switch-fixture' };
+  let upgradeId = 'UPG-fixture-v16';
+  const bridge = createDesignBridge({ root: process.cwd(), projectId, projectKey: 'cdsp_fixture_shared', host: 'https://cds.example.test' }, {
+    fetchImpl: async (url, request) => {
+      const body = JSON.parse(request.body);
+      calls.push({ path: new URL(url).pathname, body });
+      return Response.json({ projectId, reused: false, result: { type: body.type, designId, version: 16, upgradeId } });
+    },
+  });
+  t.after(() => bridge.close());
+  const receipt = await bridge.call('cds_design_acceptance', command);
+  assert.equal(receipt.result.upgradeId, upgradeId);
+  assert.deepEqual(calls, [{ path: `/api/projects/${projectId}/design/commands`, body: command }]);
+  await assert.rejects(bridge.call('cds_design_acceptance', { ...command, expectedUpgradeId: undefined }), /参数无效/);
+  upgradeId = undefined;
+  await assert.rejects(bridge.call('cds_design_acceptance', command), /回执/);
+});

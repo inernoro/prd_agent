@@ -173,7 +173,7 @@ public class AgentApiKeyScopeModeTests
             customMessage: "密钥管理页会给一把已作废/已停用的钥匙画满授权芯片");
 
         var consoleSource = ReadSource("src/PrdAgent.Api/Controllers/Api/McpConsoleController.cs");
-        var clientsBegin = consoleSource.IndexOf("var clients = keys.Select", StringComparison.Ordinal);
+        var clientsBegin = consoleSource.IndexOf("var clientRows = allKeys.Select", StringComparison.Ordinal);
         clientsBegin.ShouldBeGreaterThan(-1, customMessage: "找不到接入台的 clients 投影");
         var clientsBody = consoleSource.Substring(clientsBegin);
         var clientsEnd = clientsBody.IndexOf("\n        var ", StringComparison.Ordinal);

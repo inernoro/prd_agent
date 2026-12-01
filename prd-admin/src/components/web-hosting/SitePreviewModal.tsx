@@ -421,7 +421,7 @@ export default function SitePreviewModal({
                   siteId={site.id}
                   annotations={annotations}
                   review={originalSite.wrappedAssetType ? undefined : review}
-                  onPickElement={() => setRightPanel('none')}
+                  onPickElement={sideBySide ? undefined : () => setRightPanel('none')}
                   onHistoryHint={setHistoryHint}
                   onClose={!isMobile ? () => setRightPanel('none') : undefined}
                   onLocateAnchor={isMobile ? focus => { setRightPanel('none'); requestAnimationFrame(focus); } : undefined}

@@ -43,15 +43,25 @@ describe('回答完成后的操作与本页续问', () => {
     expect(onPick).toHaveBeenLastCalledWith(messages[0].content);
   });
 
-  it('复制保留答案与原文脚注，复制失败不显示成功状态', async () => {
-    render();
+  it('复制保留正文 Markdown，移除正文脚注和多行引用附录，失败不显示成功状态', async () => {
+    const answer = '## 风险评分\r\n\r\n**三个维度**[^1]，还包括业务价值[^2]。\\[^文档示例]\r\n\r\n[^1]: 风险分和置信度。\r\n    需要分别记录。\r\n[^2]: 业务价值。\r\n\r\n> 部分引用无法对应已读取的原文，已移除无效编号。';
+    render({ messages: [messages[0], { ...messages[1], content: answer }] });
     await act(async () => button('复制回答').click());
-    expect(copyWithFeedback).toHaveBeenCalledWith(answer, expect.objectContaining({ successMessage: '已复制回答及引用' }));
+    expect(copyWithFeedback).toHaveBeenCalledWith('## 风险评分\r\n\r\n**三个维度**，还包括业务价值。\\[^文档示例]', expect.objectContaining({ successMessage: '已复制回答' }));
     expect(button('已复制回答')).not.toBeNull();
     vi.mocked(copyWithFeedback).mockResolvedValue(false);
     await act(async () => button('已复制回答').click());
     expect(button('复制回答')).not.toBeNull();
     expect(container.querySelector('[aria-label="已复制回答"]')).toBeNull();
+  });
+
+  it.each([
+    '这是回答。\n> 本次回答未提供可核对的原文引用。',
+    '这是回答。\r\n> 部分引用无法对应已读取的原文，已移除无效编号。\r\n\r\n> 本次回答未提供可核对的原文引用。',
+  ])('复制清除服务端在正文后附加的引用提示：%s', async (answer) => {
+    render({ messages: [messages[0], { ...messages[1], content: answer }] });
+    await act(async () => button('复制回答').click());
+    expect(copyWithFeedback).toHaveBeenCalledWith('这是回答。', expect.anything());
   });
 
   it.each([

@@ -17,7 +17,9 @@ description: 实现 CDS 中获准的设计稿。用户说「/cds-build 帮我实
 
 ## 2. 固定实施目标
 
-- 使用接入清单的 `implementationTargetVersion`。历史实例尚无此字段时，从 `upgrade.status === "active"` 读取 `upgrade.targetVersion`，否则读取 `baselineVersion`。请求中明确指定的版本须与已有实施目标一致。尚无目标且 `permissions.implementation` 为 `true` 时，选用交办的版本。用户只提供稿件编号时，选用接入清单的最新版。该版交接检查通过后，按 `design start-upgrade` 锁定版本并回读目标。其他项目由有权评审人确认。新版发布期间继续使用已锁定的版本。
+- 从接入清单读 `implementationTargetVersion`。历史实例尚无此字段时，从进行中的 `upgrade.targetVersion` 或现行 `baselineVersion` 读取。用户只给稿件编号时沿用当前目标，尚无目标时选最新版。用户指定版号并下达实施任务时采用指定版号，例如「/cds-build 帮我实现 DSN-xxx V16」。
+- 尚无进行中的轮次时，核对该版交接检查。接入清单允许实施时，按 `design start-upgrade` 开始并回读目标。选择尚未设为基线的历史版时，先按设计接入说明填写理由和设置基线。
+- 委托版本与进行中的实施目标不同时，先核对该版交接检查，再用现有项目凭据执行 `cdscli --workspace-credential design switch-upgrade <稿件> --version <目标版>`。选择历史版本时附 `--reason`。其他项目由有权评审人在交付页使用「改为实施」。回读切换回执、当前目标和旧验收记录，再推进实现。
 - 用 `cds_design_read` 的 `view: "delivery"` 或 `cdscli --workspace-credential design delivery <稿件> --version <目标版>` 读交付索引、验收规则和实现画面。读包内原文时，使用 MCP 的 `view: "file"` 或给该 CLI 命令加 `--file <包内路径>`。从索引打开 `交接清单.md` 和需要的源码差异。
 - 用 `view: "handoff"` 或 `cdscli --workspace-credential design handoff <稿件> --version <目标版>` 回读交接检查。检查失败、待运行或无法回读时，在原反馈记录缺失条件和处理人，等固定目标满足交接门禁后开始修改代码。使用历史稿时以 CDS 返回的该版交接状态为依据。
 - 读取当前工程提交和 CDS 的已实现版本。用 `cds_design_read` 的 `view: "diff"` 或 `cdscli --workspace-credential design diff <稿件> --from <已实现版> --to <目标版>` 核对净变化。先用程序检查源码差异是否能直接应用。已签收且当前实现与目标一致时，回读原提交和验收回执即可。
