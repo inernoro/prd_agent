@@ -26,7 +26,7 @@
     "cds/reference/acceptance-reports.md": "dc7a834ec6e41a4eb51be4054cf7e3dea5752a0f4a2892e928c5457cc4ac31d5",
     "cds/reference/api.md": "6309ef6683f7e4b73779c69c0c3b37efb8fa69403ccb63bf4cec5c9fb27ca708",
     "cds/reference/auth.md": "958f28c4f5eaa60e3b245984cd978110b4969f1baf54fd00ed59ef579fe189bd",
-    "cds/reference/design-intake.md": "55f9ee70ad55f37eb1ad2ef0dbb5a74ac70a8451a18c24ad08d2652c36455c64",
+    "cds/reference/design-intake.md": "2993434e171d33a283578d9b665bd6363e18f76f10c067829854c9d534bda892",
     "cds/reference/design-loop.md": "2d1ef6dc377c259560b9cee66db203405aa8b69aaa0a61528d6bb5eae84a697f",
     "cds/reference/diagnose.md": "0b4d1c3957f560c095f3cbca5e43f277e3cc75f92b5573d6833e85a6ce248b78",
     "cds/reference/drop-in.md": "f4cde6d2f3705d3bea763ffc33f01dbafd48e04afdd52da4e29f3eccd98fcbb4",
@@ -84,8 +84,8 @@
     "cds/tests/test_verify_score.py": "5f71af819eba0d7c007501f51b170c3919962241f99de8526b438898c46b5666",
     "cds/tests/test_verify_selfheal.py": "c7ea5a0ac11a2d6bbf35fc435029475fc778b31fb4e844dcc2cdc714140c3acc",
     "cds/tests/test_web_entry_contract.py": "f08f361478b6e3232d73090c1edc7616bd34df0823b88958852741374c203636",
-    "cds-design/SKILL.md": "c1d3911508a2346e8d2c5cc3f2d2931139e1c722b3e08468b44047984af60723",
-    "cds-build/SKILL.md": "5c316b4a66ddc25adc3e3be9c581cafb58852d639339f422e3815d24c615baaf",
+    "cds-design/SKILL.md": "14fb57648861496c40e01f2e0964174e51e2ff2314765af8e05ab348b2f244e0",
+    "cds-build/SKILL.md": "3d8cdfe413929837bab7434d082c6098fa4fd01b97fb1138b143793093495213",
     "cds-project-scan/reference/cds-pending-import.md": "a071bae76e9bf6ed792af2b0697fad19f62544b38062dce864db8f4ede054cda",
     "cds-project-scan/reference/infra-init.md": "367af0506e5f8418d37cc9483602f6bc34747ed84cba4e6d11f49be1b7b31015",
     "cds-project-scan/reference/tech-detection.md": "20d88a38a278bc65dd2f7f8c9e09e2a5e39e5ef33584af585980249604df7a64",
@@ -94,7 +94,9 @@
     "cds-release/references/configuration-contract.md": "f25c5b7650f5410780120a56472131dfecd9f3e754d136df4a1706caaf6b572e",
     "cds-release/SKILL.md": "7a80c34792d75c327d360f5c84963de33b78e43b818465cfbe6213db6b70ee90",
     "cds/scripts/design/handoff-run.mjs": "024dfae7e75c89f4bf08a70226d2f495fe4a4037cb4aa8af2c0d1559a4fa983e",
+    "cds/scripts/design/watch.mjs": "f4d05664776de9173fde4f4dfe4f7af786deccfd7fc7ffb62ac1b449babf6415",
+    "cds/scripts/design/watch.test.mjs": "97c6003f1e44c56ebc68afdeb6e32a2eb6f1829b0d75386e9f9726d78bd50773",
     "preview-url/SKILL.md": "cba546b198bc1e0bad384d447078663d0e6906f1d080722dd29db7b14a33f65b"
   },
-  "generatedAt": "2026-12-01T14:39:07.963Z"
+  "generatedAt": "2026-12-01T15:23:10.954Z"
 }
