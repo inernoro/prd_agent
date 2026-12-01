@@ -135,7 +135,7 @@ try {
           await expect.poll(() => audio.evaluate(element => element.paused)).toBe(true);
         }
         const forward = film.getByRole('button', { name: '下一幕' });
-        await seek.fill('0');
+        await seek.press('Home');
         await expect.poll(() => audio.evaluate(element => element.currentTime)).toBeLessThan(0.1);
         const back = film.getByRole('button', { name: '上一幕' });
         await expect(back).toBeDisabled();
