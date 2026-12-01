@@ -72,10 +72,10 @@ export function VideoPreview({ runId, onClose }: { runId: string; onClose: () =>
   );
 }
 
-export function VideoShelf({ scope, compact = false, hideEmpty = false, onWatch }: {
-  scope: AssetScope;
+export function VideoShelf({ scope, compact = false, search = '', onWatch }: {
+  scope: AssetScope | 'showcase';
   compact?: boolean;
-  hideEmpty?: boolean;
+  search?: string;
   onWatch?: (runId: string) => void;
 }) {
   const [list, setList] = useState<{ items: QcAsset[]; total: number }>();
@@ -95,14 +95,17 @@ export function VideoShelf({ scope, compact = false, hideEmpty = false, onWatch 
     return () => { current = false; };
   }, [scope, attempt]);
 
-  if (hideEmpty && !list?.items.length) return null;
+  const showcase = scope === 'showcase';
+  const searchTerm = search.trim().toLocaleLowerCase();
+  const matching = list?.items.filter(asset => !searchTerm || [asset.title, asset.ownerName, asset.templateName]
+    .some(value => value?.toLocaleLowerCase().includes(searchTerm)));
   return (
     <section className="min-w-0 text-token-primary" data-video-shelf={scope}>
       <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
         <h2 className="m-0 text-lg font-semibold tracking-tight">{mine ? '我的视频' : '看看别人在做什么'}
           {mine && list && <span className="ml-2 text-sm font-normal tabular-nums text-token-muted">{list.total}</span>}
         </h2>
-        {compact && <Link to={mine ? '/videos#mine' : '/videos#team'} className="inline-flex items-center gap-1.5 text-sm text-token-secondary hover:text-token-primary">全部视频<ArrowRight size={15} aria-hidden /></Link>}
+        {compact && <Link to={showcase ? '/showcase?type=video' : mine ? '/videos#mine' : '/videos#team'} className="inline-flex items-center gap-1.5 text-sm text-token-secondary hover:text-token-primary">{showcase ? '查看广场视频' : '全部视频'}<ArrowRight size={15} aria-hidden /></Link>}
       </div>
       {error ? (
         <div role="status" className="flex flex-wrap items-center gap-3 rounded-xl border border-token-subtle p-4 text-sm text-token-secondary">
@@ -110,11 +113,13 @@ export function VideoShelf({ scope, compact = false, hideEmpty = false, onWatch 
         </div>
       ) : !list ? (
         <p role="status" className="flex items-center gap-2 rounded-xl border border-token-subtle p-4 text-sm text-token-secondary"><MapSpinner size={14} />正在读取视频</p>
-      ) : list.items.length === 0 ? (
-        <p className="rounded-xl border border-token-subtle p-4 text-sm text-token-secondary">{mine ? '完成的成片会自动出现在这里。进行中的作品可在快速创作里查看。' : '同事发布到你所在团队的成片会出现在这里。'}</p>
+      ) : !matching?.length ? (
+        <p className="rounded-xl border border-token-subtle p-4 text-sm text-token-secondary">
+          {searchTerm ? '没有找到符合条件的视频。' : mine ? '完成的成片会自动出现在这里。进行中的作品可在快速创作里查看。' : '发布到你可见范围的成片会出现在这里。'}
+        </p>
       ) : (
         <ul className="m-0 grid list-none grid-cols-2 gap-3 p-0 md:grid-cols-3 lg:grid-cols-4">
-          {list.items.slice(0, compact ? 4 : undefined).map(asset => (
+          {matching.slice(0, compact ? 4 : undefined).map(asset => (
             <li key={asset.id} className="min-w-0">
               <button type="button" aria-label={`预览 ${asset.title}`} data-video-card={asset.runId}
                 onClick={() => onWatch ? onWatch(asset.runId) : setSelected(asset.runId)}
@@ -131,7 +136,7 @@ export function VideoShelf({ scope, compact = false, hideEmpty = false, onWatch 
                 <span className="block truncate px-3 pt-2.5 text-sm font-semibold">{asset.title}</span>
                 <span className="flex items-center gap-1.5 px-3 pb-3 pt-1 text-xs text-token-muted">
                   <Film size={12} className="shrink-0" aria-hidden />
-                  <span className="min-w-0 flex-1 truncate">{mine ? asset.templateName : asset.ownerName}</span>
+                  <span className="min-w-0 flex-1 truncate">{asset.mine && !showcase ? asset.templateName : asset.ownerName}</span>
                   <RelativeTime value={asset.homeAt ?? asset.updatedAt} refreshIntervalMs={0} />
                 </span>
               </button>

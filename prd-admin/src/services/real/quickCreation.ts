@@ -19,8 +19,8 @@ export function listQuickCreationWorks() {
   return apiRequest<{ items: QcWork[]; total: number }>(`${base}/works`);
 }
 
-/* 产物：已生成的成品，按「我的 / 团队」取；用于创作时回看与复用风格 */
-export function listQuickCreationAssets(scope: AssetScope, kind?: 'video') {
+/* 产物按「我的 / 团队 / 作品广场」读取。 */
+export function listQuickCreationAssets(scope: AssetScope | 'showcase', kind?: 'video') {
   return apiRequest<{ items: QcAsset[]; total: number }>(`${base}/assets?scope=${scope}${kind ? '&kind=video' : ''}`);
 }
 

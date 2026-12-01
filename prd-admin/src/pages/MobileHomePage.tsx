@@ -269,12 +269,9 @@ export default function MobileHomePage() {
           </div>
         </Section>
 
-
-
-        <div className="flex flex-col gap-5">
-          <VideoShelf scope="mine" compact hideEmpty />
-          <VideoShelf scope="team" compact />
-        </div>
+        <Section C={C} title="作品广场" action={{ label: '打开广场', onClick: () => openRoute('/showcase') }}>
+          <VideoShelf scope="showcase" compact />
+        </Section>
 
         {/* ── 近 7 日（健康摘要式:大数 + 真实七日迷你柱） ── */}
         <Section C={C} title="近 7 日">
