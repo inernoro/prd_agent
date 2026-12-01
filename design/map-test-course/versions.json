@@ -58,6 +58,13 @@
    "tag": "design/DSN-4B17A376/v8",
    "committedAt": "2026-12-01T07:39:23+00:00",
    "subject": "feat(design): 教程智能体重做层次（V8）"
+  },
+  {
+   "version": 9,
+   "commit": "491743df18d63b1421ab6d22ee496d082f06218c",
+   "tag": "design/DSN-4B17A376/v9",
+   "committedAt": "2026-12-01T10:27:20+00:00",
+   "subject": "feat(design): 教程封面改为平面结构图形（V9）"
   }
  ]
 }
