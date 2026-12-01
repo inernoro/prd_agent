@@ -27,7 +27,13 @@ test('网页托管生成入口与 V10 手机输入框', async ({ page }, testInf
   const base = '/api/quick-creation';
   const runId = 'b'.repeat(32);
   let trialReady = false;
+  let completed = false;
+  let shareCreated = false;
   let approvals = 0;
+  const hostedSiteId = 'finished-code-video';
+  const share = { id: 'code-video-share', token: 'code-video-share', siteId: hostedSiteId, siteIds: [hostedSiteId],
+    shareType: 'single', visibility: 'logged-in', viewCount: 0, isRevoked: false,
+    expiresAt: new Date(Date.now() + 7 * 86400_000).toISOString() };
   await page.route('**/api/**', async route => {
     const path = new URL(route.request().url()).pathname;
     let data: unknown = { items: [], total: 0, folders: [], tags: [], teams: [], fragments: [] };
@@ -42,12 +48,20 @@ test('网页托管生成入口与 V10 手机输入框', async ({ page }, testInf
       publishStatus: 'none', summary: '生成中', updatedAt: '2026-11-29T01:00:00Z',
     }] };
     if (path === `${base}/runs/${runId}`) data = {
-      id: runId, kind: 'video', title: '测试中的影片', templateId: 'sketchnote', status: trialReady ? 'trial-ready' : 'running',
-      trial: trialReady ? { status: 'ready', seconds: 28, restScenes: 4 } : undefined,
+      id: runId, kind: 'video', title: '测试中的影片', templateId: 'sketchnote', status: completed ? 'done' : trialReady ? 'trial-ready' : 'running',
+      trial: !completed && trialReady ? { status: 'ready', seconds: 28, restScenes: 4 } : undefined,
+      videoHome: completed ? { at: '2026-11-29T01:00:00Z' } : undefined,
       ask: '用户确认的分镜：\n' + '画面与旁白的完整分镜内容。\n'.repeat(40),
-      briefUserRequests: '为新同事做培训视频', attachments: [], elapsedSec: trialReady ? 0 : 132, remainSec: 480, publish: { status: 'none' },
+      briefUserRequests: '为新同事做培训视频', attachments: [], elapsedSec: trialReady ? 0 : 132, remainSec: 480, publish: completed ? { status: 'done', siteId: hostedSiteId } : { status: 'none' },
       stages: [{ key: 'composing-page', status: 'running', progress: 42, label: 'OpenDesign 正在创作视频 · 已调用模型 7 次' }],
     };
+    if (path === '/api/web-pages/shares') data = { items: shareCreated ? [share] : [] };
+    if (path === '/api/web-pages/private-sources') data = { items: [], requiresConfirmation: false };
+    if (path === '/api/web-pages/share') {
+      expect(route.request().postDataJSON()).toMatchObject({ siteId: hostedSiteId, visibility: 'logged-in', expiresInDays: 7 });
+      shareCreated = true;
+      data = { ...share, shareUrl: '/s/wp/code-video-share' };
+    }
     if (path === `${base}/runs/${runId}/trial/approve`) {
       const error = ++approvals === 1
         ? { code: 'FILM_CHECKPOINT_UNAVAILABLE', message: '试看仍可播放，暂时取不到续做素材。请稍后再试' }
@@ -177,6 +191,20 @@ test('网页托管生成入口与 V10 手机输入框', async ({ page }, testInf
   await expect(trial.getByRole('button', { name: '重试续做' })).toHaveCount(0);
   await expect(trial.getByRole('button', { name: '回去添加原稿' })).toBeEnabled();
   expect(approvals).toBe(2);
+
+  completed = true;
+  await page.reload();
+  const shareCard = page.getByRole('region', { name: '分享', exact: true });
+  await expect(shareCard.getByRole('button', { name: '生成链接并复制' })).toBeVisible();
+  await expect(page.getByRole('button', { name: '确认发布到作品广场' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: '在作品广场查看' })).toBeVisible();
+  expect(shareCreated).toBe(false);
+  await shareCard.getByRole('button', { name: '生成链接并复制' }).click();
+  await expect(shareCard.getByRole('textbox', { name: '分享链接' })).toHaveValue(/\/s\/wp\/code-video-share$/);
+  await expect(shareCard.getByRole('button', { name: /谁能打开/ })).toContainText('登录的人');
+  await expect(shareCard.getByRole('button', { name: '撤销这条链接' })).toBeVisible();
+  await page.reload();
+  await expect(shareCard.getByRole('textbox', { name: '分享链接' })).toHaveValue(/\/s\/wp\/code-video-share$/);
 });
 
 for (const resume of ['点重试', '读回已保存回复']) {

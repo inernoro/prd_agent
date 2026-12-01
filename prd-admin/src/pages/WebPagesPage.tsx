@@ -314,6 +314,7 @@ export default function WebPagesPage() {
   const navigate = useNavigate();
   const routeParams = new URLSearchParams(location.search);
   const focusSiteId = routeParams.get('focusSite');
+  const openShareOnFocus = routeParams.get('share') === '1';
   const deliveryVersion = Number(routeParams.get('mcpDelivery'));
   const checkedRecentDelivery = useRef(Boolean(location.search));
   const [returnTargetId, setReturnTargetId] = useState<string | null>(null);
@@ -606,11 +607,15 @@ export default function WebPagesPage() {
       setCurrentSpace(space); rememberSpace(space);
       setSites(previous => [target, ...previous.filter(site => site.id !== target.id)]);
       setReturnTargetId(target.id);
+      if (openShareOnFocus && target.ownerUserId === currentUserId) {
+        setShareTargetId(target.id);
+        setShowShareDialog(true);
+      }
     }).catch((error: unknown) => {
       if (active) toast.error('无法定位网页', error instanceof Error ? error.message : '请稍后重试');
     });
     return () => { active = false; };
-  }, [focusSiteId, currentUserId]);
+  }, [focusSiteId, currentUserId, openShareOnFocus]);
 
   // ─── Load ───
 
@@ -984,6 +989,7 @@ export default function WebPagesPage() {
       cleanup();
       const query = new URLSearchParams(location.search);
       query.delete('focusSite');
+      query.delete('share');
       query.delete('mcpDelivery');
       navigate({ pathname: location.pathname, search: query.toString() },
         { replace: true, state: { webPagesEntry: 'delivery' } });

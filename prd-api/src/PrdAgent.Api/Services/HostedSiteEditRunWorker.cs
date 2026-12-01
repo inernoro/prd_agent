@@ -2288,6 +2288,8 @@ public sealed class HostedSiteEditRunWorker : BackgroundService
                 .Set(x => x.QuickCreationNarrationMix, narrationMix)
                 .Set(x => x.QuickCreationNarrationError, narrationError)
                 .Set(x => x.QuickCreationHostingStatus, hostingStatus)
+                .Set(x => x.QuickCreationVideoHomeAt,
+                    hostingStatus == QuickCreationHostingWorker.Pending ? completedAt : (DateTime?)null)
                 .Set(x => x.CleanupPending, false)
                 .Set(x => x.CleanupArtifactSiteId, null)
                 .Set(x => x.CleanupPublishAttemptId, null)

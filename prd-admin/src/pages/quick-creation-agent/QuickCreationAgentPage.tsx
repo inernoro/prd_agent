@@ -16,7 +16,7 @@ import { Button } from '@/components/design/Button';
 import { Badge } from '@/components/design/Badge';
 import { MapSpinner } from '@/components/ui/VideoLoader';
 import { Dialog } from '@/components/ui/Dialog';
-import VideoHomePublish from '@/pages/video-library/VideoHomePublish';
+import { VideoShareCard } from './VideoShareCard';
 import { VideoShelf } from '@/pages/video-library/VideoShelf';
 import KnowledgeEntryPicker, { type KnowledgeEntrySelection } from '@/components/knowledge/KnowledgeEntryPicker';
 import { listRecentDocumentEntries } from '@/services/real/documentStore';
@@ -815,9 +815,6 @@ export function QuickCreationAgentPage() {
                 </div>
               </div>
             </div>
-            {run.kind === 'video' && run.bundleUrl && run.isOwner !== false && <div className="mt-3.5">
-              <VideoHomePublish key={run.id} run={run} onPublished={setRun} />
-            </div>}
             {run.isOwner !== false && <div className="mt-3.5">
               {run.publish.status === 'none' && (
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
@@ -835,7 +832,10 @@ export function QuickCreationAgentPage() {
                   <Button size="sm" variant="primary" className="mt-2.5 max-md:min-h-11" data-qc="publish-retry" onClick={() => void onPublish()}>重试保存</Button>
                 </div>
               )}
-              {run.publish.status === 'done' && (
+              {run.publish.status === 'done' && run.kind === 'video' && run.publish.siteId && (
+                <VideoShareCard key={run.publish.siteId} site={{ id: run.publish.siteId, title: run.title }} />
+              )}
+              {run.publish.status === 'done' && run.kind === 'web' && (
                 <div className="rounded-[10px] border p-3" style={{ borderColor: 'var(--semantic-success-border)', background: 'var(--semantic-success-soft)' }} data-qc="published">
                   <div className="flex items-center gap-2 text-[13px] font-medium text-token-primary">
                     <Check size={15} className="shrink-0 text-[color:var(--accent-fg-success)]" aria-hidden />已保存到网页托管
@@ -850,6 +850,7 @@ export function QuickCreationAgentPage() {
             {run.isOwner !== false && <div className="mt-3 flex flex-wrap items-center gap-2">
               <Button size="sm" variant="secondary" data-qc="edit-new-version" onClick={() => reviseRun(run)}>编辑新版本</Button>
               <span className="text-xs text-token-muted">原成品会保留</span>
+              {run.videoHome && <Button size="sm" variant="ghost" onClick={() => navigate('/showcase?type=video')}>在作品广场查看</Button>}
             </div>}
             {run.bundleUrl && run.isOwner !== false && <BrowserExport key={run.id} run={run} />}
           </section>
