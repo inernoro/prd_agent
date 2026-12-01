@@ -133,6 +133,16 @@ describe('问答来源小标', () => {
     }
   });
 
+  it('原文二次渲染保留泛型和 HTML 示例的字面内容', () => {
+    const excerpt = String.raw`支持 List\<T\> 和 \<div\>容器\</div\>。`;
+    act(() => root.render(<AskMarkdown content={`依据[^1]。\n\n[^1]: ${excerpt}`} />));
+    act(() => badge().click());
+    for (const source of [popup(), container.querySelector('.ask-citation-note')!]) {
+      expect(source.querySelector('.ask-citation-excerpt p')?.textContent).toBe('支持 List<T> 和 <div>容器</div>。');
+      expect(source.querySelector('.ask-citation-excerpt p div, .ask-citation-excerpt t')).toBeNull();
+    }
+  });
+
   it('小标和浮层不执行原始HTML或危险链接，正常外链仍安全打开', () => {
     act(() => root.render(<AskMarkdown sourceTitle={'<img src=x onerror=alert(1)>'} content={'结论[^1]。[来源](https://example.com)\n\n[^1]: 引文 [危险](javascript:alert(1)) <script>alert(1)</script>'} />));
     act(() => badge().click());

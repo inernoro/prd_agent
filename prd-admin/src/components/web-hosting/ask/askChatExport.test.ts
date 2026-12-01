@@ -8,7 +8,7 @@ const messages: AskMessage[] = [
   { id: 'u1', role: 'user', content: '<script>读者原话</script>' },
   {
     id: 'a1', role: 'assistant', ratingToken: 'private-rating-token', thinking: 'internal-thinking',
-    content: '### 检查项\n\n| 项目 | 结果 |\n| --- | --- |\n| MAP | **完成**[^1] |\n\n[^1]: \\#\\# 发布记录\n    [危险](javascript:alert%281%29) ![远程图片](https://example.com/tracker.png)',
+    content: '### 检查项\n\n| 项目 | 结果 |\n| --- | --- |\n| MAP | **完成**[^1] |\n\n[^1]: \\#\\# 发布记录\n    支持 List\\<T\\>。 [危险](javascript:alert%281%29) ![远程图片](https://example.com/tracker.png)',
   },
   { id: 'u2', role: 'user', content: '下一步是什么？' },
   { id: 'a2', role: 'assistant', content: '查看回归[^1]。\n\n[^1]: 回归记录。' },
@@ -24,6 +24,7 @@ it('HTML 是独立文档，保留对话、表格与来源，链接定位只命�
   ]);
   expect(document.querySelector('td strong')?.textContent).toBe('完成');
   expect(document.querySelector('details h2:not(.sr-only)')?.textContent).toBe('发布记录');
+  expect(document.querySelector('details')?.textContent).toContain('支持 List<T>。');
   expect(document.querySelectorAll('img, script, a[href^="javascript:"]')).toHaveLength(0);
   expect(document.querySelector('.user .bubble')?.textContent).toBe(messages[0].content);
   expect(markup).not.toMatch(/private-rating-token|internal-thinking/);
