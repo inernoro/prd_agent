@@ -49,6 +49,10 @@ on:
         description: '可选的本账号已发布网页任务编号，复验托管结果而不重复生成'
         required: false
         default: ''
+      quick_creation_export_image_sha:
+        description: Exact cloud OpenDesign image SHA for the retained ADR export diagnostic
+        required: false
+        default: ''
       perf_ref:
         description: '隔离性能回归的候选提交或 ref；留空跳过，不接受 URL'
         required: false
@@ -293,3 +297,34 @@ jobs:
           name: dsn-1400e277-v6-preview-evidence
           path: ${{ runner.temp }}/dsn-1400e277-evidence/
           retention-days: 14
+
+  quick-creation-export-diagnostic:
+    name: Render retained ADR on the exact cloud OpenDesign image
+    if: github.event_name == 'workflow_dispatch' && inputs.quick_creation_export_image_sha != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 14
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Diagnose existing cloud film on the published renderer image
+        env:
+          IMAGE_SHA: ${{ inputs.quick_creation_export_image_sha }}
+          E2E_USER: ${{ secrets.E2E_USER }}
+          E2E_PASSWORD: ${{ secrets.E2E_PASSWORD }}
+        run: |
+          [[ "$IMAGE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          temp=$(mktemp -d)
+          trap 'rm -rf "$temp"' EXIT
+          docker pull "ghcr.io/inernoro/prd_agent/prdagent-design-opendesign:sha-$IMAGE_SHA"
+          node e2e/quick-creation-export-input.mjs "$temp/qc-input.json"
+          docker run --rm --network none --cpus 2 --memory 2g \
+            -v "$temp/qc-input.json:/tmp/qc-input.json:ro" \
+            -v "$PWD/e2e/quick-creation-export-worker.mjs:/tmp/qc-worker.mjs:ro" \
+            "ghcr.io/inernoro/prd_agent/prdagent-design-opendesign:sha-$IMAGE_SHA" node /tmp/qc-worker.mjs
