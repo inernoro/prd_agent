@@ -24,7 +24,7 @@ async function json(page, method, path, data) {
   const body = await response.json();
   return body.data ?? body;
 }
-async function screenshot(page, name, caption, locator) {
+async function screenshot(page, name, caption, locator, mobileStage) {
   if (locator) {
     await locator.scrollIntoViewIfNeeded();
     assert.equal(await box(page, locator, name.slice(0, 2)), true, 'Evidence target must be on screen');
@@ -33,7 +33,9 @@ async function screenshot(page, name, caption, locator) {
     const annotated = await page.locator('.__acc_box').count() > 0;
     const path = name + '.png';
     await page.screenshot({ path: join(out, path), animations: 'disabled' });
-    if (caption) evidence.push({ name, path, caption, annotated });
+    if (caption) evidence.push({ name, path, caption, annotated, viewport: page.viewportSize(),
+      ...(mobileStage && { isMobile: true, touchPoints: await page.evaluate(() => navigator.maxTouchPoints),
+        mobileStage, mobilePathId: 'quick-creation-portrait-preference' }) });
   } finally {
     if (locator) await clearBoxes(page);
   }
@@ -84,9 +86,21 @@ try {
     await expect(phone.getByRole('button', { name: '登录 / 注册', exact: true })).toBeHidden();
     await phone.goto(origin + '/quick-creation-agent');
     await phone.locator('html').evaluate(root => { root.dataset.theme = 'light'; });
-    await expect(phone.locator('[data-qc=output-chip]')).toHaveAttribute('data-aspect', 'portrait');
-    await screenshot(phone, '02-phone-retrieves-portrait', '同账号的手机会话读回竖屏方向。', phone.locator('[data-qc=output-chip]'));
-    checks.push({ case: 'A-62', mobileSaved: 'portrait' });
+    const phoneChip = phone.locator('[data-qc=output-chip]');
+    await expect(phoneChip).toHaveAttribute('data-aspect', 'portrait');
+    await screenshot(phone, '02-phone-retrieves-portrait', '同账号的手机会话读回竖屏方向。', phoneChip, 'entry');
+    await phoneChip.tap();
+    const output = phone.locator('[data-qc=output-popover]');
+    await output.getByRole('radio', { name: '视频', exact: true }).tap();
+    const portraitOption = output.getByRole('radio', { name: /竖屏/ });
+    await expect(portraitOption).toHaveAttribute('aria-checked', 'true');
+    const layout = await phone.evaluate(() => ({
+      touch: navigator.maxTouchPoints,
+      noHorizontalOverflow: document.documentElement.scrollWidth <= window.innerWidth,
+    }));
+    assert.ok(layout.touch > 0 && layout.noHorizontalOverflow);
+    await screenshot(phone, '08-phone-opens-selected-orientation', '手机触控打开画面方向，竖屏仍保持选中。', portraitOption, 'result');
+    checks.push({ case: 'A-62', mobileSaved: 'portrait', mobileTouches: layout.touch, noHorizontalOverflow: true });
     await phone.close();
   } catch (error) {
     failed = String(error?.message ?? error);
