@@ -80,7 +80,7 @@ export function isAgentKeyCatalogEntry(value: unknown): value is AgentKeyCatalog
 }
 
 export const PERMISSION_OPTIONS: Array<{ value: AgentKeyPermission; label: string; detail: string }> = [
-  { value: 'full', label: '项目完整读写', detail: '部署与重启分支、修改构建配置和项目环境变量、管理本项目的 Agent Key' },
+  { value: 'full', label: '完整读写', detail: '部署与重启分支、修改构建配置和项目环境变量、管理本项目的 Agent Key' },
   { value: 'planning-read', label: '工程规划只读', detail: '只能读取本项目的工程规划与债务' },
   { value: 'planning-propose', label: '工程规划提案', detail: '读取工程规划，并提交待人工处理的提案' },
   { value: 'design-read', label: '设计稿只读', detail: '只能读取本项目的私有设计稿' },
@@ -102,6 +102,8 @@ const CAN: Record<AgentKeyPermission, string[]> = {
 };
 
 export interface AgentKeyDescription {
+  /** 一句话：拿到这把 Key 能干什么。签发前、回执都先说这句，清单按需展开。 */
+  headline: string;
   scope: string;
   can: string[];
   cannot: string[];
@@ -125,13 +127,31 @@ export function formatKeyDateTime(value: string | number): string {
 }
 
 export function describeExpiry(expiry: AgentKeyExpiry, expiresAt: string | undefined, now: number = Date.now()): string {
-  if (expiry === 'never' || !expiresAt) return '永久有效，直到被吊销';
+  if (expiry === 'never') return '永久有效，直到被吊销';
+  if (!expiresAt) return '尚未选择失效日期';
   const at = Date.parse(expiresAt);
   if (Number.isNaN(at)) return '到期时间无法读取，请重新读取列表';
   if (at <= now) return `已于 ${formatKeyDateTime(at)} 失效`;
   const days = Math.ceil((at - now) / DAY);
   if (expiry === 'sliding') return `闲置 30 天自动失效，每次使用自动续期（目前到 ${formatKeyDateTime(at)}）`;
   return `${formatKeyDateTime(at)} 自动失效（还剩 ${days} 天）`;
+}
+
+const HEADLINE: Record<AgentKeyPermission, (project: string) => string> = {
+  full: (p) => `能部署和修改 ${p}，不能访问其他项目`,
+  'planning-read': (p) => `只能查看 ${p} 的工程规划`,
+  'planning-propose': (p) => `能查看 ${p} 的工程规划并提交提案，提案由人处理`,
+  'design-read': (p) => `只能查看 ${p} 的设计稿`,
+  'design-feedback': (p) => `能查看 ${p} 的设计稿并提交实施反馈`,
+  'design-publish': (p) => `能查看并发布 ${p} 的设计稿`,
+};
+
+function headlineOf(access: AgentKeyAccessView): string {
+  if (access.scope === 'create') return '只能创建新项目，不能访问现有项目';
+  const also = access.canCreateProjects ? '，也能创建新项目' : '';
+  if (access.scope === 'all') return `能部署和修改全部项目，包括以后新建的${also}`;
+  if (access.projects.length === 0) return '还没选项目';
+  return `${HEADLINE[access.permission](access.projects.map((p) => p.name).join('、'))}${also}`;
 }
 
 /** 唯一说明函数：签发预览、回执、列表详情共用。 */
@@ -180,7 +200,7 @@ export function describeAgentKey(input: DescribeInput, totalProjects?: number, n
     risk = { level: 'mid', label: '中风险', reason: access.permission === 'full' ? '能部署并修改这个项目' : '能发布设计稿件' };
   }
 
-  return { scope, can, cannot, expiry: describeExpiry(input.expiry, input.expiresAt, now), risk };
+  return { headline: headlineOf(access), scope, can, cannot, expiry: describeExpiry(input.expiry, input.expiresAt, now), risk };
 }
 
 export function sourceLabel(source: AgentKeySource): string {
@@ -189,7 +209,14 @@ export function sourceLabel(source: AgentKeySource): string {
   return '来源未记录';
 }
 
-/** 来源的一句话说明，列表行与详情共用。 */
+/** 列表行里跟在来源后面的名字：谁签的、哪个 Agent。来源未记录时只说账号字段，不当成签发人。 */
+export function sourceWho(source: AgentKeySource): string {
+  if (source.type === 'user') return source.actor || '';
+  if (source.type === 'agent') return source.agentName || '';
+  return source.recordedAccount ? `账号字段 ${source.recordedAccount}` : '';
+}
+
+/** 来源的一句话说明，用于搜索。 */
 export function sourceSentence(source: AgentKeySource): string {
   if (source.type === 'user') return source.actor ? `${source.actor} 在页面签发` : '在页面签发';
   if (source.type === 'agent') {
@@ -265,16 +292,54 @@ export function statusText(entry: Pick<AgentKeyCatalogEntry, 'status' | 'expires
   return STATUS_TEXT[entry.status.code];
 }
 
-/** 列表行里的范围与权限缩写。 */
-export function accessShort(access: AgentKeyAccessView): string {
-  const scope = access.scope === 'all' ? '全部项目' : access.scope === 'create' ? '仅创建新项目' : access.projects.map((p) => p.name).join('、') || '未选项目';
-  if (access.legacyFullAccess) return `${scope} · 旧版全权`;
-  if (access.scope === 'create') return scope;
+/** 列表「能访问」一栏：第一行是哪些项目，第二行是能做什么。 */
+export function accessParts(access: AgentKeyAccessView): { scope: string; permission: string } {
+  if (access.scope === 'create') return { scope: '不含现有项目', permission: access.oneTime ? '只能建一个新项目' : '只能创建新项目' };
+  const scope = access.scope === 'all' ? '全部项目' : access.projects.map((p) => p.name).join('、') || '未选项目';
+  if (access.legacyFullAccess) return { scope, permission: '旧版全权' };
   const permission = PERMISSION_OPTIONS.find((p) => p.value === access.permission)?.label || '完整读写';
-  return `${scope} · ${permission}${access.canCreateProjects ? ' · 可建项目' : ''}`;
+  return { scope, permission: `${permission}${access.canCreateProjects ? '，可建项目' : ''}` };
+}
+
+/** 搜索用的一行文字。 */
+export function accessShort(access: AgentKeyAccessView): string {
+  const { scope, permission } = accessParts(access);
+  return `${scope} · ${permission}`;
+}
+
+/** 列表「有效期」一栏：能用的说到什么时候，不能用的说为什么。 */
+export function validityText(entry: Pick<AgentKeyCatalogEntry, 'status' | 'expiry' | 'expiresAt'>, now: number = Date.now()): string {
+  if (entry.status.code !== 'active') return statusText(entry, now);
+  if (entry.expiry === 'never' || !entry.expiresAt) return '永久';
+  if (entry.expiry === 'sliding') return '闲置 30 天后失效';
+  return `到 ${formatKeyDateTime(entry.expiresAt).slice(0, 10)}`;
+}
+
+/** 页首一句话：现在有多少把能用，哪些值得留意。 */
+export function catalogHeadline(entries: AgentKeyCatalogEntry[]): string {
+  const usable = entries.filter((entry) => entry.status.usable);
+  if (usable.length === 0) return '现在没有能用的 Key。';
+  const wide = usable.filter((entry) => entry.access.scope === 'all').length;
+  const soon = usable.filter((entry) => entry.status.code === 'expiring').length;
+  const notes = [wide ? `${wide} 把能访问全部项目` : '', soon ? `${soon} 把 3 天内过期` : ''].filter(Boolean);
+  return `${usable.length} 把能用${notes.length ? `，其中 ${notes.join('，')}` : ''}。`;
+}
+
+/** 交给 Agent 或脚本用的环境变量，变量名与 cdscli 读取的一致。 */
+export function agentKeyEnv({ host, plaintext, projectId }: { host: string; plaintext: string; projectId?: string }): string {
+  return (projectId
+    ? [`CDS_HOST=${host}`, `CDS_PROJECT_ID=${projectId}`, `CDS_PROJECT_KEY=${plaintext}`]
+    : [`CDS_HOST=${host}`, `AI_ACCESS_KEY=${plaintext}`]).join('\n');
 }
 
 export type ExpiryChoice = 'never' | '1' | '7' | '30' | '90' | 'date';
+
+/** 页面上选的有效期 → 说明函数的输入。选了「指定日期」但日期无效时仍是定期，不能说成永久。 */
+export function expiryChoiceToDescribe(choice: ExpiryChoice, date: string, now: number = Date.now()): Pick<DescribeInput, 'expiry' | 'expiresAt'> {
+  const iso = expiryChoiceToIso(choice, date, now);
+  if (iso === undefined) return { expiry: 'never' };
+  return { expiry: 'fixed', ...(iso ? { expiresAt: iso } : {}) };
+}
 
 /** 页面上选的有效期 → 提交给接口的 expiresAt（undefined = 永久）。指定日期取当天 23:59。 */
 export function expiryChoiceToIso(choice: ExpiryChoice, date: string, now: number = Date.now()): string | undefined | null {

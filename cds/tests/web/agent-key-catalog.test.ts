@@ -10,6 +10,12 @@ import path from 'node:path';
 import {
   accessShort,
   describeAgentKey,
+  accessParts,
+  agentKeyEnv,
+  catalogHeadline,
+  expiryChoiceToDescribe,
+  sourceWho,
+  validityText,
   expiryChoiceToIso,
   sourceSentence,
   sourceSteps,
@@ -90,9 +96,70 @@ describe('有效期选择', () => {
     expect(expiryChoiceToIso('date', '', NOW)).toBeNull();
     expect(expiryChoiceToIso('date', '2026-01-01', NOW)).toBeNull();
   });
+
+  it('选了指定日期但还没选好日期时，说明不能写成永久有效', () => {
+    const text = (choice: Parameters<typeof expiryChoiceToDescribe>[0], date: string) =>
+      describeAgentKey({ access: project(), ...expiryChoiceToDescribe(choice, date, NOW) }, 1, NOW).expiry;
+    expect(text('date', '')).toBe('尚未选择失效日期');
+    expect(text('date', '2026-01-01')).toBe('尚未选择失效日期');
+    expect(text('date', '2026-12-31')).toContain('自动失效');
+    expect(text('never', '')).toBe('永久有效，直到被吊销');
+  });
+});
+
+describe('签发前的一句话与列表各栏', () => {
+  it('一句话先说能干什么，再说碰不到什么', () => {
+    const say = (access: Parameters<typeof describeAgentKey>[0]['access']) => describeAgentKey({ access, expiry: 'never' }, 3, NOW).headline;
+    expect(say(project())).toMatch(/^能部署和修改 .+，不能访问其他项目$/);
+    expect(say(project('design-read'))).toMatch(/^只能查看 .+ 的设计稿$/);
+    expect(say({ scope: 'all', projects: [], canCreateProjects: true, permission: 'full' })).toBe('能部署和修改全部项目，包括以后新建的，也能创建新项目');
+    expect(say({ scope: 'create', projects: [], canCreateProjects: true, permission: 'full' })).toBe('只能创建新项目，不能访问现有项目');
+    expect(say({ scope: 'project', projects: [], canCreateProjects: false, permission: 'full' })).toBe('还没选项目');
+  });
+
+  it('有效期一栏：能用的说到什么时候，不能用的说为什么', () => {
+    const active = { code: 'active' as const, usable: true };
+    expect(validityText({ status: active, expiry: 'never' }, NOW)).toBe('永久');
+    expect(validityText({ status: active, expiry: 'fixed', expiresAt: '2026-12-20T04:00:00Z' }, NOW)).toBe('到 2026-12-20');
+    expect(validityText({ status: active, expiry: 'sliding', expiresAt: '2026-12-20T04:00:00Z' }, NOW)).toBe('闲置 30 天后失效');
+    expect(validityText({ status: { code: 'expiring', usable: true }, expiry: 'fixed', expiresAt: '2026-11-27T00:00:00Z' }, NOW)).toBe('2 天后过期');
+    expect(validityText({ status: { code: 'revoked', usable: false }, expiry: 'never' }, NOW)).toBe('已吊销');
+  });
+
+  it('来源未记录时只说账号字段，不当成签发人', () => {
+    expect(sourceWho({ type: 'user', via: 'console', actor: 'li.wei' })).toBe('li.wei');
+    expect(sourceWho({ type: 'unknown', recordedAccount: 'li.wei' })).toBe('账号字段 li.wei');
+    expect(sourceWho({ type: 'unknown' })).toBe('');
+  });
+
+  it('页首只数能用的 Key，并点出范围大和快过期的', () => {
+    const key = (scope: 'project' | 'all', code: 'active' | 'expiring' | 'revoked') => ({
+      access: { ...project(), scope }, status: { code, usable: code !== 'revoked' },
+    }) as Parameters<typeof catalogHeadline>[0][number];
+    expect(catalogHeadline([key('project', 'active'), key('all', 'active'), key('project', 'expiring'), key('all', 'revoked')])).toBe('3 把能用，其中 1 把能访问全部项目，1 把 3 天内过期。');
+    expect(catalogHeadline([key('project', 'active')])).toBe('1 把能用。');
+    expect(catalogHeadline([key('all', 'revoked')])).toBe('现在没有能用的 Key。');
+  });
+
+  it('环境变量名与 cdscli 读取的一致：项目 Key 与全局 Key 用不同变量', () => {
+    expect(agentKeyEnv({ host: 'https://cds.example', plaintext: 'P', projectId: 'demo' })).toBe('CDS_HOST=https://cds.example\nCDS_PROJECT_ID=demo\nCDS_PROJECT_KEY=P');
+    expect(agentKeyEnv({ host: 'https://cds.example', plaintext: 'G' })).toBe('CDS_HOST=https://cds.example\nAI_ACCESS_KEY=G');
+    const cli = fs.readFileSync(path.resolve(__dirname, '../../../.claude/skills/cds/cli/cdscli.py'), 'utf8');
+    for (const name of ['CDS_HOST', 'CDS_PROJECT_ID', 'CDS_PROJECT_KEY', 'AI_ACCESS_KEY']) expect(cli).toContain(`"${name}"`);
+  });
+
+  it('只能建新项目的 Key 不写成能访问某个项目', () => {
+    expect(accessParts({ scope: 'create', projects: [], canCreateProjects: true, permission: 'full', oneTime: true })).toEqual({ scope: '不含现有项目', permission: '只能建一个新项目' });
+  });
 });
 
 describe('接线：说明只有一个来源', () => {
+  it('每次打开签发都从头开始，不沿用上次取消时的选择', () => {
+    const page = fs.readFileSync(path.resolve(__dirname, '../../web/src/pages/cds-settings/tabs/AccessKeysTab.tsx'), 'utf8');
+    expect(page).toMatch(/function openSign\([^)]*\): void \{[^}]*setDraft\(defaultDraft\(/);
+  });
+
+
   it('签发预览、回执与列表详情都调用 describeAgentKey，页面里没有第二份说明拼装', () => {
     const page = fs.readFileSync(path.resolve(__dirname, '../../web/src/pages/cds-settings/tabs/AccessKeysTab.tsx'), 'utf8');
     // 三处：签发表单预览、签发回执、列表行详情（另一处是结果未知时的请求快照摘要）。
