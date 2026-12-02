@@ -39,8 +39,8 @@ function figuresOf(row: DesignFeedback, entry: DesignEntry): FeedbackFigure[] {
 }
 const size = (bytes: number) => bytes >= 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(1)} MiB` : `${(bytes / 1024).toFixed(1)} KiB`;
 const isImage = (file: DesignDeliveryFile) => /\.png$/i.test(file.path);
-const lastActivity = (row: DesignFeedback) => [row.createdAt, row.replies.at(-1)?.at, row.decisions.at(-1)?.at, row.stageAt]
-  .filter((at): at is string => Boolean(at)).sort().at(-1)!;
+const lastActivity = (row: DesignFeedback) => [row.createdAt, ...row.replies.map(reply => reply.at), ...row.decisions.map(item => item.at)]
+  .sort().at(-1)!;
 /* 先看的文件排在前面；截图和源码数量多，默认收起 */
 /* V5 第三轮（用户反馈：资料不够结构化）：分组按「为什么要看」排，编号、大标题、一句用途。
  * 先读 → 设计依据 → 对照证据 → 画面截图 → 可运行 → 源码；截图和源码数量多，默认收起 */
