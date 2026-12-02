@@ -3,8 +3,9 @@ import path from 'node:path';
 import { createRequire } from 'node:module';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, it, expect } from 'vitest';
-import { AppRail, canManageSystemSettings, canShowProjectActions, canUseConsolePreview, ConsoleAuthContext, OwnerConsoleRoute, PaletteHint } from '../../web/src/components/layout/AppShell';
+import { afterEach, describe, it, expect, vi } from 'vitest';
+import { AppRail, canManageSystemSettings, canShowProjectActions, canUseConsolePreview, ConsoleAuthContext, OwnerConsoleRoute, PaletteHint, useCanManageConsole, useCanShowProjectActions } from '../../web/src/components/layout/AppShell';
+import { readProjectActionsContour, rememberProjectActionsContour } from '../../web/src/lib/projectActionsContour';
 import { settingsTabForViewer } from '../../web/src/pages/CdsSettingsPage';
 import { ExtraServicesPanel } from '../../web/src/components/branch/ExtraServicesPanel';
 import { VariablesPanel, SettingsPanel, availableDrawerLogModes } from '../../web/src/components/BranchDetailDrawer';
@@ -292,5 +293,33 @@ describe('项目管理等待轮廓不等同于系统所有者', () => {
     const sso = { enabled: true, mode: 'sso', user: { isSystemOwner: false } };
     expect(canShowProjectActions(sso)).toBe(true);
     expect(canManageSystemSettings(sso)).toBe(false);
+  });
+
+  describe('身份返回前沿用本浏览器上次确认的轮廓', () => {
+    afterEach(() => vi.unstubAllGlobals());
+    const stubStorage = () => {
+      const store = new Map<string, string>();
+      vi.stubGlobal('window', { localStorage: { getItem: (key: string) => store.get(key) ?? null, setItem: (key: string, value: string) => { store.set(key, value); } } });
+    };
+    const Probe = () => createElement('i', null, `${useCanShowProjectActions()}/${useCanManageConsole()}`);
+    const render = (status: Parameters<typeof canManageSystemSettings>[0], pending: boolean) => renderToStaticMarkup(
+      createElement(ConsoleAuthContext.Provider, { value: { status, pending, retry() {} } }, createElement(Probe)));
+
+    it('只影响等待中的占位，不授予管理能力，身份到达或失败后立即以结果为准', () => {
+      stubStorage();
+      expect(render(null, true)).toBe('<i>false/false</i>');
+      rememberProjectActionsContour(true);
+      expect(render(null, true)).toBe('<i>true/false</i>');
+      expect(render(null, false)).toBe('<i>false/false</i>');
+      expect(render({ enabled: true, user: { isSystemOwner: false } }, false)).toBe('<i>false/false</i>');
+      rememberProjectActionsContour(false);
+      expect(render(null, true)).toBe('<i>false/false</i>');
+    });
+
+    it('浏览器禁用存储时按未知身份处理', () => {
+      vi.stubGlobal('window', { get localStorage() { throw new Error('denied'); } });
+      expect(() => rememberProjectActionsContour(true)).not.toThrow();
+      expect(readProjectActionsContour()).toBe(false);
+    });
   });
 });
