@@ -17,6 +17,7 @@ import { AGENT_MISSION_DEFINITIONS, getAgentCapabilitiesForMission } from '../..
 const shippedCliVersion = fs.readFileSync(
   path.resolve(process.cwd(), '../.claude/skills/cds/cli/cdscli.py'), 'utf8',
 ).match(/^VERSION\s*=\s*"([0-9.]+)"/m)![1];
+const distributedSkills = ['cds', 'cds-design', 'cds-build', 'cds-project-scan', 'cds-deploy-pipeline', 'cds-release', 'preview-url'];
 
 describe('Agent public bootstrap through the real auth gate', () => {
   let server: http.Server;
@@ -54,9 +55,10 @@ describe('Agent public bootstrap through the real auth gate', () => {
     expect(guide).not.toContain('本次只加载这些技能的 SKILL.md：cds-release');
     expect(guide.length).toBeLessThan(5000);
     expect(guide).toContain('/api/bootstrap/cds-only');
-    expect(guide).toContain('不批量读取五份 SKILL.md');
+    expect(guide).toContain('安装后按任务读取所需的 SKILL.md');
     expect(guide).toContain('成功时直接复用权限');
     expect(guide).toContain('主机、项目或凭据来源冲突时停止');
+    expect(guide).not.toContain('--design-access');
     expect(guide).toContain('prebuiltCoverage=all');
     expect(guide).toContain('previewUrl / previewUrls');
     expect(guide).not.toContain('sk-ak-');
@@ -67,8 +69,9 @@ describe('Agent public bootstrap through the real auth gate', () => {
     expect(response.status).toBe(200);
     const body = await response.json();
     expect(body).toMatchObject({ version: 'cds-agent-setup.v1', target: { kind: 'existing', projectId: 'does-not-exist' }, skills: ['preview-url'], minCliVersion: '0.17.5', cliVersion: shippedCliVersion, authentication: 'existing-page-approval' });
-    expect(body.installedSkills).toHaveLength(5);
+    expect([...body.installedSkills].sort()).toEqual([...distributedSkills].sort());
     expect(body.project).toBeUndefined();
+    expect(body.designAccess).toBeUndefined();
     expect(body.authorizationKey).toBeUndefined();
     expect((await fetch(`${origin}/api/private`)).status).toBe(401);
   });
@@ -78,13 +81,17 @@ describe('Agent public bootstrap through the real auth gate', () => {
     const response = await fetch(`${origin}/api/agent/setup.md?${query}`);
     expect(response.status).toBe(200);
     const guide = await response.text();
-    expect(guide).toMatch(/setup-check[^\n]*--project 'proj-a'/);
-    const command = guide.split('\n').find(line => line.includes('cdscli.py connect') && line.includes('--design-access'));
+    expect(guide).toMatch(/setup-check[^\n]*--project 'proj-a'[^\n]*--design-access publish/);
+    expect(guide).toContain('cdscli.py --workspace-credential setup-check');
+    const command = guide.split('\n').find(line => line.includes('cdscli.py --workspace-credential connect') && line.includes('--design-access'));
     expect(command).toContain("--project 'proj-a'");
     expect(command).toMatch(/--design-access (?:publish|'publish'|"publish")(?=\s|$)/);
     expect(guide).toContain('右下角');
     expect(guide).toContain('批准');
-    expect(guide).toContain('0.26.9');
+    expect(guide).toContain('0.26.27');
+    expect(guide).toContain('0.26.31');
+    expect(guide).toContain('等待中断时，运行同一条命令继续领取原申请');
+    expect(guide).toContain('同稿发布或回填反馈');
     expect(guide).toContain(`${origin}/api/skills/cds-pack/download`);
     expect(guide).toContain('用本机工具解压');
     expect(guide).toMatch(/Windows[^\n]*0\.26\.10[^\n]*CRLF/);
@@ -95,19 +102,56 @@ describe('Agent public bootstrap through the real auth gate', () => {
     expect(manifest.status).toBe(200);
     const body = await manifest.json();
     expect(body).toMatchObject({ target: { kind: 'existing', projectId: 'proj-a' }, mission: 'design-publish',
-      minCliVersion: '0.26.9', cliVersion: shippedCliVersion, authentication: 'existing-page-approval' });
-    expect(body.skills).toContain('cds');
+      designAccess: 'publish', minCliVersion: '0.26.27', cliVersion: shippedCliVersion, authentication: 'existing-page-approval' });
+    expect(body.skills).toEqual(['cds-design']);
     expect(body).not.toHaveProperty('authorizationKey');
 
     const task = await fetch(`${origin}/api/agent/setup.md?${query}&stage=task`);
     expect(task.status).toBe(200);
     const instructions = await task.text();
     expect(instructions).toMatch(/设计接入清单|cds_design_intake|design intake/);
+    expect(instructions).toContain('acceptancePolicy');
     expect(instructions).toMatch(/原稿|同稿|已有稿件/);
     expect(instructions).toContain('只在本地提交');
     expect(instructions).toContain('sourceMode=private');
-    expect(instructions).toContain('cdscli design publish --private');
+    expect(instructions).toContain('cdscli --workspace-credential design publish --private');
+    expect(instructions).toContain('cdscli --workspace-credential framework publish');
+    expect(instructions).toContain('cds_design_framework_publish');
     expect(instructions).not.toMatch(/git push|推送[^。]*稿件/);
+  });
+
+  it('已有项目的实施技能先验证设计只读权限，仅缺权限时申请同范围授权', async () => {
+    const query = 'target=existing&project=proj-a&skills=cds-build';
+    const response = await fetch(`${origin}/api/agent/setup.md?${query}`);
+    expect(response.status).toBe(200);
+    const guide = await response.text();
+    expect(guide).toContain(`setup-check --host '${origin}' --project 'proj-a' --skills 'cds-build' --design-access read`);
+    expect(guide).toContain(`connect --host '${origin}' --project 'proj-a' --design-access read`);
+    expect(guide).toContain(`${origin}/api/skills/cds-pack/download`);
+    expect(guide).not.toContain('/api/bootstrap/cds-only');
+    expect(guide).toContain('已有该项目的设计只读权限时直接复用');
+    expect(guide).toContain('仅在自检明确报告当前没有可复用凭据或缺少设计只读权限时');
+    expect(guide).toContain('批准设计只读');
+    expect(guide).toContain('等待中断时，运行同一条命令继续领取原申请');
+    expect(guide).toContain('auth inspect --strict');
+    expect(guide).toContain('保留原绑定');
+    expect(guide).toContain('独立工作区');
+    expect(guide).toContain('凭据已吊销时停止申请');
+    expect(guide).toContain('已签发密钥');
+    expect(guide).toContain('交付 → 反馈');
+    expect(guide).toContain('读取已获准的实施版本、该版本的交付资料和交接回执');
+    expect(guide).not.toContain('branch set-mode');
+    expect(guide).not.toContain('previewUrl / previewUrls');
+    expect(guide).not.toContain('--design-access publish');
+    expect(guide).not.toContain('--design-access feedback');
+
+    const metadata = await fetch(`${origin}/api/agent/setup.json?${query}`);
+    expect(metadata.status).toBe(200);
+    const receipt = await metadata.json();
+    expect(receipt).toMatchObject({ target: { kind: 'existing', projectId: 'proj-a' }, designAccess: 'read',
+      minCliVersion: '0.26.30', cliVersion: shippedCliVersion, skills: ['cds-build'] });
+    expect([...receipt.installedSkills].sort()).toEqual([...distributedSkills].sort());
+    expect(receipt).not.toHaveProperty('authorizationKey');
   });
 
   it('TLS 在反代前终止时，安装和接入说明均使用已配置的公网 HTTPS 地址', async () => {
@@ -135,6 +179,7 @@ describe('Agent public bootstrap through the real auth gate', () => {
     const archive = Buffer.from(await response.arrayBuffer());
     const manifest = JSON.parse(execFileSync('tar', ['-xzOf', '-', 'skills/cds/cli/cds-skill-manifest.json'], { input: archive, encoding: 'utf8' }));
     expect(manifest).toMatchObject({ format: 'agent-skills', version: shippedCliVersion });
+    expect([...manifest.skills].sort()).toEqual([...distributedSkills].sort());
     for (const skill of manifest.skills) {
       const content = fs.readFileSync(path.resolve(process.cwd(), '../.claude/skills', skill, 'SKILL.md'));
       expect(manifest.files[`${skill}/SKILL.md`]).toBe(createHash('sha256').update(content).digest('hex'));
@@ -142,6 +187,23 @@ describe('Agent public bootstrap through the real auth gate', () => {
     expect(manifest.files['cds/cli/cdscli.py']).toMatch(/^[0-9a-f]{64}$/);
     expect(manifest.files['cds/reference/api.md']).toMatch(/^[0-9a-f]{64}$/);
     expect(manifest.files['cds/cli/cds-skill-manifest.json']).toBeUndefined();
+    const implementation = execFileSync('tar', ['-xzOf', '-', 'skills/cds-build/SKILL.md'], { input: archive });
+    expect(manifest.files['cds-build/SKILL.md']).toBe(createHash('sha256').update(implementation).digest('hex'));
+    const instructions = implementation.toString('utf8');
+    expect(instructions).toMatch(/^name: cds-build\r?$/m);
+    expect(instructions).toContain('/api/agent/setup.md?target=existing&project=<项目 ID>&skills=cds-build');
+    expect(instructions).toMatch(/setup-check[^\n]*--skills cds-build --design-access read/);
+    expect(instructions).toMatch(/connect[^\n]*--design-access read/);
+    expect(instructions).toMatch(/setup-check[^\n]*--skills cds-build --design-access feedback/);
+    expect(instructions).toMatch(/connect[^\n]*--design-access feedback/);
+    expect(instructions).toContain('批准实施反馈');
+    expect(instructions).toContain('design_scope_required');
+    expect(instructions).toContain('凭据已吊销时停止申请');
+    expect(instructions).toContain('验收写权限');
+    const dispatcher = execFileSync('tar', ['-xzOf', '-', 'skills/cds/SKILL.md'], { input: archive, encoding: 'utf8' });
+    expect(dispatcher.split('<!-- cds-menu:start')[0]).toMatch(
+      /\/cds 帮我实现 DSN-xxx[^。\n]*\[cds-build\]\(\.\.\/cds-build\/SKILL\.md\)/,
+    );
   });
 
   it.each(Object.values(AGENT_MISSION_DEFINITIONS))('retains every required skill for mission $id', async mission => {
@@ -212,6 +274,16 @@ describe('Agent public bootstrap through the real auth gate', () => {
     expect(guide).not.toContain('connect --host');
     expect(guide).toContain('不执行项目 connect');
   });
+
+  it.each([['new', '--new-project --create-project'], ['system', '--system']])(
+    '选择实施技能时仍保留 %s 的原接入范围', async (target, scope) => {
+      const response = await fetch(`${origin}/api/agent/setup.md?target=${target}&skills=cds-build`);
+      expect(response.status).toBe(200);
+      const guide = await response.text();
+      expect(guide).toContain(scope);
+      expect(guide).not.toContain('--design-access');
+    },
+  );
 
   it('loads a single mission after connection without losing its registered safety and acceptance rules', async () => {
     const initial = await (await fetch(`${origin}/api/agent/setup.md?target=existing&project=proj-a&mission=startup-diagnostics`)).text();
@@ -304,7 +376,7 @@ describe('setup version follows the actual distributed skill bundle', () => {
     const root = tempRoot();
     const parentSkills = path.join(root, '.claude/skills');
     fs.mkdirSync(parentSkills, { recursive: true });
-    for (const skill of ['cds', 'cds-project-scan', 'cds-deploy-pipeline', 'cds-release', 'preview-url']) {
+    for (const skill of distributedSkills) {
       fs.cpSync(path.resolve(process.cwd(), '../.claude/skills', skill), path.join(parentSkills, skill), { recursive: true });
     }
     const child = path.join(root, 'cds');
@@ -349,7 +421,7 @@ describe('setup version follows the actual distributed skill bundle', () => {
     const upstreamRoot = tempRoot();
     const skills = path.join(upstreamRoot, '.claude/skills');
     fs.mkdirSync(skills, { recursive: true });
-    for (const skill of ['cds', 'cds-project-scan', 'cds-deploy-pipeline', 'cds-release', 'preview-url']) {
+    for (const skill of distributedSkills) {
       fs.cpSync(path.resolve(process.cwd(), '../.claude/skills', skill), path.join(skills, skill), { recursive: true });
     }
     const cli = path.join(skills, 'cds/cli/cdscli.py');
@@ -364,23 +436,48 @@ describe('setup version follows the actual distributed skill bundle', () => {
     expect(await discovery.json()).toMatchObject({ cliVersion: '0.17.4', minCliVersion: '0.17.5' });
   });
 
-  it('仅设计发布任务拒绝 0.26.8 上游包，普通接入维持既有最低版本', async () => {
+  it('仅设计发布任务拒绝 0.26.26 上游包，普通接入维持既有最低版本', async () => {
     const upstreamRoot = tempRoot();
     const skills = path.join(upstreamRoot, '.claude/skills');
     fs.mkdirSync(skills, { recursive: true });
-    for (const skill of ['cds', 'cds-project-scan', 'cds-deploy-pipeline', 'cds-release', 'preview-url']) {
+    for (const skill of distributedSkills) {
       fs.cpSync(path.resolve(process.cwd(), '../.claude/skills', skill), path.join(skills, skill), { recursive: true });
     }
     const cli = path.join(skills, 'cds/cli/cdscli.py');
-    fs.writeFileSync(cli, fs.readFileSync(cli, 'utf8').replace(/^VERSION = ".*"/m, 'VERSION = "0.26.8"'));
+    fs.writeFileSync(cli, fs.readFileSync(cli, 'utf8').replace(/^VERSION = ".*"/m, 'VERSION = "0.26.26"'));
     const upstream = await listen(appFor(upstreamRoot));
     const origin = await listen(appFor(tempRoot(), upstream));
     const entry = `${origin}/api/agent/setup.json?target=existing&project=proj-a`;
     const general = await fetch(entry);
     expect(general.status).toBe(200);
-    expect(await general.json()).toMatchObject({ minCliVersion: '0.17.5', cliVersion: '0.26.8' });
+    expect(await general.json()).toMatchObject({ minCliVersion: '0.17.5', cliVersion: '0.26.26' });
     const scoped = await fetch(`${entry}&mission=design-publish`);
     expect(scoped.status).toBe(503);
-    expect(await scoped.json()).toMatchObject({ error: 'skill_bundle_incompatible', minCliVersion: '0.26.9', cliVersion: '0.26.8' });
+    expect(await scoped.json()).toMatchObject({ error: 'skill_bundle_incompatible', minCliVersion: '0.26.27', cliVersion: '0.26.26' });
+  });
+
+  it.each(['0.26.27', '0.26.28', '0.26.29'])('%s 回源包仍可设计发布，同项目实施接入要求更新包', async version => {
+    const root = tempRoot();
+    for (const skill of distributedSkills.filter(skill => version !== '0.26.27' || skill !== 'cds-build')) {
+      const directory = path.join(root, 'skills', skill);
+      fs.mkdirSync(directory, { recursive: true });
+      fs.writeFileSync(path.join(directory, 'SKILL.md'), `name: ${skill}\n`);
+    }
+    const cliDir = path.join(root, 'skills/cds/cli');
+    fs.mkdirSync(cliDir);
+    fs.writeFileSync(path.join(cliDir, 'cds-skill-manifest.json'), JSON.stringify({ version }));
+    const archive = execFileSync('tar', ['-czf', '-', '-C', root, 'skills']);
+    const upstreamApp = express();
+    upstreamApp.get('/api/skills/cds-pack/download', (_req, res) => res.type('application/gzip').send(archive));
+    const upstream = await listen(upstreamApp);
+    const origin = await listen(appFor(tempRoot(), upstream));
+    const entry = `${origin}/api/agent/setup.json?target=existing&project=proj-a`;
+
+    const publish = await fetch(`${entry}&mission=design-publish`);
+    expect(publish.status).toBe(200);
+    expect(await publish.json()).toMatchObject({ minCliVersion: '0.26.27', cliVersion: version });
+    const build = await fetch(`${entry}&skills=cds-build`);
+    expect(build.status).toBe(503);
+    expect(await build.json()).toMatchObject({ error: 'skill_bundle_incompatible', minCliVersion: '0.26.30', cliVersion: version });
   });
 });

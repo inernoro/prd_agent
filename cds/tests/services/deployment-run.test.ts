@@ -84,7 +84,8 @@ describe('DeploymentRunService', () => {
 
   it('缺产物等待可靠保存并恢复原run、配置和代次，领取后不再次恢复', async () => {
     const target = 'b'.repeat(40); const coordinator = new BranchOperationCoordinator();
-    const runs = new DeploymentRunService(stateService); runs.bindOperationCoordinator(coordinator);
+    const intentKeyDirectory = path.dirname(stateFile);
+    const runs = new DeploymentRunService(stateService, { intentKeyDirectory }); runs.bindOperationCoordinator(coordinator);
     const request = { projectId: 'p1', branchId: 'b1', profileId: 'api', kind: 'deploy-profile' as const,
       trigger: 'manual' as const, actor: 'original', source: 'api.deploy-profile', commitSha: target, commitPinned: true, configHash: 'cfg' };
     const decision = coordinator.begin(request, { waitForArtifacts: true });
@@ -96,12 +97,26 @@ describe('DeploymentRunService', () => {
     const run = await runs.begin({ projectId: 'p1', branchId: 'b1', profileId: 'api', trigger: 'manual', initialStatus: 'queued',
       operationId: decision.operationId, operationGeneration: decision.generation, commitSha: target, configHash: 'cfg', phase: 'artifact-wait',
       executionInput: { request, input } });
+    const progress = { ...input.artifactAdmission, executorId: 'local', checkedAt: clock.toISOString(), artifacts: [{
+      profileIds: ['api'], image: `ghcr.io/owned/api@sha256:${'a'.repeat(64)}`, revision: target, platform: 'linux/amd64',
+      selectedImage: input.profiles[0].dockerImage, requestedImage: input.profiles[0].dockerImage,
+    }] };
+    await runs.checkpointArtifactWait(run, { ...progress, executorId: 'different-executor' });
+    await runs.checkpointArtifactWait(run, { ...progress, targetCommitSha: 'c'.repeat(40) });
+    await runs.checkpointArtifactWait(run, { ...progress, state: 'ready' });
+    const unchanged = new StateService(stateFile); unchanged.load();
+    const unchangedCoordinator = new BranchOperationCoordinator();
+    expect(new DeploymentRunService(unchanged, { intentKeyDirectory }).restoreQueued(unchangedCoordinator).map(item => item.id)).toEqual([run.id]);
+    expect(unchangedCoordinator.getArtifactWaiters()[0].input.artifactAdmission).toEqual(input.artifactAdmission);
+    await runs.checkpointArtifactWait(run, progress);
+    expect(runs.canPreserveQueuedRun(run.id, coordinator)).toBe(true);
     const cold = new StateService(stateFile); cold.load();
-    const recovered = new DeploymentRunService(cold); const nextCoordinator = new BranchOperationCoordinator();
+    const recovered = new DeploymentRunService(cold, { intentKeyDirectory }); const nextCoordinator = new BranchOperationCoordinator();
     expect(recovered.restoreQueued(nextCoordinator).map(item => item.id)).toEqual([run.id]);
     const [{ pending, input: restored }] = nextCoordinator.getArtifactWaiters();
     expect(pending).toMatchObject({ operationId: decision.operationId, generation: decision.generation, request: { source: 'api.deploy-profile', actor: 'original', profileId: 'api' } });
     expect(restored.configuredEnv).toEqual(input.configuredEnv); expect(nextCoordinator.drainReady()).toEqual([]);
+    expect(restored.artifactAdmission).toEqual(progress);
     nextCoordinator.updateArtifactWaiter(pending, { ...restored.artifactAdmission!, state: 'ready' });
     const [claim] = nextCoordinator.drainReady();
     const replay = nextCoordinator.begin({ ...claim.request, pendingReplay: { operationId: claim.operationId, generation: claim.generation } });

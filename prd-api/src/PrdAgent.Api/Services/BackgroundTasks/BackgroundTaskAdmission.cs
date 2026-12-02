@@ -51,7 +51,8 @@ public sealed class BackgroundTaskAdmissionRegistry
             ? BackgroundTaskKind.Framework : BackgroundTaskKind.Unregistered);
         var allowed = kind switch
         {
-            BackgroundTaskKind.SharedAutomatic => SharedAutomaticEnabled,
+            BackgroundTaskKind.SharedAutomatic => SharedAutomaticEnabled
+                || (type == typeof(TapdModelAdvisoryWorker) && TapdModelAdvisoryWorker.CanCheckPreview(_configuration)),
             // 已批准的只读公开镜像仅保留原有 main 例外，不授予其它自动任务权限。
             BackgroundTaskKind.ModelLeaderboardMirror => DeploymentAuthority.CanRunModelLeaderboardSync(_configuration),
             BackgroundTaskKind.Unregistered => false,
@@ -110,13 +111,15 @@ public sealed class BackgroundTaskAdmissionRegistry
             typeof(ImageGenRunWorker), typeof(ProfileAvatarGenerationCleanupService),
             typeof(DocumentAssetCleanupService), typeof(ChatRunWorker),
             typeof(MdToPpt.HtmlPptDesignArtifactRecoveryWorker), typeof(MdToPpt.HtmlPptPublishRecoveryWorker),
-            typeof(HostedSiteEditRunWorker), typeof(HostedCommentReplyWorker), typeof(WorkflowRunWorker),
+            typeof(HostedSiteEditRunWorker), typeof(QuickCreationExportWorker),
+            typeof(HostedCommentReplyWorker), typeof(WorkflowRunWorker),
             typeof(HostedSiteDeletionCleanupService), typeof(HostedSiteOptimizationCleanupService),
             typeof(VideoGenRunWorker), typeof(VideoToDocRunWorker), typeof(ArenaRunWorker),
             typeof(TranscriptRunWorker), typeof(DocumentStoreAgentWorker),
             typeof(DocumentRecordingArchiveWorker), typeof(ShortVideoMaterialWorker),
             typeof(InfraAgentRuntimeWorker), typeof(InfraAgentSessionCleanupWorker), typeof(ChatAgentTurnWorker));
         Add(BackgroundTaskKind.SharedAutomatic,
+            typeof(TapdModelAdvisoryWorker),
             typeof(ProductAgent.ProductScheduledNotificationWorker),
             typeof(ProductAgent.ProductInitiationAutoIssueWorker),
             typeof(ProductAgent.ProductClaimWebhookWorker), typeof(ProductAgent.ProductAnnouncementSyncWorker),

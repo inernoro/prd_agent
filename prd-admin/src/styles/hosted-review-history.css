@@ -175,11 +175,11 @@
   outline: 1px solid var(--history-action);
   outline-offset: 2px;
 }
-.review-history-window-comment strong { margin-right: 4px; font-weight: 600; }
+.review-history-window-comment > div { min-width: 0; }
+.review-history-window-comment :where(div, li) > .review-talk-avatar + strong { margin-right: 4px; font-weight: 600; }
 .review-history-window-comment .review-talk-avatar {
   display: inline-flex; width: 20px; height: 20px; margin-inline-end: 5px; vertical-align: middle;
 }
-.review-history-window-opinion-full { white-space: pre-wrap; }
 .review-history-window-expand {
   margin-inline-start: 6px;
   color: var(--history-action);
@@ -192,9 +192,8 @@
   border-inline-start: 1px solid var(--history-strong-line);
   color: var(--history-secondary);
   list-style: none;
-  white-space: pre-wrap;
 }
-.review-history-window-replies li + li { margin-top: 6px; }
+.review-history-window-replies > li + li { margin-top: 6px; }
 .review-history-note-pin {
   display: grid;
   min-width: 18px;

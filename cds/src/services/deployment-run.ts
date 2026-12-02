@@ -11,10 +11,11 @@ import type {
 import type { StateService } from './state.js';
 import type { BranchOperationCoordinator, BranchOperationLease, PendingWebhookDeploy } from './branch-operation-coordinator.js';
 import { cancelsBranchDeployments } from './branch-operation-coordinator.js';
-import { captureDeploymentIntent, readDeploymentIntent, type DeploymentExecutionInput } from './deployment-intent.js';
+import { captureArtifactCheckpoint, captureDeploymentIntent, readDeploymentIntent, type DeploymentExecutionInput } from './deployment-intent.js';
 import { isLocallyOwned } from './executor-ownership.js';
 import { isSealedSecret } from '../infra/secret-seal.js';
 import { remoteIdentity, RemoteExecutionWaits, sameRemoteOwner, type RemoteDeploymentIdentity } from './remote-deployment-owner.js';
+import type { ArtifactAdmission } from './artifact-admission.js';
 
 /**
  * 部署 run 的终态。导出是为了让「这条 run 还在跑吗」只有一个判据——
@@ -57,6 +58,7 @@ export interface DeploymentRunServiceOptions {
   now?: () => Date;
   idFactory?: () => string;
   maxEvents?: number;
+  intentKeyDirectory?: string;
   /** 仅认可持有原代次资格、未超过截止时间的实际阶段待办，不续写假心跳。 */
   isExecutionWaiting?: (run: DeploymentRun, now: Date) => boolean;
 }
@@ -71,6 +73,7 @@ export class DeploymentRunService {
   private readonly now: () => Date;
   private readonly idFactory: () => string;
   private readonly maxEvents: number;
+  private readonly intentKeyDirectory?: string;
   private readonly isExecutionWaiting: NonNullable<DeploymentRunServiceOptions['isExecutionWaiting']>;
   private readonly acceptanceWrites = new Map<string, Promise<void>>();
   private readonly acceptedQueuedIntents = new Map<string, string>();
@@ -84,6 +87,7 @@ export class DeploymentRunService {
     this.now = options.now || (() => new Date());
     this.idFactory = options.idFactory || (() => `dr_${crypto.randomBytes(12).toString('hex')}`);
     this.maxEvents = Math.max(1, options.maxEvents || 500);
+    this.intentKeyDirectory = options.intentKeyDirectory;
     this.isExecutionWaiting = options.isExecutionWaiting || (() => false);
   }
 
@@ -122,7 +126,7 @@ export class DeploymentRunService {
         message: this.normalizeMessage(input.message || '部署请求已受理'),
       }],
     };
-    const intent = input.executionInput ? captureDeploymentIntent(run, input.executionInput) : undefined;
+    const intent = input.executionInput ? captureDeploymentIntent(run, input.executionInput, this.intentKeyDirectory) : undefined;
     const persisted = this.stateService.addDeploymentRun(run, intent);
     await this.confirmAcceptance(persisted, intent);
     return persisted;
@@ -200,6 +204,22 @@ export class DeploymentRunService {
     await this.stateService.flush();
   }
 
+  /** Persist only changed waiting progress. A restarted worker must still verify every pinned digest. */
+  async checkpointArtifactWait(run: DeploymentRun, admission: ArtifactAdmission): Promise<void> {
+    if (this.get(run.id) !== run || run.status !== 'queued' || admission.state !== 'waiting' || admission.executorId !== 'local'
+      || !this.hasLocalOwner(run) || run.commitSha?.toLowerCase() !== admission.targetCommitSha) return;
+    const intent = this.stateService.getDeploymentIntents().find(item => item.runId === run.id);
+    if (!intent) return;
+    const input = readDeploymentIntent(run, intent, 'image-protection', this.intentKeyDirectory);
+    const previous = input.artifactAdmission;
+    if (previous?.state !== 'waiting' || previous.targetCommitSha !== admission.targetCommitSha) return;
+    if (previous.executorId === admission.executorId && JSON.stringify(previous.artifacts) === JSON.stringify(admission.artifacts)) return;
+    if (!previous.artifacts.length && !admission.artifacts.length) return;
+    const next = captureArtifactCheckpoint(intent, admission, this.intentKeyDirectory);
+    this.stateService.replaceQueuedDeploymentIntent(intent, next);
+    await this.stateService.flushDeploymentRun(run.id);
+  }
+
   /** 终止操作先确认覆盖范围内的取消记录，成功后才可停止或删除实际实例。 */
   async persistBranchCancellation(projectId: string, branchId: string, lease?: BranchOperationLease | null): Promise<void> {
     if (lease && (!cancelsBranchDeployments(lease.request.kind) || lease.branchId !== branchId || (lease.request.projectId || 'default') !== projectId)) {
@@ -238,18 +258,23 @@ export class DeploymentRunService {
     }
     const restored: DeploymentRun[] = [];
     const intents = this.stateService.getDeploymentIntents().sort((a, b) => a.admissionGeneration - b.admissionGeneration);
-    for (const intent of intents) {
+    for (let intent of intents) {
       const run = this.get(intent.runId);
       if (!run || run.status !== 'queued') continue;
       try {
         const branch = this.stateService.getBranch(run.branchId);
         if (!branch || (branch.projectId || 'default') !== run.projectId || !this.stateService.getProject(run.projectId)) throw new Error('Deployment intent owner missing');
-        const input = readDeploymentIntent(run, intent);
+        const input = readDeploymentIntent(run, intent, 'replay', this.intentKeyDirectory);
         // 最新覆盖范围的已受理结果压住旧排队；重建续接使用原受理顺序，不能取消其后意图。
         const newer = runs.some((candidate) => candidate.branchId === run.branchId && candidate.projectId === run.projectId
           && candidate.operationAdmissionGeneration !== undefined && candidate.operationAdmissionGeneration > intent.admissionGeneration
           && (!candidate.profileId || candidate.profileId === run.profileId));
         if (newer) { this.cancel(run.id, '已有较新的覆盖范围部署，旧待办不再恢复', 'superseded'); continue; }
+        if (typeof intent.inputPayload === 'string' && this.intentKeyDirectory && this.hasLocalOwner(run)) {
+          const sealed = captureDeploymentIntent(run, { request: intent.request, input }, this.intentKeyDirectory);
+          this.stateService.replaceQueuedDeploymentIntent(intent, sealed);
+          intent = sealed;
+        }
         coordinator.restorePendingDeployment({ operationId: intent.operationId, generation: intent.generation, branchId: run.branchId,
           request: intent.request, mergedCount: 1, updatedAt: run.startedAt }, input);
         // 同实例已确认的原sealed意图不重复保存或撤销回执；冷启动仍须等待实际保存。
@@ -295,7 +320,7 @@ export class DeploymentRunService {
     if (!intent || !isSealedSecret(intent.inputPayload)
       || this.acceptedQueuedIntents.get(run.id) !== this.intentFingerprint(intent)) return false;
     try {
-      readDeploymentIntent(run, intent);
+      readDeploymentIntent(run, intent, 'replay', this.intentKeyDirectory);
       if (JSON.stringify({ ...pending.request, pendingReplay: null }) !== JSON.stringify(intent.request)) return false;
       return !this.list({ projectId: run.projectId, branchId: run.branchId }).some(candidate =>
         candidate.operationAdmissionGeneration !== undefined && candidate.operationAdmissionGeneration > intent.admissionGeneration
@@ -303,8 +328,8 @@ export class DeploymentRunService {
     } catch { return false; }
   }
 
-  private intentFingerprint(intent: object): string {
-    return crypto.createHash('sha256').update(JSON.stringify(intent)).digest('hex');
+  private intentFingerprint({ artifactCheckpoint, ...original }: PersistedDeploymentIntent): string {
+    return crypto.createHash('sha256').update(JSON.stringify(original)).digest('hex');
   }
 
   get(id: string): DeploymentRun | undefined {

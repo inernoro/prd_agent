@@ -50,16 +50,16 @@ public class AgentApiKeyScopeModeTests
     {
         var nothing = McpCapabilityCatalog.AutoScopesFor(Array.Empty<string>());
 
-        // 拿到全部权限位的人：自动档必须覆盖能力目录里全部 scope，
-        // 否则「默认把你有的能力都给它」这句话是假的。
+        // 全权限账号的自动档须满足每个工具所需的权限。网页托管写入标识已覆盖同模块的读取。
         var all = AllIssuancePermissions();
         var everything = McpCapabilityCatalog.AutoScopesFor(all);
 
         everything.Count.ShouldBeGreaterThan(nothing.Count,
             customMessage: "多了权限位，自动档却没多出任何能力 —— 现算那一步没有真的看权限");
+        var granted = everything.ToHashSet(StringComparer.OrdinalIgnoreCase);
         foreach (var scope in McpCapabilityCatalog.All.SelectMany(c => c.AllScopes()))
-            everything.ShouldContain(scope,
-                customMessage: $"能力目录里的 `{scope}` 没进全权限用户的自动档");
+            McpCapabilityCatalog.ScopeSatisfies(granted, scope)
+                .ShouldBeTrue(customMessage: $"全权限账号的自动档无法执行要求 `{scope}` 的操作");
     }
 
     [Fact]
@@ -173,7 +173,7 @@ public class AgentApiKeyScopeModeTests
             customMessage: "密钥管理页会给一把已作废/已停用的钥匙画满授权芯片");
 
         var consoleSource = ReadSource("src/PrdAgent.Api/Controllers/Api/McpConsoleController.cs");
-        var clientsBegin = consoleSource.IndexOf("var clients = keys.Select", StringComparison.Ordinal);
+        var clientsBegin = consoleSource.IndexOf("var clientRows = allKeys.Select", StringComparison.Ordinal);
         clientsBegin.ShouldBeGreaterThan(-1, customMessage: "找不到接入台的 clients 投影");
         var clientsBody = consoleSource.Substring(clientsBegin);
         var clientsEnd = clientsBody.IndexOf("\n        var ", StringComparison.Ordinal);

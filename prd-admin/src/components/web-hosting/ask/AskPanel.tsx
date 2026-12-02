@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Send, Sparkles, X } from 'lucide-react';
 import { ASK_REFUSAL_REGISTRY, resolveAskRefusal } from './askRefusal';
 import AskThread from './AskThread';
+import { AskExportMenu } from './AskExportMenu';
 import { AskResizeHandle, useAskWidth } from './AskResizeHandle';
 import { clampAskWidth } from './askDockGeometry';
 import { useImeSubmit } from '@/hooks/useImeSubmit';
@@ -154,6 +155,7 @@ export default function AskPanel({
             你这小时剩 {quota.visitorRemaining} / {quota.visitorLimit}
           </div>
         )}
+        <AskExportMenu title={title} messages={messages} busy={isBusy} />
         {!embedded && (
           <button
             onClick={onClose}

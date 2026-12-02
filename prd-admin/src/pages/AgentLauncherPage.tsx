@@ -75,6 +75,7 @@ import { migrateLegacyNavId, getLauncherCatalog, resolveCatalogId } from '@/lib/
 import { navIdFromPath } from '@/app/navRegistry';
 import { useTrackedNavigate } from '@/lib/useTrackedNavigate';
 import { RelativeTime } from '@/components/ui/RelativeTime';
+import { VideoShelf } from '@/pages/video-library/VideoShelf';
 import { ShowcaseGallery } from '@/components/showcase/ShowcaseGallery';
 import { DesktopDownloadDialog } from '@/components/ui/DesktopDownloadDialog';
 import { WeeklyPosterModal } from '@/components/weekly-poster/WeeklyPosterModal';
@@ -738,8 +739,8 @@ export default function AgentLauncherPage() {
           {/* ── 台面：上层唯一的容器。命令条 + 用量 + 常去 + 在办 + 动态全在里面 ── */}
           <div className="home-desk-deck">
             <div className="home-desk-deck-top">
-              <div className="home-desk-command-field">
-                <Search size={16} className="home-desk-command-icon" aria-hidden />
+              <div className="home-desk-command-field surface-search-field">
+                <Search size={16} className="surface-search-icon shrink-0" aria-hidden />
                 <input
                   ref={searchRef}
                   data-tour-id="home-search"
@@ -943,6 +944,11 @@ export default function AgentLauncherPage() {
               </div>
             )}
           </div>
+
+          {!query && <div className="home-desk-section flex flex-col gap-6">
+            <VideoShelf scope="mine" compact hideEmpty />
+            <VideoShelf scope="team" compact />
+          </div>}
 
           {/* ── 目录 ── */}
           {itemsLoading ? (

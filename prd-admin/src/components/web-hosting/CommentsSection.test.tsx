@@ -52,6 +52,37 @@ describe('review discussion', () => {
 
   beforeEach(() => { auth.isAuthenticated = true; auth.token = 'session'; });
 
+  it('renders Markdown in discussion threads and replies and preserves formatting in long previews', async () => {
+    const content = `**${'长文'.repeat(180)}**\n\n- [参考资料](https://example.com)\n- 核对记录`;
+    const reply = { ...original, id: 'reply-markdown', parentId: original.id,
+      content: '`状态`\n下一行\n\n<em>HTML 原文</em>' };
+    list.mockResolvedValue(response([{ ...original, content }, reply]));
+    await mount();
+
+    const message = container.querySelector('.review-message-body')!;
+    expect(message.querySelector('strong')?.textContent).toBe(`${'长文'.repeat(140)}…`);
+    await act(async () => button('展开全文').click());
+    expect(message.querySelector('strong')?.textContent).toBe('长文'.repeat(180));
+    expect(message.querySelector('ul a')?.getAttribute('href')).toBe('https://example.com');
+    const replyBody = container.querySelector('.review-replies .review-message-body')!;
+    expect(replyBody.querySelector('code + br')).not.toBeNull();
+    expect(replyBody.querySelector('em')).toBeNull();
+    expect(replyBody.textContent).toContain('<em>HTML 原文</em>');
+  });
+
+  it('按站点的 AI 回复开关显示机器人，并保留批注导航按钮', async () => {
+    const anchored = { ...original, anchor: { kind: 'text', text: '正文' } };
+    list.mockResolvedValue({ success: true, data: { ...response([anchored]).data, aiReplyEnabled: true } });
+    await mount({ readerLayout: true });
+    expect(container.querySelector('.review-talk-title [aria-label="AI 回复已开启"]')).not.toBeNull();
+    expect(container.querySelector('.review-talk-nav span')).toBeNull();
+    expect(button('上一条未解决')).toBeTruthy();
+    expect(button('下一条未解决')).toBeTruthy();
+    list.mockResolvedValue({ success: true, data: { ...response([anchored]).data, aiReplyEnabled: false } });
+    await act(async () => window.dispatchEvent(new Event('focus')));
+    expect(container.querySelector('.review-talk-title strong')?.textContent).toBe('讨论');
+  });
+
   it('opens the discussion at the newest root, with anchored and page comments ordered by time', async () => {
     const height = vi.spyOn(Element.prototype, 'scrollHeight', 'get').mockReturnValue(1200);
     try {
@@ -217,7 +248,7 @@ describe('annotation entry availability', () => {
       { id: 'old-note', content: '旧版意见', contentVersion: 'old', authorName: '作者', createdAt: '2026-11-16T00:00:00Z' },
     ] } });
     const selectVersion = vi.fn(), setVersionPreview = vi.fn();
-    await mount({ review: { loading: false, selected: { id: 'v2', contentVersionKey: 'current' },
+    await mount({ review: { showVersionHistory: true, loading: false, selected: { id: 'v2', contentVersionKey: 'current' },
       versions: [{ id: 'v1', contentVersionKey: 'old', versionLabel: 'V1', canPreview: true }], selectVersion, setVersionPreview } as unknown as HostedReview });
     await act(async () => button('预览 V1').click());
     expect(setVersionPreview).toHaveBeenCalledWith({ id: 'v1', commentId: 'old-note' });
@@ -227,7 +258,7 @@ describe('annotation entry availability', () => {
     list.mockResolvedValue({ success: true, data: { commentsEnabled: true, canComment: false, comments: [
       { id: 'old-note', content: '不属于预览版本的意见', contentVersion: 'other', authorName: '作者', createdAt: '2026-11-16T00:00:00Z' },
     ] } });
-    await mount({ versionOnly: true, review: { loading: false, selected: { id: 'v1', contentVersionKey: 'preview' }, versions: [] } as unknown as HostedReview });
+    await mount({ versionOnly: true, review: { showVersionHistory: true, loading: false, selected: { id: 'v1', contentVersionKey: 'preview' }, versions: [] } as unknown as HostedReview });
     expect(container.textContent).not.toContain('其他版本');
     expect(container.querySelector('.review-thread')).toBeNull();
   });
@@ -238,9 +269,9 @@ describe('annotation entry availability', () => {
     const count = vi.fn();
     container = document.createElement('div'); document.body.appendChild(container); root = createRoot(container);
     const render = (review: HostedReview) => root.render(<CommentsSection mode="share" token="share" review={review} onCountChange={count} />);
-    await act(async () => render({ loading: true, selected: undefined, versions: [] } as unknown as HostedReview));
+    await act(async () => render({ showVersionHistory: true, loading: true, selected: undefined, versions: [] } as unknown as HostedReview));
     expect(count).not.toHaveBeenCalled();
-    const known = { loading: false, selected: { id: 'v2', versionLabel: 'V2', contentVersionKey: 'current' }, versions: [] } as unknown as HostedReview;
+    const known = { showVersionHistory: true, loading: false, selected: { id: 'v2', versionLabel: 'V2', contentVersionKey: 'current' }, versions: [] } as unknown as HostedReview;
     await act(async () => render(known));
     expect(count).toHaveBeenLastCalledWith(1);
     expect(container.querySelector('[aria-label="批注版本范围"] [aria-selected="true"]')?.textContent).toContain('其他版本');
@@ -257,10 +288,10 @@ describe('annotation entry availability', () => {
     ] } });
     container = document.createElement('div'); document.body.appendChild(container); root = createRoot(container);
     const render = (review: HostedReview) => root.render(<CommentsSection mode="share" token="share" review={review} />);
-    await act(async () => render({ loading: false, error: '版本暂不可用', selected: undefined, versions: [] } as unknown as HostedReview));
+    await act(async () => render({ showVersionHistory: true, loading: false, error: '版本暂不可用', selected: undefined, versions: [] } as unknown as HostedReview));
     const chosen = hasCurrentComment ? '其他版本' : '本版';
     await act(async () => button(hasCurrentComment ? '其他版本 1' : '本版 0').click());
-    await act(async () => render({ loading: false, selected: { id: 'v2', versionLabel: 'V2', contentVersionKey: 'current' }, versions: [] } as unknown as HostedReview));
+    await act(async () => render({ showVersionHistory: true, loading: false, selected: { id: 'v2', versionLabel: 'V2', contentVersionKey: 'current' }, versions: [] } as unknown as HostedReview));
     expect(container.querySelector('[aria-label="批注版本范围"] [aria-selected="true"]')?.textContent).toContain(chosen);
   });
   it('未手动选择页签时，版本恢复后默认展示已确认属于当前版的意见', async () => {
@@ -269,8 +300,8 @@ describe('annotation entry availability', () => {
     ] } });
     container = document.createElement('div'); document.body.appendChild(container); root = createRoot(container);
     const render = (review: HostedReview) => root.render(<CommentsSection mode="share" token="share" review={review} />);
-    await act(async () => render({ loading: false, error: '版本暂不可用', selected: undefined, versions: [] } as unknown as HostedReview));
-    await act(async () => render({ loading: false, selected: { id: 'v2', versionLabel: 'V2', contentVersionKey: 'current' }, versions: [] } as unknown as HostedReview));
+    await act(async () => render({ showVersionHistory: true, loading: false, error: '版本暂不可用', selected: undefined, versions: [] } as unknown as HostedReview));
+    await act(async () => render({ showVersionHistory: true, loading: false, selected: { id: 'v2', versionLabel: 'V2', contentVersionKey: 'current' }, versions: [] } as unknown as HostedReview));
     expect(container.querySelector('[aria-label="批注版本范围"] [aria-selected="true"]')?.textContent).toContain('本版');
     expect(container.querySelector('.review-thread')?.textContent).toContain('当前版已有意见');
   });
@@ -281,7 +312,7 @@ describe('annotation entry availability', () => {
     ] } });
     container = document.createElement('div'); document.body.appendChild(container); root = createRoot(container);
     const render = (versionKey: string) => {
-      const review = { loading: false, selected: { id: versionKey, contentVersionKey: versionKey }, versions: [] } as unknown as HostedReview;
+      const review = { showVersionHistory: true, loading: false, selected: { id: versionKey, contentVersionKey: versionKey }, versions: [] } as unknown as HostedReview;
       const source = mode === 'share' ? { mode, token: 'share' } : { mode, siteId: 'site' };
       root.render(<CommentsSection {...source} review={review} annotations={annotations()} />);
     };
@@ -315,7 +346,7 @@ describe('annotation entry availability', () => {
       { id: 'existing', siteId: 'site', content: '版本服务失败仍能阅读的意见', contentVersion: 'saved', authorName: '作者', createdAt: '2026-11-16T00:00:00Z' },
     ] } });
     const count = vi.fn();
-    const review = { loading, error: '无法加载版本，请重试', selected: undefined, versions: [] } as unknown as HostedReview;
+    const review = { showVersionHistory: true, loading, error: '无法加载版本，请重试', selected: undefined, versions: [] } as unknown as HostedReview;
     container = document.createElement('div'); document.body.appendChild(container); root = createRoot(container);
     await act(async () => root.render(<CommentsSection mode="share" token="share" review={review} onCountChange={count} annotations={annotations()} />));
     expect(count).toHaveBeenLastCalledWith(1);
@@ -337,12 +368,13 @@ describe('annotation entry availability', () => {
     const legacyCount = vi.fn();
     const review = { selected: { id: 'v1', versionLabel: 'V1', contentVersionKey: 'current' }, loading: false, versions: [] } as unknown as HostedReview;
     container = document.createElement('div'); document.body.appendChild(container); root = createRoot(container);
-    const render = (threadKind?: 'annotation' | 'discussion') => root.render(<CommentsSection mode="share" token="collection" siteId="member" threadKind={threadKind} onCountChange={legacyCount} onThreadCountsChange={counts} review={review} annotations={annotations()} />);
+    const render = (threadKind?: 'annotation' | 'discussion', showVersionHistory = false) => root.render(<CommentsSection mode="share" token="collection" siteId="member" threadKind={threadKind} onCountChange={legacyCount} onThreadCountsChange={counts} review={{ ...review, showVersionHistory }} annotations={annotations()} />);
     await act(async () => render('annotation'));
     expect(container.querySelectorAll('.review-thread')).toHaveLength(1);
     expect(container.querySelector('.review-thread')?.textContent).toContain('当前版批注');
     expect(counts).toHaveBeenLastCalledWith({ annotations: 1, discussions: 1 });
-    expect(legacyCount).toHaveBeenLastCalledWith(2);
+    expect(legacyCount).toHaveBeenLastCalledWith(1);
+    expect(container.textContent).not.toContain('其他版本');
     await act(async () => button('回复 1').click());
     expect(container.querySelector('textarea')?.getAttribute('aria-label')).toBe('回复内容');
     await act(async () => render('discussion'));
@@ -352,6 +384,8 @@ describe('annotation entry availability', () => {
     expect(container.querySelector('[aria-label="绑定页面元素 / 选中文字"]')).toBeNull();
     expect(legacyCount).toHaveBeenLastCalledWith(1);
     await act(async () => render());
+    expect(legacyCount).toHaveBeenLastCalledWith(2);
+    await act(async () => render(undefined, true));
     expect(legacyCount).toHaveBeenLastCalledWith(3);
     expect(list).toHaveBeenCalledTimes(1);
   });

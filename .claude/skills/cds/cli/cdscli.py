@@ -56,7 +56,9 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any, Optional
 
-VERSION = "0.26.10"  # ← bundled cli 变更时 bump；服务端自动读这一行
+VERSION = "0.26.35"  # ← bundled cli 变更时 bump；服务端自动读这一行
+
+CDS_SKILLS = ("cds", "cds-design", "cds-build", "cds-project-scan", "cds-deploy-pipeline", "cds-release", "preview-url")
 
 # 页面批准换来的一次性建项目授权。写进凭据文件的 bootstrapSource，用来把它和
 # `init --yes` 迁移进来的静态 / 全权 key 区分开——两者存在同一个字段里，值也可能
@@ -725,15 +727,20 @@ def cmd_auth_check(args: argparse.Namespace) -> None:
     die(f"认证失败: {status} {body}", code=2)
 
 
-def _credential_summary(selection: str | None = None) -> dict[str, Any]:
+def _credential_summary(selection: str | None = None, *, workspace: dict[str, Any] | None = None) -> dict[str, Any]:
     """共享的脱敏凭据来源判据；接入自检与 auth inspect 必须一致。"""
-    selected = selection or _read_instance_private("active-instance.json", {}).get("id")
-    # main 已应用目标实例；不得再次从旧指针注入另一站的项目密钥。
-    local = (_instance_credentials(_instance_entry(selected)) or {}) if selected else _load_local_credentials()
+    selected = None
+    if workspace is None:
+        selected = selection or _read_instance_private("active-instance.json", {}).get("id")
+        # main 已应用目标实例，避免从旧指针重新注入另一站的项目密钥。
+        local = (_instance_credentials(_instance_entry(selected)) or {}) if selected else _load_local_credentials()
+    else:
+        local = workspace
+    explicit = _EXPLICIT_CREDENTIAL_ENV if workspace is None else {}
     local_host = str(local.get("host") or "").strip()
     local_project = str(local.get("projectId") or "").strip()
-    explicit_host = _EXPLICIT_CREDENTIAL_ENV["CDS_HOST"]
-    explicit_project = _EXPLICIT_CREDENTIAL_ENV["CDS_PROJECT_ID"]
+    explicit_host = explicit.get("CDS_HOST", "")
+    explicit_project = explicit.get("CDS_PROJECT_ID", "")
     effective_host = os.environ.get("CDS_HOST", "").strip()
     effective_project = os.environ.get("CDS_PROJECT_ID", "").strip()
     effective_key = os.environ.get("CDS_PROJECT_KEY", "").strip() or os.environ.get("AI_ACCESS_KEY", "").strip()
@@ -766,8 +773,8 @@ def _credential_summary(selection: str | None = None) -> dict[str, Any]:
         conflicts.append("host")
     if explicit_project and local_project and explicit_project != local_project:
         conflicts.append("project")
-    explicit_project_key = _EXPLICIT_CREDENTIAL_ENV["CDS_PROJECT_KEY"]
-    explicit_access_key = _EXPLICIT_CREDENTIAL_ENV["AI_ACCESS_KEY"]
+    explicit_project_key = explicit.get("CDS_PROJECT_KEY", "")
+    explicit_access_key = explicit.get("AI_ACCESS_KEY", "")
     local_project_key = str(local.get("projectKey") or "").strip()
     local_bootstrap_key = str(local.get("bootstrapKey") or "").strip()
     if (
@@ -784,7 +791,9 @@ def _credential_summary(selection: str | None = None) -> dict[str, Any]:
         and not secrets.compare_digest(explicit_access_key, local_effective_key)
     ):
         conflicts.append("accessKeySource")
-    source = "workspace" if selected else "explicit-env" if any(_EXPLICIT_CREDENTIAL_ENV.values()) else "workspace" if local else "none"
+    source = "workspace" if selected or local else "none"
+    if not selected and any(explicit.values()):
+        source = "explicit-env"
     summary = {
         "source": source,
         "host": effective_host or None,
@@ -832,10 +841,13 @@ def _setup_origin(value: str) -> str:
     return parsed.scheme + "://" + host
 
 
-def _design_setup_path(project_id: str) -> str:
-    return "/api/agent/setup.json?" + urllib.parse.urlencode({
-        "target": "existing", "project": project_id, "mission": "design-publish",
-    })
+def _design_setup_path(project_id: str, *, implementation: bool = False) -> str:
+    query = {"target": "existing", "project": project_id}
+    if implementation:
+        query["skills"] = "cds-build"
+    else:
+        query["mission"] = "design-publish"
+    return "/api/agent/setup.json?" + urllib.parse.urlencode(query)
 
 
 def _design_setup_supported(manifest: dict[str, Any], project_id: str) -> bool:
@@ -850,6 +862,13 @@ def _design_setup_supported(manifest: dict[str, Any], project_id: str) -> bool:
             and _version_compare(versions[1], versions[0]) >= 0)
 
 
+_IMPLEMENTATION_BUNDLE_REPAIR = "CDS 分发的技能包低于实施所需版本，请恢复兼容的完整技能包分发后重试。"
+
+
+def _implementation_bundle_incompatible(status: int, manifest: Any) -> bool:
+    return status == 503 and isinstance(manifest, dict) and manifest.get("error") == "skill_bundle_incompatible"
+
+
 def _design_intake_matches(body: Any, project_id: str) -> bool:
     return (isinstance(body, dict) and body.get("projectId") == project_id
             and body.get("protocolVersion") == 1 and isinstance(body.get("permissions"), dict))
@@ -859,17 +878,36 @@ def _design_scope_available(body: dict[str, Any], scope: str) -> bool:
     return scope == "read" or body["permissions"].get("write" if scope == "publish" else "feedback") is True
 
 
+def _fail_setup_check(checks: list[dict[str, Any]], stage: str, reason: str, action: str, **diagnostics: Any) -> None:
+    checks.append({"stage": stage, "passed": False, "reason": reason, "nextStep": action, **diagnostics})
+    if _HUMAN:
+        credential = diagnostics.get("credential", {})
+        facts = [str(credential[field]) for field in ("kind", "projectId", "keyId", "designAccess") if field in credential]
+        if facts:
+            action += "\n凭据摘要 " + " / ".join(facts)
+        if diagnostics.get("requestId"):
+            action += f"\n请求编号 {diagnostics['requestId']}"
+    die("接入自检未通过：" + action, code=2, extra={"data": {"connected": False, "checks": checks}})
+
+
 def cmd_setup_check(args: argparse.Namespace) -> None:
     """接入验收：只读实测，不因配置存在就声称连接成功，绝不打印响应原文。"""
     checks: list[dict[str, Any]] = []
+    credential: dict[str, str] = {}
+    request_id = None
 
     def fail(stage: str, reason: str, action: str) -> None:
-        checks.append({"stage": stage, "passed": False, "reason": reason, "nextStep": action})
-        die("接入自检未通过：" + action, code=2,
-            extra={"data": {"connected": False, "checks": checks}})
+        diagnostics = {"credential": credential} if credential else {}
+        if request_id:
+            diagnostics["requestId"] = request_id
+        _fail_setup_check(checks, stage, reason, action, **diagnostics)
 
     def request(path: str) -> tuple[int, Any, dict[str, str]]:
+        nonlocal request_id
         response = _request("GET", path, timeout=10, fatal_network_errors=False, follow_redirects=False)
+        request_id = next((value for name, value in response[2].items()
+                           if name.lower() == "x-cds-request-id" and isinstance(value, str)
+                           and re.fullmatch(r"[0-9a-fA-F]{8}", value)), None)
         if response[0] in (301, 302, 303, 307, 308):
             fail("host", "unexpected_redirect", "目标接口发生重定向，已停止继续发送凭据；先核对 CDS 主机与代理配置，不重新授权。")
         return response
@@ -877,10 +915,12 @@ def cmd_setup_check(args: argparse.Namespace) -> None:
     design_access = getattr(args, "design_access", None)
     if design_access and not getattr(args, "project", None):
         fail("project", "invalid_project", "设计接入需要已有项目的 ID。")
-    summary = _credential_summary(getattr(args, "instance", None))
+    summary = _credential_summary(getattr(args, "instance", None), workspace=getattr(args, "workspace_binding", None))
     if summary["conflicts"]:
-        fail("credentials", "credential_conflict", "先解决环境与仓库的凭据来源冲突，不要重新授权。")
-    if not _auth_headers().get("X-AI-Access-Key"):
+        fail("credentials", "credential_conflict", "环境和工作区的凭据来源冲突。已有工作区设计授权时，使用 --workspace-credential 重跑同一自检。"
+             if design_access else "先解决环境与仓库的凭据来源冲突，不要重新授权。")
+    effective_key = _auth_headers().get("X-AI-Access-Key")
+    if not effective_key:
         fail("credentials", "missing_credentials",
              "系统 CLI 没有可复用凭据，请由人类在已登录的 CDS 页面处理，不申请项目权限或自行提权。"
              if getattr(args, "system", False) else "当前没有可复用凭据；按接入说明发起 CDS 页面授权。")
@@ -901,12 +941,12 @@ def cmd_setup_check(args: argparse.Namespace) -> None:
         fail("project", "project_mismatch", "当前仓库绑定了其他项目，先确认项目范围；尚未发送任何请求。")
     checks.append({"stage": "credentials", "passed": True})
 
-    skill_keys = ("cds", "cds-project-scan", "cds-deploy-pipeline", "cds-release", "preview-url")
+    skill_keys = CDS_SKILLS
     selected = [key.strip() for key in args.skills.split(",")]
     if not selected or any(key not in skill_keys for key in selected):
         fail("skills", "unknown_skill", "从接入页面重新复制当前任务的技能选择。")
     skills_root = Path(__file__).resolve().parents[2]
-    install_bundle = (f"从 {expected_host}/api/skills/cds-pack/download 下载并核对完整五技能包，"
+    install_bundle = (f"从 {expected_host}/api/skills/cds-pack/download 下载并核对完整技能包，"
                       "用本机工具解压到当前工作区的技能根，之后复用现有授权重新自检。")
     missing = [key for key in skill_keys if not (skills_root / key / "SKILL.md").is_file()]
     if missing:
@@ -920,7 +960,7 @@ def cmd_setup_check(args: argparse.Namespace) -> None:
             or not isinstance(bundle.get("skills"), list)
             or any(not isinstance(key, str) for key in bundle["skills"])
             or set(bundle["skills"]) != set(skill_keys)):
-        fail("skills", "invalid_bundle_manifest", "技能包 manifest 未覆盖完整五技能。" + install_bundle)
+        fail("skills", "invalid_bundle_manifest", "技能包 manifest 未覆盖完整的 CDS 技能包。" + install_bundle)
     if bundle.get("version") != VERSION:
         fail("skills", "stale_bundle", "技能包与核心 CLI 版本不一致。" + install_bundle)
     file_hashes = bundle.get("files")
@@ -955,22 +995,46 @@ def cmd_setup_check(args: argparse.Namespace) -> None:
     checks.append(skill_check)
 
     print("接入自检：核对服务端协议与版本。", file=sys.stderr)
-    status, manifest, _ = request(_design_setup_path(project) if design_access else "/api/agent/setup.json")
-    if status != 200 or not isinstance(manifest, dict) or manifest.get("version") != "cds-agent-setup.v1":
+    implementation = design_access in ("read", "feedback") and "cds-build" in selected
+    setup_path = _design_setup_path(project, implementation=implementation) if design_access else "/api/agent/setup.json"
+    status, manifest, _ = request(setup_path)
+    incompatible_status = implementation and _implementation_bundle_incompatible(status, manifest)
+    if ((status != 200 and not incompatible_status) or not isinstance(manifest, dict)
+            or manifest.get("version") != "cds-agent-setup.v1"):
         fail("protocol", "setup_unavailable", "CDS 接入协议不可用，请确认服务版本和网络。")
-    if design_access and not _design_setup_supported(manifest, project):
+    if implementation:
+        declared_scope = (manifest.get("target") == {"kind": "existing", "projectId": project}
+                          and manifest.get("mission") is None and manifest.get("skills") == ["cds-build"]
+                          and manifest.get("designAccess") == "read")
+    else:
+        declared_scope = not design_access or _design_setup_supported(manifest, project)
+    if not declared_scope:
         fail("protocol", "design_approval_unavailable", "目标实例还不支持当前项目的设计授权，请核对服务版本。")
     remote_version = manifest.get("cliVersion")
     minimum_version = manifest.get("minCliVersion")
     if any(not isinstance(value, str) or not re.fullmatch(r"\d+\.\d+\.\d+", value)
            for value in (remote_version, minimum_version)):
         fail("version", "version_unavailable", "服务端无法确认技能版本，请恢复技能包分发后重试。")
+    if implementation and (incompatible_status or _version_compare(remote_version, minimum_version) < 0):
+        fail("version", "skill_bundle_incompatible", _IMPLEMENTATION_BUNDLE_REPAIR)
     if _version_compare(VERSION, remote_version) < 0 or _version_compare(VERSION, minimum_version) < 0:
         fail("version", "stale_cli", "当前 CLI 版本落后。" + install_bundle)
     checks.append({"stage": "version", "passed": True, "local": VERSION, "remote": remote_version})
 
     print("接入自检：验证凭据与目标的真实只读访问。", file=sys.stderr)
     status, identity, _ = request("/api/credentials/self-check")
+    if status == 200 and isinstance(identity, dict):
+        if identity.get("kind") in ("project", "user", "global", "static", "connection", "unrecognized"):
+            credential["kind"] = identity["kind"]
+            credential["source"] = summary["source"]
+        for field in ("projectId", "keyId"):
+            value = identity.get(field)
+            if (isinstance(value, str) and value != effective_key
+                    and not value.startswith(("cdsp_", "cdsu_", "cdsg_", "ct_"))
+                    and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", value)):
+                credential[field] = value
+        if identity.get("designAccess") in ("read", "feedback", "publish"):
+            credential["designAccess"] = identity["designAccess"]
     if status != 200 or not isinstance(identity, dict):
         fail("authorization", "check_unavailable", "凭据自检不可用，请确认网络后重试。")
     if identity.get("status") != "active":
@@ -984,6 +1048,9 @@ def cmd_setup_check(args: argparse.Namespace) -> None:
             "not-checkable": "当前 CDS 无法确认此凭据状态，请先检查服务版本与身份服务，不要反复重新授权。",
             "malformed": "凭据格式无效，请按 CDS 页面批准流程重新连接，不手工拼写凭据。",
         }
+        if implementation:
+            recovery["revoked"] = ("凭据已吊销时停止申请，请系统所有者在原项目「Agent Key → 已签发密钥」核对撤销记录。"
+                                   "仍获授权的项目成员可在原稿同版「交付 → 反馈」接续。")
         fail("authorization", reason if reason in recovery else "invalid_response",
              recovery.get(reason, "凭据自检返回无法识别的结果，请先确认服务版本与网络。"))
     if project and identity.get("projectId") and identity["projectId"] != project:
@@ -1005,23 +1072,30 @@ def cmd_setup_check(args: argparse.Namespace) -> None:
     if design_access:
         path += "/design/intake"
     status, body, _ = request(path)
+    if design_access and status == 403 and isinstance(body, dict) and body.get("error") == "design_project_credential_required":
+        fail("access", "design_project_credential_required",
+             "CDS 收到的是实例凭据。请核对服务端回显的凭据类型。若工作区已经绑定项目凭据，检查代理是否替换了它，复用原授权即可。")
     if design_access and status in (401, 403, 404):
-        fail("access", "design_scope_required", "当前没有所需设计权限，按接入说明发起页面授权。")
+        fail("access", "design_scope_required", "当前凭据无法访问所需设计范围。按接入说明核对工作区绑定或继续原授权申请。")
     if status != 200 or not isinstance(body, dict):
         fail("access", "access_denied" if status in (401, 403) else "target_unavailable",
              "目标只读访问未通过，请确认目标存在且当前凭据具有权限。")
     if design_access:
         if not _design_intake_matches(body, project):
             fail("access", "target_mismatch", "设计接入清单的项目或协议不匹配。")
+        permissions = body["permissions"]
+        credential["designAccess"] = "publish" if permissions.get("write") is True else (
+            "feedback" if permissions.get("feedback") is True else "read")
         if not _design_scope_available(body, design_access):
-            fail("access", "design_scope_required", "当前设计权限不足，按接入说明发起页面授权。")
+            fail("access", "design_scope_required", "当前设计权限不足，按接入说明复用匹配的工作区授权或继续原申请。")
     elif project:
         resolved = body.get("project", body)
         if not isinstance(resolved, dict) or resolved.get("id") != project:
             fail("access", "target_mismatch", "服务端返回的项目与目标不一致，停止当前操作。")
     checks.append({"stage": "access", "passed": True, "status": status})
     ok({"connected": True, "host": expected_host, "projectId": project or None,
-        "scope": f"design-{design_access}" if design_access else "project" if project else "system-read", "checks": checks},
+        "scope": f"design-{design_access}" if design_access else "project" if project else "system-read", "checks": checks,
+        **({"credential": credential} if design_access else {})},
        note="接入自检通过。设计稿是否发布以实际提交回执为准。" if design_access
        else "接入自检通过；只证明当前目标的只读访问，业务执行仍需独立验收。")
 
@@ -4347,7 +4421,9 @@ def _design_git_package(directory: Path, *, allow_root: bool = True) -> tuple[st
         if not prefix and not allow_root:
             die("私有归档须指定稿件子目录")
         tree = f"{commit}:{prefix}" if prefix else commit
-        archive = subprocess.run(["git", "-C", root, "archive", "--format=zip", tree],
+        # 按提交里的原始字节打包：Windows 上 core.autocrlf=true 时 git archive 会把文本转成 CRLF，
+        # 包里 source.diff 的字节数就和差异摘要对不上（CDS G-07，2026-11-27 DSN-2A3B7293 V2 被拒）
+        archive = subprocess.run(["git", "-c", "core.autocrlf=false", "-c", "core.eol=lf", "-C", root, "archive", "--format=zip", tree],
                                  check=True, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=20).stdout
         limit = 4 * 1024 * 1024
         if len(archive) > limit:
@@ -4363,6 +4439,36 @@ def _design_git_package(directory: Path, *, allow_root: bool = True) -> tuple[st
         return commit, prefix or '.', output.getvalue()
     except (OSError, subprocess.SubprocessError, ValueError, zipfile.BadZipFile):
         die("无法读取已提交的稿件，请核对目录和 Git 提交")
+
+
+_DESIGN_ACCEPTANCE_ISSUE_CODES = {
+    "missing_acceptance_plan", "missing_method", "invalid_method", "required_method", "missing_reason",
+    "missing_rule", "invalid_dimension", "missing_coverage", "invalid_risk", "coverage_conflict",
+}
+_DESIGN_ACCEPTANCE_ISSUE_FIELD = re.compile(
+    r"acceptancePlan(?:\.(?:mece|compare|visual|regress|flow|human|smoke|debt)(?:\.reason)?)?"
+    r"|acceptance(?:\[[0-5]?[0-9]\]\.dimension)?"
+    r"|risks(?:\.(?:correctness|compatibility|performance|security|operations|experience)"
+    r"|\[[0-5]?[0-9]\](?:\.ruleIds)?)?"
+)
+
+
+def _design_acceptance_issues(value: Any) -> list[dict[str, str]]:
+    if not isinstance(value, list):
+        return []
+    safe = []
+    for issue in value[:100]:
+        if not isinstance(issue, dict):
+            continue
+        field, kind, rule_id = issue.get("field"), issue.get("code"), issue.get("ruleId")
+        if not isinstance(field, str) or not _DESIGN_ACCEPTANCE_ISSUE_FIELD.fullmatch(field):
+            continue
+        if not isinstance(kind, str) or kind not in _DESIGN_ACCEPTANCE_ISSUE_CODES:
+            continue
+        if "ruleId" in issue and (not isinstance(rule_id, str) or not re.fullmatch(r"A-[0-9]{2,3}", rule_id)):
+            continue
+        safe.append({"field": field, "code": kind, **({"ruleId": rule_id} if rule_id else {})})
+    return safe
 
 
 def _human_session_headers(username: str) -> dict[str, str]:
@@ -4498,33 +4604,43 @@ def cmd_design_workspace(args: argparse.Namespace) -> None:
         die("请使用当前绑定的 CDS 项目或有权限的成员账号")
     base = "/api/projects/" + urllib.parse.quote(project, safe="") + "/design"
     identity_headers = _human_session_headers(args.as_user) if args.as_user else {}
-    human_action = args.design_action in ("freeze", "sign", "import") or (args.design_action == "extract" and args.apply)
+    human_action = args.design_action in ("sign", "enable-method", "disable-method") or (
+        args.design_action == "extract" and args.apply)
     if human_action and not identity_headers:
         die("请在 CDS 确认，或使用 --as-user 由有权成员在终端登录")
 
     def request(method: str, endpoint: str = "", body: Any = None, headers: dict[str, str] | None = None,
-                retry_id: str | None = None) -> dict:
+                retry_id: str | None = None, *, artifact_receipt: bool = False) -> dict:
         status, result, _ = _request(method, base + endpoint, body, timeout=60,
                                      extra_headers={**identity_headers, **(headers or {})}, follow_redirects=False, fatal_network_errors=False)
         if not 200 <= status < 300:
             message = result.get("message") if isinstance(result, dict) else None
             retry = {"retry": {"requestId": retry_id}} if retry_id and (status == 0 or status >= 500) else None
+            error = result.get("error") if isinstance(result, dict) else None
+            if status == 400 and error == "G-11":
+                issues = _design_acceptance_issues(result.get("issues"))
+                fields = "、".join(row["field"] for row in issues[:6])
+                suffix = f"。请检查 {fields}" if fields else ""
+                die("稿件门禁 G-11 未通过，请补齐验收计划与覆盖维度" + suffix + "。", code=2,
+                    extra={"gate": "G-11", "issues": issues})
+            if status in (400, 413) and isinstance(error, str) and re.fullmatch(r"G-(?:0[1-9]|10)", error):
+                die(f"稿件门禁 {error} 未通过。请按设计接入规则修正后重试。", code=2, extra={"gate": error})
             message = message or "CDS 暂未确认本次操作，请检查连接并保留原请求编号"
             if retry and _HUMAN:
                 message = f"{message}\n本次请求编号 {retry_id}"
             die(message, code=2 if 400 <= status < 500 else 3, extra=retry)
-        if not isinstance(result, dict) or result.get("projectId") != project:
+        if not isinstance(result, dict) or (not artifact_receipt and result.get("projectId") != project):
             die("CDS 返回的设计记录不属于当前项目")
         return result
 
-    def send(command: dict, *, use_flag: bool = True) -> dict:
+    def send(command: dict, *, use_flag: bool = True, endpoint: str = "/commands") -> dict:
         if use_flag:
             request_id = getattr(args, "request_id", None) or secrets.token_hex(18)
         else:
             # A capture is derived from the acceptance run, and retries can reuse its original receipt.
             material = json.dumps([project, command], sort_keys=True, ensure_ascii=False).encode()
             request_id = hashlib.sha256(material).hexdigest()
-        return request("POST", "/commands", {**command, "requestId": request_id}, retry_id=request_id)
+        return request("POST", endpoint, {**command, "requestId": request_id}, retry_id=request_id)
 
     def read_input(filename: str) -> Any:
         try:
@@ -4536,12 +4652,191 @@ def cmd_design_workspace(args: argparse.Namespace) -> None:
         except (OSError, ValueError):
             die("无法读取文件，请提供有效的 JSON")
 
+    def read_design_png(filename: str) -> str:
+        file_path = Path(filename)
+        try:
+            with file_path.open("rb") as stream:
+                content = stream.read(1536 * 1024 + 1)
+        except OSError:
+            die("无法读取对照图")
+        if file_path.suffix.lower() != ".png" or len(content) > 1536 * 1024 or not content.startswith(b"\x89PNG\r\n\x1a\n"):
+            die("请提供 1.5 MiB 以内的 PNG 对照图")
+        return "data:image/png;base64," + base64.b64encode(content).decode("ascii")
+
     action = args.design_action
     if action == "intake":
         intake = request("GET", "/intake")
         if intake.get("protocolVersion") != 1:
             die("CDS 设计接入协议版本不符，请检查当前安装的技能与 CDS 版本")
         ok(intake)
+
+    if action in ("handoff", "delivery"):
+        if args.version < 1:
+            die("请指定已发布的正整数版本")
+        query = urllib.parse.urlencode({"designId": args.id, "version": args.version})
+        workspace = request("GET", "?" + query)
+        design = next((row for row in workspace.get("designs", []) if row.get("id") == args.id and row.get("projectId") == project), None)
+        selected = next((row for row in (design or {}).get("versions", []) if row.get("version") == args.version), None)
+        if not selected:
+            die("未找到指定稿件版本，请核对当前项目和版本号")
+        if action == "delivery":
+            metadata = {"projectId": project, "designId": args.id, "version": args.version, "sourceCommit": selected.get("sourceCommit")}
+            delivery = selected.get("delivery") or {}
+            if args.file is None:
+                ok({**metadata, "delivery": delivery, "screens": selected.get("screens", []),
+                    "acceptance": selected.get("acceptance", []), "handoff": selected.get("handoff")})
+            file = next((row for row in delivery.get("files", []) if row.get("path") == args.file), None)
+            if not file or not file.get("id") or not file.get("sha256"):
+                die("所选版本没有此文件，请先回读固定版交付索引")
+            if not file.get("text") and not re.search(r"\.(?:diff|patch)$", args.file, re.I):
+                die("此附件为二进制文件，请从固定版交付页下载")
+            artifact_path = "/artifacts/" + urllib.parse.quote(file["id"], safe="")
+            offset = 0
+            text_parts = []
+            length = 0
+            while True:
+                params = urllib.parse.urlencode({"view": "text", "offset": offset})
+                receipt = request("GET", artifact_path + "?" + params, artifact_receipt=True)
+                text = receipt.get("text")
+                if (receipt.get("artifactId") != file["id"] or receipt.get("path") != args.file
+                        or receipt.get("sha256") != file["sha256"] or receipt.get("offset") != offset
+                        or not isinstance(text, str) or "nextOffset" not in receipt):
+                    die("交付资料回执与固定版本的文件不一致")
+                try:
+                    length += len(text.encode("utf-8"))
+                    next_position = offset + len(text.encode("utf-16-le")) // 2
+                except UnicodeError:
+                    die("交付资料含无效的文本编码")
+                if length > 8 * 1024 * 1024:
+                    die("单份交付文本超过 8 MiB，请使用固定版附件下载")
+                text_parts.append(text)
+                next_offset = receipt["nextOffset"]
+                if next_offset is None:
+                    break
+                if type(next_offset) is not int or next_offset <= offset or next_offset != next_position:
+                    die("交付资料分页回执无效")
+                offset = next_offset
+            ok({**metadata, "path": args.file, "sha256": file["sha256"], "text": "".join(text_parts)})
+        if not isinstance(selected.get("handoff"), dict):
+            die("请核对稿件版本及 CDS 交接能力")
+        if args.run:
+            receipt = send({"type": "handoff.check", "designId": args.id, "version": args.version}, endpoint="/handoff/check")
+            result = receipt.get("result") or {}
+            if (result.get("type") != "handoff.check" or result.get("designId") != args.id or result.get("version") != args.version):
+                die("CDS 返回了不同稿件或版本的检查回执")
+            ok(receipt)
+        ok({"projectId": project, "designId": args.id, "version": args.version, "handoff": selected["handoff"]})
+
+    if action in ("brief-reply", "brief-claim", "brief-release"):
+        command = {"type": action.replace("-", ".", 1), "designKey": args.id, "expectedVersion": args.expected_version}
+        if action == "brief-reply":
+            command["body"] = args.body
+            request_id = args.request_id or hashlib.sha256(json.dumps([project, command], sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+        else:
+            request_id = args.request_id or secrets.token_hex(18)
+        receipt = request("POST", "/feedback", {**command, "requestId": request_id}, retry_id=request_id)
+        result = receipt.get("result") or {}
+        if result.get("type") != command["type"] or result.get("designKey") != args.id or result.get("version") != args.expected_version:
+            die("CDS 返回的回执与当前设计需求不符")
+        ok(receipt)
+
+    if action == "feedback":
+        designs = request("GET").get("designs", [])
+        item = next((row for row in designs if row.get("id") == args.id), None)
+        if not item:
+            die("请先读 design intake 并核对原稿编号")
+        feedback = item.get("feedback") or []
+        if args.version is not None:
+            if all(row.get("version") != args.version for row in item.get("versions", [])):
+                die("原稿没有这一版本")
+            feedback = [row for row in feedback if (row.get("status") != "closed" and row.get("version", 0) < args.version) or row.get("version") == args.version
+                        or any(reply.get("revision") == args.version for reply in row.get("replies", []))
+                        or any(attachment.get("version") == args.version for attachment in row.get("attachments", []))]
+        ok({"projectId": project, "designId": args.id, "items": feedback})
+
+    if action in ("inbox", "feedback-assignees"):
+        view = "inbox" if action == "inbox" else "assignees"
+        result = request("GET", "?" + urllib.parse.urlencode({"view": view}))
+        if not isinstance(result.get("items"), list):
+            die("CDS 返回的交接记录无效")
+        ok(result)
+
+    if action in ("feedback-create", "feedback-reply", "feedback-resolve", "feedback-stage"):
+        action_type = action.replace("-", ".", 1)
+        command = {"type": action_type, "designId": args.id, "body": args.body}
+        if action == "feedback-create":
+            command.update(version=args.version, category=args.category, title=args.title)
+            for key, value in (("screenId", args.screen), ("filePath", args.file_path), ("evidence", args.evidence),
+                               ("handlerId", args.handler_id), ("confirmerId", args.confirmer_id)):
+                if value:
+                    command[key] = value
+        else:
+            command["feedbackId"] = args.feedback_id
+            if action == "feedback-reply":
+                if args.revision is not None:
+                    command["revision"] = args.revision
+                if args.supplement:
+                    command["supplement"] = True
+                if args.message_file:
+                    message = read_input(args.message_file)
+                    if not isinstance(message, dict):
+                        die("回复类型文件必须是 JSON 对象")
+                    command["message"] = message
+            if action == "feedback-resolve":
+                command["decision"] = args.decision
+            if action == "feedback-stage":
+                command.update(action=args.action, expectedStage=args.expected_stage)
+                proof = (args.run, args.screen, args.slot)
+                if any(proof) and not all(proof):
+                    die("请同时提供运行编号、画面和视口主题")
+                if all(proof):
+                    command["proof"] = dict(runId=args.run, screenId=args.screen, slot=args.slot)
+        request_id = args.request_id or hashlib.sha256(json.dumps([project, command], sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+        receipt = request("POST", "/feedback", {**command, "requestId": request_id}, retry_id=request_id)
+        result = receipt.get("result") or {}
+        if result.get("type") != action_type or result.get("designId") != args.id or not result.get("id"):
+            die("CDS 返回的反馈回执与当前稿件不符")
+        if action != "feedback-create" and result["id"] != args.feedback_id:
+            die("CDS 返回的反馈回执与当前线程不符")
+        ok(receipt)
+
+    if action == "attach-evidence":
+        command = {"type": "feedback.attach", "designId": args.id, "feedbackId": args.feedback_id, "title": args.title,
+                   "image": read_design_png(args.file)}
+        for field, value in (("version", args.version), ("screenId", args.screen), ("slot", args.slot)):
+            if value is not None:
+                command[field] = value
+        request_id = args.request_id or hashlib.sha256(json.dumps([project, command], sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+        receipt = request("POST", "/feedback/attachments", {**command, "requestId": request_id}, retry_id=request_id)
+        result = receipt.get("result") or {}
+        if (result.get("type") != command["type"] or result.get("designId") != args.id or result.get("id") != args.feedback_id
+                or not result.get("artifactId") or (args.version is not None and result.get("version") != args.version)):
+            die("CDS 返回的对照图回执与当前反馈不符")
+        ok(receipt)
+
+    if args.cmd == "framework" and action in ("publish", "import"):
+        document = read_input(args.file)
+        if not isinstance(document, dict) or not set(document) <= {"tokens", "rules", "components", "skeleton", "charter"}:
+            die("框架材料需包含令牌、规则、组件或骨架")
+        member_import = action == "import" and bool(identity_headers)
+        kind = "framework.import" if member_import else "framework.publish"
+        command = {"type": kind, "frameworkId": args.id, "title": args.title, "expectedVersion": args.expected_version,
+                   "sourceCommit": args.source_commit, **({"sourcePath": args.source_path} if args.source_path else {})}
+        if "charter" in document:
+            command["charter"] = document.pop("charter")
+        command["material"] = document
+        if args.note:
+            command["note"] = args.note
+        if member_import:
+            ok(send(command))
+        material = json.dumps([project, command], sort_keys=True, ensure_ascii=False).encode()
+        request_id = args.request_id or hashlib.sha256(material).hexdigest()
+        receipt = request("POST", "/frameworks/publish", {**command, "requestId": request_id}, retry_id=request_id)
+        result = receipt.get("result") or {}
+        if (result.get("type") != kind or result.get("frameworkId") != args.id or type(result.get("version")) is not int
+                or result["version"] != args.expected_version + 1 or type(receipt.get("reused")) is not bool):
+            die("CDS 框架发布回执与所选框架或版本不符", code=2)
+        ok(receipt)
 
     if action == "publish":
         if args.zip:
@@ -4585,6 +4880,78 @@ def cmd_design_workspace(args: argparse.Namespace) -> None:
     if action == "reviewers":
         ok(request("GET", "/reviewers"))
 
+    if action in ("enable-method", "disable-method"):
+        command = {"type": "acceptance.enable" if action == "enable-method" else "acceptance.disable",
+                   "designId": args.id, "version": args.version, "method": args.method}
+        if action == "disable-method":
+            command["reason"] = args.reason
+        receipt = send(command)
+        result = receipt.get("result") or {}
+        if (any(result.get(field) != command[field] for field in ("type", "designId", "version"))
+                or result.get("id") != args.method or type(receipt.get("reused")) is not bool):
+            die("CDS 返回的验收回执与当前手段或稿件版本不符")
+        ok(receipt)
+
+    if action == "diff":
+        named = args.from_version is not None or args.to_version is not None
+        if named:
+            if args.left is not None or args.right is not None or min(args.from_version or 0, args.to_version or 0) < 1:
+                die("请用 --from 和 --to 指定两个已有的正整数版本")
+            query = urllib.parse.urlencode({"designId": args.id, "from": args.from_version, "to": args.to_version})
+            diff = request("GET", "/diff?" + query)
+            if (diff.get("designId") != args.id or diff.get("fromVersion") != args.from_version or diff.get("toVersion") != args.to_version
+                    or any(not isinstance(diff.get(group), dict) or
+                           any(not isinstance(diff[group].get(kind), list) for kind in ("added", "removed", "changed"))
+                           for group in ("screens", "acceptance", "files"))):
+                die("CDS 返回的净变化与当前稿件或指定版本不符")
+            ok(diff)
+        if args.left is None or args.right is None:
+            die("请提供稿件存在的两个版本")
+
+    if action in ("freeze", "unfreeze", "start-upgrade", "switch-upgrade", "cancel-upgrade", "bind"):
+        workflow_types = {"freeze": "design.freeze", "unfreeze": "design.unfreeze", "start-upgrade": "implementation.start",
+                          "switch-upgrade": "implementation.switch", "cancel-upgrade": "implementation.cancel",
+                          "bind": "implementation.bind"}
+        command = {"type": workflow_types[action], "designId": args.id}
+        if action == "cancel-upgrade":
+            command.update(upgradeId=args.upgrade, reason=args.reason)
+        elif action == "switch-upgrade":
+            if args.version < 1:
+                die("请选择要实施的正整数版本")
+            intake = request("GET", "/intake")
+            draft = next((row for row in intake.get("designs", []) if row.get("designId") == args.id), None)
+            if not draft:
+                die("当前项目没有该稿件")
+            upgrade = draft.get("upgrade")
+            if not isinstance(upgrade, dict) or upgrade.get("status") != "active" or not upgrade.get("id"):
+                die("当前没有进行中的实施，请从所选版本开始实施")
+            # If a response was lost, reconstruct the original request from the new round.
+            previous = upgrade.get("replaces") if upgrade.get("targetVersion") == args.version else None
+            expected = previous.get("id") if isinstance(previous, dict) else upgrade["id"]
+            if not isinstance(expected, str) or not expected:
+                die("CDS 返回的实施轮次编号无效，请重新读取接入清单")
+            command.update(version=args.version, expectedUpgradeId=expected)
+            if args.reason is not None:
+                command["reason"] = args.reason
+        elif action == "bind":
+            command.update(version=args.version, screens=read_input(args.file))
+        else:
+            if args.version is not None:
+                command["version"] = args.version
+            if action == "freeze" and args.reason is not None:
+                command["reason"] = args.reason
+            if action in ("freeze", "start-upgrade") and args.expected_baseline is not None:
+                command["expectedBaseline"] = args.expected_baseline or None
+        receipt = send(command)
+        result = receipt.get("result")
+        if (not isinstance(result, dict) or result.get("type") != command["type"] or result.get("designId") != args.id
+                or type(result.get("version")) is not int or result["version"] < 1
+                or ("version" in command and result["version"] != command["version"])
+                or (action in ("start-upgrade", "switch-upgrade") and (not isinstance(result.get("upgradeId"), str) or not result["upgradeId"]))
+                or (action == "cancel-upgrade" and result.get("upgradeId") != args.upgrade)):
+            die("CDS 返回的实施回执与稿件或指定版本不符")
+        ok(receipt)
+
     workspace = request("GET")
     designs = workspace["designs"]
     frameworks = workspace["frameworks"]
@@ -4594,13 +4961,6 @@ def cmd_design_workspace(args: argparse.Namespace) -> None:
     if args.cmd == "framework":
         if action == "list":
             ok({"projectId": project, "items": frameworks})
-        if action == "import":
-            document = read_input(args.file)
-            if not isinstance(document, dict) or not set(document) <= {"tokens", "rules", "components", "skeleton"}:
-                die("框架材料需包含令牌、规则、组件或骨架")
-            ok(send({"type": "framework.import", "frameworkId": args.id, "title": args.title,
-                     "expectedVersion": args.expected_version, "sourceCommit": args.source_commit,
-                     **({"sourcePath": args.source_path} if args.source_path else {}), "material": document}))
         entry = next((item for item in frameworks if item["id"] == args.id), None)
         if not entry:
             die("当前项目没有该框架")
@@ -4612,38 +4972,120 @@ def cmd_design_workspace(args: argparse.Namespace) -> None:
         framework = next((item for item in frameworks if item["id"] == args.framework), None)
         if not framework or not framework["versions"]:
             die("当前项目没有该框架版本")
-        latest = framework["versions"][-1]
-        material = latest["material"]
+        revision = framework["versions"][-1] if args.framework_version is None else next(
+            (item for item in framework["versions"] if item["version"] == args.framework_version), None)
+        if args.framework_version is None and revision and "adoption" in revision and revision["adoption"] is None:
+            revision = next((item for item in reversed(framework["versions"])
+                             if item.get("adoption", True) is not None
+                             and (not item.get("charter") or item["charter"].get("status") == "adopted")), None)
+            if revision is None:
+                die("这个框架尚无已采用版本。试用时请指定 --framework-version")
+        if revision is None:
+            die("当前项目没有指定的框架版本")
+        material = revision["material"]
         directory = Path(args.dir).resolve()
         if directory.exists():
             die("请为脚手架指定一个新目录")
         rules = _design_framework_checks(material.get("rules") or "")
         if len(rules) > 60:
             die("框架规则超过单份稿件的 60 条上限")
+        if not args.legacy_template and (not args.title.strip() or len(args.title) > 120 or re.search(r"[\r\n]", args.title)):
+            die("首稿标题须为一行且不超过 120 个字符")
+        policy = None
+        if not args.legacy_template:
+            try:
+                policy = json.loads(Path(__file__).with_name("design-acceptance-policy.json").read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                die("找不到设计验收契约，请更新完整 CDS 技能包。")
         directory.mkdir(parents=True)
         spec = directory / "spec"
         spec.mkdir()
         (directory / "dist").mkdir()
         (directory / "checks").mkdir()
-        screen = {"id": "home", "name": args.title, "route": "#home", "viewport": "desktop", "themes": ["light", "dark"], "impl": None}
-        manifest = {"project": project, "title": args.title, "framework": args.framework, "frameworkVersion": latest["version"],
-                    "screens": [screen], "acceptance": rules}
-        (directory / "design.json").write_text(json.dumps(manifest, indent=2, ensure_ascii=False) + "\n")
-        checks = {"total": len(rules), "passed": 0, "items": [{**rule, "status": "unverified"} for rule in rules]}
-        (directory / "checks" / "result.json").write_text(json.dumps(checks, indent=2, ensure_ascii=False) + "\n")
-        (directory / "思路.md").write_text("## 目标\n\n## 关键取舍\n\n## 依据的规则\n\n## 待定问题\n")
+        scaffold_manifest = {"project": project, "title": args.title, "framework": args.framework,
+                             "frameworkVersion": revision["version"]}
+        screen = {"id": "home", "name": args.title, "route": "#home", "viewport": "desktop",
+                  "themes": ["light", "dark"], "impl": None}
+        rationale = "## 目标\n\n## 关键取舍\n\n## 依据的规则\n\n## 待定问题\n"
+        documents = {}
+        prototype_entry = "dist/index.html"
+
+        if args.legacy_template:
+            acceptance = rules
+            entries = [{**rule, "status": "unverified"} for rule in rules]
+            template = material.get("skeleton") or (
+                '<!doctype html><html lang="zh-CN"><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">'
+                '<style>:root{color-scheme:light dark}body{margin:32px;font:15px system-ui}h1{font-size:20px}</style>'
+                '<main id="home"><h1>{{title}}</h1></main></html>'
+            )
+            (directory / prototype_entry).write_text(template.replace("{{title}}", html.escape(args.title)), encoding="utf-8", newline="\n")
+        else:
+            screen.update(route="#/", entryReadySelector=".cds-main")
+            # 框架规则成为验收项，用 ruleId 保留每条规则的来源。
+            acceptance = []
+            for index, rule in enumerate(rules, start=1):
+                expected = rule.get("expected") or rule.get("rule") or rule["id"]
+                if rule.get("how") == "measure" and not expected.startswith("检查："):
+                    expected = f"检查：{expected}"
+                acceptance.append({**rule, "id": f"A-{index:02d}", "ruleId": rule["id"], "screenId": "home",
+                                   "slots": ["desktop-light", "desktop-dark"], "expected": expected})
+            entries = [{"id": row["id"], "ruleId": row["ruleId"],
+                        "name": f'{row["id"]} {row["ruleId"]} {row.get("rule", "")}'.strip(),
+                        "status": "unverified", "pass": False} for row in acceptance]
+            if not entries:
+                entries = [{"name": "首画面打开并出现就绪标志", "status": "unverified", "pass": False}]
+
+            required_methods = {"mece", "compare", "visual"}
+            if any(rule["how"] == "human" for rule in acceptance):
+                required_methods.add("human")
+            if any(rule.get("interaction") for rule in acceptance):
+                required_methods.add("flow")
+            acceptance_plan = {method["id"]: {"applicable": True if method["id"] in required_methods else None}
+                               for method in policy["methods"]}
+            scaffold_manifest.update(acceptanceMode="objective", acceptancePlan=acceptance_plan,
+                                     prototypeVersion=1, date=time.strftime("%Y-%m-%d"),
+                                     prototype=prototype_entry, rationale="思路.md", checks="checks/result.json",
+                                     docs=["交付说明.md"], notes="首稿脚手架，尚无自检结果")
+            rationale = f"# {args.title} · 设计思路（V1）\n\n{rationale}"
+            guide = (f"# {args.title} · 交付说明（V1）\n\n"
+                     "在正式前端壳内挂载页面，使用 prototype-build.mjs 生成原型后打开 `dist/index.html` 核对首画面。\n\n"
+                     "撰写设计思路，按画面补充验收项的预期与覆盖维度，完成验收计划。"
+                     "不适用的手段和未覆盖的维度须说明原因，再将实际自检结果写入 `checks/result.json`。\n")
+            (directory / "changes").mkdir()
+            (directory / "交付说明.md").write_text(guide, encoding="utf-8", newline="\n")
+            (directory / "src" / "overrides").mkdir(parents=True)
+            # 有源码目录就要声明：CDS 按 source 算源码差异，不写时本地和服务端的差异摘要对不上（G-07 拒绝）
+            scaffold_manifest["source"] = "src"
+            try:
+                baseline = subprocess.run(["git", "-C", str(directory), "rev-parse", "HEAD"],
+                                          capture_output=True, text=True, check=True).stdout.strip()
+            except (OSError, subprocess.CalledProcessError):
+                baseline = ""
+            documents = {"versions.json": {"versions": []}, "changes/index.json": {"to": 1, "from": []},
+                         "prototype.json": {"web": "cds/web", "baseline": baseline, "entry": "src/main.tsx",
+                                            "shared": "cds/src/shared", "overrides": {}, "added": {},
+                                            "skipPreloads": [], "title": args.title}}
+            (directory / "src" / "main.tsx").write_text(
+                "/* 在正式 AppShell 中挂载要演示的页面，用演示数据提供请求响应。\n"
+                " * 改动的正式文件复制到 src/overrides，在 prototype.json 注册副本和新增文件。\n"
+                " * node <技能根>/cds/scripts/design/prototype-build.mjs --dir <本目录> --checkout <正式仓库检出>\n"
+                " * 门禁 G-10 核对构建指纹、正式壳体（.cds-main）和每条框架规则的自检。 */\n",
+                encoding="utf-8", newline="\n")
+
+        scaffold_manifest.update(screens=[screen], acceptance=acceptance)
+        checks = {"total": len(entries), "passed": 0, "items": entries}
+        for name, data in {"design.json": scaffold_manifest, "checks/result.json": checks, **documents}.items():
+            (directory / name).write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n",
+                                          encoding="utf-8", newline="\n")
+        (directory / "思路.md").write_text(rationale, encoding="utf-8", newline="\n")
         for field, name in (("rules", "rules.md"), ("components", "components.md"), ("skeleton", "skeleton.html")):
             if material.get(field):
-                (spec / name).write_text(material[field])
+                (spec / name).write_bytes(material[field].encode("utf-8"))
         if material.get("tokens"):
-            (spec / "tokens.json").write_text(json.dumps(material["tokens"], ensure_ascii=False, indent=2) + "\n")
-        template = material.get("skeleton") or (
-            '<!doctype html><html lang="zh-CN"><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">'
-            '<style>:root{color-scheme:light dark}body{margin:32px;font:15px system-ui}h1{font-size:20px}</style>'
-            '<main id="home"><h1>{{title}}</h1></main></html>'
-        )
-        (directory / "dist" / "index.html").write_text(template.replace("{{title}}", html.escape(args.title)))
-        ok({"projectId": project, "directory": str(directory), "framework": args.framework, "version": latest["version"]})
+            (spec / "tokens.json").write_text(json.dumps(material["tokens"], ensure_ascii=False, indent=2) + "\n",
+                                              encoding="utf-8", newline="\n")
+        ok({"projectId": project, "directory": str(directory), "framework": args.framework, "version": revision["version"]},
+           note=None if args.legacy_template else "已创建 V1 脚手架。构建原型并补齐验收和实际自检结果后发布。")
 
     design = next((item for item in designs if item["id"] == args.id), None)
     if not design:
@@ -4686,19 +5128,100 @@ def cmd_design_workspace(args: argparse.Namespace) -> None:
             die("此稿件没有对应验收运行")
         ok({"projectId": project, "run": run})
 
+    if action in ("coverage", "regress", "known-create"):
+        if workspace.get("permissions", {}).get("visual") is not True:
+            die("当前凭据没有验收回填权限，请使用项目写入凭据或以有权项目成员登录")
+        required, optional = {
+            "coverage": ({"dimension", "ruleIds"}, {"risk", "reason"}),
+            "regress": ({"issueId", "status", "evidence"}, set()),
+            "known-create": ({"problem", "how", "check", "sources", "screenIds"}, set()),
+        }[action]
+        record = read_input(args.file)
+        if not isinstance(record, dict) or not required <= set(record) <= required | optional:
+            die("验收 JSON 必须使用当前命令的字段，运行、提交和请求编号从命令参数填写")
+        command = {"type": "known.create" if action == "known-create" else f"acceptance.{action}",
+                   "designId": args.id, **record}
+        if action != "known-create":
+            command.update(runId=args.run, commit=args.commit)
+        receipt = send(command, use_flag=bool(args.request_id))
+        result = receipt.get("result")
+        if (not isinstance(result, dict) or not isinstance(result.get("id"), str) or not result["id"]
+                or any(result.get(field) != command.get(field) for field in ("type", "designId", "runId"))
+                or (action == "coverage" and result["id"] != record["dimension"])
+                or (action == "regress" and result["id"] != record["issueId"])):
+            die("CDS 返回的验收回执与当前运行或记录不符")
+        ok(receipt)
+
+    if action in ("flow", "smoke"):
+        if workspace.get("permissions", {}).get("visual") is not True:
+            die("当前凭据没有验收回填权限，请使用项目写入凭据或以有权项目成员登录")
+        record = read_input(args.file)
+        if not isinstance(record, dict) or not isinstance(record.get("id"), str) or not record["id"].strip():
+            die("请提供带验收编号 id 的 JSON 记录")
+        command = {"type": f"acceptance.{action}", "designId": args.id, "runId": args.run,
+                   "commit": args.commit, action: record}
+        receipt = send(command, use_flag=bool(args.request_id))
+        result = receipt.get("result") or {}
+        if result.get("id") != record["id"] or any(result.get(field) != command[field] for field in ("type", "designId", "runId")):
+            die("CDS 返回的验收回执与当前运行或结果不符")
+        ok(receipt)
+
+    if action in ("capture", "recheck"):
+        permission = workspace.get("permissions", {})
+        if not (permission.get("visual") or (action == "recheck" and permission.get("programRecheck"))):
+            die("当前凭据没有所需验收权限，请使用实施授权或设计复验授权")
+        command = {"type": f"acceptance.{action}", "designId": args.id, "runId": args.run,
+                   "screenId": args.screen, "slot": args.slot}
+        request_id = args.request_id or hashlib.sha256(json.dumps([project, command], sort_keys=True).encode()).hexdigest()
+        endpoint = "/commands" if action == "capture" else "/acceptance/recheck"
+        receipt = request("POST", endpoint, {**command, "requestId": request_id}, retry_id=request_id)
+        result = receipt.get("result") or {}
+        if any(result.get(field) != value for field, value in command.items()):
+            die("CDS 返回的程序取证回执与当前运行或画面不符")
+        ok(receipt)
+
+    if action == "visual":
+        if workspace.get("permissions", {}).get("visual") is not True:
+            die("当前凭据没有验收回填权限，请使用项目实现授权或以有权项目成员登录")
+        if bool(args.implementation) != bool(args.path):
+            die("实拍 --implementation 和预览内实现地址 --path 须一起提交")
+        checks = read_input(args.file)
+        if not isinstance(checks, dict):
+            die("请提供以 V-01 至 V-10 为键的检查结果 JSON 对象")
+        command = {"type": "acceptance.visual", "designId": args.id, "runId": args.run, "commit": args.commit,
+                   "screenId": args.screen, "slot": args.slot, "checks": checks}
+        if args.implementation:
+            viewport, theme = args.slot.split("-", 1)
+            width, height = (1280, 800) if viewport == "desktop" else (375, 812)
+            command.update(image=read_design_png(args.implementation), measured={"width": width, "height": height,
+                           "theme": theme, "path": args.path})
+        if args.reference:
+            command["referenceImage"] = read_design_png(args.reference)
+        receipt = send(command, use_flag=bool(args.request_id))
+        result = receipt.get("result") or {}
+        if any(result.get(field) != command[field] for field in ("type", "designId", "runId", "screenId", "slot")):
+            die("CDS 返回的逐画面对照回执与当前运行或画面不符")
+        ok(receipt)
+
     command = {"designId": args.id}
-    if action == "freeze":
-        command.update(type="design.freeze", version=args.version)
-    elif action == "request-review":
+    if action == "request-review":
         command.update(type="design.review", reviewerIds=sorted(set(args.reviewer)))
     elif action == "sign":
         command.update(type="acceptance.sign", runId=args.run)
     elif action == "accept":
-        command.update(type="acceptance.start", version=args.version or design.get("frozen"),
-                       pullRequest=args.pr or design.get("pullRequest"))
+        command.update(type="acceptance.start", version=args.version or design.get("frozen"))
+        if args.installed:
+            command["target"] = "installed"
+        else:
+            command["pullRequest"] = args.pr or design.get("pullRequest")
         if args.commit:
             command["commit"] = args.commit
         started = send(command)
+        if args.installed:
+            result = started.get("result")
+            if not isinstance(result, dict) or result.get("type") != command["type"] or result.get("designId") != args.id or not result.get("runId"):
+                die("CDS 返回的主用验收回执与当前稿件不符")
+            ok(started)
         if args.start_only:
             ok(started)
         current = next(item for item in request("GET")["designs"] if item["id"] == args.id)
@@ -4713,17 +5236,38 @@ def cmd_design_workspace(args: argparse.Namespace) -> None:
         command.update(type="acceptance.record", runId=args.run, commit=args.commit, cells=cells)
     elif action == "extract":
         framework = next((item for item in frameworks if item["id"] == args.into), None)
-        former = framework["versions"][-1]["material"] if framework and framework["versions"] else {}
-        version = versions.get(args.version or design.get("frozen"))
-        if not version:
+        current = framework["versions"][-1] if framework and framework["versions"] else None
+        former = current["material"] if current else {}
+        source_version = design.get("frozen") if args.version is None else args.version
+        version = versions.get(source_version)
+        if not version or version["version"] != design.get("frozen"):
             die("请选择要提取的定稿版本")
-        proposed = [key for key, value in version["spec"].items() if former.get(key) != value]
+
+        def comparable(value: Any) -> Any:
+            return value.replace("\r\n", "\n").strip() if isinstance(value, str) else value
+
+        proposed = [key for key, value in version["spec"].items()
+                    if value is not None and comparable(former.get(key)) != comparable(value)]
+        conflicts = [key for key in proposed if former.get(key) is not None]
+        expected_version = current["version"] if current else 0
         if not args.apply:
-            ok({"projectId": project, "candidates": proposed, "existing": [key for key in version["spec"] if key not in proposed]})
-        if not args.source_commit:
-            die("确认提取时请提供写入框架材料的完整 Git 提交")
+            ok({"projectId": project, "candidates": proposed, "conflicts": conflicts,
+                "sourceVersion": version["version"], "expectedVersion": expected_version,
+                "existing": [key for key in version["spec"] if key not in proposed]})
+        resolutions = {}
+        for value in args.resolve:
+            key, _, choice = value.partition("=")
+            if key not in conflicts or choice not in ("keep", "adopt") or key in resolutions:
+                die("请按每个冲突项指定 --resolve <类别>=keep 或 --resolve <类别>=adopt")
+            resolutions[key] = choice
+        if (resolutions or args.expected_version is not None) and (args.version is None or args.expected_version is None):
+            die("请按候选预览填写 --version 和 --expected-version")
         command.update(type="framework.extract", frameworkId=args.into, version=version["version"], keys=args.apply,
-                       sourceCommit=args.source_commit, expectedVersion=framework["versions"][-1]["version"] if framework else 0)
+                       expectedVersion=expected_version if args.expected_version is None else args.expected_version)
+        if resolutions:
+            command["resolutions"] = resolutions
+        if args.source_commit:
+            command["sourceCommit"] = args.source_commit
         if args.source_path:
             command["sourcePath"] = args.source_path
         if args.title:
@@ -4733,21 +5277,92 @@ def cmd_design_workspace(args: argparse.Namespace) -> None:
     ok(send(command))
 
 
+def cmd_design_preview(args: argparse.Namespace) -> None:
+    from design_preview import serve
+    if not 0 <= args.port <= 65535:
+        die("端口须为 0–65535")
+    try:
+        serve(args.dir, args.screen, args.theme, args.port)
+    except (OSError, ValueError, TypeError, KeyError) as error:
+        die(str(error) if type(error) is ValueError else "无法读取或启动本机预览，请检查稿件目录及监听端口")
+
+
 def _register_design_parser(sub: Any) -> None:
     design = sub.add_parser("design", help="设计稿件、版本、评论与做法验收").add_subparsers(dest="design_action", required=True)
+    preview = design.add_parser("preview", help="在本机按 CDS 真实宿主预览原型")
+    preview.set_defaults(func=cmd_design_preview)
+    preview.add_argument("--dir", required=True, help="含 design.json 的稿件目录")
+    preview.add_argument("--screen", help="画面编号，默认第一张")
+    preview.add_argument("--theme", choices=("light", "dark"), default="light")
+    preview.add_argument("--port", type=int, default=0, help="环回端口，默认自动选择")
     framework = sub.add_parser("framework", help="项目设计框架").add_subparsers(dest="design_action", required=True)
-    for routes, actions in ((design, ("intake", "publish", "list", "reviewers", "request-review", "comments", "diff", "accept", "record", "result", "freeze", "sign", "scaffold", "extract")),
-                            (framework, ("show", "list", "import"))):
+    for routes, actions in ((design, ("intake", "delivery", "handoff", "brief-reply", "brief-claim", "brief-release", "feedback", "inbox", "feedback-assignees", "feedback-create", "feedback-reply", "feedback-stage", "feedback-resolve", "attach-evidence", "publish", "list", "reviewers", "request-review", "comments", "diff", "accept", "record", "visual", "capture", "recheck", "flow", "smoke", "coverage", "regress", "known-create", "result", "freeze", "unfreeze", "start-upgrade", "switch-upgrade", "cancel-upgrade", "bind", "sign", "scaffold", "extract", "enable-method", "disable-method")),
+                            (framework, ("show", "list", "publish", "import"))):
         for action in actions:
-            parser = routes.add_parser(action)
+            parser = routes.add_parser(action, help="发布项目框架版本" if action == "publish" and routes is framework else None)
             parser.set_defaults(func=cmd_design_workspace)
             parser.add_argument("--project", help="默认使用当前仓库绑定的项目")
+            parser.add_argument("--host", help="使用 --workspace-credential 时核对已绑定的 CDS 主机")
             parser.add_argument("--as-user", help="由 CDS 成员在交互终端登录后执行")
-            if action not in ("intake", "list", "publish", "reviewers", "scaffold"):
+            if action not in ("intake", "list", "publish", "reviewers", "scaffold", "inbox", "feedback-assignees") or (routes is framework and action == "publish"):
                 parser.add_argument("id")
-            if action in ("publish", "request-review", "accept", "record", "freeze", "sign", "extract", "import"):
+            if action in ("publish", "request-review", "accept", "record", "visual", "capture", "recheck", "flow", "smoke", "coverage", "regress", "known-create", "freeze", "unfreeze", "start-upgrade", "switch-upgrade", "cancel-upgrade", "bind", "sign", "extract", "import"):
                 parser.add_argument("--request-id")
-            if action == "publish":
+            if action in ("handoff", "delivery"):
+                parser.add_argument("--version", required=True, type=int, help="已发布的稿件版本")
+            if action == "delivery":
+                parser.add_argument("--file", help="按固定交付索引回读当版的包内文本路径")
+            if action == "handoff":
+                parser.add_argument("--run", action="store_true", help="启动检查或重试未通过场景，默认只回读")
+                parser.add_argument("--request-id")
+            if action in ("enable-method", "disable-method"):
+                parser.add_argument("--request-id")
+                parser.add_argument("--version", type=int, required=True, help="当前实施基线")
+                parser.add_argument("--method", required=True, help="验收手段编号")
+                if action == "disable-method":
+                    parser.add_argument("--reason", required=True, help="停用理由")
+            if action in ("brief-reply", "brief-claim", "brief-release"):
+                parser.add_argument("--request-id")
+                parser.add_argument("--expected-version", type=int, required=True, help="接入清单中的 planVersion")
+                if action == "brief-reply":
+                    parser.add_argument("--body", required=True, help="对该已交接需求的回复")
+            if action == "feedback":
+                parser.add_argument("--version", type=int, help="按版本查看，仍包括前版未关闭的反馈")
+            if action in ("feedback-create", "feedback-reply", "feedback-resolve", "feedback-stage"):
+                parser.add_argument("--request-id")
+                parser.add_argument("--body", required=True)
+                if action == "feedback-create":
+                    parser.add_argument("--version", type=int, required=True)
+                    parser.add_argument("--category", choices=("reuse", "implementation", "gap", "constraint", "acceptance"), required=True)
+                    parser.add_argument("--title", required=True)
+                    parser.add_argument("--screen")
+                    parser.add_argument("--file-path")
+                    parser.add_argument("--evidence", action="append")
+                    parser.add_argument("--handler-id", help="从 design feedback-assignees 回读的交接方")
+                    parser.add_argument("--confirmer-id", help="智能体发起交接时指定的同项目真人确认人")
+                else:
+                    parser.add_argument("--feedback-id", required=True)
+                if action == "feedback-reply":
+                    parser.add_argument("--revision", type=int, help="由此回复发布的稿件版本")
+                    parser.add_argument("--supplement", action="store_true", help="为旧反馈补写诉求和完成标准")
+                    parser.add_argument("--message-file", help="本次回复的结构化类型字段 JSON")
+                if action == "feedback-resolve":
+                    parser.add_argument("--decision", choices=("close", "reopen"), required=True)
+                if action == "feedback-stage":
+                    parser.add_argument("--action", choices=("take", "deliver", "confirm", "return"), required=True)
+                    parser.add_argument("--expected-stage", choices=("raised", "working", "review", "returned", "done"), required=True)
+                    parser.add_argument("--run")
+                    parser.add_argument("--screen")
+                    parser.add_argument("--slot", choices=("desktop-light", "desktop-dark", "phone-light", "phone-dark"))
+            if action == "attach-evidence":
+                parser.add_argument("--request-id")
+                parser.add_argument("--feedback-id", required=True)
+                parser.add_argument("--title", required=True)
+                parser.add_argument("--file", required=True, help="可附到设计反馈的私有 PNG")
+                parser.add_argument("--version", type=int, help="证据所对应的稿件版本")
+                parser.add_argument("--screen", help="证据所对应的画面编号")
+                parser.add_argument("--slot", choices=("desktop-light", "desktop-dark", "phone-light", "phone-dark"))
+            if action == "publish" and routes is design:
                 parser.add_argument("id", nargs="?")
                 source = parser.add_mutually_exclusive_group(required=True)
                 source.add_argument("--dir")
@@ -4767,37 +5382,63 @@ def _register_design_parser(sub: Any) -> None:
             if action == "comments":
                 parser.add_argument("--open", action="store_true")
             if action == "diff":
-                parser.add_argument("left", type=int)
-                parser.add_argument("right", type=int)
-            if action in ("accept", "extract"):
-                parser.add_argument("--version", type=int)
+                parser.add_argument("left", type=int, nargs="?", help="旧版对比起点")
+                parser.add_argument("right", type=int, nargs="?", help="旧版对比终点")
+                parser.add_argument("--from", dest="from_version", type=int, help="净变化起点")
+                parser.add_argument("--to", dest="to_version", type=int, help="净变化终点")
+            if action in ("accept", "extract", "start-upgrade", "switch-upgrade"):
+                parser.add_argument("--version", type=int, required=action == "switch-upgrade")
             if action == "accept":
-                parser.add_argument("--pr", type=int)
+                target = parser.add_mutually_exclusive_group()
+                target.add_argument("--pr", type=int)
+                target.add_argument("--installed", action="store_true", help="锁定当前主用 CDS 构建，只创建验收运行")
                 parser.add_argument("--commit")
                 parser.add_argument("--start-only", action="store_true", help="只创建验收运行，后续由人工补充证据")
-            if action in ("record", "result", "sign"):
+            if action in ("record", "visual", "capture", "recheck", "flow", "smoke", "coverage", "regress", "result", "sign"):
                 parser.add_argument("--run", required=action != "result")
-            if action == "record":
-                parser.add_argument("--file", required=True)
+            if action in ("record", "visual", "flow", "smoke", "coverage", "regress"):
                 parser.add_argument("--commit", required=True)
-            if action == "freeze":
+            if action in ("record", "visual", "flow", "smoke", "coverage", "regress", "known-create"):
+                parser.add_argument("--file", required=True)
+            if action in ("visual", "capture", "recheck"):
+                parser.add_argument("--screen", required=True, help="稿件画面编号")
+                parser.add_argument("--slot", required=True, choices=("desktop-light", "desktop-dark", "phone-light", "phone-dark"))
+            if action == "visual":
+                parser.add_argument("--implementation", help="当前验收提交的实拍 PNG")
+                parser.add_argument("--path", help="实拍所在预览内的相对地址")
+                parser.add_argument("--reference", help="随稿缺图时补交同版本的对照 PNG")
+            if action in ("freeze", "unfreeze"):
                 parser.add_argument("version", type=int)
+            if action == "bind":
+                parser.add_argument("--version", type=int, required=True, help="实际实施目标版本")
+                parser.add_argument("--file", required=True, help="包含 screenId、path、readySelector 的 JSON 数组")
+            if action in ("freeze", "start-upgrade"):
+                parser.add_argument("--expected-baseline", type=int, help="已读到的实施基线，0 表示没有基线")
+            if action in ("freeze", "switch-upgrade", "cancel-upgrade"):
+                parser.add_argument("--reason", required=action == "cancel-upgrade", help="选择历史版本或取消实施的原因")
+            if action == "cancel-upgrade":
+                parser.add_argument("--upgrade", required=True, help="正在进行的升级编号")
             if action == "scaffold":
                 parser.add_argument("--framework", required=True)
+                parser.add_argument("--framework-version", type=int, help="固定要复用的框架版本")
                 parser.add_argument("--dir", required=True)
                 parser.add_argument("--title", required=True)
+                parser.add_argument("--legacy-template", action="store_true", help="生成供旧工具读取的历史脚手架格式")
             if action == "extract":
                 parser.add_argument("--into", required=True)
                 parser.add_argument("--apply", choices=("tokens", "rules", "components", "skeleton"), action="append")
+                parser.add_argument("--expected-version", type=int, help="候选预览返回的目标框架版本")
+                parser.add_argument("--resolve", action="append", default=[], help="逐项选择，例如 rules=keep 或 tokens=adopt")
                 parser.add_argument("--source-commit")
                 parser.add_argument("--source-path")
                 parser.add_argument("--title")
-            if action == "import":
+            if routes is framework and action in ("publish", "import"):
                 parser.add_argument("--file", required=True)
                 parser.add_argument("--title", required=True)
                 parser.add_argument("--source-commit", required=True)
                 parser.add_argument("--source-path")
                 parser.add_argument("--expected-version", type=int, default=0)
+                parser.add_argument("--note")
 
 
 def cmd_dts(args: argparse.Namespace) -> None:
@@ -5913,7 +6554,7 @@ def cmd_connect(args: argparse.Namespace) -> None:
             die("设计接入需要已存在项目的真实 ID。", code=1)
         try:
             host = _setup_origin(host)
-            summary = _credential_summary(getattr(args, "instance", None))
+            summary = _credential_summary(getattr(args, "instance", None), workspace=getattr(args, "workspace_binding", None))
             known_host = summary["host"] or _connection_context().get("host")
             known_project = summary["projectId"] or _connection_context().get("projectId")
             if (summary["conflicts"] or (known_host and _setup_origin(known_host) != host)
@@ -6104,6 +6745,8 @@ def cmd_connect(args: argparse.Namespace) -> None:
 
     approval_url = host + "/project-list"
     safe_transport = {"follow_redirects": False, "fatal_network_errors": False} if design_access else {}
+    read_or_feedback = design_access in ("read", "feedback")
+    preserve_binding = read_or_feedback or getattr(args, "workspace_credential", False)
     pending_path = ""
     pending: dict[str, Any] = {}
     design_scope = f"design-{design_access}" if design_access else ""
@@ -6126,6 +6769,21 @@ def cmd_connect(args: argparse.Namespace) -> None:
                 die("暂时无法核对当前项目的设计接入清单，请核对项目和服务。", code=2)
             if current_key.startswith(("cdsp_", "cdsu_")):
                 saved_user_cred = current_key
+        workspace_key = str(local.get("projectKey") or local.get("bootstrapKey") or "").strip()
+        if preserve_binding and workspace_key:
+            project_status, project_access = 0, None
+            if current_key == workspace_key:
+                project_status, project_access, _ = _request(
+                    "GET", project_endpoint, timeout=10,
+                    extra_headers={"X-AI-Access-Key": workspace_key}, **safe_transport,
+                )
+            # A dedicated design credential cannot read the ordinary project route.
+            design_only = (project_status == 403 and isinstance(project_access, dict)
+                           and project_access.get("error") == "design_key_scope")
+            if not design_only and project_status not in (401, 404):
+                _restore_auth_env(previous)
+                die("当前工作区已有项目绑定。请保留此绑定，在同一仓库的独立工作区先自检，再申请所需设计权限。",
+                    code=2, extra={"reason": "existing_project_binding"})
         # An old server may silently ignore the field and issue a general grant.
         status, manifest, _ = _request("GET", _design_setup_path(project_id), timeout=10, **safe_transport)
         if status != 200 or not isinstance(manifest, dict) or not _design_setup_supported(manifest, project_id):
@@ -6176,6 +6834,14 @@ def cmd_connect(args: argparse.Namespace) -> None:
     if pending:
         status, body = 201, pending
     else:
+        if read_or_feedback:
+            bundle_status, bundle, _ = _request(
+                "GET", _design_setup_path(project_id, implementation=True), timeout=10, **safe_transport,
+            )
+            # Older servers may not support the implementation selection.
+            if _implementation_bundle_incompatible(bundle_status, bundle):
+                _restore_auth_env(previous)
+                die(_IMPLEMENTATION_BUNDLE_REPAIR, code=2, extra={"reason": "skill_bundle_incompatible"})
         status, body, _ = _request(
             "POST",
             request_path,
@@ -6314,6 +6980,10 @@ def cmd_connect(args: argparse.Namespace) -> None:
         verification_path = "/api/projects"
         auth_scope = "create-project-once"
     else:
+        if preserve_binding and (_read_local_credentials_file() != local or _connection_context() != context):
+            _restore_auth_env(previous)
+            die("等待批准期间当前工作区的项目绑定已变化。请保留此绑定，在独立工作区重新自检。",
+                code=2, extra={"reason": "existing_project_binding"})
         credentials_path = _save_local_credentials(
             host=host,
             project_id=resolved_project_id,
@@ -11014,8 +11684,8 @@ def cmd_update(args: argparse.Namespace) -> None:
     步骤：
       1. 定位当前技能根（cli/cdscli.py 的父父目录）
       2. 下载 tar.gz 到临时目录
-      3. 五个 CDS 技能目录统一备份到当前项目 .cds/skill-backups
-      4. 校验包内五个技能齐全后同步到当前 Agent Skills 根
+      3. 随包发布的 CDS 技能目录统一备份到当前项目 .cds/skill-backups
+      4. 校验包内六个技能齐全后同步到当前 Agent Skills 根
       5. 用户自定义的非 tracked 文件（如用户本地脚本）保留不动
 
     不动：项目凭据 / shell profile / 系统环境变量
@@ -11032,7 +11702,7 @@ def cmd_update(args: argparse.Namespace) -> None:
         die(f"cdscli.py 不在期望的 <skills>/cds/cli/ 位置（实际: {cli_path}）。"
             f"请用 Dashboard 的 (zip) 按钮重新下载完整包。", code=1)
     skills_root = os.path.dirname(skill_root)
-    bundle_skills = ["cds", "cds-project-scan", "cds-deploy-pipeline", "cds-release", "preview-url"]
+    bundle_skills = list(CDS_SKILLS)
 
     # 1. 下载
     url = _cds_base() + "/api/export-skill"
@@ -11075,7 +11745,7 @@ def cmd_update(args: argparse.Namespace) -> None:
                 safe_members.append(m)
             tar.extractall(tmp_dir, members=safe_members)
 
-        # 4. 找到解压内的通用 skills 根并校验五个目录齐全。
+        # 4. 找到解压内的通用 skills 根并校验技能目录齐全。
         src_skills_dir = None
         for root, dirs, _files in os.walk(tmp_dir):
             if os.path.basename(root) != "skills":
@@ -11084,10 +11754,10 @@ def cmd_update(args: argparse.Namespace) -> None:
                 src_skills_dir = root
                 break
         if not src_skills_dir:
-            die("tar.gz 内找不到完整的五技能包。升级失败（已保留备份）。",
+            die("tar.gz 内找不到完整的技能包（六个技能）。升级失败（已保留备份）。",
                 code=3, extra={"backupAt": bak_root})
 
-        # 5. 用内容同步：五个技能统一更新，保留用户自定义的额外文件。
+        # 5. 用内容同步：六个技能统一更新，保留用户自定义的额外文件。
         replaced_files: list[str] = []
         for skill_name in bundle_skills:
             src_skill_dir = os.path.join(src_skills_dir, skill_name)
@@ -11108,7 +11778,7 @@ def cmd_update(args: argparse.Namespace) -> None:
                 if os.path.isdir(backup_dir):
                     shutil.copytree(backup_dir, target_dir)
         except Exception as rollback_err:
-            die(f"升级失败且回滚也失败！请从 {bak_root} 恢复五个技能目录 "
+            die(f"升级失败且回滚也失败！请从 {bak_root} 恢复六个技能目录 "
                 f"（原错: {e}; 回滚错: {rollback_err}）", code=3)
         die(f"升级失败，已自动回滚: {e}", code=3)
     finally:
@@ -12234,6 +12904,8 @@ def _build_parser() -> argparse.ArgumentParser:
     p.add_argument("--trace", help="链路 ID (默认随机 8 hex)")
     p.add_argument("--version", action="version", version=f"cdscli {VERSION}")
     p.add_argument("--instance", help="仅本次命令使用指定 CDS 节点；已注册集群成员复用统一授权")
+    p.add_argument("--workspace-credential", action="store_true",
+                   help="项目自检或设计操作使用当前工作区保存的授权，忽略进程传入的凭据")
     sub = p.add_subparsers(dest="cmd", required=True)
     release_targets = sub.add_parser("release-target", help="Agent 接入发布环境，供分支卡片选择").add_subparsers(dest="release_target_cmd", required=True)
     for command, handler in (("list", cmd_release_target_list), ("register", cmd_release_target_register)):
@@ -12855,6 +13527,16 @@ def _build_parser() -> argparse.ArgumentParser:
     sm.add_argument("id", help="branchId")
     sm.set_defaults(func=cmd_smoke)
 
+    account = sub.add_parser("account", help="提交及回读已授权项目范围的账号操作提案").add_subparsers(dest="account_action", required=True)
+    propose = account.add_parser("propose", help="登记待系统所有者逐次确认的请求")
+    propose.add_argument("action", choices=["reset-password", "disable-user", "revoke-sessions"])
+    propose.add_argument("--target", required=True, help="当前授权项目中成员的 CDS 账号编号")
+    propose.add_argument("--reason", required=True, help="变更原因，不包含任何凭据")
+    propose.set_defaults(func=cmd_account_proposal)
+    receipt = account.add_parser("receipt", help="回读由当前设备发起的提案")
+    receipt.add_argument("request_id", help="服务端申请编号")
+    receipt.set_defaults(func=cmd_account_proposal)
+
     ident = sub.add_parser("identity", help="身份层：用户级凭证 / 我是谁 / 凭据自愈").add_subparsers(dest="sub", required=True)
     isave = ident.add_parser("save", help="保存用户级凭证到用户目录（跟着人走，不跟着仓库走）")
     # 明文**不走命令行参数**：argv 对同机任何进程可见，还会留在 shell 历史里。
@@ -12945,6 +13627,28 @@ def cmd_identity_save(args: argparse.Namespace) -> None:
     ok({"host": host, "path": path}, note=f"用户级凭证已保存到 {path}（0600，不进仓库）")
 
 
+def cmd_account_proposal(args: argparse.Namespace) -> None:
+    credential = _load_user_credential(_cds_base())
+    if not credential.startswith("cdsu_"):
+        die("当前实例暂无设备授权。请通过 CDS 设备接入，获得账号提案权限。", code=2)
+        return
+    if args.account_action == "propose":
+        method, endpoint = "POST", "/api/auth/account-proposals"
+        body = {"action": args.action, "targetId": args.target.strip(), "reason": args.reason.strip()}
+    else:
+        if not re.fullmatch(r"[a-f0-9]{64}", args.request_id):
+            die("申请编号无效，请使用服务端回执。", code=2)
+            return
+        method, endpoint = "GET", f"/api/auth/account-proposals/{args.request_id}"
+        body = None
+    status, response, _ = _request(method, endpoint, body, extra_headers={"X-AI-Access-Key": credential},
+                                   fatal_network_errors=False, follow_redirects=False)
+    if status not in (200, 201):
+        error_code = response.get("code") if isinstance(response, dict) else None
+        die(f"账号提案请求失败（HTTP {status}）", code=2, extra={"serverCode": error_code})
+        return
+    ok(response, note="账号操作提案回执")
+
 def cmd_identity_whoami(args: argparse.Namespace) -> None:
     """我是谁 / 我对哪些项目有授权。"""
     host = os.environ.get("CDS_HOST", "").strip() or _default_user_credential_host()
@@ -13030,10 +13734,49 @@ def cmd_identity_heal(args: argparse.Namespace) -> None:
                     f"（授权来源：{'创建' if result.get('grantOrigin') == 'created' else '批准'}）")
 
 
+def _bind_workspace_credential(args: argparse.Namespace) -> dict[str, Any]:
+    def fail(stage: str, reason: str, message: str) -> None:
+        if args.func is cmd_setup_check:
+            _fail_setup_check([], stage, reason, message)
+        die(message, code=2, extra={"reason": reason})
+
+    connecting = args.func is cmd_connect
+    local = _read_local_credentials_file()
+    pending = _read_instance_private("design-approval.json", {}) if connecting else {}
+
+    expected_host = getattr(args, "host", None)
+    expected_project = getattr(args, "project", None)
+    try:
+        expected_host = _setup_origin(expected_host) if expected_host is not None else None
+        host = _setup_origin(local["host"]) if local.get("host") else None
+        pending_host = _setup_origin(pending["host"]) if pending.get("host") else None
+    except (AttributeError, TypeError, ValueError):
+        fail("host", "invalid_host", "请核对接入页面指定的 CDS 地址和工作区保存的主机。")
+        return {}
+    project = str(local.get("projectId") or "").strip()
+    project_key = str(local.get("projectKey") or "").strip()
+    if expected_host and any(bound and expected_host != bound for bound in (host, pending_host)):
+        fail("host", "host_mismatch", "命令指定的主机与工作区绑定不同，请在目标主机的工作区重试。")
+    if expected_project is not None and any(bound and expected_project.strip() != bound for bound in (project, pending.get("projectId"))):
+        fail("project", "project_mismatch", "命令指定的项目与工作区绑定不同，请在目标项目的工作区重试。")
+    if pending and pending.get("designAccess") != args.design_access:
+        fail("credentials", "design_scope_mismatch", "当前工作区已有其他设计范围的申请，请用原接入命令继续领取。")
+    if not (host and project and project_key.startswith("cdsp_")):
+        if not connecting or local or os.path.lexists(_credentials_path()):
+            fail("credentials", "missing_workspace_credential",
+                 "当前工作区没有完整的项目凭据。若已有环境来源的设计授权，用默认 CLI 自检并复用。也可以在原工作区继续领取授权。")
+    for field in _EXPLICIT_CREDENTIAL_ENV:
+        os.environ.pop(field, None)
+    if host:
+        os.environ["CDS_HOST"] = host
+        os.environ["CDS_PROJECT_ID"] = project
+        os.environ["CDS_PROJECT_KEY"] = project_key
+    return local
+
+
 def main(argv: list[str] | None = None) -> None:
     global _TRACE_ID, _HUMAN
     _LOAD_NOTICES.clear()
-    _load_local_credentials()
     parser = _build_parser()
     args = parser.parse_args(argv)
     _TRACE_ID = args.trace or secrets.token_hex(4)
@@ -13046,23 +13789,40 @@ def main(argv: list[str] | None = None) -> None:
     # Discovery and connection must work even if the selected host is unavailable or unconfigured.
     if args.cmd in ("instance", "connect") and args.instance:
         parser.error("接入请用 instance connect <实例ID> 或 connect --host <站点>，不与全局 --instance 混用")
-    if args.cmd == "instance" and args.instance_cmd in ("sync", "recommend"):
-        selected = _read_instance_private("active-instance.json", {}).get("id")
-        if selected:
-            _apply_instance(_instance_entry(selected), require_project=False)
-    if args.cmd not in ("instance", "connect"):
-        selected = args.instance or (None if workspace_connection else _read_instance_private("active-instance.json", {}).get("id"))
-        if selected:
-            entry = _instance_entry(selected)
-            _apply_instance(entry, require_project=False)
-            if args.instance:
-                # Scoped selection must prove project identity before any existing command can mutate.
-                _check_instance(entry)
-            # Auth inspection reflects the selected host, not a superseded inherited env.
-            for key in _EXPLICIT_CREDENTIAL_ENV:
-                _EXPLICIT_CREDENTIAL_ENV[key] = os.environ.get(key, "")
-    _deployment_load_preflight(func)
+    previous = None
+    if args.workspace_credential:
+        if args.instance:
+            parser.error("--workspace-credential 使用当前工作区绑定，不能同时指定其他 --instance")
+        if not ((func is cmd_setup_check and args.project is not None)
+                or (func is cmd_connect and args.design_access)
+                or (func is cmd_design_workspace and not args.as_user)):
+            parser.error("--workspace-credential 用于项目接入自检、设计接入或使用项目凭据的设计操作")
+        previous = {key: os.environ.get(key) for key in _EXPLICIT_CREDENTIAL_ENV}
+        args.workspace_binding = _bind_workspace_credential(args)
+    else:
+        if func is cmd_design_preview:
+            func(args)
+            return
+        if func is cmd_design_workspace and args.host is not None:
+            parser.error("设计操作的 --host 须与 --workspace-credential 一起使用")
+        _load_local_credentials()
+        if args.cmd == "instance" and args.instance_cmd in ("sync", "recommend"):
+            selected = _read_instance_private("active-instance.json", {}).get("id")
+            if selected:
+                _apply_instance(_instance_entry(selected), require_project=False)
+        if args.cmd not in ("instance", "connect"):
+            selected = args.instance or (None if workspace_connection else _read_instance_private("active-instance.json", {}).get("id"))
+            if selected:
+                entry = _instance_entry(selected)
+                _apply_instance(entry, require_project=False)
+                if args.instance:
+                    # Scoped selection must prove project identity before any existing command can mutate.
+                    _check_instance(entry)
+                # Auth inspection reflects the selected host, not a superseded inherited env.
+                for key in _EXPLICIT_CREDENTIAL_ENV:
+                    _EXPLICIT_CREDENTIAL_ENV[key] = os.environ.get(key, "")
     try:
+        _deployment_load_preflight(func)
         func(args)
     except SystemExit as exc:
         if workspace_connection and not args.instance and exc.code in (None, 0):
@@ -13070,6 +13830,9 @@ def main(argv: list[str] | None = None) -> None:
             # instance choice must not override that newly reported connection.
             _private_instance_file("active-instance.json").unlink(missing_ok=True)
         raise
+    finally:
+        if previous is not None:
+            _restore_auth_env(previous)
 
 
 if __name__ == "__main__":

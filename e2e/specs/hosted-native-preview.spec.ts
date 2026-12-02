@@ -7,6 +7,11 @@ import { dirname, join } from 'node:path';
 let directory: string;
 let origin: string;
 let entry: string;
+const annotationImageUrl = 'https://hosting.example/qa-tall-annotation.svg';
+const serveTallAnnotationImage = (page: Page) => page.route(annotationImageUrl, route => route.fulfill({
+  contentType: 'image/svg+xml',
+  body: '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="420"><rect width="200" height="420" fill="steelblue"/></svg>',
+}));
 const files: Record<string, string> = {
   'index.html': `<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="./style.css"></head><body>
     <h1>原地址运行验证</h1><input aria-label="保留输入"><button id="state">更新地址</button>
@@ -54,9 +59,18 @@ test.beforeAll(async ({}, testInfo) => {
 test.afterAll(async () => { if (directory) await rm(directory, { recursive: true, force: true }); });
 test.use({ trace: 'off', video: 'off' });
 
+async function signInForPreview(page: Page) {
+  await page.addInitScript(() => localStorage.setItem('prd-admin-auth', JSON.stringify({
+    state: { isAuthenticated: true, user: { userId: 'qa-preview-user', username: 'qa-preview-user', displayName: '预览验收用户', role: 'ADMIN' },
+      token: 'qa-preview-token', refreshToken: 'qa-preview-refresh', sessionKey: 'qa-preview-session',
+      permissions: ['access', 'web-pages.read'], permissionsLoaded: true, isRoot: false,
+      menuCatalog: [], menuCatalogLoaded: true, cdnBaseUrl: '', permFingerprint: 'qa-preview' }, version: 0,
+  })));
+}
+
 for (const width of [1440, 900, 390]) test(`${width}px 合集两份工具栏只打开一个历史阅读上下文`, async ({ page }) => {
   await page.setViewportSize({ width, height: 900 });
-  const site = { id: 'collection-doc', title: '合集唯一预览样例', siteUrl: entry, entryFile: 'index.html', contentShape: 'self-contained-html', canEdit: false, canShare: true };
+  const site = { id: 'collection-doc', title: '合集唯一预览样例', siteUrl: entry, entryFile: 'index.html', contentShape: 'self-contained-html', showVersionHistory: true, versionNumber: 2, canEdit: false, canShare: true };
   const current = { id: 'cv2', siteId: site.id, versionLabel: 'V2', contentVersionKey: '20000', isCurrent: true, canPreview: true, siteUrl: entry, entryFile: 'index.html', contentShape: 'self-contained-html' };
   const old = { ...current, id: 'cv1', versionLabel: 'V1', contentVersionKey: '10000', isCurrent: false };
   let previews = 0;
@@ -64,7 +78,8 @@ for (const width of [1440, 900, 390]) test(`${width}px 合集两份工具栏只�
     const path = new URL(route.request().url()).pathname;
     if (path.endsWith('/annotation-runtime.js')) { await route.fulfill({ contentType: 'text/javascript', body: await readFile(new URL('../../prd-api/src/PrdAgent.Infrastructure/Services/Assets/hostedAnnotations.js', import.meta.url), 'utf8') }); return; }
     let data: unknown = {};
-    if (path.endsWith('/shares/view/qa-collection/collection')) data = { collection: { id: 'qa-collection', name: '单一历史预览', description: '', siteIds: [site.id], mainSiteId: site.id, sections: [], version: 1 }, items: [site], canManage: false };
+    if (path.endsWith('/shares/view/qa-collection/collection') || path === '/api/web-pages/collections/qa-collection') data = { collection: { id: 'qa-collection', name: '单一历史预览', description: '', siteIds: [site.id], mainSiteId: site.id, sections: [], version: 1 }, items: [site], canManage: false };
+    else if (path === '/api/authz/me') data = { effectivePermissions: ['access', 'web-pages.read'], menuCatalog: [], isRoot: false };
     else if (path.endsWith('/content')) data = { html: '<h1>合集当前正文</h1><p>当前阅读上下文。</p>' };
     else if (path.endsWith('/comments')) data = { comments: [], commentsEnabled: true, canComment: false };
     else if (path.endsWith('/revisions')) data = [current, old];
@@ -72,6 +87,7 @@ for (const width of [1440, 900, 390]) test(`${width}px 合集两份工具栏只�
     await route.fulfill({ json: { success: true, data, error: null } });
   });
   await page.goto('/s/collection/qa-collection');
+  if (width <= 700) await expect(page.locator('.hc-primary-mobile-meta')).toHaveText(/^v2 · \d+ 分钟$/);
   await page.getByRole('button', { name: '从主文档开始阅读', exact: true }).click();
   if (width <= 700) await page.locator('[data-tool="notes"]').click();
   await page.getByRole('button', { name: '网页版本：V2', exact: true }).filter({ visible: true }).click();
@@ -96,12 +112,26 @@ for (const width of [1440, 900, 390]) test(`${width}px 合集两份工具栏只�
     await expect(page.getByRole('dialog', { name: '合集阅读面板', exact: true })).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(page.getByRole('dialog', { name: '合集阅读面板', exact: true })).toHaveCount(0);
+    site.showVersionHistory = false;
+    await page.goto('/s/collection/qa-collection');
+    await expect(page.locator('.hc-primary-mobile-meta')).toHaveText(/^\d+ 分钟$/);
+    await page.getByRole('button', { name: '从主文档开始阅读', exact: true }).click();
+    await page.locator('[data-tool="notes"]').click();
+    await expect(page.getByRole('button', { name: '替换内容', exact: true })).toHaveCount(0);
+    site.canEdit = true;
+    await signInForPreview(page);
+    await page.goto('/web-pages/collections/qa-collection');
+    await page.getByRole('button', { name: '从主文档开始阅读', exact: true }).click();
+    await page.locator('[data-tool="notes"]').click();
+    const tools = page.getByRole('dialog', { name: '合集阅读面板', exact: true });
+    await expect(tools.getByRole('button', { name: /^网页版本：/ })).toHaveCount(0);
+    await expect(tools.getByRole('button', { name: '替换内容', exact: true })).toBeEnabled();
   } else await page.getByRole('dialog', { name: 'V1 · 版本预览', exact: true }).getByRole('button', { name: '关闭', exact: true }).click();
   if (width > 700) await expect(page.getByRole('button', { name: '网页版本：V2', exact: true }).filter({ visible: true })).toBeFocused();
 });
 
 async function serve(page: Page, options: { shape?: string; wrapper?: string; html?: string; staleArchiveShape?: boolean;
-  pdfFilePaths?: string[]; requiresPreviewBridge?: boolean; sameOrigin?: boolean; nativeHtml?: string; modal?: boolean; inlineHistory?: boolean; extraHistory?: boolean; unarchivedHistory?: boolean; multiFileHistory?: boolean; metadataLag?: boolean; ask?: boolean; noPublicAssetUrl?: boolean } = {}) {
+  pdfFilePaths?: string[]; requiresPreviewBridge?: boolean; sameOrigin?: boolean; nativeHtml?: string; modal?: boolean; inlineHistory?: boolean; extraHistory?: boolean; unarchivedHistory?: boolean; multiFileHistory?: boolean; metadataLag?: boolean; ask?: boolean; noPublicAssetUrl?: boolean; versionSettings?: boolean } = {}) {
   const requests: string[] = [];
   let contentRequests = 0;
   let listRequests = 0;
@@ -116,6 +146,7 @@ async function serve(page: Page, options: { shape?: string; wrapper?: string; ht
     contentShape: options.shape, wrappedAssetType: options.wrapper,
     pdfFilePaths: options.pdfFilePaths, requiresPreviewBridge: options.requiresPreviewBridge,
     totalSize: 3000, entrySize: 600, fileCount: 10, viewerCanEdit: !!options.inlineHistory,
+    showVersionHistory: options.versionSettings ? undefined : true,
     ownerUserId: 'qa-preview-user', files: [], tags: [], folder: '', sourceType: 'upload',
     createdAt: '2026-11-03T00:00:00Z', updatedAt: '2026-11-03T00:00:00Z', askEnabled: false,
   };
@@ -147,6 +178,16 @@ async function serve(page: Page, options: { shape?: string; wrapper?: string; ht
     } else if (path === '/api/web-pages') {
       listRequests++;
       data = { items: [site], total: 1, activity: { [site.id]: { editCount: listRequests, isNew: false } } };
+    } else if (path === '/api/web-pages/qa-native' && options.versionSettings) {
+      if (route.request().method() === 'PUT') {
+        const patch = route.request().postDataJSON();
+        expect(patch).toEqual({ showVersionHistory: !site.showVersionHistory });
+        site.showVersionHistory = patch.showVersionHistory;
+      }
+      data = site;
+    } else if (path === '/api/web-pages/qa-native/reupload' && options.versionSettings) {
+      expect(route.request().postData()).toContain('<h1>替换正文</h1>');
+      data = site;
     } else if (path === '/api/changelog/current-week') {
       data = { weekStart: '2026-11-02', weekEnd: '2026-11-08', fetchedAt: site.createdAt,
         dataSourceAvailable: true, source: 'local', totalDays: 0, totalEntries: 0,
@@ -161,12 +202,16 @@ async function serve(page: Page, options: { shape?: string; wrapper?: string; ht
       data = { siteId: site.id, commentsEnabled: true, canComment: !!options.inlineHistory, comments: [
         ...(options.extraHistory || options.unarchivedHistory ? [{
           id: 'inline-history-note', revisionId: inlineVersion.id, contentVersion: inlineVersion.contentVersionKey,
-          authorName: '复验作者', content: '旧版意见与正文同时可读', createdAt: '2026-11-02T00:00:00Z',
+          authorName: '复验作者', content: '**旧版意见与正文同时可读**', createdAt: '2026-11-02T00:00:00Z',
           anchor: options.extraHistory ? {
             kind: 'element', selector: '#old-heading', pagePath: new URL(siteEntry).pathname, tagName: 'h1',
             text: '仅保留 HTML 的旧版正文', elementText: '仅保留 HTML 的旧版正文', prefix: '', suffix: '',
             contentVersion: inlineVersion.contentVersionKey,
           } : null,
+        }] : []),
+        ...(options.extraHistory ? [{
+          id: 'inline-history-reply', parentId: 'inline-history-note', revisionId: inlineVersion.id, contentVersion: inlineVersion.contentVersionKey,
+          authorName: '复验作者', content: `- \`旧版回复\`\n\n![历史批注图片](${annotationImageUrl})`, createdAt: '2026-11-02T01:00:00Z',
         }] : []),
         ...(options.unarchivedHistory ? [{
           id: 'unarchived-history-note', revisionId: olderVersion.id, contentVersion: olderVersion.contentVersionKey,
@@ -183,14 +228,7 @@ async function serve(page: Page, options: { shape?: string; wrapper?: string; ht
     }
     await route.fulfill({ json: { success: true, data, error: null } });
   });
-  if (options.modal || options.inlineHistory) {
-    await page.addInitScript(() => localStorage.setItem('prd-admin-auth', JSON.stringify({
-      state: { isAuthenticated: true, user: { userId: 'qa-preview-user', username: 'qa-preview-user', displayName: '预览验收用户', role: 'ADMIN' },
-        token: 'qa-preview-token', refreshToken: 'qa-preview-refresh', sessionKey: 'qa-preview-session',
-        permissions: ['access', 'web-pages.read'], permissionsLoaded: true, isRoot: false,
-        menuCatalog: [], menuCatalogLoaded: true, cdnBaseUrl: '', permFingerprint: 'qa-preview' }, version: 0,
-    })));
-  }
+  if (options.modal || options.inlineHistory) await signInForPreview(page);
   if (options.modal) {
     await page.goto('/web-pages');
     const card = page.locator('[data-tour-id="webpages-card"]').filter({ hasText: site.title });
@@ -215,11 +253,53 @@ async function serve(page: Page, options: { shape?: string; wrapper?: string; ht
   return { releaseVersions, requests, contentRequests: () => contentRequests, listRequests: () => listRequests, frame: preview.contentFrame(), preview };
 }
 
+test('网页设置默认隐藏版本切换，开关可反复保存并看到原有历史版', async ({ page }) => {
+  await serve(page, { modal: true, inlineHistory: true, shape: 'self-contained-html', versionSettings: true });
+  const reader = page.getByRole('dialog', { name: '临时预览测试', exact: true });
+  const version = reader.getByRole('button', { name: '网页版本：V2', exact: true });
+  await expect(version).toHaveCount(0);
+  const replace = reader.getByRole('button', { name: '替换内容', exact: true });
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), replace.click()]);
+  const uploaded = page.waitForResponse(response => response.url().endsWith('/api/web-pages/qa-native/reupload') && response.request().method() === 'POST');
+  await chooser.setFiles({ name: '替换.html', mimeType: 'text/html', buffer: Buffer.from('<h1>替换正文</h1>') });
+  expect((await uploaded).ok()).toBe(true);
+  await expect(replace).toBeEnabled();
+  await expect(version).toHaveCount(0);
+
+  async function setHistory(enabled: boolean) {
+    await reader.getByRole('button', { name: '更多', exact: true }).click();
+    await reader.getByRole('menuitem', { name: '设置', exact: true }).click();
+    const settings = page.getByRole('dialog', { name: '设置', exact: true });
+    const toggle = settings.getByRole('switch', { name: '显示历史版本' });
+    await expect(toggle).toHaveAttribute('aria-checked', String(!enabled));
+    await toggle.click();
+    await settings.getByRole('button', { name: '保存网页信息' }).click();
+    await expect(settings.getByRole('status')).toHaveText('网页信息已保存');
+    await settings.getByRole('button', { name: '关闭', exact: true }).last().click();
+  }
+
+  await setHistory(true);
+  await expect(version).toBeVisible();
+  await expect(replace).toHaveCount(0);
+  await version.click();
+  const history = page.getByRole('dialog', { name: '历史版本', exact: true });
+  await expect(history.frameLocator('iframe').getByText('仅保留 HTML 的旧版正文', { exact: true })).toBeVisible();
+  await history.getByRole('button', { name: '关闭历史版本' }).click();
+  await setHistory(false);
+  await expect(version).toHaveCount(0);
+  await expect(replace).toBeEnabled();
+  await setHistory(true);
+  await expect(version).toBeVisible();
+  await version.click();
+  await expect(history.frameLocator('iframe').getByText('仅保留 HTML 的旧版正文', { exact: true })).toBeVisible();
+});
+
 for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
   test.describe(`托管对抗样本 ${viewport.width}px`, () => {
     test.use({ viewport });
 
     test('在同一个历史小窗切换快照，清除上一版的恢复确认并保留当前正文', async ({ page }) => {
+      await serveTallAnnotationImage(page);
       const { frame } = await serve(page, { modal: true, inlineHistory: true, extraHistory: true, shape: 'self-contained-html', html: '<h1>当前版正文</h1><input aria-label="当前页草稿"><div style="height:1800px"></div>' });
       const liveInput = frame.getByRole('textbox', { name: '当前页草稿' });
       await liveInput.fill('切回时保留原输入');
@@ -229,7 +309,13 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       await version.click();
       const first = page.getByRole('dialog', { name: '历史版本', exact: true });
       await expect(first.frameLocator('iframe').getByRole('heading', { name: '仅保留 HTML 的旧版正文' })).toBeVisible();
-      await expect(first.getByText(/旧版意见与正文同时可读/)).toBeVisible();
+      await expect(first.locator('strong').filter({ hasText: /^旧版意见与正文同时可读$/ })).toBeVisible();
+      await first.getByRole('button', { name: '1 条回复', exact: true }).click();
+      await expect(first.locator('li code').filter({ hasText: /^旧版回复$/ })).toBeVisible();
+      const historyImage = first.getByRole('img', { name: '历史批注图片' });
+      await historyImage.scrollIntoViewIfNeeded();
+      await expect(historyImage).toHaveJSProperty('naturalHeight', 420);
+      await expect.poll(async () => (await historyImage.boundingBox())?.height ?? Infinity).toBeLessThanOrEqual(300);
       const documentBox = await first.locator('iframe').boundingBox();
       const commentsBox = await first.getByRole('region', { name: 'V1 的意见' }).boundingBox();
       expect(documentBox && commentsBox && (documentBox.x + documentBox.width <= commentsBox.x + 1 || documentBox.y + documentBox.height <= commentsBox.y + 1)).toBeTruthy();
@@ -577,20 +663,20 @@ test.describe('长文批注连续跟随与菜单外点', () => {
   const title = '长文批注跟随样例';
   const content = '这是一条需要保留完整内容的长意见。'.repeat(3000);
   const html = `<!doctype html><html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{margin:0;font:16px/1.7 system-ui}main{padding:32px}p{margin:12px 0}</style><main><h1>${title}</h1><p id="note-one">定位段落一</p><p id="note-two">定位段落二</p>${'<p>长文压力段落，滚动时不应遍历全部正文寻找位置。</p>'.repeat(10000)}</main></html>`;
-  async function open(page: Page, denseCount = 0, compactRange = false, authors?: string[], withDiscussionReply = false) {
+  async function open(page: Page, denseCount = 0, compactRange = false, authors?: string[], discussionFixture?: 'avatars' | 'markdown' | 'image') {
     const sourceHtml = compactRange
       ? '<meta name="viewport" content="width=device-width,initial-scale=1"><p id="note-one" style="margin:22px 42px 0 16px;font:16px/20px sans-serif">上一行' + '文字'.repeat(8) + '<br>批注目标' + '继续'.repeat(7) + '</p>'
       : html;
-    const site = { id: 'qa-follow', title, siteUrl: 'https://hosting.example/sites/qa-follow/index.html?v=20000', entryFile: 'index.html', contentShape: 'self-contained-html', viewerCanEdit: false, totalSize: sourceHtml.length, fileCount: 1, files: [], tags: [] };
+    const site = { id: 'qa-follow', title, siteUrl: 'https://hosting.example/sites/qa-follow/index.html?v=20000', entryFile: 'index.html', contentShape: 'self-contained-html', showVersionHistory: true, viewerCanEdit: false, totalSize: sourceHtml.length, fileCount: 1, files: [], tags: [] };
     const version = { id: 'v2', siteId: site.id, versionLabel: 'V2', contentVersionKey: '20000', isCurrent: true, canPreview: true, entryFile: site.entryFile, siteUrl: site.siteUrl, contentShape: site.contentShape };
     const names = denseCount ? ['one', ...Array.from({ length: denseCount - 1 }, (_, index) => 'dense-' + index)] : ['one', 'two'];
     const comments = names.map((name, index) => ({ id: name, siteId: site.id, revisionId: 'v2', contentVersion: '20000',
       authorUserId: authors?.[index], authorName: authors?.[index] ?? '复验作者', content, createdAt: new Date(Date.UTC(2026, 10, 17, 0, index)).toISOString(),
       anchor: { kind: compactRange ? 'text' : 'element', pagePath: '/sites/qa-follow/index.html', selector: '#note-' + (denseCount ? 'one' : name), tagName: 'p', text: compactRange ? '批注目标' : '定位段落' + (index + 1), elementText: '定位段落' + (index + 1), prefix: '', suffix: '', contentVersion: '20000' } }));
-    const messages = withDiscussionReply ? [
-      { ...comments[0], isResolved: true, authorAvatarUrl: '/avatars/comment-character.webp' },
-      ...comments.slice(1),
-      { ...comments[1], id: 'reply', parentId: comments[1].id, anchor: null, authorName: 'AI 助手', isAi: true },
+    const messages = discussionFixture ? [
+      { ...comments[0], isResolved: discussionFixture === 'avatars', authorAvatarUrl: discussionFixture === 'avatars' ? '/avatars/comment-character.webp' : undefined },
+      { ...comments[1], content: discussionFixture === 'image' ? `![高图批注](${annotationImageUrl})` : '**批注重点**\n\n- [参考资料](https://example.com)\n- 核对记录' },
+      { ...comments[1], id: 'reply', parentId: comments[1].id, anchor: null, authorName: 'AI 助手', isAi: true, content: '已核对 `状态`' },
     ] : comments;
     await page.route('**/api/**', async route => {
       const path = new URL(route.request().url()).pathname;
@@ -617,7 +703,9 @@ test.describe('长文批注连续跟随与菜单外点', () => {
         await expect(page.locator('.annotation-chat-bubble')).toHaveCount(0);
         await discussion.click();
       }
-      await expect(page.locator('.annotation-chat-bubble')).toHaveCount(comments.length);
+      if (page.viewportSize()!.width < 820 && comments.length >= 4) {
+        await expect(page.getByRole('region', { name: '页边批注' })).toBeVisible();
+      } else await expect(page.locator('.annotation-chat-bubble')).toHaveCount(comments.length);
     }
     return page.frameLocator(`iframe[title="${title}"]`);
   }
@@ -633,12 +721,71 @@ test.describe('长文批注连续跟随与菜单外点', () => {
     test.use({ viewport: mobile ? { width: 390, height: 844 } : { width: 1440, height: 900 }, isMobile: mobile, hasTouch: mobile,
       contextOptions: { reducedMotion: 'reduce' } });
     const tap = async (locator: ReturnType<Page['getByRole']>) => mobile ? locator.tap() : locator.click();
+    test('分享页的批注和回复按 Markdown 排版', async ({ page }, testInfo) => {
+      const colorScheme = mobile ? 'dark' : 'light';
+      await page.addInitScript(() => { localStorage.setItem('map-mobile-theme-v2', JSON.stringify({ state: { mode: 'system' }, version: 0 })); });
+      await page.emulateMedia({ colorScheme });
+      const frame = await open(page, 0, false, undefined, 'markdown');
+      await expect(page.locator('.review-workbench')).toHaveAttribute('data-theme', colorScheme);
+      if (!mobile) {
+        const preview = page.locator('.annotation-chat-body strong').filter({ hasText: /^批注重点$/ });
+        await expect(preview).toBeVisible();
+        await frame.getByRole('button', { name: '打开批注 2', exact: true }).click();
+        const bubble = page.getByRole('dialog', { name: '批注气泡 2' });
+        await expect(bubble.getByRole('link', { name: '参考资料' })).toHaveAttribute('href', 'https://example.com');
+        await expect(bubble.locator('.annotation-chat-reply code')).toHaveText('状态');
+      }
+      await tap(mobile ? page.getByRole('tab', { name: '讨论', exact: true }) : page.getByRole('button', { name: '批注与讨论', exact: true }));
+      const discussion = page.locator('.review-discussion');
+      await expect(discussion.locator('.review-message-body strong').filter({ hasText: /^批注重点$/ })).toBeVisible();
+      await expect(discussion.getByRole('link', { name: '参考资料' })).toBeVisible();
+      await expect(discussion.locator('.review-replies code')).toHaveText('状态');
+      await page.screenshot({ path: testInfo.outputPath(`hosted-comment-${colorScheme}.png`) });
+    });
+
+    if (!mobile) test('单行 Markdown 图片超过批注气泡高度时可滚动查看', async ({ page }) => {
+      await serveTallAnnotationImage(page);
+      const frame = await open(page, 0, false, undefined, 'image');
+      await frame.getByRole('button', { name: '打开批注 2', exact: true }).click();
+      const bubble = page.getByRole('dialog', { name: '批注气泡 2' });
+      const body = bubble.locator('.annotation-chat-body');
+      await expect(body.getByRole('img', { name: '高图批注' })).toHaveJSProperty('naturalHeight', 420);
+      await expect(bubble.getByRole('button', { name: /^展开全文/ })).toHaveCount(0);
+      await expect.poll(() => body.evaluate(el => el.scrollHeight - el.clientHeight)).toBeGreaterThan(240);
+      const documentTop = () => frame.locator('body').evaluate(() => scrollY);
+      const before = await documentTop();
+      await body.hover();
+      await page.mouse.wheel(0, 180);
+      await expect.poll(() => body.evaluate(el => el.scrollTop)).toBeGreaterThan(100);
+      await page.mouse.wheel(0, 300);
+      await expect.poll(() => body.evaluate(el => el.scrollHeight - el.clientHeight - el.scrollTop)).toBeLessThanOrEqual(1);
+      expect(await documentTop()).toBe(before);
+      await page.getByRole('button', { name: '批注与讨论', exact: true }).click();
+      const discussionImage = page.locator('.review-discussion').getByRole('img', { name: '高图批注' });
+      await expect(discussionImage).toHaveJSProperty('naturalHeight', 420);
+      await expect.poll(async () => (await discussionImage.boundingBox())?.height ?? Infinity).toBeLessThanOrEqual(300);
+    });
+
+    if (!mobile) test('窄屏底部气泡的长批注保留两行并露出讨论入口', async ({ page }) => {
+      await page.setViewportSize({ width: 800, height: 900 });
+      await open(page, 4);
+      await page.getByRole('region', { name: '页边批注' }).getByRole('button', { name: '展开批注气泡 1' }).click();
+      const bubble = page.getByRole('dialog', { name: '批注气泡 1' });
+      await expect(bubble).toHaveAttribute('data-mobile-dock', '');
+      const body = bubble.locator('.annotation-chat-body');
+      await expect.poll(() => body.evaluate(el => el.clientHeight / parseFloat(getComputedStyle(el).lineHeight))).toBeLessThanOrEqual(2.05);
+      const discussion = bubble.getByRole('button', { name: '查看讨论' });
+      await expect(discussion).toBeInViewport();
+      const [card, action] = await Promise.all([bubble.boundingBox(), discussion.boundingBox()]);
+      expect(action!.y + action!.height).toBeLessThanOrEqual(card!.y + card!.height);
+    });
+
     if (mobile) test('窄屏两行导航的评论角标包含已解决，回复头像不计入数量', async ({ page }) => {
       await page.setViewportSize({ width: 320, height: 780 });
       await page.route('**/avatars/comment-character.webp', route => route.fulfill({
         contentType: 'image/webp', path: '../prd-admin/public/avatars/nohead.webp',
       }));
-      await open(page, 0, false, ['有头像的作者', '未设头像的作者'], true);
+      await open(page, 0, false, ['有头像的作者', '未设头像的作者'], 'avatars');
       const toolbar = page.locator('.review-reader-toolbar');
       const discussion = toolbar.getByRole('tab', { name: '讨论', exact: true });
       const version = toolbar.getByRole('button', { name: '网页版本：V2', exact: true });
@@ -993,7 +1140,7 @@ test.describe('长文批注连续跟随与菜单外点', () => {
       const pin = frame.getByRole('button', { name: '打开批注 1', exact: true });
       const followed = mobile ? pin : card;
       if (!mobile) {
-        expect(await card.locator('p').innerText()).toHaveLength(281);
+        expect(await card.locator('.annotation-chat-body').innerText()).toHaveLength(281);
         const grip = await card.getByRole('button', { name: /移动批注气泡/ }).boundingBox();
         expect(grip).not.toBeNull();
         await page.mouse.move(grip!.x + 5, grip!.y + 5);

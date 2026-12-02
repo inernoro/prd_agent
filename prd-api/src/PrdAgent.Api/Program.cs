@@ -33,6 +33,15 @@ using Serilog;
 using Serilog.Events;
 using Microsoft.Extensions.Configuration;
 
+if (args is ["--verify-quick-creation-resources"])
+{
+    var templates = QuickCreationCatalog.Get().Items;
+    foreach (var template in templates)
+        QuickCreationCatalog.ReadGuide(template);
+    Console.WriteLine($"快捷创作风格说明校验通过：{templates.Count} 份");
+    return;
+}
+
 var builder = WebApplication.CreateBuilder(args);
 
 // MongoDB BSON 映射注册：
@@ -164,6 +173,7 @@ builder.Services.AddSingleton<PrdAgent.Api.Services.AdminPushDispatchSignal>();
 builder.Services.AddScoped<PrdAgent.Api.Services.AdminPushNotificationService>();
 builder.Services.AddScoped<PrdAgent.Api.Services.IAdminNotificationAudience, PrdAgent.Api.Services.AdminNotificationAudience>();
 builder.Services.AddScoped<PrdAgent.Api.Services.AdminNotificationEventService>();
+builder.Services.AddHostedService<PrdAgent.Api.Services.TapdModelAdvisoryWorker>();
 // 首页槽位认领时把外部图片复制进我们自己的存储（供应商的临时/签名地址不能原样挂上首页）
 builder.Services.AddScoped<PrdAgent.Api.Services.HomepageAssetCopier>();
 builder.Services.AddHostedService<PrdAgent.Api.Services.AdminPushNotificationWorker>();
@@ -436,6 +446,9 @@ PrdAgent.Api.Services.OpenDesignTransportServiceCollectionExtensions.AddOpenDesi
 builder.Services.AddSingleton<PrdAgent.Api.Services.IDesignArtifactProviderDefinitionSource, PrdAgent.Api.Services.BuiltInDesignArtifactProviderDefinitionSource>();
 builder.Services.AddScoped<PrdAgent.Api.Services.IDesignArtifactProviderCatalog, PrdAgent.Api.Services.DesignArtifactProviderCatalog>();
 builder.Services.AddHostedService<PrdAgent.Api.Services.HostedSiteEditRunWorker>();
+builder.Services.AddSingleton<PrdAgent.Api.Services.QuickCreationExportWorker>();
+builder.Services.AddScoped<PrdAgent.Api.Services.QuickCreationNarrationService>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<PrdAgent.Api.Services.QuickCreationExportWorker>());
 builder.Services.AddHostedService<PrdAgent.Api.Services.HostedCommentReplyWorker>();
 
 // 工作流后台执行器（DAG 拓扑排序 → 逐节点推进）
@@ -1782,6 +1795,7 @@ static async Task<IResult> DeepHealth(
     PrdAgent.Infrastructure.Database.MongoIndexAdvisory indexAdvisory,
     ILoggerFactory loggerFactory,
     IHostEnvironment hostEnvironment,
+    IConfiguration configuration,
     CancellationToken cancellationToken)
 {
     var now = DateTime.UtcNow;
@@ -1960,6 +1974,16 @@ static async Task<IResult> DeepHealth(
     // 情况：页面展示旧模型池成员名，但运行时只接受 LLM Gateway PublicId。该探针对所有
     // 仍消费 IModelPoolQueryService 的核心入口执行同一份目录 -> 默认 -> 指定模型闭环。
     var modelCatalogResult = await modelCatalogContract.CheckAsync(cancellationToken);
+
+    bool? tapdAdvisoryHealthy = null;
+    if (TapdModelAdvisoryWorker.IsEnabled(configuration))
+    {
+        try
+        {
+            tapdAdvisoryHealthy = await TapdModelAdvisoryWorker.IsCheckHealthyAsync(db, now, configuration, cancellationToken);
+        }
+        catch (Exception) when (!cancellationToken.IsCancellationRequested) { tapdAdvisoryHealthy = false; }
+    }
 
     // 生图真实调用结果：路由预检只能证明「现在能解析」，不能证明上一笔真实请求有没有
     // 被上游或网关拒绝。过去只盯未处理异常，而模型不开放、能力不匹配、上游 4xx/5xx
@@ -2227,6 +2251,29 @@ static async Task<IResult> DeepHealth(
                         environment = "production",
                         publicVisible = true,
                         publicName = "MAP 业务模型目录",
+                    },
+                },
+            },
+            ["tapd-model-advisory:daily-check"] = tapdAdvisoryHealthy is null ? Array.Empty<object>() : new object[]
+            {
+                new Dictionary<string, object?>
+                {
+                    ["componentId"] = "tapd-model-advisory.daily-check",
+                    ["componentType"] = "service",
+                    ["observedValue"] = tapdAdvisoryHealthy.Value ? 0 : 1,
+                    ["observedUnit"] = "count",
+                    ["status"] = tapdAdvisoryHealthy.Value ? "pass" : "warn",
+                    ["time"] = now.ToString("o"),
+                    ["output"] = tapdAdvisoryHealthy.Value ? "最近一次 TAPD 模型检查已完成"
+                        : "TAPD 模型检查未完成、已过期或在用路由无法解析",
+                    ["cds:monitor"] = new
+                    {
+                        name = "TAPD 模型淘汰检查",
+                        field = "observedValue",
+                        op = "eq",
+                        value = 0,
+                        intervalSeconds = 21600,
+                        environment = "production",
                     },
                 },
             },

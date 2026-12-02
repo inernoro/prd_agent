@@ -80,12 +80,14 @@ const TeamActivityPage = lazy(() => import('@/pages/team-activity/TeamActivityPa
 const LabPage = lazy(() => import('@/pages/LabPage'));
 const AutomationRulesPage = lazy(() => import('@/pages/AutomationRulesPage'));
 const WebPagesPage = lazy(() => import('@/pages/WebPagesPage'));
+const VideoLibraryPage = lazy(() => import('@/pages/video-library/VideoLibraryPage'));
 const CdsDesignSharePage = lazy(() => import('@/pages/CdsDesignSharePage'));
 const MyAssetsPage = lazy(() => import('@/pages/MyAssetsPage'));
 const CdsAgentPage = lazy(() => import('@/pages/cds-agent').then(m => ({ default: m.CdsAgentPage })));
 const InfraServicesPage = lazy(() => import('@/pages/infra-services').then(m => ({ default: m.InfraServicesPage })));
 const OpenPlatformTabsPage = lazy(() => import('@/pages/OpenPlatformTabsPage'));
 const MdToPptAgentPage = lazy(() => import('@/pages/md-to-ppt-agent/MdToPptAgentPage').then(m => ({ default: m.MdToPptAgentPage })));
+const QuickCreationAgentPage = lazy(() => import('@/pages/quick-creation-agent/QuickCreationAgentPage').then(m => ({ default: m.QuickCreationAgentPage })));
 const TechDocFormatAgentPage = lazy(() => import('@/pages/tech-doc-format-agent').then(m => ({ default: m.TechDocFormatAgentPage })));
 const SpeechAgentListPage = lazy(() => import('@/pages/speech-agent').then(m => ({ default: m.SpeechAgentListPage })));
 const SpeechAgentCreatePage = lazy(() => import('@/pages/speech-agent').then(m => ({ default: m.SpeechAgentCreatePage })));
@@ -751,6 +753,21 @@ export const NAV_REGISTRY: NavRegistryEntry[] = [
     },
   },
   {
+    path: '/quick-creation-agent',
+    permission: 'access',
+    element: shellGuarded('access', <QuickCreationAgentPage />),
+    nav: {
+      label: '快速创作',
+      shortLabel: '快创',
+      description: '一份文档加一个模板，快速得到能播放的视频或能浏览的网页，并发布到网页托管',
+      icon: 'Clapperboard',
+      section: 'toolbox',
+      appKey: 'quick-creation-agent',
+      tags: ['视频', '网页', '文稿', '配音', '模板', '网页托管'],
+      wip: true,
+    },
+  },
+  {
     path: '/tech-doc-format-agent',
     permission: 'access',
     element: shellGuarded('access', <TechDocFormatAgentPage />),
@@ -1049,6 +1066,19 @@ export const NAV_REGISTRY: NavRegistryEntry[] = [
       icon: 'Globe',
       section: 'infra',
       tags: ['托管', '网页', 'hosting'],
+    },
+  },
+  {
+    path: '/videos',
+    permission: 'access',
+    element: shellGuarded('access', <VideoLibraryPage />),
+    nav: {
+      label: '视频',
+      shortLabel: '视频',
+      description: '查看我的成片，预览团队发布的视频',
+      icon: 'Clapperboard',
+      section: 'infra',
+      tags: ['视频', '资产', '成片'],
     },
   },
   {

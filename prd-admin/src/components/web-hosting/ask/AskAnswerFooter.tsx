@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { ArrowRight, Check, Copy, MessageCircle, RotateCw, Star } from 'lucide-react';
 import { copyWithFeedback } from '@/lib/clipboard';
+import { copyableAskAnswer } from './askAnswerText';
 import type { AskMessage } from './askTypes';
 import './askAnswerFooter.css';
 
@@ -31,7 +32,7 @@ function nextQuestions(openingQuestions: string[], messages: AskMessage[]) {
   return result;
 }
 
-/** 最新成功回答的下一步：复制原答案（含引用）、再问一次或从本页题库继续。 */
+/** 最新成功回答的下一步：复制正文、再问一次或从本页题库继续。 */
 export function AskAnswerFooter({ answer, messages, openingQuestions, blocked, onAsk, onRate }: {
   answer: AskMessage;
   onRate?: (answerId: string, rating: number) => Promise<void>;
@@ -58,7 +59,7 @@ export function AskAnswerFooter({ answer, messages, openingQuestions, blocked, o
     if (copying) return;
     setCopying(true);
     try {
-      setCopied(await copyWithFeedback(answer.content, { successMessage: '已复制回答及引用', label: '回答' }));
+      setCopied(await copyWithFeedback(copyableAskAnswer(answer.content), { successMessage: '已复制回答', label: '回答' }));
     } finally { setCopying(false); }
   };
 
@@ -67,7 +68,7 @@ export function AskAnswerFooter({ answer, messages, openingQuestions, blocked, o
       <span className="ask-answer-complete"><Check size={13} aria-hidden="true" />回答完成</span>
       <span className="ask-answer-divider" aria-hidden="true" />
       <button type="button" onClick={() => void copy()} disabled={copying}
-        aria-label={copied ? '已复制回答' : '复制回答'} title={copied ? '已复制回答及引用' : '复制回答及引用'}>
+        aria-label={copied ? '已复制回答' : '复制回答'} title={copied ? '已复制回答' : '复制回答'}>
         {copied ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
       </button>
       {lastQuestion && <button type="button" onClick={() => onAsk(lastQuestion)} disabled={blocked}

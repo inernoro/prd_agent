@@ -1,9 +1,267 @@
 import { expect, test } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
+import type { QcAttachment } from '../../prd-admin/src/pages/quick-creation-agent/types';
 
 // 布局与阅读回归使用静止背景；动态画布单独由三档演示用例验证。
 test.beforeEach(async ({ page }) => { await page.emulateMedia({ reducedMotion: 'reduce' }); });
+
+test('网页托管生成入口与 V10 手机输入框', async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.addInitScript(() => {
+    localStorage.setItem('prd-admin-auth', JSON.stringify({ state: {
+      isAuthenticated: true, user: { userId: 'hosting-v8-qa', username: 'hosting-v8-qa', role: 'ADMIN' },
+      token: 'hosting-v8-qa-session', permissions: ['access', 'web-pages.read'], permissionsLoaded: true,
+      menuCatalog: [], menuCatalogLoaded: true,
+    }, version: 0 }));
+    Object.defineProperty(window, 'SpeechRecognition', { configurable: true, value: class {
+      onresult?: (event: unknown) => void;
+      onend?: () => void;
+      start() {
+        queueMicrotask(() => this.onresult?.({ resultIndex: 0, results: [{ isFinal: true, 0: { transcript: '使用温和的配色' } }] }));
+      }
+      stop() { this.onend?.(); }
+      abort() { this.onend?.(); }
+    } });
+  });
+  const base = '/api/quick-creation';
+  const runId = 'b'.repeat(32);
+  let trialReady = false;
+  let approvals = 0;
+  await page.route('**/api/**', async route => {
+    const path = new URL(route.request().url()).pathname;
+    let data: unknown = { items: [], total: 0, folders: [], tags: [], teams: [], fragments: [] };
+    if (path === '/api/authz/me') data = { effectivePermissions: ['access', 'web-pages.read'], menuCatalog: [], isRoot: false };
+    if (path === `${base}/templates`) data = {
+      items: [{ id: 'sketchnote', name: '视觉笔记', nameEn: 'Sketchnote', categoryId: 'presentation', line: '纸面笔记' }],
+      categories: [{ id: 'presentation', name: '知识讲解' }],
+      source: { name: 'Lemo-Opuscar by Lemomo (LemoLab)', url: 'https://example.invalid/', posterLicense: 'CC BY 4.0' },
+    };
+    if (path === `${base}/works`) data = { items: [{
+      runId, title: '测试中的影片', kind: 'video', templateId: 'sketchnote', status: 'running',
+      publishStatus: 'none', summary: '生成中', updatedAt: '2026-11-29T01:00:00Z',
+    }] };
+    if (path === `${base}/runs/${runId}`) data = {
+      id: runId, kind: 'video', title: '测试中的影片', templateId: 'sketchnote', status: trialReady ? 'trial-ready' : 'running',
+      trial: trialReady ? { status: 'ready', seconds: 28, restScenes: 4 } : undefined,
+      ask: '用户确认的分镜：\n' + '画面与旁白的完整分镜内容。\n'.repeat(40),
+      briefUserRequests: '为新同事做培训视频', attachments: [], elapsedSec: trialReady ? 0 : 132, remainSec: 480, publish: { status: 'none' },
+      stages: [{ key: 'composing-page', status: 'running', progress: 42, label: 'OpenDesign 正在创作视频 · 已调用模型 7 次' }],
+    };
+    if (path === `${base}/runs/${runId}/trial/approve`) {
+      const error = ++approvals === 1
+        ? { code: 'FILM_CHECKPOINT_UNAVAILABLE', message: '试看仍可播放，暂时取不到续做素材。请稍后再试' }
+        : { code: 'FILM_CHECKPOINT_NOT_RETAINED', message: '续做素材已不在，原试看仍可播放。请回到创作页检查稿件' };
+      return route.fulfill({ status: 409, json: { success: false, error } });
+    }
+    if (path === `${base}/attachments/knowledge`) data = {
+      id: 'a'.repeat(32), name: '需求评审的三个习惯.md', kind: 'kb', status: 'ready', meta: '示例稿件', chars: 1840,
+    } satisfies QcAttachment;
+    if (path === `${base}/estimate`) {
+      const { attachmentIds } = route.request().postDataJSON() as { attachmentIds: string[] };
+      data = attachmentIds.length ? {
+        choice: 'auto', targetSec: 180, autoSec: 180, fullSec: 438, chars: 1840, scenes: 13,
+        generateMin: [35, 54], basis: '稿件 1,840 字，全文照念约 7 分钟；自动取约 3 分钟讲重点',
+        trialDefault: true, trialMin: [4, 8],
+      } : {
+        choice: 'auto', targetSec: 60, autoSec: 60, fullSec: null, chars: null, scenes: 4,
+        generateMin: [25, 38], basis: '内容来自对话；自动取约 1 分钟', trialDefault: false, trialMin: [3, 6],
+      };
+    }
+    await route.fulfill({ json: { success: true, data, error: null } });
+  });
+  await page.goto('/web-pages');
+  const toolbar = page.locator('.web-hosting-toolbar-actions');
+  await expect(toolbar.getByRole('button', { name: '合集', exact: true })).toHaveCount(0);
+  await expect(toolbar.getByRole('button', { name: '上传网页', exact: true })).toBeVisible();
+  await testInfo.attach('网页托管工具条', { body: await toolbar.screenshot(), contentType: 'image/png' });
+  await toolbar.getByRole('button', { name: '生成', exact: true }).click();
+  await expect(page.locator('[data-qc-ready=compose]')).toHaveAttribute('data-output', 'web');
+  await page.getByRole('button', { name: '返回网页托管', exact: true }).click();
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole('button', { name: '生成', exact: true }).click();
+  await expect(page.locator('[data-qc-ready=compose]')).toHaveAttribute('data-output', 'web');
+  const tools = page.locator('[data-qc=composer-tools]');
+  await expect(tools.getByRole('button')).toHaveCount(5);
+  const submit = tools.locator('[data-qc=submit]');
+  const send = tools.locator('[data-qc=brief-send]');
+  const input = page.getByRole('textbox', { name: '发给快速创作', exact: true });
+  await expect(page.getByRole('region', { name: '预览' })).toHaveCount(0);
+  await expect(submit).toBeDisabled();
+  await expect(submit).toHaveAttribute('title', /添加一份稿件/);
+  await expect(send).toHaveCount(0);
+  await expect(page.locator('[data-qc=block-reason]')).toHaveCount(0);
+  await input.fill('我想做一个培训短片');
+  await expect(send).toBeEnabled();
+  await expect(submit).toHaveCount(0);
+  await input.clear();
+  await tools.locator('[data-qc=composer-plus]').click();
+  const plus = page.locator('[data-qc=plus-menu]');
+  await expect(plus.getByRole('button')).toHaveText(['上传稿件或图片', '从知识库选择', '用示例稿件试一下']);
+  await testInfo.attach('手机添加资料', { body: await page.screenshot(), contentType: 'image/png' });
+  await plus.getByRole('button', { name: '从知识库选择' }).click();
+  const docs = page.getByRole('dialog', { name: '选择知识库稿件' });
+  await expect(docs).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(docs).toBeHidden();
+  await tools.locator('[data-qc=composer-plus]').click();
+  const [chooser] = await Promise.all([
+    page.waitForEvent('filechooser'),
+    plus.getByRole('button', { name: '上传稿件或图片' }).click(),
+  ]);
+  expect(chooser.isMultiple()).toBe(true);
+  const outputChip = tools.locator('[data-qc=output-chip]');
+  const styleChip = tools.locator('[data-qc=style-chip]');
+  await outputChip.click();
+  const output = page.locator('[data-qc=output-popover]').getByRole('radiogroup', { name: '选择产出' });
+  await expect(output).toBeVisible();
+  await testInfo.attach('手机切换产出和风格', { body: await page.screenshot(), contentType: 'image/png' });
+  await output.getByRole('radio', { name: '视频', exact: true }).click();
+  await expect(outputChip).toHaveAttribute('data-output', 'video');
+  await expect(styleChip).toHaveAttribute('aria-label', /视觉笔记/);
+  await page.keyboard.press('Escape');
+  await page.locator('[data-qc=sample-doc]').click();
+  await expect(outputChip).toContainText('3 分钟');
+  await expect(styleChip).toHaveAttribute('aria-label', /视觉笔记/);
+  await expect(tools.getByRole('button', { name: '生成', exact: true })).toBeEnabled();
+  await expect(tools.locator('[data-qc=brief-send]')).toHaveCount(0);
+  await tools.getByRole('button', { name: '语音输入', exact: true }).click();
+  await expect(input).toHaveValue('使用温和的配色');
+  await expect(submit).toBeEnabled();
+  await expect(send).toHaveCount(0);
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+
+  await page.locator('[data-qc=works-link]').click();
+  await expect(page.locator('[data-qc=recent-works]')).toBeInViewport();
+  const work = page.locator(`[data-work="${runId}"]`);
+  await expect(work).toContainText('生成中');
+  await work.click();
+  await expect(page.locator('[data-qc=stage-title]')).toHaveText('正在创作');
+  await expect(page.getByRole('progressbar', { name: '总进度' })).toHaveAttribute('aria-valuenow', '42');
+  const requests = page.locator('[data-qc=brief-run-requests]');
+  const scriptText = page.getByText(/用户确认的分镜/);
+  await expect(requests).toBeVisible();
+  await expect(scriptText).toBeHidden();
+  await expect(page.getByRole('progressbar', { name: '总进度' })).toBeInViewport();
+  await requests.getByText('创作要求', { exact: true }).click();
+  await expect(scriptText).toBeVisible();
+  await expect.poll(() => scriptText.evaluate(node => {
+    const panel = node.parentElement!;
+    return panel.clientHeight <= 128 && panel.scrollHeight > panel.clientHeight;
+  })).toBe(true);
+  await requests.getByText('创作要求', { exact: true }).click();
+  await expect(scriptText).toBeHidden();
+  await expect(page.getByText(/已调用模型 7 次/)).toBeHidden();
+  await page.locator('[data-qc=process-toggle]').click();
+  await expect(page.getByText(/已调用模型 7 次/)).toBeVisible();
+  await testInfo.attach('手机任务进展', { body: await page.screenshot(), contentType: 'image/png' });
+
+  trialReady = true;
+  await page.reload();
+  const trial = page.locator('[data-qc=trial-ready]');
+  await expect(trial).toBeVisible();
+  await expect(page.locator('[data-qc=sent-attachments]')).toHaveCount(0);
+  await expect(page.locator('[data-qc=run-progress]')).not.toContainText('用时 0 秒');
+  await trial.getByRole('button', { name: '满意，继续做完' }).click();
+  await expect(trial.getByRole('alert')).toContainText('暂时取不到续做素材');
+  await trial.getByRole('button', { name: '重试续做' }).click();
+  await expect(trial.getByRole('alert')).toContainText('续做素材已不在');
+  await expect(trial.getByRole('button', { name: '重试续做' })).toHaveCount(0);
+  await expect(trial.getByRole('button', { name: '回去添加原稿' })).toBeEnabled();
+  expect(approvals).toBe(2);
+});
+
+for (const resume of ['点重试', '读回已保存回复']) {
+  test(`快速创作${resume}后继续到分镜确认`, async ({ page }) => {
+    const briefId = 'a'.repeat(32);
+    const base = '/api/quick-creation';
+    const briefPath = `${base}/brief/${briefId}`;
+    const brief = {
+      id: briefId, revision: 1, kind: 'video', styleId: 'sketchnote', busy: false,
+      attachments: [], messages: [] as Array<{ id: string; role: string; text: string; startsProduction?: boolean }>,
+      script: [] as Array<{ index: number; visual: string; narration: string }>,
+      brief: { ready: true, title: '需求评审', fields: [], missing: [], summary: ['视频', '需求评审', '视觉笔记'] },
+    };
+    const turns: Array<{ mode: string; turnId: string; context: { revision: number } }> = [];
+    let runRequests = 0;
+    let releaseReply!: () => void;
+    const allowReply = new Promise<void>(resolve => { releaseReply = resolve; });
+    await page.addInitScript(() => {
+      localStorage.setItem('prd-admin-auth', JSON.stringify({ state: {
+        isAuthenticated: true, user: { userId: 'brief-qa', username: 'brief-qa', role: 'ADMIN' },
+        token: 'brief-qa-session', permissions: ['access', 'web-pages.read'], permissionsLoaded: true,
+        menuCatalog: [], menuCatalogLoaded: true,
+      }, version: 0 }));
+    });
+    await page.route('**/api/**', async route => {
+      const request = route.request();
+      const pathname = new URL(request.url()).pathname;
+      let data: unknown = { items: [], total: 0, folders: [], tags: [], teams: [], fragments: [] };
+      if (pathname === '/api/authz/me') data = { effectivePermissions: ['access', 'web-pages.read'], menuCatalog: [], isRoot: false };
+      if (pathname === `${base}/templates`) data = {
+        items: [{ id: 'sketchnote', name: '视觉笔记', nameEn: 'Sketchnote', categoryId: 'presentation', line: '纸面笔记' }],
+        categories: [{ id: 'presentation', name: '知识讲解' }],
+        source: { name: 'Lemo-Opuscar by Lemomo (LemoLab)', url: 'https://example.invalid/', posterLicense: 'CC BY 4.0' },
+      };
+      if (pathname === briefPath) data = brief;
+      if (pathname === `${base}/runs` && request.method() === 'POST') runRequests++;
+      if (pathname === `${briefPath}/messages`) {
+        const turn = request.postDataJSON() as (typeof turns)[number];
+        turns.push(turn);
+        if (turns.length === 1) await allowReply;
+        const respond = (event: string, payload: object) => route.fulfill({ contentType: 'text/event-stream',
+          body: `event: ${event}\ndata: ${JSON.stringify(payload)}\n\n` });
+        if (resume === '点重试' && turns.length === 1) {
+          await respond('error', { message: '这次没有收到回复，请重试' });
+          return;
+        }
+        brief.revision++;
+        if (turn.mode === 'message') {
+          brief.messages.push({ id: turn.turnId + '-reply', role: 'agent', text: '正在准备分镜', startsProduction: true });
+          if (resume === '读回已保存回复') {
+            await respond('phase', { message: '正在理解创作要求' });
+            return;
+          }
+        } else {
+          brief.script = [{ index: 1, visual: '纸面上出现标题', narration: '先读目标' }];
+        }
+        await respond('session', { session: brief, start: turn.mode === 'message' });
+        return;
+      }
+      await route.fulfill({ json: { success: true, data, error: null } });
+    });
+
+    await page.goto(`/quick-creation-agent?from=web-pages&brief=${briefId}`);
+    const composerStatus = page.locator('[data-qc=composer-status]');
+    await expect(composerStatus).toContainText('简报已就绪');
+    const primaryAction = page.locator('[data-qc=submit]');
+    await expect(primaryAction).toHaveText('生成分镜');
+    await expect(primaryAction).toBeEnabled();
+    await expect(primaryAction).toBeInViewport();
+    await page.getByRole('textbox', { name: '发给快速创作', exact: true }).fill('可以开始了');
+    await page.getByRole('button', { name: '发给快速创作', exact: true }).click();
+    try {
+      await expect(composerStatus).toContainText('正在整理创作简报', { timeout: 2000 });
+      await expect(primaryAction).toBeDisabled();
+    } finally {
+      releaseReply();
+    }
+    if (resume === '点重试') {
+      await expect(page.locator('#qc-composer-status')).toHaveText('这次没有收到回复，请重试');
+      await expect(primaryAction).toBeDisabled();
+      await composerStatus.getByRole('button', { name: '重试', exact: true }).click();
+    }
+    await expect(composerStatus).toContainText('分镜已就绪');
+    await expect(page.locator('[data-qc=script-confirm]')).toBeEnabled();
+    await expect(primaryAction).toHaveText('生成视频');
+    await expect(primaryAction).toBeEnabled();
+    if (resume === '点重试') expect(turns[1]).toEqual(turns[0]);
+    expect(turns.at(-1)).toMatchObject({ mode: 'script', context: { revision: 2 } });
+    expect(turns.filter(turn => turn.mode === 'script')).toHaveLength(1);
+    expect(runRequests).toBe(0);
+  });
+}
 
 test('右侧快捷上传直接提交 ZIP，普通上传仍可搜索并指定首页', async ({ page }) => {
   const { ZipWriter, TextReader, Uint8ArrayWriter } = createRequire(new URL('../../prd-admin/package.json', import.meta.url))('@zip.js/zip.js');
@@ -116,7 +374,7 @@ test('右侧快捷上传直接提交 ZIP，普通上传仍可搜索并指定首�
 
 test('合集切换到较早版本成员时不复制上一成员的预览地址', async ({ page }) => {
   const sites = ['a', 'b'].map((id, index) => ({ id, title: `来源文档 ${id}`, siteUrl: `https://hosting.example/${id}/${id}.html?v=${index ? '10000' : '20000'}`,
-    entryFile: `${id}.html`, contentShape: 'self-contained-html', totalSize: 1024, entrySize: 1024, fileCount: 1 }));
+    entryFile: `${id}.html`, contentShape: 'self-contained-html', showVersionHistory: true, totalSize: 1024, entrySize: 1024, fileCount: 1 }));
   const versions: string[] = [];
   let holdShare = false, release!: () => void;
   const waiting = new Promise<void>(resolve => { release = resolve; });
@@ -500,6 +758,7 @@ for (const mode of ['list', 'account-share', 'guest-share'] as const) {
     await page.setViewportSize({ width: 1440, height: 900 });
     const sites = ['source', 'target'].map(id => ({ id, title: id === 'source' ? '来源文档' : '关联目标',
       siteUrl: `https://hosting.example/${id}/index.html`, entryFile: 'index.html', contentShape: 'self-contained-html',
+      showVersionHistory: false,
       ownerUserId: 'qa-related-user', sourceType: 'upload', files: [], tags: [], totalSize: 1024,
       cosPrefix: '', folderCanonicalName: '', createdAt: '2026-11-05T00:00:00Z', updatedAt: '2026-11-05T00:00:00Z', askEnabled: false }));
     const apiRequests: string[] = [];
@@ -549,7 +808,13 @@ for (const mode of ['list', 'account-share', 'guest-share'] as const) {
       else if (path.endsWith('/comments')) data = { commentsEnabled: true, canComment: false,
         comments: path.includes('/target/') || path.includes('/qa-visit/') ? [{ id: 'target-comment', siteId: 'target', contentVersion: '2026-11-05',
           content: '预览文档已有评论', authorUserId: 'reviewer', authorName: '审阅者', createdAt: sites[0].createdAt, canDelete: false }] : [] };
-      else if (path === '/api/web-pages/target') data = sites[1];
+      else if (path === '/api/web-pages/target') {
+        if (route.request().method() === 'PUT') {
+          expect(route.request().postDataJSON()).toEqual({ showVersionHistory: !sites[1].showVersionHistory });
+          sites[1].showVersionHistory = !sites[1].showVersionHistory;
+        }
+        data = sites[1];
+      }
       await route.fulfill({ json: { success: true, data, error: null } });
     });
     await page.goto(mode === 'list' ? '/web-pages?keepFilter=1' : '/s/wp/qa-related');
@@ -582,6 +847,21 @@ for (const mode of ['list', 'account-share', 'guest-share'] as const) {
     expect(page.context().pages()).toHaveLength(1);
     expect(apiRequests.filter(path => path === '/api/web-pages')).toHaveLength(listReads);
     if (mode === 'guest-share') expect(apiRequests).not.toContain('/api/web-pages/target');
+    if (mode === 'account-share') {
+      const version = modal.getByRole('button', { name: '网页版本：V1', exact: true });
+      await expect(version).toHaveCount(0);
+      for (const enabled of [true, false]) {
+        await modal.getByRole('button', { name: '更多', exact: true }).click();
+        await page.getByRole('menuitem', { name: '设置', exact: true }).click();
+        const settings = page.getByRole('dialog', { name: '设置', exact: true });
+        await settings.getByRole('switch', { name: '显示历史版本' }).click();
+        await settings.getByRole('button', { name: '保存网页信息', exact: true }).click();
+        await expect(settings.getByRole('status')).toHaveText('网页信息已保存');
+        await settings.getByRole('button', { name: '关闭', exact: true }).last().click();
+        await expect(version).toHaveCount(enabled ? 1 : 0);
+      }
+      await expect(sourceFrame!.getByLabel('保留输入')).toHaveValue('原页面状态');
+    }
     if (mode === 'list') {
       await expect(discussion).toHaveAccessibleDescription('1 条评论');
       await expect(modal.getByText('预览文档已有评论')).toBeHidden();
@@ -808,3 +1088,54 @@ for (const theme of ['light', 'dark'] as const) {
     await expect(page.locator('.ledger-directory .hosted-share-member')).toHaveCount(4);
   });
 }
+
+test('首页与视频资产直接打开团队成片的播放器', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const teamRunId = 'd'.repeat(32);
+  const customerRun = {
+    id: teamRunId, runId: teamRunId, title: '团队分享的成片', kind: 'video', templateId: 'sketchnote',
+    templateName: '视觉笔记', ownerName: '同事', mine: false, durationSec: 59, updatedAt: '2026-11-30T01:00:00Z',
+  };
+  await page.addInitScript(() => {
+    localStorage.setItem('prd-admin-auth', JSON.stringify({ state: {
+      isAuthenticated: true, user: { userId: 'video-qa', username: 'video-qa', role: 'ADMIN' },
+      token: 'video-qa-session', permissions: ['access', 'web-pages.read'], permissionsLoaded: true,
+      menuCatalog: [], menuCatalogLoaded: true,
+    }, version: 0 }));
+  });
+  await page.route('**/api/**', async route => {
+    const url = new URL(route.request().url());
+    let data: unknown = { items: [], total: 0, folders: [], tags: [], teams: [], fragments: [] };
+    if (url.pathname === '/api/authz/me') data = { effectivePermissions: ['access', 'web-pages.read'], menuCatalog: [], isRoot: false };
+    if (url.pathname === '/api/quick-creation/assets' && url.searchParams.get('kind') === 'video' && url.searchParams.get('scope') === 'team') {
+      data = { items: [customerRun], total: 1 };
+    }
+    if (url.pathname === `/api/quick-creation/runs/${teamRunId}`) data = {
+      ...customerRun, status: 'done', isOwner: false, bundleUrl: `/api/quick-creation/runs/${teamRunId}/film-bundle`,
+      publish: { status: 'none' },
+    };
+    if (url.pathname === `/api/quick-creation/runs/${teamRunId}/film-bundle`) {
+      return route.fulfill({ contentType: 'text/html', body: '<!doctype html><button>播放团队成片</button>' });
+    }
+    return route.fulfill({ json: { success: true, data, error: null } });
+  });
+
+  await page.goto('/');
+  const teamShelf = page.locator('[data-video-shelf=team]');
+  await expect(teamShelf.getByRole('heading', { name: '看看别人在做什么' })).toBeVisible();
+  await teamShelf.getByRole('button', { name: '预览 团队分享的成片' }).click();
+  let preview = page.getByRole('dialog', { name: '团队分享的成片' });
+  await expect(preview.frameLocator('iframe').getByRole('button', { name: '播放团队成片' })).toBeVisible();
+  await expect(preview.getByRole('link', { name: '打开创作记录' })).toHaveCount(0);
+  await preview.getByRole('button', { name: '关闭预览' }).click();
+
+  await teamShelf.getByRole('link', { name: '全部视频' }).click();
+  await expect(page).toHaveURL(/\/videos#team$/);
+  await expect(page.getByRole('heading', { name: '视频', exact: true })).toBeVisible();
+  await expect(page.locator('main > header img[src="/video-library-hero.webp"]')).toBeVisible();
+  await expect(page.locator('[data-video-shelf=mine]').getByRole('heading', { name: /我的视频\s*0/ })).toBeVisible();
+  await teamShelf.getByRole('button', { name: '预览 团队分享的成片' }).click();
+  await expect(page).toHaveURL(new RegExp(`/videos\\?watch=${teamRunId}`));
+  preview = page.getByRole('dialog', { name: '团队分享的成片' });
+  await expect(preview.frameLocator('iframe').getByRole('button', { name: '播放团队成片' })).toBeVisible();
+});

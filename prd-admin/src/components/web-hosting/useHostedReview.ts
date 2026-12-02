@@ -7,7 +7,7 @@ import { useHostedAnnotations, type HostedAnnotationOptions } from './useHostedA
 
 type ReviewSite = { id: string; title: string; siteUrl: string; entryFile: string; contentShape?: 'self-contained-html' | 'multi-file' }
   & { wrappedAssetType?: string | null }
-  & Partial<Pick<HostedSite, 'pdfAssetUrl' | 'pdfFilePaths' | 'requiresPreviewBridge' | 'zipHomepageAssetPath'>>;
+  & Partial<Pick<HostedSite, 'pdfAssetUrl' | 'pdfFilePaths' | 'requiresPreviewBridge' | 'zipHomepageAssetPath' | 'showVersionHistory'>>;
 function urlVersionKey(url: string): string {
   try { const raw = new URL(url, window.location.href).searchParams.get('v'); return raw ? String(BigInt(raw) / 10000n * 10000n) : ''; }
   catch { return ''; }
@@ -52,6 +52,7 @@ export function useHostedReview(frameRef: RefObject<HTMLIFrameElement>, live: Re
   const identity = source?.mode === 'share' ? `share:${source.token}:${source.password ?? ''}:${live?.id}`
     : `${source ? 'site' : 'none'}:${live?.id}`;
   const identityRef = useRef(identity); identityRef.current = identity;
+  const showVersionHistory = live?.showVersionHistory === true && !live.wrappedAssetType;
   const currentSite = override?.id === live?.id ? override : live;
   const published = versions.find(v => v.isCurrent);
   const metadataBehind = !!currentSite && !!published
@@ -60,7 +61,8 @@ export function useHostedReview(frameRef: RefObject<HTMLIFrameElement>, live: Re
   const useRecordedMetadata = !!published && !metadataBehind;
   // An older archive can misclassify the current document at the same address.
   const usesRecordedLocation = useRecordedMetadata && !!published.siteUrl && published.siteUrl !== currentSite?.siteUrl;
-  const liveSite = currentSite ? { ...currentSite,
+  const liveSite: ReviewSite | null = currentSite ? { ...currentSite,
+    showVersionHistory,
     siteUrl: useRecordedMetadata && published.siteUrl ? published.siteUrl : currentSite.siteUrl,
     entryFile: usesRecordedLocation ? published.entryFile : currentSite.entryFile,
     contentShape: usesRecordedLocation ? published.contentShape ?? currentSite.contentShape
@@ -97,6 +99,11 @@ export function useHostedReview(frameRef: RefObject<HTMLIFrameElement>, live: Re
     void refresh();
   }, [identity, authToken, refresh, setVersionPreview]);
   useEffect(() => { setOverride(null); void refresh(); }, [live?.siteUrl, refresh]);
+  useEffect(() => {
+    if (showVersionHistory) return;
+    selectionSequence.current++;
+    setSelectedId(null); setPreview(null); setPendingFocus(null); setVersionPreview(null); setLoading(false);
+  }, [showVersionHistory, setVersionPreview]);
 
   const selectVersion = useCallback(async (id: string, commentId?: string) => {
     const version = versions.find(v => v.id === id);
@@ -161,7 +168,7 @@ export function useHostedReview(frameRef: RefObject<HTMLIFrameElement>, live: Re
     } finally { if (mounted.current && operation === identityRef.current) setUploading(false); }
   }, [live, uploading, versions, identity, refresh]);
 
-  return { source, versions, selected, historical, preview, versionPreview, setVersionPreview, previewBaseUrl, site: displaySite, liveSite, annotations,
+  return { source, versions, selected, historical, preview, versionPreview, setVersionPreview, previewBaseUrl, site: displaySite, liveSite, annotations, showVersionHistory,
     loading: loading || (!selectedId && (metadataBehind || (versionsLoading && !published))), uploading, error, restoreError, selectVersion, upload, restoreVersion, refresh };
 }
 export type HostedReview = ReturnType<typeof useHostedReview>;

@@ -1,5 +1,6 @@
 import type { EnvAuditFact } from './shared/engineering-planning.js';
 import type { ProjectInspection } from './shared/project-inspections.js';
+import type { ProjectAgentKeyIssuer, ProjectAgentKeyPermissions } from './shared/project-agent-key.js';
 // ── Cloud Development Suite (CDS) — Core Types ──
 
 import type { SealedSecret } from './infra/secret-seal.js';
@@ -184,13 +185,7 @@ export interface BuildProfile {
    * Currently active deploy mode. null/undefined = use profile defaults (first mode or raw command).
    */
   activeDeployMode?: string;
-  /**
-   * Per-container cgroup limits (Phase 2 of resilience plan).
-   * When set, `docker run` gets `--memory <N>m` and/or `--cpus <N>` flags.
-   * Unset = no limit (legacy behavior).
-   *
-   * Derived from compose `deploy.resources.limits` or `x-cds-resources`.
-   */
+  /** Scheduling estimates. An explicit enforceRuntime setting also caps the running service. */
   resources?: ResourceLimits;
   /**
    * 2026-04-22 新增 —— 热更新（Hot Reload）配置。
@@ -614,26 +609,14 @@ export interface StorageBinding {
   mountKey: string;
 }
 
-/**
- * Per-container resource limits enforced via Docker cgroup flags.
- *
- * Phase 2 of the CDS resilience plan: prevent a single runaway container
- * from draining the whole host. Configured via compose
- * `deploy.resources.limits` (standard) or `x-cds-resources` (our extension).
- *
- * See `doc/design.cds.resilience.md` Phase 2.
- */
+/** CPU and memory estimates used for scheduling and optional runtime limits. */
 export interface ResourceLimits {
-  /**
-   * Max memory in MB.
-   *
-   * 2026-05-06 起仅作 capacity 调度规划提示(见 capacityMessage),
-   * **不再**下发为 --memory / --memory-swap docker 运行时硬限制。
-   * 用户明确"每个容器都不限制内存,尽情释放"。
-   */
+  /** Memory in MiB. */
   memoryMB?: number;
-  /** Max CPU cores (fractional allowed, e.g. 1.5). Docker flag: --cpus <N> */
+  /** CPU cores, including fractional cores. */
   cpus?: number;
+  /** Explicitly apply both values as hard limits to this service's runtime container. */
+  enforceRuntime?: boolean;
 }
 
 /**
@@ -1474,6 +1457,9 @@ export interface PersistedDeploymentIntent {
   admissionGeneration: number;
   request: BranchOperationRequest;
   inputPayload: string | SealedSecret;
+  keyScope?: 'node';
+  /** Supplementary waiting progress, bound to inputDigest and revalidated before execution. */
+  artifactCheckpoint?: string | SealedSecret;
 }
 
 export interface DeploymentRun {
@@ -4135,6 +4121,8 @@ export interface Project {
 
   /** Stable identifier, used in URLs and routing filters. */
   id: string;
+  /** Active keys issued for this project share access to its project operations. */
+  agentKeyCollaboration?: boolean;
   /** 主备对账策略与最近证据。缺省表示该项目尚未启用备用站。 */
   standbyMirror?: StandbyMirrorConfig;
   /** 唯一可编辑的项目 slug，用于预览地址；关联使用稳定的 id。 */
@@ -4618,11 +4606,24 @@ export type AgentKeyIssuedVia =
 
 /**
  * A project-scoped Agent Key. Plaintext is never persisted — only the
- * sha256 hash. Scope is always 'rw' in the current implementation;
- * kept as a field so a later read-only tier can slot in without a
- * schema migration.
+ * sha256 hash. The scope marker is retained for older credentials and clients.
  */
-export interface AgentKey {
+export interface KeyNotificationMetadata {
+  /** Missing on legacy keys. Null when a new key has no verified human signer. */
+  issuedByAccountId?: string | null;
+  notificationHandoff?: {
+    accountId: string;
+    previousAccountId: string | null;
+    byAccountId: string;
+    reason: string;
+    at: string;
+  };
+}
+
+export type NotificationKeyRef = { kind: 'project'; projectId: string; id: string }
+  | { kind: 'global' | 'user'; id: string };
+
+export interface AgentKey extends ProjectAgentKeyPermissions, KeyNotificationMetadata {
   /** Random 8-hex id, used for revocation by keyId. */
   id: string;
   /** 明确人工核对的历史凭据归属审计，不按名称推断。 */
@@ -4632,7 +4633,7 @@ export interface AgentKey {
   label: string;
   /** sha256 hex of the plaintext key (`cdsp_<slug>_<base64url suffix>`). */
   hash: string;
-  /** Permission scope. Always 'rw' — a placeholder for future tiers. */
+  /** Legacy scope marker. Independent grants are defined by ProjectAgentKeyPermissions. */
   scope: 'rw';
   /** 签发通道；存量 Key 缺省，见 {@link AgentKeyIssuedVia}。 */
   issuedVia?: AgentKeyIssuedVia;
@@ -4642,21 +4643,14 @@ export interface AgentKey {
   requesterAgentName?: string;
   /** issuedVia=project-create 时，建项目所用的全局 Key 编号。 */
   issuedByGlobalKeyId?: string;
-  /**
-   * 到期方式。缺省且有 expiresAt = 滑动续期（用即续，身份层的存量行为）；
-   * 'fixed' = 用户签发时选定的固定到期日，使用时**不续期**。
-   */
-  expiryMode?: 'fixed';
-  /** Optional restriction to this project's planning reads or proposal intake. */
-  planningAccess?: 'read' | 'propose';
-  /** Optional restriction to this project's private design reads or Git-verified publishing. */
-  designAccess?: 'read' | 'feedback' | 'publish';
   /** Dedicated design approval grants access without a general project grant. */
   designAccessRequestId?: string;
   /** Original publisher identity for a verified design credential replacement. */
   designPublisherKeyId?: string;
   /** ISO timestamp of sign time. */
   createdAt: string;
+  /** Verified source at issuance. Older rows may lack this metadata. */
+  issuer?: ProjectAgentKeyIssuer;
   /** Verified account that issued the key, when present. */
   createdBy?: string;
   /** ISO timestamp updated (best-effort) each time the key authenticates. */
@@ -4684,6 +4678,8 @@ export interface AgentKey {
    * 有了自愈补发，丢了不麻烦了，所以没理由再让它长生。
    */
   expiresAt?: string;
+  /** Manual expirations do not slide on use. */
+  expiryMode?: 'fixed';
 }
 
 /**
@@ -4697,6 +4693,8 @@ export interface AgentKey {
  */
 export interface IdentityConnection {
   id: string;
+  approvedByAccountId?: string;
+  accountProposals?: boolean;
   repository: string;
   projectHint?: string;
   agentName: string;
@@ -4724,6 +4722,10 @@ export interface AccessRequest {
   projectId: string;
   /** sha256 of the one-time pollToken issued at submit. Only the submitter holds the plaintext. */
   pollTokenHash: string;
+  /** Legacy requests omit this property; null leaves the item in the manual queue. */
+  notificationAccountId?: string | null;
+  notificationKey?: NotificationKeyRef;
+  approvedByAccountId?: string;
   /** 申请方名称(body 传入),用户审批时可见。 */
   agentName: string;
   /** 申请理由,用户审批时可见。 */
@@ -4833,7 +4835,7 @@ export interface Principal {
  * 一步），而是**每一次签发都必然留痕** + **一处可一键切断的总闸**。所以有效期与
  * 级联撤销不是可选项，是这套设计成立的前提。
  */
-export interface UserCredential {
+export interface UserCredential extends KeyNotificationMetadata {
   /** `uc_` + 12 hex */
   id: string;
   principalId: string;
@@ -4844,6 +4846,8 @@ export interface UserCredential {
   label?: string;
   createdAt: string;
   createdBy?: string;
+  /** Granted by a human owner for an administrator's scoped device. */
+  accountProposals?: boolean;
   /** 90 天，用一次自动续 90 天：天天在用的永不打断，闲置三个月的自动失效 */
   expiresAt: string;
   lastUsedAt?: string;
@@ -4904,7 +4908,7 @@ export interface AgentKeyAccess {
  * Storage parallels AgentKey: only sha256 of the plaintext is persisted;
  * plaintext is shown once at signing time.
  */
-export interface GlobalAgentKey {
+export interface GlobalAgentKey extends KeyNotificationMetadata {
   /** Random 8-hex id, used for revocation by keyId. */
   id: string;
   /** Human-readable label, e.g. "bootstrap for prd-agent Claude 2026-04-18". */
@@ -4928,10 +4932,12 @@ export interface GlobalAgentKey {
   oneTime?: boolean;
   /** 页面批准的唯一创建目标；缺省的一次性旧授权不得继续建项目。 */
   creationTarget?: { name: string; repository: string };
-  /** 一次性创建凭据的硬截止时间；存量非一次性 key 不受影响。 */
+  /** Fixed expiry of a timed key. Omitted for permanent keys. */
   expiresAt?: string;
   /** ISO timestamp of sign time. */
   createdAt: string;
+  /** Verified source at issuance. Older rows may lack this metadata. */
+  issuer?: ProjectAgentKeyIssuer;
   /** GitHub login of the signer if github auth mode, else undefined. */
   createdBy?: string;
   /** ISO timestamp updated (best-effort) each time the key authenticates. */

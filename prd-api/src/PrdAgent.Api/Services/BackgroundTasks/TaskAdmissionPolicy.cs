@@ -31,6 +31,8 @@ public static class TaskAdmissionPolicies
         Register("McpSpeechController", "Create", new[] { AppCallerRegistry.McpSpeech.Synthesize }, false, 1, 1);
         Register("SpeechOpenApiController", "Create", new[] { AppCallerRegistry.McpSpeech.Synthesize }, false, 1, 1);
         Add("ModelLabController", "RunStream", new[] { "prd-agent-web.model-lab." });
+        Register("TapdBugAgentController", "PreviewStream", new[] { AppCallerRegistry.TapdBugAgent.Extract.Chat },
+            false, 1, 1, timing: TaskAdmissionTiming.AuthenticatedPaidBranch);
         Register("LabController", "SimulateMessage",
             new[] { AppCallerRegistry.Desktop.Chat.SendMessageChat }, false, 128,
             timing: TaskAdmissionTiming.AuthenticatedPaidBranch);
@@ -69,6 +71,22 @@ public static class TaskAdmissionPolicies
         Add("DocumentStoreController", "CreativePublishEntry SelectionRewrite GenerateSubtitle TranscribeEntry RestyleTranscribeRun Reprocess SendReprocessChat GenerateWritingDraft StartRecordingUpload CompleteRecordingUpload RetryRecordingArchive LiveTranscription StartAutoLink", new[] { "document-store.", "transcript-agent.", "prd-agent-web.web-hosting.", "md-to-ppt-agent." });
         Add("ShortVideoMaterialController", "CreateRun", new[] { "video-agent.", "workflow-agent.", "transcript-agent.", "document-store." });
         Add("DesignArtifactsController", "CreateRun", new[] { "prd-agent-web.web-hosting.", "md-to-ppt-agent." }, maxCalls: 256);
+        Register("DesignArtifactsController", "CreateQuickCreationRun RetryQuickCreationRun ApproveQuickCreationTrial",
+            new[] { AppCallerRegistry.Admin.WebHosting.GenerateHtml, AppCallerRegistry.McpSpeech.Synthesize }, false, 256);
+        Register("DesignArtifactsController", "PreviewQuickCreationNarration",
+            new[] { AppCallerRegistry.McpSpeech.Synthesize }, false, 1, 1);
+        Register("DesignArtifactsController", "ReplaceQuickCreationTrialNarration",
+            new[] { AppCallerRegistry.McpSpeech.Synthesize }, false, 256);
+        Register("DesignArtifactsController", "StreamQuickCreationBrief",
+            new[] { AppCallerRegistry.Admin.WebHosting.QuickCreationBrief }, false, 3);
+        Register("DesignArtifactsController", "RestartRun",
+            new[]
+            {
+                AppCallerRegistry.Admin.WebHosting.GenerateHtml,
+                AppCallerRegistry.Admin.WebHosting.EditHtml,
+                AppCallerRegistry.MdToPptAgent.Generation.HtmlGenerate,
+                AppCallerRegistry.MdToPptAgent.Generation.Patch,
+            }, false, 256);
         Add("HostedSiteEditsController", "CreateRun", new[] { "prd-agent-web.web-hosting.", "md-to-ppt-agent." }, maxCalls: 256);
         Add("WebPageAskController", "RegenerateAskQuestions AskStream AskStreamByShare", new[] { "prd-agent-web.web-hosting." });
         Add("WeeklyPosterController", "Autopilot AutopilotStream GeneratePageImage GenerateImagesRun", new[] { "report-agent.", "visual-agent." });

@@ -6,6 +6,7 @@
 //                                                                   └─reset 失败─▶ blocked（退避重试，成功后 idle）
 // 只有 idle 接新任务。任务结束（成功、失败、取消、超时、引擎意外退出）一律进 resetting，
 // 走 EngineLifecycle.reset() 清空目录并重新拉起引擎（隔离方案 A）。
+import { BrowserFilmProgress } from './engine/browser-film.js';
 import { setTimeout as delay } from 'node:timers/promises';
 
 import { renderCondition, type RenderedCondition, type ServiceCondition } from './conditions.js';
@@ -73,6 +74,7 @@ export type TaskRunner = (
 export interface TaskManagerOptions {
   run: TaskRunner;
   lifecycle: EngineLifecycle;
+  workspaceDir?: string;
   maxRetainedTasks?: number;
   resetRetryBaseMs?: number;
   resetRetryMaxMs?: number;
@@ -93,6 +95,7 @@ function designStageSummary(stage: string, detail?: Record<string, unknown>): st
     open_design_running: 'OpenDesign 正在修改共享工作区。',
     open_design_reviewing: 'OpenDesign 正在逐项复查页面约束与知识事实。',
     open_design_review_budget_exhausted: '模型复查已按本次时间预算收口，设计执行服务正在用浏览器继续检查成品。',
+    open_design_review_checkpoint_restored: '最后一轮复查未完成，正在检查上一版可用网页。',
     deliverable_entry_checkpointed: '设计执行服务已保留终审前的受信产物。',
     open_design_quality_repairing: '设计执行服务已发现可修复的质量问题，OpenDesign 正在定向修正。',
     open_design_quality_repair_budget_exhausted: '本轮质量修复已按截止时间收口，设计执行服务正在复检保留的受信版本。',
@@ -131,6 +134,7 @@ export class TaskManager {
   private readonly waiters = new Map<string, Set<() => void>>();
   private slot: SlotState = 'starting';
   private activeTaskId: string | null = null;
+  private filmProgress?: BrowserFilmProgress;
   private resetFailure: { error: SanitizedRuntimeError; attempts: number; nextRetryAt: string } | null = null;
   /** 正在进行的这次 reset 是因为引擎意外退出（而不是任务正常结束）：此时能力接口报不健康。 */
   private restartingAfterExit: DaemonExit | null = null;
@@ -248,6 +252,9 @@ export class TaskManager {
     this.records.set(record.taskId, record);
     this.slot = 'running';
     this.activeTaskId = record.taskId;
+    this.filmProgress = request.browserFilm && this.options.workspaceDir
+      ? new BrowserFilmProgress(this.options.workspaceDir, request.browserFilm.trial ? 2 : request.browserFilm.scenes)
+      : undefined;
     this.push(record, 'status', { status: 'creating', reason: 'task_accepted', attempt: record.attempt });
     void this.runTask(record, request);
     return { kind: 'accepted', task: this.view(record) };
@@ -256,6 +263,10 @@ export class TaskManager {
   get(taskId: string): TaskView | undefined {
     const record = this.records.get(taskId);
     return record ? this.view(record) : undefined;
+  }
+
+  activeFilmProgress(taskId: string): BrowserFilmProgress | undefined {
+    return this.activeTaskId === taskId && this.records.get(taskId)?.state === 'running' ? this.filmProgress : undefined;
   }
 
   eventsAfter(taskId: string, afterSeq: number): TaskEvent[] | undefined {
@@ -337,6 +348,9 @@ export class TaskManager {
     const onStage: StageReporter = (stage, detail) => {
       if (record.state !== 'running') return;
       const { status: runtimeStatus, ...stageDetail } = detail || {};
+      if (stage === 'code_film_input_verified' || stage === 'code_film_form_answered') {
+        this.options.log?.(JSON.stringify({ taskId: request.taskId, stage, ...stageDetail }));
+      }
       this.push(record, 'status', {
         ...stageDetail,
         status: 'running',

@@ -14,16 +14,19 @@
  * 纯函数，不写状态；路由层只负责鉴权与筛选参数。
  */
 import type { AgentKey, AgentKeyIssuedVia, GlobalAgentKey, Principal, Project } from '../types.js';
+import type { ProjectAgentKeyPermissions } from '../shared/project-agent-key.js';
+import { isLegacyProjectAgentKey } from '../shared/project-agent-key.js';
 import { StateService } from './state.js';
 
 /** 「即将过期」提示的窗口。固定到期日在这之内才提醒，避免新签的 7 天 Key 一出生就报警。 */
 export const AGENT_KEY_EXPIRING_WINDOW_MS = 3 * 24 * 60 * 60 * 1000;
 
 export type AgentKeySourceView =
-  | { type: 'user'; via: 'console'; actor?: string }
+  /** session：签发时只记了「由登录用户完成」，没记是在页面签发还是批准申请（2026-11-25 至本次之间的 Key）。 */
+  | { type: 'user'; via: 'console' | 'session'; actor?: string }
   | {
     type: 'agent';
-    via: Exclude<AgentKeyIssuedVia, 'console'> | 'user-credential';
+    via: Exclude<AgentKeyIssuedVia, 'console'> | 'user-credential' | 'unspecified';
     agentName?: string;
     approvedBy?: string;
     requestId?: string;
@@ -42,14 +45,6 @@ export type AgentKeyStatusCode =
   | 'grant-revoked'
   | 'grant-pending';
 
-export type AgentKeyPermission =
-  | 'full'
-  | 'planning-read'
-  | 'planning-propose'
-  | 'design-read'
-  | 'design-feedback'
-  | 'design-publish';
-
 export interface AgentKeyCatalogEntry {
   id: string;
   kind: 'project' | 'global';
@@ -61,9 +56,12 @@ export interface AgentKeyCatalogEntry {
     scope: 'project' | 'all' | 'create';
     projects: Array<{ id: string; name: string; missing?: true }>;
     canCreateProjects: boolean;
-    permission: AgentKeyPermission;
-    /** 存量全局 Key 没有 access 字段，鉴权按全权解析；如实告诉用户。 */
+    /** 三类权限各自独立授予，可组合；全局 Key 只有项目读写。 */
+    grants: ProjectAgentKeyPermissions;
+    /** 签发时还没有权限字段的存量 Key，鉴权按完整权限解析；如实告诉用户。 */
     legacyFullAccess?: true;
+    /** 项目开了凭据共享：本项目任何一把 Key 都能读写项目、工程规划和设计，不受 grants 限制。 */
+    shared?: true;
     /** 一次性建项目授权：建成首个项目后自动吊销。 */
     oneTime?: true;
   };
@@ -96,7 +94,7 @@ function principalName(principals: readonly Principal[], id?: string): string | 
 
 /** 签发来源的唯一判定。导出给单测；路由与前端都不另写一份。 */
 export function deriveAgentKeySource(
-  entry: Pick<AgentKey, 'issuedVia' | 'createdBy' | 'requesterAgentName' | 'accessRequestId' | 'issuedByCredentialId' | 'issuedByGlobalKeyId' | 'designAccessRequestId' | 'claimedBy' | 'claimedAt' | 'principalId'>,
+  entry: Pick<AgentKey, 'issuedVia' | 'issuer' | 'createdBy' | 'requesterAgentName' | 'accessRequestId' | 'issuedByCredentialId' | 'issuedByGlobalKeyId' | 'designAccessRequestId' | 'claimedBy' | 'claimedAt' | 'principalId'>,
   principals: readonly Principal[] = [],
 ): AgentKeySourceView {
   const agentName = entry.requesterAgentName || principalName(principals, entry.principalId);
@@ -143,6 +141,8 @@ export function deriveAgentKeySource(
       ...(entry.createdBy ? { approvedBy: entry.createdBy } : {}),
     };
   }
+  if (entry.issuer === 'agent') return { type: 'agent', via: 'unspecified', ...withName };
+  if (entry.issuer === 'user') return { type: 'user', via: 'session', ...(entry.createdBy ? { actor: entry.createdBy } : {}) };
   // createdBy 单独存在不足以判定：批准申请签发的存量 Key 也会写 createdBy。
   return {
     type: 'unknown',
@@ -172,13 +172,12 @@ function statusOf(
   return { code: 'active', usable: true };
 }
 
-function permissionOf(entry: Pick<AgentKey, 'planningAccess' | 'designAccess'>): AgentKeyPermission {
-  if (entry.planningAccess === 'read') return 'planning-read';
-  if (entry.planningAccess === 'propose') return 'planning-propose';
-  if (entry.designAccess === 'read') return 'design-read';
-  if (entry.designAccess === 'feedback') return 'design-feedback';
-  if (entry.designAccess === 'publish') return 'design-publish';
-  return 'full';
+function grantsOf({ projectAccess, planningAccess, designAccess }: ProjectAgentKeyPermissions): ProjectAgentKeyPermissions {
+  return {
+    ...(projectAccess ? { projectAccess } : {}),
+    ...(planningAccess ? { planningAccess } : {}),
+    ...(designAccess ? { designAccess } : {}),
+  };
 }
 
 function projectEntry(
@@ -197,7 +196,9 @@ function projectEntry(
       scope: 'project',
       projects: [{ id: project.id, name: projectName(project) }],
       canCreateProjects: false,
-      permission: permissionOf(entry),
+      grants: grantsOf(entry),
+      ...(isLegacyProjectAgentKey(entry) ? { legacyFullAccess: true as const } : {}),
+      ...(project.agentKeyCollaboration ? { shared: true as const } : {}),
     },
     createdAt: entry.createdAt,
     ...(entry.createdBy ? { createdBy: entry.createdBy } : {}),
@@ -232,7 +233,7 @@ function globalEntry(
       scope,
       projects,
       canCreateProjects: access.canCreateProjects,
-      permission: 'full',
+      grants: scope === 'create' ? {} : { projectAccess: 'rw' },
       ...(entry.access ? {} : { legacyFullAccess: true as const }),
       ...(entry.oneTime ? { oneTime: true as const } : {}),
     },

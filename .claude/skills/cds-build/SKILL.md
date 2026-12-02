@@ -1,0 +1,45 @@
+---
+name: cds-build
+description: 实现 CDS 中获准的设计稿。用户说「/cds-build 帮我实现 DSN-xxx」、粘贴交付页复制的实施提示词，或用 /cds 要求按稿件实现时使用。按已锁定版本读取私有交付、完成代码和验收，并在 CDS 原处回填证据。
+---
+
+# 按 CDS 稿件实现
+
+## 1. 接入当前项目
+
+- 从输入提取稿件编号和可选版本。稿件链接用于定位既有 CDS 实例、项目和固定版，编号或项目冲突时先核对。只有编号时使用当前仓库已绑定的 CDS 项目。
+- 加载同一技能包的 `cds` 技能。直接从仓库加载时，核心说明在 `.claude/skills/cds`。根据稿件所属实例和项目打开 `<CDS 地址>/api/agent/setup.md?target=existing&project=<项目 ID>&skills=cds-build`。缺少技能或版本过旧时，按接入说明下载、校验完整归档并安装到当前工作区。
+- 在当前工作区用 `cdscli --workspace-credential setup-check --host <CDS 地址> --project <项目 ID> --skills cds-build --design-access read` 自检。已有该项目的设计只读权限时直接继续。缺少所需权限时，运行 `cdscli --workspace-credential connect --host <CDS 地址> --project <项目 ID> --design-access read --agent <智能体名称>`。系统所有者在项目列表右下角「授权申请」核对项目与智能体，点击「批准设计只读」。等待中断时，在同一工作区重跑原接入命令继续领取，保存后再次自检。
+- 主机绑定冲突时，用 `cdscli auth inspect --strict` 脱敏核对凭据来源、主机和项目。目标是另一台 CDS 时，保留原绑定，在目标仓库的独立工作区按该实例的说明继续。
+- 当前工作区已有可用的普通项目绑定但缺少设计权限时，保留原绑定，在同一仓库的独立工作区自检并按需申请。
+- 凭据已吊销时停止申请，请系统所有者在「项目列表 → 项目操作 → Agent Key → 已签发密钥」核对原项目的撤销记录。仍获授权的项目成员可在原稿同版「记录 → 反馈和资料」接续。
+- 用 `cdscli --workspace-credential design intake --project <项目>` 或已确认绑定同一凭据的 MCP 查找精确 `designId`。后续的 CLI 读稿和反馈命令均带 `--workspace-credential`，继续使用已通过自检的工作区绑定。
+
+## 2. 固定实施目标
+
+- 从接入清单读 `implementationTargetVersion`。历史实例尚无此字段时，从进行中的 `upgrade.targetVersion` 或现行 `baselineVersion` 读取。用户只给稿件编号时沿用当前目标，尚无目标时选最新版。用户指定版号并下达实施任务时采用指定版号，例如「/cds-build 帮我实现 DSN-xxx V16」。
+- 尚无进行中的轮次时，核对该版交接检查。接入清单允许实施时，按 `design start-upgrade` 开始并回读目标。选择尚未设为基线的历史版时，先按设计接入说明填写理由和设置基线。
+- 委托版本与进行中的实施目标不同时，先核对该版交接检查，再用现有项目凭据执行 `cdscli --workspace-credential design switch-upgrade <稿件> --version <目标版>`。选择历史版本时附 `--reason`。其他项目由有权评审人在交付页使用「改为实施」。回读切换回执、当前目标和旧验收记录，再推进实现。
+- 用 `cds_design_read` 的 `view: "delivery"` 或 `cdscli --workspace-credential design delivery <稿件> --version <目标版>` 读交付索引、验收规则和实现画面。读包内原文时，使用 MCP 的 `view: "file"` 或给该 CLI 命令加 `--file <包内路径>`。从索引打开 `交接清单.md` 和需要的源码差异。
+- 用 `view: "handoff"` 或 `cdscli --workspace-credential design handoff <稿件> --version <目标版>` 回读交接检查。检查失败、待运行或无法回读时，在原反馈记录缺失条件和处理人，等固定目标满足交接门禁后开始修改代码。使用历史稿时以 CDS 返回的该版交接状态为依据。
+- 读取当前工程提交和 CDS 的已实现版本。用 `cds_design_read` 的 `view: "diff"` 或 `cdscli --workspace-credential design diff <稿件> --from <已实现版> --to <目标版>` 核对净变化。先用程序检查源码差异是否能直接应用。已签收且当前实现与目标一致时，回读原提交和验收回执即可。
+
+## 3. 实现并回填
+
+- 首次写实施反馈（包括交接阻塞说明）前，用 `cdscli --workspace-credential setup-check --host <CDS 地址> --project <项目 ID> --skills cds-build --design-access feedback` 核对同一项目的反馈权限。自检通过就复用现有授权。确认缺少反馈权限（`design_scope_required`）时，运行 `cdscli --workspace-credential connect --host <CDS 地址> --project <项目 ID> --design-access feedback --agent <智能体名称>`。若原工作区有可用的普通项目绑定，按第一节在独立工作区接入。
+- 系统所有者在项目列表右下角「授权申请」核对项目与智能体，点击「批准实施反馈」。等待中断时重跑同一条 connect 继续原申请。领取后再次用 `--design-access feedback` 自检。
+- 已有同版实施反馈就回原线程。首次登记用 `cdscli --workspace-credential design feedback-create <稿件编号> --version <目标版> --category implementation --title "<标题>" --body "<反馈内容>"`，回读回执的稿件编号、版本和反馈编号。
+- 先按 [CDS 设计闭环](../cds/reference/design-loop.md#六实现方按交接清单实现) 在同版反馈里回复验收项、做法和待澄清点，再按项目规则写测试和实现。按交付清单推进，发现不兼容的差异时，把文件和理由写回同一线程。
+- 交还前，把实施中调整的业务规则、交互或数据流写入原稿固定版的「记录 → 反馈和资料」，沿用同版实施线程。逐项写清原约定、实际做法、原因或已确认的需求、相关画面和验收项、实现提交、运行编号，以及后续设计应保留的行为。待确认的取舍也在同一线程澄清。
+- 实现方负责对照和视觉验收所需的实拍。核对画面的实际地址和可验证的就绪状态，需要补充时用 `design bind <稿件> --version <目标> --file <页面绑定.json>`。把已部署的实现提交锁进验收运行。用项目已有的验收写权限按[取证步骤](../cds/reference/design-loop.md#六实现方按交接清单实现)逐画面回读实拍、视口、主题和结论，确认稿件的对比可打开。把运行编号和实现提交留在稿件里，请设计方独立复核。
+- 回复固定稿件链接、实施版本、实现提交、验收运行和仍待处理的条件。遇到缺失条件时在原线程记录精确的待办和处理人。有权成员负责独立签收。
+
+## 4. 无人值守：用户不传话
+
+用户要求「自己去取」「定时去拿」「睡一觉起来做完」时，按 [无人值守接棒](../cds/reference/design-intake.md#无人值守接棒) 循环：
+
+1. `node <技能根>/cds/scripts/design/watch.mjs check --design <稿件> --side impl --feedback <实施线程>`。
+2. `act`：`claim --expect <预计时长>`（实现常超过 2 小时，按实际估，如 `3h`），按这一手的内容做（实现、部署、在新运行里取证、回复），每完成一步 `beat`；回复的最后一行写下一手（交给设计方复验写 `下一手：设计方`）；`release --next <下一手>`。
+3. `wait`、`busy`：20–30 分钟后再查。`human`、`stop`：写摘要给用户，停止循环。
+
+用项目里自己的智能体身份回复，不借用户的账号，否则交接名单里找不到实现方。

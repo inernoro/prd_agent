@@ -44,7 +44,7 @@ export interface McpClientDto {
   /** 文学配图模型与网页偏好的关系；存量后端缺省按跟随处理 */
   mcpLiteraryImageModelMode?: 'follow-user-panel' | 'fixed';
   mcpLiteraryImageModelPublicId?: string | null;
-  /** 独立公开发布授权；缺省关闭，不随自动能力范围开启。 */
+  /** 兼容旧版客户端，由当前网页托管授权派生。 */
   webPublicExposureAllowed?: boolean;
   /**
    * 你自己有、但没开给这台客户端的能力。只有手动模式才可能非空 ——
@@ -52,11 +52,10 @@ export interface McpClientDto {
    */
   missingCapabilities: Array<{ key: string; title: string }>;
   isActive: boolean;
-  /**
-   * 不可用的原因。名单里不会出现已吊销的钥匙（服务端先按 RevokedAt 滤过），
-   * 所以不可用只可能是这两种，而且两种都还救得回来 —— 不能一律说成「已作废」。
-   */
-  unusableReason?: 'disabled' | 'expired' | null;
+  unusableReason?: 'disabled' | 'expired' | 'revoked' | null;
+  /** 失效历史用于排序的时间。 */
+  historyAt?: string | null;
+  cleanupReason?: 'unused' | 'expired' | null;
   expiresAt?: string | null;
   lastUsedAt?: string | null;
   todayCalls: number;
@@ -79,6 +78,8 @@ export interface McpCallArtifactDto {
 export interface McpCallLogDto {
   /** 当前服务端确认可追加的最小工具权限；额度拒绝等情况为空。 */
   authorizationScope?: string | null;
+  requestedScope?: string | null;
+  permissionDenied?: boolean;
   id: string;
   keyId: string;
   keyName: string;
@@ -117,6 +118,7 @@ export interface McpConsoleOverviewDto {
   hasHistory: boolean;
   capabilities: McpCapabilityDto[];
   clients: McpClientDto[];
+  revokedClients?: McpClientDto[];
   today: {
     /** 「今天」按 UTC 自然日切，与额度口径一致 */
     sinceUtc: string;

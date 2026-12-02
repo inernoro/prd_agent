@@ -1,11 +1,13 @@
 """Exercise the shipped CLI over real HTTP with isolated workspace credentials."""
 import json
 import hashlib
+import io
 import os
 import re
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import threading
 import unittest
@@ -14,12 +16,17 @@ from pathlib import Path
 
 CLI = Path(__file__).resolve().parents[1] / "cli" / "cdscli.py"
 SECRET = "cdsp_setup_test_secret_never_print"
+DESIGN_APPROVAL_KEYS = {"read": "cdsp_read_fixture_never_print",
+                        "feedback": "cdsp_feedback_fixture_never_print", "publish": SECRET}
 POLL_TOKEN = "design_request_fixture_poll_token_never_print"
 DESIGN_SETUP = "/api/agent/setup.json?target=existing&project=proj-a&mission=design-publish"
+BUILD_SETUP = "/api/agent/setup.json?target=existing&project=proj-a&skills=cds-build"
+FRESH_SETUP = "/api/agent/setup.json?target=system&skills=cds"
 DESIGN_INTAKE = "/api/projects/proj-a/design/intake"
+DESIGN_PACKAGES = "/api/projects/proj-a/design/packages"
 DESIGN_REQUEST = "/api/projects/proj-a/access-requests"
 DESIGN_POLL = DESIGN_REQUEST + "/design-request-fixture"
-SKILLS = ("cds", "cds-project-scan", "cds-deploy-pipeline", "cds-release", "preview-url")
+SKILLS = ("cds", "cds-design", "cds-build", "cds-project-scan", "cds-deploy-pipeline", "cds-release", "preview-url")
 
 
 class SetupCheckTests(unittest.TestCase):
@@ -38,19 +45,28 @@ class SetupCheckTests(unittest.TestCase):
         self.redirects = {}
         self.status = "active"
         self.kind = "project"
+        self.identity_metadata = {}
+        self.request_ids = {}
         self.global_projects = "all"
         self.version = re.search(r'^VERSION = "([^"]+)"', self.cli.read_text(), re.MULTILINE)[1]
         self.minimum_version = self.version
         self.bundle_manifest = self.cli.with_name("cds-skill-manifest.json")
         self.write_bundle_manifest()
         self.project_status = 200
+        self.project_error = None
         self.returned_project = "proj-a"
         self.design_manifest = {"target": {"kind": "existing", "projectId": "proj-a"},
                                 "mission": "design-publish", "designAccess": "publish", "minCliVersion": "0.26.9"}
+        self.build_setup_status = 200
+        self.build_manifest = {"target": {"kind": "existing", "projectId": "proj-a"},
+                               "skills": ["cds-build"], "designAccess": "read", "minCliVersion": self.version}
         self.design_result = {"projectId": "proj-a", "protocolVersion": 1, "permissions": {"write": True}}
+        self.design_intake_status = 200
         self.design_requests = []
+        self.update_bundle = None
         self.poll_proofs = []
         self.hold_design_approval = False
+        self.before_design_delivery = None
         test = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -60,30 +76,49 @@ class SetupCheckTests(unittest.TestCase):
             def respond(self, status, body):
                 self.send_response(status)
                 self.send_header("Content-Type", "application/json")
+                if self.path in test.request_ids:
+                    self.send_header("X-CDS-Request-Id", test.request_ids[self.path])
                 self.end_headers()
                 self.wfile.write(json.dumps(body).encode())
 
             def do_GET(self):
                 test.requests.append((self.path, self.headers.get("X-AI-Access-Key")))
+                if self.path in ("/api/export-skill", "/api/skills/cds-pack/download") and test.update_bundle is not None:
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/gzip")
+                    self.send_header("Content-Length", str(len(test.update_bundle)))
+                    self.end_headers()
+                    self.wfile.write(test.update_bundle)
+                    return
                 if self.path in test.redirects:
                     self.send_response(302)
                     self.send_header("Location", test.redirects[self.path])
                     self.end_headers()
                     return
                 status = 200
-                if self.path == "/api/agent/setup.json":
+                if self.path in ("/api/agent/setup.json", FRESH_SETUP):
                     body = {"version": "cds-agent-setup.v1", "cliVersion": test.version,
                             "minCliVersion": test.minimum_version}
                 elif self.path == DESIGN_SETUP:
                     body = {"version": "cds-agent-setup.v1", "cliVersion": test.version, **test.design_manifest}
+                elif self.path == BUILD_SETUP:
+                    status = test.build_setup_status
+                    body = {"version": "cds-agent-setup.v1", "cliVersion": test.version, **test.build_manifest}
                 elif self.path == "/api/credentials/self-check":
                     body = {"kind": test.kind, "status": test.status}
                     if test.kind == "global":
                         body["keyId"] = "global-current"
                     if test.kind == "project":
                         body["projectId"] = "proj-a"
+                    body.update(test.identity_metadata)
                 elif self.path == DESIGN_INTAKE:
-                    body = test.design_result
+                    key = self.headers.get("X-AI-Access-Key")
+                    if key in (DESIGN_APPROVAL_KEYS["read"], DESIGN_APPROVAL_KEYS["feedback"]):
+                        body = {**test.design_result, "permissions": {
+                            "write": False, "feedback": key == DESIGN_APPROVAL_KEYS["feedback"],
+                        }}
+                    else:
+                        status, body = test.design_intake_status, test.design_result
                 elif self.path == DESIGN_POLL:
                     supplied = self.headers.get("X-Poll-Token") == POLL_TOKEN
                     test.poll_proofs.append(supplied)
@@ -92,10 +127,15 @@ class SetupCheckTests(unittest.TestCase):
                     elif test.hold_design_approval or len(test.poll_proofs) == 1:
                         body = {"status": "pending"}
                     else:
-                        body = {"status": "approved", "authorizationKey": SECRET, "designAccess": "publish"}
+                        access = test.design_requests[-1]["designAccess"]
+                        if test.before_design_delivery:
+                            test.before_design_delivery()
+                        body = {"status": "approved", "authorizationKey": DESIGN_APPROVAL_KEYS[access], "designAccess": access}
                 elif self.path == "/api/projects/proj-a":
                     status = test.project_status
                     body = {"project": {"id": test.returned_project}, "secret": SECRET}
+                    if test.project_error:
+                        body = {"error": test.project_error}
                 elif self.path == "/api/global-agent-keys":
                     body = {"keys": [{"id": "global-current", "access": {"projects": test.global_projects}}], "secret": SECRET}
                 elif self.path == "/api/config":
@@ -106,13 +146,23 @@ class SetupCheckTests(unittest.TestCase):
 
             def do_POST(self):
                 test.requests.append((self.path, self.headers.get("X-AI-Access-Key")))
+                redirect = test.redirects.get(self.path.partition("?")[0])
+                if redirect:
+                    self.send_response(307)
+                    self.send_header("Location", redirect)
+                    self.end_headers()
+                    return
+                if self.path.startswith(DESIGN_PACKAGES + "?"):
+                    self.rfile.read(int(self.headers["Content-Length"]))
+                    self.respond(201, {"projectId": "proj-a", "result": {"designId": "DSN-fixture"}, "reused": False})
+                    return
                 if self.path != DESIGN_REQUEST:
                     self.respond(404, {"error": "unexpected_write"})
                     return
                 request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
                 test.design_requests.append(request)
                 self.respond(201, {"requestId": "design-request-fixture", "pollToken": POLL_TOKEN,
-                                   "projectId": "proj-a", "designAccess": "publish", "status": "pending"})
+                                   "projectId": "proj-a", "designAccess": request["designAccess"], "status": "pending"})
 
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.host = f"http://127.0.0.1:{self.server.server_port}"
@@ -143,7 +193,7 @@ class SetupCheckTests(unittest.TestCase):
         env.update(credential_env or {})
         result = subprocess.run([sys.executable, str(self.cli), *args],
                                 cwd=self.root, env=env, capture_output=True, text=True, timeout=15)
-        self.assertFalse(any(value in result.stdout + result.stderr for value in (SECRET, POLL_TOKEN)),
+        self.assertFalse(any(value in result.stdout + result.stderr for value in (*DESIGN_APPROVAL_KEYS.values(), POLL_TOKEN)),
                          "CLI exposed a credential or poll token")
         return result
 
@@ -162,6 +212,56 @@ class SetupCheckTests(unittest.TestCase):
         self.assertFalse(payload["data"]["connected"])
         self.assertEqual(payload["data"]["checks"][-1]["reason"], reason)
 
+    @unittest.skipUnless(shutil.which("node") and shutil.which("git"), "requires Node and Git")
+    def test_skill_fresh_checks_cds_for_an_installed_bundle_inside_git(self):
+        for args in (("init", "--quiet", "--initial-branch=main"),
+                     ("-c", "user.name=Fixture", "-c", "user.email=fixture@example.test",
+                      "commit", "--quiet", "--allow-empty", "-m", "fixture"),
+                     ("remote", "add", "origin", str(self.root))):
+            subprocess.run(["git", *args], cwd=self.root, check=True, capture_output=True)
+        scripts = self.cli.parent.parent / "scripts"
+        scripts.mkdir()
+        script = scripts / "skill-fresh.mjs"
+        shutil.copyfile(CLI.parent.parent / "scripts" / script.name, script)
+        self.cli.write_text(re.sub(r'^VERSION = "[^"]+"', 'VERSION = "0.26.20"',
+                                   self.cli.read_text(), count=1, flags=re.MULTILINE))
+        result = subprocess.run(
+            ["node", str(script)], cwd=self.root, env={**os.environ, "CDS_HOST": self.host},
+            capture_output=True, text=True, timeout=20,
+        )
+        self.assertEqual(self.requests, [(FRESH_SETUP, None)])
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertFalse(json.loads(result.stdout.splitlines()[0])["fresh"])
+        self.assertIn(f"{self.host}/api/skills/cds-pack/download", result.stdout)
+
+    @unittest.skipUnless(shutil.which("node") and shutil.which("git"), "requires Node and Git")
+    def test_skill_fresh_accepts_a_tracked_bundle_on_a_branch_ahead_of_main(self):
+        def git(*args):
+            subprocess.run(["git", *args], cwd=self.root, check=True, capture_output=True)
+
+        scripts = self.cli.parent.parent / "scripts"
+        scripts.mkdir()
+        script = scripts / "skill-fresh.mjs"
+        shutil.copyfile(CLI.parent.parent / "scripts" / script.name, script)
+        current_cli = self.cli.read_text()
+        self.cli.write_text(re.sub(r'^VERSION = "[^"]+"', 'VERSION = "0.26.20"',
+                                   current_cli, count=1, flags=re.MULTILINE))
+        git("init", "--quiet", "--initial-branch=main")
+        git("add", "--", ".agents/skills/cds")
+        git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "--quiet", "-m", "main")
+        git("remote", "add", "origin", str(self.root))
+        git("switch", "--quiet", "-c", "newer-skills")
+        self.cli.write_text(current_cli)
+        git("add", "--", self.cli.relative_to(self.root).as_posix())
+        git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "--quiet", "-m", "update")
+        result = subprocess.run(
+            ["node", str(script)], cwd=self.root, env={**os.environ, "CDS_HOST": self.host},
+            capture_output=True, text=True, timeout=20,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.requests, [(FRESH_SETUP, None)])
+        self.assertTrue(json.loads(result.stdout.splitlines()[0])["fresh"])
+
     def test_existing_credentials_are_reused_and_target_is_really_read(self):
         before = self.credentials.read_bytes()
         result, payload = self.run_check()
@@ -178,9 +278,15 @@ class SetupCheckTests(unittest.TestCase):
         return self.run_cli_result("setup-check", "--host", self.host, "--project", "proj-a",
                                    "--skills", "cds", "--design-access", "publish")
 
-    def run_design_connect(self, *options):
-        return self.run_cli_result("connect", "--host", self.host, "--project", "proj-a",
-                                   "--design-access", "publish", "--agent", "Fixture designer", "--interval", "1", *options)
+    def run_design_connect(self, *options, scope="publish", workspace=False, credential_env=None):
+        return self.run_cli_result(*(["--workspace-credential"] if workspace else []),
+                                   "connect", "--host", self.host, "--project", "proj-a",
+                                   "--design-access", scope, "--agent", "Fixture designer", "--interval", "1", *options,
+                                   credential_env=credential_env)
+
+    def run_build_check(self, scope="read", skills="cds-build"):
+        return self.run_cli("setup-check", "--host", self.host, "--project", "proj-a",
+                            "--skills", skills, "--design-access", scope)
 
     def test_design_setup_check_verifies_the_declared_project_and_live_publish_permission(self):
         before = self.credentials.read_bytes()
@@ -192,6 +298,136 @@ class SetupCheckTests(unittest.TestCase):
         self.assertEqual([path for path, _ in self.requests], [
             DESIGN_SETUP, "/api/credentials/self-check", DESIGN_INTAKE])
         self.assertTrue(all(key == SECRET for _, key in self.requests[1:]))
+        self.assertEqual(self.credentials.read_bytes(), before)
+        self.assertEqual(self.design_requests, [])
+
+    def test_workspace_credential_binds_self_check_intake_and_publish_to_the_same_key(self):
+        inherited = {"CDS_HOST": self.host, "CDS_PROJECT_ID": "proj-a", "CDS_PROJECT_KEY": "cdsp_other_inherited",
+                     "AI_ACCESS_KEY": "static-inherited"}
+        check = ("setup-check", "--host", self.host, "--project", "proj-a", "--design-access", "publish")
+        default, failure = self.run_cli(*check, credential_env=inherited)
+        self.assertNotEqual(default.returncode, 0)
+        self.assertEqual(failure["data"]["checks"][-1]["reason"], "credential_conflict")
+        self.assertEqual(self.requests, [])
+        before = self.credentials.read_bytes()
+        active_instance = self.credentials.with_name("active-instance.json")
+        active_instance.write_text(json.dumps({"id": "formerly-selected-instance"}))
+        previous_instance = active_instance.read_bytes()
+        package = self.root / "artifact.zip"
+        package.write_bytes(b"simulated-package")
+        for command in (check, ("design", "intake", "--host", self.host, "--project", "proj-a"),
+                        ("design", "publish", "--host", self.host, "--project", "proj-a", "--zip", str(package),
+                         "--source-commit", "a" * 40)):
+            result, payload = self.run_cli("--workspace-credential", *command, credential_env=inherited)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            if command[0] == "setup-check":
+                self.assertEqual(payload["data"]["credential"],
+                                 {"source": "workspace", "kind": "project", "projectId": "proj-a", "designAccess": "publish"})
+        self.assertEqual([path.split("?")[0] for path, _ in self.requests],
+                         [DESIGN_SETUP.split("?")[0], "/api/credentials/self-check", DESIGN_INTAKE,
+                          DESIGN_INTAKE, DESIGN_PACKAGES])
+        self.assertTrue(all(key == SECRET for _, key in self.requests))
+        self.assertEqual(self.credentials.read_bytes(), before)
+        self.assertEqual(active_instance.read_bytes(), previous_instance)
+
+    def test_workspace_credential_mismatches_send_no_requests(self):
+        for host, project, reason in ((self.host.replace("127.0.0.1", "localhost"), "proj-a", "host_mismatch"),
+                                      (self.host, "proj-other", "project_mismatch")):
+            with self.subTest(reason=reason):
+                for command in (("setup-check", "--design-access", "publish"), ("design", "intake"),
+                                ("connect", "--design-access", "publish")):
+                    result, payload = self.run_cli("--workspace-credential", *command, "--host", host, "--project", project)
+                    self.assertNotEqual(result.returncode, 0)
+                    details = payload["data"]["checks"][-1] if command[0] == "setup-check" else payload
+                    self.assertEqual(details["reason"], reason)
+        self.assertEqual(self.requests, [])
+
+    def test_workspace_credential_does_not_fall_back_to_environment_when_binding_is_missing(self):
+        self.credentials.unlink()
+        result, payload = self.run_cli("--workspace-credential", "setup-check", "--host", self.host, "--project", "proj-a",
+                                       "--design-access", "publish",
+                                       credential_env={"CDS_HOST": self.host, "AI_ACCESS_KEY": "static-inherited"})
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(payload["data"]["checks"][-1]["reason"], "missing_workspace_credential")
+        self.assertEqual(self.requests, [])
+
+    def test_existing_environment_only_design_binding_still_works_with_default_cli(self):
+        self.credentials.unlink()
+        inherited = {"CDS_HOST": self.host, "CDS_PROJECT_ID": "proj-a", "CDS_PROJECT_KEY": SECRET}
+        check, payload = self.run_cli("setup-check", "--host", self.host, "--project", "proj-a",
+                                      "--design-access", "publish", credential_env=inherited)
+        self.assertEqual(check.returncode, 0, check.stderr)
+        self.assertEqual(payload["data"]["credential"]["source"], "explicit-env")
+        read, _ = self.run_cli("design", "intake", credential_env=inherited)
+        self.assertEqual(read.returncode, 0, read.stderr)
+        self.assertEqual([path for path, _ in self.requests],
+                         [DESIGN_SETUP, "/api/credentials/self-check", DESIGN_INTAKE, DESIGN_INTAKE])
+        self.assertTrue(all(key == SECRET for _, key in self.requests))
+
+    def test_workspace_credential_design_requests_never_follow_cross_host_redirects(self):
+        other_host = self.host.replace("127.0.0.1", "localhost")
+        self.redirects = {path: other_host + "/unexpected-redirect" for path in (DESIGN_INTAKE, DESIGN_PACKAGES)}
+        package = self.root / "artifact.zip"
+        package.write_bytes(b"simulated-package")
+        for command in (("intake",), ("publish", "--zip", str(package), "--source-commit", "a" * 40)):
+            result, _ = self.run_cli("--workspace-credential", "design", *command)
+            self.assertNotEqual(result.returncode, 0)
+        self.assertEqual([path.partition("?")[0] for path, _ in self.requests], [DESIGN_INTAKE, DESIGN_PACKAGES])
+        self.assertTrue(all(key == SECRET for _, key in self.requests))
+
+    def test_workspace_credential_rejects_the_wrong_target_of_a_pending_design_approval_without_requests(self):
+        self.credentials.unlink()
+        self.credentials.with_name("design-approval.json").write_text(json.dumps({
+            "host": self.host, "projectId": "proj-a", "designAccess": "publish",
+            "requestId": "design-request-fixture", "pollToken": POLL_TOKEN,
+        }))
+        for host, project, reason in ((self.host.replace("127.0.0.1", "localhost"), "proj-a", "host_mismatch"),
+                                      (self.host, "proj-other", "project_mismatch")):
+            with self.subTest(reason=reason):
+                result, payload = self.run_cli("--workspace-credential", "connect", "--design-access", "publish",
+                                               "--host", host, "--project", project)
+                self.assertEqual(result.returncode, 2)
+                self.assertEqual(payload["reason"], reason)
+        self.assertEqual(self.requests, [])
+
+    def test_design_setup_failure_reports_the_checked_credential_and_request_without_payload(self):
+        self.identity_metadata.update(keyId="a1b2c3d4", designAccess="read", label=SECRET)
+        self.request_ids[DESIGN_INTAKE] = "eeb3d12e"
+        self.design_intake_status = 404
+        self.design_result = {"error": "design_not_found", "detail": SECRET}
+        result = self.run_design_check()
+        self.assertEqual(result.returncode, 2)
+        failure = json.loads(result.stdout)["data"]["checks"][-1]
+        self.assertEqual(failure["reason"], "design_scope_required")
+        self.assertEqual(failure["requestId"], "eeb3d12e")
+        self.assertEqual(failure["credential"], {"source": "workspace", "kind": "project", "projectId": "proj-a",
+                                                "keyId": "a1b2c3d4", "designAccess": "read"})
+
+    def test_setup_reports_the_instance_key_received_by_cds_and_preserves_workspace_binding(self):
+        before = self.credentials.read_bytes()
+        self.identity_metadata.update(kind="static", projectId=None)
+        self.design_intake_status = 403
+        self.request_ids[DESIGN_INTAKE] = "eeb3d12e"
+        self.design_result = {"error": "design_project_credential_required", "message": SECRET}
+        result = self.run_design_check()
+        self.assertEqual(result.returncode, 2)
+        failure = json.loads(result.stdout)["data"]["checks"][-1]
+        self.assertEqual(failure["reason"], "design_project_credential_required")
+        self.assertEqual(failure["requestId"], "eeb3d12e")
+        self.assertEqual(failure["credential"]["kind"], "static")
+        self.assertNotIn("keyId", failure["credential"])
+        self.assertNotIn(SECRET, result.stdout)
+        self.assertEqual(self.credentials.read_bytes(), before)
+
+    def test_workspace_design_connect_preserves_existing_ordinary_binding_for_publish(self):
+        self.design_intake_status = 403
+        before = self.credentials.read_bytes()
+        result = self.run_design_connect(workspace=True, credential_env={
+            "CDS_HOST": self.host, "CDS_PROJECT_KEY": "cdsp_other_inherited",
+        })
+        self.assertEqual(result.returncode, 2)
+        self.assertEqual(json.loads(result.stdout)["reason"], "existing_project_binding")
+        self.assertEqual(self.requests, [(DESIGN_INTAKE, SECRET), ("/api/projects/proj-a", SECRET)])
         self.assertEqual(self.credentials.read_bytes(), before)
         self.assertEqual(self.design_requests, [])
 
@@ -278,6 +514,8 @@ class SetupCheckTests(unittest.TestCase):
 
     def test_design_connect_requests_scoped_approval_and_saves_only_a_verified_credential(self):
         self.credentials.unlink()
+        self.build_setup_status = 503
+        self.build_manifest.update(cliVersion="0.26.29", error="skill_bundle_incompatible")
         result = self.run_design_connect()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout)["data"]["projectId"], "proj-a")
@@ -338,14 +576,109 @@ class SetupCheckTests(unittest.TestCase):
 
         self.hold_design_approval = False
         self.requests.clear()
-        resumed = self.run_design_connect("--timeout", "10")
+        resumed = self.run_design_connect("--timeout", "10", workspace=True, credential_env={
+            "CDS_HOST": self.host, "CDS_PROJECT_ID": "proj-a", "CDS_PROJECT_KEY": "cdsp_other_inherited",
+        })
         self.assertEqual(resumed.returncode, 0, resumed.stderr)
         paths = [url for url, _ in self.requests]
         self.assertEqual(paths[:2], [DESIGN_SETUP, DESIGN_POLL])
         self.assertEqual(paths[-1], DESIGN_INTAKE)
         self.assertEqual(len(self.design_requests), 1)
+        self.assertTrue(all(key is None for _, key in self.requests[:-1]))
+        self.assertEqual(self.requests[-1], (DESIGN_INTAKE, SECRET))
         self.assertFalse(receipt.exists())
         self.assertTrue(json.loads(self.credentials.read_text()).get("projectKey") == SECRET)
+
+    def test_scoped_design_connect_preserves_worktree_with_ordinary_project_access(self):
+        connection = self.credentials.with_name("connection.json")
+        binding = json.dumps({"host": self.host, "projectId": "proj-a", "repository": "example.test/owner/project"}).encode()
+        credentials = self.credentials.read_bytes()
+        for scope, intake_status in (("read", 403), ("feedback", 200)):
+            with self.subTest(scope=scope):
+                self.credentials.write_bytes(credentials)
+                connection.write_bytes(binding)
+                self.requests.clear()
+                self.poll_proofs.clear()
+                self.design_intake_status = intake_status
+                self.design_result["permissions"] = {"write": False, "feedback": False}
+                result = self.run_design_connect(scope=scope)
+                self.assertEqual(result.returncode, 2)
+                self.assertEqual(json.loads(result.stdout)["reason"], "existing_project_binding")
+                self.assertEqual([url for url, _ in self.requests], [DESIGN_INTAKE, "/api/projects/proj-a"])
+                self.assertEqual(self.credentials.read_bytes(), credentials)
+                self.assertEqual(connection.read_bytes(), binding)
+        self.assertEqual(self.design_requests, [])
+
+    def test_scoped_design_connect_reuses_existing_permission_before_binding_check(self):
+        self.design_result["permissions"] = {"write": False, "feedback": True}
+        before = self.credentials.read_bytes()
+        for scope in ("read", "feedback"):
+            with self.subTest(scope=scope):
+                self.requests.clear()
+                result = self.run_design_connect(scope=scope)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertTrue(json.loads(result.stdout)["data"]["reused"])
+                self.assertEqual([url for url, _ in self.requests], [DESIGN_INTAKE])
+        self.assertEqual(self.credentials.read_bytes(), before)
+        self.assertEqual(self.design_requests, [])
+
+    def test_design_only_read_binding_can_continue_to_one_feedback_approval(self):
+        self.design_result["permissions"] = {"write": False, "feedback": False}
+        self.project_status = 403
+        self.project_error = "design_key_scope"
+        result = self.run_design_connect(scope="feedback")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout)["data"]["scope"], "design-feedback")
+        self.assertEqual([item["designAccess"] for item in self.design_requests], ["feedback"])
+        self.assertEqual([url for url, _ in self.requests[:3]],
+                         [DESIGN_INTAKE, "/api/projects/proj-a", DESIGN_SETUP])
+        self.assertTrue(json.loads(self.credentials.read_text()).get("projectKey") == DESIGN_APPROVAL_KEYS["feedback"])
+
+    def test_fresh_scoped_design_connect_stops_before_approval_if_build_bundle_is_incompatible(self):
+        self.build_setup_status = 503
+        self.build_manifest.update(cliVersion="0.26.29", error="skill_bundle_incompatible")
+        for scope in ("read", "feedback"):
+            with self.subTest(scope=scope):
+                self.credentials.unlink(missing_ok=True)
+                self.requests.clear()
+                check, checked = self.run_build_check(scope)
+                self.assertEqual(check.returncode, 2, checked)
+                self.assertEqual(checked["data"]["checks"][-1]["reason"], "missing_credentials")
+                self.assertEqual(self.requests, [])
+                result = self.run_design_connect(scope=scope)
+                self.assertEqual(result.returncode, 2)
+                self.assertEqual(json.loads(result.stdout)["reason"], "skill_bundle_incompatible")
+                self.assertEqual(self.requests, [(DESIGN_SETUP, None), (BUILD_SETUP, None)])
+                self.assertEqual(self.design_requests, [])
+                self.assertFalse(self.credentials.exists())
+                self.assertFalse(self.credentials.with_name("connection.json").exists())
+                self.assertFalse(self.credentials.with_name("design-approval.json").exists())
+
+    def test_scoped_design_connect_accepts_legacy_server_without_build_setup(self):
+        self.credentials.unlink()
+        self.build_setup_status = 400
+        self.build_manifest = {"error": "invalid_agent_setup"}
+        result = self.run_design_connect(scope="read")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout)["data"]["scope"], "design-read")
+        self.assertEqual([url for url, _ in self.requests[:3]], [DESIGN_SETUP, BUILD_SETUP, DESIGN_REQUEST])
+
+    def test_scoped_design_connect_keeps_a_project_binding_saved_while_waiting(self):
+        credentials = self.credentials.read_bytes()
+        self.credentials.unlink()
+        connection = self.credentials.with_name("connection.json")
+        binding = json.dumps({"host": self.host, "projectId": "proj-a", "repository": "example.test/owner/project"}).encode()
+
+        def bind_project():
+            self.credentials.write_bytes(credentials)
+            connection.write_bytes(binding)
+
+        self.before_design_delivery = bind_project
+        result = self.run_design_connect(scope="read")
+        self.assertEqual(result.returncode, 2)
+        self.assertEqual(json.loads(result.stdout)["reason"], "existing_project_binding")
+        self.assertEqual(self.credentials.read_bytes(), credentials)
+        self.assertEqual(connection.read_bytes(), binding)
 
     def test_repository_bundle_passes_without_installing_or_updating(self):
         self.cli = CLI
@@ -353,6 +686,122 @@ class SetupCheckTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertTrue(payload["data"]["connected"])
         self.assertEqual(payload["data"]["checks"][1]["stage"], "skills")
+
+    def test_build_skill_reuses_existing_project_binding_and_reads_intake(self):
+        self.design_result['permissions'] = {'write': False}
+        setup, checked = self.run_build_check(skills="cds, cds-build")
+        self.assertEqual(setup.returncode, 0, setup.stdout + setup.stderr)
+        self.assertEqual(checked["data"]["scope"], "design-read")
+        skills = next(item for item in checked['data']['checks'] if item['stage'] == 'skills')
+        self.assertEqual(skills['loadOnly'], ['cds', 'cds-build'])
+        self.assertEqual([url for url, _ in self.requests],
+                         [BUILD_SETUP, "/api/credentials/self-check", DESIGN_INTAKE])
+
+        result, intake = self.run_cli('design', 'intake')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(intake['data']['projectId'], 'proj-a')
+        self.assertFalse(intake['data']['permissions']['write'])
+        self.assertEqual(self.requests[-1][0], DESIGN_INTAKE)
+        self.assertEqual(self.design_requests, [])
+
+    def test_build_setup_checks_the_required_version_and_actual_distribution(self):
+        original = self.build_manifest.copy()
+        for status, overrides, reason in (
+            (503, {"cliVersion": "0.26.29", "error": "skill_bundle_incompatible"}, "skill_bundle_incompatible"),
+            (503, {"error": "temporarily_unavailable"}, "setup_unavailable"),
+            (200, {"cliVersion": "0.26.29"}, "skill_bundle_incompatible"),
+            (200, {"minCliVersion": "99.0.0", "cliVersion": "99.0.0"}, "stale_cli"),
+            (200, {"cliVersion": None}, "version_unavailable"),
+        ):
+            with self.subTest(status=status, overrides=overrides):
+                self.build_setup_status = status
+                self.build_manifest = {**original, **overrides}
+                self.requests.clear()
+                result, payload = self.run_build_check()
+                self.assertEqual(result.returncode, 2, payload)
+                self.assertFalse(payload["data"]["connected"])
+                self.assertEqual(payload["data"]["checks"][-1]["reason"], reason)
+                self.assertEqual([url for url, _ in self.requests], [BUILD_SETUP])
+        self.assertEqual(self.design_requests, [])
+
+    def test_build_setup_rejects_mismatched_scope_and_target(self):
+        original = self.build_manifest.copy()
+        for field, value in (
+            ("target", {"kind": "existing", "projectId": "proj-b"}),
+            ("skills", ["cds-design"]),
+            ("mission", "design-publish"),
+            ("designAccess", "publish"),
+        ):
+            with self.subTest(field=field):
+                self.build_manifest = {**original, field: value}
+                self.requests.clear()
+                result, payload = self.run_build_check()
+                self.assertEqual(result.returncode, 2, payload)
+                self.assertEqual(payload["data"]["checks"][-1]["reason"], "design_approval_unavailable")
+                self.assertEqual([url for url, _ in self.requests], [BUILD_SETUP])
+        self.assertEqual(self.design_requests, [])
+
+    def test_build_feedback_checks_feedback_permission_without_requiring_publish(self):
+        for allowed in (False, True):
+            with self.subTest(allowed=allowed):
+                self.design_result["permissions"] = {"feedback": allowed, "write": False}
+                self.requests.clear()
+                result, checked = self.run_build_check("feedback")
+                self.assertEqual(result.returncode, 0 if allowed else 2, checked)
+                if allowed:
+                    self.assertEqual(checked["data"]["scope"], "design-feedback")
+                else:
+                    self.assertEqual(checked["data"]["checks"][-1]["reason"], "design_scope_required")
+                self.assertEqual([url for url, _ in self.requests],
+                                 [BUILD_SETUP, "/api/credentials/self-check", DESIGN_INTAKE])
+        self.assertEqual(self.design_requests, [])
+
+    def test_revoked_build_key_returns_to_the_original_project_workflow(self):
+        self.status = "revoked"
+        before = self.credentials.read_bytes()
+        for scope in ("read", "feedback"):
+            with self.subTest(scope=scope):
+                self.requests.clear()
+                result, checked = self.run_build_check(scope)
+                self.assertEqual(result.returncode, 2, checked)
+                error = checked["data"]["checks"][-1]
+                self.assertEqual(error["reason"], "revoked")
+                self.assertIn("已签发密钥", error["nextStep"])
+                self.assertIn("交付 → 反馈", error["nextStep"])
+                self.assertNotIn("重新连接", error["nextStep"])
+                self.assertEqual([url for url, _ in self.requests], [BUILD_SETUP, "/api/credentials/self-check"])
+        self.assertEqual(self.credentials.read_bytes(), before)
+        self.assertEqual(self.design_requests, [])
+
+    def test_design_read_without_implementation_keeps_the_existing_compatibility_check(self):
+        result, payload = self.run_build_check(skills="cds")
+        self.assertEqual(result.returncode, 0, payload)
+        self.assertEqual(payload["data"]["scope"], "design-read")
+        self.assertEqual([url for url, _ in self.requests],
+                         [DESIGN_SETUP, "/api/credentials/self-check", DESIGN_INTAKE])
+
+    def test_update_installs_implementation_skill_and_keeps_workspace_files(self):
+        skills_root = self.cli.parents[2]
+        build_skill = skills_root / 'cds-build/SKILL.md'
+        build_skill.write_text('---\nname: cds-build\n---\n# 固定版实施\n', encoding='utf-8')
+        self.write_bundle_manifest()
+        archive = io.BytesIO()
+        with tarfile.open(fileobj=archive, mode='w:gz') as bundle:
+            for skill in SKILLS:
+                bundle.add(skills_root / skill, arcname=f'skills/{skill}')
+        self.update_bundle = archive.getvalue()
+        build_skill.unlink()
+        workspace_note = skills_root / 'cds/local-notes.md'
+        workspace_note.write_text('保留工作区内容', encoding='utf-8')
+
+        result, updated = self.run_cli('update')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertCountEqual(updated['data']['skillsUpdated'], SKILLS)
+        self.assertIn('name: cds-build', build_skill.read_text(encoding='utf-8'))
+        self.assertEqual(workspace_note.read_text(encoding='utf-8'), '保留工作区内容')
+        backup = Path(updated['data']['backupAt'])
+        self.assertEqual(backup.parents[1], self.root / '.cds')
+        self.assertTrue((backup / 'cds/local-notes.md').is_file())
 
     def test_host_mismatch_sends_no_credentials(self):
         self.assert_failure("host_mismatch", host="https://other.example")
@@ -519,6 +968,14 @@ class SetupCheckTests(unittest.TestCase):
     def test_missing_bundle_is_distinct_from_authorization(self):
         (self.root / ".agents/skills/preview-url/SKILL.md").unlink()
         self.assert_failure("incomplete_bundle")
+        self.assertEqual(self.requests, [])
+
+    def test_missing_implementation_skill_is_incomplete_before_sending_credentials(self):
+        (self.cli.parents[2] / 'cds-build/SKILL.md').unlink()
+        result, checked = self.run_cli('setup-check', '--host', self.host, '--project', 'proj-a', '--skills', 'cds-build')
+        self.assertEqual(result.returncode, 2)
+        self.assertEqual(checked['data']['checks'][-1]['reason'], 'incomplete_bundle')
+        self.assertIn('cds-build', checked['data']['checks'][-1]['nextStep'])
         self.assertEqual(self.requests, [])
 
     def test_bundle_manifest_is_required_and_parseable(self):

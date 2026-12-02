@@ -217,6 +217,7 @@ const EXACT = {
   '/api/github/installations': { installations: [] },
   '/api/cache/status': { entries: [] },
   '/api/global-agent-keys': { keys: [] },
+  '/api/global-agent-keys/catalog': { canIssueRestrictedPermissions: true, keys: [] },
   '/api/perf/overview': { routes: [], totals: {} },
   // 下面这批是 2026-09-04 靠「未登记路径」判据扫出来的：此前它们静默回 {}，
   // 页面走空态，而冒烟照常绿。
@@ -244,6 +245,7 @@ const EXACT = {
   },
   '/api/mirror': { configured: false },
   '/api/tab-title': { title: 'CDS' },
+  // Exercise an older basic instance whose capability payload has no loginMethods.
   '/api/auth/public-status': { enabled: true, mode: 'basic',
     capabilities: { userManagement: true, userActivity: true, durableUsers: false } },
   /*

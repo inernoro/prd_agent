@@ -209,7 +209,7 @@ public interface IHostedSiteService
         string siteId, string userId,
         string? title, string? description,
         List<string>? tags, string? folder, string? coverImageUrl,
-        CancellationToken ct = default);
+        CancellationToken ct = default, bool? showVersionHistory = null);
 
     Task<bool> DeleteAsync(string siteId, string userId, CancellationToken ct = default);
 
@@ -544,6 +544,7 @@ public class SiteCommentsResult
 {
     public string SiteId { get; set; } = string.Empty;
     public bool CommentsEnabled { get; set; } = true;
+    public bool AiReplyEnabled { get; set; }
     /// <summary>当前 viewer 是否可发表（已登录 + 评论开启）</summary>
     public bool CanComment { get; set; }
     public List<HostedSiteCommentDto> Comments { get; set; } = new();
@@ -796,6 +797,7 @@ public class SharedSiteInfo
     /// <summary>与站内预览相同的文件结构判据；多文件网站需要真实文档 URL。</summary>
     public string ContentShape { get; set; } = string.Empty;
     public bool RequiresPreviewBridge { get; set; }
+    public bool ShowVersionHistory { get; set; }
     public string? ZipHomepageAssetPath { get; set; }
     public long TotalSize { get; set; }
 

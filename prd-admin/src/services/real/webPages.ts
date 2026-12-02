@@ -82,6 +82,8 @@ export interface HostedSite {
   publishedAt?: string | null;
   /** 是否允许被评论（默认 true，owner 可关闭） */
   commentsEnabled?: boolean;
+  /** 阅读页的版本入口。缺字段时默认关闭。 */
+  showVersionHistory?: boolean;
   /**
    * 是否开放「向我提问」。**三态**，别当 boolean 用：
    * null / 缺字段 = 站点没单独表过态（含全部存量站点与新上传）→ 读取 owner 个人默认；
@@ -108,6 +110,12 @@ export interface HostedSiteRevision {
   instruction?: string | null;
   runtime: 'map-gateway' | 'open-design' | 'codex' | 'manual';
   knowledgeEntryIds: string[];
+  sourceInputs?: {
+    instruction: string;
+    attachments: Array<{ attachmentId: string; fileName: string; size?: number | null }>;
+    chips: string[];
+    referenceStyleCheck?: 'matched' | 'mismatch' | 'unavailable' | null;
+  } | null;
   basedOnContentVersion: string;
   publishedContentVersion?: string | null;
   createdAt: string;
@@ -197,6 +205,7 @@ export interface DesignArtifactRunSummary {
   sourceSurface: 'web-hosting' | 'knowledge-base' | 'html-ppt';
   runtime: string;
   title?: string | null;
+  instruction?: string | null;
   progress: number;
   phase: string;
   phaseCode?: string | null;
@@ -221,6 +230,7 @@ export interface DesignArtifactRunSummary {
     finalScore: number;
     viewports: string[];
     evidenceRef: string;
+    referenceStyleCheck?: 'matched' | 'mismatch' | null;
   } | null;
   restartedFromRunId?: string | null;
   artifactSiteId?: string | null;
@@ -239,12 +249,18 @@ export interface DesignArtifactRunSummary {
   styleId?: string | null;
   styleName?: string | null;
   designSystemId?: string | null;
+  referenceSiteId?: string | null;
+  referenceSiteTitle?: string | null;
   /** 三段提示词拼接后的指纹，用来追溯「这一轮用的是哪一版提示词」。 */
   promptFingerprint?: string | null;
   reviewMode?: DesignReviewMode | null;
   resolvedModel?: string | null;
   resolvedPlatform?: string | null;
   error?: string | null;
+  failureCode?: string | null;
+  /** Present only when the server can retry this failed generation with its original inputs. */
+  retryInstruction?: string | null;
+  uploadedSources?: Array<{ attachmentId: string; fileName: string; contentHash: string }> | null;
   runtimeFailure?: DesignArtifactRuntimeFailure | null;
   cancelRequested?: boolean;
   cancelRequestedAt?: string | null;
@@ -1004,8 +1020,9 @@ export async function getSite(id: string): Promise<ApiResponse<HostedSite>> {
 }
 
 /** 读取站点入口 HTML 原文（服务端代理，绕开 CORS）。供知识库「从网页托管导入」使用。 */
-export async function getSiteContent(id: string): Promise<ApiResponse<{ siteId: string; title: string; contentType: string; html: string }>> {
-  return apiRequest(api.webPages.content(encodeURIComponent(id)), { method: 'GET' });
+export async function getSiteContent(id: string, options?: { preview?: boolean }): Promise<ApiResponse<{ siteId: string; title: string; contentType: string; html: string }>> {
+  const path = api.webPages.content(encodeURIComponent(id));
+  return apiRequest(options?.preview ? `${path}?preview=true` : path, { method: 'GET' });
 }
 
 export async function updateSite(id: string, data: {
@@ -1014,6 +1031,7 @@ export async function updateSite(id: string, data: {
   tags?: string[];
   folder?: string;
   coverImageUrl?: string;
+  showVersionHistory?: boolean;
 }): Promise<ApiResponse<HostedSite>> {
   return apiRequest(api.webPages.byId(encodeURIComponent(id)), { method: 'PUT', body: data });
 }
@@ -1326,6 +1344,7 @@ export interface SharedSiteInfo {
   /** 与站内预览共用服务端文件结构分类；旧服务端缺字段时沿用原策略。 */
   contentShape?: HostedSite['contentShape'];
   requiresPreviewBridge?: boolean;
+  showVersionHistory?: boolean;
   totalSize: number;
   /** 入口文件自己的字节数（不是 totalSize 那个所有文件之和）。后端取不到时为 0 */
   entrySize: number;
@@ -1569,6 +1588,7 @@ export interface HostedSiteCommentDto {
 export interface SiteCommentsResult {
   siteId: string;
   commentsEnabled: boolean;
+  aiReplyEnabled?: boolean;
   canComment: boolean;
   comments: HostedSiteCommentDto[];
   /** 429 限流时后端返回的重试秒数（正常读取为 undefined） */
@@ -1935,8 +1955,18 @@ export async function resolveDesignKnowledgeReferences(
   });
 }
 
+export interface DesignModelOption {
+  id: string;
+  label: string;
+}
+
+export function listDesignModelOptions(operation: 'generate' | 'edit'): Promise<ApiResponse<{ items: DesignModelOption[] }>> {
+  return apiRequest(api.designArtifacts.modelOptions(operation));
+}
+
 export async function createDesignArtifactRun(input: {
   instruction: string;
+  modelOptionId?: string;
   title?: string;
   sourceSurface: 'web-hosting' | 'knowledge-base';
   /**
@@ -1952,12 +1982,13 @@ export async function createDesignArtifactRun(input: {
   styleId?: string | null;
   /** 风格画廊「更多风格」里直接选的 OpenDesign 设计系统；与 styleId 二选一，有它就不传 styleId。 */
   designSystemId?: string | null;
+  referenceSiteId?: string | null;
   /** 直接上传的文件（POST /api/v1/attachments 返回的 id），最多 5 个。 */
   attachmentIds?: string[];
 }): Promise<ApiResponse<DesignArtifactRunSummary>> {
   const resolved = await resolveDesignKnowledgeReferences(input.knowledgeReferences);
   if (!resolved.success) return resolved;
-  const { styleId, designSystemId, attachmentIds, ...rest } = input;
+  const { styleId, designSystemId, referenceSiteId, attachmentIds, ...rest } = input;
   return apiRequest(api.designArtifacts.runs(), {
     method: 'POST',
     body: {
@@ -1969,7 +2000,7 @@ export async function createDesignArtifactRun(input: {
         storeId,
         contentHash,
       })),
-      ...(designSystemId ? { designSystemId } : styleId ? { styleId } : {}),
+      ...(referenceSiteId ? { referenceSiteId } : designSystemId ? { designSystemId } : styleId ? { styleId } : {}),
       ...(attachmentIds && attachmentIds.length > 0 ? { attachmentIds } : {}),
     },
   });
@@ -2029,6 +2060,7 @@ export async function streamDesignArtifactRun(input: {
 }
 
 export interface HostedSiteEditRunExtras {
+  modelOptionId?: string;
   /** 「附上截图」：用户圈出问题的图片附件，最多 3 张。 */
   screenshotAttachmentIds?: string[];
   /** 补充资料附件。 */
@@ -2050,6 +2082,7 @@ export async function createHostedSiteEditRun(
     method: 'POST',
     body: {
       instruction,
+      ...(extras.modelOptionId ? { modelOptionId: extras.modelOptionId } : {}),
       knowledgeReferences: resolved.data.items.map(({ entryId, storeId, contentHash }) => ({
         entryId,
         storeId,

@@ -16,13 +16,15 @@ import { MemoryAuthStore } from '../../src/infra/auth-store/memory-store.js';
 import { humanPrincipalId, humanProjectGrantUpdateStatus, beginHumanProjectGrantUpdate } from '../../src/services/human-project-access.js';
 import * as humanProjectAccess from '../../src/services/human-project-access.js';
 import { createIdentityRouter, resolveUserCredential } from '../../src/routes/identity.js';
+import { createUptimeRouter } from '../../src/routes/uptime.js';
 import { DeploymentRunService } from '../../src/services/deployment-run.js';
 import { BranchOperationCoordinator } from '../../src/services/branch-operation-coordinator.js';
 import { multiPreviewUrl } from '../../web/src/lib/previewUrl.js';
 import { flushAllJsonStateStores } from '../../src/infra/state-store/json-backing-store.js';
 import { branchEvents } from '../../src/services/branch-events.js';
 import { ExecutorRegistry } from '../../src/scheduler/executor-registry.js';
-import type { CdsConfig } from '../../src/types.js';
+import type { AccessRequest, CdsConfig } from '../../src/types.js';
+import { versionedDesignFixture, withAcceptanceStandard } from '../helpers/versioned-design-fixture.js';
 
 describe('human project grants through the production server', () => {
   let dir: string;
@@ -46,12 +48,52 @@ describe('human project grants through the production server', () => {
     return { status: res.status, body: await res.json(), cookie: res.headers.get('set-cookie')?.split(';')[0] || '' };
   }
   const grant = (ids: string[]) => call('PUT', `/api/auth/users/${memberId}/projects`, owner, { projectIds: ids });
+  function submitMemberDisable() {
+    return call('POST', '/api/auth/account-actions', owner, {
+      action: 'disable-user', targetId: memberId, reason: 'Verify linked project access in the fixture',
+    });
+  }
+  async function requestMemberDisable() {
+    const response = await submitMemberDisable();
+    expect(response.status).toBe(201);
+    expect(response.body.request).toMatchObject({ id: expect.any(String), targetId: memberId, status: 'pending' });
+    expect(response.body.request.affectedSessions).toBeGreaterThan(0);
+    return response.body.request.id as string;
+  }
+  function confirmMemberDisable(id: string) {
+    return call('POST', `/api/auth/account-actions/${id}/confirm`, owner, { targetName: 'guest' });
+  }
+  async function setMemberStatus(status: 'active' | 'disabled') {
+    if (status === 'active') return call('PATCH', `/api/auth/users/${memberId}`, owner, { status });
+    const response = await submitMemberDisable();
+    if (response.status !== 201) return response;
+    const { request } = response.body;
+    expect(request).toMatchObject({ id: expect.any(String), targetId: memberId });
+    if (request.status === 'completed') {
+      expect(request.affectedSessions).toBe(0);
+      return response;
+    }
+    expect(request.status).toBe('pending');
+    return confirmMemberDisable(request.id);
+  }
+
   async function credentialCall(method: string, url: string, key: string, body?: unknown) {
     const res = await fetch(base + url, { method,
       headers: { 'x-ai-access-key': key, 'Content-Type': 'application/json' },
       ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
     });
     return { status: res.status, body: await res.json() };
+  }
+
+  function seedLegacyProjectKey() {
+    const id = 'legacy-project-key';
+    const plaintext = 'cdsp_project-a_fixture-legacy';
+    state.addAgentKey('project-a', {
+      id, label: 'Legacy key', scope: 'rw',
+      hash: createHash('sha256').update(plaintext).digest('hex'),
+      createdAt: '2026-01-01T00:00:00Z',
+    });
+    return { id, plaintext };
   }
 
   beforeEach(async () => {
@@ -87,6 +129,11 @@ describe('human project grants through the production server', () => {
       branchOperationCoordinator: new BranchOperationCoordinator(),
       containerService: container as any,
       proxyService: { getProxyLog: () => [], setOnProxyLog: () => {}, handleSwitchFromExpress: () => {} } as any });
+    const monitor = {
+      getSummary: () => ({ targets: ['project-a', 'project-b'].map(projectId => ({ id: projectId, projectId, status: 'up' })) }),
+      getCoverage: () => ({ total: 1, covered: 1, uncovered: [], byReason: [] }),
+    } as unknown as Parameters<typeof createUptimeRouter>[0]['monitor'];
+    app.use('/api', createUptimeRouter({ monitor, store: state }));
     server = app.listen(0, '127.0.0.1');
     await new Promise<void>(resolve => server.once('listening', resolve));
     base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
@@ -318,12 +365,12 @@ describe('human project grants through the production server', () => {
     await grant(['project-a']);
     const principalId = humanPrincipalId(memberId);
     const key = (await call('POST', '/api/identity/user-credentials', owner, { principalId })).body.plaintext;
-    if (status === 'active') await call('PATCH', `/api/auth/users/${memberId}`, owner, { status: 'disabled' });
+    if (status === 'active') await setMemberStatus('disabled');
     vi.stubEnv('CDS_GRANT_FLUSH_TIMEOUT_MS', '20');
     let finish!: () => void;
     vi.spyOn(state, 'flush').mockImplementationOnce(() => new Promise<void>(resolve => { finish = resolve; }));
     try {
-      expect((await call('PATCH', `/api/auth/users/${memberId}`, owner, { status })).status).toBe(500);
+      expect((await setMemberStatus(status)).status).toBe(500);
       vi.stubEnv('CDS_GRANT_FLUSH_TIMEOUT_MS', '30000');
       await flushAllJsonStateStores();
       const restartPath = path.join(dir, `interrupted-${status}.json`);
@@ -1025,7 +1072,7 @@ describe('human project grants through the production server', () => {
     const key = (await credentialCall('POST', '/api/identity/project-credentials', userKey, { projectId: 'project-a' })).body.plaintext;
     const keyCount = state.getProject('project-a')!.agentKeys!.length;
     const requestCount = state.listAccessRequests().length;
-    if (reason === 'account') await call('PATCH', `/api/auth/users/${memberId}`, owner, { status: 'disabled' });
+    if (reason === 'account') await setMemberStatus('disabled');
     else await grant([]);
     for (const proof of [userKey, key]) {
       const status = await credentialCall('GET', '/api/projects/project-a/access-status', proof);
@@ -1056,12 +1103,12 @@ describe('human project grants through the production server', () => {
       const res = await fetch(`${base}/api/projects/project-a/access-requests/${id}`, { headers: { 'X-Poll-Token': init.body.pollToken } });
       return res.json();
     };
-    await call('PATCH', `/api/auth/users/${memberId}`, owner, { status: 'disabled' });
+    await setMemberStatus('disabled');
     expect((await call('POST', `/api/access-requests/${id}/approve`, owner, {})).status).toBe(409);
     expect(await poll()).toMatchObject({ status: 'blocked', recoveryState: 'account-disabled' });
     await call('PATCH', `/api/auth/users/${memberId}`, owner, { status: 'active' });
     expect((await call('POST', `/api/access-requests/${id}/approve`, owner, {})).status).toBe(200);
-    await call('PATCH', `/api/auth/users/${memberId}`, owner, { status: 'disabled' });
+    expect((await setMemberStatus('disabled')).status).toBe(201);
     expect(await poll()).not.toHaveProperty('authorizationKey');
     expect(state.getAccessRequest(id)!.deliveredAt).toBeUndefined();
     await call('PATCH', `/api/auth/users/${memberId}`, owner, { status: 'active' });
@@ -1093,8 +1140,13 @@ describe('human project grants through the production server', () => {
     const userKey = (await call('POST', '/api/identity/user-credentials', owner, { principalId })).body.plaintext;
     const projectKey = (await credentialCall('POST', '/api/identity/project-credentials', userKey, { projectId: 'project-a' })).body.plaintext;
     const other = await call('POST', '/api/identity/user-credentials', owner, { name: 'independent machine' });
-    expect((await call('PATCH', `/api/auth/users/${memberId}`, owner, { status: 'disabled' })).status).toBe(200);
+    const bypass = await call('PATCH', `/api/auth/users/${memberId}`, owner, { status: 'disabled' });
+    expect(bypass).toMatchObject({ status: 409, body: { code: 'account_action_required' } });
+    expect((await call('GET', '/api/projects', member)).status).toBe(200);
+    expect((await credentialCall('GET', '/api/projects', userKey)).status).toBe(200);
+    expect((await setMemberStatus('disabled')).status).toBe(200);
     expect((await call('GET', '/api/projects', member)).status).toBe(401);
+    expect((await call('POST', '/api/auth/login', '', { username: 'guest', password: 'test-guest-password' })).status).toBe(401);
     expect((await credentialCall('GET', '/api/projects', userKey)).status).toBe(401);
     expect((await credentialCall('GET', '/api/build-profiles?project=project-a', projectKey)).status).toBe(401);
     expect((await credentialCall('POST', '/api/identity/project-credentials', userKey, { projectId: 'project-a' })).status).toBe(401);
@@ -1109,7 +1161,9 @@ describe('human project grants through the production server', () => {
     expect((await credentialCall('GET', '/api/projects', userKey)).status).toBe(200);
     expect((await credentialCall('GET', '/api/build-profiles?project=project-a', projectKey)).status).toBe(200);
     expect((await call('GET', '/api/projects', member)).status).toBe(401);
-    expect((await call('POST', '/api/auth/login', '', { username: 'guest', password: 'test-guest-password' })).status).toBe(200);
+    const resumed = await call('POST', '/api/auth/login', '', { username: 'guest', password: 'test-guest-password' });
+    expect(resumed.status).toBe(200);
+    expect((await call('GET', '/api/projects', resumed.cookie)).body.projects.map((project: { id: string }) => project.id)).toEqual(['project-a']);
   });
 
   it('wires linked account disable through the production GitHub-mode local-login router too', async () => {
@@ -1139,7 +1193,7 @@ describe('human project grants through the production server', () => {
     const derived = (await credentialCall('POST', '/api/identity/project-credentials', key, { projectId: 'project-a' })).body.plaintext;
     expect((await credentialCall('GET', '/api/build-profiles?project=project-a', derived)).status).toBe(200);
     expect((await credentialCall('GET', '/api/projects/project-a/access-status', derived)).body.state).toBe('ready');
-    expect((await call('PATCH', `/api/auth/users/${memberId}`, owner, { status: 'disabled' })).status).toBe(200);
+    expect((await setMemberStatus('disabled')).status).toBe(200);
     expect((await credentialCall('GET', '/api/projects', key)).status).toBe(401);
     expect((await credentialCall('GET', '/api/build-profiles?project=project-a', derived)).status).toBe(401);
     expect((await credentialCall('GET', '/api/projects/project-a/access-status', derived)).body.state).toBe('account-disabled');
@@ -1147,7 +1201,7 @@ describe('human project grants through the production server', () => {
   });
 
   it('creates a disabled principal when granting an already-disabled account for the first time', async () => {
-    expect((await call('PATCH', `/api/auth/users/${memberId}`, owner, { status: 'disabled' })).status).toBe(200);
+    expect((await setMemberStatus('disabled')).status).toBe(200);
     expect((await grant(['project-a'])).status).toBe(200);
     expect(state.getPrincipal(humanPrincipalId(memberId))?.status).toBe('disabled');
     expect((await call('POST', '/api/identity/user-credentials', owner, { principalId: humanPrincipalId(memberId) })).status).toBe(403);
@@ -1165,7 +1219,7 @@ describe('human project grants through the production server', () => {
     });
     const saving = grant(['project-a']);
     await started;
-    expect((await call('PATCH', `/api/auth/users/${memberId}`, owner, { status: 'disabled' })).status).toBe(200);
+    expect((await setMemberStatus('disabled')).status).toBe(200);
     finish();
     expect((await saving).status).toBe(200);
     expect(state.getPrincipal(humanPrincipalId(memberId))?.status).toBe('disabled');
@@ -1174,6 +1228,7 @@ describe('human project grants through the production server', () => {
   it('serializes linked principal recovery with account disable while the account lookup awaits', async () => {
     await grant(['project-a']);
     const principalId = humanPrincipalId(memberId);
+    const disableRequest = await requestMemberDisable();
     const lookup = store.findUserById.bind(store);
     let finish!: () => void;
     let entered!: () => void;
@@ -1186,11 +1241,11 @@ describe('human project grants through the production server', () => {
     const restoring = call('POST', `/api/identity/principals/${encodeURIComponent(principalId)}/status`, owner, { status: 'active' });
     await started;
     let result!: Awaited<ReturnType<typeof call>>;
-    try { result = await call('PATCH', `/api/auth/users/${memberId}`, owner, { status: 'disabled' }); }
+    try { result = await confirmMemberDisable(disableRequest); }
     finally { finish(); }
     expect((await restoring).status).toBe(200);
-    expect(result.status).toBe(409);
-    expect((await call('PATCH', `/api/auth/users/${memberId}`, owner, { status: 'disabled' })).status).toBe(200);
+    expect(result).toMatchObject({ status: 409, body: { code: 'account_access_update_pending' } });
+    expect((await setMemberStatus('disabled')).status).toBe(200);
     expect(state.getPrincipal(principalId)?.status).toBe('disabled');
   });
 
@@ -1198,7 +1253,7 @@ describe('human project grants through the production server', () => {
     await grant(['project-a']);
     const principalId = humanPrincipalId(memberId);
     const key = (await call('POST', '/api/identity/user-credentials', owner, { principalId })).body.plaintext;
-    await call('PATCH', `/api/auth/users/${memberId}`, owner, { status: 'disabled' });
+    await setMemberStatus('disabled');
     const previousFlushTimeout = process.env.CDS_GRANT_FLUSH_TIMEOUT_MS;
     vi.stubEnv('CDS_GRANT_FLUSH_TIMEOUT_MS', '20');
     let finish!: () => void;
@@ -1222,18 +1277,22 @@ describe('human project grants through the production server', () => {
     await grant(['project-a']);
     const principalId = humanPrincipalId(memberId);
     const userKey = (await call('POST', '/api/identity/user-credentials', owner, { principalId })).body.plaintext;
-    if (status === 'active') await call('PATCH', `/api/auth/users/${memberId}`, owner, { status: 'disabled' });
+    if (status === 'active') await setMemberStatus('disabled');
     let finish!: () => void;
     let entered!: () => void;
     const pending = new Promise<void>(resolve => { finish = resolve; });
     const started = new Promise<void>(resolve => { entered = resolve; });
+    const disableRequest = status === 'disabled' ? await requestMemberDisable() : undefined;
     vi.spyOn(state, 'flush').mockImplementationOnce(() => { entered(); return pending; });
-    const saving = call('PATCH', `/api/auth/users/${memberId}`, owner, { status });
+    const saving = disableRequest ? confirmMemberDisable(disableRequest) : setMemberStatus('active');
     await started;
     try {
       expect((await credentialCall('GET', '/api/projects', userKey)).status).toBe(401);
       expect((await grant(['project-b'])).status).toBe(409);
-      expect((await call('PATCH', `/api/auth/users/${memberId}`, owner, { status })).status).toBe(409);
+      if (disableRequest) {
+        expect(await confirmMemberDisable(disableRequest)).toMatchObject({ status: 409, body: { code: 'account_action_in_progress' } });
+      }
+      expect(await setMemberStatus('active')).toMatchObject({ status: 409, body: { code: 'account_access_update_pending' } });
       expect((await call('POST', `/api/identity/principals/${encodeURIComponent(principalId)}/status`, owner, { status: 'active' })).status).toBe(409);
     } finally { finish(); }
     expect((await saving).status).toBe(200);
@@ -1245,26 +1304,27 @@ describe('human project grants through the production server', () => {
     await grant(['project-a']);
     const principalId = humanPrincipalId(memberId);
     const userKey = (await call('POST', '/api/identity/user-credentials', owner, { principalId })).body.plaintext;
-    if (status === 'active') await call('PATCH', `/api/auth/users/${memberId}`, owner, { status: 'disabled' });
+    if (status === 'active') await setMemberStatus('disabled');
     vi.spyOn(state, 'flush').mockRejectedValueOnce(new Error('fake linked status write failure'));
-    const result = await call('PATCH', `/api/auth/users/${memberId}`, owner, { status });
+    const result = await setMemberStatus(status);
     expect(result.status).toBe(500);
     expect(result.body.error).toContain('关联机器凭据已暂停');
     expect((await credentialCall('GET', '/api/projects', userKey)).status).toBe(401);
     expect(state.getPrincipal(principalId)?.status).toBe('disabled');
-    expect((await call('PATCH', `/api/auth/users/${memberId}`, owner, { status })).status).toBe(200);
+    expect((await setMemberStatus(status)).status).toBe(200);
   });
 
   it.each(['disabled', 'active'] as const)('keeps linked credentials disabled when the auth store fails a %s change', async status => {
     await grant(['project-a']);
     const principalId = humanPrincipalId(memberId);
     const key = (await call('POST', '/api/identity/user-credentials', owner, { principalId })).body.plaintext;
-    if (status === 'active') await call('PATCH', `/api/auth/users/${memberId}`, owner, { status: 'disabled' });
-    vi.spyOn(store, 'setUserStatus').mockRejectedValueOnce(new Error('fake account store failure'));
-    expect((await call('PATCH', `/api/auth/users/${memberId}`, owner, { status })).status).toBe(500);
+    if (status === 'active') await setMemberStatus('disabled');
+    if (status === 'disabled') vi.spyOn(store, 'applyAccountSecurityChange').mockRejectedValueOnce(new Error('fake account store failure'));
+    else vi.spyOn(store, 'setUserStatus').mockRejectedValueOnce(new Error('fake account store failure'));
+    expect((await setMemberStatus(status)).status).toBe(500);
     expect((await credentialCall('GET', '/api/projects', key)).status).toBe(401);
     expect(state.getPrincipal(principalId)?.status).toBe('disabled');
-    expect((await call('PATCH', `/api/auth/users/${memberId}`, owner, { status })).status).toBe(200);
+    expect((await setMemberStatus(status)).status).toBe(200);
   });
 
   it.each(['compensation', 'journal cleanup'] as const)(
@@ -1272,7 +1332,7 @@ describe('human project grants through the production server', () => {
       await grant(['project-a']);
       const principalId = humanPrincipalId(memberId);
       const key = (await call('POST', '/api/identity/user-credentials', owner, { principalId })).body.plaintext;
-      await call('PATCH', `/api/auth/users/${memberId}`, owner, { status: 'disabled' });
+      await setMemberStatus('disabled');
 
       // Recovery and journal cleanup each need their own durable acknowledgement.
       // Hold either acknowledgement explicitly instead of assuming real I/O finishes
@@ -1333,7 +1393,7 @@ describe('human project grants through the production server', () => {
     const elevated = await call('POST', '/api/auth/users', owner, { username: 'other-owner', password: 'owner-password', isSystemOwner: true });
     expect((await call('PUT', `/api/auth/users/${elevated.body.user.id}/projects`, owner, { projectIds: [] })).status).toBe(400);
     await grant(['project-a']);
-    await call('PATCH', `/api/auth/users/${memberId}`, owner, { status: 'disabled' });
+    await setMemberStatus('disabled');
     expect((await call('GET', '/api/projects', member)).status).toBe(401);
   });
 
@@ -1380,7 +1440,20 @@ describe('human project grants through the production server', () => {
     expect((await credentialCall('POST', approval, identity, { designAccess: 'publish' })).status).toBe(403);
   });
 
-  it('lets the same anonymous design publisher revise after expiry and denies name or revoked-key recovery', async () => {
+  it('项目成员只能在获授权项目运行稿件交接检查', async () => {
+    expect((await grant(['project-a'])).status).toBe(200);
+    const check = { type: 'handoff.check', requestId: 'member-design-check', designId: 'DSN-fixture', version: 1 };
+    const own = '/api/projects/project-a/design/handoff/check';
+    expect(await call('POST', own, member, check)).toMatchObject({
+      status: 404, body: { error: 'design_not_found', message: '该稿件不存在' },
+    });
+    expect((await call('POST', own, member, { ...check, type: 'acceptance.sign' })).status).toBe(400);
+    expect(await call('POST', '/api/projects/project-b/design/handoff/check', member, check)).toMatchObject({
+      status: 404, body: { error: 'design_not_found', message: '没有可访问的设计项目' },
+    });
+  });
+
+  it('keeps renewal audit identity and lets another approved project publisher revise without taking that identity', async () => {
     const projectId = 'project-a';
     const approval = `/api/projects/${projectId}/access-requests`;
     const designs = `/api/projects/${projectId}/design`;
@@ -1392,18 +1465,42 @@ describe('human project grants through the production server', () => {
       '-c', 'user.email=cds-test@example.test', ...args], { encoding: 'utf8' }).trim();
     git('init', '-q');
     state.updateProject(projectId, { repoPath: repo });
+    const designHistory: Array<{ version: number; commit: string }> = [];
 
     async function designRevision(revision: number) {
       const title = `Fixture design V${revision}`;
-      fs.writeFileSync(path.join(source, 'design.json'), JSON.stringify({ project: projectId, title,
-        screens: [{ id: 'main', name: 'Main', route: '#main', viewport: 'desktop', impl: '/fixture/' }],
-        acceptance: [{ id: 'A-1', rule: 'Main loads', how: 'human', slots: ['desktop-light'] }],
+      const write = (relative: string, data: string) => {
+        const file = path.join(source, relative);
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        fs.writeFileSync(file, data);
+      };
+      const writeJson = (relative: string, data: unknown) => write(relative, JSON.stringify(data));
+      writeJson('design.json', withAcceptanceStandard({ project: projectId, title, prototypeVersion: revision, date: '2026-01-01', notes: '',
+        rationale: '思路.md', prototype: 'dist/index.html', checks: 'checks/result.json', docs: [],
+        screens: [{ id: 'main', name: 'Main', route: '#/main', viewport: 'desktop', themes: ['light'],
+          entryReadySelector: 'h1', impl: '/fixture/' }],
+        acceptance: [{ id: 'A-01', rule: 'Main loads', how: 'human', slots: ['desktop-light'], screenId: 'main', expected: 'The fixture title is visible.' }],
       }));
-      fs.writeFileSync(path.join(source, '思路.md'), '# Goal\nKeep the original design journey.');
-      fs.writeFileSync(path.join(source, 'dist', 'index.html'), `<!doctype html><html><body><h1>${title}</h1></body></html>`);
+      write('思路.md', `# Goal（V${revision}）\nKeep the original design journey.`);
+      write('交付说明.md', `# Delivery（V${revision}）\nThe same screen and rule identify the draft across credential renewals.`);
+      write('dist/index.html', `<!doctype html><html><body><h1>${title}</h1></body></html>`);
+      writeJson('checks/result.json', { total: 0, passed: 0, items: [] });
+      writeJson('versions.json', { versions: designHistory });
+      const history = designHistory.map(previous => {
+        const prefix = `changes/v${previous.version}-v${revision}/`;
+        const files = [prefix + 'summary.json', prefix + 'changes.md'];
+        const none = { added: [], removed: [], changed: [] };
+        const counts = { added: 0, removed: 0, changed: 0 };
+        writeJson(files[0], { from: previous, to: { version: revision }, direction: 'upgrade',
+          screens: none, acceptance: none, source: { files: 0, bytes: 0 } });
+        write(files[1], `# V${previous.version} → V${revision}\nThe screen and rule are unchanged.`);
+        return { ...previous, screens: counts, acceptance: counts, files, sourceFiles: 0 };
+      });
+      writeJson('changes/index.json', { to: revision, from: history });
       git('add', sourcePath);
       git('commit', '-qm', title);
       const sourceCommit = git('rev-parse', 'HEAD');
+      designHistory.push({ version: revision, commit: sourceCommit });
       const archive = await readDesignSourceZip(repo, sourceCommit, sourcePath);
       if (!archive) throw new Error('The local design fixture was not archived');
       return { sourceCommit, archive };
@@ -1451,8 +1548,6 @@ describe('human project grants through the production server', () => {
 
     const second = await designRevision(2);
     const reviseFirst = { intent: 'revise', designId, expectedVersion: '1' };
-    const unrelated = await issue();
-    expect((await publish(unrelated.key, second, 'design-recovery-same-name', reviseFirst)).status).toBe(403);
     const recovered = await issue(initial.key, 'Renamed fixture designer');
     const recoveredIntake = await credentialCall('GET', `${designs}/intake`, recovered.key);
     expect.soft(recoveredIntake.body.designs[0]).toMatchObject({ designId, canRevise: true });
@@ -1464,10 +1559,15 @@ describe('human project grants through the production server', () => {
     const third = await publish(recoveredAgain.key, await designRevision(3), 'design-recovery-third',
       { intent: 'revise', designId, expectedVersion: '2' });
     expect(third.status).toBe(201);
+    const collaborator = await issue();
+    const fourth = await publish(collaborator.key, await designRevision(4), 'design-collaboration-fourth',
+      { intent: 'revise', designId, expectedVersion: '3' });
+    expect(fourth.status).toBe(201);
     const published = await credentialCall('GET', designs, recoveredAgain.key);
     const versions = published.body.designs.find((design: { id: string }) => design.id === designId).versions;
-    expect(versions.map((version: { version: number }) => version.version)).toEqual([1, 2, 3]);
-    expect(new Set(versions.map((version: { publisher: { id: string } }) => version.publisher.id)).size).toBe(1);
+    expect(versions.map((version: { publisher: { id: string } }) => version.publisher.id)).toEqual([
+      ...Array(3).fill('project-key:' + initial.keyId), 'project-key:' + collaborator.keyId,
+    ]);
 
     expire(recoveredAgain.keyId);
     const pending = await begin(recoveredAgain.key);
@@ -1477,11 +1577,101 @@ describe('human project grants through the production server', () => {
     expect((await begin(recoveredAgain.key)).status).toBe(403);
   });
 
+  it('reports an approved design publishing key before and after its one-time collection', async () => {
+    const projectId = 'project-a';
+    const keys = `/api/projects/${projectId}/agent-keys`;
+    const requests = `/api/projects/${projectId}/access-requests`;
+    const started = await call('POST', requests, '', { designAccess: 'publish', agentName: 'Fixture designer' });
+    expect(started.status).toBe(201);
+    const { requestId, pollToken } = started.body;
+    expect((await call('POST', `/api/access-requests/${requestId}/approve`, owner, {})).status).toBe(200);
+
+    const approval = state.getAccessRequest(requestId)!;
+    const keyId = approval.issuedKeyId;
+    const stored = state.getAgentKeys(projectId).find(key => key.id === keyId)!;
+    const sensitive = [approval.issuedKeyPlaintext!, approval.pollTokenHash, stored.hash, pollToken as string];
+    expect(sensitive.every(value => typeof value === 'string' && value.length > 0)).toBe(true);
+    const getKey = async () => {
+      const listed = await call('GET', keys);
+      expect(listed.status).toBe(200);
+      const metadata = JSON.stringify(listed.body);
+      expect(sensitive.some(value => metadata.includes(value))).toBe(false);
+      const key = listed.body.keys.find((entry: { id: string }) => entry.id === keyId);
+      expect(key?.designAccess).toBe('publish');
+      return key;
+    };
+
+    expect((await getKey()).designApproval).toEqual({
+      requestId, approvedAt: approval.decidedAt, deliveryStatus: 'awaiting-collection', usable: true,
+    });
+    expect(state.getAccessRequest(requestId)?.deliveredAt).toBeUndefined();
+    await grant([projectId]);
+    expect((await call('GET', keys, member)).status).toBe(403);
+    const elsewhere = await call('GET', '/api/projects/project-b/agent-keys');
+    expect(elsewhere.body.keys).toEqual([]);
+
+    const collected = await fetch(`${base}${requests}/${requestId}`, { headers: { 'X-Poll-Token': pollToken } });
+    expect(collected.status).toBe(200);
+    const { authorizationKey } = await collected.json() as { authorizationKey: string };
+    const selfCheck = await credentialCall('GET', '/api/credentials/self-check', authorizationKey);
+    expect(selfCheck.body).toMatchObject({ kind: 'project', status: 'active', projectId, keyId });
+    const deliveredAt = state.getAccessRequest(requestId)?.deliveredAt;
+    expect(deliveredAt).toEqual(expect.any(String));
+    expect(state.getAccessRequest(requestId)?.issuedKeyPlaintext).toBeUndefined();
+    expect((await getKey()).designApproval).toEqual({
+      requestId, approvedAt: approval.decidedAt, deliveryStatus: 'delivered', deliveredAt, usable: true,
+    });
+
+    stored.expiresAt = new Date(Date.now() - 1000).toISOString();
+    expect(await getKey()).toMatchObject({ status: 'active', designApproval: {
+      requestId, deliveryStatus: 'delivered', deliveredAt, usable: false,
+    } });
+  });
+
+  it('omits design approval diagnostics for manual keys and unverified approval records', async () => {
+    const projectId = 'project-a';
+    const keys = `/api/projects/${projectId}/agent-keys`;
+    const manual = await call('POST', keys, owner, { designAccess: 'publish', label: 'Manual fixture publisher' });
+    expect(manual.status).toBe(201);
+    const now = new Date().toISOString();
+    const cases: [string, Partial<AccessRequest> | null][] = [
+      ['other-project', { projectId: 'project-b' }],
+      ['wrong-key', { issuedKeyId: 'different-key' }],
+      ['wrong-scope', { designAccess: 'feedback' }],
+      ['bootstrap', { kind: 'bootstrap' }],
+      ['not-approved', { status: 'rejected' }],
+      ['no-delivery-evidence', { deliveredAt: undefined }],
+      ['missing-request', null],
+      ['legacy-project-kind', { kind: undefined }],
+    ];
+    for (const [id, overrides] of cases) {
+      const requestId = `approval-${id}`;
+      state.addAgentKey(projectId, { id, label: 'Fixture publisher', scope: 'rw', createdAt: now, designAccess: 'publish',
+        designAccessRequestId: requestId, hash: createHash('sha256').update(id).digest('hex') });
+      if (overrides) state.addAccessRequest({
+        id: requestId, kind: 'project', projectId, status: 'approved', designAccess: 'publish',
+        issuedKeyId: id, createdAt: now, decidedAt: now, deliveredAt: now,
+        pollTokenHash: createHash('sha256').update(requestId).digest('hex'),
+        agentName: 'Fixture designer', purpose: 'Fixture provenance', ...overrides,
+      });
+    }
+    const listed = await call('GET', keys);
+    expect(listed.status).toBe(200);
+    const find = (id: string) => listed.body.keys.find((entry: { id: string }) => entry.id === id);
+    for (const id of [manual.body.keyId, ...cases.map(([id]) => id).filter(id => id !== 'legacy-project-kind')]) {
+      expect(find(id)).toMatchObject({ id, designAccess: 'publish' });
+      expect(find(id)).not.toHaveProperty('designApproval');
+      expect(JSON.stringify(find(id))).not.toContain(`approval-${id}`);
+    }
+    expect(find('legacy-project-kind').designApproval).toEqual({
+      requestId: 'approval-legacy-project-kind', approvedAt: now, deliveryStatus: 'delivered', deliveredAt: now, usable: true,
+    });
+  });
+
   it('authorizes a design agent only for the selected project and does not issue broader keys', async () => {
     const keys = '/api/projects/project-a/agent-keys';
     const design = '/api/projects/project-a/design';
     expect((await call('POST', keys, owner, { designAccess: 'write-all' })).status).toBe(400);
-    expect((await call('POST', keys, owner, { designAccess: 'publish', planningAccess: 'propose' })).status).toBe(400);
     await grant(['project-a']);
     expect((await call('POST', keys, member, { designAccess: 'publish' })).status).toBe(403);
     const reader = await call('POST', keys, owner, { label: 'Fixture design reader', designAccess: 'read' });
@@ -1501,6 +1691,472 @@ describe('human project grants through the production server', () => {
     ]));
     expect((await call('DELETE', keys + '/' + publisher.body.keyId, owner)).status).toBe(200);
     expect((await credentialCall('GET', design, key)).status).not.toBe(200);
+  });
+
+  it('reads the same design workspace through the project ID, current slug and former slug', async () => {
+    await grant(['project-a']);
+    const issued = await call('POST', '/api/projects/project-a/agent-keys', owner, { designAccess: 'read' });
+    expect(issued.status).toBe(201);
+    state.updateProject('project-a', { slug: 'fixture-former-design' });
+    state.updateProject('project-a', { slug: 'fixture-current-design', agentKeyCollaboration: true });
+
+    for (const selector of ['project-a', 'fixture-former-design', 'fixture-current-design']) {
+      const workspace = `/api/projects/${selector}/design`;
+      expect.soft(await call('GET', workspace + '?view=summary', member))
+        .toMatchObject({ status: 200, body: { projectId: 'project-a' } });
+      expect.soft(await credentialCall('GET', workspace + '/intake', issued.body.plaintext))
+        .toMatchObject({ status: 200, body: { projectId: 'project-a', permissions: { implementation: true } } });
+    }
+    expect((await credentialCall('GET', '/api/projects/project-b/design/intake', issued.body.plaintext)).status).toBe(403);
+  });
+
+  it('reports an authenticated instance key without implying that a private project exists', async () => {
+    const key = 'fixture-instance-design-key';
+    vi.stubEnv('CDS_AI_ACCESS_KEY', key);
+    const selfCheck = await credentialCall('GET', '/api/credentials/self-check', key);
+    expect(selfCheck).toMatchObject({ status: 200, body: { kind: 'static', status: 'active' } });
+    expect(selfCheck.body.projectId ?? null).toBeNull();
+    for (const selector of ['project-a', 'no-such-design-project']) {
+      expect.soft(await credentialCall('GET', `/api/projects/${selector}/design/intake`, key))
+        .toMatchObject({ status: 403, body: { error: 'design_project_credential_required' } });
+    }
+  });
+
+  it('combines planning and design grants without granting general project access', async () => {
+    const project = '/api/projects/project-a';
+    const permissions = { planningAccess: 'propose', designAccess: 'read' };
+    const issued = await call('POST', project + '/agent-keys', owner, permissions);
+    expect(issued.status).toBe(201);
+    const key = issued.body.plaintext;
+    const planning = await credentialCall('GET', project + '/planning/capabilities', key);
+    expect(planning.status).toBe(200);
+    expect(planning.body.permissions).toEqual(['read', 'propose']);
+    const design = await credentialCall('GET', project + '/design', key);
+    expect(design.status).toBe(200);
+    expect(design.body.permissions).toMatchObject({ write: false, feedback: false, review: false });
+    expect((await credentialCall('POST', project + '/planning/commands', key, {
+      type: 'proposal.submit', requestId: 'combined-grants-proposal', kind: 'debt',
+      source: { type: 'manual', ref: 'combined-grants' }, draft: { title: 'Combined grants proposal' },
+    })).status).toBe(201);
+    for (const [method, route] of [
+      ['GET', project], ['GET', project + '/agent-keys'], ['POST', project + '/design/feedback'],
+      ['GET', '/api/projects/project-b/planning/capabilities'], ['GET', '/api/projects/project-b/design'],
+    ]) {
+      expect((await credentialCall(method, route, key)).status).toBe(403);
+    }
+    expect((await call('GET', project + '/agent-keys')).body.keys)
+      .toEqual([expect.objectContaining({ id: issued.body.keyId, ...permissions })]);
+  });
+
+  it('uses one project grant for existing keys on the project navigation when collaboration is enabled', async () => {
+    const project = '/api/projects/project-a';
+    const other = '/api/projects/project-b';
+    const navigation = [
+      project,
+      '/api/branches',
+      '/api/build-profiles',
+      '/api/scheduled-jobs?project=project-a',
+      '/api/reports?projectId=project-a',
+      '/api/acceptance/tasks?projectId=project-a',
+      '/api/uptime/summary?project=project-a',
+      '/api/code-reviews?projectId=project-a',
+      '/api/releases/center?projectId=project-a',
+    ];
+    const readers = await Promise.all([
+      call('POST', project + '/agent-keys', owner, { designAccess: 'read' }),
+      call('POST', project + '/agent-keys', owner, { planningAccess: 'read' }),
+      call('POST', other + '/agent-keys', owner, { designAccess: 'read' }),
+    ]);
+    expect(readers.map(row => row.status)).toEqual([201, 201, 201]);
+    const [designKey, planningKey, otherKey] = readers.map(row => row.body.plaintext);
+    expect((await credentialCall('GET', project, designKey)).status).toBe(403);
+    state.setDefaultBranch('branch-project-b');
+
+    expect(await call('PUT', project, owner, { agentKeyCollaboration: true })).toMatchObject({
+      status: 200, body: { project: { agentKeyCollaboration: true } },
+    });
+    expect(await call('PUT', project, owner, { inheritGlobalEnv: true })).toMatchObject({
+      status: 409, body: { error: 'project_scope_conflict' },
+    });
+    for (const key of [designKey, planningKey]) {
+      for (const route of navigation) {
+        expect((await credentialCall('GET', route, key)).status, route).toBe(200);
+      }
+      expect(await credentialCall('GET', project + '/design/intake', key)).toMatchObject({
+        status: 200, body: { permissions: { write: true, feedback: true, frameworkPublish: true } },
+      });
+      expect(await credentialCall('GET', project + '/planning/capabilities', key)).toMatchObject({
+        status: 200, body: { permissions: ['read', 'propose', 'write'] },
+      });
+      const branchList = (await credentialCall('GET', '/api/branches', key)).body;
+      expect(branchList.branches.map((row: { projectId: string }) => row.projectId)).toEqual(['project-a']);
+      expect(branchList.defaultBranch).toBeNull();
+      expect(branchList).not.toHaveProperty('capacity');
+      expect((await credentialCall('GET', '/api/build-profiles', key)).body.profiles.map((row: { projectId: string }) => row.projectId)).toEqual(['project-a']);
+      expect((await credentialCall('GET', '/api/uptime/summary', key)).body.targets.map((row: { projectId: string }) => row.projectId)).toEqual(['project-a']);
+      expect(Object.keys((await credentialCall('GET', '/api/config', key)).body).sort()).toEqual(['previewDomain', 'workerPort']);
+      expect((await credentialCall('GET', '/api/branches/branch-project-b', key)).status).toBe(403);
+      expect((await credentialCall('GET', other + '/design/intake', key)).status).toBe(403);
+      expect((await credentialCall('GET', '/api/reports?project=project-b', key)).status).toBe(403);
+      expect((await credentialCall('GET', '/api/self-status', key)).status).toBe(403);
+      expect((await credentialCall('PUT', project, key, { agentKeyCollaboration: false })).status).toBe(403);
+      expect((await credentialCall('PUT', project, key, { inheritGlobalEnv: true })).status).toBe(403);
+      expect((await credentialCall('PUT', project, key, { gitRepoUrl: 'https://fixture.test/repository.git' })).status).toBe(403);
+      expect((await credentialCall('POST', project + '/clone', key, {})).status).toBe(403);
+      expect((await credentialCall('DELETE', project, key)).status).toBe(403);
+    }
+    expect(await credentialCall('PUT', project + '/preview-mode', designKey, { mode: 'port' })).toMatchObject({
+      status: 200, body: { mode: 'port' },
+    });
+    expect(await credentialCall('POST', project + '/planning/commands', designKey, {
+      type: 'decision.create', requestId: 'collaborative-project-decision',
+      title: 'Project collaboration fixture', source: { type: 'manual', ref: 'fixture' },
+      summary: 'Both project roles can write',
+    })).toMatchObject({ status: 201 });
+    expect((await credentialCall('POST', '/api/branches/branch-project-a/set-default', designKey, {})).status).toBe(200);
+    expect(state.getState().defaultBranch).toBe('branch-project-b');
+    expect(state.getProject('project-a')?.defaultBranch).toBe('branch-project-a');
+    for (const projectId of ['project-a', 'project-b']) {
+      state.addInfraService({ id: 'cache', projectId, name: 'Cache', dockerImage: 'redis:7',
+        containerPort: 6379, hostPort: 16379, containerName: `fixture-cache-${projectId}`, status: 'running',
+        volumes: [], env: {}, createdAt: new Date().toISOString() });
+    }
+    const stopInfraService = vi.fn().mockResolvedValue(undefined);
+    Object.assign(container, { stopInfraService });
+    const infraList = await credentialCall('GET', '/api/infra', planningKey);
+    expect(infraList.status).toBe(200);
+    expect(infraList.body.services.map((row: { projectId: string }) => row.projectId)).toEqual(['project-a']);
+    expect((await credentialCall('POST', '/api/infra/cache/stop?project=project-b', designKey)).status).toBe(403);
+    expect((await credentialCall('POST', '/api/infra/cache/stop?project=project-a', designKey)).status).toBe(200);
+    expect(stopInfraService.mock.calls).toEqual([['fixture-cache-project-a', 'cds-infra-stop']]);
+    expect(state.getInfraServiceForProjectAndId('project-b', 'cache')?.status).toBe('running');
+    expect((await credentialCall('PUT', '/api/build-profiles/profile-project-b/deploy-mode', designKey, { mode: 'alternate' })).status).toBe(403);
+    expect((await credentialCall('POST', '/api/build-profiles/bulk-set-modes', designKey, {
+      filter: 'all', modes: { smoke: { label: 'Smoke', command: 'fixture' } },
+    })).body.targets).toMatchObject([{ id: 'profile-project-a' }]);
+    expect(state.getBuildProfile('profile-project-b')?.deployModes).not.toHaveProperty('smoke');
+    expect(await credentialCall('POST', '/api/scheduled-jobs/check-target', designKey, {
+      projectId: 'project-a', target: { type: 'http', url: 'https://fixture.test/' },
+    })).toMatchObject({ status: 403, body: { error: 'system_runner_required' } });
+    Object.assign(container, { discoverAppContainers: async () => new Map(['project-a', 'project-b'].map(projectId => [projectId, {
+      branchId: 'orphan-' + projectId, profileId: 'fixture', running: true,
+      containerName: 'orphan-' + projectId, network: projectId,
+    }])) });
+    expect(await credentialCall('POST', '/api/branches/cleanup-orphan-containers?dryRun=1', designKey)).toMatchObject({
+      status: 200, body: { candidates: [{ projectId: 'project-a', containerName: 'orphan-project-a' }] },
+    });
+    expect((await credentialCall('GET', project + '/design/intake', otherKey)).status).toBe(403);
+    expect((await credentialCall('GET', other + '/design/intake', otherKey)).body.permissions.write).toBe(false);
+    expect((await call('DELETE', project + '/agent-keys/' + readers[0].body.keyId, owner)).status).toBe(200);
+    expect((await credentialCall('GET', project + '/design/intake', designKey)).status).not.toBe(200);
+    vi.stubEnv('CDS_AI_ACCESS_KEY', 'local-system-maintenance-fixture');
+    expect(await credentialCall('PUT', project, 'local-system-maintenance-fixture', { agentKeyCollaboration: false })).toMatchObject({
+      status: 200, body: { project: { agentKeyCollaboration: false } },
+    });
+    expect((await credentialCall('GET', project + '/design/intake', planningKey)).status).toBe(403);
+  });
+
+  it('keeps environment operations on the credential project in shared mode', async () => {
+    const project = '/api/projects/project-a';
+    const issued = await call('POST', project + '/agent-keys', owner, { designAccess: 'read' });
+    expect((await call('PUT', project, owner, { agentKeyCollaboration: true })).status).toBe(200);
+    const key = issued.body.plaintext;
+    state.updateProject('project-a', { slug: 'branch-project-b' });
+    expect(await credentialCall('PUT', '/api/env/FIXTURE_PROJECT_SETTING?scope=branch-project-b', key, { value: 'in-project' }))
+      .toMatchObject({ status: 200, body: { scope: 'project-a' } });
+    const ownEnvironment = await credentialCall('GET', '/api/env', key);
+    expect(ownEnvironment).toMatchObject({ status: 200, body: { scope: 'project-a', env: { FIXTURE_PROJECT_SETTING: 'in-project' } } });
+    expect(ownEnvironment.body.globalEnv).toEqual({});
+    expect(await credentialCall('GET', '/api/env/audit', key)).toMatchObject({ status: 200, body: { scope: 'project-a' } });
+    expect(state.getCustomEnvScope('branch-project-b')).not.toHaveProperty('FIXTURE_PROJECT_SETTING');
+    expect(await credentialCall('PUT', '/api/env/FIXTURE_BRANCH_SETTING?scope=branch-project-a', key, { value: 'in-branch' }))
+      .toMatchObject({ status: 200, body: { scope: 'branch-project-a' } });
+    expect(state.getCustomEnvScope('branch-project-a')).toEqual({ FIXTURE_BRANCH_SETTING: 'in-branch' });
+    for (const scope of ['_global', '_all', 'project-b']) {
+      expect((await credentialCall('GET', `/api/env?scope=${scope}`, key)).status).toBe(403);
+    }
+  });
+
+  it('does not substitute the CDS checkout for an unbound collaborative project', async () => {
+    const project = '/api/projects/project-a';
+    const issued = await call('POST', project + '/agent-keys', owner, { designAccess: 'read' });
+    const key = issued.body.plaintext;
+    state.updateProject('project-a', { repoPath: undefined });
+    fs.writeFileSync(path.join(dir, 'cds-compose.yml'), 'services:\n  fixture-instance-only:\n    image: fixture\n');
+    expect((await call('PUT', project, owner, { agentKeyCollaboration: true })).status).toBe(200);
+    expect(await credentialCall('GET', project + '/infra/resync/sources', key))
+      .toMatchObject({ status: 200, body: { repoCompose: { found: false } } });
+    expect(await credentialCall('POST', project + '/compose-drift-scan', key, { createImport: true }))
+      .toMatchObject({ status: 200, body: { report: { hasRepoCompose: false }, createdImportId: null } });
+    expect(await credentialCall('GET', project + '/detect-preview', key)).toMatchObject({
+      status: 409, body: { error: 'repo_not_ready' },
+    });
+    const repoPath = path.join(dir, 'project-checkout');
+    const yaml = 'services:\n  fixture-project-service:\n    image: fixture\n';
+    fs.mkdirSync(repoPath);
+    fs.writeFileSync(path.join(repoPath, 'cds-compose.yml'), yaml);
+    const slug = 'project-fixture-slug';
+    const bySlug = `/api/projects/${slug}`;
+    state.updateProject('project-a', { repoPath, slug });
+    expect(await credentialCall('GET', bySlug + '/infra/resync/sources', key))
+      .toMatchObject({ status: 200, body: { repoCompose: { found: true, yaml } } });
+    fs.renameSync(path.join(repoPath, 'cds-compose.yml'), path.join(repoPath, 'example.yml'));
+    fs.symlinkSync('example.yml', path.join(repoPath, 'cds-compose.yml'));
+    expect(await credentialCall('GET', bySlug + '/infra/resync/sources', key))
+      .toMatchObject({ status: 200, body: { repoCompose: { found: false } } });
+    expect(await credentialCall('POST', bySlug + '/compose-drift-scan', key, { createImport: true }))
+      .toMatchObject({ status: 200, body: { report: { hasRepoCompose: false }, createdImportId: null } });
+  });
+
+  it('lists keys newest first and separates verified user, agent, and unconfirmed sources', async () => {
+    const keys = '/api/projects/project-a/agent-keys';
+    // The historical label can be arbitrary. Linked machine credentials take
+    // precedence over the account that approved the original connection.
+    const fixtures = [
+      { id: 'old-user', createdAt: '2026-01-02T00:00:00Z', createdBy: 'owner' },
+      { id: 'old-unknown', createdAt: '2026-01-04T00:00:00Z' },
+      { id: 'old-agent', createdAt: '2026-01-03T00:00:00Z', createdBy: 'owner', issuedByCredentialId: 'original-user-key' },
+    ];
+    for (const fixture of fixtures) {
+      state.addAgentKey('project-a', { hash: createHash('sha256').update(fixture.id).digest('hex'),
+        scope: 'rw', label: 'AI Agent', ...fixture });
+    }
+    const user = await call('POST', keys, owner, { label: 'AI Agent', issuer: 'agent' });
+    expect(user.status).toBe(201);
+    const legacy = seedLegacyProjectKey();
+    const agent = await credentialCall('POST', keys, legacy.plaintext, { label: 'owner', issuer: 'user' });
+    expect(agent.status).toBe(201);
+    const listed = (await call('GET', keys)).body.keys;
+    expect(listed.map(({ id, issuer }: { id: string; issuer: string }) => [id, issuer])).toEqual([
+      [agent.body.keyId, 'agent'], [user.body.keyId, 'user'], ['old-unknown', 'unknown'], ['old-agent', 'agent'],
+      // 只有账号字段分不清是本人签发还是批准了 Agent 申请，如实记为未确认。
+      ['old-user', 'unknown'],
+      [legacy.id, 'unknown'],
+    ]);
+    expect(listed[0]).not.toHaveProperty('createdBy');
+    expect(listed[1]).toMatchObject({ createdBy: 'owner', projectAccess: 'rw' });
+    expect(listed.every((entry: { hash?: string; plaintext?: string }) => !entry.hash && !entry.plaintext)).toBe(true);
+    expect((await call('DELETE', keys + '/' + 'old-agent')).status).toBe(200);
+    expect((await call('GET', keys)).body.keys.find((entry: { id: string }) => entry.id === 'old-agent'))
+      .toMatchObject({ issuer: 'agent', status: 'revoked' });
+  });
+
+  it('keeps manual keys permanent by default and enforces fixed project and all-project deadlines', async () => {
+    const project = '/api/projects/project-a';
+    const projectKeys = project + '/agent-keys';
+    const globalKeys = '/api/global-agent-keys';
+    expect((await call('POST', projectKeys, owner, { expiresInDays: '7' })).status).toBe(400);
+    expect((await call('POST', globalKeys, owner, { expiresInDays: 0 })).status).toBe(400);
+
+    const permanent = await call('POST', projectKeys, owner, { projectAccess: 'rw' });
+    const fixed = await call('POST', projectKeys, owner, { projectAccess: 'rw', expiresInDays: 7 });
+    const global = await call('POST', globalKeys, owner, { access: { projects: 'all' }, expiresInDays: 1 });
+    expect([permanent.status, fixed.status, global.status]).toEqual([201, 201, 201]);
+    expect(permanent.body.expiresAt).toBeUndefined();
+    const stored = state.getAgentKeys('project-a').find(key => key.id === fixed.body.keyId)!;
+    expect(Date.parse(fixed.body.expiresAt) - Date.parse(stored.createdAt)).toBeCloseTo(7 * 86_400_000, -3);
+    expect(stored.expiryMode).toBe('fixed');
+
+    expect((await credentialCall('GET', project, fixed.body.plaintext)).status).toBe(200);
+    expect(stored.expiresAt).toBe(fixed.body.expiresAt);
+    expect((await credentialCall('GET', '/api/projects/project-b', fixed.body.plaintext)).status).toBe(403);
+    for (const id of ['project-a', 'project-b']) {
+      expect((await credentialCall('GET', '/api/projects/' + id, global.body.plaintext)).status).toBe(200);
+    }
+    expect((await credentialCall('POST', '/api/projects', global.body.plaintext, { name: 'forbidden' })).status).toBe(403);
+    const child = await credentialCall('POST', projectKeys, global.body.plaintext, { expiresInDays: 90 });
+    expect(child.status).toBe(201);
+    expect(child.body.expiresAt).toBe(global.body.expiresAt);
+    expect(state.getAgentKeys('project-a').find(key => key.id === child.body.keyId))
+      .toMatchObject({ projectAccess: 'rw', expiryMode: 'fixed', expiresAt: global.body.expiresAt });
+    expect((await call('GET', globalKeys)).body.keys[0]).toMatchObject({
+      id: global.body.keyId, issuer: 'user', expiresAt: global.body.expiresAt,
+    });
+
+    await state.flush();
+    const restored = new StateService(path.join(dir, 'state.json'), dir);
+    restored.load();
+    expect(restored.getAgentKeys('project-a').find(key => key.id === fixed.body.keyId))
+      .toMatchObject({ expiresAt: fixed.body.expiresAt, expiryMode: 'fixed' });
+    expect(restored.getGlobalAgentKeys()[0].expiresAt).toBe(global.body.expiresAt);
+    vi.spyOn(Date, 'now').mockReturnValue(Date.parse(fixed.body.expiresAt));
+    for (const expired of [fixed, global, child]) {
+      expect((await credentialCall('GET', project, expired.body.plaintext)).status).toBe(401);
+    }
+    expect(restored.findGlobalAgentKeyForAuth(global.body.plaintext)).toBeNull();
+    expect((await credentialCall('GET', project, permanent.body.plaintext)).status).toBe(200);
+  });
+
+  it('allows only the signed-in system owner to issue project administrator grants', async () => {
+    const project = '/api/projects/project-a';
+    const keys = project + '/agent-keys';
+    const permissions = { projectAccess: 'admin', planningAccess: 'read', designAccess: 'feedback' };
+    await grant(['project-a']);
+    expect((await call('POST', keys, member, permissions)).status).toBe(403);
+    expect((await call('POST', keys, owner, { projectAccess: 'system-admin' })).status).toBe(400);
+    const legacy = seedLegacyProjectKey();
+    expect((await credentialCall('POST', keys, legacy.plaintext, permissions)).status).toBe(403);
+
+    const admin = await call('POST', keys, owner, permissions);
+    expect(admin.status).toBe(201);
+    const adminKey = admin.body.plaintext;
+    const rw = await call('POST', keys);
+    expect(rw.status).toBe(201);
+    const rwKey = rw.body.plaintext;
+    expect((await credentialCall('GET', project, rwKey)).status).toBe(200);
+    expect((await credentialCall('GET', keys, rwKey)).status).toBe(403);
+    expect((await credentialCall('POST', keys, rwKey, {})).status).toBe(403);
+    expect((await credentialCall('DELETE', project, rwKey)).status).toBe(403);
+    expect((await credentialCall('GET', project + '/planning/capabilities', rwKey)).status).toBe(403);
+    expect((await credentialCall('GET', project + '/design', rwKey)).status).toBe(403);
+
+    const listed = await credentialCall('GET', keys, adminKey);
+    expect(listed.status).toBe(200);
+    expect(listed.body.canIssueRestrictedPermissions).toBe(false);
+    expect(listed.body.keys).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: admin.body.keyId, ...permissions }),
+    ]));
+    expect(listed.body.keys.find((key: { id: string }) => key.id === admin.body.keyId)).not.toHaveProperty('hash');
+    expect((await credentialCall('GET', project + '/planning/capabilities', adminKey)).body.permissions).toEqual(['read']);
+    expect((await credentialCall('GET', project + '/design', adminKey)).body.permissions)
+      .toMatchObject({ feedback: true, write: false, review: false });
+    expect((await credentialCall('POST', keys, adminKey, {})).status).toBe(403);
+    expect((await credentialCall('DELETE', keys + '/' + admin.body.keyId, legacy.plaintext)).status).toBe(403);
+    expect((await credentialCall('DELETE', keys + '/' + rw.body.keyId, adminKey)).status).toBe(200);
+    expect((await credentialCall('GET', project, rwKey)).status).toBe(401);
+    expect((await credentialCall('GET', '/api/projects/project-b/agent-keys', adminKey)).status).toBe(403);
+    expect((await credentialCall('POST', '/api/global-agent-keys', adminKey, {})).status).toBe(403);
+    expect((await call('DELETE', keys + '/' + admin.body.keyId)).status).toBe(200);
+    expect((await credentialCall('GET', keys, adminKey)).status).toBe(401);
+
+    const otherProject = '/api/projects/project-b';
+    const otherAdmin = await call('POST', otherProject + '/agent-keys', owner, { projectAccess: 'admin' });
+    expect(otherAdmin.status).toBe(201);
+    expect((await credentialCall('DELETE', otherProject, otherAdmin.body.plaintext)).status).toBe(200);
+    expect(state.getProject('project-b')).toBeUndefined();
+  });
+
+  it('publishes project framework revisions with an existing design publishing key', async () => {
+    const projectId = 'project-a';
+    const design = `/api/projects/${projectId}/design`;
+    const endpoint = `${design}/frameworks/publish`;
+    const issued = await call('POST', `/api/projects/${projectId}/agent-keys`, owner,
+      { label: 'Fixture framework publisher', designAccess: 'publish' });
+    expect(issued.status).toBe(201);
+    const key = issued.body.plaintext;
+    const frameworkId = 'FW-fixture-published';
+    const fields = { type: 'framework.publish', frameworkId, title: 'Fixture framework' };
+    const first = { ...fields, requestId: 'fixture-framework-publish-1', expectedVersion: 0,
+      sourceCommit: 'a'.repeat(40), material: { rules: '## R-01 First revision' },
+      charter: { status: 'adopted', intent: 'Keep the project interface consistent.', problems: [], nonGoals: [],
+        scope: { system: 'Fixture system', modules: [] }, owner: 'Fixture publisher' } };
+    const published = await credentialCall('POST', endpoint, key, first);
+    expect(published.status, published.body.message).toBe(201);
+    expect(published.body).toMatchObject({ projectId, reused: false,
+      result: { type: 'framework.publish', frameworkId, version: 1 } });
+
+    const replay = await credentialCall('POST', endpoint, key, first);
+    expect(replay.status).toBe(200);
+    expect(replay.body).toMatchObject({ projectId, reused: true, result: published.body.result });
+    expect((await credentialCall('POST', endpoint, key, { ...first, title: 'Different request payload' })).status).toBe(409);
+
+    const second = { ...fields, requestId: 'fixture-framework-publish-2', expectedVersion: 1,
+      sourceCommit: 'b'.repeat(40), material: { rules: '## R-01 Second revision' } };
+    const revised = await credentialCall('POST', endpoint, key, second);
+    expect(revised.status, revised.body.message).toBe(201);
+    expect(revised.body.result).toMatchObject({ frameworkId, version: 2 });
+    expect((await credentialCall('POST', endpoint, key, { ...second, requestId: 'fixture-framework-stale' })).status).toBe(409);
+
+    const intake = await credentialCall('GET', `${design}/intake`, key);
+    expect(intake.status).toBe(200);
+    expect(intake.body.frameworks).toMatchObject([{ id: frameworkId, title: fields.title, latestVersion: 2 }]);
+    expect(intake.body.frameworks[0]).not.toHaveProperty('adoptedVersion');
+    const workspace = await credentialCall('GET', design, key);
+    expect(workspace.status).toBe(200);
+    expect(workspace.body.frameworks).toEqual([expect.objectContaining({ id: frameworkId, projectId, versions: [
+      expect.objectContaining({ version: 1, material: first.material, sourceCommit: first.sourceCommit, adoption: null,
+        charter: { ...first.charter, status: 'draft' } }),
+      expect.objectContaining({ version: 2, material: second.material, sourceCommit: second.sourceCommit, adoption: null }),
+    ] })]);
+  });
+
+  it('keeps the adopted framework version pinned and restricts framework publishing to its design scope', async () => {
+    const design = '/api/projects/project-a/design';
+    const keys = '/api/projects/project-a/agent-keys';
+    const endpoint = `${design}/frameworks/publish`;
+    const frameworkId = 'FW-fixture-adopted';
+    const current = { type: 'framework.import', requestId: 'fixture-framework-import-1', frameworkId, expectedVersion: 0,
+      title: 'Adopted fixture framework', sourceCommit: 'a'.repeat(40), material: { rules: '## R-01 Adopted rule' } };
+    const imported = await call('POST', `${design}/commands`, owner, current);
+    expect(imported.status, imported.body.message).toBe(201);
+    const scope = { systemId: 'fixture-system', moduleId: 'fixture-module' };
+    const configured = await call('POST', `${design}/commands`, owner, { type: 'scope.register',
+      requestId: 'fixture-framework-module', ...scope, systemName: 'Fixture system', moduleName: 'Fixture module', framework: frameworkId });
+    expect(configured.status, configured.body.message).toBe(201);
+
+    const [publisher, reader, feedback] = await Promise.all((['publish', 'read', 'feedback'] as const)
+      .map(designAccess => call('POST', keys, owner, { label: `Fixture framework ${designAccess}`, designAccess })));
+    expect([publisher.status, reader.status, feedback.status]).toEqual([201, 201, 201]);
+    const key = publisher.body.plaintext;
+    const candidate = { ...current, type: 'framework.publish', requestId: 'fixture-framework-candidate', expectedVersion: 1,
+      sourceCommit: 'b'.repeat(40), material: { rules: '## R-01 Pending revision' } };
+    expect((await credentialCall('POST', endpoint, reader.body.plaintext, candidate)).status).toBe(403);
+    expect((await credentialCall('POST', endpoint, feedback.body.plaintext, candidate)).status).toBe(403);
+    expect((await credentialCall('POST', '/api/projects/project-b/design/frameworks/publish', key, candidate)).status).toBe(403);
+    expect((await credentialCall('POST', endpoint, key, current)).status).toBe(400);
+    expect((await credentialCall('POST', `${design}/commands`, key, current)).status).toBe(403);
+    expect((await credentialCall('POST', `${design}/commands`, key,
+      { type: 'design.freeze', requestId: 'fixture-framework-unauthorized-freeze', designId: 'DSN-fixture', version: 1 })).status).toBe(403);
+
+    const proposed = await credentialCall('POST', endpoint, key, candidate);
+    expect(proposed.status, proposed.body.message).toBe(201);
+    const published = await credentialCall('GET', design, key);
+    expect(published.status).toBe(200);
+    expect(published.body.frameworks[0].versions[1]).toMatchObject({ version: 2, adoption: null, charter: { status: 'draft' } });
+    const intake = await credentialCall('GET', `${design}/intake`, key);
+    expect(intake.status).toBe(200);
+    expect(intake.body.frameworks).toMatchObject([{ id: frameworkId, latestVersion: 2, adoptedVersion: 1 }]);
+    const other = await call('GET', '/api/projects/project-b/design/intake');
+    expect(other.status).toBe(200);
+    expect(other.body.frameworks).toEqual([]);
+
+    async function publishDraft(id: string, frameworkVersion?: number) {
+      const archive = versionedDesignFixture({ project: 'project-a', title: 'Fixture design', scope,
+        ...(frameworkVersion ? { framework: frameworkId, frameworkVersion } : {}),
+        acceptance: [{ id: 'A-01', how: 'measure', screenId: 'home', rule: 'The example opens', expected: '检查：首页标题可见。' }],
+        screens: [{ id: 'home', name: 'Home', route: '#/home', viewport: 'desktop',
+          themes: ['light'], entryReadySelector: 'h1', impl: null }] }, 'Check the framework picked by default.', [
+        { name: 'dist/index.html', data: '<!doctype html><html lang="en"><body><h1>Fixture</h1></body></html>' },
+      ]);
+      const query = new URLSearchParams({ requestId: `fixture-framework-${id}`, sourceCommit: 'c'.repeat(40),
+        sourceMode: 'private', sourcePath: `design/${id}`, intent: 'create', designKey: `fixture/${id}` });
+      const response = await fetch(`${base}${design}/packages?${query}`, { method: 'POST',
+        headers: { 'x-ai-access-key': key, 'Content-Type': 'application/zip' }, body: new Uint8Array(archive) });
+      const receipt = await response.json();
+      expect(response.status, receipt.message).toBe(201);
+      const workspace = await credentialCall('GET', `${design}?designId=${receipt.result.designId}&version=1`, key);
+      expect(workspace.status).toBe(200);
+      return { designId: receipt.result.designId as string, version: workspace.body.designs[0].versions[0].frameworkVersion };
+    }
+
+    const originalDraft = await publishDraft('adopted-default');
+    expect(originalDraft.version).toBe(1);
+    expect((await publishDraft('candidate-preview', 2)).version).toBe(2);
+
+    const adopt = { type: 'framework.adopt', requestId: 'fixture-framework-adopt-2', frameworkId, version: 2 };
+    expect((await credentialCall('POST', `${design}/commands`, key, adopt)).status).toBe(403);
+    const writeKey = await call('POST', keys, owner, { label: 'Fixture ordinary project writer' });
+    expect(writeKey.status).toBe(201);
+    expect((await credentialCall('POST', `${design}/commands`, writeKey.body.plaintext, adopt)).status).toBe(403);
+    const adopted = await call('POST', `${design}/commands`, owner, adopt);
+    expect(adopted.status, adopted.body.message).toBe(201);
+    expect(adopted.body.result).toMatchObject({ type: 'framework.adopt', frameworkId, version: 2 });
+    expect((await credentialCall('GET', `${design}/intake`, key)).body.frameworks)
+      .toMatchObject([{ id: frameworkId, latestVersion: 2, adoptedVersion: 2 }]);
+    const preserved = await credentialCall('GET', `${design}?designId=${originalDraft.designId}&version=1`, key);
+    expect(preserved.status).toBe(200);
+    expect(preserved.body.designs[0].versions[0].frameworkVersion).toBe(1);
+    expect((await publishDraft('new-default')).version).toBe(2);
   });
 
   it('limits read-only engineering planning keys to reading the assigned project', async () => {
@@ -1549,9 +2205,8 @@ describe('human project grants through the production server', () => {
     expect((await credentialCall('POST', keys, key, { label: 'Must not mint a wider key' })).status).toBe(403);
     expect((await credentialCall('GET', '/api/projects/project-b/planning/capabilities', key)).status).toBe(403);
     expect((await call('GET', scope + '/debts')).body.items).toEqual([]);
-    const ordinary = await call('POST', keys, owner, { label: 'Legacy key' });
-    expect(ordinary.status).toBe(201);
-    expect((await credentialCall('GET', scope + '/capabilities', ordinary.body.plaintext)).body.permissions)
+    const legacy = seedLegacyProjectKey();
+    expect((await credentialCall('GET', scope + '/capabilities', legacy.plaintext)).body.permissions)
       .toEqual(['read', 'propose', 'write']);
   });
 
@@ -1688,12 +2343,12 @@ describe('human project grants through the production server', () => {
 
   it('rechecks account and complete project withdrawal before approving and delivering a recovery', async () => {
     await grant(['project-a']); const t = await recoveryTicket(); await t.approve();
-    await call('PATCH', `/api/auth/users/${memberId}`, owner, { status: 'disabled' });
+    await setMemberStatus('disabled');
     expect((await t.poll()).body.status).toBe('blocked'); expect(state.getUserCredentials()).toHaveLength(0);
     await call('PATCH', `/api/auth/users/${memberId}`, owner, { status: 'active' }); await grant([]);
     expect((await t.poll()).body.status).toBe('blocked'); expect(state.getAgentKeys('project-a')).toHaveLength(0);
     await grant(['project-a']); const first = (await t.poll()).body;
-    await call('PATCH', `/api/auth/users/${memberId}`, owner, { status: 'disabled' });
+    expect((await setMemberStatus('disabled')).status).toBe(201);
     expect((await t.poll()).body.status).toBe('blocked');
     await call('PATCH', `/api/auth/users/${memberId}`, owner, { status: 'active' });
     expect((await t.poll()).body.authorizationKey).toBe(first.authorizationKey);
@@ -1738,7 +2393,7 @@ describe('human project grants through the production server', () => {
     expect((await credentialCall('GET', '/api/projects/project-a', plain)).status).toBe(200);
     await grant([]); expect((await credentialCall('GET', '/api/projects/project-a', plain)).status).toBe(401);
     await grant(['project-a']); expect((await credentialCall('GET', '/api/projects/project-a', plain)).status).toBe(200);
-    await call('PATCH', `/api/auth/users/${memberId}`, owner, { status: 'disabled' });
+    await setMemberStatus('disabled');
     expect((await credentialCall('GET', '/api/projects/project-a', plain)).status).toBe(401);
     await call('PATCH', `/api/auth/users/${memberId}`, owner, { status: 'active' });
     state.revokeAgentKey('project-a', 'legacy-one'); expect((await claim()).status).toBe(409);

@@ -869,6 +869,7 @@ export function ProjectListPage(): JSX.Element {
           targets={environmentTargets} environmentStatus={environmentStatus} canManageProjects={canManageProjects}
           importOpen={repositoryImportOpen} onImport={() => setRepositoryImportOpen(open => !open)}
           onCreate={() => { setCreateAutoPickRepo(false); setCreateOpen(true); }}
+          onManageAgentKeys={() => navigate('/cds-settings#access-keys')}
         /> : null}
         {canManageProjects && repositoryImportOpen ? (
             <form

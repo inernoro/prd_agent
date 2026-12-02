@@ -68,6 +68,7 @@ public partial class WebPagesController : ControllerBase
     private readonly IHttpClientFactory _httpClientFactory;
     private readonly PrdAgent.Api.Services.IHostedSitePrivateSourceGate? _privateSources;
     private readonly IConfiguration? _commentAvatarConfiguration;
+    private readonly ILogger<WebPagesController>? _logger;
 
     public WebPagesController(
         IHostedSiteService siteService,
@@ -78,7 +79,8 @@ public partial class WebPagesController : ControllerBase
         IHttpClientFactory httpClientFactory,
         PrdAgent.Api.Services.IHostedSitePrivateSourceGate? privateSources = null,
         PrdAgent.Infrastructure.Services.AssetStorage.IAssetStorage? assetStorage = null,
-        IConfiguration? configuration = null)
+        IConfiguration? configuration = null,
+        ILogger<WebPagesController>? logger = null)
     {
         _siteService = siteService;
         _optimizationService = optimizationService;
@@ -86,6 +88,7 @@ public partial class WebPagesController : ControllerBase
         _db = db;
         _teams = teams;
         _httpClientFactory = httpClientFactory;
+        _logger = logger;
         // 生产由 Program.cs 注册（HostedSitePrivateSourceGateTests 的接线守卫盯着）；只有不涉及发布的单测构造才为 null。
         _privateSources = privateSources;
         _reviewStorage = assetStorage;
@@ -1234,11 +1237,11 @@ public partial class WebPagesController : ControllerBase
     /// 服务端代理取回，绕开浏览器跨域限制；供「知识库从网页托管导入」等场景使用。
     /// 仅适用 HTML 入口的站点；包装资产站（pdf/video/markdown）与超大文件拒绝。</summary>
     [HttpGet("{id}/content")]
-    public async Task<IActionResult> GetSiteContent(string id)
+    public async Task<IActionResult> GetSiteContent(string id, [FromQuery] bool preview = false)
     {
         var site = await _siteService.GetByIdAsync(id, GetUserId());
         if (site == null) return NotFound(ApiResponse<object>.Fail(ErrorCodes.NOT_FOUND, "站点不存在或无权访问"));
-        return await FetchSiteHtmlResultAsync(site);
+        return await FetchSiteHtmlResultAsync(site, preview);
     }
 
     /// <summary>
@@ -1258,7 +1261,7 @@ public partial class WebPagesController : ControllerBase
             return MapCommentError(resolved.Error, resolved.HttpStatus, resolved.ErrorCode, resolved.RetryAfterSeconds);
         if (resolved.Site == null)
             return NotFound(ApiResponse<object>.Fail(ErrorCodes.NOT_FOUND, "站点不存在"));
-        return await FetchSiteHtmlResultAsync(resolved.Site);
+        return await FetchSiteHtmlResultAsync(resolved.Site, preview: true);
     }
 
     /// <summary>
@@ -1274,7 +1277,7 @@ public partial class WebPagesController : ControllerBase
     private static readonly HashSet<string> SrcDocReadableWrappers =
         new(StringComparer.OrdinalIgnoreCase) { "markdown" };
 
-    private async Task<IActionResult> FetchSiteHtmlResultAsync(HostedSite site)
+    private async Task<IActionResult> FetchSiteHtmlResultAsync(HostedSite site, bool preview)
     {
         // 只拒「壳子里没有正文」的那几类：PDF / 视频壳本身只是一个指向同目录资产的容器，
         // 取回它的 HTML 没有意义，而且它必须以托管域名为文档源才能加载那份资产。
@@ -1300,7 +1303,7 @@ public partial class WebPagesController : ControllerBase
                 if (handle == null)
                     return BadRequest(ApiResponse<object>.Fail(ErrorCodes.INVALID_FORMAT, "站点入口文件不存在或当前存储不支持读取"));
                 await using var local = handle.Content;
-                return await ReadSiteHtmlStreamAsync(site, local, handle.Length, cts.Token);
+                return await ReadSiteHtmlStreamAsync(site, local, handle.Length, preview, cts.Token);
             }
             if (!Uri.TryCreate(site.SiteUrl, UriKind.Absolute, out var address)
                 || address.Scheme is not ("http" or "https"))
@@ -1313,7 +1316,7 @@ public partial class WebPagesController : ControllerBase
             if (!resp.IsSuccessStatusCode)
                 return BadRequest(ApiResponse<object>.Fail(ErrorCodes.INVALID_FORMAT, $"站点内容读取失败（HTTP {(int)resp.StatusCode}）"));
             await using var remote = await resp.Content.ReadAsStreamAsync(cts.Token);
-            return await ReadSiteHtmlStreamAsync(site, remote, resp.Content.Headers.ContentLength, cts.Token);
+            return await ReadSiteHtmlStreamAsync(site, remote, resp.Content.Headers.ContentLength, preview, cts.Token);
         }
         catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or IOException)
         {
@@ -1321,39 +1324,84 @@ public partial class WebPagesController : ControllerBase
         }
     }
 
-    private async Task<IActionResult> ReadSiteHtmlStreamAsync(HostedSite site, Stream stream, long? declaredLength, CancellationToken ct)
+    /// <summary>入口读取上限：覆盖约 12MB 的单文件网页。</summary>
+    internal const long SiteHtmlMaxBytes = 16L * 1024 * 1024;
+
+    /// <summary>不需要占用大文件名额的读取量；不超过它的入口与放宽上限前的行为完全一致。</summary>
+    internal const long SiteHtmlUngatedBytes = 2L * 1024 * 1024;
+
+    /// <summary>
+    /// 超过 2MB 的入口读取在整个进程里同时最多 4 个。
+    /// 这条路由拿着公开分享链接就能匿名访问，单次 16MB 读取连同解码要占约 50MB 内存；
+    /// 不限并发时，一个客户端在限流允许的并发数内就能把 API 进程的内存撑爆。
+    /// </summary>
+    internal static readonly SemaphoreSlim LargeSiteHtmlReads = new(4, 4);
+
+    internal static TimeSpan LargeSiteHtmlWait = TimeSpan.FromSeconds(10);
+
+    private async Task<IActionResult> ReadSiteHtmlStreamAsync(HostedSite site, Stream stream, long? declaredLength,
+        bool preview, CancellationToken ct)
     {
-        const long maxBytes = 2L * 1024 * 1024;
-        if (declaredLength is > maxBytes)
-            return BadRequest(ApiResponse<object>.Fail(ErrorCodes.INVALID_FORMAT, "站点入口文件超过 2MB，不支持读取"));
+        if (declaredLength is > SiteHtmlMaxBytes)
+            return BadRequest(ApiResponse<object>.Fail(ErrorCodes.INVALID_FORMAT, "站点入口文件超过 16MB，不支持读取"));
         // 清单 Size、远端 Content-Length 不能代替实际流上限。未知或偏小长度也逐块检查，
         // 绝不先缓冲整个文件；本地 key、远端 HTTP 与分享读取共用这一条判据。
-        using var buffered = new MemoryStream();
-        var chunk = new byte[8192];
-        while (true)
+        var holdsLargeSlot = false;
+        try
         {
-            var read = await stream.ReadAsync(chunk, ct);
-            if (read <= 0) break;
-            if (buffered.Length + read > maxBytes)
-                return BadRequest(ApiResponse<object>.Fail(ErrorCodes.INVALID_FORMAT, "站点入口文件超过 2MB，不支持读取"));
-            buffered.Write(chunk, 0, read);
+            if (declaredLength is > SiteHtmlUngatedBytes)
+            {
+                if (!await LargeSiteHtmlReads.WaitAsync(LargeSiteHtmlWait, ct))
+                    return LargeSiteHtmlBusy();
+                holdsLargeSlot = true;
+            }
+            using var buffered = new MemoryStream();
+            var chunk = new byte[8192];
+            while (true)
+            {
+                var read = await stream.ReadAsync(chunk, ct);
+                if (read <= 0) break;
+                if (buffered.Length + read > SiteHtmlMaxBytes)
+                    return BadRequest(ApiResponse<object>.Fail(ErrorCodes.INVALID_FORMAT, "站点入口文件超过 16MB，不支持读取"));
+                if (!holdsLargeSlot && buffered.Length + read > SiteHtmlUngatedBytes)
+                {
+                    // 未声明或少报长度的流读到 2MB 以外，才开始占大文件名额。
+                    if (!await LargeSiteHtmlReads.WaitAsync(LargeSiteHtmlWait, ct))
+                        return LargeSiteHtmlBusy();
+                    holdsLargeSlot = true;
+                }
+                buffered.Write(chunk, 0, read);
+            }
+            // 直接解码内部缓冲区，不再 ToArray 多复制一整份正文。
+            var bytes = buffered.GetBuffer();
+            var length = (int)buffered.Length;
+            var bom = length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF ? 3 : 0;
+            var html = Encoding.UTF8.GetString(bytes, bom, length - bom);
+            if (preview && !holdsLargeSlot)
+                html = await WithCourseDirectoryAsync(site, html, ct);
+            return Ok(ApiResponse<object>.Ok(new { siteId = site.Id, title = site.Title,
+                contentType = "text/html", siteUrl = site.SiteUrl, html }));
         }
-        var bytes = buffered.ToArray();
-        var html = bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF
-            ? Encoding.UTF8.GetString(bytes, 3, bytes.Length - 3) : Encoding.UTF8.GetString(bytes);
-        return Ok(ApiResponse<object>.Ok(new { siteId = site.Id, title = site.Title,
-            contentType = "text/html", siteUrl = site.SiteUrl, html }));
+        finally
+        {
+            if (holdsLargeSlot) LargeSiteHtmlReads.Release();
+        }
     }
+
+    private IActionResult LargeSiteHtmlBusy() => StatusCode(StatusCodes.Status429TooManyRequests,
+        ApiResponse<object>.Fail(ErrorCodes.RATE_LIMITED, "同时打开的大网页较多，请稍后重试"));
 
     /// <summary>更新站点元信息</summary>
     [HttpPut("{id}")]
     public async Task<IActionResult> Update(string id, [FromBody] UpdateHostedSiteRequest req)
     {
-        if (req.Title == null && req.Description == null && req.Tags == null && req.Folder == null && req.CoverImageUrl == null)
+        if (req.Title == null && req.Description == null && req.Tags == null && req.Folder == null
+            && req.CoverImageUrl == null && req.ShowVersionHistory == null)
             return BadRequest(ApiResponse<object>.Fail(ErrorCodes.INVALID_FORMAT, "没有需要更新的字段"));
 
         var updated = await _siteService.UpdateAsync(
-            id, GetUserId(), req.Title, req.Description, req.Tags, req.Folder, req.CoverImageUrl);
+            id, GetUserId(), req.Title, req.Description, req.Tags, req.Folder, req.CoverImageUrl,
+            showVersionHistory: req.ShowVersionHistory);
 
         if (updated == null)
             return NotFound(ApiResponse<object>.Fail(ErrorCodes.NOT_FOUND, "站点不存在"));
@@ -2210,6 +2258,7 @@ public class UpdateHostedSiteRequest
     public List<string>? Tags { get; set; }
     public string? Folder { get; set; }
     public string? CoverImageUrl { get; set; }
+    public bool? ShowVersionHistory { get; set; }
 }
 
 public class BatchDeleteRequest

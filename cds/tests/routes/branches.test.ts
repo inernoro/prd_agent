@@ -280,7 +280,7 @@ describe('Branch Routes', () => {
     // 模拟真正的 detached worktree：解析得到完整身份，快照 HEAD 与请求目标一致。
     const sourceHeads = new Map<string, string>();
     const defaultSourceSha = 'abc1234' + '0'.repeat(33);
-    mock.addResponsePattern(/git check-ref-format --branch/, () => ({ stdout: '', stderr: '', exitCode: 0 }));
+    mock.addResponsePattern(/^git check-ref-format 'refs\/heads\//, () => ({ stdout: '', stderr: '', exitCode: 0 }));
     mock.addResponsePattern(/git rev-parse --verify '([^']+)\^\{commit\}'/, (match) => ({
       stdout: /^[0-9a-f]{7,40}$/i.test(match[1]) ? match[1].padEnd(40, '0') : defaultSourceSha,
       stderr: '', exitCode: 0,
@@ -413,6 +413,7 @@ describe('Branch Routes', () => {
   });
 
   afterEach(async () => {
+    vi.unstubAllEnvs();
     await flushAllJsonStateStores();
     delete process.env.CDS_DELETE_STATE_FLUSH_TIMEOUT_MS;
     delete process.env.CDS_BRANCHES_SLOW_MS;
@@ -503,7 +504,7 @@ describe('Branch Routes', () => {
   });
 
   it('authenticated skill export ships the same file integrity manifest as anonymous installation', async () => {
-    const skills = ['cds', 'cds-project-scan', 'cds-deploy-pipeline', 'cds-release', 'preview-url'];
+    const skills = ['cds', 'cds-design', 'cds-build', 'cds-project-scan', 'cds-deploy-pipeline', 'cds-release', 'preview-url'];
     const root = path.join(tmpDir, '.claude/skills');
     for (const skill of skills) {
       fs.mkdirSync(path.join(root, skill), { recursive: true });
@@ -518,10 +519,14 @@ describe('Branch Routes', () => {
     const name = entries.find(entry => entry.endsWith('/skills/cds/cli/cds-skill-manifest.json'))!;
     expect(name).toBeTruthy();
     const manifest = JSON.parse(execFileSync('tar', ['-xzOf', '-', name], { input: archive, encoding: 'utf8' }));
-    expect(manifest).toMatchObject({ version: '9.8.7', skills });
+    expect(manifest.version).toBe('9.8.7');
+    expect([...manifest.skills].sort()).toEqual([...skills].sort());
     for (const skill of skills) {
       expect(manifest.files[`${skill}/SKILL.md`]).toBe(createHash('sha256').update(`current ${skill}`).digest('hex'));
     }
+    const implementation = entries.find(entry => entry.endsWith('/skills/cds-build/SKILL.md'));
+    expect(implementation).toBeTruthy();
+    expect(execFileSync('tar', ['-xzOf', '-', implementation!], { input: archive, encoding: 'utf8' })).toBe('current cds-build');
   });
 
   function readyArtifactFixture() {
@@ -1186,7 +1191,13 @@ describe('Branch Routes', () => {
     }
 
     it('机器凭据排队重放仍保留极速版限制，不因内部派发失去身份而允许源码回退', async () => {
-      seedGateProject(true); stateService.setBranchProfileOverride('b1', 'api', { activeDeployMode: 'express' });
+      seedGateProject(true);
+      // 源码夹具独立于状态目录，重放快照不会复制正在原子替换的状态文件。
+      const repoPath = path.join(tmpDir, 'replay-repository');
+      fs.mkdirSync(repoPath);
+      stateService.updateProject('proj-a', { repoPath });
+      stateService.getBranch('b1')!.worktreePath = path.join(config.worktreeBase, 'b1');
+      stateService.setBranchProfileOverride('b1', 'api', { activeDeployMode: 'express' });
       readyArtifactFixture();
       let release!: () => void, started!: () => void, replayed!: () => void, replayStarted!: () => void;
       const hold = new Promise<void>((resolve) => { release = resolve; }); const start = new Promise<void>((resolve) => { started = resolve; });
@@ -2393,6 +2404,19 @@ describe('Branch Routes', () => {
         extraProfiles: [{ id: 'demo-extra', name: 'demo-extra', dockerImage: 'nginx:alpine', containerPort: 80, entrypoint: 'sh -c "rm -rf /"' }],
       });
       expect(bad.status).toBe(400);
+    });
+
+    it('keeps explicit runtime caps on a branch service when other profile settings change', async () => {
+      seedBranch('b1');
+      await request(server, 'PUT', '/api/branches/b1/extra-services', {
+        extraProfiles: [{ id: 'demo-extra', name: 'demo-extra', dockerImage: 'nginx:alpine', containerPort: 80 }],
+      });
+      const url = '/api/branches/b1/profile-overrides/demo-extra';
+      const resources = { enforceRuntime: true, cpus: 1.5, memoryMB: 6144 };
+      expect((await request(server, 'PUT', url, { resources })).status).toBe(200);
+      expect((await request(server, 'PUT', url, { notes: '更新备注' })).status).toBe(200);
+      expect((await request(server, 'PUT', url, { resources: { cpus: 2 } })).status).toBe(400);
+      expect(stateService.getBranch('b1')!.profileOverrides?.['demo-extra']?.resources).toEqual(resources);
     });
 
     it('clears a stale profileOverride when its extra service is removed (Codex P2)', async () => {
@@ -5205,7 +5229,89 @@ describe('Branch Routes', () => {
       expect(mock.commands.filter(command => isAppLaunchCommand(command))).toEqual([]); inspect.mockRestore();
     });
 
-    it('最后一个必需产物缺失时保留旧入口与孤儿服务，不初始化数据库或准备源码，原任务持久等待', async () => {
+    it.each([
+      {
+        conclusion: 'failure', code: 'build_failed', title: 'CI 构建失败',
+        image: 'cds-preview', workflow: 'cds-prebuilt.yml', otherWorkflow: 'branch-image.yml',
+      },
+      {
+        conclusion: 'startup_failure', code: 'startup_failed', title: 'CI 启动失败',
+        image: 'prdagent-server', workflow: 'branch-image.yml', otherWorkflow: 'cds-prebuilt.yml',
+      },
+    ])('$title 时结束原部署等待，保留旧服务和上游证据', async ({ conclusion, code, title, image, workflow, otherWorkflow }) => {
+      const target = 'b'.repeat(40);
+      const id = 'artifact-ci-failed';
+      const branch = 'feature/artifact-ci-failed';
+      const repository = 'inernoro/prd_agent';
+      stateService.updateProject('default', { githubRepoFullName: repository });
+      await request(server, 'POST', '/api/build-profiles', { id: 'cds', name: 'CDS',
+        dockerImage: `ghcr.io/${repository}/${image}:sha-${target}`, workDir: '.', command: '', containerPort: 3000, prebuiltImage: true });
+      stateService.addBranch({ id, projectId: 'default', branch, worktreePath: path.join(tmpDir, 'worktrees', id),
+        status: 'running', createdAt: new Date().toISOString(), services: {
+          cds: { profileId: 'cds', containerName: 'old-cds', hostPort: 10031, status: 'running' },
+        } });
+      mock.addResponsePatternFirst(/docker info/, () => ({ stdout: JSON.stringify({ Architecture: 'x86_64', OSType: 'linux' }), stderr: '', exitCode: 0 }));
+      mock.addResponsePatternFirst(/docker pull /, () => ({ stdout: '', stderr: 'manifest unknown', exitCode: 1 }));
+      const fetchOriginal = globalThis.fetch;
+      const github = vi.spyOn(globalThis, 'fetch').mockImplementation((url, options) => {
+        if (!String(url).startsWith(`https://api.github.com/repos/${repository}/actions/runs?`)) return fetchOriginal(url, options);
+        return Promise.resolve(Response.json({ workflow_runs: [
+          { id: 10, path: `.github/workflows/${workflow}`, head_sha: target, head_branch: branch, status: 'completed', conclusion },
+          { id: 11, path: `.github/workflows/${otherWorkflow}`, head_sha: target, head_branch: branch, status: 'completed', conclusion: 'success' },
+        ] }));
+      });
+      try {
+        const response = await request(server, 'POST', `/api/branches/${id}/deploy`, { commitSha: target });
+        const { requestArtifactWaitRefresh } = await import('../../src/services/artifact-admission-wait.js');
+        await requestArtifactWaitRefresh(branchOperationCoordinator);
+        const runId = String(response.headers['x-cds-deployment-run-id']);
+        expect(response.status).toBe(200);
+        expect(deploymentRunService.get(runId)).toMatchObject({ status: 'failed', failure: {
+          code: `upstream.ci.${code}`, owner: 'external', summary: title,
+          evidenceRefs: [`https://github.com/${repository}/actions/runs/10`],
+        } });
+        expect(operationEvents).toContainEqual(expect.objectContaining({
+          action: 'github.ci-diagnosis.response', requestId: runId, commitSha: target,
+        }));
+        expect(branchOperationCoordinator.getArtifactWaiters()).toEqual([]);
+        expect(stateService.getBranch(id)?.services.cds).toMatchObject({ containerName: 'old-cds', status: 'running' });
+        const branchResponse = await request(server, 'GET', `/api/branches/${id}`);
+        expect(branchResponse.body.branch.lastDeploymentCiFailure).toMatchObject({
+          title, actionUrl: `https://github.com/${repository}/actions/runs/10`,
+        });
+        expect(mock.commands.filter(command => isAppLaunchCommand(command))).toEqual([]);
+      } finally { github.mockRestore(); }
+    });
+
+    it('执行器持续核验失败时结束原等待，保留现有服务', async () => {
+      const target = 'b'.repeat(40);
+      const id = 'artifact-verifier-stalled';
+      const image = `ghcr.io/owned/api:sha-${target}`;
+      await request(server, 'POST', '/api/build-profiles', { id: 'api', name: 'API', dockerImage: image,
+        workDir: '.', command: '', containerPort: 3000, prebuiltImage: true });
+      stateService.addBranch({ id, projectId: 'default', branch: 'feature/artifact-verifier-stalled',
+        worktreePath: path.join(tmpDir, 'worktrees', id), status: 'running', createdAt: new Date().toISOString(),
+        services: { api: { profileId: 'api', containerName: 'old-api', hostPort: 10031, status: 'running' } } });
+      mock.addResponsePatternFirst(/docker info/, () => ({ stdout: JSON.stringify({ Architecture: 'x86_64', OSType: 'linux' }), stderr: '', exitCode: 0 }));
+      mock.addResponsePatternFirst(/docker pull /, () => ({ stdout: '', stderr: 'daemon did not respond', exitCode: 1 }));
+      const wallTime = Date.now();
+      // Acceptance timestamps are wall-clock dates; advance the watchdog's age without sleeping.
+      const clock = vi.spyOn(Date, 'now').mockReturnValue(wallTime + 16 * 60_000);
+      try {
+        const response = await request(server, 'POST', `/api/branches/${id}/deploy`, { commitSha: target });
+        const { requestArtifactWaitRefresh } = await import('../../src/services/artifact-admission-wait.js');
+        await requestArtifactWaitRefresh(branchOperationCoordinator);
+        expect(response.status).toBe(200);
+        const run = deploymentRunService.get(String(response.headers['x-cds-deployment-run-id']))!;
+        expect(run).toMatchObject({ status: 'failed', failure: { code: 'deployment.artifact_verification_stalled', owner: 'cds' } });
+        expect(branchOperationCoordinator.getArtifactWaiters()).toEqual([]);
+        expect(stateService.getBranch(id)?.services.api).toMatchObject({ containerName: 'old-api', status: 'running' });
+        expect(mock.commands.some(command => isAppLaunchCommand(command))).toBe(false);
+      } finally { clock.mockRestore(); }
+    });
+
+    it.each(['0', '1'])('最后一个必需产物缺失时保留旧入口与原等待，监控开关=%s', async (monitor) => {
+      vi.stubEnv('CDS_ARTIFACT_VERIFICATION_MONITOR', monitor);
       const target = 'b'.repeat(40); const imageId = `sha256:${'c'.repeat(64)}`;
       for (const role of ['api', 'web']) await request(server, 'POST', '/api/build-profiles', { id: role, name: role,
         dockerImage: `ghcr.io/owned/${role}:sha-${target}`, workDir: '.', command: '', containerPort: 3000, prebuiltImage: true });
@@ -5236,6 +5342,22 @@ describe('Branch Routes', () => {
       expect(branchOperationCoordinator.getArtifactWaiters()[0]).toMatchObject({ pending: { operationId: run.operationId, generation: run.operationGeneration },
         input: { targetCommitSha: target, artifactAdmission: { state: 'waiting', reason: 'missing', profileIds: ['web'] } } });
       expect(run.events.some(event => event.detail?.reason === 'missing')).toBe(true);
+      const observations = operationEvents.filter(event => event.source === 'artifact-verification');
+      const attemptLogs = run.events.filter(event => event.phase === 'artifact-check');
+      if (monitor === '0') {
+        expect(observations).toEqual([]);
+        expect(attemptLogs).toEqual([]);
+      } else {
+        const details = expect.objectContaining({
+          runId: run.id, outcome: 'waiting', reason: 'missing', requiredProfiles: 2, executorId: 'local',
+          pullRequests: 2, pullsSucceeded: 1, reusedImages: 0, lastStep: 'pull',
+        });
+        expect(observations).toContainEqual(expect.objectContaining({
+          action: 'artifact-verification.attempt', branchId: id, commitSha: target, operationId: run.operationId,
+          operationKind: 'deploy', operationTrigger: 'manual', details,
+        }));
+        expect(attemptLogs).toEqual([expect.objectContaining({ status: 'queued', detail: details })]);
+      }
       mock.addResponsePatternFirst(/docker pull/, () => ({ stdout: 'now published', stderr: '', exitCode: 0 }));
       const { refreshArtifactWaiters } = await import('../../src/services/artifact-admission-wait.js');
       const [pending] = await refreshArtifactWaiters({ coordinator: branchOperationCoordinator, containerService, getBranch: id => stateService.getBranch(id), recheckMs: 0 });

@@ -24,6 +24,17 @@ public class BackgroundTaskAdmissionTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
+    public void QuickCreationExportWorker_ProcessesUserQueuedWork(bool preview)
+    {
+        var registry = new BackgroundTaskAdmissionRegistry(Configuration(grant: false, preview: preview));
+        var state = registry.Check(typeof(QuickCreationExportWorker));
+        state.Kind.ShouldBe(BackgroundTaskKind.UserRunConsumer);
+        state.Allowed.ShouldBeTrue();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
     public async Task UnregisteredService_ExecuteIsBlocked_ForTypeAndFactoryRegistration(bool factory)
     {
         var probe = new Probe();
@@ -63,6 +74,29 @@ public class BackgroundTaskAdmissionTests
         state.Allowed.ShouldBe(grant && !preview);
         await host.StopAsync();
         probe.UserStopped.ShouldBeTrue();
+    }
+
+    [Fact]
+    public void TapdPreviewCheckUsesOnlyItsBranchAndModelState()
+    {
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["CDS_PROJECT_ID"] = "prd-agent",
+            ["VITE_GIT_BRANCH"] = "codex/tapd-test",
+            ["TapdBugAgent:ModelAdvisory:Enabled"] = "true",
+            [TapdBugAgentService.ModelPublicIdKey] = "tapd-test-model",
+        }).Build();
+        var registry = new BackgroundTaskAdmissionRegistry(config);
+
+        registry.Check(typeof(TapdModelAdvisoryWorker)).Allowed.ShouldBeTrue();
+        registry.Check(typeof(WorkflowScheduleWorker)).Allowed.ShouldBeFalse();
+        var first = TapdModelAdvisoryWorker.StateId(config);
+        first.ShouldEndWith("prd-agent::codex/tapd-test:tapd-test-model");
+        config[TapdBugAgentService.ModelPublicIdKey] = "other-test-model";
+        TapdModelAdvisoryWorker.StateId(config).ShouldNotBe(first);
+        config["VITE_GIT_BRANCH"] = "main";
+        registry.Check(typeof(TapdModelAdvisoryWorker)).Allowed.ShouldBeFalse();
+        TapdModelAdvisoryWorker.StateId(config).ShouldBe(PrdAgent.Core.Models.AppCallerRegistry.TapdBugAgent.Extract.Chat);
     }
 
     [Fact]

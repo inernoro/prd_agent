@@ -40,6 +40,72 @@ test('普通项目成员不能通过环境接入读取系统服务器列表',asy
   expect(systemReads).toEqual([]);
 });
 
+for (const { width, height, colorScheme } of [
+  { width: 1440, height: 900, colorScheme: 'light' },
+  { width: 390, height: 640, colorScheme: 'dark' },
+] as const) {
+  test(`${width} 从项目卡进入 Agent Key：列表、组合权限签发与吊销确认`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await page.emulateMedia({ colorScheme });
+    await installOperationsFixtures(page);
+    const keys = Array.from({ length: 101 }, (_, index) => ({
+      id: `fixture-${index}`,
+      kind: 'project',
+      projectId: target.projectId,
+      label: `测试密钥 ${index + 1}`,
+      access: {
+        scope: 'project', projects: [{ id: target.projectId, name: '窄屏样例项目' }], canCreateProjects: false,
+        grants: index === 1 ? {} : { projectAccess: 'rw' }, ...(index === 1 ? { legacyFullAccess: true } : {}),
+      },
+      createdAt: new Date(Date.UTC(2026, 0, 20) - index * 60_000).toISOString(),
+      expiry: 'never',
+      source: index === 0 ? { type: 'agent', via: 'machine-api' } : { type: 'user', via: 'console', actor: '样例用户' },
+      status: { code: 'active', usable: true },
+    }));
+    const signed: Array<Record<string, unknown>> = [];
+    await page.route('**/api/global-agent-keys/catalog*', route =>
+      route.fulfill({ json: { keys, canIssueRestrictedPermissions: true } }));
+    await page.route(`**/api/projects/${target.projectId}/agent-keys`, route => {
+      signed.push(route.request().postDataJSON());
+      return route.fulfill({ status: 201, json: { keyId: 'fixture-new', plaintext: 'fixture-plaintext' } });
+    });
+    await page.goto('http://127.0.0.1:5273/project-list');
+    await page.getByRole('button', { name: '窄屏样例项目 项目操作' }).click();
+    await page.getByRole('menuitem', { name: 'Agent Key', exact: true }).click();
+    await expect(page).toHaveURL(new RegExp(`project=${target.projectId}#access-keys$`));
+
+    const list = page.getByRole('region', { name: '已签发 Key' });
+    const rows = list.locator('[data-agent-key-id]');
+    await expect(rows).toHaveCount(50);
+    await expect(rows.first()).toContainText('AI Agent 签发');
+    await expect(rows.first()).toContainText('读写');
+    await expect(rows.nth(1)).toContainText('旧版完整权限');
+    await list.getByRole('button', { name: '再显示 50 把，共 101 把' }).click();
+    await expect(rows).toHaveCount(100);
+    await rows.first().getByRole('button', { name: '吊销', exact: true }).click();
+    await expect(page.getByRole('button', { name: '确认吊销' })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('button', { name: '确认吊销' })).toBeHidden();
+
+    await page.getByRole('button', { name: '签发新 Key', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: '签发新 Key' });
+    await expect(dialog.getByRole('combobox', { name: '能访问' })).toHaveValue(target.projectId);
+    await expect(dialog.getByRole('button', { name: '永久', exact: true })).toHaveAttribute('aria-pressed', 'true');
+    await expect(dialog.getByRole('button', { name: '签发', exact: true })).toBeInViewport({ ratio: 1 });
+    await dialog.getByRole('button', { name: '项目管理员', exact: true }).click();
+    await dialog.getByRole('button', { name: '再加上工程规划或设计稿的权限' }).click();
+    await dialog.getByRole('group', { name: '设计稿' }).getByRole('button', { name: '看和发布' }).click();
+    await expect(dialog.getByRole('region', { name: '这把 Key 能做什么' })).toContainText('发布设计稿');
+    await dialog.getByRole('button', { name: '7 天', exact: true }).click();
+    await dialog.getByRole('button', { name: '签发', exact: true }).click();
+    await expect(page.getByRole('textbox', { name: '完整 Key 明文' })).toHaveValue('fixture-plaintext');
+    expect(signed).toHaveLength(1);
+    expect(signed[0]).toMatchObject({ projectAccess: 'admin', designAccess: 'publish' });
+    expect(Date.parse(String(signed[0].expiresAt))).toBeGreaterThan(Date.now());
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
+  });
+}
+
 for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
   test(`${viewport.width} 单次批准选择已有固定版本且保留分支最新版本`,async({page})=>{
     await page.setViewportSize(viewport);await installOperationsFixtures(page);

@@ -14,7 +14,7 @@ import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
-import { createBranchRouter } from './routes/branches.js';
+import { createBranchRouter, parseGitHubRepoFullName } from './routes/branches.js';
 import { SelfMaintenanceRuntime } from './services/self-maintenance-runtime.js';
 import { deploymentPhaseBudget } from './services/deployment-phase-budget.js';
 import { createDeploymentRunsRouter } from './routes/deployment-runs.js';
@@ -37,7 +37,7 @@ import { isPublicAgentSetupRoute } from './shared/agent-setup.js';
 import { isMonitorOnboardingAgentRoute } from './shared/monitor-onboarding.js';
 import { SkillProxy } from './services/skill-proxy.js';
 import { createAccessRequestsRouter } from './routes/access-requests.js';
-import { isAuthenticatedHuman, isHumanSystemOwner } from './services/human-auth.js';
+import { isAuthenticatedHuman, isHumanSystemOwner, verifiedHumanAccountId } from './services/human-auth.js';
 import { humanPrincipalId, isHumanProjectGrantUpdatePending, supportsHumanProjectGrant } from './services/human-project-access.js';
 import { createCredentialSelfCheckRouter } from './routes/credential-self-check.js';
 import { createIdentityRouter, resolveUserCredential, userCredentialRouteAllowed } from './routes/identity.js';
@@ -60,7 +60,7 @@ import { createScheduledJobsRouter } from './routes/scheduled-jobs.js';
 import { createReportsRouter, createPublicReportShareRouter } from './routes/reports.js';
 import { createCodeReviewsRouter } from './routes/code-reviews.js';
 import { createEngineeringPlanningRouter, normalizedPlanningPath } from './routes/engineering-planning.js';
-import { resolveEngineeringPlanningAccess } from './services/engineering-planning-access.js';
+import { designProjectKeyAuthor, resolveEngineeringPlanningAccess } from './services/engineering-planning-access.js';
 import { environmentAuditFacts } from './services/environment-audit.js';
 import { createPlanningPreviewAccessRouter, createPreviewTokenRouter, normalizedPreviewAccessPath, previewAccessPerson } from './routes/planning-preview-access.js';
 import { PlanningPreviewAccess, previewPolicyReturnUrl, previewReturnPath, resolvePreviewClientSettings, type PreviewAccessCommit, type PreviewAccessClient } from './services/planning-preview-access.js';
@@ -71,7 +71,13 @@ import { hasActiveGrant } from './services/identity.js';
 import { rejectPlanning } from './services/engineering-planning-input.js';
 import { createDesignWorkspaceRouter, normalizedDesignPath } from './routes/design-workspace.js';
 import { DesignWorkspaceService, type DesignWorkspaceCommit } from './services/design-workspace.js';
-import { createDesignFrameworkBrowser } from './services/design-framework-browser.js';
+import { createDesignFrameworkBrowser, createDesignReferenceBrowser } from './services/design-framework-browser.js';
+import { createDesignAcceptanceContainer, createDesignCoverContainer, createDesignHandoffContainer, createDesignReferenceContainer } from './services/design-cover-container.js';
+import { computeCdsPrebuiltImageRef } from './services/cds-prebuilt.js';
+import { createDesignAcceptanceBrowser } from './services/design-acceptance-browser.js';
+import { createDesignPreviewBuild } from './services/design-preview-build.js';
+import { computePublishedBranchWebEntries, publicPreviewHost } from './services/branch-web-entrypoints.js';
+import { servingRuntime } from './services/service-runtime.js';
 import { designShareHandoffConfig } from './services/design-share-handoff.js';
 import { readDesignSourceZip } from './services/design-package.js';
 import { FileProjectRevisionStore, MongoProjectRevisionStore, type ProjectRevisionStore } from './services/project-revision-store.js';
@@ -101,6 +107,7 @@ import { HostCapacitySamplingService } from './services/host-capacity-sampling.j
 import { createHostCapacitySamplingRouter } from './routes/host-capacity-sampling.js';
 import { HostCapacityObservationService } from './services/host-capacity-observation.js';
 import { createHostCapacityObservationRouter } from './routes/host-capacity-observation.js';
+import { backupDirCandidates } from './services/infra-backup-schedule.js';
 import { isSealingEnabled } from './infra/secret-seal.js';
 import { createPeerSyncRouter, createPeerSyncAdminRouter } from './routes/peer-sync.js';
 import { createSnapshotsRouter } from './routes/snapshots.js';
@@ -148,17 +155,25 @@ import { maskBranchExtraProfilesEnv } from './services/secret-masker.js';
 import {
   buildLegacyLogoutCookie,
   buildLogoutCookie,
-  buildSessionCookie,
+  buildAccountSessionCookies,
   buildSsoLogoutCookie,
   createAuthRouter,
   GH_SESSION_COOKIE,
 } from './routes/auth.js';
 import { createAuthLocalRouter } from './routes/auth-local.js';
+import { createSystemPasswordRouter } from './routes/system-password.js';
+import { createAccountIdentitiesRouter } from './routes/account-identities.js';
+import { createAccountRecoveryRouters } from './routes/account-recovery.js';
+import { createKeyNotificationOwnersRouter } from './routes/key-notification-owners.js';
+import { createAccountProposalsRouter } from './routes/account-proposals.js';
+import { AccountActionError } from './services/account-actions.js';
+import { githubAccountOAuth, googleAccountOAuth, type AccountOAuthDriver } from './services/account-oauth.js';
 import { authCookie, createPasskeyRouter, isRecentAuthentication, readAuthCookie, trustedAuthOrigin } from './routes/passkeys.js';
 import { createHostedSsoRouter } from './routes/hosted-sso.js';
 import { HostedSso } from './services/hosted-sso.js';
 import { protectControlBrowser } from './middleware/browser-origin.js';
-import { LEGACY_SESSION_COOKIE, readBrowserCookie, sessionCookieName } from './services/browser-session-cookies.js';
+import { buildAccountSignoutCookie } from './services/account-signout-proof.js';
+import { ACCOUNT_SIGNOUT_PROOF_COOKIE, LEGACY_SESSION_COOKIE, readBrowserCookie, sessionCookieName } from './services/browser-session-cookies.js';
 import { toPublicUser, type CdsUser } from './domain/auth.js';
 import {
   TICKET_SSO_COOKIE,
@@ -183,6 +198,7 @@ import {
 import { WorkspaceService } from './services/workspace-service.js';
 import { createGithubAuthMiddleware } from './middleware/github-auth.js';
 import { createHumanProjectAccessMiddleware } from './middleware/human-project-access.js';
+import { ARTIFACT_VERIFICATION_SOURCE } from './shared/artifact-verification-metrics.js';
 import { createUserProjectAccessRouter } from './routes/user-project-access.js';
 import { resolveActorFromRequest } from './services/actor-resolver.js';
 import type { StateService } from './services/state.js';
@@ -193,6 +209,7 @@ import type { BridgeService } from './services/bridge.js';
 import type { SchedulerService } from './services/scheduler.js';
 import type { JanitorService } from './services/janitor.js';
 import type { CdsConfig, IShellExecutor, AgentKeyAccess } from './types.js';
+import { isLegacyProjectAgentKey } from './shared/project-agent-key.js';
 import type { GracefulShutdownController } from './services/graceful-shutdown.js';
 import {
   bodyPreviewFromUnknown,
@@ -697,8 +714,11 @@ function tokenMatches(actual: string | undefined, expected: string): boolean {
     && crypto.timingSafeEqual(actualBytes, expectedBytes);
 }
 
-function isPasswordChangeRequest(req: express.Request): boolean {
-  return req.method === 'POST' && /^\/(?:_cds\/)?api\/auth\/change-password(?:\/approval)?\/?$/i.test(req.path);
+function isAccountCredentialRequest(req: express.Request): boolean {
+  const path = req.path.replace(/^\/_cds\/api\//i, '/api/');
+  if (/^\/api\/auth\/(?:recovery-requests|account-action-audit|my-sessions|account-proposals|key-notification-owners|external\/(?:github|google))(?:\/|$)/i.test(path)) return true;
+  if (req.method !== 'POST' && req.method !== 'PATCH') return false;
+  return /^\/api\/(?:login|auth\/(?:login|bootstrap|change-password(?:\/approval)?|users(?:\/[^/]+)?|account-actions(?:\/[^/]+\/[^/]+)?|system-password\/.*|invitations\/activate))\/?$/i.test(path);
 }
 
 function normalizedSealedStoragePath(value: unknown): string | null {
@@ -977,6 +997,16 @@ export function resolveApiLabel(method: string, path: string): string {
   // Normalize: remove /api prefix, trim trailing slash
   const p = path.replace(/^\/api/, '').replace(/\/$/, '')
     .replace(/^\/cluster\/identity\/map-connections(?=\/|$)/, '/cds-system/connections');
+  if (method === 'POST' && /^\/auth\/system-password\/[^/]+\/confirm$/.test(p)) return '确认变更系统账号口令';
+  if (method === 'POST' && /^\/auth\/recovery-requests\/[^/]+\/verify$/.test(p)) return '核实需恢复的身份';
+  if (method === 'POST' && /^\/auth\/recovery-requests\/[^/]+\/approve$/.test(p)) return '确认签发身份恢复链接';
+  if (method === 'GET' && /^\/auth\/users\/[^/]+\/impact$/.test(p)) return '估算账号操作影响';
+  if (method === 'GET' && /^\/auth\/account-proposals\/[^/]+$/.test(p)) return '回读设备提交的账号提案';
+  if (method === 'GET' && /^\/auth\/external\/(github|google)\/(start|callback)$/.test(p)) return '验证第三方登录身份';
+  if (method === 'DELETE' && /^\/auth\/external\/(github|google)\/link$/.test(p)) return '解除本人第三方身份绑定';
+  if (method === 'POST' && /^\/auth\/external\/(github|google)\/start$/.test(p)) return '发起第三方账号激活';
+  if (method === 'POST' && /^\/auth\/account-actions\/[^/]+\/confirm$/.test(p)) return '确认账号操作';
+  if (method === 'POST' && /^\/auth\/account-actions\/[^/]+\/(reject|cancel)$/.test(p)) return '关闭账号操作申请';
   if (method === 'PATCH' && /^\/dts\/policies\/[^/]+$/.test(p)) return '调整账号同步规则';
   if (/^\/dts\/runs\/[^/]+(?:\/(?:pause|resume|cancel))?$/.test(p)) return method === 'GET' ? '查看同步进度' : '管理同步任务';
 
@@ -1277,6 +1307,20 @@ export function resolveApiLabel(method: string, path: string): string {
     'GET /auth/users': '列出用户',
     'POST /auth/users': '创建本地账号',
     'GET /auth/activity': '查看用户操作痕迹',
+    'GET /auth/account-actions': '查看账号操作申请',
+    'GET /auth/account-action-audit': '查看账号审批审计',
+    'GET /auth/my-sessions': '查看本人登录会话',
+    'POST /auth/account-action-audit/backfill': '补录历史账号事件',
+    'POST /auth/account-actions': '登记账号操作申请',
+    'GET /auth/sign-in-notice': '查看本人退出原因',
+    'GET /auth/system-password': '读取系统账号状态',
+    'POST /auth/system-password/prepare': '登记系统账号口令变更',
+    'POST /auth/invitations/activate': '激活受邀请的账号',
+    'POST /auth/recovery-requests': '登记身份恢复申请',
+    'GET /auth/recovery-requests': '查看身份恢复申请',
+    'GET /auth/key-notification-owners': '查看 Key 通知归属',
+    'POST /auth/key-notification-owners/assign': '确认 Key 通知交接',
+    'POST /auth/account-proposals': '登记智能体账号提案',
     // 用户 / 系统基础信息
     'GET /me': '获取当前用户',
     'GET /status': '获取系统状态',
@@ -1387,9 +1431,14 @@ export function resolveApiLabel(method: string, path: string): string {
     [/^GET \/projects\/[^/]+\/design$/, '查看设计工作区'],
     [/^GET \/projects\/[^/]+\/design\/reviewers$/, '查看可选评审人'],
     [/^GET \/projects\/[^/]+\/design\/artifacts\/[^/]+$/, '读取设计附件'],
+    [/^POST \/projects\/[^/]+\/design\/viewed$/, '记录设计已读'],
     [/^POST \/projects\/[^/]+\/design\/packages$/, '发布设计稿件'],
     [/^POST \/projects\/[^/]+\/design\/commands$/, '保存设计操作'],
+    [/^POST \/projects\/[^/]+\/design\/handoff\/check$/, '运行设计交接检查'],
+    [/^POST \/projects\/[^/]+\/design\/frameworks\/publish$/, '发布设计框架'],
+    [/^POST \/projects\/[^/]+\/design\/acceptance\/recheck$/, '独立复验设计'],
     [/^POST \/projects\/[^/]+\/design\/feedback$/, '保存实施反馈'],
+    [/^POST \/projects\/[^/]+\/design\/feedback\/attachments$/, '保存实施反馈对照图'],
     [/^POST \/projects\/[^/]+\/design\/shares\/[^/]+\/handoff$/, '交接稿件分享'],
     [/^GET \/projects\/[^/]+\/planning\/changes$/, '读取配置变更'],
     [/^GET \/projects\/[^/]+\/planning\/preview\/[^/]+$/, '核对预览访问'],
@@ -1874,27 +1923,103 @@ function presentedAiAccessKey(req: express.Request): string | undefined {
       })();
 }
 
-function projectKeyAllowsRequest(req: express.Request, key: NonNullable<ReturnType<StateService['findAgentKeyForAuth']>>): boolean {
-  if (!key.planningAccess && !key.designAccess) return true;
-  if (key.planningAccess && key.designAccess) return false;
+function projectKeyAllowsRequest(
+  req: express.Request,
+  key: NonNullable<ReturnType<StateService['findAgentKeyForAuth']>>,
+  state: StateService,
+  member?: PairingMember,
+): boolean {
+  const project = state.getProject(key.projectId);
+  const collaboration = project?.agentKeyCollaboration === true;
+  const legacy = isLegacyProjectAgentKey(key);
+  if (!collaboration && legacy) return true;
   if (req.method === 'GET' && req.path === '/api/credentials/self-check') return true;
   if (isPublicAgentSetupRoute(req.method, req.path)) return true;
-  const segment = req.path.replace(/^\/_cds\/api\//i, '/api/').split('/')[3];
-  try { if (decodeURIComponent(segment) !== key.projectId) return false; }
-  catch { return false; }
-  const read = req.method === 'GET' || req.method === 'HEAD';
-  if (key.designAccess) {
-    if (req.method === 'POST' && /^\/api\/projects\/[^/]+\/access-requests$/.test(req.path)) return true;
-    const route = '/api/projects/:projectId/design';
-    const path = normalizedDesignPath(req.path);
-    return read && (path === route || path === `${route}/intake` || path === `${route}/artifacts/:artifactId`)
-      || ((key.designAccess === 'feedback' || key.designAccess === 'publish') && req.method === 'POST' && path === `${route}/feedback`)
-      || (key.designAccess === 'publish' && req.method === 'POST' && path === `${route}/packages`);
+  const hasProjectAccess = key.projectAccess === 'rw' || key.projectAccess === 'admin';
+  const url = req.path.replace(/^\/_cds\/api\//i, '/api/').replace(/\/+$/, '');
+  const projectPath = /^\/api\/projects\/([^/]+)(\/.*)?$/i.exec(url);
+  if (collaboration) {
+    if (!dtsCredentialAllowed(state, { kind: 'project-key', id: key.keyId }, key.projectId)) return false;
+    if ([req.query.project, req.query.projectId].some(target => target !== undefined
+      && (typeof target !== 'string' || state.getProject(target)?.id !== key.projectId))) return false;
+    if (!projectPath) {
+      if (!/^\/api(?:\/|$)/i.test(url) || isPublicAccessRequestRoute(req.method, url)) return true;
+      if (/^\/api\/projects$/i.test(url)) return req.method === 'GET' || req.method === 'HEAD';
+      if (/^\/api\/config$/i.test(url)) return req.method === 'GET' || req.method === 'HEAD';
+      if (/^\/api\/env(?:\/[^/]+)?$/i.test(url)) {
+        return req.method === 'GET' || req.method === 'HEAD' || req.method === 'PUT' || req.method === 'DELETE';
+      }
+      if (/^\/api\/infra(?:\/|$)/i.test(url)) {
+        const read = req.method === 'GET' || req.method === 'HEAD';
+        return read && /^\/api\/infra(?:\/(?:catalog|[^/]+\/(?:health|logs)))?$/i.test(url)
+          || req.method === 'POST' && /^\/api\/infra\/[^/]+\/(?:start|stop|restart)$/i.test(url)
+          || req.method === 'DELETE' && /^\/api\/infra\/[^/]+$/i.test(url)
+          || (hasProjectAccess || legacy) && (req.method === 'POST' && /^\/api\/infra$/i.test(url)
+            || req.method === 'PUT' && /^\/api\/infra\/[^/]+$/i.test(url));
+      }
+      if ((req.method === 'POST' && /^\/api\/releases\/targets(?:\/local-prod|\/[^/]+\/reclaim)?$/i.test(url))
+        || (req.method === 'PATCH' && /^\/api\/releases\/targets\/[^/]+$/i.test(url))) return hasProjectAccess || legacy;
+      if (/^\/api\/branches\/state-audit$/i.test(url)) return false;
+      const branchPath = /^\/api\/branches\/([^/]+)(?:\/|$)/i.exec(url);
+      if (branchPath && !['stream', 'cleanup-damaged-containers', 'cleanup-stopped', 'cleanup-orphan-containers'].includes(branchPath[1].toLowerCase())) {
+        try {
+          const branch = state.getBranch(decodeURIComponent(branchPath[1]));
+          if (!branch || (branch.projectId || 'default') !== key.projectId) return false;
+          if (hasProjectAccess || legacy) return true;
+          if (/\/database-init\/run$/i.test(url)) return false;
+          return !project.inheritGlobalEnv || !/\/(?:container-env|container-exec|effective-env\/reveal)$/i.test(url);
+        } catch { return false; }
+      }
+      const profilePath = /^\/api\/build-profiles\/([^/]+)(?:\/|$)/i.exec(url);
+      if (profilePath && url.toLowerCase() !== '/api/build-profiles/bulk-set-modes') {
+        try {
+          const profile = state.getBuildProfile(decodeURIComponent(profilePath[1]));
+          return Boolean(profile && (profile.projectId || 'default') === key.projectId);
+        } catch { return false; }
+      }
+      // These controllers bind their objects to a project. System management
+      // routes have no such owner and are not part of project collaboration.
+      return /^\/api\/(?:branches|remote-branches|build-profiles|deployment-runs|deployment-versions|releases|scheduled-jobs|reports|report-folders|acceptance|uptime|code-reviews|dts|bug-reports|notices|cds-events)(?:\/|$)/i.test(url)
+        || /^\/api\/overview\/topology$/i.test(url);
+    }
   }
-  const path = normalizedPlanningPath(req.path);
-  if (!path) return false;
-  return read
-    || (key.planningAccess === 'propose' && req.method === 'POST' && path === '/api/projects/:projectId/planning/commands');
+  if (!projectPath) return hasProjectAccess;
+  try {
+    const target = decodeURIComponent(projectPath[1]);
+    if (member ? member.projects[key.projectId] !== target : state.getProject(target)?.id !== key.projectId) return false;
+  } catch { return false; }
+  const suffix = projectPath[2]?.toLowerCase() ?? '';
+  const method = req.method;
+  const read = method === 'GET' || method === 'HEAD';
+  if (collaboration) {
+    if (suffix === '' && method === 'DELETE') return legacy || key.projectAccess === 'admin';
+    if (/^\/migrat(?:e|ion)(?:\/|$)/.test(suffix) || !read && /^\/github\/(?:link|unlink)$/.test(suffix)) return false;
+    if (!hasProjectAccess && !legacy && /^\/clone(?:\/|$)/.test(suffix)) return false;
+    if (!/^\/agent-keys(?:\/|$)/.test(suffix)) return true;
+  }
+  if (/^\/design(?:\/|$)/.test(suffix)) {
+    if (!key.designAccess) return false;
+    const route = '/api/projects/:projectId/design';
+    const path = normalizedDesignPath(url);
+    return read && (path === route || path === `${route}/intake` || path === `${route}/diff` || path === `${route}/installed`
+      || path === `${route}/artifacts/:artifactId`)
+      || ((key.designAccess === 'feedback' || key.designAccess === 'publish') && method === 'POST'
+        && (path === `${route}/feedback` || path === `${route}/feedback/attachments`))
+      || (key.designAccess === 'publish' && method === 'POST'
+        && (path === `${route}/packages` || path === `${route}/frameworks/publish` || path === `${route}/handoff/check`
+          || path === `${route}/acceptance/recheck`));
+  }
+  if (/^\/planning(?:\/|$)/.test(suffix)) {
+    const path = normalizedPlanningPath(url);
+    return Boolean(path && key.planningAccess && (read
+      || (key.planningAccess === 'propose' && method === 'POST' && path === '/api/projects/:projectId/planning/commands')));
+  }
+  if (key.designAccess && method === 'POST' && suffix === '/access-requests') return true;
+  if (/^\/agent-keys(?:\/|$)/.test(suffix)) {
+    return key.projectAccess === 'admin' && (read || method === 'DELETE');
+  }
+  if (suffix === '' && method === 'DELETE') return key.projectAccess === 'admin';
+  return hasProjectAccess;
 }
 
 /** Check if a request is from an approved AI session */
@@ -1979,7 +2104,7 @@ function resolveAiSession(req: express.Request, stateService?: StateService, mem
     if (stateService && headerKey.startsWith('cdsp_')) {
       const match = stateService.findAgentKeyForAuth(headerKey);
       if (match) {
-        if (!projectKeyAllowsRequest(req, match)) return null;
+        if (!projectKeyAllowsRequest(req, match, stateService, member)) return null;
         stateService.touchAgentKeyLastUsed(match.projectId, match.keyId);
         (req as unknown as { cdsProjectKey?: { projectId: string; keyId: string } })
           .cdsProjectKey = match;
@@ -2180,6 +2305,7 @@ export function createServer(deps: ServerDeps): express.Express {
     ),
   );
   const deploymentRunService = new DeploymentRunService(deps.stateService, {
+    intentKeyDirectory: deps.stateFile ? path.dirname(deps.stateFile) : undefined,
     isExecutionWaiting: (run, now) => Boolean(run.operationId && run.operationGeneration !== undefined
       && (deploymentPhaseBudget.waitingOperation(run.operationId, run.operationGeneration)?.deadlineAt || 0) > now.getTime()),
   });
@@ -2302,7 +2428,11 @@ export function createServer(deps: ServerDeps): express.Express {
     roots: { 'cds-worktrees': deps.config.worktreeBase,
       ...(deps.config.reposBase ? { 'cds-repositories': deps.config.reposBase } : {}),
       'cds-build-cache': deps.stateService.getCacheBase(),
-      'cds-skill-cache': path.join(deps.config.repoRoot, '.cds', 'skill-cache') },
+      'cds-skill-cache': path.join(deps.config.repoRoot, '.cds', 'skill-cache'),
+      'containerd-image-content': path.join(process.env.CDS_CONTAINERD_DATA_ROOT || '/var/lib/containerd', 'io.containerd.content.v1.content'),
+      ...Object.fromEntries(backupDirCandidates({ slug: deps.stateService.projectSlug, repoRoot: deps.config.repoRoot })
+        .map((directory, index) => [`cds-backups-${index + 1}`, directory])),
+    },
     observation: hostCapacityObservation,
     persist: enabled => deps.stateService.updateHostCapacitySamplingEnabled(enabled),
   });
@@ -2353,7 +2483,7 @@ export function createServer(deps: ServerDeps): express.Express {
   // 让请求内容绕过路由级保护。匹配语义与 Express 默认的大小写/尾斜杠一致。
   app.use((req, res, next) => {
     if (/^\/(?:login|preview-access|auth\/sso)\/?$/i.test(req.path)) res.setHeader('Referrer-Policy', 'no-referrer');
-    if (isPasswordChangeRequest(req) || isSealedStorageRequest(req) || isDatabasePassCredentialRequest(req) || normalizedPrivateWorkspacePath(req.path) || /^\/api\/cluster\/identity\//i.test(req.path)) {
+    if (isAccountCredentialRequest(req) || isSealedStorageRequest(req) || isDatabasePassCredentialRequest(req) || normalizedPrivateWorkspacePath(req.path) || /^\/api\/cluster\/identity\//i.test(req.path)) {
       (res.locals as { cdsSuppressRequestBodyLog?: boolean }).cdsSuppressRequestBodyLog = true;
       (res.locals as { cdsSuppressRequestDetails?: boolean }).cdsSuppressRequestDetails = true;
       (res.locals as { cdsSuppressActivity?: boolean }).cdsSuppressActivity = true;
@@ -2363,10 +2493,12 @@ export function createServer(deps: ServerDeps): express.Express {
   app.use((req, res, next) => {
     const key = presentedAiAccessKey(req);
     const match = key?.startsWith('cdsp_') ? deps.stateService.findAgentKeyForAuth(key) : null;
-    if (match && !projectKeyAllowsRequest(req, match)) {
-      res.status(403).set('Cache-Control', 'private, no-store').json(match.designAccess
-        ? { error: 'design_key_scope', message: '此凭据仅限授权项目的设计操作' }
-        : { error: 'planning_key_scope', message: '此凭据仅限授权项目的工程规划操作' });
+    if (match && !projectKeyAllowsRequest(req, match, deps.stateService)) {
+      const error = match.projectAccess || (match.planningAccess && match.designAccess) ? 'project_key_scope'
+        : match.designAccess ? 'design_key_scope' : 'planning_key_scope';
+      res.status(403).set('Cache-Control', 'private, no-store').json({
+        error, message: '当前凭据没有此操作权限，请联系项目负责人签发所需权限的项目密钥。',
+      });
       return;
     }
     next();
@@ -2763,7 +2895,7 @@ export function createServer(deps: ServerDeps): express.Express {
       activeCleanupTimer.unref?.();
     };
     const hostedIdentityTraffic = isHostedIdentityTraffic(req.originalUrl || req.url);
-    const suppressPreviewBody = hostedIdentityTraffic || isPasswordChangeRequest(req) || isDatabasePassCredentialRequest(req) || !!normalizedPrivateWorkspacePath(req.path)
+    const suppressPreviewBody = hostedIdentityTraffic || isAccountCredentialRequest(req) || isDatabasePassCredentialRequest(req) || !!normalizedPrivateWorkspacePath(req.path)
       || /^\/api\/cluster\/identity\//i.test(req.path)
       || [req.originalUrl, req.url].some((value) => isHostedSitePreviewRequest(value || '/'));
     const requestCapture = createBodyCapture(suppressPreviewBody ? 0 : undefined, req.headers['content-type']);
@@ -2900,6 +3032,8 @@ export function createServer(deps: ServerDeps): express.Express {
   // See doc/design.cds.multi-project.md section 七.
   const cdsUser = process.env.CDS_USERNAME;
   let cdsPass = process.env.CDS_PASSWORD;
+  let basicSessionGeneration = process.env.CDS_BASIC_SESSION_GENERATION || '';
+  const browserPassword = () => basicSessionGeneration ? `${cdsPass}\0${basicSessionGeneration}` : cdsPass!;
   const rawAuthMode = (process.env.CDS_AUTH_MODE || '').toLowerCase();
   const authMode: 'disabled' | 'basic' | 'github' =
     rawAuthMode === 'github' ? 'github' :
@@ -2947,6 +3081,39 @@ export function createServer(deps: ServerDeps): express.Express {
       })
     : null;
   if (authService) app.locals.cdsAuthService = authService;
+  const systemAccount = authEnabled && cdsUser ? legacyAuthUser(cdsUser, 'basic') : undefined;
+  const systemProofCookieName = sessionCookieName('cds_system_session_proof', hostSessionCookies);
+  const systemProofCookie = (token: string, ttl: number) => `${systemProofCookieName}=${token}; Path=/; Max-Age=${Math.max(0, Math.floor(ttl / 1000))}; SameSite=Lax; HttpOnly${cookieSecure ? '; Secure' : ''}`;
+  const systemBrowserProof = (req: express.Request) => readBrowserCookie(req.headers.cookie, systemProofCookieName);
+  const rememberSystemBrowser = async (req: express.Request, fresh = false): Promise<string[] | undefined> => {
+    if (!authService || !systemAccount) return undefined;
+    // Proof is only recorded after the legacy password or existing login was verified.
+    const revision = basicSessionGeneration || undefined;
+    try {
+      const filtered = systemBrowserProof(req);
+      const session = await authService.rememberSystemBrowser(systemAccount.id, revision, fresh ? undefined : filtered, {
+        userAgent: (req.get('user-agent') || '').slice(0, 384) || null,
+        ipAddress: getRemoteAddr(req) ?? null,
+      });
+      if ((basicSessionGeneration || undefined) !== revision) return undefined;
+      return [systemProofCookie(session.token, Date.parse(session.expiresAt) - Date.now()),
+        buildAccountSignoutCookie(session, cookieSecure, hostSessionCookies)];
+    } catch {
+      return undefined;
+    }
+  };
+  const accountRecovery = authService ? createAccountRecoveryRouters(authService) : null;
+  const accountProviders: Partial<Record<'github' | 'google', AccountOAuthDriver>> = {};
+  if (authService && !isPreviewInstance()) {
+    const githubId = process.env.CDS_ACCOUNT_GITHUB_CLIENT_ID;
+    const githubSecret = process.env.CDS_ACCOUNT_GITHUB_CLIENT_SECRET;
+    if (githubId && githubSecret) {
+      accountProviders.github = githubAccountOAuth(new GitHubOAuthClient({ clientId: githubId, clientSecret: githubSecret }), allowedOrgs);
+    }
+    const googleId = process.env.CDS_GOOGLE_CLIENT_ID;
+    const googleSecret = process.env.CDS_GOOGLE_CLIENT_SECRET;
+    if (googleId && googleSecret) accountProviders.google = googleAccountOAuth(googleId, googleSecret);
+  }
   const planningMongoUri = process.env.CDS_STORAGE_MODE === 'json' ? undefined : process.env.CDS_MONGO_URI;
   const workspaceStateDirectory = path.dirname(deps.stateFile ?? path.join(deps.config.repoRoot, '.cds', 'state.json'));
   const previewAccessStore: ProjectRevisionStore<PreviewAccessCommit> = planningMongoUri
@@ -3172,12 +3339,12 @@ export function createServer(deps: ServerDeps): express.Express {
         const current = await authService.validateSession(token ?? null);
         if (current) {
           user = current.user; session = { createdAt: current.session.createdAt, expiresAt: current.session.expiresAt };
-          if (current.renewed && token) res.setHeader('Set-Cookie', buildSessionCookie(token, current.session.expiresAt, cookieSecure, hostSessionCookies));
+          if (current.renewed && token) res.setHeader('Set-Cookie', buildAccountSessionCookies(current.session, cookieSecure, hostSessionCookies));
         }
       }
-      if (!user && authEnabled && verifyHumanSessionToken(readBrowserCookie(req.headers.cookie, sessionCookieName(LEGACY_SESSION_COOKIE, hostSessionCookies)), cdsUser!, cdsPass!, sessionTtlMs)) {
+      if (!user && authEnabled && verifyHumanSessionToken(readBrowserCookie(req.headers.cookie, sessionCookieName(LEGACY_SESSION_COOKIE, hostSessionCookies)), cdsUser!, browserPassword(), sessionTtlMs)) {
         user = legacyAuthUser(cdsUser!, 'basic'); basicHuman = true;
-        res.setHeader('Set-Cookie', basicSessionCookie(issueHumanSessionToken(cdsUser!, cdsPass!), sessionTtlMs, cookieSecure, hostSessionCookies));
+        res.setHeader('Set-Cookie', basicSessionCookie(issueHumanSessionToken(cdsUser!, browserPassword()), sessionTtlMs, cookieSecure, hostSessionCookies));
       }
       if (user && !session) session = { createdAt: new Date().toISOString(), expiresAt: new Date(Date.now() + sessionTtlMs).toISOString() };
       const legacyMachine = !user && authEnabled && tokenMatches(req.headers['x-cds-token'] as string | undefined, validToken);
@@ -3232,6 +3399,22 @@ export function createServer(deps: ServerDeps): express.Express {
     void clusterIdentity.authenticate(req, res).then(handled => { if (!handled) next(); }).catch(next);
   });
 
+  app.get('/api/auth/sign-in-notice', async (req, res, next) => {
+    res.setHeader('Cache-Control', 'private, no-store');
+    try {
+      const token = readBrowserCookie(req.headers.cookie, sessionCookieName(GH_SESSION_COOKIE, hostSessionCookies));
+      const browserProof = readBrowserCookie(req.headers.cookie, sessionCookieName(ACCOUNT_SIGNOUT_PROOF_COOKIE, hostSessionCookies));
+      const event = await authService?.signInNotice(token ?? null, browserProof);
+      const systemEvent = !event && systemAccount
+        ? await authService?.systemSignInNotice(systemAccount.id, basicSessionGeneration || undefined, systemBrowserProof(req), browserProof) : null;
+      res.json({ notice: event ?? systemEvent ?? null });
+    } catch (error) { next(error); }
+  });
+  if (authService) app.use('/api', createAccountIdentitiesRouter({
+    authService, providers: accountProviders, legacyGithubEnabled: authMode === 'github', publicBaseUrl, ...browserCookieOptions,
+  }));
+  if (accountRecovery) app.use('/api', accountRecovery.publicRouter);
+
   app.get('/api/auth/public-status', (req, res) => {
     const ssoConfig = resolveSsoConfig();
     const sso = publicTicketSsoConfig(ssoConfig);
@@ -3246,11 +3429,12 @@ export function createServer(deps: ServerDeps): express.Express {
       mode: publicMode,
       enabled: authMode !== 'disabled' || sso.enabled,
       loginMethods: {
-        github: authMode === 'github',
+        github: authMode === 'github' || Boolean(accountProviders.github),
         local: authMode === 'basic' || authMode === 'github',
         sso: sso.enabled,
         ...(passkeysEnabled(req) ? { passkey: true } : {}),
       },
+      accountProviders: { github: Boolean(accountProviders.github), google: Boolean(accountProviders.google) },
       capabilities: {
         userManagement: localUserManagementEnabled,
         userActivity: localUserManagementEnabled,
@@ -3372,7 +3556,10 @@ export function createServer(deps: ServerDeps): express.Express {
     // bootstrap 会在每次重启后重新开放，github 模式下首个访客即可自封 system owner
     // （PR #865 Codex P1）。
     const bootstrapAllowed = !(authStore instanceof MemoryAuthStore);
-    app.use('/api', createAuthLocalRouter({ authService, stateService: deps.stateService, ...browserCookieOptions, bootstrapAllowed }));
+    app.use('/api', createAuthLocalRouter({
+      authService, stateService: deps.stateService, ...browserCookieOptions, bootstrapAllowed,
+      availableProviders: { github: true, google: Boolean(accountProviders.google) },
+    }));
 
     console.log(
       `  Auth: github mode (allowedOrgs: ${allowedOrgs.join(',') || '(any GitHub login allowed)'})`,
@@ -3380,14 +3567,16 @@ export function createServer(deps: ServerDeps): express.Express {
   }
 
   if (authEnabled) {
-    app.post('/api/login', (req, res) => {
+    app.post('/api/login', async (req, res) => {
       const { username, password } = req.body || {};
       if (username === cdsUser && password === cdsPass) {
-        const humanSessionToken = issueHumanSessionToken(cdsUser!, cdsPass!);
+        const humanSessionToken = issueHumanSessionToken(cdsUser!, browserPassword());
+        const proof = await rememberSystemBrowser(req, true);
         res.setHeader('Set-Cookie', [
           basicSessionCookie(humanSessionToken, sessionTtlMs, cookieSecure, hostSessionCookies),
           buildLogoutCookie(cookieSecure, hostSessionCookies),
           buildSsoLogoutCookie(cookieSecure, hostSessionCookies),
+          ...(proof ?? []),
         ]);
         res.json({ success: true });
       } else {
@@ -3395,11 +3584,14 @@ export function createServer(deps: ServerDeps): express.Express {
       }
     });
 
-    app.post('/api/logout', (_req, res) => {
+    app.post('/api/logout', (req, res) => {
+      const proof = systemBrowserProof(req);
+      if (proof) void authService?.logout(proof).catch(() => {});
       res.setHeader('Set-Cookie', [
         buildLegacyLogoutCookie(cookieSecure, hostSessionCookies),
         buildLogoutCookie(cookieSecure, hostSessionCookies),
         buildSsoLogoutCookie(cookieSecure, hostSessionCookies),
+        systemProofCookie('', 0),
       ]);
       res.json({ success: true });
     });
@@ -3932,7 +4124,7 @@ export function createServer(deps: ServerDeps): express.Express {
         if (persistedSession.renewed && persistedToken) {
           res.setHeader(
             'Set-Cookie',
-            buildSessionCookie(persistedToken, persistedSession.session.expiresAt, cookieSecure, hostSessionCookies),
+            buildAccountSessionCookies(persistedSession.session, cookieSecure, hostSessionCookies),
           );
         }
         (req as any).cdsUser = persistedSession.user;
@@ -3944,7 +4136,7 @@ export function createServer(deps: ServerDeps): express.Express {
       const cookieToken = readBrowserCookie(req.headers.cookie, sessionCookieName(LEGACY_SESSION_COOKIE, hostSessionCookies));
       const headerToken = req.headers['x-cds-token'] as string | undefined;
       const humanCookieValid = authEnabled
-        && verifyHumanSessionToken(cookieToken, cdsUser!, cdsPass!, sessionTtlMs);
+        && verifyHumanSessionToken(cookieToken, cdsUser!, browserPassword(), sessionTtlMs);
       const machineHeaderValid = tokenMatches(headerToken, validToken);
       if (humanCookieValid || machineHeaderValid) {
         // 滑动续期：basic 模式的 cds_token 是静态派生值、服务端没有会话记录，
@@ -3952,11 +4144,22 @@ export function createServer(deps: ServerDeps): express.Express {
         // basic 部署会停在签发时那个固定期限上，完全吃不到统一的 7 天滑动策略。
         // header token（x-cds-token）走机器凭据，不涉及 cookie，不参与续期。
         if (humanCookieValid) {
-          const renewedToken = issueHumanSessionToken(cdsUser!, cdsPass!);
-          res.setHeader('Set-Cookie', basicSessionCookie(renewedToken, sessionTtlMs, cookieSecure, hostSessionCookies));
+          const renewedToken = issueHumanSessionToken(cdsUser!, browserPassword());
+          const revision = basicSessionGeneration;
+          const proof = systemBrowserProof(req) || req.path === '/api/auth/status' ? await rememberSystemBrowser(req) : undefined;
+          if (basicSessionGeneration !== revision) {
+            res.status(401).json({ error: 'session_ended', message: '系统账号会话已结束，请重新登录' });
+            return;
+          }
+          res.setHeader('Set-Cookie', [
+            basicSessionCookie(renewedToken, sessionTtlMs, cookieSecure, hostSessionCookies),
+            ...(proof ?? []),
+          ]);
           (req as any)._cdsCookieAuth = true;
           (req as any)._cdsBasicHumanAuth = true;
           (req as any).cdsUser = legacyAuthUser(cdsUser!, 'basic');
+        } else {
+          (req as express.Request & { cdsLegacyMachineAuth?: true }).cdsLegacyMachineAuth = true;
         }
         // SECURITY P1 (2026-05-09): stamp a marker so secret-reveal handlers
         // can distinguish human cookie auth (admin-equivalent on this single-
@@ -4068,10 +4271,12 @@ export function createServer(deps: ServerDeps): express.Express {
 
     app.post('/api/auth/change-password', (req, res, next) => {
       if (!isBasicHuman(req) || !cdsUser || !cdsPass) { next(); return; }
+      if (!approval && authService) { next(); return; }
       if (!canApprove(req, res) || !approval) return;
       const newPassword = validatePassword(req, res);
       if (!newPassword) return;
       const oldPassword = cdsPass;
+      const previousGeneration = basicSessionGeneration;
       const systemUsername = cdsUser;
       const ticket = readAuthCookie(req.get('cookie'), approvalCookie);
       res.append('Set-Cookie', authCookie(approvalCookie, '', 0));
@@ -4080,12 +4285,13 @@ export function createServer(deps: ServerDeps): express.Express {
           res.status(403).json({ code: 'system_password_approval_required', error: '请用已指定的管理员通行密钥批准本次改密。' });
           return;
         }
-        if (cdsPass !== oldPassword) {
+        if (cdsPass !== oldPassword || basicSessionGeneration !== previousGeneration) {
           res.status(409).json({ code: 'system_password_stale', error: '系统密码已变更，请重新登录后再发起。' });
           return;
         }
+        const generation = crypto.randomUUID();
         try {
-          if (!rotateBasicPasswordInEnv(basicEnvFilePath, oldPassword, newPassword, {
+          if (!rotateBasicPasswordInEnv(basicEnvFilePath, oldPassword, newPassword, { sessionGeneration: generation, audit: {
             id: crypto.randomUUID(),
             userId: approver.id,
             userLogin: approver.username || approver.githubLogin,
@@ -4094,7 +4300,7 @@ export function createServer(deps: ServerDeps): express.Express {
             targetId: legacyAuthUser(systemUsername, 'basic').id,
             summary: `批准并修改系统账号 ${systemUsername} 的登录密码`,
             at: new Date().toISOString(),
-          })) {
+          } })) {
             res.status(409).json({ code: 'system_password_source_mismatch', error: '系统配置中的密码与当前登录配置不一致' });
             return;
           }
@@ -4107,11 +4313,50 @@ export function createServer(deps: ServerDeps): express.Express {
           return;
         }
         cdsPass = newPassword;
+        basicSessionGeneration = generation;
         process.env.CDS_PASSWORD = newPassword;
+        process.env.CDS_BASIC_SESSION_GENERATION = generation;
         validToken = makeToken(systemUsername, newPassword);
         res.setHeader('Set-Cookie', [buildLegacyLogoutCookie(cookieSecure, hostSessionCookies), authCookie(approvalCookie, '', 0)]);
         res.json({ ok: true });
       }).catch(next);
+    });
+  }
+
+  if (basicEnvFilePath && authService && cdsUser && cdsPass) {
+    app.use('/api', createSystemPasswordRouter({
+      authService,
+      target: { id: legacyAuthUser(cdsUser, 'basic').id, name: cdsUser },
+      currentGeneration: () => basicSessionGeneration,
+      sessions: () => authService.systemBrowserSessions(legacyAuthUser(cdsUser, 'basic').id, basicSessionGeneration || undefined),
+      verifyPassword: password => tokenMatches(password, cdsPass!),
+      rotate: (current, next, generation, expectedGeneration) => {
+        if (basicSessionGeneration !== expectedGeneration || !tokenMatches(current, cdsPass!)) {
+          throw new AccountActionError(409, 'account_impact_changed', '系统账号已变更，请重新确认');
+        }
+        try {
+          if (!rotateBasicPasswordInEnv(basicEnvFilePath, current, next, { sessionGeneration: generation })) {
+            throw new AccountActionError(409, 'system_password_source_mismatch', '系统配置中的口令与当前登录配置不一致');
+          }
+        } catch (error) {
+          if (error instanceof EnvFileBusyError) {
+            throw new AccountActionError(409, 'system_password_source_busy', '系统配置正在更新，请稍后重试');
+          }
+          throw error;
+        }
+        cdsPass = next;
+        basicSessionGeneration = generation;
+        process.env.CDS_PASSWORD = next;
+        process.env.CDS_BASIC_SESSION_GENERATION = generation;
+        validToken = makeToken(cdsUser, next);
+      },
+    }));
+    app.post('/api/auth/change-password', (req, res, next) => {
+      if ((req as express.Request & { _cdsBasicHumanAuth?: boolean })._cdsBasicHumanAuth !== true) {
+        next();
+        return;
+      }
+      res.status(409).json({ code: 'account_action_required', error: '请在系统账号中逐次确认这次口令变更' });
     });
   }
 
@@ -4126,20 +4371,28 @@ export function createServer(deps: ServerDeps): express.Express {
       bootstrapAllowed: false,
       reservedUsernames: cdsUser ? [cdsUser] : [],
       systemPasswordActivity: basicEnvFilePath ? () => readSystemPasswordActivity(basicEnvFilePath) : undefined,
-      legacyLogin: ({ username, password }) => {
+      availableProviders: { github: Boolean(accountProviders.github), google: Boolean(accountProviders.google) },
+      legacyLogin: async ({ username, password }, req) => {
         if (username !== cdsUser || password !== cdsPass) return null;
         return {
           user: toPublicUser(legacyAuthUser(cdsUser!, 'basic')),
           setCookie: basicSessionCookie(
-            issueHumanSessionToken(cdsUser!, cdsPass!),
+            issueHumanSessionToken(cdsUser!, browserPassword()),
             sessionTtlMs,
             cookieSecure,
             hostSessionCookies,
           ),
+          proofCookies: await rememberSystemBrowser(req, true),
         };
       },
     }));
   }
+  if (accountRecovery) app.use('/api', accountRecovery.managedRouter);
+  if (authService) app.use('/api', createAccountProposalsRouter(authService, deps.stateService));
+  if (authService) app.use('/api', createKeyNotificationOwnersRouter({
+    state: deps.stateService, auth: authService,
+    systemAccount,
+  }));
   if (authMode === 'disabled' && !publicTicketSsoConfig(resolveSsoConfig()).enabled) {
     console.warn(
       '  Auth warning: disabled — set CDS_AUTH_MODE=github (+ CDS_GITHUB_CLIENT_ID/SECRET/ALLOWED_ORGS) or CDS_USERNAME/CDS_PASSWORD to enable login',
@@ -4174,7 +4427,7 @@ export function createServer(deps: ServerDeps): express.Express {
           const headerToken = typeof req.headers['x-cds-token'] === 'string'
             ? req.headers['x-cds-token']
             : '';
-          return verifyHumanSessionToken(cookieToken, cdsUser!, cdsPass!, sessionTtlMs)
+          return verifyHumanSessionToken(cookieToken, cdsUser!, browserPassword(), sessionTtlMs)
             || tokenMatches(headerToken, validToken);
         }
         return false;
@@ -4300,6 +4553,7 @@ export function createServer(deps: ServerDeps): express.Express {
         name?: string | null;
         avatarUrl?: string | null;
         isSystemOwner?: boolean;
+        isAdministrator?: boolean;
         authProvider?: string;
       };
     }).cdsUser;
@@ -4325,6 +4579,7 @@ export function createServer(deps: ServerDeps): express.Express {
           name: sessionUser.name ?? sessionUser.githubLogin ?? sessionUser.username ?? null,
           avatarUrl: sessionUser.avatarUrl ?? null,
           isSystemOwner: Boolean(sessionUser.isSystemOwner),
+          role: sessionUser.isSystemOwner ? 'owner' : sessionUser.isAdministrator ? 'admin' : 'member',
           authProvider: sessionUser.authProvider ?? (authMode === 'github' ? 'github' : 'legacy'),
         }
       : authMode === 'basic'
@@ -4337,6 +4592,7 @@ export function createServer(deps: ServerDeps): express.Express {
       },
       previewAccessNotices: !isPreviewInstance() && Boolean(previewAccessPerson(req)),
       designReviewNotices: !isPreviewInstance() && Boolean(authService && previewAccessPerson(req)),
+      accountApprovalNotices: !isPreviewInstance() && Boolean(authService?.accountActions && isHumanSystemOwner(req)),
       mode: ssoIdentity ? 'sso' : authMode,
       enabled: authMode !== 'disabled' || Boolean(ssoIdentity),
       activeProvider,
@@ -4361,16 +4617,21 @@ export function createServer(deps: ServerDeps): express.Express {
   // middleware above already does this when enabled; this fallback
   // ensures the enforcement hook (assertProjectAccess in
   // routes/projects.ts) sees the scope even when cookie auth is
-  // disabled. Cheap no-op when the header is absent or the key is
-  // malformed.
+  // disabled. Explicit keys still have to be valid on protected APIs.
   app.use((req, _res, next) => {
     const h = trustedClusterIdentity(req) ? undefined : presentedAiAccessKey(req);
+    const rejectInvalidAgentKey = () => authMode === 'disabled' && req.path.startsWith('/api/')
+      && !isPublicAccessRequestRoute(req.method, req.path) && !isAuthenticatedHuman(req)
+      && resolveAiSession(req, deps.stateService)?.id !== 'static';
     if (h && h.startsWith('cdsp_') && !(req as unknown as { cdsProjectKey?: unknown }).cdsProjectKey) {
       const match = deps.stateService.findAgentKeyForAuth(h);
-      if (match && projectKeyAllowsRequest(req, match)) {
+      if (match && projectKeyAllowsRequest(req, match, deps.stateService)) {
         deps.stateService.touchAgentKeyLastUsed(match.projectId, match.keyId);
         (req as unknown as { cdsProjectKey?: { projectId: string; keyId: string } })
           .cdsProjectKey = match;
+      } else if (!match && rejectInvalidAgentKey()) {
+        _res.status(401).json({ error: 'invalid_agent_key', message: '密钥无效或已到期，请核对后重试。' });
+        return;
       }
     }
     // 用户级凭证（cdsu_）的同款兜底 —— stamp req.cdsPrincipal。
@@ -4400,6 +4661,9 @@ export function createServer(deps: ServerDeps): express.Express {
         (req as unknown as { cdsAccess?: { keyId: string; access: AgentKeyAccess } })
           .cdsAccess = { keyId: gmatch.keyId, access: gmatch.access };
         stampSingleProjectScope(req, gmatch);
+      } else if (rejectInvalidAgentKey()) {
+        _res.status(401).json({ error: 'invalid_agent_key', message: '密钥无效或已到期，请核对后重试。' });
+        return;
       }
     }
 
@@ -5082,9 +5346,29 @@ export function createServer(deps: ServerDeps): express.Express {
     }
     const limitRaw = Number.parseInt(String(req.query.limit || '200'), 10) || 200;
     const limit = Math.max(1, Math.min(limitRaw, 1000));
+    const source = typeof req.query.source === 'string' ? req.query.source : undefined;
+    let projectId = typeof req.query.projectId === 'string' ? req.query.projectId : undefined;
+    if (source === ARTIFACT_VERIFICATION_SOURCE) {
+      const caller = req as express.Request & Parameters<typeof assertProjectAccess>[0];
+      projectId ||= caller.cdsProjectKey?.projectId;
+      if (!projectId && Array.isArray(caller.cdsAccess?.access.projects)) {
+        res.status(403).json({ error: 'project_required', message: '请指定授权范围内的项目以读取核验操作日志。' });
+        return;
+      }
+      const denied = assertProjectAccess(caller, projectId);
+      if (denied) {
+        res.status(denied.status).json(denied.body);
+        return;
+      }
+    }
     const since = typeof req.query.since === 'string' ? req.query.since : undefined;
+    const before = typeof req.query.before === 'string' ? req.query.before : undefined;
     if (since && Number.isNaN(Date.parse(since))) {
       res.status(400).json({ error: 'invalid_since', message: 'since must be an ISO timestamp' });
+      return;
+    }
+    if (before && Number.isNaN(Date.parse(before))) {
+      res.status(400).json({ error: 'invalid_before', message: 'before must be an ISO timestamp' });
       return;
     }
     const categoryRaw = typeof req.query.category === 'string' ? req.query.category : undefined;
@@ -5104,12 +5388,12 @@ export function createServer(deps: ServerDeps): express.Express {
       category,
       severity,
       minSeverity,
-      source: typeof req.query.source === 'string' ? req.query.source : undefined,
+      source,
       action: typeof req.query.action === 'string' ? req.query.action : undefined,
       containerName: typeof req.query.containerName === 'string' ? req.query.containerName : undefined,
       branchId: typeof req.query.branchId === 'string' ? req.query.branchId : undefined,
       profileId: typeof req.query.profileId === 'string' ? req.query.profileId : undefined,
-      projectId: typeof req.query.projectId === 'string' ? req.query.projectId : undefined,
+      projectId,
       requestId: typeof req.query.requestId === 'string' ? req.query.requestId : undefined,
       operationId: typeof req.query.operationId === 'string' ? req.query.operationId : undefined,
       operationKind: typeof req.query.operationKind === 'string' ? req.query.operationKind : undefined,
@@ -5118,6 +5402,7 @@ export function createServer(deps: ServerDeps): express.Express {
       operationSource: typeof req.query.operationSource === 'string' ? req.query.operationSource : undefined,
       commitSha: typeof req.query.commitSha === 'string' ? req.query.commitSha : undefined,
       since,
+      before,
     });
     res.json({ ok: true, disabled: false, events, total: events.length });
   });
@@ -5714,7 +5999,7 @@ export function createServer(deps: ServerDeps): express.Express {
     defaultBranchFor: (projectId) => deps.stateService.getDefaultBranchFor(projectId),
     fileAnchorProbe: createPlanningFileAnchorProbe(projectId => {
       const project = deps.stateService.getProject(projectId);
-      return project && !project.mirror ? deps.stateService.getProjectRepoRoot(projectId, deps.config.repoRoot) : undefined;
+      return project && !project.mirror ? deps.stateService.getProjectSourceRoot(projectId, deps.config.repoRoot) : undefined;
     }),
   }, projectId => designWorkspace.planningLinks(projectId));
   lookupPlanningPreview = (projectId, number) => planning.pullRequestPreview(projectId, number);
@@ -5765,21 +6050,90 @@ export function createServer(deps: ServerDeps): express.Express {
     ? new MongoProjectRevisionStore<DesignWorkspaceCommit>(planningMongoUri, process.env.CDS_MONGO_DB || 'cds_state_db', 'cds_design_workspace_commits')
     : new FileProjectRevisionStore<DesignWorkspaceCommit>(path.join(
       path.dirname(deps.stateFile ?? path.join(deps.config.repoRoot, '.cds', 'state.json')), 'design-workspace'));
+  const installedWebDist = path.join(deps.config.repoRoot, 'cds', 'web', 'dist');
+  const isolatedDesignBrowser = !isPreviewInstance() && clusterIdentity.getConfig()?.role !== 'member'
+    && fs.existsSync(path.join(installedWebDist, '.build-sha'));
+  const resolveDesignBrowserImage = async () => {
+    const cwd = deps.config.repoRoot;
+    const sha = await fs.promises.readFile(path.join(installedWebDist, '.build-sha'), 'utf8').catch(() => '');
+    if (!sha || deps.stateService.getActiveSelfUpdate()) return undefined;
+    const origin = await deps.shell.exec('git remote get-url origin', { cwd, timeout: 3000 });
+    const image = origin.exitCode === 0 && computeCdsPrebuiltImageRef(parseGitHubRepoFullName(origin.stdout), sha);
+    return image ? image.replace('/cds-dist:', '/cds-design-cover:') : undefined;
+  };
   designWorkspace = new DesignWorkspaceService(designStore, {
+    publicBaseUrl,
+    approvedPlanFor: (projectId, planId) => planning.approvedDesignRequirement(projectId, planId),
     frameworkProbe: createDesignFrameworkBrowser(process.env.CDS_DESIGN_BROWSER_EXECUTABLE),
+    referenceCapture: isolatedDesignBrowser ? createDesignReferenceContainer(deps.shell, resolveDesignBrowserImage)
+      : createDesignReferenceBrowser(process.env.CDS_DESIGN_BROWSER_EXECUTABLE),
+    handoff: isolatedDesignBrowser ? { check: createDesignHandoffContainer(deps.shell, resolveDesignBrowserImage) } : {},
+    ...(isolatedDesignBrowser ? { captureCover: createDesignCoverContainer(deps.shell, resolveDesignBrowserImage) } : {}),
+    captureAcceptance: createDesignAcceptanceBrowser(installedWebDist,
+      process.env.CDS_DESIGN_BROWSER_EXECUTABLE,
+      createDesignPreviewBuild(async ({ projectId, commit, preview }) => {
+        if (isPreviewInstance() || clusterIdentity.getConfig()?.role === 'member') return undefined;
+        const current = await planning.pullRequestPreview(projectId, preview.pullRequest);
+        if (current?.status !== 'ready' || current.commit !== commit || current.url !== preview.url || !current.branchId) return undefined;
+        const branch = deps.stateService.getBranch(current.branchId);
+        const host = publicPreviewHost(deps.config);
+        if (!branch || branch.projectId !== projectId || branch.executorId || !host) return undefined;
+        const primary = computePublishedBranchWebEntries(deps.stateService, branch, host)[0];
+        if (!primary?.serviceId) return undefined;
+        return servingRuntime(branch.services[primary.serviceId])?.containerId;
+      }, deps.shell)) ?? (isolatedDesignBrowser ? createDesignAcceptanceContainer(deps.shell, resolveDesignBrowserImage, installedWebDist) : undefined),
     reviewer: async (projectId, id) => {
       const user = await authService?.findUserById(id);
       return user && activeProjectMember(user, projectId) ? { id, label: user.name || user.username || user.githubLogin } : undefined;
     },
+    feedbackAssignees: async projectId => {
+      const state = deps.stateService;
+      const collaboration = state.getProject(projectId)?.agentKeyCollaboration;
+      const people = (await projectMemberDirectory(projectId))
+        .map(user => ({ id: user.id, label: user.name || user.username || user.githubLogin, kind: 'person' as const }));
+      const agents = state.getAgentKeys(projectId)
+        .filter(key => (collaboration || key.designAccess === 'feedback' || key.designAccess === 'publish')
+          && dtsCredentialAllowed(state, { kind: 'project-key', id: key.id }, projectId, 'design'))
+        .map(designProjectKeyAuthor);
+      return [...new Map([...agents, ...people].map(person => [person.id, person])).values()];
+    },
     sourcePackage: (projectId, commit, sourcePath) => {
       const project = deps.stateService.getProject(projectId);
-      return project && !project.mirror ? readDesignSourceZip(deps.stateService.getProjectRepoRoot(project.id, deps.config.repoRoot), commit, sourcePath)
-        : Promise.resolve(undefined);
+      const root = project && !project.mirror ? deps.stateService.getProjectSourceRoot(projectId, deps.config.repoRoot) : undefined;
+      return root ? readDesignSourceZip(root, commit, sourcePath) : Promise.resolve(undefined);
     },
     resolvePreview: async (projectId, pullRequest, commit) => {
       const preview = await planning.pullRequestPreview(projectId, pullRequest);
       return preview?.status === 'ready' && preview.url && preview.commit && (!commit || preview.commit === commit)
         ? { commit: preview.commit, url: preview.url } : undefined;
+    },
+    resolveInstalled: async (projectId, commit) => {
+      const project = deps.stateService.getProject(projectId);
+      const projectRepo = parseGitHubRepoFullName(project?.githubRepoFullName ?? project?.gitRepoUrl);
+      if (!projectRepo || project?.mirror || isPreviewInstance() || clusterIdentity.getConfig()?.role === 'member') return undefined;
+      const repoRoot = deps.config.repoRoot;
+      try {
+        const restartStatus = resolveRestartStatus({
+          activeSelfUpdate: deps.stateService.getActiveSelfUpdate(), restartWait: getRestartWait(),
+          lastSelfUpdate: deps.stateService.getSelfUpdateHistory(1)[0],
+          daemonReadyAt: deps.stateService.getState().daemonReadyAt ?? null,
+          pidStartedAt: (globalThis as { __CDS_PROCESS_STARTED_AT?: string }).__CDS_PROCESS_STARTED_AT ?? null,
+        });
+        if (restartStatus === 'pending' || restartStatus === 'incomplete') return undefined;
+        const dist = path.join(repoRoot, 'cds', 'web', 'dist');
+        const sha = (await fs.promises.readFile(path.join(dist, '.build-sha'), 'utf8')).trim().toLowerCase();
+        if (!/^[a-f0-9]{40}$/.test(sha) || (commit && commit !== sha) || fs.existsSync(path.join(dist, '.build-error'))) return undefined;
+        const options = { cwd: repoRoot, timeout: 3000 };
+        const [head, remote] = await Promise.all([
+          deps.shell.exec('git rev-parse --verify HEAD', options), deps.shell.exec('git remote get-url origin', options),
+        ]);
+        if (head.exitCode !== 0 || head.stdout.trim().toLowerCase() !== sha || remote.exitCode !== 0
+          || parseGitHubRepoFullName(remote.stdout)?.toLowerCase() !== projectRepo.toLowerCase()
+          || deps.stateService.getActiveSelfUpdate()) return undefined;
+        return { commit: sha, url: new URL(publicBaseUrl).origin };
+      } catch {
+        return undefined;
+      }
     },
     findDebt: async (projectId, debtId, sourceRef) => await planning.designAcceptanceDebt(projectId, debtId, sourceRef) === debtId,
     resolveDebtProposal: (projectId, proposalId, sourceRef) => planning.designAcceptanceDebt(projectId, proposalId, sourceRef),
@@ -5788,7 +6142,7 @@ export function createServer(deps: ServerDeps): express.Express {
       const url = new URL('/design', publicBaseUrl);
       url.search = new URLSearchParams({ project: projectId, design: designId, version: String(version), tab: 'accept', run: runId }).toString();
       const source = { type: 'test', ref: sourceRef, url: url.href };
-      const draft = { title, summary: `稿件 V${version} · PR #${pullRequest} · 提交 ${commit}\n${actual}`,
+      const draft = { title, summary: `稿件 V${version} · ${pullRequest === undefined ? '主用 CDS' : `PR #${pullRequest}`} · 提交 ${commit}\n${actual}`,
         priority: high ? 'high' : 'mid', criteria: [expected.slice(0, 400)] };
       const requestId = 'design-debt-' + crypto.createHash('sha256').update(sourceRef).digest('hex');
       const command = actor.kind === 'human' ? { type: 'debt.create', requestId, source, ...draft }
@@ -5801,12 +6155,19 @@ export function createServer(deps: ServerDeps): express.Express {
   const designShareHandoff = isPreviewInstance() ? undefined : designShareHandoffConfig(publicBaseUrl, process.env);
   app.use('/api', createDesignWorkspaceRouter({
     service: designWorkspace,
+    resolveProjectId: selector => deps.stateService.getProject(selector)?.id,
     mapShareHandoff: () => designShareHandoff,
     reviewCandidates: async projectId => (await projectMemberDirectory(projectId))
       .map(user => ({ id: user.id, label: user.name || user.username || user.githubLogin })),
     resolveAccess: (req, projectId) => {
+      if ((req as express.Request & { _aiSession?: ApprovedAiSession })._aiSession?.id === 'static') {
+        return rejectPlanning(403, 'design_project_credential_required',
+          'CDS 收到的是实例凭据。请核对工作区自检回显的凭据类型，并检查网络代理是否替换了已获项目授权的凭据。');
+      }
       const actor = resolveEngineeringPlanningAccess(req, deps.stateService, projectId, 'design');
-      return actor ? { ...actor, steward: actor.kind === 'human' && isHumanSystemOwner(req) } : null;
+      const user = (req as express.Request & { cdsUser?: CdsUser }).cdsUser;
+      return actor ? { ...actor, steward: actor.kind === 'human' && isHumanSystemOwner(req),
+        feedbackSupplement: actor.kind === 'human' && user?.isAdministrator === true } : null;
     },
   }));
   app.get('/api/auth/design/notices', async (req, res) => {
@@ -6028,6 +6389,32 @@ export function createServer(deps: ServerDeps): express.Express {
   if (deps.branchLifecycleService) app.use('/api', createBranchLifecycleRouter(deps.stateService, deps.branchLifecycleService));
   app.use('/api', createBranchRouter({
     selfMaintenanceRuntime: selfMaintenance,
+    revalidateSelfUpdate: async req => {
+      if (authMode === 'disabled' && !publicTicketSsoConfig(resolveSsoConfig()).enabled) return true;
+      const original = req as typeof req & {
+        cdsUser?: CdsUser;
+        cdsSession?: unknown;
+        _cdsBasicHumanAuth?: boolean;
+        cdsLegacyMachineAuth?: boolean;
+        _aiSession?: ApprovedAiSession;
+      };
+      if (original.cdsSession && authService) {
+        const token = readBrowserCookie(req.headers.cookie, sessionCookieName(GH_SESSION_COOKIE, hostSessionCookies));
+        const session = await authService.validateSession(token ?? null, { renew: false });
+        return Boolean(session && session.user.id === original.cdsUser?.id
+          && session.user.isSystemOwner === original.cdsUser?.isSystemOwner);
+      }
+      if (original._cdsBasicHumanAuth) {
+        const token = readBrowserCookie(req.headers.cookie, sessionCookieName(LEGACY_SESSION_COOKIE, hostSessionCookies));
+        return Boolean(authEnabled && verifyHumanSessionToken(token, cdsUser!, cdsPass!, sessionTtlMs));
+      }
+      if (original.cdsLegacyMachineAuth) {
+        return tokenMatches(typeof req.headers['x-cds-token'] === 'string' ? req.headers['x-cds-token'] : '', validToken);
+      }
+      const session = resolveAiSession(req, deps.stateService);
+      return Boolean(original._aiSession && session?.id === original._aiSession.id
+        && (!session.expiresAt || Date.parse(session.expiresAt) > Date.now()));
+    },
     stateService: deps.stateService,
     worktreeService: deps.worktreeService,
     containerService: deps.containerService,
@@ -6048,7 +6435,27 @@ export function createServer(deps: ServerDeps): express.Express {
   // 2026-05-28: 单一 SSE 通道 + 任务化刷新。
   // 必须挂在 createBranchRouter 之后,因为 cache.init() 在 branches.ts 里执行,
   // cds-events 路由要读已 init 好的 cache。
-  app.use('/api', createCdsEventsRouter());
+  app.use('/api', createCdsEventsRouter({
+    stateService: deps.stateService,
+    authDisabled: authMode === 'disabled' && !publicTicketSsoConfig(resolveSsoConfig()).enabled,
+    canNotifySession: async req => {
+      if (authMode === 'disabled' && !publicTicketSsoConfig(resolveSsoConfig()).enabled) return true;
+      const connectedAccountId = verifiedHumanAccountId(req);
+      if (!connectedAccountId) return false;
+      const local = readBrowserCookie(req.headers.cookie, sessionCookieName(GH_SESSION_COOKIE, hostSessionCookies));
+      const current = local ? await authService?.validateSession(local, { renew: false }) : null;
+      const initial = (req as express.Request & { cdsUser?: CdsUser }).cdsUser;
+      if (current?.user.id === connectedAccountId &&
+          current.user.isSystemOwner === initial?.isSystemOwner &&
+          Boolean(current.user.isAdministrator) === Boolean(initial?.isAdministrator)) return true;
+      if (systemAccount?.id === connectedAccountId && verifyHumanSessionToken(
+        readBrowserCookie(req.headers.cookie, sessionCookieName(LEGACY_SESSION_COOKIE, hostSessionCookies)),
+        cdsUser!, browserPassword(), sessionTtlMs,
+      )) return true;
+      const sso = connectedAccountId.startsWith('sso:') ? ticketSsoSession(req, ticketSsoSessionStore, hostSessionCookies) : null;
+      return Boolean(sso && `sso:${sso.identity.subject}` === connectedAccountId);
+    },
+  }));
 
   // 2026-05-28: 运维控制台 — 取代"需要 SSH 上服务器"的运维操作。
   // 提供 nginx reload / 配置 dump / shell 等高级操作的 UI 一键执行入口。

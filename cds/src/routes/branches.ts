@@ -10,6 +10,7 @@ import { createPreviewAddressRouter } from './preview-address.js';
 import { computePublishedBranchWebEntries, publicPreviewHost } from '../services/branch-web-entrypoints.js';
 import { preserveServingRuntime, runtimeRef } from '../services/service-runtime.js';
 import { buildCdsSkillManifest, copyCdsSkillSource } from '../services/cds-skill-manifest.js';
+import { CDS_SKILL_KEYS } from '../shared/agent-setup.js';
 import { recoverBranchRuntime } from '../services/branch-runtime-recovery.js';
 import { prepareServiceReplacement, commitServiceReplacements, preserveReplacementNames, reserveServiceReplacements, replacementLaunchEntry } from '../services/service-replacement.js';
 import { deploymentPhaseBudget, type SourceStartAdmission } from '../services/deployment-phase-budget.js';
@@ -43,9 +44,13 @@ import { worktreePathActivity, WorktreeClaimHeldError } from '../services/worktr
 import { captureDeploymentInput, deploymentInputBranch, type DeploymentInputSnapshot } from '../services/deployment-input.js';
 import { appendEnvironmentAudit, freezeEnvironmentAudit } from '../services/environment-audit.js';
 import { admittedArtifactProfile, artifactInspectionContext, verifyArtifactAdmission, type ArtifactAdmission } from '../services/artifact-admission.js';
+import { ArtifactVerificationAttempt, artifactVerificationMonitorEnabled } from '../services/artifact-verification-probe.js';
 import { resolveArtifactCommitIdentity } from '../services/artifact-commit-identity.js';
 import { refreshArtifactWaiters, registerArtifactWaitRefresher, requestArtifactWaitRefresh } from '../services/artifact-admission-wait.js';
+import { ARTIFACT_STALL_FAILURE, ARTIFACT_STALL_STOP_MS, artifactVerificationStalledSince, isArtifactVerifierWait } from '../services/artifact-verification-stall.js';
+import { diagnoseCiImage, mapArtifactProducer } from '../services/ci-image-diagnosis.js';
 import { ContainerStopUnconfirmedError, resolveEffectiveProfile, resolveDeployReadinessFloorSeconds, applyDeployReadinessFloor } from '../services/container.js';
+import { dockerRuntimeResourceFlags } from '../services/runtime-resource-limits.js';
 import { diskGuard } from '../services/disk-guard.js';
 import { createJanitorObservationRouter } from './janitor-observation.js';
 import { createSelfUpdateCheckpoint, prepareDetachedCdsRestart } from '../services/self-update-handoff.js';
@@ -54,7 +59,7 @@ import { shellQuote } from '../services/sidecar/sidecar-deployer.js';
 import { isCommitShaLike } from '../services/release-commit-clock.js';
 import {
   drainInFlightDeploys, beginSelfUpdateDrain, endSelfUpdateDrain, collectDrainableRuns,
-  DRAIN_GATE_MAX_HOLD_MS, resolveSelfUpdateDrainTimeoutMs, SelfUpdateRestartBlockedError,
+  DRAIN_GATE_MAX_HOLD_MS, resolveSelfUpdateDrainTimeoutMs, SelfUpdateRestartBlockedError, SELF_UPDATE_SAFE_WINDOW_MS,
   type DrainableRun, type DrainableReleaseRunSource,
 } from '../services/deploy-drain.js';
 import { classifyDeployRuntime, computeServiceDrift, applyDefaultDeployModesToBranch, branchUsesPrebuiltMode, assertValidDefaultDeployModes, InvalidDefaultDeployModeError } from '../services/deploy-runtime.js';
@@ -2060,6 +2065,7 @@ export interface RouterDeps {
   managedProjectService?: ManagedProjectService;
   /** 同一createServer的维护写者与状态投影；直接router消费者独立构造。 */
   selfMaintenanceRuntime?: SelfMaintenanceRuntime;
+  revalidateSelfUpdate?: (req: Request) => Promise<boolean>;
 }
 
 export function shouldSkipFencedDeployCleanupForNewerRuntime(
@@ -2528,15 +2534,16 @@ export function createBranchRouter(deps: RouterDeps): Router {
     toSha?: string;
     source: string;
     timeoutMs?: number;
+    waitForIdleWindow?: boolean;
+    onFirstWait?: () => Promise<void>;
     ownerActive?: () => boolean;
     isQueuedPreserved?: (id: string) => boolean;
     onProgress?: (status: 'running' | 'done' | 'warning', title: string) => void;
   }): Promise<void> {
     const timeoutMs = context.timeoutMs ?? resolveSelfUpdateDrainTimeoutMs({});
-    // Close admission before observing work, including when the wait limit is 0.
     const holdMs = Math.max(DRAIN_GATE_MAX_HOLD_MS, timeoutMs + 60_000);
-    const ownerActive = context.ownerActive;
-    beginSelfUpdateDrain(Date.now(), holdMs, ownerActive);
+    const closeAdmission = () => beginSelfUpdateDrain(Date.now(), holdMs, context.ownerActive);
+    if (!context.waitForIdleWindow) closeAdmission();
     const drainSince = Date.now();
     let lastProgressAt = -Infinity;
     const outcome = await drainInFlightDeploys({
@@ -2553,6 +2560,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
       now: () => Date.now(),
       sleep: (ms) => new Promise((r) => { setTimeout(r, ms).unref?.(); }),
       timeoutMs,
+      onIdle: closeAdmission,
       onWait: (pending, waitedMs) => {
         const state = {
           source: context.source,
@@ -2561,11 +2569,18 @@ export function createBranchRouter(deps: RouterDeps): Router {
           waitedMs,
           timeoutMs,
           pendingRuns: pending.map((r) => r.id),
+          blockers: [...new Set(pending.map(run => {
+            const branch = run.branchId ? stateService.getBranch(run.branchId) : undefined;
+            const project = branch && stateService.getProject(branch.projectId || 'default');
+            return branch ? [project?.name, branch.branch].filter(Boolean).join(' / ') : run.id;
+          }))].slice(0, 3),
         };
         setRestartWait(state);
         if (waitedMs - lastProgressAt >= 10_000) {
+          const first = lastProgressAt === -Infinity;
           lastProgressAt = waitedMs;
           context.onProgress?.('running', describeRestartWait(state));
+          if (first) return context.onFirstWait?.();
         }
       },
     });
@@ -2580,7 +2595,6 @@ export function createBranchRouter(deps: RouterDeps): Router {
       context.onProgress?.('warning', error.message);
       throw error;
     }
-    beginSelfUpdateDrain(Date.now(), holdMs, ownerActive);
     setRestartWait({ source: context.source, phase: 'flushing', since: drainSince, waitedMs: outcome.waitedMs, timeoutMs, pendingRuns: [] });
     context.onProgress?.('done', outcome.skipped ? '没有在途操作，可安全更新' : '在途操作已全部结束，可安全更新');
   }
@@ -3178,7 +3192,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
   }
 
   async function inspectArtifactInput(entry: BranchEntry, input: DeploymentInputSnapshot, profileId: string | null | undefined,
-    assertCurrent: () => void, explicitTarget?: string): Promise<ArtifactAdmission> {
+    assertCurrent: () => void, explicitTarget?: string, measurement?: ArtifactVerificationAttempt): Promise<ArtifactAdmission> {
     const profiles = input.profiles.filter(profile => !profileId || profile.id === profileId)
       .map(profile => resolveEffectiveProfile(profile, deploymentInputBranch(input, entry)));
     const target = input.artifactAdmission!.targetCommitSha;
@@ -3190,14 +3204,19 @@ export function createBranchRouter(deps: RouterDeps): Router {
         || !stateService.getProject(projectId) || stateService.getProjectRepoRoot(current.projectId, config.repoRoot) !== repoRoot
         || input.artifactAdmission?.targetCommitSha !== target) throw new BranchOperationSupersededError('', entry.id, 'artifact-input-owner');
     };
-    const context = artifactInspectionContext(shell, worktreeService, repoRoot, assertOwner), compare = context.isComponentUnchangedSince;
+    const context = artifactInspectionContext(shell, worktreeService, repoRoot, assertOwner, undefined, measurement);
+    const compare = context.isComponentUnchangedSince;
+    const retry = input.artifactAdmission?.checkedAt ? { profileId: input.artifactAdmission.profileIds?.[0] } : undefined;
     // 当前单服务入口执行于本机；整分支按其实际派发执行器核验，不借Master架构冒充。
     const executor = profileId ? null : resolveDeployTarget(entry, explicitTarget);
-    if (!executor) return { ...await containerService.inspectDeploymentArtifacts(profiles, target, assertOwner, context), executorId: 'local' };
+    measurement?.onExecutor(executor?.id || 'local', profiles.filter(profile => profile.prebuiltImage && !profile.managedBuild && !profile.localArtifact).length);
+    if (!executor) return { ...await containerService.inspectDeploymentArtifacts(profiles, target, assertOwner,
+      { ...context, retry, previousArtifacts: input.artifactAdmission?.executorId === 'local' ? input.artifactAdmission.artifacts : [] }), executorId: 'local' };
     assertCurrent();
     const response = await fetch(`http://${executor.host}:${executor.port}/exec/artifact-preflight`, {
       method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Executor-Token': config.executorToken || '' },
-      body: JSON.stringify({ profiles, commitSha: target, owner: { branchId: entry.id, branchName, projectId }, remainingMs: context.remainingMs() }),
+      body: JSON.stringify({ profiles, commitSha: target, owner: { branchId: entry.id, branchName, projectId },
+        remainingMs: context.remainingMs(), retry, measure: measurement ? true : undefined }),
       signal: AbortSignal.timeout(context.remainingMs()),
     });
     context.remainingMs();
@@ -3214,25 +3233,120 @@ export function createBranchRouter(deps: RouterDeps): Router {
         chunks.push(Buffer.from(value));
       }
     } finally { await reader.cancel().catch(() => {}); }
-    const result = JSON.parse(Buffer.concat(chunks, bytes).toString('utf8')) as ArtifactAdmission;
+    const responseBody = JSON.parse(Buffer.concat(chunks, bytes).toString('utf8')) as (ArtifactAdmission & { probe?: unknown }) | null;
     context.remainingMs();
-    if (!result || result.targetCommitSha !== target || !['ready', 'waiting'].includes(result.state) || !Array.isArray(result.artifacts)) {
+    if (!responseBody || responseBody.targetCommitSha !== target || !['ready', 'waiting'].includes(responseBody.state) || !Array.isArray(responseBody.artifacts)) {
       return { state: 'waiting', targetCommitSha: target, checkedAt: new Date().toISOString(),
         reason: 'verification-unavailable', artifacts: [], executorId: executor.id };
     }
+    const { probe, ...result } = responseBody;
+    measurement?.useRemoteProbe(probe);
     if (result.state === 'ready' && !await verifyArtifactAdmission(profiles, target, result, compare, () => { context.remainingMs(); })) {
       return { state: 'waiting', targetCommitSha: target, checkedAt: new Date().toISOString(),
         reason: 'verification-unavailable', artifacts: [], executorId: executor.id };
     }
-    return { ...result, executorId: executor.id };
+    return { ...result, artifacts: result.state === 'ready' ? result.artifacts : [], executorId: executor.id };
   }
 
   if (branchOperationCoordinator) registerArtifactWaitRefresher(branchOperationCoordinator, async () => {
     const ready = await refreshArtifactWaiters({ coordinator: branchOperationCoordinator, containerService,
-      getBranch: id => stateService.getBranch(id), inspect: (pending, input, entry, assertCurrent) =>
-        inspectArtifactInput(entry, input, pending.request.profileId, assertCurrent),
+      getBranch: id => stateService.getBranch(id), inspect: async (pending, input, entry, assertCurrent) => {
+        const monitoredRun = artifactVerificationMonitorEnabled()
+          ? deploymentRunService?.getForOperation(pending.operationId, pending.generation) : undefined;
+        const measurement = monitoredRun && new ArtifactVerificationAttempt(Boolean(input.artifactAdmission?.checkedAt));
+        let result: ArtifactAdmission | undefined;
+        try {
+          result = await inspectArtifactInput(entry, input, pending.request.profileId, assertCurrent, undefined, measurement)
+            .catch((): ArtifactAdmission => {
+              assertCurrent();
+              return { ...input.artifactAdmission!, state: 'waiting', checkedAt: new Date().toISOString(), reason: 'verification-unavailable' };
+            });
+        } finally {
+          if (monitoredRun && measurement) {
+            const log = measurement.record(serverEventLogStore, monitoredRun, pending.request, result);
+            if (result && deploymentRunService?.get(monitoredRun.id)?.status === 'queued') {
+              try {
+                deploymentRunService.append(monitoredRun.id, {
+                  phase: 'artifact-check', status: 'queued', level: log.level, message: log.message,
+                  detail: { ...log.details, profileIds: result.profileIds },
+                });
+              } catch { /* A diagnostic event cannot reject the deployment. */ }
+            }
+          }
+        }
+        if (result.state !== 'waiting' || !deploymentRunService) return result;
+        const run = deploymentRunService.getForOperation(pending.operationId, pending.generation);
+        if (!run || run.status !== 'queued' || run.commitSha?.toLowerCase() !== result.targetCommitSha) return result;
+        assertCurrent();
+        await deploymentRunService.checkpointArtifactWait(run, result).catch(() => {
+          try { deploymentRunService.append(run.id, { phase: 'artifact-check', status: 'queued', level: 'warn',
+            message: '镜像核验进度保存失败，重启后可能需要重新核验' }); } catch { /* The owner may have changed. */ }
+        });
+        assertCurrent();
+        const stalledSince = artifactVerificationStalledSince(run);
+        const previousRoles = new Set(input.artifactAdmission!.artifacts.flatMap(artifact => artifact.profileIds));
+        const advanced = result.artifacts.some(artifact => artifact.profileIds.some(profileId => !previousRoles.has(profileId)));
+        if (!advanced && isArtifactVerifierWait(result.reason) && stalledSince !== undefined && Date.now() - stalledSince >= ARTIFACT_STALL_STOP_MS) {
+          await finishWait(ARTIFACT_STALL_FAILURE, 'cds', '执行器镜像核验持续无进展，已结束本次部署等待',
+            '在系统事件查看最后卡住的服务、宿主预留、拉取回执和各阶段耗时。', []);
+          return result;
+        }
+        const project = stateService.getProject(run.projectId);
+        const repository = project?.githubRepoFullName || '';
+        const installationId = entry.githubInstallationId || project?.githubInstallationId;
+        const waitedMs = Date.now() - Date.parse(run.startedAt);
+        const waitLimitMs = 6 * 60 * 60_000;
+        let unresolvedCi = false;
+        if (result.reason === 'missing' && result.profileIds?.length && serverEventLogStore && repository) {
+          const captured = deploymentInputBranch(input, entry);
+          const profile = input.profiles.find(profile => result.profileIds!.includes(profile.id));
+          const image = profile ? resolveEffectiveProfile(profile, captured).dockerImage : '';
+          const artifactProducer = mapArtifactProducer(repository, image || '', result.targetCommitSha);
+          if (artifactProducer) {
+            const branch = entry.branch;
+            const diagnosis = await diagnoseCiImage({
+              repository, branch, targetSha: result.targetCommitSha, projectId: run.projectId, branchId: run.branchId,
+              authorization: async () => {
+                const token = githubApp && installationId
+                  ? await githubApp.getInstallationToken(installationId)
+                  : stateService.getGithubDeviceAuth(project?.githubCredentialUserId)?.token;
+                return token ? `Bearer ${token}` : '';
+              },
+              waitedMs, timeoutMs: waitLimitMs, audit: serverEventLogStore, requestId: run.id, artifactProducer,
+            }).catch(() => undefined);
+            assertCurrent();
+            if (entry.branch !== branch || stateService.getProject(run.projectId)?.githubRepoFullName !== repository
+              || (entry.githubInstallationId || stateService.getProject(run.projectId)?.githubInstallationId) !== installationId) return result;
+            const ci = diagnosis?.ciDiagnosis;
+            if (ci && diagnosis?.ciWorkflowRunUrl
+              && ['startup_failed', 'build_failed', 'cancelled', 'build_timed_out'].includes(ci.code)) {
+              await finishWait(`upstream.ci.${ci.code}`, 'external', ci.title, ci.message, [diagnosis.ciWorkflowRunUrl]);
+              return result;
+            }
+            unresolvedCi = ci?.code === 'unknown' || !ci;
+          }
+        }
+        if (waitedMs >= waitLimitMs) {
+          const summary = unresolvedCi ? '等待部署产物超时，GitHub 构建状态未确认' : '等待部署产物超时';
+          await finishWait('deployment.artifact_wait_timeout', 'unknown', summary, '请先查看构建和镜像状态，确认产物可用后重新部署。', []);
+        }
+        return result;
+
+        async function finishWait(code: string, owner: 'external' | 'unknown' | 'cds', summary: string,
+          suggestedAction: string, evidenceRefs: string[]): Promise<void> {
+          assertCurrent();
+          if (!run || run.status !== 'queued') return;
+          deploymentRunService!.fail(run.id, { code, owner, retryable: true, phase: 'artifact-wait-ended',
+            summary, evidenceRefs, suggestedAction });
+          branchOperationCoordinator!.finishArtifactWait(pending, code);
+          await stateService.flushDeploymentRun(run.id);
+          branchEvents.emitEvent({ type: 'branch.updated', payload: { branchId: run.branchId, projectId: run.projectId, patch: {}, ts: nowIso() } });
+        }
+      },
       onChecked: (pending, previous, result) => {
+        const verifiedProfileIds = result.artifacts.flatMap(artifact => artifact.profileIds);
         if (previous.state === result.state && previous.reason === result.reason
+          && previous.artifacts.flatMap(artifact => artifact.profileIds).join(',') === verifiedProfileIds.join(',')
           && previous.profileIds?.join(',') === result.profileIds?.join(',')) return;
         const run = deploymentRunService?.getForOperation(pending.operationId, pending.generation);
         if (!run || run.status !== 'queued') return;
@@ -3250,7 +3364,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
         deploymentRunService!.append(run.id, { phase, status: 'queued', level: 'info',
           message: result.state === 'ready' ? '全部必需产物核验通过，等待部署资格与执行槽'
             : messages[result.reason!] || '产物核验暂不可用，等待重试；旧服务继续保留',
-          detail: { reason: result.reason, profileIds: result.profileIds, targetCommitSha: result.targetCommitSha } });
+          detail: { reason: result.reason, profileIds: result.profileIds, verifiedProfileIds, targetCommitSha: result.targetCommitSha } });
       } });
     for (const pending of ready) dispatchPendingWebhookDeploy(pending);
   });
@@ -4626,7 +4740,17 @@ export function createBranchRouter(deps: RouterDeps): Router {
    * extraProfiles、漏了 profileOverrides）。状态层保持明文供 deploy 直读。
    */
   function branchForView<T extends BranchEntry>(branch: T): T {
-    return maskBranchExtraProfilesEnv({ ...branch, ...branchVersionFacts(branch, branch.currentVersionId ? stateService.getDeploymentVersion(branch.currentVersionId) : undefined) });
+    const run = branch.lastDeploymentRunId ? deploymentRunService?.get(branch.lastDeploymentRunId) : undefined;
+    const failure = run?.failure;
+    const target = branch.pinnedCommit || branch.githubCommitSha || branch.ciTargetSha;
+    const lastDeploymentCiFailure = run?.status === 'failed' && run.branchId === branch.id
+      && run.projectId === (branch.projectId || 'default') && run.commitSha
+      && (!target || run.commitSha.toLowerCase() === target.toLowerCase())
+      && failure?.owner === 'external' && failure.code.startsWith('upstream.ci.')
+      ? { title: failure.summary, message: failure.suggestedAction, actionUrl: failure.evidenceRefs[0], checkedAt: run.updatedAt }
+      : null;
+    return maskBranchExtraProfilesEnv({ ...branch, lastDeploymentCiFailure,
+      ...branchVersionFacts(branch, branch.currentVersionId ? stateService.getDeploymentVersion(branch.currentVersionId) : undefined) });
   }
 
   function isSqlInitInfra(service: InfraService): boolean {
@@ -5165,13 +5289,20 @@ export function createBranchRouter(deps: RouterDeps): Router {
 
   router.get('/remote-branches', async (req, res) => {
     try {
-      const projectId = resolveProjectIdParam(req.query.project);
+      const projectKey = (req as { cdsProjectKey?: { projectId: string } }).cdsProjectKey;
+      const projectId = resolveProjectIdParam(req.query.project) ?? projectKey?.projectId;
+      const denied = assertProjectAccess(req as Parameters<typeof assertProjectAccess>[0], projectId);
+      if (denied) { res.status(denied.status).json(denied.body); return; }
+      const project = projectId ? stateService.getProject(projectId) : null;
+      if (projectKey && !project?.repoPath && !project?.legacyFlag) {
+        res.status(409).json({ error: 'project_repository_unavailable', message: '该项目尚未绑定可读取的 Git 仓库' });
+        return;
+      }
       const noFetch = req.query.nofetch === 'true' || req.query.nofetch === '1';
       const forceFetch = req.query.force === 'true' || req.query.force === '1';
       const repoRoot = projectId
         ? stateService.getProjectRepoRoot(projectId, config.repoRoot)
         : config.repoRoot;
-      const project = projectId ? stateService.getProject(projectId) : null;
 
       const now = Date.now();
       const lastFetchedAt = remoteFetchCache.get(repoRoot) || 0;
@@ -5264,7 +5395,9 @@ export function createBranchRouter(deps: RouterDeps): Router {
   // server-authority rule: client disconnect does NOT cancel any backend
   // work; only the listener handle is detached.
   router.get('/branches/stream', (req, res) => {
-    const projectFilter = resolveProjectIdParam(req.query.project);
+    const projectFilter = resolveProjectIdParam(req.query.project) ?? (req as { cdsProjectKey?: { projectId: string } }).cdsProjectKey?.projectId ?? null;
+    const denied = assertProjectAccess(req as Parameters<typeof assertProjectAccess>[0], projectFilter ?? undefined);
+    if (denied) { res.status(denied.status).json(denied.body); return; }
 
     res.writeHead(200, {
       'Content-Type': 'text/event-stream',
@@ -5683,7 +5816,10 @@ export function createBranchRouter(deps: RouterDeps): Router {
     // 显式 docker 对账（写状态）走真实路径，永不缓存/去重。
     const live = req.query.live === 'true' || req.query.live === '1';
     // P4 Part 3b: optional ?project=<id> filter（缺省=全部，与历史一致）。
-    const projectFilter = resolveProjectIdParam(req.query.project);
+    const projectKey = (req as { cdsProjectKey?: { projectId: string } }).cdsProjectKey;
+    const projectFilter = resolveProjectIdParam(req.query.project) ?? projectKey?.projectId ?? null;
+    const denied = assertProjectAccess(req as Parameters<typeof assertProjectAccess>[0], projectFilter ?? undefined);
+    if (denied) { res.status(denied.status).json(denied.body); return; }
     let result: BranchesListResult;
     if (live || req.query.fresh === '1' || BRANCHES_CACHE_TTL_MS === 0) {
       result = await computeBranchesListPayload({ projectFilter, live, requestId });
@@ -5706,14 +5842,15 @@ export function createBranchRouter(deps: RouterDeps): Router {
     res.setHeader('Server-Timing', Object.entries(result.timings)
       .map(([name, duration]) => `${name};dur=${duration}`)
       .join(', '));
-    if (isScopedHuman(req)) {
+    if (isScopedHuman(req) || projectKey) {
       const payload = result.payload as { branches: BranchEntry[]; defaultBranch?: string; capacity?: unknown };
       res.json({
         ...payload,
         branches: payload.branches.filter(b => canHumanAccessProject(req, stateService, b.projectId || 'default')).map(b => branchForHumanView(req, b)),
         // Global capacity/default branch describe projects this user may not see.
         capacity: undefined,
-        defaultBranch: projectFilter ? stateService.getDefaultBranchFor(projectFilter) : undefined,
+        defaultBranch: projectKey ? stateService.getProject(projectKey.projectId)?.defaultBranch ?? null
+          : projectFilter ? stateService.getDefaultBranchFor(projectFilter) : undefined,
       });
       return;
     }
@@ -6283,7 +6420,10 @@ export function createBranchRouter(deps: RouterDeps): Router {
   });
 
   router.post('/branches/cleanup-orphan-containers', async (req, res) => {
-    const projectFilter = resolveProjectIdParam(req.query.project);
+    const { projectFilter, mismatch } = assertScopedSweep(
+      req as Parameters<typeof assertScopedSweep>[0], resolveProjectIdParam(req.query.project),
+    );
+    if (mismatch) { res.status(mismatch.status).json(mismatch.body); return; }
     const dryRun = req.query.dryRun === '1' || req.query.dryRun === 'true';
     const includeStopped = req.query.includeStopped === '1' || req.query.includeStopped === 'true';
     const requestId = String((req as any).cdsRequestId || req.headers['x-cds-request-id'] || '').trim() || null;
@@ -6311,10 +6451,8 @@ export function createBranchRouter(deps: RouterDeps): Router {
       if (!includeStopped && !container.running) continue;
       const branch = stateService.getBranch(container.branchId);
       const projectIdFromNetwork = projectIdForDockerNetwork(container.network);
-      if (projectFilter) {
-        const inferredProjectMatch = !branch && projectIdFromNetwork === projectFilter;
-        if (!inferredProjectMatch && (branch?.projectId || 'default') !== projectFilter) continue;
-      }
+      const owner = branch ? branch.projectId || 'default' : projectIdFromNetwork;
+      if (projectFilter && owner !== projectFilter) continue;
       candidates.push({
         branchId: container.branchId,
         profileId: container.profileId,
@@ -6488,8 +6626,9 @@ export function createBranchRouter(deps: RouterDeps): Router {
 
       // P4 Part 3b: if the Dashboard passes projectId in the body, stamp
       // it on the new branch so project-scoped list queries can find it.
-      // Missing value → defaults to 'default' in addBranch().
-      const effectiveProjectId = projectId && typeof projectId === 'string' ? projectId : 'default';
+      // A project key supplies the owning project when its caller omits it.
+      const projectKey = (req as { cdsProjectKey?: { projectId: string } }).cdsProjectKey;
+      const effectiveProjectId = projectId && typeof projectId === 'string' ? projectId : projectKey?.projectId || 'default';
       // Enforce: a project-scoped Agent Key may only touch its own project.
       const akMismatch = assertProjectAccess(req as any, effectiveProjectId);
       if (akMismatch) {
@@ -6642,6 +6781,11 @@ export function createBranchRouter(deps: RouterDeps): Router {
       const needsSource = deploymentNeedsSourceCheckout(mergeBranchProfiles(
         stateService.getBuildProfilesForProject(effectiveProjectId), entry,
       ).map(profile => resolveEffectiveProfile(profile, entry)));
+      if (projectKey && targetProject.agentKeyCollaboration && !targetProject.legacyFlag && !targetProject.repoPath
+        && (needsSource || expectedCommit)) {
+        res.status(409).json({ error: 'project_repository_unavailable', message: '该项目尚未绑定可读取的 Git 仓库' });
+        return;
+      }
       await worktreePathActivity.withClaim([worktreePath, WorktreeService.deploymentSourceRootFor(worktreePath)], async () => {
         if (needsSource) {
           await shell.exec(`mkdir -p "${path.posix.dirname(worktreePath)}"`);
@@ -13072,7 +13216,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
   function metadataOnlyGitRepository(entry: BranchEntry): string | undefined {
     try { fs.lstatSync(entry.worktreePath); return undefined; }
     catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
-    return stateService.getProjectRepoRoot(entry.projectId || 'default', config.repoRoot);
+    return stateService.getProjectSourceRoot(entry.projectId || 'default', config.repoRoot);
   }
 
   // ── Pull latest code ──
@@ -14032,7 +14176,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
           : `分支: \`${entry.branch}\`\n阶段: 准备独立部署源码`,
         force: true,
       });
-      const deploymentRepoRoot = stateService.getProjectRepoRoot(entry.projectId || 'default', config.repoRoot);
+      const deploymentRepoRoot = stateService.getProjectSourceRoot(entry.projectId || 'default', config.repoRoot) ?? entry.worktreePath;
       // Reject known-invalid declarations before any full source snapshot is allocated.
       // Runtime preflight still revalidates native identity and current references.
       for (const profile of profiles) assertProfileStorageBoundary(resolveEffectiveProfile(profile, inputBranch()), entry.worktreePath);
@@ -15495,7 +15639,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
       // Pull latest code
       logEvent({ step: 'pull', status: 'running', title: '正在拉取最新代码...', timestamp: new Date().toISOString() });
       const deployProject = entry.projectId ? stateService.getProject(entry.projectId) : undefined;
-      const deploymentRepoRoot = stateService.getProjectRepoRoot(entry.projectId || 'default', config.repoRoot);
+      const deploymentRepoRoot = stateService.getProjectSourceRoot(entry.projectId || 'default', config.repoRoot) ?? entry.worktreePath;
       assertProfileStorageBoundary(resolveEffectiveProfile(profile, inputBranch()), entry.worktreePath);
       let pullResult = isSyntheticCdsManagedRuntimeBranch(entry, deployProject)
         ? { head: entry.githubCommitSha || 'cds-managed-runtime', skipped: true, reason: 'synthetic-cds-managed-runtime' }
@@ -16785,9 +16929,12 @@ export function createBranchRouter(deps: RouterDeps): Router {
       res.status(404).json({ error: `分支 "${id}" 不存在` });
       return;
     }
-    // per-project：写入 entry 所属项目的 defaultBranch；同步刷新 legacy
-    // state.defaultBranch 兼容老 fallback。projectId 缺失时退回旧行为。
-    if (entry.projectId) {
+    const projectKey = (req as { cdsProjectKey?: { projectId: string } }).cdsProjectKey;
+    const denied = assertProjectAccess(req as Parameters<typeof assertProjectAccess>[0], entry.projectId || 'default');
+    if (denied) { res.status(denied.status).json(denied.body); return; }
+    if (projectKey) {
+      stateService.setProjectDefaultBranch(projectKey.projectId, id, { seedGlobal: false });
+    } else if (entry.projectId) {
       stateService.setProjectDefaultBranch(entry.projectId, id);
     } else {
       stateService.setDefaultBranch(id);
@@ -17196,6 +17343,21 @@ export function createBranchRouter(deps: RouterDeps): Router {
         return Object.keys(out).length > 0 ? out : undefined;
       })();
 
+      const prevOverride = stateService.getBranchProfileOverride(id, profileId);
+      const enforceRuntime = resolveEffectiveProfile(profile, entry).resources?.enforceRuntime;
+      const requestedResources = body.resources && typeof body.resources === 'object' && !Array.isArray(body.resources)
+        ? body.resources as BuildProfileOverride['resources'] : undefined;
+      let resources = requestedResources ?? (prevOverride?.resources?.enforceRuntime != null ? prevOverride.resources : undefined);
+      if (requestedResources && enforceRuntime != null && requestedResources.enforceRuntime == null) {
+        resources = { ...requestedResources, enforceRuntime };
+      }
+      try {
+        dockerRuntimeResourceFlags(resources);
+      } catch (error) {
+        res.status(400).json({ error: (error as Error).message });
+        return;
+      }
+
       const override = {
         dockerImage: typeof body.dockerImage === 'string' ? body.dockerImage : undefined,
         command: typeof body.command === 'string' ? body.command : undefined,
@@ -17204,7 +17366,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
         env: envOverride,
         pathPrefixes: Array.isArray(body.pathPrefixes) ? body.pathPrefixes as string[] : undefined,
         dependsOn: Array.isArray(body.dependsOn) ? body.dependsOn.map(value => (value as string).trim()) : undefined,
-        resources: body.resources && typeof body.resources === 'object' && !Array.isArray(body.resources) ? body.resources as { memoryMB?: number; cpus?: number } : undefined,
+        resources,
         activeDeployMode: typeof body.activeDeployMode === 'string' ? body.activeDeployMode : undefined,
         startupSignal: typeof body.startupSignal === 'string' ? body.startupSignal : undefined,
         readinessProbe,
@@ -17219,7 +17381,6 @@ export function createBranchRouter(deps: RouterDeps): Router {
       // 抹掉，下一次 forwarder 刷新时路由消失（Codex review 第七轮 P1）。
       // 这两个字段没有任何客户端用「省略」表达清空（要清由 web-entry-config 显式写），
       // 所以请求体没提就从已存的覆盖里原样带过来，不管它的人不许毁它。
-      const prevOverride = stateService.getBranchProfileOverride(id, profileId);
       const preserved: Pick<BuildProfileOverride, 'subdomain' | 'webEntry' | 'dependsOn'> = {
         ...(body.dependsOn === undefined && prevOverride?.dependsOn != null
           ? { dependsOn: prevOverride.dependsOn } : {}),
@@ -19271,7 +19432,9 @@ export function createBranchRouter(deps: RouterDeps): Router {
 
   router.get('/build-profiles', (req, res) => {
     // P4 Part 3b: optional ?project=<id> filter.
-    const projectFilter = typeof req.query.project === 'string' ? req.query.project : null;
+    const projectFilter = resolveProjectIdParam(req.query.project) ?? (req as { cdsProjectKey?: { projectId: string } }).cdsProjectKey?.projectId;
+    const denied = assertProjectAccess(req as Parameters<typeof assertProjectAccess>[0], projectFilter);
+    if (denied) { res.status(denied.status).json(denied.body); return; }
     const source = projectFilter
       ? stateService.getBuildProfilesForProject(projectFilter)
       : stateService.getBuildProfiles();
@@ -19465,7 +19628,8 @@ export function createBranchRouter(deps: RouterDeps): Router {
       // of POST /cleanup-cross-project-services scoped to this single
       // profileId so the UI doesn't keep displaying a dead service.
       const removedProfileId = req.params.id;
-      const allBranches = Object.values(stateService.getState().branches || {});
+      const allBranches = Object.values(stateService.getState().branches || {})
+        .filter(branch => !assertProjectAccess(req as Parameters<typeof assertProjectAccess>[0], branch.projectId || 'default'));
       const skippedBusy: Array<{ branchId: string; profileId: string; reason: string }> = [];
       const requestId = String((req as any).cdsRequestId || req.headers['x-cds-request-id'] || '').trim() || null;
       const actor = resolveActorFromRequest(req);
@@ -19646,10 +19810,19 @@ export function createBranchRouter(deps: RouterDeps): Router {
         return () => true;
       })();
 
+      const projectKey = (req as { cdsProjectKey?: { projectId: string } }).cdsProjectKey;
+      const sharedProjectId = projectKey && stateService.getProject(projectKey.projectId)?.agentKeyCollaboration
+        ? projectKey.projectId : undefined;
       const allProfiles = stateService.getBuildProfiles();
       const targets = Array.isArray(profileIds) && profileIds.length > 0
         ? allProfiles.filter(p => profileIds.includes(p.id))
-        : allProfiles.filter(p => matchPattern(p.dockerImage || ''));
+        : allProfiles.filter(p => (!sharedProjectId || sharedProjectId === (p.projectId || 'default')) && matchPattern(p.dockerImage || ''));
+      if (sharedProjectId) {
+        for (const target of targets) {
+          const denied = assertProjectAccess(req as Parameters<typeof assertProjectAccess>[0], target.projectId || 'default');
+          if (denied) { res.status(denied.status).json(denied.body); return; }
+        }
+      }
 
       if (targets.length === 0) {
         res.status(400).json({ error: '没有匹配的 profile，请检查 filter / profileIds' });
@@ -20129,12 +20302,10 @@ export function createBranchRouter(deps: RouterDeps): Router {
       return;
     }
 
-    // Use the project's actual repo root so stack detection looks at
-    // the right tree. Legacy projects (no per-project repoPath) fall
-    // back to config.repoRoot via getProjectRepoRoot.
-    const projectRepoRoot = stateService.getProjectRepoRoot(projectId, config.repoRoot);
-    const adminDir = path.join(projectRepoRoot, 'prd-admin');
-    const pm = fs.existsSync(adminDir) ? detectPackageManager(adminDir) : 'npm';
+    // Detect the package manager in this project's checkout when available.
+    const projectRepoRoot = stateService.getProjectSourceRoot(projectId, config.repoRoot);
+    const adminDir = projectRepoRoot && path.join(projectRepoRoot, 'prd-admin');
+    const pm = adminDir && fs.existsSync(adminDir) ? detectPackageManager(adminDir) : 'npm';
     const nodeCmd = nodeProfileCommands(pm);
 
     // Look up the project up-front — we need the slug both for the
@@ -20158,10 +20329,10 @@ export function createBranchRouter(deps: RouterDeps): Router {
     // across all projects, so reading from it would let one project's compose
     // file silently contaminate a different project's build profiles.
     let composeYaml: string | null = null;
-    const composeCandidates: string[] = [
+    const composeCandidates = projectRepoRoot ? [
       path.join(projectRepoRoot, 'cds-compose.yaml'),
       path.join(projectRepoRoot, 'cds-compose.yml'),
-    ];
+    ] : [];
     // De-duplicate paths (projectRepoRoot may equal config.repoRoot for legacy)
     const seen = new Set<string>();
     for (const composePath of composeCandidates) {
@@ -20294,11 +20465,15 @@ export function createBranchRouter(deps: RouterDeps): Router {
     // 用作 meta 时才需要剥。
     const raw = req.query.scope;
     const queryScope = typeof raw === 'string' ? raw.trim() : '';
-    if (queryScope) return { scope: queryScope, fromBody: false };
     const bodyScope = req.body && typeof req.body === 'object' && typeof (req.body as Record<string, unknown>).scope === 'string'
       ? ((req.body as Record<string, string>).scope).trim()
       : '';
-    return { scope: bodyScope || '_global', fromBody: !!bodyScope };
+    const key = (req as Parameters<typeof assertProjectAccess>[0]).cdsProjectKey;
+    const sharedProjectId = key && stateService.getProject(key.projectId)?.agentKeyCollaboration ? key.projectId : undefined;
+    const supplied = queryScope || bodyScope || sharedProjectId || '_global';
+    const project = stateService.getProject(supplied);
+    const scope = project && (!stateService.getBranch(supplied) || key?.projectId === project.id) ? project.id : supplied;
+    return { scope, fromBody: !queryScope && !!bodyScope };
   }
 
   function resolveScope(req: import('express').Request): string {
@@ -20319,7 +20494,15 @@ export function createBranchRouter(deps: RouterDeps): Router {
     // matching scope, or human cookie session) sees plaintext. Everyone else
     // gets `***[masked]***` — UI keeps rendering "X env vars configured" but
     // no machine credential walks away with the secret material.
-    const projKey = (req as any).cdsProjectKey as { projectId: string } | undefined;
+    const projKey = (req as Parameters<typeof assertProjectAccess>[0]).cdsProjectKey;
+    const shared = projKey && stateService.getProject(projKey.projectId)?.agentKeyCollaboration;
+    if (shared) {
+      if (scope === '_all') {
+        res.status(403).json({ error: 'global_env_forbidden', message: '这把凭据只能读取本项目的配置' });
+        return;
+      }
+      if (!allowEnvironmentScope(req, res, scope)) return;
+    }
     const humanOwner = isHumanSystemOwner(req);
     const maskValues = (env: Record<string, string>): Record<string, string> => {
       const out: Record<string, string> = {};
@@ -20358,14 +20541,14 @@ export function createBranchRouter(deps: RouterDeps): Router {
     const env = ownerOkFor(scope) ? rawEnv : maskValues(rawEnv);
     if (scope !== '_global') {
       const project = stateService.getProject(scope);
-      if (project) {
+      if (project?.id === scope) {
         const envMeta = stateService.getEnvMeta(scope);
         const missingRequiredEnvKeys = stateService.getMissingRequiredEnvKeys(scope);
         const rawGlobal = stateService.getCustomEnvScope('_global');
         // _global plaintext only when caller owns _global (i.e. cookie auth);
         // a project-scoped cdsp_ key sees its own project plaintext but
         // global stays masked (consistent with reveal/customEnv P1 model).
-        const globalEnv = ownerOkFor('_global') ? rawGlobal : maskValues(rawGlobal);
+        const globalEnv = shared ? {} : ownerOkFor('_global') ? rawGlobal : maskValues(rawGlobal);
         res.json({ env, scope, envMeta, missingRequiredEnvKeys, globalEnv });
         return;
       }
@@ -20430,13 +20613,17 @@ export function createBranchRouter(deps: RouterDeps): Router {
     const stamped = req as Request & Parameters<typeof assertProjectAccess>[0];
     if (scope === '_global') {
       if (stamped.cdsProjectKey || (stamped.cdsAccess && stamped.cdsAccess.access.projects !== 'all')) {
-        res.status(403).json({ error: 'global_env_forbidden', message: '这把凭据无权修改全局配置' });
+        res.status(403).json({ error: 'global_env_forbidden', message: '这把凭据无权访问全局配置' });
         return false;
       }
       return true;
     }
     const project = stateService.getProject(scope);
-    const branch = project ? undefined : stateService.getBranch(scope);
+    const branch = stateService.getBranch(scope);
+    if (project && branch && project.id !== (branch.projectId || 'default')) {
+      res.status(409).json({ error: 'ambiguous_env_scope', message: '此环境变量范围不唯一，请使用项目编号或分支详情页。' });
+      return false;
+    }
     const projectId = project?.id ?? (branch ? branch.projectId || 'default' : undefined);
     if (!projectId || !stateService.getProject(projectId) || project?.mirror || branch?.mirror) {
       res.status(404).json({ error: 'env_scope_not_found', message: '没有可操作的配置范围' });
@@ -20471,6 +20658,10 @@ export function createBranchRouter(deps: RouterDeps): Router {
     const env: Record<string, string> = {};
     for (const [k, v] of Object.entries(rawBody)) {
       if (k === 'scope' && fromBody) continue;
+      if (Object.hasOwn(Object.prototype, k) || typeof v !== 'string') {
+        res.status(400).json({ error: 'invalid_environment_variable', message: '环境变量须使用有效名称和字符串值' });
+        return;
+      }
       env[k] = v;
     }
     const previous = stateService.getCustomEnvScope(scope);
@@ -20488,15 +20679,15 @@ export function createBranchRouter(deps: RouterDeps): Router {
     }
     appendEnvironmentAudit(stateService, req, scope, 'bulk-replace', previous, env);
     stateService.save();
-    syncCdsConfig();
+    if (scope === '_global') syncCdsConfig();
     res.json({ message: '环境变量已更新', env, scope });
   });
 
   router.put('/env/:key', (req, res) => {
     const { key } = req.params;
     const { value } = req.body as { value?: string };
-    if (value === undefined) {
-      res.status(400).json({ error: '值不能为空' });
+    if (Object.hasOwn(Object.prototype, key) || typeof value !== 'string') {
+      res.status(400).json({ error: 'invalid_environment_variable', message: '环境变量须使用有效名称和字符串值' });
       return;
     }
     const scope = resolveScope(req);
@@ -20516,7 +20707,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
     }
     appendEnvironmentAudit(stateService, req, scope, 'set', previous, stateService.getCustomEnvScope(scope), [key]);
     stateService.save();
-    syncCdsConfig();
+    if (scope === '_global') syncCdsConfig();
     res.json({ message: `Set ${key}`, scope });
   });
 
@@ -20535,7 +20726,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
     //(典型场景:用户删了一个泄漏的 SMTP 密码,下次 webhook 自动建分支又把它注回去)
     if (scope !== '_global' && stateService.getProject(scope)) {
       const current = stateService.getDefaultEnv(scope);
-      if (key in current) {
+      if (Object.hasOwn(current, key)) {
         delete current[key];
         stateService.setDefaultEnv(scope, current);
       }
@@ -20568,21 +20759,22 @@ export function createBranchRouter(deps: RouterDeps): Router {
   // dryRun=true 只返回 plan 不改 state；false 则按 plan 真改 + save。
   router.post('/env/categorize', (req, res) => {
     const body = (req.body || {}) as { targetProjectId?: string; dryRun?: boolean };
-    const targetProjectId = (body.targetProjectId || '').trim();
+    const projectSelector = (body.targetProjectId || '').trim();
     const dryRun = body.dryRun === true;
-    if (!targetProjectId) {
+    if (!projectSelector) {
       res.status(400).json({ error: '缺少 targetProjectId（移到哪个项目）' });
       return;
     }
-    if (targetProjectId === '_global' || targetProjectId === '_all') {
+    if (projectSelector === '_global' || projectSelector === '_all') {
       res.status(400).json({ error: 'targetProjectId 不能是 _global 或 _all' });
       return;
     }
-    const targetProject = stateService.getProject(targetProjectId);
+    const targetProject = stateService.getProject(projectSelector);
     if (!targetProject) {
-      res.status(404).json({ error: `项目 "${targetProjectId}" 不存在` });
+      res.status(404).json({ error: `项目 "${projectSelector}" 不存在` });
       return;
     }
+    const targetProjectId = targetProject.id;
 
     const globalEnv = stateService.getCustomEnvScope('_global');
     const projectEnv = stateService.getCustomEnvScope(targetProjectId);
@@ -20731,7 +20923,8 @@ export function createBranchRouter(deps: RouterDeps): Router {
   // ── Config (read-only) ──
 
   router.get('/config', async (req, res) => {
-    if (isScopedHuman(req)) {
+    const projectKey = (req as { cdsProjectKey?: { projectId: string } }).cdsProjectKey;
+    if (isScopedHuman(req) || projectKey && stateService.getProject(projectKey.projectId)?.agentKeyCollaboration) {
       res.json({ workerPort: config.workerPort, mainDomain: config.mainDomain,
         previewDomain: config.previewDomain || config.rootDomains?.[0] });
       return;
@@ -21734,7 +21927,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
 
   router.get('/infra', async (req, res) => {
     // P4 Part 3b: optional ?project=<id> filter.
-    const projectFilter = typeof req.query.project === 'string' ? req.query.project : null;
+    const projectFilter = infraCollaborationProject(req) ?? (typeof req.query.project === 'string' ? req.query.project : null);
     const live = req.query.live === 'true' || req.query.live === '1';
     const services = projectFilter
       ? stateService.getInfraServicesForProject(projectFilter)
@@ -21801,7 +21994,14 @@ export function createBranchRouter(deps: RouterDeps): Router {
    * returns null so the caller can 400 with a clear "which project?"
    * message instead of silently operating on the wrong one.
    */
+  function infraCollaborationProject(req: Request): string | undefined {
+    const key = (req as Parameters<typeof assertProjectAccess>[0]).cdsProjectKey;
+    return key && stateService.getProject(key.projectId)?.agentKeyCollaboration ? key.projectId : undefined;
+  }
+
   function resolveInfraProject(req: Request, id: string): { projectId: string } | { ambiguous: string[] } | null {
+    const sharedProject = infraCollaborationProject(req);
+    if (sharedProject) return { projectId: sharedProject };
     const q = typeof req.query.project === 'string' ? req.query.project : null;
     if (q) return { projectId: q };
     const all = stateService.getInfraServices().filter(s => s.id === id);
@@ -21915,7 +22115,7 @@ router.post('/branches/:id/storage/provision',async(req,res)=>{
         return;
       }
       const queryProject = typeof req.query.project === 'string' ? req.query.project : null;
-      const projectId = body.projectId || queryProject || 'default';
+      const projectId = body.projectId || infraCollaborationProject(req) || queryProject || 'default';
       const targetProject = stateService.getProject(projectId);
       if (!targetProject) {
         res.status(400).json({ error: `未知项目: ${projectId}` });
@@ -22052,6 +22252,14 @@ router.post('/branches/:id/storage/provision',async(req,res)=>{
       {
         const m = assertProjectAccess(req as any, resolved.projectId);
         if (m) { res.status(m.status).json(m.body); return; }
+      }
+      if (infraCollaborationProject(req)) {
+        const existing = stateService.getInfraServiceForProjectAndId(resolved.projectId, req.params.id);
+        if (!existing) { res.status(404).json({ error: 'infra_not_found' }); return; }
+        if ((['id', 'projectId', 'containerName'] as const).some(key => updates[key] !== undefined && updates[key] !== existing[key])) {
+          res.status(403).json({ error: 'infra_identity_immutable', message: '基础设施更新必须保留其项目和容器归属' });
+          return;
+        }
       }
       stateService.updateInfraService(req.params.id, updates, resolved.projectId);
       stateService.save();
@@ -22192,7 +22400,8 @@ router.post('/branches/:id/storage/provision',async(req,res)=>{
 
   router.get('/infra/:id/health', async (req, res) => {
     const { id } = req.params;
-    const service = stateService.getInfraService(id);
+    const sharedProject = infraCollaborationProject(req);
+    const service = sharedProject ? stateService.getInfraServiceForProjectAndId(sharedProject, id) : stateService.getInfraService(id);
     if (!service) {
       res.status(404).json({ error: `基础设施服务 "${id}" 不存在` });
       return;
@@ -22831,9 +23040,9 @@ router.post('/branches/:id/storage/provision',async(req,res)=>{
       const packDir = path.join(tmpDir, packName);
 
       // 要打包的技能列表
-      const skillsToCopy: string[] = useLegacy
+      const skillsToCopy: readonly string[] = useLegacy
         ? ['cds-project-scan']
-        : ['cds', 'cds-project-scan', 'cds-deploy-pipeline', 'cds-release', 'preview-url'];
+        : CDS_SKILL_KEYS;
 
       let copiedCount = 0;
       for (const skillName of skillsToCopy) {
@@ -22859,12 +23068,12 @@ router.post('/branches/:id/storage/provision',async(req,res)=>{
         ? `# CDS 部署技能包 (legacy: cds-project-scan)\n\n将 \`skills/cds-project-scan/\` 复制到当前 Agent 支持的项目级技能目录。\n`
         : `# CDS 技能包（全套，共 ${copiedCount} 个技能）
 
-包含：cds（主技能）、cds-project-scan（扫描）、cds-deploy-pipeline（部署流水线）、cds-release（正式发布）、preview-url（真实预览地址）。
+包含 cds（主技能）、cds-design（设计发布）、cds-build（设计实施）、cds-project-scan（扫描）、cds-deploy-pipeline（部署流水线）、cds-release（正式发布）和 preview-url（真实预览地址）。
 覆盖 CDS 全生命周期：扫描项目 → Agent 鉴权 → 部署 → 就绪检测 → 分层冒烟 → 真实预览地址 → 故障诊断 → 正式发布与回滚。
 
 ## 安装
 
-解压后，将 \`skills/\` 下的五个目录复制到当前项目的 Agent Skills 目录；缺少任一目录即视为接入未完成：
+解压后，将 \`skills/\` 下的完整技能目录复制到当前项目的 Agent Skills 目录；缺少任一目录即视为接入未完成：
 
 | Agent | 项目级目录 |
 |------|-----------|
@@ -22906,6 +23115,8 @@ python3 <项目技能目录>/cds/cli/cdscli.py connect --host https://<cds-host>
 | 文件 | 何时看 |
 |------|--------|
 | \`skills/cds/SKILL.md\` | 主入口 |
+| \`skills/cds-design/SKILL.md\` | 设计发布与修订 |
+| \`skills/cds-build/SKILL.md\` | 按获准稿件版本实施 |
 | \`skills/cds/reference/api.md\` | 需要 curl 直调 API |
 | \`skills/cds/reference/auth.md\` | 401 / 403 排查 |
 | \`skills/cds/reference/scan.md\` | 扫描规则 & compose YAML 契约 |
@@ -25108,6 +25319,8 @@ python3 <项目技能目录>/cds/cli/cdscli.py connect --host https://<cds-host>
     };
     const forceMode = force === true;
     const restartDrainTimeoutMs = resolveSelfUpdateDrainTimeoutMs(req.body);
+    const safeWindowMs = Math.min(SELF_UPDATE_SAFE_WINDOW_MS,
+      resolveSelfUpdateDrainTimeoutMs(req.body, process.env, SELF_UPDATE_SAFE_WINDOW_MS));
 
     initSSE(res);
     // 2026-05-07 actor 真名修复(用户反馈"七八轮还是 actor: unknown"):
@@ -25184,6 +25397,9 @@ python3 <项目技能目录>/cds/cli/cdscli.py connect --host https://<cds-host>
     const timingRecorder = createSelfUpdateTimingRecorder(startedAt);
     let transitionMode: string | undefined;
     let acceptedTransitionReason: string | undefined;
+    let requestedTargetSha = '';
+    let requestedBaseSha: string | undefined;
+    const targetUnconfirmed = new Error('无法核对等待开始时的远端版本。');
     let checkpoint: Awaited<ReturnType<typeof createSelfUpdateCheckpoint>> | undefined, keepUpdate = false;
     const rollbackCheckpoint = async (): Promise<void> => {
       maintenanceComplete = false;
@@ -25292,16 +25508,36 @@ python3 <项目技能目录>/cds/cli/cdscli.py connect --host https://<cds-host>
     };
 
     try {
+      const repoRoot = config.repoRoot;
+      if (!branch || !isSafeGitRef(branch)) {
+        const message = branch
+          ? `分支名 ${branch.slice(0, 80)} 含不安全字符，已拒绝执行。`
+          : '无法确认目标分支，请选择有效的分支后重新更新。';
+        send('checkout', 'error', message);
+        failWith('checkout', { message });
+        return;
+      }
+      const selectedBranch = branch;
       const drainStartedAt = Date.now();
       selfMaintenance.setPhase(maintenanceOwner, 'drain');
       await drainDeploysBeforeSelfUpdateRestart({
-        trigger: 'manual', branch: branch || '', source: 'api.self-update', timeoutMs: restartDrainTimeoutMs,
+        trigger: 'manual', branch: selectedBranch, source: 'api.self-update',
+        timeoutMs: safeWindowMs, waitForIdleWindow: true,
         ownerActive: () => selfMaintenance.observe()?.id === maintenanceOwner.id,
         isQueuedPreserved: id => Boolean(branchOperationCoordinator && deploymentRunService?.canPreserveQueuedRun(id, branchOperationCoordinator)),
         onProgress: (status, title) => send('drain-deploys', status, title),
+        onFirstWait: async () => {
+          requestedBaseSha = (await shell.exec('git rev-parse HEAD', { cwd: repoRoot })).stdout.trim().toLowerCase();
+          requestedTargetSha = await worktreeService.resolveLatestRemoteHead(
+            repoRoot, selectedBranch, AbortSignal.timeout(Math.ceil(safeWindowMs)),
+          ).catch(() => { throw targetUnconfirmed; });
+        },
       });
       timingRecorder.merge({ drainMs: Date.now() - drainStartedAt });
-      const repoRoot = config.repoRoot;
+      if (requestedBaseSha !== undefined && deps.revalidateSelfUpdate && !await deps.revalidateSelfUpdate(req)) {
+        failWith('gate', { code: 'self_update_authorization_expired', message: '本次更新的授权已到期或被撤销。请重新登录或取得授权后，再发起 CDS 更新。' });
+        return;
+      }
 
       // Step 1: fetch latest
       send('fetch', 'running', '正在拉取远程更新...');
@@ -25320,17 +25556,6 @@ python3 <项目技能目录>/cds/cli/cdscli.py connect --host https://<cds-host>
 
       // Step 2: switch branch if specified
       if (branch) {
-        // Defense-in-depth: even though /api/self-update sits behind
-        // cookie/AI-key auth, an authenticated user supplying
-        // `branch='main; rm -rf /'` would otherwise run arbitrary
-        // commands. Reject shell-unsafe refs before they reach
-        // `shell.exec()`.
-        if (!isSafeGitRef(branch)) {
-          send('checkout', 'error', `拒绝不安全分支名: ${branch.slice(0, 80)}`);
-          failWith('checkout', { message: `分支名 ${branch.slice(0, 80)} 含不安全字符，已拒绝执行。` });
-          return;
-        }
-
         // 在 checkout/reset 之前完成版本继承门禁。旧技能仍可执行同 SHA 或
         // 快进更新；只有会丢掉当前控制面提交的非快进切换，才要求明确声明
         // release/rollback、当前 SHA 和原因。
@@ -25353,6 +25578,10 @@ python3 <项目技能目录>/cds/cli/cdscli.py connect --host https://<cds-host>
           const message = '无法解析当前或目标 CDS 的完整提交 SHA，已在切换代码前停止。';
           send('transition-guard', 'error', message);
           failWith('gate', { code: 'invalid_transition_sha', message });
+          return;
+        }
+        if (requestedTargetSha && (currentFullSha.toLowerCase() !== requestedBaseSha || targetFullSha.toLowerCase() !== requestedTargetSha)) {
+          failWith('gate', { code: 'self_update_target_changed', message: '等待期间当前版本或目标版本已变化。请刷新 CDS 更新页面后重新确认。' });
           return;
         }
         const ancestorResult = await shell.exec(
@@ -25381,6 +25610,7 @@ python3 <项目技能目录>/cds/cli/cdscli.py connect --host https://<cds-host>
           });
           return;
         }
+        requestedTargetSha = targetFullSha;
         transitionMode = transition.mode;
         acceptedTransitionReason = transition.reason;
         send(
@@ -25539,6 +25769,10 @@ python3 <项目技能目录>/cds/cli/cdscli.py connect --host https://<cds-host>
         return;
       }
       const newFullHead = (await shell.exec('git rev-parse HEAD', { cwd: repoRoot })).stdout.trim();
+      if (requestedTargetSha && newFullHead !== requestedTargetSha) {
+        failWith('gate', { code: 'self_update_target_changed', message: '目标版本已变化。请刷新 CDS 更新页面后重新确认。' });
+        return;
+      }
       const newHead = newFullHead.slice(0, 8);
       send('pull', 'done', `已对齐到 origin/${targetBranch} @ ${newHead}`);
 
@@ -25919,6 +26153,10 @@ python3 <项目技能目录>/cds/cli/cdscli.py connect --host https://<cds-host>
       // argument) leave a forensic trail. Without this, the whole CDS cluster
       // goes dark with no clue why.
     } catch (err) {
+      if (err === targetUnconfirmed) {
+        failWith('gate', { code: 'self_update_target_unconfirmed', message: targetUnconfirmed.message });
+        return;
+      }
       if (err instanceof SelfUpdateRestartBlockedError) {
         failWith('restart-drain', { code: err.code, message: err.message,
           raw: err.remaining.join(', '), extra: { pendingRuns: err.remaining, waitedMs: err.waitedMs } });

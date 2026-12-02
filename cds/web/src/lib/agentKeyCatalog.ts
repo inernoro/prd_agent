@@ -8,21 +8,16 @@
  * 详情三处都调用它，所以用户签发前读到的内容，就是签发后记录里写的内容。
  */
 
+import type { ProjectAgentKeyPermissions } from '../../../src/shared/project-agent-key';
+
 export type AgentKeyScope = 'project' | 'all' | 'create';
-export type AgentKeyPermission =
-  | 'full'
-  | 'planning-read'
-  | 'planning-propose'
-  | 'design-read'
-  | 'design-feedback'
-  | 'design-publish';
 export type AgentKeyExpiry = 'never' | 'fixed' | 'sliding';
 
 export type AgentKeySource =
-  | { type: 'user'; via: 'console'; actor?: string }
+  | { type: 'user'; via: 'console' | 'session'; actor?: string }
   | {
     type: 'agent';
-    via: 'machine-api' | 'access-request' | 'self-service' | 'device-recovery' | 'project-create' | 'user-credential';
+    via: 'machine-api' | 'access-request' | 'self-service' | 'device-recovery' | 'project-create' | 'user-credential' | 'unspecified';
     agentName?: string;
     approvedBy?: string;
     requestId?: string;
@@ -45,8 +40,11 @@ export interface AgentKeyAccessView {
   scope: AgentKeyScope;
   projects: Array<{ id: string; name: string; missing?: true }>;
   canCreateProjects: boolean;
-  permission: AgentKeyPermission;
+  /** 三类权限各自独立，可组合；范围是「只能创建新项目」时为空。 */
+  grants: ProjectAgentKeyPermissions;
   legacyFullAccess?: true;
+  /** 项目开了凭据共享，本项目任何一把 Key 都不受 grants 限制。 */
+  shared?: true;
   oneTime?: true;
 }
 
@@ -75,31 +73,26 @@ export function agentKeyRowId(entry: Pick<AgentKeyCatalogEntry, 'kind' | 'projec
 export function isAgentKeyCatalogEntry(value: unknown): value is AgentKeyCatalogEntry {
   const v = value as Partial<AgentKeyCatalogEntry> | null;
   return Boolean(v && typeof v.id === 'string' && (v.kind === 'project' || v.kind === 'global')
-    && typeof v.createdAt === 'string' && v.access && Array.isArray(v.access.projects)
+    && typeof v.createdAt === 'string' && v.access && Array.isArray(v.access.projects) && v.access.grants
     && v.source && typeof v.source.type === 'string' && v.status && typeof v.status.code === 'string');
 }
 
-export const PERMISSION_OPTIONS: Array<{ value: AgentKeyPermission; label: string; detail: string }> = [
-  { value: 'full', label: '完整读写', detail: '部署与重启分支、修改构建配置和项目环境变量、管理本项目的 Agent Key' },
-  { value: 'planning-read', label: '工程规划只读', detail: '只能读取本项目的工程规划与债务' },
-  { value: 'planning-propose', label: '工程规划提案', detail: '读取工程规划，并提交待人工处理的提案' },
-  { value: 'design-read', label: '设计稿只读', detail: '只能读取本项目的私有设计稿' },
-  { value: 'design-feedback', label: '设计实施反馈', detail: '读取设计稿，并提交实施反馈' },
-  { value: 'design-publish', label: '设计稿件发布', detail: '读取设计稿，并发布经 Git 校验的稿件' },
-];
+export const PROJECT_LEVELS = { rw: '读写', admin: '项目管理员' } as const;
+export const PLANNING_LEVELS = { read: '只看', propose: '看和提案' } as const;
+export const DESIGN_LEVELS = { read: '只看', feedback: '看和反馈', publish: '看和发布' } as const;
 
-const CAN: Record<AgentKeyPermission, string[]> = {
-  full: [
-    '部署、重启、停止分支，查看部署记录与容器日志',
-    '修改构建配置与项目环境变量',
-    '为同一项目签发、吊销 Agent Key',
-  ],
-  'planning-read': ['读取工程规划与债务'],
-  'planning-propose': ['读取工程规划与债务', '提交工程规划提案（由人处理后生效）'],
-  'design-read': ['读取私有设计稿'],
-  'design-feedback': ['读取私有设计稿', '提交设计实施反馈'],
-  'design-publish': ['读取私有设计稿', '提交设计实施反馈', '发布经 Git 校验的设计稿件'],
+const PLANNING_LABEL = { read: '工程规划只读', propose: '工程规划提案' } as const;
+const DESIGN_LABEL = { read: '设计稿只读', feedback: '设计实施反馈', publish: '设计稿发布' } as const;
+const PLANNING_CAN = { read: ['查看工程规划与债务'], propose: ['查看工程规划与债务', '提交工程规划提案（由人处理后生效）'] };
+const DESIGN_CAN = {
+  read: ['查看私有设计稿'],
+  feedback: ['查看私有设计稿', '提交设计实施反馈'],
+  publish: ['查看私有设计稿', '提交设计实施反馈', '发布经 Git 校验的设计稿'],
 };
+const PROJECT_CAN = [
+  '部署、重启、停止分支，查看部署记录与容器日志',
+  '修改构建配置与项目环境变量',
+];
 
 export interface AgentKeyDescription {
   /** 一句话：拿到这把 Key 能干什么。签发前、回执都先说这句，清单按需展开。 */
@@ -137,21 +130,28 @@ export function describeExpiry(expiry: AgentKeyExpiry, expiresAt: string | undef
   return `${formatKeyDateTime(at)} 自动失效（还剩 ${days} 天）`;
 }
 
-const HEADLINE: Record<AgentKeyPermission, (project: string) => string> = {
-  full: (p) => `能部署和修改 ${p}，不能访问其他项目`,
-  'planning-read': (p) => `只能查看 ${p} 的工程规划`,
-  'planning-propose': (p) => `能查看 ${p} 的工程规划并提交提案，提案由人处理`,
-  'design-read': (p) => `只能查看 ${p} 的设计稿`,
-  'design-feedback': (p) => `能查看 ${p} 的设计稿并提交实施反馈`,
-  'design-publish': (p) => `能查看并发布 ${p} 的设计稿`,
-};
+/** 工程规划、设计两类权限的短句，拼进一句话说明。 */
+function extraPhrases({ planningAccess, designAccess }: ProjectAgentKeyPermissions): string[] {
+  return [
+    planningAccess === 'propose' ? '提交工程规划提案' : planningAccess === 'read' ? '查看工程规划' : '',
+    designAccess === 'publish' ? '发布设计稿' : designAccess === 'feedback' ? '提交设计反馈' : designAccess === 'read' ? '查看设计稿' : '',
+  ].filter(Boolean);
+}
 
 function headlineOf(access: AgentKeyAccessView): string {
   if (access.scope === 'create') return '只能创建新项目，不能访问现有项目';
   const also = access.canCreateProjects ? '，也能创建新项目' : '';
   if (access.scope === 'all') return `能部署和修改全部项目，包括以后新建的${also}`;
   if (access.projects.length === 0) return '还没选项目';
-  return `${HEADLINE[access.permission](access.projects.map((p) => p.name).join('、'))}${also}`;
+  const names = access.projects.map((p) => p.name).join('、');
+  const { projectAccess } = access.grants;
+  if (access.shared) return `能读写 ${names} 的全部内容，因为这个项目开了凭据共享${also}`;
+  if (access.legacyFullAccess) return `对 ${names} 有完整权限，包括签发和吊销它的 Key`;
+  const extras = extraPhrases(access.grants).join('、');
+  if (projectAccess) {
+    return `${projectAccess === 'admin' ? `能部署、修改和删除 ${names}，还能吊销它的 Key` : `能部署和修改 ${names}`}${extras ? `，也能${extras}` : ''}${also || '，不能访问其他项目'}`;
+  }
+  return extras ? `在 ${names} 只能${extras}` : '还没选能做什么';
 }
 
 /** 唯一说明函数：签发预览、回执、列表详情共用。 */
@@ -170,34 +170,49 @@ export function describeAgentKey(input: DescribeInput, totalProjects?: number, n
 
   const can: string[] = [];
   const cannot: string[] = [];
-  if (access.legacyFullAccess) {
+  const { projectAccess, planningAccess, designAccess } = access.grants;
+  const full = Boolean(access.legacyFullAccess || access.shared);
+  const writesProject = full || access.scope !== 'create' && Boolean(projectAccess);
+  if (access.scope === 'create') {
+    can.push('创建新项目', '每建一个项目，拿到该项目的读写 Key');
+  } else if (access.legacyFullAccess && access.scope === 'all') {
     can.push('旧版全权：读写、配置并部署全部项目，也能创建项目（签发时还没有授权范围）');
-  } else if (access.scope === 'create') {
-    can.push('创建新项目');
-    can.push('每建一个项目，拿到该项目的完整读写 Key');
   } else {
-    can.push(...CAN[access.permission]);
+    if (writesProject) can.push(...PROJECT_CAN);
+    if (access.shared) can.push('查看和修改工程规划与设计稿（项目开了凭据共享，每把 Key 都一样）');
+    else if (access.legacyFullAccess) can.push('查看和修改工程规划与设计稿', '删除这个项目，签发和吊销它的 Key（旧版完整权限）');
+    else {
+      if (projectAccess === 'admin') can.push('删除这个项目', '查看和吊销这个项目的 Key');
+      if (planningAccess) can.push(...PLANNING_CAN[planningAccess]);
+      if (designAccess) can.push(...DESIGN_CAN[designAccess]);
+    }
+    if (access.canCreateProjects || access.scope === 'all') can.push('签发和吊销项目的 Key');
     if (access.canCreateProjects) can.push('创建新项目');
   }
 
   if (access.scope === 'project' && access.projects.length > 0) cannot.push('不能访问其他项目');
   if (access.scope === 'create') cannot.push('不能读取或修改任何现有项目');
-  if (access.permission !== 'full') cannot.push('不能部署分支，不能修改构建配置或环境变量');
-  cannot.push('不能签发或吊销全局 Key');
-  if (access.permission === 'full' || access.legacyFullAccess) cannot.push('写数据库时，每次都要等系统所有者批准');
+  if (access.scope === 'project' && !writesProject) cannot.push('不能部署分支，不能修改构建配置或环境变量');
+  // 只限一个项目的新 Key 不能管理 Key；全局 Key 与旧版 Key 沿用原有能力。
+  const limitedKey = access.scope === 'project' && !access.canCreateProjects && !access.legacyFullAccess;
+  cannot.push(!limitedKey ? '不能签发或吊销全局 Key' : projectAccess === 'admin' ? '不能签发新的 Key' : '不能签发或吊销 Key');
+  if (writesProject) cannot.push('写数据库时，每次都要等系统所有者批准');
   if (access.oneTime) cannot.push('建成第一个项目后自动吊销，只能用一次');
 
-  const readOnly = access.permission === 'planning-read' || access.permission === 'design-read';
-  const submitOnly = access.permission === 'planning-propose' || access.permission === 'design-feedback';
   let risk: AgentKeyDescription['risk'];
-  if (access.scope === 'all' || access.legacyFullAccess) {
+  if (access.scope === 'all') {
     risk = { level: 'high', label: '高风险', reason: '能改动全部项目，泄露后影响整个 CDS' };
+  } else if (access.scope === 'project' && (projectAccess === 'admin' || access.legacyFullAccess)) {
+    risk = { level: 'high', label: '高风险', reason: '能删除这个项目' };
   } else if (access.scope === 'create' || access.canCreateProjects) {
     risk = { level: 'mid', label: '中风险', reason: '能创建新项目' };
-  } else if (readOnly || submitOnly) {
-    risk = { level: 'low', label: '低风险', reason: readOnly ? '只读' : '只能提交待人工处理的内容' };
+  } else if (writesProject) {
+    risk = { level: 'mid', label: '中风险', reason: '能部署并修改这个项目' };
+  } else if (designAccess === 'publish') {
+    risk = { level: 'mid', label: '中风险', reason: '能发布设计稿' };
   } else {
-    risk = { level: 'mid', label: '中风险', reason: access.permission === 'full' ? '能部署并修改这个项目' : '能发布设计稿件' };
+    const submits = planningAccess === 'propose' || designAccess === 'feedback';
+    risk = { level: 'low', label: '低风险', reason: submits ? '只能提交待人工处理的内容' : '只读' };
   }
 
   return { headline: headlineOf(access), scope, can, cannot, expiry: describeExpiry(input.expiry, input.expiresAt, now), risk };
@@ -218,7 +233,7 @@ export function sourceWho(source: AgentKeySource): string {
 
 /** 来源的一句话说明，用于搜索。 */
 export function sourceSentence(source: AgentKeySource): string {
-  if (source.type === 'user') return source.actor ? `${source.actor} 在页面签发` : '在页面签发';
+  if (source.type === 'user') return `${source.actor ? `${source.actor} ` : ''}${source.via === 'session' ? '登录后签发或批准' : '在页面签发'}`;
   if (source.type === 'agent') {
     const agent = source.agentName || 'Agent';
     switch (source.via) {
@@ -227,6 +242,7 @@ export function sourceSentence(source: AgentKeySource): string {
       case 'device-recovery': return `${agent} 设备接入，${source.approvedBy ? `${source.approvedBy} ` : ''}批准`;
       case 'project-create': return `${agent} 建项目时获得`;
       case 'user-credential': return '经用户凭据签发，具体通道未记录';
+      case 'unspecified': return `${agent} 获得，具体方式未记录`;
       default: return '通过接口签发，没有人工会话';
     }
   }
@@ -235,7 +251,10 @@ export function sourceSentence(source: AgentKeySource): string {
 
 /** 来源链：详情里逐步讲清这把 Key 是怎么来的。 */
 export function sourceSteps(source: AgentKeySource): string[] {
-  if (source.type === 'user') return [`${source.actor || '已登录用户'} 在 CDS 页面签发`];
+  if (source.type === 'user') {
+    const who = source.actor || '已登录用户';
+    return [source.via === 'session' ? `${who} 登录 CDS 后签发；是自己签发还是批准了 Agent 的申请，当时没有记录` : `${who} 在 CDS 页面签发`];
+  }
   if (source.type === 'unknown') {
     const steps = ['签发这把 Key 时没有记录来源，也不会根据名称推测。'];
     if (source.recordedAccount) steps.push(`记录里的账号字段是 ${source.recordedAccount}，但无法确认是本人签发还是批准了 Agent 申请。`);
@@ -268,6 +287,8 @@ export function sourceSteps(source: AgentKeySource): string[] {
       ];
     case 'user-credential':
       return [`经用户凭据${source.credentialId ? ` ${source.credentialId}` : ''} 签发；是自助签发还是设备接入，签发时没有记录`];
+    case 'unspecified':
+      return ['由 AI Agent 获得；是自助签发、建项目还是接口签发，当时没有记录'];
     default:
       return ['调用方没有人工登录会话（例如 bootstrap 静态 Key），通过接口签发'];
   }
@@ -296,9 +317,16 @@ export function statusText(entry: Pick<AgentKeyCatalogEntry, 'status' | 'expires
 export function accessParts(access: AgentKeyAccessView): { scope: string; permission: string } {
   if (access.scope === 'create') return { scope: '不含现有项目', permission: access.oneTime ? '只能建一个新项目' : '只能创建新项目' };
   const scope = access.scope === 'all' ? '全部项目' : access.projects.map((p) => p.name).join('、') || '未选项目';
-  if (access.legacyFullAccess) return { scope, permission: '旧版全权' };
-  const permission = PERMISSION_OPTIONS.find((p) => p.value === access.permission)?.label || '完整读写';
-  return { scope, permission: `${permission}${access.canCreateProjects ? '，可建项目' : ''}` };
+  if (access.shared) return { scope, permission: '项目内共享，全部可读写' };
+  if (access.legacyFullAccess) return { scope, permission: '旧版完整权限' };
+  const { projectAccess, planningAccess, designAccess } = access.grants;
+  const permission = [
+    projectAccess ? PROJECT_LEVELS[projectAccess] : '',
+    planningAccess ? PLANNING_LABEL[planningAccess] : '',
+    designAccess ? DESIGN_LABEL[designAccess] : '',
+    access.canCreateProjects ? '可建项目' : '',
+  ].filter(Boolean).join('、');
+  return { scope, permission: permission || '未授予任何权限' };
 }
 
 /** 搜索用的一行文字。 */

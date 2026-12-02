@@ -1,7 +1,8 @@
 export const planningPermissions = ['read', 'propose', 'write', 'approve'] as const;
 export const PLANNING_MCP_TOOLS = ['cds_planning_read', 'cds_planning_propose', 'cds_planning_record_debt'] as const;
 export type PlanningPermission = typeof planningPermissions[number];
-export type PlanningActor = { kind: 'human' | 'agent'; id: string; label: string; permissions: readonly PlanningPermission[] };
+export type PlanningActor = { kind: 'human' | 'agent'; id: string; label: string; permissions: readonly PlanningPermission[];
+  projectCollaborator?: true };
 export type PlanningIdentity = Pick<PlanningActor, 'id' | 'label'> & { kind: PlanningActor['kind'] | 'system' };
 
 export const planningSourceTypes = ['manual', 'review', 'test', 'incident', 'code', 'adr', 'import'] as const;
@@ -171,7 +172,7 @@ export type PlanningDecisionSearch = { projectId: string; total: number; items: 
 
 export type PlanningDesignLink = {
   id: string; title: string; version: number; decisionIds: string[]; frozen?: number;
-  signed?: { runId: string; pullRequest: number; commit: string };
+  signed?: { runId: string; pullRequest?: number; commit: string; target?: 'installed' };
 };
 
 export const planningStepKinds = ['task', 'decision', 'debt', 'review', 'design'] as const;
@@ -244,6 +245,9 @@ export type PlanningDebtBranch = {
 export type PlanningRelatedDebt = Pick<PlanningDebt, 'id' | 'title' | 'status' | 'outcome' | 'decisionId'> & {
   recentHits?: number; repaidAt?: string;
 };
+export type PlanningTimelineDebt = Pick<PlanningDebt, 'id' | 'title' | 'status' | 'priority' | 'owner' | 'createdAt' | 'updatedAt'
+  | 'discoveredAt' | 'dueAt' | 'reviewAt' | 'decisionId' | 'originDecisionId'> & { closedAt?: string };
+export type PlanningTimelineEvent = Pick<PlanningEvent, 'entity' | 'entityId' | 'type' | 'at' | 'note'>;
 export type PlanningBoard = PlanningCapabilities & {
   today: string;
   proposals: PlanningProposal[];
@@ -255,6 +259,7 @@ export type PlanningBoard = PlanningCapabilities & {
   pullRequests?: PlanningPullRequest[];
   debtBranches?: Record<string, PlanningDebtBranch>;
   relatedDebts?: Record<string, PlanningRelatedDebt>;
+  timeline?: { debts: PlanningTimelineDebt[]; debtEvents: PlanningTimelineEvent[] };
 };
 export const planningDebtViews = [
   'all', 'unpaid', 'review_due', 'overdue', 'open', 'deferred', 'in_progress', 'reopened', 'dup', 'pending_extinct',

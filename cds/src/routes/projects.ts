@@ -82,12 +82,14 @@ import * as nodeFs from 'node:fs';
 import * as nodePath from 'node:path';
 import * as nodeOs from 'node:os';
 import { spawn } from 'node:child_process';
-import type { IShellExecutor, Project, ProjectAgentProfile, CdsConfig, AgentKey, AgentKeyAccess, GlobalAgentKey, BuildProfile, InfraService } from '../types.js';
+import type { IShellExecutor, Project, ProjectAgentProfile, CdsConfig, AgentKey, AgentKeyAccess, BuildProfile, InfraService } from '../types.js';
+import { isAgentKeyExpiryDays, isLegacyProjectAgentKey, type ProjectAgentKeyIssuer, type ProjectAgentKeyPermissions } from '../shared/project-agent-key.js';
 import { combinedOutput } from '../types.js';
 import { workloadCgroupFlags } from '../services/workload-cgroup.js';
-import { isAuthenticatedHuman, isHumanSystemOwner, type HumanAuthContext } from '../services/human-auth.js';
-import { buildAgentKeyCatalog, parseRequestedKeyExpiry } from '../services/agent-key-catalog.js';
+import { isAuthenticatedHuman, isHumanSystemOwner, verifiedHumanAccountId, type HumanAuthContext } from '../services/human-auth.js';
+import { buildAgentKeyCatalog, deriveAgentKeySource, parseRequestedKeyExpiry } from '../services/agent-key-catalog.js';
 import { canHumanAccessProject, isScopedHuman } from '../services/human-project-access.js';
+import { dtsCredentialAllowed } from '../services/dts-access.js';
 
 type OnboardingRuntime = NonNullable<Project['onboardingRuntime']>;
 type OnboardingService = NonNullable<Project['onboardingServices']>[number];
@@ -329,16 +331,6 @@ function formatKeyPreview(plaintext: string): string {
 const bootstrapCreations = new WeakMap<StateService, Set<string>>();
 
 /**
- * 直接签发接口的来源：有人类会话是用户在页面签发，带机器凭据是 Agent 经接口签发。
- * 两样都没有（实例关闭了登录）时分不清是谁，不写来源，列表如实显示「来源未记录」。
- * 不能写成「没有人类会话就是机器」：关闭登录的实例里真人在页面签发也没有会话。
- */
-function directIssueChannel(req: unknown): Pick<AgentKey, 'issuedVia'> {
-  if (isAuthenticatedHuman(req)) return { issuedVia: 'console' };
-  return isMachineCaller(req) ? { issuedVia: 'machine-api' } : {};
-}
-
-/**
  * Mint a project-scoped `cdsp_` Agent Key and persist it under the project.
  * Plaintext layout: `cdsp_<slugHead12>_<base64url 32 bytes>`. Only the
  * sha256 is stored; the plaintext is returned once for the caller to relay.
@@ -349,9 +341,12 @@ function mintProjectAgentKey(
   stateService: StateService,
   project: Project,
   label: string,
+  issuer: ProjectAgentKeyIssuer,
   createdBy?: string,
-  restrictions: Pick<AgentKey, 'planningAccess' | 'designAccess' | 'issuedVia' | 'issuedByGlobalKeyId' | 'requesterAgentName' | 'expiresAt' | 'expiryMode'> = {},
-): { keyId: string; plaintext: string; preview: string } {
+  { issuedByAccountId = null, issuedVia, issuedByGlobalKeyId, requesterAgentName, ...permissions }: ProjectAgentKeyPermissions
+    & Pick<AgentKey, 'issuedByAccountId' | 'issuedVia' | 'issuedByGlobalKeyId' | 'requesterAgentName'> = {},
+  expiresAt?: string,
+): { keyId: string; plaintext: string; preview: string; expiresAt?: string } {
   const slugHead = project.slug.slice(0, 12).toLowerCase();
   const suffix = randomBytes(32).toString('base64url');
   const plaintext = `cdsp_${slugHead}_${suffix}`;
@@ -362,12 +357,69 @@ function mintProjectAgentKey(
     label,
     hash,
     scope: 'rw',
-    ...restrictions,
+    ...(isLegacyProjectAgentKey(permissions) ? { projectAccess: 'rw' } : permissions),
+    ...(expiresAt ? { expiresAt, expiryMode: 'fixed' } : {}),
+    issuedByAccountId,
     createdAt: new Date().toISOString(),
+    issuer,
+    ...(issuedVia ? { issuedVia } : {}),
+    ...(issuedByGlobalKeyId ? { issuedByGlobalKeyId } : {}),
+    ...(requesterAgentName ? { requesterAgentName } : {}),
     createdBy: createdBy || undefined,
   };
   stateService.addAgentKey(project.id, entry);
-  return { keyId, plaintext, preview: formatKeyPreview(plaintext) };
+  return { keyId, plaintext, preview: formatKeyPreview(plaintext), expiresAt };
+}
+
+function designApprovalReceipt(state: StateService, projectId: string, key: AgentKey) {
+  if (key.designAccess !== 'publish' || !key.designAccessRequestId) return undefined;
+  const approval = state.getAccessRequest(key.designAccessRequestId);
+  if (!approval || (approval.kind ?? 'project') !== 'project' || approval.status !== 'approved'
+    || approval.projectId !== projectId || approval.designAccess !== key.designAccess || approval.issuedKeyId !== key.id) {
+    return undefined;
+  }
+  const { id, decidedAt, deliveredAt, issuedKeyPlaintext } = approval;
+  if (!deliveredAt && !issuedKeyPlaintext) return undefined;
+  return {
+    requestId: id,
+    approvedAt: decidedAt,
+    deliveryStatus: deliveredAt ? 'delivered' : 'awaiting-collection',
+    deliveredAt,
+    usable: dtsCredentialAllowed(state, { kind: 'project-key', id: key.id }, projectId, 'design'),
+  };
+}
+
+/**
+ * 直接签发接口的签发人与通道。两样都认不出（实例关闭了登录）时不写通道，
+ * 列表如实显示「来源未记录」：关闭登录的实例里真人在页面签发也没有会话。
+ */
+function agentKeySigner(req: import('express').Request): { issuer: ProjectAgentKeyIssuer; issuedVia?: AgentKey['issuedVia']; createdBy?: string } {
+  const actor = req as typeof req & HumanAuthContext & {
+    cdsProjectKey?: unknown; cdsAccess?: unknown; cdsPrincipal?: unknown; _aiSession?: unknown; cdsLegacyMachineAuth?: true;
+  };
+  const machine = actor.cdsProjectKey || actor.cdsAccess || actor.cdsPrincipal || actor._aiSession || actor.cdsLegacyMachineAuth;
+  const account = !machine && isAuthenticatedHuman(req) ? actor.cdsUser : undefined;
+  return {
+    issuer: machine ? 'agent' : account ? 'user' : 'unknown',
+    ...(machine ? { issuedVia: 'machine-api' as const } : account ? { issuedVia: 'console' as const } : {}),
+    createdBy: account?.githubLogin || account?.login || account?.username,
+  };
+}
+
+function newestAgentKeys<T extends { createdAt: string }>(entries: T[]): T[] {
+  return [...entries].reverse().sort((a, b) => (Date.parse(b.createdAt) || 0) - (Date.parse(a.createdAt) || 0));
+}
+
+/** 有效期两种写法二选一：expiresInDays（接口与脚本用的固定档位）、expiresAt（页面选的具体时间）。都不给 = 永久。 */
+function agentKeyExpiry(body: { expiresInDays?: unknown; expiresAt?: unknown }, now: Date): { expiresAt?: string } | { error: string } {
+  if (body.expiresInDays != null && body.expiresAt != null) return { error: '固定天数和失效时间请只选一种。' };
+  if (body.expiresInDays != null) {
+    return isAgentKeyExpiryDays(body.expiresInDays)
+      ? { expiresAt: new Date(now.getTime() + body.expiresInDays * 86_400_000).toISOString() }
+      : { error: '请选择永久、1 天、7 天、30 天或 90 天。' };
+  }
+  const requested = parseRequestedKeyExpiry(body.expiresAt, now.getTime());
+  return typeof requested === 'object' ? requested : { expiresAt: requested };
 }
 
 /**
@@ -756,7 +808,7 @@ export function createProjectsRouter(deps: ProjectsRouterDeps): Router {
    * 编一份假的目录清单不行（用户会照着它填一个不存在的路径）。
    */
   function listRepoTopLevelDirs(projectId: string): string[] {
-    const root = stateService.getProjectRepoRoot(projectId, config?.repoRoot || '');
+    const root = stateService.getProjectSourceRoot(projectId, config?.repoRoot || '');
     if (!root) return [];
     try {
       return nodeFs.readdirSync(root, { withFileTypes: true })
@@ -2807,7 +2859,7 @@ export function createProjectsRouter(deps: ProjectsRouterDeps): Router {
   router.get('/projects/:id/detect-preview', (req, res) => {
     const project = stateService.getProject(req.params.id);
     if (!project) { res.status(404).json({ error: 'project_not_found' }); return; }
-    const repoRoot = stateService.getProjectRepoRoot(project.id, deps.config?.repoRoot || '');
+    const repoRoot = stateService.getProjectSourceRoot(project.id, deps.config?.repoRoot || '');
     if (!repoRoot || !nodeFs.existsSync(repoRoot)) {
       res.status(409).json({ error: 'repo_not_ready', message: '项目仓库尚未克隆完成,暂无法扫描。请等待 clone 完成后重试。' });
       return;
@@ -3424,12 +3476,15 @@ export function createProjectsRouter(deps: ProjectsRouterDeps): Router {
             stateService,
             newProject,
             `建项目时签发 ${new Date().toISOString().replace('T', ' ').slice(0, 16)}`,
-            (req as unknown as { cdsUser?: { login?: string } }).cdsUser?.login,
+            'agent',
+            undefined,
             {
+              issuedByAccountId: verifiedHumanAccountId(req) ?? creationKey?.issuedByAccountId ?? null,
               issuedVia: 'project-create',
               issuedByGlobalKeyId: callerAccess.keyId,
               ...(parentKey?.requesterAgentName ? { requesterAgentName: parentKey.requesterAgentName } : {}),
             },
+            creationKey?.oneTime ? undefined : creationKey?.expiresAt,
           );
         } catch {
           // 签发失败不阻断建项目本身:项目已建好,用户仍可去项目卡手动签 key。
@@ -3599,6 +3654,7 @@ export function createProjectsRouter(deps: ProjectsRouterDeps): Router {
       gitRepoUrl: string;
       autoSmokeEnabled: boolean;
       agentPrebuiltOnly: boolean;
+      agentKeyCollaboration: boolean;
       resourceChipDisplay: {
         icon?: boolean;
         name?: boolean;
@@ -3701,8 +3757,21 @@ export function createProjectsRouter(deps: ProjectsRouterDeps): Router {
       }
     }
 
-    const patch: Partial<Pick<Project, 'name' | 'aliasName' | 'slug' | 'description' | 'gitRepoUrl' | 'autoSmokeEnabled' | 'agentPrebuiltOnly' | 'resourceChipDisplay' | 'githubEventPolicy' | 'githubBotPushFilterEnabled' | 'defaultDeployModes' | 'autoPublishAfterMinutes' | 'autoStopAfterMinutes' | 'deployReadinessFloorSeconds' | 'inheritGlobalEnv'>> = {};
+    const patch: Partial<Pick<Project, 'name' | 'aliasName' | 'slug' | 'description' | 'gitRepoUrl' | 'autoSmokeEnabled' | 'agentPrebuiltOnly' | 'agentKeyCollaboration' | 'resourceChipDisplay' | 'githubEventPolicy' | 'githubBotPushFilterEnabled' | 'defaultDeployModes' | 'autoPublishAfterMinutes' | 'autoStopAfterMinutes' | 'deployReadinessFloorSeconds' | 'inheritGlobalEnv'>> = {};
+    if (body.agentKeyCollaboration !== undefined) {
+      const denied = assertUnscopedAdmin(req as Parameters<typeof assertUnscopedAdmin>[0]);
+      if (denied) { res.status(denied.status).json(denied.body); return; }
+      if (typeof body.agentKeyCollaboration !== 'boolean') {
+        res.status(400).json({ error: 'validation', field: 'agentKeyCollaboration', message: '项目凭据共享开关必须是布尔值' });
+        return;
+      }
+      patch.agentKeyCollaboration = body.agentKeyCollaboration;
+    }
     if (body.inheritGlobalEnv !== undefined) {
+      if (project.agentKeyCollaboration) {
+        const denied = assertUnscopedAdmin(req as Parameters<typeof assertUnscopedAdmin>[0]);
+        if (denied) { res.status(denied.status).json(denied.body); return; }
+      }
       if (typeof body.inheritGlobalEnv !== 'boolean') {
         res.status(400).json({
           error: 'validation',
@@ -3712,6 +3781,18 @@ export function createProjectsRouter(deps: ProjectsRouterDeps): Router {
         return;
       }
       patch.inheritGlobalEnv = body.inheritGlobalEnv;
+    }
+    if ((patch.agentKeyCollaboration ?? project.agentKeyCollaboration) && (patch.inheritGlobalEnv ?? project.inheritGlobalEnv)) {
+      res.status(409).json({ error: 'project_scope_conflict', message: '共享项目凭据时，请使用项目自己的环境变量。' });
+      return;
+    }
+    if (body.gitRepoUrl !== undefined && body.gitRepoUrl !== project.gitRepoUrl && project.agentKeyCollaboration) {
+      const presented = (req as { cdsProjectKey?: { keyId: string } }).cdsProjectKey;
+      const key = presented && stateService.getAgentKeys(project.id).find(entry => entry.id === presented.keyId);
+      if (presented && (!key || !key.projectAccess && !isLegacyProjectAgentKey(key))) {
+        res.status(403).json({ error: 'repository_binding_required', message: '此操作会重新绑定 CDS 的仓库连接，请使用原有仓库管理授权' });
+        return;
+      }
     }
     // PR_D.3: 合并 5 个 toggle 到 githubEventPolicy（partial patch — 仅
     // 对显式传入的 key 更新，不影响其它 key）。
@@ -4531,7 +4612,7 @@ export function createProjectsRouter(deps: ProjectsRouterDeps): Router {
   // ── Project-scoped Agent Keys ──
   //
   // POST /api/projects/:id/agent-keys — sign a new project-bound agent key
-  //   body: { label?: string }
+  //   body: { label?: string, projectAccess?, planningAccess?, designAccess? }
   //   201 { keyId, plaintext, preview }  (plaintext shown ONCE, never stored)
   //
   // GET /api/projects/:id/agent-keys — list metadata (no plaintext, no hash)
@@ -4560,10 +4641,9 @@ export function createProjectsRouter(deps: ProjectsRouterDeps): Router {
       return;
     }
 
-    const body = (req.body || {}) as { label?: string; planningAccess?: unknown; designAccess?: unknown; expiresAt?: unknown };
-    const expiry = parseRequestedKeyExpiry(body.expiresAt);
-    if (expiry && typeof expiry === 'object') {
-      return res.status(400).json({ error: 'invalid_expires_at', message: expiry.error });
+    const body = (req.body || {}) as { label?: unknown; projectAccess?: unknown; planningAccess?: unknown; designAccess?: unknown; expiresInDays?: unknown; expiresAt?: unknown };
+    if (body.projectAccess !== undefined && body.projectAccess !== 'rw' && body.projectAccess !== 'admin') {
+      return res.status(400).json({ error: 'invalid_project_access', message: '请选择项目读写或项目管理员权限。' });
     }
     if (body.planningAccess !== undefined && body.planningAccess !== 'read' && body.planningAccess !== 'propose') {
       return res.status(400).json({ error: 'invalid_planning_access', message: '请选择工程规划只读或提案权限' });
@@ -4571,13 +4651,13 @@ export function createProjectsRouter(deps: ProjectsRouterDeps): Router {
     if (body.designAccess !== undefined && body.designAccess !== 'read' && body.designAccess !== 'feedback' && body.designAccess !== 'publish') {
       return res.status(400).json({ error: 'invalid_design_access', message: '请选择设计只读、实施反馈或稿件发布权限' });
     }
-    if (body.planningAccess && body.designAccess) {
-      return res.status(400).json({ error: 'invalid_key_scope', message: '请为工程规划和设计分别签发凭据' });
-    }
-    if ((body.planningAccess || body.designAccess) && !isHumanSystemOwner(req)) {
-      return res.status(403).json({ error: 'owner_required', message: '仅 CDS 系统所有者可签发此类受限项目凭据' });
+    if ((body.projectAccess === 'admin' || body.planningAccess || body.designAccess) && !isHumanSystemOwner(req)) {
+      return res.status(403).json({ error: 'owner_required', message: '请由登录 CDS 的系统所有者签发所选权限的项目密钥。' });
     }
     const now = new Date();
+    const expiry = agentKeyExpiry(body, now);
+    if ('error' in expiry) return res.status(400).json({ error: 'invalid_key_expiry', message: expiry.error });
+    const requestedExpiry = expiry.expiresAt;
     // Label: auto-generate from timestamp when the user didn't supply one.
     const defaultLabel =
       '签发于 ' +
@@ -4586,16 +4666,22 @@ export function createProjectsRouter(deps: ProjectsRouterDeps): Router {
       ? body.label.trim().slice(0, 100)
       : defaultLabel;
 
-    const account = isAuthenticatedHuman(req) ? (req as HumanAuthContext).cdsUser : undefined;
+    const actor = req as typeof req & {
+      cdsAccess?: { keyId: string };
+      cdsProjectKey?: { keyId: string };
+    };
+    const projectParent = actor.cdsProjectKey && stateService.getAgentKeys(project.id).find(key => key.id === actor.cdsProjectKey?.keyId);
+    const globalParent = actor.cdsAccess && stateService.getGlobalAgentKeys().find(key => key.id === actor.cdsAccess?.keyId);
+    const parentExpiry = globalParent?.expiresAt ?? (projectParent?.expiryMode === 'fixed' ? projectParent.expiresAt : undefined);
+    const expiresAt = parentExpiry && (!requestedExpiry || parentExpiry < requestedExpiry) ? parentExpiry : requestedExpiry;
+    const { issuer, issuedVia, createdBy } = agentKeySigner(req);
 
-    let minted: { keyId: string; plaintext: string; preview: string };
+    let minted: ReturnType<typeof mintProjectAgentKey>;
     try {
-      minted = mintProjectAgentKey(stateService, project, label, account?.githubLogin || account?.login || account?.username, {
-        ...(body.planningAccess ? { planningAccess: body.planningAccess } : {}),
-        ...(body.designAccess ? { designAccess: body.designAccess } : {}),
-        ...directIssueChannel(req),
-        ...(expiry ? { expiresAt: expiry, expiryMode: 'fixed' as const } : {}),
-      });
+      minted = mintProjectAgentKey(stateService, project, label, issuer, createdBy, {
+        projectAccess: body.projectAccess, planningAccess: body.planningAccess, designAccess: body.designAccess,
+        issuedByAccountId: verifiedHumanAccountId(req), issuedVia,
+      }, expiresAt);
     } catch (err) {
       res.status(500).json({
         error: 'state_save_failed',
@@ -4604,7 +4690,7 @@ export function createProjectsRouter(deps: ProjectsRouterDeps): Router {
       return;
     }
 
-    res.status(201).json(minted);
+    res.status(201).set('Cache-Control', 'private, no-store').json(minted);
   });
 
   router.get('/projects/:id/agent-keys', (req, res) => {
@@ -4616,17 +4702,24 @@ export function createProjectsRouter(deps: ProjectsRouterDeps): Router {
       });
       return;
     }
-    const entries = stateService.getAgentKeys(project.id);
+    const entries = newestAgentKeys(stateService.getAgentKeys(project.id));
     res.json({
+      canIssueRestrictedPermissions: isHumanSystemOwner(req),
       keys: entries.map((e) => ({
         id: e.id,
         label: e.label,
         scope: e.scope,
+        projectAccess: e.projectAccess,
         planningAccess: e.planningAccess,
         designAccess: e.designAccess,
+        designApproval: designApprovalReceipt(stateService, project.id, e),
         createdAt: e.createdAt,
         createdBy: e.createdBy,
+        issuer: deriveAgentKeySource(e).type,
+        issuedByAccountId: e.issuedByAccountId,
         lastUsedAt: e.lastUsedAt,
+        expiresAt: e.expiresAt,
+        expiryMode: e.expiryMode,
         revokedAt: e.revokedAt,
         status: e.revokedAt ? 'revoked' : 'active',
       })),
@@ -4649,6 +4742,13 @@ export function createProjectsRouter(deps: ProjectsRouterDeps): Router {
     if (mismatch) {
       res.status(mismatch.status).json(mismatch.body);
       return;
+    }
+    const target = stateService.getAgentKeys(project.id).find(key => key.id === req.params.keyId);
+    const callerKey = (req as typeof req & {
+      cdsProjectKey?: ProjectAgentKeyPermissions;
+    }).cdsProjectKey;
+    if (target?.projectAccess === 'admin' && !isHumanSystemOwner(req) && callerKey?.projectAccess !== 'admin') {
+      return res.status(403).json({ error: 'owner_required', message: '请联系 CDS 系统所有者或项目管理员吊销这把密钥。' });
     }
     const ok = stateService.revokeAgentKey(project.id, req.params.keyId);
     if (!ok) {
@@ -4694,14 +4794,13 @@ export function createProjectsRouter(deps: ProjectsRouterDeps): Router {
     const body = (req.body || {}) as {
       label?: string;
       access?: { canCreateProjects?: unknown; projects?: unknown };
+      expiresInDays?: unknown;
       expiresAt?: unknown;
     };
-    const expiry = parseRequestedKeyExpiry(body.expiresAt);
-    if (expiry && typeof expiry === 'object') {
-      res.status(400).json({ error: 'invalid_expires_at', message: expiry.error });
-      return;
-    }
     const now = new Date();
+    const expiry = agentKeyExpiry(body, now);
+    if ('error' in expiry) return res.status(400).json({ error: 'invalid_key_expiry', message: expiry.error });
+    const { expiresAt } = expiry;
     const defaultLabel = 'Global 签发于 ' + now.toISOString().replace('T', ' ').slice(0, 16);
     const label = typeof body.label === 'string' && body.label.trim()
       ? body.label.trim().slice(0, 100)
@@ -4758,19 +4857,16 @@ export function createProjectsRouter(deps: ProjectsRouterDeps): Router {
     const hash = createHash('sha256').update(plaintext).digest('hex');
     const keyId = randomBytes(4).toString('hex');
 
-    const ghUser = isAuthenticatedHuman(req) ? (req as HumanAuthContext).cdsUser : undefined;
-
-    const entry: GlobalAgentKey = {
+    const entry = {
       id: keyId,
       label,
       hash,
       scope: 'rw' as const,
       access,
-      ...directIssueChannel(req),
-      ...(expiry ? { expiresAt: expiry } : {}),
+      ...(expiresAt ? { expiresAt } : {}),
       createdAt: now.toISOString(),
-      // 与项目 Key 签发同一取名口径：本地账号没有 login，只取 login 会让签发人留空。
-      createdBy: ghUser?.githubLogin || ghUser?.login || ghUser?.username || undefined,
+      ...agentKeySigner(req),
+      issuedByAccountId: verifiedHumanAccountId(req) ?? null,
     };
     try {
       stateService.addGlobalAgentKey(entry);
@@ -4782,11 +4878,12 @@ export function createProjectsRouter(deps: ProjectsRouterDeps): Router {
       return;
     }
 
-    res.status(201).json({
+    res.status(201).set('Cache-Control', 'private, no-store').json({
       keyId,
       plaintext,
       preview: formatKeyPreview(plaintext),
       access,
+      expiresAt,
     });
   });
 
@@ -4811,12 +4908,13 @@ export function createProjectsRouter(deps: ProjectsRouterDeps): Router {
       res.status(404).json({ error: 'project_not_found', message: `项目 ${projectId} 不存在，请从项目列表重新进入。` });
       return;
     }
-    res.json({ keys: buildAgentKeyCatalog({ state: stateService, projectId }) });
+    res.json({ canIssueRestrictedPermissions: isHumanSystemOwner(req), keys: buildAgentKeyCatalog({ state: stateService, projectId }) });
   });
 
   router.get('/global-agent-keys', (_req, res) => {
-    const entries = stateService.getGlobalAgentKeys();
+    const entries = newestAgentKeys(stateService.getGlobalAgentKeys());
     res.json({
+      canIssueRestrictedPermissions: isHumanSystemOwner(_req),
       keys: entries.map((e) => ({
         id: e.id,
         label: e.label,
@@ -4825,6 +4923,9 @@ export function createProjectsRouter(deps: ProjectsRouterDeps): Router {
         access: StateService.resolveGlobalAgentKeyAccess(e),
         createdAt: e.createdAt,
         createdBy: e.createdBy,
+        issuer: deriveAgentKeySource(e).type,
+        expiresAt: e.expiresAt,
+        issuedByAccountId: e.issuedByAccountId,
         lastUsedAt: e.lastUsedAt,
         revokedAt: e.revokedAt,
         status: e.revokedAt ? 'revoked' : 'active',

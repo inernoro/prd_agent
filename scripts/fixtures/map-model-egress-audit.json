@@ -385,6 +385,20 @@
       },
       "purpose": "既有非模型出站集成/读取与网络工厂调用；新增或改变调用须重新审计，模型协议由统一出口拒绝"
     },
+    "prd-api/src/PrdAgent.Api/Services/QuickCreationExportWorker.cs": {
+      "calls": {
+        "call:CreateClient:f2ec97d348e378734e3ca2a5": 1,
+        "call:SendAsync:bbdf7970c3292c9a0e226152": 1
+      },
+      "purpose": "固定 OpenDesign 服务的已认证成片导出路由，仅从已保存的画面包和配音合成 MP4。复用受守卫的 HTTP 工厂，单次调用结果脱敏落库。"
+    },
+    "prd-api/src/PrdAgent.Api/Services/QuickCreationNarrationService.cs": {
+      "calls": {
+        "new:ProcessStartInfo:9c54a43c8eda46f98015a704": 1,
+        "static:Process.Start:5837e3d79eaf72047c9cdc4b": 1
+      },
+      "purpose": "快速创作云端换配音使用 ffmpeg 转码已经接收的音频。固定程序名，参数通过 ArgumentList 传入，输入和输出是服务端临时文件，输入协议仅 file 和 pipe，60 秒超时终止进程树。此登记仅覆盖两个进程指纹，语音合成仍经统一模型网关。"
+    },
     "prd-api/src/PrdAgent.Api/Services/OpenDesignServiceArtifactExecutor.cs": {
       "calls": {
         "call:CreateClient:3052ddbc8eb0d0a47c730678": 1
@@ -615,12 +629,12 @@
       "calls": {
         "call:CreateClient:c938026b58555fe381e97e2d": 1,
         "call:SendAsync:0acaa6f6bc66265d3a12b02d": 5,
-        "call:SendAsync:61bcb25a64091747dedd4fb9": 1,
+        "call:SendAsync:61bcb25a64091747dedd4fb9": 2,
         "call:SendAsync:8aea20a08718131c60a92a55": 1,
         "call:SendAsync:8b667a56508c2f3c23488ed4": 1,
         "call:SendAsync:8bd167e89e1530d68e0fb552": 1
       },
-      "purpose": "阶段1统一许可运输与出口检查；新增调用仍按指纹逐项审计"
+      "purpose": "统一网关客户端运输。新增的一次请求为带调用方鉴权的只读 GET /gw/v1/model-advisory，只查本网关目录与淘汰公告，不直接访问供应商或触发推理；其他调用仍按指纹逐项审计。"
     },
     "prd-api/src/PrdAgent.Infrastructure/LlmGateway/LlmGateway.cs": {
       "calls": {

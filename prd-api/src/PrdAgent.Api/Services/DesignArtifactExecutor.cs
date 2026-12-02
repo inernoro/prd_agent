@@ -72,6 +72,57 @@ internal sealed record DesignArtifactModelSelection(string? ModelPoolId, string?
         return snapshot;
     }
 
+    internal static async Task<IReadOnlyList<DesignArtifactModelOption>> ListWebPageModelsAsync(
+        IModelResolver resolver, string operation, CancellationToken ct)
+        => (await ListWebPagePoolsAsync(resolver, WebPageCaller(operation), ct))
+            .Select(pool => new DesignArtifactModelOption(pool.Code, string.IsNullOrWhiteSpace(pool.Name) ? pool.Code : pool.Name))
+            .ToArray();
+
+    private static async Task<IReadOnlyList<AvailableModelPool>> ListWebPagePoolsAsync(
+        IModelResolver resolver, string caller, CancellationToken ct)
+    {
+        var pools = await resolver.GetAvailablePoolsAsync(caller, ModelTypes.Chat, ct);
+        return pools
+            .Where(pool => pool.ResolutionType == "LogicalModel" && !string.IsNullOrWhiteSpace(pool.Code)
+                && pool.Models.Any(model => model.SupportsNativeResponses))
+            .ToArray();
+    }
+
+    private static string WebPageCaller(string operation) => operation == DesignArtifactOperations.Edit
+        ? AppCallerRegistry.Admin.WebHosting.EditHtml
+        : AppCallerRegistry.Admin.WebHosting.GenerateHtml;
+
+    internal static async Task<DesignArtifactLlmRequestPolicy> CaptureForWebPageAsync(
+        IConfiguration configuration, IModelResolver? resolver, string? modelOptionId, string operation, CancellationToken ct,
+        string? configuredDefault = null)
+    {
+        var policy = CaptureForNewRun(configuration);
+        var selectedId = string.IsNullOrWhiteSpace(modelOptionId) ? null : modelOptionId;
+        if (resolver is null && selectedId is null && string.IsNullOrWhiteSpace(configuredDefault)) return policy;
+        if (resolver is null || selectedId is { Length: > 200 })
+            throw new DesignArtifactModelUnavailableException();
+
+        var caller = WebPageCaller(operation);
+        if (selectedId is null && !string.IsNullOrWhiteSpace(configuredDefault))
+        {
+            var route = await resolver.ResolveMetadataAsync(caller, ModelTypes.Chat, configuredDefault, ct: ct);
+            if (!route.Success || string.IsNullOrWhiteSpace(route.LogicalModelPublicId))
+                throw new DesignArtifactModelUnavailableException();
+            selectedId = route.LogicalModelPublicId;
+        }
+
+        var pools = await ListWebPagePoolsAsync(resolver, caller, ct);
+        var selected = selectedId is null
+            ? pools.FirstOrDefault(pool => pool.IsDefault)
+            : pools.FirstOrDefault(pool => pool.Code == selectedId);
+        if (selected is null) throw new DesignArtifactModelUnavailableException();
+        policy.Model = selected.Code;
+        policy.ModelPoolId = null;
+        policy.PinnedPlatformId = null;
+        policy.PinnedModelId = null;
+        return policy;
+    }
+
     internal static DesignArtifactModelSelection ForRun(DesignArtifactRun run, IConfiguration configuration)
     {
         if (run.LlmRequestPolicy is not { } snapshot) return Resolve(configuration); // legacy：只读、不回填
@@ -190,6 +241,14 @@ internal sealed record DesignArtifactModelSelection(string? ModelPoolId, string?
             body["model"] = Model;
         }
     }
+}
+
+internal sealed record DesignArtifactModelOption(string Id, string Label);
+
+internal sealed class DesignArtifactModelUnavailableException()
+    : Exception("所选模型目前无法生成网页，请重新选择模型后发送")
+{
+    public const string Code = "DESIGN_MODEL_UNAVAILABLE";
 }
 
 /// <summary>首个生产实现：通过 MAP LLM Gateway 生成或微调完整 HTML。</summary>

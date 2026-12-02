@@ -23,7 +23,11 @@ import { ConfirmAction } from '@/components/ui/confirm-action';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { ErrorBlock, LoadingBlock } from '@/pages/cds-settings/components';
 import { apiRequest, ApiError } from '@/lib/api';
+import type { ProjectAgentKeyPermissions } from '../../../../../src/shared/project-agent-key';
 import {
+  DESIGN_LEVELS,
+  PLANNING_LEVELS,
+  PROJECT_LEVELS,
   accessParts,
   accessShort,
   agentKeyEnv,
@@ -42,18 +46,17 @@ import {
   type AgentKeyAccessView,
   type AgentKeyCatalogEntry,
   type AgentKeyDescription,
-  type AgentKeyPermission,
   type DescribeInput,
   type ExpiryChoice,
 } from '@/lib/agentKeyCatalog';
 
-interface ProjectOption { id: string; name: string }
+interface ProjectOption { id: string; name: string; shared?: true }
 interface SignDraft {
   label: string;
   scope: 'project' | 'all' | 'create';
   projectId: string;
   alsoCreate: boolean;
-  permission: AgentKeyPermission;
+  grants: ProjectAgentKeyPermissions;
   expiry: ExpiryChoice;
   date: string;
 }
@@ -69,13 +72,13 @@ interface FreshKey {
 type KeysState =
   | { status: 'loading' }
   | { status: 'error'; message: string }
-  | { status: 'ok'; scope: object | null; filter: string; keys: AgentKeyCatalogEntry[]; readError: string };
+  | { status: 'ok'; scope: object | null; filter: string; canRestrict: boolean; keys: AgentKeyCatalogEntry[]; readError: string };
 type SourceFilter = 'all' | 'user' | 'agent' | 'unknown';
 type StatusFilter = 'active' | 'inactive';
 type SignWay = 'sign' | 'ask';
 
 const defaultDraft = (projectId = ''): SignDraft => ({
-  label: '', scope: 'project', projectId, alsoCreate: false, permission: 'full', expiry: 'never', date: '',
+  label: '', scope: 'project', projectId, alsoCreate: false, grants: { projectAccess: 'rw' }, expiry: 'never', date: '',
 });
 const actionClass = 'min-h-[3.25rem] text-base lg:min-h-0 lg:text-sm';
 const knownRejection = (err: unknown) => err instanceof ApiError && err.status >= 400 && err.status < 500 && err.status !== 408;
@@ -91,8 +94,9 @@ function draftAccess(draft: SignDraft, projects: ProjectOption[]): AgentKeyAcces
     scope: draft.scope,
     projects: draft.scope === 'project' && draft.projectId ? [{ id: draft.projectId, name: picked?.name || draft.projectId }] : [],
     canCreateProjects: draft.scope === 'create' || draft.alsoCreate,
-    // 全局 Key 暂不能限制操作类别；只有单项目 Key 能选受限权限。
-    permission: projectKey ? draft.permission : 'full',
+    // 全局 Key 只有项目读写；管理员、工程规划和设计权限只能给单个项目的 Key。
+    grants: projectKey ? draft.grants : draft.scope === 'create' ? {} : { projectAccess: 'rw' },
+    ...(projectKey && picked?.shared ? { shared: true as const } : {}),
   };
 }
 
@@ -102,6 +106,7 @@ function draftExpiryIso(draft: SignDraft): string | undefined | null {
 
 function draftBlocker(draft: SignDraft): string {
   if (draft.scope === 'project' && !draft.projectId) return '先选择能访问的项目';
+  if (draft.scope === 'project' && !Object.values(draft.grants).some(Boolean)) return '至少选一项能做的事';
   if (draft.expiry === 'date' && draftExpiryIso(draft) === null) return '选择失效日期，不能早于今天';
   return '';
 }
@@ -154,11 +159,11 @@ export function AccessKeysTab({ onToast }: { onToast: (message: string) => void 
     if (!preserve) setState({ status: 'loading' });
     try {
       const suffix = projectFilter ? `?project=${encodeURIComponent(projectFilter)}` : '';
-      const data = await apiRequest<{ keys: unknown[] }>(`/api/global-agent-keys/catalog${suffix}`);
+      const data = await apiRequest<{ canIssueRestrictedPermissions?: boolean; keys: unknown[] }>(`/api/global-agent-keys/catalog${suffix}`);
       if (run !== generation.current || currentScope.current !== scope) return;
       if (!Array.isArray(data.keys) || !data.keys.every(isAgentKeyCatalogEntry)) throw new Error('Key 列表格式无法识别，请刷新页面后重试');
       const keys = data.keys as AgentKeyCatalogEntry[];
-      setState({ status: 'ok', scope, filter: projectFilter, keys, readError: '' });
+      setState({ status: 'ok', scope, filter: projectFilter, canRestrict: data.canIssueRestrictedPermissions === true, keys, readError: '' });
       const unresolved = revokeUnknownRef.current.filter((id) => !keys.some((key) => agentKeyRowId(key) === id && Boolean(key.revokedAt)));
       if (revokeUnknownRef.current.length > 0 && unresolved.length === 0) setRevokeError('');
       setRevokeUnknown(unresolved);
@@ -180,10 +185,10 @@ export function AccessKeysTab({ onToast }: { onToast: (message: string) => void 
 
   useEffect(() => {
     let cancelled = false;
-    apiRequest<{ projects?: Array<{ id: string; name?: string; aliasName?: string; slug?: string }> }>('/api/projects')
+    apiRequest<{ projects?: Array<{ id: string; name?: string; aliasName?: string; slug?: string; agentKeyCollaboration?: boolean }> }>('/api/projects')
       .then((data) => {
         if (cancelled) return;
-        setProjects((data.projects || []).map((p) => ({ id: p.id, name: p.aliasName || p.name || p.slug || p.id })));
+        setProjects((data.projects || []).map((p) => ({ id: p.id, name: p.aliasName || p.name || p.slug || p.id, ...(p.agentKeyCollaboration ? { shared: true as const } : {}) })));
       })
       .catch((err) => { if (!cancelled) setProjectsError(err instanceof Error ? err.message : String(err)); });
     return () => { cancelled = true; };
@@ -224,13 +229,11 @@ export function AccessKeysTab({ onToast }: { onToast: (message: string) => void 
     try {
       let keyId: string; let plaintext: string;
       if (projectKey) {
-        const permission = draft.permission;
         const res = await apiRequest<{ keyId: string; plaintext: string }>(`/api/projects/${encodeURIComponent(draft.projectId)}/agent-keys`, {
           method: 'POST',
           body: {
             label,
-            ...(permission === 'planning-read' || permission === 'planning-propose' ? { planningAccess: permission.slice('planning-'.length) } : {}),
-            ...(permission.startsWith('design-') ? { designAccess: permission.slice('design-'.length) } : {}),
+            ...draft.grants,
             ...(expiresAt ? { expiresAt } : {}),
           },
         });
@@ -438,7 +441,7 @@ export function AccessKeysTab({ onToast }: { onToast: (message: string) => void 
             <Segmented label="授权方式" value={signWay} disabled={signing} options={[['sign', '我来签发'], ['ask', '让 Agent 申请']]} onChange={setSignWay} />
           </div>
           {signWay === 'sign'
-            ? <SignForm draft={draft} setDraft={setDraft} projects={projects} projectsError={projectsError} disabled={signing} />
+            ? <SignForm draft={draft} setDraft={setDraft} projects={projects} projectsError={projectsError} disabled={signing} canRestrict={ready?.canRestrict === true} />
             : <AskForm draft={draft} setDraft={setDraft} projects={projects} projectsError={projectsError} />}
           <div className="flex shrink-0 flex-wrap items-center justify-end gap-3 border-t border-[hsl(var(--hairline))] px-5 py-3">
             <p role={signError ? 'alert' : undefined} className={`min-w-0 flex-1 basis-40 text-sm ${signError ? 'text-destructive' : 'text-muted-foreground'}`}>{signWay === 'sign' ? signError || blocker : ''}</p>
@@ -458,14 +461,14 @@ export function AccessKeysTab({ onToast }: { onToast: (message: string) => void 
 /** 列表的列：表头与每一行共用；< lg 时每行改为两列小卡。 */
 const ROW_GRID = 'lg:grid lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)_6.5rem_8.5rem_7.5rem] lg:gap-x-4';
 
-function Segmented<T extends string>({ label, value, options, onChange, disabled }: {
-  label: string; value: T; options: Array<[T, string]>; onChange: (value: T) => void; disabled?: boolean;
+function Segmented<T extends string>({ label, value, options, onChange, disabled, locked = [] }: {
+  label: string; value: T; options: Array<[T, string]>; onChange: (value: T) => void; disabled?: boolean; locked?: string[];
 }): JSX.Element {
   return (
-    <div role="group" aria-label={label} className="inline-flex max-w-full flex-wrap gap-1 rounded-md border border-input p-1">
+    <div role="group" aria-label={label} className="inline-flex max-w-full flex-wrap justify-self-start gap-1 rounded-md border border-input p-1">
       {options.map(([option, text]) => (
-        <button key={option} type="button" aria-pressed={value === option} disabled={disabled} onClick={() => onChange(option)}
-          className={`min-h-[2.75rem] rounded px-3 text-sm disabled:opacity-60 lg:min-h-8 ${value === option ? 'bg-primary-soft font-semibold text-primary' : 'text-muted-foreground hover:text-foreground'}`}>
+        <button key={option} type="button" aria-pressed={value === option} disabled={disabled || locked.includes(option)} onClick={() => onChange(option)}
+          className={`min-h-[2.75rem] rounded px-3 text-sm disabled:opacity-50 lg:min-h-8 ${value === option ? 'bg-primary-soft font-semibold text-primary' : 'text-muted-foreground hover:text-foreground'}`}>
           {text}
         </button>
       ))}
@@ -568,16 +571,7 @@ function KeyRow({ entry, rowId, open, fresh, totalProjects, revokeUnknown, revok
 
 const SCOPE_ALL = '::all';
 const SCOPE_CREATE = '::create';
-type PermissionArea = 'full' | 'planning' | 'design';
-const PERMISSIONS: Array<{ value: AgentKeyPermission; area: PermissionArea; text: string }> = [
-  { value: 'full', area: 'full', text: '完整读写' },
-  { value: 'planning-read', area: 'planning', text: '只看' },
-  { value: 'planning-propose', area: 'planning', text: '看和提案' },
-  { value: 'design-read', area: 'design', text: '只看' },
-  { value: 'design-feedback', area: 'design', text: '看和反馈' },
-  { value: 'design-publish', area: 'design', text: '看和发布' },
-];
-const AREA_OPTIONS: Array<[PermissionArea, string]> = [['full', '完整读写'], ['planning', '仅工程规划'], ['design', '仅设计稿']];
+const levels = <T extends string>(map: Record<T, string>): Array<[T | 'none', string]> => [['none', '不给'], ...(Object.entries(map) as Array<[T, string]>)];
 const EXPIRY_OPTIONS: Array<[ExpiryChoice, string]> = [['never', '永久'], ['1', '1 天'], ['7', '7 天'], ['30', '30 天'], ['90', '90 天'], ['date', '指定日期']];
 
 interface FormProps {
@@ -593,8 +587,8 @@ function ScopeSelect({ draft, setDraft, projects, projectsError, disabled, allow
   const loading = projects === null && !projectsError;
   const value = draft.scope === 'all' ? (allowAll ? SCOPE_ALL : '') : draft.scope === 'create' ? SCOPE_CREATE : draft.projectId;
   const pick = (next: string) => setDraft((current) => {
-    if (next === SCOPE_ALL) return { ...current, scope: 'all', projectId: '', permission: 'full' };
-    if (next === SCOPE_CREATE) return { ...current, scope: 'create', projectId: '', permission: 'full', alsoCreate: false };
+    if (next === SCOPE_ALL) return { ...current, scope: 'all', projectId: '', grants: { projectAccess: 'rw' } };
+    if (next === SCOPE_CREATE) return { ...current, scope: 'create', projectId: '', grants: { projectAccess: 'rw' }, alsoCreate: false };
     return { ...current, scope: 'project', projectId: next };
   });
   return (
@@ -612,14 +606,21 @@ function ScopeSelect({ draft, setDraft, projects, projectsError, disabled, allow
   );
 }
 
-function SignForm(props: FormProps): JSX.Element {
-  const { draft, setDraft, projects, disabled } = props;
+function SignForm(props: FormProps & { canRestrict: boolean }): JSX.Element {
+  const { draft, setDraft, projects, disabled, canRestrict } = props;
   const patch = (next: Partial<SignDraft>) => setDraft((current) => ({ ...current, ...next }));
   const description = describeAgentKey(
     { access: draftAccess(draft, projects || []), ...expiryChoiceToDescribe(draft.expiry, draft.date) },
     projects?.length,
   );
-  const area = PERMISSIONS.find((item) => item.value === draft.permission)?.area || 'full';
+  const { projectAccess, planningAccess, designAccess } = draft.grants;
+  const [more, setMore] = useState(Boolean(planningAccess || designAccess));
+  const grant = <K extends keyof ProjectAgentKeyPermissions>(key: K, value: ProjectAgentKeyPermissions[K] | 'none') => setDraft((current) => {
+    const grants = { ...current.grants, [key]: value === 'none' ? undefined : value };
+    // 「也能创建新项目」签的是全局 Key，只有项目读写，不能和其他权限组合。
+    return { ...current, grants, alsoCreate: current.alsoCreate && grants.projectAccess === 'rw' && !grants.planningAccess && !grants.designAccess };
+  });
+  const canAlsoCreate = draft.scope === 'all' || (projectAccess === 'rw' && !planningAccess && !designAccess);
   const high = description.risk.level === 'high';
   const chosen = draft.scope !== 'project' || Boolean(draft.projectId);
   const legend = 'pb-2 text-sm font-medium';
@@ -632,16 +633,23 @@ function SignForm(props: FormProps): JSX.Element {
         <fieldset className="space-y-2" disabled={disabled}>
           <legend className={legend}>能做什么</legend>
           {draft.scope === 'project' ? (
-            <div className="flex flex-wrap gap-2">
-              <Segmented label="能做什么" value={area} disabled={disabled} options={AREA_OPTIONS}
-                onChange={(next) => patch({ permission: PERMISSIONS.find((item) => item.area === next)!.value, ...(next === 'full' ? {} : { alsoCreate: false }) })} />
-              {area !== 'full' ? (
-                <Segmented label="操作范围" value={draft.permission} disabled={disabled} options={PERMISSIONS.filter((item) => item.area === area).map((item): [AgentKeyPermission, string] => [item.value, item.text])}
-                  onChange={(permission) => patch({ permission })} />
-              ) : null}
+            <div className="grid justify-items-start gap-3">
+              <Segmented label="部署和配置" value={projectAccess || 'none'} disabled={disabled} locked={canRestrict ? [] : ['admin']}
+                options={[...levels(PROJECT_LEVELS).slice(1), ['none', '不能部署']]} onChange={(value) => { grant('projectAccess', value); if (value === 'none') setMore(true); }} />
+              {more ? (
+                <div className="grid gap-3 sm:grid-cols-[auto_minmax(0,1fr)] sm:items-center">
+                  <span className="text-sm">工程规划</span>
+                  <Segmented label="工程规划" value={planningAccess || 'none'} disabled={disabled} locked={canRestrict ? [] : ['read', 'propose']}
+                    options={levels(PLANNING_LEVELS)} onChange={(value) => grant('planningAccess', value)} />
+                  <span className="text-sm">设计稿</span>
+                  <Segmented label="设计稿" value={designAccess || 'none'} disabled={disabled} locked={canRestrict ? [] : ['read', 'feedback', 'publish']}
+                    options={levels(DESIGN_LEVELS)} onChange={(value) => grant('designAccess', value)} />
+                </div>
+              ) : <button type="button" className="min-h-[2.75rem] text-sm text-primary hover:underline lg:min-h-0" onClick={() => setMore(true)}>再加上工程规划或设计稿的权限</button>}
+              {canRestrict ? null : <p className="text-sm text-muted-foreground">项目管理员、工程规划和设计稿权限只能由登录的系统所有者签发。</p>}
             </div>
-          ) : <p className="text-sm">完整读写</p>}
-          {area === 'full' ? (
+          ) : <p className="text-sm">读写</p>}
+          {canAlsoCreate ? (
             <label className="flex min-h-[2.75rem] items-center gap-2 text-sm lg:min-h-0">
               <input type="checkbox" className="h-4 w-4 accent-[hsl(var(--primary))]" checked={draft.alsoCreate} onChange={(event) => patch({ alsoCreate: event.target.checked })} />
               也能创建新项目
@@ -663,7 +671,7 @@ function SignForm(props: FormProps): JSX.Element {
       {chosen ? (
         <section aria-label="这把 Key 能做什么" aria-live="polite" className={`rounded-md p-3 text-sm ${high ? 'bg-bad-soft' : 'bg-[hsl(var(--surface-sunken))]'}`}>
           <p className={`font-medium ${high ? 'text-bad' : ''}`}>{description.headline}。</p>
-          <p className="mt-1 text-muted-foreground">{description.expiry}。{high ? '泄露会影响整个 CDS，只需要一个项目时请改选那个项目。' : ''}</p>
+          <p className="mt-1 text-muted-foreground">{description.expiry}。{!high ? '' : draft.scope === 'all' ? '泄露会影响整个 CDS，只需要一个项目时请改选那个项目。' : '这把 Key 能删除项目，只交给你信任的 Agent。'}</p>
           <details className="mt-1">
             <summary className="cursor-pointer py-1 text-muted-foreground hover:text-foreground">完整权限</summary>
             <div className="pt-2"><AccessList description={description} /></div>

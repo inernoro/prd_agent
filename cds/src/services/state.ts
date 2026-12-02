@@ -1,4 +1,5 @@
 import type {StorageBinding} from '../types.js';
+import type { ProjectAgentKeyPermissions } from '../shared/project-agent-key.js';
 import {profileStorageTargetKey,profileStorageBranchIdentity,profileStorageDeclarationDigest,type ProfileStorageTarget,type ProfileStorageBinding} from "./profile-storage-provision.js";
 import {storageProvisionDigest,type StorageBirth} from './storage-provision.js';
 import {profileStoragePlan,withRuntimeTmpfs,stableStorageVolumeName,type DeploymentStoragePlan,type StorageBirthRequirements} from './deployment-storage-plan.js';
@@ -163,6 +164,7 @@ const SYSTEM_PROJECT_ID = '__system__';
  * 只在「本方法确定只改了 global rest」的 mutator 上使用。
  */
 const HINT_GLOBAL: StateSaveHint[] = [{ kind: 'global' }];
+const HINT_SELF_UPDATE_HISTORY: StateSaveHint[] = [{ kind: 'selfUpdateHistory' }];
 
 /**
  * 本 CDS 进程的代次。基础设施维护 job 的执行体只存在于进程内存里，所以「谁开的」
@@ -1503,7 +1505,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
   // ── Branch management ──
 
   getBranch(id: string): BranchEntry | undefined {
-    return this.state.branches[id];
+    return Object.hasOwn(this.state.branches, id) ? this.state.branches[id] : undefined;
   }
 
   getAllBranches(): BranchEntry[] {
@@ -1923,7 +1925,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
    * 由 migrateGlobalsToProjects() 一次性 seed, 之后 setProject* 不再写它。
    * 老 setDefaultBranch(id) 显式 API 仍然能改它（保留 legacy 调用兼容）。
    */
-  setProjectDefaultBranch(projectId: string, branchId: string | null): void {
+  setProjectDefaultBranch(projectId: string, branchId: string | null, { seedGlobal = true } = {}): void {
     const project = this.getProject(projectId);
     if (project) {
       project.defaultBranch = branchId;
@@ -1932,7 +1934,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     // 仅在 legacy state.defaultBranch 还未被 seed 过 (== null/undefined) 时
     // 把第一个真实值塞进去，给 proxy.ts 这种 single-project 时代的兜底
     // 路径一个起步值。已经有值就不动。
-    if (this.state.defaultBranch == null && branchId) {
+    if (seedGlobal && this.state.defaultBranch == null && branchId) {
       this.state.defaultBranch = branchId;
     }
   }
@@ -2103,6 +2105,18 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
   /** 仅供执行恢复读取，不通过公开 run 投影暴露。 */
   getDeploymentIntents(): PersistedDeploymentIntent[] {
     return Object.values(this.state.deploymentIntents || {});
+  }
+
+  getDeploymentIntentKeyDirectory(): string {
+    return path.dirname(this.filePath);
+  }
+
+  replaceQueuedDeploymentIntent(previous: PersistedDeploymentIntent, next: PersistedDeploymentIntent): void {
+    const id = previous.runId;
+    if (next.runId !== id || this.state.deploymentRuns?.[id]?.status !== 'queued'
+      || this.state.deploymentIntents?.[id] !== previous) throw new Error('Deployment intent no longer current');
+    this.state.deploymentIntents[id] = next;
+    this.save([{ kind: 'deploymentRuns', id }]);
   }
 
   getDeploymentRunForOperation(operationId: string, generation: number): DeploymentRun | undefined {
@@ -3974,7 +3988,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
    * Returns null on any failure (malformed prefix, no
    * matching hash, key revoked).
    */
-  findAgentKeyForAuth(plaintextKey: string): ({ projectId: string; keyId: string } & Pick<AgentKey, 'planningAccess' | 'designAccess'>) | null {
+  findAgentKeyForAuth(plaintextKey: string): ({ projectId: string; keyId: string } & ProjectAgentKeyPermissions) | null {
     if (!plaintextKey || !plaintextKey.startsWith('cdsp_')) return null;
     // Strict shape: cdsp_<slugHead>_<suffix>
     const parts = plaintextKey.split('_');
@@ -3992,6 +4006,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
           if (entryBuf.length !== hashBuf.length) continue;
           if (crypto.timingSafeEqual(entryBuf, hashBuf)) {
             return { projectId: project.id, keyId: entry.id,
+              ...(entry.projectAccess ? { projectAccess: entry.projectAccess } : {}),
               ...(entry.planningAccess ? { planningAccess: entry.planningAccess } : {}),
               ...(entry.designAccess ? { designAccess: entry.designAccess } : {}) };
           }
@@ -4360,6 +4375,12 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     return project?.repoPath || fallback;
   }
 
+  /** For shared projects, use the bound checkout unless this is the legacy project. */
+  getProjectSourceRoot(projectId: string, fallback: string): string | undefined {
+    const project = this.getProject(projectId);
+    return project?.repoPath || (project?.agentKeyCollaboration && !project.legacyFlag ? undefined : fallback);
+  }
+
   // ── FU-04: worktree layout migration bookkeeping ──
 
   /** Current layout version stamped in state.json (undefined = legacy flat). */
@@ -4610,14 +4631,22 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
    * 就会出现 "刚写的 env get 不到" 的回归（custom-env-scope 单测）。
    */
   getCustomEnvScope(scope: string = GLOBAL_ENV_SCOPE): Record<string, string> {
-    if (scope !== GLOBAL_ENV_SCOPE) {
-      const project = this.getProject(scope);
-      if (project?.customEnv) {
-        return { ...project.customEnv };
-      }
+    const project = this.environmentProject(scope);
+    if (project?.customEnv) return { ...project.customEnv };
+    const scopes = this.state.customEnv;
+    return scopes && Object.hasOwn(scopes, scope) ? { ...scopes[scope] } : {};
+  }
+
+  /** Project environment callers use canonical IDs. A branch ID can match a project slug. */
+  private environmentProject(scope: string): Project | undefined {
+    if (scope === GLOBAL_ENV_SCOPE) return undefined;
+    const project = this.getProject(scope);
+    if (project?.id !== scope) return undefined;
+    const branch = this.getBranch(scope);
+    if (branch && (branch.projectId || 'default') !== project.id) {
+      throw new Error('环境变量范围同时匹配两个项目');
     }
-    const bucket = (this.state.customEnv || {})[scope];
-    return bucket ? { ...bucket } : {};
+    return project;
   }
 
   /**
@@ -4631,13 +4660,11 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
    *     非项目桶，原样保留）
    */
   setCustomEnv(env: Record<string, string>, scope: string = GLOBAL_ENV_SCOPE): void {
-    if (scope !== GLOBAL_ENV_SCOPE) {
-      const project = this.getProject(scope);
-      if (project) {
-        project.customEnv = { ...env };
-        project.updatedAt = new Date().toISOString();
-        return;
-      }
+    const project = this.environmentProject(scope);
+    if (project) {
+      project.customEnv = { ...env };
+      project.updatedAt = new Date().toISOString();
+      return;
     }
     if (!this.state.customEnv) this.state.customEnv = { [GLOBAL_ENV_SCOPE]: {} };
     this.state.customEnv[scope] = { ...env };
@@ -4645,14 +4672,12 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
 
   /** Upsert a single var in the given scope. 路由规则同 setCustomEnv。 */
   setCustomEnvVar(key: string, value: string, scope: string = GLOBAL_ENV_SCOPE): void {
-    if (scope !== GLOBAL_ENV_SCOPE) {
-      const project = this.getProject(scope);
-      if (project) {
-        if (!project.customEnv) project.customEnv = {};
-        project.customEnv[key] = value;
-        project.updatedAt = new Date().toISOString();
-        return;
-      }
+    const project = this.environmentProject(scope);
+    if (project) {
+      if (!project.customEnv) project.customEnv = {};
+      project.customEnv[key] = value;
+      project.updatedAt = new Date().toISOString();
+      return;
     }
     if (!this.state.customEnv) this.state.customEnv = { [GLOBAL_ENV_SCOPE]: {} };
     if (!this.state.customEnv[scope]) this.state.customEnv[scope] = {};
@@ -4661,13 +4686,11 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
 
   /** Remove a single var from the given scope. 路由规则同 setCustomEnv。 */
   removeCustomEnvVar(key: string, scope: string = GLOBAL_ENV_SCOPE): void {
-    if (scope !== GLOBAL_ENV_SCOPE) {
-      const project = this.getProject(scope);
-      if (project?.customEnv) {
-        delete project.customEnv[key];
-        project.updatedAt = new Date().toISOString();
-        return;
-      }
+    const project = this.environmentProject(scope);
+    if (project?.customEnv) {
+      delete project.customEnv[key];
+      project.updatedAt = new Date().toISOString();
+      return;
     }
     const bucket = (this.state.customEnv || {})[scope];
     if (!bucket) return;
@@ -5347,10 +5370,9 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     });
     while (list.length > StateService.SELF_UPDATE_HISTORY_MAX) list.shift();
     this.state.selfUpdateHistory = list;
-    // 同步落盘 — 即将 process.exit 的路径上若不存,新进程读不到 record。
-    // save() 同步写文件,失败会抛但调用方应 catch + log,不阻断主流程。
+    // 只保存更新历史。重启前的 flush 仍等它真实落盘，Mongo split 无需为一条记录重做全量快照。
     try {
-      this.save();
+      this.save(HINT_SELF_UPDATE_HISTORY);
     } catch (err) {
       // 写盘失败不影响 self-update 主链路 — 顶多丢这条历史,记错误日志即可。
       console.warn('[state] recordSelfUpdate save failed:', (err as Error).message);
@@ -5375,7 +5397,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
       list.splice(index, 1);
       this.state.selfUpdateHistory = [...originals.filter(row => !list.includes(row)), ...list]
         .slice(-StateService.SELF_UPDATE_HISTORY_MAX);
-      this.save();
+      this.save(HINT_SELF_UPDATE_HISTORY);
     };
   }
 

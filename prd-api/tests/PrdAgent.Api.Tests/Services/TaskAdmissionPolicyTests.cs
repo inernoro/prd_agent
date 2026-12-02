@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Mvc.Routing;
 using PrdAgent.Api.Services.BackgroundTasks;
 using PrdAgent.Core.LlmGateway;
 using PrdAgent.Core.Interfaces;
+using PrdAgent.Core.Models;
 using PrdAgent.Core.Services;
 using Xunit;
 
@@ -11,6 +12,34 @@ namespace PrdAgent.Api.Tests.Services;
 
 public sealed class TaskAdmissionPolicyTests
 {
+    [Theory]
+    [InlineData("CreateQuickCreationRun")]
+    [InlineData("RetryQuickCreationRun")]
+    [InlineData("ApproveQuickCreationTrial")]
+    public void QuickCreation_UsesOnlyDesignGenerationAndNarrationCallers(string action)
+    {
+        const string controller = "PrdAgent.Api.Controllers.Api.DesignArtifactsController";
+        var policy = TaskAdmissionPolicies.Find(controller, action);
+        Assert.NotNull(policy);
+        Assert.Equal(new[] { AppCallerRegistry.Admin.WebHosting.GenerateHtml, AppCallerRegistry.McpSpeech.Synthesize }, policy.AppCallers);
+        Assert.Equal(TaskAdmissionTiming.Middleware, policy.Timing);
+        Assert.Null(TaskAdmissionPolicies.Find(controller, "GetQuickCreationRun"));
+        Assert.Null(TaskAdmissionPolicies.Find(controller, "PublishQuickCreationRun"));
+    }
+
+    [Theory]
+    [InlineData("PreviewQuickCreationNarration", 1, 1)]
+    [InlineData("ReplaceQuickCreationTrialNarration", 256, 16)]
+    public void QuickCreationNarration_UsesOnlySpeechCallerWithFiniteBudget(string action, int interactiveMaxCalls, int agentMaxCalls)
+    {
+        const string controller = "PrdAgent.Api.Controllers.Api.DesignArtifactsController";
+        var policy = TaskAdmissionPolicies.Find(controller, action)!;
+        Assert.Equal(new[] { AppCallerRegistry.McpSpeech.Synthesize }, policy.AppCallers);
+        Assert.Equal(interactiveMaxCalls, policy.InteractiveMaxCalls);
+        Assert.Equal(agentMaxCalls, policy.AgentMaxCalls);
+        Assert.Null(TaskAdmissionPolicies.Find(controller, "GetQuickCreationNarration"));
+    }
+
     [Theory]
     [InlineData("McpSpeechController")]
     [InlineData("SpeechOpenApiController")]
@@ -103,6 +132,7 @@ public sealed class TaskAdmissionPolicyTests
         }).ToArray();
         Assert.Equal(new[]
         {
+            "PrdAgent.Api.Controllers.Api.TapdBugAgentController.PreviewStream",
             "PrdAgent.Api.Controllers.Api.LabController.SimulateMessage",
             "PrdAgent.Api.Controllers.GroupsController.Create",
             "PrdAgent.Api.Controllers.Api.DocumentStoreController.UpdateEntryContent",

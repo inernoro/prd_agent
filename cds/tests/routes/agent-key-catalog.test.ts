@@ -94,6 +94,9 @@ describe('Agent Key 目录', () => {
       } else if (h?.startsWith('cdsg_')) {
         const g = stateService.findGlobalAgentKeyForAuth(h);
         if (g) (req as any).cdsAccess = { keyId: g.keyId, access: g.access };
+      } else if (h) {
+        // bootstrap 静态 Key：生产中间件 stamp 的是 AI 会话。
+        (req as any)._aiSession = { id: 'static' };
       }
       next();
     });
@@ -125,11 +128,11 @@ describe('Agent Key 目录', () => {
     const global = rows.find((r) => r.id === g.body.keyId);
     expect(project).toMatchObject({
       kind: 'project', projectId: 'proj-a', expiry: 'never',
-      access: { scope: 'project', projects: [{ id: 'proj-a', name: 'Alpha' }], permission: 'full', canCreateProjects: false },
+      access: { scope: 'project', projects: [{ id: 'proj-a', name: 'Alpha' }], grants: { projectAccess: 'rw' }, canCreateProjects: false },
       source: { type: 'user', via: 'console', actor: 'owner-alice' },
       status: { code: 'active', usable: true },
     });
-    expect(global).toMatchObject({ kind: 'global', access: { scope: 'all', permission: 'full' }, source: { type: 'user', actor: 'owner-alice' } });
+    expect(global).toMatchObject({ kind: 'global', access: { scope: 'all', grants: { projectAccess: 'rw' } }, source: { type: 'user', actor: 'owner-alice' } });
   });
 
   it('没有登录会话时：带机器凭据才算 AI Agent 签发，什么都没带则来源未记录', async () => {
@@ -160,7 +163,9 @@ describe('Agent Key 目录', () => {
 
     const past = await request(server, 'POST', '/api/projects/proj-a/agent-keys', { expiresAt: new Date(Date.now() - 1000).toISOString() }, HUMAN);
     expect(past.status).toBe(400);
-    expect(past.body.error).toBe('invalid_expires_at');
+    expect(past.body.error).toBe('invalid_key_expiry');
+    // 固定天数与具体时间是两种写法，同时给就说不清以哪个为准。
+    expect((await request(server, 'POST', '/api/projects/proj-a/agent-keys', { expiresAt: at, expiresInDays: 7 }, HUMAN)).status).toBe(400);
     const pastGlobal = await request(server, 'POST', '/api/global-agent-keys', { expiresAt: 'not-a-date' }, HUMAN);
     expect(pastGlobal.status).toBe(400);
 
@@ -194,6 +199,29 @@ describe('Agent Key 目录', () => {
     stateService.setPrincipalStatus('pr_agent1', 'disabled', 'test');
     expect(stateService.findAgentKeyForAuth(plaintext)).toBeNull();
     expect((await catalog()).find((r) => r.id === 'pk1').status).toEqual({ code: 'principal-disabled', usable: false });
+  });
+
+  it('组合权限、旧版完整权限与凭据共享：目录写的是鉴权实际给的权限', async () => {
+    const admin = await request(server, 'POST', '/api/projects/proj-a/agent-keys', { projectAccess: 'admin', designAccess: 'read' }, HUMAN);
+    expect(admin.status).toBe(201);
+    stateService.addAgentKey('proj-a', { id: 'oldfull', label: 'old', hash: sha('o1'), scope: 'rw', createdAt: new Date().toISOString() });
+    const of = async (id: string) => (await catalog()).find((r) => r.id === id).access;
+    expect(await of(admin.body.keyId)).toMatchObject({ grants: { projectAccess: 'admin', designAccess: 'read' } });
+    expect(await of(admin.body.keyId)).not.toHaveProperty('legacyFullAccess');
+    expect(await of('oldfull')).toMatchObject({ grants: {}, legacyFullAccess: true });
+    stateService.updateProject('proj-a', { agentKeyCollaboration: true });
+    expect(await of('oldfull')).toMatchObject({ shared: true });
+  });
+
+  it('只记了签发人类别、没记通道的 Key：沿用类别，不编通道；列表接口与目录同一判据', async () => {
+    const now = new Date().toISOString();
+    stateService.addAgentKey('proj-a', { id: 'iu', label: 'x', hash: sha('i1'), scope: 'rw', createdAt: now, issuer: 'user', createdBy: 'bob' });
+    stateService.addAgentKey('proj-a', { id: 'ia', label: 'x', hash: sha('i2'), scope: 'rw', createdAt: now, issuer: 'agent' });
+    const rows = await catalog();
+    expect(rows.find((r) => r.id === 'iu').source).toEqual({ type: 'user', via: 'session', actor: 'bob' });
+    expect(rows.find((r) => r.id === 'ia').source).toEqual({ type: 'agent', via: 'unspecified' });
+    const listed = (await request(server, 'GET', '/api/projects/proj-a/agent-keys', undefined, HUMAN)).body.keys;
+    expect(Object.fromEntries(listed.map((k: any) => [k.id, k.issuer]))).toEqual(Object.fromEntries(rows.filter((r) => r.projectId === 'proj-a').map((r) => [r.id, r.source.type])));
   });
 
   it('存量 Key 只按结构化字段判来源，标签写得再像也标为未记录', async () => {

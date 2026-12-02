@@ -1,6 +1,6 @@
-import { annotationPreviewText } from './annotationPreviewText';
+import { HostedCommentMarkdown } from './HostedCommentMarkdown';
 import { Fragment, useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo, useId, type CSSProperties, type ReactNode } from 'react';
-import { MessageSquare, ArrowUp, Trash2, Lock, LogIn, MousePointer2, Link2, X, Check, RotateCcw, CornerDownRight, History, Eye, EyeOff, PanelRightClose, ChevronUp, ChevronDown, CircleAlert, Mic, MicOff, Paperclip } from 'lucide-react';
+import { MessageSquare, ArrowUp, Trash2, Lock, LogIn, MousePointer2, Link2, X, Check, RotateCcw, CornerDownRight, History, Eye, EyeOff, PanelRightClose, ChevronUp, ChevronDown, CircleAlert, Mic, MicOff, Paperclip, Bot } from 'lucide-react';
 import { MapSpinner, MapSectionLoader } from '../ui/VideoLoader';
 import { ReviewCommentAvatar } from './ReviewReaderChrome';
 import { useAuthStore } from '../../stores/authStore';
@@ -77,6 +77,7 @@ export default function CommentsSection(props: Props) {
   const [loading, setLoading] = useState(true);
   const [comments, setComments] = useState<HostedSiteCommentDto[]>([]);
   const [commentsEnabled, setCommentsEnabled] = useState(true);
+  const [aiReplyEnabled, setAiReplyEnabled] = useState(false);
   const [canComment, setCanComment] = useState(false);
   const [replyTo, setReplyTo] = useState<string | null>(null);
   const [pendingPageDraft, setPendingPageDraft] = useState<{ scope: string; id: string; text: string; files: readonly File[] } | null>(null);
@@ -85,7 +86,7 @@ export default function CommentsSection(props: Props) {
   const [submitting, setSubmitting] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
-  const [otherVersions, setOtherVersions] = useState(false);
+  const [showOtherVersions, setOtherVersions] = useState(false);
   const [filter, setFilter] = useState<'open' | 'resolved' | 'all'>(props.readerLayout && props.threadKind === 'annotation' ? 'open' : 'all');
   const [error, setError] = useState<string | null>(null);
   const [syncFailed, setSyncFailed] = useState(false);
@@ -107,6 +108,8 @@ export default function CommentsSection(props: Props) {
   const mounted = useRef(true);
   const callbacks = useRef(props); callbacks.current = props;
   const { mode, token, password, siteId, annotations, review } = props;
+  const showVersionHistory = review?.showVersionHistory === true && !props.versionOnly;
+  const otherVersions = showVersionHistory && showOtherVersions;
   const chronological = props.readerLayout && props.threadKind !== 'annotation';
   const draftAnchor = props.threadKind === 'discussion' ? null : annotations?.draftAnchor;
   const versionKey = review?.selected?.contentVersionKey;
@@ -122,7 +125,8 @@ export default function CommentsSection(props: Props) {
     if (!canComment) return '当前登录状态无法批注，请重新登录后再试。';
     if (review?.uploading) return '新版本正在上传，完成后即可批注。';
     if (versionPending) return review?.historical ? '正在切换网页版本，请稍候…' : '正在确认网页版本，请稍候…';
-    if (review && !review.selected) return '无法确认网页版本，请在顶部重新加载版本。';
+    if (review && !review.selected) return showVersionHistory
+      ? '无法确认网页版本，请在顶部重新加载版本。' : '无法确认网页版本，请刷新网页后重试。';
     if (submitting) return '正在发表批注，请稍候…';
     if (props.threadKind === 'discussion') return '填写讨论内容，与其他读者交流。';
     if (!annotations?.ready) return annotations?.connectionChecked
@@ -237,6 +241,7 @@ export default function CommentsSection(props: Props) {
     setNewThreads(new Map());
     setShowOlderReplies(new Set());
     setNotice(null);
+    setAiReplyEnabled(false);
   }, [identity]);
   useEffect(() => {
     if (!notice) return;
@@ -262,8 +267,10 @@ export default function CommentsSection(props: Props) {
     [scopedRoots, props.threadKind]);
   const openCount = roots.filter(c => !c.isResolved).length;
   const resolvedCount = roots.length - openCount;
-  const reportedCount = allRoots.filter(comment => !props.threadKind || (props.threadKind === 'annotation' ? !!comment.anchor : !comment.anchor)).length;
   const currentCount = versionRoots.filter(comment => !props.threadKind || (props.threadKind === 'annotation' ? !!comment.anchor : !comment.anchor)).length;
+  const reportedCount = showVersionHistory
+    ? allRoots.filter(comment => !props.threadKind || (props.threadKind === 'annotation' ? !!comment.anchor : !comment.anchor)).length
+    : currentCount;
   const versionReady = !versionPending;
   useEffect(() => { if (!loading && versionReady && !error) callbacks.current.onCountChange?.(reportedCount); }, [reportedCount, loading, versionReady, error]);
   const annotationCount = versionRoots.filter(comment => !!comment.anchor).length;
@@ -285,11 +292,11 @@ export default function CommentsSection(props: Props) {
     if (previous.identity !== identity || versionKey) confirmedDraftVersion.current = { identity, versionKey };
   }, [identity, versionKey, manualVersionScope]);
   useEffect(() => {
-    if (props.readerLayout || props.versionOnly || loading || !versionReady || error || !reportedCount || initialVersionScope.current === defaultVersionScope
+    if (props.readerLayout || !showVersionHistory || loading || !versionReady || error || !reportedCount || initialVersionScope.current === defaultVersionScope
       || initialVersionScope.current === manualVersionScope) return;
     initialVersionScope.current = defaultVersionScope;
     setOtherVersions(currentCount === 0);
-  }, [props.readerLayout, props.versionOnly, loading, versionReady, error, reportedCount, currentCount, defaultVersionScope, manualVersionScope]);
+  }, [props.readerLayout, showVersionHistory, loading, versionReady, error, reportedCount, currentCount, defaultVersionScope, manualVersionScope]);
 
   const load = useCallback(async (policy: 'show' | 'silent' | 'poll' = 'show'): Promise<boolean> => {
     const request = ++fetchId.current;
@@ -333,6 +340,7 @@ export default function CommentsSection(props: Props) {
         }
         seen.current = { identity, ids };
         setComments(comments); setCommentsEnabled(res.data.commentsEnabled); setCanComment(res.data.canComment);
+        setAiReplyEnabled(res.data.aiReplyEnabled === true);
         setLastSync(Date.now()); setSyncFailed(false);
         callbacks.current.onStateLoaded?.(res.data.commentsEnabled);
         return true;
@@ -583,7 +591,7 @@ export default function CommentsSection(props: Props) {
     choose(first);
     window.requestAnimationFrame(() => threadElements.current.get(first.id)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }));
   };
-  const historicalWithComments = props.readerLayout && versionKey && !currentCount ? review?.versions?.find(version => !version.isCurrent
+  const historicalWithComments = showVersionHistory && props.readerLayout && versionKey && !currentCount ? review?.versions?.find(version => !version.isCurrent
     && outsideRoots.some(comment => comment.contentVersion === version.contentVersionKey)) : undefined;
   const historyHintId = historicalWithComments?.id;
   const historyHintLabel = historicalWithComments?.versionLabel;
@@ -696,13 +704,15 @@ export default function CommentsSection(props: Props) {
   return (
     <section aria-label="批注与讨论" className={`review-discussion${props.readerLayout ? ' review-discussion--b' : ''}`}>
       {props.readerLayout && <header className="review-talk-header">
-        <div className="review-talk-title"><strong>讨论</strong>
+        <div className="review-talk-title">
+          {aiReplyEnabled
+            ? <strong className="review-talk-bot" role="img" aria-label="AI 回复已开启" title="AI 回复已开启"><Bot size={17} aria-hidden="true" /></strong>
+            : <strong>讨论</strong>}
           <span>{openCount} 条未解决{lastSync !== null && ' · '}{syncFailed
             ? <button type="button" onClick={() => void poll()}>同步失败，点此重试</button>
             : <DiscussionSyncTime value={lastSync} />}</span>
         </div>
         {walkable.length > 0 && annotations?.ready && <div className="review-talk-nav">
-          <span>批注 {picked < 0 ? '–' : picked + 1} / {walkable.length}</span>
           <button type="button" aria-label="上一条未解决" onClick={() => walk(-1)}><ChevronUp size={15} /></button>
           <button type="button" aria-label="下一条未解决" onClick={() => walk(1)}><ChevronDown size={15} /></button>
         </div>}
@@ -718,7 +728,7 @@ export default function CommentsSection(props: Props) {
         {review && !props.readerLayout && <>
           <div className="review-scope-tabs" role="tablist" aria-label="批注版本范围">
             <button type="button" role="tab" disabled={versionPending} aria-selected={!otherVersions} onClick={() => { initialVersionScope.current = manualVersionScope; setOtherVersions(false); }}>本版 <span>{versionPending ? '—' : versionRoots.length}</span></button>
-            {!props.versionOnly && <button type="button" role="tab" disabled={versionPending} aria-selected={otherVersions} onClick={() => { initialVersionScope.current = manualVersionScope; setOtherVersions(true); }}>其他版本 <span>{versionPending ? '—' : outsideRoots.length}</span></button>}
+            {showVersionHistory && <button type="button" role="tab" disabled={versionPending} aria-selected={otherVersions} onClick={() => { initialVersionScope.current = manualVersionScope; setOtherVersions(true); }}>其他版本 <span>{versionPending ? '—' : outsideRoots.length}</span></button>}
           </div>
           {review.error && <div className="review-scope-caption" role="status">版本信息暂不可用，已有意见仍可阅读</div>}
         </>}
@@ -758,7 +768,9 @@ export default function CommentsSection(props: Props) {
         </div> : otherVersions ? <div className="review-composer-unavailable"><History size={19} /><p>回到对应版本，继续那里的讨论。</p><button type="button" className="review-pick-action" onClick={() => setOtherVersions(false)}>返回本版发表评论</button></div> : <>
           {draftAnchor ? <div className="review-composer-anchor"><Link2 size={14} /><span><strong>{props.readerLayout ? '批注' : `已选中${draftAnchor.kind === 'text' ? '文字' : elementLabel(draftAnchor.tagName)}`}</strong><span>{props.readerLayout ? `「${draftAnchor.text || '无文字元素'}」` : draftAnchor.text || '无文字元素'}</span></span>
             <button type="button" aria-label="取消位置绑定" disabled={submitting} onClick={() => annotations?.clearDraft()}><X size={14} /></button></div>
-            : replyTarget ? <div className="review-composer-anchor"><CornerDownRight size={14} /><span><strong>回复 {replyTarget.authorName}</strong><span>{props.readerLayout ? `「${annotationPreviewText(replyTarget.content, 22)}」` : replyTarget.content}</span></span><button type="button" aria-label="取消回复" disabled={submitting} onClick={() => setReplyTo(null)}><X size={14} /></button></div>
+            : replyTarget ? <div className="review-composer-anchor"><CornerDownRight size={14} /><span><strong>回复 {replyTarget.authorName}</strong><span>
+              {props.readerLayout && '「'}<HostedCommentMarkdown content={replyTarget.content} previewLength={props.readerLayout ? 22 : undefined} inline />{props.readerLayout && '」'}
+            </span></span><button type="button" aria-label="取消回复" disabled={submitting} onClick={() => setReplyTo(null)}><X size={14} /></button></div>
             : null}
           {replyDeleted && replyTo ? <div className="review-composer-error" role="alert">
             <CircleAlert size={14} /><span>原讨论已删除，草稿已保留。</span>
@@ -872,7 +884,8 @@ function CommentMessage({ comment, busy, confirming, onDelete, onFile, children,
         {busy ? <MapSpinner size={13} /> : confirming ? <span>确认删除</span> : <Trash2 size={13} />}</button>}
     </div>
     {children}
-    {comment.content && <p className={`review-message-body${long && !expanded ? ' is-collapsed' : ''}`} style={{ overflowWrap: 'anywhere' }}>{expanded ? comment.content : annotationPreviewText(comment.content, limit)}</p>}
+    {comment.content && <HostedCommentMarkdown content={comment.content} previewLength={expanded ? undefined : limit}
+      className={`review-message-body${long && !expanded ? ' is-collapsed' : ''}`} />}
     {!!comment.attachments?.length && <ul className="review-comment-files" aria-label="评论附件">
       {comment.attachments.map((file, index) => <li key={index}><button type="button" title={file.name} onClick={() => onFile(comment.id, file)}>
         <Paperclip size={13} /><span>{file.name}</span>
