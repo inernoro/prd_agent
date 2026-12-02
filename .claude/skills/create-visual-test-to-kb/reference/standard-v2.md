@@ -257,9 +257,9 @@ doc-store 归档是两步:`POST /entries`(建标题条目)→ `PUT /entries/{id}
 - 探测到 `supportsLight=false`(dark-only) → **单图 + 报告注明"本页 dark-only,light 无效(亮度差 N)"**,**不计 fail**,不要求两张暗图。
 - 结果写进 `result.json.themeSupport`,验收用例表"双主题"列据此填"双跑/dark-only 单图"。
 
-## 5.5 过程视频(可选,本地附件,不进知识库正文)
+## 5.5 过程录屏（可选）
 
-issue #605 二.1 建议过程视频(`launch(cfg, {recordVideoDir})` + `finalizeVideo()`)。**默认关闭**;开启后产出 `walkthrough.webm` 作**本地可选证据**。沿用用户 2026-05-27 决定:视频**体积大、阅读器不渲染、不进知识库正文**(见 [「Visual Agent 验收技能」历史记录](https://github.com/inernoro/prd_agent/blob/853023509128fb785541408fd88591db860ce9bf/doc/debt.visual-agent.md))——仅本地留存/聊天直发,**不上传 KB**。需要长期托管走外部对象存储仅存链接。
+用 `launch(cfg, { recordVideoDir })` 和 `finalizeVideo()` 生成本地录屏，默认关闭。用户明确要求同报告回放时，按 [video-check](../../video-check/SKILL.md) 裁去与结论无关的等待。CDS HTML 报告可附一段最大 5 MiB 的 MP4，使用 `verify-open.mjs --video` 实际验证回放。截图数量、图文连线与结论判据照常执行。
 
 ---
 

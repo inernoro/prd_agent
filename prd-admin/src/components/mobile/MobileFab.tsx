@@ -10,11 +10,12 @@ export interface MobileFabProps {
   onClick: () => void;
   icon?: LucideIcon;
   label?: string;
+  tourId?: string;
   /** 渐变起止色 */
   accent?: { from: string; to: string };
 }
 
-export function MobileFab({ onClick, icon: Icon = Plus, label, accent }: MobileFabProps) {
+export function MobileFab({ onClick, icon: Icon = Plus, label, tourId, accent }: MobileFabProps) {
   const from = accent?.from ?? 'var(--mobile-fab-from)';
   const to = accent?.to ?? 'var(--mobile-fab-to)';
   return (
@@ -22,6 +23,7 @@ export function MobileFab({ onClick, icon: Icon = Plus, label, accent }: MobileF
       type="button"
       onClick={onClick}
       aria-label={label ?? '新建'}
+      data-tour-id={tourId}
       className="fixed flex items-center justify-center active:scale-90"
       style={{
         right: 18,

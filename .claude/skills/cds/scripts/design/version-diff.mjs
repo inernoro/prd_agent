@@ -55,12 +55,13 @@ function materialize(ref, dir) {
   if (!ref) fail('需要 --from/--to 或 --from-dir/--to-dir');
   const hit = /^v\d+$/i.test(ref) ? registry.versions.find(row => row.version === Number(ref.slice(1))) : undefined;
   if (/^v\d+$/i.test(ref) && !hit) fail(`versions.json 里没有 ${ref}`);
-  const commit = hit?.commit ?? ref;
+  /* 别人发的版本，来源提交不在本地：用 sync.mjs 从 CDS 取回的快照 */
+  const commit = hit?.snapshot ?? hit?.commit ?? ref;
   const out = mkdtempSync(path.join(os.tmpdir(), 'vdiff-')); temps.push(out);
   /* 只用 git 自己：临时索引读入那一版的目录，再整体检出到临时目录（不碰工作区和真实索引，不依赖 tar） */
   const index = path.join(out, '.index'), dest = path.join(out, 'pkg');
   const env = { ...process.env, GIT_INDEX_FILE: index };
-  try { git(['read-tree', `${commit}:${repoPath()}`], { env }); } catch { fail(`git 里找不到 ${ref}（${commit}）`); }
+  try { git(['read-tree', `${commit}:${repoPath()}`], { env }); } catch { fail(`git 里找不到 ${ref}（${commit}）。如果这一版是别人发的，先运行 release.mjs sync 从 CDS 取回`); }
   /* 原样检出：不让 Windows 的 core.autocrlf 把换行改成 CRLF，否则每个文本文件都像改过 */
   git(['-c', 'core.autocrlf=false', '-c', 'core.eol=lf', 'checkout-index', '-a', `--prefix=${dest.split(path.sep).join('/')}/`], { env, cwd: top() }); rmSync(index);
   return { label: hit ? `V${hit.version}` : ref, version: hit?.version, commit, dir: dest };

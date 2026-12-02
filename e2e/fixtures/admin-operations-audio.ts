@@ -78,6 +78,21 @@ export async function observeNativeAudio(page: Page) {
   });
 }
 
+/**
+ * Holds the real device suspended before every resume, the way a sleeping sound card or headset does.
+ * The context, decoding and playback stay native. Install before observeNativeAudio so it records the wait.
+ */
+export async function delayAudioDevice(page: Page, delayMs: number) {
+  await page.addInitScript(ms => {
+    const resume = AudioContext.prototype.resume;
+    AudioContext.prototype.resume = async function () {
+      await this.suspend();
+      await new Promise(resolve => setTimeout(resolve, ms));
+      if (this.state !== 'closed') await resume.call(this);
+    };
+  }, delayMs);
+}
+
 export async function nativeAudioEvidence(page: Page) {
   return page.evaluate(() => ({
     visibility: document.visibilityState,

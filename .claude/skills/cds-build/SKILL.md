@@ -28,6 +28,7 @@ description: 实现 CDS 中获准的设计稿。用户说「/cds-build 帮我实
 
 - 首次写实施反馈（包括交接阻塞说明）前，用 `cdscli --workspace-credential setup-check --host <CDS 地址> --project <项目 ID> --skills cds-build --design-access feedback` 核对同一项目的反馈权限。自检通过就复用现有授权。确认缺少反馈权限（`design_scope_required`）时，运行 `cdscli --workspace-credential connect --host <CDS 地址> --project <项目 ID> --design-access feedback --agent <智能体名称>`。若原工作区有可用的普通项目绑定，按第一节在独立工作区接入。
 - 系统所有者在项目列表右下角「授权申请」核对项目与智能体，点击「批准实施反馈」。等待中断时重跑同一条 connect 继续原申请。领取后再次用 `--design-access feedback` 自检。
+- 实现方不发稿件版本。要改稿就写实施反馈，由设计方并进下一版。你发了新版本，设计方手上会缺这一版的稿件，后面的版本就发不出去。设计方确实不在、用户明确让你代发时，先用 `release.mjs sync` 对齐再发，并在反馈里说明发了哪一版、改了什么。
 - 已有同版实施反馈就回原线程。首次登记用 `cdscli --workspace-credential design feedback-create <稿件编号> --version <目标版> --category implementation --title "<标题>" --body "<反馈内容>"`，回读回执的稿件编号、版本和反馈编号。
 - 先按 [CDS 设计闭环](../cds/reference/design-loop.md#六实现方按交接清单实现) 在同版反馈里回复验收项、做法和待澄清点，再按项目规则写测试和实现。按交付清单推进，发现不兼容的差异时，把文件和理由写回同一线程。
 - 交还前，把实施中调整的业务规则、交互或数据流写入原稿固定版的「记录 → 反馈和资料」，沿用同版实施线程。逐项写清原约定、实际做法、原因或已确认的需求、相关画面和验收项、实现提交、运行编号，以及后续设计应保留的行为。待确认的取舍也在同一线程澄清。

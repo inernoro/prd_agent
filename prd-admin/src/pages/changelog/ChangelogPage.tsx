@@ -1172,7 +1172,7 @@ export default function ChangelogPage() {
 
   return (
     <WeeklyReportSourcesProvider>
-    <div className={`${isMobile ? 'gap-3' : 'gap-5'} flex flex-col h-full min-h-0`}>
+    <div data-tour-id="changelog-tour-root" className={`${isMobile ? 'gap-3' : 'gap-5'} flex flex-col h-full min-h-0`}>
       {/* ── 顶部切换导航（周报 tab 下把来源 chip 合并到右侧 actions 槽，省一行）。
           移动端沉浸阅读（周报正文打开时）整行隐藏，顶栏由 readerChromeStore 接管。 ── */}
       {!(isMobile && readerImmersive) && (
