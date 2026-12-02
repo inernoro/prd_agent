@@ -29,8 +29,14 @@ async function json(page, method, path, data) {
 }
 async function screenshot(page, name, caption, locator, mobileStage) {
   if (locator) {
-    await locator.scrollIntoViewIfNeeded();
-    assert.equal(await box(page, locator, name.slice(0, 2)), true, 'Evidence target must be on screen');
+    await expect(locator).toBeVisible();
+    await expect.poll(async () => {
+      await clearBoxes(page);
+      try {
+        await locator.scrollIntoViewIfNeeded({ timeout: 1500 });
+        return await box(page, locator, name.slice(0, 2));
+      } catch { return false; }
+    }).toBe(true);
   }
   try {
     const annotated = await page.locator('.__acc_box').count() > 0;
@@ -72,6 +78,10 @@ try {
   const state = await desktop.context().storageState();
   if (E2E_QC_GENERATE === 'true' && E2E_QC_BRIEF !== 'true') {
     await openHosting(desktop);
+    if (!production) {
+      await desktop.goto(origin + '/web-pages?focusSite=c27830cb6514462abf30c4c0b8969181');
+      await expect(desktop.locator('[data-hosted-site-id="c27830cb6514462abf30c4c0b8969181"]')).toBeVisible();
+    }
     const web = desktop.locator('[data-hosted-site-id]').getByLabel('网页', { exact: true }).first();
     await expect(web).toBeVisible();
     await screenshot(desktop, '11-hosted-website-card', '网页卡片用小地球图标标识类型。', web);
@@ -94,7 +104,9 @@ try {
       await desktop.emulateMedia({ reducedMotion: 'reduce' });
       assert.equal(await motion(), 'none');
       await desktop.emulateMedia({ reducedMotion: 'no-preference' });
-      checks.push({ webRun: run.id, visibleLink: true, animatedEdge: true, reducedMotionStatic: true });
+      await desktop.getByRole('button', { name: '列表视图', exact: true }).click();
+      await expect(card).toBeVisible();
+      checks.push({ webRun: run.id, visibleLink: true, animatedEdge: true, reducedMotionStatic: true, visibleInList: true });
     }
     await desktop.goto(origin + '/videos');
     const shelf = desktop.locator('[data-video-shelf="mine"]');
