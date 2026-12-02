@@ -9,6 +9,8 @@ import GithubSlugger from 'github-slugger';
 import type { DocCitation } from '../../types';
 import CitationChip from '../Chat/CitationChip';
 import AsyncIconButton from '../ui/AsyncIconButton';
+import { rehypeMarkdownTables } from './rehypeMarkdownTables';
+import './markdownTable.css';
 import { copyImageFromUrl, copyText, tableElementToMarkdown } from '../../lib/clipboard';
 
 /**
@@ -89,10 +91,10 @@ function CopySvg({ className }: { className?: string }) {
   );
 }
 
-function TableWithCopy({ children, ...props }: any) {
+function TableWithCopy(props: React.ComponentProps<'table'>) {
   const tableRef = useRef<HTMLTableElement | null>(null);
   return (
-    <div className="relative group overflow-x-auto">
+    <div className="relative group">
       <AsyncIconButton
         title="复制表格"
         onAction={async () => {
@@ -104,9 +106,9 @@ function TableWithCopy({ children, ...props }: any) {
         icon={<CopySvg />}
         className="absolute top-2 right-2 z-10 inline-flex items-center justify-center w-8 h-8 rounded-md ui-glass-panel text-text-secondary hover:text-primary-600 dark:hover:text-primary-300 hover:bg-black/5 dark:hover:bg-white/5 opacity-0 group-hover:opacity-100 transition-opacity"
       />
-      <table ref={tableRef} {...props}>
-        {children}
-      </table>
+      <div className="markdown-table-scroll" role="region" aria-label="表格" tabIndex={0}>
+        <table ref={tableRef} {...props} />
+      </div>
     </div>
   );
 }
@@ -327,7 +329,7 @@ export default function MarkdownRenderer({ content, className, style, onInternal
     <div className={className} style={style}>
       <ReactMarkdown
         remarkPlugins={[remarkGfm, remarkBreaks]}
-        rehypePlugins={[rehypeRaw, rehypeStripInlineColors]}
+        rehypePlugins={[rehypeRaw, rehypeStripInlineColors, rehypeMarkdownTables]}
         urlTransform={safePrdUrlTransform}
         components={{
           ...headingComponents,
@@ -489,8 +491,8 @@ export default function MarkdownRenderer({ content, className, style, onInternal
               </code>
             );
           },
-          table({ children, ...props }: any) {
-            return <TableWithCopy {...props}>{children}</TableWithCopy>;
+          table({ node: _node, ...props }) {
+            return <TableWithCopy {...props} />;
           },
           img({ src, alt, ...props }: any) {
             return <ImageWithCopy src={src} alt={alt} {...props} />;

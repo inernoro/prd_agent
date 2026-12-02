@@ -1,7 +1,8 @@
 import { memo } from 'react';
-import ReactMarkdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
-import remarkBreaks from 'remark-breaks';
+import { Markdown } from '@/components/markdown/Markdown';
+import remarkMath from 'remark-math';
+import rehypeKatex from 'rehype-katex';
+import 'katex/dist/katex.min.css';
 import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter';
 import { oneDark } from 'react-syntax-highlighter/dist/esm/styles/prism';
 import { Copy } from 'lucide-react';
@@ -14,7 +15,7 @@ interface MarkdownContentProps {
   /**
    * 排版变体：
    * - `compact`（默认）：紧凑型，用于聊天气泡 / 任务面板等高密度场景
-   * - `reading`：长文阅读型，放大标题层级、舒展段距、启用紫色调表格/引用/代码样式，用于知识库 / 周报等
+   * - `reading`：长文阅读型，放大标题层级、舒展段距，调整引用和代码样式，用于知识库 / 周报等
    */
   variant?: 'compact' | 'reading';
 }
@@ -30,8 +31,9 @@ export const MarkdownContent = memo(function MarkdownContent({ content, classNam
     : (className ?? 'text-[13px] leading-relaxed');
   return (
     <div className={wrapperClass} style={{ color: 'var(--text-primary)' }}>
-      <ReactMarkdown
-        remarkPlugins={[remarkGfm, remarkBreaks]}
+      <Markdown
+        remarkPlugins={[[remarkMath, { singleDollarTextMath: false }]]}
+        rehypePlugins={[rehypeKatex]}
         components={{
           code({ className: cn, children, ...props }) {
             const match = /language-(\w+)/.exec(cn || '');
@@ -279,76 +281,10 @@ export const MarkdownContent = memo(function MarkdownContent({ content, classNam
               </blockquote>
             );
           },
-          table({ children }) {
-            return isReading ? (
-              <div
-                className="overflow-x-auto my-5 rounded-lg"
-                style={{ border: '1px solid var(--border-subtle)' }}
-              >
-                <table
-                  className="text-[13px] w-full border-collapse"
-                  style={{ borderSpacing: 0 }}
-                >
-                  {children}
-                </table>
-              </div>
-            ) : (
-              <div className="overflow-x-auto my-2">
-                <table className="text-xs border-collapse w-full border-token-subtle" >
-                  {children}
-                </table>
-              </div>
-            );
-          },
-          thead({ children }) {
-            return isReading ? (
-              <thead style={{ background: 'var(--nested-block-bg)' }}>{children}</thead>
-            ) : (
-              <thead>{children}</thead>
-            );
-          },
-          tr({ children }) {
-            return isReading ? (
-              <tr className="markdown-reading-row transition-colors">{children}</tr>
-            ) : (
-              <tr>{children}</tr>
-            );
-          },
-          th({ children }) {
-            return isReading ? (
-              <th
-                className="px-3.5 py-2.5 text-left text-[11.5px] font-semibold uppercase border-b border-b-token-subtle"
-                style={{ color: 'var(--text-secondary)', letterSpacing: '0.04em' }}
-              >
-                {children}
-              </th>
-            ) : (
-              <th
-                className="border px-2 py-1 text-left font-semibold border-token-subtle"
-                style={{ background: 'var(--nested-block-bg)' }}
-              >
-                {children}
-              </th>
-            );
-          },
-          td({ children }) {
-            return isReading ? (
-              <td
-                className="px-3.5 py-2.5 border-t border-t-token-subtle"
-
-              >
-                {children}
-              </td>
-            ) : (
-              <td className="border px-2 py-1 border-token-subtle" >
-                {children}
-              </td>
-            );
-          },
         }}
       >
         {content}
-      </ReactMarkdown>
+      </Markdown>
     </div>
   );
 });

@@ -29,6 +29,7 @@ import { parseFrontmatter } from '@/lib/frontmatter';
 import { getFileTypeConfig } from '@/lib/fileTypeRegistry';
 import { lazy, Suspense } from 'react';
 import '@uiw/react-md-editor/markdown-editor.css';
+import { MarkdownViewer } from '@/components/file-preview/MarkdownViewer';
 
 // Markdown 所见即所得编辑器（懒加载独立 chunk）。富文本仅对 markdown 类型启用，源码模式仍为 textarea。
 const MDEditor = lazy(() => import('@uiw/react-md-editor'));
@@ -4134,6 +4135,7 @@ export function DocBrowser({
                               // 移动端屏幕放不下双栏 live（源码+预览各挤成一条窄柱，没法编辑，
                               // 2026-07-13 用户截图反馈）→ 单栏编辑，预览走保存后的阅读态
                               preview={isMobile ? 'edit' : 'live'}
+                              components={{ preview: (source) => <MarkdownViewer content={source} compact /> }}
                               visibleDragbar={false}
                             />
                           </Suspense>

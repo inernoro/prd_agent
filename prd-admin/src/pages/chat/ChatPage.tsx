@@ -9,8 +9,7 @@
  * 都从上次收到的序号接着补，内容不丢。
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import ReactMarkdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
+import { Markdown } from '@/components/markdown/Markdown';
 import {
   MessageSquare, Plus, Trash2, Pencil, Check, X, Send,
   AlertTriangle, RotateCcw, Sparkles, Wrench, ExternalLink,
@@ -425,7 +424,7 @@ export function ChatPage() {
                   <div className="chat-bubble">
                     {m.role === 'assistant' ? (
                       <div className="chat-markdown">
-                        <ReactMarkdown remarkPlugins={[remarkGfm]}>{m.content}</ReactMarkdown>
+                        <Markdown breaks={false}>{m.content}</Markdown>
                       </div>
                     ) : (
                       m.content
