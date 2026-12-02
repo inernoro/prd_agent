@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { chromium, expect as baseExpect } from '@playwright/test';
+import { box, clearBoxes } from '../.claude/skills/create-visual-test-to-kb/scripts/harness.mjs';
 const expect = baseExpect.configure({ timeout: 15_000 });
 
 const origin = 'https://quick-creation-readiness-codex-prd-agent.miduo.org';
@@ -12,6 +13,7 @@ assert.match(E2E_EXPECTED_COMMIT ?? '', /^[a-f0-9]{40}$/);
 await mkdir(out, { recursive: true });
 const browser = await chromium.launch();
 const checks = [];
+const evidence = [];
 let desktop;
 let headers;
 let initialAspect;
@@ -22,7 +24,20 @@ async function json(page, method, path, data) {
   const body = await response.json();
   return body.data ?? body;
 }
-const screenshot = (page, name) => page.screenshot({ path: join(out, name + '.png'), animations: 'disabled' });
+async function screenshot(page, name, caption, locator) {
+  if (locator) {
+    await locator.scrollIntoViewIfNeeded();
+    assert.equal(await box(page, locator, name.slice(0, 2)), true, 'Evidence target must be on screen');
+  }
+  try {
+    const annotated = await page.locator('.__acc_box').count() > 0;
+    const path = name + '.png';
+    await page.screenshot({ path: join(out, path), animations: 'disabled' });
+    if (caption) evidence.push({ name, path, caption, annotated });
+  } finally {
+    if (locator) await clearBoxes(page);
+  }
+}
 async function openHosting(page) {
   const link = page.getByRole('button', { name: '网页', exact: true }).filter({ visible: true }).first();
   await link.click();
@@ -33,11 +48,6 @@ async function openComposer(page) {
   const generate = page.locator('.web-hosting-toolbar-actions').getByRole('button', { name: '生成', exact: true });
   await expect(generate).toBeVisible();
   await generate.click();
-  if (new URL(page.url()).pathname === '/web-pages') {
-    await page.waitForURL('**/quick-creation-agent?**', { timeout: 4000 }).catch(async () => {
-      if (await generate.isVisible()) await generate.click();
-    });
-  }
   await expect(page).toHaveURL(/\/quick-creation-agent/);
   return page.locator('[data-qc=output-chip]');
 }
@@ -65,7 +75,7 @@ try {
     await desktop.getByRole('radio', { name: /竖屏/ }).click();
     await expect(chip).toHaveAttribute('data-aspect', 'portrait');
     await expect.poll(async () => (await json(desktop, 'GET', '/api/quick-creation/preferences')).aspect).toBe('portrait');
-    await screenshot(desktop, '01-desktop-portrait-preference');
+    await screenshot(desktop, '01-desktop-portrait-preference', '电脑端把画面方向设为竖屏。', desktop.getByRole('radio', { name: /竖屏/ }));
     checks.push({ case: 'A-11/A-62', desktopSaved: 'portrait' });
 
     const phone = await browser.newPage({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1,
@@ -75,7 +85,7 @@ try {
     await phone.goto(origin + '/quick-creation-agent');
     await phone.locator('html').evaluate(root => { root.dataset.theme = 'light'; });
     await expect(phone.locator('[data-qc=output-chip]')).toHaveAttribute('data-aspect', 'portrait');
-    await screenshot(phone, '02-phone-retrieves-portrait');
+    await screenshot(phone, '02-phone-retrieves-portrait', '同账号的手机会话读回竖屏方向。', phone.locator('[data-qc=output-chip]'));
     checks.push({ case: 'A-62', mobileSaved: 'portrait' });
     await phone.close();
   } catch (error) {
@@ -97,12 +107,12 @@ try {
       await expect(dialog.getByRole('radiogroup', { name: '推荐风格' }).getByRole('radio')).toHaveCount(3);
       await expect(dialog.getByRole('radiogroup', { name: '画面方向' }).getByRole('radio', { name: /竖屏/ })).toHaveAttribute('aria-checked', 'true');
       await expect(dialog.getByRole('button', { name: '开始生成' })).toBeEnabled();
-      await screenshot(desktop, '03-hosting-source-confirmation');
+      await screenshot(desktop, '03-hosting-source-confirmation', '来源网页的生成视频确认框显示三种推荐风格。', dialog.getByRole('radiogroup', { name: '推荐风格' }));
       checks.push({ case: 'A-63', site: E2E_QC_EXISTING_WEB, sourceRead: true, recommendations: 3 });
     } else {
       const href = await progress.getAttribute('href');
       assert.match(href ?? '', /\/quick-creation-agent\?run=[a-f0-9]{32}/);
-      await screenshot(desktop, '03-hosting-source-status');
+      await screenshot(desktop, '03-hosting-source-status', '原网页卡片显示视频生成状态并可返回任务。', progress);
       checks.push({ case: 'A-63', site: E2E_QC_EXISTING_WEB, progress: await progress.textContent(), taskLink: href });
     }
   }
@@ -126,7 +136,7 @@ try {
     const editRun = (await submitted.json()).data;
     assert.match(editRun.runId, /^[a-f0-9]{32}$/);
     await expect(desktop.getByTestId('site-workbench')).toBeVisible({ timeout: 40_000 });
-    await screenshot(desktop, '06-web-edit-started-by-send');
+    await screenshot(desktop, '06-web-edit-started-by-send', '发送修改要求后打开网页编辑工作台。', desktop.getByTestId('site-workbench'));
     checks.push({ case: 'A-60', sourceRun: runId, newDraftRun: editRun.runId, clickedOnce: true });
     const base = '/api/web-pages/' + siteId + '/edits';
     let editResult;
@@ -143,7 +153,7 @@ try {
     const current = await json(desktop, 'GET', '/api/web-pages/' + siteId);
     assert.equal(current.publishedRevisionId, site.publishedRevisionId);
     assert.equal(current.contentVersion, site.contentVersion);
-    await screenshot(desktop, '07-web-draft-retains-original');
+    await screenshot(desktop, '07-web-draft-retains-original', '网页修改任务完成后可在工作台查看。', desktop.getByTestId('site-workbench'));
     checks.push({ case: 'A-60', draftId: draft.id, oldPublishedVersionPreserved: true, newTitlePresent: true });
   } else if (E2E_QC_RETRY_FILM) {
     const path = '/quick-creation-agent?run=' + E2E_QC_RETRY_FILM + '&from=web-pages';
@@ -182,13 +192,13 @@ try {
       assert.ok(opening.openingRms < 0.001 && opening.afterRms > 0.002, JSON.stringify(opening));
       checks.push({ case: 'A-61', ...opening });
     }
-    await screenshot(desktop, '04-playback-poster-and-actions');
+    await screenshot(desktop, '04-playback-poster-and-actions', '竖屏成片在播放前显示真实封面。', play);
     await play.click();
     await expect.poll(() => audio.evaluate(el => el.currentTime)).toBeGreaterThan(.2);
     await desktop.keyboard.press('Space');
     await expect.poll(() => audio.evaluate(el => el.paused)).toBe(true);
     await expect(film.getByRole('slider', { name: '播放进度' })).toBeVisible();
-    await screenshot(desktop, '05-playback-pauses-with-space');
+    await screenshot(desktop, '05-playback-pauses-with-space', '按空格暂停后播放进度条仍然可见。', film.getByRole('slider', { name: '播放进度' }));
     if (run.status === 'done') {
       const exported = await json(desktop, 'GET', `/api/quick-creation/runs/${run.id}/export`);
       if (exported.downloadAvailable) {
@@ -223,6 +233,7 @@ try {
     });
   }
   await browser.close();
+  await writeFile(join(out, 'manifest.json'), JSON.stringify(evidence, null, 2));
   await writeFile(join(out, 'result.json'), JSON.stringify({ commit: E2E_EXPECTED_COMMIT, checks, failed }, null, 2));
 }
 assert.equal(failed, undefined);
