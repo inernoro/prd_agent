@@ -97,13 +97,14 @@ try {
     await desktop.goto(origin + '/videos');
     const shelf = desktop.locator('[data-video-shelf="mine"]');
     await expect(shelf).toBeVisible();
+    const assets = await json(desktop, 'GET', '/api/quick-creation/assets?scope=mine&kind=video');
     const firstVideo = shelf.locator('[data-video-card]').first();
-    if (!production || await firstVideo.count()) {
+    if (!production || assets.items.length > 0) {
       await expect(firstVideo).toBeVisible();
       const portrait = E2E_QC_RETRY_FILM
         ? shelf.locator(`[data-video-card="${E2E_QC_RETRY_FILM}"] [data-card-aspect="portrait"]`)
         : shelf.locator('[data-card-aspect="portrait"]').first();
-      if (!production || await portrait.count()) {
+      if (!production || assets.items.some(item => item.aspect === 'portrait')) {
         await expect(portrait).toBeVisible();
         const ratio = await portrait.evaluate(el => el.clientWidth / el.clientHeight);
         assert.ok(Math.abs(ratio - 9 / 16) < 0.02, 'Video cover should be tall 9:16');
