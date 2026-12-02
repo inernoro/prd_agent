@@ -16,6 +16,13 @@
    "tag": "design/DSN-2A3B7293/v2",
    "committedAt": "2026-11-27T15:33:59+08:00",
    "subject": "docs(cds): [设计稿件] Agent Key 管理 V2 补验收计划与覆盖维度（CDS G-11）"
+  },
+  {
+   "version": 3,
+   "commit": "20e6cc98710d3b8001fabeae3caac9a38a34783e",
+   "tag": "design/DSN-2A3B7293/v3",
+   "committedAt": "2026-12-02T18:13:54+08:00",
+   "subject": "docs(cds): [设计稿件] Agent Key 管理 V3 去掉多余的默认级别字段（CDS G-07）"
   }
  ]
 }
