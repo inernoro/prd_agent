@@ -876,6 +876,8 @@ public sealed partial class DesignArtifactsController
                 || (row.Status == RunStatuses.Done && row.QuickCreation!.Trial)))
             & !filter.ElemMatch(row => row.QuickCreationNotes, note => note.Id == request.Id);
         var note = new QuickCreationRunNote(request.Id!, request.Text, DateTime.UtcNow);
+        if (!FitsQuickCreationNoteTransfer(run.QuickCreationNotes.Append(note)))
+            return QuickCreationNoteTransferExceeded();
         var update = Builders<DesignArtifactRun>.Update.Push(row => row.QuickCreationNotes, note);
         var updated = await _db.DesignArtifactRuns.FindOneAndUpdateAsync(eligible, update,
             new FindOneAndUpdateOptions<DesignArtifactRun> { ReturnDocument = ReturnDocument.After }, ct);
@@ -883,6 +885,14 @@ public sealed partial class DesignArtifactsController
             ? Conflict(ApiResponse<object>.Fail("QUICK_CREATION_NOTE_CLOSED", "这条任务已结束。可以在新版本里补充要求"))
             : Ok(ApiResponse<object>.Ok(await ToQuickRunAsync(updated, ct)));
     }
+
+    // The OpenDesign transfer reader accepts at most 2 MiB of serialized notes.
+    // Check the same wire representation, including escaping, with no per-note character cap.
+    private static bool FitsQuickCreationNoteTransfer(IEnumerable<QuickCreationRunNote> notes) =>
+        JsonSerializer.SerializeToUtf8Bytes(notes.Select(note => new { id = note.Id, text = note.Text })).Length <= 2 * 1024 * 1024;
+
+    private BadRequestObjectResult QuickCreationNoteTransferExceeded() =>
+        BadRequest(ApiResponse<object>.Fail("QUICK_CREATION_NOTE_TRANSFER_EXCEEDED", "这次补充内容超出了执行器可接收的容量。可以将资料放入稿件后新建任务。"));
 
     private static List<QuickCreationRunNote> CarryQuickCreationNotes(DesignArtifactRun run) =>
         run.QuickCreationNotes.Select(note => note with { DeliveredAt = null, Scenes = null }).ToList();
@@ -968,7 +978,11 @@ public sealed partial class DesignArtifactsController
         var notes = CarryQuickCreationNotes(run);
         if (Guid.TryParseExact(request.NoteId, "N", out _) && !string.IsNullOrWhiteSpace(request.Note)
             && notes.All(note => note.Id != request.NoteId))
+        {
             notes.Add(new QuickCreationRunNote(request.NoteId!, request.Note, DateTime.UtcNow));
+            if (!FitsQuickCreationNoteTransfer(notes))
+                return QuickCreationNoteTransferExceeded();
+        }
         return await CreateRunCoreAsync(new CreateDesignArtifactRunRequest
         {
             ArtifactType = run.ArtifactType, Instruction = run.Instruction, Title = run.Title,

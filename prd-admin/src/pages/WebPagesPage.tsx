@@ -51,7 +51,7 @@ import {
 } from '@/services';
 import type { HostedSite, HostedSiteActivity, HostedSiteTraffic, HostedSiteOptimizationReviewResult, HostedSiteOptimizationPreviewResult, ShareLinkItem, TagCount, ShareViewLogItem, SiteOwnerCard, WebPageGroup } from '@/services/real/webPages';
 import { getSite, getSiteAskConfig } from '@/services/real/webPages';
-import { ActiveHostingWebRuns } from '@/components/web-hosting/ActiveHostingWebRuns';
+import { ActiveHostingWebRuns, useActiveHostingWebRuns } from '@/components/web-hosting/ActiveHostingWebRuns';
 import { useHostedVideoAspect } from '@/components/web-hosting/AssetCardMedia';
 import { runWithPrivateSourceGate } from '@/components/web-hosting/privateSourceConfirm';
 import { resolveShareAskSelection, addAskPick, toggleAskPick, ASK_MAX_DISPLAY } from '@/components/web-hosting/ask/askTypes';
@@ -1150,6 +1150,12 @@ export default function WebPagesPage() {
     filtered: !!(activeFolder || activeGroupId || activeTag || activeSource || keyword.trim() || visibilityFilter !== 'all'),
   }), [groupMode, currentSpace.kind, activeGroupId, activeFolderLabel, activeFolder, activeTag, activeSource, keyword, total, sites.length, spaceSites, displaySites.length, visibilityFilter]);
 
+  const activeHostingWebRuns = useActiveHostingWebRuns(
+    workspaceTab === 'library' && currentSpace.kind === 'personal' && !activeFolder && !activeTag
+      && !activeSource && !keyword.trim() && visibilityFilter === 'all' ? currentUserId : undefined,
+    load,
+  );
+
   const filterCount = [
     activeFolder != null,
     activeGroupId != null,
@@ -2149,13 +2155,12 @@ export default function WebPagesPage() {
       {selection.rectangle && createPortal(<div aria-hidden data-site-selection-rectangle className="pointer-events-none fixed z-[10000] rounded-sm"
         style={{ left: selection.rectangle.left, top: selection.rectangle.top, width: Math.max(0, selection.rectangle.right - selection.rectangle.left),
           height: Math.max(0, selection.rectangle.bottom - selection.rectangle.top), background: 'var(--selection-bg)', border: '1px solid var(--selection-border)' }} />, document.body)}
-      {currentUserId && workspaceTab === 'library' && currentSpace.kind === 'personal' && !filterCount && !keyword && visibilityFilter === 'all'
-        && <ActiveHostingWebRuns key={currentUserId} onSettled={load} />}
+      <ActiveHostingWebRuns runs={activeHostingWebRuns} />
       {loading && sites.length === 0 ? (
         <div className="flex-1 flex items-center justify-center text-token-muted">
           加载中...
         </div>
-      ) : displaySites.length === 0 ? (
+      ) : displaySites.length === 0 ? (activeHostingWebRuns.length > 0 ? null : (
         <div className="flex-1 flex flex-col items-center justify-center gap-3 text-token-muted">
           <UploadCloud size={48} strokeWidth={1} />
           <p>{visibilityFilter !== 'all' ? '当前可见范围没有匹配的网页' : currentSpace.kind === 'team' ? (activeGroupId ? '这个分组还没有网页' : '这个团队空间还没有网页') : activeFolder ? '这个文件夹还没有网页' : '还没有托管的网页'}</p>
@@ -2180,7 +2185,7 @@ export default function WebPagesPage() {
             </span>
           </div>
         </div>
-      ) : (
+      )) : (
         <div className="flex flex-col gap-4">
           {/* 结论行（设计稿屏 1·A）：先说「现在按什么组织、看的哪一批」，再给数字 */}
           <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">

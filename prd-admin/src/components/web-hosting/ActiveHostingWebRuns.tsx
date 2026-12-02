@@ -4,10 +4,11 @@ import { Link } from 'react-router-dom';
 import { listQuickCreationWorks } from '@/services/real/quickCreation';
 import type { QcWork } from '@/pages/quick-creation-agent/types';
 
-export function ActiveHostingWebRuns({ onSettled }: { onSettled: () => void }) {
-  const [runs, setRuns] = useState<QcWork[]>([]);
+export function useActiveHostingWebRuns(ownerKey: string | undefined, onSettled: () => void) {
+  const [snapshot, setSnapshot] = useState<{ ownerKey: string; runs: QcWork[] }>();
 
   useEffect(() => {
+    if (!ownerKey) { setSnapshot(undefined); return; }
     let mounted = true;
     let loading = false;
     let activeIds: string[] = [];
@@ -21,7 +22,7 @@ export function ActiveHostingWebRuns({ onSettled }: { onSettled: () => void }) {
         const next = items.map(item => item.runId);
         if (activeIds.some(id => !next.includes(id))) onSettled();
         activeIds = next;
-        setRuns(items);
+        setSnapshot({ ownerKey, runs: items });
       } finally {
         loading = false;
       }
@@ -34,8 +35,11 @@ export function ActiveHostingWebRuns({ onSettled }: { onSettled: () => void }) {
       window.clearInterval(interval);
       document.removeEventListener('visibilitychange', refresh);
     };
-  }, [onSettled]);
+  }, [ownerKey, onSettled]);
+  return ownerKey && snapshot?.ownerKey === ownerKey ? snapshot.runs : [];
+}
 
+export function ActiveHostingWebRuns({ runs }: { runs: QcWork[] }) {
   if (!runs.length) return null;
   return (
     <div className="mb-4 grid grid-cols-[repeat(auto-fill,minmax(min(100%,14rem),1fr))] gap-3" aria-label="进行中的网页">
