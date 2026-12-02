@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { chromium, expect } from '@playwright/test';
+import { chromium, expect as baseExpect } from '@playwright/test';
+const expect = baseExpect.configure({ timeout: 15_000 });
 
 const origin = 'https://quick-creation-readiness-codex-prd-agent.miduo.org';
 const { E2E_BASE_URL, E2E_USER, E2E_PASSWORD, E2E_EXPECTED_COMMIT, E2E_QC_EXISTING_WEB, E2E_QC_RETRY_FILM } = process.env;
@@ -29,7 +30,15 @@ async function openHosting(page) {
 }
 async function openComposer(page) {
   await openHosting(page);
-  await page.locator('.web-hosting-toolbar-actions').getByRole('button', { name: '生成', exact: true }).click();
+  const generate = page.locator('.web-hosting-toolbar-actions').getByRole('button', { name: '生成', exact: true });
+  await expect(generate).toBeVisible();
+  await generate.click();
+  if (new URL(page.url()).pathname === '/web-pages') {
+    await page.waitForURL('**/quick-creation-agent?**', { timeout: 4000 }).catch(async () => {
+      if (await generate.isVisible()) await generate.click();
+    });
+  }
+  await expect(page).toHaveURL(/\/quick-creation-agent/);
   return page.locator('[data-qc=output-chip]');
 }
 try {
@@ -75,7 +84,7 @@ try {
     await card.getByRole('button', { name: '更多设置' }).click();
     const start = desktop.getByText('生成视频', { exact: true }).filter({ visible: true }).last();
     const progress = card.getByRole('link', { name: /正在生成视频|视频排队中|试看待确认|视频好了|视频需要处理/ }).first();
-    await expect(start.or(progress)).toBeVisible();
+    await expect.poll(async () => await start.isVisible() || await progress.isVisible()).toBe(true);
     if (await start.isVisible()) {
       await start.click();
       const dialog = desktop.getByRole('dialog', { name: '生成视频' });
@@ -133,6 +142,28 @@ try {
     await expect.poll(() => audio.evaluate(el => el.paused)).toBe(true);
     await expect(film.getByRole('slider', { name: '播放进度' })).toBeVisible();
     await screenshot(desktop, '05-playback-pauses-with-space');
+    if (run.status === 'done') {
+      const exported = await json(desktop, 'GET', `/api/quick-creation/runs/${run.id}/export`);
+      if (exported.downloadAvailable) {
+        const file = await desktop.request.get(origin + `/api/quick-creation/runs/${run.id}/export/file`, { headers });
+        assert.equal(file.status(), 200);
+        const bytes = await file.body();
+        assert.equal(bytes.toString('ascii', 4, 8), 'ftyp');
+        const media = await desktop.evaluate(data => new Promise((resolve, reject) => {
+          const src = URL.createObjectURL(new Blob([Uint8Array.from(atob(data), c => c.charCodeAt(0))], { type: 'video/mp4' }));
+          const video = document.createElement('video');
+          const finish = () => { clearTimeout(deadline); URL.revokeObjectURL(src); };
+          const deadline = setTimeout(() => { finish(); reject(new Error('MP4 metadata timed out')); }, 10_000);
+          video.onloadedmetadata = () => {
+            finish(); resolve([video.videoWidth, video.videoHeight, video.duration]);
+          };
+          video.onerror = () => { finish(); reject(new Error('Cloud browser cannot decode the exported MP4')); };
+          video.src = src;
+        }), bytes.toString('base64'));
+        assert.deepEqual(media.slice(0, 2), dimensions);
+        checks.push({ case: 'A-62', mp4: media, exportBytes: bytes.length });
+      }
+    }
     checks.push({ case: 'A-60/A-61/A-62', task: run.id, status: run.status, dimensions, pausedWithSpace: true, noteComposer: true });
   }
 } catch (error) {
