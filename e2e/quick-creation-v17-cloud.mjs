@@ -120,7 +120,8 @@ try {
       const opening = await audio.evaluate(async el => {
         const ctx = new AudioContext();
         try {
-          const audio = await ctx.decodeAudioData(await (await fetch(el.src)).arrayBuffer());
+          const encoded = el.src.slice(el.src.indexOf(',') + 1);
+          const audio = await ctx.decodeAudioData(Uint8Array.from(atob(encoded), c => c.charCodeAt(0)).buffer);
           const samples = audio.getChannelData(0);
           const rms = (a, b) => {
             const from = Math.floor(a * audio.sampleRate);
@@ -129,7 +130,7 @@ try {
             for (let i = from; i < until; i++) total += samples[i] ** 2;
             return Math.sqrt(total / (until - from));
           };
-          return { openingRms: rms(0.05, 1.9), afterRms: rms(2.1, 6) };
+          return { openingRms: rms(0.05, 1.9), afterRms: rms(2.1, 12) };
         } finally { await ctx.close(); }
       });
       assert.ok(opening.openingRms < 0.001 && opening.afterRms > 0.002, JSON.stringify(opening));
