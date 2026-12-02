@@ -79,6 +79,23 @@
 .review-anchor-number { flex-shrink: 0; font-size: 10px; font-weight: 500; color: var(--text-muted); }
 .review-anchor-missing { font-size: 11px; line-height: 1.6; color: var(--accent-fg-amber); margin-top: 6px; }
 .review-message-body { margin: 7px 0 0; font-size: 14px; line-height: 1.8; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text-primary); }
+.hosted-comment-markdown { min-width: 0; overflow-wrap: anywhere; }
+div.hosted-comment-markdown { white-space: normal; }
+.hosted-comment-markdown > :where(:not(:first-child)) { margin-block-start: 0.5em; }
+.hosted-comment-markdown :where(h1, h2, h3, h4, h5, h6) { font-size: 1.12em; font-weight: 700; }
+.hosted-comment-markdown :where(ul, ol) { padding-inline-start: 1.4em; }
+.hosted-comment-markdown ul { list-style-type: disc; }
+.hosted-comment-markdown ol { list-style-type: decimal; }
+.hosted-comment-markdown blockquote { padding-inline-start: 0.65em; border-inline-start: 2px solid var(--border-default); }
+.hosted-comment-markdown a { color: var(--talk-action, var(--review-margin-action, var(--history-action, var(--accent-fg-blue)))); text-decoration: underline; }
+.hosted-comment-markdown :where(code, pre) { background: var(--bg-nested); border-radius: 4px; }
+.hosted-comment-markdown code { padding-inline: 0.25em; }
+.hosted-comment-markdown pre { padding: 0.5em; overflow-x: auto; white-space: pre; }
+.hosted-comment-markdown pre > code { padding: 0; }
+.hosted-comment-markdown img { max-width: 100%; height: auto; }
+.hosted-comment-markdown:not(.annotation-chat-body) img { max-height: min(300px, 40dvh); object-fit: contain; }
+.hosted-comment-table { max-width: 100%; overflow-x: auto; }
+.hosted-comment-table :where(th, td) { padding: 0.2em 0.5em; border: 1px solid var(--border-default); }
 .review-thread-actions { display: flex; align-items: center; gap: 14px; margin-top: 6px; }
 .review-thread-actions button { display: flex; align-items: center; gap: 5px; padding: 2px 0; font-size: 11px; color: var(--text-muted); }
 .review-thread-actions button:hover { color: var(--text-primary); }
@@ -102,7 +119,7 @@
 .review-composer-anchor { display: flex; align-items: flex-start; gap: 8px; margin-bottom: 7px; padding: 0; border: 0; color: var(--text-muted); background: transparent; }
 .review-composer-anchor > svg { margin-top: 2px; flex-shrink: 0; }
 .review-composer-anchor > span { flex: 1; min-width: 0; }
-.review-composer-anchor strong { display: block; font-size: 11px; font-weight: 500; }
+.review-composer-anchor > span > strong { display: block; font-size: 11px; font-weight: 500; }
 .review-composer-anchor > span > span { display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden; margin-top: 3px; color: var(--text-secondary); font-size: 11px; line-height: 1.6; overflow-wrap: anywhere; }
 .review-composer-anchor button { padding: 1px; color: var(--text-muted); }
 .review-composer-count { text-align: right; font-size: 11px; color: var(--text-muted); margin-top: 5px; }
@@ -195,13 +212,17 @@
 }
 .annotation-chat-author strong { overflow: hidden; text-overflow: ellipsis; color: var(--text-primary); font-size: 12px; font-weight: 650; }
 .annotation-chat-status { overflow: hidden; text-overflow: ellipsis; }
-.annotation-chat-bubble > p {
+.annotation-chat-body {
+  display: block;
   margin: 5px 0 0; color: var(--text-secondary); font-size: 13px; line-height: 1.55;
   overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
 }
-.annotation-chat-bubble.is-active > p {
-  color: var(--text-primary); white-space: pre-wrap; overflow-wrap: anywhere;
-  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 7;
+.annotation-chat-bubble.is-active > .annotation-chat-body {
+  color: var(--text-primary); white-space: normal; max-height: 7lh;
+}
+/* 单行 Markdown 图片也可能超过气泡高度。 */
+.annotation-chat-bubble.is-active > .annotation-chat-body:has(img) {
+  overflow-y: auto; touch-action: pan-y;
 }
 .annotation-chat-select { position: absolute; inset: 9px 8px 8px; cursor: pointer; border-radius: 6px; }
 .annotation-chat-bubble:has(.annotation-chat-select:hover) { border-color: var(--border-default); }
@@ -260,7 +281,7 @@
   display: flex; flex-direction: column; padding-block: 9px 4px;
 }
 .annotation-chat-bubble[data-mobile-dock] .annotation-chat-author { min-height: 27px; }
-.annotation-chat-bubble[data-mobile-dock] > p { margin: 2px 0 0; -webkit-line-clamp: 2; }
+.annotation-chat-bubble[data-mobile-dock] > .annotation-chat-body { margin: 2px 0 0; max-height: 2lh; }
 .annotation-chat-bubble[data-mobile-dock] .annotation-chat-actions { margin: auto 0 0; padding-top: 0; }
 body:has(.review-document-stage > .annotation-mobile-dock) { --share-assistant-clearance: var(--review-annotation-dock-size); }
 
@@ -282,7 +303,7 @@ body:has(.review-document-stage > .annotation-mobile-dock) { --share-assistant-c
 .review-version-preview-actions p { flex: 1 1 100%; color: var(--text-secondary); line-height: 1.6; }
 .review-version-preview-actions p[role="alert"] { color: var(--accent-fg-error); }
 
-.review-message-body.is-collapsed { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; }
+.review-message-body.is-collapsed { max-height: 4lh; overflow: hidden; }
 
 /* B 双栏审阅：阅读状态独立成组，批注显隐与讨论开合分开。 */
 .review-reader-toolbar, .share-topbar.review-reader-toolbar {

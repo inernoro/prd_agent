@@ -109,6 +109,7 @@ export function DesignRecord({ entry, version: viewing, readAt, thread, onThread
   onReply: (key: string) => void; onPick: (version: number, thread?: string) => void; onOpen: (key: string) => void; lead?: ReactNode;
 }) {
   const { versions, topics, said } = useMemo(() => collect(entry), [entry]);
+  const activeImplementation = entry.upgrade?.status === 'active' ? entry.upgrade.targetVersion : undefined;
   const [lastSeen] = useState(() => readAt ? Date.parse(readAt) : -Infinity);
   const [query, setQuery] = useState('');
   const [only, setOnly] = useState<State>();
@@ -196,7 +197,7 @@ export function DesignRecord({ entry, version: viewing, readAt, thread, onThread
             </nav>
             <span className="dr-pub" title={`从 ${when(row.createdAt)} 到 ${versions.find(item => item.version > row.version) ? when(versions.find(item => item.version > row.version)!.createdAt) + ' 下一版发布' : '现在'}`}>
               <Who name={designPublisherLabel(row.publisher.label)} author={row.publisher} /><span>发布于</span><time className="dr-mono font-mono">{when(row.createdAt)}</time>
-              {entry.frozen === row.version && <span className="dr-badge">实施基线</span>}{row.version === versions.at(-1)!.version && <span className="dr-badge" data-here>最新</span>}</span>
+              {(activeImplementation ?? entry.frozen) === row.version && <span className="dr-badge">{activeImplementation === undefined ? '实施基线' : '正在实施'}</span>}{row.version === versions.at(-1)!.version && <span className="dr-badge" data-here>最新</span>}</span>
           </header>
           <blockquote className="dr-note"><Raw text={row.note || row.title} /></blockquote>
           {(Object.keys(row.resolves ?? {}).length > 0 || runs.length > 0) && <div className="dr-facts">

@@ -11,10 +11,11 @@ import type {
 import type { StateService } from './state.js';
 import type { BranchOperationCoordinator, BranchOperationLease, PendingWebhookDeploy } from './branch-operation-coordinator.js';
 import { cancelsBranchDeployments } from './branch-operation-coordinator.js';
-import { captureDeploymentIntent, readDeploymentIntent, type DeploymentExecutionInput } from './deployment-intent.js';
+import { captureArtifactCheckpoint, captureDeploymentIntent, readDeploymentIntent, type DeploymentExecutionInput } from './deployment-intent.js';
 import { isLocallyOwned } from './executor-ownership.js';
 import { isSealedSecret } from '../infra/secret-seal.js';
 import { remoteIdentity, RemoteExecutionWaits, sameRemoteOwner, type RemoteDeploymentIdentity } from './remote-deployment-owner.js';
+import type { ArtifactAdmission } from './artifact-admission.js';
 
 /**
  * 部署 run 的终态。导出是为了让「这条 run 还在跑吗」只有一个判据——
@@ -203,6 +204,22 @@ export class DeploymentRunService {
     await this.stateService.flush();
   }
 
+  /** Persist only changed waiting progress. A restarted worker must still verify every pinned digest. */
+  async checkpointArtifactWait(run: DeploymentRun, admission: ArtifactAdmission): Promise<void> {
+    if (this.get(run.id) !== run || run.status !== 'queued' || admission.state !== 'waiting' || admission.executorId !== 'local'
+      || !this.hasLocalOwner(run) || run.commitSha?.toLowerCase() !== admission.targetCommitSha) return;
+    const intent = this.stateService.getDeploymentIntents().find(item => item.runId === run.id);
+    if (!intent) return;
+    const input = readDeploymentIntent(run, intent, 'image-protection', this.intentKeyDirectory);
+    const previous = input.artifactAdmission;
+    if (previous?.state !== 'waiting' || previous.targetCommitSha !== admission.targetCommitSha) return;
+    if (previous.executorId === admission.executorId && JSON.stringify(previous.artifacts) === JSON.stringify(admission.artifacts)) return;
+    if (!previous.artifacts.length && !admission.artifacts.length) return;
+    const next = captureArtifactCheckpoint(intent, admission, this.intentKeyDirectory);
+    this.stateService.replaceQueuedDeploymentIntent(intent, next);
+    await this.stateService.flushDeploymentRun(run.id);
+  }
+
   /** 终止操作先确认覆盖范围内的取消记录，成功后才可停止或删除实际实例。 */
   async persistBranchCancellation(projectId: string, branchId: string, lease?: BranchOperationLease | null): Promise<void> {
     if (lease && (!cancelsBranchDeployments(lease.request.kind) || lease.branchId !== branchId || (lease.request.projectId || 'default') !== projectId)) {
@@ -311,8 +328,8 @@ export class DeploymentRunService {
     } catch { return false; }
   }
 
-  private intentFingerprint(intent: object): string {
-    return crypto.createHash('sha256').update(JSON.stringify(intent)).digest('hex');
+  private intentFingerprint({ artifactCheckpoint, ...original }: PersistedDeploymentIntent): string {
+    return crypto.createHash('sha256').update(JSON.stringify(original)).digest('hex');
   }
 
   get(id: string): DeploymentRun | undefined {

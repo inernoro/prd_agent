@@ -1,5 +1,6 @@
 import { publicUptimeSample } from './monitor-evidence.js';
 import { decideSelfMonitorAlarm, type SelfMonitorAlarmState } from './self-monitor-alarm-policy.js';
+import { ARTIFACT_STALL_COMPONENT_ID } from './artifact-verification-stall.js';
 /**
  * uptime-monitor — CDS 自建存活监控（Uptime Kuma 风格）的探测器。
  *
@@ -182,6 +183,10 @@ export interface ProbeTarget {
 
 function isSelfMetric(target: ProbeTarget): boolean {
   return target.projectId === SELF_PROJECT_ID && target.monitor?.kind === 'health-json' && isSelfCheckEndpoint(target.url || '');
+}
+
+function isArtifactStallMonitor(target: ProbeTarget): boolean {
+  return isSelfMetric(target) && target.monitor?.origin === 'discovered' && target.monitor.healthComponentId === ARTIFACT_STALL_COMPONENT_ID;
 }
 
 /** 仅合并同项目、环境、地址及请求策略一致的只读自检。 */
@@ -1882,7 +1887,8 @@ export class UptimeMonitorService {
       },
       sample,
       {
-        failureThreshold: this.deps.config.failureThreshold,
+        // The built-in metric already requires five minutes without progress.
+        failureThreshold: isArtifactStallMonitor(target) ? 1 : this.deps.config.failureThreshold,
         recoveryThreshold: this.deps.config.recoveryThreshold,
       },
     );
@@ -1904,7 +1910,7 @@ export class UptimeMonitorService {
       const decision = decideSelfMonitorAlarm(record.notification ??= {}, {
         at: sample.t, up: sample.up, down: next.status === 'down', intervalMs: target.intervalMs ?? this.deps.config.intervalMs,
         urgent: facet.environment === 'production' && facet.observeMode === 'active'
-          && !target.collection && target.monitor?.kind !== 'health-json',
+          && !target.collection && (isArtifactStallMonitor(target) || target.monitor?.kind !== 'health-json'),
       });
       if (decision.emit) this.emitAlert(decision.emit === 'down' ? 'uptime.target.down' : 'uptime.target.recovered', target, record, sample.t,
         decision.emit === 'down' ? cause : '指标连续稳定 10 分钟');
@@ -1958,7 +1964,7 @@ export class UptimeMonitorService {
       }
       const facet = this.environmentFacet(record, this.previewBranchLookup());
       const urgent = type === 'uptime.target.down' && facet.environment === 'production'
-        && facet.observeMode === 'active' && !target.collection && target.monitor?.kind !== 'health-json';
+        && facet.observeMode === 'active' && !target.collection && (isArtifactStallMonitor(target) || target.monitor?.kind !== 'health-json');
       void Promise.resolve(callback(type, {
         targetId: target.id,
         ...(incident ? { incidentId: incident.id } : {}),

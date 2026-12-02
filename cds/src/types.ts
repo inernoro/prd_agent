@@ -1458,6 +1458,8 @@ export interface PersistedDeploymentIntent {
   request: BranchOperationRequest;
   inputPayload: string | SealedSecret;
   keyScope?: 'node';
+  /** Supplementary waiting progress, bound to inputDigest and revalidated before execution. */
+  artifactCheckpoint?: string | SealedSecret;
 }
 
 export interface DeploymentRun {

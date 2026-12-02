@@ -8,6 +8,7 @@ import datetime,http.client,re,signal,socket,struct,subprocess,tempfile
 PULL_OVERDUE_MS=10*60*1000
 MAX_UNSETTLED_PULLS=32
 DEFAULT_PULL_PEAK_BYTES=4*1024**3
+EXACT_MISSING_REUSE_MS=2*60*1000
 PULL_RECEIPT_WRITE_MARGIN_SECONDS=1
 PULL_RECEIPT_MAX_WINDOW_SECONDS=${IMAGE_CACHE_PULL_RECEIPT_WINDOW_MS}/1000
 pull_wall_deadline=req.get('pullDeadlineMs')
@@ -218,14 +219,15 @@ def image_content_size(row):
   return inspected[0]['Size']
  return row['Size']
 
-def images():
+def images(include_content_sizes=True):
  if local_socket:
-  rows=docker_summary('/images/json?all=1&digests=1&manifests=1')
+  endpoint='/images/json?all=1&digests=1'
+  rows=docker_summary(endpoint+'&manifests=1' if include_content_sizes else endpoint)
   for row in rows:
    if not isinstance(row.get('Id'),str) or not row['Id'].startswith('sha256:') or type(row.get('Size')) is not int or row['Size']<0 or type(row.get('Created')) is not int:
     preview_unavailable('docker-api-image-summary-unconfirmed')
    row['Created']=datetime.datetime.fromtimestamp(row['Created'],datetime.timezone.utc).isoformat().replace('+00:00','Z')
-   row['Size']=image_content_size(row)
+   if include_content_sizes:row['Size']=image_content_size(row)
    row['RepoTags']=[tag for tag in row.get('RepoTags') or [] if tag!='<none>:<none>']
    row['RepoDigests']=[ref for ref in row.get('RepoDigests') or [] if ref!='<none>@<none>']
    row['Config']={'Labels':row.get('Labels') or {}}
@@ -462,10 +464,14 @@ if action=='prepare':
  exact_retry=bool(req.get('nativePull') and isinstance(revision,str) and re.fullmatch(r'[a-f0-9]{40}',revision) and image.endswith(':sha-'+revision))
  if exact_retry:
   confirmed=[p for p in state['pulls'].values() if p['instanceId']==instance and p['image']==image and p.get('nativePull') and p.get('confirmed')]
-  settled=[r for r in state.get('settledPulls',{}).values() if r.get('instanceId')==instance and r.get('daemonId')==state['daemonId']
-           and r.get('image')==image and r.get('outcome')=='success' and r.get('exitCode')==0 and r.get('observation')=='present']
-  if confirmed or settled:
+  history=[r for r in state.get('settledPulls',{}).values() if r.get('instanceId')==instance and r.get('daemonId')==state['daemonId'] and r.get('image')==image]
+  settled=[r for r in history if r.get('outcome')=='success' and r.get('exitCode')==0 and r.get('observation')=='present']
+  last=max(history,key=lambda r:r.get('startedAt',0),default={})
+  recent_missing=(last.get('outcome')=='missing' and (last.get('exitCode') or 0)>0 and last.get('observation')=='absent'
+                  and type(last.get('startedAt')) is int and 0<=now-last['startedAt']<EXACT_MISSING_REUSE_MS)
+  if confirmed or settled or recent_missing:
    present=inspect_image(image)
+   if not present and recent_missing:print(json.dumps({'knownMissing':True}));sys.exit(0)
    if present:
     pin=next((p for p in confirmed if p.get('identity')==present['Id']),None)
     labels=(present.get('Config') or {}).get('Labels') or {}
@@ -494,7 +500,9 @@ if action=='prepare':
  # No transfer can be admitted without a slot. Check under the same lock before scanning the whole Docker daemon.
  check_pull_slots()
  local_socket=matched_local_docker_socket()
- rows=images();by_ref={reference_key(value):row for row in rows for value in refs(row)}
+ # The dynamic budget uses statvfs. Ownership still needs IDs and aliases,
+ # but walking manifests and issuing per-image content-size queries adds no evidence here.
+ rows=images(include_content_sizes=not disk_reserve);by_ref={reference_key(value):row for row in rows for value in refs(row)}
  present=by_ref.get(reference_key(image))
  if req.get('requirePresent') and not present:print(json.dumps({'absent':True}));sys.exit(0)
  foreign=set(state.get('seenForeignIds',[]))&{r['Id'] for r in rows}
