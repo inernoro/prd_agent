@@ -130,9 +130,22 @@ describe('Agent Key 目录', () => {
       status: { code: 'active', usable: true },
     });
     expect(global).toMatchObject({ kind: 'global', access: { scope: 'all', permission: 'full' }, source: { type: 'user', actor: 'owner-alice' } });
+  });
+
+  it('没有登录会话时：带机器凭据才算 AI Agent 签发，什么都没带则来源未记录', async () => {
     // 没有人类会话的调用方（bootstrap 静态 Key 走的就是这条）不能冒充用户签发。
-    const machine = await request(server, 'POST', '/api/projects/proj-a/agent-keys', {});
-    expect((await catalog()).find((r) => r.id === machine.body.keyId).source).toEqual({ type: 'agent', via: 'machine-api' });
+    const BOOTSTRAP = { 'x-ai-access-key': 'bootstrap-static-fixture' };
+    const machine = await request(server, 'POST', '/api/projects/proj-a/agent-keys', {}, BOOTSTRAP);
+    const machineGlobal = await request(server, 'POST', '/api/global-agent-keys', { access: { canCreateProjects: false, projects: 'all' } }, BOOTSTRAP);
+    // 关闭登录的实例：真人在页面签发也没有会话，分不清是谁就不写来源，不能说成 AI Agent 签发。
+    const anonymous = await request(server, 'POST', '/api/projects/proj-a/agent-keys', {});
+    const anonymousGlobal = await request(server, 'POST', '/api/global-agent-keys', { access: { canCreateProjects: false, projects: 'all' } });
+    const rows = await catalog();
+    const sourceOf = (res: { body: { keyId: string } }) => rows.find((r) => r.id === res.body.keyId).source;
+    expect(sourceOf(machine)).toEqual({ type: 'agent', via: 'machine-api' });
+    expect(sourceOf(machineGlobal)).toEqual({ type: 'agent', via: 'machine-api' });
+    expect(sourceOf(anonymous)).toEqual({ type: 'unknown' });
+    expect(sourceOf(anonymousGlobal)).toEqual({ type: 'unknown' });
   });
 
   it('固定到期日：写入 fixed，使用时不续期；过去的时间被拒绝', async () => {

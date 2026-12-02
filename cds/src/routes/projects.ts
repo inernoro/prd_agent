@@ -329,6 +329,16 @@ function formatKeyPreview(plaintext: string): string {
 const bootstrapCreations = new WeakMap<StateService, Set<string>>();
 
 /**
+ * 直接签发接口的来源：有人类会话是用户在页面签发，带机器凭据是 Agent 经接口签发。
+ * 两样都没有（实例关闭了登录）时分不清是谁，不写来源，列表如实显示「来源未记录」。
+ * 不能写成「没有人类会话就是机器」：关闭登录的实例里真人在页面签发也没有会话。
+ */
+function directIssueChannel(req: unknown): Pick<AgentKey, 'issuedVia'> {
+  if (isAuthenticatedHuman(req)) return { issuedVia: 'console' };
+  return isMachineCaller(req) ? { issuedVia: 'machine-api' } : {};
+}
+
+/**
  * Mint a project-scoped `cdsp_` Agent Key and persist it under the project.
  * Plaintext layout: `cdsp_<slugHead12>_<base64url 32 bytes>`. Only the
  * sha256 is stored; the plaintext is returned once for the caller to relay.
@@ -4583,9 +4593,7 @@ export function createProjectsRouter(deps: ProjectsRouterDeps): Router {
       minted = mintProjectAgentKey(stateService, project, label, account?.githubLogin || account?.login || account?.username, {
         ...(body.planningAccess ? { planningAccess: body.planningAccess } : {}),
         ...(body.designAccess ? { designAccess: body.designAccess } : {}),
-        // 有人类会话 = 用户在页面签发；没有 = 机器凭据（项目 Key / 全局 Key /
-        // bootstrap 静态 Key）经接口签发，列表里归为 AI Agent 签发。
-        issuedVia: account ? 'console' : 'machine-api',
+        ...directIssueChannel(req),
         ...(expiry ? { expiresAt: expiry, expiryMode: 'fixed' as const } : {}),
       });
     } catch (err) {
@@ -4758,9 +4766,7 @@ export function createProjectsRouter(deps: ProjectsRouterDeps): Router {
       hash,
       scope: 'rw' as const,
       access,
-      // 签发全局 Key 已拒绝所有机器 Agent Key；剩下没有人类会话的只可能是
-      // bootstrap 静态 Key，归为机器接口签发。
-      issuedVia: isAuthenticatedHuman(req) ? 'console' : 'machine-api',
+      ...directIssueChannel(req),
       ...(expiry ? { expiresAt: expiry } : {}),
       createdAt: now.toISOString(),
       // 与项目 Key 签发同一取名口径：本地账号没有 login，只取 login 会让签发人留空。

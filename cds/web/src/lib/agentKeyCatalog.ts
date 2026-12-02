@@ -237,7 +237,7 @@ export function sourceSentence(source: AgentKeySource): string {
 export function sourceSteps(source: AgentKeySource): string[] {
   if (source.type === 'user') return [`${source.actor || '已登录用户'} 在 CDS 页面签发`];
   if (source.type === 'unknown') {
-    const steps = ['这把 Key 签发时，系统还没有记录签发来源。不会根据名称推测来源。'];
+    const steps = ['签发这把 Key 时没有记录来源，也不会根据名称推测。'];
     if (source.recordedAccount) steps.push(`记录里的账号字段是 ${source.recordedAccount}，但无法确认是本人签发还是批准了 Agent 申请。`);
     if (source.claimedBy) steps.push(`归属已由 ${source.claimedBy} 人工核对${source.claimedAt ? `（${formatKeyDateTime(source.claimedAt)}）` : ''}；核对的是归属，签发来源仍未记录。`);
     return steps;
