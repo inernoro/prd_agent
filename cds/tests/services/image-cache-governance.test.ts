@@ -55,7 +55,9 @@ elif a[0]=='pull':
  if v.get('pullError'):print(v['pullError'],file=sys.stderr);sys.exit(1)
  if v.get('pullImage'):v['images']=[v['pullImage']];p.write_text(json.dumps(v))
  print('Digest: '+${JSON.stringify(id)})
-elif a[:2]==['image','ls']:sys.stdout.write(chr(10).join(r['Id'] for r in v['images']))
+elif a[:2]==['image','ls']:
+ if v.get('listDelay'):time.sleep(v['listDelay'])
+ sys.stdout.write(chr(10).join(r['Id'] for r in v['images']))
 elif a[:2]==['ps','-aq']:sys.stdout.write(chr(10).join(r['Id'] for r in v['containers']))
 elif a[:2]==['image','inspect']:
  if v.get('removed') and v.get('rejectPostRemovalInspect'):print('daemon unavailable',file=sys.stderr);sys.exit(1)
@@ -72,11 +74,15 @@ elif a[:2]==['image','rm']:
  v['removed']=True;p.write_text(json.dumps(v));print('deleted')
 else:sys.exit(2)
 `, { mode: 0o700 });
-  const request = (input: any, dockerHost?: string, program = IMAGE_CACHE_PROGRAM) => JSON.parse(execFileSync('python3', ['-c', program], { input: JSON.stringify({ action: 'preview', catalog: path.join(root, 'catalog'), instanceId: 'master-a', budgetBytes: 1024 ** 3, nowMs: now, ...input }), env: { ...process.env, PATH: root + ':' + process.env.PATH, ...(dockerHost ? { DOCKER_HOST: dockerHost } : {}) }, encoding: 'utf8', timeout: 30_000 }));
+  const invocation = (input: any, dockerHost?: string) => ({
+    input: JSON.stringify({ action: 'preview', catalog: path.join(root, 'catalog'), instanceId: 'master-a', budgetBytes: 1024 ** 3, nowMs: now, ...input }),
+    env: { ...process.env, PATH: root + ':' + process.env.PATH, ...(dockerHost ? { DOCKER_HOST: dockerHost } : {}) },
+  });
+  const request = (input: any, dockerHost?: string, program = IMAGE_CACHE_PROGRAM) => JSON.parse(execFileSync('python3', ['-c', program], { ...invocation(input, dockerHost), encoding: 'utf8', timeout: 30_000 }));
   const image = (aliases = ['registry.example/test:old']) => ({ Id: id, Created: '2026-10-01T00:00:00Z', RepoTags: aliases, RepoDigests: [digest], Size: 1024, Os: 'linux', Architecture: 'amd64', Config: { Labels: {} } });
   const born = () => { request({ action: 'publish', references: [] });const pin = request({ action: 'prepare', image: 'registry.example/test:old', peakBytes: 1024 });values.images = [image()];save();request({ action: 'confirm', token: pin.token });request({ action: 'publish', references: [], nowMs: now + 600001 }); };
   const reconcile = () => request({ action: 'reconcile', targetIdentities: [id], registryProofs: { [digest]: { manifest: { config: { digest: id } }, verifiedAt: Date.now() } } });
-  return { root, request, image, born, reconcile, save, values, calls };
+  return { root, request, invocation, image, born, reconcile, save, values, calls };
 }
 describe('image ID governance native protocol with a simulated Docker CLI', () => {
   it('accepts a socket-activated daemon only when dockerd holds the exact kernel listener', () => {
@@ -157,21 +163,28 @@ def docker_summary(endpoint):`);
   it('uses the same daemon’s bulk inventory, preserving existing size units and stopped references', async () => {
     const f = fixture();
     const socket = path.join(f.root, 'engine.sock');
+    const gate = path.join(f.root, 'scan-gate');
+    const entered = path.join(f.root, 'scan-entered');
     const server = spawn('python3', ['-c', `
-import socketserver,http.server,json
+import socketserver,http.server,json,pathlib,time
+gate=pathlib.Path(${JSON.stringify(gate)})
 class Handler(http.server.BaseHTTPRequestHandler):
  def log_message(self,*args):pass
  def do_GET(self):
+  gated=gate.exists()
+  if gated and self.path.startswith('/images/json'):
+   pathlib.Path(${JSON.stringify(entered)}).touch()
+   while gate.exists():time.sleep(.02)
   value={
    '/info':{'ID':'owned-daemon','DockerRootDir':${JSON.stringify(f.root)}},
-   '/images/json?all=1&digests=1':[{'Id':${JSON.stringify(id)},'Created':1790812800,'Size':65536,'RepoDigests':[${JSON.stringify(digest)}]}],
    '/images/json?all=1&digests=1&manifests=1':[{'Id':${JSON.stringify(id)},'Created':1790812800,'Size':65536,'RepoDigests':[${JSON.stringify(digest)}],
+    'RepoTags':['registry.example/test:old'],
     'Manifests':[{'Kind':'image','Available':True,'Size':{'Content':1024,'Total':65536}}]}],
-   '/containers/json?all=1':[{'Id':'stopped','ImageID':${JSON.stringify(id)},'Names':['/stopped'],'State':'exited'}],
+   '/containers/json?all=1':[] if pathlib.Path(${JSON.stringify(entered)}).exists() else [{'Id':'stopped','ImageID':${JSON.stringify(id)},'Names':['/stopped'],'State':'exited'}],
   }[self.path]
   content=json.dumps(value).encode()
   self.send_response(200);self.send_header('Content-Length',str(len(content)));self.end_headers();self.wfile.write(content)
-with socketserver.UnixStreamServer(${JSON.stringify(socket)},Handler) as server:
+with socketserver.ThreadingUnixStreamServer(${JSON.stringify(socket)},Handler) as server:
  print('ready',flush=True);server.serve_forever()
 `], { stdio: ['ignore', 'pipe', 'ignore'] });
     const exited = once(server, 'exit');
@@ -186,6 +199,9 @@ with socketserver.UnixStreamServer(${JSON.stringify(socket)},Handler) as server:
       const diskReserveBytes = report.filesystem.availableBefore - peakBytes * 3 / 2;
       const dynamic = { budgetBytes: 1, peakBytes, diskReserveBytes };
       const image = 'registry.example/test:new';
+      f.values.images = [f.image()];
+      f.values.listDelay = 5;
+      f.save();
       const pin = f.request({ ...dynamic, action: 'prepare', image, nativePull: true }, host);
       expect(pin.token).toBeTruthy();
       const budget = f.request(dynamic, host).pullBudget;
@@ -197,11 +213,45 @@ with socketserver.UnixStreamServer(${JSON.stringify(socket)},Handler) as server:
         ...dynamic, diskReserveBytes: budget.filesystemAvailableBytes, action: 'execute-pull',
         image, token: pin.token, pullTimeoutMs: 1000, pullDeadlineMs: Date.now() + 10_000,
       }, host)).toThrow(/host-image-cache-budget-exceeded/);
-      expect(f.request({ action: 'settle-pulls', token: pin.token, releaseUnstarted: true }, host).settled)
-        .toMatchObject([{ outcome: 'never-started' }]);
+      f.values.pullImage = f.image([image]);
+      f.save();
+      expect(f.request({ ...dynamic, action: 'execute-pull', image, token: pin.token, pullTimeoutMs: 1000 }, host))
+        .toMatchObject({ outcome: 'success', recorded: true });
+      expect(f.request({ action: 'settle-pulls', token: pin.token }, host).settled).toMatchObject([{ outcome: 'success' }]);
+      const ledgerPath = path.join(f.root, 'catalog', 'images.json');
+      expect(JSON.parse(fs.readFileSync(ledgerPath, 'utf8')).images[id]).toBeUndefined();
+      expect(f.request(dynamic, host).pullBudget.reservedBytes).toBe(0);
       expect(f.request(dynamic, 'tcp://127.0.0.1:1').catalogError).toBe('docker-filesystem-identity-unconfirmed');
+
+      f.values.listDelay = 0;
+      f.values.images = [];
+      f.save();
+      f.born();
+      fs.writeFileSync(gate, '');
+      const { env, input } = f.invocation({ action: 'reconcile', targetIdentities: [id],
+        registryProofs: { [digest]: { manifest: { config: { digest: id } }, verifiedAt: Date.now() } } }, host);
+      const reconciliation = spawn('python3', ['-c', IMAGE_CACHE_PROGRAM], { env, stdio: ['pipe', 'pipe', 'inherit'] });
+      const closed = once(reconciliation, 'close');
+      let output = '';
+      reconciliation.stdout.setEncoding('utf8').on('data', chunk => { output += chunk; });
+      reconciliation.stdin.end(input);
+      try {
+        await vi.waitFor(() => expect(fs.existsSync(entered)).toBe(true));
+        expect(f.request({ action: 'publish', references: [digest] }, host)).toEqual({ published: true });
+        const next = f.request({ ...dynamic, action: 'prepare', image: `${image}er`, nativePull: true }, host);
+        expect(next.token).toBeTruthy();
+        fs.rmSync(gate);
+        expect(await closed).toEqual([0, null]);
+        expect(JSON.parse(output)).toMatchObject({ removed: [], held: [{ identity: id, reason: 'current-rollback-or-inflight-reference' }] });
+        expect(f.request({ action: 'settle-pulls', token: next.token, releaseUnstarted: true }, host).settled)
+          .toMatchObject([{ outcome: 'never-started' }]);
+      } finally {
+        fs.rmSync(gate, { force: true });
+        reconciliation.kill();
+        await closed;
+      }
     } finally { server.kill(); await exited; }
-  });
+  }, 20_000);
   it('retires all known aliases once by physical identity with exact registry config proof', () => {
     const f = fixture();f.born();expect(f.request({}).candidates).toHaveLength(1);
     expect(f.reconcile().removed).toEqual([id]);expect(JSON.parse(fs.readFileSync(path.join(f.root, 'docker.json'), 'utf8')).images).toEqual([]);
