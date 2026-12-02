@@ -7,6 +7,7 @@ import { useDailyTipsStore } from '@/stores/dailyTipsStore';
 import { writeSpotlightPayload } from '@/components/daily-tips/TipsRotator';
 import type { DailyTip, TutorialProgressItem, TutorialCategory } from '@/services/real/dailyTips';
 import { trackTip } from '@/services/real/dailyTips';
+import { isEditorPageGuide } from '@/components/daily-tips/pageGuideMatch';
 import { difficultyMeta } from '@/components/daily-tips/difficultyMeta';
 
 /**
@@ -60,6 +61,10 @@ export default function LearningCenterPage() {
   const levelPct = maxed ? 100 : Math.round(((xp - levelFloorXp) / (nextLevelXp - levelFloorXp)) * 100);
 
   function start(item: TutorialProgressItem) {
+    if (isEditorPageGuide(item.sourceId)) {
+      navigate(item.actionUrl);
+      return;
+    }
     void trackTip(item.tipId, 'clicked');
     const tipLike: DailyTip = {
       id: item.tipId,
@@ -75,7 +80,8 @@ export default function LearningCenterPage() {
     };
     writeSpotlightPayload(tipLike);
     // 从学习中心主动开讲时，直接进入资产库，避免最近交付或自动教程抢占当前引导。
-    navigate(item.actionUrl, item.actionUrl === '/web-pages' ? { state: { webPagesEntry: 'tutorial' } } : undefined);
+    const url = item.autoAction?.steps?.[0]?.navigateTo ?? item.actionUrl;
+    navigate(url, item.actionUrl === '/web-pages' ? { state: { webPagesEntry: 'tutorial' } } : undefined);
   }
 
   return (
@@ -217,6 +223,7 @@ function MasteryRing({ pct, complete }: { pct: number; complete: boolean }) {
 }
 
 function TutorialCard({ item, onStart }: { item: TutorialProgressItem; onStart: () => void }) {
+  const editorGuide = isEditorPageGuide(item.sourceId);
   const mins = estMinutes(item.steps);
   const diff = difficultyMeta(item.difficulty);
   return (
@@ -246,7 +253,7 @@ function TutorialCard({ item, onStart }: { item: TutorialProgressItem; onStart: 
       </div>
       {item.body && (
         <p className="text-[11.5px] leading-relaxed line-clamp-2" style={{ color: 'var(--text-muted)' }}>
-          {item.body}
+          {editorGuide ? '打开一个作品，在编辑器里点「本页教程」。' : item.body}
         </p>
       )}
       <div className="flex items-center justify-between gap-2 mt-1">
@@ -264,7 +271,7 @@ function TutorialCard({ item, onStart }: { item: TutorialProgressItem; onStart: 
           }}
         >
           <MapPin size={12} />
-          {item.learned ? '重看一遍' : '跟我做'}
+          {editorGuide ? '去作品列表' : item.learned ? '重看一遍' : '跟我做'}
         </button>
       </div>
     </div>

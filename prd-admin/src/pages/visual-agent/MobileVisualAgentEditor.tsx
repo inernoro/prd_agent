@@ -1,3 +1,4 @@
+import { TipsEntryButton } from '@/components/daily-tips/TipsEntryButton';
 /**
  * 视觉创作 · 移动端线性生成器
  *
@@ -755,10 +756,12 @@ export default function MobileVisualAgentEditor(props: { workspaceId: string; on
           type="button"
           className="h-8 px-2.5 inline-flex items-center gap-1 rounded-lg text-[12px] active:opacity-70"
           style={actionBtnStyle}
+          data-tour-id="visual-mobile-canvas"
           onClick={onOpenCanvas}
         >
           <LayoutGrid size={13} /> 画布
         </button>
+        <TipsEntryButton compact className="shrink-0" />
       </div>
 
       {/* 时间线 */}
