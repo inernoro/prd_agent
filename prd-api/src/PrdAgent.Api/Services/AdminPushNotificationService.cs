@@ -520,12 +520,20 @@ public sealed class AdminPushNotificationService
             var canReceiveGateway = _audience is not null && await _audience.CanReceiveGatewayAsync(userId, ct);
             while (await candidateCursor.MoveNextAsync(ct))
             {
-                foreach (var candidate in candidateCursor.Current)
+                var eligible = candidateCursor.Current.Where(candidate =>
+                    (canReceiveAdmin || AdminNotificationSourceCatalog.ResolveSection(
+                        candidate.Source, candidate.Section, candidate.TargetUserId) != AdminNotificationSections.Admin)
+                    && (canReceiveGateway || !AdminNotificationAudience.RequiresGatewayObjectPermission(candidate))
+                    && subscriptions.Any(subscription => MatchesTopic(subscription.TopicKey, candidate))).ToList();
+                var faultDeliveryKeys = await LoadDeliveredFaultKeysAsync(userId, eligible, ct);
+                foreach (var candidate in eligible)
                 {
-                    if (!canReceiveAdmin && AdminNotificationSourceCatalog.ResolveSection(candidate.Source, candidate.Section, candidate.TargetUserId) == AdminNotificationSections.Admin)
+                    // 单独保留恢复事实。外发需要当前收件人这一轮失联的实际成功回执。
+                    if (RequiresDeliveredFault(candidate)
+                        && (candidate.RecoveryOfNotificationId is not { Length: > 0 } faultId
+                            || candidate.RecoveryOfPushEpisode is not long faultEpisode
+                            || !faultDeliveryKeys.Contains(DeliveryKey(faultId, faultEpisode))))
                         continue;
-                    if (!canReceiveGateway && AdminNotificationAudience.RequiresGatewayObjectPermission(candidate)) continue;
-                    if (!subscriptions.Any(subscription => MatchesTopic(subscription.TopicKey, candidate))) continue;
                     if (candidates.Count < MaxCandidateNotificationsPerRecipient) candidates.Add(candidate);
                     else if (IsFreshUrgent(candidate, budget))
                     {
@@ -656,7 +664,31 @@ public sealed class AdminPushNotificationService
                 Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new[] { notice.Source, notice.Id }))))));
 
     private static string DeliveryKey(AdminNotification notification)
-        => $"{notification.Id}:episode:{notification.PushEpisode.ToString(System.Globalization.CultureInfo.InvariantCulture)}";
+        => DeliveryKey(notification.Id, notification.PushEpisode);
+
+    private static string DeliveryKey(string notificationId, long episode)
+        => $"{notificationId}:episode:{episode.ToString(System.Globalization.CultureInfo.InvariantCulture)}";
+
+    private static bool RequiresDeliveredFault(AdminNotification notice)
+        => notice.Level == "success" && notice.IncidentState == "recovered"
+            && notice.Source is "gateway-alert" or "model-pool-probe";
+
+    private async Task<HashSet<string>> LoadDeliveredFaultKeysAsync(
+        string userId, List<AdminNotification> notices, CancellationToken ct)
+    {
+        var faultIds = notices.Where(RequiresDeliveredFault)
+            .Select(n => n.RecoveryOfNotificationId).OfType<string>().Where(id => id.Length > 0).Distinct().ToList();
+        if (faultIds.Count == 0) return [];
+
+        var receipts = await _db.AdminPushDeliveryLogs.Find(log =>
+            log.UserId == userId && log.Success && log.Method != "BASELINE"
+            && (faultIds.Contains(log.NotificationId) || log.CoveredNotificationIds.Any(id => faultIds.Contains(id))))
+            .ToListAsync(ct);
+        return receipts.SelectMany(log => log.CoveredNotificationDeliveryKeys is { Count: > 0 }
+                ? log.CoveredNotificationDeliveryKeys
+                : log.CoveredNotificationIds.Append(log.NotificationId).Select(id => DeliveryKey(id, 0)))
+            .ToHashSet(StringComparer.Ordinal);
+    }
 
     private static bool CoversDelivery(AdminPushDeliveryLog log, AdminNotification notification)
         => log.CoveredNotificationDeliveryKeys is { Count: > 0 }

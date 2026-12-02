@@ -14,6 +14,65 @@ namespace PrdAgent.Api.Tests.Services;
 public sealed partial class GatewayIncidentEpisodeDeliveryTests
 {
     [Fact]
+    public async Task RecoveryBeforeFailureDelivery_RecordsBothEpisodesWithoutSendingOrphanRecovery()
+    {
+        await using var f = await Fixture.CreateAsync();
+        await f.LogAsync("unsent-failure", "failed", -180, upstream: true);
+        await f.LogAsync("fast-recovery", "succeeded", -120, upstream: true);
+        await f.LogAsync("second-unsent-failure", "failed", -90, upstream: true);
+        await f.LogAsync("second-fast-recovery", "succeeded", -60, upstream: true);
+        await f.SweepAsync();
+
+        var fault = await f.FaultAsync();
+        Assert.Equal("recovered", fault.IncidentState);
+        var recoveries = await f.Db.AdminNotifications.Find(n => n.Level == "success").ToListAsync();
+        Assert.Equal(2, recoveries.Count);
+        Assert.All(recoveries, n =>
+        {
+            Assert.Equal(fault.Id, n.RecoveryOfNotificationId);
+            Assert.Contains("线路已恢复", n.Title);
+        });
+        Assert.Equal(new long?[] { 0, 1 }, recoveries.Select(n => n.RecoveryOfPushEpisode).Order().ToArray());
+        f.Clock.Advance(TimeSpan.FromMinutes(6));
+        await f.DispatchAsync();
+        Assert.Equal(0, f.Http.Calls);
+        Assert.Equal(0, await f.Db.AdminPushDeliveryLogs.CountDocumentsAsync(_ => true));
+    }
+
+    [Fact]
+    public async Task RecoveryRequiresReceiptForSameRecipientAndEpisode()
+    {
+        await using var f = await Fixture.CreateAsync();
+        await f.LogAsync("first-failure", "failed", -180);
+        await f.SweepAsync();
+        await f.DispatchAsync();
+        Assert.Equal(1, f.Http.Calls);
+
+        await f.Db.AdminPushSubscriptions.InsertOneAsync(new AdminPushSubscription {
+            UserId = "late-recipient", TopicKey = "api-request-alert", Enabled = true,
+            ChannelType = "url", Method = "GET", UrlTemplate = "http://127.0.0.1:18991/fake"
+        });
+        await f.LogAsync("first-recovery", "succeeded", -120);
+        await f.LogAsync("second-failure", "failed", -90);
+        await f.LogAsync("second-recovery", "succeeded", -60);
+        await f.SweepAsync();
+
+        // 旧版没有配对证据的待发恢复也不能补送。
+        await f.Db.AdminNotifications.InsertOneAsync(new AdminNotification {
+            Source = "gateway-alert", Level = "success", IncidentState = "recovered",
+            Title = "历史恢复记录", CreatedAt = f.Clock.GetUtcNow().UtcDateTime.AddMinutes(-1),
+        });
+        f.Clock.Advance(TimeSpan.FromMinutes(6));
+        await f.DispatchAsync();
+        Assert.Equal(2, f.Http.Calls);
+        var firstRecovery = await f.Db.AdminNotifications.Find(n => n.EvidenceRequestId == "first-recovery").SingleAsync();
+        var recoveryReceipt = await f.Db.AdminPushDeliveryLogs.Find(l => l.Success && l.NotificationId == firstRecovery.Id).SingleAsync();
+        Assert.Equal("fixture-user", recoveryReceipt.UserId);
+        Assert.Equal(new[] { firstRecovery.Id }, recoveryReceipt.CoveredNotificationIds);
+        Assert.Equal(2, await f.Db.AdminPushDeliveryLogs.CountDocumentsAsync(_ => true));
+    }
+
+    [Fact]
     public async Task RecoveryThenConcurrentReopen_SendsOneNewEpisode_AndKeepsHistory()
     {
         await using var f = await Fixture.CreateAsync();
@@ -160,6 +219,8 @@ public sealed partial class GatewayIncidentEpisodeDeliveryTests
         Assert.Equal(2, (await f.FaultAsync()).PushEpisode);
         f.Clock.Advance(TimeSpan.FromMinutes(31)); await f.DispatchAsync(); await f.DispatchAsync();
         Assert.Equal(2, f.Http.Calls);
+        var recovery = await f.Db.AdminNotifications.Find(n => n.EvidenceRequestId == "recovery-two").SingleAsync();
+        Assert.False(await f.Db.AdminPushDeliveryLogs.Find(l => l.CoveredNotificationIds.Contains(recovery.Id)).AnyAsync());
     }
 
     private sealed class Fixture : IAsyncDisposable
@@ -192,10 +253,11 @@ public sealed partial class GatewayIncidentEpisodeDeliveryTests
             });
             return f;
         }
-        public Task LogAsync(string id, string status, int seconds) => _gateway.LlmRequestLogs.InsertOneAsync(new LlmRequestLog {
+        public Task LogAsync(string id, string status, int seconds, bool upstream = false) => _gateway.LlmRequestLogs.InsertOneAsync(new LlmRequestLog {
             Id = id, RequestId = id, TenantId = "episode-fixture", AppCallerCode = "fixture.image",
-            Path = "/v1/images/generations", Provider = status == "failed" ? "gateway-auth" : "fixture",
-            Status = status, StatusCode = status == "failed" ? 503 : 200, Model = status == "failed" ? "" : "fake-image",
+            Path = "/v1/images/generations", Provider = !upstream && status == "failed" ? "gateway-auth" : "fixture",
+            Status = status, StatusCode = status == "failed" ? 503 : 200, Model = !upstream && status == "failed" ? "" : "fake-image",
+            Error = upstream && status == "failed" ? "connection refused" : null,
             StartedAt = _logBase.AddSeconds(seconds), RequestType = "image"
         });
         public async Task SweepAsync()

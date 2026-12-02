@@ -40,6 +40,10 @@ public class AdminNotification
     /// <summary>本代次实际建立的 UTC ticks；只在创建/重开时写入，不随持续故障刷新。</summary>
     public long? PushEpisodeStartedAtUtcTicks { get; set; }
 
+    /// <summary>恢复推送须与收件人先前收到的故障通知及其代次配对。</summary>
+    public string? RecoveryOfNotificationId { get; set; }
+    public long? RecoveryOfPushEpisode { get; set; }
+
     /// <summary>网关已应用信号的单调顺序键；存量缺失，在首次新代码观察时建立。</summary>
     public string? GatewaySignalVersion { get; set; }
 

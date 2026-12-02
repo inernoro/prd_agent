@@ -280,6 +280,9 @@ public class PoolFailoverNotifierTests
         recovered.IncidentState.ShouldBe("recovered");
         recovered.Status.ShouldBe("closed");
         recovered.RecoveredAt.ShouldNotBeNull();
+        var recovery = notices.Single(x => x.IncidentId == "model-pool:pool-a" && x.Level == "success");
+        recovery.RecoveryOfNotificationId.ShouldBe(recovered.Id);
+        recovery.RecoveryOfPushEpisode.ShouldBe(recovered.PushEpisode);
         var other = notices.Single(x => x.IncidentId == "model-pool:pool-b");
         other.IncidentState.ShouldBe("active");
         other.Status.ShouldBe("open");
@@ -311,6 +314,8 @@ public class PoolFailoverNotifierTests
         recovery.ActionUrl.ShouldBe("/logs?modelPoolId=future-pool");
         recovery.ActionLabel.ShouldBe("查看线路日志");
         recovery.RecoveredAt.ShouldNotBeNull();
+        recovery.RecoveryOfNotificationId.ShouldBe(fault.Id);
+        recovery.RecoveryOfPushEpisode.ShouldBe(fault.PushEpisode);
         Assert.NotNull(recovery.Message);
         recovery.Message.ShouldContain("完整故障持续时间未确认");
     }

@@ -388,6 +388,8 @@ public sealed class LlmGatewayIncidentWatchdog : BackgroundService
         {
             Id = $"llmgw-recovered-{signal.Fingerprint}-{signal.RequestId}",
             Key = recoveryKey,
+            RecoveryOfNotificationId = transitioned.Id,
+            RecoveryOfPushEpisode = transitioned.PushEpisode,
             Title = signal.IsGatewayEntry ? $"{signal.AppCallerLabel} 请求入口已恢复" : $"{signal.PlatformLabel} · {signal.ModelLabel} 线路已恢复",
             Message = $"{(signal.IsGatewayEntry ? signal.AppCallerLabel + " 的同一入口" : signal.PlatformLabel + " 的 " + signal.ModelLabel + " 线路")}已在 {signal.ObservedAt.ToUniversalTime():yyyy-MM-dd HH:mm:ss} UTC 完成一次成功调用，已关闭该线路对应故障。可查看恢复请求；历史失败请求不会自动重做。",
             IncidentId = signal.Fingerprint,
