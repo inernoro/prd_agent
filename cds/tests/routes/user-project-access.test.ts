@@ -1928,7 +1928,9 @@ describe('human project grants through the production server', () => {
     expect(agent.status).toBe(201);
     const listed = (await call('GET', keys)).body.keys;
     expect(listed.map(({ id, issuer }: { id: string; issuer: string }) => [id, issuer])).toEqual([
-      [agent.body.keyId, 'agent'], [user.body.keyId, 'user'], ['old-unknown', 'unknown'], ['old-agent', 'agent'], ['old-user', 'user'],
+      [agent.body.keyId, 'agent'], [user.body.keyId, 'user'], ['old-unknown', 'unknown'], ['old-agent', 'agent'],
+      // 只有账号字段分不清是本人签发还是批准了 Agent 申请，如实记为未确认。
+      ['old-user', 'unknown'],
       [legacy.id, 'unknown'],
     ]);
     expect(listed[0]).not.toHaveProperty('createdBy');
