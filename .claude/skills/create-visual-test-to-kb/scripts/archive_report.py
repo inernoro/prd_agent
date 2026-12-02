@@ -2327,6 +2327,8 @@ def build_interactive_html(
     flavor="acceptance",
     figure_srcs=None,
     report_version="v0.9",
+    video_src="",
+    video_note="",
 ):
     """交互式验收 HTML（模板契约 interactive-html-v2 不变，皮肤为「米多刊系」检验档案风）。
 
@@ -2388,6 +2390,16 @@ def build_interactive_html(
     }
     body_html = _decorate_problem_figures(markdown_to_html(render_markdown), problem_anchors)
     body_html = _wrap_body_figures(body_html, manifest, figure_srcs)
+    video_html = ""
+    if video_src:
+        note = f"<p>{html.escape(video_note)}</p>" if video_note else ""
+        video_html = (
+            '<section class="evidence-gallery-wrap" aria-labelledby="acceptance-video-title">'
+            '<h2 id="acceptance-video-title">操作录屏</h2>'
+            f'{note}<video data-acceptance-video aria-label="操作录屏" controls playsinline preload="metadata" '
+            f'style="display:block;width:100%;max-height:70vh" src="{html.escape(video_src, quote=True)}"></video>'
+            '</section>'
+        )
     section_navigation = _collect_section_navigation(render_markdown, problem_items)
 
     def section_anchor(pattern):
@@ -3162,6 +3174,7 @@ aside.mobile-nav-open .side-drawer{{display:block}}
     <button data-filter="gap">未覆盖</button>
     <span class="filter-count" id="filterCount"></span>
   </div>
+  {video_html}
   <section id="evidence-gallery" class="evidence-gallery-wrap"><div class="gallery-head"><span class="gallery-kicker">证据版面 · EVIDENCE PLATES</span><div class="gallery-title">证据缩略图</div><span class="gallery-hint">点缩略图跳到正文对应位置，点正文图片可放大查看</span></div><div class="evidence-gallery">{gallery_html}</div></section>
   <article id="reportBody">{body_html}</article>
   <footer class="colophon">
@@ -3539,6 +3552,24 @@ def _report_flavor(a, body):
 
 # ── CDS 验收中心（默认主路，职责分离：验收能力归 CDS，MAP 走开放协议消费）──
 CDS_REPORT_CAP = 10 * 1024 * 1024  # 仅正文；截图通过 /api/reports/assets 独立上传
+CDS_VIDEO_CAP = 5 * 1024 * 1024  # 为 Base64 编码及标准 HTML 正文留出空间
+
+
+def read_video_attachment(path):
+    path = Path(path)
+    if path.suffix.lower() != ".mp4":
+        raise ValueError("录屏应为 MP4，可用 /video-check 转换。")
+    if is_inside_repo(path):
+        raise ValueError("录屏路径必须位于 Git 仓库外。")
+    if not path.is_file():
+        raise ValueError("录屏文件不存在或不是普通文件。")
+    with open(path, "rb") as f:
+        data = f.read(CDS_VIDEO_CAP + 1)
+    if len(data) > CDS_VIDEO_CAP:
+        raise ValueError("录屏超过 5 MiB，请缩短保留区间或压缩后重试。")
+    if len(data) < 16 or data[4:8] != b"ftyp":
+        raise ValueError("录屏不是可识别的 MP4 文件。")
+    return "data:video/mp4;base64," + base64.b64encode(data).decode("ascii")
 
 
 def _cds_base():
@@ -3617,7 +3648,7 @@ def _resolve_folder_path(cfg, a):
     return (a.module or "").strip()
 
 
-def run_cds(cfg, a, title, report_id, body, manifest, now, tags=None):
+def run_cds(cfg, a, title, report_id, body, manifest, now, tags=None, video_src=""):
     """职责分离主路：把验收报告和独立截图资产入库到 CDS 验收中心。
     报告永远按项目归类；MAP 等系统通过知识库开放协议（peer-sync）从 CDS 拉取展示。"""
     project_id = _cds_resolve_project(cfg)
@@ -3643,6 +3674,8 @@ def run_cds(cfg, a, title, report_id, body, manifest, now, tags=None):
         flavor=_report_flavor(a, body),
         figure_srcs=figure_srcs,
         report_version=a.report_version,
+        video_src=video_src,
+        video_note=getattr(a, "video_note", ""),
     ) if fmt == "html" else content_md
     size = len(content.encode("utf-8"))
     if size > CDS_REPORT_CAP:
@@ -4625,6 +4658,8 @@ def main():
     ap.add_argument("--tier", default="L1")
     ap.add_argument("--report-md", required=True, help="正文 md（速览卡+九段，{{EVIDENCE}} 占位）")
     ap.add_argument("--manifest", required=True, help="截图清单 json：[{name,caption,path}]")
+    ap.add_argument("--video", help="向 CDS HTML 报告附上操作录屏（MP4，最多 5 MiB）")
+    ap.add_argument("--video-note", default="", help="录屏范围和剪掉的等待区间说明")
     ap.add_argument("--branch", default="")
     ap.add_argument("--commit", default="")
     ap.add_argument("--pr", type=int, default=None, help="关联 PR 编号（E1 部署上下文，便于 E4 回写）")
@@ -4649,6 +4684,16 @@ def main():
         execution_mode = resolve_report_execution_mode(mode, a.local_diagnostic)
     except ValueError as error:
         raise SystemExit(str(error)) from error
+    video_src = ""
+    if a.video:
+        if execution_mode != "cds" or report_format(cfg, "cds") != "html":
+            ap.error("--video 适用于 CDS HTML 报告")
+        try:
+            video_src = read_video_attachment(a.video)
+        except (OSError, ValueError) as error:
+            ap.error(str(error))
+    elif a.video_note:
+        ap.error("--video-note 需要与 --video 一起传入")
     now = datetime.datetime.now().astimezone()
     dt = now.strftime(cfg["report"].get("datetimeFormat", "%Y-%m-%d %H:%M:%S %Z%z"))
     verdict_cn = {"pass": "通过", "conditional": "原则性通过", "fail": "不通过"}.get(a.verdict, a.verdict)
@@ -4675,7 +4720,7 @@ def main():
         if execution_mode == "local":
             run_local(cfg, a, title, report_id, body, manifest, now, tags)
             return
-        run_cds(cfg, a, title, report_id, body, manifest, now, tags)
+        run_cds(cfg, a, title, report_id, body, manifest, now, tags, video_src=video_src)
     except Exception as e:
         import sys as _sys
         print("\n[归档失败] 写库未完成（常见原因：预览环境 524 / 容器重启 / API 不可达）。")

@@ -249,7 +249,7 @@ export function ReportMainView() {
 
   // ── Main workspace ──
   return (
-    <div className="flex flex-col gap-4 h-full overflow-y-auto pb-6" style={{ scrollbarWidth: 'thin' }}>
+    <div data-tour-id="report-overview" className="flex flex-col gap-4 h-full overflow-y-auto pb-6" style={{ scrollbarWidth: 'thin' }}>
       <GlassCard variant="subtle" className={isMobile ? 'px-3 py-3' : 'px-5 py-4'}>
         <div className={isMobile ? 'flex flex-col gap-2.5' : 'flex items-start justify-between flex-wrap gap-3'}>
           <div className={isMobile ? 'flex flex-col gap-2.5 min-w-0' : 'flex flex-col gap-3'}>

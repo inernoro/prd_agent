@@ -321,7 +321,7 @@ export default function WebPagesPage() {
   const openShareOnFocus = routeParams.get('share') === '1';
   const quickCreationEditSite = (location.state as { quickCreationEditSite?: string } | null)?.quickCreationEditSite;
   const deliveryVersion = Number(routeParams.get('mcpDelivery'));
-  const checkedRecentDelivery = useRef(Boolean(location.search));
+  const checkedRecentDelivery = useRef(Boolean(location.search || location.state?.webPagesEntry === 'tutorial'));
   const [returnTargetId, setReturnTargetId] = useState<string | null>(null);
   const [ownerReturnSite, setOwnerReturnSite] = useState<HostedSite | null>(null);
   const pendingReturnId = useRef<string | null>(null);
@@ -1484,7 +1484,7 @@ export default function WebPagesPage() {
                 那是定位信息，用户全程都得看得见，收进气泡等于每次都要点开才知道自己在哪。
                 留在这一行的是「怎么看」与「加东西」。
               */}
-              <div className="surface-nav-bar web-hosting-toolbar" data-variant="plain">
+              <div className="surface-nav-bar web-hosting-toolbar" data-variant="plain" data-tour-id="webpages-toolbar">
                 <div className="web-hosting-toolbar-search">
                   <Search size={14} aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-token-muted" />
                   <input
@@ -1676,6 +1676,7 @@ export default function WebPagesPage() {
   return (
     <div
       data-tour-id="webpages-root"
+      data-workspace-tab={workspaceTab}
       className={isMobile ? 'h-full flex flex-col gap-3 overflow-auto' : 'h-full flex flex-col gap-4 overflow-auto'}
       style={{
         // 不再自刷整幅不透明深色底（会盖住应用背景、与外壳 16px 内边距形成
@@ -1750,7 +1751,7 @@ export default function WebPagesPage() {
       <div className="flex flex-col gap-3" style={{ display: workspaceTab === 'library' ? undefined : 'none' }}>
         {/* 搜索 / 筛选：移动端从搜索开始；桌面端默认只保留一条工作台工具区。 */}
         {isMobile ? (
-          <div className="px-2 pt-1 flex flex-col gap-2">
+          <div className="px-2 pt-1 flex flex-col gap-2" data-tour-id="webpages-mobile-toolbar">
             <div className="flex items-center gap-2">
               <div className="relative min-w-0 flex-1">
                 <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-token-muted" />
@@ -1816,7 +1817,7 @@ export default function WebPagesPage() {
         ) : null}
 
         {isMobile && (currentSpace.kind !== 'team' || canEditInWebHosting(myWebHostingRole)) && (
-          <MobileFab onClick={openQuickCreation} icon={Sparkles} label="生成" />
+          <MobileFab onClick={openQuickCreation} icon={Sparkles} label="生成" tourId="webpages-mobile-generate" />
         )}
 
         {/* Batch actions */}
@@ -2172,15 +2173,14 @@ export default function WebPagesPage() {
               <Upload size={14} className="mr-1" /> 上传第一个站点
             </Button>
           )}
-          {/* 教程引导锚点占位：空态下也让「网页托管 3 步」教程能找到 webpages-card / webpages-viewcount 目标，
-              避免「没找到目标元素」报错。占位卡是一张轻量预览卡，告诉新用户站点卡长什么样。 */}
+          {/* 空态使用示例卡片作为教程目标，有内容时教程高亮实际网页。 */}
           <div
             data-tour-id="webpages-card"
             className="mt-2 inline-flex items-center gap-2 px-3 py-2 rounded-lg text-[11px]"
             style={{ background: 'var(--bg-input)', border: '1px dashed var(--border-subtle)', color: 'var(--text-muted)' }}
           >
             示例卡片预览：标题 · 描述
-            <span data-tour-id="webpages-viewcount" className="inline-flex items-center gap-0.5">
+            <span className="inline-flex items-center gap-0.5">
               <Eye size={11} /> 0
             </span>
           </div>
