@@ -844,7 +844,7 @@ Read ${webNotesPath} before composing each unfinished page section. Its entries 
       activeRunId = runId;
       let finalRunId = runId;
       let runOutcome: OpenDesignRunOutcome = await client.waitForRun(runId, mainRunDeadline, signal, onStage, async status => {
-        await previewPusher?.poll(status);
+        await previewPusher?.poll();
         await webNotes?.poll(status);
       });
       // 交付文件由 OpenDesign 指名，一轮里只有产出的那几次会带上它——终审与修复常报
