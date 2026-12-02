@@ -6,9 +6,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { apiRequest } from '@/services/real/apiClient';
 import { api } from '@/services/api';
-import ReactMarkdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
-import remarkBreaks from 'remark-breaks';
+import { Markdown } from '@/components/markdown/Markdown';
 import rehypeRaw from 'rehype-raw';
 import GithubSlugger from 'github-slugger';
 import PrdCommentsPanel from './PrdCommentsPanel';
@@ -415,14 +413,13 @@ export default function PrdPreviewPage(props: {
     if (error) return <div className="text-sm text-red-500">{error}</div>;
     return (
       <div className="prose prose-sm max-w-none prd-preview-content" style={{ color: 'var(--text-primary)' }}>
-        <ReactMarkdown
-          remarkPlugins={[remarkGfm, remarkBreaks]}
+        <Markdown
           rehypePlugins={[rehypeRaw, rehypeStripInlineColors]}
           urlTransform={safePrdUrlTransform}
           components={markdownComponents}
         >
           {prdPreview?.content || ''}
-        </ReactMarkdown>
+        </Markdown>
       </div>
     );
   }, [canPreview, prdPreview?.content, error, loading, markdownComponents]);

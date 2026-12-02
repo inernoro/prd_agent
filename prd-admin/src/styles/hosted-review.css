@@ -94,8 +94,6 @@ div.hosted-comment-markdown { white-space: normal; }
 .hosted-comment-markdown pre > code { padding: 0; }
 .hosted-comment-markdown img { max-width: 100%; height: auto; }
 .hosted-comment-markdown:not(.annotation-chat-body) img { max-height: min(300px, 40dvh); object-fit: contain; }
-.hosted-comment-table { max-width: 100%; overflow-x: auto; }
-.hosted-comment-table :where(th, td) { padding: 0.2em 0.5em; border: 1px solid var(--border-default); }
 .review-thread-actions { display: flex; align-items: center; gap: 14px; margin-top: 6px; }
 .review-thread-actions button { display: flex; align-items: center; gap: 5px; padding: 2px 0; font-size: 11px; color: var(--text-muted); }
 .review-thread-actions button:hover { color: var(--text-primary); }

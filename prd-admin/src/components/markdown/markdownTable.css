@@ -1,0 +1,70 @@
+.markdown-table-scroll {
+  box-sizing: border-box;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  margin-block: 0.75em;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  border: 1px solid var(--markdown-table-border, var(--border-subtle, color-mix(in srgb, currentColor 18%, transparent)));
+  border-radius: 0.5rem;
+}
+
+.markdown-table-scroll > table {
+  display: table;
+  inline-size: 100%;
+  margin: 0;
+  table-layout: auto;
+  border-collapse: collapse;
+  border: 0;
+  font-size: 0.94em;
+  line-height: 1.6;
+}
+
+.markdown-table-scroll > table > :is(thead, tbody, tfoot) > tr > :is(th, td) {
+  padding: 0.55em 0.8em;
+  border: 0;
+  border-block-end: 1px solid var(--markdown-table-border, var(--border-subtle, color-mix(in srgb, currentColor 18%, transparent)));
+  vertical-align: top;
+  white-space: normal;
+  word-break: normal;
+  overflow-wrap: anywhere;
+}
+
+.markdown-table-scroll > table :is(th, td):not([align]) {
+  text-align: start;
+}
+
+.markdown-table-scroll > table > thead {
+  background: var(--markdown-table-header, var(--nested-block-bg, color-mix(in srgb, currentColor 6%, transparent)));
+}
+
+.markdown-table-scroll > table > tbody:last-child > tr:last-child > :is(th, td),
+.markdown-table-scroll > table > tfoot:last-child > tr:last-child > :is(th, td) {
+  border-block-end: 0;
+}
+
+.markdown-table-scroll > table :is(th, td):is([data-markdown-column="short"], [data-markdown-column="compact"]) {
+  white-space: nowrap;
+}
+
+.markdown-table-scroll > table :is(th, td)[data-markdown-column="compact"] {
+  inline-size: 1px;
+}
+
+.markdown-table-scroll > table :is(th, td)[data-markdown-column="text"] {
+  min-inline-size: 10em;
+}
+
+.markdown-table-scroll > table :is(th, td) :is(a, code) {
+  white-space: inherit;
+  word-break: normal;
+  overflow-wrap: inherit;
+}
+
+.markdown-table-scroll > table :is(th, td) > :first-child {
+  margin-block-start: 0;
+}
+
+.markdown-table-scroll > table :is(th, td) > :last-child {
+  margin-block-end: 0;
+}

@@ -1,7 +1,5 @@
 import { memo } from 'react';
-import ReactMarkdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
-import remarkBreaks from 'remark-breaks';
+import { Markdown } from '@/components/markdown/Markdown';
 import rehypeSanitize from 'rehype-sanitize';
 import { AS_TYPE, AS_SPACE } from '@/lib/appStoreTokens';
 
@@ -23,8 +21,7 @@ import { AS_TYPE, AS_SPACE } from '@/lib/appStoreTokens';
 export const DigestMarkdown = memo(function DigestMarkdown({ content }: { content: string }) {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 14, color: 'var(--text-secondary)' }}>
-      <ReactMarkdown
-        remarkPlugins={[remarkGfm, remarkBreaks]}
+      <Markdown
         rehypePlugins={[rehypeSanitize]}
         components={{
           h1: ({ children }) => (
@@ -105,7 +102,7 @@ export const DigestMarkdown = memo(function DigestMarkdown({ content }: { conten
         }}
       >
         {content}
-      </ReactMarkdown>
+      </Markdown>
     </div>
   );
 });
