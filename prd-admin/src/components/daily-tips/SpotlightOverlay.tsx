@@ -475,7 +475,7 @@ export function SpotlightOverlay() {
     if (!all || all.length === 0 || !currentSelector) return;
     const el = safeQuery(currentSelector);
     if (!el) return;
-    const onClick = (event: MouseEvent) => {
+    const onClick = (event: Event) => {
       // 「下一步」可能代点当前目标以展开表单，推进仍由 goNext 负责。
       if (!event.isTrusted) return;
       el.removeEventListener('click', onClick);
