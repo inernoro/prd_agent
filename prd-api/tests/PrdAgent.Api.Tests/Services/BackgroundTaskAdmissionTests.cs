@@ -24,12 +24,15 @@ public class BackgroundTaskAdmissionTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public void QuickCreationExportWorker_ProcessesUserQueuedWork(bool preview)
+    public void QuickCreationCompletionWorkers_ProcessUserQueuedWork(bool preview)
     {
         var registry = new BackgroundTaskAdmissionRegistry(Configuration(grant: false, preview: preview));
         var state = registry.Check(typeof(QuickCreationExportWorker));
         state.Kind.ShouldBe(BackgroundTaskKind.UserRunConsumer);
         state.Allowed.ShouldBeTrue();
+        var hosting = registry.Check(typeof(QuickCreationHostingWorker));
+        hosting.Kind.ShouldBe(BackgroundTaskKind.UserRunConsumer);
+        hosting.Allowed.ShouldBeTrue();
     }
 
     [Theory]

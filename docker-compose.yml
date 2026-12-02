@@ -362,8 +362,8 @@ services:
     restart: unless-stopped
 
   # 设计执行服务 design-opendesign（OpenDesign 引擎 + map-design-executor-v1），只供 api 经内部网络调用，
-  # 不发布端口。镜像与 api 同一个发布 ref（exec_dep.sh 钉版并同批拉取）。任务状态只在进程内存里，
-  # 发布重建容器会中断正在跑的设计任务，api 侧会把它标为「服务重启中断」并如实告知用户。
+  # 不发布端口。镜像与 api 同一个发布 ref（exec_dep.sh 钉版并同批拉取）。
+  # 正在执行的任务会在容器重建时中断。代码视频的已验证检查点由独立卷保留。
   design-opendesign:
     logging: *production-logging
     image: ${PRD_AGENT_DESIGN_OPENDESIGN_IMAGE:-ghcr.io/inernoro/prd_agent/prdagent-design-opendesign:latest}
@@ -373,6 +373,8 @@ services:
       # 只允许 MAP 任务信封把模型流量送到这一条钉死的 LLMGW 原生 Responses 入口。
       # 凭据是 API 按任务签发的短期 grant，不把 LLMGW_SERVE_KEY 下发到设计容器。
       - DESIGN_RUNTIME_LLMGW_BASE_URL=${LLMGW_SERVE_BASE_URL:-http://gateway}/gw/v1
+    volumes:
+      - opendesign_film_recovery:/var/lib/map-design-runtime/film-recovery
     healthcheck:
       # 匿名就绪探针：引擎健康才 200。镜像基于 node，不假定容器里有 curl。
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8093/healthz/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
@@ -388,6 +390,7 @@ volumes:
   mongodb_data:
   redis_data:
   dataprotection_keys:
+  opendesign_film_recovery:
 
 networks:
   prdagent-network:

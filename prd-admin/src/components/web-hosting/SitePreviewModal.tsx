@@ -130,7 +130,7 @@ export default function SitePreviewModal({
   // 直链 iframe 在 Chrome 里存在「只绘制空白」的已知形态，可靠路径是服务端代理取回正文走 srcDoc
   // （分享页 PR #1356 已这么修）。取不回就如实退回直链，见 useSitePreviewHtml。
   // PDF 直连路径不参与：那是交给浏览器原生阅读器的静态资源，没有 HTML 正文可取。
-  const { srcDoc: currentSrcDoc, loading: currentHtmlLoading } = useSitePreviewHtml(
+  const { srcDoc: currentSrcDoc, settled: currentHtmlSettled, retry: retryPreviewHtml } = useSitePreviewHtml(
     previewSource.usingNativePdfViewer ? null : { ...originalSite, ...review.liveSite },
     true,
   );
@@ -140,7 +140,8 @@ export default function SitePreviewModal({
   const srcDoc = review.historical
     ? (historyHtml && site.contentShape === 'self-contained-html' && shouldFetchPreviewHtml(site) && canUseSrcDocPreview(historyHtml) ? withPreviewBase(historyHtml, new URL(review.previewBaseUrl || site.siteUrl, window.location.href).href) : null)
     : currentSrcDoc;
-  const htmlLoading = review.historical ? review.loading : currentHtmlLoading;
+  const managedCodeVideo = !review.historical && originalSite.isCodeVideo === true && originalSite.sourceType === 'quick-creation';
+  const needsPlayerHtml = managedCodeVideo && !currentSrcDoc;
   /**
    * 渲染路径**只决定一次**，定了就不再变。
    *
@@ -151,25 +152,25 @@ export default function SitePreviewModal({
   const [renderMode, setRenderMode] = useState<'waiting' | 'srcdoc' | 'direct'>('waiting');
   const currentPreviewFetchable = shouldFetchPreviewHtml({ ...originalSite, ...review.liveSite });
   useEffect(() => {
-    if (review.historical) return;
+    if (review.historical || managedCodeVideo) return;
     // 迟到的元数据可能令内联正文失效。只退出失效路径，已加载的直链不重置或重载。
     if (!currentPreviewFetchable && renderMode === 'srcdoc') { setRenderMode('direct'); return; }
     if (renderMode !== 'waiting') return;
     if (srcDoc) { setRenderMode('srcdoc'); return; }
-    if (!htmlLoading) setRenderMode('direct');
-  }, [renderMode, srcDoc, htmlLoading, review.historical, currentPreviewFetchable]);
-  const useSrcDoc = review.historical ? !!srcDoc : renderMode === 'srcdoc' && currentPreviewFetchable;
+    if (currentHtmlSettled) setRenderMode('direct');
+  }, [renderMode, srcDoc, currentHtmlSettled, review.historical, currentPreviewFetchable, managedCodeVideo]);
+  const useSrcDoc = review.historical || managedCodeVideo ? !!srcDoc : renderMode === 'srcdoc' && currentPreviewFetchable;
   const previewFrameKey = `${review.historical ? review.selected?.id : 'live'}:${useSrcDoc ? 'srcdoc' : 'direct'}`;
-  const previewFrameSrc = historicalLoading || useSrcDoc || (review.historical && !site.siteUrl) ? undefined : previewSource.src;
+  const previewFrameSrc = historicalLoading || useSrcDoc || managedCodeVideo || (review.historical && !site.siteUrl) ? undefined : previewSource.src;
   const previewFrameSrcDoc = !historicalLoading && useSrcDoc && srcDoc ? pdfDownload.decorateHtml(withAnnotationRuntime(srcDoc)) : undefined;
 
   // 地址和历史选择只负责重新选源，加载状态由下方实际 iframe 输入统一管理。
   useEffect(() => {
     setRenderMode('waiting');
-    if (review.historical) return;
+    if (review.historical || managedCodeVideo) return;
     const timer = window.setTimeout(() => setRenderMode((mode) => (mode === 'waiting' ? 'direct' : mode)), SRCDOC_WAIT_MS);
     return () => window.clearTimeout(timer);
-  }, [site.siteUrl, historicalRevisionId, review.historical]);
+  }, [site.siteUrl, historicalRevisionId, review.historical, managedCodeVideo]);
 
   const focusPreviewFrame = () => {
     const frame = iframeRef.current;
@@ -339,13 +340,13 @@ export default function SitePreviewModal({
             {!review.loading && (site.wrappedAssetType === 'pdf' || (annotations.connectionChecked && !annotations.ready)) && <ReviewUnavailableNotice />}
             {/* loading 遮罩只在「还没到慢提示阈值」时盖住——超过阈值就让位给 iframe，
                 因为此时页面大概率已经画出来了，只是 load 事件还没来。 */}
-            {(historicalLoading || (loading && !slow)) && (
+            {!needsPlayerHtml && (historicalLoading || (loading && !slow)) && (
               <div className="absolute inset-0 flex items-center justify-center bg-token-nested">
                 <MapSectionLoader text="正在加载站点…" />
               </div>
             )}
             {/* 真失败（onError）才铺满遮罩 */}
-            {errored && (
+            {!needsPlayerHtml && errored && (
               <div className="absolute inset-0 flex flex-col items-center justify-center bg-token-nested gap-3">
                 <FileWarning className="w-12 h-12 text-amber-400/70" />
                 <p className="text-sm text-token-secondary">站点加载失败</p>
@@ -360,7 +361,7 @@ export default function SitePreviewModal({
               </div>
             )}
             {/* 加载慢：角标提示，不遮挡内容。措辞只说「较慢」，不谎报「失败」。 */}
-            {loading && slow && !errored && (
+            {!needsPlayerHtml && loading && slow && !errored && (
               <div className="absolute left-3 bottom-3 z-10 flex items-center gap-2 rounded-lg border border-token-subtle bg-token-card px-3 py-1.5 text-[12px] text-token-secondary shadow-lg backdrop-blur-sm">
                 <MapSpinner size={14} />
                 <span>加载较慢，内容可能仍在陆续显示</span>
@@ -371,7 +372,16 @@ export default function SitePreviewModal({
             )}
             <AnnotationModeBar annotations={annotations} onCancel={() => setRightPanel('comments')} />
             <HostedPdfDownloadStatus status={pdfDownload.status} />
-            <iframe
+            {needsPlayerHtml ? (
+              <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-token-nested" role="status">
+                {currentHtmlSettled ? (
+                  <>
+                    <p className="m-0 text-sm text-token-secondary">暂时打不开视频播放器</p>
+                    <button type="button" className="rounded-lg border border-token-subtle px-4 py-2 text-sm" onClick={retryPreviewHtml}>重新打开</button>
+                  </>
+                ) : <MapSectionLoader text="正在加载视频播放器…" />}
+              </div>
+            ) : <iframe
               ref={iframeRef}
               // waiting 与 direct 都已加载同一个原地址，结束等待不能重建文档、清空用户输入。
               key={previewFrameKey}
@@ -399,7 +409,7 @@ export default function SitePreviewModal({
                 ? undefined
                 : `${useSrcDoc ? SRCDOC_PREVIEW_SANDBOX : directPreviewSandbox(previewSource.src)} allow-modals`}
               title={site.title}
-            />
+            />}
             <AnnotationBubble annotations={annotations} hidden={showComments || isMobile} />
           </div>
 

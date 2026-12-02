@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Headers;
+using System.Net.Http.Json;
 using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text;
@@ -61,19 +62,22 @@ public sealed class OpenDesignServiceArtifactExecutor : IDesignArtifactExecutor,
     private readonly IDesignArtifactGatewayGrantService _gatewayGrants;
     private readonly IConfiguration _configuration;
     private readonly ILogger<OpenDesignServiceArtifactExecutor> _logger;
+    private readonly QuickCreationFilmCheckpointStorage? _filmCheckpoints;
 
     public OpenDesignServiceArtifactExecutor(
         IHttpClientFactory httpClientFactory,
         IDesignArtifactWorkspaceBroker workspaceBroker,
         IDesignArtifactGatewayGrantService gatewayGrants,
         IConfiguration configuration,
-        ILogger<OpenDesignServiceArtifactExecutor> logger)
+        ILogger<OpenDesignServiceArtifactExecutor> logger,
+        QuickCreationFilmCheckpointStorage? filmCheckpoints = null)
     {
         _httpClientFactory = httpClientFactory;
         _workspaceBroker = workspaceBroker;
         _gatewayGrants = gatewayGrants;
         _configuration = configuration;
         _logger = logger;
+        _filmCheckpoints = filmCheckpoints;
     }
 
     /// <summary>排队与重连之间的等待。测试替换它，免得真等 15 秒。</summary>
@@ -89,6 +93,34 @@ public sealed class OpenDesignServiceArtifactExecutor : IDesignArtifactExecutor,
             ? operation == DesignArtifactOperations.Generate
             : artifactType is DesignArtifactTypes.WebPage or DesignArtifactTypes.HtmlPpt
               && operation is DesignArtifactOperations.Generate or DesignArtifactOperations.Edit;
+
+    internal async Task<byte[]?> RenderFilmCoverAsync(string? codeFilmSlot, byte[] bundle, double[] coverTimes,
+        QuickCreationCoverAttempt attempt, CancellationToken ct)
+    {
+        var transport = OpenDesignTransportResolver.ResolveForCodeFilmSlot(_configuration, codeFilmSlot);
+        if (transport.Transport != OpenDesignTransport.Service || transport.BaseUrl == null || transport.ApiKey == null || transport.Problem != null)
+            throw new InvalidOperationException("Cloud cover service is unavailable");
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(TimeSpan.FromSeconds(40));
+        using var request = new HttpRequestMessage(HttpMethod.Post, Endpoint(transport, "v1/film-covers"))
+        {
+            Content = JsonContent.Create(new { html = QuickCreationBrowserPlayback.RenderSandbox(bundle, captureOnly: true), coverTimes },
+                options: QuickCreationBrowserPlayback.CompactJsonOptions),
+        };
+        Authorize(request, transport);
+        using var response = await CreateClient().SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+        attempt.HttpStatus = (int)response.StatusCode;
+        attempt.Result = response.IsSuccessStatusCode ? "invalid_image" : $"http_{attempt.HttpStatus}";
+        if (response.Content.Headers.ContentLength is > 96 * 1024) return null;
+        await using var stream = await response.Content.ReadAsStreamAsync(timeout.Token);
+        var buffer = new byte[96 * 1024 + 1];
+        var length = await stream.ReadAtLeastAsync(buffer, buffer.Length, throwOnEndOfStream: false, cancellationToken: timeout.Token);
+        if (length == buffer.Length) return null;
+        attempt.ContentSha256 = Convert.ToHexString(SHA256.HashData(buffer.AsSpan(0, length))).ToLowerInvariant();
+        return response.IsSuccessStatusCode && response.Content.Headers.ContentType?.MediaType == "image/webp"
+            && length >= 24 && buffer.AsSpan(0, 4).SequenceEqual("RIFF"u8) && buffer.AsSpan(8, 4).SequenceEqual("WEBP"u8)
+            ? buffer[..length] : null;
+    }
 
     internal async Task<byte[]?> ReadRetainedFilmAsync(string runId, CancellationToken ct, string? codeFilmSlot = null)
     {
@@ -122,13 +154,21 @@ public sealed class OpenDesignServiceArtifactExecutor : IDesignArtifactExecutor,
 
     internal async Task<(FilmProjectCheckpointSummary? Checkpoint, bool NotRetained)> ReadFilmProjectAsync(DesignArtifactRun run, CancellationToken ct)
     {
+        if (QuickCreationFilmCheckpointStorage.Available(run) is { } retained)
+            return (new FilmProjectCheckpointSummary(retained.CompletedScenes, retained.NarrationClips, retained.IncompleteScene), false);
         var transport = OpenDesignTransportResolver.ResolveForCodeFilmSlot(_configuration, run.CodeFilmRuntimeSlot);
+        return await ReadNativeFilmProjectAsync(transport, run.Id, ct);
+    }
+
+    private async Task<(FilmProjectCheckpointSummary? Checkpoint, bool NotRetained)> ReadNativeFilmProjectAsync(
+        OpenDesignTransportResolution transport, string runId, CancellationToken ct)
+    {
         if (transport.Transport != OpenDesignTransport.Service || transport.Problem != null
             || transport.BaseUrl == null || transport.ApiKey == null) return default;
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(ProbeTimeout);
         using var request = new HttpRequestMessage(HttpMethod.Get,
-            Endpoint(transport, $"v1/tasks/{Uri.EscapeDataString(run.Id)}/film-project"));
+            Endpoint(transport, $"v1/tasks/{Uri.EscapeDataString(runId)}/film-project"));
         Authorize(request, transport);
         try
         {
@@ -152,9 +192,81 @@ public sealed class OpenDesignServiceArtifactExecutor : IDesignArtifactExecutor,
         catch (Exception error) when (error is HttpRequestException or IOException or JsonException or FormatException or InvalidOperationException
             || (error is OperationCanceledException && !ct.IsCancellationRequested))
         {
-            _logger.LogWarning(error, "暂时无法确认原视频项目的检查点 run={RunId}", run.Id);
+            _logger.LogWarning(error, "暂时无法确认原视频项目的检查点 run={RunId}", runId);
             return default;
         }
+    }
+
+    private async Task PersistFilmProjectAsync(OpenDesignTransportResolution transport, DesignArtifactRun run, CancellationToken ct)
+    {
+        if (_filmCheckpoints is null || run.QuickCreation?.BrowserFilm != true) return;
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(TimeSpan.FromMinutes(2));
+        try
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get,
+                Endpoint(transport, $"v1/tasks/{Uri.EscapeDataString(run.Id)}/film-project?snapshot=true"));
+            Authorize(request, transport);
+            if (run.BrowserFilmCheckpoint is { } previous)
+                request.Headers.IfNoneMatch.Add(new EntityTagHeaderValue($"\"{previous.ContentSha256}\""));
+            using var response = await CreateClient().SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+            var mediaType = response.Content.Headers.ContentType?.MediaType;
+            _logger.LogInformation("影片项目快照回执 run={RunId} status={Status} mediaType={MediaType}", run.Id, (int)response.StatusCode, mediaType);
+            if (response.StatusCode is HttpStatusCode.NotModified or HttpStatusCode.NotFound) return;
+            response.EnsureSuccessStatusCode();
+            if (mediaType != "application/octet-stream" || response.Content.Headers.ContentLength is not long length
+                || length <= 0 || length > QuickCreationFilmCheckpointStorage.MaxSnapshotBytes)
+                throw new InvalidDataException("Invalid film project snapshot response");
+            var expected = response.Headers.TryGetValues("X-Content-Sha256", out var hash) ? hash.SingleOrDefault() : null;
+            var scenes = ReadCount(response, "X-Completed-Scenes");
+            var clips = ReadCount(response, "X-Narration-Clips");
+            var incomplete = ReadCount(response, "X-Incomplete-Scene");
+            if (scenes is not (>= 0 and <= 160) || clips is not (>= 0 and <= 160) || scenes + clips == 0)
+                throw new InvalidDataException("Invalid film project snapshot counts");
+            await using var stream = await response.Content.ReadAsStreamAsync(timeout.Token);
+            var bytes = new byte[(int)length];
+            await stream.ReadExactlyAsync(bytes, timeout.Token);
+            var digest = Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
+            if (!string.Equals(expected, digest, StringComparison.Ordinal))
+                throw new InvalidDataException("Invalid film project snapshot hash");
+            await _filmCheckpoints.SaveAsync(run, bytes, digest,
+                new FilmProjectCheckpointSummary(scenes.Value, clips.Value,
+                    incomplete >= 1 && incomplete <= scenes + 1 && scenes < 100 ? incomplete : null),
+                UtcNow(), timeout.Token);
+        }
+        catch (Exception error) when (!ct.IsCancellationRequested)
+        {
+            _logger.LogWarning("影片项目快照无法保存在云端 run={RunId} error={ErrorType}", run.Id, error.GetType().Name);
+        }
+    }
+
+    private static int? ReadCount(HttpResponseMessage response, string header) =>
+        response.Headers.TryGetValues(header, out var values) && int.TryParse(values.SingleOrDefault(), out var count) ? count : null;
+
+    private async Task RestoreFilmProjectIfNeededAsync(OpenDesignTransportResolution transport, DesignArtifactRun run, CancellationToken ct)
+    {
+        if (_filmCheckpoints is null || run.QuickCreation?.BrowserFilm != true || run.ResumeFilmFromRunId is null) return;
+        var parent = await _filmCheckpoints.FindParentAsync(run, ct);
+        if (parent is null || QuickCreationFilmCheckpointStorage.Available(parent) is not { } checkpoint) return;
+        var (native, _) = await ReadNativeFilmProjectAsync(transport, parent.Id, ct);
+        if (native is not null && native.CompletedScenes >= checkpoint.CompletedScenes
+            && native.NarrationClips >= checkpoint.NarrationClips) return;
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(TimeSpan.FromMinutes(2));
+        var bytes = await _filmCheckpoints.ReadAsync(parent, timeout.Token)
+            ?? throw new InvalidOperationException("暂时无法取回已保存的分镜，稍后可再次续做");
+        using var request = new HttpRequestMessage(HttpMethod.Put,
+            Endpoint(transport, $"v1/tasks/{Uri.EscapeDataString(parent.Id)}/film-project"))
+        {
+            Content = new ByteArrayContent(bytes),
+        };
+        request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
+        request.Headers.Add("X-Content-Sha256", checkpoint.ContentSha256);
+        Authorize(request, transport);
+        using var response = await CreateClient().SendAsync(request, timeout.Token);
+        _logger.LogInformation("取回影片分镜回执 run={RunId} parent={ParentRunId} status={Status}", run.Id, parent.Id, (int)response.StatusCode);
+        if (response.StatusCode != HttpStatusCode.NoContent)
+            throw new InvalidOperationException("暂时无法取回已保存的分镜，稍后可再次续做");
     }
 
     internal sealed record FilmSceneProgress(int Index, string Status, string? PreviewRevision);
@@ -376,6 +488,7 @@ public sealed class OpenDesignServiceArtifactExecutor : IDesignArtifactExecutor,
                 ("code", "transport_configuration_incomplete"), ("transport", TransportLogName),
                 ("problem", transport.Problem ?? MissingConfigurationReason));
 
+        await RestoreFilmProjectIfNeededAsync(transport, run, ct);
         var workspace = await _workspaceBroker.PrepareForDirectGatewayAsync(run, currentHtml, CancellationToken.None);
         var ticketExpiresAt = run.RuntimeTicketExpiresAt ?? UtcNow().Add(FallbackTicketTtl);
         // 排队不能把票据耗光：任务真正开跑时，票据至少还要够它跑满上限。
@@ -539,6 +652,8 @@ public sealed class OpenDesignServiceArtifactExecutor : IDesignArtifactExecutor,
                     {
                         case OpenDesignEventTranslator.Done:
                             remoteTerminal = true;
+                            if (run.QuickCreation?.BrowserFilm == true)
+                                await PersistFilmProjectAsync(transport, run, CancellationToken.None);
                             var package = await _workspaceBroker.ReadResultAsync(run.Id, CancellationToken.None);
                             _logger.LogInformation(
                                 "设计执行服务交回结果 transport={Transport} run={RunId} files={Files}",
@@ -556,6 +671,12 @@ public sealed class OpenDesignServiceArtifactExecutor : IDesignArtifactExecutor,
                                 throw new DesignArtifactExecutionCancelledException("设计执行服务报告本次任务已被取消，没有提交结果");
                             throw OpenDesignEventTranslator.RemoteFailure(evt.PayloadJson, codeFilm);
                         default:
+                            if (evt.Type == OpenDesignEventTranslator.Status
+                                && OpenDesignEventTranslator.ReadPayloadStableToken(evt.PayloadJson, "reason") == "code_film_workspace_retained")
+                            {
+                                await PersistFilmProjectAsync(transport, run, ct);
+                                break;
+                            }
                             var chunk = translator.ToChunk(evt.Type, evt.PayloadJson);
                             if (chunk != null) yield return chunk;
                             break;
@@ -676,9 +797,11 @@ public sealed class OpenDesignServiceArtifactExecutor : IDesignArtifactExecutor,
                 ? new JsonObject { ["schemaVersion"] = "map-code-film-command-v1", ["runId"] = run.Id,
                     ["command"] = run.Instruction, ["resumeFilmFrom"] = run.ResumeFilmFromRunId,
                     ["retryFilmScene"] = run.RetryFilmSceneIndex,
+                    ["filmRevision"] = run.QuickCreation?.Revision is { } revision
+                        ? new JsonObject { ["scene"] = revision.Scene, ["scenes"] = revision.SceneCount, ["text"] = revision.Text } : null,
                     ["includeOpenDesignPrompt"] = run.QuickCreation?.FilmComparison == "charter-default",
                     ["browserFilm"] = run.QuickCreation is { BrowserFilm: true, TargetDurationSec: { } target, PlannedScenes: { } scenes } quick
-                        ? new JsonObject { ["target"] = target, ["scenes"] = scenes, ["trial"] = quick.Trial } : null }
+                        ? new JsonObject { ["target"] = target, ["scenes"] = scenes, ["trial"] = quick.Trial, ["aspect"] = quick.Aspect, ["defaultCaptions"] = quick.TemplateId != "caption-news" } : null }
                 : JsonNode.Parse(DesignArtifactPromptBuilder.BuildRemoteEnvelope(run)),
         };
 

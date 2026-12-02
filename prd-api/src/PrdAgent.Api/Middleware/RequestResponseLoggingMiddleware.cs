@@ -103,6 +103,8 @@ public class RequestResponseLoggingMiddleware
         // （`cross-project-isolation.md` 通道 4），等于把一个用户的私人产物摊给了所有分支。
         // 诊断能力不受影响：这条链路自己有 design run 与 infra agent 事件两份记录。
         "/api/design-artifacts/runtime",
+        // 快速创作补充要求和稿件原话只保存在所属任务记录，不能进入跨预览共用的诊断日志。
+        "/api/quick-creation/runs",
     };
 
     /// <summary>
