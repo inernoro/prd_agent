@@ -121,7 +121,7 @@ export function useHostedAnnotations(frameRef: RefObject<HTMLIFrameElement>, sit
   useEffect(() => {
     connected.current = false;
     setReady(false); setEnabled(false); setDraftAnchor(null); setActiveId(null); setPreview(null); setPreviews(null);
-    setMissingIds([]); setConnectionChecked(false);
+    setMissingIds([]);
     setAnchorLocations({}); setReadingId(null); setColumn(null); setHeaderTints(null); setSelectionCandidate(null);
     documentScroll.current = null; lastDocumentScrollTop.current = null; wheelSequence.current = 0; setDocumentScrollTop(null); setDocumentTopInset(0);
     previewsHiddenRef.current = false; revealedPreviews.current.clear(); legacyPreview.current = null; setAllPreviewsHidden(false); dismissedPreviews.current = new Set(); setDismissedPreviewIds(dismissedPreviews.current);
@@ -216,10 +216,10 @@ export function useHostedAnnotations(frameRef: RefObject<HTMLIFrameElement>, sit
     return () => {
       window.removeEventListener('message', receive);
       window.clearInterval(retry);
-      window.clearTimeout(connectionTimeout.current);
     };
   }, [frameRef, nonce, siteId, revealPreview, dualColumn]);
   useEffect(() => { initRef.current(); }, [enabled, displayMode, threads, activeId, draftAnchor, contentVersionKey, dualColumn, suggestSelection, penHues]);
+  useEffect(() => () => window.clearTimeout(connectionTimeout.current), []);
   const notifyFrame = useCallback(() => {
     connected.current = false; documentScroll.current = null; lastDocumentScrollTop.current = null; wheelSequence.current = 0;
     setDocumentScrollTop(null); setDocumentTopInset(0); setReady(false); setConnectionChecked(false);

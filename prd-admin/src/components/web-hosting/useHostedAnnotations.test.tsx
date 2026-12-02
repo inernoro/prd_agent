@@ -11,9 +11,9 @@ let root: Root;
 let container: HTMLDivElement;
 let annotations: HostedAnnotations;
 const initial = { id: 'site-a', siteUrl: 'https://assets.example/a/index.html?v=1' };
-function Harness({ site = initial, dualColumn = false }: { site?: typeof initial; dualColumn?: boolean }) {
+function Harness({ site = initial, dualColumn = false, version }: { site?: typeof initial; dualColumn?: boolean; version?: string }) {
   const frame = useRef<HTMLIFrameElement>(null);
-  annotations = useHostedAnnotations(frame, site, vi.fn(), undefined, { dualColumn });
+  annotations = useHostedAnnotations(frame, site, vi.fn(), version, { dualColumn });
   return <div><iframe ref={frame} />{dualColumn && <div data-review-margin="" />}</div>;
 }
 async function mount(dualColumn = false) {
@@ -38,6 +38,7 @@ describe('hosted annotation bridge', () => {
       await advance(1000);
       expect(annotations.connectionChecked).toBe(false);
 
+      await act(async () => root.render(<Harness version="late-version" />));
       await advance(4000);
       expect(annotations.connectionChecked).toBe(true);
     } finally {

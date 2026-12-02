@@ -750,7 +750,7 @@ export default function CommentsSection(props: Props) {
           {visible.length === 0 && !error && <div className="review-empty">
             {!props.readerLayout && <MessageSquare size={23} />}<strong>{filter === 'resolved' ? '还没有已解决的讨论' : filter === 'open' && resolvedCount ? '全部意见都已解决' : props.readerLayout ? '还没有意见' : props.threadKind === 'discussion' ? '讨论这份文档' : '让意见留在对应的位置'}</strong>
             <p>{otherVersions ? '其他版本的讨论会保留在这里。' : props.readerLayout
-              ? wholePageOnly ? '可以在下方写整页评论。' : '选中正文中的文字可添加批注，也可以在下方写整页评论。'
+              ? annotations?.ready ? '选中正文中的文字可添加批注，也可以在下方写整页评论。' : '可以在下方写整页评论。'
               : props.threadKind === 'discussion' ? '留下整页讨论，与其他读者交流。' : '选取一个元素或一段文字，开始第一条批注。'}</p>
           </div>}
           {groups.length ? groups.map(group => <Fragment key={group.key}>
@@ -843,7 +843,7 @@ export default function CommentsSection(props: Props) {
           </div></div>
           {inputError && <div className="review-composer-error" role="alert">{inputError}</div>}
           {draft.length >= 1800 && <div className="review-composer-count">{draft.length}/2000</div>}
-          {props.readerLayout ? draftMode === 'page' && <div id={pickingHintId} className="review-talk-hint"><span>{annotations?.ready ? '选中正文文字可添加批注' : '此页面只支持整页评论'}</span><span>Enter 发送 · Shift + Enter 换行</span></div>
+          {props.readerLayout ? draftMode === 'page' && <div id={pickingHintId} className="review-talk-hint"><span>{annotations?.ready ? '选中正文文字可添加批注' : wholePageOnly ? '此页面只支持整页评论' : '可以先写整页评论'}</span><span>Enter 发送 · Shift + Enter 换行</span></div>
             : annotations && !annotations.draftAnchor && <p id={pickingHintId} className="review-composer-hint">{pickingHint}</p>}
         </>}
       </div>
