@@ -554,7 +554,7 @@ public sealed class DesignArtifactWorkspaceBroker : IDesignArtifactWorkspaceBrok
             runId,
             run.WorkspaceBaseRevision ?? string.Empty,
             ResultLimit(run),
-            run.ArtifactType == DesignArtifactTypes.CodeFilm, run.QuickCreation?.BrowserFilm == true);
+            run.ArtifactType == DesignArtifactTypes.CodeFilm, run.QuickCreation?.BrowserFilm == true, run.QuickCreation?.Aspect);
         var packageSha = Sha256Hex(packageBytes);
         var manifestSha = parsed.Files.Single(file => file.Path ==
             (run.ArtifactType == DesignArtifactTypes.CodeFilm ? run.QuickCreation?.BrowserFilm == true ? "film-bundle.json" : "film.mp4" : "manifest.json")).Sha256;
@@ -784,7 +784,7 @@ public sealed class DesignArtifactWorkspaceBroker : IDesignArtifactWorkspaceBrok
                 run.Id,
                 run.WorkspaceBaseRevision ?? string.Empty,
                 ResultLimit(run),
-                run.ArtifactType == DesignArtifactTypes.CodeFilm, run.QuickCreation?.BrowserFilm == true);
+                run.ArtifactType == DesignArtifactTypes.CodeFilm, run.QuickCreation?.BrowserFilm == true, run.QuickCreation?.Aspect);
         return parsed with
         {
             IndexHtml = HostedSiteRevisionRules.StripSingleTrustedSystemCspEnvelope(parsed.IndexHtml),
@@ -1587,7 +1587,7 @@ public static class DesignArtifactWorkspaceContract
         string runId,
         string baseRevision,
         long maxBytes,
-        bool isCodeFilm = false, bool browserFilm = false)
+        bool isCodeFilm = false, bool browserFilm = false, string? filmAspect = null)
     {
         if (bytes.LongLength == 0 || bytes.LongLength > maxBytes)
             throw new InvalidOperationException("远程设计结果大小不符合要求，请重新生成");
@@ -1612,7 +1612,7 @@ public static class DesignArtifactWorkspaceContract
             if (package.Files.Count != 2 || package.Files[0] is not { Path: "film-bundle.json", MediaType: "application/json" } bundle)
                 throw new InvalidOperationException("影片任务没有提交浏览器播放包");
             var metadata = ParseQuickCreationMedia(package.Files[1]);
-            QuickCreationBrowserPlayback.Validate(bundle, metadata);
+            QuickCreationBrowserPlayback.Validate(bundle, metadata, filmAspect);
             return new ParsedDesignWorkspaceResult(string.Empty, package.Files);
         }
         if (isCodeFilm)

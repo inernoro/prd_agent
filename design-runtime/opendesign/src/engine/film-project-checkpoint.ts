@@ -10,7 +10,7 @@ const MIB = 1024 * 1024;
 // A project retains separate scene encodes and uncompressed narration. Its
 // working set can be larger than the final film even before the preview exists.
 const MAX_PROJECT_BYTES = 80 * MIB;
-const MAX_CHECKPOINT_BYTES = Math.ceil(MAX_PROJECT_BYTES / 3) * 4 + 256 * 1024;
+export const MAX_CHECKPOINT_BYTES = Math.ceil(MAX_PROJECT_BYTES / 3) * 4 + 256 * 1024;
 const MAX_STORE_BYTES = 3 * MAX_CHECKPOINT_BYTES;
 const MAX_FILE_COUNT = 160;
 const MAX_NODES = 512;
@@ -81,8 +81,13 @@ function completedAssets(checkpoint: ProjectCheckpoint): CheckpointFile[] {
 function summarize(checkpoint: ProjectCheckpoint, saved = completedAssets(checkpoint)) {
   const plan = checkpoint.files.find(file => file.path === 'scenes/plan.json');
   const indexes = new Set(saved.filter(file => isSceneVideo(file.path)).map(file => Number(path.parse(file.path).name)));
+  const browserPlan = checkpoint.files.find(file => file.path === 'browser-film.json');
+  const browserIndexes = new Set(saved.filter(file => isSceneProgram(file.path)).map(file => Number(path.parse(file.path).name)));
+  const browserOrder = browserPlan ? parseBrowserFilmSceneIndexes(decode(browserPlan).toString('utf8')) : undefined;
   let incompleteScene: number | undefined;
-  if (plan && indexes.size >= 1) {
+  if (browserOrder && browserIndexes.size > 0 && browserOrder.length === browserIndexes.size + 1) {
+    incompleteScene = browserOrder.find(index => !browserIndexes.has(index));
+  } else if (plan && indexes.size >= 1) {
     try {
       const entries: unknown = JSON.parse(decode(plan).toString('utf8'));
       if (Array.isArray(entries) && entries.length <= 100 && entries.length === indexes.size + 1
@@ -142,15 +147,53 @@ export class FilmProjectCheckpointStore {
     walk(root, '', 1);
     if (!files.some(file => file.path === 'TREATMENT.md') || !files.some(file => isNarration(file.path) || isSceneVideo(file.path))) return false;
     const checkpoint: ProjectCheckpoint = { owner, inputHash, project, files };
-    const serialized = JSON.stringify(checkpoint);
-    if (Buffer.byteLength(serialized) > MAX_CHECKPOINT_BYTES) return false;
+    return this.retain(output, Buffer.from(JSON.stringify(checkpoint)));
+  }
+
+  exportSnapshot(runId: string): Buffer | undefined {
+    const target = this.file(runId);
+    if (!target) return undefined;
+    const stat = fs.lstatSync(target, { throwIfNoEntry: false });
+    if (!stat?.isFile() || Date.now() - stat.mtimeMs >= RETENTION_MS) return undefined;
+    return readRegularFileNoFollow(target, MAX_CHECKPOINT_BYTES);
+  }
+
+  importSnapshot(runId: string, serialized: Buffer): boolean {
+    const target = this.file(runId);
+    if (!target || serialized.length > MAX_CHECKPOINT_BYTES) return false;
+    try {
+      const checkpoint = JSON.parse(serialized.toString('utf8')) as ProjectCheckpoint;
+      if (!SLUG.test(checkpoint.project) || !checkpoint.owner || !/^[a-f0-9]{64}$/.test(checkpoint.inputHash)
+        || !Array.isArray(checkpoint.files) || checkpoint.files.length > MAX_FILE_COUNT) return false;
+      const paths = new Set<string>();
+      let bytes = 0;
+      for (const file of checkpoint.files) {
+        if (!file.path.split('/').every(segment => FILE_SEGMENT.test(segment)) || paths.has(file.path)
+          || !EXTENSIONS.has(path.extname(file.path).toLowerCase())) return false;
+        paths.add(file.path);
+        bytes += decode(file).length;
+        if (bytes > MAX_PROJECT_BYTES) return false;
+      }
+      const saved = completedAssets(checkpoint);
+      if (!paths.has('TREATMENT.md') || !saved.length) return false;
+      const incoming = summarize(checkpoint, saved);
+      const current = this.inspect(runId);
+      if (current && current.completedScenes >= incoming.completedScenes && current.narrationClips >= incoming.narrationClips) return true;
+      return this.retain(target, serialized);
+    } catch {
+      return false;
+    }
+  }
+
+  private retain(output: string, serialized: Buffer): boolean {
+    if (serialized.length > MAX_CHECKPOINT_BYTES) return false;
     fs.mkdirSync(this.directory, { recursive: true, mode: 0o700 });
     const entries = fs.readdirSync(this.directory, { withFileTypes: true }).filter(entry => entry.isFile() && entry.name.endsWith('.json'))
       .map(entry => {
         const file = path.join(this.directory, entry.name);
         return { file, stat: fs.lstatSync(file) };
       }).sort((first, second) => first.stat.mtimeMs - second.stat.mtimeMs);
-    let used = entries.reduce((sum, entry) => sum + (entry.file === output ? 0 : entry.stat.size), Buffer.byteLength(serialized));
+    let used = entries.reduce((sum, entry) => sum + (entry.file === output ? 0 : entry.stat.size), serialized.length);
     for (const { file, stat } of entries) {
       if (file !== output && (Date.now() - stat.mtimeMs >= RETENTION_MS || used > MAX_STORE_BYTES)) {
         fs.rmSync(file, { force: true });
@@ -158,6 +201,7 @@ export class FilmProjectCheckpointStore {
       }
     }
     const pending = output + '.pending';
+    fs.rmSync(pending, { force: true });
     try {
       fs.writeFileSync(pending, serialized, { flag: 'wx', mode: 0o600 });
       fs.renameSync(pending, output);
@@ -172,15 +216,21 @@ export class FilmProjectCheckpointStore {
     return checkpoint ? summarize(checkpoint) : undefined;
   }
 
-  restore(runId: string, owner: string, inputHash: string, workspace: string) {
+  inspectSnapshot(bytes: Buffer) {
+    return summarize(JSON.parse(bytes.toString('utf8')) as ProjectCheckpoint);
+  }
+
+  restore(runId: string, owner: string, inputHash: string, workspace: string, revisionScene?: number) {
     const checkpoint = this.read(runId);
     if (!checkpoint || checkpoint.owner !== owner || checkpoint.inputHash !== inputHash || !SLUG.test(checkpoint.project)) return undefined;
     const root = path.join(workspace, checkpoint.project);
     const protectedMedia: Array<{ absolute: string; sha: string; size: number }> = [];
     const completed = completedAssets(checkpoint);
     const completedPaths = new Set(completed.map(file => file.path));
+    if (revisionScene !== undefined && !completedPaths.has(`scenes/${revisionScene}.mjs`)) return undefined;
     fs.mkdirSync(root, { mode: 0o755 });
     for (const file of checkpoint.files) {
+      if (file.path === `scenes/${revisionScene}.mjs` || file.path === `voice/out/${revisionScene}.wav`) continue;
       if (file.path.split('/').some(segment => !FILE_SEGMENT.test(segment))) throw new Error('Invalid film checkpoint path');
       const destination = path.join(root, file.path);
       const bytes = decode(file);
@@ -199,11 +249,8 @@ export class FilmProjectCheckpointStore {
   }
 
   private read(runId: string): ProjectCheckpoint | undefined {
-    const target = this.file(runId);
-    if (!target) return undefined;
-    const stat = fs.lstatSync(target, { throwIfNoEntry: false });
-    if (!stat?.isFile() || Date.now() - stat.mtimeMs >= RETENTION_MS) return undefined;
-    return JSON.parse(readRegularFileNoFollow(target, MAX_CHECKPOINT_BYTES).toString('utf8')) as ProjectCheckpoint;
+    const bytes = this.exportSnapshot(runId);
+    return bytes ? JSON.parse(bytes.toString('utf8')) as ProjectCheckpoint : undefined;
   }
 
   private file(runId: string): string | undefined {

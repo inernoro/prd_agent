@@ -13,6 +13,7 @@ const MiB = 1024 * 1024;
 // The 80 MiB wire workspace package wraps the playback bundle in Base64.
 // Decoded playback JSON is under 60 MiB. The export also sends AAC separately.
 const MaxPlaybackHtmlBytes = 64 * MiB;
+export const MAX_BROWSER_FILM_COVER_REQUEST_BYTES = MaxPlaybackHtmlBytes + 2 * MiB;
 const MaxExportAacChars = 16 * MiB;
 export const MAX_BROWSER_FILM_EXPORT_REQUEST_BYTES = MaxPlaybackHtmlBytes + MaxExportAacChars + 2 * MiB;
 export interface BrowserFilmExportRequest {
@@ -20,7 +21,28 @@ export interface BrowserFilmExportRequest {
   aac: string;
   durationSec: number;
 }
+interface BrowserFilmCoverRequest { html: string; coverTimes: number[] }
 export interface ExportIsolation { uid: number; gid: number; home: string }
+
+type ExportStage = 'initialize' | 'renderer_ready' | 'capture_frame' | 'encode_frame' | 'finish_encoder' | 'verify_tracks' | 'worker_stopped';
+type ExportResult = { ok: true } | { ok: false; frame?: number; stage?: ExportStage };
+
+export class BrowserFilmExportFailure extends Error {
+  constructor(readonly stage: ExportStage, readonly frame?: number) {
+    super('云端无法完成视频渲染');
+  }
+}
+
+export function parseBrowserFilmCover(value: unknown): BrowserFilmCoverRequest {
+  const request = value as Partial<BrowserFilmCoverRequest> | null;
+  if (request == null || typeof request.html !== 'string' || !request.html.startsWith('<!doctype html>')
+      || Buffer.byteLength(request.html) > MaxPlaybackHtmlBytes || !Array.isArray(request.coverTimes)
+      || request.coverTimes.length < 1 || request.coverTimes.length > 6
+      || request.coverTimes.some(time => !Number.isFinite(time) || time < 0 || time > 690)) {
+    throw new Error('Browser film cover input is invalid');
+  }
+  return { html: request.html, coverTimes: request.coverTimes };
+}
 
 export function parseBrowserFilmExport(value: unknown): BrowserFilmExportRequest {
   const request = value as Partial<BrowserFilmExportRequest> | null;
@@ -33,7 +55,7 @@ export function parseBrowserFilmExport(value: unknown): BrowserFilmExportRequest
   return { html: request.html, aac: request.aac, durationSec: request.durationSec };
 }
 
-export async function runBrowserFilmExport(job: BrowserFilmExportRequest, work: string, isolation: ExportIsolation, signal: AbortSignal) {
+export async function runBrowserFilmExport(job: BrowserFilmExportRequest | BrowserFilmCoverRequest, work: string, isolation: ExportIsolation, signal: AbortSignal) {
   signal.throwIfAborted();
   if (process.getuid?.() === 0) fs.chownSync(work, isolation.uid, isolation.gid);
   const browserWorker = fork(new URL('./browser-film-export.js', import.meta.url), [], {
@@ -55,22 +77,77 @@ export async function runBrowserFilmExport(job: BrowserFilmExportRequest, work: 
         try { process.kill(-browserWorker.pid, 'SIGKILL'); } catch { /* already closed */ }
       }
       if (error) reject(error);
-      else resolve(path.join(work, 'film.mp4'));
+      else resolve(path.join(work, 'coverTimes' in job ? 'cover.webp' : 'film.mp4'));
     };
     const abort = () => finish(new DOMException('Film export cancelled', 'AbortError'));
     signal.addEventListener('abort', abort, { once: true });
     browserWorker.once('error', error => finish(error));
-    browserWorker.once('exit', () => finish(new Error('Film export worker stopped')));
+    browserWorker.once('exit', () => finish(new BrowserFilmExportFailure('worker_stopped')));
     browserWorker.once('message', (message: unknown) => {
-      const result = message as { ok?: boolean; frame?: number };
-      finish(result.ok ? undefined : new Error(`Film export failed at frame ${result.frame ?? 0}`));
+      const result = message as ExportResult;
+      finish(result.ok ? undefined : new BrowserFilmExportFailure(result.stage ?? 'initialize', result.frame));
     });
     if (signal.aborted) abort();
     else browserWorker.send({ job, work });
   });
 }
 
-async function renderInIsolatedWorker(job: BrowserFilmExportRequest, work: string) {
+async function renderCover(job: BrowserFilmCoverRequest, work: string) {
+  const browser = await chromium.launch({ headless: true, executablePath: resolveBrowserExecutablePath(),
+    args: ['--disable-dev-shm-usage', '--disable-background-networking'] });
+  try {
+    const context = await browser.newContext({ serviceWorkers: 'block' });
+    await context.route('**/*', route => route.abort());
+    const page = await context.newPage();
+    await page.setContent('<!doctype html><iframe sandbox="allow-scripts" hidden></iframe><canvas width="480" height="270"></canvas>');
+    const cover = await page.evaluate(async ({ html, times }) => {
+      const iframe = document.querySelector('iframe')!;
+      const canvas = document.querySelector('canvas')!;
+      const context = canvas.getContext('2d', { willReadFrequently: true })!;
+      type FrameMessage = { type?: string; id?: string; bitmap?: ImageBitmap };
+      const waitFor = (accept: (data: FrameMessage | undefined) => boolean, start: () => void) => new Promise<ImageBitmap | undefined>((resolve, reject) => {
+        const cleanup = () => { clearTimeout(timeout); removeEventListener('message', receive); };
+        const timeout = setTimeout(() => { cleanup(); reject(new Error('Cover frame timed out')); }, 4_000);
+        const receive = (event: MessageEvent<FrameMessage>) => {
+          if (event.source !== iframe.contentWindow || !accept(event.data)) return;
+          cleanup(); resolve(event.data.bitmap);
+        };
+        addEventListener('message', receive); start();
+      });
+      await waitFor(data => data?.type === 'map-film-ready', () => { iframe.srcdoc = html; });
+      let best = { score: 0, data: '' };
+      for (const [index, time] of times.entries()) {
+        const id = String(index);
+        const bitmap = await waitFor(data => data?.id === id,
+          () => iframe.contentWindow!.postMessage({ type: 'map-film-frame', id, time }, '*')).catch(() => undefined);
+        if (!(bitmap instanceof ImageBitmap)) continue;
+        const portrait = bitmap.height > bitmap.width;
+        canvas.width = portrait ? 270 : 480;
+        canvas.height = portrait ? 480 : 270;
+        context.fillStyle = '#131416'; context.fillRect(0, 0, canvas.width, canvas.height);
+        context.drawImage(bitmap, 0, 0, canvas.width, canvas.height); bitmap.close();
+        const { data } = context.getImageData(0, 0, canvas.width, canvas.height);
+        let score = 0;
+        for (let y = 8; y < canvas.height - 8; y += 4) {
+          for (let x = 8; x < canvas.width - 8; x += 4) {
+            const a = (y * canvas.width + x) * 4;
+            const b = a + 8;
+            const contrast = Math.abs(data[a] - data[b]) + Math.abs(data[a + 1] - data[b + 1]) + Math.abs(data[a + 2] - data[b + 2]);
+            score += Math.max(0, Math.min(120, contrast) - 30);
+          }
+        }
+        if (score > best.score) best = { score, data: canvas.toDataURL('image/webp', .8).split(',')[1] };
+      }
+      return best.data;
+    }, { html: job.html, times: job.coverTimes });
+    const bytes = Buffer.from(cover, 'base64');
+    if (bytes.length < 24 || bytes.length > 96 * 1024 || bytes.toString('ascii', 8, 12) !== 'WEBP') throw Error('Browser film cover is empty or invalid');
+    fs.writeFileSync(path.join(work, 'cover.webp'), bytes, { flag: 'wx' });
+    return { ok: true };
+  } finally { await browser.close(); }
+}
+
+async function renderInIsolatedWorker(job: BrowserFilmExportRequest, work: string): Promise<ExportResult> {
   const audio = Buffer.from(job.aac, 'base64');
   if (audio.toString('ascii', 4, 8) !== 'ftyp') throw new Error('Invalid film audio');
   const audioPath = path.join(work, 'voice.m4a');
@@ -89,6 +166,7 @@ async function renderInIsolatedWorker(job: BrowserFilmExportRequest, work: strin
   const encoderDone = once(ffmpeg, 'exit');
   ffmpeg.stdin.on('error', () => { /* encoderDone reports the cause */ });
   let frame = 0;
+  let stage: ExportStage = 'renderer_ready';
   try {
     await page.setContent('<!doctype html><iframe sandbox="allow-scripts" hidden></iframe><canvas width="1920" height="1080"></canvas>');
     await page.evaluate(html => new Promise<void>((resolve, reject) => {
@@ -102,6 +180,7 @@ async function renderInIsolatedWorker(job: BrowserFilmExportRequest, work: strin
       iframe.srcdoc = html;
     }), job.html);
     for (frame = 0; frame < Math.ceil(job.durationSec * fps); frame++) {
+      stage = 'capture_frame';
       const png = await page.evaluate(({ time, id }) => new Promise<string>((resolve, reject) => {
         const iframe = document.querySelector('iframe')!;
         const canvas = document.querySelector('canvas')!;
@@ -114,11 +193,15 @@ async function renderInIsolatedWorker(job: BrowserFilmExportRequest, work: strin
           const bitmap = event.data.bitmap;
           if (event.data.type !== 'map-film-bitmap' || !(bitmap instanceof ImageBitmap)) { reject(new Error('Invalid frame')); return; }
           try {
+            if (canvas.width !== bitmap.width || canvas.height !== bitmap.height) {
+              canvas.width = bitmap.width;
+              canvas.height = bitmap.height;
+            }
             context.drawImage(bitmap, 0, 0);
             const cue: string = typeof event.data.caption === 'string' ? event.data.caption : '';
             context.font = '36px sans-serif'; context.textAlign = 'center'; context.textBaseline = 'middle';
             for (const [index, line] of cue.split('\n').filter(Boolean).entries()) {
-              const y = 980 + index * 40;
+              const y = canvas.height * .91 + index * 40;
               const width = Math.min(canvas.width * .8, context.measureText(line).width) + 34;
               context.fillStyle = '#171819e6'; context.fillRect((canvas.width - width) / 2, y - 22, width, 44);
               context.fillStyle = '#fff'; context.fillText(line, canvas.width / 2, y, canvas.width * .8);
@@ -129,17 +212,20 @@ async function renderInIsolatedWorker(job: BrowserFilmExportRequest, work: strin
         addEventListener('message', receive);
         iframe.contentWindow!.postMessage({ type: 'map-film-frame', id, time }, '*');
       }), { time: frame / fps, id: randomUUID() });
+      stage = 'encode_frame';
       await new Promise<void>((resolve, reject) => ffmpeg.stdin.write(Buffer.from(png, 'base64'), error => error ? reject(error) : resolve()));
     }
+    stage = 'finish_encoder';
     ffmpeg.stdin.end();
     const [exit] = await encoderDone;
     if (exit !== 0) throw new Error('FFmpeg could not finish the video');
+    stage = 'verify_tracks';
     const probe = await exec('ffprobe', ['-v', 'error', '-protocol_whitelist', 'file,pipe', '-show_entries',
       'stream=codec_type', '-of', 'csv=p=0', output], { timeout: 8_000, maxBuffer: 16_384 });
     if (!probe.stdout.includes('video') || !probe.stdout.includes('audio')) throw new Error('Export is missing media tracks');
     return { ok: true };
   } catch {
-    return { ok: false, frame };
+    return { ok: false, frame, stage };
   } finally {
     ffmpeg.kill('SIGKILL');
     await browser.close();
@@ -147,8 +233,9 @@ async function renderInIsolatedWorker(job: BrowserFilmExportRequest, work: strin
 }
 
 if (process.env.MAP_FILM_EXPORT === '1') {
-  process.once('message', async (value: { job: BrowserFilmExportRequest; work: string }) => {
-    const result = await renderInIsolatedWorker(value.job, value.work).catch(() => ({ ok: false }));
+  process.once('message', async (value: { job: BrowserFilmExportRequest | BrowserFilmCoverRequest; work: string }) => {
+    const result = await ('coverTimes' in value.job ? renderCover(value.job, value.work)
+      : renderInIsolatedWorker(value.job, value.work)).catch(() => ({ ok: false }));
     process.send?.(result);
   });
 }

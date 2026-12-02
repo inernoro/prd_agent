@@ -57,7 +57,8 @@ public sealed class DoubaoTtsTransformer : IRawExchangeResponseTransformer
             var speed = Number(standardBody, "speed");
             if (speed is < 0.5 or > 2)
                 throw new ArgumentException("豆包 TTS 语速倍率必须在 0.5 到 2 之间。");
-            audio["speech_rate"] = (speed - 1) * 100;
+            // 接口使用整数百分比。先用十进制计算，避免 1.1 倍输入变成 10.000000000000009。
+            audio["speech_rate"] = (int)Math.Round(((decimal)speed - 1m) * 100m, MidpointRounding.AwayFromZero);
         }
         if (standardBody["sample_rate"] is not null)
         {

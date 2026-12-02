@@ -1,5 +1,7 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.ModelBinding;
+using MongoDB.Bson;
 using MongoDB.Driver;
 using PrdAgent.Api.Extensions;
 using PrdAgent.Core.Models;
@@ -40,7 +42,7 @@ public sealed class DailyTipsController : ControllerBase
         var foreverDismissed = me?.DismissedTipIds?.ToHashSet() ?? new HashSet<string>();
 
         // 用户已学会的 (SourceId, Version) 组合。Version 升级会让旧记录失效。
-        var learnedMap = me?.LearnedTips?.ToDictionary(l => l.SourceId, l => l.Version)
+        var learnedMap = me?.LearnedTips?.GroupBy(l => l.SourceId).ToDictionary(g => g.Key, g => g.Max(l => l.Version))
                          ?? new Dictionary<string, int>();
 
         var filter = Builders<DailyTip>.Filter.Eq(x => x.IsActive, true);
@@ -122,7 +124,8 @@ public sealed class DailyTipsController : ControllerBase
             .Where(s => !string.IsNullOrEmpty(s))
             .Select(s => s!)
             .ToHashSet();
-        var seedFillers = BuildDefaultTips(now)
+        var codeSeeds = BuildDefaultTips(now);
+        var seedFillers = codeSeeds
             .Where(seed => seed.SourceId != null && !dbSourceIds.Contains(seed.SourceId))
             .Where(t => (t.StartAt == null || t.StartAt <= now)
                      && (t.EndAt == null || t.EndAt > now))
@@ -134,10 +137,10 @@ public sealed class DailyTipsController : ControllerBase
 
         // Code seed 是 Tier 的权威源（Codex P2）：pre-Tier 环境 DB 行 Tier 字段缺失，
         // 反序列化为默认 "basic"，可能覆盖代码里改成 "advanced" 的真实意图。
-        // 这里建一份 SourceId → Tier 映射，下游响应和 MarkLearned 都按此覆盖。
-        var codeSeedTier = BuildDefaultTips(now)
+        // 读取时按 SourceId 获取最新官方内容。MarkLearned 同样使用官方分层。
+        var seedsBySourceId = codeSeeds
             .Where(s => !string.IsNullOrEmpty(s.SourceId))
-            .ToDictionary(s => s.SourceId!, s => s.Tier);
+            .ToDictionary(s => s.SourceId!);
 
         // 注：不再保留「items.Count == 0 时重建 BuildDefaultTips」的旧 fallback。
         // 上方 seedFillers 已经覆盖空 DB 场景（dbSourceIds 为空集，seedFillers = 全套合规 seed），
@@ -154,26 +157,29 @@ public sealed class DailyTipsController : ControllerBase
             .Select(x =>
             {
                 var mine = x.Deliveries?.FirstOrDefault(d => d.UserId == userId);
-                var difficulty = EffectiveDifficulty(x);
+                // 老环境曾经把官方教程落库。原记录继续决定可见性和进度，页面文案和锚点使用当前代码。
+                var builtIn = x.SourceId != null && seedsBySourceId.TryGetValue(x.SourceId, out var seed)
+                    ? seed : null;
+                var content = builtIn ?? x;
+                var difficulty = EffectiveDifficulty(content);
                 return new
                 {
                     x.Id,
-                    x.Kind,
-                    x.Title,
-                    x.Body,
-                    x.CoverImageUrl,
-                    x.ActionUrl,
-                    x.CtaText,
-                    x.TargetSelector,
-                    x.AutoAction,
+                    content.Kind,
+                    content.Title,
+                    content.Body,
+                    content.CoverImageUrl,
+                    content.ActionUrl,
+                    content.CtaText,
+                    content.TargetSelector,
+                    content.AutoAction,
                     // 仅 TargetUserId 命中才算定向;mine(Delivery)只是 Track 统计记录,不代表被推送
                     isTargeted = x.TargetUserId == userId,
                     x.SourceType,
                     x.SourceId,
                     x.Version,
-                    Tier = (x.SourceId != null && codeSeedTier.TryGetValue(x.SourceId, out var codeTier))
-                        ? codeTier
-                        : x.Tier,
+                    content.Tier,
+                    automatic = AutomaticRecommendation(me, content, now),
                     // learned:该 (SourceId, Version) 是否已在用户 LearnedTips 里。*-page-guide 学会后
                     // 仍返回(供重看),前端按此字段停止自动开讲 / 入口脉冲;非 page-guide 学会即被上面过滤掉。
                     learned = IsLearned(x, learnedMap),
@@ -303,6 +309,8 @@ public sealed class DailyTipsController : ControllerBase
         return Ok(ApiResponse<object>.Ok(new { dismissedForever = keys }));
     }
 
+    public sealed record MarkLearnedRequest(bool MuteUpdates = false);
+
     /// <summary>
     /// 用户「我已学会」某条 tip:把 (SourceId, Version) 写入 User.LearnedTips。
     /// 与 dismiss-forever 不同 — 当 tip.Version 升级后用户会再次看到("已更新"提示),
@@ -310,7 +318,10 @@ public sealed class DailyTipsController : ControllerBase
     /// </summary>
     [HttpPost("{id}/mark-learned")]
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status200OK)]
-    public async Task<IActionResult> MarkLearned([FromRoute] string id, CancellationToken ct = default)
+    public async Task<IActionResult> MarkLearned(
+        [FromRoute] string id,
+        [FromBody(EmptyBodyBehavior = EmptyBodyBehavior.Allow)] MarkLearnedRequest? request,
+        CancellationToken ct = default)
     {
         if (string.IsNullOrWhiteSpace(id))
             return BadRequest(ApiResponse<object>.Fail(ErrorCodes.INVALID_FORMAT, "id 不能为空"));
@@ -358,32 +369,21 @@ public sealed class DailyTipsController : ControllerBase
         // - advanced: 写入真实 Version，管理员升 Version 后 learnedVer < t.Version → 再次弹出。
         var learnedVersion = tier == "advanced" ? version : int.MaxValue;
 
-        // 历史用户可能把 LearnedTips 保存为 null。直接 $push 到 null 会让 Mongo 返回 500，
-        // 表面上按钮已经乐观变成“已学会”，刷新后教程却再次出现。先幂等初始化为空数组，
-        // 再执行 pull + push，保证新老用户都能稳定完成教程。
-        await _db.Users.UpdateOneAsync(
-            u => u.UserId == userId && u.LearnedTips == null,
-            Builders<User>.Update.Set(u => u.LearnedTips, new List<UserLearnedTip>()),
-            cancellationToken: ct);
-
-        // 幂等写入:先剔除同 SourceId 的旧记录,再 push 新的 (SourceId, Version)。
-        // Mongo 的 $pull 和 $push 不能在同一次 update 里作用于同一字段(冲突),
-        // 拆两次调用即可,本端点不是热路径。
-        await _db.Users.UpdateOneAsync(
-            u => u.UserId == userId,
-            Builders<User>.Update.PullFilter(u => u.LearnedTips!,
-                Builders<UserLearnedTip>.Filter.Eq(l => l.SourceId, sourceId)),
-            cancellationToken: ct);
-
-        await _db.Users.UpdateOneAsync(
-            u => u.UserId == userId,
-            Builders<User>.Update.Push(u => u.LearnedTips!, new UserLearnedTip
-            {
-                SourceId = sourceId,
-                Version = learnedVersion,
-                LearnedAt = now,
-            }),
-            cancellationToken: ct);
+        var learned = new UserLearnedTip { SourceId = sourceId, Version = learnedVersion, LearnedAt = now };
+        var otherTips = new BsonDocument("$filter", new BsonDocument
+        {
+            { "input", new BsonDocument("$ifNull", new BsonArray { "$LearnedTips", new BsonArray() }) },
+            { "cond", new BsonDocument("$ne", new BsonArray
+                { "$$this.SourceId", new BsonDocument("$literal", sourceId) }) },
+        });
+        // 一次更新进度和提醒偏好，兼容 null 数组与同一教程被并发确认。
+        var fields = new BsonDocument("LearnedTips", new BsonDocument("$concatArrays", new BsonArray
+        {
+            otherTips, new BsonDocument("$literal", new BsonArray { learned.ToBsonDocument() })
+        }));
+        if (request?.MuteUpdates == true) fields.Add(nameof(PrdAgent.Core.Models.User.DailyTipUpdatesMuted), true);
+        PipelineDefinition<User, User> pipeline = new[] { new BsonDocument("$set", fields) };
+        await _db.Users.UpdateOneAsync(u => u.UserId == userId, Builders<User>.Update.Pipeline(pipeline), cancellationToken: ct);
 
         return Ok(ApiResponse<object>.Ok(new { learned = new { sourceId, version = learnedVersion, tier } }));
     }
@@ -435,7 +435,7 @@ public sealed class DailyTipsController : ControllerBase
         var userId = this.GetRequiredUserId();
         var now = DateTime.UtcNow;
         var me = await _db.Users.Find(u => u.UserId == userId).FirstOrDefaultAsync(ct);
-        var learnedMap = me?.LearnedTips?.ToDictionary(l => l.SourceId, l => l.Version)
+        var learnedMap = me?.LearnedTips?.GroupBy(l => l.SourceId).ToDictionary(g => g.Key, g => g.Max(l => l.Version))
                          ?? new Dictionary<string, int>();
 
         // SSOT:官方教程目录 = BuildDefaultTips 里带多步 Steps 的 seed(单步/纯公告不计)。
@@ -493,6 +493,21 @@ public sealed class DailyTipsController : ControllerBase
     }
 
     /// <summary>官方教程分类:onboarding(*-page-guide,计入掌握度) / update(*-update-*,本周更新提醒) / task(其它带步骤的快捷教程)。</summary>
+    private static readonly TimeSpan TipRecommendationWindow = TimeSpan.FromDays(7);
+
+    internal static string? AutomaticRecommendation(User? user, DailyTip tip, DateTime now)
+    {
+        if (user == null || tip.Kind is not ("card" or "spotlight")) return null;
+        if (user.CreatedAt > now - TipRecommendationWindow)
+            return IsPageGuide(tip) ? "onboarding" : null;
+        if (user.DailyTipUpdatesMuted || IsPageGuide(tip)) return null;
+
+        var release = tip.RecommendFrom;
+        if (release == null && (CategoryOf(tip) == "update" || tip.SourceType == "feature-release"))
+            release = tip.StartAt ?? (tip.SourceType == "seed" ? null : tip.CreatedAt);
+        return release <= now && release > now - TipRecommendationWindow ? "update" : null;
+    }
+
     private static string CategoryOf(DailyTip t)
     {
         if (IsPageGuide(t)) return "onboarding";
@@ -572,16 +587,7 @@ public sealed class DailyTipsController : ControllerBase
     /// 无需任何手动 seed —— 「小技巧管理」后台已于 2026-06-04 下线,教程统一走代码内置 seed。
     /// 全部为「text / card」类,带 ActionUrl 可跳转。DisplayOrder 预留 10-90。
     /// </summary>
-    // 2026-W20/W21 新功能公告的固定下线时间。必须锚定发布日，不能用 now.AddDays(7)——
-    // 否则 /visible 兜底路径每次请求重建 BuildDefaultTips(now) 时会刷新 EndAt，导致空环境永不过期
-    // （Cursor Bugbot / Codex review）。过此日期后两条公告在全平台（含兜底）消失。
-    private static readonly DateTime FeatureTip2026W21ExpireAt =
-        new(2026, 6, 2, 0, 0, 0, DateTimeKind.Utc);
-
-    // 「轻微提醒更新」(视觉创作首页可粘贴图片)的固定下线时间。同样锚定发布日,不能用 now.AddDays(n)。
-    // 过此日期后新用户不再看到这条新功能气泡(老用户看过即 markLearned,本就不再弹)。
-    private static readonly DateTime VisualPasteReminderExpireAt =
-        new(2026, 9, 1, 0, 0, 0, DateTimeKind.Utc);
+    private const string WebPagesGuideId = "webpages-page-guide";
 
     /// <summary>
     /// 已退役的 seed SourceId：被新版各页 *-page-guide 完整教程取代的旧版精简短教程。
@@ -592,19 +598,38 @@ public sealed class DailyTipsController : ControllerBase
     {
         "webpages-basics", "visual-first-image", "library-publish",
         // 网页托管「本周改动」碎片教程已退役:其内容(排序/分组 pill、视图切换、整页提亮)
-        // 已并入 webpages-page-guide 的 14 步系统教程,避免一页出现两个割裂教程(用户反馈)。
+        // 已并入网页托管的本页上手教程。
         "webpages-feature-2026w22-pill-controls",
+        "visual-agent-paste-update-reminder", "feature-2026w21-report-editor", "feature-2026w21-knowledge-browser",
     };
 
     internal static List<DailyTip> BuildDefaultTips(DateTime now)
     {
+        const string library = "[data-tour-id=webpages-root][data-workspace-tab=library]";
+        const string mobileToolbar = "[data-tour-id=webpages-mobile-toolbar]";
+        const string libraryTab = "[data-tour-id=webpages-tab-library]";
+        const string heading = "[data-tour-id=webpages-header-actions]";
+
+        static string TargetOr(string primary, string fallback) =>
+            $"{primary}, body:not(:has({primary})) {fallback}";
+
+        // 分享页仍挂载隐藏的资产库。只选当前工作区中的目标；
+        // 团队空间的只读成员没有「生成/上传」按钮时，用工具栏说明权限。
+        string LibraryTarget(string desktop, string mobile)
+        {
+            var targets = $":is({desktop}, {mobile})";
+            return $"{library} {targets}, "
+                + $"{library}:not(:has({targets})) :is([data-tour-id=webpages-toolbar], {mobileToolbar}), "
+                + $"[data-workspace-tab=shares] {libraryTab}";
+        }
+
         DailyTip T(
             string id, string kind, string title, string? body,
             string actionUrl, string ctaText,
             string? targetSelector, int order,
             DailyTipAutoAction? autoAction = null,
             DateTime? endAt = null, string sourceType = "seed",
-            string tier = "basic")
+            string tier = "basic", DateTime? recommendFrom = null)
             => new()
             {
                 Id = $"seed-{id}",
@@ -621,6 +646,7 @@ public sealed class DailyTipsController : ControllerBase
                 DisplayOrder = order,
                 IsActive = true,
                 EndAt = endAt,
+                RecommendFrom = recommendFrom,
                 Tier = tier,
                 CreatedBy = "system:seed",
                 CreatedAt = now,
@@ -631,85 +657,48 @@ public sealed class DailyTipsController : ControllerBase
         // 的短 tip 全部删掉;用户说「短短的流程一条流程的给删掉」。
         return new List<DailyTip>
         {
-            // ===== 轻微提醒更新（*-update-reminder，单步悬浮气泡，进页自动弹一次、看过即不再显示）=====
-            // 与下面「新功能公告」(feature-release，自动展开抽屉让用户「跟我做」)不同:
-            // reminder 直接在功能位置弹一个轻量气泡,告诉用户「这里更新了」,不要求走流程。
-            // 前端 isUpdateReminderTip 据 sourceId 含 `-update-reminder` 识别,走 Spotlight 气泡路径,
-            // 弹出当下即 markLearned → 不管取消还是「知道了」都不再显示(详见 onboarding-tips 规则)。
-            T("visual-agent-paste-update-reminder", "card",
-                "新功能 · 可以直接粘贴图片了",
-                "视觉创作首页现在支持直接粘贴剪贴板里的图片了:复制任意图片后,点一下输入框按 Ctrl/Cmd+V 即可作为参考图;也能把本地图片直接拖进输入框。",
-                "/visual-agent",
-                "知道了",
-                "[data-tour-id=visual-image-btn]",
-                1,
-                autoAction: null,
-                endAt: VisualPasteReminderExpireAt,
-                sourceType: "update-reminder",
-                tier: "advanced"),
-
-            // ===== 新功能公告（feature-release，7 天后自动过期，避免过时弹窗堆首页）=====
-            // 这两条对应 2026-W20/W21 上线的能力，默认推送给所有用户。过期后由 /visible 的
-            // EndAt 过滤自动隐藏；下一批新功能上线时替换此处两条即可（属时效内容，定期更新）。
-            T("feature-2026w21-report-editor", "card",
-                "周报编辑器全新升级",
-                "参考 Notion / Linear 重做了编辑器：章节大纲、条目拖动排序、还有「我的周报」时间树视图（年/月/周折叠）。打开看看本周更新。",
-                "/report-agent",
-                "看看新编辑器",
-                null,
-                2,
-                autoAction: null,
-                endAt: FeatureTip2026W21ExpireAt,
-                sourceType: "feature-release",
-                tier: "advanced"),
-
-            T("feature-2026w21-knowledge-browser", "card",
-                "知识库阅读体验升级",
-                "文档浏览器新增本页目录导航（TOC）、章节分组、不选中文字也能对整篇文档评论，还能一键替换文件。去知识库翻翻看。",
-                "/document-store",
-                "去知识库",
-                null,
-                3,
-                autoAction: null,
-                endAt: FeatureTip2026W21ExpireAt,
-                sourceType: "feature-release",
-                tier: "advanced"),
-
-            // ===== 网页托管：本页完整教程（14 步走遍整页）=====
-            // 锚点全部为页面常驻元素（含空状态占位卡），新老用户均可跑通。
-            // 页面 UI 大改时同步更新此处步骤与 data-tour-id（见 .claude/rules/onboarding-tips.md）。
-            T("webpages-page-guide", "card",
-                "网页托管：本页 14 步上手教程",
-                "从空间模型、上传站点、排序分组到投放面板，一次走遍整页所有功能。",
+            T(WebPagesGuideId, "card",
+                "网页托管：本页 9 步上手教程",
+                "认识资产库和分享工作区，学会上传、整理和分享网页。",
                 "/web-pages",
                 "开始本页教程",
-                "[data-tour-id=webpages-root]",
+                $":is({heading}, {mobileToolbar})",
                 0,
                 new DailyTipAutoAction
                 {
                     Scroll = "center",
                     Steps = new List<DailyTipTourStep>
                     {
-                        new() { Selector = "[data-tour-id=webpages-space-bar]", Title = "第 1 步：欢迎来到网页托管", Body = "这里集中托管并分享你的 HTML/ZIP/Markdown/PDF/视频。先认识顶部的空间切换：个人空间放自己的，团队空间与成员共享。下面 14 步走一遍整页。", NavigateTo = "/web-pages" },
-                        new() { Selector = "[data-tour-id=webpages-space-bar]", Title = "第 2 步：先认识空间", Body = "一级导航只有两项：「个人空间」放自己的，「团队空间」与成员共享；进入团队空间后，已加入的团队会以标签平铺在第二行，点标签即可切换团队。" },
-                        new() { Selector = "[data-tour-id=webpages-space-add]", Title = "第 3 步：新建或加入团队", Body = "虚线「+」可新建团队空间（命名后自动成为管理员，可拉成员进来），或用邀请码加入别人的；团队空间内成员互相可见。" },
-                        new() { Selector = "[data-tour-id=webpages-header-actions]", Title = "第 4 步：顶部工具栏", Body = "右上角集中了「分享统计 / 分享管理 / 上传站点」三个入口。" },
-                        new() { Selector = "[data-tour-id=webpages-stats-btn]", Title = "第 5 步：分享数据统计", Body = "点图表图标查看每个站点的 PV、独立访客、访问时间线。" },
-                        new() { Selector = "[data-tour-id=webpages-share-mgmt-btn]", Title = "第 6 步：分享链接管理", Body = "点链接图标统一管理所有分享链接的密码、有效期和开关。" },
-                        new() { Selector = "[data-tour-id=webpages-upload-primary], [data-tour-id=webpages-header-actions]", Title = "第 7 步：上传第一个站点", Body = "有编辑权限时这里会出现「上传站点」按钮，选文件 + 填标题即可发布，整个 ZIP 站点也能直接上传；团队空间的只读成员看不到该按钮。" },
-                        new() { Selector = "[data-tour-id=webpages-sort-pills]", Title = "第 8 步：排序", Body = "最新 / 最早 / 标题 / 浏览 / 体积 五种排序平铺成 pill，单击直接切。" },
-                        new() { Selector = "[data-tour-id=webpages-group-pills]", Title = "第 9 步：分组", Body = "「日期 / 文件夹」二选一，把站点按时间或自建文件夹归类。" },
-                        new() { Selector = "[data-tour-id=webpages-view-toggle]", Title = "第 10 步：网格 / 列表视图", Body = "右侧 ⊞ / ☰ 切换；网格有缩略图，列表更紧凑。" },
-                        new() { Selector = "[data-tour-id=webpages-folders]", Title = "第 11 步：文件夹 / 分组", Body = "个人空间用文件夹收纳同类站点，点文件夹名快速过滤；团队空间则是左侧树导航，按专题 / 分类组织，双击可改名，受限分组带锁标识。" },
-                        new() { Selector = "[data-tour-id=webpages-card]", Title = "第 12 步：站点卡片", Body = "每个站点一张卡，显示标题、缩略图、访问量和快捷操作。鼠标移到卡上会浮出操作条，点最右的「更多」可以展开二维码、公开页、评论管理、访客、移动、删除，以及「提问设置」——在那里打开开关，访客就能对着这个网页向 AI 提问。" },
-                        new() { Selector = "[data-tour-id=webpages-viewcount]", Title = "第 13 步：访问量", Body = "卡片底部的眼睛图标 + 数字，是该站点累计被打开的次数。" },
-                        new() { Selector = "[data-tour-id=share-dock-panel]", Title = "第 14 步：投放面板", Body = "右侧悬浮面板可把文件直接拖进来上传，并提供「公开 / 分享 / 回收」快捷槽位（折叠时先点一下展开）。看完点「完成」就上手啦" },
+                        new() { Selector = $":is({libraryTab}, {mobileToolbar})", Title = "第 1 步：打开资产库", Body = "资产库集中存放你的 HTML、ZIP 站点、Markdown、PDF 和视频。电脑上如果正在看「分享」，先点「资产库」回到网页列表。", NavigateTo = "/web-pages" },
+                        new() { Selector = $":is([data-tour-id=webpages-team-switcher], {mobileToolbar})", Title = "第 2 步：确认当前空间", Body = "个人空间存放自己的网页，团队空间供成员协作。电脑上可从顶部空间菜单或左栏切换，手机上可在搜索栏下方确认当前空间。" },
+                        new() { Selector = LibraryTarget("[data-tour-id=webpages-toolbar]", mobileToolbar), Title = "第 3 步：查找网页", Body = "按标题、描述或标签搜索。列表上方的「当前范围」可以筛选全部网页、已公开或未公开的网页。" },
+                        new() { Selector = LibraryTarget("[data-tour-id=webpages-upload-primary]", "[data-tour-id=webpages-mobile-upload]"), Title = "第 4 步：上传网页", Body = "在资产库点「上传网页」，选择文件并填写标题。也可上传整个 ZIP 站点。上传和生成需要个人空间或团队编辑权限。" },
+                        new() { Selector = LibraryTarget("[data-tour-id=webpages-group-pills]", "[data-tour-id=webpages-mobile-filter]"), Title = "第 5 步：整理网页", Body = "电脑可按时间、文件夹、分组或来源组织，具体选项取决于当前空间。在左栏选择个人文件夹或团队分组。手机从「筛选」调整分组。" },
+                        new() { Selector = LibraryTarget("[data-tour-id=webpages-display-popover]", "[data-tour-id=webpages-mobile-filter]"), Title = "第 6 步：排序和切换视图", Body = "电脑上点「显示」可设置排序和卡片尺寸，旁边可切换网格和列表。手机上点「筛选」，在面板内调整排序和显示方式。" },
+                        new() { Selector = LibraryTarget("[data-hosted-site-id]", "[data-tour-id=webpages-card]"), Title = "第 7 步：打开或管理网页", Body = "卡片或列表行可以预览和分享网页。打开预览后可看评论，有权限时可在「设置」里开启「显示历史版本」，让读者在阅读页切换版本。" },
+                        new() { Selector = $":is([data-tour-id=share-dock-panel], {mobileToolbar})", Title = "第 8 步：拖放上传或分享", Body = "电脑上展开右侧「投放面板」，可拖入文件上传，或拖网页卡片到「分享」「回收站」。手机可用上传按钮和网页卡片上的分享操作。" },
+                        new() { Selector = ":is([data-tour-id=webpages-tab-shares], [data-tour-id=webpages-mobile-filter])", Title = "第 9 步：管理分享链接", Body = "电脑上点顶部「分享」，查看有效、已过期和已撤销的链接，按需续期、撤销或查看访问数据。手机点「筛选」里的「分享管理」或「分享统计」。" },
                     },
                 },
                 tier: "basic"),
 
-            // 网页托管「本周改动」碎片教程已退役(并入上面的 14 步系统教程,见 RetiredSeedSourceIds)。
-            // 一页只保留一个体系化教程,不再让排序/分组/视图等内容在第二个教程里重复出现。
+            T("webpages-generate-video", "card",
+                "如何生成一个视频",
+                "从网页托管打开快速创作，用稿件做成视频，完成后可发布到网页托管。",
+                "/web-pages",
+                "跟我做",
+                LibraryTarget("[data-tour-id=webpages-generate-primary]", "[data-tour-id=webpages-mobile-generate]"),
+                1,
+                new DailyTipAutoAction
+                {
+                    Scroll = "center",
+                    Steps = new List<DailyTipTourStep>
+                    {
+                        new() { Selector = $":is({libraryTab}, {mobileToolbar})", Title = "先准备一份稿件", Body = "进入资产库，选个人空间或有编辑权限的团队空间。可以准备 Markdown、TXT 稿件或知识库文档，也可以进入快速创作后用示例稿件练习。", NavigateTo = "/web-pages" },
+                        new() { Selector = LibraryTarget("[data-tour-id=webpages-generate-primary]", "[data-tour-id=webpages-mobile-generate]"), Title = "打开「生成」，把稿件做成视频", Body = "点资产库右上角「生成」（手机在右下角）。进快速创作后，把输入框下方的「网页」切换为「视频」，再点「+」放进稿件，选好风格后点「生成」。如出现分镜或试看，按提示确认。成片可在「我的作品」回看，也可点「发布到网页托管」。" },
+                    },
+                },
+                recommendFrom: new DateTime(2026, 12, 1, 16, 0, 0, DateTimeKind.Utc)),
 
             // 1. 自定义导航顺序 —— 排第一,新用户上手第一件事就是配自己的菜单
             T("nav-order-customize", "card",
@@ -800,7 +789,7 @@ public sealed class DailyTipsController : ControllerBase
             // 2. 更新中心周报 —— 2 步 Tour
             T("changelog-weekly", "card",
                 "看本周平台更新了什么",
-                "更新中心按周汇总所有 commit + PR,还能按模块筛选关心的变更。",
+                "在更新中心看版本记录和变更明细。移动端可从筛选入口缩小范围。",
                 "/changelog",
                 "看更新",
                 "[data-tour-id=changelog-latest]",
@@ -812,15 +801,15 @@ public sealed class DailyTipsController : ControllerBase
                     {
                         new()
                         {
-                            Selector = "[data-tour-id=changelog-latest]",
+                            Selector = TargetOr("[data-tour-id=changelog-latest]", "[data-tour-id=changelog-tour-root]"),
                             Title = "第 1 步:最新一版在这",
-                            Body = "默认展开;每个 feat/fix 都对应到具体的代码改动。",
+                            Body = "在更新中心的版本记录里，点一版可展开说明。暂无记录时，可以切到其他栏目浏览。",
                         },
                         new()
                         {
-                            Selector = "[data-tour-id=changelog-filter]",
-                            Title = "第 2 步:按模块筛选",
-                            Body = "只关心 admin?勾上;只看 bug 修复?勾 fix。一键过滤。",
+                            Selector = TargetOr("[data-tour-id=changelog-filter]", "[data-tour-id=changelog-tour-root]"),
+                            Title = "第 2 步：查找关心的变更",
+                            Body = "在更新中心可按类型筛选，例如新增功能或修复。手机上从顶部筛选入口打开选项。",
                         },
                     },
                 }),
@@ -831,7 +820,7 @@ public sealed class DailyTipsController : ControllerBase
                 "把任意主题写到种子里 → 点「探索」→ AI 会从你已有的能力中长出新维度。",
                 "/emergence",
                 "种第一颗种子",
-                "[data-tour-id=emergence-seed-input]",
+                "[data-tour-id=emergence-seed-input], [data-tour-id=emergence-create-tree]",
                 20,
                 new DailyTipAutoAction
                 {
@@ -840,16 +829,16 @@ public sealed class DailyTipsController : ControllerBase
                     {
                         new()
                         {
-                            Selector = "[data-tour-id=emergence-seed-input]",
+                            Selector = "[data-tour-id=emergence-seed-input], [data-tour-id=emergence-create-tree]",
                             Title = "第 1 步:写下你的种子",
-                            Body = "可以是模块名(如「缺陷管理」)、痛点(如「报告太长没人看」),都行。",
+                            Body = "点击创建种子，写下一个主题或问题。已有树时，也可以从树列表打开一棵继续探索。",
                             NavigateTo = "/emergence",
                         },
                         new()
                         {
-                            Selector = "[data-tour-id=emergence-explore-btn]",
+                            Selector = TargetOr("[data-tour-id=emergence-explore-btn]", ":is([data-tour-id=emergence-tree-list], [data-tour-id=emergence-hero-title])"),
                             Title = "第 2 步:点节点上的「探索」",
-                            Body = "AI 会基于已有能力 + 全局基础设施,长出几条新维度。看到新分支就算完成",
+                            Body = "打开一棵树后，选择节点并点击「探索」查看可延伸的方向。首次使用时，先创建种子再打开树。",
                         },
                     },
                 }),
@@ -886,10 +875,10 @@ public sealed class DailyTipsController : ControllerBase
             // 5. 周报管理 —— AI 一键生成
             T("weekly-report-first", "card",
                 "用 AI 写第一份周报",
-                "选模板 → AI 自动从 commit 和 PR 抽取 → 编辑发布。10 分钟搞定本周总结。",
+                "选择团队和周次，从团队模板起草周报，再生成、编辑和发布。",
                 "/report-agent",
                 "去写周报",
-                "[data-tour-id=report-template-picker]",
+                TargetOr("[data-tour-id=report-template-picker]", "[data-tour-id=report-overview]"),
                 60,
                 new DailyTipAutoAction
                 {
@@ -898,16 +887,16 @@ public sealed class DailyTipsController : ControllerBase
                     {
                         new()
                         {
-                            Selector = "[data-tour-id=report-template-picker]",
-                            Title = "第 1 步:选一份模板",
-                            Body = "首次进入会让你选适合的模板(开发周报 / 产品周报 / 自定义)。",
-                            NavigateTo = "/report-agent",
+                            Selector = TargetOr("[data-tour-id=report-template-picker]", "[data-tour-id=report-overview]"),
+                            Title = "第 1 步：进入团队周报",
+                            Body = "在「周报」页选择团队和周次后点「写周报」。请先加入团队。若按钮提示缺模板，请团队负责人绑定模板。",
+                            NavigateTo = "/report-agent?tab=report",
                         },
                         new()
                         {
-                            Selector = "[data-tour-id=report-template-picker]",
+                            Selector = TargetOr("[data-tour-id=report-template-picker]", "[data-tour-id=report-overview]"),
                             Title = "第 2 步:让 AI 自动生成",
-                            Body = "选完模板会自动从 git/PR 拉数据,流式生成正文,你只需要审核 + 微调 + 发布。",
+                            Body = "打开编辑器后可先核对本周记录，再点「AI生成周报草稿」。生成结果可编辑，确认内容后再发布。",
                         },
                     },
                 }),
@@ -915,10 +904,10 @@ public sealed class DailyTipsController : ControllerBase
             // 6. PR 审查工作台 —— 接入 GitHub 审查第一个 PR
             T("pr-review-first", "card",
                 "让 AI 帮你审查第一个 PR",
-                "粘贴 GitHub PR 链接 → 一键拉取 diff + 跑 AI 审查,得到打分和具体改进建议。",
+                "连接有权限的 GitHub 账号，添加 PR 并查看审查结果。",
                 "/pr-review",
                 "去审查",
-                "[data-tour-id=pr-review-url-input]",
+                TargetOr("[data-tour-id=pr-review-url-input]", "[data-tour-id=pr-review-sidebar]"),
                 70,
                 new DailyTipAutoAction
                 {
@@ -927,16 +916,16 @@ public sealed class DailyTipsController : ControllerBase
                     {
                         new()
                         {
-                            Selector = "[data-tour-id=pr-review-url-input]",
-                            Title = "第 1 步:粘贴 PR 链接",
-                            Body = "从 GitHub 复制 PR 完整 URL(形如 .../pull/123)粘到这里。",
+                            Selector = TargetOr("[data-tour-id=pr-review-url-input]", "[data-tour-id=pr-review-sidebar]"),
+                            Title = "第 1 步：连接 GitHub，填写链接",
+                            Body = "先用左侧「连接 GitHub」授权。连接后复制 PR 的完整链接并粘贴到输入框。",
                             NavigateTo = "/pr-review",
                         },
                         new()
                         {
-                            Selector = "[data-tour-id=pr-review-submit]",
+                            Selector = TargetOr("[data-tour-id=pr-review-submit]", "[data-tour-id=pr-review-sidebar]"),
                             Title = "第 2 步:点「添加并同步」",
-                            Body = "系统会自动拉取 PR 内容并触发 AI 审查;完成后在列表里查看打分和建议。",
+                            Body = "连接并填好链接后点「添加并同步」。完成后在列表打开这条 PR，查看评分与改进建议。",
                         },
                     },
                 }),
@@ -947,7 +936,7 @@ public sealed class DailyTipsController : ControllerBase
             T("open-api-page-guide", "card",
                 "开放接口：本页 6 步上手教程",
                 "外部客户用标准 OpenAI 方式调你的模型。一次走遍最简生命周期：签发密钥 → 配模型白名单/限额 → 客户调用 → 看用量/日志排障。",
-                "/open-platform",
+                "/open-platform?tab=open-api",
                 "开始本页教程",
                 "[data-tour-id=open-api-root]",
                 0,
@@ -956,7 +945,7 @@ public sealed class DailyTipsController : ControllerBase
                     Scroll = "center",
                     Steps = new List<DailyTipTourStep>
                     {
-                        new() { Selector = "[data-tour-id=open-api-tab]", Title = "第 1 步：什么是开放接口", Body = "这是 OpenAI 兼容的对外网关：外部客户把 SDK 的 base_url 指到 /api/v1、填入你签发的 sk-ak-* 密钥，就能调用本平台模型（chat / 生图）。点「下一步」进入「开放接口」tab，下面 6 步走一遍最简生命周期。", NavigateTo = "/open-platform?tab=open-api" },
+                        new() { Selector = "[data-tour-id=open-api-root]", Title = "第 1 步：什么是开放接口", Body = "这是 OpenAI 兼容的对外网关：外部客户把 SDK 的 base_url 指到 /api/v1、填入你签发的 sk-ak-* 密钥，就能调用本平台模型（chat / 生图）。当前是「开放接口」页签，下面介绍签发、配置和排查调用。", NavigateTo = "/open-platform?tab=open-api" },
                         // 第 2 步带 NavigateTo=?tab=open-api：从第 1 步前进时切到开放接口 tab，挂载 open-api-root/stats/list 锚点
                         // （默认 tab 是「外部授权」）。锚点为 OpenApiPanel 常驻元素（loader 也在 open-api-list 内），切 tab 后立即在 DOM。
                         // 注意：不要给第 2-6 步加 `, [data-tour-id=open-api-tab]` 逗号兜底——querySelector 按文档顺序取第一个匹配，
@@ -1015,14 +1004,14 @@ public sealed class DailyTipsController : ControllerBase
                     // 让教程在任一 tab 都能推进而不卡「目标未找到」(Codex P2)。新用户默认 mine tab,锚点齐全。
                     Steps = new List<DailyTipTourStep>
                     {
-                        new() { Selector = "[data-tour-id=library-stats], [data-tour-id=library-tabs]", Title = "第 1 步：欢迎来到知识库", Body = "把文档、订阅源整理成知识库，可私藏也可发布到智识殿堂。顶部可切换「我的空间 / 团队空间 / 收藏 / 点赞」。", NavigateTo = "/document-store" },
-                        new() { Selector = "[data-tour-id=library-stats], [data-tour-id=library-tabs]", Title = "第 2 步：库房总览", Body = "在「我的空间 / 团队空间」tab 下，这里实时显示你有多少个知识库、多少篇文章。" },
-                        new() { Selector = "[data-tour-id=library-search], [data-tour-id=library-tabs]", Title = "第 3 步：搜索", Body = "按名称或标签快速找到目标知识库。" },
-                        new() { Selector = "[data-tour-id=library-tag-filter], [data-tour-id=library-tabs]", Title = "第 4 步：标签筛选", Body = "给知识库打标签后，可在这里按标签多选过滤。" },
-                        new() { Selector = "[data-tour-id=library-sort], [data-tour-id=library-tabs]", Title = "第 5 步：排序", Body = "按最近更新 / 创建时间 / 名称 / 文章数切换列表顺序。" },
-                        new() { Selector = "[data-tour-id=document-store-create], [data-tour-id=library-tabs]", Title = "第 6 步：新建知识库", Body = "点「新建知识库」取个名字，这就是你的第一个库。" },
-                        new() { Selector = "[data-tour-id=document-store-create], [data-tour-id=library-tabs]", Title = "第 7 步：进库后点右下角「+」新增", Body = "点卡片「打开」进入空间，右下角有一颗悬浮「+」，点开是一列新增菜单：写文章、录音转笔记（支持现场录音）、新建文件夹；上传文件、解析短视频、从网页托管导入收在「上传与导入」分组里，点分组展开、再点收起；也支持直接拖文件进页面上传。" },
-                        new() { Selector = "[data-tour-id=document-store-create], [data-tour-id=library-tabs]", Title = "第 8 步：发布到智识殿堂", Body = "空间里点「发布」，勾选公开后就能被全平台搜到、收藏、点赞。看完点「完成」" },
+                        new() { Selector = TargetOr("[data-tour-id=library-stats]:not(.hidden)", "[data-tour-id=library-tabs]"), Title = "第 1 步：欢迎来到知识库", Body = "把文档、订阅源整理成知识库，可私藏也可发布到智识殿堂。顶部可切换「我的空间 / 团队空间 / 收藏 / 点赞」。", NavigateTo = "/document-store" },
+                        new() { Selector = TargetOr("[data-tour-id=library-stats]:not(.hidden)", "[data-tour-id=library-tabs]"), Title = "第 2 步：库房总览", Body = "在「我的空间 / 团队空间」tab 下，这里实时显示你有多少个知识库、多少篇文章。" },
+                        new() { Selector = TargetOr("[data-tour-id=library-search]", "[data-tour-id=library-tabs]"), Title = "第 3 步：搜索", Body = "按名称或标签快速找到目标知识库。" },
+                        new() { Selector = TargetOr(":is([data-tour-id=library-tag-filter], [data-tour-id=library-mobile-filter])", "[data-tour-id=library-tabs]"), Title = "第 4 步：标签筛选", Body = "给知识库打标签后，可在这里按标签多选过滤。" },
+                        new() { Selector = TargetOr(":is([data-tour-id=library-sort], [data-tour-id=library-mobile-filter])", "[data-tour-id=library-tabs]"), Title = "第 5 步：排序", Body = "按最近更新 / 创建时间 / 名称 / 文章数切换列表顺序。" },
+                        new() { Selector = TargetOr("[data-tour-id=document-store-create]", "[data-tour-id=library-tabs]"), Title = "第 6 步：新建知识库", Body = "点「新建知识库」取个名字，这就是你的第一个库。" },
+                        new() { Selector = TargetOr("[data-tour-id=document-store-create]", "[data-tour-id=library-tabs]"), Title = "第 7 步：进库后点右下角「+」新增", Body = "点卡片「打开」进入空间，右下角有一颗悬浮「+」，点开是一列新增菜单：写文章、录音转笔记（支持现场录音）、新建文件夹；上传文件、解析短视频、从网页托管导入收在「上传与导入」分组里，点分组展开、再点收起；也支持直接拖文件进页面上传。" },
+                        new() { Selector = TargetOr("[data-tour-id=document-store-create]", "[data-tour-id=library-tabs]"), Title = "第 8 步：发布到智识殿堂", Body = "空间里点「发布」，勾选公开后就能被全平台搜到、收藏、点赞。看完点「完成」" },
                     },
                 }),
 
@@ -1031,8 +1020,8 @@ public sealed class DailyTipsController : ControllerBase
             //     旧版本地库配对入口已从顶部页签下架，保留 ?tab=sync 深链用于教程和存量配对管理。
             //     页面 UI 改动时同步更新此处步骤与 data-tour-id（见 .claude/rules/onboarding-tips.md）。
             T("document-store-sync-guide", "card",
-                "同步知识库：跨环境 / 本地库双向同步教程",
-                "学会把一个知识库和另一处的库（不同环境，或本环境另一个库）建立永久配对、单向或双向同步。",
+                "同步知识库：本地配对与跨环境发送",
+                "管理本环境两个库的同步配对，并了解怎么将知识库发送到另一个环境。",
                 "/document-store?tab=sync",
                 "开始同步教程",
                 "[data-tour-id=sync-toolbar]",
@@ -1044,8 +1033,8 @@ public sealed class DailyTipsController : ControllerBase
                     // 这样即使用户当前正在某个知识库详情里开讲，也能落到同步页签而不卡在找不到锚点（Bugbot: detail fallback）。
                     Steps = new List<DailyTipTourStep>
                     {
-                        new() { Selector = "[data-tour-id=sync-toolbar], [data-tour-id=library-sync-tab]", Title = "第 1 步：进入旧版同步配对管理", Body = "这里保留本环境两个库之间的同步配对管理。跨环境同步请优先使用知识库列表右上角「发送到」，由「设置 → 系统互联」配置对端节点。", NavigateTo = "/document-store?tab=sync" },
-                        new() { Selector = "[data-tour-id=sync-toolbar], [data-tour-id=library-sync-tab]", Title = "第 2 步：旧版入口为什么还在", Body = "顶部页签已下架，深链只用于教程和存量配对管理；已有配对仍可从这里运行、改方向或撤销。" },
+                        new() { Selector = "[data-tour-id=sync-toolbar]", Title = "第 1 步：进入旧版同步配对管理", Body = "这里保留本环境两个库之间的同步配对管理。跨环境同步请优先使用知识库列表右上角「发送到」，由「设置 → 系统互联」配置对端节点。", NavigateTo = "/document-store?tab=sync" },
+                        new() { Selector = "[data-tour-id=sync-toolbar]", Title = "第 2 步：查看已有配对", Body = "可在此查看已建立的本地配对，运行同步、调整方向或撤销。" },
                         new() { Selector = "[data-tour-id=sync-toolbar]", Title = "第 3 步：同步工具栏", Body = "这里有本地库配对入口和刷新按钮，下面列出你所有的同步配对。" },
                         new() { Selector = "[data-tour-id=sync-start-link]", Title = "第 4 步：建立本地配对", Body = "本环境两个库可直接选 A、B 建立配对，还能选方向：双向 / 只推 / 只拉。" },
                         new() { Selector = "[data-tour-id=sync-start-link]", Title = "第 5 步：跨环境改走系统互联", Body = "跨环境手粘链接路径已下架；需要跨环境时，按顶部提示到「设置 → 系统互联」配对节点，再回到知识库列表用「发送到」。" },
@@ -1092,9 +1081,9 @@ public sealed class DailyTipsController : ControllerBase
                     Steps = new List<DailyTipTourStep>
                     {
                         new() { Selector = "[data-tour-id=marketplace-page-title]", Title = "第 1 步：欢迎来到海鲜市场", Body = "这里能搜索、下载、上传技能 / 提示词 / 配置，一键 fork 到自己的 Agent。", NavigateTo = "/marketplace" },
-                        new() { Selector = "[data-tour-id=marketplace-category-tabs]", Title = "第 2 步：先选类型", Body = "技能 / 提示词 / 配置，点 tab 过滤你想找的那一类。" },
+                        new() { Selector = "[data-tour-id=marketplace-category-tabs]", Title = "第 2 步：先选类型", Body = "技能 / 提示词 / 配置，用分类切换你想找的那一类。手机先点「筛选」。" },
                         new() { Selector = "[data-tour-id=marketplace-search]", Title = "第 3 步：搜索", Body = "按名称快速找到目标配置。" },
-                        new() { Selector = "[data-tour-id=marketplace-sort]", Title = "第 4 步：热门 / 最新", Body = "想看大家在用什么点「热门」，想看新货点「最新」。" },
+                        new() { Selector = "[data-tour-id=marketplace-sort]", Title = "第 4 步：热门 / 最新", Body = "点「显示」后选择「热门」或「最新」，也能调整卡片大小。" },
                         new() { Selector = "[data-tour-id=marketplace-list]", Title = "第 5 步：浏览卡片", Body = "每张卡是一个可 fork 的配置，点进去看详情和 fork 数。" },
                         new() { Selector = "[data-tour-id=marketplace-upload-skill-btn]", Title = "第 6 步：上传你的技能", Body = "在「技能」分类下点「上传技能」，传 zip + 填标题描述即可发布；同分类下的「接入 AI」还能一键生成 API Key 让 Claude Code / Codex 直连市场。看完点「完成」" },
                     },
@@ -1159,9 +1148,9 @@ public sealed class DailyTipsController : ControllerBase
                     Scroll = "center",
                     Steps = new List<DailyTipTourStep>
                     {
-                        new() { Selector = "[data-tour-id=visual-editor-canvas]", Title = "第 1 步：你已进入视觉编辑器", Body = "中间这块是无限画布——单个项目的创作空间，底部是创作输入区。" },
-                        new() { Selector = "[data-tour-id=visual-editor-canvas]", Title = "第 2 步：无限画布", Body = "两指拖动平移、双指捏合或 ⌘/Ctrl+滚轮缩放；把图片直接拖进来即可作为参考或编辑对象。" },
-                        new() { Selector = "[data-tour-id=visual-editor-canvas]", Title = "第 3 步：开始创作", Body = "在底部输入框写指令、选模型与尺寸，点生成，结果会出现在画布上；左上角返回退出。看完点「完成」" },
+                        new() { Selector = TargetOr(":is([data-tour-id=visual-editor-canvas], [data-tour-id=visual-mobile-canvas])", "[data-tour-id=visual-editor-root]"), Title = "第 1 步：你已进入视觉编辑器", Body = "每个项目有自己的画布和创作输入区。手机默认打开对话，点顶部「画布」查看项目画面。" },
+                        new() { Selector = TargetOr(":is([data-tour-id=visual-editor-canvas], [data-tour-id=visual-mobile-canvas])", "[data-tour-id=visual-editor-root]"), Title = "第 2 步：无限画布", Body = "在画布上可拖动和缩放。电脑可拖入参考图片，手机可在输入栏用附件按钮添加。" },
+                        new() { Selector = TargetOr(":is([data-tour-id=visual-editor-canvas], [data-tour-id=visual-mobile-canvas])", "[data-tour-id=visual-editor-root]"), Title = "第 3 步：开始创作", Body = "在输入框写下想生成的画面，选择模型并提交。生成结果会同步到项目画布。" },
                     },
                 }),
 
@@ -1298,8 +1287,8 @@ public sealed class DailyTipsController : ControllerBase
                     {
                         new() { Selector = "[data-tour-id=model-leaderboard-page-title]", Title = "第 1 步：这是什么", Body = "arena.ai 的公开榜单，人类盲测对战出来的模型排名。每天同步一次，不含本站的调用量与成本。", NavigateTo = "/model-leaderboard" },
                         new() { Selector = "[data-tour-id=model-leaderboard-boards]", Title = "第 2 步：按维度切换", Body = "编程与智能体、对话与理解、图像生成、视频生成四组共十一个分榜。选型看哪一项就点哪个榜——文生图强不代表写代码强。带小灰点的榜是这个环境还没同步过。" },
-                        new() { Selector = "[data-tour-id=model-leaderboard-meta], [data-tour-id=model-leaderboard-table]", Title = "第 3 步：先看数据多旧、样本多大", Body = "这条横条写着快照日期与对战样本量（会话数或投票数）。样本几千的榜和样本几十万的榜，可信度不是一回事；日期变金色就是超过两天没同步成功了。" },
-                        new() { Selector = "[data-tour-id=model-leaderboard-columns], [data-tour-id=model-leaderboard-table]", Title = "第 4 步：列都是什么意思", Body = "带金色箭头的那列就是当前的排序依据。Agent 榜是六个百分比指标（净改进、确认成功率……），其余是对战分（Elo）加票数——两套表头不同，切榜时列会整批换。" },
+                        new() { Selector = TargetOr("[data-tour-id=model-leaderboard-meta]", "[data-tour-id=model-leaderboard-table]"), Title = "第 3 步：先看数据多旧、样本多大", Body = "这条横条写着快照日期与对战样本量（会话数或投票数）。样本几千的榜和样本几十万的榜，可信度不是一回事；日期变金色就是超过两天没同步成功了。" },
+                        new() { Selector = TargetOr("[data-tour-id=model-leaderboard-columns]", "[data-tour-id=model-leaderboard-table]"), Title = "第 4 步：列都是什么意思", Body = "带金色箭头的那列就是当前的排序依据。Agent 榜是六个百分比指标（净改进、确认成功率……），其余是对战分（Elo）加票数——两套表头不同，切榜时列会整批换。" },
                         new() { Selector = "[data-tour-id=model-leaderboard-table]", Title = "第 5 步：名次与并列", Body = "名次后面那个区间是并列范围。写着「3」而区间是 2–6，意思是它和另外几个模型在统计上分不出高下——别把第 3 和第 5 当成两个档。" },
                         new() { Selector = "[data-tour-id=model-leaderboard-table]", Title = "第 6 步：条形右端那根细须", Body = "那是置信区间。两个模型的须重叠得厉害，这点分差就说明不了问题；须短的那个是样本够多、数字更稳。" },
                         new() { Selector = "[data-tour-id=model-leaderboard-table]", Title = "第 7 步：分数不跨榜比", Body = "对战分是相对分。文生图的 1421 和文本对话的 1506 不是一回事，页面上分数永远和榜名一起出现，不要拎出来当「模型总分」。" },

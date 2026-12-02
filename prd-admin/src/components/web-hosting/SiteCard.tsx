@@ -16,10 +16,14 @@ import {
   Share2,
   Trash2,
   WandSparkles,
+  Video,
   Users,
   MoreHorizontal,
 } from 'lucide-react';
+import { QuickVideoJobLink, quickVideoJobLabel } from '@/pages/quick-creation-agent/QuickVideoLauncher';
+import type { QcSourceVideoJob } from '@/pages/quick-creation-agent/types';
 import type { HostedSite, HostedSiteActivity, HostedSiteTraffic, SiteOwnerCard } from '@/services/real/webPages';
+import { useHostedVideoAspect } from './AssetCardMedia';
 import { SiteDetailsDialog } from './SiteDetailsDialog';
 import { SiteNewBadge } from './SiteActivityMeta';
 import { SitePreview } from '@/components/SitePreview';
@@ -99,6 +103,8 @@ export interface SiteCardProps {
   onMove?: () => void;
   onComments?: () => void;
   onAskConfig?: () => void;
+  onGenerateVideo?: () => void;
+  videoJob?: QcSourceVideoJob;
   /** 原操作菜单中的 AI 微调入口；版本记录留在编辑面板内部。 */
   onAiEdit?: () => void;
 }
@@ -127,6 +133,8 @@ export function buildCardActionLayers(args: {
   onComments?: () => void;
   onAskConfig?: () => void;
   onAiEdit?: () => void;
+  onGenerateVideo?: () => void;
+  videoJob?: QcSourceVideoJob;
 }): { hover: CardMoreAction[]; menu: CardMoreAction[]; touchActions: number } {
   const { site, caps: c } = args;
   const isPublic = site.visibility === 'public';
@@ -145,6 +153,10 @@ export function buildCardActionLayers(args: {
 
   const lowFrequency: CardMoreAction[] = [
     c.canEdit && args.onAiEdit ? { label: '帮我修改', icon: <WandSparkles size={13} />, onClick: args.onAiEdit } : null,
+    args.onGenerateVideo ? { label: args.videoJob && ['queued', 'running', 'trial-ready'].includes(args.videoJob.status)
+      ? quickVideoJobLabel(args.videoJob) : '生成视频', icon: <Video size={13} />,
+      disabled: Boolean(args.videoJob && ['queued', 'running', 'trial-ready'].includes(args.videoJob.status)),
+      onClick: args.onGenerateVideo } : null,
     c.canSetVisibility
       ? isPublic
         ? { label: '取消公开', icon: <Lock size={13} />, onClick: args.onTogglePublic }
@@ -209,7 +221,7 @@ export function SiteCard({
   onMove,
   onComments,
   onAskConfig,
-  onAiEdit,
+  onAiEdit, onGenerateVideo, videoJob,
 }: SiteCardProps) {
   const c = caps ?? { canEdit: true, canDelete: true, canShare: true, canSetVisibility: true };
   const canDrag = canDragSiteCard(c);
@@ -235,6 +247,8 @@ export function SiteCard({
   const form = resolveSiteForm(site);
   const formConfig = SITE_FORM_REGISTRY[form];
   const FormIcon = formConfig.icon;
+  const video = form === 'code-video' || site.wrappedAssetType === 'video';
+  const { portrait, onPosterLoad } = useHostedVideoAspect(video, site.coverImageUrl);
   const formBadge = siteFormBadge(site);
   const linkCount = shareStats?.activeLinks ?? 0;
 
@@ -275,7 +289,7 @@ export function SiteCard({
     onMove,
     onComments,
     onAskConfig,
-    onAiEdit,
+    onAiEdit, onGenerateVideo, videoJob,
   });
   if (relatedNavigation === undefined && !relatedSummary?.count) {
     menuActions.push({ label: '关联与合集', icon: <FolderInput size={13} />, onClick: setRelatedMenuAnchor });
@@ -355,11 +369,18 @@ export function SiteCard({
         <div
           data-site-card-thumbnail
           className="relative shrink-0 cursor-pointer overflow-hidden"
-          style={{ height: SPEC.thumb, background: 'var(--bg-well)', borderBottom: '1px solid var(--border-subtle)' }}
+          data-card-aspect={portrait ? 'portrait' : undefined}
+          style={{ height: portrait ? Math.round(SPEC.thumb * 1.45) : SPEC.thumb, background: 'var(--bg-well)', borderBottom: '1px solid var(--border-subtle)' }}
           onClick={onVisit}
         >
           {site.coverImageUrl ? (
-            <img src={site.coverImageUrl} alt="" className="absolute inset-0 h-full w-full object-cover" />
+            <img src={site.coverImageUrl} alt="" onLoad={onPosterLoad} className={`absolute h-full ${portrait
+              ? 'left-1/2 top-0 aspect-[9/16] max-w-full -translate-x-1/2 object-contain'
+              : video ? 'inset-0 w-full object-contain' : 'inset-0 w-full object-cover'}`} />
+          ) : form === 'code-video' ? (
+            <div className="absolute inset-0 grid place-items-center bg-[var(--bg-secondary)] text-token-muted" aria-label="视频封面待就绪">
+              <FormIcon size={30} />
+            </div>
           ) : isPdfSite(site) ? (
             <PdfThumbnail
               sizeBytes={site.files.find((f) => f.path?.toLowerCase().endsWith('.pdf'))?.size ?? site.totalSize}
@@ -386,7 +407,13 @@ export function SiteCard({
               </button>
             </span>}
           </div>
-          {form !== 'html' && <span data-site-card-type
+          {form === 'html' && !videoJob && <span className={`absolute top-2 z-10 inline-flex size-5 items-center justify-center rounded-md bg-[var(--scrim-badge-bg)] text-token-secondary [@media(hover:none)]:right-11 group-hover:right-11 group-focus-within:right-11 ${selected || selectionMode ? 'right-11' : 'right-2'}`}
+            title="网页" aria-label="网页"><Globe size={11} /></span>}
+          {video && <span className="pointer-events-none absolute bottom-2 left-2 z-10 inline-flex size-6 items-center justify-center rounded-full bg-black/65 text-white" aria-hidden>
+            <FormIcon size={15} />
+          </span>}
+          {videoJob ? <QuickVideoJobLink job={videoJob} from="web-pages" className="absolute right-2 top-2 z-20 max-w-[calc(100%-2.75rem)] truncate" />
+            : form !== 'html' && <span data-site-card-type
             className={`absolute top-2 z-20 inline-flex items-center gap-[3px] backdrop-blur-md transition-[right] [@media(hover:none)]:right-11 group-hover:right-11 group-focus-within:right-11 ${selected || selectionMode ? 'right-11' : 'right-2'}`}
             style={{ height: 20, padding: '0 4px', borderRadius: 'var(--radius-chip)', fontFamily: 'var(--font-code)', fontSize: 9,
               background: 'var(--scrim-badge-bg)', color: 'var(--text-secondary)', border: '1px solid var(--scrim-badge-border)' }}

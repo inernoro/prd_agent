@@ -73,11 +73,13 @@ describe('pickAutoOpenUpdateTip —— 抽屉自动弹出严格按页(用户 202
   const pageGuide = tip({
     id: 'webpages-page-guide',
     sourceId: 'webpages-page-guide',
+    automatic: 'onboarding',
     actionUrl: '/web-pages',
   });
   const updateTip = tip({
     id: 'web-update',
     sourceId: 'webpages-update-2026w24',
+    automatic: 'update',
     actionUrl: '/web-pages',
   });
   const taskTip = tip({
@@ -98,6 +100,14 @@ describe('pickAutoOpenUpdateTip —— 抽屉自动弹出严格按页(用户 202
   it('本页有未学会的更新教程(*-update-*) → 弹', () => {
     const pageTips = filterPageTips([updateTip, pageGuide], NONE, '/web-pages', '');
     expect(pickAutoOpenUpdateTip(pageTips, NO_OPENED)?.id).toBe('web-update');
+  });
+
+  it('保留教程的手动入口，只有服务端推荐的更新才弹出', () => {
+    const manual = { ...updateTip, automatic: null };
+    expect(filterPageTips([manual], NONE, '/web-pages')).toEqual([manual]);
+    expect(pickAutoOpenUpdateTip([manual], NO_OPENED)).toBeNull();
+    const newTask = { ...taskTip, automatic: 'update' as const };
+    expect(pickAutoOpenUpdateTip([newTask], NO_OPENED)).toBe(newTask);
   });
 
   it('更新教程已学会 → 不弹', () => {
@@ -130,12 +140,14 @@ describe('isUpdateReminderTip / 轻微提醒更新走 Spotlight 气泡而非抽�
   const reminder = tip({
     id: 'visual-paste',
     sourceId: 'visual-agent-paste-update-reminder',
+    automatic: 'update',
     actionUrl: '/visual-agent',
     targetSelector: '[data-tour-id=visual-image-btn]',
   });
   const weeklyUpdate = tip({
     id: 'web-update',
     sourceId: 'webpages-update-2026w24',
+    automatic: 'update',
     actionUrl: '/web-pages',
   });
 
@@ -161,12 +173,19 @@ describe('matchPageGuide —— 仅本页未走完的 *-page-guide 才算「有�
   const guide = tip({
     id: 'webpages-page-guide',
     sourceId: 'webpages-page-guide',
+    automatic: 'onboarding',
     actionUrl: '/web-pages',
     autoAction: { steps: [{ selector: '#a', title: 's' }] },
   });
 
   it('本页(/web-pages)命中', () => {
     expect(matchPageGuide([guide], NONE, '/web-pages', '')?.id).toBe('webpages-page-guide');
+  });
+
+  it('老用户仍可手动打开入门教程', () => {
+    const manual = { ...guide, automatic: null };
+    expect(matchPageGuide([manual], NONE, '/web-pages')).toBeNull();
+    expect(filterPageTips([manual], NONE, '/web-pages')).toEqual([manual]);
   });
 
   it('别页(/literary-agent)不命中', () => {
@@ -182,6 +201,7 @@ describe('matchPageGuide —— 仅本页未走完的 *-page-guide 才算「有�
     const docGuide = tip({
       id: 'document-store-page-guide',
       sourceId: 'document-store-page-guide',
+      automatic: 'onboarding',
       actionUrl: '/document-store#guide-list',
       autoAction: { steps: [{ selector: '#a', title: 's' }] },
     });

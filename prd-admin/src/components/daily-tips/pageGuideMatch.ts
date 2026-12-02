@@ -61,6 +61,7 @@ export function matchPageGuide(
 ): DailyTip | null {
   return items.find((t) => {
     if (dismissed.has(t.id)) return false;
+    if (t.automatic !== 'onboarding') return false;
     if (t.learned) return false; // 已学会的不再算「未走完」→ 不自动开讲、入口不脉冲(仍可手动重看)
     if (t.kind !== 'card' && t.kind !== 'spotlight') return false;
     if (typeof t.sourceId !== 'string' || !t.sourceId.endsWith('-page-guide') || !t.actionUrl) return false;
@@ -78,7 +79,7 @@ export function matchPageGuide(
  * TipsDrawer 的卡片 chip 与「本页更新自动展开」共用,避免两处 inline 判定漂移。
  */
 export function isUpdateTip(t: DailyTip): boolean {
-  return (t.sourceId?.includes('-update-') ?? false) || t.sourceType === 'feature-release';
+  return t.automatic === 'update' || (t.sourceId?.includes('-update-') ?? false) || t.sourceType === 'feature-release';
 }
 
 /**
@@ -114,7 +115,7 @@ export function pickAutoOpenUpdateTip(
   // 排除「轻微提醒更新」(*-update-reminder):它走 Spotlight 悬浮气泡路径(TipsDrawer 专用 effect),
   // 不走抽屉自动展开,否则同一条会双弹。
   return pageTips.find(
-    (t) => isUpdateTip(t) && !isUpdateReminderTip(t) && !t.learned && !alreadyOpened.has(t.id),
+    (t) => t.automatic === 'update' && !isUpdateReminderTip(t) && !t.learned && !alreadyOpened.has(t.id),
   ) ?? null;
 }
 

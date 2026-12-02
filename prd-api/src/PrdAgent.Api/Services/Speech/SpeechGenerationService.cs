@@ -37,13 +37,20 @@ public sealed class SpeechGenerationService(
     public async Task<List<AvailableModelPool>> GetModelPoolsAsync()
         => await gateway.GetAvailablePoolsAsync(AppCallerRegistry.McpSpeech.Synthesize, ModelTypes.Tts, CancellationToken.None);
 
-    internal async Task<SpeechProfile?> GetQuickCreationProfileAsync(string? profileId = null)
-        => (await GetSettingsAsync()).Profiles.Where(p => p.Enabled && p.Protocol == "doubao-tts"
+    internal async Task<IReadOnlyList<SpeechProfile>> GetQuickCreationProfilesAsync()
+        => SelectQuickCreationProfiles((await GetSettingsAsync()).Profiles);
+
+    internal static IReadOnlyList<SpeechProfile> SelectQuickCreationProfiles(IEnumerable<SpeechProfile> profiles)
+        => profiles.Where(p => p.Enabled && p.Protocol == "doubao-tts"
                 && (p.Formats.Contains("pcm") || p.Formats.Contains("mp3")))
-            .OrderByDescending(p => p.IsDefault).FirstOrDefault(p => profileId == null || p.Id == profileId);
+            .OrderByDescending(p => p.IsDefault).ToArray();
+
+    internal async Task<SpeechProfile?> GetQuickCreationProfileAsync(string? profileId = null)
+        => (await GetQuickCreationProfilesAsync()).FirstOrDefault(p => profileId == null || p.Id == profileId);
 
     internal async Task<(List<byte[]> Clips, string Format, List<string> LogIds)> SynthesizeNarrationAsync(
-        string owner, string businessId, QuickCreationNarrationChoice choice, IReadOnlyList<string> lines, CancellationToken ct)
+        string owner, string businessId, QuickCreationNarrationChoice choice, IReadOnlyList<string> lines, CancellationToken ct,
+        bool waitForProviderWindow = false)
     {
         var profile = await GetQuickCreationProfileAsync(choice.ProfileId)
             ?? throw new SpeechException("VOICE_UNAVAILABLE", "当前环境的豆包配音暂不可用。", 503);
@@ -84,22 +91,13 @@ public sealed class SpeechGenerationService(
             var logIds = new List<string>(prepared.Count);
             foreach (var line in prepared)
             {
-                ct.ThrowIfCancellationRequested();
-                var requestId = Guid.NewGuid().ToString("N");
-                var chars = SpeechCapabilityPolicy.CountCharacters(line);
-                var hash = SpeechCapabilityPolicy.Hash(line);
-                using var context = contextAccessor.BeginScope(new LlmRequestContext(requestId, null, null, owner, null,
-                    chars, hash, null, RequestType: ModelTypes.Tts, AppCallerCode: AppCallerRegistry.McpSpeech.Synthesize, RunId: businessId));
                 quotaRun.Text = line;
                 sent = true;
-                var result = await gateway.SendRawWithResolutionAsync(new GatewayRawRequest
-                {
-                    AppCallerCode = AppCallerRegistry.McpSpeech.Synthesize, ModelType = ModelTypes.Tts,
-                    ExpectedModel = profile.ModelPoolId, RequiredLogicalModelPublicId = profile.ModelPoolId,
-                    RequiredOfferingId = resolution.OfferingId, RequestBody = SpeechCapabilityPolicy.BuildRequestBody(quotaRun),
-                    TimeoutSeconds = 60, Context = new GatewayRequestContext { RequestId = requestId, RunId = businessId,
-                        UserId = owner, DocumentChars = chars, DocumentHash = hash },
-                }, resolution, ct);
+                // The gateway rejects exhausted minute windows before reaching the provider.
+                // Keep completed clips and wait for a fresh window on this segment only.
+                var result = await SendNarrationLineAsync(quotaRun, owner, businessId, resolution, waitForProviderWindow, ct);
+                if (result.ErrorCode == "PROVIDER_RATE_LIMIT_EXHAUSTED" && result.StatusCode == 429)
+                    throw new SpeechException("NARRATION_PROVIDER_RATE_LIMIT", "配音服务持续繁忙，影片可用原配音播放。", 429);
                 if (!result.Success || result.BinaryContent is not { Length: > 0 and <= SpeechCapabilityPolicy.MaxAudioBytes } audio)
                     throw new SpeechException("NARRATION_SYNTHESIS_FAILED", "这次配音没能生成完整。原配音仍可播放。", 502);
                 clips.Add(audio);
@@ -108,6 +106,37 @@ public sealed class SpeechGenerationService(
             return (clips, quotaRun.Format, logIds);
         }
         finally { await quota.ReleaseAsync(quotaRun, refund: !sent); }
+    }
+
+    private async Task<GatewayRawResponse> SendNarrationLineAsync(SpeechRun run, string owner, string businessId,
+        GatewayModelResolution resolution, bool waitForProviderWindow, CancellationToken ct)
+    {
+        var chars = SpeechCapabilityPolicy.CountCharacters(run.Text);
+        var hash = SpeechCapabilityPolicy.Hash(run.Text);
+        var body = SpeechCapabilityPolicy.BuildRequestBody(run);
+        for (var attempt = 0; ; attempt++)
+        {
+            ct.ThrowIfCancellationRequested();
+            var requestId = Guid.NewGuid().ToString("N");
+            GatewayRawResponse result;
+            using (contextAccessor.BeginScope(new LlmRequestContext(requestId, null, null, owner, null,
+                chars, hash, null, RequestType: ModelTypes.Tts, AppCallerCode: AppCallerRegistry.McpSpeech.Synthesize, RunId: businessId)))
+            {
+                result = await gateway.SendRawWithResolutionAsync(new GatewayRawRequest
+                {
+                    AppCallerCode = AppCallerRegistry.McpSpeech.Synthesize, ModelType = ModelTypes.Tts,
+                    ExpectedModel = run.ProfileSnapshot.ModelPoolId, RequiredLogicalModelPublicId = run.ProfileSnapshot.ModelPoolId,
+                    RequiredOfferingId = resolution.OfferingId, RequestBody = body, TimeoutSeconds = 60,
+                    Context = new GatewayRequestContext { RequestId = requestId, RunId = businessId,
+                        UserId = owner, DocumentChars = chars, DocumentHash = hash },
+                }, resolution, ct);
+            }
+            if (!waitForProviderWindow || attempt >= 2 || result.StatusCode != 429 || result.ErrorCode != "PROVIDER_RATE_LIMIT_EXHAUSTED")
+                return result;
+            var now = DateTime.UtcNow;
+            var milliseconds = 60_000 - (now.Second * 1000 + now.Millisecond);
+            await Task.Delay(TimeSpan.FromMilliseconds(milliseconds + Random.Shared.Next(500, 1_501)), ct);
+        }
     }
 
     public async Task<SpeechSettings> SaveSettingsAsync(long revision, List<SpeechProfile> profiles)
