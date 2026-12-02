@@ -1,0 +1,31 @@
+{
+ "policy": "local-prototype-v1",
+ "status": "passed",
+ "binding": "27820b74a5ab28740fb3cafc7f7239e52bc8b33e6c606592a367848a92f54d51",
+ "runAt": "2026-12-02T08:42:14.829Z",
+ "runner": "cds/src/services/design-handoff-browser.ts",
+ "cases": [
+  {
+   "caseId": "filter-and-clear",
+   "status": "passed",
+   "ruleIds": [
+    "A-17",
+    "A-18"
+   ]
+  },
+  {
+   "caseId": "sort-by-visits",
+   "status": "passed",
+   "ruleIds": [
+    "A-19"
+   ]
+  },
+  {
+   "caseId": "select-all",
+   "status": "passed",
+   "ruleIds": [
+    "A-20"
+   ]
+  }
+ ]
+}

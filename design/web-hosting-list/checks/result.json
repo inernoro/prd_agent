@@ -1,0 +1,170 @@
+{
+ "total": 22,
+ "passed": 22,
+ "items": [
+  {
+   "id": "A-01",
+   "ruleId": "R-01",
+   "name": "A-01 R-01 页面挂在正式 AppShell（src/layouts/AppShell.tsx），左侧导航来自服务端菜单目录（AdminMenuCatalog），不另画导航",
+   "status": "pass",
+   "pass": true,
+   "detail": "侧栏 true，页面在主区 true，菜单来自目录 true"
+  },
+  {
+   "id": "A-02",
+   "ruleId": "R-02",
+   "name": "A-02 R-02 颜色只取 src/styles/tokens.css 的语义变量（--bg-*、--text-*、--border-*、--accent-*、--panel-solid、--nested-block-bg），页面组件不写死十六进制；作品本身的画面配色（例如视频模板帧）不受此限，但要与界面隔离在一个组件内",
+   "status": "pass",
+   "pass": true,
+   "detail": "差异新增行里的颜色字面量 0 处"
+  },
+  {
+   "id": "A-03",
+   "ruleId": "R-03",
+   "name": "A-03 R-03 白天（data-theme=light）与黑天（dark）都可读，正文对比度不低于 4.5，状态色用 --accent-fg-* 成对取值",
+   "status": "pass",
+   "pass": true,
+   "detail": "light 1600：最低 5.64（149 处文字）；light 375：最低 5.82（61 处文字）；dark 1600：最低 8.37（149 处文字）；dark 375：最低 8.37（61 处文字）"
+  },
+  {
+   "id": "A-04",
+   "ruleId": "R-04",
+   "name": "A-04 R-04 图标只用 lucide-react；代码、界面、文案不出现 emoji",
+   "status": "pass",
+   "pass": true,
+   "detail": "渲染文本与差异新增行都没有 emoji"
+  },
+  {
+   "id": "A-05",
+   "ruleId": "R-05",
+   "name": "A-05 R-05 按钮用 components/design/Button（primary / secondary / ghost / danger），每一屏只有一个 primary 主动作；不可逆操作放次要位置并二次确认",
+   "status": "pass",
+   "pass": true,
+   "detail": "默认画面主动作「生成」1 个，列表和表头没有新增主按钮"
+  },
+  {
+   "id": "A-06",
+   "ruleId": "R-06",
+   "name": "A-06 R-06 窄屏（小于 768）两栏改为页内切换，375 宽无整页横向溢出；本页新增的可点元素触控高度不小于 44px。公共组件沿用正式实现（例如 SegmentedTabs 为 32px），差异记为框架债务、不在单页改，原型里用 data-qc-touch-exempt 标出",
+   "status": "pass",
+   "pass": true,
+   "detail": "横向溢出 0；勾选 44、更多 44、标题点按区 60px；行的触摸交给滚动（touch-action auto）"
+  },
+  {
+   "id": "A-07",
+   "ruleId": "R-07",
+   "name": "A-07 R-07 新智能体在 src/app/navRegistry.tsx 注册（section: toolbox），上线验收前带 wip: true；入口、路径、预览三行随交付给出",
+   "status": "pass",
+   "pass": true,
+   "detail": "沿用已有的 /web-pages 入口，没有新智能体和新路由"
+  },
+  {
+   "id": "A-08",
+   "ruleId": "R-08",
+   "name": "A-08 R-08 模型调用与长任务显示当前阶段、进度和预计耗时；静止的「加载中」不超过 2 秒；任务在服务端跑，离开页面不取消，回来能恢复",
+   "status": "pass",
+   "pass": true,
+   "detail": "差异没有新增请求、模型调用和长任务（命中 0）"
+  },
+  {
+   "id": "A-09",
+   "ruleId": "R-09",
+   "name": "A-09 R-09 用户可见错误先说结果和恢复动作（例如「已保存稿件，可重试这一幕」），内部诊断只进日志",
+   "status": "pass",
+   "pass": true,
+   "detail": "空结果写「这里没有已公开的网页」，点「查看全部网页」后回到 2 行"
+  },
+  {
+   "id": "A-10",
+   "ruleId": "R-10",
+   "name": "A-10 R-10 前端请求走 services/real 与 apiRequest，响应以 success 判断，错误取 error.message；文件上传用直接 fetch + FormData",
+   "status": "pass",
+   "pass": true,
+   "detail": "差异 6 个文件，没有改 services"
+  },
+  {
+   "id": "A-11",
+   "name": "A-11 顶部没有「当前范围」横条，左栏、工具条、右栏从顶栏下沿直接开始",
+   "status": "pass",
+   "pass": true,
+   "detail": "桌面和手机都没有「当前范围」横条及其文案"
+  },
+  {
+   "id": "A-12",
+   "name": "A-12 表头和所有行同一列对齐，有没有徽标、文件夹、长标题都不影响",
+   "status": "pass",
+   "pass": true,
+   "detail": "四个宽度 × 两种分组，表头与全部行同列边线最大偏差 0px"
+  },
+  {
+   "id": "A-13",
+   "name": "A-13 任何一格都不压到旁边的格子，时间不再贴到图标上",
+   "status": "pass",
+   "pass": true,
+   "detail": "22 行 × 四个宽度，相邻单元格重叠 0 处，时间列超长 0 处"
+  },
+  {
+   "id": "A-14",
+   "name": "A-14 每行的结构一样：缩略图、标题一行、说明一行、分享、访问、大小、创建、更多",
+   "status": "pass",
+   "pass": true,
+   "detail": "每行都一样的「1 个文件」「编辑 0 次」0 处；行高统一为 48px；彩色来源徽标 0 个"
+  },
+  {
+   "id": "A-15",
+   "name": "A-15 行内的打开、分享、编辑在悬停或键盘聚焦时出现，出现时其他列不动",
+   "status": "pass",
+   "pass": true,
+   "detail": "静止 0、悬停 1、键盘聚焦 1；悬停前后各列位置不变"
+  },
+  {
+   "id": "A-16",
+   "name": "A-16 往下滚动时表头和当前分组名留在顶部",
+   "status": "pass",
+   "pass": true,
+   "detail": "滚动后表头离顶 0px，分组名「未分类，11 个」贴在表头下 0px"
+  },
+  {
+   "id": "A-17",
+   "name": "A-17 公开状态筛选还在，位置在「显示」里，和来源筛选放在一起",
+   "status": "pass",
+   "pass": true,
+   "detail": "只剩 s08,s17；按钮上写着「显示 最新 · 已公开」"
+  },
+  {
+   "id": "A-18",
+   "name": "A-18 「清空筛选」只数能清掉的条件，列表视图和分组方式不算",
+   "status": "pass",
+   "pass": true,
+   "detail": "没有筛选时不出现；选了「已公开」显示「清空筛选 1」；点一下清掉，回到 22 行"
+  },
+  {
+   "id": "A-19",
+   "name": "A-19 点表头排序，和「显示」里的排序是同一个设置",
+   "status": "pass",
+   "pass": true,
+   "detail": "点「访问」后第一行是 s17，「显示」同步为「浏览」；再点两次「创建」到「最早」"
+  },
+  {
+   "id": "A-20",
+   "name": "A-20 表头的勾选框全选当前列表，选了一部分时是半选",
+   "status": "pass",
+   "pass": true,
+   "detail": "选 1 行时半选；点表头全选 22 行，再点剩 0 行"
+  },
+  {
+   "id": "A-21",
+   "name": "A-21 网格视图只少了顶部横条，卡片不变",
+   "status": "pass",
+   "pass": true,
+   "detail": "网格仍是 22 张卡片，宽度统一 264px，没有列表结构"
+  },
+  {
+   "id": "A-22",
+   "name": "A-22 所有画面控制台零报错",
+   "status": "pass",
+   "pass": true,
+   "detail": "以上全部画面控制台零报错"
+  }
+ ]
+}

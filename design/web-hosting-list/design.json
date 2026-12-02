@@ -1,0 +1,581 @@
+{
+ "project": "prd-agent",
+ "title": "网页托管 · 资产库列表重排",
+ "framework": "FW-MAP-ADMIN",
+ "frameworkVersion": 1,
+ "acceptanceMode": "objective",
+ "acceptancePlan": {
+  "mece": {
+   "applicable": true
+  },
+  "compare": {
+   "applicable": true
+  },
+  "visual": {
+   "applicable": true
+  },
+  "regress": {
+   "applicable": true,
+   "reason": "这次被指出的两处（横条突兀、行列不齐）和顺带发现的「清不掉的筛选数」「手机按住行滑不动」，都写成了固定检查，避免再犯"
+  },
+  "flow": {
+   "applicable": true
+  },
+  "human": {
+   "applicable": true
+  },
+  "smoke": {
+   "applicable": true
+  },
+  "debt": {
+   "applicable": false,
+   "reason": "没有只能说、不能验的内容；每条验收项都能量或能点出来"
+  }
+ },
+ "prototypeVersion": 1,
+ "date": "2026-12-02",
+ "prototype": "dist/index.html",
+ "rationale": "思路.md",
+ "checks": "checks/result.json",
+ "docs": [
+  "交付说明.md",
+  "设计文档/源码差异.diff",
+  "spec/rules.md"
+ ],
+ "notes": "首稿。删掉顶部「当前范围」横条，公开状态筛选并进「显示」；列表改为表头和行共用一份列宽的表格。",
+ "source": "src",
+ "screens": [
+  {
+   "id": "list-folder",
+   "name": "列表 · 按文件夹",
+   "route": "#/list/folder",
+   "viewport": "desktop",
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "impl": "/web-pages",
+   "entryReadySelector": "[data-hosted-site-id=s01]"
+  },
+  {
+   "id": "list-time",
+   "name": "列表 · 按时间（第二行带文件夹）",
+   "route": "#/list/time",
+   "viewport": "desktop",
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "impl": "/web-pages",
+   "entryReadySelector": "[data-hosted-site-id=s01]"
+  },
+  {
+   "id": "display-filter",
+   "name": "「显示」里的公开状态筛选",
+   "route": "#/list/folder",
+   "viewport": "desktop",
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "impl": "/web-pages",
+   "entryActions": [
+    "[data-tour-id=webpages-display-popover]"
+   ],
+   "entryReadySelector": "[data-visibility-filter=public]"
+  },
+  {
+   "id": "selected",
+   "name": "选中多行",
+   "route": "#/list/folder/selected",
+   "viewport": "desktop",
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "impl": "/web-pages",
+   "entryReadySelector": "[data-hosted-site-id=s04][data-selected=true]"
+  },
+  {
+   "id": "grid-folder",
+   "name": "网格 · 只去掉横条，卡片不变",
+   "route": "#/grid/folder",
+   "viewport": "desktop",
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "impl": "/web-pages",
+   "entryReadySelector": "[data-hosted-site-id=s01]"
+  },
+  {
+   "id": "phone-list",
+   "name": "手机列表",
+   "route": "#/list/folder",
+   "viewport": "phone",
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "impl": "/web-pages",
+   "entryReadySelector": "[data-hosted-site-id=s01]"
+  }
+ ],
+ "acceptance": [
+  {
+   "id": "A-01",
+   "rule": "页面挂在正式 AppShell（src/layouts/AppShell.tsx），左侧导航来自服务端菜单目录（AdminMenuCatalog），不另画导航",
+   "how": "measure",
+   "expected": "检查：原型 DOM 含 AppShell 的侧栏与主区，页面在主区 Outlet 内渲染",
+   "ruleId": "R-01",
+   "screenId": "list-folder",
+   "slots": [
+    "desktop-light",
+    "desktop-dark"
+   ],
+   "dimension": "compatibility"
+  },
+  {
+   "id": "A-02",
+   "rule": "颜色只取 src/styles/tokens.css 的语义变量（--bg-*、--text-*、--border-*、--accent-*、--panel-solid、--nested-block-bg），页面组件不写死十六进制；作品本身的画面配色（例如视频模板帧）不受此限，但要与界面隔离在一个组件内",
+   "how": "measure",
+   "expected": "检查：源码差异的新增行里十六进制与 rgb 字面量为 0",
+   "ruleId": "R-02",
+   "screenId": "list-folder",
+   "slots": [
+    "desktop-light",
+    "desktop-dark"
+   ],
+   "dimension": "compatibility"
+  },
+  {
+   "id": "A-03",
+   "rule": "白天（data-theme=light）与黑天（dark）都可读，正文对比度不低于 4.5，状态色用 --accent-fg-* 成对取值",
+   "how": "measure",
+   "expected": "检查：列表里的标题、第二行、数字、表头、分组名、分享状态，深浅两个主题 × 桌面和手机，对比度都不低于 4.5",
+   "ruleId": "R-03",
+   "screenId": "list-folder",
+   "slots": [
+    "desktop-light",
+    "desktop-dark"
+   ],
+   "dimension": "experience"
+  },
+  {
+   "id": "A-04",
+   "rule": "图标只用 lucide-react；代码、界面、文案不出现 emoji",
+   "how": "measure",
+   "expected": "检查：页面源码与渲染文本扫描 emoji 为 0",
+   "ruleId": "R-04",
+   "screenId": "list-folder",
+   "slots": [
+    "desktop-light",
+    "desktop-dark"
+   ],
+   "dimension": "compatibility"
+  },
+  {
+   "id": "A-05",
+   "rule": "按钮用 components/design/Button（primary / secondary / ghost / danger），每一屏只有一个 primary 主动作；不可逆操作放次要位置并二次确认",
+   "how": "human",
+   "expected": "默认画面只有「生成」一个主动作；列表、表头和行内动作不用主按钮",
+   "ruleId": "R-05",
+   "screenId": "list-folder",
+   "slots": [
+    "desktop-light",
+    "desktop-dark"
+   ],
+   "dimension": "experience"
+  },
+  {
+   "id": "A-06",
+   "rule": "窄屏（小于 768）两栏改为页内切换，375 宽无整页横向溢出；本页新增的可点元素触控高度不小于 44px。公共组件沿用正式实现（例如 SegmentedTabs 为 32px），差异记为框架债务、不在单页改，原型里用 data-qc-touch-exempt 标出",
+   "how": "measure",
+   "expected": "检查：375 宽没有横向溢出；勾选、更多和标题的点按区都不小于 44px；按住行可以滚动列表",
+   "ruleId": "R-06",
+   "screenId": "phone-list",
+   "slots": [
+    "phone-light",
+    "phone-dark"
+   ],
+   "dimension": "experience"
+  },
+  {
+   "id": "A-07",
+   "rule": "新智能体在 src/app/navRegistry.tsx 注册（section: toolbox），上线验收前带 wip: true；入口、路径、预览三行随交付给出",
+   "how": "measure",
+   "expected": "检查：沿用 navRegistry 里已有的 /web-pages，没有新增路由和智能体",
+   "ruleId": "R-07",
+   "screenId": "list-folder",
+   "slots": [
+    "desktop-light",
+    "desktop-dark"
+   ],
+   "dimension": "compatibility"
+  },
+  {
+   "id": "A-08",
+   "rule": "模型调用与长任务显示当前阶段、进度和预计耗时；静止的「加载中」不超过 2 秒；任务在服务端跑，离开页面不取消，回来能恢复",
+   "how": "measure",
+   "expected": "检查：差异没有新增请求、模型调用和长任务",
+   "ruleId": "R-08",
+   "screenId": "list-folder",
+   "slots": [
+    "desktop-light",
+    "desktop-dark"
+   ],
+   "dimension": "performance"
+  },
+  {
+   "id": "A-09",
+   "rule": "用户可见错误先说结果和恢复动作（例如「已保存稿件，可重试这一幕」），内部诊断只进日志",
+   "how": "measure",
+   "expected": "检查：筛选后没有结果时，先写没有什么，再给「查看全部网页」，点了回到完整列表",
+   "ruleId": "R-09",
+   "screenId": "list-folder",
+   "slots": [
+    "desktop-light",
+    "desktop-dark"
+   ],
+   "dimension": "experience"
+  },
+  {
+   "id": "A-10",
+   "rule": "前端请求走 services/real 与 apiRequest，响应以 success 判断，错误取 error.message；文件上传用直接 fetch + FormData",
+   "how": "measure",
+   "expected": "检查：差异没有改 services，排序和筛选沿用现有请求",
+   "ruleId": "R-10",
+   "screenId": "list-folder",
+   "slots": [
+    "desktop-light",
+    "desktop-dark"
+   ],
+   "dimension": "security"
+  },
+  {
+   "id": "A-11",
+   "screenId": "list-folder",
+   "how": "measure",
+   "slots": [
+    "desktop-light",
+    "desktop-dark"
+   ],
+   "rule": "顶部没有「当前范围」横条，左栏、工具条、右栏从顶栏下沿直接开始",
+   "expected": "检查：桌面和手机的页面里都没有「当前范围 / 已载入范围 / 保留原分享权限」",
+   "dimension": "experience",
+   "priority": "high"
+  },
+  {
+   "id": "A-12",
+   "screenId": "list-folder",
+   "how": "measure",
+   "slots": [
+    "desktop-light",
+    "desktop-dark"
+   ],
+   "rule": "表头和所有行同一列对齐，有没有徽标、文件夹、长标题都不影响",
+   "expected": "检查：1280、1440、1600、2000 四个宽度，按文件夹和按时间，同列边线偏差不超过 1px",
+   "dimension": "correctness",
+   "priority": "high"
+  },
+  {
+   "id": "A-13",
+   "screenId": "list-folder",
+   "how": "measure",
+   "slots": [
+    "desktop-light",
+    "desktop-dark"
+   ],
+   "rule": "任何一格都不压到旁边的格子，时间不再贴到图标上",
+   "expected": "检查：四个宽度下相邻格子重叠 0 处；时间列只写「昨天 / 几天前 / 月-日 / 年-月-日」，完整时刻在悬停提示里",
+   "dimension": "correctness",
+   "priority": "high"
+  },
+  {
+   "id": "A-14",
+   "screenId": "list-folder",
+   "how": "measure",
+   "slots": [
+    "desktop-light",
+    "desktop-dark"
+   ],
+   "rule": "每行的结构一样：缩略图、标题一行、说明一行、分享、访问、大小、创建、更多",
+   "expected": "检查：行高只有一种；不出现「1 个文件」「编辑 0 次」这类每行都一样的字；来源是第二行的灰字，不用彩色徽标",
+   "dimension": "experience"
+  },
+  {
+   "id": "A-15",
+   "screenId": "list-folder",
+   "how": "measure",
+   "slots": [
+    "desktop-light",
+    "desktop-dark"
+   ],
+   "rule": "行内的打开、分享、编辑在悬停或键盘聚焦时出现，出现时其他列不动",
+   "expected": "检查：静止时不可见，悬停和聚焦标题后可见，悬停前后各列的位置和宽度不变",
+   "dimension": "experience"
+  },
+  {
+   "id": "A-16",
+   "screenId": "list-folder",
+   "how": "measure",
+   "slots": [
+    "desktop-light",
+    "desktop-dark"
+   ],
+   "rule": "往下滚动时表头和当前分组名留在顶部",
+   "expected": "检查：滚动到分组中段，表头离滚动区顶部、分组名离表头都不超过 1px",
+   "dimension": "experience"
+  },
+  {
+   "id": "A-17",
+   "screenId": "display-filter",
+   "how": "measure",
+   "slots": [
+    "desktop-light",
+    "desktop-dark"
+   ],
+   "rule": "公开状态筛选还在，位置在「显示」里，和来源筛选放在一起",
+   "expected": "检查：选「已公开」后只剩公开的网页，「显示」按钮上写出「已公开」",
+   "dimension": "correctness",
+   "interaction": true
+  },
+  {
+   "id": "A-18",
+   "screenId": "display-filter",
+   "how": "measure",
+   "slots": [
+    "desktop-light",
+    "desktop-dark"
+   ],
+   "rule": "「清空筛选」只数能清掉的条件，列表视图和分组方式不算",
+   "expected": "检查：没有筛选时不出现；选一个条件显示 1；点一下全部清掉，包括公开状态",
+   "dimension": "correctness",
+   "interaction": true
+  },
+  {
+   "id": "A-19",
+   "screenId": "list-folder",
+   "how": "measure",
+   "slots": [
+    "desktop-light",
+    "desktop-dark"
+   ],
+   "rule": "点表头排序，和「显示」里的排序是同一个设置",
+   "expected": "检查：点「访问」后访问最多的排第一，「显示」同步写「浏览」；「创建」在最新和最早之间切换",
+   "dimension": "correctness",
+   "interaction": true
+  },
+  {
+   "id": "A-20",
+   "screenId": "selected",
+   "how": "measure",
+   "slots": [
+    "desktop-light",
+    "desktop-dark"
+   ],
+   "rule": "表头的勾选框全选当前列表，选了一部分时是半选",
+   "expected": "检查：选 1 行后半选，点一下全选 22 行，再点全部取消",
+   "dimension": "correctness",
+   "interaction": true
+  },
+  {
+   "id": "A-21",
+   "screenId": "grid-folder",
+   "how": "measure",
+   "slots": [
+    "desktop-light",
+    "desktop-dark"
+   ],
+   "rule": "网格视图只少了顶部横条，卡片不变",
+   "expected": "检查：卡片数量和宽度与现在一致，页面里没有列表结构",
+   "dimension": "compatibility"
+  },
+  {
+   "id": "A-22",
+   "screenId": "list-folder",
+   "how": "measure",
+   "slots": [
+    "desktop-light",
+    "desktop-dark"
+   ],
+   "rule": "所有画面控制台零报错",
+   "expected": "检查：自检走过的每个画面、主题和宽度，控制台错误为 0",
+   "dimension": "operations"
+  }
+ ],
+ "goals": [
+  {
+   "id": "G-01",
+   "goal": "打开页面，顶栏下面直接是内容",
+   "doneWhen": "「当前范围」横条去掉，筛选能力还在，用户找得到、清得掉",
+   "items": [
+    "A-11",
+    "A-17",
+    "A-18"
+   ]
+  },
+  {
+   "id": "G-02",
+   "goal": "列表整齐，一眼能比较",
+   "doneWhen": "每一列上下对齐、不重叠、不随徽标推移；每行同一种结构；滚动后仍知道列名和所在分组",
+   "items": [
+    "A-12",
+    "A-13",
+    "A-14",
+    "A-16"
+   ]
+  },
+  {
+   "id": "G-03",
+   "goal": "常用动作还在手边，静止时不吵",
+   "doneWhen": "悬停或聚焦出现打开、分享、编辑；表头能排序、能全选；手机上都在「更多」里",
+   "items": [
+    "A-15",
+    "A-19",
+    "A-20",
+    "A-06"
+   ]
+  }
+ ],
+ "risks": [
+  {
+   "dimension": "experience",
+   "risk": "删掉横条后，用户找不到「只看已公开」",
+   "reason": "入口移到「显示」，与来源筛选并排；选中后按钮、标题行和左栏都会写出来。实现后留意反馈"
+  },
+  {
+   "dimension": "performance",
+   "risk": "缩略图变大后列表更慢",
+   "reason": "缩略图组件、懒加载和请求都不变，只改容器尺寸；行数和请求数与现在相同"
+  },
+  {
+   "dimension": "security",
+   "risk": "改列表顺带放宽了操作权限",
+   "ruleIds": [
+    "A-10"
+   ]
+  },
+  {
+   "dimension": "compatibility",
+   "risk": "网格视图被连带改动",
+   "ruleIds": [
+    "A-21"
+   ]
+  }
+ ],
+ "handoff": {
+  "cases": [
+   {
+    "id": "filter-and-clear",
+    "title": "在「显示」里只看已公开，再用左栏清空筛选",
+    "screenId": "display-filter",
+    "theme": "dark",
+    "ruleIds": [
+     "A-17",
+     "A-18"
+    ],
+    "steps": [
+     {
+      "action": "click",
+      "selector": "[data-visibility-filter=public]"
+     },
+     {
+      "action": "expect",
+      "selector": "[data-hosted-site-id=s17]",
+      "check": "visible"
+     },
+     {
+      "action": "expect",
+      "selector": "[data-hosted-site-id=s01]",
+      "check": "visible",
+      "equals": false
+     },
+     {
+      "action": "click",
+      "selector": "[data-clear-filters]"
+     },
+     {
+      "action": "expect",
+      "selector": "[data-hosted-site-id=s01]",
+      "check": "visible"
+     }
+    ]
+   },
+   {
+    "id": "sort-by-visits",
+    "title": "点表头「访问」排序，再点「创建」换回",
+    "screenId": "list-folder",
+    "theme": "light",
+    "ruleIds": [
+     "A-19"
+    ],
+    "steps": [
+     {
+      "action": "click",
+      "selector": "[data-sort-column=visits]"
+     },
+     {
+      "action": "expect",
+      "selector": "[data-sort-column=visits]",
+      "check": "attribute",
+      "attribute": "aria-pressed",
+      "equals": "true"
+     },
+     {
+      "action": "expect",
+      "selector": ".site-list__group:nth-of-type(1) .site-list__row:nth-child(2)",
+      "check": "attribute",
+      "attribute": "data-hosted-site-id",
+      "equals": "s17"
+     },
+     {
+      "action": "click",
+      "selector": "[data-sort-column=time]"
+     },
+     {
+      "action": "expect",
+      "selector": "[data-sort-column=time]",
+      "check": "attribute",
+      "attribute": "aria-pressed",
+      "equals": "true"
+     }
+    ]
+   },
+   {
+    "id": "select-all",
+    "title": "已选两行，点表头全选，再点取消",
+    "screenId": "selected",
+    "theme": "light",
+    "ruleIds": [
+     "A-20"
+    ],
+    "steps": [
+     {
+      "action": "click",
+      "selector": "[data-site-select-all]"
+     },
+     {
+      "action": "expect",
+      "selector": "[data-hosted-site-id=s22]",
+      "check": "attribute",
+      "attribute": "data-selected",
+      "equals": "true"
+     },
+     {
+      "action": "click",
+      "selector": "[data-site-select-all]"
+     },
+     {
+      "action": "expect",
+      "selector": "[data-hosted-site-id=s22]",
+      "check": "attribute",
+      "attribute": "data-selected",
+      "equals": "false"
+     }
+    ]
+   }
+  ]
+ },
+ "group": "MAP · 网页托管"
+}
