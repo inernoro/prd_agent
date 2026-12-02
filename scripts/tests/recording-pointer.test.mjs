@@ -35,45 +35,50 @@ async function exercise(options, touch) {
   const url = 'http://localhost:32145/recording-pointer-test';
   await page.route(url, (route) => route.fulfill({ contentType: 'text/html; charset=utf-8', body: fixture }));
   await page.goto(url);
+  await page.evaluate((selector) => {
+    function sample() {
+      const canvas = document.querySelector(selector);
+      const { x, y, type, trusted } = window.press;
+      const dpr = devicePixelRatio;
+      const radius = 26 * dpr;
+      const centerX = Math.round(x * dpr);
+      const centerY = Math.round(y * dpr);
+      const { data } = canvas.getContext('2d').getImageData(centerX - radius, centerY - radius, radius * 2, radius * 2);
+      let yellowPixels = 0;
+      let tracePixels = 0;
+      let sumX = 0;
+      let sumY = 0;
+      for (let i = 0; i < data.length; i += 4) {
+        if (data[i] < 220 || data[i + 1] < 170 || data[i + 2] > 140 || data[i + 3] < 130) continue;
+        yellowPixels++;
+        sumX += (i / 4) % (radius * 2) - radius;
+        sumY += Math.floor(i / 4 / (radius * 2)) - radius;
+      }
+      const pixels = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
+      for (let i = 0; i < pixels.length; i += 4) {
+        if (pixels[i + 1] - pixels[i] > 26 && pixels[i + 2] - pixels[i] > 44 && pixels[i + 3] > 65) tracePixels++;
+      }
+      window.recordingSample = {
+        type, trusted, yellowPixels, tracePixels, x, y,
+        ringOffset: Math.hypot(sumX, sumY) / yellowPixels / dpr,
+        moves: window.moves.length,
+        mouseX: canvas.dataset.mouseX,
+        mouseY: canvas.dataset.mouseY,
+        hit: document.elementFromPoint(x, y) === document.querySelector('button'),
+        scrollY,
+      };
+    }
+    // Sample before driver latency can fade the marker.
+    window.addEventListener('pointerdown', () => requestAnimationFrame(sample), { once: true });
+  }, canvasSelector);
   if (!touch) await page.mouse.move(25, 30);
   await clickWithPointer(page, page.getByRole('button', { name: '提交', exact: true }));
   await page.getByRole('button', { name: '已提交', exact: true }).waitFor();
-  await page.locator(canvasSelector).waitFor();
-  const result = await page.evaluate((selector) => {
-    const canvas = document.querySelector(selector);
-    const { x, y, type, trusted } = window.press;
-    const dpr = devicePixelRatio;
-    const radius = 26 * dpr;
-    const centerX = Math.round(x * dpr);
-    const centerY = Math.round(y * dpr);
-    const { data } = canvas.getContext('2d').getImageData(centerX - radius, centerY - radius, radius * 2, radius * 2);
-    let yellowPixels = 0;
-    let tracePixels = 0;
-    let sumX = 0;
-    let sumY = 0;
-    for (let i = 0; i < data.length; i += 4) {
-      if (data[i] < 220 || data[i + 1] < 170 || data[i + 2] > 140 || data[i + 3] < 130) continue;
-      yellowPixels++;
-      sumX += (i / 4) % (radius * 2) - radius;
-      sumY += Math.floor(i / 4 / (radius * 2)) - radius;
-    }
-    const pixels = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
-    for (let i = 0; i < pixels.length; i += 4) {
-      if (pixels[i + 1] - pixels[i] > 26 && pixels[i + 2] - pixels[i] > 44 && pixels[i + 3] > 65) tracePixels++;
-    }
-    return {
-      type, trusted, yellowPixels, tracePixels, x, y,
-      ringOffset: Math.hypot(sumX, sumY) / yellowPixels / dpr,
-      moves: window.moves.length,
-      mouseX: canvas.dataset.mouseX,
-      mouseY: canvas.dataset.mouseY,
-      hit: document.elementFromPoint(x, y)?.textContent,
-      scrollY,
-    };
-  }, canvasSelector);
+  await page.waitForFunction(() => window.recordingSample);
+  const result = await page.evaluate(() => window.recordingSample);
   assert(result.trusted);
   assert(result.scrollY > 0);
-  assert.equal(result.hit, '已提交');
+  assert(result.hit);
   assert.equal(result.type, touch ? 'touch' : 'mouse');
   assert(result.yellowPixels > 10);
   assert(result.ringOffset < 1.5, JSON.stringify(result));
