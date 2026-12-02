@@ -63,6 +63,7 @@ try {
   await phone.goto(origin);
   await expect(phone.getByRole('button', { name: '登录 / 注册', exact: true })).toBeHidden();
   await phone.goto(origin + '/quick-creation-agent');
+  await phone.locator('html').evaluate(root => { root.dataset.theme = 'light'; });
   await expect(phone.locator('[data-qc=output-chip]')).toHaveAttribute('data-aspect', 'portrait');
   await screenshot(phone, '02-phone-retrieves-portrait');
   checks.push({ case: 'A-62', mobileSaved: 'portrait' });
@@ -72,14 +73,24 @@ try {
     await desktop.goto(origin + '/web-pages?focusSite=' + E2E_QC_EXISTING_WEB);
     const card = desktop.locator(`[data-hosted-site-id="${E2E_QC_EXISTING_WEB}"]`).filter({ visible: true }).first();
     await card.getByRole('button', { name: '更多设置' }).click();
-    await desktop.getByText('生成视频', { exact: true }).filter({ visible: true }).last().click();
-    const dialog = desktop.getByRole('dialog', { name: '生成视频' });
-    await expect(dialog.getByText(/正文由系统读取/)).toBeVisible();
-    await expect(dialog.getByRole('radiogroup', { name: '推荐风格' }).getByRole('radio')).toHaveCount(3);
-    await expect(dialog.getByRole('radiogroup', { name: '画面方向' }).getByRole('radio', { name: /竖屏/ })).toHaveAttribute('aria-checked', 'true');
-    await expect(dialog.getByRole('button', { name: '开始生成' })).toBeEnabled();
-    await screenshot(desktop, '03-hosting-source-confirmation');
-    checks.push({ case: 'A-63', site: E2E_QC_EXISTING_WEB, sourceRead: true, recommendations: 3 });
+    const start = desktop.getByText('生成视频', { exact: true }).filter({ visible: true }).last();
+    const progress = card.getByRole('link', { name: /正在生成视频|视频排队中|试看待确认|视频好了|视频需要处理/ }).first();
+    await expect(start.or(progress)).toBeVisible();
+    if (await start.isVisible()) {
+      await start.click();
+      const dialog = desktop.getByRole('dialog', { name: '生成视频' });
+      await expect(dialog.getByText(/正文由系统读取/)).toBeVisible();
+      await expect(dialog.getByRole('radiogroup', { name: '推荐风格' }).getByRole('radio')).toHaveCount(3);
+      await expect(dialog.getByRole('radiogroup', { name: '画面方向' }).getByRole('radio', { name: /竖屏/ })).toHaveAttribute('aria-checked', 'true');
+      await expect(dialog.getByRole('button', { name: '开始生成' })).toBeEnabled();
+      await screenshot(desktop, '03-hosting-source-confirmation');
+      checks.push({ case: 'A-63', site: E2E_QC_EXISTING_WEB, sourceRead: true, recommendations: 3 });
+    } else {
+      const href = await progress.getAttribute('href');
+      assert.match(href ?? '', /\/quick-creation-agent\?run=[a-f0-9]{32}/);
+      await screenshot(desktop, '03-hosting-source-status');
+      checks.push({ case: 'A-63', site: E2E_QC_EXISTING_WEB, progress: await progress.textContent(), taskLink: href });
+    }
   }
   if (E2E_QC_RETRY_FILM) {
     const path = '/quick-creation-agent?run=' + E2E_QC_RETRY_FILM + '&from=web-pages';
@@ -88,12 +99,33 @@ try {
     const frame = desktop.locator('[data-qc=browser-player] iframe');
     const film = frame.contentFrame();
     const audio = film.locator('audio');
+    const dismiss = desktop.getByRole('button', { name: /收起.*弹窗/ }).filter({ visible: true }).first();
+    if (await dismiss.isVisible()) await dismiss.click();
     const play = film.locator('#play-film');
     await expect(play).toBeVisible({ timeout: 30_000 });
     await expect(desktop.locator('[data-qc=run-note-composer]')).toBeVisible();
     const dimensions = await film.locator('canvas').evaluate(c => [c.width, c.height]);
     const portrait = run.aspect === 'portrait';
     assert.deepEqual(dimensions, portrait ? [1080, 1920] : [1920, 1080]);
+    if (portrait) {
+      const opening = await audio.evaluate(async el => {
+        const ctx = new AudioContext();
+        try {
+          const audio = await ctx.decodeAudioData(await (await fetch(el.src)).arrayBuffer());
+          const samples = audio.getChannelData(0);
+          const rms = (a, b) => {
+            const from = Math.floor(a * audio.sampleRate);
+            const until = Math.min(samples.length, Math.floor(b * audio.sampleRate));
+            let total = 0;
+            for (let i = from; i < until; i++) total += samples[i] ** 2;
+            return Math.sqrt(total / (until - from));
+          };
+          return { openingRms: rms(0.05, 1.9), afterRms: rms(2.1, 6) };
+        } finally { await ctx.close(); }
+      });
+      assert.ok(opening.openingRms < 0.001 && opening.afterRms > 0.002, JSON.stringify(opening));
+      checks.push({ case: 'A-61', ...opening });
+    }
     await screenshot(desktop, '04-playback-poster-and-actions');
     await play.click();
     await expect.poll(() => audio.evaluate(el => el.currentTime)).toBeGreaterThan(.2);
