@@ -127,8 +127,6 @@
   .qc-face-send::before { left: 6px; right: 6px; }
 }
 
-.qc-menu-surface { background: var(--hosting-surface); }
-
 /* V10：安静的文字按钮（起头、次要动作）：平时没有底和框，悬停才出一层浅底 */
 .qc-face-quiet { --qc-face-h: 32px; --qc-face-bg: transparent; }
 .qc-face-quiet:hover:not(:disabled) { --qc-face-bg: var(--bg-tertiary); color: var(--text-primary); }
@@ -145,36 +143,38 @@
 }
 .qc-composer:focus-within { box-shadow: 0 0 0 1.5px var(--accent-primary), 0 16px 40px -24px var(--border-default); }
 
-/* ---------- 深邃底 ----------
- * 页面与它的弹出层、浮层沿用网页托管的配色（--hosting-*，深浅两档都定义好了）：
- * 深色是近黑的冷灰底 + 一层实色面，不再用通用的暖灰半透明玻璃（看起来像塑料）。
- * 与 HostedCollectionManager 同一个做法：在作用域里把通用令牌指向托管令牌，组件照常写语义令牌。 */
+/* 与 MAP 外壳共用明暗配色，输入框和菜单保持实色。 */
+:root {
+  --qc-bg: var(--bg-base);
+  --qc-surface: var(--bg-elevated);
+  --qc-inset: color-mix(in srgb, var(--bg-elevated) 94%, var(--text-primary));
+  --qc-border: color-mix(in srgb, var(--bg-elevated) 88%, var(--text-primary));
+  --qc-border-strong: color-mix(in srgb, var(--bg-elevated) 80%, var(--text-primary));
+  --qc-scrim: color-mix(in srgb, black 55%, transparent);
+}
+[data-theme="light"] {
+  --qc-surface: var(--bg-card);
+  --qc-inset: color-mix(in srgb, var(--bg-card) 55%, var(--bg-base));
+  --qc-border: color-mix(in srgb, var(--bg-card) 90%, var(--text-primary));
+  --qc-border-strong: color-mix(in srgb, var(--bg-card) 82%, var(--text-primary));
+  --qc-scrim: color-mix(in srgb, black 28%, transparent);
+}
 .qc-scope, .qc-menu-surface {
-  --text-primary: var(--hosting-text);
-  --text-secondary: var(--hosting-secondary);
-  --text-muted: var(--hosting-muted);
-  --bg-base: var(--hosting-bg);
-  --bg-elevated: var(--hosting-surface);
-  --bg-card: var(--hosting-surface);
-  --bg-card-hover: var(--hosting-inset);
-  --bg-input: var(--hosting-inset);
-  --bg-secondary: var(--hosting-surface);
-  --bg-tertiary: var(--hosting-inset);
-  --border-subtle: var(--hosting-border);
-  --border-default: var(--hosting-border-strong);
-  --accent-primary: var(--hosting-accent);
-  --accent-on-primary: var(--hosting-on-accent);
-  --selection-bg: var(--hosting-accent-soft);
-  --button-primary-bg: var(--hosting-accent);
-  --button-primary-bg-hover: color-mix(in srgb, var(--hosting-accent) 86%, var(--hosting-text));
-  --button-primary-fg: var(--hosting-on-accent);
-  --shadow-card-sm: 0 1px 2px var(--hosting-scrim);
+  --bg-card: var(--qc-surface);
+  --bg-card-hover: var(--qc-inset);
+  --bg-input: var(--qc-inset);
+  --bg-secondary: var(--qc-surface);
+  --bg-tertiary: var(--qc-inset);
+  --border-subtle: var(--qc-border);
+  --border-default: var(--qc-border-strong);
+  --shadow-card-sm: 0 1px 2px var(--qc-scrim);
   color: var(--text-primary);
 }
-.qc-scope { background: var(--hosting-bg); }
-/* 输入框用实色面（比底亮一档），在深底上浮起来 */
-.qc-scope .qc-composer, .qc-composer { background: var(--hosting-surface); box-shadow: 0 0 0 1px var(--hosting-border), 0 24px 48px -28px var(--hosting-scrim); }
-.qc-scope .qc-composer:focus-within, .qc-composer:focus-within { box-shadow: 0 0 0 1.5px var(--hosting-accent), 0 24px 48px -28px var(--hosting-scrim); }
+.qc-menu-surface { background: var(--qc-surface); }
+.qc-scope { background: var(--qc-bg); }
+.qc-scope [data-workbench-pane="preview"] { background: var(--qc-bg); }
+.qc-scope .qc-composer, .qc-composer { background: var(--qc-surface); box-shadow: 0 0 0 1px var(--qc-border), 0 24px 48px -28px var(--qc-scrim); }
+.qc-scope .qc-composer:focus-within, .qc-composer:focus-within { box-shadow: 0 0 0 1.5px var(--accent-primary), 0 24px 48px -28px var(--qc-scrim); }
 
 /* ---------- 字重 ----------
  * 600 只给页面标题、状态标题与分区标题；500 给卡片标题、名字与按钮；正文与说明 400。

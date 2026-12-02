@@ -3,6 +3,8 @@ namespace PrdAgent.Core.Models;
 /// <summary>服务端冻结的快捷创作参数，供恢复任务、追溯风格和回看资料使用。</summary>
 public sealed class QuickCreationInput
 {
+    public QuickCreationSource? Source { get; set; }
+    public string Aspect { get; set; } = QuickCreationAspect.Landscape;
     public string TemplateId { get; set; } = string.Empty;
     public string StyleSha256 { get; set; } = string.Empty;
     public string Ask { get; set; } = string.Empty;
@@ -20,6 +22,7 @@ public sealed class QuickCreationInput
     public int? PlannedScenes { get; set; }
     public bool BrowserFilm { get; set; }
     public bool Trial { get; set; }
+    public QuickCreationRevision? Revision { get; set; }
     public string? FilmComparison { get; set; }
     public QuickCreationNarrationChoice? Narration { get; set; }
 
@@ -31,9 +34,25 @@ public sealed class QuickCreationInput
     }
 }
 
+public sealed record QuickCreationRevision(string ParentRunId, int Number, string RequestId, int Scene, int SceneCount, string Text);
+
+public sealed record QuickCreationSource(string Kind, string Id, string Title, string? StoreId = null);
+
+public static class QuickCreationAspect
+{
+    public const string Landscape = "landscape";
+    public const string Portrait = "portrait";
+
+    public static bool IsValid(string? aspect) => aspect is Landscape or Portrait;
+
+    public static (int Width, int Height) Dimensions(string? aspect) =>
+        aspect == Portrait ? (1080, 1920) : (1920, 1080);
+}
+
 public sealed class QuickCreationMedia
 {
     public double DurationSec { get; set; }
+    public int? SceneCount { get; set; }
     public bool HasAudio { get; set; }
     public long? BundleBytes { get; set; }
     public bool CaptionsBurnedIn { get; set; }
@@ -44,6 +63,9 @@ public sealed class QuickCreationMedia
 public sealed record QuickCreationCaption(double FromSec, double ToSec, string Text);
 
 public sealed record QuickCreationNarrationChoice(string ProfileId, long ProfileRevision, string VoiceId, string VoiceName, double Speed);
+
+public sealed record QuickCreationFilmCheckpoint(string AssetKey, string ContentSha256, DateTime CapturedAt,
+    int CompletedScenes, int NarrationClips, int? IncompleteScene);
 
 public sealed class QuickCreationNarrationMix
 {
@@ -66,6 +88,19 @@ public sealed class QuickCreationBrowserExport
     public string? Error { get; set; }
 }
 
+public sealed record QuickCreationRunNote(
+    string Id, string Text, DateTime CreatedAt, DateTime? DeliveredAt = null, int[]? Scenes = null);
+
+public sealed class QuickCreationCoverAttempt
+{
+    public DateTime At { get; set; }
+    public int Attempts { get; set; }
+    public string Result { get; set; } = "";
+    public int? HttpStatus { get; set; }
+    public string? ContentSha256 { get; set; }
+    public int? Scene { get; set; }
+}
+
 public sealed class QuickCreationExportAttempt
 {
     public string Id { get; set; } = "";
@@ -75,6 +110,8 @@ public sealed class QuickCreationExportAttempt
     public string? MediaType { get; set; }
     public long? ContentBytes { get; set; }
     public string? ResponseCode { get; set; }
+    public string? ResponseStage { get; set; }
+    public int? ResponseFrame { get; set; }
     public string? ContentSha256 { get; set; }
     public string Outcome { get; set; } = "no_response";
 }

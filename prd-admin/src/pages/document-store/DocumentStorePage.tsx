@@ -98,6 +98,7 @@ import {
   withoutOrphanedDocumentStoreEntry,
   withoutQuickRecordRequest,
 } from './documentStoreDeepLink';
+import { QuickVideoJobLink, QuickVideoLauncher, useQuickVideoSourceJobs } from '@/pages/quick-creation-agent/QuickVideoLauncher';
 import { GenerateFromContentDialog } from '@/components/design-launch/GenerateFromContentDialog';
 import { contentSourceEntryId } from '@/components/design-launch/designLaunchAgents';
 import {
@@ -1087,6 +1088,10 @@ function StoreDetailView({ storeId, onBack, onOpenLibrary, onOpenLegacySyncPanel
   const [sharedEntryIds, setSharedEntryIds] = useState<Set<string>>(new Set());
   const [loading, setLoading] = useState(true);
   const [selectedEntryId, setSelectedEntryId] = useState<string | undefined>(initialEntryId);
+  const [videoEntryId, setVideoEntryId] = useState<string>();
+  const { jobs: sourceVideos, refresh: refreshSourceVideos } = useQuickVideoSourceJobs(
+    'kb-entry', selectedEntryId ? [selectedEntryId] : [], storeId);
+  const sourceVideo = selectedEntryId ? sourceVideos[selectedEntryId] : undefined;
   const [knowledgeIndexCheck, setKnowledgeIndexCheck] = useState<{ entryId: string; version: number }>();
   const [tutorialGraph, setTutorialGraph] = useState<TutorialLinkGraphSnapshot | null>(null);
   const [showTutorialGraph, setShowTutorialGraph] = useState(false);
@@ -2479,6 +2484,7 @@ function StoreDetailView({ storeId, onBack, onOpenLibrary, onOpenLegacySyncPanel
                 <Wand2 size={13} /> 智能生成
               </Button>
             )}
+            {sourceVideo && <QuickVideoJobLink job={sourceVideo} from="knowledge" />}
             {/* 顶栏「上传文档」按钮已下线：库内「新增」收敛为右下角调色盘 FAB（唯一入口）。
                 上传中的状态提示保留在此处，避免用户点完 FAB 上传后失去反馈。 */}
             {uploading && (
@@ -2954,10 +2960,13 @@ function StoreDetailView({ storeId, onBack, onOpenLibrary, onOpenLegacySyncPanel
       <GenerateFromContentDialog
         open={showDesignLauncher}
         onOpenChange={setShowDesignLauncher}
+        onGenerateVideo={selectedDocEntry ? () => setVideoEntryId(selectedDocEntry.id) : undefined}
         source={selectedDocEntry
           ? { storeId: store.id, entryId: contentSourceEntryId(selectedDocEntry), title: selectedDocEntry.title, storeName: store.name }
           : null}
       />
+      {videoEntryId && <QuickVideoLauncher key={videoEntryId} source={{ kind: 'kb-entry', id: videoEntryId, storeId }}
+        onClose={() => setVideoEntryId(undefined)} onStarted={() => { setVideoEntryId(undefined); refreshSourceVideos(); }} />}
       {canManageTutorialGraph && showTutorialGraph && tutorialGraph && (
         <TutorialLinkGraphDrawer
           storeId={storeId}

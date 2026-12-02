@@ -32,7 +32,7 @@ import {
 } from './artifact/public-package.js';
 import { runtimeDiagnosticPreview } from './diagnostics.js';
 import { OpenDesignClient, signalForDeadline, type OpenDesignRunOutcome } from './engine/client.js';
-import { findBrowserFilm, makeBrowserFilmContract, packageBrowserFilm } from './engine/browser-film.js';
+import { BrowserFilmProgress, findBrowserFilm, makeBrowserFilmContract, packageBrowserFilm } from './engine/browser-film.js';
 import { codeFilmDefaultAnswers, collectCodeFilm, collectCodeFilmMetadata, registerCodeFilmSkill, verifyCodeFilmInput } from './engine/code-film.js';
 import { observeCodeFilmWork } from './engine/code-film-timing.js';
 import type { FilmRecoveryStore } from './engine/film-recovery.js';
@@ -189,7 +189,9 @@ export interface DesignTaskInput {
   includeOpenDesignPrompt?: boolean;
   resumeFilmFrom?: string;
   retryFilmScene?: number;
-  browserFilm?: { target: number; scenes: number; trial: boolean };
+  filmRevision?: { scene: number; scenes: number; text: string };
+  webNotes?: boolean;
+  browserFilm?: { target: number; scenes: number; trial: boolean; aspect?: 'landscape' | 'portrait'; defaultCaptions?: boolean };
   model: OpenDesignModelAuthority;
   timeoutSeconds: number;
   /** 交给 OpenDesign 的第一轮指令：MAP 的任务信封（map-design-artifact-command-v2）序列化文本。 */
@@ -422,20 +424,26 @@ export class DesignTaskExecutor {
     }
     const filmInputHash = task.codeFilm ? filmProjectInputHash(instruction, prepared.inputFiles) : undefined;
     const restoredFilm = task.resumeFilmFrom && filmInputHash
-      ? this.options.filmProjects?.restore(task.resumeFilmFrom, model.userId, filmInputHash, workspaceDir)
+      ? this.options.filmProjects?.restore(task.resumeFilmFrom, model.userId, filmInputHash, workspaceDir, task.filmRevision?.scene)
       : undefined;
     const filmCheckpointPath = 'brief/film-checkpoint.json';
     if (task.resumeFilmFrom) {
       if (!restoredFilm) throw new AgentWorkspaceRuntimeError('code_film_checkpoint_unavailable', 'The original project checkpoint is unavailable');
       if (task.retryFilmScene !== undefined && task.retryFilmScene !== restoredFilm.incompleteScene)
         throw new AgentWorkspaceRuntimeError('code_film_checkpoint_unavailable', 'The saved scene plan does not match the requested retry');
+      if (task.filmRevision && restoredFilm.completedScenes !== task.filmRevision.scenes)
+        throw new AgentWorkspaceRuntimeError('code_film_checkpoint_unavailable', 'The saved scene plan does not match the finished film');
       this.chownForEngine(restoredFilm.root);
       const checkpointFile = path.join(workspaceDir, filmCheckpointPath);
       fs.mkdirSync(path.dirname(checkpointFile), { recursive: true });
       fs.writeFileSync(checkpointFile, JSON.stringify({
-        action: task.retryFilmScene === undefined ? 'resume' : 'retry-scene',
+        action: task.filmRevision ? 'revise-scene' : task.retryFilmScene === undefined ? 'resume' : 'retry-scene',
         projectPath: path.basename(restoredFilm.root),
-        scene: task.retryFilmScene,
+        scene: task.filmRevision?.scene ?? task.retryFilmScene,
+        userRevision: task.filmRevision?.text,
+        revisionDelivery: task.filmRevision
+          ? 'Recreate only the requested scene program and WAV. Keep the order and all other scenes. Realign subtitle timing after the changed scene.'
+          : undefined,
         retainedMedia: restoredFilm.protectedMedia.map(file => ({ path: path.relative(restoredFilm.root, file.absolute), sha256: file.sha })),
       }), { flag: 'wx', mode: 0o644 });
       this.chownForEngine(checkpointFile);
@@ -541,6 +549,7 @@ export class DesignTaskExecutor {
       return checkArtifactQuality(outputHtml.toString('utf8'), files.map((file) => file.path));
     };
     let activeRunId: string | undefined;
+    let closeFilmNotes: (() => void) | undefined;
     let previewPusher: PreviewPusher | undefined;
     try {
       this.writeCodexConfig(buildOpenDesignCodexConfig(relay.proxiedBaseUrl, model.model));
@@ -629,14 +638,20 @@ export class DesignTaskExecutor {
           this.chownForEngine(deliveryFile);
           attachments.push(deliveryPath);
         }
+        let pollFilmNotes: ((status: string) => Promise<void>) | undefined;
         if (task.browserFilm) {
           const deliveryPath = 'brief/film-delivery.json';
           const deliveryFile = path.join(workspaceDir, deliveryPath);
           fs.mkdirSync(path.dirname(deliveryFile), { recursive: true });
-          const { target, scenes, trial } = task.browserFilm;
-          fs.writeFileSync(deliveryFile, JSON.stringify(makeBrowserFilmContract(target, scenes, trial)), { flag: 'wx', mode: 0o644 });
+          const { target, scenes, trial, aspect } = task.browserFilm;
+          fs.writeFileSync(deliveryFile, JSON.stringify(makeBrowserFilmContract(target, scenes, trial, aspect)), { flag: 'wx', mode: 0o644 });
           this.chownForEngine(deliveryFile);
           attachments.push(deliveryPath);
+          const notesPath = 'brief/user-film-notes.ndjson';
+          const notes = this.openCreationNotes(transfer, workspaceDir, notesPath, task.filmRevision?.scenes ?? (trial ? 2 : scenes), executionDeadline, signal, onStage);
+          closeFilmNotes = notes.close;
+          pollFilmNotes = notes.poll;
+          await pollFilmNotes('starting');
         }
         const firstRunId = await startFilmTurn(instruction, assistantMessageId, attachments);
         onStage('code_film_input_verified', {
@@ -654,6 +669,16 @@ export class DesignTaskExecutor {
           }
           return false;
         };
+        const captureProject = () => {
+          if (!filmInputHash || !this.options.filmProjects) return false;
+          daemon.freeze();
+          try {
+            verifyCodeFilmInput(dataDir, workspaceDir, inputs);
+            return this.options.filmProjects.capture(sessionId, model.userId, filmInputHash, workspaceDir);
+          } finally {
+            daemon.thaw();
+          }
+        };
         this.captureInterruptedFilm = () => {
           try {
             const film = getFilm();
@@ -661,22 +686,22 @@ export class DesignTaskExecutor {
           } catch {
             // A partial final render must not prevent retaining its source and finished clips.
           }
-          if (!filmInputHash) return;
-          daemon.freeze();
-          try {
-            verifyCodeFilmInput(dataDir, workspaceDir, inputs);
-            if (this.options.filmProjects?.capture(sessionId, model.userId, filmInputHash, workspaceDir)) {
-              onStage('code_film_workspace_retained');
-            }
-          } finally {
-            daemon.thaw();
-          }
+          if (captureProject()) onStage('code_film_workspace_retained');
         };
+        const checkpointTimer = task.browserFilm && filmInputHash && this.options.filmProjects
+          ? setInterval(() => {
+            try {
+              if (captureProject()) onStage('code_film_workspace_retained');
+            } catch {
+              this.options.log?.(`[code-film] could not checkpoint active task ${sessionId}`);
+            }
+          }, 60_000).unref()
+          : undefined;
         let finalRunId = firstRunId;
         const startedAt = performance.now();
         const stopTiming = observeCodeFilmWork(this.options.daemon.describe().pid ?? undefined);
         try {
-          await client.waitForRun(firstRunId, budget.finalizationDeadline, signal, onStage);
+          await client.waitForRun(firstRunId, budget.finalizationDeadline, signal, onStage, pollFilmNotes);
           let film = task.browserFilm ? undefined : getFilm();
           let browserProject = getBrowserProject();
           if (!film && !browserProject) {
@@ -691,24 +716,36 @@ export class DesignTaskExecutor {
             if (answers) {
               finalRunId = await startFilmTurn(answers, randomUUID(), []);
               onStage('code_film_form_answered', { runId: finalRunId, previousRunId: firstRunId });
-              await client.waitForRun(finalRunId, budget.finalizationDeadline, signal, onStage);
+              await client.waitForRun(finalRunId, budget.finalizationDeadline, signal, onStage, pollFilmNotes);
               film = task.browserFilm ? undefined : getFilm();
               browserProject = getBrowserProject();
             }
           }
+          // Packaging runs with the daemon frozen, so periodic work must stop before entering it.
+          if (checkpointTimer) clearInterval(checkpointTimer);
           if (task.browserFilm) {
             if (!browserProject) throw new AgentWorkspaceRuntimeError('design_output_missing', 'OpenDesign did not return a playable browser film project');
             daemon.freeze();
             try {
               verifyCodeFilmInput(dataDir, workspaceDir, inputs);
-              if (restoredFilm && (browserProject.root !== restoredFilm.root || restoredFilm.protectedMedia.some(file =>
+              if (restoredFilm && (browserProject.root !== restoredFilm.root
+                || (task.retryFilmScene !== undefined && !browserProject.indexes.includes(task.retryFilmScene))
+                || (task.filmRevision && (browserProject.indexes.length !== task.filmRevision.scenes
+                  || !browserProject.indexes.includes(task.filmRevision.scene)))
+                || restoredFilm.protectedMedia.some(file =>
                 fs.realpathSync(file.absolute) !== file.absolute || sha256(readRegularFileNoFollow(file.absolute, file.size)) !== file.sha))) {
                 throw new AgentWorkspaceRuntimeError('code_film_checkpoint_changed', 'Completed browser film scenes changed after approval');
               }
               onStage('code_film_packaging', { scenes: browserProject.indexes.length });
               const outputs = await packageBrowserFilm(browserProject, task.browserFilm.target, task.browserFilm.trial,
-                signalForDeadline(executionDeadline, signal));
-              if (task.browserFilm.trial && (!filmInputHash || !this.options.filmProjects?.capture(sessionId, model.userId, filmInputHash, workspaceDir))) {
+                signalForDeadline(executionDeadline, signal), task.browserFilm.aspect, task.browserFilm.defaultCaptions);
+              let retained = false;
+              try {
+                retained = !!filmInputHash && !!this.options.filmProjects?.capture(sessionId, model.userId, filmInputHash, workspaceDir);
+              } catch {
+                this.options.log?.(`[code-film] could not retain the completed project ${sessionId}`);
+              }
+              if (task.browserFilm.trial && !retained) {
                 throw new AgentWorkspaceRuntimeError('code_film_checkpoint_unavailable', 'Cannot retain the trial so the same scenes can be resumed');
               }
               return await this.commitOutputs(task, prepared, outputs, finalRunId, executionDeadline, signal, onStage);
@@ -734,6 +771,7 @@ export class DesignTaskExecutor {
             await client.captureRunTranscriptDigest([firstRunId, finalRunId], () => Math.max(0, executionDeadline - Date.now())));
           throw error;
         } finally {
+          if (checkpointTimer) clearInterval(checkpointTimer);
           this.captureInterruptedFilm = undefined;
           const timing = { totalMs: Math.round(performance.now() - startedAt), ...stopTiming() };
           this.options.log?.(`[code-film-timing] ${JSON.stringify({runId: sessionId, ...timing})}`);
@@ -778,10 +816,20 @@ export class DesignTaskExecutor {
           : {}),
       });
       previewPusher = this.createPreviewPusher(task, executionDeadline, onStage);
+      const webNotesPath = 'brief/user-web-notes.ndjson';
+      const webNotes = task.webNotes
+        ? this.openCreationNotes(transfer, workspaceDir, webNotesPath, undefined, executionDeadline, signal, onStage)
+        : undefined;
+      closeFilmNotes = webNotes?.close;
+      await webNotes?.poll('starting');
+      const generationMessage = webNotes
+        ? instruction.trim() + `
+Read ${webNotesPath} before composing each unfinished page section. Its entries are additional user requirements for unfinished work. Preserve sections you already completed.`
+        : instruction.trim();
       onStage('open_design_run_starting', { projectId });
       const run = await client.odJson('/api/runs', {
         method: 'POST',
-        body: buildRunBody(instruction.trim()),
+        body: buildRunBody(generationMessage),
         signal: signalForDeadline(executionDeadline, signal),
         acceptedStatuses: [200, 202],
       });
@@ -795,7 +843,10 @@ export class DesignTaskExecutor {
       }
       activeRunId = runId;
       let finalRunId = runId;
-      let runOutcome: OpenDesignRunOutcome = await client.waitForRun(runId, mainRunDeadline, signal, onStage, previewPusher.poll);
+      let runOutcome: OpenDesignRunOutcome = await client.waitForRun(runId, mainRunDeadline, signal, onStage, async status => {
+        await previewPusher?.poll();
+        await webNotes?.poll(status);
+      });
       // 交付文件由 OpenDesign 指名，一轮里只有产出的那几次会带上它——终审与修复常报
       // no_artifact（它们没新建产物），那不等于上一轮指名的文件失效。所以只往前记，不清空。
       let deliverableEntryFile = runOutcome.deliverableEntryFile;
@@ -826,7 +877,7 @@ export class DesignTaskExecutor {
         // The reviewer edits index.html. Re-promote only a new explicit entry;
         // the previous alias may still exist with the unreviewed content.
         deliverableEntryFile = 'index.html';
-        this.exportOutputs(transfer, prepared);
+        this.exportOutputs(transfer, prepared, webNotes ? webNotesPath : undefined);
         const stableOutputs = this.collectOutputs(transfer);
         let hasSafePage = false;
         if (!isPresentation && !editingExistingPage) {
@@ -881,7 +932,7 @@ export class DesignTaskExecutor {
           deliverableEntryFile = runOutcome.deliverableEntryFile || deliverableEntryFile;
           if (hasSafePage) {
             this.promoteDeliverableEntry(deliverableEntryFile, prepared, transfer.maxPublicOutputBytes, onStage);
-            this.exportOutputs(transfer, prepared);
+            this.exportOutputs(transfer, prepared, webNotes ? webNotesPath : undefined);
             const reviewedFiles = this.collectOutputs(transfer);
             checkPageEntry(reviewedFiles, runOutcome);
             validatePublicArtifactFiles(reviewedFiles, true);
@@ -914,7 +965,7 @@ export class DesignTaskExecutor {
       onStage('workspace_collecting');
       assertExecutionDeadline(executionDeadline);
       this.promoteDeliverableEntry(deliverableEntryFile, prepared, transfer.maxPublicOutputBytes, onStage);
-      this.exportOutputs(transfer, prepared);
+      this.exportOutputs(transfer, prepared, webNotes ? webNotesPath : undefined);
       let collectedFiles = this.collectOutputs(transfer);
       const indexFile = collectedFiles.find((file) => file.path === 'index.html');
       if (!indexFile) {
@@ -992,6 +1043,7 @@ export class DesignTaskExecutor {
       }
       return await this.commitOutputs(task, prepared, files, finalRunId, executionDeadline, signal, onStage);
     } finally {
+      closeFilmNotes?.();
       previewPusher?.close();
       if (activeRunId) await client.cancelRun(activeRunId);
       await relay.close().catch(() => undefined);
@@ -1176,7 +1228,11 @@ export class DesignTaskExecutor {
   }
 
   /** 冻结引擎、校验并导出白名单内的产物，结束后一定解冻（对应原来的 docker pause / unpause）。 */
-  private exportOutputs(transfer: WorkspaceTransferRequest, prepared: PreparedWorkspace): void {
+  private exportOutputs(
+    transfer: WorkspaceTransferRequest,
+    prepared: PreparedWorkspace,
+    privateNotesPath?: string,
+  ): void {
     this.options.daemon.freeze();
     try {
       exportValidatedOutputs({
@@ -1184,6 +1240,7 @@ export class DesignTaskExecutor {
         outputDir: this.options.paths.outputDir,
         allowedOutputPaths: transfer.allowedOutputPaths,
         inputFiles: prepared.inputFiles,
+        privateNotesPath,
         maxOutputBytes: transfer.maxOutputBytes,
         maxPublicOutputBytes: transfer.maxPublicOutputBytes,
       });
@@ -1286,6 +1343,71 @@ export class DesignTaskExecutor {
       // 取证失败不能把原始故障顶替掉——原始故障才是要报的那个。
       return ['<listing unavailable>'];
     }
+  }
+
+  private openCreationNotes(
+    transfer: WorkspaceTransferRequest,
+    workspace: string,
+    relative: string,
+    count: number | undefined,
+    deadline: number,
+    signal: AbortSignal | undefined,
+    onStage: StageReporter,
+  ) {
+    const file = path.join(workspace, relative);
+    // Open once before the untrusted producer starts. Later writes use the same descriptor
+    // so replacing the workspace path cannot redirect a privileged write.
+    const fd = fs.openSync(file, fs.constants.O_WRONLY | fs.constants.O_APPEND | fs.constants.O_CREAT
+      | fs.constants.O_EXCL | fs.constants.O_NOFOLLOW, 0o644);
+    const progress = count === undefined ? undefined : new BrowserFilmProgress(workspace, count);
+    const written = new Set<string>();
+    const pending = new Map<string, number[]>();
+    const url = new URL(transfer.resultCommitUrl);
+    const expectedSuffix = '/workspace/result';
+    if (!url.pathname.endsWith(expectedSuffix)) {
+      onStage('code_film_notes_sync_failed', { reason: 'workspace result route is unavailable' });
+      return { poll: async () => {}, close: () => fs.closeSync(fd) };
+    }
+    url.pathname = url.pathname.slice(0, -expectedSuffix.length) + '/workspace/film-notes';
+    const headers = { Authorization: `Bearer ${transfer.transferToken}` };
+    let last = 0;
+    let reportedError = false;
+    const poll = async (status: string) => {
+      if (status === 'succeeded' || status === 'failed' || status === 'canceled' || Date.now() - last < 4000) return;
+      if (remainingExecutionMs(deadline) < 8000 || signal?.aborted) return;
+      last = Date.now();
+      try {
+        const timeout = signalForDeadline(Math.min(deadline, last + 3000), signal);
+        const response = await this.fetchPartnerTransfer(url.href, { headers, signal: timeout }, 'workspace film notes');
+        if (!response.ok) throw new Error(`read HTTP ${response.status}`);
+        const data = JSON.parse((await readResponseLimited(response, MAX_PACKAGE_OVERHEAD_BYTES)).toString('utf8')) as { id: string; text: string }[];
+        const scenes = progress?.unfinishedScenes() ?? [];
+        const currentFile = fs.lstatSync(file, { throwIfNoEntry: false });
+        if (currentFile?.ino !== fs.fstatSync(fd).ino || fs.realpathSync(file) !== file)
+          throw new Error('notes file changed');
+        for (const note of data) {
+          if ((progress && !scenes.length) || written.has(note.id)) continue;
+          fs.writeFileSync(fd, JSON.stringify({ id: note.id, text: note.text, scenes }) + '\n', { encoding: 'utf8' });
+          written.add(note.id);
+          pending.set(note.id, scenes);
+        }
+        for (const [id, appliedScenes] of pending) {
+          const confirmation = await this.fetchPartnerTransfer(url.href, {
+            method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' },
+            body: JSON.stringify({ ids: [id], scenes: appliedScenes }), signal: timeout,
+          }, 'workspace film note receipt');
+          if (!confirmation.ok) throw new Error(`receipt HTTP ${confirmation.status}`);
+          pending.delete(id);
+          onStage('code_film_note_delivered', { noteId: id, scenes: appliedScenes });
+        }
+      } catch (error) {
+        if (!reportedError && !signal?.aborted) {
+          reportedError = true;
+          onStage('code_film_notes_sync_failed', { reason: error instanceof Error ? error.message : 'unknown' });
+        }
+      }
+    };
+    return { poll, close: () => fs.closeSync(fd) };
   }
 
   /**

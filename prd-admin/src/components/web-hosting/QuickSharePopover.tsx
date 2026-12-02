@@ -36,18 +36,20 @@ import { isWideningBeyondCollaborators, runWithPrivateSourceGate } from './priva
  * 设置行平时只显示当前值 → 底部红字撤销。
  */
 export function QuickSharePopover({
-  anchorEl,
+  anchorEl = null,
+  inline = false,
   site,
   links,
   onClose,
   onLinksChanged,
   onOpenAdvanced,
 }: {
-  anchorEl: HTMLElement | null;
+  anchorEl?: HTMLElement | null;
+  inline?: boolean;
   site: { id: string; title: string };
   /** 已加载的全部分享链接（本页 loadShares 的结果），面板自己从里面挑这个站点的那条 */
   links: ShareLinkItem[];
-  onClose: () => void;
+  onClose?: () => void;
   /** 生成 / 改设置 / 撤销之后通知外层重拉，让卡片上的「已分享」标记跟着变 */
   onLinksChanged: () => void;
   /** 「高级设置」：交给原来的完整配置弹窗 */
@@ -62,7 +64,7 @@ export function QuickSharePopover({
   const [showQr, setShowQr] = useState(false);
 
   const fromList = useMemo(() => pickQuickShareLink(links, site.id), [links, site.id]);
-  const link = localLink ?? fromList;
+  const link = localLink?.isRevoked ? (fromList?.id === localLink.id ? null : fromList) : localLink ?? fromList;
 
   // 外层重拉回来之后就以列表为准：本地那份是过渡态，留着会盖住别处（如分享档）做的改动
   useEffect(() => {
@@ -97,6 +99,7 @@ export function QuickSharePopover({
       const existing = pickQuickShareLink(scoped.data?.items ?? [], site.id);
       if (existing) {
         setLocalLink(existing);
+        await copy(quickShareUrl(origin, existing));
         onLinksChanged();
         return;
       }
@@ -197,7 +200,7 @@ export function QuickSharePopover({
       setLocalLink({ ...link, isRevoked: true });
       toast.success('已撤销');
       onLinksChanged();
-      onClose();
+      onClose?.();
     } finally {
       setBusy(null);
     }
@@ -207,15 +210,8 @@ export function QuickSharePopover({
   // 存量链接没有这个字段，按后端读路径的口径当 public——不是当 owner-only（见 resolveVisibility）
   const visibility: ShareVisibility = link ? resolveVisibility(link) : 'public';
 
-  return (
-    <AnchoredMenu
-      open
-      onClose={onClose}
-      anchorEl={anchorEl}
-      align="left"
-      minWidth={330}
-      style={{ padding: 12, maxWidth: 'min(360px, calc(100vw - 24px))' }}
-    >
+  const content = (
+    <>
       <div className="flex items-center gap-2 pb-2.5">
         <Share2 size={13} style={{ color: 'var(--text-secondary)' }} />
         <span className="text-[13px] font-semibold" style={{ color: 'var(--text-primary)' }}>分享</span>
@@ -233,6 +229,7 @@ export function QuickSharePopover({
             <div className="flex items-center gap-1.5">
               <input
                 value={url}
+                aria-label="分享链接"
                 readOnly
                 onFocus={(e) => e.currentTarget.select()}
                 className="h-8 min-w-0 flex-1 rounded-[8px] px-2 font-mono text-[11px] outline-none"
@@ -380,6 +377,13 @@ export function QuickSharePopover({
           </button>
         </>
       )}
+    </>
+  );
+  if (inline) return <section aria-label="分享" className="rounded-xl border border-token-subtle bg-[var(--bg-secondary)] p-3" data-qc="share-card">{content}</section>;
+  return (
+    <AnchoredMenu open onClose={() => onClose?.()} anchorEl={anchorEl} align="left" minWidth={330}
+      style={{ padding: 12, maxWidth: 'min(360px, calc(100vw - 24px))' }}>
+      {content}
     </AnchoredMenu>
   );
 }

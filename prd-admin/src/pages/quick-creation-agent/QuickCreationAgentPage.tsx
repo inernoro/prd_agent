@@ -16,15 +16,17 @@ import { Button } from '@/components/design/Button';
 import { Badge } from '@/components/design/Badge';
 import { MapSpinner } from '@/components/ui/VideoLoader';
 import { Dialog } from '@/components/ui/Dialog';
-import VideoHomePublish from '@/pages/video-library/VideoHomePublish';
+import { VideoShareCard } from './VideoShareCard';
 import { VideoShelf } from '@/pages/video-library/VideoShelf';
 import KnowledgeEntryPicker, { type KnowledgeEntrySelection } from '@/components/knowledge/KnowledgeEntryPicker';
 import { listRecentDocumentEntries } from '@/services/real/documentStore';
+import { createHostedSiteEditRun } from '@/services/real/webPages';
+import { activeSiteEditRunStorageKey } from '@/components/web-hosting/siteEditPreview';
 import type { RecentDocumentEntry } from '@/services/contracts/documentStore';
 import { PaneTabs, Segmented, WorkbenchLayout, WorkbenchPreview, fitComposerHeight, type WorkbenchPane } from '@/components/web-hosting/workbench/WorkbenchParts';
 import {
   addKnowledgeAttachment, approveQuickCreationTrial, createQuickCreationRun, estimateQuickCreation, getQuickCreationRun, listQuickCreationAssets, listQuickCreationTemplates, listQuickCreationWorks,
-  addTextAttachment, getQuickCreationNarration, publishQuickCreationRun, replaceQuickCreationTrialNarration, retryAttachmentRead, retryQuickCreationRun, uploadQuickCreationAttachment,
+  addTextAttachment, getQuickCreationNarration, getQuickCreationPreferences, setQuickCreationPreferences, publishQuickCreationRun, replaceQuickCreationTrialNarration, retryAttachmentRead, retryQuickCreationRun, uploadQuickCreationAttachment,
 } from '@/services/real/quickCreation';
 import { AttachmentTray, MaterialsPanel, SentAttachments } from './AttachmentTray';
 import { AgentTurn, UserTurn } from './Conversation';
@@ -32,15 +34,17 @@ import { BriefConversation, BriefStrip } from './BriefChat';
 import { useQuickCreationBrief } from './useQuickCreationBrief';
 import { FailureCard, QueueCard, RunProgress } from './RunProgress';
 import { ProgressPreview, VideoPlayer, WebPreview } from './ResultPanel';
-import { DurationOptions, durationShort, minutesLabel, TrialToggle } from './Duration';
+import { AspectOptions, DurationOptions, durationShort, minutesLabel, TrialToggle } from './Duration';
 import { BrowserExport, BrowserFilmPlayer } from './BrowserExport';
-import { defaultNarration, NarrationSettings } from './NarrationSettings';
+import { RunNoteComposer, RunNoteHistory } from './RunNotes';
+import { FilmCoverSettings } from './FilmCoverSettings';
+import { defaultNarration, NarrationSettings, refreshNarrationChoice } from './NarrationSettings';
 import { StyleLibrary, StylePickerChip } from './StyleLibrary';
 import { AssetLibrary } from './AssetLibrary';
 import { WorksList } from './WorksList';
 import { RecentWorks, Sheet, Starters, StyleInspiration } from './Landing';
 import { formatClock, summarizeAttachments } from './format';
-import type { AssetScope, DurationChoice, OutputKind, QcAsset, QcAttachment, QcBriefContext, QcBriefSession, QcEstimate, QcFailure, QcNarrationChoice, QcNarrationOptions, QcRun, QcTemplate, QcTemplateCategory, QcTemplateSource, QcWork } from './types';
+import type { AssetScope, DurationChoice, OutputKind, QcAspect, QcAsset, QcAttachment, QcBriefContext, QcBriefSession, QcEstimate, QcFailure, QcNarrationChoice, QcNarrationOptions, QcRun, QcTemplate, QcTemplateCategory, QcTemplateSource, QcWork } from './types';
 import './quickCreation.css';
 
 const OUTPUT_LABEL: Record<OutputKind, string> = { video: '视频', web: '网页' };
@@ -83,6 +87,31 @@ export function QuickCreationAgentPage() {
   const [templateId, setTemplateId] = useState<string>('');
   const [stylePicked, setStylePicked] = useState(false);
   const [duration, setDuration] = useState<DurationChoice>('auto');
+  const [defaultAspect, setDefaultAspect] = useState<QcAspect>('landscape');
+  const [aspectOverride, setAspectOverride] = useState<QcAspect>();
+  const [savingAspect, setSavingAspect] = useState(false);
+  const aspect = aspectOverride ?? defaultAspect;
+  useEffect(() => {
+    const controller = new AbortController();
+    void getQuickCreationPreferences(controller.signal).then(result => {
+      if (result.success && !controller.signal.aborted) setDefaultAspect(result.data.aspect);
+    });
+    return () => controller.abort();
+  }, []);
+  const selectAspect = async (next: QcAspect) => {
+    const previous = aspect;
+    setAspectOverride(next);
+    setSavingAspect(true);
+    try {
+      const result = await setQuickCreationPreferences(next);
+      if (!result.success) {
+        setAspectOverride(previous);
+        toast.error('画面方向未保存', result.error.message);
+        return;
+      }
+      setDefaultAspect(result.data.aspect);
+    } finally { setSavingAspect(false); }
+  };
   const [estimate, setEstimate] = useState<QcEstimate | null>(null);
   const [estimateError, setEstimateError] = useState<string | null>(null);
   const [estimateRetry, setEstimateRetry] = useState(0);
@@ -251,16 +280,20 @@ export function QuickCreationAgentPage() {
     else setTrialApprovalError({ runId: item.id, message: result.error?.message ?? '试看仍可播放，可以重试续做',
       notRetained: result.error?.code === 'FILM_CHECKPOINT_NOT_RETAINED' });
   };
-  const reviseTrial = (item: QcRun) => {
+  const reviseRun = (item: QcRun) => {
     showPage({}); setKind(item.kind); setTemplateId(item.templateId); setStylePicked(true);
-    setDuration(item.durationChoice ?? 'auto'); setTrialChoice(true); setAsk(item.briefUserRequests ?? item.ask);
+    setAspectOverride(item.aspect ?? 'landscape');
+    setDuration(item.durationChoice ?? 'auto'); setTrialChoice(item.status === 'trial-ready' ? true : null); setAsk(item.briefUserRequests ?? item.ask);
     setAttachments(item.attachments); setPane('chat'); setPanel(null); setRightTab('select');
-    if (item.narration) setNarrationChoice(item.narration);
+    const choice = item.narration;
+    setNarrationChoice(narrationOptions
+      ? choice ? refreshNarrationChoice(narrationOptions, choice) : defaultNarration(narrationOptions)
+      : undefined);
   };
   const changeTrialNarration = async (item: QcRun, choice: QcNarrationChoice) => {
     setChangingNarration(true);
     setNarrationChangeError(undefined);
-    const result = await replaceQuickCreationTrialNarration(item.id, choice).finally(() => setChangingNarration(false));
+    const result = await replaceQuickCreationTrialNarration(item.id, narrationOptions ? refreshNarrationChoice(narrationOptions, choice) : choice).finally(() => setChangingNarration(false));
     if (result.success) {
       setRun(current => current?.id === item.id ? result.data : current);
       setTrialVoiceChoice(undefined);
@@ -274,6 +307,7 @@ export function QuickCreationAgentPage() {
     failedUploads.current.clear();
     showPage({});
     setKind(fromHosting ? 'web' : 'video');
+    setAspectOverride(undefined);
     setDuration('auto');
     setTrialChoice(null);
     setAsk('');
@@ -281,6 +315,7 @@ export function QuickCreationAgentPage() {
     setPanel(null);
     setPane('chat');
     setRecentTab('mine');
+    if (narrationOptions) setNarrationChoice(defaultNarration(narrationOptions));
   };
 
   /* ---------- 附件 ---------- */
@@ -414,6 +449,7 @@ export function QuickCreationAgentPage() {
       attachmentIds: fromBrief?.attachments.map(a => a.id) ?? briefContext.attachmentIds, title: fromBrief?.brief.title ?? draftTitle,
       destinationTeamId: output === 'web' ? destinationTeamId : undefined,
       duration: output === 'video' ? (fromBrief ? fromBrief.durationChoice ?? 'auto' : duration) : undefined,
+      aspect: output === 'video' && browserFilm ? aspect : undefined,
       trial: browserFilm && output === 'video' ? (filmComparison ? false : trialChoice ?? undefined) : undefined,
       narration: browserFilm && output === 'video' && !filmComparison ? narrationChoice : undefined,
       ...(fromBrief ? { briefId: fromBrief.id, briefRevision: fromBrief.revision, briefMode: mode } : {}),
@@ -500,13 +536,23 @@ export function QuickCreationAgentPage() {
     if (res.success) { setRun(res.data); showPage({ run: res.data.id }, true); }
     else toast.error('没有重新开始', res.error?.message || '请稍后再试');
   };
-  const onPublish = async () => {
-    if (!run) return;
-    setRun({ ...run, publish: { ...run.publish, status: 'publishing', error: undefined } });
-    const res = await publishQuickCreationRun(run.id);
-    if (res.success) setRun(res.data);
-    else setRun({ ...run, publish: { status: 'failed', error: res.error?.message || '网页托管这次没有响应' } });
-  };
+  const publishStoredRun = useCallback(async (item: QcRun) => {
+    setRun(current => current?.id === item.id
+      ? { ...current, publish: { ...current.publish, status: 'publishing', error: undefined } } : current);
+    const res = await publishQuickCreationRun(item.id);
+    setRun(current => current?.id !== item.id ? current
+      : res.success ? res.data
+      : { ...current, publish: { status: 'failed', error: res.error?.message || '网页托管这次没有响应' } });
+  }, []);
+  const backfilledHostingRun = useRef<string>();
+  useEffect(() => {
+    // 新任务的保存由后台排队。先前已完成的代码视频在作者回看时补存。
+    if (!run || run.id !== runId || run.kind !== 'video' || run.status !== 'done'
+      || !run.bundleUrl || run.isOwner === false || run.publish.status !== 'none'
+      || backfilledHostingRun.current === run.id) return;
+    backfilledHostingRun.current = run.id;
+    void publishStoredRun(run);
+  }, [run, runId, publishStoredRun]);
 
   const chatting = Boolean(briefId || brief || pendingBrief);
   useEffect(() => {
@@ -515,9 +561,10 @@ export function QuickCreationAgentPage() {
     askRef.current.focus({ preventScroll: true });
   }, [chatting]);
   const badge = run && view !== 'works' ? runBadge(run) : null;
+  const inCreationProject = Boolean(runId || view === 'works' || chatting);
   const header = (
     <header className={`flex min-h-14 shrink-0 items-center gap-2 px-2 py-2 md:gap-3 md:px-5 ${runId || view === 'works' ? 'border-b border-token-subtle' : ''}`}>
-      <button type="button" aria-label={fromHosting ? '返回网页托管' : fromVideos ? '返回视频库' : '返回百宝箱'} onClick={() => navigate(fromHosting ? '/web-pages' : fromVideos ? '/videos' : '/ai-toolbox')} className="qc-icon-btn"><ChevronLeft size={18} /></button>
+      <button type="button" aria-label={inCreationProject ? '返回快速创作首页' : fromHosting ? '返回网页托管' : fromVideos ? '返回视频库' : '返回百宝箱'} onClick={() => inCreationProject ? startNew() : navigate(fromHosting ? '/web-pages' : fromVideos ? '/videos' : '/ai-toolbox')} className="qc-icon-btn"><ChevronLeft size={18} /></button>
       <div className="min-w-0 flex-1">
         {runId && <div className="flex items-center gap-2">
           <span className="text-[11px] text-token-muted">快速创作</span>
@@ -582,11 +629,11 @@ export function QuickCreationAgentPage() {
   const outputChip = (
     <Popover.Root>
       <Popover.Trigger asChild>
-        <button type="button" data-qc="output-chip" data-output={kind} data-duration={kind === 'video' ? String(duration) : undefined}
+        <button type="button" data-qc="output-chip" data-output={kind} data-duration={kind === 'video' ? String(duration) : undefined} data-aspect={kind === 'video' ? aspect : undefined}
           aria-label={`做成${OUTPUT_LABEL[kind]}${kind === 'video' ? `，${durationLabel}` : ''}，点此更换`}
           className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-2 text-[13px] text-token-primary hover-bg-soft max-md:h-11 max-md:px-1">
           {kind === 'video' ? <Video size={15} className="text-token-muted" aria-hidden /> : <Globe size={15} className="text-token-muted" aria-hidden />}
-          {OUTPUT_LABEL[kind]}{kind === 'video' && <span className="text-token-muted">{durationLabel.replace(/^约 /, '')}</span>}
+          {OUTPUT_LABEL[kind]}{kind === 'video' && <span className="text-token-muted">{durationLabel.replace(/^约 /, '')}{aspect === 'portrait' && <span> · 竖屏</span>}</span>}
           <ChevronDown size={13} className="text-token-muted" aria-hidden />
         </button>
       </Popover.Trigger>
@@ -599,6 +646,11 @@ export function QuickCreationAgentPage() {
             <>
               <div className="mt-4 text-[12.5px] text-token-muted">多长</div>
               <div className="mt-2"><DurationOptions compact value={duration} estimate={estimate} onChange={setDuration} /></div>
+              {browserFilm && <div className="mt-4 space-y-1.5">
+                <div className="text-[12.5px] text-token-muted">画面方向</div>
+                <AspectOptions value={aspect} onChange={next => void selectAspect(next)} disabled={savingAspect} />
+                {!savingAspect && <p className="m-0 text-[11.5px] text-token-muted">之后新建默认{defaultAspect === 'portrait' ? '竖屏' : '横屏'}</p>}
+              </div>}
               {browserFilm && narrationOptions && narrationChoice && <div className="mt-4">
                 <NarrationSettings options={narrationOptions} value={narrationChoice} onChange={setNarrationChoice} disabled={submitting} />
               </div>}
@@ -699,7 +751,7 @@ export function QuickCreationAgentPage() {
   );
 
   const landingBody = (
-    <div className="h-full overflow-y-auto" data-qc="landing">
+    <div className="qc-landing relative isolate h-full overflow-y-auto" data-qc="landing">
       <div className="mx-auto w-full max-w-[780px] px-4 pb-24 pt-[min(13vh,112px)] max-md:pt-8">
         <h1 className="m-0 text-center text-[34px] font-semibold leading-tight tracking-[-0.02em] text-token-primary max-md:text-[24px]">把一份文档，变成视频或网页</h1>
         <div className="mt-8 max-md:mt-6">{composer}</div>
@@ -747,7 +799,7 @@ export function QuickCreationAgentPage() {
     : run?.status === 'trial-ready' ? (approvalIssue?.notRetained ? '试看可播放' : '等你确认试看') : null;
   const runConversation = run && (
     <>
-      <UserTurn meta={<>{run.kind === 'video' ? <Video size={12} aria-hidden /> : <Globe size={12} aria-hidden />}{OUTPUT_LABEL[run.kind]}{run.targetDurationSec ? ` · 约 ${minutesLabel(run.targetDurationSec)}` : ''} · {runTemplate?.name}</>}>
+      <UserTurn meta={<>{run.kind === 'video' ? <Video size={12} aria-hidden /> : <Globe size={12} aria-hidden />}{OUTPUT_LABEL[run.kind]}{run.targetDurationSec ? ` · 约 ${minutesLabel(run.targetDurationSec)}` : ''} · {runTemplate?.name}{run.aspect === 'portrait' ? ' · 竖屏' : ''}{run.revision ? ` · 第 ${run.revision.number} 版` : ''}</>}>
         {(run.briefUserRequests || run.ask) && (
           <details className="group px-1 text-[13px] text-token-primary" data-qc="brief-run-requests">
             <summary className="cursor-pointer py-0.5">创作要求</summary>
@@ -757,14 +809,23 @@ export function QuickCreationAgentPage() {
             </div>
           </details>
         )}
-        <SentAttachments items={run.attachments} onOpenAll={() => openReview()} onOpen={id => openReview(id)} />
+        {run.source && <div className="px-1 text-xs text-token-secondary">来自{run.source.kind === 'site' ? '网页托管' : '知识库'} · {run.source.title}</div>}
+        {run.revision && <p className="m-0 whitespace-pre-wrap break-words px-1 text-[13px]" data-qc="revision-request">{run.revision.text}</p>}
+        {run.attachments.length
+          ? <SentAttachments items={run.attachments} onOpenAll={() => openReview()} onOpen={id => openReview(id)} />
+          : run.contentSource === 'chat' ? <p className="px-1 text-[13px] text-token-secondary">没有稿件，内容来自和快速创作的对话</p> : null}
       </UserTurn>
+      <RunNoteHistory run={run} />
       <AgentTurn status={agentStatus}>
+        {run.revision && <p className="m-0 text-xs text-token-secondary">
+          这版只做{run.revision.scene === 1 ? '片头' : `第 ${run.revision.scene - 1} 幕`}的修改。
+          <button type="button" className="ml-1 underline" onClick={() => showPage({ run: run.revision!.parentRunId })}>查看原成片</button>
+        </p>}
         {run.status === 'queued' && <QueueCard run={run} />}
         {run.status !== 'queued' && <RunProgress run={run} />}
-        {run.status !== 'done' && <p className="m-0 flex items-center gap-1.5 text-[12.5px] text-token-muted" data-qc="saved-notice">
+        {(run.status === 'queued' || run.status === 'running') && <p className="m-0 flex items-center gap-1.5 text-[12.5px] text-token-muted" data-qc="saved-notice">
           <Check size={13} className="shrink-0 text-[color:var(--accent-fg-success)]" aria-hidden />
-          {run.status === 'queued' || run.status === 'running' ? '已保存，可以离开，做好后在「我的作品」查看' : run.status === 'trial-ready' ? '已保存，试看会一直保留' : '稿件和要求已保存'}
+          已保存，可以离开，做好后在「我的作品」查看
         </p>}
         {run.status === 'failed' && run.failure && <FailureCard failure={run.failure} onAction={a => void onRecover(a)} />}
         {run.status === 'trial-ready' && run.trial && (
@@ -772,14 +833,18 @@ export function QuickCreationAgentPage() {
             <div className="text-[20px] font-semibold tracking-tight text-token-primary">试看好了</div>
             <div className="text-[13px] text-token-secondary">片头和第 1 幕{run.trial.seconds ? `，约 ${Math.round(run.trial.seconds)} 秒` : ''}</div>
             {!approvalIssue?.notRetained && <p className="m-0 text-xs text-token-secondary">可以先在右侧看画面和配音。等你确认时，任务暂停。</p>}
+            {run.trial.restScenes > 0 && <p className="m-0 text-xs text-token-secondary" data-qc="trial-remaining">
+              确认后还要做 {run.trial.restScenes} 幕{run.targetDurationSec && run.trial.seconds
+                ? `，约 ${minutesLabel(Math.max(0, run.targetDurationSec - run.trial.seconds))}画面` : '。'}
+            </p>}
             <div className="flex flex-wrap gap-2">
-              {!approvalIssue?.notRetained && <Button size="sm" data-qc="trial-approve" disabled={approving || changingNarration}
+              {!approvalIssue?.notRetained && <Button size="sm" variant="primary" className="max-md:min-h-11" data-qc="trial-approve" disabled={approving || changingNarration}
                 onClick={() => void approveTrial(run)}>{approvalIssue ? '重试续做' : '满意，继续做完'}</Button>}
-              <Button size="sm" variant="secondary" data-qc="trial-revise" disabled={approving} onClick={() => reviseTrial(run)}>
-                {approvalIssue?.notRetained ? (run.attachments.some(item => item.status === 'ready') ? '回去用原稿重新开始' : '回去添加原稿') : '不满意，回去换风格或改要求'}
-              </Button>
-              {run.bundleUrl && narrationOptions && !trialVoiceChoice && <Button size="sm" variant="secondary" disabled={approving}
+              {run.bundleUrl && narrationOptions && !trialVoiceChoice && <Button size="sm" variant="secondary" className="max-md:min-h-11" disabled={approving}
                 onClick={() => setTrialVoiceChoice(run.narration ?? defaultNarration(narrationOptions))}>换配音</Button>}
+              <Button size="sm" variant="ghost" className="max-md:min-h-11" data-qc="trial-revise" disabled={approving || changingNarration} onClick={() => reviseRun(run)}>
+                {approvalIssue?.notRetained ? (run.attachments.some(item => item.status === 'ready') ? '回去用原稿重新开始' : '回去添加原稿') : '不满意，回去改'}
+              </Button>
             </div>
             {approvalIssue && <p role="alert" className="m-0 text-xs text-token-secondary">{approvalIssue.message}</p>}
             {trialVoiceChoice && narrationOptions && <div className="max-w-sm space-y-2 rounded-lg border border-token-subtle p-3">
@@ -793,7 +858,7 @@ export function QuickCreationAgentPage() {
             </div>}
           </section>
         )}
-        {run.narrationError && <p role="status" className="text-xs text-token-secondary">{run.narrationError}</p>}
+        {run.narrationError && <div role="status" className="text-xs text-token-secondary"><p>{run.narrationError}{/原配音|原音轨/.test(run.narrationError) ? '' : ' 当前可播放原配音。'}</p></div>}
         {run.trial?.status === 'approved' && run.status !== 'done' && <p className="m-0 text-xs" data-qc="trial-approved">试看已确认，接着做剩下的 {run.trial.restScenes} 幕。</p>}
         {run.status === 'done' && (
           <section className="qc-rise" data-qc="done-card">
@@ -804,66 +869,75 @@ export function QuickCreationAgentPage() {
                   {run.kind === 'video' ? [
                     run.durationSec ? `实际 ${formatClock(run.durationSec)}` : null,
                     run.targetDurationSec ? `目标 ${formatClock(run.targetDurationSec)}` : null,
-                    run.scenes?.length ? `${run.scenes.length} 幕` : null,
+                    run.sceneCount ? `${run.sceneCount} 幕` : null,
+                    run.aspect === 'portrait' ? '竖屏 1080×1920' : null,
                     '在右侧播放',
                   ].filter(Boolean).join(' · ') : '在右侧预览网页'}
                 </div>
               </div>
             </div>
-            {run.kind === 'video' && run.bundleUrl && run.isOwner !== false && <div className="mt-3.5">
-              <VideoHomePublish key={run.id} run={run} onPublished={setRun} />
-            </div>}
             {run.isOwner !== false && <div className="mt-3.5">
-              {run.publish.status === 'none' && (
+              {run.publish.status === 'none' && !run.bundleUrl && (
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-                  <Button variant={run.bundleUrl ? 'ghost' : 'primary'} className="max-md:min-h-11" onClick={() => void onPublish()} data-qc="publish"><Globe size={14} />发布到网页托管</Button>
+                  <Button variant={run.bundleUrl ? 'ghost' : 'primary'} className="max-md:min-h-11" onClick={() => void publishStoredRun(run)} data-qc="publish"><Globe size={14} />发布到网页托管</Button>
                   <span className="text-[12px] text-token-muted">{run.bundleUrl
                     ? `发布的是能播放的网页${run.bundleBytes ? `（约 ${Math.max(1, Math.round(run.bundleBytes / (1024 * 1024)))} MB）` : ''}，不传视频文件`
                     : '发布后得到可分享的链接'}</span>
                 </div>
               )}
-              {run.publish.status === 'publishing' && <div className="flex h-9 items-center gap-2 text-[12.5px] text-token-secondary"><MapSpinner size={13} />正在上传到网页托管…</div>}
+              {(run.publish.status === 'publishing' || (run.bundleUrl && run.publish.status === 'none')) && <div className="flex h-9 items-center gap-2 text-[12.5px] text-token-secondary"><MapSpinner size={13} />正在保存到网页托管…</div>}
               {run.publish.status === 'failed' && (
                 <div className="rounded-[10px] border p-3" style={{ borderColor: 'var(--semantic-danger-border)', background: 'var(--semantic-danger-soft)' }} role="alert" data-qc="publish-failed">
-                  <div className="text-[13px] font-medium" style={{ color: 'var(--accent-fg-error)' }}>发布没有完成</div>
-                  <div className="mt-0.5 text-[12px] leading-5 text-token-secondary">{run.publish.error}。{run.kind === 'video' ? '成片' : '网页'}已保存在作品里，右边照常可看；重试只上传，不会重新生成。</div>
-                  <Button size="sm" variant="primary" className="mt-2.5 max-md:min-h-11" data-qc="publish-retry" onClick={() => void onPublish()}>重试发布</Button>
+                  <div className="text-[13px] font-medium" style={{ color: 'var(--accent-fg-error)' }}>网页托管未保存</div>
+                  <div className="mt-0.5 text-[12px] leading-5 text-token-secondary">{run.publish.error}。{run.kind === 'video' ? '成片' : '网页'}已保存在作品里，右边照常可看；可以单独重试保存。</div>
+                  <Button size="sm" variant="primary" className="mt-2.5 max-md:min-h-11" data-qc="publish-retry" onClick={() => void publishStoredRun(run)}>重试保存</Button>
                 </div>
               )}
-              {run.publish.status === 'done' && (
+              {run.publish.status === 'done' && run.kind === 'video' && run.publish.siteId && (
+                <VideoShareCard key={run.publish.siteId} site={{ id: run.publish.siteId, title: run.title }} />
+              )}
+              {run.publish.status === 'done' && run.kind === 'web' && (
                 <div className="rounded-[10px] border p-3" style={{ borderColor: 'var(--semantic-success-border)', background: 'var(--semantic-success-soft)' }} data-qc="published">
                   <div className="flex items-center gap-2 text-[13px] font-medium text-token-primary">
-                    <Check size={15} className="shrink-0 text-[color:var(--accent-fg-success)]" aria-hidden />已发布到网页托管
+                    <Check size={15} className="shrink-0 text-[color:var(--accent-fg-success)]" aria-hidden />已保存到网页托管
                   </div>
-                  <div className="mt-0.5 truncate pl-[23px] text-[12px] text-token-secondary">{run.publish.siteTitle} · 拿到链接的人都能打开</div>
+                  <div className="mt-0.5 truncate pl-[23px] text-[12px] text-token-secondary">{run.publish.siteTitle}</div>
                   <Button size="sm" variant="secondary" className="ml-[23px] mt-2.5 max-md:min-h-11" data-qc="open-hosting" onClick={() => navigate(`/web-pages?focusSite=${encodeURIComponent(run.publish.siteId ?? '')}`)}>
                     <ExternalLink size={13} />在网页托管中查看
                   </Button>
                 </div>
               )}
             </div>}
-            {run.bundleUrl && run.isOwner !== false && <BrowserExport key={run.id} run={run} />}
+            {run.isOwner !== false && <div className="mt-3 flex flex-wrap items-center gap-2">
+              <Button size="sm" variant="secondary" data-qc="edit-new-version" onClick={() => reviseRun(run)}>编辑新版本</Button>
+              <span className="text-xs text-token-muted">原成品会保留</span>
+              {run.videoHome && <Button size="sm" variant="ghost" onClick={() => navigate('/showcase?type=video')}>在作品广场查看</Button>}
+            </div>}
+            {run.linkedSource && <p className="mt-2 text-xs text-token-secondary">
+              已关联{run.linkedSource.kind === 'site' ? '网页' : '知识库文档'}
+              <button type="button" className="ml-1 underline" onClick={() => navigate(run.linkedSource!.href)}>{run.linkedSource.title}</button>
+            </p>}
+            {run.cover && run.publish.siteId && run.isOwner !== false && <FilmCoverSettings key={run.id} run={run}
+              onSaved={updated => setRun(current => current?.id === updated.id ? updated : current)} />}
+            {run.bundleUrl && run.isOwner !== false && <BrowserExport key={`${run.id}-${run.cover?.revision ?? ''}`} run={run} />}
           </section>
         )}
       </AgentTurn>
     </>
   );
-  const runFooter = run && (
-    <div className="flex flex-wrap items-center justify-end gap-2 px-1 text-[12px] leading-5 text-token-muted">
-      {run.status === 'queued' || run.status === 'running' ? (
-        <>
-          <Button size="sm" variant="ghost" className="max-md:min-h-11" data-qc="leave" onClick={() => showPage({ view: 'works' })}>离开，稍后回来</Button>
-        </>
-      ) : run.status === 'failed' ? (
-        <span className="min-w-0 flex-1">已完成的部分都已保存，可以现在处理，也可以稍后在「我的作品」里继续。</span>
-      ) : (
-        <>
-          <Button size="sm" variant="ghost" className="max-md:min-h-11" data-qc="redo-other" onClick={() => { setAttachments(run.attachments.filter(a => a.status === 'ready')); setAsk(run.ask); setKind(run.kind === 'video' ? 'web' : 'video'); setTemplateId(run.templateId); showPage({}); setPane('chat'); }}>
-            用这份稿件做{run.kind === 'video' ? '网页' : '视频'}
-          </Button>
-        </>
-      )}
-    </div>
+  const runFooter = run?.isOwner !== false && run && (
+    <RunNoteComposer key={run.id} run={run} onSaved={updated => {
+      setRun(current => current?.id === run.id ? updated : current);
+      if (updated.id !== run.id) showPage({ run: updated.id }, true);
+    }} onOpenWebEdit={async (instruction, requestId) => {
+      const siteId = run.publish.siteId;
+      if (!siteId) return '网页仍在保存，请稍后再试。';
+      const result = await createHostedSiteEditRun(siteId, instruction, [], { requestId });
+      if (!result.success) return result.error.message || '暂时无法开始修改，请重试。';
+      try { sessionStorage.setItem(activeSiteEditRunStorageKey(siteId), result.data.runId); }
+      catch { /* The workbench also discovers the current run from the server. */ }
+      navigate(`/web-pages?focusSite=${encodeURIComponent(siteId)}`, { state: { quickCreationEditSite: siteId } });
+    }} />
   );
 
   /* ---------- 右栏 ---------- */
@@ -901,8 +975,8 @@ export function QuickCreationAgentPage() {
       previewTitle = run.status === 'trial-ready' ? '试看' : run.kind === 'video' ? '成片' : '网页';
       previewNote = [run.kind === 'video' && run.durationSec ? formatClock(run.durationSec) : null,
         run.kind === 'video' && run.voice ? `配音 ${run.voice}` : null, `风格 ${runTemplate.name}`].filter(Boolean).join(' · ');
-      nextHint = run.status === 'trial-ready' ? '试看满意后，在对话里继续做完。'
-        : run.kind === 'video' && run.bundleUrl ? (run.videoHome ? '已发布到首页，可以在视频库回看。' : '在左边发布到首页，可以选择谁能预览。')
+      nextHint = run.status === 'trial-ready' ? ''
+        : run.kind === 'video' && run.bundleUrl ? (run.videoHome ? '已发布到作品广场。' : '在左边发布到作品广场，可以选择谁能预览。')
           : run.publish.status === 'done' ? '已发布，网页托管里能找到它；改了稿件可以用同一份资料再做一个。' : '满意的话在左边发布到网页托管；发布只上传，不会重新生成。';
       body = run.kind === 'video' ? run.bundleUrl ? <BrowserFilmPlayer run={run} /> : <VideoPlayer run={run} template={runTemplate} /> : <WebPreview run={run} template={runTemplate} />;
     } else {
@@ -922,7 +996,35 @@ export function QuickCreationAgentPage() {
         options={[{ value: 'select', label: '本次', title: '这次任务的过程与成品' }, { value: 'assets', label: '产物', title: '回看已生成的视频与网页' }]} />
     </span>
   );
-  const preview = (
+  const trial = run?.status === 'trial-ready' && rightTab === 'select' && !panel ? run.trial : undefined;
+  const showingCodeFilm = run?.kind === 'video' && !!run.bundleUrl && (run.status === 'trial-ready' || run.status === 'done');
+  const preview = run && rightTab === 'select' && !panel && !runError ? (
+    <div className="flex h-full min-h-0 flex-col gap-3" data-qc="run-stage">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="min-w-0">
+          <h2 className="m-0 truncate text-sm font-semibold text-token-primary">{previewTitle}</h2>
+          {previewNote && <p className="m-0 text-xs text-token-muted">{previewNote}</p>}
+        </div>
+        {toolbar}
+      </div>
+      <div className={`relative min-h-0 overflow-hidden ${showingCodeFilm ? 'shrink-0 lg:flex-1' : 'flex-1'}`}>{body}</div>
+      {trial && (
+        <div className="space-y-1.5 pb-1" data-qc="trial-coverage">
+          <div className="flex flex-wrap justify-between gap-1 text-xs text-token-secondary">
+            <span>已做好 {trial.scenes} / {trial.scenes + trial.restScenes} 幕</span>
+            {trial.restScenes > 0 && <span>确认后做剩下 {trial.restScenes} 幕</span>}
+          </div>
+          <div aria-hidden="true" className="flex gap-1">
+            {Array.from({ length: trial.scenes + trial.restScenes }, (_, index) => (
+              <span key={index} className="h-1.5 min-w-0 flex-1 rounded-full"
+                style={{ background: index < trial.scenes ? 'var(--accent-primary)' : 'var(--border-subtle)' }} />
+            ))}
+          </div>
+        </div>
+      )}
+      {nextHint && <p className="m-0 text-xs text-token-secondary">{nextHint}</p>}
+    </div>
+  ) : (
     <WorkbenchPreview title={previewTitle} note={previewNote} toolbar={toolbar} actions={actions} nextHint={nextHint}>
       {body}
     </WorkbenchPreview>

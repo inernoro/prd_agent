@@ -1,4 +1,4 @@
-import { FileText, Globe, type LucideIcon } from 'lucide-react';
+import { FileText, Globe, Video, type LucideIcon } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { ResponsiveDialog } from '@/components/ui/ResponsiveDialog';
 import type { DesignArtifactTarget } from '@/lib/designArtifactLaunch';
@@ -24,12 +24,14 @@ export function GenerateFromContentDialog({
   open,
   onOpenChange,
   source,
+  onGenerateVideo,
   sourceLabel = '当前知识',
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   /** 为 null 时弹窗不打开（没有可用来源就没有可生成的东西） */
   source: GenerateContentSource | null;
+  onGenerateVideo?: () => void;
   /** 描述行里怎么称呼这份来源，例如「当前录音转录」 */
   sourceLabel?: string;
 }) {
@@ -65,6 +67,12 @@ export function GenerateFromContentDialog({
               </button>
             );
           })}
+          {onGenerateVideo && <button type="button" data-design-target="video"
+            onClick={() => { onOpenChange(false); onGenerateVideo(); }}
+            className="rounded-xl border border-token-subtle bg-token-nested p-4 text-left">
+            <Video size={20} className="text-token-secondary" />
+            <span className="mt-3 block text-sm font-semibold text-token-primary">生成视频</span>
+          </button>}
         </div>
       )}
     />
