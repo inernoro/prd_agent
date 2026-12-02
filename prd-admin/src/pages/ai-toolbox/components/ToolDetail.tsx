@@ -35,9 +35,7 @@ import {
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { PaSecretary } from '@/lib/paSecretaryIconRegistry';
-import ReactMarkdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
-import remarkBreaks from 'remark-breaks';
+import { Markdown } from '@/components/markdown/Markdown';
 import { MapSpinner } from '@/components/ui/VideoLoader';
 import remarkMath from 'remark-math';
 import rehypeRaw from 'rehype-raw';
@@ -1267,8 +1265,8 @@ const sanitizeSchema = {
 
 const AssistantMarkdown = memo(function AssistantMarkdown({ content }: { content: string }) {
   return (
-    <ReactMarkdown
-      remarkPlugins={[remarkGfm, remarkBreaks, remarkMath]}
+    <Markdown
+      remarkPlugins={[remarkMath]}
       rehypePlugins={[rehypeRaw, [rehypeSanitize, sanitizeSchema], rehypeKatex]}
       components={{
         code({ className, children, ...props }) {
@@ -1335,15 +1333,10 @@ const AssistantMarkdown = memo(function AssistantMarkdown({ content }: { content
         blockquote({ children }) {
           return <blockquote className="border-l-2 pl-3 my-2 border-token-subtle" style={{ color: 'var(--text-secondary)' }}>{children}</blockquote>;
         },
-        table({ children }) {
-          return <div className="overflow-x-auto my-2"><table className="text-xs border-collapse w-full border-token-subtle" >{children}</table></div>;
-        },
-        th({ children }) { return <th className="border px-2 py-1 text-left font-semibold border-token-subtle" style={{ background: 'var(--nested-block-bg)' }}>{children}</th>; },
-        td({ children }) { return <td className="border px-2 py-1 border-token-subtle" >{children}</td>; },
       }}
     >
       {content}
-    </ReactMarkdown>
+    </Markdown>
   );
 });
 

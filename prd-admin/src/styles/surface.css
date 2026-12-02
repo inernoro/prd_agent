@@ -148,7 +148,7 @@
 /*
  * ── .markdown-reading — 长文阅读态附加细节 ──
  *
- * 与 MarkdownContent 的 variant="reading" 配合：表格斑马 hover、强调文本配色。
+ * 与 MarkdownContent 的 variant="reading" 配合，调整强调文本配色。
  * 单纯的 Tailwind utility 难以覆盖 react-markdown 嵌套结构，这里用一组少量补丁。
  */
 .markdown-reading strong {
@@ -158,10 +158,6 @@
 
 .markdown-reading em {
   color: var(--text-secondary);
-}
-
-.markdown-reading-row:hover {
-  background: var(--bg-card-hover);
 }
 
 .markdown-reading > *:first-child {

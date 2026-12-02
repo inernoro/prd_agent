@@ -25,9 +25,7 @@
  */
 
 import React, { useState } from 'react';
-import ReactMarkdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
-import remarkBreaks from 'remark-breaks';
+import { Markdown } from '@/components/markdown/Markdown';
 import { ExternalLink, FileText, Globe, Heart, Image as ImageIcon, Package, Sparkles, Tag as TagIcon, type LucideIcon } from 'lucide-react';
 import { WatermarkDescriptionGrid } from '@/components/watermark/WatermarkDescriptionGrid';
 import {
@@ -179,9 +177,9 @@ const PromptPreviewRenderer: React.FC<{ item: MarketplacePrompt }> = ({ item }) 
     `}</style>
     <div className="marketplace-prompt-md">
       {item.content ? (
-        <ReactMarkdown remarkPlugins={[remarkGfm, remarkBreaks]}>
+        <Markdown>
           {item.content}
-        </ReactMarkdown>
+        </Markdown>
       ) : (
         <div style={{ color: 'var(--text-muted)' }}>（内容为空）</div>
       )}

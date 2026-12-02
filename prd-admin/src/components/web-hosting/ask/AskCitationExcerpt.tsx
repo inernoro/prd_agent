@@ -1,6 +1,4 @@
-import ReactMarkdown from 'react-markdown';
-import remarkBreaks from 'remark-breaks';
-import remarkGfm from 'remark-gfm';
+import { Markdown } from '@/components/markdown/Markdown';
 import { remarkLooseStrong } from '@/components/streaming/remarkLooseStrong';
 
 interface ExcerptNode {
@@ -32,10 +30,9 @@ function remarkLiteralExcerptFootnotes() {
 export function AskCitationExcerpt({ text, expanded = true }: { text: string; expanded?: boolean }) {
   // ReactMarkdown 将原始 HTML 当作文本输出，保留原文里的泛型和标签示例。
   // 原文自己的脚注只作为引文内容，保留标记与定义，避免生成答复内的第二套链接。
-  return <ReactMarkdown remarkPlugins={[remarkGfm, remarkLiteralExcerptFootnotes, remarkBreaks, remarkLooseStrong]} components={{
+  return <Markdown remarkPlugins={[remarkLiteralExcerptFootnotes, remarkLooseStrong]} components={{
     a: ({ href, children }) => href && !href.startsWith('#')
       ? <a href={href} target="_blank" rel="noopener noreferrer" tabIndex={expanded ? undefined : -1}>{children}</a> : <>{children}</>,
     img: ({ alt }) => alt ? <span>{alt}</span> : null,
-    table: ({ children }) => <div className="ask-citation-table"><table>{children}</table></div>,
-  }}>{text}</ReactMarkdown>;
+  }}>{text}</Markdown>;
 }

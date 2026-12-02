@@ -393,20 +393,6 @@ html[data-perf-mode="performance"] .blur-text span {
   border-left: 3px solid rgba(255,255,255,0.15);
   color: var(--text-muted);
 }
-.arena-markdown table {
-  border-collapse: collapse;
-  margin: 0.5em 0;
-  width: 100%;
-}
-.arena-markdown th, .arena-markdown td {
-  padding: 0.4em 0.75em;
-  border: 1px solid rgba(255,255,255,0.08);
-  text-align: left;
-}
-.arena-markdown th {
-  background: rgba(255,255,255,0.04);
-  font-weight: 600;
-}
 .arena-markdown hr {
   border: none;
   border-top: 1px solid rgba(255,255,255,0.08);

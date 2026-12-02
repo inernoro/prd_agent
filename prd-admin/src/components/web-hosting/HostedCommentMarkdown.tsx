@@ -1,7 +1,6 @@
 import { memo } from 'react';
-import ReactMarkdown, { type Components, type Options } from 'react-markdown';
-import remarkBreaks from 'remark-breaks';
-import remarkGfm from 'remark-gfm';
+import type { Components, Options } from 'react-markdown';
+import { Markdown } from '@/components/markdown/Markdown';
 import { annotationPreviewText } from './annotationPreviewText';
 
 type MarkdownNode = {
@@ -82,7 +81,6 @@ function limitPreview(limit: number) {
   };
 }
 
-const remarkPlugins = [remarkGfm, remarkBreaks];
 const components: Components = {
   a: ({ href, children }) => href
     ? <a href={href} target="_blank" rel="noreferrer noopener">{children}</a>
@@ -90,7 +88,6 @@ const components: Components = {
   img: ({ src, alt }) => src
     ? <img src={src} alt={alt ?? ''} loading="lazy" referrerPolicy="no-referrer" />
     : <>{alt}</>,
-  table: ({ children }) => <div className="hosted-comment-table"><table>{children}</table></div>,
 };
 
 export const HostedCommentMarkdown = memo(function HostedCommentMarkdown({ content, className, previewLength, inline = false }: {
@@ -104,8 +101,8 @@ export const HostedCommentMarkdown = memo(function HostedCommentMarkdown({ conte
   const rehypePlugins: NonNullable<Options['rehypePlugins']> = inline ? [inlinePreview] : [];
   if (limited) rehypePlugins.push([limitPreview, previewLength]);
   return <Wrapper className={className ? `hosted-comment-markdown ${className}` : 'hosted-comment-markdown'}>
-    <ReactMarkdown remarkPlugins={remarkPlugins} rehypePlugins={rehypePlugins} components={components}>
+    <Markdown rehypePlugins={rehypePlugins} components={components}>
       {content}
-    </ReactMarkdown>
+    </Markdown>
   </Wrapper>;
 });

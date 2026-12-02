@@ -20,9 +20,7 @@ import { getProtocolMeta } from '@/lib/protocolRegistry';
 import { LlmGenerationsView } from '@/components/llm-logs/LlmGenerationsView';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useBreakpoint } from '@/hooks/useBreakpoint';
-import ReactMarkdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
-import remarkBreaks from 'remark-breaks';
+import { Markdown } from '@/components/markdown/Markdown';
 import rehypeRaw from 'rehype-raw';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import { useSearchParams } from 'react-router-dom';
@@ -2514,8 +2512,7 @@ export function LlmLogsPanel({ embedded, defaultAppKey, customApis }: {
                           .prd-md th { color: var(--text-primary); background: rgba(255,255,255,0.03); }
                         `}</style>
                         <div className="prd-md">
-                          <ReactMarkdown
-                            remarkPlugins={[remarkGfm, remarkBreaks]}
+                          <Markdown
                             rehypePlugins={[rehypeRaw]}
                             components={{
                               a: ({ href, children, ...props }) => (
@@ -2526,7 +2523,7 @@ export function LlmLogsPanel({ embedded, defaultAppKey, customApis }: {
                             }}
                           >
                             {unwrapMarkdownFences(answerDisplayText) || (detail?.status === 'running' ? '（生成中…）' : '（无输出）')}
-                          </ReactMarkdown>
+                          </Markdown>
                         </div>
                       </div>
                     )}
