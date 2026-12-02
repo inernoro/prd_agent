@@ -124,7 +124,7 @@ const DISPLAY_NAME = {
 // **不动 frontmatter**（那是 harness 的触发依据，改了会影响技能识别准确度）。
 const DISPLAY_SUMMARY = {
   'map-agent': '连接 MAP、安装更新技能、原样托管网站并管理公开永久分享',
-  'game-over': '按本次授权跟进 PR 评论、修复和验证，通过门禁后完成交付',
+  'game-over': '提交当前任务，持续跟踪 PR 的 CI 和评审，修复后复检并合并',
   'work-budget': '开工前估算成果与投入，执行中跟踪预算，估时失准后校准方法',
   'kill-debt': '先核实债务是否仍成立，再生成目标任务并按交付证据收账',
   'create-debt': '去重记录重要但暂不紧急的问题，明确证据、影响与关闭条件',
