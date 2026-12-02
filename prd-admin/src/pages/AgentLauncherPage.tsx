@@ -75,7 +75,6 @@ import { migrateLegacyNavId, getLauncherCatalog, resolveCatalogId } from '@/lib/
 import { navIdFromPath } from '@/app/navRegistry';
 import { useTrackedNavigate } from '@/lib/useTrackedNavigate';
 import { RelativeTime } from '@/components/ui/RelativeTime';
-import { VideoShelf } from '@/pages/video-library/VideoShelf';
 import { ShowcaseGallery } from '@/components/showcase/ShowcaseGallery';
 import { DesktopDownloadDialog } from '@/components/ui/DesktopDownloadDialog';
 import { WeeklyPosterModal } from '@/components/weekly-poster/WeeklyPosterModal';
@@ -944,11 +943,6 @@ export default function AgentLauncherPage() {
               </div>
             )}
           </div>
-
-          {!query && <div className="home-desk-section flex flex-col gap-6">
-            <VideoShelf scope="mine" compact hideEmpty />
-            <VideoShelf scope="team" compact />
-          </div>}
 
           {/* ── 目录 ── */}
           {itemsLoading ? (

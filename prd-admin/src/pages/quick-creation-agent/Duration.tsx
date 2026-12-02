@@ -7,7 +7,7 @@
  */
 import { Check } from 'lucide-react';
 import { cn } from '@/lib/cn';
-import type { DurationChoice, QcEstimate } from './types';
+import type { DurationChoice, QcAspect, QcEstimate } from './types';
 
 const OPTIONS: { value: DurationChoice; label: string; hint: string }[] = [
   { value: 'auto', label: '自动', hint: '按内容估算' },
@@ -52,6 +52,24 @@ export function DurationOptions({ value, estimate, onChange, compact }: { value:
           {estimate.basis}。分成约 {estimate.scenes} 幕，生成约 {estimate.generateMin[0]}–{estimate.generateMin[1]} 分钟。
         </p>
       )}
+    </div>
+  );
+}
+
+export function AspectOptions({ value, onChange, disabled }: { value: QcAspect; onChange: (value: QcAspect) => void; disabled?: boolean }) {
+  const options: ReadonlyArray<{ value: QcAspect; label: string }> = [
+    { value: 'landscape', label: '横屏 16:9' },
+    { value: 'portrait', label: '竖屏 9:16' },
+  ];
+  return (
+    <div role="radiogroup" aria-label="画面方向" className="flex gap-2">
+      {options.map(option => (
+        <button type="button" key={option.value} role="radio" aria-checked={value === option.value}
+          disabled={disabled} onClick={() => onChange(option.value)}
+          className={cn('qc-face qc-face-chip rounded-lg px-3 text-[12.5px]', value === option.value && 'font-medium text-[color:var(--accent-primary)]')}>
+          {option.label}
+        </button>
+      ))}
     </div>
   );
 }

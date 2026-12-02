@@ -848,4 +848,6 @@ public class SharedSiteInfo
 
     /// <summary>当前访问者是否为网页作者；与分享链接创建者无关，匿名访问恒为 false。</summary>
     public bool ViewerIsOwner { get; set; }
+
+    public bool IsCodeVideo { get; set; }
 }

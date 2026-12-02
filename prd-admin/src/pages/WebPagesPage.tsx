@@ -51,6 +51,8 @@ import {
 } from '@/services';
 import type { HostedSite, HostedSiteActivity, HostedSiteTraffic, HostedSiteOptimizationReviewResult, HostedSiteOptimizationPreviewResult, ShareLinkItem, TagCount, ShareViewLogItem, SiteOwnerCard, WebPageGroup } from '@/services/real/webPages';
 import { getSite, getSiteAskConfig } from '@/services/real/webPages';
+import { ActiveHostingWebRuns, useActiveHostingWebRuns } from '@/components/web-hosting/ActiveHostingWebRuns';
+import { useHostedVideoAspect } from '@/components/web-hosting/AssetCardMedia';
 import { runWithPrivateSourceGate } from '@/components/web-hosting/privateSourceConfirm';
 import { resolveShareAskSelection, addAskPick, toggleAskPick, ASK_MAX_DISPLAY } from '@/components/web-hosting/ask/askTypes';
 import type { WebHostingRole, TeamListItem } from '@/services/real/teams';
@@ -67,6 +69,8 @@ import { SiteViewersDrawer } from '@/components/web-hosting/SiteViewersDrawer';
 import { ShareAnalyticsDrawer } from '@/components/web-hosting/ShareAnalyticsDrawer';
 import { isAskSupported } from '@/components/web-hosting/askAvailability';
 import SitePreviewModal from '@/components/web-hosting/SitePreviewModal';
+import { QuickVideoJobLink, QuickVideoLauncher, quickVideoJobLabel, useQuickVideoSourceJobs } from '@/pages/quick-creation-agent/QuickVideoLauncher';
+import type { QcSourceVideoJob } from '@/pages/quick-creation-agent/types';
 import { toOpenableUrl } from '@/components/web-hosting/siteFormat';
 import { ToolbarPopover } from '@/components/design/ToolbarPopover';
 import { ListDisplayOptions } from '@/components/design/ListDisplayOptions';
@@ -314,8 +318,10 @@ export default function WebPagesPage() {
   const navigate = useNavigate();
   const routeParams = new URLSearchParams(location.search);
   const focusSiteId = routeParams.get('focusSite');
+  const openShareOnFocus = routeParams.get('share') === '1';
+  const quickCreationEditSite = (location.state as { quickCreationEditSite?: string } | null)?.quickCreationEditSite;
   const deliveryVersion = Number(routeParams.get('mcpDelivery'));
-  const checkedRecentDelivery = useRef(Boolean(location.search));
+  const checkedRecentDelivery = useRef(Boolean(location.search || location.state?.webPagesEntry === 'tutorial'));
   const [returnTargetId, setReturnTargetId] = useState<string | null>(null);
   const [ownerReturnSite, setOwnerReturnSite] = useState<HostedSite | null>(null);
   const pendingReturnId = useRef<string | null>(null);
@@ -324,6 +330,11 @@ export default function WebPagesPage() {
   const currentUserId = useAuthStore(s => s.user?.userId);
   const seenDeliveryKey = currentUserId ? `web-hosting:mcp-delivery:${currentUserId}` : null;
   const [sites, setSites] = useState<HostedSite[]>([]);
+  const [videoSource, setVideoSource] = useState<string>();
+  const sourceVideoIds = sites.filter(site => site.ownerUserId === currentUserId
+    && ['html', 'zip', 'markdown'].includes(resolveSiteForm(site))).map(site => site.id).sort();
+  const { jobs: sourceVideos, refresh: refreshSourceVideos } = useQuickVideoSourceJobs('site', sourceVideoIds);
+  const videoAction = (siteId: string) => sourceVideoIds.includes(siteId) ? () => setVideoSource(siteId) : undefined;
   const [visibilityFilter, setVisibilityFilter] = useState<'all' | 'public' | 'restricted'>('all');
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(false);
@@ -435,8 +446,12 @@ export default function WebPagesPage() {
     setShowUploadDialog(true);
   };
   const openQuickCreation = async () => {
+    // The recent-delivery lookup may finish while the user is starting a new creation.
+    checkedRecentDelivery.current = true;
+    const startedFrom = window.location.pathname;
     const space = currentSpace;
     const result = await listQuickCreationTemplates();
+    if (window.location.pathname !== startedFrom) return;
     if (!result.success) {
       uploadDialogSpaceRef.current = space;
       setWorkbenchTarget({ kind: 'new' });
@@ -569,12 +584,12 @@ export default function WebPagesPage() {
     if (checkedRecentDelivery.current || location.search || !seenDeliveryKey) return;
     let active = true;
     const enterLibrary = () => {
-      if (!active) return;
+      if (!active || checkedRecentDelivery.current || window.location.pathname !== location.pathname) return;
       checkedRecentDelivery.current = true;
       navigate({ pathname: location.pathname }, { replace: true, state: { webPagesEntry: 'library' } });
     };
     void listRecentWork({ webDeliveriesOnly: true, limit: 1 }).then((response) => {
-      if (!active) return;
+      if (!active || checkedRecentDelivery.current || window.location.pathname !== location.pathname) return;
       const item = response.success ? response.data.items[0] : undefined;
       const deliveredAt = item ? Date.parse(item.lastActiveAt) : 0;
       const seenAt = Number(readUiPreference(seenDeliveryKey, '0')) || 0;
@@ -606,11 +621,17 @@ export default function WebPagesPage() {
       setCurrentSpace(space); rememberSpace(space);
       setSites(previous => [target, ...previous.filter(site => site.id !== target.id)]);
       setReturnTargetId(target.id);
+      if (quickCreationEditSite === target.id && target.ownerUserId === currentUserId) {
+        setWorkbenchTarget({ kind: 'site', site: target });
+      } else if (openShareOnFocus && target.ownerUserId === currentUserId) {
+        setShareTargetId(target.id);
+        setShowShareDialog(true);
+      }
     }).catch((error: unknown) => {
       if (active) toast.error('无法定位网页', error instanceof Error ? error.message : '请稍后重试');
     });
     return () => { active = false; };
-  }, [focusSiteId, currentUserId]);
+  }, [focusSiteId, currentUserId, openShareOnFocus, quickCreationEditSite]);
 
   // ─── Load ───
 
@@ -982,8 +1003,10 @@ export default function WebPagesPage() {
     }
     const timer = window.setTimeout(() => {
       cleanup();
+      if (window.location.pathname !== location.pathname || window.location.search !== location.search) return;
       const query = new URLSearchParams(location.search);
       query.delete('focusSite');
+      query.delete('share');
       query.delete('mcpDelivery');
       navigate({ pathname: location.pathname, search: query.toString() },
         { replace: true, state: { webPagesEntry: 'delivery' } });
@@ -1126,6 +1149,12 @@ export default function WebPagesPage() {
     shown: displaySites.length,
     filtered: !!(activeFolder || activeGroupId || activeTag || activeSource || keyword.trim() || visibilityFilter !== 'all'),
   }), [groupMode, currentSpace.kind, activeGroupId, activeFolderLabel, activeFolder, activeTag, activeSource, keyword, total, sites.length, spaceSites, displaySites.length, visibilityFilter]);
+
+  const activeHostingWebRuns = useActiveHostingWebRuns(
+    workspaceTab === 'library' && currentSpace.kind === 'personal' && !activeFolder && !activeTag
+      && !activeSource && !keyword.trim() && visibilityFilter === 'all' ? currentUserId : undefined,
+    load,
+  );
 
   const filterCount = [
     activeFolder != null,
@@ -1348,6 +1377,7 @@ export default function WebPagesPage() {
               onComments={() => openSiteComments(site)}
               onAskConfig={siteCaps(site).canEdit ? () => setAskConfigSite(site) : undefined}
               onAiEdit={() => openSiteEditor(site)}
+              onGenerateVideo={videoAction(site.id)} videoJob={sourceVideos[site.id]}
             />
           </div>
         ))}
@@ -1377,6 +1407,7 @@ export default function WebPagesPage() {
             onComments={() => openSiteComments(site)}
             onAskConfig={siteCaps(site).canEdit ? () => setAskConfigSite(site) : undefined}
             onAiEdit={() => openSiteEditor(site)}
+            onGenerateVideo={videoAction(site.id)} videoJob={sourceVideos[site.id]}
           />
         ))}
       </div>
@@ -1453,7 +1484,7 @@ export default function WebPagesPage() {
                 那是定位信息，用户全程都得看得见，收进气泡等于每次都要点开才知道自己在哪。
                 留在这一行的是「怎么看」与「加东西」。
               */}
-              <div className="surface-nav-bar web-hosting-toolbar" data-variant="plain">
+              <div className="surface-nav-bar web-hosting-toolbar" data-variant="plain" data-tour-id="webpages-toolbar">
                 <div className="web-hosting-toolbar-search">
                   <Search size={14} aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-token-muted" />
                   <input
@@ -1645,6 +1676,7 @@ export default function WebPagesPage() {
   return (
     <div
       data-tour-id="webpages-root"
+      data-workspace-tab={workspaceTab}
       className={isMobile ? 'h-full flex flex-col gap-3 overflow-auto' : 'h-full flex flex-col gap-4 overflow-auto'}
       style={{
         // 不再自刷整幅不透明深色底（会盖住应用背景、与外壳 16px 内边距形成
@@ -1655,6 +1687,8 @@ export default function WebPagesPage() {
         width: '100%',
       }}
     >
+      {videoSource && <QuickVideoLauncher key={videoSource} source={{ kind: 'site', id: videoSource }}
+        onClose={() => setVideoSource(undefined)} onStarted={() => { setVideoSource(undefined); refreshSourceVideos(); }} />}
       {/* 右侧投放面板：桌面保留拖拽工作流；手机端用主按钮与分享入口，避免浮层遮挡首屏。 */}
       {!isMobile && (
         <ShareDock
@@ -1717,7 +1751,7 @@ export default function WebPagesPage() {
       <div className="flex flex-col gap-3" style={{ display: workspaceTab === 'library' ? undefined : 'none' }}>
         {/* 搜索 / 筛选：移动端从搜索开始；桌面端默认只保留一条工作台工具区。 */}
         {isMobile ? (
-          <div className="px-2 pt-1 flex flex-col gap-2">
+          <div className="px-2 pt-1 flex flex-col gap-2" data-tour-id="webpages-mobile-toolbar">
             <div className="flex items-center gap-2">
               <div className="relative min-w-0 flex-1">
                 <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-token-muted" />
@@ -1783,7 +1817,7 @@ export default function WebPagesPage() {
         ) : null}
 
         {isMobile && (currentSpace.kind !== 'team' || canEditInWebHosting(myWebHostingRole)) && (
-          <MobileFab onClick={openQuickCreation} icon={Sparkles} label="生成" />
+          <MobileFab onClick={openQuickCreation} icon={Sparkles} label="生成" tourId="webpages-mobile-generate" />
         )}
 
         {/* Batch actions */}
@@ -2122,11 +2156,12 @@ export default function WebPagesPage() {
       {selection.rectangle && createPortal(<div aria-hidden data-site-selection-rectangle className="pointer-events-none fixed z-[10000] rounded-sm"
         style={{ left: selection.rectangle.left, top: selection.rectangle.top, width: Math.max(0, selection.rectangle.right - selection.rectangle.left),
           height: Math.max(0, selection.rectangle.bottom - selection.rectangle.top), background: 'var(--selection-bg)', border: '1px solid var(--selection-border)' }} />, document.body)}
+      <ActiveHostingWebRuns runs={activeHostingWebRuns} />
       {loading && sites.length === 0 ? (
         <div className="flex-1 flex items-center justify-center text-token-muted">
           加载中...
         </div>
-      ) : displaySites.length === 0 ? (
+      ) : displaySites.length === 0 ? (activeHostingWebRuns.length > 0 ? null : (
         <div className="flex-1 flex flex-col items-center justify-center gap-3 text-token-muted">
           <UploadCloud size={48} strokeWidth={1} />
           <p>{visibilityFilter !== 'all' ? '当前可见范围没有匹配的网页' : currentSpace.kind === 'team' ? (activeGroupId ? '这个分组还没有网页' : '这个团队空间还没有网页') : activeFolder ? '这个文件夹还没有网页' : '还没有托管的网页'}</p>
@@ -2138,20 +2173,19 @@ export default function WebPagesPage() {
               <Upload size={14} className="mr-1" /> 上传第一个站点
             </Button>
           )}
-          {/* 教程引导锚点占位：空态下也让「网页托管 3 步」教程能找到 webpages-card / webpages-viewcount 目标，
-              避免「没找到目标元素」报错。占位卡是一张轻量预览卡，告诉新用户站点卡长什么样。 */}
+          {/* 空态使用示例卡片作为教程目标，有内容时教程高亮实际网页。 */}
           <div
             data-tour-id="webpages-card"
             className="mt-2 inline-flex items-center gap-2 px-3 py-2 rounded-lg text-[11px]"
             style={{ background: 'var(--bg-input)', border: '1px dashed var(--border-subtle)', color: 'var(--text-muted)' }}
           >
             示例卡片预览：标题 · 描述
-            <span data-tour-id="webpages-viewcount" className="inline-flex items-center gap-0.5">
+            <span className="inline-flex items-center gap-0.5">
               <Eye size={11} /> 0
             </span>
           </div>
         </div>
-      ) : (
+      )) : (
         <div className="flex flex-col gap-4">
           {/* 结论行（设计稿屏 1·A）：先说「现在按什么组织、看的哪一批」，再给数字 */}
           <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
@@ -3110,6 +3144,7 @@ type MoreAction = {
   icon: React.ReactNode;
   onClick: (anchor: HTMLElement) => void;
   danger?: boolean;
+  disabled?: boolean;
   color?: string;
 } | null;
 
@@ -3149,6 +3184,7 @@ function MoreActionsButton({ actions }: { actions: MoreAction[] }) {
             <button
               key={action.label}
               type="button"
+              disabled={action.disabled}
               className="flex h-8 min-h-8 w-full items-center gap-2 rounded-md px-2.5 text-left text-xs font-medium transition-colors hover-bg-soft max-sm:h-11 max-sm:min-h-11"
               style={{ color: action.color ?? (action.danger ? '#fecaca' : 'var(--text-secondary)') }}
               onClick={() => {
@@ -3168,7 +3204,7 @@ function MoreActionsButton({ actions }: { actions: MoreAction[] }) {
 
 // ─── List View ───
 
-export function SiteListItem({ site, pauseLivePreview, selected, selectionMode = false, shared, caps, activity, traffic, relatedSummary, onNavigateRelated, onVisit, onSelect, onEdit, onDelete, onShare, onQrCode, onTogglePublic, onComments, onAskConfig, onAiEdit }: {
+export function SiteListItem({ site, pauseLivePreview, selected, selectionMode = false, shared, caps, activity, traffic, relatedSummary, onNavigateRelated, onVisit, onSelect, onEdit, onDelete, onShare, onQrCode, onTogglePublic, onComments, onAskConfig, onAiEdit, onGenerateVideo, videoJob }: {
   site: HostedSite;
   pauseLivePreview?: boolean;
   selected: boolean;
@@ -3191,12 +3227,16 @@ export function SiteListItem({ site, pauseLivePreview, selected, selectionMode =
   /** 提问设置抽屉；仅 canEdit 时传入 */
   onAskConfig?: () => void;
   onAiEdit?: () => void;
+  onGenerateVideo?: () => void;
+  videoJob?: QcSourceVideoJob;
 }) {
   const c = caps ?? { canEdit: true, canDelete: true, canShare: true, canSetVisibility: true };
   const [relatedMenuAnchor, setRelatedMenuAnchor] = useState<HTMLElement | null>(null);
   const closeRelatedMenu = useCallback(() => setRelatedMenuAnchor(null), []);
   const canDrag = canDragSiteCard(c);
   const isPublic = site.visibility === 'public';
+  const video = site.isCodeVideo === true || site.wrappedAssetType === 'video';
+  const { portrait, onPosterLoad } = useHostedVideoAspect(video, site.coverImageUrl);
   const { onPointerDown } = useDockDrag({
     mime: WEB_PAGE_MIME,
     id: site.id,
@@ -3236,7 +3276,10 @@ export function SiteListItem({ site, pauseLivePreview, selected, selectionMode =
       />
 
       {site.coverImageUrl ? (
-        <img src={site.coverImageUrl} alt="" className="shrink-0 w-8 h-8 rounded object-cover" />
+        <span className="flex w-12 shrink-0 justify-center">
+          <img src={site.coverImageUrl} alt="" onLoad={onPosterLoad} data-card-aspect={portrait ? 'portrait' : undefined}
+            className={`block rounded ${portrait ? 'h-12 aspect-[9/16] object-contain' : video ? 'w-full aspect-video object-contain' : 'size-8 object-cover'}`} />
+        </span>
       ) : isPdfSite(site) ? (
         <PdfThumbnail className="shrink-0 w-8 h-8 rounded overflow-hidden" compact />
       ) : (
@@ -3266,6 +3309,7 @@ export function SiteListItem({ site, pauseLivePreview, selected, selectionMode =
             {site.title}
           </span>
           <SiteNewBadge activity={activity} />
+          {videoJob && <QuickVideoJobLink job={videoJob} from="web-pages" /> }
           <RelatedDocumentsBar siteId={site.id} siteTitle={site.title} collectionNavigation variant="badge" summary={relatedSummary}
             menuAnchor={relatedMenuAnchor} onMenuClose={closeRelatedMenu}
             onNavigate={onNavigateRelated ? item => onNavigateRelated(item.id) : undefined} />
@@ -3323,6 +3367,10 @@ export function SiteListItem({ site, pauseLivePreview, selected, selectionMode =
           actions={[
             !relatedSummary?.count ? { label: '关联与合集', icon: <FolderOpen size={13} />, onClick: setRelatedMenuAnchor } : null,
             c.canEdit && onAiEdit ? { label: '帮我修改', icon: <WandSparkles size={13} />, onClick: onAiEdit } : null,
+            onGenerateVideo ? { label: videoJob && ['queued', 'running', 'trial-ready'].includes(videoJob.status)
+              ? quickVideoJobLabel(videoJob) : '生成视频', icon: <WandSparkles size={13} />,
+              disabled: Boolean(videoJob && ['queued', 'running', 'trial-ready'].includes(videoJob.status)),
+              onClick: onGenerateVideo } : null,
             { label: '二维码', icon: <QrCode size={13} />, onClick: onQrCode },
             c.canSetVisibility
               ? isPublic

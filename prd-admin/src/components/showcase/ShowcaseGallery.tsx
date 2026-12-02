@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { motion } from 'motion/react';
 import { Eye, BookOpen, X } from 'lucide-react';
+import { VideoShelf } from '@/pages/video-library/VideoShelf';
 import { MapSpinner } from '@/components/ui/VideoLoader';
 import { SubmissionDetailModal } from './SubmissionDetailModal';
 import {
@@ -24,6 +25,7 @@ const TABS = [
   { key: '', label: '全部' },
   { key: 'visual', label: '视觉创作' },
   { key: 'literary', label: '文学创作' },
+  { key: 'video', label: '视频' },
 ] as const;
 
 const PAGE_SIZE = 12;
@@ -295,6 +297,12 @@ export function ShowcaseGallery() {
     setActiveTab(tab);
     setItems([]);
     resetCreator();
+    if (tab === 'video') {
+      ++fetchIdRef.current;
+      setLoading(false);
+      setLoadingMore(false);
+      return;
+    }
     fetchItems(tab, 0, false);
     fetchCreators(tab);
   };
@@ -370,8 +378,8 @@ export function ShowcaseGallery() {
     return () => observer.disconnect();
   }, [loading, loadingMore, items.length, total, activeTab, fetchItems]);
 
-  // 只在初始加载（全部tab）没有数据时隐藏整个区域
-  if (!loading && items.length === 0 && initialLoadDone.current && !activeTab && !selectedCreatorId) return null;
+  const videoOnly = activeTab === 'video';
+  const showVideos = videoOnly || (!activeTab && !selectedCreatorId);
 
   return (
     <section ref={gridRef} className="mt-10">
@@ -411,8 +419,10 @@ export function ShowcaseGallery() {
         </div>
       </div>
 
+      {showVideos && <div className="mb-6"><VideoShelf scope="showcase" compact={!videoOnly} /></div>}
+
       {/* Creator avatar filter row */}
-      {(creatorsLoading || creators.length > 0) && (
+      {!videoOnly && (creatorsLoading || creators.length > 0) && (
         <div className="mb-6">
           <CreatorFilterRow
             creators={creators}
@@ -493,7 +503,7 @@ export function ShowcaseGallery() {
       )}
 
       {/* Empty state */}
-      {!loading && items.length === 0 && (activeTab || selectedCreatorId) && (
+      {!videoOnly && !loading && items.length === 0 && (activeTab || selectedCreatorId) && (
         <div
           className="flex flex-col items-center justify-center h-40 gap-2"
           style={{ color: 'var(--text-muted, rgba(255,255,255,0.3))' }}

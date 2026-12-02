@@ -194,7 +194,8 @@ public sealed partial class DesignArtifactsController : ControllerBase
     private async Task<IActionResult> CreateRunCoreAsync(
         CreateDesignArtifactRunRequest request, QuickCreationInput? quickCreation = null,
         List<DesignReferenceImage>? quickImages = null, DesignArtifactDesignDirection? quickDirection = null,
-        string? retryOfRunId = null, DesignArtifactRun? resumeFilm = null, int? retryFilmScene = null)
+        string? retryOfRunId = null, DesignArtifactRun? resumeFilm = null, int? retryFilmScene = null,
+        List<QuickCreationRunNote>? quickCreationNotes = null)
     {
         var userId = this.GetRequiredUserId();
         var taskPermitId = TaskExecutionContext.Current?.PermitId;
@@ -393,6 +394,7 @@ public sealed partial class DesignArtifactsController : ControllerBase
             UploadedSources = uploadedSources.Count > 0 ? uploadedSources : null,
             ReferenceImages = quickImages,
             QuickCreation = quickCreation,
+            QuickCreationNotes = quickCreationNotes ?? [],
             RetryOfRunId = retryOfRunId,
             ResumeFilmFromRunId = resumeFilm?.Id,
             RetryFilmSceneIndex = retryFilmScene,
@@ -870,7 +872,7 @@ public sealed partial class DesignArtifactsController : ControllerBase
             var title = string.IsNullOrWhiteSpace(run.Title) ? "视觉笔记" : run.Title;
             var zip = WebPagesController.BuildWrapperZip("film.mp4", bytes, ".mp4", title);
             // 客户端断线时允许这次保存收尾，重试会返回同一个站点。
-            var site = await _sites.CreateFromZipAsync(userId, zip, title, null, null, null, "video",
+            var site = await _sites.CreateFromZipAsync(userId, zip, title, null, null, [QuickCreationHostingWorker.VideoTag], "video",
                 CancellationToken.None, sourceRef: sourceRef);
             return Ok(ApiResponse<object>.Ok(new { siteId = site.Id }));
         }

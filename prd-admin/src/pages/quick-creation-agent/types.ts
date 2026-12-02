@@ -108,6 +108,8 @@ export interface QcQueueInfo {
   capacity: number;
   /** 预计多少秒后开始 */
   startInSec?: number;
+  expectedStartAt?: string | null;
+  waitedSec?: number;
   /** 正在生成的任务（团队同时生成上限内） */
   runningItems?: QcQueueEntry[];
   /** 排在你前面的任务，按先后 */
@@ -173,6 +175,7 @@ export interface QcPlayBundle {
   durationSec: number;
   aac: string;
   opus: string;
+  scenes: Array<{ durationSec: number }>;
   captions: Array<{ fromSec: number; toSec: number; text: string }>;
 }
 
@@ -183,9 +186,53 @@ export interface QcTrial {
   restScenes: number;
 }
 
+export interface QcRunNote {
+  id: string;
+  text: string;
+  createdAt: string;
+  deliveredAt?: string | null;
+  scenes?: number[] | null;
+}
+
+export type QcAspect = 'landscape' | 'portrait';
+
+export interface QcSourceIdentity {
+  kind: 'site' | 'kb-entry';
+  id: string;
+  storeId?: string;
+}
+
+export interface QcSource extends QcSourceIdentity {
+  title: string;
+}
+
+export interface QcSourceDefaults {
+  source: QcSource;
+  contentHash: string;
+  chars: number;
+  styles: Array<{ templateId: string; name: string; posterUrl: string; reason: string }>;
+  estimate: QcEstimate;
+  aspect: QcAspect;
+}
+
+export interface QcSourceVideoJob {
+  runId: string;
+  status: RunStatus;
+  expectedAt?: string | null;
+  linked: boolean;
+  siteId?: string | null;
+}
+
 export interface QcRun {
+  source?: QcSource;
+  linkedSource?: QcSource & { href: string };
+  aspect?: QcAspect;
   isOwner?: boolean;
   videoHome?: { at: string; teamId?: string | null } | null;
+  notes?: QcRunNote[];
+  canAddNotes?: boolean;
+  revision?: { parentRunId: string; number: number; scene: number; text: string };
+  cover?: { scene?: number | null; revision?: string | null };
   contentSource?: 'chat' | 'doc';
   briefUserRequests?: string | null;
   id: string;
@@ -200,6 +247,7 @@ export interface QcRun {
   elapsedSec: number;
   /** 预计还需多少秒；给不出时为空 */
   remainSec?: number;
+  expectedCompleteAt?: string | null;
   /** 预计依据，例如「最近 20 次的中位数」 */
   estimateBasis?: string;
   failure?: QcFailure;
@@ -209,6 +257,7 @@ export interface QcRun {
   targetDurationSec?: number;
   bundleUrl?: string;
   bundleBytes?: number;
+  sceneCount?: number;
   trial?: QcTrial;
   durationChoice?: Exclude<DurationChoice, 'auto'> | null;
   keyPoints?: QcKeyPoint[];
@@ -229,6 +278,8 @@ export interface QcRun {
 }
 
 export interface QcWork {
+  aspect?: QcAspect;
+  posterUrl?: string | null;
   runId: string;
   title: string;
   kind: OutputKind;
@@ -245,6 +296,7 @@ export interface QcWork {
  * 只列已生成的成品；进行中、失败的任务在「我的作品」里管理。
  */
 export interface QcAsset {
+  aspect?: QcAspect;
   id: string;
   /** 打开这个产物对应的任务 */
   runId: string;
@@ -276,16 +328,23 @@ export interface QcNarrationChoice {
   speed: number;
 }
 
-export interface QcNarrationOptions {
+export interface QcNarrationProfile {
   profileId: string;
   profileRevision: number;
+  profileName?: string;
   defaultVoiceId: string;
   minSpeed: number;
   maxSpeed: number;
-  voices: Array<{ id: string; name: string }>;
+  voices: Array<{ id: string; name: string; recommended?: boolean }>;
+}
+
+export interface QcNarrationOptions extends QcNarrationProfile {
+  profiles?: QcNarrationProfile[];
 }
 
 export interface CreateRunInput {
+  source?: QcSourceIdentity & { contentHash: string };
+  aspect?: QcAspect;
   kind: OutputKind;
   templateId: string;
   ask: string;

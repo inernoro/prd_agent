@@ -491,13 +491,14 @@ export function Segmented<T extends string>({ label, value, options, onChange, d
  * 右边的预览栏：顶上一行说清「这是哪一版、谁能看到」，右上角是这一屏的主动作；
  * 底部一句话告诉用户接下来会怎样（预判下一步）。
  */
-export function WorkbenchPreview({ title, note, actions, children, nextHint, toolbar }: {
+export function WorkbenchPreview({ title, note, actions, children, nextHint, toolbar, generating = false }: {
   title: string;
   note: string;
   actions?: ReactNode;
   toolbar?: ReactNode;
   children: ReactNode;
   nextHint: string;
+  generating?: boolean;
 }) {
   return (
     <div className="flex h-full min-h-0 flex-col gap-2">
@@ -511,7 +512,7 @@ export function WorkbenchPreview({ title, note, actions, children, nextHint, too
           {actions}
         </div>
       </div>
-      <div className="relative min-h-0 flex-1 overflow-hidden rounded-[10px]" style={{ border: '1px solid var(--border-subtle)', background: 'var(--bg-card)' }}>
+      <div data-web-generating={generating ? '' : undefined} className="relative min-h-0 flex-1 overflow-hidden rounded-[10px]" style={{ border: '1px solid var(--border-subtle)', background: 'var(--bg-card)' }}>
         {children}
       </div>
       {nextHint && <p className="text-[12px] leading-relaxed text-token-secondary">{nextHint}</p>}

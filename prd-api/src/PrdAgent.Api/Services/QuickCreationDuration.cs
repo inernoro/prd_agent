@@ -5,6 +5,8 @@ namespace PrdAgent.Api.Services;
 
 internal sealed record QuickCreationDurationEstimate(object Choice, int TargetSec, int AutoSec, int? FullSec,
     long? Chars, int Scenes, int[] GenerateMin, string Basis, bool TrialDefault, int[] TrialMin);
+internal sealed record QuickCreationWorkEstimate(int Seconds, string Basis);
+internal sealed record QuickCreationTimingSample(string TemplateId, int Seconds);
 
 internal static class QuickCreationDuration
 {
@@ -55,6 +57,21 @@ internal static class QuickCreationDuration
     }
 
     internal static string Label(int seconds) => seconds < 60 ? $"{seconds} 秒" : $"{Math.Round(seconds / 60.0)} 分钟";
+
+    internal static QuickCreationWorkEstimate? EstimateWork(IEnumerable<QuickCreationTimingSample> samples,
+        string templateId, bool film, bool trial, int? targetSeconds)
+    {
+        var recent = samples.Where(sample => sample.Seconds > 0).OrderBy(sample => sample.Seconds).ToArray();
+        var matching = recent.Where(sample => sample.TemplateId == templateId).ToArray();
+        if (matching.Length >= 3)
+            return new QuickCreationWorkEstimate(matching[matching.Length / 2].Seconds, "近期同风格同类任务的用时");
+        if (recent.Length > 0)
+            return new QuickCreationWorkEstimate(recent[recent.Length / 2].Seconds, "近期同类任务的用时，样本较少");
+        if (!film) return null;
+        var duration = Estimate(0, targetSeconds);
+        var range = trial ? duration.TrialMin : duration.GenerateMin;
+        return new QuickCreationWorkEstimate(range[1] * 60, "按成片目标和生成阶段估算，暂无历史用时");
+    }
 
     internal static QuickCreationDurationEstimate Estimate(long characters, int? selection)
     {

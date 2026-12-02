@@ -1,4 +1,4 @@
-using System.IO.Compression;
+using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Encodings.Web;
@@ -14,7 +14,7 @@ internal static class QuickCreationBrowserPlayback
         Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
     };
 
-    internal static byte[] Validate(DesignWorkspaceFile file, QuickCreationMedia metadata)
+    internal static byte[] Validate(DesignWorkspaceFile file, QuickCreationMedia metadata, string? aspect = null)
     {
         var bytes = Convert.FromBase64String(file.ContentBase64);
         if (bytes.Length != file.Size || !string.Equals(Convert.ToHexString(SHA256.HashData(bytes)), file.Sha256, StringComparison.OrdinalIgnoreCase))
@@ -24,8 +24,9 @@ internal static class QuickCreationBrowserPlayback
             using var document = JsonDocument.Parse(bytes);
             var root = document.RootElement;
             var duration = root.GetProperty("durationSec").GetDouble();
-            if (root.GetProperty("version").GetInt32() != 1 || root.GetProperty("width").GetInt32() != 1920
-                || root.GetProperty("height").GetInt32() != 1080 || root.GetProperty("fps").GetInt32() != 24
+            var (width, height) = QuickCreationAspect.Dimensions(aspect);
+            if (root.GetProperty("version").GetInt32() != 1 || root.GetProperty("width").GetInt32() != width
+                || root.GetProperty("height").GetInt32() != height || root.GetProperty("fps").GetInt32() != 24
                 || !double.IsFinite(duration) || duration <= 0 || Math.Abs(duration - metadata.DurationSec) > 0.05
                 || metadata.HasSubtitleFreePreview || metadata.CaptionsBurnedIn || metadata.Captions.Count == 0)
                 throw new InvalidOperationException("影片播放包时间轴与音轨摘要不一致");
@@ -54,24 +55,34 @@ internal static class QuickCreationBrowserPlayback
         }
     }
 
-    internal static string RenderSandbox(byte[] bundle)
+    internal static string RenderSandbox(byte[] bundle, string? cover = null, bool captureOnly = false, bool useSelectedCover = false)
     {
         using var document = JsonDocument.Parse(bundle);
         // JSON is inert inside the HTML script element. Escape each less-than sign to
         // prevent supplied captions from ending the element or inserting markup.
         var data = JsonSerializer.Serialize(document.RootElement, CompactJsonOptions)
             .Replace("<", "\\u003c", StringComparison.Ordinal);
-        return Sandbox.Replace("__MAP_FILM_DATA__", data, StringComparison.Ordinal);
+        var coverAttribute = cover?.StartsWith("data:image/webp;base64,", StringComparison.Ordinal) == true
+            ? $"src=\"{HtmlEncoder.Default.Encode(cover)}\"" : "hidden";
+        return Sandbox.Replace("__MAP_FILM_COVER__", coverAttribute, StringComparison.Ordinal)
+            .Replace("__MAP_CAPTURE_ONLY__", captureOnly ? "true" : "false", StringComparison.Ordinal)
+            .Replace("__MAP_USE_SELECTED_COVER__", useSelectedCover ? "true" : "false", StringComparison.Ordinal)
+            .Replace("__MAP_FILM_DATA__", data, StringComparison.Ordinal);
     }
 
-    internal static string RenderScenePreview(byte[] source) =>
-        ScenePreview.Replace("__MAP_SCENE__", Convert.ToBase64String(source), StringComparison.Ordinal);
+    internal static string RenderScenePreview(byte[] source, string? aspect = null)
+    {
+        var (width, height) = QuickCreationAspect.Dimensions(aspect);
+        return ScenePreview.Replace("__MAP_WIDTH__", width.ToString(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal)
+            .Replace("__MAP_HEIGHT__", height.ToString(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal)
+            .Replace("__MAP_SCENE__", Convert.ToBase64String(source), StringComparison.Ordinal);
+    }
 
     private const string ScenePreview = """
         <!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
         <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' blob:; style-src 'unsafe-inline'; img-src data: blob:; font-src data: blob:; connect-src 'none'; form-action 'none'; base-uri 'none'">
         <style>html,body{margin:0;background:#18191b;color:#fff}canvas{display:block;width:100%;height:auto}p{position:absolute;inset:auto .5em .5em;margin:0;font:13px system-ui}</style></head>
-        <body><canvas width="1920" height="1080" aria-label="当前生成画面"></canvas><p role="status"></p>
+        <body><canvas width="__MAP_WIDTH__" height="__MAP_HEIGHT__" aria-label="当前生成画面"></canvas><p role="status"></p>
         <script type="module">
         const bytes=Uint8Array.from(atob('__MAP_SCENE__'),character=>character.charCodeAt(0));
         const url=URL.createObjectURL(new Blob([bytes],{type:'text/javascript'}));
@@ -86,26 +97,47 @@ internal static class QuickCreationBrowserPlayback
         </script></body></html>
         """;
 
-    internal static byte[] BuildPublishedZip(string title, byte[] bundle)
+    private const string HostedPlayerFramePrefix = "<iframe title=\"影片\" sandbox=\"allow-scripts\" srcdoc=\"";
+    private const string HostedPlayerDataPrefix = "<script type=\"application/json\" id=\"film\">";
+
+    internal static string RefreshHostedPlayer(string html, string? cover)
+    {
+        // A retained site can carry the old player forever. Replace only the inner
+        // shell of a recognized generated player, preserving the saved film and outer site.
+        var frame = html.IndexOf(HostedPlayerFramePrefix, StringComparison.Ordinal);
+        if (frame < 0) return html;
+        var attributeStart = frame + HostedPlayerFramePrefix.Length;
+        var attributeEnd = html.IndexOf('"', attributeStart);
+        if (attributeEnd < 0) return html;
+        var player = WebUtility.HtmlDecode(html[attributeStart..attributeEnd]);
+        var data = player.IndexOf(HostedPlayerDataPrefix, StringComparison.Ordinal);
+        if (data < 0) return html;
+        var dataStart = data + HostedPlayerDataPrefix.Length;
+        var dataEnd = player.IndexOf("</script>", dataStart, StringComparison.Ordinal);
+        if (dataEnd < 0) return html;
+        try
+        {
+            using var bundle = JsonDocument.Parse(player[dataStart..dataEnd]);
+            var root = bundle.RootElement;
+            if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("version", out var version) || version.ValueKind != JsonValueKind.Number || !version.TryGetInt32(out var number) || number != 1
+                || !root.TryGetProperty("scenes", out var scenes) || scenes.ValueKind != JsonValueKind.Array
+                || !root.TryGetProperty("aac", out var aac) || aac.ValueKind != JsonValueKind.String
+                || !root.TryGetProperty("opus", out var opus) || opus.ValueKind != JsonValueKind.String)
+                return html;
+            var shell = HtmlEncoder.Default.Encode(RenderSandbox(Encoding.UTF8.GetBytes(root.GetRawText()), cover));
+            return string.Concat(html.AsSpan(0, attributeStart), shell.AsSpan(), html.AsSpan(attributeEnd));
+        }
+        catch (JsonException) { return html; }
+    }
+
+    internal static byte[] BuildHostedHtml(string title, byte[] bundle)
     {
         var shell = RenderSandbox(bundle);
         // 发布包只有沙箱外壳入口，避免同源直接访问画面模块入口。
         var index = "<!doctype html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
             + $"<title>{HtmlEncoder.Default.Encode(title)}</title><style>html,body,iframe{{margin:0;width:100%;height:100%;border:0;background:#131416}}</style></head>"
-            + $"<body><iframe title=\"影片\" sandbox=\"allow-scripts\" srcdoc=\"{HtmlEncoder.Default.Encode(shell)}\" allowfullscreen></iframe></body></html>";
-        using var stream = new MemoryStream();
-        using (var zip = new ZipArchive(stream, ZipArchiveMode.Create, leaveOpen: true))
-        {
-            WriteEntry(zip, "index.html", index);
-
-        }
-        return stream.ToArray();
-    }
-
-    private static void WriteEntry(ZipArchive archive, string name, string content)
-    {
-        using var entry = archive.CreateEntry(name, CompressionLevel.Fastest).Open();
-        entry.Write(Encoding.UTF8.GetBytes(content));
+            + $"<body>{HostedPlayerFramePrefix}{HtmlEncoder.Default.Encode(shell)}\" allowfullscreen></iframe></body></html>";
+        return Encoding.UTF8.GetBytes(index);
     }
 
     private const string Sandbox = """
@@ -113,40 +145,95 @@ internal static class QuickCreationBrowserPlayback
         <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' blob:; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data: blob:; connect-src 'none'; form-action 'none'; base-uri 'none'">
         <meta name="viewport" content="width=device-width, initial-scale=1"><title>影片播放器</title>
         <style>
-        html{color-scheme:dark;background:#131416;color:#fff}
+        html{color-scheme:dark;background:transparent;color:#fff}
         body{font:14px system-ui;margin:0}
-        main{display:grid;grid-template-rows:minmax(0,1fr) auto auto;height:100dvh;margin:auto;max-width:1200px}
-        figure{min-height:0;margin:0;position:relative}
-        canvas{display:block;width:100%;height:100%;object-fit:contain}
-        figcaption{position:absolute;bottom:5%;left:8%;right:8%;text-align:center;white-space:pre-line}
+        main{height:100dvh;margin:auto;display:grid;grid-template-rows:minmax(0,1fr) auto;place-items:center}
+        figure{width:min(100%,calc(100dvh * 16 / 9));aspect-ratio:16/9;min-height:0;margin:0;position:relative;isolation:isolate;background:transparent}
+        figure.portrait{width:min(100%,calc(100dvh * 9 / 16));aspect-ratio:9/16}
+        figure:fullscreen,figure.portrait:fullscreen{width:100%;height:100%;max-height:none}
+        @media(max-width:640px){main{align-items:start}}
+        canvas,#film-cover{display:block;width:100%;height:100%;object-fit:contain}
+        #film-cover{position:absolute;inset:0;pointer-events:none}
+        [hidden]{display:none!important}
+        figcaption{position:absolute;bottom:12%;left:8%;right:8%;text-align:center;white-space:pre-line;pointer-events:none}
+        figure:has(.controls:not([hidden])) figcaption{bottom:max(12%,4.5rem)}
         figcaption span{background:#171819e6;padding:.3em .65em;border-radius:.4em}
-        .controls{display:flex;align-items:center;gap:.5rem;padding:.55rem}
-        audio{flex:1;min-width:0}
-        button{padding:.35rem .55rem;white-space:nowrap;cursor:pointer}
-        #play-film{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);min-height:44px;padding:.55rem 1.15rem;border:1px solid #ffffff70;border-radius:999px;background:#131416eb;color:#fff;font:600 16px system-ui}
-        #play-film svg{width:16px;height:16px;vertical-align:-2px;margin-right:.4rem}
+        button{background:transparent;border:0;color:inherit;cursor:pointer;border-radius:6px}
+        button:focus-visible,input:focus-visible{outline:2px solid #fff;outline-offset:1px}
+        #play-film{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);display:grid;place-items:center;width:56px;height:56px;border:1px solid #ffffff70;border-radius:50%;background:#131416eb}
+        #play-film svg{width:24px;height:24px}
+        #cover-duration{position:absolute;right:1rem;bottom:1rem;padding:.3rem .6rem;border-radius:6px;background:#131416eb}
+        .controls{position:absolute;inset:auto 0 0;padding:.5rem .85rem .25rem;background:linear-gradient(transparent,#131416ed);transition:opacity .16s}
+        .playing:not(:hover):not(:has(:focus-visible)) .controls{opacity:0;pointer-events:none}
+        @media(hover:none){.playing .controls{opacity:1!important;pointer-events:auto!important}}
+        .controls input{display:block;width:100%;margin:.25rem 0;accent-color:#fff}
+        .control-row{display:flex;align-items:center;gap:.45rem;min-height:44px}
+        .control-row button{min-height:44px;min-width:36px;padding:0 .25rem}
+        @media(max-width:360px){.control-row{gap:.15rem;font-size:12px}.control-row button{min-width:32px}}
+        .control-row button:disabled{opacity:.4;cursor:default}
+        .control-row button:hover,.control-row button[aria-pressed="true"]{background:#ffffff24}
+        #elapsed{margin-right:auto;font-variant-numeric:tabular-nums}
         #status{margin:0}
         #status:not(:empty){padding:0 .6rem .55rem}
         </style></head>
-        <body><main><figure><canvas aria-label="影片画面"></canvas><figcaption><span hidden></span></figcaption>
-        <button id="play-film" type="button"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 4v16l14-8z"></path></svg><span>播放</span></button></figure>
-        <div class="controls"><audio controls preload="metadata" aria-label="影片播放"></audio><button id="caption-toggle" type="button" aria-pressed="true">字幕</button></div>
+        <body><main><figure tabindex="0" aria-label="播放画面" aria-keyshortcuts="Space">
+        <canvas aria-label="影片画面"></canvas><img id="film-cover" alt="影片封面" __MAP_FILM_COVER__>
+        <figcaption><span hidden></span></figcaption>
+        <button id="play-film" type="button" aria-label="播放"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 4v16l14-8z"></path></svg></button>
+        <span id="cover-duration"></span>
+        <div class="controls" hidden>
+          <input type="range" aria-label="播放进度" min="0" step="0.05" value="0">
+          <div class="control-row">
+            <button id="previous-scene" type="button" aria-label="上一幕">|◀</button>
+            <button id="playback-toggle" type="button" aria-label="播放">▶</button>
+            <button id="next-scene" type="button" aria-label="下一幕">▶|</button>
+            <span id="elapsed"></span>
+            <button id="caption-toggle" type="button" aria-pressed="true">字幕</button>
+            <button id="mute-toggle" type="button" aria-label="静音" aria-pressed="false">声音</button>
+            <button id="fullscreen-toggle" type="button">全屏</button>
+          </div>
+        </div><audio preload="metadata" aria-label="影片播放"></audio></figure>
         <p id="status" role="status"></p></main><script type="application/json" id="film">__MAP_FILM_DATA__</script>
         <script type="module">
         const film=JSON.parse(document.querySelector('#film').textContent);
+        const captureOnly=__MAP_CAPTURE_ONLY__;
+        const useSelectedCover=__MAP_USE_SELECTED_COVER__;
         const canvas=document.querySelector('canvas'); canvas.width=film.width; canvas.height=film.height;
         const audio=document.querySelector('audio');
         const status=document.querySelector('#status');
         const caption=document.querySelector('figcaption span');
         const toggle=document.querySelector('#caption-toggle');
         const play=document.querySelector('#play-film');
-        const playLabel=play.querySelector('span');
+        const picture=document.querySelector('figure');
+        picture.classList.toggle('portrait',film.height>film.width);
+        const cover=document.querySelector('#film-cover');
+        const coverDuration=document.querySelector('#cover-duration');
+        const controls=document.querySelector('.controls');
+        const playback=document.querySelector('#playback-toggle');
+        const previous=document.querySelector('#previous-scene');
+        const next=document.querySelector('#next-scene');
+        const seek=controls.querySelector('input');
+        const elapsed=document.querySelector('#elapsed');
+        const mute=document.querySelector('#mute-toggle');
+        const fullscreen=document.querySelector('#fullscreen-toggle');
+        if(!document.fullscreenEnabled)fullscreen.hidden=true;
+        cover.addEventListener('error',()=>{cover.removeAttribute('src');cover.hidden=true;paint();});
+        const selectedCoverReady=useSelectedCover&&cover.hasAttribute('src')
+          ?cover.decode().then(()=>true,()=>false):Promise.resolve(false);
         const aac=audio.canPlayType('audio/mp4; codecs="mp4a.40.2"');
         audio.src=aac?'data:audio/mp4;base64,'+film.aac:'data:audio/webm;base64,'+film.opus;
-        let showCaptions=true, raf=0, rendering=false, asked=false, activeScene=-1, duration=film.durationSec;
+        let showCaptions=film.defaultCaptions!==false, raf=0, rendering=false, asked=captureOnly, started=false, needsPaint=false, activeScene=-1;
+        toggle.setAttribute('aria-pressed',String(showCaptions));
+        let previewFrame=Promise.resolve();
+        const duration=film.durationSec;
+        const clock=value=>{const s=Math.max(0,Math.floor(value));return Math.floor(s/60)+':'+String(s%60).padStart(2,'0');};
+        seek.max=String(duration);
+        const durationLabel=clock(Math.round(duration));
+        coverDuration.textContent=durationLabel;
         const modules=new Map();
         const end=film.scenes.map((s,i)=>i===0?s.durationSec:0);
         for(let i=1;i<end.length;i++)end[i]=end[i-1]+film.scenes[i].durationSec;
+        const sceneAt=time=>{const index=end.findIndex(value=>time<value);return index<0?end.length-1:index;};
         async function getScene(i){
           if(!modules.has(i)){
             const code=Uint8Array.from(atob(film.scenes[i].code),v=>v.charCodeAt(0));
@@ -156,7 +243,7 @@ internal static class QuickCreationBrowserPlayback
           return modules.get(i);
         }
         async function draw(time,subtitles){
-          const t=Math.max(0,Math.min(time,duration));let i=end.findIndex(value=>t<value);if(i<0)i=end.length-1;
+          const t=Math.max(0,Math.min(time,duration));const i=sceneAt(t);
           const module=await getScene(i);
           if(activeScene!==i){await module.prepare(canvas);activeScene=i;}
           const local=t-(i?end[i-1]:0);
@@ -168,43 +255,86 @@ internal static class QuickCreationBrowserPlayback
             else if(j===0)frameTime=anchors[0].source;
             else {const a=anchors[j-1],b=anchors[j];frameTime=a.source+(b.source-a.source)*(local-a.at)/(b.at-a.at);}
           }
-          await module.renderFrame(canvas,frameTime);
+          const opening=i===0&&t<(film.openingHoldSeconds??0);
+          if(opening&&await selectedCoverReady)canvas.getContext('2d').drawImage(cover,0,0,canvas.width,canvas.height);
+          else await module.renderFrame(canvas,opening?0:frameTime);
           const cue=subtitles?film.captions.find(item=>item.fromSec<=t&&t<item.toSec):null;
           caption.hidden=!cue;caption.textContent=cue?.text??'';
         }
         async function paint(){
-          if(rendering||asked)return;
+          if(asked)return;
+          if(rendering){needsPaint=true;return;}
           rendering=true;
-          try{await draw(audio.currentTime,showCaptions);}catch{status.textContent='这一幕暂时无法显示';audio.pause();}
-          finally{rendering=false;if(!audio.paused&&!asked)raf=requestAnimationFrame(paint);}
+          try{
+            if(started||cover.hidden){
+              previewFrame=draw(started?audio.currentTime:film.openingCover?0:Math.min(1.5,end[0]*0.6),started&&showCaptions);
+              await previewFrame;
+            }
+          }catch{status.textContent='这一幕暂时无法显示';audio.pause();}
+          finally{
+            rendering=false;
+            if(!asked&&(needsPaint||!audio.paused)){needsPaint=false;cancelAnimationFrame(raf);raf=requestAnimationFrame(paint);}
+          }
         }
-        play.onclick=async()=>{
+        async function togglePlayback(){
+          if(asked)return;
+          if(!audio.paused){audio.pause();return;}
           try{status.textContent='';if(audio.ended)audio.currentTime=0;await audio.play();}
           catch{if(!audio.error)status.textContent='暂时无法播放，请再试一次';}
-        };
-        function updatePlayButton(){
-          play.hidden=asked||!audio.paused;
-          playLabel.textContent=audio.ended?'重播':'播放';
         }
-        audio.addEventListener('play',()=>{updatePlayButton();cancelAnimationFrame(raf);paint();});
-        audio.addEventListener('pause',()=>{updatePlayButton();cancelAnimationFrame(raf);});
-        audio.addEventListener('ended',updatePlayButton);
-        audio.addEventListener('seeked',()=>{updatePlayButton();paint();});
+        const playFromPicture=()=>{picture.focus({preventScroll:true});void togglePlayback();};
+        play.onclick=playFromPicture;
+        canvas.onclick=playFromPicture;
+        playback.onclick=()=>void togglePlayback();
+        document.addEventListener('keydown',event=>{
+          if(event.code!=='Space'||event.defaultPrevented||event.repeat||event.altKey||event.ctrlKey||event.metaKey||event.shiftKey
+            ||event.target.closest?.('button,input,textarea,select,audio,[contenteditable]'))return;
+          event.preventDefault();void togglePlayback();
+        });
+        function updateControls(){
+          play.hidden=asked||started;
+          cover.hidden=asked||started||!cover.hasAttribute('src');
+          coverDuration.hidden=asked||started;
+          controls.hidden=asked||!started;
+          picture.classList.toggle('playing',!audio.paused);
+          const current=sceneAt(audio.currentTime);
+          previous.disabled=current===0;
+          next.disabled=current===end.length-1;
+          playback.textContent=audio.paused?'▶':'❚❚';
+          playback.setAttribute('aria-label',audio.ended?'重播':audio.paused?'播放':'暂停');
+          seek.value=String(audio.currentTime);
+          seek.setAttribute('aria-valuetext',clock(audio.currentTime));
+          elapsed.textContent=(audio.ended?durationLabel:clock(audio.currentTime))+' / '+durationLabel;
+        }
+        audio.addEventListener('play',()=>{started=true;updateControls();cancelAnimationFrame(raf);paint();});
+        audio.addEventListener('pause',()=>{updateControls();cancelAnimationFrame(raf);});
+        audio.addEventListener('ended',updateControls);
+        audio.addEventListener('timeupdate',updateControls);
+        audio.addEventListener('seeked',()=>{updateControls();paint();});
         audio.addEventListener('error',()=>{status.textContent='配音暂时无法播放';});
+        seek.oninput=()=>{audio.currentTime=Number(seek.value);};
+        previous.onclick=()=>{audio.currentTime=end[sceneAt(audio.currentTime)-2]??0;};
+        next.onclick=()=>{audio.currentTime=end[sceneAt(audio.currentTime)];};
         toggle.onclick=()=>{showCaptions=!showCaptions;toggle.setAttribute('aria-pressed',String(showCaptions));paint();};
+        mute.onclick=()=>{
+          audio.muted=!audio.muted;
+          mute.setAttribute('aria-pressed',String(audio.muted));
+          mute.setAttribute('aria-label',audio.muted?'取消静音':'静音');
+        };
+        fullscreen.onclick=()=>{void (document.fullscreenElement?document.exitFullscreen():picture.requestFullscreen()).catch(()=>{});};
         let frames=Promise.resolve();
         window.addEventListener('message',event=>{
           const req=event.data;
           if(event.source!==parent||!req||req.type!=='map-film-frame'||typeof req.id!=='string'||!Number.isFinite(req.time))return;
           const reply=(msg,transfer=[])=>parent.postMessage({id:req.id,...msg},'*',transfer);
-          asked=true;audio.pause();cancelAnimationFrame(raf);
+          asked=true;audio.pause();cancelAnimationFrame(raf);updateControls();
           frames=frames.then(async()=>{
-            try{await draw(req.time,false);const bitmap=await createImageBitmap(canvas);const caption=film.captions.find(item=>item.fromSec<=req.time&&req.time<item.toSec)?.text??'';reply({type:'map-film-bitmap',bitmap,caption},[bitmap]);}
+            try{await previewFrame.catch(()=>{});await draw(req.time,false);const bitmap=await createImageBitmap(canvas);const caption=film.defaultCaptions===false?'':film.captions.find(item=>item.fromSec<=req.time&&req.time<item.toSec)?.text??'';reply({type:'map-film-bitmap',bitmap,caption},[bitmap]);}
             catch{reply({type:'map-film-frame-error'});}
           });
         });
         window.parent.postMessage({type:'map-film-ready'},'*');
-        paint();
+        updateControls();paint();
         </script></body></html>
         """;
 }
