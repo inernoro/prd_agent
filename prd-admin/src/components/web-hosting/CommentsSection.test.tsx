@@ -52,6 +52,24 @@ describe('review discussion', () => {
 
   beforeEach(() => { auth.isAuthenticated = true; auth.token = 'session'; });
 
+  it('renders Markdown in discussion threads and replies and preserves formatting in long previews', async () => {
+    const content = `**${'长文'.repeat(180)}**\n\n- [参考资料](https://example.com)\n- 核对记录`;
+    const reply = { ...original, id: 'reply-markdown', parentId: original.id,
+      content: '`状态`\n下一行\n\n<em>HTML 原文</em>' };
+    list.mockResolvedValue(response([{ ...original, content }, reply]));
+    await mount();
+
+    const message = container.querySelector('.review-message-body')!;
+    expect(message.querySelector('strong')?.textContent).toBe(`${'长文'.repeat(140)}…`);
+    await act(async () => button('展开全文').click());
+    expect(message.querySelector('strong')?.textContent).toBe('长文'.repeat(180));
+    expect(message.querySelector('ul a')?.getAttribute('href')).toBe('https://example.com');
+    const replyBody = container.querySelector('.review-replies .review-message-body')!;
+    expect(replyBody.querySelector('code + br')).not.toBeNull();
+    expect(replyBody.querySelector('em')).toBeNull();
+    expect(replyBody.textContent).toContain('<em>HTML 原文</em>');
+  });
+
   it('按站点的 AI 回复开关显示机器人，并保留批注导航按钮', async () => {
     const anchored = { ...original, anchor: { kind: 'text', text: '正文' } };
     list.mockResolvedValue({ success: true, data: { ...response([anchored]).data, aiReplyEnabled: true } });

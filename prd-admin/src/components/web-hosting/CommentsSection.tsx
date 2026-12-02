@@ -1,4 +1,4 @@
-import { annotationPreviewText } from './annotationPreviewText';
+import { HostedCommentMarkdown } from './HostedCommentMarkdown';
 import { Fragment, useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo, useId, type CSSProperties, type ReactNode } from 'react';
 import { MessageSquare, ArrowUp, Trash2, Lock, LogIn, MousePointer2, Link2, X, Check, RotateCcw, CornerDownRight, History, Eye, EyeOff, PanelRightClose, ChevronUp, ChevronDown, CircleAlert, Mic, MicOff, Paperclip, Bot } from 'lucide-react';
 import { MapSpinner, MapSectionLoader } from '../ui/VideoLoader';
@@ -768,7 +768,9 @@ export default function CommentsSection(props: Props) {
         </div> : otherVersions ? <div className="review-composer-unavailable"><History size={19} /><p>回到对应版本，继续那里的讨论。</p><button type="button" className="review-pick-action" onClick={() => setOtherVersions(false)}>返回本版发表评论</button></div> : <>
           {draftAnchor ? <div className="review-composer-anchor"><Link2 size={14} /><span><strong>{props.readerLayout ? '批注' : `已选中${draftAnchor.kind === 'text' ? '文字' : elementLabel(draftAnchor.tagName)}`}</strong><span>{props.readerLayout ? `「${draftAnchor.text || '无文字元素'}」` : draftAnchor.text || '无文字元素'}</span></span>
             <button type="button" aria-label="取消位置绑定" disabled={submitting} onClick={() => annotations?.clearDraft()}><X size={14} /></button></div>
-            : replyTarget ? <div className="review-composer-anchor"><CornerDownRight size={14} /><span><strong>回复 {replyTarget.authorName}</strong><span>{props.readerLayout ? `「${annotationPreviewText(replyTarget.content, 22)}」` : replyTarget.content}</span></span><button type="button" aria-label="取消回复" disabled={submitting} onClick={() => setReplyTo(null)}><X size={14} /></button></div>
+            : replyTarget ? <div className="review-composer-anchor"><CornerDownRight size={14} /><span><strong>回复 {replyTarget.authorName}</strong><span>
+              {props.readerLayout && '「'}<HostedCommentMarkdown content={replyTarget.content} previewLength={props.readerLayout ? 22 : undefined} inline />{props.readerLayout && '」'}
+            </span></span><button type="button" aria-label="取消回复" disabled={submitting} onClick={() => setReplyTo(null)}><X size={14} /></button></div>
             : null}
           {replyDeleted && replyTo ? <div className="review-composer-error" role="alert">
             <CircleAlert size={14} /><span>原讨论已删除，草稿已保留。</span>
@@ -882,7 +884,8 @@ function CommentMessage({ comment, busy, confirming, onDelete, onFile, children,
         {busy ? <MapSpinner size={13} /> : confirming ? <span>确认删除</span> : <Trash2 size={13} />}</button>}
     </div>
     {children}
-    {comment.content && <p className={`review-message-body${long && !expanded ? ' is-collapsed' : ''}`} style={{ overflowWrap: 'anywhere' }}>{expanded ? comment.content : annotationPreviewText(comment.content, limit)}</p>}
+    {comment.content && <HostedCommentMarkdown content={comment.content} previewLength={expanded ? undefined : limit}
+      className={`review-message-body${long && !expanded ? ' is-collapsed' : ''}`} />}
     {!!comment.attachments?.length && <ul className="review-comment-files" aria-label="评论附件">
       {comment.attachments.map((file, index) => <li key={index}><button type="button" title={file.name} onClick={() => onFile(comment.id, file)}>
         <Paperclip size={13} /><span>{file.name}</span>

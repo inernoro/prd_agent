@@ -81,9 +81,9 @@
   background: var(--annotation-pen-bg);
   color: var(--annotation-pen-ink);
 }
-.annotation-bubble-canvas[data-review-margin] .annotation-chat-bubble > p { margin-top: 5px; font-size: 13.5px; line-height: 1.6; color: var(--review-margin-secondary); }
-.annotation-bubble-canvas[data-review-margin] .annotation-chat-bubble.is-active > p { margin-top: 9px; font-size: 14px; line-height: 1.65; -webkit-line-clamp: 6; color: var(--review-margin-ink); }
-.annotation-bubble-canvas[data-review-margin] .annotation-chat-bubble > p.annotation-chat-full { display: block; max-height: min(300px, 36dvh); overflow-y: auto; touch-action: pan-y; }
+.annotation-bubble-canvas[data-review-margin] .annotation-chat-body { margin-top: 5px; font-size: 13.5px; line-height: 1.6; color: var(--review-margin-secondary); }
+.annotation-bubble-canvas[data-review-margin] .annotation-chat-bubble.is-active > .annotation-chat-body { margin-top: 9px; font-size: 14px; line-height: 1.65; max-height: 6lh; color: var(--review-margin-ink); }
+.annotation-bubble-canvas[data-review-margin] .annotation-chat-bubble.is-active > .annotation-chat-full { max-height: min(300px, 36dvh); overflow-y: auto; touch-action: pan-y; }
 .annotation-bubble-canvas[data-review-margin] .annotation-chat-controls button { color: var(--review-margin-muted); }
 .annotation-bubble-canvas[data-review-margin] .annotation-chat-actions {
   border-color: var(--review-margin-rule);
@@ -116,7 +116,7 @@
 }
 .annotation-chat-replies > button { justify-self: start; }
 .annotation-chat-reply { font-size: 12.5px; line-height: 1.6; overflow-wrap: anywhere; }
-.annotation-chat-reply p { margin: 2px 0 0; color: var(--review-margin-secondary); white-space: pre-wrap; }
+.annotation-chat-reply > .hosted-comment-markdown { margin: 2px 0 0; color: var(--review-margin-secondary); }
 .annotation-chat-reply-author { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; }
 .annotation-chat-editor { margin-top: 8px; }
 .annotation-chat-editor-target { display: flex; justify-content: space-between; color: var(--review-margin-secondary); font-size: 12px; margin-bottom: 4px; }
