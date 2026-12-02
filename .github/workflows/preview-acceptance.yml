@@ -54,9 +54,13 @@ on:
         required: false
         default: ''
       quick_creation_verify_report:
-        description: 在云端打开 V16 已归档报告并检查证据定位
+        description: 在云端打开 V17 已归档报告并检查证据定位
         type: boolean
         default: false
+      quick_creation_report_url:
+        description: V17 的 CDS 验收报告直达地址
+        required: false
+        default: ''
       perf_ref:
         description: '隔离性能回归的候选提交或 ref；留空跳过，不接受 URL'
         required: false
@@ -77,7 +81,7 @@ env:
 
 jobs:
   quick-creation-report:
-    name: V16 CDS 验收报告打开校验
+    name: V17 CDS 验收报告打开校验
     if: github.event_name == 'workflow_dispatch' && inputs.quick_creation_verify_report
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -97,12 +101,13 @@ jobs:
         env:
           CDS_HOST: https://cds.miduo.org
           AI_ACCESS_KEY: ${{ secrets.AI_ACCESS_KEY }}
+          QUICK_CREATION_REPORT_URL: ${{ inputs.quick_creation_report_url }}
         working-directory: e2e
         run: |
+          node -e 'const u=new URL(process.env.QUICK_CREATION_REPORT_URL); if (u.origin !== "https://cds.miduo.org" || u.pathname !== "/reports" || u.searchParams.get("project") !== "prd-agent" || !/^[0-9a-f]{32}$/.test(u.searchParams.get("report") || "")) throw Error("Invalid CDS report link")'
           export PWPATH="$(node -p 'require.resolve("playwright", { paths: [require.resolve("@playwright/test")] })')"
           node ../.claude/skills/create-visual-test-to-kb/scripts/verify-open.mjs \
-            'https://cds.miduo.org/reports?project=prd-agent&folder=2fc82d31fbc44a638c766e01ddf43054&report=48253c18807b4a57a4073bb36322be97' \
-            '快速创作 V16 存量播放与跨容器续做' 6
+            "$QUICK_CREATION_REPORT_URL" '快速创作 V17 竖屏与来源生成' 6
 
   performance-isolated:
     name: MAP Performance (Isolated)
