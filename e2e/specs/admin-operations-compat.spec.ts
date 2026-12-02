@@ -84,6 +84,8 @@ for (const { width, height, colorScheme } of [
     await expect(rows).toHaveCount(100);
     await rows.first().getByRole('button', { name: '吊销', exact: true }).click();
     await expect(page.getByRole('button', { name: '确认吊销' })).toBeVisible();
+    // 列表可能早于 Agent 第一次使用：不能断言“从未被使用”，后果始终写明。
+    await expect(page.getByRole('dialog', { name: /^吊销 / })).toContainText('上次读取列表时它还没被用过。正在用它的 Agent 会立刻断开。');
     await page.keyboard.press('Escape');
     await expect(page.getByRole('button', { name: '确认吊销' })).toBeHidden();
 

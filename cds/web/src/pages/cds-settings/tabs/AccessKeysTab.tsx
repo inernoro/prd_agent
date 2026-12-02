@@ -540,7 +540,7 @@ function KeyRow({ entry, rowId, open, fresh, totalProjects, revokeUnknown, revok
               <ConfirmAction
                 scopeKey={rowId}
                 title={`吊销 ${entry.label || entry.id}？`}
-                description={`${entry.lastUsedAt ? `${relativeTime(entry.lastUsedAt)}用过。正在用它的 Agent 会立刻断开。` : '它从未被使用过。'}吊销后不能恢复，记录会保留。`}
+                description={`${entry.lastUsedAt ? `${relativeTime(entry.lastUsedAt)}用过。` : '上次读取列表时它还没被用过。'}正在用它的 Agent 会立刻断开。吊销后不能恢复，记录会保留。`}
                 confirmLabel="确认吊销"
                 onConfirm={onRevoke}
                 disabled={revokeDisabled}
