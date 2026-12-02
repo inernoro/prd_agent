@@ -781,7 +781,10 @@ function DesignFullOverlay({ view, onClose, children }: { view: DesignFullView; 
   }, [view]);
   useEffect(() => {
     const escape = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.defaultPrevented || document.querySelector('[role="dialog"]')) return;
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      const dialogOpen = [...document.querySelectorAll('[role="dialog"]')]
+        .some(dialog => !dialog.closest('details:not([open])') && dialog.getClientRects().length > 0);
+      if (dialogOpen) return;
       onClose();
     };
     window.addEventListener('keydown', escape);
