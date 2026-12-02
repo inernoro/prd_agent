@@ -23,7 +23,7 @@ async function json(page, method, path, data) {
 }
 const screenshot = (page, name) => page.screenshot({ path: join(out, name + '.png'), animations: 'disabled' });
 async function openHosting(page) {
-  const link = page.getByRole('link', { name: '网页', exact: true }).filter({ visible: true }).first();
+  const link = page.getByRole('button', { name: '网页', exact: true }).filter({ visible: true }).first();
   await link.click();
   await expect(page).toHaveURL(/\/web-pages/);
 }
@@ -51,7 +51,7 @@ try {
   await expect(desktop.locator('[data-qc-ready=compose]')).toBeVisible();
   await expect(desktop.locator('.qc-landing-background')).toHaveCount(0);
   await chip.click();
-  await desktop.locator('[data-qc=output-popover]').getByRole('button', { name: '视频', exact: true }).click();
+  await desktop.locator('[data-qc=output-popover]').getByRole('radio', { name: '视频', exact: true }).click();
   await desktop.getByRole('radio', { name: /竖屏/ }).click();
   await expect(chip).toHaveAttribute('data-aspect', 'portrait');
   await expect.poll(async () => (await json(desktop, 'GET', '/api/quick-creation/preferences')).aspect).toBe('portrait');
@@ -61,7 +61,7 @@ try {
   const phone = await browser.newPage({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1,
     isMobile: true, hasTouch: true, colorScheme: 'light', storageState: state });
   await phone.goto(origin);
-  await phone.getByRole('button', { name: '登录 / 注册', exact: true }).isHidden();
+  await expect(phone.getByRole('button', { name: '登录 / 注册', exact: true })).toBeHidden();
   await phone.goto(origin + '/quick-creation-agent');
   await expect(phone.locator('[data-qc=output-chip]')).toHaveAttribute('data-aspect', 'portrait');
   await screenshot(phone, '02-phone-retrieves-portrait');
