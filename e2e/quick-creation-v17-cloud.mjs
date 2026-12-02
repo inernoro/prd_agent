@@ -5,7 +5,7 @@ import { chromium, expect as baseExpect } from '@playwright/test';
 const expect = baseExpect.configure({ timeout: 15_000 });
 
 const origin = 'https://quick-creation-readiness-codex-prd-agent.miduo.org';
-const { E2E_BASE_URL, E2E_USER, E2E_PASSWORD, E2E_EXPECTED_COMMIT, E2E_QC_EXISTING_WEB, E2E_QC_RETRY_FILM } = process.env;
+const { E2E_BASE_URL, E2E_USER, E2E_PASSWORD, E2E_EXPECTED_COMMIT, E2E_QC_EXISTING_WEB, E2E_QC_RETRY_FILM, E2E_QC_BRIEF } = process.env;
 const out = join(process.env.RUNNER_TEMP, 'dsn-1400e277-evidence');
 assert.equal(E2E_BASE_URL, origin);
 assert.match(E2E_EXPECTED_COMMIT ?? '', /^[a-f0-9]{40}$/);
@@ -101,7 +101,46 @@ try {
       checks.push({ case: 'A-63', site: E2E_QC_EXISTING_WEB, progress: await progress.textContent(), taskLink: href });
     }
   }
-  if (E2E_QC_RETRY_FILM) {
+  if (E2E_QC_BRIEF === 'true') {
+    const runId = E2E_QC_RETRY_FILM;
+    const run = await json(desktop, 'GET', '/api/quick-creation/runs/' + runId);
+    assert.equal(run.kind, 'web');
+    assert.equal(run.status, 'done');
+    const siteId = run.publish.siteId;
+    const site = await json(desktop, 'GET', '/api/web-pages/' + siteId);
+    const title = '架构决策记录 · V17 复核';
+    await desktop.goto(origin + '/quick-creation-agent?run=' + runId + '&from=web-pages');
+    const edit = desktop.locator('[data-qc=run-note-composer]');
+    await edit.getByRole('textbox').fill('把主标题改为「' + title + '」。保留其他内容与页面布局。');
+    const [submitted] = await Promise.all([
+      desktop.waitForResponse(response => response.url() === origin + '/api/web-pages/' + siteId + '/edits/runs'
+        && response.request().method() === 'POST'),
+      edit.getByRole('button', { name: '发送' }).click(),
+    ]);
+    assert.equal(submitted.status(), 202);
+    const editRun = (await submitted.json()).data;
+    assert.match(editRun.runId, /^[a-f0-9]{32}$/);
+    await expect(desktop.getByTestId('site-workbench')).toBeVisible({ timeout: 40_000 });
+    await screenshot(desktop, '06-web-edit-started-by-send');
+    checks.push({ case: 'A-60', sourceRun: runId, newDraftRun: editRun.runId, clickedOnce: true });
+    const base = '/api/web-pages/' + siteId + '/edits';
+    let editResult;
+    await expect.poll(async () => {
+      editResult = await json(desktop, 'GET', base + '/runs/' + editRun.runId);
+      if (['error', 'failed', 'cancelled'].includes(editResult.status)) throw Error('Website edit failed: ' + editResult.status);
+      return editResult.status;
+    }, { timeout: 21 * 60_000, intervals: [5000, 8000, 10000] }).toBe('done');
+    const drafts = await json(desktop, 'GET', base + '/revisions');
+    const draft = drafts.find(item => item.sourceRunId === editRun.runId);
+    assert.ok(draft && draft.status === 'draft', 'Hosted edit did not create a private draft revision');
+    const reviewed = await json(desktop, 'GET', base + '/revisions/' + draft.id + '/preview');
+    assert.ok(reviewed.html.includes(title), 'The new draft did not contain the requested title');
+    const current = await json(desktop, 'GET', '/api/web-pages/' + siteId);
+    assert.equal(current.publishedRevisionId, site.publishedRevisionId);
+    assert.equal(current.contentVersion, site.contentVersion);
+    await screenshot(desktop, '07-web-draft-retains-original');
+    checks.push({ case: 'A-60', draftId: draft.id, oldPublishedVersionPreserved: true, newTitlePresent: true });
+  } else if (E2E_QC_RETRY_FILM) {
     const path = '/quick-creation-agent?run=' + E2E_QC_RETRY_FILM + '&from=web-pages';
     await desktop.goto(origin + path);
     const run = await json(desktop, 'GET', '/api/quick-creation/runs/' + E2E_QC_RETRY_FILM);
