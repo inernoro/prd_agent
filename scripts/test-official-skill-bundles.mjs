@@ -99,6 +99,11 @@ assert(
   cvt.includes('acceptance-test-design') && cvt.includes('acceptance-scenario-orchestrator'),
   `下载 create-visual-test-to-kb 自动带上 2 个依赖（实际带上 ${cvt.length} 个：${cvt.join(', ')}）`,
 );
+const videoCheck = expand(['video-check']);
+assert(videoCheck.some((entry) => entry.key === 'create-visual-test-to-kb'),
+  '下载安装 video-check 同时获得标准视觉验收技能');
+assert(videoCheck.find((entry) => entry.key === 'video-check')?.files.some((file) => file.path === 'scripts/prepare_video.py'),
+  'video-check 包含录屏剪辑脚本');
 
 // ── 4. 真正解压一份到临时目录，验证「装完能不能用」──────────────────────
 console.log('[4] 模拟解压安装');

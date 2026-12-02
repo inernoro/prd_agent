@@ -109,7 +109,7 @@ python3 .claude/skills/cds/cli/cdscli.py deployment-run diagnose <runId>
 
 CI 的触发范围与步骤以 `.github/workflows/` 为准：当前 `ci.yml` 跑 main/develop push、对应 PR 或手动 dispatch；feature push 本身不会触发它。已有 PR 会自动触发时不要重复 dispatch；也不能为触发 CI 擅自创建 PR。详细判据见 [验证规则](.claude/rules/cds-first-verification.md)。
 
-**5.3 PR 授权**：默认开发交付为 commit + push；用户限定本地修改、只读或先审视时从其要求。只有明确要求“提 PR / 创建 PR”才创建；未经明确授权不得合并，默认 Ready、关闭自动合并。不得提交半成品或无关改动。
+**5.3 PR 授权**：默认开发交付为 commit + push。用户显式调用 [game-over](.claude/skills/game-over/SKILL.md)，即委托本任务创建或复用 PR、跟踪 CI 和评审、修复并在门禁通过后合并。其他任务仅在明确授权时创建 PR 或合并。用户限定本地修改、只读、先审视或暂缓合并时从其要求。新建 PR 使用 GitHub Ready 状态并关闭 GitHub 自动合并，由受托 Agent 复核当前提交后执行合并。提交仅包含本任务的可交付改动。
 
 **5.4 PR 描述**：使用 [.github/pull_request_template.md](.github/pull_request_template.md)，包含摘要、按端分组的改动 diff、测试、风险与已知边界；无适用内容写“无”，自动生成的简略描述也须补全。
 
