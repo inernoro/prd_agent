@@ -177,11 +177,20 @@ test('网页托管生成入口与 V10 手机输入框', async ({ page }, testInf
     await route.fulfill({ json: { success: true, data, error: null } });
   });
   await page.goto('/web-pages');
+  const workspace = page.locator('[data-tour-id="webpages-root"]');
+  const workspaceTabs = workspace.getByRole('group', { name: '工作区' });
+  await expect(workspace).toHaveAttribute('data-workspace-tab', 'library');
+  await workspaceTabs.getByRole('button', { name: /^分享/ }).click();
+  await expect(workspace).toHaveAttribute('data-workspace-tab', 'shares');
+  await workspaceTabs.getByRole('button', { name: '资产库', exact: true }).click();
+  await expect(workspace).toHaveAttribute('data-workspace-tab', 'library');
   const toolbar = page.locator('.web-hosting-toolbar-actions');
   await expect(toolbar.getByRole('button', { name: '合集', exact: true })).toHaveCount(0);
   await expect(toolbar.getByRole('button', { name: '上传网页', exact: true })).toBeVisible();
   await testInfo.attach('网页托管工具条', { body: await toolbar.screenshot(), contentType: 'image/png' });
-  await toolbar.getByRole('button', { name: '生成', exact: true }).click();
+  const desktopGenerate = toolbar.getByRole('button', { name: '生成', exact: true });
+  await expect(desktopGenerate, '视频小技巧的桌面生成按钮需要保留锚点').toHaveAttribute('data-tour-id', 'webpages-generate-primary');
+  await desktopGenerate.click();
   await expect(page.locator('[data-qc-ready=compose]')).toHaveAttribute('data-output', 'web');
   const landingBackground = page.locator('img.qc-landing-background');
   await expect(landingBackground).toHaveCount(0);
@@ -190,7 +199,9 @@ test('网页托管生成入口与 V10 手机输入框', async ({ page }, testInf
   await page.getByRole('button', { name: '返回网页托管', exact: true }).click();
 
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.getByRole('button', { name: '生成', exact: true }).click();
+  const mobileGenerate = page.getByRole('button', { name: '生成', exact: true });
+  await expect(mobileGenerate, '视频小技巧的手机生成按钮需要保留锚点').toHaveAttribute('data-tour-id', 'webpages-mobile-generate');
+  await mobileGenerate.click();
   await expect(page.locator('[data-qc-ready=compose]')).toHaveAttribute('data-output', 'web');
   await expect(landingBackground).toHaveCount(0);
   const tools = page.locator('[data-qc=composer-tools]');
