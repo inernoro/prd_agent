@@ -6,7 +6,8 @@ import { sampleQuickCreationNarration } from '@/services/real/quickCreation';
 import type { QcNarrationChoice, QcNarrationOptions, QcNarrationProfile } from './types';
 
 export function defaultNarration(options: QcNarrationOptions): QcNarrationChoice {
-  return { profileId: options.profileId, profileRevision: options.profileRevision, voiceId: options.defaultVoiceId, speed: 1 };
+  const voiceId = options.voices.find(voice => voice.recommended)?.id ?? options.defaultVoiceId;
+  return { profileId: options.profileId, profileRevision: options.profileRevision, voiceId, speed: 1 };
 }
 
 export function refreshNarrationChoice(options: QcNarrationOptions, choice: QcNarrationChoice): QcNarrationChoice {
@@ -26,6 +27,7 @@ export function NarrationSettings({ options, value, onChange, disabled }: {
   const [sample, setSample] = useState<string>();
   const [error, setError] = useState<string>();
   const profiles = options.profiles ?? [options];
+  const voiceCount = profiles.reduce((count, profile) => count + profile.voices.length, 0);
   const activeProfile = profiles.find(profile => profile.profileId === value.profileId);
   const currentVoice = activeProfile?.voices.find(voice => voice.id === value.voiceId);
   const voiceKey = (profileId: string, voiceId: string) => JSON.stringify([profileId, voiceId]);
@@ -64,7 +66,7 @@ export function NarrationSettings({ options, value, onChange, disabled }: {
     <legend className="mb-2 text-[12.5px] text-token-muted">配音</legend>
     <div className="flex items-end gap-2">
       <label className="min-w-0 flex-1 text-xs text-token-secondary">
-        音色
+        音色 <span className="text-token-muted">· {voiceCount} 种可选</span>
         <select className="mt-1 block h-9 w-full rounded-md border border-token-subtle bg-[var(--bg-input)] px-2 text-token-primary"
           value={selectedKey} onChange={event => selectVoice(event.target.value)}>
           {!currentVoice && <option value={selectedKey} disabled>原音色暂不可用，请选择一个音色</option>}
