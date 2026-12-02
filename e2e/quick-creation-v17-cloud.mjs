@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { chromium, expect as baseExpect } from '@playwright/test';
@@ -20,9 +21,10 @@ let headers;
 let initialAspect;
 let failed;
 async function json(page, method, path, data) {
-  const response = await page.request.fetch(origin + path, { method, headers, data });
-  assert.ok(response.ok(), `${method} ${path} returned ${response.status()}`);
+  const actionHeaders = data == null ? headers : { ...headers, 'Idempotency-Key': randomUUID() };
+  const response = await page.request.fetch(origin + path, { method, headers: actionHeaders, data });
   const body = await response.json();
+  assert.ok(response.ok(), `${method} ${path} returned ${response.status()} ${body?.error?.code ?? ''}`);
   return body.data ?? body;
 }
 async function screenshot(page, name, caption, locator, mobileStage) {
