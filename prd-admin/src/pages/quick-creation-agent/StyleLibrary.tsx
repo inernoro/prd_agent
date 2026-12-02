@@ -66,6 +66,38 @@ function CategoryRow({ categories, counts, total, value, onChange }: {
   );
 }
 
+export function CompactStyleBrowser({ templates, categories, selectedId, onSelect, searchId }: {
+  templates: QcTemplate[];
+  categories: QcTemplateCategory[];
+  selectedId?: string;
+  onSelect: (id: string) => void;
+  searchId: string;
+}) {
+  const f = useStyleFilter(templates, categories);
+  return <div className="flex min-h-0 flex-1 flex-col">
+    <div className="flex items-center gap-1.5"><SearchBox id={searchId} value={f.query} onChange={f.setQuery} /></div>
+    <div className="mt-2"><CategoryRow categories={categories} counts={f.counts} total={templates.length} value={f.category} onChange={f.setCategory} /></div>
+    <div role="radiogroup" aria-label="选择风格" className="mt-1.5 grid min-h-0 flex-1 grid-cols-2 content-start gap-1 overflow-y-auto pr-0.5" style={{ overscrollBehavior: 'contain' }}>
+      {f.list.map(t => {
+        const on = t.id === selectedId;
+        return (
+          <button key={t.id} type="button" role="radio" aria-checked={on} data-style={t.id}
+            onClick={() => onSelect(t.id)}
+            className={cn('flex min-w-0 items-center gap-2 rounded-lg p-1.5 text-left max-md:min-h-11', on ? 'bg-[var(--selection-bg)]' : 'hover-bg-soft')}>
+            <span className="w-14 shrink-0 overflow-hidden rounded-[5px]"><StyleFrame template={{ ...t, frame: undefined }} /></span>
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-[12.5px] font-medium text-token-primary">{t.name}</span>
+              <span className="block truncate text-[11px] text-token-muted">{f.catName.get(t.categoryId)}</span>
+            </span>
+            {on && <Check size={13} className="shrink-0 text-[color:var(--accent-primary)]" aria-hidden />}
+          </button>
+        );
+      })}
+      {!f.list.length && <div className="col-span-2 p-4 text-center text-[12.5px] text-token-muted">没有匹配的风格，换个词或选「全部」</div>}
+    </div>
+  </div>;
+}
+
 /** 输入框里的风格按钮 + 就地弹出的选择面板 */
 export function StylePickerChip({ templates, categories, selected, onSelect, onBrowse, outputLabel, outputControl, durationControl }: {
   templates: QcTemplate[];
@@ -78,7 +110,6 @@ export function StylePickerChip({ templates, categories, selected, onSelect, onB
   durationControl?: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
-  const f = useStyleFilter(templates, categories);
   return (
     <Popover.Root open={open} onOpenChange={setOpen}>
       <Popover.Trigger asChild>
@@ -99,26 +130,8 @@ export function StylePickerChip({ templates, categories, selected, onSelect, onB
           </div>
           {outputControl && <div className="pb-2">{outputControl}</div>}
           {durationControl && <div className="mb-2 border-b border-token-subtle pb-2">{durationControl}</div>}
-          <div className="flex items-center gap-1.5"><SearchBox id="qc-style-search-pop" value={f.query} onChange={f.setQuery} /></div>
-          <div className="mt-2"><CategoryRow categories={categories} counts={f.counts} total={templates.length} value={f.category} onChange={f.setCategory} /></div>
-          <div role="radiogroup" aria-label="选择风格" className="mt-1.5 grid min-h-0 flex-1 grid-cols-2 content-start gap-1 overflow-y-auto pr-0.5" style={{ overscrollBehavior: 'contain' }}>
-            {f.list.map(t => {
-              const on = t.id === selected?.id;
-              return (
-                <button key={t.id} type="button" role="radio" aria-checked={on} data-style={t.id}
-                  onClick={() => { onSelect(t.id); setOpen(false); }}
-                  className={cn('flex min-w-0 items-center gap-2 rounded-lg p-1.5 text-left max-md:min-h-11', on ? 'bg-[var(--selection-bg)]' : 'hover-bg-soft')}>
-                  <span className="w-14 shrink-0 overflow-hidden rounded-[5px]"><StyleFrame template={{ ...t, frame: undefined }} /></span>
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate text-[12.5px] font-medium text-token-primary">{t.name}</span>
-                    <span className="block truncate text-[11px] text-token-muted">{f.catName.get(t.categoryId)}</span>
-                  </span>
-                  {on && <Check size={13} className="shrink-0 text-[color:var(--accent-primary)]" aria-hidden />}
-                </button>
-              );
-            })}
-            {!f.list.length && <div className="col-span-2 p-4 text-center text-[12.5px] text-token-muted">没有匹配的风格，换个词或选「全部」</div>}
-          </div>
+          <CompactStyleBrowser templates={templates} categories={categories} selectedId={selected?.id} searchId="qc-style-search-pop"
+            onSelect={id => { onSelect(id); setOpen(false); }} />
           <button type="button" onClick={() => { setOpen(false); onBrowse(); }}
             className="mt-2 inline-flex h-8 items-center justify-center gap-1.5 rounded-lg border-t border-token-subtle pt-1 text-[12px] text-token-secondary hover:text-token-primary max-md:h-11">
             <PanelRight size={13} aria-hidden />看大图和样片说明

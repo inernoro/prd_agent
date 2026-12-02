@@ -1,0 +1,4 @@
+/* 播放控制在预览画布外，库的演示面板与光标画面分开。 */
+html[data-agent-build-run] .agent-build-hud {
+  display: none;
+}

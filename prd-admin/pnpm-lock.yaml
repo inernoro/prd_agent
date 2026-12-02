@@ -26,6 +26,9 @@ importers:
       '@lexical/utils':
         specifier: ^0.39.0
         version: 0.39.0
+      '@magnoscg/agent-build':
+        specifier: 1.0.6
+        version: 1.0.6
       '@radix-ui/react-dialog':
         specifier: ^1.1.6
         version: 1.1.15(@types/react-dom@18.3.7(@types/react@18.3.27))(@types/react@18.3.27)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
@@ -862,6 +865,9 @@ packages:
     resolution: {integrity: sha512-peBrzIDoRWeyX9XTilKVdeJua6A+RZ24CG7lgGLEhmNSGCqpj9FqlC1Wtrul4wTSh85KlDeI1Nq30gnyeNKWYA==}
     peerDependencies:
       yjs: '>=13.5.22'
+
+  '@magnoscg/agent-build@1.0.6':
+    resolution: {integrity: sha512-aiPtRbWeePfqqU2DH0J3rCf1pN5Dp04iMcIUbVJEwEotkcXXhQSfyZsKgQqB4LXUmmJa9zl5MSKg6P21upK66g==}
 
   '@mermaid-js/parser@1.1.0':
     resolution: {integrity: sha512-gxK9ZX2+Fex5zu8LhRQoMeMPEHbc73UKZ0FQ54YrQtUxE1VVhMwzeNtKRPAu5aXks4FasbMe4xB4bWrmq6Jlxw==}
@@ -4728,6 +4734,8 @@ snapshots:
       '@lexical/selection': 0.39.0
       lexical: 0.39.0
       yjs: 13.6.29
+
+  '@magnoscg/agent-build@1.0.6': {}
 
   '@mermaid-js/parser@1.1.0':
     dependencies:

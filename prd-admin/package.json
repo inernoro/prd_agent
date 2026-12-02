@@ -32,6 +32,7 @@
     "@dnd-kit/utilities": "^3.2.2",
     "@lexical/react": "^0.39.0",
     "@lexical/utils": "^0.39.0",
+    "@magnoscg/agent-build": "1.0.6",
     "@radix-ui/react-dialog": "^1.1.6",
     "@radix-ui/react-dropdown-menu": "^2.1.6",
     "@radix-ui/react-popover": "^1.1.15",

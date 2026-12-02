@@ -92,6 +92,7 @@ const LandingPage = lazy(() => import('@/pages/home').then(m => ({ default: m.La
 const RichComposerLab = lazy(() => import('@/pages/_dev/RichComposerLab'));
 const WebHostingShareDemo = lazy(() => import('@/pages/_dev/WebHostingShareDemo'));
 const WebHostingCardsDemo = lazy(() => import('@/pages/_dev/WebHostingCardsDemo'));
+const CursorSwarmLab = lazy(() => import('@/pages/_dev/CursorSwarmLab'));
 const StreamingTextLab = lazy(() => import('@/pages/_dev/StreamingTextLab'));
 const MobileAuditPage = lazy(() => import('@/pages/_dev/MobileAuditPage'));
 const PortfolioShowcasePage = lazy(() => import('@/pages/PortfolioShowcasePage'));
@@ -327,6 +328,7 @@ export default function App() {
         <Route path="/_dev/mobile-audit" element={<MobileAuditPage />} />
         <Route path="/_dev/web-hosting-share" element={<WebHostingShareDemo />} />
         <Route path="/_dev/web-hosting-cards" element={<WebHostingCardsDemo />} />
+        <Route path="/_dev/cursor-swarm" element={<CursorSwarmLab />} />
         <Route path="/_dev/streaming-text-lab" element={<StreamingTextLab />} />
         <Route path="/_dev/marketplace-card-demo" element={<MarketplacePage />} />
 
