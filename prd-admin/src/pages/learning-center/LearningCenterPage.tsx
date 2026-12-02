@@ -74,7 +74,8 @@ export default function LearningCenterPage() {
       version: item.version,
     };
     writeSpotlightPayload(tipLike);
-    navigate(item.actionUrl);
+    // 从学习中心主动开讲时，直接进入资产库，避免最近交付或自动教程抢占当前引导。
+    navigate(item.actionUrl, item.actionUrl === '/web-pages' ? { state: { webPagesEntry: 'tutorial' } } : undefined);
   }
 
   return (

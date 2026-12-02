@@ -131,10 +131,10 @@ export function TipsDrawer() {
   const items = useDailyTipsStore((s) => s.items);
   const dismissed = useDailyTipsStore((s) => s.dismissed);
   const visualAuditMode = isVisualAuditMode(location.search);
-  const webPagesEntry = (location.state as { webPagesEntry?: 'library' | 'delivery' } | null)?.webPagesEntry;
+  const webPagesEntry = (location.state as { webPagesEntry?: 'library' | 'delivery' | 'tutorial' } | null)?.webPagesEntry;
   const deferAutomaticTips = visualAuditMode || (location.pathname === '/web-pages'
     && (new URLSearchParams(location.search).has('focusSite')
-      || webPagesEntry === 'delivery' || (!location.search && !webPagesEntry)));
+      || webPagesEntry === 'delivery' || webPagesEntry === 'tutorial' || (!location.search && !webPagesEntry)));
 
   useEffect(() => {
     if (!loaded) load();

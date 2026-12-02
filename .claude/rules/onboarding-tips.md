@@ -29,7 +29,7 @@ paths:
 - 已落地的页面教程（截至 2026-09-15）：
   | 页面 | route | seed id | 步数 |
   |------|-------|---------|------|
-  | 网页托管 | `/web-pages` | `webpages-page-guide` | 14 |
+  | 网页托管 | `/web-pages` | `webpages-page-guide` | 9（另有独立快捷任务「如何生成一个视频」） |
   | 视觉创作 | `/visual-agent` | `visual-page-guide` | 12（+ 进编辑器步骤见下） |
   | 知识库 | `/document-store` | `document-store-page-guide` | 8 |
   | 文学创作 | `/literary-agent` | `literary-page-guide` | 8（+ 进编辑器步骤见下） |

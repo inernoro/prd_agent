@@ -122,7 +122,8 @@ public sealed class DailyTipsController : ControllerBase
             .Where(s => !string.IsNullOrEmpty(s))
             .Select(s => s!)
             .ToHashSet();
-        var seedFillers = BuildDefaultTips(now)
+        var codeSeeds = BuildDefaultTips(now);
+        var seedFillers = codeSeeds
             .Where(seed => seed.SourceId != null && !dbSourceIds.Contains(seed.SourceId))
             .Where(t => (t.StartAt == null || t.StartAt <= now)
                      && (t.EndAt == null || t.EndAt > now))
@@ -135,9 +136,10 @@ public sealed class DailyTipsController : ControllerBase
         // Code seed 是 Tier 的权威源（Codex P2）：pre-Tier 环境 DB 行 Tier 字段缺失，
         // 反序列化为默认 "basic"，可能覆盖代码里改成 "advanced" 的真实意图。
         // 这里建一份 SourceId → Tier 映射，下游响应和 MarkLearned 都按此覆盖。
-        var codeSeedTier = BuildDefaultTips(now)
+        var codeSeedTier = codeSeeds
             .Where(s => !string.IsNullOrEmpty(s.SourceId))
             .ToDictionary(s => s.SourceId!, s => s.Tier);
+        var webPagesGuide = codeSeeds.Single(s => s.SourceId == WebPagesGuideId);
 
         // 注：不再保留「items.Count == 0 时重建 BuildDefaultTips」的旧 fallback。
         // 上方 seedFillers 已经覆盖空 DB 场景（dbSourceIds 为空集，seedFillers = 全套合规 seed），
@@ -154,18 +156,21 @@ public sealed class DailyTipsController : ControllerBase
             .Select(x =>
             {
                 var mine = x.Deliveries?.FirstOrDefault(d => d.UserId == userId);
-                var difficulty = EffectiveDifficulty(x);
+                // 老环境可能已经落过网页托管教程。沿用原记录的可见性和学习进度，
+                // 同时让教程内容与当前页面一同升级。
+                var content = x.SourceId == WebPagesGuideId ? webPagesGuide : x;
+                var difficulty = EffectiveDifficulty(content);
                 return new
                 {
                     x.Id,
-                    x.Kind,
-                    x.Title,
-                    x.Body,
-                    x.CoverImageUrl,
-                    x.ActionUrl,
-                    x.CtaText,
-                    x.TargetSelector,
-                    x.AutoAction,
+                    content.Kind,
+                    content.Title,
+                    content.Body,
+                    content.CoverImageUrl,
+                    content.ActionUrl,
+                    content.CtaText,
+                    content.TargetSelector,
+                    content.AutoAction,
                     // 仅 TargetUserId 命中才算定向;mine(Delivery)只是 Track 统计记录,不代表被推送
                     isTargeted = x.TargetUserId == userId,
                     x.SourceType,
@@ -583,6 +588,8 @@ public sealed class DailyTipsController : ControllerBase
     private static readonly DateTime VisualPasteReminderExpireAt =
         new(2026, 9, 1, 0, 0, 0, DateTimeKind.Utc);
 
+    private const string WebPagesGuideId = "webpages-page-guide";
+
     /// <summary>
     /// 已退役的 seed SourceId：被新版各页 *-page-guide 完整教程取代的旧版精简短教程。
     /// 老环境若曾跑过 /seed 把它们落了库，新旧 SourceId 不冲突会导致新旧并存（Codex P2）。
@@ -592,12 +599,27 @@ public sealed class DailyTipsController : ControllerBase
     {
         "webpages-basics", "visual-first-image", "library-publish",
         // 网页托管「本周改动」碎片教程已退役:其内容(排序/分组 pill、视图切换、整页提亮)
-        // 已并入 webpages-page-guide 的 14 步系统教程,避免一页出现两个割裂教程(用户反馈)。
+        // 已并入网页托管的本页上手教程。
         "webpages-feature-2026w22-pill-controls",
     };
 
     internal static List<DailyTip> BuildDefaultTips(DateTime now)
     {
+        const string library = "[data-tour-id=webpages-root][data-workspace-tab=library]";
+        const string mobileToolbar = "[data-tour-id=webpages-mobile-toolbar]";
+        const string libraryTab = "[data-tour-id=webpages-tab-library]";
+        const string heading = "[data-tour-id=webpages-header-actions]";
+
+        // 分享页仍挂载隐藏的资产库。只选当前工作区中的目标；
+        // 团队空间的只读成员没有「生成/上传」按钮时，用工具栏说明权限。
+        string LibraryTarget(string desktop, string mobile)
+        {
+            var targets = $":is({desktop}, {mobile})";
+            return $"{library} {targets}, "
+                + $"{library}:not(:has({targets})) :is([data-tour-id=webpages-toolbar], {mobileToolbar}), "
+                + $"[data-workspace-tab=shares] {libraryTab}";
+        }
+
         DailyTip T(
             string id, string kind, string title, string? body,
             string actionUrl, string ctaText,
@@ -675,41 +697,47 @@ public sealed class DailyTipsController : ControllerBase
                 sourceType: "feature-release",
                 tier: "advanced"),
 
-            // ===== 网页托管：本页完整教程（14 步走遍整页）=====
-            // 锚点全部为页面常驻元素（含空状态占位卡），新老用户均可跑通。
-            // 页面 UI 大改时同步更新此处步骤与 data-tour-id（见 .claude/rules/onboarding-tips.md）。
-            T("webpages-page-guide", "card",
-                "网页托管：本页 14 步上手教程",
-                "从空间模型、上传站点、排序分组到投放面板，一次走遍整页所有功能。",
+            T(WebPagesGuideId, "card",
+                "网页托管：本页 9 步上手教程",
+                "认识资产库和分享工作区，学会上传、整理和分享网页。",
                 "/web-pages",
                 "开始本页教程",
-                "[data-tour-id=webpages-root]",
+                $":is({heading}, {mobileToolbar})",
                 0,
                 new DailyTipAutoAction
                 {
                     Scroll = "center",
                     Steps = new List<DailyTipTourStep>
                     {
-                        new() { Selector = "[data-tour-id=webpages-space-bar]", Title = "第 1 步：欢迎来到网页托管", Body = "这里集中托管并分享你的 HTML/ZIP/Markdown/PDF/视频。先认识顶部的空间切换：个人空间放自己的，团队空间与成员共享。下面 14 步走一遍整页。", NavigateTo = "/web-pages" },
-                        new() { Selector = "[data-tour-id=webpages-space-bar]", Title = "第 2 步：先认识空间", Body = "一级导航只有两项：「个人空间」放自己的，「团队空间」与成员共享；进入团队空间后，已加入的团队会以标签平铺在第二行，点标签即可切换团队。" },
-                        new() { Selector = "[data-tour-id=webpages-space-add]", Title = "第 3 步：新建或加入团队", Body = "虚线「+」可新建团队空间（命名后自动成为管理员，可拉成员进来），或用邀请码加入别人的；团队空间内成员互相可见。" },
-                        new() { Selector = "[data-tour-id=webpages-header-actions]", Title = "第 4 步：顶部工具栏", Body = "右上角集中了「分享统计 / 分享管理 / 上传站点」三个入口。" },
-                        new() { Selector = "[data-tour-id=webpages-stats-btn]", Title = "第 5 步：分享数据统计", Body = "点图表图标查看每个站点的 PV、独立访客、访问时间线。" },
-                        new() { Selector = "[data-tour-id=webpages-share-mgmt-btn]", Title = "第 6 步：分享链接管理", Body = "点链接图标统一管理所有分享链接的密码、有效期和开关。" },
-                        new() { Selector = "[data-tour-id=webpages-upload-primary], [data-tour-id=webpages-header-actions]", Title = "第 7 步：上传第一个站点", Body = "有编辑权限时这里会出现「上传站点」按钮，选文件 + 填标题即可发布，整个 ZIP 站点也能直接上传；团队空间的只读成员看不到该按钮。" },
-                        new() { Selector = "[data-tour-id=webpages-sort-pills]", Title = "第 8 步：排序", Body = "最新 / 最早 / 标题 / 浏览 / 体积 五种排序平铺成 pill，单击直接切。" },
-                        new() { Selector = "[data-tour-id=webpages-group-pills]", Title = "第 9 步：分组", Body = "「日期 / 文件夹」二选一，把站点按时间或自建文件夹归类。" },
-                        new() { Selector = "[data-tour-id=webpages-view-toggle]", Title = "第 10 步：网格 / 列表视图", Body = "右侧 ⊞ / ☰ 切换；网格有缩略图，列表更紧凑。" },
-                        new() { Selector = "[data-tour-id=webpages-folders]", Title = "第 11 步：文件夹 / 分组", Body = "个人空间用文件夹收纳同类站点，点文件夹名快速过滤；团队空间则是左侧树导航，按专题 / 分类组织，双击可改名，受限分组带锁标识。" },
-                        new() { Selector = "[data-tour-id=webpages-card]", Title = "第 12 步：站点卡片", Body = "每个站点一张卡，显示标题、缩略图、访问量和快捷操作。鼠标移到卡上会浮出操作条，点最右的「更多」可以展开二维码、公开页、评论管理、访客、移动、删除，以及「提问设置」——在那里打开开关，访客就能对着这个网页向 AI 提问。" },
-                        new() { Selector = "[data-tour-id=webpages-viewcount]", Title = "第 13 步：访问量", Body = "卡片底部的眼睛图标 + 数字，是该站点累计被打开的次数。" },
-                        new() { Selector = "[data-tour-id=share-dock-panel]", Title = "第 14 步：投放面板", Body = "右侧悬浮面板可把文件直接拖进来上传，并提供「公开 / 分享 / 回收」快捷槽位（折叠时先点一下展开）。看完点「完成」就上手啦" },
+                        new() { Selector = $":is({libraryTab}, {mobileToolbar})", Title = "第 1 步：打开资产库", Body = "资产库集中存放你的 HTML、ZIP 站点、Markdown、PDF 和视频。电脑上如果正在看「分享」，先点「资产库」回到网页列表。", NavigateTo = "/web-pages" },
+                        new() { Selector = $":is([data-tour-id=webpages-team-switcher], {mobileToolbar})", Title = "第 2 步：确认当前空间", Body = "个人空间存放自己的网页，团队空间供成员协作。电脑上可从顶部空间菜单或左栏切换，手机上可在搜索栏下方确认当前空间。" },
+                        new() { Selector = LibraryTarget("[data-tour-id=webpages-toolbar]", mobileToolbar), Title = "第 3 步：查找网页", Body = "按标题、描述或标签搜索。列表上方的「当前范围」可以筛选全部网页、已公开或未公开的网页。" },
+                        new() { Selector = LibraryTarget("[data-tour-id=webpages-upload-primary]", "[data-tour-id=webpages-mobile-upload]"), Title = "第 4 步：上传网页", Body = "在资产库点「上传网页」，选择文件并填写标题。也可上传整个 ZIP 站点。上传和生成需要个人空间或团队编辑权限。" },
+                        new() { Selector = LibraryTarget("[data-tour-id=webpages-group-pills]", "[data-tour-id=webpages-mobile-filter]"), Title = "第 5 步：整理网页", Body = "电脑可按时间、文件夹、分组或来源组织，具体选项取决于当前空间。在左栏选择个人文件夹或团队分组。手机从「筛选」调整分组。" },
+                        new() { Selector = LibraryTarget("[data-tour-id=webpages-display-popover]", "[data-tour-id=webpages-mobile-filter]"), Title = "第 6 步：排序和切换视图", Body = "电脑上点「显示」可设置排序和卡片尺寸，旁边可切换网格和列表。手机上点「筛选」，在面板内调整排序和显示方式。" },
+                        new() { Selector = LibraryTarget("[data-hosted-site-id]", "[data-tour-id=webpages-card]"), Title = "第 7 步：打开或管理网页", Body = "卡片或列表行可以预览和分享网页。打开预览后可看评论，有权限时可在「设置」里开启「显示历史版本」，让读者在阅读页切换版本。" },
+                        new() { Selector = $":is([data-tour-id=share-dock-panel], {mobileToolbar})", Title = "第 8 步：拖放上传或分享", Body = "电脑上展开右侧「投放面板」，可拖入文件上传，或拖网页卡片到「分享」「回收站」。手机可用上传按钮和网页卡片上的分享操作。" },
+                        new() { Selector = ":is([data-tour-id=webpages-tab-shares], [data-tour-id=webpages-mobile-filter])", Title = "第 9 步：管理分享链接", Body = "电脑上点顶部「分享」，查看有效、已过期和已撤销的链接，按需续期、撤销或查看访问数据。手机点「筛选」里的「分享管理」或「分享统计」。" },
                     },
                 },
                 tier: "basic"),
 
-            // 网页托管「本周改动」碎片教程已退役(并入上面的 14 步系统教程,见 RetiredSeedSourceIds)。
-            // 一页只保留一个体系化教程,不再让排序/分组/视图等内容在第二个教程里重复出现。
+            T("webpages-generate-video", "card",
+                "如何生成一个视频",
+                "从网页托管打开快速创作，用稿件做成视频，完成后可发布到网页托管。",
+                "/web-pages",
+                "跟我做",
+                LibraryTarget("[data-tour-id=webpages-generate-primary]", "[data-tour-id=webpages-mobile-generate]"),
+                1,
+                new DailyTipAutoAction
+                {
+                    Scroll = "center",
+                    Steps = new List<DailyTipTourStep>
+                    {
+                        new() { Selector = $":is({libraryTab}, {mobileToolbar})", Title = "先准备一份稿件", Body = "进入资产库，选个人空间或有编辑权限的团队空间。可以准备 Markdown、TXT 稿件或知识库文档，也可以进入快速创作后用示例稿件练习。", NavigateTo = "/web-pages" },
+                        new() { Selector = LibraryTarget("[data-tour-id=webpages-generate-primary]", "[data-tour-id=webpages-mobile-generate]"), Title = "打开「生成」，把稿件做成视频", Body = "点资产库右上角「生成」（手机在右下角）。进快速创作后，把输入框下方的「网页」切换为「视频」，再点「+」放进稿件，选好风格后点「生成」。如出现分镜或试看，按提示确认。成片可在「我的作品」回看，也可点「发布到网页托管」。" },
+                    },
+                }),
 
             // 1. 自定义导航顺序 —— 排第一,新用户上手第一件事就是配自己的菜单
             T("nav-order-customize", "card",
