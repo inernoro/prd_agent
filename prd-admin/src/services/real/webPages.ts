@@ -2063,6 +2063,7 @@ export async function streamDesignArtifactRun(input: {
 }
 
 export interface HostedSiteEditRunExtras {
+  requestId?: string;
   modelOptionId?: string;
   /** 「附上截图」：用户圈出问题的图片附件，最多 3 张。 */
   screenshotAttachmentIds?: string[];
@@ -2083,6 +2084,7 @@ export async function createHostedSiteEditRun(
   const attachments = extras.attachmentIds?.filter(Boolean) ?? [];
   return apiRequest(api.webPages.editRuns(siteId), {
     method: 'POST',
+    headers: extras.requestId ? { 'Idempotency-Key': extras.requestId } : undefined,
     body: {
       instruction,
       ...(extras.modelOptionId ? { modelOptionId: extras.modelOptionId } : {}),

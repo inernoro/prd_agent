@@ -37,7 +37,7 @@ export function RunNoteHistory({ run }: { run: QcRun }) {
 export function RunNoteComposer({ run, onSaved, onOpenWebEdit }: {
   run: QcRun;
   onSaved: (updated: QcRun) => void;
-  onOpenWebEdit: (text: string) => void;
+  onOpenWebEdit: (text: string, requestId: string) => Promise<string | undefined>;
 }) {
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
@@ -57,8 +57,11 @@ export function RunNoteComposer({ run, onSaved, onOpenWebEdit }: {
     setMessage('');
     try {
       if (finished && run.kind === 'web') {
-        if (run.publish.siteId) onOpenWebEdit(submission.text);
-        else setMessage('网页保存到网页托管后，就可以从这里修改。');
+        if (!run.publish.siteId) { setMessage('网页保存到网页托管后，就可以从这里修改。'); return; }
+        const error = await onOpenWebEdit(submission.text, submission.id);
+        if (error) { setMessage(error); return; }
+        setText('');
+        attempt.current = undefined;
         return;
       }
       const explicit = submission.text.match(/第\s*([0-9０-９]+)\s*幕/u)?.[1].normalize('NFKC');

@@ -317,7 +317,7 @@ export default function WebPagesPage() {
   const routeParams = new URLSearchParams(location.search);
   const focusSiteId = routeParams.get('focusSite');
   const openShareOnFocus = routeParams.get('share') === '1';
-  const quickCreationEdit = (location.state as { quickCreationEdit?: { siteId: string; text: string } } | null)?.quickCreationEdit;
+  const quickCreationEditSite = (location.state as { quickCreationEditSite?: string } | null)?.quickCreationEditSite;
   const deliveryVersion = Number(routeParams.get('mcpDelivery'));
   const checkedRecentDelivery = useRef(Boolean(location.search));
   const [returnTargetId, setReturnTargetId] = useState<string | null>(null);
@@ -615,8 +615,8 @@ export default function WebPagesPage() {
       setCurrentSpace(space); rememberSpace(space);
       setSites(previous => [target, ...previous.filter(site => site.id !== target.id)]);
       setReturnTargetId(target.id);
-      if (quickCreationEdit?.siteId === target.id && target.ownerUserId === currentUserId) {
-        setWorkbenchTarget({ kind: 'site', site: target, initialInstruction: quickCreationEdit.text });
+      if (quickCreationEditSite === target.id && target.ownerUserId === currentUserId) {
+        setWorkbenchTarget({ kind: 'site', site: target });
       } else if (openShareOnFocus && target.ownerUserId === currentUserId) {
         setShareTargetId(target.id);
         setShowShareDialog(true);
@@ -625,7 +625,7 @@ export default function WebPagesPage() {
       if (active) toast.error('无法定位网页', error instanceof Error ? error.message : '请稍后重试');
     });
     return () => { active = false; };
-  }, [focusSiteId, currentUserId, openShareOnFocus, quickCreationEdit]);
+  }, [focusSiteId, currentUserId, openShareOnFocus, quickCreationEditSite]);
 
   // ─── Load ───
 

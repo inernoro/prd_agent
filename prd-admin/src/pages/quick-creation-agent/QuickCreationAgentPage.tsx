@@ -20,6 +20,8 @@ import { VideoShareCard } from './VideoShareCard';
 import { VideoShelf } from '@/pages/video-library/VideoShelf';
 import KnowledgeEntryPicker, { type KnowledgeEntrySelection } from '@/components/knowledge/KnowledgeEntryPicker';
 import { listRecentDocumentEntries } from '@/services/real/documentStore';
+import { createHostedSiteEditRun } from '@/services/real/webPages';
+import { activeSiteEditRunStorageKey } from '@/components/web-hosting/siteEditPreview';
 import type { RecentDocumentEntry } from '@/services/contracts/documentStore';
 import { PaneTabs, Segmented, WorkbenchLayout, WorkbenchPreview, fitComposerHeight, type WorkbenchPane } from '@/components/web-hosting/workbench/WorkbenchParts';
 import {
@@ -927,9 +929,14 @@ export function QuickCreationAgentPage() {
     <RunNoteComposer key={run.id} run={run} onSaved={updated => {
       setRun(current => current?.id === run.id ? updated : current);
       if (updated.id !== run.id) showPage({ run: updated.id }, true);
-    }} onOpenWebEdit={text => {
-      if (run.publish.siteId) navigate(`/web-pages?focusSite=${encodeURIComponent(run.publish.siteId)}`,
-        { state: { quickCreationEdit: { siteId: run.publish.siteId, text } } });
+    }} onOpenWebEdit={async (instruction, requestId) => {
+      const siteId = run.publish.siteId;
+      if (!siteId) return '网页仍在保存，请稍后再试。';
+      const result = await createHostedSiteEditRun(siteId, instruction, [], { requestId });
+      if (!result.success) return result.error.message || '暂时无法开始修改，请重试。';
+      try { sessionStorage.setItem(activeSiteEditRunStorageKey(siteId), result.data.runId); }
+      catch { /* The workbench also discovers the current run from the server. */ }
+      navigate(`/web-pages?focusSite=${encodeURIComponent(siteId)}`, { state: { quickCreationEditSite: siteId } });
     }} />
   );
 
