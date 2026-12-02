@@ -1459,8 +1459,13 @@ async function withDesignBrowser(input: (url?: URL) => DesignWorkspace,
         return route.fulfill({ json: { projectId, viewer } });
       }
       if ([`${designPath}/commands`, `${designPath}/feedback`].includes(url.pathname) && route.request().method() === 'POST') {
-        commands.push(route.request().postDataJSON());
-        return route.fulfill({ json: { projectId } });
+        const command: RecordedDesignCommand = route.request().postDataJSON();
+        commands.push(command);
+        const upgradeId = command.type === 'implementation.switch'
+          ? input().designs.find(row => row.id === command.designId)?.upgrade?.id : undefined;
+        return route.fulfill({ json: { projectId, ...(upgradeId ? { result: {
+          type: command.type, designId: command.designId, version: command.version, upgradeId,
+        } } : {}) } });
       }
       return route.abort();
     });
@@ -2376,9 +2381,23 @@ describe('工程规划与设计 V2 前端回归', () => {
       expect(await ready.locator('.dw-fl-msg').count()).toBe(6);
       const authors = ready.locator('.dw-fl-head .dw-fl-who');
       expect(await authors.locator('em').allTextContents()).toEqual(['实现智能体']);
-      const issue = ready.getByText(/不好读 · 全文有 6 处/);
-      expect(await issue.getAttribute('title')).toContain('全文有 6 处');
+      const issue = ready.getByText('不好读 · 全文有 6 处代码、路径、哈希或链接，超过 4 处或每百字 1 处；细节放进依据附件或稿件文件', { exact: true });
+      expect(await issue.getAttribute('title')).toContain('超过 4 处或每百字 1 处；细节放进依据附件或稿件文件');
       expect(commands).toHaveLength(0);
+    });
+  }, 20_000);
+
+  it('V33 反馈列表日期使用发言和决定时间', async () => {
+    const noReply: DesignFeedback = { ...previousFeedback, createdAt: '2026-11-20T12:00:00.000Z',
+      replies: [], stage: 'working', stageAt: '2026-11-26T12:00:00.000Z' };
+    const decided: DesignFeedback = { ...noReply, id: 'FDB-fixture-decided',
+      replies: [{ author, at: '2026-11-21T12:00:00.000Z', body: '已核对' }],
+      decisions: [{ author, at: '2026-11-22T12:00:00.000Z', decision: 'reopen', body: '补充证据' }] };
+    const input = { ...historyWorkspace, designs: [{ ...historyDraft, feedback: [noReply, decided] }] };
+    await withDesignBrowser(() => input, async page => {
+      await page.goto(browserDesignUrl({ design: historyDraft.id, tab: 'log', log: 'delivery', part: 'feedback', fb: noReply.id }));
+      expect(await page.locator('[data-fb="FDB-fixture-previous"] time').innerText()).toBe('11月20日');
+      expect(await page.locator('[data-fb="FDB-fixture-decided"] time').innerText()).toBe('11月22日');
     });
   }, 20_000);
 
@@ -2507,39 +2526,73 @@ describe('工程规划与设计 V2 前端回归', () => {
     });
   }, 20_000);
 
-  it('从交付页选中新版后，一次点击便切换实施版', async () => {
+  it('V33 换版入口留足间距，确认后可用新轮次改回', async () => {
     const active = { id: 'UPG-fixture-v2', startedAt: at, startedBy: author.id, targetVersion: 2, status: 'active' as const };
-    const input = { ...workspace, designs: [{ ...layoutDraft, frozen: 2, upgrade: active }] };
+    const input = { ...workspace, designs: [{ ...layoutDraft, frozen: 2, upgrade: active, implementedVersion: 1 }] };
     let recorded: RecordedDesignCommand[] = [];
-    const updated = { ...input, designs: [{ ...layoutDraft, frozen: 4,
-      upgrade: { ...active, id: 'UPG-fixture-v4', targetVersion: 4 } }] };
+    const current = () => {
+      const switches = recorded.filter(row => row.type === 'implementation.switch');
+      const version = switches.at(-1)?.version;
+      if (typeof version !== 'number') return input;
+      return { ...input, designs: [{ ...input.designs[0], frozen: version,
+        upgrade: { ...active, id: 'UPG-fixture-switch-' + switches.length, targetVersion: version } }] };
+    };
     const css = await layoutStyles(design(`&design=${layoutDraft.id}&tab=delivery`, input), draftHeaderStyles);
-    await withDesignBrowser(() => recorded.some(row => row.type === 'implementation.switch') ? updated : input, async (page, commands) => {
+    await withDesignBrowser(current, async (page, commands) => {
       recorded = commands;
       await page.goto(browserDesignUrl({ design: layoutDraft.id, version: '2', tab: 'delivery' }));
       await applyFixtureStyles(page, css);
       const version = page.getByRole('combobox', { name: '稿件版本' });
       const change = page.getByRole('button', { name: '改为实施 V4', exact: true });
+      const copy = page.getByRole('button', { name: '复制实现提示词', exact: true });
       await version.waitFor();
       expect(await change.count()).toBe(0);
       await version.selectOption('4');
       await change.waitFor();
       expect(await version.locator('option:checked').textContent()).toContain('实施 V2');
-      expect(await change.getAttribute('title')).toContain('保留');
       expect(commands).toEqual([]);
-      for (const width of [1280, 375]) {
+      for (const width of [1280, 1024, 375]) {
         await page.setViewportSize({ width, height: 812 });
         await change.click({ trial: true, timeout: 2_500 });
-        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+        await copy.click({ trial: true, timeout: 2_500 });
+        expect.soft(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+        expect.soft(await page.locator('.dw-draft-tabbar').innerText()).not.toContain('已实现');
+        const changeBox = (await change.boundingBox())!;
+        const copyBox = (await copy.boundingBox())!;
+        const gap = width >= 1024 ? copyBox.x - changeBox.x - changeBox.width
+          : changeBox.y - copyBox.y - copyBox.height;
+        expect.soft(gap, `${width}px 视口的换版和复制按钮间距`).toBeGreaterThanOrEqual(8);
       }
       await change.click();
-      await page.getByRole('status').getByText('已改为实施 V4', { exact: false }).waitFor();
+      const success = page.getByRole('status').filter({ hasText: '已从 V2 改为实施 V4，V2 的验收记录保留。' });
+      const undo = success.getByRole('button', { name: '改回 V2', exact: true });
+      await success.waitFor();
+      await expect.poll(() => success.evaluate(node => document.activeElement === node)).toBe(true);
       await expect.poll(() => version.locator('option:checked').textContent()).toContain('正在实施');
       expect(commands).toEqual([{ type: 'implementation.switch', designId: layoutDraft.id, version: 4,
         expectedUpgradeId: active.id, requestId: expect.any(String) }]);
       expect(await page.getByRole('dialog').count()).toBe(0);
+
+      await undo.click();
+      await page.getByRole('status').filter({ hasText: '已改回实施 V2。' }).waitFor();
+      expect(commands[1]).toMatchObject({ type: 'implementation.switch', version: 2, expectedUpgradeId: 'UPG-fixture-switch-1',
+        reason: expect.stringMatching(/V2.*V4/), requestId: expect.any(String) });
+      expect(commands[1].requestId).not.toBe(commands[0].requestId);
+      await expect.poll(() => copy.locator('small').innerText()).toBe('V2');
+
+      const info = page.getByLabel('更多稿件操作', { exact: true });
+      await info.click();
+      await page.getByRole('button', { name: '结束实施 V2', exact: true }).click();
+      await page.getByRole('dialog', { name: '结束实施 V2' }).getByRole('button', { name: '取消', exact: true }).click();
+      await version.selectOption('1');
+      await page.getByRole('button', { name: '改为实施 V1', exact: true }).click();
+      const reason = page.getByRole('dialog', { name: '改为实施 V1' });
+      expect(await reason.innerText()).toContain('为什么实施 V1，不是最新的 V4');
+      expect(await reason.innerText()).toContain('理由会');
+      expect(await reason.getByRole('button', { name: '改为实施 V1', exact: true }).isDisabled()).toBe(true);
+      expect(commands).toHaveLength(2);
     });
-  }, 20_000);
+  }, 25_000);
 
   it('默认以锁定版对照同版、同画面和同主题的真实截图，提示和取证入口对应实际缺项', async () => {
     const approved: DesignScreen = { id: 'approved-view', name: '获准版界面', route: '#approved', impl: '/fixture/approved',

@@ -37,7 +37,7 @@ export function checkFeedbackLanguage(lead: string, body: string, checkLead = tr
     problems.push('先写一句 40 字以内的话，说明结论或下一步，代码和链接放在正文。');
   }
   if (hits > 4 || hits * 100 > Array.from(text).length) {
-    problems.push(`全文有 ${hits} 处代码、路径、哈希或链接，超过 4 处或每百字 1 处。细节放进依据附件或稿件文件。`);
+    problems.push(`全文有 ${hits} 处代码、路径、哈希或链接，超过 4 处或每百字 1 处；细节放进依据附件或稿件文件`);
   }
   if (checkLead && Array.from(body.trim()).length > 1500) problems.push('正文最多 1500 字。');
   return { hits, problems };
