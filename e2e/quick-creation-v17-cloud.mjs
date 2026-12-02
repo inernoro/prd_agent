@@ -5,10 +5,11 @@ import { chromium, expect as baseExpect } from '@playwright/test';
 import { box, clearBoxes } from '../.claude/skills/create-visual-test-to-kb/scripts/harness.mjs';
 const expect = baseExpect.configure({ timeout: 15_000 });
 
-const origin = 'https://quick-creation-readiness-codex-prd-agent.miduo.org';
 const { E2E_BASE_URL, E2E_USER, E2E_PASSWORD, E2E_EXPECTED_COMMIT, E2E_QC_EXISTING_WEB, E2E_QC_RETRY_FILM, E2E_QC_BRIEF, E2E_QC_GENERATE } = process.env;
+const origin = E2E_BASE_URL;
+const production = origin === 'https://map.ebcone.net';
+assert.ok(production || origin === 'https://quick-creation-readiness-codex-prd-agent.miduo.org');
 const out = join(process.env.RUNNER_TEMP, 'dsn-1400e277-evidence');
-assert.equal(E2E_BASE_URL, origin);
 assert.match(E2E_EXPECTED_COMMIT ?? '', /^[a-f0-9]{40}$/);
 await mkdir(out, { recursive: true });
 const browser = await chromium.launch();
@@ -67,6 +68,52 @@ try {
   assert.equal(login.status(), 200);
   headers = { Authorization: 'Bearer ' + (await login.json()).data.accessToken, 'X-Client': 'admin', 'X-Client-Base-Url': origin };
   const state = await desktop.context().storageState();
+  if (E2E_QC_GENERATE === 'true' && E2E_QC_BRIEF !== 'true') {
+    await openHosting(desktop);
+    const web = desktop.locator('[data-hosted-site-id]').getByLabel('网页', { exact: true }).first();
+    await expect(web).toBeVisible();
+    await screenshot(desktop, '11-hosted-website-card', '网页卡片用小地球图标标识类型。', web);
+    const video = desktop.locator('[data-site-card-type]').filter({ hasText: '代码视频' }).first();
+    if (await video.count()) await expect(video).toBeVisible();
+
+    if (!production) {
+      const attachment = await json(desktop, 'POST', '/api/quick-creation/attachments/text', {
+        name: '网页卡片视觉核对.md', text: '# 网页卡片视觉核对\n\n保留真实标题与一个段落，用于核验网页生成状态。' });
+      const run = await json(desktop, 'POST', '/api/quick-creation/runs', {
+        kind: 'web', templateId: 'sketchnote', attachmentIds: [attachment.id], ask: '生成一张有标题和一段文字的网页。' });
+      await desktop.reload();
+      const card = desktop.locator(`[data-hosting-web-run="${run.id}"]`);
+      await expect(card).toBeVisible({ timeout: 35_000 });
+      await expect(card).toHaveAttribute('href', new RegExp(run.id));
+      await expect(card).toHaveAttribute('data-web-generating', '', { timeout: 100_000 });
+      const motion = () => card.evaluate(el => getComputedStyle(el, '::after').animationName);
+      assert.equal(await motion(), 'web-generation-edge');
+      await screenshot(desktop, '12-hosted-web-run-edge', '正在生成的网页卡片显示淡蓝边和真实状态。', card);
+      await desktop.emulateMedia({ reducedMotion: 'reduce' });
+      assert.equal(await motion(), 'none');
+      await desktop.emulateMedia({ reducedMotion: 'no-preference' });
+      checks.push({ webRun: run.id, visibleLink: true, animatedEdge: true, reducedMotionStatic: true });
+    }
+    await desktop.goto(origin + '/videos');
+    const shelf = desktop.locator('[data-video-shelf="mine"]');
+    await expect(shelf).toBeVisible();
+    const firstVideo = shelf.locator('[data-video-card]').first();
+    if (!production || await firstVideo.count()) {
+      await expect(firstVideo).toBeVisible();
+      const portrait = E2E_QC_RETRY_FILM
+        ? shelf.locator(`[data-video-card="${E2E_QC_RETRY_FILM}"] [data-card-aspect="portrait"]`)
+        : shelf.locator('[data-card-aspect="portrait"]').first();
+      if (!production || await portrait.count()) {
+        await expect(portrait).toBeVisible();
+        const ratio = await portrait.evaluate(el => el.clientWidth / el.clientHeight);
+        assert.ok(Math.abs(ratio - 9 / 16) < 0.02, 'Video cover should be tall 9:16');
+        await screenshot(desktop, '13-video-shelf-portrait', '视频列表的竖屏封面实际按 9:16 展示。', portrait);
+        checks.push({ portraitVideoRatio: ratio });
+      }
+    }
+    checks.push({ production, hosting: true, videoLibrary: true });
+  } else {
+  assert.equal(production, false, 'Generating and changing preferences are limited to the isolated preview');
   initialAspect = (await json(desktop, 'GET', '/api/quick-creation/preferences')).aspect;
   try {
     const chip = await openComposer(desktop);
@@ -254,6 +301,7 @@ try {
       }
     }
     checks.push({ case: 'A-60/A-61/A-62', task: run.id, status: run.status, dimensions, pausedWithSpace: true, noteComposer: true });
+  }
   }
 } catch (error) {
   failed = [failed, String(error?.message ?? error)].filter(Boolean).join('\n');
