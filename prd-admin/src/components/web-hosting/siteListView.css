@@ -359,6 +359,11 @@
     z-index: 1;
   }
 
+  /* 徽标里的文档名会把标题挤没，手机上只留图标和数量 */
+  .site-list__name-line .related-badge-name {
+    display: none;
+  }
+
   .site-list__check {
     width: 20px;
     height: 20px;

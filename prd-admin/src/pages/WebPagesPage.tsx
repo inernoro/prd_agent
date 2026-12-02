@@ -92,6 +92,7 @@ import {
   normalizeGroupMode,
   GROUP_MODE_LABELS,
   type GroupMode,
+  orderByVisits,
 } from '@/components/web-hosting/siteGrouping';
 import { buildLibraryHeadline, countRecent } from '@/components/web-hosting/libraryHeadline';
 import { LibraryRail } from '@/components/web-hosting/LibraryRail';
@@ -972,7 +973,11 @@ export default function WebPagesPage() {
       ))
       : spaceSites;
   }, [spaceSites, activeFolder, activeGroupId, currentSpace.kind, personalFolderCanonicalNames]);
-  const displaySites = useMemo(() => scopedSites.filter(site => visibilityFilter === 'all' || (visibilityFilter === 'public' ? site.visibility === 'public' : site.visibility !== 'public')), [scopedSites, visibilityFilter]);
+  const displaySites = useMemo(() => {
+    const visible = scopedSites.filter(site => visibilityFilter === 'all' || (visibilityFilter === 'public' ? site.visibility === 'public' : site.visibility !== 'public'));
+    // 服务端按旧的累计浏览数排，界面显示的是去重后的访问次数；这里按显示的数字重排
+    return sort === 'most-viewed' ? orderByVisits(visible, siteTraffic) : visible;
+  }, [scopedSites, visibilityFilter, sort, siteTraffic]);
   useEffect(() => {
     if (loading || !focusSiteId || returnTargetId !== focusSiteId || !displaySites.some((site) => site.id === focusSiteId)) return;
     const element = Array.from(document.querySelectorAll<HTMLElement>('[data-hosted-site-id]'))
@@ -2173,7 +2178,7 @@ export default function WebPagesPage() {
       ) : displaySites.length === 0 ? (
         <div className="flex-1 flex flex-col items-center justify-center gap-3 text-token-muted">
           <UploadCloud size={48} strokeWidth={1} />
-          <p>{visibilityFilter !== 'all' ? `这里没有${visibilityFilter === 'public' ? '已公开' : '未公开'}的网页` : currentSpace.kind === 'team' ? (activeGroupId ? '这个分组还没有网页' : '这个团队空间还没有网页') : activeFolder ? '这个文件夹还没有网页' : '还没有托管的网页'}</p>
+          <p>{visibilityFilter !== 'all' ? `${sites.length < total ? `前 ${sites.length} 个里` : '这里'}没有${visibilityFilter === 'public' ? '已公开' : '未公开'}的网页` : currentSpace.kind === 'team' ? (activeGroupId ? '这个分组还没有网页' : '这个团队空间还没有网页') : activeFolder ? '这个文件夹还没有网页' : '还没有托管的网页'}</p>
           {visibilityFilter !== 'all' && <Button size="sm" variant="secondary" onClick={()=>setVisibilityFilter('all')}>查看全部网页</Button>}
           {/* 与顶部上传按钮同款权限闸门：团队空间只读 viewer 不展示上传入口，
               避免点开弹窗 uploadSite 后被 setTeams 403、徒留站点在个人空间 */}
