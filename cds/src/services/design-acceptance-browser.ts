@@ -3,6 +3,8 @@ import { readFile, readdir, realpath } from 'node:fs/promises';
 import { extname, resolve, sep } from 'node:path';
 import type { Browser, Page, Route } from 'playwright';
 import { designPixelDifference } from '../shared/design-pixels.js';
+import { runDesignHandoffSteps } from './design-handoff-browser.js';
+import type { DesignHandoffCase, DesignHandoffCaseResult } from '../shared/design-handoff.js';
 import previewContract from '../shared/design-preview-contract.json' with { type: 'json' };
 import { designViewports, isDesignRecordDelivery, type DesignRule, type DesignScreen, type DesignTheme } from '../shared/design-workspace.js';
 import { designBrowserPath, launchDesignBrowser, readPrototypeScreen } from './design-framework-browser.js';
@@ -10,6 +12,7 @@ import { designDigest, localDesignPath } from './design-package.js';
 import { decorateDesignPrototype, designPrototypeCsp } from './design-prototype.js';
 import { compareDesignObservations, measureDesignPage, observeDesignRules } from './design-acceptance-observations.js';
 import { rejectPlanning } from './engineering-planning-input.js';
+import { isRecordedDemoStep, prepareDesignFixtureSnapshot, type DesignFixtureSnapshot as FixtureSnapshot } from './design-acceptance-fixtures.js';
 
 type PreviewBuildInput = { projectId: string; commit: string; preview: { pullRequest: number; url: string } };
 type DesignBuild = { read: (file: string) => Promise<Buffer | undefined>; current: () => Promise<boolean> };
@@ -19,10 +22,16 @@ type ProgramCaptureInput = {
   prototype: Buffer; screen: DesignScreen; theme: DesignTheme; rules: DesignRule[];
   commit: string; projectId: string; preview?: PreviewBuildInput['preview'];
   version: { createdAt: string; delivery?: { files: Array<{ path: string }> } };
+  comparisonImages?: Array<{ source: 'last' | 'production'; png: string; fixtureDigest: string }>;
+  programCase?: DesignHandoffCase;
 };
 type ProgramCapture = {
   fixtureDigest: string; reference: Buffer; implementation: Buffer;
   checks: ReturnType<typeof compareDesignObservations>; rules: ReturnType<typeof observeDesignRules>;
+  readyMs?: number;
+  pixelDifference?: number;
+  comparisons?: Partial<Record<'last' | 'production', number>>;
+  played?: { result: DesignHandoffCaseResult; image: string };
 };
 export type DesignAcceptanceCapture = (input: ProgramCaptureInput) => Promise<ProgramCapture | undefined>;
 export type InstalledDesignCaptureRequest = Omit<ProgramCaptureInput, 'prototype' | 'preview'> & {
@@ -35,6 +44,7 @@ export type InstalledDesignCaptureReply = { ok: true; result: EncodedCapture }
 const renderOrigin = 'https://cds-design-implementation.invalid';
 const snapshotLimit = 2 * 1024 * 1024;
 const captureTimeout = 5500;
+const fixtureDigestOf = ({ responses, artifacts }: FixtureSnapshot) => designDigest(JSON.stringify({ responses, artifacts }));
 const screenshotOptions = { animations: 'disabled', caret: 'hide', timeout: captureTimeout } as const;
 const sceneParameters = ['tab', 'full', 'check', 'pane', 'panel', 'part', 'view', 'mode', 'side', 'status', 'log', 'demo', 'compare-screen', 'compare-slot'];
 const recordDeliveryParameters = [...sceneParameters, 'fb', 'file', 'about'];
@@ -44,7 +54,6 @@ const evidenceRenderArgs = [
   '--disable-gpu', '--disable-gpu-compositing', '--disable-partial-raster',
   '--disable-skia-runtime-opts', '--force-color-profile=srgb', '--run-all-compositor-stages-before-draw',
 ];
-type FixtureSnapshot = { responses: Array<[string, unknown]>; artifacts: Record<string, string> };
 const mimeTypes: Record<string, string> = {
   '.js': 'text/javascript', '.css': 'text/css', '.woff': 'font/woff', '.woff2': 'font/woff2',
   '.png': 'image/png', '.svg': 'image/svg+xml', '.webp': 'image/webp', '.ico': 'image/x-icon',
@@ -137,7 +146,8 @@ async function readDemoFixtures(page: Page, project: string): Promise<FixtureSna
       const value = await reader.read(path + '?view=text&offset=0');
       if (value !== undefined) responses.push([path + '?view=text&offset=0', value]);
     }
-    const snapshot = { responses, artifacts };
+    const demoTime = (window as { __CDS_NOW__?: number }).__CDS_NOW__;
+    const snapshot = { responses, artifacts, ...(typeof demoTime === 'number' && Number.isFinite(demoTime) ? { now: demoTime } : {}) };
     if (Object.keys(artifacts).length > 240 || JSON.stringify(snapshot).length > snapshotLimit) {
       throw new Error('Fixture exceeds size limit');
     }
@@ -227,6 +237,8 @@ async function readImplementation(browser: Browser, build: DesignBuild, target: 
   runtime: ProgramCaptureInput, fixtures: FixtureSnapshot, reference: Buffer, date: Date, expectRecordDelivery: boolean,
   onFailure: (message: string) => void) {
   const { screen, theme } = runtime;
+  const original = fixtures;
+  const implementation = prepareDesignFixtureSnapshot(fixtures, project);
   const context = await browser.newContext({
     viewport: designViewports[screen.viewport], hasTouch: screen.viewport === 'phone', colorScheme: theme,
     locale: 'zh-CN', timezoneId: 'Asia/Shanghai', reducedMotion: 'reduce',
@@ -235,18 +247,24 @@ async function readImplementation(browser: Browser, build: DesignBuild, target: 
   let problem = '无法打开已部署的实现页面。';
   const unavailable = () => { onFailure(problem); return undefined; };
   try {
-    await context.route('**/*', route => serveImplementation(route, target, build, project, fixtures).catch(() => route.abort()));
+    let blockedMutation = false;
+    await context.route('**/*', route => {
+      if (route.request().method() !== 'GET') blockedMutation = true;
+      return serveImplementation(route, target, build, project, implementation).catch(() => route.abort());
+    });
     await context.addInitScript(value => {
       try { localStorage.setItem('cds_theme', value); } catch { /* sandboxed documents have no storage */ }
     }, theme);
     const page = await context.newPage();
-    await page.clock.setFixedTime(date);
+    await page.clock.setFixedTime(implementation === original || implementation.now === undefined ? date : new Date(implementation.now));
+    const loadStarted = performance.now();
     await page.goto(target.href, { timeout: captureTimeout, waitUntil: 'domcontentloaded' });
     // Reuse the implementation's ordinary entry controls. The browser has no connection to a write API.
     const entered = new URL(target);
     const deadline = Date.now() + (screen.entryTimeoutMs ?? previewContract.entryTimeoutMs);
     const remaining = () => Math.max(1, deadline - Date.now());
     for (const [index, selector] of (screen.entryActions ?? []).entries()) {
+      if (implementation !== original && isRecordedDemoStep(implementation, target, project, selector)) continue;
       problem = `实现页面第 ${index + 1} 步进入动作未完成。请核对控件、遮挡和稿件的进入时限。`;
       const control = page.locator('css=' + selector);
       const transition = await control.evaluate(node => {
@@ -295,8 +313,8 @@ async function readImplementation(browser: Browser, build: DesignBuild, target: 
     const view = target.searchParams.has('design') ? selectedView
       : target.searchParams.has('framework') ? '.dw-fw-head'
         : target.searchParams.has('brief') ? '.dw-brief' : '.dw-library';
-    const ready = screen.entryReadySelector
-      && !screen.entryReadySelector.startsWith('[data-cds-design-ready=') ? screen.entryReadySelector : view;
+    const ready = screen.readySelector ?? (screen.entryReadySelector
+      && !screen.entryReadySelector.startsWith('[data-cds-design-ready=') ? screen.entryReadySelector : view);
     problem = '实现页面在稿件的进入时限内未显示声明的就绪状态。';
     await page.locator('css=' + ready).first().waitFor({ state: 'visible', timeout: remaining() });
     if (expectRecordDelivery) {
@@ -319,6 +337,7 @@ async function readImplementation(browser: Browser, build: DesignBuild, target: 
     };
     problem = '实现页面的实际地址或预览状态与稿件声明的画面不一致。';
     if (!samePage() || await page.locator('.dw-frame[data-preview-state="failed"]').count()) return unavailable();
+    const readyMs = Math.round(performance.now() - loadStarted);
     problem = '已进入目标实现画面，截图或测量未完成。';
     const image = await takeScreenshot(page);
     const difference = await page.evaluate(designPixelDifference, {
@@ -326,7 +345,25 @@ async function readImplementation(browser: Browser, build: DesignBuild, target: 
     });
     const observed = await measureDesignPage(page, theme);
     problem = '取证期间实现页面离开了目标地址。';
-    return samePage() ? { observed, image, pixelDifference: difference.area } : unavailable();
+    const comparisons: ProgramCapture['comparisons'] = {};
+    const fixtureDigest = fixtureDigestOf(fixtures);
+    for (const { source, png, fixtureDigest: beforeDigest } of runtime.comparisonImages ?? []) {
+      if (fixtureDigest !== beforeDigest) continue;
+      const measured = await page.evaluate(designPixelDifference, {
+        before: 'data:image/png;base64,' + png, after: 'data:image/png;base64,' + image.toString('base64'),
+      }).catch(() => undefined);
+      if (measured) comparisons[source] = measured.area;
+    }
+    if (!samePage()) return unavailable();
+    let played: ProgramCapture['played'];
+    if (runtime.programCase) {
+      blockedMutation = false;
+      const outcome = await runDesignHandoffSteps(page, page.mainFrame(), runtime.programCase);
+      const result = blockedMutation ? { caseId: runtime.programCase.id, status: 'unavailable' as const, code: 'host-capability' as const } : outcome;
+      const screenshot = await takeScreenshot(page).catch(() => undefined);
+      if (screenshot && screenshot.length <= 1536 * 1024) played = { result, image: screenshot.toString('base64') };
+    }
+    return { observed, image, pixelDifference: difference.area, readyMs, comparisons, played };
   } catch {
     return unavailable();
   } finally {
@@ -384,9 +421,10 @@ export function createDesignAcceptanceBrowser(webDist: string, executablePath?: 
         expectRecordDelivery, message => { implementationFailure = message; });
       if (!await build.current()) return rejectPlanning(409, 'design_capture_commit_changed', '实现提交在截图时变化，请创建新的验收运行。');
       if (!actual) return rejectPlanning(422, 'design_capture_implementation_unavailable', implementationFailure);
-      return { fixtureDigest: designDigest(JSON.stringify(prior.fixtures)), reference: prior.image, implementation: actual.image,
+      return { fixtureDigest: fixtureDigestOf(prior.fixtures), reference: prior.image, implementation: actual.image,
         checks: compareDesignObservations(prior.observed, actual.observed, actual.pixelDifference, theme === 'light' && screen.themes.includes('dark')),
-        rules: observeDesignRules(rules, actual.observed) };
+        rules: observeDesignRules(rules, actual.observed), readyMs: actual.readyMs, pixelDifference: actual.pixelDifference,
+        comparisons: actual.comparisons, played: actual.played };
     } finally {
       clearTimeout(expires);
       await browser.close().catch(() => {});

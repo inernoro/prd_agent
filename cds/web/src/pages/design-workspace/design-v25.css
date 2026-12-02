@@ -29,7 +29,7 @@
 .dw-fwc-meta em { margin-left: auto; font-style: normal; white-space: nowrap; }
 
 /* ---------- 右栏：画面 · 演示这一步（V26：高度固定，按钮不跳） ---------- */
-.dw-sp26 .dw-sp-tip p { height: calc(2 * 1.55em); overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.dw-sp26 .dw-sp-tip > p:not(.dw-now-t) { height: calc(2 * 1.55em); overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 .dw-sp26 .dw-sp-acts { flex-wrap: nowrap; min-height: 32px; align-items: center; }
 .dw-sp26 .dw-sp-acts .ep-button--primary { flex: 0 1 auto; min-width: 0; }
 .dw-sp26 .dw-sp-acts .ep-button:not(.ep-button--primary) { flex: none; }
@@ -48,7 +48,7 @@
 /* ---------- 评论：一条对话一张卡，不点开就读到六件事 ---------- */
 /* 用户：看到的范围太少。打开「评论」时右栏放宽到 420，卡片里的六件事一行读得完；画面和要点仍是 320 */
 @media (min-width: 900px) {
-  .dw-workspace--canvas > .dw-deliver:has(> .dw-sp26[data-pane=comments]) { grid-template-columns: minmax(0, 1fr) min(420px, calc((100% - 12px) / 2.3)); }
+  .dw-workspace--canvas > .dw-deliver:has(> .dw-sp26:is([data-pane=comments], [data-pane=points])) { grid-template-columns: minmax(0, 1fr) min(420px, calc((100% - 12px) / 2.3)); }
 }
 .dw-cv { display: grid; gap: 10px; align-content: start; min-width: 0; }
 .dw-sp25 .dw-sp-body > .dw-cv { padding: 12px 14px 14px; }

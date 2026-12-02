@@ -6062,6 +6062,7 @@ export function createServer(deps: ServerDeps): express.Express {
   };
   designWorkspace = new DesignWorkspaceService(designStore, {
     publicBaseUrl,
+    acceptanceTasks: acceptanceTaskService,
     approvedPlanFor: (projectId, planId) => planning.approvedDesignRequirement(projectId, planId),
     frameworkProbe: createDesignFrameworkBrowser(process.env.CDS_DESIGN_BROWSER_EXECUTABLE),
     referenceCapture: isolatedDesignBrowser ? createDesignReferenceContainer(deps.shell, resolveDesignBrowserImage)
@@ -6244,7 +6245,13 @@ export function createServer(deps: ServerDeps): express.Express {
   deps.registerResourceShutdown?.(stopDts);
 
   void reviews.start().catch((error: Error) => console.error('[code-review] recovery failed:', error.message));
-  app.use('/api/acceptance', createAcceptanceTasksRouter({ service: acceptanceTaskService }));
+  app.use('/api/acceptance', createAcceptanceTasksRouter({ service: acceptanceTaskService,
+    designActor(req, projectId, writable) {
+      const actor = resolveEngineeringPlanningAccess(req, deps.stateService, projectId, 'design');
+      return actor && (!writable || !actor.gitPublishOnly && actor.permissions.includes('write')) ? actor.id : undefined;
+    },
+    verifyDesignTask: (task, writable) => designWorkspace.verifyAcceptanceTask(task, writable),
+  }));
 
   // 快捷提 bug（Ctrl+B）：转发凭据只在服务端读取，前端只调本端点。
   // 数据目录与验收报告同级（cache 的父目录），未配置转发时退化为本地留存。

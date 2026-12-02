@@ -4,6 +4,7 @@ import { useState, type ReactNode } from 'react';
 import type { DesignComment, DesignEntry, DesignModuleRef, DesignTheme, DesignVersion, DesignViewerState, DesignWorkspace } from '../../../../src/shared/design-workspace';
 import { charterOf, FrameworkBadge, FrameworkPreview, FrameworkStatus, frameworkUses } from './DesignFramework';
 import { DesignRequirementList } from './DesignRequirements';
+import { designWayLibraryPath } from './DesignQuestionView';
 import { adoptedFrameworkVersion } from '../../../../src/shared/design-workspace';
 import { designArtifact, designDate, designPublisherLabel, designStatus, failedBaseline, isNewDesignRequirement, latestDesign, legacyRequirementGroup, newDesignLabel, openReviews, scopeKey, statusNames } from './design-ui';
 
@@ -243,7 +244,7 @@ export function DesignLibrary({ workspace, query, onChange, mode, theme, viewer,
           <button aria-pressed={mode === 'list'} type="button" onClick={() => onChange({ mode: 'list' })} aria-label="列表"><List /></button>
         </div>
         {/* V25（用户：「框架 2 套」直接放在标题旁不行）：框架是右上角的一个按钮，点开是右侧抽屉 */}
-        {visibleFrameworks.length > 0 && <button type="button" className="ep-button dw-fw-open" data-action="frameworks" aria-expanded={frameworksOpen}
+        {<button type="button" className="ep-button dw-fw-open" data-action="frameworks" aria-expanded={frameworksOpen}
           aria-label={`框架 ${visibleFrameworks.length}`}
           onClick={() => setFrameworksOpen(true)}><Layers />框架<small>{visibleFrameworks.length}</small></button>}
         {headerActions}
@@ -257,6 +258,7 @@ export function DesignLibrary({ workspace, query, onChange, mode, theme, viewer,
         <p className="dw-muted">稿件按框架出稿：框架定公共壳、令牌和规则，门禁按它检查。</p>
         <div className="dw-fw-drawer-list">{frameworkTiles('drawer')}</div>
         <button type="button" className="ep-link" onClick={() => { setFrameworksOpen(false); onChange({ view: 'frameworks', framework: '', frameworkFilter: '' }); }}>打开框架页</button>
+        <div className="dw-fw-ways"><Link className="ep-link" to={designWayLibraryPath(workspace.projectId)} onClick={() => setFrameworksOpen(false)}>验收方式</Link></div>
       </aside>
     </>}
     <div className="dw-gallery dw-library">

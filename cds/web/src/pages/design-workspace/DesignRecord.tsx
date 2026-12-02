@@ -22,7 +22,7 @@ import { ReadableNotes } from './DesignMarkdown';
 import { actorNames, actorOf, handoverOf, stageGlyph, stageNames, type Handover, type Stage } from './DesignConversation';
 
 type State = Stage;
-type Act = '提问' | '回复' | '补写诉求' | '接手' | '交付，请确认' | '完结' | '重开' | '退回' | '声明处理';
+type Act = '提问' | '回复' | '补写诉求' | '重开' | '声明处理' | typeof feedbackActionLabels[keyof typeof feedbackActionLabels];
 type Proof = { id: string; title: string };
 type Topic = { key: string; id: string; kind: '反馈' | '评论'; cat?: string; title: string; screen?: string; state: State; raisedIn: number; author: string;
   authorId: string; hand?: Handover; proof: Proof[] };
@@ -80,6 +80,28 @@ function collect(entry: DesignEntry) {
   return { versions, topics, said: all };
 }
 
+type Shift = { key: string; at: string; by: string; from?: number; to?: number; reason?: string };
+function shiftsOf(entry: DesignEntry): Shift[] {
+  const rows = [...(entry.freezes ?? []).map(row => ({ ...row, set: true })), ...(entry.unfreezes ?? []).map(row => ({ ...row, set: false, reason: undefined as string | undefined }))]
+    .sort((a, b) => a.at.localeCompare(b.at));
+  let current: number | undefined;
+  return rows.map((row, index) => {
+    const shift: Shift = { key: `${row.at}/${index}`, at: row.at, by: designPublisherLabel(row.by), from: row.set ? current : row.version, to: row.set ? row.version : undefined,
+      reason: row.reason && !/^实施版本从 V\d+ 改为 V\d+$/.test(row.reason.trim()) ? row.reason.trim() : undefined };
+    current = shift.to;
+    return shift;
+  });
+}
+const shiftText = (shift: Shift) => shift.to === undefined ? `撤销定稿 V${shift.from}` : shift.from === undefined ? `定为实施版本 V${shift.to}` : `从 V${shift.from} 改为实施 V${shift.to}`;
+function Shifts({ items }: { items: Shift[] }) {
+  const [open, setOpen] = useState(false);
+  const list = items.slice().reverse();
+  return <>{(open ? list : list.slice(0, 3)).map(item => <span key={item.key} className="dr-fact dr-shift">
+    <span className="dr-act" data-act="实施">实施</span><strong>{shiftText(item)}</strong><Who name={item.by} author={{ label: item.by }} /><time className="dr-mono font-mono">{when(item.at)}</time>
+    {item.reason && <span className="dr-shift-why">理由：{item.reason}</span>}</span>)}
+    {list.length > 3 && <button type="button" className="dr-more" onClick={() => setOpen(value => !value)}>{open ? '只看最近 3 次' : `之前还有 ${list.length - 3} 次`}</button>}</>;
+}
+
 /* 原文：「## 小标题」显示成小标题，其余逐段照抄 */
 /* 原文照常按 Markdown 排版（列表、表格、代码、链接）；超过 6 行收起，写明全文多少字 */
 function Raw({ text }: { text: string }) {
@@ -123,12 +145,15 @@ export function DesignRecord({ entry, version: viewing, readAt, thread, onThread
   const stages: State[] = ['raised', 'working', 'review', 'returned', 'done'];
   const counts = Object.fromEntries(stages.map(stage => [stage, topics.filter(t => t.state === stage).length])) as Record<State, number>;
   const waiting = topics.filter(t => t.state !== 'done').map(t => ({ topic: t, last: said.filter(s => s.topic === t).at(-1)! }))
-    .sort((a, b) => (b.topic.hand?.stalledDays ?? 0) - (a.topic.hand?.stalledDays ?? 0) || b.last.at.localeCompare(a.last.at));
+    .sort((a, b) => Number(Boolean(b.topic.hand?.clock?.overdue)) - Number(Boolean(a.topic.hand?.clock?.overdue))
+      || (b.topic.hand?.stalledDays ?? 0) - (a.topic.hand?.stalledDays ?? 0) || b.last.at.localeCompare(a.last.at));
   const holderId = (topic: Topic) => topic.hand ? topic.hand.holder?.id ?? '' : topic.authorId;
   const holders = [...new Map(waiting.map(({ topic }) =>
     [holderId(topic), topic.hand ? topic.hand.holder && designPublisherLabel(topic.hand.holder.label) : topic.author])).entries()];
-  const latest = said.slice().reverse().slice(0, 30);
-  const unread = said.filter(item => Date.parse(item.at) > lastSeen).length;
+  const shifts = useMemo(() => shiftsOf(entry), [entry]);
+  const latest = [...said.map(item => ({ at: item.at, item })), ...shifts.map(shift => ({ at: shift.at, shift }))]
+    .sort((first, second) => second.at.localeCompare(first.at)).slice(0, 30);
+  const unread = said.filter(item => Date.parse(item.at) > lastSeen).length + shifts.filter(item => Date.parse(item.at) > lastSeen).length;
   const perVersion = new Map(versions.map(row => [row.version, said.filter(item => item.v === row.version)]));
   const nonEmpty = versions.filter(row => perVersion.get(row.version)!.length).map(row => row.version);
   const row = versions.find(item => item.version === viewing.version) ?? versions.at(-1)!;
@@ -161,6 +186,7 @@ export function DesignRecord({ entry, version: viewing, readAt, thread, onThread
   const talk = here.filter(item => item.act !== '提问' && item.act !== '完结');
   const groups = [...new Set(talk.map(item => item.topic))];
   const runs = entry.runs.filter(run => run.version === row.version);
+  const shiftsHere = shifts.filter(shift => shift.from === row.version || shift.to === row.version);
   const range = (items: Said[]) => { const a = items[0]?.v, b = items.at(-1)?.v; return a === b ? `V${a}` : `V${a}–V${b}`; };
 
   return <div className="dr">
@@ -200,7 +226,8 @@ export function DesignRecord({ entry, version: viewing, readAt, thread, onThread
               {(activeImplementation ?? entry.frozen) === row.version && <span className="dr-badge">{activeImplementation === undefined ? '实施基线' : '正在实施'}</span>}{row.version === versions.at(-1)!.version && <span className="dr-badge" data-here>最新</span>}</span>
           </header>
           <blockquote className="dr-note"><Raw text={row.note || row.title} /></blockquote>
-          {(Object.keys(row.resolves ?? {}).length > 0 || runs.length > 0) && <div className="dr-facts">
+          {(Object.keys(row.resolves ?? {}).length > 0 || runs.length > 0 || shiftsHere.length > 0) && <div className="dr-facts">
+            {shiftsHere.length > 0 && <Shifts key={row.version} items={shiftsHere} />}
             {Object.entries(row.resolves ?? {}).map(([id, value]) => <span key={id} className="dr-fact"><span className="dr-act" data-act="声明处理">声明处理</span>
               <b>{topics.find(topic => topic.id === id)?.title ?? id}</b>{value}</span>)}
           {runs.map(run => <span key={run.id} className="dr-fact"><span className="dr-act" data-act={run.verdict === 'failed' ? '退回' : '完结'}>验收</span>
@@ -237,15 +264,28 @@ export function DesignRecord({ entry, version: viewing, readAt, thread, onThread
           <button type="button" role="tab" aria-selected={railTab === 'latest'} onClick={() => setRailTab('latest')}>最新{unread ? <small className="dr-mono font-mono">{unread} 条新</small> : null}</button>
           <button type="button" role="tab" aria-selected={railTab === 'waiting'} onClick={() => setRailTab('waiting')}>进行中<small className="dr-mono font-mono">{waiting.length}</small></button>
         </div>
-        {railTab === 'latest' ? <ol className="dr-feed">{latest.map((item, index) => <li key={index} className="dr-feed-it" data-new={Date.parse(item.at) > lastSeen || undefined}
+        {railTab === 'latest' ? <ol className="dr-feed">{latest.map((value, index) => {
+          if ('shift' in value) {
+            const shift = value.shift;
+            return <li key={shift.key} className="dr-feed-it" data-shift data-new={Date.parse(shift.at) > lastSeen || undefined}>
+              <button type="button" onClick={() => onPick(shift.to ?? shift.from ?? row.version)}>
+                <span className="dr-feed-top"><span className="dr-act" data-act="实施">实施</span>
+                  <Who name={shift.by} /><time>{when(shift.at)}</time></span>
+                <span className="dr-feed-t">{shiftText(shift)}</span>
+                {shift.reason && <span className="dr-feed-say">{shift.reason}</span>}
+              </button></li>;
+          }
+          const item = value.item;
+          return <li key={index} className="dr-feed-it" data-new={Date.parse(item.at) > lastSeen || undefined}
           data-loc={thread === item.topic.key && item.v === row.version || undefined}>
           <button type="button" onClick={() => onPick(item.v, item.topic.key)}>
             <span className="dr-feed-top"><span className="dr-act" data-act={item.act}>{item.act}</span><Who name={item.who} author={item.author} />
               <span className="dr-feed-ago" title={when(item.at)}>{ago(item.at)}</span></span>
             <span className="dr-feed-t"><Gl state={item.topic.state} />{item.topic.title}<small className="dr-mono font-mono">V{item.v}</small></span>
             <span className="dr-feed-say">{item.body.split('\n').map(line => line.trim()).find(line => line && !/^#+\s/.test(line) && !/^\|/.test(line))?.replace(/[*_`]/g, '')}</span>
-          </button></li>)}</ol>
-        : <div className="dr-holders">{holders.map(([id, name]) => <section key={id}><h4 className="dr-hold">{name ? `球在 ${name}` : '交接方未指定'}</h4><ol>{waiting
+          </button></li>; })}</ol>
+        : <div className="dr-holders">{waiting.length > 0 && <p className="dr-count-note">反馈 {waiting.filter(row => row.topic.kind === '反馈').length} 条，画面评论 {waiting.filter(row => row.topic.kind === '评论').length} 条</p>}
+          {holders.map(([id, name]) => <section key={id}><h4 className="dr-hold">{name ? `轮到${name}` : '交接方未指定'}</h4><ol>{waiting
           .filter(({ topic }) => holderId(topic) === id).map(({ topic, last }) =>
           <li key={topic.key} className="dr-ai" data-state={topic.state} data-loc={thread === topic.key || undefined}>
           <button type="button" className="dr-ai-main" onClick={() => onPick(last.v, topic.key)}>
@@ -253,7 +293,9 @@ export function DesignRecord({ entry, version: viewing, readAt, thread, onThread
             <span className="dr-ai-why"><span className="dr-stage" data-stage={topic.state}>{stateNames[topic.state]}</span>
               {topic.hand ? `${designPublisherLabel(topic.hand.raiser.label)} → ${topic.hand.handler ? designPublisherLabel(topic.hand.handler.label) : '未指定'}` : `${topic.author} 提出`}
               {topic.hand && topic.hand.owed > 0 && ` · 欠 ${topic.hand.owed} 句`}
-              {topic.hand?.stall && <span className="dr-stall" data-stall={topic.hand.stall}>{topic.hand.stall === 'bad' ? `停了 ${topic.hand.stalledDays} 天，需要人介入` : `停了 ${topic.hand.stalledDays} 天`}</span>}</span>
+              {topic.hand?.clock?.holder ? <span className="dr-stall" data-stall={topic.hand.clock.overdue ? 'bad' : undefined}>
+                第 {topic.hand.clock.turn.no} 步{topic.hand.clock.overdue ? ' · 超时' : ''}</span>
+                : topic.hand?.stall && <span className="dr-stall" data-stall={topic.hand.stall}>{topic.hand.stall === 'bad' ? `停了 ${topic.hand.stalledDays} 天，需要人介入` : `停了 ${topic.hand.stalledDays} 天`}</span>}</span>
             <span className="dr-ai-last"><Who name={last.who} author={last.author} /><time className="dr-mono font-mono">{when(last.at)}</time><small className="dr-mono font-mono">V{last.v}</small></span>
             <span className="dr-ai-say">{last.body.split('\n').map(line => line.trim()).find(line => line && !/^#+\s/.test(line) && !/^\|/.test(line))?.replace(/[*_`]/g, '')}</span>
           </button>

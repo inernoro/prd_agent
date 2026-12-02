@@ -10,7 +10,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createDesignWorkspaceRouter } from '../../src/routes/design-workspace.js';
 import { DesignWorkspaceService, type DesignActor, type DesignWorkspaceCommit } from '../../src/services/design-workspace.js';
 import { FileProjectRevisionStore } from '../../src/services/project-revision-store.js';
-import type { DesignWorkspace } from '../../src/shared/design-workspace.js';
+import { feedbackTurnActions } from '../../src/shared/design-feedback.js';
+import { designViewports, type DesignFeedback, type DesignWorkspace } from '../../src/shared/design-workspace.js';
 import { buildZip, crc32 } from '../../src/utils/zip.js';
 import { versionedDesignFixture } from '../helpers/versioned-design-fixture.js';
 
@@ -21,10 +22,14 @@ const revisedFile = 'docs/fixture-revision.md';
 const siblingFile = 'docs/fixture-sibling.md';
 const textLimit = 48 * 1024;
 const imageLimit = 1.5 * 1024 * 1024;
+const hour = 60 * 60 * 1000;
+const programCommit = 'd'.repeat(40);
+const programUrl = 'https://fixture.invalid';
 const actors = new Map<string, DesignActor>([
   ['publisher', { kind: 'human', id: 'publisher', label: 'Fixture publisher', permissions: ['read', 'write', 'approve'] }],
   ['implementer', { kind: 'agent', id: 'implementer', label: 'Fixture implementer', permissions: ['read'], feedback: true, designRole: 'impl-agent' }],
   ['confirmer', { kind: 'human', id: 'confirmer', label: 'Fixture confirmer', permissions: ['read', 'write', 'approve'] }],
+  ['alternate', { kind: 'human', id: 'alternate', label: 'Fixture alternate', permissions: ['read', 'write', 'approve'] }],
   ['reader', { kind: 'agent', id: 'reader', label: 'Fixture read-only actor', permissions: ['read'] }],
 ]);
 
@@ -37,9 +42,8 @@ function chunk(name: string, data: Buffer) {
   return bytes;
 }
 
-function phonePng(options: { uncompressed?: boolean; textBytes?: number } = {}) {
-  const width = 375;
-  const height = 812;
+function screenshotPng(options: { uncompressed?: boolean; textBytes?: number; viewport?: 'desktop' | 'phone' } = {}) {
+  const { width, height } = designViewports[options.viewport ?? 'phone'];
   const header = Buffer.alloc(13);
   header.writeUInt32BE(width, 0);
   header.writeUInt32BE(height, 4);
@@ -62,15 +66,20 @@ describe('CDS V2 feedback contract', () => {
   let store: FileProjectRevisionStore<DesignWorkspaceCommit>;
   let server: Server;
   let api: string;
+  let feedbackTime: number | undefined;
 
   beforeEach(async () => {
     directory = await mkdtemp(path.join(tmpdir(), 'cds-design-v2-feedback-'));
     store = new FileProjectRevisionStore(directory);
+    feedbackTime = undefined;
     const service = new DesignWorkspaceService(store, {
+      now: () => new Date(feedbackTime ?? Date.now()),
+      resolveInstalled: async project => project === projectId ? { commit: programCommit, url: programUrl } : undefined,
       feedbackAssignees: async project => project === projectId ? [
         { id: 'publisher', label: 'Fixture publisher', kind: 'person' },
         { id: 'implementer', label: 'Fixture implementer', kind: 'impl-agent' },
         { id: 'confirmer', label: 'Fixture confirmer', kind: 'person' },
+        { id: 'alternate', label: 'Fixture alternate', kind: 'person' },
       ] : [],
     });
     const app = express();
@@ -163,7 +172,7 @@ describe('CDS V2 feedback contract', () => {
     const submit = { ...stage, requestId: randomUUID(), action: 'deliver', expectedStage: 'working',
       body: '已经核对记录，请确认。' };
     expect((await send('/feedback', submit)).status).toBe(400);
-    const image = dataUrl(phonePng());
+    const image = dataUrl(screenshotPng());
     expect((await send('/feedback/attachments', { type: 'feedback.attach', designId, feedbackId, title: '普通附图', image })).status).toBe(201);
     expect((await send('/feedback', submit)).status).toBe(400);
     expect((await send('/feedback', { type: 'feedback.resolve', designId, feedbackId, decision: 'close', body: '提前关闭' }, 'publisher')).status).toBe(409);
@@ -177,6 +186,181 @@ describe('CDS V2 feedback contract', () => {
     expect(await inbox.json()).toMatchObject({ projectId, items: [{ designId, feedbackId, stage: 'working' }] });
     expect(await (await read('?view=inbox', 'publisher')).json()).toMatchObject({ projectId, items: [] });
     expect(await (await read('?view=inbox', 'implementer', otherProject)).json()).toMatchObject({ projectId: otherProject, items: [] });
+  });
+
+  async function threadFor(designId: string, feedbackId: string, actor = 'reader') {
+    const response = await read(`?designId=${designId}&version=1`, actor);
+    expect(response.status).toBe(200);
+    const workspace = await response.json() as DesignWorkspace;
+    const thread = workspace.designs[0].feedback?.find(item => item.id === feedbackId);
+    expect(thread).toBeDefined();
+    return thread!;
+  }
+
+  async function postWithReplay(post: () => Promise<Response>) {
+    const responses = await Promise.all([post(), post()]);
+    expect(responses.map(response => response.status).sort()).toEqual([200, 201]);
+    const first = await responses.find(response => response.status === 201)!.json();
+    const replay = await responses.find(response => response.status === 200)!.json();
+    expect(first.reused).toBe(false);
+    expect(replay).toEqual({ ...first, reused: true });
+  }
+
+  it('V37 A-76 补分配保留旧反馈，仅在到期后实际转交一次给提出反馈的真人', async () => {
+    const designId = await publish(initialFile);
+    const feedbackId = 'FDB-legacy-turn';
+    const oldAt = '2026-11-12T03:00:00.000Z';
+    const prior: DesignFeedback = {
+      id: feedbackId, version: 1, screenId: 'initial-desktop', category: 'implementation', status: 'responded', stage: 'review',
+      stageAt: oldAt, createdAt: oldAt, title: '旧交付问题', body: '核对交接记录里的原文。',
+      author: { id: 'publisher', label: 'Fixture publisher', kind: 'person' },
+      evidence: ['旧版已保存的复验说明'], replies: [{ body: '已检查当时的执行结果。', at: oldAt,
+        author: { id: 'implementer', label: 'Fixture implementer', kind: 'impl-agent' } }],
+      decisions: [],
+      transitions: [{ action: 'deliver', body: '旧版已经交付。', author: { id: 'implementer', label: 'Fixture implementer', kind: 'impl-agent' },
+        at: oldAt, proof: { runId: 'RUN-historical', screenId: 'initial-desktop', slot: 'desktop-light',
+          imageId: 'historical-picture', commit: 'a'.repeat(40) } }],
+    };
+    expect(await store.append({ projectId, revision: 2,
+      request: { key: 'historical-feedback', fingerprint: 'historical-feedback', result: { type: 'fixture' } },
+      design: { id: designId, feedback: prior },
+    })).toBe(true);
+    const assignedAt = Date.parse('2026-12-02T10:00:00Z');
+    feedbackTime = assignedAt;
+    const base = { designId, feedbackId };
+    const before = await threadFor(designId, feedbackId);
+    expect(before).toEqual(prior);
+    expect(before.turn).toBeUndefined();
+    const assign = { ...base, type: 'turn.assign', handlerId: 'implementer', body: '补上处理人和确认人。', requestId: 'v37-assign-once' };
+    expect((await send('/feedback', assign, 'confirmer')).status).toBe(403);
+    expect((await send('/feedback', { ...base, type: 'turn.start', turn: 1, body: '我会核对反馈。' })).status).toBe(409);
+    expect(await threadFor(designId, feedbackId)).toEqual(before);
+
+    await postWithReplay(() => send('/feedback', assign, 'publisher'));
+    const assigned = await threadFor(designId, feedbackId);
+    expect(assigned).toMatchObject({
+      title: prior.title, body: prior.body, replies: prior.replies, evidence: prior.evidence, decisions: prior.decisions,
+      confirmer: prior.author, handler: { id: 'implementer', kind: 'impl-agent' },
+      stage: 'raised', turn: { no: 1, seat: 'handler', round: 0, at: new Date(assignedAt).toISOString() },
+    });
+    expect(assigned.turn?.start).toBeUndefined();
+    expect(assigned.transitions?.slice(0, -1)).toEqual(prior.transitions);
+    expect(assigned.transitions?.map(row => row.action)).toEqual(['deliver', 'assign']);
+    expect((await send('/feedback', { ...assign, body: '不同的分配说明。' }, 'publisher')).status).toBe(409);
+
+    feedbackTime = assignedAt + hour;
+    const start = { ...base, type: 'turn.start', turn: 1, body: '我会继续核对反馈。', requestId: 'v37-resume-once' };
+    expect((await send('/feedback', start, 'publisher')).status).toBe(403);
+    expect((await send('/feedback', start, 'reader')).status).toBe(403);
+    await postWithReplay(() => send('/feedback', start));
+    expect((await send('/feedback', { ...start, requestId: 'v37-second-start' })).status).toBe(409);
+    expect((await threadFor(designId, feedbackId)).transitions?.map(row => row.action)).toEqual(['deliver', 'assign', 'take']);
+
+    const due = assignedAt + 4 * hour;
+    feedbackTime = due - 1;
+    expect(await (await read('?view=inbox', 'implementer')).json()).toMatchObject({ items: [
+      { feedbackId, turn: 1, overdue: false, dueAt: new Date(due).toISOString() },
+    ] });
+    feedbackTime = due;
+    const [rolled, inbox] = await Promise.all([
+      threadFor(designId, feedbackId),
+      read('?view=inbox', 'publisher').then(response => response.json()),
+    ]);
+    const timeoutAt = new Date(due).toISOString();
+    expect(rolled.turn).toEqual({ no: 2, seat: 'confirmer', round: 0, at: timeoutAt });
+    expect(rolled.transitions?.map(row => row.action)).toEqual(['deliver', 'assign', 'take', 'timeout']);
+    expect(rolled.transitions?.at(-1)).toMatchObject({
+      action: 'timeout', at: timeoutAt, author: { id: 'service:design-feedback' }, seat: 'handler', next: 'confirmer',
+    });
+    expect(inbox).toMatchObject({ items: [{ feedbackId, turn: 2, overdue: false, dueAt: new Date(due + 48 * hour).toISOString() }] });
+    expect(await (await read('?view=inbox', 'implementer')).json()).toMatchObject({ items: [] });
+    expect(await (await read('?view=inbox', 'confirmer')).json()).toMatchObject({ items: [] });
+    expect((await send('/feedback', { ...start, turn: 2, requestId: 'v37-old-holder' })).status).toBe(403);
+
+    feedbackTime = due + 48 * hour;
+    expect(await (await read('?view=inbox', 'publisher')).json()).toMatchObject({ items: [{ feedbackId, turn: 2, overdue: true }] });
+    expect(await threadFor(designId, feedbackId)).toEqual(rolled);
+    expect((await store.read(projectId, 0)).filter(row => row.request.result.type === 'turn.timeout')).toHaveLength(1);
+  });
+
+  it('V37 A-76 第三次退回只允许真人确认或改交，重复提交只保留一步', async () => {
+    const designId = await publish(initialFile);
+    feedbackTime = Date.parse('2026-12-02T10:00:00Z');
+    const at = new Date(feedbackTime).toISOString();
+    const proof = { runId: 'RUN-v37-feedback', screenId: 'initial-desktop', slot: 'desktop-light' } as const;
+    const imageId = 'image-v37-feedback';
+    const dataset = 'e'.repeat(64);
+    const provenance = { dataset, commit: programCommit, capturedBy: 'cds' as const };
+    expect(await store.append({
+      projectId, revision: 2,
+      request: { key: 'v37-program-proof', fingerprint: 'v37-program-proof', result: { type: 'acceptance.capture' } },
+      assets: [{ id: imageId, mime: 'image/png', base64: screenshotPng({ viewport: 'desktop' }).toString('base64') }],
+      design: { id: designId, run: { id: proof.runId, version: 1, target: 'installed', commit: programCommit, previewUrl: programUrl,
+        createdAt: at, verdict: 'pending', issues: {}, cells: [],
+        programEvidence: { 'initial-desktop/desktop-light': { ...provenance, fixtureDigest: dataset, digest: dataset, by: 'publisher', at,
+          review: { by: 'implementer', at, matched: true, digest: dataset, fixtureDigest: dataset } } },
+        visual: { 'initial-desktop/desktop-light': { ...provenance, imageId, checks: {}, by: 'CDS', at } },
+      } },
+    })).toBe(true);
+
+    const opened = await send('/feedback', { ...handoverReport(designId), handlerId: 'publisher', confirmerId: 'confirmer' });
+    expect(opened.status).toBe(201);
+    const { result: { id: feedbackId } } = await opened.json();
+    const base = { designId, feedbackId };
+    expect((await send('/feedback', { ...base, type: 'turn.assign', handlerId: 'publisher' }, 'confirmer')).status).toBe(201);
+    const start = (turn: number, actor: string) => send('/feedback', { ...base, type: 'turn.start', turn, body: '我会检查这个问题。' }, actor);
+    const finish = (turn: number, action: string, actor: string, extra: Record<string, unknown> = {}) => send('/feedback', {
+      ...base, type: 'turn.finish', turn, action, body: '已核对当前交付。', ...extra,
+    }, actor);
+    expect((await finish(1, 'deliver', 'publisher', { proof })).status).toBe(409);
+
+    for (const step of [1, 3, 5]) {
+      expect((await start(step, 'publisher')).status).toBe(201);
+      if (step === 1) {
+        expect((await finish(step, 'deliver', 'publisher')).status).toBe(400);
+        await postWithReplay(() => finish(step, 'deliver', 'publisher', { proof, requestId: 'v37-deliver-once' }));
+        expect((await finish(step, 'deliver', 'publisher', { proof })).status).toBe(409);
+      } else {
+        expect((await finish(step, 'deliver', 'publisher', { proof })).status).toBe(201);
+      }
+      expect((await start(step + 1, 'implementer')).status).toBe(201);
+      expect((await finish(step + 1, 'return', 'implementer', { ruleId: 'A-01' })).status).toBe(201);
+    }
+
+    const third = await threadFor(designId, feedbackId);
+    expect(third.turn).toMatchObject({ no: 7, seat: 'confirmer', round: 3 });
+    expect(third.confirmer).toMatchObject({ id: 'confirmer', kind: 'person' });
+    expect(feedbackTurnActions(third)).toEqual(['confirm', 'reassign']);
+    expect(third.transitions?.filter(row => row.action === 'deliver')).toHaveLength(3);
+    expect(third.transitions?.filter(row => row.action === 'return')).toHaveLength(3);
+    expect((await start(7, 'implementer')).status).toBe(403);
+    expect((await start(7, 'confirmer')).status).toBe(201);
+    expect((await finish(7, 'return', 'confirmer', { ruleId: 'A-01' })).status).toBe(400);
+    expect((await finish(7, 'confirm', 'confirmer')).status).toBe(400);
+    await postWithReplay(() => finish(7, 'reassign', 'confirmer', {
+      ruleId: 'A-01', handlerId: 'alternate', requestId: 'v37-reassign-once',
+    }));
+    const reassigned = await threadFor(designId, feedbackId);
+    expect(reassigned).toMatchObject({
+      handler: { id: 'alternate' }, turn: { no: 8, seat: 'handler', round: 3 },
+      transitions: expect.arrayContaining([expect.objectContaining({ action: 'reassign', turn: 7, round: 3, next: 'handler' })]),
+    });
+    expect(reassigned.transitions?.filter(row => row.action === 'reassign')).toHaveLength(1);
+    expect(reassigned.transitions?.slice(0, -1)).toEqual(third.transitions);
+    expect((await start(8, 'publisher')).status).toBe(403);
+
+    expect((await start(8, 'alternate')).status).toBe(201);
+    expect((await finish(8, 'deliver', 'alternate', { proof })).status).toBe(201);
+    expect((await start(9, 'implementer')).status).toBe(201);
+    expect((await finish(9, 'verify', 'implementer', { proof })).status).toBe(201);
+    expect((await start(10, 'confirmer')).status).toBe(201);
+    await postWithReplay(() => finish(10, 'confirm', 'confirmer', { requestId: 'v37-confirm-once' }));
+    const closed = await threadFor(designId, feedbackId);
+    expect(closed).toMatchObject({ stage: 'done', status: 'closed' });
+    expect(feedbackTurnActions(closed)).toEqual([]);
+    expect(closed.transitions?.filter(row => row.action === 'confirm')).toMatchObject([
+      { author: { id: 'confirmer' }, proof: { ...proof, imageId, commit: programCommit }, turn: 10, round: 3 },
+    ]);
   });
 
   it('A-77 and A-79 validate structured messages and persist the authenticated author role', async () => {
@@ -211,7 +395,7 @@ describe('CDS V2 feedback contract', () => {
     expect(await store.append({
       projectId, revision: 2,
       request: { key: 'fixture-program-proof', fingerprint: 'fixture-program-proof', result: { type: 'acceptance.capture' } },
-      assets: [{ id: artifactId, mime: 'image/png', base64: phonePng().toString('base64') }],
+      assets: [{ id: artifactId, mime: 'image/png', base64: screenshotPng().toString('base64') }],
       design: { id: designId, run: { id: proof.runId, version: 1, commit, previewUrl: 'https://fixture.invalid',
         createdAt: at, verdict: 'pending', issues: {}, cells: [],
         programEvidence: { 'initial-desktop/desktop-light': { ...provenance, fixtureDigest: dataset, digest: dataset, by: 'implementer', at } },
@@ -372,7 +556,7 @@ describe('CDS V2 feedback contract', () => {
     const thread = await send('/feedback', report(designId));
     expect(thread.status).toBe(201);
     const { result: { id: feedbackId } } = await thread.json();
-    const capture = phonePng({ uncompressed: true });
+    const capture = screenshotPng({ uncompressed: true });
     expect(capture.length).toBeGreaterThan(textLimit);
     expect(capture.length).toBeLessThan(imageLimit);
     const metadata = { type: 'feedback.attach', designId, feedbackId, title: 'Fixture revision screenshot',
@@ -384,7 +568,7 @@ describe('CDS V2 feedback contract', () => {
     const { result } = await upload.json();
     expect(result).toMatchObject({ type: 'feedback.attach', designId, id: feedbackId, version: 2, artifactId: expect.any(String) });
     expect((await send('/feedback', details)).status).toBe(413);
-    const small = { ...metadata, image: dataUrl(phonePng()) };
+    const small = { ...metadata, image: dataUrl(screenshotPng()) };
     expect((await send('/feedback/attachments', { ...small, version: 99 })).status).toBe(404);
     for (const invalid of [
       { screenId: 'initial-desktop' }, { screenId: undefined },
@@ -395,7 +579,7 @@ describe('CDS V2 feedback contract', () => {
     expect((await send('/feedback/attachments', small, 'reader')).status).toBe(403);
     expect((await read('', 'implementer', otherProject)).status).toBe(200);
     expect((await send('/feedback/attachments', small, 'implementer', otherProject)).status).toBe(404);
-    const oversized = phonePng({ uncompressed: true, textBytes: 700 * 1024 });
+    const oversized = screenshotPng({ uncompressed: true, textBytes: 700 * 1024 });
     expect(oversized.length).toBeGreaterThan(imageLimit);
     expect([400, 413]).toContain((await send('/feedback/attachments', { ...metadata, image: dataUrl(oversized) })).status);
 

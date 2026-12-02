@@ -175,7 +175,7 @@ function ThreadCard({ entry, thread, screenName, expanded, onToggle, version, co
       <dt>约定</dt>
       {facts.agreed ? <dd className="dw-cv-agreed"><span className="dw-cv-when">V{facts.agreedIn} · {facts.agreed.who} · {when(facts.agreed.at)}</span>
         <span className="dw-cv-text">{plainLine(facts.agreed.body)}</span></dd>
-        : <dd className="dw-cv-pending">{handover ? <>{stageNames[handover.stage]} · 球在 {handover.holder ? designPublisherLabel(handover.holder.label) : '—'}
+        : <dd className="dw-cv-pending">{handover ? <>{stageNames[handover.stage]} · {handover.holder ? '轮到' + designPublisherLabel(handover.holder.label) : '未指定处理人'}
           {handover.owed > 0 && ` · 欠 ${handover.owed} 句`}{handover.stall && <b className="dw-cv-stall" data-stall={handover.stall}>{handover.stall === 'bad' ? `停了 ${handover.stalledDays} 天，需要人介入` : `停了 ${handover.stalledDays} 天`}</b>}</>
           : `进行中 · ${facts.waitingOn}`}</dd>}
       <dt>最后一句</dt>

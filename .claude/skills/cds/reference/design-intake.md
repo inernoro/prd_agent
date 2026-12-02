@@ -494,3 +494,24 @@ node <技能根>/cds/scripts/design/watch.mjs check --design <稿件> --side <de
 稿件未指定框架时沿用原稿框架；新稿依次查模块和系统的默认框架，使用 `intake.frameworks[].adoptedVersion` 对应的可用版本并在发布时锁定。设计方先读该版框架的范围、示意稿和源码，属于模块的局部差异写在已有稿件反馈或接入需求线程。
 
 首稿可以先用 `cdscli design brief-claim <接入标识> --expected-version <计划版号>` 认领，也可调用 MCP 的 `brief.claim`。接入清单回读实际出稿人，写作权限沿用现有项目授权。原出稿人和项目管理者可在未发布首稿时用 `design brief-release` 或 `brief.release` 交回。需要澄清的事项继续回复同一个需求线程。
+
+## 验收题目
+
+发布新稿后回读默认方式和题数。冒烟、对照图和历史易错默认启用。有明确人工要求时自动加入人工。项目成员可以随后追加方式。实施轮次锁住题目、方式版本、稿件版本和已部署提交。
+
+- 在当前目标发起轮次用 `cdscli design accept <稿件> --version <版本> --scope changed --installed`。PR 预览用 `--pr <编号>`。完整重做用 `--scope all`。回读 `cdscli design result <稿件> --run <运行>` 得到 `taskId`，再读 `cdscli acceptance get <任务>`。MCP 用 `cds_design_acceptance` 的 `acceptance.start` 和 `cds_design_read` 的 `{view:"run",task:true}`。
+- 用 `cdscli design answer <稿件> --run <运行>` 请求程序重放，重复的 `--item <题号>` 可限定范围。等待 `task.replay.finishedAt`，再回读逐项结果。原型进入失败、运行提交已变、缺实际截图等情形按反馈归属登记。程序产出的结论来自本轮锁定阈值和测量。
+- 智能体先用 `cdscli acceptance claim <任务>`。对每个断言记录观测值、证据和本轮提交，用 `cdscli acceptance result <任务> --case '<方式/题号>' --file <证据.json>` 提交，再用 `complete` 或 `release`。证据文件只含 `submissionId` 和 `evidence`。证据项含 `assertionId`、`kind`、`caption`、`commit`，按题声明附 `text`、`value` 或截图 `url` 与 `marks`。圈注使用 0 到 1 的 `{x,y,w,h}`。分数由 CDS 计算。人工判题由不同身份提交理由。
+- 用 `design judge`、`design return-question`、`design reask` 和 `design versus` 处理判题、退回、重新答与根据实拍切换对照源。命令需要运行和题号。理由用 `--reason`，切换来源用 `--versus design|last|production`。
+- 用 `design enable-method|disable-method <稿件> --version <实施版> --method <方式>` 设置下一轮。停用加 `--reason`。添加一题用 `design question <稿件> --version <实施版> --method smoke|flow|regress --file <题目.json>`，提供 `title`、`path`、`action` 和 `expected`。已锁题保持原样。
+- 从项目的「设计 → 验收方式」或 MCP `{view:"ways"}` 读方式和题型。项目方式、题型用 `cdscli acceptance publish --file <模板.json>` 登记，可在同模板传 `templateId` 和 `expectedVersion` 续版。模板可含 `designWay`（`id,name,ask,what,how,pass,who,make,types,skills,standard,on`）和 `judgeTypes`（`id,name,skill,evidence,description`）。`evidence` 选择 `equal`、`number` 或 `review`。技能提交结构化实际证据，CDS 依照锁定的预期或范围判题。用例沿用验收中心的 `cases`，每个断言声明 `type`，以及对应的 `expected` 或 `standard.min/max`。维护人由会话身份记入。
+
+追加题目时带 `scenarioId` 和关联的 `ruleId`。需要新步骤时带 `screenId`、`ruleId` 和同交接场景格式的 `steps`。文字、值或属性的 `expected` 会作为最后一步实测预期，其他检查使用步骤声明的结果。程序在当版原型试答通过后才保存。实际重放使用同一部署的隔离环境，遇到无法隔离执行的业务写入时保留待答，并返回处理原因。
+
+人工题可以圈注本轮的 CDS 程序实拍，`url` 使用项目内的 `/api/projects/<项目>/design/artifacts/<图证>`。跨版时，CDS 核对题目、框架和同条件新图。前一轮有独立判题且原圈注对应同一张程序图，才沿用判定并引用本轮实拍。真机等独立证据继续按题目要求提供。
+
+MECE 风险可以通过 `ruleIds` 关联稿件验收项，或通过 `covers` 关联题号。程序核对本轮锁定的题目。尚无覆盖时用 `covers: []` 明确标记，验收中会显示缺口。
+
+## 反馈处理步骤
+
+`design inbox` 带回轮到当前身份的反馈及步骤编号。有步骤编号的条目先用 `design turn-start <稿件> --feedback-id <反馈> --turn <步骤>` 开始，接手时附一句 `--body`。处理后用 `design turn-finish`，附同一步骤编号、`--action` 和一句 `--body`。交付和复验附运行、画面和视口主题。退回或改交给出未满足的验收项 `--rule`。在原步原样重试时复用请求编号。项目确认人可以用 `design turn-assign` 给旧反馈补上交接人。

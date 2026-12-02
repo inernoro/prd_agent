@@ -19,6 +19,18 @@ export type DesignHandoffCase = {
   id: string; title: string; screenId: string; ruleIds: string[]; theme: DesignTheme; steps: DesignHandoffStep[];
 };
 export type DesignHandoffPlan = { cases: DesignHandoffCase[] };
+
+export function designHandoffQuestionExpectation(step?: DesignHandoffStep) {
+  if (step?.action !== 'expect') return;
+  if (typeof step.equals === 'string') return { value: step.equals, editable: true };
+  const value = step.sameAs ? '与先前记录的状态一致' : ({
+    visible: step.equals === false ? '目标元素不可见' : '目标元素可见',
+    enabled: step.equals === false ? '目标控件不可用' : '目标控件可用',
+    'media-playing': '视频正在播放', 'audio-playing': '声音正在播放', fullscreen: '进入全屏',
+    text: '文字符合声明的结果', value: '值符合声明的结果', attribute: '属性符合声明的结果',
+  })[step.check];
+  return { value, editable: false };
+}
 export const designHandoffFailureCodes = ['entry', 'control', 'expectation', 'host-capability', 'runtime'] as const;
 export type DesignHandoffFailureCode = typeof designHandoffFailureCodes[number];
 export type DesignHandoffCaseResult = { caseId: string } & (

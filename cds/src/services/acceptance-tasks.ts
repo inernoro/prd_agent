@@ -1,9 +1,10 @@
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import type { StateService } from './state.js';
 import type {
-  AcceptanceCase, AcceptanceEnvironment, AcceptanceEvidence, AcceptanceReportSource,
-  AcceptanceSubmission, AcceptanceSummary, AcceptanceTask, AcceptanceTemplate, StoredAcceptanceTask,
+  AcceptanceAssertion, AcceptanceCase, AcceptanceCaseResult, AcceptanceComparison, AcceptanceEnvironment, AcceptanceEvidence, AcceptanceJudgeType, AcceptanceReportSource,
+  AcceptanceSubmission, AcceptanceSummary, AcceptanceTask, AcceptanceTemplate, DesignAcceptanceTaskInput, DesignProgramAnswer, StoredAcceptanceTask,
 } from '../acceptance-types.js';
+import { designQuestionArtifactPrefix, designQuestionWays, type DesignQuestionWay } from '../shared/design-questions.js';
 
 export class AcceptanceError extends Error {
   constructor(public readonly status: number, public readonly code: string, message: string) { super(message); }
@@ -47,13 +48,63 @@ function onlineUrl(value: unknown): string {
   return url.href;
 }
 
-function parseCase(value: unknown): AcceptanceCase {
+const builtinQuestionTypes = ['equal', 'number', 'image', 'review'] as const;
+function parseDesignWay(data: unknown, project: string, version: number, ownerId?: string): DesignQuestionWay {
+  const input = record(data);
+  const label = (key: string, max = 1000) => text(input[key], '方式 ' + key, false, max);
+  const id = safeId(input.id, '方式编号');
+  if (!/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(id) || id.length > 64) reject('invalid_id', '方式编号须使用小写字母、数字或短横线');
+  if (designQuestionWays.some(way => way.id === id) || id === 'debt' || id === 'overview' || id === 'rules') {
+    reject('duplicate_id', '请为项目方式使用独立编号');
+  }
+  const { on } = input;
+  if (on !== undefined && on !== 'add' && on !== 'default') reject('invalid_input', '项目方式请选择默认带上或按需增加');
+  const skills = record(input.skills);
+  const listOfSkills = (which: 'ask' | 'answer') => list(skills[which], '技能', 10).map(value => safeId(value, '技能名称'));
+  const types = list(input.types, '题型', 20).map(value => safeId(value, '题型编号'));
+  if (!types.length) reject('invalid_input', '请至少指定一种题型');
+  unique(types, '题型');
+  return { id, name: label('name', 80), project, version, owner: ownerId ?? label('owner', 200), ask: label('ask'), what: label('what'),
+    how: list(input.how, '步骤', 15).map(value => text(value, '步骤说明')), pass: label('pass'), who: label('who'), make: label('make'),
+    types, on: on ?? 'add', skills: { ask: listOfSkills('ask'), answer: listOfSkills('answer') },
+    ...(input.standard === undefined ? {} : { standard: label('standard') }) };
+}
+function parseJudgeType(value: unknown, version: number, ownerId?: string): AcceptanceJudgeType {
+  const input = record(value);
+  const id = safeId(input.id, '题型编号');
+  if (builtinQuestionTypes.some(type => type === id)) reject('duplicate_id', '项目题型编号须区别于 CDS 自带题型');
+  const { evidence } = input;
+  if (evidence !== 'equal' && evidence !== 'number' && evidence !== 'review') reject('invalid_input', '请选择文字比对、数值范围或独立评判');
+  return { id, name: text(input.name, '题型名称', false, 80), skill: safeId(input.skill, '证据技能'),
+    evidence, description: text(input.description, '证据要求', false, 1000), version,
+    owner: ownerId ?? text(input.owner, '维护人', false, 200) };
+}
+function parseCase(value: unknown, way?: DesignQuestionWay, judgeTypes: readonly AcceptanceJudgeType[] = []): AcceptanceCase {
   const c = record(value);
   const envs = list(c.environments, '环境', 2).map(environment);
   if (!envs.length) reject('invalid_input', '每条用例至少指定一个环境');
   unique(envs, '环境');
   const steps = list(c.steps, '步骤').map((v) => { const s = record(v); return { id: safeId(s.id, '步骤编号'), action: text(s.action, '操作'), expected: text(s.expected, '步骤预期') }; });
-  const assertions = list(c.assertions, '断言').map((v) => { const a = record(v); return { id: safeId(a.id, '断言编号'), description: text(a.description, '断言描述') }; });
+  const assertions = list(c.assertions, '断言').map((v): AcceptanceAssertion => {
+    const a = record(v), base = { id: safeId(a.id, '断言编号'), description: text(a.description, '断言描述') };
+    if (!way) return base;
+    const type = safeId(a.type, '题型');
+    const scoring = judgeTypes.find(row => row.id === type)?.evidence;
+    if (!way.types.includes(type) || (!scoring && !builtinQuestionTypes.some(kind => type === kind))) reject('judge_type_unavailable', '请先登记并选用判题规则');
+    if ((scoring ?? type) === 'number') {
+      const { min, max } = record(a.standard);
+      if ((min === undefined && max === undefined) || (min !== undefined && (typeof min !== 'number' || !Number.isFinite(min)))
+        || (max !== undefined && (typeof max !== 'number' || !Number.isFinite(max)))
+        || (typeof min === 'number' && typeof max === 'number' && min > max)) reject('invalid_input', '数值题须声明有效范围');
+      return { ...base, type, scoring, standard: { min: min as number | undefined, max: max as number | undefined } };
+    }
+    if ((scoring ?? type) === 'equal') {
+      const expected = typeof a.expected === 'number' && Number.isFinite(a.expected) ? a.expected : text(a.expected, '预期');
+      return { ...base, type, scoring, expected };
+    }
+    if (type === 'image') reject('invalid_input', '项目手写题请选择独立评判，逐画面对图由 CDS 自动出题');
+    return { ...base, type, scoring };
+  });
   if (!steps.length || !assertions.length) reject('invalid_input', '用例至少需要一个操作步骤和业务断言');
   unique(steps.map((s) => s.id), '步骤编号'); unique(assertions.map((a) => a.id), '断言编号');
   if (c.criticality !== 'core' && c.criticality !== 'standard') reject('invalid_input', '重要性仅允许 core 或 standard');
@@ -99,6 +150,82 @@ function parseSubmission(value: unknown, c: AcceptanceCase): AcceptanceSubmissio
   return result;
 }
 
+function questionId(value: unknown): string {
+  const id = text(value, '题目编号', false, 300);
+  for (const segment of id.split('/')) safeId(segment, '题目编号');
+  return id;
+}
+
+function parseDesignAnswer(value: unknown, item: AcceptanceCase, commit: string, projectId: string): AcceptanceSubmission {
+  if ((item.wayId === 'smoke' && item.screenId) || item.wayId === 'visual' || item.wayId === 'mece') {
+    reject('program_capture_required', '此题使用 CDS 程序生成的检查证据');
+  }
+  const answer = record(value);
+  if (Object.keys(answer).some(key => key !== 'submissionId' && key !== 'evidence')) {
+    reject('evidence_only', '请只交证据，由 CDS 或另一位评审人判题');
+  }
+  const evidence: AcceptanceEvidence[] = list(answer.evidence, '证据', 30).map(value => {
+    const row = record(value);
+    if (Object.keys(row).some(key => !['kind', 'url', 'assertionId', 'commit', 'caption', 'text', 'value', 'marks'].includes(key))
+      || (row.kind !== 'trace' && row.kind !== 'image' && row.kind !== 'artifact')) {
+      reject('invalid_evidence', '证据格式不符合题型要求');
+    }
+    if (row.commit !== commit) reject('evidence_commit_mismatch', '证据须来自这次部署的提交', 409);
+    if (row.text !== undefined && (typeof row.text !== 'string' || row.text.length > 8_000)) {
+      reject('invalid_evidence', '实测文字须为有效文本');
+    }
+    if (row.value !== undefined && (typeof row.value !== 'number' || !Number.isFinite(row.value))) {
+      reject('invalid_evidence', '测量证据须为有限数值');
+    }
+    const marks = row.marks === undefined ? undefined : list(row.marks, '标注区域', 32).map(value => {
+      const { x, y, w, h } = record(value);
+      if (typeof x !== 'number' || typeof y !== 'number' || typeof w !== 'number' || typeof h !== 'number'
+        || ![x, y, w, h].every(Number.isFinite) || x < 0 || y < 0 || w <= 0 || h <= 0
+        || x + w > 1 || y + h > 1) reject('invalid_evidence', '标注区域须在截图内，坐标使用 0 至 1 的比例');
+      return { x, y, w, h };
+    });
+    const prefix = designQuestionArtifactPrefix(projectId);
+    const privateArtifact = row.kind === 'image' && typeof row.url === 'string' && row.url.startsWith(prefix)
+      && /^[a-z0-9-]{1,160}$/i.test(row.url.slice(prefix.length));
+    return {
+      kind: row.kind, caption: text(row.caption, '证据说明', false, 1_000), commit,
+      assertionId: safeId(row.assertionId, '断言编号'),
+      ...(row.url !== undefined ? { url: privateArtifact ? row.url as string : onlineUrl(row.url) } : {}),
+      ...(typeof row.text === 'string' ? { text: row.text } : {}),
+      ...(typeof row.value === 'number' ? { value: row.value } : {}),
+      ...(marks ? { marks } : {}),
+    };
+  });
+  if (evidence.length !== item.assertions.length) reject('incomplete_evidence', '每个断言都需要一份证据');
+  unique(evidence.map(row => row.assertionId!), '断言证据');
+  const assertions = item.assertions.map(assertion => {
+    const seen = evidence.find(row => row.assertionId === assertion.id);
+    if (!seen) return reject('incomplete_evidence', '证据未覆盖锁定的断言');
+    const type = assertion.scoring ?? assertion.type;
+    if (type === 'image') return reject('program_capture_required', '两图对比需要 CDS 程序取证');
+    if (type === 'review') {
+      if (seen.kind !== 'image' || !seen.url || !seen.marks?.length) return reject('invalid_evidence', '人工判题需要带标注的截图');
+      return { id: assertion.id, actual: seen.caption };
+    }
+    if (type === 'equal') {
+      const observation = typeof assertion.expected === 'number' ? seen.value : seen.text;
+      if (observation === undefined || assertion.expected === undefined) return reject('invalid_evidence', '相等题需要实际值和锁定预期');
+      return { id: assertion.id, actual: String(observation), passed: observation === assertion.expected };
+    }
+    if (type === 'number') {
+      const { min, max } = assertion.standard ?? {};
+      if (seen.value === undefined || (min === undefined && max === undefined)) return reject('invalid_evidence', '数值题需要实际数值和锁定范围');
+      const passed = (min === undefined || seen.value >= min) && (max === undefined || seen.value <= max);
+      return { id: assertion.id, actual: String(seen.value), passed };
+    }
+    return reject('judge_type_unavailable', '此题型需要已登记的判题技能');
+  });
+  const status = assertions.some(row => row.passed === undefined) ? 'judging'
+    : assertions.every(row => row.passed) ? 'pass' : 'fail';
+  return { submissionId: safeId(answer.submissionId, '提交编号'), status,
+    actual: assertions.map(row => row.actual).join(' · '), assertions, evidence, cleanup: { status: 'not-required', details: '' } };
+}
+
 function ownResult(results: AcceptanceTask['results'], caseId: string) {
   return Object.prototype.hasOwnProperty.call(results, caseId) ? results[caseId] : undefined;
 }
@@ -109,6 +236,7 @@ export function acceptanceSummary(cases: AcceptanceCase[], results: AcceptanceTa
     const result = ownResult(results, c.caseId);
     if (!result || result.status === 'not-run') summary.notRun++;
     else if (result.status === 'blocked') summary.blocked++;
+    else if (result.status === 'judging' || result.status === 'returned') summary[result.status] = (summary[result.status] ?? 0) + 1;
     else { summary.executed++; summary[result.status]++; }
     if (result?.flaky) summary.flaky++;
   }
@@ -154,10 +282,11 @@ export class AcceptanceTaskService {
     return t;
   }
   private publicTask(t: StoredAcceptanceTask): AcceptanceTask {
-    const { leaseTokenHash: _hash, leaseGeneration: _generation, ...task } = structuredClone(t);
+    const { leaseTokenHash: _hash, leaseActorId: _identity, leaseGeneration: _generation, ...task } = structuredClone(t);
     return task;
   }
-  private requireLease(t: StoredAcceptanceTask, token: unknown): void {
+  private requireLease(t: StoredAcceptanceTask, token: unknown, actorId?: string): void {
+    if (t.designId && actorId !== undefined && actorId !== t.leaseActorId) reject('actor_mismatch', '请使用领取本轮的答题身份', 403);
     if (t.status !== 'running') reject('task_not_running', '任务未执行或已冻结，不能继续回填', 409);
     const supplied = typeof token === 'string' ? createHash('sha256').update(token).digest('hex') : '';
     if (!t.lease || !t.leaseTokenHash || this.now().getTime() >= Date.parse(t.lease.expiresAt)
@@ -174,12 +303,22 @@ export class AcceptanceTaskService {
   }
   listTasks(projectId: string): AcceptanceTask[] { return this.authority.committed.tasks.filter((t) => t.projectId === projectId).map((t) => this.publicTask(t)); }
   getTask(id: string): AcceptanceTask { return this.publicTask(this.task(this.authority.committed, id)); }
-  async publishTemplate(value: unknown): Promise<AcceptanceTemplate> {
+  designWrongQuestions(projectId: string, designId: string, runTasks: Set<string>) {
+    const wrong = new Map<string, number>();
+    for (const task of this.authority.committed.tasks) {
+      if (task.projectId !== projectId || task.designId !== designId || !task.version || !runTasks.has(task.id)) continue;
+      for (const result of Object.values(task.results)) {
+        if (result.status === 'fail' || result.attempts.some(attempt => attempt.status === 'fail')
+          || result.events?.some(event => event.type === 'judge' && event.note.startsWith('没通过。'))) {
+          wrong.set(result.caseId, Math.min(task.version, wrong.get(result.caseId) ?? task.version));
+        }
+      }
+    }
+    return wrong;
+  }
+  async publishTemplate(value: unknown, actorId?: string): Promise<AcceptanceTemplate> {
     const input = record(value), projectId = text(input.projectId, '项目', false, 120);
     if (!this.state.getProject(projectId)) reject('project_not_found', '项目不存在', 404);
-    const cases = list(input.cases, '用例').map(parseCase);
-    if (!cases.length) reject('invalid_input', '测试清单不能为空');
-    unique(cases.map((c) => c.caseId), '用例编号');
     return this.mutate((slice) => {
       let id = `atpl_${randomUUID()}`, version = 1;
       if (input.templateId !== undefined) {
@@ -189,7 +328,33 @@ export class AcceptanceTaskService {
         if (input.expectedVersion !== latest.version) reject('version_conflict', '模板已有新版本，请重新读取后发布', 409);
         version = latest.version + 1;
       }
-      const template: AcceptanceTemplate = { id, projectId, title: text(input.title, '清单名称', false, 200), description: text(input.description, '清单说明', true), version, cases, createdAt: this.now().toISOString() };
+      const history = slice.templates.filter(row => row.projectId === projectId && row.id === id);
+      const existingWay = history[0]?.designWay;
+      const now = this.now().toISOString();
+      const way = input.designWay === undefined ? undefined : parseDesignWay(input.designWay, projectId, version, actorId);
+      if (existingWay && way?.id !== existingWay.id) reject('invalid_input', '续版须使用原方式编号');
+      if (way && slice.templates.some(row => row.projectId === projectId && row.id !== id && row.designWay?.id === way.id)) reject('duplicate_id', '请在原验收方式上续版');
+      const types = input.judgeTypes === undefined ? [] : list(input.judgeTypes, '项目题型', 20).map(value => parseJudgeType(value, version, actorId));
+      unique(types.map(row => row.id), '题型编号');
+      const externalTypes = slice.templates.filter(row => row.projectId === projectId && row.id !== id)
+        .sort((a, b) => b.version - a.version).flatMap(row => row.judgeTypes ?? []);
+      if (types.some(type => externalTypes.some(row => row.id === type.id))) reject('duplicate_id', '项目题型已有维护模板，请在原模板续版');
+      const knownTypes = [...types, ...externalTypes];
+      if (way?.types.some(type => !builtinQuestionTypes.some(row => row === type) && !knownTypes.some(row => row.id === type))) {
+        reject('judge_type_unavailable', '方式引用了尚未登记的题型');
+      }
+      const cases = list(input.cases ?? (way || types.length ? [] : undefined), '用例').map(value => parseCase(value, way, knownTypes));
+      if (!cases.length && !way && !types.length) reject('invalid_input', '测试清单不能为空');
+      unique(cases.map(c => c.caseId), '用例编号');
+      if (way) {
+        const previous = history.at(-1)?.designWay;
+        const change = input.note === undefined ? undefined : text(input.note, '方式版本说明', false, 1000);
+        const note = change ?? (previous ? (previous.standard !== way.standard ? '更新验收标准' :
+          JSON.stringify(previous.skills) !== JSON.stringify(way.skills) ? '更新出题或答题技能' : '更新方式或题目') : '登记验收方式');
+        way.history = [...(previous?.history ?? []), { version, at: now, by: way.owner, note }];
+      }
+      const template: AcceptanceTemplate = { id, projectId, title: text(input.title, '清单名称', false, 200), description: text(input.description, '清单说明', true), version, cases, createdAt: now,
+        ...(way ? { designWay: way } : {}), ...(types.length ? { judgeTypes: types } : {}) };
       slice.templates.push(template); return template;
     });
   }
@@ -214,54 +379,252 @@ export class AcceptanceTaskService {
       slice.tasks.push(task); return this.publicTask(task);
     });
   }
-  async claim(id: string, agentName: unknown): Promise<{ task: AcceptanceTask; leaseToken: string }> {
+  async ensureDesignTask(input: DesignAcceptanceTaskInput): Promise<AcceptanceTask> {
+    const { id, projectId, designId, version, upgradeId, commit, scope, cases, title, actorId } = input;
+    safeId(id, '任务编号'); safeId(designId, '稿件编号');
+    if (!this.state.getProject(projectId)) reject('project_not_found', '项目不存在', 404);
+    if (!Number.isSafeInteger(version) || version < 1 || !/^[a-f0-9]{40,64}$/.test(commit) || !upgradeId || !actorId
+      || (scope !== 'all' && scope !== 'changed') || cases.length === 0 || cases.length > 5_000) {
+      reject('invalid_design_round', '请锁定有效的稿件版本、实施轮次、部署和题目');
+    }
+    unique(cases.map(item => questionId(item.caseId)), '题目编号');
+    for (const item of cases) {
+      unique(item.assertions.map(assertion => safeId(assertion.id, '断言编号')), '断言编号');
+      if (!item.assertions.length || item.assertions.length > 30) reject('invalid_question', '题须包含一个或多个可核对的断言');
+    }
+    return this.mutate(slice => {
+      const existing = slice.tasks.find(task => task.id === id);
+      if (existing) {
+        if (existing.projectId !== projectId || existing.designId !== designId || existing.version !== version
+          || existing.upgradeId !== upgradeId || existing.commit !== commit || existing.scope !== scope
+          || JSON.stringify(existing.cases) !== JSON.stringify(cases) || JSON.stringify(existing.ways) !== JSON.stringify(input.ways)
+          || JSON.stringify(existing.carryFrom) !== JSON.stringify(input.carryFrom)) {
+          reject('design_round_conflict', '验收轮次已锁定到其他题目或部署', 409);
+        }
+        return this.publicTask(existing);
+      }
+      const now = this.now().toISOString();
+      const template: AcceptanceTemplate = { id: 'design-' + designId, projectId, title,
+        description: '设计稿验收', version, cases: [], createdAt: now };
+      const task: StoredAcceptanceTask = { id, projectId, templateId: template.id, templateVersion: template.version, title,
+        templateSnapshot: template, designId, version, upgradeId, commit, scope, environment: 'cds',
+        observedVersion: commit, startedBy: actorId, ...(input.actorLabel ? { startedByLabel: input.actorLabel } : {}),
+        cases, ...(input.ways ? { ways: input.ways } : {}),
+        ...(input.carryFrom ? { carryFrom: input.carryFrom } : {}), results: {}, status: 'pending', leaseGeneration: 0,
+        summary: acceptanceSummary(cases, {}), createdAt: now, updatedAt: now };
+      slice.tasks.push(task);
+      return this.publicTask(task);
+    });
+  }
+  async claim(id: string, agentName: unknown, actorId?: string): Promise<{ task: AcceptanceTask; leaseToken: string }> {
     const agent = text(agentName, '执行智能体', false, 200);
     return this.mutate((slice) => {
       const t = this.task(slice, id);
+      if (t.designId && !actorId) reject('actor_required', '请使用已授权的答题身份', 403);
       if (t.status === 'completed' || t.status === 'cancelled') reject('task_frozen', '任务已结束，不能领取', 409);
       if (t.lease && Date.parse(t.lease.expiresAt) > this.now().getTime()) reject('task_claimed', '其他智能体仍在执行，请等待租约释放', 409);
       const token = randomBytes(32).toString('base64url');
       t.leaseGeneration++;
       t.lease = { agentName: agent, expiresAt: new Date(this.now().getTime() + this.leaseMs).toISOString(), generation: t.leaseGeneration };
       t.leaseTokenHash = createHash('sha256').update(token).digest('hex');
+      if (t.designId) t.leaseActorId = actorId;
       t.status = 'running'; t.updatedAt = this.now().toISOString();
       return { task: this.publicTask(t), leaseToken: token };
     });
   }
-  async heartbeat(id: string, token: unknown): Promise<AcceptanceTask> {
-    return this.mutate((slice) => { const t = this.task(slice, id); this.requireLease(t, token); t.lease!.expiresAt = new Date(this.now().getTime() + this.leaseMs).toISOString(); t.updatedAt = this.now().toISOString(); return this.publicTask(t); });
+  async heartbeat(id: string, token: unknown, actorId?: string): Promise<AcceptanceTask> {
+    return this.mutate((slice) => { const t = this.task(slice, id); this.requireLease(t, token, actorId); t.lease!.expiresAt = new Date(this.now().getTime() + this.leaseMs).toISOString(); t.updatedAt = this.now().toISOString(); return this.publicTask(t); });
   }
-  async release(id: string, token: unknown): Promise<AcceptanceTask> {
-    return this.mutate((slice) => { const t = this.task(slice, id); this.requireLease(t, token); delete t.lease; delete t.leaseTokenHash; t.status = 'pending'; t.updatedAt = this.now().toISOString(); return this.publicTask(t); });
+  async release(id: string, token: unknown, actorId?: string): Promise<AcceptanceTask> {
+    return this.mutate((slice) => { const t = this.task(slice, id); this.requireLease(t, token, actorId); delete t.lease; delete t.leaseTokenHash; delete t.leaseActorId; t.status = 'pending'; t.updatedAt = this.now().toISOString(); return this.publicTask(t); });
   }
-  async submit(id: string, caseId: string, token: unknown, value: unknown): Promise<AcceptanceTask> {
+  async submit(id: string, caseId: string, token: unknown, value: unknown, actorId?: string): Promise<AcceptanceTask> {
     return this.mutate((slice) => {
       const t = this.task(slice, id); this.requireLease(t, token);
+      if (t.designId && (!actorId || actorId !== t.leaseActorId)) reject('actor_mismatch', '请使用领取本轮的答题身份', 403);
       const c = t.cases.find((c) => c.caseId === caseId);
       if (!c) reject('case_not_found', '用例不在本任务执行范围', 404);
-      const submission = parseSubmission(value, c), previous = ownResult(t.results, caseId);
+      const submission = t.designId ? parseDesignAnswer(value, c, t.commit!, t.projectId) : parseSubmission(value, c);
+      const previous = ownResult(t.results, caseId);
       const existing = Object.values(t.results).flatMap((r) => r.attempts.map((attempt) => ({ caseId: r.caseId, attempt }))).find((r) => r.attempt.submissionId === submission.submissionId);
       if (existing) {
-        const { submittedAt: _time, ...original } = existing.attempt;
-        if (existing.caseId !== caseId || JSON.stringify(original) !== JSON.stringify(submission)) reject('submission_conflict', '此提交编号已用于不同结果，请勿覆盖历史', 409);
+        const { submittedAt: _time, submittedBy, ...original } = existing.attempt;
+        if (existing.caseId !== caseId || (t.designId && submittedBy !== actorId)
+          || JSON.stringify(original) !== JSON.stringify(submission)) reject('submission_conflict', '此提交编号已用于不同结果，请勿覆盖历史', 409);
         return this.publicTask(t);
       }
       const failedAttempts = previous?.attempts.filter((attempt) => attempt.status === 'fail').length ?? 0;
-      if (previous && (failedAttempts >= 2 || previous.status === 'pass')) reject('retry_exhausted', '每条失败最多重试一次，通过结果不能改写', 409);
-      const attempt = { ...submission, submittedAt: this.now().toISOString() }, attempts = [...(previous?.attempts ?? []), attempt];
-      t.results[caseId] = { ...attempt, caseId, attempts, flaky: failedAttempts > 0 && attempt.status === 'pass' };
+      if (t.designId && previous && previous.status !== 'not-run' && previous.status !== 'fail') {
+        reject('question_locked', '题目正在等待判题或退回处理', 409);
+      }
+      if (!t.designId && previous && (failedAttempts >= 2 || previous.status === 'pass')) reject('retry_exhausted', '每条失败最多重试一次，通过结果不能改写', 409);
+      const attempt = { ...submission, submittedAt: this.now().toISOString(), ...(t.designId ? { submittedBy: actorId } : {}) };
+      const attempts = [...(previous?.attempts ?? []), attempt];
+      t.results[caseId] = { ...attempt, caseId, attempts, events: previous?.events,
+        flaky: !t.designId && failedAttempts > 0 && attempt.status === 'pass' };
       t.summary = acceptanceSummary(t.cases, t.results); t.updatedAt = this.now().toISOString();
       return this.publicTask(t);
     });
   }
-  async complete(id: string, token: unknown): Promise<AcceptanceTask> {
-    return this.mutate((slice) => { const t = this.task(slice, id); this.requireLease(t, token); t.summary = acceptanceSummary(t.cases, t.results); t.status = 'completed'; t.completedAt = this.now().toISOString(); t.updatedAt = t.completedAt; delete t.lease; delete t.leaseTokenHash; return this.publicTask(t); });
+
+  async recordDesignProgramAnswers(id: string, commit: string, answers: DesignProgramAnswer[]) {
+    return this.mutate(slice => {
+      const task = this.task(slice, id);
+      if (!task.designId || task.commit !== commit) reject('evidence_commit_mismatch', '证据须来自这次部署的提交', 409);
+      if (task.status === 'completed' || task.status === 'cancelled') return this.publicTask(task);
+      const at = this.now().toISOString();
+      let changed = false;
+      const cases = new Map(task.cases.map(item => [item.caseId, item]));
+      for (const answer of answers) {
+        const item = cases.get(answer.caseId);
+        const previous = ownResult(task.results, answer.caseId);
+        if (!item || previous && previous.status !== 'not-run' || answer.versus !== previous?.versus) continue;
+        const ids = new Set(answer.assertions.map(assertion => assertion.id));
+        const source = answer.from && task.carryFrom?.taskId === answer.from.taskId && task.carryFrom.version === answer.from.version
+          && task.carryFrom.items.includes(item.caseId) ? this.task(slice, answer.from.taskId) : undefined;
+        const prior = source && source.projectId === task.projectId && source.designId === task.designId
+          && item.wayId === 'human' ? ownResult(source.results, item.caseId) : undefined;
+        const reviewed = prior?.status === 'pass' && prior.judgedBy && prior.judgedBy !== prior.submittedBy && prior.judgedAt ? prior : undefined;
+        if (answer.assertions.length !== item.assertions.length || ids.size !== item.assertions.length
+          || item.assertions.some(assertion => !ids.has(assertion.id) || (assertion.scoring ?? assertion.type) === 'review' && !reviewed)
+          || answer.assertions.some(assertion => typeof assertion.passed !== 'boolean')
+          || answer.evidence.some(evidence => evidence.commit !== commit)
+          || item.assertions.some(assertion => !answer.evidence.some(evidence => evidence.assertionId === assertion.id))) {
+          reject('incomplete_evidence', '程序结果必须覆盖每个锁定断言并附本次部署的证据');
+        }
+        const submissionId = 'program-' + createHash('sha256')
+          .update(JSON.stringify([item.caseId, answer.sourceId, previous?.events?.at(-1)])).digest('hex');
+        const attempt = { submissionId, actual: answer.assertions.map(assertion => assertion.actual).join(' · '),
+          status: answer.assertions.every(assertion => assertion.passed) ? 'pass' as const : 'fail' as const,
+          assertions: answer.assertions, evidence: answer.evidence, cleanup: { status: 'not-required' as const, details: '' },
+          submittedBy: 'cds:program', submittedAt: at,
+          ...(reviewed ? { judgedBy: reviewed.judgedBy, judgedAt: reviewed.judgedAt, judgeNote: reviewed.judgeNote } : {}) };
+        task.results[item.caseId] = { ...attempt, attempts: [...(previous?.attempts ?? []), attempt], caseId: item.caseId,
+          flaky: false, events: previous?.events, versus: previous?.versus, ...(answer.from && attempt.status === 'pass' ? { from: answer.from } : {}) };
+        if (answer.from && attempt.status === 'pass') task.carried = { ...task.carried, [item.caseId]: answer.from };
+        changed = true;
+      }
+      if (!changed) return this.publicTask(task);
+      task.summary = acceptanceSummary(task.cases, task.results);
+      task.updatedAt = at;
+      return this.publicTask(task);
+    });
   }
-  async cancel(id: string, token?: unknown): Promise<AcceptanceTask> {
+
+  async recordDesignReplay(id: string, replay: NonNullable<AcceptanceTask['replay']>) {
+    return this.mutate(slice => {
+      const task = this.task(slice, id);
+      if (!task.designId || task.status === 'cancelled' || (replay.finishedAt && task.replay?.id !== replay.id)) return;
+      task.replay = replay;
+    });
+  }
+
+  async sealDesignTask(id: string, commit: string) {
+    return this.mutate(slice => {
+      const task = this.task(slice, id);
+      if (!task.designId || task.commit !== commit || task.status === 'cancelled' || task.summary.gate !== 'pass') {
+        reject('questions_pending', '还有锁定题目未通过，请答题、判题并处理退回后签收', 409);
+      }
+      if (task.status === 'completed') return;
+      task.status = 'completed';
+      task.completedAt = task.updatedAt = this.now().toISOString();
+      delete task.lease;
+      delete task.leaseTokenHash;
+      delete task.leaseActorId;
+    });
+  }
+
+  private async editDesignResult(id: string, caseId: string, actorId: string,
+    edit: (task: StoredAcceptanceTask, item: AcceptanceCase, previous: AcceptanceCaseResult | undefined, at: string) => AcceptanceCaseResult,
+    requestId?: string) {
+    return this.mutate(slice => {
+      const task = this.task(slice, id);
+      if (!task.designId || !actorId || task.status === 'completed' || task.status === 'cancelled') {
+        reject('task_frozen', '请选择可操作的设计验收任务', 409);
+      }
+      const item = task.cases.find(row => row.caseId === caseId);
+      if (!item) return reject('case_not_found', '题目不在当前轮次', 404);
+      const previous = ownResult(task.results, caseId);
+      if (requestId && previous?.events?.some(event => event.requestId === requestId && event.by === actorId)) return this.publicTask(task);
+      const at = this.now().toISOString();
+      const updated = edit(task, item, previous, at);
+      const event = updated.events?.at(-1);
+      if (event && requestId) event.requestId = requestId;
+      task.results[caseId] = updated;
+      task.summary = acceptanceSummary(task.cases, task.results);
+      task.updatedAt = at;
+      return this.publicTask(task);
+    });
+  }
+
+  async judgeDesignCase(id: string, caseId: string, actorId: string, state: 'pass' | 'fail', note: unknown, requestId?: string) {
+    const explanation = text(note, '判题理由', false, 2_000);
+    if (state !== 'pass' && state !== 'fail') reject('invalid_result', '请选择通过或没通过');
+    return this.editDesignResult(id, caseId, actorId, (_task, item, previous, at) => {
+      if (previous?.status !== 'judging' || !previous.evidence.length) return reject('evidence_missing', '请先取得这题的证据', 409);
+      if (!previous.submittedBy || previous.submittedBy === actorId) return reject('self_review', '请由不同身份判题', 403);
+      const assertions = previous.assertions.map(assertion => item.assertions.some(row => row.id === assertion.id && (row.scoring ?? row.type) === 'review')
+        ? { ...assertion, passed: state === 'pass', actual: explanation } : assertion);
+      return { ...previous, assertions, status: assertions.every(row => row.passed) ? 'pass' : 'fail',
+        judgedBy: actorId, judgedAt: at, judgeNote: explanation,
+        events: [...(previous.events ?? []), { type: 'judge', by: actorId, at, note: (state === 'pass' ? '通过。' : '没通过。') + explanation }] };
+    }, requestId);
+  }
+
+  async returnDesignCase(id: string, caseId: string, actorId: string, reason: unknown, requestId?: string) {
+    const explanation = text(reason, '退回原因', false, 2_000);
+    return this.editDesignResult(id, caseId, actorId, (task, item, previous, at) => {
+      if (previous?.status === 'returned') return reject('question_returned', '这题已退回，等出题人处理', 409);
+      const result: AcceptanceCaseResult = previous ?? { submissionId: '', caseId: item.caseId, status: 'not-run', actual: '', assertions: [], evidence: [], attempts: [],
+        submittedAt: at, flaky: false, cleanup: { status: 'not-required' as const, details: '' } };
+      if (task.carried) delete task.carried[caseId];
+      return { ...result, from: undefined, status: 'returned', actual: explanation,
+        events: [...(result.events ?? []), { type: 'return', by: actorId, at, note: explanation }] };
+    }, requestId);
+  }
+
+  async reaskDesignCase(id: string, caseId: string, actorId: string, note: unknown, requestId?: string) {
+    const explanation = text(note, '重答说明', false, 2_000);
+    return this.editDesignResult(id, caseId, actorId, (task, item, previous, at) => {
+      if (previous?.status !== 'returned') return reject('question_not_returned', '请选择已退回的题', 409);
+      if (actorId !== task.startedBy && actorId !== item.owner) return reject('asker_required', '请由出题人处理退回', 403);
+      return { submissionId: '', caseId, status: 'not-run', actual: '', assertions: [], evidence: [],
+        attempts: previous.attempts, submittedAt: at, flaky: false, cleanup: { status: 'not-required', details: '' },
+        events: [...(previous.events ?? []), { type: 'reask', by: actorId, at, note: explanation }] };
+    }, requestId);
+  }
+  async changeDesignComparison(id: string, caseId: string, actorId: string, versus: AcceptanceComparison, requestId: string) {
+    return this.editDesignResult(id, caseId, actorId, (task, item, previous, at) => {
+      if (item.assertions[0].type !== 'image') reject('invalid_question', '请选择对照图片的题');
+      if (previous?.status === 'returned') reject('question_returned', '退回题先由出题人处理', 409);
+      if (task.carried) delete task.carried[caseId];
+      return { submissionId: '', caseId, status: 'not-run', actual: '', assertions: [], evidence: [],
+        attempts: previous?.attempts ?? [], submittedAt: at, flaky: false, cleanup: { status: 'not-required', details: '' }, versus,
+        events: [...(previous?.events ?? []), { type: 'versus', by: actorId, at, note: versus }] };
+    }, requestId);
+  }
+  async complete(id: string, token: unknown, actorId?: string): Promise<AcceptanceTask> {
+    return this.mutate(slice => {
+      const t = this.task(slice, id);
+      this.requireLease(t, token, actorId);
+      t.summary = acceptanceSummary(t.cases, t.results);
+      if (t.designId && t.summary.notRun) reject('questions_pending', '还有题目缺少本次部署的证据', 409);
+      const at = this.now().toISOString();
+      const awaitingReview = t.designId && Boolean(t.summary.judging || t.summary.returned);
+      t.status = awaitingReview ? 'pending' : 'completed';
+      if (!awaitingReview) t.completedAt = at;
+      t.updatedAt = at;
+      delete t.lease;
+      delete t.leaseTokenHash;
+      delete t.leaseActorId;
+      return this.publicTask(t);
+    });
+  }
+  async cancel(id: string, token?: unknown, actorId?: string): Promise<AcceptanceTask> {
     return this.mutate((slice) => {
       const t = this.task(slice, id);
       if (t.status === 'completed') reject('task_frozen', '已完成任务不可取消', 409);
-      if (t.status === 'running') this.requireLease(t, token);
+      if (t.status === 'running') this.requireLease(t, token, actorId);
       t.status = 'cancelled'; t.updatedAt = this.now().toISOString(); delete t.lease; delete t.leaseTokenHash;
       return this.publicTask(t);
     });
@@ -309,7 +672,7 @@ export class AcceptanceTaskService {
     if (task.status !== 'completed') reject('task_incomplete', '请先结束逐项验收，再生成报告', 409);
     const escape = (value: string) => value.replace(/[\\`*_{}\[\]<>#|]/g, '\\$&').replace(/[\r\n]+/g, ' ');
     const s = task.summary, verdict = s.fail ? 'fail' : s.blocked || s.notRun || s.flaky ? 'conditional' : 'pass';
-    const evidence = task.cases.flatMap((c) => ownResult(task.results, c.caseId)?.attempts.flatMap((a) => a.evidence) ?? []);
+    const evidence = task.cases.flatMap((c) => ownResult(task.results, c.caseId)?.attempts.flatMap((a) => a.evidence.filter(row => row.url !== undefined)) ?? []);
     const defectCounts = { p0: 0, p1: 0 };
     for (const c of task.cases) if (ownResult(task.results, c.caseId)?.status === 'fail') defectCounts[c.criticality === 'core' ? 'p0' : 'p1']++;
     const title = `功能验收 · ${task.title} / ${task.environment} · ${task.completedAt!.slice(0, 10)}`;
@@ -334,7 +697,8 @@ export class AcceptanceTaskService {
       );
       for (const [index, attempt] of (result?.attempts ?? []).entries()) {
         lines.push(`尝试 ${index + 1}：${attempt.status}；${attempt.submittedAt}；${escape(attempt.actual)}。`,
-          ...attempt.evidence.map((e) => `- [${escape(e.caption)}](${e.url})（${e.kind}）`));
+          ...attempt.evidence.map(e => e.url ? `- [${escape(e.caption)}](${e.url})（${e.kind}）`
+            : `- ${escape(e.caption)}：${escape(String(e.text ?? e.value ?? ''))}`));
       }
       if (c.evidenceRequired && !result?.evidence.length) lines.push('验收债务：本项没有线上证据，不得用入口可打开代替业务通过。');
       lines.push('');

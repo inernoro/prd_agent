@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Check, FileCheck2, RefreshCw, ScrollText } from 'lucide-react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { ContentLoading } from '@/components/skeletons/ContentLoading';
@@ -12,6 +12,11 @@ import { AcceptanceScreens, AcceptanceTrace, EvidenceCauses, HistoricalAcceptanc
   ObjectiveMethodTable, acceptanceImpact, groupEvidence, type OpenAcceptance, type RuleStatus } from './DesignAcceptanceObjective';
 import { needTrace } from './DesignNeed';
 import { DesignVisualAcceptance } from './DesignVisualAcceptance';
+import { DesignQuestionActions, DesignQuestionView } from './DesignQuestionView';
+import { designQuestionPlanEnabled, designQuestionWays, lockedDesignQuestions, type DesignQuestionWay } from '../../../../src/shared/design-questions';
+import { designHandoffQuestionExpectation } from '../../../../src/shared/design-handoff';
+import type { AcceptanceTask } from '../../../../src/acceptance-types';
+import { copyTextToClipboard } from '@/lib/clipboard';
 import { DesignAcceptanceVideo } from './DesignAcceptanceVideo';
 import { DesignAcceptanceAnimation, videoChapters } from './DesignAcceptanceAnimation';
 import { cellNames, designArtifact, designCheckRows, designDate, designPath, ruleModes, slotNames, verdictNames, type DesignCommand } from './design-ui';
@@ -50,10 +55,67 @@ function BindImplementation({ choices, preferred, busy, close, bind }: {
   </DialogContent></Dialog>;
 }
 
-export function DesignAcceptancePanel({ entry, version, busy, canWrite, canReview, canSign, command, onSetBaseline, onPreviewStale, requirement, onOpen, onOpenPrototype, installedAcceptance, actorId }: {
+function AddDesignQuestion({ entry, version, method, busy, record, close }: {
+  entry: DesignEntry; version: DesignVersion; method: string; busy: boolean;
+  record: (fields: Record<string, unknown>) => Promise<boolean>; close: () => void;
+}) {
+  const scenarios = version.handoffPlan?.cases ?? [];
+  const rules = version.acceptance.filter(rule => scenarios.some(scene => scene.ruleIds.includes(rule.id)
+    && (!rule.screenId || scene.screenId === rule.screenId)));
+  const [selected, setSelected] = useState(rules[0]?.id ?? '');
+  const [sceneId, pickScene] = useState('');
+  const [copied, setCopied] = useState(false);
+  const choices = scenarios.filter(scene => scene.ruleIds.includes(selected) && rules.some(rule => rule.id === selected
+    && (!rule.screenId || rule.screenId === scene.screenId)));
+  const scene = choices.find(scene => scene.id === sceneId);
+  const expectation = designHandoffQuestionExpectation(scene?.steps.at(-1));
+  const screen = version.screens.find(screen => screen.id === scene?.screenId);
+  const prompt = `/cds 给 ${entry.id} V${version.version} 加一题（${designQuestionWays.find(row => row.id === method)?.name ?? method}），记录画面、验收项、操作和预期结果，在原型上试答通过后登记。`;
+  return <Dialog open onOpenChange={open => { if (!open && !busy) close(); }}>
+    <DialogContent className="dw-modal dw-surface" data-design-panel="add-question">
+      <DialogTitle>加一题</DialogTitle>
+      <DialogDescription>{rules.length ? '选中一条验收项。CDS 先在当前稿件的原型上试答，通过后进入下一轮。'
+        : '让智能体补齐入场步骤和预期结果，再登记到本稿件。'}</DialogDescription>
+      {rules.length ? <form onSubmit={async event => {
+        event.preventDefault();
+        if (!scene || !screen) return;
+        const fields = new FormData(event.currentTarget);
+        if (await record({ method, version: version.version, scenarioId: scene.id, ruleId: selected,
+          path: screen.impl ?? designDemoImplementationPath(screen) ?? '/design',
+          title: fields.get('title'), action: fields.get('action'), expected: fields.get('expected') })) close();
+      }}>
+        <label>证明哪条要求<select value={selected} onChange={event => { setSelected(event.target.value); pickScene(''); }}>
+          {rules.map(rule => <option key={rule.id} value={rule.id}>{rule.id} · {rule.rule}</option>)}
+        </select></label>
+        <label>画面与可重放步骤<select value={scene?.id ?? ''} onChange={event => pickScene(event.target.value)}>
+          <option value="">选择画面和操作</option>
+          {choices.map(scene => <option key={scene.id} value={scene.id}>
+            {version.screens.find(screen => screen.id === scene.screenId)?.name} · {scene.title}</option>)}
+        </select></label>
+        <fieldset key={scene?.id} disabled={busy || !scene}>
+          <label>题目<input name="title" required maxLength={200} defaultValue={scene?.title} /></label>
+          <label>做什么<input name="action" required maxLength={1000} defaultValue={scene?.title} /></label>
+          <label>应该看到什么<textarea name="expected" required maxLength={1000} rows={2}
+            readOnly={!expectation?.editable} defaultValue={expectation?.value} /></label>
+        </fieldset>
+        <footer><button type="button" className="ep-button" disabled={busy} onClick={close}>取消</button>
+          <button type="submit" className="ep-button ep-button--primary" disabled={busy || !scene} data-action="question-save">
+            {busy ? '正在试答' : '试答并保存'}</button></footer>
+      </form> : <>
+        <p className="dt-read">{prompt}</p>
+        <button type="button" className="ep-button" onClick={async () => {
+          try { await copyTextToClipboard(prompt); setCopied(true); } catch { setCopied(false); }
+        }}>{copied ? '已复制' : '复制提示词'}</button>
+      </>}
+    </DialogContent>
+  </Dialog>;
+}
+
+export function DesignAcceptancePanel({ entry, version, busy, canWrite, canReview, canSign, command, onSetBaseline, onPreviewStale, requirement, onOpen, onOpenPrototype, installedAcceptance, actorId, projectWays }: {
   entry: DesignEntry; version: DesignVersion; busy: boolean; canWrite: boolean; canReview: boolean; canSign: boolean;
   command: DesignCommand; onSetBaseline?: () => void; onPreviewStale: () => void;
   requirement?: DesignRequirement; onOpen?: OpenAcceptance; onOpenPrototype?: () => void; installedAcceptance?: boolean; actorId?: string;
+  projectWays?: DesignQuestionWay[];
 }) {
   const [params, setParams] = useSearchParams();
   const runId = params.get('run');
@@ -67,9 +129,32 @@ export function DesignAcceptancePanel({ entry, version, busy, canWrite, canRevie
   const [selection, setSelection] = useState<{ runId: string; cell: DesignCell }>();
   const [binding, setBinding] = useState(false);
   const [disableReason, setDisableReason] = useState('');
+  const [addQuestion, askQuestion] = useState<string>();
   const [previewRevision, refreshPreview] = useState(0);
   const runs = entry.runs.filter(row => row.version === version.version);
   const run = runs.find(row => row.id === runId) ?? runs.at(-1);
+  const [taskRevision, refreshTask] = useState(0);
+  const taskRead = usePlanningRead<{ task: AcceptanceTask }>(run?.taskId ? '/api/acceptance/tasks/' + encodeURIComponent(run.taskId) : null, taskRevision);
+  const lastTask = useRef<AcceptanceTask>();
+  const liveTask = taskRead.data?.task;
+  useEffect(() => { if (liveTask) lastTask.current = liveTask; }, [liveTask]);
+  const task = liveTask?.id === run?.taskId ? liveTask : lastTask.current?.id === run?.taskId ? lastTask.current : undefined;
+  const taskRunning = Boolean(task?.replay && !task.replay.finishedAt);
+  const refreshedTask = useRef('');
+  useEffect(() => {
+    const key = task?.replay?.finishedAt && task.id + '/' + task.replay.finishedAt;
+    if (key && refreshedTask.current !== key) {
+      refreshedTask.current = key;
+      onPreviewStale();
+    }
+  }, [task?.id, task?.replay?.finishedAt, onPreviewStale]);
+  useEffect(() => {
+    if (!run?.taskId || run.signed) return;
+    const refresh = () => { if (document.visibilityState === 'visible') refreshTask(value => value + 1); };
+    window.addEventListener('focus', refresh);
+    const timer = window.setInterval(refresh, taskRunning ? 3000 : 10_000);
+    return () => { window.removeEventListener('focus', refresh); window.clearInterval(timer); };
+  }, [run?.taskId, run?.signed, taskRunning]);
   const selected = selection?.runId === run?.id ? selection?.cell : undefined;
   const setSelected = (cell?: DesignCell) => setSelection(cell && run ? { runId: run.id, cell } : undefined);
   const installed = run?.target === 'installed';
@@ -77,6 +162,14 @@ export function DesignAcceptancePanel({ entry, version, busy, canWrite, canRevie
   const targetInstalled = installedAcceptance && source === 'installed';
   const previewPath = installed ? `${designPath(entry.projectId)}/installed` : run ? `${planningPath(entry.projectId)}/preview/${run.pullRequest}` : null;
   const preview = usePlanningRead<{ projectId: string; commit?: string; url?: string }>(previewPath, previewRevision);
+  const previewKey = previewPath && run ? run.id + '\n' + previewPath : undefined;
+  const settledPreview = useRef<{ key: string; data: typeof preview.data }>();
+  useEffect(() => {
+    if (previewKey && !preview.loading) settledPreview.current = { key: previewKey, data: preview.data };
+  }, [previewKey, preview.loading, preview.data]);
+  const cachedPreview = settledPreview.current?.key === previewKey ? settledPreview.current : undefined;
+  const previewReady = !preview.loading || Boolean(cachedPreview);
+  const previewData = preview.loading ? cachedPreview?.data : preview.data;
   useEffect(() => {
     if (!previewPath) return;
     const refresh = () => { if (document.visibilityState === 'visible') refreshPreview(value => value + 1); };
@@ -115,10 +208,11 @@ export function DesignAcceptancePanel({ entry, version, busy, canWrite, canRevie
   const animation = generateDemo && methodData
     ? videoChapters(methodData.methods.map(method => ({ key: method.id, name: method.name }))) : [];
   const hasDemo = Boolean(video || animation.length);
-  const go = (next: AcceptanceCheck) => setParams(former => {
+  const go = (next: string) => setParams(former => {
     const value = new URLSearchParams(former);
     if (next === 'overview') value.delete('check');
     else value.set('check', next);
+    if (value.get('panel') === 'add-way') value.delete('panel');
     if (next !== check) {
       value.delete('demo');
       value.delete('compare-screen');
@@ -144,14 +238,16 @@ export function DesignAcceptancePanel({ entry, version, busy, canWrite, canRevie
   const state = run?.signed ? recordedState
     : blockers.some(method => method.status === 'failed') ? 'failed'
       : blockers.length && recordedState !== 'failed' ? 'needs_evidence' : recordedState;
-  const activeCommit = preview.data?.projectId === entry.projectId ? preview.data.commit : undefined;
+  const activeCommit = previewData?.projectId === entry.projectId ? previewData.commit : undefined;
   const linkedChanged = !!run && !installed && run.pullRequest !== entry.pullRequest;
-  const locationChanged = !!run && preview.data?.projectId === entry.projectId && Boolean(preview.data.url && preview.data.url !== run.previewUrl);
+  const locationChanged = !!run && previewData?.projectId === entry.projectId && Boolean(previewData.url && previewData.url !== run.previewUrl);
   const stale = !!run && (linkedChanged || locationChanged || (!!activeCommit && activeCommit !== run.commit));
   const staleSignature = stale && !!run && entry.currentSignoffRunId === run.id;
   useEffect(() => { if (staleSignature) onPreviewStale(); }, [staleSignature, onPreviewStale]);
   const isBaseline = entry.frozen === version.version;
-  const canSetMethods = objective && canReview && isBaseline && !run?.signed;
+  const questionVersion = Boolean(run?.taskId || !run && (designQuestionPlanEnabled(version)
+    || !version.goals?.length && (!version.acceptancePlan || programRequired)));
+  const canSetMethods = objective && (questionVersion ? canWrite : canReview) && isBaseline && !run?.signed;
   const setDisablePanel = (open: boolean) => {
     setDisableReason('');
     setParams(former => {
@@ -164,17 +260,19 @@ export function DesignAcceptancePanel({ entry, version, busy, canWrite, canRevie
   const methodToDisable = params.get('panel') === 'disable-method' && canSetMethods && methodOpen ? activeMethod : undefined;
   const upgradeMatched = entry.upgrade?.status !== 'active' || (entry.upgrade.targetVersion === version.version && run?.upgradeId === entry.upgrade.id);
   const latestRun = run?.id === entry.runs.at(-1)?.id;
-  const activeRun = !!run && !run.signed && isBaseline && latestRun && upgradeMatched && !stale && activeCommit === run.commit && !preview.loading;
+  const activeRun = !!run && !run.signed && isBaseline && latestRun && upgradeMatched && !stale && activeCommit === run.commit && previewReady;
   const evidenceWritable = canWrite && activeRun && !programRequired;
-  const signable = run && !run.signed && !visualRemaining && !blockers.length && isBaseline && latestRun && upgradeMatched
-    && !stale && activeCommit === run.commit && !preview.loading
-    && (!programRequired || !proof.invalid && proof.total > 0 && proof.reviewed === proof.total && state === 'passed')
-    && (state === 'passed' || state === 'conditional');
+  const signable = activeRun && (run.taskId ? task?.summary.gate === 'pass'
+      && (!programRequired || !proof.invalid && proof.reviewed === proof.captured)
+    : !visualRemaining && !blockers.length
+      && (!programRequired || !proof.invalid && proof.total > 0 && proof.reviewed === proof.total && state === 'passed')
+      && (state === 'passed' || state === 'conditional'));
   const send = (action: string, fields: Record<string, unknown>) => command(action, { designId: entry.id, ...fields });
   const sendEvidence = (action: string, fields: Record<string, unknown>) => run
     ? send(action, { runId: run.id, commit: run.commit, ...fields }) : Promise.resolve(false);
-  const start = async () => {
-    if (await send('acceptance.start', { version: version.version, ...(targetInstalled ? { target: 'installed' } : { pullRequest: Number(pr) }) })) {
+  const start = async (scope?: 'all' | 'changed') => {
+    if (await send('acceptance.start', { version: version.version, ...(scope ? { scope } : {}),
+      ...(targetInstalled ? { target: 'installed' } : { pullRequest: Number(pr) }) })) {
       selectRun('');
       refreshPreview(value => value + 1);
     }
@@ -275,7 +373,7 @@ export function DesignAcceptancePanel({ entry, version, busy, canWrite, canRevie
   const overall: DesignMethodStatus = !run ? 'notrun' : stale ? 'missing'
     : state === 'failed' ? 'failed' : state === 'needs_evidence' ? 'missing' : 'passed';
   const jump = (anchor: string) => document.getElementById(anchor)?.scrollIntoView({ block: 'start' });
-  const previewBlocked = !!run && !run.signed && !stale && !preview.loading && !activeCommit;
+  const previewBlocked = !!run && !run.signed && !stale && previewReady && !activeCommit;
   const blockingFailure = failures.filter(rule => rule.priority === 'high' || cells.some(cell => cell.itemId === rule.id && cell.status === 'failed' && !cell.debtId));
   const gaps = structuredOverview && showOverview ? needTrace(entry, version, requirement, run) : undefined;
   type Cause = Parameters<typeof EvidenceCauses>[0]['causes'][number];
@@ -327,6 +425,82 @@ export function DesignAcceptancePanel({ entry, version, busy, canWrite, canRevie
           {missingReview ? '看复验清单' : nextMethod ? '做下一个手段' : '看需求'}</button> });
     }
   }
+  const openPair = (screen: string, slot: string) => setParams(former => {
+    const next = new URLSearchParams(former);
+    next.set('check', 'compare');
+    next.set('compare-screen', screen);
+    next.set('compare-slot', slot);
+    return next;
+  });
+  const questionView = objective && questionVersion;
+  if (questionView && !params.get('compare-screen')) {
+    if (run?.taskId && !task) return taskRead.error
+      ? <p className="dw-dl-missing" role="alert">{taskRead.error} <button type="button" className="ep-link"
+        onClick={() => refreshTask(value => value + 1)}>重试</button></p>
+      : <ContentLoading label="读取已锁定题目" variant="table" />;
+    const sendQuestion = async (type: string, fields: Record<string, unknown>) => {
+      if (!run) return false;
+      const saved = await send(type, { runId: run.id, ...fields });
+      if (saved) refreshTask(value => value + 1);
+      return saved;
+    };
+    const availableWays = [...designQuestionWays, ...(projectWays ?? [])];
+    const disableWay = params.get('panel') === 'disable-method' && canSetMethods
+      ? (task?.ways ?? availableWays).find(way => way.id === requestedCheck) : undefined;
+    const waiting = task?.cases.filter(item => (!task.results[item.caseId] || task.results[item.caseId].status === 'not-run')
+      && (item.programCase || item.wayId === 'mece' || item.screenId && ['smoke', 'compare', 'visual'].includes(item.wayId ?? ''))) ?? [];
+    return <><DesignQuestionView entry={entry} version={version} run={run} active={requestedCheck} busy={busy}
+      lockedQuestions={task && run ? lockedDesignQuestions(task, entry, version, run) : undefined}
+      availableWays={availableWays} lockedWays={task?.ways} round={task}
+      startAllowed={canWrite && isBaseline && (targetInstalled || Number(pr) > 0)} changeMethod={go}
+      openCompare={openPair} onStart={scope => void start(scope)} onPrepare={!isBaseline ? onSetBaseline : undefined}
+      onEnable={canSetMethods ? method => send('acceptance.enable', { version: version.version, method }) : undefined}
+      onDisable={canSetMethods ? () => setDisablePanel(true) : undefined}
+      onReplay={canWrite && activeRun ? () => void sendQuestion('acceptance.answer', { items: waiting.map(item => item.caseId) }) : undefined}
+      replayable={waiting.length} copyHandoff={canWrite && activeRun}
+      onAddQuestion={canWrite && isBaseline ? askQuestion : undefined}
+      showAdd={params.get('panel') === 'add-way'} onOpenAdd={open => setParams(former => {
+        const next = new URLSearchParams(former);
+        if (open) next.set('panel', 'add-way'); else if (next.get('panel') === 'add-way') next.delete('panel');
+        return next;
+      }, { replace: !open })}
+      questionDetails={task && activeRun ? item => <DesignQuestionActions item={item} actorId={actorId}
+        canReview={canReview} canWrite={canWrite} busy={busy} send={sendQuestion}
+        allowReask={actorId !== undefined && (task.startedBy === actorId || task.cases.find(row => row.caseId === item.id)?.owner === actorId)} /> : undefined}
+      readiness={!isBaseline ? <p>{entry.frozen === undefined ? '先定好要实施哪一版。' : `现在实施 V${entry.frozen}，这页查看 V${version.version}。`}</p>
+        : !canWrite ? <p>当前为只读。</p> : stale || previewBlocked ? <p role="status">{stale ? lead : '预览提交没核对上'}</p>
+          : proof.invalid ? <p role="status">独立复验与本轮证据不一致，请开始新一轮</p>
+          : taskRead.error ? <p role="status">{taskRead.error}</p>
+            : task?.summary.gate === 'pass' && programRequired && proof.reviewed < proof.captured ? <p>等设计方独立复验 {proof.captured - proof.reviewed} 处</p> : undefined}
+      verdict={run?.signed ? '已签收' : signable ? '可以签收' : '还不能签收'}
+      actions={canSign && signable ? <button type="button" className="ep-button ep-button--primary" onClick={() => void sign()}>签收</button> : undefined}
+      runDetails={run && <span>{installed ? '主用 CDS' : `PR #${run.pullRequest}`} · 提交 <code>{run.commit.slice(0, 8)}</code></span>}
+      targetOptions={(!entry.pullRequest || installedAcceptance) && <div className="dc-target">
+        {installedAcceptance && <select aria-label="考哪个环境" value={source} onChange={event => chooseSource(event.target.value)}>
+          <option value="installed">主用 CDS</option><option value="preview">PR 预览</option></select>}
+        {!targetInstalled && <label>PR 编号<input type="number" min={1} value={pr} onChange={event => setPr(event.target.value)} /></label>}
+      </div>} />
+      {disableWay && <Dialog open onOpenChange={open => { if (!open && !busy) setDisablePanel(false); }}>
+        <DialogContent className="dw-modal dw-surface dw-disable-dialog">
+          <DialogTitle>停用{disableWay.name}</DialogTitle>
+          <DialogDescription>{run?.taskId ? '当前验收已经锁题，停用将在下一轮生效。' : '停用后，这一版暂不出这类题。'}</DialogDescription>
+          <form onSubmit={async event => {
+            event.preventDefault();
+            if (disableReason.trim() && await send('acceptance.disable', { version: version.version, method: disableWay.id, reason: disableReason.trim() })) {
+              setDisablePanel(false);
+              if (!run?.taskId) go('overview');
+            }
+          }}>
+            <label>停用理由<textarea value={disableReason} onChange={event => setDisableReason(event.target.value)} required rows={3} maxLength={1000} /></label>
+            <footer><button type="button" className="ep-button" disabled={busy} onClick={() => setDisablePanel(false)}>取消</button>
+              <button type="submit" className="ep-button ep-button--primary" data-action="confirm-disable" disabled={busy || !disableReason.trim()}>确认停用</button></footer>
+          </form>
+        </DialogContent>
+      </Dialog>}
+      {addQuestion && <AddDesignQuestion entry={entry} version={version} method={addQuestion} busy={busy}
+        close={() => askQuestion(undefined)} record={fields => send('acceptance.question', fields)} />}
+    </>;
+  }
   return <section className="dw-acceptance dw-ac" data-objective={objective || undefined}>
     <AcceptanceMethodTabs active={check} methods={allMethods.displayMethods}
       overall={overall} objective={objective} ruleCount={items.length} go={go} />
@@ -368,7 +542,7 @@ export function DesignAcceptancePanel({ entry, version, busy, canWrite, canRevie
             {[...runs].reverse().map(row => <option key={row.id} value={row.id}>{row.commit.slice(0, 8)}{row.signed ? row.id === runs.at(-1)?.id ? ' · 已签收' : ' · 历史签收' : ' · ' + verdictNames[row.verdict]}</option>)}
           </select>}
         </p>
-        {run && !run.signed && !stale && (preview.loading ? <ContentLoading label="核对当前预览提交" variant="inline" className="dw-dl-missing" />
+        {run && !run.signed && !stale && (!previewReady ? <ContentLoading label="核对当前预览提交" variant="inline" className="dw-dl-missing" />
           : !objective && !activeCommit ? <p className="dw-dl-missing" role="status">暂时无法核对当前预览提交，请确认预览已部署；核对上之前不能补证据、不能签收。</p> : null)}</li>}
       {showOverview && goalRows.length > 0 && <li data-item="goals"><h4>目标 → 验收项 → 结论</h4>
         <ol className="dw-ac-goals" aria-label="目标与验收结果">{goalRows.map(goal => <li key={goal.id} data-state={goal.state}>

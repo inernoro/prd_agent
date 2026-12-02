@@ -1,8 +1,32 @@
-import type { DesignEntry, DesignFeedback, DesignFeedbackAction, DesignFeedbackMessage, DesignFeedbackProof, DesignRun, DesignSlot } from './design-workspace.js';
+import type { DesignEntry, DesignFeedback, DesignFeedbackAction, DesignFeedbackMessage, DesignFeedbackProof, DesignFeedbackSeat, DesignRun, DesignSlot } from './design-workspace.js';
 
 export const feedbackActionLabels = {
   take: '接手', deliver: '交付，请确认', confirm: '完结', return: '退回',
+  verify: '独立复验', reassign: '改交', timeout: '超时转交', assign: '登记交接方',
 } as const satisfies Record<DesignFeedbackAction, string>;
+export const feedbackSeatNames: Record<DesignFeedbackSeat, string> = { raiser: '提出方', handler: '处理人', confirmer: '确认人' };
+
+export function feedbackTurnRoles(row: DesignFeedback) {
+  return { raiser: row.author, handler: row.handler, confirmer: row.confirmer ?? (row.author.kind === 'person' ? row.author : undefined) };
+}
+
+export function feedbackTurnClock(row: DesignFeedback, now = Date.now()) {
+  const turn = row.turn;
+  if (!turn) return;
+  const roles = feedbackTurnRoles(row);
+  const holder = row.stage === 'done' ? undefined : roles[turn.seat];
+  const limit = holder?.kind === 'person' ? 48 * 60 * 60_000 : 4 * 60 * 60_000;
+  const dueAt = Date.parse(turn.at) + limit;
+  const remaining = holder ? dueAt - now : 0;
+  return { turn, roles, holder, limit, dueAt, remaining, overdue: Boolean(holder && remaining <= 0) };
+}
+
+export function feedbackTurnActions(row: DesignFeedback): DesignFeedbackAction[] {
+  if (!row.turn || row.stage === 'done') return [];
+  if (row.turn.seat === 'handler') return ['deliver'];
+  if (row.turn.seat === 'raiser') return ['verify', 'return'];
+  return ['confirm', row.turn.round >= 3 || row.transitions?.at(-1)?.action === 'timeout' ? 'reassign' : 'return'];
+}
 export const feedbackMessageLabels: Record<DesignFeedbackMessage['kind'], string> = {
   answer: '答复', propose: '提议约定', evidence: '证据', confirm: '确认约定',
 };
@@ -51,16 +75,17 @@ export function feedbackHandover(row: DesignFeedback, now = Date.now()) {
   const stage = row.stage ?? (row.status === 'closed' ? 'done' : row.status === 'responded' ? 'review'
     : row.replies.length ? 'working' : 'raised');
   const handler = row.handler ?? row.replies.find(item => item.author.id !== row.author.id)?.author;
-  const holder = stage === 'done' ? undefined : stage === 'review' ? row.confirmer ?? row.author : handler;
-  const since = row.stageAt ?? messages.at(-1)!.at;
+  const clock = feedbackTurnClock(row, now);
+  const holder = clock ? clock.holder : stage === 'done' ? undefined : stage === 'review' ? row.confirmer ?? row.author : handler;
+  const since = clock?.turn.at ?? row.stageAt ?? messages.at(-1)!.at;
   const lastByHolder = holder && messages.reduce((last, item, index) => item.author.id === holder.id ? index : last, -1);
   const delegatedReview = stage === 'review' && row.confirmer !== undefined;
   const owed = lastByHolder === undefined ? 0 : messages.slice(lastByHolder + 1)
     .filter(message => message.needsReply && (!delegatedReview || message.at > since)).length;
   const days = Math.floor((now - Date.parse(since)) / 86_400_000);
   const stalledDays = stage === 'done' || !Number.isFinite(days) ? 0 : Math.max(0, days);
-  const stall = stalledDays >= 7 ? 'bad' as const : stalledDays >= 3 ? 'warn' as const : undefined;
-  return { raiser: row.author, handler, confirmer: row.confirmer, stage, holder, since, owed, stalledDays, stall, evidence: (row.attachments?.length ?? 0) };
+  const stall = clock?.overdue || stalledDays >= 7 ? 'bad' as const : stalledDays >= 3 ? 'warn' as const : undefined;
+  return { raiser: row.author, handler, confirmer: clock?.roles.confirmer ?? row.confirmer, stage, holder, since, owed, stalledDays, stall, clock, evidence: (row.attachments?.length ?? 0) };
 }
 
 type FeedbackParts = { ask: string; done: string; problem: string; basis: string };

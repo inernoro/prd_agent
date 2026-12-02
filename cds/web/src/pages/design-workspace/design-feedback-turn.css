@@ -1,0 +1,15 @@
+.dw-feedback-turn { display: grid; gap: 10px; min-width: 0; }
+.dw-feedback-turn :is(.dw-clock-head, .dw-clock-now) { display: flex; gap: 8px; flex-wrap: wrap; margin: 0; }
+.dw-feedback-turn[data-overdue] .dw-clock-head > span { color: color-mix(in srgb, var(--dw-danger) 78%, var(--dw-ink)); }
+.dark .dw-feedback-turn[data-overdue] .dw-clock-head > span { color: color-mix(in srgb, var(--dw-danger) 62%, var(--dw-ink)); }
+.dw-clock-seats, .dw-clock-moves { padding: 0; margin: 0; list-style: none; }
+.dw-clock-seats { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 6px; }
+.dw-clock-seats li { display: grid; padding: 8px; background: var(--dw-sunken); border: 1px solid var(--dw-line); border-radius: 6px; overflow-wrap: anywhere; }
+.dw-clock-seats li[data-on] { border-color: hsl(var(--primary)); }
+.dw-clock-seats li :is(span,small), .dw-clock-moves :is(time,small) { font-size: 12px; color: var(--dw-muted); }
+.dw-clock-moves li { display: grid; gap: 4px; border-top: 1px solid var(--dw-line); padding: 8px 0; overflow-wrap: anywhere; }
+.dw-clock-assign > summary { cursor: pointer; }
+@media (max-width: 420px) {
+  .dw-clock-seats { grid-template-columns: minmax(0,1fr); }
+  .dw-clock-seats li { grid-template-columns: minmax(4rem,auto) 1fr; gap: 0 8px; }
+}
