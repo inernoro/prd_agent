@@ -637,7 +637,10 @@ export default function WebPagesPage() {
     const res = await requestSites();
     if (generation !== loadGeneration.current) return;
     if (res.success) {
-      setSites(previous => retainReturnTarget(res.data.items, previous, keyword || activeTag || activeSource ? null : pendingReturnId.current, currentSpace));
+      // 服务端按旧的累计浏览数排，界面显示的是去重后的访问次数，所以按显示的数字重排。
+      // 只在载入时排一次：切回标签页会刷新统计，那时重排会让正在看的预览重新加载。
+      const items = sort === 'most-viewed' ? orderByVisits(res.data.items, res.data.traffic ?? {}) : res.data.items;
+      setSites(previous => retainReturnTarget(items, previous, keyword || activeTag || activeSource ? null : pendingReturnId.current, currentSpace));
       setTotal(res.data.total);
       setOwnerCards(res.data.owners ?? {});
       setSiteVisitors(res.data.visitors ?? {});
@@ -646,7 +649,7 @@ export default function WebPagesPage() {
       setMyWebHostingRole(res.data.myWebHostingRole ?? null);
     }
     setLoading(false);
-  }, [requestSites, currentSpace, keyword, activeTag, activeSource]);
+  }, [requestSites, currentSpace, keyword, activeTag, activeSource, sort]);
 
   useEffect(() => {
     let active = true;
@@ -973,11 +976,7 @@ export default function WebPagesPage() {
       ))
       : spaceSites;
   }, [spaceSites, activeFolder, activeGroupId, currentSpace.kind, personalFolderCanonicalNames]);
-  const displaySites = useMemo(() => {
-    const visible = scopedSites.filter(site => visibilityFilter === 'all' || (visibilityFilter === 'public' ? site.visibility === 'public' : site.visibility !== 'public'));
-    // 服务端按旧的累计浏览数排，界面显示的是去重后的访问次数；这里按显示的数字重排
-    return sort === 'most-viewed' ? orderByVisits(visible, siteTraffic) : visible;
-  }, [scopedSites, visibilityFilter, sort, siteTraffic]);
+  const displaySites = useMemo(() => scopedSites.filter(site => visibilityFilter === 'all' || (visibilityFilter === 'public' ? site.visibility === 'public' : site.visibility !== 'public')), [scopedSites, visibilityFilter]);
   useEffect(() => {
     if (loading || !focusSiteId || returnTargetId !== focusSiteId || !displaySites.some((site) => site.id === focusSiteId)) return;
     const element = Array.from(document.querySelectorAll<HTMLElement>('[data-hosted-site-id]'))
