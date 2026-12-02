@@ -129,5 +129,5 @@
 }
 .dc-versus select { margin-inline-start: 10px; }
 .dc-failed-detail, .dc-turn em { color: color-mix(in srgb, var(--dw-danger) 62%, var(--dw-ink)); }
-.dw-disable-dialog form, [data-design-panel="add-question"] fieldset { min-width: 0; }
+.dw-disable-dialog form, [data-design-panel="add-test"] fieldset { min-width: 0; }
 .dw-modal.dc-ways-dialog { width: min(640px, calc(100vw - 24px)); max-width: 640px; max-height: min(88vh, 760px); overflow: auto; }

@@ -146,6 +146,9 @@ export async function measureDesignTextContrast(page: Page, includeLayout = fals
       const { x, y } = position;
       const hits = document.elementsFromPoint(x, y);
       const hit = hits[0];
+      // A labelled floating dialog deliberately covers the surface behind it.
+      const dialog = layout && hit?.closest('[role="dialog"]:is([aria-label], [aria-labelledby])');
+      if (dialog && !dialog.contains(host)) continue;
       const overlapping = hits.some(other => scan.unrelated(host, other)
         && (scan.paintsSurface(scan.styleOf(other)) || scan.paintsPseudo(other) || other.matches(mediaSelector)))
         || transparentLayers.some(({ node: other, bounds }) => scan.unrelated(host, other)

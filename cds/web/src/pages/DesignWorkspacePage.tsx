@@ -448,7 +448,7 @@ export function DesignWorkspacePage() {
     <details className="ep-new dw-info" data-design-panel="design-info" open={panel === 'design-info' || undefined}
       onToggle={event => { if (!event.currentTarget.open) dismissPanel('design-info'); }}>
       <summary className="ep-button ep-icon-button" aria-label="更多稿件操作" title="稿件信息和更多操作" data-action="design-info"><MoreHorizontal /></summary>
-      <div className="dw-info-body dw-info-panel">
+      <div className="dw-info-body dw-info-panel" role="dialog" aria-label="稿件信息和操作">
         <header className="dw-row"><strong>{entry.id}</strong><small>V{version.version} · {designDate(version.createdAt)}</small></header>
         <dl>
           <dt>稿件</dt><dd>{version.title}</dd>
@@ -710,7 +710,7 @@ export function DesignWorkspacePage() {
       busy={busy} issue={issue} close={() => { setIssue(''); setExtract(false); dismissPanel('framework-candidates'); }} />}
     {draftVisible && canEditBaseline && !handoffBlocks && entry && version && freeze?.id === entry.id && freeze.version === version.version
       && entry.frozen !== version.version && <Dialog open onOpenChange={open => { if (!open && !busy) closeFreeze(); }}>
-      <DialogContent className="dw-modal dw-surface" data-design-panel="freeze">
+      <DialogContent className="dw-modal dw-surface" data-design-panel={fromUpgradeId ? 'switch' : 'freeze'}>
         <DialogTitle>{fromUpgradeId ? `改为实施 V${version.version}` : `将 V${version.version} 定为实施基线`}</DialogTitle>
         <DialogDescription>{fromUpgradeId ? `结束 V${activeUpgrade?.targetVersion} 的实施轮次，保留已有验收记录。`
           : entry.frozen === undefined ? '实现方将以此版本作为对照。' : `实施基线将从 V${entry.frozen} 移到 V${version.version}。`}</DialogDescription>

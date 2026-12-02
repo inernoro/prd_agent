@@ -74,7 +74,7 @@ function AddDesignQuestion({ entry, version, method, busy, record, close }: {
   const screen = screens.find(screen => screen.id === screenId);
   const prompt = `/cds 给 ${entry.id} V${version.version} 加一题（${designQuestionWays.find(row => row.id === method)?.name ?? method}），记录画面、验收项、操作和预期结果，在原型上试答通过后登记。`;
   return <Dialog open onOpenChange={open => { if (!open && !busy) close(); }}>
-    <DialogContent className="dw-modal dw-surface" data-design-panel="add-question">
+    <DialogContent className="dw-modal dw-surface" data-design-panel="add-test">
       <DialogTitle>加一题</DialogTitle>
       <DialogDescription>CDS 先在当前稿件的原型上试答。试答通过，题目从下一轮开始考。</DialogDescription>
       {screen && rule ? <form onSubmit={async event => {

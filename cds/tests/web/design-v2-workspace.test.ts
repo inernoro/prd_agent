@@ -1073,6 +1073,26 @@ describe('已发布的演示、评论和交付布局', () => {
     }
   }, 20_000);
 
+  it('同条件对照区分正常浮层和页面文字被意外覆盖', async () => {
+    const page = await fixturePage();
+    try {
+      await page.setContent(`<html style="background:#fff"><body><main>
+        <p style="position:absolute;top:30px;left:30px">稿件列表</p>
+        <div id="overlay" style="position:absolute;top:20px;left:20px;width:260px;height:120px;background:#eee">
+          <p style="margin-top:70px">开发流程说明</p>
+        </div>
+      </main></body></html>`);
+      expect((await measureDesignTextContrast(page, true)).layout?.obscured).toBe(1);
+      await page.locator('#overlay').evaluate(element => {
+        element.setAttribute('role', 'dialog');
+        element.setAttribute('aria-label', '用技能');
+      });
+      expect((await measureDesignTextContrast(page, true)).layout?.obscured).toBe(0);
+    } finally {
+      await page.close();
+    }
+  });
+
   it('A-51 只有上次访问时间的旧稿仍可打开按版本记录', () => {
     const html = design(`&design=${guidedDraft.id}&version=18&tab=log`, {
       ...guidedWorkspace, viewer: { lastVisitAt: '2026-11-18T00:00:00.000Z' } as DesignViewerState,
@@ -2739,6 +2759,7 @@ describe('工程规划与设计 V2 前端回归', () => {
       await version.selectOption('1');
       await page.getByRole('button', { name: '改为实施 V1', exact: true }).click();
       const reason = page.getByRole('dialog', { name: '改为实施 V1' });
+      expect(await reason.getAttribute('data-design-panel')).toBe('switch');
       expect(await reason.innerText()).toContain('为什么实施 V1，不是最新的 V4');
       expect(await reason.innerText()).toContain('理由会');
       expect(await reason.getByRole('button', { name: '改为实施 V1', exact: true }).isDisabled()).toBe(true);
