@@ -177,6 +177,13 @@ test('网页托管生成入口与 V10 手机输入框', async ({ page }, testInf
     await route.fulfill({ json: { success: true, data, error: null } });
   });
   await page.goto('/web-pages');
+  const workspace = page.locator('[data-tour-id="webpages-root"]');
+  const workspaceTabs = workspace.getByRole('group', { name: '工作区' });
+  await expect(workspace).toHaveAttribute('data-workspace-tab', 'library');
+  await workspaceTabs.getByRole('button', { name: /^分享/ }).click();
+  await expect(workspace).toHaveAttribute('data-workspace-tab', 'shares');
+  await workspaceTabs.getByRole('button', { name: '资产库', exact: true }).click();
+  await expect(workspace).toHaveAttribute('data-workspace-tab', 'library');
   const toolbar = page.locator('.web-hosting-toolbar-actions');
   await expect(toolbar.getByRole('button', { name: '合集', exact: true })).toHaveCount(0);
   await expect(toolbar.getByRole('button', { name: '上传网页', exact: true })).toBeVisible();

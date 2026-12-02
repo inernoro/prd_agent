@@ -26,21 +26,45 @@ function spreadProperties(value) {
   return [];
 }
 
+function stateOptions(node) {
+  if (!ts.isArrayBindingPattern(node.name) || !node.initializer || !ts.isCallExpression(node.initializer)) return;
+  const [state] = node.name.elements;
+  const { expression, typeArguments } = node.initializer;
+  const valueType = typeArguments?.[0];
+  if (!state || !ts.isBindingElement(state) || !ts.isIdentifier(state.name) ||
+      !ts.isIdentifier(expression) || expression.text !== 'useState' || !valueType) return;
+  const types = ts.isUnionTypeNode(valueType) ? valueType.types : [valueType];
+  return { name: state.name.text, options: types.flatMap((type) =>
+    ts.isLiteralTypeNode(type) ? staticStrings(type.literal) : []) };
+}
+
 function frontendAnchors() {
-  const ids = new Set();
-  const attributes = new Set();
+  const attributes = new Map();
   const componentProps = [];
   const forwarded = new Map();
   const productionFiles = readdirSync(frontend, { recursive: true }).filter((file) =>
     /\.[jt]sx$/.test(file) && !/\.(test|spec|stories|fixture)\.[jt]sx$/.test(file) &&
     !file.split(/[\\/]/).some((part) => /^__(?:tests|mocks|fixtures|snapshots)__$/.test(part)));
 
+  function addAttribute(name, values) {
+    const known = attributes.get(name) ?? new Set();
+    for (const value of values) known.add(value);
+    attributes.set(name, known);
+  }
+
   for (const file of productionFiles) {
     const source = readFileSync(join(frontend, file), 'utf8');
     const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
 
-    function visit(node, component) {
-      if (ts.isFunctionDeclaration(node) && node.name) component = node.name.text;
+    function visit(node, component, stateValues) {
+      if (ts.isFunctionDeclaration(node) && node.name) {
+        component = node.name.text;
+        stateValues = new Map();
+      }
+      if (ts.isVariableDeclaration(node)) {
+        const state = stateOptions(node);
+        if (state) stateValues.set(state.name, state.options);
+      }
 
       if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) {
         const tag = node.tagName.getText(tree);
@@ -55,28 +79,28 @@ function frontendAnchors() {
             if (!native && idsFromProps.length) componentProps.push({ tag, name, ids: idsFromProps });
             continue;
           }
-          attributes.add(name);
-          if (name !== 'data-tour-id') continue;
-          staticStrings(value).forEach((id) => ids.add(id));
+          const expression = value && ts.isJsxExpression(value) ? value.expression : value;
+          const identifier = expression && ts.isIdentifier(expression) ? expression.text : undefined;
+          // 工作区等动态属性从本组件的 useState 字面量类型取值。
+          addAttribute(name, [...staticStrings(value), ...(stateValues.get(identifier) ?? [])]);
 
           // 共享组件的 tourId 等属性必须继续传给实际的 DOM 元素。
-          const expression = value && ts.isJsxExpression(value) ? value.expression : value;
-          if (component && native && expression && ts.isIdentifier(expression)) {
+          if (name === 'data-tour-id' && component && native && identifier) {
             const propsForComponent = forwarded.get(component) ?? new Set();
-            propsForComponent.add(expression.text);
+            propsForComponent.add(identifier);
             forwarded.set(component, propsForComponent);
           }
         }
       }
-      ts.forEachChild(node, (child) => visit(child, component));
+      ts.forEachChild(node, (child) => visit(child, component, stateValues));
     }
-    visit(tree);
+    visit(tree, undefined, new Map());
   }
 
   for (const prop of componentProps) {
-    if (forwarded.get(prop.tag)?.has(prop.name)) prop.ids.forEach((id) => ids.add(id));
+    if (forwarded.get(prop.tag)?.has(prop.name)) addAttribute('data-tour-id', prop.ids);
   }
-  return { ids, attributes };
+  return attributes;
 }
 
 function seedReferences(source) {
@@ -127,9 +151,11 @@ function reportMissing({ selector, line, context }) {
 }
 
 const { references, seedCount } = seedReferences(readFileSync(join(root, seedFile), 'utf8'));
-const { ids, attributes } = frontendAnchors();
-const missing = references.filter(({ attribute, value }) =>
-  attribute === 'data-tour-id' && value ? !ids.has(value) : !attributes.has(attribute));
+const attributes = frontendAnchors();
+const missing = references.filter(({ attribute, value }) => {
+  const allowed = attributes.get(attribute);
+  return !allowed || (value !== undefined && !allowed.has(value));
+});
 const reports = new Map(missing.map((reference) => [`${reference.line} ${reference.selector}`, reference]));
 for (const reference of reports.values()) reportMissing(reference);
 if (reports.size > 0) process.exitCode = 1;
