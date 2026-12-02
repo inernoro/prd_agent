@@ -126,12 +126,17 @@ public sealed class QuickCreationExportWorker(IServiceScopeFactory scopes, IHttp
         var narration = scope.GetRequiredService<QuickCreationNarrationService>();
         var bytes = await narration.ReadPlaybackAsync(run, broker, token);
         using var bundle = JsonDocument.Parse(bytes);
+        var selectedCover = run.BrowserFilmCover?.Scene > 1 && run.QuickCreationPublishedSiteId is { } siteId
+            ? await scope.GetRequiredService<MongoDbContext>().HostedSites
+                .Find(site => site.Id == siteId && site.OwnerUserId == run.UserId && site.SourceRef == "code-film:" + run.Id)
+                .Project(site => site.CoverImageUrl).FirstOrDefaultAsync(token)
+            : null;
         var transport = OpenDesignTransportResolver.ResolveForCodeFilmSlot(config, run.CodeFilmRuntimeSlot);
         if (transport.BaseUrl == null || transport.ApiKey == null || transport.Problem != null)
             throw new InvalidOperationException("Cloud film export service is unavailable");
         using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(transport.BaseUrl, "/v1/film-exports"))
         {
-            Content = JsonContent.Create(new { html = QuickCreationBrowserPlayback.RenderSandbox(bytes, captureOnly: true),
+            Content = JsonContent.Create(new { html = QuickCreationBrowserPlayback.RenderSandbox(bytes, selectedCover, captureOnly: true, useSelectedCover: true),
                 aac = bundle.RootElement.GetProperty("aac").GetString(), durationSec = bundle.RootElement.GetProperty("durationSec").GetDouble() },
                 options: QuickCreationBrowserPlayback.CompactJsonOptions),
         };

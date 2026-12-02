@@ -631,7 +631,7 @@ export function QuickCreationAgentPage() {
           aria-label={`做成${OUTPUT_LABEL[kind]}${kind === 'video' ? `，${durationLabel}` : ''}，点此更换`}
           className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-2 text-[13px] text-token-primary hover-bg-soft max-md:h-11 max-md:px-1">
           {kind === 'video' ? <Video size={15} className="text-token-muted" aria-hidden /> : <Globe size={15} className="text-token-muted" aria-hidden />}
-          {OUTPUT_LABEL[kind]}{kind === 'video' && <span className="text-token-muted">{durationLabel.replace(/^约 /, '')}{aspect === 'portrait' && <span className="hidden sm:inline"> · 竖屏</span>}</span>}
+          {OUTPUT_LABEL[kind]}{kind === 'video' && <span className="text-token-muted">{durationLabel.replace(/^约 /, '')}{aspect === 'portrait' && <span> · 竖屏</span>}</span>}
           <ChevronDown size={13} className="text-token-muted" aria-hidden />
         </button>
       </Popover.Trigger>
@@ -856,7 +856,7 @@ export function QuickCreationAgentPage() {
             </div>}
           </section>
         )}
-        {run.narrationError && <div role="status" className="text-xs text-token-secondary"><p>所选配音未完成，当前可播放原音轨。{run.narrationError}</p></div>}
+        {run.narrationError && <div role="status" className="text-xs text-token-secondary"><p>{run.narrationError}{/原配音|原音轨/.test(run.narrationError) ? '' : ' 当前可播放原配音。'}</p></div>}
         {run.trial?.status === 'approved' && run.status !== 'done' && <p className="m-0 text-xs" data-qc="trial-approved">试看已确认，接着做剩下的 {run.trial.restScenes} 幕。</p>}
         {run.status === 'done' && (
           <section className="qc-rise" data-qc="done-card">
@@ -917,7 +917,7 @@ export function QuickCreationAgentPage() {
             </p>}
             {run.cover && run.publish.siteId && run.isOwner !== false && <FilmCoverSettings key={run.id} run={run}
               onSaved={updated => setRun(current => current?.id === updated.id ? updated : current)} />}
-            {run.bundleUrl && run.isOwner !== false && <BrowserExport key={run.id} run={run} />}
+            {run.bundleUrl && run.isOwner !== false && <BrowserExport key={`${run.id}-${run.cover?.revision ?? ''}`} run={run} />}
           </section>
         )}
       </AgentTurn>

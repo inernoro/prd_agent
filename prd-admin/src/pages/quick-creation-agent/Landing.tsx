@@ -149,7 +149,8 @@ export function RecentWorks({ works, total, templates, onOpenWork, onAllWorks, o
               return (
                 <button key={w.runId} type="button" data-work={w.runId} onClick={() => onOpenWork(w.runId)} className="group min-w-0 text-left">
                   <span className="relative block overflow-hidden rounded-xl shadow-[var(--shadow-card-sm)] transition-transform duration-200 group-hover:-translate-y-0.5">
-                    <Poster template={style(w.templateId)} />
+                    {w.posterUrl ? <img src={w.posterUrl} alt="" loading="lazy"
+                      className="block aspect-video w-full bg-[var(--bg-tertiary)] object-contain" /> : <Poster template={style(w.templateId)} />}
                     {w.aspect === 'portrait' && <span className="qc-menu-surface absolute bottom-2 right-2 rounded-full px-2 py-0.5 text-[11px]">竖屏</span>}
                     {st && (
                       <span className={cn('qc-menu-surface absolute left-2 top-2 inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium shadow-sm',

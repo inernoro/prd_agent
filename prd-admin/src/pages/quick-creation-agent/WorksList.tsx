@@ -70,7 +70,8 @@ export function WorksList({ works, total, templates, onOpen, onCreate }: {
             <li key={w.runId}>
               <button type="button" data-run-id={w.runId} onClick={() => onOpen(w.runId)} className="flex min-h-[64px] w-full items-center gap-3 px-3 py-2.5 text-left hover-bg-soft md:px-4">
                 <span className="w-[88px] shrink-0 overflow-hidden rounded-md border border-token-subtle md:w-[104px]">
-                  {t ? <StyleFrame template={t} scene={1} /> : <span className="block aspect-video bg-token-nested" />}
+                  {w.posterUrl ? <img src={w.posterUrl} alt="" loading="lazy" className="block aspect-video w-full bg-token-nested object-contain" />
+                    : t ? <StyleFrame template={t} scene={1} /> : <span className="block aspect-video bg-token-nested" />}
                 </span>
                 <span className="min-w-0 flex-1">
                   <span className="line-clamp-2 text-[13.5px] font-medium leading-5 text-token-primary md:line-clamp-1">{w.title}</span>

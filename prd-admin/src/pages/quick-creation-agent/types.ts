@@ -279,6 +279,7 @@ export interface QcRun {
 
 export interface QcWork {
   aspect?: QcAspect;
+  posterUrl?: string | null;
   runId: string;
   title: string;
   kind: OutputKind;

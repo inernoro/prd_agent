@@ -70,7 +70,8 @@ public sealed class QuickCreationNarrationService(
         var scenes = film["scenes"]!.AsArray();
         var captions = film["captions"]!.Deserialize<List<QuickCreationCaption>>(Json)!
             .Where(cue => !string.IsNullOrWhiteSpace(cue.Text)).OrderBy(cue => cue.FromSec).ToArray();
-        var narration = await speech.SynthesizeNarrationAsync(run.UserId, run.Id, choice, captions.Select(cue => cue.Text).ToArray(), ct);
+        var narration = await speech.SynthesizeNarrationAsync(run.UserId, run.Id, choice, captions.Select(cue => cue.Text).ToArray(), ct,
+            waitForProviderWindow: true);
         var mix = new QuickCreationNarrationMix { Choice = choice, SceneSourcesSha256 = SceneHash(scenes), SpeechLogIds = narration.LogIds };
         var workspace = Directory.CreateTempSubdirectory("map-quick-voice-");
         try

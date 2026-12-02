@@ -17,3 +17,4 @@
 | feat | quick-creation | 支持账号记住横竖屏偏好，逐幕预览、封面和云端导出沿用实际画幅 |
 | feat | quick-creation | 可从网页托管和知识库正文直接生成并关联视频，任务内补充要求和从已完成视频单幕开新版 |
 | polish | quick-creation | 按 V17 收拢首页与试看信息，保留片头静音和字幕设置 |
+| fix | quick-creation | 豆包配音遇到网关分钟限流时保留已完成片段，并等待新窗口续做 |

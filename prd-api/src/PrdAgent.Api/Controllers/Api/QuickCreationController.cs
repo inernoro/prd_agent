@@ -482,12 +482,19 @@ public sealed partial class DesignArtifactsController
         var owned = QuickCreationScope() & Builders<DesignArtifactRun>.Filter.Eq(row => row.UserId, userId);
         var runs = await _db.DesignArtifactRuns.Find(owned)
             .SortByDescending(row => row.CreatedAt).Limit(60).ToListAsync(ct);
+        var published = runs.Select(run => run.QuickCreationPublishedSiteId).OfType<string>().Distinct().ToArray();
+        var covers = published.Length == 0
+            ? new Dictionary<string, string?>()
+            : (await _db.HostedSites.Find(site => site.OwnerUserId == userId && published.Contains(site.Id))
+                .Project(site => new { site.Id, site.CoverImageUrl }).ToListAsync(ct))
+                .ToDictionary(site => site.Id, site => site.CoverImageUrl);
         return Ok(ApiResponse<object>.Ok(new
         {
             items = runs.Select(run => new
             {
                 runId = run.Id, run.Title, kind = QuickKind(run), templateId = run.QuickCreation!.TemplateId, aspect = run.QuickCreation.Aspect,
                 status = QuickStatus(run), publishStatus = run.QuickCreationPublishedAt.HasValue || run.QuickCreationVideoHomeAt.HasValue ? "done" : "none",
+                posterUrl = run.QuickCreationPublishedSiteId is { } siteId ? covers.GetValueOrDefault(siteId) : null,
                 summary = QuickStatus(run) == "failed" ? "原稿和要求已保存" : run.Phase,
                 run.UpdatedAt,
             }),
@@ -629,7 +636,7 @@ public sealed partial class DesignArtifactsController
         var cover = run.QuickCreationPublishedSiteId == null ? null : await _db.HostedSites.Find(site =>
                 site.Id == run.QuickCreationPublishedSiteId && site.OwnerUserId == run.UserId && site.SourceRef == "code-film:" + run.Id)
             .Project(site => site.CoverImageUrl).FirstOrDefaultAsync(ct);
-        return Content(QuickCreationBrowserPlayback.RenderSandbox(bytes, cover), "text/html", Encoding.UTF8);
+        return Content(QuickCreationBrowserPlayback.RenderSandbox(bytes, cover, useSelectedCover: run.BrowserFilmCover?.Scene > 1), "text/html", Encoding.UTF8);
     }
 
     [HttpPost("/api/quick-creation/runs/{runId}/cover")]
@@ -645,12 +652,18 @@ public sealed partial class DesignArtifactsController
 
         var sourceRef = "code-film:" + run.Id;
         await using var lease = await VideoAssetMutationLease.AcquireAsync(_db, sourceRef, ct);
+        run = await FindOwnedQuickRunAsync(runId, ct);
+        if (run == null) return NotFound();
+        if (run.BrowserFilmExport?.Status is "queued" or "running")
+            return Conflict(ApiResponse<object>.Fail("QUICK_CREATION_EXPORT_ACTIVE", "影片正在导出，请在导出结束后再换封面"));
         var attempt = new QuickCreationCoverAttempt { At = DateTime.UtcNow, Attempts = (run.BrowserFilmCover?.Attempts ?? 0) + 1, Scene = request.Scene };
         try
         {
             var bytes = await narration.ReadPlaybackAsync(run, broker, ct);
             using var bundle = JsonDocument.Parse(bytes);
-            var times = QuickCreationHostingWorker.SelectCoverTimes(bundle.RootElement.GetProperty("scenes"), request.Scene);
+            var times = request.Scene == 1 && bundle.RootElement.TryGetProperty("openingCover", out var opening)
+                && opening.ValueKind == JsonValueKind.True ? new[] { 0d }
+                : QuickCreationHostingWorker.SelectCoverTimes(bundle.RootElement.GetProperty("scenes"), request.Scene);
             if (times.Length == 0)
                 return BadRequest(ApiResponse<object>.Fail("QUICK_CREATION_COVER_SCENE", "请选择影片里已有的一幕"));
             var image = await renderer.RenderFilmCoverAsync(run.CodeFilmRuntimeSlot, bytes, times, attempt, ct);
@@ -664,7 +677,8 @@ public sealed partial class DesignArtifactsController
             attempt.Result = "saved";
             var runFilter = Builders<DesignArtifactRun>.Filter.Where(row => row.Id == run.Id && row.UserId == run.UserId);
             var updated = await _db.DesignArtifactRuns.FindOneAndUpdateAsync(runFilter,
-                Builders<DesignArtifactRun>.Update.Set(row => row.BrowserFilmCover, attempt),
+                Builders<DesignArtifactRun>.Update.Set(row => row.BrowserFilmCover, attempt)
+                    .Unset(row => row.BrowserFilmExport),
                 new FindOneAndUpdateOptions<DesignArtifactRun> { ReturnDocument = ReturnDocument.After }, CancellationToken.None);
             return Ok(ApiResponse<object>.Ok(await ToQuickRunAsync(updated ?? run, ct)));
         }
@@ -753,6 +767,7 @@ public sealed partial class DesignArtifactsController
         if (!QuickCreationEnabled()) return NotFound();
         var run = await FindOwnedQuickRunAsync(runId, ct);
         if (run?.QuickCreation is not { BrowserFilm: true, Trial: false } || run.Status != RunStatuses.Done) return NotFound();
+        await using var lease = await VideoAssetMutationLease.AcquireAsync(_db, "code-film:" + run.Id, ct);
         var filters = Builders<DesignArtifactRun>.Filter;
         var owner = filters.Eq(row => row.Id, run.Id) & filters.Eq(row => row.UserId, run.UserId);
         await _db.DesignArtifactRuns.UpdateOneAsync(owner & (filters.Eq(row => row.BrowserFilmExport, null)

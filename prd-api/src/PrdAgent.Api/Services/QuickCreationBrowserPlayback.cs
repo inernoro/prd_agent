@@ -55,7 +55,7 @@ internal static class QuickCreationBrowserPlayback
         }
     }
 
-    internal static string RenderSandbox(byte[] bundle, string? cover = null, bool captureOnly = false)
+    internal static string RenderSandbox(byte[] bundle, string? cover = null, bool captureOnly = false, bool useSelectedCover = false)
     {
         using var document = JsonDocument.Parse(bundle);
         // JSON is inert inside the HTML script element. Escape each less-than sign to
@@ -66,6 +66,7 @@ internal static class QuickCreationBrowserPlayback
             ? $"src=\"{HtmlEncoder.Default.Encode(cover)}\"" : "hidden";
         return Sandbox.Replace("__MAP_FILM_COVER__", coverAttribute, StringComparison.Ordinal)
             .Replace("__MAP_CAPTURE_ONLY__", captureOnly ? "true" : "false", StringComparison.Ordinal)
+            .Replace("__MAP_USE_SELECTED_COVER__", useSelectedCover ? "true" : "false", StringComparison.Ordinal)
             .Replace("__MAP_FILM_DATA__", data, StringComparison.Ordinal);
     }
 
@@ -196,6 +197,7 @@ internal static class QuickCreationBrowserPlayback
         <script type="module">
         const film=JSON.parse(document.querySelector('#film').textContent);
         const captureOnly=__MAP_CAPTURE_ONLY__;
+        const useSelectedCover=__MAP_USE_SELECTED_COVER__;
         const canvas=document.querySelector('canvas'); canvas.width=film.width; canvas.height=film.height;
         const audio=document.querySelector('audio');
         const status=document.querySelector('#status');
@@ -216,6 +218,8 @@ internal static class QuickCreationBrowserPlayback
         const fullscreen=document.querySelector('#fullscreen-toggle');
         if(!document.fullscreenEnabled)fullscreen.hidden=true;
         cover.addEventListener('error',()=>{cover.removeAttribute('src');cover.hidden=true;paint();});
+        const selectedCoverReady=useSelectedCover&&cover.hasAttribute('src')
+          ?cover.decode().then(()=>true,()=>false):Promise.resolve(false);
         const aac=audio.canPlayType('audio/mp4; codecs="mp4a.40.2"');
         audio.src=aac?'data:audio/mp4;base64,'+film.aac:'data:audio/webm;base64,'+film.opus;
         let showCaptions=film.defaultCaptions!==false, raf=0, rendering=false, asked=captureOnly, started=false, needsPaint=false, activeScene=-1;
@@ -251,7 +255,9 @@ internal static class QuickCreationBrowserPlayback
             else if(j===0)frameTime=anchors[0].source;
             else {const a=anchors[j-1],b=anchors[j];frameTime=a.source+(b.source-a.source)*(local-a.at)/(b.at-a.at);}
           }
-          await module.renderFrame(canvas,i===0&&t<(film.openingHoldSeconds??0)?0:frameTime);
+          const opening=i===0&&t<(film.openingHoldSeconds??0);
+          if(opening&&await selectedCoverReady)canvas.getContext('2d').drawImage(cover,0,0,canvas.width,canvas.height);
+          else await module.renderFrame(canvas,opening?0:frameTime);
           const cue=subtitles?film.captions.find(item=>item.fromSec<=t&&t<item.toSec):null;
           caption.hidden=!cue;caption.textContent=cue?.text??'';
         }
