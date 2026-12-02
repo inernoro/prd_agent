@@ -117,9 +117,11 @@
 - **版本登记由程序写**：每次发布后，由程序登记版本号和来源提交，并打本地 tag（`design/<稿件编号>/v<N>`）。不手工维护版本对照。
 - **没有 git 也能算**：从 CDS 下载两个版本的归档后直接比较，结果和用 git 算的一样。
 
-程序在本技能的 `scripts/design/` 里，对任何稿件目录都适用，不用复制进稿件包。发布只走两条固定命令，版本号由程序推算：
+程序在本技能的 `scripts/design/` 里，对任何稿件目录都适用，不用复制进稿件包。发布只走固定命令，版本号由程序推算：
 
 ```bash
+# 续版动手前先对齐：别人在你之前发过版本时，从 CDS 取回缺的版本、逐文件核对、登记，再和你手上的稿子合并
+node <技能根>/cds/scripts/design/release.mjs sync --workspace-credential --dir design/<目录> [--merge]
 # 发布前生成 changes/（有旧版本时），有交互验收项时先在本地跑交接场景，再运行门禁。通过后打印发布命令
 node <技能根>/cds/scripts/design/release.mjs check --dir design/<目录> [--full <实现所在版本>] [--checkout <CDS 检出>]
 # 发布成功后（有交互验收项时先 cdscli design handoff <稿件> --version <版号> --run，等回执「通过」）：
@@ -127,6 +129,11 @@ node <技能根>/cds/scripts/design/release.mjs check --dir design/<目录> [--f
 node <技能根>/cds/scripts/design/release.mjs register --dir design/<目录> --commit <来源提交> [--design <稿件编号>]
 ```
 
+- **谁发版本**：稿件版本由设计方发布。实现方要改稿，写成实施反馈（原约定、实际做法、原因、相关画面），由设计方并进下一版。
+- **版本撞车怎么办**：你要发 V10，CDS 上已经有别人发的 V9，而你没有 V9 的稿件。不用找对方要：CDS 存着整包，`sync` 取回来、核对校验值、登记，再合并。`check --workspace-credential` 会在动手前先看，有更新的版本就停下，不等到发布才被退回。
+  - 合并以你出发的那一版为共同起点：只有一边改了就用那一边；两边都改了按行合并；同一处都改了才算冲突，列出来给人定。
+  - 原型、自检、截图和版本差异不合并，合并后重新生成。
+  - 不覆盖、不删除别人已经发布的版本，也不跳号。合并后你发的就是 V10，V9 的内容已经在里面。
 - 驳回时退出码为 1，逐条列出规则编号。按编号修改，修完重跑，不跳过、不手改结果。
 - **完成由程序判定**：`register` 成功才算这一版完成。它先回读 CDS 上这一版的交付文件，逐个和来源提交比对；有交互验收项时再确认 CDS 交接回执是「通过」。任何一条不满足就不登记，不能对用户说做完了。已发布的版本不能原地改，补救是下一版只补缺的部分。
 - 本地跑交接场景要 CDS 检出（`--checkout` 或 `CDS_WEB_CHECKOUT`）里的运行器和 playwright（检出的 `cds/node_modules`，或用 `CDS_PLAYWRIGHT` 指向 playwright / playwright-core 目录）；浏览器用 playwright 自带的 Chromium 或 `CHROME_PATH`。
