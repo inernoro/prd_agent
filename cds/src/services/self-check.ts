@@ -33,7 +33,7 @@ import type { SchedulerService, PreviewActivityStatus } from './scheduler.js';
 import type { ServerEventLogSink } from './server-event-log-store.js';
 import type { HttpLogSink } from './http-log-store.js';
 import type { DeploymentRun } from '../types.js';
-import { ARTIFACT_STALL_ALARM_MS, ARTIFACT_STALL_FAILURE, ARTIFACT_STALL_STOP_MS, artifactVerificationStalledSince } from './artifact-verification-stall.js';
+import { ARTIFACT_STALL_ALARM_MS, ARTIFACT_STALL_COMPONENT_ID, ARTIFACT_STALL_FAILURE, ARTIFACT_STALL_STOP_MS, artifactVerificationStalledSince } from './artifact-verification-stall.js';
 
 export { SELF_CHECK_PATH };
 
@@ -336,7 +336,7 @@ export async function buildSelfCheck(deps: SelfCheckDeps): Promise<SelfCheckDoc>
   }
   const affectedArtifacts = artifactStalls + recentArtifactStallStops;
   checks.push(monitored(
-    { componentId: 'deploy.artifact-verification-stalled', componentType: 'deploy', observedValue: affectedArtifacts, observedUnit: 'count',
+    { componentId: ARTIFACT_STALL_COMPONENT_ID, componentType: 'deploy', observedValue: affectedArtifacts, observedUnit: 'count',
       status: affectedArtifacts ? 'fail' : 'pass',
       output: `${artifactStalls} 个部署的镜像核验持续无进展，最近已结束 ${recentArtifactStallStops} 个超时等待`,
       publicMessage: affectedArtifacts ? '镜像核验持续无进展，请在 CDS 系统事件查看卡住的服务与耗时。' : undefined },

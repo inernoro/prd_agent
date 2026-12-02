@@ -3,6 +3,7 @@ import type { DeploymentRun } from '../types.js';
 export const ARTIFACT_STALL_ALARM_MS = 5 * 60_000;
 export const ARTIFACT_STALL_STOP_MS = 15 * 60_000;
 export const ARTIFACT_STALL_FAILURE = 'deployment.artifact_verification_stalled';
+export const ARTIFACT_STALL_COMPONENT_ID = 'deploy.artifact-verification-stalled';
 
 export function isArtifactVerifierWait(reason: unknown): boolean {
   return reason === 'verification-unavailable' || reason === 'cache-budget';
