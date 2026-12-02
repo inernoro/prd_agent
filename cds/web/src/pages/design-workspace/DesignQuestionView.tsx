@@ -68,8 +68,8 @@ function QuestionItem({ item, entry, openCompare, details }: {
     <button className="dc-row-head" type="button" aria-expanded={open} onClick={() => setOpen(value => !value)}>
       <QuestionStatus state={item.state} />
       <span className="dc-what"><strong>{item.title}</strong><small>
-        {endpoint || (item.slot && slotNames[item.slot] + ' · ')}
-        {item.state === 'failed' && item.actual ? <em>看到的是 {item.actual}</em> : item.expect}
+        {endpoint ? <span>{endpoint}</span> : item.slot ? <span>{slotNames[item.slot]}</span> : null}{' '}
+        {item.state === 'failed' && item.actual ? <em>看到的是 {item.actual}</em> : <span>{item.expect}</span>}
       </small></span>
       <span className="dc-when">
         {item.result?.from && <b>沿用 V{item.result.from.version}</b>}
