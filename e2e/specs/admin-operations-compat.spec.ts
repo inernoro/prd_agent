@@ -44,53 +44,67 @@ for (const { width, height, colorScheme } of [
   { width: 1440, height: 900, colorScheme: 'light' },
   { width: 390, height: 640, colorScheme: 'dark' },
 ] as const) {
-  test(`${width} Agent Key 页签各自呈现并保留创建草稿`, async ({ page }) => {
+  test(`${width} 从项目卡进入 Agent Key：列表、组合权限签发与吊销确认`, async ({ page }) => {
     await page.setViewportSize({ width, height });
     await page.emulateMedia({ colorScheme });
     await installOperationsFixtures(page);
     const keys = Array.from({ length: 101 }, (_, index) => ({
-      id: `project-fixture-${index}`,
+      id: `fixture-${index}`,
+      kind: 'project',
+      projectId: target.projectId,
       label: `测试密钥 ${index + 1}`,
-      issuer: index === 0 ? 'agent' : 'user',
+      access: {
+        scope: 'project', projects: [{ id: target.projectId, name: '窄屏样例项目' }], canCreateProjects: false,
+        grants: index === 1 ? {} : { projectAccess: 'rw' }, ...(index === 1 ? { legacyFullAccess: true } : {}),
+      },
       createdAt: new Date(Date.UTC(2026, 0, 20) - index * 60_000).toISOString(),
-      projectAccess: index === 1 ? undefined : 'rw',
+      expiry: 'never',
+      source: index === 0 ? { type: 'agent', via: 'machine-api' } : { type: 'user', via: 'console', actor: '样例用户' },
+      status: { code: 'active', usable: true },
     }));
-    await page.route(`**/api/projects/${target.projectId}/agent-keys`, route =>
+    const signed: Array<Record<string, unknown>> = [];
+    await page.route('**/api/global-agent-keys/catalog*', route =>
       route.fulfill({ json: { keys, canIssueRestrictedPermissions: true } }));
+    await page.route(`**/api/projects/${target.projectId}/agent-keys`, route => {
+      signed.push(route.request().postDataJSON());
+      return route.fulfill({ status: 201, json: { keyId: 'fixture-new', plaintext: 'fixture-plaintext' } });
+    });
     await page.goto('http://127.0.0.1:5273/project-list');
     await page.getByRole('button', { name: '窄屏样例项目 项目操作' }).click();
     await page.getByRole('menuitem', { name: 'Agent Key', exact: true }).click();
+    await expect(page).toHaveURL(new RegExp(`project=${target.projectId}#access-keys$`));
 
-    const dialog = page.getByRole('dialog', { name: 'Agent Key 管理' });
-    const createTab = dialog.getByRole('tab', { name: '创建密钥', exact: true });
-    const issuedTab = dialog.getByRole('tab', { name: '已签发密钥', exact: true });
-    const form = dialog.getByRole('form', { name: '签发 Agent Key' });
-    const issued = dialog.getByRole('tabpanel', { name: '已签发密钥' });
-    await expect(createTab).toHaveAttribute('aria-selected', 'true');
-    await expect(issued).toBeHidden();
-    await expect(form.getByLabel('选择项目')).toHaveValue(target.projectId);
-    await expect(form.getByRole('radio', { name: '永久', exact: true })).toBeChecked();
-    await expect(form.getByRole('button', { name: '确认签发', exact: true })).toBeInViewport({ ratio: 1 });
-    await form.getByLabel('标签').fill('手机接入');
-    await form.getByText('7 天', { exact: true }).click();
+    const list = page.getByRole('region', { name: '已签发 Key' });
+    const rows = list.locator('[data-agent-key-id]');
+    await expect(rows).toHaveCount(50);
+    await expect(rows.first()).toContainText('AI Agent 签发');
+    await expect(rows.first()).toContainText('读写');
+    await expect(rows.nth(1)).toContainText('旧版完整权限');
+    await list.getByRole('button', { name: '再显示 50 把，共 101 把' }).click();
+    await expect(rows).toHaveCount(100);
+    await rows.first().getByRole('button', { name: '吊销', exact: true }).click();
+    await expect(page.getByRole('button', { name: '确认吊销' })).toBeVisible();
+    // 列表可能早于 Agent 第一次使用：不能断言“从未被使用”，后果始终写明。
+    await expect(page.getByRole('dialog', { name: /^吊销 / })).toContainText('上次读取列表时它还没被用过。正在用它的 Agent 会立刻断开。');
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('button', { name: '确认吊销' })).toBeHidden();
 
-    await createTab.focus();
-    await page.keyboard.press('ArrowRight');
-    await expect(issuedTab).toHaveAttribute('aria-selected', 'true');
-    await expect(form).toBeHidden();
-    await expect(issued.getByRole('listitem').first()).toContainText('AI Agent 签发');
-    await expect(issued.getByRole('listitem').first()).toContainText('项目读写');
-    await expect(issued.getByRole('listitem').nth(1)).toContainText('旧版项目完整权限');
-    await issued.getByText('测试密钥 101', { exact: true }).scrollIntoViewIfNeeded();
-    await expect(createTab).toBeInViewport();
-    await issued.getByRole('button', { name: '吊销 测试密钥 101', exact: true }).click();
-    await expect(issued.getByRole('button', { name: '确认吊销' })).toBeVisible();
-
-    await createTab.click();
-    await expect(form.getByLabel('标签')).toHaveValue('手机接入');
-    await expect(form.getByRole('radio', { name: '7 天', exact: true })).toBeChecked();
-    await issuedTab.click();
-    await expect(issued.getByRole('button', { name: '确认吊销' })).toBeHidden();
+    await page.getByRole('button', { name: '签发新 Key', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: '签发新 Key' });
+    await expect(dialog.getByRole('combobox', { name: '能访问' })).toHaveValue(target.projectId);
+    await expect(dialog.getByRole('button', { name: '永久', exact: true })).toHaveAttribute('aria-pressed', 'true');
+    await expect(dialog.getByRole('button', { name: '签发', exact: true })).toBeInViewport({ ratio: 1 });
+    await dialog.getByRole('button', { name: '项目管理员', exact: true }).click();
+    await dialog.getByRole('button', { name: '再加上工程规划或设计稿的权限' }).click();
+    await dialog.getByRole('group', { name: '设计稿' }).getByRole('button', { name: '看和发布' }).click();
+    await expect(dialog.getByRole('region', { name: '这把 Key 能做什么' })).toContainText('发布设计稿');
+    await dialog.getByRole('button', { name: '7 天', exact: true }).click();
+    await dialog.getByRole('button', { name: '签发', exact: true }).click();
+    await expect(page.getByRole('textbox', { name: '完整 Key 明文' })).toHaveValue('fixture-plaintext');
+    expect(signed).toHaveLength(1);
+    expect(signed[0]).toMatchObject({ projectAccess: 'admin', designAccess: 'publish' });
+    expect(Date.parse(String(signed[0].expiresAt))).toBeGreaterThan(Date.now());
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
   });
 }
 
