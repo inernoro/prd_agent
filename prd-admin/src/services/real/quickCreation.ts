@@ -10,9 +10,9 @@ import type { AssetScope, CreateRunInput, DurationChoice, QcAspect, QcAsset, QcA
  */
 const base = '/api/quick-creation';
 
-export function listQuickCreationTemplates() {
+export function listQuickCreationTemplates(signal?: AbortSignal) {
   /* 风格库目录：分类、风格（含海报地址与风格说明位置）和来源授权，由服务端维护 */
-  return apiRequest<{ items: QcTemplate[]; categories: QcTemplateCategory[]; source: QcTemplateSource; browserFilm?: boolean }>(`${base}/templates`);
+  return apiRequest<{ items: QcTemplate[]; categories: QcTemplateCategory[]; source: QcTemplateSource; browserFilm?: boolean }>(`${base}/templates`, { signal });
 }
 
 export function listQuickCreationWorks(options?: { activeWeb?: boolean }) {
@@ -60,8 +60,8 @@ export function setQuickCreationPreferences(aspect: QcAspect) {
   return apiRequest<{ aspect: QcAspect }>(`${base}/preferences`, { method: 'PUT', body: { aspect } });
 }
 
-export function getQuickCreationNarration() {
-  return apiRequest<{ options: QcNarrationOptions | null }>(`${base}/narration`);
+export function getQuickCreationNarration(signal?: AbortSignal) {
+  return apiRequest<{ options: QcNarrationOptions | null }>(`${base}/narration`, { signal });
 }
 
 export function sampleQuickCreationNarration(choice: QcNarrationChoice) {
