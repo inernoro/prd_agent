@@ -65,6 +65,13 @@
    "tag": "design/DSN-4B17A376/v9",
    "committedAt": "2026-12-01T10:27:20+00:00",
    "subject": "feat(design): 教程封面改为平面结构图形（V9）"
+  },
+  {
+   "version": 10,
+   "commit": "1a321f15c21145f94563b9aa96f5a5b9b3f74219",
+   "tag": "design/DSN-4B17A376/v10",
+   "committedAt": "2026-12-02T08:37:15+00:00",
+   "subject": "feat(design): 学员侧按一学就会重排（V10）"
   }
  ]
 }
