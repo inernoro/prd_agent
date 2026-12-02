@@ -43,12 +43,13 @@ description: CDS 设计（精准技能）。用户说「/cds-design」、「发�
 
 1. **找到稿件**：读设计接入清单，按 `designKey`（`<模块>/<稿件>`）匹配。匹配到就同稿续版，没有就新建（`cdscli design scaffold`）。
 2. **从 CDS 读上下文**：未关闭的评论、实施反馈、验收结果、实施基线。续版先读原稿「记录 → 反馈和资料」，包括已结案的业务变更。将已确认的实施行为沿用到原型和验收项，交付说明引用原反馈编号。需要改动已确认的行为时，先在原线程澄清并记录结论。
+   - 续版动手前先对齐：`node <技能根>/cds/scripts/design/release.mjs sync --workspace-credential --dir design/<目录>`。别人（包括实现方）在你之前发过版本时，它从 CDS 取回缺的版本并登记；加 `--merge` 合并进你手上的稿子。不跳号，不覆盖别人的版本。
 3. **出稿**：
    - 原型用 `prototype-build.mjs` 在正式代码上构建（见第二节），新稿件从 `cdscli design scaffold` 开始，它会生成 `prototype.json` 和入口；
    - `design.json` 写 `goals`（每个目标写「怎么算做到」和它的验收项）、验收项（带 `slots`）、画面清单（真实页面的 `impl` 地址）、演示数据（`demoData`）；
    - 从接入清单的 `acceptancePolicy` 读取方法和维度。填完 `acceptancePlan`、每条规则的 `dimension`，为没有规则的维度说明不适用理由。脚手架里的待定选项须根据稿件内容确认。
    - 源码差异要能在正式基线上直接编译。
-4. **门禁**：`node <技能根>/cds/scripts/design/release.mjs check --dir design/<目录>`。
+4. **门禁**：`node <技能根>/cds/scripts/design/release.mjs check --workspace-credential --dir design/<目录>`。CDS 上已有更新的版本时会停下，先 `sync`。
    - 跑门禁 G-01 到 G-11，同时生成 `交接清单.md`；
    - G-11 回执给出缺项字段和规则编号。按业务依据补齐后重新预检，随后用同一稿件身份发布。
 5. **私有发布**：`cdscli --workspace-credential design publish --private`，回读核对版本和来源提交。

@@ -51,6 +51,8 @@ export interface DailyTip {
   version?: number;
   /** 该 *-page-guide 是否已被当前用户「学会」。学会后仍返回(供重看),前端据此停止自动开讲 + 入口脉冲。 */
   learned?: boolean;
+  /** 当前账号在此页面可收到的自动推荐类型。 */
+  automatic?: 'onboarding' | 'update' | null;
   createdAt?: string;
   /** 当前用户在该 tip 上的投递状态(pending/seen/clicked/dismissed),无投递记录时为 null */
   deliveryStatus?: string | null;
@@ -150,9 +152,10 @@ export async function dismissTipForever(
  */
 export async function markTipAsLearned(
   id: string,
+  muteUpdates = false,
 ): Promise<ApiResponse<{ learned: { sourceId: string; version: number } }>> {
   return await apiRequest<{ learned: { sourceId: string; version: number } }>(
     api.dailyTips.markLearned(id),
-    { method: 'POST', body: {} },
+    { method: 'POST', body: { muteUpdates } },
   );
 }

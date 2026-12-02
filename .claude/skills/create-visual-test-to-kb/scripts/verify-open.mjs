@@ -20,8 +20,10 @@ const { chromium } = require(PW);
 const url = process.argv[2];
 const mustText = process.argv[3] || '';
 const minImg = parseInt(process.argv[4] || '1', 10);
-const requiredTexts = process.argv.slice(5).map((value) => value.trim()).filter(Boolean);
-if (!url) { console.error('用法: node verify-open.mjs <shareUrl> "<必现文字>" [最少图片数]'); process.exit(64); }
+const extraArgs = process.argv.slice(5).map((value) => value.trim()).filter(Boolean);
+const requireVideo = extraArgs.includes('--video');
+const requiredTexts = extraArgs.filter((value) => value !== '--video');
+if (!url) { console.error('用法: node verify-open.mjs <shareUrl> "<必现文字>" [最少图片数] [--video]'); process.exit(64); }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const maxAttempts = Math.max(1, parseInt(process.env.VERIFY_OPEN_MAX_ATTEMPTS || '3', 10) || 3);
 const retryDelayMs = Math.max(0, parseInt(process.env.VERIFY_OPEN_RETRY_DELAY_MS || '10000', 10) || 10000);
@@ -168,6 +170,36 @@ async function auditEvidenceCards(frame) {
   }
 }
 
+async function auditVideo(frame) {
+  const video = frame.locator('video[data-acceptance-video]');
+  if (!await video.count()) return false;
+  await video.waitFor({ state: 'visible', timeout: settleTimeoutMs });
+  await video.evaluate(async (element, timeout) => {
+    element.muted = true;
+    let timer;
+    let poll;
+    try {
+      await Promise.race([
+        new Promise((resolve, reject) => {
+          // 媒体时间推进才算通过，能找到 video 标签或读取时长并不能证明可播放。
+          poll = setInterval(() => {
+            if (element.videoWidth > 0 && element.currentTime > 0.05) resolve();
+          }, 50);
+          element.play().catch(reject);
+        }),
+        new Promise((_, reject) => {
+          timer = setTimeout(() => reject(new Error('录屏未能播放')), timeout);
+        }),
+      ]);
+    } finally {
+      clearTimeout(timer);
+      clearInterval(poll);
+      element.pause();
+    }
+  }, settleTimeoutMs);
+  return true;
+}
+
 async function auditInteractiveReports() {
   const reports = [];
   for (const frame of page.frames()) {
@@ -227,13 +259,19 @@ async function auditInteractiveReports() {
       }
       const standard = await frame.locator('meta[name="map-acceptance-template"][content="interactive-html-v2"]').count();
       const evidence = standard ? await auditEvidenceCards(frame) : undefined;
-      reports.push({ ...staticAudit, clicked, clickErrors: [...clickErrors, ...(evidence?.errors ?? [])], evidence });
+      const video = await auditVideo(frame).catch((error) => {
+        clickErrors.push(`录屏验证失败：${String(error.message || error).split('\n')[0]}`);
+        return false;
+      });
+      reports.push({ ...staticAudit, clicked, clickErrors: [...clickErrors, ...(evidence?.errors ?? [])], evidence, video });
     } catch (error) {
       reports.push({ linkCount: 0, clicked: 0, broken: [], clickErrors: [String(error)] });
     }
   }
   const broken = reports.flatMap((report) => report.broken || []);
   const clickErrors = reports.flatMap((report) => report.clickErrors || []);
+  const videoChecked = reports.some((report) => report.video);
+  if (requireVideo && !videoChecked) clickErrors.push('缺少可播放的操作录屏');
   const evidenceExpected = reports.reduce((sum, report) => sum + (report.evidence?.expected ?? 0), 0);
   if (reports.some(report => report.evidence) && evidenceExpected < minImg) {
     clickErrors.push(`标准报告正文证据图 ${evidenceExpected} 张，需至少 ${minImg} 张`);
@@ -244,6 +282,7 @@ async function auditInteractiveReports() {
     clicked: reports.reduce((sum, report) => sum + (report.clicked || 0), 0),
     evidenceExpected,
     evidenceChecked: reports.reduce((sum, report) => sum + (report.evidence?.checked || 0), 0),
+    videoChecked,
     broken,
     clickErrors,
     ok: reports.length > 0 && broken.length === 0 && clickErrors.length === 0,
@@ -288,6 +327,7 @@ try {
       console.log(`  第${attempt}次：标题命中=${result.hasText}  当前运行标识命中=${result.hasRequiredTexts}  图片数=${result.imgCount}(需≥${result.minImg})  死页提示=${result.dead}`);
       console.log(`  第${attempt}次交互：报告=${result.interaction.reportCount}  内部链接=${result.interaction.linkCount}  已点击=${result.interaction.clicked}  断链=${result.interaction.broken.length}  点击失败=${result.interaction.clickErrors.length}`);
       console.log(`  第${attempt}次证据卡片及返回：${result.interaction.evidenceChecked}/${result.interaction.evidenceExpected}`);
+      if (requireVideo || result.interaction.videoChecked) console.log(`  第${attempt}次操作录屏播放：${result.interaction.videoChecked}`);
       if (result.interaction.broken.length) {
         console.log(`  断链明细：${result.interaction.broken.map((item) => `${item.text || item.href} -> ${item.href}`).join(' | ')}`);
       }

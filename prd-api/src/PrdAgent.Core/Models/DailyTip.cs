@@ -105,6 +105,9 @@ public class DailyTip
     /// <summary>发布窗口止（空=不过期）</summary>
     public DateTime? EndAt { get; set; }
 
+    /// <summary>快捷教程开始参与新技巧推荐的时间，推荐结束后仍可手动查看。</summary>
+    public DateTime? RecommendFrom { get; set; }
+
     /// <summary>创建人 UserId</summary>
     public string CreatedBy { get; set; } = string.Empty;
 

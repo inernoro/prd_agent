@@ -16,7 +16,8 @@ import { fireConfetti } from './fireConfetti';
 function safeQuery(sel: string | null | undefined): Element | null {
   if (!sel) return null;
   try {
-    return document.querySelector(sel);
+    return Array.from(document.querySelectorAll(sel)).find(element =>
+      element.getClientRects().length > 0 && getComputedStyle(element).visibility === 'visible') ?? null;
   } catch {
     return null;
   }
@@ -319,6 +320,7 @@ export function SpotlightOverlay() {
           /* noop */
         }
         setPayload(null);
+        useDailyTipsStore.setState({ spotlightActive: false });
         setDismissed(true);
         return;
       }
@@ -358,6 +360,7 @@ export function SpotlightOverlay() {
       setFlyBack(null);
       setLandFx(null);
       setRect(null);
+      useDailyTipsStore.setState({ spotlightActive: true });
       setPayload(initial);
       setStepIndex(0);
       setDismissed(false);
@@ -368,6 +371,7 @@ export function SpotlightOverlay() {
     window.addEventListener(SPOTLIGHT_PAYLOAD_UPDATED_EVENT, readAndStart);
     return () => {
       window.removeEventListener(SPOTLIGHT_PAYLOAD_UPDATED_EVENT, readAndStart);
+      useDailyTipsStore.setState({ spotlightActive: false });
     };
   }, [visualAuditMode]);
 
@@ -406,13 +410,14 @@ export function SpotlightOverlay() {
   // FlyingToken 在 dismissed 后仍由 flyBackNode 续播(见底部渲染)。
   const closeWithFlyBack = useCallback(() => {
     flyBackToEntry();
+    useDailyTipsStore.setState({ spotlightActive: false });
     setDismissed(true);
   }, [flyBackToEntry]);
 
   // 「我已学会」:标记该教程已学会(该页不再自动开讲/脉冲),再播飞回动画关闭。
   // 给「觉得每天弹窗烦」的用户一个一键退出口,无需走完整套步骤。
   const handleLearnedClose = useCallback(() => {
-    if (payload?.id) void useDailyTipsStore.getState().markLearned(payload.id);
+    if (payload?.id) void useDailyTipsStore.getState().markLearned(payload.id, true);
     closeWithFlyBack();
   }, [payload, closeWithFlyBack]);
 
@@ -456,6 +461,7 @@ export function SpotlightOverlay() {
       }
       // 飞回右上角「本页教程」入口,提醒以后从这里重看(诉求 6)
       flyBackToEntry();
+      useDailyTipsStore.setState({ spotlightActive: false });
       setDismissed(true);
     },
     [payload, flyBackToEntry],
@@ -469,7 +475,10 @@ export function SpotlightOverlay() {
     if (!all || all.length === 0 || !currentSelector) return;
     const el = safeQuery(currentSelector);
     if (!el) return;
-    const onClick = () => {
+    const onClick = (event: Event) => {
+      // 「下一步」可能代点当前目标以展开表单，推进仍由 goNext 负责。
+      if (!event.isTrusted) return;
+      el.removeEventListener('click', onClick);
       window.setTimeout(() => {
         if (stepIndex >= all.length - 1) {
           const r = el.getBoundingClientRect();
@@ -479,7 +488,7 @@ export function SpotlightOverlay() {
         }
       }, 80);
     };
-    el.addEventListener('click', onClick, { once: true });
+    el.addEventListener('click', onClick);
     return () => el.removeEventListener('click', onClick);
   }, [rect, currentSelector, dismissed, stepIndex, payload, goNext, completeTour]);
 
@@ -539,7 +548,7 @@ export function SpotlightOverlay() {
     // 让用户误以为「每一步都指向同一个元素」(用户 2026-06-04 反馈的网页托管教程现象)。
     // 若目标已在 DOM,则保留旧 rect 等下方 poll 立即覆盖,保持无闪烁切换。
     try {
-      if (!document.querySelector(currentSelector)) setRect(null);
+      if (!safeQuery(currentSelector)) setRect(null);
     } catch {
       setRect(null);
     }
@@ -549,16 +558,19 @@ export function SpotlightOverlay() {
     // 找不到就 setSeekTimedOut(true) 走友好失败卡片
     setSeekTimedOut(false);
     let attempts = 0;
+    let currentTarget: Element | null = null;
     const maxAttempts = 40;
     const pollId = window.setInterval(() => {
-      attempts += 1;
       if (cancelled) {
         window.clearInterval(pollId);
         return;
       }
       try {
-        const el = document.querySelector(currentSelector);
+        const el = safeQuery(currentSelector);
         if (el) {
+          attempts = 0;
+          if (el === currentTarget) return;
+          currentTarget = el;
           if (scroll !== 'none') {
             // 用 behavior: 'auto' 同步滚动,避免 smooth 动画期间 rect 读到
             // 还没滚过去的 stale 位置导致光圈闪到屏外再滑回来。
@@ -569,13 +581,17 @@ export function SpotlightOverlay() {
             });
           }
           setRect(el.getBoundingClientRect());
-          window.clearInterval(pollId);
           return;
+        }
+        if (currentTarget) {
+          currentTarget = null;
+          setRect(null);
         }
       } catch {
         window.clearInterval(pollId);
         return;
       }
+      attempts += 1;
       if (attempts >= maxAttempts) {
         window.clearInterval(pollId);
         setSeekTimedOut(true);
@@ -628,7 +644,7 @@ export function SpotlightOverlay() {
     const onResize = () => {
       if (!currentSelector) return;
       try {
-        const el = document.querySelector(currentSelector);
+        const el = safeQuery(currentSelector);
         if (el) setRect(el.getBoundingClientRect());
       } catch {
         /* noop */
@@ -711,14 +727,14 @@ export function SpotlightOverlay() {
   // seekTimedOut 置 true 就必须显示失败卡,不管此时 rect 是旧值还是 null
   if (seekTimedOut) {
     const stepsTotal = payload.autoAction?.steps?.length ?? 0;
-    const stepLabel = stepsTotal > 0 ? `第 ${stepIndex + 1} / ${stepsTotal} 步` : '当前步骤';
+    const step = steps?.[stepIndex];
     return createPortal(
       <div
         style={{
           position: 'fixed',
           right: 20,
           bottom: 150,
-          width: 340,
+          width: 'min(340px, calc(100vw - 40px))',
           padding: '12px 14px',
           borderRadius: 14,
           background: 'linear-gradient(180deg, rgba(30,20,22,0.98), rgba(15,10,12,0.98))',
@@ -731,12 +747,11 @@ export function SpotlightOverlay() {
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, fontWeight: 600, color: '#fdba74', marginBottom: 4 }}>
           <Sparkles size={12} />
-          没找到「{stepLabel}」的目标元素
+          {step?.title ?? payload.title ?? '本页教程'}
         </div>
         <div style={{ fontSize: 12, color: 'rgba(255,255,255,0.7)', marginBottom: 10, lineHeight: 1.55 }}>
-          可能原因:当前页面还没有相关数据(比如还没创建过任何知识库 / 暂无本周更新),
-          或页面正在加载。<br />
-          Selector: <code style={{ fontSize: 11, opacity: 0.7 }}>{currentSelector}</code>
+          当前页面暂未显示这项操作。
+          {(step?.body ?? payload.body) && <div className="mt-2 whitespace-pre-wrap">{step?.body ?? payload.body}</div>}
         </div>
         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
           {stepsTotal > 0 && stepIndex < stepsTotal - 1 && (
@@ -754,7 +769,7 @@ export function SpotlightOverlay() {
                 color: '#fdba74', cursor: 'pointer',
               }}
             >
-              跳过这一步
+              下一步
             </button>
           )}
           <button
@@ -977,7 +992,7 @@ export function SpotlightOverlay() {
               <button
                 type="button"
                 onClick={handleLearnedClose}
-                title="我已学会,该页不再自动弹出(可从右上角入口重看)"
+                title="我已学会，停止自动推送新技巧"
                 style={{
                   display: 'inline-flex',
                   alignItems: 'center',

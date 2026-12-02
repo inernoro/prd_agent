@@ -44,6 +44,8 @@ export function GatewaySoundToggle() {
     document.addEventListener('visibilitychange', silence);
     return () => {
       mounted.current = false; playbackSeq.current++; preview.current?.dispose(); preview.current = null;
+      // Leaving the workspace silences the transferred cue; StrictMode remounts before this runs.
+      queueMicrotask(() => { if (!mounted.current) stopQuickstartArrivalSound(); });
       window.removeEventListener(GATEWAY_SOUND_EVENT, cue);
       document.removeEventListener('visibilitychange', silence);
     };

@@ -57,6 +57,9 @@ public class User
     /// </summary>
     public List<UserLearnedTip>? LearnedTips { get; set; }
 
+    /// <summary>用户主动点过「我已学会」，停止自动推荐新技巧。</summary>
+    public bool DailyTipUpdatesMuted { get; set; }
+
     /// <summary>
     /// 用户类型：人类/机器人账号（默认人类）。
     /// 说明：机器人账号不允许通过 /auth/login 登录，仅作为群内“可见成员主体”与审计主体存在。
