@@ -979,5 +979,32 @@ class InteractiveReportLinkContractTests(unittest.TestCase):
         self.assertEqual([], archive_report._interactive_evidence_errors(rendered, self.manifest))
 
 
+class VideoAttachmentTests(unittest.TestCase):
+    def test_optional_video_uses_the_standard_report_template(self):
+        args = ("工具验证", "pass", "## 步骤\n\n保留证据。", [])
+        self.assertNotIn("data-acceptance-video", archive_report.build_interactive_html(*args))
+        report = archive_report.build_interactive_html(
+            *args, video_src="data:video/mp4;base64,AAAA", video_note="<等待>已剪去",
+        )
+        self.assertIn("data-acceptance-video", report)
+        self.assertIn("map-acceptance-template", report)
+        self.assertIn("&lt;等待&gt;已剪去", report)
+        self.assertEqual([], archive_report._interactive_evidence_errors(report, []))
+
+    def test_video_input_rejects_invalid_or_oversized_files(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = pathlib.Path(temp_dir) / "walkthrough.mp4"
+            path.write_bytes(b"not a recording")
+            with self.assertRaisesRegex(ValueError, "不是可识别"):
+                archive_report.read_video_attachment(path)
+            header = b"\x00\x00\x00\x18ftypmp42\x00\x00\x00\x00"
+            path.write_bytes(header)
+            self.assertTrue(archive_report.read_video_attachment(path).startswith("data:video/mp4;base64,"))
+            with path.open("r+b") as file:
+                file.truncate(archive_report.CDS_VIDEO_CAP + 1)
+            with self.assertRaisesRegex(ValueError, "超过 5 MiB"):
+                archive_report.read_video_attachment(path)
+
+
 if __name__ == "__main__":
     unittest.main()

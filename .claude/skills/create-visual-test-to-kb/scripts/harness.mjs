@@ -52,6 +52,7 @@ export async function launch(cfg, opts = {}) {
     viewport: vp,
     deviceScaleFactor: sc.deviceScaleFactor || 2,
     ignoreHTTPSErrors: true, // 出口代理证书
+    ...(opts.storageState ? { storageState: opts.storageState } : {}),
     ...(opts.isMobile ? { isMobile: true, hasTouch: true } : {}),
   };
   // v1.0（issue #605 二.1）：可选过程视频。比 N 张静态图更能让人 3 秒看懂"它怎么走的"。
@@ -93,6 +94,7 @@ export async function createMobileContext(browser, cfg, opts = {}) {
     isMobile: true,
     hasTouch: true,
     ignoreHTTPSErrors: true,
+    ...(opts.storageState ? { storageState: opts.storageState } : {}),
   };
   const videoDir = opts.recordVideoDir;
   if (videoDir) {
