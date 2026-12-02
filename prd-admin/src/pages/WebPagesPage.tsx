@@ -444,8 +444,12 @@ export default function WebPagesPage() {
     setShowUploadDialog(true);
   };
   const openQuickCreation = async () => {
+    // The recent-delivery lookup may finish while the user is starting a new creation.
+    checkedRecentDelivery.current = true;
+    const startedFrom = window.location.pathname;
     const space = currentSpace;
     const result = await listQuickCreationTemplates();
+    if (window.location.pathname !== startedFrom) return;
     if (!result.success) {
       uploadDialogSpaceRef.current = space;
       setWorkbenchTarget({ kind: 'new' });
@@ -578,12 +582,12 @@ export default function WebPagesPage() {
     if (checkedRecentDelivery.current || location.search || !seenDeliveryKey) return;
     let active = true;
     const enterLibrary = () => {
-      if (!active) return;
+      if (!active || checkedRecentDelivery.current || window.location.pathname !== location.pathname) return;
       checkedRecentDelivery.current = true;
       navigate({ pathname: location.pathname }, { replace: true, state: { webPagesEntry: 'library' } });
     };
     void listRecentWork({ webDeliveriesOnly: true, limit: 1 }).then((response) => {
-      if (!active) return;
+      if (!active || checkedRecentDelivery.current || window.location.pathname !== location.pathname) return;
       const item = response.success ? response.data.items[0] : undefined;
       const deliveredAt = item ? Date.parse(item.lastActiveAt) : 0;
       const seenAt = Number(readUiPreference(seenDeliveryKey, '0')) || 0;
@@ -997,6 +1001,7 @@ export default function WebPagesPage() {
     }
     const timer = window.setTimeout(() => {
       cleanup();
+      if (window.location.pathname !== location.pathname || window.location.search !== location.search) return;
       const query = new URLSearchParams(location.search);
       query.delete('focusSite');
       query.delete('share');
@@ -3260,7 +3265,7 @@ export function SiteListItem({ site, pauseLivePreview, selected, selectionMode =
       />
 
       {site.coverImageUrl ? (
-        <img src={site.coverImageUrl} alt="" className="shrink-0 w-8 h-8 rounded object-cover" />
+        <img src={site.coverImageUrl} alt="" className={`shrink-0 w-8 h-8 rounded ${site.isCodeVideo ? "object-contain" : "object-cover"}`} />
       ) : isPdfSite(site) ? (
         <PdfThumbnail className="shrink-0 w-8 h-8 rounded overflow-hidden" compact />
       ) : (

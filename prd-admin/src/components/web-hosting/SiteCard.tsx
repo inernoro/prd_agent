@@ -370,7 +370,7 @@ export function SiteCard({
           onClick={onVisit}
         >
           {site.coverImageUrl ? (
-            <img src={site.coverImageUrl} alt="" className="absolute inset-0 h-full w-full object-cover" />
+            <img src={site.coverImageUrl} alt="" className={`absolute inset-0 h-full w-full ${site.isCodeVideo ? "object-contain" : "object-cover"}`} />
           ) : form === 'code-video' ? (
             <div className="absolute inset-0 grid place-items-center bg-[var(--bg-secondary)] text-token-muted" aria-label="视频封面待就绪">
               <FormIcon size={30} />

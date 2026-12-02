@@ -126,7 +126,8 @@ export function VideoShelf({ scope, compact = false, search = '', onWatch }: {
                 className="group w-full overflow-hidden rounded-xl border border-token-subtle bg-[var(--bg-secondary)] text-left transition-colors hover:bg-[var(--bg-tertiary)]">
                 <span className="relative block aspect-video overflow-hidden bg-[var(--media-card-base)]">
                   <img src={asset.posterUrl || '/video-library-hero.webp'} alt="" loading="lazy" decoding="async"
-                    className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105" />
+                    className={`h-full w-full transition-transform duration-300 ${asset.aspect === 'portrait' ? 'object-contain' : 'object-cover group-hover:scale-105'}`} />
+                  {asset.aspect === 'portrait' && <span className="absolute right-2 top-2 rounded-md bg-black/70 px-1.5 py-0.5 text-xs text-white">竖屏</span>}
                   <span className="absolute inset-0 bg-gradient-to-t from-black/50 to-transparent" aria-hidden />
                   <span className="absolute bottom-2 left-2 inline-flex size-8 items-center justify-center rounded-full bg-black/70 text-white" aria-hidden><Play size={13} fill="currentColor" /></span>
                   {asset.durationSec != null && asset.durationSec > 0 && (
