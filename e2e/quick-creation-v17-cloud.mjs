@@ -6,7 +6,7 @@ import { box, clearBoxes } from '../.claude/skills/create-visual-test-to-kb/scri
 const expect = baseExpect.configure({ timeout: 15_000 });
 
 const origin = 'https://quick-creation-readiness-codex-prd-agent.miduo.org';
-const { E2E_BASE_URL, E2E_USER, E2E_PASSWORD, E2E_EXPECTED_COMMIT, E2E_QC_EXISTING_WEB, E2E_QC_RETRY_FILM, E2E_QC_BRIEF } = process.env;
+const { E2E_BASE_URL, E2E_USER, E2E_PASSWORD, E2E_EXPECTED_COMMIT, E2E_QC_EXISTING_WEB, E2E_QC_RETRY_FILM, E2E_QC_BRIEF, E2E_QC_GENERATE } = process.env;
 const out = join(process.env.RUNNER_TEMP, 'dsn-1400e277-evidence');
 assert.equal(E2E_BASE_URL, origin);
 assert.match(E2E_EXPECTED_COMMIT ?? '', /^[a-f0-9]{40}$/);
@@ -138,36 +138,54 @@ try {
     const siteId = run.publish.siteId;
     const site = await json(desktop, 'GET', '/api/web-pages/' + siteId);
     const title = '架构决策记录 · V17 复核';
-    await desktop.goto(origin + '/quick-creation-agent?run=' + runId + '&from=web-pages');
-    const edit = desktop.locator('[data-qc=run-note-composer]');
-    await edit.getByRole('textbox').fill('把主标题改为「' + title + '」。保留其他内容与页面布局。');
-    const [submitted] = await Promise.all([
-      desktop.waitForResponse(response => response.url() === origin + '/api/web-pages/' + siteId + '/edits/runs'
-        && response.request().method() === 'POST'),
-      edit.getByRole('button', { name: '发送' }).click(),
-    ]);
-    assert.equal(submitted.status(), 202);
-    const editRun = (await submitted.json()).data;
-    assert.match(editRun.runId, /^[a-f0-9]{32}$/);
-    await expect(desktop.getByTestId('site-workbench')).toBeVisible({ timeout: 40_000 });
-    await screenshot(desktop, '06-web-edit-started-by-send', '发送修改要求后打开网页编辑工作台。', desktop.getByTestId('site-workbench'));
-    checks.push({ case: 'A-60', sourceRun: runId, newDraftRun: editRun.runId, clickedOnce: true });
+    const footerText = '资料来源：ADR 验收稿';
     const base = '/api/web-pages/' + siteId + '/edits';
-    let editResult;
-    await expect.poll(async () => {
-      editResult = await json(desktop, 'GET', base + '/runs/' + editRun.runId);
-      if (['error', 'failed', 'cancelled'].includes(editResult.status)) throw Error('Website edit failed: ' + editResult.status);
-      return editResult.status;
-    }, { timeout: 21 * 60_000, intervals: [5000, 8000, 10000] }).toBe('done');
-    const drafts = await json(desktop, 'GET', base + '/revisions');
-    const draft = drafts.find(item => item.sourceRunId === editRun.runId);
+    const original = await json(desktop, 'GET', '/api/web-pages/' + siteId + '/content');
+    const htmlText = html => desktop.evaluate(source =>
+      new DOMParser().parseFromString(source, 'text/html').body.textContent, html);
+    assert.ok((await htmlText(original.html)).replace(/\s+/g, ' ').includes(footerText));
+    await desktop.goto(origin + '/quick-creation-agent?run=' + runId + '&from=web-pages');
+    const recoverExisting = E2E_QC_GENERATE === 'true';
+    let draft;
+    if (recoverExisting) {
+      await expect.poll(async () => {
+        const revisions = await json(desktop, 'GET', base + '/revisions');
+        draft = revisions.find(item => item.status === 'draft' && item.instruction?.includes(title));
+        return Boolean(draft);
+      }, { timeout: 2 * 60_000, intervals: [4000, 6000] }).toBe(true);
+    } else {
+      const edit = desktop.locator('[data-qc=run-note-composer]');
+      await edit.getByRole('textbox').fill('把主标题改为「' + title + '」。保留其他内容与页面布局。');
+      const [submitted] = await Promise.all([
+        desktop.waitForResponse(response => response.url() === origin + '/api/web-pages/' + siteId + '/edits/runs'
+          && response.request().method() === 'POST'),
+        edit.getByRole('button', { name: '发送' }).click(),
+      ]);
+      assert.equal(submitted.status(), 202);
+      const editRun = (await submitted.json()).data;
+      assert.match(editRun.runId, /^[a-f0-9]{32}$/);
+      await expect(desktop.getByTestId('site-workbench')).toBeVisible({ timeout: 40_000 });
+      await screenshot(desktop, '06-web-edit-started-by-send', '发送修改要求后打开网页编辑工作台。', desktop.getByTestId('site-workbench'));
+      checks.push({ case: 'A-60', sourceRun: runId, newDraftRun: editRun.runId, clickedOnce: true });
+      await expect.poll(async () => {
+        const editResult = await json(desktop, 'GET', base + '/runs/' + editRun.runId);
+        const status = editResult.status.toLowerCase();
+        if (['error', 'failed', 'cancelled'].includes(status)) throw Error('Website edit failed: ' + status);
+        return status;
+      }, { timeout: 21 * 60_000, intervals: [5000, 8000, 10000] }).toBe('done');
+      const drafts = await json(desktop, 'GET', base + '/revisions');
+      draft = drafts.find(item => item.sourceRunId === editRun.runId);
+    }
     assert.ok(draft && draft.status === 'draft', 'Hosted edit did not create a private draft revision');
     const reviewed = await json(desktop, 'GET', base + '/revisions/' + draft.id + '/preview');
-    assert.ok(reviewed.html.includes(title), 'The new draft did not contain the requested title');
+    const content = await htmlText(reviewed.html);
+    assert.ok(content.includes(title), 'The new draft did not contain the requested title');
+    assert.ok(content.replace(/\s+/g, ' ').includes(footerText), 'The draft removed the original source footer');
     const current = await json(desktop, 'GET', '/api/web-pages/' + siteId);
     assert.equal(current.publishedRevisionId, site.publishedRevisionId);
     assert.equal(current.contentVersion, site.contentVersion);
-    await screenshot(desktop, '07-web-draft-retains-original', '网页修改任务完成后可在工作台查看。', desktop.getByTestId('site-workbench'));
+    if (!recoverExisting)
+      await screenshot(desktop, '07-web-draft-retains-original', '网页修改任务完成后可在工作台查看。', desktop.getByTestId('site-workbench'));
     checks.push({ case: 'A-60', draftId: draft.id, oldPublishedVersionPreserved: true, newTitlePresent: true });
   } else if (E2E_QC_RETRY_FILM) {
     const path = '/quick-creation-agent?run=' + E2E_QC_RETRY_FILM + '&from=web-pages';
