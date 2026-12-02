@@ -475,7 +475,10 @@ export function SpotlightOverlay() {
     if (!all || all.length === 0 || !currentSelector) return;
     const el = safeQuery(currentSelector);
     if (!el) return;
-    const onClick = () => {
+    const onClick = (event: MouseEvent) => {
+      // 「下一步」可能代点当前目标以展开表单，推进仍由 goNext 负责。
+      if (!event.isTrusted) return;
+      el.removeEventListener('click', onClick);
       window.setTimeout(() => {
         if (stepIndex >= all.length - 1) {
           const r = el.getBoundingClientRect();
@@ -485,7 +488,7 @@ export function SpotlightOverlay() {
         }
       }, 80);
     };
-    el.addEventListener('click', onClick, { once: true });
+    el.addEventListener('click', onClick);
     return () => el.removeEventListener('click', onClick);
   }, [rect, currentSelector, dismissed, stepIndex, payload, goNext, completeTour]);
 
