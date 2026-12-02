@@ -1,4 +1,4 @@
-/* 演示数据（唯一来源）：9 把虚构 Key，人名、编号和项目都是示例。原型（src/fixtures.ts）与实现取证共用这一份；时间以 now 为基准。
+/* 演示数据（唯一来源）：10 把虚构 Key，人名、编号和项目都是示例。原型（src/fixtures.ts）与实现取证共用这一份；时间以 now 为基准。
  * 只用于预览与取证，不属于源码差异。 */
 export const demo = {
   "note": "虚构演示数据：人名、编号和项目均为示例。原型 dist/index.html 与实现取证共用这一份；时间以 now 为基准。",
@@ -24,7 +24,10 @@ export const demo = {
           "prd-agent"
         ],
         "canCreateProjects": false,
-        "permission": "full"
+        "grants": {
+          "projectAccess": "rw",
+          "planningAccess": "read"
+        }
       },
       "source": {
         "type": "agent",
@@ -49,7 +52,9 @@ export const demo = {
           "map-web"
         ],
         "canCreateProjects": false,
-        "permission": "design-publish"
+        "grants": {
+          "designAccess": "publish"
+        }
       },
       "source": {
         "type": "agent",
@@ -58,6 +63,30 @@ export const demo = {
         "credential": "uc_3f9a1c"
       },
       "status": "expiring"
+    },
+    {
+      "id": "d84a17c6",
+      "kind": "project",
+      "label": "夜间清理脚本",
+      "createdAt": "2026-11-24T12:30:00.000Z",
+      "lastUsedAt": "2026-11-24T18:10:00.000Z",
+      "expiresAt": "2027-02-22T15:59:00.000Z",
+      "expiry": "fixed",
+      "access": {
+        "scope": "project",
+        "projects": [
+          "map-web"
+        ],
+        "canCreateProjects": false,
+        "grants": {
+          "projectAccess": "admin"
+        }
+      },
+      "source": {
+        "type": "user",
+        "actor": "owner-alice"
+      },
+      "status": "active"
     },
     {
       "id": "e4410c9d",
@@ -72,7 +101,9 @@ export const demo = {
           "demo-shop"
         ],
         "canCreateProjects": false,
-        "permission": "full"
+        "grants": {
+          "projectAccess": "rw"
+        }
       },
       "source": {
         "type": "agent",
@@ -94,8 +125,8 @@ export const demo = {
         "scope": "create",
         "projects": [],
         "canCreateProjects": true,
-        "permission": "full",
-        "oneTime": true
+        "oneTime": true,
+        "grants": {}
       },
       "source": {
         "type": "agent",
@@ -117,7 +148,9 @@ export const demo = {
         "scope": "all",
         "projects": [],
         "canCreateProjects": false,
-        "permission": "full"
+        "grants": {
+          "projectAccess": "rw"
+        }
       },
       "source": {
         "type": "user",
@@ -138,7 +171,9 @@ export const demo = {
           "cds-self"
         ],
         "canCreateProjects": false,
-        "permission": "full"
+        "grants": {
+          "projectAccess": "rw"
+        }
       },
       "source": {
         "type": "agent",
@@ -162,7 +197,9 @@ export const demo = {
           "llmgw"
         ],
         "canCreateProjects": false,
-        "permission": "full"
+        "grants": {
+          "projectAccess": "rw"
+        }
       },
       "source": {
         "type": "agent",
@@ -185,7 +222,8 @@ export const demo = {
           "prd-agent"
         ],
         "canCreateProjects": false,
-        "permission": "full"
+        "grants": {},
+        "legacyFullAccess": true
       },
       "source": {
         "type": "unknown",
@@ -205,8 +243,10 @@ export const demo = {
         "scope": "all",
         "projects": [],
         "canCreateProjects": true,
-        "permission": "full",
-        "legacyFullAccess": true
+        "legacyFullAccess": true,
+        "grants": {
+          "projectAccess": "rw"
+        }
       },
       "source": {
         "type": "unknown"

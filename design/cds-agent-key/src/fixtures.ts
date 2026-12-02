@@ -26,12 +26,12 @@ function source(raw: DemoSource): AgentKeySource {
 }
 
 function entry(key: DemoKey): AgentKeyCatalogEntry {
-  const a = key.access as { scope: 'project' | 'all' | 'create'; projects: string[]; canCreateProjects: boolean; permission: AgentKeyCatalogEntry['access']['permission']; legacyFullAccess?: boolean; oneTime?: boolean };
+  const a = key.access as { scope: 'project' | 'all' | 'create'; projects: string[]; canCreateProjects: boolean; grants: AgentKeyCatalogEntry['access']['grants']; legacyFullAccess?: boolean; oneTime?: boolean };
   const code = key.status as AgentKeyCatalogEntry['status']['code'];
   return {
     id: key.id, kind: key.kind as 'project' | 'global', label: key.label,
     ...(key.kind === 'project' ? { projectId: a.projects[0] } : {}),
-    access: { scope: a.scope, projects: a.projects.map((id) => ({ id, name: id })), canCreateProjects: a.canCreateProjects, permission: a.permission,
+    access: { scope: a.scope, projects: a.projects.map((id) => ({ id, name: id })), canCreateProjects: a.canCreateProjects, grants: a.grants,
       ...(a.legacyFullAccess ? { legacyFullAccess: true as const } : {}), ...(a.oneTime ? { oneTime: true as const } : {}) },
     createdAt: at(key.createdAt)!, ...(key.lastUsedAt ? { lastUsedAt: at(key.lastUsedAt as string) } : {}),
     ...(key.revokedAt ? { revokedAt: at(key.revokedAt as string) } : {}), ...(key.expiresAt ? { expiresAt: at(key.expiresAt as string) } : {}),
@@ -51,12 +51,14 @@ function sign(kind: 'project' | 'global', body: Record<string, unknown>, project
   const access = body.access as { canCreateProjects?: boolean; projects?: 'all' | string[] } | undefined;
   const scope: 'project' | 'all' | 'create' = kind === 'project' ? 'project' : access?.projects === 'all' ? 'all' : (access?.projects?.length ? 'project' : 'create');
   const scoped = kind === 'project' ? [projectId!] : Array.isArray(access?.projects) ? access!.projects : [];
-  const permission = body.planningAccess ? `planning-${body.planningAccess}` : body.designAccess ? `design-${body.designAccess}` : 'full';
+  const grants = (kind === 'project'
+    ? Object.fromEntries(['projectAccess', 'planningAccess', 'designAccess'].filter((name) => body[name]).map((name) => [name, body[name]]))
+    : scope === 'create' ? {} : { projectAccess: 'rw' }) as AgentKeyCatalogEntry['access']['grants'];
   const expiresAt = typeof body.expiresAt === 'string' ? body.expiresAt : undefined;
   keys.unshift({
     id: keyId, kind, label: typeof body.label === 'string' && body.label ? body.label : `签发于 ${new Date().toISOString().slice(0, 16).replace('T', ' ')}`,
     ...(kind === 'project' ? { projectId } : {}),
-    access: { scope, projects: scoped.map((id) => ({ id, name: id })), canCreateProjects: kind === 'global' && Boolean(access?.canCreateProjects), permission: permission as AgentKeyCatalogEntry['access']['permission'] },
+    access: { scope, projects: scoped.map((id) => ({ id, name: id })), canCreateProjects: kind === 'global' && Boolean(access?.canCreateProjects), grants },
     createdAt: new Date().toISOString(), createdBy: owner.username, ...(expiresAt ? { expiresAt } : {}), expiry: expiresAt ? 'fixed' : 'never',
     source: { type: 'user', via: 'console', actor: owner.username }, status: { code: 'active', usable: true },
   });
@@ -83,7 +85,7 @@ function route(method: string, path: string, query: URLSearchParams, body: Recor
     if (path in fixed) return fixed[path];
     if (path === '/api/global-agent-keys/catalog') {
       const project = query.get('project');
-      return { keys: keys.filter((k) => !project || k.access.scope === 'all' || k.access.projects.some((p) => p.id === project)) };
+      return { canIssueRestrictedPermissions: true, keys: keys.filter((k) => !project || k.access.scope === 'all' || k.access.projects.some((p) => p.id === project)) };
     }
     return undefined;
   }

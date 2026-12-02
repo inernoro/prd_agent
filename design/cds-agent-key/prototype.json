@@ -1,6 +1,6 @@
 {
  "web": "cds/web",
- "baseline": "db09b441a51fca42259a992ba95ad4209cf2f3ee",
+ "baseline": "8b70ddf3c822744921b97242fd289cfc4cd026cc",
  "entry": "src/main.tsx",
  "shared": "cds/src/shared",
  "overrides": {

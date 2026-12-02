@@ -1,11 +1,12 @@
-/* Agent Key 管理原型入口：直接运行正式 CDS Web（基线 db09b441a）的系统设置页和项目列表，挂在正式的 ConsoleLayout（AppShell）里；
+/* Agent Key 管理原型入口：直接运行正式 CDS Web（基线 8b70ddf3c）的系统设置页和项目列表，挂在正式的 ConsoleLayout（AppShell）里；
  * 本版改动的文件在 src/overrides/，构建时替换原文件；数据来自 src/data-design.ts（经 src/fixtures.ts 换成接口形状）。只用于预览，不属于源码差异。
  *
  * 画面地址写在 # 后面，例如 #/cds-settings#access-keys、#/cds-settings?project=prd-agent#access-keys。
  * 需要点击才能到的状态用 demo 参数，由本入口按正式控件依次点击（与 CDS 的 entryActions 同一做法）：
- *   demo=detail      展开「签发于 2026-04-18 10:32」（来源未记录）
- *   demo=sign        打开签发，选 prd-agent、7 天，填名称
+ *   demo=detail      展开「签发于 2026-04-18 10:32」（来源未记录、旧版完整权限）
+ *   demo=sign        打开签发，选 prd-agent、读写加设计稿发布、7 天，填名称
  *   demo=sign-all    打开签发，选全部项目
+ *   demo=ask         打开签发，切到「让 Agent 申请」，选 prd-agent
  *   demo=receipt     按 sign 的选择签发，显示回执
  *   demo=card-menu   项目列表里打开 prd-agent 的项目菜单 */
 import { useEffect, useLayoutEffect, useRef } from 'react';
@@ -30,25 +31,37 @@ function typeInto(input: HTMLInputElement, value: string) {
   input.dispatchEvent(new Event('input', { bubbles: true }));
 }
 
-async function openSign(scope: 'project' | 'all') {
+/* 受控下拉：同样走原生 setter，再发 change 事件 */
+function choose(select: HTMLSelectElement | null, value: string) {
+  if (!select) return;
+  Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(select, value);
+  select.dispatchEvent(new Event('change', { bubbles: true }));
+}
+
+async function openSign(scope: 'project' | 'all' | 'ask') {
   (await until(() => byText('button', '签发新 Key')))?.click();
   await until(() => document.querySelector('[role="dialog"]'));
-  if (scope === 'all') { byText('[role="dialog"] button[aria-pressed]', '全部项目')?.click(); return; }
-  (await until(() => byText('[role="dialog"] [role="radio"]', 'prd-agent')))?.click();
-  (await until(() => byText('[role="dialog"] [role="radio"]', '7 天')))?.click();
-  const name = document.querySelector<HTMLInputElement>('[role="dialog"] input[placeholder^="写明用途"]');
-  if (name) typeInto(name, 'Claude Code 部署调试');
+  if (scope === 'ask') { byText('[role="dialog"] button[aria-pressed]', '让 Agent 申请')?.click(); await wait(80); }
+  const access = await until(() => document.querySelector<HTMLSelectElement>('[role="dialog"] select[aria-label="能访问"]:not([disabled])'));
+  choose(access, scope === 'all' ? '::all' : 'prd-agent');
+  if (scope !== 'project') return;
+  (await until(() => byText('[role="dialog"] button', '再加上工程规划')))?.click();
+  (await until(() => byText('[role="dialog"] [aria-label="设计稿"] button', '看和发布')))?.click();
+  byText('[role="dialog"] [aria-label="有效期"] button', '7 天')?.click();
+  const name = document.querySelector<HTMLInputElement>('[role="dialog"] input[placeholder^="写给谁用"]');
+  if (name) typeInto(name, 'Claude Code 部署和发设计稿');
 }
 
 async function runDemo(demo: string | null) {
   await until(() => document.querySelector('[data-agent-key-id], [aria-label$="项目操作"]'));
-  if (demo === 'detail') (await until(() => document.querySelector<HTMLElement>('[data-agent-key-id="0f3d2a61"] > button')))?.click();
+  if (demo === 'detail') (await until(() => document.querySelector<HTMLElement>('[data-agent-key-id="0f3d2a61"] button[aria-expanded]')))?.click();
   if (demo === 'sign') await openSign('project');
   if (demo === 'sign-all') await openSign('all');
+  if (demo === 'ask') await openSign('ask');
   if (demo === 'receipt') {
     await openSign('project');
     await wait(150);
-    byText('[role="dialog"] button', '签发')?.click();
+    byText('[role="dialog"] button:not([aria-pressed])', '签发')?.click();
     await until(() => document.querySelector('[aria-label="本次签发结果"]'));
   }
   if (demo === 'card-menu') {

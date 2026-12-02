@@ -1,0 +1,52 @@
+{
+ "policy": "local-prototype-v1",
+ "status": "passed",
+ "binding": "e68097fe090e0a5f7afacd31e2e96d2377da9e2ee842f66cb29b8d69c39e0f72",
+ "runAt": "2026-12-02T10:12:46.275Z",
+ "runner": "cds/src/services/design-handoff-browser.ts",
+ "cases": [
+  {
+   "caseId": "from-project-card",
+   "status": "passed",
+   "ruleIds": [
+    "A-08"
+   ]
+  },
+  {
+   "caseId": "sign-combined",
+   "status": "passed",
+   "ruleIds": [
+    "A-11",
+    "A-15"
+   ]
+  },
+  {
+   "caseId": "sign-all-warning",
+   "status": "passed",
+   "ruleIds": [
+    "A-12"
+   ]
+  },
+  {
+   "caseId": "sign-blocked",
+   "status": "passed",
+   "ruleIds": [
+    "A-16"
+   ]
+  },
+  {
+   "caseId": "revoke-in-row",
+   "status": "passed",
+   "ruleIds": [
+    "A-24"
+   ]
+  },
+  {
+   "caseId": "ask-agent",
+   "status": "passed",
+   "ruleIds": [
+    "A-30"
+   ]
+  }
+ ]
+}
