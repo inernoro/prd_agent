@@ -1,0 +1,118 @@
+import assert from 'node:assert/strict';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { chromium, expect } from '@playwright/test';
+
+const origin = 'https://quick-creation-readiness-codex-prd-agent.miduo.org';
+const { E2E_BASE_URL, E2E_USER, E2E_PASSWORD, E2E_EXPECTED_COMMIT, E2E_QC_EXISTING_WEB, E2E_QC_RETRY_FILM } = process.env;
+const out = join(process.env.RUNNER_TEMP, 'dsn-1400e277-evidence');
+assert.equal(E2E_BASE_URL, origin);
+assert.match(E2E_EXPECTED_COMMIT ?? '', /^[a-f0-9]{40}$/);
+await mkdir(out, { recursive: true });
+const browser = await chromium.launch();
+const checks = [];
+let desktop;
+let headers;
+let initialAspect;
+let failed;
+async function json(page, method, path, data) {
+  const response = await page.request.fetch(origin + path, { method, headers, data });
+  assert.ok(response.ok(), `${method} ${path} returned ${response.status()}`);
+  const body = await response.json();
+  return body.data ?? body;
+}
+const screenshot = (page, name) => page.screenshot({ path: join(out, name + '.png'), animations: 'disabled' });
+async function openHosting(page) {
+  const link = page.getByRole('link', { name: '网页', exact: true }).filter({ visible: true }).first();
+  await link.click();
+  await expect(page).toHaveURL(/\/web-pages/);
+}
+async function openComposer(page) {
+  await openHosting(page);
+  await page.locator('.web-hosting-toolbar-actions').getByRole('button', { name: '生成', exact: true }).click();
+  return page.locator('[data-qc=output-chip]');
+}
+try {
+  desktop = await browser.newPage({ viewport: { width: 1440, height: 900 }, colorScheme: 'dark' });
+  assert.equal((await json(desktop, 'GET', '/api/version')).actualCommit, E2E_EXPECTED_COMMIT);
+  await desktop.goto(origin);
+  await desktop.getByRole('button', { name: '登录 / 注册', exact: true }).click();
+  await desktop.locator('input[autocomplete="username"]').first().fill(E2E_USER);
+  await desktop.locator('input[autocomplete="current-password"]').first().fill(E2E_PASSWORD);
+  const [login] = await Promise.all([
+    desktop.waitForResponse(response => response.url() === origin + '/api/v1/auth/login' && response.request().method() === 'POST'),
+    desktop.getByRole('button', { name: '开始身份确认', exact: true }).click(),
+  ]);
+  assert.equal(login.status(), 200);
+  headers = { Authorization: 'Bearer ' + (await login.json()).data.accessToken, 'X-Client': 'admin', 'X-Client-Base-Url': origin };
+  const state = await desktop.context().storageState();
+  initialAspect = (await json(desktop, 'GET', '/api/quick-creation/preferences')).aspect;
+  const chip = await openComposer(desktop);
+  await expect(desktop.locator('[data-qc-ready=compose]')).toBeVisible();
+  await expect(desktop.locator('.qc-landing-background')).toHaveCount(0);
+  await chip.click();
+  await desktop.locator('[data-qc=output-popover]').getByRole('button', { name: '视频', exact: true }).click();
+  await desktop.getByRole('radio', { name: /竖屏/ }).click();
+  await expect(chip).toHaveAttribute('data-aspect', 'portrait');
+  await expect.poll(async () => (await json(desktop, 'GET', '/api/quick-creation/preferences')).aspect).toBe('portrait');
+  await screenshot(desktop, '01-desktop-portrait-preference');
+  checks.push({ case: 'A-11/A-62', desktopSaved: 'portrait' });
+
+  const phone = await browser.newPage({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1,
+    isMobile: true, hasTouch: true, colorScheme: 'light', storageState: state });
+  await phone.goto(origin);
+  await phone.getByRole('button', { name: '登录 / 注册', exact: true }).isHidden();
+  await phone.goto(origin + '/quick-creation-agent');
+  await expect(phone.locator('[data-qc=output-chip]')).toHaveAttribute('data-aspect', 'portrait');
+  await screenshot(phone, '02-phone-retrieves-portrait');
+  checks.push({ case: 'A-62', mobileSaved: 'portrait' });
+  await phone.close();
+
+  if (E2E_QC_EXISTING_WEB) {
+    await desktop.goto(origin + '/web-pages?focusSite=' + E2E_QC_EXISTING_WEB);
+    const card = desktop.locator(`[data-hosted-site-id="${E2E_QC_EXISTING_WEB}"]`).filter({ visible: true }).first();
+    await card.getByRole('button', { name: '更多设置' }).click();
+    await desktop.getByText('生成视频', { exact: true }).filter({ visible: true }).last().click();
+    const dialog = desktop.getByRole('dialog', { name: '生成视频' });
+    await expect(dialog.getByText(/正文由系统读取/)).toBeVisible();
+    await expect(dialog.getByRole('radiogroup', { name: '推荐风格' }).getByRole('radio')).toHaveCount(3);
+    await expect(dialog.getByRole('radiogroup', { name: '画面方向' }).getByRole('radio', { name: /竖屏/ })).toHaveAttribute('aria-checked', 'true');
+    await expect(dialog.getByRole('button', { name: '开始生成' })).toBeEnabled();
+    await screenshot(desktop, '03-hosting-source-confirmation');
+    checks.push({ case: 'A-63', site: E2E_QC_EXISTING_WEB, sourceRead: true, recommendations: 3 });
+  }
+  if (E2E_QC_RETRY_FILM) {
+    const path = '/quick-creation-agent?run=' + E2E_QC_RETRY_FILM + '&from=web-pages';
+    await desktop.goto(origin + path);
+    const run = await json(desktop, 'GET', '/api/quick-creation/runs/' + E2E_QC_RETRY_FILM);
+    const frame = desktop.locator('[data-qc=browser-player] iframe');
+    const film = frame.contentFrame();
+    const audio = film.locator('audio');
+    const play = film.locator('#play-film');
+    await expect(play).toBeVisible({ timeout: 30_000 });
+    await expect(desktop.locator('[data-qc=run-note-composer]')).toBeVisible();
+    const dimensions = await film.locator('canvas').evaluate(c => [c.width, c.height]);
+    const portrait = run.aspect === 'portrait';
+    assert.deepEqual(dimensions, portrait ? [1080, 1920] : [1920, 1080]);
+    await screenshot(desktop, '04-playback-poster-and-actions');
+    await play.click();
+    await expect.poll(() => audio.evaluate(el => el.currentTime)).toBeGreaterThan(.2);
+    await desktop.keyboard.press('Space');
+    await expect.poll(() => audio.evaluate(el => el.paused)).toBe(true);
+    await expect(film.getByRole('slider', { name: '播放进度' })).toBeVisible();
+    await screenshot(desktop, '05-playback-pauses-with-space');
+    checks.push({ case: 'A-60/A-61/A-62', task: run.id, status: run.status, dimensions, pausedWithSpace: true, noteComposer: true });
+  }
+} catch (error) {
+  failed = String(error?.message ?? error);
+  if (desktop) await screenshot(desktop, '99-stopped').catch(() => {});
+} finally {
+  if (desktop && initialAspect) {
+    await json(desktop, 'PUT', '/api/quick-creation/preferences', { aspect: initialAspect }).catch(error => {
+      failed ??= String(error.message);
+    });
+  }
+  await browser.close();
+  await writeFile(join(out, 'result.json'), JSON.stringify({ commit: E2E_EXPECTED_COMMIT, checks, failed }, null, 2));
+}
+assert.equal(failed, undefined);

@@ -321,7 +321,7 @@ jobs:
           E2E_QC_EXISTING_WEB: ${{ inputs.quick_creation_existing_web_id }}
           E2E_USER: ${{ secrets.E2E_USER }}
           E2E_PASSWORD: ${{ secrets.E2E_PASSWORD }}
-        run: node e2e/quick-creation-v16-landing.mjs
+        run: node e2e/quick-creation-v17-cloud.mjs
       - name: Retain cloud browser evidence
         if: always()
         uses: actions/upload-artifact@v4
