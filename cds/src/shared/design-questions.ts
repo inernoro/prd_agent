@@ -2,7 +2,7 @@ import type { DesignEntry, DesignRun, DesignSlot, DesignVersion } from './design
 import type { AcceptanceCase, AcceptanceCaseResult, AcceptanceComparison, AcceptanceTask, AcceptanceTemplate } from '../acceptance-types.js';
 import { designAcceptanceTarget, designDemoImplementationPath } from './design-workspace.js';
 import { designKnownIssues, designCoverage, type DesignDimension } from './design-methods.js';
-import { designVisualKey, designVisualSlots, designVisualStandard } from './design-visual.js';
+import { designComparisonTarget, designVisualKey, designVisualSlots, designVisualStandard } from './design-visual.js';
 import ways from './design-question-ways.json' with { type: 'json' };
 import type { DesignHandoffCase } from './design-handoff.js';
 
@@ -227,8 +227,10 @@ export function lockedDesignQuestions(task: AcceptanceTask, entry: DesignEntry, 
     const known = legacy.get(row.caseId);
     const visual = row.screenId && row.slot ? run.visual?.[designVisualKey(row.screenId, row.slot as DesignSlot)] : undefined;
     const comparisons = row.wayId === 'compare' ? (['last', 'production'] as const).filter(source => visual?.comparisons?.[source]) : undefined;
-    const comparison = result?.versus ?? row.versus;
-    const reference = comparison && comparison !== 'design' ? visual?.comparisons?.[comparison]?.imageId : known?.reference;
+    const comparison = row.wayId === 'compare' ? designComparisonTarget(visual, result?.versus, row.versus) : undefined;
+    const theme = row.slot?.endsWith('-dark') ? 'dark' : 'light';
+    const reference = comparison && comparison !== 'design' ? visual?.comparisons?.[comparison]?.imageId :
+      visual?.referenceImageId ?? known?.reference ?? (row.screenId ? version.renders?.[row.screenId]?.[theme]?.id : undefined);
     const prefix = designQuestionArtifactPrefix(entry.projectId);
     const proof = result?.evidence.find(row => row.kind === 'image' && row.url?.startsWith(prefix))?.url?.slice(prefix.length);
     const image = proof && /^[a-z0-9-]+$/i.test(proof) ? proof : known?.image;

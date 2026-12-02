@@ -7,7 +7,7 @@ import {
   designFeedbackCategories, designSlots, type DesignAuthor, type DesignFeedbackAttachment, type DesignSlot, type DesignDeliveryFile, type DesignEntry, type DesignFeedback, type DesignVersion, type DesignWorkspace,
 } from '../../../../src/shared/design-workspace';
 import { designHandoffStatusNames } from '../../../../src/shared/design-handoff';
-import { feedbackActionLabels, feedbackMessageLabels, feedbackMessageText, feedbackSummary } from '../../../../src/shared/design-feedback';
+import { feedbackActionLabels, feedbackClockStatus, feedbackMessageLabels, feedbackMessageText, feedbackSummary } from '../../../../src/shared/design-feedback';
 import { usePlanningRead } from '../engineering-planning/planning-ui';
 import { ReadableNotes } from './DesignMarkdown';
 import { DesignFeedbackHandover } from './DesignFeedbackHandover';
@@ -115,30 +115,29 @@ function LongNotes({ source }: { source: string }) {
 }
 export function ActorTag({ author }: { author: { label: string; kind?: string } }) {
   const kind = actorOf(author);
-  return <span className="dw-fl-who" data-kind={kind}><b>{designPublisherLabel(author.label)}</b>{kind !== 'person' && <em>{actorNames[kind]}</em>}</span>;
+  return <span className="dw-fl-who" data-kind={kind}><b>{designPublisherLabel(author.label)}</b></span>;
 }
 function FeedbackList({ rows, selected, onSelect, onCreate, entry, permissions }: {
   rows: DesignFeedback[]; selected?: string; filter: 'pending' | 'all'; setFilter: (value: 'pending' | 'all') => void;
   onSelect: (id: string) => void; onCreate: () => void; entry: DesignEntry; permissions: Permissions;
 }) {
-  /* V26 第二轮：按「球在谁手里」分组；每条第二行写 提出方 → 交接方 · 状态 · 停了几天；完结的收起，只留截图 */
   const items = rows.map(row => ({ row, hand: handoverOf(row) })).sort((a, b) =>
     Number(Boolean(b.hand.clock?.overdue)) - Number(Boolean(a.hand.clock?.overdue))
     || (b.hand.stalledDays - a.hand.stalledDays) || lastActivity(b.row).localeCompare(lastActivity(a.row)));
   const mine = (hand: Handover) => hand.holder?.id === permissions.actorId;
   const groups = [
-    { key: 'mine', label: '在你手上', rows: items.filter(item => item.hand.stage !== 'done' && mine(item.hand)) },
-    { key: 'others', label: '在别人手上', rows: items.filter(item => item.hand.stage !== 'done' && !mine(item.hand)) },
+    { key: 'mine', label: '轮到你', rows: items.filter(item => item.hand.stage !== 'done' && mine(item.hand)) },
+    { key: 'others', label: '轮到别人', rows: items.filter(item => item.hand.stage !== 'done' && !mine(item.hand)) },
   ].filter(group => group.rows.length);
   const done = items.filter(item => item.hand.stage === 'done');
   const item = ({ row, hand }: { row: DesignFeedback; hand: Handover }) => <li key={row.id}><button type="button" className="dw-fl-row" data-fb={row.id} data-stage={hand.stage}
     aria-current={row.id === selected || undefined} onClick={() => onSelect(row.id)}>
     <span className="dw-fl-l1"><i className={`dw-fl-gl ${stageGlyph[hand.stage]}`} aria-label={stageNames[hand.stage]} /><strong title={row.title}>{row.title}</strong>
       <time>{designDate(lastActivity(row))}</time></span>
-    <span className="dw-fl-l2"><span className="dw-fl-hand">{designPublisherLabel(hand.raiser.label)} → {hand.handler ? designPublisherLabel(hand.handler.label) : '未指定'}</span>
+    <span className="dw-fl-l2"><span className="dw-fl-hand">{hand.holder ? '轮到 ' + designPublisherLabel(hand.holder.label) : '未指定处理人'}</span>
       <span className="dw-fl-stage" data-stage={hand.stage}>{stageNames[hand.stage]}</span>
       {hand.clock?.holder ? <span className="dw-fl-stall" data-stall={hand.clock.overdue ? 'bad' : undefined}>
-        轮到{designPublisherLabel(hand.clock.holder.label)} · 第 {hand.clock.turn.no} 步{hand.clock.overdue ? ' · 超时' : ''}</span>
+        {feedbackClockStatus(hand.clock)}</span>
         : hand.stall && <span className="dw-fl-stall" data-stall={hand.stall}>停了 {hand.stalledDays} 天</span>}</span>
   </button></li>;
   return <div className="dw-dl-list dw-fl-list" aria-label="反馈列表">
@@ -148,12 +147,12 @@ function FeedbackList({ rows, selected, onSelect, onCreate, entry, permissions }
     </div>
     {groups.map(group => <section key={group.key} className="dw-fl-group" data-group={group.key}><h4>{group.label}<small>{group.rows.length}</small></h4><ul>{group.rows.map(item)}</ul></section>)}
     {done.length > 0 && <details className="dw-fl-group dw-fl-done" open={done.some(({ row }) => row.id === selected) || undefined}>
-      <summary>完结<small>{done.length}</small><span>只留截图为证</span></summary>
+      <summary>完结<small>{done.length}</small></summary>
       <ul>{done.map(({ row, hand }) => <li key={row.id}><button type="button" className="dw-fl-row dw-fl-proof" data-fb={row.id} aria-current={row.id === selected || undefined} onClick={() => onSelect(row.id)}>
         <span className="dw-fl-l1"><i className="dw-fl-gl ok" aria-label="完结" /><strong title={row.title}>{row.title}</strong><time>{designDate(lastActivity(row))}</time></span>
         {figuresOf(row, entry).length ? <span className="dw-fl-shots">{figuresOf(row, entry).slice(0, 4).map(shot => <img key={shot.id} loading="lazy" src={designArtifact(entry.projectId, shot.id)} alt={shot.title} />)}
           {figuresOf(row, entry).length > 4 && <small>+{figuresOf(row, entry).length - 4}</small>}</span>
-          : <span className="dw-fl-noproof">没有截图（旧数据；新规则下完结必须附截图）</span>}
+          : <span className="dw-fl-noproof">没有截图 · 查看诉求与完成标准</span>}
         <span className="dw-fl-l2"><span className="dw-fl-hand">{designPublisherLabel(hand.raiser.label)} → {hand.handler ? designPublisherLabel(hand.handler.label) : '未指定'}</span></span>
       </button></li>)}</ul>
     </details>}
@@ -256,7 +255,10 @@ function FeedbackDetail({ row, entry, version, permissions, busy, command, openS
   const hand = handoverOf(row);
   const { parts, legacy, supplemented } = feedbackSummary(row);
   const hasBasis = Boolean(row.evidence.length || figures.length || parts.basis);
-  const leadCount = supplemented ? 2 : 0;
+  const keepResolution = hand.stage === 'done' && !figures.length;
+  const showResolution = supplemented || keepResolution;
+  const problem = keepResolution && !parts.ask ? '' : parts.problem;
+  const leadCount = showResolution ? 2 : 0;
   async function submit(event: FormEvent<HTMLFormElement>, type: 'feedback.reply' | 'feedback.resolve', supplement = false) {
     event.preventDefault();
     const form = event.currentTarget;
@@ -282,7 +284,7 @@ function FeedbackDetail({ row, entry, version, permissions, busy, command, openS
         {row.screenId && <button id={`delivery-feedback-${row.id}`} className="ep-link" type="button"
           onClick={() => openScreen(row.version, row.screenId!, `delivery-feedback-${row.id}`)}>定位画面{screens.get(row.screenId) ? `「${screens.get(row.screenId)}」` : ''}</button>}</p>
     </header>
-    {row.stage === 'done' ? <div className="dw-delivery-shots">{figures.map(shot => <figure key={shot.id}>
+    {hand.stage === 'done' && figures.length > 0 ? <div className="dw-delivery-shots">{figures.map(shot => <figure key={shot.id}>
       <a href={designArtifact(entry.projectId, shot.id)} target="_blank" rel="noreferrer">
         <img src={designArtifact(entry.projectId, shot.id)} alt={shot.title} /></a>
       <figcaption>{attachmentCaption(entry, row, shot)}</figcaption></figure>)}</div> : <>
@@ -300,15 +302,16 @@ function FeedbackDetail({ row, entry, version, permissions, busy, command, openS
       </div>
     </form>}
     <ol className="dw-dl-items">
-      {supplemented && <>
+      {showResolution && <>
         <li data-item="ask"><h4><b>1</b>诉求<small>希望设计方做什么</small></h4>
-          <div className="dw-dl-lead-text"><ReadableNotes source={parts.ask} /></div>
+          <div className="dw-dl-lead-text"><ReadableNotes source={parts.ask || parts.problem || row.title} /></div>
           {legacy && canResolve && !supplementing && <button type="button" className="ep-link dw-dl-edit-supplement" onClick={() => setSupplementing(true)}>更新补写</button>}
         </li>
-        <li data-item="done"><h4><b>2</b>怎么算解决<small>关闭时对照这一条</small></h4><ReadableNotes source={parts.done} /></li>
+        <li data-item="done"><h4><b>2</b>怎么算解决<small>关闭时对照这一条</small></h4>
+          {parts.done ? <ReadableNotes source={parts.done} /> : <p>这条历史反馈未登记完成标准。</p>}</li>
       </>}
-      {parts.problem && <li data-item="problem"><h4><b>{leadCount + 1}</b>问题<small>现象和原因</small></h4><ReadableNotes source={parts.problem} /></li>}
-      {hasBasis && <li data-item="basis"><h4><b>{leadCount + (parts.problem ? 2 : 1)}</b>依据<small>证据、代码位置、对照图</small></h4>
+      {problem && <li data-item="problem"><h4><b>{leadCount + 1}</b>问题<small>现象和原因</small></h4><ReadableNotes source={problem} /></li>}
+      {hasBasis && <li data-item="basis"><h4><b>{leadCount + (problem ? 2 : 1)}</b>依据<small>证据、代码位置、对照图</small></h4>
         {parts.basis && <ReadableNotes source={parts.basis} />}
         {row.evidence.length > 0 && <ul className="dw-dl-evidence">{row.evidence.map((evidence, index) => <li key={index}><code>{evidence}</code></li>)}</ul>}
         {figures.length > 0 && <div className="dw-delivery-shots">
@@ -316,7 +319,7 @@ function FeedbackDetail({ row, entry, version, permissions, busy, command, openS
             <img loading="lazy" src={designArtifact(entry.projectId, shot.id)} alt={shot.title} /></a>
             <figcaption>{attachmentCaption(entry, row, shot)}</figcaption></figure>)}
         </div>}</li>}
-      {history.length > 0 && <li data-item="history"><h4><b>{leadCount + Number(Boolean(parts.problem)) + Number(hasBasis) + 1}</b>往来<small>{history.length} 条 · 按时间从早到晚</small></h4>
+      {history.length > 0 && <li data-item="history"><h4><b>{leadCount + Number(Boolean(problem)) + Number(hasBasis) + 1}</b>往来<small>{history.length} 条 · 按时间从早到晚</small></h4>
         <p className="dw-fl-people">{people.map(author => <ActorTag key={author.id} author={author} />)}</p>
         {hidden > 0 && <button type="button" className="ep-link dw-fl-earlier" data-action="earlier" onClick={() => setEarlier(true)}>
           此前 {hidden} 条（{hiddenRange[0] === hiddenRange[1] ? `V${hiddenRange[0]}` : `V${hiddenRange[0]}–V${hiddenRange[1]}`}）</button>}

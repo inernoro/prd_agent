@@ -132,6 +132,7 @@ export function prepareDesignFixtureSnapshot(snapshot: DesignFixtureSnapshot, pr
         const attempt: Omit<AcceptanceCaseResult, 'flaky' | 'attempts'> = {
           caseId: item.caseId, submissionId: 'demo-' + item.caseId, status, actual,
           submittedAt: example.at ?? run.createdAt, submittedBy: !example.by || example.by === 'CDS 自动' ? 'cds:program' : example.by,
+          submittedByLabel: example.by, judgedByLabel: example.judgedBy,
           evidence: proof ? [{ kind: 'image', commit: run.commit, assertionId: 'observed',
             url: base + '/design/artifacts/' + proof, caption: actual, marks: example.marks }]
             : [{ kind: 'trace', commit: run.commit, assertionId: 'observed', text: actual, caption: actual }],

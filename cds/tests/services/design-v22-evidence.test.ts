@@ -116,11 +116,13 @@ function published(version: number): DesignVersion {
 }
 
 async function setup(version = 22, captureAcceptance?: DesignAcceptanceCapture,
-  options: { bothThemes?: boolean; unbound?: boolean; privatePreview?: boolean; scoped?: boolean; programPrototype?: Buffer; handoffCheck?: DesignHandoffExecutor } = {}) {
+  options: { bothThemes?: boolean; unbound?: boolean; privatePreview?: boolean; scoped?: boolean; programPrototype?: Buffer;
+    handoffCheck?: DesignHandoffExecutor; declaredDataset?: boolean } = {}) {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'cds-design-evidence-'));
   directories.push(directory);
   const store = new FileProjectRevisionStore<DesignWorkspaceCommit>(directory);
   const draft = published(version);
+  if (options.declaredDataset) draft.demoData = demoData;
   const source = options.programPrototype ?? prototype;
   if (options.scoped) {
     draft.acceptancePlan = { ...draft.acceptancePlan, compare: { applicable: true } };
@@ -179,9 +181,9 @@ async function setup(version = 22, captureAcceptance?: DesignAcceptanceCapture,
     acceptanceTasks,
     deploy(nextCommit: string) { installedCommit = nextCommit; },
     publishPreview(next: { commit: string; url: string }) { previewBuild = next; },
-    async startPreview(scope?: 'all' | 'changed', requestId = `proof-${++sequence}`) {
+    async startPreview(scope?: 'all' | 'changed', requestId = `proof-${++sequence}`, targetVersion = version) {
       const started = await service.command(projectId, implementer, {
-        type: 'acceptance.start', designId, requestId, version, pullRequest: privatePreview.pullRequest, commit: previewBuild.commit,
+        type: 'acceptance.start', designId, requestId, version: targetVersion, pullRequest: privatePreview.pullRequest, commit: previewBuild.commit,
         ...(scope && { scope }),
       });
       return { ...comparison, runId: started.result.runId };
@@ -195,20 +197,32 @@ async function setup(version = 22, captureAcceptance?: DesignAcceptanceCapture,
   };
 }
 
-async function recheckOverHttp(service: DesignWorkspaceService, selectedRunId = runId) {
+async function withDesignApi(service: DesignWorkspaceService, actors: Record<string, DesignActor>,
+  exercise: (post: (endpoint: string, actor: string, body: Record<string, unknown>) => Promise<Response>) => Promise<void>) {
   const app = express();
   app.use('/api', createDesignWorkspaceRouter({
     service,
-    resolveAccess: (req, id) => id === projectId && req.get('x-draft-member') === 'fixture-publisher' ? designCredential : null,
+    resolveAccess: (req, id) => id === projectId ? actors[req.get('x-draft-member') ?? ''] ?? null : null,
   }));
   const server = app.listen(0, '127.0.0.1');
   try {
     await once(server, 'listening');
     const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/projects/${projectId}/design`;
-    const request = () => fetch(origin + '/acceptance/recheck', {
+    await exercise((endpoint, actor, body) => fetch(origin + endpoint, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'x-draft-member': 'fixture-publisher' },
-      body: JSON.stringify({ type: 'acceptance.recheck', requestId: 'recheck-over-http', designId, runId: selectedRunId, ...comparison }),
+      headers: { 'Content-Type': 'application/json', 'x-draft-member': actor },
+      body: JSON.stringify(body),
+    }));
+  } finally {
+    server.closeAllConnections();
+    await new Promise<void>(resolve => server.close(() => resolve()));
+  }
+}
+
+async function recheckOverHttp(service: DesignWorkspaceService, selectedRunId = runId) {
+  await withDesignApi(service, { publisher: designCredential }, async post => {
+    const request = () => post('/acceptance/recheck', 'publisher', {
+      type: 'acceptance.recheck', requestId: 'recheck-over-http', designId, runId: selectedRunId, ...comparison,
     });
     const recorded = await request();
     expect(recorded.status).toBe(201);
@@ -218,10 +232,7 @@ async function recheckOverHttp(service: DesignWorkspaceService, selectedRunId = 
     const replay = await request();
     expect(replay.status).toBe(200);
     expect(await replay.json()).toEqual({ ...result, reused: true });
-  } finally {
-    server.closeAllConnections();
-    await new Promise<void>(resolve => server.close(() => resolve()));
-  }
+  });
 }
 
 describe('V28 记录中的反馈和资料取证', () => {
@@ -648,14 +659,14 @@ describe('V37 锁题后的程序取证', () => {
   const reviewId = 'human/A-71/desktop-light';
 
   async function startRound(fixture: Awaited<ReturnType<typeof setup>>, scope: 'all' | 'changed' = 'all',
-    requestId = 'v37-start-round', expectedCommit = commit) {
-    const input = await fixture.startPreview(scope, requestId);
+    requestId = 'v37-start-round', expectedCommit = commit, version = 37) {
+    const input = await fixture.startPreview(scope, requestId, version);
     const run = (await fixture.entry()).runs.find(row => row.id === input.runId);
-    expect(run).toMatchObject({ taskId: expect.any(String), version: 37, commit: expectedCommit });
+    expect(run).toMatchObject({ taskId: expect.any(String), version, commit: expectedCommit });
     const tasks = fixture.acceptanceTasks!;
     const taskId = run!.taskId!;
     expect(tasks.getTask(taskId)).toMatchObject({
-      designId, version: 37, scope, commit: expectedCommit,
+      designId, version, scope, commit: expectedCommit,
       cases: expect.arrayContaining([
         expect.objectContaining({ caseId: compareId, assertions: [expect.objectContaining({ type: 'image' })] }),
         expect.objectContaining({ caseId: smokeId, assertions: [expect.objectContaining({ type: 'equal' }), expect.objectContaining({ type: 'number' })] }),
@@ -705,10 +716,11 @@ describe('V37 锁题后的程序取证', () => {
   it.each([
     { name: '相同像素', styles: '', expected: 'pass', replay: false },
     { name: '约 0.5% 的像素差', styles: pixelPatch, expected: 'pass', replay: true },
-    { name: '超过 1% 的像素差', styles: 'body { background: #163d72 }', expected: 'fail', replay: false },
-  ])('同一预览构建用真实 Chromium 取证，按 $name 写入锁定判分', async ({ styles, expected, replay }) => {
+    { name: '超过 1% 的像素差并由评审接受', styles: 'body { background: #edf3fb }', expected: 'judging', replay: false, decision: 'passed' },
+    { name: '超过 1% 的像素差并由评审拒绝', styles: 'body { background: #edf3fb }', expected: 'judging', replay: false, decision: 'failed' },
+  ])('同一预览构建用真实 Chromium 取证，按 $name 写入锁定判分', async ({ styles, expected, replay, decision }) => {
     const { reference, openBuild, capture } = browserScene(() => styles);
-    const fixture = await setup(37, capture, { privatePreview: true, scoped: true, programPrototype: reference });
+    const fixture = await setup(37, capture, { privatePreview: true, scoped: true, programPrototype: reference, declaredDataset: Boolean(decision) });
     const { input, read, tasks } = await startRound(fixture);
     expect(await fixture.startPreview('all', 'v37-start-round')).toEqual(input);
     expect(tasks.listTasks(projectId)).toHaveLength(1);
@@ -739,6 +751,12 @@ describe('V37 锁题后的程序取证', () => {
       commit, capturedBy: 'cds', imageId: expect.any(String), referenceImageId: expect.any(String),
     });
     const scored = read();
+    const measuredDifference = scored.results[compareId].evidence.find(evidence => evidence.assertionId === 'observed')?.value;
+    if (replay) expect(measuredDifference).toBeCloseTo(0.5, 1);
+    else if (decision) {
+      expect(measuredDifference).toBeGreaterThan(1);
+      expect(Object.values(run.visual!['main/desktop-light'].checks).some(check => check.status === 'failed')).toBe(false);
+    } else expect(measuredDifference).toBe(0);
     expect(scored.results[compareId]).toMatchObject({
       status: expected, submittedBy: 'cds:program',
       evidence: expect.arrayContaining([expect.objectContaining({ kind: 'image', commit, assertionId: 'observed' })]),
@@ -747,25 +765,111 @@ describe('V37 锁题后的程序取证', () => {
       status: 'pass', submittedBy: 'cds:program',
       evidence: expect.arrayContaining([expect.objectContaining({ assertionId: 'elapsed', commit, value: expect.any(Number) })]),
     });
-    const measuredDifference = scored.results[compareId].evidence.find(evidence => evidence.assertionId === 'observed')?.value;
-    if (replay) expect(measuredDifference).toBeCloseTo(0.5, 1);
-    else if (expected === 'fail') expect(measuredDifference).toBeGreaterThan(1);
-    else expect(measuredDifference).toBe(0);
     expect(scored.results[compareId].attempts).toHaveLength(1);
     expect(capture).toHaveBeenCalledTimes(1);
 
+    const sign = () => fixture.command('acceptance.sign', implementer, { runId: input.runId });
+    if (decision) {
+      const reason = decision === 'passed' ? '背景色符合本次设计调整，正文与布局均已核查。' : '背景色与已经确认的设计意图不符。';
+      await finishHumanQuestion(fixture, input.runId!, scored.id);
+      expect(read().summary).toMatchObject({ judging: 1, gate: 'fail' });
+      await expect(sign()).rejects.toMatchObject({ status: 409 });
+      await withDesignApi(fixture.service, { implementer, designer, member: { ...member, permissions: ['read', 'write'] } }, async post => {
+        const judge = (actor: string, actual = reason, requestId = 'v37-judge-' + actor) => post('/commands', actor, {
+          type: 'acceptance.judge', requestId, designId, runId: input.runId, itemId: compareId, state: decision, actual,
+        });
+        for (const [actor, actual, status, error] of [
+          ['implementer', reason, 403, 'self_review'], ['member', reason, 403, 'design_forbidden'], ['designer', '  ', 400, 'invalid_input'],
+        ] as const) {
+          const reply = await judge(actor, actual);
+          expect(reply.status).toBe(status);
+          expect(await reply.json()).toMatchObject({ error });
+        }
+        expect(read().results[compareId]).toEqual(scored.results[compareId]);
+        expect((await judge('designer', reason, 'v37-review-accepted-request')).status).toBe(201);
+      });
+      expect(read().results[compareId]).toMatchObject({
+        status: decision === 'passed' ? 'pass' : 'fail', submittedBy: 'cds:program',
+        judgedBy: designer.id, judgedByLabel: designer.label, judgeNote: reason,
+        comparisonReview: { capturedBy: implementer.id }, evidence: scored.results[compareId].evidence,
+      });
+      await expect(sign()).rejects.toMatchObject({ status: 409 });
+    }
+    const beforeRecheck = read().results[compareId];
     await recheckOverHttp(fixture.service, input.runId);
     expect(capture).toHaveBeenCalledTimes(2);
     expect((await fixture.entry()).runs.find(row => row.id === input.runId)?.programEvidence?.['main/desktop-light']?.review)
       .toMatchObject({ matched: true, by: designer.id });
-    expect(read().results[compareId]).toEqual(scored.results[compareId]);
+    expect(read().results[compareId]).toEqual(beforeRecheck);
     expect(read().results[smokeId]).toEqual(scored.results[smokeId]);
     if (replay) {
       await finishHumanQuestion(fixture, input.runId!, read().id);
       expect(read().summary).toMatchObject({ gate: 'pass' });
-      await expect(fixture.command('acceptance.sign', implementer, { runId: input.runId }))
-        .resolves.toMatchObject({ result: { runId: input.runId, implementedVersion: 37 } });
     }
+    if (replay || decision === 'passed') await expect(sign()).resolves.toMatchObject({ result: { runId: input.runId, implementedVersion: 37 } });
+    if (decision === 'failed') await expect(sign()).rejects.toMatchObject({ status: 409 });
+    if (decision) {
+      const historical = await fixture.entry();
+      const previousRun = historical.runs.find(row => row.id === input.runId)!;
+      const previousTask = read();
+      if (historical.upgrade?.status === 'active') await fixture.service.command(projectId, designer, {
+        type: 'implementation.cancel', requestId: 'v37-close-round', designId,
+        upgradeId: historical.upgrade.id, reason: '下一版启用更新后的设计。',
+      });
+      const revisions = await fixture.store.read(projectId, 0);
+      await fixture.store.append({
+        projectId, revision: revisions.length + 1,
+        request: { key: 'v38-fixture-version', fingerprint: 'v38-fixture-version', result: { type: 'fixture' } },
+        design: { id: designId, version: { ...historical.versions[0], version: 38, sha256: '8'.repeat(64) }, frozen: 38 },
+      });
+      const nextCommit = 'e'.repeat(40);
+      fixture.publishPreview({ commit: nextCommit, url: privatePreview.url });
+      const next = await startRound(fixture, 'all', 'v38-start-round', nextCommit, 38);
+      await fixture.command('acceptance.capture', implementer, next.input);
+      const runs = (await fixture.entry()).runs;
+      const nextVisual = runs.find(row => row.id === next.input.runId)?.visual?.['main/desktop-light'];
+      const nextResult = next.read().results[compareId];
+      if (decision === 'passed') {
+        expect(nextVisual?.comparisons?.last).toMatchObject({
+          imageId: previousRun.visual?.['main/desktop-light']?.imageId, runId: previousRun.id, version: 37, commit, percentage: 0, approved: true,
+        });
+        expect(nextResult.status).toBe('pass');
+        expect(nextResult.evidence[0].value).toBe(0);
+      } else {
+        expect(nextVisual?.comparisons?.last?.approved).toBeUndefined();
+        expect(nextResult.status).toBe('judging');
+        expect(nextResult.evidence[0].value).toBeGreaterThan(1);
+      }
+      expect(runs.find(row => row.id === previousRun.id)).toEqual(previousRun);
+      expect(read()).toEqual(previousTask);
+    }
+  }, 45_000);
+
+  it.each([
+    {
+      id: 'V-01', defect: '页头移位', styles: '.dw-head--v3 { transform: translateX(-20px) }',
+      markup: '<header class="dw-head--v3" style="position:fixed;right:0;top:0;width:8px;height:64px;background:#315d82"></header>'
+        + '<main data-ready="scene">合成设计页面</main>',
+    },
+    {
+      id: 'V-03', defect: '按钮文字裁切', styles: 'button span { width: 45px; overflow: hidden }'
+        + 'body::after { content: ""; position: fixed; top: 0; right: 0; width: 16px; height: 16px; background: #f00 }',
+      markup: '<main data-ready="scene"><button style="width:180px"><span style="display:block;white-space:nowrap">Publish this sample</span></button></main>',
+    },
+  ] as const)('仅约 0.1% 像素差但实测$defect 时直接拒绝', async ({ id, markup, styles }) => {
+    const { reference, capture } = browserScene(() => styles, markup);
+    const fixture = await setup(37, capture, { privatePreview: true, scoped: true, programPrototype: reference });
+    const { input, read } = await startRound(fixture);
+    await fixture.command('acceptance.capture', implementer, input);
+    const visual = (await fixture.entry()).runs.find(row => row.id === input.runId)?.visual?.['main/desktop-light'];
+    expect(visual?.pixelDifference).toBeCloseTo(0.1, 1);
+    expect(visual?.checks[id]?.status).toBe('failed');
+    const result = read().results[compareId];
+    expect(result).toMatchObject({ status: 'fail', assertions: [{ id: 'observed', passed: false }] });
+    await expect(fixture.command('acceptance.judge', designer, {
+      runId: input.runId, itemId: compareId, state: 'passed', actual: '已看到此处差异。',
+    })).rejects.toMatchObject({ status: 409 });
+    expect(read().results[compareId]).toEqual(result);
   }, 45_000);
 
   it('取证不可用或缺少实测耗时，冒烟仍待答', async () => {

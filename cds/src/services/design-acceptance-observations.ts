@@ -101,6 +101,22 @@ export async function measureDesignPage(page: Page, theme?: DesignTheme) {
       return label.clientWidth > 0 && label.scrollWidth > label.clientWidth + 1
         && ['clip', 'hidden'].includes(style.overflowX) && style.textOverflow !== 'ellipsis';
     }).length;
+    const expanded = [...document.querySelectorAll('.dc-detail')].filter(dom.visible);
+    const invisibleFields = expanded.flatMap(detail => [...detail.querySelectorAll('textarea, input:not([type=hidden])')]).filter(element => {
+      const style = getComputedStyle(element);
+      return dom.visible(element) && (element.getBoundingClientRect().height < 28
+        || ['none', 'hidden'].includes(style.borderTopStyle) && style.outlineStyle === 'none');
+    }).length;
+    const duplicateProofs = expanded.filter(detail => {
+      const urls = [...detail.querySelectorAll('img[src]')].filter(dom.visible).map(image => image.getAttribute('src'));
+      return new Set(urls).size !== urls.length;
+    }).length;
+    const emptyDetailColumns = expanded.filter(detail => [...detail.children].some(column => {
+      const box = column.getBoundingClientRect();
+      const blocks = [...column.children].filter(dom.visible);
+      return box.height > 130 && blocks.some((block, index) => index > 0
+        && block.getBoundingClientRect().top - blocks[index - 1].getBoundingClientRect().bottom > 88);
+    })).length;
     const causeCards = Array.from(document.querySelectorAll<HTMLElement>('.dw-ac-cards > li')).filter(dom.visible);
     const causes = causeCards.map(element => {
       const title = element.querySelector('strong')?.cloneNode(true) as Element | undefined;
@@ -194,7 +210,7 @@ export async function measureDesignPage(page: Page, theme?: DesignTheme) {
     return {
       layers, tabControls, headerAlignment, width, content,
       vertical: scrolling.length + Number(!modal && document.documentElement.scrollHeight > innerHeight + 1),
-      clippedControls, textControls: textControls.length, height: innerHeight,
+      clippedControls, textControls: textControls.length, height: innerHeight, invisibleFields, duplicateProofs, emptyDetailColumns,
       scrollHeight: Math.max(document.documentElement.scrollHeight, ...scrolling.map(element => element.scrollHeight)),
       raw,
       frame: dom.read(dom.find('.dw-frame')), title: dom.read(dom.find('.dw-crumb-draft strong,.dw-crumb-title strong')),
@@ -206,13 +222,31 @@ export async function measureDesignPage(page: Page, theme?: DesignTheme) {
       clippedCards: cards.filter(element => element.scrollWidth > element.clientWidth + 1).length,
     };
   });
-  const darkText = theme === 'dark' ? await measureDesignTextContrast(page)
-    .catch(() => ({ measured: 0, low: 0, unknown: 1, media: 0, lowest: null })) : undefined;
-  return { ...layout, ...(darkText ? { darkText } : {}) };
+  const readability = theme ? await measureDesignTextContrast(page, true)
+    .catch(() => ({ measured: 0, low: 0, unknown: 1, media: 0, lowest: null, layout: undefined })) : undefined;
+  return { ...layout, ...(readability ? { readability } : {}), ...(theme === 'dark' && readability ? { darkText: readability } : {}) };
 }
 
-type Observation = Awaited<ReturnType<typeof measureDesignPage>>;
+type Observation = Omit<Awaited<ReturnType<typeof measureDesignPage>>, 'invisibleFields' | 'duplicateProofs' | 'emptyDetailColumns'> & {
+  invisibleFields?: number; duplicateProofs?: number; emptyDetailColumns?: number;
+};
 const verdict = (passed: boolean, evidence: string): DesignVisualCheck => ({ status: passed ? 'passed' : 'failed', evidence });
+
+export function designLayoutIssues(value: Observation, reference: Observation) {
+  const { readability } = value;
+  const headerOffset = value.layers[0] && reference.layers[0] ? Math.abs(value.layers[0][0] - reference.layers[0][0]) : 0;
+  return [
+    headerOffset >= 16 && `页头水平错位 ${Math.round(headerOffset)} 像素`,
+    value.content > value.width && `页面横向溢出 ${value.content - value.width} 像素`,
+    value.clippedControls > 0 && `${value.clippedControls} 个可见控件文字被裁切`,
+    Boolean(value.invisibleFields) && `${value.invisibleFields} 个判题输入框缺少清晰边界或高度不足`,
+    Boolean(value.duplicateProofs) && `${value.duplicateProofs} 处题目重复显示同一张证据图`,
+    Boolean(value.emptyDetailColumns) && `${value.emptyDetailColumns} 处题目详情区出现大段空白`,
+    Boolean(readability?.layout?.obscured) && `${readability!.layout!.obscured} 处文字被其他内容遮挡`,
+    Boolean(readability?.layout?.small) && `${readability!.layout!.small} 处可见文字小于 12 像素`,
+    Boolean(readability?.low) && `${readability!.low} 处可见文字对比度低于 4.5，最低 ${readability!.lowest?.toFixed(2)}`,
+  ].filter((issue): issue is string => Boolean(issue));
+}
 
 function darkContrastCheck(contrast: Observation['darkText'], useDarkCapture: boolean): DesignVisualCheck {
   if (!contrast) return useDarkCapture

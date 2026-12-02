@@ -157,20 +157,32 @@ describe('V37 结构化设计验收任务', () => {
 
   it('圈图只产生待判，答题身份不可自判，独立身份可在租约释放后评判', async () => {
     const item = question('human/settings/desktop-light', { type: 'review' });
-    const { leaseToken } = await claim([item], judge);
+    const answererLabel = '合成答题成员';
+    const judgeLabel = '合成评审成员';
+    const { leaseToken } = await claim([item], judgeLabel);
     await expect(service.judgeDesignCase(taskId, item.caseId, judge, 'pass', '看到确认提示'))
       .rejects.toBeInstanceOf(AcceptanceError);
-    const submitted = await service.submit(taskId, item.caseId, leaseToken, markedImage('review-image', 'first'), answerer);
-    expect(submitted.results[item.caseId].status).toBe('judging');
+    const proof = markedImage('review-image', 'first');
+    const submitted = await service.submit(taskId, item.caseId, leaseToken, proof, answerer, answererLabel);
+    expect(submitted.results[item.caseId]).toMatchObject({
+      status: 'judging', submittedBy: answerer, submittedByLabel: answererLabel, evidence: proof.evidence,
+    });
     expect(submitted.summary).toMatchObject({ pass: 0, fail: 0, gate: 'fail' });
+    const replay = await service.submit(taskId, item.caseId, leaseToken, proof, answerer, '后来变更的显示名');
+    expect(replay.results[item.caseId]).toEqual(submitted.results[item.caseId]);
     await expect(service.judgeDesignCase(taskId, item.caseId, answerer, 'pass', '自己已看过'))
       .rejects.toBeInstanceOf(AcceptanceError);
     await expect(service.judgeDesignCase(taskId, item.caseId, judge, 'pass', '  '))
       .rejects.toBeInstanceOf(AcceptanceError);
     await service.release(taskId, leaseToken, answerer);
-    await service.judgeDesignCase(taskId, item.caseId, judge, 'pass', '看到确认提示');
-    expect(service.getTask(taskId).results[item.caseId]).toMatchObject({
-      status: 'pass', judgedBy: judge, judgedAt: expect.any(String), judgeNote: '看到确认提示',
+    await service.judgeDesignCase(taskId, item.caseId, judge, 'pass', '看到确认提示', 'review-fixture', judgeLabel);
+    const rebuilt = new StateService(statePath);
+    rebuilt.load();
+    const persisted = new AcceptanceTaskService(rebuilt).getTask(taskId).results[item.caseId];
+    expect(persisted).toMatchObject({
+      status: 'pass', submittedBy: answerer, submittedByLabel: answererLabel,
+      judgedBy: judge, judgedByLabel: judgeLabel, judgedAt: expect.any(String), judgeNote: '看到确认提示',
+      attempts: [expect.objectContaining({ status: 'judging', submittedBy: answerer, submittedByLabel: answererLabel, evidence: proof.evidence })],
     });
   });
 

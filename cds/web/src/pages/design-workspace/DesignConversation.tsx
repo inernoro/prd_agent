@@ -110,7 +110,7 @@ type Filter = 'all' | 'here' | 'open' | 'closed';
 
 function Who({ who, role }: { who: string; role: DesignMessage['role'] }) {
   return <span className="dw-cv-who" data-role={role === 'person' || role === 'system' ? role : 'agent'}>
-    {role !== 'person' && role !== 'system' && <Bot aria-hidden />}{who}{role !== 'system' && <em>{actorNames[role]}</em>}
+    {role !== 'person' && role !== 'system' && <Bot aria-hidden />}{who}
   </span>;
 }
 

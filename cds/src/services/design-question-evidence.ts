@@ -1,6 +1,6 @@
 import type { AcceptanceCase, AcceptanceCaseResult, AcceptanceTask, DesignProgramAnswer } from '../acceptance-types.js';
 import { designQuestionArtifactPrefix } from '../shared/design-questions.js';
-import { designSceneCoverage, designVisualCheckStatus, designVisualKey, designVisualRowForSlot, designVisualSlots, designVisualStandard,
+import { designComparisonTarget, designSceneCoverage, designVisualCheckStatus, designVisualKey, designVisualRowForSlot, designVisualSlots, designVisualStandard,
   type DesignVisualCheckId } from '../shared/design-visual.js';
 import { designSlots, type DesignRun, type DesignSlot, type DesignVersion } from '../shared/design-workspace.js';
 
@@ -46,29 +46,37 @@ export function designProgramAnswer(version: DesignVersion, run: DesignRun, task
   };
   let assertions: DesignProgramAnswer['assertions'];
   let difference: number | undefined;
+  let comparisonReview: DesignProgramAnswer['comparisonReview'];
   if (item.wayId === 'smoke' && row.readyMs !== undefined && Number.isFinite(row.readyMs) && row.readyMs >= 0) {
     assertions = [{ id: 'observed', actual: '已进入声明的就绪状态', passed: true },
       { id: 'elapsed', actual: `${row.readyMs} 毫秒`, passed: row.readyMs <= (item.assertions[1]?.standard?.max ?? 0) }];
   } else if (item.wayId === 'compare') {
     const maximum = item.assertions[0].standard?.maxDifferentPercent;
-    const versus = result?.versus ?? item.versus ?? 'design';
+    const versus = designComparisonTarget(row, result?.versus, item.versus);
     difference = versus === 'design' ? row.pixelDifference : row.comparisons?.[versus]?.percentage;
-    const comparison = difference !== undefined && difference >= 0 && difference <= 100 && maximum !== undefined
-      ? { id: 'observed', actual: `实测像素差 ${difference.toFixed(2)}%，标准 ≤ ${maximum}%`, passed: difference <= maximum }
-      : undefined;
     const cells = (item.ruleIds ?? []).map(id => run.cells.find(cell => cell.itemId === id && cell.slot === slot));
-    if (!comparison || cells.some(cell => cell && (cell.commit !== run.commit || cell.capturedBy !== 'cds' || cell.dataset !== source.dataset))) return;
+    if (difference === undefined || difference < 0 || difference > 100 || maximum === undefined
+      || cells.some(cell => cell && (cell.commit !== run.commit || cell.capturedBy !== 'cds' || cell.dataset !== source.dataset))) return;
     const failed = cells.filter(cell => cell?.status === 'failed');
-    if (comparison.passed && !failed.length && cells.some(cell => cell?.status !== 'passed')) return;
-    assertions = [{ ...comparison, passed: comparison.passed && !failed.length,
-      actual: comparison.actual + (failed.length ? '。未达到画面要求 ' + failed.map(cell => cell!.itemId).join('、') : '') }];
+    const problems = [...(row.layoutIssues ?? []), ...(['V-03', 'V-07'] as const).flatMap(id => checks?.[id]?.status === 'failed'
+      ? [checks[id]!.evidence] : [])];
+    if (failed.length) problems.push('未达到画面要求 ' + failed.map(cell => cell!.itemId).join('、'));
+    const actual = `实测像素差 ${difference.toFixed(2)}%，自动通过上限 ${maximum}%。`;
+    if (problems.length) assertions = [{ id: 'observed', actual: actual + [...new Set(problems)].join('。'), passed: false }];
+    else if (difference > maximum && row.layoutIssues !== undefined) {
+      comparisonReview = { capturedBy: source.by };
+      assertions = [{ id: 'observed', actual: actual + '程序未发现硬布局缺陷，请由独立评审查看两张图。' }];
+    } else {
+      if (difference > maximum || cells.some(cell => cell?.status !== 'passed')) return;
+      assertions = [{ id: 'observed', actual, passed: true }];
+    }
   } else if (item.wayId === 'visual') {
     const checkId = designVisualStandard.find(([id]) => item.caseId.endsWith('/' + id))?.[0];
     const check = checkId && measured(checkId);
     if (!check) return;
     assertions = [check];
   } else return;
-  return { caseId: item.caseId, sourceId: source.digest, assertions,
+  return { caseId: item.caseId, sourceId: source.digest, assertions, ...(comparisonReview ? { comparisonReview } : {}),
     ...(result?.versus ? { versus: result.versus } : {}),
     evidence: assertions.map(assertion => ({ kind: 'image', assertionId: assertion.id, caption: assertion.actual, url: artifact,
       ...(assertion.id === 'elapsed' ? { value: row.readyMs } :

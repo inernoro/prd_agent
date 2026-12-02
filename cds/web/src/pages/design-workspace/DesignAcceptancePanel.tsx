@@ -14,7 +14,7 @@ import { needTrace } from './DesignNeed';
 import { DesignVisualAcceptance } from './DesignVisualAcceptance';
 import { DesignQuestionActions, DesignQuestionView } from './DesignQuestionView';
 import { designQuestionPlanEnabled, designQuestionWays, lockedDesignQuestions, type DesignQuestionWay } from '../../../../src/shared/design-questions';
-import { designHandoffQuestionExpectation } from '../../../../src/shared/design-handoff';
+import { designHandoffQuestionExpectation, type DesignHandoffStep } from '../../../../src/shared/design-handoff';
 import type { AcceptanceTask } from '../../../../src/acceptance-types';
 import { copyTextToClipboard } from '@/lib/clipboard';
 import { DesignAcceptanceVideo } from './DesignAcceptanceVideo';
@@ -60,53 +60,64 @@ function AddDesignQuestion({ entry, version, method, busy, record, close }: {
   record: (fields: Record<string, unknown>) => Promise<boolean>; close: () => void;
 }) {
   const scenarios = version.handoffPlan?.cases ?? [];
-  const rules = version.acceptance.filter(rule => scenarios.some(scene => scene.ruleIds.includes(rule.id)
-    && (!rule.screenId || scene.screenId === rule.screenId)));
-  const [selected, setSelected] = useState(rules[0]?.id ?? '');
+  const screens = version.screens.filter(screen => version.acceptance.some(rule => !rule.screenId || rule.screenId === screen.id));
+  const [screenId, pickScreen] = useState(screens[0]?.id ?? '');
+  const rules = version.acceptance.filter(rule => !rule.screenId || rule.screenId === screenId);
+  const [selected, setSelected] = useState('');
   const [sceneId, pickScene] = useState('');
+  const [operation, setOperation] = useState<'open' | 'click' | 'scene'>('click');
   const [copied, setCopied] = useState(false);
-  const choices = scenarios.filter(scene => scene.ruleIds.includes(selected) && rules.some(rule => rule.id === selected
-    && (!rule.screenId || rule.screenId === scene.screenId)));
-  const scene = choices.find(scene => scene.id === sceneId);
+  const rule = rules.find(rule => rule.id === selected) ?? rules[0];
+  const choices = scenarios.filter(scene => scene.screenId === screenId && rule && scene.ruleIds.includes(rule.id));
+  const scene = operation === 'scene' ? choices.find(scene => scene.id === sceneId) : undefined;
   const expectation = designHandoffQuestionExpectation(scene?.steps.at(-1));
-  const screen = version.screens.find(screen => screen.id === scene?.screenId);
+  const screen = screens.find(screen => screen.id === screenId);
   const prompt = `/cds 给 ${entry.id} V${version.version} 加一题（${designQuestionWays.find(row => row.id === method)?.name ?? method}），记录画面、验收项、操作和预期结果，在原型上试答通过后登记。`;
   return <Dialog open onOpenChange={open => { if (!open && !busy) close(); }}>
     <DialogContent className="dw-modal dw-surface" data-design-panel="add-question">
       <DialogTitle>加一题</DialogTitle>
-      <DialogDescription>{rules.length ? '选中一条验收项。CDS 先在当前稿件的原型上试答，通过后进入下一轮。'
-        : '让智能体补齐入场步骤和预期结果，再登记到本稿件。'}</DialogDescription>
-      {rules.length ? <form onSubmit={async event => {
+      <DialogDescription>CDS 先在当前稿件的原型上试答。试答通过，题目从下一轮开始考。</DialogDescription>
+      {screen && rule ? <form onSubmit={async event => {
         event.preventDefault();
-        if (!scene || !screen) return;
         const fields = new FormData(event.currentTarget);
-        if (await record({ method, version: version.version, scenarioId: scene.id, ruleId: selected,
+        const expected = String(fields.get('expected') ?? '').trim();
+        const button = String(fields.get('button') ?? '').trim();
+        if (!expected || operation === 'click' && !button || operation === 'scene' && !scene) return;
+        const action = scene?.title ?? (operation === 'click' ? `点击「${button}」` : `打开「${screen.name}」`);
+        const steps: DesignHandoffStep[] = operation === 'click'
+          ? [{ action: 'click', selector: ':is(button, [role="button"]):text-is(' + JSON.stringify(button) + ')' }] : [];
+        steps.push({ action: 'expect', check: 'text', selector: ':text-is(' + JSON.stringify(expected) + ')', equals: expected });
+        if (await record({ method, version: version.version, ruleId: rule.id, screenId, ...(scene ? { scenarioId: scene.id } : { steps }),
           path: screen.impl ?? designDemoImplementationPath(screen) ?? '/design',
-          title: fields.get('title'), action: fields.get('action'), expected: fields.get('expected') })) close();
+          title: String(fields.get('title') ?? '').trim() || action.slice(0, 200), action, expected })) close();
       }}>
-        <label>证明哪条要求<select value={selected} onChange={event => { setSelected(event.target.value); pickScene(''); }}>
+        <label>画面<select value={screenId} onChange={event => { pickScreen(event.target.value); setSelected(''); pickScene(''); setOperation('click'); }}>
+          {screens.map(screen => <option key={screen.id} value={screen.id}>{screen.name}</option>)}
+        </select></label>
+        <label>证明哪条要求<select value={rule.id} onChange={event => { setSelected(event.target.value); pickScene(''); setOperation('click'); }}>
           {rules.map(rule => <option key={rule.id} value={rule.id}>{rule.id} · {rule.rule}</option>)}
         </select></label>
-        <label>画面与可重放步骤<select value={scene?.id ?? ''} onChange={event => pickScene(event.target.value)}>
-          <option value="">选择画面和操作</option>
-          {choices.map(scene => <option key={scene.id} value={scene.id}>
-            {version.screens.find(screen => screen.id === scene.screenId)?.name} · {scene.title}</option>)}
+        <label>做什么<select value={operation} onChange={event => setOperation(event.target.value as typeof operation)}>
+          <option value="click">点击指定按钮</option>
+          {!rule.interaction && <option value="open">打开画面</option>}
+          {choices.length > 0 && <option value="scene">使用已有交接场景</option>}
         </select></label>
-        <fieldset key={scene?.id} disabled={busy || !scene}>
-          <label>题目<input name="title" required maxLength={200} defaultValue={scene?.title} /></label>
-          <label>做什么<input name="action" required maxLength={1000} defaultValue={scene?.title} /></label>
-          <label>应该看到什么<textarea name="expected" required maxLength={1000} rows={2}
-            readOnly={!expectation?.editable} defaultValue={expectation?.value} /></label>
+        {operation === 'scene' && <label>交接场景<select value={scene?.id ?? ''} required onChange={event => pickScene(event.target.value)}>
+          <option value="">选择场景</option>{choices.map(scene => <option key={scene.id} value={scene.id}>{scene.title}</option>)}
+        </select></label>}
+        <fieldset key={screenId + '/' + operation + '/' + (scene?.id ?? '')} disabled={busy || operation === 'scene' && !scene}>
+          {operation === 'click' && <label>按钮上的文字<input name="button" required maxLength={90} /></label>}
+          <label>应该看到什么<textarea name="expected" required maxLength={scene ? 1000 : 140} rows={2}
+            readOnly={Boolean(scene && !expectation?.editable)} defaultValue={expectation?.value} /></label>
+          <label>题目（可选）<input name="title" maxLength={200} defaultValue={scene?.title} /></label>
         </fieldset>
         <footer><button type="button" className="ep-button" disabled={busy} onClick={close}>取消</button>
-          <button type="submit" className="ep-button ep-button--primary" disabled={busy || !scene} data-action="question-save">
+          <button type="submit" className="ep-button ep-button--primary" disabled={busy || operation === 'scene' && !scene} data-action="question-save">
             {busy ? '正在试答' : '试答并保存'}</button></footer>
-      </form> : <>
-        <p className="dt-read">{prompt}</p>
-        <button type="button" className="ep-button" onClick={async () => {
-          try { await copyTextToClipboard(prompt); setCopied(true); } catch { setCopied(false); }
-        }}>{copied ? '已复制' : '复制提示词'}</button>
-      </>}
+      </form> : <p className="dt-read">登记画面和验收项后即可出题。</p>}
+      <button type="button" className="ep-link dc-question-copy" disabled={busy} onClick={async () => {
+        try { await copyTextToClipboard(prompt); setCopied(true); } catch { setCopied(false); }
+      }}>{copied ? '已复制' : '复制智能体提示词'}</button>
     </DialogContent>
   </Dialog>;
 }

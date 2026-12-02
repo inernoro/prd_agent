@@ -4485,7 +4485,7 @@ export function createServer(deps: ServerDeps): express.Express {
       members: async projectId => (await projectMemberDirectory(projectId))
         .map(user => ({ id: user.id, name: user.name || user.username || user.githubLogin })),
     } : undefined));
-  app.use(createHumanProjectAccessMiddleware(deps.stateService));
+  app.use(createHumanProjectAccessMiddleware(deps.stateService, id => acceptanceTaskService.designTaskProject(id)));
   if (authService) app.use('/api', createUserProjectAccessRouter({ stateService: deps.stateService, authService,
     canApprovePreviewRequest: async (req, requestId, projectId, subject) => {
       if (isPreviewInstance() || clusterIdentity.getConfig()?.role === 'member') return false;
@@ -6249,7 +6249,7 @@ export function createServer(deps: ServerDeps): express.Express {
   app.use('/api/acceptance', createAcceptanceTasksRouter({ service: acceptanceTaskService,
     designActor(req, projectId, writable) {
       const actor = resolveEngineeringPlanningAccess(req, deps.stateService, projectId, 'design');
-      return actor && (!writable || !actor.gitPublishOnly && actor.permissions.includes('write')) ? actor.id : undefined;
+      return actor && (!writable || !actor.gitPublishOnly && actor.permissions.includes('write')) ? { id: actor.id, label: actor.label } : undefined;
     },
     verifyDesignTask: (task, writable) => designWorkspace.verifyAcceptanceTask(task, writable),
   }));

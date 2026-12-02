@@ -2096,7 +2096,8 @@ export class DesignWorkspaceService {
         const provenance = { dataset: version.demoData?.sha256 ?? fixtureDigest, commit: run.commit, capturedBy: 'cds' as const };
         const digest = designDigest(stableJson([run.commit, version.sha256, ...(version.demoData ? [provenance.dataset] : []), captureBinding, fixtureDigest,
           designDigest(value.reference), designDigest(value.implementation), value.checks, value.rules,
-          ...(run.taskId && value.pixelDifference !== undefined ? [value.pixelDifference, value.comparisons ?? {}] : [])]));
+          ...(run.taskId && value.pixelDifference !== undefined ? [value.pixelDifference, value.comparisons ?? {}] : []),
+          ...(value.layoutIssues !== undefined && (!recheck || run.visual?.[rowKey]?.layoutIssues !== undefined) ? [value.layoutIssues] : [])]));
         const assets: ProjectRevisionAsset[] = [];
         if (recheck && previous) {
           if (previous.review) conflict('此画面已有独立复验记录');
@@ -2118,6 +2119,7 @@ export class DesignWorkspaceService {
             referenceImageId: reference.id, measured, by: 'CDS 程序', at: now, ...provenance,
             ...(value.readyMs === undefined ? {} : { readyMs: value.readyMs }),
             ...(value.pixelDifference === undefined ? {} : { pixelDifference: value.pixelDifference }),
+            ...(value.layoutIssues === undefined ? {} : { layoutIssues: value.layoutIssues }),
             ...(run.taskId ? { imageSha256: designDigest(value.implementation), comparisons } : {}) } };
           for (const rule of rules) {
             const cell = run.cells.find(row => row.itemId === rule.id && row.slot === slot)!;
@@ -2143,10 +2145,29 @@ export class DesignWorkspaceService {
 
   private async comparisonReferences(projectId: string, actor: DesignActor, entry: DesignEntry, run: DesignRun, screenId: string, slot: DesignSlot) {
     const earlier = entry.runs.slice(0, entry.runs.findIndex(row => row.id === run.id)).reverse();
-    const carry = run.taskId && this.deps.acceptanceTasks ? this.deps.acceptanceTasks.getTask(run.taskId).carryFrom : undefined;
-    const choices = [['last', earlier.find(row => row.id === carry?.runId) ?? earlier.find(row => row.version < run.version) ?? earlier[0]],
-      ['production', earlier.find(row => row.target === 'installed' && row.signed)]] as const;
-    const references = await Promise.all(choices.map(async ([source, row]) => {
+    const tasks = this.deps.acceptanceTasks;
+    const carry = run.taskId && tasks ? tasks.getTask(run.taskId).carryFrom : undefined;
+    const target = versionOf(entry, run.version);
+    const key = designVisualKey(screenId, slot);
+    const oldRecord = run.programEvidence?.[key] && run.visual?.[key];
+    const approved = !oldRecord && tasks ? earlier.find(row => {
+      if (!row.taskId || row.version >= run.version) return false;
+      const latest = versionOf(entry, row.version);
+      if (latest.framework !== target.framework || latest.frameworkVersion !== target.frameworkVersion) return false;
+      if (latest.demoData?.sha256 !== target.demoData?.sha256) return false;
+      const proof = verifiedDesignProgramRow(latest, row, screenId, slot);
+      const answer = tasks.getTask(row.taskId).results['compare/' + key];
+      return proof && !designProgramStatus(latest, row).invalid && answer?.status === 'pass' && answer.comparisonReview
+        && answer.judgedBy && answer.judgedBy !== answer.comparisonReview.capturedBy && answer.judgedAt
+        && answer.evidence.some(record => record.commit === row.commit && record.url === designQuestionArtifactPrefix(projectId) + proof.image);
+    }) : undefined;
+    const choices = [
+      ['last', approved || earlier.find(row => row.id === carry?.runId) || earlier.find(row => row.version < run.version) || earlier[0]],
+      ['production', earlier.find(row => row.target === 'installed' && row.signed)],
+    ] as const;
+    const references = await Promise.all(choices.map(async ([source, fallback]) => {
+      const saved = oldRecord ? oldRecord.comparisons?.[source] : undefined;
+      const row = oldRecord ? earlier.find(row => row.id === saved?.runId) : fallback;
       if (!row) return;
       const version = versionOf(entry, row.version);
       const proof = verifiedDesignProgramRow(version, row, screenId, slot);
@@ -2154,7 +2175,8 @@ export class DesignWorkspaceService {
       const asset = await this.artifact(projectId, actor, proof.image).catch(() => undefined);
       if (asset?.mime !== 'image/png' || asset.bytes.length > 1536 * 1024) return;
       return { source, png: asset.bytes.toString('base64'), fixtureDigest: proof.source.fixtureDigest,
-        imageId: proof.image, commit: row.commit, runId: row.id, version: row.version };
+        imageId: proof.image, commit: row.commit, runId: row.id, version: row.version,
+        ...(source === 'last' && (row === approved || saved?.approved) ? { approved: true as const } : {}) };
     }));
     return references.filter((row): row is NonNullable<typeof row> => Boolean(row));
   }
@@ -2338,7 +2360,7 @@ export class DesignWorkspaceService {
         } finally {
           try {
             const completed = tasks.getTask(task.id);
-            const remaining = waiting.filter(item => !['pass', 'fail'].includes(completed.results[item.caseId]?.status ?? '')).length;
+            const remaining = waiting.filter(item => !['pass', 'fail', 'judging'].includes(completed.results[item.caseId]?.status ?? '')).length;
             await tasks.recordDesignReplay(task.id, { ...replay, remaining, ...(problem ? { problem } : {}),
               finishedAt: (this.deps.now ?? (() => new Date()))().toISOString() });
           } finally { this.replayJobs.delete(key); }
@@ -2699,7 +2721,7 @@ export class DesignWorkspaceService {
         if (type === 'acceptance.judge') {
           designRecord(input, '判题请求', ['type', 'requestId', 'designId', 'runId', 'itemId', 'state', 'actual']);
           const state = input.state === 'passed' ? 'pass' : input.state === 'failed' ? 'fail' : invalidDesign('请选择通过或没通过');
-          await tasks.judgeDesignCase(taskId, itemId, actor.id, state, input.actual, String(input.requestId));
+      await tasks.judgeDesignCase(taskId, itemId, actor.id, state, input.actual, String(input.requestId), actor.label);
         } else if (type === 'acceptance.return') {
           designRecord(input, '退回题目', ['type', 'requestId', 'designId', 'runId', 'itemId', 'reason']);
           await tasks.returnDesignCase(taskId, itemId, actor.id, input.reason, String(input.requestId));

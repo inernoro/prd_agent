@@ -43,7 +43,7 @@ function DesignCard({ entry, workspace, viewer, theme, href, onLarge, task }: Ca
   const version = latestDesign(entry);
   const status = designStatus(entry);
   const failed = failedBaseline(entry);
-  const action = task ?? (failed === undefined ? undefined : { label: '验收未通过', href: href + '&tab=accept&version=' + failed });
+  const action = task ?? (failed === undefined ? undefined : { label: `V${failed} 未通过`, href: href + '&tab=accept&version=' + failed });
   const target = action && 'href' in action ? action.href : href;
   const unread = newDesignLabel(entry, viewer);
   const framework = workspace.frameworks.find(row => row.id === version.framework);
@@ -64,7 +64,7 @@ function DesignCard({ entry, workspace, viewer, theme, href, onLarge, task }: Ca
         <Link className="dw-card-title" to={target} title={version.title}>{version.title}</Link>
       </div>
       <div className="dw-card-meta">
-        <span className="dw-status" data-state={status}>{statusNames[status]}</span>
+        <span className="dw-status" data-state={status}>{status === 'failed' && failed !== undefined ? `V${failed} 未通过` : statusNames[status]}</span>
         <time dateTime={version.createdAt}>{designDate(version.createdAt)}</time>
       </div>
       <div className="dw-card-provenance">
@@ -115,7 +115,7 @@ export function DesignLibrary({ workspace, query, onChange, mode, theme, viewer,
     if (review) tasks.set(entry.id, { label: '核对评审回复', open: () => onReview(entry, review.comment, review.version) });
     else if (canReview) tasks.set(entry.id, { label: '评审 V' + head.version, href });
     /* V25：反馈不再把稿件放进「等你处理」——人怎么接收和结束反馈还没定，放进去却没有结束的办法；反馈在稿件的「对话」里看和回 */
-    else if (failed !== undefined) tasks.set(entry.id, { label: '验收未通过', href: href + '&tab=accept&version=' + failed });
+    else if (failed !== undefined) tasks.set(entry.id, { label: `V${failed} 未通过`, href: href + '&tab=accept&version=' + failed });
   }
   const attention = (entry: DesignEntry) => tasks.has(entry.id);
   const groupOf = (entry: DesignEntry) => latestDesign(entry).group ?? '未分组';

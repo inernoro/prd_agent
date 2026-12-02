@@ -10,7 +10,7 @@ import { designViewports, isDesignRecordDelivery, type DesignRule, type DesignSc
 import { designBrowserPath, launchDesignBrowser, readPrototypeScreen } from './design-framework-browser.js';
 import { designDigest, localDesignPath } from './design-package.js';
 import { decorateDesignPrototype, designPrototypeCsp } from './design-prototype.js';
-import { compareDesignObservations, measureDesignPage, observeDesignRules } from './design-acceptance-observations.js';
+import { compareDesignObservations, designLayoutIssues, measureDesignPage, observeDesignRules } from './design-acceptance-observations.js';
 import { rejectPlanning } from './engineering-planning-input.js';
 import { isRecordedDemoStep, prepareDesignFixtureSnapshot, type DesignFixtureSnapshot as FixtureSnapshot } from './design-acceptance-fixtures.js';
 
@@ -30,6 +30,7 @@ type ProgramCapture = {
   checks: ReturnType<typeof compareDesignObservations>; rules: ReturnType<typeof observeDesignRules>;
   readyMs?: number;
   pixelDifference?: number;
+  layoutIssues?: string[];
   comparisons?: Partial<Record<'last' | 'production', number>>;
   played?: { result: DesignHandoffCaseResult; image: string };
 };
@@ -424,6 +425,7 @@ export function createDesignAcceptanceBrowser(webDist: string, executablePath?: 
       return { fixtureDigest: fixtureDigestOf(prior.fixtures), reference: prior.image, implementation: actual.image,
         checks: compareDesignObservations(prior.observed, actual.observed, actual.pixelDifference, theme === 'light' && screen.themes.includes('dark')),
         rules: observeDesignRules(rules, actual.observed), readyMs: actual.readyMs, pixelDifference: actual.pixelDifference,
+        layoutIssues: designLayoutIssues(actual.observed, prior.observed),
         comparisons: actual.comparisons, played: actual.played };
     } finally {
       clearTimeout(expires);

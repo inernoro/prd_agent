@@ -21,11 +21,16 @@ export type DesignVisualRow = DesignCaptureProvenance & {
   readyMs?: number;
   pixelDifference?: number;
   imageSha256?: string;
+  layoutIssues?: string[];
   comparisons?: Partial<Record<Exclude<AcceptanceComparison, 'design'>, {
-    imageId: string; commit: string; runId: string; version: number; percentage: number;
+    imageId: string; commit: string; runId: string; version: number; percentage: number; approved?: true;
   }>>;
   checks: DesignVisualChecks; by: string; at: string;
 };
+
+export function designComparisonTarget(row: DesignVisualRow | undefined, selected?: AcceptanceComparison, planned?: AcceptanceComparison): AcceptanceComparison {
+  return selected ?? (row?.comparisons?.last?.approved ? 'last' : planned ?? 'design');
+}
 export type DesignVisualStatus = 'passed' | 'failed' | 'missing' | 'no_image' | 'no_reference' | 'unverified';
 
 const visualStandardPath = '设计文档/视觉验收标准.md';

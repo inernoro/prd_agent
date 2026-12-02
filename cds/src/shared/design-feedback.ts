@@ -4,7 +4,14 @@ export const feedbackActionLabels = {
   take: '接手', deliver: '交付，请确认', confirm: '完结', return: '退回',
   verify: '独立复验', reassign: '改交', timeout: '超时转交', assign: '登记交接方',
 } as const satisfies Record<DesignFeedbackAction, string>;
-export const feedbackSeatNames: Record<DesignFeedbackSeat, string> = { raiser: '提出方', handler: '处理人', confirmer: '确认人' };
+export const feedbackSeatNames: Record<DesignFeedbackSeat, string> = { raiser: '提出人', handler: '处理人', confirmer: '确认人' };
+
+export function feedbackDuration(duration: number) {
+  const minutes = Number.isFinite(duration) ? Math.max(0, Math.floor(duration / 60_000)) : 0;
+  const hours = Math.floor(minutes / 60);
+  if (hours >= 24) return [`${Math.floor(hours / 24)} 天`, hours % 24 ? `${hours % 24} 小时` : ''].filter(Boolean).join(' ');
+  return [hours ? `${hours} 小时` : '', minutes % 60 || !hours ? `${minutes % 60} 分钟` : ''].filter(Boolean).join(' ');
+}
 
 export function feedbackTurnRoles(row: DesignFeedback) {
   return { raiser: row.author, handler: row.handler, confirmer: row.confirmer ?? (row.author.kind === 'person' ? row.author : undefined) };
@@ -19,6 +26,11 @@ export function feedbackTurnClock(row: DesignFeedback, now = Date.now()) {
   const dueAt = Date.parse(turn.at) + limit;
   const remaining = holder ? dueAt - now : 0;
   return { turn, roles, holder, limit, dueAt, remaining, overdue: Boolean(holder && remaining <= 0) };
+}
+
+export function feedbackClockStatus(clock: NonNullable<ReturnType<typeof feedbackTurnClock>>) {
+  return clock.overdue ? `超时 ${feedbackDuration(-clock.remaining)}，限 ${feedbackDuration(clock.limit)}`
+    : `已用 ${feedbackDuration(clock.limit - clock.remaining)}，限 ${feedbackDuration(clock.limit)}`;
 }
 
 export function feedbackTurnActions(row: DesignFeedback): DesignFeedbackAction[] {

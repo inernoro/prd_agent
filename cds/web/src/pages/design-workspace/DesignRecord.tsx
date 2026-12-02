@@ -16,10 +16,10 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Bot, ChevronLeft, ChevronRight, ExternalLink, MessageSquareReply, Search } from 'lucide-react';
 import type { DesignEntry, DesignVersion } from '../../../../src/shared/design-workspace';
-import { feedbackActionLabels, feedbackMessageText } from '../../../../src/shared/design-feedback';
+import { feedbackActionLabels, feedbackClockStatus, feedbackMessageText } from '../../../../src/shared/design-feedback';
 import { designArtifact, designPublisherLabel } from './design-ui';
 import { ReadableNotes } from './DesignMarkdown';
-import { actorNames, actorOf, handoverOf, stageGlyph, stageNames, type Handover, type Stage } from './DesignConversation';
+import { actorOf, handoverOf, stageGlyph, stageNames, type Handover, type Stage } from './DesignConversation';
 
 type State = Stage;
 type Act = '提问' | '回复' | '补写诉求' | '重开' | '声明处理' | typeof feedbackActionLabels[keyof typeof feedbackActionLabels];
@@ -114,7 +114,7 @@ function Raw({ text }: { text: string }) {
 }
 function Who({ name, author }: { name: string; author?: Who }) {
   const kind = actorOf(author ?? { label: name });
-  return <span className="dr-who" data-agent={kind !== 'person' || undefined}>{kind !== 'person' && <Bot aria-hidden />}{name}<em>{actorNames[kind]}</em></span>;
+  return <span className="dr-who" data-agent={kind !== 'person' || undefined}>{kind !== 'person' && <Bot aria-hidden />}{name}</span>;
 }
 const ago = (at: string) => {
   const minutes = Math.max(0, (Date.now() - Date.parse(at)) / 60000);
@@ -294,7 +294,7 @@ export function DesignRecord({ entry, version: viewing, readAt, thread, onThread
               {topic.hand ? `${designPublisherLabel(topic.hand.raiser.label)} → ${topic.hand.handler ? designPublisherLabel(topic.hand.handler.label) : '未指定'}` : `${topic.author} 提出`}
               {topic.hand && topic.hand.owed > 0 && ` · 欠 ${topic.hand.owed} 句`}
               {topic.hand?.clock?.holder ? <span className="dr-stall" data-stall={topic.hand.clock.overdue ? 'bad' : undefined}>
-                第 {topic.hand.clock.turn.no} 步{topic.hand.clock.overdue ? ' · 超时' : ''}</span>
+                {feedbackClockStatus(topic.hand.clock)}</span>
                 : topic.hand?.stall && <span className="dr-stall" data-stall={topic.hand.stall}>{topic.hand.stall === 'bad' ? `停了 ${topic.hand.stalledDays} 天，需要人介入` : `停了 ${topic.hand.stalledDays} 天`}</span>}</span>
             <span className="dr-ai-last"><Who name={last.who} author={last.author} /><time className="dr-mono font-mono">{when(last.at)}</time><small className="dr-mono font-mono">V{last.v}</small></span>
             <span className="dr-ai-say">{last.body.split('\n').map(line => line.trim()).find(line => line && !/^#+\s/.test(line) && !/^\|/.test(line))?.replace(/[*_`]/g, '')}</span>

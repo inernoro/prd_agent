@@ -7,7 +7,7 @@ import { publicBaseFromReq } from './reports.js';
 
 export interface AcceptanceTasksRouterDeps {
   service: AcceptanceTaskService;
-  designActor?: (req: Request, projectId: string, writable: boolean) => string | undefined;
+  designActor?: (req: Request, projectId: string, writable: boolean) => { id: string; label?: string } | string | undefined;
   verifyDesignTask?: (task: AcceptanceTask, writable: boolean) => Promise<void>;
 }
 
@@ -38,10 +38,10 @@ export function createAcceptanceTasksRouter({ service, designActor, verifyDesign
   const authorizedTask = async (req: ScopedRequest, writable = false) => {
     const value = task(req);
     if (!value.designId) return { value };
-    const actorId = designActor?.(req, value.projectId, writable);
-    if (!actorId || !verifyDesignTask) throw new AcceptanceError(403, 'design_task_scope', '请使用当前项目有权访问设计验收的身份');
+    const actor = designActor?.(req, value.projectId, writable);
+    if (!actor || !verifyDesignTask) throw new AcceptanceError(403, 'design_task_scope', '请使用当前项目有权访问设计验收的身份');
     await verifyDesignTask(value, writable);
-    return { value, actorId };
+    return { value, actorId: typeof actor === 'string' ? actor : actor.id, actorLabel: typeof actor === 'string' ? undefined : actor.label };
   };
   const numericVersion = (value: unknown): number | undefined => {
     if (value === undefined) return undefined;
@@ -56,9 +56,9 @@ export function createAcceptanceTasksRouter({ service, designActor, verifyDesign
     const projectId = project(req, req.body?.projectId);
     if (req.body?.templateId) { const template = service.getTemplate(req.body.templateId); access(req, template.projectId); }
     const design = req.body?.designWay !== undefined || req.body?.judgeTypes !== undefined;
-    const actorId = design ? designActor?.(req, projectId, true) : undefined;
-    if (design && !actorId) throw new AcceptanceError(403, 'design_task_scope', '请使用当前项目有权维护验收方式的身份');
-    res.status(201).json({ template: await service.publishTemplate({ ...req.body, projectId }, actorId) });
+    const actor = design ? designActor?.(req, projectId, true) : undefined;
+    if (design && !actor) throw new AcceptanceError(403, 'design_task_scope', '请使用当前项目有权维护验收方式的身份');
+    res.status(201).json({ template: await service.publishTemplate({ ...req.body, projectId }, typeof actor === 'string' ? actor : actor?.id) });
   }));
   router.get('/templates/:id', handler((req, res) => {
     const template = service.getTemplate(req.params.id, numericVersion(req.query.version)); access(req, template.projectId); res.json({ template });
@@ -94,9 +94,9 @@ export function createAcceptanceTasksRouter({ service, designActor, verifyDesign
     res.json({ task: await service.release(req.params.id, req.body?.leaseToken, actorId) });
   }));
   router.post('/tasks/:id/results/:caseId', handler(async (req, res) => {
-    const { value, actorId } = await authorizedTask(req, true);
+    const { value, actorId, actorLabel } = await authorizedTask(req, true);
     const { leaseToken, ...answer } = req.body ?? {};
-    res.json({ task: await service.submit(req.params.id, req.params.caseId, leaseToken, value.designId ? answer : req.body, actorId) });
+    res.json({ task: await service.submit(req.params.id, req.params.caseId, leaseToken, value.designId ? answer : req.body, actorId, actorLabel) });
   }));
   router.post('/tasks/:id/complete', handler(async (req, res) => {
     const { actorId } = await authorizedTask(req, true);

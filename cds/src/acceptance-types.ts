@@ -86,9 +86,12 @@ export interface AcceptanceSubmission {
 export interface AcceptanceAttempt extends AcceptanceSubmission {
   submittedAt: string;
   submittedBy?: string;
+  submittedByLabel?: string;
   judgedBy?: string;
+  judgedByLabel?: string;
   judgedAt?: string;
   judgeNote?: string;
+  comparisonReview?: { capturedBy: string };
 }
 
 export interface AcceptanceCaseResult extends AcceptanceAttempt {
@@ -175,6 +178,7 @@ export interface DesignProgramAnswer {
   evidence: AcceptanceEvidence[];
   from?: AcceptanceCaseResult['from'];
   versus?: AcceptanceComparison;
+  comparisonReview?: AcceptanceAttempt['comparisonReview'];
 }
 
 export interface AcceptanceReportSource {

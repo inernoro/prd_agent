@@ -503,10 +503,11 @@ node <技能根>/cds/scripts/design/watch.mjs check --design <稿件> --side <de
 - 用 `cdscli design answer <稿件> --run <运行>` 请求程序重放，重复的 `--item <题号>` 可限定范围。等待 `task.replay.finishedAt`，再回读逐项结果。原型进入失败、运行提交已变、缺实际截图等情形按反馈归属登记。程序产出的结论来自本轮锁定阈值和测量。
 - 智能体先用 `cdscli acceptance claim <任务>`。对每个断言记录观测值、证据和本轮提交，用 `cdscli acceptance result <任务> --case '<方式/题号>' --file <证据.json>` 提交，再用 `complete` 或 `release`。证据文件只含 `submissionId` 和 `evidence`。证据项含 `assertionId`、`kind`、`caption`、`commit`，按题声明附 `text`、`value` 或截图 `url` 与 `marks`。圈注使用 0 到 1 的 `{x,y,w,h}`。分数由 CDS 计算。人工判题由不同身份提交理由。
 - 用 `design judge`、`design return-question`、`design reask` 和 `design versus` 处理判题、退回、重新答与根据实拍切换对照源。命令需要运行和题号。理由用 `--reason`，切换来源用 `--versus design|last|production`。
+- 对照题先检查布局和可读性。裁切、遮挡或文字对比度不足等缺陷会直接判为没通过。其余同条件截图的像素差超过 1% 时，题目进入等判。独立评审查看两张图并写明接受或拒绝的理由。已接受的程序实拍可成为后续版本同画面、主题、视口与演示数据的对照，已有轮次的图证和判定保留。
 - 用 `design enable-method|disable-method <稿件> --version <实施版> --method <方式>` 设置下一轮。停用加 `--reason`。添加一题用 `design question <稿件> --version <实施版> --method smoke|flow|regress --file <题目.json>`，提供 `title`、`path`、`action` 和 `expected`。已锁题保持原样。
 - 从项目的「设计 → 验收方式」或 MCP `{view:"ways"}` 读方式和题型。项目方式、题型用 `cdscli acceptance publish --file <模板.json>` 登记，可在同模板传 `templateId` 和 `expectedVersion` 续版。模板可含 `designWay`（`id,name,ask,what,how,pass,who,make,types,skills,standard,on`）和 `judgeTypes`（`id,name,skill,evidence,description`）。`evidence` 选择 `equal`、`number` 或 `review`。技能提交结构化实际证据，CDS 依照锁定的预期或范围判题。用例沿用验收中心的 `cases`，每个断言声明 `type`，以及对应的 `expected` 或 `standard.min/max`。维护人由会话身份记入。
 
-追加题目时带 `scenarioId` 和关联的 `ruleId`。需要新步骤时带 `screenId`、`ruleId` 和同交接场景格式的 `steps`。文字、值或属性的 `expected` 会作为最后一步实测预期，其他检查使用步骤声明的结果。程序在当版原型试答通过后才保存。实际重放使用同一部署的隔离环境，遇到无法隔离执行的业务写入时保留待答，并返回处理原因。
+在验收方式的「加一题」中可直接选择画面、操作和预期结果，也可复用已有交接场景。通过 CLI 或 MCP 追加时带 `scenarioId` 和关联的 `ruleId`。需要新步骤时带 `screenId`、`ruleId` 和同交接场景格式的 `steps`。文字、值或属性的 `expected` 会作为最后一步实测预期，其他检查使用步骤声明的结果。程序在当版原型试答通过后才保存。实际重放使用同一部署的隔离环境，遇到无法隔离执行的业务写入时保留待答，并返回处理原因。
 
 人工题可以圈注本轮的 CDS 程序实拍，`url` 使用项目内的 `/api/projects/<项目>/design/artifacts/<图证>`。跨版时，CDS 核对题目、框架和同条件新图。前一轮有独立判题且原圈注对应同一张程序图，才沿用判定并引用本轮实拍。真机等独立证据继续按题目要求提供。
 

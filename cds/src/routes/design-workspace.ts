@@ -1,4 +1,5 @@
 import express, { type NextFunction, type Request, type Response, type Router } from 'express';
+import { AcceptanceError } from '../services/acceptance-tasks.js';
 import { designId, designPackageLimit, invalidDesign } from '../services/design-package.js';
 import { DesignAcceptanceGateError } from '../services/design-publication-gate.js';
 import { decorateDesignPrototype, designPrototypeCsp } from '../services/design-prototype.js';
@@ -28,7 +29,7 @@ export function createDesignWorkspaceRouter(deps: {
 }): Router {
   const router = express.Router();
   function failure(error: unknown, res: Response) {
-    if (error instanceof PlanningError) {
+    if (error instanceof PlanningError || error instanceof AcceptanceError) {
       res.status(error.status).json({ error: error.code, message: error.message,
         ...(error instanceof DesignAcceptanceGateError ? { issues: error.issues } : {}) });
     } else {

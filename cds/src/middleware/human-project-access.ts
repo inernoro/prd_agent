@@ -4,7 +4,7 @@ import { ACCOUNT_NOTIFICATION_SCOPE } from '../services/key-notification-routing
 import { canHumanAccessProject, isScopedHuman, humanPrincipalId, isHumanProjectGrantUpdatePending, logPayloadForHumanView } from '../services/human-project-access.js';
 
 /** Members enter only project-scoped product routes. Unknown/system routes fail closed. */
-export function createHumanProjectAccessMiddleware(state: StateService) {
+export function createHumanProjectAccessMiddleware(state: StateService, designTaskProject?: (id: string) => string | undefined) {
   return (req: Request, res: Response, next: NextFunction): void => {
     if (!isScopedHuman(req) || !/^\/api\//i.test(req.path)) { next(); return; }
     // Every admitted member path can fail before its success projection runs.
@@ -69,6 +69,11 @@ export function createHumanProjectAccessMiddleware(state: StateService) {
       const source = typeof value === 'string' ? state.getBranch(value) : undefined;
       if (!source || !checkProject(source.projectId || 'default')) { deny(); return; }
     }
+    if (method === 'GET' && kind === 'acceptance' && id === 'tasks' && segments.length === 3 && action) {
+      if (checkProject(designTaskProject?.(action))) next();
+      else deny();
+      return;
+    }
     if (method === 'GET' && /^\/api\/dts\/(?:capabilities|connections|policies|runs(?:\/[^/]+)?)$/.test(path)) {
       if (!checkProject(req.query.projectId)) { deny(); return; }
       next(); return;
@@ -112,7 +117,7 @@ export function createHumanProjectAccessMiddleware(state: StateService) {
       if (action?.toLowerCase() === 'design') {
         const tail = segments.slice(3);
         const read = (method === 'GET' || method === 'HEAD') && (tail.length === 0
-          || (tail.length === 1 && /^(reviewers|intake)$/i.test(tail[0]))
+          || (tail.length === 1 && /^(reviewers|intake|installed)$/i.test(tail[0]))
           || (tail.length === 2 && /^artifacts$/i.test(tail[0])));
         const write = method === 'POST' && ((tail.length === 1 && /^(commands|packages|feedback|viewed)$/i.test(tail[0]))
           || (tail.length === 2 && /^(feedback\/attachments|handoff\/check)$/i.test(tail.join('/')))

@@ -9,8 +9,9 @@ import type { DesignEntry, DesignRun, DesignVersion } from '../../../../src/shar
 import { designActiveQuestionWays, designQuestions, designQuestionWays,
   type DesignQuestion, type DesignQuestionState, type DesignQuestionWay } from '../../../../src/shared/design-questions';
 import { designDimensions } from '../../../../src/shared/design-methods';
+import { feedbackDuration } from '../../../../src/shared/design-feedback';
 import { DesignAcceptanceAnimation, videoChapters } from './DesignAcceptanceAnimation';
-import { designArtifact, designDate, slotNames } from './design-ui';
+import { designArtifact, designDate, designPublisherLabel, slotNames } from './design-ui';
 import './design-question-view.css';
 
 const stateNames: Record<DesignQuestionState, string> = {
@@ -48,68 +49,94 @@ function QuestionProgress({ counts, total }: { counts: ReturnType<typeof countQu
   </div>;
 }
 
-function QuestionItem({ item, entry, openCompare, details }: {
-  item: DesignQuestion; entry: DesignEntry; openCompare: (screen: string, slot: string) => void;
+function QuestionItem({ item, entry, version, way, openCompare, details }: {
+  item: DesignQuestion; entry: DesignEntry; version: DesignVersion; way?: DesignQuestionWay;
+  openCompare: (screen: string, slot: string) => void;
   details?: (item: DesignQuestion) => ReactNode;
 }) {
   const [open, setOpen] = useState(false);
-  const response = item.result?.evidence.find(row => row.kind === 'trace' && row.text);
+  const result = item.result;
+  const response = result?.evidence.find(row => row.kind === 'trace' && row.text);
   const endpoint = item.path && /^(?:GET|POST|PATCH|PUT|DELETE|HEAD) \/\S/.test(item.path) ? item.path : undefined;
-  const submittedBy = item.result?.submittedBy;
-  const answerer = submittedBy === 'cds:program' ? 'CDS 自动' : [
+  const actors = [
     ...(entry.reviewers ?? []), ...entry.versions.map(version => version.publisher),
-  ].find(actor => actor.id === submittedBy)?.label ?? (submittedBy ? '答题人' : undefined);
-  const reviewer = (entry.reviewers ?? []).find(actor => actor.id === item.result?.judgedBy)?.label ?? '评审人';
-  const figure = (image: string, caption: string) => <figure>
-    <a href={designArtifact(entry.projectId, image)} target="_blank" rel="noreferrer">
-      <img src={designArtifact(entry.projectId, image)} alt={caption} loading="lazy" /></a><figcaption>{caption}</figcaption>
-  </figure>;
+    ...(entry.feedback ?? []).flatMap(thread => [thread.author, ...thread.replies.map(reply => reply.author)]),
+  ];
+  const displayName = (id?: string, label?: string) => id ? designPublisherLabel(label ?? actors.find(actor => actor.id === id)?.label) : undefined;
+  const answerer = result?.submittedBy === 'cds:program' ? 'CDS 自动' : displayName(result?.submittedBy, result?.submittedByLabel);
+  const reviewer = displayName(result?.judgedBy, result?.judgedByLabel);
+  const screen = version.screens.find(screen => screen.id === item.screenId);
+  const location = screen ? [...new Set([version.title, ...screen.name.split(/\s+[·›]\s+/)])] : [endpoint ?? version.title];
+  const artifact = item.image ? designArtifact(entry.projectId, item.image) : undefined;
+  const imageRecord = result?.evidence.find(row => row.kind === 'image' && row.url && row.marks?.length
+    && (!item.image || row.url.endsWith('/artifacts/' + item.image)))
+    ?? result?.evidence.find(row => row.kind === 'image' && row.url && !item.image);
+  const proof = artifact ?? (imageRecord?.url ? evidenceUrl(imageRecord.url) : undefined);
+  const marks = imageRecord?.marks;
+  const showPair = Boolean(item.reference || proof || item.wayId === 'compare');
+  const returned = item.state === 'returned' ? result?.events?.slice().reverse().find(event => event.type === 'return')?.note ?? item.actual : undefined;
+  const standard = item.wayId === 'compare'
+    ? '先查布局与可读性，发现缺陷就判没通过。布局通过且像素差超过 1% 时，由独立评审查看两张图并写明理由。'
+    : way?.pass ?? '把实际结果和预期逐项核对。';
+  const actual = item.state !== 'returned' && item.actual !== item.expect ? item.actual : undefined;
   return <li className="dc-row" data-check-item={item.id} data-state={item.state}>
     <button className="dc-row-head" type="button" aria-expanded={open} onClick={() => setOpen(value => !value)}>
       <QuestionStatus state={item.state} />
       <span className="dc-what"><strong>{item.title}</strong><small>
         {endpoint ? <span>{endpoint}</span> : item.slot ? <span>{slotNames[item.slot]}</span> : null}{' '}
-        {item.state === 'failed' && item.actual ? <em>看到的是 {item.actual}</em> : <span>{item.expect}</span>}
+        {returned ? <em>退回原因：{returned}</em> : !open && (item.state === 'failed' && actual
+          ? <em>看到的是 {actual}</em> : <span>{item.expect}</span>)}
       </small></span>
       <span className="dc-when">
         {item.result?.from && <b>沿用 V{item.result.from.version}</b>}
         {item.wrongVersion && <b data-wrong>V{item.wrongVersion} 错过</b>}
-        {item.result?.judgedAt ? <small>{reviewer} · {designDate(item.result.judgedAt)} 判题</small>
-          : answerer && <small>{answerer} · {designDate(item.result?.submittedAt)}</small>}
+        {answerer && item.state !== 'returned' && <small>{answerer} · {designDate(result?.submittedAt)} 答题</small>}
+        {reviewer && result?.judgedAt && <small>{reviewer} · {designDate(result.judgedAt)} 判题</small>}
       </span>
-      <span className="dc-shot" data-empty={!item.image && !response || undefined}>{item.image
-        ? <img src={designArtifact(entry.projectId, item.image)} alt="" loading="lazy" />
-        : <small>{endpoint ? response ? '有返回' : '没返回' : response ? '有记录' : '没截图'}</small>}</span>
+      <span className="dc-shot" data-empty={!proof && !response || undefined}>{!open && (proof
+        ? <img src={proof} alt="" referrerPolicy="no-referrer" loading="lazy" />
+        : <small>{endpoint ? response ? '有返回' : '没返回' : response ? '有记录' : '没截图'}</small>)}</span>
       <ChevronDown className="dc-flip" aria-hidden />
     </button>{open && <div className="dc-detail">
-      {(item.reference || item.image) && <div className="dc-pair">
-        {item.reference && figure(item.reference, '对照图')}
-        {item.image && figure(item.image, '真实页面')}
-      </div>}
-      <dl className="dc-facts">
-        {item.path && <><dt>怎么走</dt><dd>{item.path}</dd></>}
-        <dt>应该看到</dt><dd>{item.expect}</dd>
-        {item.type === 'image' && <><dt>和什么比</dt><dd>{comparisonNames[item.comparison ?? 'design']}
-          {!item.result?.versus && (item.comparison === 'last' ? ' · 核对这一屏是否受本轮改动影响' : ' · 按本版画面验收')}</dd></>}
-        {item.actual && <><dt>实际看到</dt><dd>{item.actual}</dd></>}
-      </dl>
-      {item.steps && item.steps.length > 0 && <ol className="dc-question-steps">{item.steps.map((step, index) =>
-        <li key={index}>{step.action}<small>应该看到 {step.expected}</small></li>)}</ol>}
-      {item.state === 'failed' && !!item.result?.assertions.length && <ul className="dc-question-steps" aria-label="未通过的检查">
-        {item.result.assertions.filter(row => row.passed === false).map(row => <li key={row.id} data-state="failed">{row.actual}</li>)}</ul>}
-      {Boolean(item.result?.events?.length) && <ol className="dc-question-steps" aria-label="判题和退回记录">
-        {item.result?.events?.map((event, index) => <li key={event.at + index}>{event.note}<small>{designDate(event.at)}</small></li>)}
-      </ol>}
-      {item.result?.evidence.filter(row => row.url && row.kind === 'image' && row.marks?.length).map((row, index) =>
-        <figure key={index} className="dc-marked-proof"><div>
-          <a href={evidenceUrl(row.url!)} target="_blank" rel="noreferrer"><img src={evidenceUrl(row.url!)}
-            alt={row.caption} referrerPolicy="no-referrer" loading="lazy" /></a>
-          {row.marks?.map(({ x, y, w, h }, mark) => <i aria-hidden key={mark}
+      {showPair && <div className="dc-pair" data-viewport={item.slot?.split('-')[0]}>
+        <figure>{item.reference ? <a href={designArtifact(entry.projectId, item.reference)} target="_blank" rel="noreferrer">
+          <img src={designArtifact(entry.projectId, item.reference)} alt="对照图" loading="lazy" /></a>
+          : <span className="dc-nothing">还没拍</span>}
+          <figcaption>{item.wayId === 'compare' ? comparisonNames[item.comparison ?? 'design'] : '设计稿'}</figcaption>
+        </figure>
+        <figure>{proof ? <a href={proof} target="_blank" rel="noreferrer">
+          <img src={proof} alt="真实页面" referrerPolicy="no-referrer" loading="lazy" />
+          {marks?.map(({ x, y, w, h }, index) => <i aria-hidden className="dc-ring" key={index}
             style={{ left: x * 100 + '%', top: y * 100 + '%', width: w * 100 + '%', height: h * 100 + '%' }} />)}
-        </div><figcaption>{row.caption}</figcaption></figure>)}
-      {item.wayId === 'compare' && (!item.comparison || item.comparison === 'design') && item.screenId && item.slot && <button type="button" className="ep-link"
-        onClick={() => openCompare(item.screenId!, item.slot!)}>查看两张图</button>}
-      {details?.(item)}
+        </a> : <span className="dc-nothing">还没拍</span>}
+          <figcaption>真实页面{marks?.length ? ' · 圈出的是要看的地方' : ''}</figcaption>
+        </figure>
+        {item.wayId === 'compare' && (item.comparison ?? 'design') === 'design' && item.screenId && item.slot && <button
+          type="button" className="ep-link" onClick={() => openCompare(item.screenId!, item.slot!)}>打开对照画布</button>}
+      </div>}
+      <div className="dc-detail-info">
+        {item.wayId !== 'mece' && <p className="dc-path" aria-label="怎么走">{location.map((name, index) =>
+          <span key={name}>{index > 0 && <ChevronRight aria-hidden />}{name}</span>)}</p>}
+        {item.steps?.length ? <ol className="dc-question-steps">{item.steps.map((step, index) =>
+          <li key={index}>{step.action}<small>应该看到 {step.expected}</small></li>)}</ol> : null}
+        <dl className="dc-facts">
+          {!item.steps?.length && <><dt>应该看到</dt><dd>{item.expect}</dd></>}
+          {actual && <><dt>{result?.judgeNote ? '判题理由' : '实际看到'}</dt><dd>{actual}</dd></>}
+          <dt>怎么判</dt><dd>{standard}</dd>
+        </dl>
+        {item.state === 'failed' && result?.assertions.some(row => row.passed === false && row.actual !== actual) &&
+          <ul className="dc-question-steps" aria-label="未通过的检查">
+            {result.assertions.filter(row => row.passed === false && row.actual !== actual)
+              .map(row => <li key={row.id} data-state="failed">{row.actual}</li>)}</ul>}
+        {Boolean(result?.events?.some(event => event.note !== returned && event.note !== actual)) &&
+          <ol className="dc-question-steps" aria-label="判题和退回记录">
+            {result?.events?.filter(event => event.note !== returned && event.note !== actual).map((event, index) =>
+              <li key={event.at + index}>{event.note}<small>{designDate(event.at)}</small></li>)}
+          </ol>}
+        {result?.evidence.filter(row => row.url && row.kind !== 'image').map((row, index) =>
+          <a key={index} className="ep-link" href={evidenceUrl(row.url!)} target="_blank" rel="noreferrer">{row.caption}</a>)}
+        {details?.(item)}
+      </div>
     </div>}
   </li>;
 }
@@ -123,8 +150,6 @@ function RoundProgress({ entry, task, run, items }: {
   const activity = [run.createdAt, ...items.flatMap(item => [item.result?.submittedAt, item.result?.judgedAt, item.result?.events?.at(-1)?.at])]
     .filter((at): at is string => Boolean(at)).sort().at(-1) ?? run.createdAt;
   const elapsed = Math.max(0, Date.now() - Date.parse(activity));
-  const hours = Math.floor(elapsed / 3_600_000);
-  const minutes = Math.floor(elapsed % 3_600_000 / 60_000);
   const rows = [
     { id: 'ask', name: '出题', detail: counts.returned ? `${counts.returned} 题被退回` : `${items.length} 题，已锁定`,
       owner: counts.returned ? task?.startedByLabel ?? '出题方' : '', limit: 48, done: !counts.returned },
@@ -138,9 +163,9 @@ function RoundProgress({ entry, task, run, items }: {
   return <ol className="dc-steps" aria-label="走到哪一步">{rows.map((row, index) => <li key={row.id} data-step={row.id}
     data-done={row.done || undefined} data-turn={Boolean(row.owner) || undefined}>
     <b>{row.done ? <Check aria-label="做完" /> : index + 1}</b><span><strong>{row.name}</strong><small>{row.detail}</small>
-      {row.owner && <small className="dc-turn">轮到 {row.owner} · {hours >= row.limit && elapsed > row.limit * 3_600_000
-        ? <em>超时 {hours - row.limit} 小时 {minutes} 分</em>
-        : `已 ${hours} 小时 ${minutes} 分，限 ${row.limit === 48 ? '2 天' : row.limit + ' 小时'}`}</small>}</span>
+      {row.owner && <small className="dc-turn">轮到 {row.owner} · {elapsed > row.limit * 3_600_000
+        ? <em>超时 {feedbackDuration(elapsed - row.limit * 3_600_000)}</em>
+        : `已 ${feedbackDuration(elapsed)}，限 ${feedbackDuration(row.limit * 3_600_000)}`}</small>}</span>
   </li>)}</ol>;
 }
 
@@ -152,15 +177,14 @@ export function DesignQuestionActions({ item, actorId, canReview, canWrite, allo
   const [note, setNote] = useState('');
   const [returning, setReturning] = useState(false);
   const [switching, setSwitching] = useState(false);
-  const canJudge = canReview && item.state === 'judging' && item.result?.submittedBy !== actorId;
+  const canJudge = canReview && item.state === 'judging' && item.result?.submittedBy !== actorId
+    && (!item.result?.comparisonReview || item.result.comparisonReview.capturedBy !== actorId);
   const canReask = canWrite && allowReask && item.state === 'returned';
   const perform = async (command: string, fields: Record<string, unknown>) => {
     if (await send(command, { ...fields, itemId: item.id })) { setNote(''); setReturning(false); setSwitching(false); }
   };
   if (!canWrite && !canJudge) return null;
   return <div className="dc-answer-actions">
-    {item.result?.evidence.filter(row => row.url).map((row, index) =>
-      <a key={index} className="ep-link" href={evidenceUrl(row.url!)} target="_blank" rel="noreferrer">{row.caption}</a>)}
     {item.type === 'image' && canWrite && item.state !== 'returned'
       && (item.comparisons?.length || item.comparison === 'last') ? <div className="dc-versus">
       <button type="button" className="ep-link" data-action="versus-change" aria-expanded={switching}
@@ -170,28 +194,31 @@ export function DesignQuestionActions({ item, actorId, canReview, canWrite, allo
         {(['design', ...new Set([...(item.comparisons ?? []), ...(item.comparison === 'last' ? ['last'] : [])])] as AcceptanceComparison[])
           .map(source => <option key={source} value={source}>{comparisonNames[source]}</option>)}
       </select>}</div> : null}
-    {(canJudge || canReask || returning) && <label>
-      {returning ? '退回原因' : canReask ? '重新答题说明' : '判题理由'}
-      <textarea value={note} rows={3} maxLength={2000} onChange={event => setNote(event.target.value)} />
-    </label>}
-    <div className="dc-act">
+    <div className="dc-judge" data-form={canJudge || canReask || returning || undefined}>
+      {(canJudge || canReask || returning) && <label>
+        {returning ? '退回原因' : canReask ? '重新答题说明' : '判题理由'}
+        <textarea value={note} rows={2} maxLength={2000} placeholder="写明看到了什么和这样判的原因" onChange={event => setNote(event.target.value)} />
+      </label>}
+      <div className="dc-act">
       {returning ? <button type="button" className="ep-button" disabled={busy || !note.trim()}
         onClick={() => void perform('acceptance.return', { reason: note.trim() })}>确认退回</button> : canReask
         ? <button type="button" className="ep-button" data-action="reask" disabled={busy || !note.trim()}
           onClick={() => void perform('acceptance.reask', { note: note.trim() })}>重新答</button> : canJudge ? <>
-          <button type="button" className="ep-button" disabled={busy || !note.trim()}
+          <button type="button" className="ep-button" data-action="judge-fail" disabled={busy || !note.trim()}
             onClick={() => void perform('acceptance.judge', { actual: note.trim(), state: 'failed' })}>没通过</button>
           <button type="button" className="ep-button ep-button--primary" data-action="judge-pass" disabled={busy || !note.trim()}
-            onClick={() => void perform('acceptance.judge', { actual: note.trim(), state: 'passed' })}>通过</button>
+            onClick={() => void perform('acceptance.judge', { actual: note.trim(), state: 'passed' })}>{item.result?.comparisonReview ? '接受差异' : '通过'}</button>
         </> : null}
       {canWrite && item.state !== 'returned' && <button type="button" className="ep-link"
         onClick={() => { setReturning(value => !value); setNote(''); }}>{returning ? '取消' : '题目有问题'}</button>}
+      </div>
     </div>
   </div>;
 }
 
-function QuestionGroup({ name, hint, items, limit, entry, openCompare, details, onOpenWay }: {
-  name: string; hint?: string; items: DesignQuestion[]; limit: number; entry: DesignEntry; onOpenWay?: () => void;
+function QuestionGroup({ name, hint, items, limit, entry, version, methods, openCompare, details, onOpenWay }: {
+  name: string; hint?: string; items: DesignQuestion[]; limit: number; entry: DesignEntry;
+  version: DesignVersion; methods: DesignQuestionWay[]; onOpenWay?: () => void;
   openCompare: (screen: string, slot: string) => void; details?: (item: DesignQuestion) => ReactNode;
 }) {
   const [expanded, setExpanded] = useState(false);
@@ -201,7 +228,8 @@ function QuestionGroup({ name, hint, items, limit, entry, openCompare, details, 
     <QuestionProgress counts={counts} total={items.length} />{onOpenWay && <button type="button" className="ep-link" data-action="open-kind"
       onClick={onOpenWay}>怎么考的<ChevronRight aria-hidden /></button>}</header>
     <ul className="dc-list">{items.slice(0, expanded ? undefined : limit).map(item =>
-      <QuestionItem key={item.id} item={item} entry={entry} openCompare={openCompare} details={details} />)}</ul>
+      <QuestionItem key={item.id} item={item} entry={entry} version={version} way={methods.find(way => way.id === item.wayId)}
+        openCompare={openCompare} details={details} />)}</ul>
     {items.length > limit && <button type="button" className="ep-link dc-more" aria-expanded={expanded}
       onClick={() => setExpanded(value => !value)}>{expanded ? '收起' : '再看 ' + (items.length - limit) + ' 题'}<ChevronDown aria-hidden /></button>}
   </section>;
@@ -274,6 +302,7 @@ export function DesignQuestionView({ entry, version, run, lockedQuestions, locke
   const setAdding = onOpenAdd ?? openLocalAdd;
   const [scope, changeScope] = useState<'all' | 'changed'>('changed');
   const [copied, setCopied] = useState(false);
+  const [nextMethod, setNextMethod] = useState<{ taskId: string; name: string }>();
   const select = (id: string) => { setFilter('all'); changeMethod(id); };
   const toggleGuide = () => {
     setGuideOpen(!guideOpen);
@@ -333,6 +362,7 @@ export function DesignQuestionView({ entry, version, run, lockedQuestions, locke
       {onEnable && <button className="ep-link dc-add-way" type="button" data-action="add-way" onClick={() => setAdding(true)}>
         <Plus aria-hidden />加验收方式</button>}
     </div>
+    {round && nextMethod?.taskId === round.id && <p role="status" className="dc-note">下一轮开始考「{nextMethod.name}」。</p>}
     <div className="dc-panel" id="dw-ac-method-panel" role="tabpanel" aria-labelledby={'dw-ac-tab-' + panel}>
       {children ?? (method ? <div className="dc" data-page={method.id}>
         <section className="dc-why" data-kind={method.id}>
@@ -355,7 +385,7 @@ export function DesignQuestionView({ entry, version, run, lockedQuestions, locke
           ? <button type="button" className="ep-button ep-button--primary" data-action="test-add" onClick={() => onAddQuestion(method.id)}><Plus aria-hidden />加一题</button>
           : <small className="dc-made">题从哪来：{method.make}</small>}</div>
         {groups.map(group => <QuestionGroup key={panel + group.id + filter} {...group} limit={byScreen ? 4 : 30}
-          entry={entry} openCompare={openCompare} details={questionDetails} />)}
+          entry={entry} version={version} methods={methods} openCompare={openCompare} details={questionDetails} />)}
         {!visible.length && <p className="dc-empty">当前筛选没有题。</p>}
       </div> : !run ? <section className="dc dc-choose" data-design-panel="round" data-scope={suggested ? 'changed' : 'all'}>
         <header><h3>V{version.version} 还没考，这一轮答 {suggested ? suggested.total - suggested.proposedReuse : planned} 题</h3>
@@ -400,7 +430,8 @@ export function DesignQuestionView({ entry, version, run, lockedQuestions, locke
         <div className="dc-tools">{filterButtons}<div className="dc-by" role="group" aria-label="分组">{groupings.map(([id, label]) =>
           <button type="button" key={id} data-by={id === 'way' ? 'kind' : id} aria-pressed={groupBy === id} onClick={() => setGroupBy(id)}>{label}</button>)}</div></div>
         {groups.map(group => <QuestionGroup key={groupBy + group.id + filter} {...group} limit={4}
-          entry={entry} openCompare={openCompare} details={questionDetails} onOpenWay={groupBy === 'way' ? () => select(group.id) : undefined} />)}
+          entry={entry} version={version} methods={methods} openCompare={openCompare} details={questionDetails}
+          onOpenWay={groupBy === 'way' ? () => select(group.id) : undefined} />)}
         {!visible.length && <p className="dc-empty">当前筛选没有题。</p>}
         {round?.summary.gate === 'pass' && onEnable && available.length > 0 && <p className="dc-more-strict">还可以复查更多方面。{' '}
           <button type="button" className="ep-link" onClick={() => setAdding(true)}>加验收方式</button></p>}
@@ -416,10 +447,18 @@ export function DesignQuestionView({ entry, version, run, lockedQuestions, locke
     </div>
     {adding && onEnable && <Dialog open onOpenChange={setAdding}><DialogContent className="dw-modal dw-surface dc-ways-dialog" data-design-panel="add-way">
       <DialogTitle>加验收方式</DialogTitle><DialogDescription>{round ? '这一轮已锁题，方式变更会在新一轮生效。' : '选择这一版还想考的内容。'}</DialogDescription>
-      <ul className="dc-plan">{available.map(way => <li key={way.id}><strong>{way.name}</strong><span>{way.ask}<br /><small>{way.who} · 增加 {
-        way.questionCount ?? designQuestions(entry, version, undefined, way.id).length} 题</small></span>
-        <button type="button" className="ep-button" disabled={busy}
-          onClick={async () => { if (await onEnable(way.id)) { setAdding(false); if (!round) select(way.id); } }}>加上</button></li>)}</ul>
+      <ul className="dc-plan">{available.map(way => {
+        const count = way.questionCount ?? designQuestions(entry, version, undefined, way.id).length;
+        return <li key={way.id}><strong>{way.name}</strong><span>{way.ask}<br />
+          <small>{way.who} · {count > 0 ? `增加 ${count} 题` : '加上后由技能出题'}</small></span>
+          <button type="button" className="ep-button" disabled={busy} onClick={async () => {
+            if (!await onEnable(way.id)) return;
+            setAdding(false);
+            if (round) setNextMethod({ taskId: round.id, name: way.name });
+            else select(way.id);
+          }}>加上</button>
+        </li>;
+      })}</ul>
       {available.length === 0 && <p className="dc-empty">所有的验收方式都用上了。</p>}
       <Link className="ep-link" to={designWayLibraryPath(entry.projectId)}>看全部验收方式和题型</Link>
     </DialogContent></Dialog>}

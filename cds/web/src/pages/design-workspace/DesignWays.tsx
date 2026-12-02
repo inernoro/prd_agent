@@ -12,10 +12,10 @@ const onNames: Record<DesignQuestionWay['on'], string> = { default: '每份稿�
 const current = (entry: DesignEntry) => entry.versions.at(-1)!;
 
 const baseJudgeTypes = [
-  { id: 'equal', name: '相等', hand: '与预期相同格式的实际值', judge: 'CDS 比对', example: '状态等于 ready' },
-  { id: 'number', name: '数值', hand: '实测数值', judge: 'CDS 检查范围', example: '加载耗时不超过 3000 毫秒' },
-  { id: 'image', name: '对图', hand: '同数据和同视口的程序截图', judge: 'CDS 测量差异', example: '两图差异不超过 1%' },
-  { id: 'review', name: '评判', hand: '本次部署截图和圈注', judge: '独立评审人判定并写理由', example: '说明布局是否易读' },
+  { id: 'equal', name: '相等', hand: '看到的字，或者返回的内容', judge: 'CDS 自动：和预期一样就通过', example: '点「移除」，应该看到「7 天内可以恢复」' },
+  { id: 'number', name: '数值', hand: '一个数', judge: 'CDS 自动：在范围里就通过，也能和上一版比', example: '打开要 1.2 秒，不超过 3 秒' },
+  { id: 'image', name: '两图对比', hand: '真实页面的截图', judge: 'CDS 先查布局。通过布局检查后，1% 以内自动通过，超过 1% 由独立评审判题', example: '按钮被裁切，即使只差 0.1% 也没通过' },
+  { id: 'review', name: '评判', hand: '圈好位置的截图', judge: '另一个人或智能体：写一句看到了什么，再判。答题的人不能判自己', example: '圈出确认框，判「写清了项目转给谁」' },
 ];
 function Say({ text, label }: { text: string; label: string }) {
   const [status, setStatus] = useState('idle');
@@ -31,7 +31,7 @@ export function DesignWays({ workspace, way: opened, types: showTypes, canWrite,
   const ways = [...new Map(catalogue.slice().sort((left, right) => left.version - right.version).map(way => [way.id, way])).values()];
   const types: Array<{ id: string; name: string; hand: string; judge: string; example: string; skill?: string; owner?: string }> = [
     ...baseJudgeTypes, ...(workspace.judgeTypes ?? []).map(type => ({
-      id: type.id, name: type.name, hand: type.description, skill: type.skill, owner: type.owner,
+      id: type.id, name: type.name, hand: type.description ?? '', skill: type.skill, owner: type.owner,
       judge: baseJudgeTypes.find(row => row.id === type.evidence)?.judge ?? '', example: baseJudgeTypes.find(row => row.id === type.evidence)?.example ?? '',
     })),
   ];
@@ -43,7 +43,11 @@ export function DesignWays({ workspace, way: opened, types: showTypes, canWrite,
       {canWrite && <button type="button" className="ep-button ep-button--primary" data-action="way-new" onClick={() => setCreating(true)}><Plus />{showTypes ? '新题型' : '新验收方式'}</button>}</div>
     {showTypes ? <><p className="dy-lead">题型定一道题怎么判、要交什么。CDS 自带四种；不够用时，技能也能提供一种。</p>
       <ul className="dy-types">{types.map(type => <li key={type.id} data-type={type.id}><header><strong>{type.name}</strong><small>{type.skill ? <>技能提供 <code>{type.skill}</code></> : 'CDS 自带'}</small></header>
-        <dl><dt>交什么</dt><dd>{type.hand}</dd><dt>谁判</dt><dd>{type.judge}</dd><dt>例子</dt><dd>{type.example}</dd><dt>用在</dt><dd>{ways.filter(way => way.types.includes(type.id)).map(way => way.name).join('、') || '还没有用上'}</dd>{type.owner && <><dt>谁维护</dt><dd>{type.owner}</dd></>}</dl></li>)}</ul></>
+        <dl>{type.hand.trim() && <><dt>交什么</dt><dd>{type.hand}</dd></>}
+          {type.judge.trim() && <><dt>谁判</dt><dd>{type.judge}</dd></>}
+          {type.example.trim() && <><dt>例子</dt><dd>{type.example}</dd></>}
+          <dt>用在</dt><dd>{ways.filter(way => way.types.includes(type.id)).map(way => way.name).join('、') || '还没有用上'}</dd>
+          {type.owner && <><dt>谁维护</dt><dd>{type.owner}</dd></>}</dl></li>)}</ul></>
       : <><p className="dy-lead">一种验收方式写清：考什么、题从哪来、怎么判、用哪些技能。设计师不用管这里，常用的已经带在每份稿件上。</p>
       <ul className="dy-list">{ways.map(way => { const open = way.id === opened, used = uses(way.id); return <li key={way.id} data-way={way.id} data-open={open || undefined}>
         <button type="button" className="dy-row" aria-expanded={open} onClick={() => onChange({ way: open ? '' : way.id })}><span className="dy-name"><strong>{way.name}</strong><small>{way.ask}</small></span><span>{way.types.map(typeName).join('、')}</span><span data-on={way.on}>{onNames[way.on]}</span><span>{way.owner} · v{way.version}</span><span>{used.length} 份稿件在用</span><ChevronDown aria-hidden className="dc-flip" /></button>

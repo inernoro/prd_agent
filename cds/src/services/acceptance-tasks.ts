@@ -303,6 +303,9 @@ export class AcceptanceTaskService {
   }
   listTasks(projectId: string): AcceptanceTask[] { return this.authority.committed.tasks.filter((t) => t.projectId === projectId).map((t) => this.publicTask(t)); }
   getTask(id: string): AcceptanceTask { return this.publicTask(this.task(this.authority.committed, id)); }
+  designTaskProject(id: string): string | undefined {
+    return this.authority.committed.tasks.find(task => task.id === id && task.designId)?.projectId;
+  }
   designWrongQuestions(projectId: string, designId: string, runTasks: Set<string>) {
     const wrong = new Map<string, number>();
     for (const task of this.authority.committed.tasks) {
@@ -438,7 +441,7 @@ export class AcceptanceTaskService {
   async release(id: string, token: unknown, actorId?: string): Promise<AcceptanceTask> {
     return this.mutate((slice) => { const t = this.task(slice, id); this.requireLease(t, token, actorId); delete t.lease; delete t.leaseTokenHash; delete t.leaseActorId; t.status = 'pending'; t.updatedAt = this.now().toISOString(); return this.publicTask(t); });
   }
-  async submit(id: string, caseId: string, token: unknown, value: unknown, actorId?: string): Promise<AcceptanceTask> {
+  async submit(id: string, caseId: string, token: unknown, value: unknown, actorId?: string, actorLabel?: string): Promise<AcceptanceTask> {
     return this.mutate((slice) => {
       const t = this.task(slice, id); this.requireLease(t, token);
       if (t.designId && (!actorId || actorId !== t.leaseActorId)) reject('actor_mismatch', '请使用领取本轮的答题身份', 403);
@@ -448,7 +451,7 @@ export class AcceptanceTaskService {
       const previous = ownResult(t.results, caseId);
       const existing = Object.values(t.results).flatMap((r) => r.attempts.map((attempt) => ({ caseId: r.caseId, attempt }))).find((r) => r.attempt.submissionId === submission.submissionId);
       if (existing) {
-        const { submittedAt: _time, submittedBy, ...original } = existing.attempt;
+        const { submittedAt: _time, submittedBy, submittedByLabel: _label, ...original } = existing.attempt;
         if (existing.caseId !== caseId || (t.designId && submittedBy !== actorId)
           || JSON.stringify(original) !== JSON.stringify(submission)) reject('submission_conflict', '此提交编号已用于不同结果，请勿覆盖历史', 409);
         return this.publicTask(t);
@@ -458,7 +461,8 @@ export class AcceptanceTaskService {
         reject('question_locked', '题目正在等待判题或退回处理', 409);
       }
       if (!t.designId && previous && (failedAttempts >= 2 || previous.status === 'pass')) reject('retry_exhausted', '每条失败最多重试一次，通过结果不能改写', 409);
-      const attempt = { ...submission, submittedAt: this.now().toISOString(), ...(t.designId ? { submittedBy: actorId } : {}) };
+      const attempt = { ...submission, submittedAt: this.now().toISOString(),
+        ...(t.designId ? { submittedBy: actorId, submittedByLabel: actorLabel ?? t.lease?.agentName } : {}) };
       const attempts = [...(previous?.attempts ?? []), attempt];
       t.results[caseId] = { ...attempt, caseId, attempts, events: previous?.events,
         flaky: !t.designId && failedAttempts > 0 && attempt.status === 'pass' };
@@ -485,9 +489,14 @@ export class AcceptanceTaskService {
         const prior = source && source.projectId === task.projectId && source.designId === task.designId
           && item.wayId === 'human' ? ownResult(source.results, item.caseId) : undefined;
         const reviewed = prior?.status === 'pass' && prior.judgedBy && prior.judgedBy !== prior.submittedBy && prior.judgedAt ? prior : undefined;
+        const comparisonReview = answer.comparisonReview;
+        const reviewable = comparisonReview && item.wayId === 'compare' && item.assertions.length === 1
+          && item.assertions[0].type === 'image' && Boolean(comparisonReview.capturedBy)
+          && answer.evidence.some(evidence => evidence.kind === 'image' && evidence.url && evidence.commit === commit);
         if (answer.assertions.length !== item.assertions.length || ids.size !== item.assertions.length
           || item.assertions.some(assertion => !ids.has(assertion.id) || (assertion.scoring ?? assertion.type) === 'review' && !reviewed)
-          || answer.assertions.some(assertion => typeof assertion.passed !== 'boolean')
+          || (comparisonReview ? !reviewable || answer.assertions.some(assertion => assertion.passed !== undefined)
+            : answer.assertions.some(assertion => typeof assertion.passed !== 'boolean'))
           || answer.evidence.some(evidence => evidence.commit !== commit)
           || item.assertions.some(assertion => !answer.evidence.some(evidence => evidence.assertionId === assertion.id))) {
           reject('incomplete_evidence', '程序结果必须覆盖每个锁定断言并附本次部署的证据');
@@ -495,10 +504,11 @@ export class AcceptanceTaskService {
         const submissionId = 'program-' + createHash('sha256')
           .update(JSON.stringify([item.caseId, answer.sourceId, previous?.events?.at(-1)])).digest('hex');
         const attempt = { submissionId, actual: answer.assertions.map(assertion => assertion.actual).join(' · '),
-          status: answer.assertions.every(assertion => assertion.passed) ? 'pass' as const : 'fail' as const,
+          status: comparisonReview ? 'judging' as const : answer.assertions.every(assertion => assertion.passed) ? 'pass' as const : 'fail' as const,
           assertions: answer.assertions, evidence: answer.evidence, cleanup: { status: 'not-required' as const, details: '' },
-          submittedBy: 'cds:program', submittedAt: at,
-          ...(reviewed ? { judgedBy: reviewed.judgedBy, judgedAt: reviewed.judgedAt, judgeNote: reviewed.judgeNote } : {}) };
+          submittedBy: 'cds:program', submittedByLabel: 'CDS 自动', submittedAt: at,
+          ...(comparisonReview ? { comparisonReview } : {}),
+          ...(reviewed ? { judgedBy: reviewed.judgedBy, judgedByLabel: reviewed.judgedByLabel, judgedAt: reviewed.judgedAt, judgeNote: reviewed.judgeNote } : {}) };
         task.results[item.caseId] = { ...attempt, attempts: [...(previous?.attempts ?? []), attempt], caseId: item.caseId,
           flaky: false, events: previous?.events, versus: previous?.versus, ...(answer.from && attempt.status === 'pass' ? { from: answer.from } : {}) };
         if (answer.from && attempt.status === 'pass') task.carried = { ...task.carried, [item.caseId]: answer.from };
@@ -557,16 +567,19 @@ export class AcceptanceTaskService {
     });
   }
 
-  async judgeDesignCase(id: string, caseId: string, actorId: string, state: 'pass' | 'fail', note: unknown, requestId?: string) {
+  async judgeDesignCase(id: string, caseId: string, actorId: string, state: 'pass' | 'fail', note: unknown, requestId?: string, actorLabel?: string) {
     const explanation = text(note, '判题理由', false, 2_000);
     if (state !== 'pass' && state !== 'fail') reject('invalid_result', '请选择通过或没通过');
     return this.editDesignResult(id, caseId, actorId, (_task, item, previous, at) => {
       if (previous?.status !== 'judging' || !previous.evidence.length) return reject('evidence_missing', '请先取得这题的证据', 409);
-      if (!previous.submittedBy || previous.submittedBy === actorId) return reject('self_review', '请由不同身份判题', 403);
-      const assertions = previous.assertions.map(assertion => item.assertions.some(row => row.id === assertion.id && (row.scoring ?? row.type) === 'review')
-        ? { ...assertion, passed: state === 'pass', actual: explanation } : assertion);
+      if (!previous.submittedBy || previous.submittedBy === actorId || previous.comparisonReview?.capturedBy === actorId) {
+        return reject('self_review', '请由另一位评审人判题', 403);
+      }
+      const assertions = previous.assertions.map(assertion => previous.comparisonReview
+        || item.assertions.some(row => row.id === assertion.id && (row.scoring ?? row.type) === 'review')
+        ? { ...assertion, passed: state === 'pass', actual: previous.comparisonReview ? assertion.actual : explanation } : assertion);
       return { ...previous, assertions, status: assertions.every(row => row.passed) ? 'pass' : 'fail',
-        judgedBy: actorId, judgedAt: at, judgeNote: explanation,
+        judgedBy: actorId, judgedByLabel: actorLabel, judgedAt: at, judgeNote: explanation,
         events: [...(previous.events ?? []), { type: 'judge', by: actorId, at, note: (state === 'pass' ? '通过。' : '没通过。') + explanation }] };
     }, requestId);
   }

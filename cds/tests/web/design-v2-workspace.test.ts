@@ -1097,14 +1097,18 @@ describe('已发布的演示、评论和交付布局', () => {
       const measure = () => page.locator('.dw-workspace--log').evaluate(workspace => {
         const box = (selector: string) => workspace.querySelector(selector)!.getBoundingClientRect();
         const panel = workspace.querySelector('.dr-delivery')!;
+        const activeTab = workspace.querySelector<HTMLElement>('.dw-tab[aria-current=true]')!;
         return { height: box('.dw-head--draft').height, actions: box('.dw-draft-bar').height,
           tabs: box('.dw-draft-tabbar').height, scrolls: panel.scrollHeight > panel.clientHeight,
+          gap: box('.dr-views').top - box('.dw-head--draft').bottom, underline: getComputedStyle(activeTab).borderBottomWidth,
           overflow: document.documentElement.scrollWidth - innerWidth };
       });
       const mobile = await measure();
       expect(mobile.scrolls).toBe(true);
       expect(mobile.overflow).toBe(0);
-      expect(mobile.height).toBeLessThan(mobile.actions + mobile.tabs);
+      expect(mobile.height).toBe(mobile.actions + mobile.tabs + 1);
+      expect(mobile.underline).toBe('2px');
+      expect(mobile.gap).toBe(10);
       const draftTabs = await page.getByRole('navigation', { name: '稿件标签' }).getByRole('button').all();
       expect(draftTabs).toHaveLength(3);
       for (const tab of draftTabs) await tab.click({ trial: true, timeout: 1_500 });
@@ -2491,6 +2495,8 @@ describe('工程规划与设计 V2 前端回归', () => {
 
       await list.locator('summary').click();
       await list.getByRole('button', { name: new RegExp(closed.title) }).click();
+      await detail.locator('[data-item="ask"]').getByText(closed.body, { exact: true }).waitFor();
+      await detail.getByRole('heading', { name: /怎么算解决/ }).waitFor();
       await detail.getByText(closed.decisions[0].body, { exact: true }).waitFor();
       expect(views.some(view => view.kind === 'design' && view.feedbackAt)).toBe(true);
 
@@ -2525,7 +2531,8 @@ describe('工程规划与设计 V2 前端回归', () => {
       expect(await ready.count()).toBe(1);
       expect(await ready.locator('.dw-fl-msg').count()).toBe(6);
       const authors = ready.locator('.dw-fl-head .dw-fl-who');
-      expect(await authors.locator('em').allTextContents()).toEqual(['实现智能体']);
+      expect(await authors.locator('em').count()).toBe(0);
+      expect(await ready.locator('.dw-fl-who[data-kind=impl-agent] b').count()).toBe(1);
       const issue = ready.getByText('不好读 · 全文有 6 处代码、路径、哈希或链接，超过 4 处或每百字 1 处；细节放进依据附件或稿件文件', { exact: true });
       expect(await issue.getAttribute('title')).toContain('超过 4 处或每百字 1 处；细节放进依据附件或稿件文件');
       expect(commands).toHaveLength(0);
