@@ -32,6 +32,8 @@ import { SELF_CHECK_PATH } from './self-check-path.js';
 import type { SchedulerService, PreviewActivityStatus } from './scheduler.js';
 import type { ServerEventLogSink } from './server-event-log-store.js';
 import type { HttpLogSink } from './http-log-store.js';
+import type { DeploymentRun } from '../types.js';
+import { ARTIFACT_STALL_ALARM_MS, ARTIFACT_STALL_FAILURE, ARTIFACT_STALL_STOP_MS, artifactVerificationStalledSince } from './artifact-verification-stall.js';
 
 export { SELF_CHECK_PATH };
 
@@ -105,7 +107,8 @@ export async function readSelfCheckRuntimeStatus(
 
 export interface SelfCheckDeps {
   now: () => number;
-  deploymentRuns: () => ReadonlyArray<{ status: string; startedAt: string; finishedAt?: string; heartbeatAt?: string; updatedAt?: string }>;
+  deploymentRuns: () => ReadonlyArray<{ status: string; startedAt: string; finishedAt?: string; heartbeatAt?: string; updatedAt?: string }
+    & Partial<Pick<DeploymentRun, 'phase' | 'events' | 'failure'>>>;
   unresolvedWebhookDispatches: () => number;
   webhookDeliveries: (limit: number) => ReadonlyArray<{ receivedAt: string; signatureValid: boolean; dispatchAction: string }>;
   buildGate: () => { active: number; queued: number; max: number; waiters: ReadonlyArray<{ enqueuedAt: string }> };
@@ -321,6 +324,23 @@ export async function buildSelfCheck(deps: SelfCheckDeps): Promise<SelfCheckDoc>
         : `${stuck.size} 个部署卡住：${tooOld.length} 个在途超过 45 分钟，${heartbeatDead.length} 个心跳停了超过 10 分钟（多半是 CDS 重启把它们打断了，状态没收尸）`,
     },
     { name: 'CDS · 部署卡住', publicName: '部署任务进度', op: 'eq', value: 0, failuresToAlarm: 1, severity: 'P0' },
+    time,
+  ));
+  let artifactStalls = 0, recentArtifactStallStops = 0;
+  for (const run of runs) {
+    const since = artifactVerificationStalledSince(run);
+    if (since !== undefined && now - since >= ARTIFACT_STALL_ALARM_MS) artifactStalls++;
+    if (run.failure?.code === ARTIFACT_STALL_FAILURE && run.finishedAt && now - Date.parse(run.finishedAt) < ARTIFACT_STALL_STOP_MS) {
+      recentArtifactStallStops++;
+    }
+  }
+  const affectedArtifacts = artifactStalls + recentArtifactStallStops;
+  checks.push(monitored(
+    { componentId: 'deploy.artifact-verification-stalled', componentType: 'deploy', observedValue: affectedArtifacts, observedUnit: 'count',
+      status: affectedArtifacts ? 'fail' : 'pass',
+      output: `${artifactStalls} 个部署的镜像核验持续无进展，最近已结束 ${recentArtifactStallStops} 个超时等待`,
+      publicMessage: affectedArtifacts ? '镜像核验持续无进展，请在 CDS 系统事件查看卡住的服务与耗时。' : undefined },
+    { name: 'CDS · 镜像核验停滞', publicName: '镜像核验进度', op: 'eq', value: 0, failuresToAlarm: 1, severity: 'P1', intervalSeconds: 60 },
     time,
   ));
 

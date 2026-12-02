@@ -7,7 +7,7 @@ export const ARTIFACT_VERIFICATION_SAMPLE_LIMIT = 1000;
 export const ARTIFACT_VERIFICATION_DAY_MS = 86_400_000;
 
 const stepNames: Record<ArtifactVerificationStep, string> = {
-  daemon: '读取执行器', reserve: '检查缓存与拉取名额', pull: '拉取镜像',
+  daemon: '读取执行器', reserve: '宿主检查与拉取预留', pull: '拉取镜像',
   receipt: '确认回执', inspect: '读取镜像', compare: '核对版本',
 };
 
@@ -106,7 +106,9 @@ export function ArtifactVerificationLogDetails({ details }: { details: ArtifactV
   if (!causes.length && details.reason) causes.push(waitReasons[details.reason]);
   return (
     <div className="mt-1 space-y-1 break-words text-xs text-muted-foreground">
-      <p>执行器 {details.executorId} · {details.retry ? '重试' : '开始核验'} · {details.requiredProfiles} 个必需服务 · 已等待 {duration(details.elapsedSinceAcceptedMs)}</p>
+      <p>执行器 {details.executorId} · {details.retry ? '重试' : '开始核验'} · {details.checkpointedProfiles === undefined
+        ? `${details.requiredProfiles} 个必需服务` : `已记录核验 ${details.checkpointedProfiles}/${details.requiredProfiles} 个服务`}
+        {' · '}已等待 {duration(details.elapsedSinceAcceptedMs)}</p>
       {causes.length ? <p>{causes.join(' · ')}{details.lastStep ? ` · 最后阶段 ${stepNames[details.lastStep]}` : ''}</p> : null}
       {phases.length ? <p>{phases.join(' · ')}</p> : <p>执行器步骤未收到</p>}
       {details.pullRequests !== undefined ? <p>本轮拉取请求 {details.pullRequests} · 拉取成功 {details.pullsSucceeded} · 复用 {details.reusedImages}</p> : null}

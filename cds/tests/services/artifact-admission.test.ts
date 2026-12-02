@@ -137,6 +137,62 @@ describe('完整预构建产物准入', () => {
     ] });
   });
 
+  it.each([true, false])('从已固定的等价后端镜像续验，复核失败时重新拉取（本地摘要存在 %s）', async present => {
+    const shell = fixture();
+    const revision = 'a'.repeat(40);
+    const fallback = 'ghcr.io/owned/worker:branch-main';
+    const web = { ...profile('web'), dockerImage: `ghcr.io/owned/web:sha-${target}` };
+    const api = { ...profile('api'), fallbackImage: fallback, buildScope: ['api'] };
+    const webDigest = digest.replace('/worker@', '/web@');
+    const metadata = (reference: string, sha: string) => ({ Id: id, RepoDigests: [reference], Os: 'linux', Architecture: 'amd64',
+      Config: { Labels: { 'org.opencontainers.image.revision': sha } } });
+    shell.addResponsePatternFirst(/docker image inspect .*/, ([command]) => ({ stdout: JSON.stringify([command.includes('/web:')
+      ? metadata(webDigest, target) : metadata(digest, revision)]), stderr: '', exitCode: 0 }));
+    const cache = new ImageCacheGovernance({ shell, catalog: '/unused', instanceId: 'checkpoint', budgetBytes: 1, protectedReferences: () => [] });
+    let expired = false;
+    let firstRound = true;
+    const prepare = vi.spyOn(cache, 'prepare').mockImplementation(async (reference, _current, requirePresent) => {
+      if (reference === web.dockerImage && firstRound) expired = true;
+      if (requirePresent && !present) return { absent: true };
+      return { token: reference };
+    });
+    const pull = vi.spyOn(cache, 'executePull').mockImplementation(async (_token, reference, _current, remaining) => {
+      remaining?.();
+      return { outcome: reference === image ? 'missing' : 'success', recorded: true };
+    });
+    vi.spyOn(cache, 'settlePulls').mockResolvedValue([{ identity: 'pull:fixture', outcome: 'success', source: 'caller', reservedBytesEstimate: 0 }]);
+    vi.spyOn(cache, 'confirm').mockResolvedValue({});
+    configureImageCacheGovernance(cache);
+    const compare = vi.fn().mockResolvedValue(true);
+    const remainingMs = () => { if (expired) throw new Error('inspection deadline'); return 1_000; };
+    const first = await inspectDeploymentArtifacts(shell, [api, web], target, undefined,
+      { previousArtifacts: [], remainingMs, isComponentUnchangedSince: compare });
+    expect(first).toMatchObject({ state: 'waiting', profileIds: ['web'], artifacts: [
+      { profileIds: ['api'], requestedImage: image, selectedImage: fallback, image: digest, revision,
+        proof: { kind: 'component-unchanged', buildScope: ['api'] } },
+    ] });
+    expect(() => admittedArtifactProfile(api, first)).toThrow();
+
+    firstRound = false;
+    expired = false;
+    prepare.mockClear();
+    pull.mockClear();
+    compare.mockClear();
+    const second = await inspectDeploymentArtifacts(shell, [api, web], target, undefined,
+      { previousArtifacts: first.artifacts, retry: { profileId: 'web' }, remainingMs, isComponentUnchangedSince: compare });
+    expect(prepare.mock.calls.map(([reference, , readOnly]) => [reference, readOnly])).toEqual([
+      [digest, true], ...(present ? [] : [[image, false], [fallback, false]]), [web.dockerImage, false],
+    ]);
+    expect(pull.mock.calls.map(([, reference]) => reference)).toEqual(present ? [web.dockerImage] : [image, fallback, web.dockerImage]);
+    expect(compare).toHaveBeenCalledWith(revision, target, ['api']);
+    expect(second).toMatchObject({ state: 'ready', artifacts: [{ image: digest }, { image: webDigest }] });
+    if (present) {
+      const changed = await inspectDeploymentArtifacts(shell, [{ ...api, buildScope: ['api', 'shared'] }, web], target, undefined,
+        { previousArtifacts: first.artifacts, remainingMs, isComponentUnchangedSince: async () => false });
+      expect(changed).toMatchObject({ state: 'waiting', reason: 'revision-mismatch', artifacts: [] });
+    }
+  });
+
   it('只接收远端探针的有界数值与已识别阶段和原因', () => {
     expect(readArtifactVerificationProbe({
       pullRequests: 2, pullsSucceeded: 1, reusedImages: 1,
