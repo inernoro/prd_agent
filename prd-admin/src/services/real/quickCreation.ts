@@ -15,8 +15,8 @@ export function listQuickCreationTemplates() {
   return apiRequest<{ items: QcTemplate[]; categories: QcTemplateCategory[]; source: QcTemplateSource; browserFilm?: boolean }>(`${base}/templates`);
 }
 
-export function listQuickCreationWorks() {
-  return apiRequest<{ items: QcWork[]; total: number }>(`${base}/works`);
+export function listQuickCreationWorks(options?: { activeWeb?: boolean }) {
+  return apiRequest<{ items: QcWork[]; total: number }>(`${base}/works${options?.activeWeb ? '?activeWeb=true' : ''}`);
 }
 
 /* 产物按「我的 / 团队 / 作品广场」读取。 */

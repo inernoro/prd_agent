@@ -475,11 +475,16 @@ public sealed partial class DesignArtifactsController
     }
 
     [HttpGet("/api/quick-creation/works")]
-    public async Task<IActionResult> ListQuickCreationWorks(CancellationToken ct)
+    public async Task<IActionResult> ListQuickCreationWorks(CancellationToken ct, [FromQuery] bool activeWeb = false)
     {
         if (!QuickCreationEnabled()) return NotFound();
         var userId = this.GetRequiredUserId();
         var owned = QuickCreationScope() & Builders<DesignArtifactRun>.Filter.Eq(row => row.UserId, userId);
+        if (activeWeb)
+        {
+            owned &= Builders<DesignArtifactRun>.Filter.Where(row => row.ArtifactType == DesignArtifactTypes.WebPage
+                && (row.Status == RunStatuses.Queued || row.Status == RunStatuses.Running || row.Status == RunStatuses.Committing));
+        }
         var runs = await _db.DesignArtifactRuns.Find(owned)
             .SortByDescending(row => row.CreatedAt).Limit(60).ToListAsync(ct);
         var published = runs.Select(run => run.QuickCreationPublishedSiteId).OfType<string>().Distinct().ToArray();

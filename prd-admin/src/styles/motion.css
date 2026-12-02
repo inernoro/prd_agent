@@ -1222,3 +1222,34 @@
 @media (prefers-reduced-motion: reduce) {
   .site-preview-shimmer::after { animation: none; }
 }
+
+/* 网页生成时，缓慢掠过一段低对比的蓝边。保留静态轮廓给减少动态效果的用户。 */
+@property --web-generation-angle {
+  syntax: '<angle>';
+  initial-value: 0deg;
+  inherits: false;
+}
+
+[data-web-generating]::after {
+  content: '';
+  position: absolute;
+  z-index: 2;
+  inset: 0;
+  padding: 1px;
+  border-radius: inherit;
+  pointer-events: none;
+  background: conic-gradient(from var(--web-generation-angle, 0deg),
+    var(--semantic-info-border), var(--semantic-info-border) 68%,
+    color-mix(in srgb, var(--semantic-info-text) 65%, transparent), var(--semantic-info-border));
+  mask: linear-gradient(white 0 0) content-box, linear-gradient(white 0 0);
+  mask-composite: exclude;
+  animation: web-generation-edge 7s linear infinite;
+}
+
+@keyframes web-generation-edge {
+  to { --web-generation-angle: 360deg; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-web-generating]::after { animation: none; }
+}

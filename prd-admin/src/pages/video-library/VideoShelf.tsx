@@ -118,13 +118,14 @@ export function VideoShelf({ scope, compact = false, search = '', onWatch }: {
           {searchTerm ? '没有找到符合条件的视频。' : mine ? '完成的成片会自动出现在这里。进行中的作品可在快速创作里查看。' : '发布到你可见范围的成片会出现在这里。'}
         </p>
       ) : (
-        <ul className="m-0 grid list-none grid-cols-2 gap-3 p-0 md:grid-cols-3 lg:grid-cols-4">
+        <ul className="m-0 grid list-none grid-cols-2 items-start gap-3 p-0 md:grid-cols-3 lg:grid-cols-4">
           {matching.slice(0, compact ? 4 : undefined).map(asset => (
             <li key={asset.id} className="min-w-0">
               <button type="button" aria-label={`预览 ${asset.title}`} data-video-card={asset.runId}
                 onClick={() => onWatch ? onWatch(asset.runId) : setSelected(asset.runId)}
-                className="group w-full overflow-hidden rounded-xl border border-token-subtle bg-[var(--bg-secondary)] text-left transition-colors hover:bg-[var(--bg-tertiary)]">
-                <span className="relative block aspect-video overflow-hidden bg-[var(--media-card-base)]">
+                className={`group block w-full overflow-hidden rounded-xl border border-token-subtle bg-[var(--bg-secondary)] text-left transition-colors hover:bg-[var(--bg-tertiary)] ${asset.aspect === 'portrait' ? 'mx-auto max-w-40' : ''}`}>
+                <span data-card-aspect={asset.aspect === 'portrait' ? 'portrait' : 'landscape'}
+                  className={`relative block overflow-hidden bg-[var(--media-card-base)] ${asset.aspect === 'portrait' ? 'aspect-[9/16]' : 'aspect-video'}`}>
                   <img src={asset.posterUrl || '/video-library-hero.webp'} alt="" loading="lazy" decoding="async"
                     className={`h-full w-full transition-transform duration-300 ${asset.aspect === 'portrait' ? 'object-contain' : 'object-cover group-hover:scale-105'}`} />
                   {asset.aspect === 'portrait' && <span className="absolute right-2 top-2 rounded-md bg-black/70 px-1.5 py-0.5 text-xs text-white">竖屏</span>}

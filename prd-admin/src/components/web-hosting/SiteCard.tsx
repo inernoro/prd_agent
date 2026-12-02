@@ -23,6 +23,7 @@ import {
 import { QuickVideoJobLink, quickVideoJobLabel } from '@/pages/quick-creation-agent/QuickVideoLauncher';
 import type { QcSourceVideoJob } from '@/pages/quick-creation-agent/types';
 import type { HostedSite, HostedSiteActivity, HostedSiteTraffic, SiteOwnerCard } from '@/services/real/webPages';
+import { useHostedVideoAspect } from './AssetCardMedia';
 import { SiteDetailsDialog } from './SiteDetailsDialog';
 import { SiteNewBadge } from './SiteActivityMeta';
 import { SitePreview } from '@/components/SitePreview';
@@ -246,6 +247,8 @@ export function SiteCard({
   const form = resolveSiteForm(site);
   const formConfig = SITE_FORM_REGISTRY[form];
   const FormIcon = formConfig.icon;
+  const video = form === 'code-video' || site.wrappedAssetType === 'video';
+  const { portrait, onPosterLoad } = useHostedVideoAspect(video, site.coverImageUrl);
   const formBadge = siteFormBadge(site);
   const linkCount = shareStats?.activeLinks ?? 0;
 
@@ -366,11 +369,14 @@ export function SiteCard({
         <div
           data-site-card-thumbnail
           className="relative shrink-0 cursor-pointer overflow-hidden"
-          style={{ height: SPEC.thumb, background: 'var(--bg-well)', borderBottom: '1px solid var(--border-subtle)' }}
+          data-card-aspect={portrait ? 'portrait' : undefined}
+          style={{ height: portrait ? Math.round(SPEC.thumb * 1.45) : SPEC.thumb, background: 'var(--bg-well)', borderBottom: '1px solid var(--border-subtle)' }}
           onClick={onVisit}
         >
           {site.coverImageUrl ? (
-            <img src={site.coverImageUrl} alt="" className={`absolute inset-0 h-full w-full ${site.isCodeVideo ? "object-contain" : "object-cover"}`} />
+            <img src={site.coverImageUrl} alt="" onLoad={onPosterLoad} className={`absolute h-full ${portrait
+              ? 'left-1/2 top-0 aspect-[9/16] max-w-full -translate-x-1/2 object-contain'
+              : video ? 'inset-0 w-full object-contain' : 'inset-0 w-full object-cover'}`} />
           ) : form === 'code-video' ? (
             <div className="absolute inset-0 grid place-items-center bg-[var(--bg-secondary)] text-token-muted" aria-label="视频封面待就绪">
               <FormIcon size={30} />
@@ -401,6 +407,11 @@ export function SiteCard({
               </button>
             </span>}
           </div>
+          {form === 'html' && !videoJob && <span className={`absolute top-2 z-10 inline-flex size-5 items-center justify-center rounded-md bg-[var(--scrim-badge-bg)] text-token-secondary [@media(hover:none)]:right-11 group-hover:right-11 group-focus-within:right-11 ${selected || selectionMode ? 'right-11' : 'right-2'}`}
+            title="网页" aria-label="网页"><Globe size={11} /></span>}
+          {video && <span className="pointer-events-none absolute bottom-2 left-2 z-10 inline-flex size-6 items-center justify-center rounded-full bg-black/65 text-white" aria-hidden>
+            <FormIcon size={15} />
+          </span>}
           {videoJob ? <QuickVideoJobLink job={videoJob} from="web-pages" className="absolute right-2 top-2 z-20 max-w-[calc(100%-2.75rem)] truncate" />
             : form !== 'html' && <span data-site-card-type
             className={`absolute top-2 z-20 inline-flex items-center gap-[3px] backdrop-blur-md transition-[right] [@media(hover:none)]:right-11 group-hover:right-11 group-focus-within:right-11 ${selected || selectionMode ? 'right-11' : 'right-2'}`}

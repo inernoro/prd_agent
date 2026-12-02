@@ -51,6 +51,8 @@ import {
 } from '@/services';
 import type { HostedSite, HostedSiteActivity, HostedSiteTraffic, HostedSiteOptimizationReviewResult, HostedSiteOptimizationPreviewResult, ShareLinkItem, TagCount, ShareViewLogItem, SiteOwnerCard, WebPageGroup } from '@/services/real/webPages';
 import { getSite, getSiteAskConfig } from '@/services/real/webPages';
+import { ActiveHostingWebRuns } from '@/components/web-hosting/ActiveHostingWebRuns';
+import { useHostedVideoAspect } from '@/components/web-hosting/AssetCardMedia';
 import { runWithPrivateSourceGate } from '@/components/web-hosting/privateSourceConfirm';
 import { resolveShareAskSelection, addAskPick, toggleAskPick, ASK_MAX_DISPLAY } from '@/components/web-hosting/ask/askTypes';
 import type { WebHostingRole, TeamListItem } from '@/services/real/teams';
@@ -2147,6 +2149,8 @@ export default function WebPagesPage() {
       {selection.rectangle && createPortal(<div aria-hidden data-site-selection-rectangle className="pointer-events-none fixed z-[10000] rounded-sm"
         style={{ left: selection.rectangle.left, top: selection.rectangle.top, width: Math.max(0, selection.rectangle.right - selection.rectangle.left),
           height: Math.max(0, selection.rectangle.bottom - selection.rectangle.top), background: 'var(--selection-bg)', border: '1px solid var(--selection-border)' }} />, document.body)}
+      {currentUserId && workspaceTab === 'library' && currentSpace.kind === 'personal' && !filterCount && !keyword && visibilityFilter === 'all'
+        && <ActiveHostingWebRuns key={currentUserId} onSettled={load} />}
       {loading && sites.length === 0 ? (
         <div className="flex-1 flex items-center justify-center text-token-muted">
           加载中...
@@ -3226,6 +3230,8 @@ export function SiteListItem({ site, pauseLivePreview, selected, selectionMode =
   const closeRelatedMenu = useCallback(() => setRelatedMenuAnchor(null), []);
   const canDrag = canDragSiteCard(c);
   const isPublic = site.visibility === 'public';
+  const video = site.isCodeVideo === true || site.wrappedAssetType === 'video';
+  const { portrait, onPosterLoad } = useHostedVideoAspect(video, site.coverImageUrl);
   const { onPointerDown } = useDockDrag({
     mime: WEB_PAGE_MIME,
     id: site.id,
@@ -3265,7 +3271,10 @@ export function SiteListItem({ site, pauseLivePreview, selected, selectionMode =
       />
 
       {site.coverImageUrl ? (
-        <img src={site.coverImageUrl} alt="" className={`shrink-0 w-8 h-8 rounded ${site.isCodeVideo ? "object-contain" : "object-cover"}`} />
+        <span className="flex w-12 shrink-0 justify-center">
+          <img src={site.coverImageUrl} alt="" onLoad={onPosterLoad} data-card-aspect={portrait ? 'portrait' : undefined}
+            className={`block rounded ${portrait ? 'h-12 aspect-[9/16] object-contain' : video ? 'w-full aspect-video object-contain' : 'size-8 object-cover'}`} />
+        </span>
       ) : isPdfSite(site) ? (
         <PdfThumbnail className="shrink-0 w-8 h-8 rounded overflow-hidden" compact />
       ) : (
