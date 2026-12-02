@@ -53,6 +53,13 @@ function QuestionItem({ item, entry, openCompare, details }: {
   details?: (item: DesignQuestion) => ReactNode;
 }) {
   const [open, setOpen] = useState(false);
+  const response = item.result?.evidence.find(row => row.kind === 'trace' && row.text);
+  const endpoint = item.path && /^(?:GET|POST|PATCH|PUT|DELETE|HEAD) \/\S/.test(item.path) ? item.path : undefined;
+  const submittedBy = item.result?.submittedBy;
+  const answerer = submittedBy === 'cds:program' ? 'CDS 自动' : [
+    ...(entry.reviewers ?? []), ...entry.versions.map(version => version.publisher),
+  ].find(actor => actor.id === submittedBy)?.label ?? (submittedBy ? '答题人' : undefined);
+  const reviewer = (entry.reviewers ?? []).find(actor => actor.id === item.result?.judgedBy)?.label ?? '评审人';
   const figure = (image: string, caption: string) => <figure>
     <a href={designArtifact(entry.projectId, image)} target="_blank" rel="noreferrer">
       <img src={designArtifact(entry.projectId, image)} alt={caption} loading="lazy" /></a><figcaption>{caption}</figcaption>
@@ -61,13 +68,18 @@ function QuestionItem({ item, entry, openCompare, details }: {
     <button className="dc-row-head" type="button" aria-expanded={open} onClick={() => setOpen(value => !value)}>
       <QuestionStatus state={item.state} />
       <span className="dc-what"><strong>{item.title}</strong><small>
-        {item.slot && slotNames[item.slot] + ' · '}{item.expect}
-        {item.result?.from && <span className="dc-carried"> · 沿用 V{item.result.from.version}</span>}
-        {item.wrongVersion && <span className="dc-carried"> · V{item.wrongVersion} 错过</span>}</small>
-        {item.state === 'failed' && item.actual && <small className="dc-failed-detail">{item.actual}</small>}
-        {item.result?.judgedAt && <small>{item.result.judgedBy ?? '评审人'} · {designDate(item.result.judgedAt)} 判题</small>}</span>
-      {item.image ? <img className="dc-shot" src={designArtifact(entry.projectId, item.image)} alt="" loading="lazy" />
-        : <small className="dc-shot">待证据</small>}
+        {endpoint || (item.slot && slotNames[item.slot] + ' · ')}
+        {item.state === 'failed' && item.actual ? <em>看到的是 {item.actual}</em> : item.expect}
+      </small></span>
+      <span className="dc-when">
+        {item.result?.from && <b>沿用 V{item.result.from.version}</b>}
+        {item.wrongVersion && <b data-wrong>V{item.wrongVersion} 错过</b>}
+        {item.result?.judgedAt ? <small>{reviewer} · {designDate(item.result.judgedAt)} 判题</small>
+          : answerer && <small>{answerer} · {designDate(item.result?.submittedAt)}</small>}
+      </span>
+      <span className="dc-shot" data-empty={!item.image && !response || undefined}>{item.image
+        ? <img src={designArtifact(entry.projectId, item.image)} alt="" loading="lazy" />
+        : <small>{endpoint ? response ? '有返回' : '没返回' : response ? '有记录' : '没截图'}</small>}</span>
       <ChevronDown className="dc-flip" aria-hidden />
     </button>{open && <div className="dc-detail">
       {(item.reference || item.image) && <div className="dc-pair">

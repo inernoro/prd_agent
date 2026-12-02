@@ -75,7 +75,7 @@
 
 
 .dc-workspace .dc-row-head[aria-expanded=true] .dc-flip { transform: rotate(180deg); }
-.dc-row-head { grid-template-columns: 78px minmax(0, 1fr) 64px 16px; }
+.dc-when b[data-wrong] { background: color-mix(in srgb, hsl(var(--destructive)) 12%, transparent); color: var(--dc-bad); }
 .dc .dc-total h3 { font-size: 20px; font-weight: 750; }
 .dc-mark[data-state=judging] i { border: 2px solid hsl(var(--warn-ink)); background: linear-gradient(90deg, hsl(var(--warn-ink)) 50%, transparent 50%); }
 .dc-mark[data-state=returned] i { border: 2px solid hsl(var(--warn-ink)); color: hsl(var(--warn-ink)); }

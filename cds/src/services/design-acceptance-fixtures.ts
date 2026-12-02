@@ -19,7 +19,7 @@ export function isRecordedDemoStep(snapshot: DesignFixtureSnapshot, target: URL,
   return entry.runs.some(run => run.version === version && run.taskId);
 }
 type OldDemoResult = { state: string; image?: string; actual?: string; by?: string; at?: string;
-  marks?: Array<{ x: number; y: number; w: number; h: number }>; judgedBy?: string; judgedAt?: string };
+  marks?: Array<{ x: number; y: number; w: number; h: number }>; judgedBy?: string; judgedAt?: string; from?: number };
 type OldDemoRun = DesignRun & { checks?: Record<string, OldDemoResult>; scope?: 'all' | 'changed'; startedBy?: string;
   answerer?: string; versus?: Record<string, 'design' | 'last' | 'live'> };
 type OldDemoVersion = DesignVersion & { tests?: Array<{ id: string; ruleId: string; screenId: string;
@@ -69,6 +69,8 @@ export function prepareDesignFixtureSnapshot(snapshot: DesignFixtureSnapshot, pr
     || !raw.designs.some(entry => entry.runs.some(run => (run as OldDemoRun).checks))) return snapshot;
   const result = structuredClone(snapshot);
   const workspace = fixtureWorkspace(result, project)!;
+  const provided = new Set(result.responses.map(([path]) => path));
+  const previews = new Map<string, { projectId: string; url: string; commit: string }>();
   const catalogue = [...designQuestionWays, ...(workspace.ways ?? []).filter(way => typeof way.id === 'string' && Array.isArray(way.types))];
   const statuses: Record<string, AcceptanceCaseResult['status']> = {
     passed: 'pass', failed: 'fail', judge: 'judging', judging: 'judging', returned: 'returned',
@@ -96,7 +98,7 @@ export function prepareDesignFixtureSnapshot(snapshot: DesignFixtureSnapshot, pr
     for (const run of entry.runs as OldDemoRun[]) {
       const version = entry.versions.find(row => row.version === run.version);
       if (!version || !run.checks || run.taskId) continue;
-      const waySettings = designActiveQuestionWays(entry, version, run, catalogue);
+      const waySettings = designActiveQuestionWays(entry, version, undefined, catalogue);
       const authored = entry.versionQuestions?.[run.version] ?? [];
       const explicitSmoke = new Set((run.smoke ?? []).map(row => 'smoke/' + row.id));
       const cases = designQuestionCases(entry, version, actorId, waySettings, [], run).filter(item => !explicitSmoke.size
@@ -105,6 +107,7 @@ export function prepareDesignFixtureSnapshot(snapshot: DesignFixtureSnapshot, pr
       const descriptions = new Map(designQuestions(entry, version, run, undefined, waySettings).map(row => [row.id, row]));
       const id = 'demo-' + designDigest(JSON.stringify([entry.id, run.id, run.version])).slice(0, 32);
       const results: AcceptanceTask['results'] = {};
+      const carried: NonNullable<AcceptanceTask['carried']> = {};
       for (const item of cases) {
         const legacy = descriptions.get(item.caseId);
         const tested = oldTests.filter(row => row.where === 'page' && row.version === run.version && row.testId === item.caseId).at(-1);
@@ -128,7 +131,7 @@ export function prepareDesignFixtureSnapshot(snapshot: DesignFixtureSnapshot, pr
         const actual = example.actual ?? '有演示图证';
         const attempt: Omit<AcceptanceCaseResult, 'flaky' | 'attempts'> = {
           caseId: item.caseId, submissionId: 'demo-' + item.caseId, status, actual,
-          submittedAt: example.at ?? run.createdAt, submittedBy: example.by ?? 'cds:program',
+          submittedAt: example.at ?? run.createdAt, submittedBy: !example.by || example.by === 'CDS 自动' ? 'cds:program' : example.by,
           evidence: proof ? [{ kind: 'image', commit: run.commit, assertionId: 'observed',
             url: base + '/design/artifacts/' + proof, caption: actual, marks: example.marks }]
             : [{ kind: 'trace', commit: run.commit, assertionId: 'observed', text: actual, caption: actual }],
@@ -136,7 +139,10 @@ export function prepareDesignFixtureSnapshot(snapshot: DesignFixtureSnapshot, pr
           cleanup: { status: 'not-required', details: '' }, judgedBy: example.judgedBy, judgedAt: example.judgedAt,
         };
         const comparison = run.versus?.[item.caseId];
-        results[item.caseId] = { ...attempt, attempts: [attempt], flaky: false,
+        const prior = example.from !== undefined && entry.runs.slice().reverse().find(row => row.version === example.from);
+        const from = prior && { version: prior.version, taskId: 'demo-' + designDigest(JSON.stringify([entry.id, prior.id, prior.version])).slice(0, 32) };
+        if (from && attempt.status === 'pass') carried[item.caseId] = from;
+        results[item.caseId] = { ...attempt, attempts: [attempt], flaky: false, ...(from ? { from } : {}),
           ...(comparison ? { versus: comparison === 'live' ? 'production' : comparison } : {}) };
       }
       run.taskId = id;
@@ -145,15 +151,16 @@ export function prepareDesignFixtureSnapshot(snapshot: DesignFixtureSnapshot, pr
         templateSnapshot: { id: 'demo', projectId: project, title: version.title, description: '', cases: [], version: version.version, createdAt: run.createdAt },
         environment: 'cds', commit: run.commit, scope: run.scope ?? 'all', startedBy: actorId, startedByLabel: run.startedBy,
         ...(run.answerer ? { lease: { agentName: run.answerer, expiresAt: run.createdAt, generation: 1 } } : {}),
-        cases, ways: waySettings, results, summary: acceptanceSummary(cases, results), status: 'pending',
+        cases, ways: waySettings, results, carried, summary: acceptanceSummary(cases, results), status: 'pending',
         createdAt: run.createdAt, updatedAt: run.createdAt };
       result.responses.push(['/api/acceptance/tasks/' + id, { task }]);
       if (run.pullRequest) {
-        result.responses.push([base + '/planning/preview/' + run.pullRequest, { projectId: project, url: run.previewUrl, commit: run.commit }]);
+        previews.set(base + '/planning/preview/' + run.pullRequest, { projectId: project, url: run.previewUrl, commit: run.commit });
       } else if (run.target === 'installed') {
-        result.responses.push([base + '/design/installed', { projectId: project, url: run.previewUrl, commit: run.commit }]);
+        previews.set(base + '/design/installed', { projectId: project, url: run.previewUrl, commit: run.commit });
       }
     }
   }
+  for (const response of previews) if (!provided.has(response[0])) result.responses.push(response);
   return result;
 }
