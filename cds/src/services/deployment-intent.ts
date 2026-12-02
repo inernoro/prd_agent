@@ -1,6 +1,7 @@
 import type { DeploymentRun, PersistedDeploymentIntent } from '../types.js';
 import type { BranchOperationRequest } from './branch-operation-coordinator.js';
 import type { DeploymentInputSnapshot } from './deployment-input.js';
+import type { ArtifactAdmission } from './artifact-admission.js';
 import { isSealingEnabled, sealToken, unsealToken } from '../infra/secret-seal.js';
 import { createHash, randomBytes } from 'node:crypto';
 import fs from 'node:fs';
@@ -40,16 +41,32 @@ export function readDeploymentIntent(run: DeploymentRun, intent: PersistedDeploy
     || (request.versionId && request.versionId !== run.versionId)
     || (purpose === 'replay' && (request.versionId || request.hasOneShotOptions))) throw new Error('Deployment intent target mismatch');
   if (intent.keyScope === 'node' && !keyDirectory) throw new Error('Deployment intent has no local key directory');
-  const payload = intent.keyScope === 'node'
-    ? unsealToken(intent.inputPayload, deploymentIntentKey(keyDirectory!, false))
-    : unsealToken(intent.inputPayload);
+  const key = intent.keyScope === 'node' ? deploymentIntentKey(keyDirectory!, false) : undefined;
+  const payload = unsealToken(intent.inputPayload, key);
   if (intent.inputDigest !== digest(request, payload)) throw new Error('Deployment intent content mismatch');
   const input = JSON.parse(payload) as DeploymentInputSnapshot;
   if (!input || !Array.isArray(input.profiles) || !input.profiles.every((profile) => profile && typeof profile.id === 'string')
     || !input.configuredEnv || typeof input.configuredEnv !== 'object' || Array.isArray(input.configuredEnv)
     || !Object.values(input.configuredEnv).every((value) => typeof value === 'string')
     || input.configHash !== run.configHash) throw new Error('Deployment intent input invalid');
+  if (input.artifactAdmission?.state === 'waiting' && intent.artifactCheckpoint) {
+    try {
+      const checkpoint = JSON.parse(unsealToken(intent.artifactCheckpoint, key));
+      const admission = checkpoint.admission as ArtifactAdmission;
+      if (checkpoint.inputDigest === intent.inputDigest && admission.state === 'waiting' && admission.executorId === 'local'
+        && admission.targetCommitSha === input.artifactAdmission.targetCommitSha && Array.isArray(admission.artifacts)
+        && admission.artifacts.every(item => Array.isArray(item?.profileIds) && typeof item.image === 'string')) {
+        input.artifactAdmission = admission;
+      }
+    } catch { /* The original queued input remains valid if this optional progress is unreadable. */ }
+  }
   return input;
+}
+
+export function captureArtifactCheckpoint(intent: PersistedDeploymentIntent, admission: ArtifactAdmission,
+  keyDirectory?: string): PersistedDeploymentIntent {
+  const key = intent.keyScope === 'node' ? deploymentIntentKey(keyDirectory!, false) : undefined;
+  return { ...intent, artifactCheckpoint: sealToken(JSON.stringify({ inputDigest: intent.inputDigest, admission }), key) };
 }
 
 function deploymentIntentKey(directory: string, create: boolean): Buffer {
