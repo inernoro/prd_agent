@@ -436,7 +436,7 @@ new file mode 100644
 +    return () => io.disconnect();
 +  });
 +  return (
-+    <article className="lc-article" data-lc="article" data-lc-ready="article">
++    <article className="lc-article lc-paper lc-article-sheet" data-lc="article" data-lc-ready="article">
 +      {article.blocks.map((b, i) => <Block key={i} block={b} />)}
 +      <button ref={end} type="button" className="lc-finish" data-lc="article-end" data-finished={finished} onClick={finish}>
 +        <CheckCircle2 size={16} />{finished ? '本篇已读完，进度已记下' : '读到这里就算读完'}
@@ -502,13 +502,14 @@ diff --git a/prd-admin/src/pages/learning-course/FollowSteps.tsx b/prd-admin/src
 new file mode 100644
 --- /dev/null
 +++ b/prd-admin/src/pages/learning-course/FollowSteps.tsx
-@@ -0,0 +1,147 @@
-+import { useEffect, useRef, useState } from 'react';
-+import { Check, ClipboardCheck, Copy, RotateCcw } from 'lucide-react';
-+import { checkStep, getStepCheck, setStepDone } from '@/services/real/learningCourses';
+@@ -0,0 +1,254 @@
++import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
++import { ArrowRight, Check, ChevronDown, ClipboardCheck, Copy, FileText, Lightbulb, PartyPopper, PlayCircle, RotateCcw } from 'lucide-react';
++import { checkStep, getStepCheck, saveLessonFields, setStepDone } from '@/services/real/learningCourses';
 +import { Act, Busy } from './primitives';
++import { formatClock } from './registry';
 +import { RunConsole } from './RunConsole';
-+import type { Lesson, StepCheck, TutorialStep } from './types';
++import type { Lesson, StepCheck, StepField, TutorialStep } from './types';
 +
 +const POLL_MS = 1200;
 +
@@ -527,15 +528,57 @@ new file mode 100644
 +  return 'manual';
 +}
 +
-+function Step({ index, step, done, current, focused, busy, onToggle, onCheck, onFocus, check }: {
-+  index: number; step: TutorialStep; done: boolean; current: boolean; focused: boolean; busy: boolean;
-+  onToggle: () => void; onCheck: (text: string) => void; onFocus: () => void; check?: StepCheck;
++const SLOT = /\{([^{}]+)\}/g;
++const slotsOf = (text?: string) => (text ? [...new Set([...text.matchAll(SLOT)].map(m => m[1]))] : []);
++/** 把花括号换成学员填过的内容；没填的原样留着 */
++const fillPrompt = (text: string, fields: Record<string, string>) => text.replace(SLOT, (all, k: string) => (fields[k]?.trim() ? fields[k].trim() : all));
++
++/** 这一步对应的讲解：视频只播这一段，教材直接给那一页，不用先看完整课 */
++function Explain({ step, lesson }: { step: TutorialStep; lesson: Lesson }) {
++  const ref = useRef<HTMLVideoElement>(null);
++  const ex = step.explain!;
++  useEffect(() => { if (ex.kind === 'video') void ref.current?.play().catch(() => undefined); }, [ex.kind]);
++  if (ex.kind === 'video') {
++    const v = lesson.media.video;
++    if (!v) return null;
++    return (
++      <figure className="lc-clip" data-visual data-lc="explain-clip">
++        <video ref={ref} src={`${v.url}#t=${ex.atSec}`} poster={v.posterUrl} controls playsInline preload="metadata"
++          onLoadedMetadata={e => { e.currentTarget.currentTime = ex.atSec; }}
++          onTimeUpdate={e => { if (e.currentTarget.currentTime >= ex.untilSec) e.currentTarget.pause(); }} />
++        <figcaption className="t-xs t-mute">只播这一段 {formatClock(ex.atSec)}–{formatClock(ex.untilSec)}「{ex.label}」，完整视频在下方「完整讲解」</figcaption>
++      </figure>
++    );
++  }
++  const page = lesson.media.pdf?.pages[ex.page - 1];
++  if (!page) return null;
++  return (
++    <figure className="lc-clip" data-visual data-lc="explain-page">
++      <img src={page.imageUrl} alt={`教材第 ${ex.page} 页：${page.title}`} loading="lazy" />
++      <figcaption className="t-xs t-mute">教材第 {ex.page} 页「{page.title}」，整本教材在下方「完整讲解」</figcaption>
++    </figure>
++  );
++}
++
++function Step({ index, step, lesson, fields, fieldFrom, done, current, focused, busy, onToggle, onCheck, onFocus, onField, onFieldBlur, check }: {
++  index: number; step: TutorialStep; lesson: Lesson; fields: Record<string, string>; fieldFrom: Record<string, number>;
++  done: boolean; current: boolean; focused: boolean; busy: boolean;
++  onToggle: () => void; onCheck: (text: string) => void; onFocus: () => void; onField: (key: string, value: string) => void; onFieldBlur: (key: string) => void; check?: StepCheck;
 +}) {
 +  const [copied, setCopied] = useState<'' | 'ok' | 'manual'>('');
 +  const [open, setOpen] = useState(false);
++  const [explainOpen, setExplainOpen] = useState(false);
 +  const [result, setResult] = useState('');
 +  const promptRef = useRef<HTMLDivElement>(null);
 +  const checking = check && (check.run.status === 'queued' || check.run.status === 'running');
++  /* 这一步要填的：自己要收集的，加上「给智能体的话」里还要用到的 */
++  const inputs: StepField[] = useMemo(() => {
++    const own = step.collect ?? [];
++    const extra = slotsOf(step.agentPrompt).filter(k => !own.some(f => f.key === k)).map(k => ({ key: k, label: k }));
++    return [...own, ...extra];
++  }, [step]);
++  const missing = slotsOf(step.agentPrompt).filter(k => !fields[k]?.trim());
++  const ex = step.explain;
 +  return (
 +    <li className="lc-follow" data-step={step.id} data-done={done} data-current={current} data-focused={focused} onMouseEnter={onFocus} onFocusCapture={onFocus}>
 +      <button type="button" role="checkbox" aria-checked={done} aria-label={`第 ${index} 步：${done ? '已完成，点一下撤销' : '标为已完成'}`} className="lc-follow-check" onClick={onToggle} disabled={busy} data-lc="step-check">
@@ -544,20 +587,58 @@ new file mode 100644
 +      <div className="min-w-0 flex flex-col gap-3">
 +        <h3 className="t-strong">{step.title}</h3>
 +        <p>{step.instruction}</p>
-+        <p className="t-s lc-expect"><span className="t-strong">做完应该看到：</span>{step.expected}</p>
-+        {step.expectedImage && <figure className="lc-expect-inline md:hidden" data-visual><img src={step.expectedImage} alt={`第 ${index} 步做完应该看到：${step.expected}`} loading="lazy" /></figure>}
++        {ex && (
++          <div>
++            <button type="button" className="lc-explain" aria-expanded={explainOpen} onClick={() => setExplainOpen(o => !o)} data-lc="explain">
++              {ex.kind === 'video' ? <PlayCircle size={16} /> : <FileText size={16} />}
++              <span>{ex.kind === 'video' ? `看讲解 ${formatClock(ex.atSec)}–${formatClock(ex.untilSec)}` : `看教材${ex.label.split(' · ')[0]}`}</span>
++              <span className="t-faint">{ex.kind === 'video' ? ex.label : ex.label.split(' · ')[1] ?? ''}</span>
++              <ChevronDown size={16} className="lc-explain-caret" />
++            </button>
++            {explainOpen && <div className="mt-3"><Explain step={step} lesson={lesson} /></div>}
++          </div>
++        )}
++        {step.tip && <p className="lc-tip t-s" data-lc="step-tip"><Lightbulb size={16} /><span><span className="t-strong">怎么判断：</span>{step.tip}</span></p>}
++        {inputs.length > 0 && (
++          <div className="lc-fields" data-lc="step-fields">
++            {inputs.map(f => {
++              const from = fieldFrom[f.key];
++              const carried = from !== undefined && from < index;
++              return (
++                <label key={f.key} className="flex flex-col gap-1">
++                  <span className="t-s flex items-center gap-2"><span className="t-strong">{f.label}</span>{carried && <span className="lc-chip" data-tone="pass">已从第 {from} 步带过来</span>}</span>
++                  {f.multiline
++                    ? <textarea className="lc-input" rows={3} value={fields[f.key] ?? ''} placeholder={f.placeholder} onChange={e => onField(f.key, e.target.value)} onBlur={() => onFieldBlur(f.key)} data-field={f.key} />
++                    : <input className="lc-input" value={fields[f.key] ?? ''} placeholder={f.placeholder} onChange={e => onField(f.key, e.target.value)} onBlur={() => onFieldBlur(f.key)} data-field={f.key} />}
++                </label>
++              );
++            })}
++            {!step.agentPrompt && <p className="t-xs t-mute">写在这里，后面的步骤会自动带上，不用再找。</p>}
++          </div>
++        )}
 +        {step.agentPrompt && (
 +          <div className="lc-block">
 +            <div className="lc-block-head">
 +              <span>给智能体的话</span>
 +              <span className="ml-auto t-xs" aria-live="polite" data-lc="copy-state">
-+                {copied === 'ok' ? '已复制，粘贴给你的智能体即可' : copied === 'manual' ? '复制没成功，已选中文字，请手动复制' : '花括号里换成你自己的内容'}
++                {copied === 'ok' ? (missing.length ? `已复制。还有 ${missing.length} 处没填，粘贴后记得补上` : '已复制，粘贴到你的智能体发送即可')
++                  : copied === 'manual' ? '复制没成功，已选中文字，请手动复制'
++                  : missing.length ? `还有 ${missing.length} 处要填，在上面填好会自动换进来` : '已经填好，可以复制了'}
 +              </span>
 +            </div>
-+            <div ref={promptRef} className="t-s px-4 py-3" style={{ whiteSpace: 'pre-wrap' }} data-lc="agent-prompt">{step.agentPrompt}</div>
-+            <div className="px-4 pb-4"><Act onClick={async () => setCopied(await copyText(step.agentPrompt!, promptRef.current))} data-lc="copy-prompt" data-copied={copied}><Copy size={16} />复制给智能体</Act></div>
++            <div ref={promptRef} className="t-s px-4 py-3" style={{ whiteSpace: 'pre-wrap' }} data-lc="agent-prompt">
++              {step.agentPrompt.split(SLOT).map((part, k) => (k % 2 === 0
++                ? <Fragment key={k}>{part}</Fragment>
++                : fields[part]?.trim() ? <mark key={k} className="lc-filled">{fields[part].trim()}</mark> : <span key={k} className="lc-slot">{`{${part}}`}</span>))}
++            </div>
++            <div className="px-4 pb-4 flex items-center gap-3 flex-wrap">
++              <Act onClick={async () => setCopied(await copyText(fillPrompt(step.agentPrompt!, fields), promptRef.current))} data-lc="copy-prompt" data-copied={copied}><Copy size={16} />复制给智能体</Act>
++              <span className="t-xs t-mute">粘贴到你常用的 AI 助手对话框里，发送即可</span>
++            </div>
 +          </div>
 +        )}
++        <p className="t-s lc-expect"><span className="t-strong">做完应该看到：</span>{step.expected}</p>
++        {step.expectedImage && <figure className="lc-expect-inline md:hidden" data-visual><img src={step.expectedImage} alt={`第 ${index} 步做完应该看到：${step.expected}`} loading="lazy" /></figure>}
 +        <div className="flex items-center gap-2 flex-wrap max-md:flex-col max-md:items-start">
 +          {done
 +            ? <Act tone="ghost" onClick={onToggle} disabled={busy} data-lc="step-undo"><RotateCcw size={16} />撤销完成</Act>
@@ -583,8 +664,23 @@ new file mode 100644
 +
 +/* 跟着做：每课末尾的操作步骤。每步写清做什么、做完应该看到什么、给智能体的话；
 + * 「我做完了」即完成，想确认可以贴回结果让智能体核对。全部完成由服务端把本课记为学完。 */
-+export function FollowSteps({ courseId, lesson, onLessonStatus }: { courseId: string; lesson: Lesson; onLessonStatus: (stepsDone: string[], status: 'done' | 'current') => void }) {
++export function FollowSteps({ courseId, lesson, next, onLessonStatus }: {
++  courseId: string; lesson: Lesson; next?: { title: string; go: () => void }; onLessonStatus: (stepsDone: string[], status: 'done' | 'current') => void;
++}) {
 +  const [done, setDone] = useState<string[]>(lesson.stepsDone);
++  const [fields, setFields] = useState<Record<string, string>>(lesson.fields ?? {});
++  const saved = useRef<Record<string, string>>(lesson.fields ?? {});
++  /* 每个键第一次出现在第几步：后面的步骤显示「已从第 n 步带过来」 */
++  const fieldFrom = useMemo(() => {
++    const m: Record<string, number> = {};
++    lesson.steps.forEach((st, i) => { for (const k of [...(st.collect ?? []).map(f => f.key), ...slotsOf(st.agentPrompt)]) if (m[k] === undefined) m[k] = i + 1; });
++    return m;
++  }, [lesson.steps]);
++  const saveField = async (key: string) => {
++    if ((fields[key] ?? '') === (saved.current[key] ?? '')) return;
++    const res = await saveLessonFields(courseId, lesson.id, { [key]: fields[key] ?? '' });
++    if (res.success) saved.current = res.data.fields; else setError(res.error?.message ?? '填写的内容没有保存上');
++  };
 +  const [busy, setBusy] = useState(false);
 +  const [error, setError] = useState<string | null>(null);
 +  const [checks, setChecks] = useState<Record<string, StepCheck>>({});
@@ -625,13 +721,24 @@ new file mode 100644
 +          <h2 className="t-l">跟着做</h2>
 +          <div className="flex items-center gap-3"><div className="lc-progress" style={{ width: 120 }} aria-hidden><i style={{ width: `${pct}%` }} data-tone="pass" /></div><span className="t-s lc-num whitespace-nowrap" data-lc="follow-progress">{done.length === lesson.steps.length ? '本课的步骤都做完了' : `已完成 ${done.length} / ${lesson.steps.length} 步`}</span></div>
 +        </div>
-+        <p className="t-mute mt-2">不用写代码。照着一步步做；要动手的地方，点「复制给智能体」让你的智能体代劳。<span className="max-md:hidden">右边是这一步做完应该看到的样子。</span></p>
++        <p className="t-mute mt-2">从第 1 步开始，不用先看完视频：每一步里都有那一段讲解。要动手的地方，填好空、点「复制给智能体」让你的智能体代劳。<span className="max-md:hidden">右边是这一步做完应该看到的样子。</span></p>
 +        {error && <p className="mt-4 lc-alert" role="alert">{error}。已做完的步骤都保存着，可以再点一次。</p>}
++        {done.length === lesson.steps.length && lesson.steps.length > 0 && (
++          <div className="lc-paper lc-done-card mt-6" data-lc="lesson-complete">
++            <span className="lc-icon-tile" data-tone="pass"><PartyPopper size={20} /></span>
++            <div className="min-w-0 flex-1">
++              <div className="t-strong">第 {lesson.index} 课学完了</div>
++              <div className="t-s t-mute">{lesson.steps.length} 步都做完了，进度已经记下。{next ? '趁热打铁，下一课接着做。' : '整门课都学完了。'}</div>
++            </div>
++            {next && <Act tone="primary" onClick={next.go} data-lc="next-lesson">下一课：{next.title}<ArrowRight size={16} /></Act>}
++          </div>
++        )}
 +        <div className="lc-follow-layout mt-6">
 +          <ol className="lc-follow-list">
 +            {lesson.steps.map((s, i) => (
-+              <Step key={s.id} index={i + 1} step={s} done={done.includes(s.id)} current={s.id === firstOpen} focused={s.id === shownId} busy={busy}
-+                onToggle={() => void toggle(s)} onCheck={text => void check(s, text)} onFocus={() => setFocusId(s.id)} check={checks[s.id]} />
++              <Step key={s.id} index={i + 1} step={s} lesson={lesson} fields={fields} fieldFrom={fieldFrom} done={done.includes(s.id)} current={s.id === firstOpen} focused={s.id === shownId} busy={busy}
++                onToggle={() => void toggle(s)} onCheck={text => void check(s, text)} onFocus={() => setFocusId(s.id)} check={checks[s.id]}
++                onField={(k, v) => setFields(f => ({ ...f, [k]: v }))} onFieldBlur={k => void saveField(k)} />
 +            ))}
 +          </ol>
 +          <aside className="lc-follow-aside max-md:hidden" aria-label="这一步做完应该看到">
@@ -654,7 +761,7 @@ diff --git a/prd-admin/src/pages/learning-course/learningCourse.css b/prd-admin/
 new file mode 100644
 --- /dev/null
 +++ b/prd-admin/src/pages/learning-course/learningCourse.css
-@@ -0,0 +1,439 @@
+@@ -0,0 +1,462 @@
 +/* 课程与练习页样式（V4）。视觉锚点：Next.js Learn（2026-11-30 实测 nextjs.org/learn）。
 + * 单栏居中阅读（栏宽 880）、章节大编号、小节上方细线与大留白、灰色编号目录、胶囊按钮、底部悬浮条。
 + * 字号只用 13 / 14 / 16 / 24 / 40，字重 400 / 600；颜色只取 tokens.css 语义变量，强调色只给主按钮与「当前」。 */
@@ -1094,11 +1201,34 @@ new file mode 100644
 +/* 封面图形在文字区之前淡出，标题再长也不压在色块上 */
 +.lc-cover-art { -webkit-mask-image: linear-gradient(to bottom, black 0%, black 34%, transparent 58%); mask-image: linear-gradient(to bottom, black 0%, black 34%, transparent 58%); }
 +.lc-cover[data-size='s'] .lc-cover-art { -webkit-mask-image: none; mask-image: none; }
++
++/* ===================== V10 一学就会 =====================
++ * 学与做放在一起：每一步里就地看那一段讲解、就地填空，花括号自动换成填过的内容；判断步骤给口诀；做完有去处。 */
++.lc-explain { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 14px 0 12px; border-radius: 999px; background: color-mix(in srgb, var(--hi) 10%, transparent); color: var(--ink); font-size: var(--fs-s); white-space: nowrap; max-width: 100%; transition: background 150ms ease; }
++.lc-explain > span { overflow: hidden; text-overflow: ellipsis; }
++.lc-explain svg:first-child { color: var(--hi); flex: none; }
++.lc-explain:hover { background: color-mix(in srgb, var(--hi) 16%, transparent); }
++.lc-explain-caret { flex: none; transition: transform 200ms ease; color: var(--ink-2); }
++.lc-explain[aria-expanded='true'] .lc-explain-caret { transform: rotate(180deg); }
++.lc-clip { margin: 0; display: flex; flex-direction: column; gap: 8px; animation: lc-in 260ms ease both; }
++.lc-clip video, .lc-clip img { display: block; width: 100%; border-radius: 10px; border: 1px solid var(--line); background: var(--stage); }
++.lc-clip img { max-height: 420px; object-fit: contain; object-position: top; }
++.lc-tip { display: flex; align-items: flex-start; gap: 8px; padding: 10px 12px; border-radius: 10px; background: color-mix(in srgb, var(--warn) 10%, transparent); }
++.lc-tip svg { flex: none; margin-top: 3px; color: var(--warn); }
++.lc-fields { display: flex; flex-direction: column; gap: 12px; padding: 12px; border-radius: 12px; background: color-mix(in srgb, var(--ink) 4%, transparent); }
++.lc-filled { padding: 0 4px; border-radius: 4px; background: var(--semantic-success-soft); color: var(--pass); font-weight: 600; }
++.lc-slot { padding: 0 4px; border-radius: 4px; background: color-mix(in srgb, var(--warn) 14%, transparent); color: var(--warn); }
++.lc-done-card { display: flex; align-items: center; gap: 16px; padding: 16px 16px 16px 20px; border-color: color-mix(in srgb, var(--pass) 45%, var(--line)); animation: lc-in 320ms ease both; }
++@media (max-width: 767px) { .lc-done-card { flex-direction: column; align-items: flex-start; } .lc-explain { white-space: normal; } }
++@media (prefers-reduced-motion: reduce) { .lc-clip, .lc-done-card { animation: none; } .lc-explain-caret { transition: none; } }
++@media (max-width: 767px) { .lc-explain { white-space: nowrap; } .lc-explain > .t-faint { display: none; } }
++.lc-article-sheet { padding: 32px 40px 24px; }
++@media (max-width: 767px) { .lc-article-sheet { padding: 20px 16px 16px; } }
 diff --git a/prd-admin/src/pages/learning-course/LearningCoursePage.tsx b/prd-admin/src/pages/learning-course/LearningCoursePage.tsx
 new file mode 100644
 --- /dev/null
 +++ b/prd-admin/src/pages/learning-course/LearningCoursePage.tsx
-@@ -0,0 +1,203 @@
+@@ -0,0 +1,194 @@
 +import { useCallback, useEffect, useMemo, useState } from 'react';
 +import { Link, useParams, useSearchParams } from 'react-router-dom';
 +import { ArrowLeft, ArrowRight, Check, ChevronLeft, List, RefreshCw } from 'lucide-react';
@@ -1119,7 +1249,7 @@ new file mode 100644
 +  return m.article ? `${m.article.readMinutes} 分钟` : null;
 +}
 +
-+/* 课程页：像读一本书的一章。单栏居中——章节头、本课要点、材料（视频 / PDF / 图文任选）、跟着做、全部课程；
++/* 课程页：一学就会——章节头与要点之后直接是「跟着做」，每一步里就地放那一段讲解；完整的视频 / PDF / 图文放在后面备查；
 + * 底部悬浮条随时显示当前第几课、进度与上下课。地址记住当前课与材料（?lesson=&media=）。 */
 +export default function LearningCoursePage() {
 +  const { courseId = '' } = useParams();
@@ -1154,10 +1284,11 @@ new file mode 100644
 +    setOutlineOpen(false);
 +    if (next.lesson) document.querySelector('[data-lc-ready=course]')?.scrollTo({ top: 0, behavior: 'smooth' });
 +  };
-+  /* ?focus=follow：直达本课「跟着做」 */
++  /* ?focus=follow 直达「跟着做」；地址里点名了材料（?media=）就直达「完整讲解」 */
 +  useEffect(() => {
-+    if (!course || params.get('focus') !== 'follow') return;
-+    requestAnimationFrame(() => document.querySelector('[data-lc=follow]')?.scrollIntoView({ block: 'start' }));
++    if (!course) return;
++    const target = params.get('focus') === 'follow' ? '[data-lc=follow]' : params.get('media') ? '[data-lc=materials]' : null;
++    if (target) requestAnimationFrame(() => document.querySelector(target)?.scrollIntoView({ block: 'start' }));
 +  }, [course, lesson?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 +  const report = useCallback(async (body: { media: LessonMediaKind; positionSec?: number; page?: number; completed?: boolean }) => {
 +    if (!course || !lesson) return;
@@ -1221,41 +1352,31 @@ new file mode 100644
 +        <ul className="lc-points mt-4" aria-label="本课要点">
 +          {lesson.keyPoints.map(k => <li key={k}><Check size={14} strokeWidth={2.5} />{k}</li>)}
 +        </ul>
-+        {lesson.steps.some(s => s.expectedImage) && (
-+          <div className="mt-8">
-+            <div className="t-s t-mute">本课跟着做，你会做出这些</div>
-+            <ol className="lc-film mt-3" aria-label="本课跟着做的步骤">
-+              {lesson.steps.map((s, i) => (
-+                <li key={s.id}>
-+                  <button type="button" className="lc-film-item" onClick={() => document.querySelector(`[data-step="${s.id}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })} data-done={lesson.stepsDone.includes(s.id)}>
-+                    <span className="lc-film-shot" data-visual>{s.expectedImage && <img src={s.expectedImage} alt="" loading="lazy" />}</span>
-+                    <span className="lc-film-cap"><b className="lc-num">{i + 1}</b><span className="truncate">{s.title}</span></span>
-+                  </button>
-+                </li>
-+              ))}
-+            </ol>
-+          </div>
-+        )}
-+
-+        <div className="lc-tabs mt-10" role="group" aria-label="学习材料" data-tour-id="course-media-switch">
-+          {MEDIA_ORDER.map(kind => {
-+            const unit = unitOf(lesson, kind);
-+            return (
-+              <button key={kind} type="button" className="lc-tab" aria-pressed={media === kind} disabled={!unit} title={unit ? undefined : lesson.missingReason?.[kind] ?? '本课没有这类材料'} data-lc={`media-${kind}`} onClick={() => pick({ media: kind })}>
-+                {MEDIA_REGISTRY[kind].label}<span className="lc-unit">{unit ?? '无'}</span>
-+              </button>
-+            );
-+          })}
-+        </div>
-+
-+        <div className="mt-6" key={`${lesson.id}-${media}`}>
-+          {media === 'video' && lesson.media.video && <VideoLesson video={lesson.media.video} onProgress={(sec, completed) => void report({ media: 'video', positionSec: sec, completed })} />}
-+          {media === 'pdf' && lesson.media.pdf && <PdfLesson pdf={lesson.media.pdf} onPage={page => void report({ media: 'pdf', page })} />}
-+          {media === 'article' && lesson.media.article && <ArticleLesson article={lesson.media.article} onFinished={() => void report({ media: 'article', completed: true })} />}
-+        </div>
 +
 +      </div>
-+      <FollowSteps key={lesson.id} courseId={course.id} lesson={lesson} onLessonStatus={(stepsDoneNow, status) => setCourse(c => c && { ...c, lessons: c.lessons.map(l => (l.id === lesson.id ? { ...l, stepsDone: stepsDoneNow, status: status === 'done' ? 'done' : l.status === 'done' ? 'current' : l.status } : l)) })} />
++      <FollowSteps key={lesson.id} courseId={course.id} lesson={lesson} next={next ? { title: next.title.split('：')[0], go: () => pick({ lesson: next.id }) } : undefined} onLessonStatus={(stepsDoneNow, status) => setCourse(c => c && { ...c, lessons: c.lessons.map(l => (l.id === lesson.id ? { ...l, stepsDone: stepsDoneNow, status: status === 'done' ? 'done' : l.status === 'done' ? 'current' : l.status } : l)) })} />
++      <div className="lc-col">
++        <section className="lc-sec-open" aria-label="完整讲解" data-lc="materials">
++          <div className="flex items-baseline gap-3 flex-wrap"><h2 className="t-l">完整讲解</h2><span className="t-s t-mute">想系统看一遍，或做到一半卡住时回来看；每一步里已经放了对应的那一段</span></div>
++          <div className="lc-tabs mt-6" role="group" aria-label="学习材料" data-tour-id="course-media-switch">
++            {MEDIA_ORDER.map(kind => {
++              const unit = unitOf(lesson, kind);
++              return (
++                <button key={kind} type="button" className="lc-tab" aria-pressed={media === kind} disabled={!unit} title={unit ? undefined : lesson.missingReason?.[kind] ?? '本课没有这类材料'} data-lc={`media-${kind}`} onClick={() => pick({ media: kind })}>
++                  {MEDIA_REGISTRY[kind].label}<span className="lc-unit">{unit ?? '无'}</span>
++                </button>
++              );
++            })}
++          </div>
++
++          <div className="mt-6" key={`${lesson.id}-${media}`}>
++            {media === 'video' && lesson.media.video && <VideoLesson video={lesson.media.video} onProgress={(sec, completed) => void report({ media: 'video', positionSec: sec, completed })} />}
++            {media === 'pdf' && lesson.media.pdf && <PdfLesson pdf={lesson.media.pdf} onPage={page => void report({ media: 'pdf', page })} />}
++            {media === 'article' && lesson.media.article && <ArticleLesson article={lesson.media.article} onFinished={() => void report({ media: 'article', completed: true })} />}
++          </div>
++
++        </section>
++      </div>
 +
 +      <div className="lc-col pb-6">
 +        <section className="lc-sec-open" aria-label="全部课程" data-tour-id="course-lessons">
@@ -2026,7 +2147,7 @@ diff --git a/prd-admin/src/pages/learning-course/types.ts b/prd-admin/src/pages/
 new file mode 100644
 --- /dev/null
 +++ b/prd-admin/src/pages/learning-course/types.ts
-@@ -0,0 +1,197 @@
+@@ -0,0 +1,208 @@
 +/* 课程与练习的数据契约（与 services/real/learningCourses.ts 的接口一一对应）。
 + * 业务判定（练习的对错、复测结果、经验值）全部由服务端给出，前端只展示。 */
 +
@@ -2102,6 +2223,8 @@ new file mode 100644
 +  steps: TutorialStep[];
 +  /** 已完成的步骤编号（服务端保存） */
 +  stepsDone: string[];
++  /** 学员在跟着做里填过的内容（服务端保存），键与花括号一致 */
++  fields?: Record<string, string>;
 +}
 +
 +export interface Course {
@@ -2129,7 +2252,16 @@ new file mode 100644
 +  agentPrompt?: string;
 +  /** 「做完应该看到」的示意画面：智能体按这一步生成，作者可换成真实截图 */
 +  expectedImage?: string;
++  /** 这一步对应的讲解：视频里的一段，或教材里的一页。学员在这一步里就地看，不用先看完整课 */
++  explain?: { kind: 'video'; atSec: number; untilSec: number; label: string } | { kind: 'pdf'; page: number; label: string };
++  /** 这一步要学员写下来、后面步骤会用到的内容（键与「给智能体的话」里的花括号一致） */
++  collect?: StepField[];
++  /** 需要判断的步骤给一句口诀 */
++  tip?: string;
 +}
++
++/** 一处要学员填写的内容。同一课里同一个键只填一次，后面的步骤自动带上 */
++export interface StepField { key: string; label: string; placeholder?: string; multiline?: boolean }
 +
 +export type RunStageStatus = 'waiting' | 'running' | 'done' | 'failed';
 +
@@ -2359,7 +2491,7 @@ diff --git a/prd-admin/src/services/real/learningCourses.ts b/prd-admin/src/serv
 new file mode 100644
 --- /dev/null
 +++ b/prd-admin/src/services/real/learningCourses.ts
-@@ -0,0 +1,34 @@
+@@ -0,0 +1,39 @@
 +import { apiRequest } from '@/services/real/apiClient';
 +import type { ApiResponse } from '@/types/api';
 +import type { Course, CourseSummary, LessonMediaKind, StepCheck } from '@/pages/learning-course/types';
@@ -2387,6 +2519,11 @@ new file mode 100644
 +}
 +
 +/** 贴回结果，请智能体对照「做完应该看到」核对；服务端 Run 执行，前端按编号轮询 */
++/** 学员在跟着做里填的内容（同一课里同一个键只填一次，后面的步骤自动带上） */
++export function saveLessonFields(courseId: string, lessonId: string, fields: Record<string, string>) {
++  return apiRequest<{ fields: Record<string, string> }>(`${base}/courses/${seg(courseId)}/lessons/${seg(lessonId)}/fields`, { method: 'PUT', body: { fields } });
++}
++
 +export function checkStep(courseId: string, lessonId: string, stepId: string, result: string): Promise<ApiResponse<StepCheck>> {
 +  return apiRequest(`${base}/courses/${seg(courseId)}/lessons/${seg(lessonId)}/steps/${seg(stepId)}/checks`, { method: 'POST', body: { result } });
 +}

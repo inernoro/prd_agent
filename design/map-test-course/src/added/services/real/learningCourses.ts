@@ -25,6 +25,11 @@ export function setStepDone(courseId: string, lessonId: string, stepId: string, 
 }
 
 /** 贴回结果，请智能体对照「做完应该看到」核对；服务端 Run 执行，前端按编号轮询 */
+/** 学员在跟着做里填的内容（同一课里同一个键只填一次，后面的步骤自动带上） */
+export function saveLessonFields(courseId: string, lessonId: string, fields: Record<string, string>) {
+  return apiRequest<{ fields: Record<string, string> }>(`${base}/courses/${seg(courseId)}/lessons/${seg(lessonId)}/fields`, { method: 'PUT', body: { fields } });
+}
+
 export function checkStep(courseId: string, lessonId: string, stepId: string, result: string): Promise<ApiResponse<StepCheck>> {
   return apiRequest(`${base}/courses/${seg(courseId)}/lessons/${seg(lessonId)}/steps/${seg(stepId)}/checks`, { method: 'POST', body: { result } });
 }

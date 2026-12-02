@@ -262,6 +262,34 @@ await flow('A-31', 'agent-home', 'light', async f => {
   const st = await f.$eval('[data-lc-ready^=draft-]', el => el.dataset.lcReady);
   return { pass: !!st, note: `首页第一份「${row.slice(0, 40)}」，点「继续」打开草稿页，就绪状态 ${st}` };
 });
+await flow('A-38', 'lesson-start', 'light', async f => {
+  const m = await f.evaluate(() => { const sc = document.querySelector('.lc-scroll'); const st = document.querySelector('[data-step]'); const top = st.getBoundingClientRect().top - sc.getBoundingClientRect().top; return { top: Math.round(top), vh: sc.clientHeight, before: [...document.querySelectorAll('button, a[href]')].filter(e => { const r = e.getBoundingClientRect(); return r.height > 0 && r.top < st.getBoundingClientRect().top; }).length }; });
+  await f.click('[data-step=l1s1] [data-lc=explain]'); await wait(1600);
+  const v = await f.$eval('[data-step=l1s1] video', el => ({ t: el.currentTime, paused: el.paused }));
+  await f.$eval('[data-step=l1s1] video', el => { el.currentTime = 8.7; return el.play().catch(() => undefined); }); await wait(1200);
+  const stop = await f.$eval('[data-step=l1s1] video', el => ({ t: el.currentTime, paused: el.paused }));
+  await f.click('[data-lc=lesson-row][data-lesson=l2]'); await f.waitForSelector('[data-step=l2s1]'); await wait(400);
+  await f.click('[data-step=l2s1] [data-lc=explain]'); await wait(400);
+  const page = await f.$eval('[data-step=l2s1] [data-lc=explain-page] figcaption', el => el.textContent);
+  return { pass: m.top < m.vh && m.before <= 12 && v.t >= 4.3 && v.t < 8.9 && stop.paused && stop.t <= 9.4 && /第 4 页/.test(page), note: `打开第 1 课，第 1 步在首屏 ${m.top}px 处（首屏高 ${m.vh}px），之前可点元素 ${m.before} 个；看讲解从 ${v.t.toFixed(1)} 秒播放，到 ${stop.t.toFixed(1)} 秒自动停；第 2 课看教材显示「${page.slice(0, 18)}」` };
+});
+await flow('A-39', 'lesson-follow', 'light', async (f, page) => {
+  await f.fill('[data-step=l1s1] [data-field="改动链接"]', 'https://code.example/merge/482');
+  await f.fill('[data-step=l1s1] [data-field="一句话需求"]', '先减后折，应付不低于 0');
+  await f.click('[data-step=l1s1] h3'); await wait(500);
+  const s2 = await f.evaluate(() => ({ v: document.querySelector('[data-step=l1s2] [data-field="改动链接"]').value, chip: document.querySelector('[data-step=l1s2] .lc-chip')?.textContent, prompt: document.querySelector('[data-step=l1s2] [data-lc=agent-prompt]').innerText, state: document.querySelector('[data-step=l1s2] [data-lc=copy-state]').innerText }));
+  const saved = await f.evaluate(async () => { const r = await fetch('/api/learning/courses/automation-testing'); const j = await r.json(); return j.data.lessons[0].fields; });
+  return { pass: s2.v === 'https://code.example/merge/482' && /已从第 1 步带过来/.test(s2.chip ?? '') && !/\{改动链接\}|\{一句话需求\}/.test(s2.prompt) && s2.prompt.includes('先减后折') && s2.state === '已经填好，可以复制了' && saved?.['改动链接'] === 'https://code.example/merge/482', note: `第 2 步「改动链接」已带上并标「${s2.chip}」，话里无花括号、提示「${s2.state}」；服务端已存 ${Object.keys(saved ?? {}).length} 个字段` };
+});
+await flow('A-40', 'lesson-follow', 'dark', async f => {
+  for (const id of ['l1s1', 'l1s2', 'l1s3', 'l1s4']) { await f.click(`[data-step=${id}] [data-lc=step-done]`); await f.waitForSelector(`[data-step=${id}][data-done=true]`, { timeout: 5000 }); }
+  await wait(400);
+  const prim = await f.$$eval('.map-btn-primary', els => els.filter(e => e.getClientRects().length).map(e => e.textContent.trim()));
+  const card = await text(f, '[data-lc=lesson-complete]');
+  await f.click('[data-lc=next-lesson]'); await wait(700);
+  const h1 = await text(f, 'h1');
+  return { pass: prim.length === 1 && /下一课：视觉验收/.test(prim[0]) && /第 1 课学完了/.test(card) && h1 === '视觉验收：截图、对照、标注', note: `四步做完出现「${card.slice(0, 7)}」，页面主按钮只有「${prim.join('、')}」，点击后进入「${h1}」` };
+});
 await browser.close(); server.close();
 
 /* ---------- 汇总 ---------- */

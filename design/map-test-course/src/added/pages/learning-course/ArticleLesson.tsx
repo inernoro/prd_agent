@@ -31,7 +31,7 @@ export function ArticleLesson({ article, onFinished }: { article: ArticleMedia; 
     return () => io.disconnect();
   });
   return (
-    <article className="lc-article" data-lc="article" data-lc-ready="article">
+    <article className="lc-article lc-paper lc-article-sheet" data-lc="article" data-lc-ready="article">
       {article.blocks.map((b, i) => <Block key={i} block={b} />)}
       <button ref={end} type="button" className="lc-finish" data-lc="article-end" data-finished={finished} onClick={finish}>
         <CheckCircle2 size={16} />{finished ? '本篇已读完，进度已记下' : '读到这里就算读完'}

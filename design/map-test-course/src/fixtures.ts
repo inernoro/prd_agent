@@ -42,10 +42,10 @@ export function initialCourse(): Course {
     lessons: [
       {
         id: 'l1', index: 1, title: '代码评审：让 Agent 先读懂改动，再下结论', minutes: 18, status: 'current', stepsDone: [], steps: [
-          { id: 'l1s1', title: '找到要评审的改动', instruction: '打开这次要评审的改动（合并请求链接或改动说明），用一句话写下它要解决的需求。', expected: '手上有两样东西：改动链接、一句话需求。' },
-          { id: 'l1s2', title: '让智能体评审', instruction: '把下面这段话复制给你的智能体，花括号换成你的链接和需求。', expected: '智能体返回一份带编号的意见清单，每条都有文件、行号和能复现的输入。', agentPrompt: '请评审这个改动：{改动链接}\n需求是：{一句话需求}\n只报会让用户拿到错误结果、或让已有功能坏掉的问题。每条给出文件和行号、能复现的输入、期望与实际，按严重程度排序。没有证据的猜测不要报。' },
-          { id: 'l1s3', title: '逐条判断', instruction: '对清单里每一条写上「采纳」或「驳回」。驳回的写一句理由，例如「函数没有共享状态，不需要加锁」。', expected: '清单每条后面都有你的结论，驳回的都有理由。' },
-          { id: 'l1s4', title: '让智能体修复并复测', instruction: '把采纳的几条交给智能体修复，并让它用同一组输入重跑测试。', expected: '智能体说明改了哪几处，测试全部通过。', agentPrompt: '请修复下面这几条意见：{采纳的意见编号和内容}\n只改这几处，不要顺手改别的。改完后用同一组输入重跑相关测试，告诉我改了哪些文件、测试结果如何。' },
+          { id: 'l1s1', title: '找到要评审的改动', instruction: '打开这次要评审的改动（合并请求链接或改动说明），用一句话写下它要解决的需求。', expected: '手上有两样东西：改动链接、一句话需求。', explain: { kind: 'video', atSec: at(1), untilSec: at(2), label: '给全上下文' }, collect: [{ key: '改动链接', label: '改动链接', placeholder: '例如 https://code.example/merge/482' }, { key: '一句话需求', label: '一句话需求', placeholder: '例如 满减和折扣叠加时先减后折，应付不低于 0' }] },
+          { id: 'l1s2', title: '让智能体评审', instruction: '第 1 步写下的链接和需求已经换进下面这段话，复制给你的智能体即可。', expected: '智能体返回一份带编号的意见清单，每条都有文件、行号和能复现的输入。', agentPrompt: '请评审这个改动：{改动链接}\n需求是：{一句话需求}\n只报会让用户拿到错误结果、或让已有功能坏掉的问题。每条给出文件和行号、能复现的输入、期望与实际，按严重程度排序。没有证据的猜测不要报。', explain: { kind: 'video', atSec: at(2), untilSec: at(3), label: '意见带证据' } },
+          { id: 'l1s3', title: '逐条判断', instruction: '对清单里每一条写上「采纳」或「驳回」。驳回的写一句理由，例如「函数没有共享状态，不需要加锁」。', expected: '清单每条后面都有你的结论，驳回的都有理由。', explain: { kind: 'video', atSec: at(3), untilSec: at(4), label: '逐条判断' }, collect: [{ key: '采纳的意见编号和内容', label: '你采纳的几条（编号和内容）', placeholder: '例如 1. 满减被乘上折扣率　2. 删掉了不低于 0 的保护', multiline: true }], tip: '只采纳带证据、会让用户拿到错结果的；没有证据的猜测、和需求无关的建议都驳回。例如函数没有共享状态却被建议「加锁」，驳回。' },
+          { id: 'l1s4', title: '让智能体修复并复测', instruction: '把采纳的几条交给智能体修复，并让它用同一组输入重跑测试。', expected: '智能体说明改了哪几处，测试全部通过。', agentPrompt: '请修复下面这几条意见：{采纳的意见编号和内容}\n只改这几处，不要顺手改别的。改完后用同一组输入重跑相关测试，告诉我改了哪些文件、测试结果如何。', explain: { kind: 'video', atSec: at(4), untilSec: at(5), label: '修完复测' } },
         ],
         keyPoints: ['上下文给全：diff、需求、测试三样一起交', '每条意见要有文件、行号和能复现的输入', '判断归你，复测归测试'],
         summary: '把 diff、需求和测试一起交给 Agent，要求每条意见带文件、行号和能复现的输入，再由你逐条判断。',
@@ -67,6 +67,7 @@ export function initialCourse(): Course {
             readMinutes: 6,
             blocks: [
               { type: 'p', text: '代码评审最常见的失败，是 Agent 给了十几条意见，看上去很专业，你却不知道哪条该改。问题不在 Agent，而在交给它的材料和你要求它交回的东西。' },
+              { type: 'figure', imageUrl: stepShots.l1s2, caption: '交对了材料，Agent 返回的是这样一份清单：每条带文件、行号与严重程度，你只需要逐条判断。' },
               { type: 'h2', id: 'context', text: '一、交给 Agent 的三样材料' },
               { type: 'list', items: ['改动 diff：它才知道改了哪些行', '需求原文：它才知道本来要做到什么，不会把需求当缺陷', '相关测试：它才知道现在如何证明，建议才能被验证'] },
               { type: 'h2', id: 'prompt', text: '二、一条可以直接用的提示词' },
@@ -83,9 +84,9 @@ export function initialCourse(): Course {
       },
       {
         id: 'l2', index: 2, title: '视觉验收：截图、对照、标注', minutes: 15, status: 'todo', stepsDone: [], steps: [
-          { id: 'l2s1', title: '截两张图', instruction: '用同一份演示数据，在改动前和改动后的页面各截一张图；浅色和深色主题各来一组。', expected: '有四张图：改动前后 × 浅色深色。' },
-          { id: 'l2s2', title: '让智能体对照', instruction: '把两张图交给智能体，请它列出差异。', expected: '一份差异清单，每条写明位置和看到了什么。', agentPrompt: '这是同一个页面改动前（第一张）和改动后（第二张）的截图。请逐处列出两者的差异，每条写明位置、改动前是什么、改动后是什么，并判断是否影响用户使用（文字截断、遮挡、对比度不足算影响）。' },
-          { id: 'l2s3', title: '判断哪些是缺陷', instruction: '在清单上标出缺陷和「在容差内」。1px 左右的阴影或间距偏差算容差内。', expected: '缺陷都有标记，容差内的写了理由。' },
+          { id: 'l2s1', title: '截两张图', instruction: '用同一份演示数据，在改动前和改动后的页面各截一张图；浅色和深色主题各来一组。', expected: '有四张图：改动前后 × 浅色深色。', explain: { kind: 'pdf', page: 4, label: '第 4 页 · 视觉验收' } },
+          { id: 'l2s2', title: '让智能体对照', instruction: '把两张图交给智能体，请它列出差异。', expected: '一份差异清单，每条写明位置和看到了什么。', agentPrompt: '这是同一个页面改动前（第一张）和改动后（第二张）的截图。请逐处列出两者的差异，每条写明位置、改动前是什么、改动后是什么，并判断是否影响用户使用（文字截断、遮挡、对比度不足算影响）。', explain: { kind: 'pdf', page: 4, label: '第 4 页 · 视觉验收' } },
+          { id: 'l2s3', title: '判断哪些是缺陷', instruction: '在清单上标出缺陷和「在容差内」。1px 左右的阴影或间距偏差算容差内。', expected: '缺陷都有标记，容差内的写了理由。', explain: { kind: 'pdf', page: 4, label: '第 4 页 · 视觉验收' }, tip: '影响使用才算缺陷：文字被截断、被遮挡、对比度不足；1px 左右的阴影或间距偏差算容差内。' },
         ],
         keyPoints: ['基线与实际用同一份演示数据截图', '桌面与手机、浅色与深色都要截', '截断、遮挡、对比度不足是缺陷；1px 偏差在容差内'],
         summary: '同一份演示数据下截基线与实际两张图，让 Agent 标出差异，你判断哪些是缺陷、哪些在容差内。',
@@ -107,9 +108,9 @@ export function initialCourse(): Course {
       },
       {
         id: 'l3', index: 3, title: '单元测试：先写一条会失败的测试', minutes: 16, status: 'todo', stepsDone: [], steps: [
-          { id: 'l3s1', title: '让智能体写测试', instruction: '把被测的功能说明交给智能体，请它补测试。', expected: '智能体给出几条测试，每条写明测什么。', agentPrompt: '请为 {功能名称} 补单元测试，覆盖：{要覆盖的情况}。每条测试先在旧代码上失败、修复后通过；不要依赖当前时间和随机数。' },
-          { id: 'l3s2', title: '删掉会时好时坏的测试', instruction: '逐条看测试：只要它的结果会随日期、随机数或执行顺序变化，就删掉。', expected: '留下的每条测试，失败时都能说明代码坏了。' },
-          { id: 'l3s3', title: '跑一遍', instruction: '让智能体把测试跑三遍。', expected: '三遍结果一致，全部通过。', agentPrompt: '请把刚才保留的测试连续运行三次，告诉我每次的结果。如果有任何一次结果不同，指出是哪条测试。' },
+          { id: 'l3s1', title: '让智能体写测试', instruction: '把被测的功能说明交给智能体，请它补测试。', expected: '智能体给出几条测试，每条写明测什么。', agentPrompt: '请为 {功能名称} 补单元测试，覆盖：{要覆盖的情况}。每条测试先在旧代码上失败、修复后通过；不要依赖当前时间和随机数。', explain: { kind: 'pdf', page: 5, label: '第 5 页 · 单元测试' }, collect: [{ key: '功能名称', label: '要测的功能', placeholder: '例如 优惠券叠加计算' }, { key: '要覆盖的情况', label: '要覆盖的情况', placeholder: '例如 满减后再打折、优惠后不低于 0、券过期', multiline: true }] },
+          { id: 'l3s2', title: '删掉会时好时坏的测试', instruction: '逐条看测试：只要它的结果会随日期、随机数或执行顺序变化，就删掉。', expected: '留下的每条测试，失败时都能说明代码坏了。', explain: { kind: 'pdf', page: 5, label: '第 5 页 · 单元测试' }, tip: '问自己：明天再跑、换个顺序跑，结果会不会变？会变就删。' },
+          { id: 'l3s3', title: '跑一遍', instruction: '让智能体把测试跑三遍。', expected: '三遍结果一致，全部通过。', agentPrompt: '请把刚才保留的测试连续运行三次，告诉我每次的结果。如果有任何一次结果不同，指出是哪条测试。', explain: { kind: 'pdf', page: 5, label: '第 5 页 · 单元测试' } },
         ],
         keyPoints: ['每条测试先在旧代码上失败，再在修复后通过', '不依赖当前时间与随机数', '审测试和审代码一样严'],
         summary: '让 Agent 生成测试，但每条都要先在旧代码上失败、修复后通过；依赖时间或随机数的测试要删掉。',
@@ -127,8 +128,8 @@ export function initialCourse(): Course {
       },
       {
         id: 'l4', index: 4, title: '联合测试：把真实链路串起来', minutes: 14, status: 'todo', stepsDone: [], steps: [
-          { id: 'l4s1', title: '写下要串起来的链路', instruction: '用一行写清用户要走的路，例如「加购 → 选券 → 下单 → 订单详情」。', expected: '有一行链路说明。' },
-          { id: 'l4s2', title: '让智能体在预览地址上走一遍', instruction: '把链路和预览地址交给智能体，请它按真实页面走一遍并核对。', expected: '智能体报告每一步页面上看到的内容，最后的金额与接口返回一致。', agentPrompt: '请在 {预览地址} 上按这条链路走一遍：{链路}。每一步告诉我页面上看到了什么；最后核对页面显示的金额是否等于接口返回的金额。不要用本地模拟数据。' },
+          { id: 'l4s1', title: '写下要串起来的链路', instruction: '用一行写清用户要走的路，例如「加购 → 选券 → 下单 → 订单详情」。', expected: '有一行链路说明。', explain: { kind: 'pdf', page: 6, label: '第 6 页 · 联合测试' }, collect: [{ key: '链路', label: '要串起来的链路', placeholder: '例如 加购 → 选券 → 下单 → 订单详情' }] },
+          { id: 'l4s2', title: '让智能体在预览地址上走一遍', instruction: '把链路和预览地址交给智能体，请它按真实页面走一遍并核对。', expected: '智能体报告每一步页面上看到的内容，最后的金额与接口返回一致。', agentPrompt: '请在 {预览地址} 上按这条链路走一遍：{链路}。每一步告诉我页面上看到了什么；最后核对页面显示的金额是否等于接口返回的金额。不要用本地模拟数据。', explain: { kind: 'pdf', page: 6, label: '第 6 页 · 联合测试' }, collect: [{ key: '预览地址', label: '预览地址', placeholder: '例如 https://feature-coupon.preview.example' }] },
         ],
         keyPoints: ['单元测试证明不了接口与页面对得上', '联合测试打真实预览地址，不打本地桩', '断言页面显示 = 接口返回'],
         summary: '每个函数都对，拼在一起仍可能错。联合测试打真实部署的预览地址，断言页面显示与接口返回一致。',
@@ -145,9 +146,9 @@ export function initialCourse(): Course {
       },
       {
         id: 'l5', index: 5, title: '闭环：修复、复测、交付', minutes: 12, status: 'todo', stepsDone: [], steps: [
-          { id: 'l5s1', title: '整理改了什么', instruction: '把这次采纳并修复的问题列成清单，驳回的单独列出并附理由。', expected: '两份清单：已修复、已驳回（带理由）。' },
-          { id: 'l5s2', title: '让智能体起草交付说明', instruction: '把清单和测试结果交给智能体，请它按三段式起草。', expected: '一份三段式交付说明：能做什么、怎么证明、还没做到什么。', agentPrompt: '请根据下面的内容起草交付说明，分三段：现在能做什么、怎么证明（写测试数量和结果）、还没做到什么（写已知边界）。不要写「应该没问题」这类没有证据的话。\n已修复：{清单}\n已驳回：{清单和理由}\n测试结果：{结果}' },
-          { id: 'l5s3', title: '自己读一遍再交', instruction: '逐句读：每一句都要能指到一条证据，指不到的删掉或挪到「还没做到」。', expected: '交付说明里每句话都有出处。' },
+          { id: 'l5s1', title: '整理改了什么', instruction: '把这次采纳并修复的问题列成清单，驳回的单独列出并附理由。', expected: '两份清单：已修复、已驳回（带理由）。', explain: { kind: 'video', atSec: at(1), untilSec: at(2), label: '修复' }, collect: [{ key: '已修复的问题', label: '已修复', placeholder: '例如 满减被乘上折扣率；不低于 0 的保护', multiline: true }, { key: '已驳回的问题和理由', label: '已驳回（附理由）', placeholder: '例如 建议加锁：函数没有共享状态', multiline: true }] },
+          { id: 'l5s2', title: '让智能体起草交付说明', instruction: '把清单和测试结果交给智能体，请它按三段式起草。', expected: '一份三段式交付说明：能做什么、怎么证明、还没做到什么。', agentPrompt: '请根据下面的内容起草交付说明，分三段：现在能做什么、怎么证明（写测试数量和结果）、还没做到什么（写已知边界）。不要写「应该没问题」这类没有证据的话。\n已修复：{已修复的问题}\n已驳回：{已驳回的问题和理由}\n测试结果：{测试结果}', explain: { kind: 'video', atSec: at(3), untilSec: at(4), label: '交付说明' }, collect: [{ key: '测试结果', label: '测试结果', placeholder: '例如 单元 3 条、联合 1 条，连续 3 遍全部通过' }] },
+          { id: 'l5s3', title: '自己读一遍再交', instruction: '逐句读：每一句都要能指到一条证据，指不到的删掉或挪到「还没做到」。', expected: '交付说明里每句话都有出处。', explain: { kind: 'video', atSec: at(3), untilSec: at(4), label: '交付说明' }, tip: '每一句都要能指到一条证据；指不到的删掉，或挪到「还没做到」。' },
         ],
         keyPoints: ['只改被证实的问题，驳回写理由', '用同一组输入复测', '交付说明三段：能做什么 · 怎么证明 · 还没做到'],
         summary: '只改被证实的问题，用同一组输入复测，写出三段式交付说明：能做什么、怎么证明、还没做到什么。',
@@ -210,24 +211,24 @@ export const kbOutline: OutlineLesson[] = [
 const kbPdf = (lessonRange: [number, number]) => ({ title: '新同事用 MAP 知识库整理团队文档', url: kbHandbook, sizeLabel: '62 KB', pages: [[kb1, '封面'], [kb2, '建库与整理'], [kb3, '找得到、用得上']].map(([imageUrl, title]) => ({ imageUrl, title })), lessonRange });
 const kbSteps: Record<string, TutorialStep[]> = {
   kb1: [
-    { id: 'kb1s1', title: '新建知识库', instruction: '在 MAP 左侧点「知识库」，再点「新建」，名称写成「团队 · 用途」，例如「客服组 · 操作手册」。', expected: '知识库列表里出现你新建的库。' },
-    { id: 'kb1s2', title: '设定可见范围', instruction: '先选「团队内可见」。等内容整理好，再决定是否对全员开放。', expected: '知识库名称旁显示「团队内」。' },
-    { id: 'kb1s3', title: '请智能体写库说明', instruction: '复制下面的话给你的智能体，把生成的说明贴到知识库简介里。', expected: '简介里写清这个库放什么、不放什么、谁来维护。', agentPrompt: '请帮我为团队知识库写一段 100 字以内的简介。知识库名称：{名称}。写清三件事：这里放什么、不放什么、有问题找谁（{维护人}）。' },
+    { id: 'kb1s1', title: '新建知识库', instruction: '在 MAP 左侧点「知识库」，再点「新建」，名称写成「团队 · 用途」，例如「客服组 · 操作手册」。', expected: '知识库列表里出现你新建的库。', explain: { kind: 'pdf', page: 2, label: '第 2 页 · 建库与整理' }, collect: [{ key: '名称', label: '知识库名称', placeholder: '例如 客服组 · 操作手册' }] },
+    { id: 'kb1s2', title: '设定可见范围', instruction: '先选「团队内可见」。等内容整理好，再决定是否对全员开放。', expected: '知识库名称旁显示「团队内」。', explain: { kind: 'pdf', page: 2, label: '第 2 页 · 建库与整理' } },
+    { id: 'kb1s3', title: '请智能体写库说明', instruction: '复制下面的话给你的智能体，把生成的说明贴到知识库简介里。', expected: '简介里写清这个库放什么、不放什么、谁来维护。', agentPrompt: '请帮我为团队知识库写一段 100 字以内的简介。知识库名称：{名称}。写清三件事：这里放什么、不放什么、有问题找谁（{维护人}）。', explain: { kind: 'pdf', page: 2, label: '第 2 页 · 建库与整理' }, collect: [{ key: '维护人', label: '维护人', placeholder: '例如 周妍' }] },
   ],
   kb2: [
-    { id: 'kb2s1', title: '上传整份资料', instruction: '把手头的操作文档整份上传，不用先自己拆。', expected: '资料出现在知识库里，系统显示已读取的字数。' },
-    { id: 'kb2s2', title: '请智能体拆分并起标题', instruction: '复制下面的话，把资料原文一起交给智能体。', expected: '得到若干条目，每条一个问题式标题。', agentPrompt: '请把下面这份资料拆成若干条知识条目，每条只讲一件事；标题写成同事会问的问题，例如「怎么给客户退款？」。保留原文的关键步骤，不要补充资料里没有的内容。\n资料：{粘贴原文}' },
-    { id: 'kb2s3', title: '检查拆分结果', instruction: '逐条看：一条里讲了两件事的就再拆；标题看不出讲什么的就改。', expected: '每条标题一看就知道它回答什么问题。' },
+    { id: 'kb2s1', title: '上传整份资料', instruction: '把手头的操作文档整份上传，不用先自己拆。', expected: '资料出现在知识库里，系统显示已读取的字数。', explain: { kind: 'pdf', page: 2, label: '第 2 页 · 建库与整理' } },
+    { id: 'kb2s2', title: '请智能体拆分并起标题', instruction: '把资料原文贴进下面的空里，再复制给你的智能体。', expected: '得到若干条目，每条一个问题式标题。', agentPrompt: '请把下面这份资料拆成若干条知识条目，每条只讲一件事；标题写成同事会问的问题，例如「怎么给客户退款？」。保留原文的关键步骤，不要补充资料里没有的内容。\n资料：{粘贴原文}', explain: { kind: 'pdf', page: 2, label: '第 2 页 · 建库与整理' }, collect: [{ key: '粘贴原文', label: '资料原文', placeholder: '把要拆分的资料原文贴在这里', multiline: true }] },
+    { id: 'kb2s3', title: '检查拆分结果', instruction: '逐条看：一条里讲了两件事的就再拆；标题看不出讲什么的就改。', expected: '每条标题一看就知道它回答什么问题。', explain: { kind: 'pdf', page: 2, label: '第 2 页 · 建库与整理' }, tip: '一条只回答一个问题；标题读起来像同事会问的话。' },
   ],
   kb3: [
-    { id: 'kb3s1', title: '定标签', instruction: '按业务对象定 3–6 个标签，例如订单、退款、发票，给每条打上。', expected: '每条至少有一个标签。' },
-    { id: 'kb3s2', title: '整理目录', instruction: '目录最多两层。超过两层的，说明该拆成两个知识库。', expected: '目录不超过两层。' },
-    { id: 'kb3s3', title: '找同事试搜一次', instruction: '请一位同事用他自己的说法搜三个问题，记下没搜到的。', expected: '三个问题都搜到了；没搜到的已补关键词。' },
+    { id: 'kb3s1', title: '定标签', instruction: '按业务对象定 3–6 个标签，例如订单、退款、发票，给每条打上。', expected: '每条至少有一个标签。', explain: { kind: 'pdf', page: 3, label: '第 3 页 · 找得到、用得上' } },
+    { id: 'kb3s2', title: '整理目录', instruction: '目录最多两层。超过两层的，说明该拆成两个知识库。', expected: '目录不超过两层。', explain: { kind: 'pdf', page: 3, label: '第 3 页 · 找得到、用得上' } },
+    { id: 'kb3s3', title: '找同事试搜一次', instruction: '请一位同事用他自己的说法搜三个问题，记下没搜到的。', expected: '三个问题都搜到了；没搜到的已补关键词。', explain: { kind: 'pdf', page: 3, label: '第 3 页 · 找得到、用得上' }, tip: '让同事用自己的话搜，不要先告诉他标题。' },
   ],
   kb4: [
-    { id: 'kb4s1', title: '生成分享链接', instruction: '在知识库右上角点「分享」，复制链接发到团队群。', expected: '同事能用链接打开知识库。' },
-    { id: 'kb4s2', title: '开启反馈', instruction: '在设置里打开「有帮助 / 没帮助」。', expected: '每条底部出现两个反馈按钮。' },
-    { id: 'kb4s3', title: '每周改一条', instruction: '每周看一次「没帮助」最多的条目，请智能体帮你改写。', expected: '那一条的「没帮助」次数开始下降。', agentPrompt: '下面这条知识条目被同事标了很多次「没帮助」。请站在第一次遇到这个问题的新同事角度改写：先给结论，再给步骤，最后写常见错误。不要加入原文没有的事实。\n原文：{条目内容}' },
+    { id: 'kb4s1', title: '生成分享链接', instruction: '在知识库右上角点「分享」，复制链接发到团队群。', expected: '同事能用链接打开知识库。', explain: { kind: 'pdf', page: 3, label: '第 3 页 · 找得到、用得上' } },
+    { id: 'kb4s2', title: '开启反馈', instruction: '在设置里打开「有帮助 / 没帮助」。', expected: '每条底部出现两个反馈按钮。', explain: { kind: 'pdf', page: 3, label: '第 3 页 · 找得到、用得上' } },
+    { id: 'kb4s3', title: '每周改一条', instruction: '每周看一次「没帮助」最多的条目，请智能体帮你改写。', expected: '那一条的「没帮助」次数开始下降。', agentPrompt: '下面这条知识条目被同事标了很多次「没帮助」。请站在第一次遇到这个问题的新同事角度改写：先给结论，再给步骤，最后写常见错误。不要加入原文没有的事实。\n原文：{条目内容}', explain: { kind: 'pdf', page: 3, label: '第 3 页 · 找得到、用得上' }, collect: [{ key: '条目内容', label: '那条知识的原文', placeholder: '把「没帮助」最多的那一条贴在这里', multiline: true }] },
   ],
 };
 

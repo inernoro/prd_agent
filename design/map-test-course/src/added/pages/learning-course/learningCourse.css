@@ -437,3 +437,26 @@
 /* 封面图形在文字区之前淡出，标题再长也不压在色块上 */
 .lc-cover-art { -webkit-mask-image: linear-gradient(to bottom, black 0%, black 34%, transparent 58%); mask-image: linear-gradient(to bottom, black 0%, black 34%, transparent 58%); }
 .lc-cover[data-size='s'] .lc-cover-art { -webkit-mask-image: none; mask-image: none; }
+
+/* ===================== V10 一学就会 =====================
+ * 学与做放在一起：每一步里就地看那一段讲解、就地填空，花括号自动换成填过的内容；判断步骤给口诀；做完有去处。 */
+.lc-explain { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 14px 0 12px; border-radius: 999px; background: color-mix(in srgb, var(--hi) 10%, transparent); color: var(--ink); font-size: var(--fs-s); white-space: nowrap; max-width: 100%; transition: background 150ms ease; }
+.lc-explain > span { overflow: hidden; text-overflow: ellipsis; }
+.lc-explain svg:first-child { color: var(--hi); flex: none; }
+.lc-explain:hover { background: color-mix(in srgb, var(--hi) 16%, transparent); }
+.lc-explain-caret { flex: none; transition: transform 200ms ease; color: var(--ink-2); }
+.lc-explain[aria-expanded='true'] .lc-explain-caret { transform: rotate(180deg); }
+.lc-clip { margin: 0; display: flex; flex-direction: column; gap: 8px; animation: lc-in 260ms ease both; }
+.lc-clip video, .lc-clip img { display: block; width: 100%; border-radius: 10px; border: 1px solid var(--line); background: var(--stage); }
+.lc-clip img { max-height: 420px; object-fit: contain; object-position: top; }
+.lc-tip { display: flex; align-items: flex-start; gap: 8px; padding: 10px 12px; border-radius: 10px; background: color-mix(in srgb, var(--warn) 10%, transparent); }
+.lc-tip svg { flex: none; margin-top: 3px; color: var(--warn); }
+.lc-fields { display: flex; flex-direction: column; gap: 12px; padding: 12px; border-radius: 12px; background: color-mix(in srgb, var(--ink) 4%, transparent); }
+.lc-filled { padding: 0 4px; border-radius: 4px; background: var(--semantic-success-soft); color: var(--pass); font-weight: 600; }
+.lc-slot { padding: 0 4px; border-radius: 4px; background: color-mix(in srgb, var(--warn) 14%, transparent); color: var(--warn); }
+.lc-done-card { display: flex; align-items: center; gap: 16px; padding: 16px 16px 16px 20px; border-color: color-mix(in srgb, var(--pass) 45%, var(--line)); animation: lc-in 320ms ease both; }
+@media (max-width: 767px) { .lc-done-card { flex-direction: column; align-items: flex-start; } .lc-explain { white-space: normal; } }
+@media (prefers-reduced-motion: reduce) { .lc-clip, .lc-done-card { animation: none; } .lc-explain-caret { transition: none; } }
+@media (max-width: 767px) { .lc-explain { white-space: nowrap; } .lc-explain > .t-faint { display: none; } }
+.lc-article-sheet { padding: 32px 40px 24px; }
+@media (max-width: 767px) { .lc-article-sheet { padding: 20px 16px 16px; } }

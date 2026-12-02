@@ -6,10 +6,10 @@
   "title": "MAP 教程智能体 · 交付说明（V6）"
  },
  "to": {
-  "label": "V9",
-  "version": 9,
+  "label": "V10",
+  "version": 10,
   "commit": null,
-  "title": "MAP 教程智能体 · 交付说明（V9）"
+  "title": "MAP 教程智能体 · 交付说明（V10）"
  },
  "direction": "upgrade",
  "acceptance": {
@@ -26,13 +26,98 @@
      "phone-light",
      "phone-dark"
     ]
+   },
+   {
+    "id": "A-38",
+    "rule": "学与做在一起：打开一课，第 1 步在首屏内；每一步就地带「看讲解」——有视频的只播这一段，没有视频的直接给教材那一页",
+    "expected": "检查：打开第 1 课，第 1 步顶边在首屏内、之前可点元素 ≤ 12 个（V9 为 27 个、在 1755px 处）；点第 1 步「看讲解」，视频从 0:04 开始播放、到 0:09 自动停；第 2 课点「看教材」显示教材第 4 页",
+    "how": "measure",
+    "screenId": "lesson-start",
+    "slots": [
+     "desktop-light",
+     "desktop-dark"
+    ],
+    "interaction": true
+   },
+   {
+    "id": "A-39",
+    "rule": "填一次，后面自动带上：「给智能体的话」里的花括号变成就地的空；前面步骤填过的内容自动换进后面的话里并标「已从第 n 步带过来」；复制出去的是换好的整段话；填的内容存服务端",
+    "expected": "检查：在第 1 步填改动链接与一句话需求，第 2 步两个空已带上、话里不再有这两个花括号、提示「已经填好，可以复制了」；刷新后仍在",
+    "how": "measure",
+    "screenId": "lesson-follow",
+    "slots": [
+     "desktop-light",
+     "desktop-dark"
+    ],
+    "interaction": true
+   },
+   {
+    "id": "A-40",
+    "rule": "做完有去处：本课最后一步做完，出现「第 n 课学完了」与唯一主按钮「下一课：…」，点了进入下一课",
+    "expected": "检查：四步做完后出现学完卡片、页面只剩一个主按钮「下一课：视觉验收」，点击后标题为「视觉验收：截图、对照、标注」",
+    "how": "measure",
+    "screenId": "lesson-follow",
+    "slots": [
+     "desktop-light",
+     "desktop-dark"
+    ],
+    "interaction": true
+   },
+   {
+    "id": "A-41",
+    "rule": "要判断的步骤给口诀：逐条判断、判缺陷、删不稳定测试、读交付说明、检查拆分、找同事试搜，各有一句「怎么判断」",
+    "expected": "走查：这些步骤都有黄色口诀条，口诀可以直接照着用",
+    "how": "human",
+    "screenId": "lesson-follow",
+    "slots": [
+     "desktop-light",
+     "desktop-dark"
+    ]
    }
   ],
   "removed": [],
-  "changed": []
+  "changed": [
+   {
+    "id": "A-21",
+    "fields": [
+     "rule",
+     "expected",
+     "screenId"
+    ],
+    "from": {
+     "rule": "课程页单栏阅读：章节头（圆底编号、第几课、40 号标题）、说明与要点、视频 / PDF 教材 / 图文页签、材料、跟着做、全部课程，底部悬浮条",
+     "expected": "1440×900 首屏看到面包屑与进度、章节头、要点、页签与播放器顶部",
+     "screenId": "lesson-video"
+    },
+    "to": {
+     "rule": "课程页先做后看：章节头（圆底编号、第几课、40 号标题）、说明与要点之后直接是「跟着做」；完整的视频 / PDF 教材 / 图文放在后面的「完整讲解」备查；最后是全部课程与底部悬浮条",
+     "expected": "1440×900 打开一课，首屏看到面包屑与进度、章节头、要点和「跟着做」的第 1 步",
+     "screenId": "lesson-start"
+    }
+   },
+   {
+    "id": "A-25",
+    "fields": [
+     "rule"
+    ],
+    "from": {
+     "rule": "跟着做：每步写清做什么、做完应该看到什么；需要动手的步骤带「给智能体的话」与「复制给智能体」；当前步骤编号高亮，按钮「我做完了」为主动作"
+    },
+    "to": {
+     "rule": "跟着做：每步写清做什么、做完应该看到什么；要动手的步骤带「给智能体的话」与「复制给智能体」，并写明粘贴到哪里；当前步骤编号高亮，按钮「我做完了」为主动作"
+    }
+   }
+  ]
  },
  "screens": {
-  "added": [],
+  "added": [
+   {
+    "id": "lesson-start",
+    "name": "打开一课：从第 1 步开始",
+    "route": "#/learning-center/courses/automation-testing?lesson=l1",
+    "viewport": "desktop"
+   }
+  ],
   "removed": [],
   "changed": []
  },
@@ -43,7 +128,7 @@
  "meta": {
   "prototypeVersion": {
    "from": 6,
-   "to": 9
+   "to": 10
   }
  },
  "files": {
@@ -192,6 +277,10 @@
     "area": "原型"
    },
    {
+    "path": "src/added/pages/learning-course/ArticleLesson.tsx",
+    "area": "源码"
+   },
+   {
     "path": "src/added/pages/learning-course/CourseShelf.tsx",
     "area": "源码"
    },
@@ -225,6 +314,10 @@
    },
    {
     "path": "src/added/pages/learning-course/types.ts",
+    "area": "源码"
+   },
+   {
+    "path": "src/added/services/real/learningCourses.ts",
     "area": "源码"
    },
    {
@@ -288,13 +381,13 @@
    "failed": []
   },
   "to": {
-   "passed": 39,
-   "total": 39,
+   "passed": 43,
+   "total": 43,
    "failed": []
   }
  },
  "source": {
-  "files": 41,
-  "bytes": 109718
+  "files": 43,
+  "bytes": 155999
  }
 }

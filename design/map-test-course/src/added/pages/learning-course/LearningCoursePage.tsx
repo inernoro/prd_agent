@@ -18,7 +18,7 @@ function unitOf(lesson: Lesson, kind: LessonMediaKind): string | null {
   return m.article ? `${m.article.readMinutes} 分钟` : null;
 }
 
-/* 课程页：像读一本书的一章。单栏居中——章节头、本课要点、材料（视频 / PDF / 图文任选）、跟着做、全部课程；
+/* 课程页：一学就会——章节头与要点之后直接是「跟着做」，每一步里就地放那一段讲解；完整的视频 / PDF / 图文放在后面备查；
  * 底部悬浮条随时显示当前第几课、进度与上下课。地址记住当前课与材料（?lesson=&media=）。 */
 export default function LearningCoursePage() {
   const { courseId = '' } = useParams();
@@ -53,10 +53,11 @@ export default function LearningCoursePage() {
     setOutlineOpen(false);
     if (next.lesson) document.querySelector('[data-lc-ready=course]')?.scrollTo({ top: 0, behavior: 'smooth' });
   };
-  /* ?focus=follow：直达本课「跟着做」 */
+  /* ?focus=follow 直达「跟着做」；地址里点名了材料（?media=）就直达「完整讲解」 */
   useEffect(() => {
-    if (!course || params.get('focus') !== 'follow') return;
-    requestAnimationFrame(() => document.querySelector('[data-lc=follow]')?.scrollIntoView({ block: 'start' }));
+    if (!course) return;
+    const target = params.get('focus') === 'follow' ? '[data-lc=follow]' : params.get('media') ? '[data-lc=materials]' : null;
+    if (target) requestAnimationFrame(() => document.querySelector(target)?.scrollIntoView({ block: 'start' }));
   }, [course, lesson?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   const report = useCallback(async (body: { media: LessonMediaKind; positionSec?: number; page?: number; completed?: boolean }) => {
     if (!course || !lesson) return;
@@ -120,41 +121,31 @@ export default function LearningCoursePage() {
         <ul className="lc-points mt-4" aria-label="本课要点">
           {lesson.keyPoints.map(k => <li key={k}><Check size={14} strokeWidth={2.5} />{k}</li>)}
         </ul>
-        {lesson.steps.some(s => s.expectedImage) && (
-          <div className="mt-8">
-            <div className="t-s t-mute">本课跟着做，你会做出这些</div>
-            <ol className="lc-film mt-3" aria-label="本课跟着做的步骤">
-              {lesson.steps.map((s, i) => (
-                <li key={s.id}>
-                  <button type="button" className="lc-film-item" onClick={() => document.querySelector(`[data-step="${s.id}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })} data-done={lesson.stepsDone.includes(s.id)}>
-                    <span className="lc-film-shot" data-visual>{s.expectedImage && <img src={s.expectedImage} alt="" loading="lazy" />}</span>
-                    <span className="lc-film-cap"><b className="lc-num">{i + 1}</b><span className="truncate">{s.title}</span></span>
-                  </button>
-                </li>
-              ))}
-            </ol>
-          </div>
-        )}
-
-        <div className="lc-tabs mt-10" role="group" aria-label="学习材料" data-tour-id="course-media-switch">
-          {MEDIA_ORDER.map(kind => {
-            const unit = unitOf(lesson, kind);
-            return (
-              <button key={kind} type="button" className="lc-tab" aria-pressed={media === kind} disabled={!unit} title={unit ? undefined : lesson.missingReason?.[kind] ?? '本课没有这类材料'} data-lc={`media-${kind}`} onClick={() => pick({ media: kind })}>
-                {MEDIA_REGISTRY[kind].label}<span className="lc-unit">{unit ?? '无'}</span>
-              </button>
-            );
-          })}
-        </div>
-
-        <div className="mt-6" key={`${lesson.id}-${media}`}>
-          {media === 'video' && lesson.media.video && <VideoLesson video={lesson.media.video} onProgress={(sec, completed) => void report({ media: 'video', positionSec: sec, completed })} />}
-          {media === 'pdf' && lesson.media.pdf && <PdfLesson pdf={lesson.media.pdf} onPage={page => void report({ media: 'pdf', page })} />}
-          {media === 'article' && lesson.media.article && <ArticleLesson article={lesson.media.article} onFinished={() => void report({ media: 'article', completed: true })} />}
-        </div>
 
       </div>
-      <FollowSteps key={lesson.id} courseId={course.id} lesson={lesson} onLessonStatus={(stepsDoneNow, status) => setCourse(c => c && { ...c, lessons: c.lessons.map(l => (l.id === lesson.id ? { ...l, stepsDone: stepsDoneNow, status: status === 'done' ? 'done' : l.status === 'done' ? 'current' : l.status } : l)) })} />
+      <FollowSteps key={lesson.id} courseId={course.id} lesson={lesson} next={next ? { title: next.title.split('：')[0], go: () => pick({ lesson: next.id }) } : undefined} onLessonStatus={(stepsDoneNow, status) => setCourse(c => c && { ...c, lessons: c.lessons.map(l => (l.id === lesson.id ? { ...l, stepsDone: stepsDoneNow, status: status === 'done' ? 'done' : l.status === 'done' ? 'current' : l.status } : l)) })} />
+      <div className="lc-col">
+        <section className="lc-sec-open" aria-label="完整讲解" data-lc="materials">
+          <div className="flex items-baseline gap-3 flex-wrap"><h2 className="t-l">完整讲解</h2><span className="t-s t-mute">想系统看一遍，或做到一半卡住时回来看；每一步里已经放了对应的那一段</span></div>
+          <div className="lc-tabs mt-6" role="group" aria-label="学习材料" data-tour-id="course-media-switch">
+            {MEDIA_ORDER.map(kind => {
+              const unit = unitOf(lesson, kind);
+              return (
+                <button key={kind} type="button" className="lc-tab" aria-pressed={media === kind} disabled={!unit} title={unit ? undefined : lesson.missingReason?.[kind] ?? '本课没有这类材料'} data-lc={`media-${kind}`} onClick={() => pick({ media: kind })}>
+                  {MEDIA_REGISTRY[kind].label}<span className="lc-unit">{unit ?? '无'}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="mt-6" key={`${lesson.id}-${media}`}>
+            {media === 'video' && lesson.media.video && <VideoLesson video={lesson.media.video} onProgress={(sec, completed) => void report({ media: 'video', positionSec: sec, completed })} />}
+            {media === 'pdf' && lesson.media.pdf && <PdfLesson pdf={lesson.media.pdf} onPage={page => void report({ media: 'pdf', page })} />}
+            {media === 'article' && lesson.media.article && <ArticleLesson article={lesson.media.article} onFinished={() => void report({ media: 'article', completed: true })} />}
+          </div>
+
+        </section>
+      </div>
 
       <div className="lc-col pb-6">
         <section className="lc-sec-open" aria-label="全部课程" data-tour-id="course-lessons">

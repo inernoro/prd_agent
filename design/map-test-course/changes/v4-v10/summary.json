@@ -6,63 +6,15 @@
   "title": "MAP 课程 · 自动化测试实践 · 交付说明（V4）"
  },
  "to": {
-  "label": "V9",
-  "version": 9,
+  "label": "V10",
+  "version": 10,
   "commit": null,
-  "title": "MAP 教程智能体 · 交付说明（V9）"
+  "title": "MAP 教程智能体 · 交付说明（V10）"
  },
  "direction": "upgrade",
  "acceptance": {
   "added": [],
-  "removed": [
-   {
-    "id": "A-38",
-    "rule": "章末练习：三个练习三选一，默认选中本课配套的那个并标「本课配套」；主按钮文案随选中练习的状态变化（开始 / 接着做 / 再做一遍）",
-    "expected": "检查：第 1 课默认选中「评审优惠券叠加计算的改动」；改选视觉练习后点「开始练习」进入视觉练习",
-    "how": "measure",
-    "screenId": "lesson-video",
-    "slots": [
-     "desktop-light",
-     "desktop-dark"
-    ],
-    "interaction": true
-   },
-   {
-    "id": "A-39",
-    "rule": "等待期主视觉是产物：评审中日志行与发现即时出现、代码编号同步出现，不用静止的加载圈；进度与预计时间做配角",
-    "expected": "检查：评审进行中日志有 RUN 行与闪烁光标，发现数与代码编号数一致；页面没有居中转圈",
-    "how": "measure",
-    "screenId": "practice-review",
-    "slots": [
-     "desktop-light",
-     "desktop-dark"
-    ]
-   },
-   {
-    "id": "A-40",
-    "rule": "判断有可见反馈：选择后按钮同色描边，该条右上角写「已采纳 / 已驳回」；改判时随之更新",
-    "expected": "practice-triage 第 1 条右上角写「已采纳」，「采纳修复」按钮为绿色描边",
-    "how": "screenshot",
-    "screenId": "practice-triage",
-    "slots": [
-     "desktop-light",
-     "desktop-dark"
-    ]
-   },
-   {
-    "id": "A-41",
-    "rule": "排版刻度（与 Next.js Learn 实测一致）：字号只用 13 / 14 / 16 / 24 / 40，代码 13；每屏最多 5 种字号；字重只用 400 与 600；强调色只给当前状态与主按钮",
-    "expected": "检查：16 个画面 × 两个主题，可见文字的计算字号与字重全部落在刻度内",
-    "how": "measure",
-    "screenId": "lesson-video",
-    "slots": [
-     "desktop-light",
-     "desktop-dark",
-     "phone-light",
-     "phone-dark"
-    ]
-   }
-  ],
+  "removed": [],
   "changed": [
    {
     "id": "A-01",
@@ -441,9 +393,9 @@
      "screenId": "practice-brief"
     },
     "to": {
-     "rule": "课程页单栏阅读：章节头（圆底编号、第几课、40 号标题）、说明与要点、视频 / PDF 教材 / 图文页签、材料、跟着做、全部课程，底部悬浮条",
-     "expected": "1440×900 首屏看到面包屑与进度、章节头、要点、页签与播放器顶部",
-     "screenId": "lesson-video"
+     "rule": "课程页先做后看：章节头（圆底编号、第几课、40 号标题）、说明与要点之后直接是「跟着做」；完整的视频 / PDF 教材 / 图文放在后面的「完整讲解」备查；最后是全部课程与底部悬浮条",
+     "expected": "1440×900 打开一课，首屏看到面包屑与进度、章节头、要点和「跟着做」的第 1 步",
+     "screenId": "lesson-start"
     }
    },
    {
@@ -520,7 +472,7 @@
      "screenId": "practice-retest-failed"
     },
     "to": {
-     "rule": "跟着做：每步写清做什么、做完应该看到什么；需要动手的步骤带「给智能体的话」与「复制给智能体」；当前步骤编号高亮，按钮「我做完了」为主动作",
+     "rule": "跟着做：每步写清做什么、做完应该看到什么；要动手的步骤带「给智能体的话」与「复制给智能体」，并写明粘贴到哪里；当前步骤编号高亮，按钮「我做完了」为主动作",
      "expected": "跟着做画面看到第 1、2 步完整内容，第 2 步有给智能体的话与复制按钮",
      "screenId": "lesson-follow"
     }
@@ -798,6 +750,99 @@
       "phone-dark"
      ]
     }
+   },
+   {
+    "id": "A-38",
+    "fields": [
+     "rule",
+     "expected",
+     "screenId"
+    ],
+    "from": {
+     "rule": "章末练习：三个练习三选一，默认选中本课配套的那个并标「本课配套」；主按钮文案随选中练习的状态变化（开始 / 接着做 / 再做一遍）",
+     "expected": "检查：第 1 课默认选中「评审优惠券叠加计算的改动」；改选视觉练习后点「开始练习」进入视觉练习",
+     "screenId": "lesson-video"
+    },
+    "to": {
+     "rule": "学与做在一起：打开一课，第 1 步在首屏内；每一步就地带「看讲解」——有视频的只播这一段，没有视频的直接给教材那一页",
+     "expected": "检查：打开第 1 课，第 1 步顶边在首屏内、之前可点元素 ≤ 12 个（V9 为 27 个、在 1755px 处）；点第 1 步「看讲解」，视频从 0:04 开始播放、到 0:09 自动停；第 2 课点「看教材」显示教材第 4 页",
+     "screenId": "lesson-start"
+    }
+   },
+   {
+    "id": "A-39",
+    "fields": [
+     "rule",
+     "expected",
+     "screenId",
+     "interaction"
+    ],
+    "from": {
+     "rule": "等待期主视觉是产物：评审中日志行与发现即时出现、代码编号同步出现，不用静止的加载圈；进度与预计时间做配角",
+     "expected": "检查：评审进行中日志有 RUN 行与闪烁光标，发现数与代码编号数一致；页面没有居中转圈",
+     "screenId": "practice-review"
+    },
+    "to": {
+     "rule": "填一次，后面自动带上：「给智能体的话」里的花括号变成就地的空；前面步骤填过的内容自动换进后面的话里并标「已从第 n 步带过来」；复制出去的是换好的整段话；填的内容存服务端",
+     "expected": "检查：在第 1 步填改动链接与一句话需求，第 2 步两个空已带上、话里不再有这两个花括号、提示「已经填好，可以复制了」；刷新后仍在",
+     "screenId": "lesson-follow",
+     "interaction": true
+    }
+   },
+   {
+    "id": "A-40",
+    "fields": [
+     "rule",
+     "expected",
+     "how",
+     "screenId",
+     "interaction"
+    ],
+    "from": {
+     "rule": "判断有可见反馈：选择后按钮同色描边，该条右上角写「已采纳 / 已驳回」；改判时随之更新",
+     "expected": "practice-triage 第 1 条右上角写「已采纳」，「采纳修复」按钮为绿色描边",
+     "how": "screenshot",
+     "screenId": "practice-triage"
+    },
+    "to": {
+     "rule": "做完有去处：本课最后一步做完，出现「第 n 课学完了」与唯一主按钮「下一课：…」，点了进入下一课",
+     "expected": "检查：四步做完后出现学完卡片、页面只剩一个主按钮「下一课：视觉验收」，点击后标题为「视觉验收：截图、对照、标注」",
+     "how": "measure",
+     "screenId": "lesson-follow",
+     "interaction": true
+    }
+   },
+   {
+    "id": "A-41",
+    "fields": [
+     "rule",
+     "expected",
+     "how",
+     "screenId",
+     "slots"
+    ],
+    "from": {
+     "rule": "排版刻度（与 Next.js Learn 实测一致）：字号只用 13 / 14 / 16 / 24 / 40，代码 13；每屏最多 5 种字号；字重只用 400 与 600；强调色只给当前状态与主按钮",
+     "expected": "检查：16 个画面 × 两个主题，可见文字的计算字号与字重全部落在刻度内",
+     "how": "measure",
+     "screenId": "lesson-video",
+     "slots": [
+      "desktop-light",
+      "desktop-dark",
+      "phone-light",
+      "phone-dark"
+     ]
+    },
+    "to": {
+     "rule": "要判断的步骤给口诀：逐条判断、判缺陷、删不稳定测试、读交付说明、检查拆分、找同事试搜，各有一句「怎么判断」",
+     "expected": "走查：这些步骤都有黄色口诀条，口诀可以直接照着用",
+     "how": "human",
+     "screenId": "lesson-follow",
+     "slots": [
+      "desktop-light",
+      "desktop-dark"
+     ]
+    }
    }
   ]
  },
@@ -864,6 +909,12 @@
     "id": "lesson-follow",
     "name": "第 1 课 · 跟着做",
     "route": "#/learning-center/courses/automation-testing?lesson=l1&media=article&focus=follow",
+    "viewport": "desktop"
+   },
+   {
+    "id": "lesson-start",
+    "name": "打开一课：从第 1 步开始",
+    "route": "#/learning-center/courses/automation-testing?lesson=l1",
     "viewport": "desktop"
    },
    {
@@ -999,7 +1050,7 @@
  "meta": {
   "prototypeVersion": {
    "from": 4,
-   "to": 9
+   "to": 10
   }
  },
  "files": {
@@ -1221,6 +1272,10 @@
     "area": "其他"
    },
    {
+    "path": "src/added/pages/learning-course/ArticleLesson.tsx",
+    "area": "源码"
+   },
+   {
     "path": "src/added/pages/learning-course/CourseShelf.tsx",
     "area": "源码"
    },
@@ -1337,13 +1392,13 @@
    "failed": []
   },
   "to": {
-   "passed": 39,
-   "total": 39,
+   "passed": 43,
+   "total": 43,
    "failed": []
   }
  },
  "source": {
-  "files": 60,
-  "bytes": 291026
+  "files": 61,
+  "bytes": 311248
  }
 }

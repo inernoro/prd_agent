@@ -146,7 +146,16 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
 
   /* ----- 学员侧 ----- */
   if (path === '/api/learning/courses') return ok({ items: [...published].map(id => summaryOf(courses.get(id)!)) });
-  let m = path.match(/^\/api\/learning\/courses\/([^/]+)\/lessons\/([^/]+)\/progress$/);
+  let m = path.match(/^\/api\/learning\/courses\/([^/]+)\/lessons\/([^/]+)\/fields$/);
+  if (m && method === 'PUT') {
+    const lesson = courses.get(m[1])?.lessons.find(l => l.id === m![2]);
+    if (!lesson) return fail('没有找到这一课');
+    const clean: Record<string, string> = {};
+    for (const [k, v] of Object.entries((body.fields ?? {}) as Record<string, unknown>)) if (typeof v === 'string' && k.length <= 40) clean[k] = v.slice(0, 4000);
+    lesson.fields = { ...(lesson.fields ?? {}), ...clean };
+    return ok({ fields: lesson.fields });
+  }
+  m = path.match(/^\/api\/learning\/courses\/([^/]+)\/lessons\/([^/]+)\/progress$/);
   if (m && method === 'PUT') {
     const lesson = courses.get(m[1])?.lessons.find(l => l.id === m![2]);
     if (!lesson) return fail('没有找到这一课');

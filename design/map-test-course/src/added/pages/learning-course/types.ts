@@ -73,6 +73,8 @@ export interface Lesson {
   steps: TutorialStep[];
   /** 已完成的步骤编号（服务端保存） */
   stepsDone: string[];
+  /** 学员在跟着做里填过的内容（服务端保存），键与花括号一致 */
+  fields?: Record<string, string>;
 }
 
 export interface Course {
@@ -100,7 +102,16 @@ export interface TutorialStep {
   agentPrompt?: string;
   /** 「做完应该看到」的示意画面：智能体按这一步生成，作者可换成真实截图 */
   expectedImage?: string;
+  /** 这一步对应的讲解：视频里的一段，或教材里的一页。学员在这一步里就地看，不用先看完整课 */
+  explain?: { kind: 'video'; atSec: number; untilSec: number; label: string } | { kind: 'pdf'; page: number; label: string };
+  /** 这一步要学员写下来、后面步骤会用到的内容（键与「给智能体的话」里的花括号一致） */
+  collect?: StepField[];
+  /** 需要判断的步骤给一句口诀 */
+  tip?: string;
 }
+
+/** 一处要学员填写的内容。同一课里同一个键只填一次，后面的步骤自动带上 */
+export interface StepField { key: string; label: string; placeholder?: string; multiline?: boolean }
 
 export type RunStageStatus = 'waiting' | 'running' | 'done' | 'failed';
 
