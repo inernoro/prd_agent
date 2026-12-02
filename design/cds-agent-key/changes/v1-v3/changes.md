@@ -6,7 +6,7 @@
 
 - 新增 3：`A-30` 同一个弹窗里可以改为「让 Agent 申请」，用户只转发一句话，不经手密钥；`A-31` 权限显示以鉴权实际结果为准，不低报；`A-32` 只有登录的系统所有者能签发项目管理员、工程规划和设计稿权限
 - 删除 0：无
-- 改写 25：`A-01`（priority）；`A-02`（priority）；`A-03`（priority）；`A-04`（expected、priority）；`A-05`（expected、priority）；`A-06`（priority）；`A-07`（rule、expected）；`A-08`（rule、expected、screenId、interaction）；`A-09`（rule、expected、priority）；`A-10`（rule、expected、priority）；`A-11`（rule、expected、interaction）；`A-12`（rule、expected、interaction）；`A-13`（rule、expected）；`A-14`（rule、expected、priority）；`A-15`（rule、expected、priority、interaction）；`A-16`（expected、priority、interaction）；`A-17`（expected、priority）；`A-19`（rule、expected）；`A-20`（expected、priority）；`A-22`（rule、expected、priority）；`A-23`（rule、expected）；`A-24`（rule、expected、interaction）；`A-26`（rule、expected、priority）；`A-27`（priority）；`A-28`（expected、priority）
+- 改写 20：`A-04`（expected）；`A-05`（expected）；`A-07`（rule、expected）；`A-08`（rule、expected、screenId、interaction）；`A-09`（rule、expected）；`A-10`（rule、expected）；`A-11`（rule、expected、interaction）；`A-12`（rule、expected、interaction）；`A-13`（rule、expected）；`A-14`（rule、expected）；`A-15`（rule、expected、priority、interaction）；`A-16`（expected、interaction）；`A-17`（expected）；`A-19`（rule、expected）；`A-20`（expected）；`A-22`（rule、expected）；`A-23`（rule、expected）；`A-24`（rule、expected、interaction）；`A-26`（rule、expected）；`A-28`（expected）
 
 ## 二、画面
 

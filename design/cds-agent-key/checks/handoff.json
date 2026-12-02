@@ -2,7 +2,7 @@
  "policy": "local-prototype-v1",
  "status": "passed",
  "binding": "e68097fe090e0a5f7afacd31e2e96d2377da9e2ee842f66cb29b8d69c39e0f72",
- "runAt": "2026-12-02T10:12:46.275Z",
+ "runAt": "2026-12-02T10:13:53.470Z",
  "runner": "cds/src/services/design-handoff-browser.ts",
  "cases": [
   {

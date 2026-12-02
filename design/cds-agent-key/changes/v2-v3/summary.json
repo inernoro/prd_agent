@@ -20,7 +20,6 @@
     "expected": "选好项目后给出一句可复制的话，里面是 cdscli connect 命令、本站地址和项目编号；下面说明 Agent 运行后右下角会出现申请，批准即完成",
     "how": "human",
     "screenId": "ask-desktop",
-    "priority": "normal",
     "slots": [
      "desktop-light",
      "desktop-dark"
@@ -53,71 +52,27 @@
   "removed": [],
   "changed": [
    {
-    "id": "A-01",
-    "fields": [
-     "priority"
-    ],
-    "from": {},
-    "to": {
-     "priority": "normal"
-    }
-   },
-   {
-    "id": "A-02",
-    "fields": [
-     "priority"
-    ],
-    "from": {},
-    "to": {
-     "priority": "normal"
-    }
-   },
-   {
-    "id": "A-03",
-    "fields": [
-     "priority"
-    ],
-    "from": {},
-    "to": {
-     "priority": "normal"
-    }
-   },
-   {
     "id": "A-04",
     "fields": [
-     "expected",
-     "priority"
+     "expected"
     ],
     "from": {
      "expected": "签发弹窗用公共 Dialog，吊销确认用公共 ConfirmAction；来源标签与风险标记只用现有语义色；模块差异记录在交付说明"
     },
     "to": {
-     "expected": "签发弹窗用公共 Dialog，吊销确认用公共 ConfirmAction；来源、有效期提醒和高风险说明只用现有语义色；模块差异记录在交付说明",
-     "priority": "normal"
+     "expected": "签发弹窗用公共 Dialog，吊销确认用公共 ConfirmAction；来源、有效期提醒和高风险说明只用现有语义色；模块差异记录在交付说明"
     }
    },
    {
     "id": "A-05",
     "fields": [
-     "expected",
-     "priority"
+     "expected"
     ],
     "from": {
      "expected": "375 宽下页头、来源筛选、状态筛选、列表行和签发弹窗都可操作，没有被截断或挤出屏幕的按钮"
     },
     "to": {
-     "expected": "375 宽下页头、状态页签、搜索与两个下拉、列表行和签发弹窗都可操作，没有被截断或挤出屏幕的按钮",
-     "priority": "normal"
-    }
-   },
-   {
-    "id": "A-06",
-    "fields": [
-     "priority"
-    ],
-    "from": {},
-    "to": {
-     "priority": "normal"
+     "expected": "375 宽下页头、状态页签、搜索与两个下拉、列表行和签发弹窗都可操作，没有被截断或挤出屏幕的按钮"
     }
    },
    {
@@ -156,8 +111,7 @@
     "id": "A-09",
     "fields": [
      "rule",
-     "expected",
-     "priority"
+     "expected"
     ],
     "from": {
      "rule": "列表按签发时间倒序，并按今天、最近 7 天、更早分组",
@@ -165,16 +119,14 @@
     },
     "to": {
      "rule": "列表按签发时间倒序，最近签发的在最上",
-     "expected": "检查：逐行读「签发于」时间，后一行不晚于前一行；刚签发的 Key 出现在第一行并标「刚签发」",
-     "priority": "normal"
+     "expected": "检查：逐行读「签发于」时间，后一行不晚于前一行；刚签发的 Key 出现在第一行并标「刚签发」"
     }
    },
    {
     "id": "A-10",
     "fields": [
      "rule",
-     "expected",
-     "priority"
+     "expected"
     ],
     "from": {
      "rule": "签发按顺序回答三个问题：能访问哪些项目、能执行哪些操作、何时失效；名称可选",
@@ -182,8 +134,7 @@
     },
     "to": {
      "rule": "一个弹窗里完成签发：能访问、能做什么、有效期都有默认值，名称可不填",
-     "expected": "打开后只有「能访问」需要选（从项目进来时已选好）；其余默认读写、永久；不填名称也能签发，名称自动写成本地签发时间",
-     "priority": "normal"
+     "expected": "打开后只有「能访问」需要选（从项目进来时已选好）；其余默认读写、永久；不填名称也能签发，名称自动写成本地签发时间"
     }
    },
    {
@@ -239,8 +190,7 @@
     "id": "A-14",
     "fields": [
      "rule",
-     "expected",
-     "priority"
+     "expected"
     ],
     "from": {
      "rule": "项目范围提供指定项目、全部项目、仅创建新项目三种，并可同时允许创建新项目",
@@ -248,8 +198,7 @@
     },
     "to": {
      "rule": "项目范围提供一个项目、全部项目、只能创建新项目三种，放在同一个下拉里",
-     "expected": "三种范围互斥；范围是全部项目或单纯读写一个项目时，才出现「也能创建新项目」",
-     "priority": "normal"
+     "expected": "三种范围互斥；范围是全部项目或单纯读写一个项目时，才出现「也能创建新项目」"
     }
    },
    {
@@ -275,7 +224,6 @@
     "id": "A-16",
     "fields": [
      "expected",
-     "priority",
      "interaction"
     ],
     "from": {
@@ -283,22 +231,19 @@
     },
     "to": {
      "expected": "没选项目时签发按钮不可用并写「先选择能访问的项目」；三类权限都不给时写「至少选一项能做的事」；指定日期没选好时写「选择失效日期，不能早于今天」",
-     "priority": "normal",
      "interaction": true
     }
    },
    {
     "id": "A-17",
     "fields": [
-     "expected",
-     "priority"
+     "expected"
     ],
     "from": {
      "expected": "默认选中「永久（默认）」；选 7 天后说明栏显示具体日期与剩余天数"
     },
     "to": {
-     "expected": "默认选中「永久」；选 7 天后说明写出具体失效日期与剩余天数；选「指定日期」但没选日期时不写成永久",
-     "priority": "normal"
+     "expected": "默认选中「永久」；选 7 天后说明写出具体失效日期与剩余天数；选「指定日期」但没选日期时不写成永久"
     }
    },
    {
@@ -319,23 +264,20 @@
    {
     "id": "A-20",
     "fields": [
-     "expected",
-     "priority"
+     "expected"
     ],
     "from": {
      "expected": "展开 Agent 申请批准的 Key，看到三步来源；展开自助签发的 Key，看到用户凭据编号和「该用户凭据被吊销或主体停用时，这把 Key 同时失效」"
     },
     "to": {
-     "expected": "展开 Agent 申请批准的 Key，看到申请、批准、签发三步；展开自助签发的 Key，看到用户凭据编号和级联失效；只记了「由登录用户完成」的 Key，写明分不清是自己签发还是批准申请",
-     "priority": "normal"
+     "expected": "展开 Agent 申请批准的 Key，看到申请、批准、签发三步；展开自助签发的 Key，看到用户凭据编号和级联失效；只记了「由登录用户完成」的 Key，写明分不清是自己签发还是批准申请"
     }
    },
    {
     "id": "A-22",
     "fields": [
      "rule",
-     "expected",
-     "priority"
+     "expected"
     ],
     "from": {
      "rule": "来源筛选三类计数之和等于全部",
@@ -343,8 +285,7 @@
     },
     "to": {
      "rule": "按来源和项目筛选后，状态页签上的数量跟着变",
-     "expected": "检查：分别选用户签发、AI Agent 签发、来源未记录，三次「能用」数量之和等于所有来源时的「能用」数量，「已失效」同理",
-     "priority": "normal"
+     "expected": "检查：分别选用户签发、AI Agent 签发、来源未记录，三次「能用」数量之和等于所有来源时的「能用」数量，「已失效」同理"
     }
    },
    {
@@ -383,8 +324,7 @@
     "id": "A-26",
     "fields": [
      "rule",
-     "expected",
-     "priority"
+     "expected"
     ],
     "from": {
      "rule": "明文只显示一次，切换页签 30 分钟内可回看，刷新后无法恢复",
@@ -392,32 +332,19 @@
     },
     "to": {
      "rule": "明文只显示一次，可复制 Key 或复制为环境变量",
-     "expected": "签发后显示完整明文；「复制为环境变量」里项目 Key 用 CDS_HOST、CDS_PROJECT_ID、CDS_PROJECT_KEY，全局 Key 用 CDS_HOST、AI_ACCESS_KEY；切到其他设置页再回来 30 分钟内仍可见，刷新后只能吊销重签",
-     "priority": "normal"
-    }
-   },
-   {
-    "id": "A-27",
-    "fields": [
-     "priority"
-    ],
-    "from": {},
-    "to": {
-     "priority": "normal"
+     "expected": "签发后显示完整明文；「复制为环境变量」里项目 Key 用 CDS_HOST、CDS_PROJECT_ID、CDS_PROJECT_KEY，全局 Key 用 CDS_HOST、AI_ACCESS_KEY；切到其他设置页再回来 30 分钟内仍可见，刷新后只能吊销重签"
     }
    },
    {
     "id": "A-28",
     "fields": [
-     "expected",
-     "priority"
+     "expected"
     ],
     "from": {
      "expected": "检查：375×812 下打开签发，取消与签发按钮底边不超过视口高度，按钮高度不小于 44px；表单与说明栏可滚动到底"
     },
     "to": {
-     "expected": "检查：375×812 下打开签发，取消与签发按钮底边不超过视口高度，按钮高度不小于 44px；表单与说明可滚动到底",
-     "priority": "normal"
+     "expected": "检查：375×812 下打开签发，取消与签发按钮底边不超过视口高度，按钮高度不小于 44px；表单与说明可滚动到底"
     }
    }
   ]
@@ -536,6 +463,10 @@
    },
    {
     "path": "交付说明.md",
+    "area": "文档"
+   },
+   {
+    "path": "交接清单.md",
     "area": "文档"
    },
    {

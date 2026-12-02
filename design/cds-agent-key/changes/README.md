@@ -4,5 +4,5 @@
 
 | 从 | 验收项 新增/删除/改写 | 画面 新增/删除/改动 | 源码文件 | 文件 |
 |---|---|---|---|---|
-| V1 | 3/0/25 | 2/0/8 | 15 | `changes/v1-v3/summary.json`、`changes/v1-v3/changes.md` |
-| V2 | 3/0/25 | 1/0/2 | 7 | `changes/v2-v3/summary.json`、`changes/v2-v3/changes.md`、`changes/v2-v3/source.diff` |
+| V1 | 3/0/20 | 2/0/8 | 15 | `changes/v1-v3/summary.json`、`changes/v1-v3/changes.md` |
+| V2 | 3/0/20 | 1/0/2 | 7 | `changes/v2-v3/summary.json`、`changes/v2-v3/changes.md`、`changes/v2-v3/source.diff` |

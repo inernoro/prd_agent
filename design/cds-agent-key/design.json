@@ -258,8 +258,7 @@
         "desktop-light",
         "desktop-dark"
       ],
-      "dimension": "experience",
-      "priority": "normal"
+      "dimension": "experience"
     },
     {
       "id": "A-02",
@@ -271,8 +270,7 @@
         "desktop-light",
         "desktop-dark"
       ],
-      "dimension": "experience",
-      "priority": "normal"
+      "dimension": "experience"
     },
     {
       "id": "A-03",
@@ -284,8 +282,7 @@
         "desktop-light",
         "desktop-dark"
       ],
-      "dimension": "experience",
-      "priority": "normal"
+      "dimension": "experience"
     },
     {
       "id": "A-04",
@@ -297,8 +294,7 @@
         "desktop-light",
         "desktop-dark"
       ],
-      "dimension": "experience",
-      "priority": "normal"
+      "dimension": "experience"
     },
     {
       "id": "A-05",
@@ -310,8 +306,7 @@
         "phone-light",
         "phone-dark"
       ],
-      "dimension": "compatibility",
-      "priority": "normal"
+      "dimension": "compatibility"
     },
     {
       "id": "A-06",
@@ -323,8 +318,7 @@
         "desktop-light",
         "desktop-dark"
       ],
-      "dimension": "compatibility",
-      "priority": "normal"
+      "dimension": "compatibility"
     },
     {
       "id": "A-07",
@@ -361,8 +355,7 @@
         "desktop-light"
       ],
       "expected": "检查：逐行读「签发于」时间，后一行不晚于前一行；刚签发的 Key 出现在第一行并标「刚签发」",
-      "dimension": "correctness",
-      "priority": "normal"
+      "dimension": "correctness"
     },
     {
       "id": "A-10",
@@ -373,8 +366,7 @@
         "desktop-light"
       ],
       "expected": "打开后只有「能访问」需要选（从项目进来时已选好）；其余默认读写、永久；不填名称也能签发，名称自动写成本地签发时间",
-      "dimension": "experience",
-      "priority": "normal"
+      "dimension": "experience"
     },
     {
       "id": "A-11",
@@ -425,8 +417,7 @@
         "desktop-light"
       ],
       "expected": "三种范围互斥；范围是全部项目或单纯读写一个项目时，才出现「也能创建新项目」",
-      "dimension": "correctness",
-      "priority": "normal"
+      "dimension": "correctness"
     },
     {
       "id": "A-15",
@@ -451,8 +442,7 @@
       ],
       "expected": "没选项目时签发按钮不可用并写「先选择能访问的项目」；三类权限都不给时写「至少选一项能做的事」；指定日期没选好时写「选择失效日期，不能早于今天」",
       "dimension": "experience",
-      "interaction": true,
-      "priority": "normal"
+      "interaction": true
     },
     {
       "id": "A-17",
@@ -463,8 +453,7 @@
         "desktop-light"
       ],
       "expected": "默认选中「永久」；选 7 天后说明写出具体失效日期与剩余天数；选「指定日期」但没选日期时不写成永久",
-      "dimension": "correctness",
-      "priority": "normal"
+      "dimension": "correctness"
     },
     {
       "id": "A-18",
@@ -501,8 +490,7 @@
         "desktop-light"
       ],
       "expected": "展开 Agent 申请批准的 Key，看到申请、批准、签发三步；展开自助签发的 Key，看到用户凭据编号和级联失效；只记了「由登录用户完成」的 Key，写明分不清是自己签发还是批准申请",
-      "dimension": "correctness",
-      "priority": "normal"
+      "dimension": "correctness"
     },
     {
       "id": "A-21",
@@ -526,8 +514,7 @@
         "desktop-light"
       ],
       "expected": "检查：分别选用户签发、AI Agent 签发、来源未记录，三次「能用」数量之和等于所有来源时的「能用」数量，「已失效」同理",
-      "dimension": "correctness",
-      "priority": "normal"
+      "dimension": "correctness"
     },
     {
       "id": "A-23",
@@ -575,8 +562,7 @@
         "desktop-light"
       ],
       "expected": "签发后显示完整明文；「复制为环境变量」里项目 Key 用 CDS_HOST、CDS_PROJECT_ID、CDS_PROJECT_KEY，全局 Key 用 CDS_HOST、AI_ACCESS_KEY；切到其他设置页再回来 30 分钟内仍可见，刷新后只能吊销重签",
-      "dimension": "security",
-      "priority": "normal"
+      "dimension": "security"
     },
     {
       "id": "A-27",
@@ -591,8 +577,7 @@
         "type": "horizontal-overflow"
       },
       "expected": "检查：375×812 下页面不能横向滚动，文档宽度不超过视口宽度",
-      "dimension": "compatibility",
-      "priority": "normal"
+      "dimension": "compatibility"
     },
     {
       "id": "A-28",
@@ -604,8 +589,7 @@
         "phone-dark"
       ],
       "expected": "检查：375×812 下打开签发，取消与签发按钮底边不超过视口高度，按钮高度不小于 44px；表单与说明可滚动到底",
-      "dimension": "compatibility",
-      "priority": "normal"
+      "dimension": "compatibility"
     },
     {
       "id": "A-29",
@@ -624,7 +608,6 @@
       "id": "A-30",
       "rule": "同一个弹窗里可以改为「让 Agent 申请」，用户只转发一句话，不经手密钥",
       "how": "human",
-      "priority": "normal",
       "screenId": "ask-desktop",
       "slots": [
         "desktop-light",
