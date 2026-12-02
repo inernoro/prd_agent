@@ -3,9 +3,7 @@ import { Button } from '@/components/design/Button';
 import { getLlmLogDetail, getLlmLogs } from '@/services';
 import type { LlmRequestLog } from '@/types/admin';
 import { Copy, ExternalLink } from 'lucide-react';
-import ReactMarkdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
-import remarkBreaks from 'remark-breaks';
+import { Markdown } from '@/components/markdown/Markdown';
 import rehypeRaw from 'rehype-raw';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
@@ -276,8 +274,7 @@ export function LlmRequestDetailDialog({
                   }}
                 >
                   <div className="prd-md">
-                    <ReactMarkdown
-                      remarkPlugins={[remarkGfm, remarkBreaks]}
+                    <Markdown
                       rehypePlugins={[rehypeRaw]}
                       components={{
                         a: ({ href, children, ...props }) => (
@@ -288,7 +285,7 @@ export function LlmRequestDetailDialog({
                       }}
                     >
                       {unwrapMarkdownFences(answerText) || (detail.status === 'running' ? '（生成中…）' : '（无输出）')}
-                    </ReactMarkdown>
+                    </Markdown>
                   </div>
                 </div>
               </div>

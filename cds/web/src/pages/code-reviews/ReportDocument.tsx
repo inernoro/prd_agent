@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { marked } from 'marked';
+import { renderMarkdownDocument } from '@/lib/markdown';
+import markdownTableStyles from '@/lib/markdown-table.css?inline';
 import { parse, serialize, type DefaultTreeAdapterTypes } from 'parse5';
 import { useTheme } from '@/lib/theme';
 import { reportFrameBridge } from './report-frame-bridge';
@@ -29,12 +30,15 @@ export function buildCodeReviewDocument(content: string, format: 'html' | 'md', 
   const token = resizeToken && /^[a-f0-9-]{36}$/.test(resizeToken) ? resizeToken : undefined;
   const csp = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; ${token ? `script-src 'nonce-${token}'; ` : ''}style-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'">`;
   const size = Number.isFinite(rootFontSize) && rootFontSize >= 8 && rootFontSize <= 32 ? rootFontSize : 16;
-  const style = `<style>:root{color-scheme:${theme};font-size:${size}px}*{box-sizing:border-box}body{background:Canvas;color:CanvasText;font:1.029412rem/1.7 system-ui,sans-serif;margin:0;padding:1.470588rem 2.058824rem;overflow-wrap:anywhere}h1,h2,h3{line-height:1.5;margin:0 0 .735294rem}h1{font-size:1.470588rem}h2{font-size:1.176471rem;margin-top:1.764706rem}h3{font-size:1.029412rem;margin-top:1.470588rem}p,ul,ol,pre,table,blockquote{margin:0 0 .882353rem}ul,ol{padding-left:1.470588rem}li+li{margin-top:.147059rem}pre{padding:.882353rem;background:color-mix(in srgb,CanvasText 7%,Canvas);overflow:auto;border-radius:.441176rem}code{font:.919118rem/1.7 ui-monospace,monospace}table{max-width:100%;border-collapse:collapse;font-size:.955882rem}td,th{padding:.588235rem .882353rem;border:1px solid color-mix(in srgb,CanvasText 20%,Canvas);text-align:left}img{max-width:100%;height:auto}body>:last-child{margin-bottom:0}@media(max-width:30rem){body{padding:1.176471rem}h1{font-size:1.25rem}h2{font-size:1.0625rem}}</style>`;
+  const style = `<style>:root{color-scheme:${theme};font-size:${size}px}*{box-sizing:border-box}body{background:Canvas;color:CanvasText;font:1.029412rem/1.7 system-ui,sans-serif;margin:0;padding:1.470588rem 2.058824rem;overflow-wrap:anywhere}h1,h2,h3{line-height:1.5;margin:0 0 .735294rem}h1{font-size:1.470588rem}h2{font-size:1.176471rem;margin-top:1.764706rem}h3{font-size:1.029412rem;margin-top:1.470588rem}p,ul,ol,pre,blockquote{margin:0 0 .882353rem}ul,ol{padding-left:1.470588rem}li+li{margin-top:.147059rem}pre{padding:.882353rem;background:color-mix(in srgb,CanvasText 7%,Canvas);overflow:auto;border-radius:.441176rem}code{font:.919118rem/1.7 ui-monospace,monospace}img{max-width:100%;height:auto}body>:last-child{margin-bottom:0}@media(max-width:30rem){body{padding:1.176471rem}h1{font-size:1.25rem}h2{font-size:1.0625rem}}
+  table:not(.markdown-table-scroll > table){margin:0 0 .882353rem;max-width:100%;border-collapse:collapse;font-size:.955882rem}
+  table:not(.markdown-table-scroll > table) :is(td,th){padding:.588235rem .882353rem;border:1px solid color-mix(in srgb,CanvasText 20%,Canvas);text-align:left}
+  ${markdownTableStyles}</style>`;
   // Bootstrap before user markup, so an unfinished tag or stricter uploaded CSP cannot swallow it.
   const bridge = token ? reportFrameBridge(token) : '';
   // Original HTML keeps its own layout and styles. It is never inserted into the host DOM.
   return withoutAutomaticNavigation(format === 'html' ? `<!doctype html>${csp}${bridge}${content}`
-    : `<!doctype html><html><head><meta charset="utf-8">${csp}${bridge}${style}</head><body>${marked.parse(content, { async: false, breaks: true })}</body></html>`);
+    : `<!doctype html><html><head><meta charset="utf-8">${csp}${bridge}${style}</head><body>${renderMarkdownDocument(content, true)}</body></html>`);
 }
 
 export function ReportDocument({ content, format, title }: { content: string; format: 'html' | 'md'; title: string }): JSX.Element {

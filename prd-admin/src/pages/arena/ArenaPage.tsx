@@ -1,7 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
-import ReactMarkdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
-import remarkBreaks from 'remark-breaks';
+import { Markdown } from '@/components/markdown/Markdown';
 import { Button } from '@/components/design/Button';
 import { PlatformLabel } from '@/components/design/PlatformLabel';
 import { toast } from '@/lib/toast';
@@ -2088,7 +2086,7 @@ export function ArenaPage() {
                                 streaming={panel.status === 'streaming'}
                                 markdown
                                 renderMarkdown={(c) => (
-                                  <ReactMarkdown remarkPlugins={[remarkGfm, remarkBreaks]}>{c}</ReactMarkdown>
+                                  <Markdown>{c}</Markdown>
                                 )}
                               />
                             </div>
