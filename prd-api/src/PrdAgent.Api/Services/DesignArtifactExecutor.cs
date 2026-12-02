@@ -972,6 +972,7 @@ internal static class DesignArtifactPromptBuilder
     {
         Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull,
     };
 
     public static string BuildSystemPrompt(string operation) =>
@@ -1019,6 +1020,7 @@ internal static class DesignArtifactPromptBuilder
             runtimeProtocol = "cds-design-artifact-events-v1",
             runId = run.Id,
             workspaceTask = "/workspace/brief/task.json",
+            webNotes = run.QuickCreation != null && run.ArtifactType == DesignArtifactTypes.WebPage ? true : (bool?)null,
             command = "Read the workspace task and referenced files, then implement it now. Continue using tools until /workspace/index.html exists and is complete. Do not stop after analysis, a plan, or a progress summary.",
         }, RemoteEnvelopeJsonOptions);
 }

@@ -71,7 +71,7 @@ public static class TaskAdmissionPolicies
         Add("DocumentStoreController", "CreativePublishEntry SelectionRewrite GenerateSubtitle TranscribeEntry RestyleTranscribeRun Reprocess SendReprocessChat GenerateWritingDraft StartRecordingUpload CompleteRecordingUpload RetryRecordingArchive LiveTranscription StartAutoLink", new[] { "document-store.", "transcript-agent.", "prd-agent-web.web-hosting.", "md-to-ppt-agent." });
         Add("ShortVideoMaterialController", "CreateRun", new[] { "video-agent.", "workflow-agent.", "transcript-agent.", "document-store." });
         Add("DesignArtifactsController", "CreateRun", new[] { "prd-agent-web.web-hosting.", "md-to-ppt-agent." }, maxCalls: 256);
-        Register("DesignArtifactsController", "CreateQuickCreationRun RetryQuickCreationRun ApproveQuickCreationTrial",
+        Register("DesignArtifactsController", "CreateQuickCreationRun RetryQuickCreationRun ApproveQuickCreationTrial ReviseQuickCreationFilm",
             new[] { AppCallerRegistry.Admin.WebHosting.GenerateHtml, AppCallerRegistry.McpSpeech.Synthesize }, false, 256);
         Register("DesignArtifactsController", "PreviewQuickCreationNarration",
             new[] { AppCallerRegistry.McpSpeech.Synthesize }, false, 1, 1);

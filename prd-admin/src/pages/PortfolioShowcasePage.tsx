@@ -1,6 +1,6 @@
 import { useSmartBack } from '@/hooks/useSmartBack';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   ArrowLeft,
   Search,
@@ -9,6 +9,7 @@ import {
   ImageOff,
   TrendingUp,
   Flame,
+  Film,
   X,
 } from 'lucide-react';
 import {
@@ -27,6 +28,7 @@ import { useWaterfallColumns } from '@/hooks/useWaterfallColumns';
 import { useInViewport } from '@/hooks/useInViewport';
 import { useCreatorFilter } from '@/hooks/useCreatorFilter';
 import { distributeToColumns, getAspectRatio } from '@/components/showcase/waterfall';
+import { VideoShelf } from '@/pages/video-library/VideoShelf';
 import { MapSpinner } from '@/components/ui/VideoLoader';
 import { TipsEntryButton } from '@/components/daily-tips/TipsEntryButton';
 
@@ -36,6 +38,7 @@ const TABS = [
   { key: '', label: '全部', icon: Sparkles },
   { key: 'visual', label: '视觉创作', icon: Eye },
   { key: 'literary', label: '文学创作', icon: TrendingUp },
+  { key: 'video', label: '视频', icon: Film },
 ] as const;
 
 const PAGE_SIZE = 18;
@@ -194,7 +197,9 @@ export default function PortfolioShowcasePage() {
   // 智能返回：弹栈回真正的上一页；直达无历史时兜底回首页
   const goBack = useSmartBack('/');
   const { isMobile } = useBreakpoint();
-  const [activeTab, setActiveTab] = useState('');
+  const [params, setParams] = useSearchParams();
+  const activeTab = TABS.find(tab => tab.key === params.get('type'))?.key ?? '';
+  const videoOnly = activeTab === 'video';
   const [items, setItems] = useState<SubmissionItem[]>([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -250,16 +255,20 @@ export default function PortfolioShowcasePage() {
   }, [selectedCreatorRef]);
 
   useEffect(() => {
-    fetchItems('', 0, false);
-    fetchCreators('');
-  }, [fetchItems, fetchCreators]);
-
-  const handleTabChange = (tab: string) => {
-    setActiveTab(tab);
     setItems([]);
     resetCreator();
-    fetchItems(tab, 0, false);
-    fetchCreators(tab);
+    if (videoOnly) {
+      ++fetchIdRef.current;
+      setLoading(false);
+      setLoadingMore(false);
+      return;
+    }
+    fetchItems(activeTab, 0, false);
+    fetchCreators(activeTab);
+  }, [activeTab, videoOnly, resetCreator, fetchItems, fetchCreators]);
+
+  const handleTabChange = (tab: string) => {
+    setParams(tab ? { type: tab } : {}, { replace: true });
   };
 
   const handleSelectCreator = (userId: string | null) => {
@@ -537,7 +546,7 @@ export default function PortfolioShowcasePage() {
             style={{ padding: isMobile ? '12px 16px' : '14px 48px' }}
           >
             {/* Tabs */}
-            <div data-tour-id="showcase-tabs" className="flex items-center gap-1.5" role="tablist">
+            <div data-tour-id="showcase-tabs" className="flex min-w-0 flex-wrap items-center gap-1.5" role="tablist">
               {TABS.map((tab) => {
                 const Icon = tab.icon;
                 const isActive = activeTab === tab.key;
@@ -566,14 +575,13 @@ export default function PortfolioShowcasePage() {
             </div>
 
             {/* Sort indicator */}
-            <div data-tour-id="showcase-sort" className="flex items-center gap-1.5 text-[11px]" style={{ color: 'rgba(255,255,255,0.62)' }}>
-              <Flame size={12} />
-              <span>最受欢迎</span>
+            <div data-tour-id="showcase-sort" className="flex shrink-0 items-center gap-1.5 text-[11px]" style={{ color: 'rgba(255,255,255,0.62)' }}>
+              {videoOnly ? <span>已发布</span> : <><Flame size={12} /><span>最受欢迎</span></>}
             </div>
           </div>
 
           {/* Creator avatar filter row */}
-          {(creatorsLoading || creators.length > 0) && (
+          {!videoOnly && (creatorsLoading || creators.length > 0) && (
             <div style={{ padding: isMobile ? '0 16px 12px' : '0 48px 14px' }}>
               <CreatorFilterRow
                 creators={creators}
@@ -587,8 +595,11 @@ export default function PortfolioShowcasePage() {
 
         {/* ── Gallery content ── */}
         <div data-tour-id="showcase-gallery" ref={gridRef} style={{ padding: isMobile ? '20px 12px 80px' : '32px 48px 80px' }}>
+          {(videoOnly || (!activeTab && !selectedCreatorId)) && (
+            <div className="mb-8"><VideoShelf scope="showcase" compact={!videoOnly} search={searchQuery} /></div>
+          )}
           {/* Loading skeleton — waterfall */}
-          {loading && (
+          {!videoOnly && loading && (
             <div style={{ display: 'flex', gap, alignItems: 'flex-start' }}>
               {Array.from({ length: columnCount }).map((_, col) => (
                 <div key={col} style={{ flex: 1, display: 'flex', flexDirection: 'column', gap }}>
@@ -608,7 +619,7 @@ export default function PortfolioShowcasePage() {
           )}
 
           {/* Waterfall layout */}
-          {!loading && items.length > 0 && (
+          {!videoOnly && !loading && items.length > 0 && (
             <>
               <div style={{ display: 'flex', gap, alignItems: 'flex-start' }}>
                 {columns.map((col, colIdx) => (
@@ -652,7 +663,7 @@ export default function PortfolioShowcasePage() {
           )}
 
           {/* Empty state */}
-          {!loading && items.length === 0 && (
+          {!videoOnly && !loading && items.length === 0 && (
             (activeTab || selectedCreatorId) ? (
               <div className="flex flex-col items-center justify-center py-32 gap-4">
                 <div
@@ -669,7 +680,7 @@ export default function PortfolioShowcasePage() {
                 </p>
                 <button
                   type="button"
-                  onClick={() => handleTabChange('')}
+                  onClick={() => activeTab ? handleTabChange('') : handleSelectCreator(null)}
                   className="mt-2 px-6 py-2.5 rounded-full text-[13px] font-medium transition-all duration-200 hover:scale-105"
                   style={{
                     background: 'rgba(255,255,255,0.08)',

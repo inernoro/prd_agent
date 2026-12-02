@@ -6,7 +6,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { codeFilmDefaultAnswers, parseFilmCaptions, readFilmCaptionSidecar } from '../src/engine/code-film.js';
-import { MAX_BROWSER_FILM_EXPORT_REQUEST_BYTES, parseBrowserFilmExport } from '../src/engine/browser-film-export.js';
+import { MAX_BROWSER_FILM_EXPORT_REQUEST_BYTES, parseBrowserFilmCover, parseBrowserFilmExport } from '../src/engine/browser-film-export.js';
 import { FilmRecoveryStore } from '../src/engine/film-recovery.js';
 import { FilmProjectCheckpointStore, filmProjectInputHash } from '../src/engine/film-project-checkpoint.js';
 import { normalizeTaskRequest } from '../src/protocol.js';
@@ -386,11 +386,19 @@ describe('POST /v1/tasks', () => {
       const store = new FilmProjectCheckpointStore(path.join(directory, 'checkpoints'));
       const hash = filmProjectInputHash('original', [{ path: 'source-1.md', sha256: 'source' }]);
       expect(store.capture('first', 'owner', hash, work)).toBe(true);
+      const snapshot = store.exportSnapshot('first')!;
       fs.rmSync(work, { recursive: true });
       expect(store.inspect('first')).toEqual({ completedScenes: 0, narrationClips: 1 });
-      expect(store.restore('first', 'someone-else', hash, next)).toBeUndefined();
-      expect(store.restore('first', 'owner', 'changed-input', next)).toBeUndefined();
-      const restored = store.restore('first', 'owner', hash, next);
+      const replacedRunner = new FilmProjectCheckpointStore(path.join(directory, 'replaced-runner'));
+      const damaged = JSON.parse(snapshot.toString('utf8'));
+      damaged.files[0].sha = 'invalid';
+      expect(replacedRunner.importSnapshot('first', Buffer.from(JSON.stringify(damaged)))).toBe(false);
+      expect(replacedRunner.inspect('first')).toBeUndefined();
+      expect(replacedRunner.importSnapshot('first', snapshot)).toBe(true);
+      expect(replacedRunner.exportSnapshot('first')).toEqual(snapshot);
+      expect(replacedRunner.restore('first', 'someone-else', hash, next)).toBeUndefined();
+      expect(replacedRunner.restore('first', 'owner', 'changed-input', next)).toBeUndefined();
+      const restored = replacedRunner.restore('first', 'owner', hash, next);
       expect(restored?.protectedMedia).toEqual([{ absolute: path.join(next, 'review', 'voice', 'out', 'v01.wav'), sha: sha256(clip), size: 46 }]);
       expect(fs.readFileSync(restored!.protectedMedia[0].absolute)).toEqual(clip);
       expect(fs.readdirSync(path.dirname(restored!.protectedMedia[0].absolute))).toEqual(['v01.wav']);
@@ -429,7 +437,18 @@ describe('POST /v1/tasks', () => {
       const store = new FilmProjectCheckpointStore(path.join(directory, 'checkpoints'));
       expect(store.capture('first', 'owner', 'inputs', work)).toBe(true);
       expect(store.inspect('first')).toEqual({ completedScenes: 1, narrationClips: 2 });
-      const restored = store.restore('first', 'owner', 'inputs', next)!;
+      fs.writeFileSync(path.join(voice, '3.wav'), clip);
+      expect(store.capture('first', 'owner', 'inputs', work)).toBe(true);
+      expect(store.inspect('first')).toEqual({ completedScenes: 2, narrationClips: 3, incompleteScene: 2 });
+      fs.rmSync(path.join(voice, '3.wav'));
+      // A previous process may be terminated after staging a write but before renaming it.
+      fs.writeFileSync(path.join(store.directory, 'first.json.pending'), 'abandoned');
+      expect(store.capture('first', 'owner', 'inputs', work)).toBe(true);
+      fs.rmSync(work, { recursive: true, force: true });
+      const recoveredStore = new FilmProjectCheckpointStore(store.directory);
+      expect(recoveredStore.restore('first', 'another-owner', 'inputs', next)).toBeUndefined();
+      expect(recoveredStore.restore('first', 'owner', 'other-inputs', next)).toBeUndefined();
+      const restored = recoveredStore.restore('first', 'owner', 'inputs', next)!;
       expect(restored.protectedMedia.filter(asset => asset.absolute.endsWith('.mjs'))
         .map(asset => path.basename(asset.absolute))).toEqual(['1.mjs']);
       const draft = path.join(restored.root, 'scenes', '2.mjs');
@@ -446,6 +465,9 @@ describe('POST /v1/tasks', () => {
     expect(Buffer.byteLength(JSON.stringify(payload))).toBeLessThan(MAX_BROWSER_FILM_EXPORT_REQUEST_BYTES);
     expect(parseBrowserFilmExport(payload)).toEqual(payload);
     expect(() => parseBrowserFilmExport({ ...payload, durationSec: 691 })).toThrow('input is invalid');
+    const cover = { html: payload.html, coverTimes: [2, 6, 11] };
+    expect(parseBrowserFilmCover(cover)).toEqual(cover);
+    expect(() => parseBrowserFilmCover({ ...cover, coverTimes: [1, -2] })).toThrow('input is invalid');
   });
 
   it('identifies one missing scene and keeps all completed clips beyond the former 16 MiB checkpoint ceiling', () => {

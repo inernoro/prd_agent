@@ -126,12 +126,17 @@ public sealed class QuickCreationExportWorker(IServiceScopeFactory scopes, IHttp
         var narration = scope.GetRequiredService<QuickCreationNarrationService>();
         var bytes = await narration.ReadPlaybackAsync(run, broker, token);
         using var bundle = JsonDocument.Parse(bytes);
+        var selectedCover = run.BrowserFilmCover?.Scene > 1 && run.QuickCreationPublishedSiteId is { } siteId
+            ? await scope.GetRequiredService<MongoDbContext>().HostedSites
+                .Find(site => site.Id == siteId && site.OwnerUserId == run.UserId && site.SourceRef == "code-film:" + run.Id)
+                .Project(site => site.CoverImageUrl).FirstOrDefaultAsync(token)
+            : null;
         var transport = OpenDesignTransportResolver.ResolveForCodeFilmSlot(config, run.CodeFilmRuntimeSlot);
         if (transport.BaseUrl == null || transport.ApiKey == null || transport.Problem != null)
             throw new InvalidOperationException("Cloud film export service is unavailable");
         using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(transport.BaseUrl, "/v1/film-exports"))
         {
-            Content = JsonContent.Create(new { html = QuickCreationBrowserPlayback.RenderSandbox(bytes),
+            Content = JsonContent.Create(new { html = QuickCreationBrowserPlayback.RenderSandbox(bytes, selectedCover, captureOnly: true, useSelectedCover: true),
                 aac = bundle.RootElement.GetProperty("aac").GetString(), durationSec = bundle.RootElement.GetProperty("durationSec").GetDouble() },
                 options: QuickCreationBrowserPlayback.CompactJsonOptions),
         };
@@ -152,7 +157,7 @@ public sealed class QuickCreationExportWorker(IServiceScopeFactory scopes, IHttp
         if (!response.IsSuccessStatusCode)
         {
             attempt.Outcome = "rejected";
-            attempt.ResponseCode = await ReadResponseCodeAsync(response.Content, token);
+            attempt.ResponseCode = await ReadResponseCodeAsync(response.Content, attempt, token);
             if (response.StatusCode == HttpStatusCode.Conflict)
             {
                 attempt.Outcome = "busy";
@@ -174,7 +179,7 @@ public sealed class QuickCreationExportWorker(IServiceScopeFactory scopes, IHttp
         return key;
     }
 
-    private static async Task<string> ReadResponseCodeAsync(HttpContent content, CancellationToken ct)
+    private static async Task<string> ReadResponseCodeAsync(HttpContent content, QuickCreationExportAttempt attempt, CancellationToken ct)
     {
         if (content.Headers.ContentType?.MediaType != "application/json") return "non_json";
         using var stream = await content.ReadAsStreamAsync(ct);
@@ -188,6 +193,16 @@ public sealed class QuickCreationExportWorker(IServiceScopeFactory scopes, IHttp
                 || !json.RootElement.TryGetProperty("error", out var error) || error.ValueKind != JsonValueKind.Object
                 || !error.TryGetProperty("code", out var code) || code.ValueKind != JsonValueKind.String)
                 return "missing_code";
+            if (code.GetString() == "export_failed" && error.TryGetProperty("details", out var details)
+                && details.ValueKind == JsonValueKind.Object && details.TryGetProperty("stage", out var stage)
+                && stage.ValueKind == JsonValueKind.String && stage.GetString() is
+                    ("initialize" or "renderer_ready" or "capture_frame" or "encode_frame" or "finish_encoder" or "verify_tracks" or "worker_stopped"))
+            {
+                attempt.ResponseStage = stage.GetString();
+                if (details.TryGetProperty("frame", out var frame) && frame.ValueKind == JsonValueKind.Number
+                    && frame.TryGetInt32(out var index) && index is >= 0 and <= 16_560)
+                    attempt.ResponseFrame = index;
+            }
             return code.GetString() switch
             {
                 "export_busy" => "export_busy",

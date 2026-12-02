@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { ChevronRight, Globe, Plus, Video } from 'lucide-react';
+import { ChevronRight, Globe, PlayCircle, Plus } from 'lucide-react';
 import { Badge } from '@/components/design/Badge';
 import { Button } from '@/components/design/Button';
 import { SegmentedTabs } from '@/components/design/SegmentedTabs';
@@ -66,17 +66,25 @@ export function WorksList({ works, total, templates, onOpen, onCreate }: {
         {shown.map(w => {
           const t = tpl(w.templateId);
           const st = workStatus(w);
+          const portrait = w.kind === 'video' && w.aspect === 'portrait';
           return (
             <li key={w.runId}>
               <button type="button" data-run-id={w.runId} onClick={() => onOpen(w.runId)} className="flex min-h-[64px] w-full items-center gap-3 px-3 py-2.5 text-left hover-bg-soft md:px-4">
-                <span className="w-[88px] shrink-0 overflow-hidden rounded-md border border-token-subtle md:w-[104px]">
-                  {t ? <StyleFrame template={t} scene={1} /> : <span className="block aspect-video bg-token-nested" />}
+                <span className="flex w-[88px] shrink-0 justify-center md:w-[104px]">
+                  <span data-card-aspect={portrait ? 'portrait' : undefined}
+                    className={`relative block overflow-hidden rounded-md border border-token-subtle bg-token-nested ${portrait ? 'w-12 aspect-[9/16]' : 'w-full aspect-video'}`}>
+                    {w.posterUrl ? <img src={w.posterUrl} alt="" loading="lazy" className="block h-full w-full object-contain" />
+                      : t ? <span className="absolute inset-0 flex items-center"><StyleFrame template={t} scene={1} /></span> : null}
+                  </span>
                 </span>
                 <span className="min-w-0 flex-1">
                   <span className="line-clamp-2 text-[13.5px] font-medium leading-5 text-token-primary md:line-clamp-1">{w.title}</span>
                   <span className="mt-1 flex min-w-0 items-center gap-1.5 text-[12px] text-token-muted">
                     <span className="shrink-0 whitespace-nowrap"><Badge size="sm" variant={st.variant}>{st.label}</Badge></span>
-                    {w.kind === 'video' ? <Video size={12} aria-label="视频" /> : <Globe size={12} aria-label="网页" />}
+                    <span className="inline-flex shrink-0 items-center gap-1">
+                      {w.kind === 'video' ? <><PlayCircle size={12} aria-hidden />视频</> : <><Globe size={12} aria-hidden />网页</>}
+                    </span>
+                    {w.aspect === 'portrait' && <Badge size="sm" variant="subtle">竖屏</Badge>}
                     <span className="min-w-0 truncate">{t?.name ?? ''} · {w.summary}</span>
                   </span>
                 </span>

@@ -377,10 +377,12 @@ public sealed class AdminPermissionMiddleware
         // 防再漏一条的守卫：DesignArtifactRuntimeDataPlaneBypassTests 反射控制器路由逐条比对。
         return (HttpMethods.IsGet(context.Request.Method)
                 && (string.Equals(operationPath, "workspace/input", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(operationPath, "workspace/film-notes", StringComparison.OrdinalIgnoreCase)
                     || string.Equals(operationPath, "llm/v1/models", StringComparison.OrdinalIgnoreCase)))
                || (HttpMethods.IsPost(context.Request.Method)
                    && (string.Equals(operationPath, "workspace/result", StringComparison.OrdinalIgnoreCase)
                        || string.Equals(operationPath, "workspace/preview", StringComparison.OrdinalIgnoreCase)
+                       || string.Equals(operationPath, "workspace/film-notes", StringComparison.OrdinalIgnoreCase)
                        || string.Equals(operationPath, "llm/v1/chat/completions", StringComparison.OrdinalIgnoreCase)
                        || string.Equals(operationPath, "llm/v1/responses", StringComparison.OrdinalIgnoreCase)));
     }

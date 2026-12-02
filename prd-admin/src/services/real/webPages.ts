@@ -35,6 +35,7 @@ export interface HostedSiteFile {
 }
 
 export interface HostedSite {
+  isCodeVideo?: boolean;
   id: string;
   title: string;
   description?: string;
@@ -1344,6 +1345,7 @@ export interface SharedSiteInfo {
   /** 与站内预览共用服务端文件结构分类；旧服务端缺字段时沿用原策略。 */
   contentShape?: HostedSite['contentShape'];
   requiresPreviewBridge?: boolean;
+  isCodeVideo?: boolean;
   showVersionHistory?: boolean;
   totalSize: number;
   /** 入口文件自己的字节数（不是 totalSize 那个所有文件之和）。后端取不到时为 0 */
@@ -1641,6 +1643,7 @@ export async function getShareSiteContent(
   token: string,
   siteId?: string,
   password?: string,
+  signal?: AbortSignal,
 ): Promise<ApiResponse<{ siteId: string; title: string; contentType: string; siteUrl: string; html: string }>> {
   const params = new URLSearchParams();
   if (siteId) params.set('siteId', siteId);
@@ -1651,7 +1654,7 @@ export async function getShareSiteContent(
   const authToken = useAuthStore.getState().token;
   if (authToken) headers.Authorization = `Bearer ${authToken}`;
   try {
-    const res = await fetch(url, { headers });
+    const res = await fetch(url, { headers, signal });
     return (await res.json()) as ApiResponse<{ siteId: string; title: string; contentType: string; siteUrl: string; html: string }>;
   } catch {
     return { success: false, data: null as never, error: { code: 'NETWORK_ERROR', message: '网络请求失败' } };
@@ -2060,6 +2063,7 @@ export async function streamDesignArtifactRun(input: {
 }
 
 export interface HostedSiteEditRunExtras {
+  requestId?: string;
   modelOptionId?: string;
   /** 「附上截图」：用户圈出问题的图片附件，最多 3 张。 */
   screenshotAttachmentIds?: string[];
@@ -2080,6 +2084,7 @@ export async function createHostedSiteEditRun(
   const attachments = extras.attachmentIds?.filter(Boolean) ?? [];
   return apiRequest(api.webPages.editRuns(siteId), {
     method: 'POST',
+    headers: extras.requestId ? { 'Idempotency-Key': extras.requestId } : undefined,
     body: {
       instruction,
       ...(extras.modelOptionId ? { modelOptionId: extras.modelOptionId } : {}),

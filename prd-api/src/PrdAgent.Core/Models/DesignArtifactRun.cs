@@ -79,10 +79,14 @@ public class DesignArtifactRun : PrdAgent.Core.Interfaces.ITaskAuthorizedRun
     public QuickCreationInput? QuickCreation { get; set; }
     public DateTime? ExecutionStartedAt { get; set; }
     public string? QuickCreationPublishedSiteId { get; set; }
+    public DateTime? QuickCreationSourceLinkedAt { get; set; }
     public DateTime? QuickCreationPublishedAt { get; set; }
+    public string? QuickCreationHostingStatus { get; set; }
     public DateTime? QuickCreationVideoHomeAt { get; set; }
     public string? QuickCreationVideoHomeTeamId { get; set; }
     public QuickCreationMedia? QuickCreationMedia { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public QuickCreationFilmCheckpoint? BrowserFilmCheckpoint { get; set; }
     [System.Text.Json.Serialization.JsonIgnore]
     public QuickCreationNarrationMix? QuickCreationNarrationMix { get; set; }
     [System.Text.Json.Serialization.JsonIgnore]
@@ -90,6 +94,9 @@ public class DesignArtifactRun : PrdAgent.Core.Interfaces.ITaskAuthorizedRun
     public QuickCreationBrowserExport? BrowserFilmExport { get; set; }
     [System.Text.Json.Serialization.JsonIgnore]
     public List<QuickCreationExportAttempt> BrowserFilmExportAttempts { get; set; } = new();
+    public QuickCreationCoverAttempt? BrowserFilmCover { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public List<QuickCreationRunNote> QuickCreationNotes { get; set; } = new();
     [System.Text.Json.Serialization.JsonIgnore]
     public long BrowserFilmExportAttemptCount { get; set; }
     public string? RetryOfRunId { get; set; }

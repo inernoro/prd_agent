@@ -1,15 +1,15 @@
 import { ALL_FORMATS, BlobSource, BufferTarget, CanvasSource, EncodedAudioPacketSource, EncodedPacketSink,
   Input, Mp4OutputFormat, Output, WebMOutputFormat, canEncodeVideo } from 'mediabunny';
-import type { QcPlayBundle } from './types';
+import type { QcAspect, QcPlayBundle } from './types';
 
 export type ExportContainer = 'mp4' | 'webm';
 export interface ExportProgress { frame: number; frames: number; elapsedSec: number; remainSec?: number }
 
 const bitrate = 6_000_000;
 
-export async function detectBrowserExport(): Promise<ExportContainer | null> {
+export async function detectBrowserExport(aspect?: QcAspect): Promise<ExportContainer | null> {
   if (typeof VideoEncoder === 'undefined' || typeof VideoFrame === 'undefined') return null;
-  const config = { width: 1920, height: 1080, bitrate };
+  const config = aspect === 'portrait' ? { width: 1080, height: 1920, bitrate } : { width: 1920, height: 1080, bitrate };
   if (await canEncodeVideo('avc', config).catch(() => false)) return 'mp4';
   if (await canEncodeVideo('vp9', config).catch(() => false)) return 'webm';
   return null;
