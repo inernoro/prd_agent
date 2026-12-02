@@ -95,3 +95,27 @@ it('等音色就绪后提交，试听所选配音，并在配置更新后保留�
     vi.unstubAllGlobals();
   }
 });
+
+it('音色查询失败时可以明确选择按系统配音生成', async () => {
+  vi.clearAllMocks();
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.mocked(getQuickCreationNarration).mockResolvedValueOnce({
+    success: false, data: null, error: { code: 'SERVICE_UNAVAILABLE', message: '暂不可用' },
+  });
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const started = vi.fn();
+  try {
+    await act(async () => root.render(<QuickVideoLauncher source={{ kind: 'site', id: 'source' }} onClose={vi.fn()} onStarted={started} />));
+    const fallback = [...document.querySelectorAll('button')].find(button => button.textContent === '按系统配音生成')!;
+    expect(fallback.disabled).toBe(false);
+    await act(async () => fallback.click());
+    expect(createQuickCreationRun).toHaveBeenCalledWith(expect.objectContaining({ narration: undefined }), undefined, expect.any(String));
+    expect(started).toHaveBeenCalledOnce();
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});

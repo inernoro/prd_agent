@@ -123,6 +123,7 @@ export function QuickVideoLauncher({ source, onClose, onStarted }: {
   const selectedStyle = catalog?.items.find(item => item.id === template)
     ?? defaults?.styles.find(item => item.templateId === template);
 
+  const voicePending = narrationOptions === undefined && !voiceError;
   const reloadVoiceOptions = () => {
     setNarrationOptions(undefined);
     setVoiceError(false);
@@ -130,16 +131,17 @@ export function QuickVideoLauncher({ source, onClose, onStarted }: {
   };
 
   const start = async () => {
-    if (!defaults || !template || narrationOptions === undefined || busy) return;
+    if (!defaults || !template || voicePending || busy) return;
+    const selectedNarration = narrationOptions ? narration : undefined;
     setVoiceUpdated(false);
-    const key = JSON.stringify([defaults.contentHash, template, duration, trial, aspect, narration]);
+    const key = JSON.stringify([defaults.contentHash, template, duration, trial, aspect, selectedNarration]);
     const idempotencyKey = attempt.current?.payload === key ? attempt.current.id : crypto.randomUUID();
     attempt.current = { payload: key, id: idempotencyKey };
     setBusy(true);
     setError('');
     try {
       const result = await createQuickCreationRun({
-        kind: 'video', templateId: template, ask: '', attachmentIds: [], duration, trial, aspect, narration,
+        kind: 'video', templateId: template, ask: '', attachmentIds: [], duration, trial, aspect, narration: selectedNarration,
         source: { kind, id, storeId, contentHash: defaults.contentHash },
       }, undefined, idempotencyKey);
       if (!result.success) {
@@ -191,7 +193,7 @@ export function QuickVideoLauncher({ source, onClose, onStarted }: {
         {narrationOptions && narration
           ? <NarrationSettings options={narrationOptions} value={narration} onChange={setNarration} disabled={busy} />
           : voiceError ? <p role="alert" className="flex items-center gap-2 text-xs text-token-secondary">
-            配音选项暂时没读到。<Button type="button" size="sm" variant="ghost"
+            配音选项暂时没读到，可重试或按系统配音生成。<Button type="button" size="sm" variant="ghost"
               onClick={reloadVoiceOptions}>重试</Button>
           </p> : <p role="status" className="m-0 text-xs text-token-muted">
             {narrationOptions === null ? '当前没有可选音色' : '正在读取配音选项'}
@@ -202,8 +204,8 @@ export function QuickVideoLauncher({ source, onClose, onStarted }: {
       {error && <div role="alert" className="flex items-center gap-2 text-sm text-token-secondary">{error}
         <Button variant="ghost" size="sm" disabled={busy} onClick={() => { setError(''); setDefaults(undefined); setReload(value => value + 1); }}>重新读取来源</Button>
       </div>}
-      <Button variant="primary" disabled={busy || !defaults || !template || narrationOptions === undefined} onClick={() => void start()}>
-        {busy ? '正在提交' : '开始生成'}
+      <Button variant="primary" disabled={busy || !defaults || !template || voicePending} onClick={() => void start()}>
+        {busy ? '正在提交' : voiceError ? '按系统配音生成' : '开始生成'}
       </Button>
     </div>}
   />;
