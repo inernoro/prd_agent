@@ -56,7 +56,6 @@ import { ProjectListSkeleton } from '@/components/skeletons/PageSkeletons';
 import { ProjectInventorySections } from '@/components/project/ProjectInventorySections';
 import { INITIAL_PROJECT_SELECTION, ProjectInventoryHeader, projectEnvironmentNames, selectInventoryProjects, type ProjectEnvironmentStatus, type ProjectEnvironmentTarget, type ProjectInventorySelection } from '@/components/project/ProjectInventoryHeader';
 import { Button } from '@/components/ui/button';
-import { AgentKeyPanel } from '@/components/project/AgentKeyPanel';
 import { DropdownDivider, DropdownItem, DropdownMenu } from '@/components/ui/dropdown-menu';
 import {
   Dialog,
@@ -455,8 +454,6 @@ export function ProjectListPage(): JSX.Element {
   const [cloneTarget, setCloneTarget] = useState<ProjectSummary | null>(null);
   // Phase 8 — clone 完成后的 env 配置弹窗:必填项强制让用户感知,配完跳分支页
   const [envSetupTarget, setEnvSetupTarget] = useState<ProjectSummary | null>(null);
-  const [agentKeyProject, setAgentKeyProject] = useState<ProjectSummary | null>(null);
-  const [globalAgentKeyOpen, setGlobalAgentKeyOpen] = useState(false);
   const [monitoringOpen, setMonitoringOpen] = useState(false);
   const [legacyDialogOpen, setLegacyDialogOpen] = useState(false);
   const [pendingImportOpen, setPendingImportOpen] = useState(false);
@@ -701,7 +698,7 @@ export function ProjectListPage(): JSX.Element {
         onCopyName={() => void copyProjectName(project)}
         environments={environmentStatus === 'ready' ? projectEnvironmentNames(project.id, environmentTargets) : undefined}
         onClone={() => setCloneTarget(project)}
-        onAgentKeys={() => setAgentKeyProject(project)}
+        onAgentKeys={() => navigate(`/cds-settings?project=${encodeURIComponent(project.id)}#access-keys`)}
         onAgentSessions={() => navigate(`/agent-requests/${encodeURIComponent(project.id)}`)}
         onDelete={() => setDeleteTarget(project)}
         onTogglePause={() => (project.paused ? void applyPause(project, false) : setPauseTarget(project))}
@@ -872,7 +869,7 @@ export function ProjectListPage(): JSX.Element {
           targets={environmentTargets} environmentStatus={environmentStatus} canManageProjects={canManageProjects}
           importOpen={repositoryImportOpen} onImport={() => setRepositoryImportOpen(open => !open)}
           onCreate={() => { setCreateAutoPickRepo(false); setCreateOpen(true); }}
-          onManageAgentKeys={() => setGlobalAgentKeyOpen(true)}
+          onManageAgentKeys={() => navigate('/cds-settings#access-keys')}
         /> : null}
         {canManageProjects && repositoryImportOpen ? (
             <form
@@ -1049,11 +1046,6 @@ export function ProjectListPage(): JSX.Element {
             navigate(`/branches/${encodeURIComponent(projectId)}`);
           }}
         />
-        {(agentKeyProject || globalAgentKeyOpen) && (
-          <AgentKeyPanel key={agentKeyProject?.id ?? 'global'} initialProjectId={agentKeyProject?.id}
-            projects={projects.map(project => ({ id: project.id, name: displayName(project) }))}
-            onClose={() => { setAgentKeyProject(null); setGlobalAgentKeyOpen(false); }} onToast={setToast} />
-        )}
         <MonitoringDialog
           open={monitoringOpen}
           onOpenChange={setMonitoringOpen}

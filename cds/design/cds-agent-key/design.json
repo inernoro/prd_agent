@@ -1,0 +1,961 @@
+{
+  "project": "prd-agent",
+  "title": "CDS Agent Key 管理",
+  "group": "CDS 接入与授权",
+  "framework": "FW-CDS-UI",
+  "frameworkVersion": 3,
+  "prototypeVersion": 3,
+  "date": "2026-12-02",
+  "rationale": "思路.md",
+  "prototype": "dist/index.html",
+  "checks": "checks/result.json",
+  "source": "src",
+  "docs": [
+    "交付说明.md",
+    "设计文档/目标与验收.md",
+    "设计文档/源码差异.diff"
+  ],
+  "demoData": {
+    "files": [
+      "src/fixtures.ts",
+      "src/data-design.ts"
+    ],
+    "sha256": "b4e04dc9a71040979a7a0ed8a75d324471e95b98ae7bc7ea78df3c54cb755fd2",
+    "note": "演示数据：10 把虚构 Key（src/data-design.ts），原型经 src/fixtures.ts 换成目录接口的返回形状；对照图两边都用这份数据渲染，证据的 cell.dataset 必须等于这个摘要"
+  },
+  "notes": "V3：按用户反馈重做后的正式页面。合入 main 的组合权限与项目管理员（#2110），项目列表弹窗并入这一页；原型由正式 CDS Web（基线 8b70ddf3c）加本稿改动构建，与实现提交 831025187 逐字一致；补齐交接场景。",
+  "goals": [
+    {
+      "id": "T-01",
+      "goal": "打开页面就能分清两件事：签发一把新 Key，或找到还能用的 Key 管理它",
+      "doneWhen": "第一次打开的人 3 秒内能指出「签发新 Key」在哪、现在有几把能用、最近签发的是哪一把；从项目卡进来只看到能访问该项目的 Key",
+      "items": [
+        "A-07",
+        "A-08",
+        "A-09"
+      ]
+    },
+    {
+      "id": "T-02",
+      "goal": "签发前就能准确判断这把 Key 拿到手后能做什么，并按任务组合权限",
+      "doneWhen": "说明先用一句话写清能做什么、不能访问什么、何时失效；权限可组合并逐类写出；回执和列表详情与签发前的说法一致",
+      "items": [
+        "A-10",
+        "A-11",
+        "A-12",
+        "A-13",
+        "A-14",
+        "A-15",
+        "A-16",
+        "A-30",
+        "A-31",
+        "A-32"
+      ]
+    },
+    {
+      "id": "T-03",
+      "goal": "有效期默认永久，也能按需设期限",
+      "doneWhen": "默认永久；可选 1、7、30、90 天或指定日期并显示具体失效时间；用户选的到期日不会因使用而推迟",
+      "items": [
+        "A-17",
+        "A-18"
+      ]
+    },
+    {
+      "id": "T-04",
+      "goal": "看清每把 Key 从哪来，无法确认的保留这一事实",
+      "doneWhen": "每把 Key 只落在用户签发、AI Agent 签发、来源未记录三类之一，详情能逐步讲清来源；历史 Key 不按名称推测来源",
+      "items": [
+        "A-19",
+        "A-20",
+        "A-21",
+        "A-22"
+      ]
+    },
+    {
+      "id": "T-05",
+      "goal": "确认 Key 是否仍然有效，并能吊销不再需要的 Key",
+      "doneWhen": "能用与已失效和鉴权结果一致；吊销需二次确认、立即生效且保留记录；结果不明时不会重复提交",
+      "items": [
+        "A-23",
+        "A-24",
+        "A-25",
+        "A-26",
+        "A-29"
+      ]
+    }
+  ],
+  "acceptancePlan": {
+    "mece": {
+      "applicable": true
+    },
+    "compare": {
+      "applicable": true
+    },
+    "visual": {
+      "applicable": true
+    },
+    "regress": {
+      "applicable": true,
+      "reason": "原页的易错保护必须保留：签发或吊销结果不明时禁止重复提交（A-25）、明文只显示一次且 30 分钟内可回看（A-26）、重新打开弹窗不沿用上次选过的范围（A-08）"
+    },
+    "flow": {
+      "applicable": true,
+      "reason": "签发是一个弹窗加回执，吊销是行内点击加确认，需要按真人顺序走完"
+    },
+    "human": {
+      "applicable": true
+    },
+    "smoke": {
+      "applicable": true,
+      "reason": "新增目录接口 GET /api/global-agent-keys/catalog 和改版后的系统设置页，部署后各打一次"
+    },
+    "debt": {
+      "applicable": true,
+      "reason": "A-23、A-25、A-26 需要在预览上造出过期、主体停用和结果不明的状态才能核对，未核对前记为验收债务"
+    }
+  },
+  "screens": [
+    {
+      "id": "keys-desktop",
+      "name": "Key 列表",
+      "route": "#/cds-settings#access-keys",
+      "viewport": "desktop",
+      "themes": [
+        "light",
+        "dark"
+      ],
+      "impl": "/cds-settings#access-keys",
+      "readySelector": "section[aria-label=\"已签发 Key\"]",
+      "entryReadySelector": "[data-cds-design-ready]"
+    },
+    {
+      "id": "detail-desktop",
+      "name": "Key 详情（来源未记录、旧版完整权限）",
+      "route": "#/cds-settings?demo=detail#access-keys",
+      "viewport": "desktop",
+      "themes": [
+        "light",
+        "dark"
+      ],
+      "impl": "/cds-settings#access-keys",
+      "readySelector": "section[aria-label=\"已签发 Key\"]",
+      "entryReadySelector": "[data-cds-design-ready]"
+    },
+    {
+      "id": "project-desktop",
+      "name": "从项目卡进入（prd-agent）",
+      "route": "#/cds-settings?project=prd-agent#access-keys",
+      "viewport": "desktop",
+      "themes": [
+        "light",
+        "dark"
+      ],
+      "impl": "/cds-settings?project=prd-agent#access-keys",
+      "readySelector": "section[aria-label=\"已签发 Key\"]",
+      "entryReadySelector": "[data-cds-design-ready]"
+    },
+    {
+      "id": "card-menu-desktop",
+      "name": "项目卡菜单里的 Agent Key",
+      "route": "#/project-list?demo=card-menu",
+      "viewport": "desktop",
+      "themes": [
+        "light",
+        "dark"
+      ],
+      "impl": "/project-list",
+      "readySelector": "[aria-label$=\"项目操作\"]",
+      "entryReadySelector": "[data-cds-design-ready]"
+    },
+    {
+      "id": "sign-desktop",
+      "name": "签发新 Key",
+      "route": "#/cds-settings?demo=sign#access-keys",
+      "viewport": "desktop",
+      "themes": [
+        "light",
+        "dark"
+      ],
+      "impl": "/cds-settings#access-keys",
+      "readySelector": "section[aria-label=\"已签发 Key\"]",
+      "entryReadySelector": "[data-cds-design-ready]"
+    },
+    {
+      "id": "sign-all-desktop",
+      "name": "签发全部项目 Key",
+      "route": "#/cds-settings?demo=sign-all#access-keys",
+      "viewport": "desktop",
+      "themes": [
+        "light",
+        "dark"
+      ],
+      "impl": "/cds-settings#access-keys",
+      "readySelector": "section[aria-label=\"已签发 Key\"]",
+      "entryReadySelector": "[data-cds-design-ready]"
+    },
+    {
+      "id": "ask-desktop",
+      "name": "让 Agent 自己申请",
+      "route": "#/cds-settings?demo=ask#access-keys",
+      "viewport": "desktop",
+      "themes": [
+        "light",
+        "dark"
+      ],
+      "impl": "/cds-settings#access-keys",
+      "readySelector": "section[aria-label=\"已签发 Key\"]",
+      "entryReadySelector": "[data-cds-design-ready]"
+    },
+    {
+      "id": "receipt-desktop",
+      "name": "签发回执",
+      "route": "#/cds-settings?demo=receipt#access-keys",
+      "viewport": "desktop",
+      "themes": [
+        "light",
+        "dark"
+      ],
+      "impl": "/cds-settings#access-keys",
+      "readySelector": "section[aria-label=\"已签发 Key\"]",
+      "entryReadySelector": "[data-cds-design-ready]"
+    },
+    {
+      "id": "keys-phone",
+      "name": "Key 列表（手机）",
+      "route": "#/cds-settings#access-keys",
+      "viewport": "phone",
+      "themes": [
+        "light",
+        "dark"
+      ],
+      "impl": "/cds-settings#access-keys",
+      "readySelector": "section[aria-label=\"已签发 Key\"]",
+      "entryReadySelector": "[data-cds-design-ready]"
+    },
+    {
+      "id": "sign-phone",
+      "name": "签发新 Key（手机）",
+      "route": "#/cds-settings?demo=sign#access-keys",
+      "viewport": "phone",
+      "themes": [
+        "light",
+        "dark"
+      ],
+      "impl": "/cds-settings#access-keys",
+      "readySelector": "section[aria-label=\"已签发 Key\"]",
+      "entryReadySelector": "[data-cds-design-ready]"
+    }
+  ],
+  "acceptance": [
+    {
+      "id": "A-01",
+      "rule": "R-01 公共导航",
+      "how": "human",
+      "screenId": "keys-desktop",
+      "expected": "复用正式 AppShell 与系统设置目录：桌面左侧设置目录在「接入」组高亮「Agent Key」，手机用顶部目录选择；入口顺序与其他设置页一致",
+      "slots": [
+        "desktop-light",
+        "desktop-dark"
+      ],
+      "dimension": "experience"
+    },
+    {
+      "id": "A-02",
+      "rule": "R-02 双主题和表面层级",
+      "how": "human",
+      "screenId": "keys-desktop",
+      "expected": "浅色与深色都只用根主题令牌；页面底、卡片、凹陷三层可区分；状态与风险沿用 ok、warn、bad、info 语义色",
+      "slots": [
+        "desktop-light",
+        "desktop-dark"
+      ],
+      "dimension": "experience"
+    },
+    {
+      "id": "A-03",
+      "rule": "R-03 字体和界面尺度",
+      "how": "human",
+      "screenId": "keys-desktop",
+      "expected": "正文用 Inter 与系统中文字体，编号与命令用 JetBrains Mono；尺寸跟随整站尺度，不出现独自变大的文字",
+      "slots": [
+        "desktop-light",
+        "desktop-dark"
+      ],
+      "dimension": "experience"
+    },
+    {
+      "id": "A-04",
+      "rule": "R-04 模块规则",
+      "how": "human",
+      "screenId": "sign-desktop",
+      "expected": "签发弹窗用公共 Dialog，吊销确认用公共 ConfirmAction；来源、有效期提醒和高风险说明只用现有语义色；模块差异记录在交付说明",
+      "slots": [
+        "desktop-light",
+        "desktop-dark"
+      ],
+      "dimension": "experience"
+    },
+    {
+      "id": "A-05",
+      "rule": "R-07 窄屏的可达性",
+      "how": "human",
+      "screenId": "keys-phone",
+      "expected": "375 宽下页头、状态页签、搜索与两个下拉、列表行和签发弹窗都可操作，没有被截断或挤出屏幕的按钮",
+      "slots": [
+        "phone-light",
+        "phone-dark"
+      ],
+      "dimension": "compatibility"
+    },
+    {
+      "id": "A-06",
+      "rule": "R-11 框架版本与对照依据",
+      "how": "human",
+      "screenId": "keys-desktop",
+      "expected": "稿件记录 FW-CDS-UI V3；实现部署后按演示数据，在同视口、同主题下与原型逐画面对照",
+      "slots": [
+        "desktop-light",
+        "desktop-dark"
+      ],
+      "dimension": "compatibility"
+    },
+    {
+      "id": "A-07",
+      "rule": "首屏只有一个主按钮「签发新 Key」，列表从首屏开始，默认只列还能用的 Key",
+      "how": "screenshot",
+      "priority": "high",
+      "screenId": "keys-desktop",
+      "slots": [
+        "desktop-light",
+        "desktop-dark"
+      ],
+      "expected": "页头只有一个主按钮；标题下一句话写明几把能用、其中几把能访问全部项目、几把快过期；默认停在「能用」；首屏可见至少两行 Key；页面上没有展开的签发表单",
+      "dimension": "experience"
+    },
+    {
+      "id": "A-08",
+      "rule": "项目卡菜单和项目列表页头的「Agent Key」都进入同一页；从项目卡进来按项目筛选，签发时默认选中该项目",
+      "how": "human",
+      "priority": "high",
+      "screenId": "card-menu-desktop",
+      "slots": [
+        "desktop-light"
+      ],
+      "expected": "从项目卡点「Agent Key」，标题为「<项目名> 的 Agent Key」，项目下拉已选中该项目，只列能访问它的 Key；打开签发时「能访问」已是该项目；把项目下拉改回「所有项目」恢复全量",
+      "dimension": "experience",
+      "interaction": true
+    },
+    {
+      "id": "A-09",
+      "rule": "列表按签发时间倒序，最近签发的在最上",
+      "how": "measure",
+      "screenId": "keys-desktop",
+      "slots": [
+        "desktop-light"
+      ],
+      "expected": "检查：逐行读「签发于」时间，后一行不晚于前一行；刚签发的 Key 出现在第一行并标「刚签发」",
+      "dimension": "correctness"
+    },
+    {
+      "id": "A-10",
+      "rule": "一个弹窗里完成签发：能访问、能做什么、有效期都有默认值，名称可不填",
+      "how": "human",
+      "screenId": "sign-desktop",
+      "slots": [
+        "desktop-light"
+      ],
+      "expected": "打开后只有「能访问」需要选（从项目进来时已选好）；其余默认读写、永久；不填名称也能签发，名称自动写成本地签发时间",
+      "dimension": "experience"
+    },
+    {
+      "id": "A-11",
+      "rule": "签发前用一句话说明这把 Key 能做什么，随选择立即变化，完整清单按需展开",
+      "how": "screenshot",
+      "priority": "high",
+      "screenId": "sign-desktop",
+      "slots": [
+        "desktop-light",
+        "desktop-dark"
+      ],
+      "expected": "说明先写能做什么和不能访问什么，再写何时失效；改任一选项说明立即变化；「完整权限」展开后分「能做」「限制」两列",
+      "dimension": "experience",
+      "interaction": true
+    },
+    {
+      "id": "A-12",
+      "rule": "选「全部项目」时说明改为高风险样式，并建议改选单个项目",
+      "how": "screenshot",
+      "priority": "high",
+      "screenId": "sign-all-desktop",
+      "slots": [
+        "desktop-light",
+        "desktop-dark"
+      ],
+      "expected": "说明写「能部署和修改全部项目，包括以后新建的」，底色与文字用高风险语义色，并写明泄露影响整个 CDS、只需要一个项目时改选那个项目",
+      "dimension": "security",
+      "interaction": true
+    },
+    {
+      "id": "A-13",
+      "rule": "签发说明、回执和列表详情由同一个函数生成，说法一致",
+      "how": "human",
+      "priority": "high",
+      "screenId": "receipt-desktop",
+      "slots": [
+        "desktop-light"
+      ],
+      "expected": "回执里的一句话和有效期与签发前的说明逐字相同；列表详情的能做与限制和弹窗「完整权限」相同；实现中都调用 describeAgentKey",
+      "dimension": "correctness"
+    },
+    {
+      "id": "A-14",
+      "rule": "项目范围提供一个项目、全部项目、只能创建新项目三种，放在同一个下拉里",
+      "how": "human",
+      "screenId": "sign-desktop",
+      "slots": [
+        "desktop-light"
+      ],
+      "expected": "三种范围互斥；范围是全部项目或单纯读写一个项目时，才出现「也能创建新项目」",
+      "dimension": "correctness"
+    },
+    {
+      "id": "A-15",
+      "rule": "单项目的权限可以组合：部署和配置（读写、项目管理员、不能部署），再按需加工程规划和设计稿的档位",
+      "how": "human",
+      "screenId": "sign-desktop",
+      "slots": [
+        "desktop-light"
+      ],
+      "expected": "默认读写，点「再加上工程规划或设计稿的权限」出现两组档位；三类可同时选，说明和列表都逐类写出；项目管理员写明能删除项目、能吊销但不能签发 Key",
+      "dimension": "correctness",
+      "priority": "high",
+      "interaction": true
+    },
+    {
+      "id": "A-16",
+      "rule": "条件不全时不能签发，并写明缺什么",
+      "how": "human",
+      "screenId": "sign-desktop",
+      "slots": [
+        "desktop-light"
+      ],
+      "expected": "没选项目时签发按钮不可用并写「先选择能访问的项目」；三类权限都不给时写「至少选一项能做的事」；指定日期没选好时写「选择失效日期，不能早于今天」",
+      "dimension": "experience",
+      "interaction": true
+    },
+    {
+      "id": "A-17",
+      "rule": "有效期默认永久，可选 1、7、30、90 天或指定日期，并显示具体失效时间",
+      "how": "human",
+      "screenId": "sign-desktop",
+      "slots": [
+        "desktop-light"
+      ],
+      "expected": "默认选中「永久」；选 7 天后说明写出具体失效日期与剩余天数；选「指定日期」但没选日期时不写成永久",
+      "dimension": "correctness"
+    },
+    {
+      "id": "A-18",
+      "rule": "用户在页面选定的到期日不会因使用而推迟",
+      "how": "measure",
+      "priority": "high",
+      "expected": "检查：签发一把 7 天到期的项目 Key，用它调用一次接口，再读列表，到期时间不变；Agent 自助签发的 Key 仍按使用续期",
+      "screenId": "sign-desktop",
+      "slots": [
+        "desktop-light",
+        "desktop-dark"
+      ],
+      "dimension": "correctness"
+    },
+    {
+      "id": "A-19",
+      "rule": "每行写明签发来源：用户签发、AI Agent 签发或来源未记录，后面跟签发人或 Agent 名和时间",
+      "how": "screenshot",
+      "priority": "high",
+      "screenId": "keys-desktop",
+      "slots": [
+        "desktop-light",
+        "desktop-dark"
+      ],
+      "expected": "每行一个来源图标加文字，后面是名字和多久前签发；来源未记录时只写账号字段，不把它当签发人",
+      "dimension": "correctness"
+    },
+    {
+      "id": "A-20",
+      "rule": "详情逐步讲清来源：申请、批准、签发；自助签发写明所用用户凭据及级联失效",
+      "how": "human",
+      "screenId": "detail-desktop",
+      "slots": [
+        "desktop-light"
+      ],
+      "expected": "展开 Agent 申请批准的 Key，看到申请、批准、签发三步；展开自助签发的 Key，看到用户凭据编号和级联失效；只记了「由登录用户完成」的 Key，写明分不清是自己签发还是批准申请",
+      "dimension": "correctness"
+    },
+    {
+      "id": "A-21",
+      "rule": "历史无来源记录的 Key 如实显示「来源未记录」，不按名称推测；有人工核对时显示归属，来源仍为未记录",
+      "how": "screenshot",
+      "priority": "high",
+      "screenId": "detail-desktop",
+      "slots": [
+        "desktop-light",
+        "desktop-dark"
+      ],
+      "expected": "名称形如「授权密钥 (申请 … · Codex)」但没有结构化来源的 Key，标签仍是「来源未记录」；人工核对过的显示「归属已由 … 人工核对；核对的是归属，签发来源仍未记录」",
+      "dimension": "correctness"
+    },
+    {
+      "id": "A-22",
+      "rule": "按来源和项目筛选后，状态页签上的数量跟着变",
+      "how": "measure",
+      "screenId": "keys-desktop",
+      "slots": [
+        "desktop-light"
+      ],
+      "expected": "检查：分别选用户签发、AI Agent 签发、来源未记录，三次「能用」数量之和等于所有来源时的「能用」数量，「已失效」同理",
+      "dimension": "correctness"
+    },
+    {
+      "id": "A-23",
+      "rule": "能用与已失效由服务端按鉴权同一判据给出",
+      "how": "human",
+      "priority": "high",
+      "screenId": "keys-desktop",
+      "slots": [
+        "desktop-light"
+      ],
+      "expected": "过期、主体停用、授权收回三种 Key 用来调用接口均被拒绝，并列在「已失效」，有效期一栏分别写已过期、所属主体已停用、项目授权已收回；3 天内过期的写剩余时间",
+      "dimension": "security"
+    },
+    {
+      "id": "A-24",
+      "rule": "吊销按钮在行内，二次确认后立即生效，记录保留",
+      "how": "human",
+      "priority": "high",
+      "screenId": "detail-desktop",
+      "slots": [
+        "desktop-light"
+      ],
+      "expected": "点「吊销」出现确认，写明多久前用过和不能恢复；确认后这一行留在原处并改为「已吊销」，离开再回来归到「已失效」；已失效的 Key 展开后只说不能再用",
+      "dimension": "security",
+      "interaction": true
+    },
+    {
+      "id": "A-25",
+      "rule": "签发或吊销结果不明时不允许重复提交",
+      "how": "human",
+      "priority": "high",
+      "slots": [
+        "desktop-light"
+      ],
+      "expected": "模拟签发响应丢失：显示「签发结果未确认」和原请求快照，签发按钮不可用，重新读取后需手动确认才能准备新的签发；吊销响应丢失时该行显示「吊销结果未确认」",
+      "screenId": "keys-desktop",
+      "dimension": "correctness"
+    },
+    {
+      "id": "A-26",
+      "rule": "明文只显示一次，可复制 Key 或复制为环境变量",
+      "how": "human",
+      "screenId": "receipt-desktop",
+      "slots": [
+        "desktop-light"
+      ],
+      "expected": "签发后显示完整明文；「复制为环境变量」里项目 Key 用 CDS_HOST、CDS_PROJECT_ID、CDS_PROJECT_KEY，全局 Key 用 CDS_HOST、AI_ACCESS_KEY；切到其他设置页再回来 30 分钟内仍可见，刷新后只能吊销重签",
+      "dimension": "security"
+    },
+    {
+      "id": "A-27",
+      "rule": "手机 375 宽列表无横向溢出",
+      "how": "measure",
+      "screenId": "keys-phone",
+      "slots": [
+        "phone-light",
+        "phone-dark"
+      ],
+      "probe": {
+        "type": "horizontal-overflow"
+      },
+      "expected": "检查：375×812 下页面不能横向滚动，文档宽度不超过视口宽度",
+      "dimension": "compatibility"
+    },
+    {
+      "id": "A-28",
+      "rule": "手机上签发对话框可整体滚动，底部取消与签发按钮始终可点",
+      "how": "measure",
+      "screenId": "sign-phone",
+      "slots": [
+        "phone-light",
+        "phone-dark"
+      ],
+      "expected": "检查：375×812 下打开签发，取消与签发按钮底边不超过视口高度，按钮高度不小于 44px；表单与说明可滚动到底",
+      "dimension": "compatibility"
+    },
+    {
+      "id": "A-29",
+      "rule": "机器 Agent Key 不能读取全部 Key 列表",
+      "how": "measure",
+      "priority": "high",
+      "expected": "检查：用项目级或全局 Agent Key 调用 GET /api/global-agent-keys/catalog 返回 403 agent_key_cannot_mint_global；系统所有者登录可读",
+      "screenId": "keys-desktop",
+      "slots": [
+        "desktop-light",
+        "desktop-dark"
+      ],
+      "dimension": "security"
+    },
+    {
+      "id": "A-30",
+      "rule": "同一个弹窗里可以改为「让 Agent 申请」，用户只转发一句话，不经手密钥",
+      "how": "human",
+      "screenId": "ask-desktop",
+      "slots": [
+        "desktop-light",
+        "desktop-dark"
+      ],
+      "interaction": true,
+      "dimension": "experience",
+      "expected": "选好项目后给出一句可复制的话，里面是 cdscli connect 命令、本站地址和项目编号；下面说明 Agent 运行后右下角会出现申请，批准即完成"
+    },
+    {
+      "id": "A-31",
+      "rule": "权限显示以鉴权实际结果为准，不低报",
+      "how": "human",
+      "priority": "high",
+      "screenId": "detail-desktop",
+      "slots": [
+        "desktop-light"
+      ],
+      "dimension": "security",
+      "expected": "没有权限字段的旧 Key 写「旧版完整权限」，并写明能签发和吊销该项目的 Key；开了凭据共享的项目，任何一把 Key 都写成可读写全部内容"
+    },
+    {
+      "id": "A-32",
+      "rule": "只有登录的系统所有者能签发项目管理员、工程规划和设计稿权限",
+      "how": "human",
+      "priority": "high",
+      "screenId": "sign-desktop",
+      "slots": [
+        "desktop-light"
+      ],
+      "dimension": "security",
+      "expected": "其他身份看到这些档位是禁用的，并写明由系统所有者签发；直接调用接口返回 403 owner_required"
+    }
+  ],
+  "risks": [
+    {
+      "dimension": "performance",
+      "risk": "目录接口一次返回实例里全部 Key，Key 很多时列表变慢",
+      "reason": "一个实例的 Key 通常是几十到几百把，接口和页面不分页即可；本版没有改变数据规模，不单列性能验收"
+    },
+    {
+      "dimension": "operations",
+      "risk": "部署后存量 Key 没有签发来源字段",
+      "reason": "新增字段全部可选，存量 Key 显示为「来源未记录」，没有数据迁移，部署步骤不变"
+    },
+    {
+      "dimension": "compatibility",
+      "risk": "项目列表原来的 Agent Key 弹窗（#2110）被移除，习惯从那里签发的人会发现点击后跳到系统设置",
+      "reason": "两个入口都还在原来的位置，只是改为进入同一页并带上项目筛选；弹窗里的范围、组合权限和有效期都在新页里"
+    }
+  ],
+  "handoff": {
+    "cases": [
+      {
+        "id": "from-project-card",
+        "title": "从项目卡进入并带着项目签发",
+        "screenId": "card-menu-desktop",
+        "ruleIds": [
+          "A-08"
+        ],
+        "theme": "light",
+        "steps": [
+          {
+            "action": "click",
+            "selector": "[role=\"menuitem\"]:text-is(\"Agent Key\")"
+          },
+          {
+            "action": "expect",
+            "selector": "h2:has-text(\"Agent Key\")",
+            "check": "text",
+            "equals": "prd-agent 的 Agent Key"
+          },
+          {
+            "action": "expect",
+            "selector": "select[aria-label=\"按项目筛选\"]",
+            "check": "value",
+            "equals": "prd-agent"
+          },
+          {
+            "action": "click",
+            "selector": "button:text-is(\"签发新 Key\")"
+          },
+          {
+            "action": "expect",
+            "selector": "[role=\"dialog\"] select[aria-label=\"能访问\"]",
+            "check": "value",
+            "equals": "prd-agent"
+          },
+          {
+            "action": "click",
+            "selector": "[role=\"dialog\"] button:text-is(\"取消\")"
+          },
+          {
+            "action": "select",
+            "selector": "select[aria-label=\"按项目筛选\"]",
+            "value": ""
+          },
+          {
+            "action": "expect",
+            "selector": "h2:has-text(\"Agent Key\")",
+            "check": "text",
+            "equals": "Agent Key"
+          }
+        ]
+      },
+      {
+        "id": "sign-combined",
+        "title": "组合权限签发，说明与回执说法一致",
+        "screenId": "project-desktop",
+        "ruleIds": [
+          "A-11",
+          "A-15"
+        ],
+        "theme": "light",
+        "steps": [
+          {
+            "action": "click",
+            "selector": "button:text-is(\"签发新 Key\")"
+          },
+          {
+            "action": "expect",
+            "selector": "[role=\"dialog\"] section[aria-label=\"这把 Key 能做什么\"] > p:first-child",
+            "check": "text",
+            "equals": "能部署和修改 prd-agent，不能访问其他项目。"
+          },
+          {
+            "action": "click",
+            "selector": "[role=\"dialog\"] button:text-is(\"再加上工程规划或设计稿的权限\")"
+          },
+          {
+            "action": "click",
+            "selector": "[role=\"dialog\"] [aria-label=\"设计稿\"] button:text-is(\"看和发布\")"
+          },
+          {
+            "action": "expect",
+            "selector": "[role=\"dialog\"] section[aria-label=\"这把 Key 能做什么\"] > p:first-child",
+            "check": "text",
+            "equals": "能部署和修改 prd-agent，也能发布设计稿，不能访问其他项目。"
+          },
+          {
+            "action": "click",
+            "selector": "[role=\"dialog\"] button:text-is(\"项目管理员\")"
+          },
+          {
+            "action": "expect",
+            "selector": "[role=\"dialog\"] section[aria-label=\"这把 Key 能做什么\"] > p:first-child",
+            "check": "text",
+            "equals": "能部署、修改和删除 prd-agent，还能吊销它的 Key，也能发布设计稿，不能访问其他项目。"
+          },
+          {
+            "action": "click",
+            "selector": "[role=\"dialog\"] button:text-is(\"读写\")"
+          },
+          {
+            "action": "click",
+            "selector": "[role=\"dialog\"] button:text-is(\"签发\")"
+          },
+          {
+            "action": "expect",
+            "selector": "section[aria-label=\"本次签发结果\"] textarea",
+            "check": "visible",
+            "equals": true
+          },
+          {
+            "action": "expect",
+            "selector": "[data-agent-key-id]:has-text(\"刚签发\")",
+            "check": "visible",
+            "equals": true
+          }
+        ]
+      },
+      {
+        "id": "sign-all-warning",
+        "title": "全部项目给出高风险说明",
+        "screenId": "keys-desktop",
+        "ruleIds": [
+          "A-12"
+        ],
+        "theme": "light",
+        "steps": [
+          {
+            "action": "click",
+            "selector": "button:text-is(\"签发新 Key\")"
+          },
+          {
+            "action": "select",
+            "selector": "[role=\"dialog\"] select[aria-label=\"能访问\"]",
+            "value": "::all"
+          },
+          {
+            "action": "expect",
+            "selector": "[role=\"dialog\"] section[aria-label=\"这把 Key 能做什么\"] > p:first-child",
+            "check": "text",
+            "equals": "能部署和修改全部项目，包括以后新建的。"
+          },
+          {
+            "action": "expect",
+            "selector": "[role=\"dialog\"] p:has-text(\"泄露会影响整个 CDS\")",
+            "check": "visible",
+            "equals": true
+          }
+        ]
+      },
+      {
+        "id": "sign-blocked",
+        "title": "条件不全时不能签发，并写明缺什么",
+        "screenId": "keys-desktop",
+        "ruleIds": [
+          "A-16"
+        ],
+        "theme": "light",
+        "steps": [
+          {
+            "action": "click",
+            "selector": "button:text-is(\"签发新 Key\")"
+          },
+          {
+            "action": "expect",
+            "selector": "[role=\"dialog\"] button:text-is(\"签发\")",
+            "check": "enabled",
+            "equals": false
+          },
+          {
+            "action": "expect",
+            "selector": "[role=\"dialog\"] p:text-is(\"先选择能访问的项目\")",
+            "check": "visible",
+            "equals": true
+          },
+          {
+            "action": "select",
+            "selector": "[role=\"dialog\"] select[aria-label=\"能访问\"]",
+            "value": "map-web"
+          },
+          {
+            "action": "expect",
+            "selector": "[role=\"dialog\"] button:text-is(\"签发\")",
+            "check": "enabled",
+            "equals": true
+          },
+          {
+            "action": "click",
+            "selector": "[role=\"dialog\"] button:text-is(\"不能部署\")"
+          },
+          {
+            "action": "expect",
+            "selector": "[role=\"dialog\"] p:text-is(\"至少选一项能做的事\")",
+            "check": "visible",
+            "equals": true
+          },
+          {
+            "action": "click",
+            "selector": "[role=\"dialog\"] [aria-label=\"工程规划\"] button:text-is(\"只看\")"
+          },
+          {
+            "action": "expect",
+            "selector": "[role=\"dialog\"] button:text-is(\"签发\")",
+            "check": "enabled",
+            "equals": true
+          },
+          {
+            "action": "click",
+            "selector": "[role=\"dialog\"] button:text-is(\"指定日期\")"
+          },
+          {
+            "action": "expect",
+            "selector": "[role=\"dialog\"] p:text-is(\"选择失效日期，不能早于今天\")",
+            "check": "visible",
+            "equals": true
+          },
+          {
+            "action": "click",
+            "selector": "[role=\"dialog\"] button:text-is(\"7 天\")"
+          },
+          {
+            "action": "expect",
+            "selector": "[role=\"dialog\"] button:text-is(\"签发\")",
+            "check": "enabled",
+            "equals": true
+          }
+        ]
+      },
+      {
+        "id": "revoke-in-row",
+        "title": "行内吊销，二次确认后留在原处",
+        "screenId": "keys-desktop",
+        "ruleIds": [
+          "A-24"
+        ],
+        "theme": "light",
+        "steps": [
+          {
+            "action": "click",
+            "selector": "[data-agent-key-id=\"c3f8d215\"] button:text-is(\"吊销\")"
+          },
+          {
+            "action": "click",
+            "selector": "button:text-is(\"确认吊销\")"
+          },
+          {
+            "action": "expect",
+            "selector": "[data-agent-key-id=\"c3f8d215\"] p:has-text(\"已吊销\")",
+            "check": "visible",
+            "equals": true
+          },
+          {
+            "action": "expect",
+            "selector": "[data-agent-key-id=\"c3f8d215\"] button:text-is(\"吊销\")",
+            "check": "visible",
+            "equals": false
+          }
+        ]
+      },
+      {
+        "id": "ask-agent",
+        "title": "换成让 Agent 申请，按项目给出一句话",
+        "screenId": "keys-phone",
+        "ruleIds": [
+          "A-30"
+        ],
+        "theme": "dark",
+        "steps": [
+          {
+            "action": "click",
+            "selector": "button:text-is(\"签发新 Key\")"
+          },
+          {
+            "action": "click",
+            "selector": "[role=\"dialog\"] button:text-is(\"让 Agent 申请\")"
+          },
+          {
+            "action": "select",
+            "selector": "[role=\"dialog\"] select[aria-label=\"能访问\"]",
+            "value": "llmgw"
+          },
+          {
+            "action": "expect",
+            "selector": "[role=\"dialog\"] p:has-text(\"--project llmgw\")",
+            "check": "visible",
+            "equals": true
+          },
+          {
+            "action": "expect",
+            "selector": "[role=\"dialog\"] button:text-is(\"复制\")",
+            "check": "enabled",
+            "equals": true
+          }
+        ]
+      }
+    ]
+  }
+}
