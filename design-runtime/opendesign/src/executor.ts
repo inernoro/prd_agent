@@ -877,7 +877,7 @@ Read ${webNotesPath} before composing each unfinished page section. Its entries 
         // The reviewer edits index.html. Re-promote only a new explicit entry;
         // the previous alias may still exist with the unreviewed content.
         deliverableEntryFile = 'index.html';
-        this.exportOutputs(transfer, prepared);
+        this.exportOutputs(transfer, prepared, webNotes ? webNotesPath : undefined);
         const stableOutputs = this.collectOutputs(transfer);
         let hasSafePage = false;
         if (!isPresentation && !editingExistingPage) {
@@ -932,7 +932,7 @@ Read ${webNotesPath} before composing each unfinished page section. Its entries 
           deliverableEntryFile = runOutcome.deliverableEntryFile || deliverableEntryFile;
           if (hasSafePage) {
             this.promoteDeliverableEntry(deliverableEntryFile, prepared, transfer.maxPublicOutputBytes, onStage);
-            this.exportOutputs(transfer, prepared);
+            this.exportOutputs(transfer, prepared, webNotes ? webNotesPath : undefined);
             const reviewedFiles = this.collectOutputs(transfer);
             checkPageEntry(reviewedFiles, runOutcome);
             validatePublicArtifactFiles(reviewedFiles, true);
@@ -965,7 +965,7 @@ Read ${webNotesPath} before composing each unfinished page section. Its entries 
       onStage('workspace_collecting');
       assertExecutionDeadline(executionDeadline);
       this.promoteDeliverableEntry(deliverableEntryFile, prepared, transfer.maxPublicOutputBytes, onStage);
-      this.exportOutputs(transfer, prepared);
+      this.exportOutputs(transfer, prepared, webNotes ? webNotesPath : undefined);
       let collectedFiles = this.collectOutputs(transfer);
       const indexFile = collectedFiles.find((file) => file.path === 'index.html');
       if (!indexFile) {
@@ -1228,7 +1228,11 @@ Read ${webNotesPath} before composing each unfinished page section. Its entries 
   }
 
   /** 冻结引擎、校验并导出白名单内的产物，结束后一定解冻（对应原来的 docker pause / unpause）。 */
-  private exportOutputs(transfer: WorkspaceTransferRequest, prepared: PreparedWorkspace): void {
+  private exportOutputs(
+    transfer: WorkspaceTransferRequest,
+    prepared: PreparedWorkspace,
+    privateNotesPath?: string,
+  ): void {
     this.options.daemon.freeze();
     try {
       exportValidatedOutputs({
@@ -1236,6 +1240,7 @@ Read ${webNotesPath} before composing each unfinished page section. Its entries 
         outputDir: this.options.paths.outputDir,
         allowedOutputPaths: transfer.allowedOutputPaths,
         inputFiles: prepared.inputFiles,
+        privateNotesPath,
         maxOutputBytes: transfer.maxOutputBytes,
         maxPublicOutputBytes: transfer.maxPublicOutputBytes,
       });

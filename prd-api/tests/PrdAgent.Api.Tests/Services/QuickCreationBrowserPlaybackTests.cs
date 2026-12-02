@@ -48,6 +48,12 @@ public sealed class QuickCreationBrowserPlaybackTests
         Assert.Contains("const captureOnly=true;", capture);
         Assert.Contains("asked=captureOnly", capture);
         Assert.Contains("await previewFrame.catch", capture);
+        Assert.Contains("const useSelectedCover=false;", capture);
+
+        var selected = QuickCreationBrowserPlayback.RenderSandbox(bundle, "data:image/webp;base64,abcd",
+            captureOnly: true, useSelectedCover: true);
+        Assert.Contains("const useSelectedCover=true;", selected);
+        Assert.Contains("src=\"data:image/webp;base64,abcd\"", selected);
     }
 
     [Fact]

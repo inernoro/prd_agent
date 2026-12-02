@@ -5,6 +5,7 @@
 // 行为不变，只为让测试文件也过类型检查。
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 
@@ -14,6 +15,7 @@ import {
   computePublicArtifactRevision,
 } from '../src/artifact/public-package.js';
 import { AgentWorkspaceRuntimeError } from '../src/errors.js';
+import { exportValidatedOutputs } from '../src/workspace/output-preflight.js';
 import {
   buildPlatformRules,
   buildReviewMessage,
@@ -1207,6 +1209,28 @@ describe('run transcript digest（失败取证）', () => {
   it('空流给出零计数而不是抛错', () => {
     expect((summarizeRunEventStream('') as any).eventCount).toBe(0);
   });
+});
+
+it('keeps active web notes private while rejecting other files outside the transfer allowlist', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'web-notes-export-'));
+  const workspaceDir = path.join(root, 'workspace');
+  const outputDir = path.join(root, 'output');
+  const privateNotesPath = 'brief/user-web-notes.ndjson';
+  try {
+    fs.mkdirSync(path.join(workspaceDir, 'brief'), { recursive: true });
+    fs.writeFileSync(path.join(workspaceDir, 'index.html'), '<p>Page content</p>');
+    fs.writeFileSync(path.join(workspaceDir, privateNotesPath), '{"text":"private"}\n');
+    const input = { workspaceDir, outputDir, allowedOutputPaths: ['index.html'],
+      inputFiles: [], maxOutputBytes: 1024 };
+    expect(() => exportValidatedOutputs(input)).toThrow('outside the transfer allowlist');
+    exportValidatedOutputs({ ...input, privateNotesPath, allowedOutputPaths: ['index.html', 'brief/**'] });
+    expect(fs.readdirSync(outputDir)).toEqual(['index.html']);
+
+    fs.writeFileSync(path.join(workspaceDir, 'brief/untracked.ndjson'), 'untracked');
+    expect(() => exportValidatedOutputs({ ...input, privateNotesPath })).toThrow('outside the transfer allowlist');
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 });
 
 describe('output preflight fallback must carry a real diagnostic', () => {

@@ -18,6 +18,7 @@ test('代码视频播放器用空格暂停和继续，焦点在字幕按钮时�
   </script>`;
   const film = sandbox.replace('__MAP_FILM_COVER__', 'hidden')
     .replace('__MAP_CAPTURE_ONLY__', 'false')
+    .replace('__MAP_USE_SELECTED_COVER__', 'false')
     .replace('__MAP_FILM_DATA__', JSON.stringify({
       durationSec: 18, width: 1920, height: 1080, scenes: [{ code, durationSec: 18 }], captions: [], aac: '', opus: '',
     })).replace('<script type="module">', `${controls}<script type="module">`);
