@@ -37,7 +37,11 @@ function checkLiveSceneSyntax(code: Buffer): Promise<boolean> {
   });
 }
 
-export function makeBrowserFilmContract(target: number, scenes: number, trial: boolean) {
+function filmCanvas(aspect?: 'landscape' | 'portrait') {
+  return aspect === 'portrait' ? { width: 1080, height: 1920, fps: 24 } : { width: 1920, height: 1080, fps: 24 };
+}
+
+export function makeBrowserFilmContract(target: number, scenes: number, trial: boolean, aspect?: 'landscape' | 'portrait') {
   return {
     mode: trial ? 'trial' : 'complete',
     targetSeconds: trial ? Math.max(12, Math.min(45, Math.round(target * 2 / scenes))) : target,
@@ -50,7 +54,15 @@ export function makeBrowserFilmContract(target: number, scenes: number, trial: b
       voiceFile: 'voice/out/<number>.wav (natural narration and any soundtrack for that scene, already aligned)',
       captions: 'subtitles_zh.srt (complete timed subtitle cues synchronized to the delivered narration. For a silent title, the voice WAV still sets its actual duration.)',
     },
-    canvas: { width: 1920, height: 1080, fps: 24 },
+    opening: {
+      scene: 1, firstFrame: 'A complete, readable cover with title, subtitle, and a visual cue in the original style.',
+      hold: 'Keep the full cover visible for about two seconds before the narration and main action.',
+    },
+    userNotes: {
+      file: 'brief/user-film-notes.ndjson',
+      scope: 'Read this file before starting each unfinished scene. Each line contains the original user note and the 1-based scenes it can affect. Never revise already finished scenes.',
+    },
+    canvas: filmCanvas(aspect),
     required: trial ? 'Deliver only the complete title and first content scene. Stop after these two scenes and their audio. The next approved run will resume the project.'
       : 'Deliver all scenes and the complete narration. Preserve any completed source modules and WAV tracks from the checkpoint. Agent writes the project files, the application packages playback.',
   };
@@ -107,6 +119,13 @@ export class BrowserFilmProgress {
       const status = revision ? this.voiceState(path.join(project, 'voice', 'out', `${index}.wav`)) : 'waiting';
       return { index, status, ...(revision ? { previewRevision: revision } : {}) };
     });
+  }
+
+  unfinishedScenes() {
+    const project = this.project();
+    return Array.from({ length: this.count }, (_, offset) => offset + 1)
+      // Existing WAVs also exclude resumed scenes while their source modules warm up.
+      .filter(index => !project || this.voiceState(path.join(project, 'voice', 'out', `${index}.wav`)) !== 'ready');
   }
 
   read(index: number, revision: string): Buffer | undefined {
@@ -178,8 +197,28 @@ function file(path: string, mediaType: string, bytes: Buffer): WorkspacePackageF
   return { path, mediaType, size: bytes.length, sha256: sha256(bytes), contentBase64: bytes.toString('base64') };
 }
 
+const openingHoldSeconds = 2;
+const normalizedSampleRate = 48_000;
+
+function leadingSilence(wav: Buffer): number {
+  for (let offset = 12; offset + 8 <= wav.length;) {
+    const length = wav.readUInt32LE(offset + 4);
+    const start = offset + 8;
+    if (wav.toString('ascii', offset, offset + 4) === 'data') {
+      const samples = Math.min(normalizedSampleRate * openingHoldSeconds, Math.floor(Math.min(length, wav.length - start) / 2));
+      for (let sample = 0; sample < samples; sample++) {
+        // -60 dBFS allows negligible decoder noise.
+        if (Math.abs(wav.readInt16LE(start + sample * 2)) > 32) return sample / normalizedSampleRate;
+      }
+      return samples / normalizedSampleRate;
+    }
+    offset = start + length + (length % 2);
+  }
+  return 0;
+}
+
 export async function packageBrowserFilm(project: { root: string; indexes: number[] }, target: number,
-    trial: boolean, signal: AbortSignal): Promise<WorkspacePackageFile[]> {
+    trial: boolean, signal: AbortSignal, aspect?: 'landscape' | 'portrait', defaultCaptions = true): Promise<WorkspacePackageFile[]> {
   if (trial && project.indexes.length !== 2) invalid('Trial must contain the title and first scene');
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'map-film-audio-'));
   try {
@@ -187,6 +226,7 @@ export async function packageBrowserFilm(project: { root: string; indexes: numbe
     const formats = { aac: ['-c:a', 'aac', '-b:a', '96k', '-f', 'mp4'], opus: ['-c:a', 'libopus', '-b:a', '64k', '-f', 'webm'] };
     const options = { signal, timeout: 75_000, maxBuffer: 128 * 1024 };
     let elapsed = 0;
+    let introPaddingSec = 0;
     const concat: string[] = [];
     for (const index of project.indexes) {
       const code = regular(path.join(project.root, 'scenes', `${index}.mjs`), 2 * MiB);
@@ -198,13 +238,23 @@ export async function packageBrowserFilm(project: { root: string; indexes: numbe
       fs.writeFileSync(input, wav, { flag: 'wx' });
       await exec('ffmpeg', ['-v', 'error', '-nostdin', '-protocol_whitelist', 'file,pipe', '-i', input,
         '-map', '0:a:0', '-vn', '-ar', '48000', '-ac', '1', '-c:a', 'pcm_s16le', pcm], options);
+      let normalized = pcm;
+      if (index === 1) {
+        const paddingSamples = Math.max(0, Math.round((openingHoldSeconds - leadingSilence(fs.readFileSync(pcm))) * normalizedSampleRate));
+        introPaddingSec = paddingSamples / normalizedSampleRate;
+        if (paddingSamples > 0) {
+          normalized = path.join(scratch, '1-with-opening-hold.wav');
+          await exec('ffmpeg', ['-v', 'error', '-nostdin', '-protocol_whitelist', 'file,pipe', '-i', pcm,
+            '-af', `adelay=${paddingSamples}S`, '-c:a', 'pcm_s16le', normalized], options);
+        }
+      }
       const probe = await exec('ffprobe', ['-v', 'error', '-protocol_whitelist', 'file,pipe',
-        '-show_entries', 'format=duration', '-of', 'default=nw=1:nk=1', pcm], options);
+        '-show_entries', 'format=duration', '-of', 'default=nw=1:nk=1', normalized], options);
       const durationSec = Number(probe.stdout.trim());
       if (!Number.isFinite(durationSec) || durationSec <= 0 || durationSec > 180) invalid(`Scene ${index} has invalid audio timing`);
       elapsed += durationSec;
       scenes.push({ code: code.toString('base64'), durationSec });
-      concat.push(`file '${index}-normalized.wav'`);
+      concat.push(`file '${path.basename(normalized)}'`);
     }
     if (trial ? elapsed < 12 || elapsed > 45 : Math.abs(elapsed - target) > target * 0.15)
       invalid(`The verified audio lasts ${Math.round(elapsed)} seconds, outside the requested ${trial ? 'trial' : 'film'} duration`);
@@ -217,10 +267,12 @@ export async function packageBrowserFilm(project: { root: string; indexes: numbe
       return regular(path.join(scratch, audioName), 12 * MiB);
     };
     const [aac, opus] = await Promise.all([encode('aac'), encode('opus')]);
-    const captions = parseFilmCaptions(regular(path.join(project.root, 'subtitles_zh.srt'), 128 * 1024).toString('utf8'), elapsed);
+    const captions = parseFilmCaptions(regular(path.join(project.root, 'subtitles_zh.srt'), 128 * 1024).toString('utf8'), elapsed - introPaddingSec)
+      .map(cue => ({ ...cue, fromSec: Math.max(openingHoldSeconds, cue.fromSec + introPaddingSec), toSec: cue.toSec + introPaddingSec }))
+      .filter(cue => cue.toSec > cue.fromSec);
     if (!captions.length) invalid('Browser film is missing timed captions');
-    const metadata = { durationSec: elapsed, hasAudio: true, captionsBurnedIn: false, hasSubtitleFreePreview: false, captions };
-    const bundle = { version: 1, width: 1920, height: 1080, fps: 24, durationSec: elapsed, scenes,
+    const metadata = { durationSec: elapsed, sceneCount: scenes.length, hasAudio: true, captionsBurnedIn: false, hasSubtitleFreePreview: false, captions };
+    const bundle = { version: 1, ...filmCanvas(aspect), durationSec: elapsed, openingCover: true, openingHoldSeconds, defaultCaptions, scenes,
       aac: aac.toString('base64'), opus: opus.toString('base64'), captions };
     return [file('film-bundle.json', 'application/json', Buffer.from(JSON.stringify(bundle))),
       file('film.json', 'application/json', Buffer.from(JSON.stringify(metadata)))];

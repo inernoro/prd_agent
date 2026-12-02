@@ -145,6 +145,11 @@
   object-fit: cover;
 }
 
+/* 视频封面完整显示，竖版也不裁 */
+.site-list__thumb[data-video] > img {
+  object-fit: contain;
+}
+
 .site-list__name {
   display: flex;
   flex-direction: column;
@@ -184,6 +189,22 @@
   line-height: 16px;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* 视频进度排在第二行最前，文字再长也不挤标题 */
+.site-list__meta .site-list__video {
+  gap: 4px;
+  padding: 0;
+  background: none;
+  color: var(--text-secondary);
+  font-size: inherit;
+  line-height: inherit;
+  vertical-align: top;
+}
+
+.site-list__meta .site-list__video:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 
 /* 分隔点跟在前一项后面：窄屏才出现的项隐藏时，点也一起隐藏 */
@@ -354,7 +375,8 @@
 
   .site-list__pick,
   .site-list__actions,
-  .site-list__name-line .related-documents-bar {
+  .site-list__name-line .related-documents-bar,
+  .site-list__meta .site-list__video {
     position: relative;
     z-index: 1;
   }
@@ -362,6 +384,17 @@
   /* 徽标里的文档名会把标题挤没，手机上只留图标和数量 */
   .site-list__name-line .related-badge-name {
     display: none;
+  }
+
+  /* 视频进度的点按区上下各放大一截；只裁左右，长文字仍然截断 */
+  .site-list__meta {
+    overflow: clip visible;
+  }
+
+  .site-list__meta .site-list__video::after {
+    position: absolute;
+    inset: -8px 0 -14px;
+    content: '';
   }
 
   .site-list__check {

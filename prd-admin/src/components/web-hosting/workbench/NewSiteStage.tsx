@@ -623,6 +623,7 @@ export default function NewSiteStage({
   const preview = (
     <WorkbenchPreview
       title={previewTitle}
+      generating={run.generating}
       note={previewNote}
       nextHint=""
       actions={pickingKnowledge ? (

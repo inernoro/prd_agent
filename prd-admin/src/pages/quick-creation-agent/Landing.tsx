@@ -7,7 +7,7 @@
  */
 import { useEffect, useState, type Ref } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
-import { ArrowRight, ExternalLink, FolderOpen, Globe, Palette, Video, X } from 'lucide-react';
+import { ArrowRight, ExternalLink, FolderOpen, Globe, Palette, PlayCircle, X } from 'lucide-react';
 import { cn } from '@/lib/cn';
 import { MapSpinner } from '@/components/ui/VideoLoader';
 import { RelativeTime } from '@/components/ui/RelativeTime';
@@ -143,13 +143,18 @@ export function RecentWorks({ works, total, templates, onOpenWork, onAllWorks, o
       </div>
       {tab === 'mine' ? (
         works.length ? (
-          <div className="grid grid-cols-2 gap-x-4 gap-y-6 sm:grid-cols-3 lg:grid-cols-4">
+          <div className="grid grid-cols-2 items-start gap-x-4 gap-y-6 sm:grid-cols-3 lg:grid-cols-4">
             {works.slice(0, 8).map(w => {
               const st = workStatus(w);
+              const portrait = w.kind === 'video' && w.aspect === 'portrait';
               return (
                 <button key={w.runId} type="button" data-work={w.runId} onClick={() => onOpenWork(w.runId)} className="group min-w-0 text-left">
-                  <span className="relative block overflow-hidden rounded-xl shadow-[var(--shadow-card-sm)] transition-transform duration-200 group-hover:-translate-y-0.5">
-                    <Poster template={style(w.templateId)} />
+                  <span data-card-aspect={portrait ? 'portrait' : undefined} data-web-generating={w.kind === 'web' && w.status === 'running' ? '' : undefined}
+                    className={cn('relative block overflow-hidden rounded-xl bg-[var(--bg-tertiary)] shadow-[var(--shadow-card-sm)] transition-transform duration-200 group-hover:-translate-y-0.5',
+                      portrait ? 'mx-auto w-3/5 max-w-36 aspect-[9/16]' : 'aspect-video')}>
+                    {w.posterUrl ? <img src={w.posterUrl} alt="" loading="lazy" className="block h-full w-full object-contain" />
+                      : <span className="absolute inset-0 flex items-center"><span className="block w-full"><Poster template={style(w.templateId)} /></span></span>}
+                    {w.aspect === 'portrait' && <span className="qc-menu-surface absolute bottom-2 right-2 rounded-full px-2 py-0.5 text-[11px]">竖屏</span>}
                     {st && (
                       <span className={cn('qc-menu-surface absolute left-2 top-2 inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium shadow-sm',
                         st.tone === 'live' ? 'text-[color:var(--accent-primary)]' : st.tone === 'warn' ? 'text-[color:var(--semantic-warning-text)]' : 'text-token-secondary')}>
@@ -159,7 +164,7 @@ export function RecentWorks({ works, total, templates, onOpenWork, onAllWorks, o
                   </span>
                   <span className="mt-2.5 block truncate text-[13px] font-medium text-token-primary">{w.title}</span>
                   <span className="flex items-center gap-1 truncate text-[12px] text-token-muted">
-                    {w.kind === 'video' ? <Video size={11} className="shrink-0" aria-label="视频" /> : <Globe size={11} className="shrink-0" aria-label="网页" />}
+                    {w.kind === 'video' ? <><PlayCircle size={12} className="shrink-0" aria-hidden />视频</> : <><Globe size={11} className="shrink-0" aria-hidden />网页</>}<span aria-hidden>·</span>
                     <RelativeTime value={w.updatedAt} refreshIntervalMs={0} />
                   </span>
                 </button>
@@ -176,10 +181,15 @@ export function RecentWorks({ works, total, templates, onOpenWork, onAllWorks, o
       ) : team.length === 0 ? (
         <p className="m-0 py-6 text-[13px] text-token-muted" data-qc="team-assets">团队分享的成品会出现在这里。</p>
       ) : (
-        <div className="grid grid-cols-2 gap-x-4 gap-y-6 sm:grid-cols-3 lg:grid-cols-4" data-qc="team-assets">
+        <div className="grid grid-cols-2 items-start gap-x-4 gap-y-6 sm:grid-cols-3 lg:grid-cols-4" data-qc="team-assets">
           {team.slice(0, 8).map(a => (
             <button key={a.id} type="button" data-asset={a.id} onClick={() => setDetail(a)} className="group min-w-0 text-left">
-              <span className="block overflow-hidden rounded-xl shadow-[var(--shadow-card-sm)] transition-transform duration-200 group-hover:-translate-y-0.5"><Poster template={style(a.templateId)} /></span>
+              <span data-card-aspect={a.aspect === 'portrait' ? 'portrait' : undefined}
+                className={cn('relative block overflow-hidden rounded-xl bg-token-nested shadow-[var(--shadow-card-sm)] transition-transform duration-200 group-hover:-translate-y-0.5',
+                  a.aspect === 'portrait' ? 'mx-auto w-3/5 max-w-36 aspect-[9/16]' : 'aspect-video')}>
+                {a.posterUrl ? <img src={a.posterUrl} alt="" loading="lazy" className="block h-full w-full object-contain" />
+                  : <span className="absolute inset-0 grid content-center"><Poster template={style(a.templateId)} /></span>}
+              </span>
               <span className="mt-2.5 block truncate text-[13px] font-medium text-token-primary">{a.title}</span>
               <span className="block truncate text-[12px] text-token-muted">{a.ownerName} · {style(a.templateId)?.name ?? ''}</span>
             </button>

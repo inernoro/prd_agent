@@ -1,0 +1,130 @@
+import { useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { Button } from '@/components/design/Button';
+import { ResponsiveDialog } from '@/components/ui/ResponsiveDialog';
+import { MapSpinner } from '@/components/ui/VideoLoader';
+import { createQuickCreationRun, getQuickCreationSourceDefaults, listQuickCreationSourceJobs } from '@/services/real/quickCreation';
+import { cn } from '@/lib/cn';
+import { AspectOptions, DurationOptions, TrialToggle } from './Duration';
+import type { DurationChoice, QcAspect, QcSourceDefaults, QcSourceIdentity, QcSourceVideoJob } from './types';
+import './quickCreation.css';
+
+export function useQuickVideoSourceJobs(kind: QcSourceIdentity['kind'], ids: string[], storeId?: string) {
+  const key = ids.join(',');
+  const scope = JSON.stringify([kind, key, storeId]);
+  const [result, setResult] = useState<{ scope: string; items: Record<string, QcSourceVideoJob> }>();
+  const [revision, setRevision] = useState(0);
+  useEffect(() => {
+    if (!key) return;
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const refresh = async () => {
+      try {
+        const requested = key.split(',');
+        const results = await Promise.all(Array.from({ length: Math.ceil(requested.length / 60) }, (_, i) =>
+          listQuickCreationSourceJobs(kind, requested.slice(i * 60, i * 60 + 60), storeId, controller.signal)));
+        if (!controller.signal.aborted && results.every(result => result.success))
+          setResult({ scope, items: Object.assign({}, ...results.flatMap(result => result.success ? [result.data.items] : [])) });
+      } catch {
+        // A temporary refresh failure leaves the last confirmed badges visible.
+      } finally {
+        if (!controller.signal.aborted) timer = setTimeout(refresh, 15_000);
+      }
+    };
+    void refresh();
+    return () => { controller.abort(); clearTimeout(timer); };
+  }, [kind, key, scope, storeId, revision]);
+  return { jobs: result?.scope === scope ? result.items : {}, refresh: () => setRevision(value => value + 1) };
+}
+
+export function quickVideoJobLabel(job: QcSourceVideoJob) {
+  if (job.status === 'done') return job.linked ? '视频好了 · 已关联' : '视频好了';
+  if (job.status === 'failed') return '视频需要处理';
+  if (job.status === 'trial-ready') return '试看待确认';
+  if (job.status === 'queued') return '视频排队中';
+  const time = job.expectedAt ? new Date(job.expectedAt) : null;
+  return time && time.getTime() > Date.now()
+    ? `正在生成视频 · 预计 ${time.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })} 好`
+    : '正在生成视频';
+}
+
+export function QuickVideoJobLink({ job, from, className }: { job: QcSourceVideoJob; from: 'web-pages' | 'knowledge'; className?: string }) {
+  return <Link className={cn('inline-flex items-center gap-1.5 rounded-md bg-[var(--panel-solid)] px-2 py-1 text-xs text-token-primary', className)}
+    to={`/quick-creation-agent?run=${encodeURIComponent(job.runId)}&from=${from}`} onClick={event => event.stopPropagation()}>
+    {job.status === 'running' && <MapSpinner size={12} />}{quickVideoJobLabel(job)}
+  </Link>;
+}
+
+export function QuickVideoLauncher({ source, onClose, onStarted }: {
+  source: QcSourceIdentity; onClose: () => void; onStarted: () => void;
+}) {
+  const [defaults, setDefaults] = useState<QcSourceDefaults>();
+  const [template, setTemplate] = useState('');
+  const [duration, setDuration] = useState<DurationChoice>('auto');
+  const [trialOverride, setTrialOverride] = useState<boolean>();
+  const [aspect, setAspect] = useState<QcAspect>('landscape');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [reload, setReload] = useState(0);
+  const attempt = useRef<{ payload: string; id: string }>();
+  const { kind, id, storeId } = source;
+  const trial = trialOverride ?? (duration === 'auto' ? defaults?.estimate.trialDefault ?? false : duration >= 180);
+  useEffect(() => {
+    const controller = new AbortController();
+    void getQuickCreationSourceDefaults({ kind, id, storeId }, controller.signal).then(result => {
+      if (controller.signal.aborted) return;
+      if (!result.success) { setError(result.error.message || '未能读取来源正文'); return; }
+      setDefaults(result.data);
+      setTemplate(result.data.styles[0]?.templateId ?? '');
+      setAspect(result.data.aspect);
+    });
+    return () => controller.abort();
+  }, [kind, id, storeId, reload]);
+
+  const start = async () => {
+    if (!defaults || !template || busy) return;
+    const key = JSON.stringify([defaults.contentHash, template, duration, trial, aspect]);
+    const idempotencyKey = attempt.current?.payload === key ? attempt.current.id : crypto.randomUUID();
+    attempt.current = { payload: key, id: idempotencyKey };
+    setBusy(true);
+    setError('');
+    try {
+      const result = await createQuickCreationRun({
+        kind: 'video', templateId: template, ask: '', attachmentIds: [], duration, trial, aspect,
+        source: { kind, id, storeId, contentHash: defaults.contentHash },
+      }, undefined, idempotencyKey);
+      if (!result.success) { setError(result.error.message || '暂时没有开始生成'); return; }
+      onStarted();
+    } catch {
+      setError('暂时没有收到开工回执，请重试确认');
+    } finally { setBusy(false); }
+  };
+
+  return <ResponsiveDialog open onOpenChange={open => { if (!open && !busy) onClose(); }}
+    title="生成视频" maxWidth={620}
+    description={defaults ? `${defaults.source.title} · 约 ${defaults.chars.toLocaleString('zh-CN')} 字，正文由系统读取，不用上传。` : undefined}
+    content={<div className="qc-scope space-y-4">
+      {defaults ? <>
+        <div role="radiogroup" aria-label="推荐风格" className="grid gap-2 sm:grid-cols-3">
+          {defaults.styles.map(style => <button type="button" role="radio" aria-checked={template === style.templateId}
+            key={style.templateId} disabled={busy} onClick={() => setTemplate(style.templateId)}
+            className={cn('overflow-hidden rounded-xl border p-2 text-left text-sm',
+              template === style.templateId ? 'border-[var(--accent-primary)]' : 'border-token-subtle')}>
+            <img alt="" className="aspect-video w-full rounded-md object-cover" src={style.posterUrl} />
+            <span className="mt-2 block font-medium">{style.name}</span>
+            <span className="block text-xs text-token-secondary">{style.reason}</span>
+          </button>)}
+        </div>
+        <DurationOptions compact value={duration} estimate={duration === 'auto' ? defaults.estimate : undefined} onChange={setDuration} />
+        <AspectOptions value={aspect} onChange={setAspect} disabled={busy} />
+        <TrialToggle on={trial} onChange={setTrialOverride} estimate={duration === 'auto' ? defaults.estimate : undefined} />
+      </> : !error && <p role="status" className="flex items-center gap-2 text-sm"><MapSpinner size={16} />正在读取来源正文</p>}
+      {error && <div role="alert" className="flex items-center gap-2 text-sm text-token-secondary">{error}
+        <Button variant="ghost" size="sm" disabled={busy} onClick={() => { setError(''); setDefaults(undefined); setReload(value => value + 1); }}>重新读取来源</Button>
+      </div>}
+      <Button variant="primary" disabled={busy || !defaults || !template} onClick={() => void start()}>
+        {busy ? '正在提交' : '开始生成'}
+      </Button>
+    </div>}
+  />;
+}

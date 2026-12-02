@@ -9,14 +9,14 @@ import type { HostedSite } from '@/services/real/webPages';
  * Markdown 渲染页，四种东西的缩略图、预览路径、能不能提问全都不一样，但旧卡片一律画成
  * 同一张灰瓦片，用户在列表里分不出哪张是视频哪张是 PDF。
  *
- * 判定只认后端真实下发的两个字段（`wrappedAssetType` + `files.length`），
+ * 形态优先使用后端下发的代码视频、包装与内容形态字段，
  * 不猜、不靠文件名后缀二次推断（前端推断会和后端包装逻辑漂移）。
  *
  * 幻灯片形态认后端的 `isSlideDeck`：上传/替换时扫入口 HTML 的框架签名落库。
  * 注意 `SlideNavCompatVersion` 是无条件盖在所有站点上的垫片版本号，**不能**当 deck 标记
  * （不成立的证据不能当证据）；老数据没有 isSlideDeck 字段，按 false 处理，退回 HTML 站。
  */
-export type SiteFormKey = 'html' | 'zip' | 'pdf' | 'video' | 'image' | 'markdown' | 'deck';
+export type SiteFormKey = 'html' | 'zip' | 'pdf' | 'video' | 'image' | 'markdown' | 'deck' | 'code-video';
 
 export interface SiteFormConfig {
   /** 徽标文案（缩略图左上） */
@@ -31,16 +31,18 @@ export const SITE_FORM_REGISTRY: Record<SiteFormKey, SiteFormConfig> = {
   zip: { label: 'ZIP 站', icon: Package, hint: '打包站点，自动识别入口文件' },
   pdf: { label: 'PDF', icon: FileText, hint: 'PDF 被包装成可翻页阅读的站点' },
   video: { label: '视频', icon: PlayCircle, hint: '视频被包装成播放页，不支持提问' },
+  'code-video': { label: '代码视频', icon: PlayCircle, hint: '快速创作生成的代码视频播放页' },
   image: { label: '图片', icon: Image, hint: '原始图片包装成预览页，不支持提问' },
   markdown: { label: 'MD', icon: FileType2, hint: 'Markdown 渲染成网页' },
   deck: { label: '幻灯片', icon: MonitorPlay, hint: '一套幻灯片，访客可用上下键翻页' },
 };
 
-type SiteFormInput = Pick<HostedSite, 'wrappedAssetType' | 'files' | 'contentShape'> & { isSlideDeck?: boolean };
+type SiteFormInput = Pick<HostedSite, 'wrappedAssetType' | 'files' | 'contentShape' | 'isCodeVideo'> & { isSlideDeck?: boolean };
 const WRAPPED_SITE_FORMS = new Set<SiteFormKey>(['pdf', 'video', 'image', 'markdown']);
 
 /** 判定站点形态。包装类型优先（后端权威），其次按文件数区分单页 HTML 与 ZIP 站。 */
 export function resolveSiteForm(site: SiteFormInput): SiteFormKey {
+  if (site.isCodeVideo) return 'code-video';
   const wrapped = site.wrappedAssetType?.toLowerCase();
   if (wrapped && WRAPPED_SITE_FORMS.has(wrapped as SiteFormKey)) return wrapped as SiteFormKey;
   // deck 判定在包装类型之后、文件数之前：一套 reveal.js 幻灯片既可能是单页也可能是 ZIP，
@@ -73,10 +75,10 @@ export function siteFormBadge(site: SiteFormInput): string | null {
  */
 export const SITE_SOURCE_LABELS: Record<string, string> = {
   upload: '手动上传',
+  'quick-creation': '快速创作',
   workflow: '工作流生成',
   api: 'MCP 生成',
   'saved-share': '保存自分享',
-  'quick-creation': '快速创作',
   'design-agent': '网页生成',
   'md-to-ppt': '网页 PPT',
   'writing-template': '模板新建',

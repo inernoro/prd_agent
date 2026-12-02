@@ -7,6 +7,7 @@ export interface CardMoreAction {
   icon: React.ReactNode;
   /** 菜单关闭后仍存在的触发按钮，供后续分享浮层锚定。 */
   onClick: (anchor: HTMLElement) => void;
+  disabled?: boolean;
   danger?: boolean;
 }
 
@@ -116,7 +117,7 @@ export function CardMoreButton({ actions, touchActions = 0, onScrim, contextTarg
   if (!actions.length) return null;
   const items: ContextMenuItem[] = actions.flatMap((action, index) => [
     ...(touchActions > 0 && index === touchActions ? [{ key: '__divider', label: '', divider: true }] : []),
-    { key: action.label, label: action.label, icon: action.icon, danger: action.danger, onClick: () => {
+    { key: action.label, label: action.label, icon: action.icon, danger: action.danger, disabled: action.disabled, onClick: () => {
       const anchor = anchorRef.current && (anchorRef.current.getClientRects().length || !contextTargetRef)
         ? anchorRef.current : contextTargetRef?.current?.querySelector<HTMLElement>('[aria-label="更多设置"]') ?? contextTargetRef?.current;
       if (anchor) action.onClick(anchor);

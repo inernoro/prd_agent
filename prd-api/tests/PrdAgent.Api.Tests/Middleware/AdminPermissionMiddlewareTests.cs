@@ -97,6 +97,8 @@ public class AdminPermissionMiddlewareTests
     [InlineData("GET", "/api/design-artifacts/runtime/run-1/workspace/input")]
     [InlineData("POST", "/api/design-artifacts/runtime/run-1/workspace/result")]
     [InlineData("POST", "/api/design-artifacts/runtime/run-1/workspace/preview")]
+    [InlineData("GET", "/api/design-artifacts/runtime/run-1/workspace/film-notes")]
+    [InlineData("POST", "/api/design-artifacts/runtime/run-1/workspace/film-notes")]
     [InlineData("GET", "/api/design-artifacts/runtime/run-1/llm/v1/models")]
     [InlineData("POST", "/api/design-artifacts/runtime/run-1/llm/v1/chat/completions")]
     // OpenDesign 的 Codex 运行时是 wire_api = "responses"，漏掉这条等于每次真实模型调用先吃 401。
@@ -197,14 +199,22 @@ public class AdminPermissionMiddlewareTests
             };
             controller.Request.Headers.Authorization = "Bearer invalid-transfer-ticket";
 
-            var result = await controller.GetWorkspaceInput("run-1", CancellationToken.None);
+            IActionResult[] results =
+            [
+                await controller.GetWorkspaceInput("run-1", CancellationToken.None),
+                await controller.ReadFilmNotes("run-1", CancellationToken.None),
+                await controller.ConfirmFilmNotes("run-1", new(["note-1"], [1]), CancellationToken.None),
+            ];
 
-            var rejected = Assert.IsType<ObjectResult>(result);
-            Assert.Equal(StatusCodes.Status401Unauthorized, rejected.StatusCode);
-            var body = JsonSerializer.SerializeToElement(rejected.Value);
-            Assert.Equal(
-                "DESIGN_RUNTIME_TICKET_INVALID",
-                body.GetProperty("error").GetProperty("code").GetString());
+            foreach (var result in results)
+            {
+                var rejected = Assert.IsType<ObjectResult>(result);
+                Assert.Equal(StatusCodes.Status401Unauthorized, rejected.StatusCode);
+                var body = JsonSerializer.SerializeToElement(rejected.Value);
+                Assert.Equal(
+                    "DESIGN_RUNTIME_TICKET_INVALID",
+                    body.GetProperty("error").GetProperty("code").GetString());
+            }
         }
         finally
         {

@@ -6,6 +6,88 @@ import type { QcAttachment } from '../../prd-admin/src/pages/quick-creation-agen
 // 布局与阅读回归使用静止背景；动态画布单独由三档演示用例验证。
 test.beforeEach(async ({ page }) => { await page.emulateMedia({ reducedMotion: 'reduce' }); });
 
+test('代码视频播放器用空格暂停和继续，焦点在字幕按钮时保持按钮行为', async ({ page }) => {
+  const source = await readFile(new URL('../../prd-api/src/PrdAgent.Api/Services/QuickCreationBrowserPlayback.cs', import.meta.url), 'utf8');
+  const sandbox = source.split('private const string Sandbox = """')[1].split('""";')[0];
+  const code = Buffer.from('export async function prepare(){} export async function renderFrame(){}').toString('base64');
+  const controls = `<script>
+    let paused = true;
+    Object.defineProperty(HTMLMediaElement.prototype, 'paused', { get: () => paused });
+    HTMLMediaElement.prototype.play = async function () { paused = false; this.dispatchEvent(new Event('play')); };
+    HTMLMediaElement.prototype.pause = function () { paused = true; this.dispatchEvent(new Event('pause')); };
+  </script>`;
+  const film = sandbox.replace('__MAP_FILM_COVER__', 'hidden')
+    .replace('__MAP_CAPTURE_ONLY__', 'false')
+    .replace('__MAP_USE_SELECTED_COVER__', 'false')
+    .replace('__MAP_FILM_DATA__', JSON.stringify({
+      durationSec: 18, width: 1920, height: 1080, scenes: [{ code, durationSec: 18 }], captions: [], aac: '', opus: '',
+    })).replace('<script type="module">', `${controls}<script type="module">`);
+  await page.setContent('<iframe title="播放器" sandbox="allow-scripts"></iframe>');
+  await page.locator('iframe').evaluate((iframe: HTMLIFrameElement, html) => { iframe.srcdoc = html; }, film);
+  const player = page.frameLocator('iframe');
+  const audio = player.locator('audio');
+  const paused = () => audio.evaluate((element: HTMLAudioElement) => element.paused);
+  await player.locator('#play-film').click();
+  await expect.poll(paused).toBe(false);
+  await page.keyboard.press('Space');
+  await expect.poll(paused).toBe(true);
+  await page.keyboard.press('Space');
+  await expect.poll(paused).toBe(false);
+  const captions = player.getByRole('button', { name: '字幕' });
+  await captions.focus();
+  await page.keyboard.press('Space');
+  await expect(captions).toHaveAttribute('aria-pressed', 'false');
+  await expect.poll(paused).toBe(false);
+});
+
+for (const surface of ['网页托管', '原分享链接']) {
+  test(`旧代码视频等待新版播放器：${surface}`, async ({ page }) => {
+    const site = { id: 'retained-code-film', title: '已保存的代码视频', siteUrl: 'https://hosting.example/retained-code-film/index.html',
+      entryFile: 'index.html', contentShape: 'self-contained-html', sourceType: 'quick-creation', isCodeVideo: true,
+      ownerUserId: 'hosting-video-qa', coverImageUrl: '/qa-code-film-cover.webp', files: [], tags: [], totalSize: 1024, askEnabled: false,
+      createdAt: '2026-11-30T00:00:00Z', updatedAt: '2026-11-30T00:00:00Z' };
+    await page.addInitScript(() => {
+      if (window.top !== window) return;
+      localStorage.setItem('prd-admin-auth', JSON.stringify({ state: {
+        isAuthenticated: true, user: { userId: 'hosting-video-qa', username: 'hosting-video-qa', role: 'ADMIN' },
+        token: 'hosting-video-session', permissions: ['access', 'web-pages.read'], permissionsLoaded: true,
+        menuCatalog: [], menuCatalogLoaded: true,
+      }, version: 0 }));
+    });
+    let finishContent!: () => void;
+    const contentGate = new Promise<void>(resolve => { finishContent = resolve; });
+    await page.context().route(site.siteUrl, route => route.fulfill({ contentType: 'text/html', body: '<h1>旧播放器</h1>' }));
+    await page.route('**/api/**', async route => {
+      const path = new URL(route.request().url()).pathname;
+      let data: unknown = { items: [], folders: [], tags: [], teams: [], total: 0 };
+      if (path === '/api/authz/me') data = { effectivePermissions: ['access', 'web-pages.read'], menuCatalog: [], isRoot: false };
+      if (path === '/api/web-pages/shares/view/qa-retained-video') data = { title: site.title, shareType: 'single', sites: [site] };
+      if (path === '/api/web-pages') data = { items: [site], total: 1 };
+      if (path === `/api/web-pages/${site.id}`) data = site;
+      if (path === `/api/web-pages/${site.id}/revisions`) data = [];
+      if (path === `/api/web-pages/${site.id}/content` || path === '/api/web-pages/shares/view/qa-retained-video/content') {
+        await contentGate;
+        data = { siteId: site.id, title: site.title, contentType: 'text/html', html: '<!doctype html><h1>新版播放器</h1>' };
+      }
+      await route.fulfill({ json: { success: true, data, error: null } });
+    });
+    try {
+      const hosting = surface === '网页托管';
+      await page.goto(hosting ? `/web-pages?openSite=${site.id}` : '/s/wp/qa-retained-video');
+      const reader = hosting ? page.getByRole('dialog', { name: site.title, exact: true }) : page;
+      await expect(reader.getByText('正在加载视频播放器…', { exact: true })).toBeVisible();
+      const player = reader.locator(`iframe[title="${site.title}"]`);
+      if (hosting) await expect(player).toHaveCount(0);
+      else await expect(player).not.toHaveAttribute('src', site.siteUrl);
+      finishContent();
+      await expect(player.contentFrame().getByRole('heading', { name: '新版播放器' })).toBeVisible();
+      await expect(player).not.toHaveAttribute('src', site.siteUrl);
+    } finally {
+      finishContent();
+    }
+  });
+}
+
 test('网页托管生成入口与 V10 手机输入框', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.addInitScript(() => {
@@ -27,7 +109,15 @@ test('网页托管生成入口与 V10 手机输入框', async ({ page }, testInf
   const base = '/api/quick-creation';
   const runId = 'b'.repeat(32);
   let trialReady = false;
+  let completed = false;
+  let hostingSaved = false;
+  let hostingRequests = 0;
+  let shareCreated = false;
   let approvals = 0;
+  const hostedSiteId = 'finished-code-video';
+  const share = { id: 'code-video-share', token: 'code-video-share', siteId: hostedSiteId, siteIds: [hostedSiteId],
+    shareType: 'single', visibility: 'logged-in', viewCount: 0, isRevoked: false,
+    expiresAt: new Date(Date.now() + 7 * 86400_000).toISOString() };
   await page.route('**/api/**', async route => {
     const path = new URL(route.request().url()).pathname;
     let data: unknown = { items: [], total: 0, folders: [], tags: [], teams: [], fragments: [] };
@@ -41,13 +131,29 @@ test('网页托管生成入口与 V10 手机输入框', async ({ page }, testInf
       runId, title: '测试中的影片', kind: 'video', templateId: 'sketchnote', status: 'running',
       publishStatus: 'none', summary: '生成中', updatedAt: '2026-11-29T01:00:00Z',
     }] };
-    if (path === `${base}/runs/${runId}`) data = {
-      id: runId, kind: 'video', title: '测试中的影片', templateId: 'sketchnote', status: trialReady ? 'trial-ready' : 'running',
-      trial: trialReady ? { status: 'ready', seconds: 28, restScenes: 4 } : undefined,
+    if (path === `${base}/runs/${runId}` || path === `${base}/runs/${runId}/publish`) {
+      if (path.endsWith('/publish')) {
+        expect(route.request().method()).toBe('POST');
+        hostingRequests++;
+        hostingSaved = true;
+      }
+      data = {
+      id: runId, kind: 'video', title: '测试中的影片', templateId: 'sketchnote', status: completed ? 'done' : trialReady ? 'trial-ready' : 'running',
+      trial: !completed && trialReady ? { status: 'ready', seconds: 28, restScenes: 4 } : undefined,
+      videoHome: completed ? { at: '2026-11-29T01:00:00Z' } : undefined,
       ask: '用户确认的分镜：\n' + '画面与旁白的完整分镜内容。\n'.repeat(40),
-      briefUserRequests: '为新同事做培训视频', attachments: [], elapsedSec: trialReady ? 0 : 132, remainSec: 480, publish: { status: 'none' },
+      briefUserRequests: '为新同事做培训视频', attachments: [], elapsedSec: trialReady ? 0 : 132, remainSec: 480, publish: hostingSaved ? { status: 'done', siteId: hostedSiteId } : { status: 'none' },
+      bundleUrl: completed ? `${base}/runs/${runId}/film-bundle` : undefined,
       stages: [{ key: 'composing-page', status: 'running', progress: 42, label: 'OpenDesign 正在创作视频 · 已调用模型 7 次' }],
-    };
+      };
+    }
+    if (path === '/api/web-pages/shares') data = { items: shareCreated ? [share] : [] };
+    if (path === '/api/web-pages/private-sources') data = { items: [], requiresConfirmation: false };
+    if (path === '/api/web-pages/share') {
+      expect(route.request().postDataJSON()).toMatchObject({ siteId: hostedSiteId, visibility: 'logged-in', expiresInDays: 7 });
+      shareCreated = true;
+      data = { ...share, shareUrl: '/s/wp/code-video-share' };
+    }
     if (path === `${base}/runs/${runId}/trial/approve`) {
       const error = ++approvals === 1
         ? { code: 'FILM_CHECKPOINT_UNAVAILABLE', message: '试看仍可播放，暂时取不到续做素材。请稍后再试' }
@@ -77,11 +183,16 @@ test('网页托管生成入口与 V10 手机输入框', async ({ page }, testInf
   await testInfo.attach('网页托管工具条', { body: await toolbar.screenshot(), contentType: 'image/png' });
   await toolbar.getByRole('button', { name: '生成', exact: true }).click();
   await expect(page.locator('[data-qc-ready=compose]')).toHaveAttribute('data-output', 'web');
+  const landingBackground = page.locator('img.qc-landing-background');
+  await expect(landingBackground).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: '把一份文档，变成视频或网页' })).toBeInViewport();
+  await testInfo.attach('快速创作首页', { body: await page.screenshot(), contentType: 'image/png' });
   await page.getByRole('button', { name: '返回网页托管', exact: true }).click();
 
   await page.setViewportSize({ width: 390, height: 844 });
   await page.getByRole('button', { name: '生成', exact: true }).click();
   await expect(page.locator('[data-qc-ready=compose]')).toHaveAttribute('data-output', 'web');
+  await expect(landingBackground).toHaveCount(0);
   const tools = page.locator('[data-qc=composer-tools]');
   await expect(tools.getByRole('button')).toHaveCount(5);
   const submit = tools.locator('[data-qc=submit]');
@@ -157,6 +268,14 @@ test('网页托管生成入口与 V10 手机输入框', async ({ page }, testInf
   await expect(page.getByText(/已调用模型 7 次/)).toBeVisible();
   await testInfo.attach('手机任务进展', { body: await page.screenshot(), contentType: 'image/png' });
 
+  const taskUrl = page.url();
+  await page.getByRole('button', { name: '返回快速创作首页', exact: true }).click();
+  await expect(page).toHaveURL(/\/quick-creation-agent\?from=web-pages$/);
+  await expect(page.locator('[data-qc-ready=compose]')).toBeVisible();
+  await page.goto(taskUrl);
+  await expect(page.locator('[data-qc=stage-title]')).toHaveText('正在创作');
+  await expect(landingBackground).toHaveCount(0);
+
   trialReady = true;
   await page.reload();
   const trial = page.locator('[data-qc=trial-ready]');
@@ -170,6 +289,22 @@ test('网页托管生成入口与 V10 手机输入框', async ({ page }, testInf
   await expect(trial.getByRole('button', { name: '重试续做' })).toHaveCount(0);
   await expect(trial.getByRole('button', { name: '回去添加原稿' })).toBeEnabled();
   expect(approvals).toBe(2);
+
+  completed = true;
+  await page.reload();
+  const shareCard = page.getByRole('region', { name: '分享', exact: true });
+  await expect(shareCard.getByRole('button', { name: '生成链接并复制' })).toBeVisible();
+  await expect(page.getByRole('button', { name: '确认发布到作品广场' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: '在作品广场查看' })).toBeVisible();
+  expect(hostingRequests).toBe(1);
+  expect(shareCreated).toBe(false);
+  await shareCard.getByRole('button', { name: '生成链接并复制' }).click();
+  await expect(shareCard.getByRole('textbox', { name: '分享链接' })).toHaveValue(/\/s\/wp\/code-video-share$/);
+  await expect(shareCard.getByRole('button', { name: /谁能打开/ })).toContainText('登录的人');
+  await expect(shareCard.getByRole('button', { name: '撤销这条链接' })).toBeVisible();
+  await page.reload();
+  await expect(shareCard.getByRole('textbox', { name: '分享链接' })).toHaveValue(/\/s\/wp\/code-video-share$/);
+  expect(hostingRequests).toBe(1);
 });
 
 for (const resume of ['点重试', '读回已保存回复']) {
@@ -1089,7 +1224,7 @@ for (const theme of ['light', 'dark'] as const) {
   });
 }
 
-test('首页与视频资产直接打开团队成片的播放器', async ({ page }) => {
+test('首页作品广场和视频资产都能预览团队发布的成片', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   const teamRunId = 'd'.repeat(32);
   const customerRun = {
@@ -1107,7 +1242,8 @@ test('首页与视频资产直接打开团队成片的播放器', async ({ page 
     const url = new URL(route.request().url());
     let data: unknown = { items: [], total: 0, folders: [], tags: [], teams: [], fragments: [] };
     if (url.pathname === '/api/authz/me') data = { effectivePermissions: ['access', 'web-pages.read'], menuCatalog: [], isRoot: false };
-    if (url.pathname === '/api/quick-creation/assets' && url.searchParams.get('kind') === 'video' && url.searchParams.get('scope') === 'team') {
+    if (url.pathname === '/api/submissions/public/creators') data = { creators: [] };
+    if (url.pathname === '/api/quick-creation/assets' && url.searchParams.get('kind') === 'video' && ['showcase', 'team'].includes(url.searchParams.get('scope') ?? '')) {
       data = { items: [customerRun], total: 1 };
     }
     if (url.pathname === `/api/quick-creation/runs/${teamRunId}`) data = {
@@ -1121,20 +1257,29 @@ test('首页与视频资产直接打开团队成片的播放器', async ({ page 
   });
 
   await page.goto('/');
-  const teamShelf = page.locator('[data-video-shelf=team]');
-  await expect(teamShelf.getByRole('heading', { name: '看看别人在做什么' })).toBeVisible();
-  await teamShelf.getByRole('button', { name: '预览 团队分享的成片' }).click();
+  const homeShowcase = page.getByRole('region', { name: '作品广场', exact: true });
+  const homeVideos = homeShowcase.locator('[data-video-shelf=showcase]');
+  await expect(page.locator('[data-video-shelf=mine], [data-video-shelf=team]')).toHaveCount(0);
+  await expect(homeVideos.getByRole('heading', { name: '看看别人在做什么' })).toBeVisible();
+  await homeVideos.getByRole('button', { name: '预览 团队分享的成片' }).click();
   let preview = page.getByRole('dialog', { name: '团队分享的成片' });
   await expect(preview.frameLocator('iframe').getByRole('button', { name: '播放团队成片' })).toBeVisible();
   await expect(preview.getByRole('link', { name: '打开创作记录' })).toHaveCount(0);
   await preview.getByRole('button', { name: '关闭预览' }).click();
 
-  await teamShelf.getByRole('link', { name: '全部视频' }).click();
-  await expect(page).toHaveURL(/\/videos#team$/);
+  await homeVideos.getByRole('link', { name: '查看广场视频' }).click();
+  await expect(page).toHaveURL(/\/showcase\?type=video$/);
+  await expect(page.getByRole('tab', { name: '视频', exact: true })).toHaveAttribute('aria-selected', 'true');
+  await page.locator('[data-video-shelf=showcase]').getByRole('button', { name: '预览 团队分享的成片' }).click();
+  preview = page.getByRole('dialog', { name: '团队分享的成片' });
+  await expect(preview.frameLocator('iframe').getByRole('button', { name: '播放团队成片' })).toBeVisible();
+  await preview.getByRole('button', { name: '关闭预览' }).click();
+
+  await page.goto('/videos#team');
   await expect(page.getByRole('heading', { name: '视频', exact: true })).toBeVisible();
   await expect(page.locator('main > header img[src="/video-library-hero.webp"]')).toBeVisible();
   await expect(page.locator('[data-video-shelf=mine]').getByRole('heading', { name: /我的视频\s*0/ })).toBeVisible();
-  await teamShelf.getByRole('button', { name: '预览 团队分享的成片' }).click();
+  await page.locator('[data-video-shelf=team]').getByRole('button', { name: '预览 团队分享的成片' }).click();
   await expect(page).toHaveURL(new RegExp(`/videos\\?watch=${teamRunId}`));
   preview = page.getByRole('dialog', { name: '团队分享的成片' });
   await expect(preview.frameLocator('iframe').getByRole('button', { name: '播放团队成片' })).toBeVisible();

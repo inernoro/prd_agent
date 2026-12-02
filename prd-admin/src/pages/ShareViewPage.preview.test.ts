@@ -266,7 +266,8 @@ describe('预览源接线', () => {
    */
   it('取正文的进度必须按 siteUrl 归属，不能是一个全局布尔', () => {
     expect(source).toContain('previewFetch');
-    expect(source).toMatch(/settled:\s*previewFetch\?\.siteUrl === site\.siteUrl/);
+    expect(source).toMatch(/previewSettled = previewFetch\?\.siteUrl === site\.siteUrl && previewFetch\.settled/);
+    expect(source).toMatch(/settled:\s*previewSettled/);
     expect(source).toMatch(/waitedOut:\s*directFallbackFor === site\.siteUrl/);
     // 退回裸布尔就等于把上一趟的结论泄给下一趟
     expect(source).not.toMatch(/useState<boolean>\(false\);\s*\n\s*const \[directFallback\]/);
