@@ -52,6 +52,7 @@ public static class QuickCreationAspect
 public sealed class QuickCreationMedia
 {
     public double DurationSec { get; set; }
+    public int? SceneCount { get; set; }
     public bool HasAudio { get; set; }
     public long? BundleBytes { get; set; }
     public bool CaptionsBurnedIn { get; set; }

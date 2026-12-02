@@ -85,13 +85,13 @@ export function RunNoteComposer({ run, onSaved, onOpenWebEdit }: {
   };
   return (
     <form onSubmit={event => void send(event)} className="rounded-xl border border-token-subtle p-2" data-qc="run-note-composer">
-      {finished && run.kind === 'video' && run.scenes && run.scenes.length > 0 && (
+      {finished && run.kind === 'video' && (run.sceneCount ?? 0) > 0 && (
         <label className="mb-1 flex items-center gap-2 px-2 text-xs text-token-secondary">
           修改范围
           <select aria-label="修改范围" value={scene ?? ''} onChange={event => setScene(Number(event.target.value) || undefined)}
             className="rounded border border-token-subtle bg-[var(--bg-input)] px-1 py-0.5 text-token-primary">
             <option value="">从要求中识别</option>
-            {run.scenes.map(item => <option key={item.index} value={item.index}>{item.index === 1 ? '片头' : `第 ${item.index - 1} 幕`}</option>)}
+            {Array.from({ length: run.sceneCount ?? 0 }, (_, index) => <option key={index} value={index + 1}>{index === 0 ? '片头' : `第 ${index} 幕`}</option>)}
           </select>
         </label>
       )}

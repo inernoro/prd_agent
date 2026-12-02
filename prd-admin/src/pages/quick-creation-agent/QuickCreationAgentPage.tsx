@@ -867,7 +867,7 @@ export function QuickCreationAgentPage() {
                   {run.kind === 'video' ? [
                     run.durationSec ? `实际 ${formatClock(run.durationSec)}` : null,
                     run.targetDurationSec ? `目标 ${formatClock(run.targetDurationSec)}` : null,
-                    run.scenes?.length ? `${run.scenes.length} 幕` : null,
+                    run.sceneCount ? `${run.sceneCount} 幕` : null,
                     run.aspect === 'portrait' ? '竖屏 1080×1920' : null,
                     '在右侧播放',
                   ].filter(Boolean).join(' · ') : '在右侧预览网页'}

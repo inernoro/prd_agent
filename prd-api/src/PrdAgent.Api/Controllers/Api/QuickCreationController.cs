@@ -340,7 +340,7 @@ public sealed partial class DesignArtifactsController
             var active = await _db.DesignArtifactRuns.Find(QuickCreationScope() & Builders<DesignArtifactRun>.Filter.Where(row =>
                 row.UserId == userId && row.QuickCreation!.Source != null && row.QuickCreation.Source.Id == sourceId
                 && row.QuickCreation.Source.Kind == sourceKind && row.QuickCreation.Source.StoreId == sourceStore
-                && (row.Status == RunStatuses.Queued || row.Status == RunStatuses.Running
+                && (row.Status == RunStatuses.Queued || row.Status == RunStatuses.Running || row.Status == RunStatuses.Committing
                     || (row.Status == RunStatuses.Done && row.QuickCreation.Trial))))
                 .SortByDescending(row => row.CreatedAt).FirstOrDefaultAsync(ct);
             if (active != null)
@@ -1153,6 +1153,7 @@ public sealed partial class DesignArtifactsController
             targetDurationSec = input.TargetDurationSec,
             bundleUrl = input.BrowserFilm && (status is "done" or "trial-ready") ? $"/api/quick-creation/runs/{run.Id}/film-bundle" : null,
             bundleBytes = run.QuickCreationMedia?.BundleBytes,
+            sceneCount = run.QuickCreationMedia?.SceneCount,
             cover = input.BrowserFilm && status == "done" ? new
             {
                 scene = run.BrowserFilmCover?.Scene, revision = run.BrowserFilmCover?.ContentSha256,

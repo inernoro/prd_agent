@@ -257,6 +257,7 @@ export interface QcRun {
   targetDurationSec?: number;
   bundleUrl?: string;
   bundleBytes?: number;
+  sceneCount?: number;
   trial?: QcTrial;
   durationChoice?: Exclude<DurationChoice, 'auto'> | null;
   keyPoints?: QcKeyPoint[];

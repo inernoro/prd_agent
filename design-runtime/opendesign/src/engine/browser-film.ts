@@ -271,7 +271,7 @@ export async function packageBrowserFilm(project: { root: string; indexes: numbe
       .map(cue => ({ ...cue, fromSec: Math.max(openingHoldSeconds, cue.fromSec + introPaddingSec), toSec: cue.toSec + introPaddingSec }))
       .filter(cue => cue.toSec > cue.fromSec);
     if (!captions.length) invalid('Browser film is missing timed captions');
-    const metadata = { durationSec: elapsed, hasAudio: true, captionsBurnedIn: false, hasSubtitleFreePreview: false, captions };
+    const metadata = { durationSec: elapsed, sceneCount: scenes.length, hasAudio: true, captionsBurnedIn: false, hasSubtitleFreePreview: false, captions };
     const bundle = { version: 1, ...filmCanvas(aspect), durationSec: elapsed, openingCover: true, openingHoldSeconds, defaultCaptions, scenes,
       aac: aac.toString('base64'), opus: opus.toString('base64'), captions };
     return [file('film-bundle.json', 'application/json', Buffer.from(JSON.stringify(bundle))),

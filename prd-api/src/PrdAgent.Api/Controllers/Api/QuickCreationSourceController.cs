@@ -46,8 +46,8 @@ public sealed partial class DesignArtifactsController
         var runs = await _db.DesignArtifactRuns.Find(QuickCreationScope() & filter.Where(row => row.UserId == userId
             && row.QuickCreation!.Source != null && row.QuickCreation.Source.Kind == kind
             && row.QuickCreation.Source.StoreId == storeId && requested.Contains(row.QuickCreation.Source.Id)
-            && (row.Status == RunStatuses.Queued || row.Status == RunStatuses.Running
-                || row.UpdatedAt >= recent)))
+            && (row.Status == RunStatuses.Queued || row.Status == RunStatuses.Running || row.Status == RunStatuses.Committing
+                || row.Status == RunStatuses.Done || row.UpdatedAt >= recent)))
             .SortByDescending(row => row.CreatedAt).ToListAsync(ct);
         var items = new Dictionary<string, object>(StringComparer.Ordinal);
         foreach (var group in runs.GroupBy(row => row.QuickCreation!.Source!.Id, StringComparer.Ordinal))
