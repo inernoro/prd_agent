@@ -254,6 +254,7 @@ export function createIdentityRouter(deps: IdentityRouterDeps): Router {
       issuer: 'agent',
       principalId: principalId.principalId,
       issuedByCredentialId: principalId.credentialId,
+      issuedVia: 'self-service',
       issuedByAccountId: sourceCredential?.issuedByAccountId ?? null,
       expiresAt: daysFromNow(PROJECT_CREDENTIAL_TTL_DAYS),
     };

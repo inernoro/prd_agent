@@ -87,6 +87,7 @@ import { isAgentKeyExpiryDays, isLegacyProjectAgentKey, type ProjectAgentKeyIssu
 import { combinedOutput } from '../types.js';
 import { workloadCgroupFlags } from '../services/workload-cgroup.js';
 import { isAuthenticatedHuman, isHumanSystemOwner, verifiedHumanAccountId, type HumanAuthContext } from '../services/human-auth.js';
+import { buildAgentKeyCatalog, deriveAgentKeySource, parseRequestedKeyExpiry } from '../services/agent-key-catalog.js';
 import { canHumanAccessProject, isScopedHuman } from '../services/human-project-access.js';
 import { dtsCredentialAllowed } from '../services/dts-access.js';
 
@@ -342,7 +343,8 @@ function mintProjectAgentKey(
   label: string,
   issuer: ProjectAgentKeyIssuer,
   createdBy?: string,
-  { issuedByAccountId = null, ...permissions }: ProjectAgentKeyPermissions & Pick<AgentKey, 'issuedByAccountId'> = {},
+  { issuedByAccountId = null, issuedVia, issuedByGlobalKeyId, requesterAgentName, ...permissions }: ProjectAgentKeyPermissions
+    & Pick<AgentKey, 'issuedByAccountId' | 'issuedVia' | 'issuedByGlobalKeyId' | 'requesterAgentName'> = {},
   expiresAt?: string,
 ): { keyId: string; plaintext: string; preview: string; expiresAt?: string } {
   const slugHead = project.slug.slice(0, 12).toLowerCase();
@@ -360,18 +362,13 @@ function mintProjectAgentKey(
     issuedByAccountId,
     createdAt: new Date().toISOString(),
     issuer,
+    ...(issuedVia ? { issuedVia } : {}),
+    ...(issuedByGlobalKeyId ? { issuedByGlobalKeyId } : {}),
+    ...(requesterAgentName ? { requesterAgentName } : {}),
     createdBy: createdBy || undefined,
   };
   stateService.addAgentKey(project.id, entry);
   return { keyId, plaintext, preview: formatKeyPreview(plaintext), expiresAt };
-}
-
-function agentKeyIssuer(key: Pick<AgentKey, 'issuer' | 'createdBy' | 'issuedByCredentialId'>): ProjectAgentKeyIssuer {
-  if (key.issuer) return key.issuer;
-  if (key.issuedByCredentialId) return 'agent';
-  // Older direct sign / approval routes recorded the authenticated account when known.
-  const account = key.createdBy?.trim().toLowerCase();
-  return account && !['anonymous', 'cookie', 'operator'].includes(account) ? 'user' : 'unknown';
 }
 
 function designApprovalReceipt(state: StateService, projectId: string, key: AgentKey) {
@@ -392,22 +389,37 @@ function designApprovalReceipt(state: StateService, projectId: string, key: Agen
   };
 }
 
-function agentKeySigner(req: import('express').Request): { issuer: ProjectAgentKeyIssuer; createdBy?: string } {
+/**
+ * 直接签发接口的签发人与通道。两样都认不出（实例关闭了登录）时不写通道，
+ * 列表如实显示「来源未记录」：关闭登录的实例里真人在页面签发也没有会话。
+ */
+function agentKeySigner(req: import('express').Request): { issuer: ProjectAgentKeyIssuer; issuedVia?: AgentKey['issuedVia']; createdBy?: string } {
   const actor = req as typeof req & HumanAuthContext & {
     cdsProjectKey?: unknown; cdsAccess?: unknown; cdsPrincipal?: unknown; _aiSession?: unknown; cdsLegacyMachineAuth?: true;
   };
   const machine = actor.cdsProjectKey || actor.cdsAccess || actor.cdsPrincipal || actor._aiSession || actor.cdsLegacyMachineAuth;
   const account = !machine && isAuthenticatedHuman(req) ? actor.cdsUser : undefined;
-  return { issuer: machine ? 'agent' : account ? 'user' : 'unknown', createdBy: account?.githubLogin || account?.login || account?.username };
+  return {
+    issuer: machine ? 'agent' : account ? 'user' : 'unknown',
+    ...(machine ? { issuedVia: 'machine-api' as const } : account ? { issuedVia: 'console' as const } : {}),
+    createdBy: account?.githubLogin || account?.login || account?.username,
+  };
 }
 
 function newestAgentKeys<T extends { createdAt: string }>(entries: T[]): T[] {
   return [...entries].reverse().sort((a, b) => (Date.parse(b.createdAt) || 0) - (Date.parse(a.createdAt) || 0));
 }
 
-function agentKeyExpiry(value: unknown, now: Date): string | undefined | null {
-  if (value == null) return undefined;
-  return isAgentKeyExpiryDays(value) ? new Date(now.getTime() + value * 86_400_000).toISOString() : null;
+/** 有效期两种写法二选一：expiresInDays（接口与脚本用的固定档位）、expiresAt（页面选的具体时间）。都不给 = 永久。 */
+function agentKeyExpiry(body: { expiresInDays?: unknown; expiresAt?: unknown }, now: Date): { expiresAt?: string } | { error: string } {
+  if (body.expiresInDays != null && body.expiresAt != null) return { error: '固定天数和失效时间请只选一种。' };
+  if (body.expiresInDays != null) {
+    return isAgentKeyExpiryDays(body.expiresInDays)
+      ? { expiresAt: new Date(now.getTime() + body.expiresInDays * 86_400_000).toISOString() }
+      : { error: '请选择永久、1 天、7 天、30 天或 90 天。' };
+  }
+  const requested = parseRequestedKeyExpiry(body.expiresAt, now.getTime());
+  return typeof requested === 'object' ? requested : { expiresAt: requested };
 }
 
 /**
@@ -3459,13 +3471,19 @@ export function createProjectsRouter(deps: ProjectsRouterDeps): Router {
         && callerAccess.access.projects.includes(newProject.id);
       if (!already) {
         try {
+          const parentKey = stateService.getGlobalAgentKeys().find((key) => key.id === callerAccess.keyId);
           issuedProjectKey = mintProjectAgentKey(
             stateService,
             newProject,
             `建项目时签发 ${new Date().toISOString().replace('T', ' ').slice(0, 16)}`,
             'agent',
             undefined,
-            { issuedByAccountId: verifiedHumanAccountId(req) ?? creationKey?.issuedByAccountId ?? null },
+            {
+              issuedByAccountId: verifiedHumanAccountId(req) ?? creationKey?.issuedByAccountId ?? null,
+              issuedVia: 'project-create',
+              issuedByGlobalKeyId: callerAccess.keyId,
+              ...(parentKey?.requesterAgentName ? { requesterAgentName: parentKey.requesterAgentName } : {}),
+            },
             creationKey?.oneTime ? undefined : creationKey?.expiresAt,
           );
         } catch {
@@ -4623,7 +4641,7 @@ export function createProjectsRouter(deps: ProjectsRouterDeps): Router {
       return;
     }
 
-    const body = (req.body || {}) as { label?: unknown; projectAccess?: unknown; planningAccess?: unknown; designAccess?: unknown; expiresInDays?: unknown };
+    const body = (req.body || {}) as { label?: unknown; projectAccess?: unknown; planningAccess?: unknown; designAccess?: unknown; expiresInDays?: unknown; expiresAt?: unknown };
     if (body.projectAccess !== undefined && body.projectAccess !== 'rw' && body.projectAccess !== 'admin') {
       return res.status(400).json({ error: 'invalid_project_access', message: '请选择项目读写或项目管理员权限。' });
     }
@@ -4637,10 +4655,9 @@ export function createProjectsRouter(deps: ProjectsRouterDeps): Router {
       return res.status(403).json({ error: 'owner_required', message: '请由登录 CDS 的系统所有者签发所选权限的项目密钥。' });
     }
     const now = new Date();
-    const requestedExpiry = agentKeyExpiry(body.expiresInDays, now);
-    if (requestedExpiry === null) {
-      return res.status(400).json({ error: 'invalid_key_expiry', message: '请选择永久、1 天、7 天、30 天或 90 天。' });
-    }
+    const expiry = agentKeyExpiry(body, now);
+    if ('error' in expiry) return res.status(400).json({ error: 'invalid_key_expiry', message: expiry.error });
+    const requestedExpiry = expiry.expiresAt;
     // Label: auto-generate from timestamp when the user didn't supply one.
     const defaultLabel =
       '签发于 ' +
@@ -4657,13 +4674,13 @@ export function createProjectsRouter(deps: ProjectsRouterDeps): Router {
     const globalParent = actor.cdsAccess && stateService.getGlobalAgentKeys().find(key => key.id === actor.cdsAccess?.keyId);
     const parentExpiry = globalParent?.expiresAt ?? (projectParent?.expiryMode === 'fixed' ? projectParent.expiresAt : undefined);
     const expiresAt = parentExpiry && (!requestedExpiry || parentExpiry < requestedExpiry) ? parentExpiry : requestedExpiry;
-    const { issuer, createdBy } = agentKeySigner(req);
+    const { issuer, issuedVia, createdBy } = agentKeySigner(req);
 
     let minted: ReturnType<typeof mintProjectAgentKey>;
     try {
       minted = mintProjectAgentKey(stateService, project, label, issuer, createdBy, {
         projectAccess: body.projectAccess, planningAccess: body.planningAccess, designAccess: body.designAccess,
-        issuedByAccountId: verifiedHumanAccountId(req),
+        issuedByAccountId: verifiedHumanAccountId(req), issuedVia,
       }, expiresAt);
     } catch (err) {
       res.status(500).json({
@@ -4698,7 +4715,7 @@ export function createProjectsRouter(deps: ProjectsRouterDeps): Router {
         designApproval: designApprovalReceipt(stateService, project.id, e),
         createdAt: e.createdAt,
         createdBy: e.createdBy,
-        issuer: agentKeyIssuer(e),
+        issuer: deriveAgentKeySource(e).type,
         issuedByAccountId: e.issuedByAccountId,
         lastUsedAt: e.lastUsedAt,
         expiresAt: e.expiresAt,
@@ -4778,12 +4795,12 @@ export function createProjectsRouter(deps: ProjectsRouterDeps): Router {
       label?: string;
       access?: { canCreateProjects?: unknown; projects?: unknown };
       expiresInDays?: unknown;
+      expiresAt?: unknown;
     };
     const now = new Date();
-    const expiresAt = agentKeyExpiry(body.expiresInDays, now);
-    if (expiresAt === null) {
-      return res.status(400).json({ error: 'invalid_key_expiry', message: '请选择永久、1 天、7 天、30 天或 90 天。' });
-    }
+    const expiry = agentKeyExpiry(body, now);
+    if ('error' in expiry) return res.status(400).json({ error: 'invalid_key_expiry', message: expiry.error });
+    const { expiresAt } = expiry;
     const defaultLabel = 'Global 签发于 ' + now.toISOString().replace('T', ' ').slice(0, 16);
     const label = typeof body.label === 'string' && body.label.trim()
       ? body.label.trim().slice(0, 100)
@@ -4846,7 +4863,7 @@ export function createProjectsRouter(deps: ProjectsRouterDeps): Router {
       hash,
       scope: 'rw' as const,
       access,
-      expiresAt,
+      ...(expiresAt ? { expiresAt } : {}),
       createdAt: now.toISOString(),
       ...agentKeySigner(req),
       issuedByAccountId: verifiedHumanAccountId(req) ?? null,
@@ -4870,6 +4887,30 @@ export function createProjectsRouter(deps: ProjectsRouterDeps): Router {
     });
   });
 
+  // GET /api/global-agent-keys/catalog?project=<id> — Agent Key 管理页的合并列表。
+  //
+  // 项目级 + 全局 Key 一张表，服务端给出签发来源、与鉴权同口径的当前状态、
+  // 项目名和到期方式（services/agent-key-catalog.ts）。挂在 global-agent-keys
+  // 前缀下是刻意的：这个前缀已经接入成员拒绝（human-project-access 未知路由
+  // 一律拒）、集群主节点统一授权（clusterAuthorityPath）和嵌入式小组件的硬拒绝
+  // 清单，换一个新前缀就得在三处各补一次，漏一处就是一条越权读口。
+  //
+  // 它暴露全部项目的 Key 元数据，所以任何机器 Agent Key 都不能读（与签发、吊销
+  // 全局 Key 同一道门）；人类系统所有者与 bootstrap 静态 Key 可读。
+  router.get('/global-agent-keys/catalog', (req, res) => {
+    const machineKey = assertNotMachineAgentKey(req as unknown as { cdsProjectKey?: unknown; cdsAccess?: unknown });
+    if (machineKey) {
+      res.status(machineKey.status).json(machineKey.body);
+      return;
+    }
+    const projectId = typeof req.query.project === 'string' && req.query.project ? req.query.project : undefined;
+    if (projectId && !stateService.getProject(projectId)) {
+      res.status(404).json({ error: 'project_not_found', message: `项目 ${projectId} 不存在，请从项目列表重新进入。` });
+      return;
+    }
+    res.json({ canIssueRestrictedPermissions: isHumanSystemOwner(req), keys: buildAgentKeyCatalog({ state: stateService, projectId }) });
+  });
+
   router.get('/global-agent-keys', (_req, res) => {
     const entries = newestAgentKeys(stateService.getGlobalAgentKeys());
     res.json({
@@ -4882,7 +4923,7 @@ export function createProjectsRouter(deps: ProjectsRouterDeps): Router {
         access: StateService.resolveGlobalAgentKeyAccess(e),
         createdAt: e.createdAt,
         createdBy: e.createdBy,
-        issuer: agentKeyIssuer(e),
+        issuer: deriveAgentKeySource(e).type,
         expiresAt: e.expiresAt,
         issuedByAccountId: e.issuedByAccountId,
         lastUsedAt: e.lastUsedAt,
