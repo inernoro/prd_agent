@@ -9,6 +9,10 @@
 //     CDS 发布接口按同样的规则复核：版本登记和差异索引必须覆盖 CDS 里的全部历史，并指向这一版。
 //     通过后打印这次该用的发布命令；驳回就按规则编号修，修完重跑。
 //
+//   node release.mjs sync     [--workspace-credential] [--dir <稿件目录>] [--design <稿件编号>] [--merge]
+//     续版前先对齐：别人在你之前发过版本时，从 CDS 取回缺的版本、登记，再和手上的稿子合并（sync.mjs）。
+//     check 带 --workspace-credential 时会先看 CDS 有没有更新的版本，有就停下，让你先 sync，不等到发布才被退回。
+//
 //   node release.mjs register [--workspace-credential] --commit <来源提交> [--design <稿件编号>] [--dir <稿件目录>]
 //     发布成功后登记：核对来源提交里的稿件目录和工作区一致，写 versions.json，打本地 tag design/<稿件编号>/v<N>。
 //     登记前由程序确认这一版真的完整（不靠智能体自觉）：
@@ -35,8 +39,19 @@ const registry = existsSync(registryPath) ? JSON.parse(readFileSync(registryPath
 const last = registry.versions.at(-1)?.version ?? 0;
 const run = (script, args) => spawnSync(process.execPath, [path.join(tools, script), ...args], { stdio: 'inherit' }).status ?? 1;
 
-if (command === 'check') {
+if (command === 'sync') {
+  process.exit(run('sync.mjs', argv));
+} else if (command === 'check') {
   const version = last + 1;
+  /* 先看 CDS：别人已经发过更新的版本，这时生成差异和跑门禁都是白做 */
+  if (argv.includes('--workspace-credential') && registry.design) {
+    const out = spawnSync(process.env.CDSCLI_PYTHON ?? (process.platform === 'win32' ? 'python' : 'python3'),
+      ['-I', '-X', 'utf8', process.env.CDS_DESIGN_CLI ?? path.join(tools, '..', '..', 'cli', 'cdscli.py'), '--workspace-credential', 'design', 'intake'],
+      { cwd: dir, encoding: 'utf8', maxBuffer: 1 << 28, env: { ...process.env, CDSCLI_NO_DRIFT_CHECK: '1' } });
+    let history; try { history = JSON.parse(out.stdout).data.designs.find(row => row.designId === registry.design)?.versionHistory; } catch { /* 读不到就照常往下，发布时 CDS 还会核对 */ }
+    const newer = (history ?? []).filter(row => row.version > last).map(row => `V${row.version}`);
+    if (newer.length) fail(`CDS 上已经有 ${newer.join('、')}，是别人发的，你手上还是 V${last}。先运行：node ${path.join(tools, 'release.mjs').split(path.sep).join('/')} sync --workspace-credential --dir ${path.relative(process.cwd(), dir).split(path.sep).join('/') || '.'}`, 1);
+  }
   if (!existsSync(registryPath)) {
     /* 和 cdscli design scaffold 写的一样；稿件编号和路径到 register 时再写（CDS 不接受空的稿件编号） */
     writeFileSync(registryPath, JSON.stringify({ versions: [] }, null, 1) + '\n');
@@ -146,5 +161,5 @@ if (command === 'check') {
     ? `稿件地址：${String(host).replace(/\/+$/, '')}/design?project=${encodeURIComponent(project)}&design=${encodeURIComponent(design)}&version=${version}`
     : '没有拿到 CDS 地址或项目编号（CDS_HOST、CDS_PROJECT_ID 或 .cds/credentials.json），稿件地址请从 cdscli design list 的结果里取，并交给用户。');
 } else {
-  fail('用法：node release.mjs check [--dir <稿件目录>] [--full 1,11]\n      node release.mjs register [--workspace-credential] --commit <来源提交> [--design <稿件编号>] [--version <N>] [--dir <稿件目录>]');
+  fail('用法：node release.mjs sync [--workspace-credential] [--dir <稿件目录>] [--merge]\n      node release.mjs check [--dir <稿件目录>] [--full 1,11]\n      node release.mjs register [--workspace-credential] --commit <来源提交> [--design <稿件编号>] [--version <N>] [--dir <稿件目录>]');
 }

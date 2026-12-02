@@ -29,6 +29,7 @@ cdscli — CDS 管理 CLI (MVP)
 from __future__ import annotations
 import argparse
 import base64
+import concurrent.futures
 import contextlib
 import hashlib
 import getpass
@@ -56,7 +57,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any, Optional
 
-VERSION = "0.26.35"  # ← bundled cli 变更时 bump；服务端自动读这一行
+VERSION = "0.26.36"  # ← bundled cli 变更时 bump；服务端自动读这一行
 
 CDS_SKILLS = ("cds", "cds-design", "cds-build", "cds-project-scan", "cds-deploy-pipeline", "cds-release", "preview-url")
 
@@ -4519,6 +4520,64 @@ def _design_framework_checks(markdown: str) -> list[dict]:
     return list(rows.values())
 
 
+def _download_design_delivery(project: str, delivery: dict, out: Path, identity_headers: dict) -> list[dict[str, Any]]:
+    """Save every file of one published version, verified against the fixed delivery index."""
+    rows = delivery.get("files") or []
+    if not rows:
+        die("这一版没有交付文件")
+    if out.exists() and any(out.iterdir()):
+        die("目标目录不是空的，请换一个新目录")
+    root = out.resolve()
+    targets = []
+    for row in rows:
+        name = row.get("path")
+        parts = name.split("/") if isinstance(name, str) else []
+        if (not parts or any(part in ("", ".", "..") for part in parts) or re.search(r'[\\:\x00-\x1f]', name)
+                or not row.get("id") or not re.fullmatch(r"[0-9a-f]{64}", str(row.get("sha256") or ""))):
+            die("交付索引里有不能取回的文件")
+        targets.append((row, root.joinpath(*parts)))
+    headers = {**_auth_headers(), **identity_headers, "X-CdsCli-Version": VERSION}
+    opener = urllib.request.build_opener(_NoRedirectHandler())
+    base = _cds_base() + f"/api/projects/{urllib.parse.quote(project, safe='')}/design/artifacts/"
+
+    def read(artifact: str, limit: int) -> bytes:
+        for attempt in range(3):
+            try:
+                with opener.open(urllib.request.Request(base + urllib.parse.quote(artifact, safe=""), headers=headers), timeout=60) as resp:
+                    return resp.read(limit + 1)
+            except (OSError, http.client.HTTPException):
+                if attempt == 2:
+                    raise
+                time.sleep(1 + attempt)
+        raise OSError("unreachable")
+
+    def save(item: tuple[dict[str, Any], Path], content: bytes) -> dict[str, Any]:
+        row, target = item
+        if hashlib.sha256(content).hexdigest() != row["sha256"]:
+            raise ValueError(row["path"])
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(content)
+        return {"path": row["path"], "sha256": row["sha256"]}
+
+    try:
+        # One request for the stored archive; every member is still checked against the fixed index.
+        if delivery.get("archiveId"):
+            prefix = str(delivery.get("archiveRoot") or "")
+            try:
+                with zipfile.ZipFile(io.BytesIO(read(str(delivery["archiveId"]), 16 * 1024 * 1024))) as archive:
+                    sizes = {info.filename: info.file_size for info in archive.infolist()}
+                    if all(sizes.get(prefix + row["path"]) == row.get("size") for row, _ in targets):
+                        return [save(item, archive.read(prefix + item[0]["path"])) for item in targets]
+            except (zipfile.BadZipFile, KeyError, RuntimeError):
+                pass  # An unreadable archive falls back to the individually stored files.
+        with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
+            return list(pool.map(lambda item: save(item, read(item[0]["id"], 16 * 1024 * 1024)), targets))
+    except ValueError as error:
+        die(f"{error} 和 CDS 的校验值不符，请重试")
+    except (OSError, http.client.HTTPException):
+        die("取回交付文件时网络中断，请换一个新目录重试")
+
+
 def _design_acceptance_browser(project: str, version: dict, run: dict, identity_headers: dict, record: Any) -> dict:
     rules = {rule["id"]: rule for rule in version["acceptance"]}
     queued = {}
@@ -4682,6 +4741,12 @@ def cmd_design_workspace(args: argparse.Namespace) -> None:
         if action == "delivery":
             metadata = {"projectId": project, "designId": args.id, "version": args.version, "sourceCommit": selected.get("sourceCommit")}
             delivery = selected.get("delivery") or {}
+            if args.out is not None:
+                if args.file is not None:
+                    die("--out 取回整版，不能和 --file 一起用")
+                files = _download_design_delivery(project, delivery, Path(args.out), identity_headers)
+                ok({**metadata, "out": str(Path(args.out)), "files": files, "createdAt": selected.get("createdAt"),
+                    "publisher": selected.get("publisher"), "note": selected.get("note")})
             if args.file is None:
                 ok({**metadata, "delivery": delivery, "screens": selected.get("screens", []),
                     "acceptance": selected.get("acceptance", []), "handoff": selected.get("handoff")})
@@ -5312,6 +5377,7 @@ def _register_design_parser(sub: Any) -> None:
                 parser.add_argument("--version", required=True, type=int, help="已发布的稿件版本")
             if action == "delivery":
                 parser.add_argument("--file", help="按固定交付索引回读当版的包内文本路径")
+                parser.add_argument("--out", help="把整版交付取回到这个新目录，逐个文件核对校验值")
             if action == "handoff":
                 parser.add_argument("--run", action="store_true", help="启动检查或重试未通过场景，默认只回读")
                 parser.add_argument("--request-id")
