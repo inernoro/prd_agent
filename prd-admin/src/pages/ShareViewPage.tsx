@@ -1,4 +1,4 @@
-import { ReviewHistoryHint, ReviewReaderTabs, ReviewUnavailableNotice, reviewReaderTint, useReviewReaderWidth, type ReviewHistoryHintValue } from '@/components/web-hosting/ReviewReaderChrome';
+import { ReviewHistoryHint, ReviewReaderTabs, reviewReaderTint, useReviewReaderWidth, type ReviewHistoryHintValue } from '@/components/web-hosting/ReviewReaderChrome';
 import { ReviewSidebarResizeHandle, useReviewSidebarWidth } from '@/components/web-hosting/ReviewSidebarResizeHandle';
 import { HostedCollectionEditor } from '@/components/web-hosting/HostedCollectionManager';
 import HostedShareCollection from '@/components/web-hosting/HostedShareCollection';
@@ -1125,7 +1125,6 @@ function ShareViewContent({ tokenOverride, siteIdOverride, passwordOverride, emb
         <div id={documentPanelId} role={isMobile && token ? 'tabpanel' : undefined} aria-labelledby={isMobile && token ? `${documentPanelId}-tab` : undefined}
           aria-hidden={isMobile && showComments && !isFullscreen ? true : undefined}
           className="review-document-stage" style={{ position: 'relative', minHeight: 0, minWidth: 0, gridColumn: 1, gridRow: isFullscreen ? 1 : 2, background: 'var(--review-b-paper)' }}>
-          {!isFullscreen && !review.loading && (site.wrappedAssetType === 'pdf' || (annotations.connectionChecked && !annotations.ready)) && <ReviewUnavailableNotice />}
           <AnnotationModeBar annotations={annotations} onCancel={() => setShowComments(true)} />
           {pageFullscreen && (
             <button
@@ -1162,7 +1161,10 @@ function ShareViewContent({ tokenOverride, siteIdOverride, passwordOverride, emb
           <iframe
             ref={pdfDownload.iframeRef}
             key={`${review.historical ? review.selected?.id : 'live'}:${previewSource === 'srcdoc' ? 'srcdoc' : 'direct'}`}
-            onLoad={() => { pdfDownload.notifyFrame(); annotations.notifyFrame(); }}
+            onLoad={() => {
+              pdfDownload.notifyFrame();
+              if (previewSource !== 'pending') annotations.notifyFrame();
+            }}
             // siteUrl 为空时必须给 undefined 而不是 ''：空串在 HTML 里是「相对当前文档」，
             // iframe 会把分享页自己再加载一遍。下面那块空态提示正是为这种站点准备的。
             src={previewSource === 'direct' && site.siteUrl ? site.siteUrl : undefined}

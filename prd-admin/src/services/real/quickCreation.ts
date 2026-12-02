@@ -182,7 +182,7 @@ export function retryAttachmentRead(attachmentId: string) {
 }
 
 /** 粘贴的长正文作为一份稿件附件保存，输入框只留给「要求」 */
-export function addTextAttachment(input: { name: string; text: string }) {
+export function addTextAttachment(input: { name?: string; text: string }) {
   return apiRequest<QcAttachment>(`${base}/attachments/text`, { method: 'POST', body: input });
 }
 

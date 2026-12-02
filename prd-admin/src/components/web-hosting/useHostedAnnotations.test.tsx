@@ -24,6 +24,27 @@ async function mount(dualColumn = false) {
 afterEach(async () => { if (root) await act(async () => root.unmount()); container?.remove(); });
 
 describe('hosted annotation bridge', () => {
+  it('starts the timeout after the iframe loads and restarts it on navigation', async () => {
+    vi.useFakeTimers();
+    try {
+      await mount();
+      const advance = (ms: number) => act(async () => { vi.advanceTimersByTime(ms); });
+      await advance(6000);
+      expect(annotations.connectionChecked).toBe(false);
+
+      await act(async () => annotations.notifyFrame());
+      await advance(4000);
+      await act(async () => annotations.notifyFrame());
+      await advance(1000);
+      expect(annotations.connectionChecked).toBe(false);
+
+      await advance(4000);
+      expect(annotations.connectionChecked).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('commits new scroll positions immediately and reconciles predicted wheel steps', async () => {
     await mount(true);
     const iframe = container.querySelector('iframe')!;

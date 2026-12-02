@@ -390,7 +390,7 @@ export function QuickCreationAgentPage() {
     if (pasted.length < PASTE_AS_DOC || adding || addingFiles.current) return;
     event.preventDefault();
     setAdding(true);
-    const res = await addTextAttachment({ name: '粘贴的正文.md', text: pasted });
+    const res = await addTextAttachment({ text: pasted });
     setAdding(false);
     if (res.success) { setAttachments(list => [...list, res.data]); toast.info('已作为稿件附件', `粘贴的 ${pasted.length.toLocaleString('zh-CN')} 字已放进附件，输入框留给要求`); }
     else { setAsk(value => value ? value + '\n' + pasted : pasted); toast.error('没能转成附件', `${res.error?.message || '请稍后重试'}，正文暂时留在输入框里`); }

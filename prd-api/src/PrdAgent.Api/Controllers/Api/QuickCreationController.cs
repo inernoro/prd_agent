@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using Markdig.Syntax;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Caching.Memory;
 using MongoDB.Driver;
@@ -40,6 +41,7 @@ public sealed partial class DesignArtifactsController
         await _db.UserPreferences.Find(row => row.UserId == userId).Project(row => row.QuickCreationVideoAspect)
             .FirstOrDefaultAsync(ct) == QuickCreationAspect.Portrait ? QuickCreationAspect.Portrait : QuickCreationAspect.Landscape;
 
+    private const string PastedManuscriptTitle = "粘贴的正文";
     private const string QuickCreationSampleName = "需求评审的三个习惯.md";
     private const string QuickCreationSample = """
         刚加入团队的同学，第一次参加需求评审时常常不知道该看什么。这份说明只讲三个习惯，养成之后，评审会快很多。
@@ -166,8 +168,16 @@ public sealed partial class DesignArtifactsController
         var content = request.Text ?? string.Empty;
         var error = GetQuickCreationTextError(content);
         if (error != null) return QuickCreationError(error);
-        return await SaveQuickCreationAttachmentAsync(TrimOptional(request.Name, 160) ?? "粘贴的正文.md",
-            "text/markdown", "doc", content, null, Encoding.UTF8.GetBytes(content), storage, ct);
+        var name = TrimOptional(request.Name, 160);
+        if (name == null || IsPastedManuscriptTitle(Path.GetFileNameWithoutExtension(name)))
+        {
+            var title = ReadPastedManuscriptTitle(content);
+            // The attachment filename also participates in safe workspace paths.
+            var safeName = title == null ? null : string.Concat(title.Select(c =>
+                char.IsControl(c) || "<>:\"/\\|?*".Contains(c) ? ' ' : c)).Trim(' ', '.');
+            name = (string.IsNullOrWhiteSpace(safeName) ? PastedManuscriptTitle : safeName) + ".md";
+        }
+        return await SaveQuickCreationAttachmentAsync(name, "text/markdown", "doc", content, null, Encoding.UTF8.GetBytes(content), storage, ct);
     }
 
     [HttpPost("/api/quick-creation/attachments/knowledge")]
@@ -445,7 +455,8 @@ public sealed partial class DesignArtifactsController
         {
             ArtifactType = film ? DesignArtifactTypes.CodeFilm : DesignArtifactTypes.WebPage,
             Instruction = instruction,
-            Title = brief?.SourceTitle ?? brief?.Title ?? source?.Title ?? request.Title ?? Path.GetFileNameWithoutExtension(byId[sourceIds[0]].FileName),
+            Title = ResolveQuickCreationTitle(byId[sourceIds[0]], film ? $"快速创作视频 · {template.Name}" : $"快速创作网页 · {template.Name}",
+                brief?.SourceTitle, brief?.Title, source?.Title, request.Title),
             AttachmentIds = sourceIds,
             DestinationTeamId = film ? null : request.DestinationTeamId,
         }, input, images, film ? null : QuickCreationCatalog.FreezeWebDirection(template));
@@ -1276,6 +1287,33 @@ public sealed partial class DesignArtifactsController
         chars = attachment.ExtractedText?.Length, error = attachment.QuickCreationReadError,
         excerpt = attachment.QuickCreationReadError == null ? attachment.ExtractedText : null,
     };
+
+    private static bool IsPastedManuscriptTitle(string? title) =>
+        string.Equals(title?.Trim(), PastedManuscriptTitle, StringComparison.Ordinal);
+
+    internal static string ResolveQuickCreationTitle(Attachment attachment, string fallback, params string?[] titles) =>
+        titles.FirstOrDefault(title => !string.IsNullOrWhiteSpace(title) && !IsPastedManuscriptTitle(title))
+        ?? ReadQuickCreationSourceTitle(attachment) ?? fallback;
+
+    private static string? ReadQuickCreationSourceTitle(Attachment attachment)
+    {
+        var name = Path.GetFileNameWithoutExtension(attachment.FileName);
+        return IsPastedManuscriptTitle(name) ? ReadPastedManuscriptTitle(attachment.ExtractedText) : name;
+    }
+
+    private static string? ReadPastedManuscriptTitle(string? content)
+    {
+        if (string.IsNullOrWhiteSpace(content)) return null;
+        var markdown = DocumentValidator.StripYamlFrontmatter(content.TrimStart('\uFEFF'));
+        var document = Markdig.Markdown.Parse(markdown);
+        // Only take a real leading heading. A later section or a prose sentence is not a work title.
+        if (document.FirstOrDefault() is not HeadingBlock heading) return null;
+        var line = markdown.AsSpan(heading.Span.Start);
+        var end = line.IndexOfAny('\r', '\n');
+        if (end >= 0) line = line[..end];
+        var title = TrimOptional(line.Trim().Trim('#').Trim().ToString(), 120);
+        return IsPastedManuscriptTitle(title) ? null : title;
+    }
 
     private static string DecodeQuickCreationText(byte[] bytes) => new UTF8Encoding(false, true).GetString(bytes).TrimStart('\uFEFF');
 

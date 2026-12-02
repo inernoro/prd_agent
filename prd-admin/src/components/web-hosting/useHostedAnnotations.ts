@@ -66,6 +66,7 @@ export function useHostedAnnotations(frameRef: RefObject<HTMLIFrameElement>, sit
   const [activeId, setActiveId] = useState<string | null>(null);
   const [missingIds, setMissingIds] = useState<string[]>([]);
   const [connectionChecked, setConnectionChecked] = useState(false);
+  const connectionTimeout = useRef<number>();
   const [anchorLocations, setAnchorLocations] = useState<Record<string, HostedAnnotationLocation>>({});
   const [readingId, setReadingId] = useState<string | null>(null);
   const [column, setColumn] = useState<{ right: number; paper?: string } | null>(null);
@@ -212,13 +213,19 @@ export function useHostedAnnotations(frameRef: RefObject<HTMLIFrameElement>, sit
     window.addEventListener('message', receive);
     initRef.current();
     const retry = window.setInterval(() => { if (!connected.current) initRef.current(); }, 800);
-    const timeout = window.setTimeout(() => setConnectionChecked(true), 5000);
-    return () => { window.removeEventListener('message', receive); window.clearInterval(retry); window.clearTimeout(timeout); };
+    return () => {
+      window.removeEventListener('message', receive);
+      window.clearInterval(retry);
+      window.clearTimeout(connectionTimeout.current);
+    };
   }, [frameRef, nonce, siteId, revealPreview, dualColumn]);
   useEffect(() => { initRef.current(); }, [enabled, displayMode, threads, activeId, draftAnchor, contentVersionKey, dualColumn, suggestSelection, penHues]);
   const notifyFrame = useCallback(() => {
     connected.current = false; documentScroll.current = null; lastDocumentScrollTop.current = null; wheelSequence.current = 0;
-    setDocumentScrollTop(null); setDocumentTopInset(0); setReady(false); initRef.current();
+    setDocumentScrollTop(null); setDocumentTopInset(0); setReady(false); setConnectionChecked(false);
+    window.clearTimeout(connectionTimeout.current);
+    connectionTimeout.current = window.setTimeout(() => setConnectionChecked(true), 5000);
+    initRef.current();
   }, []);
   const getDocumentScroll = useCallback(() => documentScroll.current, []);
   const scrollDocument = useCallback((delta: number) => {

@@ -588,10 +588,11 @@ for (const width of [390, 1440]) {
         const counts = [3, 0, 987654321, 0];
         const views = [8, 0, 987654321, 1];
         const cover = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="360" height="190"><rect width="360" height="190" fill="#e1e8ef"/></svg>');
+        const portraitCover = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="90" height="160"><rect width="90" height="160" fill="#e1e8ef"/></svg>');
         const sites = titles.map((title, i) => ({
           id: `layout-${i}`, title, sourceType: 'upload', cosPrefix: '', entryFile: 'index.html', siteUrl: '',
           files: Array.from({ length: i === 2 ? 103 : 1 }, (_, n) => ({ path: n ? `page-${n}.html` : 'index.html', cosKey: '', size: 1024, mimeType: 'text/html' })),
-          coverImageUrl: cover, totalSize: [349901, 242278, 591872, 45056][i], tags: ['产品', '验收', '网页', '第四个标签'], folderCanonicalName: '',
+          isCodeVideo: i === 1, coverImageUrl: i === 1 ? portraitCover : cover, totalSize: [349901, 242278, 591872, 45056][i], tags: ['产品', '验收', '网页', '第四个标签'], folderCanonicalName: '',
           ownerUserId: 'qa-layout-user', viewCount: views[i], visibility: 'private',
           description: i === 2 ? '用于检查长描述的底部统计是否和短描述对齐。'.repeat(5) : '测试描述',
           createdAt: date, updatedAt: date,
@@ -658,6 +659,11 @@ for (const width of [390, 1440]) {
         await manager.getByRole('button', { name: '取消', exact: true }).click();
         await page.mouse.move(0, 0);
         await expect(unlinkedCard.locator('.related-trigger')).toHaveCount(0);
+        const portrait = page.locator('[data-hosted-site-id="layout-1"] [data-site-card-thumbnail]');
+        await expect(portrait).toHaveAttribute('data-card-aspect', 'portrait');
+        expect(await portrait.evaluate(el => el.getBoundingClientRect().height)).toBe(({ small: 92, medium: 140, large: 190 })[size]);
+        const posterBounds = await portrait.locator('img').boundingBox();
+        expect(posterBounds!.width / posterBounds!.height).toBeCloseTo(9 / 16, 2);
         const metrics = await cards.evaluateAll(elements => elements.map(card => {
           const bounds = card.getBoundingClientRect();
           const stats = card.querySelector<HTMLElement>('[data-site-card-stats]')!;
@@ -711,6 +717,7 @@ for (const width of [390, 1440]) {
         await expect(page.getByLabel('已编辑 0 次', { exact: true })).toHaveCount(2);
         // 与 Demo 一样按自身内容定高，不为同行长描述或选中边框补空白；统计相对位置保持一致。
         expect(Math.max(...metrics.map(metric => metric.metaTop)) - Math.min(...metrics.map(metric => metric.metaTop))).toBeLessThan(1);
+        expect(Math.max(...metrics.map(metric => metric.cardHeight)) - Math.min(...metrics.map(metric => metric.cardHeight))).toBeLessThan(1);
         const shortTitle = cards.filter({ hasText: '活动指南' });
         await shortTitle.scrollIntoViewIfNeeded();
         const rightGap = await shortTitle.evaluate(card => card.getBoundingClientRect().right - card.querySelector('[aria-label="新创建，尚未打开"]')!.getBoundingClientRect().right);
