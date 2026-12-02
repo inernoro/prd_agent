@@ -717,7 +717,10 @@ for (const width of [390, 1440]) {
         await expect(page.getByLabel('已编辑 0 次', { exact: true })).toHaveCount(2);
         // 与 Demo 一样按自身内容定高，不为同行长描述或选中边框补空白；统计相对位置保持一致。
         expect(Math.max(...metrics.map(metric => metric.metaTop)) - Math.min(...metrics.map(metric => metric.metaTop))).toBeLessThan(1);
-        expect(Math.max(...metrics.map(metric => metric.cardHeight)) - Math.min(...metrics.map(metric => metric.cardHeight))).toBeLessThan(1);
+        // Compare cards with the same description. Large cards still honor the body content height.
+        const portraitCardHeight = await page.locator('[data-hosted-site-id="layout-1"]').evaluate(el => el.getBoundingClientRect().height);
+        const standardCardHeight = await unlinkedCard.evaluate(el => el.getBoundingClientRect().height);
+        expect(Math.abs(portraitCardHeight - standardCardHeight)).toBeLessThan(1);
         const shortTitle = cards.filter({ hasText: '活动指南' });
         await shortTitle.scrollIntoViewIfNeeded();
         const rightGap = await shortTitle.evaluate(card => card.getBoundingClientRect().right - card.querySelector('[aria-label="新创建，尚未打开"]')!.getBoundingClientRect().right);
