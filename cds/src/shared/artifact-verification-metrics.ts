@@ -28,6 +28,7 @@ export interface ArtifactVerificationEventDetails extends Partial<ArtifactVerifi
   executorId: string;
   retry: boolean;
   requiredProfiles: number;
+  checkpointedProfiles?: number;
   executionMs: number;
   elapsedSinceAcceptedMs: number;
   outcome: 'ready' | 'waiting' | 'interrupted';

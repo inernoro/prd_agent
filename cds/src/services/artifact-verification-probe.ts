@@ -71,8 +71,10 @@ export class ArtifactVerificationAttempt {
     const probe = this.executorId === 'local' ? this.snapshot() : this.executorProbe;
     const outcome = result?.state || 'interrupted';
     const executionMs = Math.round(performance.now() - this.startedAt);
+    const checkpointedProfiles = result ? new Set(result.artifacts.flatMap(artifact => artifact.profileIds)).size : undefined;
     const details: ArtifactVerificationEventDetails = {
       ...probe, runId: run.id, executorId: this.executorId, retry: this.retry, requiredProfiles: this.requiredProfiles,
+      checkpointedProfiles,
       signals: [...new Set([...(probe?.signals ?? []), ...(this.local.signals ?? [])])],
       outcome, executionMs, elapsedSinceAcceptedMs: Math.max(0, Date.now() - Date.parse(run.startedAt)),
       reason: result?.reason && ARTIFACT_WAIT_REASONS.includes(result.reason) ? result.reason : undefined,
@@ -80,7 +82,8 @@ export class ArtifactVerificationAttempt {
     const level = result?.reason === 'verification-unavailable' ? 'warn' : 'info';
     const profileId = result?.profileIds?.[0];
     const counts = probe ? ` · 拉取请求 ${probe.pullRequests} · 复用 ${probe.reusedImages}` : '';
-    const message = `镜像核验${outcome === 'ready' ? '通过' : outcome === 'waiting' ? '等待重试' : '中断'} · ${executionMs} 毫秒 · 执行器 ${this.executorId}${profileId ? ` · 服务 ${profileId}` : ''}${counts}`;
+    const progress = checkpointedProfiles === undefined ? '' : ` · 累计已核验 ${checkpointedProfiles}/${this.requiredProfiles}`;
+    const message = `镜像核验${outcome === 'ready' ? '通过' : outcome === 'waiting' ? '等待重试' : '中断'} · ${executionMs} 毫秒 · 执行器 ${this.executorId}${profileId ? ` · 服务 ${profileId}` : ''}${progress}${counts}`;
     try {
       sink?.record({
         category: 'system', severity: level,

@@ -60,7 +60,8 @@ export function refreshArtifactWaiters(options: {
         const result = options.inspect
           ? await options.inspect(item.pending, item.input, branch, assertCurrent)
           : await options.containerService.inspectDeploymentArtifacts(profiles, previous.targetCommitSha, assertCurrent,
-            { retry: previous.checkedAt ? { profileId: previous.profileIds?.[0] } : undefined });
+            { retry: previous.checkedAt ? { profileId: previous.profileIds?.[0] } : undefined,
+              previousArtifacts: previous.executorId === 'local' ? previous.artifacts : undefined });
         assertCurrent();
         if (coordinator.updateArtifactWaiter(item.pending, result)) options.onChecked?.(item.pending, previous, result);
       } catch {

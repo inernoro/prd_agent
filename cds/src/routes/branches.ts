@@ -47,6 +47,7 @@ import { admittedArtifactProfile, artifactInspectionContext, verifyArtifactAdmis
 import { ArtifactVerificationAttempt, artifactVerificationMonitorEnabled } from '../services/artifact-verification-probe.js';
 import { resolveArtifactCommitIdentity } from '../services/artifact-commit-identity.js';
 import { refreshArtifactWaiters, registerArtifactWaitRefresher, requestArtifactWaitRefresh } from '../services/artifact-admission-wait.js';
+import { ARTIFACT_STALL_FAILURE, ARTIFACT_STALL_STOP_MS, artifactVerificationStalledSince, isArtifactVerifierWait } from '../services/artifact-verification-stall.js';
 import { diagnoseCiImage, mapArtifactProducer } from '../services/ci-image-diagnosis.js';
 import { ContainerStopUnconfirmedError, resolveEffectiveProfile, resolveDeployReadinessFloorSeconds, applyDeployReadinessFloor } from '../services/container.js';
 import { dockerRuntimeResourceFlags } from '../services/runtime-resource-limits.js';
@@ -3210,7 +3211,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
     const executor = profileId ? null : resolveDeployTarget(entry, explicitTarget);
     measurement?.onExecutor(executor?.id || 'local', profiles.filter(profile => profile.prebuiltImage && !profile.managedBuild && !profile.localArtifact).length);
     if (!executor) return { ...await containerService.inspectDeploymentArtifacts(profiles, target, assertOwner,
-      { ...context, retry }), executorId: 'local' };
+      { ...context, retry, previousArtifacts: input.artifactAdmission?.executorId === 'local' ? input.artifactAdmission.artifacts : [] }), executorId: 'local' };
     assertCurrent();
     const response = await fetch(`http://${executor.host}:${executor.port}/exec/artifact-preflight`, {
       method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Executor-Token': config.executorToken || '' },
@@ -3244,7 +3245,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
       return { state: 'waiting', targetCommitSha: target, checkedAt: new Date().toISOString(),
         reason: 'verification-unavailable', artifacts: [], executorId: executor.id };
     }
-    return { ...result, executorId: executor.id };
+    return { ...result, artifacts: result.state === 'ready' ? result.artifacts : [], executorId: executor.id };
   }
 
   if (branchOperationCoordinator) registerArtifactWaitRefresher(branchOperationCoordinator, async () => {
@@ -3258,8 +3259,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
           result = await inspectArtifactInput(entry, input, pending.request.profileId, assertCurrent, undefined, measurement)
             .catch((): ArtifactAdmission => {
               assertCurrent();
-              return { state: 'waiting', targetCommitSha: input.artifactAdmission!.targetCommitSha,
-                checkedAt: new Date().toISOString(), reason: 'verification-unavailable', artifacts: [] };
+              return { ...input.artifactAdmission!, state: 'waiting', checkedAt: new Date().toISOString(), reason: 'verification-unavailable' };
             });
         } finally {
           if (monitoredRun && measurement) {
@@ -3277,6 +3277,20 @@ export function createBranchRouter(deps: RouterDeps): Router {
         if (result.state !== 'waiting' || !deploymentRunService) return result;
         const run = deploymentRunService.getForOperation(pending.operationId, pending.generation);
         if (!run || run.status !== 'queued' || run.commitSha?.toLowerCase() !== result.targetCommitSha) return result;
+        assertCurrent();
+        await deploymentRunService.checkpointArtifactWait(run, result).catch(() => {
+          try { deploymentRunService.append(run.id, { phase: 'artifact-check', status: 'queued', level: 'warn',
+            message: '镜像核验进度保存失败，重启后可能需要重新核验' }); } catch { /* The owner may have changed. */ }
+        });
+        assertCurrent();
+        const stalledSince = artifactVerificationStalledSince(run);
+        const previousRoles = new Set(input.artifactAdmission!.artifacts.flatMap(artifact => artifact.profileIds));
+        const advanced = result.artifacts.some(artifact => artifact.profileIds.some(profileId => !previousRoles.has(profileId)));
+        if (!advanced && isArtifactVerifierWait(result.reason) && stalledSince !== undefined && Date.now() - stalledSince >= ARTIFACT_STALL_STOP_MS) {
+          await finishWait(ARTIFACT_STALL_FAILURE, 'cds', '执行器镜像核验持续无进展，已结束本次部署等待',
+            '在系统事件查看最后卡住的服务、宿主预留、拉取回执和各阶段耗时。', []);
+          return result;
+        }
         const project = stateService.getProject(run.projectId);
         const repository = project?.githubRepoFullName || '';
         const installationId = entry.githubInstallationId || project?.githubInstallationId;
@@ -3318,7 +3332,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
         }
         return result;
 
-        async function finishWait(code: string, owner: 'external' | 'unknown', summary: string,
+        async function finishWait(code: string, owner: 'external' | 'unknown' | 'cds', summary: string,
           suggestedAction: string, evidenceRefs: string[]): Promise<void> {
           assertCurrent();
           if (!run || run.status !== 'queued') return;
@@ -3330,7 +3344,9 @@ export function createBranchRouter(deps: RouterDeps): Router {
         }
       },
       onChecked: (pending, previous, result) => {
+        const verifiedProfileIds = result.artifacts.flatMap(artifact => artifact.profileIds);
         if (previous.state === result.state && previous.reason === result.reason
+          && previous.artifacts.flatMap(artifact => artifact.profileIds).join(',') === verifiedProfileIds.join(',')
           && previous.profileIds?.join(',') === result.profileIds?.join(',')) return;
         const run = deploymentRunService?.getForOperation(pending.operationId, pending.generation);
         if (!run || run.status !== 'queued') return;
@@ -3348,7 +3364,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
         deploymentRunService!.append(run.id, { phase, status: 'queued', level: 'info',
           message: result.state === 'ready' ? '全部必需产物核验通过，等待部署资格与执行槽'
             : messages[result.reason!] || '产物核验暂不可用，等待重试；旧服务继续保留',
-          detail: { reason: result.reason, profileIds: result.profileIds, targetCommitSha: result.targetCommitSha } });
+          detail: { reason: result.reason, profileIds: result.profileIds, verifiedProfileIds, targetCommitSha: result.targetCommitSha } });
       } });
     for (const pending of ready) dispatchPendingWebhookDeploy(pending);
   });

@@ -5283,6 +5283,33 @@ describe('Branch Routes', () => {
       } finally { github.mockRestore(); }
     });
 
+    it('执行器持续核验失败时结束原等待，保留现有服务', async () => {
+      const target = 'b'.repeat(40);
+      const id = 'artifact-verifier-stalled';
+      const image = `ghcr.io/owned/api:sha-${target}`;
+      await request(server, 'POST', '/api/build-profiles', { id: 'api', name: 'API', dockerImage: image,
+        workDir: '.', command: '', containerPort: 3000, prebuiltImage: true });
+      stateService.addBranch({ id, projectId: 'default', branch: 'feature/artifact-verifier-stalled',
+        worktreePath: path.join(tmpDir, 'worktrees', id), status: 'running', createdAt: new Date().toISOString(),
+        services: { api: { profileId: 'api', containerName: 'old-api', hostPort: 10031, status: 'running' } } });
+      mock.addResponsePatternFirst(/docker info/, () => ({ stdout: JSON.stringify({ Architecture: 'x86_64', OSType: 'linux' }), stderr: '', exitCode: 0 }));
+      mock.addResponsePatternFirst(/docker pull /, () => ({ stdout: '', stderr: 'daemon did not respond', exitCode: 1 }));
+      const wallTime = Date.now();
+      // Acceptance timestamps are wall-clock dates; advance the watchdog's age without sleeping.
+      const clock = vi.spyOn(Date, 'now').mockReturnValue(wallTime + 16 * 60_000);
+      try {
+        const response = await request(server, 'POST', `/api/branches/${id}/deploy`, { commitSha: target });
+        const { requestArtifactWaitRefresh } = await import('../../src/services/artifact-admission-wait.js');
+        await requestArtifactWaitRefresh(branchOperationCoordinator);
+        expect(response.status).toBe(200);
+        const run = deploymentRunService.get(String(response.headers['x-cds-deployment-run-id']))!;
+        expect(run).toMatchObject({ status: 'failed', failure: { code: 'deployment.artifact_verification_stalled', owner: 'cds' } });
+        expect(branchOperationCoordinator.getArtifactWaiters()).toEqual([]);
+        expect(stateService.getBranch(id)?.services.api).toMatchObject({ containerName: 'old-api', status: 'running' });
+        expect(mock.commands.some(command => isAppLaunchCommand(command))).toBe(false);
+      } finally { clock.mockRestore(); }
+    });
+
     it.each(['0', '1'])('最后一个必需产物缺失时保留旧入口与原等待，监控开关=%s', async (monitor) => {
       vi.stubEnv('CDS_ARTIFACT_VERIFICATION_MONITOR', monitor);
       const target = 'b'.repeat(40); const imageId = `sha256:${'c'.repeat(64)}`;

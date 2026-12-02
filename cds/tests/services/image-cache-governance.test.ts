@@ -164,6 +164,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
  def do_GET(self):
   value={
    '/info':{'ID':'owned-daemon','DockerRootDir':${JSON.stringify(f.root)}},
+   '/images/json?all=1&digests=1':[{'Id':${JSON.stringify(id)},'Created':1790812800,'Size':65536,'RepoDigests':[${JSON.stringify(digest)}]}],
    '/images/json?all=1&digests=1&manifests=1':[{'Id':${JSON.stringify(id)},'Created':1790812800,'Size':65536,'RepoDigests':[${JSON.stringify(digest)}],
     'Manifests':[{'Kind':'image','Available':True,'Size':{'Content':1024,'Total':65536}}]}],
    '/containers/json?all=1':[{'Id':'stopped','ImageID':${JSON.stringify(id)},'Names':['/stopped'],'State':'exited'}],
@@ -181,7 +182,7 @@ with socketserver.UnixStreamServer(${JSON.stringify(socket)},Handler) as server:
       expect(report.held[0]).toMatchObject({ identity: id, reason: 'running-or-stopped-container-reference' });
       expect(fs.readFileSync(f.calls, 'utf8')).not.toContain('inspect');
       const host = 'unix://' + socket;
-      const peakBytes = 8 * 1024 ** 2;
+      const peakBytes = 128 * 1024 ** 2;
       const diskReserveBytes = report.filesystem.availableBefore - peakBytes * 3 / 2;
       const dynamic = { budgetBytes: 1, peakBytes, diskReserveBytes };
       const image = 'registry.example/test:new';
@@ -320,6 +321,25 @@ with socketserver.UnixStreamServer(${JSON.stringify(socket)},Handler) as server:
     expect(f.request({action:'execute-pull',token:pin.token,image,pullTimeoutMs:1_000})).toEqual({outcome:'missing',recorded:true});
     expect(f.request({action:'settle-pulls'}).settled).toMatchObject([{outcome:'missing',source:'scheduled'}]);
     expect(f.request({}).pullReservations).toEqual([]);
+  });
+  it('bypasses inventory briefly only for an exact, locally absent tag with a conclusive missing receipt', () => {
+    const f = fixture(), revision = 'e'.repeat(40);
+    const image = `registry.example/test:sha-${revision}`;
+    const prepare = { action: 'prepare', image, forceNew: true, nativePull: true, peakBytes: 1024, reuseVerifiedRevision: revision };
+    const pin = f.request(prepare);
+    f.values.pullError = 'manifest unknown'; f.save();
+    f.request({ action: 'execute-pull', token: pin.token, image, pullTimeoutMs: 1_000 });
+    const { settled } = f.request({ action: 'settle-pulls' });
+    expect(settled).toMatchObject([{ outcome: 'missing', observation: 'absent' }]);
+    const firstStartedAt = settled[0].startedAt;
+    const callsBefore = fs.readFileSync(f.calls, 'utf8').trim().split('\n').length;
+    expect(f.request({ ...prepare, nowMs: firstStartedAt + 30_000 })).toEqual({ knownMissing: true });
+    const retryCommands = fs.readFileSync(f.calls, 'utf8').trim().split('\n').slice(callsBefore).map(line => JSON.parse(line));
+    expect(retryCommands).toEqual([['info', '--format', '{{json .}}'], ['image', 'inspect', image]]);
+    expect(f.request({ ...prepare, instanceId: 'other-master', nowMs: firstStartedAt + 30_000 }).token).toBeTruthy();
+    expect(f.request({ ...prepare, nowMs: firstStartedAt + 120_000 }).token).toBeTruthy();
+    f.values.images = [f.image([image])]; f.save();
+    expect(f.request({ ...prepare, nowMs: firstStartedAt + 30_000 })).toMatchObject({ token: expect.any(String), alreadyPresent: true });
   });
   it('retains incomplete, changed, malformed and legacy pull reservations', () => {
     const f=fixture(), image='registry.example/test:old';

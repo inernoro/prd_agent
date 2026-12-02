@@ -88,7 +88,7 @@ it('流恢复的200不抵消原上游失败，声明六小时常设监控且未�
 });
 
 describe('协议一致性：自检文档喂给 CDS 自己的解析器', () => {
-  it('14 条监控一条不落、零拒收，且全部落在 production', async () => {
+  it('15 条监控一条不落、零拒收，且全部落在 production', async () => {
     const doc = await buildSelfCheck(healthyDeps());
     const { monitors, rejected } = discoverMonitors(doc, URL_);
     expect(rejected).toEqual([]);
@@ -99,6 +99,7 @@ describe('协议一致性：自检文档喂给 CDS 自己的解析器', () => {
       'api.widget-stream-failures-6h',
       'build.oldest-wait-minutes',
       'build.queue-waiting',
+      'deploy.artifact-verification-stalled',
       'deploy.failure-rate-24h',
       'deploy.stuck',
       'host.disk-used-percent',
@@ -110,8 +111,34 @@ describe('协议一致性：自检文档喂给 CDS 自己的解析器', () => {
     ]);
     for (const m of monitors) {
       expect(m.environment, m.componentId).toBe('production');
-      expect(m.intervalSeconds, m.componentId).toBe(m.componentId === 'api.widget-stream-failures-6h' ? 21600 : 300);
+      const intervals: Record<string, number> = { 'api.widget-stream-failures-6h': 21600, 'deploy.artifact-verification-stalled': 60 };
+      expect(m.intervalSeconds, m.componentId).toBe(intervals[m.componentId] ?? 300);
     }
+  });
+
+  it('镜像核验重试和心跳不能掩盖停滞，新核验进度与已知等待 CI 分开识别', async () => {
+    const startedAt = new Date(NOW - 12 * 60_000).toISOString();
+    const event = (seq: number, minutesAgo: number, reason: string, verifiedProfileIds?: string[]) => ({
+      seq, at: new Date(NOW - minutesAgo * 60_000).toISOString(), phase: 'artifact-wait',
+      level: 'info' as const, status: 'queued', message: '镜像核验等待', detail: { reason, verifiedProfileIds },
+    });
+    const run = (events: ReturnType<typeof event>[]) => ({
+      status: 'queued', phase: 'artifact-wait', startedAt, heartbeatAt: new Date(NOW).toISOString(), events,
+    });
+    const doc = await buildSelfCheck(healthyDeps({ deploymentRuns: () => [
+      run([event(1, 11, 'verification-unavailable'), event(2, 1, 'cache-budget')]),
+      run([event(1, 10, 'verification-unavailable'), event(2, 4, 'verification-unavailable', ['api'])]),
+      run([event(1, 10, 'missing')]),
+      run([event(1, 10, 'missing'), event(2, 2, 'verification-unavailable')]),
+    ] }));
+    expect(doc.checks['deploy.artifact-verification-stalled']).toMatchObject({
+      status: 'fail', observedValue: 1, 'cds:monitor': { severity: 'P1', intervalSeconds: 60, failuresToAlarm: 1 },
+    });
+    const parsed = discoverMonitors(doc, URL_);
+    expect(parsed.rejected).toEqual([]);
+    expect(parsed.monitors.find(m => m.componentId === 'deploy.artifact-verification-stalled')).toMatchObject({
+      severity: 'P1', intervalSeconds: 60, failuresToAlarm: 1,
+    });
   });
 
   it('被动观测的每一条，其样本 componentId 都真实存在于同一份文档里', async () => {
