@@ -1,6 +1,6 @@
 ---
 name: video-check
-version: 0.1.0
+version: 0.2.0
 description: 用真实浏览器操作录制简短验收视频，按明确时间区间剪掉等待，通过 create-visual-test-to-kb 归档并验证播放。触发词：/video-check、视频验收、实走录屏。
 ---
 
@@ -15,6 +15,8 @@ description: 用真实浏览器操作录制简短验收视频，按明确时间�
 1. 读取 [create-visual-test-to-kb](../create-visual-test-to-kb/SKILL.md)，按其要求选择用例、截图和报告档位。
 2. 用既有 `harness.mjs` 的 `launch(cfg, { recordVideoDir, storageState })` 或 `createMobileContext(browser, cfg, { recordVideoDir, storageState })` 录制。先在未录制的会话登录，从 `ctx.storageState()` 获取内存登录态，再传给录制会话。按用户真实入口操作，保留关键点击、结果、报错和影响结论的加载状态。结束时用 `finalizeVideo(page, ctx, outDir, 'walkthrough')` 保存录屏。录屏、剪好的文件和验收产物写到仓库外。
 3. 有重复等待时，用播放器确认需要保留的区间，再拼成一个无声 MP4。视频中的剪辑与验收实际操作顺序应一致。计时本身属于验收断言时，保留完整区间并按实际耗时下结论。
+
+录制会话自动显示真实指针。桌面通过 `clickWithPointer(page, locator)` 操作自定义控件，导航和分步截图可直接用 `gotoByClick` 与 `stepClick`。光标箭头跟随鼠标，青色短轨迹记录实际移动，黄色圈显示实际按下的位置。手机只显示真实触点。回看至少一次移动和点击，确认箭头尖端、黄圈中心和控件响应一致。
 
 ```bash
 python3 .claude/skills/video-check/scripts/prepare_video.py \

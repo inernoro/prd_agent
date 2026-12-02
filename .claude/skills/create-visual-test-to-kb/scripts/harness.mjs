@@ -9,6 +9,8 @@
 
 import { createRequire } from 'module';
 import { loadPlaywright } from './playwright-runtime.mjs';
+import { clickWithPointer, installRecordingPointer } from './recording-pointer.mjs';
+export { clickWithPointer };
 const require = createRequire(import.meta.url);
 let playwrightRuntime;
 function getPlaywrightRuntime() {
@@ -65,6 +67,7 @@ export async function launch(cfg, opts = {}) {
     ctxOpts.recordVideo = { dir: videoDir, size: { width: vp.width, height: vp.height } };
   }
   const ctx = await browser.newContext(ctxOpts);
+  if (videoDir) await installRecordingPointer(ctx, { touch: Boolean(opts.isMobile) });
   const page = await ctx.newPage();
   pageEnvironments.set(page, {
     configuredMobile: Boolean(opts.isMobile),
@@ -102,6 +105,7 @@ export async function createMobileContext(browser, cfg, opts = {}) {
     ctxOpts.recordVideo = { dir: videoDir, size: { width: viewport.width, height: viewport.height } };
   }
   const ctx = await browser.newContext(ctxOpts);
+  if (videoDir) await installRecordingPointer(ctx, { touch: true });
   const page = await ctx.newPage();
   pageEnvironments.set(page, {
     configuredMobile: true,
@@ -140,7 +144,7 @@ export async function gotoByClick(page, navText, { timeout = 8000 } = {}) {
   const loc = page.locator(sel).first();
   try {
     await loc.waitFor({ state: 'visible', timeout });
-    await loc.click({ timeout });
+    await clickWithPointer(page, loc, { timeout });
     await page.waitForTimeout(2000);
     return { found: true, navText };
   } catch {
@@ -151,7 +155,7 @@ export async function gotoByClick(page, navText, { timeout = 8000 } = {}) {
       try {
         const byText = page.getByText(navText, opt).first();
         await byText.waitFor({ state: 'visible', timeout: Math.min(timeout, 4000) });
-        await byText.click({ timeout });
+        await clickWithPointer(page, byText, { timeout });
         await page.waitForTimeout(2000);
         return { found: true, navText, via: `getByText(${opt.exact ? 'exact' : 'loose'})` };
       } catch { /* 试下一种匹配 */ }
@@ -164,7 +168,7 @@ export async function click(page, text, { timeout = 8000 } = {}) {
   const loc = page.locator(`button:has-text("${text}"), a:has-text("${text}"), [role=button]:has-text("${text}"), [role=tab]:has-text("${text}")`).first();
   try {
     await loc.waitFor({ state: 'visible', timeout });
-    await loc.click({ timeout });
+    await clickWithPointer(page, loc, { timeout });
     await page.waitForTimeout(1500);
     return { ok: true, text };
   } catch (e) {
@@ -582,12 +586,13 @@ export async function shot(page, outDir, name, caption, opts = {}) {
   assertOutsideRepo(outDir, '截图输出目录');
   require('fs').mkdirSync(outDir, { recursive: true });
   const path = `${outDir}/${name}.png`;
+  const screenshotOpts = { path, fullPage, style: 'canvas[data-recording-pointer]{visibility:hidden!important}' };
 
   // 1) 等就绪
   if (!skipReady) await waitForReady(page, { customLoaderSelectors });
 
   // 2) 第一次截图
-  await page.screenshot({ path, fullPage });
+  await page.screenshot(screenshotOpts);
 
   // 3) 校验
   let warnings = await validateShot(page, path, expectText, allowBlockingOverlay);
@@ -597,7 +602,7 @@ export async function shot(page, outDir, name, caption, opts = {}) {
     console.log(`  ! ${name} 首次截图有问题：${warnings.join(' | ')} —— 等 2.5s 后重试`);
     await page.waitForTimeout(2500);
     if (!skipReady) await waitForReady(page, { timeout: 8000, customLoaderSelectors });
-    await page.screenshot({ path, fullPage });
+    await page.screenshot(screenshotOpts);
     warnings = await validateShot(page, path, expectText, allowBlockingOverlay);
   }
 
@@ -834,7 +839,7 @@ export async function stepClick(page, outDir, stepNo, locator, name, caption, { 
   await box(page, locator, stepNo, { shape, color });
   await shot(page, outDir, name, `步骤 ${stepNo} · ${caption}`, { expectText });
   await clearBoxes(page);
-  await locator.first().click({ timeout }).catch((e) => console.log('  stepClick 点击失败', name, e.message));
+  await clickWithPointer(page, locator.first(), { timeout }).catch((e) => console.log('  stepClick 点击失败', name, e.message));
   await page.waitForTimeout(1800);
 }
 
