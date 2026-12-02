@@ -2,3 +2,12 @@
 html[data-agent-build-run] .agent-build-hud {
   display: none;
 }
+
+/* CDS 在外层页面仍显示部署信息，内嵌画布只呈现视频进度界面。 */
+body:has([data-cursor-swarm-canvas]) > [data-cds-widget-root] {
+  display: none;
+}
+
+body:has([data-cursor-swarm-canvas]) {
+  background: var(--panel-solid);
+}

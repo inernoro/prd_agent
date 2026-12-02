@@ -19,11 +19,12 @@ const template: QcTemplate = {
 const sampleRun: QcRun = {
   id: 'cursor-swarm-example', kind: 'video', title: '架构决策记录', templateId: template.id,
   status: 'running', aspect: 'portrait', ask: '', attachments: [], elapsedSec: 67, remainSec: 94,
+  expectedCompleteAt: new Date(Date.now() + 94_000).toISOString(),
   targetDurationSec: 60, createdAt: '', updatedAt: '', publish: { status: 'none' },
   stages: [
-    { key: 'prepare', label: '准备稿件', status: 'done' },
-    { key: 'drawing', label: '绘制分镜', status: 'running', progress: 54 },
-    { key: 'voicing', label: '配音', status: 'pending' },
+    { key: 'preparing-workspace', label: '准备稿件', status: 'done' },
+    { key: 'scene', label: '绘制分镜', status: 'running', progress: 54 },
+    { key: 'voice', label: '配音', status: 'pending' },
   ],
   scenes: [
     { index: 1, title: '为什么要留下一份决策记录', status: 'ready', frameScene: 1 },

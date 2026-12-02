@@ -7,7 +7,7 @@ import { createQuickCreationRun, getQuickCreationSourceDefaults, listQuickCreati
 import { cn } from '@/lib/cn';
 import { AspectOptions, DurationOptions, TrialToggle } from './Duration';
 import { defaultNarration, NarrationSettings } from './NarrationSettings';
-import { CompactStyleBrowser } from './StyleLibrary';
+import { CompactStyleBrowser, useStyleFilter } from './StyleLibrary';
 import type { DurationChoice, QcAspect, QcSourceDefaults, QcSourceIdentity, QcSourceVideoJob, QcNarrationOptions, QcNarrationChoice, QcTemplate, QcTemplateCategory } from './types';
 import './quickCreation.css';
 
@@ -112,6 +112,7 @@ export function QuickVideoLauncher({ source, onClose, onStarted }: {
     return () => controller.abort();
   }, [voiceReload]);
 
+  const styleFilter = useStyleFilter(catalog?.items ?? [], catalog?.categories ?? []);
   const selectedStyle = catalog?.items.find(item => item.id === template)
     ?? defaults?.styles.find(item => item.templateId === template);
 
@@ -157,7 +158,7 @@ export function QuickVideoLauncher({ source, onClose, onStarted }: {
           </button>)}
         </div>
         {showCatalog && (catalog ? <div className="flex h-64 min-h-0 flex-col rounded-xl border border-token-subtle p-2">
-          <CompactStyleBrowser templates={catalog.items} categories={catalog.categories} selectedId={template}
+          <CompactStyleBrowser filter={styleFilter} templates={catalog.items} categories={catalog.categories} selectedId={template}
             searchId="qc-source-style-search" onSelect={id => { setTemplate(id); setShowCatalog(false); }} />
         </div> : catalogError ? <p role="alert" className="flex items-center gap-2 text-xs text-token-secondary">
           全部风格暂时没读到。<Button type="button" variant="ghost" size="sm"
@@ -176,7 +177,7 @@ export function QuickVideoLauncher({ source, onClose, onStarted }: {
             {narrationOptions === null ? '当前没有可选音色' : '正在读取配音选项'}
           </p>}
         <TrialToggle on={trial} onChange={setTrialOverride} estimate={duration === 'auto' ? defaults.estimate : undefined} />
-      </> : !error && <p role="status" className="flex items-center gap-2 text-sm"><MapSpinner size={16} />正在读取来源正文</p>}
+      </> : !error && <div role="status" className="flex items-center gap-2 text-sm"><MapSpinner size={16} />正在读取来源正文</div>}
       {error && <div role="alert" className="flex items-center gap-2 text-sm text-token-secondary">{error}
         <Button variant="ghost" size="sm" disabled={busy} onClick={() => { setError(''); setDefaults(undefined); setReload(value => value + 1); }}>重新读取来源</Button>
       </div>}

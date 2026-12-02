@@ -15,7 +15,7 @@ import { formatClock } from './format';
 
 const ALL = 'all';
 
-function useStyleFilter(templates: QcTemplate[], categories: QcTemplateCategory[]) {
+export function useStyleFilter(templates: QcTemplate[], categories: QcTemplateCategory[]) {
   const [category, setCategory] = useState<string>(ALL);
   const [query, setQuery] = useState('');
   const catName = useMemo(() => new Map(categories.map(c => [c.id, c.name])), [categories]);
@@ -66,14 +66,14 @@ function CategoryRow({ categories, counts, total, value, onChange }: {
   );
 }
 
-export function CompactStyleBrowser({ templates, categories, selectedId, onSelect, searchId }: {
+export function CompactStyleBrowser({ filter: f, templates, categories, selectedId, onSelect, searchId }: {
+  filter: ReturnType<typeof useStyleFilter>;
   templates: QcTemplate[];
   categories: QcTemplateCategory[];
   selectedId?: string;
   onSelect: (id: string) => void;
   searchId: string;
 }) {
-  const f = useStyleFilter(templates, categories);
   return <div className="flex min-h-0 flex-1 flex-col">
     <div className="flex items-center gap-1.5"><SearchBox id={searchId} value={f.query} onChange={f.setQuery} /></div>
     <div className="mt-2"><CategoryRow categories={categories} counts={f.counts} total={templates.length} value={f.category} onChange={f.setCategory} /></div>
@@ -110,6 +110,7 @@ export function StylePickerChip({ templates, categories, selected, onSelect, onB
   durationControl?: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
+  const filter = useStyleFilter(templates, categories);
   return (
     <Popover.Root open={open} onOpenChange={setOpen}>
       <Popover.Trigger asChild>
@@ -130,7 +131,7 @@ export function StylePickerChip({ templates, categories, selected, onSelect, onB
           </div>
           {outputControl && <div className="pb-2">{outputControl}</div>}
           {durationControl && <div className="mb-2 border-b border-token-subtle pb-2">{durationControl}</div>}
-          <CompactStyleBrowser templates={templates} categories={categories} selectedId={selected?.id} searchId="qc-style-search-pop"
+          <CompactStyleBrowser filter={filter} templates={templates} categories={categories} selectedId={selected?.id} searchId="qc-style-search-pop"
             onSelect={id => { onSelect(id); setOpen(false); }} />
           <button type="button" onClick={() => { setOpen(false); onBrowse(); }}
             className="mt-2 inline-flex h-8 items-center justify-center gap-1.5 rounded-lg border-t border-token-subtle pt-1 text-[12px] text-token-secondary hover:text-token-primary max-md:h-11">
