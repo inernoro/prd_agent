@@ -96,7 +96,7 @@ export const lifecycle: Stage[] = [
     result: { title: 'DSN-0043 · V1', badge: '私有', lines: ['目标 6 条 · 验收项 24 条', '交接清单.md 已生成'] },
     done: ['设计库出现这份稿件', '门禁通过，验收计划与覆盖已校验', '交接清单按目标生成'], ifNot: '门禁不过不发布，按规则编号修完再发', where: '设计' },
   { key: 'build', stage: '实现', icon: Code2, who: '实现方', say: prompts.build,
-    steps: ['有权评审人定实施基线或锁定升级目标', '实现方逐条回复固定版本的验收项，检查并应用源码差异', '用演示数据模式自测'],
+    steps: ['确认要实施的稿件版本', '实现方逐条回复固定版本的验收项，检查并应用源码差异', '用演示数据模式自测'],
     result: { title: '交接回复', badge: '24/24', lines: ['接受 23 · 说明理由 1', '提交 a1b2c3 已部署到预览'] },
     done: ['每个验收项都有回复', '偏离源码差异的文件写了理由'], ifNot: '先请评审人锁定版本，再开始实现。没回复的编号视为没有接受', where: '设计 · 交付 · 反馈' },
   { key: 'accept', stage: '验收', icon: ClipboardCheck, who: '实现方跑，设计方复核', say: prompts.accept,
