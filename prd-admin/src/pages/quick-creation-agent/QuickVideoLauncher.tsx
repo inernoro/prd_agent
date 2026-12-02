@@ -6,7 +6,7 @@ import { MapSpinner } from '@/components/ui/VideoLoader';
 import { createQuickCreationRun, getQuickCreationSourceDefaults, listQuickCreationSourceJobs, listQuickCreationTemplates, getQuickCreationNarration } from '@/services/real/quickCreation';
 import { cn } from '@/lib/cn';
 import { AspectOptions, DurationOptions, TrialToggle } from './Duration';
-import { defaultNarration, NarrationSettings } from './NarrationSettings';
+import { defaultNarration, NarrationSettings, refreshNarrationChoice } from './NarrationSettings';
 import { CompactStyleBrowser, useStyleFilter } from './StyleLibrary';
 import type { DurationChoice, QcAspect, QcSourceDefaults, QcSourceIdentity, QcSourceVideoJob, QcNarrationOptions, QcNarrationChoice, QcTemplate, QcTemplateCategory } from './types';
 import './quickCreation.css';
@@ -69,6 +69,7 @@ export function QuickVideoLauncher({ source, onClose, onStarted }: {
   const [narrationOptions, setNarrationOptions] = useState<QcNarrationOptions | null>();
   const [narration, setNarration] = useState<QcNarrationChoice>();
   const [voiceError, setVoiceError] = useState(false);
+  const [voiceUpdated, setVoiceUpdated] = useState(false);
   const [voiceReload, setVoiceReload] = useState(0);
   const [duration, setDuration] = useState<DurationChoice>('auto');
   const [trialOverride, setTrialOverride] = useState<boolean>();
@@ -106,8 +107,14 @@ export function QuickVideoLauncher({ source, onClose, onStarted }: {
     void getQuickCreationNarration(controller.signal).then(result => {
       if (controller.signal.aborted) return;
       if (!result.success) { setVoiceError(true); return; }
-      setNarrationOptions(result.data.options);
-      setNarration(result.data.options ? defaultNarration(result.data.options) : undefined);
+      const options = result.data.options;
+      setNarrationOptions(options);
+      setNarration(current => {
+        if (!options) return undefined;
+        const available = current && (options.profiles ?? [options]).some(profile => profile.profileId === current.profileId
+          && profile.voices.some(voice => voice.id === current.voiceId));
+        return available ? refreshNarrationChoice(options, current) : defaultNarration(options);
+      });
     });
     return () => controller.abort();
   }, [voiceReload]);
@@ -116,8 +123,15 @@ export function QuickVideoLauncher({ source, onClose, onStarted }: {
   const selectedStyle = catalog?.items.find(item => item.id === template)
     ?? defaults?.styles.find(item => item.templateId === template);
 
+  const reloadVoiceOptions = () => {
+    setNarrationOptions(undefined);
+    setVoiceError(false);
+    setVoiceReload(value => value + 1);
+  };
+
   const start = async () => {
-    if (!defaults || !template || busy) return;
+    if (!defaults || !template || narrationOptions === undefined || busy) return;
+    setVoiceUpdated(false);
     const key = JSON.stringify([defaults.contentHash, template, duration, trial, aspect, narration]);
     const idempotencyKey = attempt.current?.payload === key ? attempt.current.id : crypto.randomUUID();
     attempt.current = { payload: key, id: idempotencyKey };
@@ -128,7 +142,13 @@ export function QuickVideoLauncher({ source, onClose, onStarted }: {
         kind: 'video', templateId: template, ask: '', attachmentIds: [], duration, trial, aspect, narration,
         source: { kind, id, storeId, contentHash: defaults.contentHash },
       }, undefined, idempotencyKey);
-      if (!result.success) { setError(result.error.message || '暂时没有开始生成'); return; }
+      if (!result.success) {
+        if (result.error.code === 'PROFILE_CHANGED') {
+          setVoiceUpdated(true);
+          reloadVoiceOptions();
+        } else setError(result.error.message || '暂时没有开始生成');
+        return;
+      }
       onStarted();
     } catch {
       setError('暂时没有收到开工回执，请重试确认');
@@ -172,16 +192,17 @@ export function QuickVideoLauncher({ source, onClose, onStarted }: {
           ? <NarrationSettings options={narrationOptions} value={narration} onChange={setNarration} disabled={busy} />
           : voiceError ? <p role="alert" className="flex items-center gap-2 text-xs text-token-secondary">
             配音选项暂时没读到。<Button type="button" size="sm" variant="ghost"
-              onClick={() => { setVoiceError(false); setVoiceReload(value => value + 1); }}>重试</Button>
+              onClick={reloadVoiceOptions}>重试</Button>
           </p> : <p role="status" className="m-0 text-xs text-token-muted">
             {narrationOptions === null ? '当前没有可选音色' : '正在读取配音选项'}
           </p>}
+        {voiceUpdated && narrationOptions !== undefined && <p role="status" className="m-0 text-xs text-token-secondary">音色配置已更新，请确认配音后再生成。</p>}
         <TrialToggle on={trial} onChange={setTrialOverride} estimate={duration === 'auto' ? defaults.estimate : undefined} />
       </> : !error && <div role="status" className="flex items-center gap-2 text-sm"><MapSpinner size={16} />正在读取来源正文</div>}
       {error && <div role="alert" className="flex items-center gap-2 text-sm text-token-secondary">{error}
         <Button variant="ghost" size="sm" disabled={busy} onClick={() => { setError(''); setDefaults(undefined); setReload(value => value + 1); }}>重新读取来源</Button>
       </div>}
-      <Button variant="primary" disabled={busy || !defaults || !template} onClick={() => void start()}>
+      <Button variant="primary" disabled={busy || !defaults || !template || narrationOptions === undefined} onClick={() => void start()}>
         {busy ? '正在提交' : '开始生成'}
       </Button>
     </div>}

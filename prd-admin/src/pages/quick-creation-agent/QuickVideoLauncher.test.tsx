@@ -2,7 +2,7 @@
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
-import { createQuickCreationRun, sampleQuickCreationNarration } from '@/services/real/quickCreation';
+import { createQuickCreationRun, getQuickCreationNarration, sampleQuickCreationNarration } from '@/services/real/quickCreation';
 import { QuickVideoLauncher } from './QuickVideoLauncher';
 
 vi.mock('@/hooks/useBreakpoint', () => ({ useBreakpoint: () => ({ isMobile: false }) }));
@@ -30,15 +30,26 @@ vi.mock('@/services/real/quickCreation', () => {
   };
 });
 
-it('从来源发起视频能试听、选择非推荐风格并保留所选音色', async () => {
+it('等音色就绪后提交，试听所选配音，并在配置更新后保留选择重试', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const host = document.createElement('div');
   document.body.append(host);
   const root = createRoot(host);
   const started = vi.fn();
+  const narrationApi = vi.mocked(getQuickCreationNarration);
+  const readOptions = narrationApi.getMockImplementation()!;
+  let releaseOptions!: () => void;
+  const waitingForOptions = new Promise<void>(resolve => { releaseOptions = resolve; });
+  narrationApi.mockImplementationOnce(async (...args) => {
+    await waitingForOptions;
+    return readOptions(...args);
+  });
   const button = (label: string) => [...document.querySelectorAll('button')].find(item => item.textContent?.includes(label));
   try {
     await act(async () => root.render(<QuickVideoLauncher source={{ kind: 'site', id: 'source' }} onClose={vi.fn()} onStarted={started} />));
+    expect(button('开始生成')?.disabled).toBe(true);
+    expect(createQuickCreationRun).not.toHaveBeenCalled();
+    await act(async () => releaseOptions());
     expect(button('中国水墨')).toBeUndefined();
     await act(async () => button('全部 2 种风格')!.click());
     await act(async () => button('中国水墨')!.click());
@@ -56,9 +67,26 @@ it('从来源发起视频能试听、选择非推荐风格并保留所选音色'
     expect(sampleQuickCreationNarration).toHaveBeenCalledWith(chosen);
     expect(document.querySelector('audio[aria-label="配音试听"]')).not.toBeNull();
 
+    vi.mocked(createQuickCreationRun).mockResolvedValueOnce({
+      success: false, data: null, error: { code: 'PROFILE_CHANGED', message: '语音能力配置已更新' },
+    });
+    narrationApi.mockImplementationOnce(async (...args) => {
+      const result = await readOptions(...args);
+      if (!result.success || !result.data.options) return result;
+      return { ...result, data: { options: { ...result.data.options, profileRevision: 4 } } };
+    });
     await act(async () => button('开始生成')!.click());
-    expect(createQuickCreationRun).toHaveBeenCalledWith(expect.objectContaining({
+    expect(createQuickCreationRun).toHaveBeenLastCalledWith(expect.objectContaining({
       templateId: 'ink', narration: chosen, source: { kind: 'site', id: 'source', contentHash: 'source-hash' },
+    }), undefined, expect.any(String));
+    expect(started).not.toHaveBeenCalled();
+    expect(document.body.textContent).toContain('音色配置已更新，请确认配音后再生成。');
+    expect(document.querySelector<HTMLSelectElement>('[data-qc="narration-settings"] select')?.value)
+      .toBe(JSON.stringify(['doubao', 'brayan']));
+
+    await act(async () => button('开始生成')!.click());
+    expect(createQuickCreationRun).toHaveBeenLastCalledWith(expect.objectContaining({
+      templateId: 'ink', narration: { ...chosen, profileRevision: 4 },
     }), undefined, expect.any(String));
     expect(started).toHaveBeenCalledOnce();
   } finally {
