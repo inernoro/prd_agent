@@ -56,27 +56,32 @@ try {
   headers = { Authorization: 'Bearer ' + (await login.json()).data.accessToken, 'X-Client': 'admin', 'X-Client-Base-Url': origin };
   const state = await desktop.context().storageState();
   initialAspect = (await json(desktop, 'GET', '/api/quick-creation/preferences')).aspect;
-  const chip = await openComposer(desktop);
-  await expect(desktop.locator('[data-qc-ready=compose]')).toBeVisible();
-  await expect(desktop.locator('.qc-landing-background')).toHaveCount(0);
-  await chip.click();
-  await desktop.locator('[data-qc=output-popover]').getByRole('radio', { name: '视频', exact: true }).click();
-  await desktop.getByRole('radio', { name: /竖屏/ }).click();
-  await expect(chip).toHaveAttribute('data-aspect', 'portrait');
-  await expect.poll(async () => (await json(desktop, 'GET', '/api/quick-creation/preferences')).aspect).toBe('portrait');
-  await screenshot(desktop, '01-desktop-portrait-preference');
-  checks.push({ case: 'A-11/A-62', desktopSaved: 'portrait' });
+  try {
+    const chip = await openComposer(desktop);
+    await expect(desktop.locator('[data-qc-ready=compose]')).toBeVisible();
+    await expect(desktop.locator('.qc-landing-background')).toHaveCount(0);
+    await chip.click();
+    await desktop.locator('[data-qc=output-popover]').getByRole('radio', { name: '视频', exact: true }).click();
+    await desktop.getByRole('radio', { name: /竖屏/ }).click();
+    await expect(chip).toHaveAttribute('data-aspect', 'portrait');
+    await expect.poll(async () => (await json(desktop, 'GET', '/api/quick-creation/preferences')).aspect).toBe('portrait');
+    await screenshot(desktop, '01-desktop-portrait-preference');
+    checks.push({ case: 'A-11/A-62', desktopSaved: 'portrait' });
 
-  const phone = await browser.newPage({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1,
-    isMobile: true, hasTouch: true, colorScheme: 'light', storageState: state });
-  await phone.goto(origin);
-  await expect(phone.getByRole('button', { name: '登录 / 注册', exact: true })).toBeHidden();
-  await phone.goto(origin + '/quick-creation-agent');
-  await phone.locator('html').evaluate(root => { root.dataset.theme = 'light'; });
-  await expect(phone.locator('[data-qc=output-chip]')).toHaveAttribute('data-aspect', 'portrait');
-  await screenshot(phone, '02-phone-retrieves-portrait');
-  checks.push({ case: 'A-62', mobileSaved: 'portrait' });
-  await phone.close();
+    const phone = await browser.newPage({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1,
+      isMobile: true, hasTouch: true, colorScheme: 'light', storageState: state });
+    await phone.goto(origin);
+    await expect(phone.getByRole('button', { name: '登录 / 注册', exact: true })).toBeHidden();
+    await phone.goto(origin + '/quick-creation-agent');
+    await phone.locator('html').evaluate(root => { root.dataset.theme = 'light'; });
+    await expect(phone.locator('[data-qc=output-chip]')).toHaveAttribute('data-aspect', 'portrait');
+    await screenshot(phone, '02-phone-retrieves-portrait');
+    checks.push({ case: 'A-62', mobileSaved: 'portrait' });
+    await phone.close();
+  } catch (error) {
+    failed = String(error?.message ?? error);
+    await screenshot(desktop, '97-composer-navigation').catch(() => {});
+  }
 
   if (E2E_QC_EXISTING_WEB) {
     await desktop.goto(origin + '/web-pages?focusSite=' + E2E_QC_EXISTING_WEB);
@@ -152,6 +157,8 @@ try {
     const play = film.locator('#play-film');
     await expect(play).toBeVisible({ timeout: 30_000 });
     await expect(desktop.locator('[data-qc=run-note-composer]')).toBeVisible();
+    if (run.status === 'done' && run.publish.status === 'done')
+      await expect(desktop.locator('[data-qc=film-cover-settings]')).toHaveCount(1);
     const dimensions = await film.locator('canvas').evaluate(c => [c.width, c.height]);
     const portrait = run.aspect === 'portrait';
     assert.deepEqual(dimensions, portrait ? [1080, 1920] : [1920, 1080]);
@@ -207,7 +214,7 @@ try {
     checks.push({ case: 'A-60/A-61/A-62', task: run.id, status: run.status, dimensions, pausedWithSpace: true, noteComposer: true });
   }
 } catch (error) {
-  failed = String(error?.message ?? error);
+  failed = [failed, String(error?.message ?? error)].filter(Boolean).join('\n');
   if (desktop) await screenshot(desktop, '99-stopped').catch(() => {});
 } finally {
   if (desktop && initialAspect) {
