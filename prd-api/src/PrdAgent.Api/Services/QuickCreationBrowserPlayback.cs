@@ -14,7 +14,7 @@ internal static class QuickCreationBrowserPlayback
         Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
     };
 
-    internal static byte[] Validate(DesignWorkspaceFile file, QuickCreationMedia metadata)
+    internal static byte[] Validate(DesignWorkspaceFile file, QuickCreationMedia metadata, string? aspect = null)
     {
         var bytes = Convert.FromBase64String(file.ContentBase64);
         if (bytes.Length != file.Size || !string.Equals(Convert.ToHexString(SHA256.HashData(bytes)), file.Sha256, StringComparison.OrdinalIgnoreCase))
@@ -24,8 +24,9 @@ internal static class QuickCreationBrowserPlayback
             using var document = JsonDocument.Parse(bytes);
             var root = document.RootElement;
             var duration = root.GetProperty("durationSec").GetDouble();
-            if (root.GetProperty("version").GetInt32() != 1 || root.GetProperty("width").GetInt32() != 1920
-                || root.GetProperty("height").GetInt32() != 1080 || root.GetProperty("fps").GetInt32() != 24
+            var (width, height) = QuickCreationAspect.Dimensions(aspect);
+            if (root.GetProperty("version").GetInt32() != 1 || root.GetProperty("width").GetInt32() != width
+                || root.GetProperty("height").GetInt32() != height || root.GetProperty("fps").GetInt32() != 24
                 || !double.IsFinite(duration) || duration <= 0 || Math.Abs(duration - metadata.DurationSec) > 0.05
                 || metadata.HasSubtitleFreePreview || metadata.CaptionsBurnedIn || metadata.Captions.Count == 0)
                 throw new InvalidOperationException("影片播放包时间轴与音轨摘要不一致");
@@ -68,14 +69,19 @@ internal static class QuickCreationBrowserPlayback
             .Replace("__MAP_FILM_DATA__", data, StringComparison.Ordinal);
     }
 
-    internal static string RenderScenePreview(byte[] source) =>
-        ScenePreview.Replace("__MAP_SCENE__", Convert.ToBase64String(source), StringComparison.Ordinal);
+    internal static string RenderScenePreview(byte[] source, string? aspect = null)
+    {
+        var (width, height) = QuickCreationAspect.Dimensions(aspect);
+        return ScenePreview.Replace("__MAP_WIDTH__", width.ToString(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal)
+            .Replace("__MAP_HEIGHT__", height.ToString(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal)
+            .Replace("__MAP_SCENE__", Convert.ToBase64String(source), StringComparison.Ordinal);
+    }
 
     private const string ScenePreview = """
         <!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
         <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' blob:; style-src 'unsafe-inline'; img-src data: blob:; font-src data: blob:; connect-src 'none'; form-action 'none'; base-uri 'none'">
         <style>html,body{margin:0;background:#18191b;color:#fff}canvas{display:block;width:100%;height:auto}p{position:absolute;inset:auto .5em .5em;margin:0;font:13px system-ui}</style></head>
-        <body><canvas width="1920" height="1080" aria-label="当前生成画面"></canvas><p role="status"></p>
+        <body><canvas width="__MAP_WIDTH__" height="__MAP_HEIGHT__" aria-label="当前生成画面"></canvas><p role="status"></p>
         <script type="module">
         const bytes=Uint8Array.from(atob('__MAP_SCENE__'),character=>character.charCodeAt(0));
         const url=URL.createObjectURL(new Blob([bytes],{type:'text/javascript'}));
@@ -141,8 +147,9 @@ internal static class QuickCreationBrowserPlayback
         html{color-scheme:dark;background:transparent;color:#fff}
         body{font:14px system-ui;margin:0}
         main{height:100dvh;margin:auto;display:grid;grid-template-rows:minmax(0,1fr) auto;place-items:center}
-        figure{width:min(100%,calc(100dvh * 16 / 9));aspect-ratio:16/9;max-height:100%;min-height:0;margin:0;position:relative;isolation:isolate;background:#131416}
-        figure:fullscreen{width:100%;height:100%;max-height:none}
+        figure{width:min(100%,calc(100dvh * 16 / 9));aspect-ratio:16/9;min-height:0;margin:0;position:relative;isolation:isolate;background:transparent}
+        figure.portrait{width:min(100%,calc(100dvh * 9 / 16));aspect-ratio:9/16}
+        figure:fullscreen,figure.portrait:fullscreen{width:100%;height:100%;max-height:none}
         @media(max-width:640px){main{align-items:start}}
         canvas,#film-cover{display:block;width:100%;height:100%;object-fit:contain}
         #film-cover{position:absolute;inset:0;pointer-events:none}
@@ -196,6 +203,7 @@ internal static class QuickCreationBrowserPlayback
         const toggle=document.querySelector('#caption-toggle');
         const play=document.querySelector('#play-film');
         const picture=document.querySelector('figure');
+        picture.classList.toggle('portrait',film.height>film.width);
         const cover=document.querySelector('#film-cover');
         const coverDuration=document.querySelector('#cover-duration');
         const controls=document.querySelector('.controls');
@@ -210,7 +218,8 @@ internal static class QuickCreationBrowserPlayback
         cover.addEventListener('error',()=>{cover.removeAttribute('src');cover.hidden=true;paint();});
         const aac=audio.canPlayType('audio/mp4; codecs="mp4a.40.2"');
         audio.src=aac?'data:audio/mp4;base64,'+film.aac:'data:audio/webm;base64,'+film.opus;
-        let showCaptions=true, raf=0, rendering=false, asked=captureOnly, started=false, needsPaint=false, activeScene=-1;
+        let showCaptions=film.defaultCaptions!==false, raf=0, rendering=false, asked=captureOnly, started=false, needsPaint=false, activeScene=-1;
+        toggle.setAttribute('aria-pressed',String(showCaptions));
         let previewFrame=Promise.resolve();
         const duration=film.durationSec;
         const clock=value=>{const s=Math.max(0,Math.floor(value));return Math.floor(s/60)+':'+String(s%60).padStart(2,'0');};
@@ -242,7 +251,7 @@ internal static class QuickCreationBrowserPlayback
             else if(j===0)frameTime=anchors[0].source;
             else {const a=anchors[j-1],b=anchors[j];frameTime=a.source+(b.source-a.source)*(local-a.at)/(b.at-a.at);}
           }
-          await module.renderFrame(canvas,frameTime);
+          await module.renderFrame(canvas,i===0&&t<(film.openingHoldSeconds??0)?0:frameTime);
           const cue=subtitles?film.captions.find(item=>item.fromSec<=t&&t<item.toSec):null;
           caption.hidden=!cue;caption.textContent=cue?.text??'';
         }
@@ -314,7 +323,7 @@ internal static class QuickCreationBrowserPlayback
           const reply=(msg,transfer=[])=>parent.postMessage({id:req.id,...msg},'*',transfer);
           asked=true;audio.pause();cancelAnimationFrame(raf);updateControls();
           frames=frames.then(async()=>{
-            try{await previewFrame.catch(()=>{});await draw(req.time,false);const bitmap=await createImageBitmap(canvas);const caption=film.captions.find(item=>item.fromSec<=req.time&&req.time<item.toSec)?.text??'';reply({type:'map-film-bitmap',bitmap,caption},[bitmap]);}
+            try{await previewFrame.catch(()=>{});await draw(req.time,false);const bitmap=await createImageBitmap(canvas);const caption=film.defaultCaptions===false?'':film.captions.find(item=>item.fromSec<=req.time&&req.time<item.toSec)?.text??'';reply({type:'map-film-bitmap',bitmap,caption},[bitmap]);}
             catch{reply({type:'map-film-frame-error'});}
           });
         });

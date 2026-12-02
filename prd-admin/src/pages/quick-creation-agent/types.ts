@@ -194,11 +194,44 @@ export interface QcRunNote {
   scenes?: number[] | null;
 }
 
+export type QcAspect = 'landscape' | 'portrait';
+
+export interface QcSourceIdentity {
+  kind: 'site' | 'kb-entry';
+  id: string;
+  storeId?: string;
+}
+
+export interface QcSource extends QcSourceIdentity {
+  title: string;
+}
+
+export interface QcSourceDefaults {
+  source: QcSource;
+  contentHash: string;
+  chars: number;
+  styles: Array<{ templateId: string; name: string; posterUrl: string; reason: string }>;
+  estimate: QcEstimate;
+  aspect: QcAspect;
+}
+
+export interface QcSourceVideoJob {
+  runId: string;
+  status: RunStatus;
+  expectedAt?: string | null;
+  linked: boolean;
+  siteId?: string | null;
+}
+
 export interface QcRun {
+  source?: QcSource;
+  linkedSource?: QcSource & { href: string };
+  aspect?: QcAspect;
   isOwner?: boolean;
   videoHome?: { at: string; teamId?: string | null } | null;
   notes?: QcRunNote[];
   canAddNotes?: boolean;
+  revision?: { parentRunId: string; number: number; scene: number; text: string };
   cover?: { scene?: number | null; revision?: string | null };
   contentSource?: 'chat' | 'doc';
   briefUserRequests?: string | null;
@@ -244,6 +277,7 @@ export interface QcRun {
 }
 
 export interface QcWork {
+  aspect?: QcAspect;
   runId: string;
   title: string;
   kind: OutputKind;
@@ -260,6 +294,7 @@ export interface QcWork {
  * 只列已生成的成品；进行中、失败的任务在「我的作品」里管理。
  */
 export interface QcAsset {
+  aspect?: QcAspect;
   id: string;
   /** 打开这个产物对应的任务 */
   runId: string;
@@ -306,6 +341,8 @@ export interface QcNarrationOptions extends QcNarrationProfile {
 }
 
 export interface CreateRunInput {
+  source?: QcSourceIdentity & { contentHash: string };
+  aspect?: QcAspect;
   kind: OutputKind;
   templateId: string;
   ask: string;

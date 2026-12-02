@@ -2,7 +2,7 @@ import { apiDownload, apiRequest, resolveApiUrl } from '@/services/real/apiClien
 import { useAuthStore } from '@/stores/authStore';
 import { connectSse } from '@/lib/useSseStream';
 import { fail, type ApiResponse } from '@/types/api';
-import type { AssetScope, CreateRunInput, DurationChoice, QcAsset, QcAttachment, QcBriefContext, QcBriefEvent, QcBriefSession, QcEstimate, QcNarrationChoice, QcNarrationOptions, QcPlayBundle, QcRun, QcTemplate, QcTemplateCategory, QcTemplateSource, QcWork } from '@/pages/quick-creation-agent/types';
+import type { AssetScope, CreateRunInput, DurationChoice, QcAspect, QcAsset, QcAttachment, QcBriefContext, QcBriefEvent, QcBriefSession, QcEstimate, QcNarrationChoice, QcNarrationOptions, QcPlayBundle, QcRun, QcSourceDefaults, QcSourceIdentity, QcSourceVideoJob, QcTemplate, QcTemplateCategory, QcTemplateSource, QcWork } from '@/pages/quick-creation-agent/types';
 
 /**
  * 快速创作接口。生成在服务端排队与执行（Run/Worker），离开页面不取消；页面按任务编号恢复。
@@ -38,6 +38,26 @@ export function readQuickCreationScenePreview(runId: string, index: number, revi
 
 export function estimateQuickCreation(attachmentIds: string[], duration: DurationChoice, signal?: AbortSignal) {
   return apiRequest<QcEstimate>(`${base}/estimate`, { method: 'POST', body: { kind: 'video', attachmentIds, duration }, signal });
+}
+
+export function getQuickCreationSourceDefaults(source: QcSourceIdentity, signal?: AbortSignal) {
+  const query = new URLSearchParams({ kind: source.kind, id: source.id });
+  if (source.storeId) query.set('storeId', source.storeId);
+  return apiRequest<QcSourceDefaults>(`${base}/source-defaults?${query}`, { signal });
+}
+
+export function listQuickCreationSourceJobs(kind: QcSourceIdentity['kind'], ids: string[], storeId?: string, signal?: AbortSignal) {
+  const query = new URLSearchParams({ kind, ids: ids.join(',') });
+  if (storeId) query.set('storeId', storeId);
+  return apiRequest<{ items: Record<string, QcSourceVideoJob> }>(`${base}/source-jobs?${query}`, { signal });
+}
+
+export function getQuickCreationPreferences(signal?: AbortSignal) {
+  return apiRequest<{ aspect: QcAspect }>(`${base}/preferences`, { signal });
+}
+
+export function setQuickCreationPreferences(aspect: QcAspect) {
+  return apiRequest<{ aspect: QcAspect }>(`${base}/preferences`, { method: 'PUT', body: { aspect } });
 }
 
 export function getQuickCreationNarration() {
@@ -92,8 +112,9 @@ export async function readQuickCreationPlayer(runId: string) {
   return await result.blob.text();
 }
 
-export function createQuickCreationRun(input: CreateRunInput, filmComparison?: string) {
-  const headers = input.briefId ? { 'Idempotency-Key': `${input.briefId}-${input.briefRevision}` } : undefined;
+export function createQuickCreationRun(input: CreateRunInput, filmComparison?: string, requestId?: string) {
+  const key = requestId ?? (input.briefId ? `${input.briefId}-${input.briefRevision}` : null);
+  const headers = key ? { 'Idempotency-Key': key } : undefined;
   const query = filmComparison ? `?filmComparison=${encodeURIComponent(filmComparison)}` : '';
   return apiRequest<QcRun>(`${base}/runs${query}`, { method: 'POST', body: input, headers });
 }
@@ -119,8 +140,12 @@ export function streamQuickCreationBrief(id: string, body: {
   });
 }
 
+export function reviseQuickCreationFilm(runId: string, input: { id: string; text: string; scene: number }) {
+  return apiRequest<QcRun>(`${base}/runs/${encodeURIComponent(runId)}/revisions`, { method: 'POST', body: input });
+}
+
 /** 按任务当前支持的恢复动作提交，原稿与要求保存在原任务中。 */
-export function retryQuickCreationRun(runId: string, input: { action: 'retry-unit' | 'retry-step' | 'skip-unit' | 'requeue' | 'resume'; unitIndex?: number }) {
+export function retryQuickCreationRun(runId: string, input: { action: 'retry-unit' | 'retry-step' | 'skip-unit' | 'requeue' | 'resume'; unitIndex?: number; noteId?: string; note?: string }) {
   return apiRequest<QcRun>(`${base}/runs/${encodeURIComponent(runId)}/retry`, { method: 'POST', body: input });
 }
 

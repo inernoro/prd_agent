@@ -1,10 +1,11 @@
 import { useRef, useState, type FormEvent } from 'react';
 import { Send } from 'lucide-react';
 import { Button } from '@/components/design/Button';
-import { addQuickCreationRunNote } from '@/services/real/quickCreation';
+import { addQuickCreationRunNote, retryQuickCreationRun, reviseQuickCreationFilm } from '@/services/real/quickCreation';
 import type { QcRun, QcRunNote } from './types';
 
 function noteReceipt(note: QcRunNote, run: QcRun) {
+  if (run.kind === 'web' && note.deliveredAt) return '已送到执行器，供未完成的网页内容参考。';
   if (note.deliveredAt && note.scenes?.length) {
     const title = note.scenes[0] === 1 ? '片头' : '';
     const content = note.scenes.filter(index => index > 1).map(index => index - 1);
@@ -33,10 +34,19 @@ export function RunNoteHistory({ run }: { run: QcRun }) {
   );
 }
 
-export function RunNoteComposer({ run, onSaved }: { run: QcRun; onSaved: (updated: QcRun) => void }) {
+export function RunNoteComposer({ run, onSaved, onOpenWebEdit }: {
+  run: QcRun;
+  onSaved: (updated: QcRun) => void;
+  onOpenWebEdit: (text: string) => void;
+}) {
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
+  const finished = run.status === 'done';
+  const failed = run.status === 'failed';
+  const [scene, setScene] = useState<number>();
+  const placeholder = failed ? '说说怎么处理' : finished ? '想改哪里？说一句会做一个新版本'
+    : run.kind === 'video' ? '还想改什么？会用在还没做好的幕' : '补充网页要求';
   const attempt = useRef<{ id: string; text: string }>();
   const send = async (event: FormEvent) => {
     event.preventDefault();
@@ -46,10 +56,25 @@ export function RunNoteComposer({ run, onSaved }: { run: QcRun; onSaved: (update
     setBusy(true);
     setMessage('');
     try {
-      const response = await addQuickCreationRunNote(run.id, submission.id, submission.text);
+      if (finished && run.kind === 'web') {
+        if (run.publish.siteId) onOpenWebEdit(submission.text);
+        else setMessage('网页保存到网页托管后，就可以从这里修改。');
+        return;
+      }
+      const explicit = submission.text.match(/第\s*([0-9０-９]+)\s*幕/u)?.[1].normalize('NFKC');
+      const frame = /片头|封面幕/u.test(submission.text) ? 1 : explicit ? Number(explicit) + 1 : scene;
+      if (finished && !frame) { setMessage('请选要改的一幕，或在要求里写「第 3 幕」。'); return; }
+      const actions = run.failure?.actions ?? [];
+      const action = /断点|继续|续做/u.test(submission.text) && actions.includes('resume') ? 'resume'
+        : /重新排队|原稿|重新开始/u.test(submission.text) && actions.includes('requeue') ? 'requeue'
+          : /重试/u.test(submission.text) && actions.includes('retry-unit') && (!frame || frame === run.failure?.unitIndex) ? 'retry-unit' : null;
+      if (failed && !action) { setMessage('请选择上面的恢复动作，或输入「重新排队」「从断点继续」等当前可用操作。'); return; }
+      const response = finished ? await reviseQuickCreationFilm(run.id, { ...submission, scene: frame! })
+        : action ? await retryQuickCreationRun(run.id, { action, unitIndex: action === 'retry-unit' ? run.failure?.unitIndex : undefined, noteId: submission.id, note: submission.text })
+          : await addQuickCreationRunNote(run.id, submission.id, submission.text);
       if (!response.success) { setMessage(response.error.message || '补充要求没发出去，请重试'); return; }
       setText('');
-      setMessage('补充要求已保存');
+      setMessage(finished ? '已开始新版本' : failed ? '任务已重新提交' : '补充要求已保存');
       attempt.current = undefined;
       onSaved(response.data);
     } catch {
@@ -60,8 +85,18 @@ export function RunNoteComposer({ run, onSaved }: { run: QcRun; onSaved: (update
   };
   return (
     <form onSubmit={event => void send(event)} className="rounded-xl border border-token-subtle p-2" data-qc="run-note-composer">
+      {finished && run.kind === 'video' && run.scenes && run.scenes.length > 0 && (
+        <label className="mb-1 flex items-center gap-2 px-2 text-xs text-token-secondary">
+          修改范围
+          <select aria-label="修改范围" value={scene ?? ''} onChange={event => setScene(Number(event.target.value) || undefined)}
+            className="rounded border border-token-subtle bg-[var(--bg-input)] px-1 py-0.5 text-token-primary">
+            <option value="">从要求中识别</option>
+            {run.scenes.map(item => <option key={item.index} value={item.index}>{item.index === 1 ? '片头' : `第 ${item.index - 1} 幕`}</option>)}
+          </select>
+        </label>
+      )}
       <div className="flex items-end gap-2">
-        <textarea aria-label="补充要求" placeholder="补充要求，只用在还没做好的部分" rows={2}
+        <textarea aria-label={placeholder} placeholder={placeholder} rows={2}
           value={text} onChange={event => setText(event.target.value)} disabled={busy}
           className="min-h-11 min-w-0 flex-1 resize-y bg-transparent px-2 py-1 text-sm text-token-primary placeholder:text-token-muted" />
         <Button type="submit" size="sm" variant="secondary" className="max-md:min-h-11" disabled={!text.trim() || busy}>

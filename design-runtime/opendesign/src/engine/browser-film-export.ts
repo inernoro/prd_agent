@@ -121,6 +121,9 @@ async function renderCover(job: BrowserFilmCoverRequest, work: string) {
         const bitmap = await waitFor(data => data?.id === id,
           () => iframe.contentWindow!.postMessage({ type: 'map-film-frame', id, time }, '*')).catch(() => undefined);
         if (!(bitmap instanceof ImageBitmap)) continue;
+        const portrait = bitmap.height > bitmap.width;
+        canvas.width = portrait ? 270 : 480;
+        canvas.height = portrait ? 480 : 270;
         context.fillStyle = '#131416'; context.fillRect(0, 0, canvas.width, canvas.height);
         context.drawImage(bitmap, 0, 0, canvas.width, canvas.height); bitmap.close();
         const { data } = context.getImageData(0, 0, canvas.width, canvas.height);
@@ -190,11 +193,15 @@ async function renderInIsolatedWorker(job: BrowserFilmExportRequest, work: strin
           const bitmap = event.data.bitmap;
           if (event.data.type !== 'map-film-bitmap' || !(bitmap instanceof ImageBitmap)) { reject(new Error('Invalid frame')); return; }
           try {
+            if (canvas.width !== bitmap.width || canvas.height !== bitmap.height) {
+              canvas.width = bitmap.width;
+              canvas.height = bitmap.height;
+            }
             context.drawImage(bitmap, 0, 0);
             const cue: string = typeof event.data.caption === 'string' ? event.data.caption : '';
             context.font = '36px sans-serif'; context.textAlign = 'center'; context.textBaseline = 'middle';
             for (const [index, line] of cue.split('\n').filter(Boolean).entries()) {
-              const y = 980 + index * 40;
+              const y = canvas.height * .91 + index * 40;
               const width = Math.min(canvas.width * .8, context.measureText(line).width) + 34;
               context.fillStyle = '#171819e6'; context.fillRect((canvas.width - width) / 2, y - 22, width, 44);
               context.fillStyle = '#fff'; context.fillText(line, canvas.width / 2, y, canvas.width * .8);

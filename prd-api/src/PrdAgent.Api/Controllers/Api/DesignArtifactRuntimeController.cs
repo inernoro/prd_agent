@@ -84,7 +84,7 @@ public sealed class DesignArtifactRuntimeController : ControllerBase
             await _broker.ValidatePreviewAsync(runId, ReadBearerToken(), ct);
             if (_db == null) return StatusCode(503);
             var run = await _db.DesignArtifactRuns.Find(row => row.Id == runId && row.Status == RunStatuses.Running
-                && row.QuickCreation != null && row.QuickCreation.BrowserFilm).FirstOrDefaultAsync(ct);
+                && row.QuickCreation != null && (row.QuickCreation.BrowserFilm || row.ArtifactType == DesignArtifactTypes.WebPage)).FirstOrDefaultAsync(ct);
             Response.Headers.CacheControl = "no-store";
             return run == null ? NotFound() : Ok(run.QuickCreationNotes.Select(note => new { note.Id, note.Text }));
         }
@@ -101,14 +101,18 @@ public sealed class DesignArtifactRuntimeController : ControllerBase
         {
             await _broker.ValidatePreviewAsync(runId, ReadBearerToken(), ct);
             if (_db == null) return StatusCode(503);
-            if (delivery.Scenes is not { Length: > 0 } || delivery.Scenes.Any(index => index < 1))
+            if (delivery.Ids == null || delivery.Scenes == null || delivery.Scenes.Any(index => index < 1))
                 return BadRequest();
             var filter = Builders<DesignArtifactRun>.Filter;
             var run = await _db.DesignArtifactRuns.Find(row => row.Id == runId && row.Status == RunStatuses.Running
-                && row.QuickCreation != null && row.QuickCreation.BrowserFilm).FirstOrDefaultAsync(ct);
-            if (run?.QuickCreation is not { PlannedScenes: { } planned } quick) return NotFound();
-            var last = quick.Trial ? 2 : planned;
-            if (delivery.Scenes.Any(index => index > last)) return BadRequest();
+                && row.QuickCreation != null && (row.QuickCreation.BrowserFilm || row.ArtifactType == DesignArtifactTypes.WebPage)).FirstOrDefaultAsync(ct);
+            if (run?.QuickCreation is not { } quick) return NotFound();
+            if (quick.BrowserFilm)
+            {
+                var last = quick.Revision?.SceneCount ?? (quick.Trial ? 2 : quick.PlannedScenes ?? 0);
+                if (delivery.Scenes.Length == 0 || delivery.Scenes.Any(index => index > last)) return BadRequest();
+            }
+            else if (delivery.Scenes.Length != 0) return BadRequest();
             var notes = run.QuickCreationNotes.Where(note => note.DeliveredAt == null && delivery.Ids.Contains(note.Id));
             foreach (var note in notes)
             {

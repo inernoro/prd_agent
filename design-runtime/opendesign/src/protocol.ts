@@ -107,6 +107,7 @@ export function normalizeTaskRequest(body: unknown, trustedLlmGwBaseUrl = 'http:
   const codeFilm = envelope.schemaVersion === 'map-code-film-command-v1';
   if (codeFilm && (envelope.runId !== taskId || typeof envelope.command !== 'string'
       || !envelope.command.trim() || envelope.command.length > 4_000)) invalid('invalid code film envelope');
+  const webNotes = !codeFilm && envelope.webNotes === true;
   const includeOpenDesignPrompt = envelope.includeOpenDesignPrompt === true;
   if (envelope.includeOpenDesignPrompt != null &&
       (!codeFilm || typeof envelope.includeOpenDesignPrompt !== 'boolean')) {
@@ -126,8 +127,21 @@ export function normalizeTaskRequest(body: unknown, trustedLlmGwBaseUrl = 'http:
     const raw = record(envelope.browserFilm, 'browserFilm');
     if (!codeFilm || ![60, 180, 300, 600].includes(Number(raw.target)) || typeof raw.target !== 'number'
         || typeof raw.scenes !== 'number' || !Number.isInteger(raw.scenes) || raw.scenes < 4 || raw.scenes > 40
-        || typeof raw.trial !== 'boolean') invalid('invalid browser film contract');
-    browserFilm = { target: raw.target, scenes: raw.scenes, trial: raw.trial };
+        || typeof raw.trial !== 'boolean'
+        || (raw.defaultCaptions != null && typeof raw.defaultCaptions !== 'boolean')
+        || (raw.aspect !== undefined && raw.aspect !== 'landscape' && raw.aspect !== 'portrait')) invalid('invalid browser film contract');
+    browserFilm = { target: raw.target, scenes: raw.scenes, trial: raw.trial,
+      ...(raw.aspect === 'portrait' ? { aspect: 'portrait' } : {}),
+      ...(raw.defaultCaptions === false ? { defaultCaptions: false } : {}) };
+  }
+  let filmRevision: DesignTaskInput['filmRevision'];
+  if (envelope.filmRevision != null) {
+    const raw = record(envelope.filmRevision, 'filmRevision');
+    if (!browserFilm || browserFilm.trial || typeof resumeFilmFrom !== 'string' || retryFilmScene != null
+      || typeof raw.scene !== 'number' || !Number.isInteger(raw.scene) || raw.scene < 1
+      || typeof raw.scenes !== 'number' || !Number.isInteger(raw.scenes) || raw.scenes < raw.scene || raw.scenes > 100
+      || typeof raw.text !== 'string' || !raw.text.trim()) invalid('invalid film scene revision');
+    filmRevision = { scene: raw.scene, scenes: raw.scenes, text: raw.text };
   }
   const transfer = normalizeWorkspaceTransfer(transferFields, codeFilm, browserFilm !== undefined);
   let previewUrl: string | undefined;
@@ -171,8 +185,10 @@ export function normalizeTaskRequest(body: unknown, trustedLlmGwBaseUrl = 'http:
     timeoutSeconds,
     ...(codeFilm ? { codeFilm, includeOpenDesignPrompt } : {}),
     ...(browserFilm ? { browserFilm } : {}),
+    ...(webNotes ? { webNotes } : {}),
     ...(typeof resumeFilmFrom === 'string' ? { resumeFilmFrom } : {}),
     ...(typeof retryFilmScene === 'number' ? { retryFilmScene } : {}),
+    ...(filmRevision ? { filmRevision } : {}),
     instruction,
   }));
   return {
@@ -185,8 +201,10 @@ export function normalizeTaskRequest(body: unknown, trustedLlmGwBaseUrl = 'http:
     timeoutSeconds: Number(timeoutSeconds),
     ...(codeFilm ? { codeFilm, includeOpenDesignPrompt } : {}),
     ...(browserFilm ? { browserFilm } : {}),
+    ...(webNotes ? { webNotes } : {}),
     ...(typeof resumeFilmFrom === 'string' ? { resumeFilmFrom } : {}),
     ...(typeof retryFilmScene === 'number' ? { retryFilmScene } : {}),
+    ...(filmRevision ? { filmRevision } : {}),
     instruction,
   };
 }

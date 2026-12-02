@@ -220,15 +220,17 @@ export class FilmProjectCheckpointStore {
     return summarize(JSON.parse(bytes.toString('utf8')) as ProjectCheckpoint);
   }
 
-  restore(runId: string, owner: string, inputHash: string, workspace: string) {
+  restore(runId: string, owner: string, inputHash: string, workspace: string, revisionScene?: number) {
     const checkpoint = this.read(runId);
     if (!checkpoint || checkpoint.owner !== owner || checkpoint.inputHash !== inputHash || !SLUG.test(checkpoint.project)) return undefined;
     const root = path.join(workspace, checkpoint.project);
     const protectedMedia: Array<{ absolute: string; sha: string; size: number }> = [];
     const completed = completedAssets(checkpoint);
     const completedPaths = new Set(completed.map(file => file.path));
+    if (revisionScene !== undefined && !completedPaths.has(`scenes/${revisionScene}.mjs`)) return undefined;
     fs.mkdirSync(root, { mode: 0o755 });
     for (const file of checkpoint.files) {
+      if (file.path === `scenes/${revisionScene}.mjs` || file.path === `voice/out/${revisionScene}.wav`) continue;
       if (file.path.split('/').some(segment => !FILE_SEGMENT.test(segment))) throw new Error('Invalid film checkpoint path');
       const destination = path.join(root, file.path);
       const bytes = decode(file);

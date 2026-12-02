@@ -20,10 +20,11 @@ export function BrowserFilmPlayer({ run }: { run: QcRun }) {
     });
     return () => { current = false; };
   }, [attempt, run.id, run.narrationRevision, run.cover?.revision]);
+  const portrait = run.aspect === 'portrait';
   return (
-    <div className="flex min-h-0 flex-col lg:h-full" data-qc="browser-player">
+    <div className="flex min-h-0 flex-col lg:h-full" data-qc="browser-player" data-aspect={portrait ? 'portrait' : 'landscape'}>
       {html ? <iframe title={run.status === 'trial-ready' ? '试看' : run.title} sandbox="allow-scripts" allowFullScreen srcDoc={html}
-        className="block aspect-video h-auto min-h-0 w-full border-0 bg-[var(--bg-secondary)] lg:aspect-auto lg:flex-1" />
+        className={portrait ? "mx-auto block aspect-[9/16] max-h-full w-full max-w-[min(100%,22rem)] border-0 lg:flex-1" : "block aspect-video h-auto min-h-0 w-full border-0 lg:aspect-auto lg:flex-1"} />
         : error ? <p role="status" className="flex items-center gap-2 text-sm">{error}<Button size="sm" variant="secondary" onClick={() => setAttempt(n => n + 1)}>重新打开</Button></p>
           : <p role="status" className="flex items-center gap-2 text-sm"><MapSpinner size={14} />正在读影片画面和配音</p>}
     </div>
@@ -91,9 +92,9 @@ export function BrowserExport({ run }: { run: QcRun }) {
   const lastUrl = useRef<string | null>(null);
   useEffect(() => {
     let current = true;
-    void detectBrowserExport().then(result => { if (current) setContainer(result); });
+    void detectBrowserExport(run.aspect).then(result => { if (current) setContainer(result); });
     return () => { current = false; job.current?.abort(); if (lastUrl.current) URL.revokeObjectURL(lastUrl.current); };
-  }, []);
+  }, [run.aspect]);
 
   const start = async () => {
     if (!container || job.current) return;

@@ -16,9 +16,12 @@ import {
   Share2,
   Trash2,
   WandSparkles,
+  Video,
   Users,
   MoreHorizontal,
 } from 'lucide-react';
+import { QuickVideoJobLink, quickVideoJobLabel } from '@/pages/quick-creation-agent/QuickVideoLauncher';
+import type { QcSourceVideoJob } from '@/pages/quick-creation-agent/types';
 import type { HostedSite, HostedSiteActivity, HostedSiteTraffic, SiteOwnerCard } from '@/services/real/webPages';
 import { SiteDetailsDialog } from './SiteDetailsDialog';
 import { SiteNewBadge } from './SiteActivityMeta';
@@ -99,6 +102,8 @@ export interface SiteCardProps {
   onMove?: () => void;
   onComments?: () => void;
   onAskConfig?: () => void;
+  onGenerateVideo?: () => void;
+  videoJob?: QcSourceVideoJob;
   /** 原操作菜单中的 AI 微调入口；版本记录留在编辑面板内部。 */
   onAiEdit?: () => void;
 }
@@ -127,6 +132,8 @@ export function buildCardActionLayers(args: {
   onComments?: () => void;
   onAskConfig?: () => void;
   onAiEdit?: () => void;
+  onGenerateVideo?: () => void;
+  videoJob?: QcSourceVideoJob;
 }): { hover: CardMoreAction[]; menu: CardMoreAction[]; touchActions: number } {
   const { site, caps: c } = args;
   const isPublic = site.visibility === 'public';
@@ -145,6 +152,10 @@ export function buildCardActionLayers(args: {
 
   const lowFrequency: CardMoreAction[] = [
     c.canEdit && args.onAiEdit ? { label: '帮我修改', icon: <WandSparkles size={13} />, onClick: args.onAiEdit } : null,
+    args.onGenerateVideo ? { label: args.videoJob && ['queued', 'running', 'trial-ready'].includes(args.videoJob.status)
+      ? quickVideoJobLabel(args.videoJob) : '生成视频', icon: <Video size={13} />,
+      disabled: Boolean(args.videoJob && ['queued', 'running', 'trial-ready'].includes(args.videoJob.status)),
+      onClick: args.onGenerateVideo } : null,
     c.canSetVisibility
       ? isPublic
         ? { label: '取消公开', icon: <Lock size={13} />, onClick: args.onTogglePublic }
@@ -209,7 +220,7 @@ export function SiteCard({
   onMove,
   onComments,
   onAskConfig,
-  onAiEdit,
+  onAiEdit, onGenerateVideo, videoJob,
 }: SiteCardProps) {
   const c = caps ?? { canEdit: true, canDelete: true, canShare: true, canSetVisibility: true };
   const canDrag = canDragSiteCard(c);
@@ -275,7 +286,7 @@ export function SiteCard({
     onMove,
     onComments,
     onAskConfig,
-    onAiEdit,
+    onAiEdit, onGenerateVideo, videoJob,
   });
   if (relatedNavigation === undefined && !relatedSummary?.count) {
     menuActions.push({ label: '关联与合集', icon: <FolderInput size={13} />, onClick: setRelatedMenuAnchor });
@@ -390,7 +401,8 @@ export function SiteCard({
               </button>
             </span>}
           </div>
-          {form !== 'html' && <span data-site-card-type
+          {videoJob ? <QuickVideoJobLink job={videoJob} from="web-pages" className="absolute right-2 top-2 z-20 max-w-[calc(100%-2.75rem)] truncate" />
+            : form !== 'html' && <span data-site-card-type
             className={`absolute top-2 z-20 inline-flex items-center gap-[3px] backdrop-blur-md transition-[right] [@media(hover:none)]:right-11 group-hover:right-11 group-focus-within:right-11 ${selected || selectionMode ? 'right-11' : 'right-2'}`}
             style={{ height: 20, padding: '0 4px', borderRadius: 'var(--radius-chip)', fontFamily: 'var(--font-code)', fontSize: 9,
               background: 'var(--scrim-badge-bg)', color: 'var(--text-secondary)', border: '1px solid var(--scrim-badge-border)' }}

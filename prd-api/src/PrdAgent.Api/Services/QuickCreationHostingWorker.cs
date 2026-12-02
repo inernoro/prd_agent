@@ -149,8 +149,10 @@ public sealed class QuickCreationHostingWorker(IServiceScopeFactory scopes, ILog
                     [VideoTag], "quick-creation", sourceRef, CancellationToken.None);
             }
 
+            var sourceLinked = await LinkVideoSourceAsync(db, current, site.Id, ct);
             await db.DesignArtifactRuns.UpdateOneAsync(unhosted,
                 Builders<DesignArtifactRun>.Update.Set(row => row.QuickCreationPublishedAt, DateTime.UtcNow)
+                    .Set(row => row.QuickCreationSourceLinkedAt, sourceLinked ? DateTime.UtcNow : (DateTime?)null)
                     .Set(row => row.QuickCreationPublishedSiteId, site.Id)
                     .Max(row => row.QuickCreationVideoHomeAt, current.CompletedAt ?? DateTime.UtcNow)
                     .Set(row => row.QuickCreationHostingStatus, null), cancellationToken: CancellationToken.None);
@@ -164,5 +166,55 @@ public sealed class QuickCreationHostingWorker(IServiceScopeFactory scopes, ILog
                 cancellationToken: CancellationToken.None);
             return false;
         }
+    }
+    private static async Task<bool> LinkVideoSourceAsync(MongoDbContext db, DesignArtifactRun run, string siteId, CancellationToken ct)
+    {
+        if (run.QuickCreation?.Source is not { } source) return false;
+        // Knowledge documents are linked by their store/entry identity on the run.
+        // The hosted document group accepts only ids belonging to owned hosted sites.
+        if (source.Kind == "kb-entry") return true;
+        if (!await db.HostedSites.Find(site => site.Id == source.Id && site.OwnerUserId == run.UserId).AnyAsync(ct))
+            return false;
+        var collection = db.HostedDocumentGroups;
+        var filters = Builders<HostedDocumentGroup>.Filter;
+        var sourceGroup = filters.AnyEq(group => group.SiteIds, source.Id);
+        for (var attempt = 0; attempt < 3; attempt++)
+        {
+            var group = await collection.Find(sourceGroup).FirstOrDefaultAsync(ct);
+            if (group is { } existing)
+            {
+                if (existing.OwnerUserId != run.UserId) return false;
+                if (existing.SiteIds.Contains(siteId)) return true;
+                if (existing.SiteIds.Count >= 90) return false;
+                try
+                {
+                    var updated = await collection.UpdateOneAsync(row => row.Id == existing.Id && row.Version == existing.Version,
+                        Builders<HostedDocumentGroup>.Update.AddToSet(row => row.SiteIds, siteId)
+                            .Inc(row => row.Version, 1).Set(row => row.UpdatedAt, DateTime.UtcNow), cancellationToken: ct);
+                    if (updated.MatchedCount == 1) return true;
+                }
+                catch (MongoWriteException error) when (error.WriteError.Category == ServerErrorCategory.DuplicateKey)
+                {
+                    // A concurrent manual edit may have already attached this film.
+                }
+            }
+            else
+            {
+                await collection.Indexes.CreateOneAsync(new CreateIndexModel<HostedDocumentGroup>(
+                    Builders<HostedDocumentGroup>.IndexKeys.Ascending(row => row.SiteIds),
+                    new CreateIndexOptions { Unique = true, Name = "ux_hosted_document_groups_member" }), cancellationToken: ct);
+                try
+                {
+                    await collection.InsertOneAsync(new HostedDocumentGroup
+                    { OwnerUserId = run.UserId, SiteIds = [source.Id, siteId], MainSiteId = source.Id }, cancellationToken: ct);
+                    return true;
+                }
+                catch (MongoWriteException error) when (error.WriteError.Category == ServerErrorCategory.DuplicateKey)
+                {
+                    // Re-read a group added by a parallel film or manual association.
+                }
+            }
+        }
+        return false;
     }
 }

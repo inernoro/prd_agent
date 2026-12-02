@@ -77,6 +77,7 @@ export function WorksList({ works, total, templates, onOpen, onCreate }: {
                   <span className="mt-1 flex min-w-0 items-center gap-1.5 text-[12px] text-token-muted">
                     <span className="shrink-0 whitespace-nowrap"><Badge size="sm" variant={st.variant}>{st.label}</Badge></span>
                     {w.kind === 'video' ? <Video size={12} aria-label="视频" /> : <Globe size={12} aria-label="网页" />}
+                    {w.aspect === 'portrait' && <Badge size="sm" variant="subtle">竖屏</Badge>}
                     <span className="min-w-0 truncate">{t?.name ?? ''} · {w.summary}</span>
                   </span>
                 </span>

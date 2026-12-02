@@ -62,6 +62,7 @@ function roundOutcome(revision: HostedSiteRevision): { text: string; tone: 'defa
 export default function SiteEditStage({
   site,
   intro,
+  initialInstruction,
   pane,
   onPaneChange,
   onSiteChanged,
@@ -70,6 +71,7 @@ export default function SiteEditStage({
 }: {
   site: HostedSite;
   intro?: GenerationIntro | null;
+  initialInstruction?: string;
   pane: WorkbenchPane;
   onPaneChange: (pane: WorkbenchPane) => void;
   onSiteChanged: (site: HostedSite) => void;
@@ -103,6 +105,9 @@ export default function SiteEditStage({
   const openedInitialRef = useRef(false);
   const conversationEndRef = useRef<HTMLDivElement | null>(null);
 
+  useEffect(() => {
+    if (initialInstruction) setInstruction(initialInstruction);
+  }, [initialInstruction, setInstruction]);
   useEffect(() => { onBusyChange?.(generating); }, [generating, onBusyChange]);
 
   /**

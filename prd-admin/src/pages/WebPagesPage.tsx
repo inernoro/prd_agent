@@ -67,6 +67,8 @@ import { SiteViewersDrawer } from '@/components/web-hosting/SiteViewersDrawer';
 import { ShareAnalyticsDrawer } from '@/components/web-hosting/ShareAnalyticsDrawer';
 import { isAskSupported } from '@/components/web-hosting/askAvailability';
 import SitePreviewModal from '@/components/web-hosting/SitePreviewModal';
+import { QuickVideoJobLink, QuickVideoLauncher, quickVideoJobLabel, useQuickVideoSourceJobs } from '@/pages/quick-creation-agent/QuickVideoLauncher';
+import type { QcSourceVideoJob } from '@/pages/quick-creation-agent/types';
 import { toOpenableUrl } from '@/components/web-hosting/siteFormat';
 import { ToolbarPopover } from '@/components/design/ToolbarPopover';
 import { ListDisplayOptions } from '@/components/design/ListDisplayOptions';
@@ -315,6 +317,7 @@ export default function WebPagesPage() {
   const routeParams = new URLSearchParams(location.search);
   const focusSiteId = routeParams.get('focusSite');
   const openShareOnFocus = routeParams.get('share') === '1';
+  const quickCreationEdit = (location.state as { quickCreationEdit?: { siteId: string; text: string } } | null)?.quickCreationEdit;
   const deliveryVersion = Number(routeParams.get('mcpDelivery'));
   const checkedRecentDelivery = useRef(Boolean(location.search));
   const [returnTargetId, setReturnTargetId] = useState<string | null>(null);
@@ -325,6 +328,11 @@ export default function WebPagesPage() {
   const currentUserId = useAuthStore(s => s.user?.userId);
   const seenDeliveryKey = currentUserId ? `web-hosting:mcp-delivery:${currentUserId}` : null;
   const [sites, setSites] = useState<HostedSite[]>([]);
+  const [videoSource, setVideoSource] = useState<string>();
+  const sourceVideoIds = sites.filter(site => site.ownerUserId === currentUserId
+    && ['html', 'zip', 'markdown'].includes(resolveSiteForm(site))).map(site => site.id).sort();
+  const { jobs: sourceVideos, refresh: refreshSourceVideos } = useQuickVideoSourceJobs('site', sourceVideoIds);
+  const videoAction = (siteId: string) => sourceVideoIds.includes(siteId) ? () => setVideoSource(siteId) : undefined;
   const [visibilityFilter, setVisibilityFilter] = useState<'all' | 'public' | 'restricted'>('all');
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(false);
@@ -607,7 +615,9 @@ export default function WebPagesPage() {
       setCurrentSpace(space); rememberSpace(space);
       setSites(previous => [target, ...previous.filter(site => site.id !== target.id)]);
       setReturnTargetId(target.id);
-      if (openShareOnFocus && target.ownerUserId === currentUserId) {
+      if (quickCreationEdit?.siteId === target.id && target.ownerUserId === currentUserId) {
+        setWorkbenchTarget({ kind: 'site', site: target, initialInstruction: quickCreationEdit.text });
+      } else if (openShareOnFocus && target.ownerUserId === currentUserId) {
         setShareTargetId(target.id);
         setShowShareDialog(true);
       }
@@ -615,7 +625,7 @@ export default function WebPagesPage() {
       if (active) toast.error('无法定位网页', error instanceof Error ? error.message : '请稍后重试');
     });
     return () => { active = false; };
-  }, [focusSiteId, currentUserId, openShareOnFocus]);
+  }, [focusSiteId, currentUserId, openShareOnFocus, quickCreationEdit]);
 
   // ─── Load ───
 
@@ -1354,6 +1364,7 @@ export default function WebPagesPage() {
               onComments={() => openSiteComments(site)}
               onAskConfig={siteCaps(site).canEdit ? () => setAskConfigSite(site) : undefined}
               onAiEdit={() => openSiteEditor(site)}
+              onGenerateVideo={videoAction(site.id)} videoJob={sourceVideos[site.id]}
             />
           </div>
         ))}
@@ -1383,6 +1394,7 @@ export default function WebPagesPage() {
             onComments={() => openSiteComments(site)}
             onAskConfig={siteCaps(site).canEdit ? () => setAskConfigSite(site) : undefined}
             onAiEdit={() => openSiteEditor(site)}
+            onGenerateVideo={videoAction(site.id)} videoJob={sourceVideos[site.id]}
           />
         ))}
       </div>
@@ -1661,6 +1673,8 @@ export default function WebPagesPage() {
         width: '100%',
       }}
     >
+      {videoSource && <QuickVideoLauncher key={videoSource} source={{ kind: 'site', id: videoSource }}
+        onClose={() => setVideoSource(undefined)} onStarted={() => { setVideoSource(undefined); refreshSourceVideos(); }} />}
       {/* 右侧投放面板：桌面保留拖拽工作流；手机端用主按钮与分享入口，避免浮层遮挡首屏。 */}
       {!isMobile && (
         <ShareDock
@@ -3116,6 +3130,7 @@ type MoreAction = {
   icon: React.ReactNode;
   onClick: (anchor: HTMLElement) => void;
   danger?: boolean;
+  disabled?: boolean;
   color?: string;
 } | null;
 
@@ -3155,6 +3170,7 @@ function MoreActionsButton({ actions }: { actions: MoreAction[] }) {
             <button
               key={action.label}
               type="button"
+              disabled={action.disabled}
               className="flex h-8 min-h-8 w-full items-center gap-2 rounded-md px-2.5 text-left text-xs font-medium transition-colors hover-bg-soft max-sm:h-11 max-sm:min-h-11"
               style={{ color: action.color ?? (action.danger ? '#fecaca' : 'var(--text-secondary)') }}
               onClick={() => {
@@ -3174,7 +3190,7 @@ function MoreActionsButton({ actions }: { actions: MoreAction[] }) {
 
 // ─── List View ───
 
-export function SiteListItem({ site, pauseLivePreview, selected, selectionMode = false, shared, caps, activity, traffic, relatedSummary, onNavigateRelated, onVisit, onSelect, onEdit, onDelete, onShare, onQrCode, onTogglePublic, onComments, onAskConfig, onAiEdit }: {
+export function SiteListItem({ site, pauseLivePreview, selected, selectionMode = false, shared, caps, activity, traffic, relatedSummary, onNavigateRelated, onVisit, onSelect, onEdit, onDelete, onShare, onQrCode, onTogglePublic, onComments, onAskConfig, onAiEdit, onGenerateVideo, videoJob }: {
   site: HostedSite;
   pauseLivePreview?: boolean;
   selected: boolean;
@@ -3197,6 +3213,8 @@ export function SiteListItem({ site, pauseLivePreview, selected, selectionMode =
   /** 提问设置抽屉；仅 canEdit 时传入 */
   onAskConfig?: () => void;
   onAiEdit?: () => void;
+  onGenerateVideo?: () => void;
+  videoJob?: QcSourceVideoJob;
 }) {
   const c = caps ?? { canEdit: true, canDelete: true, canShare: true, canSetVisibility: true };
   const [relatedMenuAnchor, setRelatedMenuAnchor] = useState<HTMLElement | null>(null);
@@ -3272,6 +3290,7 @@ export function SiteListItem({ site, pauseLivePreview, selected, selectionMode =
             {site.title}
           </span>
           <SiteNewBadge activity={activity} />
+          {videoJob && <QuickVideoJobLink job={videoJob} from="web-pages" /> }
           <RelatedDocumentsBar siteId={site.id} siteTitle={site.title} collectionNavigation variant="badge" summary={relatedSummary}
             menuAnchor={relatedMenuAnchor} onMenuClose={closeRelatedMenu}
             onNavigate={onNavigateRelated ? item => onNavigateRelated(item.id) : undefined} />
@@ -3329,6 +3348,10 @@ export function SiteListItem({ site, pauseLivePreview, selected, selectionMode =
           actions={[
             !relatedSummary?.count ? { label: '关联与合集', icon: <FolderOpen size={13} />, onClick: setRelatedMenuAnchor } : null,
             c.canEdit && onAiEdit ? { label: '帮我修改', icon: <WandSparkles size={13} />, onClick: onAiEdit } : null,
+            onGenerateVideo ? { label: videoJob && ['queued', 'running', 'trial-ready'].includes(videoJob.status)
+              ? quickVideoJobLabel(videoJob) : '生成视频', icon: <WandSparkles size={13} />,
+              disabled: Boolean(videoJob && ['queued', 'running', 'trial-ready'].includes(videoJob.status)),
+              onClick: onGenerateVideo } : null,
             { label: '二维码', icon: <QrCode size={13} />, onClick: onQrCode },
             c.canSetVisibility
               ? isPublic

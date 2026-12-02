@@ -79,6 +79,7 @@ public class DesignArtifactRun : PrdAgent.Core.Interfaces.ITaskAuthorizedRun
     public QuickCreationInput? QuickCreation { get; set; }
     public DateTime? ExecutionStartedAt { get; set; }
     public string? QuickCreationPublishedSiteId { get; set; }
+    public DateTime? QuickCreationSourceLinkedAt { get; set; }
     public DateTime? QuickCreationPublishedAt { get; set; }
     public string? QuickCreationHostingStatus { get; set; }
     public DateTime? QuickCreationVideoHomeAt { get; set; }

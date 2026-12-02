@@ -24,7 +24,7 @@ import type { RecentDocumentEntry } from '@/services/contracts/documentStore';
 import { PaneTabs, Segmented, WorkbenchLayout, WorkbenchPreview, fitComposerHeight, type WorkbenchPane } from '@/components/web-hosting/workbench/WorkbenchParts';
 import {
   addKnowledgeAttachment, approveQuickCreationTrial, createQuickCreationRun, estimateQuickCreation, getQuickCreationRun, listQuickCreationAssets, listQuickCreationTemplates, listQuickCreationWorks,
-  addTextAttachment, getQuickCreationNarration, publishQuickCreationRun, replaceQuickCreationTrialNarration, retryAttachmentRead, retryQuickCreationRun, uploadQuickCreationAttachment,
+  addTextAttachment, getQuickCreationNarration, getQuickCreationPreferences, setQuickCreationPreferences, publishQuickCreationRun, replaceQuickCreationTrialNarration, retryAttachmentRead, retryQuickCreationRun, uploadQuickCreationAttachment,
 } from '@/services/real/quickCreation';
 import { AttachmentTray, MaterialsPanel, SentAttachments } from './AttachmentTray';
 import { AgentTurn, UserTurn } from './Conversation';
@@ -32,7 +32,7 @@ import { BriefConversation, BriefStrip } from './BriefChat';
 import { useQuickCreationBrief } from './useQuickCreationBrief';
 import { FailureCard, QueueCard, RunProgress } from './RunProgress';
 import { ProgressPreview, VideoPlayer, WebPreview } from './ResultPanel';
-import { DurationOptions, durationShort, minutesLabel, TrialToggle } from './Duration';
+import { AspectOptions, DurationOptions, durationShort, minutesLabel, TrialToggle } from './Duration';
 import { BrowserExport, BrowserFilmPlayer } from './BrowserExport';
 import { RunNoteComposer, RunNoteHistory } from './RunNotes';
 import { FilmCoverSettings } from './FilmCoverSettings';
@@ -42,7 +42,7 @@ import { AssetLibrary } from './AssetLibrary';
 import { WorksList } from './WorksList';
 import { RecentWorks, Sheet, Starters, StyleInspiration } from './Landing';
 import { formatClock, summarizeAttachments } from './format';
-import type { AssetScope, DurationChoice, OutputKind, QcAsset, QcAttachment, QcBriefContext, QcBriefSession, QcEstimate, QcFailure, QcNarrationChoice, QcNarrationOptions, QcRun, QcTemplate, QcTemplateCategory, QcTemplateSource, QcWork } from './types';
+import type { AssetScope, DurationChoice, OutputKind, QcAspect, QcAsset, QcAttachment, QcBriefContext, QcBriefSession, QcEstimate, QcFailure, QcNarrationChoice, QcNarrationOptions, QcRun, QcTemplate, QcTemplateCategory, QcTemplateSource, QcWork } from './types';
 import './quickCreation.css';
 
 const OUTPUT_LABEL: Record<OutputKind, string> = { video: '视频', web: '网页' };
@@ -85,6 +85,31 @@ export function QuickCreationAgentPage() {
   const [templateId, setTemplateId] = useState<string>('');
   const [stylePicked, setStylePicked] = useState(false);
   const [duration, setDuration] = useState<DurationChoice>('auto');
+  const [defaultAspect, setDefaultAspect] = useState<QcAspect>('landscape');
+  const [aspectOverride, setAspectOverride] = useState<QcAspect>();
+  const [savingAspect, setSavingAspect] = useState(false);
+  const aspect = aspectOverride ?? defaultAspect;
+  useEffect(() => {
+    const controller = new AbortController();
+    void getQuickCreationPreferences(controller.signal).then(result => {
+      if (result.success && !controller.signal.aborted) setDefaultAspect(result.data.aspect);
+    });
+    return () => controller.abort();
+  }, []);
+  const selectAspect = async (next: QcAspect) => {
+    const previous = aspect;
+    setAspectOverride(next);
+    setSavingAspect(true);
+    try {
+      const result = await setQuickCreationPreferences(next);
+      if (!result.success) {
+        setAspectOverride(previous);
+        toast.error('画面方向未保存', result.error.message);
+        return;
+      }
+      setDefaultAspect(result.data.aspect);
+    } finally { setSavingAspect(false); }
+  };
   const [estimate, setEstimate] = useState<QcEstimate | null>(null);
   const [estimateError, setEstimateError] = useState<string | null>(null);
   const [estimateRetry, setEstimateRetry] = useState(0);
@@ -255,6 +280,7 @@ export function QuickCreationAgentPage() {
   };
   const reviseRun = (item: QcRun) => {
     showPage({}); setKind(item.kind); setTemplateId(item.templateId); setStylePicked(true);
+    setAspectOverride(item.aspect ?? 'landscape');
     setDuration(item.durationChoice ?? 'auto'); setTrialChoice(item.status === 'trial-ready' ? true : null); setAsk(item.briefUserRequests ?? item.ask);
     setAttachments(item.attachments); setPane('chat'); setPanel(null); setRightTab('select');
     const choice = item.narration;
@@ -279,6 +305,7 @@ export function QuickCreationAgentPage() {
     failedUploads.current.clear();
     showPage({});
     setKind(fromHosting ? 'web' : 'video');
+    setAspectOverride(undefined);
     setDuration('auto');
     setTrialChoice(null);
     setAsk('');
@@ -420,6 +447,7 @@ export function QuickCreationAgentPage() {
       attachmentIds: fromBrief?.attachments.map(a => a.id) ?? briefContext.attachmentIds, title: fromBrief?.brief.title ?? draftTitle,
       destinationTeamId: output === 'web' ? destinationTeamId : undefined,
       duration: output === 'video' ? (fromBrief ? fromBrief.durationChoice ?? 'auto' : duration) : undefined,
+      aspect: output === 'video' && browserFilm ? aspect : undefined,
       trial: browserFilm && output === 'video' ? (filmComparison ? false : trialChoice ?? undefined) : undefined,
       narration: browserFilm && output === 'video' && !filmComparison ? narrationChoice : undefined,
       ...(fromBrief ? { briefId: fromBrief.id, briefRevision: fromBrief.revision, briefMode: mode } : {}),
@@ -599,11 +627,11 @@ export function QuickCreationAgentPage() {
   const outputChip = (
     <Popover.Root>
       <Popover.Trigger asChild>
-        <button type="button" data-qc="output-chip" data-output={kind} data-duration={kind === 'video' ? String(duration) : undefined}
+        <button type="button" data-qc="output-chip" data-output={kind} data-duration={kind === 'video' ? String(duration) : undefined} data-aspect={kind === 'video' ? aspect : undefined}
           aria-label={`做成${OUTPUT_LABEL[kind]}${kind === 'video' ? `，${durationLabel}` : ''}，点此更换`}
           className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-2 text-[13px] text-token-primary hover-bg-soft max-md:h-11 max-md:px-1">
           {kind === 'video' ? <Video size={15} className="text-token-muted" aria-hidden /> : <Globe size={15} className="text-token-muted" aria-hidden />}
-          {OUTPUT_LABEL[kind]}{kind === 'video' && <span className="text-token-muted">{durationLabel.replace(/^约 /, '')}</span>}
+          {OUTPUT_LABEL[kind]}{kind === 'video' && <span className="text-token-muted">{durationLabel.replace(/^约 /, '')}{aspect === 'portrait' && <span className="hidden sm:inline"> · 竖屏</span>}</span>}
           <ChevronDown size={13} className="text-token-muted" aria-hidden />
         </button>
       </Popover.Trigger>
@@ -616,6 +644,11 @@ export function QuickCreationAgentPage() {
             <>
               <div className="mt-4 text-[12.5px] text-token-muted">多长</div>
               <div className="mt-2"><DurationOptions compact value={duration} estimate={estimate} onChange={setDuration} /></div>
+              {browserFilm && <div className="mt-4 space-y-1.5">
+                <div className="text-[12.5px] text-token-muted">画面方向</div>
+                <AspectOptions value={aspect} onChange={next => void selectAspect(next)} disabled={savingAspect} />
+                {!savingAspect && <p className="m-0 text-[11.5px] text-token-muted">之后新建默认{defaultAspect === 'portrait' ? '竖屏' : '横屏'}</p>}
+              </div>}
               {browserFilm && narrationOptions && narrationChoice && <div className="mt-4">
                 <NarrationSettings options={narrationOptions} value={narrationChoice} onChange={setNarrationChoice} disabled={submitting} />
               </div>}
@@ -717,8 +750,6 @@ export function QuickCreationAgentPage() {
 
   const landingBody = (
     <div className="qc-landing relative isolate h-full overflow-y-auto" data-qc="landing">
-      <img src="/quick-creation/landing-background.webp" alt="" aria-hidden="true" decoding="async"
-        className="qc-landing-background pointer-events-none absolute inset-x-0 top-0 -z-10 w-full object-cover object-center" />
       <div className="mx-auto w-full max-w-[780px] px-4 pb-24 pt-[min(13vh,112px)] max-md:pt-8">
         <h1 className="m-0 text-center text-[34px] font-semibold leading-tight tracking-[-0.02em] text-token-primary max-md:text-[24px]">把一份文档，变成视频或网页</h1>
         <div className="mt-8 max-md:mt-6">{composer}</div>
@@ -766,7 +797,7 @@ export function QuickCreationAgentPage() {
     : run?.status === 'trial-ready' ? (approvalIssue?.notRetained ? '试看可播放' : '等你确认试看') : null;
   const runConversation = run && (
     <>
-      <UserTurn meta={<>{run.kind === 'video' ? <Video size={12} aria-hidden /> : <Globe size={12} aria-hidden />}{OUTPUT_LABEL[run.kind]}{run.targetDurationSec ? ` · 约 ${minutesLabel(run.targetDurationSec)}` : ''} · {runTemplate?.name}</>}>
+      <UserTurn meta={<>{run.kind === 'video' ? <Video size={12} aria-hidden /> : <Globe size={12} aria-hidden />}{OUTPUT_LABEL[run.kind]}{run.targetDurationSec ? ` · 约 ${minutesLabel(run.targetDurationSec)}` : ''} · {runTemplate?.name}{run.aspect === 'portrait' ? ' · 竖屏' : ''}{run.revision ? ` · 第 ${run.revision.number} 版` : ''}</>}>
         {(run.briefUserRequests || run.ask) && (
           <details className="group px-1 text-[13px] text-token-primary" data-qc="brief-run-requests">
             <summary className="cursor-pointer py-0.5">创作要求</summary>
@@ -776,12 +807,18 @@ export function QuickCreationAgentPage() {
             </div>
           </details>
         )}
+        {run.source && <div className="px-1 text-xs text-token-secondary">来自{run.source.kind === 'site' ? '网页托管' : '知识库'} · {run.source.title}</div>}
+        {run.revision && <p className="m-0 whitespace-pre-wrap break-words px-1 text-[13px]" data-qc="revision-request">{run.revision.text}</p>}
         {run.attachments.length
           ? <SentAttachments items={run.attachments} onOpenAll={() => openReview()} onOpen={id => openReview(id)} />
           : run.contentSource === 'chat' ? <p className="px-1 text-[13px] text-token-secondary">没有稿件，内容来自和快速创作的对话</p> : null}
       </UserTurn>
       <RunNoteHistory run={run} />
       <AgentTurn status={agentStatus}>
+        {run.revision && <p className="m-0 text-xs text-token-secondary">
+          这版只做{run.revision.scene === 1 ? '片头' : `第 ${run.revision.scene - 1} 幕`}的修改。
+          <button type="button" className="ml-1 underline" onClick={() => showPage({ run: run.revision!.parentRunId })}>查看原成片</button>
+        </p>}
         {run.status === 'queued' && <QueueCard run={run} />}
         {run.status !== 'queued' && <RunProgress run={run} />}
         {(run.status === 'queued' || run.status === 'running') && <p className="m-0 flex items-center gap-1.5 text-[12.5px] text-token-muted" data-qc="saved-notice">
@@ -794,6 +831,10 @@ export function QuickCreationAgentPage() {
             <div className="text-[20px] font-semibold tracking-tight text-token-primary">试看好了</div>
             <div className="text-[13px] text-token-secondary">片头和第 1 幕{run.trial.seconds ? `，约 ${Math.round(run.trial.seconds)} 秒` : ''}</div>
             {!approvalIssue?.notRetained && <p className="m-0 text-xs text-token-secondary">可以先在右侧看画面和配音。等你确认时，任务暂停。</p>}
+            {run.trial.restScenes > 0 && <p className="m-0 text-xs text-token-secondary" data-qc="trial-remaining">
+              确认后还要做 {run.trial.restScenes} 幕{run.targetDurationSec && run.trial.seconds
+                ? `，约 ${minutesLabel(Math.max(0, run.targetDurationSec - run.trial.seconds))}画面` : '。'}
+            </p>}
             <div className="flex flex-wrap gap-2">
               {!approvalIssue?.notRetained && <Button size="sm" variant="primary" className="max-md:min-h-11" data-qc="trial-approve" disabled={approving || changingNarration}
                 onClick={() => void approveTrial(run)}>{approvalIssue ? '重试续做' : '满意，继续做完'}</Button>}
@@ -815,7 +856,7 @@ export function QuickCreationAgentPage() {
             </div>}
           </section>
         )}
-        {run.narrationError && <div role="status" className="text-xs text-token-secondary"><p>所选配音未完成，当前可播放原音轨。</p><p>{run.narrationError}</p></div>}
+        {run.narrationError && <div role="status" className="text-xs text-token-secondary"><p>所选配音未完成，当前可播放原音轨。{run.narrationError}</p></div>}
         {run.trial?.status === 'approved' && run.status !== 'done' && <p className="m-0 text-xs" data-qc="trial-approved">试看已确认，接着做剩下的 {run.trial.restScenes} 幕。</p>}
         {run.status === 'done' && (
           <section className="qc-rise" data-qc="done-card">
@@ -827,6 +868,7 @@ export function QuickCreationAgentPage() {
                     run.durationSec ? `实际 ${formatClock(run.durationSec)}` : null,
                     run.targetDurationSec ? `目标 ${formatClock(run.targetDurationSec)}` : null,
                     run.scenes?.length ? `${run.scenes.length} 幕` : null,
+                    run.aspect === 'portrait' ? '竖屏 1080×1920' : null,
                     '在右侧播放',
                   ].filter(Boolean).join(' · ') : '在右侧预览网页'}
                 </div>
@@ -869,6 +911,10 @@ export function QuickCreationAgentPage() {
               <span className="text-xs text-token-muted">原成品会保留</span>
               {run.videoHome && <Button size="sm" variant="ghost" onClick={() => navigate('/showcase?type=video')}>在作品广场查看</Button>}
             </div>}
+            {run.linkedSource && <p className="mt-2 text-xs text-token-secondary">
+              已关联{run.linkedSource.kind === 'site' ? '网页' : '知识库文档'}
+              <button type="button" className="ml-1 underline" onClick={() => navigate(run.linkedSource!.href)}>{run.linkedSource.title}</button>
+            </p>}
             {run.cover && run.publish.siteId && run.isOwner !== false && <FilmCoverSettings key={run.id} run={run}
               onSaved={updated => setRun(current => current?.id === updated.id ? updated : current)} />}
             {run.bundleUrl && run.isOwner !== false && <BrowserExport key={run.id} run={run} />}
@@ -877,25 +923,15 @@ export function QuickCreationAgentPage() {
       </AgentTurn>
     </>
   );
-  const runFooter = run && (run.canAddNotes ? (
-    <RunNoteComposer key={run.id} run={run} onSaved={updated => setRun(current => current?.id === updated.id ? updated : current)} />
-  ) : (
-    <div className="flex flex-wrap items-center justify-end gap-2 px-1 text-[12px] leading-5 text-token-muted">
-      {run.status === 'queued' || run.status === 'running' ? (
-        <>
-          <Button size="sm" variant="ghost" className="max-md:min-h-11" data-qc="leave" onClick={() => showPage({ view: 'works' })}>离开，稍后回来</Button>
-        </>
-      ) : run.status === 'failed' ? (
-        <span className="min-w-0 flex-1">已完成的部分都已保存，可以现在处理，也可以稍后在「我的作品」里继续。</span>
-      ) : (
-        <>
-          <Button size="sm" variant="ghost" className="max-md:min-h-11" data-qc="redo-other" onClick={() => { setAttachments(run.attachments.filter(a => a.status === 'ready')); setAsk(run.ask); setKind(run.kind === 'video' ? 'web' : 'video'); setTemplateId(run.templateId); showPage({}); setPane('chat'); }}>
-            用这份稿件做{run.kind === 'video' ? '网页' : '视频'}
-          </Button>
-        </>
-      )}
-    </div>
-  ));
+  const runFooter = run?.isOwner !== false && run && (
+    <RunNoteComposer key={run.id} run={run} onSaved={updated => {
+      setRun(current => current?.id === run.id ? updated : current);
+      if (updated.id !== run.id) showPage({ run: updated.id }, true);
+    }} onOpenWebEdit={text => {
+      if (run.publish.siteId) navigate(`/web-pages?focusSite=${encodeURIComponent(run.publish.siteId)}`,
+        { state: { quickCreationEdit: { siteId: run.publish.siteId, text } } });
+    }} />
+  );
 
   /* ---------- 右栏 ---------- */
   let previewTitle = '风格库';

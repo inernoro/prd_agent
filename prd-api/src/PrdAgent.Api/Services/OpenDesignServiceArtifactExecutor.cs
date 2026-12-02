@@ -652,7 +652,7 @@ public sealed class OpenDesignServiceArtifactExecutor : IDesignArtifactExecutor,
                     {
                         case OpenDesignEventTranslator.Done:
                             remoteTerminal = true;
-                            if (run.QuickCreation?.Trial == true)
+                            if (run.QuickCreation?.BrowserFilm == true)
                                 await PersistFilmProjectAsync(transport, run, CancellationToken.None);
                             var package = await _workspaceBroker.ReadResultAsync(run.Id, CancellationToken.None);
                             _logger.LogInformation(
@@ -797,9 +797,11 @@ public sealed class OpenDesignServiceArtifactExecutor : IDesignArtifactExecutor,
                 ? new JsonObject { ["schemaVersion"] = "map-code-film-command-v1", ["runId"] = run.Id,
                     ["command"] = run.Instruction, ["resumeFilmFrom"] = run.ResumeFilmFromRunId,
                     ["retryFilmScene"] = run.RetryFilmSceneIndex,
+                    ["filmRevision"] = run.QuickCreation?.Revision is { } revision
+                        ? new JsonObject { ["scene"] = revision.Scene, ["scenes"] = revision.SceneCount, ["text"] = revision.Text } : null,
                     ["includeOpenDesignPrompt"] = run.QuickCreation?.FilmComparison == "charter-default",
                     ["browserFilm"] = run.QuickCreation is { BrowserFilm: true, TargetDurationSec: { } target, PlannedScenes: { } scenes } quick
-                        ? new JsonObject { ["target"] = target, ["scenes"] = scenes, ["trial"] = quick.Trial } : null }
+                        ? new JsonObject { ["target"] = target, ["scenes"] = scenes, ["trial"] = quick.Trial, ["aspect"] = quick.Aspect, ["defaultCaptions"] = quick.TemplateId != "caption-news" } : null }
                 : JsonNode.Parse(DesignArtifactPromptBuilder.BuildRemoteEnvelope(run)),
         };
 

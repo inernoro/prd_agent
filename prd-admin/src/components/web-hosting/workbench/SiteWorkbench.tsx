@@ -16,7 +16,7 @@ import './siteWorkbench.css';
  */
 export type WorkbenchTarget =
   | { kind: 'new'; source?: WorkbenchSource | null }
-  | { kind: 'site'; site: HostedSite };
+  | { kind: 'site'; site: HostedSite; initialInstruction?: string };
 
 export default function SiteWorkbench({
   open,
@@ -150,6 +150,7 @@ export default function SiteWorkbench({
                 key={`${session}-${site.id}`}
                 site={site}
                 intro={intro}
+                initialInstruction={target.kind === 'site' ? target.initialInstruction : undefined}
                 pane={pane}
                 onPaneChange={setPane}
                 onSiteChanged={handleSiteChanged}

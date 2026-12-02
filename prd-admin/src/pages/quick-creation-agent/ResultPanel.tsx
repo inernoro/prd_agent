@@ -14,9 +14,9 @@ function Wave() {
 }
 
 /** 作品形状的骨架：一帧 16:9 的画面在呼吸 */
-function FrameSkeleton({ big }: { big?: boolean }) {
+function FrameSkeleton({ big, portrait }: { big?: boolean; portrait?: boolean }) {
   return (
-    <div className="relative flex aspect-video w-full flex-col justify-center gap-[6%] overflow-hidden rounded-[inherit] bg-[var(--bg-secondary)] px-[8%]" aria-hidden>
+    <div className={cn("relative flex w-full flex-col justify-center gap-[6%] overflow-hidden rounded-[inherit] bg-[var(--bg-secondary)] px-[8%]", portrait ? "aspect-[9/16]" : "aspect-video")} aria-hidden>
       <div className="qc-skel h-[9%] w-[46%]" />
       <div className="grid grid-cols-3 gap-[4%]">
         {[0, 1, 2].map(i => <div key={i} className="qc-skel aspect-[4/3]" style={{ animationDelay: `${i * 0.2}s` }} />)}
@@ -26,7 +26,7 @@ function FrameSkeleton({ big }: { big?: boolean }) {
   );
 }
 
-function SceneFrame({ runId, scene, template }: { runId: string; scene: QcScene; template: QcTemplate }) {
+function SceneFrame({ runId, scene, template, portrait }: { runId: string; scene: QcScene; template: QcTemplate; portrait: boolean }) {
   const container = useRef<HTMLDivElement>(null);
   const [visible, setVisible] = useState(false);
   const [loaded, setLoaded] = useState<{ revision: string; html: string }>();
@@ -49,12 +49,12 @@ function SceneFrame({ runId, scene, template }: { runId: string; scene: QcScene;
     return () => controller.abort();
   }, [revision, runId, scene.index, visible]);
 
-  if (!revision) return scene.frameScene == null ? <FrameSkeleton /> : <StyleFrame template={template} scene={scene.frameScene} />;
-  return <div ref={container} className="aspect-video w-full">
+  if (!revision) return scene.frameScene == null ? <FrameSkeleton portrait={portrait} /> : <StyleFrame template={template} scene={scene.frameScene} />;
+  return <div ref={container} className={cn("w-full", portrait ? "aspect-[9/16]" : "aspect-video")}>
     {loaded?.revision === revision
       ? <iframe title={`${scene.title}的生成预览`} sandbox="allow-scripts" srcDoc={loaded.html}
           tabIndex={-1} data-qc="live-scene-frame" className="pointer-events-none block h-full w-full border-0" />
-      : <FrameSkeleton />}
+      : <FrameSkeleton portrait={portrait} />}
   </div>;
 }
 
@@ -111,12 +111,13 @@ export function ProgressPreview({ run, template }: { run: QcRun; template: QcTem
     );
   }
   const scenes = run.scenes ?? [];
+  const portrait = run.aspect === 'portrait';
   const focus = scenes.find(s => s.status === 'failed') ?? scenes.find(s => s.status === 'voicing') ?? scenes.find(s => s.status === 'drawing')
     ?? [...scenes].reverse().find(s => s.status !== 'waiting');
   const ready = scenes.filter(s => s.status === 'ready').length;
   return (
     <div className="flex h-full min-h-0 flex-col gap-4 overflow-y-auto p-2.5 sm:p-4 lg:p-5" style={{ overscrollBehavior: 'contain' }} data-qc="storyboard-preview">
-      <div className="mx-auto w-full" style={{ maxWidth: 'min(100%, calc((100dvh - 430px) * 16 / 9))' }}>
+      <div className="mx-auto w-full" style={{ maxWidth: portrait ? 'min(100%, 18rem)' : 'min(100%, calc((100dvh - 430px) * 16 / 9))' }}>
         <div className="mb-2 flex h-6 items-center gap-2 text-[12.5px]">
           {focus ? (
             <>
@@ -132,8 +133,8 @@ export function ProgressPreview({ run, template }: { run: QcRun; template: QcTem
         <div className={cn('relative overflow-hidden rounded-[12px] border shadow-[var(--shadow-card-sm)]',
           focus?.status === 'failed' ? 'border-[color:var(--accent-fg-error)]' : 'border-token-subtle')}>
           {focus ? (
-            <div key={focus.index} className={cn('qc-rise', focus.status === 'drawing' && 'qc-shimmer')}><SceneFrame key={`${run.id}-${focus.index}`} runId={run.id} scene={focus} template={template} /></div>
-          ) : <FrameSkeleton big />}
+            <div key={focus.index} className={cn('qc-rise', focus.status === 'drawing' && 'qc-shimmer')}><SceneFrame key={`${run.id}-${focus.index}`} runId={run.id} scene={focus} template={template} portrait={portrait} /></div>
+          ) : <FrameSkeleton big portrait={portrait} />}
           {focus && (
             <>
               {focus.status !== 'drawing' && focus.caption && (
@@ -157,7 +158,7 @@ export function ProgressPreview({ run, template }: { run: QcRun; template: QcTem
                 <div className={cn('overflow-hidden rounded-[8px] border',
                   s.status === 'failed' ? 'border-[color:var(--accent-fg-error)]' : on ? 'border-[color:var(--accent-primary)] shadow-[0_0_0_1px_var(--accent-primary)]' : 'border-token-subtle',
                   s.status === 'drawing' && 'qc-shimmer')}>
-                  {s.status === 'waiting' ? <FrameSkeleton /> : <div className={cn(s.status === 'drawn' && 'opacity-80')}><SceneFrame runId={run.id} scene={s} template={template} /></div>}
+                  {s.status === 'waiting' ? <FrameSkeleton portrait={portrait} /> : <div className={cn(s.status === 'drawn' && 'opacity-80')}><SceneFrame runId={run.id} scene={s} template={template} portrait={portrait} /></div>}
                 </div>
                 <figcaption className="mt-1.5 px-0.5 text-[11.5px] leading-4">
                   <span className="tabular-nums text-token-muted">{s.frameScene == null ? s.title : `第 ${s.index} 幕`}</span>

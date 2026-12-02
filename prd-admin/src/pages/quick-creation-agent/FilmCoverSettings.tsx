@@ -40,7 +40,9 @@ export function FilmCoverSettings({ run, onSaved }: { run: QcRun; onSaved: (upda
   };
 
   return (
-    <div className="text-sm" data-qc="film-cover-settings">
+    <div className="flex flex-wrap items-center gap-2 text-sm" data-qc="film-cover-settings">
+      <span className="text-xs text-token-secondary">{run.cover?.scene && run.cover.scene > 1
+        ? `封面 · 第 ${run.cover.scene - 1} 幕` : '封面 · 片头'}</span>
       {sceneCount > 0 ? (
         <div className="flex flex-wrap items-center gap-2">
           <label className="flex items-center gap-2">封面取自

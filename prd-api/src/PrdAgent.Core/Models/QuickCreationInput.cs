@@ -3,6 +3,8 @@ namespace PrdAgent.Core.Models;
 /// <summary>服务端冻结的快捷创作参数，供恢复任务、追溯风格和回看资料使用。</summary>
 public sealed class QuickCreationInput
 {
+    public QuickCreationSource? Source { get; set; }
+    public string Aspect { get; set; } = QuickCreationAspect.Landscape;
     public string TemplateId { get; set; } = string.Empty;
     public string StyleSha256 { get; set; } = string.Empty;
     public string Ask { get; set; } = string.Empty;
@@ -20,6 +22,7 @@ public sealed class QuickCreationInput
     public int? PlannedScenes { get; set; }
     public bool BrowserFilm { get; set; }
     public bool Trial { get; set; }
+    public QuickCreationRevision? Revision { get; set; }
     public string? FilmComparison { get; set; }
     public QuickCreationNarrationChoice? Narration { get; set; }
 
@@ -29,6 +32,21 @@ public sealed class QuickCreationInput
         resumed.Trial = false;
         return resumed;
     }
+}
+
+public sealed record QuickCreationRevision(string ParentRunId, int Number, string RequestId, int Scene, int SceneCount, string Text);
+
+public sealed record QuickCreationSource(string Kind, string Id, string Title, string? StoreId = null);
+
+public static class QuickCreationAspect
+{
+    public const string Landscape = "landscape";
+    public const string Portrait = "portrait";
+
+    public static bool IsValid(string? aspect) => aspect is Landscape or Portrait;
+
+    public static (int Width, int Height) Dimensions(string? aspect) =>
+        aspect == Portrait ? (1080, 1920) : (1920, 1080);
 }
 
 public sealed class QuickCreationMedia
