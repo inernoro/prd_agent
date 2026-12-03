@@ -18,7 +18,7 @@ import { MonitorCenterSkeleton } from '@/pages/status/primitives';
 import { BranchListOverview } from '@/components/branch/BranchListOverview';
 import { ACCEPTANCE_LAYOUT_CLASS, InspectionHeader } from '@/components/reports/InspectionHeader';
 import { acceptanceView } from '@/lib/acceptance-api';
-import { ReportsSkeleton } from './ReportsSkeleton';
+import { REPORTS_LEDGER, ReportsSkeleton } from './ReportsSkeleton';
 import { TaskScheduleSkeleton } from './TaskScheduleSkeleton';
 import { MonitorHomeSkeleton } from './MonitorHomeSkeleton';
 import { readStatusLocation } from '@/lib/statusHome';
@@ -221,7 +221,8 @@ export function pageSkeletonForPath(pathname: string, capabilities: { canManageP
     const params = new URLSearchParams(capabilities.search);
     const report = params.get('report') || undefined;
     const view = acceptanceView(params.get('view'), report);
-    return <div className={ACCEPTANCE_LAYOUT_CLASS}>
+    const ledger = view === 'reports' && params.get('view') !== 'overview';
+    return <div className={ledger ? REPORTS_LEDGER.shell : ACCEPTANCE_LAYOUT_CLASS}>
       {view === 'reports' ? null : <InspectionHeader />}
       {view === 'reports' && !report ? <ReportsSkeleton overview={params.get('view') === 'overview'} /> : <LoadingBlock label={report ? '正在打开验收报告' : '正在读取巡检记录'} />}
     </div>;

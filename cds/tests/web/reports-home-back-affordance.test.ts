@@ -32,16 +32,18 @@ describe('验收报告主页 · 桌面端返回入口', () => {
     // 返回按钮与浏览器后退共用同一段恢复逻辑。
     const restore = SRC.slice(SRC.indexOf('const restoreReadingPosition ='), SRC.indexOf('const directReport ='));
     expect(restore).toContain('position = { ...readingPosition.current }');
-    expect(restore).toContain('scrollTo({ top: position.scroll })');
+    // 滚动位置由清单自己记：收窄前存下，展开时放回。
+    expect(SRC).toContain('if (!compact) fullScroll.current = rowsBox.current?.scrollTop ?? 0;');
+    expect(SRC).toContain('if (located.current) box.scrollTop = fullScroll.current;');
     expect(restore).toContain('currentProject.current !== returningProject');
     expect(restore).toContain('selectedRef.current');
     expect(SRC).toContain("if (leavingReader && centerView === 'reports') restoreReadingPosition();");
   });
 
   it('未选中报告时显示清单或概况，已选正文不依赖清单读取成功', () => {
-    expect(SRC).toContain("state.status === 'ok' && !selected");
+    expect(SRC).toContain("state.status === 'ok' && (!selected || allReports.length > 0)");
     expect(SRC).toContain("const selected = centerView === 'reports' && selectedReport");
-    expect(SRC).toContain("{selected ? (");
+    expect(SRC).toContain("{selected ? <ReportViewer");
     expect(SRC).not.toContain("state.status === 'ok' && selected");
   });
 });

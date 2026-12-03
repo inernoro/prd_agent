@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { CSSProperties, KeyboardEvent, PointerEvent, ReactNode } from 'react';
 
 /** 目录宽度，单位 rem：跟着界面尺度走，不会在缩放档位之间独自变宽。 */
-export const REPORT_NAV_WIDTH = { min: 18, max: 48, initial: 25, step: 1.5, key: 'cds-report-nav-width' } as const;
+export const REPORT_NAV_WIDTH = { min: 18, max: 48, initial: 26, step: 1.5, key: 'cds-report-nav-width' } as const;
 /** 正文至少留这么宽，窄窗口里目录拖到头也不会把报告挤没。 */
 const READER_MIN = 26;
 
@@ -25,7 +25,7 @@ function saveWidth(width: number): void {
  * 报告目录与正文的左右分栏。中间整条空隙都是拖拽区，不再要用户去对准一条看不见的细线。
  * 宽度状态只留在这一层：拖动时 list / children 的元素引用不变，目录和报告不会跟着重渲染。
  */
-export function ReportSplitPane({ list, children }: { list: ReactNode; children: ReactNode }): JSX.Element {
+export function ReportSplitPane({ list, children, reading = true, plain = false }: { list: ReactNode; children: ReactNode; /** 没在读报告时清单占满整页，没有分隔线可拖。 */ reading?: boolean; /** 概况是普通长页面，不需要左右分栏。 */ plain?: boolean }): JSX.Element {
   const pane = useRef<HTMLDivElement>(null);
   const drag = useRef<{ pointerId: number; startX: number; startWidth: number; rem: number } | null>(null);
   const [width, setWidth] = useState(readSavedWidth);
@@ -85,10 +85,9 @@ export function ReportSplitPane({ list, children }: { list: ReactNode; children:
   };
 
   return (
-    <div ref={pane} className="flex min-h-0 flex-1 flex-col lg:flex-row" style={{ '--report-nav-width': `min(${width}rem, max(${REPORT_NAV_WIDTH.min}rem, 100% - ${READER_MIN}rem))` } as CSSProperties}>
-      {list ? <>
-        {list}
-        <div
+    <div ref={pane} className={plain ? undefined : 'relative flex min-h-0 flex-1 flex-col lg:flex-row'} style={{ '--report-nav-width': `min(${width}rem, max(${REPORT_NAV_WIDTH.min}rem, 100% - ${READER_MIN}rem))` } as CSSProperties}>
+      {list}
+      {list && reading ? <div
           role="separator"
           tabIndex={0}
           aria-orientation="vertical"
@@ -98,7 +97,7 @@ export function ReportSplitPane({ list, children }: { list: ReactNode; children:
           aria-valuenow={Math.round(width)}
           title="拖动调整目录宽度，双击恢复默认"
           data-dragging={dragging || undefined}
-          className="group relative hidden w-4 shrink-0 cursor-col-resize touch-none items-center justify-center outline-none lg:flex"
+          className="group relative z-10 -mx-[0.45rem] hidden w-[0.9rem] shrink-0 cursor-col-resize touch-none justify-center outline-none lg:flex"
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
           onPointerUp={finish}
@@ -107,10 +106,9 @@ export function ReportSplitPane({ list, children }: { list: ReactNode; children:
           onDoubleClick={() => { apply(REPORT_NAV_WIDTH.initial); saveWidth(REPORT_NAV_WIDTH.initial); }}
           onKeyDown={onKeyDown}
         >
-          <span aria-hidden="true" className="absolute inset-y-0 left-1/2 w-0.5 -translate-x-1/2 rounded-full bg-transparent transition-colors group-hover:bg-primary/40 group-focus-visible:bg-primary group-data-[dragging]:bg-primary" />
-          <span aria-hidden="true" className="relative h-10 w-1.5 rounded-full bg-[hsl(var(--foreground-muted)/0.45)] transition-colors group-hover:bg-primary group-focus-visible:bg-primary group-data-[dragging]:bg-primary" />
-        </div>
-      </> : null}
+          {/* 整个验收中心只保留这一条线：它是唯一需要动手的边界。 */}
+          <span aria-hidden="true" className="h-full w-px bg-[hsl(var(--hairline))] transition-all group-hover:w-[3px] group-hover:bg-primary/60 group-focus-visible:w-[3px] group-focus-visible:bg-primary group-data-[dragging]:w-[3px] group-data-[dragging]:bg-primary" />
+        </div> : null}
       {children}
       {/* 正文是沙箱 iframe，指针滑进去事件就归它了；拖动期间盖一层，宽度才跟得住手。 */}
       {dragging ? <div aria-hidden="true" className="fixed inset-0 z-[90] cursor-col-resize" /> : null}

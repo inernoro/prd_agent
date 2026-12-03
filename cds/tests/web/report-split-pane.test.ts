@@ -27,12 +27,13 @@ describe('报告目录宽度', () => {
     const html = renderToStaticMarkup(createElement(ReportSplitPane, { list: createElement('aside'), children: createElement('main') }));
     expect(html).toContain('role="separator"');
     expect(html).toContain('tabindex="0"');
-    expect(html).toContain('aria-valuenow="25"');
+    expect(html).toContain('aria-valuenow="26"');
     expect(renderToStaticMarkup(createElement(ReportSplitPane, { list: null, children: createElement('main') }))).not.toContain('separator');
+    expect(renderToStaticMarkup(createElement(ReportSplitPane, { reading: false, list: createElement('aside'), children: null })), '没在读报告就没有可拖的线').not.toContain('separator');
   });
 
   it('报告页真的用上了分栏，搜索没有命中时目录仍在', () => {
-    expect(page).toContain('<ReportSplitPane list={allReports.length > 0 ? (');
+    expect(page).toContain("list={state.status === 'ok' && (!selected || allReports.length > 0) ?");
     expect(page).toContain('lg:w-[var(--report-nav-width)]');
   });
 });

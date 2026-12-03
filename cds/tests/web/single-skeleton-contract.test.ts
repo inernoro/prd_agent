@@ -22,13 +22,12 @@ import { BranchDrawerSkeleton } from '../../web/src/components/branch/BranchDraw
 import { RelationCardSkeleton } from '../../web/src/components/branch/RelationCard.js';
 import { drawerTabs } from '../../web/src/components/branch/drawerTabs.js';
 import { ProjectListSkeleton, pageSkeletonForPath } from '../../web/src/components/skeletons/PageSkeletons.js';
-import { ACCEPTANCE_LAYOUT_CLASS } from '../../web/src/components/reports/InspectionHeader.js';
 import { SettingsPageSkeleton } from '../../web/src/components/skeletons/SettingsSkeleton.js';
 import { branchNoticeVisible, ResourceTcpConnectionStatus, ServiceLogsPanel } from '../../web/src/components/BranchDetailDrawer.js';
 import { BranchDetailLoadingSkeleton, LoadingBlock } from '../../web/src/pages/cds-settings/components.js';
 import { MonitorCenterSkeleton } from '../../web/src/pages/status/primitives.js';
 import { MonitorHomeSkeleton } from '../../web/src/components/skeletons/MonitorHomeSkeleton.js';
-import { ReportsSkeleton } from '../../web/src/components/skeletons/ReportsSkeleton.js';
+import { REPORTS_LEDGER, ReportsSkeleton } from '../../web/src/components/skeletons/ReportsSkeleton.js';
 import { TaskScheduleSkeleton } from '../../web/src/components/skeletons/TaskScheduleSkeleton.js';
 import { CommonLoadingSkeleton } from '../../web/src/pages/cds-settings/tabs/LoadingPagesTab.js';
 import { MetricsSkeleton, OverviewPanel } from '../../web/src/components/branch/OverviewPanel.js';
@@ -210,7 +209,7 @@ describe('统一骨架：路由、数据和预览共用组件', () => {
     expect(markup(pageSkeletonForPath('/branch-panel/fixture'))).toBe(markup(createElement(BranchDetailLoadingSkeleton)));
     expect(markup(pageSkeletonForPath('/cds-settings'))).toBe(markup(createElement(SettingsPageSkeleton)));
     expect(markup(pageSkeletonForPath('/task-schedule'))).toBe(markup(createElement(TaskScheduleSkeleton)));
-    expect(markup(pageSkeletonForPath('/reports'))).toBe(markup(createElement('div', { className: ACCEPTANCE_LAYOUT_CLASS },
+    expect(markup(pageSkeletonForPath('/reports'))).toBe(markup(createElement('div', { className: REPORTS_LEDGER.shell },
       createElement(ReportsSkeleton),
     )));
   });

@@ -133,7 +133,7 @@ describe('验收中心接线和结论语义', () => {
     expect(pageSource).toContain("onBack={() => changeCenterView('reports')}");
     expect(pageSource).toContain('getReport(reportParam)');
     expect(pageSource).toContain("const selected = centerView === 'reports' && selectedReport");
-    expect(pageSource).toContain('{selected ? (');
+    expect(pageSource).toContain('{selected ? <ReportViewer');
     expect(pageSource).not.toContain("centerView === 'reports' && state.status === 'ok' && selected");
     expect(acceptanceView('tasks', 'report-1')).toBe('reports');
     expect(acceptanceView('tasks')).toBe('tasks');

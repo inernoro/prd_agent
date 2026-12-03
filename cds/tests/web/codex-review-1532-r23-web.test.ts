@@ -35,10 +35,11 @@ describe('台账行不再自己读原始 verdict', () => {
     return PAGE.slice(start, start + 1600);
   })();
 
-  it('结论与左侧色条都取生效值', () => {
+  it('结论的图标、文字和颜色都取生效值', () => {
     expect(row, '没算出生效结论').toContain('const rowVerdict = ref?.verdict ?? effectiveVerdict(r);');
     expect(row, '色条还在读原始 verdict').not.toMatch(/const rail = r\.verdict/);
-    expect(row).toContain("rowVerdict === 'fail' || event?.state === 'open' ? 'hsl(var(--bad))'");
+    expect(row, '结论颜色没取生效结论').toContain("rowVerdict === 'fail' ? 'text-bad'");
+    expect(PAGE, '结论图标没取生效结论').toContain('<VerdictIcon verdict={rowVerdict} />');
   });
 
   it('缺陷数逐档夹过再显示，不会出现负数', () => {

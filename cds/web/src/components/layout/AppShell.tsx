@@ -255,7 +255,9 @@ function ConsoleRouteFallback(): JSX.Element {
   const { pathname, search, hash } = useLocation();
   const scene = loadingSceneForPath(pathname);
   const monitoringHome = pathname === '/status' && readStatusLocation(new URLSearchParams(search)).view === 'home';
-  const workspace = monitoringHome ? 'bleed' : scene?.workspace;
+  // 验收清单贴边铺满；同一路由下的概况与巡检仍是普通页面。
+  const reportLedger = scene?.route === '/reports' && (new URLSearchParams(search).has('report') || !['overview', 'templates', 'tasks', 'matrix'].includes(new URLSearchParams(search).get('view') || ''));
+  const workspace = monitoringHome || reportLedger ? 'bleed' : scene?.workspace;
   const canManageProjects = useCanShowProjectActions();
   const canManageSettings = useCanManageConsole();
   const branchList = pathname.startsWith('/branches/') || pathname === '/branch-list';
