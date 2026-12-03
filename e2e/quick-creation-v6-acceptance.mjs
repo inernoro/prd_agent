@@ -497,6 +497,7 @@ try {
   const popover = page.locator('[data-qc=style-popover]');
   await popover.getByRole('textbox').fill('水墨');
   await popover.getByRole('radio', { name: /中国水墨/ }).click();
+  await popover.getByRole('button', { name: '确定风格', exact: true }).click();
   assert.match(await chip.getAttribute('aria-label'), /中国水墨/);
   await pickOutput(page, '视频');
   await pickOutput(page, '网页');

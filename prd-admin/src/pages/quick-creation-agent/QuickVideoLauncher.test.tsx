@@ -53,7 +53,14 @@ it('等音色就绪后提交，试听所选配音，并在配置更新后保留�
     expect(button('中国水墨')).toBeUndefined();
     await act(async () => button('全部 2 种风格')!.click());
     await act(async () => button('中国水墨')!.click());
-    expect(document.body.textContent).toContain('已选 中国水墨');
+    expect(document.body.textContent).toContain('已勾选 中国水墨');
+    expect(button('开始生成')).toBeUndefined();
+    await act(async () => button('取消')!.click());
+    expect(document.body.textContent).toContain('当前风格 · 视觉笔记');
+    await act(async () => button('全部 2 种风格')!.click());
+    await act(async () => button('中国水墨')!.click());
+    await act(async () => button('确定风格')!.click());
+    expect(document.body.textContent).toContain('当前风格 · 中国水墨');
 
     const voice = document.querySelector<HTMLSelectElement>('[data-qc="narration-settings"] select')!;
     expect(voice.options).toHaveLength(2);
