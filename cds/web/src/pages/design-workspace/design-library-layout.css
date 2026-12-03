@@ -52,7 +52,7 @@
 .dw-library-skeleton :is(.dw-skeleton-search, .dw-skeleton-control) { min-height: 32px; border-radius: 6px; }
 .dw-library-skeleton { font-size: 14px; }
 .dw-library-skeleton .dw-library-bar h1 { font-size: 20px; font-weight: 650; line-height: 1.35; letter-spacing: -.02em; }
-.dw-library-skeleton .dw-library h2 { font-weight: 650; }
+.dw-library-skeleton .dw-library h2 { font-weight: 650; line-height: 1.35; }
 .dw-skeleton-search { width: 227px; max-width: 100%; }
 .dw-skeleton-actions { display: flex; align-items: center; gap: 5px; }
 .dw-library-skeleton .dw-segments { min-height: 34px; }
