@@ -72,6 +72,14 @@ describe('设计稿的应用上线状态', () => {
     expect(await setup(paths, { commit: mapCommit, at: mapAt }, true).shipping()).toMatchObject({ included: true, deployedAt: mapAt });
   });
 
+  it('任一应用确认未上线时，即使别的应用查不到也判整体未上线', async () => {
+    const { contains, shipping } = setup(['cds/web/src/pages/Design.tsx', 'prd-admin/src/hosting.tsx']);
+    contains.mockResolvedValue(false);
+    expect(await shipping()).toMatchObject({ included: false, deployments: [
+      { app: 'cds', state: 'pending' }, { app: 'prd-admin', state: 'unknown' },
+    ] });
+  });
+
   it('CDS 单应用仍用主站构建，桌面端不能使用同项目的 Web 发布', async () => {
     const { shipping, locateProduction } = setup(['cds/src/server.ts'], { commit: mapCommit, at: mapAt });
     expect(await shipping()).toMatchObject({ included: true, deployedAt: cdsAt, deployments: [{ app: 'cds', state: 'live' }] });

@@ -1,8 +1,9 @@
 import type { AcceptanceCase, AcceptanceCaseResult, AcceptanceTask, DesignProgramAnswer } from '../acceptance-types.js';
 import { designQuestionArtifactPrefix, uncoveredDesignRisk } from '../shared/design-questions.js';
 import { designComparisonTarget, designSceneCoverage, designVisualCheckStatus, designVisualKey, designVisualRowForSlot, designVisualSlots, designVisualStandard,
-  type DesignVisualCheckId } from '../shared/design-visual.js';
-import { designSlots, type DesignRun, type DesignSlot, type DesignVersion } from '../shared/design-workspace.js';
+  visualSlotTheme, type DesignVisualCheckId } from '../shared/design-visual.js';
+import { designSlots, designSmokeFailures, type DesignRun, type DesignSlot, type DesignSmokeEnvironment,
+  type DesignSmokeFailure, type DesignVersion } from '../shared/design-workspace.js';
 
 export function verifiedDesignProgramRow(version: DesignVersion, run: DesignRun, screenId: string, slot: DesignSlot) {
   const key = designVisualKey(screenId, slot);
@@ -18,6 +19,24 @@ export function reviewOfProgramImage(result: AcceptanceCaseResult | undefined, p
   return result?.status === 'pass' && result.submittedBy && result.judgedBy && result.judgedAt && result.submittedBy !== result.judgedBy
     && result.evidence.length > 0 && result.evidence.every(row => row.kind === 'image' && row.url === url && row.commit === commit && row.marks?.length)
     ? result : undefined;
+}
+
+export function designComparisonCases(version: DesignVersion, item: AcceptanceCase) {
+  if (item.wayId !== 'compare' || !item.screenId || !item.slot) return [];
+  const slot = designSlots.find(slot => slot === item.slot);
+  if (!slot) return [];
+  return version.handoffPlan?.cases.filter(scene => scene.screenId === item.screenId && scene.theme === visualSlotTheme(slot)
+    && scene.ruleIds.some(id => item.ruleIds?.includes(id) && version.acceptance.some(rule => rule.id === id && !rule.probe))) ?? [];
+}
+
+export function designSmokeAssertions(item: AcceptanceCase, environment: DesignSmokeEnvironment, readyMs?: number,
+  failure?: DesignSmokeFailure): DesignProgramAnswer['assertions'] | undefined {
+  const limit = item.assertions[1]?.standard?.max;
+  if (item.wayId !== 'smoke' || item.smokeEnvironment && item.smokeEnvironment !== environment || limit === undefined) return;
+  if (readyMs === undefined ? !failure : !Number.isFinite(readyMs) || readyMs < 0) return;
+  return [{ id: 'observed', actual: failure ? designSmokeFailures[failure] : '已进入声明的就绪状态', passed: !failure },
+    { id: 'elapsed', actual: readyMs === undefined ? '主内容未就绪，未取得就绪耗时' : `${readyMs} 毫秒`,
+      passed: readyMs !== undefined && readyMs <= limit }];
 }
 
 export function designProgramAnswer(version: DesignVersion, run: DesignRun, task: AcceptanceTask, item: AcceptanceCase,
@@ -47,28 +66,53 @@ export function designProgramAnswer(version: DesignVersion, run: DesignRun, task
   let assertions: DesignProgramAnswer['assertions'];
   let difference: number | undefined;
   let comparisonReview: DesignProgramAnswer['comparisonReview'];
-  if (item.wayId === 'smoke' && row.readyMs !== undefined && Number.isFinite(row.readyMs) && row.readyMs >= 0) {
-    assertions = [{ id: 'observed', actual: '已进入声明的就绪状态', passed: true },
-      { id: 'elapsed', actual: `${row.readyMs} 毫秒`, passed: row.readyMs <= (item.assertions[1]?.standard?.max ?? 0) }];
+  const sceneEvidence: DesignProgramAnswer['evidence'] = [];
+  if (item.wayId === 'smoke') {
+    const observed = designSmokeAssertions(item, row.smokeEnvironment ?? 'browser', row.readyMs, row.smokeFailure);
+    if (!observed) return;
+    assertions = observed;
   } else if (item.wayId === 'compare') {
     const maximum = item.assertions[0].standard?.maxDifferentPercent;
     const versus = designComparisonTarget(row, result?.versus, item.versus);
     difference = versus === 'design' ? row.pixelDifference : row.comparisons?.[versus]?.percentage;
-    const cells = (item.ruleIds ?? []).map(id => run.cells.find(cell => cell.itemId === id && cell.slot === slot));
-    if (difference === undefined || difference < 0 || difference > 100 || maximum === undefined
-      || cells.some(cell => cell && (cell.commit !== run.commit || cell.capturedBy !== 'cds' || cell.dataset !== source.dataset))) return;
-    const failed = cells.filter(cell => cell?.status === 'failed');
+    if (difference === undefined || !Number.isFinite(difference) || difference < 0 || difference > 100 || maximum === undefined) return;
     const problems = [...(row.layoutIssues ?? []), ...(['V-03', 'V-07'] as const).flatMap(id => checks?.[id]?.status === 'failed'
       ? [checks[id]!.evidence] : [])];
-    if (failed.length) problems.push('未达到画面要求 ' + failed.map(cell => cell!.itemId).join('、'));
+    const rules = (item.ruleIds ?? []).map(id => version.acceptance.find(rule => rule.id === id));
+    const scenes = designComparisonCases(version, item);
+    let needsReview = rules.length === 0;
+    let missingScene = false;
+    for (const rule of rules) {
+      const cell = run.cells.find(cell => cell.itemId === rule?.id && cell.slot === slot);
+      if (rule?.probe && cell?.programProbe === rule.probe.type && cell.commit === run.commit
+        && cell.capturedBy === 'cds' && cell.dataset === source.dataset) {
+        if (cell.status === 'failed') problems.push(`${rule.id} ${cell.actual}`);
+        if (cell.status === 'passed' || cell.status === 'failed') continue;
+      }
+      const declared = scenes.filter(scene => rule && scene.ruleIds.includes(rule.id));
+      if (!declared.length) needsReview = true;
+      for (const scene of declared) {
+        const proof = run.programCases?.[scene.id];
+        if (!proof || proof.fixtureDigest !== source.fixtureDigest) {
+          missingScene = true;
+          continue;
+        }
+        const caption = `${scene.title}。 ${proof.actual}`;
+        if (!proof.passed) problems.push(caption);
+        if (!sceneEvidence.some(evidence => evidence.url?.endsWith('/' + proof.artifactId))) {
+          sceneEvidence.push({ kind: 'image', assertionId: 'observed', caption,
+            url: designQuestionArtifactPrefix(task.projectId) + encodeURIComponent(proof.artifactId), commit: run.commit });
+        }
+      }
+    }
     const actual = `实测像素差 ${difference.toFixed(2)}%，自动通过上限 ${maximum}%。`;
     if (problems.length) assertions = [{ id: 'observed', actual: actual + [...new Set(problems)].join('。'), passed: false }];
-    else if (difference > maximum && row.layoutIssues !== undefined) {
+    else if (missingScene) return;
+    else if (needsReview || difference > maximum) {
       comparisonReview = { capturedBy: source.by };
-      assertions = [{ id: 'observed', actual: actual + '程序未发现硬布局缺陷，请由独立评审查看两张图。' }];
+      assertions = [{ id: 'observed', actual: actual + '请由独立评审核对两张图和本画面的验收要求。' }];
     } else {
-      if (difference > maximum || cells.some(cell => cell?.status !== 'passed')) return;
-      assertions = [{ id: 'observed', actual, passed: true }];
+      assertions = [{ id: 'observed', actual: actual + (sceneEvidence.length ? '已验证稿件声明的操作场景。' : ''), passed: true }];
     }
   } else if (item.wayId === 'visual') {
     const checkId = designVisualStandard.find(([id]) => item.caseId.endsWith('/' + id))?.[0];
@@ -78,7 +122,7 @@ export function designProgramAnswer(version: DesignVersion, run: DesignRun, task
   } else return;
   return { caseId: item.caseId, sourceId: source.digest, assertions, ...(comparisonReview ? { comparisonReview } : {}),
     ...(result?.versus ? { versus: result.versus } : {}),
-    evidence: assertions.map(assertion => ({ kind: 'image', assertionId: assertion.id, caption: assertion.actual, url: artifact,
+    evidence: [...assertions.map(assertion => ({ kind: 'image' as const, assertionId: assertion.id, caption: assertion.actual, url: artifact,
       ...(assertion.id === 'elapsed' ? { value: row.readyMs } :
-        difference === undefined ? {} : { value: difference }), commit: run.commit })) };
+        difference === undefined ? {} : { value: difference }), commit: run.commit })), ...sceneEvidence] };
 }

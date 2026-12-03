@@ -17,6 +17,8 @@ export type DesignVisualCheckId = typeof designVisualStandard[number][0];
 export type DesignVisualCheck = { status: 'passed' | 'failed' | 'missing'; evidence: string; useDarkCapture?: true; useSceneCoverage?: true };
 export type DesignVisualChecks = Partial<Record<DesignVisualCheckId, DesignVisualCheck>>;
 export type DesignVisualRow = DesignCaptureProvenance & {
+  smokeEnvironment?: import('./design-workspace.js').DesignSmokeEnvironment;
+  smokeFailure?: import('./design-workspace.js').DesignSmokeFailure;
   imageId?: string; referenceImageId?: string; measured?: DesignCell['measured'];
   readyMs?: number;
   pixelDifference?: number;

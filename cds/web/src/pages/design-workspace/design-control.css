@@ -37,3 +37,18 @@
 @media (max-width: 360px) { .dw-ctl[data-late] .dw-ctl-line > small, .dw-ctl .dw-ctl-live { display: none; } }
 .dw-ctl .dw-ctl-panel h4 small { margin-inline-start: 10px; font-size: 12.5px; font-weight: 400; color: hsl(var(--warn-ink)); }
 .dw-ctl-ship > li[data-unknown] i { border-style: dashed; border-color: hsl(var(--muted-foreground)); }
+
+@media (min-width: 768px) and (max-width: 879px) {
+  .dw-head--v18:has(.dw-ctl[data-mine][data-state=waiting]) { grid-template-columns: minmax(0, 1fr); }
+  .dw-head--v18:has(.dw-ctl[data-mine][data-state=waiting]) .dw-draft-bar {
+    grid-column: 1; justify-content: flex-end;
+  }
+  .dw-head--v18:has(.dw-ctl[data-mine][data-state=waiting]) .dw-draft-tabbar {
+    grid-row: 2; height: auto;
+  }
+}
+@media (min-width: 880px) and (max-width: 1023px) {
+  .dw-head--v18:has(.dw-ctl[data-mine][data-state=waiting]) { column-gap: 8px; }
+  .dw-draft-tabbar > .dw-ctl[data-mine][data-state=waiting] { order: 1; margin-inline-start: auto; }
+  .dw-draft-tabbar > .dw-ctl[data-mine][data-state=waiting] + .dw-implementation-mark { margin-inline-start: 0; }
+}
