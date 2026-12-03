@@ -862,12 +862,13 @@ export function QuickCreationAgentPage() {
             {narrationEditor}
           </section>
         )}
-        {(run.narrationError || (run.status === 'done' && (voiceEditChoice || changingNarration || narrationChangeError))) && (
+        {(run.narrationError || (run.status === 'done' && run.isOwner !== false && run.bundleUrl && runVoiceChoice)) && (
           <section className="space-y-2 text-xs text-token-secondary">
             {run.narrationError && <p role="status">{run.narrationError}{/原配音|原音轨/.test(run.narrationError) ? '' : ' 当前可播放原配音。'}</p>}
-            {run.status === 'done' && run.bundleUrl && runVoiceChoice && !voiceEditChoice && <>
+            {run.status === 'done' && run.isOwner !== false && run.bundleUrl && runVoiceChoice && !voiceEditChoice && <>
               <div className="flex flex-wrap gap-2">
-                <Button size="sm" disabled={changingNarration} onClick={() => void changeRunNarration(run, runVoiceChoice)}>重试配音</Button>
+                {run.narrationError && <Button size="sm" disabled={changingNarration}
+                  onClick={() => void changeRunNarration(run, runVoiceChoice)}>重试配音</Button>}
                 {narrationOptions && <Button size="sm" variant="secondary" disabled={changingNarration}
                   onClick={() => { setNarrationChangeError(undefined); setVoiceEditChoice(runVoiceChoice); }}>换音色</Button>}
               </div>
