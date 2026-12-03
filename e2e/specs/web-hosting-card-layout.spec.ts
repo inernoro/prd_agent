@@ -193,7 +193,8 @@ test('网页托管生成入口与 V10 手机输入框', async ({ page }, testInf
   await desktopGenerate.click();
   await expect(page.locator('[data-qc-ready=compose]')).toHaveAttribute('data-output', 'web');
   const landingBackground = page.locator('img.qc-landing-background');
-  await expect(landingBackground).toHaveCount(0);
+  await expect(landingBackground).toBeVisible();
+  await expect.poll(() => landingBackground.evaluate((image: HTMLImageElement) => image.complete && image.naturalWidth > 0)).toBe(true);
   await expect(page.getByRole('heading', { name: '把一份文档，变成视频或网页' })).toBeInViewport();
   await testInfo.attach('快速创作首页', { body: await page.screenshot(), contentType: 'image/png' });
   await page.getByRole('button', { name: '返回网页托管', exact: true }).click();
@@ -203,7 +204,7 @@ test('网页托管生成入口与 V10 手机输入框', async ({ page }, testInf
   await expect(mobileGenerate, '视频小技巧的手机生成按钮需要保留锚点').toHaveAttribute('data-tour-id', 'webpages-mobile-generate');
   await mobileGenerate.click();
   await expect(page.locator('[data-qc-ready=compose]')).toHaveAttribute('data-output', 'web');
-  await expect(landingBackground).toHaveCount(0);
+  await expect(landingBackground).toBeInViewport();
   const tools = page.locator('[data-qc=composer-tools]');
   await expect(tools.getByRole('button')).toHaveCount(5);
   const submit = tools.locator('[data-qc=submit]');

@@ -752,6 +752,8 @@ export function QuickCreationAgentPage() {
 
   const landingBody = (
     <div className="qc-landing relative isolate h-full overflow-y-auto" data-qc="landing">
+      <img src="/quick-creation/landing-background.webp" alt="" aria-hidden="true" decoding="async"
+        className="qc-landing-background pointer-events-none absolute inset-x-0 top-0 -z-10 w-full object-cover object-center" />
       <div className="mx-auto w-full max-w-[780px] px-4 pb-24 pt-[min(13vh,112px)] max-md:pt-8">
         <h1 className="m-0 text-center text-[34px] font-semibold leading-tight tracking-[-0.02em] text-token-primary max-md:text-[24px]">把一份文档，变成视频或网页</h1>
         <div className="mt-8 max-md:mt-6">{composer}</div>
