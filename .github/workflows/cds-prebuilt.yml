@@ -60,6 +60,11 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: "20"
+          cache: pnpm
+          cache-dependency-path: |
+            cds/pnpm-lock.yaml
+            cds/web/pnpm-lock.yaml
+            design-runtime/opendesign/pnpm-lock.yaml
 
       - name: Install CDS deps
         timeout-minutes: 10
@@ -102,6 +107,10 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: "20"
+          cache: pnpm
+          cache-dependency-path: |
+            cds/pnpm-lock.yaml
+            cds/web/pnpm-lock.yaml
 
       - name: Install CDS deps
         timeout-minutes: 10
@@ -168,6 +177,10 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: "20"
+          cache: pnpm
+          cache-dependency-path: |
+            cds/pnpm-lock.yaml
+            cds/web/pnpm-lock.yaml
 
       - name: Install CDS deps
         timeout-minutes: 10
