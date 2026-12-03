@@ -57,7 +57,7 @@ afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi
 describe('通知识别应用与目录先后到达', () => {
   it('来源原文保持不变，TAPD 标题和链接单独回填并随申领保存', async () => {
     const source = '客户专项：石湾酒业与登康';
-    const details = '【石湾酒业】监测预警\\nhttps://www.tapd.cn/tapd_fe/64054517/story/detail/1164054517001007046\\n【登康】统计字段\\nhttps://www.tapd.cn/tapd_fe/64054517/story/detail/1164054517001007422';
+    const details = '【石湾酒业】监测预警\nhttps://www.tapd.cn/tapd_fe/64054517/story/detail/1164054517001007046\n【登康】统计字段\nhttps://www.tapd.cn/tapd_fe/64054517/story/detail/1164054517001007422';
     api.parse.mockResolvedValue({ success: true, data: { result: { ...result().data.result, demandSource: source, requirementDescription: details } } });
     await render([brand, other]); await paste();
     expect(host.querySelector<HTMLTextAreaElement>('[aria-label="需求来源"]')?.value).toBe(source);

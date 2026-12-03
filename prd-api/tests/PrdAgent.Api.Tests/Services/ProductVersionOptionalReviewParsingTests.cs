@@ -20,7 +20,7 @@ public sealed class ProductVersionOptionalReviewParsingTests
         });
         var parsed = ProductVersionNoticeParser.Parse(text, "internal");
         Assert.Equal(details, parsed.DemandSource);
-        Assert.Equal(details, parsed.RequirementDescription);
+        Assert.Equal(Sources, parsed.RequirementDescription);
         Assert.Equal("智能营销T3.1.29（预）", parsed.PlanName);
         Assert.Equal(new DateTime(2026, 12, 28), parsed.PlannedProjectAt);
         Assert.True(parsed.IsAiPoc);
