@@ -90,6 +90,8 @@ public class DesignArtifactRun : PrdAgent.Core.Interfaces.ITaskAuthorizedRun
     [System.Text.Json.Serialization.JsonIgnore]
     public QuickCreationNarrationMix? QuickCreationNarrationMix { get; set; }
     [System.Text.Json.Serialization.JsonIgnore]
+    public bool QuickCreationHostedNarrationOverride { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore]
     public string? QuickCreationNarrationError { get; set; }
     public QuickCreationBrowserExport? BrowserFilmExport { get; set; }
     [System.Text.Json.Serialization.JsonIgnore]

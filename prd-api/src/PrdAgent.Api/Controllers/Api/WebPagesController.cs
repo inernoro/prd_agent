@@ -1264,6 +1264,43 @@ public partial class WebPagesController : ControllerBase
         return await FetchSiteHtmlResultAsync(resolved.Site, preview: true);
     }
 
+    [HttpGet("{id}/annotation-reader")]
+    public async Task<IActionResult> GetSiteAnnotationReader(string id, CancellationToken ct)
+    {
+        var site = await _siteService.GetByIdAsync(id, GetUserId(), ct);
+        return site == null ? NotFound() : await AnnotationReaderResultAsync(site, ct);
+    }
+
+    [HttpGet("shares/view/{token}/annotation-reader")]
+    [AllowAnonymous]
+    public async Task<IActionResult> GetShareAnnotationReader(string token, [FromQuery] string? siteId,
+        [FromQuery] string? password, CancellationToken ct)
+    {
+        var viewer = User.Identity?.IsAuthenticated == true ? GetUserId() : null;
+        var resolved = await _siteService.ResolveShareSiteAsync(token, siteId, password, viewer);
+        if (resolved.Error != null)
+            return MapCommentError(resolved.Error, resolved.HttpStatus, resolved.ErrorCode, resolved.RetryAfterSeconds);
+        return resolved.Site == null ? NotFound() : await AnnotationReaderResultAsync(resolved.Site, ct);
+    }
+
+    private async Task<IActionResult> AnnotationReaderResultAsync(HostedSite site, CancellationToken ct)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(TimeSpan.FromSeconds(12));
+        Response.Headers.CacheControl = "private, no-store";
+        try
+        {
+            var url = await _siteService.GetAnnotationReaderAsync(site, timeout.Token);
+            return Ok(ApiResponse<object>.Ok(new { url }));
+        }
+        catch (Exception error) when (!ct.IsCancellationRequested)
+        {
+            HttpContext.RequestServices.GetRequiredService<ILogger<WebPagesController>>()
+                .LogWarning(error, "站点阅读副本准备未完成，保留原网页 site={SiteId}", site.Id);
+            return Ok(ApiResponse<object>.Ok(new { url = (string?)null }));
+        }
+    }
+
     /// <summary>
     /// 服务端代理取回站点入口 HTML，绕开浏览器跨域限制。站内路径与分享路径共用，
     /// 保证「什么算可读、多大算超限、失败怎么报」只有一份判定（判据分裂会随时间漂移）。
@@ -1380,7 +1417,7 @@ public partial class WebPagesController : ControllerBase
             if (preview && site.IsCodeVideo && site.SourceType == "quick-creation")
             {
                 Response.Headers.CacheControl = "private, no-store";
-                html = QuickCreationBrowserPlayback.RefreshHostedPlayer(html, site.CoverImageUrl);
+                html = await RefreshCodeFilmPlayerAsync(site, html, ct);
             }
             else if (preview && !holdsLargeSlot)
                 html = await WithCourseDirectoryAsync(site, html, ct);
@@ -1391,6 +1428,33 @@ public partial class WebPagesController : ControllerBase
         {
             if (holdsLargeSlot) LargeSiteHtmlReads.Release();
         }
+    }
+
+    private async Task<string> RefreshCodeFilmPlayerAsync(HostedSite site, string savedHtml, CancellationToken ct)
+    {
+        const string prefix = "code-film:";
+        var source = site.SourceRef;
+        if (source == null || !source.StartsWith(prefix, StringComparison.Ordinal))
+            return QuickCreationBrowserPlayback.RefreshHostedPlayer(savedHtml, site.CoverImageUrl);
+        var runId = source[prefix.Length..];
+        var run = await _db.DesignArtifactRuns.Find(row => row.Id == runId && row.QuickCreationPublishedSiteId == site.Id
+            && row.UserId == site.OwnerUserId && row.QuickCreationHostedNarrationOverride).FirstOrDefaultAsync(ct);
+        if (run?.QuickCreationNarrationMix != null)
+        {
+            try
+            {
+                var narration = HttpContext.RequestServices.GetRequiredService<QuickCreationNarrationService>();
+                var broker = HttpContext.RequestServices.GetRequiredService<IDesignArtifactWorkspaceBroker>();
+                var bundle = await narration.ReadPlaybackAsync(run, broker, ct);
+                savedHtml = Encoding.UTF8.GetString(QuickCreationBrowserPlayback.BuildHostedHtml(site.Title, bundle));
+            }
+            catch (Exception ex) when (!ct.IsCancellationRequested)
+            {
+                HttpContext.RequestServices.GetRequiredService<ILogger<WebPagesController>>()
+                    .LogWarning(ex, "网页托管新版配音读取失败，使用原已保存影片 site={SiteId}", site.Id);
+            }
+        }
+        return QuickCreationBrowserPlayback.RefreshHostedPlayer(savedHtml, site.CoverImageUrl);
     }
 
     private IActionResult LargeSiteHtmlBusy() => StatusCode(StatusCodes.Status429TooManyRequests,

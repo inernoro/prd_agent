@@ -10,9 +10,9 @@ import type { AssetScope, CreateRunInput, DurationChoice, QcAspect, QcAsset, QcA
  */
 const base = '/api/quick-creation';
 
-export function listQuickCreationTemplates() {
+export function listQuickCreationTemplates(signal?: AbortSignal) {
   /* 风格库目录：分类、风格（含海报地址与风格说明位置）和来源授权，由服务端维护 */
-  return apiRequest<{ items: QcTemplate[]; categories: QcTemplateCategory[]; source: QcTemplateSource; browserFilm?: boolean }>(`${base}/templates`);
+  return apiRequest<{ items: QcTemplate[]; categories: QcTemplateCategory[]; source: QcTemplateSource; browserFilm?: boolean }>(`${base}/templates`, { signal });
 }
 
 export function listQuickCreationWorks(options?: { activeWeb?: boolean }) {
@@ -60,16 +60,17 @@ export function setQuickCreationPreferences(aspect: QcAspect) {
   return apiRequest<{ aspect: QcAspect }>(`${base}/preferences`, { method: 'PUT', body: { aspect } });
 }
 
-export function getQuickCreationNarration() {
-  return apiRequest<{ options: QcNarrationOptions | null }>(`${base}/narration`);
+export function getQuickCreationNarration(signal?: AbortSignal) {
+  return apiRequest<{ options: QcNarrationOptions | null }>(`${base}/narration`, { signal });
 }
 
 export function sampleQuickCreationNarration(choice: QcNarrationChoice) {
   return apiRequest<{ mime: string; audio: string }>(`${base}/narration/preview`, { method: 'POST', body: choice, timeoutMs: 65000 });
 }
 
-export function replaceQuickCreationTrialNarration(runId: string, choice: QcNarrationChoice) {
-  return apiRequest<QcRun>(`${base}/runs/${encodeURIComponent(runId)}/trial/narration`, { method: 'POST', body: choice });
+export function replaceQuickCreationNarration(runId: string, choice: QcNarrationChoice, trial: boolean) {
+  const suffix = trial ? 'trial/narration' : 'narration';
+  return apiRequest<QcRun>(`${base}/runs/${encodeURIComponent(runId)}/${suffix}`, { method: 'POST', body: choice });
 }
 
 export function addQuickCreationRunNote(runId: string, id: string, text: string) {
@@ -182,7 +183,7 @@ export function retryAttachmentRead(attachmentId: string) {
 }
 
 /** 粘贴的长正文作为一份稿件附件保存，输入框只留给「要求」 */
-export function addTextAttachment(input: { name: string; text: string }) {
+export function addTextAttachment(input: { name?: string; text: string }) {
   return apiRequest<QcAttachment>(`${base}/attachments/text`, { method: 'POST', body: input });
 }
 

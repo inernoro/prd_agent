@@ -66,6 +66,7 @@ export function useHostedAnnotations(frameRef: RefObject<HTMLIFrameElement>, sit
   const [activeId, setActiveId] = useState<string | null>(null);
   const [missingIds, setMissingIds] = useState<string[]>([]);
   const [connectionChecked, setConnectionChecked] = useState(false);
+  const connectionTimeout = useRef<number>();
   const [anchorLocations, setAnchorLocations] = useState<Record<string, HostedAnnotationLocation>>({});
   const [readingId, setReadingId] = useState<string | null>(null);
   const [column, setColumn] = useState<{ right: number; paper?: string } | null>(null);
@@ -120,7 +121,7 @@ export function useHostedAnnotations(frameRef: RefObject<HTMLIFrameElement>, sit
   useEffect(() => {
     connected.current = false;
     setReady(false); setEnabled(false); setDraftAnchor(null); setActiveId(null); setPreview(null); setPreviews(null);
-    setMissingIds([]); setConnectionChecked(false);
+    setMissingIds([]);
     setAnchorLocations({}); setReadingId(null); setColumn(null); setHeaderTints(null); setSelectionCandidate(null);
     documentScroll.current = null; lastDocumentScrollTop.current = null; wheelSequence.current = 0; setDocumentScrollTop(null); setDocumentTopInset(0);
     previewsHiddenRef.current = false; revealedPreviews.current.clear(); legacyPreview.current = null; setAllPreviewsHidden(false); dismissedPreviews.current = new Set(); setDismissedPreviewIds(dismissedPreviews.current);
@@ -212,13 +213,19 @@ export function useHostedAnnotations(frameRef: RefObject<HTMLIFrameElement>, sit
     window.addEventListener('message', receive);
     initRef.current();
     const retry = window.setInterval(() => { if (!connected.current) initRef.current(); }, 800);
-    const timeout = window.setTimeout(() => setConnectionChecked(true), 5000);
-    return () => { window.removeEventListener('message', receive); window.clearInterval(retry); window.clearTimeout(timeout); };
+    return () => {
+      window.removeEventListener('message', receive);
+      window.clearInterval(retry);
+    };
   }, [frameRef, nonce, siteId, revealPreview, dualColumn]);
   useEffect(() => { initRef.current(); }, [enabled, displayMode, threads, activeId, draftAnchor, contentVersionKey, dualColumn, suggestSelection, penHues]);
+  useEffect(() => () => window.clearTimeout(connectionTimeout.current), []);
   const notifyFrame = useCallback(() => {
     connected.current = false; documentScroll.current = null; lastDocumentScrollTop.current = null; wheelSequence.current = 0;
-    setDocumentScrollTop(null); setDocumentTopInset(0); setReady(false); initRef.current();
+    setDocumentScrollTop(null); setDocumentTopInset(0); setReady(false); setConnectionChecked(false);
+    window.clearTimeout(connectionTimeout.current);
+    connectionTimeout.current = window.setTimeout(() => setConnectionChecked(true), 5000);
+    initRef.current();
   }, []);
   const getDocumentScroll = useCallback(() => documentScroll.current, []);
   const scrollDocument = useCallback((delta: number) => {

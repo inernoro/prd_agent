@@ -193,7 +193,8 @@ test('网页托管生成入口与 V10 手机输入框', async ({ page }, testInf
   await desktopGenerate.click();
   await expect(page.locator('[data-qc-ready=compose]')).toHaveAttribute('data-output', 'web');
   const landingBackground = page.locator('img.qc-landing-background');
-  await expect(landingBackground).toHaveCount(0);
+  await expect(landingBackground).toBeVisible();
+  await expect.poll(() => landingBackground.evaluate((image: HTMLImageElement) => image.complete && image.naturalWidth > 0)).toBe(true);
   await expect(page.getByRole('heading', { name: '把一份文档，变成视频或网页' })).toBeInViewport();
   await testInfo.attach('快速创作首页', { body: await page.screenshot(), contentType: 'image/png' });
   await page.getByRole('button', { name: '返回网页托管', exact: true }).click();
@@ -203,7 +204,11 @@ test('网页托管生成入口与 V10 手机输入框', async ({ page }, testInf
   await expect(mobileGenerate, '视频小技巧的手机生成按钮需要保留锚点').toHaveAttribute('data-tour-id', 'webpages-mobile-generate');
   await mobileGenerate.click();
   await expect(page.locator('[data-qc-ready=compose]')).toHaveAttribute('data-output', 'web');
-  await expect(landingBackground).toHaveCount(0);
+  await expect(landingBackground).toBeInViewport();
+  await expect.poll(() => landingBackground.evaluate((image: HTMLImageElement) => {
+    const { width, height } = image.getBoundingClientRect();
+    return image.naturalWidth > 0 && Math.abs(height - width * image.naturalHeight / image.naturalWidth) < 1;
+  })).toBe(true);
   const tools = page.locator('[data-qc=composer-tools]');
   await expect(tools.getByRole('button')).toHaveCount(5);
   const submit = tools.locator('[data-qc=submit]');
@@ -599,10 +604,11 @@ for (const width of [390, 1440]) {
         const counts = [3, 0, 987654321, 0];
         const views = [8, 0, 987654321, 1];
         const cover = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="360" height="190"><rect width="360" height="190" fill="#e1e8ef"/></svg>');
+        const portraitCover = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="90" height="160"><rect width="90" height="160" fill="#e1e8ef"/></svg>');
         const sites = titles.map((title, i) => ({
           id: `layout-${i}`, title, sourceType: 'upload', cosPrefix: '', entryFile: 'index.html', siteUrl: '',
           files: Array.from({ length: i === 2 ? 103 : 1 }, (_, n) => ({ path: n ? `page-${n}.html` : 'index.html', cosKey: '', size: 1024, mimeType: 'text/html' })),
-          coverImageUrl: cover, totalSize: [349901, 242278, 591872, 45056][i], tags: ['产品', '验收', '网页', '第四个标签'], folderCanonicalName: '',
+          isCodeVideo: i === 1, coverImageUrl: i === 1 ? portraitCover : cover, totalSize: [349901, 242278, 591872, 45056][i], tags: ['产品', '验收', '网页', '第四个标签'], folderCanonicalName: '',
           ownerUserId: 'qa-layout-user', viewCount: views[i], visibility: 'private',
           description: i === 2 ? '用于检查长描述的底部统计是否和短描述对齐。'.repeat(5) : '测试描述',
           createdAt: date, updatedAt: date,
@@ -669,6 +675,11 @@ for (const width of [390, 1440]) {
         await manager.getByRole('button', { name: '取消', exact: true }).click();
         await page.mouse.move(0, 0);
         await expect(unlinkedCard.locator('.related-trigger')).toHaveCount(0);
+        const portrait = page.locator('[data-hosted-site-id="layout-1"] [data-site-card-thumbnail]');
+        await expect(portrait).toHaveAttribute('data-card-aspect', 'portrait');
+        expect(await portrait.evaluate(el => el.getBoundingClientRect().height)).toBe(({ small: 92, medium: 140, large: 190 })[size]);
+        const posterBounds = await portrait.locator('img').boundingBox();
+        expect(posterBounds!.width / posterBounds!.height).toBeCloseTo(9 / 16, 2);
         const metrics = await cards.evaluateAll(elements => elements.map(card => {
           const bounds = card.getBoundingClientRect();
           const stats = card.querySelector<HTMLElement>('[data-site-card-stats]')!;
@@ -722,6 +733,10 @@ for (const width of [390, 1440]) {
         await expect(page.getByLabel('已编辑 0 次', { exact: true })).toHaveCount(2);
         // 与 Demo 一样按自身内容定高，不为同行长描述或选中边框补空白；统计相对位置保持一致。
         expect(Math.max(...metrics.map(metric => metric.metaTop)) - Math.min(...metrics.map(metric => metric.metaTop))).toBeLessThan(1);
+        // Compare cards with the same description. Large cards still honor the body content height.
+        const portraitCardHeight = await page.locator('[data-hosted-site-id="layout-1"]').evaluate(el => el.getBoundingClientRect().height);
+        const standardCardHeight = await unlinkedCard.evaluate(el => el.getBoundingClientRect().height);
+        expect(Math.abs(portraitCardHeight - standardCardHeight)).toBeLessThan(1);
         const shortTitle = cards.filter({ hasText: '活动指南' });
         await shortTitle.scrollIntoViewIfNeeded();
         const rightGap = await shortTitle.evaluate(card => card.getBoundingClientRect().right - card.querySelector('[aria-label="新创建，尚未打开"]')!.getBoundingClientRect().right);

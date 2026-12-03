@@ -299,7 +299,7 @@ public sealed partial class DesignArtifactsController
         if (context.StylePicked) brief.StyleSource = "pick";
         brief.AttachmentIds = ids;
         var sourceId = ids.FirstOrDefault(headers.ContainsKey);
-        brief.SourceTitle = sourceId == null ? null : Path.GetFileNameWithoutExtension(headers[sourceId].FileName);
+        brief.SourceTitle = sourceId == null ? null : ReadQuickCreationSourceTitle(headers[sourceId]) ?? PastedManuscriptTitle;
         return null;
     }
 

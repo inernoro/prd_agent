@@ -23,6 +23,13 @@ public sealed class QuickCreationDurationTests
     }
 
     [Fact]
+    public void ContinuationEstimateRemovesTrialWorkFromTheGenerationRange()
+    {
+        Assert.Equal(new[] { 31, 46 }, QuickCreationDuration.EstimateRemainingWorkMinutes(180));
+        Assert.Equal(new[] { 22, 32 }, QuickCreationDuration.EstimateRemainingWorkMinutes(60));
+    }
+
+    [Fact]
     public void NewStyleUsesSimilarRunsWhenItHasNoOwnTimingHistory()
     {
         var estimate = QuickCreationDuration.EstimateWork([

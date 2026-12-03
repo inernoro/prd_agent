@@ -66,7 +66,7 @@ export function AspectOptions({ value, onChange, disabled }: { value: QcAspect; 
       {options.map(option => (
         <button type="button" key={option.value} role="radio" aria-checked={value === option.value}
           disabled={disabled} onClick={() => onChange(option.value)}
-          className={cn('qc-face qc-face-chip rounded-lg px-3 text-[12.5px]', value === option.value && 'font-medium text-[color:var(--accent-primary)]')}>
+          className={cn('qc-face qc-face-chip relative rounded-lg px-3 text-[12.5px]', value === option.value && 'font-medium text-[color:var(--accent-primary)]')}>
           {option.label}
         </button>
       ))}

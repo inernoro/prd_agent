@@ -10,6 +10,7 @@ interface ResponsiveDialogProps {
   title: ReactNode;
   description?: string;
   content: React.ReactNode;
+  actions?: ReactNode;
   /** 桌面端弹窗最大宽度, 默认 520px */
   maxWidth?: number | string;
   contentClassName?: string;
@@ -30,6 +31,7 @@ export function ResponsiveDialog({
   title,
   description,
   content,
+  actions,
   maxWidth,
   contentClassName,
   contentStyle,
@@ -46,6 +48,7 @@ export function ResponsiveDialog({
         onOpenChange={onOpenChange}
         title={title}
         height={mobileHeight}
+        actions={actions}
       >
         {description && (
           <p className="text-sm mb-3" style={{ color: 'var(--text-muted)' }}>{description}</p>
@@ -62,6 +65,7 @@ export function ResponsiveDialog({
       title={title}
       description={description}
       content={content}
+      actions={actions}
       maxWidth={maxWidth}
       contentClassName={contentClassName}
       contentStyle={contentStyle}
