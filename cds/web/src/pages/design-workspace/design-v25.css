@@ -163,7 +163,9 @@
 .dw-fl-l1 { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .dw-fl-l1 strong { flex: 1; min-width: 0; font-size: 13.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .dw-fl-l1 time { flex: none; font-size: 12px; color: var(--dw-muted); }
-.dw-fl-l2 { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; min-width: 0; padding-left: 16px; font-size: 12.5px; color: var(--dw-muted); }
+.dw-fl-l2 { display: flex; align-items: center; gap: 6px; min-width: 0; padding-left: 16px; font-size: 12.5px; color: var(--dw-muted); }
+.dw-fl-l2 .dw-fl-stage { flex: none; }
+.dw-fl-l2 .dw-fl-clock { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .dw-fl-said { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .dw-fl-gl { flex: none; display: inline-block; width: 8px; height: 8px; border-radius: 50%; }
 .dw-fl-gl.ok { background: var(--dw-ok); }
@@ -212,6 +214,8 @@
 .dw-cv-hand { display: flex !important; flex-wrap: wrap; gap: 4px 6px; }
 .dw-cv-stall { margin-left: 6px; padding: 0 6px; border-radius: 4px; font-size: 12px; background: color-mix(in srgb, var(--dw-warn) 15%, transparent); color: var(--dw-warn-ink); }
 .dw-cv-stall[data-stall=bad] { background: hsl(var(--destructive) / .12); color: var(--dw-feedback-danger-text); }
+.dw-cv-facts .dw-cv-clock { display: block; color: var(--dw-muted); font-weight: 500; font-size: 12px; font-variant-numeric: tabular-nums; }
+.dw-cv-facts .dw-cv-clock[data-stall=bad] { color: var(--dw-feedback-danger-text); }
 /* V26 第三轮：交接条、状态词、停滞、完结只留截图、写给人看 */
 .dw-fl-handover { display: grid; gap: 8px; margin: 6px 0 10px; padding: 10px 12px; border-radius: 10px; background: var(--dw-sunken); }
 .dw-fl-steps { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }

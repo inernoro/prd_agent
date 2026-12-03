@@ -90,17 +90,17 @@ describe('V37 结构化设计验收任务', () => {
     const item = designQuestionCases(entry, enabled, asker, [visual])
       .find(row => row.caseId.endsWith('/V-03'))!;
     expect.soft(item.assertions[0].description).toBe(expected);
-    expect.soft(item.steps[0].expected).toBe(expected);
+    expect.soft(item.steps).toEqual([]);
 
     const old = { ...item, assertions: [{ ...item.assertions[0], description: placeholder }],
-      steps: [{ ...item.steps[0], expected: placeholder }] };
+      steps: [{ id: 'step-1', action: '打开验收画面', expected: placeholder }] };
     const custom = { ...old, caseId: 'visual/demo/desktop-light/V-04',
       assertions: [{ ...item.assertions[0], description: '核对指定容器的滚动结果' }],
-      steps: [{ ...item.steps[0], expected: '只滚动指定容器' }] };
+      steps: [{ id: 'step-1', action: '滚动内层容器', expected: '只滚动指定容器' }] };
     const task = await service.ensureDesignTask(round([old, custom]));
     const [legacy, preserved] = lockedDesignQuestions(task, entry, version, run);
     expect.soft(legacy.expect).toBe(expected);
-    expect.soft(legacy.steps?.[0].expected).toBe(expected);
+    expect.soft(legacy.steps).toEqual([]);
     expect(preserved.expect).toBe(custom.assertions[0].description);
     expect(preserved.steps).toEqual(custom.steps);
     expect(service.getTask(taskId).cases[0]).toEqual(old);

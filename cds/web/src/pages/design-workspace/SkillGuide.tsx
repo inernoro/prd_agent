@@ -54,6 +54,7 @@ export function CopyDesignBuildPrompt({ prompt, compact = false }: {
     <button type="button" className={compact ? 'ep-button ep-icon-button' : 'ep-button dw-copy-build'}
       data-action={compact ? 'copy-skill' : 'copy-build-prompt'} data-copied={copied || undefined}
       aria-label={compact && prompt ? `复制「${prompt.command}」` : '复制实现提示词'}
+      aria-description={prompt ? `实施 V${prompt.version}` : undefined}
       title={prompt ? `${copied ? '已复制' : '复制'} V${prompt.version} 实现提示词` : pendingBuildHint}
       disabled={prompt === null} onClick={() => void copy()}>
       <Icon aria-hidden="true" />
