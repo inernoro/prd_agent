@@ -23,7 +23,6 @@ const repoRoot = path.resolve(here, '../../..');
 
 const WORKFLOWS = [
   { file: '.github/workflows/ci.yml', job: 'cds-build', name: 'CDS Build & Test' },
-  { file: '.github/workflows/cds.yml', job: 'build-and-test', name: 'Build & Test' },
 ];
 
 function read(rel: string): string {

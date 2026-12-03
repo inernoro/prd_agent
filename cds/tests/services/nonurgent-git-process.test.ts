@@ -36,7 +36,8 @@ describe('非紧急Git与健康容量', () => {
     const sha = git('rev-parse', 'HEAD').trim();
     const marker = path.join(dir, 'producer.json'); const release = path.join(dir, 'release');
     const shim = path.join(dir, 'git');
-    await writeFile(shim, `#!${process.execPath}\nconst fs=require('fs'),cp=require('child_process');\nfs.writeFileSync(${JSON.stringify(marker)},JSON.stringify({pid:process.pid,ppid:process.ppid}));\nconst t=setInterval(()=>{if(!fs.existsSync(${JSON.stringify(release)}))return;clearInterval(t);const p=cp.spawn('/usr/bin/git',process.argv.slice(2),{stdio:'inherit'});p.on('error',()=>process.exit(1));p.on('close',c=>process.exit(c??1));},10);\n`);
+    // 标记文件必须改名落位：直接写会先出现一个空文件，读方恰好读到就是残缺 JSON。
+    await writeFile(shim, `#!${process.execPath}\nconst fs=require('fs'),cp=require('child_process');\nfs.writeFileSync(${JSON.stringify(`${marker}.tmp`)},JSON.stringify({pid:process.pid,ppid:process.ppid}));fs.renameSync(${JSON.stringify(`${marker}.tmp`)},${JSON.stringify(marker)});\nconst t=setInterval(()=>{if(!fs.existsSync(${JSON.stringify(release)}))return;clearInterval(t);const p=cp.spawn('/usr/bin/git',process.argv.slice(2),{stdio:'inherit'});p.on('error',()=>process.exit(1));p.on('close',c=>process.exit(c??1));},10);\n`);
     await chmod(shim, 0o700);
     const operation = new IsolatedShellExecutor(new ShellExecutor(), { isolatedLane: 'operation', concurrency: 2, reservedCleanup: 1 });
     const shell = new IsolatedShellExecutor(operation); pools.push(shell, operation);

@@ -98,7 +98,7 @@ describe('proved static artifact native reclamation',()=>{
 
   it('fails closed on a running/stopped Docker mount and an in-flight target lock',async()=>{
     const f=await fixture();await f.make(3);const container='a'.repeat(64);
-    await fs.writeFile(path.join(f.root,'bin','docker'),`#!/bin/sh\nif [ "$1" = ps ]; then echo ${container}; exit 0; fi\nif [ "$1" = inspect ]; then printf '%s\\n' '${JSON.stringify([{Type:'bind',Source:f.version(3)}])}'; exit 0; fi\nexit 1\n`,{mode:0o755});
+    await fs.writeFile(path.join(f.root,'bin','docker'),`#!/bin/sh\nif [ "$1" = ps ]; then echo ${container}; exit 0; fi\nif [ "$1" = inspect ]; then printf '%s\\n' '${JSON.stringify({id:container,value:[{Type:'bind',Source:f.version(3)}]})}'; exit 0; fi\nexit 1\n`,{mode:0o755});
     const mounted=f.reclaim([3]);expect(mounted.removedVersions).toEqual([]);
     expect(mounted.heldReasons?.['version:'+id(3)]).toBe('static-running-or-stopped-container');
     const locker=spawn('flock',['-x',path.join(f.releaseRoot,'.retention.lock'),'sh','-c','echo locked; cat'],{stdio:['pipe','pipe','pipe']});

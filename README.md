@@ -76,7 +76,7 @@ Work in **MAP**, route model calls through **LLMGW**, and review a working branc
 
 <p align="center">
 <a href="https://github.com/inernoro/prd_agent/actions/workflows/ci.yml?query=branch%3Amain"><img src="https://img.shields.io/github/actions/workflow/status/inernoro/prd_agent/ci.yml?branch=main&amp;style=flat-square&amp;label=CI&amp;labelColor=26322B" alt="CI — latest main-branch workflow result" /></a>
-  <a href="https://github.com/inernoro/prd_agent/actions/workflows/cds.yml?query=branch%3Amain"><img src="https://img.shields.io/github/actions/workflow/status/inernoro/prd_agent/cds.yml?branch=main&amp;style=flat-square&amp;label=CDS+tests&amp;labelColor=26322B" alt="CDS tests — latest main-branch workflow result" /></a>
+  <a href="https://github.com/inernoro/prd_agent/actions/workflows/cds.yml?query=branch%3Amain"><img src="https://img.shields.io/github/actions/workflow/status/inernoro/prd_agent/cds.yml?branch=main&amp;style=flat-square&amp;label=CDS+smoke&amp;labelColor=26322B" alt="CDS smoke — latest main-branch workflow result" /></a>
   <a href="https://github.com/inernoro/prd_agent/actions/workflows/server-deploy.yml?query=branch%3Amain"><img src="https://img.shields.io/github/actions/workflow/status/inernoro/prd_agent/server-deploy.yml?branch=main&amp;style=flat-square&amp;label=server+image&amp;labelColor=26322B" alt="server image — latest main-branch workflow result" /></a>
   <a href="https://github.com/inernoro/prd_agent/actions/workflows/branch-image.yml?query=branch%3Amain"><img src="https://img.shields.io/github/actions/workflow/status/inernoro/prd_agent/branch-image.yml?branch=main&amp;style=flat-square&amp;label=branch+image&amp;labelColor=26322B" alt="branch image — latest main-branch workflow result" /></a>
 </p>

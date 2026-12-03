@@ -34,14 +34,17 @@ env:
   IMAGE_NAME: ${{ github.repository_owner }}/${{ github.event.repository.name }}/cds-dist
 
 jobs:
-  build-and-push:
-    name: Build & Push CDS Prebuilt
-    # 浏览器验收与管理端使用同一受支持LTS，避免新runner字体依赖安装超时。
+  # 三个验证作业并行，全部通过后 build-and-push 才开始，任何一个失败都不会产出可部署镜像。
+  # 串在一个作业里时，单是等全量用例就要八分钟，部署也跟着等。
+  tests:
+    name: Test CDS (${{ matrix.shard }}/3)
     runs-on: ubuntu-24.04
     permissions:
       contents: read
-      packages: write
-
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -57,6 +60,11 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: "20"
+          cache: pnpm
+          cache-dependency-path: |
+            cds/pnpm-lock.yaml
+            cds/web/pnpm-lock.yaml
+            design-runtime/opendesign/pnpm-lock.yaml
 
       - name: Install CDS deps
         timeout-minutes: 10
@@ -68,23 +76,55 @@ jobs:
       - name: Install design runtime test dependencies
         run: pnpm -C design-runtime/opendesign install --frozen-lockfile
 
+      # 新机器上系统 Chrome 的第一次启动要从冷盘读几百兆，实测超过用例准备钩子的 10 秒。
+      # 分片后先碰到浏览器的可能是一条小用例，所以在这里先启动一次，不占用例自己的时间。
+      - name: Start system Chrome once before the suite
+        run: |
+          time google-chrome --version
+          time timeout 120 google-chrome --headless=new --no-sandbox --disable-gpu --dump-dom about:blank > /dev/null
+          time timeout 120 google-chrome --headless=new --no-sandbox --disable-gpu --dump-dom about:blank > /dev/null
+
+      - name: Test CDS before publishing executable artifacts
+        run: pnpm -C cds exec vitest run --shard=${{ matrix.shard }}/3
+
+  web-verification:
+    name: Type-check & loading continuity
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: "9"
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: pnpm
+          cache-dependency-path: |
+            cds/pnpm-lock.yaml
+            cds/web/pnpm-lock.yaml
+
+      - name: Install CDS deps
+        timeout-minutes: 10
+        run: |
+          pnpm -C cds install --frozen-lockfile
+          pnpm -C cds/web install --frozen-lockfile
+          pnpm -C cds exec playwright install --with-deps chromium
+
       # 类型门：把 self-update 现有的 tsc --noEmit 校验挪到 CI。两端都过才出产物，
       # 等于「预构建产物天生已通过类型检查」，本机自更新不必再花 52s 跑 tsc。
       - name: Type-check gate (cds + web)
         run: |
           pnpm -C cds exec tsc --noEmit
           pnpm -C cds/web exec tsc --noEmit
-
-      - name: Test CDS before publishing executable artifacts
-        run: pnpm -C cds test
-
-      - name: Build backend (esbuild → cds/dist)
-        run: |
-          cd cds
-          OUT_DIR=dist node scripts/build-dist-esbuild.mjs
-
-      - name: Verify backend imports without source checkout
-        run: pnpm -C cds exec vitest run tests/services/prebuilt-source-free-import.test.ts
 
       - name: Build web (vite → cds/web/dist)
         run: pnpm -C cds/web build
@@ -112,6 +152,53 @@ jobs:
           name: cds-loading-failure-${{ github.sha }}
           path: ${{ runner.temp }}/cds-loading-*
           retention-days: 7
+
+  build-and-push:
+    name: Build & Push CDS Prebuilt
+    needs: [tests, web-verification]
+    # 浏览器验收与管理端使用同一受支持LTS，避免新runner字体依赖安装超时。
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: "9"
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: pnpm
+          cache-dependency-path: |
+            cds/pnpm-lock.yaml
+            cds/web/pnpm-lock.yaml
+
+      - name: Install CDS deps
+        timeout-minutes: 10
+        run: |
+          pnpm -C cds install --frozen-lockfile
+          pnpm -C cds/web install --frozen-lockfile
+          pnpm -C cds exec playwright install --with-deps chromium
+
+      - name: Build backend (esbuild → cds/dist)
+        run: |
+          cd cds
+          OUT_DIR=dist node scripts/build-dist-esbuild.mjs
+
+      - name: Verify backend imports without source checkout
+        run: pnpm -C cds exec vitest run tests/services/prebuilt-source-free-import.test.ts
+
+      - name: Build web (vite → cds/web/dist)
+        run: pnpm -C cds/web build
 
       - name: Write prebuilt manifest
         run: |
