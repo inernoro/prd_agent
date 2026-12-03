@@ -7,6 +7,14 @@ export const NOTIFICATION_REQUEST_OUTCOME: Record<string, string> = {
   request_failed: '该次请求失败', request_succeeded: '该次请求成功', fallback_succeeded: '该次请求备用成功', all_failed: '该次请求已尝试线路均失败', unknown: '该次请求结果未确认',
 };
 
+/**
+ * 这条通知值不值得打断用户。只有出错，或点名给这个人的警告才算；
+ * 周报可读、任务完成、运营播报这些只在铃铛上计数，由用户自己决定什么时候看。
+ */
+export function needsAttention(item: Pick<AdminNotificationItem, 'level' | 'targetUserId'>): boolean {
+  return item.level === 'error' || (item.level === 'warning' && Boolean(item.targetUserId));
+}
+
 /** 只屏蔽当前故障代次和严重程度；复发、升级和恢复均重新可见。 */
 export function notificationToastKey(item: AdminNotificationItem): string {
   return `${item.id}:${item.pushEpisode ?? 0}:${item.level}:${item.incidentState ?? 'unknown'}`;

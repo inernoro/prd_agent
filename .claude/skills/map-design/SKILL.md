@@ -9,7 +9,7 @@ description: MAP 后台页面（prd-admin）的唯一设计标准。新建、改
 
 ## 一、先读这三份
 
-1. [`rules.md`](../../../.design/map-admin/rules.md)：18 条规则，每条有编号和检查办法。末尾列了不适用的页面。
+1. [`rules.md`](../../../.design/map-admin/rules.md)：23 条规则，每条有编号和检查办法。末尾列了不适用的页面。
 2. [`components.md`](../../../.design/map-admin/components.md)：三种页面骨架、共用件、常见的错和改法。
 3. 同类页面的正式代码。参考页是知识库、网页托管和产品评审。
 

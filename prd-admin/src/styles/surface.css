@@ -185,7 +185,8 @@
 }
 
 .surface-popover {
-  background: var(--panel-solid);
+  /* --panel-solid 深色下有 8% 透明，菜单压在文字上会透出来，所以垫一层页面底色 */
+  background: linear-gradient(var(--panel-solid), var(--panel-solid)), var(--bg-base);
   border: 1px solid var(--border-subtle);
   box-shadow: var(--shadow-card-hover);
 }
@@ -592,6 +593,353 @@
   justify-content: center;
   height: 22px;
 }
+
+/* 菜单：右键菜单、「更多」和右下角「+」都是这一套。图标和文字一种灰，只有危险操作带颜色。 */
+.menu-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 32px;
+  padding: 0 10px;
+  border-radius: 8px;
+  color: var(--text-primary);
+  font-size: 13px;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.menu-item:is(:hover, :focus-visible):not(:disabled) {
+  background: var(--bg-secondary);
+  outline: none;
+}
+
+.menu-item:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+
+.menu-item[aria-current] {
+  font-weight: 600;
+}
+
+.menu-item[data-danger] {
+  color: var(--semantic-danger-text);
+}
+
+.menu-item-icon {
+  display: inline-flex;
+  flex-shrink: 0;
+  width: 16px;
+  justify-content: center;
+  color: var(--text-muted);
+}
+
+.menu-item[data-danger] .menu-item-icon {
+  color: inherit;
+}
+
+.menu-item-hint {
+  flex-shrink: 0;
+  padding-left: 12px;
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+.menu-note {
+  padding: 6px 10px 4px;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.menu-divider {
+  height: 1px;
+  margin: 4px 10px;
+  background: var(--border-faint);
+}
+
+@media (max-width: 767px) {
+  .menu-item { min-height: 44px; }
+}
+
+/* 右下角「+」：这个角只放当前页面的主操作，别的都不许悬浮在这里。 */
+.create-fab {
+  position: fixed;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  background: var(--button-primary-bg);
+  color: var(--button-primary-fg);
+  box-shadow: var(--button-primary-shadow);
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: background-color 120ms ease;
+}
+
+.create-fab:hover { background: var(--button-primary-bg-hover); }
+.create-fab:focus-visible { outline: 2px solid var(--border-focus); outline-offset: 3px; }
+.create-fab > svg { transition: transform 160ms ease; }
+.create-fab[aria-expanded='true'] > svg { transform: rotate(45deg); }
+
+@media (prefers-reduced-motion: reduce) {
+  .create-fab > svg { transition: none; }
+}
+
+/* 文档目录：一行一篇。标题占满，右边只留一格给最要紧的那一条信息。和 side-nav 同一套底色。 */
+.doc-row {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 4px;
+  width: calc(100% - 12px);
+  min-height: 34px;
+  margin: 0 6px 1px;
+  padding: 5px 10px;
+  border-radius: var(--radius-control);
+  color: var(--text-secondary);
+  font-size: 13px;
+  line-height: 20px;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.doc-row:hover {
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+}
+
+/* 刚从这篇返回：比悬停多一道竖线，一眼找回原位 */
+.doc-row[data-return] {
+  background: var(--bg-secondary);
+  box-shadow: inset 2px 0 0 var(--accent-primary);
+}
+
+.doc-row[data-active] {
+  background: var(--bg-tertiary);
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.doc-row[data-folder] {
+  color: var(--text-primary);
+  font-weight: 500;
+}
+
+.doc-row:focus-visible,
+.doc-source-line:focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: -2px;
+}
+
+/* 拖放提示：拖进文件夹是一圈虚线，换位是一条插入线 */
+.doc-row[data-drop='into'] {
+  outline: 1px dashed var(--accent-primary);
+  outline-offset: -1px;
+}
+
+.doc-row[data-drop='before'] {
+  box-shadow: inset 0 2px 0 0 var(--accent-primary);
+}
+
+.doc-row[data-drop='after'] {
+  box-shadow: inset 0 -2px 0 0 var(--accent-primary);
+}
+
+.doc-row-icon {
+  display: inline-flex;
+  flex-shrink: 0;
+  color: var(--text-muted);
+}
+
+.doc-row-slot {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 4px;
+  color: var(--text-muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 400;
+}
+
+.doc-row-slot[data-tone='danger'] { color: var(--semantic-danger-text); }
+.doc-row-slot[data-tone='warning'] { color: var(--semantic-warning-text); }
+.doc-row-slot[data-tone='info'] { color: var(--semantic-info-text); }
+
+.doc-row-fresh {
+  flex-shrink: 0;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--semantic-success-text);
+}
+
+/* 批量选择：平时不占位，悬停或正在多选时出现在行尾 */
+.doc-row-check {
+  display: none;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 15px;
+  height: 15px;
+  border: 1.5px solid var(--border-strong);
+  border-radius: 4px;
+  color: var(--button-primary-fg);
+}
+
+.doc-row:hover .doc-row-check,
+.doc-row-check[data-visible] {
+  display: inline-flex;
+}
+
+.doc-row-check[aria-checked='true'] {
+  border-color: var(--button-primary-bg);
+  background: var(--button-primary-bg);
+}
+
+.doc-group-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 10px 6px 2px;
+  padding: 0 10px;
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 24px;
+}
+
+.doc-source-line {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 8px;
+  margin: 4px 6px 6px;
+  padding: 0 10px;
+  min-height: 30px;
+  border-radius: var(--radius-control);
+  color: var(--text-muted);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+/* 标签筛选：同一种灰，选中才变色。颜色留给状态，不按标签名各配一种 */
+.filter-chip {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 6px;
+  background: var(--bg-secondary);
+  color: var(--text-secondary);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.filter-chip:hover { color: var(--text-primary); }
+.filter-chip:focus-visible { outline: 2px solid var(--border-focus); outline-offset: 1px; }
+.filter-chip[aria-pressed='true'] { background: var(--selection-bg); color: var(--selection-text); }
+
+.doc-source-line:hover {
+  background: var(--bg-secondary);
+  color: var(--text-secondary);
+}
+
+@media (max-width: 767px) {
+  .doc-row { min-height: 44px; font-size: 14px; }
+  .doc-source-line { min-height: 44px; }
+}
+
+/* 左侧导航底部的铃铛：全站唯一的通知入口。平时是一颗灰图标，有要动手的事时数字才带颜色。 */
+.rail-bell {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.rail-bell:hover { background: var(--bg-secondary); color: var(--text-primary); }
+.rail-bell:focus-visible { outline: 2px solid var(--border-focus); outline-offset: -2px; }
+
+.rail-bell-count {
+  position: absolute;
+  top: 3px;
+  right: 1px;
+  min-width: 16px;
+  padding: 0 4px;
+  border-radius: 8px;
+  background: var(--bg-tertiary);
+  color: var(--text-primary);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  line-height: 16px;
+}
+
+.rail-bell-count[data-urgent] {
+  background: var(--button-primary-bg);
+  color: var(--button-primary-fg);
+}
+
+/* 主动弹出的提醒：一次一张，落在右下角，给页面的「+」让位 */
+.notice-toast {
+  position: fixed;
+  right: 20px;
+  bottom: calc(20px + var(--page-fab-clearance, 0px));
+  z-index: 120;
+  display: flex;
+  gap: 12px;
+  width: min(360px, calc(100vw - 32px));
+  padding: 16px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 14px;
+  background: linear-gradient(var(--panel-solid), var(--panel-solid)), var(--bg-base);
+  box-shadow: var(--shadow-card-hover);
+  animation: notice-in 200ms ease-out;
+}
+
+@keyframes notice-in {
+  from { opacity: 0; transform: translateY(8px); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .notice-toast { animation: none; }
+}
+
+.notice-icon {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  background: var(--bg-secondary);
+  color: var(--text-muted);
+}
+
+.notice-icon[data-level='error'] { background: var(--semantic-danger-soft); color: var(--semantic-danger-text); }
+.notice-icon[data-level='warning'] { background: var(--semantic-warning-soft); color: var(--semantic-warning-text); }
+
+.notice-row {
+  padding: 12px 0;
+  border-bottom: 1px solid var(--border-faint);
+}
+
+.notice-row:last-child { border-bottom: 0; }
 
 /* 列表行：一行一条，细线分隔，不给每一行套框。 */
 .list-row {
@@ -3529,7 +3877,3 @@ button.list-row:focus-visible {
 }
 [data-theme="light"] .skill-glyph .ink [stroke] { stroke-width: 2.2; }
 
-/* 贴底的输入区和提交栏：右下角有常驻的通知按钮，给它让出位置，别盖住发送和提交。 */
-@media (min-width: 768px) {
-  .clear-fab { padding-right: 68px; }
-}

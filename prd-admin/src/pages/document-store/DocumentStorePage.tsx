@@ -170,6 +170,8 @@ import { RelativeTime } from '@/components/ui/RelativeTime';
 import { AnchoredMenu } from '@/components/ui/AnchoredMenu';
 import ShinyText from '@/components/reactbits/ShinyText';
 import { createPortal } from 'react-dom';
+import { SegmentPills } from '@/components/design/SegmentPills';
+import ContextMenu, { type ContextMenuItem } from '@/components/ui/ContextMenu';
 import { CreatePaletteFab } from '@/components/doc-browser/CreatePaletteFab';
 import { resolveAvatarUrl } from '@/lib/avatar';
 import { DocBrowser } from '@/components/doc-browser/DocBrowser';
@@ -386,28 +388,7 @@ function DocSortControl({ value, onChange }: { value: DocBrowserSortMode; onChan
     { key: 'updated-desc', label: '最近更新' },
   ];
   // 标签由筛选面板的分组标题承担，这里不再重复写「排序」二字
-  return (
-    <div className="flex shrink-0 items-center">
-      <div className="inline-flex shrink-0 items-center gap-0.5 rounded-[8px] p-0.5" style={{ background: 'rgba(148,163,184,0.10)' }}>
-        {opts.map(o => {
-          const active = o.key === value;
-          return (
-            <button
-              key={o.key}
-              onClick={() => onChange(o.key)}
-              title={o.hint}
-              className={`shrink-0 whitespace-nowrap rounded-[6px] px-2 py-1 text-[11px] transition-colors ${active ? '' : 'hover-bg-soft'}`}
-              style={active
-                ? { background: 'var(--selection-bg)', color: 'var(--selection-text)', fontWeight: 600 }
-                : { color: 'var(--text-muted)' }}
-            >
-              {o.label}
-            </button>
-          );
-        })}
-      </div>
-    </div>
-  );
+  return <SegmentPills dense ariaLabel="排序" options={opts.map(({ key, label, hint }) => ({ value: key, label, title: hint }))} value={value} onChange={onChange} />;
 }
 
 // 顶栏「更多」下拉菜单项
@@ -415,16 +396,9 @@ function MoreItem({ icon, label, onClick, disabled, dataTourId }: {
   icon: React.ReactNode; label: string; onClick: () => void; disabled?: boolean; dataTourId?: string;
 }) {
   return (
-    <button
-      type="button"
-      data-tour-id={dataTourId}
-      onClick={onClick}
-      disabled={disabled}
-      className="hover-bg-soft flex w-full items-center gap-2.5 px-3 py-2 text-left text-[12px] transition-colors disabled:opacity-50"
-      style={{ color: 'var(--text-primary)' }}
-    >
-      <span className="text-token-muted">{icon}</span>
-      {label}
+    <button type="button" data-tour-id={dataTourId} onClick={onClick} disabled={disabled} className="menu-item">
+      <span className="menu-item-icon">{icon}</span>
+      <span className="min-w-0 flex-1 truncate">{label}</span>
     </button>
   );
 }
@@ -436,34 +410,6 @@ function isUpdatedToday(iso?: string): boolean {
   if (Number.isNaN(t.getTime())) return false;
   const now = new Date();
   return t.getFullYear() === now.getFullYear() && t.getMonth() === now.getMonth() && t.getDate() === now.getDate();
-}
-
-// 卡片右键菜单容器：createPortal 到 body + fixed 定位（遵守 frontend-modal.md），
-// 位置按视口边缘收敛，点外/ESC 关闭。菜单项复用 MoreItem，与三点「更多」同源。
-function StoreContextMenu({ x, y, onClose, children }: {
-  x: number; y: number; onClose: () => void; children: React.ReactNode;
-}) {
-  const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const onDown = (e: MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) onClose();
-    };
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
-    document.addEventListener('mousedown', onDown);
-    document.addEventListener('keydown', onKey);
-    return () => {
-      document.removeEventListener('mousedown', onDown);
-      document.removeEventListener('keydown', onKey);
-    };
-  }, [onClose]);
-  const left = Math.max(8, Math.min(x, window.innerWidth - 208));
-  const top = Math.max(8, Math.min(y, window.innerHeight - 288));
-  const menu = (
-    <div ref={ref} className="surface-popover fixed z-[10000] min-w-[184px] rounded-[10px] py-1" style={{ left, top }}>
-      {children}
-    </div>
-  );
-  return createPortal(menu, document.body);
 }
 
 // 按知识库类别选图标（模板键 / appKey / 首个标签关键词 → lucide 图标），让卡片一眼看出类别。
@@ -1454,9 +1400,8 @@ function StoreDetailView({ storeId, onBack, onOpenLibrary, onOpenLegacySyncPanel
   /** 顶栏「更多」下拉 */
   const [moreOpen, setMoreOpen] = useState(false);
   const [showTrash, setShowTrash] = useState(false);
-  const moreRef = useRef<HTMLDivElement>(null);
-  // 「更多」下拉用 AnchoredMenu（自带 portal 到 body + 按 anchorRef 定位 + 点外关闭），
-  // 不再手写 createPortal/morePos（PageHeader overflow-hidden 会裁原地 absolute）。
+  const moreRef = useRef<HTMLButtonElement>(null);
+  const closeMore = useCallback(() => setMoreOpen(false), []);
   const toggleMore = useCallback(() => setMoreOpen((o) => !o), []);
 
   // 文件上传状态
@@ -2411,23 +2356,28 @@ function StoreDetailView({ storeId, onBack, onOpenLibrary, onOpenLegacySyncPanel
     }),
   });
 
-  const storeMenuItems = (
-    <>
-      {store.isPublic ? (
-        <>
-          <MoreItem icon={<ArrowUpRight size={14} />} label="前往公开页" onClick={() => { setMoreOpen(false); onOpenLibrary(store.id); }} />
-          <MoreItem icon={<GlobeLock size={14} />} label={publishing ? '处理中…' : '取消发布'} disabled={publishing} onClick={handleTogglePublish} />
-        </>
-      ) : (
-        <MoreItem icon={<Globe size={14} />} label={publishing ? '处理中…' : '发布到智识殿堂'} disabled={publishing} onClick={handleTogglePublish} dataTourId="document-store-publish" />
-      )}
-      <MoreItem icon={<Download size={14} />} label={downloading ? '导出中…' : '下载文档…'} disabled={downloading}
-        onClick={() => { setMoreOpen(false); setShowDownloadDialog(true); }} />
-      <MoreItem icon={<LinkIcon size={14} />} label="Obsidian 双链图" onClick={() => { setMoreOpen(false); navigate(`/document-store/${storeId}/universe`); }} />
-      <MoreItem icon={<Orbit size={14} />} label="知识星球（3D 星系）" onClick={() => { setMoreOpen(false); navigate(`/document-store/${storeId}/galaxy`); }} />
-      <MoreItem icon={<BarChart3 size={14} />} label="访客统计" onClick={() => { setMoreOpen(false); setShowViewers(true); }} />
-      <MoreItem icon={<Rss size={14} />} label="添加订阅" onClick={() => { setMoreOpen(false); setShowSubscribe(true); }} />
-    </>
+  const docCount = entries.filter(e => !e.isFolder && e.sourceType !== 'github_directory').length;
+  // 常用的四样在前：同步、下载、订阅、公开。其余一个月用不到几次，收在「更多」里
+  const storeMenuItems: ContextMenuItem[] = [
+    ...(isMobile ? [] : [{ key: 'sync-center', label: syncButtonLabel === '同步' ? '同步到其他节点' : store.peerSyncStatus === 'error' && !syncBusy ? '处理同步失败' : syncButtonLabel, icon: <ArrowLeftRight size={15} />, onClick: () => setShowSyncCenter(true) }]),
+    { key: 'subscribe', label: '添加订阅', icon: <Rss size={15} />, onClick: () => setShowSubscribe(true) },
+    { key: 'download', label: downloading ? '导出中…' : '下载文档', icon: <Download size={15} />, disabled: downloading, onClick: () => setShowDownloadDialog(true) },
+    store.isPublic
+      ? { key: 'public', label: '打开公开页', icon: <ArrowUpRight size={15} />, onClick: () => onOpenLibrary(store.id) }
+      : { key: 'publish', label: publishing ? '处理中…' : '发布到智识殿堂', icon: <Globe size={15} />, disabled: publishing, dataTourId: 'document-store-publish', onClick: handleTogglePublish },
+    { key: 'galaxy', label: '知识星球', icon: <Orbit size={15} />, rare: true, onClick: () => navigate(`/document-store/${storeId}/galaxy`) },
+    { key: 'universe', label: '双链图', icon: <LinkIcon size={15} />, rare: true, onClick: () => navigate(`/document-store/${storeId}/universe`) },
+    { key: 'viewers', label: '访客统计', icon: <BarChart3 size={15} />, rare: true, onClick: () => setShowViewers(true) },
+    ...(!isMobile && canManageTutorialGraph && isTutorialGraphStore && tutorialGraph
+      ? [{ key: 'tutorial', label: '教程关系', icon: <Network size={15} />, rare: true, onClick: () => setShowTutorialGraph(true) }] : []),
+    ...(isMobile ? [] : [{ key: 'trash', label: '回收站', icon: <Trash2 size={15} />, rare: true, onClick: () => setShowTrash(true) }]),
+    ...(store.isPublic ? [{ key: 'unpublish', label: publishing ? '处理中…' : '取消发布', icon: <GlobeLock size={15} />, rare: true, disabled: publishing, onClick: handleTogglePublish }] : []),
+  ];
+  const moreRect = moreOpen ? moreRef.current?.getBoundingClientRect() : undefined;
+  const storeMenu = moreRect && (
+    <ContextMenu items={storeMenuItems} x={moreRect.left} y={moreRect.bottom + 6} anchorRef={moreRef} onClose={closeMore} label="这个知识库的更多操作" minWidth={200}
+      // refreshKey 含各 entry 的 updatedAt：编辑、恢复、替换不改变条目数，只用数量会让大小停在旧值
+      note={<>{docCount} 个文档{!entriesLoadingMore && <> · <StoreSizeBadge variant="compact" storeId={store.id} refreshKey={`${entries.length}:${entries.map(e => e.updatedAt ?? '').join('|')}`} /></>}</>} />
   );
   const currentEntry = entries.find(item => item.id === selectedDocEntry?.id);
   const continuesWriting = !!currentEntry?.metadata?.['writing_template'];
@@ -2447,50 +2397,22 @@ function StoreDetailView({ storeId, onBack, onOpenLibrary, onOpenLegacySyncPanel
         <ArrowLeft size={16} />
       </button>
       <div className="min-w-0 flex-1">
-        <p className="m-0 truncate text-[14px] font-semibold leading-tight text-token-primary" title={store.name}>{store.name}</p>
-        <p className="m-0 mt-1 flex items-center gap-1.5 whitespace-nowrap text-[11px] leading-tight text-token-muted tabular-nums">
-          {entries.filter(e => !e.isFolder && e.sourceType !== 'github_directory').length} 个文档
-          {/* refreshKey 含各 entry 的 updatedAt：编辑/恢复/替换会 bump updatedAt 但条目数不变，
-              只用 length 会让大小数字停留在旧值；带上 updatedAt 串内容变化即刷新（Codex P2）。 */}
-          {!entriesLoadingMore && <StoreSizeBadge variant="compact" storeId={store.id} refreshKey={`${entries.length}:${entries.map(e => e.updatedAt ?? '').join('|')}`} />}
+        <p className="m-0 flex items-baseline gap-2 text-[15px] font-semibold leading-tight text-token-primary">
+          <span className="truncate" title={store.name}>{store.name}</span>
+          <span className="shrink-0 text-[12px] font-normal tabular-nums text-token-muted" title={`${docCount} 个文档`}>{docCount}</span>
         </p>
       </div>
-      {/* 统一同步入口（唯一）：颜色即状态，文字在悬停与读屏里；出错时加一颗红点，不靠人去猜颜色 */}
-      <button
-        type="button"
-        onClick={() => setShowSyncCenter(true)}
-        aria-label={syncButtonLabel}
-        title={`${syncButtonLabel} · ${syncButtonTitle}`}
-        className={railButton}
-        style={{ color: syncTone }}
-      >
-        {syncBusy ? <MapSpinner size={14} /> : <ArrowLeftRight size={15} />}
-        {!syncBusy && store.peerSyncStatus === 'error' && (
-          <span aria-hidden className="absolute right-1 top-1 h-2 w-2 rounded-full" style={{ background: 'var(--accent-fg-danger)' }} />
-        )}
-      </button>
-      <button
-        type="button"
-        onClick={() => navigate(`/document-store/${storeId}/galaxy`)}
-        aria-label="知识星球"
-        title="知识星球：3D 文档星系，悬停看简介、点击进入文档"
-        className={`${railButton} text-token-secondary`}
-      >
-        <Orbit size={15} />
-      </button>
-      <div className="relative shrink-0" ref={moreRef}>
-        <button type="button" onClick={toggleMore} aria-label="更多操作" aria-expanded={moreOpen} title="这个知识库的更多操作" className={`${railButton} text-token-secondary`}>
-          <MoreHorizontal size={16} />
+      {/* 同步平时收在「更多」里；正在同步或失败时才露出一颗图标。库名优先，文字说明在悬停和「更多」里 */}
+      {(syncBusy || store.peerSyncStatus === 'error') && (
+        <button type="button" onClick={() => setShowSyncCenter(true)} aria-label={syncButtonLabel} title={`${syncButtonLabel} · ${syncButtonTitle}`}
+          className={railButton} style={{ color: syncTone }}>
+          {syncBusy ? <MapSpinner size={14} /> : <AlertCircle size={16} />}
         </button>
-        <AnchoredMenu open={moreOpen} onClose={() => setMoreOpen(false)} anchorRef={moreRef} minWidth={200}>
-          {storeMenuItems}
-          {canManageTutorialGraph && isTutorialGraphStore && tutorialGraph && (
-            <MoreItem icon={<Network size={14} />} label="教程关系" onClick={() => { setMoreOpen(false); setShowTutorialGraph(true); }} />
-          )}
-          <div className="my-1 border-t border-token-subtle" />
-          <MoreItem icon={<Trash2 size={14} />} label="回收站" onClick={() => { setMoreOpen(false); setShowTrash(true); }} />
-        </AnchoredMenu>
-      </div>
+      )}
+      <button ref={moreRef} type="button" onClick={toggleMore} aria-label="更多操作" aria-haspopup="menu" aria-expanded={moreOpen} title="这个知识库的更多操作" className={`${railButton} text-token-secondary`}>
+        <MoreHorizontal size={16} />
+      </button>
+      {storeMenu}
     </div>
   );
   const readerActions = (
@@ -2517,7 +2439,7 @@ function StoreDetailView({ storeId, onBack, onOpenLibrary, onOpenLegacySyncPanel
         </Button>
       </span>
       {selectedDocEntry && (
-        <Button variant="primary" size="xs" onClick={() => setShowDesignLauncher(true)} title="用当前文档生成网页或 HTML PPT">
+        <Button variant="secondary" size="xs" onClick={() => setShowDesignLauncher(true)} title="用当前文档生成网页或 HTML PPT">
           <Wand2 size={13} /> 智能生成
         </Button>
       )}
@@ -2615,15 +2537,11 @@ function StoreDetailView({ storeId, onBack, onOpenLibrary, onOpenLegacySyncPanel
             )}
             <DocumentTrashButton storeId={storeId} onRestored={async () => { await loadEntries(); await loadStore(); }} />
             {/* 更多：收纳低频管理动作（发布 / 关系图谱 / 统计 / 订阅），折叠屏只占一个位 */}
-            <div className="relative" ref={moreRef}>
-              <Button variant="secondary" size="xs" onClick={toggleMore} title="更多操作">
-                <MoreHorizontal size={14} />
-              </Button>
-              {/* createPortal 到 body：PageHeader 是 overflow-hidden 圆角玻璃条，绝对定位下拉会被裁掉。见 AnchoredMenu / frontend-modal.md */}
-              <AnchoredMenu open={moreOpen} onClose={() => setMoreOpen(false)} anchorRef={moreRef} minWidth={200}>
-                {storeMenuItems}
-              </AnchoredMenu>
-            </div>
+            <button ref={moreRef} type="button" onClick={toggleMore} aria-label="更多操作" aria-haspopup="menu" aria-expanded={moreOpen}
+              className="surface-action inline-flex h-7 w-8 cursor-pointer items-center justify-center rounded-[8px]">
+              <MoreHorizontal size={14} />
+            </button>
+            {storeMenu}
           </div>
         }
       />
@@ -3587,15 +3505,13 @@ export function DocumentStorePage() {
   const listMoreRef = useRef<HTMLDivElement>(null);
   const [editTarget, setEditTarget] = useState<{ id: string; name: string; tags: string[] } | null>(null);
   const [shareTeamTarget, setShareTeamTarget] = useState<{ id: string; name: string; teamIds: string[] } | null>(null);
-  // 置顶：用户级，服务端持久化（跨设备/重登录保持）。openCardMenuId = 当前展开「更多」菜单的卡片 id。
+  // 置顶：用户级，服务端持久化（跨设备/重登录保持）。
   const [pinnedIds, setPinnedIds] = useState<Set<string>>(new Set());
-  const [openCardMenuId, setOpenCardMenuId] = useState<string | null>(null);
-  // 当前展开卡片「更多」菜单的触发按钮元素，供 AnchoredMenu 定位（列表里无法为每张卡片建独立 ref）
-  const [cardMenuAnchor, setCardMenuAnchor] = useState<HTMLElement | null>(null);
   // 卡片右键菜单（与三点「更多」同源的操作集，外加 打开/置顶）
   const [cardCtxMenu, setCardCtxMenu] = useState<{ x: number; y: number; storeId: string } | null>(null);
+  const closeCardMenu = useCallback(() => setCardCtxMenu(null), []);
   // 切 tab 时列表重挂载，旧锚点失效：复位卡片菜单，避免 stale anchor 自动开 / 首点只关（Bugbot）
-  useEffect(() => { setOpenCardMenuId(null); setCardMenuAnchor(null); setCardCtxMenu(null); }, [tab]);
+  useEffect(() => { setCardCtxMenu(null); }, [tab]);
   // 使用 storeId 而不是 store 对象，这样刷新后可以从 URL 或 sessionStorage 恢复
   const [selectedStoreId, setSelectedStoreId] = useState<string | null>(() => {
     return initialDeepLinkRef.current.storeId ?? sessionStorage.getItem('doc-store-selected-id');
@@ -4523,7 +4439,7 @@ export function DocumentStorePage() {
                 </AnchoredMenu>
               </div>
               <Button
-                variant="primary"
+                variant="secondary"
                 size="xs"
                 data-tour-id="document-store-create"
                 onClick={() => setShowCreate(true)}
@@ -4869,7 +4785,7 @@ export function DocumentStorePage() {
               const teamLabel = teamNames.length > 0
                 ? `${teamNames[0]}${teamNames.length > 1 ? ` +${teamNames.length - 1}` : ''}`
                 : undefined;
-              const cardMenuOpen = openCardMenuId === s.id;
+              const cardMenuOpen = cardCtxMenu?.storeId === s.id;
               // 置顶的图钉是状态，常显；没置顶时它是动作，和「更多」一起悬停才展开
               const pinButton = (
                 <button
@@ -4971,29 +4887,10 @@ export function DocumentStorePage() {
                             <button
                               className={`h-7 w-7 rounded-[8px] flex items-center justify-center cursor-pointer hover-bg-soft`}
                               title="更多操作（也可直接右键卡片）"
-                              onClick={(e) => { e.stopPropagation(); setCardMenuAnchor(e.currentTarget); setOpenCardMenuId(cardMenuOpen ? null : s.id); }}
+                              onClick={(e) => { e.stopPropagation(); const box = e.currentTarget.getBoundingClientRect(); setCardCtxMenu({ x: box.left, y: box.bottom + 4, storeId: s.id }); }}
                               style={{ color: 'var(--text-muted)' }}>
                               <MoreHorizontal size={15} />
                             </button>
-                            {/* createPortal 到 body，避免被卡片 / 网格的 overflow 裁掉。见 AnchoredMenu */}
-                            <AnchoredMenu open={cardMenuOpen} onClose={() => setOpenCardMenuId(null)} anchorEl={cardMenuAnchor} minWidth={148}>
-                                <MoreItem icon={<Users size={14} />} label="分享到团队" onClick={() => {
-                                  setOpenCardMenuId(null);
-                                  setShareTeamTarget({ id: s.id, name: s.name, teamIds: (s as DocumentStoreWithPreview).sharedTeamIds ?? [] });
-                                }} />
-                                <MoreItem icon={<Share2 size={14} />} label="分享到其他应用" onClick={() => {
-                                  setOpenCardMenuId(null);
-                                  void handleSystemShareStore(s.id, s.name);
-                                }} />
-                                <MoreItem icon={<Pencil size={14} />} label="编辑名称与标签" onClick={() => {
-                                  setOpenCardMenuId(null);
-                                  setEditTarget({ id: s.id, name: s.name, tags: s.tags ?? [] });
-                                }} />
-                                <MoreItem icon={<Trash2 size={14} />} label="删除知识库" onClick={() => {
-                                  setOpenCardMenuId(null);
-                                  void handleDeleteStore(s);
-                                }} />
-                            </AnchoredMenu>
                           </div>
                         )}
                         </div>
@@ -5074,35 +4971,17 @@ export function DocumentStorePage() {
         const canManage = isStoreTab && currentUserId != null
           && (s as DocumentStoreWithPreview).ownerId === currentUserId;
         const isPinned = pinnedIds.has(s.id);
-        const closeThen = (fn: () => void) => () => { setCardCtxMenu(null); fn(); };
-        return (
-          <StoreContextMenu x={cardCtxMenu.x} y={cardCtxMenu.y} onClose={() => setCardCtxMenu(null)}>
-            <MoreItem icon={<BookOpen size={14} />} label="打开知识库" onClick={closeThen(() => {
-              if (isStoreTab || isOwnInteraction) setSelectedStoreId(s.id);
-              else navigate(`/library/${s.id}`);
-            })} />
-            <MoreItem icon={<Pin size={14} />} label={isPinned ? '取消置顶' : '置顶到最前'}
-              onClick={closeThen(() => handleTogglePin(s.id))} />
-            {canManage && (
-              <>
-                <div className="my-1 border-t border-token-subtle" />
-                <MoreItem icon={<Users size={14} />} label="分享到团队" onClick={closeThen(() => {
-                  setShareTeamTarget({ id: s.id, name: s.name, teamIds: (s as DocumentStoreWithPreview).sharedTeamIds ?? [] });
-                })} />
-                <MoreItem icon={<Share2 size={14} />} label="分享到其他应用" onClick={closeThen(() => {
-                  void handleSystemShareStore(s.id, s.name);
-                })} />
-                <MoreItem icon={<Pencil size={14} />} label="编辑名称与标签" onClick={closeThen(() => {
-                  setEditTarget({ id: s.id, name: s.name, tags: s.tags ?? [] });
-                })} />
-                <div className="my-1 border-t border-token-subtle" />
-                <MoreItem icon={<Trash2 size={14} />} label="删除知识库" onClick={closeThen(() => {
-                  void handleDeleteStore(s);
-                })} />
-              </>
-            )}
-          </StoreContextMenu>
-        );
+        const items: ContextMenuItem[] = [
+          { key: 'open', label: '打开', icon: <BookOpen size={15} />, onClick: () => { if (isStoreTab || isOwnInteraction) setSelectedStoreId(s.id); else navigate(`/library/${s.id}`); } },
+          { key: 'pin', label: isPinned ? '取消置顶' : '置顶', icon: <Pin size={15} />, onClick: () => handleTogglePin(s.id) },
+          ...(canManage ? [
+            { key: 'team', label: '分享到团队', icon: <Users size={15} />, onClick: () => setShareTeamTarget({ id: s.id, name: s.name, teamIds: (s as DocumentStoreWithPreview).sharedTeamIds ?? [] }) },
+            { key: 'edit', label: '编辑名称与标签', icon: <Pencil size={15} />, onClick: () => setEditTarget({ id: s.id, name: s.name, tags: s.tags ?? [] }) },
+            { key: 'system', label: '分享到其他应用', icon: <Share2 size={15} />, onClick: () => { void handleSystemShareStore(s.id, s.name); } },
+            { key: 'delete', label: '删除知识库', icon: <Trash2 size={15} />, danger: true, onClick: () => { void handleDeleteStore(s); } },
+          ] : []),
+        ];
+        return <ContextMenu items={items} x={cardCtxMenu.x} y={cardCtxMenu.y} onClose={closeCardMenu} label={`${s.name} 的操作`} />;
       })()}
 
       {/* 账号级访客统计抽屉（列表页「统计」入口，聚合全部知识库） */}
@@ -5175,9 +5054,9 @@ export function DocumentStorePage() {
           新建知识库也归入同一入口（与工具栏按钮同源 setShowCreate，不再是两套按钮）。 */}
       <CreatePaletteFab
         onDoubleActivation={() => navigate('/document-store?quickRecord=1')}
-        actions={[
+        items={[
           {
-            key: 'store', label: '新建知识库', icon: Library, hue: 'rgba(234,179,8,0.92)',
+            key: 'store', label: '新建知识库', icon: <Library size={15} />,
             onClick: () => {
               if (tab === 'team' && !teamScope.teamId) {
                 toast.error('请先选择团队空间', '新建的知识库会自动分享到所选团队空间');
@@ -5186,15 +5065,10 @@ export function DocumentStorePage() {
               setShowCreate(true);
             },
           },
-          { key: 'doc', label: '写文章', icon: FilePlus, onClick: () => setStorePickerAction('doc') },
-          { key: 'audio', label: '录音转笔记', icon: AudioLines, hue: 'rgba(34,197,94,0.92)', onClick: () => setStorePickerAction('record') },
-          {
-            key: 'import-group', label: '上传与导入', icon: Upload, hue: 'rgba(14,165,233,0.92)',
-            children: [
-              { key: 'upload', label: '上传文件', icon: FileUp, onClick: () => setStorePickerAction('upload') },
-              { key: 'video', label: '解析短视频', icon: Video, hue: 'rgba(168,85,247,0.92)', onClick: () => setStorePickerAction('video') },
-            ],
-          },
+          { key: 'doc', label: '写文章', icon: <FilePlus size={15} />, onClick: () => setStorePickerAction('doc') },
+          { key: 'audio', label: '录音转笔记', icon: <AudioLines size={15} />, hint: '双击 +', onClick: () => setStorePickerAction('record') },
+          { key: 'upload', label: '上传文件', icon: <FileUp size={15} />, onClick: () => setStorePickerAction('upload') },
+          { key: 'video', label: '解析短视频', icon: <Video size={15} />, rare: true, onClick: () => setStorePickerAction('video') },
         ]}
       />
 

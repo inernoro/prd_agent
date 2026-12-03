@@ -25,6 +25,9 @@
 | 弹窗、手机底部面板 | `Dialog`、`BottomSheet`、`ResponsiveDialog` | components/ui/ |
 | 加载 | `MapSpinner`、`MapSectionLoader` | components/ui/VideoLoader.tsx |
 | 轻提示 | `toast` | lib/toast |
+| 右键、「⋯」和「+」的菜单 | `ContextMenu`，冷门项标 `rare`，删除这类标 `danger` | components/ui/ContextMenu.tsx |
+| 页面右下角的主按钮 | `CreatePaletteFab` | components/doc-browser/CreatePaletteFab.tsx |
+| 通知要不要弹 | `needsAttention` | lib/notificationPresentation.ts |
 
 ## 样式类
 
@@ -37,7 +40,9 @@
 | `site-thumb` | 网页和图片缩略图，外面不再包卡片 |
 | `bg-token-nested` 加圆角 12px | 正文里的一块重点 |
 | `text-token-primary`、`text-token-secondary`、`text-token-muted` | 三级文字 |
-| `clear-fab` | 贴底的输入区和提交栏 |
+| `doc-row`、`doc-row-slot`、`doc-group-heading` | 文档目录的一行、行右边那一样信息、分组小标题 |
+| `filter-chip` | 标签筛选，选中才变色 |
+| `menu-item`、`menu-note`、`menu-divider` | 不能用 `ContextMenu` 时的菜单行 |
 
 ## 常见的错和改法
 
@@ -50,3 +55,6 @@
 | 侧栏有自己的底色和竖线 | `side-nav`，和正文之间留 24px |
 | 每个筛选控件各描一圈边 | `toolbar-fill` |
 | 空状态画在虚线框里 | `EmptyState` |
+| 一行里有图标、彩色标签、日期和徽章 | 只留标题和右边一样信息（R-23） |
+| 菜单十几项平铺，彩色图标 | 冷门项标 `rare`，删除标 `danger`，图标不配色（R-20） |
+| 页面顶上摆一排不常用的图标 | 收进「⋯」（R-19） |

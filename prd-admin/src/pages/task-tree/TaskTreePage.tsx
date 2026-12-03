@@ -592,7 +592,7 @@ export function TaskTreePage() {
         </aside>
       </div>
 
-      <footer className="tt-chat clear-fab">
+      <footer className="tt-chat">
         <div className="tt-chatlog">
           {chatLog.slice(-4).map((m, i) => (
             <div key={i} className={m.role === 'u' ? 'u' : 'a'}>{m.role === 'u' ? '你：' : '任务树：'}{m.text}</div>

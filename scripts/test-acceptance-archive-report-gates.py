@@ -664,6 +664,19 @@ P1: 报告页右侧为空且遮挡正文，没有截图锚点。
     if conditional_html.index('href="#缺陷清单"') > conditional_html.index('href="#总缺口账本"'):
         raise AssertionError("directory must place risk sections before gap sections")
 
+    # 看图优先：首屏是结论和一张大图，有问题的图排第一；没有刊头、印章和刊徽。
+    order = [conditional_html.index(marker) for marker in (
+        '<header class="hero">', '<section class="viewer" data-viewer', '<article id="reportBody">', '<section id="evidence-gallery"',
+    )]
+    if order != sorted(order):
+        raise AssertionError("the large picture must come right after the conclusion and before the body")
+    if 'data-vw-start="1"' not in conditional_html or 'data-vw-start="0"' not in relationship_html:
+        raise AssertionError("the large picture must start at the first figure with a problem, otherwise at figure 1")
+    if conditional_html.count("data-stage-link title=") != len(relationship_manifest):
+        raise AssertionError("every thumbnail in the side list must switch the large picture")
+    if any(leftover in conditional_html for leftover in ('class="masthead"', "data-emblem", "VERDICT")):
+        raise AssertionError("acceptance reports must not carry the newspaper masthead, seal or emblem")
+
     missing_source_md = relationship_md.replace(
         "https://assets.example.test/03-result.png",
         "",

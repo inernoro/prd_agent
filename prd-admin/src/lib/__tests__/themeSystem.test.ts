@@ -446,9 +446,9 @@ describe('主题系统契约', () => {
     expect(changelogPage).not.toMatch(/rgba\(255\s*,\s*255\s*,\s*255/);
     expect(changelogPage).not.toContain("background: 'rgba(30, 30, 40, 0.98)'");
     expect(changelogPage).toContain('className="surface-popover');
-    expect(docBrowser).toContain("'var(--selection-bg)'");
-    expect(docBrowser).toContain("'var(--selection-text)'");
-    expect(docBrowser).toContain("'var(--selection-checkbox-bg)'");
+    // 目录行的底色、选中和勾选框都在 surface.css 的 doc-row 里，组件内不再写颜色
+    expect(docBrowser).toContain('className="doc-row group"');
+    expect(fs.readFileSync(SURFACE_PATH, 'utf8')).toMatch(/\.doc-row\[data-active\][^{]*\{[^}]*var\(--/s);
     expect(docBrowser).not.toContain("'rgba(18,18,24,0.96)'");
     expect(backlinksPanel).toContain("color: 'var(--text-muted)'");
     expect(backlinksPanel).toContain("background: 'var(--semantic-info-bg)'");

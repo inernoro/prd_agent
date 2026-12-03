@@ -205,7 +205,7 @@ export function ShituQaTab({ categoryKey, categoryLabel, storeId, exampleQuestio
         )}
       </div>
 
-      <div className="clear-fab shrink-0 pt-3">
+      <div className="shrink-0 pt-3">
         <div className="rounded-[14px] bg-token-nested">
           <textarea
             value={input}
