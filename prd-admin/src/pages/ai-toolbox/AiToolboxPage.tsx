@@ -25,7 +25,8 @@ import { ToolEditor } from './components/ToolEditor';
 import { ToolRunner } from './components/ToolRunner';
 import { BasicCapabilities } from './components/BasicCapabilities';
 import { QuickCreateWizard } from './components/QuickCreateWizard';
-import { ToolboxPageShell, ToolboxSegmentedControl, type ToolboxSegmentedItem } from './components/ToolboxShell';
+import { ToolboxPageShell, type ToolboxSegmentedItem } from './components/ToolboxShell';
+import { SegmentPills } from '@/components/design/SegmentPills';
 import { MobileToolboxView } from './MobileToolboxView';
 import {
   readToolboxDisplayMode,
@@ -224,14 +225,16 @@ export default function AiToolboxPage() {
       }
       controls={
         <div className="toolbox-gallery-toolbar">
-          <ToolboxSegmentedControl
-            items={CATEGORY_TABS}
-            activeKey={category}
-            label="工具分类"
-            compact
+          <SegmentPills
+            semantics="tabs"
+            ariaLabel="工具分类"
+            options={CATEGORY_TABS.map(({ key, ...tab }) => ({ ...tab, value: key }))}
+            value={category}
             onChange={(key) => setCategory(key as ToolboxCategory)}
           />
           <div className="toolbox-gallery-options">
+            {/* 按任务筛选与「类型」是同一类动作，收成同一排的下拉；原先单独占一整行 */}
+            <TaskDiscovery items={items} compact />
             <div className="toolbox-kind-select">
               <Boxes size={13} className="toolbox-kind-icon" aria-hidden />
               <select
@@ -243,32 +246,18 @@ export default function AiToolboxPage() {
               </select>
               <ChevronDown size={13} aria-hidden />
             </div>
-            <div className="toolbox-display-switch" role="group" aria-label="展示方式">
-              {DISPLAY_MODES.map((mode) => {
-                const Icon = mode.icon;
-                const active = mode.key === displayMode;
-                return (
-                  <button
-                    key={mode.key}
-                    type="button"
-                    className="toolbox-display-option"
-                    data-active={active}
-                    aria-pressed={active}
-                    aria-label={mode.label}
-                    title={mode.description}
-                    onClick={() => handleDisplayModeChange(mode.key)}
-                  >
-                    <Icon size={15} aria-hidden />
-                  </button>
-                );
-              })}
-            </div>
+            <SegmentPills
+              ariaLabel="展示方式"
+              options={DISPLAY_MODES.map((mode) => ({ value: mode.key, label: mode.label, icon: <mode.icon size={15} aria-hidden />, iconOnly: true }))}
+              value={displayMode}
+              onChange={handleDisplayModeChange}
+            />
             <span className="toolbox-gallery-count" role="status" aria-live="polite">{filteredItems.length} 个工具</span>
           </div>
         </div>
       }
     >
-      <TaskDiscovery items={items} />
+      <TaskDiscovery items={items} recentOnly />
       {hasActiveFilters && (
         <div className="toolbox-results-heading">
           <div className="toolbox-results-title">

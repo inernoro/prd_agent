@@ -1,3 +1,4 @@
+import { SegmentPills } from '@/components/design/SegmentPills';
 import { AssetSourceFilter } from '@/components/workspace/AssetSourceFilter';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -8,7 +9,6 @@ import {
   Search,
   LayoutGrid,
   List,
-  ArrowUpDown,
   ArrowDown,
   ArrowUp,
   Download,
@@ -900,7 +900,7 @@ export default function DesktopAssetsPage() {
 
   return (
     <div
-      className="h-full min-h-0 flex flex-col gap-4"
+      className="h-full min-h-0 flex flex-col gap-3"
       onKeyDown={(e) => {
         if (e.key === 'Escape') setSelectedId(null);
       }}
@@ -908,46 +908,24 @@ export default function DesktopAssetsPage() {
       {/* ── Toolbar ── */}
       <div
         className="surface-nav-bar shrink-0"
+        data-variant="plain"
       >
         <div className="surface-nav-content">
           {/* Tabs */}
-          <div className="surface-nav-tabs">
-            {TABS.map((tab) => {
-              const active = activeTab === tab.key;
-              const TabIcon = tab.icon;
-              const count =
-                tab.key === 'all'
-                  ? allTotal
-                  : categoryCounts[tab.key] ?? 0;
-              return (
-                <button
-                  key={tab.key}
-                  type="button"
-                  onClick={() => setActiveTab(tab.key)}
-                  className="surface-nav-button"
-                  data-active={active}
-                >
-                  <TabIcon size={13} />
-                  {tab.label}
-                  {count > 0 && (
-                    <span
-                      className="text-[10px] px-1.5 py-0.5 rounded-full"
-                      style={{
-                        background: active ? 'var(--bg-input-hover)' : 'var(--bg-input)',
-                        color: active ? 'var(--text-secondary)' : 'var(--text-muted)',
-                      }}
-                    >
-                      {count}
-                    </span>
-                  )}
-                </button>
-              );
+          <SegmentPills
+            ariaLabel="资源类型"
+            options={TABS.map((tab) => {
+              const count = tab.key === 'all' ? allTotal : categoryCounts[tab.key] ?? 0;
+              return { value: tab.key, label: tab.label, icon: <tab.icon size={13} />, badge: count > 0 ? count : undefined };
             })}
-          </div>
+            value={activeTab}
+            onChange={setActiveTab}
+          />
 
-          <div className="flex min-w-0 flex-1 items-center justify-end gap-3">
+          {/* 放不下就整组落到第二行，不把「日期」压成竖排的两个字 */}
+          <div className="flex min-w-0 flex-[1_1_500px] items-center justify-end gap-3">
             {/* Search */}
-            <div className="relative w-52 max-w-[34vw]">
+            <div className="relative w-52 min-w-[120px] shrink">
               <Search
                 size={14}
                 className="absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
@@ -958,77 +936,35 @@ export default function DesktopAssetsPage() {
                 placeholder="搜索资产..."
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                className="w-full h-8 pl-8 pr-3 rounded-lg text-[12px] outline-none transition-all duration-200"
-                style={{
-                  background: 'var(--bg-input)',
-                  border: '1px solid var(--border-subtle)',
-                  color: 'var(--text-primary)',
-                }}
-                onFocus={(e) => {
-                  e.currentTarget.style.borderColor = 'var(--accent-primary, #818CF8)';
-                }}
-                onBlur={(e) => {
-                  e.currentTarget.style.borderColor = 'var(--border-subtle)';
-                }}
+                aria-label="搜索资产"
+                className="toolbar-fill h-[34px] w-full pl-8 pr-3 text-[13px] text-token-primary"
               />
             </div>
 
-            {/* Sort */}
-            <div className="flex items-center gap-1">
-              {([
-                { key: 'date' as SortBy, label: '日期', icon: Calendar },
-                { key: 'size' as SortBy, label: '大小', icon: HardDrive },
-                { key: 'name' as SortBy, label: '名称', icon: ArrowUpDown },
-              ]).map((s) => {
-                const active = sortBy === s.key;
-                return (
-                  <button
-                    key={s.key}
-                    type="button"
-                    onClick={() => handleSort(s.key)}
-                    className="flex items-center gap-1 px-2 py-1 rounded text-[11px] transition-colors"
-                    style={{
-                      color: active ? 'var(--text-primary)' : 'var(--text-muted)',
-                      background: active ? 'var(--bg-input-hover)' : 'transparent',
-                    }}
-                  >
-                    {s.label}
-                    {active && <SortIcon size={11} />}
-                  </button>
-                );
-              })}
-            </div>
+            {/* 来源：原先单独占一整行 chip，和右栏的「来源分布」说的是同一件事 */}
+            {activeTab !== 'shares' && <AssetSourceFilter compact items={assets} value={sourceFilter} onChange={setSourceFilter} />}
 
-            {/* View toggle */}
-            <div
-              className="flex items-center rounded-lg overflow-hidden"
-              style={{ border: '1px solid var(--border-subtle)' }}
-            >
-              <button
-                type="button"
-                onClick={() => handleViewMode('grid')}
-                className="h-7 w-8 inline-flex items-center justify-center transition-colors"
-                style={{
-                  background: viewMode === 'grid' ? 'var(--bg-input-hover)' : 'transparent',
-                  color: viewMode === 'grid' ? 'var(--text-primary)' : 'var(--text-muted)',
-                }}
-                title="网格视图"
-              >
-                <LayoutGrid size={14} />
-              </button>
-              <button
-                type="button"
-                onClick={() => handleViewMode('list')}
-                className="h-7 w-8 inline-flex items-center justify-center transition-colors"
-                style={{
-                  background: viewMode === 'list' ? 'var(--bg-input-hover)' : 'transparent',
-                  color: viewMode === 'list' ? 'var(--text-primary)' : 'var(--text-muted)',
-                }}
-                title="列表视图"
-              >
-                <List size={14} />
-              </button>
-            </div>
+            {/* 再点一次当前这档会反转方向，所以箭头跟着它走 */}
+            <SegmentPills<SortBy>
+              ariaLabel="排序"
+              options={[
+                { value: 'date', label: '日期', badge: sortBy === 'date' ? <SortIcon size={11} /> : undefined },
+                { value: 'size', label: '大小', badge: sortBy === 'size' ? <SortIcon size={11} /> : undefined },
+                { value: 'name', label: '名称', badge: sortBy === 'name' ? <SortIcon size={11} /> : undefined },
+              ]}
+              value={sortBy}
+              onChange={handleSort}
+            />
+
+            <SegmentPills<ViewMode>
+              ariaLabel="视图"
+              options={[
+                { value: 'grid', label: '网格视图', icon: <LayoutGrid size={14} />, iconOnly: true },
+                { value: 'list', label: '列表视图', icon: <List size={14} />, iconOnly: true },
+              ]}
+              value={viewMode}
+              onChange={handleViewMode}
+            />
 
             {/* Refresh */}
             <button
@@ -1045,7 +981,6 @@ export default function DesktopAssetsPage() {
         </div>
       </div>
 
-      {activeTab !== 'shares' && <AssetSourceFilter items={assets} value={sourceFilter} onChange={setSourceFilter} />}
       {/* ── Content ── */}
       {activeTab === 'shares' ? (
         // 「分享」tab：跨 4 类聚合管理，复用 MySharesPage 完整组件

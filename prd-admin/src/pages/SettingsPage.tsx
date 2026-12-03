@@ -3,6 +3,9 @@ import { useSearchParams } from 'react-router-dom';
 import { TabBar } from '@/components/design/TabBar';
 import type { TabBarItem } from '@/components/design/TabBar';
 import { Button } from '@/components/design/Button';
+import { TipsEntryButton } from '@/components/daily-tips/TipsEntryButton';
+import { useIsMobile } from '@/hooks/useBreakpoint';
+import { useEdgeToEdgeMain } from '@/hooks/useEdgeToEdgeMain';
 import { ThemeSkinEditor } from '@/pages/settings/ThemeSkinEditor';
 import AssetsManagePage from '@/pages/AssetsManagePage';
 import AuthzPage from '@/pages/AuthzPage';
@@ -310,7 +313,12 @@ function NavOrderSettings() {
  */
 const TAB_ALIASES: Record<string, string> = { 'landing-preview': 'system-imagery' };
 
+/** 跟着个人账号走的分区；其余是平台级的，按权限出现 */
+const PERSONAL_TABS = new Set(['user-space', 'account', 'skin', 'nav-order', 'web-pages']);
+
 export default function SettingsPage() {
+  const isMobile = useIsMobile();
+  useEdgeToEdgeMain();
   const [searchParams, setSearchParams] = useSearchParams();
   const perms = useAuthStore((s) => s.permissions);
   const isRoot = useAuthStore((s) => s.isRoot);
@@ -373,10 +381,52 @@ export default function SettingsPage() {
   };
 
   return (
-    <div className="h-full min-h-0 flex flex-col gap-5">
-      <TabBar items={tabs} activeKey={visibleTab} onChange={handleTabChange} tabGroupLabel="设置分区" />
+    <div className={isMobile ? 'h-full min-h-0 flex flex-col gap-5' : 'flex h-full min-h-0'}>
+      {isMobile ? (
+        <TabBar items={tabs} activeKey={visibleTab} onChange={handleTabChange} tabGroupLabel="设置分区" />
+      ) : (
+        /*
+         * 桌面用左侧竖排：分区有十几个，横着排会把整条顶栏占满，每个只剩四五个字的宽度，
+         * 找一项要从左读到右；再加一个分区就折行。竖排按「个人 / 平台」分两段，一眼扫完。
+         */
+        <nav
+          className="flex w-[200px] shrink-0 flex-col overflow-y-auto px-2.5 pb-4"
+          style={{ borderRight: '1px solid var(--border-subtle)', overscrollBehavior: 'contain' }}
+          aria-label="设置"
+        >
+          <div className="flex h-12 shrink-0 items-center justify-between px-2.5">
+            <h1 className="m-0 text-[14px] font-semibold text-token-primary">设置</h1>
+            <TipsEntryButton compact />
+          </div>
+          <div role="group" aria-label="设置分区" className="flex flex-col">
+            {tabs.map((tab, index) => {
+              const active = tab.key === visibleTab;
+              const platform = !PERSONAL_TABS.has(tab.key);
+              const firstPlatform = platform && index > 0 && PERSONAL_TABS.has(tabs[index - 1].key);
+              return (
+                <button
+                  key={tab.key}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => handleTabChange(tab.key)}
+                  className={`flex h-9 shrink-0 cursor-pointer items-center gap-2.5 rounded-[8px] px-2.5 text-left text-[13px] transition-colors ${active ? 'font-semibold' : 'hover-bg-soft'} ${firstPlatform ? 'mt-4' : ''}`}
+                  style={active
+                    ? { background: 'var(--selection-bg)', color: 'var(--selection-text)' }
+                    : { color: 'var(--text-secondary)' }}
+                >
+                  <span className="flex shrink-0">{tab.icon}</span>
+                  <span className="truncate">{tab.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </nav>
+      )}
 
-      <div className="flex-1 min-h-0">
+      <div
+        className={isMobile ? 'flex-1 min-h-0' : 'min-h-0 min-w-0 flex-1 overflow-y-auto p-4'}
+        style={isMobile ? undefined : { overscrollBehavior: 'contain' }}
+      >
         {visibleTab === 'user-space' && <UserSpaceSettings />}
         {visibleTab === 'account' && <AccountSettings />}
         {visibleTab === 'skin' && <SkinSettings />}

@@ -237,7 +237,7 @@ export default function DefectAgentPage() {
         <button
           key={key}
           type="button"
-          className="surface-choice grid h-7 w-7 place-items-center rounded-md"
+          data-icon-only="true" className="surface-choice surface-segment"
           onClick={() => setViewMode(key)}
           title={title}
           aria-label={title}
@@ -262,7 +262,7 @@ export default function DefectAgentPage() {
                   key={item.key}
                   type="button"
                   onClick={() => setFilter(item.key as 'submitted' | 'assigned')}
-                  className="surface-choice h-7 flex-1 rounded-md text-[13px]"
+                  className="surface-choice surface-segment flex-1"
                   aria-pressed={item.key === filter}
                 >
                   {item.label}
@@ -279,7 +279,7 @@ export default function DefectAgentPage() {
               data-tour-id="defect-project-filter"
               value={projectFilter}
               onChange={(e) => setProjectFilter(e.target.value)}
-              className={cn('prd-field h-8 min-w-[112px] rounded-full px-3 text-[13px]', !projectFilter && 'text-token-muted')}
+              className={cn('toolbar-fill h-8 min-w-[112px] px-3 text-[13px]', !projectFilter && 'text-token-muted')}
             >
               <option value="">全部项目</option>
               {projects.filter(p => !p.isArchived).map((p) => (
@@ -290,7 +290,7 @@ export default function DefectAgentPage() {
               <select
                 value={teamFilter}
                 onChange={(e) => setTeamFilter(e.target.value)}
-                className={cn('prd-field h-8 min-w-[112px] rounded-full px-3 text-[13px]', !teamFilter && 'text-token-muted')}
+                className={cn('toolbar-fill h-8 min-w-[112px] px-3 text-[13px]', !teamFilter && 'text-token-muted')}
               >
                 <option value="">全部团队</option>
                 {teams.map((t) => (
@@ -359,7 +359,7 @@ export default function DefectAgentPage() {
                 data-tour-id="defect-project-filter"
                 value={projectFilter}
                 onChange={(e) => setProjectFilter(e.target.value)}
-                className={cn('prd-field h-7 px-2 rounded-lg text-[12px]', !projectFilter && 'text-token-muted')}
+                className={cn('toolbar-fill h-[34px] px-3 text-[13px]', !projectFilter && 'text-token-muted')}
               >
                 <option value="">全部项目</option>
                 {projects.filter(p => !p.isArchived).map((p) => (
@@ -370,7 +370,7 @@ export default function DefectAgentPage() {
                 <select
                   value={teamFilter}
                   onChange={(e) => setTeamFilter(e.target.value)}
-                  className={cn('prd-field h-7 px-2 rounded-lg text-[12px]', !teamFilter && 'text-token-muted')}
+                  className={cn('toolbar-fill h-[34px] px-3 text-[13px]', !teamFilter && 'text-token-muted')}
                 >
                   <option value="">全部团队</option>
                   {teams.map((t) => (

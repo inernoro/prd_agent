@@ -27,9 +27,9 @@
   display: flex;
   gap: 7px;
   align-items: center;
-  background: var(--bg-sunken);
-  border: 1px solid var(--border-subtle);
-  border-radius: 8px;
+  background: var(--bg-secondary);
+  border: 1px solid transparent;
+  border-radius: var(--radius-control);
   padding: 0 10px;
   min-height: 35px;
   min-width: 140px;
@@ -523,6 +523,15 @@
   margin-bottom: 12px;
   border-bottom: 1px solid var(--border-subtle);
 }
+.task-discovery.recent-only {
+  padding: 0;
+  margin-bottom: 10px;
+  border-bottom: 0;
+}
+.task-discovery.recent-only .task-discovery-recent {
+  margin-top: 0;
+  font-size: 12px;
+}
 .task-discovery-tags {
   display: flex;
   align-items: center;
@@ -705,10 +714,10 @@
   font-size: 11px;
   min-height: 36px;
   max-width: 150px;
-  border: 1px solid var(--border-subtle);
-  border-radius: 8px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-control);
   padding: 6px 9px;
-  background: var(--bg-sunken);
+  background: var(--bg-secondary);
   color: var(--text-secondary);
 }
 .workspace-select option {

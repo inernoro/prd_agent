@@ -699,7 +699,7 @@ export default function AssetsManagePage() {
       />
 
       {isMobile ? (
-        <div className="surface-nav-bar shrink-0" data-variant="gold">
+        <div className="surface-nav-bar shrink-0" data-variant="plain">
           <div className="surface-nav-content">
             <div className="surface-nav-title">
               <div className="surface-nav-icon">
@@ -724,7 +724,6 @@ export default function AssetsManagePage() {
         </div>
       ) : (
         <TabBar
-          variant="gold"
           items={ASSETS_MANAGE_TABS}
           activeKey={activeTab}
           onChange={(key) => setActiveTab(key as AssetsManageTabKey)}

@@ -679,7 +679,7 @@ export default function LiteraryAgentWorkspaceListPage() {
         type="button"
         data-tour-id="literary-time-view"
         aria-pressed={viewMode === 'time'}
-        className="surface-choice flex h-7 items-center gap-1.5 rounded-md px-2.5 text-[11px] sm:px-3"
+        className="surface-choice surface-segment"
         onClick={() => { setViewMode('time'); sessionStorage.setItem('literary-view-mode', 'time'); }}
       >
         <Clock size={12} />
@@ -689,7 +689,7 @@ export default function LiteraryAgentWorkspaceListPage() {
         type="button"
         data-tour-id="literary-folder-view"
         aria-pressed={viewMode === 'folder'}
-        className="surface-choice flex h-7 items-center gap-1.5 rounded-md px-2.5 text-[11px] sm:px-3"
+        className="surface-choice surface-segment"
         onClick={() => { setViewMode('folder'); sessionStorage.setItem('literary-view-mode', 'folder'); }}
       >
         <Folder size={12} />

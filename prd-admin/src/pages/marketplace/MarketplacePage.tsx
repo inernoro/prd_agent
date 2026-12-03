@@ -8,10 +8,11 @@
  */
 
 import React, { useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef } from 'react';
+import { SegmentPills } from '@/components/design/SegmentPills';
 import { useSmartBack } from '@/hooks/useSmartBack';
 import { MapSectionLoader } from '@/components/ui/VideoLoader';
 import { useSearchParams, useLocation } from 'react-router-dom';
-import { ArrowLeft, Grid2X2, Search, Store, UploadCloud, Zap } from 'lucide-react';
+import { ArrowLeft, Search, Store, UploadCloud, Zap } from 'lucide-react';
 import { MarketplaceCard } from '@/components/marketplace/MarketplaceCard';
 import { QuickConnectPanel } from './QuickConnectPanel';
 import { Button } from '@/components/design/Button';
@@ -29,6 +30,7 @@ import { SkillUploadDialog } from './SkillUploadDialog';
 import { SkillOpenApiDialog } from './SkillOpenApiDialog';
 import { fetchOfficialSkillRoleLabels, type OfficialSkillRoleLabels } from './skillOpenApi/downloadOfficialSkill';
 import { useAuthStore } from '@/stores/authStore';
+import { useEdgeToEdgeMain } from '@/hooks/useEdgeToEdgeMain';
 import type { MarketplaceSkillDto, MarketplaceSkillScope } from '@/services/contracts/marketplaceSkills';
 import { TipsEntryButton } from '@/components/daily-tips/TipsEntryButton';
 import { useIsMobile } from '@/hooks/useBreakpoint';
@@ -62,7 +64,7 @@ function applyFavoritePatch(items: MarketplaceItemBase[], updated: MarketplaceSk
     }]);
 }
 
-const SEARCH_FIELD_CLASS = 'prd-field h-8 w-full rounded-lg pl-9 pr-3 text-xs focus:outline-none';
+const SEARCH_FIELD_CLASS = 'prd-field toolbar-fill h-8 w-full pl-9 pr-3 text-xs focus:outline-none';
 const CARD_DEMO_COVER =
   'data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 640 360%22%3E%3Cdefs%3E%3ClinearGradient id=%22g%22 x1=%220%22 x2=%221%22 y1=%220%22 y2=%221%22%3E%3Cstop stop-color=%22%2322c55e%22/%3E%3Cstop offset=%221%22 stop-color=%22%2365d647%22/%3E%3C/linearGradient%3E%3Cfilter id=%22b%22%3E%3CfeGaussianBlur stdDeviation=%2218%22/%3E%3C/filter%3E%3C/defs%3E%3Crect width=%22640%22 height=%22360%22 fill=%22url(%23g)%22/%3E%3Ccircle cx=%22108%22 cy=%22100%22 r=%22124%22 fill=%22%23058c45%22 opacity=%22.62%22 filter=%22url(%23b)%22/%3E%3Cpath d=%22M146 32h210c66 0 120 50 130 112h69l-70 40c-15 58-68 100-131 100H146c-76 0-138-56-138-126S70 32 146 32Z%22 fill=%22%23edf7ec%22 opacity=%22.86%22 filter=%22url(%23b)%22/%3E%3Ccircle cx=%22318%22 cy=%22386%22 r=%22192%22 fill=%22%23111827%22 opacity=%22.46%22 filter=%22url(%23b)%22/%3E%3C/svg%3E';
 
@@ -193,6 +195,7 @@ export const MarketplacePage: React.FC = () => {
   // 手机端密度（.claude/rules/mobile-first-density.md）：
   // 搜索独占一行，筛选收进弹层，接入 AI / 上传保留紧凑入口。
   const isMobile = useIsMobile();
+  useEdgeToEdgeMain();
 
   useEffect(() => {
     if (searchParams.get('dialog') === 'open-api') setOpenApiOpen(true);
@@ -406,33 +409,36 @@ export const MarketplacePage: React.FC = () => {
     </div>
   );
 
+  const titleBlock = (
+    <div className="marketplace-title-group">
+      <button type="button" onClick={goBack} className="marketplace-icon-button" aria-label="返回" title="返回">
+        <ArrowLeft size={16} />
+      </button>
+      <h1 data-tour-id="marketplace-page-title" className="marketplace-page-title">海鲜市场</h1>
+      {sourceApp && <span className="marketplace-source-badge">来自 {sourceApp}</span>}
+    </div>
+  );
+  const scopeTabs = (
+    <SegmentPills
+      ariaLabel="市场范围"
+      options={(Object.keys(MARKETPLACE_VIEWS) as MarketplaceSkillScope[]).map(view => ({ value: view, label: MARKETPLACE_VIEWS[view].label }))}
+      value={scope}
+      onChange={updateScope}
+    />
+  );
+
   return (
     <div className="marketplace-page marketplace-workspace h-full min-h-0 flex flex-col" data-card-size={cardSize}>
-      <header className="marketplace-module-header">
-        <div className="marketplace-title-group">
-          <button type="button" onClick={goBack} className="marketplace-icon-button" aria-label="返回" title="返回">
-            <ArrowLeft size={17} />
-          </button>
-          <div className="marketplace-title-mark">
-            <Store size={18} />
-            <h1 data-tour-id="marketplace-page-title" className="marketplace-page-title">海鲜市场</h1>
-          </div>
-          {sourceApp && <span className="marketplace-source-badge">来自 {sourceApp}</span>}
-        </div>
-        <TipsEntryButton compact />
-      </header>
-      <nav className="marketplace-scope-tabs" aria-label="市场范围">
-        {(Object.keys(MARKETPLACE_VIEWS) as MarketplaceSkillScope[]).map(view => (
-          <button key={view} type="button" aria-current={scope === view ? 'page' : undefined} data-active={scope === view}
-            onClick={() => updateScope(view)}>{MARKETPLACE_VIEWS[view].label}</button>
-        ))}
-      </nav>
+      {/* 桌面只有一行头部：左栏顶上是「市场」，内容区顶上是范围、查找与动作。
+          此前标题、范围、工具条各占一条通栏，第一张卡要到 220px 处才出现。手机仍按原来两行。 */}
+      {isMobile && <header className="marketplace-module-header">{titleBlock}<TipsEntryButton compact /></header>}
+      {isMobile && <div className="px-2 py-2">{scopeTabs}</div>}
       <div className="marketplace-workspace-body">
-        {!isMobile && <aside className="marketplace-filter-rail" aria-label="筛选技能与配置">{filters}</aside>}
+        {!isMobile && <aside className="marketplace-filter-rail" aria-label="筛选技能与配置">{titleBlock}{filters}</aside>}
         <section className="marketplace-results" aria-label="市场内容">
           <div className="marketplace-workspace-toolbar">
+            {!isMobile && scopeTabs}
             <div data-tour-id="marketplace-search" className="marketplace-workspace-search">{searchField}</div>
-            {!isMobile && <span className="marketplace-view-label"><Grid2X2 size={14} />平铺</span>}
             <ToolbarPopover label="显示" summary={`${sortBy === 'hot' ? '热门' : '最新'} · ${MARKETPLACE_CARD_SIZES[cardSize].label}`}
               open={toolbarPanel === 'display'} onOpenChange={open => { setToolbarPanel(open ? 'display' : null); setQuickConnectOpen(false); }}
               tourId="marketplace-sort">
@@ -450,6 +456,7 @@ export const MarketplacePage: React.FC = () => {
               </div>
             )}
             <div className="marketplace-primary-actions">
+              {!isMobile && <TipsEntryButton compact />}
               {categoryFilter === 'skill' && (
                 <button ref={connectBtnRef} type="button" className="marketplace-nav-pill marketplace-connect-button"
                   data-active={quickConnectOpen} aria-expanded={quickConnectOpen} aria-label="接入 AI"

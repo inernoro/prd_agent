@@ -1,4 +1,4 @@
-import { useCallback } from 'react';
+import { SegmentPills } from '@/components/design/SegmentPills';
 
 export type ZoomLevel = 'normal' | 'large' | 'extra';
 
@@ -20,38 +20,5 @@ export interface ZoomControlProps {
 }
 
 export function ZoomControl({ value, onChange }: ZoomControlProps) {
-  const handleClick = useCallback(
-    (next: ZoomLevel) => {
-      if (next !== value) onChange(next);
-    },
-    [value, onChange]
-  );
-
-  return (
-    <div
-      role="radiogroup"
-      aria-label="字号"
-      className="surface-inset rounded-xl p-1 flex items-center gap-0.5"
-    >
-      {OPTIONS.map((opt) => {
-        const selected = opt.value === value;
-        return (
-          <button
-            key={opt.value}
-            type="button"
-            role="radio"
-            aria-checked={selected}
-            onClick={() => handleClick(opt.value)}
-            className="px-2.5 py-1 rounded-lg text-[12px] font-medium transition-all duration-150 whitespace-nowrap"
-            style={{
-              background: selected ? 'var(--report-accent-soft)' : 'transparent',
-              color: selected ? 'var(--report-accent-text)' : 'var(--text-secondary)',
-            }}
-          >
-            {opt.label}
-          </button>
-        );
-      })}
-    </div>
-  );
+  return <SegmentPills ariaLabel="字号" options={OPTIONS} value={value} onChange={onChange} />;
 }

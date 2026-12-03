@@ -1,9 +1,7 @@
-/* 与网页托管相同的页框、左栏与工具条尺寸；颜色和材质沿用系统 token。 */
+/* 与知识库库内、网页托管同一种整屏分栏：贴满主区，不再套外框；颜色和材质沿用系统 token。 */
 .marketplace-workspace {
   overflow: hidden;
-  border: 1px solid var(--border-default);
-  border-radius: var(--radius-xl);
-  background: var(--bg-base);
+  background: transparent;
 }
 
 .marketplace-module-header {
@@ -19,10 +17,6 @@
 }
 
 .marketplace-workspace-body { display: flex; flex: 1; min-height: 0; }
-.marketplace-scope-tabs { display: flex; flex-shrink: 0; gap: 22px; padding: 0 18px; border-bottom: 1px solid var(--border-subtle); background: var(--bg-elevated); }
-.marketplace-scope-tabs button { min-height: 40px; padding: 0 2px; border: 0; border-bottom: 2px solid transparent; background: transparent; color: var(--text-secondary); font-size: 13px; font-weight: 400; cursor: pointer; }
-.marketplace-scope-tabs button:hover { color: var(--text-primary); }
-.marketplace-scope-tabs button[data-active="true"] { border-bottom-color: var(--selection-text); color: var(--selection-text); font-weight: 500; }
 .marketplace-filter-rail {
   flex: 0 0 212px;
   min-height: 0;
@@ -32,6 +26,8 @@
   background: var(--bg-rail);
   border-right: 1px solid var(--border-subtle);
 }
+.marketplace-filter-rail .marketplace-title-group { display: flex; align-items: center; gap: 4px; height: 30px; margin: -5px 0 14px; }
+.marketplace-filter-rail .marketplace-page-title { margin: 0; font-size: 14px; font-weight: 600; }
 .marketplace-filters fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
 .marketplace-filters fieldset + fieldset { margin-top: 24px; }
 .marketplace-filters legend { margin-bottom: 8px; padding: 0 8px; color: var(--text-primary); font-size: 12px; font-weight: 500; }
@@ -61,34 +57,21 @@
   display: flex;
   align-items: center;
   gap: 12px;
-  min-height: 56px;
+  min-height: 48px;
   flex-shrink: 0;
-  padding: 10px 18px;
-  background: var(--bg-toolbar);
+  padding: 0 18px;
+  background: transparent;
   border-bottom: 1px solid var(--border-subtle);
 }
 .marketplace-workspace-search { flex: 0 1 320px; min-width: 160px; }
 .marketplace-workspace-search input { height: 34px; font-size: 13px; }
 .marketplace-workspace .marketplace-workspace-search input::placeholder { color: var(--text-secondary); opacity: 1; }
-.marketplace-view-label {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  height: 34px;
-  flex-shrink: 0;
-  padding: 0 12px;
-  border: 1px solid var(--selection-border);
-  border-radius: var(--radius-control);
-  background: var(--selection-bg);
-  color: var(--selection-text);
-  font-size: 12px;
-}
 .marketplace-primary-actions { display: flex; align-items: center; flex-shrink: 0; gap: 8px; margin-left: auto; }
 .marketplace-primary-actions .map-btn,
 .marketplace-primary-actions .marketplace-connect-button { height: 34px; }
-.marketplace-connect-button { border-color: var(--border-default); background: var(--bg-input); }
-.marketplace-results-scroll { flex: 1; padding: 14px 18px 20px; }
-.marketplace-results-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; min-height: 28px; margin-bottom: 12px; }
+.marketplace-connect-button { border-color: transparent; background: var(--bg-secondary); }
+.marketplace-results-scroll { flex: 1; padding: 10px 18px 20px; }
+.marketplace-results-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; min-height: 28px; margin-bottom: 8px; }
 .marketplace-results-heading h2 { margin: 0; color: var(--text-primary); font-size: 15px; font-weight: 500; }
 .marketplace-results-heading > span { color: var(--text-muted); font-size: 12px; }
 .marketplace-clear-filters { margin-left: auto; padding: 4px 0; border: 0; background: transparent; color: var(--selection-text); font-size: 12px; cursor: pointer; }
@@ -164,12 +147,11 @@
 .mkt-card-density-tile .mkt-card-preview-badge { top: 50px; right: auto; left: 14px; width: 52px; justify-content: center; background: var(--panel-solid); color: var(--accent-fg-blue); border-color: var(--semantic-info-border); }
 
 @media (max-width: 1100px) {
-  .marketplace-workspace-toolbar { flex-wrap: wrap; gap: 8px; }
+  .marketplace-workspace-toolbar { flex-wrap: wrap; gap: 8px; padding-block: 7px; }
   .marketplace-workspace-search { order: 2; flex: 1 0 100%; min-width: 100px; }
 }
 @media (max-width: 767px) {
   .marketplace-module-header { height: 44px; padding: 0 8px; }
-  .marketplace-scope-tabs { gap: 18px; padding: 0 10px; }
   .marketplace-module-header .marketplace-source-badge { display: none; }
   .marketplace-workspace-toolbar { flex-wrap: wrap; gap: 6px; padding: 8px; }
   .marketplace-workspace-search { order: 2; flex: 1 0 100%; }

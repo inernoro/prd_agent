@@ -42,6 +42,9 @@ function frontendAnchors() {
   const attributes = new Map();
   const componentProps = [];
   const forwarded = new Map();
+  // 分段控件按选项渲染：锚点写在选项对象里，由 data-tour-id={option.dataTourId} 落到 DOM。
+  const optionProps = [];
+  const forwardedMembers = new Set();
   const productionFiles = readdirSync(frontend, { recursive: true }).filter((file) =>
     /\.[jt]sx$/.test(file) && !/\.(test|spec|stories|fixture)\.[jt]sx$/.test(file) &&
     !file.split(/[\\/]/).some((part) => /^__(?:tests|mocks|fixtures|snapshots)__$/.test(part)));
@@ -66,6 +69,11 @@ function frontendAnchors() {
         if (state) stateValues.set(state.name, state.options);
       }
 
+      if (ts.isPropertyAssignment(node) && ts.isIdentifier(node.name)) {
+        const ids = staticStrings(node.initializer);
+        if (ids.length) optionProps.push({ name: node.name.text, ids });
+      }
+
       if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) {
         const tag = node.tagName.getText(tree);
         const native = /^[a-z]/.test(tag);
@@ -84,6 +92,10 @@ function frontendAnchors() {
           // 工作区等动态属性从本组件的 useState 字面量类型取值。
           addAttribute(name, [...staticStrings(value), ...(stateValues.get(identifier) ?? [])]);
 
+          if (name === 'data-tour-id' && native && expression && ts.isPropertyAccessExpression(expression)) {
+            forwardedMembers.add(expression.name.text);
+          }
+
           // 共享组件的 tourId 等属性必须继续传给实际的 DOM 元素。
           if (name === 'data-tour-id' && component && native && identifier) {
             const propsForComponent = forwarded.get(component) ?? new Set();
@@ -99,6 +111,9 @@ function frontendAnchors() {
 
   for (const prop of componentProps) {
     if (forwarded.get(prop.tag)?.has(prop.name)) addAttribute('data-tour-id', prop.ids);
+  }
+  for (const prop of optionProps) {
+    if (forwardedMembers.has(prop.name)) addAttribute('data-tour-id', prop.ids);
   }
   return attributes;
 }

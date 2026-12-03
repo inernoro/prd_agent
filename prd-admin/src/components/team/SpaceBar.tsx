@@ -267,8 +267,7 @@ export function TeamSwitcher({
         type="button"
         data-tour-id="webpages-team-switcher"
         onClick={() => setOpen((o) => !o)}
-        className="flex h-8 items-center gap-2 rounded-[9px] px-2.5 text-[12.5px] transition-colors"
-        style={{ background: 'var(--bg-secondary)', border: '1px solid var(--border-subtle)', color: 'var(--text-primary)' }}
+        className="toolbar-fill flex h-[34px] cursor-pointer items-center gap-2 px-3 text-[13px] text-token-primary transition-colors"
       >
         {current.kind === 'team' ? <Users size={13} /> : <User size={13} />}
         <span className="max-w-[180px] truncate">{label}</span>

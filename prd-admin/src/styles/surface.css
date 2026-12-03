@@ -367,7 +367,7 @@
   border: 1px solid var(--border-secondary);
 }
 
-/* Alternate views share the same selected surface across themes. */
+/* 分段控件：一条浅底槽，选中的那段浮起来。只靠底色与一层轻投影区分，不给每段描边。 */
 .surface-choice-group {
   display: inline-flex;
   align-items: center;
@@ -384,7 +384,7 @@
   transition: background-color 120ms ease, color 120ms ease;
 }
 
-.surface-choice:hover:not(:disabled, [aria-pressed='true']) {
+.surface-choice:hover:not(:disabled, [aria-pressed='true'], [aria-selected='true']) {
   background: var(--bg-card-hover);
   color: var(--text-primary);
 }
@@ -393,10 +393,48 @@
   cursor: pointer;
 }
 
-.surface-choice[aria-pressed='true'] {
+.surface-choice:is([aria-pressed='true'], [aria-selected='true']) {
   background: var(--panel-solid);
   color: var(--text-primary);
-  box-shadow: inset 0 0 0 1px var(--border-default);
+  box-shadow: var(--shadow-card-active);
+}
+
+/* 段的尺寸只在这里定一次；页面不再各自写高度与字号。 */
+.surface-segment {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 28px;
+  min-width: 40px;
+  padding: 0 12px;
+  border-radius: 7px;
+  font-size: 13px;
+}
+
+.surface-segment[data-icon-only] {
+  min-width: 32px;
+  padding: 0 8px;
+}
+
+.surface-choice-group[data-dense] {
+  padding: 2px;
+}
+
+.surface-choice-group[data-dense] > .surface-segment {
+  gap: 4px;
+  height: 24px;
+  min-width: 32px;
+  padding: 0 8px;
+  font-size: 12px;
+}
+
+.surface-segment-badge {
+  color: var(--text-muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 500;
 }
 
 .surface-choice:focus-visible {
@@ -415,14 +453,49 @@
   }
 }
 
-.surface-search-field {
-  border: 1px solid var(--border-default);
+/* 页头里的查找框、下拉与小按钮：只用一块浅底表示「可以点」，不描边。
+   和分段控件同一块底色、同一个圆角，一行看过去是一套东西。描边只在聚焦时出现。 */
+.surface-search-field,
+.toolbar-fill.toolbar-fill {
+  border: 1px solid transparent;
   border-radius: var(--radius-control);
   background: var(--bg-secondary);
+  box-shadow: none;
 }
 
-.surface-search-field:hover {
-  border-color: var(--border-hover);
+.surface-search-field:hover,
+.toolbar-fill.toolbar-fill:hover {
+  background: var(--bg-tertiary);
+}
+
+.toolbar-fill option {
+  background: var(--panel-solid);
+  color: var(--text-primary);
+}
+
+/* 页头右侧的按钮与查找框、分段控件等高；次要按钮同样只用底色。 */
+@media (min-width: 768px) {
+  :is(.surface-nav-actions, .toolbar-actions) .map-btn:is(.map-btn-size-sm, .map-btn-size-xs) {
+    height: 34px;
+    border-radius: var(--radius-control);
+    font-size: 13px;
+  }
+
+  :is(.surface-nav-actions, .toolbar-actions) .map-btn-secondary {
+    border-color: transparent;
+    background: var(--bg-secondary);
+    box-shadow: none;
+  }
+
+  :is(.surface-nav-actions, .toolbar-actions) .map-btn-secondary:hover:not(:disabled) {
+    background: var(--bg-tertiary);
+  }
+}
+
+.toolbar-fill.toolbar-fill:is(input, select):focus-visible {
+  border-color: var(--border-focus);
+  box-shadow: 0 0 0 2px var(--selection-bg);
+  outline: none;
 }
 
 .surface-search-field:focus-within {
@@ -459,6 +532,7 @@
 }
 
 .surface-nav-bar[data-variant="plain"] {
+  min-height: 40px;
   padding: 0;
   overflow: visible;
   background: transparent;
@@ -477,23 +551,11 @@
   flex-wrap: wrap;
 }
 
-.surface-nav-tabs {
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  max-width: 100%;
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-
-.surface-nav-tabs.surface-choice-group {
-  gap: 2px;
-  min-width: 0;
-}
-
-.surface-nav-tabs::-webkit-scrollbar {
-  display: none;
+/* 1100 左右的屏：段内边距收一点，页签和右侧动作才能留在同一行 */
+@media (min-width: 768px) and (max-width: 1180px) {
+  .surface-nav-tabs > .surface-segment {
+    padding: 0 9px;
+  }
 }
 
 /* 单行不换行 + 溢出横向滚动（隐藏滚动条）。用于窄弹窗里成排的 chips / 记录信息行，
@@ -591,70 +653,6 @@
   .surface-nav-actions::-webkit-scrollbar {
     display: none;
   }
-
-  .surface-nav-button {
-    height: 28px;
-    padding: 0 9px;
-    gap: 5px;
-    font-size: 12px;
-  }
-
-  .surface-nav-indicator {
-    height: 28px;
-  }
-}
-
-.surface-nav-indicator {
-  position: absolute;
-  height: 28px;
-  border-radius: 9px;
-  pointer-events: none;
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.22) 0%, rgba(255, 255, 255, 0.14) 100%);
-  border: 1px solid rgba(255, 255, 255, 0.18);
-  box-shadow:
-    0 2px 8px -1px rgba(0, 0, 0, 0.30),
-    0 1px 2px rgba(0, 0, 0, 0.20),
-    inset 0 0 0 1px rgba(255, 255, 255, 0.10),
-    inset 0 1px 0 rgba(255, 255, 255, 0.20);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
-  transition: opacity 0.2s ease-out;
-}
-
-.surface-nav-indicator[data-ready="true"] {
-  transition:
-    left 0.4s cubic-bezier(0.34, 1.56, 0.64, 1),
-    width 0.4s cubic-bezier(0.34, 1.56, 0.64, 1),
-    opacity 0.2s ease-out;
-}
-
-.surface-nav-button {
-  position: relative;
-  z-index: 1;
-  height: 28px;
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  flex-shrink: 0;
-  padding: 0 12px;
-  border: 0;
-  border-radius: 9px;
-  background: transparent;
-  color: var(--text-muted);
-  font-size: 12px;
-  font-weight: 600;
-  white-space: nowrap;
-  transition: color 160ms ease, background 160ms ease;
-}
-
-/* 非激活项鼠标悬浮：底色提示 + 文字提亮（更明显的 hover 反馈，惠及所有 TabBar 调用方） */
-.surface-nav-button:not([data-active="true"]):hover {
-  color: var(--text-primary);
-  background: var(--bg-card-hover, rgba(255, 255, 255, 0.06));
-}
-
-.surface-nav-button[data-active="true"] {
-  color: var(--text-primary);
 }
 
 .surface-nav-title {
@@ -692,12 +690,6 @@
   border-color: transparent;
 }
 
-[data-theme="light"] .surface-nav-indicator {
-  background: var(--bg-card);
-  border: 1px solid var(--border-subtle);
-  box-shadow: var(--shadow-card-sm);
-}
-
 /* 2026-07-08 去历史补偿：旧版用 -20px 负边距对冲旧外壳 20px 内边距并
    自刷整幅不透明底——外壳改 16/12 后负边距反超出视口顶 8px，且私有底
    盖住应用背景与其他页面色调不一致。现直接坐在外壳上，不再自带底色。 */
@@ -713,71 +705,6 @@
 
 .toolbox-filter-content {
   gap: 12px;
-}
-
-.toolbox-segmented {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  max-width: 100%;
-  padding: 0;
-  border-radius: 0;
-  background: transparent;
-  border: 0;
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-
-.toolbox-segmented::-webkit-scrollbar {
-  display: none;
-}
-
-.toolbox-segmented-button {
-  height: 28px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  flex-shrink: 0;
-  padding: 0 12px;
-  border-radius: 9px;
-  border: 1px solid transparent;
-  background: transparent;
-  color: var(--text-muted);
-  font-size: 12px;
-  font-weight: 600;
-  white-space: nowrap;
-  transition:
-    background 160ms ease,
-    border-color 160ms ease,
-    color 160ms ease;
-}
-
-.toolbox-segmented-compact .toolbox-segmented-button {
-  height: 28px;
-  padding: 0 12px;
-  font-size: 12px;
-}
-
-.toolbox-segmented-button:hover {
-  color: var(--text-secondary);
-}
-
-.toolbox-segmented-button[data-active="true"] {
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.19) 0%, rgba(255, 255, 255, 0.10) 100%);
-  border-color: rgba(255, 255, 255, 0.26);
-  color: var(--text-primary);
-  box-shadow:
-    0 2px 8px -1px rgba(0, 0, 0, 0.24),
-    0 10px 28px -22px rgba(255, 255, 255, 0.42),
-    inset 0 1px 0 rgba(255, 255, 255, 0.24);
-}
-
-.toolbox-segmented-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  color: inherit;
 }
 
 .toolbox-search-cluster {
@@ -798,45 +725,6 @@
   color: var(--text-muted);
   font-size: 12px;
   font-weight: 600;
-}
-
-.toolbox-display-switch {
-  display: inline-flex;
-  align-items: center;
-  flex-shrink: 0;
-  gap: 2px;
-  padding: 2px;
-  border: 1px solid var(--border-subtle);
-  border-radius: 9px;
-  background: var(--nested-block-bg);
-}
-
-.toolbox-display-option {
-  height: 24px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 5px;
-  padding: 0 8px;
-  border: 1px solid transparent;
-  border-radius: 6px;
-  color: var(--text-muted);
-  font-size: 11px;
-  font-weight: 600;
-  white-space: nowrap;
-  transition: background 150ms ease, border-color 150ms ease, color 150ms ease;
-}
-
-.toolbox-display-option:hover {
-  color: var(--text-secondary);
-  background: var(--bg-card-hover);
-}
-
-.toolbox-display-option[data-active="true"] {
-  color: var(--text-primary);
-  background: var(--bg-card);
-  border-color: var(--border-focus);
-  box-shadow: var(--shadow-card-sm);
 }
 
 .toolbox-card-grid {
@@ -925,17 +813,6 @@
 
   .toolbox-search-cluster {
     justify-content: space-between;
-  }
-}
-
-@media (max-width: 1120px) {
-  .toolbox-display-option span {
-    display: none;
-  }
-
-  .toolbox-display-option {
-    width: 26px;
-    padding: 0;
   }
 }
 

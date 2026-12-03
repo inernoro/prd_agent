@@ -25,11 +25,10 @@
   width: 100%;
   height: 34px;
   padding: 0 34px 0 32px;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-field);
-  background: var(--bg-well);
+  border: 1px solid transparent;
+  border-radius: var(--radius-control);
+  background: var(--bg-secondary);
   color: var(--text-primary);
-  box-shadow: var(--shadow-input-inset);
   font-size: 13px;
 }
 
@@ -60,24 +59,6 @@
 
 .web-hosting-toolbar-actions {
   margin-inline-start: auto;
-}
-
-.web-hosting-toolbar-group-choice,
-.web-hosting-toolbar-view-choice {
-  display: inline-flex;
-  height: 26px;
-  align-items: center;
-  justify-content: center;
-  border-radius: var(--radius-field);
-}
-
-.web-hosting-toolbar-group-choice {
-  padding: 0 10px;
-  font-size: 12.5px;
-}
-
-.web-hosting-toolbar-view-choice {
-  width: 30px;
 }
 
 .web-hosting-card-more-trigger[aria-expanded='true'] {

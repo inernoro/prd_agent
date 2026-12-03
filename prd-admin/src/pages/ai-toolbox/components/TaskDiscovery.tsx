@@ -9,9 +9,13 @@ import '@/components/workspace/workspace.css';
 export function TaskDiscovery({
   items,
   compact = false,
+  recentOnly = false,
 }: {
   items: ToolboxItem[];
+  /** 只出任务下拉，住在工具行里 */
   compact?: boolean;
+  /** 只出「最近使用」；没有访问记录时整段不出，不留一条空行 */
+  recentOnly?: boolean;
 }) {
   const navigate = useNavigate();
   const [downloadOpen, setDownloadOpen] = useState(false);
@@ -62,13 +66,14 @@ export function TaskDiscovery({
         ))}
       </select>
     );
+  if (recentOnly && recentItems.length === 0) return null;
   return (
     <>
       <section
-        className="map-workspace task-discovery"
-        aria-label="按任务发现工具"
+        className={`map-workspace task-discovery${recentOnly ? ' recent-only' : ''}`}
+        aria-label={recentOnly ? '最近使用的工具' : '按任务发现工具'}
       >
-        <div className="task-discovery-tags">
+        {!recentOnly && <div className="task-discovery-tags">
           <strong>按任务发现</strong>
           <div className="ws-tabs">
             <button
@@ -90,7 +95,7 @@ export function TaskDiscovery({
               </button>
             ))}
           </div>
-        </div>
+        </div>}
         {recentItems.length > 0 && (
           <div className="task-discovery-recent">
             <span>最近使用</span>

@@ -124,6 +124,7 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import { listMyTeams } from '@/services/real/teams';
 import { SiteEditCount, SiteNewBadge } from '@/components/web-hosting/SiteActivityMeta';
 import { returnedSiteSpace, highlightReturnedSite, retainReturnTarget } from '@/components/web-hosting/returnToHostedSite';
+import { useEdgeToEdgeMain } from '@/hooks/useEdgeToEdgeMain';
 import { createWebFolder, listWebFolders, type WebFolder } from '@/services/real/webFolders';
 import {
   buildWebPageGroupSlot,
@@ -314,6 +315,7 @@ export { SiteCard };
 export type { SiteCaps };
 
 export default function WebPagesPage() {
+  useEdgeToEdgeMain();
   const location = useLocation();
   const navigate = useNavigate();
   const routeParams = new URLSearchParams(location.search);
@@ -1413,69 +1415,6 @@ export default function WebPagesPage() {
       </div>
     );
 
-  // 桌面工具条（设计稿屏 1·A）：它属于中列，挂在左栏右侧、内容区上方，不是通栏
-  // 顶栏（设计稿屏 1·A）：52px 通栏贴边条，左端品牌，中段语境两档 + 访客预览 + 团队切换器。
-  // 主题切换与头像留在全局左侧栏（那是应用外壳的，不是本模块的），这一处与设计稿不同，已记进偏差台账。
-  const desktopTopBar = (
-    <div
-      data-tour-id="webpages-header-actions"
-      className="flex shrink-0 items-center gap-3.5"
-      style={{ height: 52, padding: '0 18px', background: 'var(--bg-elevated)', borderBottom: '1px solid var(--border-subtle)' }}
-    >
-      <div className="flex items-center gap-2">
-        <Globe size={15} style={{ color: 'var(--accent-primary)' }} />
-        <span style={{ fontFamily: 'var(--font-display)', fontSize: 14, fontWeight: 600, letterSpacing: 'var(--tracking-display)', color: 'var(--text-primary)' }}>
-          网页托管
-        </span>
-      </div>
-      <Button size="sm" variant="ghost" onClick={() => setShowCollectionLibrary(true)}><FolderOpen size={14} />我的合集</Button>
-                {/* 语境两档：资产库 / 分享。分享档按钮上的数字与分享档结论句同口径（未过期且未撤销） */}
-                <div className="surface-choice-group" role="group" aria-label="工作区">
-                  <button
-                    type="button"
-                    data-tour-id="webpages-tab-library"
-                    onClick={() => setWorkspaceTab('library')}
-                    aria-pressed={workspaceTab === 'library'}
-                    className="surface-choice inline-flex h-7 items-center gap-1.5 rounded-md px-3 text-[12px]"
-                  >
-                    <FolderOpen size={13} /> 资产库
-                  </button>
-                  <button
-                    type="button"
-                    data-tour-id="webpages-tab-shares"
-                    onClick={() => setWorkspaceTab('shares')}
-                    aria-pressed={workspaceTab === 'shares'}
-                    className="surface-choice inline-flex h-7 items-center gap-1.5 rounded-md px-3 text-[12px]"
-                  >
-                    <Link2 size={13} /> 分享
-                    {/* 设计稿写的是「分享 有效 7」：数字要说清是哪一档，否则用户不知道过期的算不算 */}
-                    <span className="text-[10px] opacity-70">有效</span>
-                    <span className="tabular-nums opacity-90">{activeShareCount}</span>
-                  </button>
-                </div>
-                <button
-                  type="button"
-                  data-tour-id="webpages-guest-preview"
-                  onClick={() => { if (contextSite) handleVisitSite(contextSite); }}
-                  disabled={!contextSite}
-                  title={contextSite ? `以访客身份打开「${contextSite.title}」` : '先选一个站点'}
-                  className="inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-[12px] font-medium transition-colors disabled:opacity-40"
-                  style={{ background: 'var(--bg-input)', border: '1px solid var(--border-subtle)', color: 'var(--text-secondary)' }}
-                >
-                  <Eye size={13} /> 以访客身份预览
-                </button>
-      <span className="h-[22px] w-px" style={{ background: 'var(--border-subtle)' }} />
-      <TeamSwitcher
-        current={currentSpace}
-        onChange={enterSpace}
-        roleLabel={currentSpace.kind === 'team' ? myWebHostingRole : null}
-      />
-      <div className="ml-auto flex items-center gap-2">
-        <TipsEntryButton compact />
-      </div>
-    </div>
-  );
-
   const desktopToolbar = (
             <>
               {/*
@@ -1513,7 +1452,7 @@ export default function WebPagesPage() {
                           title={avail.reason}
                           aria-pressed={groupMode === m}
                           onClick={() => setGroupMode(m)}
-                          className="surface-choice web-hosting-toolbar-group-choice"
+                          className="surface-choice surface-segment"
                         >
                           {GROUP_MODE_LABELS[m]}
                         </button>
@@ -1561,7 +1500,7 @@ export default function WebPagesPage() {
                       title="网格视图"
                       aria-label="网格视图"
                       aria-pressed={viewMode === 'grid'}
-                      className="surface-choice web-hosting-toolbar-view-choice"
+                      data-icon-only="true" className="surface-choice surface-segment"
                     >
                       <Grid3X3 size={14} />
                     </button>
@@ -1571,28 +1510,12 @@ export default function WebPagesPage() {
                       title="列表视图"
                       aria-label="列表视图"
                       aria-pressed={viewMode === 'list'}
-                      className="surface-choice web-hosting-toolbar-view-choice"
+                      data-icon-only="true" className="surface-choice surface-segment"
                     >
                       <List size={14} />
                     </button>
                   </div>
                 </div>
-
-                {/* 上传按设计稿落在工具条右端：它是「往这批里加东西」，
-                    跟顶栏的语境切换（资产库 / 分享）不是一类动作。
-                    「从个人空间添加」只留左栏底部那一处，不在两个地方各摆一遍。 */}
-                {(currentSpace.kind !== 'team' || canEditInWebHosting(myWebHostingRole)) && (
-                  <div className="web-hosting-toolbar-actions">
-                    <Button size="sm" variant="ghost" onClick={() => navigate("/web-pages/new-document")}>按模版新建文档</Button>
-                    <GenerateSiteMenu
-                      onGenerate={openQuickCreation}
-                      onOpenSettings={() => setShowGenerationSettings(true)}
-                    />
-                    <Button data-tour-id="webpages-upload-primary" size="sm" variant="secondary" onClick={openCreateUploadDialog}>
-                      <Upload size={14} className="mr-1" /> 上传网页
-                    </Button>
-                  </div>
-                )}
               </div>
 
               {currentSpace.kind === 'team' && (
@@ -1601,6 +1524,88 @@ export default function WebPagesPage() {
                 </div>
               )}
             </>
+  );
+
+  // 「往这批里加东西」落在顶栏右端（2026-12-03）：它们挤在中列工具条里时，1440 的屏会把工具条折成两行，
+  // 而顶栏右半条一直空着。只在资产库档出现，分享档没有「加网页」这回事。
+  // 「从个人空间添加」只留左栏底部那一处，不在两个地方各摆一遍。
+  const desktopActions = workspaceTab === 'library' && (currentSpace.kind !== 'team' || canEditInWebHosting(myWebHostingRole)) && (
+    <div className="web-hosting-toolbar-actions toolbar-actions">
+      <Button size="sm" variant="ghost" onClick={() => navigate("/web-pages/new-document")}>按模版新建文档</Button>
+      <GenerateSiteMenu
+        onGenerate={openQuickCreation}
+        onOpenSettings={() => setShowGenerationSettings(true)}
+      />
+      <Button data-tour-id="webpages-upload-primary" size="sm" variant="secondary" onClick={openCreateUploadDialog}>
+        <Upload size={14} className="mr-1" /> 上传网页
+      </Button>
+    </div>
+  );
+
+  // 顶栏（设计稿屏 1·A）：通栏贴边条，左端品牌，中段语境两档 + 访客预览 + 团队切换器。
+  // 主题切换与头像留在全局左侧栏（那是应用外壳的，不是本模块的），这一处与设计稿不同，已记进偏差台账。
+  const desktopTopBar = (
+    <div
+      data-tour-id="webpages-header-actions"
+      className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1.5 whitespace-nowrap"
+      style={{ minHeight: 48, padding: '6px 18px', borderBottom: '1px solid var(--border-subtle)' }}
+    >
+      <div className="flex items-center gap-2">
+        <Globe size={15} style={{ color: 'var(--accent-primary)' }} />
+        <span style={{ fontFamily: 'var(--font-display)', fontSize: 14, fontWeight: 600, letterSpacing: 'var(--tracking-display)', color: 'var(--text-primary)' }}>
+          网页托管
+        </span>
+      </div>
+      <Button size="sm" variant="ghost" onClick={() => setShowCollectionLibrary(true)}><FolderOpen size={14} />我的合集</Button>
+                {/* 语境两档：资产库 / 分享。分享档按钮上的数字与分享档结论句同口径（未过期且未撤销） */}
+                <SegmentPills
+                  ariaLabel="工作区"
+                  options={[
+                    { value: 'library', label: '资产库', icon: <FolderOpen size={13} />, dataTourId: 'webpages-tab-library' },
+                    // 数字要说清是哪一档，否则用户不知道过期的算不算
+                    { value: 'shares', label: '分享', icon: <Link2 size={13} />, badge: `有效 ${activeShareCount}`, dataTourId: 'webpages-tab-shares' },
+                  ]}
+                  value={workspaceTab}
+                  onChange={setWorkspaceTab}
+                />
+                <button
+                  type="button"
+                  data-tour-id="webpages-guest-preview"
+                  onClick={() => { if (contextSite) handleVisitSite(contextSite); }}
+                  disabled={!contextSite}
+                  title={contextSite ? `以访客身份打开「${contextSite.title}」` : '先选一个站点'}
+                  aria-label="以访客身份预览"
+                  className="toolbar-fill inline-flex h-[34px] cursor-pointer items-center gap-1.5 px-3 text-[13px] font-medium text-token-secondary transition-colors disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  <Eye size={13} /> <span className="hidden xl:inline">以访客身份预览</span>
+                </button>
+      <span className="h-[22px] w-px" style={{ background: 'var(--border-subtle)' }} />
+      <TeamSwitcher
+        current={currentSpace}
+        onChange={enterSpace}
+        roleLabel={currentSpace.kind === 'team' ? myWebHostingRole : null}
+      />
+      <div className="ml-auto flex items-center gap-2">
+        <TipsEntryButton compact />
+        {desktopActions}
+      </div>
+    </div>
+  );
+
+  const visibilityOptions = [
+    { key: 'all', label: '全部网页', count: scopedSites.length },
+    { key: 'public', label: '已公开', count: scopedSites.filter(site => site.visibility === 'public').length },
+    { key: 'restricted', label: '未公开', count: scopedSites.filter(site => site.visibility !== 'public').length },
+  ] as const;
+  const visibilityFacets = (
+    <div className={isMobile ? 'flex shrink-0 items-center px-3 pt-2' : 'shrink-0'} title="按已载入的网页统计，筛选不改变分享权限">
+      <SegmentPills
+        ariaLabel="网页可见范围筛选"
+        options={visibilityOptions.map(({ key, label, count }) => ({ value: key, label, badge: loading ? '—' : count }))}
+        value={visibilityFilter}
+        onChange={setVisibilityFilter}
+      />
+    </div>
   );
 
   const handleQuickUpload = async (file: File): Promise<ShareDockUploadOutcome | void> => {
@@ -2081,12 +2086,9 @@ export default function WebPagesPage() {
            在整个 body 上数字数或找锚点，路由渲不渲染都能通过。 */
         data-acceptance-scope="web-pages"
         className={!isMobile ? 'flex-1 min-h-0 flex flex-col overflow-hidden' : 'contents'}
-        style={!isMobile ? { border: '1px solid var(--border-default)', borderRadius: 'var(--radius-xl)', background: 'var(--bg-base)' } : undefined}
       >
       {!isMobile && desktopTopBar}
-      {workspaceTab === 'library' && <nav className="workspace-facets px-3 pt-2" aria-label="网页可见范围筛选">
-        <span>当前范围</span>{([{key:'all',label:'全部网页',count:scopedSites.length},{key:'public',label:'已公开',count:scopedSites.filter(site=>site.visibility==='public').length},{key:'restricted',label:'未公开',count:scopedSites.filter(site=>site.visibility!=='public').length}] as const).map(filter=><button type="button" key={filter.key} aria-pressed={visibilityFilter===filter.key} onClick={()=>setVisibilityFilter(filter.key)}>{filter.label} {loading ? '—' : filter.count}</button>)}<span>已载入范围 · 保留原分享权限</span>
-      </nav>}
+      {isMobile && workspaceTab === 'library' && visibilityFacets}
 
       <div
         className={!isMobile ? 'flex items-stretch flex-1 min-h-0' : 'flex flex-col flex-1 min-h-0'}
@@ -2188,10 +2190,11 @@ export default function WebPagesPage() {
       )) : (
         <div className="flex flex-col gap-4">
           {/* 结论行（设计稿屏 1·A）：先说「现在按什么组织、看的哪一批」，再给数字 */}
-          <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
             <span className="text-[15px] font-semibold" style={{ color: 'var(--text-primary)' }}>{headline.lead}</span>
             <span className="text-[12px]" style={{ color: 'var(--text-muted)' }}>{headline.stats}</span>
             {!isMobile && <div className="ml-auto flex items-center gap-2">
+              {visibilityFacets}
               {selectionMode && <button type="button" className="text-[11px] text-token-secondary" onClick={() => setSelectedIds(new Set(displaySites.map(site => site.id)))}>全选当前列表</button>}
               <button type="button" aria-label="批量选择" aria-pressed={selectionMode}
                 title="从空白处拖框；按住勾选框滑选。多选模式下可直接滑过卡片；Esc 退出"

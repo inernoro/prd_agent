@@ -63,7 +63,7 @@ import { GlassCard } from '@/components/design/GlassCard';
 import { TabBar } from '@/components/design/TabBar';
 import { useIsMobile } from '@/hooks/useBreakpoint';
 import { useReaderChromeStore } from '@/stores/readerChromeStore';
-import { useLayoutStore } from '@/stores/layoutStore';
+import { useEdgeToEdgeMain } from '@/hooks/useEdgeToEdgeMain';
 import { TipsEntryButton } from '@/components/daily-tips/TipsEntryButton';
 import { useHistoryBackedView } from '@/hooks/useHistoryBackedView';
 import { MobileBottomSheet } from '@/components/mobile/MobileBottomSheet';
@@ -1074,12 +1074,7 @@ function StoreDetailView({ storeId, onBack, onOpenLibrary, onOpenLegacySyncPanel
   const navigate = useNavigate();
   const location = useLocation();
   const isMobile = useIsMobile();
-  // 库内自己就是一整屏左右分栏：主区那圈 16px 外边距只会把它衬成又一个框
-  const setEdgeToEdgeMain = useLayoutStore(state => state.setEdgeToEdgeMain);
-  useEffect(() => {
-    setEdgeToEdgeMain(true);
-    return () => setEdgeToEdgeMain(false);
-  }, [setEdgeToEdgeMain]);
+  useEdgeToEdgeMain();
   // 移动端沉浸阅读：DocBrowser 接管了 AppShell 顶栏（文档标题 + 返回），
   // 本页店头行（库名 · 文档数 · 同步 · 分享）整行让位给正文（2026-08-10 用户确认交互）
   const readerImmersive = useReaderChromeStore((s) => !!s.override);
@@ -4358,7 +4353,7 @@ export function DocumentStorePage() {
           }}
           actions={isStoreTab && !isMobile ? (
             <div data-tour-id="library-toolbar" className="flex min-w-0 items-center gap-1">
-              <div className="surface-search-field relative mr-1 w-[220px] min-w-[120px] shrink">
+              <div className="surface-search-field relative mr-1 w-[120px] shrink xl:w-[220px]">
                 <Search size={13} className="surface-search-icon absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" aria-hidden />
                 <input
                   data-tour-id="library-search"
@@ -4542,7 +4537,6 @@ export function DocumentStorePage() {
             </div>
           ) : undefined}
           actionsFit
-          variant={isMobile ? 'gold' : 'plain'}
         />
 
         {/* 团队空间多一行范围选择：它决定下面看谁的库，是内容的一部分，不塞进工具行 */}

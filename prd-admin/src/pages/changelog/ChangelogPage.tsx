@@ -1184,7 +1184,6 @@ export default function ChangelogPage() {
         ]}
         activeKey={activeTab}
         onChange={setActiveTab}
-        variant="gold"
         actions={
           activeTab === 'weekly_reports' ? (
             <WeeklyReportSourceChips />
