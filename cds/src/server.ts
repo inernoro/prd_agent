@@ -5471,9 +5471,6 @@ export function createServer(deps: ServerDeps): express.Express {
     next();
   });
 
-  const agentActivity = deps.agentActivityStore ?? new MemoryAgentActivityStore();
-  app.use('/api', createAgentActivityMiddleware(deps.stateService, agentActivity, resolveApiLabel));
-
   // ── API activity tracking middleware (before routes, after auth) ──
   app.use('/api', (req, res, next) => {
     if ((res.locals as { cdsSuppressActivity?: boolean }).cdsSuppressActivity) return next();
@@ -5615,6 +5612,9 @@ export function createServer(deps: ServerDeps): express.Express {
         appSlug: deps.config.githubApp.appSlug,
       })
     : undefined;
+
+  const agentActivity = deps.agentActivityStore ?? new MemoryAgentActivityStore();
+  app.use('/api', createAgentActivityMiddleware(deps.stateService, agentActivity, resolveApiLabel));
 
   // API routes
   app.use('/api/bridge', createBridgeRouter({

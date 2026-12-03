@@ -2234,7 +2234,6 @@ if (activeHttpLogStore) {
     console.warn(`  [http-log] init failed, persistent request logging disabled: ${(err as Error).message}`);
   }
 }
-const agentActivityStore = await agentActivityStoreFromEnv();
 const localServerEventLogStore = serverEventLogStoreFromEnv();
 let localServerEventLogReady = false;
 if (localServerEventLogStore) {
@@ -2246,6 +2245,7 @@ if (localServerEventLogStore) {
     console.warn(`  [server-event-log] init failed, persistent diagnostics disabled: ${(err as Error).message}`);
   }
 }
+const agentActivityStore = await agentActivityStoreFromEnv();
 const offHostAuditConfig = offHostAuditConfigFromEnv();
 const activeServerEventLogStore: ServerEventLogSink | null = offHostAuditConfig
   ? new OffHostAuditLogSink({ primary: localServerEventLogStore, ...offHostAuditConfig })
