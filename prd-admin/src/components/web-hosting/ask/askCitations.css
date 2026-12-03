@@ -22,7 +22,7 @@
 .ask-citation-excerpt :is(h1, h2, h3, h4, h5, h6) { color: var(--text-primary); font-weight: 600; }
 .ask-citation-excerpt :is(ul, ol) { padding-inline-start: 1.4em; list-style: revert; }
 .ask-citation-excerpt blockquote { border-inline-start: 2px solid var(--border-subtle); padding-inline-start: 8px; }
-.ask-citation-excerpt :is(pre, .ask-citation-table) { overflow-x: auto; }
+.ask-citation-excerpt pre { overflow-x: auto; }
 .ask-citation-excerpt :is(th, td) { border: 1px solid var(--border-subtle); padding: 3px 6px; }
 .ask-citation-excerpt a { color: var(--accent-primary); text-decoration: underline; }
 .ask-citation-excerpt.ask-citation-preview { max-height: 4.65em; overflow: hidden; }
@@ -66,8 +66,3 @@
 
 /* 与统一 MarkdownContent 一致的表格边框/间距，窄栏只让表格横向滚动。 */
 .ask-md { min-width: 0; max-width: 100%; }
-.ask-md-table-scroll { max-width: 100%; overflow-x: auto; overscroll-behavior-x: contain; border: 1px solid var(--border-subtle); border-radius: 8px; }
-.ask-md-table-scroll table { width: 100%; min-width: 560px; border-collapse: collapse; table-layout: auto; font-size: 12px; line-height: 1.65; }
-.ask-md-table-scroll th, .ask-md-table-scroll td { padding: 9px 12px; min-width: 100px; border: 1px solid var(--border-subtle); vertical-align: top; text-align: left; word-break: normal; overflow-wrap: break-word; }
-.ask-md-table-scroll th { background: var(--nested-block-bg); color: var(--text-primary); font-weight: 600; }
-.ask-md-table-scroll td { color: var(--text-secondary); }

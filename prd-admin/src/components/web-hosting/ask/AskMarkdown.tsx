@@ -1,25 +1,18 @@
-import { memo, useCallback, useId, useMemo, useRef, type ReactNode } from 'react';
+import { memo, useCallback, useId, useMemo, useRef } from 'react';
 import { BookOpen, ChevronRight } from 'lucide-react';
 import { AskCitationBadge } from './AskCitationBadge';
 import { citationReferences, rehypeAskCitations } from './citationNodes';
 import { AskCitationNote } from './AskCitationNote';
 import './askCitations.css';
-import ReactMarkdown, { type Components } from 'react-markdown';
+import type { Components } from 'react-markdown';
+import { Markdown, MarkdownTable } from '@/components/markdown/Markdown';
 import { rehypeStreamingText, StreamingMarkdownSpan } from '@/components/streaming/rehypeStreamingText';
 import { remarkLooseStrong } from '@/components/streaming/remarkLooseStrong';
-import remarkGfm from 'remark-gfm';
-import remarkBreaks from 'remark-breaks';
 import rehypeSanitize, { defaultSchema } from 'rehype-sanitize';
 
 // remark 已给脚注加上每条回答独立的安全前缀；再加一次会使 href 和 id 不匹配。
 // 不启用 rehypeRaw，保留其余默认过滤规则。
 const citationSchema = { ...defaultSchema, clobberPrefix: '' };
-
-function AskMarkdownTable({ children }: { children?: ReactNode }) {
-  return <div className="ask-md-table-scroll" role="region" aria-label="回答表格，可横向滚动" tabIndex={0}>
-    <table>{children}</table>
-  </div>;
-}
 
 /**
  * 提问答案的 markdown 渲染。
@@ -55,7 +48,7 @@ export const AskMarkdown = memo(function AskMarkdown({ content, sourceTitle = '�
   }, []);
   const components = useMemo<Components>(() => ({
     span: StreamingMarkdownSpan,
-    table: AskMarkdownTable,
+    table: (props) => <MarkdownTable {...props} label="回答表格，可横向滚动" />,
     p: ({ children }) => <p style={{ margin: 0 }}>{children}</p>,
     ul: ({ children }) => <ul style={{ margin: 0, paddingLeft: 18, listStyle: 'disc' }}>{children}</ul>,
     ol: ({ children }) => <ol style={{ margin: 0, paddingLeft: 18, listStyle: 'decimal' }}>{children}</ol>,
@@ -142,14 +135,14 @@ export const AskMarkdown = memo(function AskMarkdown({ content, sourceTitle = '�
   }), [navigateCitation, notes, prefix, sourceTitle]);
   return (
     <div ref={rootRef} className="ask-md" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-      <ReactMarkdown
-        remarkPlugins={[remarkGfm, remarkBreaks, remarkLooseStrong]}
+      <Markdown
+        remarkPlugins={[remarkLooseStrong]}
         remarkRehypeOptions={{ clobberPrefix: prefix, footnoteLabel: '引用原文', footnoteBackLabel: '返回正文' }}
         rehypePlugins={[[rehypeSanitize, citationSchema], [rehypeAskCitations, { notes }], [rehypeStreamingText, { streaming }]]}
         components={components}
       >
         {content}
-      </ReactMarkdown>
+      </Markdown>
     </div>
   );
 });

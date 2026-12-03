@@ -83,10 +83,8 @@ import type { ReferenceImageConfig } from '@/services/contracts/literaryAgentCon
 import React, { useState, useCallback, useEffect, useRef, useMemo } from 'react';
 import { useAuthStore } from '@/stores/authStore';
 
-import ReactMarkdown from 'react-markdown';
+import { Markdown } from '@/components/markdown/Markdown';
 import { StreamingText, MapCursor } from '@/components/streaming';
-import remarkGfm from 'remark-gfm';
-import remarkBreaks from 'remark-breaks';
 import rehypeRaw from 'rehype-raw';
 import { extractMarkers, type ArticleMarker } from '@/lib/articleMarkerExtractor';
 import { useDebounce } from '@/hooks/useDebounce';
@@ -3128,8 +3126,7 @@ export default function ArticleIllustrationEditorPage({ workspaceId }: { workspa
                                 background: hasAdjacentAnchor ? 'rgba(52, 211, 153, 0.04)' : 'transparent',
                               }}
                             >
-                              <ReactMarkdown
-                                remarkPlugins={[remarkGfm, remarkBreaks]}
+                              <Markdown
                                 rehypePlugins={[rehypeRaw]}
                                 components={{
                                   p: ({ node: _node, children, ...props }) => <p {...props}>{highlightChildren(children)}</p>,
@@ -3141,7 +3138,7 @@ export default function ArticleIllustrationEditorPage({ workspaceId }: { workspa
                                 }}
                               >
                                 {text}
-                              </ReactMarkdown>
+                              </Markdown>
                             </div>
                           </div>
                           {/* 策略预览 ghost：per-h1/per-h2 在相应标题段落后显示配图占位（1:1，与生成后尺寸一致） */}
@@ -3236,7 +3233,7 @@ export default function ArticleIllustrationEditorPage({ workspaceId }: { workspa
                         streaming={markerStreaming}
                         markdown
                         renderMarkdown={(c) => (
-                          <ReactMarkdown remarkPlugins={[remarkGfm, remarkBreaks]}>{c}</ReactMarkdown>
+                          <Markdown>{c}</Markdown>
                         )}
                       />
                     </div>
@@ -3363,18 +3360,17 @@ export default function ArticleIllustrationEditorPage({ workspaceId }: { workspa
                         borderTop: '1px solid rgba(168, 85, 247, 0.1)',
                       }}
                     >
-                      <ReactMarkdown remarkPlugins={[remarkGfm, remarkBreaks]}>
+                      <Markdown>
                         {thinkingContent}
-                      </ReactMarkdown>
+                      </Markdown>
                     </div>
                   </details>
                 )}
                 {/* 此处为历史可展开视图, streaming=false 直接 markdown 不动画 */}
 
                 <div className="prd-md">
-                  <ReactMarkdown
+                  <Markdown
                     key="article-preview-main"
-                    remarkPlugins={[remarkGfm, remarkBreaks]}
                     rehypePlugins={[rehypeRaw]}
                     components={{
                       p: ({ node: _node, children, ...props }) => <p {...props}>{highlightChildren(children)}</p>,
@@ -3427,7 +3423,7 @@ export default function ArticleIllustrationEditorPage({ workspaceId }: { workspa
                     }}
                   >
                     {leftPreviewMarkdown}
-                  </ReactMarkdown>
+                  </Markdown>
                 </div>
               </div>
             )}
@@ -4352,9 +4348,9 @@ export default function ArticleIllustrationEditorPage({ workspaceId }: { workspa
                       `}</style>
                       <div className="create-prompt-md">
                         {creatingPrompt.content ? (
-                          <ReactMarkdown remarkPlugins={[remarkGfm, remarkBreaks]}>
+                          <Markdown>
                             {creatingPrompt.content}
-                          </ReactMarkdown>
+                          </Markdown>
                         ) : (
                           <div style={{ color: 'var(--text-muted)' }}>（输入内容后显示预览）</div>
                         )}
@@ -4469,9 +4465,9 @@ export default function ArticleIllustrationEditorPage({ workspaceId }: { workspa
                       `}</style>
                       <div className="edit-prompt-md">
                         {editingPrompt.content ? (
-                          <ReactMarkdown remarkPlugins={[remarkGfm, remarkBreaks]}>
+                          <Markdown>
                             {editingPrompt.content}
-                          </ReactMarkdown>
+                          </Markdown>
                         ) : (
                           <div style={{ color: 'var(--text-muted)' }}>（输入内容后显示预览）</div>
                         )}
@@ -4633,9 +4629,9 @@ export default function ArticleIllustrationEditorPage({ workspaceId }: { workspa
                               `}</style>
                               <div className="modal-prompt-md">
                                 {prompt.content ? (
-                                  <ReactMarkdown remarkPlugins={[remarkGfm, remarkBreaks]}>
+                                  <Markdown>
                                     {prompt.content}
-                                  </ReactMarkdown>
+                                  </Markdown>
                                 ) : (
                                   <div style={{ color: 'var(--text-muted)' }}>（内容为空）</div>
                                 )}

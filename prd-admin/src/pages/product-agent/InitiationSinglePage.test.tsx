@@ -61,7 +61,12 @@ function field<T extends HTMLInputElement | HTMLSelectElement | HTMLTextAreaElem
   if (!input) throw new Error(`未找到字段 ${label}`);
   return input as T;
 }
+async function enableReview() {
+  const toggle = host.querySelector<HTMLInputElement>('input[type=checkbox]')!;
+  if (!toggle.checked) await act(async () => toggle.click());
+}
 async function change(control: HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement, value: string) {
+  if (control.getAttribute('aria-label') === '搜索方案名称或文件名') await enableReview();
   await act(async () => {
     const proto = control instanceof HTMLSelectElement ? HTMLSelectElement.prototype : control instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
     Object.getOwnPropertyDescriptor(proto, 'value')?.set?.call(control, value);
@@ -69,6 +74,7 @@ async function change(control: HTMLInputElement | HTMLSelectElement | HTMLTextAr
   });
 }
 async function selectFile() {
+  await enableReview();
   const input = host.querySelector<HTMLInputElement>('input[type=file]')!;
   await act(async () => {
     Object.defineProperty(input, 'files', { configurable: true, value: [new File(['修改后的内容'], '第二稿.md', { type: 'text/markdown' })] });
@@ -90,6 +96,34 @@ beforeEach(() => {
 afterEach(async () => { await act(async () => root?.unmount()); host?.remove(); });
 
 describe('内部立项单页来源与失败恢复', () => {
+  it('默认不启用评审，不选择已有方案、不上传文件也能直接申领', async () => {
+    const saved = seed({ reviewPassed: null, reviewSubmissionId: null, status: 'decision_pending', reviewScore: null, reviewAttempts: [] });
+    api.createInitiation.mockResolvedValue({ success: true, data: saved });
+    api.decideInitiation.mockResolvedValue({ success: true, data: { ...saved, status: 'approved', tCode: 'T1.2.3' } });
+    await mount();
+    expect(host.querySelector<HTMLInputElement>('input[type=checkbox]')?.checked).toBe(false);
+    await change(field('方案名称 *'), '无需评审的方案');
+    await change(field('需求来源 *'), '客户原文');
+    await change(field('计划立项时间 *'), '2026-12-28');
+    await confirm();
+    expect(api.createInitiation).toHaveBeenCalledWith('product', expect.objectContaining({ reviewSubmissionId: undefined, demandSource: '客户原文' }));
+    expect(api.decideInitiation).toHaveBeenCalledTimes(1);
+    expect(api.upload).not.toHaveBeenCalled();
+    expect(api.submit).not.toHaveBeenCalled();
+    expect(api.syncInitiationReview).not.toHaveBeenCalled();
+    expect(host.textContent).toContain('T1.2.3');
+  });
+
+  it('既有评审失败记录默认可直接申领，保留来源和已有评审记录', async () => {
+    const previous = seed();
+    api.updateInitiation.mockResolvedValue({ success: true, data: previous });
+    await mount(previous); await confirm();
+    expect(api.updateInitiation).toHaveBeenCalledWith('initiation', expect.objectContaining({ reviewSubmissionId: 'old-review', demandSource: '客户' }));
+    expect(api.decideInitiation).toHaveBeenCalledTimes(1);
+    expect(api.upload).not.toHaveBeenCalled();
+    expect(api.syncInitiationReview).not.toHaveBeenCalled();
+  });
+
   it('业务负责人默认申请人且可代他人申领，不传审批人', async () => {
     api.createInitiation.mockResolvedValue({ success: true, data: seed({ ownerId: 'owner', ownerName: '其他负责人', reviewPassed: true, status: 'decision_pending' }) });
     await mount();
@@ -177,8 +211,8 @@ describe('内部立项单页来源与失败恢复', () => {
     expect(api.createInitiation).not.toHaveBeenCalled();
     expect(api.decideInitiation).not.toHaveBeenCalled();
   });
-  it('两种来源显式分开，切换上传立即出现文件控件，不出现下一步', async () => {
-    await mount();
+  it('主动启用评审后两种来源显式分开，切换上传立即出现文件控件', async () => {
+    await mount(); await enableReview();
     expect(host.textContent).toContain('确认时校验评审和申领状态');
     expect(host.querySelector('input[type=file]')).toBeNull();
     await act(async () => host.querySelectorAll<HTMLInputElement>('input[type=radio]')[1].click());

@@ -1,10 +1,8 @@
 import { useMemo, useState, useEffect, useCallback, useRef, type DragEvent, type ClipboardEvent } from 'react';
 import { createPortal } from 'react-dom';
 import * as DialogPrimitive from '@radix-ui/react-dialog';
-import ReactMarkdown from 'react-markdown';
+import { Markdown } from '@/components/markdown/Markdown';
 import type { Components } from 'react-markdown';
-import remarkGfm from 'remark-gfm';
-import remarkBreaks from 'remark-breaks';
 import { Button } from '@/components/design/Button';
 import { useDefectStore } from '@/stores/defectStore';
 import { useAuthStore } from '@/stores/authStore';
@@ -633,9 +631,9 @@ export function DefectDetailPanel({ onClose }: DefectDetailPanelProps) {
                   contentSegments.map((seg, idx) =>
                     seg.type === 'text' ? (
                       <div key={idx} className="defect-md">
-                        <ReactMarkdown remarkPlugins={[remarkGfm, remarkBreaks]} components={DEFECT_MD_COMPONENTS}>
+                        <Markdown components={DEFECT_MD_COMPONENTS}>
                           {seg.content}
-                        </ReactMarkdown>
+                        </Markdown>
                       </div>
                     ) : (
                       <button
@@ -1033,9 +1031,9 @@ export function DefectDetailPanel({ onClose }: DefectDetailPanelProps) {
                           {msgSegments.map((seg, idx) =>
                             seg.type === 'text' ? (
                               <div key={idx} className="defect-md text-[12px]">
-                                <ReactMarkdown remarkPlugins={[remarkGfm, remarkBreaks]} components={DEFECT_MD_COMPONENTS}>
+                                <Markdown components={DEFECT_MD_COMPONENTS}>
                                   {seg.content}
-                                </ReactMarkdown>
+                                </Markdown>
                               </div>
                             ) : (
                               <button

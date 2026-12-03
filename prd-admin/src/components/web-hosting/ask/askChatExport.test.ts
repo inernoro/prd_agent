@@ -1,7 +1,13 @@
 // @vitest-environment jsdom
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { formatAskChat } from './askChatExport';
 import type { AskMessage } from './askTypes';
+
+vi.mock('@/components/markdown/markdownTable.css?inline', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { resolve } = await import('node:path');
+  return { default: readFileSync(resolve(__dirname, '../../markdown/markdownTable.css'), 'utf8') };
+});
 
 const title = '安全 <项目>';
 const messages: AskMessage[] = [
@@ -34,6 +40,15 @@ it('HTML 是独立文档，保留对话、表格与来源，链接定位只命�
   expect(refs).toHaveLength(2);
   expect(new Set(refs.map((ref) => ref.hash)).size).toBe(2);
   for (const ref of refs) expect(document.getElementById(ref.hash.slice(1))?.closest('article')).toBe(ref.closest('article'));
+});
+
+it('独立 HTML 保留表格样式选择器与短列不换行规则', () => {
+  const document = new DOMParser().parseFromString(formatAskChat(title, messages, 'html'), 'text/html');
+  const css = document.querySelector('style')?.textContent ?? '';
+
+  expect(css).not.toContain('&gt;');
+  expect(css).toMatch(/\.markdown-table-scroll\s*>\s*table\s*>\s*thead\s*\{/);
+  expect(css).toMatch(/\[data-markdown-column="short"\][^{]*\{\s*white-space:\s*nowrap/);
 });
 
 it('Markdown 保留各轮正文和独立的脚注，保留中断前的内容并标明状态', () => {

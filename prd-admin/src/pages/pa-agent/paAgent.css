@@ -920,42 +920,6 @@
   white-space: pre;
 }
 
-/* 表格 — 条带 + hairline 分隔 */
-.pa-chat-markdown .pa-md-table-wrap {
-  margin: 10px 0;
-  overflow-x: auto;
-  border: 1px solid var(--pa-border-default, var(--border-default));
-  border-radius: 8px;
-}
-.pa-chat-markdown .pa-md-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 0.92em;
-}
-.pa-chat-markdown .pa-md-thead .pa-md-tr {
-  background: rgba(217, 119, 6, 0.08);
-}
-.pa-chat-markdown .pa-md-th {
-  text-align: left;
-  font-weight: 600;
-  padding: 8px 12px;
-  color: var(--pa-text-primary, var(--text-primary));
-  border-bottom: 1px solid var(--pa-border-default, var(--border-default));
-}
-.pa-chat-markdown .pa-md-td {
-  padding: 8px 12px;
-  border-top: 1px solid var(--pa-border-default, var(--border-default));
-  color: var(--pa-text-secondary, var(--text-secondary));
-  vertical-align: top;
-}
-/* 偶数行条带 */
-.pa-chat-markdown .pa-md-table tbody tr:nth-child(even) {
-  background: rgba(255, 255, 255, 0.02);
-}
-.pa-agent-root[data-pa-theme="parchment"] .pa-chat-markdown .pa-md-table tbody tr:nth-child(even) {
-  background: rgba(74, 124, 111, 0.04);
-}
-
 /* 分隔线 — 渐隐 hairline */
 .pa-chat-markdown .pa-md-hr {
   margin: 18px 0;
