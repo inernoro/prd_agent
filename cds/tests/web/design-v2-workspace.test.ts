@@ -1929,6 +1929,44 @@ describe('工程规划与设计 V2 前端回归', () => {
     }
   }, 10_000);
 
+  it('记录页桌面搜索与筛选同排，窄屏保留状态文字', async () => {
+    const labels = ['待接手', '待确认', '退回重做', '完结'];
+    const states = ['raised', 'review', 'returned', 'done'] as const;
+    const draft = { ...historyDraft, comments: [], feedback: states.map(stage => ({
+      ...currentFeedback, stage, id: 'FDB-fixture-record-' + stage,
+    })) };
+    const address = `&design=${draft.id}&version=2&tab=log`;
+    await withLayout(design(address, { ...historyWorkspace, designs: [draft] }), draftHeaderStyles, async page => {
+      const toolbar = page.locator('.dr-top .dr-tools');
+      const tokens = toolbar.getByRole('group', { name: '按话题现在的状态筛' });
+      for (const width of [1280, 1000, 900, 768, 375, 320]) {
+        await page.setViewportSize({ width, height: 812 });
+        const narrow = width < 900;
+        expect.soft(await toolbar.evaluate(node => getComputedStyle(node).flexWrap), `${width}px 工具条`).toBe(narrow ? 'wrap' : 'nowrap');
+        expect.soft(await tokens.evaluate(node => getComputedStyle(node).flexWrap), `${width}px 筛选组`).toBe(narrow ? 'wrap' : 'nowrap');
+        expect.soft(await tokens.locator('button span').allInnerTexts()).toEqual(labels);
+        for (const label of labels) expect.soft(await tokens.getByText(label, { exact: true }).isVisible()).toBe(true);
+        const search = (await toolbar.getByRole('searchbox').boundingBox())!;
+        const status = (await tokens.boundingBox())!;
+        expect.soft(status.x + status.width, `${width}px 筛选组完整可见`).toBeLessThanOrEqual(width);
+        if (!narrow) {
+          expect.soft(Math.abs(search.y - status.y), `${width}px 搜索与状态同排`).toBeLessThanOrEqual(1);
+        }
+      }
+      await tokens.evaluate(node => { node.style.maxWidth = '180px'; });
+      expect((await tokens.boundingBox())!.height, '筛选区受限时状态按钮可以折行').toBeGreaterThan(32);
+    });
+
+    const empty = { ...draft, feedback: [] };
+    await withLayout(design(address, { ...historyWorkspace, designs: [empty] }), draftHeaderStyles, async page => {
+      await page.setViewportSize({ width: 1280, height: 800 });
+      const toolbar = page.locator('.dr-top .dr-tools');
+      const search = (await toolbar.getByRole('searchbox').boundingBox())!;
+      expect((await toolbar.boundingBox())!.height).toBeLessThanOrEqual(search.height + 1);
+      expect(await toolbar.locator('.dr-tokens').evaluate(node => node.getBoundingClientRect().width)).toBe(0);
+    });
+  }, 15_000);
+
   it('弹窗打开后只测活动滚动区域，并检测弹窗内部的额外滚动', async () => {
     const page = await fixturePage();
     try {
