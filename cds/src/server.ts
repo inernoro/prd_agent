@@ -241,6 +241,8 @@ import {
   StateInfraCredentialRotationStore,
 } from './services/infra-credential-rotation-runtime.js';
 import { isPreviewInstance } from './services/preview-instance.js';
+import { PREVIEW_DEMO_PROJECT_ID } from './services/preview-instance-seed.js';
+import { createPreviewWorkspaceDemoRouter } from './routes/preview-workspace-demo.js';
 import { loadedPreviewMirrorSummary } from './services/preview-mirror.js';
 import { readBundledCdsCliVersion } from './services/cdscli-version.js';
 import {
@@ -5626,7 +5628,15 @@ export function createServer(deps: ServerDeps): express.Express {
   // Multi-project router. P4 Part 2 wires up real create/delete, so the
   // router now needs shell (for docker network commands) and config.
   // See doc/design.cds.multi-project.md.
+  const publicWorkspacePreview = () => isPreviewInstance() && authMode === 'disabled'
+    && !publicTicketSsoConfig(resolveSsoConfig()).enabled;
+  const workspaceDemoEnabled = () => {
+    const demo = deps.stateService.getProject(PREVIEW_DEMO_PROJECT_ID);
+    return publicWorkspacePreview() && demo?.id === PREVIEW_DEMO_PROJECT_ID && !demo.mirror;
+  };
+  app.use('/api', createPreviewWorkspaceDemoRouter(workspaceDemoEnabled));
   app.use('/api', createProjectsRouter({
+    workspaceDemoProject: () => publicWorkspacePreview() ? PREVIEW_DEMO_PROJECT_ID : undefined,
     stateService: deps.stateService,
     shell: deps.shell,
     config: deps.config,

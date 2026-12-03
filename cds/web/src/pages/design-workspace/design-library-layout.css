@@ -1,0 +1,26 @@
+/* 稿件库和首屏骨架共用的网格、间距和响应式工具栏。 */
+.cds-workspace.dw-workspace { gap: 0; min-width: 0; min-height: 0; }
+.dw-row, .dw-tools { display: flex; align-items: center; flex-wrap: wrap; column-gap: 8px; row-gap: 6px; min-width: 0; }
+.dw-right { margin-left: auto; }
+.dw-library-bar { margin-block-start: .25rem; padding: 4px 0; gap: 6px 12px; }
+.dw-library { padding-top: 14px; }
+.dw-card-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 230px), 1fr)); align-items: start; gap: 12px; }
+.dw-list { display: grid; gap: 6px; }
+.dw-list .dw-design-card { display: flex; align-items: stretch; }
+.dw-thumb { aspect-ratio: 16 / 10; }
+.dw-list .dw-thumb { width: 148px; min-height: 58px; aspect-ratio: auto; border: 0; flex: none; }
+.dw-list .dw-design-card footer { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.dw-gallery { display: grid; align-content: start; grid-template-rows: auto minmax(0, 1fr); gap: 8px; min-width: 0; min-height: 0; }
+.dw-library-bar > .dw-tools { flex: 0 1 auto; }
+@media (max-width: 740px) {
+  .dw-list .dw-thumb { width: 104px; }
+  .dw-library { gap: 12px; }
+  .dw-card-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 146px), 1fr)); gap: 8px; }
+}
+@media (max-width: 639px) {
+  .dw-list .dw-thumb { width: 72px; }
+  .dw-library-bar { align-items: flex-start; }
+  .dw-library-bar > .dw-tools { margin-left: 0; width: 100%; gap: 5px; }
+  .dw-library-bar .dw-search { flex: 1 1 100%; }
+  .dw-library-bar .dw-segments { margin-inline-start: auto; }
+}

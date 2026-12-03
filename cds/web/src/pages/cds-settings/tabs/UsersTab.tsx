@@ -1,3 +1,4 @@
+import { AccountMembersSkeleton } from '@/components/skeletons/SettingsCatalogSkeletons';
 import { type FormEvent, useContext, useEffect, useState } from 'react';
 import { ArrowRight, CircleUser, Search, UserPlus } from 'lucide-react';
 
@@ -208,7 +209,7 @@ function AccountManagement({ owner, viewerId, onToast, durableUsers, availableLo
               ) : <EmptyBlock title={users.length ? '没有匹配成员' : '还没有成员'} description={users.length ? '调整搜索和筛选条件。' : '邀请成员自行激活一个独立账号。'} />}
               </div>
             </>
-          ) : <LoadingBlock label="读取成员" />}
+          ) : <AccountMembersSkeleton />}
         </Section>
       ) : null}
       {view === 'approvals' && !subject && !readError ? (

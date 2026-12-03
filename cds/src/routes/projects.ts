@@ -117,6 +117,7 @@ function requestUserId(req: unknown): string | undefined {
 }
 
 export interface ProjectsRouterDeps {
+  workspaceDemoProject?: () => string | undefined;
   stateService: StateService;
   /** Shell for docker network create/inspect/rm. Injectable for tests. */
   shell: IShellExecutor;
@@ -1843,7 +1844,10 @@ export function createProjectsRouter(deps: ProjectsRouterDeps): Router {
         if (at !== bt) return bt.localeCompare(at);
         return 0;
       });
-      res.json({ projects: summaries, total: summaries.length, canManageProjects: !isScopedHuman(req) });
+      const demoId = deps.workspaceDemoProject?.();
+      const workspaceDemoProjectId = demoId === undefined ? undefined
+        : summaries.some(project => project.id === demoId && !project.mirror) ? demoId : null;
+      res.json({ projects: summaries, total: summaries.length, canManageProjects: !isScopedHuman(req), workspaceDemoProjectId });
     } catch (err) {
       const msg = (err as Error)?.message || String(err);
       // eslint-disable-next-line no-console

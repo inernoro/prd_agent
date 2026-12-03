@@ -1,3 +1,4 @@
+import { AGENT_KEY_ROW_GRID, AgentKeyListSkeleton } from '@/components/skeletons/SettingsCatalogSkeletons';
 /**
  * CDS 系统设置 · Agent Key（2026-11-25，Agent Key 管理一期）。
  *
@@ -21,7 +22,7 @@ import { ConsoleAuthContext } from '@/lib/consoleAuthContext';
 import { Button } from '@/components/ui/button';
 import { ConfirmAction } from '@/components/ui/confirm-action';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
-import { ErrorBlock, LoadingBlock } from '@/pages/cds-settings/components';
+import { ErrorBlock } from '@/pages/cds-settings/components';
 import { apiRequest, ApiError } from '@/lib/api';
 import type { ProjectAgentKeyPermissions } from '../../../../../src/shared/project-agent-key';
 import {
@@ -388,7 +389,7 @@ export function AccessKeysTab({ onToast }: { onToast: (message: string) => void 
         </div>
 
         {projectFilter && keys.some((key) => key.access.scope === 'all') ? <p className="text-sm text-muted-foreground">能访问全部项目的 Key 也能访问 {filterName}，所以一起列出。</p> : null}
-        {state.status === 'loading' || (state.status === 'ok' && !ready) ? <LoadingBlock label="读取 Key 列表" /> : null}
+        {state.status === 'loading' || (state.status === 'ok' && !ready) ? <AgentKeyListSkeleton /> : null}
         {state.status === 'error' ? <ErrorBlock message={state.message} /> : null}
         {ready?.readError ? <p role="alert" className="text-sm text-destructive">读取失败：{ready.readError}。以下为上次读取，不代表当前状态。</p> : null}
         {revokeError ? <p role="alert" className="text-sm text-destructive">{revokeError}</p> : null}
@@ -407,7 +408,7 @@ export function AccessKeysTab({ onToast }: { onToast: (message: string) => void 
 
         {shown.length > 0 ? (
           <div>
-            <div aria-hidden="true" className={`hidden border-b border-[hsl(var(--hairline-strong))] px-2 pb-2 text-xs font-medium text-muted-foreground ${ROW_GRID}`}>
+            <div aria-hidden="true" className={`hidden border-b border-[hsl(var(--hairline-strong))] px-2 pb-2 text-xs font-medium text-muted-foreground ${AGENT_KEY_ROW_GRID}`}>
               <span>Key</span><span>能访问</span><span>最近使用</span><span>有效期</span><span />
             </div>
             {shown.map((key) => {
@@ -459,7 +460,6 @@ export function AccessKeysTab({ onToast }: { onToast: (message: string) => void 
 }
 
 /** 列表的列：表头与每一行共用；< lg 时每行改为两列小卡。 */
-const ROW_GRID = 'lg:grid lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)_6.5rem_8.5rem_7.5rem] lg:gap-x-4';
 
 function Segmented<T extends string>({ label, value, options, onChange, disabled, locked = [] }: {
   label: string; value: T; options: Array<[T, string]>; onChange: (value: T) => void; disabled?: boolean; locked?: string[];
@@ -519,7 +519,7 @@ function KeyRow({ entry, rowId, open, fresh, totalProjects, revokeUnknown, revok
   const small = 'text-xs text-muted-foreground';
   return (
     <article data-agent-key-id={entry.id} className={`border-b border-[hsl(var(--hairline))] ${fresh && usable ? 'bg-primary-soft' : ''}`}>
-      <div className={`relative grid grid-cols-2 items-center gap-x-4 gap-y-2 rounded-md px-2 py-3 text-sm hover:bg-[hsl(var(--surface-sunken))] ${ROW_GRID}`}>
+      <div className={`relative grid grid-cols-2 items-center gap-x-4 gap-y-2 rounded-md px-2 py-3 text-sm hover:bg-[hsl(var(--surface-sunken))] ${AGENT_KEY_ROW_GRID}`}>
         <div className="col-span-2 min-w-0 space-y-1 lg:col-span-1">
           <button type="button" aria-expanded={open} aria-controls={detailsId} onClick={onToggle}
             className={`max-w-full break-words text-left font-medium after:absolute after:inset-0 after:rounded-md focus-visible:outline-none focus-visible:after:outline focus-visible:after:outline-2 focus-visible:after:outline-primary ${usable ? '' : 'text-muted-foreground'}`}>
