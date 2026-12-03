@@ -41,6 +41,10 @@ describe('没有多余的边界', () => {
 });
 
 describe('只有一张清单', () => {
+  it('清单没到时不渲染空分栏，加载占位不会被压成半屏', () => {
+    // 2026-12-03 线上构建被 loading-continuity 拦下：空分栏占掉一半高度，占位到正文跳了 446px。
+    expect(page).toContain("{state.status === 'ok' || selected ? <ReportSplitPane");
+  });
   it('打开报告不换组件：目录、抽屉和整页清单是同一个实例', () => {
     expect(page.match(/<ReportsHome\b/g)).toHaveLength(1);
     expect(page).not.toContain('function ReportList(');

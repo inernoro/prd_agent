@@ -964,7 +964,8 @@ export function ReportsPage(): JSX.Element {
           {state.status === 'loading' && !selected && directReport?.status !== 'loading' ? <ReportsSkeleton overview={showOverview} /> : null}
           {/* 清单只有这一份，打开报告时收窄、关上时展开，不换组件：筛选、分组和位置因此天然不变。
               手机上正文占满，同一份清单改成左侧抽屉。真没有报告时才收起，搜索没命中也要留着，否则输入框跟着消失。 */}
-          <ReportSplitPane reading={Boolean(selected)} plain={showOverview} list={state.status === 'ok' && (!selected || allReports.length > 0) ? <div
+          {/* 清单没到、也没在读报告时不渲染：空分栏同样会占掉一半高度，把加载占位压成半屏再跳回来。 */}
+          {state.status === 'ok' || selected ? <ReportSplitPane reading={Boolean(selected)} plain={showOverview} list={state.status === 'ok' && (!selected || allReports.length > 0) ? <div
             ref={navPanel}
             role={directoryOpen ? 'dialog' : undefined} aria-modal={directoryOpen || undefined} aria-label={directoryOpen ? '报告目录' : undefined}
             className={showOverview ? '' : !selected ? 'flex min-h-0 min-w-0 flex-1 flex-col bg-card' : `min-h-0 flex-col bg-card lg:static lg:z-auto lg:flex lg:w-[var(--report-nav-width)] lg:shrink-0 lg:shadow-none ${directoryOpen ? 'fixed inset-y-0 left-0 z-[95] flex w-[min(88vw,26.25rem)] shadow-2xl' : 'hidden'}`}
@@ -1044,7 +1045,7 @@ export function ReportsPage(): JSX.Element {
             />
           </div> : null}>
             {selected ? <ReportViewer onClassified={(updated) => { setSelected(current => current?.id === updated.id ? updated : current); setState(cur => cur.status === 'ok' ? { ...cur, reports: cur.reports.map(r => r.id === updated.id ? updated : r) } : cur); }} report={selected} onBack={closeReport} onOpenNav={() => setNavDrawerOpen(true)} onSync={openMapImport} /> : null}
-          </ReportSplitPane>
+          </ReportSplitPane> : null}
           {/* 抽屉遮罩 z-[90]、抽屉 z-[95]：全屏面板带（60-100），必须低于 dropdown/dialog portal（300），
               刻度表见根 .claude/rules/cds-theme-tokens.md §4 新栈段 */}
           {directoryOpen ? <button type="button" className="fixed inset-0 z-[90] bg-black/30 lg:hidden" aria-label="关闭报告目录" onClick={() => setNavDrawerOpen(false)} /> : null}
