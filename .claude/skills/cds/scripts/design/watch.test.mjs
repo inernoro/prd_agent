@@ -66,3 +66,14 @@ test('有服务端交接字段时看收件箱', () => {
   assert.equal(decide({ feedback, side: 'design', now: t0, inbox: [] }).action, 'wait');
   assert.equal(decide({ feedback: { ...feedback, stage: 'done' }, side: 'design', now: t0 }).action, 'stop');
 });
+
+test('有人交接过控制权时以控制权为准，没有时照旧看反馈线程', () => {
+  const feedback = thread(say(design, '2026-12-01T09:00:00Z', '改 4 处\n\n下一手：实现方'));
+  const check = control => decide({ feedback, side: 'impl', now: t0, control }).action;
+  assert.equal(check({ state: 'idle', text: '还没有人交接' }), 'act');
+  assert.equal(check({ state: 'waiting', mine: true, text: '等 实现智能体 收到' }), 'act');
+  assert.equal(check({ state: 'working', mine: true, text: '正在做' }), 'busy');
+  assert.equal(check({ state: 'working', mine: false, text: '正在做' }), 'wait');
+  assert.equal(check({ state: 'waiting', mine: false, needsAttention: true, text: '等太久' }), 'human');
+  assert.equal(check({ state: 'stalled', mine: false, needsAttention: true, text: '可能停了' }), 'human');
+});

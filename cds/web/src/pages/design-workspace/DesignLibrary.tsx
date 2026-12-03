@@ -5,6 +5,7 @@ import type { DesignComment, DesignEntry, DesignModuleRef, DesignTheme, DesignVe
 import { charterOf, FrameworkBadge, FrameworkPreview, FrameworkStatus, frameworkUses } from './DesignFramework';
 import { DesignRequirementList } from './DesignRequirements';
 import { designWayLibraryPath } from './DesignQuestionView';
+import { controlShort } from './DesignControl';
 import { adoptedFrameworkVersion } from '../../../../src/shared/design-workspace';
 import { designArtifact, designDate, designPublisherLabel, designStatus, failedBaseline, isNewDesignRequirement, latestDesign, legacyRequirementGroup, newDesignLabel, openReviews, scopeKey, statusNames } from './design-ui';
 
@@ -46,6 +47,7 @@ function DesignCard({ entry, workspace, viewer, theme, href, onLarge, task }: Ca
   const action = task ?? (failed === undefined ? undefined : { label: `V${failed} 未通过`, href: href + '&tab=accept&version=' + failed });
   const target = action && 'href' in action ? action.href : href;
   const unread = newDesignLabel(entry, viewer);
+  const held = controlShort(entry.control);
   const framework = workspace.frameworks.find(row => row.id === version.framework);
   return <article className="dw-design-card" data-state={status}>
     <div className="dw-thumb">
@@ -65,7 +67,8 @@ function DesignCard({ entry, workspace, viewer, theme, href, onLarge, task }: Ca
       </div>
       <div className="dw-card-meta">
         <span className="dw-status" data-state={status}>{status === 'failed' && failed !== undefined ? `V${failed} 未通过` : statusNames[status]}</span>
-        <time dateTime={version.createdAt}>{designDate(version.createdAt)}</time>
+        {held ? <span className="dw-card-ctl" data-state={held.state} data-mine={held.mine || undefined} title={held.title}>{held.text}</span>
+          : <time dateTime={version.createdAt}>{designDate(version.createdAt)}</time>}
       </div>
       <div className="dw-card-provenance">
         <span className="dw-card-person" title={designPublisherLabel(version.publisher.label)}>{designPublisherLabel(version.publisher.label).slice(0, 1)}</span>
@@ -112,7 +115,8 @@ export function DesignLibrary({ workspace, query, onChange, mode, theme, viewer,
     const review = permissions.review ? openReviews(entry).find(row => permissions.steward || row.comment.author.id === permissions.actorId) : undefined;
     const canReview = entry.reviewRequested && permissions.review && (!entry.reviewers?.length || entry.reviewers.some(row => row.id === permissions.actorId));
     const failed = canManage ? failedBaseline(entry) : undefined;
-    if (review) tasks.set(entry.id, { label: '核对评审回复', open: () => onReview(entry, review.comment, review.version) });
+    if (entry.control?.mine && entry.control.state === 'waiting') tasks.set(entry.id, { label: '收到，开始做', href });
+    else if (review) tasks.set(entry.id, { label: '核对评审回复', open: () => onReview(entry, review.comment, review.version) });
     else if (canReview) tasks.set(entry.id, { label: '评审 V' + head.version, href });
     /* V25：反馈不再把稿件放进「等你处理」——人怎么接收和结束反馈还没定，放进去却没有结束的办法；反馈在稿件的「对话」里看和回 */
     else if (failed !== undefined) tasks.set(entry.id, { label: `V${failed} 未通过`, href: href + '&tab=accept&version=' + failed });

@@ -20,6 +20,7 @@ import { DesignNeed, needTrace } from './design-workspace/DesignNeed';
 import { DesignRecord } from './design-workspace/DesignRecord';
 import { DesignRequirementView } from './design-workspace/DesignRequirements';
 import { DesignWays } from './design-workspace/DesignWays';
+import { DesignControlBar } from './design-workspace/DesignControl';
 import { HighlightStrip } from './design-workspace/DesignHighlights';
 import { DesignLibrary, libraryStatus } from './design-workspace/DesignLibrary';
 import { DesignShareDialog } from './design-workspace/DesignShareDialog';
@@ -289,6 +290,12 @@ export function DesignWorkspacePage() {
     next.delete('baseline');
     setParams(next, { replace: true });
   };
+  const setControlOpen = useCallback((next: boolean) => setParams(current => {
+    const updated = new URLSearchParams(current);
+    if (next) updated.set('panel', 'control');
+    else if (updated.get('panel') === 'control') updated.delete('panel');
+    return updated;
+  }, { replace: true }), [setParams]);
   const closeUnfreeze = () => { setUnfreeze(undefined); dismissPanel('unfreeze'); };
   const closeFreeze = () => { setFreezeTarget(undefined); setFreezeReason(''); dismissPanel('freeze'); };
   const selectEntry = (id: string) => {
@@ -343,7 +350,7 @@ export function DesignWorkspacePage() {
     pending.current = { key, id: requestId };
     try {
       const endpoint = type === 'handoff.check' ? '/handoff/check' : type === 'feedback.attach' ? '/feedback/attachments'
-        : type.startsWith('feedback.') || type.startsWith('turn.') || ['brief.reply', 'brief.claim', 'brief.release'].includes(type) ? '/feedback' : '/commands';
+        : type.startsWith('feedback.') || type.startsWith('turn.') || type.startsWith('control.') || ['brief.reply', 'brief.claim', 'brief.release'].includes(type) ? '/feedback' : '/commands';
       const response = await apiRequest<{ projectId: string; result?: DesignWriteResult }>(designPath(project) + endpoint,
         { method: 'POST', body: { type, requestId, ...fields } });
       if (response.projectId !== project) throw new Error('操作回执与当前项目不符');
@@ -506,6 +513,9 @@ export function DesignWorkspacePage() {
     </div>
     <div className="dw-draft-tabbar">
       {summaryTabLinks}
+      <DesignControlBar key={entry.id} entry={entry} actorId={permissions?.actorId} canWrite={Boolean(permissions?.write)} steward={Boolean(permissions?.steward)} busy={busy}
+        command={(type, fields) => command(type, fields, () => { /* 结果就在这一条上，不另弹提示 */ })}
+        open={panel === 'control'} onOpen={setControlOpen} />
       {switchFrom ? <div className="dw-implementation-mark dw-switch">
         {handoffBlocks
           ? <button className="ep-button dw-switch-implementation" type="button" title={`V${version.version} 通过交接检查后可开始实施`}
