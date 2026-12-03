@@ -31,6 +31,7 @@ export interface HeadlineView {
  * 列表一次只拉 200 条，若服务端总数更多，本地数出来的新增数只是这 200 条里的，
  * 说出来就是把局部当全局。宁可少说一句，也不给一个看着精确其实错的数
  * （`.claude/rules/no-rootless-tree.md`）。
+ * 同理，没取完时要说清列表只有前多少个，筛选也只在这些里面找。
  */
 export function buildLibraryHeadline(input: HeadlineInput): HeadlineView {
   const days = input.recentDays ?? 7;
@@ -42,8 +43,11 @@ export function buildLibraryHeadline(input: HeadlineInput): HeadlineView {
   if (input.loaded >= input.total && input.recentCount > 0) {
     parts.push(`最近 ${days} 天 ${input.recentCount.toLocaleString()} 个新增`);
   }
+  const partial = input.loaded < input.total;
   if (input.filtered) {
-    parts.push(`当前筛出 ${input.shown.toLocaleString()} 个`);
+    parts.push(`${partial ? `在前 ${input.loaded.toLocaleString()} 个里` : '当前'}筛出 ${input.shown.toLocaleString()} 个`);
+  } else if (partial) {
+    parts.push(`只显示前 ${input.loaded.toLocaleString()} 个，其余请搜索`);
   }
   return { lead, stats: parts.join(' · ') };
 }

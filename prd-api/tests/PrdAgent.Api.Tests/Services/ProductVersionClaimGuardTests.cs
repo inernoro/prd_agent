@@ -1320,9 +1320,6 @@ public class ProductVersionClaimGuardTests
         await fixture.Db.ReviewSubmissions.InsertOneAsync(failedReview);
         Assert.IsType<OkObjectResult>(await fixture.Controller().SyncInitiationReview(item.Id,
             new SyncInitiationReviewRequest { SubmissionId = failedReview.Id }));
-        Assert.IsType<BadRequestObjectResult>(await fixture.Controller().DecideInitiation(item.Id,
-            new InitiationDecisionRequest { ReviewMeetingRequired = true }));
-
         var failed = await fixture.Db.ProductInitiations.Find(x => x.Id == item.Id).SingleAsync();
         Assert.Equal("review_failed", failed.Status); Assert.Null(failed.TCode);
         Assert.Equal(input.PlanName, failed.PlanName); Assert.Equal("拜耳", failed.DemandSource);
@@ -1430,15 +1427,17 @@ public class ProductVersionClaimGuardTests
     [Theory]
     [InlineData(false)]
     [InlineData(null)]
-    public async Task FailedOrUnfinishedReviewCannotBypassAutomaticIssuance(bool? passed)
+    public async Task OptionalReviewDoesNotBlockAutomaticIssuanceOrInventPassedResult(bool? passed)
     {
         await using var fixture = await Fixture.CreateAsync();
         await fixture.Db.ProductInitiations.InsertOneAsync(new ProductInitiation {
             Id = "not-passed", ProductId = "product", CreatedBy = "me", Status = "decision_pending", ReviewPassed = passed,
         });
-        Assert.IsType<BadRequestObjectResult>(await fixture.Controller().DecideInitiation("not-passed", new InitiationDecisionRequest()));
+        Assert.IsType<OkObjectResult>(await fixture.Controller().DecideInitiation("not-passed", new InitiationDecisionRequest()));
+        var issued = await fixture.Db.ProductInitiations.Find(x => x.Id == "not-passed").SingleAsync();
+        Assert.False(string.IsNullOrWhiteSpace(issued.TCode));
+        Assert.Equal(passed, issued.ReviewPassed);
         Assert.Null(await ProductInitiationIssuance.IssueAsync(fixture.Db, "not-passed", "decision_pending"));
-        Assert.Null((await fixture.Db.ProductInitiations.Find(x => x.Id == "not-passed").SingleAsync()).TCode);
     }
 
     [Fact]
@@ -2205,6 +2204,24 @@ public class ProductVersionClaimGuardTests
     private static CreateInitiationRequest Request(string review) => new() {
         LinkedProductId = "product", PlanName = "申领测试方案", ReviewSubmissionId = review,
     };
+
+    [Theory]
+    [InlineData("review_pending")]
+    [InlineData("review_failed")]
+    [InlineData("draft")]
+    public async Task ExistingUnreviewedRecordCanIssueWithoutChangingReviewHistory(string status)
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        await fixture.Db.ProductInitiations.InsertOneAsync(new ProductInitiation {
+            Id = "optional-review", ProductId = "product", CreatedBy = "me", Status = status,
+            ReviewPassed = status == "review_failed" ? false : null,
+        });
+        Assert.IsType<OkObjectResult>(await fixture.Controller().DecideInitiation("optional-review", new InitiationDecisionRequest()));
+        var issued = await fixture.Db.ProductInitiations.Find(x => x.Id == "optional-review").SingleAsync();
+        Assert.False(string.IsNullOrWhiteSpace(issued.TCode));
+        Assert.Equal(status == "review_failed" ? (bool?)false : null, issued.ReviewPassed);
+        Assert.IsType<BadRequestObjectResult>(await fixture.Controller().DecideInitiation("optional-review", new InitiationDecisionRequest()));
+    }
 
     private sealed class Fixture : IAsyncDisposable
     {

@@ -33,6 +33,10 @@ async function render(products: Array<typeof brand>) {
 }
 const application = () => host.querySelector<HTMLSelectElement>('[aria-label="搜索应用名称或编号"]')!;
 async function change(control: HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement, value: string) {
+  if (control.getAttribute('aria-label') === '搜索方案名称或文件名') {
+    const toggle = host.querySelector<HTMLInputElement>('input[type=checkbox]')!;
+    if (!toggle.checked) await act(async () => toggle.click());
+  }
   await act(async () => {
     const proto = control instanceof HTMLSelectElement ? HTMLSelectElement.prototype : control instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
     Object.getOwnPropertyDescriptor(proto, 'value')!.set!.call(control, value);
@@ -51,6 +55,19 @@ beforeEach(() => {
 afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi.useRealTimers(); });
 
 describe('通知识别应用与目录先后到达', () => {
+  it('来源原文保持不变，TAPD 标题和链接单独回填并随申领保存', async () => {
+    const source = '客户专项：石湾酒业与登康';
+    const details = '【石湾酒业】监测预警\nhttps://www.tapd.cn/tapd_fe/64054517/story/detail/1164054517001007046\n【登康】统计字段\nhttps://www.tapd.cn/tapd_fe/64054517/story/detail/1164054517001007422';
+    api.parse.mockResolvedValue({ success: true, data: { result: { ...result().data.result, demandSource: source, requirementDescription: details } } });
+    await render([brand, other]); await paste();
+    expect(host.querySelector<HTMLTextAreaElement>('[aria-label="需求来源"]')?.value).toBe(source);
+    const wrapper = [...host.querySelectorAll('label')].find(node => node.querySelector('span')?.textContent === 'TAPD 需求与补充说明')!;
+    expect(wrapper.querySelector('textarea')?.value).toBe(details);
+    const confirm = [...host.querySelectorAll('button')].find(button => button.textContent === '确认申领')!;
+    await act(async () => confirm.click());
+    expect(api.create).toHaveBeenCalledWith('brand-app', expect.objectContaining({ demandSource: source, requirementDescription: details }));
+  });
+
   it('目录后到仍回填扫码风控原文的所属应用', async () => {
     await render([]); await paste();
     expect(api.parse).toHaveBeenCalledWith('internal', notice);
@@ -62,7 +79,7 @@ describe('通知识别应用与目录先后到达', () => {
   it('目录先到也正常回填，方案名不依赖完整T号', async () => {
     await render([brand, other]); await paste();
     expect(application().value).toBe('brand-app');
-    expect(host.querySelector<HTMLInputElement>('input[placeholder="例如：内部、客户名称"]')?.value).toBe('文君');
+    expect(host.querySelector<HTMLTextAreaElement>('[aria-label="需求来源"]')?.value).toBe('文君');
   });
   it('等待目录时用户手动改选，目录完成不得覆盖人工选择', async () => {
     await render([other]); await paste(); await change(application(), 'other');

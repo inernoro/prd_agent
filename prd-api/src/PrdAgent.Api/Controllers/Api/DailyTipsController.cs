@@ -671,7 +671,7 @@ public sealed class DailyTipsController : ControllerBase
                     {
                         new() { Selector = $":is({libraryTab}, {mobileToolbar})", Title = "第 1 步：打开资产库", Body = "资产库集中存放你的 HTML、ZIP 站点、Markdown、PDF 和视频。电脑上如果正在看「分享」，先点「资产库」回到网页列表。", NavigateTo = "/web-pages" },
                         new() { Selector = $":is([data-tour-id=webpages-team-switcher], {mobileToolbar})", Title = "第 2 步：确认当前空间", Body = "个人空间存放自己的网页，团队空间供成员协作。电脑上可从顶部空间菜单或左栏切换，手机上可在搜索栏下方确认当前空间。" },
-                        new() { Selector = LibraryTarget("[data-tour-id=webpages-toolbar]", mobileToolbar), Title = "第 3 步：查找网页", Body = "按标题、描述或标签搜索。列表上方的「当前范围」可以筛选全部网页、已公开或未公开的网页。" },
+                        new() { Selector = LibraryTarget("[data-tour-id=webpages-toolbar]", mobileToolbar), Title = "第 3 步：查找网页", Body = "按标题、描述或标签搜索。只想看已公开或未公开的网页时，电脑上点「显示」，手机上点「筛选」。" },
                         new() { Selector = LibraryTarget("[data-tour-id=webpages-upload-primary]", "[data-tour-id=webpages-mobile-upload]"), Title = "第 4 步：上传网页", Body = "在资产库点「上传网页」，选择文件并填写标题。也可上传整个 ZIP 站点。上传和生成需要个人空间或团队编辑权限。" },
                         new() { Selector = LibraryTarget("[data-tour-id=webpages-group-pills]", "[data-tour-id=webpages-mobile-filter]"), Title = "第 5 步：整理网页", Body = "电脑可按时间、文件夹、分组或来源组织，具体选项取决于当前空间。在左栏选择个人文件夹或团队分组。手机从「筛选」调整分组。" },
                         new() { Selector = LibraryTarget("[data-tour-id=webpages-display-popover]", "[data-tour-id=webpages-mobile-filter]"), Title = "第 6 步：排序和切换视图", Body = "电脑上点「显示」可设置排序和卡片尺寸，旁边可切换网格和列表。手机上点「筛选」，在面板内调整排序和显示方式。" },

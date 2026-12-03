@@ -21,6 +21,8 @@
 //   3. 认领有效期 = 认领时声明的时长；期间每次 beat 都把最后心跳往后推。超过「声明时长」且 45 分钟没有心跳，算会话已经中断，下一次 check 可以重新认领。
 //      所以实现 2 小时以上也没关系：定时检查只会看到 busy，不会再开第二个。
 //   4. 每边每天最多 --max-rounds 次 act（默认 3），到了就 human，避免两边一夜来回踢。
+//   5. 稿件有人交接过控制权时，以 CDS 上的控制权为准，check 会带回 control 一句话状态：
+//      轮到自己收到 → act（先 cdscli design control-accept 再动手）；对方正在做或还没收到 → wait；可能停了 → human。
 //
 // 状态存在工作区 .cds/watch/<稿件>.json（.cds 目录不进版本库）。
 // 退出码：0 正常（看 action）；2 参数错误；3 认领失败；4 读线程失败。
@@ -54,9 +56,21 @@ export function claimAlive(claim, now) {
   return now < started + claim.expectMs || now - beat < 45 * 60000;
 }
 
+/* 控制权决定谁能动手；没有人交接过时返回 undefined，按反馈线程判断 */
+export function controlTurn(control) {
+  if (!control || control.state === 'idle') return undefined;
+  const said = { control: control.text };
+  if (control.state === 'stalled') return { action: control.mine ? 'act' : 'human', reason: control.mine ? '自己上一个会话可能断了：先 control-accept 重新收到' : control.text, ...said };
+  if (control.mine) return control.state === 'waiting' ? { action: 'act', reason: '控制权已交给自己：先 control-accept 写清在做什么、预计多久', ...said }
+    : { action: 'busy', reason: control.text, ...said };
+  return { action: control.needsAttention ? 'human' : 'wait', reason: control.text, ...said };
+}
+
 /* 纯函数：给一条反馈、这一边的状态、我是谁，决定做什么 */
-export function decide({ feedback, side, state = {}, now = Date.now(), maxRounds = 3, mine = [], inbox }) {
+export function decide({ feedback, side, state = {}, now = Date.now(), maxRounds = 3, mine = [], inbox, control }) {
   const me = sides[side];
+  const turnByControl = controlTurn(control);
+  if (turnByControl) return turnByControl;
   if (!feedback) return { action: 'human', reason: '找不到这条反馈' };
   if (feedback.status === 'closed') return { action: 'stop', reason: '反馈已关闭' };
   if (claimAlive(state.claim, now)) return { action: 'busy', reason: `${state.claim.by ?? me}在做这一手，${new Date(state.claim.at).toISOString()} 开始，预计 ${Math.round(state.claim.expectMs / 60000)} 分钟` };
@@ -94,6 +108,12 @@ function cds(args) {
   try { const out = JSON.parse(run.stdout); if (out.ok) return out.data; throw new Error(out.error ?? 'cdscli 失败'); }
   catch (error) { console.error(`读 CDS 失败：${error.message}`); process.exit(4); }
 }
+/* 旧版 CDS 没有控制权：读不到就按反馈线程判断，不让值守停掉 */
+function readControl(design) {
+  const run = spawnSync(process.env.PYTHON ?? 'python', ['-I', '-X', 'utf8', cli, '--workspace-credential', 'design', 'control', design],
+    { encoding: 'utf8', env: { ...process.env, CDSCLI_NO_DRIFT_CHECK: '1' } });
+  try { const out = JSON.parse(run.stdout); return out.ok ? out.data.items[0] : undefined; } catch { return undefined; }
+}
 function main() {
   const [command, ...argv] = process.argv.slice(2);
   const opt = name => { const i = argv.indexOf(`--${name}`); return i >= 0 ? argv[i + 1] : undefined; };
@@ -111,7 +131,7 @@ function main() {
     const wanted = opt('feedback') ?? state.feedback;
     const feedback = wanted ? items.find(row => row.id === wanted || row.id.startsWith(wanted)) : undefined;
     const inbox = feedback && (feedback.stage || feedback.handler) ? (cds(['inbox']).items ?? []).map(row => row.feedbackId) : undefined;
-    const verdict = decide({ feedback, side, state, now, maxRounds: Number(opt('max-rounds') ?? 3), mine: state.mine ?? [], inbox });
+    const verdict = decide({ feedback, side, state, now, maxRounds: Number(opt('max-rounds') ?? 3), mine: state.mine ?? [], inbox, control: readControl(design) });
     save({ ...state, side, feedback: feedback?.id ?? wanted, checkedAt: new Date(now).toISOString(), last: verdict.action });
     print({ design, feedback: feedback?.id, ...verdict });
   } else if (command === 'claim') {

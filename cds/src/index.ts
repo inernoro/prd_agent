@@ -147,6 +147,7 @@ import { stopServiceForCooling } from './services/scheduler-service-stop.js';
 import { deploymentPhaseBudget, deploymentPreviewMemoryCapacity, restoreDeploymentMemoryReservations } from './services/deployment-phase-budget.js';
 import { isRemoteExecutorOwned } from './services/executor-ownership.js';
 import { httpLogStoreFromEnv } from './services/http-log-store.js';
+import { agentActivityStoreFromEnv } from './services/agent-activity-store.js';
 import { serverEventLogStoreFromEnv } from './services/server-event-log-store.js';
 import { OffHostAuditLogSink, offHostAuditConfigFromEnv } from './services/offhost-audit-log.js';
 import { installProcessFuse } from './services/process-fuse.js';
@@ -2244,6 +2245,7 @@ if (localServerEventLogStore) {
     console.warn(`  [server-event-log] init failed, persistent diagnostics disabled: ${(err as Error).message}`);
   }
 }
+const agentActivityStore = await agentActivityStoreFromEnv();
 const offHostAuditConfig = offHostAuditConfigFromEnv();
 const activeServerEventLogStore: ServerEventLogSink | null = offHostAuditConfig
   ? new OffHostAuditLogSink({ primary: localServerEventLogStore, ...offHostAuditConfig })
@@ -5085,6 +5087,7 @@ async function shutdown(signal: string): Promise<void> {
       console.warn(`[shutdown] mongo teardown failed: ${(err as Error).message}`);
     }
   }
+  await agentActivityStore.close().catch(err => console.warn(`[shutdown] agent activity teardown failed: ${(err as Error).message}`));
   if (activeHttpLogStore) {
     try {
       await activeHttpLogStore.close();
@@ -5792,6 +5795,7 @@ const serverDeps: ServerDeps = {
   gracefulShutdown: gracefulShutdownController,
   registerResourceShutdown: close => resourceShutdownTasks.add(close),
   httpLogStore: activeHttpLogStore,
+  agentActivityStore,
   serverEventLogStore: activeServerEventLogStore,
   branchOperationCoordinator,
   offhostAudit: activeServerEventLogStore instanceof OffHostAuditLogSink ? activeServerEventLogStore : null,

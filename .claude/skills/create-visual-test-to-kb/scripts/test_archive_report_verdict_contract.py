@@ -5,6 +5,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from types import SimpleNamespace
 
 
 SCRIPT = pathlib.Path(__file__).with_name("archive_report.py")
@@ -810,6 +811,80 @@ not-run
             "failureReason": "失败",
         })
         self.assertTrue(any("failureReason" in error for error in errors))
+
+
+class VisualVerdictContractTests(unittest.TestCase):
+    def test_visual_report_cannot_pass_with_unwarned_404_failure_evidence(self):
+        shot = {"name": "05-design-result", "failureEvidence": True,
+                "failureReason": "预览项目设计请求返回 HTTP 404"}
+        body = """# 视觉回归 · CDS 工作区
+> Verdict **原则性通过**
+
+## 验收速览卡
+| 项目 | 结果 |
+|---|---|
+| 产品质量 | 前端骨架正常 |
+| 验收完整性 | 正文读取未完成 |
+
+## 验收用例
+| 用例 | 断言 | 状态 | 证据 |
+|---|---|---|---|
+| 设计 | 骨架退出后显示重试 | pass | [图05](#fig-05-design-result) |
+
+## 缺陷清单
+已发起业务请求，页面显示 HTTP 404。
+
+## 需求一一对应表
+{{IMG:05-design-result}}
+"""
+        args = SimpleNamespace(verdict="conditional", target="视觉回归工作区", tier="L1")
+        errors = archive_report.validate_inputs(args, body, [shot])
+        self.assertTrue(any("失败证据必须判 fail" in error for error in errors))
+        self.assertEqual([], archive_report._warning_evidence_errors("fail", shot))
+
+    def test_undocumented_fail_evidence_is_rejected_without_runtime_warning(self):
+        shot = {"name": "05-design-result", "failureEvidence": True}
+        self.assertTrue(any("failureReason" in error for error in archive_report._warning_evidence_errors("fail", shot)))
+        self.assertTrue(any("pass 报告不能包含失败证据" in error for error in archive_report._warning_evidence_errors("pass", shot)))
+
+    def test_failed_case_cannot_be_downgraded_to_conditional(self):
+        template = """## 验收用例
+| 用例 | 类型 | 状态 | 严重级 |
+|---|---|---|---|
+| 打开设计稿件库 | {kind} | fail | {severity} |
+"""
+        for kind, severity in (("核心", "P2"), ("", "P1"), ("", "")):
+            self.assertTrue(archive_report._blocking_verdict_errors("conditional", template.format(kind=kind, severity=severity)))
+        nonblocking = template.format(kind="辅助", severity="P2")
+        self.assertEqual([], archive_report._blocking_verdict_errors("conditional", nonblocking))
+        self.assertTrue(archive_report._blocking_verdict_errors("pass", nonblocking))
+        self.assertEqual([], archive_report._warning_evidence_errors("conditional", {
+            "name": "07-label-spacing", "failureEvidence": True,
+            "failureSeverity": "P2", "failureReason": "设计卡片标签间距与稿件约定不一致",
+        }))
+
+    def test_expected_permission_denial_can_pass(self):
+        body = """## 验收用例
+| 用例 | 类型 | 状态 |
+|---|---|---|
+| 匿名角色读取其他项目预期被拒 | 负向 | pass |
+"""
+        self.assertEqual([], archive_report._blocking_verdict_errors("pass", body))
+        self.assertEqual([], archive_report._warning_evidence_errors("pass", {"name": "boundary", "failureEvidence": False}))
+
+    def test_blocking_facts_from_visual_defect_table_and_summary(self):
+        defects = """## 缺陷清单
+| 分级 | 问题 |
+|---|---|
+| P1（预览） | 正文不可读 |
+"""
+        summary = """## 验收速览卡
+| 项目 | 结果 |
+|---|---|
+| 产品质量 | 核心用例=失败 |
+"""
+        self.assertTrue(archive_report._blocking_verdict_errors("conditional", defects))
+        self.assertTrue(archive_report._blocking_verdict_errors("pass", summary))
 
 
 class InteractiveReportLinkContractTests(unittest.TestCase):

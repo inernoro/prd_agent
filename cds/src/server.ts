@@ -61,6 +61,10 @@ import { createReportsRouter, createPublicReportShareRouter } from './routes/rep
 import { createCodeReviewsRouter } from './routes/code-reviews.js';
 import { createEngineeringPlanningRouter, normalizedPlanningPath } from './routes/engineering-planning.js';
 import { designProjectKeyAuthor, resolveEngineeringPlanningAccess } from './services/engineering-planning-access.js';
+import { createPullRequestMerges } from './services/pull-request-merges.js';
+import { createCommitContainment } from './services/commit-containment.js';
+import { createAgentActivityMiddleware } from './middleware/agent-activity.js';
+import { MemoryAgentActivityStore, type AgentActivityStore } from './services/agent-activity-store.js';
 import { environmentAuditFacts } from './services/environment-audit.js';
 import { createPlanningPreviewAccessRouter, createPreviewTokenRouter, normalizedPreviewAccessPath, previewAccessPerson } from './routes/planning-preview-access.js';
 import { PlanningPreviewAccess, previewPolicyReturnUrl, previewReturnPath, resolvePreviewClientSettings, type PreviewAccessCommit, type PreviewAccessClient } from './services/planning-preview-access.js';
@@ -237,6 +241,8 @@ import {
   StateInfraCredentialRotationStore,
 } from './services/infra-credential-rotation-runtime.js';
 import { isPreviewInstance } from './services/preview-instance.js';
+import { PREVIEW_DEMO_PROJECT_ID } from './services/preview-instance-seed.js';
+import { createPreviewWorkspaceDemoRouter } from './routes/preview-workspace-demo.js';
 import { loadedPreviewMirrorSummary } from './services/preview-mirror.js';
 import { readBundledCdsCliVersion } from './services/cdscli-version.js';
 import {
@@ -663,6 +669,8 @@ export interface ServerDeps {
   /** 最近一次发布给 forwarder 的路由表（路由判定查询用） */
   getPublishedRoutes?: () => import('./forwarder/types.js').RouteRecord[];
   httpLogStore?: HttpLogSink | null;
+  /** 按 Agent Key 记录的读写；没有传入时只留在内存。 */
+  agentActivityStore?: AgentActivityStore;
   /** Optional persistent diagnostics logger for container/docker/system events. */
   serverEventLogStore?: ServerEventLogSink | null;
   /** Serializes/fences branch container lifecycle writes. */
@@ -1681,6 +1689,7 @@ export function resolveApiLabel(method: string, path: string): string {
     [/^POST \/projects\/(.+)\/scope-options\/apply$/, '采纳构建范围建议'],
     [/^GET \/projects\/(.+)\/agent-keys$/, '列出项目 Agent Keys'],
     [/^POST \/projects\/(.+)\/agent-keys$/, '创建项目 Agent Key'],
+    [/^GET \/projects\/(.+)\/agent-keys\/(.+)\/activity$/, '查看 Agent Key 读写'],
     [/^DELETE \/projects\/(.+)\/agent-keys\/(.+)$/, '删除项目 Agent Key'],
     // 项目级 Agent 会话
     [/^GET \/projects\/[^/]+\/agent-requests$/, '列出 Agent 请求'],
@@ -4485,7 +4494,7 @@ export function createServer(deps: ServerDeps): express.Express {
       members: async projectId => (await projectMemberDirectory(projectId))
         .map(user => ({ id: user.id, name: user.name || user.username || user.githubLogin })),
     } : undefined));
-  app.use(createHumanProjectAccessMiddleware(deps.stateService));
+  app.use(createHumanProjectAccessMiddleware(deps.stateService, id => acceptanceTaskService.designTaskProject(id)));
   if (authService) app.use('/api', createUserProjectAccessRouter({ stateService: deps.stateService, authService,
     canApprovePreviewRequest: async (req, requestId, projectId, subject) => {
       if (isPreviewInstance() || clusterIdentity.getConfig()?.role === 'member') return false;
@@ -5608,6 +5617,9 @@ export function createServer(deps: ServerDeps): express.Express {
       })
     : undefined;
 
+  const agentActivity = deps.agentActivityStore ?? new MemoryAgentActivityStore();
+  app.use('/api', createAgentActivityMiddleware(deps.stateService, agentActivity, resolveApiLabel));
+
   // API routes
   app.use('/api/bridge', createBridgeRouter({
     bridgeService: deps.bridgeService,
@@ -5616,11 +5628,20 @@ export function createServer(deps: ServerDeps): express.Express {
   // Multi-project router. P4 Part 2 wires up real create/delete, so the
   // router now needs shell (for docker network commands) and config.
   // See doc/design.cds.multi-project.md.
+  const publicWorkspacePreview = () => isPreviewInstance() && authMode === 'disabled'
+    && !publicTicketSsoConfig(resolveSsoConfig()).enabled;
+  const workspaceDemoEnabled = () => {
+    const demo = deps.stateService.getProject(PREVIEW_DEMO_PROJECT_ID);
+    return publicWorkspacePreview() && demo?.id === PREVIEW_DEMO_PROJECT_ID && !demo.mirror;
+  };
+  app.use('/api', createPreviewWorkspaceDemoRouter(workspaceDemoEnabled));
   app.use('/api', createProjectsRouter({
+    workspaceDemoProject: () => publicWorkspacePreview() ? PREVIEW_DEMO_PROJECT_ID : undefined,
     stateService: deps.stateService,
     shell: deps.shell,
     config: deps.config,
     githubApp: githubAppClient,
+    agentActivity,
     legacyProjectName: deps.config.repoRoot ? path.basename(deps.config.repoRoot) : 'prd_agent',
   }));
   // Pending imports — agent-authored CDS compose awaiting operator approval.
@@ -6061,8 +6082,24 @@ export function createServer(deps: ServerDeps): express.Express {
     const image = origin.exitCode === 0 && computeCdsPrebuiltImageRef(parseGitHubRepoFullName(origin.stdout), sha);
     return image ? image.replace('/cds-dist:', '/cds-design-cover:') : undefined;
   };
+  const siteContains = createCommitContainment(deps.shell, deps.config.repoRoot);
+  const pullRequestMerges = createPullRequestMerges({ recorded: (projectId, numbers) => planning.mergedPullRequests(projectId, numbers),
+    read: releaseMergeBackReader(deps.stateService, githubAppClient, undefined, deps.serverEventLogStore) });
   designWorkspace = new DesignWorkspaceService(designStore, {
+    activity: agentActivity,
+    shipping: async (projectId, numbers, installed) => {
+      const pullRequests = new Map<number, { state: 'open' } | { state: 'merged'; mergedAt: string; included?: boolean }>();
+      for (const [number, row] of await pullRequestMerges(projectId, numbers)) {
+        if (row.state === 'open') { pullRequests.set(number, row); continue; }
+        const included = installed && row.commit ? await siteContains(row.commit, installed.commit, row.mergedAt) : undefined;
+        pullRequests.set(number, { state: 'merged', mergedAt: row.mergedAt, ...(included === undefined ? {} : { included }) });
+      }
+      const update = installed && deps.stateService.getSelfUpdateHistory(20)
+        .find(row => row.status === 'success' && row.toSha && installed.commit.startsWith(row.toSha.toLowerCase()));
+      return { pullRequests, ...(update ? { installedAt: new Date(Date.parse(update.ts) + (update.totalElapsedMs ?? 0)).toISOString() } : {}) };
+    },
     publicBaseUrl,
+    acceptanceTasks: acceptanceTaskService,
     approvedPlanFor: (projectId, planId) => planning.approvedDesignRequirement(projectId, planId),
     frameworkProbe: createDesignFrameworkBrowser(process.env.CDS_DESIGN_BROWSER_EXECUTABLE),
     referenceCapture: isolatedDesignBrowser ? createDesignReferenceContainer(deps.shell, resolveDesignBrowserImage)
@@ -6245,7 +6282,13 @@ export function createServer(deps: ServerDeps): express.Express {
   deps.registerResourceShutdown?.(stopDts);
 
   void reviews.start().catch((error: Error) => console.error('[code-review] recovery failed:', error.message));
-  app.use('/api/acceptance', createAcceptanceTasksRouter({ service: acceptanceTaskService }));
+  app.use('/api/acceptance', createAcceptanceTasksRouter({ service: acceptanceTaskService,
+    designActor(req, projectId, writable) {
+      const actor = resolveEngineeringPlanningAccess(req, deps.stateService, projectId, 'design');
+      return actor && (!writable || !actor.gitPublishOnly && actor.permissions.includes('write')) ? { id: actor.id, label: actor.label } : undefined;
+    },
+    verifyDesignTask: (task, writable) => designWorkspace.verifyAcceptanceTask(task, writable),
+  }));
 
   // 快捷提 bug（Ctrl+B）：转发凭据只在服务端读取，前端只调本端点。
   // 数据目录与验收报告同级（cache 的父目录），未配置转发时退化为本地留存。

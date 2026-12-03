@@ -995,20 +995,25 @@ def _supervisor_report_errors(target, body, manifest):
 
 
 def _warning_evidence_errors(verdict, shot):
-    """Allow runtime-warning screenshots only when they explicitly prove a failed report."""
+    """Apply the evidence contract even when the browser emitted no warning."""
     warnings = shot.get("warnings") or []
-    if not warnings:
-        return []
     name = shot.get("name", shot.get("path", "未命名"))
-    failure_evidence = shot.get("failureEvidence") is True
-    failure_reason = str(shot.get("failureReason") or "").strip()
-    if failure_evidence and verdict == "pass":
-        return [f"[证据] pass 报告不能包含失败证据：{name}"]
-    if failure_evidence and len(failure_reason) < 8:
-        return [f"[证据] 失败证据缺具体 failureReason：{name}"]
-    if failure_evidence:
-        return []
-    return [f"[证据] 截图未就绪/有问题：{name} → {' | '.join(warnings)}"]
+    if shot.get("failureEvidence") is True:
+        reason = str(shot.get("failureReason") or "").strip()
+        severity = shot.get("failureSeverity")
+        errors = []
+        if len(reason) < 8:
+            errors.append(f"[证据] 失败证据缺具体 failureReason：{name}")
+        if severity is not None and severity not in ("P0", "P1", "P2", "P3"):
+            errors.append(f"[证据] failureSeverity 必须是 P0/P1/P2/P3：{name}")
+        if verdict == "pass":
+            errors.append(f"[证据] pass 报告不能包含失败证据：{name}")
+        elif verdict == "conditional" and severity not in ("P2", "P3"):
+            errors.append(f"[证据] 阻断或未分级失败证据必须判 fail：{name}")
+        return errors
+    if warnings:
+        return [f"[证据] 截图未就绪/有问题：{name} → {' | '.join(warnings)}"]
+    return []
 
 
 ZERO_COVERAGE_GAP_PAT = re.compile(
@@ -1120,7 +1125,7 @@ def _daily_fact_signals(values, body):
         (
             index
             for index, header in enumerate(defect_headers)
-            if re.search(r"严重(?:级|程度)|severity", header, re.I)
+            if re.search(r"严重(?:级|程度)|^分级$|severity", header, re.I)
         ),
         -1,
     )
@@ -1211,6 +1216,41 @@ def _daily_fact_signals(values, body):
         "incomplete": incomplete,
         "claims_complete": claims_complete,
     }
+
+
+def _blocking_verdict_errors(verdict, body):
+    """Apply the same blocking facts to visual, daily and other acceptance reports."""
+    if verdict not in {"pass", "conditional"}:
+        return []
+    values = {
+        _plain_cell(row[0]): row[1]
+        for section in ("验收速览卡", "结论分层")
+        for row in _section_table_rows(body, section)
+        if len(row) >= 2
+    }
+    facts = _daily_fact_signals(values, body)
+    failure_types = ("blocking_product_failure", "core_failure", "root_core_failure",
+        "root_product_failure", "chain_failure", "hard_gate_failure")
+    if any(facts[key] for key in failure_types):
+        return ["[事实一致性] 已记录阻断失败，综合结论必须为 fail"]
+
+    headers, rows = _section_table(body, "验收用例")
+    columns = {_plain_cell(name): index for index, name in enumerate(headers)}
+    status_index = columns.get("状态", columns.get("结果"))
+    severity_index = columns.get("严重级", columns.get("分级"))
+    kind_index = columns.get("类型", columns.get("用例类型"))
+    if status_index is None:
+        return []
+
+    def cell(row, index):
+        return _plain_cell(row[index]).lower() if index is not None and index < len(row) else ""
+
+    for row in rows:
+        if cell(row, status_index) not in {"fail", "failed", "失败", "不通过"}:
+            continue
+        if verdict == "pass" or cell(row, severity_index) not in {"p2", "p3"} or cell(row, kind_index) in {"核心", "核心用例"}:
+            return [f"[事实一致性] 验收用例「{_plain_cell(row[0])}」已失败，综合结论必须为 fail"]
+    return []
 
 
 def _daily_severity_summary_errors(values, body):
@@ -4516,6 +4556,7 @@ def validate_inputs(a, body, manifest, cfg=None):
             if section not in body:
                 errs.append(f"[结构] 复杂验收缺「{section}」：必须先完成验收测试设计，再进入视觉截图和归档")
     errs.extend(_coverage_ledger_errors(body))
+    errs.extend(_blocking_verdict_errors(a.verdict, body))
     errs.extend(_supervisor_report_errors(a.target, body, manifest))
     if daily_acceptance_claim:
         errs.extend(_daily_conclusion_contract_errors(a.verdict, body))

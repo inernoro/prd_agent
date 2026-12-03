@@ -154,7 +154,7 @@ export function DesignMaterialView({ material, tab }: { material: DesignMaterial
         </article>)}</div></section>}
       <div className="dw-token-properties">
         {(!!typography.length || !!fonts.length) && <section><h3>字阶</h3><div className="dw-surface dw-token-list">
-          {typography.map(row => <div key={row.use}><small>{row.use}</small><span style={{ fontSize: Math.min(42, Math.max(10, row.size)), fontWeight: row.weight }}>成员与权限</span>
+          {typography.map(row => <div key={row.use}><small>{row.use}</small><span style={{ fontSize: Math.min(42, Math.max(12, row.size)), fontWeight: row.weight }}>成员与权限</span>
             <code>{row.size} / {row.weight}</code></div>)}
           {fonts.map(([name, value]) => <div key={name}><small>{name === 'sans' ? '正文' : name === 'mono' ? '等宽' : name}</small><code>{value}</code></div>)}
         </div></section>}

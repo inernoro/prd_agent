@@ -46,8 +46,8 @@ const TaskSchedulePage = lazy(() => import('@/pages/TaskSchedulePage').then((m) 
  * 2026-05-28 用户反馈:之前是裸 <div>加载中...</div> 一行小字,丑爆。
  */
 function RouteFallback(): JSX.Element {
-  const { pathname } = useLocation();
-  if (loadingSceneForPath(pathname)?.scope === 'standalone') return pageSkeletonForPath(pathname);
+  const { pathname, search } = useLocation();
+  if (loadingSceneForPath(pathname)?.scope === 'standalone') return pageSkeletonForPath(pathname, { search });
   return (
     <div className="flex min-h-screen items-center justify-center bg-background">
       <ContentLoading label="加载页面" variant="panel" className="max-w-5xl p-6" />
