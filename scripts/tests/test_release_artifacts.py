@@ -1519,9 +1519,9 @@ printf 'fast-sentinel\nexec-sentinel\n' >> "$TEST_ACTION_LOG"
         writing = [step for step in steps if any(target in step for target in (
             "name: Prepare Pages from the retained bundle", "uses: actions/configure-pages@v5",
             "uses: actions/upload-pages-artifact@v3", "uses: actions/deploy-pages@v4"))]
-        self.assertEqual(len(writing), 4)
+        self.assertEqual(len(writing), 6, "Prepare, configure, upload and three deploy attempts")
         for step in writing:
-            self.assertRegex(step, r"(?m)^        if: steps\.main-head\.outputs\.publish == 'true'$")
+            self.assertRegex(step, r"(?m)^        if: steps\.main-head\.outputs\.publish == 'true'(?: && steps\.deployment(?:-2)?\.outcome == 'failure')?$")
         self.assertLess(pages.index("Check current main before Pages writes"), pages.index("Prepare Pages from the retained bundle"))
         audit = next(step for step in steps if "name: Preserve safe third-party response audit" in step)
         self.assertRegex(audit, r"(?m)^        if: always\(\)$")
@@ -1533,6 +1533,41 @@ printf 'fast-sentinel\nexec-sentinel\n' >> "$TEST_ACTION_LOG"
         self.assertIn("group: web-bundle-${{ github.sha }}", retain)
         self.assertIn("cancel-in-progress: false", retain)
         self.assertNotIn("main-head", retain)
+
+    def test_pages_deploy_retries_a_late_artifact_listing_but_never_hides_a_real_failure(self):
+        pages = self.workflow_job("pages")
+        steps = re.split(r"^      - ", pages.split("    steps:\n", 1)[1], flags=re.M)[1:]
+        chain = [step for step in steps if "uses: actions/deploy-pages@v4" in step or "Pages attempt" in step.splitlines()[0]]
+
+        def run(publish, deploy_results):
+            # 按 GitHub 的语义走一遍：条件不成立为 skipped；失败且没有 continue-on-error 时作业失败。
+            remaining, outcomes, waited, failed = list(deploy_results), {}, 0, False
+            for step in chain:
+                condition = re.search(r"(?m)^        if: (.+)$", step).group(1)
+                condition = re.sub(r"steps\.([\w-]+)\.outcome", lambda m: repr(outcomes.get(m[1], "")), condition)
+                condition = condition.replace("steps.main-head.outputs.publish", repr(publish)).replace("&&", "and")
+                active = not failed and eval(condition, {"__builtins__": {}})
+                if "uses: actions/deploy-pages@v4" not in step:
+                    if active:
+                        waited += int(re.search(r"(?m)^          sleep (\d+)$", step).group(1))
+                    continue
+                name = re.search(r"(?m)^        id: ([\w-]+)$", step).group(1)
+                outcomes[name] = remaining.pop(0) if active else "skipped"
+                if outcomes[name] == "failure" and "continue-on-error: true" not in step:
+                    failed = True
+            return len(deploy_results) - len(remaining), waited, failed, outcomes
+
+        ok, bad = "success", "failure"
+        for publish, results, expected in (
+                ("true", [ok, ok, ok], (1, 0, False)), ("true", [bad, ok, ok], (2, 30, False)),
+                ("true", [bad, bad, ok], (3, 120, False)), ("true", [bad, bad, bad], (3, 120, True)),
+                ("false", [bad, bad, bad], (0, 0, False))):
+            with self.subTest(publish=publish, results=results):
+                attempts, waited, failed, outcomes = run(publish, results)
+                self.assertEqual((attempts, waited, failed), expected)
+                # 哪一次成功，环境地址就要取得到哪一次的输出。
+                for name in outcomes:
+                    self.assertIn(f"steps.{name}.outputs.page_url", pages.split("    steps:\n", 1)[0])
 
     def test_workflow_push_and_manual_paths_fetch_retained_canonical_pages_bundle(self):
         run = self.workflow_run("pages", "Prepare Pages from the retained bundle")
