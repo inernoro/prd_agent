@@ -1531,7 +1531,7 @@ function ReportsHome({
             </div>
           ) : null}
         </div>
-        <div ref={rowsBox} data-report-rows className="min-h-0 flex-1 overflow-y-auto pb-20" style={{ overscrollBehavior: 'contain' }} onKeyDown={moveBetweenRows}>
+        <div ref={rowsBox} data-report-rows className="relative min-h-0 flex-1 overflow-y-auto pb-20" style={{ overscrollBehavior: 'contain' }} onKeyDown={moveBetweenRows}>
         {ledgerRows.length === 0 && items.length === 0 ? (
           <div className="flex flex-col items-center gap-3 px-4 py-16 text-center text-sm text-muted-foreground">
             {/* 「一份都还没有」与「筛掉了」是两回事：前者要给下一步动作，后者只要说清是筛的。 */}
