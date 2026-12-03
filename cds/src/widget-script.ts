@@ -120,9 +120,13 @@ export function buildWidgetScript(
     #cds-widget .cds-panel-header{display:flex;min-height:36px;align-items:center;justify-content:space-between;gap:12px;margin:-6px -6px 8px;padding:2px 2px 8px 6px;border-bottom:1px solid rgba(148,163,184,0.16)}
     #cds-widget .cds-panel-title{font-size:11px;font-weight:600;color:#f8fafc}
     #cds-widget .cds-panel-close{width:36px;height:36px;flex-shrink:0;border:1px solid rgba(148,163,184,0.22);background:rgba(255,255,255,0.04)}
-    #cds-widget .cds-badge-actions{display:flex;align-items:center;gap:6px;width:max-content}
-    #cds-widget .cds-login-button{min-height:44px;padding:0 12px;border:1px solid rgba(74,222,128,0.42);background:#207435;color:white;font:inherit;font-weight:600;white-space:nowrap;opacity:1}
-    #cds-widget .cds-login-button:hover{background:#195d29}
+    #cds-widget .cds-badge-actions{display:flex;align-items:stretch;width:max-content}
+    #cds-widget .cds-badge-actions.has-site-login{--cds-badge-radius:8px;--cds-login-surface:#1c2925;--cds-login-hover:#263a31;--cds-login-border:#3c5348;--cds-login-text:#eef5f1;--cds-login-icon:#a9d8be;border-radius:var(--cds-badge-radius);box-shadow:0 2px 8px rgba(0,0,0,0.25)}
+    [data-theme="light"] #cds-widget .cds-badge-actions.has-site-login{--cds-login-surface:#f2f7f4;--cds-login-hover:#e3efe7;--cds-login-border:#b9cfc0;--cds-login-text:#203e2e;--cds-login-icon:#397651}
+    #cds-widget .cds-badge-actions.has-site-login .cds-badge{min-height:36px;justify-content:center;border-radius:var(--cds-badge-radius) 0 0 var(--cds-badge-radius);box-shadow:none;border-right:0}
+    #cds-widget .cds-login-button{flex-shrink:0;gap:5px;padding:0 11px;border:1px solid var(--cds-login-border);border-radius:0 var(--cds-badge-radius) var(--cds-badge-radius) 0;background:var(--cds-login-surface);color:var(--cds-login-text);font:600 12px system-ui,sans-serif;white-space:nowrap;opacity:1}
+    #cds-widget .cds-login-button:hover{background:var(--cds-login-hover)}
+    #cds-widget .cds-login-button svg{width:16px;height:16px;flex-shrink:0;color:var(--cds-login-icon)}
     #cds-widget .cds-sync-panel{margin-bottom:8px;padding:7px 8px 8px;border-radius:7px;background:rgba(255,255,255,0.03);border:1px solid rgba(148,163,184,0.16)}
     #cds-widget .cds-sync-panel.done{background:rgba(63,185,80,0.06);border-color:rgba(63,185,80,0.26)}
     #cds-widget .cds-sync-panel.error{background:rgba(248,81,73,0.06);border-color:rgba(248,81,73,0.26)}
@@ -157,6 +161,7 @@ export function buildWidgetScript(
     @media (max-width:640px){
       #cds-widget{width:max-content;max-width:calc(100vw - 24px)}
       #cds-widget .cds-badge{max-width:calc(100vw - 24px);padding:4px 6px}
+      #cds-widget .cds-badge-actions.has-site-login{--cds-badge-radius:12px}
       ${mobileIdleBadge}{width:44px;height:44px;min-width:44px;max-width:44px;padding:0;border-radius:12px}
       ${mobileIdleBadge} .cds-badge-main{width:100%;height:100%;justify-content:center;gap:0}
       ${mobileIdleBadge} .cds-badge-main>:not(button[data-action="toggle"]){display:none}
@@ -213,6 +218,8 @@ export function buildWidgetScript(
   var ICON_LOG='<svg viewBox="0 0 16 16" fill="currentColor" style="width:12px;height:12px"><path d="M1 2.75C1 1.784 1.784 1 2.75 1h10.5c.966 0 1.75.784 1.75 1.75v7.5A1.75 1.75 0 0113.25 12H9.06l-2.573 2.573A1.458 1.458 0 014 13.543V12H2.75A1.75 1.75 0 011 10.25v-7.5zm1.5 0a.25.25 0 01.25-.25h10.5a.25.25 0 01.25.25v7.5a.25.25 0 01-.25.25h-4.5a.75.75 0 00-.75.75v2.19l-2.72-2.72a.75.75 0 00-.53-.22H2.75a.25.25 0 01-.25-.25v-7.5z"/></svg>';
   var ICON_COPY='<svg viewBox="0 0 16 16" fill="currentColor" style="width:12px;height:12px"><path d="M0 6.75C0 5.784.784 5 1.75 5h1.5a.75.75 0 010 1.5h-1.5a.25.25 0 00-.25.25v7.5c0 .138.112.25.25.25h7.5a.25.25 0 00.25-.25v-1.5a.75.75 0 011.5 0v1.5A1.75 1.75 0 019.25 16h-7.5A1.75 1.75 0 010 14.25v-7.5z"/><path d="M5 1.75C5 .784 5.784 0 6.75 0h7.5C15.216 0 16 .784 16 1.75v7.5A1.75 1.75 0 0114.25 11h-7.5A1.75 1.75 0 015 9.25v-7.5zm1.75-.25a.25.25 0 00-.25.25v7.5c0 .138.112.25.25.25h7.5a.25.25 0 00.25-.25v-7.5a.25.25 0 00-.25-.25h-7.5z"/></svg>';
   var ICON_EXPAND='<svg viewBox="0 0 16 16" fill="currentColor" style="width:12px;height:12px"><path d="M3.25 1A2.25 2.25 0 001 3.25v2a.75.75 0 001.5 0v-2a.75.75 0 01.75-.75h2a.75.75 0 000-1.5h-2zm9.5 0a.75.75 0 000 1.5h2a.75.75 0 01.75.75v2a.75.75 0 001.5 0v-2A2.25 2.25 0 0014.75 1h-2zM2.5 10.75a.75.75 0 00-1.5 0v2A2.25 2.25 0 003.25 15h2a.75.75 0 000-1.5h-2a.75.75 0 01-.75-.75v-2zm13 0a.75.75 0 00-1.5 0v2a.75.75 0 01-.75.75h-2a.75.75 0 000 1.5h2A2.25 2.25 0 0015.5 12.75v-2z"/></svg>';
+
+  var ICON_LOGIN='<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4M3 12h12m-5-5 5 5-5 5"/></svg>';
 
   // ── State ──
   var expanded=false;
@@ -813,7 +820,8 @@ export function buildWidgetScript(
   // ── Render ──
   function render(){
     var h='';
-    var loginButton=siteSignInEnabled?'<button class="cds-login-button" type="button" data-action="site-sign-in">一键登录</button>':'';
+    var badgeActionsClass='cds-badge-actions'+(siteSignInEnabled?' has-site-login':'');
+    var loginButton=siteSignInEnabled?'<button class="cds-login-button" type="button" data-action="site-sign-in">'+ICON_LOGIN+'一键登录</button>':'';
     // 同步（自动更新）进行中或失败时不许缩成圆钮：缩了就看不见转圈、进度轨和失败态，
     // 用户会以为什么都没发生；同步结束（visible 归位）后下一次渲染自然回到紧凑态。
     var compactNow=compact&&!expanded&&!syncState.visible;
@@ -824,7 +832,7 @@ export function buildWidgetScript(
 
     if(compactNow){
       // 紧凑态：一颗 36px 圆钮 + 角标短 sha，不再有整行分支名、模式 chip 和两颗按钮。
-      h+='<div class="cds-badge-actions"><div class="cds-badge cds-badge--compact" onmousedown="return false">';
+      h+='<div class="'+badgeActionsClass+'"><div class="cds-badge cds-badge--compact" onmousedown="return false">';
       h+='<button data-action="expand-compact" aria-label="显示分支信息 '+BRANCH_NAME+'" title="'+BRANCH_NAME+(commitSha?' @ '+shortSha(commitSha):'')+'">'+ICON_BRANCH+'</button>';
       if(commitSha)h+='<span class="cds-compact-sha">'+shortSha(commitSha).slice(0,4)+'</span>';
       h+='</div>'+loginButton+'</div>';
@@ -957,7 +965,7 @@ export function buildWidgetScript(
       else if(syncState.phase==='done')badgeClass+=' is-sync-success';
       else if(syncState.phase==='error')badgeClass+=' is-sync-error';
     }
-    h+='<div class="cds-badge-actions"><div class="'+badgeClass+'" onmousedown="return false">';
+    h+='<div class="'+badgeActionsClass+'"><div class="'+badgeClass+'" onmousedown="return false">';
     h+='<div class="cds-badge-main">';
     h+='<span class="cds-badge-icon">'+(syncState.visible&&syncState.phase==='syncing'?ICON_REFRESH:ICON_BRANCH)+'</span>';
     if(HOSTED_CDS)h+='<span class="cds-hosted-label">CDS 托管 CDS</span>';
