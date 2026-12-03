@@ -649,7 +649,7 @@ test.describe('录音连续性发布门禁', () => {
       const url = new URL(page.url());
       return `${url.searchParams.get('store')}:${url.searchParams.get('entry')}`;
     }).toBe(`${STORE_ID}:${ENTRY_ID}`);
-    if (await page.getByText('页面渲染出错').count()) {
+    if (await page.locator('[data-page-error]').count()) {
       throw new Error(JSON.stringify({ consoleErrors, pageErrors, apiRequests }, null, 2));
     }
     /*
@@ -767,7 +767,7 @@ test.describe('录音连续性发布门禁', () => {
     await attachViewport(page, testInfo, '06-recording-refresh-stable');
 
     const criticalErrors = [...consoleErrors, ...pageErrors].filter(message => (
-      /replaceState|maximum update depth|页面渲染出错|render error/i.test(message)
+      /replaceState|maximum update depth|render error/i.test(message)
     ));
     expect(criticalErrors, criticalErrors.join('\n')).toHaveLength(0);
     await testInfo.attach('recording-requirement-coverage', {

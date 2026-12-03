@@ -34,8 +34,8 @@ paths:
 | `color: #fff` / `rgba(255,255,255,0.x)` 文字 | `var(--text-primary)` / `var(--text-secondary)` / `var(--text-muted)` |
 | `background: #0f1014` 这类深底 | `var(--bg-base)` / `var(--bg-elevated)` / `var(--panel-solid)` |
 | App Store 版式（iOS 复刻页） | `useAppStoreColors()`（暗=AS_COLOR，浅=AS_COLOR_LIGHT，`src/hooks/useAppStoreColors.ts`） |
-| 一个页面确需两套完整皮肤对象 | `useDataTheme()`（`src/hooks/useDataTheme.ts`）+ 皮肤对象分支（参考 `MobileHomePage.tsx` 的 LIGHT_SKIN/DARK_SKIN） |
-| CSS 文件里的暗色规则 | 同文件补 `[data-theme="light"] .xxx { ... }` 覆盖（参考 surface.css 的 mkt-card 系列） |
+| 一个页面确需两套完整皮肤对象 | `useDataTheme()`（`src/hooks/useDataTheme.ts`）+ 皮肤对象分支 |
+| CSS 文件里的暗色规则 | 同文件补 `[data-theme="light"] .xxx { ... }` 覆盖 |
 
 3. **合法例外**（不用改，也解释了为什么棘轮不是零容忍）：彩色渐变/封面图上的白字白底（两主题都成立）、暗色形态专用皮肤对象里的深色值、`data-theme` 已被页面钉死的纸面页（米多早报）。例外只能维持基线，不能推高基线。
 4. **基线更新**：确属合法例外需要提高某文件计数时，跑

@@ -25,7 +25,8 @@ export function ToolboxPageShell({
   className,
 }: {
   pageTab: ToolboxPageTab;
-  onPageTabChange: (key: ToolboxPageTab) => void;
+  /** 手机不放「基础能力」，这时顶上一行只有动作 */
+  onPageTabChange?: (key: ToolboxPageTab) => void;
   primaryAction?: ReactNode;
   controls?: ReactNode;
   children: ReactNode;
@@ -34,12 +35,14 @@ export function ToolboxPageShell({
 }) {
   return (
     <div className={cn("toolbox-page h-full min-h-0 flex flex-col", className)}>
-      <TabBar
-        items={TOOLBOX_PAGE_TABS}
-        activeKey={pageTab}
-        onChange={(key) => onPageTabChange(key as ToolboxPageTab)}
-        actions={primaryAction}
-      />
+      {onPageTabChange ? (
+        <TabBar
+          items={TOOLBOX_PAGE_TABS}
+          activeKey={pageTab}
+          onChange={(key) => onPageTabChange(key as ToolboxPageTab)}
+          actions={primaryAction}
+        />
+      ) : primaryAction}
 
       {controls && (
         <div className="surface-nav-bar toolbox-filter-bar" data-variant="plain">

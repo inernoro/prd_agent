@@ -471,6 +471,14 @@
   background: var(--bg-well);
 }
 
+/* 卡片上的「⋯」。手机上点按范围 44px，看得见的只有 28px，不挡缩略图。 */
+.web-hosting-card-more-trigger { color: var(--text-secondary); }
+.web-hosting-card-more-trigger[data-scrim] { color: var(--text-primary); background: var(--scrim-button-bg); }
+@media (max-width: 639px) {
+  .web-hosting-card-more-trigger[data-scrim] { margin: 0 -7px -7px 0; background: transparent; }
+  .web-hosting-card-more-trigger[data-scrim] > svg { box-sizing: content-box; padding: 7px; border-radius: 9px; background: var(--scrim-button-bg); }
+}
+
 .site-thumb::after {
   position: absolute;
   z-index: 25;
@@ -1223,14 +1231,6 @@ button.list-row:focus-visible {
   gap: 12px;
 }
 
-.toolbox-search-cluster {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-  min-width: 0;
-}
-
 .toolbox-count-pill {
   flex-shrink: 0;
   white-space: nowrap;
@@ -1243,92 +1243,10 @@ button.list-row:focus-visible {
   font-weight: 600;
 }
 
-.toolbox-card-grid {
-  display: grid;
-  align-items: stretch;
-}
-
-.toolbox-card-grid[data-display-mode="compact"] {
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr));
-  gap: 10px;
-}
-
-.toolbox-card-grid[data-display-mode="standard"] {
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr));
-  gap: 12px;
-}
-
-.toolbox-card-grid[data-display-mode="showcase"] {
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 420px), 1fr));
-  gap: 16px;
-}
-
-.toolbox-tool-card {
-  min-height: 190px;
-  gap: 12px;
-  padding: 16px;
-  border-radius: 14px;
-}
-
-.toolbox-tool-card[data-has-artwork="true"] {
-  min-height: 258px;
-}
-
-.toolbox-tool-card[data-display-mode="compact"] {
-  min-height: 150px;
-  gap: 8px;
-  padding: 12px;
-  border-radius: 12px;
-}
-
-.toolbox-tool-card[data-display-mode="compact"][data-has-artwork="true"] {
-  min-height: 176px;
-}
-
-.toolbox-tool-card[data-display-mode="showcase"] {
-  min-height: 238px;
-  gap: 16px;
-  padding: 20px;
-  border-radius: 18px;
-}
-
-.toolbox-tool-card[data-display-mode="showcase"][data-has-artwork="true"] {
-  min-height: 310px;
-}
-
-.toolbox-tool-card-media-panel {
-  height: 30%;
-}
-
-.toolbox-tool-card[data-display-mode="compact"] .toolbox-tool-card-media-panel {
-  height: 43%;
-}
-
-.toolbox-tool-card[data-display-mode="showcase"] .toolbox-tool-card-media-panel {
-  height: 27%;
-}
-
-.toolbox-tool-card-title {
-  font-size: 21px;
-}
-
-.toolbox-tool-card[data-display-mode="compact"] .toolbox-tool-card-title {
-  max-width: 56%;
-  font-size: 16px;
-}
-
-.toolbox-tool-card[data-display-mode="showcase"] .toolbox-tool-card-title {
-  font-size: 24px;
-}
-
 @media (max-width: 720px) {
   .toolbox-filter-content {
     align-items: stretch;
     flex-direction: column;
-  }
-
-  .toolbox-search-cluster {
-    justify-content: space-between;
   }
 }
 
@@ -1396,45 +1314,6 @@ button.list-row:focus-visible {
   color: var(--accent-primary);
   opacity: 1;
   transform: translateX(0);
-}
-
-.toolbox-card-tag {
-  background: rgba(255, 255, 255, 0.07);
-  border: 1px solid rgba(255, 255, 255, 0.13);
-  color: var(--text-muted);
-}
-
-.toolbox-card-actions {
-  padding: 3px 4px;
-  border-radius: 8px;
-  background: var(--panel-solid);
-  border: 1px solid var(--border-subtle);
-}
-
-.toolbox-card-actions[data-publish-hint="true"] {
-  border-color: var(--status-done-border, var(--border-focus));
-}
-
-.toolbox-card-icon-button,
-.toolbox-card-copy-action {
-  background: transparent;
-}
-
-.toolbox-card-icon-button:hover,
-.toolbox-card-copy-action:hover {
-  background: var(--bg-card-hover);
-}
-
-.toolbox-card-icon-button[data-active="true"] {
-  background: var(--status-done-soft);
-}
-
-.toolbox-card-danger-button:hover {
-  background: var(--bg-card-hover);
-}
-
-.toolbox-card-avatar {
-  border: 1px solid var(--border-subtle);
 }
 
 .marketplace-card-float {
@@ -2421,27 +2300,6 @@ button.list-row:focus-visible {
   white-space: nowrap;
 }
 
-/* ===== 百宝箱 — Tag 可点击过滤 ===== */
-
-.toolbox-card-tag-clickable {
-  cursor: pointer;
-  transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
-}
-
-.toolbox-card-tag-clickable:hover {
-  background: rgba(255, 255, 255, 0.14) !important;
-  border-color: rgba(255, 255, 255, 0.28) !important;
-  color: var(--text-secondary) !important;
-}
-
-.toolbox-card-tag-active {
-  cursor: pointer;
-  background: rgba(var(--accent-primary-rgb), 0.22) !important;
-  border-color: rgba(var(--accent-primary-rgb), 0.55) !important;
-  color: var(--accent-primary) !important;
-  font-weight: 600;
-}
-
 /* ===== 百宝箱 — 活跃标签过滤芯片（搜索栏内） ===== */
 
 .toolbox-active-tag-chip {
@@ -2465,13 +2323,6 @@ button.list-row:focus-visible {
 .toolbox-active-tag-chip:hover {
   background: rgba(var(--accent-primary-rgb), 0.25);
   opacity: 0.9;
-}
-
-/* 亮色主题下调整：tag active 用深色文字保持对比度 */
-[data-theme="light"] .toolbox-card-tag-active {
-  background: var(--selection-bg) !important;
-  border-color: var(--selection-border) !important;
-  color: var(--selection-text) !important;
 }
 
 [data-theme="light"] .toolbox-active-tag-chip {
