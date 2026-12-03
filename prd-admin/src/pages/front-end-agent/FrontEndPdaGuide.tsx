@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { BookOpen, ChevronRight, Clipboard, ExternalLink, PackageCheck, Search, Smartphone, Terminal, X } from 'lucide-react';
+import { BookOpen, Clipboard, ExternalLink, PackageCheck, Search, Terminal, X } from 'lucide-react';
 import { toast } from '@/lib/toast';
 
 interface PdaGuideSection {
@@ -123,46 +123,6 @@ function sectionText(section: PdaGuideSection): string {
   return `${section.title}\n${section.summary}\n${section.items.map((item, index) => `${index + 1}. ${item}`).join('\n')}`;
 }
 
-export function FrontEndPdaRailCard({ onOpen }: { onOpen: () => void }) {
-  return (
-    <button
-      type="button"
-      onClick={onOpen}
-      className="fea-rail-card w-full text-left rounded-2xl border border-indigo-400/25 bg-gradient-to-br from-indigo-500/[0.14] to-violet-500/[0.05] p-4 hover:border-indigo-300/40 hover:shadow-[0_8px_32px_rgba(99,102,241,0.16)] relative overflow-hidden"
-    >
-      <div
-        className="absolute -right-6 -top-6 w-24 h-24 rounded-full bg-indigo-400/10 pointer-events-none"
-        aria-hidden
-      />
-      <div className="relative flex items-start justify-between gap-2">
-        <div className="flex items-center gap-2.5 min-w-0">
-          <div className="w-9 h-9 rounded-xl border border-indigo-400/35 bg-indigo-500/20 flex items-center justify-center shrink-0">
-            <Smartphone className="w-4 h-4 text-indigo-100" />
-          </div>
-          <div className="min-w-0">
-            <div className="flex items-center gap-2">
-              <h3 className="text-sm font-semibold text-token-primary">PDA 项目手册</h3>
-              <span className="px-1.5 py-0.5 rounded text-[9px] font-medium border border-indigo-300/30 bg-indigo-400/15 text-[color:var(--accent-fg-violet)]">
-                重点
-              </span>
-            </div>
-            <p className="text-[11px] text-indigo-100/75 mt-0.5">uniapp-pda · 真机调试 · 发布排障</p>
-          </div>
-        </div>
-        <ChevronRight className="w-4 h-4 text-indigo-200/75 shrink-0 mt-1" />
-      </div>
-      <div className="relative mt-3 grid grid-cols-2 gap-1.5">
-        {PDA_LINKS.slice(0, 2).map((link) => (
-          <span key={link.url} className="text-[10px] text-token-muted truncate">
-            {link.label}
-          </span>
-        ))}
-      </div>
-      <p className="relative mt-2 text-[10px] text-indigo-200/75">点击打开完整手册、快捷链接与 AI 排障模板</p>
-    </button>
-  );
-}
-
 export function FrontEndPdaGuideModal({ open, onClose }: { open: boolean; onClose: () => void }) {
   const [query, setQuery] = useState('');
 
@@ -195,22 +155,19 @@ export function FrontEndPdaGuideModal({ open, onClose }: { open: boolean; onClos
 
   const modal = (
     <div
-      className="fea-modal-backdrop fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/65 backdrop-blur-sm"
+      className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/60"
       onClick={onClose}
     >
       <div
         role="dialog"
         aria-modal="true"
         aria-label="PDA 项目手册"
-        className="surface-tone-dark fea-modal-panel w-full max-w-5xl rounded-2xl border border-token-subtle bg-[#0b0d12] shadow-2xl flex flex-col"
+        className="w-full max-w-5xl rounded-2xl border border-token-subtle bg-[var(--panel-solid)] shadow-2xl flex flex-col"
         style={{ height: '90vh', maxHeight: '90vh' }}
         onClick={(e) => e.stopPropagation()}
       >
         <div className="shrink-0 px-5 py-4 border-b border-token-subtle flex items-center justify-between gap-3">
           <div className="min-w-0 flex items-center gap-3">
-            <div className="w-9 h-9 rounded-xl border border-amber-400/25 bg-amber-500/10 flex items-center justify-center">
-              <Smartphone className="w-4 h-4 text-amber-200" />
-            </div>
             <div className="min-w-0">
               <h2 className="text-base font-semibold text-token-primary">PDA 项目手册</h2>
               <p className="text-[11px] text-token-muted">项目说明、开发调试、现场操作、构建发布和 AI 排障模板</p>
@@ -219,7 +176,7 @@ export function FrontEndPdaGuideModal({ open, onClose }: { open: boolean; onClos
           <button
             type="button"
             onClick={onClose}
-            className="fea-btn h-8 w-8 rounded-lg border border-token-subtle bg-token-nested hover-bg-soft inline-flex items-center justify-center text-token-secondary"
+            className="h-8 w-8 rounded-lg bg-token-nested hover-bg-soft inline-flex items-center justify-center text-token-secondary"
             aria-label="关闭"
           >
             <X className="w-4 h-4" />
@@ -233,13 +190,13 @@ export function FrontEndPdaGuideModal({ open, onClose }: { open: boolean; onClos
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="搜：发布 / 激活 / 导出 DB / 离线 / WebView"
-              className="w-full h-9 rounded-xl border border-token-subtle bg-token-nested pl-8 pr-3 text-xs text-token-primary placeholder-token-muted outline-none focus:border-amber-300/35"
+              className="w-full h-9 rounded-xl bg-token-nested pl-8 pr-3 text-xs text-token-primary placeholder-token-muted outline-none focus:border-amber-300/35"
             />
           </div>
           <button
             type="button"
             onClick={() => copyText(RELEASE_CHECKLIST, '已复制 PDA 发布检查清单')}
-            className="fea-btn h-9 shrink-0 rounded-xl border border-token-subtle bg-token-nested px-3 text-xs text-token-secondary hover-bg-soft inline-flex items-center gap-1.5"
+            className="h-9 shrink-0 rounded-xl bg-token-nested px-3 text-xs text-token-secondary hover-bg-soft inline-flex items-center gap-1.5"
           >
             <PackageCheck className="w-3.5 h-3.5" />
             复制发布清单
@@ -247,7 +204,7 @@ export function FrontEndPdaGuideModal({ open, onClose }: { open: boolean; onClos
           <button
             type="button"
             onClick={() => copyText(AI_BUG_PROMPT, '已复制 PDA 排障提示词')}
-            className="fea-btn h-9 shrink-0 rounded-xl border border-token-subtle bg-token-nested px-3 text-xs text-token-secondary hover-bg-soft inline-flex items-center gap-1.5"
+            className="h-9 shrink-0 rounded-xl bg-token-nested px-3 text-xs text-token-secondary hover-bg-soft inline-flex items-center gap-1.5"
           >
             <Terminal className="w-3.5 h-3.5" />
             复制排障提示词
@@ -265,7 +222,7 @@ export function FrontEndPdaGuideModal({ open, onClose }: { open: boolean; onClos
                 href={link.url}
                 target="_blank"
                 rel="noreferrer"
-                className="fea-link rounded-xl border border-token-subtle bg-token-nested px-3 py-2 text-xs text-sky-200/85 hover-bg-soft inline-flex items-center justify-between gap-2"
+                className="rounded-xl bg-token-nested px-3 py-2 text-xs text-token-secondary hover-bg-soft inline-flex items-center justify-between gap-2"
               >
                 <span className="truncate">{link.label}</span>
                 <ExternalLink className="w-3.5 h-3.5 shrink-0" />
@@ -274,17 +231,17 @@ export function FrontEndPdaGuideModal({ open, onClose }: { open: boolean; onClos
           </div>
 
           {filteredSections.length === 0 ? (
-            <div className="rounded-xl border border-token-subtle bg-token-nested px-4 py-5 text-sm text-token-muted">
+            <div className="rounded-xl bg-token-nested px-4 py-5 text-sm text-token-muted">
               没有匹配的 PDA 手册内容。换“发布、激活、离线、扫码、WebView、导出 DB”等关键词试试。
             </div>
           ) : (
             <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
               {filteredSections.map((section) => (
-                <article key={section.key} className="rounded-xl border border-token-subtle bg-token-nested p-4">
+                <article key={section.key} className="rounded-xl bg-token-nested p-4">
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0">
                       <h3 className="text-sm font-medium text-token-primary flex items-center gap-2">
-                        <BookOpen className="w-3.5 h-3.5 text-amber-200/80" />
+                        <BookOpen className="w-3.5 h-3.5 text-token-muted" />
                         {section.title}
                       </h3>
                       <p className="mt-1 text-xs leading-5 text-token-secondary">{section.summary}</p>
@@ -292,7 +249,7 @@ export function FrontEndPdaGuideModal({ open, onClose }: { open: boolean; onClos
                     <button
                       type="button"
                       onClick={() => copyText(sectionText(section), `已复制 ${section.title}`)}
-                      className="fea-btn h-8 shrink-0 rounded-lg border border-token-subtle bg-token-nested px-2.5 text-[11px] text-token-secondary hover-bg-soft inline-flex items-center gap-1.5"
+                      className="h-8 shrink-0 rounded-lg bg-token-nested px-2.5 text-[11px] text-token-secondary hover-bg-soft inline-flex items-center gap-1.5"
                     >
                       <Clipboard className="w-3.5 h-3.5" />
                       复制
@@ -301,7 +258,7 @@ export function FrontEndPdaGuideModal({ open, onClose }: { open: boolean; onClos
                   <ul className="mt-3 space-y-1.5 text-[11px] leading-5 text-token-secondary">
                     {section.items.map((item) => (
                       <li key={item} className="flex gap-2">
-                        <span className="mt-2 h-1 w-1 rounded-full bg-amber-300/60 shrink-0" />
+                        <span className="mt-2 h-1 w-1 rounded-full bg-token-muted shrink-0" />
                         <span>{item}</span>
                       </li>
                     ))}

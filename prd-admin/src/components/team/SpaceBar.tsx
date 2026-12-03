@@ -1,3 +1,4 @@
+import { useShallow } from 'zustand/react/shallow';
 import { useEffect, useState } from 'react';
 import { ChevronDown, Plus, Settings, User, UserPlus, Users, X } from 'lucide-react';
 import { useTeamStore } from '@/stores/teamStore';
@@ -50,7 +51,7 @@ export function SpaceBar({
   current: Space;
   onChange: (s: Space) => void;
 }) {
-  const { teams, loadTeams, renameTeamLocal } = useTeamStore();
+  const { teams, loadTeams, renameTeamLocal } = useTeamStore(useShallow((s) => ({ teams: s.teams, loadTeams: s.loadTeams, renameTeamLocal: s.renameTeamLocal })));
   // 行内新建/加入：单输入框，输名称回车创建，粘贴 INV- 邀请码回车加入（无浮层，零布局跳动）
   const [adding, setAdding] = useState(false);
   const [addValue, setAddValue] = useState('');
@@ -242,7 +243,7 @@ export function TeamSwitcher({
   /** 当前团队里我的网页托管角色，深色小徽章；个人空间不显示 */
   roleLabel?: string | null;
 }) {
-  const { teams, loadTeams } = useTeamStore();
+  const { teams, loadTeams } = useTeamStore(useShallow((s) => ({ teams: s.teams, loadTeams: s.loadTeams })));
   const [open, setOpen] = useState(false);
   const [members, setMembers] = useState<TeamMember[]>([]);
   const [managerOpen, setManagerOpen] = useState(false);
@@ -365,7 +366,7 @@ export function TeamSpaceHeader({
   teamId: string;
   myWebHostingRole: WebHostingRole | null;
 }) {
-  const { teams, loadTeams } = useTeamStore();
+  const { teams, loadTeams } = useTeamStore(useShallow((s) => ({ teams: s.teams, loadTeams: s.loadTeams })));
   const team = teams.find((t) => t.team.id === teamId) ?? null;
   const [members, setMembers] = useState<TeamMember[]>([]);
   const [managerOpen, setManagerOpen] = useState(false);

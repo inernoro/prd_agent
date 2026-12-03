@@ -794,7 +794,7 @@ describe('主题系统契约', () => {
     expect(peerNodes).not.toMatch(/rgba\(255\s*,\s*255\s*,\s*255/);
 
     expect(infraServices).toContain('text-token-primary');
-    expect(infraServices).toContain('className="surface rounded-xl p-5"');
+    expect(infraServices).toContain('<PageHeader');
     expect(infraServices).not.toMatch(/text-white(?:\/\d+)?\b/);
     expect(infraServices).not.toMatch(/rgba\(255\s*,\s*255\s*,\s*255|rgba\(0\s*,\s*0\s*,\s*0/);
 
@@ -803,11 +803,11 @@ describe('主题系统契约', () => {
     expect(emergenceCard).not.toMatch(/color:\s*hsla?\(/);
   });
 
-  it('有意固定暗色的体验页必须显式声明暗色 scope', () => {
+  it('CDS Agent 跟随主题，不再固定暗色', () => {
     const cdsAgent = fs.readFileSync(CDS_AGENT_PATH, 'utf8');
 
-    expect(cdsAgent.match(/surface-tone-dark/g)?.length).toBeGreaterThanOrEqual(2);
-    expect(cdsAgent.match(/data-surface-tone="dark"/g)?.length).toBeGreaterThanOrEqual(2);
+    expect(cdsAgent).not.toContain('surface-tone-dark');
+    expect(cdsAgent).not.toMatch(/text-white(?![\w-])/);
   });
 
   it('局部暗色 scope 不得豁免整份文件的主题风险', () => {
@@ -832,7 +832,7 @@ describe('主题系统契约', () => {
   it('周报海报工作台的普通文字随主题切换，固定暗色仅保留在创建弹窗与媒体内容', () => {
     const weeklyPoster = fs.readFileSync(WEEKLY_POSTER_PATH, 'utf8');
 
-    expect(weeklyPoster).toContain('className={`${rootClass} relative overflow-hidden text-token-primary');
+    expect(weeklyPoster).toContain('className="flex h-full min-h-0 flex-col gap-4 text-token-primary"');
     expect(weeklyPoster).toContain('className="surface-tone-dark fixed inset-0');
     expect(weeklyPoster).toContain("color: 'var(--semantic-success-text)'");
     expect(weeklyPoster).not.toMatch(/text-white\/\d+/);

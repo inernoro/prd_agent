@@ -121,8 +121,8 @@
   border: 1px solid transparent;
 }
 
-/* 卡片里用原子类拼出来的小块同理：底色和描边只要一样。虚线框（拖放、占位）是另一种意思，保留。 */
-[data-surface-tone] .bg-token-nested.border-token-subtle:not(.border-dashed) {
+/* 用原子类拼出来的小块同理：有浅底就不再描边。虚线框（拖放、占位）是另一种意思，保留。 */
+.bg-token-nested:where(.border-token-subtle:not(.border-dashed)) {
   border-color: transparent;
 }
 
@@ -549,6 +549,34 @@
   padding: 0 10px;
   color: var(--text-muted);
   font-size: 12px;
+}
+
+/* 列表行：一行一条，细线分隔，不给每一行套框。 */
+.list-row {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  width: 100%;
+  min-height: 60px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  box-shadow: inset 0 -1px 0 var(--border-faint);
+  text-align: left;
+  transition: background-color 120ms ease;
+}
+
+button.list-row {
+  cursor: pointer;
+}
+
+button.list-row:hover,
+.list-row[data-active='true'] {
+  background: var(--bg-secondary);
+}
+
+button.list-row:focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: -2px;
 }
 
 /* 页头里的查找框、下拉与小按钮：只用一块浅底表示「可以点」，不描边。
@@ -3458,3 +3486,8 @@
   box-shadow: none;
 }
 [data-theme="light"] .skill-glyph .ink [stroke] { stroke-width: 2.2; }
+
+/* 贴底的输入区和提交栏：右下角有常驻的通知按钮，给它让出位置，别盖住发送和提交。 */
+@media (min-width: 768px) {
+  .clear-fab { padding-right: 68px; }
+}

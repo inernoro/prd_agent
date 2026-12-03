@@ -44,8 +44,8 @@ import {
 } from '@/services/real/channelTraceAgent';
 
 const SEVERITY_META: Record<ChannelTraceCaseSeverity, { label: string; cls: string }> = {
-  low: { label: '低', cls: 'bg-sky-500/10 text-sky-300' },
-  medium: { label: '中', cls: 'bg-amber-500/10 text-amber-300' },
+  low: { label: '低', cls: 'bg-sky-500/10 text-[color:var(--accent-fg-blue)]' },
+  medium: { label: '中', cls: 'bg-amber-500/10 text-[color:var(--accent-fg-amber)]' },
   high: { label: '高', cls: 'bg-rose-500/10 text-rose-300' },
 };
 
@@ -309,12 +309,12 @@ export function CasesTab() {
   };
 
   return (
-    <div className="h-full min-h-0 flex">
+    <div className="flex h-full min-h-0 flex-col gap-8 overflow-y-auto lg:flex-row lg:overflow-hidden">
       {/* 左：对话式诊断 */}
-      <div className="flex-1 min-w-0 flex flex-col border-r border-token-subtle">
-        <div className="shrink-0 px-6 pt-4 pb-3 flex items-center gap-2">
+      <div className="flex min-h-[420px] min-w-0 flex-col lg:min-h-0 lg:flex-1">
+        <div className="shrink-0 pb-3 flex items-center gap-2">
           <div className="text-sm font-medium text-token-primary inline-flex items-center gap-1.5">
-            <Stethoscope className="w-4 h-4 text-emerald-400" />
+            <Stethoscope className="w-4 h-4 text-token-muted" />
             线上问题对话式诊断
           </div>
           <div className="ml-auto flex items-center gap-1.5">
@@ -394,13 +394,13 @@ export function CasesTab() {
         </div>
 
         {model?.model && (
-          <div className="shrink-0 px-6 pb-1 text-[11px] text-token-muted font-mono">
+          <div className="shrink-0 pb-1 text-[11px] text-token-muted font-mono">
             ● {model.model}
             {model.platform ? ` · ${model.platform}` : ''}
           </div>
         )}
         {actionMsg && (
-          <div className="shrink-0 px-6 pb-1 text-[11px] text-emerald-300/80">{actionMsg}</div>
+          <div className="shrink-0 pb-1 text-[11px] text-[color:var(--accent-fg-success)]">{actionMsg}</div>
         )}
 
         <div
@@ -420,7 +420,7 @@ export function CasesTab() {
           {messages.map((m, i) =>
             m.role === 'user' ? (
               <div key={i} className="flex justify-end">
-                <div className="min-w-0 max-w-[80%] rounded-xl bg-emerald-500/15 border border-emerald-500/25 px-3.5 py-2 text-sm text-token-primary whitespace-pre-wrap break-words">
+                <div className="min-w-0 max-w-[80%] rounded-xl bg-emerald-500/15 px-3.5 py-2 text-sm text-token-primary whitespace-pre-wrap break-words">
                   {m.content}
                 </div>
               </div>
@@ -455,7 +455,7 @@ export function CasesTab() {
           )}
         </div>
 
-        <div className="shrink-0 px-6 py-3 border-t border-token-subtle">
+        <div className="clear-fab shrink-0 py-3">
           {showPaste && (
             <div className="mb-2">
               <textarea
@@ -483,7 +483,7 @@ export function CasesTab() {
               title="粘贴后台页面 HTML / 文本作为上下文"
               className={`shrink-0 inline-flex items-center gap-1 px-2.5 py-2 rounded-lg border text-sm hover-bg-soft ${
                 showPaste || contextText.trim()
-                  ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-300'
+                  ? 'bg-emerald-500/15 border-emerald-500/30 text-[color:var(--accent-fg-success)]'
                   : 'bg-token-nested border-token-subtle text-token-primary'
               }`}
             >
@@ -492,7 +492,7 @@ export function CasesTab() {
             <button
               onClick={send}
               disabled={isStreaming || !input.trim()}
-              className="shrink-0 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-emerald-500/15 text-[color:var(--accent-fg-success)] border border-emerald-500/30 text-sm hover:bg-emerald-500/25 disabled:opacity-40 disabled:cursor-not-allowed"
+              className="shrink-0 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-emerald-500/15 text-[color:var(--accent-fg-success)] text-sm hover:bg-emerald-500/25 disabled:opacity-40 disabled:cursor-not-allowed"
             >
               {isStreaming ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
               发送
@@ -502,8 +502,8 @@ export function CasesTab() {
       </div>
 
       {/* 右：案例库管理 */}
-      <div className="w-[360px] shrink-0 flex flex-col">
-        <div className="shrink-0 px-4 pt-5 pb-3 flex items-center gap-2">
+      <div className="flex w-full shrink-0 flex-col lg:w-[360px]">
+        <div className="shrink-0 pb-3 flex items-center gap-2">
           <div className="relative flex-1">
             <Search className="w-3.5 h-3.5 text-token-muted-faint absolute left-2.5 top-1/2 -translate-y-1/2" />
             <input
@@ -548,7 +548,7 @@ export function CasesTab() {
           />
         </div>
         {importMsg && (
-          <div className="shrink-0 px-4 pb-2 text-[11px] text-emerald-300/80 inline-flex items-center gap-1.5">
+          <div className="shrink-0 pb-2 text-[11px] text-[color:var(--accent-fg-success)] inline-flex items-center gap-1.5">
             {importStream.isStreaming && <Loader2 className="w-3 h-3 animate-spin" />}
             {importMsg}
           </div>
@@ -753,7 +753,7 @@ function CaseEditorModal({
         className="w-full max-w-2xl rounded-xl border border-token-subtle bg-token-card flex flex-col"
         style={{ maxHeight: '85vh' }}
       >
-        <div className="shrink-0 flex items-center justify-between px-5 py-3.5 border-b border-token-subtle">
+        <div className="shrink-0 flex items-center justify-between px-5 py-3.5">
           <div className="text-sm font-medium text-token-primary">
             {initial ? '编辑问题案例' : '记录问题案例'}
           </div>
@@ -822,7 +822,7 @@ function CaseEditorModal({
           </div>
           {error && <div className="text-xs text-rose-400">{error}</div>}
         </div>
-        <div className="shrink-0 flex justify-end gap-2 px-5 py-3.5 border-t border-token-subtle">
+        <div className="shrink-0 flex justify-end gap-2 px-5 py-3.5">
           <button
             onClick={onClose}
             className="px-3.5 py-1.5 rounded-lg text-sm text-token-secondary hover-bg-soft"
@@ -832,7 +832,7 @@ function CaseEditorModal({
           <button
             onClick={save}
             disabled={saving}
-            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-emerald-500/15 text-[color:var(--accent-fg-success)] border border-emerald-500/30 text-sm hover:bg-emerald-500/25 disabled:opacity-40"
+            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-emerald-500/15 text-[color:var(--accent-fg-success)] text-sm hover:bg-emerald-500/25 disabled:opacity-40"
           >
             {saving && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
             保存

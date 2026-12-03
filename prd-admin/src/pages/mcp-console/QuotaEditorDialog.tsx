@@ -217,8 +217,8 @@ export function QuotaEditorDialog({
                     onChange={(e) => setFixedModel(e.target.value)}
                     className="h-9 rounded-[9px] px-2.5 text-[12px]"
                     style={{
-                      background: 'var(--bg-input)',
-                      border: '1px solid var(--border-subtle)',
+                      background: 'var(--bg-secondary)',
+                      border: '1px solid transparent',
                       color: 'var(--text-primary)',
                     }}
                   >
@@ -286,8 +286,8 @@ function QuotaField({
         onChange={(e) => onChange(e.target.value.replace(/[^0-9]/g, ''))}
         className="h-8 w-[92px] rounded-[9px] px-2.5 text-right text-[13px] tabular-nums"
         style={{
-          background: 'var(--bg-input)',
-          border: '1px solid var(--border-subtle)',
+          background: 'var(--bg-secondary)',
+          border: '1px solid transparent',
           color: 'var(--text-primary)',
         }}
       />

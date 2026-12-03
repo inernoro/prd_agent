@@ -27,7 +27,6 @@ export interface ConfigCardProps<T extends IConfigCardItem> {
   // 状态
   isActive?: boolean;
   saving?: boolean;
-  glow?: boolean;
 
   // 头部
   headerIcon?: React.ReactNode;
@@ -68,7 +67,6 @@ export function ConfigCard<T extends IConfigCardItem>({
   item,
   isActive = false,
   saving = false,
-  glow = false,
   headerIcon,
   headerBadges,
   headerActions,
@@ -89,7 +87,7 @@ export function ConfigCard<T extends IConfigCardItem>({
   const showImage = contentLayout !== 'text-only' && renderImage;
 
   return (
-    <GlassCard glow={glow} className="p-0 overflow-hidden">
+    <GlassCard className="p-0 overflow-hidden">
       <div className="flex flex-col">
         {/* 头部 */}
         <div className="p-2 pb-1 flex-shrink-0">

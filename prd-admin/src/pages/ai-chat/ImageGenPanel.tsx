@@ -414,7 +414,7 @@ export default function ImageGenPanel() {
 
   return (
     <div className="h-full min-h-0 flex flex-col gap-4">
-      <GlassCard animated glow className="flex-1 min-h-0 overflow-hidden">
+      <GlassCard className="flex-1 min-h-0 overflow-hidden">
         <div className="h-full min-h-0 flex flex-col">
           <div className="text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>
             结果预览
@@ -437,7 +437,7 @@ export default function ImageGenPanel() {
                     <div
                       key={it.key}
                       className="rounded-[16px] p-3"
-                      style={{ border: '1px solid var(--border-subtle)', background: 'var(--nested-block-bg)' }}
+                      style={{ border: '1px solid transparent', background: 'var(--nested-block-bg)' }}
                     >
                       <div className="text-xs mb-2" style={{ color: 'var(--text-muted)' }}>
                         {it.status === 'error' ? '失败' : it.status === 'done' ? '完成' : it.status === 'running' ? '生成中' : '等待'}
@@ -501,7 +501,7 @@ export default function ImageGenPanel() {
                             <div
                               className="absolute left-2 bottom-2 h-8 w-8 rounded-[10px] inline-flex items-center justify-center pointer-events-none"
                               style={{
-                                border: '1px solid var(--border-subtle)',
+                                border: '1px solid transparent',
                                 background: 'var(--nested-block-bg)',
                                 color: 'var(--text-secondary)',
                               }}
@@ -574,7 +574,7 @@ export default function ImageGenPanel() {
                           </div>
                         </div>
                       ) : (
-                        <div className="h-[180px] rounded-[12px] flex items-center justify-center" style={{ background: 'var(--nested-block-bg)', border: '1px solid var(--border-subtle)' }}>
+                        <div className="h-[180px] rounded-[12px] flex items-center justify-center" style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}>
                           <span className="text-xs" style={{ color: 'var(--text-muted)' }}>
                             {it.status === 'error' ? (it.errorMessage || '生图失败') : '暂无内容'}
                           </span>
@@ -593,7 +593,7 @@ export default function ImageGenPanel() {
         </div>
       </GlassCard>
 
-      <GlassCard animated glow>
+      <GlassCard>
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
             <div className="text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>
@@ -624,7 +624,7 @@ export default function ImageGenPanel() {
           value={prompt}
           onChange={(e) => setPrompt(e.target.value)}
           className="mt-4 w-full min-h-[120px] rounded-[16px] px-4 py-3 text-sm outline-none"
-          style={{ background: 'var(--nested-block-bg)', border: '1px solid var(--border-subtle)', color: 'var(--text-primary)' }}
+          style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent', color: 'var(--text-primary)' }}
           placeholder="输入生图提示词（也用于批量 plan）"
         />
 
@@ -652,7 +652,7 @@ export default function ImageGenPanel() {
         ) : null}
 
         {planResult ? (
-          <div className="mt-4 rounded-[16px] p-3" style={{ border: '1px solid var(--border-subtle)', background: 'var(--nested-block-bg)' }}>
+          <div className="mt-4 rounded-[16px] p-3" style={{ border: '1px solid transparent', background: 'var(--nested-block-bg)' }}>
             <div className="text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>
               批量计划：{planResult.total} 张（{planResult.items?.length ?? 0} 项）
             </div>
@@ -667,7 +667,7 @@ export default function ImageGenPanel() {
         ) : null}
 
         {batchRunning || batchLog ? (
-          <div className="mt-4 rounded-[16px] p-3" style={{ border: '1px solid var(--border-subtle)', background: 'var(--nested-block-bg)' }}>
+          <div className="mt-4 rounded-[16px] p-3" style={{ border: '1px solid transparent', background: 'var(--nested-block-bg)' }}>
             <div className="flex items-center justify-between gap-3">
               <div className="text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>
                 批量进度

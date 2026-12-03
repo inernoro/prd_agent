@@ -104,9 +104,9 @@ export default function McpConsolePage() {
 
   return <div className="mcp-console flex min-h-full flex-col lg:h-full lg:min-h-0">
     <header className="mcp-header">
-      <h1 className="shrink-0 whitespace-nowrap"><Plug size={19} aria-hidden />智能体接入台</h1>
+      <h1 className="shrink-0 whitespace-nowrap">智能体接入台</h1>
       <div className="mcp-tabs" role="tablist" aria-label="接入管理视图">{TABS.map(item => <button type="button" role="tab" key={item.key} aria-selected={tab === item.key} onClick={() => item.key === 'calls' ? viewCalls() : setTab(item.key)}>{<item.icon size={13} aria-hidden />}{item.label}{item.key === 'clients' && <span>{activeCount}</span>}</button>)}</div>
-      <div className="mcp-header-actions">
+      <div className="mcp-header-actions toolbar-actions">
         <Button size="sm" aria-label={refreshing ? '正在刷新' : '刷新'} disabled={refreshing} onClick={() => void refresh()}><RefreshCw size={14} aria-hidden className={refreshing ? 'animate-spin' : undefined} /><span className="hidden lg:inline">刷新</span></Button>
         <Button size="sm" aria-label="接入指南" className="mcp-guide-button" onClick={() => setGuideOpen(true)}><BookOpen size={14} aria-hidden />接入指南</Button>
         <Button size="sm" variant="primary" onClick={() => setConnectOpen(true)}><Plus size={14} aria-hidden />接入客户端</Button>

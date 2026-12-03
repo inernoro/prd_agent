@@ -3414,8 +3414,8 @@ export function DocBrowser({
                 placeholder="搜索标题或内容…"
                 className="h-8 w-full rounded-[9px] pl-8 pr-3 text-[11.5px] outline-none transition-colors"
                 style={{
-                  background: 'var(--bg-input)',
-                  border: '1px solid var(--border-faint)',
+                  background: 'var(--bg-secondary)',
+                  border: '1px solid transparent',
                   color: 'var(--text-primary)',
                 }}
               />
@@ -3455,7 +3455,7 @@ export function DocBrowser({
               })}
               <button onClick={() => setSelectedTags(new Set())}
                 className="flex-shrink-0 cursor-pointer rounded-full px-1.5 text-[9.5px]"
-                style={{ height: 18, lineHeight: '18px', color: 'var(--text-muted)', background: 'var(--bg-input)', border: '1px solid var(--border-faint)' }}
+                style={{ height: 18, lineHeight: '18px', color: 'var(--text-muted)', background: 'var(--bg-secondary)', border: '1px solid transparent' }}
                 title="清空标签筛选">
                 清空
               </button>
@@ -3554,7 +3554,7 @@ export function DocBrowser({
                 placeholder="文件夹名称..."
                 autoFocus
                 className="flex-1 h-7 px-2.5 rounded-[8px] text-[11px] outline-none"
-                style={{ background: 'var(--bg-input)', border: '1px solid var(--border-subtle)', color: 'var(--text-primary)' }}
+                style={{ background: 'var(--bg-secondary)', border: '1px solid transparent', color: 'var(--text-primary)' }}
               />
               <button onClick={handleCreateFolder}
                 className="h-7 px-2.5 rounded-[8px] text-[10px] font-semibold cursor-pointer"
@@ -3863,7 +3863,7 @@ export function DocBrowser({
                 <button
                   onClick={() => setMobileDirectoryOpen(true)}
                   className={`${TOOLBAR_ICON_BTN_MOBILE} hover:opacity-80`}
-                  style={{ background: 'var(--bg-input)', border: '1px solid var(--border-faint)', color: 'var(--text-secondary)' }}
+                  style={{ background: 'var(--bg-secondary)', border: '1px solid transparent', color: 'var(--text-secondary)' }}
                   aria-label="打开目录"
                   title="打开目录"
                 >
@@ -4229,8 +4229,8 @@ export function DocBrowser({
                       spellCheck={false}
                       className="w-full h-full min-h-[400px] resize-none outline-none text-[13px] font-mono leading-relaxed"
                       style={{
-                        background: 'var(--bg-input)',
-                        border: '1px solid var(--border-subtle)',
+                        background: 'var(--bg-secondary)',
+                        border: '1px solid transparent',
                         borderRadius: '8px',
                         padding: '12px 16px',
                         color: 'var(--text-primary)',

@@ -75,7 +75,7 @@ export function SectionHeader({
     <div className={cn(center && 'text-center', spacingMap[spacing], className)}>
       {/* Badge */}
       {badge && (
-        <div className="inline-flex items-center gap-2 px-4 py-2 mb-6 rounded-full border border-cyan-400/25 bg-cyan-400/[0.06]">
+        <div className="inline-flex items-center gap-2 px-4 py-2 mb-6 rounded-full bg-cyan-400/[0.06]">
           {badgeIcon}
           <span className="text-sm text-cyan-300/80">{badge}</span>
         </div>

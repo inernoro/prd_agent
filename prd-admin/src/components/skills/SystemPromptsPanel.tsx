@@ -260,19 +260,19 @@ export function SystemPromptsPanel() {
   return (
     <div className="flex flex-col gap-4 flex-1 min-h-0">
       {err && (
-        <div className="rounded-[14px] px-4 py-3 text-sm" style={{ border: '1px solid var(--border-default)', background: 'var(--nested-block-bg)', color: 'rgba(255,120,120,0.95)' }}>
+        <div className="rounded-[14px] px-4 py-3 text-sm" style={{ border: '1px solid transparent', background: 'var(--nested-block-bg)', color: 'rgba(255,120,120,0.95)' }}>
           {err}
         </div>
       )}
       {msg && (
-        <div className="rounded-[14px] px-4 py-3 text-sm" style={{ border: '1px solid var(--border-default)', background: 'var(--nested-block-bg)', color: 'rgba(34,197,94,0.95)' }}>
+        <div className="rounded-[14px] px-4 py-3 text-sm" style={{ border: '1px solid transparent', background: 'var(--nested-block-bg)', color: 'rgba(34,197,94,0.95)' }}>
           {msg}
         </div>
       )}
 
       <div className="grid gap-4 flex-1 min-h-0" style={{ gridTemplateColumns: isMobile ? '1fr' : '280px minmax(0, 1fr)' }}>
         {/* Left: Role cards */}
-        <GlassCard animated className="p-4 h-full min-h-0 flex flex-col overflow-hidden" padding="none">
+        <GlassCard className="p-4 h-full min-h-0 flex flex-col overflow-hidden" padding="none">
           <div className="p-4 pb-0">
             <div className="text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>系统指令</div>
             <div className="mt-1 text-[11px]" style={{ color: 'var(--text-muted)' }}>
@@ -322,7 +322,7 @@ export function SystemPromptsPanel() {
         </GlassCard>
 
         {/* Right: Editor */}
-        <GlassCard animated className="p-4 min-h-0 flex flex-col overflow-hidden" padding="none">
+        <GlassCard className="p-4 min-h-0 flex flex-col overflow-hidden" padding="none">
           <div className="p-4 pb-0">
             <div className="flex items-start justify-between gap-3">
               <div>
@@ -399,8 +399,8 @@ export function SystemPromptsPanel() {
                     disabled={loading || saving || !settings}
                     className="flex-1 min-h-0 w-full rounded-[14px] px-3 py-2.5 text-[13px] outline-none resize-none"
                     style={{
-                      border: '1px solid var(--border-subtle)',
-                      background: 'var(--bg-input)',
+                      border: '1px solid transparent',
+                      background: 'var(--bg-secondary)',
                       color: 'var(--text-primary)',
                       lineHeight: 1.6,
                     }}
@@ -417,7 +417,7 @@ export function SystemPromptsPanel() {
                 disabled={loading || saving || !settings}
                 className="h-full w-full rounded-[14px] px-3 py-3 text-sm outline-none resize-none"
                 style={{
-                  border: '1px solid var(--border-subtle)',
+                  border: '1px solid transparent',
                   background: 'var(--nested-block-bg)',
                   color: 'var(--text-primary)',
                   lineHeight: 1.6,

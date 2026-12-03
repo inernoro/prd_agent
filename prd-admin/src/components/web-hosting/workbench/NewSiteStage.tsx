@@ -575,7 +575,7 @@ export default function NewSiteStage({
               onChange={(event) => setNotesDraft(event.target.value)}
               placeholder="例如：9 月 23 日客户沟通纪要……"
               className="min-h-0 flex-1 resize-none rounded-xl p-3 text-base leading-relaxed text-token-primary outline-none sm:text-[13px]"
-              style={{ background: 'var(--bg-input)', border: '1px solid var(--border-default)' }}
+              style={{ background: 'var(--bg-secondary)', border: '1px solid transparent' }}
             />
           </div>
         </ComposerSheet>

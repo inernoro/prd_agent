@@ -1,3 +1,4 @@
+import { useShallow } from 'zustand/react/shallow';
 import { Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
   LayoutDashboard,
@@ -287,7 +288,7 @@ export default function AppShell() {
     defaultNavHidden,
     loaded: navOrderLoaded,
     loadFromServer: loadNavOrder,
-  } = useNavOrderStore();
+  } = useNavOrderStore(useShallow((s) => ({ navOrder: s.navOrder, navHidden: s.navHidden, defaultNavOrder: s.defaultNavOrder, defaultNavHidden: s.defaultNavHidden, loaded: s.loaded, loadFromServer: s.loadFromServer })));
   // 判断用户是否有自定义导航顺序（只看 navOrder，不看 navHidden）
   // 这样当用户只有隐藏项但没有自定义顺序时，仍然使用管理员默认顺序
   const hasCustomNavOrder = navOrder.length > 0;
@@ -1591,7 +1592,7 @@ export default function AppShell() {
                       <button
                         type="button"
                         className="h-10 w-10 shrink-0 cursor-pointer overflow-hidden rounded-full outline-none transition-opacity hover:opacity-85 focus-visible:ring-2 focus-visible:ring-[var(--border-focus)]"
-                        style={{ background: 'var(--nested-block-bg)', border: '1px solid var(--border-subtle)' }}
+                        style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}
                         aria-label="修改我的头像"
                         title="点头像即可修改头像"
                       >
@@ -1986,7 +1987,7 @@ export default function AppShell() {
                                         className="inline-flex items-center gap-1.5 text-[11px] px-2.5 py-1 rounded-[6px] transition-colors hover-bg-soft cursor-pointer no-underline"
                                         style={{
                                           background: 'var(--nested-block-bg)',
-                                          border: '1px solid var(--border-subtle)',
+                                          border: '1px solid transparent',
                                           color: 'var(--accent-gold)',
                                         }}
                                       >

@@ -225,8 +225,8 @@ export function ConnectAgentDialog({
                   onChange={(e) => setClientName(e.target.value)}
                   className="h-[38px] rounded-[10px] px-3 text-[13.5px]"
                   style={{
-                    background: 'var(--bg-sunken)',
-                    border: '1px solid var(--border-subtle)',
+                    background: 'var(--bg-secondary)',
+                    border: '1px solid transparent',
                     color: 'var(--text-primary)',
                   }}
                 />
@@ -475,7 +475,7 @@ function ScopeDisclosure({
   return (
     <div
       className="flex flex-col gap-2.5 rounded-[12px] px-3.5 py-3"
-      style={{ background: 'var(--bg-nested)', border: '1px solid var(--border-faint)' }}
+      style={{ background: 'var(--bg-nested)', border: '1px solid transparent' }}
     >
       <div className="flex items-center gap-2">
         <span className="flex-1 text-[12px] font-semibold" style={{ color: 'var(--text-primary)' }}>
@@ -487,8 +487,8 @@ function ScopeDisclosure({
           aria-expanded={open}
           className="flex h-7 items-center gap-1.5 rounded-[8px] pl-2.5 pr-2 text-[12px] font-medium"
           style={{
-            background: 'var(--bg-sunken)',
-            border: '1px solid var(--border-subtle)',
+            background: 'var(--bg-secondary)',
+            border: '1px solid transparent',
             color: 'var(--text-secondary)',
           }}
         >

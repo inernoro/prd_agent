@@ -728,7 +728,7 @@ export default function LiteraryAgentWorkspaceListPage() {
       {isMobile && <div className="shrink-0">{viewModeToggle}</div>}
 
       {error && (
-        <GlassCard animated glow className="py-2 px-3">
+        <GlassCard className="py-2 px-3">
           <div className="text-[12px]" style={{ color: 'rgba(255,120,120,0.95)' }}>{error}</div>
         </GlassCard>
       )}
@@ -752,7 +752,7 @@ export default function LiteraryAgentWorkspaceListPage() {
             ))}
           </div>
         ) : items.length === 0 ? (
-          <GlassCard animated glow className="py-6 px-3">
+          <GlassCard className="py-6 px-3">
             <div data-tour-id="literary-empty" className="text-center">
               <FileText size={36} className="mx-auto mb-2" style={{ color: 'var(--text-muted)', opacity: 0.5 }} />
               <div className="text-[12px]" style={{ color: 'var(--text-muted)' }}>

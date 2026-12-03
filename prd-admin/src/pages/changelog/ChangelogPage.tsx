@@ -1,3 +1,4 @@
+import { Button } from '@/components/design/Button';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { RefObject } from 'react';
 import { Link } from 'react-router-dom';
@@ -1208,6 +1209,19 @@ export default function ChangelogPage() {
                 <span className="absolute top-0 right-0 h-1.5 w-1.5 rounded-full bg-emerald-400" aria-hidden />
               )}
             </button>
+          ) : activeTab === 'update_center' ? (
+            <span data-tour-id="changelog-status" className="flex items-center gap-3">
+              <span
+                className="inline-flex items-center gap-1.5 text-[12px] text-token-muted"
+                title={`每 ${refreshIntervalHours} 小时自动刷新${liveConnected ? '，有更新会自动推送到本页' : ''}`}
+              >
+                {liveConnected && <span aria-hidden className="h-1.5 w-1.5 rounded-full" style={{ background: 'var(--accent-fg-success)' }} />}
+                {justUpdatedAt != null ? '刚刚更新' : fetchedAtRelative ? `更新于 ${fetchedAtRelative}` : ''}
+              </span>
+              <Button size="sm" onClick={handleRefresh} disabled={anyLoading}>
+                {anyLoading ? <MapSpinner size={14} /> : <RefreshCw size={14} />}刷新
+              </Button>
+            </span>
           ) : undefined
         }
       />
@@ -1219,86 +1233,7 @@ export default function ChangelogPage() {
         style={{ overscrollBehavior: 'contain' }}>
       {/* ── Header（桌面专属；手机端状态/刷新已并入 TabBar，类型筛选并入更新记录控制条） ── */}
       {!isMobile && (
-      <header
-        style={glassPanel}
-        className={`${isMobile ? 'rounded-[16px] px-2 py-2 gap-2' : 'rounded-2xl px-6 py-5 gap-3'} flex flex-col`}
-      >
-        <div className={`${isMobile ? 'hidden' : 'flex'} items-start justify-between gap-3 min-w-0`}>
-          <div className="flex items-center gap-3 min-w-0">
-            {!isMobile && <div
-              className="h-11 w-11 rounded-xl flex items-center justify-center"
-              style={{
-                background: 'linear-gradient(135deg, rgba(251, 191, 36, 0.18), rgba(168, 85, 247, 0.18))',
-                border: '1px solid rgba(251, 191, 36, 0.32)',
-              }}
-            >
-              <Sparkles size={22} style={{ color: 'var(--accent-gold, #fbbf24)' }} />
-            </div>}
-            <div className="min-w-0">
-              <h1 className={`${isMobile ? 'text-base truncate' : 'text-xl'} font-semibold text-token-primary`}>
-                更新中心
-              </h1>
-              {!isMobile && <p className="text-[12px] mt-0.5 text-token-muted">
-                代码级周报 · 数据来自仓库 changelogs/ 与 CHANGELOG.md，每个 PR 都会更新
-              </p>}
-              <div className={`${isMobile ? 'flex-nowrap overflow-hidden' : 'flex-wrap'} flex items-center gap-2 mt-1.5 text-[10px] min-w-0`}>
-                {sourceLabel && (
-                  <span
-                    className="px-1.5 py-0.5 rounded font-mono"
-                    style={{
-                      background: `${sourceLabel.color}14`,
-                      color: sourceLabel.color,
-                      border: `1px solid ${sourceLabel.color}33`,
-                    }}
-                  >
-                    {sourceLabel.text}
-                  </span>
-                )}
-                {!isMobile && fetchedAtRelative && (
-                  <span className="text-token-muted" title={fetchedAt ? new Date(fetchedAt).toLocaleString() : undefined}>
-                    更新于 {fetchedAtRelative}
-                  </span>
-                )}
-                {/* 更新规则：终身缓存 + 固定周期自动刷新（红框区诉求） */}
-                {!isMobile && <span
-                  className="px-1.5 py-0.5 rounded inline-flex items-center gap-1 bg-token-nested text-token-muted border border-token-nested"
-                  title="数据终身缓存在服务器，打开即读存量、绝不空白；服务器每隔固定周期自动刷新，有更新自动推送到本页，无需手动刷新。"
-                >
-                  <RefreshCw size={9} />
-                  每 {refreshIntervalHours} 小时自动刷新 · 终身缓存
-                </span>}
-                {/* 实时连接状态：连上后有更新会自动 push 过来 */}
-                {liveConnected && (
-                  <span
-                    className="px-1.5 py-0.5 rounded inline-flex items-center gap-1"
-                    style={{
-                      background: 'var(--semantic-success-soft)',
-                      color: 'var(--semantic-success-text)',
-                      border: '1px solid var(--semantic-success-border)',
-                    }}
-                    title="已与服务器建立实时连接，有更新会自动推送到本页"
-                  >
-                    <span
-                      style={{ width: 6, height: 6, borderRadius: '50%', background: '#22c55e', display: 'inline-block' }}
-                    />
-                    {justUpdatedAt != null ? '已更新' : '实时同步'}
-                  </span>
-                )}
-              </div>
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={handleRefresh}
-            disabled={loadingReleases || loadingCurrent || loadingGitHubLogs || loadingGitHubPendingReview || loadingGitHubHotfixes}
-            className="h-9 px-3 rounded-lg inline-flex items-center gap-1.5 text-[12px] transition-colors disabled:opacity-50 border border-token-nested text-token-secondary bg-token-nested"
-            title="刷新（绕过服务端缓存并重新拉取）"
-          >
-            {(loadingReleases || loadingCurrent || loadingGitHubLogs || loadingGitHubPendingReview || loadingGitHubHotfixes) ? <MapSpinner size={14} /> : <RefreshCw size={14} />}
-            {!isMobile && <span>刷新</span>}
-          </button>
-        </div>
-
+      <header className="flex flex-col gap-3">
         {/* 筛选器 */}
         {availableTypes.length > 0 && (
           <div data-tour-id="changelog-filter" className="flex flex-wrap items-center gap-2 pt-1">
@@ -1488,7 +1423,7 @@ export default function ChangelogPage() {
               style={{
                 color: 'var(--text-secondary)',
                 background: 'var(--nested-block-bg)',
-                border: '1px solid var(--nested-block-border)',
+                border: '1px solid transparent',
                 fontVariantNumeric: 'tabular-nums',
               }}
               title={`${activeSummaryLabel}总数量`}
@@ -1564,7 +1499,7 @@ export default function ChangelogPage() {
                   className="inline-flex items-center gap-2 px-2.5 py-1 rounded-full text-[11px] font-semibold mb-2"
                   style={{
                     background: 'var(--nested-block-bg)',
-                    border: '1px solid var(--nested-block-border)',
+                    border: '1px solid transparent',
                     color: 'var(--selection-text)',
                   }}
                 >
@@ -1687,7 +1622,7 @@ export default function ChangelogPage() {
                           className="inline-flex items-center gap-2 px-2.5 py-1 rounded-md"
                           style={{
                             background: 'var(--nested-block-bg)',
-                            border: '1px solid var(--nested-block-border)',
+                            border: '1px solid transparent',
                             color: 'var(--text-secondary)',
                             fontSize: '13px',
                             fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
@@ -2195,7 +2130,7 @@ function EntryRow({ entry, newCutoff }: { entry: FlatEntry; newCutoff: number | 
         style={{
           color: 'var(--text-secondary)',
           background: 'var(--nested-block-bg)',
-          border: '1px solid var(--nested-block-border)',
+          border: '1px solid transparent',
           fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
           fontWeight: 500,
         }}
@@ -2467,7 +2402,7 @@ function GitHubPendingReviewRow({ item, index }: { item: GitHubPendingReviewEntr
       className="surface-row rounded-lg px-3.5 py-3 flex items-center gap-3"
       style={{
         background: 'var(--nested-block-bg)',
-        border: '1px solid var(--nested-block-border)',
+        border: '1px solid transparent',
         textDecoration: 'none',
       }}
       title={`${item.headBranch} -> ${item.baseBranch}`}

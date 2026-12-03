@@ -412,7 +412,7 @@ export function FilePreview({ entry, preview, transcriptNoteMd, onSaveTranscript
         {liveTranscript ? (
           <section
             className="rounded-[14px] p-4"
-            style={{ background: 'var(--bg-nested)', border: '1px solid var(--border-faint)' }}>
+            style={{ background: 'var(--bg-nested)', border: '1px solid transparent' }}>
             <p className="mb-3 text-[12px] font-semibold text-token-secondary">实时原文</p>
             <MarkdownViewer content={liveTranscript} />
           </section>
@@ -762,7 +762,7 @@ function GithubDirectorySyncStatus({ entry }: { entry: DocBrowserEntry }) {
         <div>
           <button onClick={() => void retry()} disabled={busy || syncing}
             className="h-7 px-3 rounded-[8px] text-[11.5px] font-semibold flex items-center gap-1.5 cursor-pointer transition-colors"
-            style={{ background: 'var(--bg-nested)', border: '1px solid var(--border-subtle)', color: 'var(--text-primary)' }}>
+            style={{ background: 'var(--bg-nested)', border: '1px solid transparent', color: 'var(--text-primary)' }}>
             {busy ? <MapSpinner size={11} /> : <RefreshCw size={11} />}
             {syncing ? '同步中…' : '重试同步'}
           </button>
@@ -840,7 +840,7 @@ function AudioDocumentPreview({ src, noteMd, styleKey, onSaveNote, onAskRecordin
       {tab === 'organized' && summary && !fillHeight ? (
         <>
           <AudioWavePlayer src={src} />
-          <section className="w-full max-w-[760px] rounded-[14px] p-4" style={{ background: 'var(--bg-nested)', border: '1px solid var(--border-faint)' }}>
+          <section className="w-full max-w-[760px] rounded-[14px] p-4" style={{ background: 'var(--bg-nested)', border: '1px solid transparent' }}>
             <MarkdownViewer content={summary} />
           </section>
         </>

@@ -165,7 +165,7 @@ export function BacklinksPanel({ entryId, onLoaded, onJumpToEntry }: Props) {
         */}
         <span style={{ lineHeight: 1.7 }}>
           还没有文档引用这篇，也没有指向其他文档的链接。在正文里输入{' '}
-          <code style={{ background: 'var(--bg-nested)', border: '1px solid var(--border-faint)', color: 'var(--text-secondary)', padding: '1px 6px', borderRadius: 3, whiteSpace: 'nowrap' }}>[[标题]]</code>{' '}
+          <code style={{ background: 'var(--bg-nested)', border: '1px solid transparent', color: 'var(--text-secondary)', padding: '1px 6px', borderRadius: 3, whiteSpace: 'nowrap' }}>[[标题]]</code>{' '}
           试试。
         </span>
       </div>
@@ -225,7 +225,7 @@ export function BacklinksPanel({ entryId, onLoaded, onJumpToEntry }: Props) {
                   onClick={() => handleJump(bl.fromEntryId, bl.fromTitle)}
                   style={{
                     background: 'var(--bg-nested)',
-                    border: '1px solid var(--border-faint)',
+                    border: '1px solid transparent',
                     borderRadius: 8,
                     padding: '14px 16px',
                     cursor: 'pointer',

@@ -91,7 +91,7 @@ export function MapAgentSkillPanel({
               value={selectedClient}
               onChange={(event) => { setSelectedClient(event.target.value as ClientKind); setCopied(null); }}
               className="rounded-[6px] px-1.5 py-1 text-[12px]"
-              style={{ background: 'var(--bg-sunken)', color: 'var(--text-primary)', border: '1px solid var(--border-subtle)' }}
+              style={{ background: 'var(--bg-secondary)', color: 'var(--text-primary)', border: '1px solid transparent' }}
             >
               {Object.entries(CLIENT_REGISTRY).map(([key, item]) => <option key={key} value={key}>{item.label}</option>)}
             </select>
@@ -139,7 +139,7 @@ export function MapAgentSkillPanel({
                 type="button"
                 onClick={() => void copyAction(action)}
                 className="inline-flex h-8 items-center gap-1.5 rounded-[7px] px-2.5 text-[11.5px] font-medium"
-                style={{ background: 'var(--bg-sunken)', border: '1px solid var(--border-subtle)', color: 'var(--text-secondary)' }}
+                style={{ background: 'var(--bg-secondary)', border: '1px solid transparent', color: 'var(--text-secondary)' }}
               ><Copy size={12} aria-hidden />{copied === `${client}:${action}` ? `${label}已复制` : label}</button>
             ))}
           </div>

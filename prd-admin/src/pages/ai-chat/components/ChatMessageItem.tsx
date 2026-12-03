@@ -144,7 +144,7 @@ function MessageMetadataInline({
           className="inline-flex items-center gap-1 px-1.5 rounded-full shrink-0"
           style={{
             height: 22,
-            border: '1px solid var(--border-subtle)',
+            border: '1px solid transparent',
             background: 'var(--nested-block-bg)',
             color: 'var(--text-secondary)',
             fontSize: 10,
@@ -300,7 +300,7 @@ export const ChatMessageItem = memo(function ChatMessageItem({
                 type="button"
                 className="shrink-0 px-2 py-0.5 rounded text-[10px] font-medium transition-colors hover-bg-soft"
                 style={{
-                  border: '1px solid var(--border-subtle)',
+                  border: '1px solid transparent',
                   background: 'var(--nested-block-bg)',
                   color: 'var(--text-secondary)',
                 }}
@@ -399,7 +399,7 @@ export const ChatMessageItem = memo(function ChatMessageItem({
                 type="button"
                 className="shrink-0 px-2 py-0.5 text-[10px] rounded-md transition-all hover:brightness-110"
                 style={{
-                  border: '1px solid var(--border-subtle)',
+                  border: '1px solid transparent',
                   background: 'var(--nested-block-bg)',
                   color: 'var(--text-secondary)',
                 }}

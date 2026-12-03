@@ -65,7 +65,7 @@ export function AccountSettings() {
 
   return (
     <div className="h-full min-h-0 overflow-y-auto pr-1">
-      <GlassCard animated glow accentHue={210} className="mb-5">
+      <GlassCard className="mb-5">
         <div className="flex items-center gap-3 mb-4">
           <div
             className="surface-action-accent flex h-8 w-8 items-center justify-center rounded-[10px]"
@@ -186,7 +186,7 @@ function PasswordCard() {
   };
 
   return (
-    <GlassCard animated glow accentHue={150} className="mb-5">
+    <GlassCard className="mb-5">
       <div className="flex items-center gap-3 mb-4">
         <div className="surface-action-accent flex h-8 w-8 items-center justify-center rounded-[10px]">
           <KeyRound size={16} />

@@ -1,3 +1,4 @@
+import { useShallow } from 'zustand/react/shallow';
 import { useState, useEffect } from 'react';
 import { Plus, Pencil, Trash2, Users, UserPlus } from 'lucide-react';
 import { GlassCard } from '@/components/design/GlassCard';
@@ -24,7 +25,7 @@ const roleLabels: Record<string, string> = {
 };
 
 export function TeamManager() {
-  const { teams, users, currentTeam, currentTeamMembers, loadTeams, loadTeamDetail, loadUsers } = useReportAgentStore();
+  const { teams, users, currentTeam, currentTeamMembers, loadTeams, loadTeamDetail, loadUsers } = useReportAgentStore(useShallow((s) => ({ teams: s.teams, users: s.users, currentTeam: s.currentTeam, currentTeamMembers: s.currentTeamMembers, loadTeams: s.loadTeams, loadTeamDetail: s.loadTeamDetail, loadUsers: s.loadUsers })));
   const [showTeamDialog, setShowTeamDialog] = useState(false);
   const [showMemberDialog, setShowMemberDialog] = useState(false);
   const [editingTeamId, setEditingTeamId] = useState<string | null>(null);

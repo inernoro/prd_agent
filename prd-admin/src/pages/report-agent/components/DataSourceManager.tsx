@@ -1,3 +1,4 @@
+import { useShallow } from 'zustand/react/shallow';
 import { useState, useEffect, useCallback } from 'react';
 import { Plus, Pencil, Trash2, RefreshCw, CheckCircle, XCircle, GitBranch } from 'lucide-react';
 import { MapSpinner } from '@/components/ui/VideoLoader';
@@ -23,7 +24,7 @@ interface UserMappingEntry {
 }
 
 export function DataSourceManager() {
-  const { teams, users, loadUsers } = useReportAgentStore();
+  const { teams, users, loadUsers } = useReportAgentStore(useShallow((s) => ({ teams: s.teams, users: s.users, loadUsers: s.loadUsers })));
   const [dataSources, setDataSources] = useState<ReportDataSource[]>([]);
   const [loading, setLoading] = useState(true);
   const [showDialog, setShowDialog] = useState(false);

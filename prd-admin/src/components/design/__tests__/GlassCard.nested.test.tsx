@@ -20,7 +20,7 @@ describe('嵌套的 GlassCard 只留一块浅底', () => {
   afterEach(() => { act(() => root.unmount()); host.remove(); });
 
   it('外层有边，里层没有边也没有投影', () => {
-    act(() => root.render(<GlassCard className="outer"><GlassCard className="inner" glow variant="gold">内容</GlassCard></GlassCard>));
+    act(() => root.render(<GlassCard className="outer"><GlassCard className="inner" variant="subtle">内容</GlassCard></GlassCard>));
     const outer = host.querySelector<HTMLElement>('.outer')!;
     const inner = host.querySelector<HTMLElement>('.inner')!;
     expect(outer.getAttribute('style')).toContain('var(--glass-border');

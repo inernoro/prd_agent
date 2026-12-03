@@ -1,3 +1,5 @@
+import { Button } from '@/components/design/Button';
+import { PageHeader } from '@/components/design/PageHeader';
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import {
@@ -645,9 +647,9 @@ export function PptRuntimeLivePreview({
   return (
     <div
       data-testid="runtime-live-preview"
-      className="mt-3 overflow-hidden rounded-lg border border-purple-300/20 bg-black/20"
+      className="mt-3 overflow-hidden rounded-lg border border-[color:var(--border-focus)] bg-black/20"
     >
-      <div className="flex items-center justify-between gap-2 border-b border-purple-300/15 px-3 py-2 text-[10px] text-purple-100/85">
+      <div className="flex items-center justify-between gap-2 border-b border-[color:var(--border-focus)] px-3 py-2 text-[10px] text-[color:var(--accent-primary)]">
         <span>设计中初稿{pageNumber > 0 ? ` · 第 ${pageNumber} 页` : ''}</span>
         <span className="shrink-0">尚未通过检查 · 只读</span>
       </div>
@@ -1433,7 +1435,7 @@ function OutlineBubble({ msg, onConfirm, onAdjust, disabled }: OutlineBubbleProp
             value={adjustText}
             onChange={(e) => setAdjustText(e.target.value)}
             placeholder="调整说明，如：把第3页改成竞品分析"
-            className="flex-1 text-xs bg-token-nested text-[var(--text-primary)] placeholder-[var(--text-tertiary)] border border-token-subtle rounded-md px-2 py-1.5 outline-none focus:border-purple-500/40"
+            className="flex-1 text-xs bg-token-nested text-[var(--text-primary)] placeholder-[var(--text-tertiary)] border border-token-subtle rounded-md px-2 py-1.5 outline-none focus:border-[color:var(--border-focus)]"
             onKeyDown={(e) => {
               if (e.key === 'Enter' && adjustText.trim()) {
                 onAdjust(msg, adjustText.trim());
@@ -1462,7 +1464,7 @@ function OutlineBubble({ msg, onConfirm, onAdjust, disabled }: OutlineBubbleProp
         <button
           onClick={() => onConfirm(msg)}
           disabled={disabled}
-          className="flex items-center gap-1 px-3 py-1.5 rounded-md text-xs font-semibold bg-purple-500/20 text-[color:var(--accent-fg-violet)] hover:bg-purple-500/30 border border-purple-500/25 disabled:opacity-40"
+          className="flex items-center gap-1 px-3 py-1.5 rounded-md text-xs font-semibold bg-token-card-hover text-[color:var(--accent-fg-violet)] hover-bg-soft disabled:opacity-40"
         >
           <Check size={11} />
           确认，生成 PPT
@@ -3568,12 +3570,6 @@ function MdToPptSessionPage({ context }: { context: PptSessionContext }) {
     return [...messages].reverse().find((m) => m.role === 'user')?.content?.trim() ?? '';
   }, [messages]);
 
-  const lastAssistantProblem = useMemo(() => {
-    const last = [...messages].reverse().find((m) => m.role === 'assistant');
-    const content = last?.content ?? '';
-    return last?.phase === 'error' || content.includes('退化为') || content.includes('生成失败') || content.includes('异常');
-  }, [messages]);
-
   const handleContinuePolishing = useCallback(async () => {
     if (!repairableRunId || isProcessing || !mountedRef.current) return;
     const sourceRunId = repairableRunId;
@@ -3716,72 +3712,28 @@ function MdToPptSessionPage({ context }: { context: PptSessionContext }) {
   return (
     <div className="flex flex-col h-full min-h-0">
       {/* Header */}
-      <div className="hidden md:flex shrink-0 items-center justify-between px-4 py-2.5 border-b border-token-subtle">
-        <div className="flex items-center gap-2">
-          <div className="w-6 h-6 rounded-md bg-purple-500/15 flex items-center justify-center">
-            <FileText size={13} className="text-purple-400" />
-          </div>
-          <span className="text-sm font-semibold text-[var(--text-primary)]">MD 转 PPT 控制台</span>
-        </div>
-
-        <div className="flex items-center gap-2">
-          {isStreaming && !repairRestartKeyRef.current && (
-            <button
-              onClick={handleAbort}
-              className="flex items-center gap-1 px-2 py-1 rounded-md text-[11px] text-red-400 hover:bg-red-500/10 border border-red-500/20"
-            >
-              <X size={11} />
-              中止
-            </button>
-          )}
-
-          {generatedHtml && !isStreaming && (
+      <div className="hidden shrink-0 pb-3 md:block">
+        <PageHeader
+          title="MD 转 PPT"
+          actions={(
             <>
-              <button
-                onClick={handleRegenerateDeck}
-                disabled={isProcessing}
-                className={[
-                  'flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-semibold border disabled:opacity-50',
-                  lastAssistantProblem
-                    ? 'bg-red-500/15 text-red-200 border-red-400/30 hover:bg-red-500/20'
-                    : 'bg-purple-500/15 text-purple-200 border-purple-400/25 hover:bg-purple-500/20',
-                ].join(' ')}
-              >
-                <RotateCcw size={11} />
-                重新生成
-              </button>
-              <button
-                onClick={() => void handlePublish()}
-                disabled={isPublishing || !canPublish}
-                title={publishDisabledReason}
-                className="flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-medium bg-blue-500/15 text-blue-400 hover:bg-blue-500/20 border border-blue-500/25 disabled:opacity-50"
-              >
-                {isPublishing ? <MapSpinner size={11} /> : <Globe size={11} />}
-                {isPublishing ? '发布中...' : '发布为网页'}
-              </button>
+              {isStreaming && !repairRestartKeyRef.current && (
+                <Button size="sm" variant="danger" onClick={handleAbort}><X size={14} />中止</Button>
+              )}
+              <Button size="sm" onClick={openHistory} disabled={isStreaming} title="查看以前生成的 PPT，载入后继续修改" data-testid="history-button"><History size={14} />历史</Button>
+              <Button size="sm" onClick={handleReset} title="清空当前结果，重新开始"><Plus size={14} />新建</Button>
+              {generatedHtml && !isStreaming && (
+                <>
+                  <Button size="sm" onClick={handleRegenerateDeck} disabled={isProcessing}><RotateCcw size={14} />重新生成</Button>
+                  <Button size="sm" variant="primary" onClick={() => void handlePublish()} disabled={isPublishing || !canPublish} title={publishDisabledReason}>
+                    {isPublishing ? <MapSpinner size={14} /> : <Globe size={14} />}
+                    {isPublishing ? '发布中…' : '发布为网页'}
+                  </Button>
+                </>
+              )}
             </>
           )}
-
-          <button
-            onClick={openHistory}
-            disabled={isStreaming}
-            title="历史生成：查看并载入以前生成的 PPT 继续精修"
-            data-testid="history-button"
-            className="flex items-center gap-1 px-2 py-1 rounded-md text-[11px] text-[var(--text-tertiary)] hover:text-[var(--text-primary)] hover-bg-soft disabled:opacity-40"
-          >
-            <History size={12} />
-            历史
-          </button>
-
-          <button
-            onClick={handleReset}
-            title="清空当前结果，重新开始一个新 PPT"
-            className="flex items-center gap-1 px-2 py-1 rounded-md text-[11px] text-[var(--text-tertiary)] hover:text-[var(--text-primary)] hover-bg-soft"
-          >
-            <RotateCcw size={12} />
-            新建
-          </button>
-        </div>
+        />
       </div>
 
       {/* 模板选择只有两个入口（不再有「设置」收起面板，那是画廊的重复）：
@@ -3804,32 +3756,14 @@ function MdToPptSessionPage({ context }: { context: PptSessionContext }) {
 
       {/* Published URL banner */}
       {publishedUrl && (
-        <div className="hidden md:flex shrink-0 items-center gap-2 px-4 py-1.5 bg-green-500/8 border-b border-green-500/15 text-xs text-green-400">
+        <div className="hidden md:flex shrink-0 items-center gap-2 pb-3 text-[13px] text-[color:var(--accent-fg-success)]">
           <Globe size={12} />
           <span>已发布：</span>
-          <a href={publishedUrl} target="_blank" rel="noreferrer" className="underline hover:text-green-300">
+          <a href={publishedUrl} target="_blank" rel="noreferrer" className="underline">
             {publishedUrl}
           </a>
         </div>
       )}
-
-      <div
-        className="hidden md:flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-token-subtle bg-token-nested px-4 py-2 text-xs text-token-secondary"
-      >
-        <div className="min-w-0 flex flex-wrap items-center gap-2">
-          <Sparkles size={12} />
-          <span className="font-semibold">{runtimeRouteLabel}</span>
-          <span className="text-current/80">·</span>
-          <span className="min-w-[220px] flex-1 leading-relaxed">
-            成品生成、精修和重绘统一由 OpenDesign 规划、成型并逐页检查；服务不可用时会明确保留输入并提示重试。
-          </span>
-        </div>
-        <div className="shrink-0 flex flex-wrap items-center gap-1.5 text-[10px]">
-          <span className="rounded border border-current/20 bg-token-nested px-2 py-0.5">冻结来源</span>
-          <span className="rounded border border-current/20 bg-token-nested px-2 py-0.5">逐页双视口检查</span>
-          <span className="rounded border border-current/20 bg-token-nested px-2 py-0.5">失败不降级</span>
-        </div>
-      </div>
 
       {/* Mobile: single-column creation desk */}
       <div
@@ -3840,7 +3774,7 @@ function MdToPptSessionPage({ context }: { context: PptSessionContext }) {
         <div className="space-y-4">
           <div className="flex items-start justify-between gap-3">
             <div className="min-w-0">
-              <div className="inline-flex items-center gap-1.5 rounded-md border border-emerald-400/20 bg-emerald-400/8 px-2 py-1 text-[11px] font-semibold text-[color:var(--accent-fg-success)]">
+              <div className="inline-flex items-center gap-1.5 rounded-md bg-emerald-400/8 px-2 py-1 text-[11px] font-semibold text-[color:var(--accent-fg-success)]">
                 <span className="h-1.5 w-1.5 rounded-full bg-emerald-300" />
                 {runtimeRouteLabel}
               </div>
@@ -3854,7 +3788,7 @@ function MdToPptSessionPage({ context }: { context: PptSessionContext }) {
                 <button
                   onClick={() => void handlePublish()}
                   disabled={isPublishing}
-                  className="flex h-8 w-8 items-center justify-center rounded-md border border-blue-400/25 bg-blue-400/10 text-[color:var(--accent-fg-blue)] disabled:opacity-50"
+                  className="flex h-8 w-8 items-center justify-center rounded-md bg-blue-400/10 text-[color:var(--accent-fg-blue)] disabled:opacity-50"
                   title="发布为网页"
                 >
                   {isPublishing ? <MapSpinner size={14} /> : <Globe size={15} />}
@@ -3879,7 +3813,7 @@ function MdToPptSessionPage({ context }: { context: PptSessionContext }) {
           </div>
 
           {publishedUrl && (
-            <div className="rounded-lg border border-emerald-400/20 bg-emerald-400/8 px-3 py-2 text-xs text-[color:var(--accent-fg-success)]">
+            <div className="rounded-lg bg-emerald-400/8 px-3 py-2 text-xs text-[color:var(--accent-fg-success)]">
               <div className="font-semibold text-emerald-100">已发布为网页</div>
               <a href={publishedUrl} target="_blank" rel="noreferrer" className="mt-1 block truncate underline decoration-emerald-200/40">
                 {publishedUrl}
@@ -3896,7 +3830,7 @@ function MdToPptSessionPage({ context }: { context: PptSessionContext }) {
                     setInput(mode.prompt);
                     mobileInputRef.current?.focus();
                   }}
-                  className="w-[126px] rounded-lg border border-token-subtle bg-token-nested px-3 py-2 text-left hover:border-purple-300/35 hover:bg-purple-400/10"
+                  className="w-[126px] rounded-lg border border-token-subtle bg-token-nested px-3 py-2 text-left hover:border-[color:var(--border-focus)] hover-bg-soft"
                 >
                   <div className="text-sm font-semibold text-token-primary">{mode.label}</div>
                   <div className="mt-1 text-[11px] text-token-muted">{mode.desc}</div>
@@ -3905,7 +3839,7 @@ function MdToPptSessionPage({ context }: { context: PptSessionContext }) {
             </div>
           </div>
 
-          <div className="rounded-lg border border-token-subtle bg-[var(--panel-solid)] p-3 shadow-[0_18px_60px_rgba(0,0,0,.28)] focus-within:border-purple-300/55">
+          <div className="rounded-lg border border-token-subtle bg-[var(--panel-solid)] p-3 shadow-[0_18px_60px_rgba(0,0,0,.28)] focus-within:border-[color:var(--border-focus)]">
             {launchImportNotice}
             {(pendingAttachments.length > 0 || pendingKbRefs.length > 0) && (
               <div className="mb-2 flex flex-wrap gap-1.5">
@@ -3917,7 +3851,7 @@ function MdToPptSessionPage({ context }: { context: PptSessionContext }) {
                   </span>
                 ))}
                 {pendingKbRefs.map((r, i) => (
-                  <span key={i} className="inline-flex max-w-full items-center gap-1 rounded-md border border-blue-400/20 bg-blue-400/10 px-2 py-1 text-[10px] text-[color:var(--accent-fg-blue)]">
+                  <span key={i} className="inline-flex max-w-full items-center gap-1 rounded-md bg-blue-400/10 px-2 py-1 text-[10px] text-[color:var(--accent-fg-blue)]">
                     <BookOpen size={10} />
                     <span className="max-w-[180px] truncate">{r.entryTitle}</span>
                     <button onClick={() => removeKbRef(i)}><X size={10} /></button>
@@ -3961,7 +3895,7 @@ function MdToPptSessionPage({ context }: { context: PptSessionContext }) {
               <button
                 onClick={handleSend}
                 disabled={!input.trim() || isProcessing || launchImportBlocked}
-                className="flex h-10 items-center gap-2 rounded-md bg-purple-500 px-4 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-40"
+                className="flex h-10 items-center gap-2 rounded-md button-primary px-4 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-40"
               >
                 {isProcessing ? <MapSpinner size={15} /> : <Send size={15} />}
                 发送
@@ -4029,8 +3963,8 @@ function MdToPptSessionPage({ context }: { context: PptSessionContext }) {
                 )}
               </div>
               {isStreaming && (
-                <div className="mt-3 rounded-md border border-purple-300/15 bg-purple-300/8 px-3 py-2">
-                  <div className="flex items-center justify-between gap-2 text-[11px] text-purple-100/80">
+                <div className="mt-3 rounded-md bg-token-card-hover px-3 py-2">
+                  <div className="flex items-center justify-between gap-2 text-[11px] text-[color:var(--accent-primary)]">
                     <span>{formatDiagStage(latestDiag?.stage)}</span>
                     <span className="tabular-nums">
                       {visibleProgressTotal > 0
@@ -4082,7 +4016,7 @@ function MdToPptSessionPage({ context }: { context: PptSessionContext }) {
             data-testid="chat-resize-handle"
             onPointerDown={onChatResizeStart}
             title="拖拽调整对话栏宽度"
-            className="absolute top-0 right-0 h-full hover:bg-purple-500/40 transition-colors"
+            className="absolute top-0 right-0 h-full hover-bg-soft transition-colors"
             style={{ width: 5, cursor: 'col-resize', zIndex: 10, marginRight: -2.5 }}
           />
           {/* Messages */}
@@ -4093,8 +4027,8 @@ function MdToPptSessionPage({ context }: { context: PptSessionContext }) {
             {/* Empty state */}
             {messages.length === 0 && (
               <div className="flex flex-col items-center justify-center h-full gap-3 text-center">
-                <div className="w-10 h-10 rounded-xl bg-purple-500/10 flex items-center justify-center">
-                  <Wand2 size={18} className="text-purple-400" />
+                <div className="w-10 h-10 rounded-xl bg-token-card-hover flex items-center justify-center">
+                  <Wand2 size={18} className="text-[color:var(--accent-primary)]" />
                 </div>
                 <div>
                   <p className="text-xs font-medium text-[var(--text-secondary)]">
@@ -4115,7 +4049,7 @@ function MdToPptSessionPage({ context }: { context: PptSessionContext }) {
                         setInput(q.text);
                         inputRef.current?.focus();
                       }}
-                      className="text-left px-2.5 py-2 rounded-lg bg-token-nested border border-token-subtle hover:bg-purple-500/10 hover:border-purple-500/25 transition-colors"
+                      className="text-left px-2.5 py-2 rounded-lg bg-token-nested border border-token-subtle hover-bg-soft hover:border-[color:var(--border-focus)] transition-colors"
                     >
                       <div className="text-[11px] font-medium text-[var(--text-secondary)]">
                         {q.label}
@@ -4145,7 +4079,7 @@ function MdToPptSessionPage({ context }: { context: PptSessionContext }) {
                   className={[
                     'rounded-xl px-3 py-2 text-xs leading-relaxed max-w-[90%]',
                     msg.role === 'user'
-                      ? 'bg-purple-500/15 text-[var(--text-primary)] border border-purple-500/20'
+                      ? 'bg-token-card-hover text-[var(--text-primary)]'
                       : 'bg-token-nested text-[var(--text-secondary)] border border-token-subtle',
                   ].join(' ')}
                 >
@@ -4196,8 +4130,8 @@ function MdToPptSessionPage({ context }: { context: PptSessionContext }) {
                           </div>
                         )}
                         {isStreaming && runningPageIndexes.length > 0 && (
-                          <div className="rounded-md border border-purple-400/15 bg-purple-400/6 px-2 py-1.5">
-                            <div className="text-[9px] text-purple-200/80">
+                          <div className="rounded-md bg-token-card-hover px-2 py-1.5">
+                            <div className="text-[9px] text-[color:var(--accent-primary)]">
                               已发起 {startedPageIndexes.length}{visibleProgressTotal ? ` / ${visibleProgressTotal}` : ''} 页，
                               已完成 {visibleDoneCount}{visibleProgressTotal ? ` / ${visibleProgressTotal}` : ''} 页
                             </div>
@@ -4213,10 +4147,10 @@ function MdToPptSessionPage({ context }: { context: PptSessionContext }) {
                         {isStreaming && thinkingPreview.length > 0 && (
                           <div
                             data-testid="thinking-bubble"
-                            className="rounded-md bg-purple-500/6 border border-purple-500/15 px-2 py-1.5"
+                            className="rounded-md bg-token-card-hover px-2 py-1.5"
                           >
-                            <div className="text-[9px] text-purple-300/80 font-semibold mb-0.5 flex items-center gap-1">
-                              <span className="w-1 h-1 rounded-full bg-purple-400 animate-pulse" />
+                            <div className="text-[9px] text-[color:var(--accent-primary)] font-semibold mb-0.5 flex items-center gap-1">
+                              <span className="w-1 h-1 rounded-full bg-[color:var(--accent-primary)] animate-pulse" />
                               AI 思考中 · {thinkingPreview.length.toLocaleString()} 字
                             </div>
                             <div
@@ -4249,7 +4183,7 @@ function MdToPptSessionPage({ context }: { context: PptSessionContext }) {
                         <button
                           onClick={handleRegenerateDeck}
                           disabled={isProcessing}
-                          className="inline-flex items-center gap-1 rounded-md border border-red-400/25 bg-red-500/10 px-2 py-1 text-[11px] font-semibold text-[color:var(--accent-fg-danger)] hover:bg-red-500/16 disabled:opacity-50"
+                          className="inline-flex items-center gap-1 rounded-md bg-red-500/10 px-2 py-1 text-[11px] font-semibold text-[color:var(--accent-fg-danger)] hover:bg-red-500/16 disabled:opacity-50"
                         >
                           <RotateCcw size={11} />
                           重新生成
@@ -4275,7 +4209,7 @@ function MdToPptSessionPage({ context }: { context: PptSessionContext }) {
                             <button
                               onClick={handleRegenerateDeck}
                               disabled={isProcessing}
-                              className="inline-flex items-center gap-1 rounded-md border border-purple-400/25 bg-purple-500/12 px-2 py-1 text-[11px] font-semibold text-[color:var(--accent-fg-violet)] hover:bg-purple-500/18 disabled:opacity-50"
+                              className="inline-flex items-center gap-1 rounded-md bg-token-card-hover px-2 py-1 text-[11px] font-semibold text-[color:var(--accent-fg-violet)] hover-bg-soft disabled:opacity-50"
                             >
                               <RotateCcw size={11} />
                               重新生成整份
@@ -4308,7 +4242,7 @@ function MdToPptSessionPage({ context }: { context: PptSessionContext }) {
               data-testid="composer-shell"
               /* 禁止在这层加 transform（如 -translate-y）：transform 会创建新 stacking context，
                  让卡内 z-10 的 + 菜单被 fixed z-[5] 的关闭蒙层盖住，菜单项永远点不到 */
-              className="flex flex-col gap-2 rounded-2xl border border-token-subtle bg-token-nested px-3.5 pt-3 pb-2.5 transition-all duration-300 focus-within:border-purple-400/80 focus-within:bg-token-nested focus-within:ring-2 focus-within:ring-purple-500/35 focus-within:shadow-[0_8px_32px_rgba(168,85,247,.22)]"
+              className="flex flex-col gap-2 rounded-2xl border border-token-subtle bg-token-nested px-3.5 pt-3 pb-2.5 transition-all duration-300 focus-within:border-[color:var(--border-focus)] focus-within:bg-token-nested focus-within:ring-2 focus-within:ring-[color:var(--border-focus)] focus-within:shadow-[0_8px_32px_rgba(168,85,247,.22)]"
             >
               {/* Pending attachments & KB refs（卡内顶部） */}
               {launchImportNotice}
@@ -4329,7 +4263,7 @@ function MdToPptSessionPage({ context }: { context: PptSessionContext }) {
                   {pendingKbRefs.map((r, i) => (
                     <div
                       key={i}
-                      className="flex items-center gap-1 px-2 py-0.5 rounded-full bg-blue-500/10 text-[10px] text-[color:var(--accent-fg-blue)] border border-blue-500/15"
+                      className="flex items-center gap-1 px-2 py-0.5 rounded-full bg-blue-500/10 text-[10px] text-[color:var(--accent-fg-blue)]"
                     >
                       <BookOpen size={9} />
                       <span className="truncate max-w-[120px]">{r.entryTitle}</span>
@@ -4416,7 +4350,7 @@ function MdToPptSessionPage({ context }: { context: PptSessionContext }) {
                   onClick={handleSend}
                   disabled={!input.trim() || isProcessing || launchImportBlocked}
                   title="Enter 发送 · Shift+Enter 换行"
-                  className="shrink-0 flex items-center gap-1.5 h-7 px-3 rounded-lg text-[11px] font-semibold bg-purple-500/85 text-white hover:bg-purple-500 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                  className="shrink-0 flex items-center gap-1.5 h-7 px-3 rounded-lg text-[11px] font-semibold button-primary disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
                 >
                   {isProcessing ? <MapSpinner size={11} /> : <Send size={11} />}
                   发送
@@ -4438,8 +4372,8 @@ function MdToPptSessionPage({ context }: { context: PptSessionContext }) {
               data-testid="template-gallery"
             >
               <div className="shrink-0 flex items-center gap-2.5">
-                <div className="w-9 h-9 rounded-xl bg-purple-500/10 flex items-center justify-center">
-                  <Wand2 size={17} className="text-purple-400/80" />
+                <div className="w-9 h-9 rounded-xl bg-token-card-hover flex items-center justify-center">
+                  <Wand2 size={17} className="text-[color:var(--accent-primary)]" />
                 </div>
                 <div>
                   <p className="text-sm font-semibold text-[var(--text-primary)]">选择模板，然后在左侧告诉 AI 你想做什么</p>
@@ -4466,7 +4400,7 @@ function MdToPptSessionPage({ context }: { context: PptSessionContext }) {
                         className={[
                           'group text-left rounded-xl border overflow-hidden transition-all',
                           active
-                            ? 'border-purple-400/70 ring-2 ring-purple-500/30'
+                            ? 'border-[color:var(--border-focus)] ring-2 ring-[color:var(--border-focus)]'
                             : 'border-token-subtle hover:border-token-subtle',
                         ].join(' ')}
                       >
@@ -4494,10 +4428,10 @@ function MdToPptSessionPage({ context }: { context: PptSessionContext }) {
                         </div>
                         <div className="px-3 py-2 bg-token-nested">
                           <div className="flex items-center justify-between">
-                            <span className={['text-[12px] font-semibold', active ? 'text-purple-200' : 'text-[var(--text-primary)]'].join(' ')}>
+                            <span className={['text-[12px] font-semibold', active ? 'text-[color:var(--accent-primary)]' : 'text-[var(--text-primary)]'].join(' ')}>
                               {opt.label}
                             </span>
-                            {active && <Check size={12} className="text-purple-300 shrink-0" />}
+                            {active && <Check size={12} className="text-[color:var(--accent-primary)] shrink-0" />}
                           </div>
                           <div className="text-[10px] text-[var(--text-tertiary)] truncate mt-0.5">{opt.desc}</div>
                         </div>
@@ -4519,7 +4453,7 @@ function MdToPptSessionPage({ context }: { context: PptSessionContext }) {
                         className={[
                           'group relative rounded-xl border overflow-hidden transition-all',
                           active
-                            ? 'border-purple-400/70 ring-2 ring-purple-500/30'
+                            ? 'border-[color:var(--border-focus)] ring-2 ring-[color:var(--border-focus)]'
                             : 'border-token-subtle hover:border-token-subtle',
                         ].join(' ')}
                       >
@@ -4532,10 +4466,10 @@ function MdToPptSessionPage({ context }: { context: PptSessionContext }) {
                             <div className="mt-1.5 h-1.5 w-3/4 rounded" style={{ background: t.accentColor, opacity: 0.25 }} />
                           </div>
                           <div className="flex items-center justify-between px-3 py-2 bg-token-nested">
-                            <span className={['text-[12px] font-medium truncate', active ? 'text-purple-200' : 'text-[var(--text-secondary)]'].join(' ')}>
+                            <span className={['text-[12px] font-medium truncate', active ? 'text-[color:var(--accent-primary)]' : 'text-[var(--text-secondary)]'].join(' ')}>
                               {t.name}
                             </span>
-                            {active && <Check size={12} className="text-purple-300 shrink-0" />}
+                            {active && <Check size={12} className="text-[color:var(--accent-primary)] shrink-0" />}
                           </div>
                         </button>
                         <button
@@ -4554,7 +4488,7 @@ function MdToPptSessionPage({ context }: { context: PptSessionContext }) {
                     onClick={() => templateFileRef.current?.click()}
                     disabled={templateBusy}
                     data-testid="gallery-upload-template"
-                    className="rounded-xl border border-dashed border-token-subtle hover:border-purple-400/50 text-[var(--text-tertiary)] hover:text-[var(--text-secondary)] flex flex-col items-center justify-center gap-2 transition-colors disabled:opacity-50"
+                    className="rounded-xl border border-dashed border-token-subtle hover:border-[color:var(--border-focus)] text-[var(--text-tertiary)] hover:text-[var(--text-secondary)] flex flex-col items-center justify-center gap-2 transition-colors disabled:opacity-50"
                     style={{ minHeight: 150 }}
                   >
                     {templateBusy ? <MapSpinner size={18} /> : <ImagePlus size={18} />}
@@ -4581,12 +4515,12 @@ function MdToPptSessionPage({ context }: { context: PptSessionContext }) {
                   <p className="text-sm font-semibold text-[var(--text-primary)] flex items-center gap-2">
                     大纲编辑器
                     {outlineAdjusting ? (
-                      <span className="flex items-center gap-1.5 text-[11px] font-normal text-purple-300">
+                      <span className="flex items-center gap-1.5 text-[11px] font-normal text-[color:var(--accent-primary)]">
                         <MapSpinner size={11} />
                         AI 正在按你的要求调整（只动相关页，其余逐字保留）...
                       </span>
                     ) : outlineStreaming ? (
-                      <span className="flex items-center gap-1.5 text-[11px] font-normal text-purple-300" data-testid="outline-streaming">
+                      <span className="flex items-center gap-1.5 text-[11px] font-normal text-[color:var(--accent-primary)]" data-testid="outline-streaming">
                         <MapSpinner size={11} />
                         大纲逐页生成中（{outlineDraft.outline.filter(Boolean).length}/{outlineDraft.totalPages} 页，可先阅读已到的页）...
                       </span>
@@ -4604,7 +4538,7 @@ function MdToPptSessionPage({ context }: { context: PptSessionContext }) {
                   onClick={confirmOutlineDraft}
                   disabled={isProcessing || outlineStreaming || outlineDraft.outline.length === 0}
                   data-testid="outline-confirm"
-                  className="shrink-0 flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-purple-500/85 text-white hover:bg-purple-500 disabled:opacity-40"
+                  className="shrink-0 flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold button-primary disabled:opacity-40"
                 >
                   <Check size={12} />
                   确认，生成 PPT
@@ -4619,7 +4553,7 @@ function MdToPptSessionPage({ context }: { context: PptSessionContext }) {
                 {(outlineDraft.clarify?.length ?? 0) > 0 && !outlineDraft.clarifySent && (
                   <div
                     data-testid="clarify-card"
-                    className="shrink-0 rounded-xl border border-blue-500/25 bg-blue-500/6 px-4 py-3"
+                    className="shrink-0 rounded-xl bg-blue-500/6 px-4 py-3"
                   >
                     <div className="text-[12px] font-semibold text-blue-300 mb-2">
                       AI 有几个问题想确认（消除歧义，可不答直接生成）
@@ -4744,7 +4678,7 @@ function MdToPptSessionPage({ context }: { context: PptSessionContext }) {
                       'rounded-xl border px-3.5 py-3 flex flex-col cursor-grab active:cursor-grabbing',
                       'transition-all duration-700',
                       flashCards.has(i)
-                        ? 'border-purple-400/70 bg-purple-500/12 shadow-[0_0_18px_rgba(168,85,247,.25)]'
+                        ? 'border-[color:var(--border-focus)] bg-token-card-hover shadow-[0_0_18px_rgba(168,85,247,.25)]'
                         : 'border-token-subtle bg-token-nested',
                     ].join(' ')}
                     style={{ aspectRatio: '1 / 1', minHeight: 0 }}
@@ -4755,7 +4689,7 @@ function MdToPptSessionPage({ context }: { context: PptSessionContext }) {
                         title="按住拖拽换位"
                         className={[
                           'shrink-0 w-6 h-6 rounded-md text-[11px] font-bold tabular-nums flex items-center justify-center transition-colors duration-700',
-                          flashCards.has(i) ? 'bg-purple-400/60 text-white' : 'bg-purple-500/15 text-purple-300',
+                          flashCards.has(i) ? 'bg-token-card-hover text-token-primary' : 'bg-token-card-hover text-[color:var(--accent-primary)]',
                         ].join(' ')}
                       >
                         {i + 1}
@@ -4771,7 +4705,7 @@ function MdToPptSessionPage({ context }: { context: PptSessionContext }) {
                           })
                         }
                         placeholder="本页标题"
-                        className="flex-1 min-w-0 text-[13px] font-semibold bg-transparent text-[var(--text-primary)] border-0 border-b border-transparent focus:border-purple-500/40 outline-none py-0.5"
+                        className="flex-1 min-w-0 text-[13px] font-semibold bg-transparent text-[var(--text-primary)] border-0 border-b border-transparent focus:border-[color:var(--border-focus)] outline-none py-0.5"
                       />
                       <button
                         onClick={() => setOutlineDraft((d) => {
@@ -4806,7 +4740,7 @@ function MdToPptSessionPage({ context }: { context: PptSessionContext }) {
                       }
                       rows={Math.max(3, slide.bullets.length)}
                       placeholder="每行一条要点"
-                      className="w-full flex-1 resize-none text-[11px] leading-relaxed bg-transparent text-[var(--text-secondary)] placeholder-[var(--text-tertiary)] border border-token-subtle focus:border-purple-500/30 rounded-md px-2 py-1.5 outline-none"
+                      className="w-full flex-1 resize-none text-[11px] leading-relaxed bg-transparent text-[var(--text-secondary)] placeholder-[var(--text-tertiary)] border border-token-subtle focus:border-[color:var(--border-focus)] rounded-md px-2 py-1.5 outline-none"
                       style={{ outline: 'none', boxShadow: 'none', minHeight: 64 }}
                     />
                     {/* 设计意图行（来自流式大纲，可改）：版式/视觉装置/排字，定稿后直接喂给页面生成器 */}
@@ -4823,7 +4757,7 @@ function MdToPptSessionPage({ context }: { context: PptSessionContext }) {
                       placeholder="设计意图：版式 / 视觉装置 / 排字..."
                       title="本页设计意图（版式/视觉装置/排字/强调），生成时页面生成器优先遵循"
                       data-testid={'outline-design-' + i}
-                      className="mt-1.5 w-full text-[10px] italic bg-transparent text-purple-300/75 placeholder-[var(--text-tertiary)] border border-transparent focus:border-purple-500/30 rounded-md px-2 py-1 outline-none"
+                      className="mt-1.5 w-full text-[10px] italic bg-transparent text-[color:var(--accent-primary)] placeholder-[var(--text-tertiary)] border border-transparent focus:border-[color:var(--border-focus)] rounded-md px-2 py-1 outline-none"
                     />
                   </div>
                 ))}
@@ -4858,7 +4792,7 @@ function MdToPptSessionPage({ context }: { context: PptSessionContext }) {
                     return { ...d, outline, totalPages: outline.length };
                   })}
                   data-testid="outline-add-page"
-                  className="flex flex-col items-center justify-center gap-1.5 rounded-xl border border-dashed border-token-subtle hover:border-purple-400/50 text-[var(--text-tertiary)] hover:text-[var(--text-secondary)] text-[11px]"
+                  className="flex flex-col items-center justify-center gap-1.5 rounded-xl border border-dashed border-token-subtle hover:border-[color:var(--border-focus)] text-[var(--text-tertiary)] hover:text-[var(--text-secondary)] text-[11px]"
                   style={{ aspectRatio: '3 / 4', minHeight: 0 }}
                 >
                   <Plus size={12} />
@@ -4869,7 +4803,7 @@ function MdToPptSessionPage({ context }: { context: PptSessionContext }) {
 
                 {/* 让 AI 调整（也可以直接在左侧对话输入，效果相同） */}
                 <div className="shrink-0 flex items-center gap-2 pb-1">
-                  <Sparkles size={12} className="shrink-0 text-purple-400/70" />
+                  <Sparkles size={12} className="shrink-0 text-[color:var(--accent-primary)]" />
                   <input
                     type="text"
                     value={outlineAiText}
@@ -4885,7 +4819,7 @@ function MdToPptSessionPage({ context }: { context: PptSessionContext }) {
                     disabled={isProcessing}
                     placeholder="让 AI 调整大纲，如：第3页拆成两页讲 / 整体更面向高管..."
                     data-testid="outline-ai-input"
-                    className="flex-1 text-[11px] bg-token-nested text-[var(--text-primary)] placeholder-[var(--text-tertiary)] border border-token-subtle rounded-lg px-2.5 py-1.5 outline-none focus:border-purple-500/40 disabled:opacity-50"
+                    className="flex-1 text-[11px] bg-token-nested text-[var(--text-primary)] placeholder-[var(--text-tertiary)] border border-token-subtle rounded-lg px-2.5 py-1.5 outline-none focus:border-[color:var(--border-focus)] disabled:opacity-50"
                     style={{ outline: 'none', boxShadow: 'none' }}
                   />
                   <button
@@ -4929,7 +4863,7 @@ function MdToPptSessionPage({ context }: { context: PptSessionContext }) {
                     style={{ aspectRatio: '3 / 4', minHeight: 0, animationDelay: `${i * 180}ms` }}
                   >
                     <div className="flex items-center gap-2">
-                      <div className="w-6 h-6 rounded-md bg-purple-500/15" />
+                      <div className="w-6 h-6 rounded-md bg-token-card-hover" />
                       <div className="h-3 rounded bg-token-nested" style={{ width: `${55 + ((i * 17) % 30)}%` }} />
                     </div>
                     <div className="h-2 rounded bg-token-nested w-full" />
@@ -5020,7 +4954,7 @@ function MdToPptSessionPage({ context }: { context: PptSessionContext }) {
                     </span>
                   ))}
                   {diagLines.length > 0 && (
-                    <span className="px-2 py-0.5 rounded border border-purple-400/20 bg-purple-400/8 text-[10px] text-[color:var(--accent-fg-violet)]">
+                    <span className="px-2 py-0.5 rounded bg-token-card-hover text-[10px] text-[color:var(--accent-fg-violet)]">
                       {formatDiagStage(diagLines[diagLines.length - 1]?.stage)}
                     </span>
                   )}
@@ -5044,7 +4978,7 @@ function MdToPptSessionPage({ context }: { context: PptSessionContext }) {
                         {liveSlideSel != null && (
                           <button
                             onClick={() => setLiveSlideSel(null)}
-                            className="px-2 py-0.5 rounded text-[10px] bg-token-nested text-purple-200 border border-purple-400/40 hover-bg-soft"
+                            className="px-2 py-0.5 rounded text-[10px] bg-token-nested text-[color:var(--accent-primary)] border border-[color:var(--border-focus)] hover-bg-soft"
                           >
                             回到最新
                           </button>
@@ -5076,7 +5010,7 @@ function MdToPptSessionPage({ context }: { context: PptSessionContext }) {
                           style={{ maxWidth: 460 }}
                         >
                           <div className="px-3 py-1.5 text-[9px] text-[var(--text-tertiary)] font-semibold border-b border-token-subtle flex items-center gap-1.5">
-                            <span className="w-1.5 h-1.5 rounded-full bg-purple-400 animate-pulse" />
+                            <span className="w-1.5 h-1.5 rounded-full bg-[color:var(--accent-primary)] animate-pulse" />
                             AI 正在逐字输出 HTML（先写整体样式，第一页马上出现）
                           </div>
                           <div
@@ -5118,11 +5052,11 @@ function MdToPptSessionPage({ context }: { context: PptSessionContext }) {
                           className={[
                             'shrink-0 rounded-md border overflow-hidden text-left transition-all duration-300',
                             isDone
-                              ? 'bg-purple-500/12 border-purple-500/35 cursor-pointer hover:border-purple-400/70 hover:-translate-y-1 hover:shadow-[0_8px_20px_rgba(168,85,247,.25)]'
+                              ? 'bg-token-card-hover border-[color:var(--border-focus)] cursor-pointer hover:border-[color:var(--border-focus)] hover:-translate-y-1 hover:shadow-[0_8px_20px_rgba(168,85,247,.25)]'
                               : isCurrent
-                                ? 'bg-token-nested border-purple-500/40 animate-pulse'
+                                ? 'bg-token-nested border-[color:var(--border-focus)] animate-pulse'
                                 : 'bg-transparent border-dashed border-token-subtle',
-                            isViewing ? 'ring-2 ring-purple-400/70' : '',
+                            isViewing ? 'ring-2 ring-[color:var(--border-focus)]' : '',
                           ].join(' ')}
                           style={{ width: 150, height: 106 }}
                         >
@@ -5146,14 +5080,14 @@ function MdToPptSessionPage({ context }: { context: PptSessionContext }) {
                               />
                             ) : (
                               <div className="absolute inset-0 flex flex-col justify-center gap-1.5 px-3" aria-hidden>
-                                <div className={['h-1.5 w-2/3 rounded', isCurrent ? 'bg-purple-400/30' : 'bg-token-nested'].join(' ')} />
-                                <div className={['h-1 w-full rounded', isCurrent ? 'bg-purple-400/20' : 'bg-token-nested'].join(' ')} />
-                                <div className={['h-1 w-4/5 rounded', isCurrent ? 'bg-purple-400/20' : 'bg-token-nested'].join(' ')} />
+                                <div className={['h-1.5 w-2/3 rounded', isCurrent ? 'bg-token-card-hover' : 'bg-token-nested'].join(' ')} />
+                                <div className={['h-1 w-full rounded', isCurrent ? 'bg-token-card-hover' : 'bg-token-nested'].join(' ')} />
+                                <div className={['h-1 w-4/5 rounded', isCurrent ? 'bg-token-card-hover' : 'bg-token-nested'].join(' ')} />
                               </div>
                             )}
                           </div>
                           <div className="flex items-center gap-1 px-2" style={{ height: 22 }}>
-                            <span className={['text-[9px] tabular-nums shrink-0', isDone ? 'text-purple-300' : 'text-[var(--text-tertiary)]'].join(' ')}>
+                            <span className={['text-[9px] tabular-nums shrink-0', isDone ? 'text-[color:var(--accent-primary)]' : 'text-[var(--text-tertiary)]'].join(' ')}>
                               {i + 1}
                             </span>
                             <span
@@ -5161,7 +5095,7 @@ function MdToPptSessionPage({ context }: { context: PptSessionContext }) {
                             >
                               {isDone ? title || '已生成' : isCurrent ? '绘制中...' : '等待中'}
                             </span>
-                            {isDone && <Check size={9} className="ml-auto shrink-0 text-purple-300/80" />}
+                            {isDone && <Check size={9} className="ml-auto shrink-0 text-[color:var(--accent-primary)]" />}
                           </div>
                         </button>
                       );
@@ -5189,7 +5123,7 @@ function MdToPptSessionPage({ context }: { context: PptSessionContext }) {
                       onClick={() => void handleContinuePolishing()}
                       disabled={isProcessing}
                       data-testid="continue-polishing"
-                      className="min-h-11 shrink-0 rounded-md border border-amber-400/35 bg-amber-500/10 px-3 py-2 font-medium text-[color:var(--accent-fg-amber)] hover:bg-amber-500/20 disabled:cursor-not-allowed disabled:opacity-50"
+                      className="min-h-11 shrink-0 rounded-md bg-amber-500/10 px-3 py-2 font-medium text-[color:var(--accent-fg-amber)] hover:bg-amber-500/20 disabled:cursor-not-allowed disabled:opacity-50"
                     >
                       继续打磨
                     </button>
@@ -5199,7 +5133,7 @@ function MdToPptSessionPage({ context }: { context: PptSessionContext }) {
               {/* Toolbar */}
               <div
                 data-testid="ppt-preview-toolbar"
-                className="shrink-0 flex items-center justify-between gap-2 px-3 py-2 border-b border-token-subtle flex-wrap [&_button]:min-h-11 [&_button]:min-w-11 [&_button]:focus-visible:outline-none [&_button]:focus-visible:ring-2 [&_button]:focus-visible:ring-purple-400/80 [&_button]:focus-visible:ring-offset-2 [&_button]:focus-visible:ring-offset-[var(--bg-base)]"
+                className="shrink-0 flex items-center justify-between gap-2 px-3 py-2 border-b border-token-subtle flex-wrap [&_button]:min-h-11 [&_button]:min-w-11 [&_button]:focus-visible:outline-none [&_button]:focus-visible:ring-2 [&_button]:focus-visible:ring-[color:var(--border-focus)] [&_button]:focus-visible:ring-offset-2 [&_button]:focus-visible:ring-offset-[var(--bg-base)]"
               >
                 <div className="flex items-center gap-2">
                   <button
@@ -5240,7 +5174,7 @@ function MdToPptSessionPage({ context }: { context: PptSessionContext }) {
                       className={[
                         'flex min-h-11 min-w-11 items-center gap-1.5 px-3 py-1 rounded-md text-[11px] border disabled:opacity-40',
                         stylePanelOpen
-                          ? 'bg-purple-500/20 text-purple-200 border-purple-400/35'
+                          ? 'bg-token-card-hover text-[color:var(--accent-primary)] border-[color:var(--border-focus)]'
                           : 'bg-token-nested text-[var(--text-secondary)] hover-bg-soft border-token-subtle',
                       ].join(' ')}
                     >
@@ -5283,7 +5217,7 @@ function MdToPptSessionPage({ context }: { context: PptSessionContext }) {
                                 className={[
                                   'min-h-11 min-w-0 rounded-lg border px-2.5 py-2 text-left transition-colors',
                                   active
-                                    ? 'border-purple-400/50 bg-purple-500/14'
+                                    ? 'border-[color:var(--border-focus)] bg-token-card-hover'
                                     : 'border-token-subtle bg-token-nested hover-bg-soft/[0.06]',
                                 ].join(' ')}
                               >
@@ -5317,7 +5251,7 @@ function MdToPptSessionPage({ context }: { context: PptSessionContext }) {
                                     className={[
                                       'min-h-11 min-w-0 rounded-lg border px-2.5 py-2 text-left transition-colors',
                                       active
-                                        ? 'border-purple-400/50 bg-purple-500/14'
+                                        ? 'border-[color:var(--border-focus)] bg-token-card-hover'
                                         : 'border-token-subtle bg-token-nested hover-bg-soft/[0.06]',
                                     ].join(' ')}
                                   >
@@ -5370,7 +5304,7 @@ function MdToPptSessionPage({ context }: { context: PptSessionContext }) {
                     className={[
                       'flex min-h-11 min-w-11 items-center gap-1 px-3 py-1 rounded-md text-[11px] border disabled:opacity-40',
                       editMode
-                        ? 'bg-purple-500/25 text-purple-200 border-purple-500/40 font-semibold'
+                        ? 'bg-token-card-hover text-[color:var(--accent-primary)] border-[color:var(--border-focus)] font-semibold'
                         : 'bg-token-nested text-[var(--text-secondary)] hover-bg-soft border-token-subtle',
                     ].join(' ')}
                   >
@@ -5385,7 +5319,7 @@ function MdToPptSessionPage({ context }: { context: PptSessionContext }) {
                     className={[
                       'flex min-h-11 min-w-11 items-center gap-1 px-3 py-1 rounded-md text-[11px] border disabled:opacity-40',
                       feedbackMode
-                        ? 'bg-purple-500/25 text-purple-200 border-purple-500/40 font-semibold'
+                        ? 'bg-token-card-hover text-[color:var(--accent-primary)] border-[color:var(--border-focus)] font-semibold'
                         : 'bg-token-nested text-[var(--text-secondary)] hover-bg-soft border-token-subtle',
                     ].join(' ')}
                   >
@@ -5426,13 +5360,13 @@ function MdToPptSessionPage({ context }: { context: PptSessionContext }) {
 
               {/* 编辑模式提示条 */}
               {editMode && (
-                <div className="shrink-0 flex items-center gap-2 px-3 py-1.5 bg-purple-500/10 border-b border-purple-500/20 text-[11px] text-[color:var(--accent-fg-violet)]">
+                <div className="shrink-0 flex items-center gap-2 px-3 py-1.5 bg-token-card-hover border-b border-[color:var(--border-focus)] text-[11px] text-[color:var(--accent-fg-violet)]">
                   <Pencil size={11} className="shrink-0" />
                   <span>
                     编辑模式：点击幻灯片里的文字直接修改，悬浮工具条 A+/A- 调字号，Esc 取消选中；点「保存并检查」生成新版本
                   </span>
                   {dirtyEdits && (
-                    <span className="ml-auto shrink-0 text-[10px] px-1.5 py-0.5 rounded bg-purple-500/20 border border-purple-500/30">
+                    <span className="ml-auto shrink-0 text-[10px] px-1.5 py-0.5 rounded bg-token-card-hover">
                       已记录修改
                     </span>
                   )}
@@ -5443,7 +5377,7 @@ function MdToPptSessionPage({ context }: { context: PptSessionContext }) {
               {pendingTemplateSwitch && !isStreaming && (
                 <div
                   data-testid="template-switch-confirm"
-                  className="shrink-0 flex items-center gap-2.5 px-3 py-2 bg-purple-500/10 border-b border-purple-500/25 text-[11px] text-[color:var(--accent-fg-violet)]"
+                  className="shrink-0 flex items-center gap-2.5 px-3 py-2 bg-token-card-hover border-b border-[color:var(--border-focus)] text-[11px] text-[color:var(--accent-fg-violet)]"
                 >
                   <Wand2 size={12} className="shrink-0" />
                   <span className="min-w-0 truncate">
@@ -5453,7 +5387,7 @@ function MdToPptSessionPage({ context }: { context: PptSessionContext }) {
                   <button
                     onClick={applyTemplateSwitch}
                     data-testid="template-switch-apply"
-                    className="ml-auto shrink-0 px-2.5 py-1 rounded-md text-[11px] font-semibold bg-purple-500/85 text-white hover:bg-purple-500"
+                    className="ml-auto shrink-0 px-2.5 py-1 rounded-md text-[11px] font-semibold button-primary"
                   >
                     确认重绘
                   </button>
@@ -5516,7 +5450,7 @@ function MdToPptSessionPage({ context }: { context: PptSessionContext }) {
                 {patchingSlide != null && (
                   <div
                     data-testid="single-page-redraw-banner"
-                    className="absolute top-0 left-0 right-0 flex items-center gap-2 px-3 py-2 bg-purple-600/85 text-white text-[11px] font-medium backdrop-blur-sm"
+                    className="absolute top-0 left-0 right-0 flex items-center gap-2 px-3 py-2 bg-token-card-hover text-token-primary text-[11px] font-medium backdrop-blur-sm"
                     style={{ zIndex: 5 }}
                   >
                     <MapSpinner size={13} />
@@ -5553,7 +5487,7 @@ function MdToPptSessionPage({ context }: { context: PptSessionContext }) {
           >
             <div className="shrink-0 flex items-center justify-between px-4 py-3 border-b border-token-subtle">
               <span className="text-sm font-semibold text-[var(--text-primary)] flex items-center gap-1.5">
-                <History size={13} className="text-purple-400" />
+                <History size={13} className="text-[color:var(--accent-primary)]" />
                 历史生成
               </span>
               <button
@@ -5590,7 +5524,7 @@ function MdToPptSessionPage({ context }: { context: PptSessionContext }) {
                   {historyOpeningId === r.id ? (
                     <MapSpinner size={13} />
                   ) : (
-                    <FileText size={13} className={r.hasHtml ? 'shrink-0 text-purple-400' : 'shrink-0 text-[var(--text-tertiary)]'} />
+                    <FileText size={13} className={r.hasHtml ? 'shrink-0 text-[color:var(--accent-primary)]' : 'shrink-0 text-[var(--text-tertiary)]'} />
                   )}
                   <div className="min-w-0 flex-1">
                     <div className="text-xs font-medium text-[var(--text-primary)] truncate">
@@ -5688,7 +5622,7 @@ function MdToPptSessionPage({ context }: { context: PptSessionContext }) {
                   title={`第 ${i + 1} 页`}
                   className={[
                     'relative shrink-0 rounded-md overflow-hidden border transition-all',
-                    i === presentIdx ? 'border-purple-400 ring-2 ring-purple-400/60' : 'border-token-subtle hover:border-token-subtle',
+                    i === presentIdx ? 'border-[color:var(--border-focus)] ring-2 ring-[color:var(--border-focus)]' : 'border-token-subtle hover:border-token-subtle',
                   ].join(' ')}
                   style={{ width: 132, height: 74 }}
                 >

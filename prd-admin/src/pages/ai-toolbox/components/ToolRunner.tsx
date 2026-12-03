@@ -1,3 +1,4 @@
+import { useShallow } from 'zustand/react/shallow';
 import { GlassCard } from '@/components/design/GlassCard';
 import { TabBar } from '@/components/design/TabBar';
 import { Button } from '@/components/design/Button';
@@ -75,7 +76,7 @@ function eventMeta(event: InfraAgentEventView): string {
 }
 
 export function ToolRunner() {
-  const { selectedItem, runStatus, runOutput, runArtifacts, runError, backToGrid, setView } = useToolboxStore();
+  const { selectedItem, runStatus, runOutput, runArtifacts, runError, backToGrid, setView } = useToolboxStore(useShallow((s) => ({ selectedItem: s.selectedItem, runStatus: s.runStatus, runOutput: s.runOutput, runArtifacts: s.runArtifacts, runError: s.runError, backToGrid: s.backToGrid, setView: s.setView })));
   const [copied, setCopied] = useState(false);
   const [stoppingSessionId, setStoppingSessionId] = useState<string | null>(null);
   const [approvingKey, setApprovingKey] = useState<string | null>(null);
@@ -241,7 +242,7 @@ export function ToolRunner() {
 
       <div className="flex-1 min-h-0 flex flex-col gap-4">
         {/* Status bar */}
-        <GlassCard animated className="p-4 flex items-center gap-3">
+        <GlassCard className="p-4 flex items-center gap-3">
           {isRunning && (
             <>
               <MapSpinner size={20} color="var(--accent-primary)" />
@@ -286,7 +287,7 @@ export function ToolRunner() {
         </GlassCard>
 
         {/* Output */}
-        <GlassCard animated className="flex-1 min-h-0 p-4 overflow-auto">
+        <GlassCard className="flex-1 min-h-0 p-4 overflow-auto">
           {cdsRunHandles.length > 0 && (
             <div className="mb-4 space-y-3">
               {cdsRunHandles.map((handle) => {

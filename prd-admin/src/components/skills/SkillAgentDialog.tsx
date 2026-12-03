@@ -312,7 +312,7 @@ export function SkillAgentDialog({ open, onOpenChange, onSkillCreated }: SkillAg
             <div className="mt-3 p-3 rounded-xl text-xs font-mono overflow-auto" style={{
               background: 'var(--bg-tertiary)',
               maxHeight: '120px',
-              border: '1px solid var(--border-secondary)',
+              border: '1px solid transparent',
             }}>
               <div className="text-xs font-semibold mb-1" style={{ color: 'var(--text-secondary)', fontFamily: 'inherit' }}>
                 SKILL.md 预览
@@ -370,7 +370,7 @@ export function SkillAgentDialog({ open, onOpenChange, onSkillCreated }: SkillAg
               style={{
                 background: 'var(--bg-secondary)',
                 color: 'var(--text-primary)',
-                border: '1px solid var(--border-secondary)',
+                border: '1px solid transparent',
                 maxHeight: '120px',
               }}
               onInput={(e) => {

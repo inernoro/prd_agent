@@ -1,3 +1,4 @@
+import { useShallow } from 'zustand/react/shallow';
 import { ENTRY_SKINS, useEntrySkinStore } from '@/stores/entrySkinStore';
 /**
  * 皮肤/主题编辑器（2026-07-17 极简重做，用户定）：
@@ -17,7 +18,7 @@ import { Sun, Square, Save } from 'lucide-react';
 const APPEARANCE_OPTIONS = THEME_MODE_OPTIONS;
 
 export function ThemeSkinEditor() {
-  const { config, setConfig, saving } = useThemeStore();
+  const { config, setConfig, saving } = useThemeStore(useShallow((s) => ({ config: s.config, setConfig: s.setConfig, saving: s.saving })));
   const skin = useEntrySkinStore(s => s.skin);
   const setSkin = useEntrySkinStore(s => s.setSkin);
   const appearance = useMobileThemeStore((s) => s.mode);

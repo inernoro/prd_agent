@@ -1,3 +1,4 @@
+import { useShallow } from 'zustand/react/shallow';
 import { MapSectionLoader } from '@/components/ui/VideoLoader';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from '@/components/design/Button';
@@ -160,7 +161,7 @@ export default function UsersPage() {
   const [nameError, setNameError] = useState<string | null>(null);
 
   const [switchingUserId, setSwitchingUserId] = useState<string | null>(null);
-  const { login: authLogin, logout, setPermissionsLoaded, setMenuCatalogLoaded } = useAuthStore();
+  const { login: authLogin, logout, setPermissionsLoaded, setMenuCatalogLoaded } = useAuthStore(useShallow((s) => ({ login: s.login, logout: s.logout, setPermissionsLoaded: s.setPermissionsLoaded, setMenuCatalogLoaded: s.setMenuCatalogLoaded })));
   const loadThemeFromServer = useThemeStore((s) => s.loadFromServer);
   const loadNavOrderFromServer = useNavOrderStore((s) => s.loadFromServer);
   const canAuthzManage = useAuthStore((s) => Array.isArray(s.permissions) && s.permissions.includes('authz.manage'));

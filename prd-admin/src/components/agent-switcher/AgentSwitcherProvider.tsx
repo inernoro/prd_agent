@@ -6,6 +6,7 @@
  * - 渲染 AgentSwitcher 浮层
  */
 
+import { useShallow } from 'zustand/react/shallow';
 import { useEffect, type ReactNode } from 'react';
 import { useAgentSwitcherStore } from '@/stores/agentSwitcherStore';
 import { AgentSwitcher } from './AgentSwitcher';
@@ -16,7 +17,7 @@ interface AgentSwitcherProviderProps {
 }
 
 export function AgentSwitcherProvider({ children, enabled = true }: AgentSwitcherProviderProps) {
-  const { toggle, isOpen } = useAgentSwitcherStore();
+  const { toggle, isOpen } = useAgentSwitcherStore(useShallow((s) => ({ toggle: s.toggle, isOpen: s.isOpen })));
 
   useEffect(() => {
     if (!enabled) return;

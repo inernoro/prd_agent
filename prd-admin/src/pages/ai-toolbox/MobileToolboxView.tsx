@@ -1,3 +1,4 @@
+import { useShallow } from 'zustand/react/shallow';
 import { TaskDiscovery } from './components/TaskDiscovery';
 import { useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
@@ -58,7 +59,7 @@ export function MobileToolboxView() {
     selectItem,
     startCreate,
     trackRecentlyUsed,
-  } = useToolboxStore();
+  } = useToolboxStore(useShallow((s) => ({ items: s.items, category: s.category, searchQuery: s.searchQuery, funcKindFilter: s.funcKindFilter, favoriteIds: s.favoriteIds, activeTagFilter: s.activeTagFilter, setCategory: s.setCategory, setSearchQuery: s.setSearchQuery, setFuncKindFilter: s.setFuncKindFilter, setActiveTagFilter: s.setActiveTagFilter, selectItem: s.selectItem, startCreate: s.startCreate, trackRecentlyUsed: s.trackRecentlyUsed })));
 
   // 首屏即时数据：接口未返回前用内置工具，返回后用合并结果（含内置 + 自建 + 公开）
   const source = items.length > 0 ? items : BUILTIN_TOOLS;

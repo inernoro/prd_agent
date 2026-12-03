@@ -334,7 +334,7 @@ export default function SiteEditPanel({ site, onPublished, focusSection = 'compo
               type="button"
               onClick={confirmRollback}
               disabled={mutatingId !== null}
-              className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg bg-blue-600 px-3 text-[11px] font-semibold text-white hover:bg-blue-500 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
+              className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg button-primary px-3 text-[11px] font-semibold disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
             >
               <RotateCcw size={13} />确认回退
             </button>
@@ -566,7 +566,7 @@ export default function SiteEditPanel({ site, onPublished, focusSection = 'compo
               type="button"
               onClick={() => void stopGeneration()}
               disabled={!activeRunId || stopRequested}
-              className="mt-2 flex min-h-11 w-full items-center justify-center gap-2 rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 text-xs font-medium text-rose-500 transition-colors hover:bg-rose-500/15 disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500"
+              className="mt-2 flex min-h-11 w-full items-center justify-center gap-2 rounded-lg bg-rose-500/10 px-3 text-xs font-medium text-rose-500 transition-colors hover:bg-rose-500/15 disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500"
             >
               {stopRequested ? <MapSpinner size={14} /> : <Square size={13} fill="currentColor" />}
               {stopRequested ? '正在停止，线上未改变' : '停止生成'}
@@ -576,7 +576,7 @@ export default function SiteEditPanel({ site, onPublished, focusSection = 'compo
               type="button"
               onClick={() => void generate()}
               disabled={instruction.trim().length === 0}
-              className="mt-2 flex min-h-11 w-full items-center justify-center gap-2 rounded-lg bg-blue-600 px-3 text-xs font-medium text-white transition-colors hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+              className="mt-2 flex min-h-11 w-full items-center justify-center gap-2 rounded-lg button-primary px-3 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
             >
               <Send size={14} />
               生成修改草稿
@@ -595,7 +595,7 @@ export default function SiteEditPanel({ site, onPublished, focusSection = 'compo
             aria-label="AI 修改进度"
             className="border-b border-token-subtle p-3 sm:p-4"
           >
-            <div className="rounded-xl border border-blue-500/30 bg-blue-500/5 p-3">
+            <div className="rounded-xl bg-blue-500/5 p-3">
               <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0">
                   <div className="text-xs font-semibold text-token-primary">
@@ -675,7 +675,7 @@ export default function SiteEditPanel({ site, onPublished, focusSection = 'compo
                       <div className="mt-0.5 truncate text-[10px] text-token-muted">验证完成后显示真实页面</div>
                     </div>
                   </div>
-                  <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-blue-500/20 bg-blue-500/5 px-2 py-1 text-[10px] text-blue-500">
+                  <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-blue-500/5 px-2 py-1 text-[10px] text-blue-500">
                     <MapSpinner size={11} />
                     {GENERATION_STAGES[generationStageIndex]?.label || '准备'}
                   </span>
@@ -694,7 +694,7 @@ export default function SiteEditPanel({ site, onPublished, focusSection = 'compo
                         <div className="h-2 w-5/6 rounded bg-token-muted/15" />
                         <div className="mt-auto h-7 w-24 rounded-md bg-blue-500/15" />
                       </div>
-                      <div className="animate-pulse rounded-md border border-blue-500/15 bg-blue-500/5 motion-reduce:animate-none" />
+                      <div className="animate-pulse rounded-md bg-blue-500/5 motion-reduce:animate-none" />
                     </div>
                   </div>
                   <div className="pointer-events-none absolute inset-x-4 bottom-4 h-px animate-pulse bg-gradient-to-r from-transparent via-blue-500/70 to-transparent motion-reduce:animate-none" />

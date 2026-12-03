@@ -291,7 +291,7 @@ function RestoreRow({
           onChange={(e) => onPick(Number(e.target.value))}
           disabled={disabled}
           className="flex-1 min-w-0 h-6 rounded px-1 text-[11px]"
-          style={{ background: 'var(--bg-secondary)', color: 'var(--text-secondary)', border: '1px solid var(--border-subtle)' }}
+          style={{ background: 'var(--bg-secondary)', color: 'var(--text-secondary)', border: '1px solid transparent' }}
           title={chosen ? `放到配图 ${chosen.index + 1}：${chosen.description}` : '选择要放回的位置'}
           aria-label="放回到哪个配图位置"
         >

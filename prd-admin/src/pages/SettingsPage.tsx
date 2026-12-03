@@ -1,3 +1,4 @@
+import { useShallow } from 'zustand/react/shallow';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { TabBar } from '@/components/design/TabBar';
@@ -64,7 +65,7 @@ function NavOrderSettings() {
     setNavLayout,
     setDefaultNavLayoutLocal,
     restoreDefault,
-  } = useNavOrderStore();
+  } = useNavOrderStore(useShallow((s) => ({ navOrder: s.navOrder, navHidden: s.navHidden, defaultNavOrder: s.defaultNavOrder, defaultNavHidden: s.defaultNavHidden, loaded: s.loaded, saving: s.saving, loadFromServer: s.loadFromServer, setNavLayout: s.setNavLayout, setDefaultNavLayoutLocal: s.setDefaultNavLayoutLocal, restoreDefault: s.restoreDefault })));
   const perms = useAuthStore((s) => s.permissions);
   const isRoot = useAuthStore((s) => s.isRoot);
   const menuCatalog = useAuthStore((s) => s.menuCatalog);
@@ -91,7 +92,7 @@ function NavOrderSettings() {
         padding: 2,
         borderRadius: 8,
         background: 'var(--nested-block-bg)',
-        border: '1px solid var(--nested-block-border)',
+        border: '1px solid transparent',
       }}
     >
       {(['mine', 'all', 'users'] as const).map((key) => (

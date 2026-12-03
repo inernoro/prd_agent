@@ -1,3 +1,4 @@
+import { useShallow } from 'zustand/react/shallow';
 import { useState, useRef, useEffect, useCallback } from 'react';
 import { useBreakpoint } from '@/hooks/useBreakpoint';
 import { useToolboxStore } from '@/stores/toolboxStore';
@@ -133,7 +134,7 @@ interface ChatMessage {
 
 export function BasicCapabilities() {
   const { isMobile } = useBreakpoint();
-  const { pageTab, setPageTab } = useToolboxStore();
+  const { pageTab, setPageTab } = useToolboxStore(useShallow((s) => ({ pageTab: s.pageTab, setPageTab: s.setPageTab })));
   const [selectedCapability, setSelectedCapability] = useState<string | null>(CAPABILITIES[0]?.key ?? null);
   const [inputText, setInputText] = useState('');
   const [messages, setMessages] = useState<ChatMessage[]>([]);

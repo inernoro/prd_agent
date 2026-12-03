@@ -894,7 +894,7 @@ export function TranscriptKaraoke({
               放大镜 + 输入框 + 命中计数三样加起来就是这个下限，于是搜索行在 390px 屏上
               整行右溢出——右边那颗「继续跟随」被视口切掉一半（判官记的正是这处）。
             */}
-            <label className={`flex min-w-0 flex-1 items-center gap-2 ${workbench ? 'h-9 rounded-[10px] px-3' : 'min-h-11 rounded-full px-4'}`} style={{ background: 'var(--bg-input)', border: '1px solid var(--border-faint)' }}>
+            <label className={`flex min-w-0 flex-1 items-center gap-2 ${workbench ? 'h-9 rounded-[10px] px-3' : 'min-h-11 rounded-full px-4'}`} style={{ background: 'var(--bg-secondary)', border: '1px solid transparent' }}>
               <Search size={14} className="shrink-0 text-token-muted" />
               <input
                 value={keyword}
@@ -1534,7 +1534,7 @@ export function TranscriptKaraoke({
                             placeholder="例如：人名、产品名、团队黑话"
                             aria-label="补充词条"
                             className="h-9 min-w-0 flex-1 rounded-[8px] px-2 text-[12px] text-token-primary outline-none"
-                            style={{ background: 'var(--bg-input)', border: '1px solid var(--border-faint)' }}
+                            style={{ background: 'var(--bg-secondary)', border: '1px solid transparent' }}
                           />
                           <button
                             type="button"
@@ -1925,7 +1925,7 @@ export function TranscriptKaraoke({
                                 value={speakerDraft}
                                 onChange={event => setSpeakerDraft(event.target.value)}
                                 className="h-9 min-w-0 flex-1 rounded-[8px] px-2 text-[13px] outline-none"
-                                style={{ background: 'var(--bg-input)', border: '1px solid var(--border-faint)' }}
+                                style={{ background: 'var(--bg-secondary)', border: '1px solid transparent' }}
                               />
                               <button
                                 type="button"

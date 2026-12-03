@@ -4898,7 +4898,7 @@ export function DocumentStorePage() {
                   className="h-full min-w-0"
                   transition={{ layout: { type: 'spring', stiffness: 360, damping: 34 } }}
                 >
-                <GlassCard animated interactive padding="none"
+                <GlassCard interactive padding="none"
                   className={`group kb-store-card flex flex-col h-full ${movedStoreId === s.id ? 'kb-card-flash' : ''}`}
                   onClick={() => {
                     // 团队共享的库:成员也能写(后端 CanWriteStore = owner OR IsTeamShared),

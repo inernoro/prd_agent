@@ -1262,8 +1262,8 @@ export function LlmLogsPanel({ embedded, defaultAppKey, customApis }: {
   };
 
   const inputStyle: React.CSSProperties = {
-    background: 'var(--bg-input)',
-    border: '1px solid var(--border-default)',
+    background: 'var(--bg-secondary)',
+    border: '1px solid transparent',
     color: 'var(--text-primary)',
   };
 
@@ -1346,7 +1346,7 @@ export function LlmLogsPanel({ embedded, defaultAppKey, customApis }: {
         />
       )}
 
-      <GlassCard animated glow className="p-4">
+      <GlassCard className="p-4">
         <div className="grid gap-3 grid-cols-2 sm:grid-cols-4 md:grid-cols-8">
           <SearchableSelect
             value={qModel}
@@ -1431,7 +1431,7 @@ export function LlmLogsPanel({ embedded, defaultAppKey, customApis }: {
         </div>
       </GlassCard>
 
-      <GlassCard animated glow className="p-0 overflow-hidden flex flex-col flex-1 min-h-0">
+      <GlassCard className="p-0 overflow-hidden flex flex-col flex-1 min-h-0">
         <div className="flex-1 min-h-0 overflow-auto">
           <div className="divide-y divide-token-subtle">
           {loading ? (
@@ -1719,7 +1719,7 @@ export function LlmLogsPanel({ embedded, defaultAppKey, customApis }: {
                                           <span
                                             key={`${s}-${idx}`}
                                             className="inline-flex items-center rounded-[10px] px-2 py-1 text-[11px] font-semibold"
-                                            style={{ border: '1px solid var(--border-default)', color: 'var(--text-secondary)', background: 'var(--nested-block-bg)' }}
+                                            style={{ border: '1px solid transparent', color: 'var(--text-secondary)', background: 'var(--nested-block-bg)' }}
                                             title={s}
                                           >
                                             {s}
@@ -2359,7 +2359,7 @@ export function LlmLogsPanel({ embedded, defaultAppKey, customApis }: {
                             {effInputs.length > 0 ? (
                               <div className="space-y-2">
                               {effInputs.map((img, idx) => (
-                                <div key={`in-${idx}`} className="rounded-[12px] overflow-hidden" style={{ border: '1px solid var(--border-default)', background: 'var(--nested-block-bg)' }}>
+                                <div key={`in-${idx}`} className="rounded-[12px] overflow-hidden" style={{ border: '1px solid transparent', background: 'var(--nested-block-bg)' }}>
                                   <div className="px-3 py-1.5 flex items-center justify-between gap-2 border-b border-token-subtle">
                                     <div className="text-[11px] font-semibold truncate text-token-primary">
                                       {img.label}{effInputs.length > 1 ? ` #${idx + 1}` : ''}
@@ -2377,7 +2377,7 @@ export function LlmLogsPanel({ embedded, defaultAppKey, customApis }: {
                               ))}
                               </div>
                             ) : (
-                              <div className="rounded-[12px] flex items-center justify-center" style={{ border: '1px solid var(--border-default)', background: 'var(--nested-block-bg)', height: 120 }}>
+                              <div className="rounded-[12px] flex items-center justify-center" style={{ border: '1px solid transparent', background: 'var(--nested-block-bg)', height: 120 }}>
                                 <div className="text-[11px] text-token-muted">（无输入）</div>
                               </div>
                             )}
@@ -2388,7 +2388,7 @@ export function LlmLogsPanel({ embedded, defaultAppKey, customApis }: {
                             {effOutputs.length > 0 ? (
                               <div className="space-y-2">
                               {effOutputs.map((img, idx) => (
-                                <div key={`out-${idx}`} className="rounded-[12px] overflow-hidden" style={{ border: '1px solid var(--border-default)', background: 'var(--nested-block-bg)' }}>
+                                <div key={`out-${idx}`} className="rounded-[12px] overflow-hidden" style={{ border: '1px solid transparent', background: 'var(--nested-block-bg)' }}>
                                   <div className="px-3 py-1.5 flex items-center justify-between gap-2 border-b border-token-subtle">
                                     <div className="text-[11px] font-semibold truncate text-token-primary">
                                       {img.label}{effOutputs.length > 1 ? ` #${idx + 1}` : ''}
@@ -2406,7 +2406,7 @@ export function LlmLogsPanel({ embedded, defaultAppKey, customApis }: {
                               ))}
                               </div>
                             ) : (
-                              <div className="rounded-[12px] flex items-center justify-center" style={{ border: '1px solid var(--border-default)', background: 'var(--nested-block-bg)', flex: 1, minHeight: 120 }}>
+                              <div className="rounded-[12px] flex items-center justify-center" style={{ border: '1px solid transparent', background: 'var(--nested-block-bg)', flex: 1, minHeight: 120 }}>
                                 {detail?.status === 'running' ? (
                                   <MapSectionLoader text="生成中…" />
                                 ) : detail?.status === 'failed' || detail?.status === 'cancelled' ? (
@@ -2487,7 +2487,7 @@ export function LlmLogsPanel({ embedded, defaultAppKey, customApis }: {
                         ].join(' ')}
                         style={{
                           background: 'var(--nested-block-bg)',
-                          border: '1px solid var(--border-subtle)',
+                          border: '1px solid transparent',
                           color: 'var(--text-secondary)',
                           overflow: 'auto',
                         }}

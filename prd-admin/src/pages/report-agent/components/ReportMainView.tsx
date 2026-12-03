@@ -1,3 +1,4 @@
+import { useShallow } from 'zustand/react/shallow';
 import { useState, useMemo, useCallback, useEffect, useRef } from 'react';
 import { useLocation, useSearchParams } from 'react-router-dom';
 import { SegmentPills } from '@/components/design/SegmentPills';
@@ -77,7 +78,7 @@ export function ReportMainView() {
     showReportEditor, setShowReportEditor,
     setSelectedReportId, loadReports,
     setActiveTab,
-  } = useReportAgentStore();
+  } = useReportAgentStore(useShallow((s) => ({ reports: s.reports, teams: s.teams, templates: s.templates, showReportEditor: s.showReportEditor, setShowReportEditor: s.setShowReportEditor, setSelectedReportId: s.setSelectedReportId, loadReports: s.loadReports, setActiveTab: s.setActiveTab })));
 
   const dataTheme = useDataTheme();
   const isLight = dataTheme === 'light';
@@ -1053,7 +1054,7 @@ function getISOWeekStartLocal(weekYear: number, weekNumber: number): Date {
 // ────── Onboarding Guide ──────
 
 function OnboardingGuide({ hasTeam, hasTemplate }: { hasTeam: boolean; hasTemplate: boolean }) {
-  const { setActiveTab } = useReportAgentStore();
+  const { setActiveTab } = useReportAgentStore(useShallow((s) => ({ setActiveTab: s.setActiveTab })));
   const dataTheme = useDataTheme();
   const isLight = dataTheme === 'light';
 

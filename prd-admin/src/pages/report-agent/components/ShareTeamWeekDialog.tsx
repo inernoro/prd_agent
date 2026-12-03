@@ -52,9 +52,9 @@ export function ShareTeamWeekDialog({
   const [expiresInDays, setExpiresInDays] = useState(7);
 
   const inputStyle: React.CSSProperties = {
-    background: 'var(--bg-sunken)',
+    background: 'var(--bg-secondary)',
     color: 'var(--text-primary)',
-    border: '1px solid var(--border-default)',
+    border: '1px solid transparent',
   };
 
   const handleCreate = async () => {

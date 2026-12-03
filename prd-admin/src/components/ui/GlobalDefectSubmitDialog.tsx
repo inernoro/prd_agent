@@ -3,6 +3,7 @@
  * 支持全局快捷键 Command+B (Mac) / Control+B (Windows)
  * 支持截图自动 VLM 分析（异步后台完成，不阻塞用户输入）
  */
+import { useShallow } from 'zustand/react/shallow';
 import { useState, useRef, useCallback, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { MapSpinner } from '@/components/ui/VideoLoader';
@@ -94,7 +95,7 @@ function fileToBase64(file: File): Promise<string> {
 }
 
 export function GlobalDefectSubmitDialog() {
-  const { showDialog, closeDialog, prefill, onCreated } = useGlobalDefectStore();
+  const { showDialog, closeDialog, prefill, onCreated } = useGlobalDefectStore(useShallow((s) => ({ showDialog: s.showDialog, closeDialog: s.closeDialog, prefill: s.prefill, onCreated: s.onCreated })));
   const isMobile = useIsMobile();
 
   // 数据状态
@@ -520,7 +521,6 @@ export function GlobalDefectSubmitDialog() {
       onClick={closeIfIdle}
     >
       <GlassCard
-        glow
         variant="default"
         className="w-full max-w-[760px] flex flex-col"
         style={{ height: 'min(820px, calc(100dvh - 24px))', maxHeight: 'calc(100dvh - 24px)' }}

@@ -1,3 +1,4 @@
+import { PageHeader } from '@/components/design/PageHeader';
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
 import {
   AlertTriangle,
@@ -19,7 +20,6 @@ import {
   XCircle,
 } from 'lucide-react';
 import { Button } from '@/components/design/Button';
-import { GlassCard } from '@/components/design/GlassCard';
 import { MapSpinner } from '@/components/ui/VideoLoader';
 import { StreamingText } from '@/components/streaming/StreamingText';
 import { toast } from '@/lib/toast';
@@ -449,62 +449,27 @@ export function TechDocFormatAgentPage() {
   }, [currentPath, loadProjectContext, selectedRepo]);
 
   const inputClass =
-    'w-full rounded-xl border border-token-subtle bg-token-nested px-3 py-2 text-sm text-[color:var(--text-primary)] placeholder:text-[color:var(--text-muted)] outline-none focus:border-indigo-400/50';
+    'toolbar-fill w-full px-3 py-2 text-[13px] text-token-primary placeholder:text-token-muted';
 
   return (
-    <div className="h-full min-h-0 flex flex-col gap-4 p-5">
-      <header className="shrink-0 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-        <div className="flex items-start gap-3">
-          <div className="rounded-2xl border border-indigo-400/20 bg-indigo-500/10 p-3">
-            <FileText size={24} className="text-[color:var(--accent-fg-blue)]" />
-          </div>
-          <div>
-            <h1 className="text-xl font-semibold text-[color:var(--text-primary)]">技术分析文档格式校验 Agent</h1>
-            <p className="mt-1 max-w-3xl text-sm text-[color:var(--text-secondary)]">
-              根据功能说明、上传需求文件和 GitHub 项目路径生成 PM2502 技术分析文档，也可检查已有文档格式。
-            </p>
-          </div>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <Button
-            variant={activeTab === 'generate' ? 'primary' : 'secondary'}
-            size="sm"
-            onClick={() => setActiveTab('generate')}
-          >
-            <Wand2 size={14} />
-            生成文档
-          </Button>
-          <Button
-            variant={activeTab === 'check' ? 'primary' : 'secondary'}
-            size="sm"
-            onClick={() => setActiveTab('check')}
-          >
-            <ShieldCheck size={14} />
-            检查文档
-          </Button>
-          <Button
-            variant={activeTab === 'template' ? 'primary' : 'secondary'}
-            size="sm"
-            onClick={() => setActiveTab('template')}
-          >
-            <FileText size={14} />
-            模板真源
-          </Button>
-        </div>
-      </header>
+    <div className="flex h-full min-h-0 flex-col gap-4">
+      <PageHeader
+        title="技术分析文档"
+        tabs={[
+          { key: 'generate', label: '生成文档', icon: <Wand2 size={14} /> },
+          { key: 'check', label: '检查文档', icon: <ShieldCheck size={14} /> },
+          { key: 'template', label: '模板', icon: <FileText size={14} /> },
+        ]}
+        activeTab={activeTab}
+        onTabChange={(key) => setActiveTab(key as typeof activeTab)}
+      />
 
       {activeTab === 'generate' && (
-        <div className="min-h-0 flex-1 grid gap-4 xl:grid-cols-[420px_minmax(0,1fr)]">
-          <GlassCard className="min-h-0 flex flex-col gap-4 p-4" overflow="hidden">
-            <div className="shrink-0">
-              <h2 className="text-base font-semibold text-[color:var(--text-primary)]">输入功能与项目资料</h2>
-              <p className="mt-1 text-xs text-[color:var(--text-secondary)]">
-                信息不足时会按模板补“待定/不涉及”，不会删除 PM2502 固定栏目。
-              </p>
-            </div>
+        <div className="min-h-0 flex-1 grid auto-rows-max content-start gap-8 overflow-y-auto xl:auto-rows-auto xl:content-stretch xl:grid-cols-[400px_minmax(0,1fr)] xl:overflow-hidden">
+          <section className="flex min-h-[420px] flex-col gap-4 xl:min-h-0">
             <div
-              className="min-h-0 flex-1 space-y-3 pr-1"
-              style={{ overflowY: 'auto', overscrollBehavior: 'contain' }}
+              className="space-y-3 xl:min-h-0 xl:flex-1 xl:overflow-y-auto xl:pr-1"
+              style={{ overscrollBehavior: 'contain' }}
             >
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <label className="space-y-1 text-xs text-[color:var(--text-secondary)]">
@@ -535,7 +500,7 @@ export function TechDocFormatAgentPage() {
                 />
               </label>
 
-              <div className="rounded-xl border border-token-subtle bg-token-nested p-3">
+              <div className="rounded-[14px] bg-token-nested p-4">
                 <div className="mb-2 flex items-center justify-between gap-2">
                   <div>
                     <div className="flex items-center gap-2 text-xs font-semibold text-[color:var(--text-primary)]">
@@ -567,7 +532,7 @@ export function TechDocFormatAgentPage() {
                 {requirementFiles.length > 0 ? (
                   <div className="space-y-2">
                     {requirementFiles.map((file) => (
-                      <div key={file.name} className="flex items-center gap-2 rounded-lg border border-token-subtle bg-token-nested px-2 py-1.5">
+                      <div key={file.name} className="flex items-center gap-2 rounded-lg bg-token-nested px-2 py-1.5">
                         <FileText size={13} className="shrink-0 text-[color:var(--accent-fg-blue)]" />
                         <div className="min-w-0 flex-1">
                           <div className="truncate text-xs text-[color:var(--text-primary)]">{file.name}</div>
@@ -591,7 +556,7 @@ export function TechDocFormatAgentPage() {
                 )}
               </div>
 
-              <div className="rounded-xl border border-token-subtle bg-token-nested p-3">
+              <div className="rounded-[14px] bg-token-nested p-4">
                 <div className="mb-3 flex items-start justify-between gap-2">
                   <div>
                     <div className="flex items-center gap-2 text-xs font-semibold text-[color:var(--text-primary)]">
@@ -615,14 +580,14 @@ export function TechDocFormatAgentPage() {
                 </div>
 
                 {!githubAuth?.oauthConfigured && !githubAuthLoading && (
-                  <div className="rounded-lg border border-amber-400/20 bg-amber-500/10 p-3 text-xs text-[color:var(--accent-fg-amber)]">
+                  <div className="rounded-lg bg-amber-500/10 p-3 text-xs text-[color:var(--accent-fg-amber)]">
                     管理员尚未配置 GitHub OAuth Device Flow，暂不能选择仓库。
                   </div>
                 )}
 
                 {githubAuth?.oauthConfigured && !githubAuth.connected && (
                   <div className="space-y-3">
-                    <div className="rounded-lg border border-token-subtle bg-token-nested p-3 text-xs text-[color:var(--text-secondary)]">
+                    <div className="rounded-lg bg-token-nested p-3 text-xs text-[color:var(--text-secondary)]">
                       当前未连接 GitHub。连接后可读取你有权限访问的仓库列表。
                     </div>
                     <Button variant="primary" size="sm" onClick={startGitHubConnect}>
@@ -633,7 +598,7 @@ export function TechDocFormatAgentPage() {
                 )}
 
                 {deviceFlow && (
-                  <div className="mt-3 rounded-lg border border-indigo-400/20 bg-indigo-500/10 p-3 text-xs text-[color:var(--accent-fg-violet)]">
+                  <div className="mt-3 rounded-lg bg-indigo-500/10 p-3 text-xs text-[color:var(--accent-fg-violet)]">
                     <div className="flex items-center justify-between gap-2">
                       <span>授权码：<span className="font-mono font-semibold">{deviceFlow.userCode}</span></span>
                       <button
@@ -656,7 +621,7 @@ export function TechDocFormatAgentPage() {
 
                 {githubAuth?.connected && (
                   <div className="space-y-3">
-                    <div className="flex items-center gap-2 rounded-lg border border-emerald-400/20 bg-emerald-500/10 px-3 py-2 text-xs text-[color:var(--accent-fg-success)]">
+                    <div className="flex items-center gap-2 rounded-lg bg-emerald-500/10 px-3 py-2 text-xs text-[color:var(--accent-fg-success)]">
                       {githubAuth.avatarUrl ? (
                         <img src={githubAuth.avatarUrl} alt={githubAuth.login} className="h-5 w-5 rounded-full" />
                       ) : (
@@ -688,14 +653,14 @@ export function TechDocFormatAgentPage() {
                           type="button"
                           className={`w-full rounded-lg border px-3 py-2 text-left transition ${
                             selectedRepo?.id === repo.id
-                              ? 'border-indigo-400/40 bg-indigo-500/10'
+                              ? 'border-transparent bg-token-card-hover'
                               : 'border-token-subtle bg-token-nested hover-bg-soft'
                           }`}
                           onClick={() => handleSelectRepo(repo)}
                         >
                           <div className="flex items-center justify-between gap-2">
                             <span className="truncate text-xs font-semibold text-[color:var(--text-primary)]">{repo.fullName}</span>
-                            <span className="shrink-0 rounded-full border border-token-subtle px-2 py-0.5 text-[10px] text-[color:var(--text-secondary)]">
+                            <span className="shrink-0 text-[12px] text-[color:var(--text-secondary)]">
                               {repo.isPrivate ? '私有' : '公开'}
                             </span>
                           </div>
@@ -713,11 +678,11 @@ export function TechDocFormatAgentPage() {
                     </div>
 
                     {selectedRepo && (
-                      <div className="rounded-lg border border-token-subtle bg-token-nested p-2">
+                      <div className="rounded-lg bg-token-nested p-2">
                         <div className="mb-2 flex items-center justify-between gap-2 text-xs">
                           <button
                             type="button"
-                            className="min-w-0 truncate text-left text-indigo-100"
+                            className="min-w-0 truncate text-left text-token-secondary"
                             onClick={() => void loadTree(selectedRepo, '')}
                           >
                             {selectedRepo.fullName}
@@ -742,7 +707,7 @@ export function TechDocFormatAgentPage() {
                           )}
                         </div>
                         {projectContext && selectedProjectPath && (
-                          <div className="mb-2 rounded-md border border-emerald-400/20 bg-emerald-500/10 px-2 py-1.5 text-[10px] text-[color:var(--accent-fg-success)]">
+                          <div className="mb-2 rounded-md bg-emerald-500/10 px-2 py-1.5 text-[10px] text-[color:var(--accent-fg-success)]">
                             已读取 {projectContext.files.length} 个关键项目文件：
                             {projectContext.files.slice(0, 3).map((file) => file.path).join('、')}
                             {projectContext.files.length > 3 ? ' 等' : ''}
@@ -814,7 +779,7 @@ export function TechDocFormatAgentPage() {
                 />
               </label>
             </div>
-            <div className="shrink-0 flex flex-wrap gap-2 border-t border-token-subtle pt-3">
+            <div className="shrink-0 flex flex-wrap gap-2">
               <Button variant="secondary" size="sm" onClick={handleBuildDraft}>
                 <FileText size={14} />
                 生成底稿
@@ -829,15 +794,12 @@ export function TechDocFormatAgentPage() {
                 </Button>
               )}
             </div>
-          </GlassCard>
+          </section>
 
-          <GlassCard className="min-h-0 flex flex-col p-4" overflow="hidden">
-            <div className="shrink-0 flex flex-col gap-2 border-b border-token-subtle pb-3 lg:flex-row lg:items-center lg:justify-between">
+          <section className="flex min-h-[420px] flex-col xl:min-h-0">
+            <div className="shrink-0 flex flex-col gap-2  lg:flex-row lg:items-center lg:justify-between">
               <div>
-                <h2 className="text-base font-semibold text-[color:var(--text-primary)]">输出文档与自动校验</h2>
-                <p className="mt-1 text-xs text-[color:var(--text-secondary)]">
-                  生成完成后会用同一套 PM2502 校验器检查，未通过可一键修复。
-                </p>
+                <h2 className="text-[15px] font-semibold text-[color:var(--text-primary)]">输出文档</h2>
               </div>
               <div className="flex flex-wrap gap-2">
                 <Button variant="secondary" size="sm" onClick={() => copyText(generatedDoc, '生成文档')}>
@@ -862,18 +824,18 @@ export function TechDocFormatAgentPage() {
 
             <div className="shrink-0 mt-3 flex flex-wrap items-center gap-2 text-xs">
               {phase === 'streaming' && (
-                <span className="inline-flex items-center gap-2 rounded-full border border-indigo-400/20 bg-indigo-500/10 px-3 py-1 text-[color:var(--accent-fg-violet)]">
+                <span className="inline-flex items-center gap-2 text-token-secondary">
                   <MapSpinner size={12} />
                   {stageText(elapsedSec)}，已等待 {elapsedSec} 秒
                 </span>
               )}
               {modelInfo?.model && (
-                <span className="rounded-full border border-token-subtle bg-token-nested px-3 py-1 text-[color:var(--text-secondary)]">
+                <span className="text-[color:var(--text-secondary)]">
                   模型：{modelInfo.model}{modelInfo.platform ? ` / ${modelInfo.platform}` : ''}
                 </span>
               )}
               {phase === 'error' && (
-                <span className="inline-flex items-center gap-1 rounded-full border border-red-400/20 bg-red-500/10 px-3 py-1 text-[color:var(--accent-fg-danger)]">
+                <span className="inline-flex items-center gap-1 rounded-full bg-red-500/10 px-3 py-1 text-[color:var(--accent-fg-danger)]">
                   <XCircle size={12} />
                   {errorMsg}
                 </span>
@@ -884,7 +846,7 @@ export function TechDocFormatAgentPage() {
             </div>
 
             <div
-              className="mt-3 min-h-0 flex-1 rounded-xl border border-token-subtle bg-token-nested p-3"
+              className="mt-3 min-h-0 flex-1 rounded-[14px] bg-token-nested p-4"
               style={{ overflowY: 'auto', overscrollBehavior: 'contain' }}
             >
               {generatedDoc ? (
@@ -906,19 +868,16 @@ export function TechDocFormatAgentPage() {
             {generatedDoc.trim() && phase !== 'streaming' && (
               <IssueList issues={generatedCombinedValidation.issues} />
             )}
-          </GlassCard>
+          </section>
         </div>
       )}
 
       {activeTab === 'check' && (
-        <div className="min-h-0 flex-1 grid gap-4 xl:grid-cols-[minmax(0,1fr)_420px]">
-          <GlassCard className="min-h-0 flex flex-col p-4" overflow="hidden">
-            <div className="shrink-0 flex flex-col gap-2 border-b border-token-subtle pb-3 lg:flex-row lg:items-center lg:justify-between">
+        <div className="min-h-0 flex-1 grid auto-rows-max content-start gap-8 overflow-y-auto xl:auto-rows-auto xl:content-stretch xl:grid-cols-[minmax(0,1fr)_380px] xl:overflow-hidden">
+          <section className="flex min-h-[420px] flex-col xl:min-h-0">
+            <div className="shrink-0 flex flex-col gap-2  lg:flex-row lg:items-center lg:justify-between">
               <div>
-                <h2 className="text-base font-semibold text-[color:var(--text-primary)]">上传或粘贴技术分析文档</h2>
-                <p className="mt-1 text-xs text-[color:var(--text-secondary)]">
-                  支持 Markdown 或纯文本文件，检查按 PM2502 模板严格执行。
-                </p>
+                <h2 className="text-[15px] font-semibold text-[color:var(--text-primary)]">待检查的文档</h2>
               </div>
               <div className="flex flex-wrap gap-2">
                 <input
@@ -942,19 +901,18 @@ export function TechDocFormatAgentPage() {
               <div className="shrink-0 mt-3 text-xs text-[color:var(--text-secondary)]">当前文件：{checkFileName}</div>
             )}
             <textarea
-              className="mt-3 min-h-0 flex-1 resize-none rounded-xl border border-token-subtle bg-token-nested p-3 font-mono text-xs leading-relaxed text-[color:var(--text-primary)] outline-none focus:border-indigo-400/50"
+              className="mt-3 min-h-0 flex-1 resize-none rounded-[14px] bg-token-nested p-4 font-mono text-xs leading-relaxed text-[color:var(--text-primary)] outline-none focus:border-indigo-400/50"
               style={{ overflowY: 'auto', overscrollBehavior: 'contain' }}
               value={checkDoc}
               onChange={(e) => setCheckDoc(e.target.value)}
               placeholder="粘贴技术分析文档 Markdown 正文，或点击上传文档"
             />
-          </GlassCard>
+          </section>
 
-          <GlassCard className="min-h-0 flex flex-col p-4" overflow="hidden">
-            <div className="shrink-0 flex items-center justify-between border-b border-token-subtle pb-3">
+          <section className="flex min-h-[420px] flex-col xl:min-h-0">
+            <div className="shrink-0 flex items-center justify-between ">
               <div>
-                <h2 className="text-base font-semibold text-[color:var(--text-primary)]">检查结果</h2>
-                <p className="mt-1 text-xs text-[color:var(--text-secondary)]">错误为交付阻断项，建议项用于模板细节对齐。</p>
+                <h2 className="text-[15px] font-semibold text-[color:var(--text-primary)]">检查结果</h2>
               </div>
               <ValidationBadge result={checkValidation} />
             </div>
@@ -964,18 +922,15 @@ export function TechDocFormatAgentPage() {
               <MetricCard label="建议" value={`${checkValidation.summary.warningCount}`} tone="warning" />
             </div>
             <IssueList issues={checkValidation.issues} compact />
-          </GlassCard>
+          </section>
         </div>
       )}
 
       {activeTab === 'template' && (
-        <GlassCard className="min-h-0 flex-1 flex flex-col p-4" overflow="hidden">
-          <div className="shrink-0 flex flex-col gap-2 border-b border-token-subtle pb-3 lg:flex-row lg:items-center lg:justify-between">
+        <section className="min-h-0 flex-1 flex flex-col">
+          <div className="shrink-0 flex flex-col gap-2  lg:flex-row lg:items-center lg:justify-between">
             <div>
-              <h2 className="text-base font-semibold text-[color:var(--text-primary)]">PM2502 模板真源</h2>
-              <p className="mt-1 text-xs text-[color:var(--text-secondary)]">
-                生成和检查均以这份模板为格式真源，除非用户显式指定其他模板。
-              </p>
+              <h2 className="text-[15px] font-semibold text-[color:var(--text-primary)]">PM2502 模板</h2>
             </div>
             <div className="flex gap-2">
               <Button variant="secondary" size="sm" onClick={() => copyText(PM2502_TECH_DOC_TEMPLATE, 'PM2502 模板')}>
@@ -989,12 +944,12 @@ export function TechDocFormatAgentPage() {
             </div>
           </div>
           <pre
-            className="mt-3 min-h-0 flex-1 whitespace-pre-wrap rounded-xl border border-token-subtle bg-token-nested p-3 font-mono text-xs leading-relaxed text-[color:var(--text-primary)]"
+            className="mt-3 min-h-0 flex-1 whitespace-pre-wrap rounded-[14px] bg-token-nested p-4 font-mono text-xs leading-relaxed text-[color:var(--text-primary)]"
             style={{ overflowY: 'auto', overscrollBehavior: 'contain' }}
           >
             {PM2502_TECH_DOC_TEMPLATE}
           </pre>
-        </GlassCard>
+        </section>
       )}
     </div>
   );
@@ -1003,7 +958,7 @@ export function TechDocFormatAgentPage() {
 function ValidationBadge({ result }: { result: ReturnType<typeof validateTechDocFormat> }) {
   if (result.passed) {
     return (
-      <span className="inline-flex items-center gap-1 rounded-full border border-emerald-400/20 bg-emerald-500/10 px-3 py-1 text-xs text-[color:var(--accent-fg-emerald)]">
+      <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/10 px-3 py-1 text-xs text-[color:var(--accent-fg-emerald)]">
         <CheckCircle2 size={12} />
         已通过
       </span>
@@ -1011,7 +966,7 @@ function ValidationBadge({ result }: { result: ReturnType<typeof validateTechDoc
   }
 
   return (
-    <span className="inline-flex items-center gap-1 rounded-full border border-amber-400/20 bg-amber-500/10 px-3 py-1 text-xs text-[color:var(--accent-fg-amber)]">
+    <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/10 px-3 py-1 text-xs text-[color:var(--accent-fg-amber)]">
       <AlertTriangle size={12} />
       待修复
     </span>
@@ -1029,13 +984,13 @@ function MetricCard({
 }) {
   const toneClass =
     tone === 'error'
-      ? 'text-red-200'
+      ? 'text-[color:var(--accent-fg-danger)]'
       : tone === 'warning'
         ? 'text-[color:var(--accent-fg-amber)]'
         : 'text-[color:var(--text-primary)]';
 
   return (
-    <div className="rounded-xl border border-token-subtle bg-token-nested p-3">
+    <div className="rounded-[14px] bg-token-nested p-4">
       <div className={`text-lg font-semibold ${toneClass}`}>{value}</div>
       <div className="mt-1 text-xs text-[color:var(--text-secondary)]">{label}</div>
     </div>
@@ -1047,7 +1002,7 @@ function IssueList({ issues, compact = false }: { issues: TechDocIssue[]; compac
 
   if (issues.length === 0) {
     return (
-      <div className="mt-3 rounded-xl border border-emerald-400/20 bg-emerald-500/10 p-3 text-sm text-[color:var(--accent-fg-success)]">
+      <div className="mt-3 text-[13px] text-[color:var(--accent-fg-success)]">
         未发现 PM2502 格式阻断项。
       </div>
     );
@@ -1055,26 +1010,26 @@ function IssueList({ issues, compact = false }: { issues: TechDocIssue[]; compac
 
   return (
     <div
-      className="mt-3 min-h-0 space-y-2 rounded-xl border border-token-subtle bg-token-nested p-3"
+      className="mt-3 min-h-0"
       style={compact ? { overflowY: 'auto', overscrollBehavior: 'contain' } : undefined}
     >
       {visibleIssues.map((issue) => (
-        <div key={issue.id} className="rounded-lg border border-token-subtle bg-token-nested p-3">
+        <div key={issue.id} className="border-b border-token-subtle py-3 last:border-b-0">
           <div className="flex items-start gap-2">
             {issue.severity === 'error' ? (
-              <XCircle size={14} className="mt-0.5 shrink-0 text-red-300" />
+              <XCircle size={14} className="mt-0.5 shrink-0 text-[color:var(--accent-fg-danger)]" />
             ) : (
               <AlertTriangle size={14} className="mt-0.5 shrink-0 text-[color:var(--accent-fg-amber)]" />
             )}
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="text-sm font-semibold text-[color:var(--text-primary)]">{issue.title}</span>
-                <span className="rounded-full border border-token-subtle px-2 py-0.5 text-[10px] text-[color:var(--text-secondary)]">
+                <span className="text-[12px] text-[color:var(--text-secondary)]">
                   {severityLabel(issue.severity)}
                 </span>
               </div>
               <p className="mt-1 text-xs leading-relaxed text-[color:var(--text-secondary)]">{issue.detail}</p>
-              <p className="mt-1 text-xs leading-relaxed text-indigo-100">修复建议：{issue.fix}</p>
+              <p className="mt-1 text-xs leading-relaxed text-token-secondary">修复建议：{issue.fix}</p>
             </div>
           </div>
         </div>

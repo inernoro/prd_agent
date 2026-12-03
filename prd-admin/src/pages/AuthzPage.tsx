@@ -356,8 +356,8 @@ export default function AuthzPage() {
                 onChange={(e) => setCreateKey(e.target.value)}
                 className="mt-2 h-10 w-full rounded-[14px] px-4 text-sm outline-none"
                 style={{
-                  background: 'var(--bg-input)',
-                  border: '1px solid var(--border-default)',
+                  background: 'var(--bg-secondary)',
+                  border: '1px solid transparent',
                   color: 'var(--text-primary)',
                 }}
                 placeholder="例如：ops 或 content_viewer"
@@ -372,8 +372,8 @@ export default function AuthzPage() {
                 onChange={(e) => setCreateName(e.target.value)}
                 className="mt-2 h-10 w-full rounded-[14px] px-4 text-sm outline-none"
                 style={{
-                  background: 'var(--bg-input)',
-                  border: '1px solid var(--border-default)',
+                  background: 'var(--bg-secondary)',
+                  border: '1px solid transparent',
                   color: 'var(--text-primary)',
                 }}
                 placeholder="例如：内容只读"

@@ -119,7 +119,7 @@ export function BatchSizePicker({ sizesByResolution, disabled, onApply }: BatchS
                     className="flex flex-col items-center justify-center gap-1 py-2 rounded-[8px] transition-colors"
                     style={{
                       background: 'var(--nested-block-bg)',
-                      border: '1px solid var(--nested-block-border)',
+                      border: '1px solid transparent',
                       color: 'var(--text-secondary)',
                     }}
                     onClick={() => {

@@ -631,7 +631,7 @@ function BrushPopover({
             type="button"
             onClick={apply}
             disabled={n === 0}
-            className="ml-auto inline-flex items-center px-3 h-[28px] rounded-md text-[12px] font-semibold border border-cyan-500/35 bg-cyan-500/15 text-semantic-cyan hover:bg-cyan-500/25 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+            className="ml-auto inline-flex items-center px-3 h-[28px] rounded-md text-[12px] font-semibold bg-cyan-500/15 text-semantic-cyan hover:bg-cyan-500/25 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
           >
             应用范围
           </button>

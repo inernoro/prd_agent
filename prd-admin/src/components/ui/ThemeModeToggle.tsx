@@ -40,7 +40,7 @@ export function ThemeModeToggle({ mode, onToggle, variant = 'stacked' }: ThemeMo
           fontSize: 13,
           color: 'var(--text-primary)',
           background: 'var(--bg-secondary)',
-          border: '1px solid var(--border-subtle)',
+          border: '1px solid transparent',
         }}
       >
         <Icon size={14} aria-hidden style={{ color: 'var(--launcher-theme-icon)' }} />

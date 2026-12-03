@@ -10,8 +10,11 @@
  *   - CDS Agent 会话创建、启动、发送、工具审批、日志、停止
  *   - 实例 / 路由 / 监控 / 配置四个基础设施操作 tab
  */
+import { Button } from '@/components/design/Button';
+import { EmptyState } from '@/components/design/ListPage';
+import { PageHeader } from '@/components/design/PageHeader';
 import { useEffect, useState } from 'react';
-import { Copy, ExternalLink, Link2, MessageSquare, Play, Plus, RefreshCw, Send, Server, ShieldCheck, Square, Terminal, Trash2 } from 'lucide-react';
+import { Copy, Link2, Play, Plus, RefreshCw, Send, Square, Terminal, Trash2 } from 'lucide-react';
 
 import { Dialog } from '@/components/ui/Dialog';
 import { MapSpinner } from '@/components/ui/VideoLoader';
@@ -47,36 +50,12 @@ import {
   type InfraAgentSessionView,
 } from '@/services/real/infraAgentSessions';
 
-const RESPONSIBILITY_SPLIT = [
-  {
-    side: 'CDS（部署 / 编排 / 健康 / 升级）',
-    color: 'var(--semantic-info-text)',
-    items: [
-      'RemoteHost 远程主机登记（SSH 凭据加密存储）',
-      'shared-service Project 类型（绑定 git tag/release）',
-      '部署引擎：SSH + docker compose pull / up',
-      '健康监控 + docker logs 聚合',
-      '蓝绿 / 滚动升级 / 回滚',
-      '实例发现 API 供主系统消费',
-    ],
-  },
-  {
-    side: '本系统（路由 / 调度 / 业务监听）',
-    color: 'var(--semantic-success-text)',
-    items: [
-      'ClaudeSidecarRouter 多实例路由（tag/sticky/加权）',
-      'DynamicSidecarRegistry 拉 CDS 实例发现 + 静态兜底',
-      'profile / 上游切换（cc-switch / DeepSeek / Kimi 等）',
-      '本页：实例只读列表 + 路由策略 + 业务级监控',
-      'LlmRequestLogs 写入（已有）',
-    ],
-  },
-];
-
 // 配置排第一且为默认 tab（2026-06-11 用户两次反馈找不到模型配置：
 // 日常高频操作是改模型配置，不是看实例状态）
 const INFRA_OPERATION_TABS = [
-  { key: 'config', name: '配置' },
+  { key: 'connections', name: '连接' },
+  { key: 'config', name: '模型与工具' },
+  { key: 'sessions', name: '测试台' },
   { key: 'instances', name: '实例' },
   { key: 'routing', name: '路由' },
   { key: 'monitoring', name: '监控' },
@@ -107,20 +86,20 @@ function statusChipStyle(status: string): React.CSSProperties {
       return {
         background: 'rgba(34,197,94,0.12)',
         color: 'var(--semantic-success-text)',
-        border: '1px solid rgba(34,197,94,0.35)',
+        border: '1px solid transparent',
       };
     case 'unreachable':
       return {
         background: 'rgba(245,158,11,0.12)',
         color: 'var(--semantic-warning-text)',
-        border: '1px solid rgba(245,158,11,0.35)',
+        border: '1px solid transparent',
       };
     case 'revoked':
     default:
       return {
         background: 'rgba(239,68,68,0.12)',
         color: 'var(--semantic-danger-text)',
-        border: '1px solid rgba(239,68,68,0.35)',
+        border: '1px solid transparent',
       };
   }
 }
@@ -178,7 +157,7 @@ export default function InfraServicesPage() {
   // 深链支持：/infra-services?tab=config 直达「配置」tab（PPT 页模型弹层等入口跳转用）
   const [activeOperationTab, setActiveOperationTab] = useState<InfraOperationTab>(() => {
     const q = new URLSearchParams(window.location.search).get('tab');
-    return INFRA_OPERATION_TABS.some((t) => t.key === q) ? (q as InfraOperationTab) : 'config';
+    return INFRA_OPERATION_TABS.some((t) => t.key === q) ? (q as InfraOperationTab) : 'connections';
   });
   // 失效连接默认折叠（2026-06-11 用户反馈：12 条尸体卡占满首屏，常用操作被推到第四屏）
   const [showRevoked, setShowRevoked] = useState(false);
@@ -619,7 +598,7 @@ export default function InfraServicesPage() {
         className="rounded-lg p-4 flex flex-col md:flex-row md:items-center gap-3"
         style={{
           background: 'var(--nested-block-bg)',
-          border: '1px solid var(--border-subtle)',
+          border: '1px solid transparent',
         }}
       >
         <div className="flex-1 min-w-0">
@@ -675,7 +654,7 @@ export default function InfraServicesPage() {
               className="inline-flex items-center gap-1 rounded-md px-2.5 py-1.5 text-xs transition-colors"
               style={{
                 background: 'var(--bg-card-hover)',
-                border: '1px solid var(--border-subtle)',
+                border: '1px solid transparent',
                 color: 'var(--text-primary)',
               }}
             >
@@ -689,7 +668,7 @@ export default function InfraServicesPage() {
             className="inline-flex items-center gap-1 rounded-md px-2.5 py-1.5 text-xs transition-colors"
             style={{
               background: 'rgba(239,68,68,0.08)',
-              border: '1px solid rgba(239,68,68,0.3)',
+              border: '1px solid transparent',
               color: 'var(--semantic-danger-text)',
             }}
           >
@@ -701,10 +680,7 @@ export default function InfraServicesPage() {
   }
 
   function renderOperationTab() {
-    const cardStyle: React.CSSProperties = {
-      background: 'var(--nested-block-bg)',
-      border: '1px solid var(--border-subtle)',
-    };
+    const cardStyle: React.CSSProperties = { background: 'var(--nested-block-bg)' };
 
     if (activeOperationTab === 'instances') {
       return (
@@ -724,7 +700,7 @@ export default function InfraServicesPage() {
                 <div className="text-token-muted">上次探活：{formatRelative(activeConnection.lastProbedAt)}</div>
               </div>
             ) : (
-              <div className="text-sm text-token-muted">没有 active CDS 连接。</div>
+              <div className="text-sm text-token-muted">还没有可用的 CDS 连接。</div>
             )}
           </div>
           <div className="rounded-lg p-4" style={cardStyle}>
@@ -746,7 +722,7 @@ export default function InfraServicesPage() {
         <div className="grid gap-3 md:grid-cols-3">
           <div className="rounded-lg p-4" style={cardStyle}>
             <div className="text-xs font-semibold text-token-secondary mb-2">当前路由策略</div>
-            <div className="text-sm text-token-secondary">active CDS 连接优先，失效连接自动排除。</div>
+            <div className="text-sm text-token-secondary">优先用可用的 CDS 连接，失效的自动跳过。</div>
             <div className="text-xs text-token-muted mt-2">命中连接：{activeConnection?.partnerName || activeConnection?.partnerId || '无'}</div>
           </div>
           <div className="rounded-lg p-4" style={cardStyle}>
@@ -838,7 +814,7 @@ export default function InfraServicesPage() {
                         onClick={() => onEditRuntimeProfile(profile)}
                         disabled={agentBusy}
                         className="rounded px-2 py-1 text-[11px] text-token-secondary hover:text-token-primary disabled:opacity-45"
-                        style={{ background: 'var(--nested-block-bg)', border: '1px solid var(--border-subtle)' }}
+                        style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}
                       >
                         编辑
                       </button>
@@ -848,7 +824,7 @@ export default function InfraServicesPage() {
                           onClick={() => void onSetDefaultRuntimeProfile(profile)}
                           disabled={agentBusy}
                           className="rounded px-2 py-1 text-[11px] disabled:opacity-45"
-                          style={{ background: 'rgba(99,179,237,0.12)', border: '1px solid rgba(99,179,237,0.3)', color: 'var(--semantic-info-text)' }}
+                          style={{ background: 'rgba(99,179,237,0.12)', border: '1px solid transparent', color: 'var(--semantic-info-text)' }}
                         >
                           设为默认
                         </button>
@@ -859,7 +835,7 @@ export default function InfraServicesPage() {
                         disabled={agentBusy || testingProfileId === profile.id}
                         title="对 baseUrl/model/key 发一次真实探测请求"
                         className="rounded px-2 py-1 text-[11px] text-token-secondary hover:text-token-primary disabled:opacity-45 inline-flex items-center gap-1"
-                        style={{ background: 'var(--nested-block-bg)', border: '1px solid var(--border-subtle)' }}
+                        style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}
                       >
                         {testingProfileId === profile.id && <MapSpinner size={10} />}
                         {testingProfileId === profile.id ? '测试中' : '测试连通'}
@@ -872,7 +848,7 @@ export default function InfraServicesPage() {
                         style={
                           confirmDeleteProfileId === profile.id
                             ? { background: 'var(--button-danger-bg-hover)', border: '1px solid var(--button-danger-border)', color: 'var(--semantic-danger-text)' }
-                            : { background: 'rgba(239,68,68,0.08)', border: '1px solid rgba(239,68,68,0.25)', color: 'var(--semantic-danger-text)' }
+                            : { background: 'rgba(239,68,68,0.08)', border: '1px solid transparent', color: 'var(--semantic-danger-text)' }
                         }
                       >
                         {confirmDeleteProfileId === profile.id ? '确认删除?' : '删除'}
@@ -908,13 +884,13 @@ export default function InfraServicesPage() {
               onChange={(e) => setRuntimeDraft((prev) => ({ ...prev, name: e.target.value }))}
               placeholder="配置名称"
               className="rounded-md px-3 py-2 text-sm text-token-primary outline-none"
-              style={{ background: 'var(--bg-input)', border: '1px solid var(--border-subtle)' }}
+              style={{ background: 'var(--bg-secondary)', border: '1px solid transparent' }}
             />
             <select
               value={runtimeDraft.runtime}
               onChange={(e) => setRuntimeDraft((prev) => ({ ...prev, runtime: e.target.value }))}
               className="rounded-md px-3 py-2 text-sm text-token-primary outline-none"
-              style={{ background: 'var(--bg-input)', border: '1px solid var(--border-subtle)' }}
+              style={{ background: 'var(--bg-secondary)', border: '1px solid transparent' }}
             >
               <option value="claude-sdk">claude-sdk</option>
               <option value="codex">codex</option>
@@ -928,7 +904,7 @@ export default function InfraServicesPage() {
                 baseUrl: e.target.value === 'openai-compatible' ? 'https://api.openai.com/v1' : 'https://api.anthropic.com',
               }))}
               className="rounded-md px-3 py-2 text-sm text-token-primary outline-none sm:col-span-2"
-              style={{ background: 'var(--bg-input)', border: '1px solid var(--border-subtle)' }}
+              style={{ background: 'var(--bg-secondary)', border: '1px solid transparent' }}
             >
               <option value="anthropic">Anthropic Messages</option>
               <option value="openai-compatible">OpenAI-compatible Chat Completions</option>
@@ -938,14 +914,14 @@ export default function InfraServicesPage() {
               onChange={(e) => setRuntimeDraft((prev) => ({ ...prev, baseUrl: e.target.value }))}
               placeholder="https://api.example.com"
               className="rounded-md px-3 py-2 text-sm text-token-primary outline-none sm:col-span-2"
-              style={{ background: 'var(--bg-input)', border: '1px solid var(--border-subtle)' }}
+              style={{ background: 'var(--bg-secondary)', border: '1px solid transparent' }}
             />
             <input
               value={runtimeDraft.model}
               onChange={(e) => setRuntimeDraft((prev) => ({ ...prev, model: e.target.value }))}
               placeholder="model"
               className="rounded-md px-3 py-2 text-sm text-token-primary outline-none"
-              style={{ background: 'var(--bg-input)', border: '1px solid var(--border-subtle)' }}
+              style={{ background: 'var(--bg-secondary)', border: '1px solid transparent' }}
             />
             <input
               value={runtimeDraft.apiKey}
@@ -953,7 +929,7 @@ export default function InfraServicesPage() {
               placeholder="API key"
               type="password"
               className="rounded-md px-3 py-2 text-sm text-token-primary outline-none"
-              style={{ background: 'var(--bg-input)', border: '1px solid var(--border-subtle)' }}
+              style={{ background: 'var(--bg-secondary)', border: '1px solid transparent' }}
             />
           </div>
           <label className="inline-flex items-center gap-2 text-xs text-token-secondary">
@@ -975,7 +951,7 @@ export default function InfraServicesPage() {
             }
             data-testid="save-runtime-profile"
             className="rounded-md px-3 py-1.5 text-xs disabled:opacity-45"
-            style={{ background: 'rgba(99,179,237,0.16)', border: '1px solid rgba(99,179,237,0.35)', color: 'var(--semantic-info-text)' }}
+            style={{ background: 'rgba(99,179,237,0.16)', border: '1px solid transparent', color: 'var(--semantic-info-text)' }}
           >
             {editingProfileId ? '保存修改' : '保存模型配置'}
           </button>
@@ -1010,7 +986,7 @@ export default function InfraServicesPage() {
               ['cds_bridge_snapshot', '读取远程页面'],
               ['cds_bridge_action', '操作远程页面'],
             ].map(([name, desc]) => (
-              <div key={name} className="rounded-md px-3 py-2" style={{ background: 'var(--bg-input)', border: '1px solid var(--border-subtle)' }}>
+              <div key={name} className="rounded-md px-3 py-2" style={{ background: 'var(--bg-secondary)', border: '1px solid transparent' }}>
                 <div className="text-xs font-semibold text-token-secondary">{name}</div>
                 <div className="mt-1 text-[11px] text-token-muted">{desc}</div>
               </div>
@@ -1023,111 +999,45 @@ export default function InfraServicesPage() {
   }
 
   return (
-    <div
-      className="flex flex-col gap-5 h-full min-h-0 overflow-y-auto"
-      style={{ overscrollBehavior: 'contain', padding: '24px 28px' }}
-    >
-      <header className="flex items-start justify-between gap-4 flex-wrap">
-        <div>
-          <h1 className="text-xl font-semibold text-token-primary">基础设施服务</h1>
-          <p className="text-sm text-token-secondary mt-1.5 max-w-2xl">
-            shared 基础设施服务（如 Claude sidecar runtime，自研 sidecar / Anthropic 协议）的连接管理、实例分布、路由策略与业务监控。
-            部署 / 编排能力由 CDS 提供。连接由 CDS 外部接入页发起跳转授权，MAP 自动完成长期凭据交换。
-          </p>
-        </div>
-      </header>
-
-      <section
-        className="surface rounded-xl p-5"
-        style={{
-          background: 'rgba(34,197,94,0.06)',
-          border: '1px solid rgba(34,197,94,0.25)',
-        }}
-      >
-        <div className="flex items-start gap-3">
-          <ShieldCheck size={18} style={{ color: 'var(--semantic-success-text)', marginTop: 2 }} />
-          <div className="text-sm text-token-primary leading-relaxed">
-            <strong className="text-token-primary">v1 已上线：</strong>
-            从 CDS 点击授权入口后，MAP 自动完成系统互联与缺陷转发授权。长期凭据永久有效，仅在主动删除连接或凭据失效时终止。
-            后续将逐步迁入实例只读列表 / 路由策略 / 业务监控等能力。
-          </div>
-        </div>
-      </section>
-
-      <section className="surface rounded-xl p-5">
-        <div className="flex items-center justify-between gap-3 mb-4 flex-wrap">
-          <div className="flex items-center gap-2">
-          <Server size={16} style={{ color: 'var(--semantic-success-text)' }} />
-            <h3 className="text-sm font-semibold text-token-primary">基础设施操作台</h3>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <a
-              href="/cds-agent"
-              className="inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold text-semantic-info transition-colors hover-text-primary"
-              style={{ background: 'rgba(56,189,248,0.14)', border: '1px solid rgba(125,211,252,0.24)' }}
-            >
-              <Terminal size={14} />
-              打开 CDS Agent
+    <div className="flex h-full min-h-0 flex-col gap-4">
+      <PageHeader
+        title="基础设施服务"
+        tabs={INFRA_OPERATION_TABS.map((tab) => ({ key: tab.key, label: tab.name }))}
+        activeTab={activeOperationTab}
+        onTabChange={(key) => setActiveOperationTab(key as InfraOperationTab)}
+        actions={(
+          <>
+            {activeOperationTab === 'connections' && (
+              <Button size="sm" onClick={() => void loadConnections()} disabled={loading}>
+                <RefreshCw size={14} className={loading ? 'animate-spin' : ''} />刷新
+              </Button>
+            )}
+            {activeOperationTab === 'sessions' && (
+              <>
+                <Button size="sm" onClick={() => void loadAgentSessions()}><RefreshCw size={14} />刷新</Button>
+                <Button size="sm" onClick={() => setCreateOpen(true)} disabled={agentBusy || !activeConnection}><Plus size={14} />新建会话</Button>
+              </>
+            )}
+            <a href="/cds-agent" className="button-primary map-btn map-btn-size-sm inline-flex h-[28px] items-center gap-2 rounded-[9px] px-3 text-[12px] font-semibold">
+              <Terminal size={14} />打开 CDS Agent
             </a>
-            <div className="inline-flex rounded-lg p-1" style={{ background: 'var(--bg-input)', border: '1px solid var(--border-subtle)' }}>
-              {INFRA_OPERATION_TABS.map((tab) => (
-                <button
-                  key={tab.key}
-                  type="button"
-                  onClick={() => setActiveOperationTab(tab.key)}
-                  className="rounded-md px-3 py-1.5 text-xs font-medium transition-colors"
-                  style={{
-                    background: activeOperationTab === tab.key ? 'var(--selection-bg)' : 'transparent',
-                    color: activeOperationTab === tab.key ? 'var(--selection-text)' : 'var(--text-muted)',
-                  }}
-                >
-                  {tab.name}
-                </button>
-              ))}
-            </div>
-          </div>
-        </div>
-        {renderOperationTab()}
-      </section>
+          </>
+        )}
+      />
 
-      {completingAuthorization && (
-        <section
-          className="rounded-xl p-4 flex items-center gap-3"
-          style={{
-            background: 'rgba(99,179,237,0.08)',
-            border: '1px solid rgba(99,179,237,0.28)',
-          }}
-        >
-          <MapSpinner size={16} />
-          <div className="text-sm text-token-secondary">正在完成 CDS 授权连接...</div>
-        </section>
-      )}
-
-      {/* 连接列表 */}
-      <section className="surface rounded-xl p-5">
-        <div className="flex items-center justify-between gap-4 mb-4">
-          <div className="flex items-center gap-2">
-            <Link2 size={16} style={{ color: 'var(--semantic-info-text)' }} />
-            <h3 className="text-sm font-semibold text-token-primary">已建立的连接</h3>
-            <span className="text-xs text-token-muted">({usableConnections.length})</span>
-          </div>
-          <button
-            type="button"
-            onClick={() => void loadConnections()}
-            disabled={loading}
-            className="inline-flex items-center gap-1 text-xs text-token-secondary hover:text-token-primary"
-            title="刷新列表"
-          >
-            <RefreshCw size={12} className={loading ? 'animate-spin' : ''} /> 刷新
-          </button>
-        </div>
-
-        {loading ? (
+      <div className="min-h-0 flex-1 overflow-y-auto" style={{ overscrollBehavior: 'contain' }}>
+        {completingAuthorization && (
+          <p role="status" className="mb-4 flex items-center gap-3 text-[13px] text-token-secondary">
+            <MapSpinner size={16} />正在完成 CDS 授权连接…
+          </p>
+        )}
+        {activeOperationTab === 'connections' ? (
+          (loading ? (
           <div className="py-12 flex items-center justify-center">
             <MapSpinner size={20} />
           </div>
         ) : connections.length === 0 ? (
-          <EmptyState />
+          <NoConnection />
         ) : (
           <div className="space-y-4">
             {usableConnections.length > 0 ? (
@@ -1139,7 +1049,7 @@ export default function InfraServicesPage() {
                 className="rounded-lg px-4 py-5 text-sm text-token-secondary"
                 style={{
                   background: 'var(--nested-block-bg)',
-                  border: '1px solid var(--border-subtle)',
+                  border: '1px solid transparent',
                 }}
               >
                 当前没有可用连接，请重新连接 CDS。
@@ -1169,61 +1079,17 @@ export default function InfraServicesPage() {
               </div>
             )}
           </div>
-        )}
-      </section>
-
-      <section
-        className="rounded-xl p-5"
-        style={{
-          background: 'var(--bg-card)',
-          border: '1px solid var(--border-subtle)',
-        }}
-      >
-        <div className="flex items-center justify-between gap-4 mb-4">
-          <div className="flex items-center gap-2">
-            <MessageSquare size={16} style={{ color: 'var(--accent-fg-emerald)' }} />
-            <h3 className="text-sm font-semibold text-token-primary">CDS Agent 测试台</h3>
-            {activeSession && (
-              <span className="text-xs text-token-muted">
-                {activeSession.runtime}
-                {activeSession.cdsContainerName ? ` · ${activeSession.cdsContainerName}` : ''}
-              </span>
-            )}
-          </div>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => void loadAgentSessions()}
-              className="inline-flex items-center gap-1 text-xs text-token-secondary hover:text-token-primary"
-              title="刷新会话"
-            >
-              <RefreshCw size={12} /> 刷新
-            </button>
-            <button
-              type="button"
-              onClick={() => setCreateOpen(true)}
-              disabled={agentBusy || !activeConnection}
-              className="inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium disabled:opacity-45"
-              style={{
-                background: 'rgba(99,179,237,0.16)',
-                border: '1px solid rgba(99,179,237,0.35)',
-                color: 'var(--semantic-info-text)',
-              }}
-            >
-              <Plus size={13} /> 新建会话
-            </button>
-          </div>
-        </div>
-
-        {!activeConnection ? (
+        ))
+        ) : activeOperationTab === 'sessions' ? (
+          (!activeConnection ? (
           <div
             className="rounded-lg px-4 py-5 text-sm text-token-secondary"
             style={{
               background: 'rgba(245,158,11,0.08)',
-              border: '1px solid rgba(245,158,11,0.22)',
+              border: '1px solid transparent',
             }}
           >
-            当前没有 active CDS 连接。请先完成 CDS 授权；失效连接不会参与 Agent 测试。
+            还没有可用的 CDS 连接，先到「连接」里完成授权。
           </div>
         ) : (
           <div className="grid gap-4 xl:grid-cols-[320px_minmax(0,1fr)]">
@@ -1231,7 +1097,7 @@ export default function InfraServicesPage() {
               className="rounded-lg p-3 min-h-[280px]"
               style={{
                 background: 'var(--nested-block-bg)',
-                border: '1px solid var(--border-subtle)',
+                border: '1px solid transparent',
               }}
             >
               <div className="text-xs font-semibold text-token-secondary mb-2">会话列表</div>
@@ -1270,7 +1136,7 @@ export default function InfraServicesPage() {
                 className="rounded-lg p-3"
                 style={{
                   background: 'var(--nested-block-bg)',
-                  border: '1px solid var(--border-subtle)',
+                  border: '1px solid transparent',
                 }}
               >
                 <div className="flex items-center justify-between gap-3 flex-wrap">
@@ -1290,7 +1156,7 @@ export default function InfraServicesPage() {
                       className="inline-flex items-center gap-1 rounded-md px-2.5 py-1.5 text-xs disabled:opacity-45"
                       style={{
                         background: 'rgba(34,197,94,0.12)',
-                        border: '1px solid rgba(34,197,94,0.3)',
+                        border: '1px solid transparent',
                         color: 'var(--semantic-success-text)',
                       }}
                     >
@@ -1303,7 +1169,7 @@ export default function InfraServicesPage() {
                       className="inline-flex items-center gap-1 rounded-md px-2.5 py-1.5 text-xs disabled:opacity-45"
                       style={{
                         background: 'rgba(239,68,68,0.08)',
-                        border: '1px solid rgba(239,68,68,0.28)',
+                        border: '1px solid transparent',
                         color: 'var(--semantic-danger-text)',
                       }}
                     >
@@ -1319,8 +1185,8 @@ export default function InfraServicesPage() {
                     disabled={!activeSession || agentBusy}
                     className="flex-1 min-w-0 rounded-md px-3 py-2 text-sm text-token-primary placeholder:text-token-muted outline-none"
                     style={{
-                      background: 'var(--bg-input)',
-                      border: '1px solid var(--border-subtle)',
+                      background: 'var(--bg-secondary)',
+                      border: '1px solid transparent',
                     }}
                     placeholder="输入 prompt"
                   />
@@ -1331,7 +1197,7 @@ export default function InfraServicesPage() {
                     className="inline-flex items-center gap-1.5 rounded-md px-3 py-2 text-sm font-medium disabled:opacity-45"
                     style={{
                       background: 'rgba(99,179,237,0.16)',
-                      border: '1px solid rgba(99,179,237,0.35)',
+                      border: '1px solid transparent',
                       color: 'var(--semantic-info-text)',
                     }}
                   >
@@ -1345,7 +1211,7 @@ export default function InfraServicesPage() {
                   className="rounded-lg p-3 min-h-[260px]"
                   style={{
                     background: 'var(--nested-block-bg)',
-                    border: '1px solid var(--border-subtle)',
+                    border: '1px solid transparent',
                   }}
                 >
                   <div className="text-xs font-semibold text-token-secondary mb-2">事件时间线</div>
@@ -1364,8 +1230,8 @@ export default function InfraServicesPage() {
                           key={event.id}
                           className="rounded-md px-3 py-2"
                           style={{
-                            background: 'var(--bg-input)',
-                            border: '1px solid var(--border-subtle)',
+                            background: 'var(--bg-secondary)',
+                            border: '1px solid transparent',
                           }}
                         >
                           <div className="flex items-center justify-between gap-2">
@@ -1376,7 +1242,7 @@ export default function InfraServicesPage() {
                                   className="rounded px-1.5 py-0.5 text-[10px] font-medium"
                                   style={{
                                     background: 'rgba(245,158,11,0.14)',
-                                    border: '1px solid rgba(245,158,11,0.3)',
+                                    border: '1px solid transparent',
                                     color: 'var(--semantic-warning-text)',
                                   }}
                                 >
@@ -1407,7 +1273,7 @@ export default function InfraServicesPage() {
                                 className="rounded-md px-2 py-1 text-[11px]"
                                 style={{
                                   background: 'rgba(34,197,94,0.12)',
-                                  border: '1px solid rgba(34,197,94,0.28)',
+                                  border: '1px solid transparent',
                                   color: 'var(--semantic-success-text)',
                                 }}
                               >
@@ -1419,7 +1285,7 @@ export default function InfraServicesPage() {
                                 className="rounded-md px-2 py-1 text-[11px]"
                                 style={{
                                   background: 'rgba(239,68,68,0.1)',
-                                  border: '1px solid rgba(239,68,68,0.3)',
+                                  border: '1px solid transparent',
                                   color: 'var(--semantic-danger-text)',
                                 }}
                               >
@@ -1438,7 +1304,7 @@ export default function InfraServicesPage() {
                   className="rounded-lg p-3 min-h-[260px]"
                   style={{
                     background: 'var(--nested-block-bg)',
-                    border: '1px solid var(--border-subtle)',
+                    border: '1px solid transparent',
                   }}
                 >
                   <div className="flex items-center justify-between gap-2 text-xs font-semibold text-token-secondary mb-2">
@@ -1460,127 +1326,9 @@ export default function InfraServicesPage() {
               </div>
             </div>
           </div>
-        )}
-      </section>
-
-      <section className="grid gap-4 lg:grid-cols-2">
-        {RESPONSIBILITY_SPLIT.map((block) => (
-          <div
-            key={block.side}
-            className="rounded-xl p-5"
-            style={{
-              background: 'var(--bg-card)',
-              border: '1px solid var(--border-subtle)',
-            }}
-          >
-            <div className="flex items-center gap-2 mb-3">
-              <span className="w-1 h-4 rounded-sm" style={{ background: block.color }} />
-              <h3 className="text-sm font-semibold text-token-primary">{block.side}</h3>
-            </div>
-            <ul className="space-y-1.5 text-sm text-token-secondary">
-              {block.items.map((it) => (
-                <li key={it} className="flex gap-2">
-                  <span className="text-token-muted select-none">·</span>
-                  <span>{it}</span>
-                </li>
-              ))}
-            </ul>
-          </div>
-        ))}
-      </section>
-
-
-      <section
-        className="rounded-xl p-5"
-        style={{
-          background: 'var(--bg-card)',
-          border: '1px solid var(--border-subtle)',
-        }}
-      >
-        <h3 className="text-sm font-semibold text-token-primary mb-3">相关文档</h3>
-        <ul className="space-y-2 text-sm">
-          <li>
-            <a
-              href="/doc/spec.cds.map-pairing-protocol.md"
-              className="inline-flex items-center gap-1.5 text-semantic-info hover-text-primary"
-            >
-              spec.cds.map-pairing-protocol.md
-              <ExternalLink size={12} />
-            </a>
-            <span className="text-token-muted ml-2">配对协议 v1（已落地）</span>
-          </li>
-          <li>
-            <a
-              href="/doc/plan.cds-shared-service-extension.md"
-              className="inline-flex items-center gap-1.5 text-semantic-info hover-text-primary"
-            >
-              plan.cds-shared-service-extension.md
-              <ExternalLink size={12} />
-            </a>
-            <span className="text-token-muted ml-2">CDS 端扩展提案</span>
-          </li>
-          <li>
-            <a
-              href="/doc/design.cds.agent.sdk-executor.md"
-              className="inline-flex items-center gap-1.5 text-semantic-info hover-text-primary"
-            >
-              design.cds.agent.sdk-executor.md
-              <ExternalLink size={12} />
-            </a>
-            <span className="text-token-muted ml-2">Claude sidecar runtime（claude-sdk 执行器）架构</span>
-          </li>
-          <li>
-            <a
-              href="/doc/guide.cds.agent.workbench.md"
-              className="inline-flex items-center gap-1.5 text-semantic-info hover-text-primary"
-            >
-              guide.cds.agent.workbench.md
-              <ExternalLink size={12} />
-            </a>
-            <span className="text-token-muted ml-2">CDS Agent 用户指南</span>
-          </li>
-          <li>
-            <a
-              href="/doc/guide.cds.agent.code-review-quickstart.md"
-              className="inline-flex items-center gap-1.5 text-semantic-info hover-text-primary"
-            >
-              guide.cds.agent.code-review-quickstart.md
-              <ExternalLink size={12} />
-            </a>
-            <span className="text-token-muted ml-2">代码审查上手流程、官方 SDK 边界和当前 R1 阻塞</span>
-          </li>
-          <li>
-            <a
-              href="/doc/guide.cds.agent.admin.md"
-              className="inline-flex items-center gap-1.5 text-semantic-info hover-text-primary"
-            >
-              guide.cds.agent.admin.md
-              <ExternalLink size={12} />
-            </a>
-            <span className="text-token-muted ml-2">长期授权、模型配置和 Hook 管理指南</span>
-          </li>
-          <li>
-            <a
-              href="/doc/design.cds.agent.api.md"
-              className="inline-flex items-center gap-1.5 text-semantic-info hover-text-primary"
-            >
-              design.cds.agent.api.md
-              <ExternalLink size={12} />
-            </a>
-            <span className="text-token-muted ml-2">MAP/CDS Agent API 契约</span>
-          </li>
-          <li>
-            <a
-              href="/doc/guide.cds.agent.runbook.md"
-              className="inline-flex items-center gap-1.5 text-semantic-info hover-text-primary"
-            >
-              guide.cds.agent.runbook.md
-              <ExternalLink size={12} />
-            </a>
-            <span className="text-token-muted ml-2">部署、401、撤销和 PR 验收排障</span>
-          </li>
-        </ul>
-      </section>
+        ))
+        ) : renderOperationTab()}
+      </div>
 
       {createOpen && (
         <Dialog
@@ -1597,7 +1345,7 @@ export default function InfraServicesPage() {
                   value={sessionDraft.title}
                   onChange={(e) => setSessionDraft((prev) => ({ ...prev, title: e.target.value }))}
                   className="w-full rounded-md px-3 py-2 text-token-primary outline-none"
-                  style={{ background: 'var(--bg-input)', border: '1px solid var(--border-subtle)' }}
+                  style={{ background: 'var(--bg-secondary)', border: '1px solid transparent' }}
                 />
               </label>
               <label className="space-y-1">
@@ -1606,7 +1354,7 @@ export default function InfraServicesPage() {
                   value={sessionDraft.runtime}
                   onChange={(e) => setSessionDraft((prev) => ({ ...prev, runtime: e.target.value }))}
                   className="w-full rounded-md px-3 py-2 text-token-primary outline-none"
-                  style={{ background: 'var(--bg-input)', border: '1px solid var(--border-subtle)' }}
+                  style={{ background: 'var(--bg-secondary)', border: '1px solid transparent' }}
                 >
                   <option value="claude-sdk">claude-sdk</option>
                   <option value="codex">codex</option>
@@ -1627,7 +1375,7 @@ export default function InfraServicesPage() {
                     }));
                   }}
                   className="w-full rounded-md px-3 py-2 text-token-primary outline-none"
-                  style={{ background: 'var(--bg-input)', border: '1px solid var(--border-subtle)' }}
+                  style={{ background: 'var(--bg-secondary)', border: '1px solid transparent' }}
                 >
                   <option value="">不使用系统模型配置</option>
                   {runtimeProfiles.map((profile) => (
@@ -1643,7 +1391,7 @@ export default function InfraServicesPage() {
                   value={sessionDraft.model}
                   onChange={(e) => setSessionDraft((prev) => ({ ...prev, model: e.target.value }))}
                   className="w-full rounded-md px-3 py-2 text-token-primary outline-none"
-                  style={{ background: 'var(--bg-input)', border: '1px solid var(--border-subtle)' }}
+                  style={{ background: 'var(--bg-secondary)', border: '1px solid transparent' }}
                 />
               </label>
               <label className="space-y-1">
@@ -1652,7 +1400,7 @@ export default function InfraServicesPage() {
                   value={sessionDraft.toolPolicy}
                   onChange={(e) => setSessionDraft((prev) => ({ ...prev, toolPolicy: e.target.value }))}
                   className="w-full rounded-md px-3 py-2 text-token-primary outline-none"
-                  style={{ background: 'var(--bg-input)', border: '1px solid var(--border-subtle)' }}
+                  style={{ background: 'var(--bg-secondary)', border: '1px solid transparent' }}
                 >
                   <option value="confirm-dangerous">非代码危险工具确认</option>
                   <option value="code-writable-confirm">代码可写需 MAP 审批</option>
@@ -1668,7 +1416,7 @@ export default function InfraServicesPage() {
                 value={sessionDraft.hookProfileId}
                 onChange={(e) => setSessionDraft((prev) => ({ ...prev, hookProfileId: e.target.value }))}
                 className="w-full rounded-md px-3 py-2 text-token-primary outline-none"
-                style={{ background: 'var(--bg-input)', border: '1px solid var(--border-subtle)' }}
+                style={{ background: 'var(--bg-secondary)', border: '1px solid transparent' }}
               >
                 <option value="">不使用 Hook</option>
                 {hookProfiles.map((profile) => (
@@ -1677,13 +1425,13 @@ export default function InfraServicesPage() {
               </select>
             </label>
 
-            <div className="rounded-lg p-3 space-y-3" style={{ background: 'var(--nested-block-bg)', border: '1px solid var(--border-subtle)' }}>
+            <div className="rounded-lg p-3 space-y-3" style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}>
               <div className="text-xs font-semibold text-token-secondary">快速创建 Hook profile</div>
               <input
                 value={hookDraft.name}
                 onChange={(e) => setHookDraft((prev) => ({ ...prev, name: e.target.value }))}
                 className="w-full rounded-md px-3 py-2 text-token-primary outline-none"
-                style={{ background: 'var(--bg-input)', border: '1px solid var(--border-subtle)' }}
+                style={{ background: 'var(--bg-secondary)', border: '1px solid transparent' }}
               />
               <div className="grid gap-3 sm:grid-cols-2">
                 {(['beforeStart', 'afterStart', 'beforeStop', 'afterStop'] as const).map((key) => (
@@ -1694,7 +1442,7 @@ export default function InfraServicesPage() {
                       onChange={(e) => setHookDraft((prev) => ({ ...prev, [key]: e.target.value }))}
                       rows={2}
                       className="w-full rounded-md px-3 py-2 text-token-primary outline-none resize-none"
-                      style={{ background: 'var(--bg-input)', border: '1px solid var(--border-subtle)' }}
+                      style={{ background: 'var(--bg-secondary)', border: '1px solid transparent' }}
                     />
                   </label>
                 ))}
@@ -1704,7 +1452,7 @@ export default function InfraServicesPage() {
                 onClick={() => void onCreateHookProfile()}
                 disabled={agentBusy}
                 className="rounded-md px-3 py-1.5 text-xs disabled:opacity-45"
-                style={{ background: 'var(--nested-block-bg)', border: '1px solid var(--border-subtle)', color: 'var(--text-primary)' }}
+                style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent', color: 'var(--text-primary)' }}
               >
                 保存并选中 Hook
               </button>
@@ -1717,7 +1465,7 @@ export default function InfraServicesPage() {
                 onClick={() => void onCreateAgentSession()}
                 disabled={agentBusy || !activeConnection}
                 className="rounded-md px-3 py-2 text-sm font-medium disabled:opacity-45"
-                style={{ background: 'rgba(99,179,237,0.16)', border: '1px solid rgba(99,179,237,0.35)', color: 'var(--semantic-info-text)' }}
+                style={{ background: 'rgba(99,179,237,0.16)', border: '1px solid transparent', color: 'var(--semantic-info-text)' }}
               >
                 创建会话
               </button>
@@ -1731,21 +1479,12 @@ export default function InfraServicesPage() {
   );
 }
 
-function EmptyState() {
+function NoConnection() {
   return (
-    <div
-      className="rounded-lg py-10 px-6 flex flex-col items-center text-center"
-      style={{
-        background: 'var(--nested-block-bg)',
-        border: '1px dashed var(--border-subtle)',
-      }}
-    >
-      <Link2 size={28} style={{ color: 'var(--semantic-info-text)' }} />
-      <div className="mt-3 text-sm font-semibold text-token-primary">还没有连接</div>
-      <div className="mt-1.5 text-xs text-token-secondary max-w-md leading-relaxed">
-        请从 CDS「系统设置 → 接入 → 外部接入」点击“前往 MAP 授权”。MAP 会自动识别来源并完成连接，
-        无需填写地址、复制 Token 或粘贴配对码。
-      </div>
-    </div>
+    <EmptyState
+      icon={<Link2 size={28} />}
+      title="还没有连接"
+      description="在 CDS 的系统设置里打开「接入」，选「外部接入」，点「前往 MAP 授权」。系统会自动完成连接，不用填地址，也不用复制令牌。"
+    />
   );
 }

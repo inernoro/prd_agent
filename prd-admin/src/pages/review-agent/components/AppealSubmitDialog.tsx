@@ -118,7 +118,7 @@ export function AppealSubmitDialog({
           />
 
           {error && (
-            <div className="text-xs text-red-400/90 bg-red-500/10 border border-red-500/30 rounded px-3 py-2">
+            <div className="text-xs text-red-400/90 bg-red-500/10 rounded px-3 py-2">
               {error}
             </div>
           )}
@@ -136,7 +136,7 @@ export function AppealSubmitDialog({
               <button
                 onClick={handleSubmit}
                 disabled={submitting || expired || uploadingImg}
-                className="text-sm px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                className="text-sm px-4 py-2 rounded-lg button-primary transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 {submitting ? '提交中...' : expired ? '已过窗口' : '提交申诉'}
               </button>

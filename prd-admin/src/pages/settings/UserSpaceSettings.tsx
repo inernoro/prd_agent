@@ -5,6 +5,7 @@
  * 数据源：useAgentSwitcherStore（sessionStorage 持久化，登出即清空）。
  */
 
+import { useShallow } from 'zustand/react/shallow';
 import { useCallback, useMemo, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
 import * as LucideIcons from 'lucide-react';
@@ -243,7 +244,7 @@ export function UserSpaceSettings() {
     clearRecentVisits,
     resetUsage,
     open: openSwitcher,
-  } = useAgentSwitcherStore();
+  } = useAgentSwitcherStore(useShallow((s) => ({ pinnedIds: s.pinnedIds, recentVisits: s.recentVisits, usageCounts: s.usageCounts, togglePin: s.togglePin, clearPins: s.clearPins, clearRecentVisits: s.clearRecentVisits, resetUsage: s.resetUsage, open: s.open })));
 
   const catalog = useMemo(
     () => getLauncherCatalog({ permissions, isRoot }),
@@ -323,7 +324,7 @@ export function UserSpaceSettings() {
   return (
     <div className="h-full min-h-0 overflow-y-auto pr-1">
       <div className="space-y-5 pb-8">
-        <GlassCard animated glow accentHue={210} padding="lg" overflow="hidden">
+        <GlassCard padding="lg" overflow="hidden">
           <div className="flex flex-col gap-5 xl:flex-row xl:items-stretch">
             <div className="flex min-w-0 flex-1 flex-col justify-between gap-5">
               <div className="flex flex-col gap-4 md:flex-row md:items-start">
@@ -403,7 +404,7 @@ export function UserSpaceSettings() {
 
         <div className="grid grid-cols-1 gap-5 xl:grid-cols-[minmax(0,1fr)_360px]">
           <div className="space-y-5">
-            <GlassCard animated accentHue={225}>
+            <GlassCard>
               <SectionHeader
                 icon={<Compass size={15} />}
                 title="启动区"
@@ -448,7 +449,7 @@ export function UserSpaceSettings() {
             <MyFavoriteSkills />
 
             <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
-              <GlassCard animated accentHue={230} className="flex flex-col">
+              <GlassCard className="flex flex-col">
                 <SectionHeader
                   icon={<Pin size={14} />}
                   title="置顶工具"
@@ -490,7 +491,7 @@ export function UserSpaceSettings() {
                 )}
               </GlassCard>
 
-              <GlassCard animated accentHue={180} className="flex flex-col">
+              <GlassCard className="flex flex-col">
                 <SectionHeader
                   icon={<Clock size={14} />}
                   title="最近使用"
@@ -536,7 +537,7 @@ export function UserSpaceSettings() {
               </GlassCard>
             </div>
 
-            <GlassCard animated accentHue={290} className="flex flex-col">
+            <GlassCard className="flex flex-col">
               <SectionHeader
                 icon={<TrendingUp size={14} />}
                 title="常用工具"
@@ -583,7 +584,7 @@ export function UserSpaceSettings() {
           </div>
 
           <div className="space-y-5">
-            <GlassCard animated accentHue={160}>
+            <GlassCard>
               <SectionHeader
                 icon={<Share2 size={14} />}
                 title="用户互动"
@@ -622,7 +623,7 @@ export function UserSpaceSettings() {
               </div>
             </GlassCard>
 
-            <GlassCard animated accentHue={35}>
+            <GlassCard>
               <SectionHeader
                 icon={<MessageSquare size={14} />}
                 title="还能增强的互动"

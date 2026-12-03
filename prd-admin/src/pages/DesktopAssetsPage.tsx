@@ -427,9 +427,9 @@ function DetailPanel({
                 onClick={handleCopy}
                 className="flex items-center justify-center gap-1.5 flex-1 h-8 rounded-lg text-[12px] font-medium transition-colors"
                 style={{
-                  background: 'var(--bg-input)',
+                  background: 'var(--bg-secondary)',
                   color: copied ? '#22c55e' : 'var(--text-secondary)',
-                  border: '1px solid var(--border-subtle)',
+                  border: '1px solid transparent',
                 }}
               >
                 <Copy size={12} />
@@ -440,9 +440,9 @@ function DetailPanel({
                 download={asset.title}
                 className="flex items-center justify-center gap-1.5 flex-1 h-8 rounded-lg text-[12px] font-medium transition-colors no-underline"
                 style={{
-                  background: 'var(--bg-input)',
+                  background: 'var(--bg-secondary)',
                   color: 'var(--text-secondary)',
-                  border: '1px solid var(--border-subtle)',
+                  border: '1px solid transparent',
                 }}
               >
                 <Download size={12} />
@@ -698,7 +698,7 @@ function StatCard({ icon, label, value, color }: { icon: React.ReactNode; label:
   return (
     <div
       className="rounded-xl px-3 py-2.5 space-y-1"
-      style={{ background: 'var(--bg-nested)', border: '1px solid var(--border-faint)' }}
+      style={{ background: 'var(--bg-nested)', border: '1px solid transparent' }}
     >
       <div className="flex items-center gap-1.5">
         <span style={{ color }}>{icon}</span>

@@ -1,3 +1,4 @@
+import { useShallow } from 'zustand/react/shallow';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useHistoryBackedView } from '@/hooks/useHistoryBackedView';
@@ -57,7 +58,7 @@ export default function DefectAgentPage() {
     setProjectFilter,
     setTeamFilter,
     searchQuery,
-  } = useDefectStore();
+  } = useDefectStore(useShallow((s) => ({ defects: s.defects, defectsTotal: s.defectsTotal, loading: s.loading, error: s.error, filter: s.filter, setFilter: s.setFilter, selectedDefectId: s.selectedDefectId, setSelectedDefectId: s.setSelectedDefectId, addDefectToList: s.addDefectToList, showSubmitPanel: s.showSubmitPanel, setShowSubmitPanel: s.setShowSubmitPanel, showTemplateDialog: s.showTemplateDialog, setShowTemplateDialog: s.setShowTemplateDialog, viewMode: s.viewMode, setViewMode: s.setViewMode, loadAll: s.loadAll, projects: s.projects, teams: s.teams, projectFilter: s.projectFilter, teamFilter: s.teamFilter, setProjectFilter: s.setProjectFilter, setTeamFilter: s.setTeamFilter, searchQuery: s.searchQuery })));
 
   const userId = useAuthStore((s) => s.user?.userId);
   const [showProjectDialog, setShowProjectDialog] = useState(false);

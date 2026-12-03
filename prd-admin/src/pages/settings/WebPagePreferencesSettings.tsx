@@ -51,7 +51,7 @@ export function WebPagePreferencesSettings() {
   };
 
   return (
-    <GlassCard glow animated accentHue={218} className="h-full min-h-0 flex flex-col">
+    <GlassCard className="h-full min-h-0 flex flex-col">
       <div className="mb-6">
         <h2 className="text-base font-semibold text-token-primary">网页托管设置</h2>
         <p className="mt-1 text-xs text-token-muted">这里的选择属于你自己，并会跨设备同步。</p>
@@ -62,7 +62,7 @@ export function WebPagePreferencesSettings() {
       ) : (
         <div
           className="flex items-start justify-between gap-5 rounded-xl p-4"
-          style={{ background: 'var(--nested-block-bg)', border: '1px solid var(--nested-block-border)' }}
+          style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}
         >
           <div className="min-w-0">
             <div className="flex items-center gap-2 text-sm font-semibold text-token-primary">

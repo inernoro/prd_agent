@@ -121,7 +121,7 @@ export function MyFavoriteSkills() {
   };
 
   return (
-    <GlassCard animated accentHue={340} className="mb-5">
+    <GlassCard className="mb-5">
       <SectionHeader
         icon={<Heart size={14} fill="currentColor" />}
         title="我收藏的技能"

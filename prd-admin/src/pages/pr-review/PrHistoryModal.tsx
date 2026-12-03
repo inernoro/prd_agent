@@ -327,7 +327,7 @@ function TabWrapper<T>({
 
   if (state.error) {
     return (
-      <div className="flex items-start gap-2 p-4 rounded-lg border border-red-500/30 bg-red-500/10 text-sm text-[color:var(--accent-fg-danger)]">
+      <div className="flex items-start gap-2 p-4 rounded-lg bg-red-500/10 text-sm text-[color:var(--accent-fg-danger)]">
         <AlertTriangle size={16} className="shrink-0 mt-0.5" />
         <div>
           <div className="font-semibold">加载失败</div>
@@ -695,7 +695,7 @@ function ReviewCommentsTab({ comments }: { comments: PrHistoryReviewComment[] })
   return (
     <div className="space-y-3">
       {comments.map((c) => (
-        <div key={c.id} className="rounded-lg border border-sky-500/20 bg-sky-500/[0.04] p-3">
+        <div key={c.id} className="rounded-lg bg-sky-500/[0.04] p-3">
           <div className="flex items-start gap-2">
             <MessageSquare size={14} className="text-sky-300 mt-0.5" />
             <div className="flex-1 min-w-0">

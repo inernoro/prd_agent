@@ -1,3 +1,4 @@
+import { useShallow } from 'zustand/react/shallow';
 import { useEffect, useRef, useState } from 'react';
 import {
   Play, History, CheckCircle2, AlertCircle,
@@ -487,9 +488,6 @@ function StepCard({ meta, nodeExec, output, expandedArtifacts, onToggleArtifact,
   return (
     <div>
       <GlassCard
-        animated
-        accentHue={meta.accentHue}
-        glow={isActive}
         padding="md"
         className={isActive ? 'ring-1 ring-white/10' : ''}
       >
@@ -713,7 +711,7 @@ function CapsuleCatalogPanel({ onBack }: { onBack: () => void }) {
                   const Icon = getIconForCapsule(meta.icon);
                   const emoji = getEmojiForCapsule(meta.typeKey);
                   return (
-                    <GlassCard key={meta.typeKey} animated accentHue={meta.accentHue} padding="sm">
+                    <GlassCard key={meta.typeKey} padding="sm">
                       <div className="flex items-start gap-3">
                         <div
                           className="w-9 h-9 rounded-[10px] flex items-center justify-center flex-shrink-0"
@@ -766,7 +764,7 @@ function CapsuleCatalogPanel({ onBack }: { onBack: () => void }) {
 
         {/* 测试结果：执行结果 */}
         {testResult && (
-          <GlassCard animated accentHue={testResult.status === 'completed' ? 150 : 0} padding="sm">
+          <GlassCard padding="sm">
             <div className="flex items-center gap-2 mb-2">
               <FlaskConical className={`w-4 h-4 ${testResult.status === 'completed' ? 'text-token-success' : 'text-token-error'}`} />
               <span className="text-[12px] font-medium text-token-primary">
@@ -807,7 +805,7 @@ function CapsuleCatalogPanel({ onBack }: { onBack: () => void }) {
           </GlassCard>
         )}
         {testError && (
-          <GlassCard animated accentHue={0} padding="sm">
+          <GlassCard padding="sm">
             <div className="flex items-center gap-2">
               <AlertCircle className="w-4 h-4 text-token-error" />
               <span className="text-[12px] text-token-error">测试失败: {testError}</span>
@@ -829,7 +827,7 @@ interface NodeOutput {
 }
 
 export function WorkflowAgentPage() {
-  const { viewMode, setViewMode, setSelectedWorkflow, setSelectedExecution } = useWorkflowStore();
+  const { viewMode, setViewMode, setSelectedWorkflow, setSelectedExecution } = useWorkflowStore(useShallow((s) => ({ viewMode: s.viewMode, setViewMode: s.setViewMode, setSelectedWorkflow: s.setSelectedWorkflow, setSelectedExecution: s.setSelectedExecution })));
 
   // 数据状态
   const [tapdWorkflow, setTapdWorkflow] = useState<Workflow | null>(null);
@@ -1250,7 +1248,7 @@ export function WorkflowAgentPage() {
         {!pageLoading && (
           <>
             {/* ──── 数据源配置 ──── */}
-            <GlassCard animated>
+            <GlassCard>
               <h2 className="text-[14px] font-semibold flex items-center gap-2 mb-4 text-token-primary">
                 <Settings2 className="w-4 h-4 text-token-muted" />
                 数据源配置
@@ -1280,7 +1278,7 @@ export function WorkflowAgentPage() {
             <div className="flex items-center gap-3">
               {isRunning ? (
                 <>
-                  <GlassCard animated padding="none" className="flex-1" accentHue={234} glow>
+                  <GlassCard padding="none" className="flex-1">
                     <div className="flex items-center gap-3 px-4 py-3">
                       <MapSpinner size={16} color="var(--accent-gold)" />
                       <span className="text-[12px] font-medium text-token-accent">
@@ -1341,9 +1339,6 @@ export function WorkflowAgentPage() {
             {/* ──── 执行完成总结 ──── */}
             {isTerminal && latestExec && (
               <GlassCard
-                animated
-                accentHue={latestExec.status === 'completed' ? 150 : 0}
-                glow={latestExec.status === 'completed'}
               >
                 <div className="flex items-center gap-2">
                   {latestExec.status === 'completed'

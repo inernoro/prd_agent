@@ -1,3 +1,4 @@
+import { useShallow } from 'zustand/react/shallow';
 import { TaskDiscovery } from './components/TaskDiscovery';
 import { useEffect, useMemo, useState } from 'react';
 import { useHistoryBackedView } from '@/hooks/useHistoryBackedView';
@@ -84,7 +85,7 @@ export default function AiToolboxPage() {
     setActiveTagFilter,
     loadItems,
     startCreate,
-  } = useToolboxStore();
+  } = useToolboxStore(useShallow((s) => ({ view: s.view, pageTab: s.pageTab, category: s.category, searchQuery: s.searchQuery, items: s.items, itemsLoading: s.itemsLoading, selectedItem: s.selectedItem, favoriteIds: s.favoriteIds, funcKindFilter: s.funcKindFilter, activeTagFilter: s.activeTagFilter, setPageTab: s.setPageTab, setCategory: s.setCategory, setSearchQuery: s.setSearchQuery, setFuncKindFilter: s.setFuncKindFilter, setActiveTagFilter: s.setActiveTagFilter, loadItems: s.loadItems, startCreate: s.startCreate })));
 
   useEffect(() => {
     loadItems();

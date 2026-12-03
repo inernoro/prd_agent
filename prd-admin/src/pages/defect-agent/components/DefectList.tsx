@@ -1,3 +1,4 @@
+import { useShallow } from 'zustand/react/shallow';
 import { MapSectionLoader } from '@/components/ui/VideoLoader';
 import { useMemo, useState } from 'react';
 import { useDefectStore } from '@/stores/defectStore';
@@ -8,7 +9,7 @@ import { DefectListRow } from './DefectListRow';
 import { Bug, ChevronRight, ChevronDown, Archive, Search, X } from 'lucide-react';
 
 export function DefectList() {
-  const { defects, loading, filter, viewMode, readIds, searchQuery, setSearchQuery } = useDefectStore();
+  const { defects, loading, filter, viewMode, readIds, searchQuery, setSearchQuery } = useDefectStore(useShallow((s) => ({ defects: s.defects, loading: s.loading, filter: s.filter, viewMode: s.viewMode, readIds: s.readIds, searchQuery: s.searchQuery, setSearchQuery: s.setSearchQuery })));
   const userId = useAuthStore((s) => s.user?.userId);
   const [archivedCollapsed, setArchivedCollapsed] = useState(true);
 

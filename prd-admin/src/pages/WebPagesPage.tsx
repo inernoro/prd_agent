@@ -1,3 +1,4 @@
+import { useShallow } from 'zustand/react/shallow';
 import '@/components/workspace/workspace.css';
 import '@/components/web-hosting/web-hosting-toolbar.css';
 import { HostedCollectionEditor, HostedCollectionLibrary } from '@/components/web-hosting/HostedCollectionManager';
@@ -348,7 +349,7 @@ export default function WebPagesPage() {
   const [activeGroupId, setActiveGroupId] = useState<string | null>(null);
   // 「从个人空间添加」复制选择器
   const [showCopyFromPersonal, setShowCopyFromPersonal] = useState(false);
-  const { teams, loadTeams, loaded: teamsLoaded } = useTeamStore();
+  const { teams, loadTeams, loaded: teamsLoaded } = useTeamStore(useShallow((s) => ({ teams: s.teams, loadTeams: s.loadTeams, loaded: s.loaded })));
   const [movingSite, setMovingSite] = useState<HostedSite | null>(null);
   const [siteTraffic, setSiteTraffic] = useState<Record<string, HostedSiteTraffic>>({});
   const [siteActivity, setSiteActivity] = useState<Record<string, HostedSiteActivity>>({});
@@ -1714,9 +1715,9 @@ export default function WebPagesPage() {
                   {...searchInput}
                   className="min-h-11 w-full pl-9 pr-3 py-2 rounded-lg text-sm outline-none"
                   style={{
-                    background: 'var(--bg-sunken)',
+                    background: 'var(--bg-secondary)',
                     color: 'var(--text-primary)',
-                    border: '1px solid var(--border-default)',
+                    border: '1px solid transparent',
                   }}
                 />
               </div>
@@ -2309,7 +2310,7 @@ export default function WebPagesPage() {
               </div>
               <div
                 className="flex items-center gap-2.5 rounded-xl p-3"
-                style={{ background: 'var(--bg-sunken)', border: '1px solid var(--border-default)' }}
+                style={{ background: 'var(--bg-secondary)', border: '1px solid transparent' }}
               >
                 <Replace size={18} className="text-token-accent" />
                 <div className="min-w-0 flex-1">
@@ -3005,8 +3006,8 @@ function TransferToLibraryDialog({ site, onClose }: { site: HostedSite; onClose:
               placeholder="输入条目标题（默认 = 站点标题）"
               className="h-9 w-full rounded-lg px-3 text-[13px] outline-none"
               style={{
-                background: 'var(--bg-sunken)',
-                border: '1px solid var(--border-default)',
+                background: 'var(--bg-secondary)',
+                border: '1px solid transparent',
                 color: 'var(--text-primary)',
               }}
             />
@@ -3037,8 +3038,8 @@ function TransferToLibraryDialog({ site, onClose }: { site: HostedSite; onClose:
                       onClick={() => handleTransfer(store)}
                       className="group/store flex items-center gap-3 rounded-lg px-3 py-2.5 text-left transition-colors disabled:opacity-60"
                       style={{
-                        background: 'var(--bg-sunken)',
-                        border: '1px solid var(--border-default)',
+                        background: 'var(--bg-secondary)',
+                        border: '1px solid transparent',
                       }}
                     >
                       <Library size={18} className="text-token-accent" />
@@ -3659,9 +3660,9 @@ function UploadEditDialog({ item, folders, onClose, onSaved, onShareSite, initia
   };
 
   const inputStyle = {
-    background: 'var(--bg-sunken)',
+    background: 'var(--bg-secondary)',
     color: 'var(--text-primary)',
-    border: '1px solid var(--border-default)',
+    border: '1px solid transparent',
   };
 
   return (
@@ -3728,7 +3729,7 @@ function UploadEditDialog({ item, folders, onClose, onSaved, onShareSite, initia
                 自己的默认，也可以在站点的提问设置里单独覆盖。 */}
             <div
               className="flex items-start gap-2.5 rounded-xl p-3 text-xs leading-relaxed"
-              style={{ background: 'var(--bg-input)', border: '1px solid var(--border-subtle)', color: 'var(--text-secondary)' }}
+              style={{ background: 'var(--bg-secondary)', border: '1px solid transparent', color: 'var(--text-secondary)' }}
             >
               <MessageCircleQuestion size={14} className="mt-0.5 shrink-0" style={{ color: 'var(--text-muted)' }} />
               {isAskSupported(created) ? (
@@ -3872,7 +3873,7 @@ function UploadEditDialog({ item, folders, onClose, onSaved, onShareSite, initia
               </div>
             </div>
 
-            <div className="min-h-0 overflow-y-auto rounded-lg px-3 py-2" style={{ background: 'var(--bg-sunken)', border: '1px solid var(--border-subtle)' }}>
+            <div className="min-h-0 overflow-y-auto rounded-lg px-3 py-2" style={{ background: 'var(--bg-secondary)', border: '1px solid transparent' }}>
               {(optimization.analysis?.reasons ?? []).map((reason) => (
                 <div key={reason} className="flex items-start gap-2 py-1 text-[12px]" style={{ color: 'var(--text-secondary)' }}>
                   <span className="mt-1.5 block h-1.5 w-1.5 shrink-0 rounded-full" style={{ background: 'var(--accent-primary)' }} />
@@ -3962,7 +3963,7 @@ function UploadEditDialog({ item, folders, onClose, onSaved, onShareSite, initia
 
             <div
               className="rounded-lg px-3 py-2 text-[11.5px] leading-relaxed"
-              style={{ background: 'var(--bg-input)', border: '1px solid var(--border-subtle)', color: 'var(--text-muted)' }}
+              style={{ background: 'var(--bg-secondary)', border: '1px solid transparent', color: 'var(--text-muted)' }}
             >
               {file?.name.toLowerCase().endsWith('.zip')
                 ? '上传后会自动检查文件结构。只有确实能安全精简时才会显示建议，检查期间不会创建或覆盖站点。'
@@ -4052,7 +4053,7 @@ function UploadEditDialog({ item, folders, onClose, onSaved, onShareSite, initia
                 />
               </div>
             ) : (
-              <div className="flex items-center gap-3 p-3 rounded-lg" style={{ background: 'var(--bg-sunken)', border: '1px solid var(--border-default)' }}>
+              <div className="flex items-center gap-3 p-3 rounded-lg" style={{ background: 'var(--bg-secondary)', border: '1px solid transparent' }}>
                 <FileCode2 size={20} className="text-token-accent" />
                 <div className="flex-1">
                   <p className="text-sm text-token-primary">{item.entryFile}</p>
@@ -4413,9 +4414,9 @@ function ShareDialog({ siteId, siteIds, onClose, onCreated, site, existingShareC
   };
 
   const inputStyle = {
-    background: 'var(--bg-sunken)',
+    background: 'var(--bg-secondary)',
     color: 'var(--text-primary)',
-    border: '1px solid var(--border-default)',
+    border: '1px solid transparent',
   };
 
   // 「仅我自己」卡片放当前用户头像，其余可见性放语义图标
@@ -4557,7 +4558,7 @@ function ShareDialog({ siteId, siteIds, onClose, onCreated, site, existingShareC
             {shareSite && (
               <div
                 className="flex items-center gap-2 rounded-lg px-3 py-2"
-                style={{ background: 'var(--bg-input)', border: '1px solid var(--border-subtle)' }}
+                style={{ background: 'var(--bg-secondary)', border: '1px solid transparent' }}
               >
                 <FileCode2 size={14} className="shrink-0" style={{ color: 'var(--text-muted)' }} />
                 <span className="truncate text-[13px]" style={{ color: 'var(--text-primary)' }}>{shareSite.title}</span>
@@ -4619,7 +4620,7 @@ function ShareDialog({ siteId, siteIds, onClose, onCreated, site, existingShareC
               <div className="grid gap-3" style={{ gridTemplateColumns: narrowDialog ? 'minmax(0,1fr)' : 'minmax(0,1fr) minmax(0,200px)' }}>
               <div
                 className="flex flex-col gap-1.5 rounded-xl p-2.5"
-                style={{ background: 'var(--bg-input)', border: '1px solid var(--border-subtle)' }}
+                style={{ background: 'var(--bg-secondary)', border: '1px solid transparent' }}
               >
                 {/* 开关而不是复选框：设计稿这里是 toggle。复选框读作「勾一个选项」，
                     开关读作「这道门开着还是关着」——后者才是这个控件真正的语义 */}
@@ -4704,7 +4705,7 @@ function ShareDialog({ siteId, siteIds, onClose, onCreated, site, existingShareC
               {/* 有效期 — 胶囊代替下拉 */}
               <div
                 className="flex flex-col gap-1.5 rounded-xl p-2.5"
-                style={{ background: 'var(--bg-input)', border: '1px solid var(--border-subtle)' }}
+                style={{ background: 'var(--bg-secondary)', border: '1px solid transparent' }}
               >
                 <span className="flex items-center gap-1.5 text-xs text-token-muted">
                   <Clock size={12} />有效期
@@ -4817,8 +4818,8 @@ function ShareDialog({ siteId, siteIds, onClose, onCreated, site, existingShareC
                       className="px-3 py-1.5 rounded-lg text-xs"
                       style={{
                         cursor: askCustom.trim() ? 'pointer' : 'default',
-                        border: '1px solid var(--border-default)',
-                        background: 'var(--bg-sunken)',
+                        border: '1px solid transparent',
+                        background: 'var(--bg-secondary)',
                         color: 'var(--text-secondary)',
                       }}
                     >

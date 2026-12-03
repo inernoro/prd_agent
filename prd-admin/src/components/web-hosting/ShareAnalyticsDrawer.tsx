@@ -232,9 +232,9 @@ export function ShareAnalyticsDrawer({
               onChange={(e) => setRangeDays(Number(e.target.value) as 7 | 30 | 90)}
               className="ml-2 rounded-md px-2 py-1 text-xs outline-none cursor-pointer"
               style={{
-                background: 'var(--bg-sunken)',
+                background: 'var(--bg-secondary)',
                 color: 'var(--text-primary)',
-                border: '1px solid var(--border-default)',
+                border: '1px solid transparent',
               }}
             >
               <option value={7}>最近 7 天</option>
@@ -283,9 +283,9 @@ export function ShareAnalyticsDrawer({
                 onClick={onClose}
                 className="mt-2 px-4 py-1.5 rounded-lg text-xs font-medium transition-colors"
                 style={{
-                  background: 'var(--bg-sunken)',
+                  background: 'var(--bg-secondary)',
                   color: 'var(--text-secondary)',
-                  border: '1px solid var(--border-default)',
+                  border: '1px solid transparent',
                 }}
               >
                 关闭去创建分享

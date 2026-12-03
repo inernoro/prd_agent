@@ -1,3 +1,4 @@
+import { useShallow } from 'zustand/react/shallow';
 import { useState } from 'react';
 import type { ToolboxItem } from '@/services';
 import { useToolboxStore, NEW_BADGE_WINDOW_MS } from '@/stores/toolboxStore';
@@ -121,7 +122,7 @@ export function ToolCard({ item, source = 'mine', displayMode = 'compact' }: Too
     activeTagFilter,
     setActiveTagFilter,
     trackRecentlyUsed,
-  } = useToolboxStore();
+  } = useToolboxStore(useShallow((s) => ({ selectItem: s.selectItem, toggleFavorite: s.toggleFavorite, isFavorite: s.isFavorite, startEdit: s.startEdit, forkItem: s.forkItem, setCategory: s.setCategory, togglePublish: s.togglePublish, deleteItem: s.deleteItem, newUnpublishedIds: s.newUnpublishedIds, dismissNewUnpublished: s.dismissNewUnpublished, activeTagFilter: s.activeTagFilter, setActiveTagFilter: s.setActiveTagFilter, trackRecentlyUsed: s.trackRecentlyUsed })));
   const navigate = useNavigate();
   const accent = getAccent(item.icon);
   const IconComponent = getIconComponent(item.icon);

@@ -1,3 +1,4 @@
+import { useShallow } from 'zustand/react/shallow';
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ExternalLink, Eye, Globe, Users } from 'lucide-react';
@@ -21,7 +22,7 @@ export function TeamWebPagesSection({ teamId }: { teamId: string | null }) {
   const [sites, setSites] = useState<HostedSite[]>([]);
   const [owners, setOwners] = useState<Record<string, SiteOwnerCard>>({});
   const [loading, setLoading] = useState(true);
-  const { teams } = useTeamStore();
+  const { teams } = useTeamStore(useShallow((s) => ({ teams: s.teams })));
   const navigate = useNavigate();
 
   const teamNameMap = useMemo(() => {
@@ -72,7 +73,6 @@ export function TeamWebPagesSection({ teamId }: { teamId: string | null }) {
             return (
               <GlassCard
                 key={site.id}
-                animated
                 interactive
                 padding="none"
                 className="group"

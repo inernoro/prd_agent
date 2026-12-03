@@ -203,7 +203,7 @@ export function PmAssistantPanel({ prefill }: { prefill?: { text: string; nonce:
       >
         {history.length === 0 && !pendingQ && (
           <div className="h-full flex flex-col items-center justify-center gap-3 text-center px-6">
-            <div className="w-12 h-12 rounded-2xl flex items-center justify-center bg-blue-500/10 border border-blue-500/25">
+            <div className="w-12 h-12 rounded-2xl flex items-center justify-center bg-blue-500/10">
               <Sparkles size={22} className="text-blue-300" />
             </div>
             <div className="text-sm text-token-secondary font-medium">问点什么吧</div>
@@ -245,7 +245,7 @@ export function PmAssistantPanel({ prefill }: { prefill?: { text: string; nonce:
             key={p}
             disabled={sse.isStreaming}
             onClick={() => ask(p)}
-            className="text-[12px] px-2.5 py-1 rounded-full border border-blue-500/30 text-[color:var(--accent-fg-blue)] bg-blue-500/10 hover:bg-blue-500/20 disabled:opacity-40"
+            className="text-[12px] px-2.5 py-1 rounded-full text-[color:var(--accent-fg-blue)] bg-blue-500/10 hover:bg-blue-500/20 disabled:opacity-40"
           >
             {p}
           </button>
@@ -309,7 +309,7 @@ export function PmAssistantPanel({ prefill }: { prefill?: { text: string; nonce:
               <button
                 onClick={() => ask(input)}
                 disabled={!input.trim() || sse.isStreaming}
-                className="flex items-center justify-center w-8 h-8 rounded-lg bg-blue-500/20 text-[color:var(--accent-fg-blue)] border border-blue-500/40 text-sm hover:bg-blue-500/30 disabled:opacity-40"
+                className="flex items-center justify-center w-8 h-8 rounded-lg bg-blue-500/20 text-[color:var(--accent-fg-blue)] text-sm hover:bg-blue-500/30 disabled:opacity-40"
                 title="发送"
               >
                 {sse.isStreaming ? <MapSpinner size={14} /> : <Send size={14} />}
@@ -345,7 +345,7 @@ function ActionResults({ items }: { items: PmAssistantActionResult[] }) {
         const meta = ACTION_KIND_META[r.kind] ?? { label: r.kind, color: '#94A3B8' };
         if (!r.ok) {
           return (
-            <div key={i} className="flex items-center gap-2 px-3 py-2 rounded-lg border border-red-400/30 bg-red-500/10 text-[12px] text-[color:var(--accent-fg-danger)]">
+            <div key={i} className="flex items-center gap-2 px-3 py-2 rounded-lg bg-red-500/10 text-[12px] text-[color:var(--accent-fg-danger)]">
               <CircleAlert size={14} className="shrink-0" />
               <span className="truncate">创建{meta.label}「{r.title}」失败：{r.error || '未知错误'}</span>
             </div>
@@ -378,11 +378,11 @@ function ActionResults({ items }: { items: PmAssistantActionResult[] }) {
 function UserRow({ text, avatar, files }: { text: string; avatar: string; files?: string[] }) {
   return (
     <div className="flex items-start gap-2 justify-end">
-      <div className="max-w-[80%] text-[13px] text-[color:var(--accent-fg-blue)] bg-blue-500/15 border border-blue-500/25 rounded-2xl rounded-tr-sm px-3 py-2 whitespace-pre-wrap leading-relaxed">
+      <div className="max-w-[80%] text-[13px] text-[color:var(--accent-fg-blue)] bg-blue-500/15 rounded-2xl rounded-tr-sm px-3 py-2 whitespace-pre-wrap leading-relaxed">
         {files && files.length > 0 && (
           <div className="flex flex-wrap gap-1 mb-1.5">
             {files.map((f, i) => (
-              <span key={i} className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded bg-blue-500/20 border border-blue-400/30 text-[color:var(--accent-fg-blue)]">
+              <span key={i} className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded bg-blue-500/20 text-[color:var(--accent-fg-blue)]">
                 <FileText size={10} /> {f}
               </span>
             ))}
@@ -407,7 +407,7 @@ function AiRow({ text, streaming, children }: { text?: string; streaming?: boole
   };
   return (
     <div className="flex items-start gap-2">
-      <div className="w-7 h-7 rounded-full shrink-0 flex items-center justify-center bg-blue-500/15 border border-blue-500/30 mt-0.5">
+      <div className="w-7 h-7 rounded-full shrink-0 flex items-center justify-center bg-blue-500/15 mt-0.5">
         <Sparkles size={14} className="text-blue-300" />
       </div>
       <div className="group relative max-w-[85%] text-[13px] text-token-primary bg-token-nested border border-token-subtle rounded-2xl rounded-tl-sm px-3 py-2 leading-relaxed whitespace-pre-wrap">

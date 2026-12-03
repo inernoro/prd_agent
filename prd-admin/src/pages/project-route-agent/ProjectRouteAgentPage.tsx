@@ -1,5 +1,6 @@
+import { PageHeader } from '@/components/design/PageHeader';
 import { useState, useRef, useEffect, useCallback } from 'react';
-import { Route, Upload, FileText, X, AlertCircle, Settings2, Sparkles, GitBranch, FolderTree, Loader2, Github, ChevronDown, ChevronRight, History, RefreshCw, Trash2, Check, Copy } from 'lucide-react';
+import { Upload, FileText, X, AlertCircle, Sparkles, GitBranch, FolderTree, Loader2, Github, ChevronDown, ChevronRight, History, RefreshCw, Trash2, Check, Copy } from 'lucide-react';
 import { uploadAttachment } from '@/services/real/aiToolbox';
 import { createPortal } from 'react-dom';
 import {
@@ -20,7 +21,6 @@ import {
   type ProjectRouteGitHubStatus,
 } from '@/services/real/projectRouteAgent';
 import { useSseStream } from '@/lib/useSseStream';
-import { TipsEntryButton } from '@/components/daily-tips/TipsEntryButton';
 
 type Tab = 'analyze' | 'admin';
 
@@ -41,51 +41,18 @@ export function ProjectRouteAgentPage() {
   const [tab, setTab] = useState<Tab>('analyze');
 
   return (
-    <div className="h-full min-h-0 flex flex-col">
-      <header className="shrink-0 border-b border-token-subtle bg-token-nested px-6 py-4">
-        <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-sky-500/10 flex items-center justify-center">
-            <Route className="w-5 h-5 text-semantic-info" />
-          </div>
-          <div className="flex-1">
-            <h1 className="text-xl font-semibold text-token-primary">项目路由智能体</h1>
-            <p className="text-xs text-token-muted mt-0.5">
-              上传方案 md，AI 自动识别涉及的应用 / 业务模块，对照公共站点说明定位仓库 routemap 中的项目路径。
-            </p>
-          </div>
-          <div className="ml-auto shrink-0">
-            <TipsEntryButton compact />
-          </div>
-        </div>
-        <div className="flex items-center gap-1 mt-4">
-          <TabButton active={tab === 'analyze'} onClick={() => setTab('analyze')}>
-            分析方案
-          </TabButton>
-          <TabButton active={tab === 'admin'} onClick={() => setTab('admin')}>
-            <span className="inline-flex items-center gap-1.5">
-              <Settings2 className="w-3.5 h-3.5" />
-              公共站点说明
-            </span>
-          </TabButton>
-        </div>
-      </header>
+    <div className="flex h-full min-h-0 flex-col gap-4">
+      <PageHeader
+        title="项目路由"
+        tabs={[{ key: 'analyze', label: '分析方案' }, { key: 'admin', label: '公共站点说明' }]}
+        activeTab={tab}
+        onTabChange={(key) => setTab(key as typeof tab)}
+      />
 
-      <div className="flex-1" style={{ minHeight: 0, overflowY: 'auto' }}>
+      <div className="min-h-0 flex-1 overflow-y-auto" style={{ overscrollBehavior: 'contain' }}>
         {tab === 'analyze' ? <AnalyzeView /> : <AdminView />}
       </div>
     </div>
-  );
-}
-
-function TabButton({ active, onClick, children }: { active: boolean; onClick: () => void; children: React.ReactNode }) {
-  return (
-    <button
-      onClick={onClick}
-      className="surface-option rounded-md border border-transparent px-4 py-1.5 text-sm"
-      data-active={active}
-    >
-      {children}
-    </button>
   );
 }
 
@@ -296,12 +263,12 @@ function AnalyzeView() {
   const isBusy = uploading || sse.phase === 'connecting' || sse.phase === 'streaming';
 
   return (
-    <div className="max-w-6xl mx-auto px-6 py-8 grid grid-cols-1 lg:grid-cols-[420px_minmax(0,1fr)] gap-6">
+    <div className="grid grid-cols-1 gap-8 lg:grid-cols-[360px_minmax(0,1fr)]">
       {/* 左侧：上传 + 历史 */}
-      <aside className="flex flex-col gap-4">
-        <section className="bg-token-nested border border-token-subtle rounded-xl p-5">
-          <h2 className="text-sm font-semibold text-token-primary mb-4 flex items-center gap-2">
-            <Upload className="w-4 h-4 text-semantic-info" /> 上传方案
+      <aside className="flex flex-col gap-8">
+        <section>
+          <h2 className="text-[15px] font-semibold text-token-primary mb-4 flex items-center gap-2">
+            上传方案
           </h2>
           <div className="space-y-4">
             <div>
@@ -311,14 +278,14 @@ function AnalyzeView() {
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
                 placeholder="如：用户中心改版 v2"
-                className="w-full bg-token-nested border border-token-subtle rounded-lg px-3 py-2 text-sm text-token-primary placeholder:text-token-muted focus:outline-none focus:border-sky-500/50"
+                className="toolbar-fill w-full px-3 py-2 text-[13px] text-token-primary placeholder:text-token-muted"
                 disabled={isBusy}
               />
             </div>
             <div>
               <label className="block text-xs font-medium text-token-secondary mb-1.5">方案文件 (.md)</label>
               {file ? (
-                <div className="flex items-center gap-2 bg-token-nested border border-sky-500/30 rounded-lg px-3 py-2">
+                <div className="flex items-center gap-2 bg-token-nested rounded-lg px-3 py-2">
                   <FileText className="w-4 h-4 text-semantic-info shrink-0" />
                   <div className="flex-1 min-w-0">
                     <p className="text-xs text-token-primary truncate">{file.name}</p>
@@ -332,7 +299,7 @@ function AnalyzeView() {
                 </div>
               ) : (
                 <div
-                  className="border-2 border-dashed border-token-subtle rounded-lg p-5 text-center hover:border-sky-500/40 hover-bg-soft transition-colors cursor-pointer"
+                  className="border border-dashed border-token-subtle rounded-lg p-5 text-center hover-bg-soft transition-colors cursor-pointer"
                   onClick={() => fileInputRef.current?.click()}
                   onDragOver={(e) => e.preventDefault()}
                   onDrop={handleDrop}
@@ -368,7 +335,7 @@ function AnalyzeView() {
             />
 
             {error && (
-              <div className="flex items-center gap-2 bg-red-500/10 border border-red-500/20 rounded-lg px-3 py-2">
+              <div className="flex items-center gap-2 bg-red-500/10 rounded-lg px-3 py-2">
                 <AlertCircle className="w-4 h-4 text-semantic-danger shrink-0" />
                 <p className="text-xs text-semantic-danger">{error}</p>
               </div>
@@ -377,7 +344,7 @@ function AnalyzeView() {
             <button
               onClick={handleSubmit}
               disabled={isBusy || !file || !title.trim() || !siteSpec || !siteSpec.markdownContent?.trim()}
-              className="button-primary flex w-full items-center justify-center gap-2 rounded-lg py-2.5 text-sm font-medium disabled:cursor-not-allowed disabled:opacity-50"
+              className="button-primary flex h-[34px] w-full items-center justify-center gap-2 rounded-[9px] text-[13px] font-semibold disabled:cursor-not-allowed disabled:opacity-50"
             >
               {isBusy ? (
                 <>
@@ -392,10 +359,10 @@ function AnalyzeView() {
           </div>
         </section>
 
-        <section className="bg-token-nested border border-token-subtle rounded-xl p-5">
+        <section>
           <div className="flex items-center justify-between mb-3">
-            <h2 className="text-sm font-semibold text-token-primary flex items-center gap-2">
-              <History className="w-4 h-4 text-token-muted" />我的最近方案
+            <h2 className="text-[15px] font-semibold text-token-primary flex items-center gap-2">
+              最近方案
             </h2>
             <button
               onClick={() => { void refreshRecent(); }}
@@ -410,7 +377,7 @@ function AnalyzeView() {
               <Loader2 className="w-3 h-3 animate-spin" /> 加载最近方案中…
             </div>
           ) : recentError ? (
-            <div className="bg-red-500/10 border border-red-500/20 rounded-md px-3 py-2 space-y-1">
+            <div className="bg-red-500/10 rounded-md px-3 py-2 space-y-1">
               <p className="text-xs text-semantic-danger flex items-center gap-1.5">
                 <AlertCircle className="w-3.5 h-3.5 shrink-0" /> 加载最近方案失败
               </p>
@@ -433,7 +400,7 @@ function AnalyzeView() {
                 const projectCount = (p.resolutions ?? []).reduce((s, r) => s + (r.projectPaths?.length ?? 0), 0);
                 return (
                   <li key={p.id}>
-                    <div className={`group rounded-md transition-colors ${isActive ? 'bg-sky-500/10 border border-sky-500/30' : 'hover-bg-soft border border-transparent'}`}>
+                    <div className={`group rounded-md transition-colors ${isActive ? 'bg-token-card-hover' : 'hover-bg-soft border border-transparent'}`}>
                       <div className="relative">
                         <button
                           onClick={() => {
@@ -477,7 +444,7 @@ function AnalyzeView() {
                           <button
                             onClick={(e) => { e.stopPropagation(); startAnalysis(p.id); }}
                             disabled={isBusy}
-                            className="inline-flex items-center gap-1 text-[10px] text-semantic-info bg-sky-500/15 hover:bg-sky-500/25 disabled:opacity-50 border border-sky-500/30 px-2 py-0.5 rounded-md transition-colors"
+                            className="inline-flex items-center gap-1 text-[10px] text-token-secondary hover-text-primary disabled:opacity-50 px-2 py-0.5 rounded-md transition-colors"
                             title="忽略已存结果，重新分析一次"
                           >
                             <RefreshCw className="w-3 h-3" /> 重新分析
@@ -495,20 +462,19 @@ function AnalyzeView() {
 
       {/* 右侧：分析结果三栏漏斗 */}
       <section className="flex flex-col gap-4">
-        <div className="bg-token-nested border border-token-subtle rounded-xl p-5">
+        <div>
           <div className="flex items-center justify-between mb-3">
-            <h2 className="text-sm font-semibold text-token-primary flex items-center gap-2">
-              <Sparkles className="w-4 h-4 text-[color:var(--accent-fg-amber)]" />
+            <h2 className="text-[15px] font-semibold text-token-primary flex items-center gap-2">
               当前分析 {plan ? `· ${plan.title}` : ''}
             </h2>
             {model && (
-              <span className="text-[11px] text-token-muted font-mono">● {model}{platform ? ` · ${platform}` : ''}</span>
+              <span className="text-[11px] text-token-muted font-mono">{model}{platform ? ` · ${platform}` : ''}</span>
             )}
           </div>
           <p className="text-xs text-token-secondary mb-2">{sse.phaseMessage || (plan ? '已读取历史结果' : '尚未发起分析')}</p>
 
           {plan && plan.status === 'Done' && sse.phase === 'idle' && (
-            <div className="flex items-center gap-2 bg-amber-500/8 border border-amber-500/20 rounded-md px-3 py-1.5 mb-2">
+            <div className="flex items-center gap-2 bg-amber-500/8 rounded-md px-3 py-1.5 mb-2">
               <History className="w-3.5 h-3.5 text-[color:var(--accent-fg-amber)] shrink-0" />
               <p className="text-[11px] text-[color:var(--accent-fg-amber)] flex-1">
                 正在查看历史记录 · 提交于 {new Date(plan.submittedAt).toLocaleString()}
@@ -517,7 +483,7 @@ function AnalyzeView() {
               <button
                 onClick={() => startAnalysis(plan.id)}
                 disabled={isBusy}
-                className="inline-flex items-center gap-1 text-[10px] text-[color:var(--accent-fg-amber)] bg-amber-500/15 hover:bg-amber-500/25 disabled:opacity-50 border border-amber-500/30 px-2 py-0.5 rounded-md transition-colors shrink-0"
+                className="inline-flex items-center gap-1 text-[10px] text-[color:var(--accent-fg-amber)] bg-amber-500/15 hover:bg-amber-500/25 disabled:opacity-50 px-2 py-0.5 rounded-md transition-colors shrink-0"
               >
                 <RefreshCw className="w-3 h-3" /> 重新分析
               </button>
@@ -525,7 +491,7 @@ function AnalyzeView() {
           )}
 
           {sse.phase === 'error' && (
-            <div className="flex items-center gap-2 bg-red-500/10 border border-red-500/20 rounded-lg px-3 py-2 mb-2">
+            <div className="flex items-center gap-2 bg-red-500/10 rounded-lg px-3 py-2 mb-2">
               <AlertCircle className="w-4 h-4 text-semantic-danger shrink-0" />
               <p className="text-xs text-semantic-danger">{sse.phaseMessage}</p>
             </div>
@@ -534,17 +500,17 @@ function AnalyzeView() {
 
         <div className="grid grid-cols-1 xl:grid-cols-3 gap-4">
           {/* 1) 应用 + 模块 */}
-          <div className="bg-token-nested border border-token-subtle rounded-xl p-4 min-h-[200px]">
-            <h3 className="text-xs font-semibold text-token-secondary uppercase tracking-wide mb-3">① 应用 / 业务模块</h3>
+          <div className="min-h-[200px] rounded-[14px] bg-token-nested p-4">
+            <h3 className="text-xs font-semibold text-token-secondary mb-3">应用 / 业务模块</h3>
             <PillList label="应用" items={apps} color="sky" />
             <div className="h-3" />
             <PillList label="业务模块" items={modules} color="emerald" />
           </div>
 
           {/* 2) 当前方案关联仓库地址 */}
-          <div className="bg-token-nested border border-token-subtle rounded-xl p-4 min-h-[200px]">
-            <h3 className="text-xs font-semibold text-token-secondary uppercase tracking-wide mb-3 flex items-center gap-1.5">
-              <GitBranch className="w-3.5 h-3.5" /> ② 当前方案关联仓库地址
+          <div className="min-h-[200px] rounded-[14px] bg-token-nested p-4">
+            <h3 className="text-xs font-semibold text-token-secondary mb-3 flex items-center gap-1.5">
+              <GitBranch className="w-3.5 h-3.5" /> 当前方案关联仓库地址
             </h3>
             {extractedRepos.length === 0 && repos.length === 0 ? (
               <p className="text-xs text-token-muted">分析时显示 AI 从公共说明里抽出的仓库 + 克隆状态</p>
@@ -580,9 +546,9 @@ function AnalyzeView() {
           </div>
 
           {/* 3) 仓库 × 关联项目路径 */}
-          <div className="bg-token-nested border border-token-subtle rounded-xl p-4 min-h-[200px]">
-            <h3 className="text-xs font-semibold text-token-secondary uppercase tracking-wide mb-3 flex items-center gap-1.5">
-              <FolderTree className="w-3.5 h-3.5" /> ③ 仓库 × 关联项目路径
+          <div className="min-h-[200px] rounded-[14px] bg-token-nested p-4">
+            <h3 className="text-xs font-semibold text-token-secondary mb-3 flex items-center gap-1.5">
+              <FolderTree className="w-3.5 h-3.5" /> 仓库 × 关联项目路径
             </h3>
             {resolutions.length === 0 ? (
               <p className="text-xs text-token-muted">分析完成后按仓库展示命中的项目路径 + 第三方仓库</p>
@@ -624,7 +590,7 @@ function GitHubStatusCard({
   if (status == null) return null;
   if (status.connected) {
     return (
-      <div className="flex items-center gap-2 bg-emerald-500/8 border border-emerald-500/20 rounded-md px-3 py-2">
+      <div className="flex items-center gap-2 bg-emerald-500/8 rounded-md px-3 py-2">
         <Github className="w-3.5 h-3.5 text-semantic-success shrink-0" />
         <div className="flex-1 min-w-0">
           <p className="text-[11px] text-semantic-success">
@@ -656,7 +622,7 @@ function GitHubStatusCard({
     );
   }
   return (
-    <div className="flex items-center gap-2 bg-amber-500/8 border border-amber-500/20 rounded-md px-3 py-2">
+    <div className="flex items-center gap-2 bg-amber-500/8 rounded-md px-3 py-2">
       <Github className="w-3.5 h-3.5 text-[color:var(--accent-fg-amber)] shrink-0" />
       <div className="flex-1 min-w-0">
         <p className="text-[11px] text-[color:var(--accent-fg-amber)]">
@@ -665,7 +631,7 @@ function GitHubStatusCard({
       </div>
       <button
         onClick={onOpenAuth}
-        className="inline-flex items-center gap-1 text-[11px] text-[color:var(--accent-fg-amber)] bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 px-2 py-0.5 rounded-md shrink-0 transition-colors"
+        className="inline-flex items-center gap-1 text-[11px] text-[color:var(--accent-fg-amber)] bg-amber-500/20 hover:bg-amber-500/30 px-2 py-0.5 rounded-md shrink-0 transition-colors"
       >
         授权 GitHub
       </button>
@@ -770,7 +736,7 @@ function GitHubAuthModal({ onClose, onSuccess }: { onClose: () => void; onSucces
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between px-5 py-3 border-b border-token-subtle shrink-0">
-          <h3 className="text-sm font-semibold text-token-primary flex items-center gap-2">
+          <h3 className="text-[15px] font-semibold text-token-primary flex items-center gap-2">
             <Github className="w-4 h-4" /> 授权 GitHub（项目路由智能体）
           </h3>
           <button onClick={onClose} className="text-token-muted hover-text-primary">
@@ -797,7 +763,7 @@ function GitHubAuthModal({ onClose, onSuccess }: { onClose: () => void; onSucces
               </p>
 
               <div className="bg-token-nested border border-token-subtle rounded-lg p-4 text-center">
-                <p className="text-[10px] text-token-muted mb-1.5 uppercase tracking-wider">用户验证码</p>
+                <p className="text-[10px] text-token-muted mb-1.5r">用户验证码</p>
                 <p className="text-[28px] font-mono text-semantic-success tracking-[0.3em] select-all">
                   {data.userCode}
                 </p>
@@ -831,7 +797,7 @@ function GitHubAuthModal({ onClose, onSuccess }: { onClose: () => void; onSucces
 
           {phase === 'success' && (
             <div className="flex flex-col items-center justify-center py-8 text-semantic-success">
-              <div className="w-12 h-12 rounded-full bg-emerald-500/20 border border-emerald-500/40 flex items-center justify-center mb-3">
+              <div className="w-12 h-12 rounded-full bg-emerald-500/20 flex items-center justify-center mb-3">
                 <Check className="w-6 h-6 text-semantic-success" />
               </div>
               <p className="text-sm">授权成功，正在返回…</p>
@@ -886,7 +852,7 @@ function GitHubAuthModal({ onClose, onSuccess }: { onClose: () => void; onSucces
 
 function PillList({ label, items, color }: { label: string; items: string[]; color: 'sky' | 'emerald' }) {
   const cls = color === 'sky'
-    ? 'bg-sky-500/15 border-sky-500/30 text-semantic-info'
+    ? 'bg-sky-500/15 text-semantic-info'
     : 'bg-emerald-500/15 border-emerald-500/30 text-semantic-success';
   return (
     <div>
@@ -907,7 +873,7 @@ function PillList({ label, items, color }: { label: string; items: string[]; col
 function StatusBadge({ status }: { status: string }) {
   const m: Record<string, { label: string; cls: string }> = {
     Done: { label: '已完成', cls: 'bg-emerald-500/15 text-semantic-success border-emerald-500/30' },
-    Running: { label: '分析中', cls: 'bg-sky-500/15 text-semantic-info border-sky-500/30' },
+    Running: { label: '分析中', cls: 'bg-sky-500/15 text-semantic-info' },
     Queued: { label: '排队中', cls: 'bg-token-nested text-token-secondary border-token-subtle' },
     Error: { label: '出错', cls: 'bg-red-500/15 text-semantic-danger border-red-500/30' },
   };
@@ -917,7 +883,7 @@ function StatusBadge({ status }: { status: string }) {
 
 function RepoBadge({ status }: { status: RepoLiveStatus['status'] }) {
   const m: Record<string, { label: string; cls: string }> = {
-    cloning: { label: '克隆中', cls: 'bg-sky-500/15 text-semantic-info border-sky-500/30' },
+    cloning: { label: '克隆中', cls: 'bg-sky-500/15 text-semantic-info' },
     ok: { label: '已就绪', cls: 'bg-emerald-500/15 text-semantic-success border-emerald-500/30' },
     missing: { label: '无 routemap', cls: 'bg-amber-500/15 text-[color:var(--accent-fg-amber)] border-amber-500/30' },
     error: { label: '失败', cls: 'bg-red-500/15 text-semantic-danger border-red-500/30' },
@@ -1016,7 +982,7 @@ function ResolutionCard({ r, ghConnected, onOpenAuth }: { r: ProjectRouteResolut
       {r.matchedAppsOrModules.length > 0 && (
         <div className="mt-1.5 flex flex-wrap gap-1">
           {r.matchedAppsOrModules.map((m, j) => (
-            <span key={j} className="px-1.5 py-0.5 rounded-md text-[10px] bg-sky-500/15 border border-sky-500/30 text-semantic-info">{m}</span>
+            <span key={j} className="px-1.5 py-0.5 rounded-md text-[10px] bg-sky-500/15 text-semantic-info">{m}</span>
           ))}
         </div>
       )}
@@ -1028,7 +994,7 @@ function ResolutionCard({ r, ghConnected, onOpenAuth }: { r: ProjectRouteResolut
         </ul>
       )}
       {r.linkedThirdPartyRepos.length > 0 && (
-        <div className="mt-2 bg-emerald-500/5 border border-emerald-500/15 rounded p-1.5">
+        <div className="mt-2 bg-emerald-500/5 rounded p-1.5">
           <p className="text-[10px] text-semantic-success mb-1">关联第三方仓库（{r.linkedThirdPartyRepos.length}）</p>
           <ul className="space-y-0.5">
             {r.linkedThirdPartyRepos.map((url, j) => (
@@ -1047,7 +1013,7 @@ function ResolutionCard({ r, ghConnected, onOpenAuth }: { r: ProjectRouteResolut
       {r.status === 'CloneFailed' && !ghConnected && onOpenAuth && (
         <button
           onClick={onOpenAuth}
-          className="mt-1.5 inline-flex items-center gap-1 text-[10px] text-[color:var(--accent-fg-amber)] bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/30 px-1.5 py-0.5 rounded-md transition-colors"
+          className="mt-1.5 inline-flex items-center gap-1 text-[10px] text-[color:var(--accent-fg-amber)] bg-amber-500/15 hover:bg-amber-500/25 px-1.5 py-0.5 rounded-md transition-colors"
         >
           <Github className="w-3 h-3" /> 授权 GitHub 后重试
         </button>
@@ -1237,17 +1203,17 @@ function AdminView() {
 
   if (loading) {
     return (
-      <div className="max-w-5xl mx-auto px-6 py-10 text-center text-token-muted text-sm">
+      <div className="py-10 text-center text-token-muted text-sm">
         加载中…
       </div>
     );
   }
 
   return (
-    <div className="max-w-5xl mx-auto px-6 py-8 space-y-6">
-      <section className="bg-token-nested border border-token-subtle rounded-xl p-5">
+    <div className="space-y-8">
+      <section>
         <div className="flex items-center justify-between mb-3 gap-3 flex-wrap">
-          <h2 className="text-sm font-semibold text-token-primary">公共站点说明</h2>
+          <h2 className="text-[15px] font-semibold text-token-primary">公共站点说明</h2>
           {lastUpdatedAt && (
             <div className="flex items-center gap-2 flex-wrap">
               <p className="text-[11px] text-token-muted inline-flex items-center gap-1.5">
@@ -1281,7 +1247,7 @@ function AdminView() {
               value={title}
               onChange={(e) => setTitle(e.target.value)}
               placeholder="如：米多公共站点说明 v1"
-              className="w-full bg-token-nested border border-token-subtle rounded-lg px-3 py-2 text-sm text-token-primary"
+              className="toolbar-fill w-full px-3 py-2 text-[13px] text-token-primary placeholder:text-token-muted"
             />
           </div>
           <div>
@@ -1292,7 +1258,7 @@ function AdminView() {
                   type="button"
                   onClick={() => fileInputRef.current?.click()}
                   disabled={uploading}
-                  className="inline-flex items-center gap-1.5 text-xs text-semantic-info hover-text-primary border border-sky-500/30 hover:border-sky-500/50 disabled:opacity-50 px-2.5 py-1 rounded-md transition-colors"
+                  className="inline-flex items-center gap-1.5 text-xs text-semantic-info hover-text-primary border hover:border-sky-500/50 disabled:opacity-50 px-2.5 py-1 rounded-md transition-colors"
                 >
                   <Upload className="w-3.5 h-3.5" />
                   {uploading ? '读取中…' : '上传 .md 文件'}
@@ -1327,8 +1293,8 @@ function AdminView() {
         </div>
       </section>
 
-      <section className="bg-token-nested border border-token-subtle rounded-xl p-5">
-        <h2 className="text-sm font-semibold text-token-primary mb-2">仓库地址登记方式</h2>
+      <section>
+        <h2 className="text-[15px] font-semibold text-token-primary mb-2">仓库地址登记方式</h2>
         <p className="text-xs text-token-secondary leading-relaxed">
           V2 不再单独维护「仓库登记表」。分析方案时，AI 会从上方 Markdown 内容里读取所有出现的 git URL，
           再结合方案上下文挑出真正需要克隆的仓库。所以请在上方 Markdown 里**明确写出**每个应用对应的仓库地址，例如：
@@ -1346,13 +1312,13 @@ function AdminView() {
       </section>
 
       {error && (
-        <div className="flex items-center gap-2 bg-red-500/10 border border-red-500/20 rounded-lg px-3 py-2">
+        <div className="flex items-center gap-2 bg-red-500/10 rounded-lg px-3 py-2">
           <AlertCircle className="w-4 h-4 text-semantic-danger shrink-0" />
           <p className="text-xs text-semantic-danger">{error}</p>
         </div>
       )}
       {okMsg && (
-        <div className="bg-emerald-500/10 border border-emerald-500/20 rounded-lg px-3 py-2 text-xs text-semantic-success">
+        <div className="bg-emerald-500/10 rounded-lg px-3 py-2 text-xs text-semantic-success">
           {okMsg}
         </div>
       )}

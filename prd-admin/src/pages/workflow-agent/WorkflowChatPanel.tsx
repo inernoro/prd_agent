@@ -396,7 +396,7 @@ export function WorkflowChatPanel({ workflowId, onApplyWorkflow, onClose, initia
               flex: 1,
               resize: 'none',
               background: 'var(--nested-block-bg)',
-              border: '1px solid var(--border-subtle)',
+              border: '1px solid transparent',
               borderRadius: 8,
               padding: '8px 12px',
               fontSize: 13,
@@ -744,7 +744,7 @@ function ValidationCard({
 const fillFieldStyle: CSSProperties = {
   width: '100%',
   background: 'var(--nested-block-bg)',
-  border: '1px solid var(--border-subtle)',
+  border: '1px solid transparent',
   borderRadius: 6,
   padding: '6px 8px',
   fontSize: 12,

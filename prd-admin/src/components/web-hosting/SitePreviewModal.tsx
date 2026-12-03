@@ -354,7 +354,7 @@ export default function SitePreviewModal({
                   onClick={handleOpenExternal}
                   disabled={!previewSource.src}
                   title={previewSource.src ? '新窗口打开' : '该历史快照仅支持页内预览'}
-                  className="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-sm"
+                  className="px-4 py-2 rounded-lg button-primary text-sm"
                 >
                   在新窗口打开
                 </button>

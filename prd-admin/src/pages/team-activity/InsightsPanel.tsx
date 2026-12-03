@@ -472,7 +472,7 @@ export function InsightsPanel({ from, to }: { from?: string; to?: string }) {
       type="button"
       onClick={startBrief}
       title="从行为信号读懂用户此刻的处境（点击才分析）"
-      className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] border bg-cyan-500/10 text-semantic-cyan border-cyan-500/25 hover:bg-cyan-500/20 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+      className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] bg-cyan-500/10 text-semantic-cyan hover:bg-cyan-500/20 transition-colors cursor-pointer whitespace-nowrap shrink-0"
     >
       <ScrollText size={11} />
       AI 用户分析
@@ -663,7 +663,7 @@ export function InsightsPanel({ from, to }: { from?: string; to?: string }) {
             <button
               type="button"
               onClick={startBrief}
-              className="inline-flex items-center gap-1 px-2 h-[20px] rounded text-[11px] border bg-cyan-500/10 text-semantic-cyan border-cyan-500/25 hover:bg-cyan-500/20 transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1 px-2 h-[20px] rounded text-[11px] bg-cyan-500/10 text-semantic-cyan hover:bg-cyan-500/20 transition-colors cursor-pointer"
             >
               <ScrollText size={11} />
               AI 用户分析
@@ -916,7 +916,7 @@ export function InsightsPanel({ from, to }: { from?: string; to?: string }) {
                   ) : null}
                   {brief.phase === 'done' && briefComplete && brief.typing.trim() ? (
                     publishedTitle ? (
-                      <span className="inline-flex items-center gap-1 px-2 h-[22px] rounded text-[11px] bg-emerald-500/10 text-semantic-success border border-emerald-500/25">
+                      <span className="inline-flex items-center gap-1 px-2 h-[22px] rounded text-[11px] bg-emerald-500/10 text-semantic-success">
                         <CheckCircle2 size={11} />
                         已发布
                       </span>
