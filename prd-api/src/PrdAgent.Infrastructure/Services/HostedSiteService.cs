@@ -1357,8 +1357,10 @@ public class HostedSiteService : IHostedSiteService
         if (site.SourceType != "design-agent" || HostedSiteContentShapeRules.Resolve(site) != HostedSiteContentShapes.MultiFile)
             return null;
         var entry = site.Files.SingleOrDefault(file => file.Path == site.EntryFile);
+        var rootEntry = _storage.BuildSiteKey(site.Id, "index.html");
+        var siteRoot = rootEntry[..(rootEntry.LastIndexOf('/') + 1)];
         if (entry == null || entry.Size is <= 0 or > MaxEditableEntryBytes
-            || !entry.CosKey.StartsWith($"web-hosting/sites/{site.Id}/", StringComparison.Ordinal)
+            || !entry.CosKey.StartsWith(siteRoot, StringComparison.Ordinal)
             || !Uri.TryCreate(site.SiteUrl, UriKind.Absolute, out var original) || original.Scheme != Uri.UriSchemeHttps)
             return null;
 
