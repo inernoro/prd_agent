@@ -4,7 +4,7 @@ import { ChevronDown, Plus } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { useIsMobile } from '@/hooks/useBreakpoint';
-import { claimCornerClearance } from './cornerClearance';
+import { claimCornerClearance, claimCornerInline } from './cornerClearance';
 import {
   CREATE_PALETTE_DOUBLE_ACTIVATION_MS,
   isCreatePaletteDoubleActivation,
@@ -34,10 +34,12 @@ export type PaletteAction = {
 };
 
 
-export function CreatePaletteFab({ actions, onDoubleActivation }: {
+export function CreatePaletteFab({ actions, onDoubleActivation, inlineCorner = false }: {
   actions: PaletteAction[];
   /** 双击右下角主按钮时直接执行；单击仍展开原有新增菜单。 */
   onDoubleActivation?: () => void;
+  /** 页面底部有停靠栏（录音播放条）：按钮坐进栏的右端，不压在栏上方的内容上。仅桌面生效。 */
+  inlineCorner?: boolean;
 }) {
   const isMobile = useIsMobile();
   const [open, setOpen] = useState(false);
@@ -72,13 +74,17 @@ export function CreatePaletteFab({ actions, onDoubleActivation }: {
     if (!occupiesCorner) return;
     return claimCornerClearance();
   }, [occupiesCorner]);
+  useEffect(() => {
+    if (!occupiesCorner || !inlineCorner) return;
+    return claimCornerInline();
+  }, [occupiesCorner, inlineCorner]);
 
   if (actions.length === 0) return null;
 
   // 手机端悬浮在底部 TabBar 之上；桌面端贴右下角
   const bottom = isMobile
     ? 'calc(env(safe-area-inset-bottom, 0px) + var(--mobile-tab-height, 56px) + 16px)'
-    : '24px';
+    : inlineCorner ? '10px' : '24px';
   const right = isMobile ? '16px' : '24px';
 
   const fireLeaf = (a: PaletteAction) => {

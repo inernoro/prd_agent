@@ -506,6 +506,19 @@ export type DocBrowserProps = {
    */
   appearance?: 'inset' | 'cards';
   /**
+   * 桌面「单行头部」形态：标题、元信息、文档动作合成阅读区唯一的一行，外层不再套圆角框。
+   *
+   * 传了它，调用方就不该再在外面摆页头 / 文档上下文条 / 状态条——那几条说的是同一件事。
+   * 知识库曾经在正文前叠了五层横条（页头、上下文条、索引条、标题行、工具行），第一行正文
+   * 在 900px 高的屏上要到 63% 处才出现。移动端不受影响（那边已有沉浸单行顶栏）。
+   */
+  unifiedHeader?: {
+    /** 标题右侧的安静元信息（来源、索引状态…），宽度不够时先让它们收缩 */
+    meta?: React.ReactNode;
+    /** 行尾动作（分享、智能生成…）；没有选中文档时这一行仍在，只剩这些动作 */
+    actions?: React.ReactNode;
+  };
+  /**
    * 自定义"新鲜"判定（控制条目右侧 NEW 徽章）。
    * 不传时走默认规则（lastChangedAt < 24h）。
    * 更新中心-周报传入「自上次查看以来 cutoff」规则。
@@ -1675,6 +1688,7 @@ export function DocBrowser({
   sidebarFilters,
   onSelectedEntryChange,
   appearance = 'inset',
+  unifiedHeader,
   isEntryFresh,
   sidebarHeader,
   defaultUseContentTitle,
@@ -1859,7 +1873,7 @@ export function DocBrowser({
   sidebarWidthRef.current = sidebarWidth;
 
   // ── 移动端主从布局：正文为主，目录用左侧抽屉承载。桌面端 isMobile=false 时不改动原布局。──
-  const { isMobile } = useBreakpoint();
+  const { isMobile, isDesktop } = useBreakpoint();
   // 沉浸阅读是调用方显式开启的能力：未开启的嵌入式消费方在移动端保持原工具栏行为
   const immersiveActive = !!immersiveOnMobile && isMobile;
   const [mobileDetail, setMobileDetail] = useState(false);
@@ -3074,6 +3088,19 @@ export function DocBrowser({
   }
 
   const isCards = appearance === 'cards';
+  const unified = !!unifiedHeader && !isMobile;
+  /*
+   * 录音工作台：有音频、有逐句原文、宽屏。这一形态里原文与右栏各自滚动、播放条停靠在底部，
+   * 所以阅读区必须把确定高度一路交下去，自己不再滚（外层一滚，里面的两栏就都塌成内容高度，
+   * 播放条跟着滚走——这正是录音页「又矮又乱」的根因）。
+   */
+  const recordingReader = !editMode && !contentLoading
+    && !!selectedEntryData && !selectedEntryData.isFolder
+    && (selectedEntryData.contentType ?? '').toLowerCase().startsWith('audio/')
+    && !!preview?.fileUrl
+    && !!(transcriptNoteMd?.trim() || selectedEntryData.metadata?.liveTranscript?.trim());
+  const recordingWorkbench = isDesktop && recordingReader;
+  const quietToolStyle: React.CSSProperties = { background: 'transparent', border: '1px solid transparent', color: 'var(--text-secondary)' };
   const mobileHasSelectedEntry = Boolean(selectedEntryId);
   const sidebarAsMobileDrawer = isMobile && mobileDetail && mobileDirectoryOpen && mobileHasSelectedEntry;
   const sidebarHiddenForMobileDetail = isMobile && mobileDetail && !mobileDirectoryOpen && mobileHasSelectedEntry;
@@ -3084,7 +3111,9 @@ export function DocBrowser({
   // cards 模式不再用 gap-3，改由两卡片之间的 ResizeHandle（宽 12px）承担间距 + 拖拽调宽
   const rootClass = isCards
     ? (mobileDetailChromeless ? 'flex flex-1 overflow-hidden' : 'flex flex-1 overflow-hidden p-3 rounded-2xl surface-raised')
-    : (mobileDetailChromeless ? 'surface-inset flex flex-1 gap-0 overflow-hidden' : 'surface-inset flex flex-1 gap-0 overflow-hidden rounded-[12px]');
+    : unified
+      ? 'flex flex-1 gap-0 overflow-hidden'
+      : (mobileDetailChromeless ? 'surface-inset flex flex-1 gap-0 overflow-hidden' : 'surface-inset flex flex-1 gap-0 overflow-hidden rounded-[12px]');
   // cards 模式下左右各自包圆角卡片；inset 模式下走原生分隔线
   const sidebarClass = isCards
     ? 'surface-reading relative flex flex-shrink-0 flex-col rounded-xl overflow-hidden'
@@ -3768,7 +3797,7 @@ export function DocBrowser({
                 全屏阅读 = 整页只留内容：整块隐藏，退出走半透明浮动钮；编辑态例外（保存/取消在行2上）。 */}
             {(!readerFullscreen || editMode) && (
             <>
-            {!isMobile && selectedEntryData && (
+            {!isMobile && !unified && selectedEntryData && (
               <div
                 className="flex items-center gap-2 py-2 px-5"
                 style={{ borderBottom: '1px solid var(--border-faint)' }}
@@ -3818,7 +3847,10 @@ export function DocBrowser({
                 （2026-08-10 用户「还有这么多空间没有利用到」）；编辑态保留（保存/取消在此）。 */}
             {(!immersiveActive || editMode) && (
             <div
-              className={`flex items-center gap-2 py-2.5 ${isMobile ? 'px-3 flex-nowrap overflow-x-auto' : 'px-5 flex-wrap'}`}
+              className={unified
+                ? 'flex h-12 shrink-0 flex-nowrap items-center gap-1 px-4'
+                : `flex items-center gap-2 py-2.5 ${isMobile ? 'px-3 flex-nowrap overflow-x-auto' : 'px-5 flex-wrap'}`}
+              data-reader-header={unified ? 'unified' : undefined}
               style={{
                 borderBottom: '1px solid var(--border-subtle)',
                 scrollbarWidth: isMobile ? 'none' : undefined,
@@ -3842,20 +3874,51 @@ export function DocBrowser({
               {onBackToList && !isMobile && (
                 <button
                   onClick={onBackToList}
-                  className={`${TOOLBAR_BTN} hover:opacity-80`}
-                  style={{ background: 'var(--bg-input)', border: '1px solid var(--border-faint)', color: 'var(--text-secondary)' }}
+                  aria-label="返回列表"
+                  className={unified ? `${TOOLBAR_ICON_BTN} hover-bg-soft` : `${TOOLBAR_BTN} hover:opacity-80`}
+                  style={unified ? quietToolStyle : { background: 'var(--bg-input)', border: '1px solid var(--border-faint)', color: 'var(--text-secondary)' }}
                   title="返回文档列表"
                 >
-                  <ChevronLeft size={12} /> 返回列表
+                  <ChevronLeft size={unified ? 16 : 12} />{unified ? null : ' 返回列表'}
                 </button>
+              )}
+              {/* 单行头部：标题 + 元信息就住在这一行里，占掉剩余宽度，把动作推到行尾 */}
+              {unified && selectedEntryData && (
+                <div className="mr-3 flex min-w-0 flex-1 items-center gap-2.5">
+                  {(() => {
+                    const parent = selectedEntryData.parentId
+                      ? entries.find(e => e.id === selectedEntryData.parentId)
+                      : undefined;
+                    const title = getDisplayTitle(selectedEntryData, useContentTitle, contentFirstLines);
+                    return (
+                      <h1
+                        className="m-0 min-w-0 truncate text-[15px] font-semibold text-token-primary"
+                        title={parent ? `${parent.title} / ${title}` : title}
+                      >
+                        {title}
+                      </h1>
+                    );
+                  })()}
+                  {!selectedEntryData.isFolder && (
+                    <div className="hidden min-w-0 shrink-[4] items-center gap-2.5 overflow-hidden whitespace-nowrap text-[12px] text-token-muted xl:flex">
+                      {unifiedHeader?.meta}
+                      <span className="shrink-0">
+                        更新于 <RelativeTime value={selectedEntryData.updatedAt} fallback="未知时间" title={`最后更新时间：${formatMetaTime(selectedEntryData.updatedAt)}`} />
+                      </span>
+                      {selectedEntryData.updatedByName && (
+                        <span className="truncate" title={`更新者：${selectedEntryData.updatedByName}`}>{selectedEntryData.updatedByName}</span>
+                      )}
+                    </div>
+                  )}
+                </div>
               )}
               {/* 批次 D：划词评论开关按钮（移动端折进「更多」菜单，不占工具栏位） */}
               {trackedEntryForComments && !isMobile && (
                 <button
                   onClick={() => setInlineCommentsOpen(true)}
                   // 图标化：无评论时纯图标方钮；有评论时图标 + 数字（数字是关键信息，不能丢）
-                  className={commentCount > 0 ? TOOLBAR_BTN : TOOLBAR_ICON_BTN}
-                  style={{
+                  className={`${commentCount > 0 ? TOOLBAR_BTN : TOOLBAR_ICON_BTN}${unified ? ' hover-bg-soft' : ''}`}
+                  style={unified ? quietToolStyle : {
                     background: 'rgba(168,85,247,0.08)',
                     border: '1px solid rgba(168,85,247,0.18)',
                     color: 'var(--accent-fg-violet)',
@@ -3870,14 +3933,16 @@ export function DocBrowser({
               {selectedEntryId && !entries.find(e => e.id === selectedEntryId)?.isFolder && tocContent && !isMobile && (
                 <button
                   onClick={toggleRightPanel}
-                  className={TOOLBAR_BTN}
-                  style={{
+                  className={unified ? `${TOOLBAR_ICON_BTN} hover-bg-soft` : TOOLBAR_BTN}
+                  aria-pressed={!rightPanelCollapsed}
+                  aria-label={rightPanelCollapsed ? '显示本页章节' : '收起本页章节'}
+                  style={unified ? (rightPanelCollapsed ? quietToolStyle : { ...quietToolStyle, color: 'var(--text-primary)', background: 'var(--bg-card-hover)' }) : {
                     background: rightPanelCollapsed ? 'var(--nested-block-bg)' : 'var(--selection-bg)',
                     border: `1px solid ${rightPanelCollapsed ? 'var(--nested-block-border)' : 'var(--selection-border)'}`,
                     color: rightPanelCollapsed ? 'var(--text-muted)' : 'var(--selection-text)',
                   }}
                   title={rightPanelCollapsed ? '显示本页章节 / 批注栏' : '收起本页章节 / 批注栏'}>
-                  <PanelRight size={12} /> {rightPanelCollapsed ? '章节' : '收起'}
+                  <PanelRight size={unified ? 14 : 12} />{unified ? null : ` ${rightPanelCollapsed ? '章节' : '收起'}`}
                 </button>
               )}
               {/* 非沉浸移动端：字号控件仍在工具栏行 */}
@@ -3886,8 +3951,9 @@ export function DocBrowser({
               {selectedEntryId && (!isMobile || !immersiveActive) && !entries.find(e => e.id === selectedEntryId)?.isFolder && (
                 <button
                   onClick={toggleReaderFullscreen}
-                  className={isMobile ? TOOLBAR_ICON_BTN_MOBILE : TOOLBAR_ICON_BTN}
-                  style={{
+                  className={isMobile ? TOOLBAR_ICON_BTN_MOBILE : `${TOOLBAR_ICON_BTN}${unified ? ' hover-bg-soft' : ''}`}
+                  aria-label={readerFullscreen ? '退出全屏' : '全屏阅读'}
+                  style={unified && !readerFullscreen ? quietToolStyle : {
                     background: readerFullscreen ? 'var(--selection-bg)' : 'var(--bg-card)',
                     border: `1px solid ${readerFullscreen ? 'var(--selection-border)' : 'var(--border-subtle)'}`,
                     color: readerFullscreen ? 'var(--selection-text)' : 'var(--text-muted)',
@@ -3943,8 +4009,9 @@ export function DocBrowser({
                     ) : !isMobile ? (
                       <button
                         onClick={() => { setEditContent(preview?.text ?? ''); setEditMode(true); }}
-                        className={TOOLBAR_ICON_BTN}
-                        style={{ background: 'var(--selection-bg)', border: '1px solid var(--selection-border)', color: 'var(--selection-text)' }}
+                        className={`${TOOLBAR_ICON_BTN}${unified ? ' hover-bg-soft' : ''}`}
+                        aria-label="编辑文档"
+                        style={unified ? quietToolStyle : { background: 'var(--selection-bg)', border: '1px solid var(--selection-border)', color: 'var(--selection-text)' }}
                         title="编辑文档">
                         <Pencil size={13} />
                       </button>
@@ -3953,6 +4020,9 @@ export function DocBrowser({
                 );
               })()}
               {/* 「更多」置尾（沉浸态移动端渲染在沉浸顶栏，共享同一节点） */}
+              {unified && !editMode && unifiedHeader?.actions && (
+                <div className="ml-2 flex shrink-0 items-center gap-1.5">{unifiedHeader.actions}</div>
+              )}
               {(!isMobile || !immersiveActive) && readerMoreNode}
             </div>
             )}
@@ -3983,11 +4053,15 @@ export function DocBrowser({
               </button>
             )}
             {/* 内容区 + 右侧本页章节导航（F1）。 */}
-            <div className="flex-1 flex min-w-0 relative" style={{ minHeight: 0, background: 'var(--bg-card)' }}>
+            <div className="flex-1 flex min-w-0 relative" style={{
+              minHeight: 0,
+              // 录音自带一套配色（recording-design-palette），底下再垫一层半透明灰，两套灰叠在一起就脏了
+              background: unified || recordingReader ? 'transparent' : 'var(--bg-card)',
+            }}>
               {/* 内容列包裹：让进度条 absolute 限定在本列宽度内，不跨到右侧 TOC 列（Bugbot Low） */}
               <div className="flex-1 min-w-0 relative flex flex-col" style={{ minHeight: 0 }}>
               {/* 阅读进度条（仅正文预览态）；切文档时按 key 重挂归零 */}
-              {!editMode && !contentLoading && (
+              {!editMode && !contentLoading && !recordingWorkbench && (
                 <ReadingProgressBar key={selectedEntryId} scrollRef={contentAreaRef} />
               )}
               {/* 订阅/同步文档警示：该文档由外部源定期自动拉取，手动修改可能被下次同步覆盖。
@@ -4015,7 +4089,7 @@ export function DocBrowser({
               })()}
               <div
                 ref={contentAreaRef}
-                className={`flex-1 min-w-0 ${isMobile ? 'px-4' : 'px-6'} py-4 relative`
+                className={`flex-1 min-w-0 relative ${recordingWorkbench ? 'flex flex-col' : `${isMobile ? 'px-4' : 'px-6'} py-4`}`
                   // 就地 diff 的着色挂在容器类上：正文里的 <ins>/<del> 会被 sanitize 剥掉 class，
                   // 只能由容器按标签选择（styles/doc-diff.css）。
                   // 流式期间额外挂 --streaming：原文只是「正在被替换」，还没被删掉，
@@ -4023,7 +4097,7 @@ export function DocBrowser({
                   // 那一档按 ChatGPT canvas 的做法：原文整体压灰，新内容照常蓝色长出来。
                   + (rewriteDiff ? ' doc-inline-diff' : '')
                   + (rewrite?.phase === 'streaming' ? ' doc-inline-diff--streaming' : '')}
-                style={{ minHeight: 0, overflowY: 'auto', overscrollBehavior: 'contain' }}
+                style={{ minHeight: 0, overflowY: recordingWorkbench ? 'hidden' : 'auto', overscrollBehavior: 'contain' }}
               >
                 {/* 生成产物（转录笔记/字幕/再加工）→ 来源文件快速跳转：
                     从笔记一键回到源音频/源文档（2026-07-13 用户确认交互） */}
@@ -4055,7 +4129,10 @@ export function DocBrowser({
                     未转录时给「开始转录」主按钮，已转录时给「查看转录笔记」直达 */}
                 {!contentLoading && !editMode && selectedEntryData && canTranscribe(selectedEntryData)
                   && (onTranscribe || selectedEntryData.metadata?.transcribe_entry_id) && (
+                  /* 工作台里这张卡不参与滚动：封顶高度，别让一张状态卡把原文挤没 */
+                  <div className={recordingWorkbench ? 'max-h-[40%] shrink-0 overflow-y-auto px-5 empty:hidden [&>*]:mb-0! [&>*]:mt-3!' : 'contents'}>
                   <TranscribeStatusCard
+                    hideWhenSettled={recordingWorkbench}
                     currentEntryId={selectedEntryData.id}
                     noteEntryId={selectedEntryData.metadata?.transcribe_entry_id}
                     subtitleEntryId={selectedEntryData.metadata?.subtitle_entry_id}
@@ -4116,6 +4193,7 @@ export function DocBrowser({
                     onOpenNote={(noteId) => handleSelectEntry(noteId)}
                     onRestyle={onRestyleTranscribe ? () => onRestyleTranscribe(selectedEntryData.id) : undefined}
                   />
+                  </div>
                 )}
                 {contentLoading ? (
                   <MapSectionLoader text="加载文档内容…" />
@@ -4193,6 +4271,9 @@ export function DocBrowser({
                     // 会放大后无处重置（Codex P2）——桌面恒传 1
                     htmlZoom={isMobile ? htmlZoom : 1}
                     transcriptNoteMd={transcriptNoteMd}
+                    fillHeight={recordingWorkbench}
+                    // 工作台里外层不滚，底部插槽（反向链接等）得跟着原文那一列一起滚
+                    transcriptFooter={recordingWorkbench && contentFooter && selectedEntryId ? contentFooter(selectedEntryId) : undefined}
                     onSaveTranscriptNote={audioNoteId && onSaveContent ? async (nextNoteMd) => {
                       const saved = audioNoteId === selectedEntryData?.id
                         ? await commitLocalSave(audioNoteId, nextNoteMd)
@@ -4214,7 +4295,7 @@ export function DocBrowser({
                   </div>
                 )}
                 {/* 内容底部插槽：阅读态 + 非文件夹 + 选中条目 时挂载（如反向链接面板） */}
-                {!editMode && !contentLoading && contentFooter && selectedEntryId && !selectedEntryData?.isFolder && (
+                {!editMode && !contentLoading && !recordingWorkbench && contentFooter && selectedEntryId && !selectedEntryData?.isFolder && (
                   <div style={{ marginTop: 8 }}>
                     {contentFooter(selectedEntryId)}
                   </div>
@@ -4462,6 +4543,13 @@ export function DocBrowser({
             </div>
           </>
         ) : (
+          <>
+          {/* 没选文档时头部仍在原位：动作不该随选中状态跳来跳去 */}
+          {unified && unifiedHeader?.actions && (
+            <div className="flex h-12 shrink-0 items-center justify-end gap-1.5 px-4" style={{ borderBottom: '1px solid var(--border-subtle)' }}>
+              {unifiedHeader.actions}
+            </div>
+          )}
           <div className="flex-1 flex items-center justify-center">
             {entries.length === 0 ? (
               /* 空知识库：宽阔的右栏放完整首访引导（左侧 sidebar 太窄放不下） */
@@ -4483,6 +4571,7 @@ export function DocBrowser({
               </div>
             )}
           </div>
+          </>
         )}
       </div>
       </ReaderColumnFrame>
@@ -4494,6 +4583,7 @@ export function DocBrowser({
           && (selectedEntryData.contentType ?? '').toLowerCase().startsWith('audio/')
           && transcriptNoteMd) && (
         <CreatePaletteFab
+          inlineCorner={recordingWorkbench}
           onDoubleActivation={onQuickRecord ?? onUploadAudio}
           actions={[
             ...(onCreateWriting ? [{ key: 'writing', label: '按模版成文', icon: FilePlus, onClick: onCreateWriting }] : []),

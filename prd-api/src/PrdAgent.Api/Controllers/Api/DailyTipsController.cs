@@ -1011,7 +1011,7 @@ public sealed class DailyTipsController : ControllerBase
                         new() { Selector = TargetOr(":is([data-tour-id=library-sort], [data-tour-id=library-mobile-filter])", "[data-tour-id=library-tabs]"), Title = "第 5 步：排序", Body = "按最近更新 / 创建时间 / 名称 / 文章数切换列表顺序。" },
                         new() { Selector = TargetOr("[data-tour-id=document-store-create]", "[data-tour-id=library-tabs]"), Title = "第 6 步：新建知识库", Body = "点「新建知识库」取个名字，这就是你的第一个库。" },
                         new() { Selector = TargetOr("[data-tour-id=document-store-create]", "[data-tour-id=library-tabs]"), Title = "第 7 步：进库后点右下角「+」新增", Body = "点卡片「打开」进入空间，右下角有一颗悬浮「+」，点开是一列新增菜单：写文章、录音转笔记（支持现场录音）、新建文件夹；上传文件、解析短视频、从网页托管导入收在「上传与导入」分组里，点分组展开、再点收起；也支持直接拖文件进页面上传。" },
-                        new() { Selector = TargetOr("[data-tour-id=document-store-create]", "[data-tour-id=library-tabs]"), Title = "第 8 步：发布到智识殿堂", Body = "空间里点「发布」，勾选公开后就能被全平台搜到、收藏、点赞。看完点「完成」" },
+                        new() { Selector = TargetOr("[data-tour-id=document-store-create]", "[data-tour-id=library-tabs]"), Title = "第 8 步：发布到智识殿堂", Body = "进库后点左上角库名旁边的「更多」，选「发布到智识殿堂」，就能被全平台搜到、收藏、点赞。看完点「完成」" },
                     },
                 }),
 
@@ -1033,7 +1033,7 @@ public sealed class DailyTipsController : ControllerBase
                     // 这样即使用户当前正在某个知识库详情里开讲，也能落到同步页签而不卡在找不到锚点（Bugbot: detail fallback）。
                     Steps = new List<DailyTipTourStep>
                     {
-                        new() { Selector = "[data-tour-id=sync-toolbar]", Title = "第 1 步：进入旧版同步配对管理", Body = "这里保留本环境两个库之间的同步配对管理。跨环境同步请优先使用知识库列表右上角「发送到」，由「设置 → 系统互联」配置对端节点。", NavigateTo = "/document-store?tab=sync" },
+                        new() { Selector = "[data-tour-id=sync-toolbar]", Title = "第 1 步：进入旧版同步配对管理", Body = "这里保留本环境两个库之间的同步配对管理。跨环境同步请优先使用知识库列表右上角「更多」里的「批量同步」，由「设置 → 系统互联」配置对端节点。", NavigateTo = "/document-store?tab=sync" },
                         new() { Selector = "[data-tour-id=sync-toolbar]", Title = "第 2 步：查看已有配对", Body = "可在此查看已建立的本地配对，运行同步、调整方向或撤销。" },
                         new() { Selector = "[data-tour-id=sync-toolbar]", Title = "第 3 步：同步工具栏", Body = "这里有本地库配对入口和刷新按钮，下面列出你所有的同步配对。" },
                         new() { Selector = "[data-tour-id=sync-start-link]", Title = "第 4 步：建立本地配对", Body = "本环境两个库可直接选 A、B 建立配对，还能选方向：双向 / 只推 / 只拉。" },

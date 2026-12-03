@@ -233,6 +233,7 @@ export default function AppShell() {
   const canAiEditAvatar = isRoot || permissions.includes('super') || permissions.includes('visual-agent.use');
   const collapsed = useLayoutStore((s) => s.navCollapsed);
   const fullBleedMain = useLayoutStore((s) => s.fullBleedMain);
+  const edgeToEdgeMain = useLayoutStore((s) => s.edgeToEdgeMain);
   const mobileDrawerOpen = useLayoutStore((s) => s.mobileDrawerOpen);
   const setMobileDrawerOpen = useLayoutStore((s) => s.setMobileDrawerOpen);
   const { isMobile } = useBreakpoint();
@@ -845,8 +846,9 @@ export default function AppShell() {
             style={{
               ...glassFloatingButton,
               // 页面右下角有主操作按钮（如知识库「+」）时，它会声明 --page-fab-clearance，这里上移让位
-              bottom: NOTIFICATION_DOCK_BOTTOM,
-              right: dockCollapsed ? (dockEdgeHover ? 12 : -20) : 20,
+              // 页面底部有停靠栏时，铃铛并排坐进栏的右端（--page-bell-*），不再摞在内容上方
+              bottom: dockCollapsed ? NOTIFICATION_DOCK_BOTTOM : `var(--page-bell-bottom, ${NOTIFICATION_DOCK_BOTTOM})`,
+              right: dockCollapsed ? (dockEdgeHover ? 12 : -20) : 'var(--page-bell-right, 20px)',
               opacity: dockCollapsed && !dockEdgeHover ? 0.6 : isSnoozed ? 0.7 : 1,
               background: 'var(--panel-solid, rgba(18, 18, 22, 0.92))',
               border: `1px solid ${isSnoozed ? 'var(--border-subtle, rgba(127,127,127,0.25))' : tone.border}`,
@@ -2074,6 +2076,8 @@ export default function AppShell() {
                 ? (readerOverride ? 'p-0' : 'px-[var(--mobile-padding,16px)] py-3')
                 : fullBleedMain
                   ? 'p-0'
+                  // 自带左右分栏、自己就是一整屏的工作区（知识库库内）
+                  : edgeToEdgeMain ? 'p-0'
                   : isHomePage
                     ? 'p-0'
                     // 四边同宽：原来是 px-4 py-3（左右 16、上下 12），用户 2026-09-15
