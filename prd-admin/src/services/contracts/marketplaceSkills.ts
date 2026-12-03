@@ -9,7 +9,7 @@ import type { ApiResponse } from '@/types/api';
 
 /**
  * 海鲜市场卡片通用基础字段（与 `marketplaceTypes.tsx` 的 `MarketplaceItemBase` 对齐）
- * 后端 `MarketplaceSkillsController.ToDto` 产出这些字段，供通用 `MarketplaceCard` 消费
+ * 后端 `MarketplaceSkillsController.ToDto` 产出这些字段，供市场列表的 `MarketplaceTile` 消费
  */
 export interface MarketplaceSkillDto {
   // === 通用海鲜市场字段 ===

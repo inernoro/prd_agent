@@ -6,7 +6,7 @@ import { Dialog } from '@/components/ui/Dialog';
 import { ImageLightbox } from '@/components/ui/ImageLightbox';
 import { WatermarkSettingsPanel, type WatermarkSettingsPanelHandle, type WatermarkStatus } from '@/components/watermark/WatermarkSettingsPanel';
 import { WorkflowProgressBar } from '@/components/ui/WorkflowProgressBar';
-import { MarketplaceCard } from '@/components/marketplace';
+import { MarketplaceTile } from '@/components/marketplace';
 import {
   CONFIG_TYPE_REGISTRY,
   getCategoryFilterOptions,
@@ -5067,7 +5067,7 @@ export default function ArticleIllustrationEditorPage({ workspaceId }: { workspa
                       return (
                         <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">
                           {filtered.map((item) => (
-                            <MarketplaceCard
+                            <MarketplaceTile
                               key={`${item.type}-${item.data.id}`}
                               item={item}
                               onFork={handleMarketplaceFork}

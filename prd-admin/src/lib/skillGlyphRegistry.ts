@@ -38,14 +38,6 @@ export function glyphGlow(seed: string): string {
   const b = 10 + (hash32(seed) % 36);
   return `hsla(${b} 80% 62% / .55)`;
 }
-export function glyphWarmBg(seed: string): string {
-  const b = 10 + (hash32(seed) % 36);
-  return `hsla(${b} 70% 55% / .16)`;
-}
-export function glyphCardGlow(seed: string): string {
-  const b = 10 + (hash32(seed) % 36);
-  return `hsla(${b} 75% 58% / .45)`;
-}
 
 // ── 六边技能槽框 ──────────────────────────────────────────────────────────
 function polyPts(n: number, r: number, rot: number): string {
