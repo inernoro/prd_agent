@@ -143,6 +143,7 @@ function truncateLogTail(value: string | undefined, maxBytes: number): string | 
   const keep = buf.subarray(buf.length - maxBytes).toString('utf8');
   return marker + keep.slice(keep.indexOf('\n') + 1);
 }
+/** 软上限：只约束没人引用的历史版本。在用版本超过它时允许暂时超出，引用解除后的下一次写入再收回。 */
 const MAX_DEPLOYMENT_VERSIONS_PER_PROJECT = 100;
 /** 容器日志黑匣子 per-branch 上限：条数与字节双闸，防止 state 无界膨胀
  *（JSON 模式每次 save 全量 stringify、mongo-split 每 tick structuredClone 都要背这份数据）。 */
@@ -2179,7 +2180,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
       throw new Error(`DeploymentVersion project mismatch: ${version.projectId} != ${branch.projectId}`);
     }
     this.state.deploymentVersions[version.id] = version;
-    this.pruneDeploymentVersions(version.projectId);
+    this.pruneDeploymentVersions(version.projectId, version.id);
     // prune 的删除靠 id 集检测，单实体 hint 足够覆盖。
     this.save([{ kind: 'deploymentVersions', id: version.id }]);
     return version;
@@ -2197,14 +2198,23 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   }
 
-  private pruneDeploymentVersions(projectId: string): void {
+  /**
+   * addedVersionId 必须显式保护：调用方拿到返回值之后才会把它写进分支和部署记录，
+   * 清理发生的这一刻它还没有任何引用。旧版本全部在用时，它就是唯一可删的那条，
+   * 分支随后会指向一条不存在的版本（2026-12-02，102 条分支里有 14 条如此）。
+   */
+  private pruneDeploymentVersions(projectId: string, addedVersionId: string): void {
     const versions = Object.values(this.state.deploymentVersions || {})
       .filter((version) => version.projectId === projectId)
       .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
     let overflow = versions.length - MAX_DEPLOYMENT_VERSIONS_PER_PROJECT;
     if (overflow <= 0) return;
     const protectedIds = new Set([
+      addedVersionId,
       ...Object.values(this.state.branches).map((branch) => branch.currentVersionId).filter(Boolean),
+      // 复制集成员可以长期运行历史版本；隔离数据库、提升为主版本时都要再读这条记录。
+      ...Object.values(this.state.branches).flatMap((branch) => Object.values(branch.replicaSets || {}))
+        .flatMap((set) => (set.members || []).map((member) => member.versionId)),
       ...Object.values(this.state.deploymentRuns || {}).map((run) => run.versionId).filter(Boolean),
       ...this.getReleaseBatches(projectId).map(batch => batch.versionId),
     ]);
