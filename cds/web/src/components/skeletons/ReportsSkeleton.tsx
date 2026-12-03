@@ -1,6 +1,4 @@
 export const REPORTS_LEDGER = {
-  toolbar: 'shrink-0 flex flex-wrap items-center gap-3',
-  viewSwitch: 'inline-flex gap-1 rounded-md border border-[hsl(var(--hairline))] p-1',
   frame: 'mt-1 overflow-hidden rounded-[0.625rem] border border-[hsl(var(--hairline))] bg-card',
   heading: 'flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))] px-3 py-2.5',
   table: 'block w-full table-fixed border-collapse text-base lg:table lg:min-w-[72rem]',
@@ -10,10 +8,6 @@ export const REPORTS_LEDGER = {
 
 export function ReportsSkeleton({ overview = false }: { overview?: boolean }): JSX.Element {
   return <div className="flex min-w-0 flex-col gap-3" role="status" aria-label="正在加载验收报告" aria-busy="true" data-reports-skeleton>
-    <div className={REPORTS_LEDGER.toolbar} aria-hidden="true">
-      <div className={REPORTS_LEDGER.viewSwitch}>{[0, 1, 2].map(index => <span key={index} className="cds-loading-skeleton-panel h-8 w-[4.5rem] rounded-md" />)}</div>
-      <span className="cds-loading-skeleton-panel ml-auto h-8 w-24 rounded-md" />
-    </div>
     {overview ? <div className="cds-loading-skeleton-panel h-44 rounded-lg" aria-hidden="true" /> : <section className={REPORTS_LEDGER.frame} aria-hidden="true">
       <header className={REPORTS_LEDGER.heading}>
         <div className="flex min-w-0 flex-wrap items-center gap-0.5">{[0, 1, 2, 3].map(index => <span key={index} className="cds-loading-skeleton-panel h-[1.875rem] w-16 rounded-md" />)}</div>

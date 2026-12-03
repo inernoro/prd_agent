@@ -3,12 +3,13 @@ import { AnchoredPopover } from '@/components/ui/anchored-popover';
 import { ClassificationFilters, ClassificationSummary, NotificationTemplateCatalog, classificationLabels, type ClassificationSelection } from '@/components/ReportClassification';
 import { matchesClassification } from '../../../src/shared/notification-templates';
 import { startTransition, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { parseReportMetadata, REPORT_KINDS } from '../../../src/shared/report-kind';
 import { resolveKindFilter } from '@/lib/reportKindFilter';
 import { effectiveVerdict, severityCount } from '@/lib/defectCounts';
 import {
-  ArrowLeft, ArrowUpDown, Boxes, CalendarDays, Check, ChevronRight, ChevronsDownUp, ChevronsUpDown, CircleAlert, CircleCheck, CircleX, ClipboardCheck, ClipboardList, Clock3, Database, Download, FileCode2, FileText, FolderOpen,
+  ArrowLeft, ArrowUpDown, Boxes, CalendarDays, ChartColumn, Check, ChevronRight, ChevronsDownUp, ChevronsUpDown, CircleAlert, CircleCheck, CircleX, ClipboardCheck, ClipboardList, Clock3, Database, Download, FileCode2, FileText, FolderOpen,
   GitBranch, GitCommitHorizontal, GitPullRequest, History, Inbox, Layers, Link2, Link2Off, Maximize2, Minimize2, MoreVertical, Network, Pencil, Plus, RefreshCw, Save, Search, Share2, SlidersHorizontal, Trash2, Upload, X,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
@@ -489,10 +490,13 @@ export function ReportsPage(): JSX.Element {
   // 文件夹，若不按当前项目筛选过滤，切到某个项目后仍会渲染其它项目的文件夹树
   // （跨项目串扰，2026-07-10 用户反馈）。'self' 只看无项目归属（CDS 自身）的文件夹。
   const scopedFolders = useMemo(() => {
-    if (activeProjectFilter === 'all') return folders;
-    if (activeProjectFilter === 'self') return folders.filter((f) => !f.projectId);
-    return folders.filter((f) => (f.projectId || null) === activeProjectFilter);
-  }, [folders, activeProjectFilter]);
+    // 只装着另一块内容的文件夹（例如只有监控告警的「监控事件」）在这里必然是 0，列出来只会让人点空。
+    const here = new Set(sectionReports.map((r) => r.folderId)), anywhere = new Set(allReports.map((r) => r.folderId));
+    const relevant = folders.filter((f) => here.has(f.id) || !anywhere.has(f.id) || folders.some((child) => child.parentId === f.id));
+    if (activeProjectFilter === 'all') return relevant;
+    if (activeProjectFilter === 'self') return relevant.filter((f) => !f.projectId);
+    return relevant.filter((f) => (f.projectId || null) === activeProjectFilter);
+  }, [folders, activeProjectFilter, sectionReports, allReports]);
 
   const visibleReports = useMemo(() => {
     if (activeFolder === 'all') return projectFilteredReports;
@@ -833,6 +837,7 @@ export function ReportsPage(): JSX.Element {
   // 报告标题只在正文头部出现一次，不在这里重复。
   const directoryCrumbs: CrumbItem[] = [];
   if (centerView !== 'reports') directoryCrumbs.push({ label: '功能巡检' });
+  else if (showOverview) directoryCrumbs.push({ label: '验收概况' });
   else {
     if (eventsSection) directoryCrumbs.push({ label: '监控告警', onSelect: () => openDirectory('all', 'all') });
     const crumbProject: ProjectFilter = projectId ? 'all' : selected ? selected.projectId || 'self' : activeProjectFilter;
@@ -885,6 +890,8 @@ export function ReportsPage(): JSX.Element {
                 </div>
               ) : null}
               {centerView === 'reports' ? <>
+                {!selected && !showOverview ? <Button variant="ghost" size="sm" title="通过率、覆盖和走向" onClick={() => setSection('overview')}><ChartColumn />验收概况</Button> : null}
+                {!selected ? <Button variant="ghost" size="sm" title="用同一张清单定期检查重要功能" onClick={() => changeCenterView('templates')}><ClipboardList />功能巡检</Button> : null}
                 <Button variant="outline" size="sm" disabled={refreshing || directReport?.status === 'loading'} onClick={() => { void load(); if (reportParam) void loadDirectReport(); }}><RefreshCw />{refreshing || directReport?.status === 'loading' ? '刷新中' : '刷新'}</Button>
                 <Button size="sm" onClick={() => setCreateOpen(true)}><Plus />新建报告</Button>
               </> : null}
@@ -909,29 +916,19 @@ export function ReportsPage(): JSX.Element {
           {state.status === 'error' ? <div role="alert" className="space-y-2"><ErrorBlock message={selected ? `报告清单未读取成功，当前报告仍可阅读。${state.message}` : state.transient ? '报告暂时无法读取，请稍后重试。' : state.message} /><Button data-reports-retry variant="outline" disabled={refreshing} onClick={() => void load()}>重试读取报告</Button></div> : null}
 
           {state.status === 'ok' && !selected && !showOverview && overviewState.status === 'error' ? <div role="alert" className="flex flex-wrap items-center gap-2 text-sm"><span className="min-w-0 flex-1 break-words">版本关系汇总未读取成功，当前保留原始报告清单，暂不折叠历史版本。{overviewState.message}</span><Button size="sm" variant="outline" onClick={() => void loadOverview()}>重试版本汇总</Button></div> : null}
-          {state.status === 'ok' && !selected ? <div className={REPORTS_LEDGER.toolbar}>
-            <div className={REPORTS_LEDGER.viewSwitch} role="group" aria-label="验收中心分区">
-              {([['reports', '验收报告'], ['events', '监控告警'], ['overview', '验收概况']] as const).map(([section, label]) => {
-                const active = section === (showOverview ? 'overview' : eventsSection ? 'events' : 'reports');
-                return <Button key={section} size="sm" variant={active ? 'secondary' : 'ghost'} aria-pressed={active} onClick={() => setSection(section)}>{label}</Button>;
-              })}
-            </div>
-            {evidenceOrigin && !showOverview ? <Button variant="ghost" size="sm" onClick={() => {
-              overviewReturn.current = { scroll: evidenceOrigin.scroll, target: evidenceOrigin.target, afterGeneration: overviewReqRef.current + 1 };
-              setActiveProjectFilter(evidenceOrigin.project); setActiveFolder(evidenceOrigin.folder);
-              setSearchQuery(evidenceOrigin.search); setOverviewDays(evidenceOrigin.days);
-              setSearchParams(evidenceOrigin.query, { replace: true }); setEvidenceOrigin(null);
-            }}><ArrowLeft />返回原验收概况</Button> : null}
-            <span className="ml-auto inline-flex items-center gap-2">
-              {eventsSection ? <NotificationTemplateCatalog /> : null}
-              <Button variant="outline" size="sm" title="用同一张清单定期检查重要功能" onClick={() => changeCenterView('templates')}><ClipboardList />功能巡检</Button>
-            </span>
-          </div> : null}
           {state.status === 'ok' ? <div className={selected ? 'hidden' : undefined}>
             <ReportsHome
               key={eventsSection ? 'events' : 'reports'}
               eventsSection={eventsSection}
               sectionTotal={sectionReports.length}
+              eventCount={allReports.length - allReports.filter((report) => !report.monitorEvent).length}
+              onSectionChange={setSection}
+              lead={evidenceOrigin && !showOverview ? <Button variant="ghost" size="sm" className="h-7" onClick={() => {
+                overviewReturn.current = { scroll: evidenceOrigin.scroll, target: evidenceOrigin.target, afterGeneration: overviewReqRef.current + 1 };
+                setActiveProjectFilter(evidenceOrigin.project); setActiveFolder(evidenceOrigin.folder);
+                setSearchQuery(evidenceOrigin.search); setOverviewDays(evidenceOrigin.days);
+                setSearchParams(evidenceOrigin.query, { replace: true }); setEvidenceOrigin(null);
+              }}><ArrowLeft />返回原验收概况</Button> : null}
               classification={classificationFilters}
               onClassificationChange={setClassificationFilters}
               monitorTarget={monitorTarget}
@@ -1135,13 +1132,17 @@ export function ReportsPage(): JSX.Element {
  * 默认折叠被取代的早期版本（同一验收目标只展示最新版，标「v3 · 取代 2 份」）。
  */
 function ReportsHome({
-  eventsSection, sectionTotal, classification, onClassificationChange, monitorTarget, onClearUrlFilters,
+  eventsSection, sectionTotal, eventCount, onSectionChange, lead, classification, onClassificationChange, monitorTarget, onClearUrlFilters,
   onRememberOverview, onShowReports, showOverview = false, folderActionsAvailable = true, overviewState, pipelineState, isGlobalScope, onOpenProject, onRetryOverview, allReports, reports, folders, scopedFolders, projects, projectCounts, folderCounts,
   activeProjectFilter, activeFolder, searchQuery, onSearchChange, showProjectFilter, onProjectFilterSelect, onFilterSelect,
   onCreateFolder, onCreate, onSelect, onDelete, onMove, onCopy, onSync, onManageConnections,
 }: {
   eventsSection: boolean;
   sectionTotal: number;
+  eventCount: number;
+  onSectionChange: (section: ReportSection) => void;
+  /** 从概况钻取过来时的返回入口，和页签同一行。 */
+  lead: ReactNode;
   classification: ClassificationSelection;
   onClassificationChange: (value: ClassificationSelection) => void;
   monitorTarget: string;
@@ -1375,9 +1376,12 @@ function ReportsHome({
       ))}
 
       {showOverview ? null : <section id="reports-ledger" className={REPORTS_LEDGER.frame}>
-        {/* 一行放完：左边按结论切换，右边搜索、项目、筛选。有筛选生效时才多出一行说明。 */}
+        {/* 整页只有这一行工具：左边按结论切换（监控告警是末尾一格），右边搜索、项目、筛选。
+            概况与巡检是另外的页面，入口在顶栏，不在清单上方再占一整行。 */}
         <div className={REPORTS_LEDGER.heading}>
           <h2 tabIndex={-1} className="sr-only">{eventsSection ? '监控告警清单' : '验收报告清单'}</h2>
+          {lead}
+          {eventsSection ? <Button variant="ghost" size="sm" className="h-7 px-2" onClick={() => onSectionChange('reports')}><ArrowLeft />验收报告</Button> : null}
           <div className="flex min-w-0 flex-wrap items-center gap-0.5" role="group" aria-label={eventsSection ? '告警状态' : '验收结论'}>
             {outcomeTabs.map((tab) => (
               <button key={tab.id} type="button" aria-pressed={outcomeFilter === tab.id} className={`inline-flex h-[1.875rem] shrink-0 items-center gap-1.5 rounded-md px-2.5 text-[0.78125rem] font-medium ${outcomeFilter === tab.id ? 'bg-[hsl(var(--accent))] text-foreground ring-1 ring-inset ring-[hsl(var(--foreground-muted)/0.35)]' : 'text-[hsl(var(--foreground-muted))] hover:text-foreground'}`} onClick={() => { setOutcomeFilter(tab.id); setPage(0); }}>
@@ -1385,6 +1389,11 @@ function ReportsHome({
               </button>
             ))}
           </div>
+          {!eventsSection && eventCount > 0 ? (
+            <button type="button" className="inline-flex h-[1.875rem] shrink-0 items-center gap-1.5 border-l border-[hsl(var(--hairline))] pl-3 pr-1 text-[0.78125rem] font-medium text-[hsl(var(--foreground-muted))] hover:text-foreground" title="监控自动生成的告警记录，不参与验收结论" onClick={() => onSectionChange('events')}>
+              监控告警<b className="font-mono text-[0.6875rem] font-medium text-muted-foreground">{eventCount}</b>
+            </button>
+          ) : null}
           <div className="flex min-w-0 basis-full flex-wrap items-center gap-1 sm:flex-1 sm:basis-[24rem] sm:justify-end">
             <div className="flex h-7 min-w-[10rem] max-w-[18rem] flex-1 items-center gap-1.5 rounded-md border border-[hsl(var(--hairline))] bg-card px-2 transition-colors focus-within:border-primary/60">
               <Search className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
@@ -1402,6 +1411,7 @@ function ReportsHome({
               ) : null}
             </div>
             {filterMenu}
+            {eventsSection ? <NotificationTemplateCatalog /> : null}
           </div>
           {activeFilters.length ? (
             <div className="flex basis-full flex-wrap items-center gap-1.5" role="group" aria-label="生效中的筛选">
@@ -2127,11 +2137,26 @@ function ReportList({
     setCollapsedFolderIds(allCollapsed ? new Set() : new Set(collapsibleIds));
   }, [allCollapsed, collapsibleIds]);
 
+  // 打开报告后目录要停在它所在的位置，否则几百份的目录停在最上面，用户不知道自己在哪个文件夹。
+  // 只在换报告时定位；目录内点击的行本来就看得见，nearest 不会让它跳动。
+  const rows = useRef<HTMLDivElement>(null);
+  const located = useRef(false);
+  useEffect(() => {
+    const box = rows.current, row = box?.querySelector<HTMLElement>('[data-active-report]');
+    if (!box || !row || !row.offsetParent) return;
+    const top = row.getBoundingClientRect().top - box.getBoundingClientRect().top;
+    if (!located.current) box.scrollTop += top - box.clientHeight / 3;
+    else if (top < 0 || top + row.offsetHeight > box.clientHeight) box.scrollTop += top - box.clientHeight / 3;
+    located.current = true;
+  }, [selectedId]);
+
   const renderReportRow = (report: AcceptanceReport, depth: number): JSX.Element => {
     const active = report.id === selectedId;
     const projectLabel = report.projectId ? projectName.get(report.projectId) ?? report.projectId : undefined;
     return (
       <div key={report.id}
+        data-active-report={active || undefined}
+        aria-current={active ? 'true' : undefined}
         className={`group flex min-h-[3.25rem] cursor-pointer items-center gap-2 lg:min-h-8 rounded px-2 text-sm transition-colors ${active ? 'bg-primary/10 text-primary' : 'hover:bg-[hsl(var(--surface-sunken))]'}`}
         style={{ paddingLeft: `${(8 + depth * 16) / 16}rem` }}
         onClick={() => onSelect(report)}
@@ -2339,7 +2364,7 @@ function ReportList({
           ) : null}
         </div>
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto p-1.5 pb-24 sm:pb-1.5" style={{ overscrollBehavior: 'contain' }}>
+      <div ref={rows} className="min-h-0 flex-1 overflow-y-auto p-1.5 pb-24 sm:pb-1.5" style={{ overscrollBehavior: 'contain' }}>
         {treeRows.length > 0 ? treeRows : (
           <div className="px-2 py-8 text-center text-sm text-muted-foreground">
             {searching ? '没有匹配的报告标题' : '当前筛选下没有报告'}

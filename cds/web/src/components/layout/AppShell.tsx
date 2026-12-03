@@ -12,7 +12,7 @@ import type { ReactNode } from 'react';
 import { Outlet, useLocation } from 'react-router-dom';
 import { Activity, Check, CircleAlert, Clock, Contrast, Database, Expand, FileText, Gauge, KeyRound, Layers, LayoutGrid,
   LogOut, Menu, Monitor, Moon, MoreVertical, Plus, RefreshCw, Rocket, Scaling, Search, SearchCode, Settings, ShieldCheck,
-  Shrink, SlidersHorizontal, SquareTerminal, Sun, Target, Upload, UserRound, X } from 'lucide-react';
+  ChartColumn, ClipboardList, Shrink, SlidersHorizontal, SquareTerminal, Sun, Target, Upload, UserRound, X } from 'lucide-react';
 import { CommandPalette } from '@/components/CommandPalette';
 import { BugReportDialog, OPEN_BUG_REPORT_EVENT } from '@/components/BugReportDialog';
 import { OperatorApprovalModal } from '@/components/OperatorApprovalModal';
@@ -307,6 +307,7 @@ function OwnerPageLoadingTopBar({ route, search, canManageSettings }: { route: s
     right={<>
       {monitorHome ? <span className="cds-loading-skeleton-panel h-8 w-40 rounded-md" aria-hidden="true" /> : null}
       <PaletteHint />
+      {reportActions && !params.has('report') ? <>{params.get('view') === 'overview' ? null : <Button disabled variant="ghost" size="sm"><ChartColumn />验收概况</Button>}<Button disabled variant="ghost" size="sm"><ClipboardList />功能巡检</Button></> : null}
       {!reports || reportActions ? refresh : null}
       {monitorHome && canManageSettings ? <Button disabled variant="outline" size="sm">通知设置</Button> : null}
       {monitor ? <Button disabled size="sm"><Plus />{monitorHome ? '接入我的服务' : '添加监控'}</Button> : null}
@@ -1154,6 +1155,9 @@ export function TopBar({ left, center, right, centerWide = false, actionsPending
   // 导致全屏 backdrop 只盖住顶栏(Bugbot #741 Medium「Sheet backdrop clipped」)。
   const sheetPosition = useAnchoredPosition({ open: actionsOpen, anchorRef: kebabRef, panelRef: sheetRef, widthRem: 18, align: 'end' });
   const toggleSheet = (): void => setActionsOpen(value => !value);
+  // 菜单里的动作把页面切走（含同一路由换视图）后就收起，否则遮罩会盖住刚打开的内容。
+  const { pathname, search } = useLocation();
+  useEffect(() => setActionsOpen(false), [pathname, search]);
   // ⋮ 动作 sheet 打开:锁背景滚动(否则触屏下背景仍可滚)+ 焦点陷阱(下方 useFocusTrap)。
   useEffect(() => {
     if (!actionsOpen) return undefined;

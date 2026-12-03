@@ -117,6 +117,11 @@ async function check(name, run) {
   try { await run(); results.push({ name, pass: true }); console.log('PASS ' + name); }
   catch (error) { results.push({ name, pass: false, error: error.message }); console.log('FAIL ' + name + ': ' + error.message.slice(0, 400)); }
 }
+const topAction = async (page, name) => {
+  const more = page.getByRole('button', { name: '更多操作', exact: true });
+  if (await more.isVisible()) await more.click();
+  await page.getByRole('button', { name, exact: true }).filter({ visible: true }).first().click();
+};
 const row = page => page.locator('#reports-ledger tbody tr').first();
 const metadataRequest = (request, id) => request.method() === 'GET'
   && new URL(request.url()).pathname.replace(/^\/_cds/, '') === `/api/reports/${encodeURIComponent(id)}`;
@@ -183,7 +188,7 @@ try {
     try {
       const started = page.waitForRequest(request => metadataRequest(request, archived.id));
       await page.goto(server.url + `/reports?project=fixture-project&report=${archived.id}`); await started; await row(page).waitFor();
-      await page.getByRole('button', { name: '功能巡检', exact: true }).click();
+      await topAction(page, '功能巡检');
       const project = page.getByRole('combobox', { name: '巡检项目', exact: true });
       await project.locator('option[value="fixture-other"]').waitFor({ state: 'attached' }); await project.selectOption('fixture-other');
       await page.waitForURL(url => url.searchParams.get('project') === 'fixture-other');
@@ -222,7 +227,7 @@ try {
     try {
       await page.goto(server.url + '/reports?project=fixture-project'); await row(page).waitFor();
       assert.equal(await page.getByRole('button', { name: /测试清单|执行任务|历史矩阵/ }).count(), 0, 'reports page no longer carries the four-tab row');
-      await page.getByRole('button', { name: '功能巡检', exact: true }).click();
+      await topAction(page, '功能巡检');
       const start = page.getByRole('heading', { name: '还没有巡检记录', exact: true }); await start.waitFor();
       assert.equal(await page.getByRole('navigation', { name: '功能巡检步骤' }).count(), 0, 'empty inspection offers no empty pages to click through');
       assert(!await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), 'start page overflows horizontally');
@@ -251,7 +256,7 @@ try {
     const { page, context, state } = await fixture({ failInspection: true });
     try {
       await page.goto(server.url + '/reports'); await row(page).waitFor();
-      await page.getByRole('button', { name: '功能巡检', exact: true }).click();
+      await topAction(page, '功能巡检');
       await page.getByRole('combobox', { name: '巡检项目', exact: true }).selectOption('fixture-project');
       await page.getByText('操作未完成', { exact: false }).first().waitFor();
       assert.equal(await page.getByRole('heading', { name: '还没有巡检记录', exact: true }).count(), 0, 'a failed read is not reported as empty');
@@ -273,6 +278,7 @@ try {
       await open('r12'); await settled(page); await shot(page, `reader-header-${width}-${theme}`);
       const header = await page.evaluate(() => { const back = document.querySelector('[aria-label="返回报告首页"]'), bar = back.parentElement, h = bar.querySelector('h2'); return { title: h.getBoundingClientRect().width, bar: bar.getBoundingClientRect().width, barHeight: bar.getBoundingClientRect().height, overflow: document.documentElement.scrollWidth > innerWidth,
         small: [...bar.querySelectorAll('button,a')].map(el => ({ name: el.getAttribute('aria-label') || el.textContent.trim(), w: el.getBoundingClientRect().width, h: el.getBoundingClientRect().height })).filter(x => x.w && (!x.name || (innerWidth < 1024 && (x.w < 44 || x.h < 44)))) }; });
+      if (width === 1440) assert(await page.locator('[data-active-report]').evaluate(el => { const box = el.parentElement.getBoundingClientRect(), r = el.getBoundingClientRect(); return r.top >= box.top && r.bottom <= box.bottom; }), 'the directory shows where the open report lives');
       assert(header.title / header.bar > 0.6, 'the title gets most of the header: ' + JSON.stringify(header)); assert(!header.overflow); assert.deepEqual(header.small, [], 'icon actions are named and touchable');
       await page.goBack(); await target.waitFor(); await settled(page);
       assert.equal(new URL(page.url()).pathname, '/reports', 'browser back returns to the list, not out of the acceptance center');
@@ -415,13 +421,14 @@ try {
       const outcome = page.getByRole('group', { name: '验收结论' });
       await outcome.getByRole('button', { name: /^未通过\s*4$/ }).click(); assert.deepEqual(await ids(), ['r0', 'r3', 'r6', 'r9']);
       await outcome.getByRole('button', { name: /^全部/ }).click();
+      assert((await page.locator('#reports-ledger').boundingBox()).y - (await page.locator('.cds-main').boundingBox()).y < 40, 'nothing takes a row above the list');
       const clipped = await page.locator('#reports-ledger').evaluate(el => { const edge = el.getBoundingClientRect(); return [...el.querySelector(':scope > div').querySelectorAll('button,input')].filter(node => node.getBoundingClientRect().right > edge.right + 1).map(node => node.getAttribute('aria-label') || node.textContent); });
       assert.deepEqual(clipped, [], 'no ledger control is cut off at the right edge');
       await shot(page, `ledger-reports-${width}-${theme}`);
       await page.getByRole('button', { name: '打开报告库筛选' }).click(); await page.getByRole('dialog', { name: '筛选报告' }).waitFor(); await shot(page, `ledger-filter-${width}-${theme}`);
       await page.getByRole('dialog', { name: '筛选报告' }).getByRole('button', { name: /^回归证据/ }).click(); await page.keyboard.press('Escape');
       assert.deepEqual(await ids(), ['r0']); await page.getByRole('button', { name: '去掉筛选 范围：回归证据' }).click(); assert.equal((await ids()).length, 12);
-      await page.getByRole('button', { name: '监控告警', exact: true }).click(); await page.locator('[data-report-id="e0"]').waitFor(); assert.deepEqual((await ids()).sort(), ['e0', 'e1']);
+      await page.getByRole('button', { name: /^监控告警\s*2$/ }).click(); await page.locator('[data-report-id="e0"]').waitFor(); assert.deepEqual((await ids()).sort(), ['e0', 'e1']);
       await page.getByRole('group', { name: '告警状态' }).getByRole('button', { name: /^未恢复\s*1$/ }).click(); assert.deepEqual(await ids(), ['e0']);
       await page.getByRole('button', { name: '通知模板', exact: true }).waitFor(); await shot(page, `ledger-events-${width}-${theme}`);
       await page.locator('[data-report-id="e0"]').click(); await page.locator('iframe').waitFor(); await page.getByRole('navigation', { name: '面包屑' }).getByRole('button', { name: /监控告警|CDS 自身/ }).first().click();
@@ -488,8 +495,7 @@ try {
     const { page, context, state } = await fixture({ width: 390 });
     try {
       await page.goto(server.url + '/reports'); await row(page).waitFor();
-      const overviewEntry = page.getByRole('button', { name: '验收概况', exact: true });
-      if (await overviewEntry.count()) await overviewEntry.click(); // Old UI opened its overview by default.
+      await topAction(page, '验收概况');
       await page.locator('.z-stages').waitFor(); await settled(page);
       const stage = await page.locator('.z-stages').boundingBox();
       metrics.push({ case: 'overview-mobile-2', stagesHeight: stage.height });
@@ -499,7 +505,7 @@ try {
       await page.locator('.ex').waitFor(); await shot(page, 'overview-390-expanded');
       assert.equal(await page.locator('#reports-ledger').count(), 0, 'overview does not repeat the report list');
       state.count = 1200; await page.getByRole('button', { name: '更多操作', exact: true }).click(); await page.getByRole('button', { name: '刷新', exact: true }).click(); await page.keyboard.press('Escape');
-      await shot(page, 'overview-390-large'); await page.getByRole('button', { name: '验收报告', exact: true }).click();
+      await shot(page, 'overview-390-large'); await page.getByRole('navigation', { name: '面包屑' }).getByRole('button', { name: '验收中心', exact: true }).click();
       await page.getByText('显示 1–20 / 1200', { exact: false }).waitFor();
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
     } finally { await context.close(); }
@@ -747,7 +753,7 @@ try {
     const { page, context } = await fixture();
     try {
       await page.goto(server.url + '/reports?project=fixture-project&systems=unknown&target=fixture-monitor&view=overview');
-      await page.getByRole('button', { name: '验收概况', exact: true }).waitFor();
+      await page.getByRole('navigation', { name: '面包屑' }).getByText('验收概况', { exact: true }).waitFor();
       await page.getByRole('button', { name: '1 份', exact: true }).first().click();
       await row(page).waitFor(); await row(page).getByText('功能验收 · 阅读对象00 · 2026-11-15', { exact: true }).waitFor();
       const query = new URL(page.url()).searchParams;
