@@ -1503,7 +1503,8 @@ async function copyBuildPromptFromDesignInfo(page: Page, designId: string, targe
   return link;
 }
 
-const draftStyles = ['web/src/pages/engineering-planning/planning.css', 'web/src/pages/design-workspace/design.css',
+const draftStyles = ['web/src/pages/engineering-planning/planning.css', 'web/src/pages/design-workspace/design-library-layout.css',
+  'web/src/pages/design-workspace/design.css',
   'web/src/pages/design-workspace/design-v17-delivery.css'];
 const draftHeaderStyles = [...draftStyles, 'web/src/pages/design-workspace/design-v18.css',
   'web/src/pages/design-workspace/design-v25.css', 'web/src/pages/design-workspace/design-v26-record.css'];
@@ -2733,6 +2734,7 @@ describe('工程规划与设计 V2 前端回归', () => {
     expect(markup).toContain('用于窄屏回归的推进计划');
     await withLayout(markup, [
       'web/src/pages/engineering-planning/planning.css',
+      'web/src/pages/engineering-planning/planning-workspace-layout.css',
       'web/src/pages/engineering-planning/planning-shell.css',
       'web/src/pages/engineering-planning/planning-decision.css',
       'web/src/pages/engineering-planning/planning-timeline.css',

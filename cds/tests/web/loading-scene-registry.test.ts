@@ -88,11 +88,27 @@ describe('加载场景登记由真实路由约束', () => {
     expect(pageSkeletonForPath('/login').type).toBe(AuthPageSkeleton);
     expect(render(createElement(MemoryRouter,null,pageSkeletonForPath('/login')))).toContain('data-auth-form-skeleton');
     expect(render(pageSkeletonForPath('/s/fixture-token'))).toBe(render(createElement(PublicStatusSkeleton)));
-    expect(render(pageSkeletonForPath('/preview-access'))).toContain('aria-label="正在核对预览访问权限"');
+    const preview = (search?: string) => render(createElement(MemoryRouter, null, pageSkeletonForPath('/preview-access', { search })));
+    expect(preview()).toContain('aria-label="正在读取访问申请"');
+    expect(preview('?client=fixture')).toContain('aria-label="正在核对预览访问权限"');
+    expect(preview('?request=fixture')).toContain('class="pv-access"');
     const login = fs.readFileSync(path.join(src,'pages/LoginPage.tsx'),'utf8');
     expect(login).not.toMatch(/function AuthFormSkeleton/);
     expect(login).toContain('!loginMethodsReady || !bootstrapReady');
     expect(render(createElement(AuthFormSkeleton))).not.toMatch(/<(?:input|button)\b/);
+  });
+
+  it('根据新菜单的深链选择符合首屏结构的骨架', () => {
+    const fallback = (route: string, search?: string, hash?: string) => render(pageSkeletonForPath(route, { search, hash }));
+    expect(fallback('/design')).toContain('dw-card-grid');
+    expect(fallback('/design', '?mode=list')).toContain('dw-list');
+    expect(fallback('/design', '?design=fixture')).toContain('data-design-detail-skeleton');
+    expect(fallback('/engineering-planning')).not.toContain('ep-debt-scope');
+    expect(fallback('/engineering-planning', '?view=debts')).toContain('ep-debt-scope');
+    expect(fallback('/cds-settings', '', '#access-keys')).toContain('data-agent-key-list-skeleton');
+    expect(fallback('/cds-settings', '', '#users')).toContain('data-account-members-skeleton');
+    expect(fallback('/cds-settings', '?accountView=approvals', '#users')).not.toContain('data-account-members-skeleton');
+    expect(render(pageSkeletonForPath('/cds-settings', { hash: '#my-account', canManageSettings: false }))).toContain('data-my-account-skeleton');
   });
 
   it('二级页按入口和查询参数选择相同的页面与数据骨架', () => {

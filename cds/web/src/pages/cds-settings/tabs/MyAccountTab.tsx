@@ -1,5 +1,6 @@
 import { type FormEvent, useEffect, useState } from 'react';
 import { Github, KeyRound, ShieldCheck } from 'lucide-react';
+import { MyAccountSkeleton } from '@/components/skeletons/SettingsCatalogSkeletons';
 
 import { Button } from '@/components/ui/button';
 import { ConfirmAction } from '@/components/ui/confirm-action';
@@ -100,7 +101,7 @@ export function MyAccountTab({ loginMethods, accountProviders }: {
     return () => controller.abort();
   }, [attempt]);
 
-  if (pending) return <LoadingBlock label="读取我的账号" />;
+  if (pending) return <MyAccountSkeleton />;
   if (error || !user) return (
     <Section title="我的账号">
       <ErrorBlock message={error || '当前账号身份读取失败'} />

@@ -3,7 +3,7 @@ import { useSearchParams } from 'react-router-dom';
 import { CalendarDays, ChartNoAxesColumn, ChevronDown, List, Maximize2, Minimize2, Plus, RefreshCw, Target, Terminal, Triangle } from 'lucide-react';
 import { AppShell, Crumb, TopBar, Workspace } from '@/components/layout/AppShell';
 import { ContentLoading } from '@/components/skeletons/ContentLoading';
-import { EngineeringPlanningSkeleton } from '@/components/skeletons/PageSkeletons';
+import { EngineeringPlanningSkeleton } from '@/components/skeletons/MenuWorkspaceSkeletons';
 import { apiRequest } from '@/lib/api';
 import { planningDebtSorts, planningDebtViews, type PlanningDebtView } from '../../../src/shared/engineering-planning';
 import type {
@@ -230,7 +230,7 @@ export function EngineeringPlanningPage() {
     right={data && <span className="ep-top-date">今天 {monthDay(data.today)}</span>} />;
   const initialLoading = (projects.loading && !projects.data) || (allowed && board.loading && !data);
   if (initialLoading) return <AppShell active="engineering-planning" topbar={header} wide>
-    <Workspace fluid><EngineeringPlanningSkeleton /></Workspace>
+    <Workspace fluid className="ep-workspace"><EngineeringPlanningSkeleton view={view} /></Workspace>
   </AppShell>;
   if (screen && view === 'evolution' && data) {
     const projected = stats.data ?? (previousEvolution.current?.scope === evolutionScope ? previousEvolution.current.data : undefined);
