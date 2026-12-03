@@ -9,6 +9,7 @@ import { resolveApiLabel } from '../../src/server.js';
 import { MemoryAgentActivityStore } from '../../src/services/agent-activity-store.js';
 import { DesignWorkspaceService, type DesignActor, type DesignWorkspaceCommit } from '../../src/services/design-workspace.js';
 import { createCommitContainment } from '../../src/services/commit-containment.js';
+import type { DesignShippingFacts } from '../../src/services/design-shipping.js';
 import type { ProjectRevisionStore } from '../../src/services/project-revision-store.js';
 import type { StateService } from '../../src/services/state.js';
 import type { AgentKey } from '../../src/types.js';
@@ -39,7 +40,7 @@ class MemoryRevisions implements ProjectRevisionStore<DesignWorkspaceCommit> {
 
 describe('稿件控制权', () => {
   let revisions: MemoryRevisions, server: Server, api: string, design: string, now: number, activity: MemoryAgentActivityStore;
-  let site: { installed?: { commit: string; url: string }; merged: Map<number, { state: 'open' } | { state: 'merged'; mergedAt: string; included?: boolean }> };
+  let site: { installed?: { commit: string; url: string }; merged: DesignShippingFacts['pullRequests'] };
 
   beforeEach(async () => {
     revisions = new MemoryRevisions();
@@ -246,6 +247,8 @@ describe('稿件控制权', () => {
     site.merged.set(7, { state: 'merged', mergedAt: '2026-12-02T00:00:00.000Z', included: true });
     expect((await shipping()).live).toEqual({ done: true, version: 2, at: '2026-12-01T00:00:00.000Z' });
     site.installed = undefined;
+    site.merged.set(7, { state: 'merged', mergedAt: '2026-12-02T00:00:00.000Z',
+      deployments: [{ app: 'cds', label: 'CDS', state: 'unknown' }] });
     expect(await shipping()).not.toHaveProperty('live');
   });
 

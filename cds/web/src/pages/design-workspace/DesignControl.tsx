@@ -12,6 +12,7 @@ import './design-control.css';
  * 状态、到哪一步了、最近动静都由服务端算好，这里只负责说人话和发命令。
  */
 const stateNames: Record<DesignControlState, string> = { idle: '没人在做', waiting: '等收到', working: '正在做', stalled: '可能停了' };
+const deploymentStates = { live: '已上线', pending: '还没上线', unknown: '没查到' };
 const isAgent = (person: DesignAuthor) => actorOf(person) !== 'person';
 const clock = new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false });
 const at = (value: string) => Number.isFinite(Date.parse(value)) ? clock.format(new Date(value)) : '';
@@ -156,7 +157,9 @@ export function DesignControlBar({ entry, actorId, canWrite, steward, busy, comm
           <button type="button" className="ep-button" onClick={() => setForm(undefined)}>取消</button></div>
       </form>}
       {steps && <section><h4>到哪一步了{!ship?.live && <small>查不到主站现在是哪一版</small>}</h4><ol className="dw-ctl-ship">{steps.map(step => <li key={step.key} data-ship={step.key} data-done={step.done || undefined} data-now={step.now || undefined} data-unknown={step.unknown || undefined}>
-        <i aria-hidden /><b>{step.name}</b><small>{step.note}</small></li>)}</ol></section>}
+        <i aria-hidden /><b>{step.name}</b><small>{step.note}</small></li>)}</ol>
+        {ship?.deployments?.length ? <ul className="dw-ctl-deployments" aria-label="应用部署状态">{ship.deployments.map(row => <li key={row.app} data-deployment={row.state}>
+          <b>{row.label}</b> <span>{deploymentStates[row.state]}</span></li>)}</ul> : null}</section>}
       {moves.length > 0 && <section><h4>最近做过什么</h4><ol className="dw-ctl-moves">{moves.map(row => <li key={row.at + row.by.id + row.text}>
         <time dateTime={row.at}>{at(row.at)}</time><em data-write={row.write || undefined}>{row.write ? '写' : '看'}</em><span><b>{designPublisherLabel(row.by.label)}</b> {row.text}{row.ok ? '' : '，没成功'}{row.times > 1 ? ` ${row.times} 次` : ''}</span></li>)}</ol></section>}
       {handed.length > 0 && <section><h4>前面怎么交的</h4><ol className="dw-ctl-log">{handed.map(row => <li key={row.at + row.kind}>

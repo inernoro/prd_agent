@@ -80,6 +80,9 @@ export type DesignShipping = {
   merged?: { at: string };
   /** 主站现在是这份稿件的哪一版、什么时候上线；查不到主站时没有这个字段，不能当成没上线。 */
   live?: { done: boolean; version?: number; at?: string };
+  /** 本轮 PR 涉及的应用各自的正式部署。即使总体未知，也能看到哪一个应用缺证据。 */
+  deployments?: DesignApplicationDeployment[];
 };
+export type DesignApplicationDeployment = { app: string; label: string; state: 'live' | 'pending' | 'unknown' };
 /** 这份稿件最近的读写，新的在前。 */
 export type DesignActivityRow = { at: string; by: DesignAuthor; write: boolean; text: string; times: number; ok: boolean };
