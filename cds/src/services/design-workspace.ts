@@ -14,6 +14,7 @@ import type { PlanningActor, PlanningDesignLink } from '../shared/engineering-pl
 import { adoptedFrameworkVersion, currentDesignRun, designAcceptanceTarget, designDatasetRequired, designDemoImplementationPath, designFeedbackCategories, designImplementationTargetVersion, designMaterialKeys, designProgramEvidenceRequired, designSlots, designVersionGap, designViewports, frameworkInUse, frameworkMaterialCandidates, latestDesignFeedbackAt } from '../shared/design-workspace.js';
 import { designAcceptancePolicy } from '../shared/design-acceptance-standard.mjs';
 import { designControlView, type DesignActivityRow, type DesignControlHistory, type DesignShipping } from '../shared/design-control.js';
+import type { DesignShippingFacts } from './design-shipping.js';
 import { advanceDesignControl, controlSession, designControlNotice, isDesignControlType, requireDesignControl, type DesignControlType } from './design-control.js';
 import type { AgentActivityStore } from './agent-activity-store.js';
 import { latestDesignRecordAt } from '../shared/design-workspace.js';
@@ -519,8 +520,7 @@ export class DesignWorkspaceService {
     publicBaseUrl?: string;
     activity?: Pick<AgentActivityStore, 'latest' | 'forDesign'>;
     /** 这些 PR 合并了没有、主站部署的提交包含它们没有。没返回的 PR、为空的 included 都表示查不到。 */
-    shipping?: (projectId: string, pullRequests: number[], installed?: Preview) => Promise<{
-      installedAt?: string; pullRequests: Map<number, { state: 'open' } | { state: 'merged'; mergedAt: string; included?: boolean }> }>;
+    shipping?: (projectId: string, pullRequests: number[], installed?: Preview) => Promise<DesignShippingFacts>;
     now?: () => Date;
   } = {}) {}
 
@@ -1690,20 +1690,24 @@ export class DesignWorkspaceService {
     const stale = entry.pullRequest !== undefined && [...byVersion].some(([row, number]) => row !== version && number === entry.pullRequest) && Boolean(merged(entry.pullRequest));
     const pullRequest = version === undefined ? undefined : byVersion.get(version) ?? (stale ? undefined : entry.pullRequest);
     const run = version === undefined ? undefined : entry.runs.filter(row => row.version === version).at(-1);
-    const mergedAt = merged(pullRequest)?.mergedAt;
+    const merge = merged(pullRequest), mergedAt = merge?.mergedAt;
     if (version !== undefined && pullRequest !== undefined) byVersion.set(version, pullRequest);
-    const landed = [...byVersion].map(([row, number]) => ({ version: row, included: fact(number)?.state === 'open' ? false : merged(number)?.included }));
-    const onSite = [...landed.filter(row => row.included).map(row => row.version),
-      ...entry.runs.filter(row => row.target === 'installed' && row.commit === installed?.commit && row.signed).map(row => row.version)];
-    const current = onSite.length ? Math.max(...onSite) : undefined;
-    const done = version !== undefined && current !== undefined && current >= version;
-    // 主站查不到，或者还有更新的版本比不出在不在主站上：不下结论。
-    const known = Boolean(installed && facts) && (done || !landed.some(row => row.version > (current ?? 0) && row.included === undefined));
+    const landed = [...byVersion].map(([row, number]) => ({ version: row, fact: merged(number) }));
+    const onSite = landed.filter(row => row.fact?.included && row.version <= (version ?? 0)
+      && (!merge?.deployments || merge.deployments.every(target => row.fact?.deployments?.some(app => app.app === target.app))))
+      .sort((a, b) => b.version - a.version)[0];
+    const current = onSite?.version;
+    const done = merge?.included === true;
+    // A CDS acceptance run does not prove that any other application was deployed.
+    const known = done || merge?.included !== undefined
+      || (version === undefined || fact(pullRequest)?.state === 'open') && Boolean(installed && facts);
+    const at = onSite?.fact?.deployedAt ?? (!merge?.deployments ? facts?.installedAt : undefined);
     return { ...(version === undefined ? {} : { version }), ...(pullRequest === undefined ? {} : { pullRequest }),
       acceptance: !run ? 'none' : run.verdict === 'passed' || run.signed ? 'passed' : 'failed',
       mergeState: mergedAt || done ? 'merged' : pullRequest === undefined || fact(pullRequest)?.state === 'open' ? 'open' : 'unknown',
       ...(mergedAt ? { merged: { at: mergedAt } } : {}),
-      ...(known ? { live: { done, ...(current === undefined ? {} : { version: current }), ...(facts?.installedAt ? { at: facts.installedAt } : {}) } } : {}) };
+      ...(merge?.deployments ? { deployments: merge.deployments } : {}),
+      ...(known ? { live: { done, ...(current === undefined ? {} : { version: current }), ...(at ? { at } : {}) } } : {}) };
   }
 
   private controlOf(state: WorkspaceState, id: string, activity: Awaited<ReturnType<AgentActivityStore['latest']>> | undefined) {
