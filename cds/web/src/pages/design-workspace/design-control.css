@@ -1,9 +1,9 @@
 /* 现在谁在做：稿件页头标签旁边一条，点开是面板；设计库卡片上是一个短词。 */
 .dw-ctl { position: relative; display: flex; align-items: center; gap: 8px; min-width: 0; flex: 0 1 auto; margin-inline-start: 20px; --ctl: hsl(var(--ok)); }
-.dw-ctl[data-state=none] { --ctl: hsl(var(--muted-foreground)); } .dw-ctl[data-state=waiting] { --ctl: hsl(var(--warn)); } .dw-ctl:is([data-state=quiet], [data-late]) { --ctl: hsl(var(--destructive)); }
+.dw-ctl[data-state=idle] { --ctl: hsl(var(--muted-foreground)); } .dw-ctl[data-state=waiting] { --ctl: hsl(var(--warn)); } .dw-ctl:is([data-state=stalled], [data-late]) { --ctl: hsl(var(--destructive)); }
 .dw-head--v18 .dw-draft-tabbar:has(> .dw-ctl) > .dw-tablinks { flex: none; } .dw-draft-tabbar:has(> .dw-ctl) { justify-content: flex-start; } .dw-draft-tabbar > .dw-ctl + .dw-implementation-mark { margin-inline-start: auto; }
 .dw-ctl-line { display: flex; align-items: center; gap: 8px; min-width: 0; height: 32px; padding: 0 10px; border: 1px solid var(--dw-line); border-radius: 8px; background: var(--dw-pane); color: var(--dw-ink); font-size: 13px; cursor: pointer; }
-.dw-ctl-line:hover { border-color: hsl(var(--hairline-strong)); } .dw-ctl-line > i { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--ctl); } .dw-ctl[data-state=waiting] .dw-ctl-line > i, .dw-ctl[data-state=none] .dw-ctl-line > i { background: none; border: 2px solid var(--ctl); }
+.dw-ctl-line:hover { border-color: hsl(var(--hairline-strong)); } .dw-ctl-line > i { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--ctl); } .dw-ctl[data-state=waiting] .dw-ctl-line > i, .dw-ctl[data-state=idle] .dw-ctl-line > i { background: none; border: 2px solid var(--ctl); }
 .dw-ctl-line b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 650; } .dw-ctl-line small { flex: none; font-size: 12.5px; color: var(--dw-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .dw-ctl[data-late] .dw-ctl-line small { color: color-mix(in srgb, hsl(var(--destructive)) 72%, hsl(var(--foreground))); font-weight: 600; }
 .dw-ctl-live { flex: none; padding-inline-start: 8px; border-inline-start: 1px solid var(--dw-line); font-size: 12.5px; font-style: normal; color: var(--dw-muted); white-space: nowrap; } .dw-ctl-live[data-on] { color: hsl(var(--ok-ink)); }
@@ -25,11 +25,12 @@
 .dw-ctl-moves em { font-style: normal; color: var(--dw-muted); } .dw-ctl-moves em[data-write] { color: hsl(var(--ok-ink)); font-weight: 650; }
 .dw-card-ctl { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; white-space: nowrap; color: hsl(var(--ok-ink)); } .dw-card-ctl[data-state=waiting] { color: hsl(var(--warn-ink)); } .dw-card-ctl[data-state=stalled] { color: color-mix(in srgb, hsl(var(--destructive)) 72%, hsl(var(--foreground))); } .dw-card-ctl[data-mine] { font-weight: 700; }
 @media (max-width: 760px) {
-  .dw-head--draft .dw-draft-tabbar:has(> .dw-ctl) { flex-wrap: wrap; height: auto; row-gap: 4px; margin-block-start: 8px; } .dw-ctl[data-mine][data-state=waiting] .dw-ctl-line :is(small, .dw-ctl-live) { display: none; } .dw-draft-tabbar > .dw-ctl { order: -1; flex: 1 0 100%; margin: 0; } .dw-ctl-line { flex: 0 1 auto; height: 40px; } .dw-ctl-go { height: 40px; min-height: 40px; }
+  .dw-head--draft .dw-draft-tabbar:has(> .dw-ctl) { flex-wrap: wrap; height: auto; row-gap: 4px; margin-block-start: 8px; } .dw-ctl[data-mine] .dw-ctl-line :is(small, .dw-ctl-live) { display: none; } .dw-draft-tabbar > .dw-ctl { order: -1; flex: 1 0 100%; margin: 0; } .dw-ctl-line { flex: 0 1 auto; height: 40px; } .dw-ctl-go { height: 40px; min-height: 40px; }
   .dw-ctl-panel { position: fixed; top: auto; right: 12px; bottom: 12px; left: 12px; width: auto; max-height: 72vh; }
 }
 @media (min-width: 761px) and (max-width: 1120px) { .dw-ctl { margin-inline-start: 12px; } .dw-ctl-line > small, .dw-ctl-live { display: none; } }
 /* 窄屏先保证「谁、什么状态」看得全，上线情况在面板里看 */
 @media (max-width: 760px) { .dw-ctl[data-late] .dw-ctl-live { display: none; } }
 @media (max-width: 360px) { .dw-ctl[data-late] .dw-ctl-line > small, .dw-ctl .dw-ctl-live { display: none; } }
-.dw-ctl-unknown { margin: 8px 0 0; font-size: 12.5px; color: var(--dw-muted); }
+.dw-ctl .dw-ctl-panel h4 small { margin-inline-start: 10px; font-size: 12.5px; font-weight: 400; color: hsl(var(--warn-ink)); }
+.dw-ctl-ship > li[data-unknown] i { border-style: dashed; border-color: hsl(var(--muted-foreground)); }

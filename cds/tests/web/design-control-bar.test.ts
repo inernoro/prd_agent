@@ -26,7 +26,7 @@ describe('稿件页头：现在谁在做', () => {
     expect(text(html)).toContain('交给你了：改记录页');
     expect(text(html)).toContain('等你：点「收到，开始做」。');
     expect(text(html)).toContain('还没点收到，已 30 分钟');
-    expect(html).toContain('data-action="control-take"');
+    expect(html).toContain('data-action="control-accept"');
     expect(text(html)).toContain('不该我做，交给别人');
     expect(html).not.toContain('data-action="control-form-recall"');
   });
@@ -38,7 +38,7 @@ describe('稿件页头：现在谁在做', () => {
     expect(text(html)).toContain('现在不用你做什么。');
     expect(text(html)).toContain('（8 分钟前）');
     expect(html).toContain('data-action="control-form-recall"');
-    expect(html).not.toContain('data-action="control-take"');
+    expect(html).not.toContain('data-action="control-accept"');
     expect(draw(working, { actorId: 'someone' })).not.toContain('control-form-recall');
     expect(draw(working, { actorId: 'someone', steward: true })).toContain('control-form-recall');
     expect(draw(working, { canWrite: false })).not.toContain('data-action="control-form');
@@ -46,7 +46,7 @@ describe('稿件页头：现在谁在做', () => {
 
   it('可能停了，提示可以收回来换人', () => {
     const html = draw(view({ state: 'stalled', needsAttention: true, control: control(impl), lastActiveAt: ago(235), dueAt: ago(240) }));
-    expect(html).toContain('data-state="quiet"');
+    expect(html).toContain('data-state="stalled"');
     expect(text(html)).toContain('实现智能体可能停了，你可以收回来换人。');
     expect(text(html)).toContain('3 小时 55 分钟没动静');
     expect(text(html)).toContain('过了 4 小时');
@@ -59,9 +59,11 @@ describe('稿件页头：现在谁在做', () => {
     expect(step({ ...base, live: { done: false, version: 1 } }, 'live')).toContain('主站是 V1');
     expect(step({ ...base, live: { done: false, version: 1 } }, 'live')).not.toContain('data-done');
     expect(text(draw(view({}), { shipping: { ...base, live: { done: false, version: 1 } } }))).toContain('没上线');
-    expect(text(draw(view({}), { shipping: base }))).toContain('上线没查到');
-    expect(text(draw(view({}), { shipping: base }))).toContain('查不到主站现在是哪一版，不代表没上线。');
-    expect(step({ ...base, live: { done: false } }, 'live')).toContain('主站还没有');
+    expect(text(draw(view({}), { shipping: base }))).toContain('没查到上线没有');
+    expect(text(draw(view({}), { shipping: base }))).toContain('查不到主站现在是哪一版');
+    expect(step(base, 'live')).toContain('data-unknown');
+    expect(step(base, 'live')).not.toContain('data-now');
+    expect(step({ ...base, live: { done: false } }, 'live')).toContain('主站没有');
     const unknown = step({ version: 2, pullRequest: 7, acceptance: 'passed', mergeState: 'unknown' }, 'merge');
     expect(unknown).toContain('没查到');
     expect(unknown).not.toContain('还没合并');
@@ -73,7 +75,7 @@ describe('稿件页头：现在谁在做', () => {
     const event = (kind: 'give' | 'accept' | 'reclaim', by: DesignAuthor, to: DesignAuthor | undefined, body: string, minutes: number) => ({ kind, controlId: 'CTL', by, to, body, at: ago(minutes) });
     const log = text(draw(view({ events: [event('give', owner, impl, '第一手', 50), event('accept', impl, undefined, '第一手', 45), event('reclaim', owner, impl, '方案要改', 20), event('give', owner, owner, '第一手', 20)] })));
     expect(log).toContain('林岚 → 实现智能体 ：第一手');
-    expect(log).toContain('林岚 收回来：方案要改');
+    expect(log).toContain('林岚 → 实现智能体 ：收回来，方案要改');
     expect(log).not.toContain('林岚 → 林岚');
   });
 

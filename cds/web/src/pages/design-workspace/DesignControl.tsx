@@ -28,14 +28,16 @@ export function controlShort(view?: DesignControlView) {
 
 function shipSteps(ship: DesignShipping) {
   const { live } = ship;
-  const steps = [
+  const steps: Array<{ key: string; name: string; done: boolean; note: string; unknown?: boolean }> = [
     { key: 'pick', name: '定版本', done: ship.version !== undefined, note: ship.version === undefined ? '还没定' : `实施 V${ship.version}` },
     { key: 'code', name: '写代码', done: ship.pullRequest !== undefined, note: ship.pullRequest === undefined ? '还没开始' : `PR #${ship.pullRequest}` },
     { key: 'check', name: '验收', done: ship.acceptance === 'passed', note: { none: '还没考', failed: '还没通过', passed: '通过' }[ship.acceptance] },
-    { key: 'merge', name: '合并', done: ship.mergeState === 'merged', note: ship.merged ? at(ship.merged.at) : { merged: '已合并', open: '还没合并', unknown: '没查到' }[ship.mergeState] },
-    { key: 'live', name: '上线', done: Boolean(live?.done), note: !live ? '没查到' : live.done ? live.at ? at(live.at) : '已上线' : live.version ? `主站是 V${live.version}` : '主站还没有' },
+    { key: 'merge', name: '合并', done: ship.mergeState === 'merged', unknown: ship.mergeState === 'unknown',
+      note: ship.merged ? at(ship.merged.at) : { merged: '合并了', open: '还没合并', unknown: '没查到' }[ship.mergeState] },
+    { key: 'live', name: '上线', done: Boolean(live?.done), unknown: !live,
+      note: !live ? '没查到' : live.done ? live.at ? at(live.at) : '上线了' : live.version ? `主站是 V${live.version}` : '主站没有' },
   ];
-  const current = steps.findIndex(step => !step.done);
+  const current = steps.findIndex(step => !step.done && !step.unknown);
   return steps.map((step, index) => ({ ...step, now: index === current }));
 }
 
@@ -94,7 +96,7 @@ export function DesignControlBar({ entry, actorId, canWrite, steward, busy, comm
   const send = (type: string, fields: Record<string, unknown> = {}) => command(type, { designId: entry.id, ...(control ? { controlId: control.id } : {}), ...fields });
   const canReclaim = Boolean(control && !mine && canWrite && (steward || control.from.id === actorId));
   const steps = ship && shipSteps(ship);
-  const online = !ship?.live ? '上线没查到' : ship.live.done ? '已上线' : '没上线';
+  const online = !ship?.live ? '没查到上线没有' : ship.live.done ? '已上线' : '没上线';
 
   const you = !control ? '现在不用你做什么。' : mine ? state === 'waiting' ? '等你：点「收到，开始做」。' : '在你手上：做完点「做完了，交出去」。'
     : late && canReclaim ? state === 'waiting' ? `${name}一直没收到，你可以收回来换人。` : `${name}可能停了，你可以收回来换人。` : '现在不用你做什么。';
@@ -112,15 +114,15 @@ export function DesignControlBar({ entry, actorId, canWrite, steward, busy, comm
     if (!form || !target || !note.trim()) return;
     if (await send(form === 'give' ? 'control.give' : 'control.reclaim', { toId: target.id, note: note.trim() })) setForm(undefined);
   };
-  const moves = activity.filter(row => !control || row.by.id === control.holder.id).slice(0, 4);
+  const moves = activity.slice(0, 4);
   const handed = view.events.filter(row => row.kind !== 'accept' && !(row.kind === 'give' && row.to?.id === row.by.id)).slice(-3).reverse();
 
-  return <div className="dw-ctl" ref={root} data-state={{ idle: 'none', waiting: 'waiting', working: 'doing', stalled: 'quiet' }[state]}
+  return <div className="dw-ctl" ref={root} data-state={state}
     data-mine={mine || undefined} data-late={late || undefined}>
     <button type="button" ref={line} className="dw-ctl-line" data-action="control-open" aria-expanded={open} onClick={() => onOpen(!open)}
       title={[title, time, online].filter(Boolean).join(' · ')}>
       <i aria-hidden /><b>{title}</b>{time && <small>{time}</small>}<em className="dw-ctl-live" data-on={ship?.live?.done || undefined}>{online}</em><ChevronDown aria-hidden /></button>
-    {mine && canWrite && state === 'waiting' && <button type="button" className="ep-button ep-button--primary dw-ctl-go" data-action="control-take" disabled={busy}
+    {mine && canWrite && state === 'waiting' && <button type="button" className="ep-button ep-button--primary dw-ctl-go" data-action="control-accept" disabled={busy}
       onClick={() => void send('control.accept')}>收到，开始做</button>}
     {mine && canWrite && accepted && <button type="button" className="ep-button dw-ctl-go" data-action="control-pass" disabled={busy}
       onClick={() => { onOpen(true); requestAnimationFrame(() => setForm('give')); }}>做完了，交出去</button>}
@@ -149,17 +151,16 @@ export function DesignControlBar({ entry, actorId, canWrite, steward, busy, comm
           {choices.map(person => <option key={person.id} value={person.id}>{designPublisherLabel(person.label)}</option>)}</select></label>
         {people.error && <p role="alert">接手人名单读取失败：{people.error}</p>}
         <label>{form === 'give' ? '要对方做什么' : '为什么收回来'}<input value={note} onChange={event => setNote(event.target.value)} maxLength={80} required autoFocus /></label>
-        <p>{form === 'reclaim' ? `${name}马上写不进来，能继续看。` : target ? `${designPublisherLabel(target.label)}点「收到」之前，这里写「等收到」。` : '先选接手的人。'}</p>
+        <p>{form === 'reclaim' ? `${name}马上写不进来，能继续看。${target?.id === actorId ? '回到你手上以后，也要点「收到」。' : ''}` : target ? `${designPublisherLabel(target.label)}点「收到」之前，这里写「等收到」。` : '先选接手的人。'}</p>
         <div className="dw-ctl-acts"><button type="submit" className="ep-button ep-button--primary" disabled={busy || !note.trim() || !target}>{form === 'reclaim' ? '收回来' : target ? `交给${designPublisherLabel(target.label)}` : '交出去'}</button>
           <button type="button" className="ep-button" onClick={() => setForm(undefined)}>取消</button></div>
       </form>}
-      {steps && <section><h4>到哪一步了</h4><ol className="dw-ctl-ship">{steps.map(step => <li key={step.key} data-ship={step.key} data-done={step.done || undefined} data-now={step.now || undefined}>
-        <i aria-hidden /><b>{step.name}</b><small>{step.note}</small></li>)}</ol>
-        {!ship?.live && <p className="dw-ctl-unknown">查不到主站现在是哪一版，不代表没上线。</p>}</section>}
-      {moves.length > 0 && <section><h4>{control ? `${mine ? '你' : name}最近做过` : '最近做过'}</h4><ol className="dw-ctl-moves">{moves.map(row => <li key={row.at + row.text}>
-        <time dateTime={row.at}>{at(row.at)}</time><em data-write={row.write || undefined}>{row.write ? '写' : '看'}</em><span>{row.ok ? '' : '没成功：'}{row.text}{row.times > 1 ? ` ${row.times} 次` : ''}</span></li>)}</ol></section>}
+      {steps && <section><h4>到哪一步了{!ship?.live && <small>查不到主站现在是哪一版</small>}</h4><ol className="dw-ctl-ship">{steps.map(step => <li key={step.key} data-ship={step.key} data-done={step.done || undefined} data-now={step.now || undefined} data-unknown={step.unknown || undefined}>
+        <i aria-hidden /><b>{step.name}</b><small>{step.note}</small></li>)}</ol></section>}
+      {moves.length > 0 && <section><h4>最近做过什么</h4><ol className="dw-ctl-moves">{moves.map(row => <li key={row.at + row.by.id + row.text}>
+        <time dateTime={row.at}>{at(row.at)}</time><em data-write={row.write || undefined}>{row.write ? '写' : '看'}</em><span><b>{designPublisherLabel(row.by.label)}</b> {row.text}{row.ok ? '' : '，没成功'}{row.times > 1 ? ` ${row.times} 次` : ''}</span></li>)}</ol></section>}
       {handed.length > 0 && <section><h4>前面怎么交的</h4><ol className="dw-ctl-log">{handed.map(row => <li key={row.at + row.kind}>
-        <time dateTime={row.at}>{at(row.at)}</time><span><b>{designPublisherLabel(row.by.label)}</b>{row.kind === 'reclaim' ? '收回来' : row.to && <> → <b>{designPublisherLabel(row.to.label)}</b></>}：{row.body}</span></li>)}</ol></section>}
+        <time dateTime={row.at}>{at(row.at)}</time><span><b>{designPublisherLabel(row.by.label)}</b>{row.to && <> → <b>{designPublisherLabel(row.to.label)}</b></>}：{row.kind === 'reclaim' && '收回来，'}{row.body}</span></li>)}</ol></section>}
     </section>}
   </div>;
 }
