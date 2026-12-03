@@ -30,6 +30,7 @@ public sealed class TaskAdmissionPolicyTests
     [Theory]
     [InlineData("PreviewQuickCreationNarration", 1, 1)]
     [InlineData("ReplaceQuickCreationTrialNarration", 256, 16)]
+    [InlineData("ReplaceQuickCreationCompletedNarration", 256, 16)]
     public void QuickCreationNarration_UsesOnlySpeechCallerWithFiniteBudget(string action, int interactiveMaxCalls, int agentMaxCalls)
     {
         const string controller = "PrdAgent.Api.Controllers.Api.DesignArtifactsController";

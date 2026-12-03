@@ -170,6 +170,24 @@ describe('human project grants through the production server', () => {
     expect((await call('GET', '/api/projects')).body.canManageProjects).toBe(true);
   });
 
+  it('keeps normal workspace authorization even in an authenticated preview with a demo project', async () => {
+    const id = 'preview-demo';
+    const at = new Date().toISOString();
+    state.addProject({ id, slug: id, name: '演示项目', kind: 'git', createdAt: at, updatedAt: at });
+    for (const previewMode of ['0', '1']) {
+      vi.stubEnv('CDS_PREVIEW_INSTANCE', previewMode);
+      expect((await call('GET', '/api/projects')).body.workspaceDemoProjectId).toBeUndefined();
+      const planning = await call('GET', `/api/projects/${id}/planning?timeline=1`);
+      const design = await call('GET', `/api/projects/${id}/design?view=summary`);
+      expect(planning.status).toBe(200);
+      expect(planning.body).toMatchObject({ projectId: id, decisions: [] });
+      expect(planning.body.permissions).toContain('write');
+      expect(design).toMatchObject({ status: 200, body: { projectId: id, designs: [], permissions: { write: true } } });
+      expect((await call('GET', `/api/projects/${id}/planning`, member)).status).toBe(404);
+      expect((await call('GET', `/api/projects/${id}/design`, member)).status).toBe(404);
+    }
+  });
+
   it('returns only public preview inputs to members, preserving the owner config', async () => {
     const visible = await call('GET', '/api/config', member);
     expect(visible.status).toBe(200);

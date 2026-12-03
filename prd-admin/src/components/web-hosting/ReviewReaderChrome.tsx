@@ -68,13 +68,6 @@ export function ReviewReaderTabs({ discussion, count, documentId, discussionId, 
   </div>{trailing}{count > 0 && <span id={`${discussionId}-count`} className="sr-only">{count} 条评论</span>}</div>;
 }
 
-export function ReviewUnavailableNotice() {
-  return <div className="review-annotation-unavailable" role="note">
-    <MessageCircle size={15} />
-    <span><strong>这个页面不能加载批注脚本</strong>，可以在讨论栏写整页评论。</span>
-  </div>;
-}
-
 export type ReviewHistoryHintValue = { id: string; label: string; count: number };
 
 export function ReviewHistoryHint({ value, onOpen, menu = false }: { value: ReviewHistoryHintValue; onOpen: (id: string) => void; menu?: boolean }) {

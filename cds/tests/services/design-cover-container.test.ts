@@ -109,13 +109,14 @@ describe('isolated installed design acceptance', () => {
     };
     const pair = { fixtureDigest: 'c'.repeat(64), reference: thumbnail.toString('base64'),
       implementation: thumbnail.toString('base64'), checks: {}, rules: {} };
+    let layoutIssues: unknown = [];
     const requests: Array<{ commit: string; buildDigest: string; prototype: string }> = [];
     shell.addResponsePattern(/^docker create /, () => ({ stdout: id, stderr: '', exitCode: 0 }));
     shell.addResponse('docker rm -f ' + id, { stdout: '', stderr: '', exitCode: 0 });
     shell.addResponsePattern(/^docker start /, (_match, options) => {
       const request = JSON.parse(options!.stdin!);
       requests.push(request);
-      return { stdout: JSON.stringify({ ok: true, result: pair }), stderr: '', exitCode: 0 };
+      return { stdout: JSON.stringify({ ok: true, result: { ...pair, layoutIssues } }), stderr: '', exitCode: 0 };
     });
     try {
       await mkdir(path.join(root, 'assets'));
@@ -125,6 +126,7 @@ describe('isolated installed design acceptance', () => {
       const capture = createDesignAcceptanceContainer(shell, async () => image, root);
       const result = await capture(captureInput);
       expect(result).toMatchObject({ fixtureDigest: pair.fixtureDigest, reference: thumbnail, implementation: thumbnail });
+      expect(result?.layoutIssues).toEqual([]);
       expect(requests[0]).toMatchObject({ commit, prototype: blueprint.toString('base64'), buildDigest: expect.stringMatching(/^[a-f0-9]{64}$/) });
       expect(requests[0]).toHaveProperty('version', {
         createdAt: version.createdAt, delivery: { files: [{ path: 'src/fixtures.ts' }] },
@@ -132,11 +134,15 @@ describe('isolated installed design acceptance', () => {
       expect(shell.commands[0]).toContain('--network=none --read-only');
       expect(shell.commands[0]).not.toMatch(/--mount|--volume/);
       await writeFile(path.join(root, '.web-input-sha'), 'source-mode-build-stamp');
-      await capture(captureInput);
+      layoutIssues = ['1 个可见控件文字被裁切'];
+      expect((await capture(captureInput))?.layoutIssues).toEqual(layoutIssues);
       expect(requests[1].buildDigest).toEqual(requests[0].buildDigest);
       await writeFile(path.join(root, 'assets', 'app.js'), 'draft example two');
-      await capture(captureInput);
+      layoutIssues = undefined;
+      expect(await capture(captureInput)).not.toHaveProperty('layoutIssues');
       expect(requests[2].buildDigest).not.toEqual(requests[0].buildDigest);
+      layoutIssues = [false];
+      expect(await capture(captureInput)).not.toHaveProperty('layoutIssues');
     } finally {
       await rm(root, { force: true, recursive: true });
     }

@@ -73,6 +73,13 @@ internal static class QuickCreationDuration
         return new QuickCreationWorkEstimate(range[1] * 60, "按成片目标和生成阶段估算，暂无历史用时");
     }
 
+    internal static int[] EstimateRemainingWorkMinutes(int? targetSeconds)
+    {
+        var estimate = Estimate(0, targetSeconds);
+        return [Math.Max(1, estimate.GenerateMin[0] - estimate.TrialMin[0]),
+            Math.Max(1, estimate.GenerateMin[1] - estimate.TrialMin[1])];
+    }
+
     internal static QuickCreationDurationEstimate Estimate(long characters, int? selection)
     {
         int? full = characters > 0 ? SpokenSeconds(characters) : null;

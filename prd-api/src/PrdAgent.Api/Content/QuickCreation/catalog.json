@@ -85,6 +85,7 @@
   "items": [
     {
       "id": "caption-news",
+      "embedsNarrationText": true,
       "name": "字幕新闻",
       "nameEn": "Caption News",
       "categoryId": "01",

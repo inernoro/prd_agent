@@ -1,4 +1,4 @@
-import { ReviewHistoryHint, ReviewReaderTabs, ReviewUnavailableNotice, reviewReaderTint, useReviewReaderWidth, type ReviewHistoryHintValue } from './ReviewReaderChrome';
+import { ReviewHistoryHint, ReviewReaderTabs, reviewReaderTint, useReviewReaderWidth, type ReviewHistoryHintValue } from './ReviewReaderChrome';
 import { ReviewSidebarResizeHandle, useReviewSidebarWidth } from './ReviewSidebarResizeHandle';
 import RelatedDocumentsBar from './RelatedDocumentsBar';
 import { useHostedSiteWindow } from './useHostedSiteWindow';
@@ -12,6 +12,7 @@ import type { HostedSite } from '../../services/real/webPages';
 import { getSite, getSiteAskConfig, setSiteCommentsEnabled } from '../../services/real/webPages';
 import CommentsSection from './CommentsSection';
 import { withAnnotationRuntime } from './useHostedAnnotations';
+import { useHostedPackageReader } from './useHostedPackageReader';
 import { AnnotationModeBar } from './AnnotationModeBar';
 import { useHostedReview } from './useHostedReview';
 import { ReviewBubbleToggle, ReviewToolbarControls } from './ReviewToolbarControls';
@@ -127,6 +128,7 @@ export default function SitePreviewModal({
   // 既不是弹窗多大，也不是视口宽度——768px 断点会把 iPad、横屏手机、平板 WebView
   // 一并算成桌面，它们照样白屏。判据见 supportsNativePdfViewer。
   const previewSource = resolveSitePreviewSource(site, { nativePdfViewer: supportsNativePdfViewer() });
+  const packageReader = useHostedPackageReader(review.historical ? null : site);
   // 直链 iframe 在 Chrome 里存在「只绘制空白」的已知形态，可靠路径是服务端代理取回正文走 srcDoc
   // （分享页 PR #1356 已这么修）。取不回就如实退回直链，见 useSitePreviewHtml。
   // PDF 直连路径不参与：那是交给浏览器原生阅读器的静态资源，没有 HTML 正文可取。
@@ -161,7 +163,8 @@ export default function SitePreviewModal({
   }, [renderMode, srcDoc, currentHtmlSettled, review.historical, currentPreviewFetchable, managedCodeVideo]);
   const useSrcDoc = review.historical || managedCodeVideo ? !!srcDoc : renderMode === 'srcdoc' && currentPreviewFetchable;
   const previewFrameKey = `${review.historical ? review.selected?.id : 'live'}:${useSrcDoc ? 'srcdoc' : 'direct'}`;
-  const previewFrameSrc = historicalLoading || useSrcDoc || managedCodeVideo || (review.historical && !site.siteUrl) ? undefined : previewSource.src;
+  const previewFrameSrc = historicalLoading || useSrcDoc || managedCodeVideo || packageReader.pending || (review.historical && !site.siteUrl)
+    ? undefined : packageReader.url || previewSource.src;
   const previewFrameSrcDoc = !historicalLoading && useSrcDoc && srcDoc ? pdfDownload.decorateHtml(withAnnotationRuntime(srcDoc)) : undefined;
 
   // 地址和历史选择只负责重新选源，加载状态由下方实际 iframe 输入统一管理。
@@ -337,7 +340,6 @@ export default function SitePreviewModal({
           <div id={documentPanelId} role={isMobile ? 'tabpanel' : undefined} aria-labelledby={isMobile ? `${documentPanelId}-tab` : undefined}
             aria-hidden={isMobile && rightPanel !== 'none' ? true : undefined}
             className="review-document-stage flex-1 min-w-0 min-h-0 relative" style={{ background: 'var(--review-b-paper)' }}>
-            {!review.loading && (site.wrappedAssetType === 'pdf' || (annotations.connectionChecked && !annotations.ready)) && <ReviewUnavailableNotice />}
             {/* loading 遮罩只在「还没到慢提示阈值」时盖住——超过阈值就让位给 iframe，
                 因为此时页面大概率已经画出来了，只是 load 事件还没来。 */}
             {!needsPlayerHtml && (historicalLoading || (loading && !slow)) && (
@@ -391,7 +393,7 @@ export default function SitePreviewModal({
               tabIndex={-1}
               onLoad={() => {
                 pdfDownload.notifyFrame();
-                annotations.notifyFrame();
+                if (previewFrameSrc || previewFrameSrcDoc) annotations.notifyFrame();
                 // iframe 成功加载：清 loading 同时清 errored
                 // 修复"超时已置 errored，但站点随后加载成功，错误遮罩却一直盖住"（Cursor medium）
                 setLoading(false);

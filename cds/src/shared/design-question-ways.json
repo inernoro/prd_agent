@@ -1,0 +1,62 @@
+[
+  {
+    "id": "smoke", "name": "冒烟", "on": "default", "version": 1, "owner": "CDS",
+    "ask": "打不打得开", "what": "最基本的还在不在：页面能打开，接口能返回。每次部署后最先答。",
+    "how": ["列出最要紧的页面和接口", "逐个打开", "看主要内容出没出来"],
+    "pass": "普通浏览器 3 秒、隔离环境 6 秒内打开，主要内容出现且页面没有报错。", "who": "机器答，机器判",
+    "make": "稿件里的主要画面，加上它用到的接口", "types": ["equal", "number"],
+    "standard": "普通浏览器 3 秒，隔离环境 6 秒",
+    "skills": {"ask": ["smoke-test"], "answer": ["stable-smoke"]}
+  },
+  {
+    "id": "compare", "name": "对照图", "on": "default", "version": 1, "owner": "CDS",
+    "ask": "和设计稿长得一样吗", "what": "真实页面和设计稿，同一屏、同样大小、同样深浅色，各拍一张来比。",
+    "how": ["用同一份演示数据打开真实页面", "桌面、手机、浅色、深色各拍一张", "和对照的图叠起来比"],
+    "pass": "先检查布局和可读性，发现缺陷就判没通过。声明的探针或场景通过，且像素差不超过 1% 时自动通过。只靠图证，或像素差超过 1% 时，由独立评审看图并写明理由。", "who": "机器取证。图证待独立评审时由人看",
+    "make": "每一屏的每一种显示各一题，自动生成", "types": ["image"],
+    "standard": "不同的地方不超过画面的 1%",
+    "skills": {"ask": [], "answer": ["design-replication"]}
+  },
+  {
+    "id": "regress", "name": "历史易错", "on": "default", "version": 1, "owner": "CDS",
+    "ask": "以前坏过的又坏了没有", "what": "缺陷、工单、反馈里出现过的问题，每一版都再考一次。",
+    "how": ["把出过的问题记下来，写清当时怎么出的错", "按当时的办法再做一次", "看有没有再出错"],
+    "pass": "按当时的办法再做一次，没有再出错，截图为证。", "who": "机器答，机器判",
+    "make": "缺陷、工单、反馈里出现过的问题；也能自己加", "types": ["equal", "number"],
+    "skills": {"ask": [], "answer": ["create-visual-test-to-kb"]}
+  },
+  {
+    "id": "human", "name": "人工", "on": "needed", "version": 1, "owner": "CDS",
+    "ask": "只能靠人判断的", "what": "机器判断不了的要求，由人看着真实页面来定。",
+    "how": ["机器照着操作走到那一步，拍下来，圈出要看的地方", "人看图，对照预期", "写一句看到了什么，点「通过」或「没通过」"],
+    "pass": "能评审的人看过，写了一句，点了「通过」。", "who": "机器答，人来判",
+    "make": "稿件里标了「人工」的要求，自动生成", "types": ["review"],
+    "skills": {"ask": ["acceptance-checklist"], "answer": ["create-visual-test-to-kb"]}
+  },
+  {
+    "id": "flow", "name": "流程", "on": "add", "version": 1, "owner": "CDS",
+    "ask": "一件事能不能从头做完", "what": "像真的用户一样，一步一步把一件事做完。",
+    "how": ["写清谁、要做完什么事", "一步一步点下去", "每一步都看结果对不对"],
+    "pass": "每一步看到的都和预期一样，截图为证。有一步不一样就是没通过，后面的先不做。", "who": "智能体走第一遍，以后机器重放；机器判",
+    "make": "从需求里写出最要紧的几件事；也能自己加", "types": ["equal"],
+    "skills": {"ask": ["acceptance-scenario-orchestrator"], "answer": ["create-visual-test-to-kb"]}
+  },
+  {
+    "id": "visual", "name": "视觉", "on": "add", "version": 1, "owner": "CDS",
+    "ask": "有没有排版毛病", "what": "不看设计稿也能看出来的毛病：没对齐、字被截断、左右能拖动、深色看不清。",
+    "how": ["在真实页面上量按钮和文字的位置", "浅色查排版，深色只查看不看得清", "手机再单独查一遍"],
+    "pass": "量出来的数在范围内，并附这一屏的截图。", "who": "机器答，机器判",
+    "make": "每一屏九条检查，自动生成", "types": ["number"],
+    "standard": "对齐误差不超过 1px，对比度不低于 4.5",
+    "skills": {"ask": [], "answer": ["create-visual-test-to-kb"]}
+  },
+  {
+    "id": "mece", "name": "MECE 覆盖", "on": "add", "version": 1, "owner": "CDS",
+    "ask": "该考的有没有漏", "what": "把可能出的问题按六个方面列全，看每个问题有没有题管着。",
+    "how": ["六个方面各想一遍：这里会出什么问题", "给每个问题找到管它的题", "找不到，就加一题"],
+    "pass": "这个问题至少有一道题管着。", "who": "机器自动核对",
+    "make": "按六个方面把问题列全，一个问题一条路径", "types": ["number"],
+    "standard": "每个问题至少 1 题",
+    "skills": {"ask": ["risk-matrix", "acceptance-test-design"], "answer": []}
+  }
+]

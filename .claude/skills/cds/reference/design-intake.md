@@ -494,3 +494,48 @@ node <技能根>/cds/scripts/design/watch.mjs check --design <稿件> --side <de
 稿件未指定框架时沿用原稿框架；新稿依次查模块和系统的默认框架，使用 `intake.frameworks[].adoptedVersion` 对应的可用版本并在发布时锁定。设计方先读该版框架的范围、示意稿和源码，属于模块的局部差异写在已有稿件反馈或接入需求线程。
 
 首稿可以先用 `cdscli design brief-claim <接入标识> --expected-version <计划版号>` 认领，也可调用 MCP 的 `brief.claim`。接入清单回读实际出稿人，写作权限沿用现有项目授权。原出稿人和项目管理者可在未发布首稿时用 `design brief-release` 或 `brief.release` 交回。需要澄清的事项继续回复同一个需求线程。
+
+## 验收题目
+
+发布新稿后回读默认方式和题数。冒烟、对照图和历史易错默认启用。有明确人工要求时自动加入人工。项目成员可以随后追加方式。实施轮次锁住题目、方式版本、稿件版本和已部署提交。
+
+- 在当前目标发起轮次用 `cdscli design accept <稿件> --version <版本> --scope changed --installed`。PR 预览用 `--pr <编号>`。完整重做用 `--scope all`。回读 `cdscli design result <稿件> --run <运行>` 得到 `taskId`，再读 `cdscli acceptance get <任务>`。MCP 用 `cds_design_acceptance` 的 `acceptance.start` 和 `cds_design_read` 的 `{view:"run",task:true}`。
+- 用 `cdscli design answer <稿件> --run <运行>` 请求程序重放，重复的 `--item <题号>` 可限定范围。等待 `task.replay.finishedAt`，再回读逐项结果。原型进入失败、运行提交已变、缺实际截图等情形按反馈归属登记。程序产出的结论来自本轮锁定阈值和测量。
+- 智能体先用 `cdscli acceptance claim <任务>`。对每个断言记录观测值、证据和本轮提交，用 `cdscli acceptance result <任务> --case '<方式/题号>' --file <证据.json>` 提交，再用 `complete` 或 `release`。证据文件只含 `submissionId` 和 `evidence`。证据项含 `assertionId`、`kind`、`caption`、`commit`，按题声明附 `text`、`value` 或截图 `url` 与 `marks`。圈注使用 0 到 1 的 `{x,y,w,h}`。分数由 CDS 计算。人工判题由不同身份提交理由。
+- 用 `design judge`、`design return-question`、`design reask` 和 `design versus` 处理判题、退回、重新答与根据实拍切换对照源。命令需要运行和题号。理由用 `--reason`，切换来源用 `--versus design|last|production`。
+- 对照题先检查布局和可读性。裁切、遮挡或文字对比度不足等缺陷会直接判为没通过。程序用稿件显式声明的通用探针测量，或执行同画面、同主题、关联该规则的交接场景。只有同条件双图、仍需独立确认条款，或像素差超过 1% 时，题目进入等判。独立评审查看两张图和画面要求，写明接受或拒绝的理由。已接受的程序实拍可作为之后同条件的对照。已有图证和判定在对应历史轮次可读。
+- 新轮次冒烟题按实际取证浏览器锁定时限，隔离环境 6 秒，普通浏览器 3 秒。主要内容未加载或实现页面脚本报错时，程序登记失败。页面就绪超时用程序记录，成功进入的画面用当前轮次的程序取证。
+- 用 `design enable-method|disable-method <稿件> --version <实施版> --method <方式>` 设置下一轮。停用加 `--reason`。添加一题用 `design question <稿件> --version <实施版> --method smoke|flow|regress --file <题目.json>`，提供 `title`、`path`、`action` 和 `expected`。已锁题保持原样。
+- 从项目的「设计 → 验收方式」或 MCP `{view:"ways"}` 读方式和题型。项目方式、题型用 `cdscli acceptance publish --file <模板.json>` 登记，可在同模板传 `templateId` 和 `expectedVersion` 续版。模板可含 `designWay`（`id,name,ask,what,how,pass,who,make,types,skills,standard,on`）和 `judgeTypes`（`id,name,skill,evidence,description`）。`evidence` 选择 `equal`、`number` 或 `review`。技能提交结构化实际证据，CDS 依照锁定的预期或范围判题。用例沿用验收中心的 `cases`，每个断言声明 `type`，以及对应的 `expected` 或 `standard.min/max`。维护人由会话身份记入。
+
+在验收方式的「加一题」中可直接选择画面、操作和预期结果，也可复用已有交接场景。通过 CLI 或 MCP 追加时带 `scenarioId` 和关联的 `ruleId`。需要新步骤时带 `screenId`、`ruleId` 和同交接场景格式的 `steps`。文字、值或属性的 `expected` 会作为最后一步实测预期，其他检查使用步骤声明的结果。程序在当版原型试答通过后才保存。实际重放使用同一部署的隔离环境，遇到无法隔离执行的业务写入时保留待答，并返回处理原因。
+
+人工题可以圈注本轮的 CDS 程序实拍，`url` 使用项目内的 `/api/projects/<项目>/design/artifacts/<图证>`。跨版时，CDS 核对题目、框架和同条件新图。前一轮有独立判题且原圈注对应同一张程序图，才沿用判定并引用本轮实拍。真机等独立证据继续按题目要求提供。
+
+MECE 风险可以通过 `ruleIds` 关联稿件验收项，或通过 `covers` 关联题号。程序核对本轮锁定的题目。尚无覆盖时用 `covers: []` 明确标记，验收中会显示缺口。
+
+## 反馈处理步骤
+
+`design inbox` 带回轮到当前身份的反馈及步骤编号。有步骤编号的条目先用 `design turn-start <稿件> --feedback-id <反馈> --turn <步骤>` 开始，接手时附一句 `--body`。处理后用 `design turn-finish`，附同一步骤编号、`--action` 和一句 `--body`。交付和复验附运行、画面和视口主题。退回或改交给出未满足的验收项 `--rule`。在原步原样重试时复用请求编号。项目确认人可以用 `design turn-assign` 给旧反馈补上交接人。
+
+## 控制权：谁在做，收到没有
+
+一份稿件同一时间只有一个人拿着控制权。交出之后，对方点了收到才算开始；没收到之前，CDS 一直显示「等对方收到」。状态由 CDS 计算，智能体不自己填。
+
+| 动作 | 命令 |
+|---|---|
+| 看现在在谁手上、停没停、到哪一步了 | `cdscli design control [稿件]` |
+| 收到，开始做 | `cdscli design control-accept <稿件>`。做什么默认用对方交代的，预计默认 2 小时（人 2 天），要改用 `--doing "改记录页" --expect 3h`。对应一条反馈时加 `--feedback-id`，会同时开始处理它 |
+| 续上（长任务每完成一步） | `cdscli design control-beat <稿件>` |
+| 时间不够，再要 1 小时 | `cdscli design control-extend <稿件>` |
+| 交给下一个人 | `cdscli design control-give <稿件> --to <接手人编号> --note "请复验"`，编号从 `design feedback-assignees` 回读 |
+| 做完，不再交出 | `cdscli design control-finish <稿件>`，可加 `--note "记录页改完"` |
+| 收回 | `cdscli design control-reclaim <稿件> --note "原因" [--to <改交给谁>]` |
+
+- 预计用时已过，而且 45 分钟没有续上也没有任何写入，显示「可能停了」。只读查询不算动静。
+- 拿着控制权的一方之外，其他智能体不能发布或修改这份稿件。读取和反馈往来不受影响，项目成员不受影响。从来没有人交接过的稿件照旧。
+- 交出的人和项目负责人可以收回，要写原因，默认先回到自己手上。交出的是智能体时，只能撤回对方还没收到的，或收回已经停了的；对方正在做时由交出的人或项目负责人收回。
+- 「交给谁」优先显示项目成员与近 14 天成功写入或报到的设计、实现智能体。其他有效接手人放在「更多」。CLI 用 `design feedback-assignees` 回读接手人的编号。交接后以服务端回执和对方的「收到」状态为准。
+- 单份稿件的 `shipping` 给出实施版本、PR、验收、合并和上线。查看 `deployments` 核对 PR 影响的每个应用。CDS 使用自己的主站构建，其他应用使用各自的正式部署证据。所有受影响应用都包含合并提交时才设置 `live.done` 为真。缺少证据时界面显示「没查到」。`mergeState` 为 `unknown` 时等待合并回读。
+- 命令返回控制权已被收回或已换手时，立即停下，不要换编号重试。
+- 会话标识存在工作区 `.cds/design-control.json`，不进版本库。同一把 Key 在另一个工作区不能接着写。

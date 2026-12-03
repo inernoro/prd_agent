@@ -21,8 +21,30 @@ export async function measureDesignPage(page: Page, theme?: DesignTheme) {
       spread(numbers: number[]) {
         return numbers.length ? Math.max(...numbers) - Math.min(...numbers) : 0;
       },
-      columns(element?: Element) {
-        return element ? getComputedStyle(element).gridTemplateColumns.split(' ').length : 0;
+      hasClippedCardText(card: Element) {
+        const nodes = document.createTreeWalker(card, NodeFilter.SHOW_TEXT);
+        const range = document.createRange();
+        for (let node = nodes.nextNode(); node; node = nodes.nextNode()) {
+          const parent = node.parentElement;
+          if (!node.nodeValue?.trim() || !parent || parent.closest('[aria-hidden=true], svg, .sr-only') || !dom.visible(parent)) continue;
+          range.selectNodeContents(node);
+          for (const rect of range.getClientRects()) {
+            let { left, right } = rect;
+            for (let edge: Element | null = parent; edge && card.contains(edge); edge = edge.parentElement) {
+              const style = getComputedStyle(edge);
+              if (style.display === 'inline' || !['clip', 'hidden'].includes(style.overflowX)) continue;
+              const start = edge.getBoundingClientRect().left + edge.clientLeft;
+              const end = start + edge.clientWidth;
+              if (left >= start - 1 && right <= end + 1) continue;
+              if (style.textOverflow !== 'ellipsis') return true;
+              // The title already has its own ellipsis. Test only the part it can display against outer edges.
+              left = Math.max(left, start);
+              right = Math.min(right, end);
+              if (right <= left) break;
+            }
+          }
+        }
+        return false;
       },
       controlRows(group: Element) {
         const controls = Array.from(group.children).flatMap(child => {
@@ -96,123 +118,61 @@ export async function measureDesignPage(page: Page, theme?: DesignTheme) {
     const textControls = Array.from((surface ?? document).querySelectorAll('button, summary, [role=tab]'))
       .filter(element => dom.visible(element) && !element.closest('[aria-hidden=true]'));
     const clippedControls = textControls.filter(element => {
+      if (element.matches('.dw-framework-card, .dw-fw-tile')) return dom.hasClippedCardText(element);
       const label = element.querySelector('span') ?? element;
       const style = getComputedStyle(label);
       return label.clientWidth > 0 && label.scrollWidth > label.clientWidth + 1
         && ['clip', 'hidden'].includes(style.overflowX) && style.textOverflow !== 'ellipsis';
     }).length;
-    const causeCards = Array.from(document.querySelectorAll<HTMLElement>('.dw-ac-cards > li')).filter(dom.visible);
-    const causes = causeCards.map(element => {
-      const title = element.querySelector('strong')?.cloneNode(true) as Element | undefined;
-      title?.querySelectorAll('[aria-hidden=true]').forEach(node => node.remove());
-      return { length: [...(title?.textContent?.trim() ?? '')].length,
-        measurement: /\d+(?:[.,]\d+)?\s*(?:px|ms|rem)\b/i.test(element.innerText) };
-    });
-    const hero = dom.find('.dw-ac-hero');
-    const methods = Array.from(document.querySelectorAll('.dw-ac-mcards > li')).filter(dom.visible);
-    const overview = dom.find('.dw-ac-items:has(> [data-item="verdict"])');
-    const overviewIssues: string[] = overview ? [] : ['缺少验收总览'];
-    if (overview) {
-      const order = ['verdict', 'goals', 'causes', 'trace', 'by-screen', 'methods', 'videos', 'steps'];
-      const sections = Array.from(overview.children).filter(dom.visible).map(element => element.getAttribute('data-item') ?? '')
-        .filter(item => order.includes(item));
-      if (new Set(sections).size !== sections.length || sections.some((item, index) => index > 0
-        && order.indexOf(item) < order.indexOf(sections[index - 1]))) overviewIssues.push('总览区块的顺序或数量不符');
-      if (['verdict', 'trace', 'by-screen', 'methods', 'videos', 'steps'].some(item => !sections.includes(item))) {
-        overviewIssues.push('总览缺少结论、追溯、画面、手段、演示或下一步');
-      }
-      const heroItems = Array.from(hero?.children ?? []).filter(dom.visible);
-      const heroLabels = heroItems.map(element => element.textContent?.trim() ?? '');
-      const totals = ['验收项', '通过', '不通过', '缺证据'].map(label =>
-        heroLabels.flatMap(value => {
-          const number = value.match(new RegExp('^' + label + '\\s+(\\d+)$'))?.[1];
-          return number === undefined ? [] : [Number(number)];
-        }));
-      if (heroLabels.filter(label => ['已签收', '可以签收', '暂不能签收'].includes(label)).length !== 1
-        || totals.some(matches => matches.length !== 1) || totals.slice(1).reduce((sum, [count]) => sum + count, 0) > totals[0][0]) {
-        overviewIssues.push('结论或四项计数不完整，或计数超过验收项总数');
-      }
-      const heroBoxes = heroItems.map(element => element.getBoundingClientRect());
-      if (heroBoxes.length > 1 && Math.max(...heroBoxes.map(box => box.top)) >= Math.min(...heroBoxes.map(box => box.bottom))) {
-        overviewIssues.push('结论计数未显示在同一行');
-      }
-      const goals = Array.from(overview.querySelectorAll('.dw-ac-goals > li')).filter(dom.visible);
-      const goalsPassed = goals.filter(goal => goal.getAttribute('data-state') === 'passed').length;
-      const goalKpis = heroLabels.filter(text => text.startsWith('目标达成'));
-      if (goalKpis.length !== Number(goals.length > 0) || goals.length > 0 && goalKpis[0] !== `目标达成 ${goalsPassed}/${goals.length}`) {
-        overviewIssues.push('目标计数与目标清单不一致');
-      }
-      const invalidGoal = goals.some(goal => {
-        const ruleStates = Array.from(goal.querySelectorAll('.dw-ac-goal-rule')).filter(dom.visible)
-          .map(element => element.getAttribute('data-state'));
-        const expected = !ruleStates.length ? 'elsewhere' : ruleStates.includes('failed') ? 'failed'
-          : ruleStates.every(state => state === 'passed') ? 'passed' : 'missing';
-        return !goal.querySelector('strong')?.textContent?.trim() || !goal.querySelector('small')?.textContent?.trim()
-          || goal.getAttribute('data-state') !== expected || goal.querySelector(':scope > .dw-status')?.getAttribute('data-state') !== expected;
-      });
-      if (invalidGoal) overviewIssues.push('目标缺少完成条件，或目标结论与相应验收项不一致');
-      const types = causeCards.map(element => element.getAttribute('data-cause'));
-      if (types.some(type => !type) || new Set(types).size !== types.length || types.indexOf('preview') > 0) {
-        overviewIssues.push('同类原因未归并，或预览根因未排首位');
-      }
-      const missingImpact = causeCards.some(element => {
-        const count = element.querySelector('.dw-ac-impact > .dw-ac-affected');
-        const effect = element.querySelector('.dw-ac-impact > .dw-ac-consequence');
-        return !count || !dom.visible(count) || !/^\d+ (?:项|图位|个验收手段|条需求)$/.test(count.textContent?.trim() ?? '')
-          || !effect || !dom.visible(effect) || !effect.textContent?.trim();
-      });
-      if (missingImpact) overviewIssues.push('有原因未在卡片上显示影响数量和后果');
-      const missingCauseDetails = causeCards.some(element => {
-        const owner = element.querySelector('.dw-ac-effect > small');
-        const details = element.querySelector<HTMLDetailsElement>('.dw-ac-effect > details');
-        const actions = Array.from(element.querySelectorAll('.dw-ac-cause-act :is(button, a[href])')).filter(dom.visible);
-        return !owner || !dom.visible(owner) || !owner.textContent?.trim() || actions.length !== 1 || !actions[0].textContent?.trim()
-          || !details || details.open || details.querySelector('summary')?.textContent?.trim() !== '看清单';
-      });
-      if (missingCauseDetails) overviewIssues.push('有原因缺少负责人、唯一处理入口或收起的「看清单」');
-      const trace = Array.from(overview.querySelectorAll('.dw-ac-trace [data-stage]')).filter(dom.visible);
-      if (trace.map(element => element.getAttribute('data-stage')).join(',') !== 'need,items,clauses') overviewIssues.push('需求追溯缺少条款、验收项或条款结论');
-      const screenRows = Array.from(overview.querySelectorAll('.dw-ac-byscreen > li')).filter(dom.visible);
-      const problems = screenRows.map(element => element.querySelectorAll('.dw-ac-dots :is([data-status=failed], [data-status=missing])').length);
-      if (screenRows.length > 12 || problems.some((count, index) => index > 0 && count > problems[index - 1])) {
-        overviewIssues.push('画面超过十二个，或未按问题数量排序');
-      }
-      const statuses = methods.map(element => element.getAttribute('data-status'));
-      const inactive = statuses.findIndex(status => status === 'disabled' || status === 'not_applicable');
-      if (inactive >= 0 && statuses.slice(inactive).some(status => status !== 'disabled' && status !== 'not_applicable')) {
-        overviewIssues.push('已启用的验收手段未排在前面');
-      }
-    }
-    const compare = ['对比左侧版本', '对比右侧版本'].map(label =>
-      (dom.find('select[aria-label="' + label + '"]') as HTMLSelectElement | undefined)?.value);
-    const feedback = Array.from(document.querySelectorAll('.dw-dl-items > li[data-item]')).filter(dom.visible)
-      .map(element => element.getAttribute('data-item'));
-    const cards = Array.from(document.querySelectorAll('.dw-card-grid .dw-design-card')).filter(dom.visible);
-    const currentScreen = dom.find('.dw-frame')?.getAttribute('data-screen');
-    const selectedStep = dom.find('.dw-sp-thumbs [aria-current=step]')?.getAttribute('data-screen');
-    const stepNumber = Number(dom.find('[data-sec="flow"] h3 small')?.textContent?.split('/')[0] ?? 0);
+    const expanded = [...document.querySelectorAll('.dc-detail')].filter(dom.visible);
+    const invisibleFields = expanded.flatMap(detail => [...detail.querySelectorAll('textarea, input:not([type=hidden])')]).filter(element => {
+      const style = getComputedStyle(element);
+      return dom.visible(element) && (element.getBoundingClientRect().height < 28
+        || ['none', 'hidden'].includes(style.borderTopStyle) && style.outlineStyle === 'none');
+    }).length;
+    const duplicateProofs = expanded.filter(detail => {
+      const urls = [...detail.querySelectorAll('img[src]')].filter(dom.visible).map(image => image.getAttribute('src'));
+      return new Set(urls).size !== urls.length;
+    }).length;
+    const emptyDetailColumns = expanded.filter(detail => [...detail.children].some(column => {
+      const box = column.getBoundingClientRect();
+      const blocks = [...column.children].filter(dom.visible);
+      return box.height > 130 && blocks.some((block, index) => index > 0
+        && block.getBoundingClientRect().top - blocks[index - 1].getBoundingClientRect().bottom > 88);
+    })).length;
     return {
       layers, tabControls, headerAlignment, width, content,
       vertical: scrolling.length + Number(!modal && document.documentElement.scrollHeight > innerHeight + 1),
-      clippedControls, textControls: textControls.length, height: innerHeight,
+      clippedControls, textControls: textControls.length, height: innerHeight, invisibleFields, duplicateProofs, emptyDetailColumns,
       scrollHeight: Math.max(document.documentElement.scrollHeight, ...scrolling.map(element => element.scrollHeight)),
       raw,
-      frame: dom.read(dom.find('.dw-frame')), title: dom.read(dom.find('.dw-crumb-draft strong,.dw-crumb-title strong')),
-      currentStep: Boolean(currentScreen && selectedStep === currentScreen),
-      stepNumber,
-      causes, hero: Boolean(hero), methods: methods.length, overviewIssues,
-      compare, feedback,
-      columns: dom.columns(dom.find('.dw-card-grid:has(.dw-design-card)')), frameworkColumns: dom.columns(dom.find('.dw-fw-strip > div')),
-      clippedCards: cards.filter(element => element.scrollWidth > element.clientWidth + 1).length,
     };
   });
-  const darkText = theme === 'dark' ? await measureDesignTextContrast(page)
-    .catch(() => ({ measured: 0, low: 0, unknown: 1, media: 0, lowest: null })) : undefined;
-  return { ...layout, ...(darkText ? { darkText } : {}) };
+  const readability = theme ? await measureDesignTextContrast(page, true)
+    .catch(() => ({ measured: 0, low: 0, unknown: 1, media: 0, lowest: null, layout: undefined })) : undefined;
+  return { ...layout, ...(readability ? { readability } : {}), ...(theme === 'dark' && readability ? { darkText: readability } : {}) };
 }
 
-type Observation = Awaited<ReturnType<typeof measureDesignPage>>;
+type Observation = Omit<Awaited<ReturnType<typeof measureDesignPage>>, 'invisibleFields' | 'duplicateProofs' | 'emptyDetailColumns'> & {
+  invisibleFields?: number; duplicateProofs?: number; emptyDetailColumns?: number;
+};
 const verdict = (passed: boolean, evidence: string): DesignVisualCheck => ({ status: passed ? 'passed' : 'failed', evidence });
+
+export function designLayoutIssues(value: Observation, reference: Observation) {
+  const { readability } = value;
+  const headerOffset = value.layers[0] && reference.layers[0] ? Math.abs(value.layers[0][0] - reference.layers[0][0]) : 0;
+  return [
+    headerOffset >= 16 && `页头水平错位 ${Math.round(headerOffset)} 像素`,
+    value.content > value.width && `页面横向溢出 ${value.content - value.width} 像素`,
+    value.clippedControls > 0 && `${value.clippedControls} 个可见控件文字被裁切`,
+    Boolean(value.invisibleFields) && `${value.invisibleFields} 个判题输入框缺少清晰边界或高度不足`,
+    Boolean(value.duplicateProofs) && `${value.duplicateProofs} 处题目重复显示同一张证据图`,
+    Boolean(value.emptyDetailColumns) && `${value.emptyDetailColumns} 处题目详情区出现大段空白`,
+    Boolean(readability?.layout?.obscured) && `${readability!.layout!.obscured} 处文字被其他内容遮挡`,
+    Boolean(readability?.layout?.small) && `${readability!.layout!.small} 处可见文字小于 12 像素`,
+    Boolean(readability?.low) && `${readability!.low} 处可见文字对比度低于 4.5，最低 ${readability!.lowest?.toFixed(2)}`,
+  ].filter((issue): issue is string => Boolean(issue));
+}
 
 function darkContrastCheck(contrast: Observation['darkText'], useDarkCapture: boolean): DesignVisualCheck {
   if (!contrast) return useDarkCapture
@@ -270,56 +230,17 @@ export function compareDesignObservations(expected: Observation, actual: Observa
   };
 }
 
-export function observeDesignRules(rules: DesignRule[], value: Observation) {
-  const results: Record<string, { status: 'passed' | 'failed' | 'unverified'; actual: string }> = {};
-  const put = (id: string, ok: boolean, actual: string) => { results[id] = { status: ok ? 'passed' : 'failed', actual }; };
-  for (const rule of rules) {
-    const { id, screenId } = rule;
-    const head = value.layers[0];
-    if (screenId === 'dsn-preview' && id === 'A-03' && head) {
-      const text = `页头高 ${head[3]} px，同排控件边缘高度差 ${value.headerAlignment ?? '未测得'}，标题${value.title ? '位于' : '未出现在'}面包屑。`;
-      if (head[3] > 48 || !value.title) put(id, false, text);
-      else results[id] = { status: 'unverified', actual: text + '画布工具的相对位置仍待核对。' };
-    } else if (screenId === 'dsn-diff-base' && id === 'A-34') {
-      const text = `画布版本选择测得左 V${value.compare[0] || '未找到'}、右 V${value.compare[1] || '未找到'}，预期左 V2、右 V4。`;
-      if (value.compare[0] !== '2' || value.compare[1] !== '4') put(id, false, text);
-      else results[id] = { status: 'unverified', actual: text + '快捷入口和变化计数仍待核对。' };
-    } else if (screenId === 'dsn-long' && id === 'A-26' && head) {
-      const text = `1280 宽下页头高 ${head[3]} px，面包屑标题宽 ${value.title?.[2] ?? 0} px。`;
-      if (head[3] > 48 || (value.title?.[2] ?? 0) < 160) put(id, false, text);
-      else results[id] = { status: 'unverified', actual: text + '缩放与标题全文仍待核对。' };
-    } else if (screenId === 'dsn-delivery-thread' && id === 'A-39') {
-      const text = `反馈前两项依次为 ${value.feedback.slice(0, 2).join('、') || '未找到'}，预期诉求和完成标准。`;
-      if (value.feedback[0] !== 'ask' || value.feedback[1] !== 'done') put(id, false, text);
-      else results[id] = { status: 'unverified', actual: text + '历史、回复和处理确认仍待核对。' };
-    } else if (screenId === 'design-m' && id === 'A-46') {
-      const row = `稿件 ${value.columns} 列，框架 ${value.frameworkColumns} 列，文档横向溢出 ${value.content - value.width} px，${value.clippedCards} 张稿件卡超宽。`;
-      if (value.columns !== 2 || value.frameworkColumns > 1 || value.content > value.width || value.clippedCards > 0) put(id, false, row);
-      else results[id] = { status: 'unverified', actual: row + '状态和日期的断行仍待核对。' };
-    } else if (screenId === 'dsn-open-m' && id === 'A-72' && value.frame) {
-      const [, , width, height] = value.frame;
-      const startsAtFirst = !rule.expected?.includes('demoIndex') || value.stepNumber === 1;
-      put(id, width < height && height >= 360 && value.currentStep && startsAtFirst,
-        `默认画布 ${width} × ${height} px，演示显示第 ${value.stepNumber} 步，当前画面${value.currentStep ? '已' : '未'}高亮。`);
-    } else if (screenId === 'dsn-accept' && id === 'A-64') {
-      const valid = value.causes.length <= 6 && value.causes.every(cause => cause.length > 0 && cause.length <= 30 && !cause.measurement);
-      const text = `原因卡 ${value.causes.length} 张，验收手段 ${value.methods} 个，${value.hero ? '有' : '缺'}总览结论。`;
-      const issues = [...value.overviewIssues];
-      if (!valid) issues.push('原因卡超出数量或标题长度，或显示了测量原文');
-      if (!value.hero || value.methods !== 8) issues.push('缺少结论或八种验收手段');
-      if (issues.length) put(id, false, text + issues.join('。') + '。');
-      else results[id] = { status: 'unverified', actual: text + '已检查区块和明细的组织。实际操作、目标数据来源及签收行为仍待复验。' };
-    } else if (rule.probe?.type === 'horizontal-overflow') {
+export function observeDesignRules(rules: readonly DesignRule[], value: Pick<Observation, 'width' | 'content'>) {
+  return Object.fromEntries(rules.map(rule => {
+    if (rule.how === 'measure' && rule.probe?.type === 'horizontal-overflow') {
       const fits = value.content <= value.width + (rule.probe.tolerance ?? 0);
-      const text = `文档宽 ${value.width} px，内容宽 ${value.content} px。`;
+      const actual = `文档宽 ${value.width} px，内容宽 ${value.content} px。`;
+      // These published expectations also require internal overflow, outside the document probe.
       if (fits && rule.expected?.includes('overflowCount')) {
-        results[id] = { status: 'unverified', actual: text + '容器溢出与内部布局尚待测量。' };
-      } else put(id, fits, text);
-    } else {
-      results[id] = { status: 'unverified', actual: id === 'A-70'
-        ? '已生成浏览器图证。需在真机 iPhone Safari 运行五次刷新。'
-        : '已生成同条件图证。这条规则尚无完整的程序检查，继续核对验收标准。' };
+        return [rule.id, { status: 'unverified', actual: actual + '容器内布局待核对。' }] as const;
+      }
+      return [rule.id, { status: fits ? 'passed' : 'failed', actual }] as const;
     }
-  }
-  return results;
+    return [rule.id, { status: 'unverified', actual: '已生成同条件图证，按本版声明的验收标准核对。' }] as const;
+  }));
 }

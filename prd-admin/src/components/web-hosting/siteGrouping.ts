@@ -1,4 +1,4 @@
-import type { HostedSite, WebPageGroup } from '@/services/real/webPages';
+import type { HostedSite, HostedSiteTraffic, WebPageGroup } from '@/services/real/webPages';
 import { siteSourceLabel } from './siteFormRegistry';
 
 /**
@@ -31,6 +31,12 @@ export function toDateBucketLabel(iso: string, now = new Date()): string {
   if (dayDiff >= 7 && dayDiff < 30) return '近 30 天';
   if (d.getFullYear() === now.getFullYear()) return `${d.getMonth() + 1} 月`;
   return `${d.getFullYear()} 年 ${d.getMonth() + 1} 月`;
+}
+
+/** 按界面上显示的访问次数从多到少排；没有统计的排最后，次数相同保持原来的顺序 */
+export function orderByVisits(items: HostedSite[], traffic: Record<string, HostedSiteTraffic>): HostedSite[] {
+  const visits = (site: HostedSite) => traffic[site.id]?.all.visits ?? -1;
+  return [...items].sort((a, b) => visits(b) - visits(a));
 }
 
 /** 按分组方式把（已排序的）站点列表切成分节。

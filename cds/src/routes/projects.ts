@@ -90,6 +90,7 @@ import { isAuthenticatedHuman, isHumanSystemOwner, verifiedHumanAccountId, type 
 import { buildAgentKeyCatalog, deriveAgentKeySource, parseRequestedKeyExpiry } from '../services/agent-key-catalog.js';
 import { canHumanAccessProject, isScopedHuman } from '../services/human-project-access.js';
 import { dtsCredentialAllowed } from '../services/dts-access.js';
+import type { AgentActivityStore } from '../services/agent-activity-store.js';
 
 type OnboardingRuntime = NonNullable<Project['onboardingRuntime']>;
 type OnboardingService = NonNullable<Project['onboardingServices']>[number];
@@ -116,6 +117,7 @@ function requestUserId(req: unknown): string | undefined {
 }
 
 export interface ProjectsRouterDeps {
+  workspaceDemoProject?: () => string | undefined;
   stateService: StateService;
   /** Shell for docker network create/inspect/rm. Injectable for tests. */
   shell: IShellExecutor;
@@ -123,6 +125,7 @@ export interface ProjectsRouterDeps {
   config?: CdsConfig;
   /** GitHub App client for project-scoped installation tokens during private-repo clone. */
   githubApp?: GitHubAppClient | null;
+  agentActivity?: Pick<AgentActivityStore, 'recent'>;
   /** Kept for backward compat with P1 callers; ignored. */
   legacyProjectName?: string;
 }
@@ -1841,7 +1844,10 @@ export function createProjectsRouter(deps: ProjectsRouterDeps): Router {
         if (at !== bt) return bt.localeCompare(at);
         return 0;
       });
-      res.json({ projects: summaries, total: summaries.length, canManageProjects: !isScopedHuman(req) });
+      const demoId = deps.workspaceDemoProject?.();
+      const workspaceDemoProjectId = demoId === undefined ? undefined
+        : summaries.some(project => project.id === demoId && !project.mirror) ? demoId : null;
+      res.json({ projects: summaries, total: summaries.length, canManageProjects: !isScopedHuman(req), workspaceDemoProjectId });
     } catch (err) {
       const msg = (err as Error)?.message || String(err);
       // eslint-disable-next-line no-console
@@ -4724,6 +4730,21 @@ export function createProjectsRouter(deps: ProjectsRouterDeps): Router {
         status: e.revokedAt ? 'revoked' : 'active',
       })),
     });
+  });
+
+  router.get('/projects/:id/agent-keys/:keyId/activity', async (req, res) => {
+    const project = stateService.getProject(req.params.id);
+    const key = project && stateService.getAgentKeys(project.id).find(row => row.id === req.params.keyId);
+    if (!project || !key) return res.status(404).json({ error: 'key_not_found', message: '这个项目没有这把 Key' });
+    const mismatch = assertProjectAccess(req as unknown as { cdsProjectKey?: { projectId: string; keyId: string } }, project.id);
+    if (mismatch) return res.status(mismatch.status).json(mismatch.body);
+    try {
+      const items = await deps.agentActivity?.recent(project.id, key.id, 50) ?? [];
+      return res.set('Cache-Control', 'private, no-store').json({ keyId: key.id,
+        items: items.map(({ id, kind, text, object, ok, at, firstAt, count }) => ({ id, kind, text, object, ok, at, firstAt, count })) });
+    } catch {
+      return res.status(503).json({ error: 'activity_unavailable', message: '暂时读不到读写记录，请稍后重试' });
+    }
   });
 
   router.delete('/projects/:id/agent-keys/:keyId', (req, res) => {

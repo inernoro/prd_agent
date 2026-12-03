@@ -362,8 +362,8 @@ export function SiteCard({
           className="site-thumb shrink-0 cursor-pointer"
           data-active={selected || fileDragOver || undefined}
           data-card-aspect={portrait ? 'portrait' : undefined}
-          // 预览按 1280×800 的网页缩放，缩略图跟着同一个比例，任何列宽都不露底、不裁切
-          style={{ aspectRatio: portrait ? '16 / 14.5' : '16 / 10', borderRadius: SPEC.radius }}
+          // 预览按 1280×800 的网页缩放，缩略图跟着同一个比例，任何列宽都不露底；竖版封面在同一高度里完整显示，同排卡片等高
+          style={{ aspectRatio: '16 / 10', borderRadius: SPEC.radius }}
           onClick={onVisit}
         >
           {site.coverImageUrl ? (

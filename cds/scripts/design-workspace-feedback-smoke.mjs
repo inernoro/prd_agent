@@ -23,7 +23,7 @@ const rationale = [
 function draft(id, name, reason) {
   const version = {
     version: 1, title: name, sourceCommit: 'a'.repeat(40), sha256: 'b'.repeat(64),
-    prototypeId: `${id}-prototype`, createdAt: '2026-11-20T02:00:00Z', publisher, screens: [screen],
+    prototypeId: `${id}-prototype`, cover: { id: `${id}-cover`, sha256: 'c'.repeat(64), screenId: screen.id, theme: 'light' }, createdAt: '2026-11-20T02:00:00Z', publisher, screens: [screen],
     rationale: reason, spec: {}, acceptance: [], tags: [], decisionIds: [], resolves: {},
   };
   return { id, projectId, versions: [version], comments: [], runs: [], feedback: [] };
@@ -31,7 +31,7 @@ function draft(id, name, reason) {
 
 async function checkRoute(page) {
   await page.waitForURL(url => url.pathname === '/design' && url.searchParams.get('design') === draftId, { timeout: 2200 });
-  await page.getByRole('heading', { name: title, exact: true, level: 1 }).waitFor();
+  await page.getByRole('navigation', { name: '位置', exact: true }).getByText(title, { exact: true }).waitFor();
   await page.getByLabel('稿件版本', { exact: true }).waitFor();
 }
 
@@ -73,6 +73,12 @@ try {
       user: { ...publisher, name: publisher.label, isSystemOwner: true },
     } });
     if (pathname === boardPath) return route.fulfill({ json: { ...resolveFixture(boardPath), designs: drafts } });
+    if (drafts.some(entry => pathname === `${boardPath}/artifacts/${entry.versions[0].cover.id}`)) {
+      return route.fulfill({
+        contentType: 'image/svg+xml',
+        body: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 100"><rect width="160" height="100" fill="#ddd"/></svg>',
+      });
+    }
     const prototype = drafts.find(entry => pathname === `${boardPath}/artifacts/${entry.versions[0].prototypeId}`);
     if (prototype) return route.fulfill({
       contentType: 'text/html; charset=utf-8',
@@ -93,20 +99,15 @@ try {
   await page.getByRole('link', { name: '设计', exact: true }).click();
   await headline.waitFor();
   await check('coverCenter', async () => {
-    const cover = card.locator('iframe');
-    await card.frameLocator('iframe').locator('h1').filter({ hasText: `实体框架 · ${title}` }).waitFor();
-    const sandbox = await cover.getAttribute('sandbox');
-    assert(sandbox !== null && !sandbox.split(/\s+/).includes('allow-same-origin'), '原型框架仍隔离同源权限');
-    const bounds = await cover.boundingBox();
-    assert(bounds && bounds.width > 40 && bounds.height > 40);
-    await page.mouse.click(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
+    const image = card.locator('.dw-thumb img');
+    await image.evaluate(element => element.decode());
+    assert(await image.isVisible(), '稿件封面为已加载的静态图片');
+    await card.getByRole('link', { name: `打开稿件 ${title}`, exact: true }).click();
     await checkRoute(page);
   });
   await check('cardSurface', async () => {
     await openShelf();
-    const footer = await card.locator('footer').boundingBox();
-    assert(footer && footer.width > 40 && footer.height > 25);
-    await page.mouse.click(footer.x + footer.width - 6, footer.y + footer.height - 6);
+    await card.locator('footer').getByRole('link', { name: title, exact: true }).click();
     await checkRoute(page);
   });
   await check('keyboard', async () => {
@@ -118,7 +119,7 @@ try {
   });
   await check('coverKeyboard', async () => {
     await openShelf();
-    const cover = card.getByRole('button', { name: `打开稿件 ${title}`, exact: true });
+    const cover = card.getByRole('link', { name: `打开稿件 ${title}`, exact: true });
     await cover.waitFor({ timeout: 2200 });
     assert.equal(await cover.evaluate(element => element.tabIndex), 0);
     await cover.focus();
@@ -131,13 +132,18 @@ try {
     await card.getByRole('button', { name: `大屏查看 ${title}`, exact: true }).click();
     const large = page.getByRole('dialog', { name: `${title} · V1`, exact: true });
     await large.waitFor();
+    const frame = large.getByTitle(`${screen.name} · V1`, { exact: true });
+    await frame.waitFor({ state: 'attached' });
+    const sandbox = await frame.getAttribute('sandbox');
+    assert(sandbox !== null && !sandbox.split(/\s+/).includes('allow-same-origin'), '原型框架仍隔离同源权限');
     assert.equal(new URL(page.url()).searchParams.has('design'), false, '大屏操作保留设计库位置');
     await large.getByRole('button', { name: '退出大屏', exact: true }).click();
     await large.waitFor({ state: 'hidden' });
   });
   await check('title', async () => {
-    await openShelf();
-    await headline.click();
+    const link = await headline.getAttribute('href');
+    assert(link);
+    await page.goto(new URL(link, base).href);
     await checkRoute(page);
   });
 
@@ -159,8 +165,8 @@ try {
   }
 
   await check('rationaleMarkdown', async () => {
-    await page.getByRole('navigation', { name: '稿件标签', exact: true }).getByRole('button', { name: '思路', exact: true }).click();
-    await workspace.getByRole('heading', { name: '合成设计理由', exact: true }).waitFor();
+    await page.getByRole('button', { name: '看全部说明', exact: true }).click();
+    await workspace.getByRole('heading', { name: /合成设计理由/ }).waitFor();
     const checks = {
       paragraphs: await workspace.locator('p').filter({ hasText: '来核对段落与强调。' }).count() === 1,
       strong: await workspace.locator('p strong').filter({ hasText: /^合成重点$/ }).count() === 1,
@@ -171,7 +177,7 @@ try {
     return checks;
   });
   await check('rationaleSafety', async () => {
-    await workspace.getByRole('heading', { name: '合成设计理由', exact: true }).waitFor();
+    await workspace.getByRole('heading', { name: /合成设计理由/ }).waitFor();
     assert.equal(await workspace.locator('[data-fixture-untrusted]').count(), 0, '原始 HTML 不生成可执行节点');
     assert.equal(await workspace.locator('img[src*="rationale-fixture.invalid"]').count(), 0, 'Markdown 不加载远程图片');
     assert.equal(await workspace.locator('a[href^="data:"]').count(), 0, '不支持的协议不生成可用链接');

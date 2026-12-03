@@ -801,7 +801,7 @@ public sealed class OpenDesignServiceArtifactExecutor : IDesignArtifactExecutor,
                         ? new JsonObject { ["scene"] = revision.Scene, ["scenes"] = revision.SceneCount, ["text"] = revision.Text } : null,
                     ["includeOpenDesignPrompt"] = run.QuickCreation?.FilmComparison == "charter-default",
                     ["browserFilm"] = run.QuickCreation is { BrowserFilm: true, TargetDurationSec: { } target, PlannedScenes: { } scenes } quick
-                        ? new JsonObject { ["target"] = target, ["scenes"] = scenes, ["trial"] = quick.Trial, ["aspect"] = quick.Aspect, ["defaultCaptions"] = quick.TemplateId != "caption-news" } : null }
+                        ? new JsonObject { ["target"] = target, ["scenes"] = scenes, ["trial"] = quick.Trial, ["aspect"] = quick.Aspect, ["defaultCaptions"] = QuickCreationCatalog.ShowCaptionsByDefault(quick.TemplateId) } : null }
                 : JsonNode.Parse(DesignArtifactPromptBuilder.BuildRemoteEnvelope(run)),
         };
 

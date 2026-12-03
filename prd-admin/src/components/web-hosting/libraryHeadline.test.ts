@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { buildLibraryHeadline, countRecent } from './libraryHeadline';
-import { availableGroupModes, buildSiteGroups, normalizeGroupMode, toDateBucketLabel } from './siteGrouping';
-import type { HostedSite, WebPageGroup } from '@/services/real/webPages';
+import { availableGroupModes, buildSiteGroups, normalizeGroupMode, orderByVisits, toDateBucketLabel } from './siteGrouping';
+import type { HostedSite, HostedSiteTraffic, WebPageGroup } from '@/services/real/webPages';
 
 const site = (o: Partial<HostedSite> & { id: string }): HostedSite => ({
   title: o.id, description: '', sourceType: 'upload', cosPrefix: '', entryFile: 'index.html',
@@ -24,12 +24,17 @@ describe('主控台结论行', () => {
 
   it('分页没取完就不报新增数 —— 200 条里数出来的不能当 1,208 条的结论', () => {
     const v = buildLibraryHeadline({ ...base, total: 1208, loaded: 200, shown: 200, recentCount: 9 });
-    expect(v.stats).toBe('1,208 个站点');
+    expect(v.stats).toBe('1,208 个站点 · 只显示前 200 个，其余请搜索');
     expect(v.stats).not.toContain('新增');
   });
 
   it('筛选之后单列一段实际条数', () => {
     expect(buildLibraryHeadline({ ...base, shown: 7, filtered: true }).stats).toContain('当前筛出 7 个');
+  });
+
+  it('分页没取完时，筛选结果写清只在前多少个里找', () => {
+    expect(buildLibraryHeadline({ ...base, total: 354, loaded: 200, shown: 5, filtered: true }).stats)
+      .toBe('354 个站点 · 在前 200 个里筛出 5 个');
   });
 
   it('没加筛选就不报「筛出多少」—— 空间自身的条数差不是筛选结果', () => {
@@ -98,5 +103,13 @@ describe('组织方式四档', () => {
     expect(normalizeGroupMode('folder', 'team')).toBe('time');
     expect(normalizeGroupMode('group', 'personal')).toBe('time');
     expect(normalizeGroupMode('source', 'team')).toBe('source');
+  });
+});
+
+describe('按访问次数排序', () => {
+  it('按显示的访问次数排，不看旧的累计浏览数；没有统计的排最后', () => {
+    const visits = (n: number) => ({ all: { visits: n } }) as HostedSiteTraffic;
+    const items = [site({ id: 'a', viewCount: 99 }), site({ id: 'b', viewCount: 1 }), site({ id: 'c', viewCount: 50 }), site({ id: 'd' })];
+    expect(orderByVisits(items, { a: visits(0), b: visits(31), c: visits(15) }).map(s => s.id)).toEqual(['b', 'c', 'a', 'd']);
   });
 });

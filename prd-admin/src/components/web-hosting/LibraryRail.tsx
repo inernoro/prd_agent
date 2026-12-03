@@ -127,7 +127,8 @@ export function LibraryRail({
                 onClick={onClearFilters}
                 className="text-[11px]"
                 style={{ color: 'var(--text-muted)' }}
-                title="清空文件夹 / 标签 / 来源筛选"
+                data-clear-filters
+                title="清空文件夹、标签、来源和公开状态筛选"
               >
                 清空筛选 {filterCount}
               </button>

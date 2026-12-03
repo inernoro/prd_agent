@@ -1,5 +1,6 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
+import { MemoryRouter } from 'react-router-dom';
 import { SiteCard, SiteListItem } from './WebPagesPage';
 import type { HostedSite } from '@/services/real/webPages';
 import { buildCardActionLayers, canDragSiteCard } from '@/components/web-hosting/SiteCard';
@@ -94,6 +95,19 @@ describe('WebPagesPage SiteCard', () => {
       expect(html).not.toContain('API');
       expect(html).toContain('aria-label="更多设置"');
     }
+  });
+
+  it('列表行的视频进度在第二行，不和标题抢位置；视频封面不裁切', () => {
+    const row = renderToStaticMarkup(<MemoryRouter><SiteListItem
+      site={{ ...baseSite, isCodeVideo: true, coverImageUrl: '/cover.webp' }} selected={false} shared={false} caps={ownerCaps}
+      onSelect={vi.fn()} onEdit={vi.fn()} onDelete={vi.fn()} onShare={vi.fn()}
+      onQrCode={vi.fn()} onTogglePublic={vi.fn()}
+      videoJob={{ runId: 'run-1', status: 'trial-ready', linked: false }}
+    /></MemoryRouter>);
+    const [titleLine, metaLine] = row.split('class="site-list__meta"');
+    expect(titleLine).not.toContain('试看待确认');
+    expect(metaLine).toContain('试看待确认');
+    expect(titleLine).toContain('site-list__thumb" data-video=""');
   });
 
   it('把高频操作放在常驻层，低频操作留在更多菜单', () => {

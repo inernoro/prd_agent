@@ -8,9 +8,10 @@
  * - 从画面上发起的评论在这里写正文：点「在画面上评论」→ 点画面位置 → 这里出现输入框（不再在画布上弹浮层）。 */
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Bot, Check, ChevronDown, MapPin, MessageSquarePlus, Send, X } from 'lucide-react';
+import { useNowTick } from '@/hooks/useNowTick';
 import type { DesignAuthor, DesignComment, DesignEntry, DesignFeedbackMessage, DesignFeedbackStage, DesignVersion, DesignWorkspace } from '../../../../src/shared/design-workspace';
 import {
-  checkFeedbackLanguage, feedbackActionLabels, feedbackHandover, feedbackMessageLabels, feedbackMessageText,
+  checkFeedbackLanguage, feedbackActionLabels, feedbackClockStatus, feedbackHandover, feedbackMessageLabels, feedbackMessageText,
 } from '../../../../src/shared/design-feedback';
 import type { DesignCommand } from './design-ui';
 import { designPublisherLabel } from './design-ui';
@@ -110,7 +111,7 @@ type Filter = 'all' | 'here' | 'open' | 'closed';
 
 function Who({ who, role }: { who: string; role: DesignMessage['role'] }) {
   return <span className="dw-cv-who" data-role={role === 'person' || role === 'system' ? role : 'agent'}>
-    {role !== 'person' && role !== 'system' && <Bot aria-hidden />}{who}{role !== 'system' && <em>{actorNames[role]}</em>}
+    {role !== 'person' && role !== 'system' && <Bot aria-hidden />}{who}
   </span>;
 }
 
@@ -125,6 +126,7 @@ export function DesignConversation({ entry, version, threads, selected, onSelect
   const [filter, setFilter] = useState<Filter>('all');
   const screenName = (id?: string) => id ? version?.screens.find(row => row.id === id)?.name ?? entry.versions.flatMap(row => row.screens).find(row => row.id === id)?.name : undefined;
   const open = threads.filter(row => row.state !== 'closed'), closed = threads.filter(row => row.state === 'closed');
+  const now = useNowTick(open.some(thread => Boolean(thread.feedback?.turn)), 30_000);
   const here = screenId ? threads.filter(row => row.screenId === screenId) : [];
   const filters: [Filter, string, number][] = [['all', '全部', threads.length], ...(screenId ? [['here', '这一屏', here.length] as [Filter, string, number]] : []),
     ['open', '进行中', open.length], ['closed', '完结', closed.length]];
@@ -144,20 +146,23 @@ export function DesignConversation({ entry, version, threads, selected, onSelect
       : onPin ? '还没有对话。点「在画面上评论」，再点画面上要说的位置。' : '还没有对话。'}</p>}
     {groups.map(group => <div className="dw-cv-group" key={group.name}>
       {groups.length > 1 && <h4>{group.name}<small>{group.rows.length}</small></h4>}
-      <ol className="dw-cv-cards">{group.rows.map(thread => <ThreadCard key={thread.key} entry={entry} thread={thread} screenName={screenName(thread.screenId)}
+      <ol className="dw-cv-cards">{group.rows.map(thread => <ThreadCard key={thread.key} entry={entry} thread={thread} now={now} screenName={screenName(thread.screenId)}
         expanded={thread.key === selected} onToggle={() => onSelect(thread.key === selected ? undefined : thread.key)}
         version={version} command={command} busy={busy} canReply={canReply} canAgree={canAgree?.(thread)} onLocate={onLocate} permissions={permissions} />)}</ol>
     </div>)}
   </section>;
 }
 
-function ThreadCard({ entry, thread, screenName, expanded, onToggle, version, command, busy, canReply, canAgree, onLocate, permissions }: {
+function ThreadCard({ entry, thread, now, screenName, expanded, onToggle, version, command, busy, canReply, canAgree, onLocate, permissions }: {
   entry: DesignEntry; thread: DesignThread; screenName?: string; expanded: boolean; onToggle: () => void;
   version?: DesignVersion; command?: DesignCommand; busy?: boolean; canReply?: boolean; canAgree?: boolean; onLocate?: (thread: DesignThread) => void;
   permissions?: DesignWorkspace['permissions'];
+  now: number;
 }) {
   const facts = threadFacts(entry, thread);
-  const handover = thread.feedback ? handoverOf(thread.feedback) : undefined;
+  const handover = thread.feedback ? handoverOf(thread.feedback, now) : undefined;
+  const activeClock = handover?.clock?.holder ? handover.clock : undefined;
+  const timing = activeClock && <span className="dw-cv-clock" data-stall={activeClock.overdue ? 'bad' : undefined}>{feedbackClockStatus(activeClock)}</span>;
   const card = useRef<HTMLLIElement>(null);
   useEffect(() => { if (expanded) card.current?.scrollIntoView({ block: 'nearest' }); }, [expanded]);
   return <li ref={card} className="dw-cv-card" data-thread={thread.key} data-state={thread.state} data-expanded={expanded || undefined}>
@@ -174,9 +179,10 @@ function ThreadCard({ entry, thread, screenName, expanded, onToggle, version, co
         <Who who={person.who} role={person.role} /></span>)}</dd>
       <dt>约定</dt>
       {facts.agreed ? <dd className="dw-cv-agreed"><span className="dw-cv-when">V{facts.agreedIn} · {facts.agreed.who} · {when(facts.agreed.at)}</span>
-        <span className="dw-cv-text">{plainLine(facts.agreed.body)}</span></dd>
-        : <dd className="dw-cv-pending">{handover ? <>{stageNames[handover.stage]} · 球在 {handover.holder ? designPublisherLabel(handover.holder.label) : '—'}
-          {handover.owed > 0 && ` · 欠 ${handover.owed} 句`}{handover.stall && <b className="dw-cv-stall" data-stall={handover.stall}>{handover.stall === 'bad' ? `停了 ${handover.stalledDays} 天，需要人介入` : `停了 ${handover.stalledDays} 天`}</b>}</>
+        <span className="dw-cv-text">{plainLine(facts.agreed.body)}</span>{timing}</dd>
+        : <dd className="dw-cv-pending">{handover ? <>{stageNames[handover.stage]} · {handover.holder ? '轮到' + designPublisherLabel(handover.holder.label) : '未指定处理人'}
+          {handover.owed > 0 && ` · 欠 ${handover.owed} 句`}{timing}
+          {!activeClock && handover.stall && <b className="dw-cv-stall" data-stall={handover.stall}>{handover.stall === 'bad' ? `停了 ${handover.stalledDays} 天，需要人介入` : `停了 ${handover.stalledDays} 天`}</b>}</>
           : `进行中 · ${facts.waitingOn}`}</dd>}
       <dt>最后一句</dt>
         <dd><span className="dw-cv-when"><Who who={facts.last.who} role={facts.last.role} /> · {when(facts.last.at)}</span>
