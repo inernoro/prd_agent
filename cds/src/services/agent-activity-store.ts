@@ -14,6 +14,8 @@ export type AgentActivityInput = {
   text: string;
   /** 稿件、反馈、分支等编号，例如 DSN-0E5D8912 V38。 */
   object?: string;
+  /** 归到哪份稿件，用来在稿件里列最近读写。 */
+  designId?: string;
   ok: boolean;
 };
 export type AgentActivity = AgentActivityInput & { id: string; at: string; firstAt: string; count: number };
@@ -23,6 +25,8 @@ export interface AgentActivityStore {
   record(input: AgentActivityInput): void;
   /** 某把 Key 最近的读写，新的在前。 */
   recent(projectId: string, keyId: string, limit: number): Promise<AgentActivity[]>;
+  /** 某份稿件最近的读写，新的在前。 */
+  forDesign(projectId: string, designId: string, limit: number): Promise<AgentActivity[]>;
   /** 每个身份最近一次动静（报到或写入），以及最近做了什么：有写入就说写入，轮询不会盖住它。 */
   latest(projectId: string): Promise<Map<string, { activeAt?: string; last: AgentActivity }>>;
   close(): Promise<void>;
@@ -33,7 +37,7 @@ export const agentActivityLimits = { mergeMs: 30 * 60_000, retentionDays: 14, ma
 const clip = (input: AgentActivityInput): AgentActivityInput => ({
   projectId: input.projectId, keyId: input.keyId, kind: input.kind, ok: input.ok, text: input.text.slice(0, 120),
   actor: { id: input.actor.id, label: input.actor.label, ...(input.actor.kind ? { kind: input.actor.kind } : {}) },
-  ...(input.object ? { object: input.object.slice(0, 160) } : {}),
+  ...(input.object ? { object: input.object.slice(0, 160) } : {}), ...(input.designId ? { designId: input.designId.slice(0, 120) } : {}),
 });
 /** 同一把 Key 对同一对象做同一件事，短时间内算一条。 */
 const mergeKey = (input: AgentActivityInput) => JSON.stringify([input.projectId, input.keyId, input.kind, input.text, input.object ?? '', input.ok]);
@@ -54,6 +58,10 @@ export class MemoryAgentActivityStore implements AgentActivityStore {
 
   async recent(projectId: string, keyId: string, limit: number) {
     return this.rows.filter(row => row.projectId === projectId && row.keyId === keyId).slice(-limit).reverse();
+  }
+
+  async forDesign(projectId: string, designId: string, limit: number) {
+    return this.rows.filter(row => row.projectId === projectId && row.designId === designId).slice(-limit).reverse();
   }
 
   async latest(projectId: string) {
@@ -94,6 +102,7 @@ export class MongoAgentActivityStore implements AgentActivityStore {
     await ensureIndexWithReconcile(this.collection, { at: 1 }, { name: 'ttl_at', expireAfterSeconds: agentActivityLimits.retentionDays * 86_400 });
     await ensureIndexWithReconcile(this.collection, { projectId: 1, keyId: 1, at: -1 }, { name: 'key_recent' });
     await ensureIndexWithReconcile(this.collection, { projectId: 1, 'actor.id': 1, at: -1 }, { name: 'actor_recent' });
+    await ensureIndexWithReconcile(this.collection, { projectId: 1, designId: 1, at: -1 }, { name: 'design_recent', partialFilterExpression: { designId: { $type: 'string' } } });
     await ensureIndexWithReconcile(this.collection, { bucket: 1 }, { name: 'merge_bucket', unique: true, partialFilterExpression: { bucket: { $type: 'string' } } });
   }
 
@@ -134,6 +143,10 @@ export class MongoAgentActivityStore implements AgentActivityStore {
 
   async recent(projectId: string, keyId: string, limit: number) {
     return (await this.collection.find({ projectId, keyId }).sort({ at: -1 }).limit(limit).toArray()).map(MongoAgentActivityStore.view);
+  }
+
+  async forDesign(projectId: string, designId: string, limit: number) {
+    return (await this.collection.find({ projectId, designId }).sort({ at: -1 }).limit(limit).toArray()).map(MongoAgentActivityStore.view);
   }
 
   async latest(projectId: string) {

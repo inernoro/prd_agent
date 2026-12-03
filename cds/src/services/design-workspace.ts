@@ -13,7 +13,7 @@ import type { DesignAuthor, DesignFeedbackAction, DesignFeedbackMessage, DesignF
 import type { PlanningActor, PlanningDesignLink } from '../shared/engineering-planning.js';
 import { adoptedFrameworkVersion, currentDesignRun, designAcceptanceTarget, designDatasetRequired, designDemoImplementationPath, designFeedbackCategories, designImplementationTargetVersion, designMaterialKeys, designProgramEvidenceRequired, designSlots, designVersionGap, designViewports, frameworkInUse, frameworkMaterialCandidates, latestDesignFeedbackAt } from '../shared/design-workspace.js';
 import { designAcceptancePolicy } from '../shared/design-acceptance-standard.mjs';
-import { designControlView, type DesignControlHistory } from '../shared/design-control.js';
+import { designControlView, type DesignActivityRow, type DesignControlHistory, type DesignShipping } from '../shared/design-control.js';
 import { advanceDesignControl, controlSession, designControlNotice, isDesignControlType, requireDesignControl, type DesignControlType } from './design-control.js';
 import type { AgentActivityStore } from './agent-activity-store.js';
 import { latestDesignRecordAt } from '../shared/design-workspace.js';
@@ -129,7 +129,7 @@ const number = (value: unknown, label: string, max = Number.MAX_SAFE_INTEGER): n
   if (typeof value !== 'number' || !Number.isInteger(value) || value < 1 || value > max) return invalidDesign(`请填写有效的${label}`);
   return value;
 };
-const controlActor = (actor: DesignActor) => ({ who: authorIdentity(actor), human: actor.kind === 'human',
+const controlActor = (actor: DesignActor) => ({ who: authorIdentity(actor), human: actor.kind === 'human', steward: actor.kind === 'human' && actor.steward === true,
   ...(actor.controlSession ? { session: controlSession(actor.controlSession) } : {}) });
 const optionalText = (value: unknown, label: string, max: number) => value === undefined ? undefined : planningText(value, label, max);
 const requireProjectRead = (actor: DesignActor) => {
@@ -517,7 +517,10 @@ export class DesignWorkspaceService {
       version: number; pullRequest?: number; commit: string; expected: string; high: boolean }) =>
       Promise<{ id: string; pending: boolean }>;
     publicBaseUrl?: string;
-    activity?: Pick<AgentActivityStore, 'latest'>;
+    activity?: Pick<AgentActivityStore, 'latest' | 'forDesign'>;
+    /** 这些 PR 合并了没有、主站部署的提交包含它们没有。included 为空表示查不到，不是没上线。 */
+    shipping?: (projectId: string, pullRequests: number[], installed?: Preview) => Promise<{
+      installedAt?: string; pullRequests: Map<number, { mergedAt: string; included?: boolean }> }>;
     now?: () => Date;
   } = {}) {}
 
@@ -711,9 +714,10 @@ export class DesignWorkspaceService {
         })),
         runs: expanded ? entry.runs.map(run => expanded.has(run.version) ? run : designRunSummary(run, true)) : entry.runs };
     }));
+    const extras = detail ? { shipping: await this.shippingOf(projectId, entries[0], installed), activity: await this.designActivity(projectId, detail.designId) } : {};
     const designs = structuredClone(visible.map(entry => {
       const run = signoffs.get(entry.id);
-      return { ...entry, control: this.controlOf(state, entry.id, activity), versionGap: designVersionGap(entry.frozen, entry.implementedVersion),
+      return { ...entry, ...extras, control: this.controlOf(state, entry.id, activity), versionGap: designVersionGap(entry.frozen, entry.implementedVersion),
         ...(run === undefined ? {} : { currentSignoffRunId: run?.id ?? null }) };
     }));
     const templates = this.deps.acceptanceTasks?.listTemplates(projectId) ?? [];
@@ -1664,6 +1668,38 @@ export class DesignWorkspaceService {
     return this.deps.activity?.latest(projectId).catch(() => undefined);
   }
 
+  private async designActivity(projectId: string, id: string): Promise<DesignActivityRow[]> {
+    const rows = await this.deps.activity?.forDesign(projectId, id, 20).catch(() => undefined) ?? [];
+    return rows.map(row => ({ at: row.at, by: row.actor, write: row.kind !== 'read', text: row.text, times: row.count, ok: row.ok }));
+  }
+
+  /** 五步都从数据算：实施版本、PR、验收、合并、上线。合并了不等于上线。 */
+  private async shippingOf(projectId: string, entry: DesignEntry, installed?: Preview): Promise<DesignShipping> {
+    const version = designImplementationTargetVersion(entry) ?? undefined;
+    const byVersion = new Map<number, number>();
+    for (const run of entry.runs) if (run.pullRequest) byVersion.set(run.version, run.pullRequest);
+    const numbers = [...new Set([...byVersion.values(), ...(entry.pullRequest ? [entry.pullRequest] : [])])];
+    const facts = numbers.length || installed ? await this.deps.shipping?.(projectId, numbers, installed).catch(() => undefined) : undefined;
+    const merged = (number?: number) => number === undefined ? undefined : facts?.pullRequests.get(number);
+    // 关联的 PR 已经随旧版合并，而这一版还没考过，那它不是这一版的 PR。
+    const stale = entry.pullRequest !== undefined && [...byVersion].some(([row, number]) => row !== version && number === entry.pullRequest) && Boolean(merged(entry.pullRequest));
+    const pullRequest = version === undefined ? undefined : byVersion.get(version) ?? (stale ? undefined : entry.pullRequest);
+    const run = version === undefined ? undefined : entry.runs.filter(row => row.version === version).at(-1);
+    const mergedAt = merged(pullRequest)?.mergedAt;
+    if (version !== undefined && pullRequest !== undefined) byVersion.set(version, pullRequest);
+    const landed = [...byVersion].map(([row, number]) => ({ version: row, included: merged(number)?.included, merged: Boolean(merged(number)) }));
+    const onSite = [...landed.filter(row => row.included).map(row => row.version),
+      ...entry.runs.filter(row => row.target === 'installed' && row.commit === installed?.commit && row.signed).map(row => row.version)];
+    const current = onSite.length ? Math.max(...onSite) : undefined;
+    const done = version !== undefined && current !== undefined && current >= version;
+    // 主站查不到，或这一版合并了却比不出包含关系：不下结论。
+    const known = Boolean(installed && facts) && (done || !landed.some(row => row.version === version && row.merged && row.included === undefined));
+    return { ...(version === undefined ? {} : { version }), ...(pullRequest === undefined ? {} : { pullRequest }),
+      acceptance: !run ? 'none' : run.verdict === 'passed' || run.signed ? 'passed' : 'failed',
+      ...(mergedAt ? { merged: { at: mergedAt } } : {}),
+      ...(known ? { live: { done, ...(current === undefined ? {} : { version: current }), ...(facts?.installedAt ? { at: facts.installedAt } : {}) } } : {}) };
+  }
+
   private controlOf(state: WorkspaceState, id: string, activity: Awaited<ReturnType<AgentActivityStore['latest']>> | undefined) {
     const history = state.controls.get(id);
     const holder = history?.current?.holder.id;
@@ -1680,6 +1716,7 @@ export class DesignWorkspaceService {
       items: entries.filter(entry => id !== undefined || state.controls.has(entry.id)).map(entry => ({
         designId: entry.id, title: entry.versions.at(-1)!.title, version: entry.versions.at(-1)!.version,
         mine: state.controls.get(entry.id)?.current?.holder.id === actor.id, ...this.controlOf(state, entry.id, activity) })),
+      ...(id === undefined ? {} : { shipping: await this.shippingOf(projectId, entries[0], await this.deps.resolveInstalled?.(projectId).catch(() => undefined)) }),
       agents: [...activity?.values() ?? []].map(({ last, activeAt }) => ({ actor: last.actor, activeAt,
         last: { at: last.at, kind: last.kind, text: last.text, object: last.object, ok: last.ok } }))
         .sort((a, b) => b.last.at.localeCompare(a.last.at)) };

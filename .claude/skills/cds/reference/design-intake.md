@@ -523,15 +523,17 @@ MECE 风险可以通过 `ruleIds` 关联稿件验收项，或通过 `covers` 关
 
 | 动作 | 命令 |
 |---|---|
-| 看现在在谁手上、停没停 | `cdscli design control [稿件]` |
-| 收到，开始做 | `cdscli design control-accept <稿件> --doing "改记录页" --expect 2h`，对应一条反馈时加 `--feedback-id`，会同时开始处理它 |
+| 看现在在谁手上、停没停、到哪一步了 | `cdscli design control [稿件]` |
+| 收到，开始做 | `cdscli design control-accept <稿件>`。做什么默认用对方交代的，预计默认 2 小时（人 2 天），要改用 `--doing "改记录页" --expect 3h`。对应一条反馈时加 `--feedback-id`，会同时开始处理它 |
 | 续上（长任务每完成一步） | `cdscli design control-beat <稿件>` |
+| 时间不够，再要 1 小时 | `cdscli design control-extend <稿件>` |
 | 交给下一个人 | `cdscli design control-give <稿件> --to <接手人编号> --note "请复验"`，编号从 `design feedback-assignees` 回读 |
-| 做完，不再交出 | `cdscli design control-finish <稿件> --note "记录页改完"` |
+| 做完，不再交出 | `cdscli design control-finish <稿件>`，可加 `--note "记录页改完"` |
 | 收回 | `cdscli design control-reclaim <稿件> --note "原因" [--to <改交给谁>]` |
 
 - 预计用时已过，而且 45 分钟没有续上也没有任何写入，显示「可能停了」。只读查询不算动静。
 - 拿着控制权的一方之外，其他智能体不能发布或修改这份稿件。读取和反馈往来不受影响，项目成员不受影响。从来没有人交接过的稿件照旧。
-- 交出的智能体可以撤回对方还没收到的，或收回已经停了的。对方正在做时，由项目成员收回。
+- 交出的人和项目负责人可以收回，要写原因，默认先回到自己手上。交出的是智能体时，只能撤回对方还没收到的，或收回已经停了的；对方正在做时由交出的人或项目负责人收回。
+- 单份稿件的 `shipping` 给出实施版本、PR、验收、合并和上线。合并了不等于上线：`live.done` 看主站部署的提交是否包含这个 PR，`live.version` 是主站现在的版本。没有 `live` 表示查不到主站，不能说成没上线。
 - 命令返回控制权已被收回或已换手时，立即停下，不要换编号重试。
 - 会话标识存在工作区 `.cds/design-control.json`，不进版本库。同一把 Key 在另一个工作区不能接着写。

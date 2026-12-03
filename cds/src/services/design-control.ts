@@ -4,10 +4,10 @@ import type { DesignAuthor, DesignFeedback } from '../shared/design-workspace.js
 import { designId, designRecord, invalidDesign } from './design-package.js';
 import { planningText, rejectPlanning } from './engineering-planning-input.js';
 
-export const designControlTypes = ['control.give', 'control.accept', 'control.beat', 'control.finish', 'control.reclaim'] as const;
+export const designControlTypes = ['control.give', 'control.accept', 'control.beat', 'control.extend', 'control.finish', 'control.reclaim'] as const;
 export type DesignControlType = typeof designControlTypes[number];
 export const isDesignControlType = (value: unknown): value is DesignControlType => designControlTypes.includes(value as DesignControlType);
-export type DesignControlActor = { who: DesignAuthor; human: boolean; session?: string };
+export type DesignControlActor = { who: DesignAuthor; human: boolean; steward?: boolean; session?: string };
 
 const lost = (message: string): never => rejectPlanning(409, 'design_control_lost', message);
 const held = (message: string): never => rejectPlanning(409, 'design_control_held', message);
@@ -41,7 +41,7 @@ export function requireDesignControl(history: DesignControlHistory | undefined, 
     return;
   }
   const taken = reclaimedFrom(history, actor.who.id);
-  if (taken) return lost(`${taken.by.label}已经收回你的控制权，请停下，不要接着写。${current ? `现在在 ${current.holder.label} 手上` : '要继续，请项目成员重新交给你'}`);
+  if (taken) return lost(`${taken.by.label}已经收回你的控制权，请停下，不要接着写。${current ? `现在在 ${current.holder.label} 手上` : '先去看最新状态'}`);
   if (current) return held(`控制权在 ${current.holder.label} 手上${current.accepted ? '' : '，还没收到'}，等对方交给你再写`);
 }
 
@@ -52,8 +52,9 @@ export function designControlNotice(history: DesignControlHistory | undefined, a
   return taken ? `${taken.by.label}已经收回你的控制权。反馈已提交，稿件不能接着写` : undefined;
 }
 
-const minutes = (value: unknown): number => typeof value === 'number' && Number.isInteger(value) && value >= 5 && value <= designControlLimits.maxExpectMinutes
-  ? value : invalidDesign('请填写预计用时，5 分钟到 24 小时');
+const expectedMinutes = (who: DesignAuthor, value: unknown): number => value === undefined
+  ? who.kind === 'person' ? designControlLimits.personExpectMinutes : designControlLimits.agentExpectMinutes : typeof value === 'number' && Number.isInteger(value) && value >= 5 && value <= designControlLimits.maxExpectMinutes
+  ? value : invalidDesign('预计用时请在 5 分钟到 7 天之间');
 
 export type DesignControlContext = {
   history: DesignControlHistory | undefined; actor: DesignControlActor; now: string; activeAt?: string;
@@ -80,7 +81,7 @@ export async function advanceDesignControl(type: DesignControlType, input: Recor
     const id = designId(value, '反馈编号');
     return (context.feedback.find(row => row.id === id) ?? invalidDesign('这份稿件没有这条反馈')).id;
   };
-  const own = () => {
+  const own = (acceptedOnly = true) => {
     if (!current) {
       const taken = reclaimedFrom(history, who.id);
       return taken ? lost(`${taken.by.label}已经收回你的控制权，请停下`) : conflict('现在没有人拿着控制权，请先回读');
@@ -89,14 +90,15 @@ export async function advanceDesignControl(type: DesignControlType, input: Recor
       requireDesignControl(history, actor);
       return lost('控制权已经换手，请先回读，不要用旧编号接着写');
     }
-    if (!current.accepted) return conflict('先点「收到，开始做」');
+    if (!current.accepted) return acceptedOnly ? conflict('先点「收到，开始做」') : current;
     if (current.session && current.session !== actor.session) return lost('这一手已由你的另一个会话收到，这个会话不能接着写');
     return current;
   };
 
   if (type === 'control.give') {
     designRecord(input, '交出控制权', [...common, 'toId', 'note', 'feedbackId']);
-    if (current) own();
+    // 还没收到也能转手：不该自己做的，不用先装作收到。
+    if (current) own(false);
     else if (expected) conflict('控制权已经结束或被收回，请先回读');
     else requireDesignControl(history, actor);
     const to = await target(input.toId);
@@ -107,7 +109,8 @@ export async function advanceDesignControl(type: DesignControlType, input: Recor
   }
   if (type === 'control.accept') {
     designRecord(input, '收到，开始做', [...common, 'doing', 'expectMinutes', 'feedbackId']);
-    const doing = planningText(input.doing, '在做什么', 80), expectMinutes = minutes(input.expectMinutes);
+    const doing = input.doing === undefined && current ? current.note : planningText(input.doing, '在做什么', 80);
+    const expectMinutes = expectedMinutes(who, input.expectMinutes);
     if (!actor.human && !actor.session) invalidDesign('请用 cdscli design control accept 收到，它会带上会话标识');
     if (current) {
       if (current.holder.id !== who.id) { requireDesignControl(history, actor); return held(`控制权在 ${current.holder.label} 手上`); }
@@ -129,25 +132,35 @@ export async function advanceDesignControl(type: DesignControlType, input: Recor
     own();
     return history!;
   }
+  if (type === 'control.extend') {
+    designRecord(input, '再要 1 小时', common);
+    const row = own(), accepted = row.accepted!;
+    const passed = Math.ceil((Date.parse(now) - Date.parse(accepted.at)) / 60_000);
+    // 已经超时的从现在起算，否则加了一小时仍然是超时。
+    const expectMinutes = Math.max(accepted.expectMinutes, passed) + designControlLimits.extendMinutes;
+    if (expectMinutes > designControlLimits.maxExpectMinutes) return conflict('这一手已经超过 7 天，请交出去或结束，再重新开始');
+    return { ...history!, current: { ...row, accepted: { ...accepted, expectMinutes } } };
+  }
   if (type === 'control.finish') {
     designRecord(input, '结束这一手', [...common, 'note']);
-    const row = own(), note = planningText(input.note, '做完了什么', 80);
+    const row = own(), note = input.note === undefined ? '没有下一步了，结束' : planningText(input.note, '做完了什么', 80);
     return record({ kind: 'finish', controlId: row.id, body: note });
   }
   designRecord(input, '收回控制权', [...common, 'toId', 'note']);
   if (!current) return conflict('现在没有人拿着控制权');
   if (expected !== current.id) return conflict('控制权已经换手，请先回读');
   const note = planningText(input.note, '收回原因', 80);
-  // 项目成员随时可以收回；交出的智能体只能撤回还没收到的，或收回已经停了的。
+  if (current.holder.id === who.id) return invalidDesign('控制权就在你手上，不用收回');
+  if (current.from.id !== who.id && !actor.steward) return rejectPlanning(403, 'design_forbidden', '只有交出的人或项目负责人可以收回');
+  // 真人随时可以收回；交出的智能体只能撤回还没收到的，或收回已经停了的。
   if (!actor.human) {
-    if (current.from.id !== who.id || current.holder.id === who.id) return rejectPlanning(403, 'design_forbidden', '只有交出的人或项目成员可以收回');
     const { state } = designControlView(history, Date.parse(now), context.activeAt);
-    if (state === 'working') return rejectPlanning(403, 'design_forbidden', `${current.holder.label}还在做，没有停。需要中断请让项目成员收回`);
+    if (state === 'working') return rejectPlanning(403, 'design_forbidden', `${current.holder.label}还在做，没有停。需要中断请让项目负责人收回`);
   }
-  const to = input.toId === undefined ? undefined : await target(input.toId);
-  if (to?.id === current.holder.id) return invalidDesign('请改交给别人，或不填接手人只收回');
+  // 不指定接手人就先回到自己手上；要做的事不变，收回原因只进记录。
+  const to = input.toId === undefined || input.toId === who.id ? who : await target(input.toId);
+  if (to.id === current.holder.id) return invalidDesign('请改交给别人，或不填接手人先收回到自己手上');
   const reclaimed = record({ kind: 'reclaim', controlId: current.id, to: current.holder, body: note });
-  if (!to) return reclaimed;
-  const next = await hand(to, note);
-  return { current: next, events: [...reclaimed.events, { kind: 'give' as const, controlId: next.id, at: now, by: who, to, body: note }].slice(-designControlLimits.events) };
+  const next = await hand(to, current.note, current.feedbackId);
+  return { current: next, events: [...reclaimed.events, { kind: 'give' as const, controlId: next.id, at: now, by: who, to, body: current.note }].slice(-designControlLimits.events) };
 }
