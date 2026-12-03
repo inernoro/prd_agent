@@ -29,6 +29,27 @@ public sealed class EmergenceMaterialService(MongoDbContext db, IKnowledgeEntryR
         return material == null ? null : await LoadOneAsync(tree, material, readerId, ct);
     }
 
+    /// <summary>这些材料里，现在还能读的。自己库里的一次查完，别人的库逐篇核对</summary>
+    public async Task<HashSet<string>> ReadableAsync(string readerId, IReadOnlyCollection<string> materialIds, CancellationToken ct)
+    {
+        var readable = materialIds.Where(x => x is EmergenceMaterialKind.SystemId or EmergenceMaterialKind.SeedId).ToHashSet();
+        var stored = await db.EmergenceMaterials.Find(x => materialIds.Contains(x.Id) && x.OwnerId == readerId).ToListAsync(ct);
+        readable.UnionWith(stored.Where(x => x.EntryId == null).Select(x => x.Id));
+        var linked = stored.Where(x => x.EntryId != null).ToLookup(x => x.EntryId!, x => x.Id);
+        var entryIds = linked.Select(x => x.Key).ToList();
+        var entries = await db.DocumentEntries.Find(x => entryIds.Contains(x.Id)).Project(x => new { x.Id, x.StoreId }).ToListAsync(ct);
+        var storeIds = entries.Select(x => x.StoreId).Distinct().ToList();
+        var own = (await db.DocumentStores.Find(x => storeIds.Contains(x.Id) && x.OwnerId == readerId).Project(x => x.Id).ToListAsync(ct)).ToHashSet();
+        var allowed = await Task.WhenAll(entries.Select(async entry =>
+        {
+            if (own.Contains(entry.StoreId)) return entry.Id;
+            try { await reader.ReadEntryAsync(readerId, entry.Id, ct); return entry.Id; }
+            catch (DesignKnowledgeSnapshotException) { return null; }
+        }));
+        readable.UnionWith(allowed.OfType<string>().SelectMany(x => linked[x]));
+        return readable;
+    }
+
     /// <summary>不落库的两种：系统能力，和旧涌现树的种子全文</summary>
     private static IEnumerable<EmergenceMaterial> Virtual(EmergenceTree tree) =>
         AllVirtual(tree).Where(x => x.Kind != EmergenceMaterialKind.System || tree.InjectSystemCapabilities);
@@ -98,5 +119,5 @@ public sealed class EmergenceMaterialService(MongoDbContext db, IKnowledgeEntryR
     public static List<EmergenceRef> Redact(IEnumerable<EmergenceRef> refs, IReadOnlyDictionary<string, LoadedMaterial> loaded) =>
         refs.Select(x => loaded.TryGetValue(x.MaterialId, out var source) && source.State != EmergenceMaterialState.Denied
             ? x
-            : new EmergenceRef { MaterialId = x.MaterialId, Paragraph = x.Paragraph, MaterialTitle = "没有权限的材料" }).ToList();
+            : new EmergenceRef { MaterialId = x.MaterialId, Paragraph = x.Paragraph, MaterialTitle = LoadedMaterial.HiddenTitle }).ToList();
 }

@@ -110,18 +110,26 @@ public class EmergenceController : ControllerBase
         var ids = trees.Select(x => x.Id).ToList();
         var nodes = (await _db.EmergenceNodes.Find(Builders<EmergenceNode>.Filter.In(x => x.TreeId, ids)).SortBy(x => x.CreatedAt).ToListAsync(None)).ToLookup(x => x.TreeId);
         var works = (await _db.EmergenceWorks.Find(Builders<EmergenceWork>.Filter.In(x => x.TreeId, ids)).ToListAsync(None)).ToLookup(x => x.TreeId);
+        // 封面用一句原文。权限收回以后，这里也不能再显示
+        var covers = trees.ToDictionary(x => x.Id, x => nodes[x.Id].ToList() is var own && EmergenceTreeRules.Origin(own)?.Refs.FirstOrDefault() is { } first
+            ? first : EmergenceTreeRules.Roots(nodes[x.Id].ToList()).SelectMany(d => d.Refs).FirstOrDefault());
+        var readable = await _materials.ReadableAsync(userId, covers.Values.OfType<EmergenceRef>().Select(x => x.MaterialId).Distinct().ToList(), None);
+        // 还没有方向的，封面写问过的第一句，或者旧种子的第一句
+        var early = trees.Where(x => EmergenceTreeRules.Roots(nodes[x.Id].ToList()).Count == 0).Select(x => x.Id).ToList();
+        var asked = (await _db.EmergenceMessages.Find(x => early.Contains(x.TreeId) && x.Role == EmergenceMessageRole.User).SortBy(x => x.CreatedAt).ToListAsync(None)).ToLookup(x => x.TreeId, x => x.Text);
+        var seeds = (await _db.EmergenceTrees.Find(x => early.Contains(x.Id)).Project(x => new { x.Id, x.SeedContent }).ToListAsync(None)).ToDictionary(x => x.Id, x => x.SeedContent);
         return Ok(ApiResponse<object>.Ok(new
         {
             items = trees.Select(tree =>
             {
-                var own = nodes[tree.Id].ToList();
-                var roots = EmergenceTreeRules.Roots(own);
-                var origin = EmergenceTreeRules.Origin(own);
+                var roots = EmergenceTreeRules.Roots(nodes[tree.Id].ToList());
+                var cover = covers[tree.Id] is { } quoted && readable.Contains(quoted.MaterialId) ? quoted.Quote : null;
                 return new
                 {
                     tree.Id, tree.Title, tree.Description, tree.NodeCount, tree.IsPublic, tree.CreatedAt, tree.UpdatedAt,
                     directions = roots.Count,
-                    quote = EmergencePrompts.Clip(origin?.Refs.FirstOrDefault()?.Quote ?? roots.FirstOrDefault()?.Refs.FirstOrDefault()?.Quote ?? roots.FirstOrDefault()?.Description ?? string.Empty, 60),
+                    quote = EmergencePrompts.Clip(cover ?? roots.FirstOrDefault()?.Description ?? asked[tree.Id].FirstOrDefault()
+                        ?? EmergenceSources.Split(seeds.GetValueOrDefault(tree.Id)).FirstOrDefault() ?? string.Empty, 60),
                     works = works[tree.Id].Select(x => x.Kind).Distinct(),
                 };
             }),
@@ -173,7 +181,7 @@ public class EmergenceController : ControllerBase
 
     private static object MaterialDto(LoadedMaterial x, IReadOnlyDictionary<string, int> reading) => new
     {
-        x.Material.Id, x.Material.Kind, x.Material.Title, x.Material.StoreId, x.Material.StoreName, x.Material.EntryId,
+        x.Material.Id, x.Material.Kind, x.Title, x.StoreId, x.StoreName, x.EntryId,
         x.State, x.Message,
         paragraphs = x.Paragraphs.Count,
         // 一次读不完时，读到第几段要说出来
@@ -196,9 +204,12 @@ public class EmergenceController : ControllerBase
     public async Task<IActionResult> DeleteTree(string treeId)
     {
         var userId = GetUserId();
-        var result = await _db.EmergenceTrees.DeleteOneAsync(x => x.Id == treeId && x.OwnerId == userId, None);
-        if (result.DeletedCount == 0) return TreeMissing();
-        await _db.EmergenceRuns.UpdateManyAsync(x => x.TreeId == treeId, Builders<EmergenceRun>.Update.Set(x => x.CancelRequested, true), cancellationToken: None);
+        var tree = await _db.EmergenceTrees.Find(x => x.Id == treeId && x.OwnerId == userId).FirstOrDefaultAsync(None);
+        if (tree == null) return TreeMissing();
+        // 正在写的先停下，别写完又落回一棵已经删掉的树
+        if (tree.ActiveRunId != null && await EmergenceRunStore.ReadAsync(_db, tree.ActiveRunId, None) is { } run && EmergenceRunStore.IsActive(run))
+            await EmergenceRunStore.FinishAsync(_db, run, RunStatuses.Cancelled, null);
+        await _db.EmergenceTrees.DeleteOneAsync(x => x.Id == treeId && x.OwnerId == userId, None);
         await _db.EmergenceNodes.DeleteManyAsync(x => x.TreeId == treeId, None);
         await _db.EmergenceMaterials.DeleteManyAsync(x => x.TreeId == treeId, None);
         await _db.EmergenceMessages.DeleteManyAsync(x => x.TreeId == treeId, None);
@@ -320,8 +331,8 @@ public class EmergenceController : ControllerBase
         {
             id = material.Material.Id,
             kind = material.Material.Kind,
-            title = material.State == EmergenceMaterialState.Denied ? "没有权限的材料" : material.Material.Title,
-            storeName = material.Material.StoreName, storeId = material.Material.StoreId, entryId = material.Material.EntryId,
+            title = material.Title,
+            storeName = material.StoreName, storeId = material.StoreId, entryId = material.EntryId,
             state = material.State, message = material.Message,
             paragraphs = material.Paragraphs,
             // 引用里存着当时那一段的指纹，页面据此找到它现在在第几段，或者说明原文改过了
@@ -505,11 +516,10 @@ public class EmergenceController : ControllerBase
     public async Task<IActionResult> CancelRun(string runId)
     {
         var userId = GetUserId();
-        var run = await _db.EmergenceRuns.FindOneAndUpdateAsync(x => x.Id == runId && x.OwnerId == userId,
-            Builders<EmergenceRun>.Update.Set(x => x.CancelRequested, true), cancellationToken: None);
+        var run = await _db.EmergenceRuns.Find(x => x.Id == runId && x.OwnerId == userId).FirstOrDefaultAsync(None);
         if (run == null) return NotFound(ApiResponse<object>.Fail(ErrorCodes.NOT_FOUND, "这次生成已经不在了"));
-        // 还没人领走的，当场停掉
-        if (run.Status == RunStatuses.Queued) await EmergenceRunStore.FinishAsync(_db, run, RunStatuses.Cancelled, null);
+        // 当场收尾。平台会同时收回执行器的写权限，它看到已经停了就退出，不会再落新的
+        if (EmergenceRunStore.IsActive(run)) await EmergenceRunStore.FinishAsync(_db, run, RunStatuses.Cancelled, null);
         return Ok(ApiResponse<object>.Ok(new { cancelled = true }));
     }
 

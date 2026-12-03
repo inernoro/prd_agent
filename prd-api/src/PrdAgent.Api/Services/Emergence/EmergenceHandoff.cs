@@ -69,6 +69,8 @@ public static class EmergenceHandoff
     public static string EntryBody(EmergenceWork work)
     {
         var sb = new StringBuilder();
+        // 知识库拿正文的第一个标题当名字，不写就会叫「依据」
+        sb.Append("# ").AppendLine(work.Title.ReplaceLineEndings(" ").Trim()).AppendLine();
         sb.AppendLine(work.Description.Trim()).AppendLine();
         sb.AppendLine("## 依据").AppendLine();
         if (work.Refs.Count > 0)

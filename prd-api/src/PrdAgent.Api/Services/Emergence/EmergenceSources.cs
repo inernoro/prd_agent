@@ -10,6 +10,14 @@ public sealed record LoadedMaterial(
     EmergenceMaterial Material, IReadOnlyList<string> Paragraphs, string State, string? Message = null)
 {
     public bool Readable => State == EmergenceMaterialState.Ok;
+
+    // 看不到的材料，名字和所在的库也不给看
+    public const string HiddenTitle = "没有权限的材料";
+    private bool Hidden => State == EmergenceMaterialState.Denied;
+    public string Title => Hidden ? HiddenTitle : Material.Title;
+    public string? StoreId => Hidden ? null : Material.StoreId;
+    public string? StoreName => Hidden ? null : Material.StoreName;
+    public string? EntryId => Hidden ? null : Material.EntryId;
 }
 
 public static class EmergenceMaterialState

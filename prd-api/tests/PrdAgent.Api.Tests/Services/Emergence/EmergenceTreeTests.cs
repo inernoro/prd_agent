@@ -108,6 +108,7 @@ public class EmergenceTreeTests
     {
         var work = Work();
         var body = EmergenceHandoff.EntryBody(work);
+        body.ShouldStartWith($"# {work.Title}");
         body.ShouldContain("> 二");
         foreach (var secret in new[] { work.Task, work.Audience, work.Unknown!, "客服问题" }) body.ShouldNotContain(secret);
         EmergenceHandoff.EntryBody(Work(withRefs: false)).ShouldContain("来自方向说明，不是逐段核对过的原文");
@@ -136,7 +137,8 @@ public class EmergenceTreeTests
     public void Quotes_disappear_with_the_permission()
     {
         var refs = new[] { new EmergenceRef { MaterialId = "a", Paragraph = 1, MaterialTitle = "甲", Quote = "原文甲" }, new EmergenceRef { MaterialId = "gone", Paragraph = 1, MaterialTitle = "乙", Quote = "原文乙" } };
-        var denied = new LoadedMaterial(new EmergenceMaterial { Id = "a" }, Array.Empty<string>(), EmergenceMaterialState.Denied);
+        var denied = new LoadedMaterial(new EmergenceMaterial { Id = "a", Title = "甲", StoreName = "内部库", StoreId = "s", EntryId = "e" }, Array.Empty<string>(), EmergenceMaterialState.Denied);
+        (denied.Title, denied.StoreName, denied.StoreId, denied.EntryId).ShouldBe(("没有权限的材料", null, null, null), "看不到正文的，名字和所在的库也不给看");
         EmergenceMaterialService.Redact(refs, new Dictionary<string, LoadedMaterial> { ["a"] = denied })
             .ShouldAllBe(x => x.Quote == "" && x.Hash == "" && x.MaterialTitle == "没有权限的材料");
         EmergenceMaterialService.Redact(refs.Take(1), new Dictionary<string, LoadedMaterial> { ["a"] = denied with { State = EmergenceMaterialState.Empty } })

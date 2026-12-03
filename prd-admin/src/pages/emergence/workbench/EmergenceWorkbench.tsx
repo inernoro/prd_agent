@@ -35,7 +35,7 @@ function Composer({ studio }: { studio: boolean }) {
   const run = runningOf(session), busy = waiting || adding || Boolean(run);
   const own = session.materials.filter(m => m.kind !== 'system');
   const asked = session.messages.filter(m => m.role === 'user').map(m => m.text);
-  const suggestions = own.length && asked.length < 3 ? QUESTIONS.filter(q => !asked.includes(q)) : [];
+  const suggestions = own.length && asked.length < 3 ? QUESTIONS.slice(own.length > 1 ? 0 : 1).filter(q => !asked.includes(q)) : [];
   const partial = halfRead(session);
 
   return (

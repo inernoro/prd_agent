@@ -4,6 +4,7 @@ using MongoDB.Driver;
 using PrdAgent.Core.Interfaces;
 using PrdAgent.Core.LlmGateway;
 using PrdAgent.Core.Models;
+using PrdAgent.Core.Security;
 using PrdAgent.Infrastructure.Database;
 
 namespace PrdAgent.Api.Services.Emergence;
@@ -28,7 +29,6 @@ public sealed class EmergenceRunner(
     {
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(stopping);
         using var watchStop = new CancellationTokenSource();
-        var cancelledByUser = false;
         var watch = WatchAsync();
         var status = RunStatuses.Done;
         string? notice = null;
@@ -36,21 +36,25 @@ public sealed class EmergenceRunner(
         {
             notice = await RunAsync(run, stop.Token);
         }
-        catch (EmergenceRunException ex) { status = RunStatuses.Error; notice = ex.Message; }
-        catch (Exception) when (cancelledByUser) { status = RunStatuses.Cancelled; }
-        catch (Exception) when (stopping.IsCancellationRequested) { status = RunStatuses.Error; notice = EmergenceRunStore.Interrupted; }
         catch (Exception ex)
         {
-            logger.LogError(ex, "[emergence] run failed run={RunId} kind={Kind}", run.Id, run.Kind);
             status = RunStatuses.Error;
-            notice = "这次没有写完，已经落位的都在。可以再点一次。";
+            notice = ex is EmergenceRunException known ? known.Message
+                : stopping.IsCancellationRequested ? EmergenceRunStore.Interrupted
+                : "这次没有写完，已经落位的都在。可以再点一次。";
+            if (ex is not EmergenceRunException && !stop.IsCancellationRequested && await StillMineAsync())
+                logger.LogError(ex, "[emergence] run failed run={RunId} kind={Kind}", run.Id, run.Kind);
         }
         finally
         {
             watchStop.Cancel();
             await watch;
         }
-        await EmergenceRunStore.FinishAsync(db, run, cancelledByUser && status == RunStatuses.Error ? RunStatuses.Cancelled : status, notice);
+        // 用户点了「停下」，收尾已经做过，平台也不再让这里写
+        if (await StillMineAsync()) await EmergenceRunStore.FinishAsync(db, run, status, notice);
+
+        async Task<bool> StillMineAsync() =>
+            await db.EmergenceRuns.Find(x => x.Id == run.Id).FirstOrDefaultAsync(CancellationToken.None) is { } current && EmergenceRunStore.IsActive(current);
 
         async Task WatchAsync()
         {
@@ -59,16 +63,13 @@ public sealed class EmergenceRunner(
                 while (true)
                 {
                     await Task.Delay(800, watchStop.Token);
-                    var now = DateTime.UtcNow;
-                    var current = await db.EmergenceRuns.FindOneAndUpdateAsync(x => x.Id == run.Id,
-                        Builders<EmergenceRun>.Update.Set(x => x.HeartbeatAt, now), cancellationToken: CancellationToken.None);
-                    if (current?.CancelRequested != true) continue;
-                    cancelledByUser = true;
-                    stop.Cancel();
-                    return;
+                    if (!await StillMineAsync()) { stop.Cancel(); return; }
+                    await db.EmergenceRuns.UpdateOneAsync(x => x.Id == run.Id,
+                        Builders<EmergenceRun>.Update.Set(x => x.HeartbeatAt, DateTime.UtcNow), cancellationToken: CancellationToken.None);
                 }
             }
             catch (OperationCanceledException) { }
+            catch (TaskExecutionAdmissionException) { stop.Cancel(); }
             catch (Exception ex) { logger.LogWarning(ex, "[emergence] watch stopped run={RunId}", run.Id); }
         }
     }
@@ -335,6 +336,8 @@ public sealed class EmergenceRunner(
 
     private async Task LandAsync(EmergenceRun run, EmergenceTree tree, EmergenceNode node, List<EmergenceNode> nodes)
     {
+        // 已经停下的不再落新的。平台在这一步核对执行权，停下以后会直接抛出
+        await SetAsync(run, x => x.Set(r => r.DraftTitle, node.Title));
         node.TreeId = tree.Id; node.RunId = run.Id;
         await db.EmergenceNodes.InsertOneAsync(node, cancellationToken: CancellationToken.None);
         nodes.Add(node);

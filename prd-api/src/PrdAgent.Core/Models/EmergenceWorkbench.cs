@@ -119,7 +119,6 @@ public class EmergenceRun : ITaskAuthorizedRun
     // ── 结果 ──
     /// <summary>给用户看的一句话：失败原因和怎么办，或完成但有缺口</summary>
     public string? Notice { get; set; }
-    public bool CancelRequested { get; set; }
 
     [JsonIgnore]
     public string? TaskPermitId { get; set; }
