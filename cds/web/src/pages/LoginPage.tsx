@@ -35,7 +35,7 @@ import {
 import { parseTicketSsoCallback } from '@/lib/ticket-sso-callback';
 import { signInWithPasskey } from '@/lib/passkeys';
 
-import { PreviewAccessFrame, PreviewLabel, WhyPreviewLogin, type PreviewLoginContext } from './PreviewAccessPage';
+import { PreviewAccessFrame, PreviewLabel, WhyPreviewLogin, type PreviewLoginContext } from '@/components/layout/PreviewAccessFrame';
 
 export function redirectTarget(): string {
   if (typeof window === 'undefined') return '/project-list';

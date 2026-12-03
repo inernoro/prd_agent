@@ -1,6 +1,5 @@
 import { DtsSkeleton } from './DtsSkeleton';
 import { CodeReviewsSkeleton } from './CodeReviewsSkeleton';
-import { ContentLoading } from './ContentLoading';
 import { useState } from 'react';
 import { readProjectInventoryPreferences } from '@/lib/projectInventoryPreferences';
 import { FolderGit2, KeyRound, LayoutGrid, List, Plus, Search } from 'lucide-react';
@@ -26,6 +25,9 @@ import { readStatusLocation } from '@/lib/statusHome';
 import { releaseCenterSection } from '@/lib/releaseCenter';
 import { resolveProjectSettingsTab } from '@/lib/settingsSearchIndex';
 import { ReleaseCenterSkeleton } from './ReleaseCenterSkeleton';
+import { DesignWorkspaceSkeleton, EngineeringPlanningSkeleton } from './MenuWorkspaceSkeletons';
+import { PreviewAccessSkeleton } from '@/components/layout/PreviewAccessFrame';
+import { readAccountView } from '@/pages/cds-settings/accountAccess';
 
 /**
  * 页面级加载骨架的 SSOT（2026-09-17）。
@@ -212,16 +214,6 @@ export function ConsoleGenericSkeleton(): JSX.Element {
   );
 }
 
-export function EngineeringPlanningSkeleton(): JSX.Element {
-  return <div className="space-y-4" role="status" aria-label="加载工程规划" aria-busy="true">
-    <div className="cds-loading-skeleton-line h-7 w-32" aria-hidden="true" />
-    <div className="flex gap-3" aria-hidden="true"><div className="cds-loading-skeleton-panel h-12 w-36" /><div className="cds-loading-skeleton-panel h-12 w-32" /></div>
-    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4" aria-hidden="true">
-      {Array.from({ length: 4 }, (_, index) => <ContentLoading key={index} variant="panel" label="加载推进看板" />)}
-    </div>
-  </div>;
-}
-
 /** 路由 → 骨架形状。控制台外壳在 chunk 未到时按它画，和页面自己等数据时画的是同一副。 */
 export function pageSkeletonForPath(pathname: string, capabilities: { canManageProjects?: boolean; canManageSettings?: boolean; monitoringHome?: boolean; search?: string; hash?: string } = {}): JSX.Element {
   const scene = loadingSceneForPath(pathname);
@@ -259,19 +251,21 @@ export function pageSkeletonForPath(pathname: string, capabilities: { canManageP
     case 'dts': return <DtsSkeleton hasProject={Boolean(new URLSearchParams(capabilities.search).get('project'))} />;
     case 'settings': {
       const personal = capabilities.canManageSettings === false;
-      const tab = capabilities.hash?.slice(1) || new URLSearchParams(capabilities.search).get('tab') || undefined;
-      return <SettingsPageSkeleton personal={personal} systemTab={tab} />;
+      const params = new URLSearchParams(capabilities.search);
+      const tab = capabilities.hash?.slice(1) || params.get('tab') || undefined;
+      return <SettingsPageSkeleton personal={personal} systemTab={tab} accountView={readAccountView(params)} />;
     }
     case 'project-settings': return <SettingsPageSkeleton label="加载项目设置" project projectTab={resolveProjectSettingsTab(capabilities.search, capabilities.hash)} />;
     case 'personal-settings': return <PersonalSettingsSkeleton />;
     case 'release-console': return <ReleaseConsoleSkeleton batch={isBatchReleaseMode(new URLSearchParams(capabilities.search))} />;
     case 'rows': return <LoadingBlock />;
     case 'code-reviews': return <CodeReviewsSkeleton detail={new URLSearchParams(capabilities.search).has('task')} />;
-    case 'engineering-planning': return <EngineeringPlanningSkeleton />;
-    case 'design': return <ContentLoading variant="table" label="正在读取设计工作区" />;
-    case 'preview-access': return <main className="grid min-h-screen place-items-center bg-background p-4">
-      <ContentLoading label="正在核对预览访问权限" variant="panel" className="max-w-md" />
-    </main>;
+    case 'engineering-planning': return <EngineeringPlanningSkeleton view={new URLSearchParams(capabilities.search).get('view')} />;
+    case 'design': return <DesignWorkspaceSkeleton search={new URLSearchParams(capabilities.search)} />;
+    case 'preview-access': {
+      const params = new URLSearchParams(capabilities.search);
+      return <PreviewAccessSkeleton accessEntry={Boolean(params.get('client') || params.get('request'))} />;
+    }
     default: return <ConsoleGenericSkeleton />;
   }
 }

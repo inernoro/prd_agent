@@ -1,3 +1,4 @@
+import { AGENT_KEY_ROW_GRID, AgentKeyListSkeleton } from '@/components/skeletons/SettingsCatalogSkeletons';
 /**
  * CDS 系统设置 · Agent Key（2026-11-25，Agent Key 管理一期）。
  *
@@ -21,7 +22,7 @@ import { ConsoleAuthContext } from '@/lib/consoleAuthContext';
 import { Button } from '@/components/ui/button';
 import { ConfirmAction } from '@/components/ui/confirm-action';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
-import { ErrorBlock, LoadingBlock } from '@/pages/cds-settings/components';
+import { ErrorBlock } from '@/pages/cds-settings/components';
 import { apiRequest, ApiError } from '@/lib/api';
 import type { ProjectAgentKeyPermissions } from '../../../../../src/shared/project-agent-key';
 import {
@@ -388,7 +389,7 @@ export function AccessKeysTab({ onToast }: { onToast: (message: string) => void 
         </div>
 
         {projectFilter && keys.some((key) => key.access.scope === 'all') ? <p className="text-sm text-muted-foreground">能访问全部项目的 Key 也能访问 {filterName}，所以一起列出。</p> : null}
-        {state.status === 'loading' || (state.status === 'ok' && !ready) ? <LoadingBlock label="读取 Key 列表" /> : null}
+        {state.status === 'loading' || (state.status === 'ok' && !ready) ? <AgentKeyListSkeleton /> : null}
         {state.status === 'error' ? <ErrorBlock message={state.message} /> : null}
         {ready?.readError ? <p role="alert" className="text-sm text-destructive">读取失败：{ready.readError}。以下为上次读取，不代表当前状态。</p> : null}
         {revokeError ? <p role="alert" className="text-sm text-destructive">{revokeError}</p> : null}
@@ -407,7 +408,7 @@ export function AccessKeysTab({ onToast }: { onToast: (message: string) => void 
 
         {shown.length > 0 ? (
           <div>
-            <div aria-hidden="true" className={`hidden border-b border-[hsl(var(--hairline-strong))] px-2 pb-2 text-xs font-medium text-muted-foreground ${ROW_GRID}`}>
+            <div aria-hidden="true" className={`hidden border-b border-[hsl(var(--hairline-strong))] px-2 pb-2 text-xs font-medium text-muted-foreground ${AGENT_KEY_ROW_GRID}`}>
               <span>Key</span><span>能访问</span><span>最近使用</span><span>有效期</span><span />
             </div>
             {shown.map((key) => {
@@ -459,7 +460,6 @@ export function AccessKeysTab({ onToast }: { onToast: (message: string) => void 
 }
 
 /** 列表的列：表头与每一行共用；< lg 时每行改为两列小卡。 */
-const ROW_GRID = 'lg:grid lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)_6.5rem_8.5rem_7.5rem] lg:gap-x-4';
 
 function Segmented<T extends string>({ label, value, options, onChange, disabled, locked = [] }: {
   label: string; value: T; options: Array<[T, string]>; onChange: (value: T) => void; disabled?: boolean; locked?: string[];
@@ -519,7 +519,7 @@ function KeyRow({ entry, rowId, open, fresh, totalProjects, revokeUnknown, revok
   const small = 'text-xs text-muted-foreground';
   return (
     <article data-agent-key-id={entry.id} className={`border-b border-[hsl(var(--hairline))] ${fresh && usable ? 'bg-primary-soft' : ''}`}>
-      <div className={`relative grid grid-cols-2 items-center gap-x-4 gap-y-2 rounded-md px-2 py-3 text-sm hover:bg-[hsl(var(--surface-sunken))] ${ROW_GRID}`}>
+      <div className={`relative grid grid-cols-2 items-center gap-x-4 gap-y-2 rounded-md px-2 py-3 text-sm hover:bg-[hsl(var(--surface-sunken))] ${AGENT_KEY_ROW_GRID}`}>
         <div className="col-span-2 min-w-0 space-y-1 lg:col-span-1">
           <button type="button" aria-expanded={open} aria-controls={detailsId} onClick={onToggle}
             className={`max-w-full break-words text-left font-medium after:absolute after:inset-0 after:rounded-md focus-visible:outline-none focus-visible:after:outline focus-visible:after:outline-2 focus-visible:after:outline-primary ${usable ? '' : 'text-muted-foreground'}`}>
@@ -563,9 +563,45 @@ function KeyRow({ entry, rowId, open, fresh, totalProjects, revokeUnknown, revok
               签发于 {formatKeyDateTime(entry.createdAt)} · 编号 <span className="font-mono">{entry.id}</span>{usable && entry.expiry !== 'never' ? ` · ${description.expiry}` : ''}
             </p>
           </div>
+          {entry.kind === 'project' && entry.projectId ? <KeyActivity projectId={entry.projectId} keyId={entry.id} /> : null}
         </div>
       ) : null}
     </article>
+  );
+}
+
+type KeyActivityRow = { id: string; kind: 'read' | 'write' | 'beat'; text: string; object?: string; ok: boolean; at: string; count: number };
+
+/** 这把 Key 最近读写了什么。展开时才读，短时间重复读同一个对象只算一条。 */
+function KeyActivity({ projectId, keyId }: { projectId: string; keyId: string }): JSX.Element {
+  const [state, setState] = useState<{ rows?: KeyActivityRow[]; error?: string }>({});
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    let active = true;
+    setState({});
+    apiRequest<{ items: KeyActivityRow[] }>(`/api/projects/${encodeURIComponent(projectId)}/agent-keys/${encodeURIComponent(keyId)}/activity`)
+      .then((data) => { if (active) setState({ rows: data.items }); })
+      .catch((error) => { if (active) setState({ error: error instanceof Error ? error.message : '请稍后重试' }); });
+    return () => { active = false; };
+  }, [projectId, keyId, attempt]);
+  return (
+    <section aria-label="最近读写" className="space-y-1 text-sm lg:col-span-2">
+      <h4 className="text-xs font-semibold text-muted-foreground">最近读写</h4>
+      {state.error ? (
+        <p role="alert" className="text-destructive">读写记录读取失败：{state.error}<Button type="button" variant="ghost" size="sm" className={actionClass} onClick={() => setAttempt((value) => value + 1)}>重试</Button></p>
+      ) : !state.rows ? <p className="text-muted-foreground">正在读取</p>
+        : !state.rows.length ? <p className="text-muted-foreground">最近 14 天没有读写记录。</p> : (
+          <ul className="max-h-72 overflow-y-auto">
+            {state.rows.map((row) => (
+              <li key={row.id} className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 py-1">
+                <time dateTime={row.at} title={formatKeyDateTime(row.at)} className="w-24 shrink-0 text-xs text-muted-foreground">{relativeTime(row.at)}</time>
+                <span className={row.kind === 'read' ? 'text-muted-foreground' : ''}>{row.ok ? '' : '没成功：'}{row.text}{row.count > 1 ? `（${row.count} 次）` : ''}</span>
+                {row.object ? <span className="break-all font-mono text-xs text-muted-foreground">{row.object}</span> : null}
+              </li>
+            ))}
+          </ul>
+        )}
+    </section>
   );
 }
 

@@ -3,7 +3,7 @@
  *
  * 事故复盘发现的机制——
  *   1. CDS 给每个部署版本按 `sha-<40hex>` 打 tag，宿主上一版一份镜像；
- *   2. 版本台账有上限（MAX_DEPLOYMENT_VERSIONS_PER_PROJECT=100），**淘汰记录时不删镜像**；
+ *   2. 版本台账有软上限（MAX_DEPLOYMENT_VERSIONS_PER_PROJECT=100，在用版本可超出），**淘汰记录时不删镜像**；
  *   3. janitor 每小时跑的是 `docker image prune -f`，只清**悬空**镜像——
  *      这些镜像有 tag，永不悬空。
  * 三者叠加 = 镜像单调增长且 CDS 一旦忘掉记录就再也认不出它们。生产宿主实测

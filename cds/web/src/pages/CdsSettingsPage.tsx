@@ -279,8 +279,8 @@ function getInitialTab(): TabValue {
   return 'maintenance';
 }
 
-function SettingsTabFallback({ tab = 'auth' }: { tab?: TabValue }): JSX.Element {
-  return <SystemSettingsContentSkeleton tab={tab} />;
+function SettingsTabFallback({ tab = 'auth', accountView }: { tab?: TabValue; accountView?: AccountView }): JSX.Element {
+  return <SystemSettingsContentSkeleton tab={tab} accountView={accountView} />;
 }
 
 export function settingsTitleForViewer(status: ShellAuthStatus | null): string {
@@ -409,7 +409,7 @@ export function CdsSettingsPage(): JSX.Element {
             <p>登录状态暂时无法确认，请重试。</p>
             <button type="button" className="text-primary underline" onClick={retryViewer}>重新检查登录状态</button>
           </section>
-        ) : viewerPending || !viewerStatus || !authCapabilities ? <SettingsPageSkeleton personal={!!viewerStatus && !canManageSettings} systemTab={activeTab} /> : (
+        ) : viewerPending || !viewerStatus || !authCapabilities ? <SettingsPageSkeleton personal={!!viewerStatus && !canManageSettings} systemTab={activeTab} accountView={accountView} /> : (
         <Tabs
           value={activeTab}
           onValueChange={(value) => setActiveTab(value as TabValue)}
@@ -448,7 +448,7 @@ export function CdsSettingsPage(): JSX.Element {
               <ButtonSizeProvider value="sm">
               <div className="cds-settings-section-body">
               <SettingsLoadingContext.Provider value={true}>
-              <Suspense fallback={<SettingsTabFallback tab={activeTab} />}>
+              <Suspense fallback={<SettingsTabFallback tab={activeTab} accountView={accountView} />}>
                 <TabsContent value="overview">
                   {activeTab === 'overview' ? <OverviewTab /> : null}
                 </TabsContent>

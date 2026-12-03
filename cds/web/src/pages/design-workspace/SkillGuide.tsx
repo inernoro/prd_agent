@@ -192,7 +192,7 @@ export function SkillGuide(props: SkillGuideProps) {
   const Icon = stage.icon;
   const buildAccess = stage.key === 'build';
   const buildSetupQuery = new URLSearchParams({ target: 'existing', project: props.projectId, skills: 'cds-build' });
-  return <div className="dw-skill-guide" data-stage={stage.key}>
+  return <div className="dw-skill-guide" data-stage={stage.key} role="dialog" aria-label="用技能">
     <header><strong>用 /cds 走完整个开发流程</strong><small>在 Claude Code 或接入的智能体里说一句话；每一步做什么、得到什么、怎么算完成都在这里</small></header>
     <ol className="dw-sg-flow" aria-label="开发流程">{lifecycle.map((row, i) => { const RowIcon = row.icon;
       return <li key={row.key} data-state={i < index ? 'past' : i === index ? 'current' : 'next'}>

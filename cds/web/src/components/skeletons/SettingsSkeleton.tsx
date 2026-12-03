@@ -1,6 +1,9 @@
-import { createContext, useEffect, useState } from 'react';
+import { createContext } from 'react';
 import { ProjectGeneralSettingsSkeleton } from './ProjectGeneralSettingsSkeleton';
 import { SettingsMaintenanceSkeleton } from './SettingsMaintenanceSkeleton';
+import { AccountSettingsSkeleton, AgentKeySettingsSkeleton, MyAccountSkeleton } from './SettingsCatalogSkeletons';
+import { LoadingWaitHint } from './ContentLoading';
+import type { AccountView } from '../../pages/cds-settings/accountAccess';
 import '../../pages/cds-settings/settings-directory.css';
 
 /** 设置页签统一等待轮廓；预览区和独立弹窗显式退出此作用域。 */
@@ -27,13 +30,7 @@ export function PersonalSettingsSkeleton(): JSX.Element {
 
 /** 设置内容轮廓；不渲染可交互控件或尚未确认的设置名称。 */
 export function SettingsContentSkeleton({ label = '加载设置内容', auth = false, projectGeneral = false }: { label?: string; auth?: boolean; projectGeneral?: boolean }): JSX.Element {
-  const [slow, setSlow] = useState(false);
-  useEffect(() => {
-    setSlow(false);
-    const timer = window.setTimeout(() => setSlow(true), 6_000);
-    return () => window.clearTimeout(timer);
-  }, [label]);
-  const waitMessage = <p className="h-4 text-xs text-muted-foreground" aria-live="polite">{slow ? '仍在读取…' : null}</p>;
+  const waitMessage = <LoadingWaitHint label={label} />;
   if (projectGeneral) {
     return <div role="status" aria-label={label} aria-busy="true" data-settings-content-skeleton>
       <ProjectGeneralSettingsSkeleton />
@@ -98,15 +95,18 @@ const systemDirectoryGroups = [3, 8, 5, 2, 3, 1];
 const projectDirectoryGroups = [3, 4, 6, 2, 1];
 const personalDirectoryGroups = [1];
 
-export function SystemSettingsContentSkeleton({ tab }: { tab: string }): JSX.Element {
+export function SystemSettingsContentSkeleton({ tab, accountView = 'members' }: { tab: string; accountView?: AccountView }): JSX.Element {
   if (tab === 'maintenance') return <SettingsMaintenanceSkeleton />;
+  if (tab === 'access-keys') return <AgentKeySettingsSkeleton />;
+  if (tab === 'my-account') return <MyAccountSkeleton />;
+  if (tab === 'users' && accountView === 'members') return <AccountSettingsSkeleton />;
   return <SettingsContentSkeleton auth={tab === 'auth'} />;
 }
 
 /** 路由代码与身份能力加载共用设置目录在桌面和窄屏下的布局。 */
 export function SettingsPageSkeleton({
-  label = '加载系统设置', project = false, personal = false, systemTab = 'maintenance', projectTab = 'general',
-}: { label?: string; project?: boolean; personal?: boolean; systemTab?: string; projectTab?: string }): JSX.Element {
+  label = '加载系统设置', project = false, personal = false, systemTab = 'maintenance', projectTab = 'general', accountView,
+}: { label?: string; project?: boolean; personal?: boolean; systemTab?: string; projectTab?: string; accountView?: AccountView }): JSX.Element {
   const groups = project ? projectDirectoryGroups : personal ? personalDirectoryGroups : systemDirectoryGroups;
   return <div className="cds-settings-shell" role="status" aria-label={label} aria-busy="true" data-settings-page-skeleton>
     <div className="cds-settings-layout">
@@ -138,7 +138,7 @@ export function SettingsPageSkeleton({
       <div className="cds-settings-content min-w-0"><div className="cds-settings-section-body">
         {project
           ? <SettingsContentSkeleton projectGeneral={projectTab === 'general'} />
-          : <SystemSettingsContentSkeleton tab={personal ? 'activity' : systemTab} />}
+          : <SystemSettingsContentSkeleton tab={personal && systemTab !== 'my-account' ? 'activity' : systemTab} accountView={accountView} />}
       </div></div>
     </div>
   </div>;
