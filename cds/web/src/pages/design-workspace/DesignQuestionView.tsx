@@ -49,12 +49,17 @@ function QuestionProgress({ counts, total }: { counts: ReturnType<typeof countQu
   </div>;
 }
 
-function QuestionItem({ item, entry, version, way, openCompare, details }: {
+type QuestionUi = { open?: boolean; note?: string; returning?: boolean; switching?: boolean };
+type QuestionEditor = { ui: QuestionUi; update: (patch: QuestionUi) => void };
+type QuestionDetails = (item: DesignQuestion, editor: QuestionEditor) => ReactNode;
+
+function QuestionItem({ item, entry, version, way, openCompare, details, editor }: {
   item: DesignQuestion; entry: DesignEntry; version: DesignVersion; way?: DesignQuestionWay;
   openCompare: (screen: string, slot: string) => void;
-  details?: (item: DesignQuestion) => ReactNode;
+  details?: QuestionDetails;
+  editor: QuestionEditor;
 }) {
-  const [open, setOpen] = useState(false);
+  const open = Boolean(editor.ui.open);
   const result = item.result;
   const response = result?.evidence.find(row => row.kind === 'trace' && row.text);
   const endpoint = item.path && /^(?:GET|POST|PATCH|PUT|DELETE|HEAD) \/\S/.test(item.path) ? item.path : undefined;
@@ -79,8 +84,10 @@ function QuestionItem({ item, entry, version, way, openCompare, details }: {
     ? '先查布局与可读性，发现缺陷就判没通过。布局通过且像素差超过 1% 时，由独立评审查看两张图并写明理由。'
     : way?.pass ?? '把实际结果和预期逐项核对。';
   const actual = item.state !== 'returned' && item.actual !== item.expect ? item.actual : undefined;
+  const failedChecks = result?.assertions.filter(row => row.passed === false && row.actual !== actual
+    && (item.wayId !== 'mece' || row.id !== 'observed')) ?? [];
   return <li className="dc-row" data-check-item={item.id} data-state={item.state}>
-    <button className="dc-row-head" type="button" aria-expanded={open} onClick={() => setOpen(value => !value)}>
+    <button className="dc-row-head" type="button" aria-expanded={open} onClick={() => editor.update({ open: !open })}>
       <QuestionStatus state={item.state} />
       <span className="dc-what"><strong>{item.title}</strong><small>
         {endpoint ? <span>{endpoint}</span> : item.slot ? <span>{slotNames[item.slot]}</span> : null}{' '}
@@ -124,10 +131,9 @@ function QuestionItem({ item, entry, version, way, openCompare, details }: {
           {actual && <><dt>{result?.judgeNote ? '判题理由' : '实际看到'}</dt><dd>{actual}</dd></>}
           <dt>怎么判</dt><dd>{standard}</dd>
         </dl>
-        {item.state === 'failed' && result?.assertions.some(row => row.passed === false && row.actual !== actual) &&
+        {item.state === 'failed' && failedChecks.length > 0 &&
           <ul className="dc-question-steps" aria-label="未通过的检查">
-            {result.assertions.filter(row => row.passed === false && row.actual !== actual)
-              .map(row => <li key={row.id} data-state="failed">{row.actual}</li>)}</ul>}
+            {failedChecks.map(row => <li key={row.id} data-state="failed">{row.actual}</li>)}</ul>}
         {Boolean(result?.events?.some(event => event.note !== returned && event.note !== actual)) &&
           <ol className="dc-question-steps" aria-label="判题和退回记录">
             {result?.events?.filter(event => event.note !== returned && event.note !== actual).map((event, index) =>
@@ -135,7 +141,7 @@ function QuestionItem({ item, entry, version, way, openCompare, details }: {
           </ol>}
         {result?.evidence.filter(row => row.url && row.kind !== 'image').map((row, index) =>
           <a key={index} className="ep-link" href={evidenceUrl(row.url!)} target="_blank" rel="noreferrer">{row.caption}</a>)}
-        {details?.(item)}
+        {details?.(item, editor)}
       </div>
     </div>}
   </li>;
@@ -169,26 +175,26 @@ function RoundProgress({ entry, task, run, items }: {
   </li>)}</ol>;
 }
 
-export function DesignQuestionActions({ item, actorId, canReview, canWrite, allowReask, busy, send }: {
+export function DesignQuestionActions({ item, actorId, canReview, canWrite, allowReask, busy, send, editor }: {
   item: DesignQuestion; actorId?: string; canReview: boolean; canWrite: boolean; busy: boolean;
   allowReask?: boolean;
   send: (command: string, fields: Record<string, unknown>) => Promise<boolean>;
+  editor: QuestionEditor;
 }) {
-  const [note, setNote] = useState('');
-  const [returning, setReturning] = useState(false);
-  const [switching, setSwitching] = useState(false);
+  const { note = '', switching = false } = editor.ui;
+  const returning = Boolean(editor.ui.returning && item.state !== 'returned');
   const canJudge = canReview && item.state === 'judging' && item.result?.submittedBy !== actorId
     && (!item.result?.comparisonReview || item.result.comparisonReview.capturedBy !== actorId);
   const canReask = canWrite && allowReask && item.state === 'returned';
   const perform = async (command: string, fields: Record<string, unknown>) => {
-    if (await send(command, { ...fields, itemId: item.id })) { setNote(''); setReturning(false); setSwitching(false); }
+    if (await send(command, { ...fields, itemId: item.id })) editor.update({ note: '', returning: false, switching: false });
   };
   if (!canWrite && !canJudge) return null;
   return <div className="dc-answer-actions">
     {item.type === 'image' && canWrite && item.state !== 'returned'
       && (item.comparisons?.length || item.comparison === 'last') ? <div className="dc-versus">
       <button type="button" className="ep-link" data-action="versus-change" aria-expanded={switching}
-        onClick={() => setSwitching(open => !open)}>换一个比</button>
+        onClick={() => editor.update({ switching: !switching })}>换一个比</button>
       {switching && <select aria-label="换一个比" value={item.comparison ?? 'design'} disabled={busy}
         onChange={event => void perform('acceptance.versus', { versus: event.target.value })}>
         {(['design', ...new Set([...(item.comparisons ?? []), ...(item.comparison === 'last' ? ['last'] : [])])] as AcceptanceComparison[])
@@ -196,8 +202,10 @@ export function DesignQuestionActions({ item, actorId, canReview, canWrite, allo
       </select>}</div> : null}
     <div className="dc-judge" data-form={canJudge || canReask || returning || undefined}>
       {(canJudge || canReask || returning) && <label>
-        {returning ? '退回原因' : canReask ? '重新答题说明' : '判题理由'}
-        <textarea value={note} rows={2} maxLength={2000} placeholder="写明看到了什么和这样判的原因" onChange={event => setNote(event.target.value)} />
+        {returning ? '退回原因' : canReask ? '题目改了什么' : '判题理由'}
+        <textarea value={note} rows={2} maxLength={2000}
+          placeholder={returning ? '写明哪处题目需要修改' : canReask ? '写明题目改了什么' : '写明看到了什么和这样判的原因'}
+          onChange={event => editor.update({ note: event.target.value })} />
       </label>}
       <div className="dc-act">
       {returning ? <button type="button" className="ep-button" disabled={busy || !note.trim()}
@@ -210,28 +218,30 @@ export function DesignQuestionActions({ item, actorId, canReview, canWrite, allo
             onClick={() => void perform('acceptance.judge', { actual: note.trim(), state: 'passed' })}>{item.result?.comparisonReview ? '接受差异' : '通过'}</button>
         </> : null}
       {canWrite && item.state !== 'returned' && <button type="button" className="ep-link"
-        onClick={() => { setReturning(value => !value); setNote(''); }}>{returning ? '取消' : '题目有问题'}</button>}
+        onClick={() => editor.update({ returning: !returning, note: '' })}>{returning ? '取消' : '题目有问题'}</button>}
       </div>
     </div>
   </div>;
 }
 
-function QuestionGroup({ name, hint, items, limit, entry, version, methods, openCompare, details, onOpenWay }: {
+function QuestionGroup({ name, hint, items, limit, entry, version, methods, openCompare, details, onOpenWay, editorFor }: {
   name: string; hint?: string; items: DesignQuestion[]; limit: number; entry: DesignEntry;
   version: DesignVersion; methods: DesignQuestionWay[]; onOpenWay?: () => void;
-  openCompare: (screen: string, slot: string) => void; details?: (item: DesignQuestion) => ReactNode;
+  openCompare: (screen: string, slot: string) => void; details?: QuestionDetails;
+  editorFor: (id: string) => QuestionEditor;
 }) {
   const [expanded, setExpanded] = useState(false);
   const counts = countQuestions(items);
+  const shown = expanded ? items : items.filter((item, index) => index < limit || editorFor(item.id).ui.open);
   return <section className="dc-group" aria-label={name}><header><h4>{name}{hint && <small>{hint}</small>}</h4>
     <span className="dc-count"><b>{counts.passed}</b>/{items.length} 通过{counts.failed > 0 && <em>{counts.failed} 题没通过</em>}</span>
     <QuestionProgress counts={counts} total={items.length} />{onOpenWay && <button type="button" className="ep-link" data-action="open-kind"
       onClick={onOpenWay}>怎么考的<ChevronRight aria-hidden /></button>}</header>
-    <ul className="dc-list">{items.slice(0, expanded ? undefined : limit).map(item =>
+    <ul className="dc-list">{shown.map(item =>
       <QuestionItem key={item.id} item={item} entry={entry} version={version} way={methods.find(way => way.id === item.wayId)}
-        openCompare={openCompare} details={details} />)}</ul>
-    {items.length > limit && <button type="button" className="ep-link dc-more" aria-expanded={expanded}
-      onClick={() => setExpanded(value => !value)}>{expanded ? '收起' : '再看 ' + (items.length - limit) + ' 题'}<ChevronDown aria-hidden /></button>}
+        openCompare={openCompare} details={details} editor={editorFor(item.id)} />)}</ul>
+    {(expanded && items.length > limit || shown.length < items.length) && <button type="button" className="ep-link dc-more" aria-expanded={expanded}
+      onClick={() => setExpanded(value => !value)}>{expanded ? '收起' : '再看 ' + (items.length - shown.length) + ' 题'}<ChevronDown aria-hidden /></button>}
   </section>;
 }
 
@@ -274,7 +284,7 @@ type Props = {
   verdict?: string;
   actions?: ReactNode;
   targetOptions?: ReactNode;
-  questionDetails?: (item: DesignQuestion) => ReactNode;
+  questionDetails?: QuestionDetails;
   showAdd?: boolean;
   onOpenAdd?: (open: boolean) => void;
   replayable?: number;
@@ -297,6 +307,12 @@ export function DesignQuestionView({ entry, version, run, lockedQuestions, locke
   });
   const [filter, setFilter] = useState<DesignQuestionState | 'all'>('all');
   const [groupBy, setGroupBy] = useState('way');
+  const [questionsUi, setQuestionsUi] = useState<Record<string, QuestionUi>>({});
+  const editorFor = (id: string): QuestionEditor => {
+    const key = [entry.projectId, entry.id, version.version, run?.id ?? 'plan', id].join(':');
+    return { ui: questionsUi[key] ?? {}, update: patch =>
+      setQuestionsUi(former => ({ ...former, [key]: { ...former[key], ...patch } })) };
+  };
   const [localAdd, openLocalAdd] = useState(false);
   const adding = showAdd ?? localAdd;
   const setAdding = onOpenAdd ?? openLocalAdd;
@@ -384,8 +400,8 @@ export function DesignQuestionView({ entry, version, run, lockedQuestions, locke
         <div className="dc-tools">{filterButtons}{onAddQuestion && ['smoke', 'flow', 'regress'].includes(method.id)
           ? <button type="button" className="ep-button ep-button--primary" data-action="test-add" onClick={() => onAddQuestion(method.id)}><Plus aria-hidden />加一题</button>
           : <small className="dc-made">题从哪来：{method.make}</small>}</div>
-        {groups.map(group => <QuestionGroup key={panel + group.id + filter} {...group} limit={byScreen ? 4 : 30}
-          entry={entry} version={version} methods={methods} openCompare={openCompare} details={questionDetails} />)}
+        {groups.map(group => <QuestionGroup key={panel + '/' + group.id} {...group} limit={byScreen ? 4 : 30}
+          entry={entry} version={version} methods={methods} openCompare={openCompare} details={questionDetails} editorFor={editorFor} />)}
         {!visible.length && <p className="dc-empty">当前筛选没有题。</p>}
       </div> : !run ? <section className="dc dc-choose" data-design-panel="round" data-scope={suggested ? 'changed' : 'all'}>
         <header><h3>V{version.version} 还没考，这一轮答 {suggested ? suggested.total - suggested.proposedReuse : planned} 题</h3>
@@ -429,8 +445,8 @@ export function DesignQuestionView({ entry, version, run, lockedQuestions, locke
         </header>
         <div className="dc-tools">{filterButtons}<div className="dc-by" role="group" aria-label="分组">{groupings.map(([id, label]) =>
           <button type="button" key={id} data-by={id === 'way' ? 'kind' : id} aria-pressed={groupBy === id} onClick={() => setGroupBy(id)}>{label}</button>)}</div></div>
-        {groups.map(group => <QuestionGroup key={groupBy + group.id + filter} {...group} limit={4}
-          entry={entry} version={version} methods={methods} openCompare={openCompare} details={questionDetails}
+        {groups.map(group => <QuestionGroup key={groupBy + '/' + group.id} {...group} limit={4}
+          entry={entry} version={version} methods={methods} openCompare={openCompare} details={questionDetails} editorFor={editorFor}
           onOpenWay={groupBy === 'way' ? () => select(group.id) : undefined} />)}
         {!visible.length && <p className="dc-empty">当前筛选没有题。</p>}
         {round?.summary.gate === 'pass' && onEnable && available.length > 0 && <p className="dc-more-strict">还可以复查更多方面。{' '}

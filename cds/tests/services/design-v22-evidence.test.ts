@@ -117,16 +117,18 @@ function published(version: number): DesignVersion {
 
 async function setup(version = 22, captureAcceptance?: DesignAcceptanceCapture,
   options: { bothThemes?: boolean; unbound?: boolean; privatePreview?: boolean; scoped?: boolean; programPrototype?: Buffer;
-    handoffCheck?: DesignHandoffExecutor; declaredDataset?: boolean } = {}) {
+    handoffCheck?: DesignHandoffExecutor; declaredDataset?: boolean; scopedProbe?: boolean;
+    scenes?: NonNullable<DesignVersion['handoffPlan']>['cases'] } = {}) {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'cds-design-evidence-'));
   directories.push(directory);
   const store = new FileProjectRevisionStore<DesignWorkspaceCommit>(directory);
   const draft = published(version);
   if (options.declaredDataset) draft.demoData = demoData;
+  if (options.scenes) draft.handoffPlan = { cases: options.scenes };
   const source = options.programPrototype ?? prototype;
   if (options.scoped) {
     draft.acceptancePlan = { ...draft.acceptancePlan, compare: { applicable: true } };
-    draft.acceptance[0].probe = { type: 'horizontal-overflow' };
+    if (options.scopedProbe !== false) draft.acceptance[0].probe = { type: 'horizontal-overflow' };
   }
   if (options.programPrototype) {
     draft.prototypeSha256 = createHash('sha256').update(source).digest('hex');
@@ -164,6 +166,7 @@ async function setup(version = 22, captureAcceptance?: DesignAcceptanceCapture,
     const state = new StateService(path.join(directory, 'acceptance-state.json'));
     state.load();
     state.addProject({ id: projectId, slug: projectId, name: '合成取证项目', kind: 'git', createdAt: '', updatedAt: '' });
+    await state.flush();
     acceptanceTasks = new AcceptanceTaskService(state);
   }
   const service = new DesignWorkspaceService(store, {
@@ -712,6 +715,84 @@ describe('V37 锁题后的程序取证', () => {
       (executablePath, args) => chromium.launch({ executablePath, args }))!);
     return { reference, openBuild, capture };
   }
+
+  it('没有声明程序检查时，零像素差也由独立评审核对规则', async () => {
+    const { reference, capture } = browserScene(() => '');
+    const fixture = await setup(37, capture, { privatePreview: true, scoped: true, scopedProbe: false, programPrototype: reference });
+    const { input, read } = await startRound(fixture);
+    await fixture.command('acceptance.capture', implementer, input);
+    expect(read().results[compareId]).toMatchObject({ status: 'judging', comparisonReview: { capturedBy: implementer.id },
+      evidence: [expect.objectContaining({ value: 0, kind: 'image', commit })] });
+    const judge = (actor: DesignActor) => fixture.command('acceptance.judge', actor, {
+      runId: input.runId, itemId: compareId, state: 'passed', actual: '已独立核对两张图和画面要求。',
+    });
+    await expect(judge(implementer)).rejects.toMatchObject({ status: 403 });
+    await expect(judge(designer)).resolves.toBeDefined();
+  }, 30_000);
+
+  it('重新取证的数据不同后，不能批准等待独立判定的旧双图', async () => {
+    const capture = vi.fn<DesignAcceptanceCapture>()
+      .mockResolvedValueOnce({ ...observed(), readyMs: 100, pixelDifference: 2, layoutIssues: [] })
+      .mockResolvedValueOnce({ ...observed(), fixtureDigest: 'a'.repeat(64), readyMs: 100, pixelDifference: 2, layoutIssues: [] });
+    const fixture = await setup(37, capture, { privatePreview: true, scoped: true, scopedProbe: false });
+    const { input, read } = await startRound(fixture);
+    await fixture.command('acceptance.capture', implementer, input);
+    const original = read().results[compareId];
+    expect(original?.status).toBe('judging');
+    await fixture.command('acceptance.recheck', designer, input);
+    await expect(fixture.command('acceptance.judge', designer, {
+      runId: input.runId, itemId: compareId, state: 'passed', actual: '已核对两张证据。',
+    })).rejects.toMatchObject({ status: 409 });
+    expect(read().results[compareId]).toEqual(original);
+  });
+
+  it.each([{ value: '已核对', status: 'pass' }, { value: '失败', status: 'fail' }])(
+    '同画面声明的操作场景能判对照题，点击后实际显示 $value 时为 $status', async ({ value, status }) => {
+      const markup = '<main data-ready="scene"><button id="check">核对</button><output id="result">待核对</output></main>';
+      const { reference, capture } = browserScene(() => '', markup, () => markup + `<script>
+        document.querySelector('#check').onclick = () => { document.querySelector('#result').textContent = ${JSON.stringify(value)}; };
+      </script>`);
+      const fixture = await setup(37, capture, { privatePreview: true, scoped: true, scopedProbe: false, programPrototype: reference,
+        scenes: [{ id: 'confirm-control', title: '核对操作', screenId: 'main', theme: 'light', ruleIds: ['A-1'], steps: [
+          { action: 'click', selector: '#check' }, { action: 'expect', check: 'text', selector: '#result', equals: '已核对' },
+        ] }] });
+      const { input, read } = await startRound(fixture);
+      expect(read().cases.some(item => item.wayId === 'flow')).toBe(false);
+      await fixture.command('acceptance.answer', implementer, { runId: input.runId, items: [compareId] });
+      await vi.waitFor(() => expect(read().replay).toMatchObject({ remaining: 0, finishedAt: expect.any(String) }), { timeout: 18_000 });
+      expect(read().results[compareId]).toMatchObject({
+        status, evidence: [expect.objectContaining({ value: 0, commit }), expect.objectContaining({ kind: 'image', commit })],
+      });
+      expect(capture.mock.calls.map(([input]) => input.programCase?.id)).toEqual([undefined, 'confirm-control']);
+    }, 30_000);
+
+  it('页面已显示主体但脚本报错时仍判冒烟失败', async () => {
+    const markup = '<main data-ready="scene">实现主体</main>';
+    const { reference, capture } = browserScene(() => '', markup, () => markup + '<script>throw new Error("synthetic startup error");</script>');
+    const fixture = await setup(37, capture, { privatePreview: true, scoped: true, programPrototype: reference });
+    const { input, read } = await startRound(fixture);
+    await fixture.command('acceptance.capture', implementer, input);
+    expect(read().results[smokeId]).toMatchObject({ status: 'fail',
+      assertions: expect.arrayContaining([{ id: 'observed', actual: expect.stringContaining('脚本错误'), passed: false }]) });
+  }, 30_000);
+
+  it.each([
+    ['browser', 4300, 'fail'], ['isolated', 4300, 'pass'], ['isolated', 6001, 'fail'],
+  ] as const)('在 %s 锁定冒烟时限，实测 %i 毫秒时为 %s', async (smokeEnvironment, readyMs, status) => {
+    const capture = Object.assign(async () => ({ ...observed(), readyMs }), { smokeEnvironment });
+    const fixture = await setup(37, capture, { scoped: true });
+    const started = await fixture.service.command(projectId, implementer, { type: 'acceptance.start', designId,
+      requestId: 'smoke-budget-round', target: 'installed', version: 37, scope: 'all' });
+    const run = (await fixture.entry()).runs.find(run => run.id === started.result.runId)!;
+    await fixture.command('acceptance.capture', implementer, { runId: run.id, ...comparison });
+    const locked = fixture.acceptanceTasks!.getTask(run.taskId!);
+    const budget = smokeEnvironment === 'isolated' ? 6000 : 3000;
+    expect(locked.cases.find(item => item.caseId === smokeId)).toMatchObject({ smokeEnvironment, assertions: [
+      expect.objectContaining({ description: expect.stringContaining(smokeEnvironment === 'isolated' ? '隔离环境 6 秒' : '普通浏览器 3 秒') }),
+      expect.objectContaining({ standard: { max: budget } }),
+    ] });
+    expect(locked.results[smokeId]).toMatchObject({ status });
+  });
 
   it.each([
     { name: '相同像素', styles: '', expected: 'pass', replay: false },

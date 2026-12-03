@@ -1606,7 +1606,7 @@ async function withDesignBrowser(input: (url?: URL) => DesignWorkspace,
       if (url.origin !== browserDesignOrigin) return route.abort();
       if (url.pathname === '/fixture-design.js') return route.fulfill({ body: script, contentType: 'text/javascript' });
       if (url.pathname === '/design') return route.fulfill({ contentType: 'text/html', body:
-        '<!doctype html><html data-theme="light"><head><meta name="viewport" content="width=device-width, initial-scale=1"></head>' +
+        '<!doctype html><html data-theme="light"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"></head>' +
         '<body><div id="root"></div><script src="/fixture-design.js"></script></body></html>',
       });
       if (url.pathname === '/api/projects') {

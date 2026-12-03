@@ -79,6 +79,16 @@ describe('稿件页头：现在谁在做', () => {
     expect(log).not.toContain('林岚 → 林岚');
   });
 
+  it('整体上线查不到时仍指出哪一个应用缺正式部署证据', () => {
+    const shipping: DesignShipping = { version: 37, pullRequest: 7, acceptance: 'passed', mergeState: 'merged',
+      deployments: [{ app: 'cds', label: 'CDS', state: 'live' }, { app: 'prd-admin', label: 'MAP 前端', state: 'unknown' }] };
+    const html = draw(view({}), { shipping });
+    expect(html).toContain('aria-label="应用部署状态"');
+    expect(text(html)).toContain('CDS 已上线');
+    expect(text(html)).toContain('MAP 前端 没查到');
+    expect(html).toMatch(/data-ship="live" data-unknown="true"/);
+  });
+
   it('设计库卡片写短词，没人拿着就照旧写日期', () => {
     expect(controlShort(undefined)).toBeUndefined();
     expect(controlShort(view({}))).toBeUndefined();

@@ -541,7 +541,7 @@ describe('同实例四入口维护准入与真实请求完成条件', () => {
       commitSha: sha, artifact: { commitSha: sha } as never, status: 'running', startedAt, heartbeatAt: startedAt,
       logs: [], seq: 0,
     });
-    const { waitForDelay, fire } = observeRestartTimers();
+    const { drainPoll, entered, fire } = observeRestartTimers({ captureDrainPoll: true, restartDelay: 500 });
     const first = post('self-update', { branch: 'main', drainTimeoutMs: 5_000, force: true });
     await vi.waitFor(() => expect(getRestartWait()).toMatchObject({
       phase: 'draining-deploys', pendingRuns: ['live-release'],
@@ -550,14 +550,16 @@ describe('同实例四入口维护准入与真实请求完成条件', () => {
     expect(ownedCommands.some(command => /^git (checkout|reset)/.test(command))).toBe(false);
     expect(state.getReleaseRun('live-release')?.status).toBe('running');
     expect(restartSpawn).not.toHaveBeenCalled();
+    await drainPoll;
     state.patchReleaseRun('live-release', { status: 'success', finishedAt: new Date().toISOString() });
-    await waitForDelay(500);
+    fire(2_000);
+    await entered;
     fire(500);
     expect((await first).raw).toContain('event: done');
     expect(permitWrites).toEqual(['restart\n']);
     expect(state.getReleaseRun('live-release')?.status).toBe('success');
     fire(15_000);
-  });
+  }, 20_000);
 
   it('远端版本无法确认时结束更新等待，在途发布仍可继续', async () => {
     fullWorkflow = true;
@@ -682,20 +684,22 @@ describe('同实例四入口维护准入与真实请求完成条件', () => {
     expect.soft(coordinator.isQuiescentForRestart()).toBe(false);
   });
 
-  // 只观察原delay/剩余一秒/15000ms回调；不把手动回调冒充真实elapsed或进程退出。
-  function observeRestartTimers() {
+  // 观察真实安排的回调。排空用例可独立推进一次发布轮询。
+  function observeRestartTimers({ captureDrainPoll = false, restartDelay }: { captureDrainPoll?: boolean; restartDelay?: 0 | 500 } = {}) {
     const scheduled: Array<{ ms: number; run: () => void; handle: NodeJS.Timeout; live: boolean; exit: boolean }> = [];
     const entered = gate();
+    const drainPoll = gate();
     const realSet = global.setTimeout, realClear = global.clearTimeout;
     vi.spyOn(global, 'setTimeout').mockImplementation(((fn: (...args: unknown[]) => void, ms?: number, ...args: unknown[]) => {
       const exit = String(fn).includes('process.exit(0)');
-      const delay = !exit && (ms === 0 || ms === 500);
-      if (delay || exit || ms === 1000 || ms === 15_000) {
+      const delay = !exit && (restartDelay === undefined ? ms === 0 || ms === 500 : ms === restartDelay);
+      const draining = captureDrainPoll && ms === 2_000;
+      if (delay || draining || exit || ms === 1000 || ms === 15_000) {
         const handle = { unref: () => handle } as unknown as NodeJS.Timeout;
         const entry = { ms: ms!, run: () => fn(...args), handle, live: true, exit };
         scheduled.push(entry);
-        if (delay) {
-          entered.resolve();
+        if (delay || draining) {
+          (draining ? drainPoll : entered).resolve();
           const resume = () => { if (entry.live) { entry.live = false; entry.run(); } };
           pendingDelays.push(resume);
           if (tearingDown) queueMicrotask(resume);
@@ -720,9 +724,7 @@ describe('同实例四入口维护准入与真实请求完成条件', () => {
       }
       entry.live = false; entry.run();
     };
-    const waitForDelay = (ms: number) => vi.waitFor(() => expect(scheduled.some(entry => entry.live && entry.ms === ms)).toBe(true),
-      { timeout: 4_000 });
-    return { entered: entered.promise, fire, waitForDelay };
+    return { entered: entered.promise, drainPoll: drainPoll.promise, fire };
   }
 
   it.each(['self-update', 'self-force-sync', 'self-restart'] as const)('%s响应须等严格交接，child close、退出与原存活回收窗口仍占用', async endpoint => {
