@@ -681,7 +681,7 @@ function RailNav({
           className="cds-rail-item"
           data-active={active === 'reports' ? 'true' : 'false'}
           aria-label="验收中心"
-          title="测试清单 / 执行任务 / 历史矩阵 / 验收报告"
+          title="验收中心（验收报告 / 功能巡检）"
           onClick={onNavigate}
           onMouseEnter={preloadReportsPage}
           onFocus={preloadReportsPage}

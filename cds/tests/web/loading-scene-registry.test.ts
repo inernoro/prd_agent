@@ -69,17 +69,16 @@ describe('加载场景登记由真实路由约束', () => {
     expect(render(pageSkeletonForPath('/status/fixture'))).toContain('data-project-status-skeleton');
   });
 
-  it('验收中心代码等待保留导航槽，按真实 URL 选择页签且未就绪时不可操作', () => {
-    for (const [search, selected] of [['', '验收报告'], ['?view=templates', '测试清单'], ['?view=tasks', '执行任务'], ['?view=matrix', '历史矩阵'], ['?view=overview', '验收报告'], ['?view=tasks&report=report-1', '验收报告']]) {
+  it('验收中心代码等待：报告页只画报告骨架，巡检页保留页头且未就绪时不可操作', () => {
+    for (const [search, inspection] of [['', false], ['?view=overview', false], ['?view=tasks&report=report-1', false], ['?view=templates', true], ['?view=tasks', true], ['?view=matrix', true]] as const) {
       const html = render(pageSkeletonForPath('/reports', { search }));
-      expect(html).toContain('aria-label="验收中心导航"');
-      const buttons = [...html.matchAll(/<button\b([^>]*)>([\s\S]*?)<\/button>/g)];
-      expect(buttons).toHaveLength(4);
+      expect(html.includes('aria-label="功能巡检"')).toBe(inspection);
+      const buttons = [...html.matchAll(/<button\b([^>]*)>/g)];
+      expect(buttons).toHaveLength(inspection ? 1 : 0);
       expect(buttons.every(([, attrs]) => attrs.includes('disabled'))).toBe(true);
-      expect(buttons.filter(([, attrs]) => attrs.includes('aria-current="page"')).map(([, , label]) => label)).toEqual([selected]);
       expect(html).toContain('aria-busy="true"');
     }
-    expect(render(pageSkeletonForPath('/task-schedule'))).not.toContain('验收中心导航');
+    expect(render(pageSkeletonForPath('/task-schedule'))).not.toContain('功能巡检');
     expect(fs.readFileSync(path.join(src, 'components/skeletons/PageSkeletons.tsx'), 'utf8')).not.toContain('pages/reports/AcceptanceWorkspace');
   });
 

@@ -14,6 +14,7 @@ export function ReportsSkeleton({ overview = false }: { overview?: boolean }): J
       <div className={REPORTS_LEDGER.viewSwitch}><span className="cds-loading-skeleton-panel h-8 w-12 rounded-md" /><span className="cds-loading-skeleton-panel h-8 w-[4.5rem] rounded-md" /></div>
       <span className="cds-loading-skeleton-line h-4 w-16" />
       <span className="cds-loading-skeleton-panel h-8 w-[4.625rem] rounded-md" />
+      <span className="cds-loading-skeleton-panel h-8 w-24 rounded-md" />
     </div>
     {overview ? <div className="cds-loading-skeleton-panel h-44 rounded-lg" aria-hidden="true" /> : null}
     <section className={REPORTS_LEDGER.frame} aria-hidden="true">

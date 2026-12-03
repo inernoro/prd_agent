@@ -34,10 +34,10 @@ const makeBranches = reports => reports.map((report, i) => ({ id: `b${i}`, proje
 const folders = [{ id: 'f1', name: '回归证据', projectId: 'fixture-project', createdAt: now.toISOString() }];
 const task = i => ({ id: `t${i}`, title: `审查样例${i}`, projectId: 'fixture-project', sourceType: 'github', sourceName: `reading-${i}`, branchName: 'feature/reading', status: 'completed', phase: 'completed', progress: { totalFiles: 8, scannedFiles: 8 }, createdAt: now.toISOString(), updatedAt: now.toISOString(), delivery: { status: 'not_requested' }, findingsSummary: { p1: 1 }, reportId: 'r0' });
 const results = [], metrics = [], unknown = new Set(), writes = [], pageErrors = [];
-async function fixture({ width = 1440, theme = 'light', count = 2, reviews = 2, decisionRows = false, failFolders = false, failReports = false, failReview = false, failOverview = false, directReports = [], failDirectReports = [], reportProjects = {} } = {}) {
+async function fixture({ width = 1440, theme = 'light', count = 2, reviews = 2, decisionRows = false, failFolders = false, failReports = false, failReview = false, failOverview = false, directReports = [], failDirectReports = [], reportProjects = {}, inspection = { templates: [], tasks: [] }, failInspection = false } = {}) {
   const state = { count, reviews, decisionRows, failFolders, failReports, failReview, failOverview,
     directReports: new Map(directReports.map(report => [report.id, report])), failDirectReports: new Set(failDirectReports),
-    metadataReads: [], reportReads: [], acceptanceReads: [], heldReports: new Map(), reportProjects };
+    metadataReads: [], reportReads: [], acceptanceReads: [], heldReports: new Map(), reportProjects, inspection, failInspection };
   const holdReport = id => {
     let release;
     const wait = new Promise(resolve => { release = resolve; });
@@ -88,8 +88,11 @@ async function fixture({ width = 1440, theme = 'light', count = 2, reviews = 2, 
     }
     if (pathname === '/api/acceptance/templates' || pathname === '/api/acceptance/tasks') {
       state.acceptanceReads.push({ path: pathname, projectId: url.searchParams.get('projectId') });
-      return route.fulfill({ json: pathname.endsWith('/templates') ? { templates: [] } : { tasks: [] } });
+      if (state.failInspection) return error();
+      return route.fulfill({ json: pathname.endsWith('/templates') ? { templates: state.inspection.templates } : { tasks: state.inspection.tasks } });
     }
+    if (pathname === '/api/acceptance/matrix') return route.fulfill({ json: { tasks: state.inspection.tasks, rows: state.inspection.tasks.length ? [{ templateId: 'tpl1', caseId: 'LOGIN-01', title: '登录后进入首页', module: '账号', criticality: 'core',
+      cells: state.inspection.tasks.map((value, i) => ({ taskId: value.id, applicable: true, status: i ? 'fail' : 'pass', flaky: false, evidence: [] })) }] : [] } });
     if (pathname === '/api/projects') return route.fulfill({ json: { projects, canManageProjects: true } });
     if (pathname === '/api/code-reviews') {
       if (state.failReview) return error();
@@ -180,12 +183,11 @@ try {
     try {
       const started = page.waitForRequest(request => metadataRequest(request, archived.id));
       await page.goto(server.url + `/reports?project=fixture-project&report=${archived.id}`); await started; await row(page).waitFor();
-      const navigation = page.getByRole('navigation', { name: '验收中心导航' });
-      await navigation.getByRole('button', { name: '测试清单', exact: true }).click();
-      const project = page.getByRole('combobox', { name: '验收项目', exact: true });
+      await page.getByRole('button', { name: '功能巡检', exact: true }).click();
+      const project = page.getByRole('combobox', { name: '巡检项目', exact: true });
       await project.locator('option[value="fixture-other"]').waitFor({ state: 'attached' }); await project.selectOption('fixture-other');
       await page.waitForURL(url => url.searchParams.get('project') === 'fixture-other');
-      await navigation.getByRole('button', { name: '验收报告', exact: true }).click();
+      await page.getByRole('button', { name: '返回验收报告', exact: true }).click();
       const nextRow = page.locator('#reports-ledger [data-report-id="r1"]'); await nextRow.waitFor(); await nextRow.click(); await reportBody(page, next);
       await release(); await settled(page); await reportBody(page, next);
       assert.equal(new URL(page.url()).searchParams.get('project'), 'fixture-other');
@@ -199,17 +201,102 @@ try {
     const { page, context, state } = await fixture({ failReports: 503 });
     try {
       await page.goto(server.url + '/reports?project=fixture-project&view=templates');
-      const heading = page.getByRole('heading', { name: '重要产品功能测试清单', exact: true }); await heading.waitFor();
-      const navigation = page.getByRole('navigation', { name: '验收中心导航' });
-      await navigation.getByRole('button', { name: '验收报告', exact: true }).click();
+      const heading = page.getByRole('heading', { name: '还没有巡检记录', exact: true }); await heading.waitFor();
+      await page.getByRole('button', { name: '返回验收报告', exact: true }).click();
       await page.getByRole('button', { name: '重试读取报告', exact: true }).waitFor();
-      await navigation.getByRole('button', { name: '测试清单', exact: true }).click(); await heading.waitFor(); await settled(page);
+      await page.goto(server.url + '/reports?project=fixture-project&view=templates'); await heading.waitFor(); await settled(page);
       assert.equal(await page.getByRole('button', { name: '重试读取报告', exact: true }).count(), 0, 'failed report loading does not cover the templates workspace');
-      assert(await page.getByRole('button', { name: '新建测试清单', exact: true }).first().isEnabled(), 'templates retain their own working controls');
+      assert(await page.getByRole('button', { name: '新建功能清单', exact: true }).first().isEnabled(), 'templates retain their own working controls');
       assert(state.reportReads.some(read => read.status === 503));
       assert(state.acceptanceReads.some(read => read.path === '/api/acceptance/templates' && read.projectId === 'fixture-project'));
       assert(state.acceptanceReads.some(read => read.path === '/api/acceptance/tasks' && read.projectId === 'fixture-project'));
       await shot(page, 'templates-despite-report-503');
+    } finally { await context.close(); }
+  });
+  const inspectionTemplate = { id: 'tpl1', projectId: 'fixture-project', title: '核心功能', description: '每周检查一次', version: 1, createdAt: now.toISOString(),
+    cases: [{ caseId: 'LOGIN-01', title: '登录后进入首页', module: '账号', criticality: 'core', environments: ['production'], breadcrumb: ['首页'], entryPath: '/', preconditions: [], inputs: [], steps: [], assertions: [], evidenceRequired: true, cleanup: 'none', cleanupInstructions: '', owner: '测试' }] };
+  const inspectionRound = i => ({ id: `round${i}`, projectId: 'fixture-project', templateId: 'tpl1', templateVersion: 1, title: `第 ${i} 轮检查`, environment: 'production', status: 'completed', cases: inspectionTemplate.cases, results: {}, createdAt: now.toISOString(),
+    summary: { planned: 1, executed: 1, pass: i === 1 ? 1 : 0, fail: i === 1 ? 0 : 1, blocked: 0, notRun: 0, flaky: 0, gate: i === 1 ? 'pass' : 'fail' } });
+  for (const width of [1440, 390]) for (const theme of ['light', 'dark']) await check(`inspection-states-${width}-${theme}`, async () => {
+    const { page, context, state } = await fixture({ width, theme });
+    try {
+      await page.goto(server.url + '/reports?project=fixture-project'); await row(page).waitFor();
+      assert.equal(await page.getByRole('button', { name: /测试清单|执行任务|历史矩阵/ }).count(), 0, 'reports page no longer carries the four-tab row');
+      await page.getByRole('button', { name: '功能巡检', exact: true }).click();
+      const start = page.getByRole('heading', { name: '还没有巡检记录', exact: true }); await start.waitFor();
+      assert.equal(await page.getByRole('navigation', { name: '功能巡检步骤' }).count(), 0, 'empty inspection offers no empty pages to click through');
+      assert(!await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), 'start page overflows horizontally');
+      await shot(page, `inspection-start-${width}-${theme}`);
+      for (const view of ['tasks', 'matrix']) { await page.goto(server.url + `/reports?project=fixture-project&view=${view}`); await start.waitFor(); }
+      await page.getByRole('button', { name: '新建功能清单', exact: true }).click();
+      await page.getByRole('heading', { name: '新建功能清单', exact: true }).waitFor();
+      state.inspection.templates = [inspectionTemplate];
+      await page.goto(server.url + '/reports?project=fixture-project&view=matrix');
+      await page.getByRole('button', { name: '开始第一轮', exact: true }).waitFor();
+      const steps = page.getByRole('navigation', { name: '功能巡检步骤' });
+      assert.equal(await steps.getByRole('button', { name: /历次对比/ }).count(), 0, 'comparison waits for a first round');
+      state.inspection.tasks = [inspectionRound(1), inspectionRound(2)];
+      await page.getByRole('button', { name: '刷新', exact: true }).click();
+      await steps.getByRole('button', { name: /历次对比/ }).click();
+      await page.getByRole('link', { name: '第 2 轮检查', exact: true }).waitFor();
+      assert(!await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), 'comparison overflows horizontally');
+      await shot(page, `inspection-matrix-${width}-${theme}`);
+      await steps.getByRole('button', { name: /每轮检查/ }).click(); await page.getByRole('button', { name: '查看与继续执行' }).first().waitFor();
+      await shot(page, `inspection-rounds-${width}-${theme}`);
+      await page.getByRole('button', { name: '返回验收报告', exact: true }).click(); await row(page).waitFor();
+      assert.equal(new URL(page.url()).searchParams.get('view'), null);
+    } finally { await context.close(); }
+  });
+  await check('inspection-scope-and-failure', async () => {
+    const { page, context, state } = await fixture({ failInspection: true });
+    try {
+      await page.goto(server.url + '/reports'); await row(page).waitFor();
+      await page.getByRole('button', { name: '功能巡检', exact: true }).click();
+      await page.getByRole('combobox', { name: '巡检项目', exact: true }).selectOption('fixture-project');
+      await page.getByText('操作未完成', { exact: false }).first().waitFor();
+      assert.equal(await page.getByRole('heading', { name: '还没有巡检记录', exact: true }).count(), 0, 'a failed read is not reported as empty');
+      state.failInspection = false;
+      await page.getByRole('button', { name: '刷新', exact: true }).click();
+      await page.getByRole('heading', { name: '还没有巡检记录', exact: true }).waitFor();
+      await page.getByRole('button', { name: '返回验收报告', exact: true }).click(); await row(page).waitFor();
+      assert.equal(new URL(page.url()).searchParams.get('project'), null, 'entering from all projects returns to all projects');
+    } finally { await context.close(); }
+  });
+  for (const theme of ['light', 'dark']) for (const scope of ['', '?project=fixture-project']) await check(`report-split-drag-${theme}${scope ? '-project' : '-all'}`, async () => {
+    const { page, context } = await fixture({ theme, count: 12 });
+    try {
+      await page.goto(server.url + '/reports' + scope); await row(page).waitFor(); await row(page).click();
+      await page.frameLocator('iframe').getByRole('heading', { name: '阅读正文已到达' }).waitFor(); await settled(page);
+      const handle = page.getByRole('separator', { name: '调整报告目录宽度' });
+      const list = handle.locator('xpath=preceding-sibling::div[1]'), reader = page.locator('iframe');
+      const widths = async () => ({ list: (await list.boundingBox()).width, reader: (await reader.boundingBox()).width });
+      const top = (await list.boundingBox()).y;
+      const before = await widths(), box = await handle.boundingBox();
+      await shot(page, `split-before-${theme}${scope ? '-project' : '-all'}`);
+      assert(box.width >= 12, 'the whole gap between the panes is the drag target: ' + box.width);
+      const y = box.y + box.height / 3, x = box.x + box.width / 2;
+      await page.mouse.move(x, y); await page.mouse.down();
+      // The pointer travels through the sandboxed report; the pane must keep following it.
+      await page.mouse.move(x + 60, y, { steps: 4 }); await page.mouse.move(x + 200, y, { steps: 8 });
+      const during = await widths();
+      assert(Math.abs(during.list - before.list - 200) < 3, `pane follows the pointer over the iframe: ${JSON.stringify({ before, during })}`);
+      assert(Math.abs(before.reader - during.reader - 200) < 3, 'reader gives up exactly that width');
+      await shot(page, `split-dragging-${theme}${scope ? '-project' : '-all'}`);
+      await page.mouse.up(); await page.mouse.move(x - 100, y);
+      assert.deepEqual(await widths(), during, 'releasing ends the drag');
+      await page.reload(); if (!await reader.count()) { await row(page).waitFor(); await row(page).click(); }
+      await reader.waitFor(); await settled(page);
+      assert(Math.abs((await widths()).list - during.list) < 2, 'width survives a reload');
+      const again = await handle.boundingBox();
+      await page.mouse.move(again.x + 6, y); await page.mouse.down(); await page.mouse.move(10, y, { steps: 6 }); await page.mouse.up();
+      const narrow = await widths(); assert(narrow.list > 200, 'directory keeps a usable minimum'); await shot(page, `split-narrow-${theme}${scope ? '-project' : '-all'}`);
+      await handle.press('ArrowRight'); assert((await widths()).list > narrow.list, 'keyboard resizes too');
+      await handle.press('End'); assert((await widths()).reader > 300, 'reader keeps a usable minimum');
+      await handle.dblclick(); assert(Math.abs((await widths()).list - before.list) < 2, 'double click restores the default');
+      await page.getByRole('textbox', { name: '搜索报告标题' }).fill('没有这个标题');
+      await page.getByText('没有匹配的报告标题', { exact: true }).waitFor();
+      await page.getByRole('button', { name: '清空搜索' }).click(); await list.getByText('阅读对象05', { exact: false }).waitFor();
+      metrics.push({ case: 'report-split-drag', theme, before, during, narrow, listTop: top });
     } finally { await context.close(); }
   });
   for (const width of [390, 1440]) for (const theme of ['light', 'dark']) {

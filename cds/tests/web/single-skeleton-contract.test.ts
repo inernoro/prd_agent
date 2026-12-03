@@ -22,7 +22,7 @@ import { BranchDrawerSkeleton } from '../../web/src/components/branch/BranchDraw
 import { RelationCardSkeleton } from '../../web/src/components/branch/RelationCard.js';
 import { drawerTabs } from '../../web/src/components/branch/drawerTabs.js';
 import { ProjectListSkeleton, pageSkeletonForPath } from '../../web/src/components/skeletons/PageSkeletons.js';
-import { ACCEPTANCE_LAYOUT_CLASS, AcceptanceNavigation } from '../../web/src/components/reports/AcceptanceNavigation.js';
+import { ACCEPTANCE_LAYOUT_CLASS } from '../../web/src/components/reports/InspectionHeader.js';
 import { SettingsPageSkeleton } from '../../web/src/components/skeletons/SettingsSkeleton.js';
 import { branchNoticeVisible, ResourceTcpConnectionStatus, ServiceLogsPanel } from '../../web/src/components/BranchDetailDrawer.js';
 import { BranchDetailLoadingSkeleton, LoadingBlock } from '../../web/src/pages/cds-settings/components.js';
@@ -211,7 +211,6 @@ describe('统一骨架：路由、数据和预览共用组件', () => {
     expect(markup(pageSkeletonForPath('/cds-settings'))).toBe(markup(createElement(SettingsPageSkeleton)));
     expect(markup(pageSkeletonForPath('/task-schedule'))).toBe(markup(createElement(TaskScheduleSkeleton)));
     expect(markup(pageSkeletonForPath('/reports'))).toBe(markup(createElement('div', { className: ACCEPTANCE_LAYOUT_CLASS },
-      createElement(AcceptanceNavigation, { view: 'reports' }),
       createElement(ReportsSkeleton),
     )));
   });

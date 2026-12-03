@@ -3,13 +3,12 @@ import { AnchoredPopover } from '@/components/ui/anchored-popover';
 import { ClassificationFilters, ClassificationSummary, NotificationTemplateCatalog, type ClassificationSelection } from '@/components/ReportClassification';
 import { matchesClassification } from '../../../src/shared/notification-templates';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { CSSProperties, PointerEvent as ReactPointerEvent } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { parseReportMetadata, REPORT_KINDS } from '../../../src/shared/report-kind';
 import { resolveKindFilter } from '@/lib/reportKindFilter';
 import { effectiveVerdict, severityCount } from '@/lib/defectCounts';
 import {
-  ArrowLeft, ArrowUpDown, Boxes, CalendarDays, Check, ChevronRight, ChevronsDownUp, ChevronsUpDown, CircleAlert, CircleCheck, CircleX, ClipboardCheck, Clock3, Database, Download, FileCode2, FileText, FolderOpen,
+  ArrowLeft, ArrowUpDown, Boxes, CalendarDays, Check, ChevronRight, ChevronsDownUp, ChevronsUpDown, CircleAlert, CircleCheck, CircleX, ClipboardCheck, ClipboardList, Clock3, Database, Download, FileCode2, FileText, FolderOpen,
   GitBranch, GitCommitHorizontal, GitPullRequest, History, Inbox, Layers, Link2, Maximize2, Minimize2, MoreVertical, Network, Pencil, Plus, RefreshCw, Save, Search, Share2, SlidersHorizontal, Trash2, Upload, X,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
@@ -63,8 +62,9 @@ import { ReportsOverviewPanel } from '@/pages/reports/ReportsOverview';
 import { PipelinePanel } from '@/pages/reports/PipelinePanel';
 import { acceptanceView } from '@/lib/acceptance-api';
 import type { AcceptanceView } from '@/lib/acceptance-api';
-import { AcceptanceNavigation, AcceptanceWorkspace } from '@/pages/reports/AcceptanceWorkspace';
-import { ACCEPTANCE_LAYOUT_CLASS } from '@/components/reports/AcceptanceNavigation';
+import { AcceptanceWorkspace } from '@/pages/reports/AcceptanceWorkspace';
+import { ACCEPTANCE_LAYOUT_CLASS } from '@/components/reports/InspectionHeader';
+import { ReportSplitPane } from '@/components/reports/ReportSplitPane';
 
 interface ProjectLite {
   id: string;
@@ -549,7 +549,7 @@ export function ReportsPage(): JSX.Element {
       document.querySelector('.cds-main')?.scrollTo({ top: position.scroll });
       const target = document.querySelector<HTMLElement>(`[data-report-id="${CSS.escape(position.reportId)}"]`)
         ?? document.querySelector<HTMLElement>('#reports-ledger h2')
-        ?? document.querySelector<HTMLElement>('[aria-label="验收中心导航"] [aria-current="page"]');
+        ?? document.querySelector<HTMLElement>('[data-reports-retry]');
       target?.focus({ preventScroll: true });
     }));
   };
@@ -719,12 +719,25 @@ export function ReportsPage(): JSX.Element {
     }
   }, [foldersError]);
 
+  const inspectionFromAllProjects = useRef(false);
   const changeCenterView = (nextView: AcceptanceView): void => {
     reportReadGeneration.current++;
     setDirectReportState(null);
     overviewReturn.current = null;
     const next = new URLSearchParams(searchParams);
-    next.set('view', nextView);
+    if (nextView === 'reports') {
+      next.delete('view');
+      // 巡检必须落在某个项目上；从「全部项目」进去的，返回时仍回到「全部项目」。
+      if (inspectionFromAllProjects.current) next.delete('project');
+    } else {
+      next.set('view', nextView);
+      if (centerView === 'reports') {
+        inspectionFromAllProjects.current = !projectId && activeProjectFilter === 'all';
+        // 已经筛过项目，或者本来就只有一个项目时，不让用户再选一遍。
+        const scoped = projectId ? undefined : projects.find((project) => project.id === activeProjectFilter) ?? (projects.length === 1 ? projects[0] : undefined);
+        if (scoped) next.set('project', scoped.id);
+      }
+    }
     next.delete('report'); next.delete('task'); next.delete('case');
     setSelected(null);
     setNavDrawerOpen(false);
@@ -781,8 +794,7 @@ export function ReportsPage(): JSX.Element {
     >
       <Workspace fluid className={selected || centerView !== 'reports' ? 'cds-workspace--fill' : undefined}>
         <div className={ACCEPTANCE_LAYOUT_CLASS}>
-          <AcceptanceNavigation view={centerView} onChange={changeCenterView} />
-          {centerView !== 'reports' ? <div className="min-h-0 overflow-y-auto lg:flex-1"><AcceptanceWorkspace key={projectId} projectId={projectId} projects={projects} view={centerView} onProjectChange={changeAcceptanceProject} /></div> : null}
+          {centerView !== 'reports' ? <AcceptanceWorkspace key={projectId} projectId={projectId} projects={projects} view={centerView} onProjectChange={changeAcceptanceProject} onViewChange={changeCenterView} onBack={() => changeCenterView('reports')} /> : null}
           {centerView === 'reports' ? <>
           {toast ? (
             <div className="shrink-0 rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))] px-3 py-2 text-sm">{toast}</div>
@@ -793,7 +805,7 @@ export function ReportsPage(): JSX.Element {
           {directReport?.status === 'loading' && !selected ? <LoadingBlock label="正在打开验收报告" /> : null}
           {directReport?.status === 'error' ? <div role="alert" className="space-y-2"><ErrorBlock message={directReport.message || '报告未能打开，请重新读取。'} /><Button variant="outline" onClick={() => void loadDirectReport()}>重试打开报告</Button></div> : null}
           {state.status === 'loading' && !selected && directReport?.status !== 'loading' ? <ReportsSkeleton overview={showOverview} /> : null}
-          {state.status === 'error' ? <div role="alert" className="space-y-2"><ErrorBlock message={selected ? `报告清单未读取成功，当前报告仍可阅读。${state.message}` : state.transient ? '报告暂时无法读取，请稍后重试。' : state.message} /><Button variant="outline" disabled={refreshing} onClick={() => void load()}>重试读取报告</Button></div> : null}
+          {state.status === 'error' ? <div role="alert" className="space-y-2"><ErrorBlock message={selected ? `报告清单未读取成功，当前报告仍可阅读。${state.message}` : state.transient ? '报告暂时无法读取，请稍后重试。' : state.message} /><Button data-reports-retry variant="outline" disabled={refreshing} onClick={() => void load()}>重试读取报告</Button></div> : null}
 
           {state.status === 'ok' && !selected && !showOverview && overviewState.status === 'error' ? <div role="alert" className="flex flex-wrap items-center gap-2 text-sm"><span className="min-w-0 flex-1 break-words">版本关系汇总未读取成功，当前保留原始报告清单，暂不折叠历史版本。{overviewState.message}</span><Button size="sm" variant="outline" onClick={() => void loadOverview()}>重试版本汇总</Button></div> : null}
           {state.status === 'ok' && !selected ? <div className={REPORTS_LEDGER.toolbar}>
@@ -804,6 +816,7 @@ export function ReportsPage(): JSX.Element {
             <details className="min-w-0"><summary className="cursor-pointer text-sm">分类筛选{classificationActive ? ` · 已选 ${classificationFilters.categories.length + classificationFilters.systems.length + classificationFilters.environments.length} 项` : ''}</summary><div className="mt-2"><ClassificationFilters value={classificationFilters} onChange={setClassificationFilters} /></div></details>
             {classificationActive ? <Button variant="ghost" size="sm" onClick={() => setClassificationFilters({ categories: [], systems: [], environments: [] })}>清空分类筛选</Button> : null}
             <NotificationTemplateCatalog />
+            <Button variant="outline" size="sm" title="用同一张清单定期检查重要功能" onClick={() => changeCenterView('templates')}><ClipboardList />功能巡检</Button>
             {evidenceOrigin && !showOverview ? <Button variant="ghost" size="sm" onClick={() => {
               overviewReturn.current = { scroll: evidenceOrigin.scroll, target: evidenceOrigin.target, afterGeneration: overviewReqRef.current + 1 };
               setActiveProjectFilter(evidenceOrigin.project); setActiveFolder(evidenceOrigin.folder);
@@ -860,8 +873,8 @@ export function ReportsPage(): JSX.Element {
 
           {selected ? (
             <div className="flex min-h-0 flex-1 flex-col">
-              <div className="flex min-h-0 flex-1 flex-col gap-4 lg:flex-row">
-                {searchedReports.length > 0 ? (
+              {/* 目录只在真没有报告时才收起。搜索或筛选没有命中也要留着，否则输入框跟着消失，用户没法改回来。 */}
+              <ReportSplitPane list={allReports.length > 0 ? (
                     <ReportList
                       folderActionsAvailable={!foldersError}
                       foldersConfirmed={!foldersError}
@@ -891,9 +904,9 @@ export function ReportsPage(): JSX.Element {
                       showProjectFilter={!projectId}
                       className={selected ? 'hidden lg:flex' : undefined}
                     />
-                ) : null}
+                ) : null}>
                 <ReportViewer onClassified={(updated) => { setSelected(current => current?.id === updated.id ? updated : current); setState(cur => cur.status === 'ok' ? { ...cur, reports: cur.reports.map(r => r.id === updated.id ? updated : r) } : cur); }} report={selected} onBack={closeReport} onOpenNav={() => setNavDrawerOpen(true)} onSync={openMapImport} />
-              </div>
+              </ReportSplitPane>
               {/* 抽屉 z-[90]：全屏面板带（60-100），必须低于 dropdown/dialog portal（300），
                   否则抽屉内的文件夹菜单与重命名弹窗会被抽屉整体盖住（2026-07-09 修复，
                   刻度表见根 .claude/rules/cds-theme-tokens.md §4 新栈段） */}
@@ -937,7 +950,6 @@ export function ReportsPage(): JSX.Element {
                       onRenameFolderRequest={requestRenameFolder}
                       onDeleteFolder={requestDeleteFolder}
                       showProjectFilter={!projectId}
-                      resizable={false}
                       className="min-h-0 flex-1 rounded-none border-0"
                     />
                   </div>
@@ -1759,7 +1771,7 @@ function ReportList({
   foldersConfirmed = true, folderActionsAvailable = true,
   reports, folders, projects, projectCounts, activeProjectFilter, counts, activeFilter, selectedId, searchQuery, searching, onSearchChange,
   groupByProject, onSelect, onDelete, onMove, onCopy, onSync, onManageConnections,
-  onProjectFilterSelect, onFilterSelect, onCreateFolder, onRenameFolderRequest, onDeleteFolder, showProjectFilter, resizable = true, className,
+  onProjectFilterSelect, onFilterSelect, onCreateFolder, onRenameFolderRequest, onDeleteFolder, showProjectFilter, className,
 }: {
   reports: AcceptanceReport[];
   folders: ReportFolder[];
@@ -1787,10 +1799,8 @@ function ReportList({
   showProjectFilter: boolean;
   foldersConfirmed?: boolean;
   folderActionsAvailable?: boolean;
-  resizable?: boolean;
   className?: string;
 }): JSX.Element {
-  const [navWidth, setNavWidth] = useState(340);
   const [collapsedFolderIds, setCollapsedFolderIds] = useState<Set<string>>(() => new Set());
   const [groupMode, setGroupMode] = useState<ReportGrouping>(() => (
     sessionStorage.getItem('cds-report-grouping') === 'date' ? 'date' : 'folder'
@@ -1911,26 +1921,6 @@ function ReportList({
   const toggleAllFolders = useCallback(() => {
     setCollapsedFolderIds(allCollapsed ? new Set() : new Set(collapsibleIds));
   }, [allCollapsed, collapsibleIds]);
-
-  const beginResize = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
-    event.preventDefault();
-    const startX = event.clientX;
-    const startWidth = navWidth;
-    const onMove = (moveEvent: PointerEvent) => {
-      const next = Math.max(260, Math.min(560, startWidth + moveEvent.clientX - startX));
-      setNavWidth(next);
-    };
-    const onUp = () => {
-      window.removeEventListener('pointermove', onMove);
-      window.removeEventListener('pointerup', onUp);
-      document.body.style.userSelect = '';
-      document.body.style.cursor = '';
-    };
-    document.body.style.userSelect = 'none';
-    document.body.style.cursor = 'col-resize';
-    window.addEventListener('pointermove', onMove);
-    window.addEventListener('pointerup', onUp);
-  }, [navWidth]);
 
   const renderReportRow = (report: AcceptanceReport, depth: number): JSX.Element => {
     const active = report.id === selectedId;
@@ -2088,22 +2078,40 @@ function ReportList({
   }
 
   return (
-    <div className={`relative flex min-h-0 w-full flex-1 flex-col overflow-hidden rounded-md border border-[hsl(var(--hairline))] lg:flex-none lg:shrink-0 lg:w-[var(--report-nav-width)] ${className ?? ''}`}
-      style={{ '--report-nav-width': `${navWidth}px` } as CSSProperties}>
-      {/* 顶栏三件套（2026-07-10 用户定）：最左项目筛选，右侧筛选，最右全部折叠/展开；不再显示报告计数。 */}
-      <div className="flex items-center justify-between gap-2 border-b border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))] px-1 py-1.5">
-        <div className="flex min-w-0 items-center gap-1">
-          {showProjectFilter ? (
-            <ProjectFilterMenu
-              align="start"
-              projects={projects}
-              counts={projectCounts}
-              active={activeProjectFilter}
-              onSelect={onProjectFilterSelect}
+    <div className={`relative flex min-h-0 w-full flex-1 flex-col overflow-hidden rounded-md border border-[hsl(var(--hairline))] lg:flex-none lg:shrink-0 lg:w-[var(--report-nav-width)] ${className ?? ''}`}>
+      {/* 一行放完：项目筛选、搜索、排序、筛选、全部折叠。目录拖窄放不下时，项目筛选自己占一行。 */}
+      <div className="flex shrink-0 flex-wrap items-center gap-x-1 gap-y-1.5 border-b border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))] px-1.5 py-1.5">
+        {showProjectFilter ? (
+          <ProjectFilterMenu
+            align="start"
+            projects={projects}
+            counts={projectCounts}
+            active={activeProjectFilter}
+            onSelect={onProjectFilterSelect}
+          />
+        ) : null}
+        <div className="flex min-w-[min(100%,16rem)] flex-1 items-center gap-1">
+          <div className="flex h-7 min-w-0 flex-1 items-center gap-1.5 rounded-md border border-[hsl(var(--hairline))] bg-card px-2 transition-colors focus-within:border-primary/60">
+            <Search className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+            <input
+              value={searchQuery}
+              onChange={(event) => onSearchChange(event.target.value)}
+              placeholder="搜索报告标题"
+              aria-label="搜索报告标题"
+              className="h-full w-full min-w-0 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
             />
-          ) : null}
-        </div>
-        <div className="flex shrink-0 items-center gap-1">
+            {searchQuery ? (
+              <button
+                type="button"
+                className="shrink-0 rounded p-0.5 text-muted-foreground transition-colors hover:text-foreground"
+                aria-label="清空搜索"
+                title="清空搜索"
+                onClick={() => onSearchChange('')}
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            ) : null}
+          </div>
           <ReportArrangeMenu groupMode={groupMode} sortMode={sortMode} onGroupChange={setGroupMode} onSortChange={setSortMode} />
           <ReportFilterMenu
             folders={folders}
@@ -2126,29 +2134,6 @@ function ReportList({
           ) : null}
         </div>
       </div>
-      <div className="shrink-0 border-b border-[hsl(var(--hairline))] px-2 py-1.5">
-        <div className="flex h-7 items-center gap-1.5 rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))] px-2 transition-colors focus-within:border-primary/60">
-          <Search className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-          <input
-            value={searchQuery}
-            onChange={(event) => onSearchChange(event.target.value)}
-            placeholder="搜索报告标题"
-            aria-label="搜索报告标题"
-            className="h-full w-full min-w-0 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
-          />
-          {searchQuery ? (
-            <button
-              type="button"
-              className="shrink-0 rounded p-0.5 text-muted-foreground transition-colors hover:text-foreground"
-              aria-label="清空搜索"
-              title="清空搜索"
-              onClick={() => onSearchChange('')}
-            >
-              <X className="h-3.5 w-3.5" />
-            </button>
-          ) : null}
-        </div>
-      </div>
       <div className="min-h-0 flex-1 overflow-y-auto p-1.5 pb-24 sm:pb-1.5" style={{ overscrollBehavior: 'contain' }}>
         {treeRows.length > 0 ? treeRows : (
           <div className="px-2 py-8 text-center text-sm text-muted-foreground">
@@ -2156,15 +2141,6 @@ function ReportList({
           </div>
         )}
       </div>
-      {resizable ? (
-        <div
-          className="absolute right-0 top-0 hidden h-full w-1 cursor-col-resize bg-transparent transition-colors hover:bg-primary/40 lg:block"
-          role="separator"
-          aria-orientation="vertical"
-          title="拖拽调整导航宽度"
-          onPointerDown={beginResize}
-        />
-      ) : null}
       {contextMenu ? (
         <ReportContextMenu
           folderActionsAvailable={folderActionsAvailable}
