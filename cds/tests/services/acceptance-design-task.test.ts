@@ -6,7 +6,8 @@ import type { AcceptanceCase } from '../../src/acceptance-types.js';
 import { AcceptanceError, AcceptanceTaskService } from '../../src/services/acceptance-tasks.js';
 import { designProgramAnswer } from '../../src/services/design-question-evidence.js';
 import { StateService } from '../../src/services/state.js';
-import type { DesignRun, DesignVersion } from '../../src/shared/design-workspace.js';
+import { designQuestionCases, designQuestionWays, lockedDesignQuestions } from '../../src/shared/design-questions.js';
+import type { DesignEntry, DesignRun, DesignVersion } from '../../src/shared/design-workspace.js';
 
 const projectId = 'v37-task-fixture';
 const designId = 'DSN-V37-FIXTURE';
@@ -74,6 +75,36 @@ describe('V37 结构化设计验收任务', () => {
     await service.ensureDesignTask(round(cases));
     return service.claim(taskId, label, answerer);
   }
+
+  it('视觉题显示逐项标准，旧任务只在读取时补正文', async () => {
+    const version = { version: 37, title: '视觉标准示例', screens: [
+      { id: 'demo', name: '示例画面', route: '#/demo', viewport: 'desktop', themes: ['light'], impl: '/demo' },
+    ], acceptance: [], waysOff: [{ id: 'visual', reason: '下轮暂停' }] } as DesignVersion;
+    const entry: DesignEntry = { id: designId, projectId, versions: [version], comments: [], runs: [] };
+    const run: DesignRun = { id: 'RUN-test', version: 37, commit, target: 'installed', previewUrl: 'https://preview.example.com/',
+      createdAt: '2026-12-02T10:00:00Z', verdict: 'needs_evidence', issues: {}, cells: [] };
+    const expected = '浮层与内容不重叠，中文词不被截断。';
+    const placeholder = '满足该项视觉标准';
+    const visual = designQuestionWays.find(way => way.id === 'visual')!;
+    const enabled = { ...version, waysOff: [], ways: [{ id: visual.id, version: visual.version }] };
+    const item = designQuestionCases(entry, enabled, asker, [visual])
+      .find(row => row.caseId.endsWith('/V-03'))!;
+    expect.soft(item.assertions[0].description).toBe(expected);
+    expect.soft(item.steps[0].expected).toBe(expected);
+
+    const old = { ...item, assertions: [{ ...item.assertions[0], description: placeholder }],
+      steps: [{ ...item.steps[0], expected: placeholder }] };
+    const custom = { ...old, caseId: 'visual/demo/desktop-light/V-04',
+      assertions: [{ ...item.assertions[0], description: '核对指定容器的滚动结果' }],
+      steps: [{ ...item.steps[0], expected: '只滚动指定容器' }] };
+    const task = await service.ensureDesignTask(round([old, custom]));
+    const [legacy, preserved] = lockedDesignQuestions(task, entry, version, run);
+    expect.soft(legacy.expect).toBe(expected);
+    expect.soft(legacy.steps?.[0].expected).toBe(expected);
+    expect(preserved.expect).toBe(custom.assertions[0].description);
+    expect(preserved.steps).toEqual(custom.steps);
+    expect(service.getTask(taskId).cases[0]).toEqual(old);
+  });
 
   it('MECE 只认可本轮实际锁定的覆盖题', async () => {
     const risk = { ...question('mece/experience/0', { type: 'number', standard: { min: 1 } }),

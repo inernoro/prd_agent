@@ -136,11 +136,11 @@ export function designQuestions(entry: DesignEntry, version: DesignVersion, run?
           state, actual: measured?.evidence, image: row?.imageId, reference });
       }
       if (!active.has('visual')) continue;
-      for (const [id, title] of designVisualStandard) {
+      for (const [id, title, , expect] of designVisualStandard) {
         if (id === 'V-01' || (id === 'V-07' ? theme !== 'dark'
           : id === 'V-08' ? slot !== 'phone-light' : theme !== 'light')) continue;
         const check = row?.checks[id];
-        items.push({ id: 'visual/' + key + '/' + id, wayId: 'visual', title, expect: '满足该项视觉标准',
+        items.push({ id: 'visual/' + key + '/' + id, wayId: 'visual', title, expect,
           type: 'number', path: pathFor(screen.id), screenId: screen.id, slot,
           state: check?.evidence && row?.imageId ? questionState(check.status) : 'idle', actual: check?.evidence, image: row?.imageId });
       }
@@ -236,10 +236,15 @@ export function lockedDesignQuestions(task: AcceptanceTask, entry: DesignEntry, 
     const image = proof && /^[a-z0-9-]+$/i.test(proof) ? proof : known?.image;
     const state = result?.status === 'pass' ? 'passed' : result?.status === 'fail' ? 'failed'
       : result?.status === 'judging' || result?.status === 'returned' ? result.status : 'idle';
+    const assertion = row.assertions[0];
+    const legacyVisualStandard = row.wayId === 'visual' && assertion.description === '满足该项视觉标准'
+      ? designVisualStandard.find(([id]) => row.caseId.endsWith('/' + id))?.[3] : undefined;
+    const steps = legacyVisualStandard ? row.steps.map(step =>
+      step.expected === assertion.description ? { ...step, expected: legacyVisualStandard } : step) : row.steps;
     return { ...known, id: row.caseId, wayId: row.wayId ?? 'smoke', title: row.title,
-      expect: row.assertions[0].description, type: (row.assertions[0].scoring ?? row.assertions[0].type ?? 'equal') as DesignQuestionType,
+      expect: legacyVisualStandard ?? assertion.description, type: (assertion.scoring ?? assertion.type ?? 'equal') as DesignQuestionType,
       state, result, actual: result?.judgeNote ?? result?.actual, path: row.entryPath,
-      screenId: row.screenId, slot: row.slot as DesignSlot | undefined, ruleIds: row.ruleIds, steps: row.steps, comparisons, comparison, reference, image,
+      screenId: row.screenId, slot: row.slot as DesignSlot | undefined, ruleIds: row.ruleIds, steps, comparisons, comparison, reference, image,
       wrongVersion: row.wrongVersion };
   });
 }

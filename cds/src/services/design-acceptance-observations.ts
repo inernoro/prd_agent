@@ -24,6 +24,31 @@ export async function measureDesignPage(page: Page, theme?: DesignTheme) {
       columns(element?: Element) {
         return element ? getComputedStyle(element).gridTemplateColumns.split(' ').length : 0;
       },
+      hasClippedCardText(card: Element) {
+        const nodes = document.createTreeWalker(card, NodeFilter.SHOW_TEXT);
+        const range = document.createRange();
+        for (let node = nodes.nextNode(); node; node = nodes.nextNode()) {
+          const parent = node.parentElement;
+          if (!node.nodeValue?.trim() || !parent || parent.closest('[aria-hidden=true], svg, .sr-only') || !dom.visible(parent)) continue;
+          range.selectNodeContents(node);
+          for (const rect of range.getClientRects()) {
+            let { left, right } = rect;
+            for (let edge: Element | null = parent; edge && card.contains(edge); edge = edge.parentElement) {
+              const style = getComputedStyle(edge);
+              if (style.display === 'inline' || !['clip', 'hidden'].includes(style.overflowX)) continue;
+              const start = edge.getBoundingClientRect().left + edge.clientLeft;
+              const end = start + edge.clientWidth;
+              if (left >= start - 1 && right <= end + 1) continue;
+              if (style.textOverflow !== 'ellipsis') return true;
+              // The title already has its own ellipsis. Test only the part it can display against outer edges.
+              left = Math.max(left, start);
+              right = Math.min(right, end);
+              if (right <= left) break;
+            }
+          }
+        }
+        return false;
+      },
       controlRows(group: Element) {
         const controls = Array.from(group.children).flatMap(child => {
           const control = child.matches('details') ? child.querySelector(':scope > summary')
@@ -96,6 +121,7 @@ export async function measureDesignPage(page: Page, theme?: DesignTheme) {
     const textControls = Array.from((surface ?? document).querySelectorAll('button, summary, [role=tab]'))
       .filter(element => dom.visible(element) && !element.closest('[aria-hidden=true]'));
     const clippedControls = textControls.filter(element => {
+      if (element.matches('.dw-framework-card, .dw-fw-tile')) return dom.hasClippedCardText(element);
       const label = element.querySelector('span') ?? element;
       const style = getComputedStyle(label);
       return label.clientWidth > 0 && label.scrollWidth > label.clientWidth + 1

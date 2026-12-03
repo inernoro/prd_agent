@@ -8,7 +8,7 @@ import { chromium, type Browser, type BrowserContextOptions, type Locator, type 
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { DesignComment, DesignEntry, DesignFeedback, DesignRequirement, DesignRun, DesignScreen, DesignThumbnailStatus, DesignVersion, DesignViewerState, DesignWorkspace } from '../../src/shared/design-workspace';
 import type { PlanningBoard } from '../../src/shared/engineering-planning';
-import { measureDesignPage } from '../../src/services/design-acceptance-observations';
+import { compareDesignObservations, designLayoutIssues, measureDesignPage } from '../../src/services/design-acceptance-observations';
 import { measureDesignTextContrast } from '../../src/services/design-text-contrast';
 import { decorateDesignPrototype } from '../../src/services/design-prototype';
 import { DesignWorkspacePage } from '../../web/src/pages/DesignWorkspacePage';
@@ -1905,6 +1905,30 @@ describe('工程规划与设计 V2 前端回归', () => {
     });
   }, 15_000);
 
+  it('框架卡会检查内层裁字，允许明确的标题省略和状态折行', async () => {
+    const page = await fixturePage();
+    try {
+      await page.setContent(`<style>
+        .dw-framework-card { display: block; width: 220px; overflow: hidden; text-align: start; }
+        .title { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .meta { display: block; width: 66px; overflow: hidden; white-space: nowrap; }
+        .wrapped .meta { white-space: normal; }
+      </style><main><button class="dw-framework-card">
+        <span>预览</span><strong class="title">${'框架长名称'.repeat(15)}</strong>
+        <span class="meta"><em>4 份稿件 · 2 份可升级</em></span>
+      </button></main>`);
+      const clipped = await measureDesignPage(page);
+      await page.locator('.dw-framework-card').evaluate(card => card.classList.add('wrapped'));
+      const wrapped = await measureDesignPage(page);
+      expect(wrapped.clippedControls).toBe(0);
+      expect.soft(clipped.clippedControls).toBe(1);
+      expect.soft(designLayoutIssues(clipped, wrapped)).toContain('1 个可见控件文字被裁切');
+      expect.soft(compareDesignObservations(wrapped, clipped, 0.4)['V-03']?.status).toBe('failed');
+    } finally {
+      await page.close();
+    }
+  }, 10_000);
+
   it('弹窗打开后只测活动滚动区域，并检测弹窗内部的额外滚动', async () => {
     const page = await fixturePage();
     try {
@@ -2023,7 +2047,7 @@ describe('工程规划与设计 V2 前端回归', () => {
       const card = page.locator('.dw-framework-card');
       expect(await card.count()).toBe(1);
       expect(await card.innerText()).toContain(frameworkTitle);
-      expect(await card.innerText()).toContain('2 份稿件在用');
+      expect(await card.locator('.dw-fwc-meta em').innerText()).toBe('2 份稿件 · 1 份可升级');
     });
     const scope = { systemId: 'fixture-console', moduleId: 'settings' };
     const module = design(`&system=${scope.systemId}&module=${scope.moduleId}`, {
@@ -2370,7 +2394,7 @@ describe('工程规划与设计 V2 前端回归', () => {
     expect(text(pending)).toContain('新 V4');
     const frameworks = design('&view=frameworks', input);
     expect([...frameworks.matchAll(/\bdw-framework-card\b/g)]).toHaveLength(1);
-    expect(visibleText(frameworks)).toContain('2 份稿件在用');
+    expect(visibleText(frameworks)).toContain('2 份稿件 · 1 份可升级');
     const detail = design(`&framework=${frameworkId}&version=${revision.version}`, input);
     const link = detail.match(new RegExp(`<a[^>]*href="([^\"]+)"[^>]*>示意稿 ${example.id}[^<]*`));
     expect(link).not.toBeNull();

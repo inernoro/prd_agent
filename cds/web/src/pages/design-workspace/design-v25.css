@@ -24,9 +24,9 @@
 .dw-fwc-type small { margin-left: auto; font-size: 12px; }
 .dw-fwc-info { display: grid; gap: 4px; padding: 12px 14px; min-width: 0; }
 .dw-fwc-info strong { font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.dw-fwc-meta { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 12.5px; color: var(--dw-muted); }
+.dw-fwc-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; font-size: 12.5px; color: var(--dw-muted); }
 .dw-fwc-meta code { font-size: 12px; white-space: nowrap; }
-.dw-fwc-meta em { margin-left: auto; font-style: normal; white-space: nowrap; }
+.dw-fwc-meta em { margin-left: auto; font-style: normal; }
 
 /* ---------- 右栏：画面 · 演示这一步（V26：高度固定，按钮不跳） ---------- */
 .dw-sp26 .dw-sp-tip > p:not(.dw-now-t) { height: calc(2 * 1.55em); overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }

@@ -196,14 +196,14 @@ export function DesignLibrary({ workspace, query, onChange, mode, theme, viewer,
     const adopted = adoptedFrameworkVersion(row);
     const outdated = adopted === undefined ? 0 : used.filter(({ binding }) => binding.frameworkVersion !== undefined && binding.frameworkVersion < adopted).length;
     /* V25（用户：框架卡片有明显问题）：原来标题行没有内边距、贴着卡片边，上白下灰像两块拼起来。
-     * 改成和稿件卡片同一种结构：上面是预览（配色、字号），下面两行——名称；状态 · 编号版本 · 几份稿件在用。初衷放到悬停提示和框架页 */
+     * 上面是预览（配色、字号），下面是名称、状态、编号版本和稿件统计。初衷放到悬停提示和框架页。 */
     if (surface !== 'tile') return <button type="button" key={row.id} className="dw-surface dw-framework-card dw-fwc" data-framework={row.id}
       title={charter?.intent} onClick={() => onFramework(row.id)}>
       <span className="dw-fwc-preview"><FrameworkPreview material={latest.material} /></span>
       <span className="dw-fwc-info">
         <strong>{latest.title}</strong>
         <span className="dw-fwc-meta"><FrameworkStatus revision={latest} /><code>{row.id} v{latest.version}</code>
-          <em>{used.length} 份稿件{surface === 'page' && '在用'}{outdated ? ` · ${outdated} 份可升级` : ''}</em></span>
+          <em>{used.length} 份稿件{outdated ? ` · ${outdated} 份可升级` : ''}</em></span>
       </span>
     </button>;
     return <button type="button" key={row.id} className="dw-surface dw-fw-tile" onClick={() => onFramework(row.id)}>
