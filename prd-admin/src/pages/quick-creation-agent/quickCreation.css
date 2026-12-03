@@ -186,6 +186,9 @@
   mix-blend-mode: multiply;
   opacity: .25;
 }
+@media (max-width: 767px) {
+  .qc-landing-background { height: auto; }
+}
 
 /* ---------- 字重 ----------
  * 600 只给页面标题、状态标题与分区标题；500 给卡片标题、名字与按钮；正文与说明 400。
