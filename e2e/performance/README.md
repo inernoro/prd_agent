@@ -126,7 +126,7 @@ node e2e/performance/prove-browser.mjs work/performance/injected-browser/result.
 
 执行器核对容器内实际 cgroup 的 CPU 和内存限制，并记录进比较契约。上段是请求的配额；无 cgroup 委派的 rootless Docker 可能不执行这些限制，此时明确标记 `requestedLimitsEnforced=false`，不能把请求配额写成实际容量条件。资源始终按各容器 PID 的独立进程树采样，不采信共享 cgroup 的 `docker stats`。本次云环境若使用共享 4 CPU/16 GiB，容量报告只适用于这组实测条件；支持 cgroup 的 CI runner 则使用实际容器配额重新校准，二者不可混比。
 
-现有 **Preview Acceptance** 增加隔离性能 job：main/develop 及 perf/** 分支的相关改动推送、相关 PR 自动校准基准 SHA 并比较候选 SHA，手动执行可提供 `perf_ref` / `perf_base_ref` / `perf_profile`。默认正常负载门禁，`all` 执行全部三类测试；同一 runner 先测基准再测候选，最后必须证明受控退化被拒绝。该 job 不使用环境密钥、不部署、不购买资源；报告作为 Actions artifact 保留 14 天。独立性能分支无需创建 PR 即可自动运行；推送测试使用本次准确 SHA，main/develop 推送以推送前 SHA 为基准，性能分支以 origin/main 为基准；本任务不自动创建 PR。
+现有 **Preview Acceptance** 增加隔离性能 job：perf/** 分支的相关改动推送、相关 PR 自动校准基准 SHA 并比较候选 SHA，手动执行可提供 `perf_ref` / `perf_base_ref` / `perf_profile`。默认正常负载门禁，`all` 执行全部三类测试；同一 runner 先测基准再测候选。受控退化被拒绝与撤除后恢复只证明判定器本身，判定器、它的依赖或工作流有改动以及手动执行时才重跑；合并到 main 后不再重复 PR 已做过的对比。该 job 不使用环境密钥、不部署、不购买资源；报告作为 Actions artifact 保留 14 天。独立性能分支无需创建 PR 即可自动运行；推送测试使用本次准确 SHA，以 origin/main 为基准；本任务不自动创建 PR。
 
 如被硬终止，只清理该结果 `environmentId` 对应标签的资源，不使用全局 prune。查看 `result.json` 的 `failure`、`comparison` 和截图确定是基础设施、功能失败还是性能回归；基础设施失败不能算作成功识别退化。
 

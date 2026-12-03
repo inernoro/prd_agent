@@ -34,8 +34,111 @@ env:
   IMAGE_NAME: ${{ github.repository_owner }}/${{ github.event.repository.name }}/cds-dist
 
 jobs:
+  # 三个验证作业并行，全部通过后 build-and-push 才开始，任何一个失败都不会产出可部署镜像。
+  # 串在一个作业里时，单是等全量用例就要八分钟，部署也跟着等。
+  tests:
+    name: Test CDS (${{ matrix.shard }}/3)
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: "9"
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install CDS deps
+        timeout-minutes: 10
+        run: |
+          pnpm -C cds install --frozen-lockfile
+          pnpm -C cds/web install --frozen-lockfile
+          pnpm -C cds exec playwright install --with-deps chromium
+
+      - name: Install design runtime test dependencies
+        run: pnpm -C design-runtime/opendesign install --frozen-lockfile
+
+      - name: Test CDS before publishing executable artifacts
+        run: pnpm -C cds exec vitest run --shard=${{ matrix.shard }}/3
+
+  web-verification:
+    name: Type-check & loading continuity
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: "9"
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install CDS deps
+        timeout-minutes: 10
+        run: |
+          pnpm -C cds install --frozen-lockfile
+          pnpm -C cds/web install --frozen-lockfile
+          pnpm -C cds exec playwright install --with-deps chromium
+
+      # 类型门：把 self-update 现有的 tsc --noEmit 校验挪到 CI。两端都过才出产物，
+      # 等于「预构建产物天生已通过类型检查」，本机自更新不必再花 52s 跑 tsc。
+      - name: Type-check gate (cds + web)
+        run: |
+          pnpm -C cds exec tsc --noEmit
+          pnpm -C cds/web exec tsc --noEmit
+
+      - name: Build web (vite → cds/web/dist)
+        run: pnpm -C cds/web build
+
+      - name: Verify loading continuity in a real browser
+        timeout-minutes: 10
+        run: |
+          pnpm -C cds/web exec vite preview --host 127.0.0.1 --port 8870 --strictPort > "$RUNNER_TEMP/cds-loading-preview.log" 2>&1 &
+          CDS_LOADING_PREVIEW_PID=$!
+          trap 'kill "$CDS_LOADING_PREVIEW_PID" 2>/dev/null || true' EXIT
+          for attempt in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8870/ > /dev/null; then break; fi
+            sleep 1
+          done
+          pnpm -C cds exec node scripts/notification-classification-smoke.mjs http://127.0.0.1:8870
+          pnpm -C cds smoke:branch-picker-motion http://127.0.0.1:8870
+          pnpm -C cds smoke:loading http://127.0.0.1:8870 --out "$RUNNER_TEMP/cds-loading-continuity"
+          CDS_LOADING_EVIDENCE="$RUNNER_TEMP/cds-loading-neighbors" node cds/scripts/loading-coverage-smoke.mjs http://127.0.0.1:8870
+          CDS_SKELETON_EVIDENCE="$RUNNER_TEMP/cds-loading-lists" node cds/scripts/list-loading-smoke.mjs http://127.0.0.1:8870
+
+      - name: Archive loading acceptance failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cds-loading-failure-${{ github.sha }}
+          path: ${{ runner.temp }}/cds-loading-*
+          retention-days: 7
+
   build-and-push:
     name: Build & Push CDS Prebuilt
+    needs: [tests, web-verification]
     # 浏览器验收与管理端使用同一受支持LTS，避免新runner字体依赖安装超时。
     runs-on: ubuntu-24.04
     permissions:
@@ -65,19 +168,6 @@ jobs:
           pnpm -C cds/web install --frozen-lockfile
           pnpm -C cds exec playwright install --with-deps chromium
 
-      - name: Install design runtime test dependencies
-        run: pnpm -C design-runtime/opendesign install --frozen-lockfile
-
-      # 类型门：把 self-update 现有的 tsc --noEmit 校验挪到 CI。两端都过才出产物，
-      # 等于「预构建产物天生已通过类型检查」，本机自更新不必再花 52s 跑 tsc。
-      - name: Type-check gate (cds + web)
-        run: |
-          pnpm -C cds exec tsc --noEmit
-          pnpm -C cds/web exec tsc --noEmit
-
-      - name: Test CDS before publishing executable artifacts
-        run: pnpm -C cds test
-
       - name: Build backend (esbuild → cds/dist)
         run: |
           cd cds
@@ -88,30 +178,6 @@ jobs:
 
       - name: Build web (vite → cds/web/dist)
         run: pnpm -C cds/web build
-
-      - name: Verify loading continuity in a real browser
-        timeout-minutes: 10
-        run: |
-          pnpm -C cds/web exec vite preview --host 127.0.0.1 --port 8870 --strictPort > "$RUNNER_TEMP/cds-loading-preview.log" 2>&1 &
-          CDS_LOADING_PREVIEW_PID=$!
-          trap 'kill "$CDS_LOADING_PREVIEW_PID" 2>/dev/null || true' EXIT
-          for attempt in $(seq 1 30); do
-            if curl -fsS http://127.0.0.1:8870/ > /dev/null; then break; fi
-            sleep 1
-          done
-          pnpm -C cds exec node scripts/notification-classification-smoke.mjs http://127.0.0.1:8870
-          pnpm -C cds smoke:branch-picker-motion http://127.0.0.1:8870
-          pnpm -C cds smoke:loading http://127.0.0.1:8870 --out "$RUNNER_TEMP/cds-loading-continuity"
-          CDS_LOADING_EVIDENCE="$RUNNER_TEMP/cds-loading-neighbors" node cds/scripts/loading-coverage-smoke.mjs http://127.0.0.1:8870
-          CDS_SKELETON_EVIDENCE="$RUNNER_TEMP/cds-loading-lists" node cds/scripts/list-loading-smoke.mjs http://127.0.0.1:8870
-
-      - name: Archive loading acceptance failure
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: cds-loading-failure-${{ github.sha }}
-          path: ${{ runner.temp }}/cds-loading-*
-          retention-days: 7
 
       - name: Write prebuilt manifest
         run: |
