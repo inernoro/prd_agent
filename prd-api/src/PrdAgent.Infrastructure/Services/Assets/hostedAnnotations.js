@@ -25,6 +25,7 @@
   }
   function path() {
     var url = new URL(location.protocol === 'about:' ? context.siteUrl : location.href);
+    if (/\/\.map-review-[a-f0-9]{24}\.html$/.test(url.pathname)) url.pathname = new URL(context.siteUrl).pathname;
     url.searchParams.delete('v'); url.searchParams.delete('_map_bridge');
     return logicalPath(url.pathname) + url.search + (/^#\//.test(url.hash) ? url.hash : '');
   }

@@ -68,8 +68,9 @@ export function sampleQuickCreationNarration(choice: QcNarrationChoice) {
   return apiRequest<{ mime: string; audio: string }>(`${base}/narration/preview`, { method: 'POST', body: choice, timeoutMs: 65000 });
 }
 
-export function replaceQuickCreationTrialNarration(runId: string, choice: QcNarrationChoice) {
-  return apiRequest<QcRun>(`${base}/runs/${encodeURIComponent(runId)}/trial/narration`, { method: 'POST', body: choice });
+export function replaceQuickCreationNarration(runId: string, choice: QcNarrationChoice, trial: boolean) {
+  const suffix = trial ? 'trial/narration' : 'narration';
+  return apiRequest<QcRun>(`${base}/runs/${encodeURIComponent(runId)}/${suffix}`, { method: 'POST', body: choice });
 }
 
 export function addQuickCreationRunNote(runId: string, id: string, text: string) {

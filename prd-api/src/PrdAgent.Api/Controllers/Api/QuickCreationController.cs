@@ -735,32 +735,47 @@ public sealed partial class DesignArtifactsController
     }
 
     [HttpPost("/api/quick-creation/runs/{runId}/trial/narration")]
-    public async Task<IActionResult> ReplaceQuickCreationTrialNarration(string runId, [FromBody] QuickCreationVoiceRequest request,
-        [FromServices] IDesignArtifactWorkspaceBroker broker, [FromServices] QuickCreationNarrationService narration, CancellationToken ct)
+    public Task<IActionResult> ReplaceQuickCreationTrialNarration(string runId, [FromBody] QuickCreationVoiceRequest request,
+        [FromServices] IDesignArtifactWorkspaceBroker broker, [FromServices] QuickCreationNarrationService narration, CancellationToken ct) =>
+        ReplaceQuickCreationNarrationAsync(runId, request, broker, narration, trial: true, ct);
+
+    [HttpPost("/api/quick-creation/runs/{runId}/narration")]
+    public Task<IActionResult> ReplaceQuickCreationCompletedNarration(string runId, [FromBody] QuickCreationVoiceRequest request,
+        [FromServices] IDesignArtifactWorkspaceBroker broker, [FromServices] QuickCreationNarrationService narration, CancellationToken ct) =>
+        ReplaceQuickCreationNarrationAsync(runId, request, broker, narration, trial: false, ct);
+
+    private async Task<IActionResult> ReplaceQuickCreationNarrationAsync(string runId, QuickCreationVoiceRequest request,
+        IDesignArtifactWorkspaceBroker broker, QuickCreationNarrationService narration, bool trial, CancellationToken ct)
     {
         if (!QuickCreationEnabled()) return NotFound();
         var owner = await FindOwnedQuickRunAsync(runId, ct);
-        if (owner?.QuickCreation is not { BrowserFilm: true, Trial: true } || owner.Status != RunStatuses.Done) return NotFound();
-        await using var lease = await VideoAssetMutationLease.AcquireAsync(_db, "quick-creation-trial:" + runId, ct);
+        if (owner?.QuickCreation is not { BrowserFilm: true } input || input.Trial != trial || owner.Status != RunStatuses.Done) return NotFound();
+        await using var lease = await VideoAssetMutationLease.AcquireAsync(_db, (trial ? "quick-creation-trial:" : "code-film:") + runId, ct);
         var run = await FindOwnedQuickRunAsync(runId, ct);
-        if (run?.QuickCreation is not { BrowserFilm: true, Trial: true } || run.Status != RunStatuses.Done) return NotFound();
-        var started = await _db.DesignArtifactRuns.Find(QuickCreationScope() & Builders<DesignArtifactRun>.Filter.Where(row =>
-            row.UserId == run.UserId && row.ResumeFilmFromRunId == run.Id && row.QuickCreation != null && !row.QuickCreation.Trial)).AnyAsync(ct);
-        if (started) return Conflict(ApiResponse<object>.Fail("TRIAL_ALREADY_APPROVED", "这条试看已经续做，原试看仍可播放。"));
+        if (run?.QuickCreation is not { BrowserFilm: true } currentInput || currentInput.Trial != trial || run.Status != RunStatuses.Done) return NotFound();
+        if (trial)
+        {
+            var started = await _db.DesignArtifactRuns.Find(QuickCreationScope() & Builders<DesignArtifactRun>.Filter.Where(row =>
+                row.UserId == run.UserId && row.ResumeFilmFromRunId == run.Id && row.QuickCreation != null && !row.QuickCreation.Trial)).AnyAsync(ct);
+            if (started) return Conflict(ApiResponse<object>.Fail("TRIAL_ALREADY_APPROVED", "这条试看已经续做，原试看仍可播放。"));
+        }
+        if (run.BrowserFilmExport?.Status is "queued" or "running")
+            return Conflict(ApiResponse<object>.Fail("QUICK_CREATION_EXPORT_ACTIVE", "影片正在导出，请在导出结束后再换配音"));
         try
         {
             var choice = await narration.ResolveAsync(request, required: true);
-            if (run.QuickCreationNarrationMix?.Choice == choice) return Ok(ApiResponse<object>.Ok(await ToQuickRunAsync(run, ct)));
+            if (run.QuickCreationNarrationMix?.Choice == choice && run.QuickCreationNarrationError == null)
+                return Ok(ApiResponse<object>.Ok(await ToQuickRunAsync(run, ct)));
             var original = await ReadBrowserFilmBundleAsync(run, broker, ct);
             var mix = await narration.CreateMixAsync(run, original, choice!, ct);
-            var update = await _db.DesignArtifactRuns.UpdateOneAsync(row => row.Id == run.Id && row.UserId == run.UserId,
-                Builders<DesignArtifactRun>.Update.Set(row => row.QuickCreationNarrationMix, mix)
-                    .Set(row => row.QuickCreationNarrationError, null).Max(row => row.UpdatedAt, DateTime.UtcNow),
-                cancellationToken: CancellationToken.None);
-            if (update.ModifiedCount != 1) return Conflict(ApiResponse<object>.Fail("NARRATION_SAVE_FAILED", "配音没有保存，旧版本仍可播放。"));
-            run.QuickCreationNarrationMix = mix;
-            run.QuickCreationNarrationError = null;
-            return Ok(ApiResponse<object>.Ok(await ToQuickRunAsync(run, CancellationToken.None)));
+            var update = Builders<DesignArtifactRun>.Update.Set(row => row.QuickCreationNarrationMix, mix)
+                .Set(row => row.QuickCreationNarrationError, null).Max(row => row.UpdatedAt, DateTime.UtcNow);
+            if (!trial)
+                update = update.Set(row => row.QuickCreationHostedNarrationOverride, true).Unset(row => row.BrowserFilmExport);
+            var updated = await _db.DesignArtifactRuns.FindOneAndUpdateAsync(row => row.Id == run.Id && row.UserId == run.UserId,
+                update, new FindOneAndUpdateOptions<DesignArtifactRun> { ReturnDocument = ReturnDocument.After }, CancellationToken.None);
+            if (updated == null) return Conflict(ApiResponse<object>.Fail("NARRATION_SAVE_FAILED", "配音没有保存，旧版本仍可播放。"));
+            return Ok(ApiResponse<object>.Ok(await ToQuickRunAsync(updated, CancellationToken.None)));
         }
         catch (SpeechException error) { return StatusCode(error.StatusCode, ApiResponse<object>.Fail(error.Code, error.Message)); }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
@@ -1205,7 +1220,9 @@ public sealed partial class DesignArtifactsController
             } : null,
             trial = input.Trial || run.ResumeFilmFromRunId != null && input.BrowserFilm && input.Revision == null
                 ? new { status = input.Trial ? status == "trial-ready" ? "ready" : "making" : "approved",
-                    scenes = 2, seconds = run.QuickCreationNarrationMix?.DurationSec ?? run.QuickCreationMedia?.DurationSec, restScenes = Math.Max(0, (input.PlannedScenes ?? 4) - 2) }
+                    scenes = 2, seconds = run.QuickCreationNarrationMix?.DurationSec ?? run.QuickCreationMedia?.DurationSec,
+                    restScenes = Math.Max(0, (input.PlannedScenes ?? 4) - 2),
+                    remainingWorkMinutes = status == "trial-ready" ? QuickCreationDuration.EstimateRemainingWorkMinutes(input.TargetDurationSec) : null }
                 : null,
             durationChoice = input.DurationChoiceSec,
             captions = run.QuickCreationNarrationMix?.Captions ?? run.QuickCreationMedia?.Captions,

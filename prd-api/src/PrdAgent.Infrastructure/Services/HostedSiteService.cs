@@ -1351,6 +1351,58 @@ public class HostedSiteService : IHostedSiteService
         return AttachDerivedFields(reloaded)!;
     }
 
+    public async Task<string?> GetAnnotationReaderAsync(HostedSite site, CancellationToken ct = default)
+    {
+        // Keep normal ZIPs and declarative-only generated pages on their existing reading path.
+        if (site.SourceType != "design-agent" || HostedSiteContentShapeRules.Resolve(site) != HostedSiteContentShapes.MultiFile)
+            return null;
+        var entry = site.Files.SingleOrDefault(file => file.Path == site.EntryFile);
+        if (entry == null || entry.Size is <= 0 or > MaxEditableEntryBytes
+            || !entry.CosKey.StartsWith(site.CosPrefix, StringComparison.Ordinal)
+            || !Uri.TryCreate(site.SiteUrl, UriKind.Absolute, out var original) || original.Scheme != Uri.UriSchemeHttps)
+            return null;
+
+        // A sibling file keeps relative stylesheet, image and script URLs on the isolated content origin.
+        var directory = entry.CosKey[..(entry.CosKey.LastIndexOf('/') + 1)];
+        var suffix = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(entry.CosKey + HostedSiteAnnotationRuntime.Script)))[..24].ToLowerInvariant();
+        var key = directory + ".map-review-" + suffix + ".html";
+        var url = _storage.BuildUrlForKey(key);
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var reader) || reader.Scheme != Uri.UriSchemeHttps
+            || reader.GetLeftPart(UriPartial.Authority) != original.GetLeftPart(UriPartial.Authority))
+            return null;
+        if (site.AnnotationReaderKey == key) return url;
+
+        await using var lease = await VideoAssetMutationLease.AcquireAsync(_db, "hosted-annotation:" + site.Id, ct);
+        var version = EffectiveContentVersion(site);
+        var current = await _db.HostedSites.Find(BuildExpectedContentVersionFilter(site.Id, version)).FirstOrDefaultAsync(ct);
+        if (current == null) return null;
+        if (current.AnnotationReaderKey == key) return url;
+
+        var bytes = await _storage.TryDownloadBytesAsync(entry.CosKey, ct);
+        if (bytes == null || bytes.Length == 0 || bytes.Length > MaxEditableEntryBytes) return null;
+        var html = Encoding.UTF8.GetString(bytes);
+        var annotated = HostedSiteAnnotationRuntime.PrepareVerifiedPackageReader(html, site.Files.Select(file => file.Path).ToArray());
+        if (annotated == null) return null;
+
+        await ReservePublishKeysAsync(site.Id, version, [key], DateTime.UtcNow);
+        var linked = false;
+        try
+        {
+            await _storage.UploadToKeyAsync(key, Encoding.UTF8.GetBytes(annotated), "text/html; charset=utf-8", CancellationToken.None, "private, no-store");
+            var update = Builders<HostedSite>.Update.Set(row => row.AnnotationReaderKey, key);
+            if (current.AnnotationReaderKey is { } oldKey)
+                update = update.AddToSet(row => row.PendingAssetCleanupKeys, oldKey);
+            var result = await _db.HostedSites.UpdateOneAsync(BuildExpectedContentVersionFilter(site.Id, version),
+                update, cancellationToken: CancellationToken.None);
+            linked = result.MatchedCount == 1;
+            return linked ? url : null;
+        }
+        finally
+        {
+            await ReleasePublishKeysAsync(site.Id, [key], keepPending: !linked);
+        }
+    }
+
     private async Task ReservePublishKeysAsync(
         string siteId,
         DateTime expectedContentVersion,
@@ -1737,6 +1789,7 @@ public class HostedSiteService : IHostedSiteService
         var referencedKeys = site.Files
             .Select(file => file.CosKey)
             .ToHashSet(StringComparer.Ordinal);
+        if (site.AnnotationReaderKey is { } readerKey) referencedKeys.Add(readerKey);
         var activePublishKeys = site.AssetPublishLeaseExpiresAt > now
             ? site.AssetPublishInProgressKeys.ToHashSet(StringComparer.Ordinal)
             : new HashSet<string>(StringComparer.Ordinal);
@@ -1878,6 +1931,7 @@ public class HostedSiteService : IHostedSiteService
             .Where(x => !string.IsNullOrWhiteSpace(x))
             .Select(x => x!)
             .Concat(site.PendingAssetCleanupKeys ?? new List<string>())
+            .Concat(site.AnnotationReaderKey is { } readerKey ? new[] { readerKey } : [])
             .Concat(historicalKeys.SelectMany(keys => keys ?? []))
             .Distinct(StringComparer.Ordinal)
             .ToList();
@@ -2056,6 +2110,7 @@ public class HostedSiteService : IHostedSiteService
                 .Where(x => !string.IsNullOrWhiteSpace(x))
                 .Select(x => x!)
                 .Concat(current.PendingAssetCleanupKeys ?? new List<string>())
+                .Concat(current.AnnotationReaderKey is { } readerKey ? new[] { readerKey } : [])
                 .Distinct(StringComparer.Ordinal)
                 .ToList();
             var mergedKeys = task.ObjectKeys

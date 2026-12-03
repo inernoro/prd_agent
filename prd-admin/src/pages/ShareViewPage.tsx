@@ -26,6 +26,7 @@ import { SHARE_FAILURE_REGISTRY, resolveShareFailure } from '@/components/web-ho
 import { detectSlideDeck } from '@/components/web-hosting/slideDeck';
 import CommentsSection from '@/components/web-hosting/CommentsSection';
 import { withAnnotationRuntime } from '@/components/web-hosting/useHostedAnnotations';
+import { useHostedPackageReader } from '@/components/web-hosting/useHostedPackageReader';
 import { AnnotationModeBar } from '@/components/web-hosting/AnnotationModeBar';
 import { useHostedReview } from '@/components/web-hosting/useHostedReview';
 import { ReviewBubbleToggle, ReviewToolbarControls } from '@/components/web-hosting/ReviewToolbarControls';
@@ -494,6 +495,11 @@ function ShareViewContent({ tokenOverride, siteIdOverride, passwordOverride, emb
     if (!target || !await tryEnterNativeFullscreen(target)) setPageFullscreen(true);
   }, [pageFullscreen, setShowComments]);
 
+  const packageReader = useHostedPackageReader(
+    readsSingleSite && !review.historical && token ? data?.sites[0] : null,
+    token ? { token, password } : undefined,
+  );
+
   // 取回入口 HTML 走**服务端同源代理**（getShareSiteContent），不是浏览器直接 fetch(site.siteUrl)。
   // 托管内容在独立域名且不返回 Access-Control-Allow-Origin，浏览器侧跨域 fetch 一律被拦，
   // 于是 srcDoc 分支永远拿不到内容、静默退化成「Chrome 里只绘制空白」的直链 iframe——
@@ -904,7 +910,7 @@ function ShareViewContent({ tokenOverride, siteIdOverride, passwordOverride, emb
      * 判据本体在 previewHtml.ts 的 resolvePreviewSource（那里有完整缘由）。
      */
     const previewSource = review.historical ? (review.loading ? 'pending' : iframeHtml ? 'srcdoc' : 'direct')
-      : managedCodeVideo ? (iframeHtml ? 'srcdoc' : 'pending') : resolvePreviewSource({
+      : managedCodeVideo ? (iframeHtml ? 'srcdoc' : 'pending') : packageReader.pending ? 'pending' : resolvePreviewSource({
       fetchable: shouldFetchPreviewHtml(site),
       inlineHtml: iframeHtml,
       // 对不上 siteUrl 就当这一趟还没开始，绝不拿上一趟的结论去判 direct
@@ -1167,7 +1173,7 @@ function ShareViewContent({ tokenOverride, siteIdOverride, passwordOverride, emb
             }}
             // siteUrl 为空时必须给 undefined 而不是 ''：空串在 HTML 里是「相对当前文档」，
             // iframe 会把分享页自己再加载一遍。下面那块空态提示正是为这种站点准备的。
-            src={previewSource === 'direct' && site.siteUrl ? site.siteUrl : undefined}
+            src={previewSource === 'direct' ? packageReader.url || site.siteUrl || undefined : undefined}
             srcDoc={previewSource === 'srcdoc' && iframeHtml ? pdfDownload.decorateHtml(withAnnotationRuntime(iframeHtml)) : undefined}
             title={site.title}
             style={{ border: 'none', height: '100%', minHeight: 0, display: 'block', background: '#fff' }}
