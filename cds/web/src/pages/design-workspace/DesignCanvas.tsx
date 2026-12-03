@@ -225,6 +225,7 @@ type CanvasProps = {
   commandBusy: boolean; initialScreenId?: string; initialCommentId?: string; initialComparisonVersion?: number; selectedTheme?: DesignTheme; onThemeChange?: (theme: DesignTheme) => void; onEscape?: () => void; onReview: (comment: DesignComment, version: DesignVersion) => void;
   cornerTools?: boolean;
   galleryOpen?: boolean;
+  orderedScreenIds?: string[];
   onGalleryChange?: (open: boolean) => void;
   onThumbnailsUpdated?: () => void;
   onSceneChange?: (screen?: DesignScreen) => void;
@@ -236,7 +237,7 @@ type CanvasProps = {
 
 export type SidePin = { placing: boolean; point?: Point; screenId?: string };
 
-export function DesignCanvas({ entry, version, comparing, active, full, command, canComment, canWrite, actorId, steward, commandBusy, initialScreenId, initialCommentId, initialComparisonVersion, selectedTheme, onThemeChange, onReview, onEscape, cornerTools, galleryOpen, onGalleryChange, onThumbnailsUpdated, onSceneChange, onSelectScreen, onModeChange, sideComments, sidePin, onSidePin, onCommentOpen, revision = 0 }: CanvasProps) {
+export function DesignCanvas({ entry, version, comparing, active, full, command, canComment, canWrite, actorId, steward, commandBusy, initialScreenId, initialCommentId, initialComparisonVersion, selectedTheme, onThemeChange, onReview, onEscape, cornerTools, galleryOpen, orderedScreenIds, onGalleryChange, onThumbnailsUpdated, onSceneChange, onSelectScreen, onModeChange, sideComments, sidePin, onSidePin, onCommentOpen, revision = 0 }: CanvasProps) {
   const [localTheme, setLocalTheme] = useState<DesignTheme>('light');
   const theme = selectedTheme ?? localTheme;
   const setTheme = onThemeChange ?? setLocalTheme;
@@ -293,7 +294,8 @@ export function DesignCanvas({ entry, version, comparing, active, full, command,
     && (entry.upgrade?.status !== 'active' || left !== implementationTarget || row.upgradeId === entry.upgrade.id)) : [];
   const run = matchingRuns.find(item => item.id === implementationRun) ?? matchingRuns.at(-1);
   const screens = real ? leftVersion?.screens ?? [] : compare ? Array.from(new Map([...(leftVersion?.screens ?? []), ...(rightVersion?.screens ?? version.screens)]
-    .map(screen => [screen.id, screen] as const)).values()) : version.screens;
+    .map(screen => [screen.id, screen] as const)).values())
+    : orderedScreenIds ? orderedScreenIds.flatMap(id => version.screens.find(screen => screen.id === id) ?? []) : version.screens;
   const defaultScreen = real && leftVersion ? defaultDesignScreen(leftVersion) : defaultDesignScreen(version);
   const screen = screens.find(row => row.id === selected) ?? screens.find(row => row.id === defaultScreen?.id) ?? screens[0];
   const index = Math.max(0, screens.indexOf(screen));

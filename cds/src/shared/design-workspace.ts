@@ -3,6 +3,8 @@ import type { designHandoffPolicy, DesignHandoffPlan, DesignHandoffState } from 
 import type { DesignAcceptancePlan, DesignCoverageRecord, DesignDimension, DesignFlow, DesignKnownIssue, DesignMethodId, DesignMethodSettings, DesignRegression, DesignSmoke } from './design-methods.js';
 import type { DesignVisualRow } from './design-visual.js';
 import type { DesignVerdict, DesignCellStatus } from '../services/design-acceptance.js';
+import type { DesignQuestion, DesignQuestionWay } from './design-questions.js';
+import type { AcceptanceJudgeType } from '../acceptance-types.js';
 
 export const designSlots = ['desktop-light', 'desktop-dark', 'phone-light', 'phone-dark'] as const;
 export type DesignSlot = typeof designSlots[number];
@@ -98,15 +100,18 @@ export const designFeedbackCategories = ['reuse', 'implementation', 'gap', 'cons
 export type DesignFeedbackCategory = typeof designFeedbackCategories[number];
 export type DesignAuthor = { id: string; label: string; kind?: 'person' | 'design-agent' | 'impl-agent' | 'agent' };
 export type DesignFeedbackStage = 'raised' | 'working' | 'review' | 'returned' | 'done';
-export type DesignFeedbackAction = 'take' | 'deliver' | 'confirm' | 'return';
+export type DesignFeedbackAction = 'take' | 'deliver' | 'confirm' | 'return' | 'verify' | 'reassign' | 'timeout' | 'assign';
+export type DesignFeedbackSeat = 'raiser' | 'handler' | 'confirmer';
+export type DesignFeedbackTurn = { no: number; round: number; seat: DesignFeedbackSeat; at: string; start?: { by: DesignAuthor; at: string } };
 export type DesignFeedbackProof = { runId: string; screenId: string; slot: DesignSlot; imageId: string; commit: string };
 export type DesignFeedbackMessage = { kind: 'answer'; lead: string; items: string[] }
   | { kind: 'propose'; lead: string; conclusion: string; scope: string }
   | { kind: 'evidence'; lead: string; runId: string; commit: string }
   | { kind: 'confirm'; lead: string };
-export type DesignFeedbackTransition = { action: DesignFeedbackAction; body: string; author: DesignAuthor; at: string; proof?: DesignFeedbackProof };
+export type DesignFeedbackTransition = { action: DesignFeedbackAction; body: string; author: DesignAuthor; at: string; proof?: DesignFeedbackProof;
+  turn?: number; round?: number; seat?: DesignFeedbackSeat; next?: DesignFeedbackSeat; since?: string };
 export type DesignInboxItem = { designId: string; feedbackId: string; version: number; title: string;
-  stage: DesignFeedbackStage; stageAt: string; owed: number; stalledDays: number };
+  stage: DesignFeedbackStage; stageAt: string; owed: number; stalledDays: number; turn?: number; overdue?: boolean; dueAt?: string };
 export type DesignFeedbackAttachment = {
   id: string; title: string; size: number; sha256: string; author: DesignAuthor; at: string;
   version?: number; screenId?: string; slot?: DesignSlot;
@@ -127,6 +132,7 @@ export type DesignFeedback = {
   stage?: DesignFeedbackStage;
   stageAt?: string;
   transitions?: DesignFeedbackTransition[];
+  turn?: DesignFeedbackTurn;
   filePath?: string;
   attachments?: DesignFeedbackAttachment[];
   replies: Array<{ body: string; revision?: number; author: DesignAuthor; at: string; supplement?: true; message?: DesignFeedbackMessage }>;
@@ -141,6 +147,15 @@ export type DesignSystem = {
 };
 
 export type DesignCover = { id: string; sha256: string; screenId: string; theme: DesignTheme };
+export type DesignHighlightSource = { kind: 'feedback' | 'comment'; id: string }
+  | { kind: 'said'; at: string; by: string; quote: string; excerpt?: boolean };
+export type DesignHighlights = {
+  why: string;
+  changes: Array<{ kind: 'add' | 'improve' | 'remove'; text: string; screens: string[] }>;
+  newScreens: string[];
+  sources: DesignHighlightSource[];
+  late?: boolean;
+};
 
 export type DesignVersion = {
   version: number; title: string; sourceCommit: string; sha256: string; prototypeId: string; createdAt: string;
@@ -163,6 +178,12 @@ export type DesignVersion = {
   evidenceProtocol?: 'program-v1';
   risks?: DesignCoverageRecord[];
   delivery?: DesignDelivery;
+  highlights?: DesignHighlights;
+  highlightsHistory?: Record<number, DesignHighlights>;
+  highlightScreenNames?: Record<string, string>;
+  ways?: Array<{ id: string; version: number }>;
+  waysOff?: Array<{ id: string; reason: string }>;
+  roundPreview?: { total: number; fromVersion: number; proposedReuse: number; byWay: Record<string, number> };
 };
 
 export function designAcceptanceTarget(version: DesignVersion, rule: DesignRule, slot: DesignSlot): DesignScreen | undefined {
@@ -213,6 +234,7 @@ export function isDesignRecordDelivery(params: URLSearchParams, hash = ''): bool
 }
 
 export type DesignRun = {
+  taskId?: string;
   id: string; version: number; pullRequest?: number; target?: 'installed'; commit: string; createdAt: string;
   cells: DesignCell[]; verdict: DesignVerdict; previewUrl: string;
   visual?: Record<`${string}/${DesignSlot}`, DesignVisualRow>;
@@ -221,7 +243,7 @@ export type DesignRun = {
   smoke?: DesignSmoke[];
   coverage?: Partial<Record<DesignDimension, DesignCoverageRecord>>;
   regress?: Record<string, DesignRegression>;
-  enabledMethods?: DesignMethodId[];
+  enabledMethods?: string[];
   methodSettings?: DesignMethodSettings;
   upgradeId?: string;
   signed?: { by: string; at: string; verdict: 'passed' | 'conditional' };
@@ -268,7 +290,8 @@ export type DesignEntry = {
   implementedVersion?: number;
   versionGap?: DesignVersionGap;
   upgrade?: DesignUpgrade;
-  enabledMethods?: Record<number, DesignMethodId[]>;
+  enabledMethods?: Record<number, string[]>;
+  versionQuestions?: Record<number, DesignQuestion[]>;
   methodSettings?: Record<number, DesignMethodSettings>;
   knownIssues?: DesignKnownIssue[];
   librarySummary?: {
@@ -377,6 +400,8 @@ export type DesignThumbnailStatus = {
 };
 
 export type DesignWorkspace = {
+  ways?: DesignQuestionWay[];
+  judgeTypes?: AcceptanceJudgeType[];
   projectId: string; designs: DesignEntry[]; frameworks: DesignFramework[];
   coverPending?: boolean;
   requirements?: DesignRequirement[];
