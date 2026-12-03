@@ -8,6 +8,7 @@ import { createDesignWorkspaceRouter } from '../../src/routes/design-workspace.j
 import { resolveApiLabel } from '../../src/server.js';
 import { MemoryAgentActivityStore } from '../../src/services/agent-activity-store.js';
 import { DesignWorkspaceService, type DesignActor, type DesignWorkspaceCommit } from '../../src/services/design-workspace.js';
+import { createCommitContainment } from '../../src/services/commit-containment.js';
 import type { ProjectRevisionStore } from '../../src/services/project-revision-store.js';
 import type { StateService } from '../../src/services/state.js';
 import type { AgentKey } from '../../src/types.js';
@@ -15,7 +16,7 @@ import { versionedDesignFixture } from '../helpers/versioned-design-fixture.js';
 
 const projectId = 'fixture-control', otherProject = 'fixture-control-other';
 const minute = 60_000, hour = 60 * minute;
-const person: DesignActor = { kind: 'human', id: 'owner', label: '项目成员', permissions: ['read', 'write', 'approve'] };
+const person: DesignActor = { kind: 'human', id: 'owner', label: '项目成员', permissions: ['read', 'write', 'approve'], steward: true };
 const keys = { design: { id: 'key-design', label: '设计智能体', designAccess: 'publish' }, impl: { id: 'key-impl', label: '实现智能体', designAccess: 'feedback' } } as unknown as Record<string, AgentKey>;
 const agent = (side: string, extra: Partial<DesignActor>): DesignActor => ({ kind: 'agent', id: `project-key:${keys[side].id}`, label: keys[side].label, permissions: ['read'], ...extra });
 const actors: Record<string, DesignActor> = { owner: person,
@@ -38,12 +39,16 @@ class MemoryRevisions implements ProjectRevisionStore<DesignWorkspaceCommit> {
 
 describe('稿件控制权', () => {
   let revisions: MemoryRevisions, server: Server, api: string, design: string, now: number, activity: MemoryAgentActivityStore;
+  let site: { installed?: { commit: string; url: string }; merged: Map<number, { mergedAt: string; included?: boolean }> };
 
   beforeEach(async () => {
     revisions = new MemoryRevisions();
     now = Date.parse('2026-12-03T05:00:00.000Z');
     activity = new MemoryAgentActivityStore(() => new Date(now));
+    site = { installed: { commit: 'c'.repeat(40), url: 'https://fixture.invalid' }, merged: new Map() };
     const service = new DesignWorkspaceService(revisions, { now: () => new Date(now), activity,
+      resolvePreview: async () => ({ commit: 'd'.repeat(40), url: 'https://fixture.invalid' }),
+      resolveInstalled: async () => site.installed, shipping: async () => ({ pullRequests: site.merged, installedAt: '2026-12-01T00:00:00.000Z' }),
       feedbackAssignees: async () => [{ id: 'owner', label: '项目成员', kind: 'person' },
         { id: actors.design.id, label: '设计智能体', kind: 'design-agent' }, { id: actors.impl.id, label: '实现智能体', kind: 'impl-agent' }] });
     const app = express();
@@ -93,10 +98,12 @@ describe('稿件控制权', () => {
     send('impl', { type: 'control.accept', controlId, doing: '改记录页', expectMinutes }, name);
 
   it('没收到之前一直写等对方收到；收到后对方马上看得到在做什么、预计多久', async () => {
-    expect(await status()).toMatchObject({ state: 'idle', text: '还没有人交接' });
+    expect(await status()).toMatchObject({ state: 'idle', text: '现在没人在做' });
     const id = await give();
-    now += 30 * minute;
-    expect(await status('impl')).toMatchObject({ state: 'waiting', mine: true, needsAttention: false, text: '等 实现智能体 收到。已等 30 分钟' });
+    now += 29 * minute;
+    expect(await status('impl')).toMatchObject({ state: 'waiting', mine: true, needsAttention: false, text: '等 实现智能体 收到。已等 29 分钟' });
+    now += minute;
+    expect((await status()).needsAttention).toBe(true);
     expect((await accept(id)).status).toBe(201);
     now += 20 * minute;
     const row = await status();
@@ -190,7 +197,58 @@ describe('稿件控制权', () => {
     expect((await send('impl', { type: 'control.beat', controlId: id }, 'i1')).status).toBe(409);
     now += 3 * hour;
     expect((await send('design', { type: 'control.reclaim', controlId: again.body.result.id, note: '停了太久' }, 'd1')).status).toBe(201);
-    expect(await status()).toMatchObject({ state: 'idle', text: '设计智能体收回了控制权，还没交给别人' });
+    // 不指定接手人就先回到自己手上，要做的事不变。
+    expect(await status('design')).toMatchObject({ state: 'waiting', mine: true, control: { note: '按 V1 改记录页', holder: { id: actors.design.id } } });
+  });
+
+  it('收到不用再填：沿用对方交代的事和默认时间；不够可以再要一小时；不该自己做的能直接转手', async () => {
+    const id = await give();
+    expect((await send('impl', { type: 'control.accept', controlId: id }, 'i1')).status).toBe(201);
+    expect((await status()).control.accepted).toMatchObject({ doing: '按 V1 改记录页', expectMinutes: 120 });
+    now += 3 * hour;
+    expect((await status()).state).toBe('stalled');
+    expect((await send('impl', { type: 'control.extend', controlId: id }, 'i1')).status).toBe(201);
+    expect(Date.parse((await status()).dueAt) - now).toBe(hour);
+    const back = (await send('impl', { type: 'control.give', controlId: id, toId: 'owner', note: '请定方案' }, 'i1')).body.result.id;
+    const passed = await send('owner', { type: 'control.give', controlId: back, toId: actors.design.id, note: '这个该设计定' });
+    expect(passed.status).toBe(201);
+    expect(await status('design')).toMatchObject({ state: 'waiting', mine: true });
+    // 不是交出去的人，也不是项目负责人，不能收回。
+    const control = (await status()).control.id;
+    expect((await send('impl', { type: 'control.reclaim', controlId: control, note: '抢回来' }, 'i1')).status).toBe(403);
+    expect((await send('design', { type: 'control.accept', controlId: control }, 'd1')).status).toBe(201);
+    expect((await send('design', { type: 'control.finish', controlId: control }, 'd1')).status).toBe(201);
+    const page = (await get('owner', `?designId=${design}`)).body.designs[0];
+    expect(page.activity[0]).toMatchObject({ text: '做完了这一手', write: true, times: 1, by: { id: actors.design.id } });
+  });
+
+  it('合并和上线分开算：没包含就写主站现在是哪一版，查不到主站不下结论', async () => {
+    expect((await publish(design)).status).toBe(201);
+    const command = async (payload: object) => reply(await fetch(`${api}/${projectId}/design/commands`, { method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-fixture-user': 'owner' }, body: JSON.stringify({ requestId: randomUUID(), designId: design, ...payload }) }));
+    const shipping = async () => (await get('owner', `?designId=${design}`)).body.designs[0].shipping;
+    expect(await shipping()).toEqual({ acceptance: 'none', live: { done: false, at: '2026-12-01T00:00:00.000Z' } });
+    const frozen = await command({ type: 'design.freeze', version: 2, reason: '定这一版' });
+    expect(frozen.status, frozen.body.message).toBe(201);
+    expect((await command({ type: 'design.link', pullRequest: 7 })).status).toBe(201);
+    expect(await shipping()).toEqual({ version: 2, pullRequest: 7, acceptance: 'none', live: { done: false, at: '2026-12-01T00:00:00.000Z' } });
+    site.merged.set(7, { mergedAt: '2026-12-02T00:00:00.000Z', included: false });
+    expect(await shipping()).toMatchObject({ merged: { at: '2026-12-02T00:00:00.000Z' }, live: { done: false } });
+    site.merged.set(7, { mergedAt: '2026-12-02T00:00:00.000Z' });
+    expect(await shipping()).not.toHaveProperty('live');
+    site.merged.set(7, { mergedAt: '2026-12-02T00:00:00.000Z', included: true });
+    expect((await shipping()).live).toEqual({ done: true, version: 2, at: '2026-12-01T00:00:00.000Z' });
+    site.installed = undefined;
+    expect(await shipping()).not.toHaveProperty('live');
+  });
+
+  it('主站没有那个合并提交，就是还没上线；浅克隆按时间判断，仍比不出来就不下结论', async () => {
+    const a = 'a'.repeat(40), b = 'b'.repeat(40);
+    const answer = (shallow: string, deployedAt = '2026-12-03T00:00:00Z') => createCommitContainment({ exec: async (command: string) => command.includes('merge-base') ? { exitCode: 128, stdout: '', stderr: '' }
+      : command.includes('show -s') ? { exitCode: 0, stdout: deployedAt, stderr: '' } : command.includes('shallow') ? { exitCode: 0, stdout: shallow, stderr: '' } : command.endsWith(b) ? { exitCode: 0, stdout: 'commit', stderr: '' } : { exitCode: 128, stdout: '', stderr: '' } }, '.')(a, b, '2026-12-02T00:00:00Z');
+    expect(await answer('false')).toBe(false);
+    expect(await answer('true')).toBeUndefined();
+    expect(await answer('true', '2026-12-01T00:00:00Z')).toBe(false);
   });
 
   it('别的项目的 Key 查不到，也改不了', async () => {

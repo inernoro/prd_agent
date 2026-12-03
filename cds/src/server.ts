@@ -61,6 +61,7 @@ import { createReportsRouter, createPublicReportShareRouter } from './routes/rep
 import { createCodeReviewsRouter } from './routes/code-reviews.js';
 import { createEngineeringPlanningRouter, normalizedPlanningPath } from './routes/engineering-planning.js';
 import { designProjectKeyAuthor, resolveEngineeringPlanningAccess } from './services/engineering-planning-access.js';
+import { createCommitContainment } from './services/commit-containment.js';
 import { createAgentActivityMiddleware } from './middleware/agent-activity.js';
 import { MemoryAgentActivityStore, type AgentActivityStore } from './services/agent-activity-store.js';
 import { environmentAuditFacts } from './services/environment-audit.js';
@@ -6070,8 +6071,19 @@ export function createServer(deps: ServerDeps): express.Express {
     const image = origin.exitCode === 0 && computeCdsPrebuiltImageRef(parseGitHubRepoFullName(origin.stdout), sha);
     return image ? image.replace('/cds-dist:', '/cds-design-cover:') : undefined;
   };
+  const siteContains = createCommitContainment(deps.shell, deps.config.repoRoot);
   designWorkspace = new DesignWorkspaceService(designStore, {
     activity: agentActivity,
+    shipping: async (projectId, numbers, installed) => {
+      const pullRequests = new Map<number, { mergedAt: string; included?: boolean }>();
+      for (const row of await planning.mergedPullRequests(projectId, numbers)) {
+        const included = installed && row.commit ? await siteContains(row.commit, installed.commit, row.mergedAt) : undefined;
+        pullRequests.set(row.number, { mergedAt: row.mergedAt, ...(included === undefined ? {} : { included }) });
+      }
+      const update = installed && deps.stateService.getSelfUpdateHistory(20)
+        .find(row => row.status === 'success' && row.toSha && installed.commit.startsWith(row.toSha.toLowerCase()));
+      return { pullRequests, ...(update ? { installedAt: new Date(Date.parse(update.ts) + (update.totalElapsedMs ?? 0)).toISOString() } : {}) };
+    },
     publicBaseUrl,
     acceptanceTasks: acceptanceTaskService,
     approvedPlanFor: (projectId, planId) => planning.approvedDesignRequirement(projectId, planId),

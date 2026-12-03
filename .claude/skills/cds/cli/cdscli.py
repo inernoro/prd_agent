@@ -4853,19 +4853,22 @@ def cmd_design_workspace(args: argparse.Namespace) -> None:
         mine = control_state.get("controls") if isinstance(control_state.get("controls"), dict) else {}
         own_key = project + "/" + args.id
         command = {"type": "control." + kind, "designId": args.id}
-        control_id = args.control_id or (mine.get(own_key) if kind in ("beat", "give", "finish") else None)
-        if not control_id and kind in ("accept", "reclaim"):
+        control_id = args.control_id or (mine.get(own_key) if kind in ("beat", "extend", "give", "finish") else None)
+        if not control_id and kind in ("accept", "give", "reclaim"):
             current = request("GET", "?" + urllib.parse.urlencode({"view": "control", "designId": args.id}))["items"][0].get("control")
             control_id = (current or {}).get("id")
-        if not control_id and kind in ("beat", "finish"):
+        if not control_id and kind in ("beat", "extend", "finish"):
             die("这个工作区没有收到过这份稿件的控制权，请先运行 design control 查看")
         if control_id:
             command["controlId"] = control_id
         if kind == "accept":
-            match = re.fullmatch(r"(?:(\d+(?:\.\d+)?)h)?(?:(\d+)m)?", args.expect)
-            if not match or not any(match.groups()):
+            if args.doing:
+                command["doing"] = args.doing
+            match = re.fullmatch(r"(?:(\d+(?:\.\d+)?)h)?(?:(\d+)m)?", args.expect or "")
+            if args.expect and (not match or not any(match.groups())):
                 die("--expect 请写成 90m、2h 或 2h30m")
-            command.update(doing=args.doing, expectMinutes=round(float(match[1] or 0) * 60) + int(match[2] or 0))
+            if args.expect:
+                command["expectMinutes"] = round(float(match[1] or 0) * 60) + int(match[2] or 0)
             if args.feedback_id:
                 command["feedbackId"] = args.feedback_id
             if not args.as_user and not control_headers:
@@ -4873,7 +4876,8 @@ def cmd_design_workspace(args: argparse.Namespace) -> None:
                 _exclude_local_path(_workspace_root(), "/.cds/design-control.json")
                 _write_private_json(_design_control_file(), control_state)
         elif kind in ("give", "finish", "reclaim"):
-            command["note"] = args.note
+            if args.note:
+                command["note"] = args.note
         if kind in ("give", "reclaim") and args.to:
             command["toId"] = args.to
         if kind == "give" and args.feedback_id:
@@ -5486,7 +5490,7 @@ def _register_design_parser(sub: Any) -> None:
     preview.add_argument("--theme", choices=("light", "dark"), default="light")
     preview.add_argument("--port", type=int, default=0, help="环回端口，默认自动选择")
     framework = sub.add_parser("framework", help="项目设计框架").add_subparsers(dest="design_action", required=True)
-    for routes, actions in ((design, ("intake", "delivery", "handoff", "brief-reply", "brief-claim", "brief-release", "feedback", "inbox", "feedback-assignees", "feedback-create", "feedback-reply", "feedback-stage", "feedback-resolve", "attach-evidence", "publish", "list", "reviewers", "request-review", "comments", "diff", "accept", "record", "visual", "capture", "recheck", "flow", "smoke", "coverage", "regress", "known-create", "result", "freeze", "unfreeze", "start-upgrade", "switch-upgrade", "cancel-upgrade", "bind", "sign", "scaffold", "extract", "enable-method", "disable-method", "answer", "judge", "return-question", "reask", "versus", "question", "turn-start", "turn-finish", "turn-assign", "control", "control-accept", "control-beat", "control-give", "control-finish", "control-reclaim")),
+    for routes, actions in ((design, ("intake", "delivery", "handoff", "brief-reply", "brief-claim", "brief-release", "feedback", "inbox", "feedback-assignees", "feedback-create", "feedback-reply", "feedback-stage", "feedback-resolve", "attach-evidence", "publish", "list", "reviewers", "request-review", "comments", "diff", "accept", "record", "visual", "capture", "recheck", "flow", "smoke", "coverage", "regress", "known-create", "result", "freeze", "unfreeze", "start-upgrade", "switch-upgrade", "cancel-upgrade", "bind", "sign", "scaffold", "extract", "enable-method", "disable-method", "answer", "judge", "return-question", "reask", "versus", "question", "turn-start", "turn-finish", "turn-assign", "control", "control-accept", "control-beat", "control-extend", "control-give", "control-finish", "control-reclaim")),
                             (framework, ("show", "list", "publish", "import"))):
         for action in actions:
             parser = routes.add_parser(action, help="发布项目框架版本" if action == "publish" and routes is framework else None)
@@ -5502,14 +5506,14 @@ def _register_design_parser(sub: Any) -> None:
                 parser.add_argument("--request-id")
                 parser.add_argument("--control-id", help="控制权编号，默认用本工作区收到的那个或当前编号")
                 if action == "control-accept":
-                    parser.add_argument("--doing", required=True, help="一句话写清在做什么")
-                    parser.add_argument("--expect", required=True, help="预计用时，如 90m、2h、2h30m")
+                    parser.add_argument("--doing", help="一句话写清在做什么，默认用对方交代的；没人交给你、自己开始时必填")
+                    parser.add_argument("--expect", help="预计用时，如 90m、2h、2h30m；智能体默认 2 小时，人默认 2 天")
                 if action in ("control-accept", "control-give"):
                     parser.add_argument("--feedback-id", help="这一手对应的反馈；收到时同时开始处理它")
                 if action in ("control-give", "control-reclaim"):
-                    parser.add_argument("--to", required=action == "control-give", help="接手人编号，从 design feedback-assignees 回读")
+                    parser.add_argument("--to", required=action == "control-give", help="接手人编号，从 design feedback-assignees 回读；收回时不填就先回到自己手上")
                 if action in ("control-give", "control-finish", "control-reclaim"):
-                    parser.add_argument("--note", required=True, help="要对方做什么、做完了什么，或收回原因")
+                    parser.add_argument("--note", required=action != "control-finish", help="要对方做什么、做完了什么，或收回原因")
             if action in ("publish", "request-review", "accept", "record", "visual", "capture", "recheck", "flow", "smoke", "coverage", "regress", "known-create", "freeze", "unfreeze", "start-upgrade", "switch-upgrade", "cancel-upgrade", "bind", "sign", "extract", "import"):
                 parser.add_argument("--request-id")
             if action in ("handoff", "delivery"):

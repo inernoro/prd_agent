@@ -25,12 +25,15 @@ export type DesignControlView = {
   control?: DesignControl;
   /** 最近一次报到或写入；只读请求不算。 */
   lastActiveAt?: string;
+  /** 预计几点前做完。 */
+  dueAt?: string;
   /** 等收到太久，或可能停了：这时可以收回改交。 */
   needsAttention: boolean;
   events: DesignControlEvent[];
 };
 
-export const designControlLimits = { events: 50, quietMs: 45 * 60_000, agentWaitMs: 4 * 60 * 60_000, personWaitMs: 48 * 60 * 60_000, maxExpectMinutes: 24 * 60 } as const;
+export const designControlLimits = { events: 50, quietMs: 45 * 60_000, agentWaitMs: 30 * 60_000, personWaitMs: 24 * 60 * 60_000,
+  agentExpectMinutes: 2 * 60, personExpectMinutes: 2 * 24 * 60, extendMinutes: 60, maxExpectMinutes: 7 * 24 * 60 } as const;
 
 export function controlDuration(ms: number): string {
   const minutes = Math.max(0, Math.floor(ms / 60_000)), hours = Math.floor(minutes / 60), days = Math.floor(hours / 24);
@@ -45,7 +48,7 @@ export function designControlView(history: DesignControlHistory | undefined, now
   if (!record) {
     const last = events.at(-1);
     return { state: 'idle', events, needsAttention: false,
-      text: !last ? '还没有人交接' : last.kind === 'reclaim' ? `${last.by.label}收回了控制权，还没交给别人` : `${last.by.label}做完了，没有交给下一个人` };
+      text: last ? `现在没人在做。${last.by.label}做完了，没有交给下一个人` : '现在没人在做' };
   }
   const { session: _session, ...control } = record;
   if (!control.accepted) {
@@ -58,7 +61,21 @@ export function designControlView(history: DesignControlHistory | undefined, now
   const elapsed = now - Date.parse(at), quiet = now - Date.parse(lastActiveAt);
   const stalled = elapsed > expectMinutes * 60_000 && quiet >= designControlLimits.quietMs;
   const plan = `预计 ${controlDuration(expectMinutes * 60_000)}`;
-  return { state: stalled ? 'stalled' : 'working', control, lastActiveAt, events, needsAttention: stalled,
+  return { state: stalled ? 'stalled' : 'working', control, lastActiveAt, dueAt: new Date(Date.parse(at) + expectMinutes * 60_000).toISOString(), events, needsAttention: stalled,
     text: stalled ? `${control.holder.label}可能停了：${doing}。${plan}，已 ${controlDuration(elapsed)}，${controlDuration(quiet)}没有动静`
       : `${control.holder.label}正在做：${doing}。已 ${controlDuration(elapsed)}，${plan}` };
 }
+
+/** 「到哪一步了」。合并和上线分开算，都由程序给出，不让人填。 */
+export type DesignShipping = {
+  /** 正在实施的版本；没有就是还没定。 */
+  version?: number;
+  pullRequest?: number;
+  /** 这一版最近一轮验收：还没考 / 还没通过 / 通过。 */
+  acceptance: 'none' | 'failed' | 'passed';
+  merged?: { at: string };
+  /** 主站现在是这份稿件的哪一版、什么时候上线；查不到主站时没有这个字段，不能当成没上线。 */
+  live?: { done: boolean; version?: number; at?: string };
+};
+/** 这份稿件最近的读写，新的在前。 */
+export type DesignActivityRow = { at: string; by: DesignAuthor; write: boolean; text: string; times: number; ok: boolean };
