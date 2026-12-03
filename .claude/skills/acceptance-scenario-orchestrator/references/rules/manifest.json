@@ -1,13 +1,13 @@
 {
   "kind": "acceptance-rule-snapshots",
-  "sourceCommit": "c4bd7d2a6a5204ee259c63c157a72f913408ce4d+worktree",
-  "generatedAt": "2026-10-04T13:43:03.102913+00:00",
+  "sourceCommit": "1040bd19912c21dcda997608ddb50a6230d2fdfa+worktree",
+  "generatedAt": "2026-12-03T20:31:06.200782+00:00",
   "sources": [
     {
       "sourceId": "acceptance.rule.enterprise",
       "sourcePath": "doc/rule.acceptance.map-enterprise.md",
       "snapshotPath": "references/rules/rule.acceptance.map-enterprise.md",
-      "contentHash": "sha256:faef4e78b0de7ec3e42dcb6ddf918d06692941c67e82bda18ebc43660c684f1b"
+      "contentHash": "sha256:3f62e97f9747d7abc222b49229aa99af828bbc0a2b58e82cf69528c249835080"
     },
     {
       "sourceId": "acceptance.rule.ssot",
@@ -25,7 +25,7 @@
       "sourceId": "acceptance.guide.report-evidence",
       "sourcePath": "doc/guide.acceptance.report-evidence.md",
       "snapshotPath": "references/rules/guide.acceptance.report-evidence.md",
-      "contentHash": "sha256:5399dfeee21ee3c3e13c2cabfafe2f320ce4792659dcb5e72245457e5bf7ad1d"
+      "contentHash": "sha256:f64e60ca192f40d366ce730dcbbe5de6820d4b6be95604ae9f0b0ab9fe3f6eb5"
     },
     {
       "sourceId": "acceptance.design.knowledge-governance",

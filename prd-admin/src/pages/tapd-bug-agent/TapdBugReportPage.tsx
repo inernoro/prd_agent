@@ -431,7 +431,7 @@ export function TapdBugReportPage() {
               />
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-3 clear-fab mt-5">
+            <div className="flex flex-wrap items-center justify-between gap-3 mt-5">
               <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
                 提交只会新建一条缺陷，不会改动已有的缺陷。
               </p>

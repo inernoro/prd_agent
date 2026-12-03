@@ -22,7 +22,8 @@ describe('知识库库内单行头部', () => {
   });
 
   it('教程入口、分享、回收站、同步都还在（收的是位置，不是功能）', () => {
-    const header = page.slice(page.indexOf('const storeHeader = ('), page.indexOf('const indexRevision'));
+    // 菜单项写在库头前面，一起算作库头
+    const header = page.slice(page.indexOf('const storeMenuItems'), page.indexOf('const indexRevision'));
     for (const needle of ['返回知识库列表', 'setShowSyncCenter(true)', '/galaxy`', 'setShowTrash(true)', '<TipsEntryButton', 'setShowShareDialog', 'setShowDesignLauncher(true)']) {
       expect(header).toContain(needle);
     }

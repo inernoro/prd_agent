@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef } from 'react';
 import type { AdminNotificationItem } from '@/services/contracts/notifications';
-import { notificationToastKey } from '@/lib/notificationPresentation';
+import { needsAttention, notificationToastKey } from '@/lib/notificationPresentation';
 
 type Options = {
   notifications: AdminNotificationItem[];
@@ -17,13 +17,14 @@ export function useNotificationToast({ notifications, dismissed, paused, snoozed
   const observed = useRef(new Set<string>());
   const pendingWake = useRef(false);
   const current = useMemo(() => {
-    const pending = notifications.filter(item => !dismissed.has(notificationToastKey(item)));
+    const pending = notifications.filter(item => needsAttention(item) && !dismissed.has(notificationToastKey(item)));
     return pending.find(item => item.level === 'error') ?? pending[0];
   }, [notifications, dismissed]);
   const currentKey = current ? notificationToastKey(current) : undefined;
 
   useEffect(() => {
     for (const item of notifications) {
+      if (!needsAttention(item)) continue;
       const key = notificationToastKey(item);
       if (observed.current.has(key)) continue;
       observed.current.add(key);
