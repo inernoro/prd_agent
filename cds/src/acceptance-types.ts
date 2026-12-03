@@ -49,6 +49,7 @@ export interface AcceptanceCase {
   versus?: AcceptanceComparison;
   wrongVersion?: number;
   programCase?: import('./shared/design-handoff.js').DesignHandoffCase;
+  smokeEnvironment?: import('./shared/design-workspace.js').DesignSmokeEnvironment;
 }
 
 export interface AcceptanceTemplate {

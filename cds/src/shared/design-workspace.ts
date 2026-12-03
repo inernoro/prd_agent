@@ -200,9 +200,18 @@ export type DesignComment = {
   replies: Array<{ body: string; createdAt: string; author: DesignAuthor; message?: DesignFeedbackMessage }>;
   reviews: Array<{ version: number; decision: 'resolved' | 'rejected'; body: string; by: string; at: string; author?: DesignAuthor }>;
 };
+export const designSmokeLimits = { browser: 3000, isolated: 6000 } as const;
+export type DesignSmokeEnvironment = keyof typeof designSmokeLimits;
+export const designSmokeFailures = {
+  script: '实现页面加载时发生脚本错误',
+  content: '实现页面未在进入时限内显示主要内容',
+} as const;
+export type DesignSmokeFailure = keyof typeof designSmokeFailures;
+
 export type DesignCell = DesignCaptureProvenance & {
   itemId: string; slot: DesignSlot; status: DesignCellStatus; actual: string; imageId?: string; recordedBy?: string;
-  debtId?: string; measured?: { width: number; height: number; theme: DesignTheme; path: string };
+  debtId?: string; programProbe?: NonNullable<DesignRule['probe']>['type'];
+  measured?: { width: number; height: number; theme: DesignTheme; path: string };
 };
 export type DesignProgramEvidence = DesignCaptureProvenance & {
   commit: string;
@@ -210,6 +219,7 @@ export type DesignProgramEvidence = DesignCaptureProvenance & {
   digest: string;
   by: string;
   at: string;
+  ruleObservations?: 'declared';
   review?: { by: string; at: string; matched: boolean; digest: string; fixtureDigest: string };
 };
 
@@ -240,6 +250,7 @@ export type DesignRun = {
   cells: DesignCell[]; verdict: DesignVerdict; previewUrl: string;
   visual?: Record<`${string}/${DesignSlot}`, DesignVisualRow>;
   programEvidence?: Partial<Record<`${string}/${DesignSlot}`, DesignProgramEvidence>>;
+  programCases?: Record<string, { actual: string; passed: boolean; artifactId: string; source: string; fixtureDigest: string }>;
   flows?: DesignFlow[];
   smoke?: DesignSmoke[];
   coverage?: Partial<Record<DesignDimension, DesignCoverageRecord>>;

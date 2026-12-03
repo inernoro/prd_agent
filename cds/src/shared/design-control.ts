@@ -1,5 +1,8 @@
 import type { DesignAuthor } from './design-workspace.js';
 
+export type DesignAssignee = DesignAuthor & { activeAt?: string };
+export const designAssigneeRecentDays = 14;
+
 /** 交出后写的「要对方做什么」；收到时写的「我在做什么、预计多久」。 */
 export type DesignControlEventKind = 'give' | 'accept' | 'finish' | 'reclaim';
 export type DesignControlEvent = { kind: DesignControlEventKind; controlId: string; at: string; by: DesignAuthor; to?: DesignAuthor; body: string };

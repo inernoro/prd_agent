@@ -3,14 +3,15 @@ import { marked, type Tokens } from 'marked';
 import { useLocation, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, Bot, Download, FileCode, FileImage, FileText, MessageSquare, Plus } from 'lucide-react';
 import { ContentLoading } from '@/components/skeletons/ContentLoading';
+import { useNowTick } from '@/hooks/useNowTick';
 import {
   designFeedbackCategories, designSlots, type DesignAuthor, type DesignFeedbackAttachment, type DesignSlot, type DesignDeliveryFile, type DesignEntry, type DesignFeedback, type DesignVersion, type DesignWorkspace,
 } from '../../../../src/shared/design-workspace';
 import { designHandoffStatusNames } from '../../../../src/shared/design-handoff';
-import { feedbackActionLabels, feedbackClockStatus, feedbackMessageLabels, feedbackMessageText, feedbackSummary } from '../../../../src/shared/design-feedback';
+import { feedbackActionLabels, feedbackClockStatus, feedbackDuration, feedbackMessageLabels, feedbackMessageText, feedbackSummary } from '../../../../src/shared/design-feedback';
 import { usePlanningRead } from '../engineering-planning/planning-ui';
 import { ReadableNotes } from './DesignMarkdown';
-import { DesignFeedbackHandover } from './DesignFeedbackHandover';
+import { DesignFeedbackHandover, DesignFeedbackTurnHistory } from './DesignFeedbackHandover';
 import { designArtifact, designDate, designFeedbackAwaitsViewer, designPath, designPublisherLabel, designSourceNames, slotNames, type DesignCommand } from './design-ui';
 import { actorNames, actorOf, DesignMessageForm, handoverOf, plainCheck, stageGlyph, stageNames, type Handover } from './DesignConversation';
 
@@ -121,25 +122,32 @@ function FeedbackList({ rows, selected, onSelect, onCreate, entry, permissions }
   rows: DesignFeedback[]; selected?: string; filter: 'pending' | 'all'; setFilter: (value: 'pending' | 'all') => void;
   onSelect: (id: string) => void; onCreate: () => void; entry: DesignEntry; permissions: Permissions;
 }) {
-  const items = rows.map(row => ({ row, hand: handoverOf(row) })).sort((a, b) =>
+  const now = useNowTick(rows.some(row => row.status !== 'closed'), 30_000);
+  const items = rows.map(row => ({ row, hand: handoverOf(row, now) })).sort((a, b) =>
     Number(Boolean(b.hand.clock?.overdue)) - Number(Boolean(a.hand.clock?.overdue))
     || (b.hand.stalledDays - a.hand.stalledDays) || lastActivity(b.row).localeCompare(lastActivity(a.row)));
-  const mine = (hand: Handover) => hand.holder?.id === permissions.actorId;
+  const mine = (hand: Handover) => Boolean(hand.holder && hand.holder.id === permissions.actorId);
   const groups = [
     { key: 'mine', label: '轮到你', rows: items.filter(item => item.hand.stage !== 'done' && mine(item.hand)) },
     { key: 'others', label: '轮到别人', rows: items.filter(item => item.hand.stage !== 'done' && !mine(item.hand)) },
   ].filter(group => group.rows.length);
   const done = items.filter(item => item.hand.stage === 'done');
-  const item = ({ row, hand }: { row: DesignFeedback; hand: Handover }) => <li key={row.id}><button type="button" className="dw-fl-row" data-fb={row.id} data-stage={hand.stage}
-    aria-current={row.id === selected || undefined} onClick={() => onSelect(row.id)}>
-    <span className="dw-fl-l1"><i className={`dw-fl-gl ${stageGlyph[hand.stage]}`} aria-label={stageNames[hand.stage]} /><strong title={row.title}>{row.title}</strong>
-      <time>{designDate(lastActivity(row))}</time></span>
-    <span className="dw-fl-l2"><span className="dw-fl-hand">{hand.holder ? '轮到 ' + designPublisherLabel(hand.holder.label) : '未指定处理人'}</span>
-      <span className="dw-fl-stage" data-stage={hand.stage}>{stageNames[hand.stage]}</span>
-      {hand.clock?.holder ? <span className="dw-fl-stall" data-stall={hand.clock.overdue ? 'bad' : undefined}>
-        {feedbackClockStatus(hand.clock)}</span>
-        : hand.stall && <span className="dw-fl-stall" data-stall={hand.stall}>停了 {hand.stalledDays} 天</span>}</span>
-  </button></li>;
+  const item = ({ row, hand }: { row: DesignFeedback; hand: Handover }) => {
+    const holder = hand.holder && designPublisherLabel(hand.holder.label);
+    const clock = hand.clock?.holder ? hand.clock : undefined;
+    const duration = clock ? clock.limit - clock.remaining : now - Date.parse(hand.since);
+    const elapsed = Number.isFinite(duration) ? `已 ${feedbackDuration(duration)}` : '';
+    const timing = clock ? feedbackClockStatus(clock) : elapsed;
+    const turn = !holder ? '未指定处理人' : mine(hand) ? timing : [`轮到 ${holder}`, elapsed].filter(Boolean).join(' · ');
+    return <li key={row.id}><button type="button" className="dw-fl-row" data-fb={row.id} data-stage={hand.stage}
+      aria-current={row.id === selected || undefined} onClick={() => onSelect(row.id)}>
+      <span className="dw-fl-l1"><i className={`dw-fl-gl ${stageGlyph[hand.stage]}`} aria-label={stageNames[hand.stage]} /><strong title={row.title}>{row.title}</strong>
+        <time>{designDate(lastActivity(row))}</time></span>
+      <span className="dw-fl-l2"><span className="dw-fl-stage" data-stage={hand.stage}>{stageNames[hand.stage]}</span>
+        {turn && <span className="dw-fl-stall dw-fl-clock" data-stall={hand.stall}
+          title={holder && timing ? `轮到 ${holder} · ${timing}` : turn}>{turn}</span>}</span>
+    </button></li>;
+  };
   return <div className="dw-dl-list dw-fl-list" aria-label="反馈列表">
     <div className="dw-dl-list-tools">
       <p className="dw-fl-sum">反馈 <b>{rows.length - done.length}</b> 条进行中 · 超时的在上</p>
@@ -148,12 +156,11 @@ function FeedbackList({ rows, selected, onSelect, onCreate, entry, permissions }
     {groups.map(group => <section key={group.key} className="dw-fl-group" data-group={group.key}><h4>{group.label}<small>{group.rows.length}</small></h4><ul>{group.rows.map(item)}</ul></section>)}
     {done.length > 0 && <details className="dw-fl-group dw-fl-done" open={done.some(({ row }) => row.id === selected) || undefined}>
       <summary>完结<small>{done.length}</small></summary>
-      <ul>{done.map(({ row, hand }) => <li key={row.id}><button type="button" className="dw-fl-row dw-fl-proof" data-fb={row.id} aria-current={row.id === selected || undefined} onClick={() => onSelect(row.id)}>
+      <ul>{done.map(({ row }) => <li key={row.id}><button type="button" className="dw-fl-row dw-fl-proof" data-fb={row.id} aria-current={row.id === selected || undefined} onClick={() => onSelect(row.id)}>
         <span className="dw-fl-l1"><i className="dw-fl-gl ok" aria-label="完结" /><strong title={row.title}>{row.title}</strong><time>{designDate(lastActivity(row))}</time></span>
         {figuresOf(row, entry).length ? <span className="dw-fl-shots">{figuresOf(row, entry).slice(0, 4).map(shot => <img key={shot.id} loading="lazy" src={designArtifact(entry.projectId, shot.id)} alt={shot.title} />)}
           {figuresOf(row, entry).length > 4 && <small>+{figuresOf(row, entry).length - 4}</small>}</span>
           : <span className="dw-fl-noproof">没有截图 · 查看诉求与完成标准</span>}
-        <span className="dw-fl-l2"><span className="dw-fl-hand">{designPublisherLabel(hand.raiser.label)} → {hand.handler ? designPublisherLabel(hand.handler.label) : '未指定'}</span></span>
       </button></li>)}</ul>
     </details>}
     {!rows.length && <p className="dw-muted dw-dl-empty">还没有实施反馈。</p>}
@@ -276,13 +283,14 @@ function FeedbackDetail({ row, entry, version, permissions, busy, command, openS
     <button type="button" className="ep-link dw-dl-back" onClick={onBack}><ArrowLeft />全部反馈</button>
     <header className="dw-dl-detail-head">
       <h3 id={`fb-title-${row.id}`} tabIndex={-1}>{row.title}</h3>
-      <DesignFeedbackHandover entry={entry} row={row} permissions={permissions} busy={busy} command={command} refresh={refresh} />
       <p><span className="dw-fl-stage" data-stage={hand.stage}>{stageNames[hand.stage]}</span>
         <span>{feedbackNames[row.category]}</span><span className="dw-fl-by"><ActorTag author={row.author} /> · {designDate(row.createdAt)} 提出</span>
         <span>{history.length} 条往来 · {people.length} 方参与{figures.length ? ` · ${figures.length} 张图` : ''}</span>
         <button className="ep-link" type="button" onClick={() => openVersion(row.version)}>V{row.version} 资料</button>
         {row.screenId && <button id={`delivery-feedback-${row.id}`} className="ep-link" type="button"
           onClick={() => openScreen(row.version, row.screenId!, `delivery-feedback-${row.id}`)}>定位画面{screens.get(row.screenId) ? `「${screens.get(row.screenId)}」` : ''}</button>}</p>
+      <DesignFeedbackHandover entry={entry} row={row} permissions={permissions} busy={busy} command={command} refresh={refresh}
+        showHistory={hand.stage === 'done' && figures.length > 0} />
     </header>
     {hand.stage === 'done' && figures.length > 0 ? <div className="dw-delivery-shots">{figures.map(shot => <figure key={shot.id}>
       <a href={designArtifact(entry.projectId, shot.id)} target="_blank" rel="noreferrer">
@@ -311,6 +319,8 @@ function FeedbackDetail({ row, entry, version, permissions, busy, command, openS
           {parts.done ? <ReadableNotes source={parts.done} /> : <p>这条历史反馈未登记完成标准。</p>}</li>
       </>}
       {problem && <li data-item="problem"><h4><b>{leadCount + 1}</b>问题<small>现象和原因</small></h4><ReadableNotes source={problem} /></li>}
+      {row.turn && row.transitions?.some(move => move.turn !== undefined) && <li data-item="turn-history">
+        <DesignFeedbackTurnHistory key={row.id} row={row} /></li>}
       {hasBasis && <li data-item="basis"><h4><b>{leadCount + (problem ? 2 : 1)}</b>依据<small>证据、代码位置、对照图</small></h4>
         {parts.basis && <ReadableNotes source={parts.basis} />}
         {row.evidence.length > 0 && <ul className="dw-dl-evidence">{row.evidence.map((evidence, index) => <li key={index}><code>{evidence}</code></li>)}</ul>}

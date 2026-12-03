@@ -72,7 +72,8 @@ export function createDesignShippingLookup(deps: {
         return { deployment: { app, label, state }, at: included ? deployment?.at : undefined };
       }));
       const deployments = observations.map(row => row.deployment);
-      const included = deployments.some(row => row.state === 'unknown') ? undefined : deployments.every(row => row.state === 'live');
+      const included = deployments.some(row => row.state === 'pending') ? false
+        : deployments.some(row => row.state === 'unknown') ? undefined : true;
       const times = observations.map(row => row.at).filter((value): value is string => Boolean(value));
       const deployedAt = included && times.length === deployments.length ? times.sort().at(-1) : undefined;
       return [number, { ...merge, deployments, ...(included === undefined ? {} : { included }), ...(deployedAt ? { deployedAt } : {}) }];

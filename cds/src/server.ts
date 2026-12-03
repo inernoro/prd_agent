@@ -6148,12 +6148,20 @@ export function createServer(deps: ServerDeps): express.Express {
     feedbackAssignees: async projectId => {
       const state = deps.stateService;
       const collaboration = state.getProject(projectId)?.agentKeyCollaboration;
-      const people = (await projectMemberDirectory(projectId))
-        .map(user => ({ id: user.id, label: user.name || user.username || user.githubLogin, kind: 'person' as const }));
+      const users = await authService?.listUsers() ?? [];
+      const people = users.filter(user => user.status === 'active' && (user.isSystemOwner || activeProjectMember(user, projectId)))
+        .map(user => ({ id: user.id, label: user.name || user.username || user.githubLogin || user.id, kind: 'person' as const }));
+      if (systemAccount && authMode === 'basic') {
+        people.push({ id: systemAccount.id, label: systemAccount.name || systemAccount.username || '系统所有者', kind: 'person' });
+      }
       const agents = state.getAgentKeys(projectId)
         .filter(key => (collaboration || key.designAccess === 'feedback' || key.designAccess === 'publish')
           && dtsCredentialAllowed(state, { kind: 'project-key', id: key.id }, projectId, 'design'))
-        .map(designProjectKeyAuthor);
+        .map(key => {
+          const author = designProjectKeyAuthor(key);
+          const requestLabel = author.label.match(/^授权密钥\s*\(申请\s+[^·)]+(?:·\s*(.+))?\)$/);
+          return requestLabel ? { ...author, label: key.requesterAgentName?.trim() || requestLabel[1]?.trim() || '旧授权' } : author;
+        });
       return [...new Map([...agents, ...people].map(person => [person.id, person])).values()];
     },
     sourcePackage: (projectId, commit, sourcePath) => {
