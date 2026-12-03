@@ -63,6 +63,8 @@ import { GlassCard } from '@/components/design/GlassCard';
 import { TabBar } from '@/components/design/TabBar';
 import { useIsMobile } from '@/hooks/useBreakpoint';
 import { useReaderChromeStore } from '@/stores/readerChromeStore';
+import { useEdgeToEdgeMain } from '@/hooks/useEdgeToEdgeMain';
+import { TipsEntryButton } from '@/components/daily-tips/TipsEntryButton';
 import { useHistoryBackedView } from '@/hooks/useHistoryBackedView';
 import { MobileBottomSheet } from '@/components/mobile/MobileBottomSheet';
 import { Button } from '@/components/design/Button';
@@ -290,6 +292,16 @@ function useCountUp(target: number, durationMs = 700): number {
     return () => cancelAnimationFrame(raf);
   }, [target, durationMs]);
   return val;
+}
+
+/** 文档来源 → 用户看得懂的说法 */
+const ENTRY_SOURCE_LABELS: Record<string, string> = {
+  upload: '上传文件', manual: '手动创建', github: 'GitHub', url: '网页来源', recording: '录音',
+  subscription: '订阅来源', reference: '引用文档', generated: '生成内容', text: '文本内容',
+};
+function entrySourceLabel(entry: { sourceType: string; metadata?: Record<string, string> | null }): string {
+  if (entry.sourceType === 'github_directory' || Object.keys(entry.metadata ?? {}).some(key => key.startsWith('github_'))) return 'GitHub 同步';
+  return ENTRY_SOURCE_LABELS[entry.sourceType] || '其他来源';
 }
 
 function AnimatedStat({ value, format }: { value: number; format: (n: number) => string }) {
@@ -1062,6 +1074,7 @@ function StoreDetailView({ storeId, onBack, onOpenLibrary, onOpenLegacySyncPanel
   const navigate = useNavigate();
   const location = useLocation();
   const isMobile = useIsMobile();
+  useEdgeToEdgeMain();
   // 移动端沉浸阅读：DocBrowser 接管了 AppShell 顶栏（文档标题 + 返回），
   // 本页店头行（库名 · 文档数 · 同步 · 分享）整行让位给正文（2026-08-10 用户确认交互）
   const readerImmersive = useReaderChromeStore((s) => !!s.override);
@@ -1440,6 +1453,7 @@ function StoreDetailView({ storeId, onBack, onOpenLibrary, onOpenLegacySyncPanel
   const [syncActive, setSyncActive] = useState(false);
   /** 顶栏「更多」下拉 */
   const [moreOpen, setMoreOpen] = useState(false);
+  const [showTrash, setShowTrash] = useState(false);
   const moreRef = useRef<HTMLDivElement>(null);
   // 「更多」下拉用 AnchoredMenu（自带 portal 到 body + 按 anchorRef 定位 + 点外关闭），
   // 不再手写 createPortal/morePos（PageHeader overflow-hidden 会裁原地 absolute）。
@@ -2397,6 +2411,120 @@ function StoreDetailView({ storeId, onBack, onOpenLibrary, onOpenLegacySyncPanel
     }),
   });
 
+  const storeMenuItems = (
+    <>
+      {store.isPublic ? (
+        <>
+          <MoreItem icon={<ArrowUpRight size={14} />} label="前往公开页" onClick={() => { setMoreOpen(false); onOpenLibrary(store.id); }} />
+          <MoreItem icon={<GlobeLock size={14} />} label={publishing ? '处理中…' : '取消发布'} disabled={publishing} onClick={handleTogglePublish} />
+        </>
+      ) : (
+        <MoreItem icon={<Globe size={14} />} label={publishing ? '处理中…' : '发布到智识殿堂'} disabled={publishing} onClick={handleTogglePublish} dataTourId="document-store-publish" />
+      )}
+      <MoreItem icon={<Download size={14} />} label={downloading ? '导出中…' : '下载文档…'} disabled={downloading}
+        onClick={() => { setMoreOpen(false); setShowDownloadDialog(true); }} />
+      <MoreItem icon={<LinkIcon size={14} />} label="Obsidian 双链图" onClick={() => { setMoreOpen(false); navigate(`/document-store/${storeId}/universe`); }} />
+      <MoreItem icon={<Orbit size={14} />} label="知识星球（3D 星系）" onClick={() => { setMoreOpen(false); navigate(`/document-store/${storeId}/galaxy`); }} />
+      <MoreItem icon={<BarChart3 size={14} />} label="访客统计" onClick={() => { setMoreOpen(false); setShowViewers(true); }} />
+      <MoreItem icon={<Rss size={14} />} label="添加订阅" onClick={() => { setMoreOpen(false); setShowSubscribe(true); }} />
+    </>
+  );
+  const currentEntry = entries.find(item => item.id === selectedDocEntry?.id);
+  const continuesWriting = !!currentEntry?.metadata?.['writing_template'];
+  const syncTone = syncBusy ? 'var(--semantic-warning-text)'
+    : store.peerSyncStatus === 'error' ? 'var(--accent-fg-danger)'
+      : syncEstablished ? 'var(--accent-fg-info)' : 'var(--text-secondary)';
+  const railButton = 'hover-bg-soft relative inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-[8px] transition-colors';
+
+  /*
+   * 桌面库内只有两处头部，各管一件事：左栏顶上是「这个库」，阅读区顶上是「这篇文档」。
+   * 此前正文上方叠着页头、文档上下文条、索引状态条、标题行、工具行五层，同一个标题写了两遍、
+   * 更新时间写了两遍，第一行正文在 900px 高的屏上要到三分之一以下才出现。
+   */
+  const storeHeader = (
+    <div data-store-header className="flex items-center gap-1">
+      <button type="button" onClick={onBack} aria-label="返回知识库列表" title="返回知识库列表" className={`${railButton} -ml-1.5 text-token-secondary`}>
+        <ArrowLeft size={16} />
+      </button>
+      <div className="min-w-0 flex-1">
+        <p className="m-0 truncate text-[14px] font-semibold leading-tight text-token-primary" title={store.name}>{store.name}</p>
+        <p className="m-0 mt-1 flex items-center gap-1.5 whitespace-nowrap text-[11px] leading-tight text-token-muted tabular-nums">
+          {entries.filter(e => !e.isFolder && e.sourceType !== 'github_directory').length} 个文档
+          {/* refreshKey 含各 entry 的 updatedAt：编辑/恢复/替换会 bump updatedAt 但条目数不变，
+              只用 length 会让大小数字停留在旧值；带上 updatedAt 串内容变化即刷新（Codex P2）。 */}
+          {!entriesLoadingMore && <StoreSizeBadge variant="compact" storeId={store.id} refreshKey={`${entries.length}:${entries.map(e => e.updatedAt ?? '').join('|')}`} />}
+        </p>
+      </div>
+      {/* 统一同步入口（唯一）：颜色即状态，文字在悬停与读屏里；出错时加一颗红点，不靠人去猜颜色 */}
+      <button
+        type="button"
+        onClick={() => setShowSyncCenter(true)}
+        aria-label={syncButtonLabel}
+        title={`${syncButtonLabel} · ${syncButtonTitle}`}
+        className={railButton}
+        style={{ color: syncTone }}
+      >
+        {syncBusy ? <MapSpinner size={14} /> : <ArrowLeftRight size={15} />}
+        {!syncBusy && store.peerSyncStatus === 'error' && (
+          <span aria-hidden className="absolute right-1 top-1 h-2 w-2 rounded-full" style={{ background: 'var(--accent-fg-danger)' }} />
+        )}
+      </button>
+      <button
+        type="button"
+        onClick={() => navigate(`/document-store/${storeId}/galaxy`)}
+        aria-label="知识星球"
+        title="知识星球：3D 文档星系，悬停看简介、点击进入文档"
+        className={`${railButton} text-token-secondary`}
+      >
+        <Orbit size={15} />
+      </button>
+      <div className="relative shrink-0" ref={moreRef}>
+        <button type="button" onClick={toggleMore} aria-label="更多操作" aria-expanded={moreOpen} title="这个知识库的更多操作" className={`${railButton} text-token-secondary`}>
+          <MoreHorizontal size={16} />
+        </button>
+        <AnchoredMenu open={moreOpen} onClose={() => setMoreOpen(false)} anchorRef={moreRef} minWidth={200}>
+          {storeMenuItems}
+          {canManageTutorialGraph && isTutorialGraphStore && tutorialGraph && (
+            <MoreItem icon={<Network size={14} />} label="教程关系" onClick={() => { setMoreOpen(false); setShowTutorialGraph(true); }} />
+          )}
+          <div className="my-1 border-t border-token-subtle" />
+          <MoreItem icon={<Trash2 size={14} />} label="回收站" onClick={() => { setMoreOpen(false); setShowTrash(true); }} />
+        </AnchoredMenu>
+      </div>
+    </div>
+  );
+  const readerActions = (
+    <>
+      <TipsEntryButton compact />
+      {/* 旧版同步链接徽章：仅当本库已加入同步配对时显示，点击进入隐藏兼容管理面板。 */}
+      <StoreSyncBadge storeId={store.id} onManage={onOpenLegacySyncPanel} />
+      {sourceVideo && <QuickVideoJobLink job={sourceVideo} from="knowledge" />}
+      {/* 「新增」收敛为右下角 FAB；上传中的状态提示留在这里，避免点完没有反馈 */}
+      {uploading && (
+        <span className="flex h-7 items-center gap-1.5 whitespace-nowrap px-2 text-[12px] text-token-secondary">
+          <MapSpinner size={12} /> 上传中
+        </span>
+      )}
+      <WritingPublicationActions storeId={storeId} entryId={selectedDocEntry?.id} hasPublication={selectedDocEntry?.hasWritingPublication} className="hover-bg-soft inline-flex h-7 items-center gap-1.5 whitespace-nowrap rounded-[8px] px-2.5 text-[12px] text-token-secondary" />
+      {canWriteEntries && hasWritingPermission && continuesWriting && (
+        <Button variant="ghost" size="xs" onClick={() => navigate(`/document-store/${storeId}/write/${selectedDocEntry?.id}`)}>
+          <FilePlus size={13} /> 继续成文
+        </Button>
+      )}
+      <span ref={shareAnchorRef} className="inline-flex">
+        <Button variant="secondary" size="xs" onClick={() => setShowShareDialog(v => !v)}>
+          <Share2 size={13} /> 分享
+        </Button>
+      </span>
+      {selectedDocEntry && (
+        <Button variant="primary" size="xs" onClick={() => setShowDesignLauncher(true)} title="用当前文档生成网页或 HTML PPT">
+          <Wand2 size={13} /> 智能生成
+        </Button>
+      )}
+    </>
+  );
+  const indexRevision = `${currentEntry?.updatedAt ?? ''}:${knowledgeIndexCheck?.entryId === selectedDocEntry?.id ? knowledgeIndexCheck?.version : ''}`;
+
   return (
     <div className="h-full min-h-0 flex flex-col overflow-hidden"
       onDragEnter={handleDragEnter} onDragLeave={handleDragLeave}
@@ -2415,7 +2543,8 @@ function StoreDetailView({ storeId, onBack, onOpenLibrary, onOpenLegacySyncPanel
           e.target.value = '';
         }} />
 
-      {!(isMobile && readerImmersive) && (
+      {/* 手机：库头行仍是一条横滚工具条；进正文后由沉浸顶栏接管 */}
+      {isMobile && !readerImmersive && (
       <TabBar
         title={
           <div className="flex items-center gap-2">
@@ -2423,14 +2552,10 @@ function StoreDetailView({ storeId, onBack, onOpenLibrary, onOpenLegacySyncPanel
               className="hover-bg-soft cursor-pointer rounded-[8px] px-2 py-1 text-[12px] text-token-muted transition-colors duration-200">
               <ArrowLeft size={14} />
             </button>
-            {!isMobile && <Library size={14} className="text-token-muted" />}
             <span className="text-[13px] font-semibold text-token-primary">{store.name}</span>
             <span className="text-[11px] text-token-muted tabular-nums">
               {entries.filter(e => !e.isFolder && e.sourceType !== 'github_directory').length} 个文档
             </span>
-            {/* refreshKey 含各 entry 的 updatedAt：编辑/恢复/替换会 bump updatedAt 但条目数不变，
-                只用 length 会让大小数字停留在旧值；带上 updatedAt 串内容变化即刷新（Codex P2）。 */}
-            {!isMobile && !entriesLoadingMore && <StoreSizeBadge storeId={store.id} refreshKey={`${entries.length}:${entries.map(e => e.updatedAt ?? '').join('|')}`} />}
           </div>
         }
         actions={
@@ -2452,11 +2577,6 @@ function StoreDetailView({ storeId, onBack, onOpenLibrary, onOpenLegacySyncPanel
               {syncBusy ? <MapSpinner size={11} /> : <ArrowLeftRight size={11} />}
               {syncButtonLabel}
             </button>
-            {/* 旧版同步链接徽章：仅当本库已加入同步配对时显示，点击进入隐藏兼容管理面板。 */}
-            {!isMobile && <StoreSyncBadge
-              storeId={store.id}
-              onManage={onOpenLegacySyncPanel}
-            />}
             {canManageTutorialGraph && isTutorialGraphStore && tutorialGraph && (
               <button
                 type="button"
@@ -2464,7 +2584,7 @@ function StoreDetailView({ storeId, onBack, onOpenLibrary, onOpenLegacySyncPanel
                 className="surface-action flex h-7 cursor-pointer items-center gap-1.5 rounded-[8px] px-2.5 text-[11px] font-semibold text-token-primary"
                 title="查看页面、教程步骤和验收证据的双向关系"
               >
-                <Network size={13} /><span className={isMobile ? 'sr-only' : ''}>教程关系</span>
+                <Network size={13} /><span className="sr-only">教程关系</span>
               </button>
             )}
             <span ref={shareAnchorRef} className="inline-flex">
@@ -2493,179 +2613,24 @@ function StoreDetailView({ storeId, onBack, onOpenLibrary, onOpenLegacySyncPanel
                 <MapSpinner size={12} /> 上传中
               </span>
             )}
-            {/* 知识星球：3D 文档星系直达入口（此前藏在「宇宙图」里，新用户找不到）。
-                保留原始 orbit icon 语义，叠加胶囊背景光扫与 icon 轻动效。 */}
-            {!isMobile && <button
-              type="button"
-              onClick={() => navigate(`/document-store/${storeId}/galaxy`)}
-              title="知识星球 — 3D 文档星系，悬停看简介、点击进入文档"
-              className="galaxy-entry-button relative isolate flex h-7 cursor-pointer items-center gap-1.5 overflow-hidden rounded-[8px] px-3 text-[11px] font-semibold"
-              style={{
-                color: 'var(--semantic-purple-text)',
-                background: 'var(--semantic-purple-soft)',
-                border: '1px solid var(--semantic-purple-border)',
-                animation: 'galaxyEntryPulse 2.4s ease-in-out infinite',
-              }}
-            >
-              <span className="galaxy-entry-icon" aria-hidden="true">
-                <span className="galaxy-entry-spark galaxy-entry-spark-a" />
-                <span className="galaxy-entry-spark galaxy-entry-spark-b" />
-                <svg className="galaxy-entry-orbit" viewBox="0 0 24 24" focusable="false">
-                  <circle className="galaxy-entry-core" cx="12" cy="12" r="2.35" />
-                  <path className="galaxy-entry-orbit-path" d="M7.6 16.4a6.2 6.2 0 0 1 0-8.8" />
-                  <path className="galaxy-entry-orbit-path" d="M16.4 7.6a6.2 6.2 0 0 1 0 8.8" />
-                  <path className="galaxy-entry-orbit-path" d="M4.2 19.8a11 11 0 0 1 0-15.6" />
-                  <path className="galaxy-entry-orbit-path" d="M19.8 4.2a11 11 0 0 1 0 15.6" />
-                </svg>
-              </span>
-              <span className="relative z-[1]">知识星球</span>
-              <style>{`
-                @keyframes galaxyEntryPulse {
-                  0%, 100% { box-shadow: 0 0 0 0 rgba(168,85,247,0); }
-                  50% { box-shadow: 0 0 0 3px rgba(168,85,247,0.14); }
-                }
-
-                @keyframes galaxyEntrySweep {
-                  0% { transform: translateX(-125%); opacity: 0; }
-                  14% { opacity: 0.82; }
-                  52% { transform: translateX(118%); opacity: 0.54; }
-                  70%, 100% { transform: translateX(118%); opacity: 0; }
-                }
-
-                @keyframes galaxyEntryIconLift {
-                  0%, 100% { transform: translateY(0) rotate(0deg) scale(1); filter: drop-shadow(0 0 0 rgba(196,181,253,0)); }
-                  34% { transform: translateY(-1px) rotate(10deg) scale(1.06); filter: drop-shadow(0 0 8px rgba(196,181,253,0.5)); }
-                  58% { transform: translateY(0) rotate(-4deg) scale(0.99); filter: drop-shadow(0 0 2px rgba(196,181,253,0.22)); }
-                }
-
-                @keyframes galaxyEntryOrbitFlow {
-                  0% { stroke-dashoffset: 30; opacity: 0.72; }
-                  38% { stroke-dashoffset: 0; opacity: 1; }
-                  100% { stroke-dashoffset: -36; opacity: 0.72; }
-                }
-
-                @keyframes galaxyEntryCorePulse {
-                  0%, 100% { transform: scale(0.92); opacity: 0.74; }
-                  38% { transform: scale(1.16); opacity: 1; }
-                  62% { transform: scale(1); opacity: 0.88; }
-                }
-
-                @keyframes galaxyEntrySparkPop {
-                  0%, 100% { opacity: 0; transform: translate3d(0, 2px, 0) scale(0.6); }
-                  32% { opacity: 0.9; }
-                  60% { opacity: 0.35; transform: translate3d(2px, -1px, 0) scale(1); }
-                }
-
-                .galaxy-entry-icon {
-                  position: relative;
-                  z-index: 1;
-                  width: 16px;
-                  height: 16px;
-                  display: inline-grid;
-                  flex: 0 0 16px;
-                  place-items: center;
-                  overflow: visible;
-                }
-
-                .galaxy-entry-button::before {
-                  content: '';
-                  position: absolute;
-                  inset: -2px;
-                  z-index: 0;
-                  background: linear-gradient(
-                    105deg,
-                    transparent 0%,
-                    transparent 30%,
-                    rgba(255,255,255,0.16) 42%,
-                    rgba(196,181,253,0.32) 50%,
-                    rgba(255,255,255,0.13) 58%,
-                    transparent 70%,
-                    transparent 100%
-                  );
-                  transform: translateX(-125%);
-                  animation: galaxyEntrySweep 3s cubic-bezier(0.22, 1, 0.36, 1) infinite;
-                  pointer-events: none;
-                }
-
-                .galaxy-entry-orbit {
-                  width: 15px;
-                  height: 15px;
-                  overflow: visible;
-                  color: rgba(196,181,253,0.98);
-                  animation: galaxyEntryIconLift 3s cubic-bezier(0.22, 1, 0.36, 1) infinite;
-                  transform-origin: 50% 50%;
-                }
-
-                .galaxy-entry-orbit-path {
-                  fill: none;
-                  stroke: currentColor;
-                  stroke-linecap: round;
-                  stroke-linejoin: round;
-                  stroke-width: 2;
-                  stroke-dasharray: 18 24;
-                  animation: galaxyEntryOrbitFlow 3s ease-in-out infinite;
-                }
-
-                .galaxy-entry-core {
-                  fill: currentColor;
-                  transform-box: fill-box;
-                  transform-origin: center;
-                  animation: galaxyEntryCorePulse 3s ease-in-out infinite;
-                }
-
-                .galaxy-entry-spark {
-                  position: absolute;
-                  z-index: 0;
-                  width: 2px;
-                  height: 2px;
-                  border-radius: 999px;
-                  background: rgba(255,255,255,0.92);
-                  box-shadow: 0 0 6px rgba(196,181,253,0.82);
-                  opacity: 0;
-                  animation: galaxyEntrySparkPop 3s ease-in-out infinite;
-                }
-
-                .galaxy-entry-spark-a {
-                  left: 0;
-                  top: 1px;
-                  animation-delay: 0.1s;
-                }
-
-                .galaxy-entry-spark-b {
-                  right: 0;
-                  bottom: 2px;
-                  animation-delay: 0.42s;
-                }
-              `}</style>
-            </button>}
             <DocumentTrashButton storeId={storeId} onRestored={async () => { await loadEntries(); await loadStore(); }} />
             {/* 更多：收纳低频管理动作（发布 / 关系图谱 / 统计 / 订阅），折叠屏只占一个位 */}
             <div className="relative" ref={moreRef}>
               <Button variant="secondary" size="xs" onClick={toggleMore} title="更多操作">
-                <MoreHorizontal size={14} /> {!isMobile && '更多'}
+                <MoreHorizontal size={14} />
               </Button>
               {/* createPortal 到 body：PageHeader 是 overflow-hidden 圆角玻璃条，绝对定位下拉会被裁掉。见 AnchoredMenu / frontend-modal.md */}
               <AnchoredMenu open={moreOpen} onClose={() => setMoreOpen(false)} anchorRef={moreRef} minWidth={200}>
-                {store.isPublic ? (
-                  <>
-                    <MoreItem icon={<ArrowUpRight size={14} />} label="前往公开页" onClick={() => { setMoreOpen(false); onOpenLibrary(store.id); }} />
-                    <MoreItem icon={<GlobeLock size={14} />} label={publishing ? '处理中…' : '取消发布'} disabled={publishing} onClick={handleTogglePublish} />
-                  </>
-                ) : (
-                  <MoreItem icon={<Globe size={14} />} label={publishing ? '处理中…' : '发布到智识殿堂'} disabled={publishing} onClick={handleTogglePublish} dataTourId="document-store-publish" />
-                )}
-                <MoreItem icon={<Download size={14} />} label={downloading ? '导出中…' : '下载文档…'} disabled={downloading}
-                  onClick={() => { setMoreOpen(false); setShowDownloadDialog(true); }} />
-                <MoreItem icon={<LinkIcon size={14} />} label="Obsidian 双链图" onClick={() => { setMoreOpen(false); navigate(`/document-store/${storeId}/universe`); }} />
-                <MoreItem icon={<Orbit size={14} />} label="知识星球（3D 星系）" onClick={() => { setMoreOpen(false); navigate(`/document-store/${storeId}/galaxy`); }} />
-                <MoreItem icon={<BarChart3 size={14} />} label="访客统计" onClick={() => { setMoreOpen(false); setShowViewers(true); }} />
-                <MoreItem icon={<Rss size={14} />} label="添加订阅" onClick={() => { setMoreOpen(false); setShowSubscribe(true); }} />
+                {storeMenuItems}
               </AnchoredMenu>
             </div>
           </div>
         }
       />
       )}
+
+      {/* 回收站入口在菜单里，弹窗挂在菜单外面：菜单一收起，挂在里面的弹窗会跟着没 */}
+      {!isMobile && <DocumentTrashButton storeId={storeId} open={showTrash} onOpenChange={setShowTrash} onRestored={async () => { await loadEntries(); await loadStore(); }} />}
 
       {/* 全局拖拽遮罩 */}
       {dragging && (
@@ -2678,22 +2643,25 @@ function StoreDetailView({ storeId, onBack, onOpenLibrary, onOpenLegacySyncPanel
         </div>
       )}
 
-      {/* 左右分栏文档浏览器 —— 与上方 TabBar 左右边缘对齐（不再额外 px-5 内缩，
-          消除左上角空白竖条）；仅留 pt-3 作为与标题栏的视觉间距 */}
-      <div className="flex-1 min-h-0 flex flex-col pt-3">
-        {selectedDocEntry && !(isMobile && readerImmersive) && <div className="workspace-context mb-2" aria-label="当前文档上下文">
+      {/* 左右分栏文档浏览器。桌面贴满主区（edgeToEdgeMain），外面不再套圆角框 */}
+      <div className={`flex-1 min-h-0 flex flex-col ${isMobile ? 'pt-3' : ''}`}>
+        {/* 空库与首次加载时左栏还没挂出来，库头与动作得自己站一行，否则这一屏连返回都没有 */}
+        {!isMobile && (loading || entries.length === 0) && (
+          <div className="flex h-14 shrink-0 items-center gap-2 px-4" style={{ borderBottom: '1px solid var(--border-subtle)' }}>
+            <div className="w-[320px] min-w-0">{storeHeader}</div>
+            <div className="ml-auto flex items-center gap-1.5">{readerActions}</div>
+          </div>
+        )}
+        {isMobile && selectedDocEntry && !readerImmersive && <div className="workspace-context mb-2" aria-label="当前文档上下文">
           <strong className="truncate max-w-[45%]">{selectedDocEntry.title}</strong>
-          {(() => { const entry = entries.find(item => item.id === selectedDocEntry.id); return entry ? <>
-            <span className="ws-badge">{entry.sourceType === 'github_directory' || Object.keys(entry.metadata ?? {}).some(key => key.startsWith('github_')) ? 'GitHub 同步' : ({ upload: '上传文件', manual: '手动创建', github: 'GitHub', url: '网页来源', recording: '录音', subscription: '订阅来源', reference: '引用文档', generated: '生成内容', text: '文本内容' } as Record<string,string>)[entry.sourceType] || '其他来源'}</span>
-            {entry.updatedByName && <span className="ws-person"><PersonAvatar person={{displayName:entry.updatedByName}} size={22}/>{entry.updatedByName}</span>}
-            <span>更新于 {new Date(entry.updatedAt).toLocaleDateString('zh-CN')}</span>
-          </> : <span>文档详情按当前选择加载</span>; })()}
+          {currentEntry ? <>
+            <span className="ws-badge">{entrySourceLabel(currentEntry)}</span>
+            {currentEntry.updatedByName && <span className="ws-person"><PersonAvatar person={{displayName:currentEntry.updatedByName}} size={22}/>{currentEntry.updatedByName}</span>}
+            <span>更新于 {new Date(currentEntry.updatedAt).toLocaleDateString('zh-CN')}</span>
+          </> : <span>文档详情按当前选择加载</span>}
         </div>}
 
-        <KnowledgeIndexStatus
-          entryId={selectedDocEntry?.id}
-          revision={`${entries.find(entry => entry.id === selectedDocEntry?.id)?.updatedAt ?? ''}:${knowledgeIndexCheck?.entryId === selectedDocEntry?.id ? knowledgeIndexCheck?.version : ''}`}
-        />
+        {isMobile && <KnowledgeIndexStatus onlyActionable={readerImmersive} entryId={selectedDocEntry?.id} revision={indexRevision} />}
         {backgroundTranscriptionBanner && !transcribeFlow && (
           <div
             role="status"
@@ -2720,6 +2688,16 @@ function StoreDetailView({ storeId, onBack, onOpenLibrary, onOpenLegacySyncPanel
         <DocBrowser
           entries={entries}
           immersiveOnMobile
+          sidebarHeader={isMobile ? undefined : storeHeader}
+          unifiedHeader={isMobile ? undefined : {
+            meta: currentEntry && (
+              <>
+                <span className="shrink-0">{entrySourceLabel(currentEntry)}</span>
+                <KnowledgeIndexStatus inline entryId={selectedDocEntry?.id} revision={indexRevision} />
+              </>
+            ),
+            actions: readerActions,
+          }}
           // 移动端沉浸阅读时店头行隐藏——空间信息与「分享」收进阅读区「更多」菜单（2026-08-10 demo 确认）
           readerMenuExtra={isMobile ? (
             <>
@@ -3604,6 +3582,9 @@ export function DocumentStorePage() {
   const [showSendToPeer, setShowSendToPeer] = useState(false);
   /** 「接入 AI」：当场签发一个 document-store:write 长效 Key（谁需要谁签发） */
   const [showOpenApi, setShowOpenApi] = useState(false);
+  const [showListTrash, setShowListTrash] = useState(false);
+  const [listMoreOpen, setListMoreOpen] = useState(false);
+  const listMoreRef = useRef<HTMLDivElement>(null);
   const [editTarget, setEditTarget] = useState<{ id: string; name: string; tags: string[] } | null>(null);
   const [shareTeamTarget, setShareTeamTarget] = useState<{ id: string; name: string; teamIds: string[] } | null>(null);
   // 置顶：用户级，服务端持久化（跨设备/重登录保持）。openCardMenuId = 当前展开「更多」菜单的卡片 id。
@@ -4289,13 +4270,32 @@ export function DocumentStorePage() {
     ? (currentList as DocumentStoreWithPreview[]).filter(x => pinnedIds.has(x.id)).length
     : 0;
   const showPinnedSections = pinnedCount > 0 && pinnedCount < currentList.length;
-  const sectionHeader = (label: string, count: number, pinned: boolean) => (
-    <div className="col-span-full flex items-center gap-2 min-w-0" style={{ marginBottom: -6 }}>
-      {pinned && <Pin size={11} style={{ color: 'rgba(234,179,8,0.9)', fill: 'rgba(234,179,8,0.9)' }} />}
-      <span className="text-[11px] font-semibold whitespace-nowrap" style={{ color: 'var(--text-muted)', letterSpacing: '0.04em' }}>
-        {label} · {count}
+  /*
+   * 「共几个库、几篇、被看了几次」是背景信息，跟着第一条区段标题坐在内容边上就够了，
+   * 不值得在页面最顶上占半条工具栏。
+   */
+  const listTotals = isStoreTab && !isMobile && (
+    <span data-tour-id="library-stats" className="whitespace-nowrap text-[12px] tabular-nums text-token-muted">
+      共 {totalStores} 个知识库 · {totalDocs} 篇文章
+      {tab === 'mine' && accountSummary && (
+        <FadeIn>
+          <span>
+            {' · '}<AnimatedStat value={accountSummary.totalViews} format={formatCountCompact} /> 次访问
+            {' · '}<AnimatedStat value={accountSummary.uniqueVisitors} format={formatCountCompact} /> 访客
+            {' · '}停留 <AnimatedStat value={accountSummary.totalDurationMs} format={formatDwellCompact} />
+          </span>
+        </FadeIn>
+      )}
+    </span>
+  );
+  const sectionHeader = (label: string, count: number | null, pinned: boolean, trailing?: React.ReactNode) => (
+    <div className="col-span-full flex min-w-0 items-center gap-2 pt-1">
+      {pinned && <Pin size={12} style={{ color: 'rgba(234,179,8,0.9)', fill: 'rgba(234,179,8,0.9)' }} />}
+      <span className="whitespace-nowrap text-[13px] font-semibold text-token-secondary">
+        {label}{count !== null && <span className="ml-1.5 font-normal tabular-nums text-token-muted">{count}</span>}
       </span>
-      <span className="flex-1 h-px" style={{ background: 'var(--border-faint, rgba(148,163,184,0.16))' }} />
+      <span className="flex-1" />
+      {trailing}
     </div>
   );
   // 区分三种空态：1) 筛选有但被过滤掉了；2) 真·空（onboarding 引导）；3) 团队空间未选 team
@@ -4325,7 +4325,8 @@ export function DocumentStorePage() {
           WebkitBackdropFilter: 'blur(12px) saturate(130%)',
         } : undefined}
       >
-        {/* 顶部第一排：左上角空间切换（我的空间 / 团队空间 / 我的收藏 / 我的点赞） */}
+        {/* 桌面只有这一行：分区在左，查找与动作在右。此前是两条带框的横条，
+            第二条里九样东西同一个分量，真正常用的只有搜索和新建。 */}
         <TabBar
           items={tabs.map(t => ({
             key: t.key,
@@ -4350,111 +4351,37 @@ export function DocumentStorePage() {
             setSelectedStoreId(null);
             setTab(next);
           }}
-          variant="gold"
-        />
-
-      {/* 第二排：按顶部 tab 联动的工具栏
-          - 我的空间 / 团队空间：统计 + 搜索 + 排序 + 新建知识库（团队空间多一个 TeamScopeBar）
-          - 收藏 / 点赞：不显示 */}
-      {isStoreTab && (
-        <div
-          data-tour-id="library-toolbar"
-          className={isMobile
-            ? 'px-5 flex flex-col gap-2 pb-1'
-            : 'flex min-h-[46px] flex-wrap items-center gap-2 rounded-xl border border-token-subtle bg-token-nested px-4'}
-        >
-          {tab === 'team' && !isMobile && (
-            <TeamScopeBar
-              moduleKey="document-store"
-              value={teamScope}
-              onChange={setTeamScope}
-              hideScopeToggle
-            />
-          )}
-          <DocumentTrashButton onRestored={() => loadStores(tab === 'team' ? 'team' : 'mine', teamScope.teamId)} />
-          {/* 统计概览 */}
-          {/* 功能区：库数 / 文章数（左侧） */}
-          <span data-tour-id="library-stats" className={isMobile ? 'hidden' : 'text-[12px] tabular-nums whitespace-nowrap flex-none'} style={{ color: 'var(--text-muted)' }}>
-            共 <strong style={{ color: 'var(--text-primary)' }}>{totalStores}</strong> 个知识库
-            <span className="opacity-50 mx-1.5">·</span>
-            <strong style={{ color: 'var(--text-primary)' }}>{totalDocs}</strong> 篇文章
-          </span>
-
-          {/* 搜索 */}
-          <div className={isMobile ? 'flex items-center gap-2' : 'contents'}>
-          <div className={isMobile ? 'surface-search-field relative min-w-0 flex-1' : 'surface-search-field relative w-[200px] flex-none'}>
-            <Search size={12} className="surface-search-icon absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" aria-hidden />
-            <input
-              data-tour-id="library-search"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              onKeyDown={(e) => { if (e.key === 'Escape') setSearch(''); }}
-              aria-label="按名称或标签筛选知识库"
-              placeholder="按名称或标签筛选…"
-              className={isMobile
-                ? 'h-[38px] w-full bg-transparent pl-8 pr-8 text-[14px] text-token-primary outline-none'
-                : 'h-[30px] w-full bg-transparent pl-7 pr-7 text-[12px] text-token-primary outline-none'}
-            />
-            {search && (
-              <button
-                type="button"
-                onClick={() => setSearch('')}
-                className="hover-bg-soft absolute right-2 top-1/2 -translate-y-1/2 h-4 w-4 rounded-full flex items-center justify-center transition-colors"
-                aria-label="清除搜索"
-                title="清除搜索"
-                style={{ color: 'var(--text-muted)' }}
-              >
-                <X size={10} />
-              </button>
-            )}
-          </div>
-          {isMobile && (
-            <button
-              type="button"
-              data-tour-id="library-mobile-filter"
-              onClick={() => setShowMobileFilters(true)}
-              className="h-10 px-3 rounded-[12px] inline-flex items-center gap-1.5 shrink-0"
-              style={{
-                background: mobileFilterCount > 0 ? 'var(--selection-bg)' : 'var(--bg-input)',
-                border: `1px solid ${mobileFilterCount > 0 ? 'var(--selection-border)' : 'var(--border-subtle)'}`,
-                color: mobileFilterCount > 0 ? 'var(--selection-text)' : 'var(--text-primary)',
-              }}
-            >
-              <SlidersHorizontal size={15} />
-              <span className="text-[13px] font-semibold">筛选</span>
-              {mobileFilterCount > 0 && <span className="text-[12px] tabular-nums">{mobileFilterCount}</span>}
-            </button>
-          )}
-          </div>
-
-          {isMobile && (
-            <div className="flex items-center gap-1.5 overflow-hidden whitespace-nowrap text-[12px]" style={{ color: 'var(--text-muted)' }}>
-              <span className="truncate">{activeTeamLabel}</span>
-              <span className="opacity-45">·</span>
-              <span>{activeSortLabel}</span>
-              <span className="opacity-45">·</span>
-              <span>{totalStores} 个知识库</span>
-              {tagFilter.length > 0 && (
-                <>
-                  <span className="opacity-45">·</span>
-                  <span className="truncate">标签 {tagFilter.length}</span>
-                </>
-              )}
-            </div>
-          )}
-
-          {/* 标签筛选（多选；激活后用主题色高亮 + 数字徽章） */}
-          {!isMobile && <div className="relative flex-none" ref={tagWrapRef}>
+          actions={isStoreTab && !isMobile ? (
+            <div data-tour-id="library-toolbar" className="flex min-w-0 items-center gap-1">
+              <div className="surface-search-field relative mr-1 w-[120px] shrink xl:w-[220px]">
+                <Search size={13} className="surface-search-icon absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" aria-hidden />
+                <input
+                  data-tour-id="library-search"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  onKeyDown={(e) => { if (e.key === 'Escape') setSearch(''); }}
+                  aria-label="按名称或标签筛选知识库"
+                  placeholder="按名称或标签筛选…"
+                  className="h-8 w-full bg-transparent pl-8 pr-7 text-[13px] text-token-primary outline-none"
+                />
+                {search && (
+                  <button type="button" onClick={() => setSearch('')} aria-label="清除搜索" title="清除搜索"
+                    className="hover-bg-soft absolute right-2 top-1/2 flex h-4 w-4 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full text-token-muted">
+                    <X size={10} />
+                  </button>
+                )}
+              </div>
+<div className="relative flex-none" ref={tagWrapRef}>
             <button
               type="button"
               data-tour-id="library-tag-filter"
               onClick={() => setTagOpen(o => !o)}
               aria-expanded={tagOpen}
               disabled={tagStats.length === 0}
-              className={`h-8 px-2.5 rounded-[8px] text-[12px] flex items-center gap-1.5 transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${tagFilter.length > 0 ? 'hover:brightness-110' : 'hover-bg-soft'}`}
+              className={`h-8 cursor-pointer px-2.5 rounded-[8px] text-[12px] flex items-center gap-1.5 transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${tagFilter.length > 0 ? 'hover:brightness-110' : 'hover-bg-soft'}`}
               style={tagFilter.length > 0
                 ? { background: 'var(--selection-bg)', border: '1px solid var(--selection-border)', color: 'var(--selection-text)' }
-                : { border: '1px solid var(--border-default, rgba(148,163,184,0.24))', color: 'var(--text-muted)' }}
+                : { border: '1px solid transparent', color: 'var(--text-secondary)' }}
               title={tagStats.length === 0 ? '当前没有可用的标签' : '按标签筛选'}
             >
               <Tag size={12} />
@@ -4539,20 +4466,17 @@ export function DocumentStorePage() {
                 )}
               </div>
             )}
-          </div>}
-
-          {/* 排序（带高亮 active 状态，让用户一眼知道当前排序规则） */}
-          {!isMobile && <div className="relative flex-none" ref={sortWrapRef}>
+          </div>
+<div className="relative flex-none" ref={sortWrapRef}>
             <button
               type="button"
               data-tour-id="library-sort"
               onClick={() => setSortOpen(o => !o)}
-              className="h-8 px-2.5 rounded-[8px] text-[12px] flex items-center gap-1.5 transition-all hover:brightness-110"
-              style={{
-                background: 'var(--selection-bg)',
-                border: '1px solid var(--selection-border)',
-                color: 'var(--selection-text)',
-              }}
+              className="hover-bg-soft h-8 cursor-pointer px-2.5 rounded-[8px] text-[12px] flex items-center gap-1.5 transition-colors"
+              // 默认排序不点亮：强调色留给「你改过的东西」，一直亮着就等于没亮
+              style={sortKey === 'updated-desc'
+                ? { border: '1px solid transparent', color: 'var(--text-secondary)' }
+                : { background: 'var(--selection-bg)', border: '1px solid var(--selection-border)', color: 'var(--selection-text)' }}
               title="排序方式"
             >
               <ArrowUpDown size={12} />
@@ -4579,69 +4503,113 @@ export function DocumentStorePage() {
                 })}
               </div>
             )}
-          </div>}
+          </div>
+              {/* 低频动作收进一个菜单：它们每周用一次，不该每天占着四颗按钮的位置 */}
+              <div className="relative flex-none" ref={listMoreRef}>
+                <button type="button" onClick={() => setListMoreOpen(v => !v)} aria-label="更多操作" aria-expanded={listMoreOpen} title="更多操作"
+                  className="hover-bg-soft flex h-8 w-8 cursor-pointer items-center justify-center rounded-[8px] text-token-secondary">
+                  <MoreHorizontal size={16} />
+                </button>
+                <AnchoredMenu open={listMoreOpen} onClose={() => setListMoreOpen(false)} anchorRef={listMoreRef} minWidth={200}>
+                  {tab === 'mine' && (
+                    <>
+                      <MoreItem icon={<BarChart3 size={14} />} label="访客统计" onClick={() => { setListMoreOpen(false); setShowAccountViewers(true); }} />
+                      {/* 一次选多个库同步到另一个节点；单库同步走库内左上角那颗双向箭头 */}
+                      <MoreItem icon={<ArrowLeftRight size={14} />} label="批量同步" onClick={() => { setListMoreOpen(false); setShowSendToPeer(true); }} />
+                      <MoreItem icon={<KeyRound size={14} />} label="接入 AI" onClick={() => { setListMoreOpen(false); setShowOpenApi(true); }} />
+                    </>
+                  )}
+                  <MoreItem icon={<Trash2 size={14} />} label="回收站" onClick={() => { setListMoreOpen(false); setShowListTrash(true); }} />
+                </AnchoredMenu>
+              </div>
+              <Button
+                variant="primary"
+                size="xs"
+                data-tour-id="document-store-create"
+                onClick={() => setShowCreate(true)}
+                disabled={tab === 'team' && !teamScope.teamId}
+                title={tab === 'team' && !teamScope.teamId
+                  ? '请先在上方选择或新建团队空间,新建的知识库会自动分享到所选团队空间'
+                  : tab === 'team' ? '新建后自动分享到当前团队空间' : undefined}
+              >
+                <Plus size={13} /> 新建知识库
+              </Button>
+            </div>
+          ) : undefined}
+          actionsFit
+        />
 
-          <span className={isMobile ? 'hidden' : 'flex-1'} />
-          {/* 统计区：账号级访客总计（右侧）。数字 count-up 缓动 + 整段淡入，避免突然蹦出。 */}
-          {!isMobile && tab === 'mine' && accountSummary && (
-            <FadeIn>
-              <span className="text-[12px] tabular-nums whitespace-nowrap" style={{ color: 'var(--text-muted)' }}>
-                <AnimatedStat value={accountSummary.totalViews} format={formatCountCompact} /> 次访问
-                <span className="opacity-50 mx-1.5">·</span>
-                <AnimatedStat value={accountSummary.uniqueVisitors} format={formatCountCompact} /> 访客
-                <span className="opacity-50 mx-1.5">·</span>
-                停留 <AnimatedStat value={accountSummary.totalDurationMs} format={formatDwellCompact} />
-              </span>
-            </FadeIn>
-          )}
-          {/* 统计按钮：再往右，打开全部知识库的访客统计报表（区别于知识库内的单库统计） */}
-          {!isMobile && tab === 'mine' && (
-            <Button
-              variant="secondary"
-              size="xs"
-              onClick={() => setShowAccountViewers(true)}
-              title="查看全部知识库的访客统计报表（趋势 / 时段 / 排行 / 停留）"
+        {/* 团队空间多一行范围选择：它决定下面看谁的库，是内容的一部分，不塞进工具行 */}
+        {tab === 'team' && !isMobile && (
+          <TeamScopeBar moduleKey="document-store" value={teamScope} onChange={setTeamScope} hideScopeToggle />
+        )}
+
+      {isStoreTab && isMobile && (
+        <div data-tour-id="library-toolbar" className="px-5 flex flex-col gap-2 pb-1">
+          {/* 搜索 */}
+          <div className="flex items-center gap-2">
+          <div className="surface-search-field relative min-w-0 flex-1">
+            <Search size={12} className="surface-search-icon absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" aria-hidden />
+            <input
+              data-tour-id="library-search"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              onKeyDown={(e) => { if (e.key === 'Escape') setSearch(''); }}
+              aria-label="按名称或标签筛选知识库"
+              placeholder="按名称或标签筛选…"
+              className="h-[38px] w-full bg-transparent pl-8 pr-8 text-[14px] text-token-primary outline-none"
+            />
+            {search && (
+              <button
+                type="button"
+                onClick={() => setSearch('')}
+                className="hover-bg-soft absolute right-2 top-1/2 -translate-y-1/2 h-4 w-4 rounded-full flex items-center justify-center transition-colors"
+                aria-label="清除搜索"
+                title="清除搜索"
+                style={{ color: 'var(--text-muted)' }}
+              >
+                <X size={10} />
+              </button>
+            )}
+          </div>
+            <button
+              type="button"
+              data-tour-id="library-mobile-filter"
+              onClick={() => setShowMobileFilters(true)}
+              className="h-10 px-3 rounded-[12px] inline-flex items-center gap-1.5 shrink-0"
+              style={{
+                background: mobileFilterCount > 0 ? 'var(--selection-bg)' : 'var(--bg-input)',
+                border: `1px solid ${mobileFilterCount > 0 ? 'var(--selection-border)' : 'var(--border-subtle)'}`,
+                color: mobileFilterCount > 0 ? 'var(--selection-text)' : 'var(--text-primary)',
+              }}
             >
-              <BarChart3 size={13} /> 统计
-            </Button>
-          )}
-          {!isMobile && tab === 'mine' && (
-            <Button
-              variant="secondary"
-              size="xs"
-              onClick={() => setShowSendToPeer(true)}
-              title="一次选多个知识库，批量同步到另一个 MAP 节点（如正式环境）；单库同步请进库内右上角「同步」。对端节点由管理员预先在「设置 → 系统互联」配好"
-            >
-              <ArrowLeftRight size={13} /> 批量同步
-            </Button>
-          )}
-          {!isMobile && tab === 'mine' && (
-            <Button
-              variant="secondary"
-              size="xs"
-              onClick={() => setShowOpenApi(true)}
-              title="当场签发一个长效 API Key（已预选「写入文档空间」权限），让外部 AI / Agent 以你的身份操作知识库"
-            >
-              <KeyRound size={13} /> 接入 AI
-            </Button>
-          )}
-          {!isMobile && (
-            <Button
-              variant="primary"
-              size="xs"
-              data-tour-id="document-store-create"
-              onClick={() => setShowCreate(true)}
-              disabled={tab === 'team' && !teamScope.teamId}
-              title={tab === 'team' && !teamScope.teamId
-                ? '请先在上方选择或新建团队空间,新建的知识库会自动分享到所选团队空间'
-                : tab === 'team' ? '新建后自动分享到当前团队空间' : undefined}
-            >
-              <Plus size={13} /> 新建知识库
-            </Button>
-          )}
+              <SlidersHorizontal size={15} />
+              <span className="text-[13px] font-semibold">筛选</span>
+              {mobileFilterCount > 0 && <span className="text-[12px] tabular-nums">{mobileFilterCount}</span>}
+            </button>
+          </div>
+
+            <div className="flex items-center gap-1.5 overflow-hidden whitespace-nowrap text-[12px]" style={{ color: 'var(--text-muted)' }}>
+              <span className="truncate">{activeTeamLabel}</span>
+              <span className="opacity-45">·</span>
+              <span>{activeSortLabel}</span>
+              <span className="opacity-45">·</span>
+              <span>{totalStores} 个知识库</span>
+              {tagFilter.length > 0 && (
+                <>
+                  <span className="opacity-45">·</span>
+                  <span className="truncate">标签 {tagFilter.length}</span>
+                </>
+              )}
+            </div>
         </div>
       )}
       </div>
+      <DocumentTrashButton
+        open={showListTrash}
+        onOpenChange={setShowListTrash}
+        onRestored={() => loadStores(tab === 'team' ? 'team' : 'mine', teamScope.teamId)}
+      />
 
       {isMobile && isStoreTab && (
         <MobileBottomSheet
@@ -4724,10 +4692,10 @@ export function DocumentStorePage() {
               </section>
             )}
 
-            {tab === 'mine' && (
-              <section className="space-y-2">
+            <section className="space-y-2">
                 <div className="text-[12px] font-semibold" style={{ color: 'var(--text-muted)' }}>更多操作</div>
-                <div className="grid grid-cols-3 gap-2">
+                <div className="grid grid-cols-4 gap-2">
+                  {tab === 'mine' && <>
                   <button
                     type="button"
                     onClick={() => { setShowMobileFilters(false); setShowAccountViewers(true); }}
@@ -4752,9 +4720,17 @@ export function DocumentStorePage() {
                     <KeyRound size={17} />
                     <span className="text-[12px]">接入 AI</span>
                   </button>
+                  </>}
+                  <button
+                    type="button"
+                    onClick={() => { setShowMobileFilters(false); setShowListTrash(true); }}
+                    className="surface-action hover-bg-soft h-16 rounded-[14px] flex flex-col items-center justify-center gap-1 text-token-primary"
+                  >
+                    <Trash2 size={17} />
+                    <span className="text-[12px]">回收站</span>
+                  </button>
                 </div>
-              </section>
-            )}
+            </section>
           </div>
         </MobileBottomSheet>
       )}
@@ -4762,7 +4738,7 @@ export function DocumentStorePage() {
       {/* 旧移动端「新建」MobileFab 已下线（2026-07-13）：它只开新建库弹窗，与下方统一
           CreatePaletteFab 撞位且内容不一致——内外「+」必须点开显示一致的新增菜单。 */}
 
-      <div className="px-5 pb-6 w-full">
+      <div className={`w-full pb-6 ${isMobile ? 'px-5' : ''}`}>
         {tab === 'sync' ? (
           <SyncManagerPanel />
         ) : loading ? (
@@ -4894,15 +4870,26 @@ export function DocumentStorePage() {
                 ? `${teamNames[0]}${teamNames.length > 1 ? ` +${teamNames.length - 1}` : ''}`
                 : undefined;
               const cardMenuOpen = openCardMenuId === s.id;
-              // 动作按钮 hover 才显现（触屏无 hover → 常显）；已置顶图钉 / 打开中的菜单按钮保持常显
-              const hoverReveal = isMobile ? '' : 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity';
+              // 置顶的图钉是状态，常显；没置顶时它是动作，和「更多」一起悬停才展开
+              const pinButton = (
+                <button
+                  className={`h-7 w-7 rounded-[8px] flex items-center justify-center cursor-pointer hover-bg-soft`}
+                  title={isPinned ? '取消置顶' : '置顶到最前'}
+                  aria-label={isPinned ? '取消置顶' : '置顶'}
+                  onClick={(e) => { e.stopPropagation(); handleTogglePin(s.id); }}
+                  style={{ color: isPinned ? 'rgba(234,179,8,0.98)' : 'var(--text-muted)' }}>
+                  <Pin size={13} style={{ fill: isPinned ? 'rgba(234,179,8,0.95)' : 'none' }} />
+                </button>
+              );
               // 头像文件名字段名因来源而异：我的/团队列表是 ownerAvatarFileName，收藏/点赞列表是 ownerAvatar
               const ownerAvatarFileName = (s as DocumentStoreWithPreview).ownerAvatarFileName
                 ?? (s as InteractionStoreCard).ownerAvatar;
               const hasOwner = Boolean((s as DocumentStoreWithPreview).ownerName || ownerName);
               return (
                 <Fragment key={s.id}>
-                {showPinnedSections && idx === 0 && sectionHeader('已置顶', pinnedCount, true)}
+                {idx === 0 && (showPinnedSections
+                  ? sectionHeader('已置顶', pinnedCount, true, listTotals)
+                  : listTotals && sectionHeader('全部', null, false, listTotals))}
                 {showPinnedSections && idx === pinnedCount && sectionHeader('其他', currentList.length - pinnedCount, false)}
                 {/* motion.div layout：置顶/排序变化时 FLIP 位移动画，卡片肉眼可见地滑到新位置 */}
                 <motion.div
@@ -4911,7 +4898,7 @@ export function DocumentStorePage() {
                   className="h-full min-w-0"
                   transition={{ layout: { type: 'spring', stiffness: 360, damping: 34 } }}
                 >
-                <GlassCard animated interactive padding="none"
+                <GlassCard interactive padding="none"
                   className={`group kb-store-card flex flex-col h-full ${movedStoreId === s.id ? 'kb-card-flash' : ''}`}
                   onClick={() => {
                     // 团队共享的库:成员也能写(后端 CanWriteStore = owner OR IsTeamShared),
@@ -4922,20 +4909,20 @@ export function DocumentStorePage() {
                       navigate(`/library/${s.id}`);
                     }
                   }}>
-                  <div className="p-4 pb-2 flex-1 flex flex-col"
+                  <div className="flex flex-1 flex-col p-4"
                     onContextMenu={(e) => {
                       // 右键 = 与三点「更多」同源的完整操作菜单（Finder/Notion 惯例）
                       e.preventDefault();
                       setCardCtxMenu({ x: e.clientX, y: e.clientY, storeId: s.id });
                     }}>
-                    <div className="flex items-start gap-2.5 mb-2">
+                    <div className="flex items-start gap-2.5">
                       {/* 类别图标：按模板/标签反映知识库类别（验收→清单、周报→报纸、教程→学士帽…） */}
-                      <div className="w-10 h-10 rounded-[11px] flex items-center justify-center flex-shrink-0"
-                        style={{ background: `linear-gradient(135deg, ${c1}, ${c2})`, boxShadow: `0 4px 12px -4px ${c1}99` }}>
-                        <CatIcon size={18} style={{ color: '#fff' }} />
+                      <div className="w-9 h-9 rounded-[10px] flex items-center justify-center flex-shrink-0"
+                        style={{ background: `linear-gradient(135deg, ${c1}, ${c2})` }}>
+                        <CatIcon size={17} style={{ color: '#fff' }} />
                       </div>
                       <div className="min-w-0 flex-1">
-                        <h3 className="min-w-0 truncate text-[13px] font-semibold" style={{ color: 'var(--text-primary)' }}>
+                        <h3 className="m-0 min-w-0 truncate text-[14px] font-semibold" style={{ color: 'var(--text-primary)' }}>
                           {s.name}
                         </h3>
                         {/* 副标题：分类 · N 篇文章 · 体量（状态徽标移到右上角与置顶/更多同一排对齐） */}
@@ -4971,18 +4958,18 @@ export function DocumentStorePage() {
                           </span>
                         )}
                         <PeerSyncBadge store={s as DocumentStoreWithPreview} compact />
-                        <button
-                          className={`h-7 w-7 rounded-[8px] flex items-center justify-center cursor-pointer hover-bg-soft ${isPinned ? '' : hoverReveal}`}
-                          title={isPinned ? '取消置顶' : '置顶到最前'}
-                          aria-label={isPinned ? '取消置顶' : '置顶'}
-                          onClick={(e) => { e.stopPropagation(); handleTogglePin(s.id); }}
-                          style={{ color: isPinned ? 'rgba(234,179,8,0.98)' : 'var(--text-muted)' }}>
-                          <Pin size={13} style={{ fill: isPinned ? 'rgba(234,179,8,0.95)' : 'none' }} />
-                        </button>
+                        {/*
+                          悬停才出现的动作平时不占位。它们只是变透明时，状态图标被一块看不见的空当
+                          推离右边，标题也白白少了 56px。键盘走进来（focus-within）同样展开。
+                        */}
+                        <div className={isMobile || cardMenuOpen
+                          ? 'flex items-center'
+                          : 'flex w-0 items-center overflow-hidden focus-within:w-auto group-hover:w-auto'}>
+                        {!isPinned && pinButton}
                         {canManage && (
                           <div className="relative">
                             <button
-                              className={`h-7 w-7 rounded-[8px] flex items-center justify-center cursor-pointer hover-bg-soft ${cardMenuOpen ? '' : hoverReveal}`}
+                              className={`h-7 w-7 rounded-[8px] flex items-center justify-center cursor-pointer hover-bg-soft`}
                               title="更多操作（也可直接右键卡片）"
                               onClick={(e) => { e.stopPropagation(); setCardMenuAnchor(e.currentTarget); setOpenCardMenuId(cardMenuOpen ? null : s.id); }}
                               style={{ color: 'var(--text-muted)' }}>
@@ -5009,71 +4996,39 @@ export function DocumentStorePage() {
                             </AnchoredMenu>
                           </div>
                         )}
+                        </div>
+                        {isPinned && pinButton}
                       </div>
                     </div>
 
-                    {/* 描述（整卡宽，复刻设计稿图1） */}
                     {s.description && (
-                      <p className="text-[12px] mt-2 line-clamp-1" style={{ color: 'var(--text-secondary)' }}>
+                      <p className="mb-0 mt-3 line-clamp-1 text-[12px] text-token-secondary" title={s.description}>
                         {s.description}
                       </p>
                     )}
 
-                    {/* 最近文档预览列表 — 文章迷你目录（序号 + 标题 + 更多计数） */}
-                    <div className="flex-1 mt-2.5 min-h-[88px]">
-                      {(s.recentEntries?.length ?? 0) > 0 ? (
-                        <div className="surface-inset rounded-[9px] overflow-hidden">
-                          {s.recentEntries.slice(0, 3).map((entry, idx) => (
-                            <div key={entry.id}
-                              className={`flex items-center gap-2 px-2.5 py-1.5 transition-colors hover:bg-[var(--bg-card-hover)] ${idx === 0 ? '' : 'border-t border-token-subtle'}`}>
-                              <span className="text-[10px] w-3.5 text-center flex-shrink-0 tabular-nums" style={{ color: 'var(--text-muted)' }}>
-                                {idx + 1}
-                              </span>
-                              <FileText size={12} className="flex-shrink-0" style={{ color: 'rgba(59,130,246,0.6)' }} />
-                              <span className="min-w-0 text-[11.5px] truncate" style={{ color: 'var(--text-secondary)' }}>
-                                {entry.title}
-                              </span>
-                              {(entry.tags?.length ?? 0) > 0 && (
-                                <span className="hidden xl:flex items-center gap-1 flex-shrink-0">
-                                  {entry.tags!.slice(0, 2).map(t => (
-                                    <span key={t}
-                                      className="inline-flex items-center h-[15px] px-1.5 rounded-[4px] text-[9px] font-medium max-w-[68px] truncate"
-                                      style={{ background: 'rgba(59,130,246,0.1)', color: 'var(--accent-fg-blue)' }}>
-                                      {t}
-                                    </span>
-                                  ))}
-                                </span>
-                              )}
-                              <span className="flex-1" />
-                              <span className="text-[10px] flex-shrink-0 tabular-nums" style={{ color: 'var(--text-muted)' }}>
-                                <RelativeTime value={entry.updatedAt} refreshIntervalMs={0} />
-                              </span>
-                            </div>
-                          ))}
-                          {(s.recentEntries?.length ?? 0) >= 3 && s.documentCount > (s.recentEntries?.length ?? 0) && (
-                            <div className="flex items-center justify-center border-t border-token-subtle px-2.5 py-1.5 text-[10.5px] text-token-muted">
-                              + 还有 {s.documentCount - (s.recentEntries?.length ?? 0)} 篇
-                            </div>
-                          )}
-                        </div>
-                      ) : (
-                        <div className="surface-inset flex min-h-[88px] h-full items-center justify-center rounded-[9px] border-dashed">
-                          <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>知识库暂无内容</span>
-                        </div>
+                    {/*
+                      最近三篇直接列出来。此前它们住在卡片里的又一个带框表格里，还配着序号、文件图标、
+                      每行重复的标签和一行「还有 N 篇」——篇数副标题已经写着了。框套框之后，
+                      一张卡三分之一的高度花在边线和重复信息上。
+                    */}
+                    <ul className="m-0 mb-3 mt-3 flex list-none flex-col gap-1.5 p-0">
+                      {(s.recentEntries?.length ?? 0) > 0 ? s.recentEntries.slice(0, 3).map(entry => (
+                        <li key={entry.id} className="flex min-w-0 items-baseline gap-3 text-[13px]">
+                          <span className="min-w-0 flex-1 truncate text-token-secondary" title={entry.title}>{entry.title}</span>
+                          <span className="shrink-0 text-[11px] tabular-nums text-token-muted">
+                            <RelativeTime value={entry.updatedAt} refreshIntervalMs={0} />
+                          </span>
+                        </li>
+                      )) : (
+                        <li className="text-[13px] text-token-muted">还没有内容</li>
                       )}
-                    </div>
+                    </ul>
 
-                    <div className="flex items-center justify-between mt-2.5 border-t border-token-subtle pt-3">
-                      <div className="flex items-center gap-3.5 text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                        <span className="inline-flex items-center gap-1" title="文档数">
-                          <FileText size={11} /> {s.documentCount}
-                        </span>
-                        <span className="inline-flex items-center gap-1" title="浏览">
-                          <Eye size={11} /> {s.viewCount ?? 0}
-                        </span>
-                        <span className="inline-flex items-center gap-1" title="点赞">
-                          <Heart size={11} /> {s.likeCount ?? 0}
-                        </span>
+                    <div className="mt-auto flex items-center justify-between">
+                      <div className="flex items-center gap-3 text-[11px] tabular-nums text-token-muted">
+                        <span className="inline-flex items-center gap-1" title="浏览"><Eye size={12} /> {s.viewCount ?? 0}</span>
+                        <span className="inline-flex items-center gap-1" title="点赞"><Heart size={12} /> {s.likeCount ?? 0}</span>
                       </div>
                       {/* 右下角：相对修改时间 + 贡献者头像（两者都保留，不再二选一） */}
                       <div className="flex items-center gap-2">

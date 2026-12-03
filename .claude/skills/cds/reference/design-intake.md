@@ -34,6 +34,10 @@
 
 1. 从接入清单的 `frameworks` 查重。首发选一个稳定的框架编号，`expectedVersion` 填 `0`。后续沿用原编号，`expectedVersion` 填刚回读的 `latestVersion`。
 2. 准备 JSON 材料，包含 `tokens`、`components`、`rules` 或 `skeleton`。可附 `charter` 说明初衷、适用范围、维护人及示意稿编号和版本。材料来自稿件时，先按固定版号读取规范与素材。
+   `tokens.build` 说明这套框架对应的正式前端，脚手架和门禁 G-10 会读它，没写时按 CDS 前端处理：
+   - `web`（前端目录）、`shellFile`、`shared`、`lazyPlaceholders`、`omitAssets` 写进新稿的 `prototype.json`；
+   - `shellMarker` 是正式壳体在构建产物里的标记，`readySelector` 是首画面的就绪选择器；
+   - `starter` 是仓库内的起步页面目录，新稿的 `src/` 从它复制。
 3. 运行 `cdscli --workspace-credential framework publish <框架编号> --title <名称> --file <材料.json> --source-commit <提交> --expected-version <版本>`。提供仓库相对 `--source-path` 后，CDS 在已同步项目 Git 中能找到对应提交和目录时会核验材料。
 4. MCP 使用 `cds_design_framework_publish`，提交 `frameworkId`、`title`、`material`、`sourceCommit`、`expectedVersion` 和 `requestId`，可另附 `sourcePath`、`charter` 和 `note`。接口为 `POST /api/projects/:projectId/design/frameworks/publish`，额外传 `type: "framework.publish"`。
 5. 用 `cdscli --workspace-credential framework show <框架编号>` 或 `cds_design_read` 的 `framework` 固定版回读，核对项目、版本和来源提交。网络中断时复用同一请求编号和内容。版本冲突时回读最新框架再提交。

@@ -395,7 +395,7 @@ export default function GroupsPage() {
         icon={<FolderKanban size={16} />}
       />
 
-      <GlassCard animated glow className="flex-1 min-h-0 flex flex-col">
+      <GlassCard className="flex-1 min-h-0 flex flex-col">
         <div className="flex flex-wrap items-center gap-3">
           <div className="relative flex-1 min-w-[180px] max-w-xs">
             <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2" style={{ color: 'var(--text-muted)' }} />
@@ -406,7 +406,7 @@ export default function GroupsPage() {
                 setPage(1);
               }}
               className="h-8 w-full rounded-lg pl-8 pr-3 text-xs outline-none"
-              style={{ background: 'var(--bg-input)', border: '1px solid var(--border-default)', color: 'var(--text-primary)' }}
+              style={{ background: 'var(--bg-secondary)', border: '1px solid transparent', color: 'var(--text-primary)' }}
               placeholder="搜索群组名/群组ID/群主"
             />
           </div>
@@ -442,13 +442,10 @@ export default function GroupsPage() {
                 const heat = getHeatLevel(g.messageCount ?? 0, g.lastMessageAt);
                 return (
                   <GlassCard
-                    animated
                     key={g.groupId}
                     variant="default"
                     padding="sm"
                     interactive
-                    glow={hasWarning}
-                    accentHue={hasWarning ? 35 : undefined}
                     onClick={() => openDetail(g)}
                     className="flex flex-col"
                   >
@@ -1119,8 +1116,8 @@ export default function GroupsPage() {
               <textarea
                 className="w-full px-3 py-2 rounded-lg text-sm resize-none focus:outline-none focus:ring-2 focus:ring-[var(--accent-primary)]"
                 style={{
-                  background: 'var(--bg-input)',
-                  border: '1px solid var(--border-subtle)',
+                  background: 'var(--bg-secondary)',
+                  border: '1px solid transparent',
                   color: 'var(--text-primary)',
                   minHeight: 120,
                 }}

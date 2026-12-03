@@ -198,10 +198,10 @@ export function CcasQaTab({ meta: _meta }: Props) {
   const totalRefChars = referenceSelected.reduce((s, x) => s + x.approxChars, 0);
 
   return (
-    <div className="flex-1 min-h-0 flex flex-col rounded-lg border border-token-subtle bg-token-nested">
+    <div className="flex-1 min-h-0 flex flex-col">
       {/* 顶部状态栏 */}
-      <div className="shrink-0 px-4 py-2 border-b border-token-subtle flex items-center gap-2 text-[11px] text-token-secondary">
-        <Sparkles className="w-3.5 h-3.5 text-amber-300/70" />
+      <div className="shrink-0 py-2 flex items-center gap-2 text-[11px] text-token-secondary">
+        <Sparkles className="w-3.5 h-3.5 text-token-muted" />
         <span>智能客服（基于知识库的严格 RAG）</span>
         <span className="opacity-40">·</span>
         <span>{webSearch ? '联网检索：开（含模型公开知识）' : '联网检索：关（仅知识库）'}</span>
@@ -220,11 +220,11 @@ export function CcasQaTab({ meta: _meta }: Props) {
 
       {/* 已挂载知识库条目折叠面板 */}
       {referenceSelected.length > 0 && (
-        <div className="shrink-0 px-4 py-2 border-b border-token-subtle bg-amber-500/[0.04]">
+        <div className="shrink-0 py-2 bg-amber-500/[0.04]">
           <button
             type="button"
             onClick={() => setShowRefList((v) => !v)}
-            className="w-full flex items-center justify-between text-[11px] text-amber-200/85"
+            className="w-full flex items-center justify-between text-[11px] text-[color:var(--accent-fg-amber)]"
           >
             <span className="flex items-center gap-1.5">
               <BookOpen className="w-3.5 h-3.5" />
@@ -237,9 +237,9 @@ export function CcasQaTab({ meta: _meta }: Props) {
               {referenceSelected.map((s) => (
                 <div
                   key={referenceKey(s)}
-                  className="flex items-center gap-2 text-[11px] bg-amber-500/8 border border-amber-400/15 rounded px-2 py-1"
+                  className="flex items-center gap-2 text-[11px] bg-amber-500/8 rounded px-2 py-1"
                 >
-                  <span className="text-amber-200/85 flex-1 min-w-0 truncate">
+                  <span className="text-[color:var(--accent-fg-amber)] flex-1 min-w-0 truncate">
                     <span className="opacity-60">{s.storeName}</span>
                     <span className="opacity-40 mx-1">/</span>
                     {s.kind === 'store' ? `整库：${s.title}` : s.title}
@@ -278,8 +278,8 @@ export function CcasQaTab({ meta: _meta }: Props) {
       </div>
 
       {/* Composer */}
-      <div className="shrink-0 border-t border-token-subtle bg-token-nested px-4 py-3">
-        <div className="rounded-xl border border-token-subtle bg-token-nested focus-within:border-amber-400/50 transition">
+      <div className="clear-fab shrink-0 pt-3">
+        <div className="rounded-[14px] bg-token-nested">
           <textarea
             value={input}
             onChange={(e) => setInput(e.target.value)}
@@ -311,7 +311,7 @@ export function CcasQaTab({ meta: _meta }: Props) {
               disabled={isStreaming}
               className={`h-7 px-2 rounded-md border text-[11px] inline-flex items-center gap-1 transition disabled:opacity-50 ${
                 webSearch
-                  ? 'border-emerald-400/40 bg-emerald-500/15 text-emerald-200'
+                  ? 'border-emerald-400/40 bg-emerald-500/15 text-[color:var(--accent-fg-success)]'
                   : 'border-token-subtle bg-token-nested text-token-secondary hover-bg-soft'
               }`}
               title={
@@ -379,19 +379,19 @@ function Welcome({
 }) {
   return (
     <div className="flex-1 flex flex-col items-center justify-center text-center max-w-xl mx-auto px-4 py-8">
-      <div className="w-12 h-12 rounded-full bg-amber-500/10 border border-amber-400/25 flex items-center justify-center mb-4">
-        <Sparkles className="w-6 h-6 text-amber-300" />
+      <div className="w-12 h-12 rounded-full bg-amber-500/10 flex items-center justify-center mb-4">
+        <Sparkles className="w-6 h-6 text-[color:var(--accent-fg-amber)]" />
       </div>
       <h2 className="text-lg font-semibold text-token-primary mb-1.5">CCAS 智能客服</h2>
       <p className="text-sm text-token-secondary mb-1">
-        基于<span className="text-amber-300/85">米多内部知识库</span>的严格 RAG 问答。
+        基于<span className="text-[color:var(--accent-fg-amber)]">米多内部知识库</span>的严格 RAG 问答。
       </p>
       <p className="text-[12px] text-token-muted mb-6 leading-relaxed">
         默认只回答知识库覆盖到的内容；若想让 AI 在知识库不足时补充模型公开知识，请打开下方「联网」开关（不接入实时网页爬虫）。
       </p>
 
       {!hasReference && (
-        <div className="mb-5 w-full rounded-lg border border-amber-400/20 bg-amber-500/8 px-4 py-3 text-[12px] text-[color:var(--accent-fg-amber)]">
+        <div className="mb-5 w-full rounded-lg bg-amber-500/8 px-4 py-3 text-[12px] text-[color:var(--accent-fg-amber)]">
           <div className="flex items-center gap-2 mb-1.5">
             <BookOpen className="w-3.5 h-3.5" />
             <span className="font-medium">先挂载知识库</span>
@@ -411,7 +411,7 @@ function Welcome({
             key={p.label}
             type="button"
             onClick={() => onPick(p.q)}
-            className="text-left rounded-lg border border-token-subtle bg-token-nested hover-bg-soft hover-border-token transition px-3 py-2.5"
+            className="text-left rounded-[14px] bg-token-nested hover-bg-soft hover-border-token transition px-3 py-2.5"
           >
             <div className="text-[12px] text-token-primary">{p.label}</div>
             <div className="text-[10px] text-token-muted mt-0.5 truncate">{p.q}</div>
@@ -429,7 +429,7 @@ function MessageBubble({ msg }: { msg: ChatMessage }) {
       <div
         className={`max-w-[85%] rounded-2xl px-4 py-2.5 ${
           isUser
-            ? 'bg-amber-500/15 border border-amber-400/25 text-white/95'
+            ? 'bg-amber-500/15 text-white/95'
             : 'bg-token-nested border border-token-subtle text-token-primary'
         }`}
       >
@@ -438,7 +438,7 @@ function MessageBubble({ msg }: { msg: ChatMessage }) {
         ) : (
           <>
             {msg.errorMsg ? (
-              <div className="text-sm text-red-300/90 flex items-start gap-1.5">
+              <div className="text-sm text-[color:var(--accent-fg-danger)] flex items-start gap-1.5">
                 <AlertCircle className="w-3.5 h-3.5 mt-0.5 shrink-0" /> <span>{msg.errorMsg}</span>
               </div>
             ) : msg.content ? (
@@ -451,7 +451,7 @@ function MessageBubble({ msg }: { msg: ChatMessage }) {
             )}
 
             {msg.streaming && msg.content && (
-              <div className="mt-1 text-[10px] text-amber-300/70 inline-flex items-center gap-1">
+              <div className="mt-1 text-[10px] text-[color:var(--accent-fg-amber)] inline-flex items-center gap-1">
                 <Loader2 className="w-2.5 h-2.5 animate-spin" />
                 生成中…
               </div>
@@ -479,7 +479,7 @@ function MessageBubble({ msg }: { msg: ChatMessage }) {
                     {msg.model.platform ? ` · ${msg.model.platform}` : ''}
                   </span>
                 )}
-                {msg.webSearchOn && <span className="text-emerald-300/70">· 联网模式</span>}
+                {msg.webSearchOn && <span className="text-[color:var(--accent-fg-success)]">· 联网模式</span>}
               </div>
             )}
           </>

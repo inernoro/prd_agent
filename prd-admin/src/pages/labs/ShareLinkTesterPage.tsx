@@ -1,6 +1,5 @@
 import { useState } from 'react';
-import { Link2, ExternalLink, Search, AlertCircle, CheckCircle2, Copy, Check } from 'lucide-react';
-import { GlassCard } from '@/components/design/GlassCard';
+import { ExternalLink, Search, AlertCircle, CheckCircle2, Copy, Check } from 'lucide-react';
 import { Button } from '@/components/design/Button';
 import { Badge } from '@/components/design/Badge';
 import { PageHeader } from '@/components/design/PageHeader';
@@ -110,29 +109,24 @@ export default function ShareLinkTesterPage() {
   };
 
   const inputStyle: React.CSSProperties = {
-    background: 'var(--bg-sunken)',
+    background: 'var(--bg-secondary)',
     color: 'var(--text-primary)',
-    border: '1px solid var(--border-default)',
+    border: '1px solid transparent',
   };
 
   return (
-    <div className="flex flex-col gap-5 h-full min-h-0 p-6 overflow-y-auto">
+    <div className="flex h-full min-h-0 flex-col gap-6 overflow-y-auto">
       <PageHeader
         title="分享链接体检"
-        description={
-          <span className="flex items-center gap-2">
-            <Link2 size={14} />
-            粘贴任意 slug 看后端解析；对比 3 种 URL 形态的打开效果，验收 P1 URL 统一
-          </span>
-        }
+        description="粘贴分享链接最后一段，看它指向哪里、几种打开方式是否都正常"
       />
 
-      <GlassCard className="p-5">
+      <section>
         <div className="flex flex-col gap-3">
           <label className="text-sm font-medium" style={{ color: 'var(--text-secondary)' }}>
-            输入 slug（数字 seq 或字母 token，从已分享的 URL 中复制）
+            分享链接最后一段
           </label>
-          <div className="flex gap-2">
+          <div className="toolbar-actions flex gap-2">
             <input
               type="text"
               value={input}
@@ -144,20 +138,19 @@ export default function ShareLinkTesterPage() {
               className="flex-1 px-3 py-2 rounded-lg text-sm outline-none font-mono"
               style={inputStyle}
             />
-            <Button onClick={handleResolve} disabled={loading || !input.trim()}>
+            <Button size="sm" variant="primary" onClick={handleResolve} disabled={loading || !input.trim()}>
               <Search size={14} />
               {loading ? '解析中…' : '解析'}
             </Button>
           </div>
           <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
-            提示：在任何分享弹窗里复制链接后，把 `/s/` 后面的部分粘到这里。
-            两种形态都能识别 —— 纯数字按 Seq 反查，字母按 Token 反查。
+            例如 /s/47 就填 47，/s/Xa3kZpQ8mFvw 就填后面那串字母。
           </p>
         </div>
-      </GlassCard>
+      </section>
 
       {error && (
-        <GlassCard className="p-5" style={{ borderColor: 'rgba(239, 68, 68, 0.5)' }}>
+        <section>
           <div className="flex items-center gap-2">
             <AlertCircle size={18} style={{ color: '#ef4444' }} />
             <div>
@@ -169,12 +162,12 @@ export default function ShareLinkTesterPage() {
               </div>
             </div>
           </div>
-        </GlassCard>
+        </section>
       )}
 
       {result && (
         <>
-          <GlassCard className="p-5">
+          <section>
             <div className="flex items-center gap-2 mb-3">
               <CheckCircle2 size={18} style={{ color: '#22c55e' }} />
               <span className="text-sm font-medium" style={{ color: 'var(--text-primary)' }}>
@@ -204,7 +197,7 @@ export default function ShareLinkTesterPage() {
                 </span>
               </div>
             </div>
-          </GlassCard>
+          </section>
 
           <div>
             <h3 className="text-sm font-medium mb-3" style={{ color: 'var(--text-secondary)' }}>
@@ -214,15 +207,7 @@ export default function ShareLinkTesterPage() {
               {buildUrls(result).map((item) => {
                 const fullUrl = origin + item.path;
                 return (
-                  <GlassCard
-                    key={item.key}
-                    className="p-4"
-                    style={
-                      item.recommended
-                        ? { borderColor: 'rgba(34, 197, 94, 0.4)' }
-                        : undefined
-                    }
-                  >
+                  <div key={item.key} className="rounded-[14px] bg-token-nested p-4">
                     <div className="flex items-center justify-between gap-2 mb-2">
                       <div className="flex items-center gap-2">
                         <span className="text-sm font-medium" style={{ color: 'var(--text-primary)' }}>
@@ -259,25 +244,11 @@ export default function ShareLinkTesterPage() {
                     <p className="text-xs mt-2" style={{ color: 'var(--text-muted)' }}>
                       {item.note}
                     </p>
-                  </GlassCard>
+                  </div>
                 );
               })}
             </div>
           </div>
-
-          <GlassCard className="p-4" style={{ background: 'rgba(59, 130, 246, 0.08)' }}>
-            <div className="text-xs leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
-              <strong>P1 验收要点：</strong>
-              <ul className="mt-2 ml-4 list-disc space-y-1">
-                <li>"统一长链" 应当 100% 可打开，URL bar 始终保持 <code>/s/{'{token}'}</code> 形式（web_page 类型）；
-                  其它类型当前会跳转到旧路径（P1.next 待解决，见 <code>https://github.com/inernoro/prd_agent/blob/853023509128fb785541408fd88591db860ce9bf/doc/debt.platform.md「分享链接安全」</code>）</li>
-                <li>"超短链" 和 "统一长链" 都汇到同一个 ShortLink 索引，
-                  应当显示相同内容（互为别名）</li>
-                <li>"旧版前缀链" 仅 web_page / report / skill / document_store 有；
-                  workflow 历史就一直用 <code>/s/{'{token}'}</code> 不需要兼容旧路径</li>
-              </ul>
-            </div>
-          </GlassCard>
         </>
       )}
     </div>

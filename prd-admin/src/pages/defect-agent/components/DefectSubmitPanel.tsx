@@ -1,3 +1,4 @@
+import { useShallow } from 'zustand/react/shallow';
 import { useState, useRef, useCallback, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { GlassCard } from '@/components/design/GlassCard';
@@ -74,7 +75,7 @@ export function DefectSubmitPanel() {
     addDefectToList,
     updateDefectInList,
     loadStats,
-  } = useDefectStore();
+  } = useDefectStore(useShallow((s) => ({ templates: s.templates, users: s.users, projects: s.projects, setShowSubmitPanel: s.setShowSubmitPanel, addDefectToList: s.addDefectToList, updateDefectInList: s.updateDefectInList, loadStats: s.loadStats })));
 
   // 从 sessionStorage 读取上次选择
   const [selectedTemplateId, setSelectedTemplateId] = useState<string>(() => {
@@ -347,8 +348,6 @@ export function DefectSubmitPanel() {
       onClick={closeIfIdle}
     >
       <GlassCard
-        glow
-        animated
         variant="default"
         className={cn(
           'w-full flex flex-col',

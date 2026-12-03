@@ -287,7 +287,7 @@ export function AvatarEditDialog(props: {
               <div className="min-h-0 flex-1 overflow-y-auto pr-0.5" style={{ overscrollBehavior: 'contain' }}>
                 <div
                   className="relative mx-auto aspect-square w-full max-w-[500px] overflow-hidden rounded-[22px]"
-                  style={{ background: 'var(--nested-block-bg)', border: '1px solid var(--border-subtle)' }}
+                  style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}
                 >
                   <UserAvatar
                     src={stageUrl}
@@ -377,7 +377,7 @@ export function AvatarEditDialog(props: {
                 </label>
                 <div
                   className="flex min-h-14 items-center gap-2 rounded-[18px] px-2"
-                  style={{ background: 'var(--nested-block-bg)', border: '1px solid var(--border-subtle)' }}
+                  style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}
                 >
                   <button
                     type="button"

@@ -1,3 +1,4 @@
+import { useShallow } from 'zustand/react/shallow';
 import { useState } from 'react';
 import { Dialog } from '@/components/ui/Dialog';
 import { Button } from '@/components/design/Button';
@@ -15,7 +16,7 @@ interface GenerateDialogProps {
 }
 
 export function GenerateDialog({ open, onOpenChange, item, templates }: GenerateDialogProps) {
-  const { createCopywrite } = useTranscriptStore();
+  const { createCopywrite } = useTranscriptStore(useShallow((s) => ({ createCopywrite: s.createCopywrite })));
   const [selectedTemplateId, setSelectedTemplateId] = useState('');
   const [generating, setGenerating] = useState(false);
 

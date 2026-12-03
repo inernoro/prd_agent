@@ -232,7 +232,7 @@ export default function AskPanel({
             style={{
               flex: 1, resize: 'none', maxHeight: 120,
               padding: '9px 11px', borderRadius: 10,
-              border: '1px solid var(--border-subtle)', background: 'var(--bg-input)',
+              border: '1px solid transparent', background: 'var(--bg-secondary)',
               color: 'var(--text-primary)',
               // 16px 是 iOS 的临界值：小于它 Safari 会在聚焦时自动放大整个页面
               fontSize: 16,

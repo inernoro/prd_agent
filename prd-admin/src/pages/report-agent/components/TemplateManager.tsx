@@ -1,3 +1,4 @@
+import { useShallow } from 'zustand/react/shallow';
 import { useEffect, useMemo, useState } from 'react';
 import { Plus, Pencil, Trash2, ChevronUp, ChevronDown, FileBarChart, CheckSquare, ListChecks, Star, Users as UsersIcon, Shield, X } from 'lucide-react';
 import { GlassCard } from '@/components/design/GlassCard';
@@ -231,7 +232,7 @@ function getTemplateTeamIds(tpl: ReportTemplate): string[] {
 
 export function TemplateManager() {
   const isLight = useDataTheme() === 'light';
-  const { templates, teams, users, loadTemplates, loadUsers } = useReportAgentStore();
+  const { templates, teams, users, loadTemplates, loadUsers } = useReportAgentStore(useShallow((s) => ({ templates: s.templates, teams: s.teams, users: s.users, loadTemplates: s.loadTemplates, loadUsers: s.loadUsers })));
   const currentUserId = useAuthStore((s) => s.user?.userId);
 
   // 当前用户可管的团队（Leader / Deputy）
@@ -799,7 +800,7 @@ export function TemplateManager() {
                 {teamPickerOpen && (
                   <div
                     className="flex flex-wrap gap-1.5 p-2 rounded-xl"
-                    style={{ background: 'var(--bg-tertiary)', border: '1px solid var(--border-secondary)' }}
+                    style={{ background: 'var(--bg-tertiary)', border: '1px solid transparent' }}
                   >
                     {manageableTeams.length === 0 ? (
                       <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>无可选团队</span>
@@ -841,7 +842,7 @@ export function TemplateManager() {
                   className="p-3 rounded-xl flex flex-col gap-2.5"
                   style={{
                     background: 'var(--bg-tertiary)',
-                    border: '1px solid var(--border-secondary)',
+                    border: '1px solid transparent',
                   }}
                 >
                   <div className="flex items-center gap-2">

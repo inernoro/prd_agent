@@ -45,26 +45,7 @@ export function KpiCard({
   return (
     <GlassCard
       className="min-h-[100px] group"
-      glow
-      variant={accent === 'gold' ? 'gold' : 'default'}
-      accentHue={colors.hue}
-      animated={animated}
     >
-      {/* Gradient overlay for visual depth */}
-      <div
-        className="absolute inset-0 rounded-[16px] pointer-events-none opacity-60 transition-opacity duration-300 group-hover:opacity-100"
-        style={{ background: colors.gradient }}
-      />
-      {/* Left accent bar */}
-      {accent !== 'default' && (
-        <div
-          className="absolute left-0 top-3 bottom-3 w-[2px] rounded-full"
-          style={{
-            background: `linear-gradient(180deg, ${colors.text}, transparent)`,
-            opacity: 0.5,
-          }}
-        />
-      )}
       <div className="relative">
         <div className="flex items-start justify-between gap-2">
           <div className="flex items-center gap-1.5">

@@ -381,7 +381,7 @@ export default function GenerationSettingsDrawer({ open, onClose }: Props) {
         >
           <pre
             className="max-h-72 whitespace-pre-wrap break-words rounded-xl px-3 py-2.5 font-mono text-[12px] leading-relaxed text-token-secondary"
-            style={{ background: 'var(--bg-sunken)', border: '1px solid var(--border-subtle)', overflowY: 'auto' }}
+            style={{ background: 'var(--bg-secondary)', border: '1px solid transparent', overflowY: 'auto' }}
           >
             {settings.platformContract || '（后端没有返回平台契约）'}
           </pre>

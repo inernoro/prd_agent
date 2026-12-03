@@ -1,3 +1,4 @@
+import { useShallow } from 'zustand/react/shallow';
 import { useMemo, useState, useEffect, useCallback, useRef, type DragEvent, type ClipboardEvent } from 'react';
 import { createPortal } from 'react-dom';
 import * as DialogPrimitive from '@radix-ui/react-dialog';
@@ -137,7 +138,7 @@ export function DefectDetailPanel({ onClose }: DefectDetailPanelProps) {
     removeDefectFromList,
     loadDefects,
     loadStats,
-  } = useDefectStore();
+  } = useDefectStore(useShallow((s) => ({ defects: s.defects, selectedDefectId: s.selectedDefectId, setSelectedDefectId: s.setSelectedDefectId, updateDefectInList: s.updateDefectInList, removeDefectFromList: s.removeDefectFromList, loadDefects: s.loadDefects, loadStats: s.loadStats })));
   const userId = useAuthStore((s) => s.user?.userId);
   const { isMobile } = useBreakpoint();
 

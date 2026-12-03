@@ -122,14 +122,14 @@ describe('WebPagesPage SiteCard', () => {
     expect(html).not.toContain('aria-label="转存到知识库"');
   });
 
-  it('卡片恢复原信息层高度，不追加微调与版本常驻按钮', () => {
+  it('卡片不追加微调与版本常驻按钮，信息层直接坐在页面上不套框', () => {
     const html = renderSiteCard();
 
     expect(html).not.toContain('data-site-version-actions');
     expect(html).not.toContain('帮我修改');
     expect(html).not.toContain('版本记录');
-    expect(html).toContain('height:140px');
-    expect(html).toContain('padding:10px 11px 11px');
+    expect(html).not.toContain('bg-site-card');
+    expect(html).not.toMatch(/border:\s*1px solid var\(--border-subtle\)[^"]*"[^>]*data-site-card/);
   });
 
   it('修改只出现在原更多菜单，点击调用原面板回调且遵守编辑权限', () => {
@@ -277,8 +277,6 @@ describe('WebPagesPage SiteCard', () => {
     expect(html).toContain('查看状态：已分享');
     expect(html).not.toContain('帮我修改');
     expect(html).not.toContain('版本记录');
-    expect(html).toContain('height:92px');
-    expect(html).toContain('padding:8px 9px 9px');
   });
 
   it('中卡和大卡在触屏上提供常驻更多设置入口', () => {
@@ -317,9 +315,12 @@ describe('WebPagesPage SiteCard', () => {
 
     // 半径必须处处一致：`.site-card-fresh::before` 的光环走 border-radius:inherit，
     // 根节点与内框不同半径时，那圈光环也会错开。
-    const radii = [...html.split('data-site-card-thumbnail')[0].matchAll(/border-radius:\s*([0-9]+)px/g)].map((m) => m[1]);
-    expect(radii.length).toBeGreaterThanOrEqual(2);
-    expect(new Set(radii).size).toBe(1);
+    const radii = [...html.split('</div>')[0].matchAll(/border-radius:\s*([0-9]+)px/g)].map((m) => m[1]);
+    const thumb = /<div data-site-card-thumbnail[^>]*>/.exec(html)?.[0] ?? '';
+    expect(thumb).toContain(`border-radius:${radii[0]}px`);
+    // 选中只由缩略图自己的那一圈表达
+    expect(thumb).toContain('data-active="true"');
+    expect(html.match(/data-active="true"/g)).toHaveLength(1);
   });
 
   it('大卡的成果数据不把体积当 KPI', () => {

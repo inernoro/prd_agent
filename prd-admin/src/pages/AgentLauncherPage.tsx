@@ -1,3 +1,4 @@
+import { useShallow } from 'zustand/react/shallow';
 import { useEntrySkinStore } from '@/stores/entrySkinStore';
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import {
@@ -472,7 +473,7 @@ export default function AgentLauncherPage() {
   const [downloadDialogOpen, setDownloadDialogOpen] = useState(false);
   const searchRef = useRef<HTMLInputElement>(null);
 
-  const { items, itemsLoading, loadItems } = useToolboxStore();
+  const { items, itemsLoading, loadItems } = useToolboxStore(useShallow((s) => ({ items: s.items, itemsLoading: s.itemsLoading, loadItems: s.loadItems })));
   const isMobile = useIsMobile();
   const user = useAuthStore((s) => s.user);
   const permissions = useAuthStore((s) => s.permissions ?? []);

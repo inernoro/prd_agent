@@ -670,8 +670,8 @@ public sealed class DailyTipsController : ControllerBase
                     Steps = new List<DailyTipTourStep>
                     {
                         new() { Selector = $":is({libraryTab}, {mobileToolbar})", Title = "第 1 步：打开资产库", Body = "资产库集中存放你的 HTML、ZIP 站点、Markdown、PDF 和视频。电脑上如果正在看「分享」，先点「资产库」回到网页列表。", NavigateTo = "/web-pages" },
-                        new() { Selector = $":is([data-tour-id=webpages-team-switcher], {mobileToolbar})", Title = "第 2 步：确认当前空间", Body = "个人空间存放自己的网页，团队空间供成员协作。电脑上可从顶部空间菜单或左栏切换，手机上可在搜索栏下方确认当前空间。" },
-                        new() { Selector = LibraryTarget("[data-tour-id=webpages-toolbar]", mobileToolbar), Title = "第 3 步：查找网页", Body = "按标题、描述或标签搜索。只想看已公开或未公开的网页时，电脑上点「显示」，手机上点「筛选」。" },
+                        new() { Selector = $":is([data-tour-id=webpages-team-switcher], {mobileToolbar})", Title = "第 2 步：确认当前空间", Body = "个人空间存放自己的网页，团队空间供成员协作。电脑上从左栏顶部切换，手机上可在搜索栏下方确认当前空间。" },
+                        new() { Selector = LibraryTarget("[data-tour-id=webpages-toolbar]", mobileToolbar), Title = "第 3 步：查找网页", Body = "按标题、描述或标签搜索。只想看已公开或未公开的网页时，电脑上在左栏选，手机上点「筛选」。" },
                         new() { Selector = LibraryTarget("[data-tour-id=webpages-upload-primary]", "[data-tour-id=webpages-mobile-upload]"), Title = "第 4 步：上传网页", Body = "在资产库点「上传网页」，选择文件并填写标题。也可上传整个 ZIP 站点。上传和生成需要个人空间或团队编辑权限。" },
                         new() { Selector = LibraryTarget("[data-tour-id=webpages-group-pills]", "[data-tour-id=webpages-mobile-filter]"), Title = "第 5 步：整理网页", Body = "电脑可按时间、文件夹、分组或来源组织，具体选项取决于当前空间。在左栏选择个人文件夹或团队分组。手机从「筛选」调整分组。" },
                         new() { Selector = LibraryTarget("[data-tour-id=webpages-display-popover]", "[data-tour-id=webpages-mobile-filter]"), Title = "第 6 步：排序和切换视图", Body = "电脑上点「显示」可设置排序和卡片尺寸，旁边可切换网格和列表。手机上点「筛选」，在面板内调整排序和显示方式。" },
@@ -1011,7 +1011,7 @@ public sealed class DailyTipsController : ControllerBase
                         new() { Selector = TargetOr(":is([data-tour-id=library-sort], [data-tour-id=library-mobile-filter])", "[data-tour-id=library-tabs]"), Title = "第 5 步：排序", Body = "按最近更新 / 创建时间 / 名称 / 文章数切换列表顺序。" },
                         new() { Selector = TargetOr("[data-tour-id=document-store-create]", "[data-tour-id=library-tabs]"), Title = "第 6 步：新建知识库", Body = "点「新建知识库」取个名字，这就是你的第一个库。" },
                         new() { Selector = TargetOr("[data-tour-id=document-store-create]", "[data-tour-id=library-tabs]"), Title = "第 7 步：进库后点右下角「+」新增", Body = "点卡片「打开」进入空间，右下角有一颗悬浮「+」，点开是一列新增菜单：写文章、录音转笔记（支持现场录音）、新建文件夹；上传文件、解析短视频、从网页托管导入收在「上传与导入」分组里，点分组展开、再点收起；也支持直接拖文件进页面上传。" },
-                        new() { Selector = TargetOr("[data-tour-id=document-store-create]", "[data-tour-id=library-tabs]"), Title = "第 8 步：发布到智识殿堂", Body = "空间里点「发布」，勾选公开后就能被全平台搜到、收藏、点赞。看完点「完成」" },
+                        new() { Selector = TargetOr("[data-tour-id=document-store-create]", "[data-tour-id=library-tabs]"), Title = "第 8 步：发布到智识殿堂", Body = "进库后点左上角库名旁边的「更多」，选「发布到智识殿堂」，就能被全平台搜到、收藏、点赞。看完点「完成」" },
                     },
                 }),
 
@@ -1033,7 +1033,7 @@ public sealed class DailyTipsController : ControllerBase
                     // 这样即使用户当前正在某个知识库详情里开讲，也能落到同步页签而不卡在找不到锚点（Bugbot: detail fallback）。
                     Steps = new List<DailyTipTourStep>
                     {
-                        new() { Selector = "[data-tour-id=sync-toolbar]", Title = "第 1 步：进入旧版同步配对管理", Body = "这里保留本环境两个库之间的同步配对管理。跨环境同步请优先使用知识库列表右上角「发送到」，由「设置 → 系统互联」配置对端节点。", NavigateTo = "/document-store?tab=sync" },
+                        new() { Selector = "[data-tour-id=sync-toolbar]", Title = "第 1 步：进入旧版同步配对管理", Body = "这里保留本环境两个库之间的同步配对管理。跨环境同步请优先使用知识库列表右上角「更多」里的「批量同步」，由「设置 → 系统互联」配置对端节点。", NavigateTo = "/document-store?tab=sync" },
                         new() { Selector = "[data-tour-id=sync-toolbar]", Title = "第 2 步：查看已有配对", Body = "可在此查看已建立的本地配对，运行同步、调整方向或撤销。" },
                         new() { Selector = "[data-tour-id=sync-toolbar]", Title = "第 3 步：同步工具栏", Body = "这里有本地库配对入口和刷新按钮，下面列出你所有的同步配对。" },
                         new() { Selector = "[data-tour-id=sync-start-link]", Title = "第 4 步：建立本地配对", Body = "本环境两个库可直接选 A、B 建立配对，还能选方向：双向 / 只推 / 只拉。" },

@@ -196,7 +196,7 @@ if (zipped > 4 * 1024 * 1024 * 0.95) reject('G-09', `压缩后约 ${(zipped / 10
 /* G-10 应用框架（硬性条件）。使用手写页面、抄录令牌或登记框架规则例外会导致交付偏差。
  * 程序判定「应用了框架」：
  *   1 原型由正式前端构建（prototype-build.mjs 写的构建指纹，带基线提交）；
- *   2 原型里有框架的正式壳体（FW-CDS-UI：AppShell 的 cds-main）；
+ *   2 原型里有框架的正式壳体（框架令牌 build.shellMarker；没写时 FW-CDS-UI 用 AppShell 的 cds-main）；
  *   3 spec/rules.md 里的每条框架规则都有通过的自检项，框架规则不能登记为例外。 */
 if (d?.framework) {
   const proto = typeof d.prototype === 'string' ? d.prototype : 'dist/index.html';
@@ -205,7 +205,8 @@ if (d?.framework) {
   let fingerprint; try { fingerprint = meta && JSON.parse(meta[1].replace(/&#39;/g, "'")); } catch { /* 解析不了就当没有 */ }
   if (fingerprint?.builder !== 'cds-design/prototype-build' || !/^[0-9a-f]{40}$/.test(fingerprint?.baseline ?? ''))
     reject('G-10', `原型不是由正式前端构建的（${proto} 没有构建指纹）。用 scripts/design/prototype-build.mjs 在正式代码上构建，不要手写 HTML、不要自己抄令牌`);
-  const shellMarker = { 'FW-CDS-UI': 'cds-main' }[d.framework];
+  let frameworkBuild; try { frameworkBuild = JSON.parse(read('spec/tokens.json')).build; } catch { /* 框架没带令牌 */ }
+  const shellMarker = typeof frameworkBuild?.shellMarker === 'string' ? frameworkBuild.shellMarker : { 'FW-CDS-UI': 'cds-main' }[d.framework];
   if (shellMarker && !html.includes(shellMarker)) reject('G-10', `原型里没有 ${d.framework} 的正式壳体（${shellMarker}）：要演示的页面挂在正式的 AppShell 里`);
   /* 框架规则编号：标题（### R-01 …）或表格行（| R-01 | …），两种写法都认 */
   const ruleIdsOfFramework = [...new Set([...(files.includes('spec/rules.md') ? read('spec/rules.md') : '').matchAll(/^(?:#{2,4}\s*|\|\s*)(R-\d{2})\b/gm)].map(m => m[1]))];

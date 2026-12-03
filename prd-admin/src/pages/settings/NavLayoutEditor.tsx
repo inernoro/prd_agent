@@ -404,7 +404,7 @@ export function NavLayoutEditor({
         className="h-full min-h-0 flex flex-col gap-4 overflow-x-hidden overflow-y-auto"
         data-tour-id="nav-order-editor"
       >
-        <GlassCard animated glow accentHue={210} className="shrink-0 flex flex-col gap-2">
+        <GlassCard className="shrink-0 flex flex-col gap-2">
           <div className="flex items-center justify-between gap-3">
             <div className="flex items-center gap-2 shrink-0">
               {titleNode ?? (
@@ -466,7 +466,7 @@ export function NavLayoutEditor({
           </div>
         </GlassCard>
 
-        <GlassCard animated glow accentHue={180} className="flex-1 min-h-0 flex flex-col gap-2">
+        <GlassCard className="flex-1 min-h-0 flex flex-col gap-2">
           <div className="flex items-center justify-between">
             <div className="text-[12px] font-semibold text-token-primary">
               可添加

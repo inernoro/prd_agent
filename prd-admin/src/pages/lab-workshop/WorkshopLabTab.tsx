@@ -478,7 +478,7 @@ export default function WorkshopLabTab() {
         {/* 左侧：测试区 */}
         <div className="flex flex-col gap-3">
           {/* 模拟画布 - 两阶段选择 */}
-          <GlassCard glow animated>
+          <GlassCard>
             <div className="flex items-center justify-between text-[11px] mb-2" style={{ color: 'var(--text-muted)' }}>
               <span>模拟画布（点击图片预选 → 点击文本框确认）</span>
               {pendingChipKeys.size > 0 && (
@@ -540,7 +540,7 @@ export default function WorkshopLabTab() {
           </GlassCard>
 
           {/* 主输入框 */}
-          <GlassCard glow animated>
+          <GlassCard>
             <div className="text-[11px] mb-2" style={{ color: 'var(--text-muted)' }}>
               主输入框（点击文本框确认灰色 chip → 变蓝）
             </div>
@@ -572,7 +572,7 @@ export default function WorkshopLabTab() {
           </GlassCard>
 
           {/* 窄容器测试 */}
-          <GlassCard animated>
+          <GlassCard>
             <div className="flex items-center gap-2 text-[11px] mb-2" style={{ color: 'var(--text-muted)' }}>
               <span>窄容器测试</span>
               <input
@@ -604,7 +604,7 @@ export default function WorkshopLabTab() {
           </GlassCard>
 
           {/* 测试用例 */}
-          <GlassCard animated>
+          <GlassCard>
             <div className="text-[11px] mb-2" style={{ color: 'var(--text-muted)' }}>
               边界测试用例（直接插入蓝色 chip）
             </div>
@@ -618,7 +618,7 @@ export default function WorkshopLabTab() {
           </GlassCard>
 
           {/* 两阶段测试用例 */}
-          <GlassCard animated>
+          <GlassCard>
             <div className="text-[11px] mb-2" style={{ color: 'var(--text-muted)' }}>
               两阶段测试（灰色 pending → 点击文本框 → 蓝色确认）
             </div>
@@ -641,7 +641,7 @@ export default function WorkshopLabTab() {
         {/* 右侧：输出面板 */}
         <div className="flex flex-col gap-3">
           {/* 当前文本 */}
-          <GlassCard animated>
+          <GlassCard>
             <div className="text-[11px] mb-2" style={{ color: 'var(--text-muted)' }}>
               当前文本（实时）
             </div>
@@ -654,7 +654,7 @@ export default function WorkshopLabTab() {
           </GlassCard>
 
           {/* 输出日志 */}
-          <GlassCard animated className="flex-1 min-h-0 flex flex-col">
+          <GlassCard className="flex-1 min-h-0 flex flex-col">
             <div className="flex items-center justify-between text-[11px] mb-2" style={{ color: 'var(--text-muted)' }}>
               <span>输出日志</span>
               <Button variant="ghost" size="xs" onClick={() => setOutputs([])}>清空</Button>
@@ -691,7 +691,7 @@ export default function WorkshopLabTab() {
       </div>
 
       {/* 验收清单 + 自动测试 */}
-      <GlassCard glow animated>
+      <GlassCard>
         <div className="flex items-center justify-between mb-3">
           <div className="text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>
             验收检查清单

@@ -117,9 +117,18 @@
 
 /* ── .surface-inset — 嵌套面板（card 内的二级分区，无 blur） ── */
 .surface-inset {
-  background: var(--bg-card, rgba(255, 255, 255, 0.03));
-  border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.08));
-  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.12);
+  background: var(--nested-block-bg);
+  border: 1px solid transparent;
+}
+
+/* 用原子类拼出来的小块同理：有浅底就不再描边。虚线框（拖放、占位）是另一种意思，保留。 */
+.bg-token-nested:where(.border-token-subtle:not(.border-dashed)) {
+  border-color: transparent;
+}
+
+[data-surface-tone] .surface-row.border-token-nested:not(.border-dashed) {
+  border-color: transparent;
+  background-color: var(--nested-block-bg);
 }
 
 /*
@@ -367,7 +376,7 @@
   border: 1px solid var(--border-secondary);
 }
 
-/* Alternate views share the same selected surface across themes. */
+/* 分段控件：一条浅底槽，选中的那段浮起来。只靠底色与一层轻投影区分，不给每段描边。 */
 .surface-choice-group {
   display: inline-flex;
   align-items: center;
@@ -384,7 +393,7 @@
   transition: background-color 120ms ease, color 120ms ease;
 }
 
-.surface-choice:hover:not(:disabled, [aria-pressed='true']) {
+.surface-choice:hover:not(:disabled, [aria-pressed='true'], [aria-selected='true']) {
   background: var(--bg-card-hover);
   color: var(--text-primary);
 }
@@ -393,10 +402,48 @@
   cursor: pointer;
 }
 
-.surface-choice[aria-pressed='true'] {
+.surface-choice:is([aria-pressed='true'], [aria-selected='true']) {
   background: var(--panel-solid);
   color: var(--text-primary);
-  box-shadow: inset 0 0 0 1px var(--border-default);
+  box-shadow: var(--shadow-card-active);
+}
+
+/* 段的尺寸只在这里定一次；页面不再各自写高度与字号。 */
+.surface-segment {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 28px;
+  min-width: 40px;
+  padding: 0 12px;
+  border-radius: 7px;
+  font-size: 13px;
+}
+
+.surface-segment[data-icon-only] {
+  min-width: 32px;
+  padding: 0 8px;
+}
+
+.surface-choice-group[data-dense] {
+  padding: 2px;
+}
+
+.surface-choice-group[data-dense] > .surface-segment {
+  gap: 4px;
+  height: 24px;
+  min-width: 32px;
+  padding: 0 8px;
+  font-size: 12px;
+}
+
+.surface-segment-badge {
+  color: var(--text-muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 500;
 }
 
 .surface-choice:focus-visible {
@@ -415,14 +462,208 @@
   }
 }
 
-.surface-search-field {
-  border: 1px solid var(--border-default);
+/* 网页缩略图：内容自己就是卡片，外面不再套一层框和底；一道内嵌细线只为了让白底网页在浅色主题下有边。 */
+.site-thumb {
+  position: relative;
+  overflow: hidden;
+  border-radius: 12px;
+  background: var(--bg-well);
+}
+
+.site-thumb::after {
+  position: absolute;
+  z-index: 25;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 1px var(--border-subtle);
+  content: '';
+  pointer-events: none;
+  transition: box-shadow 120ms ease;
+}
+
+.group:hover > * > .site-thumb::after {
+  box-shadow: inset 0 0 0 1px var(--border-hover);
+}
+
+.site-thumb[data-active]::after {
+  box-shadow: inset 0 0 0 3px var(--accent-primary);
+}
+
+/* 侧栏导航：行本身不描边、栏也不画底色和竖线，和正文是同一个面；选中只用一块中性底色。 */
+.side-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.side-nav-item {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  height: 32px;
+  padding: 0 10px;
   border-radius: var(--radius-control);
+  color: var(--text-secondary);
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.side-nav-item:hover:not(:disabled) {
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+}
+
+.side-nav-item:is([aria-pressed='true'], [data-active='true']) {
+  background: var(--bg-tertiary);
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.side-nav-item:focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: -2px;
+}
+
+.side-nav-item > svg {
+  flex-shrink: 0;
+  opacity: 0.75;
+}
+
+.side-nav-count {
+  margin-left: auto;
+  color: var(--text-muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 400;
+}
+
+.side-nav-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 26px;
+  padding: 0 10px;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+/* 最左侧的全局导航：和页面里的侧栏同一套选中色，只是图标在上、短名在下。 */
+.rail-item {
+  display: flex;
+  flex-shrink: 0;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  width: 56px;
+  height: 52px;
+  border-radius: 12px;
+  color: var(--text-secondary);
+  font-size: 11px;
+  line-height: 14px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.rail-item:hover {
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+}
+
+.rail-item[aria-current='page'] {
+  background: var(--bg-tertiary);
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.rail-item:focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: -2px;
+}
+
+.rail-item-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 22px;
+}
+
+/* 列表行：一行一条，细线分隔，不给每一行套框。 */
+.list-row {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  width: 100%;
+  min-height: 60px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  box-shadow: inset 0 -1px 0 var(--border-faint);
+  text-align: left;
+  transition: background-color 120ms ease;
+}
+
+button.list-row {
+  cursor: pointer;
+}
+
+button.list-row:hover,
+.list-row[data-active='true'] {
   background: var(--bg-secondary);
 }
 
-.surface-search-field:hover {
-  border-color: var(--border-hover);
+button.list-row:focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: -2px;
+}
+
+/* 页头里的查找框、下拉与小按钮：只用一块浅底表示「可以点」，不描边。
+   和分段控件同一块底色、同一个圆角，一行看过去是一套东西。描边只在聚焦时出现。 */
+.surface-search-field,
+.toolbar-fill.toolbar-fill {
+  border: 1px solid transparent;
+  border-radius: var(--radius-control);
+  background: var(--bg-secondary);
+  box-shadow: none;
+}
+
+.surface-search-field:hover,
+.toolbar-fill.toolbar-fill:hover {
+  background: var(--bg-tertiary);
+}
+
+.toolbar-fill option {
+  background: var(--panel-solid);
+  color: var(--text-primary);
+}
+
+/* 页头右侧的按钮与查找框、分段控件等高；次要按钮同样只用底色。 */
+@media (min-width: 768px) {
+  :is(.surface-nav-actions, .toolbar-actions) .map-btn:is(.map-btn-size-sm, .map-btn-size-xs) {
+    height: 34px;
+    border-radius: var(--radius-control);
+    font-size: 13px;
+  }
+
+  :is(.surface-nav-actions, .toolbar-actions) .map-btn-secondary {
+    border-color: transparent;
+    background: var(--bg-secondary);
+    box-shadow: none;
+  }
+
+  :is(.surface-nav-actions, .toolbar-actions) .map-btn-secondary:hover:not(:disabled) {
+    background: var(--bg-tertiary);
+  }
+}
+
+.toolbar-fill.toolbar-fill:is(input, select):focus-visible {
+  border-color: var(--border-focus);
+  box-shadow: 0 0 0 2px var(--selection-bg);
+  outline: none;
 }
 
 .surface-search-field:focus-within {
@@ -459,6 +700,7 @@
 }
 
 .surface-nav-bar[data-variant="plain"] {
+  min-height: 40px;
   padding: 0;
   overflow: visible;
   background: transparent;
@@ -477,23 +719,11 @@
   flex-wrap: wrap;
 }
 
-.surface-nav-tabs {
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  max-width: 100%;
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-
-.surface-nav-tabs.surface-choice-group {
-  gap: 2px;
-  min-width: 0;
-}
-
-.surface-nav-tabs::-webkit-scrollbar {
-  display: none;
+/* 1100 左右的屏：段内边距收一点，页签和右侧动作才能留在同一行 */
+@media (min-width: 768px) and (max-width: 1180px) {
+  .surface-nav-tabs > .surface-segment {
+    padding: 0 9px;
+  }
 }
 
 /* 单行不换行 + 溢出横向滚动（隐藏滚动条）。用于窄弹窗里成排的 chips / 记录信息行，
@@ -591,70 +821,6 @@
   .surface-nav-actions::-webkit-scrollbar {
     display: none;
   }
-
-  .surface-nav-button {
-    height: 28px;
-    padding: 0 9px;
-    gap: 5px;
-    font-size: 12px;
-  }
-
-  .surface-nav-indicator {
-    height: 28px;
-  }
-}
-
-.surface-nav-indicator {
-  position: absolute;
-  height: 28px;
-  border-radius: 9px;
-  pointer-events: none;
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.22) 0%, rgba(255, 255, 255, 0.14) 100%);
-  border: 1px solid rgba(255, 255, 255, 0.18);
-  box-shadow:
-    0 2px 8px -1px rgba(0, 0, 0, 0.30),
-    0 1px 2px rgba(0, 0, 0, 0.20),
-    inset 0 0 0 1px rgba(255, 255, 255, 0.10),
-    inset 0 1px 0 rgba(255, 255, 255, 0.20);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
-  transition: opacity 0.2s ease-out;
-}
-
-.surface-nav-indicator[data-ready="true"] {
-  transition:
-    left 0.4s cubic-bezier(0.34, 1.56, 0.64, 1),
-    width 0.4s cubic-bezier(0.34, 1.56, 0.64, 1),
-    opacity 0.2s ease-out;
-}
-
-.surface-nav-button {
-  position: relative;
-  z-index: 1;
-  height: 28px;
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  flex-shrink: 0;
-  padding: 0 12px;
-  border: 0;
-  border-radius: 9px;
-  background: transparent;
-  color: var(--text-muted);
-  font-size: 12px;
-  font-weight: 600;
-  white-space: nowrap;
-  transition: color 160ms ease, background 160ms ease;
-}
-
-/* 非激活项鼠标悬浮：底色提示 + 文字提亮（更明显的 hover 反馈，惠及所有 TabBar 调用方） */
-.surface-nav-button:not([data-active="true"]):hover {
-  color: var(--text-primary);
-  background: var(--bg-card-hover, rgba(255, 255, 255, 0.06));
-}
-
-.surface-nav-button[data-active="true"] {
-  color: var(--text-primary);
 }
 
 .surface-nav-title {
@@ -692,12 +858,6 @@
   border-color: transparent;
 }
 
-[data-theme="light"] .surface-nav-indicator {
-  background: var(--bg-card);
-  border: 1px solid var(--border-subtle);
-  box-shadow: var(--shadow-card-sm);
-}
-
 /* 2026-07-08 去历史补偿：旧版用 -20px 负边距对冲旧外壳 20px 内边距并
    自刷整幅不透明底——外壳改 16/12 后负边距反超出视口顶 8px，且私有底
    盖住应用背景与其他页面色调不一致。现直接坐在外壳上，不再自带底色。 */
@@ -713,71 +873,6 @@
 
 .toolbox-filter-content {
   gap: 12px;
-}
-
-.toolbox-segmented {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  max-width: 100%;
-  padding: 0;
-  border-radius: 0;
-  background: transparent;
-  border: 0;
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-
-.toolbox-segmented::-webkit-scrollbar {
-  display: none;
-}
-
-.toolbox-segmented-button {
-  height: 28px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  flex-shrink: 0;
-  padding: 0 12px;
-  border-radius: 9px;
-  border: 1px solid transparent;
-  background: transparent;
-  color: var(--text-muted);
-  font-size: 12px;
-  font-weight: 600;
-  white-space: nowrap;
-  transition:
-    background 160ms ease,
-    border-color 160ms ease,
-    color 160ms ease;
-}
-
-.toolbox-segmented-compact .toolbox-segmented-button {
-  height: 28px;
-  padding: 0 12px;
-  font-size: 12px;
-}
-
-.toolbox-segmented-button:hover {
-  color: var(--text-secondary);
-}
-
-.toolbox-segmented-button[data-active="true"] {
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.19) 0%, rgba(255, 255, 255, 0.10) 100%);
-  border-color: rgba(255, 255, 255, 0.26);
-  color: var(--text-primary);
-  box-shadow:
-    0 2px 8px -1px rgba(0, 0, 0, 0.24),
-    0 10px 28px -22px rgba(255, 255, 255, 0.42),
-    inset 0 1px 0 rgba(255, 255, 255, 0.24);
-}
-
-.toolbox-segmented-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  color: inherit;
 }
 
 .toolbox-search-cluster {
@@ -798,45 +893,6 @@
   color: var(--text-muted);
   font-size: 12px;
   font-weight: 600;
-}
-
-.toolbox-display-switch {
-  display: inline-flex;
-  align-items: center;
-  flex-shrink: 0;
-  gap: 2px;
-  padding: 2px;
-  border: 1px solid var(--border-subtle);
-  border-radius: 9px;
-  background: var(--nested-block-bg);
-}
-
-.toolbox-display-option {
-  height: 24px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 5px;
-  padding: 0 8px;
-  border: 1px solid transparent;
-  border-radius: 6px;
-  color: var(--text-muted);
-  font-size: 11px;
-  font-weight: 600;
-  white-space: nowrap;
-  transition: background 150ms ease, border-color 150ms ease, color 150ms ease;
-}
-
-.toolbox-display-option:hover {
-  color: var(--text-secondary);
-  background: var(--bg-card-hover);
-}
-
-.toolbox-display-option[data-active="true"] {
-  color: var(--text-primary);
-  background: var(--bg-card);
-  border-color: var(--border-focus);
-  box-shadow: var(--shadow-card-sm);
 }
 
 .toolbox-card-grid {
@@ -925,17 +981,6 @@
 
   .toolbox-search-cluster {
     justify-content: space-between;
-  }
-}
-
-@media (max-width: 1120px) {
-  .toolbox-display-option span {
-    display: none;
-  }
-
-  .toolbox-display-option {
-    width: 26px;
-    padding: 0;
   }
 }
 
@@ -3483,3 +3528,8 @@
   box-shadow: none;
 }
 [data-theme="light"] .skill-glyph .ink [stroke] { stroke-width: 2.2; }
+
+/* 贴底的输入区和提交栏：右下角有常驻的通知按钮，给它让出位置，别盖住发送和提交。 */
+@media (min-width: 768px) {
+  .clear-fab { padding-right: 68px; }
+}

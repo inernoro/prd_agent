@@ -85,7 +85,13 @@ if (tailwindV3) {
 } else {
   const entry = path.join(web, 'node_modules', '@tailwindcss', 'vite', 'dist', 'index.mjs');
   if (!existsSync(entry)) fail(`${web} 既没有 tailwind.config.js，也没有 @tailwindcss/vite，无法按正式前端处理样式`);
-  tailwindV4 = [(await import(pathToFileURL(entry).href)).default()];
+  /* v4 只扫描正式前端目录，稿件在外面：稿件里新写的类要登记成来源，否则不报错也不生成，布局会静默塌掉 */
+  const sources = `
+@source ${JSON.stringify(posix(path.join(draft, 'src')) + '/**/*.{ts,tsx}')};
+`;
+  tailwindV4 = [{ name: 'cds-design-tailwind-source', enforce: 'pre',
+    transform: (code, id) => id.split('?')[0].endsWith('.css') && /@import\s+['"]tailwindcss['"]/.test(code) ? code + sources : undefined,
+  }, (await import(pathToFileURL(entry).href)).default()];
 }
 const lazyPlaceholders = new Set((config.lazyPlaceholders ?? []).map(file => posix(path.join(web, file))));
 const omitAssets = (config.omitAssets ?? []).map(dir => posix(path.join(web, dir)));

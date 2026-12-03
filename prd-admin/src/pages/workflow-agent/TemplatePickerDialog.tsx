@@ -86,8 +86,8 @@ interface TemplatePickerDialogProps {
 }
 
 const fieldInputStyle: React.CSSProperties = {
-  background: 'var(--bg-input)',
-  border: '1px solid var(--border-subtle)',
+  background: 'var(--bg-secondary)',
+  border: '1px solid transparent',
   color: 'var(--text-primary)',
   outline: 'none',
 };
@@ -230,7 +230,6 @@ function TemplateGallery({ onSelect }: { onSelect: (tpl: WorkflowTemplate) => vo
         <GlassCard
           key={tpl.id}
           interactive
-          animated
           padding="none"
           onClick={() => onSelect(tpl)}
           className="group"

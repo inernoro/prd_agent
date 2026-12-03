@@ -198,7 +198,7 @@ export function UserNavOverview({ titleNode, defaultNavOrder, defaultNavHidden, 
 
   return (
     <div className="h-full min-h-0 flex flex-col gap-4 overflow-x-hidden overflow-y-auto" data-tour-id="user-nav-overview">
-      <GlassCard animated glow accentHue={210} className="shrink-0 flex flex-col gap-2">
+      <GlassCard className="shrink-0 flex flex-col gap-2">
         <div className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-2 shrink-0">
             {titleNode ?? <div className="text-[12px] font-semibold text-token-primary">全部用户的导航</div>}
@@ -240,7 +240,7 @@ export function UserNavOverview({ titleNode, defaultNavOrder, defaultNavHidden, 
             自定义过的人（左侧主色竖条）
           </span>
           <span className="inline-flex items-center gap-1.5">
-            <span className="inline-block h-3 w-3 rounded-sm" style={{ background: 'var(--nested-block-bg)', border: '1px solid var(--nested-block-border)' }} />
+            <span className="inline-block h-3 w-3 rounded-sm" style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }} />
             沿用默认（灰）
           </span>
         </div>
@@ -257,7 +257,7 @@ export function UserNavOverview({ titleNode, defaultNavOrder, defaultNavHidden, 
         />
       </GlassCard>
 
-      <GlassCard animated glow accentHue={180} className="flex-1 min-h-0 flex flex-col gap-2">
+      <GlassCard className="flex-1 min-h-0 flex flex-col gap-2">
         <div className="flex flex-wrap items-center gap-2">
           <div className="text-[12px] font-semibold text-token-primary">每个人的导航</div>
           <label className="surface-inset ml-auto flex items-center gap-1.5 rounded-[8px] px-2 py-1">

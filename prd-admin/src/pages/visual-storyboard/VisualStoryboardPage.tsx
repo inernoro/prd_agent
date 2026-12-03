@@ -1,8 +1,8 @@
+import { SegmentPills } from '@/components/design/SegmentPills';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Clapperboard, Film, Maximize2, Play, RefreshCw, Sparkles, Wand2, X } from 'lucide-react';
+import { Clapperboard, Film, Maximize2, Play, RefreshCw, Wand2, X } from 'lucide-react';
 import { PageHeader } from '@/components/design/PageHeader';
-import { GlassCard } from '@/components/design/GlassCard';
 import { Button } from '@/components/design/Button';
 import { MapSpinner } from '@/components/ui/VideoLoader';
 import { toast } from '@/lib/toast';
@@ -437,64 +437,28 @@ export default function VisualStoryboardPage() {
         description="一句话或一篇文章，先长成一组电影分镜的关键帧画面，逐镜精修后即可让它动起来"
       />
 
-      {/* 输入区：零摩擦 */}
-      <GlassCard animated glow>
-        <div className="flex items-center gap-2 mb-3">
-          <Clapperboard size={16} style={{ color: 'var(--text-secondary)' }} />
-          <div className="text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>
-            创作意图
-          </div>
-          <button
-            type="button"
-            onClick={fillExample}
-            disabled={busy}
-            className="ml-auto inline-flex items-center gap-1 text-xs rounded-full px-2.5 h-6 transition-colors"
-            style={{ border: '1px solid var(--border-subtle)', color: 'var(--text-secondary)' }}
-          >
-            <Sparkles size={12} />
-            试试示例
-          </button>
-        </div>
-
+      <section>
         <textarea
           value={brief}
           onChange={(e) => setBrief(e.target.value)}
           disabled={busy}
-          className="w-full min-h-[96px] rounded-[16px] px-4 py-3 text-sm outline-none resize-y"
-          style={{ background: 'rgba(255,255,255,0.03)', border: '1px solid var(--border-subtle)', color: 'var(--text-primary)' }}
+          aria-label="创作意图"
+          className="toolbar-fill min-h-[104px] w-full resize-y px-4 py-3 text-[14px] leading-6 text-token-primary"
           placeholder="描述你想要的视频画面，或直接粘贴一篇文章 / PRD —— AI 会把它拆成一组镜头"
         />
 
-        <div className="mt-3 flex flex-wrap items-center gap-3">
+        <div className="toolbar-actions mt-3 flex flex-wrap items-center gap-2">
           <input
             value={style}
             onChange={(e) => setStyle(e.target.value)}
             disabled={busy}
-            className="flex-1 min-w-[200px] rounded-[14px] px-3 h-10 text-sm outline-none"
-            style={{ background: 'rgba(255,255,255,0.03)', border: '1px solid var(--border-subtle)', color: 'var(--text-primary)' }}
+            aria-label="统一视觉风格"
+            className="toolbar-fill h-[34px] min-w-[200px] flex-1 px-3 text-[13px] text-token-primary"
             placeholder="统一视觉风格（可选，留空让 AI 自定，如：赛博朋克霓虹 / 水彩绘本 / 纪录片写实）"
           />
-          <div className="flex items-center gap-1 p-1 rounded-[12px]" style={{ border: '1px solid var(--border-subtle)' }}>
-            {ASPECTS.map((a) => {
-              const active = a.key === aspect;
-              return (
-                <button
-                  key={a.key}
-                  type="button"
-                  onClick={() => setAspect(a.key)}
-                  disabled={busy}
-                  className="px-2.5 h-8 rounded-[9px] text-xs font-semibold transition-all"
-                  style={{
-                    background: active ? 'var(--gold-gradient, rgba(99,102,241,0.85))' : 'transparent',
-                    color: active ? '#fff' : 'var(--text-secondary)',
-                  }}
-                >
-                  {a.label}
-                </button>
-              );
-            })}
-          </div>
-          <Button variant="primary" onClick={handleGenerate} disabled={busy || !brief.trim() || !activeModel}>
+          <SegmentPills ariaLabel="画幅" options={ASPECTS.map((a) => ({ value: a.key, label: a.label }))} value={aspect} onChange={setAspect} />
+          <Button size="sm" onClick={fillExample} disabled={busy}>试试示例</Button>
+          <Button size="sm" variant="primary" onClick={handleGenerate} disabled={busy || !brief.trim() || !activeModel}>
             {phase === 'scripting' ? <MapSpinner size={16} /> : <Wand2 size={16} />}
             {phase === 'scripting' ? '正在拆分镜…' : phase === 'rendering' ? '生成关键帧中…' : '生成分镜'}
           </Button>
@@ -524,7 +488,7 @@ export default function VisualStoryboardPage() {
                   style={{
                     background: 'transparent',
                     color: 'var(--text-secondary)',
-                    border: '1px solid var(--border, rgba(255,255,255,0.14))',
+                    border: '1px solid transparent',
                   }}
                 >
                   {modelOptions.map((o) => (
@@ -539,14 +503,13 @@ export default function VisualStoryboardPage() {
             </>
           )}
         </div>
-      </GlassCard>
+      </section>
 
       {/* 分镜台 */}
-      <GlassCard animated glow className="flex-1 min-h-0 overflow-hidden">
+      <section className="min-h-0 flex-1">
         <div className="h-full min-h-0 flex flex-col">
           <div className="flex items-center gap-2 shrink-0">
-            <Film size={16} style={{ color: 'var(--text-secondary)' }} />
-            <div className="text-sm font-semibold truncate" style={{ color: 'var(--text-primary)' }}>
+            <div className="truncate text-[15px] font-semibold text-token-primary">
               {title || '分镜画面'}
             </div>
             {scenes.length > 0 ? (
@@ -559,17 +522,12 @@ export default function VisualStoryboardPage() {
           <div className="mt-3 flex-1 min-h-0 overflow-auto pr-1" style={{ overscrollBehavior: 'contain' }}>
             {scenes.length === 0 && phase === 'idle' ? (
               <div className="h-full min-h-[260px] flex flex-col items-center justify-center text-center gap-3">
-                <div
-                  className="w-14 h-14 rounded-2xl flex items-center justify-center"
-                  style={{ background: 'rgba(255,255,255,0.04)', border: '1px solid var(--border-subtle)' }}
-                >
-                  <Clapperboard size={26} style={{ color: 'var(--text-secondary)' }} />
-                </div>
+                <Clapperboard size={28} className="text-token-muted" />
                 <div className="text-sm" style={{ color: 'var(--text-secondary)' }}>
                   还没有分镜
                 </div>
                 <div className="text-xs max-w-[360px]" style={{ color: 'var(--text-muted)' }}>
-                  在上方写下想法或粘贴一篇文章，点「生成分镜」。AI 会把它拆成一组镜头，每个镜头先长出一张关键帧画面。
+                  在上方写下想法或粘贴一篇文章，点「生成分镜」。AI 会拆成一组镜头，每个镜头先出一张关键帧。
                 </div>
               </div>
             ) : (
@@ -593,8 +551,7 @@ export default function VisualStoryboardPage() {
                   return (
                     <div
                       key={skeleton ? `sk-${i}` : `sc-${s.index}`}
-                      className="rounded-[18px] overflow-hidden flex flex-col transition-all duration-300"
-                      style={{ border: '1px solid var(--border-subtle)', background: 'rgba(255,255,255,0.02)' }}
+                      className="flex flex-col overflow-hidden rounded-[14px] bg-token-nested"
                     >
                       {/* 画面区 */}
                       <div
@@ -796,7 +753,7 @@ export default function VisualStoryboardPage() {
             )}
           </div>
         </div>
-      </GlassCard>
+      </section>
 
       {preview.open ? createPortal(
         <div

@@ -1,3 +1,4 @@
+import { useShallow } from 'zustand/react/shallow';
 import { useEffect, useRef, useState } from 'react';
 import { Activity, FolderPlus, Plus, Search, Settings, UserPlus, Users, X } from 'lucide-react';
 import { useTeamStore } from '@/stores/teamStore';
@@ -61,7 +62,7 @@ export function TeamScopeBar({
    *  调用方已通过外部 tab 控制作用域时（如 DocumentStorePage 顶部 tab），传 true 避免重复入口。 */
   hideScopeToggle?: boolean;
 }) {
-  const { teams, loadTeams, setScope } = useTeamStore();
+  const { teams, loadTeams, setScope } = useTeamStore(useShallow((s) => ({ teams: s.teams, loadTeams: s.loadTeams, setScope: s.setScope })));
   const { isMobile } = useBreakpoint();
   const [managerOpen, setManagerOpen] = useState(false);
   const [panel, setPanel] = useState<Panel>(null);

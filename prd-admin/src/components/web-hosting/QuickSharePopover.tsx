@@ -233,7 +233,7 @@ export function QuickSharePopover({
                 readOnly
                 onFocus={(e) => e.currentTarget.select()}
                 className="h-8 min-w-0 flex-1 rounded-[8px] px-2 font-mono text-[11px] outline-none"
-                style={{ background: 'var(--bg-input)', border: '1px solid var(--border-subtle)', color: 'var(--text-primary)' }}
+                style={{ background: 'var(--bg-secondary)', border: '1px solid transparent', color: 'var(--text-primary)' }}
               />
               <button
                 type="button"

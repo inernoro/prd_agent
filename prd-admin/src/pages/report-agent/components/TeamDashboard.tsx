@@ -1,3 +1,4 @@
+import { useShallow } from 'zustand/react/shallow';
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import {
@@ -95,7 +96,7 @@ function getMemberPriority(status?: string): number {
 type ViewMode = 'report_list' | 'ai_summary' | 'issues';
 
 export function TeamDashboard() {
-  const { teams, teamsLoaded, loadTeams } = useReportAgentStore();
+  const { teams, teamsLoaded, loadTeams } = useReportAgentStore(useShallow((s) => ({ teams: s.teams, teamsLoaded: s.teamsLoaded, loadTeams: s.loadTeams })));
   const userId = useAuthStore((s) => s.user?.userId);
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();

@@ -17,12 +17,6 @@
     "darkRgbaBg": 0,
     "lightFg": 1
   },
-  "/components/agent-shell/AgentFullscreenLayout.tsx": {
-    "whiteAlpha": 0,
-    "darkHex": 2,
-    "darkRgbaBg": 0,
-    "lightFg": 0
-  },
   "/components/ai-news/AiNewsTimeline.tsx": {
     "whiteAlpha": 2,
     "darkHex": 0,
@@ -84,7 +78,7 @@
     "lightFg": 0
   },
   "/components/design/GlassCard.tsx": {
-    "whiteAlpha": 10,
+    "whiteAlpha": 5,
     "darkHex": 0,
     "darkRgbaBg": 0,
     "lightFg": 0
@@ -100,12 +94,6 @@
     "darkHex": 0,
     "darkRgbaBg": 0,
     "lightFg": 4
-  },
-  "/components/design/PageHeader.tsx": {
-    "whiteAlpha": 2,
-    "darkHex": 0,
-    "darkRgbaBg": 0,
-    "lightFg": 1
   },
   "/components/design/SegmentedTabs.tsx": {
     "whiteAlpha": 1,
@@ -347,12 +335,6 @@
     "darkRgbaBg": 0,
     "lightFg": 0
   },
-  "/components/RichComposer/ImageChipNode.tsx": {
-    "whiteAlpha": 1,
-    "darkHex": 0,
-    "darkRgbaBg": 0,
-    "lightFg": 1
-  },
   "/components/RichComposer/ImageMentionPlugin.tsx": {
     "whiteAlpha": 0,
     "darkHex": 1,
@@ -415,7 +397,7 @@
   },
   "/components/streaming/AiPreviewModal.tsx": {
     "whiteAlpha": 0,
-    "darkHex": 1,
+    "darkHex": 0,
     "darkRgbaBg": 1,
     "lightFg": 1
   },
@@ -518,7 +500,7 @@
   "/components/visual-agent/ImageQuickEditInput.tsx": {
     "whiteAlpha": 3,
     "darkHex": 0,
-    "darkRgbaBg": 2,
+    "darkRgbaBg": 0,
     "lightFg": 2
   },
   "/components/visual-agent/MaskPaintCanvas.tsx": {
@@ -569,12 +551,6 @@
     "darkRgbaBg": 1,
     "lightFg": 4
   },
-  "/components/web-hosting/SitePreviewModal.tsx": {
-    "whiteAlpha": 0,
-    "darkHex": 5,
-    "darkRgbaBg": 0,
-    "lightFg": 0
-  },
   "/components/web-hosting/SiteViewersDrawer.tsx": {
     "whiteAlpha": 0,
     "darkHex": 0,
@@ -618,7 +594,7 @@
     "lightFg": 8
   },
   "/lib/glassStyles.ts": {
-    "whiteAlpha": 19,
+    "whiteAlpha": 17,
     "darkHex": 0,
     "darkRgbaBg": 11,
     "lightFg": 0
@@ -648,10 +624,10 @@
     "lightFg": 0
   },
   "/pages/ai-chat/AdvancedVisualAgentTab.tsx": {
-    "whiteAlpha": 69,
-    "darkHex": 2,
+    "whiteAlpha": 51,
+    "darkHex": 0,
     "darkRgbaBg": 9,
-    "lightFg": 47
+    "lightFg": 34
   },
   "/pages/ai-chat/components/ChatMessageItem.tsx": {
     "whiteAlpha": 1,
@@ -744,10 +720,10 @@
     "lightFg": 1
   },
   "/pages/arena/ArenaPage.tsx": {
-    "whiteAlpha": 39,
-    "darkHex": 2,
-    "darkRgbaBg": 12,
-    "lightFg": 9
+    "whiteAlpha": 0,
+    "darkHex": 0,
+    "darkRgbaBg": 1,
+    "lightFg": 3
   },
   "/pages/AssetsManagePage.tsx": {
     "whiteAlpha": 0,
@@ -764,7 +740,7 @@
   "/pages/authz/PermissionMatrix.tsx": {
     "whiteAlpha": 2,
     "darkHex": 0,
-    "darkRgbaBg": 2,
+    "darkRgbaBg": 0,
     "lightFg": 0
   },
   "/pages/authz/PermissionPopover.tsx": {
@@ -787,19 +763,19 @@
   },
   "/pages/ccas-agent/CcasAgentPage.tsx": {
     "whiteAlpha": 0,
-    "darkHex": 1,
+    "darkHex": 0,
     "darkRgbaBg": 1,
     "lightFg": 0
   },
   "/pages/ccas-agent/CcasFlowTab.tsx": {
     "whiteAlpha": 1,
-    "darkHex": 2,
+    "darkHex": 1,
     "darkRgbaBg": 0,
     "lightFg": 0
   },
   "/pages/ccas-agent/CcasKnowledgePickerDrawer.tsx": {
     "whiteAlpha": 0,
-    "darkHex": 1,
+    "darkHex": 0,
     "darkRgbaBg": 1,
     "lightFg": 0
   },
@@ -816,10 +792,10 @@
     "lightFg": 0
   },
   "/pages/cds-agent/CdsAgentPage.tsx": {
-    "whiteAlpha": 178,
-    "darkHex": 5,
-    "darkRgbaBg": 97,
-    "lightFg": 52
+    "whiteAlpha": 0,
+    "darkHex": 2,
+    "darkRgbaBg": 0,
+    "lightFg": 0
   },
   "/pages/changelog/changelog-dynamic.css": {
     "whiteAlpha": 1,
@@ -832,12 +808,6 @@
     "darkHex": 0,
     "darkRgbaBg": 0,
     "lightFg": 2
-  },
-  "/pages/channel-trace-agent/ImportPasswordModal.tsx": {
-    "whiteAlpha": 0,
-    "darkHex": 1,
-    "darkRgbaBg": 0,
-    "lightFg": 0
   },
   "/pages/channels/ChannelsPage.tsx": {
     "whiteAlpha": 0,
@@ -878,8 +848,8 @@
   "/pages/DataTransferPage.tsx": {
     "whiteAlpha": 1,
     "darkHex": 0,
-    "darkRgbaBg": 4,
-    "lightFg": 11
+    "darkRgbaBg": 3,
+    "lightFg": 9
   },
   "/pages/defect-agent/components/DefectCard.tsx": {
     "whiteAlpha": 0,
@@ -948,10 +918,10 @@
     "lightFg": 56
   },
   "/pages/document-store/DocumentStorePage.tsx": {
-    "whiteAlpha": 4,
+    "whiteAlpha": 1,
     "darkHex": 4,
     "darkRgbaBg": 2,
-    "lightFg": 7
+    "lightFg": 6
   },
   "/pages/document-store/GalaxyStandalonePage.tsx": {
     "whiteAlpha": 0,
@@ -1073,36 +1043,6 @@
     "darkRgbaBg": 0,
     "lightFg": 1
   },
-  "/pages/ExecutiveDashboardPage.tsx": {
-    "whiteAlpha": 1,
-    "darkHex": 0,
-    "darkRgbaBg": 0,
-    "lightFg": 3
-  },
-  "/pages/front-end-agent/front-end-agent.css": {
-    "whiteAlpha": 6,
-    "darkHex": 0,
-    "darkRgbaBg": 3,
-    "lightFg": 5
-  },
-  "/pages/front-end-agent/FrontEndAgentPage.tsx": {
-    "whiteAlpha": 0,
-    "darkHex": 2,
-    "darkRgbaBg": 0,
-    "lightFg": 0
-  },
-  "/pages/front-end-agent/FrontEndPdaGuide.tsx": {
-    "whiteAlpha": 0,
-    "darkHex": 1,
-    "darkRgbaBg": 0,
-    "lightFg": 0
-  },
-  "/pages/front-end-agent/FrontEndProjectTable.tsx": {
-    "whiteAlpha": 0,
-    "darkHex": 1,
-    "darkRgbaBg": 0,
-    "lightFg": 0
-  },
   "/pages/GroupsPage.tsx": {
     "whiteAlpha": 1,
     "darkHex": 0,
@@ -1121,6 +1061,12 @@
     "darkRgbaBg": 2,
     "lightFg": 0
   },
+  "/pages/home/film/filmPalette.ts": {
+    "whiteAlpha": 6,
+    "darkHex": 13,
+    "darkRgbaBg": 0,
+    "lightFg": 0
+  },
   "/pages/home/LandingPage.tsx": {
     "whiteAlpha": 0,
     "darkHex": 2,
@@ -1131,12 +1077,6 @@
     "whiteAlpha": 11,
     "darkHex": 6,
     "darkRgbaBg": 0,
-    "lightFg": 0
-  },
-  "/pages/home/sections/HeroSection.tsx": {
-    "whiteAlpha": 5,
-    "darkHex": 0,
-    "darkRgbaBg": 1,
     "lightFg": 0
   },
   "/pages/home/sections/StatsStrip.tsx": {
@@ -1187,12 +1127,6 @@
     "darkRgbaBg": 0,
     "lightFg": 1
   },
-  "/pages/learning-center/LearningCenterPage.tsx": {
-    "whiteAlpha": 0,
-    "darkHex": 2,
-    "darkRgbaBg": 0,
-    "lightFg": 0
-  },
   "/pages/library/ClayButton.tsx": {
     "whiteAlpha": 0,
     "darkHex": 3,
@@ -1201,7 +1135,7 @@
   },
   "/pages/library/LibraryDocReader.tsx": {
     "whiteAlpha": 0,
-    "darkHex": 45,
+    "darkHex": 41,
     "darkRgbaBg": 0,
     "lightFg": 7
   },
@@ -1245,7 +1179,7 @@
     "whiteAlpha": 1,
     "darkHex": 0,
     "darkRgbaBg": 0,
-    "lightFg": 4
+    "lightFg": 3
   },
   "/pages/marketplace/skillOpenApi/statusBadge.tsx": {
     "whiteAlpha": 0,
@@ -1308,7 +1242,7 @@
     "lightFg": 0
   },
   "/pages/pa-agent/paAgent.css": {
-    "whiteAlpha": 14,
+    "whiteAlpha": 13,
     "darkHex": 8,
     "darkRgbaBg": 1,
     "lightFg": 10
@@ -1475,12 +1409,6 @@
     "darkRgbaBg": 0,
     "lightFg": 1
   },
-  "/pages/pm-agent/PmAgentPage.tsx": {
-    "whiteAlpha": 0,
-    "darkHex": 0,
-    "darkRgbaBg": 0,
-    "lightFg": 1
-  },
   "/pages/pm-agent/PmAssistantPanel.tsx": {
     "whiteAlpha": 0,
     "darkHex": 1,
@@ -1560,12 +1488,6 @@
     "lightFg": 22
   },
   "/pages/pr-review/PrRawContentModal.tsx": {
-    "whiteAlpha": 0,
-    "darkHex": 1,
-    "darkRgbaBg": 0,
-    "lightFg": 0
-  },
-  "/pages/pr-review/PrReviewPage.tsx": {
     "whiteAlpha": 0,
     "darkHex": 1,
     "darkRgbaBg": 0,
@@ -1749,7 +1671,7 @@
     "whiteAlpha": 0,
     "darkHex": 0,
     "darkRgbaBg": 0,
-    "lightFg": 4
+    "lightFg": 3
   },
   "/pages/product-agent/TapdPropertyPanel.tsx": {
     "whiteAlpha": 0,
@@ -1771,7 +1693,7 @@
   },
   "/pages/product-agent/VersionWorkflowTab.tsx": {
     "whiteAlpha": 0,
-    "darkHex": 4,
+    "darkHex": 2,
     "darkRgbaBg": 0,
     "lightFg": 0
   },
@@ -1880,7 +1802,7 @@
   "/pages/report-agent/components/ReportMainView.tsx": {
     "whiteAlpha": 2,
     "darkHex": 0,
-    "darkRgbaBg": 5,
+    "darkRgbaBg": 3,
     "lightFg": 4
   },
   "/pages/report-agent/components/ReportTableSectionView.tsx": {
@@ -2010,14 +1932,14 @@
     "lightFg": 1
   },
   "/pages/ShareViewPage.tsx": {
-    "whiteAlpha": 17,
-    "darkHex": 4,
-    "darkRgbaBg": 5,
-    "lightFg": 20
+    "whiteAlpha": 6,
+    "darkHex": 2,
+    "darkRgbaBg": 4,
+    "lightFg": 10
   },
   "/pages/shitu-agent/ShituHelpDrawer.tsx": {
     "whiteAlpha": 0,
-    "darkHex": 1,
+    "darkHex": 0,
     "darkRgbaBg": 1,
     "lightFg": 0
   },
@@ -2031,7 +1953,7 @@
     "whiteAlpha": 0,
     "darkHex": 0,
     "darkRgbaBg": 0,
-    "lightFg": 3
+    "lightFg": 2
   },
   "/pages/ShortLinkRouter.tsx": {
     "whiteAlpha": 2,
@@ -2073,12 +1995,6 @@
     "whiteAlpha": 0,
     "darkHex": 0,
     "darkRgbaBg": 0,
-    "lightFg": 1
-  },
-  "/pages/task-tree/taskTree.css": {
-    "whiteAlpha": 4,
-    "darkHex": 4,
-    "darkRgbaBg": 1,
     "lightFg": 1
   },
   "/pages/task-tree/TaskTreePage.tsx": {
@@ -2137,14 +2053,14 @@
   },
   "/pages/video-agent/videoConsole.css": {
     "whiteAlpha": 0,
-    "darkHex": 23,
+    "darkHex": 21,
     "darkRgbaBg": 9,
-    "lightFg": 47
+    "lightFg": 43
   },
   "/pages/video-agent/VideoGenDirectPanel.tsx": {
     "whiteAlpha": 1,
-    "darkHex": 4,
-    "darkRgbaBg": 1,
+    "darkHex": 1,
+    "darkRgbaBg": 0,
     "lightFg": 3
   },
   "/pages/video-agent/VideoStoryboardEditor.tsx": {
@@ -2160,13 +2076,13 @@
     "lightFg": 8
   },
   "/pages/visual-agent/MobileVisualAgentEditor.tsx": {
-    "whiteAlpha": 40,
-    "darkHex": 2,
+    "whiteAlpha": 37,
+    "darkHex": 1,
     "darkRgbaBg": 2,
-    "lightFg": 23
+    "lightFg": 19
   },
   "/pages/visual-agent/VisualAgentFullscreenPage.tsx": {
-    "whiteAlpha": 2,
+    "whiteAlpha": 0,
     "darkHex": 1,
     "darkRgbaBg": 0,
     "lightFg": 0
@@ -2184,22 +2100,22 @@
     "lightFg": 1
   },
   "/pages/visual-storyboard/VisualStoryboardPage.tsx": {
-    "whiteAlpha": 14,
+    "whiteAlpha": 9,
     "darkHex": 1,
     "darkRgbaBg": 6,
-    "lightFg": 9
+    "lightFg": 8
   },
   "/pages/WebPagesPage.tsx": {
     "whiteAlpha": 1,
     "darkHex": 0,
     "darkRgbaBg": 3,
-    "lightFg": 12
+    "lightFg": 11
   },
   "/pages/weekly-poster/PosterDesignerPage.tsx": {
-    "whiteAlpha": 97,
-    "darkHex": 16,
-    "darkRgbaBg": 16,
-    "lightFg": 8
+    "whiteAlpha": 68,
+    "darkHex": 13,
+    "darkRgbaBg": 15,
+    "lightFg": 5
   },
   "/pages/weekly-poster/WeeklyPosterEditorPage.tsx": {
     "whiteAlpha": 0,
@@ -2208,10 +2124,10 @@
     "lightFg": 5
   },
   "/pages/weekly-poster/WeeklyPosterWizardPage.tsx": {
-    "whiteAlpha": 7,
-    "darkHex": 2,
-    "darkRgbaBg": 4,
-    "lightFg": 6
+    "whiteAlpha": 3,
+    "darkHex": 1,
+    "darkRgbaBg": 3,
+    "lightFg": 2
   },
   "/pages/workflow-agent/ArtifactPreviewModal.tsx": {
     "whiteAlpha": 1,
@@ -2292,7 +2208,7 @@
     "lightFg": 0
   },
   "/styles/legacy.css": {
-    "whiteAlpha": 15,
+    "whiteAlpha": 13,
     "darkHex": 2,
     "darkRgbaBg": 2,
     "lightFg": 2
@@ -2310,15 +2226,9 @@
     "lightFg": 0
   },
   "/styles/surface.css": {
-    "whiteAlpha": 69,
+    "whiteAlpha": 42,
     "darkHex": 2,
-    "darkRgbaBg": 24,
-    "lightFg": 16
-  },
-  "/pages/home/film/filmPalette.ts": {
-    "whiteAlpha": 6,
-    "darkHex": 13,
-    "darkRgbaBg": 0,
-    "lightFg": 0
+    "darkRgbaBg": 21,
+    "lightFg": 7
   }
 }

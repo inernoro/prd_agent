@@ -49,11 +49,11 @@ export function ImportPasswordModal({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="surface-tone-dark w-full max-w-sm rounded-xl border border-token-subtle bg-[#0f1014] flex flex-col"
+        className="surface-tone-dark w-full max-w-sm rounded-xl border border-token-subtle bg-[var(--panel-solid)] flex flex-col"
       >
-        <div className="shrink-0 flex items-center justify-between px-5 py-3.5 border-b border-token-subtle">
+        <div className="shrink-0 flex items-center justify-between px-5 py-3.5">
           <div className="text-sm font-medium text-token-primary inline-flex items-center gap-1.5">
-            <Lock className="w-4 h-4 text-emerald-400" />
+            <Lock className="w-4 h-4 text-token-muted" />
             {title}
           </div>
           <button onClick={onClose} className="p-1 rounded text-token-muted hover-text-primary">
@@ -78,14 +78,14 @@ export function ImportPasswordModal({
           />
           {error && <div className="text-xs text-rose-400">{error}</div>}
         </div>
-        <div className="shrink-0 flex justify-end gap-2 px-5 py-3.5 border-t border-token-subtle">
+        <div className="shrink-0 flex justify-end gap-2 px-5 py-3.5">
           <button onClick={onClose} className="px-3.5 py-1.5 rounded-lg text-sm text-token-secondary hover-bg-soft">
             取消
           </button>
           <button
             onClick={submit}
             disabled={checking || !value.trim()}
-            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-emerald-500/15 text-[color:var(--accent-fg-success)] border border-emerald-500/30 text-sm hover:bg-emerald-500/25 disabled:opacity-40"
+            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-emerald-500/15 text-[color:var(--accent-fg-success)] text-sm hover:bg-emerald-500/25 disabled:opacity-40"
           >
             {checking && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
             确认导入

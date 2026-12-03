@@ -390,7 +390,7 @@ describe('主题系统契约', () => {
     expect(docBrowser).not.toContain('group-hover/resize:bg-[rgba(59,130,246');
   });
 
-  it('知识库卡片的迷你目录在明暗主题下都使用可见的嵌套面和分隔线', () => {
+  it('知识库卡片里不再套第二层框，且不绕过主题 token', () => {
     const tokens = fs.readFileSync(TOKENS_PATH, 'utf8');
     const themeBlocks = [
       tokens.slice(0, tokens.indexOf('[data-theme="light"]')),
@@ -402,9 +402,14 @@ describe('主题系统契约', () => {
       expect(parseCssColor(tokenValue(block, 'border-subtle')).a).toBeGreaterThanOrEqual(0.1);
       expect(parseCssColor(tokenValue(block, 'nested-block-border')).a).toBeGreaterThanOrEqual(0.08);
     }
-    expect(documentStore).toContain('className="surface-inset rounded-[9px] overflow-hidden"');
-    expect(documentStore).toContain("'border-t border-token-subtle'");
-    expect(documentStore).toContain('hover:bg-[var(--bg-card-hover)]');
+    // 2026-12-03 用户：「列表页也是圈圈套圈圈」。卡片本身就是那个框，里面的最近三篇直接列，
+    // 不再住进带边框、带序号、带「还有 N 篇」脚注的内嵌表格。
+    const cardStart = documentStore.indexOf('data-store-card={s.id}');
+    const card = documentStore.slice(cardStart, documentStore.indexOf('</GlassCard>', cardStart));
+    expect(cardStart).toBeGreaterThan(-1);
+    expect(card).toContain('s.recentEntries.slice(0, 3)');
+    expect(card).not.toContain('surface-inset');
+    expect(card).not.toContain('border-t border-token-subtle');
     expect(documentStore).not.toMatch(/\bhover:bg-white(?:\/|\b)/);
     expect(documentStore).not.toMatch(/(?:border(?:Color)?|background)\s*:\s*['"`]rgba\(\s*255\s*,\s*255\s*,\s*255/);
     expect(documentStore).not.toContain("background: 'rgba(255,255,255,0.025)'");
@@ -789,7 +794,7 @@ describe('主题系统契约', () => {
     expect(peerNodes).not.toMatch(/rgba\(255\s*,\s*255\s*,\s*255/);
 
     expect(infraServices).toContain('text-token-primary');
-    expect(infraServices).toContain('className="surface rounded-xl p-5"');
+    expect(infraServices).toContain('<PageHeader');
     expect(infraServices).not.toMatch(/text-white(?:\/\d+)?\b/);
     expect(infraServices).not.toMatch(/rgba\(255\s*,\s*255\s*,\s*255|rgba\(0\s*,\s*0\s*,\s*0/);
 
@@ -798,11 +803,11 @@ describe('主题系统契约', () => {
     expect(emergenceCard).not.toMatch(/color:\s*hsla?\(/);
   });
 
-  it('有意固定暗色的体验页必须显式声明暗色 scope', () => {
+  it('CDS Agent 跟随主题，不再固定暗色', () => {
     const cdsAgent = fs.readFileSync(CDS_AGENT_PATH, 'utf8');
 
-    expect(cdsAgent.match(/surface-tone-dark/g)?.length).toBeGreaterThanOrEqual(2);
-    expect(cdsAgent.match(/data-surface-tone="dark"/g)?.length).toBeGreaterThanOrEqual(2);
+    expect(cdsAgent).not.toContain('surface-tone-dark');
+    expect(cdsAgent).not.toMatch(/text-white(?![\w-])/);
   });
 
   it('局部暗色 scope 不得豁免整份文件的主题风险', () => {
@@ -827,7 +832,7 @@ describe('主题系统契约', () => {
   it('周报海报工作台的普通文字随主题切换，固定暗色仅保留在创建弹窗与媒体内容', () => {
     const weeklyPoster = fs.readFileSync(WEEKLY_POSTER_PATH, 'utf8');
 
-    expect(weeklyPoster).toContain('className={`${rootClass} relative overflow-hidden text-token-primary');
+    expect(weeklyPoster).toContain('className="flex h-full min-h-0 flex-col gap-4 text-token-primary"');
     expect(weeklyPoster).toContain('className="surface-tone-dark fixed inset-0');
     expect(weeklyPoster).toContain("color: 'var(--semantic-success-text)'");
     expect(weeklyPoster).not.toMatch(/text-white\/\d+/);

@@ -262,7 +262,7 @@ export default function SpeechAgentEditorPage() {
         <p className="text-token-primary">演讲不存在或已被删除</p>
         <button
           onClick={() => navigate('/speech-agent')}
-          className="mt-4 px-4 py-2 rounded-lg bg-violet-600 hover:bg-violet-500 text-white text-sm"
+          className="mt-4 px-4 py-2 rounded-lg button-primary text-sm"
         >
           返回列表
         </button>
@@ -302,7 +302,7 @@ export default function SpeechAgentEditorPage() {
           type="button"
           onClick={handleStart}
           disabled={isGenerating}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-violet-600 hover:bg-violet-500 disabled:opacity-40 text-white text-xs font-medium"
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg button-primary disabled:opacity-40 text-xs font-medium"
         >
           {isGenerating ? (
             <Loader2 size={13} className="animate-spin" />
@@ -338,7 +338,7 @@ export default function SpeechAgentEditorPage() {
       {/* 发布成功 toast */}
       {shareInfo && (
         <div
-          className="fixed top-16 right-6 z-50 max-w-md rounded-xl border border-emerald-400/40 bg-emerald-500/10 backdrop-blur-xl shadow-2xl p-4 flex flex-col gap-3 animate-in slide-in-from-top-2"
+          className="fixed top-16 right-6 z-50 max-w-md rounded-xl bg-emerald-500/10 backdrop-blur-xl shadow-2xl p-4 flex flex-col gap-3 animate-in slide-in-from-top-2"
           role="status"
         >
           <div className="flex items-center gap-2">
@@ -414,7 +414,7 @@ export default function SpeechAgentEditorPage() {
             <div className="absolute inset-0 z-20 flex items-start justify-center px-6 py-8 overflow-y-auto" style={{ overscrollBehavior: 'contain' }}>
               <div className="w-full max-w-3xl flex flex-col gap-4">
                 {thinking && (
-                  <div className="rounded-xl border border-violet-400/30 bg-violet-500/[0.05] p-5">
+                  <div className="rounded-xl bg-violet-500/[0.05] p-5">
                     <div className="flex items-center gap-2 mb-3 text-[11px] uppercase tracking-wider text-[color:var(--accent-fg-violet)]">
                       <Brain size={13} className="text-[color:var(--accent-fg-violet)]" />
                       模型思考过程
@@ -431,7 +431,7 @@ export default function SpeechAgentEditorPage() {
                   </div>
                 )}
                 {typing && (
-                  <div className="rounded-xl border border-emerald-400/30 bg-emerald-500/[0.05] p-5">
+                  <div className="rounded-xl bg-emerald-500/[0.05] p-5">
                     <div className="flex items-center gap-2 mb-3 text-[11px] uppercase tracking-wider text-[color:var(--accent-fg-emerald)]">
                       <Sparkles size={13} className="text-[color:var(--accent-fg-emerald)]" />
                       正在生成大纲 JSON
@@ -571,7 +571,7 @@ export default function SpeechAgentEditorPage() {
                 <button
                   onClick={handleSaveNode}
                   disabled={saving}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-violet-600 hover:bg-violet-500 disabled:opacity-50 text-white text-xs font-medium"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md button-primary disabled:opacity-50 text-xs font-medium"
                 >
                   {saving ? <Loader2 size={12} className="animate-spin" /> : <Save size={12} />}
                   保存

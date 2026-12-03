@@ -1,0 +1,50 @@
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+/* 颜色开始 */
+/* 由 framework.mjs 从正式样式生成 */
+:root{--bg-base:#EEEAE3;--panel-solid:#F8F5EF;--bg-secondary:rgba(15, 23, 42, 0.05);--bg-tertiary:rgba(15, 23, 42, 0.08);--nested-block-bg:rgba(26, 26, 31, 0.04);--bg-card:#F8F5EF;--text-primary:#0F172A;--text-secondary:rgba(15, 23, 42, 0.78);--text-muted:rgba(15, 23, 42, 0.68);--border-faint:rgba(26, 26, 31, 0.08);--border-subtle:rgba(26, 26, 31, 0.12);--border-focus:rgba(63, 93, 69, 0.48);--button-primary-bg:#3F5D45;--button-primary-fg:#FFFFFF;--accent-primary:#3F5D45;--semantic-success-text:#166534;--semantic-warning-text:#854d0e;--semantic-danger-text:#b91c1c;--semantic-info-text:#1e40af}
+@media(prefers-color-scheme:dark){:root{--bg-base:#141418;--panel-solid:rgba(30, 30, 36, 0.92);--bg-secondary:rgba(255, 255, 255, 0.06);--bg-tertiary:rgba(255, 255, 255, 0.10);--nested-block-bg:rgba(255, 255, 255, 0.05);--bg-card:rgba(255, 255, 255, 0.08);--text-primary:#f7f7fb;--text-secondary:rgba(247, 247, 251, 0.80);--text-muted:rgba(247, 247, 251, 0.68);--border-faint:rgba(255, 255, 255, 0.08);--border-subtle:rgba(255, 255, 255, 0.12);--border-focus:rgba(217, 119, 87, 0.55);--button-primary-bg:#D97757;--button-primary-fg:#241915;--accent-primary:#D97757;--semantic-success-text:#86efac;--semantic-warning-text:#fcd34d;--semantic-danger-text:#fca5a5;--semantic-info-text:#93c5fd}}
+/* 颜色结束 */
+*{box-sizing:border-box}
+:root{color-scheme:light dark}
+body{margin:0;padding:4px;background:transparent;color:var(--text-primary);font:13px/1.5 Inter,-apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif}
+main{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:24px}
+figure{margin:0;min-width:0}
+figcaption{padding:10px 2px 0;color:var(--text-muted);font-size:12px}
+figcaption b{display:block;color:var(--text-primary);font-size:14px;font-weight:600}
+.page{height:300px;overflow:hidden;padding:14px;border-radius:12px;background:var(--bg-base);display:flex;flex-direction:column;gap:12px}
+.head{display:flex;align-items:center;gap:10px;min-height:26px}
+.head strong{font-size:15px}
+.seg,.act{flex-shrink:0;white-space:nowrap}
+.seg{display:inline-flex;gap:2px;padding:2px;border-radius:8px;background:var(--bg-secondary)}
+.seg i{padding:2px 9px;border-radius:6px;color:var(--text-secondary);font-size:11px;font-style:normal}
+.seg i:first-child{background:var(--panel-solid);color:var(--text-primary);font-weight:600}
+.act{margin-left:auto;padding:4px 11px;border-radius:8px;background:var(--button-primary-bg);color:var(--button-primary-fg);font-size:11px;font-weight:600}
+.fill{min-width:0;width:130px;overflow:hidden;white-space:nowrap;padding:4px 10px;border-radius:8px;background:var(--bg-secondary);color:var(--text-muted);font-size:11px}
+.row{display:flex;align-items:center;justify-content:space-between;padding:8px 6px;border-bottom:1px solid var(--border-faint);font-weight:500}
+.row small{display:block;color:var(--text-muted);font-size:11px;font-weight:400}
+.row em{color:var(--semantic-success-text);font-size:11px;font-style:normal}
+.two{display:grid;grid-template-columns:88px minmax(0,1fr);gap:18px;flex:1;min-height:0}
+.nav span{display:block;padding:5px 8px;border-radius:8px;color:var(--text-secondary);font-size:11px}
+.nav span:first-child{background:var(--bg-tertiary);color:var(--text-primary);font-weight:600}
+h3{margin:0;font-size:17px;line-height:1.35}
+p{margin:6px 0 0;color:var(--text-secondary);font-size:12px}
+.block{margin-top:12px;padding:10px 12px;border-radius:10px;background:var(--nested-block-bg)}
+.grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.grid span{display:block;aspect-ratio:16/10;border-radius:9px;background:var(--bg-tertiary);box-shadow:inset 0 0 0 1px var(--border-subtle)}
+.grid small{display:block;padding-top:4px;font-size:11px}
+</style>
+<main>
+<figure><div class="page"><div class="head"><strong>资料</strong><span class="seg"><i>我的</i><i>团队</i></span><span class="act">新建资料</span></div>
+<div class="head"><span class="fill">搜索标题</span><span class="seg"><i>全部</i><i>报告</i><i>方案</i></span></div>
+<div><div class="row"><span>第三季度门店巡检结论<small>报告　10 分钟前</small></span><em>已完成</em></div><div class="row"><span>会员积分规则调整方案<small>方案　1 小时前</small></span><em>已完成</em></div><div class="row"><span>双周例会纪要<small>纪要　昨天</small></span><em>已完成</em></div></div></div>
+<figcaption><b>列表页</b>一行页头，一行查找和筛选，列表直接铺在页面上</figcaption></figure>
+<figure><div class="page"><div class="head"><strong>资料详情</strong><span class="act">分享</span></div>
+<div class="two"><div class="nav"><span>巡检结论</span><span>积分方案</span><span>例会纪要</span><span>培训资料</span></div>
+<div><h3>第三季度门店巡检结论</h3><p>报告 · 10 分钟前</p><div class="block">24 家门店里 21 家达标</div><p>未达标的门店集中在陈列一项，库存与接待和上季度持平。</p></div></div></div>
+<figcaption><b>左右两栏</b>同一个面，靠 24px 留白分开；小于 1024px 改成上下排列</figcaption></figure>
+<figure><div class="page"><div class="head"><span class="seg"><i>资产库</i><i>分享</i></span><span class="fill">搜索</span><span class="act">上传网页</span></div>
+<div class="head"><strong>全部网页</strong></div>
+<div class="grid"><div><span></span><small>活动页</small></div><div><span></span><small>产品介绍</small></div><div><span></span><small>操作说明</small></div><div><span></span><small>周报</small></div><div><span></span><small>培训</small></div><div><span></span><small>公告</small></div></div></div>
+<figcaption><b>缩略图网格</b>缩略图自己就是卡片，文字放在下面，外面不再套框</figcaption></figure>
+</main>

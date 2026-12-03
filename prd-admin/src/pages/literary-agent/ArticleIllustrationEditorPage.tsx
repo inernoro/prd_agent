@@ -445,7 +445,6 @@ const panelCardStyle: React.CSSProperties = {
 
 const PanelCard = ({ className, children }: { className?: string; children: React.ReactNode }) => (
   <GlassCard
-    animated
     variant="subtle"
     padding="sm"
     className={cn('rounded-[16px]', className)}
@@ -2802,7 +2801,7 @@ export default function ArticleIllustrationEditorPage({ workspaceId }: { workspa
       )}
       {/* 左侧：文章编辑器 */}
       <div className={cn("flex-1 min-w-0 flex flex-col gap-4", isMobile && mobileTab !== 'article' && "hidden")}>
-        <GlassCard animated glow className="flex-1 min-h-0 flex flex-col">
+        <GlassCard className="flex-1 min-h-0 flex flex-col">
           <ArticleEditorToolbar
             title={
               <div className="flex min-w-0 items-center gap-2">
@@ -3248,7 +3247,7 @@ export default function ArticleIllustrationEditorPage({ workspaceId }: { workspa
                   return (
                     <div
                       className="rounded-[12px] overflow-hidden"
-                      style={{ border: '1px solid var(--border-default)', background: 'var(--bg-input)' }}
+                      style={{ border: '1px solid transparent', background: 'var(--bg-secondary)' }}
                       data-testid="literary-ai-output"
                     >
                       <div
@@ -4567,8 +4566,6 @@ export default function ArticleIllustrationEditorPage({ workspaceId }: { workspa
                       const isPromptSelected = selectedPrompt?.id === prompt.id;
                       return (
                       <GlassCard
-                        animated
-                        glow
                         key={prompt.id}
                         className="p-0 overflow-hidden"
                         style={isPromptSelected ? {
@@ -4784,7 +4781,6 @@ export default function ArticleIllustrationEditorPage({ workspaceId }: { workspa
                   <div className="grid grid-cols-1 gap-3">
                     {referenceImageConfigs.map((config) => (
                       <GlassCard
-                        animated
                         key={config.id}
                         className="p-0 overflow-hidden"
                         style={config.isActive ? {
@@ -5148,8 +5144,8 @@ export default function ArticleIllustrationEditorPage({ workspaceId }: { workspa
                       onChange={(e) => setEditingRefConfig({ ...editingRefConfig, name: e.target.value })}
                       className="w-full px-3 py-2 rounded-lg text-sm"
                       style={{
-                        background: 'var(--bg-input)',
-                        border: '1px solid var(--border-subtle)',
+                        background: 'var(--bg-secondary)',
+                        border: '1px solid transparent',
                         color: 'var(--text-primary)',
                       }}
                     />
@@ -5164,8 +5160,8 @@ export default function ArticleIllustrationEditorPage({ workspaceId }: { workspa
                       rows={8}
                       className="w-full px-3 py-2 rounded-lg text-sm resize-none"
                       style={{
-                        background: 'var(--bg-input)',
-                        border: '1px solid var(--border-subtle)',
+                        background: 'var(--bg-secondary)',
+                        border: '1px solid transparent',
                         color: 'var(--text-primary)',
                       }}
                       placeholder="例如：请参考图中的风格、色调、构图和视觉元素来生成图片，保持整体美学风格的一致性。"

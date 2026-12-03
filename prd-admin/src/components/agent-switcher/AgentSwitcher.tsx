@@ -11,6 +11,7 @@
  * 存储：复用 agentSwitcherStore 的 pinnedIds / usageCounts / recentVisits（sessionStorage 持久化）
  */
 
+import { useShallow } from 'zustand/react/shallow';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { createPortal } from 'react-dom';
@@ -231,7 +232,7 @@ export function AgentSwitcher() {
     setSearchQuery,
     addRecentVisit,
     togglePin,
-  } = useAgentSwitcherStore();
+  } = useAgentSwitcherStore(useShallow((s) => ({ isOpen: s.isOpen, selectedId: s.selectedId, searchQuery: s.searchQuery, recentVisits: s.recentVisits, usageCounts: s.usageCounts, pinnedIds: s.pinnedIds, close: s.close, setSelectedId: s.setSelectedId, setSearchQuery: s.setSearchQuery, addRecentVisit: s.addRecentVisit, togglePin: s.togglePin })));
 
   // 鼠标 hover 用独立 state，与键盘的 selectedId 正交。
   const [hoveredId, setHoveredId] = useState<string | null>(null);
@@ -629,7 +630,7 @@ export function AgentSwitcher() {
               <span className="flex items-center gap-1.5">
                 <kbd
                   className="px-1.5 py-0.5 rounded font-mono"
-                  style={{ background: 'var(--nested-block-bg)', border: '1px solid var(--nested-block-border)' }}
+                  style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}
                 >
                   ↑↓←→
                 </kbd>
@@ -638,7 +639,7 @@ export function AgentSwitcher() {
               <span className="flex items-center gap-1.5">
                 <kbd
                   className="px-1.5 py-0.5 rounded font-mono"
-                  style={{ background: 'var(--nested-block-bg)', border: '1px solid var(--nested-block-border)' }}
+                  style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}
                 >
                   Enter
                 </kbd>

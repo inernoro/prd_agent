@@ -677,7 +677,8 @@ for (const width of [390, 1440]) {
         await expect(unlinkedCard.locator('.related-trigger')).toHaveCount(0);
         const portrait = page.locator('[data-hosted-site-id="layout-1"] [data-site-card-thumbnail]');
         await expect(portrait).toHaveAttribute('data-card-aspect', 'portrait');
-        expect(await portrait.evaluate(el => el.getBoundingClientRect().height)).toBe(({ small: 92, medium: 140, large: 190 })[size]);
+        // 缩略图固定 16:10，高度跟着列宽走；竖版封面在同一高度里完整显示
+        expect(await portrait.evaluate(el => { const box = el.getBoundingClientRect(); return box.width / box.height; })).toBeCloseTo(1.6, 1);
         const posterBounds = await portrait.locator('img').boundingBox();
         expect(posterBounds!.width / posterBounds!.height).toBeCloseTo(9 / 16, 2);
         const metrics = await cards.evaluateAll(elements => elements.map(card => {
@@ -711,7 +712,12 @@ for (const width of [390, 1440]) {
           };
         }));
         for (const metric of metrics) {
-          if (width === 1440) expect(metric.cardWidth, JSON.stringify(metric)).toBe(({ small: 176, medium: 264, large: 360 })[size]);
+          // 尺寸档是每列的下限，富余的宽度由整行平分；不能窄过这一档，也不能宽到本该多放一列
+          if (width === 1440) {
+            const min = ({ small: 176, medium: 264, large: 360 })[size];
+            expect(metric.cardWidth, JSON.stringify(metric)).toBeGreaterThanOrEqual(min);
+            expect(metric.cardWidth, JSON.stringify(metric)).toBeLessThan(min * 1.5);
+          }
           expect(metric.overflow, JSON.stringify(metric)).toBe(false);
           expect(metric.wrapped, JSON.stringify(metric)).toBe(false);
           expect(metric.metricCount).toBe(3);
@@ -833,7 +839,7 @@ for (const width of [390, 1440]) {
                 nowrap: getComputedStyle(name).whiteSpace };
             }));
             for (const row of rows) {
-              expect(row.height).toBe(28);
+              expect(row.height).toBe(32);
               expect(row.overflow).toBe(false);
               expect(row.nowrap).toBe('nowrap');
               expect(row.nameRight).toBeLessThanOrEqual(row.countLeft - 7);

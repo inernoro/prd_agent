@@ -154,7 +154,7 @@ export default function WorkflowsPanel({ onActionsReady }: WorkflowsPanelProps) 
 
   return (
     <div className="h-full overflow-auto p-1">
-      <GlassCard animated glow className="min-h-full">
+      <GlassCard className="min-h-full">
         {/* 顶部提示栏 */}
         <div className="p-4 border-b border-token-subtle bg-token-nested" >
           <div className="flex items-center justify-between">

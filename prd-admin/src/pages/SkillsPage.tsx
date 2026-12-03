@@ -701,7 +701,7 @@ export default function SkillsPage() {
               className="shrink-0 flex flex-col transition-all duration-300 ease-in-out overflow-hidden"
               style={{ width: isMobile ? '100%' : listCollapsed ? '48px' : '280px' }}
             >
-              <GlassCard animated className="flex-1 flex flex-col overflow-hidden h-full" padding="none"
+              <GlassCard className="flex-1 flex flex-col overflow-hidden h-full" padding="none"
                 style={{ borderRadius: listCollapsed ? '14px' : undefined }}
               >
                 {/* 折叠态 - 只显示图标条 */}
@@ -832,7 +832,7 @@ export default function SkillsPage() {
           {/* 右侧编辑器 - 占满剩余空间 */}
           {(!isMobile || mobileShowEditor) && (
             <div className="flex-1 min-w-0 flex flex-col min-h-0">
-            <GlassCard animated className="flex-1 flex flex-col h-full" overflow="hidden" padding="none">
+            <GlassCard className="flex-1 flex flex-col h-full" overflow="hidden" padding="none">
               {!showEditor ? (
                 <div className="flex-1 flex flex-col items-center justify-center text-center px-6">
                   <div className="text-5xl mb-4">⚡</div>
@@ -844,7 +844,7 @@ export default function SkillsPage() {
                       className="text-xs px-4 py-2 rounded-lg transition"
                       style={{
                         background: 'var(--nested-block-bg)',
-                        border: '1px solid var(--border-subtle)',
+                        border: '1px solid transparent',
                         color: 'var(--text-secondary)',
                       }}
                     >
@@ -1142,7 +1142,6 @@ export default function SkillsPage() {
                     template={tpl}
                     created={created}
                     onUse={() => handleCreateFromTemplate(tpl)}
-                    delay={i * 60}
                   />
                 );
               })}
@@ -1172,7 +1171,7 @@ export default function SkillsPage() {
           <div className="min-h-0 flex flex-col gap-4">
             {optError && (
               <div className="rounded-[14px] px-4 py-3 text-sm"
-                style={{ border: '1px solid var(--border-default)', background: 'var(--nested-block-bg)', color: 'rgba(255,120,120,0.95)' }}>
+                style={{ border: '1px solid transparent', background: 'var(--nested-block-bg)', color: 'rgba(255,120,120,0.95)' }}>
                 {optError}
               </div>
             )}
@@ -1183,7 +1182,7 @@ export default function SkillsPage() {
               <div className="flex items-center gap-2">
                 <button onClick={() => void startOptimize()} disabled={optBusy}
                   className="text-xs px-3 py-1.5 rounded-lg transition disabled:opacity-40 inline-flex items-center gap-1.5"
-                  style={{ background: 'var(--nested-block-bg)', border: '1px solid var(--border-subtle)', color: 'var(--text-secondary)' }}>
+                  style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent', color: 'var(--text-secondary)' }}>
                   <Sparkles size={14} /> 重新优化
                 </button>
                 <button onClick={cancelOptimize} disabled={!optBusy}
@@ -1201,27 +1200,27 @@ export default function SkillsPage() {
                     try { await navigator.clipboard.writeText(t); setMsg({ type: 'ok', text: '已复制优化结果' }); } catch { /* ignore */ }
                   }} disabled={optBusy || !optText.trim()}
                   className="text-xs px-3 py-1.5 rounded-lg transition disabled:opacity-40 inline-flex items-center gap-1.5"
-                  style={{ background: 'var(--nested-block-bg)', border: '1px solid var(--border-subtle)', color: 'var(--text-secondary)' }}>
+                  style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent', color: 'var(--text-secondary)' }}>
                   <Copy size={14} /> 复制
                 </button>
               </div>
             </div>
             <div className="grid gap-4 min-h-0" style={{ gridTemplateColumns: '1fr 1fr' }}>
-              <GlassCard animated className="p-4 min-h-0 flex flex-col">
+              <GlassCard className="p-4 min-h-0 flex flex-col">
                 <div className="text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>原文</div>
                 <textarea value={optOriginal} readOnly
                   className="mt-3 flex-1 min-h-[360px] w-full rounded-[14px] px-3 py-3 text-sm outline-none resize-none"
-                  style={{ border: '1px solid var(--border-subtle)', background: 'var(--nested-block-bg)', color: 'var(--text-primary)', lineHeight: 1.6,
+                  style={{ border: '1px solid transparent', background: 'var(--nested-block-bg)', color: 'var(--text-primary)', lineHeight: 1.6,
                     fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace' }} />
               </GlassCard>
-              <GlassCard animated className="p-4 min-h-0 flex flex-col">
+              <GlassCard className="p-4 min-h-0 flex flex-col">
                 <div className="flex items-center justify-between gap-2">
                   <div className="text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>优化结果（流式）</div>
                   <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>字符：{optText.length.toLocaleString()}</div>
                 </div>
                 <textarea value={optText} readOnly
                   className="mt-3 flex-1 min-h-[360px] w-full rounded-[14px] px-3 py-3 text-sm outline-none resize-none"
-                  style={{ border: '1px solid var(--border-subtle)', background: 'var(--nested-block-bg)', color: 'var(--text-primary)', lineHeight: 1.6,
+                  style={{ border: '1px solid transparent', background: 'var(--nested-block-bg)', color: 'var(--text-primary)', lineHeight: 1.6,
                     fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace' }} />
               </GlassCard>
             </div>
@@ -1268,7 +1267,7 @@ export default function SkillsPage() {
 
 function StatCard({ label, value, icon, color }: { label: string; value: number; icon: string; color: string }) {
   return (
-    <GlassCard animated padding="sm" className="flex items-center gap-3">
+    <GlassCard padding="sm" className="flex items-center gap-3">
       <div
         className="w-9 h-9 rounded-lg flex items-center justify-center text-base shrink-0"
         style={{ background: `${color}15`, border: `1px solid ${color}30` }}
@@ -1287,17 +1286,15 @@ function TemplateCard({
   template,
   created,
   onUse,
-  delay,
 }: {
   template: SkillTemplate;
   created: boolean;
   onUse: () => void;
-  delay: number;
 }) {
   const catInfo = CATEGORY_MAP[template.category] || CATEGORY_MAP.general;
 
   return (
-    <GlassCard animated animationDelay={delay} interactive padding="none" className="flex flex-col">
+    <GlassCard interactive padding="none" className="flex flex-col">
       {/* 头部 */}
       <div className="p-4 pb-3">
         <div className="flex items-start justify-between gap-2 mb-2">
@@ -1335,7 +1332,7 @@ function TemplateCard({
             className="text-[10px] px-2 py-0.5 rounded-full"
             style={{
               background: 'var(--nested-block-bg)',
-              border: '1px solid var(--border-subtle)',
+              border: '1px solid transparent',
               color: 'var(--text-muted)',
             }}
           >
@@ -1362,7 +1359,7 @@ function TemplateCard({
           className="text-[11px] leading-relaxed rounded-lg p-2.5 font-mono line-clamp-3"
           style={{
             background: 'var(--nested-block-bg)',
-            border: '1px solid var(--border-subtle)',
+            border: '1px solid transparent',
             color: 'var(--text-muted)',
           }}
         >

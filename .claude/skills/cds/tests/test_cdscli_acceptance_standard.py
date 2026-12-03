@@ -242,6 +242,11 @@ def test_release_check_blocks_missing_plan_and_passes_the_repaired_draft(tmp_pat
     assert (tmp_path / '交接清单.md').is_file()
     assert 'register --workspace-credential' in repaired.stdout
 
+    # 框架自己声明壳体标记时按它判，不再只认 CDS 的 cds-main
+    (tmp_path / 'spec/tokens.json').write_text(json.dumps({'build': {'shellMarker': 'data-map-shell'}}), encoding='utf-8')
+    wrong_shell = check()
+    assert wrong_shell.returncode == 1 and 'G-10' in wrong_shell.stderr and 'data-map-shell' in wrong_shell.stderr
+
 
 STUB_CLI = r"""
 import hashlib, json, os, subprocess, sys

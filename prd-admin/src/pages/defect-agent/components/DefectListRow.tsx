@@ -1,3 +1,4 @@
+import { useShallow } from 'zustand/react/shallow';
 import { useState } from 'react';
 import { Button } from '@/components/design/Button';
 import { useDefectStore } from '@/stores/defectStore';
@@ -46,7 +47,7 @@ function formatDate(iso: string | null | undefined) {
 }
 
 export function DefectListRow({ defect, isRead }: DefectListRowProps) {
-  const { selectedDefectId, setSelectedDefectId, removeDefectFromList, updateDefectInList, loadStats } = useDefectStore();
+  const { selectedDefectId, setSelectedDefectId, removeDefectFromList, updateDefectInList, loadStats } = useDefectStore(useShallow((s) => ({ selectedDefectId: s.selectedDefectId, setSelectedDefectId: s.setSelectedDefectId, removeDefectFromList: s.removeDefectFromList, updateDefectInList: s.updateDefectInList, loadStats: s.loadStats })));
   const userId = useAuthStore((s) => s.user?.userId);
   const [deleting, setDeleting] = useState(false);
   const [completing, setCompleting] = useState(false);

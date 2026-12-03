@@ -136,7 +136,7 @@ export function PrItemCard({ item }: Props) {
             setHistoryOpen(true);
           }}
           title="查看 GitHub 审查历史（commits / reviews / comments / CI）"
-          className="absolute top-3 right-3 flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-violet-500/15 text-[color:var(--accent-fg-violet)] text-xs hover:bg-violet-500/25 transition border border-violet-400/20"
+          className="absolute top-3 right-3 flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-violet-500/15 text-[color:var(--accent-fg-violet)] text-xs hover:bg-violet-500/25 transition"
         >
           <History size={13} />
           历史
@@ -176,7 +176,7 @@ export function PrItemCard({ item }: Props) {
 
           {/* 错误提示 */}
           {hasError && (
-            <div className="mt-4 rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-xs text-[color:var(--accent-fg-danger)]">
+            <div className="mt-4 rounded-lg bg-red-500/10 p-3 text-xs text-[color:var(--accent-fg-danger)]">
               <div className="font-semibold mb-1">最近刷新错误</div>
               <div className="text-red-200/80">{item.lastRefreshError}</div>
             </div>

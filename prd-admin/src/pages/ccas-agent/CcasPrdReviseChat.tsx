@@ -218,10 +218,10 @@ export function CcasPrdReviseChat({
   if (!enabled) return null;
 
   return (
-    <section className="shrink-0 rounded-lg border border-amber-400/20 bg-amber-500/5 flex flex-col min-h-0 max-h-[42vh]">
+    <section className="shrink-0 rounded-lg bg-amber-500/5 flex flex-col min-h-0 max-h-[42vh]">
       <div className="shrink-0 px-3 py-2 border-b border-amber-400/15 flex items-center justify-between gap-2">
         <div className="min-w-0">
-          <h3 className="text-xs font-medium text-amber-100/95">改稿助手</h3>
+          <h3 className="text-xs font-medium text-[color:var(--accent-fg-amber)]">改稿助手</h3>
           <p className="text-[10px] text-token-muted truncate">
             在上方文档基础上多轮调整；Ctrl+Enter 发送
           </p>
@@ -253,12 +253,12 @@ export function CcasPrdReviseChat({
             >
               <span className="text-token-muted mr-1.5">{m.role === 'user' ? '你' : '助手'}</span>
               {m.streaming ? (
-                <span className="inline-flex items-center gap-1 text-amber-200/80">
+                <span className="inline-flex items-center gap-1 text-[color:var(--accent-fg-amber)]">
                   <Loader2 className="w-3 h-3 animate-spin" />
                   正在改稿，请看上方案件实时更新…
                 </span>
               ) : m.errorMsg ? (
-                <span className="text-red-300/90 inline-flex items-center gap-1">
+                <span className="text-[color:var(--accent-fg-danger)] inline-flex items-center gap-1">
                   <AlertCircle className="w-3 h-3" />
                   {m.content}
                 </span>

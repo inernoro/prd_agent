@@ -1,3 +1,4 @@
+import { useShallow } from 'zustand/react/shallow';
 import { useState, useRef, useEffect, useCallback, memo } from 'react';
 import { GlassCard } from '@/components/design/GlassCard';
 import { Surface } from '@/components/design/Surface';
@@ -124,7 +125,7 @@ function validateFile(file: File): string | null {
 }
 
 export function ToolDetail() {
-  const { selectedItem, backToGrid, startEdit, deleteItem, togglePublish, forkItem, setCategory } = useToolboxStore();
+  const { selectedItem, backToGrid, startEdit, deleteItem, togglePublish, forkItem, setCategory } = useToolboxStore(useShallow((s) => ({ selectedItem: s.selectedItem, backToGrid: s.backToGrid, startEdit: s.startEdit, deleteItem: s.deleteItem, togglePublish: s.togglePublish, forkItem: s.forkItem, setCategory: s.setCategory })));
   const currentUser = useAuthStore((s) => s.user);
   const [input, setInput] = useState('');
   const [isDeleting, setIsDeleting] = useState(false);
@@ -849,7 +850,7 @@ export function ToolDetail() {
       <div className="flex-1 min-h-0 flex gap-4">
         {/* Left: Info + Sessions Panel */}
         <div className="w-72 flex-shrink-0 flex flex-col gap-3 overflow-y-auto">
-          <GlassCard animated className="p-4" variant="subtle">
+          <GlassCard className="p-4" variant="subtle">
             <div className="flex items-center gap-3 mb-3">
               <div
                 className="w-12 h-12 rounded-xl flex items-center justify-center"
@@ -944,7 +945,7 @@ export function ToolDetail() {
           </GlassCard>
 
           {/* Sessions List */}
-          <GlassCard animated className="flex-1 min-h-0 flex flex-col" padding="none" overflow="hidden" variant="subtle">
+          <GlassCard className="flex-1 min-h-0 flex flex-col" padding="none" overflow="hidden" variant="subtle">
             {/* Session header with sort & new */}
             <div className="border-token-subtle p-2 border-b">
               <div className="flex items-center justify-between mb-1.5 px-1">
@@ -1087,7 +1088,7 @@ export function ToolDetail() {
         </div>
 
         {/* Right: Chat Interface */}
-        <GlassCard animated className="flex-1 min-w-0 flex flex-col" padding="none" overflow="hidden">
+        <GlassCard className="flex-1 min-w-0 flex flex-col" padding="none" overflow="hidden">
           {/* Chat toolbar */}
           {messages.length > 0 && (
             <div className="flex items-center justify-end gap-1 px-4 pt-2">

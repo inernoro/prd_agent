@@ -1,7 +1,6 @@
 import { useMemo, useState, type CSSProperties, type ReactNode } from 'react';
 import {
   AlertCircle,
-  Bug,
   CheckCircle2,
   ExternalLink,
   Loader2,
@@ -10,7 +9,6 @@ import {
 } from 'lucide-react';
 import { Badge } from '@/components/design/Badge';
 import { Button } from '@/components/design/Button';
-import { GlassCard } from '@/components/design/GlassCard';
 import { PageHeader } from '@/components/design/PageHeader';
 import { toast } from '@/lib/toast';
 import { streamTapdBugPreviewReal, submitTapdBugReal } from '@/services/real/tapdBugAgent';
@@ -46,8 +44,8 @@ const PRIORITY_LABEL: Record<TapdBugDraft['priority'], string> = {
 };
 
 const inputStyle: CSSProperties = {
-  background: 'var(--bg-sunken)',
-  border: '1px solid var(--border-default)',
+  background: 'var(--bg-secondary)',
+  border: '1px solid transparent',
   color: 'var(--text-primary)',
 };
 
@@ -222,30 +220,21 @@ export function TapdBugReportPage() {
   };
 
   return (
-    <div className="h-full min-h-0 flex flex-col gap-5 p-6 overflow-y-auto">
+    <div className="flex h-full min-h-0 flex-col gap-4">
       <PageHeader
-        title="TAPD 缺陷自动提报"
-        description={
-          <span className="inline-flex items-center gap-2">
-            <Bug size={14} />
-            口语描述转标准四要素，确认后创建 TAPD 缺陷
-          </span>
-        }
+        title="TAPD 缺陷提报"
+        description="用自己的话描述问题，核对草稿后提交到 TAPD"
       />
 
-      <div className="grid grid-cols-1 xl:grid-cols-[420px_1fr] gap-5 items-start">
-        <div className="flex flex-col gap-4">
-          <GlassCard className="p-5">
+      <div className="grid min-h-0 flex-1 grid-cols-1 content-start gap-8 overflow-y-auto xl:grid-cols-[360px_minmax(0,1fr)]" style={{ overscrollBehavior: 'contain' }}>
+        <div className="flex flex-col gap-8">
+          <section>
             <div className="flex items-center justify-between gap-3 mb-4">
               <div>
-                <h2 className="text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>
-                  1. 输入缺陷现象
+                <h2 className="text-[15px] font-semibold" style={{ color: 'var(--text-primary)' }}>
+                  问题描述
                 </h2>
-                <p className="text-xs mt-1" style={{ color: 'var(--text-muted)' }}>
-                  像给同事讲问题一样写，系统会整理成 TAPD 的标准格式。
-                </p>
               </div>
-              <Badge variant="warning">需确认</Badge>
             </div>
             <textarea
               value={naturalText}
@@ -254,17 +243,16 @@ export function TapdBugReportPage() {
               className="w-full min-h-[180px] rounded-xl px-3 py-2 text-sm outline-none resize-y"
               style={inputStyle}
             />
-            <Button className="mt-4 w-full" variant="primary" onClick={handlePreview} disabled={previewLoading}>
-              {previewLoading ? <Loader2 size={16} className="animate-spin" /> : <Wand2 size={16} />}
+            <Button size="sm" className="mt-3 w-full" variant="primary" onClick={handlePreview} disabled={previewLoading}>
+              {previewLoading ? <Loader2 size={14} className="animate-spin" /> : <Wand2 size={14} />}
               {previewLoading ? '整理中' : '生成缺陷草稿'}
             </Button>
-          </GlassCard>
+          </section>
 
-          <GlassCard className="p-5">
+          <section>
             <div className="flex items-center gap-2 mb-4">
-              <Bug size={16} style={{ color: 'var(--accent-gold-2)' }} />
-              <h2 className="text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>
-                2. TAPD 提交配置
+              <h2 className="text-[15px] font-semibold" style={{ color: 'var(--text-primary)' }}>
+                提交到哪里
               </h2>
             </div>
             <div className="flex flex-col gap-3">
@@ -278,7 +266,7 @@ export function TapdBugReportPage() {
                   style={inputStyle}
                 />
                 <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                  Cookie 只随本次提交请求发送到后端，不保存到外部授权中心。
+                  只用于这一次提交，不会保存。
                 </p>
               </div>
               <div className="grid grid-cols-1 gap-3">
@@ -293,23 +281,17 @@ export function TapdBugReportPage() {
                   />
                 </div>
               </div>
-              <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                只需要 Cookie 和工作空间 ID。其他 TAPD 表单令牌由后端兼容处理。
-              </p>
             </div>
-          </GlassCard>
+          </section>
         </div>
 
-        <div className="flex flex-col gap-4">
-          <GlassCard className="p-5">
+        <div className="flex flex-col gap-8">
+          <section>
             <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
               <div>
-                <h2 className="text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>
-                  3. 缺陷摘要确认
+                <h2 className="text-[15px] font-semibold" style={{ color: 'var(--text-primary)' }}>
+                  缺陷草稿
                 </h2>
-                <p className="text-xs mt-1" style={{ color: 'var(--text-muted)' }}>
-                  这就像快递面单，提交前请核对每一项。
-                </p>
               </div>
               <div className="flex items-center gap-2 flex-wrap">
                 <Badge variant={normalizedDraft.missingFields.length ? 'warning' : 'success'}>
@@ -330,7 +312,7 @@ export function TapdBugReportPage() {
             </div>
 
             {normalizedDraft.missingFields.length > 0 && (
-              <div className="mb-4 rounded-xl p-3 border flex items-start gap-2" style={{ borderColor: 'rgba(245,158,11,0.35)', background: 'rgba(245,158,11,0.08)' }}>
+              <div className="mb-4 flex items-start gap-2">
                 <AlertCircle size={16} style={{ color: 'var(--accent-fg-amber)' }} />
                 <div className="text-xs" style={{ color: 'var(--text-secondary)' }}>
                   还缺：{normalizedDraft.missingFields.join('、')}。请在下方补齐后再提交。
@@ -449,19 +431,19 @@ export function TapdBugReportPage() {
               />
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-3 mt-5 pt-4 border-t" style={{ borderColor: 'var(--border-default)' }}>
+            <div className="flex flex-wrap items-center justify-between gap-3 clear-fab mt-5">
               <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
-                点击提交即表示已确认摘要无误，后端只会创建新缺陷，不会修改或删除已有缺陷。
+                提交只会新建一条缺陷，不会改动已有的缺陷。
               </p>
               <Button variant="primary" onClick={handleSubmit} disabled={!readyToSubmit || submitLoading}>
-                {submitLoading ? <Loader2 size={16} className="animate-spin" /> : <Send size={16} />}
+                {submitLoading ? <Loader2 size={14} className="animate-spin" /> : <Send size={16} />}
                 {submitLoading ? '提交中' : '确认提交到 TAPD'}
               </Button>
             </div>
-          </GlassCard>
+          </section>
 
           {(thinkingText || typingText) && (
-            <GlassCard className="p-5">
+            <section>
               <h3 className="text-sm font-semibold mb-3" style={{ color: 'var(--text-primary)' }}>
                 模型整理过程
               </h3>
@@ -481,11 +463,11 @@ export function TapdBugReportPage() {
                   </pre>
                 </div>
               )}
-            </GlassCard>
+            </section>
           )}
 
           {error && (
-            <GlassCard className="p-5" style={{ borderColor: 'rgba(239,68,68,0.45)' }}>
+            <section>
               <div className="flex items-start gap-2">
                 <AlertCircle size={18} style={{ color: 'var(--accent-fg-danger)' }} />
                 <div>
@@ -493,11 +475,11 @@ export function TapdBugReportPage() {
                   <div className="text-xs mt-1" style={{ color: 'var(--text-secondary)' }}>{error}</div>
                 </div>
               </div>
-            </GlassCard>
+            </section>
           )}
 
           {submitResult && (
-            <GlassCard className="p-5" style={{ borderColor: 'rgba(34,197,94,0.45)' }}>
+            <section>
               <div className="flex items-start gap-3">
                 <CheckCircle2 size={20} style={{ color: '#22c55e' }} />
                 <div className="flex-1">
@@ -522,7 +504,7 @@ export function TapdBugReportPage() {
                   )}
                 </div>
               </div>
-            </GlassCard>
+            </section>
           )}
         </div>
       </div>

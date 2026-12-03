@@ -1,5 +1,5 @@
-aside .flex-col.hidden.overflow-y-auto.shrink-0.xl:flex {gap:10px;overscroll-behavior:contain;padding:14px;width:300px}
-  div
+aside .flex-col.hidden.overflow-y-auto.shrink-0.xl:flex {gap:10px;overscroll-behavior:contain;padding:4px 20px 24px 8px;width:296px}
+  p
     "批量操作"
   div
     "3"
@@ -12,5 +12,5 @@ aside .flex-col.hidden.overflow-y-auto.shrink-0.xl:flex {gap:10px;overscroll-beh
     svg
     "删除（危险 · 需二次确认）"
   div .flex-1
-  button {height:32px} [type=button]
+  button .h-[34px] [type=button]
     "取消选择"

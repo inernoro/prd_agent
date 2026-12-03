@@ -1,6 +1,7 @@
 """Exercise the design CLI entry points with an isolated workspace."""
 
 import json
+import subprocess
 from pathlib import Path
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
@@ -125,6 +126,40 @@ def test_scaffold_starts_with_the_v1_gate_layout_and_no_invented_results(workspa
     assert results['items'][0]['id'] == 'A-01' and results['items'][0]['ruleId'] == 'R-01'
     assert results['items'][0]['pass'] is False and results['items'][0]['status'] == 'unverified'
     assert not (destination / 'tools/gate-allow.json').exists()
+
+
+def test_scaffold_follows_the_frontend_declared_by_the_framework(workspace, monkeypatch):
+    root, _ = workspace
+    save('https://cds.example', 'fixture', 'cdsp_fixture')
+    subprocess.run(['git', 'init', '-q', str(root)], check=True)
+    (root / 'starter').mkdir()
+    (root / 'starter/main.tsx').write_text('// starter page', encoding='utf-8')
+    outside = root.parent / 'outside-starter'
+    outside.mkdir()
+    (outside / 'main.tsx').write_text('// outside', encoding='utf-8')
+    build = {'web': 'prd-admin', 'shellFile': 'src/layouts/AppShell.tsx', 'shellMarker': 'data-shell',
+             'readySelector': 'main [data-page]', 'omitAssets': ['src/assets/art/'], 'starter': 'starter'}
+    framework = {'id': 'FW-01', 'projectId': 'fixture', 'versions': [
+        {'version': 1, 'material': {'rules': '| R-01 | One surface | 自动：measure |', 'tokens': {'build': build}}}]}
+    monkeypatch.setattr(cli, '_request', lambda *_args, **_kwargs: (
+        200, {'projectId': 'fixture', 'frameworks': [framework], 'designs': []}, {}))
+
+    def scaffold(name):
+        destination = root / name
+        code, output = run('design', 'scaffold', '--framework', 'FW-01', '--title', 'MAP', '--dir', str(destination))
+        assert code == 0, output
+        return destination
+
+    draft = scaffold('draft')
+    prototype = json.loads((draft / 'prototype.json').read_text(encoding='utf-8'))
+    assert (prototype['web'], prototype['shellFile'], prototype['omitAssets']) == ('prd-admin', 'src/layouts/AppShell.tsx', ['src/assets/art/'])
+    assert 'shared' not in prototype and 'starter' not in prototype
+    assert json.loads((draft / 'design.json').read_text(encoding='utf-8'))['screens'][0]['entryReadySelector'] == 'main [data-page]'
+    assert (draft / 'src/main.tsx').read_text(encoding='utf-8') == '// starter page'
+    assert (draft / 'src/overrides').is_dir()
+    # 框架材料来自服务端：起步目录只能取仓库里的，指到仓库外就当没有
+    build['starter'] = '../outside-starter'
+    assert 'outside' not in (scaffold('escaped') / 'src/main.tsx').read_text(encoding='utf-8')
 
 
 def test_design_accept_root_measurement_does_not_approve_a_container_rule(monkeypatch):

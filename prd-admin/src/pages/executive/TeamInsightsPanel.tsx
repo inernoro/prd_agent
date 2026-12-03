@@ -47,7 +47,7 @@ function SectionHead({ index, title, hint, right }: { index: string; title: stri
         style={{
           color: 'var(--text-secondary)',
           background: 'var(--bg-secondary)',
-          border: '1px solid var(--border-subtle)',
+          border: '1px solid transparent',
           fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
         }}
       >
@@ -791,7 +791,7 @@ function MemberDetail({ member, masked, costAvailable, bench }: { member: TeamIn
 
       <div
         className="text-[12px] leading-relaxed rounded-lg px-3 py-2.5"
-        style={{ background: 'var(--bg-secondary)', border: '1px solid var(--border-subtle)', color: 'var(--text-secondary)' }}
+        style={{ background: 'var(--bg-secondary)', border: '1px solid transparent', color: 'var(--text-secondary)' }}
       >
         本窗产出 <b className="tabular-nums" style={{ color: 'var(--text-primary)' }}>{member.output}</b> 件，
         分布在 <b className="tabular-nums" style={{ color: 'var(--text-primary)' }}>{member.outputDays}</b> 天。
@@ -852,7 +852,7 @@ function MemberDetail({ member, masked, costAvailable, bench }: { member: TeamIn
             <span
               key={h}
               className="text-[11px] px-2 py-0.5 rounded-full"
-              style={{ background: 'var(--bg-secondary)', border: '1px solid var(--border-subtle)', color: 'var(--text-secondary)' }}
+              style={{ background: 'var(--bg-secondary)', border: '1px solid transparent', color: 'var(--text-secondary)' }}
             >
               {h}
             </span>
@@ -986,7 +986,7 @@ export default function TeamInsightsPanel({ data, loading, masked: controlledMas
               type="button"
               onClick={toggleMask}
               className="inline-flex items-center gap-1.5 text-[11.5px] px-2.5 py-1 rounded-lg transition-colors hover:opacity-80"
-              style={{ background: 'var(--bg-secondary)', border: '1px solid var(--border-subtle)', color: 'var(--text-secondary)' }}
+              style={{ background: 'var(--bg-secondary)', border: '1px solid transparent', color: 'var(--text-secondary)' }}
             >
               {masked ? <EyeOff size={12} /> : <Eye size={12} />}
               {masked ? '匿名' : '明文'}

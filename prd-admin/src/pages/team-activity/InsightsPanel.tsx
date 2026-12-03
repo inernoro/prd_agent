@@ -6,7 +6,8 @@
  */
 import { lazy, Suspense, useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { BookOpen, Bug, Check, CheckCircle2, ClipboardList, EyeOff as IgnoreIcon, LayoutGrid, Maximize2, Megaphone, Microscope, Network, Radar, RotateCcw, ScrollText, TrendingUp, Users, X, type LucideIcon } from 'lucide-react';
+import { BookOpen, Bug, Check, CheckCircle2, ClipboardList, EyeOff as IgnoreIcon, LayoutGrid, Maximize2, Megaphone, Microscope, Network, Radar, RotateCcw, ScrollText, TrendingUp, Users, X } from 'lucide-react';
+import { SegmentPills } from '@/components/design/SegmentPills';
 import { GlassCard } from '@/components/design';
 import { MapSectionLoader, MapSpinner } from '@/components/ui/VideoLoader';
 import { MarkdownContent } from '@/components/ui/MarkdownContent';
@@ -471,7 +472,7 @@ export function InsightsPanel({ from, to }: { from?: string; to?: string }) {
       type="button"
       onClick={startBrief}
       title="从行为信号读懂用户此刻的处境（点击才分析）"
-      className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] border bg-cyan-500/10 text-semantic-cyan border-cyan-500/25 hover:bg-cyan-500/20 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+      className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] bg-cyan-500/10 text-semantic-cyan hover:bg-cyan-500/20 transition-colors cursor-pointer whitespace-nowrap shrink-0"
     >
       <ScrollText size={11} />
       AI 用户分析
@@ -480,26 +481,16 @@ export function InsightsPanel({ from, to }: { from?: string; to?: string }) {
 
   // 端点地图格头部右侧：热力图 ⇄ 站点地图 子切换器（端点地图的两种铺法，共用一格，不单独占格）
   const mapModeSwitcher = (
-    <div className="inline-flex rounded-lg border border-token-subtle bg-token-nested p-0.5">
-      {([
-        { key: 'heatmap' as const, label: '热力图', icon: LayoutGrid },
-        { key: 'sitemap' as const, label: '站点地图', icon: Network },
-      ]).map((m) => {
-        const MIcon = m.icon;
-        const active = mapMode === m.key;
-        return (
-          <button
-            key={m.key}
-            type="button"
-            onClick={() => setMapMode(m.key)}
-            className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-[11px] whitespace-nowrap transition-colors cursor-pointer ${active ? 'bg-cyan-500/15 text-semantic-cyan' : 'text-token-muted hover-text-primary'}`}
-          >
-            <MIcon size={11} />
-            {m.label}
-          </button>
-        );
-      })}
-    </div>
+    <SegmentPills
+      dense
+      ariaLabel="地图形式"
+      options={[
+        { value: 'heatmap', label: '热力图', icon: <LayoutGrid size={12} /> },
+        { value: 'sitemap', label: '站点地图', icon: <Network size={12} /> },
+      ]}
+      value={mapMode}
+      onChange={setMapMode}
+    />
   );
 
   // 头部右侧注入：AI 用户分析常驻入口 + 热力图⇄站点地图 子切换器（mapModeSwitcher 须先定义，避免 TDZ）
@@ -598,31 +589,23 @@ export function InsightsPanel({ from, to }: { from?: string; to?: string }) {
   // 控制条收纳（mobile-first-density）：视图切换 + 站点地图子模式 + AI 用户分析 全部合并进**一条**横滚条，
   // 地图卡头不再注入 headerExtra（桌面才注入）——手机端进内容前只有这一条控制条。
   const renderMobileSingle = () => {
-    const mobileViews: { key: string; label: string; icon: LucideIcon; active: boolean; onClick: () => void }[] = [
-      { key: 'heatmap', label: '热力图', icon: LayoutGrid, active: heroView === 'heatmap' && mapMode === 'heatmap', onClick: () => { setHeroView('heatmap'); setMapMode('heatmap'); } },
-      { key: 'sitemap', label: '站点地图', icon: Network, active: heroView === 'heatmap' && mapMode === 'sitemap', onClick: () => { setHeroView('heatmap'); setMapMode('sitemap'); } },
-      { key: 'trend', label: '趋势爆点', icon: TrendingUp, active: heroView === 'trend', onClick: () => setHeroView('trend') },
-      { key: 'board', label: '声道看板', icon: Megaphone, active: heroView === 'board', onClick: () => setHeroView('board') },
-    ];
+    const pickView = (next: 'heatmap' | 'sitemap' | 'trend' | 'board') => {
+      if (next === 'heatmap' || next === 'sitemap') { setHeroView('heatmap'); setMapMode(next); } else setHeroView(next);
+    };
     return (
       <div className="flex flex-col gap-2 lg:hidden">
         <div className="-mx-1 px-1 flex items-center gap-2 overflow-x-auto" style={{ overscrollBehavior: 'contain' }}>
-          <div className="inline-flex rounded-lg border border-token-subtle bg-token-nested p-0.5 shrink-0">
-            {mobileViews.map((v) => {
-              const VIcon = v.icon;
-              return (
-                <button
-                  key={v.key}
-                  type="button"
-                  onClick={v.onClick}
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] whitespace-nowrap shrink-0 transition-colors cursor-pointer ${v.active ? 'bg-cyan-500/15 text-semantic-cyan' : 'text-token-muted hover-text-primary'}`}
-                >
-                  <VIcon size={12} />
-                  {v.label}
-                </button>
-              );
-            })}
-          </div>
+          <SegmentPills
+            ariaLabel="图表"
+            options={[
+              { value: 'heatmap', label: '热力图', icon: <LayoutGrid size={12} /> },
+              { value: 'sitemap', label: '站点地图', icon: <Network size={12} /> },
+              { value: 'trend', label: '趋势爆点', icon: <TrendingUp size={12} /> },
+              { value: 'board', label: '声道看板', icon: <Megaphone size={12} /> },
+            ]}
+            value={heroView === 'heatmap' ? mapMode : heroView}
+            onChange={pickView}
+          />
           {aiAnalysisHeaderBtn}
         </div>
         <div key={`${heroView}-${mapMode}`} style={{ animation: 'voc-hero-swap .3s cubic-bezier(.22,1,.36,1) both', minHeight: 0 }}>
@@ -642,8 +625,9 @@ export function InsightsPanel({ from, to }: { from?: string; to?: string }) {
     </>
   );
 
+  // 外层不再套卡：里面的进度条、热力图、趋势、声道看板各自已经是一张卡，再包一层就是三层框
   return (
-    <GlassCard className="flex-1 flex flex-col" mobileFlush style={{ minHeight: 0 }}>
+    <div className="flex flex-1 flex-col" style={{ minHeight: 0 }}>
       <style>{`.voc-row-flash { box-shadow: inset 0 0 0 2px rgba(45,212,191,0.7); border-radius: 6px; }
         @keyframes voc-shimmer-sweep { from { transform: translateX(-100%); } to { transform: translateX(100%); } }
         @keyframes voc-hero-swap { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
@@ -652,13 +636,13 @@ export function InsightsPanel({ from, to }: { from?: string; to?: string }) {
         .voc-bento-tile { transition: grid-column .45s cubic-bezier(.2,.7,.2,1), grid-row .45s cubic-bezier(.2,.7,.2,1); min-height: 0; }
         .voc-bento-tile > * { height: 100%; min-height: 0; }`}</style>
       {/* 闭环 ribbon 作为固定头部（不随内容滚动），让下方 hero 能精确填满滚动视口首屏 */}
-      <div className="px-1.5 pt-2 sm:px-5 sm:pt-4 shrink-0">
+      <div className="shrink-0">
         <ExperienceRibbon mapData={mapData} insights={data} />
       </div>
       {/* 滚动区：hero 桌面填满首屏（lg:h-full），底部数据行 + 痛点明细全宽放其下方、滚动可见 */}
       <div className="flex-1 flex flex-col" style={{ minHeight: 0, overflowY: 'auto', overscrollBehavior: 'contain' }}>
         {/* Hero：桌面 2/3 热力图 + 1/3 仪表盘填满首屏 / 移动单图切换。切换时间窗(loading && data)叠「更新中」过渡态。 */}
-        <div className="relative px-1.5 sm:px-5 lg:h-full lg:shrink-0">
+        <div className="relative lg:h-full lg:shrink-0">
             {renderHeroView()}
 
           </div>
@@ -679,7 +663,7 @@ export function InsightsPanel({ from, to }: { from?: string; to?: string }) {
             <button
               type="button"
               onClick={startBrief}
-              className="inline-flex items-center gap-1 px-2 h-[20px] rounded text-[11px] border bg-cyan-500/10 text-semantic-cyan border-cyan-500/25 hover:bg-cyan-500/20 transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1 px-2 h-[20px] rounded text-[11px] bg-cyan-500/10 text-semantic-cyan hover:bg-cyan-500/20 transition-colors cursor-pointer"
             >
               <ScrollText size={11} />
               AI 用户分析
@@ -932,7 +916,7 @@ export function InsightsPanel({ from, to }: { from?: string; to?: string }) {
                   ) : null}
                   {brief.phase === 'done' && briefComplete && brief.typing.trim() ? (
                     publishedTitle ? (
-                      <span className="inline-flex items-center gap-1 px-2 h-[22px] rounded text-[11px] bg-emerald-500/10 text-semantic-success border border-emerald-500/25">
+                      <span className="inline-flex items-center gap-1 px-2 h-[22px] rounded text-[11px] bg-emerald-500/10 text-semantic-success">
                         <CheckCircle2 size={11} />
                         已发布
                       </span>
@@ -997,7 +981,7 @@ export function InsightsPanel({ from, to }: { from?: string; to?: string }) {
           }}
         />
       ) : null}
-    </GlassCard>
+    </div>
   );
 }
 

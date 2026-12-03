@@ -20,12 +20,15 @@ description: CDS 设计（精准技能）。用户说「/cds-design」、「发�
    - 缺少权限时按 [设计接入](../cds/reference/design-intake.md#开工前) 在同一工作区申请。已有原申请时，用原接入命令继续领取。已有可用的普通项目绑定时，在独立工作区接入设计。
    - 用脱敏回执核对项目、角色和凭据编号。CDS 地址以接入页面为准。
 
+3. **读目标系统自己的设计标准**。仓库里有对应的设计技能时先加载它，例如 MAP 后台页面用 [`map-design`](../map-design/SKILL.md)。没有时读该系统采用的框架：`cdscli --workspace-credential framework show <框架编号>`。出稿用这套标准的骨架和共用件，不另起风格。
+
 ## 二、硬规则：这一轮的结果是 CDS 稿件地址
 
 - 用户说设计（不管怎么说），结果必须是发布到 CDS 的私有稿件，并把稿件地址交给用户。
 - 稿件发布之前不改正式代码。Artifact、本地 HTML 这些原型只是出稿过程，不能代替稿件。
 - **应用框架是硬性条件，由门禁 G-10 判定**：
   - 原型用 `node <技能根>/cds/scripts/design/prototype-build.mjs --dir design/<目录> --checkout <正式仓库检出>` 在正式代码上构建：要演示的页面挂在正式的 AppShell 里，框架的壳、组件和令牌都来自正式代码；
+  - 用哪个正式前端、哪套起步页面由框架决定，`cdscli design scaffold` 已按框架写好 `prototype.json`；
   - 改动的正式文件放在 `src/overrides/`，在 `prototype.json` 登记；改动副本和原文件的差异就是交给实现方的源码差异；
   - 不手写 HTML，不自己抄一份令牌；
   - `spec/rules.md` 里的每条框架规则（R-xx）都要有通过的自检项，不能登记为例外。

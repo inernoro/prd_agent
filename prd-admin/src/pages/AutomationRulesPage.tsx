@@ -1,3 +1,4 @@
+import { PageHeader } from '@/components/design/PageHeader';
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useBreakpoint } from '@/hooks/useBreakpoint';
@@ -65,8 +66,8 @@ const inputCls =
   'w-full px-3 py-2 rounded-[12px] text-sm outline-none transition-colors'
   + ' hover:border-token-subtle focus:ring-2 focus:ring-white/10';
 const inputStyle: React.CSSProperties = {
-  background: 'var(--bg-input)',
-  border: '1px solid var(--border-default)',
+  background: 'var(--bg-secondary)',
+  border: '1px solid transparent',
   color: 'var(--text-primary)',
 };
 
@@ -161,7 +162,7 @@ function UserMultiSelect({ allUsers, selectedIds, onChange }: {
               <Search size={14} className="absolute left-2.5 top-1/2 -translate-y-1/2" style={{ color: 'var(--text-muted)' }} />
               <input ref={searchRef} type="text" value={search} onChange={(e) => setSearch(e.target.value)}
                 placeholder="搜索用户..." className="w-full pl-8 pr-3 h-8 rounded-[8px] text-sm outline-none"
-                style={{ background: 'var(--bg-input)', border: '1px solid var(--border-default)', color: 'var(--text-primary)' }}
+                style={{ background: 'var(--bg-secondary)', border: '1px solid transparent', color: 'var(--text-primary)' }}
               />
             </div>
           </div>
@@ -455,6 +456,7 @@ export default function AutomationRulesPage() {
 
   return (
     <div className="h-full min-h-0 flex flex-col gap-4 overflow-x-hidden">
+      <PageHeader title="自动化" description="系统事件发生，或外部系统推来消息时，自动执行一组动作" />
       {/* ── 事件驱动工作流提示 ── */}
       {eventWorkflows.length > 0 && (
         <GlassCard className="flex-shrink-0">
@@ -504,13 +506,13 @@ export default function AutomationRulesPage() {
       )}
 
       {/* 主从面板 */}
-      <GlassCard animated glow className="flex-1 min-h-0 overflow-hidden">
+      <div className="min-h-0 flex-1 overflow-hidden">
         <div className="grid h-full" style={{ gridTemplateColumns: isMobile ? '1fr' : '280px minmax(0, 1fr)', gridTemplateRows: isMobile ? 'auto minmax(0, 1fr)' : undefined }}>
 
           {/* ── 左侧：规则列表 ── */}
-          <div className="min-h-0 flex flex-col" style={{ borderRight: isMobile ? 'none' : '1px solid var(--nested-block-border)', borderBottom: isMobile ? '1px solid var(--nested-block-border)' : 'none', maxHeight: isMobile ? '40vh' : undefined, height: isMobile ? 'auto' : '100%' }}>
+          <div className="min-h-0 flex flex-col" style={{ borderBottom: isMobile ? '1px solid var(--nested-block-border)' : 'none', maxHeight: isMobile ? '40vh' : undefined, height: isMobile ? 'auto' : '100%' }}>
             {/* 列表头 */}
-            <div className="flex items-center justify-between px-4 py-3" style={{ borderBottom: '1px solid var(--nested-block-border)' }}>
+            <div className="flex items-center justify-between py-1 pr-3">
               <span className="text-xs font-medium" style={{ color: 'var(--text-muted)' }}>
                 自动化规则 ({rules.length})
               </span>
@@ -776,7 +778,7 @@ export default function AutomationRulesPage() {
             )}
           </div>
         </div>
-      </GlassCard>
+      </div>
 
       {/* 手动触发浮层 */}
       {triggerRuleId && (

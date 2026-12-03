@@ -269,6 +269,7 @@ export function TranscribeStatusCard({
   onRestyle,
   onEnterResult,
   onPlayRequest,
+  hideWhenSettled = false,
 }: {
   currentEntryId: string;
   noteEntryId?: string;
@@ -331,6 +332,11 @@ export function TranscribeStatusCard({
    * 写「进入结果页」却只是就地播放，是最典型的意外。
    */
   onPlayRequest?: () => void;
+  /**
+   * 没有在途处理、也没有失败时整张卡收起。给录音工作台用：原文、纪要、待办就在它下面，
+   * 再用 180px 高的一张绿卡说「全部完成」，说的是同一件事，挤掉的是正文。
+   */
+  hideWhenSettled?: boolean;
 }) {
   const inPlace = !!noteEntryId && noteEntryId === currentEntryId;
   // 时长只有播放器知道（条目元数据没这个字段），订阅它广播的那一个数
@@ -553,6 +559,9 @@ export function TranscribeStatusCard({
   const aiDown = aiUnavailable && !processing ? lastFailure : null;
   const chips = (noteEntryId && !inPlace) || subtitleEntryId || (noteEntryId && onRestyle)
     || (onEnterResult && !inPlace && !processing);
+
+  // 只是不渲染、不卸载：「完成后通知我」要靠这个组件亲眼看到 run 翻到终态的那一下
+  if (hideWhenSettled && !processing && !lastFailure) return null;
 
   return (
     /*

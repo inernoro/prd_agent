@@ -15,46 +15,6 @@ const TOOLBOX_PAGE_TABS: ToolboxSegmentedItem[] = [
   { key: 'capabilities', label: '基础能力', icon: <Wrench size={14} /> },
 ];
 
-export function ToolboxSegmentedControl({
-  items,
-  activeKey,
-  onChange,
-  compact = false,
-  label,
-}: {
-  items: ToolboxSegmentedItem[];
-  activeKey: string;
-  onChange: (key: string) => void;
-  compact?: boolean;
-  label: string;
-}) {
-  return (
-    <div
-      role="tablist"
-      aria-label={label}
-      className={cn('toolbox-segmented', compact && 'toolbox-segmented-compact')}
-    >
-      {items.map((item) => {
-        const active = item.key === activeKey;
-        return (
-          <button
-            key={item.key}
-            type="button"
-            role="tab"
-            aria-selected={active}
-            data-active={active}
-            className="toolbox-segmented-button"
-            onClick={() => onChange(item.key)}
-          >
-            {item.icon && <span className="toolbox-segmented-icon">{item.icon}</span>}
-            <span>{item.label}</span>
-          </button>
-        );
-      })}
-    </div>
-  );
-}
-
 export function ToolboxPageShell({
   pageTab,
   onPageTabChange,
@@ -82,7 +42,7 @@ export function ToolboxPageShell({
       />
 
       {controls && (
-        <div className="surface-nav-bar toolbox-filter-bar">
+        <div className="surface-nav-bar toolbox-filter-bar" data-variant="plain">
           <div className="surface-nav-content toolbox-filter-content">
             {controls}
           </div>

@@ -1,13 +1,13 @@
+import { useShallow } from 'zustand/react/shallow';
 import { MapSectionLoader } from '@/components/ui/VideoLoader';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { GlassCard } from '@/components/design/GlassCard';
 import { Button } from '@/components/design/Button';
-import { TabBar } from '@/components/design/TabBar';
+import { TipsEntryButton } from '@/components/daily-tips/TipsEntryButton';
 import { Select } from '@/components/design/Select';
 import { useBreakpoint } from '@/hooks/useBreakpoint';
 import { Dialog } from '@/components/ui/Dialog';
 import { getUsers, createUser, updateUserPassword, updateUserRole, updateUserStatus, unlockUser, forceExpireUser, forceExpireAll, updateUserDisplayName, adminImpersonate, getSystemRoles, getUserAuthz, updateUserAuthz, getAdminPermissionCatalog, getUserRateLimit, updateUserRateLimit, bulkDeleteUsers, getMiduoSsoConfig, importMiduoSsoBindings, updateMiduoSsoConfig } from '@/services';
-import { MoreVertical, Pencil, Search, UserCog, Users, Gauge, Trash2, FolderOpen, Image, Bug, Zap, Link2, RefreshCw } from 'lucide-react';
+import { MoreVertical, Pencil, Search, UserCog, Gauge, Trash2, FolderOpen, Image, Bug, Zap, Link2, RefreshCw } from 'lucide-react';
 import { getRoleMeta, ALL_ROLES } from '@/lib/roleConfig';
 import { AvatarEditDialog } from '@/components/ui/AvatarEditDialog';
 import { UserProfilePopover } from '@/components/ui/UserProfilePopover';
@@ -161,7 +161,7 @@ export default function UsersPage() {
   const [nameError, setNameError] = useState<string | null>(null);
 
   const [switchingUserId, setSwitchingUserId] = useState<string | null>(null);
-  const { login: authLogin, logout, setPermissionsLoaded, setMenuCatalogLoaded } = useAuthStore();
+  const { login: authLogin, logout, setPermissionsLoaded, setMenuCatalogLoaded } = useAuthStore(useShallow((s) => ({ login: s.login, logout: s.logout, setPermissionsLoaded: s.setPermissionsLoaded, setMenuCatalogLoaded: s.setMenuCatalogLoaded })));
   const loadThemeFromServer = useThemeStore((s) => s.loadFromServer);
   const loadNavOrderFromServer = useNavOrderStore((s) => s.loadFromServer);
   const canAuthzManage = useAuthStore((s) => Array.isArray(s.permissions) && s.permissions.includes('authz.manage'));
@@ -926,12 +926,9 @@ export default function UsersPage() {
 
   return (
     <div className="h-full min-h-0 flex flex-col gap-5 overflow-x-hidden">
-      <TabBar
-        title="用户管理"
-        icon={<Users size={16} />}
-      />
-
-      <GlassCard animated glow className="flex-1 min-h-0 flex flex-col">
+      {/* 原先顶上单独一条带框的栏只写着「用户管理」，下面才是搜索和动作。标题留给读屏，工具行就是页头。 */}
+      <h1 className="sr-only">用户管理</h1>
+      <div className="flex min-h-0 flex-1 flex-col">
         <div className={`flex ${isMobile ? 'flex-col gap-2.5' : 'flex-wrap items-center gap-2.5'}`}>
           <div className={`flex items-center gap-2.5 ${isMobile ? 'w-full flex-wrap' : 'min-w-0'}`}>
             <div className={`${isMobile ? 'w-full min-w-0' : 'flex-1 min-w-[200px] max-w-[320px]'}`}>
@@ -943,7 +940,7 @@ export default function UsersPage() {
                     setSearch(e.target.value);
                     setPage(1);
                   }}
-                  className="h-[36px] w-full rounded-[10px] pl-9 pr-4 text-[13px] outline-none transition-all duration-200 focus:ring-2 focus:ring-[var(--accent-gold)]/20 bg-token-nested border border-token-subtle text-token-primary"
+                  className="toolbar-fill h-[34px] w-full pl-9 pr-4 text-[13px] text-token-primary"
                   placeholder="搜索用户名或昵称"
                 />
               </div>
@@ -956,6 +953,7 @@ export default function UsersPage() {
                 setPage(1);
               }}
               uiSize="sm"
+              style={{ background: 'var(--bg-secondary)', borderColor: 'transparent' }}
               className={`${isMobile ? 'flex-1 min-w-0' : 'min-w-[72px]'} font-medium`}
             >
               <option value="">角色</option>
@@ -971,6 +969,7 @@ export default function UsersPage() {
                 setPage(1);
               }}
               uiSize="sm"
+              style={{ background: 'var(--bg-secondary)', borderColor: 'transparent' }}
               className={`${isMobile ? 'flex-1 min-w-0' : 'min-w-[72px]'} font-medium`}
             >
               <option value="">状态</option>
@@ -979,7 +978,8 @@ export default function UsersPage() {
             </Select>
           </div>
 
-          <div className={`${isMobile ? '' : 'ml-auto'} flex items-center gap-2 shrink-0 flex-wrap justify-end`}>
+          <div className={`toolbar-actions ${isMobile ? '' : 'ml-auto'} flex items-center gap-2 shrink-0 flex-wrap justify-end`}>
+            {!isMobile && <TipsEntryButton compact />}
             <Button variant="secondary" size="xs" disabled={loading} onClick={() => { void load(); }}>
               <RefreshCw size={12} className="mr-1" />
               {loading ? '读取中...' : '刷新状态'}
@@ -988,20 +988,15 @@ export default function UsersPage() {
               <Link2 size={12} className="mr-1" />
               SSO 接入
             </Button>
-            <div className="mx-0.5 h-6 w-px bg-token-nested" aria-hidden />
-            <Button variant="secondary" size="xs" onClick={openCreateUser}>
-              创建用户
-            </Button>
-            <div className="mx-0.5 h-6 w-px bg-token-nested" aria-hidden />
             <Button variant="danger" size="xs" onClick={handleForceExpireAll}>
               一键过期
+            </Button>
+            <Button variant="primary" size="xs" onClick={openCreateUser}>
+              创建用户
             </Button>
           </div>
         </div>
 
-        <div className="mt-2 text-xs text-token-muted" role="status">
-          {observedAt !== null && <>状态读取于 {new Date(observedAt).toLocaleTimeString('zh-CN', { hour12: false })}。账号启用与登录临时限制分别显示。</>}
-        </div>
         {loadError && (
           <div className="mt-2 text-xs" role="alert" style={{ color: 'var(--semantic-danger-text)' }}>
             用户状态更新失败，{observedAt !== null ? '当前展示上次读取结果' : '暂未读取到用户'}。请刷新重试。
@@ -1053,7 +1048,7 @@ export default function UsersPage() {
         )}
 
         <div
-          className="mt-4 flex-1 min-h-0 overflow-auto rounded-[14px] p-4 surface-inset"
+          className="mt-3 min-h-0 flex-1 overflow-auto"
         >
           {loading ? (
             <MapSectionLoader />
@@ -1422,9 +1417,13 @@ export default function UsersPage() {
           )}
         </div>
 
-        <div className="mt-3 pt-3 flex items-center justify-between border-t border-token-subtle">
-          <div className="text-[12px] text-token-muted">
-            共 {total} 人 · 第 {page} / {Math.max(1, Math.ceil(total / 50))} 页
+        {/* 翻页跟着计数靠左：右下角是全局通知铃的位置，「下一页」原先正好压在它下面 */}
+        <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-token-subtle pt-3">
+          <div className="flex min-w-0 flex-wrap gap-x-3 text-[12px] text-token-muted">
+            <span>共 {total} 人 · 第 {page} / {Math.max(1, Math.ceil(total / 50))} 页</span>
+            <span role="status">
+              {observedAt !== null && <>状态读取于 {new Date(observedAt).toLocaleTimeString('zh-CN', { hour12: false })}。账号启用与登录临时限制分别显示。</>}
+            </span>
           </div>
           <div className="flex items-center gap-1.5">
             <Button
@@ -1445,7 +1444,7 @@ export default function UsersPage() {
             </Button>
           </div>
         </div>
-      </GlassCard>
+      </div>
 
       <Dialog
         open={createOpen}

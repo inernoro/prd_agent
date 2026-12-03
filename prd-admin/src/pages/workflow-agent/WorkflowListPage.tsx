@@ -1,7 +1,8 @@
+import { useShallow } from 'zustand/react/shallow';
 import { useEffect, useMemo, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useHistoryBackedView } from '@/hooks/useHistoryBackedView';
-import { Sparkles } from 'lucide-react';
+import { Sparkles, Trash2 } from 'lucide-react';
 import { listWorkflows, createWorkflow, deleteWorkflow } from '@/services';
 import type { Workflow, WorkflowNode, WorkflowEdge } from '@/services/contracts/workflowAgent';
 import { GlassCard } from '@/components/design/GlassCard';
@@ -224,7 +225,6 @@ function WorkflowCard({ workflow, onEdit, onCanvas, onExecutions, onDelete }: {
 }) {
   return (
     <GlassCard
-      animated
       interactive
       padding="none"
       onClick={onEdit}
@@ -270,7 +270,7 @@ function WorkflowCard({ workflow, onEdit, onCanvas, onExecutions, onDelete }: {
 
         {/* 弹性间距 + 统计行固定在底部 */}
         <div className="flex-1" />
-        <div className="flex items-center justify-between mt-3 pt-2.5 border-t border-token-nested">
+        <div className="flex items-center justify-between mt-3">
           <div className="flex items-center gap-3 text-[11px] text-token-muted">
             <span>
               <span className="text-token-secondary">{workflow.executionCount}</span> 次执行
@@ -287,33 +287,12 @@ function WorkflowCard({ workflow, onEdit, onCanvas, onExecutions, onDelete }: {
         </div>
       </div>
 
-      {/* 操作栏 — 始终贴底 */}
-      <div className="flex items-center gap-1.5 px-4 py-2.5 mt-auto bg-token-nested border-t border-token-nested">
-        <button
-          className="surface-action surface-action-accent flex-1 h-7 rounded-[8px] text-[11px] font-semibold transition-all duration-150"
-          onClick={(e) => { e.stopPropagation(); onEdit(); }}
-        >
-          编辑
-        </button>
-        <button
-          className="surface-action flex-1 h-7 rounded-[8px] text-[11px] font-semibold transition-all duration-150"
-          onClick={(e) => { e.stopPropagation(); onCanvas(); }}
-        >
-          画布
-        </button>
-        <button
-          className="surface-action flex-1 h-7 rounded-[8px] text-[11px] font-semibold transition-all duration-150"
-          onClick={(e) => { e.stopPropagation(); onExecutions(); }}
-        >
-          执行
-        </button>
-        <button
-          className="surface-action surface-action-danger w-7 h-7 rounded-[8px] text-[11px] font-semibold transition-all duration-150 flex items-center justify-center flex-shrink-0"
-          onClick={(e) => { e.stopPropagation(); onDelete(); }}
-          title="删除"
-        >
-          关闭
-        </button>
+      {/* 操作栏 */}
+      <div className="mt-auto flex items-center gap-1 px-3 pb-3">
+        <Button size="sm" variant="ghost" className="flex-1" onClick={(e) => { e.stopPropagation(); onEdit(); }}>编辑</Button>
+        <Button size="sm" variant="ghost" className="flex-1" onClick={(e) => { e.stopPropagation(); onCanvas(); }}>画布</Button>
+        <Button size="sm" variant="ghost" className="flex-1" onClick={(e) => { e.stopPropagation(); onExecutions(); }}>执行</Button>
+        <Button size="sm" variant="ghost" aria-label="删除工作流" title="删除" className="text-token-muted" onClick={(e) => { e.stopPropagation(); onDelete(); }}><Trash2 size={14} /></Button>
       </div>
     </GlassCard>
   );
@@ -331,7 +310,7 @@ function WorkflowAiStarter({ onStart, busy }: { onStart: (prompt: string) => voi
   const [prompt, setPrompt] = useState('');
   function submit() { const t = prompt.trim(); if (t && !busy) onStart(t); }
   return (
-    <GlassCard animated>
+    <GlassCard>
       <div className="p-4 flex flex-col gap-3">
         <div className="flex items-center gap-2 flex-wrap">
           <Sparkles className="w-4 h-4" style={{ color: 'rgba(139,92,246,0.9)' }} />
@@ -373,7 +352,7 @@ function WorkflowAiStarter({ onStart, busy }: { onStart: (prompt: string) => voi
 
 function EmptyState({ onCreate, creating }: { onCreate: () => void; creating: boolean }) {
   return (
-    <GlassCard animated>
+    <GlassCard>
       <div className="flex flex-col items-center py-12 gap-5">
         <div
           className="surface-inset w-20 h-20 rounded-[20px] flex items-center justify-center text-[36px]"
@@ -650,7 +629,7 @@ function buildTestWorkflowTemplate(): {
 export function WorkflowListPage() {
   const navigate = useNavigate();
   const location = useLocation();
-  const { viewMode, setViewMode, setSelectedWorkflow, setSelectedExecution } = useWorkflowStore();
+  const { viewMode, setViewMode, setSelectedWorkflow, setSelectedExecution } = useWorkflowStore(useShallow((s) => ({ viewMode: s.viewMode, setViewMode: s.setViewMode, setSelectedWorkflow: s.setSelectedWorkflow, setSelectedExecution: s.setSelectedExecution })));
   const [workflows, setWorkflows] = useState<Workflow[]>([]);
   const [loading, setLoading] = useState(true);
   const [creating, setCreating] = useState(false);

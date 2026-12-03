@@ -224,7 +224,7 @@ export default function SpeechAgentCreatePage() {
         <div className="max-w-3xl mx-auto flex flex-col gap-4">
 
           {sourceFileName && (
-            <div className="flex items-center gap-2 px-3 py-2 rounded-lg bg-violet-500/10 border border-violet-400/30">
+            <div className="flex items-center gap-2 px-3 py-2 rounded-lg bg-violet-500/10">
               <FileText size={14} className="text-[color:var(--accent-fg-violet)]" />
               <span className="flex-1 text-sm text-[color:var(--accent-fg-violet)] truncate">已读入文件：{sourceFileName}</span>
               <span className="text-xs text-[color:var(--accent-fg-violet)]">{charCount} 字</span>
@@ -358,7 +358,7 @@ export default function SpeechAgentCreatePage() {
           )}
 
           {error && (
-            <div className="px-3 py-2 rounded-lg border border-rose-400/40 bg-rose-500/10 text-sm text-[color:var(--accent-fg-danger)]">
+            <div className="px-3 py-2 rounded-lg bg-rose-500/10 text-sm text-[color:var(--accent-fg-danger)]">
               {error}
             </div>
           )}
@@ -375,7 +375,7 @@ export default function SpeechAgentCreatePage() {
               type="button"
               onClick={handleSubmit}
               disabled={!canSubmit}
-              className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-lg bg-violet-600 hover:bg-violet-500 disabled:opacity-40 text-white text-sm font-medium transition-colors shadow-lg shadow-violet-500/20 disabled:shadow-none"
+              className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-lg button-primary disabled:opacity-40 text-sm font-medium transition-colors disabled:shadow-none"
             >
               {submitting ? <Loader2 size={14} className="animate-spin" /> : <Sparkles size={14} />}
               {submitting ? '创建中…' : '开始生成'}

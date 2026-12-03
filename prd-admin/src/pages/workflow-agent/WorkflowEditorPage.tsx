@@ -746,8 +746,6 @@ function CapsuleCard({ node, index, nodeExec, nodeOutput, streamingText, isExpan
   return (
     <div>
       <GlassCard
-        animated
-        glow={false}
         padding="none"
         className=""
       >
@@ -2117,7 +2115,7 @@ export function WorkflowEditorPage() {
 
             {/* 舱列表 */}
             {workflow.nodes.length === 0 ? (
-              <GlassCard animated>
+              <GlassCard>
                 <div className="flex flex-col items-center py-8 gap-3">
                   <span className="text-[13px] text-token-muted">
                     从左侧目录选择舱添加到工作流
@@ -2164,7 +2162,7 @@ export function WorkflowEditorPage() {
 
             {/* 最终产物 */}
             {latestExec && ['completed', 'failed', 'cancelled'].includes(latestExec.status) && latestExec.finalArtifacts.length > 0 && (
-              <GlassCard animated accentHue={latestExec.status === 'completed' ? 150 : 0} glow={latestExec.status === 'completed'}>
+              <GlassCard>
                 <div className="flex items-center gap-2 mb-3">
                   {latestExec.status === 'completed'
                     ? <CheckCircle2 className="w-5 h-5 text-token-success" />
@@ -2424,7 +2422,7 @@ function VariablesSection({ variables, values, onChange, disabled }: {
   const [collapsed, setCollapsed] = useState(false);
 
   return (
-    <GlassCard animated>
+    <GlassCard>
       <div
         className="flex items-center gap-2 cursor-pointer select-none"
         onClick={() => setCollapsed(!collapsed)}

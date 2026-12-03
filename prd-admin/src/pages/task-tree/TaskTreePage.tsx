@@ -1,3 +1,4 @@
+import { SegmentPills } from '@/components/design/SegmentPills';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Plus, RotateCcw, Trash2, GitBranch, X } from 'lucide-react';
 import {
@@ -20,6 +21,7 @@ import { readSseStream } from '@/lib/sse';
 import { useAuthStore } from '@/stores/authStore';
 import { toast } from '@/lib/toast';
 import { MapSectionLoader } from '@/components/ui/VideoLoader';
+import { PageHeader } from '@/components/design/PageHeader';
 import './taskTree.css';
 
 const STATUS: Record<TaskStatus, { label: string; color: string }> = {
@@ -454,40 +456,47 @@ export function TaskTreePage() {
   }
 
   return (
-    <div className="tt-root" style={{ height: '100%', minHeight: 0, display: 'flex', flexDirection: 'column' }}>
-      <header className="tt-top">
-        <div className="tt-brand"><b>个人任务树</b><span>注意力长在哪，卡点亮在哪</span></div>
-        <div className="tt-tabs">
-          <button className={view === 'tree' ? 'on' : ''} onClick={() => setView('tree')}>成长树</button>
-          <button className={view === 'wall' ? 'on' : ''} onClick={() => setView('wall')}>卡点墙</button>
-        </div>
-        <div className="tt-spacer" />
-        {trees.length > 1 && (
-          <select value={treeId} onChange={(e) => { setTreeId(e.target.value); void loadTree(e.target.value); }}>
-            {trees.map((t) => <option key={t.id} value={t.id}>{t.title}</option>)}
-          </select>
+    <div className="tt-root" style={{ height: '100%', minHeight: 0, display: 'flex', flexDirection: 'column', gap: 16 }}>
+      <PageHeader
+        title="个人任务树"
+        tabs={[{ key: 'tree', label: '成长树' }, { key: 'wall', label: '卡点墙' }]}
+        activeTab={view}
+        onTabChange={(key) => setView(key as 'tree' | 'wall')}
+        actions={(
+          <>
+            {trees.length > 1 && (
+              <select aria-label="切换任务树" className="toolbar-fill h-[34px] px-3 text-[13px]" value={treeId} onChange={(e) => { setTreeId(e.target.value); void loadTree(e.target.value); }}>
+                {trees.map((t) => <option key={t.id} value={t.id}>{t.title}</option>)}
+              </select>
+            )}
+            {view === 'tree' && (
+              <>
+                <select aria-label="排布方式" className="toolbar-fill h-[34px] px-3 text-[13px]" value={layout} onChange={(e) => setLayout(e.target.value as 'h' | 'r')}>
+                  <option value="h">横向整齐</option>
+                  <option value="r">径向生命树</option>
+                </select>
+                <button type="button" className="tt-btn" onClick={() => fit()}><RotateCcw size={14} /> 适配</button>
+              </>
+            )}
+            {showNewTree ? (
+              <span className="tt-newtree">
+                <input
+                  autoFocus
+                  aria-label="新任务树标题"
+                  value={newTreeTitle}
+                  onChange={(e) => setNewTreeTitle(e.target.value)}
+                  onKeyDown={(e) => { if (e.key === 'Enter') void createNewTree(); if (e.key === 'Escape') setShowNewTree(false); }}
+                  placeholder="新任务树标题"
+                />
+                <button type="button" className="tt-btn tt-primary" onClick={() => void createNewTree()}>创建</button>
+                <button type="button" className="tt-btn" onClick={() => setShowNewTree(false)}>取消</button>
+              </span>
+            ) : (
+              <button type="button" className="tt-btn" onClick={() => setShowNewTree(true)}><Plus size={14} /> 新建树</button>
+            )}
+          </>
         )}
-        <select value={layout} onChange={(e) => setLayout(e.target.value as 'h' | 'r')}>
-          <option value="h">横向整齐</option>
-          <option value="r">径向生命树</option>
-        </select>
-        <button className="tt-btn" onClick={() => fit()}><RotateCcw size={13} /> 适配</button>
-        {showNewTree ? (
-          <span className="tt-newtree">
-            <input
-              autoFocus
-              value={newTreeTitle}
-              onChange={(e) => setNewTreeTitle(e.target.value)}
-              onKeyDown={(e) => { if (e.key === 'Enter') void createNewTree(); if (e.key === 'Escape') setShowNewTree(false); }}
-              placeholder="新任务树标题"
-            />
-            <button className="tt-btn tt-primary" onClick={() => void createNewTree()}>创建</button>
-            <button className="tt-btn" onClick={() => setShowNewTree(false)}>取消</button>
-          </span>
-        ) : (
-          <button className="tt-btn" onClick={() => setShowNewTree(true)}><Plus size={13} /> 新建树</button>
-        )}
-      </header>
+      />
 
       <div className="tt-main" style={{ flex: 1, minHeight: 0, display: 'flex' }}>
         <div className="tt-stage" style={{ flex: 1, minWidth: 0, position: 'relative' }}>
@@ -532,17 +541,17 @@ export function TaskTreePage() {
                     onClick={(e) => { e.stopPropagation(); setSelectedId(n.id); }}
                   >
                     <g className={`tt-card${grow ? ' grow' : ''}`}>
-                      {isRoot && <rect className="tt-rootring" x={-5} y={-5} width={CW + 10} height={CH + 10} rx={18} fill="none" stroke="#7c5cff" strokeWidth={2} />}
+                      {isRoot && <rect className="tt-rootring" x={-5} y={-5} width={CW + 10} height={CH + 10} rx={18} fill="none" stroke="var(--accent-primary)" strokeWidth={2} />}
                       <rect
                         x={0} y={0} width={CW} height={CH} rx={15}
                         fill="var(--tt-card)"
-                        stroke={n.id === selectedId ? '#7c5cff' : n.status === 'blocked' ? '#e0563b' : 'var(--tt-card-bd)'}
+                        stroke={n.id === selectedId ? 'var(--accent-primary)' : n.status === 'blocked' ? '#e0563b' : 'var(--tt-card-bd)'}
                         strokeWidth={n.id === selectedId ? 2 : 1.2}
                       />
-                      <rect x={0} y={9} width={5} height={CH - 18} rx={2.5} fill={isRoot ? '#7c5cff' : st.color} />
-                      <circle cx={20} cy={21} r={4} fill={isRoot ? '#a78bff' : st.color} />
+                      <rect x={0} y={9} width={5} height={CH - 18} rx={2.5} fill={isRoot ? 'var(--accent-primary)' : st.color} />
+                      <circle cx={20} cy={21} r={4} fill={isRoot ? 'var(--accent-primary)' : st.color} />
                       <text x={32} y={25} className="tt-ttl">{(isRoot ? '创世支柱' : n.title).slice(0, 11)}</text>
-                      <text x={18} y={44} className="tt-sub" fill={isRoot ? '#a78bff' : st.color}>
+                      <text x={18} y={44} className="tt-sub" fill={isRoot ? 'var(--accent-primary)' : st.color}>
                         {(isRoot ? n.title : st.label + (n.status === 'blocked' ? ` · 卡 ${stuckDays(n.blockedSince)} 天` : '')).slice(0, 15)}
                       </text>
                       {n.status === 'blocked' && <circle className="tt-blockdot" cx={CW - 14} cy={15} r={5} fill="#e0563b" />}
@@ -583,7 +592,7 @@ export function TaskTreePage() {
         </aside>
       </div>
 
-      <footer className="tt-chat">
+      <footer className="tt-chat clear-fab">
         <div className="tt-chatlog">
           {chatLog.slice(-4).map((m, i) => (
             <div key={i} className={m.role === 'u' ? 'u' : 'a'}>{m.role === 'u' ? '你：' : '任务树：'}{m.text}</div>
@@ -747,10 +756,12 @@ function BlockersWall({
           <div className="sub">卡点按卡住时长排序，最久的在前。共 {items.length} 个。</div>
         </div>
         {canViewAll && (
-          <div className="tt-scope">
-            <button className={scope === 'mine' ? 'on' : ''} onClick={() => onScope('mine')}>我的</button>
-            <button className={scope === 'all' ? 'on' : ''} onClick={() => onScope('all')}>全员</button>
-          </div>
+          <SegmentPills
+            ariaLabel="卡点范围"
+            options={[{ value: 'mine', label: '我的' }, { value: 'all', label: '全员' }]}
+            value={scope}
+            onChange={onScope}
+          />
         )}
       </div>
       {items.length === 0 ? (

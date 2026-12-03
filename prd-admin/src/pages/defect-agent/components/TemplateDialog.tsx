@@ -1,3 +1,4 @@
+import { useShallow } from 'zustand/react/shallow';
 import { useState } from 'react';
 import { GlassCard } from '@/components/design/GlassCard';
 import { Dialog } from '@/components/ui/Dialog';
@@ -28,7 +29,7 @@ export function TemplateDialog() {
     addTemplateToList,
     updateTemplateInList,
     removeTemplateFromList,
-  } = useDefectStore();
+  } = useDefectStore(useShallow((s) => ({ templates: s.templates, setShowTemplateDialog: s.setShowTemplateDialog, addTemplateToList: s.addTemplateToList, updateTemplateInList: s.updateTemplateInList, removeTemplateFromList: s.removeTemplateFromList })));
 
   const [editingTemplate, setEditingTemplate] = useState<DefectTemplate | null>(
     null
@@ -157,7 +158,7 @@ export function TemplateDialog() {
         <div className="h-full overflow-y-auto -mx-1 px-1">
           {/* Create/Edit Form */}
           {isCreating && (
-            <GlassCard glow animated className="mb-4">
+            <GlassCard className="mb-4">
               <div className="space-y-3">
                 <div
                   className="text-[12px] font-medium"

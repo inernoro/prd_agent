@@ -1,3 +1,4 @@
+import { useShallow } from 'zustand/react/shallow';
 import { Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
   LayoutDashboard,
@@ -113,6 +114,16 @@ import { MapBrandMark } from '@/components/ui/MapBrandMark';
 import { applyDocumentThemeMode, transitionThemeMode } from '@/lib/themeTransition';
 
 type NavItem = { key: string; appKey: string; label: string; shortLabel: string; icon: React.ReactNode; description?: string; group?: string | null };
+
+/** 左侧导航的一行：图标在上、短名在下。首页和其余导航共用，选中只用一块浅底，不描边 */
+function RailItem({ label, title, icon, active, onClick }: { label: string; title: string; icon: React.ReactNode; active: boolean; onClick: () => void }) {
+  return (
+    <button type="button" className="rail-item" onClick={onClick} title={title} aria-current={active ? 'page' : undefined}>
+      <span className="rail-item-icon">{icon}</span>
+      {label}
+    </button>
+  );
+}
 
 /** 侧边栏分组定义 */
 const NAV_GROUPS: { key: string; label: string }[] = [
@@ -233,6 +244,7 @@ export default function AppShell() {
   const canAiEditAvatar = isRoot || permissions.includes('super') || permissions.includes('visual-agent.use');
   const collapsed = useLayoutStore((s) => s.navCollapsed);
   const fullBleedMain = useLayoutStore((s) => s.fullBleedMain);
+  const edgeToEdgeMain = useLayoutStore((s) => s.edgeToEdgeMain);
   const mobileDrawerOpen = useLayoutStore((s) => s.mobileDrawerOpen);
   const setMobileDrawerOpen = useLayoutStore((s) => s.setMobileDrawerOpen);
   const { isMobile } = useBreakpoint();
@@ -286,7 +298,7 @@ export default function AppShell() {
     defaultNavHidden,
     loaded: navOrderLoaded,
     loadFromServer: loadNavOrder,
-  } = useNavOrderStore();
+  } = useNavOrderStore(useShallow((s) => ({ navOrder: s.navOrder, navHidden: s.navHidden, defaultNavOrder: s.defaultNavOrder, defaultNavHidden: s.defaultNavHidden, loaded: s.loaded, loadFromServer: s.loadFromServer })));
   // 判断用户是否有自定义导航顺序（只看 navOrder，不看 navHidden）
   // 这样当用户只有隐藏项但没有自定义顺序时，仍然使用管理员默认顺序
   const hasCustomNavOrder = navOrder.length > 0;
@@ -845,8 +857,9 @@ export default function AppShell() {
             style={{
               ...glassFloatingButton,
               // 页面右下角有主操作按钮（如知识库「+」）时，它会声明 --page-fab-clearance，这里上移让位
-              bottom: NOTIFICATION_DOCK_BOTTOM,
-              right: dockCollapsed ? (dockEdgeHover ? 12 : -20) : 20,
+              // 页面底部有停靠栏时，铃铛并排坐进栏的右端（--page-bell-*），不再摞在内容上方
+              bottom: dockCollapsed ? NOTIFICATION_DOCK_BOTTOM : `var(--page-bell-bottom, ${NOTIFICATION_DOCK_BOTTOM})`,
+              right: dockCollapsed ? (dockEdgeHover ? 12 : -20) : 'var(--page-bell-right, 20px)',
               opacity: dockCollapsed && !dockEdgeHover ? 0.6 : isSnoozed ? 0.7 : 1,
               background: 'var(--panel-solid, rgba(18, 18, 22, 0.92))',
               border: `1px solid ${isSnoozed ? 'var(--border-subtle, rgba(127,127,127,0.25))' : tone.border}`,
@@ -1306,7 +1319,7 @@ export default function AppShell() {
 
       {/* 主体容器（背景动画已临时移除以消除渲染卡顿） */}
       <div className="relative h-full w-full">
-        {/* 侧边栏：全高贴边直边栏 + 右侧发丝分隔线（移动端隐藏）。
+        {/* 侧边栏：全高贴边直边栏（移动端隐藏）。
             2026-07-08 由"12px 悬浮圆角浮岛"改为业界主流的 flush rail
             （Linear/Slack/Notion/Arc 均此做法）：首页画布全出血后，
             浮岛侧栏与贴边内容不成对，通到顶底的直边栏两种画布都协调。 */}
@@ -1331,10 +1344,9 @@ export default function AppShell() {
               backgroundColor: 'var(--bg-elevated, #1e1e24)',
               backgroundImage: 'linear-gradient(180deg, rgba(36,38,44,1) 0%, rgba(20,24,28,1) 100%)',
             }),
-            // flush rail：无圆角，只保留右侧发丝分隔线（覆盖 glassSidebar 的四边 border/浮岛投影）
+            // flush rail：无圆角、无边线，只靠底色深浅和正文分开（覆盖 glassSidebar 的四边 border/浮岛投影）
             borderRadius: 0,
             border: 'none',
-            borderRight: '1px solid var(--border-faint)',
             boxShadow: 'none',
             pointerEvents: focusHideAside ? 'none' : 'auto',
           }}
@@ -1353,42 +1365,10 @@ export default function AppShell() {
             <MapBrandMark expanded={!collapsed} />
           </button>
 
-          {/* ── 首页按钮 ── */}
+          {/* 首页固定在最上面，和下面的导航同一种行、同一个间距，读起来是一列 */}
           {homeItem && (
-            <div className="flex justify-center px-1">
-              <button
-                type="button"
-                onClick={() => navigate(homeItem.key)}
-                className={cn(
-                  'group/nav relative flex flex-col items-center justify-center gap-0 w-full',
-                  'transition-all duration-200 ease-out rounded-[14px]',
-                  activeKey !== '/' && 'nav-item-hover'
-                )}
-                style={{
-                  color: activeKey === '/' ? 'var(--text-primary)' : 'var(--text-secondary)',
-                  width: 56,
-                  padding: '6px 0 4px',
-                  background: activeKey === '/' ? 'var(--launcher-control-bg)' : 'transparent',
-                  border: activeKey === '/' ? '1px solid var(--launcher-control-border)' : '1px solid transparent',
-                }}
-                title={homeItem.label}
-              >
-                <span
-                  className={cn(
-                    'inline-flex items-center justify-center shrink-0 transition-all duration-200 group-hover/nav:scale-105',
-                  )}
-                  style={{
-                    width: 28,
-                    height: 28,
-                    color: activeKey === '/' ? 'var(--text-primary)' : undefined,
-                  }}
-                >
-                  {homeItem.icon}
-                </span>
-                <span className="text-[10px] leading-tight mt-0.5" style={{ color: activeKey === '/' ? 'var(--text-primary)' : 'var(--text-muted)' }}>
-                  首页
-                </span>
-              </button>
+            <div className="-mb-0.5 flex shrink-0 justify-center px-1">
+              <RailItem label="首页" title={homeItem.label} icon={homeItem.icon} active={activeKey === '/'} onClick={() => navigate(homeItem.key)} />
             </div>
           )}
 
@@ -1410,18 +1390,18 @@ export default function AppShell() {
                 'h-full flex flex-col overflow-y-auto overflow-x-hidden nav-scroll-hidden',
                 collapsed ? 'items-center' : ''
               )}
-              style={{ paddingTop: 4, paddingRight: collapsed ? 0 : 2, paddingBottom: 8 }}
+              style={{ paddingRight: collapsed ? 0 : 2, paddingBottom: 8 }}
             >
               {groupedNav.map((group, gi) => (
                 <div key={group.key}>
-                  {/* 分组分隔线（非首组）— 组间距比组内间距更大 */}
+                  {/* 分组：一小段细线加两侧等距留白，只比行距大一档，不把一列切成几块 */}
                   {gi > 0 && (
                     <div
-                      className={cn('mx-auto', collapsed ? 'my-4' : 'my-5 mx-3')}
+                      className={cn('mx-auto', collapsed ? 'my-2.5' : 'my-3 mx-3')}
                       style={{
                         height: 1,
                         background: 'var(--border-faint)',
-                        width: collapsed ? 24 : undefined,
+                        width: collapsed ? 20 : undefined,
                       }}
                     />
                   )}
@@ -1437,45 +1417,11 @@ export default function AppShell() {
                   )}
 
                   {/* 分组内的导航项 */}
-                  <div className="flex flex-col gap-0.5 items-center px-1">
+                  <div className="flex flex-col gap-1 items-center px-1">
                     {group.items.map((it) => {
-                      const active = it.key === activeKey;
                       return (
-                        <button
-                          key={it.key}
-                          type="button"
-                          onClick={() => navigate(it.key)}
-                          className={cn(
-                            'group/nav relative flex flex-col items-center justify-center gap-0 w-full',
-                            'transition-all duration-200 ease-out rounded-[14px]',
-                            !active && 'nav-item-hover'
-                          )}
-                          style={{
-                            color: active ? 'var(--text-primary)' : 'var(--text-secondary)',
-                            width: 56,
-                            padding: '6px 0 4px',
-                            background: active ? 'var(--launcher-control-bg)' : 'transparent',
-                            border: active ? '1px solid var(--launcher-control-border)' : '1px solid transparent',
-                          }}
-                          title={it.description ? `${it.label} - ${it.description}` : it.label}
-                        >
-                          {/* 图标容器 */}
-                          <span
-                            className={cn(
-                              'inline-flex items-center justify-center shrink-0 transition-all duration-200 group-hover/nav:scale-105',
-                            )}
-                            style={{
-                              width: 28,
-                              height: 28,
-                              color: active ? 'var(--text-primary)' : undefined,
-                            }}
-                          >
-                            {it.icon}
-                          </span>
-                          <span className="text-[10px] leading-tight text-center mt-0.5" style={{ color: active ? 'var(--text-primary)' : 'var(--text-muted)' }}>
-                            {it.shortLabel}
-                          </span>
-                        </button>
+                        <RailItem key={it.key} label={it.shortLabel} title={it.description ? `${it.label} - ${it.description}` : it.label}
+                          icon={it.icon} active={it.key === activeKey} onClick={() => navigate(it.key)} />
                       );
                     })}
                   </div>
@@ -1589,7 +1535,7 @@ export default function AppShell() {
                       <button
                         type="button"
                         className="h-10 w-10 shrink-0 cursor-pointer overflow-hidden rounded-full outline-none transition-opacity hover:opacity-85 focus-visible:ring-2 focus-visible:ring-[var(--border-focus)]"
-                        style={{ background: 'var(--nested-block-bg)', border: '1px solid var(--border-subtle)' }}
+                        style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}
                         aria-label="修改我的头像"
                         title="点头像即可修改头像"
                       >
@@ -1984,7 +1930,7 @@ export default function AppShell() {
                                         className="inline-flex items-center gap-1.5 text-[11px] px-2.5 py-1 rounded-[6px] transition-colors hover-bg-soft cursor-pointer no-underline"
                                         style={{
                                           background: 'var(--nested-block-bg)',
-                                          border: '1px solid var(--border-subtle)',
+                                          border: '1px solid transparent',
                                           color: 'var(--accent-gold)',
                                         }}
                                       >
@@ -2074,6 +2020,8 @@ export default function AppShell() {
                 ? (readerOverride ? 'p-0' : 'px-[var(--mobile-padding,16px)] py-3')
                 : fullBleedMain
                   ? 'p-0'
+                  // 自带左右分栏、自己就是一整屏的工作区（知识库库内）
+                  : edgeToEdgeMain ? 'p-0'
                   : isHomePage
                     ? 'p-0'
                     // 四边同宽：原来是 px-4 py-3（左右 16、上下 12），用户 2026-09-15

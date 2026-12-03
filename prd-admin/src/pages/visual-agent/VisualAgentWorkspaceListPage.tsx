@@ -222,7 +222,8 @@ const TYPING_TEXTS = [
   '帮我创作一幅插画作品...',
 ];
 
-function useTypingPlaceholder() {
+/** 打字动效每秒更新二十多次，自成一个组件：逐字更新只重绘这一行，不带着整个输入区一起重绘。 */
+function TypingPlaceholder() {
   const [displayText, setDisplayText] = useState('');
   const [textIndex, setTextIndex] = useState(0);
   const [isDeleting, setIsDeleting] = useState(false);
@@ -257,7 +258,7 @@ function useTypingPlaceholder() {
     return () => clearTimeout(timeout);
   }, [charIndex, isDeleting, textIndex]);
 
-  return displayText;
+  return <>{displayText}</>;
 }
 
 // ============ 绘图模型选择（工具行 chip） ============
@@ -455,7 +456,6 @@ function QuickInputBox(props: {
     value, onChange, onSubmit, loading, onImageSelect, selectedImage, onRemoveImage,
     size = '1024x1024', onSizeChange, availableSizes, modelOptions, modelId, onModelChange, modelsLoading, inputRef,
   } = props;
-  const typingPlaceholder = useTypingPlaceholder();
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [isFocused, setIsFocused] = useState(false);
@@ -660,7 +660,7 @@ function QuickInputBox(props: {
               className="absolute left-5 right-5 pointer-events-none"
               style={{ top: 16, color: 'var(--text-muted)', fontSize: 14, lineHeight: 1.65 }}
             >
-              {typingPlaceholder}
+              <TypingPlaceholder />
               <span className="animate-pulse">|</span>
             </div>
           )}
@@ -1969,7 +1969,7 @@ export default function VisualAgentWorkspaceListPage(props: { fullscreenMode?: b
       {/* 错误提示 */}
       {error ? (
         <div className="px-5 mt-4">
-          <GlassCard animated glow>
+          <GlassCard>
             <div className="text-sm" style={{ color: 'rgba(255,120,120,0.95)' }}>
               {error}
             </div>

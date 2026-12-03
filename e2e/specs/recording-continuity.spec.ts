@@ -824,7 +824,9 @@ test.describe('录音结果返回上下文门禁', () => {
       return `${url.searchParams.get('store')}:${url.searchParams.get('entry')}`;
     }).toBe(`${STORE_ID}:${ENTRY_ID}`);
     await expect(page.getByTestId('audio-play-toggle')).toBeEnabled();
-    await expect(page.getByRole('button', { name: '原文', exact: true })).toHaveCount(0);
+    // 守的是「打开录音就看见原文，不用先点一下」。正文区窄于并排门槛时「原文」会并进页签，
+    // 所以不能再钉「没有叫原文的按钮」，直接认第一句在不在屏上。
+    await expect(page.getByText('验收注入第 1 段', { exact: false }).first()).toBeInViewport();
 
     await page.getByRole('button', { name: '返回列表', exact: true }).click();
     await expect.poll(() => new URL(page.url()).searchParams.get('entry')).toBeNull();

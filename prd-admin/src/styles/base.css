@@ -356,12 +356,6 @@ select optgroup {
   display: none; /* Chrome/Safari/Opera */
 }
 
-/* 侧边栏导航项：hover 效果（纯 CSS，避免 JS 残影） */
-.nav-item-hover:hover {
-  background: var(--launcher-control-bg) !important;
-  border-color: var(--launcher-control-border) !important;
-}
-
 /* react-syntax-highlighter (Prism) 代码块 token span 防类名碰撞。
    Prism 的 markdown 语法会给表格的每个管道符/单元格 token 打上字面类名
    `table`（还有 table-header-row / table-line 等），它与 Tailwind v4 的显示

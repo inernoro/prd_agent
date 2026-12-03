@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { buildLibraryHeadline, countRecent } from './libraryHeadline';
-import { availableGroupModes, buildSiteGroups, normalizeGroupMode, orderByVisits } from './siteGrouping';
+import { availableGroupModes, buildSiteGroups, normalizeGroupMode, orderByVisits, toDateBucketLabel } from './siteGrouping';
 import type { HostedSite, HostedSiteTraffic, WebPageGroup } from '@/services/real/webPages';
 
 const site = (o: Partial<HostedSite> & { id: string }): HostedSite => ({
@@ -11,12 +11,11 @@ const site = (o: Partial<HostedSite> & { id: string }): HostedSite => ({
 } as HostedSite);
 
 describe('主控台结论行', () => {
-  const base = { mode: 'time' as const, total: 184, loaded: 184, recentCount: 12, shown: 184, filtered: false };
+  const base = { total: 184, loaded: 184, recentCount: 12, shown: 184, filtered: false };
 
-  it('主句写清「按什么组织 · 看的哪一批」', () => {
-    expect(buildLibraryHeadline(base).lead).toBe('按时间 · 全部');
-    expect(buildLibraryHeadline({ ...base, mode: 'folder', scopeLabel: '验收报告' }).lead).toBe('按文件夹 · 验收报告');
-    expect(buildLibraryHeadline({ ...base, mode: 'source', scopeLabel: '工作流生成' }).lead).toBe('按来源 · 工作流生成');
+  it('大标题只说看的是哪一批', () => {
+    expect(buildLibraryHeadline(base).lead).toBe('全部网页');
+    expect(buildLibraryHeadline({ ...base, scopeLabel: '验收报告' }).lead).toBe('验收报告');
   });
 
   it('全部加载完才报「最近 7 天新增」', () => {
@@ -68,6 +67,15 @@ describe('组织方式四档', () => {
     site({ id: 'b', sourceType: 'upload', folder: '周报' }),
     site({ id: 'c', sourceType: 'workflow' }),
   ];
+
+  it('时间分节由近到远放粗，同一周的网页落在同一节里', () => {
+    const now = new Date(2026, 11, 3, 12);
+    const at = (days: number) => new Date(2026, 11, 3 - days, 9).toISOString();
+    expect([0, 1, 6, 7, 29].map((d) => toDateBucketLabel(at(d), now))).toEqual(['近 7 天', '近 7 天', '近 7 天', '近 30 天', '近 30 天']);
+    expect(toDateBucketLabel(at(45), now)).toBe('10 月');
+    expect(toDateBucketLabel(at(400), now)).toBe('2025 年 10 月');
+    expect(toDateBucketLabel('not-a-date', now)).toBe('未知时间');
+  });
 
   it('按来源分节，标签走来源注册表', () => {
     expect(buildSiteGroups(items, 'source').map((g) => [g.label, g.items.length])).toEqual([

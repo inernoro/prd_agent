@@ -286,7 +286,7 @@ export default function KnowledgeEntryPicker({
           {selectedEntries.map((entry) => (
             <div
               key={knowledgeEntrySelectionKey(entry)}
-              className="flex min-h-11 items-center justify-between gap-2 rounded-lg border border-blue-500/40 bg-blue-500/10 px-2.5 py-1.5 text-xs"
+              className="flex min-h-11 items-center justify-between gap-2 rounded-lg bg-blue-500/10 px-2.5 py-1.5 text-xs"
             >
               <span className="min-w-0 truncate text-token-primary" title={`${entry.storeName} / ${entry.title}`}>
                 <span className="text-token-muted">{entry.storeName}</span>
@@ -389,7 +389,7 @@ export default function KnowledgeEntryPicker({
                     type="button"
                     onClick={() => toggleDraft(entry)}
                     title={`取消选择 ${entry.storeName} / ${entry.title}`}
-                    className="flex min-h-11 max-w-60 shrink-0 items-center gap-1.5 rounded-lg border border-blue-500/35 bg-blue-500/10 px-2.5 text-xs text-token-primary transition-colors hover:bg-blue-500/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+                    className="flex min-h-11 max-w-60 shrink-0 items-center gap-1.5 rounded-lg bg-blue-500/10 px-2.5 text-xs text-token-primary transition-colors hover:bg-blue-500/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
                   >
                     <span className="truncate">{entry.storeName} / {entry.title}</span>
                     <X size={12} className="shrink-0" />
@@ -499,7 +499,7 @@ export default function KnowledgeEntryPicker({
                                 title={`${selectedStore.name} / ${entry.title}`}
                                 className={`flex min-h-11 w-full items-center gap-2 rounded-lg border px-3 py-2 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${selected ? 'border-blue-500 bg-blue-500/10' : 'border-transparent text-token-secondary hover-bg-soft'}`}
                               >
-                                <span className={`flex h-5 w-5 shrink-0 items-center justify-center rounded border ${selected ? 'border-blue-500 bg-blue-500 text-white' : 'border-token-subtle'}`}>
+                                <span className={`flex h-5 w-5 shrink-0 items-center justify-center rounded border ${selected ? 'border-blue-500 button-primary ' : 'border-token-subtle'}`}>
                                   {selected && <Check size={13} />}
                                 </span>
                                 <span className="min-w-0 flex-1 truncate text-xs text-token-primary">

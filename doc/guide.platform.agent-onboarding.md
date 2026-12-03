@@ -204,7 +204,7 @@ PRD Agent 是一个 **AI Agent 工厂**——你描述想要什么样的 Agent�
 | 代码卫生 | `/hygiene` | 检查代码质量，清理技术债务 |
 | LLM 可视化审计 | `/visibility` | 扫描所有 LLM 调用点，确认不会让用户面对空白等待 |
 | 创建执行器 | `/create-executor` | 全自动接入新的 CLI Agent 执行器（lobster / claude-code / 你的自定义工具）|
-| 修复样式偏差 | `/fix-surface` | 页面灰蒙蒙、不透明、hover 不一致时一键统一到 Surface System |
+| 设计或统一页面样式 | `/map-design` | 新建、改版页面，或样式不一致时按 MAP 设计标准处理 |
 
 **重要原则**：
 - 你不需要看代码，但需要打开页面验收效果
@@ -497,7 +497,7 @@ PRD Agent 是一个 **AI Agent 工厂**——你描述想要什么样的 Agent�
 | 代码卫生 | `/hygiene` | 10 维度代码体检 + 自动修复计划 | 阶段 3 |
 | LLM 可视化审计 | `/visibility` | 扫描 LLM 调用点，确认无空白等待 | 阶段 3 |
 | **创建执行器** | `/create-executor` | 全自动接入新的 CLI Agent 执行器 | 阶段 3 |
-| 修复样式偏差 | `/fix-surface` | 灰蒙蒙/不透明/hover 不一致一键统一 | 阶段 3 |
+| 设计或统一页面样式 | `/map-design` | MAP 后台页面的唯一设计标准 | 阶段 3 |
 | 边界检查 | `/scope-check` | 分支受控审计，检测越界修改 | 阶段 4 |
 | 冲突解决 | `/resolve` | PR 前预合并主分支 | 阶段 4 |
 | 部署流水线 | `/cds-deploy` | 构建 + 部署 + 冒烟一条龙 | 阶段 4 |

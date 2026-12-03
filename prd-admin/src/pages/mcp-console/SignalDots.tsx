@@ -67,7 +67,7 @@ export function SignalLegend() {
   return (
     <div
       className="hidden flex-wrap items-center gap-x-3.5 gap-y-1.5 rounded-[11px] px-3 py-2 sm:flex"
-      style={{ background: 'var(--bg-sunken)', border: '1px solid var(--border-subtle)' }}
+      style={{ background: 'var(--bg-secondary)', border: '1px solid transparent' }}
     >
       <span className="text-[10.5px]" style={{ color: 'var(--text-disabled)' }}>
         能力

@@ -1,12 +1,12 @@
+import { PageHeader } from '@/components/design/PageHeader';
 import { useSmartBack } from '@/hooks/useSmartBack';
 import { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, GitPullRequest, X } from 'lucide-react';
+import { GitPullRequest, X } from 'lucide-react';
 import { useSearchParams } from 'react-router-dom';
 import { GitHubConnectCard } from './GitHubConnectCard';
 import { AddPrForm } from './AddPrForm';
 import { PrItemList } from './PrItemList';
 import { usePrReviewStore } from './usePrReviewStore';
-import { TipsEntryButton } from '@/components/daily-tips/TipsEntryButton';
 
 /**
  * PR Review V2 主页面 —— 单文件不超过 200 行。
@@ -115,39 +115,15 @@ export function PrReviewPage() {
     });
   }, [authStatus?.connected, itemsLoadedOnce, searchParams, setSearchParams, items, addItem]);
 
-  // surface-tone-dark：钉死暗底 + token 文字，浅色主题下会深字压深底（1.06:1）
   return (
-    <div className="min-h-full bg-[#0d0b16] text-token-primary surface-tone-dark">
-      <div className="max-w-6xl mx-auto px-6 py-8">
-        {/* Header */}
-        <div data-tour-id="pr-review-page-title" className="flex items-center gap-4 mb-6">
-          <button
-            type="button"
-            onClick={goBack}
-            className="p-2 rounded-lg bg-token-nested text-token-secondary hover-bg-soft transition"
-            aria-label="返回"
-          >
-            <ArrowLeft size={18} />
-          </button>
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-violet-500/15 border border-violet-500/20 flex items-center justify-center">
-              <GitPullRequest size={20} className="text-violet-300" />
-            </div>
-            <div>
-              <div className="text-xl font-bold">PR 审查智能体</div>
-              <div className="text-xs text-token-secondary">
-                用你自己的 GitHub 账号审查任意有权访问的 PR
-              </div>
-            </div>
-          </div>
-          <div className="ml-auto">
-            <TipsEntryButton />
-          </div>
-        </div>
-
+    <div className="flex h-full min-h-0 flex-col gap-4">
+      <div data-tour-id="pr-review-page-title" className="shrink-0">
+        <PageHeader title="PR 审查" onBack={goBack} description="用你自己的 GitHub 账号，审查任意你有权访问的 PR" />
+      </div>
+      <div className="min-h-0 flex-1 overflow-y-auto" style={{ overscrollBehavior: 'contain' }}>
         {/* 深链自动发起审查提示 */}
         {autoStartNotice && (
-          <div className="mb-4 rounded-lg border border-violet-500/30 bg-violet-500/10 px-4 py-3 flex items-center gap-3 text-sm text-[color:var(--accent-fg-violet)]">
+          <div className="mb-4 flex items-center gap-3 rounded-[10px] bg-token-nested px-3 py-2 text-[13px] text-token-secondary">
             <GitPullRequest size={14} className="shrink-0" />
             <div className="flex-1 break-all">{autoStartNotice}</div>
             <button
@@ -163,12 +139,12 @@ export function PrReviewPage() {
 
         {/* Error banner */}
         {errorMessage && (
-          <div className="mb-4 rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-3 flex items-center gap-3 text-sm text-[color:var(--accent-fg-danger)]">
+          <div role="alert" className="mb-4 flex items-center gap-3 rounded-[10px] px-3 py-2 text-[13px]" style={{ background: 'var(--semantic-danger-soft)', color: 'var(--semantic-danger-text)' }}>
             <div className="flex-1">{errorMessage}</div>
             <button
               type="button"
               onClick={clearError}
-              className="p-1 rounded hover-bg-soft text-red-200"
+              className="p-1 rounded hover-bg-soft"
               aria-label="关闭"
             >
               <X size={14} />
@@ -177,8 +153,8 @@ export function PrReviewPage() {
         )}
 
         {/* Body */}
-        <div className="grid grid-cols-1 lg:grid-cols-[340px_1fr] gap-5">
-          <div data-tour-id="pr-review-sidebar" className="space-y-4">
+        <div className="grid grid-cols-1 gap-x-10 gap-y-6 lg:grid-cols-[340px_minmax(0,1fr)]">
+          <div data-tour-id="pr-review-sidebar" className="flex flex-col gap-6">
             <GitHubConnectCard />
             <AddPrForm />
           </div>

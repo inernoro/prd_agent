@@ -214,7 +214,7 @@ export function SelectionFeedbackOverlay(props: SelectionFeedbackOverlayProps): 
           <button
             type="button"
             onClick={handleSubmit}
-            className="shrink-0 rounded-md bg-purple-500 px-2 py-1 text-[10px] text-white hover:bg-purple-600 transition-colors"
+            className="shrink-0 rounded-md button-primary px-2 py-1 text-[10px] transition-colors"
           >
             提交
           </button>

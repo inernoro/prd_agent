@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Dispatch, SetStateAction } from 'react';
 import { BarChart3, Copy, Eye, Lock, Search, Share2, X } from 'lucide-react';
+import { SegmentPills } from '@/components/design/SegmentPills';
 import type { HostedSite, ShareLinkItem } from '@/services/real/webPages';
 import { listSiteShares, renewSiteShare, revokeSiteShare } from '@/services';
 import { toast } from '@/lib/toast';
@@ -186,54 +187,33 @@ export function SharesWorkspace({
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-3" data-tour-id="webpages-shares-workspace">
-      {/* 标题 + 口径 + 三层筛选 + 搜索 */}
+      {/* 标题 + 三层筛选 + 搜索；结论直接写在标题下面，不再单独套一个提示框 */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="min-w-0">
-          <div className="text-[15px] font-semibold" style={{ color: 'var(--text-primary)' }}>我创建的分享</div>
-          <div className="mt-0.5 text-[11.5px]" style={{ color: 'var(--text-muted)' }}>
-            口径：有效 = 未过期且未撤销
-          </div>
-        </div>
+        <h1 className="text-[22px] font-semibold leading-7 text-token-primary" title="有效 = 未过期且未撤销">我创建的分享</h1>
         <div className="flex items-center gap-2">
-          <div className="flex items-center gap-1 rounded-lg p-0.5" style={{ background: 'var(--bg-tertiary)' }}>
-            {(['active', 'expired', 'revoked'] as ShareTier[]).map((t) => {
-              const on = only === t;
-              return (
-                <button
-                  key={t}
-                  type="button"
-                  // 再点一次取消筛选回到全景——这组是筛选不是导航，必须能退出
-                  onClick={() => setOnly(on ? null : t)}
-                  className="rounded-md px-2.5 py-1 text-xs"
-                  style={{
-                    background: on ? 'var(--accent-primary)' : 'transparent',
-                    color: on ? 'var(--accent-on-solid)' : 'var(--text-secondary)',
-                    fontWeight: on ? 600 : 400,
-                  }}
-                >
-                  {TIER_META[t].label} {ledger[t].length}
-                </button>
-              );
-            })}
-          </div>
+          <SegmentPills<ShareTier | 'all'>
+            ariaLabel="链接状态"
+            options={[
+              { value: 'all', label: '全部', badge: links.length },
+              ...(['active', 'expired', 'revoked'] as ShareTier[]).map((t) => ({ value: t, label: TIER_META[t].label, badge: ledger[t].length })),
+            ]}
+            value={only ?? 'all'}
+            onChange={(next) => setOnly(next === 'all' ? null : next)}
+          />
           <div className="relative">
-            <Search size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2" style={{ color: 'var(--text-muted)' }} />
+            <Search size={13} className="absolute left-3 top-1/2 -translate-y-1/2 text-token-muted" />
             <input
               value={keyword}
               onChange={(e) => setKeyword(e.target.value)}
               placeholder="搜索链接或站点"
-              className="rounded-lg py-1.5 pl-8 pr-3 text-xs outline-none"
-              style={{ width: 200, background: 'var(--bg-input)', border: '1px solid var(--border-subtle)', color: 'var(--text-primary)' }}
+              className="toolbar-fill h-[34px] w-[220px] pl-8 pr-3 text-[13px] text-token-primary"
             />
           </div>
         </div>
       </div>
 
       {/* 结论先行：数字可点，点了筛到对应层 */}
-      <div
-        className="rounded-xl px-5 py-4 text-[14.5px] leading-relaxed"
-        style={{ background: 'var(--semantic-warning-soft)', border: '1px solid var(--semantic-warning-border)', color: 'var(--text-secondary)' }}
-      >
+      <div className="text-[14px] leading-7 text-token-secondary">
         {conclusion.map((seg, i) =>
           seg.drillTo ? (
             <button
@@ -288,7 +268,7 @@ export function SharesWorkspace({
         </div>
       ) : (
         <div
-          className="flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto pr-0.5"
+          className="flex min-h-0 flex-1 flex-col overflow-y-auto"
           style={{ overscrollBehavior: 'contain' }}
         >
           {tiers.map((t) => {
@@ -315,7 +295,7 @@ export function SharesWorkspace({
       )}
 
       {/* 脚注：把两个不可逆/留痕的语义说清楚，省得用户点之前来问 */}
-      <div className="flex flex-wrap items-center justify-between gap-2 pt-2 text-[11px]" style={{ borderTop: '1px solid var(--border-subtle)', color: 'var(--text-muted)' }}>
+      <div className="flex flex-wrap items-center justify-between gap-2 pr-16 text-[12px] text-token-muted">
         <span>续期会写入续期历史（谁在什么时候续了多久），撤销不可逆——两者都在链接行内就地完成，不跳页。</span>
         <span>共 {links.length} 条 · 按最后访问排序</span>
       </div>
@@ -368,21 +348,12 @@ function TierSection({
 }) {
   const meta = TIER_META[tier];
   const now = Date.now();
-  // 过期层整体压暗一档、走虚线边框（还在，但已经不生效）；撤销层走淡红
-  const dashed = tier === 'expired';
-  const borderColor = tier === 'revoked' ? 'var(--semantic-danger-border)' : 'var(--border-subtle)';
-
   return (
     <>
       {showHeading && (
-        <div className="flex items-center justify-between gap-3 px-1 pb-1 pt-4">
-          <span
-            className="text-[12px] font-semibold"
-            style={{ color: tier === 'revoked' ? 'var(--accent-fg-danger)' : 'var(--text-secondary)' }}
-          >
-            {meta.label} · {rows.length}
-          </span>
-          <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>{meta.hint}</span>
+        <div className="flex items-baseline gap-2 px-3 pb-1.5 pt-6">
+          <h2 className="text-[14px] font-semibold text-token-primary">{meta.label}</h2>
+          <span className="text-[12px] text-token-muted">{meta.hint}</span>
         </div>
       )}
       {rows.map((l) => {
@@ -392,18 +363,15 @@ function TierSection({
         return (
           <div
             key={l.id}
-            className="group flex flex-wrap items-center gap-3 rounded-xl px-3.5 py-2.5 transition-colors"
-            style={{
-              background: tier === 'revoked' ? 'var(--semantic-danger-soft)' : 'var(--bg-card)',
-              border: `1px ${dashed ? 'dashed' : 'solid'} ${borderColor}`,
-              opacity: tier === 'active' ? 1 : 0.78,
-            }}
+            // 一行一条，用细线分开；失效的整行压暗，不再给每一行套框或上底色
+            className="group flex flex-wrap items-center gap-4 rounded-[10px] px-3 py-3 transition-colors hover-bg-soft"
+            style={{ boxShadow: 'inset 0 -1px 0 var(--border-faint)', opacity: tier === 'active' ? 1 : 0.65 }}
           >
             <div className="min-w-0 flex-1 basis-60">
               {/* 第一句：这是什么 */}
               <div className="flex min-w-0 items-baseline gap-2">
                 <span
-                  className="truncate text-[13px] font-semibold"
+                  className="truncate text-[14px] font-semibold"
                   style={{
                     color: 'var(--text-primary)',
                     // 撤销的标题划掉：这条链接已经不存在了，视觉上要说清楚
@@ -421,8 +389,8 @@ function TierSection({
               </div>
 
               {/* 第二句：它现在什么状态。一行说完，不再摊成五列让人自己拼 */}
-              <div className="mt-1 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                <span className="truncate font-mono" style={{ maxWidth: 190 }}>{sharePath(l)}</span>
+              <div className="mt-1 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[12px]" style={{ color: 'var(--text-muted)' }}>
+                <span className="truncate" style={{ maxWidth: 190 }}>{sharePath(l)}</span>
                 <Dot />
                 <span
                   style={{ color: visibilityColor(l.visibility) }}
@@ -474,10 +442,8 @@ function TierSection({
               <div className="mt-0.5 text-[10.5px]" style={{ color: 'var(--text-muted)' }}>次浏览</div>
             </div>
 
-            {tier === 'active' && <a href={sharePath(l)} target="_blank" rel="noopener noreferrer"
-              aria-label={`预览分享：${l.title || '未命名链接'}`} className="inline-flex min-h-7 shrink-0 items-center gap-1 rounded px-2 text-[11px] hover-bg-soft max-sm:min-h-9"
-              style={{ color: 'var(--accent-primary)' }}><Eye size={12} aria-hidden />预览</a>}
-
+            {/* 动作区定宽：各行的动作个数不同，不定宽时浏览数会跟着左右跳 */}
+            <div className="flex shrink-0 items-center justify-end gap-1.5 sm:w-[300px]">
             {/* 操作：平时不占地方，指针移到这一行才出现。
                 触屏没有 hover，所以 [@media(hover:hover)] 之外恒显——不能让触屏用户点不到续期。 */}
             <div className="flex shrink-0 items-center gap-1.5 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
@@ -506,6 +472,10 @@ function TierSection({
                   )}
                 </>
               )}
+            </div>
+            {tier === 'active' && <a href={sharePath(l)} target="_blank" rel="noopener noreferrer"
+              aria-label={`预览分享：${l.title || '未命名链接'}`} className="inline-flex min-h-7 shrink-0 items-center gap-1 rounded px-2 text-[11px] hover-bg-soft max-sm:min-h-9"
+              style={{ color: 'var(--accent-primary)' }}><Eye size={12} aria-hidden />预览</a>}
             </div>
           </div>
         );
@@ -544,10 +514,9 @@ function RowButton({
       type="button"
       onClick={onClick}
       disabled={disabled}
-      className="inline-flex items-center rounded-md px-2 py-1 text-[11.5px] whitespace-nowrap"
+      className="inline-flex h-7 items-center whitespace-nowrap rounded-[7px] px-2.5 text-[12px]"
       style={{
-        border: `1px solid ${danger ? 'var(--semantic-danger-border)' : accent ? 'var(--semantic-warning-border)' : 'var(--border-default)'}`,
-        background: accent ? 'var(--semantic-warning-soft)' : 'transparent',
+        background: danger ? 'var(--semantic-danger-soft)' : accent ? 'var(--semantic-warning-soft)' : 'var(--bg-secondary)',
         color: danger ? 'var(--accent-fg-danger)' : accent ? 'var(--semantic-warning-text)' : 'var(--text-secondary)',
         cursor: disabled ? 'default' : 'pointer',
         opacity: disabled ? 0.5 : 1,

@@ -356,7 +356,7 @@ export function WorkbenchComposer({
     <div
       data-composer-state={state}
       className="flex flex-col rounded-2xl transition-shadow focus-within:ring-2 focus-within:ring-[color:var(--accent-primary)]"
-      style={{ background: 'var(--bg-input)', border: '1px solid var(--border-default)' }}
+      style={{ background: 'var(--bg-secondary)', border: '1px solid transparent' }}
     >
       {!disabled && attachments && attachments.items.length > 0 && (
         <div className="max-h-[min(30dvh,244px)] overflow-y-auto px-3 pt-3">

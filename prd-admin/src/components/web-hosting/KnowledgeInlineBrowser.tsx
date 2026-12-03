@@ -306,7 +306,7 @@ export default function KnowledgeInlineBrowser({
       <div className="flex min-h-0 min-w-0 flex-col">
         <form
           className="mx-4 mb-1.5 mt-3.5 flex h-10 shrink-0 items-center gap-2 rounded-[10px] px-3"
-          style={{ background: 'var(--bg-input)', border: '1px solid var(--border-subtle)' }}
+          style={{ background: 'var(--bg-secondary)', border: '1px solid transparent' }}
           onSubmit={(event) => { event.preventDefault(); setKeyword(keywordInput.trim()); }}
         >
           <Search size={15} className="shrink-0 text-token-muted" />

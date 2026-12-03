@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowDown, Check, ChevronDown, ChevronUp, Info, MessageSquare, Pencil, RefreshCw, Search, UserRound, Users } from 'lucide-react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { ArrowDown, Check, ChevronDown, ChevronUp, Info, MessageSquare, Pencil, Play, RefreshCw, Search, UserRound, Users } from 'lucide-react';
 import { requestRecordingPlay } from './recordingPlayBridge';
 import { deriveTranscriptEditActivity, type TranscriptEditActivity } from './transcriptEditActivity';
 import { AudioWavePlayer } from '@/components/doc-browser/AudioWavePlayer';
@@ -85,6 +85,17 @@ const DESKTOP_PANELS = [
   { key: 'ask', label: '提问' },
 ] as const;
 type DesktopPanelKey = (typeof DESKTOP_PANELS)[number]['key'];
+
+/**
+ * 工作台容器（不是视口）窄到这个数以下，原文与右栏并排就两边都挤：
+ * 1024px 的屏减掉应用侧栏与文档列表只剩六百多，硬摆两栏时正文每行剩十来个字。
+ * 这一档改成单栏，「原文」并进同一排页签。
+ */
+const SPLIT_MIN_WIDTH = 960;
+/** 提问栏空着时的示例问法：对任何一场录音都成立，不猜具体内容 */
+const ASK_EXAMPLES = ['这场主要得出了哪些结论？', '大家在哪些地方意见不一致？', '接下来谁要做什么？'];
+/** 命中句默认只列这么多，其余展开再看：常用词能命中几十句，全铺出来会把「说话人」推到几屏之外 */
+const MATCH_PREVIEW_COUNT = 5;
 
 const SECTION_CARD = 'rounded-[14px] p-4';
 const SECTION_CARD_STYLE: React.CSSProperties = {
@@ -216,6 +227,7 @@ export function TranscriptKaraoke({
   organize,
   onPickOrganizeStyle,
   onEditActivityChange,
+  footer,
 }: {
   src: string;
   noteMd: string;
@@ -240,7 +252,12 @@ export function TranscriptKaraoke({
    * （例如生成网页）时据此挡住，免得带走一份还没存上去的旧正文。
    */
   onEditActivityChange?: (activity: TranscriptEditActivity) => void;
+  /** 宽屏工作台里跟在原文后面一起滚的插槽（反向链接等）。窄屏由宿主自己接在下面。 */
+  footer?: React.ReactNode;
 }) {
+  const isDesktop = useIsDesktop();
+  /** 宽屏工作台：原文 | 右栏各自滚动，播放条停靠底部。窄屏仍是稿面那一条从上往下的长页 */
+  const workbench = documentMode && isDesktop;
   const segments = useMemo(() => parseTranscriptSegments(noteMd), [noteMd]);
   // 摘要一直存在 noteMd 里，只是此前没有任何界面读它；纪要与待办都从这里长出来
   const summaryMd = useMemo(() => extractTranscriptSummary(noteMd), [noteMd]);
@@ -299,7 +316,7 @@ export function TranscriptKaraoke({
   const answerRef = useRef('');
   const seekRef = useRef<((sec: number) => void) | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
-  const lineRefs = useRef<(HTMLButtonElement | null)[]>([]);
+  const lineRefs = useRef<(HTMLElement | null)[]>([]);
   // 用户手动滚动 → 3s 内不自动跟随（不抢滚动条）
   const manualUntilRef = useRef(0);
   const estimatedSegments = useMemo(
@@ -558,7 +575,8 @@ export function TranscriptKaraoke({
     完整播放区在这一刻只是占着半屏——稿面 P2 画的正是「迷你条 + 搜索 + 筛选 + 编辑卡」
     同屏那一幕，那一屏根本摆不下展开态的播放区。
   */
-  const playerCollapsed = scrolledPastPlayer || editingIndex !== null;
+  // 停靠条本来就只有一行，没有「收起」这回事
+  const playerCollapsed = !workbench && (scrolledPastPlayer || editingIndex !== null);
   /*
    * 折叠腾出播放区那一截高度，浏览器的滚动锚定会把 scrollTop 往回补同样一截，
    * 好让用户正在读的那一段留在原处。代价是：哨兵也跟着往下挪，于是刚判完「该折叠」
@@ -575,7 +593,7 @@ export function TranscriptKaraoke({
   const collapseSettleUntilRef = useRef(0);
   useEffect(() => {
     const sentinel = collapseSentinelRef.current;
-    if (!documentMode || !sentinel || typeof IntersectionObserver === 'undefined') return;
+    if (!documentMode || workbench || !sentinel || typeof IntersectionObserver === 'undefined') return;
     const observer = new IntersectionObserver(
       ([entry]) => {
         // 只有哨兵**滚到了顶上面**才算折叠。光看 isIntersecting 不够：
@@ -596,14 +614,13 @@ export function TranscriptKaraoke({
     );
     observer.observe(sentinel);
     return () => observer.disconnect();
-  }, [documentMode]);
+  }, [documentMode, workbench]);
 
   /*
    * 桌面三栏（D1/D2）：右栏收成分页签，主栏留给波形与原文。
    * 断点不能只靠 CSS——两种形态渲染的节点不一样（桌面一次只挂一块），
    * 纯 `lg:hidden` 会把四块全渲染出来再藏三块，滚动位置与懒加载都会跟着错。
    */
-  const isDesktop = useIsDesktop();
   const [panelTab, setPanelTab] = useState<DesktopPanelKey>('understand');
   /** 编辑态里给这一句现填的说话人（稿面 cap-S11 的落点） */
   const [assignSpeakerDraft, setAssignSpeakerDraft] = useState('');
@@ -630,27 +647,90 @@ export function TranscriptKaraoke({
     setSpeakerFilter(current => (current && speakerChips.some(chip => chip.speaker === current) ? current : null));
   }, [speakerChips]);
   const showPanel = (key: DesktopPanelKey) => !isDesktop || panelTab === key;
+  /*
+   * 并排还是单栏，看的是自己这块容器的真实宽度，不看视口：同一个 1280 视口，
+   * 独立结果页和嵌在「侧栏 + 文档列表」里的阅读器差着四百多像素。
+   */
+  const workbenchRef = useRef<HTMLDivElement | null>(null);
+  const [split, setSplit] = useState(true);
+  const hasTranscript = segments.length > 0;
+  useLayoutEffect(() => {
+    const el = workbenchRef.current;
+    if (!workbench || !hasTranscript || !el || typeof ResizeObserver === 'undefined') return;
+    const measure = () => { if (el.clientWidth > 0) setSplit(el.clientWidth >= SPLIT_MIN_WIDTH); };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [hasTranscript, workbench]);
+  /** 单栏那一档此刻看的是原文还是右栏内容；并排时两边都在，这个值不起作用 */
+  const [narrowView, setNarrowView] = useState<'transcript' | 'panel'>('transcript');
+  const showTranscript = !workbench || split || narrowView === 'transcript';
+  const showAside = !workbench || split || narrowView === 'panel';
+  const [matchesExpanded, setMatchesExpanded] = useState(false);
+  useEffect(() => { setMatchesExpanded(false); }, [activeTerm]);
+  // 工作台里右栏本身就是一块面，分区之间靠间距分开；再各套一张卡就是「圈里套圈」
+  const sectionCard = workbench ? '' : SECTION_CARD;
+  const sectionCardStyle = workbench ? undefined : SECTION_CARD_STYLE;
+  const sectionTitle = workbench ? 'm-0 text-[15px] font-semibold text-token-primary' : 'text-[19px] font-bold text-token-primary';
 
   const currentSegment = timelineSegments[activeIdx] ?? null;
   const nextSegment = timelineSegments[activeIdx + 1] ?? null;
 
   if (segments.length === 0) return <AudioWavePlayer src={src} />;
 
+  const panelTabs = (
+    <div
+      className="flex h-14 shrink-0 items-stretch gap-6 px-5"
+      style={{ borderBottom: '1px solid var(--border-subtle)' }}
+    >
+      {[...(split ? [] : [{ key: 'transcript' as const, label: '原文' }]), ...DESKTOP_PANELS].map(panel => {
+        const picked = panel.key === 'transcript'
+          ? narrowView === 'transcript'
+          : panelTab === panel.key && (split || narrowView === 'panel');
+        return (
+          <button
+            key={panel.key}
+            type="button"
+            onClick={() => {
+              if (panel.key === 'transcript') { setNarrowView('transcript'); return; }
+              setPanelTab(panel.key);
+              setNarrowView('panel');
+            }}
+            aria-pressed={picked}
+            className="relative cursor-pointer text-[14px] font-semibold"
+            style={{ color: picked ? 'var(--text-primary)' : 'var(--text-muted)' }}
+          >
+            {panel.label}
+            {picked && (
+              <span aria-hidden className="absolute inset-x-0 bottom-0 block h-[2px] rounded-full" style={{ background: 'var(--accent-fg-info)' }} />
+            )}
+          </button>
+        );
+      })}
+    </div>
+  );
+
   return (
     <div
-      className={documentMode
-        ? 'relative flex w-full flex-col items-center gap-4 lg:h-full lg:min-h-0 lg:flex-row lg:items-stretch lg:gap-6'
-        : 'relative flex w-full flex-col items-center gap-4'}>
-      {/*
-        主栏：波形 + 播放条 + 原文。桌面下它占主导宽度，右栏是配角（content-fills-canvas）。
-        窄屏它必须退成 `contents`——否则吸顶播放条的**包含块**只有这一栏那么高，
-        滚到词云/纪要/问答（它们在下面那个 aside 里）时播放条就到头滚走了。
-        P3/P4 判分里「迷你播放条在这一屏整体缺席」正是这一层：sticky 本身没错，
-        错的是它被关在一个提前结束的盒子里。
-      */}
-      <div className={documentMode
-        ? 'contents lg:flex lg:h-full lg:min-h-0 lg:w-auto lg:min-w-0 lg:flex-1 lg:flex-col lg:items-center lg:gap-4 lg:overflow-y-auto lg:pb-6'
-        : 'contents'}>
+      ref={workbenchRef}
+      data-recording-workbench={workbench ? (split ? 'split' : 'single') : undefined}
+      /*
+        宽屏工作台（2026-12-03 用户重定，取代稿面 D1/D2「播放器压在正文上方」的排法）：
+          原文 | 右栏
+          ——播放条——
+        播放器是工具，不是内容。它压在顶上时，第一句原文要到屏幕六成高才出现。
+        三块各有确定高度，各自滚动，谁也不把谁顶走。
+      */
+      className={workbench
+        ? 'relative grid h-full min-h-0 w-full flex-1 overflow-hidden'
+        : 'relative flex w-full flex-col items-center gap-4'}
+      style={workbench ? {
+        // 不铺自己的底：嵌在阅读器里和独立整屏，底色都由外面那一屏说了算，三块只靠细线分开
+        gridTemplateColumns: split ? 'minmax(0, 1fr) clamp(340px, 30%, 440px)' : 'minmax(0, 1fr)',
+        gridTemplateRows: split ? 'minmax(0, 1fr) auto' : 'auto minmax(0, 1fr) auto',
+      } : undefined}>
+      {workbench && !split && panelTabs}
       {documentMode && (
         // 「录音」这个分区标题去掉了：顶栏已经写明这一屏是什么，稿面也没有它；
         // 留着的代价是它和下方白底播放区之间空出一大块灰，正是判官记的「播放区顶部留白」。
@@ -670,15 +750,20 @@ export function TranscriptKaraoke({
         堆出一条什么都不承载的空带。绝对定位后它仍在根容器顶端那个位置，
         IntersectionObserver 与 scrollIntoView 都照常工作。
       */}
-      {documentMode && <div ref={collapseSentinelRef} aria-hidden style={{ position: 'absolute', top: 0, height: 1, width: '100%' }} />}
+      {documentMode && !workbench && <div ref={collapseSentinelRef} aria-hidden style={{ position: 'absolute', top: 0, height: 1, width: '100%' }} />}
       {/*
         稿面 B1 靠**两种底色**把播放区与原文区切开：播放区通铺白、原文区浅灰。
         我原先两区同底色，分层只剩标题文字承担——两位判官都记了这一处。
         白底同时让当前句卡那块浅灰重新看得见（此前两者几乎同色，卡片形同没有）。
       */}
       <div
-        className={documentMode ? 'sticky top-0 z-10 -mx-4 -mt-3 flex w-[calc(100%+2rem)] flex-col items-center gap-2 px-4 pb-3 pt-3' : 'contents'}
-        style={documentMode ? { background: 'var(--bg-card)', borderBottom: '1px solid var(--border-faint)' } : undefined}
+        className={workbench
+          ? 'z-10 col-span-full flex h-[76px] items-center pl-4'
+          : documentMode ? 'sticky top-0 z-10 -mx-4 -mt-3 flex w-[calc(100%+2rem)] flex-col items-center gap-2 px-4 pb-3 pt-3' : 'contents'}
+        style={workbench
+          // 右端让给「+」与铃铛（--page-corner-inline 由那颗按钮自己声明，没有它就只留常规边距）
+          ? { borderTop: '1px solid var(--border-subtle)', gridRow: split ? 2 : 3, paddingRight: 'var(--page-corner-inline, 20px)' }
+          : documentMode ? { background: 'var(--bg-card)', borderBottom: '1px solid var(--border-faint)' } : undefined}
       >
         {/* 折叠态：一条 56px 的当前片段条；展开态是完整波形播放器 */}
         {documentMode && playerCollapsed && currentSegment ? (
@@ -701,64 +786,20 @@ export function TranscriptKaraoke({
           onPlaybackChange={setPlaying}
           onRateChange={setRateLabel}
           registerSeek={(seek) => { seekRef.current = seek; }}
-          // 句序与「逐句对齐」这句都归播放器主体：它们和时间回答的是同一个问题
-          transportMeta={documentMode && followEnabled && !isDesktop
+          // 句序归播放器主体：它和时间回答的是同一个问题「我在哪」
+          transportMeta={documentMode && followEnabled
             ? `第 ${activeIdx + 1} / ${timelineSegments.length} 句`
             : undefined}
-          // 稿面 D1/D2 播放键两侧那对 « »：跳到上一句 / 下一句的开头。
-          // 只有真的有逐句时间轴时才给——没有时间轴就没有「一句」可跳。
-          /*
-            这对 « » 只挂宽屏。390px 上它们各吃掉 48px + 间距，把时间列压到放不下一行——
-            「24:18」被挤到第二行、「精准时间轴 · 逐句对齐」被截成「逐…」（P1/P2 判分记的正是这处）。
-            稿面 P1/P2 的窄屏播放区本来也没有这两颗：跳句在窄屏靠点原文列表那一句。
-          */
-          onSkipPrev={documentMode && isDesktop && timelineSegments.length > 1
+          // 跳到上一句 / 下一句的开头。只有真的有逐句时间轴时才给——没有时间轴就没有「一句」可跳。
+          // 窄屏不挂：390px 上它们把时间列压到放不下一行，那一档靠点原文列表跳句。
+          onSkipPrev={workbench && followEnabled && timelineSegments.length > 1
             ? () => seekRef.current?.(timelineSegments[Math.max(0, activeIdx - 1)]?.start ?? 0)
             : undefined}
-          onSkipNext={documentMode && isDesktop && timelineSegments.length > 1
+          onSkipNext={workbench && followEnabled && timelineSegments.length > 1
             ? () => seekRef.current?.(timelineSegments[Math.min(timelineSegments.length - 1, activeIdx + 1)]?.start ?? 0)
             : undefined}
-          /*
-            稿面 D1/D2 把「现在念到哪一句」压在播放键同一行：那一行回答的是同一个问题
-            「我在哪」。拆成上下两块之后播放行的信息密度散掉，原文列表起始位也被推下去。
-            窄屏没这个横向余量，仍走播放器下方那张卡。
-          */
-          transportAside={documentMode && isDesktop && followEnabled && currentSegment ? (
-            <div
-              className="flex min-w-0 flex-1 items-stretch gap-3 rounded-[12px] px-3 py-2"
-              style={{ background: 'var(--bg-elevated)', border: '1px solid var(--border-faint)' }}
-              aria-live="polite"
-            >
-              <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-2 whitespace-nowrap text-[11px]">
-                  {currentSegment.speaker && (
-                    <span
-                      className="flex-shrink-0 rounded-full px-2 py-0.5 font-semibold"
-                      style={{ background: 'var(--selection-bg)', color: 'var(--selection-text)' }}
-                    >
-                      {currentSegment.speaker}
-                    </span>
-                  )}
-                  <span className="font-mono tabular-nums" style={{ color: 'var(--text-muted)' }}>
-                    {formatClock(currentSegment.start)}
-                  </span>
-                  <span style={{ color: 'var(--text-muted)' }}>
-                    · 第 {activeIdx + 1} / {timelineSegments.length} 句
-                  </span>
-                </div>
-                <p className="mt-0.5 truncate text-[16px] font-bold text-token-primary">{currentSegment.text}</p>
-              </div>
-              {nextSegment && (
-                <span
-                  className="hidden min-w-0 max-w-[120px] items-center truncate pl-3 text-[11px] xl:flex"
-                  style={{ borderLeft: '1px solid var(--border-faint)', color: 'var(--text-muted)' }}
-                >
-                  下一句 · {nextSegment.text}
-                </span>
-              )}
-            </div>
-          ) : undefined}
           caption={documentMode ? (estimated ? '智能估算时间轴 · 可能有偏差' : '精准时间轴 · 逐句对齐') : undefined}
+          dock={workbench}
           flush={documentMode}
         />
 
@@ -811,13 +852,22 @@ export function TranscriptKaraoke({
       </div>
 
       {/*
+        原文栏。窄屏必须退成 `contents`——否则吸顶播放条的**包含块**只有这一栏那么高，
+        滚到词云/纪要/问答（它们在下面那个 aside 里）时播放条就到头滚走了。
+      */}
+      <div
+        className={workbench ? 'flex min-h-0 min-w-0 flex-col' : 'contents'}
+        style={workbench ? { gridRow: split ? 1 : 2, gridColumn: 1, display: showTranscript ? undefined : 'none' } : undefined}>
+      {/*
         设计稿的顺序是 播放区 → 原文 → 录音理解（词云/纪要/待办）→ 问这场录音。
         原文紧跟播放器，因为跟读是这一屏的主路径：听到哪、字在哪，两者必须挨着。
         我原先把录音理解整块插在播放器与原文之间，等于把主路径推到四张卡以下——
         B1 判分里「原文列表不存在」那几条就是这么来的（它其实在，只是被推到看不见的地方）。
       */}
       {documentMode && (
-        <div className="mt-2 flex w-full max-w-[760px] flex-col gap-2">
+        <div
+          className={workbench ? 'flex h-14 shrink-0 items-center gap-3 px-5' : 'mt-2 flex w-full max-w-[760px] flex-col gap-2'}
+          style={workbench ? { borderBottom: '1px solid var(--border-subtle)' } : undefined}>
           {/*
             这里原本还有一行「转录原文」小标题。稿面 B1/B2 的原文区**没有**这个标题：
             搜索框紧贴播放区，下面就是句子。多出来的一行把编辑态卡片顶出了首屏下沿
@@ -831,7 +881,7 @@ export function TranscriptKaraoke({
             `scrollMarginTop` 是给「滚到这里」用的：上面那条播放区是 sticky 的，
             不留出它的高度，任何把搜索行滚到顶的动作都会把它塞到吸顶条**背后**。
           */}
-          <div data-transcript-search-row className="flex items-center gap-2" /*
+          <div data-transcript-search-row className={workbench ? 'flex w-[300px] min-w-[180px] shrink items-center gap-1' : 'flex items-center gap-2'} /*
               84 不是随手取的：收起态那条吸顶播放条约 76px 高，而顶部折叠哨兵在它上方约 92px。
               留白小于 76 会让搜索行藏到吸顶条背后；大于 92 又会把哨兵重新拉回画面、
               播放区当场展开、内容整体下移，于是「滚一次收起、再滚一次展开」来回抖。
@@ -844,7 +894,7 @@ export function TranscriptKaraoke({
               放大镜 + 输入框 + 命中计数三样加起来就是这个下限，于是搜索行在 390px 屏上
               整行右溢出——右边那颗「继续跟随」被视口切掉一半（判官记的正是这处）。
             */}
-            <label className="flex min-h-11 min-w-0 flex-1 items-center gap-2 rounded-full px-4" style={{ background: 'var(--bg-input)', border: '1px solid var(--border-faint)' }}>
+            <label className={`flex min-w-0 flex-1 items-center gap-2 ${workbench ? 'h-9 rounded-[10px] px-3' : 'min-h-11 rounded-full px-4'}`} style={{ background: 'var(--bg-secondary)', border: '1px solid transparent' }}>
               <Search size={14} className="shrink-0 text-token-muted" />
               <input
                 value={keyword}
@@ -872,7 +922,7 @@ export function TranscriptKaraoke({
                   onClick={() => gotoHit(-1)}
                   aria-label="上一个命中"
                   title="上一个命中"
-                  className="flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-[12px]"
+                  className={`flex flex-shrink-0 cursor-pointer items-center justify-center ${workbench ? 'h-9 w-8 rounded-[8px]' : 'h-11 w-11 rounded-[12px]'}`}
                   style={{ border: '1px solid var(--border-default)', color: 'var(--text-secondary)' }}
                 >
                   <ChevronUp size={16} />
@@ -882,14 +932,14 @@ export function TranscriptKaraoke({
                   onClick={() => gotoHit(1)}
                   aria-label="下一个命中"
                   title="下一个命中"
-                  className="flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-[12px]"
+                  className={`flex flex-shrink-0 cursor-pointer items-center justify-center ${workbench ? 'h-9 w-8 rounded-[8px]' : 'h-11 w-11 rounded-[12px]'}`}
                   style={{ border: '1px solid var(--border-default)', color: 'var(--text-secondary)' }}
                 >
                   <ChevronDown size={16} />
                 </button>
               </>
             )}
-            {followEnabled && (
+            {followEnabled && !workbench && (
               /*
                 「继续跟随」：手动滚过原文之后自动跟随会暂停 3 秒不跟用户抢滚动条，
                 但用户想回到当前句时没有任何入口——只能自己找。这颗按钮就是那个入口，
@@ -914,7 +964,7 @@ export function TranscriptKaraoke({
             一个人的录音摆一排只有一枚的筛选器，是让用户点一个没有选择的选择。
           */}
           {speakerChips.length > 1 && (
-            <div className="flex items-center gap-2 overflow-x-auto pb-0.5" style={{ scrollbarWidth: 'none' }}>
+            <div className={`flex items-center overflow-x-auto ${workbench ? 'min-w-0 flex-1 gap-1' : 'gap-2 pb-0.5'}`} style={{ scrollbarWidth: 'none' }}>
               {speakerChips.map(chip => {
                 const picked = speakerFilter === chip.speaker;
                 return (
@@ -923,10 +973,10 @@ export function TranscriptKaraoke({
                     type="button"
                     onClick={() => setSpeakerFilter(picked ? null : chip.speaker)}
                     aria-pressed={picked}
-                    className="flex min-h-10 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[12px] px-3 text-[12px] font-semibold"
+                    className={`flex shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap ${workbench ? 'h-8 rounded-full px-3 text-[13px] font-medium hover-bg-soft' : 'min-h-10 rounded-[12px] px-3 text-[12px] font-semibold'}`}
                     style={picked
                       ? { background: 'var(--selection-bg)', color: 'var(--selection-text)', border: '1px solid var(--accent-fg-info)' }
-                      : { color: 'var(--text-secondary)', border: '1px solid var(--border-default)' }}
+                      : { color: 'var(--text-secondary)', border: workbench ? '1px solid transparent' : '1px solid var(--border-default)' }}
                   >
                     {/* 稿面这枚是**双人**图标：它说的是「在一群说话人里挑出这一位」，不是「某个人」 */}
                     {picked && <Users size={12} aria-hidden />}
@@ -938,12 +988,16 @@ export function TranscriptKaraoke({
           )}
         </div>
       )}
+      {/* 宽屏：原文自己滚；工具行与播放条都不动。窄屏这一层不存在，跟着页面滚 */}
+      <div
+        className={workbench ? 'relative min-h-0 flex-1 overflow-y-auto px-5' : 'contents'}
+        style={workbench ? { overscrollBehavior: 'contain' } : undefined}>
       {/* 歌词滚轮：普通模式为上下渐隐滚轮；同一文档模式随外层页面自然展开。 */}
       <div
         ref={listRef}
         onWheel={markManualScroll}
         onTouchMove={markManualScroll}
-        className={documentMode ? 'w-full max-w-[760px]' : 'w-[480px] max-w-[92%] overflow-y-auto'}
+        className={workbench ? 'mx-auto w-full max-w-[920px]' : documentMode ? 'w-full max-w-[760px]' : 'w-[480px] max-w-[92%] overflow-y-auto'}
         style={{
           height: !documentMode && followEnabled ? 240 : 'auto',
           maxHeight: documentMode ? undefined : followEnabled ? 240 : 320,
@@ -963,7 +1017,7 @@ export function TranscriptKaraoke({
           // （稿面里那颗浮标下方不压任何句子）
           style={!documentMode && followEnabled
             ? { padding: '104px 8px' }
-            : { padding: '4px 0', paddingBottom: followLost ? 96 : 4 }}>
+            : workbench ? { padding: '12px 0 40px' } : { padding: '4px 0', paddingBottom: followLost ? 96 : 4 }}>
           {timelineSegments.map((s, i) => {
             const active = followEnabled && i === activeIdx;
             /*
@@ -1048,7 +1102,7 @@ export function TranscriptKaraoke({
                     value={editDraft}
                     onChange={(event) => setEditDraft(event.target.value)}
                     rows={1}
-                    className="w-full resize-none bg-transparent px-0 py-1 text-[14px] leading-relaxed text-token-primary outline-none"
+                    className={`w-full resize-none bg-transparent px-0 py-1 text-token-primary outline-none ${workbench ? 'text-[16px] leading-[1.75]' : 'text-[14px] leading-relaxed'}`}
                     // 稿面的编辑区只有一枚光标，没有下划线也没有框。我一度加过一道蓝下划线
                     // 当焦点指示，因为静态截图里闪烁的光标常常正好没画出来——但那是**截图的局限**，
                     // 不是实现缺了什么，不该为了让截图好看往产品里加一条稿面没有的线。
@@ -1094,6 +1148,85 @@ export function TranscriptKaraoke({
                     <span className="flex-1" />
                     <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>仅修改原文，音频不变</span>
                   </div>
+                </div>
+              );
+            }
+            const startEdit = () => {
+              setEditingIndex(i);
+              setEditDraft(s.text);
+              // 说话人草稿是**按行**的，理由同下面窄屏那一处
+              setAssignSpeakerDraft('');
+            };
+            if (workbench) {
+              const canSeek = followEnabled && s.start >= 0;
+              return (
+                /*
+                  宽屏一行 = 时间 | 说话人 | 正文 | 铅笔。点这一行从这句开始播，改字走铅笔（或双击）：
+                  录音阅读器的通行做法就是点哪播哪；整行都是「点了就进编辑框」时，
+                  想听某一句反而没有入口，随手一点就打开一个编辑框。
+                  行本身不是 button：正文要能被选中复制。键盘走时间与铅笔这两颗真按钮。
+                */
+                <div
+                  key={i}
+                  ref={(el) => { lineRefs.current[i] = el; }}
+                  data-transcript-row={i}
+                  onClick={() => {
+                    if (window.getSelection()?.toString()) return;
+                    if (canSeek) seekRef.current?.(s.start);
+                    else if (onSaveNote) startEdit();
+                  }}
+                  onDoubleClick={() => {
+                    if (!onSaveNote) return;
+                    window.getSelection()?.removeAllRanges();
+                    startEdit();
+                  }}
+                  className="group/row grid w-full items-baseline gap-x-3 rounded-[10px] px-3 py-2 transition-colors duration-200 hover:bg-[var(--bg-elevated)] motion-reduce:transition-none"
+                  style={{
+                    gridTemplateColumns: '58px 88px minmax(0, 1fr) 28px',
+                    cursor: canSeek || onSaveNote ? 'pointer' : 'default',
+                    opacity: dimmedBySpeaker ? 0.5 : 1,
+                    ...(active ? { background: 'color-mix(in srgb, var(--accent-fg-info) 15%, transparent)' } : {}),
+                  }}
+                >
+                  {s.start >= 0 ? (
+                    <button
+                      type="button"
+                      disabled={!canSeek}
+                      onClick={(event) => { event.stopPropagation(); seekRef.current?.(s.start); }}
+                      title="从这一句开始播放"
+                      aria-label={`从 ${formatClock(s.start)} 开始播放`}
+                      className="flex cursor-pointer items-center gap-1 font-mono text-[12px] tabular-nums"
+                      style={{ color: active ? 'var(--accent-fg-info)' : 'var(--text-muted)' }}
+                    >
+                      {formatClock(s.start)}
+                      <Play size={9} fill="currentColor" aria-hidden className="opacity-0 transition-opacity group-hover/row:opacity-100" />
+                    </button>
+                  ) : <span />}
+                  <span
+                    className="truncate text-[13px]"
+                    title={s.speaker}
+                    style={{ color: active ? 'var(--accent-fg-info)' : 'var(--text-muted)' }}
+                  >
+                    {s.speaker ?? ''}
+                  </span>
+                  <span
+                    className="min-w-0 break-words text-[16px] leading-[1.75]"
+                    // 已播过的压一档、没播到的留深色，读得出「听到哪了」；当前句只靠底色区分
+                    style={{ color: followEnabled && i < activeIdx ? 'var(--text-secondary)' : 'var(--text-primary)' }}
+                  >
+                    {highlightKeyword(s.text, keyword)}
+                  </span>
+                  {onSaveNote ? (
+                    <button
+                      type="button"
+                      onClick={(event) => { event.stopPropagation(); startEdit(); }}
+                      title="修改这句原文"
+                      aria-label="修改这句原文"
+                      className="flex h-7 w-7 cursor-pointer items-center justify-center self-start rounded-[8px] text-token-muted opacity-0 transition-opacity focus-visible:opacity-100 group-hover/row:opacity-100"
+                    >
+                      <Pencil size={14} aria-hidden />
+                    </button>
+                  ) : <span />}
                 </div>
               );
             }
@@ -1156,32 +1289,16 @@ export function TranscriptKaraoke({
                   而这一屏的核心就是「逐句对齐」，没有时间就失去了时间轴锚点，
                   两位判官各自把它列为最重的一条缺失。
                 */}
-                {/*
-                  宽屏（稿面 D1/D2）改成「时间 / 说话人 / 正文」三列同基线：
-                  横向有地方，堆两行只是把行高翻倍、扫读节奏变碎。窄屏地方不够，维持两行堆叠。
-                */}
-                <span className="grid gap-x-3" style={{ gridTemplateColumns: isDesktop ? '56px 92px 1fr' : '48px 1fr' }}>
+                <span className="grid gap-x-3" style={{ gridTemplateColumns: '48px 1fr' }}>
                   <span
                     className="pt-[2px] font-mono text-[11px] tabular-nums"
-                    /*
-                      窄屏（B1/B2）稿面里时间戳全程淡灰，当前句只靠底色区分；
-                      宽屏（D1/D2）稿面把当前行的时间与人名一起染成强调色。
-                      两稿对同一处给了两种画法，按屏宽各取各的。
-                    */
-                    style={{ color: isDesktop && active ? 'var(--accent-fg-info)' : 'var(--text-muted)' }}
+                    // 稿面里时间戳全程淡灰，当前句只靠底色区分
+                    style={{ color: 'var(--text-muted)' }}
                   >
                     {s.start >= 0 ? formatClock(s.start) : ''}
                   </span>
-                  {isDesktop && (
-                    <span
-                      className="min-w-0 truncate pt-[2px] text-[11px]"
-                      style={{ color: active ? 'var(--accent-fg-info)' : 'var(--text-muted)' }}
-                    >
-                      {s.speaker ?? ''}
-                    </span>
-                  )}
                   <span className="min-w-0">
-                    {!isDesktop && s.speaker && (
+                    {s.speaker && (
                       // 加粗之后三级层级压成两级，扫读时眼睛会先落在人名上而不是话上
                       <span className="mb-0.5 block text-[11px]" style={{ color: 'var(--text-muted)' }}>{s.speaker}</span>
                     )}
@@ -1201,20 +1318,20 @@ export function TranscriptKaraoke({
         这颗贴着屏底浮出来，就在拇指够得着的地方。↓ 指的是「回到下面正在播的那句」。
         零高度的 sticky 容器托着它，所以它不会在列表末尾撑出一条空带。
       */}
-      {documentMode && followLost && (
+      {documentMode && (workbench ? followLost && playing && editingIndex === null : followLost) && (
         <div className="sticky bottom-3 z-20 flex h-0 w-full items-end justify-center" style={{ pointerEvents: 'none', position: 'sticky' }}>
           {/*
             药丸底下垫一层向下渐深的蒙版：浮动元素总会盖住底下的内容，
             不给蒙版就是「一句话被切掉半截」，给了就是「列表在这里淡出」。
             纯装饰，不吃点击。
           */}
-          <span
+          {!workbench && <span
             aria-hidden
             className="pointer-events-none absolute inset-x-0 bottom-0 block h-32"
             // 三段渐变而不是两段：两段的中点太靠上，药丸正后方那一行仍然清晰可读，
             // 于是它读起来是「被压住的一句话」而不是「淡出的列表尾巴」。
             style={{ background: 'linear-gradient(to bottom, transparent, color-mix(in srgb, var(--bg-primary) 82%, transparent) 46%, var(--bg-primary))' }}
-          />
+          />}
           <button
             type="button"
             onClick={resumeFollow}
@@ -1238,37 +1355,26 @@ export function TranscriptKaraoke({
       {estimated && (
         <p className="text-[11px] text-token-muted">
           当前跟随位置按语速智能估算，不会重复转录；
-          {documentMode && onSaveNote ? '可直接播放或点击句子校对' : '可直接播放或点句跳转'}
+          {workbench ? '点句子即可跳播' : documentMode && onSaveNote ? '可直接播放或点击句子校对' : '可直接播放或点句跳转'}
         </p>
       )}
+      {workbench && footer && <div className="mx-auto w-full max-w-[920px] pb-6">{footer}</div>}
+      </div>
       </div>
       {documentMode && (
         <aside
-          className="flex w-full max-w-[760px] flex-col gap-3 lg:h-full lg:min-h-0 lg:w-[400px] lg:max-w-none lg:shrink-0 lg:overflow-y-auto lg:py-3 lg:pl-1"
-          style={isDesktop ? { borderLeft: '1px solid var(--border-faint)', paddingLeft: 20 } : undefined}>
-          {/* 稿面 D1/D2 的右栏抬头：理解 / 纪要 / 待办 / 提问 四个分页签 */}
-          {isDesktop && (
-            <div className="flex items-center gap-5" style={{ borderBottom: '1px solid var(--border-faint)' }}>
-              {DESKTOP_PANELS.map(panel => (
-                <button
-                  key={panel.key}
-                  type="button"
-                  onClick={() => setPanelTab(panel.key)}
-                  aria-pressed={panelTab === panel.key}
-                  className="relative min-h-11 cursor-pointer text-[14px] font-semibold"
-                  style={{ color: panelTab === panel.key ? 'var(--text-primary)' : 'var(--text-muted)' }}>
-                  {panel.label}
-                  {panelTab === panel.key && (
-                    <span
-                      aria-hidden
-                      className="absolute inset-x-0 -bottom-px block h-[2px] rounded-full"
-                      style={{ background: 'var(--accent-fg-info)' }}
-                    />
-                  )}
-                </button>
-              ))}
-            </div>
-          )}
+          className={workbench ? 'flex min-h-0 min-w-0 flex-col' : 'flex w-full max-w-[760px] flex-col gap-3'}
+          style={workbench ? {
+            gridRow: split ? 1 : 2,
+            gridColumn: split ? 2 : 1,
+            borderLeft: split ? '1px solid var(--border-subtle)' : undefined,
+            display: showAside ? undefined : 'none',
+          } : undefined}>
+          {workbench && split && panelTabs}
+          {/* 页签不动，只有内容滚；窄屏没有这一层 */}
+          <div
+            className={workbench ? `flex min-h-0 flex-1 flex-col gap-8 overflow-y-auto px-5 py-5${split ? '' : ' mx-auto w-full max-w-[760px]'}` : 'contents'}
+            style={workbench ? { overscrollBehavior: 'contain' } : undefined}>
           {/*
             设计稿 P3 是三块内容同屏并置：词云 → 会议纪要 → 待办，一屏贯通。
             我上一轮把它们做成了互斥分区，一次只能看一块——审查智能体判为「打断主路径」，
@@ -1280,17 +1386,17 @@ export function TranscriptKaraoke({
           */}
           {showPanel('understand') && (
             <section style={{ scrollMarginTop: 100 }}>
-              <div className="mb-2 flex items-baseline justify-between gap-2 px-1">
+              <div className={`mb-2 flex items-baseline justify-between gap-2 ${workbench ? '' : 'px-1'}`}>
                 {/*
                   这块叫「词云」——2026-08-25 产品方明确：这就是他设定的名字。
                   另一张画布（VOICE CAPTURE 的 B3）把同一块内容标成「录音理解」，
                   以产品方的设定为准，那张稿上的名字过时了，已回请设计方同步改。
                 */}
-                <h3 className="text-[19px] font-bold text-token-primary" style={{ scrollMarginTop: 100 }}>词云</h3>
+                <h3 className={sectionTitle} style={{ scrollMarginTop: 100 }}>词云</h3>
                 {/* 稿面 P3 这行右侧除了句数还有一句可供性提示：词条是可以点的，点了看命中 */}
                 <span className="text-[11px] text-token-muted">基于 {timelineSegments.length} 句原文 · 点击查看命中</span>
               </div>
-              <div className={SECTION_CARD} style={SECTION_CARD_STYLE}>
+              <div className={sectionCard} style={sectionCardStyle}>
               {/*
                 稿面 B3 的开场是「最高频主题」标签 + 一句挂着数字的结论，然后才是词条。
                 先给结论再给数字（conclusion-before-numbers）：一排词读不出「这场在讲什么」，
@@ -1313,18 +1419,6 @@ export function TranscriptKaraoke({
                     {topicLede.second ? <>，其次是「{topicLede.second}」</> : null}。
                   </p>
                 </div>
-              )}
-
-
-
-              {speakerSource && (
-                <p
-                  className="mt-2 flex items-start gap-1.5 text-[11px] leading-relaxed"
-                  style={{ color: speakerSource.estimated ? 'var(--semantic-warning-text)' : 'var(--text-muted)' }}
-                >
-                  <Info size={12} className="mt-0.5 shrink-0" />
-                  <span>{speakerSource.text}</span>
-                </p>
               )}
 
               {/*
@@ -1375,9 +1469,9 @@ export function TranscriptKaraoke({
                       // 我原先三档都带 1px 描边、字号 18/15/12.5——描边把色块对比削掉一层，
                       // 台阶又太密，一排词里看不出谁是头部词，等于三档白分了。
                       const tierStyle = tier === 'high'
-                        ? { fontSize: '22px', fontWeight: 700, background: 'var(--text-primary)', color: 'var(--bg-card)' }
+                        ? { fontSize: workbench ? '17px' : '22px', fontWeight: 700, background: 'var(--text-primary)', color: 'var(--bg-card)' }
                         : tier === 'mid'
-                          ? { fontSize: '17px', fontWeight: 600, background: 'var(--recording-chip-tier2-bg)', color: 'var(--recording-chip-tier2-fg)' }
+                          ? { fontSize: workbench ? '15px' : '17px', fontWeight: 600, background: 'var(--recording-chip-tier2-bg)', color: 'var(--recording-chip-tier2-fg)' }
                           : { fontSize: '13px', fontWeight: 400, background: 'var(--bg-elevated)', color: 'var(--text-secondary)' };
                       return (
                         <button
@@ -1385,7 +1479,7 @@ export function TranscriptKaraoke({
                           type="button"
                           onClick={() => { setKeyword(''); setSelectedWord(selected ? '' : word); }}
                           aria-pressed={selected}
-                          className="min-h-9 rounded-full px-3"
+                          className={`cursor-pointer rounded-full px-3 ${workbench ? 'min-h-8' : 'min-h-9'}`}
                           style={{
                             ...tierStyle,
                             // 选中的词直接用黑底（高频档同款），不再另加一圈蓝描边——
@@ -1440,7 +1534,7 @@ export function TranscriptKaraoke({
                             placeholder="例如：人名、产品名、团队黑话"
                             aria-label="补充词条"
                             className="h-9 min-w-0 flex-1 rounded-[8px] px-2 text-[12px] text-token-primary outline-none"
-                            style={{ background: 'var(--bg-input)', border: '1px solid var(--border-faint)' }}
+                            style={{ background: 'var(--bg-secondary)', border: '1px solid transparent' }}
                           />
                           <button
                             type="button"
@@ -1481,7 +1575,7 @@ export function TranscriptKaraoke({
                 // 稿面的命中面板是**一整块**浅灰底：抬头与命中句同处一块里，
                 // 才读得出「这些句子属于这个词」。此前抬头裸在外面、每句各自一个灰块，
                 // 分组这一层就丢了（两位判官都指到这处）。
-                <div className="mt-3 rounded-[11px] p-3" style={{ background: 'var(--bg-elevated)' }}>
+                <div className={workbench ? 'mt-5' : 'mt-3 rounded-[11px] p-3'} style={workbench ? undefined : { background: 'var(--bg-elevated)' }}>
                   <div className="mb-1.5 flex items-baseline justify-between gap-2">
                     <p className="text-[12px] font-semibold text-token-primary">
                       {/* 「点击跳播」是稿面 B3 写在这里的可供性提示：这几句都点得动，点了从那一秒开始播 */}
@@ -1493,11 +1587,16 @@ export function TranscriptKaraoke({
                       className="min-h-9 flex-shrink-0 px-1 text-[11px]"
                       style={{ color: 'var(--accent-fg-info)' }}
                     >
-                      全部
+                      {workbench ? '收起' : '全部'}
                     </button>
                   </div>
-                  <div className="flex max-h-44 flex-col gap-1 overflow-y-auto" style={{ overscrollBehavior: 'contain' }}>
-                    {searchMatches.map(({ segment, index }) => (
+                  {/*
+                    每一行都要 shrink-0：限高的纵向 flex 容器会先把子项压扁再考虑滚动，
+                    行里的字溢出到下一行上，三条命中句叠成一团（2026-12-03 用户截图）。
+                    工作台里不限高——右栏自己会滚，滚动里再套一个滚动只会抢滚轮。
+                  */}
+                  <div className={`flex flex-col gap-1 ${workbench ? '' : 'max-h-44 overflow-y-auto'}`} style={{ overscrollBehavior: 'contain' }}>
+                    {(workbench && !matchesExpanded ? searchMatches.slice(0, MATCH_PREVIEW_COUNT) : searchMatches).map(({ segment, index }) => (
                       <button
                         key={`${index}-${segment.start}`}
                         type="button"
@@ -1508,7 +1607,7 @@ export function TranscriptKaraoke({
                         // 它们是「这个词到底在哪几句里出现」的答案，压成小字就不像答案了
                         // 正文比时间戳/说话人那层元信息要明显大一档：同为 14px 时层级被压平，
                         // 稿面那句「你第一次导入的时候…」在这个宽度下是要折成两行的（P2 判分记的这处）
-                        className="grid min-h-11 items-start gap-2 px-1 py-2 text-left text-[16px] leading-relaxed text-token-secondary"
+                        className={`grid shrink-0 cursor-pointer items-start gap-2 text-left leading-relaxed text-token-secondary ${workbench ? '-mx-2 rounded-[8px] px-2 py-1.5 text-[14px] hover:bg-[var(--bg-elevated)]' : 'min-h-11 px-1 py-2 text-[16px]'}`}
                         // 稿面这块是紧凑列表，没有逐行分隔线——面板本身那块灰底已经是分组
                         style={{ gridTemplateColumns: '44px 1fr' }}>
                         <span className="pt-[1px] font-mono text-[10px] tabular-nums" style={{ color: 'var(--accent-fg-info)' }}>
@@ -1522,6 +1621,17 @@ export function TranscriptKaraoke({
                       </button>
                     ))}
                   </div>
+                  {workbench && searchMatches.length > MATCH_PREVIEW_COUNT && (
+                    <button
+                      type="button"
+                      onClick={() => setMatchesExpanded(value => !value)}
+                      aria-expanded={matchesExpanded}
+                      className="mt-1 min-h-8 cursor-pointer text-[13px]"
+                      style={{ color: 'var(--accent-fg-info)' }}
+                    >
+                      {matchesExpanded ? '只看前几句' : `再看 ${searchMatches.length - MATCH_PREVIEW_COUNT} 句`}
+                    </button>
+                  )}
                 </div>
               )}
               {activeTerm && searchMatches.length === 0 && <p className="mt-2 text-[11px] text-token-muted">没有找到这个词，原文仍可继续校对。</p>}
@@ -1555,15 +1665,15 @@ export function TranscriptKaraoke({
           )}
           {showPanel('summary') && (
             <section style={{ scrollMarginTop: 100 }}>
-              <div className="mb-2 flex items-baseline justify-between gap-2 px-1">
-                <h3 className="text-[19px] font-bold text-token-primary" style={{ scrollMarginTop: 100 }}>会议纪要</h3>
+              <div className={`mb-2 flex items-baseline justify-between gap-2 ${workbench ? '' : 'px-1'}`}>
+                <h3 className={sectionTitle} style={{ scrollMarginTop: 100 }}>会议纪要</h3>
                 {onRestyle && (
                   <button type="button" onClick={onRestyle} className="flex min-h-9 items-center gap-1 rounded-[8px] px-2 text-[11px]" style={{ color: 'var(--text-muted)' }}>
                     <RefreshCw size={11} /> 重新生成
                   </button>
                 )}
               </div>
-              <div className={SECTION_CARD} style={SECTION_CARD_STYLE}>
+              <div className={sectionCard} style={sectionCardStyle}>
               {summaryModules.length > 0 ? (
                 // 稿面的纪要正文是**直接铺在白卡上**的：一段结论 + 两条要点，没有内嵌灰底。
                 // 现在标题已经移到卡外、内容自己就是一张卡，再包一层灰底就是第三层盒子。
@@ -1643,15 +1753,15 @@ export function TranscriptKaraoke({
           )}
           {showPanel('todo') && (
             <section style={{ scrollMarginTop: 100 }}>
-              <div className="mb-2 flex items-baseline justify-between gap-2 px-1">
-                <h3 className="text-[19px] font-bold text-token-primary" style={{ scrollMarginTop: 100 }}>待办事项</h3>
+              <div className={`mb-2 flex items-baseline justify-between gap-2 ${workbench ? '' : 'px-1'}`}>
+                <h3 className={sectionTitle} style={{ scrollMarginTop: 100 }}>待办事项</h3>
                 {todos.length > 0 && (
                   <span className="text-[11px] tabular-nums text-token-muted">
                     {todos.length} 项{todoSourceCount > 0 ? ` · 来自 ${todoSourceCount} 处原文` : ''}
                   </span>
                 )}
               </div>
-              <div className={SECTION_CARD} style={SECTION_CARD_STYLE}>
+              <div className={sectionCard} style={sectionCardStyle}>
               {todos.length > 0 ? (
                 <ul className="mt-3 flex flex-col">
                   {todos.map((todo, index) => (
@@ -1717,19 +1827,34 @@ export function TranscriptKaraoke({
           */}
           {showPanel('understand') && timelineSegments.length > 0 && (
             <section style={{ scrollMarginTop: 100 }}>
-              <div className="mb-2 flex items-baseline justify-between gap-2 px-1">
-                <h3 className="text-[19px] font-bold text-token-primary" style={{ scrollMarginTop: 100 }}>说话人</h3>
+              <div className={`mb-2 flex items-baseline justify-between gap-2 ${workbench ? '' : 'px-1'}`}>
+                <h3 className={sectionTitle} style={{ scrollMarginTop: 100 }}>说话人</h3>
                 {speakers.length > 0 && (
                   <span className="text-[11px] tabular-nums text-token-muted">{speakers.length} 位 · 按句数排序</span>
                 )}
               </div>
-              <div className={SECTION_CARD} style={SECTION_CARD_STYLE}>
+              <div className={sectionCard} style={sectionCardStyle}>
               {/*
                 稿面 cap-S11：一份没有说话人标签的原文不能只是「少了点东西」，
                 要说清为什么没有、以及我能不能自己补。原因写成「常见于」——
                 上游只告诉我们「没区分出来」，没告诉我们是单声道还是抢话，
                 照抄稿面那句断言就是编一个我们并不知道的事实。
               */}
+              {/*
+                这句说的是「每句归谁」可不可信，属于说话人，不属于词云。它此前插在词云的结论与词条
+                中间，一段警示色小字把两者劈开。只有图标用警示色：整段染黄在深底上比正文还抢。
+              */}
+              {speakerSource && (
+                <p className="mb-3 mt-0 flex items-start gap-1.5 text-[12px] leading-relaxed text-token-muted">
+                  <Info
+                    size={13}
+                    aria-hidden
+                    className="mt-[3px] shrink-0"
+                    style={speakerSource.estimated ? { color: 'var(--semantic-warning-text)' } : undefined}
+                  />
+                  <span>{speakerSource.text}</span>
+                </p>
+              )}
               {speakers.length === 0 && timelineSegments.length > 0 && (
                 <div className="rounded-[12px] px-3.5 py-3" style={{ background: 'var(--bg-elevated)' }}>
                   <p className="text-[13px] font-semibold text-token-primary">未能区分说话人</p>
@@ -1749,6 +1874,7 @@ export function TranscriptKaraoke({
                     <button
                       type="button"
                       onClick={() => {
+                        setNarrowView('transcript');
                         setEditingIndex(0);
                         setEditDraft(timelineSegments[0]?.text ?? '');
                         setAssignSpeakerDraft('');
@@ -1770,7 +1896,7 @@ export function TranscriptKaraoke({
                   可供性，判分把它记成「逐位重命名入口整个消失」。
                 */
                 <div>
-                  <p className="mb-2 flex items-center gap-1 text-[11px] text-token-muted"><UserRound size={12} /> 说话人</p>
+                  {!workbench && <p className="mb-2 flex items-center gap-1 text-[11px] text-token-muted"><UserRound size={12} /> 说话人</p>}
                   <ul className="flex flex-col">
                     {/* 稿面 D1 按占比降序：谁说得多谁在上。按出现顺序排会把主要发言人压到下面 */}
                     {[...speakers]
@@ -1799,7 +1925,7 @@ export function TranscriptKaraoke({
                                 value={speakerDraft}
                                 onChange={event => setSpeakerDraft(event.target.value)}
                                 className="h-9 min-w-0 flex-1 rounded-[8px] px-2 text-[13px] outline-none"
-                                style={{ background: 'var(--bg-input)', border: '1px solid var(--border-faint)' }}
+                                style={{ background: 'var(--bg-secondary)', border: '1px solid transparent' }}
                               />
                               <button
                                 type="button"
@@ -1860,17 +1986,17 @@ export function TranscriptKaraoke({
             <section
               className={isDesktop ? 'flex min-h-0 flex-1 flex-col' : undefined}
               style={{ scrollMarginTop: 100 }}>
-              <div className="mb-2 flex items-baseline justify-between gap-2 px-1">
+              <div className={`mb-2 flex items-baseline justify-between gap-2 ${workbench ? '' : 'px-1'}`}>
                 {/* 稿面 P4 这个抬头左侧有一枚蓝色对话气泡：它是这一段与上面几段产出的分界标记 */}
-                <h3 className="flex items-center gap-2 text-[19px] font-bold text-token-primary" style={{ scrollMarginTop: 100 }}>
+                <h3 className={`flex items-center gap-2 ${sectionTitle}`} style={{ scrollMarginTop: 100 }}>
                   <MessageSquare size={17} style={{ color: 'var(--accent-fg-info)' }} aria-hidden />
                   问这场录音
                 </h3>
                 <span />
               </div>
               <div
-                className={isDesktop ? 'flex min-h-0 flex-1 flex-col' : SECTION_CARD}
-                style={isDesktop ? undefined : SECTION_CARD_STYLE}>
+                className={isDesktop ? 'flex min-h-0 flex-1 flex-col' : sectionCard}
+                style={sectionCardStyle}>
               {/*
                 稿面 B4 顶部这条琥珀提示记的是**上一问没答上来、而且是如实说的**。
                 它不是错误提示——恰恰相反，是系统在证明自己没有替用户编一个答案。
@@ -1897,6 +2023,25 @@ export function TranscriptKaraoke({
               <div
                 className={isDesktop ? 'min-h-0 flex-1' : undefined}
                 style={isDesktop ? { overflowY: 'auto', overscrollBehavior: 'contain' } : undefined}>
+                {/* 右栏整块留给问答，没问之前不能是一片空白：给三个点一下就能填进输入框的问法 */}
+                {workbench && !askedQuestion && !asking && !qaError && (
+                  <div>
+                    <p className="m-0 text-[13px] leading-relaxed text-token-muted">答案只依据这份原文，并标出对应的时间，点时间就能听那一段。</p>
+                    <div className="mt-3 flex flex-col items-start gap-1.5">
+                      {ASK_EXAMPLES.map(example => (
+                        <button
+                          key={example}
+                          type="button"
+                          onClick={() => setQuestion(example)}
+                          className="cursor-pointer rounded-[10px] px-3 py-2 text-left text-[13px] text-token-secondary hover:bg-[var(--bg-elevated)]"
+                          style={{ border: '1px solid var(--border-subtle)' }}
+                        >
+                          {example}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
                 <RecordingAnswer
                   question={askedQuestion}
                   answer={answer}
@@ -1930,6 +2075,7 @@ export function TranscriptKaraoke({
               </div>
             </section>
           )}
+          </div>
         </aside>
       )}
 

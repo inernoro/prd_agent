@@ -679,7 +679,7 @@ export default function LiteraryAgentWorkspaceListPage() {
         type="button"
         data-tour-id="literary-time-view"
         aria-pressed={viewMode === 'time'}
-        className="surface-choice flex h-7 items-center gap-1.5 rounded-md px-2.5 text-[11px] sm:px-3"
+        className="surface-choice surface-segment"
         onClick={() => { setViewMode('time'); sessionStorage.setItem('literary-view-mode', 'time'); }}
       >
         <Clock size={12} />
@@ -689,7 +689,7 @@ export default function LiteraryAgentWorkspaceListPage() {
         type="button"
         data-tour-id="literary-folder-view"
         aria-pressed={viewMode === 'folder'}
-        className="surface-choice flex h-7 items-center gap-1.5 rounded-md px-2.5 text-[11px] sm:px-3"
+        className="surface-choice surface-segment"
         onClick={() => { setViewMode('folder'); sessionStorage.setItem('literary-view-mode', 'folder'); }}
       >
         <Folder size={12} />
@@ -728,7 +728,7 @@ export default function LiteraryAgentWorkspaceListPage() {
       {isMobile && <div className="shrink-0">{viewModeToggle}</div>}
 
       {error && (
-        <GlassCard animated glow className="py-2 px-3">
+        <GlassCard className="py-2 px-3">
           <div className="text-[12px]" style={{ color: 'rgba(255,120,120,0.95)' }}>{error}</div>
         </GlassCard>
       )}
@@ -752,7 +752,7 @@ export default function LiteraryAgentWorkspaceListPage() {
             ))}
           </div>
         ) : items.length === 0 ? (
-          <GlassCard animated glow className="py-6 px-3">
+          <GlassCard className="py-6 px-3">
             <div data-tour-id="literary-empty" className="text-center">
               <FileText size={36} className="mx-auto mb-2" style={{ color: 'var(--text-muted)', opacity: 0.5 }} />
               <div className="text-[12px]" style={{ color: 'var(--text-muted)' }}>

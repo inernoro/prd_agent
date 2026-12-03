@@ -36,20 +36,20 @@ function AppealMiniChip({ status }: { status?: 'Pending' | 'Approved' | 'Rejecte
   if (!status) return null;
   if (status === 'Pending') {
     return (
-      <span className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded-full bg-blue-500/15 text-[color:var(--accent-fg-blue)] border border-blue-500/30">
+      <span className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded-full bg-blue-500/15 text-[color:var(--accent-fg-blue)]">
         <ClockIcon className="w-2.5 h-2.5" /> 申诉中
       </span>
     );
   }
   if (status === 'Approved') {
     return (
-      <span className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded-full bg-violet-500/15 text-[color:var(--accent-fg-violet)] border border-violet-500/30">
+      <span className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded-full bg-violet-500/15 text-[color:var(--accent-fg-violet)]">
         <CheckCircle className="w-2.5 h-2.5" /> 申诉成功
       </span>
     );
   }
   return (
-    <span className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded-full bg-rose-900/30 text-[color:var(--accent-fg-danger)] border border-rose-700/40">
+    <span className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded-full bg-rose-900/30 text-[color:var(--accent-fg-danger)]">
       <XCircle className="w-2.5 h-2.5" /> 申诉驳回
     </span>
   );
@@ -88,7 +88,7 @@ function ChecklistTable({ items }: { items: DimensionCheckItemResult[] }) {
   return (
     <div
       className="rounded-lg overflow-hidden"
-      style={{ background: 'var(--nested-block-bg)', border: '1px solid var(--border-subtle)' }}
+      style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}
     >
       <div className="flex items-center justify-between px-3 py-2 border-b border-token-subtle">
         <p className="text-xs text-token-secondary font-medium">全局规则检查清单（读取用户表格勾选 + 反作弊核查）</p>
@@ -146,7 +146,7 @@ function ChecklistTable({ items }: { items: DimensionCheckItemResult[] }) {
 function RawOutputDebug({ result }: { result: ReviewResult }) {
   const [expanded, setExpanded] = useState(false);
   return (
-    <div className="mb-4 bg-amber-500/8 border border-amber-500/20 rounded-xl p-4">
+    <div className="mb-4 bg-amber-500/8 rounded-xl p-4">
       <div className="flex items-start gap-2 mb-2">
         <AlertTriangle className="w-4 h-4 text-[color:var(--accent-fg-amber)] flex-shrink-0 mt-0.5" />
         <div className="flex-1 min-w-0">
@@ -645,7 +645,7 @@ export function ReviewAgentResultPage() {
             <button
               onClick={() => setShowAppealDialog(true)}
               title="认为 AI 评分有误，提交人工复核（与「重新上传方案」不同：申诉走人审，重传是改写方案后再 AI 评）"
-              className="flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white transition-colors"
+              className="flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-lg button-primary transition-colors"
             >
               <Megaphone className="w-3.5 h-3.5" /> 我要申诉
               {submission.completedAt && (
@@ -670,7 +670,7 @@ export function ReviewAgentResultPage() {
               <button
                 onClick={() => reuploadInputRef.current?.click()}
                 disabled={reuploading}
-                className="flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-lg bg-violet-600 hover:bg-violet-500 text-white transition-colors disabled:opacity-50"
+                className="flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-lg button-primary transition-colors disabled:opacity-50"
               >
                 <Upload className="w-3.5 h-3.5" /> {reuploading ? '上传中...' : '重新上传方案'}
               </button>
@@ -691,14 +691,14 @@ export function ReviewAgentResultPage() {
       )}
 
       {isError && submission.errorMessage && (
-        <div className="mb-6 bg-red-500/8 border border-red-500/20 rounded-xl p-4">
+        <div className="mb-6 bg-red-500/8 rounded-xl p-4">
           <p className="text-xs font-medium text-red-300/90 mb-1">评审失败原因</p>
           <p className="text-sm text-red-100/80 whitespace-pre-wrap">{submission.errorMessage}</p>
         </div>
       )}
 
       {streamError && !isError && !isDone && (
-        <div className="mb-6 bg-amber-500/8 border border-amber-500/20 rounded-xl p-4">
+        <div className="mb-6 bg-amber-500/8 rounded-xl p-4">
           <p className="text-xs font-medium text-[color:var(--accent-fg-amber)] mb-1">
             {submission.status === 'Running' ? '评审仍在后台执行' : '评审连接暂时失败'}
           </p>
@@ -712,7 +712,7 @@ export function ReviewAgentResultPage() {
               type="button"
               onClick={retryReviewStream}
               disabled={streaming}
-              className="mt-3 inline-flex items-center gap-1.5 rounded-lg border border-amber-400/30 bg-amber-500/15 px-3 py-1.5 text-xs text-[color:var(--accent-fg-amber)] transition-colors hover:bg-amber-500/25 disabled:opacity-50"
+              className="mt-3 inline-flex items-center gap-1.5 rounded-lg bg-amber-500/15 px-3 py-1.5 text-xs text-[color:var(--accent-fg-amber)] transition-colors hover:bg-amber-500/25 disabled:opacity-50"
             >
               <RefreshCw className="h-3.5 w-3.5" />
               重新连接评审
@@ -841,7 +841,7 @@ export function ReviewAgentResultPage() {
 
       {/* 系统兜底调整记录（三层 guardrails 触发后才出现） */}
       {adjustmentLog.length > 0 && !isRunning && (
-        <div className="mb-6 bg-amber-500/5 border border-amber-500/20 rounded-xl p-5">
+        <div className="mb-6 bg-amber-500/5 rounded-xl p-5">
           <h2 className="text-sm font-medium text-[color:var(--accent-fg-amber)] mb-3 flex items-center gap-2">
             <AlertTriangle className="w-4 h-4" />
             系统兜底调整记录

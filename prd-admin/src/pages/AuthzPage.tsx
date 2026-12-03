@@ -3,7 +3,6 @@ import { useNavigate } from 'react-router-dom';
 import { Shield, Plus, RefreshCw, ChevronDown, User, X, UserCog, ShieldCheck } from 'lucide-react';
 import { MapSpinner } from '@/components/ui/VideoLoader';
 import { TabBar } from '@/components/design/TabBar';
-import { GlassCard } from '@/components/design/GlassCard';
 import { Button } from '@/components/design/Button';
 import { Dialog } from '@/components/ui/Dialog';
 import { systemDialog } from '@/lib/systemDialog';
@@ -311,7 +310,7 @@ export default function AuthzPage() {
       <TabBar title="权限管理" icon={<Shield size={16} />} actions={tabBarActions} />
 
       {/* 权限矩阵 - 占满剩余高度 */}
-      <GlassCard animated glow className="flex-1 min-h-0 overflow-hidden">
+      <div className="flex-1 min-h-0 overflow-hidden">
         <PermissionMatrix
           roles={roles}
           highlightRoleKey={highlightRoleKey}
@@ -322,7 +321,7 @@ export default function AuthzPage() {
           saving={saving}
           readOnly={!!activeUser}
         />
-      </GlassCard>
+      </div>
 
       {/* 菜单权限预览弹窗 */}
       <MenuPermissionDialog
@@ -357,8 +356,8 @@ export default function AuthzPage() {
                 onChange={(e) => setCreateKey(e.target.value)}
                 className="mt-2 h-10 w-full rounded-[14px] px-4 text-sm outline-none"
                 style={{
-                  background: 'var(--bg-input)',
-                  border: '1px solid var(--border-default)',
+                  background: 'var(--bg-secondary)',
+                  border: '1px solid transparent',
                   color: 'var(--text-primary)',
                 }}
                 placeholder="例如：ops 或 content_viewer"
@@ -373,8 +372,8 @@ export default function AuthzPage() {
                 onChange={(e) => setCreateName(e.target.value)}
                 className="mt-2 h-10 w-full rounded-[14px] px-4 text-sm outline-none"
                 style={{
-                  background: 'var(--bg-input)',
-                  border: '1px solid var(--border-default)',
+                  background: 'var(--bg-secondary)',
+                  border: '1px solid transparent',
                   color: 'var(--text-primary)',
                 }}
                 placeholder="例如：内容只读"

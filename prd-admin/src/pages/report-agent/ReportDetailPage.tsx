@@ -361,7 +361,7 @@ export default function ReportDetailPage(props: ReportDetailPageProps = {}) {
                       style={{
                         color: 'var(--accent-fg-danger)',
                         background: 'var(--bg-tertiary)',
-                        border: '1px solid var(--border-subtle)',
+                        border: '1px solid transparent',
                         fontFamily: 'inherit',
                         letterSpacing: 0,
                         lineHeight: 1.4,

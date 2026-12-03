@@ -1,3 +1,4 @@
+import { useShallow } from 'zustand/react/shallow';
 import { useState, useEffect, useCallback, useRef, type ClipboardEvent, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react';
 import { ArrowLeft, Save, Send, Plus, Trash2, Sparkles, FileText, Check, AlertCircle, Upload, GripVertical } from 'lucide-react';
 import { formatWeekDateRange } from '../utils/weekRange';
@@ -522,7 +523,7 @@ function TableSectionEditor({
 }
 
 export function ReportEditor({ reportId, weekYear, weekNumber, onClose }: Props) {
-  const { teams, templates, updateReportInList, addReportToList, removeReportFromList } = useReportAgentStore();
+  const { teams, templates, updateReportInList, addReportToList, removeReportFromList } = useReportAgentStore(useShallow((s) => ({ teams: s.teams, templates: s.templates, updateReportInList: s.updateReportInList, addReportToList: s.addReportToList, removeReportFromList: s.removeReportFromList })));
   const [report, setReport] = useState<WeeklyReport | null>(null);
   const [sections, setSections] = useState<SectionDraft[]>([]);
   const [saving, setSaving] = useState(false);

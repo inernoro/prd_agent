@@ -244,8 +244,8 @@ export function PoolHealthOverview({
                     }
                     className="flex items-center gap-1.5 px-2 py-1 rounded-md transition-opacity"
                     style={{
-                      background: 'var(--bg-input)',
-                      border: '1px solid var(--border-subtle)',
+                      background: 'var(--bg-secondary)',
+                      border: '1px solid transparent',
                       cursor: clickable ? 'pointer' : 'default',
                     }}
                   >

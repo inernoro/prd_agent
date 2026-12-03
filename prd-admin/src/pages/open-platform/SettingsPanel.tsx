@@ -128,7 +128,7 @@ export default function SettingsPanel({ onActionsReady }: SettingsPanelProps) {
 
   return (
     <div className="h-full overflow-auto p-1">
-      <GlassCard animated glow className="min-h-full flex flex-col">
+      <GlassCard className="min-h-full flex flex-col">
         <div className="flex-1 grid grid-cols-12">
           {/* 左栏：配置 */}
           <div className="col-span-7 p-5 space-y-5 border-r border-token-subtle">
@@ -227,7 +227,7 @@ export default function SettingsPanel({ onActionsReady }: SettingsPanelProps) {
                 </div>
                 <button onClick={() => set('isEnabled', !form.isEnabled)}
                   className={`px-3 py-1.5 rounded-md text-sm font-medium transition-all flex items-center gap-2 ${
-                    form.isEnabled ? 'bg-green-500/20 border border-green-500/40 text-green-400' : 'bg-token-nested border border-token-subtle hover-bg-soft'
+                    form.isEnabled ? 'bg-green-500/20 text-green-400' : 'bg-token-nested border border-token-subtle hover-bg-soft'
                   }`}>
                   <div className={`w-2 h-2 rounded-full ${form.isEnabled ? 'bg-green-400 animate-pulse' : 'bg-gray-500'}`} />
                   {form.isEnabled ? '运行中' : '已停止'}

@@ -236,7 +236,7 @@ export function ReviewAgentWebhookModal({ open, onClose }: Props) {
                 <button
                   onClick={handleCreate}
                   disabled={creating}
-                  className="flex items-center gap-1 text-xs px-3 py-1.5 rounded-md bg-indigo-600 hover:bg-indigo-500 text-white disabled:opacity-50 cursor-pointer"
+                  className="flex items-center gap-1 text-xs px-3 py-1.5 rounded-md button-primary disabled:opacity-50 cursor-pointer"
                 >
                   <Check className="w-3 h-3" /> 创建
                 </button>

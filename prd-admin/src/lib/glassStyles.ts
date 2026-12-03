@@ -39,16 +39,6 @@ export const glassBar: React.CSSProperties = {
 };
 
 /**
- * 金色变体横条（TabBar/PageHeader variant='gold'）
- */
-export const glassBarGold: React.CSSProperties = {
-  ...glassBar,
-  background:
-    'var(--glass-bg-start, rgba(255, 255, 255, 0.08))',
-  boxShadow: 'var(--shadow-glass-bar-gold)',
-};
-
-/**
  * 侧边栏玻璃（AppShell 侧边栏启用玻璃模式时）
  */
 export const glassSidebar: React.CSSProperties = {
@@ -107,17 +97,6 @@ export const glassSwitchTrack: React.CSSProperties = {
  */
 export const glassOverlay: React.CSSProperties = {
   background: 'rgba(0,0,0,0.85)',
-  backdropFilter: 'blur(8px)',
-  WebkitBackdropFilter: 'blur(8px)',
-};
-
-/**
- * Tab 内嵌容器（PageHeader 中的 tab 按钮组）
- */
-export const glassTabContainer: React.CSSProperties = {
-  background: 'var(--tab-container-bg)',
-  border: '1px solid var(--glass-border, rgba(255, 255, 255, 0.12))',
-  boxShadow: 'var(--shadow-glass-tab)',
   backdropFilter: 'blur(8px)',
   WebkitBackdropFilter: 'blur(8px)',
 };

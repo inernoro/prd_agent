@@ -656,7 +656,7 @@ export default function AskDock({
               <div
                 style={{
                   display: 'flex', alignItems: 'flex-end', gap: 8, padding: '4px 5px 4px 14px',
-                  borderRadius: 20, background: 'var(--bg-input)', border: '1px solid var(--border-subtle)',
+                  borderRadius: 20, background: 'var(--bg-secondary)', border: '1px solid transparent',
                 }}
               >
                 <textarea

@@ -1528,7 +1528,7 @@ export function RecordingResultPage() {
         </div>
       )}
       {state.kind === 'ready' && (
-        <div className="flex flex-col items-center gap-3 px-4 pb-8 pt-3 lg:h-full lg:min-h-0 lg:pb-0">
+        <div className="flex flex-col items-center gap-3 px-4 pb-8 pt-3 lg:h-full lg:min-h-0 lg:gap-0 lg:p-0">
           <TranscriptKaraoke
             /*
              * key 认这条录音：换一条就整块重挂，而不是复用同一个实例。

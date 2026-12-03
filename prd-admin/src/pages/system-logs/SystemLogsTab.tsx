@@ -335,8 +335,8 @@ export default function SystemLogsTab() {
   }, [loadRunning]);
 
   const inputStyle: React.CSSProperties = {
-    background: 'var(--bg-input)',
-    border: '1px solid var(--border-default)',
+    background: 'var(--bg-secondary)',
+    border: '1px solid transparent',
     color: 'var(--text-primary)',
   };
 
@@ -344,7 +344,7 @@ export default function SystemLogsTab() {
     <div className="h-full min-h-0 flex flex-col gap-4">
       <LogArchivePanel />
       {queryError && <p role="status" className="text-sm text-token-muted">{queryError}</p>}
-      <GlassCard glow animated className="p-4">
+      <GlassCard className="p-4">
         <div className="grid gap-3 grid-cols-2 sm:grid-cols-4 md:grid-cols-8">
           <UserSearchSelect
             value={qUserId}
@@ -547,7 +547,7 @@ export default function SystemLogsTab() {
         </div>
       </GlassCard>
 
-      <GlassCard glow animated className="p-4 flex-1 min-h-0 flex flex-col overflow-hidden">
+      <GlassCard className="p-4 flex-1 min-h-0 flex flex-col overflow-hidden">
         {/* 进行中任务区域（上栏） */}
         {(runningItems.length > 0 || fadingOutIds.size > 0) && qStatus !== 'completed' && qStatus !== 'failed' && qStatus !== 'timeout' && (
           <div
@@ -783,7 +783,7 @@ export default function SystemLogsTab() {
                   <div
                     style={{
                       background: 'var(--nested-block-bg)',
-                      border: '1px solid var(--border-subtle)',
+                      border: '1px solid transparent',
                       borderRadius: 12,
                       padding: 12,
                       maxHeight: '20vh',

@@ -102,7 +102,7 @@ export function UpdateAccelerationSettings() {
   return (
     <div className="h-full min-h-0 flex flex-col gap-5 overflow-y-auto">
       {/* 说明 */}
-      <GlassCard animated glow accentHue={45}>
+      <GlassCard>
         <div className="flex items-start gap-3">
           <Zap size={20} className="mt-0.5 shrink-0 text-token-warning" />
           <div>
@@ -138,7 +138,7 @@ export function UpdateAccelerationSettings() {
       </div>
 
       {/* 缓存列表 */}
-      <GlassCard animated>
+      <GlassCard>
         <h3 className="mb-3 text-sm font-bold text-token-primary">
           缓存记录
         </h3>

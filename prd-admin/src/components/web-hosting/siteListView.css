@@ -13,6 +13,12 @@
 .site-list__grid {
   --site-list-columns: 16px 52px minmax(0, 1fr) 72px 56px 72px 84px 118px;
   --site-list-head: 32px;
+  /* 吸顶的表头和分组名要不透明，否则滚动时透字。深色页面底上有一层光晕，比 --bg-base 亮，直接用它会显出黑带 */
+  --site-list-sticky: color-mix(in srgb, var(--bg-elevated) 65%, var(--bg-base));
+}
+
+[data-theme='light'] .site-list__grid {
+  --site-list-sticky: var(--bg-base);
 }
 
 .site-list__head,
@@ -32,7 +38,7 @@
   z-index: 3;
   height: var(--site-list-head);
   border-bottom: 1px solid var(--border-subtle);
-  background: var(--bg-base);
+  background: var(--site-list-sticky);
   color: var(--text-muted);
   font-size: 11px;
 }
@@ -74,7 +80,7 @@
   gap: 7px;
   height: 34px;
   padding-inline: 10px;
-  background: var(--bg-base);
+  background: var(--site-list-sticky);
   color: var(--text-secondary);
   font-size: 12px;
   font-weight: 600;

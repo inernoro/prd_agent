@@ -7,6 +7,7 @@
  */
 import { useCallback, useId, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { Maximize2, Minimize2 } from 'lucide-react';
+import { SegmentPills } from '@/components/design/SegmentPills';
 import { GlassCard } from '@/components/design';
 import { MapSectionLoader } from '@/components/ui/VideoLoader';
 import type { ExperienceMapGroup, ExperienceMapLeaf, TeamActivityExperienceMapData } from '@/services/contracts/teamActivity';
@@ -246,22 +247,13 @@ export function ExperienceMap({
             </span>
           </span>
           <div className="flex items-center gap-2.5 sm:gap-3.5 text-[11px] text-token-secondary flex-nowrap shrink-0 sm:shrink sm:flex-wrap sm:min-w-0">
-            <div className="inline-flex rounded-lg border border-token-subtle bg-token-nested p-0.5">
-              <button
-                type="button"
-                onClick={() => setMode('all')}
-                className={`px-2.5 py-1 rounded-md text-[11px] transition-colors cursor-pointer ${mode === 'all' ? 'bg-cyan-500/15 text-semantic-cyan' : 'text-token-muted hover-text-primary'}`}
-              >
-                全域
-              </button>
-              <button
-                type="button"
-                onClick={() => setMode('pain')}
-                className={`px-2.5 py-1 rounded-md text-[11px] transition-colors cursor-pointer ${mode === 'pain' ? 'bg-rose-500/15 text-semantic-danger' : 'text-token-muted hover-text-primary'}`}
-              >
-                痛点
-              </button>
-            </div>
+            <SegmentPills
+              dense
+              ariaLabel="端点范围"
+              options={[{ value: 'all', label: '全域' }, { value: 'pain', label: '痛点' }]}
+              value={mode}
+              onChange={setMode}
+            />
             {headerExtra ? <span className="shrink-0">{headerExtra}</span> : null}
             <span className="hidden sm:inline w-px h-3.5 bg-token-nested" />
             <span className="hidden sm:inline-flex items-center gap-1.5 whitespace-nowrap shrink-0">

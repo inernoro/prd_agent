@@ -1,3 +1,4 @@
+import { useShallow } from 'zustand/react/shallow';
 import { useState } from 'react';
 import { Surface } from '@/components/design';
 import { Dialog } from '@/components/ui/Dialog';
@@ -18,7 +19,7 @@ interface ProjectDialogProps {
 }
 
 export function ProjectDialog({ onClose }: ProjectDialogProps) {
-  const { projects, loadProjects } = useDefectStore();
+  const { projects, loadProjects } = useDefectStore(useShallow((s) => ({ projects: s.projects, loadProjects: s.loadProjects })));
 
   const [editingProject, setEditingProject] = useState<DefectProject | null>(null);
   const [isCreating, setIsCreating] = useState(false);

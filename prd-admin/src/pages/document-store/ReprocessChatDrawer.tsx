@@ -2762,7 +2762,7 @@ function MessageBubble({
         className="rounded-[14px] p-3 text-[12px] max-w-[88%] w-full"
         style={{
           background: 'var(--nested-block-bg)',
-          border: '1px solid var(--border-subtle)',
+          border: '1px solid transparent',
         }}
       >
         <div className="text-[10px] text-token-muted mb-1.5 flex items-center gap-1.5">
@@ -2853,7 +2853,7 @@ function MessageBubble({
                 <div
                   key={`${art.url}-${i}`}
                   className="rounded-[10px] overflow-hidden"
-                  style={{ border: '1px solid var(--border-subtle)', background: 'var(--nested-block-bg)' }}
+                  style={{ border: '1px solid transparent', background: 'var(--nested-block-bg)' }}
                 >
                   <img
                     src={art.url ?? ''}

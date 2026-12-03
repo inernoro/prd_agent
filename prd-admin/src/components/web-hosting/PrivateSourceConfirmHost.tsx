@@ -71,7 +71,7 @@ export function PrivateSourceConfirmHost() {
                 <li
                   key={item.entryId}
                   className="flex items-start gap-2 rounded-[6px] px-3 py-2 min-w-0"
-                  style={{ background: 'var(--bg-secondary)', border: '1px solid var(--border-subtle)' }}
+                  style={{ background: 'var(--bg-secondary)', border: '1px solid transparent' }}
                 >
                   <FileLock2 size={14} className="mt-[3px] shrink-0" style={{ color: 'var(--semantic-warning-text)' }} />
                   <div className="min-w-0">

@@ -176,7 +176,7 @@ export function SharePreviewPane({
       {/* 出口：二维码 + 一次把链接和密码都拿走 */}
       <div
         className="flex items-start gap-2.5 rounded-lg p-2.5"
-        style={{ background: 'var(--bg-input)', border: '1px solid var(--border-subtle)' }}
+        style={{ background: 'var(--bg-secondary)', border: '1px solid transparent' }}
       >
         <div className="shrink-0 rounded bg-white p-1">
           {/*

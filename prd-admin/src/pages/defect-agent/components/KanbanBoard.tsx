@@ -1,3 +1,4 @@
+import { useShallow } from 'zustand/react/shallow';
 import { useMemo } from 'react';
 import { useDefectStore } from '@/stores/defectStore';
 import { DefectStatus, DefectSeverity } from '@/services/contracts/defectAgent';
@@ -42,7 +43,7 @@ function formatTimeAgo(iso: string | null | undefined) {
 }
 
 export function KanbanBoard() {
-  const { defects, setSelectedDefectId } = useDefectStore();
+  const { defects, setSelectedDefectId } = useDefectStore(useShallow((s) => ({ defects: s.defects, setSelectedDefectId: s.setSelectedDefectId })));
 
   const grouped = useMemo(() => {
     const map: Record<string, DefectReport[]> = {};

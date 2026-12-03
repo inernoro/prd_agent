@@ -15,17 +15,10 @@ const PULSE_DOT: Record<PulseItem['tone'], string> = {
   warn: 'var(--accent-fg-warning)',
 };
 
-/** 分节眉标：mono 10px + 0.12em 字距，设计稿全篇同一档 */
+/** 分节小标题 */
 function Eyebrow({ children }: { children: React.ReactNode }) {
   return (
-    <div style={{
-      fontFamily: 'var(--font-code)',
-      fontSize: 10,
-      letterSpacing: 'var(--tracking-eyebrow)',
-      color: 'var(--text-tertiary)',
-    }}>
-      {children}
-    </div>
+    <h2 className="text-[14px] font-semibold text-token-primary">{children}</h2>
   );
 }
 
@@ -46,16 +39,15 @@ function PulseList({ items }: { items: PulseItem[] }) {
   );
 }
 
+/** 和正文同一个面：不画底色和竖线，靠留白分开 */
 const RAIL_STYLE: React.CSSProperties = {
-  width: 300,
-  padding: 14,
-  background: 'var(--bg-rail)',
-  borderLeft: '1px solid var(--border-subtle)',
+  width: 296,
+  padding: '4px 20px 24px 8px',
   overscrollBehavior: 'contain',
 };
 
-/** 右栏三态共用的外壳（宽度 / 底色 / 左描边 / 内边距都在这里，不各写一份） */
-function RailShell({ gap = 12, children }: { gap?: number; children: React.ReactNode }) {
+/** 右栏三态共用的外壳（宽度与内边距都在这里，不各写一份） */
+function RailShell({ gap = 14, children }: { gap?: number; children: React.ReactNode }) {
   return (
     <aside className="hidden shrink-0 flex-col overflow-y-auto xl:flex" style={{ ...RAIL_STYLE, gap }}>
       {children}
@@ -63,20 +55,13 @@ function RailShell({ gap = 12, children }: { gap?: number; children: React.React
   );
 }
 
-/** 三态都在底部收口的「取消选择」；描边态，不抢主操作 */
+/** 三态都在底部收口的「取消选择」 */
 function ClearSelectionButton({ onClick }: { onClick: () => void }) {
   return (
     <button
       type="button"
       onClick={onClick}
-      style={{
-        height: 32,
-        fontSize: 12.5,
-        borderRadius: 'var(--radius-control)',
-        border: '1px solid var(--border-subtle)',
-        background: 'transparent',
-        color: 'var(--text-muted)',
-      }}
+      className="surface-choice surface-segment h-[34px]"
     >
       取消选择
     </button>
@@ -116,15 +101,8 @@ export function SiteSelectionPanel({
 
   return (
     <RailShell gap={11}>
-      <div style={{
-        fontFamily: 'var(--font-code)',
-        fontSize: 10,
-        letterSpacing: 'var(--tracking-eyebrow)',
-        color: 'var(--accent-gold-2)',
-      }}>
-        选中的站点
-      </div>
-      <div style={{ fontSize: 13.5, fontWeight: 600, lineHeight: 1.45, color: 'var(--text-primary)' }}>{site.title}</div>
+      <p className="text-[12px] text-token-muted">选中的站点</p>
+      <h2 className="text-[16px] font-semibold leading-6 text-token-primary">{site.title}</h2>
 
       {hasLink ? (
         <>
@@ -137,9 +115,8 @@ export function SiteSelectionPanel({
               fontSize: 13,
               fontWeight: 600,
               borderRadius: 'var(--radius-field)',
-              border: '1px solid var(--info-action-border)',
-              background: 'var(--info-action-bg)',
-              color: 'var(--accent-fg-blue)',
+              background: 'var(--accent-primary)',
+              color: 'var(--accent-on-primary)',
             }}
           >
             <Eye size={14} /> 以访客身份预览这条链接
@@ -150,31 +127,15 @@ export function SiteSelectionPanel({
             用它真实的访客链接打开，看到的和访客一样。
           </div>
 
-          <div style={{ height: 1, background: 'var(--border-subtle)' }} />
-
           <button
             type="button"
             onClick={() => onManageShares(site)}
-            className="inline-flex items-center justify-center"
-            style={{
-              height: 34,
-              fontSize: 12.5,
-              borderRadius: 'var(--radius-control)',
-              border: '1px solid var(--border-subtle)',
-              background: 'var(--bg-card)',
-              color: 'var(--text-primary)',
-            }}
+            className="toolbar-fill inline-flex h-[34px] cursor-pointer items-center justify-center text-[13px] text-token-primary"
           >
             管理分享
           </button>
 
-          <div style={{
-            fontFamily: 'var(--font-code)',
-            fontSize: 10.5,
-            lineHeight: 1.7,
-            letterSpacing: 'var(--tracking-meta)',
-            color: 'var(--text-tertiary)',
-          }}>
+          <div className="text-[12px] leading-5 text-token-muted">
             这条站点的链接：{active.length} 条有效
             <br />
             累计 {views} 次访问{typeof visitorCount === 'number' ? ` · ${visitorCount} 位访客` : ''}
@@ -191,7 +152,6 @@ export function SiteSelectionPanel({
               fontSize: 13,
               fontWeight: 600,
               borderRadius: 'var(--radius-field)',
-              border: '1px solid var(--accent-primary-edge)',
               background: 'var(--accent-primary)',
               color: 'var(--accent-on-primary)',
             }}
@@ -202,31 +162,15 @@ export function SiteSelectionPanel({
             它现在只有你自己能打开。建一条链接，才能把它发给别人，也才会开始有访问数据。
           </div>
 
-          <div style={{ height: 1, background: 'var(--border-subtle)' }} />
-
           <button
             type="button"
             onClick={() => onGuestPreview(site)}
-            className="inline-flex items-center justify-center gap-2"
-            style={{
-              height: 34,
-              fontSize: 12.5,
-              borderRadius: 'var(--radius-control)',
-              border: '1px solid var(--border-subtle)',
-              background: 'var(--bg-card)',
-              color: 'var(--text-primary)',
-            }}
+            className="toolbar-fill inline-flex h-[34px] cursor-pointer items-center justify-center gap-2 text-[13px] text-token-primary"
           >
             <Eye size={13} /> 先自己看一眼
           </button>
 
-          <div style={{
-            fontFamily: 'var(--font-code)',
-            fontSize: 10.5,
-            lineHeight: 1.7,
-            letterSpacing: 'var(--tracking-meta)',
-            color: 'var(--text-tertiary)',
-          }}>
+          <div className="text-[12px] leading-5 text-token-muted">
             这条站点的链接：还没有
             <br />
             建一条之后，这里会显示访问次数与访客数
@@ -266,19 +210,11 @@ export function SiteBatchPanel({
 }) {
   return (
     <RailShell gap={10}>
+      <p className="text-[12px] text-token-muted">批量操作</p>
       <div style={{
-        fontFamily: 'var(--font-code)',
-        fontSize: 10,
-        letterSpacing: 'var(--tracking-eyebrow)',
-        color: 'var(--accent-gold-2)',
-      }}>
-        批量操作
-      </div>
-      <div style={{
-        fontFamily: 'var(--font-display)',
         fontSize: 30,
+        fontWeight: 600,
         lineHeight: 1,
-        letterSpacing: 'var(--tracking-number)',
         color: 'var(--text-primary)',
       }}>
         {count}
@@ -297,7 +233,6 @@ export function SiteBatchPanel({
             fontSize: 13,
             fontWeight: 600,
             borderRadius: 'var(--radius-field)',
-            border: '1px solid var(--accent-primary-edge)',
             background: 'var(--accent-primary)',
             color: 'var(--accent-on-primary)',
           }}
@@ -317,7 +252,6 @@ export function SiteBatchPanel({
             height: 36,
             fontSize: 13,
             borderRadius: 'var(--radius-field)',
-            border: '1px solid var(--semantic-danger-border)',
             background: 'var(--semantic-danger-soft)',
             color: 'var(--accent-fg-danger)',
           }}
@@ -335,12 +269,10 @@ export function SiteBatchPanel({
 /**
  * 右栏「站点上下文」—— 主控台里回答「这个站点现在对外是什么样」的那一块（设计稿屏 1·右栏）。
  *
- * 自上而下：眉标 → 站点卡（缩略图 + 标题 + 大小/更新时间）→ 结论块 → 链接清单 →
- * 再建一条 → 本周分享动态。
+ * 自上而下：缩略图 → 标题与更新时间 → 一句结论 → 分享与访客预览 → 链接清单 → 本周分享动态。
  *
  * 第一行永远是一句挂着可点数字的判断，不是一排让人自己算的指标（conclusion-before-numbers）。
- * 「访客视角」不在这一栏 —— 顶栏的「以访客身份预览」作用于同一个 contextSite，
- * 摆两个入口只是重复（设计稿此处也没有）。
+ * 「以访客身份预览」只在这一处：它作用于这里显示的这个站点，放在页头上时看不出说的是哪一个。
  */
 export function SiteContextPanel({
   site,
@@ -352,6 +284,7 @@ export function SiteContextPanel({
   onManageShares,
   onAnalytics,
   onRenew,
+  onGuestPreview,
 }: {
   site: HostedSite | null;
   pauseLivePreview?: boolean;
@@ -366,13 +299,14 @@ export function SiteContextPanel({
   onManageShares: (site: HostedSite) => void;
   onAnalytics: () => void;
   onRenew: (link: ShareLinkItem) => void;
+  onGuestPreview: (site: HostedSite) => void;
 }) {
   if (!site) {
     return (
       <RailShell>
-        <Eyebrow>站点上下文</Eyebrow>
+        <Eyebrow>还没有网页</Eyebrow>
         <p style={{ fontSize: 12, lineHeight: 1.7, color: 'var(--text-secondary)' }}>
-          选中一张卡片，这里会告诉你它对外是什么样：还有几条链接活着、快过期了没、有没有人在看。
+          上传或生成第一个网页后，这里会说明它对外的样子：还有几条链接有效、快过期了没、有没有人在看。
         </p>
         <PulseList items={pulse} />
       </RailShell>
@@ -386,16 +320,8 @@ export function SiteContextPanel({
 
   return (
     <RailShell>
-      <Eyebrow>站点上下文 · 最近动过</Eyebrow>
-
-      {/* 站点卡：缩略图与标题在同一张卡里，不是一张裸图加两行字 */}
-      <div style={{
-        background: 'var(--bg-site-card)',
-        border: '1px solid var(--border-subtle)',
-        borderRadius: 'var(--radius-card)',
-        overflow: 'hidden',
-      }}>
-        <div style={{ aspectRatio: '16 / 10', background: 'var(--bg-tertiary)' }}>
+      <p className="text-[12px] text-token-muted">最近动过</p>
+      <div className="site-thumb" style={{ aspectRatio: '16 / 10' }}>
           {pauseLivePreview && site.coverImageUrl ? (
             <img src={site.coverImageUrl} alt="" className="h-full w-full object-cover" />
           ) : isPdfSite(site) ? (
@@ -406,37 +332,14 @@ export function SiteContextPanel({
           ) : (
             <SitePreview site={site} url={site.siteUrl} className="h-full w-full" paused={pauseLivePreview} />
           )}
-        </div>
-        <div style={{ padding: 10 }}>
-          <div
-            className="line-clamp-2"
-            style={{ fontSize: 12.5, fontWeight: 600, letterSpacing: 'var(--tracking-title)', color: 'var(--text-primary)' }}
-          >
-            {site.title}
-          </div>
-          <div style={{
-            marginTop: 3,
-            fontFamily: 'var(--font-code)',
-            fontSize: 10,
-            letterSpacing: 'var(--tracking-meta)',
-            color: 'var(--text-tertiary)',
-          }}>
-            {fmtSize(site.totalSize)} · 更新于 {relativeTime(site.updatedAt, now)}
-          </div>
-        </div>
+      </div>
+      <div>
+        <h2 className="line-clamp-2 text-[16px] font-semibold leading-6 text-token-primary">{site.title}</h2>
+        <p className="text-[12px] tabular-nums text-token-muted">{fmtSize(site.totalSize)} · 更新于 {relativeTime(site.updatedAt, now)}</p>
       </div>
 
-      {/* 结论先行：一句挂着可点数字的判断。数字放大一档走 display 字族，
-          「快过期」用警告色行内强调 —— 两者是不同的语义层，不能都做成加粗。 */}
-      <div style={{
-        background: 'var(--info-callout-bg)',
-        border: '1px solid var(--info-callout-border)',
-        borderRadius: 'var(--radius-field)',
-        padding: 10,
-        fontSize: 12.5,
-        lineHeight: 1.75,
-        color: 'var(--text-secondary)',
-      }}>
+      {/* 结论先行：一句挂着可点数字的判断，直接坐在栏上，不再套提示框 */}
+      <div className="text-[13px] leading-6 text-token-secondary">
         {conclusion.segments.map((seg, i) => {
           if (!seg.drillTo) return <span key={i}>{seg.text}</span>;
           const numeric = seg.numeric === true;
@@ -448,12 +351,9 @@ export function SiteContextPanel({
               className="underline decoration-dotted underline-offset-2"
               style={numeric
                 ? {
-                    fontFamily: 'var(--font-display)',
                     fontSize: 16,
-                    letterSpacing: 'var(--tracking-number)',
-                    // 链接条数那一档跟 callout 同族的蓝（两个主题分别是 #93c5fd / #1d4ed8），
-                    // 访问与访客数走正文主色 —— 量自设计稿深浅两块画板，不是随手挑的强调色
-                    color: seg.tone === 'info' ? 'var(--accent-fg-blue)' : 'var(--text-primary)',
+                    fontWeight: 600,
+                    color: 'var(--text-primary)',
                   }
                 : { color: 'var(--accent-fg-warning)' }}
             >
@@ -461,6 +361,26 @@ export function SiteContextPanel({
             </button>
           );
         })}
+      </div>
+
+      <div className="flex gap-2">
+        <button
+          type="button"
+          onClick={(e) => onCreateShare(site, e.currentTarget)}
+          className="toolbar-fill inline-flex h-[34px] flex-1 cursor-pointer items-center justify-center gap-1.5 text-[13px] text-token-primary"
+        >
+          <Share2 size={14} aria-hidden />{conclusion.empty ? '创建分享链接' : '再建一条链接'}
+        </button>
+        <button
+          type="button"
+          data-tour-id="webpages-guest-preview"
+          onClick={() => onGuestPreview(site)}
+          title={`以访客身份打开「${site.title}」`}
+          aria-label="以访客身份预览"
+          className="toolbar-fill inline-flex h-[34px] w-[34px] shrink-0 cursor-pointer items-center justify-center text-token-secondary"
+        >
+          <Eye size={15} aria-hidden />
+        </button>
       </div>
 
       {activeLinks.length > 0 && (
@@ -476,9 +396,8 @@ export function SiteContextPanel({
                 className="flex items-center"
                 style={{
                   gap: 8,
-                  padding: '8px 9px',
-                  background: 'var(--bg-site-card)',
-                  border: '1px solid var(--border-subtle)',
+                  padding: '8px 10px',
+                  background: 'var(--bg-secondary)',
                   borderRadius: 'var(--radius-control)',
                 }}
               >
@@ -490,11 +409,7 @@ export function SiteContextPanel({
                       {visibilityLabelOf(l.visibility)}
                     </span>
                   </div>
-                  <div style={{
-                    fontFamily: 'var(--font-code)',
-                    fontSize: 9.5,
-                    color: 'var(--text-tertiary)',
-                  }}>
+                  <div className="text-[11px] tabular-nums text-token-muted">
                     {l.viewCount} 次 · {days === null ? '永久' : `剩 ${days} 天`} · {hasPassword ? '有密码' : '无密码'}
                   </div>
                 </div>
@@ -513,22 +428,6 @@ export function SiteContextPanel({
           })}
         </div>
       )}
-
-      <button
-        type="button"
-        onClick={(e) => onCreateShare(site, e.currentTarget)}
-        className="inline-flex items-center justify-center transition-colors"
-        style={{
-          height: 32,
-          fontSize: 12,
-          borderRadius: 'var(--radius-control)',
-          border: '1px solid var(--border-strong)',
-          color: 'var(--text-secondary)',
-          background: 'transparent',
-        }}
-      >
-        {conclusion.empty ? '创建分享链接' : '再建一条链接'}
-      </button>
 
       <PulseList items={pulse} />
     </RailShell>

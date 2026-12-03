@@ -81,12 +81,12 @@ interface CcasNodeData extends Record<string, unknown> {
 
 function CcasNodeView({ data }: NodeProps<Node<CcasNodeData>>) {
   return (
-    <div className="rounded-lg border border-token-subtle bg-[#1a1c22] shadow-md min-w-[140px] max-w-[260px]">
+    <div className="rounded-lg border border-token-subtle bg-[var(--panel-solid)] shadow-md min-w-[140px] max-w-[260px]">
       <Handle type="target" position={Position.Left} className="!bg-amber-400/70" />
       <Handle type="source" position={Position.Right} className="!bg-amber-400/70" />
       <Handle type="target" position={Position.Top} id="top" className="!bg-amber-400/70" />
       <Handle type="source" position={Position.Bottom} id="bottom" className="!bg-amber-400/70" />
-      <div className="px-2 py-1 text-[11px] text-amber-200/90 border-b border-token-subtle truncate">{data.label}</div>
+      <div className="px-2 py-1 text-[11px] text-[color:var(--accent-fg-amber)] border-b border-token-subtle truncate">{data.label}</div>
       <div className="aspect-[4/3] bg-token-nested flex items-center justify-center text-token-muted">
         {data.assetUrl ? (
           <img src={data.assetUrl} alt={data.label} className="w-full h-full object-contain" />
@@ -344,7 +344,7 @@ function FlowInner({ meta }: Props) {
     <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-[340px_1fr] gap-4 overflow-hidden">
       {/* 左：表单 + 控制 + 历史 */}
       <div className="flex flex-col gap-3 min-h-0 overflow-y-auto pr-1" style={{ overscrollBehavior: 'contain' }}>
-        <section className="rounded-lg border border-token-subtle bg-token-nested p-4">
+        <section className="rounded-[14px] bg-token-nested p-4">
           <h2 className="text-sm font-medium text-token-primary mb-3">流程描述</h2>
           <label className="block text-xs text-token-secondary mb-1">流程标题</label>
           <input
@@ -379,7 +379,7 @@ function FlowInner({ meta }: Props) {
           />
         </section>
 
-        <section className="rounded-lg border border-token-subtle bg-token-nested p-4 flex flex-col gap-2">
+        <section className="rounded-[14px] bg-token-nested p-4 flex flex-col gap-2">
           <div className="flex flex-wrap gap-2">
             <Button onClick={onParse} disabled={isStreaming || !description.trim()} className="!h-9 !px-3 !text-xs">
               {isStreaming ? (
@@ -409,7 +409,7 @@ function FlowInner({ meta }: Props) {
             </div>
           )}
           {errorMsg && (
-            <div className="text-xs text-red-300/90 flex items-center gap-1.5">
+            <div className="text-xs text-[color:var(--accent-fg-danger)] flex items-center gap-1.5">
               <AlertCircle className="w-3.5 h-3.5" /> {errorMsg}
             </div>
           )}
@@ -418,7 +418,7 @@ function FlowInner({ meta }: Props) {
           </div>
         </section>
 
-        <section className="rounded-lg border border-token-subtle bg-token-nested p-4">
+        <section className="rounded-[14px] bg-token-nested p-4">
           <h2 className="text-sm font-medium text-token-primary mb-2 flex items-center gap-1.5">
             <ListTree className="w-4 h-4" /> 我的流程图（{diagrams.length}）
             <Button variant="ghost" onClick={reloadDiagrams} className="!h-6 !px-1.5 !text-[10px] ml-auto">
@@ -436,7 +436,7 @@ function FlowInner({ meta }: Props) {
                   onClick={() => loadDiagram(d.id)}
                   className={`text-left rounded-md border px-2 py-1.5 transition ${
                     savedId === d.id
-                      ? 'border-amber-400/60 bg-amber-500/10'
+                      ? 'border-transparent bg-token-card-hover'
                       : 'border-token-subtle bg-token-nested hover-bg-soft'
                   }`}
                 >

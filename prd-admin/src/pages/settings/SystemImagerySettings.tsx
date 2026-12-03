@@ -534,7 +534,7 @@ export default function SystemImagerySettings() {
             key={module.id}
             style={{
               borderRadius: '12px',
-              border: '1px solid var(--border-secondary)',
+              border: '1px solid transparent',
               background: 'var(--bg-nested)',
               overflow: 'hidden',
             }}
@@ -626,7 +626,7 @@ export default function SystemImagerySettings() {
                         width: '108px',
                         height: '72px',
                         borderRadius: '8px',
-                        border: '1px solid var(--border-subtle)',
+                        border: '1px solid transparent',
                         background: running ? HATCH : 'var(--bg-secondary)',
                         backgroundColor: 'var(--bg-secondary)',
                         cursor: src ? 'zoom-in' : 'default',
@@ -751,7 +751,7 @@ export default function SystemImagerySettings() {
                   resize: 'vertical',
                   padding: '12px',
                   borderRadius: '10px',
-                  border: '1px solid var(--border-secondary)',
+                  border: '1px solid transparent',
                   background: 'var(--bg-secondary)',
                   color: 'var(--text-primary)',
                   fontSize: '12.5px',

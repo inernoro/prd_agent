@@ -1,3 +1,4 @@
+import { useShallow } from 'zustand/react/shallow';
 import { useState, useMemo } from 'react';
 import { Plus, FileText, ChevronLeft, ChevronRight, Calendar, CheckCircle2, Clock, AlertCircle, Send, Pencil } from 'lucide-react';
 import { formatWeekDateRange } from '../utils/weekRange';
@@ -32,7 +33,7 @@ export function MyReportsList() {
   const dataTheme = useDataTheme();
   const isLight = dataTheme === 'light';
   const statusColors = useStatusChipConfig(isLight);
-  const { reports, showReportEditor, setShowReportEditor, setSelectedReportId, loadReports } = useReportAgentStore();
+  const { reports, showReportEditor, setShowReportEditor, setSelectedReportId, loadReports } = useReportAgentStore(useShallow((s) => ({ reports: s.reports, showReportEditor: s.showReportEditor, setShowReportEditor: s.setShowReportEditor, setSelectedReportId: s.setSelectedReportId, loadReports: s.loadReports })));
 
   const now = useMemo(() => getISOWeek(new Date()), []);
   const [weekYear, setWeekYear] = useState(now.weekYear);

@@ -963,7 +963,6 @@ KNOWN_ROTTEN_PAIRS = {
     ("cds/src/services/state.ts", "plan.cds-shared-service-extension.md"),
     ("cds/src/types.ts", "plan.cds-shared-service-extension.md"),
     ("cds/web/src/pages/cds-settings/tabs/RemoteHostsTab.tsx", "plan.cds-shared-service-extension.md"),
-    ("prd-admin/src/pages/infra-services/InfraServicesPage.tsx", "plan.cds-shared-service-extension.md"),
     ("prd-api/src/PrdAgent.Core/Interfaces/IDynamicSidecarRegistry.cs", "plan.cds-shared-service-extension.md"),
     ("prd-api/src/PrdAgent.Infrastructure/Services/ClaudeSidecar/ClaudeSidecarOptions.cs", "plan.cds-shared-service-extension.md"),
 }
