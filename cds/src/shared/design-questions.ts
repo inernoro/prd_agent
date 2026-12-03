@@ -1,6 +1,6 @@
 import type { DesignEntry, DesignRun, DesignSlot, DesignVersion } from './design-workspace.js';
 import type { AcceptanceCase, AcceptanceCaseResult, AcceptanceComparison, AcceptanceTask, AcceptanceTemplate } from '../acceptance-types.js';
-import { designAcceptanceTarget, designDemoImplementationPath } from './design-workspace.js';
+import { designAcceptanceTarget, designDemoImplementationPath, designSmokeLimits, type DesignSmokeEnvironment } from './design-workspace.js';
 import { designKnownIssues, designCoverage, type DesignDimension } from './design-methods.js';
 import { designComparisonTarget, designVisualKey, designVisualSlots, designVisualStandard } from './design-visual.js';
 import ways from './design-question-ways.json' with { type: 'json' };
@@ -91,7 +91,7 @@ export const uncoveredDesignRisk = '没有一题管它，要加一题';
 const controlLabels = new Map([
   ['remove', '移除'], ['test-remove', '移除'], ['delete', '删除'], ['save', '保存'], ['done', '完成'], ['cancel', '取消'],
   ['confirm', '确认'], ['close', '关闭'], ['demo-next', '下一步'], ['demo-restart', '从头开始'], ['check-auto', '让机器答'],
-  ['comment-pin', '在画面上评论'], ['confirm-disable', '确认停用'], ['confirm-switch', '确认切换'], ['earlier', '此前往来'],
+  ['comment-pin', '在画面上评论'], ['confirm-disable', '不考了'], ['confirm-switch', '确认切换'], ['earlier', '此前往来'],
   ['guide-toggle', '看原理'], ['judge-pass', '通过'], ['moves-all', '看全部步骤'], ['reask', '重新答'],
   ['return', '题目有问题'], ['return-send', '确认退回'], ['round-scope', '更改验收范围'], ['round-start', '开始'],
   ['screen-rules', '全部要求'], ['switch-upgrade', '切换实施版本'], ['test-save', '保存题目'], ['turn-start', '收到，开始做'],
@@ -116,7 +116,7 @@ function readableHandoffStep(step: DesignHandoffStep) {
 }
 
 export function designQuestions(entry: DesignEntry, version: DesignVersion, run?: DesignRun, only?: string,
-  catalogue?: readonly DesignQuestionWay[]): DesignQuestion[] {
+  catalogue?: readonly DesignQuestionWay[], smokeEnvironment: DesignSmokeEnvironment = 'browser'): DesignQuestion[] {
   const active = new Set(only ? [only] : designActiveQuestionWays(entry, version, run, catalogue).map(way => way.id));
   const items: DesignQuestion[] = [];
   const screens = new Map(version.screens.map(screen => [screen.id, screen]));
@@ -125,6 +125,8 @@ export function designQuestions(entry: DesignEntry, version: DesignVersion, run?
     return screen ? screen.impl ?? designDemoImplementationPath(screen) : undefined;
   };
   if (active.has('smoke')) {
+    const limit = designSmokeLimits[smokeEnvironment];
+    const browser = smokeEnvironment === 'isolated' ? '隔离环境' : '普通浏览器';
     const primary = new Set(version.demo?.map(step => step.screen) ?? []);
     if (!primary.size && version.screens[0]) primary.add(version.screens[0].id);
     const matched = new Set<string>();
@@ -135,7 +137,7 @@ export function designQuestions(entry: DesignEntry, version: DesignVersion, run?
       const observed = run?.smoke?.find(row => row.target === 'page' && row.path === path);
       if (observed) matched.add(observed.id);
       items.push({ id: 'smoke/' + screen.id, wayId: 'smoke', title: screen.name + '可以打开',
-        expect: '3 秒内打开，主要内容出现', expected: 'ready', standard: { max: 3000 }, type: 'equal',
+        expect: `${browser} ${limit / 1000} 秒内打开，主要内容出现`, expected: 'ready', standard: { max: limit }, type: 'equal',
         path, screenId, state: observed?.actual ? questionState(observed.status) : 'idle', actual: observed?.actual });
     }
     for (const row of run?.smoke ?? []) {
@@ -214,22 +216,24 @@ export function designQuestions(entry: DesignEntry, version: DesignVersion, run?
 }
 
 export function designQuestionCases(entry: DesignEntry, version: DesignVersion, owner: string,
-  methods = designActiveQuestionWays(entry, version), templates: readonly AcceptanceTemplate[] = [], observed?: DesignRun): AcceptanceCase[] {
+  methods = designActiveQuestionWays(entry, version), templates: readonly AcceptanceTemplate[] = [], observed?: DesignRun,
+  smokeEnvironment: DesignSmokeEnvironment = 'browser'): AcceptanceCase[] {
   const wayVersions = new Map(methods.map(way => [way.id, way.version]));
   const draftPath = '/design?' + new URLSearchParams({ project: entry.projectId, design: entry.id, version: String(version.version) });
-  const builtin = designQuestions(entry, version, observed, undefined, methods).map((question): AcceptanceCase => ({
+  const builtin = designQuestions(entry, version, observed, undefined, methods, smokeEnvironment).map((question): AcceptanceCase => ({
     caseId: question.id, title: question.title, module: '设计验收', criticality: 'standard', environments: ['cds'],
     breadcrumb: ['设计', version.title, '验收'], entryPath: question.path ?? draftPath, preconditions: [], inputs: [],
     steps: (question.steps ?? []).map((step, index) => ({ id: 'step-' + (index + 1), ...step })),
     assertions: [
       { id: 'observed', description: question.expect, type: question.type, expected: question.expected, standard: question.standard },
       ...(question.wayId === 'smoke' && question.screenId && question.standard?.max
-        ? [{ id: 'elapsed', description: '加载耗时不超过 3000 毫秒', type: 'number', standard: question.standard }] : []),
+        ? [{ id: 'elapsed', description: `加载耗时不超过 ${question.standard.max} 毫秒`, type: 'number', standard: question.standard }] : []),
     ],
     evidenceRequired: true, cleanup: 'none', cleanupInstructions: '', owner, wayId: question.wayId,
     wayVersion: wayVersions.get(question.wayId), designId: entry.id, version: version.version,
     screenId: question.screenId, slot: question.slot, ruleIds: question.ruleIds, coveredQuestionIds: question.coveredQuestionIds,
     ...(question.programCase ? { programCase: question.programCase } : {}),
+    ...(question.wayId === 'smoke' && question.screenId ? { smokeEnvironment } : {}),
     ...(question.type === 'image' ? { versus: 'design' as const } : {}),
   }));
   const custom = templates.flatMap(template => {
@@ -270,7 +274,7 @@ export function lockedDesignQuestions(task: AcceptanceTask, entry: DesignEntry, 
       step.expected === assertion.description ? { ...step, expected: legacyVisualStandard } : step) : authored;
     const actual = result?.judgeNote ?? result?.actual;
     return { ...known, id: row.caseId, wayId: row.wayId ?? 'smoke', title: row.title,
-      expect: legacyVisualStandard ?? assertion.description, type: (assertion.scoring ?? assertion.type ?? 'equal') as DesignQuestionType,
+      expect: legacyVisualStandard ?? assertion.description, standard: assertion.standard, type: (assertion.scoring ?? assertion.type ?? 'equal') as DesignQuestionType,
       state, result, actual: row.wayId === 'mece' && actual === '本轮有 0 道题覆盖该风险' ? uncoveredDesignRisk : actual, path: row.entryPath,
       screenId: row.screenId, slot: row.slot as DesignSlot | undefined, ruleIds: row.ruleIds, steps, comparisons, comparison, reference, image,
       wrongVersion: row.wrongVersion };

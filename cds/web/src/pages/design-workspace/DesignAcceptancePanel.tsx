@@ -493,8 +493,8 @@ export function DesignAcceptancePanel({ entry, version, busy, canWrite, canRevie
       </div>} />
       {disableWay && <Dialog open onOpenChange={open => { if (!open && !busy) setDisablePanel(false); }}>
         <DialogContent className="dw-modal dw-surface dw-disable-dialog">
-          <DialogTitle>这一版不考</DialogTitle>
-          <DialogDescription>{run?.taskId ? '当前验收已经锁题，停用将在下一轮生效。' : '停用后，这一版暂不出这类题。'}</DialogDescription>
+          <DialogTitle>这一版不考「{disableWay.name}」</DialogTitle>
+          <DialogDescription>{run?.taskId ? '当前验收已经锁题，下一轮开始不考。' : '确认后，这一版暂不出这类题。'}</DialogDescription>
           <form onSubmit={async event => {
             event.preventDefault();
             if (disableReason.trim() && await send('acceptance.disable', { version: version.version, method: disableWay.id, reason: disableReason.trim() })) {
@@ -502,9 +502,9 @@ export function DesignAcceptancePanel({ entry, version, busy, canWrite, canRevie
               if (!run?.taskId) go('overview');
             }
           }}>
-            <label>停用理由<textarea value={disableReason} onChange={event => setDisableReason(event.target.value)} required rows={3} maxLength={1000} /></label>
+            <label>为什么不考<textarea value={disableReason} onChange={event => setDisableReason(event.target.value)} required rows={3} maxLength={1000} /></label>
             <footer><button type="button" className="ep-button" disabled={busy} onClick={() => setDisablePanel(false)}>取消</button>
-              <button type="submit" className="ep-button ep-button--primary" data-action="confirm-disable" disabled={busy || !disableReason.trim()}>确认停用</button></footer>
+              <button type="submit" className="ep-button ep-button--primary" data-action="confirm-disable" disabled={busy || !disableReason.trim()}>不考了</button></footer>
           </form>
         </DialogContent>
       </Dialog>}
@@ -670,10 +670,10 @@ export function DesignAcceptancePanel({ entry, version, busy, canWrite, canRevie
       close={() => setBinding(false)} bind={fields => send('implementation.bind', { version: version.version, ...fields })} />}
     {methodToDisable && <Dialog open onOpenChange={open => { if (!open && !busy) setDisablePanel(false); }}>
       <DialogContent className="dw-modal dw-surface dw-disable-dialog">
-        <DialogTitle>这一版不考</DialogTitle>
-        <DialogDescription>核对停用影响并填写理由。</DialogDescription>
+        <DialogTitle>这一版不考「{methodToDisable.name}」</DialogTitle>
+        <DialogDescription>{run?.taskId ? '当前验收已经锁题，下一轮开始不考。' : '核对停考影响并填写理由。'}</DialogDescription>
         <ul className="dw-consequences" aria-label="停用影响">
-          <li>该方式的 {methodToDisable.progress?.total ?? 0} 个检查条目暂不计入本版验收。</li>
+          <li>该方式的 {methodToDisable.progress?.total ?? 0} 个检查条目暂不计入{run?.taskId ? '下一轮' : '本版'}验收。</li>
           <li>已有证据会保留，重新启用时恢复计入。</li>
           <li>记录停用理由、操作人和时间。</li>
         </ul>
@@ -682,9 +682,9 @@ export function DesignAcceptancePanel({ entry, version, busy, canWrite, canRevie
           const reason = disableReason.trim();
           if (reason && await send('acceptance.disable', { version: version.version, method: methodToDisable.id, reason })) setDisablePanel(false);
         }}>
-          <label>停用理由<textarea value={disableReason} onChange={event => setDisableReason(event.target.value)} required rows={3} maxLength={1000} /></label>
+          <label>为什么不考<textarea value={disableReason} onChange={event => setDisableReason(event.target.value)} required rows={3} maxLength={1000} /></label>
           <footer><button type="button" className="ep-button" disabled={busy} onClick={() => setDisablePanel(false)}>取消</button>
-            <button type="submit" className="ep-button ep-button--primary" data-action="confirm-disable" disabled={busy || !disableReason.trim()}>确认停用</button></footer>
+            <button type="submit" className="ep-button ep-button--primary" data-action="confirm-disable" disabled={busy || !disableReason.trim()}>不考了</button></footer>
         </form>
       </DialogContent>
     </Dialog>}

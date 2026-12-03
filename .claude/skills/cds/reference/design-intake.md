@@ -503,7 +503,8 @@ node <技能根>/cds/scripts/design/watch.mjs check --design <稿件> --side <de
 - 用 `cdscli design answer <稿件> --run <运行>` 请求程序重放，重复的 `--item <题号>` 可限定范围。等待 `task.replay.finishedAt`，再回读逐项结果。原型进入失败、运行提交已变、缺实际截图等情形按反馈归属登记。程序产出的结论来自本轮锁定阈值和测量。
 - 智能体先用 `cdscli acceptance claim <任务>`。对每个断言记录观测值、证据和本轮提交，用 `cdscli acceptance result <任务> --case '<方式/题号>' --file <证据.json>` 提交，再用 `complete` 或 `release`。证据文件只含 `submissionId` 和 `evidence`。证据项含 `assertionId`、`kind`、`caption`、`commit`，按题声明附 `text`、`value` 或截图 `url` 与 `marks`。圈注使用 0 到 1 的 `{x,y,w,h}`。分数由 CDS 计算。人工判题由不同身份提交理由。
 - 用 `design judge`、`design return-question`、`design reask` 和 `design versus` 处理判题、退回、重新答与根据实拍切换对照源。命令需要运行和题号。理由用 `--reason`，切换来源用 `--versus design|last|production`。
-- 对照题先检查布局和可读性。裁切、遮挡或文字对比度不足等缺陷会直接判为没通过。其余同条件截图的像素差超过 1% 时，题目进入等判。独立评审查看两张图并写明接受或拒绝的理由。已接受的程序实拍可成为后续版本同画面、主题、视口与演示数据的对照，已有轮次的图证和判定保留。
+- 对照题先检查布局和可读性。裁切、遮挡或文字对比度不足等缺陷会直接判为没通过。程序用稿件显式声明的通用探针测量，或执行同画面、同主题、关联该规则的交接场景。只有同条件双图、仍需独立确认条款，或像素差超过 1% 时，题目进入等判。独立评审查看两张图和画面要求，写明接受或拒绝的理由。已接受的程序实拍可作为之后同条件的对照。已有图证和判定在对应历史轮次可读。
+- 新轮次冒烟题按实际取证浏览器锁定时限，隔离环境 6 秒，普通浏览器 3 秒。主要内容未加载或实现页面脚本报错时，程序登记失败。页面就绪超时用程序记录，成功进入的画面用当前轮次的程序取证。
 - 用 `design enable-method|disable-method <稿件> --version <实施版> --method <方式>` 设置下一轮。停用加 `--reason`。添加一题用 `design question <稿件> --version <实施版> --method smoke|flow|regress --file <题目.json>`，提供 `title`、`path`、`action` 和 `expected`。已锁题保持原样。
 - 从项目的「设计 → 验收方式」或 MCP `{view:"ways"}` 读方式和题型。项目方式、题型用 `cdscli acceptance publish --file <模板.json>` 登记，可在同模板传 `templateId` 和 `expectedVersion` 续版。模板可含 `designWay`（`id,name,ask,what,how,pass,who,make,types,skills,standard,on`）和 `judgeTypes`（`id,name,skill,evidence,description`）。`evidence` 选择 `equal`、`number` 或 `review`。技能提交结构化实际证据，CDS 依照锁定的预期或范围判题。用例沿用验收中心的 `cases`，每个断言声明 `type`，以及对应的 `expected` 或 `standard.min/max`。维护人由会话身份记入。
 
