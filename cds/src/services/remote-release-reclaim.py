@@ -73,7 +73,7 @@ def list_containers():
  ids=query(['docker','ps','-aq','--no-trunc']).splitlines()
  if len(ids)>5000 or any(not re.fullmatch('[a-f0-9]{64}',v) for v in ids):raise ValueError('container-query-unconfirmed')
  return set(ids)
-def container_mounts():
+def confirmed_mounts():
  # Containers come and go between the two Docker calls, so every container of the first listing
  # and of the one taken after its inspection must be settled: mounts confirmed, or gone from a
  # later listing. Later arrivals are not chased, otherwise a host that keeps starting short-lived
@@ -89,6 +89,10 @@ def container_mounts():
   required&=live|set(known);pending=required-set(known)
   if not pending:return [m for v in required for m in known[v]]
   if any(failures.get(v,0)>=3 for v in pending) or time.monotonic()>=deadline:raise ValueError('container-query-incomplete')
+def container_mounts():
+ # Docker itself can stall under extreme load. That is an unfinished inventory, not a broken query.
+ try:return confirmed_mounts()
+ except subprocess.TimeoutExpired:raise ValueError('container-query-incomplete')
 before=None
 try:
  ordinary(wt);ordinary(wt.parent)
