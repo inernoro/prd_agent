@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
 import { verifyPublicLoading } from './loading-public-smoke.mjs';
+import { verifyProjectListAuthPending } from './loading-auth-pending-smoke.mjs';
 import { verifySettingsRefresh } from './project-settings-refresh-smoke.mjs';
 import { verifyLoadingRefresh } from './loading-refresh-smoke.mjs';
 import { verifyCodeReviewDocument } from './code-review-document-smoke.mjs';
@@ -108,6 +109,8 @@ try {
     try {
       await page.goto(base + route);
       await page.getByRole('status', { name: '页面加载中', exact: true }).waitFor();
+      // 这里比较的是代码与数据两段等待，身份须先生效；身份未到的时段由 loading-auth-pending-smoke 单独核对。
+      if (scene.kind !== 'personal-settings') await page.locator('a.cds-rail-item[aria-label="发布中心"]').first().waitFor({ state: 'attached' });
       result.code = await inspect('code');
       code.release();
       await page.getByRole('status', { name: '页面加载中', exact: true }).waitFor({ state: 'hidden' });
@@ -219,6 +222,8 @@ try {
   if (!before && !only) {
     try {
       await verifyPublicLoading(browser, base, out);
+      await verifyProjectListAuthPending(browser, base);
+      console.log('PASS project list keeps one contour while authentication resolves');
       const settings = await verifySettingsRefresh(browser, base, out);
       await fs.writeFile(path.join(out, 'project-settings-refresh-result.json'), JSON.stringify(settings,null,2));
       const refresh = await verifyLoadingRefresh(browser, base, out);
