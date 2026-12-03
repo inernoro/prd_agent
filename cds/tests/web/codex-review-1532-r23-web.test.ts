@@ -38,7 +38,7 @@ describe('台账行不再自己读原始 verdict', () => {
   it('结论与左侧色条都取生效值', () => {
     expect(row, '没算出生效结论').toContain('const rowVerdict = ref?.verdict ?? effectiveVerdict(r);');
     expect(row, '色条还在读原始 verdict').not.toMatch(/const rail = r\.verdict/);
-    expect(row).toContain("rowVerdict === 'fail' ? 'hsl(var(--bad))'");
+    expect(row).toContain("rowVerdict === 'fail' || event?.state === 'open' ? 'hsl(var(--bad))'");
   });
 
   it('缺陷数逐档夹过再显示，不会出现负数', () => {

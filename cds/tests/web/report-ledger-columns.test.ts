@@ -32,14 +32,14 @@ describe('台账列宽必须是有意分配的', () => {
 
   it('每一列都在表头声明了百分比宽度，一列都不许漏', () => {
     const headers = [...thead.matchAll(/<th\b[^>]*REPORTS_LEDGER\.columnWidths\[(\d+)\]/g)].map((m) => Number(m[1]));
-    expect(headers.length, '表头列数变了，这条守卫要跟着更新').toBe(7);
-    expect(headers).toEqual([0, 1, 2, 3, 4, 5, 6]);
+    expect(headers.length, '表头列数变了，这条守卫要跟着更新').toBe(6);
+    expect(headers).toEqual([0, 1, 2, 3, 4, 5]);
     for (const index of headers) expect(REPORTS_LEDGER.columnWidths[index], `第 ${index + 1} 列没有百分比宽度`).toMatch(/\bw-\[\d+%\]/);
   });
 
   it('百分比之和恰好 100，不多不少', () => {
     const pct = REPORTS_LEDGER.columnWidths.map(width => Number(width.match(/w-\[(\d+)%\]/)?.[1]));
-    expect(pct).toHaveLength(7);
+    expect(pct).toHaveLength(6);
     expect(pct.reduce((a, b) => a + b, 0), `实际合计 ${pct.reduce((a, b) => a + b, 0)}%`).toBe(100);
   });
 
@@ -49,8 +49,8 @@ describe('台账列宽必须是有意分配的', () => {
     expect(strays, `这些 td 还写着固定宽度：${strays.join(' / ')}`).toEqual([]);
   });
 
-  it('桌面最小宽度容得下七列，窄屏逐条纵排而不压扁内容', () => {
-    // 归档时间那列是 18%，里面是 mono 的完整时间戳，min-w 太小它会被压破。
+  it('桌面最小宽度容得下六列，窄屏逐条纵排而不压扁内容', () => {
+    // 时间那列是 11%，里面是 mono 的「月/日 时:分」，跨年时再加年份，min-w 太小它会被压破。
     const m = REPORTS_LEDGER.table.match(/min-w-\[(\d+)rem\]/);
     expect(m, '表没有 min-w，窄屏会把列压扁').not.toBeNull();
     expect(Number(m![1])).toBeGreaterThanOrEqual(72);

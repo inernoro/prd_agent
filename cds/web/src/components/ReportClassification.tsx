@@ -8,6 +8,13 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 export interface ClassificationSelection { categories: string[]; systems: string[]; environments: string[] }
 const groups = [['categories', '类别', NOTIFICATION_CATEGORIES], ['systems', '系统', NOTIFICATION_SYSTEMS], ['environments', '环境', NOTIFICATION_ENVIRONMENTS]] as const;
+/** 选中的分类逐项转成能给人看的标签，清单的生效条件与告警行共用。 */
+export function classificationLabels(value: ClassificationSelection): Array<{ field: keyof ClassificationSelection; value: string; name: string; label: string }> {
+  return groups.flatMap(([field, group, options]) => value[field].map(key => {
+    const name = (options as Record<string, string>)[key] ?? key;
+    return { field, value: key, name, label: `${group}：${name}` };
+  }));
+}
 export function ClassificationFilters({ value, onChange }: { value: ClassificationSelection; onChange: (value: ClassificationSelection) => void }) {
   return <div className="space-y-2 rounded-md border border-[hsl(var(--hairline))] bg-card p-3" aria-label="交叉分类筛选">
     {groups.map(([field, label, options]) => <fieldset key={field} className="flex flex-wrap items-center gap-1.5">

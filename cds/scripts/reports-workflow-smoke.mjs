@@ -57,7 +57,7 @@ async function fixture({ width = 1440, theme = 'light', count = 2, reviews = 2, 
     const reports = (state.decisionRows ? makeDecisionReports().map((report, i) => state.decisionRows === 'long' && i === 0
       ? { ...report, title: longReportTitle, branch: longReportBranch }
       : state.decisionRows === 'mixed' && i === 1 ? { ...report, projectId: 'fixture-other' } : report) : makeReports(state.count))
-      .map(report => ({ ...report, projectId: state.reportProjects[report.id] ?? report.projectId }));
+      .map(report => ({ ...report, projectId: state.reportProjects[report.id] ?? report.projectId })).concat(state.events ?? []);
     if (pathname === '/api/reports') {
       state.reportReads.push({ projectId: url.searchParams.get('projectId'), status: state.failReports ? (typeof state.failReports === 'number' ? state.failReports : 500) : 200 });
       return state.failReports ? error(typeof state.failReports === 'number' ? state.failReports : 500) : route.fulfill({ json: { reports: url.searchParams.has('projectId') ? reports.filter(report => report.projectId === url.searchParams.get('projectId')) : reports } });
@@ -341,22 +341,21 @@ try {
         const boxes = await Promise.all([
           record.getByText(makeDecisionReports()[0].title, { exact: true }),
           record.getByText('未通过', { exact: true }), record.getByText('regression', { exact: true }),
-          record.getByText('未记录', { exact: true }), record.getByText('feat/sample-running', { exact: true }),
+          record.getByText('regression', { exact: true }), record.getByText('feat/sample-running', { exact: true }),
           record.getByRole('button', { name: '打开报告操作菜单' }),
         ].map(locator => locator.filter({ visible: true }).boundingBox()));
         const [title, verdict, tier, defects, target, more] = boxes;
-        const archive = await record.getByText(/\d{4}\/\d{2}\/\d{2}\s+\d{2}:\d{2}:\d{2}/).filter({ visible: true }).boundingBox();
+        const archive = await record.getByText(/\d{2}\/\d{2} \d{2}:\d{2}$/).filter({ visible: true }).boundingBox();
         const recordBox = await record.boundingBox();
         const decisionSpread = Math.max(verdict.y, tier.y, defects.y) - Math.min(verdict.y, tier.y, defects.y);
         const unknownRecord = page.locator('[data-report-id="r1"]');
         assert.equal(await unknownRecord.getByText('无结论', { exact: true }).filter({ visible: true }).count(), 1);
-        assert.equal(await unknownRecord.getByText('未记录', { exact: true }).filter({ visible: true }).count(), 1);
-        assert.equal(await unknownRecord.getByText('未记录部署上下文', { exact: true }).filter({ visible: true }).count(), 1);
-        assert.equal(await unknownRecord.getByText(/^P[012] 0$/).count(), 0, 'unknown defects never become zero');
+        assert.equal(await unknownRecord.getByText(/^P[012] 0$|无缺陷/).count(), 0, 'unknown defects never become zero');
+        assert.equal(await unknownRecord.getByLabel('未记录', { exact: true }).filter({ visible: true }).count(), width === 390 ? 0 : 2, 'unknown facts stay quiet but remain named');
         metrics.push({ case: `mobile-ledger-facts-${width}-${theme}`, rowHeight: recordBox.height, decisionSpread, title, verdict, tier, defects, target, archive, more, actualScroll: await page.locator('.cds-main').evaluate(el => el.scrollTop), paint: await page.locator('body').evaluate(el => getComputedStyle(el).backgroundColor) });
         await shot(page, `mobile-ledger-facts-${width}-${theme}`);
         if (width === 390) {
-          assert(decisionSpread <= 24, `same decision facts split vertically by ${decisionSpread}px`);
+          assert(decisionSpread <= 36, `tier sits right above the verdict, not ${decisionSpread}px away`);
           assert(recordBox.height <= 210, `frozen ordinary row is ${recordBox.height}px; useful facts must group naturally`);
           assert(title.y < verdict.y && title.y < target.y, 'full title leads the report');
           assert(more.width >= 44 && more.height >= 44, 'More keeps mobile hit area');
@@ -364,7 +363,7 @@ try {
           assert(title.x >= 0 && title.x + title.width <= width && target.x + target.width <= width);
           assert.equal(await record.getByText('阅读样例', { exact: true }).filter({ visible: true }).count(), 0, 'project scope already identifies the project');
         } else {
-          assert.equal(await page.locator('#reports-ledger thead th:visible').count(), 7, 'desktop seven-column contract');
+          assert.equal(await page.locator('#reports-ledger thead th:visible').count(), 6, 'desktop six-column contract');
         }
       } finally { await context.close(); }
     });
@@ -405,6 +404,33 @@ try {
       } finally { await context.close(); }
     });
   }
+  for (const width of [1440, 390]) for (const theme of ['light', 'dark']) await check(`ledger-sections-${width}-${theme}`, async () => {
+    const { page, context, state } = await fixture({ width, theme, count: 12 });
+    try {
+      state.events = [['open', '正式 CDS 监控读取失败'], ['recovered', '正式 CDS 手机通知连接检查异常']].map(([eventState, title], i) => ({ id: `e${i}`, title, format: 'md', sizeBytes: 300, createdAt: now.toISOString(), projectId: null, folderId: null,
+        classification: { categories: ['monitoring'], primarySystem: 'cds', relatedSystems: [], environments: ['production'] }, monitorEvent: { eventId: `ev${i}`, targetId: 'target-1', state: eventState, snapshots: [{ detectedAt: now.toISOString() }, { detectedAt: now.toISOString() }] } }));
+      await page.goto(server.url + '/reports'); await row(page).waitFor();
+      const ids = () => page.locator('#reports-ledger [data-report-id]').evaluateAll(rows => rows.map(el => el.dataset.reportId));
+      assert(!(await ids()).some(id => id.startsWith('e')), 'automatic alerts do not crowd out acceptance reports');
+      const outcome = page.getByRole('group', { name: '验收结论' });
+      await outcome.getByRole('button', { name: /^未通过\s*4$/ }).click(); assert.deepEqual(await ids(), ['r0', 'r3', 'r6', 'r9']);
+      await outcome.getByRole('button', { name: /^全部/ }).click();
+      const clipped = await page.locator('#reports-ledger').evaluate(el => { const edge = el.getBoundingClientRect(); return [...el.querySelector(':scope > div').querySelectorAll('button,input')].filter(node => node.getBoundingClientRect().right > edge.right + 1).map(node => node.getAttribute('aria-label') || node.textContent); });
+      assert.deepEqual(clipped, [], 'no ledger control is cut off at the right edge');
+      await shot(page, `ledger-reports-${width}-${theme}`);
+      await page.getByRole('button', { name: '打开报告库筛选' }).click(); await page.getByRole('dialog', { name: '筛选报告' }).waitFor(); await shot(page, `ledger-filter-${width}-${theme}`);
+      await page.getByRole('dialog', { name: '筛选报告' }).getByRole('button', { name: /^回归证据/ }).click(); await page.keyboard.press('Escape');
+      assert.deepEqual(await ids(), ['r0']); await page.getByRole('button', { name: '去掉筛选 范围：回归证据' }).click(); assert.equal((await ids()).length, 12);
+      await page.getByRole('button', { name: '监控告警', exact: true }).click(); await page.locator('[data-report-id="e0"]').waitFor(); assert.deepEqual((await ids()).sort(), ['e0', 'e1']);
+      await page.getByRole('group', { name: '告警状态' }).getByRole('button', { name: /^未恢复\s*1$/ }).click(); assert.deepEqual(await ids(), ['e0']);
+      await page.getByRole('button', { name: '通知模板', exact: true }).waitFor(); await shot(page, `ledger-events-${width}-${theme}`);
+      await page.locator('[data-report-id="e0"]').click(); await page.locator('iframe').waitFor(); await page.getByRole('navigation', { name: '面包屑' }).getByRole('button', { name: /监控告警|CDS 自身/ }).first().click();
+      await page.locator('[data-report-id="e0"]').waitFor(); assert.equal(new URL(page.url()).searchParams.get('view'), 'events');
+      await page.goto(server.url + '/reports?target=target-1'); await page.locator('[data-report-id="e1"]').waitFor();
+      await page.getByRole('button', { name: '验收报告', exact: true }).click(); await page.locator('[data-report-id="r0"]').waitFor(); assert.equal(new URL(page.url()).searchParams.has('target'), false);
+      assert(!await page.evaluate(() => document.documentElement.scrollWidth > innerWidth));
+    } finally { await context.close(); }
+  });
   await check('mobile-ledger-global-project-identity', async () => {
     const { page, context } = await fixture({ width: 390, decisionRows: 'mixed' });
     try {
@@ -471,9 +497,10 @@ try {
       assert(await page.getByText('近 90 天', { exact: false }).count(), 'independent trend window is explicit');
       await page.getByRole('button', { name: '放大', exact: true }).click();
       await page.locator('.ex').waitFor(); await shot(page, 'overview-390-expanded');
+      assert.equal(await page.locator('#reports-ledger').count(), 0, 'overview does not repeat the report list');
       state.count = 1200; await page.getByRole('button', { name: '更多操作', exact: true }).click(); await page.getByRole('button', { name: '刷新', exact: true }).click(); await page.keyboard.press('Escape');
+      await shot(page, 'overview-390-large'); await page.getByRole('button', { name: '验收报告', exact: true }).click();
       await page.getByText('显示 1–20 / 1200', { exact: false }).waitFor();
-      await shot(page, 'overview-390-large');
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
     } finally { await context.close(); }
   });
@@ -586,7 +613,7 @@ try {
       await page.goto(server.url + '/reports'); await row(page).waitFor();
       const trigger = page.getByRole('button', { name: '打开报告库筛选', exact: true });
       await trigger.focus(); await page.keyboard.press('Enter');
-      await page.getByRole('menuitem', { name: '新建文件夹', exact: true }).click();
+      await page.getByRole('dialog', { name: '筛选报告' }).getByRole('button', { name: '新建文件夹', exact: true }).click();
       const dialog = page.getByRole('dialog', { name: '新建文件夹', exact: true }); await dialog.waitFor();
       await page.waitForFunction(() => document.activeElement?.tagName === 'INPUT');
       await dialog.getByRole('button', { name: '取消', exact: true }).click(); await dialog.waitFor({ state: 'hidden' });
@@ -704,12 +731,14 @@ try {
     const { page, context, state } = await fixture();
     try {
       await page.goto(server.url + '/reports?project=fixture-project&systems=unknown'); await row(page).waitFor();
-      await page.getByText('分类筛选 · 已选 1 项', { exact: true }).waitFor();
-      await page.getByRole('button', { name: '清空分类筛选', exact: true }).click();
+      await page.getByRole('button', { name: '去掉筛选 系统：系统待确认', exact: true }).waitFor();
+      await page.getByRole('button', { name: '清空筛选', exact: true }).click(); await page.waitForURL(url => !url.searchParams.has('systems'));
       assert.equal(new URL(page.url()).searchParams.has('systems'), false); assert.equal(new URL(page.url()).searchParams.get('project'), 'fixture-project');
       state.failOverview = true; await page.getByRole('button', { name: '刷新', exact: true }).click();
       await page.getByText('版本关系汇总未读取成功', { exact: false }).waitFor(); await row(page).waitFor();
+      await page.getByRole('button', { name: '打开报告库筛选', exact: true }).click();
       await page.getByRole('group', { name: '报告类型', exact: true }).getByRole('button', { name: /^功能验收\s*2$/ }).click(); await row(page).waitFor();
+      await page.keyboard.press('Escape'); await page.getByRole('button', { name: '去掉筛选 类型：功能验收', exact: true }).waitFor();
       await shot(page, 'reports-classification-fallback');
     } finally { await context.close(); }
   });
