@@ -455,7 +455,7 @@ export function CasesTab() {
           )}
         </div>
 
-        <div className="clear-fab shrink-0 py-3">
+        <div className="shrink-0 py-3">
           {showPaste && (
             <div className="mb-2">
               <textarea

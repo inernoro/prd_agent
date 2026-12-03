@@ -92,7 +92,17 @@ function probe() {
   }
   const header = scope.querySelector('header, .surface-nav-bar, [data-page-header]');
   const bars = header ? [...header.querySelectorAll('.surface-choice-group, .toolbar-actions .map-btn, .surface-nav-actions .map-btn, .toolbar-fill, .surface-search-field')].filter(shown).map((el) => Math.round(el.getBoundingClientRect().height)) : [];
+  /* 右下角固定的小按钮，弹出的卡片和手机底栏不算 */
+  const corner = [...document.body.querySelectorAll('button, a')].filter((el) => {
+    const box = el.getBoundingClientRect();
+    if (!shown(el) || box.width > 120 || innerWidth - box.right > 120 || innerHeight - box.bottom > 160) return false;
+    for (let at = el; at && at !== document.body; at = at.parentElement) {
+      if (getComputedStyle(at).position === 'fixed') return at.getBoundingClientRect().width <= 120;
+    }
+    return false;
+  });
   return {
+    corner: corner.map(name),
     borders, nested: [...new Set(nested)], contrast: [...new Set(contrast)], touch: [...new Set(touch)], barHeights: [...new Set(bars)],
     shell: Boolean(document.querySelector('[data-app-sidebar-account], main')),
     primary: [...scope.querySelectorAll('.map-btn-primary')].filter(shown).length,
@@ -114,6 +124,7 @@ const CHECKS = [
   ['R-06', '没有整页横向溢出，可点区域够大', (m) => [m.overflow > 0 ? `横向超出 ${m.overflow}px` : '', ...m.touch.slice(0, 4)].filter(Boolean).join('；')],
   ['R-11', '从外到内最多一圈边框', (m) => m.nested.slice(0, 4).join('；')],
   ['R-12', '页头一行里的控件等高', (m) => m.phone || m.barHeights.length < 2 ? '' : m.barHeights.join(' / ')],
+  ['R-21', '右下角最多一颗按钮', (m) => m.corner.length > 1 ? m.corner.join('、') : ''],
   ['R-17', '停着不动时不重绘', (m) => m.frames > 6 ? `2 秒画了 ${m.frames} 帧` : ''],
 ];
 const results = [];

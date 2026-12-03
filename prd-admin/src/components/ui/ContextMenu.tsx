@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, useCallback, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
+import { ChevronDown } from 'lucide-react';
 
 export type ContextMenuItem = {
   key: string;
@@ -8,8 +9,33 @@ export type ContextMenuItem = {
   disabled?: boolean;
   danger?: boolean;
   divider?: boolean;
+  /**
+   * 一个月也用不到几次的操作。收在「更多」后面，点开才出现，不和常用的抢位置。
+   * 危险操作不用标：danger 的项固定排在最后一组。
+   */
+  rare?: boolean;
+  /** 当前勾选，例如正在用的分类 */
+  checked?: boolean;
+  /** 右侧的补充说明，例如快捷键 */
+  hint?: string;
+  dataTourId?: string;
   onClick?: () => void;
 };
+
+/**
+ * 菜单的三层：常用在前，冷门收进「更多」，危险操作单独垫底。顺序由这里定，调用方只说每项属于哪一层。
+ * 冷门只有一项时不折叠：为一项多点一下不值得。
+ */
+export function menuTiers(items: ContextMenuItem[]) {
+  const tail = (list: ContextMenuItem[]) => list.filter((item, index) => !item.divider || (index > 0 && index < list.length - 1 && !list[index - 1].divider));
+  const rare = items.filter(item => item.rare && !item.danger);
+  const fold = rare.length > 1;
+  return {
+    common: tail(items.filter(item => !item.danger && (!item.rare || !fold))),
+    rare: fold ? rare : [],
+    danger: items.filter(item => item.danger),
+  };
+}
 
 type ContextMenuProps = {
   items: ContextMenuItem[];
@@ -20,28 +46,37 @@ type ContextMenuProps = {
   label?: string;
   minWidth?: number;
   className?: string;
+  /** above：菜单落在 (x, y) 的左上方，给右下角的按钮用 */
+  placement?: 'below' | 'above';
+  /** 菜单顶上一行说明，例如这个对象有多大；不是操作 */
+  note?: React.ReactNode;
 };
 
-function ContextMenuPortal({ items, x, y, onClose, anchorRef, label = '操作菜单', minWidth = 140, className }: ContextMenuProps) {
+function ContextMenuPortal({ items, x, y, onClose, anchorRef, label = '操作菜单', minWidth = 180, className, placement = 'below', note }: ContextMenuProps) {
   const menuRef = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState({ x, y });
+  const [expanded, setExpanded] = useState(false);
+  const tiers = menuTiers(items);
 
   useEffect(() => {
     // 调整位置避免超出视口
     const el = menuRef.current;
     if (!el) return;
     const rect = el.getBoundingClientRect();
-    let nx = x;
-    let ny = y;
-    if (x + rect.width > window.innerWidth - 8) {
+    let nx = placement === 'above' ? x - rect.width : x;
+    let ny = placement === 'above' ? y - rect.height : y;
+    if (nx + rect.width > window.innerWidth - 8) {
       nx = window.innerWidth - rect.width - 8;
     }
-    if (y + rect.height > window.innerHeight - 8) {
+    if (ny + rect.height > window.innerHeight - 8) {
       ny = window.innerHeight - rect.height - 8;
     }
     setPos({ x: Math.max(8, nx), y: Math.max(8, ny) });
-    el.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus();
-  }, [x, y]);
+  }, [x, y, placement, expanded]);
+
+  useEffect(() => {
+    menuRef.current?.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus();
+  }, []);
 
   useEffect(() => {
     const handlePointerDown = (event: PointerEvent) => {
@@ -66,6 +101,29 @@ function ContextMenuPortal({ items, x, y, onClose, anchorRef, label = '操作菜
     };
   }, [onClose, anchorRef]);
 
+  const renderItem = (item: ContextMenuItem) => item.divider ? <div key={item.key} className="menu-divider" /> : (
+    <button
+      key={item.key}
+      type="button"
+      role="menuitem"
+      disabled={item.disabled}
+      data-danger={item.danger || undefined}
+      data-tour-id={item.dataTourId}
+      aria-current={item.checked || undefined}
+      className="menu-item"
+      onClick={(e) => {
+        e.stopPropagation();
+        if (item.disabled || !item.onClick) return;
+        item.onClick();
+        onClose();
+      }}
+    >
+      {item.icon && <span className="menu-item-icon">{item.icon}</span>}
+      <span className="min-w-0 flex-1 truncate">{item.label}</span>
+      {item.hint && <span className="menu-item-hint">{item.hint}</span>}
+    </button>
+  );
+
   return createPortal(
     <div
       ref={menuRef}
@@ -81,7 +139,7 @@ function ContextMenuPortal({ items, x, y, onClose, anchorRef, label = '操作菜
         const next = event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1 : (index + (event.key === 'ArrowDown' ? 1 : -1) + buttons.length) % buttons.length;
         buttons[next]?.focus();
       }}
-      className={['surface-popover fixed z-[9999] min-w-[140px] py-1 rounded-[14px]', className].filter(Boolean).join(' ')}
+      className={['surface-popover fixed z-[10000] rounded-[12px] p-1', className].filter(Boolean).join(' ')}
       style={{
         left: pos.x,
         top: pos.y,
@@ -92,39 +150,20 @@ function ContextMenuPortal({ items, x, y, onClose, anchorRef, label = '操作菜
         overflowY: 'auto',
       }}
     >
-      {items.map((item) =>
-        item.divider ? (
-          <div
-            key={item.key}
-            className="mx-2 my-1 h-px border-t border-token-subtle"
-          />
-        ) : (
-          <button
-            key={item.key}
-            type="button"
-            role="menuitem"
-            disabled={item.disabled}
-            className={[
-              'w-full px-3 py-1.5 text-left text-[12px] flex items-center gap-2 max-sm:min-h-11',
-              'transition-colors duration-100',
-              item.disabled
-                ? 'opacity-40 cursor-not-allowed'
-                : 'hover-bg-soft cursor-pointer',
-              item.danger ? 'text-token-error hover:bg-red-500/15' : 'text-token-primary',
-            ].join(' ')}
-            onClick={(e) => {
-              e.stopPropagation();
-              if (!item.disabled && item.onClick) {
-                item.onClick();
-                onClose();
-              }
-            }}
-          >
-            {item.icon && <span className="w-4 h-4 flex items-center justify-center">{item.icon}</span>}
-            <span>{item.label}</span>
-          </button>
-        )
+      {note && <div className="menu-note">{note}</div>}
+      {tiers.common.map(renderItem)}
+      {tiers.rare.length > 0 && (
+        <>
+          <div className="menu-divider" />
+          {expanded ? tiers.rare.map(renderItem) : (
+            <button type="button" role="menuitem" aria-expanded={false} className="menu-item" onClick={(e) => { e.stopPropagation(); setExpanded(true); }}>
+              <span className="menu-item-icon"><ChevronDown size={15} /></span>
+              <span className="flex-1">更多</span>
+            </button>
+          )}
+        </>
       )}
+      {tiers.danger.length > 0 && <><div className="menu-divider" />{tiers.danger.map(renderItem)}</>}
     </div>,
     document.body
   );

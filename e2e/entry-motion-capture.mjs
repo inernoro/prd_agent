@@ -83,7 +83,7 @@ try {
       await page.getByRole('button', { name: '返回 MAP', exact: true }).click();
       await page.getByLabel('打开用户菜单', { exact: true }).waitFor();
     }
-    const collapse = page.getByRole('button', { name: '收缩通知', exact: true });
+    const collapse = page.getByRole('button', { name: '关闭提醒', exact: true });
     if (await collapse.isVisible()) await collapse.click();
     await page.getByLabel('打开用户菜单', { exact: true }).click();
     await recordEntryDesktop(output, mode, async () => {

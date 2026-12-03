@@ -25,7 +25,11 @@ paths:
 | R-14 | 卡片里的小块 | 嵌套 `GlassCard`、`surface-inset`，只有浅底 | 再描一圈边、再加投影 |
 | R-16 | 查找框、列表行、空状态、翻页 | `components/design/ListPage.tsx` 的 `SearchField`、`ListRow`、`EmptyState`、`Pager` | 每页自己写一份 |
 | R-17 | 页面背景 | 直接坐在外壳上，深浅主题由 token 切换 | 页面自带底色、渐变、星空或画布动画 |
-| R-06 | 贴底的输入区和提交栏 | 加 `clear-fab`，给右下角的通知按钮让位 | 发送、提交按钮贴着右下角 |
+| R-19 | 给操作排主次 | 主要的一个常驻，次要两三个常驻，偶尔用的进菜单，冷门的进菜单里的「更多」 | 十个图标平铺在页头 |
+| R-20 | 右键、「⋯」、「+」 | 共用 `components/ui/ContextMenu.tsx`，冷门标 `rare`，删除标 `danger` | 每页自写菜单，图标各配一种颜色 |
+| R-21 | 右下角 | 只放当前页面的主按钮，最多一颗 | 再叠一颗通知、教程或反馈按钮 |
+| R-22 | 新增通知 | 出错或点名要这个人动手才弹（`needsAttention`），其余只在铃铛上计数 | 完成、播报也弹出来 |
+| R-23 | 目录和列表的一行 | 标题加右边一样信息 | 图标、彩色标签、日期、徽章都摆上 |
 | R-06 | 左右两栏的页面 | 手机上整页上下滚动（`auto-rows-max` 加外层 `overflow-y-auto`），宽屏再各自滚动 | 手机上也各占一半高度，内容叠在一起 |
 | R-16 | 图片、网页缩略图 | 内容自己就是卡片（`site-thumb`），文字放在下面 | 缩略图外面再包一张卡 |
 
@@ -50,6 +54,7 @@ paths:
 - [ ] 页头分区用的是 `SegmentPills`？
 - [ ] 侧栏没有自己的底色和竖线？
 - [ ] 同一个动作或范围没有在页头、侧栏、标题行各放一份？
+- [ ] 一直看得见的操作不超过四个，冷门的都在「更多」里？
 - [ ] 页面有没有自带背景、图标方块或整份订阅 store？
 - [ ] 深色、浅色、1100 宽、手机各看过一眼？
 
@@ -58,6 +63,8 @@ paths:
 - `prd-admin/src/components/design/__tests__/SegmentPills.test.tsx`：点名检查页头分区都走分段控件。
 - `prd-admin/src/components/design/__tests__/GlassCard.nested.test.tsx`：嵌套卡片不许再有边框和投影。
 - `prd-admin/src/lib/__tests__/designFramework.test.ts`：框架材料和正式样式一致，本文引用的编号都在标准里。
+- `prd-admin/src/components/ui/__tests__/ContextMenu.test.tsx`：菜单的先后和折叠由共用件决定。
+- `prd-admin/src/components/notifications/useNotificationToast.test.tsx`：不用动手的通知不弹。
 - `prd-admin/src/lib/__tests__/pageSurfaceGuard.test.ts`：后台页面不许引用整页动画背景，读 store 必须带选择器。
 
 ## 七、由来
@@ -67,3 +74,5 @@ paths:
 统一了「去外框」却没统一页签，用户一眼看出样式完全不同。
 
 同日用户要求除网页托管外的页面也做到一致、减负、减少多余渲染。量下来最重的两页是整页画布动画：数据分享和前端搭档闲置时每秒仍在画 64 帧。
+
+2026-12-04 用户看完知识库目录、右键菜单、右下角按钮和通知后要求分清重点和次重点，冷门工具收进「更多」，由此补上 R-19 到 R-23。

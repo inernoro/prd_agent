@@ -4,7 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
 import { beginEntryArrival, finishEntryArrival, useEntryArrival } from '@/components/effects/entryArrival';
 import { useNotificationToast } from './useNotificationToast';
-import { notificationToastKey } from '@/lib/notificationPresentation';
+import { needsAttention, notificationToastKey } from '@/lib/notificationPresentation';
 import type { AdminNotificationItem } from '@/services/contracts/notifications';
 
 const error: AdminNotificationItem = { id: 'urgent', title: '线路失败', level: 'error', status: 'open', pushEpisode: 0, createdAt: '2026-11-13T00:00:00Z', updatedAt: '2026-11-13T00:00:00Z' };
@@ -51,7 +51,7 @@ it('入场期间不消费未显示的通知，结束后保留同一条并重新�
   const dismiss = vi.fn(); const collapse = vi.fn(); const dismissed = new Set<string>();
   function Probe() {
     const paused = useEntryArrival();
-    const current = useNotificationToast({ notifications: [info], dismissed, collapsed: false, snoozed: false, paused,
+    const current = useNotificationToast({ notifications: [error], dismissed, collapsed: false, snoozed: false, paused,
       onCollapsedChange: collapse, onDismiss: dismiss });
     return <div>{paused ? '入场中' : current?.title}</div>;
   }
@@ -60,8 +60,16 @@ it('入场期间不消费未显示的通知，结束后保留同一条并重新�
     await act(async () => vi.advanceTimersByTime(8000));
     expect(dismiss).not.toHaveBeenCalled(); expect(host.textContent).toBe('入场中');
     await act(async () => finishEntryArrival());
-    expect(host.textContent).toBe(info.title);
+    expect(host.textContent).toBe(error.title);
     await act(async () => vi.advanceTimersByTime(11999)); expect(dismiss).not.toHaveBeenCalled();
-    await act(async () => vi.advanceTimersByTime(1)); expect(dismiss).toHaveBeenCalledWith(notificationToastKey(info));
+    await act(async () => vi.advanceTimersByTime(1)); expect(dismiss).toHaveBeenCalledWith(notificationToastKey(error));
   } finally { await act(async () => root.unmount()); finishEntryArrival(); vi.useRealTimers(); }
+});
+
+it('不用动手的通知不弹：周报可读、共享警告只在铃铛上计数', () => {
+  expect(needsAttention(info)).toBe(false);
+  expect(needsAttention({ ...info, level: 'success', targetUserId: 'me' })).toBe(false);
+  expect(needsAttention({ ...info, level: 'warning' })).toBe(false);
+  expect(needsAttention({ ...info, level: 'warning', targetUserId: 'me' })).toBe(true);
+  expect(needsAttention(error)).toBe(true);
 });
