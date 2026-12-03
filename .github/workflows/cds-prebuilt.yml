@@ -71,6 +71,14 @@ jobs:
       - name: Install design runtime test dependencies
         run: pnpm -C design-runtime/opendesign install --frozen-lockfile
 
+      # 新机器上系统 Chrome 的第一次启动要从冷盘读几百兆，实测超过用例准备钩子的 10 秒。
+      # 分片后先碰到浏览器的可能是一条小用例，所以在这里先启动一次，不占用例自己的时间。
+      - name: Start system Chrome once before the suite
+        run: |
+          time google-chrome --version
+          time timeout 120 google-chrome --headless=new --no-sandbox --disable-gpu --dump-dom about:blank > /dev/null
+          time timeout 120 google-chrome --headless=new --no-sandbox --disable-gpu --dump-dom about:blank > /dev/null
+
       - name: Test CDS before publishing executable artifacts
         run: pnpm -C cds exec vitest run --shard=${{ matrix.shard }}/3
 
