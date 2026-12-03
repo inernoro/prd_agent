@@ -145,6 +145,75 @@ public class EmergenceTreeTests
             .Single().Quote.ShouldBe("原文甲", "文章被清空不等于没权限");
     }
 
+    // ── 一直带着的话、升降、没人用的段落 ──
+
+    [Fact]
+    public void Requirements_and_limits_flow_down_once()
+    {
+        EmergenceNote Say(string kind, string text) => new() { Kind = kind, Text = text };
+        var nodes = new List<EmergenceNode>
+        {
+            new() { Id = "o", NodeType = EmergenceNodeType.Seed, Title = "目标" },
+            new() { Id = "a", ParentId = "o", ParentIds = { "o" }, Title = "甲", Notes = { Say("must", "第一次来的人也看得懂"), Say("limit", "不改现有页面") } },
+            new() { Id = "b", ParentId = "o", ParentIds = { "o" }, Title = "乙", Notes = { Say("limit", "不超过一屏") } },
+            new() { Id = "a1", ParentId = "a", ParentIds = { "a" }, Title = "甲一", Notes = { Say("must", "第一次来的人也看得懂") } },
+            new() { Id = "c", ParentId = "a", ParentIds = { "a", "b" }, NodeType = EmergenceNodeType.Combination, Title = "合" },
+        };
+        EmergenceTreeRules.Carried(nodes, nodes[3]).Select(x => (x.Note.Text, x.From?.Id))
+            .ShouldBe(new[] { ("第一次来的人也看得懂", (string?)null), ("不改现有页面", "a") }, "自己说过的不再算成继承来的");
+        EmergenceTreeRules.Carried(nodes, nodes[4]).Select(x => x.Note.Text)
+            .ShouldBe(new[] { "第一次来的人也看得懂", "不改现有页面", "不超过一屏" }, "组合两边的都带着");
+        // 互相指着的坏数据不会转圈
+        nodes[1].ParentId = "a1";
+        EmergenceTreeRules.Carried(nodes, nodes[3]).Count.ShouldBe(2);
+    }
+
+    [Fact]
+    public void Only_broken_down_directions_move()
+    {
+        var nodes = new List<EmergenceNode>
+        {
+            new() { Id = "o", NodeType = EmergenceNodeType.Seed }, new() { Id = "a", ParentId = "o" }, new() { Id = "a1", ParentId = "a" },
+            new() { Id = "c", ParentId = "a", NodeType = EmergenceNodeType.Combination },
+        };
+        nodes.Select(x => EmergenceTreeRules.CanMove(nodes, x)).ShouldBe(new[] { false, false, true, false });
+        EmergenceTreeRules.HasKids(nodes, "a").ShouldBeTrue();
+        EmergenceTreeRules.HasKids(nodes, "a1").ShouldBeFalse();
+    }
+
+    [Fact]
+    public void Leftover_paragraphs_are_the_only_grounds_for_a_leftover_direction()
+    {
+        var material = new LoadedMaterial(new EmergenceMaterial { Id = "m", Title = "材料" }, new[] { "一", "二", "三" }, EmergenceMaterialState.Ok);
+        var sources = EmergenceSources.Plan(new[] { material });
+        var cited = new[] { EmergenceSources.ToRef(material, 2) };
+        sources.UnusedCodes(cited).ShouldBe(new[] { "M1-1", "M1-3" });
+        EmergenceSources.UsedParagraphs(material, cited).ShouldBe(new[] { 2 });
+        // 原文前面插了一段，引用过的还认得出来
+        var moved = material with { Paragraphs = new[] { "新", "一", "二", "三" } };
+        EmergenceSources.Plan(new[] { moved }).UnusedCodes(cited).ShouldBe(new[] { "M1-1", "M1-2", "M1-4" });
+
+        var only = sources.ResolveAll(sources.UnusedCodes(cited)).Select(x => x.Key).ToHashSet();
+        JsonObject Item(params string[] refs) => new() { ["title"] = "补上漏掉的", ["refs"] = new JsonArray(refs.Select(x => (JsonNode)x).ToArray()) };
+        EmergenceTreeRules.ReadDirection(Item("M1-2"), sources, only).ShouldBeNull("只引了用过的段落，不算");
+        EmergenceTreeRules.ReadDirection(Item("M1-2", "M1-3"), sources, only)!.Refs.Select(x => x.Paragraph).ShouldBe(new[] { 3 });
+    }
+
+    [Fact]
+    public void Notes_go_into_the_request_but_never_into_the_entry()
+    {
+        var work = Work();
+        work.Notes.Add(new EmergenceNote { Kind = EmergenceNoteKind.Must, Text = "手机上十秒看完" });
+        work.Notes.Add(new EmergenceNote { Kind = EmergenceNoteKind.Limit, Text = "不改现有页面" });
+        EmergenceHandoff.Request(work).ShouldContain("要求：手机上十秒看完\n限制：不改现有页面");
+        EmergenceHandoff.EntryBody(work).ShouldNotContain("手机上十秒看完");
+        EmergenceHandoff.Material(work, work.Refs).Content.ShouldNotContain("不改现有页面");
+        work.Notes.AddRange(Enumerable.Range(0, 40).Select(i => new EmergenceNote { Text = i + new string('长', 190) }));
+        var request = EmergenceHandoff.Request(work);
+        request.Length.ShouldBeLessThan(EmergenceHandoff.MaxRequestCharacters);
+        request.ShouldContain("条写不下");
+    }
+
     // ── 任务不会卡死 ──
 
     [Fact]

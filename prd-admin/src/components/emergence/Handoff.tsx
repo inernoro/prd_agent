@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { Fragment, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { BookOpenText, CornerDownRight, FileText, Globe2, Orbit, type LucideIcon } from 'lucide-react';
 import { ResponsiveDialog } from '@/components/ui/ResponsiveDialog';
 import { MapSectionLoader } from '@/components/ui/VideoLoader';
 import { changeEmergenceStore, getEmergenceHandoff, getEmergenceHandoffBySite, readEmergenceMaterial } from '@/services';
 import { listDocumentStoresWithPreview } from '@/services/real/documentStore';
+import { locateParagraph } from './paragraph';
 import { toast } from '@/lib/toast';
 import type { EmergenceHandoff, EmergenceMaterialText, EmergenceRef, EmergenceWorkKind } from '@/services/contracts/emergence';
 import './handoff.css';
@@ -20,12 +21,6 @@ const tone = (refs: EmergenceRef[], ref: EmergenceRef) =>
   ({ '--tone': `var(--emw-m${Math.max(0, [...new Set(refs.map((r) => r.materialId))].indexOf(ref.materialId)) % TONES})` }) as CSSProperties;
 
 export const directionPath = (h: EmergenceHandoff) => `/emergence?tree=${h.work.treeId}&node=${h.work.nodeId}`;
-
-/** 引用的那一段现在在第几段。原文改过、找不到了就是 0 */
-export function locateParagraph(ref: Pick<EmergenceRef, 'paragraph' | 'hash'>, hashes: string[]) {
-  if (hashes[ref.paragraph - 1] === ref.hash) return ref.paragraph;
-  return hashes.indexOf(ref.hash) + 1;
-}
 
 /** 整篇原文，被引用的那一段标出来。每次打开都重新读，权限也重新核对 */
 export function MaterialReader({ treeId, value, style }: { treeId: string; value: EmergenceRef; style?: CSSProperties }) {
@@ -74,6 +69,7 @@ export function HandoffStrip({ handoff, children }: { handoff: EmergenceHandoff;
     <dl>
       <dt>做什么</dt><dd data-testid="handoff-task">{handoff.task}</dd>
       {handoff.audience && <><dt>给谁看</dt><dd data-testid="handoff-audience">{handoff.audience}</dd></>}
+      {handoff.notes.map((n) => <Fragment key={n.id}><dt>{n.kind === 'limit' ? '限制' : '要求'}</dt><dd data-testid="handoff-note">{n.text}</dd></Fragment>)}
       {handoff.unknown && <><dt>还不知道</dt><dd data-testid="handoff-unknown">{handoff.unknown}</dd></>}
     </dl>
     <h3>材料<small>作品里的说法从这里来</small></h3>

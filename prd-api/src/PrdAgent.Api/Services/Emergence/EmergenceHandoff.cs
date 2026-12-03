@@ -26,6 +26,10 @@ public static class EmergenceHandoff
         if (!string.IsNullOrWhiteSpace(work.Audience)) lines.Add($"给{work.Audience.Trim()}看。");
         if (!string.IsNullOrWhiteSpace(work.Description) && work.Description.Trim() != work.Task.Trim()) lines.Add($"思路：{work.Description.Trim()}");
         lines.Add("数字和说法只用带入的原文。");
+        var room = 2400;
+        var notes = work.Notes.Select(x => $"{EmergenceNoteKind.Label(x.Kind)}：{x.Text.Trim()}").TakeWhile(x => (room -= x.Length) > 0).ToList();
+        lines.AddRange(notes);
+        if (notes.Count < work.Notes.Count) lines.Add($"另有 {work.Notes.Count - notes.Count} 条写不下，列在上面的交代里，也要做到。");
         return string.Join("\n", lines.Where(x => x.Length > 0));
     }
 

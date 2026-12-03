@@ -12,7 +12,7 @@ import { useSession, useWorkbench } from './store';
 /** 作品种类：图标、怎么说、做好以后在哪打开。接一种新作品在这里加一行 */
 export const WORK_REGISTRY: Record<EmergenceWorkKind, { icon: LucideIcon; action: string; openPath: (work: EmergenceWork) => string }> = {
   web: { icon: Globe2, action: '做成网页，发个链接就能看', openPath: (w) => `/web-pages?emergenceWork=${w.id}` },
-  knowledge: { icon: BookOpenText, action: '存进知识库', openPath: (w) => `/document-store?store=${w.storeId ?? ''}&entry=${w.entryId ?? ''}` },
+  knowledge: { icon: BookOpenText, action: '存进知识库', openPath: (w) => `/document-store?store=${w.storeId ?? ''}&entry=${w.entryId ?? ''}&emergenceWork=${w.id}` },
 };
 /** 去处：讲给别人、留下来 */
 export const OUTLETS: { name: string; kinds: EmergenceWorkKind[] }[] = [{ name: '讲给别人', kinds: ['web'] }, { name: '留下来', kinds: ['knowledge'] }];
@@ -95,6 +95,20 @@ export function StatusChip({ direction }: { direction: Direction }) {
 export const Score = ({ label, value }: { label: string; value: number }) => (
   <span className="emw-score" role="img" aria-label={`${label} ${value} 分，满分 5 分`}>{label}<span aria-hidden>{[1, 2, 3, 4, 5].map((n) => <i key={n} data-on={n <= value || undefined} />)}</span></span>
 );
+
+/** 改完离开输入框再存：一边打字一边存会和服务端来回打架 */
+export function Field({ label, value, testId, long, quiet, required, placeholder, maxLength, disabled, onSave }: {
+  label: string; value: string; testId: string; long?: boolean; /** 名字只给读屏听 */ quiet?: boolean; /** 不能清空，清空就退回原来的 */ required?: boolean;
+  placeholder?: string; maxLength?: number; disabled: boolean; onSave: (value: string) => void;
+}) {
+  const [text, setText] = useState(value);
+  const save = () => {
+    const next = text.trim();
+    if (required && !next) setText(value); else if (next !== value.trim()) onSave(next);
+  };
+  const props = { 'data-testid': testId, value: text, readOnly: disabled, placeholder, maxLength, onBlur: save, onChange: (e: { target: { value: string } }) => setText(e.target.value) };
+  return <label className="emw-field"><span className={quiet ? 'sr-only' : undefined}>{label}</span>{long ? <textarea rows={2} {...props} /> : <input {...props} />}</label>;
+}
 
 export function ExportDialog({ onClose }: { onClose: () => void }) {
   const session = useSession();

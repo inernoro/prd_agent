@@ -57,6 +57,10 @@
 .emw-cover[data-turn='1'] .emw-planet:first-child { right: -14%; left: auto; bottom: -62%; width: 80%; }
 .emw-cover[data-turn='1'] .emw-planet + .emw-planet { right: 7%; bottom: 56%; width: 13%; }
 .emw-history > div > button:first-child:hover .emw-planet:first-child { transform: translateY(-7px) scale(1.03); }
+/* 左下角留给作品标签，小行星让到右上 */
+.emw-cover[data-works] .emw-planet + .emw-planet { right: 5%; bottom: 66%; width: 12%; }
+.emw-cover[data-works] q { width: 70%; }
+.emw-cover .emw-bloom { position: absolute; z-index: -1; right: 4%; bottom: -12%; width: 46%; height: auto; }
 .emw-cover q { position: absolute; left: 15px; top: 13px; width: 76%; font-size: 13px; line-height: 1.55; quotes: none; color: var(--text-primary); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .emw-cover-works { position: absolute; left: 12px; bottom: 11px; display: flex; gap: 5px; }
 .emw-cover-works em { display: inline-flex; align-items: center; gap: 4px; padding: 3px 8px; border-radius: 999px; font-size: 11px; font-style: normal; color: var(--text-primary); background: color-mix(in srgb, var(--bg-base) 78%, transparent); }
@@ -321,6 +325,18 @@
 .emw-unknown b { margin-right: 8px; font-weight: 620; } .emw-unknown + .emw-unknown { margin-top: 4px; } .emw-unknown[data-held=true] b, .emw-need[data-held=true] :is(b, svg) { color: var(--emw-planet-2) !important; } .emw-unknown[data-held=false] b, .emw-need[data-held=false] :is(b, svg) { color: var(--emw-planet-0) !important; }
 
 /* 参考的原文 */
+.emw-goal textarea { font-size: 17px !important; font-weight: 620; line-height: 1.5 !important; }
+.emw-panel .emw-roots-title { margin: 4px 0 -10px; font-size: 14px; color: var(--text-primary); }
+.emw-notes > ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 5px; }
+.emw-notes li { display: grid; grid-template-columns: 14px minmax(0, 1fr) 26px; gap: 9px; align-items: start; font-size: 14px; line-height: 1.5; color: var(--text-primary); }
+.emw-notes li > svg { margin-top: 4px; }
+.emw-notes li[data-kind=must] > svg, .emw-notes li[data-kind=must] b { color: var(--emw-planet-2); }
+.emw-notes li[data-kind=limit] > svg, .emw-notes li[data-kind=limit] b { color: var(--emw-planet-0); }
+.emw-notes b { margin-right: 8px; font-size: 12.5px; font-weight: 620; }
+.emw-panel .emw-notes li span button { display: block; font-size: 12px; color: var(--text-muted); } .emw-panel .emw-notes li span button:hover { color: var(--text-primary); }
+.emw-panel .emw-notes .emw-note-x { display: grid; place-items: center; width: 26px; height: 24px; border-radius: 50%; color: var(--text-muted); }
+.emw-panel .emw-notes .emw-note-x:hover { color: var(--text-primary); background: var(--bg-secondary); }
+.emw-panel .emw-say-box > div .emw-say-keep { margin-left: auto; } .emw-panel .emw-say-box > div .emw-say-keep + .emw-say-go { margin-left: 2px; }
 .emw-roots > header .emw-bloom { width: 38px; height: 38px; margin: -2px -2px 0 -4px; flex: none; }
 .emw-roots-sum { display: flex; align-items: center; gap: 8px; } .emw-roots-sum p { flex: 1; margin: 0; font-size: 13.5px; line-height: 1.6; color: var(--text-secondary); } .emw-roots-sum b { color: var(--text-primary); }
 .emw-panel.emw-roots section h3 { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin-bottom: 4px; }
@@ -330,8 +346,15 @@
 .emw-root-list { list-style: none; margin: 0 -10px; padding: 0; }
 .emw-panel .emw-root-list li > button { display: grid; grid-template-columns: 11px minmax(0, 1fr); gap: 11px; width: 100%; padding: 8px 10px; border-radius: 12px; }
 .emw-panel .emw-root-list li > button[aria-pressed=true] { background: var(--bg-tertiary); }
+/* 点中一段以后能做的两件事 */
+.emw-root-acts { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 8px 32px; }
+.emw-panel .emw-root-acts button { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 0 13px; border-radius: 999px; font-size: 13px; color: var(--text-secondary); background: var(--bg-tertiary); }
+.emw-panel .emw-root-acts button:hover { color: var(--text-primary); }
+.emw-panel .emw-root-acts .emw-as-goal.emw-as-goal { color: var(--button-primary-fg); background: var(--emw-core); }
+.emw-panel .emw-more { min-height: 34px; font-size: 13px; color: var(--text-muted); } .emw-panel .emw-more:hover { color: var(--text-primary); }
+.emw-panel .emw-root-list li > button:hover { background: var(--bg-secondary); }
 .emw-root-list li i { width: 11px; height: 11px; margin-top: 5px; border-radius: 50%; border: 2px solid var(--tone); background: var(--tone); }
-.emw-root-list li [data-left] i { background: transparent; }
+.emw-root-list li [data-left] i { background: transparent; } .emw-root-list li [data-unread] i { border-color: var(--border-default); background: transparent; }
 .emw-root-list q { quotes: none; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-size: 13.5px; line-height: 1.55; color: var(--text-primary); }
 .emw-root-list li small { display: flex; align-items: center; gap: 4px; margin-top: 3px; font-size: 12px; color: var(--text-muted); } .emw-root-list li [data-left] small { color: var(--emw-core); }
 
@@ -480,7 +503,8 @@
   .emw-list li[data-depth='2'] { margin-left: 16px; } .emw-list li[data-depth='3'] { margin-left: 32px; }
   .emw .emw-list li:not([data-depth='1']) > button:first-child { grid-template-columns: 30px minmax(0, 1fr) 18px; min-height: 62px; padding: 9px 12px; background: color-mix(in srgb, var(--planet) 11%, var(--bg-base)); }
   .emw-list > h3 { margin: 24px 0 10px; font-size: 15px; font-weight: 640; } .emw-list > h3 + ul { margin-top: 0; } .emw-list > .map-btn { width: 100%; }
-  .emw .emw-facts .emw-status.emw-status, .emw-panel .emw-from > button, .emw-panel .emw-say-box > div button, .emw-say input, .emw-panel .emw-tips button, .emw-panel.emw-roots h3 button { min-height: 44px; }
+  .emw .emw-facts .emw-status.emw-status, .emw-panel .emw-from > button, .emw-panel .emw-say-box > div button, .emw-say input, .emw-panel .emw-tips button, .emw-panel.emw-roots h3 button, .emw-panel .emw-notes li span button, .emw-panel .emw-root-acts button, .emw-panel .emw-more { min-height: 44px; }
+  .emw-panel .emw-notes .emw-note-x { width: 44px; height: 44px; } .emw-notes li { grid-template-columns: 14px minmax(0, 1fr) 44px; align-items: center; } .emw-notes li > svg { margin: 0; }
   .emw-say input { font-size: 16px; }
   .emw-outlets { flex: none; margin: 0 -16px; padding: 4px 16px; border-radius: 0; overflow-x: auto; scrollbar-width: none; background: var(--bg-tertiary); } .emw-outlets > span { flex: none; } .emw-panel .emw-say-box > div .emw-say-go { width: 44px; }
   .emw-list > .map-btn[data-testid=open-sources] { margin-top: 12px; }
@@ -522,7 +546,6 @@
 .emw-history > div > button:first-child:hover .emw-cover { background: color-mix(in srgb, var(--planet) 32%, var(--bg-base)); }
 .emw-lead { margin: 0; font-size: 14.5px; line-height: 1.7; color: var(--text-primary); }
 .emw-unknown small { display: block; margin-top: 4px; font-size: 12px; color: var(--text-muted); }
-.emw-say-box.emw-say-line { display: flex; align-items: center; gap: 6px; } .emw-say-line > label { flex: 1; min-width: 0; } .emw-say-line > div { margin: 0; }
 .emw-picker-list header > button:first-child { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 40px; flex: 1; color: var(--text-primary); }
 .emw-picker-list header > button:first-child strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .emw-picker-list header > button:first-child small { flex: none; font-size: 12px; color: var(--text-muted); }

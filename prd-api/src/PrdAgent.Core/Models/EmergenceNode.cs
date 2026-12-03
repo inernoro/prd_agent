@@ -106,6 +106,12 @@ public class EmergenceNode
     /// <summary>让它长出来的那句话</summary>
     public string? Wish { get; set; }
 
+    /// <summary>那句话是要求、限制还是创意。早先长出来的没有</summary>
+    public string? WishKind { get; set; }
+
+    /// <summary>自己带着的要求和限制。继承来的不存在这里，沿着上级现算</summary>
+    public List<EmergenceNote> Notes { get; set; } = new();
+
     /// <summary>哪一次生成写的</summary>
     public string? RunId { get; set; }
 

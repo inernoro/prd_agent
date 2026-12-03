@@ -1,12 +1,12 @@
 import { useState } from 'react';
-import { ArrowUp, Compass, Route, X } from 'lucide-react';
+import { ArrowUp, Ban, Check, Compass, Lightbulb, Route, X, type LucideIcon } from 'lucide-react';
 import { Button } from '@/components/design/Button';
 import { TraceDialog } from '@/components/emergence/Handoff';
 import { MapSpinner } from '@/components/ui/VideoLoader';
 import { useIsMobile } from '@/hooks/useBreakpoint';
-import type { EmergenceWork } from '@/services/contracts/emergence';
-import { kidsOf, parentsOf, WORK_LABEL, type Direction } from './model';
-import { Evidence, Score, StatusChip, useOpenWork, WorkThumb } from './pieces';
+import type { EmergenceNoteKind, EmergenceWork, InheritedNote } from '@/services/contracts/emergence';
+import { kidsOf, NOTE_LABEL, parentsOf, WORK_LABEL, type Direction } from './model';
+import { Evidence, Field, Score, StatusChip, useOpenWork, WorkThumb } from './pieces';
 import { Outlets } from './NodeBar';
 import { DirectionFace } from './Stars';
 import { growingRun, useSession, useWorkbench } from './store';
@@ -23,33 +23,50 @@ function WorkRow({ work, description, onTrace }: { work: EmergenceWork; descript
   );
 }
 
-/** 改完离开输入框再存：一边打字一边存会和服务端来回打架 */
-function Field({ label, value, testId, long, disabled, onSave }: { label: string; value: string; testId: string; long?: boolean; disabled: boolean; onSave: (value: string) => void }) {
-  const [text, setText] = useState(value);
-  const save = () => { if (text.trim() !== value.trim()) onSave(text.trim()); };
-  const props = { 'data-testid': testId, value: text, readOnly: disabled, onBlur: save, onChange: (e: { target: { value: string } }) => setText(e.target.value) };
-  return <label className="emw-field"><span>{label}</span>{long ? <textarea rows={2} {...props} /> : <input {...props} placeholder="写一个具体的人" />}</label>;
+const NOTE_UI: Record<EmergenceNoteKind, { icon: LucideIcon; hint: string; tips: string[] }> = {
+  must: { icon: Check, hint: '一定要做到什么', tips: ['第一次来的人也看得懂', '手机上十秒看完', '每个数字都有出处'] },
+  limit: { icon: Ban, hint: '哪些不能做', tips: ['不改现有页面', '不承诺材料里没写的功能', '不超过一屏'] },
+  idea: { icon: Lightbulb, hint: '换个什么想法试试', tips: ['让客户先说自己要做什么', '做成一个小游戏', '反着做会怎样'] },
+};
+const NOTE_KINDS = Object.keys(NOTE_UI) as EmergenceNoteKind[];
+
+/** 这条方向带着的话：要求和限制会留下来，往下拆和做成作品时都算数 */
+function NoteList({ direction }: { direction: Direction }) {
+  const canEdit = useSession().canEdit;
+  const keepNote = useWorkbench((s) => s.keepNote), patch = useWorkbench((s) => s.patch);
+  const notes = [...direction.notes, ...direction.inherited];
+  if (!notes.length) return null;
+  return <section className="emw-notes" data-testid="notes" data-count={notes.length}><h3>一直带着的话</h3>
+    <ul>{notes.map((n) => {
+      const Icon = NOTE_UI[n.kind].icon, from = 'fromId' in n ? n as InheritedNote : undefined;
+      return <li key={n.id} data-kind={n.kind}><Icon size={14} aria-hidden /><span><b>{NOTE_LABEL[n.kind]}</b>{n.text}{from && <button type="button" onClick={() => patch({ selected: from.fromId })}>来自「{from.fromTitle}」</button>}</span>
+        {!from && canEdit && <button type="button" className="emw-note-x" aria-label={`去掉：${n.text}`} onClick={() => void keepNote(direction.id, { remove: n.id })}><X size={14} /></button>}</li>;
+    })}</ul></section>;
 }
 
-const TIPS = ['第一次来的人也看得懂', '先做最小的一步', '换一种做法试试'];
-/** 面板底部一直在的输入框：说一句，马上照这句话往下长 */
+/** 面板底部一直在的输入框：说一句，马上往下长。要求、限制、创意各管各的事 */
 function NoteComposer({ direction }: { direction: Direction }) {
   const session = useSession();
-  const grow = useWorkbench((s) => s.grow), waiting = useWorkbench((s) => s.busy);
+  const grow = useWorkbench((s) => s.grow), keepNote = useWorkbench((s) => s.keepNote), waiting = useWorkbench((s) => s.busy);
+  const [kind, setKind] = useState<EmergenceNoteKind>('must');
   const [text, setText] = useState('');
+  const ui = NOTE_UI[kind], have = [...direction.notes, ...direction.inherited].map((n) => n.text);
   const kids = kidsOf(session, direction.id).length, busy = waiting || Boolean(growingRun(session));
   const say = (value: string) => {
-    if (busy || (!value.trim() && kids)) return;
-    void grow({ kind: 'explore', nodeId: direction.id, prompt: value.trim() || undefined });
+    const prompt = value.trim();
+    if (busy || (!prompt && kids)) return;
+    void grow({ kind: 'explore', nodeId: direction.id, ...(prompt ? { prompt, promptKind: kind } : {}) });
     setText('');
   };
   const label = busy ? '正在长' : text.trim() || kids ? '往下长' : '继续探索';
   return <div className="emw-say" data-testid="composer">
     {/* 点进输入框才给提示，平时不占地方 */}
-    <p className="emw-tips">{TIPS.map((t) => <button type="button" key={t} data-testid="note-tip" disabled={busy} onClick={() => say(t)}>{t}</button>)}</p>
-    <div className="emw-say-box emw-say-line">
-      <label><span className="sr-only">补一句话，照它往下想</span><input data-testid="note-text" value={text} placeholder="补一句话，照它往下想" onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) say(text); }} /></label>
-      <div><button type="button" className="emw-say-go" data-testid="say-go" aria-label={label} title={label} disabled={busy || (!text.trim() && kids > 0)} onClick={() => say(text)}>{busy ? <MapSpinner size={15} /> : text.trim() || kids ? <ArrowUp size={18} aria-hidden /> : <Compass size={17} aria-hidden />}</button></div>
+    <p className="emw-tips">{ui.tips.filter((t) => !have.includes(t)).map((t) => <button type="button" key={t} data-testid="note-tip" disabled={busy} onClick={() => say(t)}>{t}</button>)}</p>
+    <div className="emw-say-box">
+      <label><span className="sr-only">{ui.hint}</span><input data-testid="note-text" value={text} maxLength={200} placeholder={ui.hint} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) say(text); }} /></label>
+      <div><span role="radiogroup" aria-label="这句话是">{NOTE_KINDS.map((k) => { const Icon = NOTE_UI[k].icon; return <button type="button" role="radio" key={k} data-testid={`note-${k}`} aria-checked={k === kind} onClick={() => setKind(k)}><Icon size={14} aria-hidden />{NOTE_LABEL[k]}</button>; })}</span>
+        {text.trim() && kind !== 'idea' && <button type="button" className="emw-say-keep" data-testid="note-keep" onClick={() => { void keepNote(direction.id, { add: { kind, text: text.trim() } }); setText(''); }}>只记下</button>}
+        <button type="button" className="emw-say-go" data-testid="say-go" aria-label={label} title={label} disabled={busy || (!text.trim() && kids > 0)} onClick={() => say(text)}>{busy ? <MapSpinner size={15} /> : text.trim() || kids ? <ArrowUp size={18} aria-hidden /> : <Compass size={17} aria-hidden />}</button></div>
     </div>
   </div>;
 }
@@ -70,17 +87,18 @@ export function DirectionPanel({ direction, onClose }: { direction: Direction; o
       <div className="emw-panel-body">
         <section className="emw-facts" aria-label="现在的情况">
           <p><StatusChip direction={direction} /><Score label="价值" value={direction.value} /><Score label="难度" value={direction.difficulty} /></p>
-          {up && <div className="emw-from" data-testid="panel-up">{direction.wish ? `照「${direction.wish}」长自` : '拆自'}{go(up)}</div>}
+          {up && <div className="emw-from" data-testid="panel-up">{direction.wish ? `${direction.wishKind ? `按${NOTE_LABEL[direction.wishKind]}` : '照'}「${direction.wish}」长自` : '拆自'}{go(up)}</div>}
           {!up && direction.wish && <div className="emw-from">照「{direction.wish}」长出来的</div>}
           {from.length > 0 && <div className="emw-from" data-testid="panel-from">{direction.kind === 'combo' ? '接自' : '想自'}{from.map(go)}</div>}
         </section>
         {isMobile && session.canEdit && <Outlets direction={direction} />}
+        <NoteList direction={direction} />
         {works.length > 0 && <section aria-label="已经做出来的"><h3>已经做出来的</h3><ul className="emw-works">{works.map((w) => <WorkRow key={w.id} work={w} description={direction.description} onTrace={() => setTracing(w)} />)}</ul></section>}
 
         <p className="emw-lead">{direction.description}</p>
         <section className="emw-plain" aria-label="要交给下一步的内容">
           <Field label="做什么" long testId="direction-task" value={direction.task} disabled={!session.canEdit} onSave={(task) => void editNode(direction.id, { task })} />
-          <Field label="给谁看" testId="direction-audience" value={direction.audience} disabled={!session.canEdit} onSave={(audience) => void editNode(direction.id, { audience })} />
+          <Field label="给谁看" placeholder="写一个具体的人" testId="direction-audience" value={direction.audience} disabled={!session.canEdit} onSave={(audience) => void editNode(direction.id, { audience })} />
         </section>
         {direction.unknown && <section data-testid="panel-unknown"><h3>{direction.kind ? '要先成立' : '要先弄清'}</h3><p className="emw-unknown">{direction.unknown}</p></section>}
         <section><h3>依据</h3><Evidence session={session} direction={direction} /></section>

@@ -95,5 +95,18 @@ public static class EmergencePrompts
         return sb.ToString();
     }
 
+    /// <summary>一直带着的要求和限制。没有就是空</summary>
+    public static string Carried(IReadOnlyCollection<EmergenceNote> notes) => notes.Count == 0 ? string.Empty
+        : "一直要守的，每一条都不能违反：\n" + string.Concat(notes.Select(x => $"- {EmergenceNoteKind.Label(x.Kind)}：{x.Text}\n"));
+
+    /// <summary>用户这次补的一句话。三种话管的事不一样</summary>
+    public static string Wish(string wish, string? kind) => kind switch
+    {
+        EmergenceNoteKind.Must => $"我补一条要求：{wish}\n先想怎么做到它。\n",
+        EmergenceNoteKind.Limit => $"我补一条限制：{wish}\n不碰它的前提下怎么做。\n",
+        EmergenceNoteKind.Idea => $"我有个创意：{wish}\n照它换一种做法，只用在这一次。\n",
+        _ => $"我补一句：{wish}\n先照这句话想。\n",
+    };
+
     public static string Clip(string text, int size) => text.Length <= size ? text : text[..size] + "…";
 }

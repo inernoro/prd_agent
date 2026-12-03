@@ -1,45 +1,91 @@
 import { useEffect, useState } from 'react';
-import { ArrowUp, FileText, Plus, X } from 'lucide-react';
+import { ArrowUp, FileText, Plus, Sprout, Target, X } from 'lucide-react';
 import { Button } from '@/components/design/Button';
+import { locateParagraph } from '@/components/emergence/paragraph';
 import { MapSpinner } from '@/components/ui/VideoLoader';
-import type { EmergenceRef } from '@/services/contracts/emergence';
-import { citedRefs, paragraphCount, refKey, usesOf } from './model';
+import { readEmergenceMaterial } from '@/services';
+import type { EmergenceMaterial, EmergenceMaterialText } from '@/services/contracts/emergence';
+import { clip, paragraphCount, unusedCount, usesAt } from './model';
 import { Bloom } from './FlatArt';
-import { tone } from './pieces';
+import { Field, tone } from './pieces';
 import { ScopePicker } from './ScopePicker';
 import { DirectionFace } from './Stars';
 import { growingRun, useSession, useWorkbench } from './store';
 
-/** 点开花盘看到的：目标是什么，参考了哪几份材料，哪一段被谁用了。底部可以再长一个主方向 */
+/** 一份材料先列这么多段，再多的点开看 */
+const PAGE = 30;
+/** 先摊开这几份，其余点名字再读。材料很多时不一口气全读出来 */
+const OPEN_FIRST = 6;
+
+/** 一份材料的每一段：被谁用了、哪些没人用。指着一段，画布上用到它的方向亮着 */
+function Paragraphs({ material, pinned, onPin }: { material: EmergenceMaterial; pinned?: string; onPin: (key?: string) => void }) {
+  const session = useSession();
+  const patch = useWorkbench((s) => s.patch), setGoal = useWorkbench((s) => s.setGoal);
+  const [text, setText] = useState<EmergenceMaterialText>();
+  const [error, setError] = useState('');
+  const [shown, setShown] = useState(PAGE);
+  useEffect(() => {
+    let alive = true;
+    void readEmergenceMaterial(session.id, material.id).then((r) => { if (alive) { if (r.success) setText(r.data); else setError(r.error?.message ?? '原文暂时打不开，请稍后再试'); } });
+    return () => { alive = false; };
+  }, [session.id, material.id]);
+  if (error) return <p className="emw-error" role="alert">{error}</p>;
+  if (!text) return <div className="emw-thinking"><MapSpinner size={14} />正在读取</div>;
+  if (text.state !== 'ok') return <p className="emw-legacy">{text.message}</p>;
+  return <>
+    <ul className="emw-root-list">{text.paragraphs.slice(0, shown).map((quote, i) => {
+      const p = i + 1, key = `${material.id}:${p}`, uses = usesAt(session, material.id, p, text.hashes), on = pinned === key;
+      const goal = session.origin?.refs.some((r) => r.materialId === material.id && locateParagraph(r, text.hashes) === p);
+      const unread = p > material.readTo, left = !unread && !uses.length && !goal, ids = uses.map((d) => d.id);
+      return <li key={p}><button type="button" data-testid="root-ref" data-ref={key} data-left={left || undefined} data-unread={unread || undefined} aria-pressed={on}
+        onMouseEnter={() => patch({ lit: ids })} onMouseLeave={() => patch({ lit: undefined })} onFocus={() => patch({ lit: ids })} onBlur={() => patch({ lit: undefined })}
+        onClick={() => onPin(on ? undefined : key)}>
+        <i aria-hidden /><span><q>{quote}</q><small>{uses.slice(0, 5).map((d) => <DirectionFace key={d.id} session={session} direction={d} size={15} />)}{uses.length ? `${uses.length} 条方向用到${goal ? '，目标也用到' : ''}` : goal ? '目标用到' : unread ? '太长，这次没读到' : '还没人用'}</small></span></button>
+        {on && <span className="emw-root-acts">
+          {session.canEdit && <button type="button" className="emw-as-goal" data-testid="as-goal" onClick={() => { void setGoal(clip(quote, 34), { materialId: material.id, paragraph: p }); onPin(undefined); }}><Target size={14} aria-hidden />把这一段定为目标</button>}
+          <button type="button" data-testid="root-read" onClick={() => patch({ reading: { materialId: material.id, paragraph: p, materialTitle: material.title, quote, hash: text.hashes[i] } })}>看上下文</button></span>}</li>;
+    })}</ul>
+    {text.paragraphs.length > shown && <button type="button" className="emw-more" data-testid="root-more" onClick={() => setShown(shown + PAGE * 3)}>还有 {text.paragraphs.length - shown} 段，再看一些</button>}
+  </>;
+}
+
+/**
+ * 点开花盘看到的：我要做什么，参考了哪几份、每一段被谁用了、哪些还没人用。
+ * 底部可以再长一个主方向：说一句想要什么，或者直接用没人用的段落。
+ */
 export function OriginPanel({ onClose }: { onClose: () => void }) {
   const session = useSession();
-  const patch = useWorkbench((s) => s.patch), grow = useWorkbench((s) => s.grow), waiting = useWorkbench((s) => s.busy);
+  const patch = useWorkbench((s) => s.patch), grow = useWorkbench((s) => s.grow), setGoal = useWorkbench((s) => s.setGoal), waiting = useWorkbench((s) => s.busy);
   const [adding, setAdding] = useState(false);
   const [wish, setWish] = useState('');
+  const [pinned, setPinned] = useState<string>();
+  const [opened, setOpened] = useState<Record<string, boolean>>({});
   useEffect(() => () => patch({ lit: undefined }), [patch]);
-  const cited = citedRefs(session), total = paragraphCount(session), busy = waiting || Boolean(growingRun(session));
+  const total = paragraphCount(session), left = unusedCount(session), busy = waiting || Boolean(growingRun(session));
+  const used = session.materials.reduce((n, m) => n + m.used.length, 0);
   const go = () => { if (wish.trim() && !busy) { void grow({ kind: 'root', prompt: wish.trim() }); setWish(''); } };
-  const open = (ref: EmergenceRef) => patch({ reading: ref });
   return (
-    <div className="emw-panel emw-roots" data-testid="origin-panel">
-      <header><Bloom /><h2>{session.origin?.title}</h2><Button variant="ghost" size="sm" aria-label="收起目标" onClick={onClose}><X size={16} /></Button></header>
+    <div className="emw-panel emw-roots" data-testid="origin-panel" data-left={left}>
+      <header><Bloom /><h2>我要做什么</h2><Button variant="ghost" size="sm" aria-label="收起目标" onClick={onClose}><X size={16} /></Button></header>
       <div className="emw-panel-body">
-        <div className="emw-roots-sum"><p>参考了 {session.materials.length} 份材料，{total} 段，用上 <b>{cited.length}</b> 段。</p>
+        <div className="emw-goal"><Field key={session.origin?.title} label="目标" quiet long required maxLength={60} testId="goal" value={session.origin?.title ?? session.title} disabled={!session.canEdit} onSave={(goal) => void setGoal(goal)} /></div>
+        <h3 className="emw-roots-title">参考的原文</h3>
+        <div className="emw-roots-sum"><p>{session.materials.length} 份，{total} 段。用上了 <b>{used}</b> 段，<b>{left}</b> 段还没人用。</p>
           {session.canEdit && <Button variant="ghost" size="sm" data-testid="add-source" onClick={() => setAdding(true)}><Plus size={15} />放进新材料</Button>}</div>
-        {session.materials.map((m) => {
-          const mine = cited.filter((r) => r.materialId === m.id).sort((a, b) => a.paragraph - b.paragraph);
+        {session.materials.map((m, i) => {
+          const open = opened[m.id] ?? i < OPEN_FIRST;
           return <section key={m.id} style={tone(session, m.id)}>
-            <h3><button type="button" onClick={() => open({ materialId: m.id, paragraph: 1, materialTitle: m.title, quote: '', hash: '' })}><FileText size={14} aria-hidden />{m.title}</button>
-              <small>{m.state === 'ok' ? `${m.paragraphs} 段` : m.message}</small></h3>
-            <ul className="emw-root-list">{mine.map((ref) => { const uses = usesOf(session, ref); return <li key={refKey(ref)}><button type="button" data-testid="root-ref" disabled={!ref.quote}
-              onMouseEnter={() => patch({ lit: ref })} onMouseLeave={() => patch({ lit: undefined })} onFocus={() => patch({ lit: ref })} onBlur={() => patch({ lit: undefined })} onClick={() => open(ref)}>
-              <i aria-hidden /><span><q>{ref.quote || '你没有权限查看这份材料'}</q><small>{uses.slice(0, 5).map((d) => <DirectionFace key={d.id} session={session} direction={d} size={15} />)}{uses.length ? `${uses.length} 条方向用到` : '目标用到'}</small></span></button></li>; })}</ul>
+            <h3><button type="button" aria-expanded={open} onClick={() => setOpened({ ...opened, [m.id]: !open })}><FileText size={14} aria-hidden />{m.title}</button>
+              <small>{m.state === 'ok' ? m.storeName ?? (m.kind === 'upload' ? '本次上传' : m.kind === 'system' ? 'MAP' : `${m.paragraphs} 段`) : ''}</small></h3>
+            {/* 材料段数变了说明原文改过，重新读一次 */}
+            {m.state !== 'ok' ? <p className="emw-legacy">{m.message}</p> : open && <Paragraphs key={m.paragraphs} material={m} pinned={pinned} onPin={setPinned} />}
           </section>;
         })}
       </div>
       {session.canEdit && <footer className="emw-say" data-testid="root-composer">
-        <div className="emw-say-box emw-say-line"><label><span className="sr-only">想要什么方向</span><input data-testid="root-wish" value={wish} placeholder="再长一个方向，说一句想要什么" onChange={(e) => setWish(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) go(); }} /></label>
-          <div><button type="button" className="emw-say-go" data-testid="root-go" aria-label={busy ? '正在长' : '长出来'} disabled={busy || !wish.trim()} onClick={go}>{busy ? <MapSpinner size={15} /> : <ArrowUp size={18} aria-hidden />}</button></div></div>
+        <div className="emw-say-box"><label><span className="sr-only">想要什么方向</span><input data-testid="root-wish" value={wish} placeholder="再长一个方向，说一句想要什么" onChange={(e) => setWish(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) go(); }} /></label>
+          <div>{left > 0 && <button type="button" data-testid="grow-left" disabled={busy} onClick={() => void grow({ kind: 'root' })}><Sprout size={14} aria-hidden />用没人用的 {left} 段</button>}
+            <button type="button" className="emw-say-go" data-testid="root-go" aria-label={busy ? '正在长' : '长出来'} disabled={busy || !wish.trim()} onClick={go}>{busy ? <MapSpinner size={15} /> : <ArrowUp size={18} aria-hidden />}</button></div></div>
       </footer>}
       {adding && <ScopePicker onClose={() => setAdding(false)} />}
     </div>

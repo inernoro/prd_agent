@@ -7,7 +7,7 @@ import {
   addEmergenceMaterials, addEmergenceUpload, cancelEmergenceRun, createEmergenceTree, deleteEmergenceTree, getEmergenceTree, listEmergenceTrees, makeEmergenceWork,
   removeEmergenceMaterial, startEmergenceRun, updateEmergenceNode, updateEmergenceTree, watchEmergenceRun,
 } from '@/services';
-import type { EmergenceRef, EmergenceRun, EmergenceTreeSummary, EmergenceWork, EmergenceWorkKind, StartEmergenceRunInput, UpdateEmergenceNodeInput } from '@/services/contracts/emergence';
+import type { EmergenceNoteKind, EmergenceRef, EmergenceRun, EmergenceTreeSummary, EmergenceWork, EmergenceWorkKind, StartEmergenceRunInput, UpdateEmergenceNodeInput } from '@/services/contracts/emergence';
 import { toast } from '@/lib/toast';
 import { gathered, refKey, toSession, type Session } from './model';
 
@@ -27,8 +27,8 @@ type Workbench = {
   selected?: string;
   /** 正在看的原文 */
   reading?: EmergenceRef;
-  /** 指着哪一段原文，画布据此点亮 */
-  lit?: EmergenceRef;
+  /** 指着一段原文时，用到它的那几条方向。画布据此点亮 */
+  lit?: string[];
   /** 选择台：用户勾掉的段落 */
   setup?: { off: string[] };
   draft: string;
@@ -53,6 +53,10 @@ type Workbench = {
   grow: (input: StartEmergenceRunInput) => Promise<void>;
   stop: () => Promise<void>;
   editNode: (nodeId: string, change: UpdateEmergenceNodeInput) => Promise<void>;
+  /** 记下或去掉一句一直带着的话 */
+  keepNote: (nodeId: string, change: { add: { kind: EmergenceNoteKind; text: string } } | { remove: string }) => Promise<void>;
+  move: (nodeId: string, main: boolean) => Promise<void>;
+  setGoal: (goal: string, from?: { materialId: string; paragraph: number }) => Promise<void>;
   make: (nodeId: string, kind: EmergenceWorkKind) => Promise<EmergenceWork | undefined>;
   remove: (treeId: string) => Promise<void>;
 };
@@ -233,6 +237,24 @@ export const useWorkbench = create<Workbench>((set, get) => {
       set((s) => ({ session: { ...s.session, directions: before.map((d) => d.id === nodeId ? { ...d, ...change } : d) } }));
       const result = await updateEmergenceNode(nodeId, change);
       if (!result.success) { fail(result.error?.message); await refresh(); }
+    },
+    /* 这三样会牵动别的方向（继承、排位、依据），存完整份重取，不在页面上猜 */
+    keepNote: async (nodeId, change) => {
+      const result = await updateEmergenceNode(nodeId, 'add' in change ? { addNote: change.add } : { removeNoteId: change.remove });
+      if (!result.success) fail(result.error?.message);
+      await refresh();
+    },
+    move: async (nodeId, main) => {
+      const result = await updateEmergenceNode(nodeId, { main });
+      if (!result.success) fail(result.error?.message);
+      await refresh();
+    },
+    setGoal: async (goal, from) => {
+      const { session } = get();
+      set({ session: { ...session, title: goal, origin: session.origin && { ...session.origin, title: goal } } });
+      const result = await updateEmergenceTree(session.id, { goal, goalFrom: from });
+      if (!result.success) fail(result.error?.message);
+      await refresh();
     },
     make: async (nodeId, kind) => {
       const result = await makeEmergenceWork(nodeId, kind);

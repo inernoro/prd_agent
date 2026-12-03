@@ -2828,7 +2828,7 @@ function StoreDetailView({ storeId, onBack, onOpenLibrary, onOpenLegacySyncPanel
             const entry = entries.find(item => item.id === entryId);
             return (
               <>
-                {entry?.metadata?.emergenceWorkId && <EntryHandoff key={entry.metadata.emergenceWorkId} workId={entry.metadata.emergenceWorkId} onMoved={(nextStore) => navigate(`/document-store?store=${nextStore}&entry=${entryId}`)} />}
+                {entry?.metadata?.emergenceWorkId && <EntryHandoff key={entry.metadata.emergenceWorkId} workId={entry.metadata.emergenceWorkId} onMoved={(nextStore) => navigate(`/document-store?store=${nextStore}&entry=${entryId}&emergenceWork=${entry.metadata?.emergenceWorkId}`)} />}
                 {canManageTutorialGraph && <TutorialLinkedPages sourceId={entry?.metadata?.sourceId} snapshot={tutorialGraph} onOpenRoute={openGatewayRoute} />}
                 <BacklinksPanel entryId={entryId} onJumpToEntry={(id) => setSelectedEntryId(id)} />
               </>

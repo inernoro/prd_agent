@@ -1,10 +1,10 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { getBezierPath, getViewportForBounds, Handle, MiniMap, Position, ReactFlow, ReactFlowProvider, useReactFlow, useStore, useStoreApi, type Edge, type EdgeProps, type Node, type NodeChange, type NodeProps } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
-import { Compass, Maximize, MessagesSquare, Minus, PencilLine, Plus, TriangleAlert } from 'lucide-react';
+import { ArrowUpRight, Compass, Maximize, MessagesSquare, Minus, PencilLine, Plus, TriangleAlert } from 'lucide-react';
 import { MapSpinner } from '@/components/ui/VideoLoader';
 import type { EmergenceRef, EmergenceRun, EmergenceWork } from '@/services/contracts/emergence';
-import { growingAt, isMain, kidsOf, openPairs, parentsOf, refKey, toneVar, WORK_LABEL, type Direction, type Session } from './model';
+import { growingAt, isMain, kidsOf, openPairs, parentsOf, toneVar, WORK_LABEL, type Direction, type Session } from './model';
 import { growingRun, useSession, useWorkbench } from './store';
 import { Score, StatusChip, useOpenWork, WorkThumb } from './pieces';
 import { NodeBar } from './NodeBar';
@@ -52,7 +52,7 @@ type DirectionData = { direction: Direction; depth: number; tones: string[] };
 /** 方向、组合和设想是同一种卡：状态、依据、价值难度、要先弄清的事、说一句、继续探索 */
 const DirectionNode = memo(function DirectionNode({ data, selected }: NodeProps & { data: DirectionData }) {
   const session = useSession();
-  const busy = useWorkbench(s => s.busy), { grow, patch } = useWorkbench.getState();
+  const busy = useWorkbench(s => s.busy), { grow, patch, move } = useWorkbench.getState();
   const { direction: d, depth, tones } = data;
   const run = growingRun(session), mine = run?.nodeId === d.id;
   const kids = kidsOf(session, d.id).length;
@@ -60,7 +60,7 @@ const DirectionNode = memo(function DirectionNode({ data, selected }: NodeProps 
   if (depth > 0) return <article className="emw-kid" data-planet={planetOf(session, d)} data-selected={selected || undefined}>
     <Dock type="target" side={Position.Left} />
     <h3>{d.title}</h3><p>{d.description}</p>
-    <span className="emw-kid-acts">{explore}</span>
+    <span className="emw-kid-acts">{session.canEdit && <button type="button" className="nodrag" data-testid="kid-promote" aria-label={`升为主方向：${d.title}`} title="升为主方向" onClick={event => { event.stopPropagation(); void move(d.id, true); }}><ArrowUpRight size={15} aria-hidden /></button>}{explore}</span>
     <Dock type="source" side={Position.Bottom} style={spine} />
   </article>;
   return <article className="emw-dir" data-planet={planetOf(session, d)} data-kind={d.kind} data-selected={selected || undefined}>
@@ -71,7 +71,7 @@ const DirectionNode = memo(function DirectionNode({ data, selected }: NodeProps 
     <h3>{d.title}</h3><p>{d.description}</p>
     {d.unknown && <p className="emw-need"><TriangleAlert size={13} aria-hidden /><span><b>{d.kind ? '要先成立' : '要先弄清'}</b>{d.unknown}</span></p>}
     <div className="emw-scores"><Score label="价值" value={d.value} /><Score label="难度" value={d.difficulty} />{d.refs.length > 0 && <span className="emw-dots" title={`${d.refs.length} 段依据`}>{tones.map(t => <i key={t} style={{ background: t }} />)}<em>{d.refs.length} 段</em></span>}</div>
-    {session.canEdit && <footer><button type="button" className="nodrag" data-testid="add-note" onClick={event => { event.stopPropagation(); patch({ selected: d.id }); toComposer('note-text'); }}><PencilLine size={14} aria-hidden />说一句</button>{explore}</footer>}
+    {session.canEdit && <footer><button type="button" className="nodrag" data-testid="add-note" onClick={event => { event.stopPropagation(); patch({ selected: d.id }); toComposer('note-text'); }}><PencilLine size={14} aria-hidden />{d.notes.length ? `带着 ${d.notes.length} 句` : '说一句'}</button>{explore}</footer>}
     <Dock id="l" type="source" side={Position.Left} style={{ top: 104 }} /><Dock id="r" type="source" side={Position.Right} style={{ top: 104 }} />
     <Dock id="c" type="source" side={Position.Bottom} /><Dock id="b" type="source" side={Position.Bottom} style={spine} />
   </article>;
@@ -181,7 +181,7 @@ function MapInner({ session, narrow }: { session: Session; narrow: boolean }) {
   const { nodes, edges } = useMemo(() => {
     const boxes = new Map([...target].map(([id, b]) => [id, glide.get(id) ?? b]));
     /* 正在看某一段原文：没用到它的暗下去，通向它们的线也暗 */
-    const dark = new Set(lit ? session.directions.filter(x => !x.refs.some(r => refKey(r) === refKey(lit))).flatMap(x => [x.id, shelfOf(x.id)]) : []);
+    const dark = new Set(lit ? session.directions.filter(x => !lit.includes(x.id)).flatMap(x => [x.id, shelfOf(x.id)]) : []);
     const base = (id: string) => {
       const box = boxes.get(id) ?? { x: 0, y: 0, w: LANE };
       return { id, position: moved.get(id) ?? { x: box.x, y: box.y }, measured: sizes.get(id), className: dark.has(id) ? 'emw-enter emw-dim' : 'emw-enter', style: { width: box.w } };

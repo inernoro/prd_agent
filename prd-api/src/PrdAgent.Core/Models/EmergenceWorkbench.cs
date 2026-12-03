@@ -21,6 +21,26 @@ public class EmergenceRef
     public string Key => $"{MaterialId}:{Paragraph}";
 }
 
+/// <summary>用户补的一句话。要求和限制留在方向上，往下拆的继承，做成作品时写进交代；创意只用一次，不留下</summary>
+public class EmergenceNote
+{
+    public string Id { get; set; } = Guid.NewGuid().ToString("N");
+    public string Kind { get; set; } = EmergenceNoteKind.Must;
+    public string Text { get; set; } = string.Empty;
+}
+
+public static class EmergenceNoteKind
+{
+    public const string Must = "must";
+    public const string Limit = "limit";
+    public const string Idea = "idea";
+
+    public static bool IsKnown(string? kind) => kind is Must or Limit or Idea;
+    /// <summary>会留在方向上的</summary>
+    public static bool IsKept(string? kind) => kind is Must or Limit;
+    public static string Label(string? kind) => kind switch { Must => "要求", Limit => "限制", Idea => "创意", _ => "补一句" };
+}
+
 /// <summary>
 /// 一次涌现圈定的一份材料。知识库文章只记身份，正文每次重新读、重新核对权限；
 /// 上传的文本没有别的出处，正文存在这里。
@@ -92,6 +112,8 @@ public class EmergenceRun : ITaskAuthorizedRun
     // ── 输入，创建时冻结 ──
     /// <summary>提问原文，或用户说的一句话</summary>
     public string? Prompt { get; set; }
+    /// <summary>这句话是要求、限制还是创意</summary>
+    public string? PromptKind { get; set; }
     /// <summary>往下想的那个节点</summary>
     public string? NodeId { get; set; }
     /// <summary>用户在选择台上留下的原文</summary>
@@ -181,6 +203,8 @@ public class EmergenceWork
     public string Audience { get; set; } = string.Empty;
     /// <summary>还不知道什么。只给下一个智能体看</summary>
     public string? Unknown { get; set; }
+    /// <summary>一直带着的要求和限制，含从上面继承来的。只给下一个智能体看</summary>
+    public List<EmergenceNote> Notes { get; set; } = new();
     /// <summary>可以写进作品的原文</summary>
     public List<EmergenceRef> Refs { get; set; } = new();
     /// <summary>旧方向没有逐段依据，只有一段模型写的说明</summary>

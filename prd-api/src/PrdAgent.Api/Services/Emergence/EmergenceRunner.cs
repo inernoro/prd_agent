@@ -208,7 +208,7 @@ public sealed class EmergenceRunner(
 
     // ── 往下想、再长一个、接起来、放开了想 ──
 
-    private sealed record GrowPlan(string Job, string Ask, string Caller, double Temperature, Action<JsonObject, EmergenceNode> Place);
+    private sealed record GrowPlan(string Job, string Ask, string Caller, double Temperature, Action<JsonObject, EmergenceNode> Place, IReadOnlySet<string>? Only = null);
 
     private async Task<string?> GrowAsync(EmergenceRun run, EmergenceTree tree, EmergenceSources sources, CancellationToken ct)
     {
@@ -217,7 +217,7 @@ public sealed class EmergenceRunner(
         var plan = run.Kind switch
         {
             EmergenceRunKind.Explore => await ExploreAsync(run, nodes),
-            EmergenceRunKind.Root => Root(run, nodes),
+            EmergenceRunKind.Root => Root(run, nodes, sources),
             EmergenceRunKind.Combine => Combine(run, nodes),
             _ => Dream(nodes),
         };
@@ -226,7 +226,7 @@ public sealed class EmergenceRunner(
             count => $"{goal}{plan.Ask}\n已经有的，不要重复：{exists}\n写出 {count} 条。", plan.Caller, plan.Temperature,
             async item =>
             {
-                if (Landed().Count >= run.Expected || EmergenceTreeRules.ReadDirection(item, sources) is not { } node) return;
+                if (Landed().Count >= run.Expected || EmergenceTreeRules.ReadDirection(item, sources, plan.Only) is not { } node) return;
                 plan.Place(item, node);
                 await LandAsync(run, tree, node, nodes);
             }, Landed, ct);
@@ -249,23 +249,26 @@ public sealed class EmergenceRunner(
         }
         var wish = Wish(run);
         return new("你在帮用户把一个方向往下想：它要做成，先得把哪几件具体的事想清楚、做出来。每一条都能单独动手，合起来让这个方向更容易成。",
-            EmergencePrompts.Describe(parent) + (wish == null ? string.Empty : $"我补一句：{wish}\n先照这句话想。\n"),
+            EmergencePrompts.Describe(parent) + Notes(nodes, parent) + (wish == null ? string.Empty : EmergencePrompts.Wish(wish, run.PromptKind)),
             AppCallerRegistry.EmergenceExplorer.Explore.Chat, 0.6,
-            (_, node) => { node.ParentId = parent.Id; node.ParentIds = new List<string> { parent.Id }; node.Wish = wish; });
+            (_, node) => { node.ParentId = parent.Id; node.ParentIds = new List<string> { parent.Id }; node.Wish = wish; node.WishKind = wish == null ? null : run.PromptKind; });
     }
 
-    private static GrowPlan Root(EmergenceRun run, List<EmergenceNode> nodes)
+    private static GrowPlan Root(EmergenceRun run, List<EmergenceNode> nodes, EmergenceSources sources)
     {
         var origin = EmergenceTreeRules.Origin(nodes) ?? throw new EmergenceRunException("这棵树还没有原点，先涌现一次。");
         var wish = Wish(run);
+        // 没说想要什么，就是「用没人用的段落」：新方向的依据只能是那几段
+        var left = wish == null ? sources.UnusedCodes(nodes.SelectMany(x => x.Refs).ToList()) : new List<string>();
+        if (wish == null && left.Count == 0) throw new EmergenceRunException("读到的每一段都已经有方向用了。说一句想要什么，或者放进新材料。");
         return new("你在帮用户从材料里再找一个和现有方向都不一样的入手处。",
-            wish == null ? "从现有方向没照顾到的段落里找。\n" : $"我想要的：{wish}\n",
+            (wish == null ? $"只从这些还没人用过的段落出发，refs 只能写它们：{string.Join("、", left)}\n" : $"我想要的：{wish}\n") + Notes(nodes, origin),
             AppCallerRegistry.EmergenceExplorer.Explore.Chat, 0.6,
             (_, node) =>
             {
                 node.ParentId = origin.Id; node.ParentIds = new List<string> { origin.Id }; node.Wish = wish;
                 node.Face = EmergenceTreeRules.NextFace(nodes);
-            });
+            }, wish == null ? sources.ResolveAll(left).Select(x => x.Key).ToHashSet() : null);
     }
 
     private static GrowPlan Combine(EmergenceRun run, List<EmergenceNode> nodes)
@@ -275,7 +278,7 @@ public sealed class EmergenceRunner(
         var taken = new HashSet<int>();
         return new("你在帮用户把两个方向接成一件新的事：一个的结果正好给另一个用，合起来能做到单独做不到的。不是把两件事并排放。"
                 + "每对只写一条，对象里多写一个 \"pair\"，值是第几对。unknown 写这件事要先成立什么。",
-            string.Join("\n", pairs.Select((x, i) => $"第 {i + 1} 对\n{EmergencePrompts.Describe(x.A, "甲")}{EmergencePrompts.Describe(x.B, "乙")}")),
+            string.Join("\n", pairs.Select((x, i) => $"第 {i + 1} 对\n{EmergencePrompts.Describe(x.A, "甲")}{EmergencePrompts.Describe(x.B, "乙")}{Notes(nodes, x.A, x.B)}")),
             AppCallerRegistry.EmergenceExplorer.Emerge.Chat, 0.6,
             (item, node) =>
             {
@@ -294,7 +297,7 @@ public sealed class EmergenceRunner(
         if (from.Count == 0) throw new EmergenceRunException("先涌现出几个方向，再放开了想。");
         return new("你在帮用户放开了想：先不管现在能不能做到，如果下面这些都成了，再往前走会是什么样。"
                 + "写一个具体的画面，task 写今天就能试的一小步，unknown 写它要先成立什么。",
-            string.Concat(from.Take(6).Select(x => EmergencePrompts.Describe(x))),
+            string.Concat(from.Take(6).Select(x => EmergencePrompts.Describe(x))) + Notes(nodes, from.ToArray()),
             AppCallerRegistry.EmergenceExplorer.Emerge.Chat, 0.9,
             (_, node) =>
             {
@@ -308,6 +311,9 @@ public sealed class EmergenceRunner(
         node.NodeType = type; node.Dimension = dimension;
         if (node.Unknown != null) node.BridgeAssumptions = new List<string> { node.Unknown };
     }
+
+    private static string Notes(IReadOnlyCollection<EmergenceNode> nodes, params EmergenceNode[] from) =>
+        EmergencePrompts.Carried(from.SelectMany(x => EmergenceTreeRules.Carried(nodes, x)).Select(x => x.Note).DistinctBy(x => x.Text).ToList());
 
     private static string? Wish(EmergenceRun run) => string.IsNullOrWhiteSpace(run.Prompt) ? null : run.Prompt.Trim();
 

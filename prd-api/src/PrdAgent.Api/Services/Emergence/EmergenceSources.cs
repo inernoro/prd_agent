@@ -119,6 +119,17 @@ public sealed partial class EmergenceSources
         return paragraph is > 0 && paragraph <= item.ReadCount ? Code(item, paragraph.Value) : null;
     }
 
+    /// <summary>这次读到、但还没被任何方向和目标用过的段落</summary>
+    public List<string> UnusedCodes(IReadOnlyCollection<EmergenceRef> cited) => Items.SelectMany(item =>
+    {
+        var used = UsedParagraphs(item.Source, cited);
+        return Enumerable.Range(1, item.ReadCount).Where(x => !used.Contains(x)).Select(x => Code(item, x));
+    }).ToList();
+
+    /// <summary>一份材料里被引用过的是哪几段，按现在的位置说。原文改掉了、找不到的不算</summary>
+    public static SortedSet<int> UsedParagraphs(LoadedMaterial source, IEnumerable<EmergenceRef> cited) =>
+        new(cited.Where(x => x.MaterialId == source.Material.Id).Select(x => Locate(source.Paragraphs, x)).OfType<int>());
+
     /// <summary>
     /// 回答里的编号换成角标。对不上的编号直接去掉，不留一个点不开的角标。
     /// 同一段在一个回答里只占一个角标。

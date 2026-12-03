@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { EmergenceDetail, EmergenceMaterial, EmergenceNode, EmergenceRef, EmergenceRun } from '@/services/contracts/emergence';
-import { locateParagraph } from '@/components/emergence/Handoff';
-import { gathered, growingAt, openPairs, ORIGIN, toSession, treeMarkdown } from '../model';
+import { locateParagraph } from '@/components/emergence/paragraph';
+import { gathered, growingAt, moveOf, openPairs, ORIGIN, toSession, treeMarkdown, unusedCount, usesAt } from '../model';
 import { layoutTree, type Box } from '../treeLayout';
 
 const ref = (materialId: string, paragraph: number, quote = `${materialId} 的第 ${paragraph} 段`): EmergenceRef => ({ materialId, paragraph, materialTitle: `材料${materialId}`, quote, hash: `${materialId}${paragraph}` });
@@ -10,7 +10,7 @@ const node = (id: string, over: Partial<EmergenceNode> = {}): EmergenceNode => (
   nodeType: 'capability', valueScore: 3, difficultyScore: 2, status: 'idea', tags: [], createdAt: '', ...over,
 });
 const seed = node('seed', { parentId: undefined, nodeType: 'seed', title: '原点' });
-const material = (id: string): EmergenceMaterial => ({ id, kind: 'document', title: `材料${id}`, state: 'ok', paragraphs: 4, readTo: 4 });
+const material = (id: string): EmergenceMaterial => ({ id, kind: 'document', title: `材料${id}`, state: 'ok', paragraphs: 4, readTo: 4, used: [] });
 const detail = (nodes: EmergenceNode[], over: Partial<EmergenceDetail> = {}): EmergenceDetail => ({
   tree: { id: 't', title: '一次涌现', isPublic: false, fedCount: 0, useSystem: false, legacy: false, createdAt: '', updatedAt: '' },
   canEdit: true, materials: [material('a'), material('b')], nodes, messages: [], works: [], ...over,
@@ -73,6 +73,26 @@ describe('攒下的原文和占位', () => {
     const text = treeMarkdown(toSession(detail([seed, node('1', { refs: [ref('a', 2)] }), node('2', { groundingContent: '旧说明' })])));
     expect(text).toContain('依据：《材料a》第 2 段');
     expect(text).toContain('依据（来自方向说明）：旧说明');
+  });
+});
+
+describe('一直带着的话、升降、原文用量', () => {
+  it('自己的和继承来的分开，导出只写自己的', () => {
+    const s = toSession(detail([seed, node('1', { notes: [{ id: 'n', kind: 'limit', text: '不改现有页面' }] }), node('11', { parentId: '1', wish: '做成游戏', wishKind: 'idea' })],
+      { inherited: { 11: [{ id: 'n', kind: 'limit', text: '不改现有页面', fromId: '1', fromTitle: '方向1' }] } }));
+    expect(s.directions[1]).toMatchObject({ notes: [], wishKind: 'idea', inherited: [{ fromId: '1' }] });
+    expect(treeMarkdown(s).split('限制：不改现有页面')).toHaveLength(2);
+  });
+  it('只有往下拆的能升降，下面还有东西时收不回去', () => {
+    const s = toSession(detail([seed, node('1'), node('11', { parentId: '1' }), node('12', { parentId: '1', main: true }), node('13', { parentId: '1', main: true }), node('131', { parentId: '13' })]));
+    expect(s.directions.map((d) => moveOf(s, d))).toEqual([undefined, 'promote', 'demote', undefined, 'promote']);
+    expect(moveOf({ ...s, canEdit: false }, s.directions[1])).toBeUndefined();
+  });
+  it('没人用的只算读到的；原文挪了位置，用量跟着走', () => {
+    expect(unusedCount({ materials: [{ ...material('a'), paragraphs: 9, readTo: 5, used: [1, 2, 8] }] })).toBe(3);
+    const s = toSession(detail([seed, node('1', { refs: [ref('a', 2)] })]));
+    expect(usesAt(s, 'a', 3, ['x', 'y', 'a2']).map((d) => d.id)).toEqual(['1']);
+    expect(usesAt(s, 'a', 2, ['x', 'y', 'a2'])).toEqual([]);
   });
 });
 

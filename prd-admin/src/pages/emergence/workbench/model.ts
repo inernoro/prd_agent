@@ -2,8 +2,9 @@
  * 服务端给的一次涌现，换成画布要用的样子。只换形状，不另存状态。
  * 旧涌现树也走这里：没有的字段按旧数据补出来，依据只有一段文字的照实标明。
  */
+import { locateParagraph } from '@/components/emergence/paragraph';
 import type {
-  EmergenceDetail, EmergenceMaterial, EmergenceNode, EmergenceNodeStatus, EmergenceRef, EmergenceRun, EmergenceWork, EmergenceWorkKind,
+  EmergenceDetail, EmergenceMaterial, EmergenceNode, EmergenceNodeStatus, EmergenceNote, EmergenceNoteKind, EmergenceRef, EmergenceRun, EmergenceWork, EmergenceWorkKind, InheritedNote,
 } from '@/services/contracts/emergence';
 
 export const ORIGIN = 'origin';
@@ -22,6 +23,10 @@ export type Direction = {
   status: EmergenceNodeStatus;
   /** 让它长出来的那句话 */
   wish?: string;
+  wishKind?: EmergenceNoteKind;
+  /** 自己带着的要求和限制，和从上面继承来的 */
+  notes: EmergenceNote[];
+  inherited: InheritedNote[];
   /** 主方向：有自己的一列、自己的行星和完整的卡 */
   main?: boolean;
   face?: number;
@@ -37,6 +42,7 @@ export type Session = Tree & {
 
 export const STATUS_LABEL: Record<EmergenceNodeStatus, string> = { idea: '想法', planned: '计划中', building: '在做', done: '已完成' };
 export const STATUS_ORDER = Object.keys(STATUS_LABEL) as EmergenceNodeStatus[];
+export const NOTE_LABEL: Record<EmergenceNoteKind, string> = { must: '要求', limit: '限制', idea: '创意' };
 export const WORK_LABEL: Record<EmergenceWorkKind, string> = { web: '网页', knowledge: '条目' };
 
 /** 丁香紫（3）留给设想 */
@@ -48,7 +54,7 @@ export function toSession(detail: EmergenceDetail): Session {
   const byId = new Map(rest.map((n) => [n.id, n]));
   const taken = new Set(rest.map((n) => n.face).filter((f): f is number => f != null));
   const nextFace = () => { const face = FACES.find((f) => !taken.has(f)) ?? FACES[taken.size % FACES.length]; taken.add(face); return face; };
-  const directions = rest.map((n) => toDirection(n, byId, nextFace));
+  const directions = rest.map((n) => toDirection(n, byId, nextFace, detail.inherited?.[n.id] ?? []));
   return {
     id: detail.tree.id, title: detail.tree.title, focus: detail.tree.focus ?? '', fed: detail.tree.fedCount,
     system: detail.tree.useSystem, legacy: detail.tree.legacy, canEdit: detail.canEdit,
@@ -58,14 +64,15 @@ export function toSession(detail: EmergenceDetail): Session {
   };
 }
 
-function toDirection(n: EmergenceNode, byId: Map<string, EmergenceNode>, nextFace: () => number): Direction {
+function toDirection(n: EmergenceNode, byId: Map<string, EmergenceNode>, nextFace: () => number, inherited: InheritedNote[]): Direction {
   const parents = [...new Set([...n.parentIds, ...(n.parentId ? [n.parentId] : [])])].filter((id) => byId.has(id) && id !== n.id);
   const base = {
     id: n.id, title: n.title, description: n.description, refs: n.refs ?? [],
     task: n.task || n.techPlan || n.description, audience: n.audience ?? '',
     unknown: n.unknown || [...n.bridgeAssumptions, ...n.missingCapabilities].join('；'),
     ...(n.refs?.length ? {} : { grounding: n.groundingContent }),
-    value: n.valueScore, difficulty: n.difficultyScore, status: n.status, wish: n.wish || undefined,
+    value: n.valueScore, difficulty: n.difficultyScore, status: n.status, wish: n.wish || undefined, wishKind: n.wishKind,
+    notes: n.notes ?? [], inherited,
   };
   if (n.nodeType === 'fantasy' && parents.length) return { ...base, parentId: 'mix', kind: 'dream', parents };
   if (n.nodeType === 'combination' && parents.length > 1) return { ...base, parentId: 'mix', kind: 'combo', parents };
@@ -92,6 +99,9 @@ export function rootIndex(s: Pick<Tree, 'directions'>, id: string, depth = 0): n
   if (index >= 0 || !at || depth > 40) return Math.max(0, index);
   return rootIndex(s, at.kind ? at.parents![0] : at.parentId, depth + 1);
 }
+/** 能不能升降，现在该给哪个按钮。原点下面那一排、组合和设想不动；下面还有往下拆的，收不回去 */
+export const moveOf = (s: Pick<Session, 'directions' | 'canEdit'>, d: Direction): 'promote' | 'demote' | undefined =>
+  !s.canEdit || d.kind || d.parentId === ORIGIN ? undefined : !d.main ? 'promote' : kidsOf(s, d.id).length ? undefined : 'demote';
 /** 还没接起来的相邻方向。和服务端的判断一致 */
 export const openPairs = (s: Pick<Tree, 'directions'>) => {
   const roots = rootsOf(s);
@@ -104,9 +114,9 @@ export const refKey = (r: Pick<EmergenceRef, 'materialId' | 'paragraph'>) => `${
 export const uniqueRefs = (refs: EmergenceRef[]) => [...new Map(refs.map((r) => [refKey(r), r])).values()];
 /** 讨论里引用过的原文，去重，先后就是攒进来的先后。没有权限看的不算攒下 */
 export const gathered = (s: Pick<Session, 'messages'>) => uniqueRefs(s.messages.flatMap((m) => m.role === 'assistant' ? m.refs : [])).filter((r) => r.quote);
-/** 一段原文被哪些方向用了 */
-export const usesOf = (s: Pick<Tree, 'directions'>, ref: EmergenceRef) => s.directions.filter((d) => d.refs.some((r) => refKey(r) === refKey(ref)));
-export const citedRefs = (s: Pick<Session, 'directions' | 'origin'>) => uniqueRefs([...(s.origin?.refs ?? []), ...s.directions.flatMap((d) => d.refs)]);
+/** 一段原文现在被哪些方向用了。原文前面插了段落，也认得出来 */
+export const usesAt = (s: Pick<Tree, 'directions'>, materialId: string, paragraph: number, hashes: string[]) =>
+  s.directions.filter((d) => d.refs.some((r) => r.materialId === materialId && locateParagraph(r, hashes) === paragraph));
 
 /** 材料颜色按圈定的先后给，从选材料一直用到依据的边线 */
 const TONES = ['m0', 'm1', 'm2', 'm3', 'm4'];
@@ -115,6 +125,8 @@ export const toneVar = (s: Pick<Session, 'materials'>, materialId: string) => {
   return index < 0 ? 'var(--text-muted)' : `var(--emw-${TONES[index % TONES.length]})`;
 };
 export const paragraphCount = (s: Pick<Session, 'materials'>) => s.materials.reduce((n, m) => n + m.paragraphs, 0);
+/** 读到了、但目标和方向都没用到的有几段 */
+export const unusedCount = (s: Pick<Session, 'materials'>) => s.materials.reduce((n, m) => n + m.readTo - m.used.filter((p) => p <= m.readTo).length, 0);
 export const halfRead = (s: Pick<Session, 'materials'>) => s.materials.filter((m) => m.state === 'ok' && m.readTo < m.paragraphs);
 
 /** 截断处不留半个英文词和孤零零的标点 */
@@ -127,7 +139,7 @@ export function growingAt(s: Session): Direction | undefined {
   if (!run || run.kind === 'discuss' || run.kind === 'launch' || run.landed >= run.expected) return undefined;
   const draft: Direction = {
     id: `ghost-${run.id}-${run.landed}`, parentId: ORIGIN, title: run.draftTitle ?? '', description: run.draftDescription ?? '',
-    task: '', audience: '', unknown: '', refs: [], value: 0, difficulty: 0, status: 'idea',
+    task: '', audience: '', unknown: '', refs: [], notes: [], inherited: [], value: 0, difficulty: 0, status: 'idea',
   };
   if (run.kind === 'explore') return s.directions.some((d) => d.id === run.nodeId) ? { ...draft, parentId: run.nodeId! } : undefined;
   if (run.kind === 'combine') { const pair = openPairs(s)[0]; return pair && { ...draft, parentId: 'mix', kind: 'combo', parents: pair.map((d) => d.id) }; }
@@ -148,6 +160,7 @@ export function treeMarkdown(s: Session) {
       ...(d.task && d.task !== d.description ? [`${pad}- 做什么：${d.task}`] : []),
       ...(d.audience ? [`${pad}- 给谁看：${d.audience}`] : []),
       ...(d.refs.length ? [`${pad}- 依据：${d.refs.map((r) => `《${r.materialTitle}》第 ${r.paragraph} 段`).join('、')}`] : d.grounding ? [`${pad}- 依据（来自方向说明）：${d.grounding}`] : []),
+      ...d.notes.map((n) => `${pad}- ${NOTE_LABEL[n.kind]}：${n.text}`),
       ...(d.unknown ? [`${pad}- ${d.kind ? '要先成立' : '要先弄清'}：${d.unknown}`] : []),
       ...s.works.filter((w) => w.nodeId === d.id && w.state === 'done').map((w) => `${pad}- 已做成${WORK_LABEL[w.kind]}：${w.title}`),
       ...kidsOf(s, d.id).map((k) => line(k, depth + 1)),

@@ -12,6 +12,7 @@ import type {
   EmergenceWorkKind,
   StartEmergenceRunInput,
   UpdateEmergenceNodeInput,
+  UpdateEmergenceTreeInput,
 } from '@/services/contracts/emergence';
 
 const e = encodeURIComponent;
@@ -25,7 +26,7 @@ export const listEmergenceTreesReal = (page = 1, pageSize = 20) =>
 export const getEmergenceTreeReal = (treeId: string) =>
   apiRequest<EmergenceDetail>(api.emergence.trees.detail(e(treeId)));
 
-export const updateEmergenceTreeReal = (treeId: string, body: { useSystem?: boolean; focus?: string }) =>
+export const updateEmergenceTreeReal = (treeId: string, body: UpdateEmergenceTreeInput) =>
   apiRequest<{ updated: boolean }>(api.emergence.trees.detail(e(treeId)), { method: 'PUT', body });
 
 export const deleteEmergenceTreeReal = (treeId: string) =>

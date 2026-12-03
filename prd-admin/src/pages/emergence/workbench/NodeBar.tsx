@@ -1,9 +1,10 @@
 import { useState } from 'react';
 import { useReactFlow, useStore } from '@xyflow/react';
+import { ArrowUpRight, CornerLeftUp } from 'lucide-react';
 import { MapSpinner } from '@/components/ui/VideoLoader';
 import { toast } from '@/lib/toast';
 import type { EmergenceWorkKind } from '@/services/contracts/emergence';
-import { WORK_LABEL, type Direction } from './model';
+import { moveOf, WORK_LABEL, type Direction } from './model';
 import { OutletArt } from './FlatArt';
 import { DirectionFace } from './Stars';
 import { OUTLETS, useOpenWork, WORK_REGISTRY } from './pieces';
@@ -12,7 +13,8 @@ import { useSession, useWorkbench } from './store';
 /** 一条方向能做成什么。做过的带一个点，再点就是打开它 */
 export function Outlets({ direction: d }: { direction: Direction }) {
   const session = useSession();
-  const make = useWorkbench(s => s.make);
+  const make = useWorkbench(s => s.make), move = useWorkbench(s => s.move);
+  const way = moveOf(session, d), up = session.directions.find(x => x.id === d.parentId);
   const open = useOpenWork();
   const [making, setMaking] = useState<EmergenceWorkKind>();
   const go = async (kind: EmergenceWorkKind) => {
@@ -32,6 +34,9 @@ export function Outlets({ direction: d }: { direction: Direction }) {
       return <button type="button" key={kind} data-testid={`make-${kind}`} data-made={work?.state} disabled={Boolean(making)} title={work ? `打开，${work.stateLabel}` : WORK_REGISTRY[kind].action} onClick={() => void go(kind)}>
         {making === kind ? <MapSpinner size={20} /> : <OutletArt kind={kind} />}{WORK_LABEL[kind]}</button>;
     })}</span>)}
+    {way && up && <span role="group" aria-label="在树上的位置">{way === 'demote'
+      ? <button type="button" data-testid="demote" title={`收回到「${up.title}」下面`} onClick={() => void move(d.id, false)}><CornerLeftUp size={20} aria-hidden />收回</button>
+      : <button type="button" data-testid="promote" title="升为主方向，有自己的一列" onClick={() => void move(d.id, true)}><ArrowUpRight size={20} aria-hidden />升级</button>}</span>}
   </div>;
 }
 
@@ -55,7 +60,7 @@ export function NodeBar({ direction, narrow }: { direction: Direction; narrow: b
     return { l, t: t - face * zoom, r: l + w * zoom, b: t + (n.measured?.height ?? 90) * zoom };
   };
   if (!me?.measured?.height || !width) return null;
-  const own = rect(me), w = BAR_W, others = nodes.filter(n => n !== me).map(rect);
+  const own = rect(me), w = BAR_W + (moveOf(session, direction) ? 58 : 0), others = nodes.filter(n => n !== me).map(rect);
   const keep: Rect[] = [{ l: 0, t: 0, r: 246, b: narrow ? 0 : 150 }, { l: width - 176, t: 0, r: width, b: 44 }];
   const spots = [own.t - BAR_H - 8, own.b + 8].flatMap((t, side) => [own.l - 6, (own.l + own.r - w) / 2, own.r - w + 6].map((x, i) => {
     const l = Math.max(8, Math.min(width - w - 8, x)), box = { l, t, r: l + w, b: t + BAR_H };

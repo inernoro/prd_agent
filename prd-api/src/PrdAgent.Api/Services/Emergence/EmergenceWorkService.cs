@@ -17,7 +17,7 @@ public sealed record EmergenceWorkView(
 /// <summary>接手页一打开就看到的内容</summary>
 public sealed record EmergenceHandoffView(
     EmergenceWorkView Work, string NodeTitle, string? OriginTitle, int Rounds, string Description, string Task, string Audience,
-    string? Unknown, List<EmergenceRef> Refs, string? LegacyGrounding, string Request);
+    string? Unknown, List<EmergenceNote> Notes, List<EmergenceRef> Refs, string? LegacyGrounding, string Request);
 
 public sealed class EmergenceWorkException(string message) : Exception(message);
 
@@ -30,9 +30,11 @@ public sealed class EmergenceWorkService(
     {
         var id = EmergenceHandoff.WorkId(node.Id, kind);
         var work = await db.EmergenceWorks.Find(x => x.Id == id).FirstOrDefaultAsync(CancellationToken.None);
+        var nodes = await db.EmergenceNodes.Find(x => x.TreeId == tree.Id).ToListAsync(CancellationToken.None);
+        var notes = EmergenceTreeRules.Carried(nodes, node).Select(x => x.Note).ToList();
         if (work == null)
         {
-            work = Freeze(new EmergenceWork { Id = id, TreeId = tree.Id, NodeId = node.Id, OwnerId = tree.OwnerId, Kind = kind }, node);
+            work = Freeze(new EmergenceWork { Id = id, TreeId = tree.Id, NodeId = node.Id, OwnerId = tree.OwnerId, Kind = kind }, node, notes);
             try { await db.EmergenceWorks.InsertOneAsync(work, cancellationToken: CancellationToken.None); }
             catch (MongoWriteException ex) when (ex.WriteError?.Category == ServerErrorCategory.DuplicateKey)
             { work = await db.EmergenceWorks.Find(x => x.Id == id).SingleAsync(CancellationToken.None); }
@@ -40,15 +42,16 @@ public sealed class EmergenceWorkService(
         else if (kind == EmergenceWorkKind.Web && (await LatestRunsAsync(new[] { work.Id })).Count == 0)
         {
             // 还没开始做，就用方向上最新的内容；一旦开始，之后改方向不影响它
-            Freeze(work, node);
+            Freeze(work, node, notes);
             await db.EmergenceWorks.ReplaceOneAsync(x => x.Id == id, work, cancellationToken: CancellationToken.None);
         }
-        if (kind == EmergenceWorkKind.Knowledge) await EnsureEntryAsync(tree, work, node);
+        if (kind == EmergenceWorkKind.Knowledge) await EnsureEntryAsync(tree, work, node, notes);
         return work;
     }
 
-    private static EmergenceWork Freeze(EmergenceWork work, EmergenceNode node)
+    private static EmergenceWork Freeze(EmergenceWork work, EmergenceNode node, List<EmergenceNote> notes)
     {
+        work.Notes = notes;
         work.Title = node.Title;
         work.Description = node.Description;
         work.Task = string.IsNullOrWhiteSpace(node.Task) ? node.TechPlan ?? node.Description : node.Task;
@@ -64,7 +67,7 @@ public sealed class EmergenceWorkService(
 
     // ── 知识条目 ──
 
-    private async Task EnsureEntryAsync(EmergenceTree tree, EmergenceWork work, EmergenceNode node)
+    private async Task EnsureEntryAsync(EmergenceTree tree, EmergenceWork work, EmergenceNode node, List<EmergenceNote> notes)
     {
         var entryId = work.EntryId ?? work.Id;
         var existing = await db.DocumentEntries.Find(x => x.Id == entryId).FirstOrDefaultAsync(CancellationToken.None);
@@ -80,7 +83,7 @@ public sealed class EmergenceWorkService(
             // 条目被删过的，重新存一篇新的，不去动回收站里的那篇
             if (await db.DocumentEntriesIncludingTrash.CountDocumentsAsync(x => x.Id == entryId, cancellationToken: CancellationToken.None) > 0)
                 entryId = Guid.NewGuid().ToString("N");
-            Freeze(work, node);
+            Freeze(work, node, notes);
             existing = new DocumentEntry
             {
                 Id = entryId, StoreId = store.Id, Title = work.Title, Summary = EmergencePrompts.Clip(work.Description, 200),
@@ -260,7 +263,7 @@ public sealed class EmergenceWorkService(
         var rounds = tree == null ? 0
             : (int)await db.EmergenceMessages.CountDocumentsAsync(x => x.TreeId == tree.Id && x.Role == EmergenceMessageRole.User, cancellationToken: CancellationToken.None);
         return new((await ViewAsync(new[] { work }))[0], nodes.FirstOrDefault(x => x.Id == work.NodeId)?.Title ?? work.Title,
-            EmergenceTreeRules.Origin(nodes)?.Title, rounds, work.Description, work.Task, work.Audience, work.Unknown,
+            EmergenceTreeRules.Origin(nodes)?.Title, rounds, work.Description, work.Task, work.Audience, work.Unknown, work.Notes,
             tree == null ? EmergenceMaterialService.Redact(work.Refs, new Dictionary<string, LoadedMaterial>()) : await ReadableAsync(tree, readerId, work.Refs),
             work.LegacyGrounding, EmergenceHandoff.Request(work));
     }

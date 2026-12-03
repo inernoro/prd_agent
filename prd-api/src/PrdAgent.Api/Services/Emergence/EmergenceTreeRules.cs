@@ -36,11 +36,41 @@ public static class EmergenceTreeRules
         return roots.Zip(roots.Skip(1)).Where(pair => !joined.Any(x => x.Contains(pair.First.Id) && x.Contains(pair.Second.Id))).ToList();
     }
 
-    /// <summary>模型写的一个方向。没有一条依据是真的，就不算</summary>
-    public static EmergenceNode? ReadDirection(JsonObject item, EmergenceSources sources)
+    public const int MaxNotes = 12;
+
+    public sealed record CarriedNote(EmergenceNote Note, EmergenceNode? From);
+
+    /// <summary>一条方向带着的话：自己的，加上沿着上级继承来的。同一句话只算一次，离自己近的优先</summary>
+    public static List<CarriedNote> Carried(IReadOnlyCollection<EmergenceNode> nodes, EmergenceNode node)
+    {
+        var byId = nodes.ToDictionary(x => x.Id);
+        var said = new HashSet<string>(StringComparer.Ordinal);
+        var seen = new HashSet<string> { node.Id };
+        var result = new List<CarriedNote>();
+        for (var level = new List<EmergenceNode> { node }; level.Count > 0;)
+        {
+            foreach (var at in level)
+                result.AddRange(at.Notes.Where(x => said.Add(x.Text)).Select(x => new CarriedNote(x, at.Id == node.Id ? null : at)));
+            level = level.SelectMany(ParentIdsOf).Distinct().Where(seen.Add).Select(x => byId.GetValueOrDefault(x)).OfType<EmergenceNode>().ToList();
+        }
+        return result;
+    }
+
+    private static IEnumerable<string> ParentIdsOf(EmergenceNode node) =>
+        node.ParentId == null ? node.ParentIds : node.ParentIds.Append(node.ParentId);
+
+    /// <summary>可以手动升降的：往下拆出来的。原点下面那一排本来就是主方向，组合和设想有自己的位置</summary>
+    public static bool CanMove(IReadOnlyCollection<EmergenceNode> nodes, EmergenceNode node) =>
+        node.NodeType == EmergenceNodeType.Capability && Roots(nodes).All(x => x.Id != node.Id);
+
+    public static bool HasKids(IEnumerable<EmergenceNode> nodes, string id) => nodes.Any(x => x.ParentId == id && x.NodeType == EmergenceNodeType.Capability);
+
+    /// <summary>模型写的一个方向。没有一条依据是真的，就不算。only 限定这次只能用哪几段</summary>
+    public static EmergenceNode? ReadDirection(JsonObject item, EmergenceSources sources, IReadOnlySet<string>? only = null)
     {
         var title = Text(item, "title", 40);
         var refs = sources.ResolveAll(Strings(item, "refs"));
+        if (only != null) refs = refs.Where(x => only.Contains(x.Key)).ToList();
         if (title == null || refs.Count == 0 || IsOrigin(item)) return null;
         var description = Text(item, "description", 300) ?? string.Empty;
         return new EmergenceNode

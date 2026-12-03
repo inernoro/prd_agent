@@ -11,6 +11,12 @@ export type EmergenceRef = {
   hash: string;
 };
 
+/** 补的一句话：要求、限制一直带着，创意只用一次 */
+export type EmergenceNoteKind = 'must' | 'limit' | 'idea';
+export type EmergenceNote = { id: string; kind: EmergenceNoteKind; text: string };
+/** 从上面哪一条继承来的 */
+export type InheritedNote = EmergenceNote & { fromId: string; fromTitle: string };
+
 export type EmergenceMaterialKind = 'document' | 'upload' | 'system' | 'seed';
 
 export type EmergenceMaterial = {
@@ -26,6 +32,8 @@ export type EmergenceMaterial = {
   paragraphs: number;
   /** 这次读到第几段。比总数少就是没读完 */
   readTo: number;
+  /** 被目标或方向用到的是哪几段 */
+  used: number[];
 };
 
 /** 打开一份原文：全部段落，和每一段的指纹 */
@@ -70,6 +78,8 @@ export type EmergenceNode = {
   main?: boolean;
   face?: number;
   wish?: string;
+  wishKind?: EmergenceNoteKind;
+  notes?: EmergenceNote[];
   runId?: string;
 };
 
@@ -140,6 +150,7 @@ export type EmergenceHandoff = {
   task: string;
   audience: string;
   unknown?: string;
+  notes: EmergenceNote[];
   refs: EmergenceRef[];
   legacyGrounding?: string;
   /** 预先写好的要求，用户可以改 */
@@ -167,6 +178,8 @@ export type EmergenceDetail = {
   nodes: EmergenceNode[];
   messages: EmergenceMessage[];
   works: EmergenceWork[];
+  /** 每条方向从上面继承来的要求和限制 */
+  inherited?: Record<string, InheritedNote[]>;
   /** 还在跑的那一次 */
   run?: EmergenceRun | null;
 };
@@ -201,11 +214,24 @@ export type UpdateEmergenceNodeInput = {
   task?: string;
   audience?: string;
   status?: EmergenceNodeStatus;
+  /** 升为主方向，或者收回到上一级下面 */
+  main?: boolean;
+  addNote?: { kind: EmergenceNoteKind; text: string };
+  removeNoteId?: string;
+};
+
+export type UpdateEmergenceTreeInput = {
+  useSystem?: boolean;
+  focus?: string;
+  goal?: string;
+  /** 目标取自哪一段原文 */
+  goalFrom?: { materialId: string; paragraph: number };
 };
 
 export type StartEmergenceRunInput = {
   kind: EmergenceRunKind;
   prompt?: string;
+  promptKind?: EmergenceNoteKind;
   nodeId?: string;
   /** 选择台上留下的原文，「材料编号:段号」 */
   picked?: string[];

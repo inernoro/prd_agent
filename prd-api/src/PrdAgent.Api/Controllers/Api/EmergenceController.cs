@@ -114,7 +114,7 @@ public class EmergenceController : ControllerBase
         var covers = trees.ToDictionary(x => x.Id, x => nodes[x.Id].ToList() is var own && EmergenceTreeRules.Origin(own)?.Refs.FirstOrDefault() is { } first
             ? first : EmergenceTreeRules.Roots(nodes[x.Id].ToList()).SelectMany(d => d.Refs).FirstOrDefault());
         var readable = await _materials.ReadableAsync(userId, covers.Values.OfType<EmergenceRef>().Select(x => x.MaterialId).Distinct().ToList(), None);
-        // 还没有方向的，封面写问过的第一句，或者旧种子的第一句
+        // 还没有方向的，封面写上次问的那句，没问过就写旧种子的第一句
         var early = trees.Where(x => EmergenceTreeRules.Roots(nodes[x.Id].ToList()).Count == 0).Select(x => x.Id).ToList();
         var asked = (await _db.EmergenceMessages.Find(x => early.Contains(x.TreeId) && x.Role == EmergenceMessageRole.User).SortBy(x => x.CreatedAt).ToListAsync(None)).ToLookup(x => x.TreeId, x => x.Text);
         var seeds = (await _db.EmergenceTrees.Find(x => early.Contains(x.Id)).Project(x => new { x.Id, x.SeedContent }).ToListAsync(None)).ToDictionary(x => x.Id, x => x.SeedContent);
@@ -128,7 +128,7 @@ public class EmergenceController : ControllerBase
                 {
                     tree.Id, tree.Title, tree.Description, tree.NodeCount, tree.IsPublic, tree.CreatedAt, tree.UpdatedAt,
                     directions = roots.Count,
-                    quote = EmergencePrompts.Clip(cover ?? roots.FirstOrDefault()?.Description ?? asked[tree.Id].FirstOrDefault()
+                    quote = EmergencePrompts.Clip(cover ?? roots.FirstOrDefault()?.Description ?? asked[tree.Id].LastOrDefault()
                         ?? EmergenceSources.Split(seeds.GetValueOrDefault(tree.Id)).FirstOrDefault() ?? string.Empty, 60),
                     works = works[tree.Id].Select(x => x.Kind).Distinct(),
                 };
@@ -159,6 +159,7 @@ public class EmergenceController : ControllerBase
             node.Refs = EmergenceMaterialService.Redact(node.Refs, byId);
             if (node.Refs.Any(x => x.Quote.Length == 0)) { node.GroundingContent = string.Empty; node.GroundingRef = null; }
         }
+        var cited = nodes.SelectMany(x => x.Refs).ToList();
         var messages = own ? await _db.EmergenceMessages.Find(x => x.TreeId == treeId).SortBy(x => x.CreatedAt).ToListAsync(None) : new List<EmergenceMessage>();
         foreach (var message in messages) message.Refs = EmergenceMaterialService.Redact(message.Refs, byId);
         var works = own ? await _works.ViewAsync(await _db.EmergenceWorks.Find(x => x.TreeId == treeId).ToListAsync(None)) : new List<EmergenceWorkView>();
@@ -171,7 +172,10 @@ public class EmergenceController : ControllerBase
                 legacy = tree.SeedSourceType != EmergenceSeedSourceType.Workbench,
             },
             canEdit = own,
-            materials = scope.Select(x => MaterialDto(x, reading)),
+            /* 从上面继承来的要求和限制，只在这里算一次 */
+            inherited = nodes.ToDictionary(x => x.Id, x => EmergenceTreeRules.Carried(nodes, x).Where(c => c.From != null)
+                .Select(c => new { c.Note.Id, c.Note.Kind, c.Note.Text, fromId = c.From!.Id, fromTitle = c.From.NodeType == EmergenceNodeType.Seed ? "目标" : c.From.Title })),
+            materials = scope.Select(x => MaterialDto(x, reading, cited)),
             nodes,
             messages,
             works,
@@ -179,22 +183,44 @@ public class EmergenceController : ControllerBase
         }));
     }
 
-    private static object MaterialDto(LoadedMaterial x, IReadOnlyDictionary<string, int> reading) => new
+    private static object MaterialDto(LoadedMaterial x, IReadOnlyDictionary<string, int> reading, IReadOnlyCollection<EmergenceRef> cited) => new
     {
         x.Material.Id, x.Material.Kind, x.Title, x.StoreId, x.StoreName, x.EntryId,
         x.State, x.Message,
         paragraphs = x.Paragraphs.Count,
         // 一次读不完时，读到第几段要说出来
         readTo = reading.GetValueOrDefault(x.Material.Id),
+        // 被目标或方向用到的是哪几段
+        used = EmergenceSources.UsedParagraphs(x, cited),
     };
 
     [HttpPut("trees/{treeId}")]
     public async Task<IActionResult> UpdateTree(string treeId, [FromBody] UpdateEmergenceTreeRequest request)
     {
-        if (await OwnTreeAsync(treeId) == null) return TreeMissing();
+        var tree = await OwnTreeAsync(treeId);
+        if (tree == null) return TreeMissing();
         var update = Builders<EmergenceTree>.Update.Set(x => x.UpdatedAt, DateTime.UtcNow);
         if (request.UseSystem.HasValue) update = update.Set(x => x.InjectSystemCapabilities, request.UseSystem.Value);
         if (request.Focus != null) update = update.Set(x => x.Focus, EmergencePrompts.Clip(request.Focus.Trim(), 200));
+        if (request.Goal?.Trim() is { Length: > 0 } goal)
+        {
+            goal = EmergencePrompts.Clip(goal.ReplaceLineEndings(" "), 60);
+            update = update.Set(x => x.Title, goal);
+            var origin = await _db.EmergenceNodes.Find(x => x.TreeId == treeId && x.NodeType == EmergenceNodeType.Seed).FirstOrDefaultAsync(None);
+            if (origin != null)
+            {
+                var change = Builders<EmergenceNode>.Update.Set(x => x.Title, goal);
+                // 目标取自某一段原文时，那一段就是目标的依据，不再算没人用
+                if (request.GoalFrom is { } from)
+                {
+                    var source = await _materials.FindAsync(tree, from.MaterialId ?? string.Empty, tree.OwnerId, None);
+                    if (source is not { Readable: true } || from.Paragraph < 1 || from.Paragraph > source.Paragraphs.Count) return Bad("这一段原文现在读不到了，换一段再试");
+                    if (!EmergenceSources.UsedParagraphs(source, origin.Refs).Contains(from.Paragraph))
+                        change = change.Push(x => x.Refs, EmergenceSources.ToRef(source, from.Paragraph));
+                }
+                await _db.EmergenceNodes.UpdateOneAsync(x => x.Id == origin.Id, change, cancellationToken: None);
+            }
+        }
         await _db.EmergenceTrees.UpdateOneAsync(x => x.Id == treeId, update, cancellationToken: None);
         return Ok(ApiResponse<object>.Ok(new { updated = true }));
     }
@@ -368,8 +394,34 @@ public class EmergenceController : ControllerBase
         if (request.PositionX.HasValue) changes.Add(set.Set(n => n.PositionX, request.PositionX.Value));
         if (request.PositionY.HasValue) changes.Add(set.Set(n => n.PositionY, request.PositionY.Value));
         if (request.Tags != null) changes.Add(set.Set(n => n.Tags, request.Tags));
+        var all = request.Main == null && request.AddNote == null ? new List<EmergenceNode>() : await _db.EmergenceNodes.Find(x => x.TreeId == node.TreeId).ToListAsync(None);
+        if (request.Main is { } main && main != node.Main)
+        {
+            if (!EmergenceTreeRules.CanMove(all, node)) return Bad("这一条本来就在自己的位置上，不用升降");
+            if (!main && EmergenceTreeRules.HasKids(all, nodeId)) return Bad("它下面还有往下拆的，收不回去");
+            changes.Add(set.Set(n => n.Main, main));
+            changes.Add(set.Set(n => n.Face, main ? EmergenceTreeRules.NextFace(all) : (int?)null));
+        }
+        if (request.RemoveNoteId != null) changes.Add(set.PullFilter(n => n.Notes, x => x.Id == request.RemoveNoteId));
+        if (request.AddNote is { } add)
+        {
+            if (!EmergenceNoteKind.IsKept(add.Kind) || string.IsNullOrWhiteSpace(add.Text)) return Bad("先写下要一直带着的要求或限制");
+            if (await KeepNoteAsync(all, node, add.Kind!, add.Text) is { } full) return Bad(full);
+        }
         if (changes.Count > 0) await _db.EmergenceNodes.UpdateOneAsync(n => n.Id == nodeId, set.Combine(changes), cancellationToken: None);
-        return Ok(ApiResponse<object>.Ok(new { updated = changes.Count > 0 }));
+        return Ok(ApiResponse<object>.Ok(new { updated = changes.Count > 0 || request.AddNote != null }));
+    }
+
+    /// <summary>把一句要求或限制留在方向上。已经带着的不重复记。返回没记下的原因</summary>
+    private async Task<string?> KeepNoteAsync(List<EmergenceNode> nodes, EmergenceNode node, string kind, string text)
+    {
+        text = EmergencePrompts.Clip(text.ReplaceLineEndings(" ").Trim(), 200);
+        if (EmergenceTreeRules.Carried(nodes, node).Any(x => x.Note.Text == text)) return null;
+        if (node.Notes.Count >= EmergenceTreeRules.MaxNotes) return $"一条方向最多带 {EmergenceTreeRules.MaxNotes} 句，先去掉不用的";
+        var filter = Builders<EmergenceNode>.Filter;
+        await _db.EmergenceNodes.UpdateOneAsync(filter.Eq(x => x.Id, node.Id) & filter.Not(filter.ElemMatch(x => x.Notes, x => x.Text == text)),
+            Builders<EmergenceNode>.Update.Push(x => x.Notes, new EmergenceNote { Kind = kind, Text = text }), cancellationToken: None);
+        return null;
     }
 
     /// <summary>删除一条方向和它往下长的</summary>
@@ -414,6 +466,8 @@ public class EmergenceController : ControllerBase
         if (prompt?.Length > 2000) return Bad("这句话太长了，控制在 2000 字以内");
         if (kind == EmergenceRunKind.Discuss && string.IsNullOrEmpty(prompt)) return Bad("先写下要问的话");
 
+        if (request.PromptKind != null && !EmergenceNoteKind.IsKnown(request.PromptKind)) return Bad("不认识这句话的种类，刷新页面再试");
+
         var nodes = await _db.EmergenceNodes.Find(x => x.TreeId == treeId).SortBy(x => x.CreatedAt).ToListAsync(None);
         var expected = 0;
         switch (kind)
@@ -445,6 +499,7 @@ public class EmergenceController : ControllerBase
         var run = new EmergenceRun
         {
             TreeId = tree.Id, OwnerId = userId, Kind = kind, Prompt = string.IsNullOrEmpty(prompt) ? null : prompt,
+            PromptKind = kind == EmergenceRunKind.Explore && !string.IsNullOrEmpty(prompt) ? request.PromptKind : null,
             NodeId = kind == EmergenceRunKind.Explore ? request.NodeId : null, Picked = picked, Expected = expected,
             EstimateSeconds = await EmergenceRunStore.EstimateSecondsAsync(_db, kind, None),
             TaskPermitId = TaskExecutionContext.Current?.PermitId, DeploymentSlug = DeploymentScope.Current,
@@ -457,6 +512,8 @@ public class EmergenceController : ControllerBase
             { TreeId = tree.Id, OwnerId = userId, Role = EmergenceMessageRole.User, Text = prompt!, RunId = run.Id }, cancellationToken: None);
             await NameAsync(tree.Id, prompt!);
         }
+        // 要求和限制先留在方向上，再去长：这一次和以后往下拆的都带着
+        if (EmergenceNoteKind.IsKept(run.PromptKind)) await KeepNoteAsync(nodes, nodes.First(x => x.Id == run.NodeId), run.PromptKind!, prompt!);
         _signal.Notify();
         return Ok(ApiResponse<object>.Ok(new { run, treeId = tree.Id }));
     }
@@ -647,6 +704,10 @@ public class UpdateEmergenceTreeRequest
 {
     public bool? UseSystem { get; set; }
     public string? Focus { get; set; }
+    /// <summary>改目标。空着不改</summary>
+    public string? Goal { get; set; }
+    /// <summary>目标取自哪一段原文</summary>
+    public EmergenceParagraphRequest? GoalFrom { get; set; }
 }
 
 public class AddEmergenceMaterialsRequest
@@ -660,8 +721,25 @@ public class AddEmergenceUploadRequest
     public string? Text { get; set; }
 }
 
+public class EmergenceParagraphRequest
+{
+    public string? MaterialId { get; set; }
+    public int Paragraph { get; set; }
+}
+
+public class EmergenceNoteRequest
+{
+    /// <summary>must 要求 / limit 限制</summary>
+    public string? Kind { get; set; }
+    public string? Text { get; set; }
+}
+
 public class UpdateEmergenceNodeRequest
 {
+    /// <summary>true 升为主方向，false 收回到上一级下面</summary>
+    public bool? Main { get; set; }
+    public EmergenceNoteRequest? AddNote { get; set; }
+    public string? RemoveNoteId { get; set; }
     public string? Title { get; set; }
     public string? Description { get; set; }
     public string? Task { get; set; }
@@ -678,6 +756,8 @@ public class CreateEmergenceRunRequest
     public string? Kind { get; set; }
     /// <summary>提问，或者补的一句话</summary>
     public string? Prompt { get; set; }
+    /// <summary>往下想时，这句话是 must 要求 / limit 限制 / idea 创意</summary>
+    public string? PromptKind { get; set; }
     public string? NodeId { get; set; }
     /// <summary>选择台上留下的原文，写成「材料编号:段号」</summary>
     public List<string>? Picked { get; set; }
