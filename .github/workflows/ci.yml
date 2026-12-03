@@ -79,6 +79,8 @@ jobs:
               - '.github/workflows/ci.yml'
             admin:
               - 'prd-admin/**'
+              # 小技巧锚点检查同时读取官方教程目录。只改后端选择器也要触发。
+              - 'prd-api/src/PrdAgent.Api/Controllers/Api/DailyTipsController.cs'
               # 用量口径守卫（AdoptionTokenGuardTests / navCoverage 里的 route token 套件）读的是
               # 周报底稿。不登记的话，「只写一份周报、标签写错一个字」的 PR 会整个跳过这道闸——
               # 而那正是它要防的场景（形状 7：守卫自己没接上线）。
@@ -713,6 +715,9 @@ jobs:
 
       - name: Install dependencies
         run: pnpm install
+
+      - name: Daily tips anchor contract
+        run: node scripts/check-daily-tip-anchors.mjs
 
       - name: Type check
         run: pnpm tsc --noEmit

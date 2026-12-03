@@ -1,7 +1,5 @@
 import { useMemo, useState } from 'react';
-import ReactMarkdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
-import remarkBreaks from 'remark-breaks';
+import { Markdown } from '@/components/markdown/Markdown';
 import { ImagePreviewDialog } from '@/components/ui/ImagePreviewDialog';
 import { useDataTheme } from '../hooks/useDataTheme';
 
@@ -76,8 +74,7 @@ export function RichTextMarkdownContent({
           </div>
         )}
         <div className="text-[12px] leading-relaxed text-left">
-          <ReactMarkdown
-            remarkPlugins={[remarkGfm, remarkBreaks]}
+          <Markdown
             components={{
               p: ({ children }) => (
                 <p className="my-1 whitespace-pre-wrap break-words">{children}</p>
@@ -144,7 +141,7 @@ export function RichTextMarkdownContent({
             }}
           >
             {content?.trim() ? content : '（空）'}
-          </ReactMarkdown>
+          </Markdown>
         </div>
       </div>
       <ImagePreviewDialog

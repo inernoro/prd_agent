@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { createElement } from 'react';
-import ReactMarkdown from 'react-markdown';
+import { Markdown } from '@/components/markdown/Markdown';
 import { buildInlineDiffBody, markLine } from '../selectionDiffMarkup';
 import { DOC_REMARK_PLUGINS, DOC_REHYPE_PLUGINS } from '@/components/file-preview/MarkdownViewer';
 
@@ -12,7 +12,7 @@ import { DOC_REMARK_PLUGINS, DOC_REHYPE_PLUGINS } from '@/components/file-previe
  */
 function render(markdown: string): string {
   return renderToStaticMarkup(
-    createElement(ReactMarkdown, {
+    createElement(Markdown, {
       remarkPlugins: DOC_REMARK_PLUGINS,
       rehypePlugins: DOC_REHYPE_PLUGINS,
       children: markdown,
