@@ -42,8 +42,10 @@ export function createDesignWorkspaceRouter(deps: {
     try {
       const selector = planningId(req.params.projectId, 'projectId');
       const projectId = deps.resolveProjectId?.(selector) ?? selector;
-      const actor = await deps.resolveAccess(req, projectId);
-      if (!actor?.permissions.includes('read')) return rejectPlanning(404, 'design_not_found', '没有可访问的设计项目');
+      const access = await deps.resolveAccess(req, projectId);
+      if (!access?.permissions.includes('read')) return rejectPlanning(404, 'design_not_found', '没有可访问的设计项目');
+      const session = req.get('x-cds-design-session');
+      const actor = session ? { ...access, controlSession: session } : access;
       res.locals.designAccess = { actor, projectId };
       next();
     } catch (error) { failure(error, res); }
@@ -57,6 +59,9 @@ export function createDesignWorkspaceRouter(deps: {
 
   router.get(route, authorized, handle(async (req, res, projectId, actor) => {
     const { view, designId: id, version, fromVersion } = req.query;
+    if (view === 'control' && version === undefined && fromVersion === undefined) {
+      return res.json(await deps.service.controls(projectId, actor, id === undefined ? undefined : designId(id, '稿件编号')));
+    }
     if (id === undefined && version === undefined && fromVersion === undefined) {
       if (view === 'inbox') return res.json(await deps.service.feedbackInbox(projectId, actor));
       if (view === 'assignees') return res.json(await deps.service.feedbackAssignees(projectId, actor));

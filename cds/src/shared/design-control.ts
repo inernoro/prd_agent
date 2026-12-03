@@ -1,0 +1,64 @@
+import type { DesignAuthor } from './design-workspace.js';
+
+/** 交出后写的「要对方做什么」；收到时写的「我在做什么、预计多久」。 */
+export type DesignControlEventKind = 'give' | 'accept' | 'finish' | 'reclaim';
+export type DesignControlEvent = { kind: DesignControlEventKind; controlId: string; at: string; by: DesignAuthor; to?: DesignAuthor; body: string };
+export type DesignControl = {
+  /** 每次换手都会换新编号，旧编号从此不能再写。 */
+  id: string;
+  holder: DesignAuthor;
+  from: DesignAuthor;
+  givenAt: string;
+  note: string;
+  feedbackId?: string;
+  accepted?: { at: string; doing: string; expectMinutes: number };
+};
+/** 服务端保存的完整形态；会话摘要不对外返回。 */
+export type DesignControlRecord = DesignControl & { session?: string };
+export type DesignControlHistory = { current?: DesignControlRecord; events: DesignControlEvent[] };
+
+export type DesignControlState = 'idle' | 'waiting' | 'working' | 'stalled';
+export type DesignControlView = {
+  state: DesignControlState;
+  /** 一句能直接显示的话，例如「实现智能体正在做：改记录页。已 20 分钟，预计 2 小时」。 */
+  text: string;
+  control?: DesignControl;
+  /** 最近一次报到或写入；只读请求不算。 */
+  lastActiveAt?: string;
+  /** 等收到太久，或可能停了：这时可以收回改交。 */
+  needsAttention: boolean;
+  events: DesignControlEvent[];
+};
+
+export const designControlLimits = { events: 50, quietMs: 45 * 60_000, agentWaitMs: 4 * 60 * 60_000, personWaitMs: 48 * 60 * 60_000, maxExpectMinutes: 24 * 60 } as const;
+
+export function controlDuration(ms: number): string {
+  const minutes = Math.max(0, Math.floor(ms / 60_000)), hours = Math.floor(minutes / 60), days = Math.floor(hours / 24);
+  if (days) return [`${days} 天`, hours % 24 ? `${hours % 24} 小时` : ''].filter(Boolean).join(' ');
+  return [hours ? `${hours} 小时` : '', minutes % 60 || !hours ? `${minutes % 60} 分钟` : ''].filter(Boolean).join(' ');
+}
+
+/** 状态只由程序算：谁拿着、收到没有、有没有超时、最近有没有动静。 */
+export function designControlView(history: DesignControlHistory | undefined, now: number, activeAt?: string): DesignControlView {
+  const events = history?.events ?? [];
+  const record = history?.current;
+  if (!record) {
+    const last = events.at(-1);
+    return { state: 'idle', events, needsAttention: false,
+      text: !last ? '还没有人交接' : last.kind === 'reclaim' ? `${last.by.label}收回了控制权，还没交给别人` : `${last.by.label}做完了，没有交给下一个人` };
+  }
+  const { session: _session, ...control } = record;
+  if (!control.accepted) {
+    const waited = now - Date.parse(control.givenAt);
+    const limit = control.holder.kind === 'person' ? designControlLimits.personWaitMs : designControlLimits.agentWaitMs;
+    return { state: 'waiting', control, events, needsAttention: waited >= limit, text: `等 ${control.holder.label} 收到。已等 ${controlDuration(waited)}` };
+  }
+  const { at, doing, expectMinutes } = control.accepted;
+  const lastActiveAt = activeAt && activeAt > at ? activeAt : at;
+  const elapsed = now - Date.parse(at), quiet = now - Date.parse(lastActiveAt);
+  const stalled = elapsed > expectMinutes * 60_000 && quiet >= designControlLimits.quietMs;
+  const plan = `预计 ${controlDuration(expectMinutes * 60_000)}`;
+  return { state: stalled ? 'stalled' : 'working', control, lastActiveAt, events, needsAttention: stalled,
+    text: stalled ? `${control.holder.label}可能停了：${doing}。${plan}，已 ${controlDuration(elapsed)}，${controlDuration(quiet)}没有动静`
+      : `${control.holder.label}正在做：${doing}。已 ${controlDuration(elapsed)}，${plan}` };
+}
