@@ -100,9 +100,22 @@ describe('加载场景登记由真实路由约束', () => {
 
   it('根据新菜单的深链选择符合首屏结构的骨架', () => {
     const fallback = (route: string, search?: string, hash?: string) => render(pageSkeletonForPath(route, { search, hash }));
-    expect(fallback('/design')).toContain('dw-card-grid');
-    expect(fallback('/design', '?mode=list')).toContain('dw-list');
-    expect(fallback('/design', '?design=fixture')).toContain('data-design-detail-skeleton');
+    const designLibrary = fallback('/design');
+    expect(designLibrary).toContain('dw-card-grid');
+    expect(designLibrary).toMatch(/aria-label="等你处理"[\s\S]*aria-label="最近更新"[\s\S]*aria-label="文件夹"/);
+    expect(designLibrary).toContain('dw-folder-art');
+    const designList = fallback('/design', '?mode=list');
+    expect(designList).toContain('dw-list');
+    expect(designList).toContain('dw-folder-art');
+    const designSearch = fallback('/design', '?q=导航&mode=list');
+    expect(designSearch).toContain('dw-list');
+    expect(designSearch).not.toContain('aria-label="最近更新"');
+    expect(designSearch).not.toContain('dw-folder-art');
+    const designDraft = fallback('/design', '?design=fixture');
+    expect(designDraft).toContain('data-design-detail-skeleton');
+    expect(designDraft).toContain('dw-draft-loading-canvas');
+    expect(designDraft).toContain('dw-draft-loading-side');
+    expect(fallback('/design', '?design=fixture&side=off')).not.toContain('dw-draft-loading-side');
     expect(fallback('/engineering-planning')).not.toContain('ep-debt-scope');
     expect(fallback('/engineering-planning', '?view=debts')).toContain('ep-debt-scope');
     expect(fallback('/cds-settings', '', '#access-keys')).toContain('data-agent-key-list-skeleton');
