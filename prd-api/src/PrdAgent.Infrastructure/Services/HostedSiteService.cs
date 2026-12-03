@@ -1351,11 +1351,13 @@ public class HostedSiteService : IHostedSiteService
         return AttachDerivedFields(reloaded)!;
     }
 
+    private static bool IsPackageAnnotationCandidate(HostedSite site) =>
+        site.SourceType == "design-agent" && HostedSiteContentShapeRules.Resolve(site) == HostedSiteContentShapes.MultiFile;
+
     public async Task<string?> GetAnnotationReaderAsync(HostedSite site, CancellationToken ct = default)
     {
         // Keep normal ZIPs and declarative-only generated pages on their existing reading path.
-        if (site.SourceType != "design-agent" || HostedSiteContentShapeRules.Resolve(site) != HostedSiteContentShapes.MultiFile)
-            return null;
+        if (!IsPackageAnnotationCandidate(site)) return null;
         var entry = site.Files.SingleOrDefault(file => file.Path == site.EntryFile);
         var rootEntry = _storage.BuildSiteKey(site.Id, "index.html");
         var siteRoot = rootEntry[..(rootEntry.LastIndexOf('/') + 1)];
@@ -3451,6 +3453,7 @@ public class HostedSiteService : IHostedSiteService
                 SiteUrl = s.SiteUrl,
                 EntryFile = s.EntryFile,
                 ContentShape = HostedSiteContentShapeRules.Resolve(s),
+                PackageAnnotationCandidate = IsPackageAnnotationCandidate(s),
                 RequiresPreviewBridge = s.RequiresPreviewBridge,
                 ShowVersionHistory = s.ShowVersionHistory,
                 ZipHomepageAssetPath = s.ZipHomepageAssetPath,

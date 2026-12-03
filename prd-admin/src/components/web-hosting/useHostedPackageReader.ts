@@ -2,10 +2,11 @@ import { useEffect, useState } from 'react';
 import { apiRequest } from '@/services/real/apiClient';
 
 export function useHostedPackageReader(
-  site: { id: string; siteUrl: string; sourceType?: string; contentShape?: string } | null | undefined,
+  site: { id: string; siteUrl: string; sourceType?: string; contentShape?: string; packageAnnotationCandidate?: boolean } | null | undefined,
   share?: { token: string; password?: string },
 ): { url?: string; pending: boolean } {
-  const eligible = site?.sourceType === 'design-agent' && site.contentShape === 'multi-file';
+  const eligible = site?.contentShape === 'multi-file'
+    && (site.packageAnnotationCandidate || site.sourceType === 'design-agent');
   const siteId = eligible ? site.id : undefined;
   const siteUrl = eligible ? site.siteUrl : undefined;
   const token = share?.token, password = share?.password;
