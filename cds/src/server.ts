@@ -63,6 +63,7 @@ import { createEngineeringPlanningRouter, normalizedPlanningPath } from './route
 import { designProjectKeyAuthor, resolveEngineeringPlanningAccess } from './services/engineering-planning-access.js';
 import { createPullRequestMerges } from './services/pull-request-merges.js';
 import { createCommitContainment } from './services/commit-containment.js';
+import { createDesignGitHubAncestry, createDesignPullRequestPaths, createDesignShippingLookup, readDesignProductionRelease } from './services/design-shipping.js';
 import { createAgentActivityMiddleware } from './middleware/agent-activity.js';
 import { MemoryAgentActivityStore, type AgentActivityStore } from './services/agent-activity-store.js';
 import { environmentAuditFacts } from './services/environment-audit.js';
@@ -6082,22 +6083,43 @@ export function createServer(deps: ServerDeps): express.Express {
     const image = origin.exitCode === 0 && computeCdsPrebuiltImageRef(parseGitHubRepoFullName(origin.stdout), sha);
     return image ? image.replace('/cds-dist:', '/cds-design-cover:') : undefined;
   };
-  const siteContains = createCommitContainment(deps.shell, deps.config.repoRoot);
+  const siteContains = new Map<string, ReturnType<typeof createCommitContainment>>();
+  const remoteSiteContains = createDesignGitHubAncestry(deps.stateService, githubAppClient, undefined, deps.serverEventLogStore);
   const pullRequestMerges = createPullRequestMerges({ recorded: (projectId, numbers) => planning.mergedPullRequests(projectId, numbers),
     read: releaseMergeBackReader(deps.stateService, githubAppClient, undefined, deps.serverEventLogStore) });
   designWorkspace = new DesignWorkspaceService(designStore, {
     activity: agentActivity,
-    shipping: async (projectId, numbers, installed) => {
-      const pullRequests = new Map<number, { state: 'open' } | { state: 'merged'; mergedAt: string; included?: boolean }>();
-      for (const [number, row] of await pullRequestMerges(projectId, numbers)) {
-        if (row.state === 'open') { pullRequests.set(number, row); continue; }
-        const included = installed && row.commit ? await siteContains(row.commit, installed.commit, row.mergedAt) : undefined;
-        pullRequests.set(number, { state: 'merged', mergedAt: row.mergedAt, ...(included === undefined ? {} : { included }) });
-      }
-      const update = installed && deps.stateService.getSelfUpdateHistory(20)
-        .find(row => row.status === 'success' && row.toSha && installed.commit.startsWith(row.toSha.toLowerCase()));
-      return { pullRequests, ...(update ? { installedAt: new Date(Date.parse(update.ts) + (update.totalElapsedMs ?? 0)).toISOString() } : {}) };
-    },
+    shipping: createDesignShippingLookup({
+      merges: pullRequestMerges,
+      paths: createDesignPullRequestPaths(deps.stateService, githubAppClient, undefined, deps.serverEventLogStore),
+      cdsAt: sha => {
+        const update = deps.stateService.getSelfUpdateHistory(20)
+          .find(row => row.status === 'success' && row.toSha && sha.startsWith(row.toSha.toLowerCase()));
+        return update ? new Date(Date.parse(update.ts) + (update.totalElapsedMs ?? 0)).toISOString() : undefined;
+      },
+      production: projectId => readDesignProductionRelease(deps.stateService, projectId),
+      applicationRoots: projectId => deps.stateService.getBuildProfiles().filter(profile => profile.projectId === projectId)
+        .flatMap(profile => [profile.workDir, ...(profile.buildScope ?? [])])
+        .map(scope => scope.replace(/^\.\//, '').split('/')[0]).filter(root => /^[a-z0-9][a-z0-9_-]*$/i.test(root)),
+      contains: async (projectId, commit, deployed, mergedAt) => {
+        const cwd = resolveReleaseRepository(projectId) ?? deps.config.repoRoot;
+        const project = deps.stateService.getProject(projectId);
+        const repo = parseGitHubRepoFullName(project?.githubRepoFullName ?? project?.gitRepoUrl);
+        if (repo) {
+          const remote = await deps.shell.exec('git remote get-url origin', { cwd, timeout: 3000 }).catch(() => undefined);
+          if (remote?.exitCode === 0 && parseGitHubRepoFullName(remote.stdout)?.toLowerCase() === repo.toLowerCase()) {
+            let compare = siteContains.get(cwd);
+            if (!compare) {
+              compare = createCommitContainment(deps.shell, cwd);
+              siteContains.set(cwd, compare);
+            }
+            const included = await compare(commit, deployed, mergedAt);
+            if (included !== undefined) return included;
+          }
+        }
+        return remoteSiteContains(projectId, commit, deployed);
+      },
+    }),
     publicBaseUrl,
     acceptanceTasks: acceptanceTaskService,
     approvedPlanFor: (projectId, planId) => planning.approvedDesignRequirement(projectId, planId),
