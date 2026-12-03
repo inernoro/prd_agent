@@ -772,7 +772,9 @@ public sealed partial class DesignArtifactsController
                 .Set(row => row.QuickCreationNarrationError, null).Max(row => row.UpdatedAt, DateTime.UtcNow);
             if (!trial)
                 update = update.Set(row => row.QuickCreationHostedNarrationOverride, true).Unset(row => row.BrowserFilmExport);
-            var updated = await _db.DesignArtifactRuns.FindOneAndUpdateAsync(row => row.Id == run.Id && row.UserId == run.UserId,
+            var filters = Builders<DesignArtifactRun>.Filter;
+            var ownerScope = filters.Eq(row => row.Id, run.Id) & filters.Eq(row => row.UserId, run.UserId);
+            var updated = await _db.DesignArtifactRuns.FindOneAndUpdateAsync(ownerScope,
                 update, new FindOneAndUpdateOptions<DesignArtifactRun> { ReturnDocument = ReturnDocument.After }, CancellationToken.None);
             if (updated == null) return Conflict(ApiResponse<object>.Fail("NARRATION_SAVE_FAILED", "配音没有保存，旧版本仍可播放。"));
             return Ok(ApiResponse<object>.Ok(await ToQuickRunAsync(updated, CancellationToken.None)));
