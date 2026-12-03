@@ -1,8 +1,9 @@
 name: CDS Skill
 
 on:
+  # 功能分支由 pull_request 覆盖，同一提交不跑两遍。
   push:
-    branches: ["**"]
+    branches: [main]
     paths:
       - ".claude/skills/cds/**"
       - ".claude/skills/cds-design/**"
@@ -25,6 +26,12 @@ on:
       - "cds-instances.json"
       - ".github/workflows/cds-skill.yml"
   workflow_dispatch:
+
+# 同一个 PR 又推了新提交时，旧提交那一轮已没人需要，直接取消。
+# 其他触发方式以 run_id 独占分组，互不取消：main 的每个提交都要有自己的结论。
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
 
 permissions:
   contents: read

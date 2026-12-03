@@ -16,6 +16,12 @@ on:
         type: string
         required: false
 
+# 同一个 PR 又推了新提交时，旧提交那一轮已没人需要，直接取消。
+# 其他触发方式以 run_id 独占分组，互不取消：main 的每个提交都要有自己的结论。
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 env:
   DOTNET_VERSION: '8.0.x'
   NODE_VERSION: '20'
@@ -106,7 +112,12 @@ jobs:
               - '.github/workflows/ci.yml'
             cds:
               - 'cds/**'
+              - 'cds-instances.json'
               - '.github/workflows/ci.yml'
+              # 下面两份是 cds/tests 里守卫的被守文件：全量用例只在这个 job 跑，
+              # 不登记的话只改它们的 PR 会整个跳过守卫（形状 7）。
+              - '.github/workflows/cds.yml'
+              - '.github/workflows/cds-external-port-audit.yml'
               - '.github/workflows/cds-prebuilt.yml'
               - '.claude/skills/cds/**'
               - '.claude/skills/cds-design/**'
