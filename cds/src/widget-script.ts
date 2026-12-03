@@ -44,7 +44,7 @@ export function buildWidgetScript(
   const safeSha = String(initialSha || '').replace(/[^a-fA-F0-9]/g, '').slice(0, 40);
   const safeMode = String(initialModeLabel || '').replace(/[^一-龥A-Za-z]/g, '').slice(0, 8);
   const bridgeEnabled = process.env.CDS_BRIDGE_ENABLED === '1';
-  const mobileIdleBadge = '#cds-widget .cds-badge:not(:is(.is-expanded,.is-syncing,.is-sync-success,.is-sync-error))';
+  const mobileIdleBadge = '#cds-widget .cds-badge:not(:is(.cds-badge--compact,.is-expanded,.is-syncing,.is-sync-success,.is-sync-error))';
 
   return `
 <script data-cds-widget>
@@ -89,9 +89,16 @@ export function buildWidgetScript(
     #cds-widget .cds-hosted-note{font-size:10px;color:#86efac;opacity:0.85;white-space:nowrap}
     #cds-widget .cds-hosted-panel-note{margin-top:2px;padding:6px 8px;border-radius:6px;background:rgba(74,222,128,0.08);border:1px solid rgba(74,222,128,0.22);font-size:10px;line-height:1.5;color:#bbf7d0}
     #cds-widget .cds-badge-main{position:relative;z-index:1;display:flex;align-items:center;gap:6px}
-    #cds-widget .cds-badge--compact{padding:0;width:36px;height:36px;border-radius:18px;align-items:center;justify-content:center;cursor:pointer}
-    #cds-widget .cds-badge--compact button{display:flex;align-items:center;justify-content:center;width:36px;height:36px;margin:0;padding:0;border:none;background:transparent;color:#e2e8f0;cursor:pointer}
-    #cds-widget .cds-badge--compact .cds-compact-sha{position:absolute;right:-2px;bottom:-2px;font-size:8px;line-height:1;padding:1px 3px;border-radius:4px;background:rgba(56,139,253,0.9);color:#fff;font-family:ui-monospace,SFMono-Regular,monospace;pointer-events:none}
+    #cds-widget .cds-badge.cds-badge--compact{--cds-ring-edge:#f0fbff;--cds-ring-blue:#8cb9ff;--cds-ring-violet:#b5a6fb;--cds-ring-halo:rgba(100,165,255,0.28);width:44px;height:44px;padding:0;border:0;border-radius:50%;overflow:visible;background:transparent;backdrop-filter:none;box-shadow:none}
+    [data-theme="light"] #cds-widget .cds-badge.cds-badge--compact{--cds-ring-edge:#46629f;--cds-ring-blue:#286cbb;--cds-ring-violet:#6560a9;--cds-ring-halo:rgba(66,109,180,0.20)}
+    #cds-widget .cds-badge--compact .cds-ring-button{position:relative;width:44px;height:44px;border-radius:50%;padding:0;opacity:1}
+    #cds-widget .cds-ring-outline{position:absolute;inset:0;pointer-events:none}
+    #cds-widget .cds-ring-outline::before,#cds-widget .cds-ring-outline::after{content:'';position:absolute;inset:4px;border-radius:50%}
+    #cds-widget .cds-ring-outline::before{background:conic-gradient(from 195deg,var(--cds-ring-blue),var(--cds-ring-edge) 34%,var(--cds-ring-edge) 58%,var(--cds-ring-violet) 82%,var(--cds-ring-blue));mask:radial-gradient(farthest-side,transparent calc(100% - 5px),#000 calc(100% - 4px))}
+    #cds-widget .cds-ring-outline::after{box-shadow:0 0 0 3px color-mix(in srgb,var(--cds-ring-halo) 48%,transparent),0 0 12px var(--cds-ring-halo);transition:box-shadow .18s ease}
+    #cds-widget .cds-ring-button:hover .cds-ring-outline::after{box-shadow:0 0 0 4px var(--cds-ring-halo),0 0 16px var(--cds-ring-halo)}
+    #cds-widget .cds-collapse-ghost{position:fixed;pointer-events:none;transform-origin:bottom left}
+    @media (prefers-reduced-motion:reduce){#cds-widget .cds-ring-outline::after{transition:none}}
     #cds-widget .cds-badge-icon{display:inline-flex;align-items:center;justify-content:center;flex-shrink:0}
     #cds-widget .cds-badge.is-syncing .cds-badge-icon svg{animation:cds-spin .95s linear infinite}
     #cds-widget .cds-branch{max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -123,10 +130,12 @@ export function buildWidgetScript(
     #cds-widget .cds-badge-actions{display:flex;align-items:stretch;width:max-content}
     #cds-widget .cds-badge-actions.has-site-login{--cds-badge-radius:8px;--cds-login-surface:#1c2925;--cds-login-hover:#263a31;--cds-login-border:#3c5348;--cds-login-text:#eef5f1;--cds-login-icon:#a9d8be;border-radius:var(--cds-badge-radius);box-shadow:0 2px 8px rgba(0,0,0,0.25)}
     [data-theme="light"] #cds-widget .cds-badge-actions.has-site-login{--cds-login-surface:#f2f7f4;--cds-login-hover:#e3efe7;--cds-login-border:#b9cfc0;--cds-login-text:#203e2e;--cds-login-icon:#397651}
-    #cds-widget .cds-badge-actions.has-site-login .cds-badge{min-height:36px;justify-content:center;border-radius:var(--cds-badge-radius) 0 0 var(--cds-badge-radius);box-shadow:none;border-right:0}
+    #cds-widget .cds-badge-actions.has-site-login .cds-badge:not(.cds-badge--compact){min-height:36px;justify-content:center;border-radius:var(--cds-badge-radius) 0 0 var(--cds-badge-radius);box-shadow:none;border-right:0}
     #cds-widget .cds-login-button{flex-shrink:0;gap:5px;padding:0 11px;border:1px solid var(--cds-login-border);border-radius:0 var(--cds-badge-radius) var(--cds-badge-radius) 0;background:var(--cds-login-surface);color:var(--cds-login-text);font:600 12px system-ui,sans-serif;white-space:nowrap;opacity:1}
     #cds-widget .cds-login-button:hover{background:var(--cds-login-hover)}
     #cds-widget .cds-login-button svg{width:16px;height:16px;flex-shrink:0;color:var(--cds-login-icon)}
+    #cds-widget .cds-badge-actions.has-site-login.is-compact{align-items:center;gap:8px;box-shadow:none}
+    #cds-widget .is-compact .cds-login-button{min-height:36px;border-radius:var(--cds-badge-radius)}
     #cds-widget .cds-sync-panel{margin-bottom:8px;padding:7px 8px 8px;border-radius:7px;background:rgba(255,255,255,0.03);border:1px solid rgba(148,163,184,0.16)}
     #cds-widget .cds-sync-panel.done{background:rgba(63,185,80,0.06);border-color:rgba(63,185,80,0.26)}
     #cds-widget .cds-sync-panel.error{background:rgba(248,81,73,0.06);border-color:rgba(248,81,73,0.26)}
@@ -162,6 +171,7 @@ export function buildWidgetScript(
       #cds-widget{width:max-content;max-width:calc(100vw - 24px)}
       #cds-widget .cds-badge{max-width:calc(100vw - 24px);padding:4px 6px}
       #cds-widget .cds-badge-actions.has-site-login{--cds-badge-radius:12px}
+      #cds-widget .is-compact .cds-login-button{min-height:44px}
       ${mobileIdleBadge}{width:44px;height:44px;min-width:44px;max-width:44px;padding:0;border-radius:12px}
       ${mobileIdleBadge} .cds-badge-main{width:100%;height:100%;justify-content:center;gap:0}
       ${mobileIdleBadge} .cds-badge-main>:not(button[data-action="toggle"]){display:none}
@@ -227,7 +237,7 @@ export function buildWidgetScript(
   var siteSignInEnabled=false;
   var siteSignInCheck=0;
   // 手机上整条徽章压在业务内容上（2026-09-14 稳定冒烟：移动首页底部被分支状态条遮挡）。
-  // 窄屏进入 4 秒后收成 36px 的圆形小钮，只在用户点它时展开；桌面端不受影响。
+  // 窄屏闲置后自动收起，桌面端由用户主动收起。
   var compact=false;
   var compactTimer=null;
   var deploying=false;
@@ -597,6 +607,8 @@ export function buildWidgetScript(
   var root=document.createElement('div');
   root.id='cds-widget';
   root.setAttribute('data-cds-widget-root','');
+  var widgetContent=document.createElement('div');
+  root.appendChild(widgetContent);
   document.body.appendChild(root);
 
   // ── Drag support ──
@@ -615,12 +627,13 @@ export function buildWidgetScript(
   }
   function scheduleMobileCompact(delayMs){
     if(compactTimer){clearTimeout(compactTimer);compactTimer=null;}
-    if(!isMobileViewport()||expanded)return;
+    if(!isMobileViewport()||expanded||compact)return;
     compactTimer=setTimeout(function(){
       compactTimer=null;
-      if(!isMobileViewport()||expanded)return;
+      if(!isMobileViewport()||expanded||compact)return;
+      if(root.contains(document.activeElement)){scheduleMobileCompact(delayMs);return;}
       compact=true;
-      render();
+      renderCollapsed();
     },delayMs);
   }
 
@@ -808,14 +821,42 @@ export function buildWidgetScript(
   document.addEventListener('mouseup',function(){dragState=null;scheduleWidgetAvoidance();});
   window.addEventListener('resize',function(){
     if(panelOrigin&&!widgetWasDragged)panelOrigin={x:defaultWidgetLeft(),y:defaultWidgetBottom()};
-    if(!isMobileViewport()&&compact){compact=false;render();}
-    else if(isMobileViewport()&&!compact&&!compactTimer)scheduleMobileCompact(4000);
+    if(isMobileViewport()&&!compact&&!compactTimer)scheduleMobileCompact(4000);
     if(widgetWasDragged){
       setWidgetPosition(pos.x,pos.y);
       return;
     }
     setWidgetPosition(defaultWidgetLeft(),defaultWidgetBottom());
   });
+
+  function renderCollapsed(){
+    var restoreFocus=widgetContent.contains(document.activeElement);
+    var animate=!syncState.visible&&typeof widgetContent.animate==='function'
+      &&!window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    var before=animate&&widgetContent.getBoundingClientRect();
+    var ghost=before&&before.width>0?widgetContent.cloneNode(true):null;
+    render();
+    var ring=widgetContent.querySelector('.cds-ring-button');
+    if(restoreFocus)(ring||widgetContent.querySelector('[data-action="toggle"]'))?.focus({preventScroll:true});
+    if(!ghost||!ring)return;
+
+    // Keep the outgoing panel inert and out of layout while it contracts into the real ring.
+    ghost.className='cds-collapse-ghost';
+    ghost.inert=true;
+    ghost.setAttribute('aria-hidden','true');
+    ghost.querySelectorAll('[id]').forEach(function(el){el.removeAttribute('id');});
+    Object.assign(ghost.style,{left:before.left+'px',top:before.top+'px',width:before.width+'px',height:before.height+'px'});
+    root.appendChild(ghost);
+    var after=ring.getBoundingClientRect();
+    var intoRing='translate('+(after.left-before.left)+'px,'+(after.bottom-before.bottom)+'px) scale('+(after.width/before.width)+','+(after.height/before.height)+')';
+    var shrink=ghost.animate([
+      {transform:'none',opacity:1},
+      {transform:intoRing,opacity:0}
+    ],{duration:260,easing:'cubic-bezier(.3,.72,.32,1)'});
+    shrink.onfinish=function(){ghost.remove();};
+    ring.firstElementChild.animate([{transform:'scale(.76)',opacity:0},{transform:'scale(1)',opacity:1}],
+      {duration:205,delay:55,fill:'backwards',easing:'cubic-bezier(.2,.75,.3,1)'});
+  }
 
   // ── Render ──
   function render(){
@@ -831,12 +872,10 @@ export function buildWidgetScript(
     if(connectionLabel&&!compactNow)h+='<div role="status" style="color:#f0883e;font-size:11px;padding:3px 0">'+connectionLabel+'，当前信息可能过期</div>';
 
     if(compactNow){
-      // 紧凑态：一颗 36px 圆钮 + 角标短 sha，不再有整行分支名、模式 chip 和两颗按钮。
-      h+='<div class="'+badgeActionsClass+'"><div class="cds-badge cds-badge--compact" onmousedown="return false">';
-      h+='<button data-action="expand-compact" aria-label="显示分支信息 '+BRANCH_NAME+'" title="'+BRANCH_NAME+(commitSha?' @ '+shortSha(commitSha):'')+'">'+ICON_BRANCH+'</button>';
-      if(commitSha)h+='<span class="cds-compact-sha">'+shortSha(commitSha).slice(0,4)+'</span>';
+      h+='<div class="'+badgeActionsClass+' is-compact"><div class="cds-badge cds-badge--compact">';
+      h+='<button class="cds-ring-button" type="button" data-action="expand-compact" aria-label="展开 CDS 操纵面板" aria-expanded="false" aria-controls="cds-widget-panel" title="'+BRANCH_NAME+(commitSha?' @ '+shortSha(commitSha):'')+'"><span class="cds-ring-outline" aria-hidden="true"></span></button>';
       h+='</div>'+loginButton+'</div>';
-      root.innerHTML=h;
+      widgetContent.innerHTML=h;
       root.style.left=pos.x+'px';
       root.style.bottom=pos.y+'px';
       scheduleWidgetAvoidance();
@@ -992,7 +1031,7 @@ export function buildWidgetScript(
     if(syncState.visible)h+='<span class="cds-sync-rail"><span style="width:'+Math.max(0,Math.min(100,Math.round(syncState.progress)))+'%"></span></span>';
     h+='</div>'+loginButton+'</div>';
 
-    root.innerHTML=h;
+    widgetContent.innerHTML=h;
     setWidgetPosition(pos.x,pos.y);
 
     // Attach drag to badge bar
@@ -1077,20 +1116,20 @@ export function buildWidgetScript(
       if(window.visualViewport){window.visualViewport.removeEventListener('resize',refreshVisualViewport);window.visualViewport.removeEventListener('scroll',refreshVisualViewport);}
       root.remove();return;
     }
-    // 两侧各加了一个独立动作，语义不冲突，都保留。
-    // close-panel 是本分支的面板关闭钮；收起之后照 main 的新约定安排手机端重新收成徽章，
-    // 否则同样是「收起」，走 toggle 会收、走关闭钮不会收，两条路各行其是。
-    if(action==='close-panel'){
-      setPanelExpanded(false);
-      render();
-      scheduleMobileCompact(8000);
-      return;
-    }
-    if(action==='expand-compact'){
-      compact=false;
-      render();
-      // 看完 8 秒自动收回去，手机上不留整条徽章。
-      scheduleMobileCompact(8000);
+    if(action==='close-panel'||action==='toggle'||action==='expand-compact'){
+      root.querySelector('.cds-collapse-ghost')?.remove();
+      if(action==='close-panel'||expanded){
+        setPanelExpanded(false);
+        compact=true;
+        renderCollapsed();
+      }else{
+        var restoreFocus=widgetContent.contains(document.activeElement);
+        compact=false;
+        setPanelExpanded(true);
+        render();
+        if(restoreFocus)widgetContent.querySelector('[data-action="close-panel"]')?.focus({preventScroll:true});
+        fetchBranchInfo();
+      }
       return;
     }
     if(action==='close-log'){logProfileId=null;logContent='';render();return;}
@@ -1101,13 +1140,6 @@ export function buildWidgetScript(
       logModalContent=logContent;
       logModalOpen=true;
       renderLogModal();
-      return;
-    }
-    if(action==='toggle'){
-      setPanelExpanded(!expanded);
-      if(expanded)fetchBranchInfo();
-      render();
-      if(!expanded)scheduleMobileCompact(8000);
       return;
     }
     var logPid=btn.getAttribute('data-log-profile');

@@ -107,7 +107,7 @@ async function geometry(page: Page) {
     }).map(el => `${el.tagName.toLowerCase()}#${el.id}`);
     const button = root.querySelector('button')!.getBoundingClientRect();
     const hit = document.elementFromPoint(button.x + button.width / 2, button.y + button.height / 2);
-    const targets = [...root.querySelectorAll('button')].map(el => el.getBoundingClientRect()).filter(r => r.width > 0 && r.height > 0);
+    const targets = [...root.querySelectorAll('button:not(.cds-collapse-ghost *)')].map(el => el.getBoundingClientRect()).filter(r => r.width > 0 && r.height > 0);
     return { x: rect.x, y: rect.y, width: rect.width, height: rect.height, overlap: hits.length > 0, hits, placement: root.dataset.cdsPlacement,
       inside: rect.left >= 0 && rect.top >= 0 && rect.right <= innerWidth && rect.bottom <= innerHeight,
       safe: rect.left >= 12 && rect.top >= 12 && rect.right <= innerWidth - 12 && rect.bottom <= innerHeight - 12,
@@ -137,6 +137,53 @@ async function check(name: string, run: (page: Page) => Promise<void>, hosted = 
 }
 
 try {
+  for (const width of [390, 1440]) await check(`hollow-ring-collapse-${width}`, async page => {
+    await page.locator('button[data-action="toggle"]').click();
+    const panel = page.getByRole('region', { name: 'CDS 操纵面板' });
+    assert.equal(await panel.isVisible(), true);
+    const close = page.locator(`button[data-action="${width === 390 ? 'close-panel' : 'toggle'}"]`);
+    const motion = await close.evaluate((button: HTMLButtonElement) => {
+      button.click();
+      const ghost = document.querySelector<HTMLElement>('.cds-collapse-ghost');
+      const target = document.querySelector('.cds-ring-outline');
+      return {
+        inert: ghost?.inert,
+        shrinkFrames: (ghost?.getAnimations()[0]?.effect as KeyframeEffect | undefined)?.getKeyframes().length,
+        ringAnimations: target?.getAnimations().length,
+      };
+    });
+    assert.deepEqual(motion, { inert: true, shrinkFrames: 2, ringAnimations: 1 });
+    await page.locator('.cds-collapse-ghost').waitFor({ state: 'detached' });
+    assert.equal(await panel.count(), 0);
+    const ring = page.getByRole('button', { name: '展开 CDS 操纵面板' });
+    const appearance = await ring.evaluate(button => {
+      const rect = button.getBoundingClientRect();
+      return {
+        width: rect.width, height: rect.height,
+        fill: getComputedStyle(button).backgroundColor,
+        outerFill: getComputedStyle(button.parentElement!).backgroundColor,
+        outlineMask: getComputedStyle(button.querySelector('.cds-ring-outline')!, '::before').maskImage,
+      };
+    });
+    assert.equal(appearance.width, 44);
+    assert.equal(appearance.height, 44);
+    assert.equal(appearance.fill, 'rgba(0, 0, 0, 0)');
+    assert.equal(appearance.outerFill, 'rgba(0, 0, 0, 0)');
+    assert.match(appearance.outlineMask, /radial-gradient.*(?:transparent|rgba\(0, 0, 0, 0\))/);
+    await page.screenshot({ path: path.join(output, `hollow-ring-${width}.png`) });
+    await ring.press('Enter');
+    assert.equal(await panel.isVisible(), true);
+  }, false, width, [], 4);
+  await check('reduced-motion-ring', async page => {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.locator('button[data-action="toggle"]').click();
+    await page.locator('button[data-action="close-panel"]').click();
+    const ring = page.getByRole('button', { name: '展开 CDS 操纵面板' });
+    assert.equal(await page.locator('.cds-collapse-ghost').count(), 0);
+    assert.equal(await ring.evaluate(button => button.getAnimations({ subtree: true }).length), 0);
+    await ring.click();
+    assert.equal(await page.getByRole('region', { name: 'CDS 操纵面板' }).isVisible(), true);
+  });
   for (const semantic of ['status', 'alert', 'live']) await check(`dynamic-${semantic}`, async page => {
     await addFloat(page, semantic);
     const placed = await geometry(page);
