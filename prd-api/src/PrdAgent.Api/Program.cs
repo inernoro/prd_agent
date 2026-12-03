@@ -478,8 +478,12 @@ builder.Services.AddHostedService<PrdAgent.Api.Services.MongoIndexAdvisoryStartu
 builder.Services.AddHostedService<PrdAgent.Api.Services.EscalationNotificationCleanupService>();
 
 // 涌现探索器
-builder.Services.AddSingleton<PrdAgent.Api.Services.SystemCapabilityScanner>();
-builder.Services.AddScoped<PrdAgent.Api.Services.EmergenceService>();
+builder.Services.AddScoped<PrdAgent.Api.Services.IKnowledgeEntryReader, PrdAgent.Api.Services.DesignKnowledgeSnapshotResolver>();
+builder.Services.AddScoped<PrdAgent.Api.Services.Emergence.EmergenceMaterialService>();
+builder.Services.AddScoped<PrdAgent.Api.Services.Emergence.EmergenceRunner>();
+builder.Services.AddScoped<PrdAgent.Api.Services.Emergence.EmergenceWorkService>();
+builder.Services.AddSingleton<PrdAgent.Api.Services.Emergence.EmergenceRunSignal>();
+builder.Services.AddHostedService<PrdAgent.Api.Services.Emergence.EmergenceRunWorker>();
 builder.Services.AddScoped<PrdAgent.Api.Services.PmAgentService>();
 builder.Services.AddScoped<PrdAgent.Api.Services.MarketingConsultService>();
 

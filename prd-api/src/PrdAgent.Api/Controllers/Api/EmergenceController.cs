@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Mvc;
 using MongoDB.Driver;
 using PrdAgent.Api.Extensions;
 using PrdAgent.Api.Services;
+using PrdAgent.Api.Services.Emergence;
 using PrdAgent.Core.Models;
 using PrdAgent.Core.Security;
 using PrdAgent.Infrastructure.Database;
@@ -11,7 +12,7 @@ using PrdAgent.Infrastructure.Database;
 namespace PrdAgent.Api.Controllers.Api;
 
 /// <summary>
-/// 涌现探索器 — 可视化功能涌现与创意探索
+/// 涌现探索 — 圈定材料、边问边攒原文、涌现出方向，再把方向交给别的智能体
 /// </summary>
 [ApiController]
 [Route("api/emergence")]
@@ -19,132 +20,190 @@ namespace PrdAgent.Api.Controllers.Api;
 [AdminController("emergence-agent", AdminPermissionCatalog.EmergenceAgentUse)]
 public class EmergenceController : ControllerBase
 {
+    private const int MaxUploadCharacters = 400_000;
+    private static readonly JsonSerializerOptions SseJson = new(JsonSerializerDefaults.Web);
+
     private readonly MongoDbContext _db;
-    private readonly EmergenceService _emergenceService;
+    private readonly EmergenceMaterialService _materials;
+    private readonly EmergenceWorkService _works;
+    private readonly EmergenceRunSignal _signal;
+    private readonly IKnowledgeEntryReader _knowledge;
     private readonly ILogger<EmergenceController> _logger;
 
-    public EmergenceController(
-        MongoDbContext db,
-        EmergenceService emergenceService,
-        ILogger<EmergenceController> logger)
+    public EmergenceController(MongoDbContext db, EmergenceMaterialService materials, EmergenceWorkService works,
+        EmergenceRunSignal signal, IKnowledgeEntryReader knowledge, ILogger<EmergenceController> logger)
     {
         _db = db;
-        _emergenceService = emergenceService;
+        _materials = materials;
+        _works = works;
+        _signal = signal;
+        _knowledge = knowledge;
         _logger = logger;
     }
 
     private string GetUserId() => this.GetRequiredUserId();
+    private static CancellationToken None => CancellationToken.None;
+
+    private Task<EmergenceTree?> OwnTreeAsync(string treeId)
+    {
+        var userId = GetUserId();
+        return _db.EmergenceTrees.Find(x => x.Id == treeId && x.OwnerId == userId).FirstOrDefaultAsync(None)!;
+    }
+
+    private NotFoundObjectResult TreeMissing() => NotFound(ApiResponse<object>.Fail(ErrorCodes.NOT_FOUND, "这次涌现不存在，或者你没有权限打开"));
+    private BadRequestObjectResult Bad(string message) => BadRequest(ApiResponse<object>.Fail(ErrorCodes.INVALID_FORMAT, message));
 
     // ─────────────────────────────────────────────
-    // 涌现树 CRUD
+    // 一次涌现
     // ─────────────────────────────────────────────
 
-    /// <summary>创建涌现树（从种子内容出发）</summary>
+    /// <summary>
+    /// 新开一次涌现。带种子全文的（旧入口、从任务建议拿来的）当场建好原点；
+    /// 不带的先圈材料、提问，等用户点涌现。
+    /// </summary>
     [HttpPost("trees")]
     public async Task<IActionResult> CreateTree([FromBody] CreateEmergenceTreeRequest request)
     {
-        if (string.IsNullOrWhiteSpace(request.SeedContent))
-            return BadRequest(ApiResponse<object>.Fail(ErrorCodes.INVALID_FORMAT, "种子内容不能为空"));
-
         var userId = GetUserId();
-
+        var seed = request.SeedContent?.Trim() ?? string.Empty;
+        var title = request.Title?.Trim();
         var tree = new EmergenceTree
         {
-            Title = request.Title?.Trim() ?? request.SeedContent.Trim()[..Math.Min(50, request.SeedContent.Trim().Length)],
+            Title = !string.IsNullOrEmpty(title) ? EmergencePrompts.Clip(title, 60) : EmergencePrompts.Clip(seed, 50),
             Description = request.Description?.Trim(),
-            SeedContent = request.SeedContent.Trim(),
-            SeedSourceType = request.SeedSourceType ?? EmergenceSeedSourceType.Text,
+            SeedContent = seed,
+            SeedSourceType = seed.Length > 0 ? request.SeedSourceType ?? EmergenceSeedSourceType.Text : EmergenceSeedSourceType.Workbench,
             SeedSourceId = request.SeedSourceId,
             OwnerId = userId,
             InjectSystemCapabilities = request.InjectSystemCapabilities,
-            NodeCount = 1,
-            MaxDepth = 0,
+            NodeCount = seed.Length > 0 ? 1 : 0,
         };
-
-        await _db.EmergenceTrees.InsertOneAsync(tree);
-
-        // 创建种子节点
-        var seedNode = new EmergenceNode
+        await _db.EmergenceTrees.InsertOneAsync(tree, cancellationToken: None);
+        EmergenceNode? seedNode = null;
+        if (seed.Length > 0)
         {
-            TreeId = tree.Id,
-            Title = tree.Title,
-            Description = request.SeedContent.Trim(),
-            GroundingContent = request.SeedContent.Trim(),
-            GroundingType = request.SeedSourceType == EmergenceSeedSourceType.Document
-                ? EmergenceGroundingType.Document
-                : EmergenceGroundingType.UserInput,
-            GroundingRef = request.SeedSourceId,
-            Dimension = 1,
-            NodeType = EmergenceNodeType.Seed,
-            ValueScore = 5,
-            DifficultyScore = 1,
-            Status = EmergenceNodeStatus.Done,
-        };
-
-        await _db.EmergenceNodes.InsertOneAsync(seedNode);
-
-        _logger.LogInformation("[emergence] Tree created: {TreeId} '{Title}' by {UserId}",
-            tree.Id, tree.Title, userId);
-
+            seedNode = new EmergenceNode
+            {
+                TreeId = tree.Id, Title = tree.Title, Description = seed, GroundingContent = seed,
+                GroundingType = request.SeedSourceType == EmergenceSeedSourceType.Document ? EmergenceGroundingType.Document : EmergenceGroundingType.UserInput,
+                GroundingRef = request.SeedSourceId, NodeType = EmergenceNodeType.Seed,
+                ValueScore = 5, DifficultyScore = 1, Status = EmergenceNodeStatus.Done,
+            };
+            await _db.EmergenceNodes.InsertOneAsync(seedNode, cancellationToken: None);
+        }
+        _logger.LogInformation("[emergence] tree created {TreeId} by {UserId}", tree.Id, userId);
         return Ok(ApiResponse<object>.Ok(new { tree, seedNode }));
     }
 
-    /// <summary>获取涌现树列表</summary>
+    /// <summary>最近的涌现：封面要用的都在这里，不用逐棵再查</summary>
     [HttpGet("trees")]
     public async Task<IActionResult> ListTrees([FromQuery] int page = 1, [FromQuery] int pageSize = 20)
     {
         var userId = GetUserId();
         pageSize = Math.Clamp(pageSize, 1, 100);
         page = Math.Max(1, page);
-
-        var filter = Builders<EmergenceTree>.Filter.Eq(t => t.OwnerId, userId);
+        // 只开了头、什么都没留下的不算一次涌现
+        var filter = Builders<EmergenceTree>.Filter.Eq(x => x.OwnerId, userId) & Builders<EmergenceTree>.Filter.Ne(x => x.Title, string.Empty);
         var total = await _db.EmergenceTrees.CountDocumentsAsync(filter);
-        var items = await _db.EmergenceTrees.Find(filter)
-            .SortByDescending(t => t.UpdatedAt)
-            .Skip((page - 1) * pageSize)
-            .Limit(pageSize)
-            .ToListAsync();
-
-        return Ok(ApiResponse<object>.Ok(new { items, total, page, pageSize }));
+        var trees = await _db.EmergenceTrees.Find(filter).SortByDescending(x => x.UpdatedAt).Skip((page - 1) * pageSize).Limit(pageSize)
+            .Project<EmergenceTree>(Builders<EmergenceTree>.Projection.Exclude(x => x.SeedContent)).ToListAsync(None);
+        var ids = trees.Select(x => x.Id).ToList();
+        var nodes = (await _db.EmergenceNodes.Find(Builders<EmergenceNode>.Filter.In(x => x.TreeId, ids)).SortBy(x => x.CreatedAt).ToListAsync(None)).ToLookup(x => x.TreeId);
+        var works = (await _db.EmergenceWorks.Find(Builders<EmergenceWork>.Filter.In(x => x.TreeId, ids)).ToListAsync(None)).ToLookup(x => x.TreeId);
+        return Ok(ApiResponse<object>.Ok(new
+        {
+            items = trees.Select(tree =>
+            {
+                var own = nodes[tree.Id].ToList();
+                var roots = EmergenceTreeRules.Roots(own);
+                var origin = EmergenceTreeRules.Origin(own);
+                return new
+                {
+                    tree.Id, tree.Title, tree.Description, tree.NodeCount, tree.IsPublic, tree.CreatedAt, tree.UpdatedAt,
+                    directions = roots.Count,
+                    quote = EmergencePrompts.Clip(origin?.Refs.FirstOrDefault()?.Quote ?? roots.FirstOrDefault()?.Refs.FirstOrDefault()?.Quote ?? roots.FirstOrDefault()?.Description ?? string.Empty, 60),
+                    works = works[tree.Id].Select(x => x.Kind).Distinct(),
+                };
+            }),
+            total, page, pageSize,
+        }));
     }
 
-    /// <summary>获取涌现树详情（含所有节点）</summary>
+    /// <summary>
+    /// 一次涌现的全部。材料按读的人此刻的权限重新核对，看不到的材料，引用它的原文也不返回。
+    /// 公开的树别人能看方向，看不到讨论和作品。
+    /// </summary>
     [HttpGet("trees/{treeId}")]
     public async Task<IActionResult> GetTree(string treeId)
     {
         var userId = GetUserId();
-
-        var tree = await _db.EmergenceTrees
-            .Find(t => t.Id == treeId && (t.OwnerId == userId || t.IsPublic))
-            .FirstOrDefaultAsync();
-
-        if (tree == null)
-            return NotFound(ApiResponse<object>.Fail(ErrorCodes.NOT_FOUND, "涌现树不存在"));
-
-        var nodes = await _db.EmergenceNodes
-            .Find(n => n.TreeId == treeId)
-            .SortBy(n => n.CreatedAt)
-            .ToListAsync();
-
-        return Ok(ApiResponse<object>.Ok(new { tree, nodes }));
+        var tree = await _db.EmergenceTrees.Find(x => x.Id == treeId && (x.OwnerId == userId || x.IsPublic)).FirstOrDefaultAsync(None);
+        if (tree == null) return TreeMissing();
+        var own = tree.OwnerId == userId;
+        var run = tree.ActiveRunId == null ? null : await EmergenceRunStore.ReadAsync(_db, tree.ActiveRunId, None);
+        var loaded = await _materials.LoadAsync(tree, userId, includeRemoved: true, None);
+        var byId = loaded.ToDictionary(x => x.Material.Id);
+        var scope = loaded.Where(x => x.Material.RemovedAt == null).ToList();
+        var reading = EmergenceSources.Plan(scope).Items.ToDictionary(x => x.Source.Material.Id, x => x.ReadCount);
+        var nodes = await _db.EmergenceNodes.Find(x => x.TreeId == treeId).SortBy(x => x.CreatedAt).ToListAsync(None);
+        foreach (var node in nodes)
+        {
+            node.Refs = EmergenceMaterialService.Redact(node.Refs, byId);
+            if (node.Refs.Any(x => x.Quote.Length == 0)) { node.GroundingContent = string.Empty; node.GroundingRef = null; }
+        }
+        var messages = own ? await _db.EmergenceMessages.Find(x => x.TreeId == treeId).SortBy(x => x.CreatedAt).ToListAsync(None) : new List<EmergenceMessage>();
+        foreach (var message in messages) message.Refs = EmergenceMaterialService.Redact(message.Refs, byId);
+        var works = own ? await _works.ViewAsync(await _db.EmergenceWorks.Find(x => x.TreeId == treeId).ToListAsync(None)) : new List<EmergenceWorkView>();
+        return Ok(ApiResponse<object>.Ok(new
+        {
+            tree = new
+            {
+                tree.Id, tree.Title, tree.Description, tree.IsPublic, tree.Focus, tree.FedCount, tree.CreatedAt, tree.UpdatedAt,
+                useSystem = tree.InjectSystemCapabilities,
+                legacy = tree.SeedSourceType != EmergenceSeedSourceType.Workbench,
+            },
+            canEdit = own,
+            materials = scope.Select(x => MaterialDto(x, reading)),
+            nodes,
+            messages,
+            works,
+            run = run != null && EmergenceRunStore.IsActive(run) ? run : null,
+        }));
     }
 
-    /// <summary>删除涌现树（级联删除所有节点）</summary>
+    private static object MaterialDto(LoadedMaterial x, IReadOnlyDictionary<string, int> reading) => new
+    {
+        x.Material.Id, x.Material.Kind, x.Material.Title, x.Material.StoreId, x.Material.StoreName, x.Material.EntryId,
+        x.State, x.Message,
+        paragraphs = x.Paragraphs.Count,
+        // 一次读不完时，读到第几段要说出来
+        readTo = reading.GetValueOrDefault(x.Material.Id),
+    };
+
+    [HttpPut("trees/{treeId}")]
+    public async Task<IActionResult> UpdateTree(string treeId, [FromBody] UpdateEmergenceTreeRequest request)
+    {
+        if (await OwnTreeAsync(treeId) == null) return TreeMissing();
+        var update = Builders<EmergenceTree>.Update.Set(x => x.UpdatedAt, DateTime.UtcNow);
+        if (request.UseSystem.HasValue) update = update.Set(x => x.InjectSystemCapabilities, request.UseSystem.Value);
+        if (request.Focus != null) update = update.Set(x => x.Focus, EmergencePrompts.Clip(request.Focus.Trim(), 200));
+        await _db.EmergenceTrees.UpdateOneAsync(x => x.Id == treeId, update, cancellationToken: None);
+        return Ok(ApiResponse<object>.Ok(new { updated = true }));
+    }
+
+    /// <summary>删除一次涌现。存进知识库的条目、做好的网页留着，它们已经是独立的东西</summary>
     [HttpDelete("trees/{treeId}")]
     public async Task<IActionResult> DeleteTree(string treeId)
     {
         var userId = GetUserId();
-
-        var result = await _db.EmergenceTrees.DeleteOneAsync(
-            t => t.Id == treeId && t.OwnerId == userId);
-
-        if (result.DeletedCount == 0)
-            return NotFound(ApiResponse<object>.Fail(ErrorCodes.NOT_FOUND, "涌现树不存在"));
-
-        await _db.EmergenceNodes.DeleteManyAsync(n => n.TreeId == treeId);
-
-        _logger.LogInformation("[emergence] Tree deleted: {TreeId} by {UserId}", treeId, userId);
-
+        var result = await _db.EmergenceTrees.DeleteOneAsync(x => x.Id == treeId && x.OwnerId == userId, None);
+        if (result.DeletedCount == 0) return TreeMissing();
+        await _db.EmergenceRuns.UpdateManyAsync(x => x.TreeId == treeId, Builders<EmergenceRun>.Update.Set(x => x.CancelRequested, true), cancellationToken: None);
+        await _db.EmergenceNodes.DeleteManyAsync(x => x.TreeId == treeId, None);
+        await _db.EmergenceMaterials.DeleteManyAsync(x => x.TreeId == treeId, None);
+        await _db.EmergenceMessages.DeleteManyAsync(x => x.TreeId == treeId, None);
+        await _db.EmergenceWorks.DeleteManyAsync(x => x.TreeId == treeId, None);
+        _logger.LogInformation("[emergence] tree deleted {TreeId} by {UserId}", treeId, userId);
         return Ok(ApiResponse<object>.Ok(new { deleted = true }));
     }
 
@@ -154,291 +213,409 @@ public class EmergenceController : ControllerBase
     {
         var userId = GetUserId();
         var tree = await _db.EmergenceTrees.Find(t => t.Id == treeId).FirstOrDefaultAsync(ct);
-        if (tree == null)
-            return NotFound(ApiResponse<object>.Fail(ErrorCodes.NOT_FOUND, "涌现树不存在"));
+        if (tree == null) return TreeMissing();
         if (tree.OwnerId != userId)
             return StatusCode(StatusCodes.Status403Forbidden, ApiResponse<object>.Fail(ErrorCodes.PERMISSION_DENIED, "无权限"));
-
-        var update = Builders<EmergenceTree>.Update
-            .Set(t => t.IsPublic, false)
-            .Set(t => t.UpdatedAt, DateTime.UtcNow);
-        await _db.EmergenceTrees.UpdateOneAsync(t => t.Id == treeId, update, cancellationToken: ct);
-
+        await _db.EmergenceTrees.UpdateOneAsync(t => t.Id == treeId,
+            Builders<EmergenceTree>.Update.Set(t => t.IsPublic, false).Set(t => t.UpdatedAt, DateTime.UtcNow), cancellationToken: None);
         _logger.LogInformation("[emergence] Tree unpublished: {TreeId} by {UserId}", treeId, userId);
         return Ok(ApiResponse<object>.Ok(new { id = treeId, isPublic = false }));
     }
 
     // ─────────────────────────────────────────────
-    // 节点操作
+    // 材料
     // ─────────────────────────────────────────────
 
-    /// <summary>更新节点（编辑/移动/标记状态）</summary>
+    /// <summary>圈定知识库文章。可以一次给很多篇，读不到的逐篇说明，其余照常加入</summary>
+    [HttpPost("trees/{treeId}/materials")]
+    public async Task<IActionResult> AddMaterials(string treeId, [FromBody] AddEmergenceMaterialsRequest request)
+    {
+        var userId = GetUserId();
+        var tree = await OwnTreeAsync(treeId);
+        if (tree == null) return TreeMissing();
+        var wanted = (request.EntryIds ?? new List<string>()).Where(x => !string.IsNullOrWhiteSpace(x)).Select(x => x.Trim()).Distinct().ToList();
+        var stored = await _db.EmergenceMaterials.Find(x => x.TreeId == treeId).ToListAsync(None);
+        var skipped = new List<string>();
+        var order = stored.Count == 0 ? 0 : stored.Max(x => x.Order) + 1;
+        var room = EmergenceMaterialService.MaxMaterials - stored.Count(x => x.RemovedAt == null);
+        foreach (var entryId in wanted)
+        {
+            var had = stored.FirstOrDefault(x => x.EntryId == entryId);
+            if (had is { RemovedAt: null }) continue;
+            if (room <= 0) { skipped.Add($"一次最多放 {EmergenceMaterialService.MaxMaterials} 份，多出来的没有放进来"); break; }
+            if (had != null)
+            {
+                await _db.EmergenceMaterials.UpdateOneAsync(x => x.Id == had.Id, Builders<EmergenceMaterial>.Update.Set(x => x.RemovedAt, null), cancellationToken: None);
+                room--; continue;
+            }
+            try
+            {
+                var entry = await _knowledge.ReadEntryAsync(userId, entryId, None);
+                if (EmergenceSources.Split(entry.Content).Count == 0) { skipped.Add($"《{entry.Title}》没有可以读的正文"); continue; }
+                await _db.EmergenceMaterials.InsertOneAsync(new EmergenceMaterial
+                {
+                    TreeId = treeId, OwnerId = userId, Kind = EmergenceMaterialKind.Document, EntryId = entry.EntryId,
+                    StoreId = entry.StoreId, StoreName = entry.StoreName, Title = entry.Title, Order = order++,
+                }, cancellationToken: None);
+                await NameAsync(treeId, entry.Title);
+                room--;
+            }
+            catch (DesignKnowledgeSnapshotException ex) { skipped.Add(ex.Message); }
+        }
+        await TouchAsync(treeId);
+        return Ok(ApiResponse<object>.Ok(new { skipped = skipped.Distinct() }));
+    }
+
+    /// <summary>放进一份文本。PDF 和 Word 的正文由知识库提取，先传进知识库再选</summary>
+    [HttpPost("trees/{treeId}/uploads")]
+    public async Task<IActionResult> AddUpload(string treeId, [FromBody] AddEmergenceUploadRequest request)
+    {
+        var userId = GetUserId();
+        if (await OwnTreeAsync(treeId) == null) return TreeMissing();
+        var title = string.IsNullOrWhiteSpace(request.Title) ? "上传的文本" : EmergencePrompts.Clip(request.Title.Trim(), 120);
+        var text = request.Text ?? string.Empty;
+        if (text.Length > MaxUploadCharacters) return Bad($"《{title}》超过 {MaxUploadCharacters / 10000} 万字，拆成几份再放进来");
+        if (EmergenceSources.Split(text).Count == 0) return Bad($"《{title}》是空的，换一份再试");
+        var stored = await _db.EmergenceMaterials.Find(x => x.TreeId == treeId).ToListAsync(None);
+        if (stored.Count(x => x.RemovedAt == null) >= EmergenceMaterialService.MaxMaterials) return Bad($"一次最多放 {EmergenceMaterialService.MaxMaterials} 份材料");
+        // 同一份文件再放一次，不变成两份
+        if (stored.FirstOrDefault(x => x.Kind == EmergenceMaterialKind.Upload && x.Title == title && x.Body == text) is { } same)
+            await _db.EmergenceMaterials.UpdateOneAsync(x => x.Id == same.Id, Builders<EmergenceMaterial>.Update.Set(x => x.RemovedAt, null), cancellationToken: None);
+        else
+            await _db.EmergenceMaterials.InsertOneAsync(new EmergenceMaterial
+            {
+                TreeId = treeId, OwnerId = userId, Kind = EmergenceMaterialKind.Upload, Title = title, Body = text,
+                Order = stored.Count == 0 ? 0 : stored.Max(x => x.Order) + 1,
+            }, cancellationToken: None);
+        await NameAsync(treeId, title);
+        await TouchAsync(treeId);
+        return Ok(ApiResponse<object>.Ok(new { added = true }));
+    }
+
+    /// <summary>把一份材料移出范围。方向的依据还指着它的，不能拿走</summary>
+    [HttpDelete("trees/{treeId}/materials/{materialId}")]
+    public async Task<IActionResult> RemoveMaterial(string treeId, string materialId)
+    {
+        if (await OwnTreeAsync(treeId) == null) return TreeMissing();
+        if (await _db.EmergenceNodes.CountDocumentsAsync(x => x.TreeId == treeId && x.Refs.Any(r => r.MaterialId == materialId), cancellationToken: None) > 0)
+            return Bad("有方向正在用这份材料，不能移除。可以新开一次涌现。");
+        var cited = await _db.EmergenceMessages.CountDocumentsAsync(x => x.TreeId == treeId && x.Refs.Any(r => r.MaterialId == materialId), cancellationToken: None) > 0;
+        if (cited)
+            await _db.EmergenceMaterials.UpdateOneAsync(x => x.Id == materialId && x.TreeId == treeId, Builders<EmergenceMaterial>.Update.Set(x => x.RemovedAt, DateTime.UtcNow), cancellationToken: None);
+        else await _db.EmergenceMaterials.DeleteOneAsync(x => x.Id == materialId && x.TreeId == treeId, None);
+        await TouchAsync(treeId);
+        return Ok(ApiResponse<object>.Ok(new { removed = true }));
+    }
+
+    /// <summary>打开一份原文的全部段落。每次都按读的人此刻的权限重新核对</summary>
+    [HttpGet("trees/{treeId}/materials/{materialId}")]
+    public async Task<IActionResult> ReadMaterial(string treeId, string materialId)
+    {
+        var userId = GetUserId();
+        var tree = await _db.EmergenceTrees.Find(x => x.Id == treeId && (x.OwnerId == userId || x.IsPublic)).FirstOrDefaultAsync(None);
+        if (tree == null) return TreeMissing();
+        var material = await _materials.FindAsync(tree, materialId, userId, None);
+        if (material == null) return NotFound(ApiResponse<object>.Fail(ErrorCodes.NOT_FOUND, "这份材料已经不在了"));
+        return Ok(ApiResponse<object>.Ok(new
+        {
+            id = material.Material.Id,
+            kind = material.Material.Kind,
+            title = material.State == EmergenceMaterialState.Denied ? "没有权限的材料" : material.Material.Title,
+            storeName = material.Material.StoreName, storeId = material.Material.StoreId, entryId = material.Material.EntryId,
+            state = material.State, message = material.Message,
+            paragraphs = material.Paragraphs,
+            // 引用里存着当时那一段的指纹，页面据此找到它现在在第几段，或者说明原文改过了
+            hashes = material.Paragraphs.Select(EmergenceSources.Hash),
+        }));
+    }
+
+    /// <summary>还没有名字的，先用放进来的第一份材料叫它，这样离开以后在历史里找得到</summary>
+    private Task NameAsync(string treeId, string title) =>
+        _db.EmergenceTrees.UpdateOneAsync(x => x.Id == treeId && x.Title == string.Empty, Builders<EmergenceTree>.Update.Set(x => x.Title, EmergencePrompts.Clip(title, 40)), cancellationToken: None);
+
+    private Task TouchAsync(string treeId) =>
+        _db.EmergenceTrees.UpdateOneAsync(x => x.Id == treeId, Builders<EmergenceTree>.Update.Set(x => x.UpdatedAt, DateTime.UtcNow), cancellationToken: None);
+
+    // ─────────────────────────────────────────────
+    // 方向
+    // ─────────────────────────────────────────────
+
     [HttpPut("nodes/{nodeId}")]
     public async Task<IActionResult> UpdateNode(string nodeId, [FromBody] UpdateEmergenceNodeRequest request)
     {
-        var userId = GetUserId();
-
-        var node = await _db.EmergenceNodes
-            .Find(n => n.Id == nodeId)
-            .FirstOrDefaultAsync();
-
-        if (node == null)
-            return NotFound(ApiResponse<object>.Fail(ErrorCodes.NOT_FOUND, "节点不存在"));
-
-        // 验证树归属
-        var tree = await _db.EmergenceTrees
-            .Find(t => t.Id == node.TreeId && t.OwnerId == userId)
-            .FirstOrDefaultAsync();
-
-        if (tree == null)
-            return Forbid();
-
-        var update = Builders<EmergenceNode>.Update.Combine();
-        if (request.Title != null)
-            update = update.Set(n => n.Title, request.Title.Trim());
-        if (request.Description != null)
-            update = update.Set(n => n.Description, request.Description.Trim());
-        if (request.Status != null)
-            update = update.Set(n => n.Status, request.Status);
-        if (request.PositionX.HasValue)
-            update = update.Set(n => n.PositionX, request.PositionX.Value);
-        if (request.PositionY.HasValue)
-            update = update.Set(n => n.PositionY, request.PositionY.Value);
-        if (request.Tags != null)
-            update = update.Set(n => n.Tags, request.Tags);
-
-        await _db.EmergenceNodes.UpdateOneAsync(n => n.Id == nodeId, update);
-
-        return Ok(ApiResponse<object>.Ok(new { updated = true }));
+        var node = await _db.EmergenceNodes.Find(n => n.Id == nodeId).FirstOrDefaultAsync(None);
+        if (node == null) return NotFound(ApiResponse<object>.Fail(ErrorCodes.NOT_FOUND, "这条方向已经不在了"));
+        if (await OwnTreeAsync(node.TreeId) == null) return TreeMissing();
+        var changes = new List<UpdateDefinition<EmergenceNode>>();
+        var set = Builders<EmergenceNode>.Update;
+        if (request.Title != null) changes.Add(set.Set(n => n.Title, request.Title.Trim()));
+        if (request.Description != null) changes.Add(set.Set(n => n.Description, request.Description.Trim()));
+        if (request.Task != null) changes.Add(set.Set(n => n.Task, EmergencePrompts.Clip(request.Task.Trim(), 1000)));
+        if (request.Audience != null) changes.Add(set.Set(n => n.Audience, EmergencePrompts.Clip(request.Audience.Trim(), 200)));
+        if (request.Status is EmergenceNodeStatus.Idea or EmergenceNodeStatus.Planned or EmergenceNodeStatus.Building or EmergenceNodeStatus.Done)
+            changes.Add(set.Set(n => n.Status, request.Status));
+        if (request.PositionX.HasValue) changes.Add(set.Set(n => n.PositionX, request.PositionX.Value));
+        if (request.PositionY.HasValue) changes.Add(set.Set(n => n.PositionY, request.PositionY.Value));
+        if (request.Tags != null) changes.Add(set.Set(n => n.Tags, request.Tags));
+        if (changes.Count > 0) await _db.EmergenceNodes.UpdateOneAsync(n => n.Id == nodeId, set.Combine(changes), cancellationToken: None);
+        return Ok(ApiResponse<object>.Ok(new { updated = changes.Count > 0 }));
     }
 
-    /// <summary>删除节点（级联删除子树）</summary>
+    /// <summary>删除一条方向和它往下长的</summary>
     [HttpDelete("nodes/{nodeId}")]
     public async Task<IActionResult> DeleteNode(string nodeId)
     {
-        var userId = GetUserId();
-
-        var node = await _db.EmergenceNodes.Find(n => n.Id == nodeId).FirstOrDefaultAsync();
-        if (node == null)
-            return NotFound(ApiResponse<object>.Fail(ErrorCodes.NOT_FOUND, "节点不存在"));
-
-        // 种子节点不可删除
-        if (node.NodeType == EmergenceNodeType.Seed)
-            return BadRequest(ApiResponse<object>.Fail(ErrorCodes.INVALID_FORMAT, "种子节点不可删除"));
-
-        var tree = await _db.EmergenceTrees
-            .Find(t => t.Id == node.TreeId && t.OwnerId == userId)
-            .FirstOrDefaultAsync();
-        if (tree == null) return Forbid();
-
-        // 收集需要删除的所有子节点 ID（BFS）
-        var toDelete = new List<string> { nodeId };
-        var queue = new Queue<string>();
-        queue.Enqueue(nodeId);
-
-        while (queue.Count > 0)
+        var node = await _db.EmergenceNodes.Find(n => n.Id == nodeId).FirstOrDefaultAsync(None);
+        if (node == null) return NotFound(ApiResponse<object>.Fail(ErrorCodes.NOT_FOUND, "这条方向已经不在了"));
+        if (node.NodeType == EmergenceNodeType.Seed) return Bad("原点不能删除");
+        if (await OwnTreeAsync(node.TreeId) == null) return TreeMissing();
+        var all = await _db.EmergenceNodes.Find(n => n.TreeId == node.TreeId).ToListAsync(None);
+        var doomed = new HashSet<string> { nodeId };
+        for (var grown = true; grown;)
         {
-            var parentId = queue.Dequeue();
-            var children = await _db.EmergenceNodes
-                .Find(n => n.TreeId == node.TreeId && n.ParentId == parentId)
-                .Project(n => n.Id)
-                .ToListAsync();
-            foreach (var childId in children)
+            grown = false;
+            foreach (var child in all.Where(x => x.ParentId != null && doomed.Contains(x.ParentId))) grown |= doomed.Add(child.Id);
+        }
+        var result = await _db.EmergenceNodes.DeleteManyAsync(n => doomed.Contains(n.Id), None);
+        await _db.EmergenceWorks.DeleteManyAsync(x => doomed.Contains(x.NodeId), None);
+        await _db.EmergenceTrees.UpdateOneAsync(t => t.Id == node.TreeId,
+            Builders<EmergenceTree>.Update.Inc(t => t.NodeCount, -(int)result.DeletedCount).Set(t => t.UpdatedAt, DateTime.UtcNow), cancellationToken: None);
+        return Ok(ApiResponse<object>.Ok(new { deletedCount = result.DeletedCount }));
+    }
+
+    // ─────────────────────────────────────────────
+    // 生成：提问、涌现、往下想、接起来、放开了想
+    // ─────────────────────────────────────────────
+
+    /// <summary>
+    /// 开始一次生成，马上返回任务编号。任务在服务端跑，关掉页面也会写完。
+    /// 已经有方向的树再涌现一次，另开一棵，原来的方向和作品不动。
+    /// </summary>
+    [HttpPost("trees/{treeId}/runs")]
+    public async Task<IActionResult> CreateRun(string treeId, [FromBody] CreateEmergenceRunRequest request)
+    {
+        var userId = GetUserId();
+        var tree = await OwnTreeAsync(treeId);
+        if (tree == null) return TreeMissing();
+        var kind = request.Kind ?? string.Empty;
+        if (!EmergenceRunKind.All.Contains(kind)) return Bad("不认识这种生成方式，刷新页面再试");
+        var prompt = request.Prompt?.Trim();
+        if (prompt?.Length > 2000) return Bad("这句话太长了，控制在 2000 字以内");
+        if (kind == EmergenceRunKind.Discuss && string.IsNullOrEmpty(prompt)) return Bad("先写下要问的话");
+
+        var nodes = await _db.EmergenceNodes.Find(x => x.TreeId == treeId).SortBy(x => x.CreatedAt).ToListAsync(None);
+        var expected = 0;
+        switch (kind)
+        {
+            case EmergenceRunKind.Launch: expected = EmergenceTreeRules.LaunchDirections; break;
+            case EmergenceRunKind.Explore:
+                if (nodes.All(x => x.Id != request.NodeId || x.NodeType == EmergenceNodeType.Seed)) return Bad("要往下想的那一条已经不在了，刷新后再试");
+                expected = string.IsNullOrEmpty(prompt) ? 3 : 2;
+                break;
+            case EmergenceRunKind.Root: expected = 1; break;
+            case EmergenceRunKind.Combine:
+                expected = Math.Min(4, EmergenceTreeRules.OpenPairs(nodes).Count);
+                if (expected == 0) return Bad("相邻的方向都已经接起来了");
+                break;
+            case EmergenceRunKind.Dream: expected = 1; break;
+        }
+
+        var picked = new List<EmergenceRef>();
+        if (kind == EmergenceRunKind.Launch)
+        {
+            var keep = (request.Picked ?? new List<string>()).ToHashSet(StringComparer.Ordinal);
+            picked = (await _db.EmergenceMessages.Find(x => x.TreeId == treeId && x.Role == EmergenceMessageRole.Assistant).SortBy(x => x.CreatedAt).ToListAsync(None))
+                .SelectMany(x => x.Refs).DistinctBy(x => x.Key).Where(x => keep.Contains(x.Key)).ToList();
+            if (EmergenceTreeRules.HasDirections(nodes)) (tree, picked) = await ForkAsync(tree, picked);
+            if (request.Focus != null)
+                await _db.EmergenceTrees.UpdateOneAsync(x => x.Id == tree.Id, Builders<EmergenceTree>.Update.Set(x => x.Focus, EmergencePrompts.Clip(request.Focus.Trim(), 200)), cancellationToken: None);
+        }
+
+        var run = new EmergenceRun
+        {
+            TreeId = tree.Id, OwnerId = userId, Kind = kind, Prompt = string.IsNullOrEmpty(prompt) ? null : prompt,
+            NodeId = kind == EmergenceRunKind.Explore ? request.NodeId : null, Picked = picked, Expected = expected,
+            EstimateSeconds = await EmergenceRunStore.EstimateSecondsAsync(_db, kind, None),
+            TaskPermitId = TaskExecutionContext.Current?.PermitId, DeploymentSlug = DeploymentScope.Current,
+        };
+        if (!await EmergenceRunStore.TryStartAsync(_db, tree.Id, run))
+            return Conflict(ApiResponse<object>.Fail("EMERGENCE_BUSY", "上一次还在写，等它写完，或者先点「停下」"));
+        if (kind == EmergenceRunKind.Discuss)
+        {
+            await _db.EmergenceMessages.InsertOneAsync(new EmergenceMessage
+            { TreeId = tree.Id, OwnerId = userId, Role = EmergenceMessageRole.User, Text = prompt!, RunId = run.Id }, cancellationToken: None);
+            await NameAsync(tree.Id, prompt!);
+        }
+        _signal.Notify();
+        return Ok(ApiResponse<object>.Ok(new { run, treeId = tree.Id }));
+    }
+
+    /// <summary>带着同样的材料和讨论另开一棵。旧树的种子全文也跟过去，变成一份上传的材料</summary>
+    private async Task<(EmergenceTree Tree, List<EmergenceRef> Picked)> ForkAsync(EmergenceTree from, List<EmergenceRef> picked)
+    {
+        var fork = new EmergenceTree
+        {
+            Title = from.Title, OwnerId = from.OwnerId, SeedSourceType = EmergenceSeedSourceType.Workbench,
+            InjectSystemCapabilities = from.InjectSystemCapabilities, ForkedFromId = from.Id,
+        };
+        var materials = await _db.EmergenceMaterials.Find(x => x.TreeId == from.Id).ToListAsync(None);
+        if (from.SeedContent.Length > 0)
+            materials.Insert(0, new EmergenceMaterial
             {
-                toDelete.Add(childId);
-                queue.Enqueue(childId);
-            }
+                Id = EmergenceMaterialKind.SeedId, OwnerId = from.OwnerId, Kind = EmergenceMaterialKind.Upload,
+                Title = $"{from.Title}（原文）", Body = from.SeedContent, Order = -1,
+            });
+        var renamed = new Dictionary<string, string>();
+        foreach (var material in materials)
+        {
+            var id = Guid.NewGuid().ToString("N");
+            renamed[material.Id] = id;
+            material.Id = id; material.TreeId = fork.Id;
         }
+        var messages = await _db.EmergenceMessages.Find(x => x.TreeId == from.Id).SortBy(x => x.CreatedAt).ToListAsync(None);
+        foreach (var message in messages)
+        {
+            message.Id = Guid.NewGuid().ToString("N"); message.TreeId = fork.Id; message.RunId = null;
+            message.Refs = message.Refs.Select(Follow).ToList();
+        }
+        await _db.EmergenceTrees.InsertOneAsync(fork, cancellationToken: None);
+        if (materials.Count > 0) await _db.EmergenceMaterials.InsertManyAsync(materials, cancellationToken: None);
+        if (messages.Count > 0) await _db.EmergenceMessages.InsertManyAsync(messages, cancellationToken: None);
+        return (fork, picked.Select(Follow).ToList());
 
-        var deleteResult = await _db.EmergenceNodes.DeleteManyAsync(
-            n => toDelete.Contains(n.Id));
-
-        await _db.EmergenceTrees.UpdateOneAsync(
-            t => t.Id == node.TreeId,
-            Builders<EmergenceTree>.Update
-                .Inc(t => t.NodeCount, -(int)deleteResult.DeletedCount)
-                .Set(t => t.UpdatedAt, DateTime.UtcNow));
-
-        return Ok(ApiResponse<object>.Ok(new { deletedCount = deleteResult.DeletedCount }));
+        EmergenceRef Follow(EmergenceRef x) => new()
+        {
+            MaterialId = renamed.GetValueOrDefault(x.MaterialId, x.MaterialId), Paragraph = x.Paragraph,
+            MaterialTitle = x.MaterialTitle, Quote = x.Quote, Hash = x.Hash,
+        };
     }
 
-    // ─────────────────────────────────────────────
-    // 探索与涌现（SSE 流式）
-    // ─────────────────────────────────────────────
+    [HttpGet("runs/{runId}")]
+    public async Task<IActionResult> GetRun(string runId)
+    {
+        var userId = GetUserId();
+        var run = await EmergenceRunStore.ReadAsync(_db, runId, None);
+        return run == null || run.OwnerId != userId
+            ? NotFound(ApiResponse<object>.Fail(ErrorCodes.NOT_FOUND, "这次生成已经不在了"))
+            : Ok(ApiResponse<object>.Ok(new { run }));
+    }
 
-    /// <summary>探索节点（一维，SSE 流式返回新生长的子节点）</summary>
-    [HttpPost("nodes/{nodeId}/explore")]
+    /// <summary>停下。已经落位的留着，没写完的不出现</summary>
+    [HttpPost("runs/{runId}/cancel")]
+    public async Task<IActionResult> CancelRun(string runId)
+    {
+        var userId = GetUserId();
+        var run = await _db.EmergenceRuns.FindOneAndUpdateAsync(x => x.Id == runId && x.OwnerId == userId,
+            Builders<EmergenceRun>.Update.Set(x => x.CancelRequested, true), cancellationToken: None);
+        if (run == null) return NotFound(ApiResponse<object>.Fail(ErrorCodes.NOT_FOUND, "这次生成已经不在了"));
+        // 还没人领走的，当场停掉
+        if (run.Status == RunStatuses.Queued) await EmergenceRunStore.FinishAsync(_db, run, RunStatuses.Cancelled, null);
+        return Ok(ApiResponse<object>.Ok(new { cancelled = true }));
+    }
+
+    /// <summary>
+    /// 接着看一次生成。每次推的是当前的完整样子，断线重连、换个页面再打开，接上就是最新的，不用补历史。
+    /// </summary>
+    [HttpGet("runs/{runId}/stream")]
     [Produces("text/event-stream")]
-    public async Task ExploreNode(string nodeId, [FromBody] ExploreRequest? request = null)
+    public async Task StreamRun(string runId, CancellationToken ct)
     {
         var userId = GetUserId();
-
-        var node = await _db.EmergenceNodes.Find(n => n.Id == nodeId).FirstOrDefaultAsync();
-        if (node == null)
-        {
-            Response.StatusCode = 404;
-            return;
-        }
-
-        var tree = await _db.EmergenceTrees
-            .Find(t => t.Id == node.TreeId && t.OwnerId == userId)
-            .FirstOrDefaultAsync();
-        if (tree == null)
-        {
-            Response.StatusCode = 403;
-            return;
-        }
-
         Response.ContentType = "text/event-stream; charset=utf-8";
-        Response.Headers.CacheControl = "no-cache";
-
-        var userPrompt = request?.UserPrompt?.Trim();
-        var stageMsg = string.IsNullOrEmpty(userPrompt) ? "正在基于现实锚点探索子能力…" : "正在结合你的灵感探索子能力…";
-        await WriteSseEvent("stage", new { stage = "exploring", message = stageMsg });
-
-        string? llmError = null;
-        var count = 0;
-        await foreach (var newNode in _emergenceService.ExploreAsync(
-            node.TreeId, nodeId, userId,
-            onError: err => llmError = err,
-            userPrompt: userPrompt,
-            onContent: async text => await WriteSseEvent("typing", new { text }),
-            onThinking: async text => await WriteSseEvent("thinking", new { text })))
-        {
-            count++;
-            await WriteSseEvent("node", newNode);
-            await WriteSseEvent("stage", new { stage = "growing", message = $"已生长 {count} 个节点…" });
-        }
-
-        if (llmError != null)
-        {
-            await WriteSseEvent("error", new { message = llmError });
-        }
-        await WriteSseEvent("done", new { totalNew = count, error = llmError });
-    }
-
-    /// <summary>涌现（二维+三维，SSE 流式返回新组合的节点）</summary>
-    [HttpPost("trees/{treeId}/emerge")]
-    [Produces("text/event-stream")]
-    public async Task EmergeTree(string treeId, [FromQuery] bool fantasy = false)
-    {
-        var userId = GetUserId();
-
-        var tree = await _db.EmergenceTrees
-            .Find(t => t.Id == treeId && t.OwnerId == userId)
-            .FirstOrDefaultAsync();
-        if (tree == null)
-        {
-            Response.StatusCode = 404;
-            return;
-        }
-
-        Response.ContentType = "text/event-stream; charset=utf-8";
-        Response.Headers.CacheControl = "no-cache";
-
-        var dimensionLabel = fantasy ? "三维幻想" : "二维跨系统";
-        await WriteSseEvent("stage", new { stage = "emerging", message = $"正在进行{dimensionLabel}涌现…" });
-
-        string? llmError = null;
-        var count = 0;
-        await foreach (var newNode in _emergenceService.EmergeAsync(
-            treeId, fantasy, userId,
-            onError: err => llmError = err,
-            onContent: async text => await WriteSseEvent("typing", new { text }),
-            onThinking: async text => await WriteSseEvent("thinking", new { text })))
-        {
-            count++;
-            await WriteSseEvent("node", newNode);
-            await WriteSseEvent("stage", new { stage = "combining", message = $"已涌现 {count} 个组合节点…" });
-        }
-
-        if (llmError != null)
-        {
-            await WriteSseEvent("error", new { message = llmError });
-        }
-        await WriteSseEvent("done", new { totalNew = count, dimension = fantasy ? 3 : 2, error = llmError });
-    }
-
-    /// <summary>导出涌现树为 Markdown</summary>
-    [HttpGet("trees/{treeId}/export")]
-    public async Task<IActionResult> ExportTree(string treeId)
-    {
-        var userId = GetUserId();
-
-        var tree = await _db.EmergenceTrees
-            .Find(t => t.Id == treeId && (t.OwnerId == userId || t.IsPublic))
-            .FirstOrDefaultAsync();
-
-        if (tree == null)
-            return NotFound(ApiResponse<object>.Fail(ErrorCodes.NOT_FOUND, "涌现树不存在"));
-
-        var nodes = await _db.EmergenceNodes
-            .Find(n => n.TreeId == treeId)
-            .SortBy(n => n.CreatedAt)
-            .ToListAsync();
-
-        var md = ExportToMarkdown(tree, nodes);
-        return Ok(ApiResponse<object>.Ok(new { markdown = md }));
-    }
-
-    // ── SSE 工具 ──
-
-    private async Task WriteSseEvent(string eventName, object data)
-    {
+        Response.Headers.CacheControl = "no-cache, no-transform";
+        Response.Headers["X-Accel-Buffering"] = "no";
+        var seen = -1L;
+        var quiet = DateTime.UtcNow;
         try
         {
-            var json = JsonSerializer.Serialize(data, new JsonSerializerOptions
+            while (!ct.IsCancellationRequested)
             {
-                PropertyNamingPolicy = JsonNamingPolicy.CamelCase
-            });
-            await Response.WriteAsync($"event: {eventName}\ndata: {json}\n\n");
-            await Response.Body.FlushAsync();
-        }
-        catch (ObjectDisposedException) { }
-        catch (OperationCanceledException) { }
-    }
-
-    // ── Markdown 导出 ──
-
-    private static string ExportToMarkdown(EmergenceTree tree, List<EmergenceNode> nodes)
-    {
-        var sb = new System.Text.StringBuilder();
-        sb.AppendLine($"# {tree.Title}");
-        sb.AppendLine();
-        if (!string.IsNullOrEmpty(tree.Description))
-            sb.AppendLine($"> {tree.Description}");
-        sb.AppendLine();
-        sb.AppendLine($"节点数：{nodes.Count} | 创建于：{tree.CreatedAt:yyyy-MM-dd}");
-        sb.AppendLine();
-
-        var dimensionLabels = new Dictionary<int, string> { [1] = "一维·系统内", [2] = "二维·跨系统", [3] = "三维·幻想" };
-
-        foreach (var group in nodes.GroupBy(n => n.Dimension).OrderBy(g => g.Key))
-        {
-            var label = dimensionLabels.GetValueOrDefault(group.Key, $"维度 {group.Key}");
-            sb.AppendLine($"## {label}");
-            sb.AppendLine();
-
-            foreach (var node in group)
-            {
-                var statusIcon = node.Status switch
+                var run = await EmergenceRunStore.ReadAsync(_db, runId, ct);
+                if (run == null || run.OwnerId != userId)
                 {
-                    EmergenceNodeStatus.Done => "[x]",
-                    EmergenceNodeStatus.Building => "[-]",
-                    EmergenceNodeStatus.Planned => "[ ]",
-                    _ => "[ ]"
-                };
-                sb.AppendLine($"- {statusIcon} **{node.Title}** (价值:{node.ValueScore} 难度:{node.DifficultyScore})");
-                sb.AppendLine($"  - {node.Description}");
-                if (!string.IsNullOrEmpty(node.GroundingContent))
-                    sb.AppendLine($"  - 锚点：{node.GroundingContent}");
-                if (node.BridgeAssumptions.Count > 0)
-                    sb.AppendLine($"  - 假设：{string.Join("；", node.BridgeAssumptions)}");
-                sb.AppendLine();
+                    await WriteAsync("error", new { message = "这次生成已经不在了" });
+                    return;
+                }
+                if (run.Revision != seen)
+                {
+                    seen = run.Revision;
+                    quiet = DateTime.UtcNow;
+                    await WriteAsync("snapshot", run);
+                }
+                if (!EmergenceRunStore.IsActive(run))
+                {
+                    await WriteAsync("done", new { run.Status, run.Notice });
+                    return;
+                }
+                if (DateTime.UtcNow - quiet > TimeSpan.FromSeconds(10))
+                {
+                    quiet = DateTime.UtcNow;
+                    await Response.WriteAsync(": keepalive\n\n", ct);
+                    await Response.Body.FlushAsync(ct);
+                }
+                await Task.Delay(350, ct);
             }
         }
+        catch (OperationCanceledException) { }
+        catch (ObjectDisposedException) { }
 
-        return sb.ToString();
+        async Task WriteAsync(string name, object data)
+        {
+            await Response.WriteAsync($"event: {name}\ndata: {JsonSerializer.Serialize(data, SseJson)}\n\n", ct);
+            await Response.Body.FlushAsync(ct);
+        }
+    }
+
+    // ─────────────────────────────────────────────
+    // 作品
+    // ─────────────────────────────────────────────
+
+    /// <summary>把一条方向做成一种作品。做过的返回原来那一件</summary>
+    [HttpPost("nodes/{nodeId}/works")]
+    public async Task<IActionResult> MakeWork(string nodeId, [FromBody] MakeEmergenceWorkRequest request)
+    {
+        if (request.Kind is not (EmergenceWorkKind.Knowledge or EmergenceWorkKind.Web)) return Bad("还不能做成这一种");
+        var node = await _db.EmergenceNodes.Find(x => x.Id == nodeId).FirstOrDefaultAsync(None);
+        if (node == null || node.NodeType == EmergenceNodeType.Seed) return NotFound(ApiResponse<object>.Fail(ErrorCodes.NOT_FOUND, "这条方向已经不在了"));
+        var tree = await OwnTreeAsync(node.TreeId);
+        if (tree == null) return TreeMissing();
+        var work = await _works.GetOrCreateAsync(tree, node, request.Kind);
+        await TouchAsync(tree.Id);
+        return Ok(ApiResponse<object>.Ok(new { work = (await _works.ViewAsync(new[] { work }))[0] }));
+    }
+
+    /// <summary>接手页按编号读交接内容。只给做这条方向的人</summary>
+    [HttpGet("works/{workId}")]
+    public async Task<IActionResult> GetWork(string workId)
+    {
+        var userId = GetUserId();
+        return await HandoffAsync(await _db.EmergenceWorks.Find(x => x.Id == workId && x.OwnerId == userId).FirstOrDefaultAsync(None));
+    }
+
+    /// <summary>从一张做好的网页找回它来自哪条方向。不是从涌现来的返回空</summary>
+    [HttpGet("works/by-site/{siteId}")]
+    public async Task<IActionResult> GetWorkBySite(string siteId)
+    {
+        var userId = GetUserId();
+        var run = await _db.DesignArtifactRuns.Find(x => x.UserId == userId && x.EmergenceWorkId != null
+            && (x.ArtifactSiteId == siteId || x.ProducedArtifactSiteId == siteId)).FirstOrDefaultAsync(None);
+        var work = run == null ? null : await _db.EmergenceWorks.Find(x => x.Id == run.EmergenceWorkId && x.OwnerId == userId).FirstOrDefaultAsync(None);
+        return work == null ? Ok(ApiResponse<object?>.Ok(null)) : await HandoffAsync(work);
+    }
+
+    private async Task<IActionResult> HandoffAsync(EmergenceWork? work) => work == null
+        ? NotFound(ApiResponse<object>.Fail(ErrorCodes.NOT_FOUND, "从涌现带来的内容已经不在了，回到方向重新点一次"))
+        : Ok(ApiResponse<object>.Ok(await _works.HandoffAsync(work, GetUserId())));
+
+    /// <summary>存下来的条目换一个知识库</summary>
+    [HttpPut("works/{workId}/store")]
+    public async Task<IActionResult> ChangeStore(string workId, [FromBody] ChangeEmergenceStoreRequest request)
+    {
+        var userId = GetUserId();
+        var work = await _db.EmergenceWorks.Find(x => x.Id == workId && x.OwnerId == userId && x.Kind == EmergenceWorkKind.Knowledge).FirstOrDefaultAsync(None);
+        if (work == null) return await HandoffAsync(null);
+        try { return await HandoffAsync(await _works.ChangeStoreAsync(work, request.StoreId?.Trim() ?? string.Empty)); }
+        catch (EmergenceWorkException ex) { return Bad(ex.Message); }
     }
 }
 
@@ -448,25 +625,64 @@ public class CreateEmergenceTreeRequest
 {
     public string? Title { get; set; }
     public string? Description { get; set; }
-    public string SeedContent { get; set; } = string.Empty;
+    /// <summary>旧入口的种子全文。空着就是先圈材料</summary>
+    public string? SeedContent { get; set; }
     public string? SeedSourceType { get; set; }
     public string? SeedSourceId { get; set; }
-    /// <summary>是否注入本系统能力（分析本系统时开启，分析外部系统时关闭）</summary>
+    /// <summary>范围里带不带系统能力</summary>
     public bool InjectSystemCapabilities { get; set; }
+}
+
+public class UpdateEmergenceTreeRequest
+{
+    public bool? UseSystem { get; set; }
+    public string? Focus { get; set; }
+}
+
+public class AddEmergenceMaterialsRequest
+{
+    public List<string>? EntryIds { get; set; }
+}
+
+public class AddEmergenceUploadRequest
+{
+    public string? Title { get; set; }
+    public string? Text { get; set; }
 }
 
 public class UpdateEmergenceNodeRequest
 {
     public string? Title { get; set; }
     public string? Description { get; set; }
+    public string? Task { get; set; }
+    public string? Audience { get; set; }
     public string? Status { get; set; }
     public double? PositionX { get; set; }
     public double? PositionY { get; set; }
     public List<string>? Tags { get; set; }
 }
 
-public class ExploreRequest
+public class CreateEmergenceRunRequest
 {
-    /// <summary>可选的用户补充提示词（"增加灵感"场景），为空则走默认探索</summary>
-    public string? UserPrompt { get; set; }
+    /// <summary>discuss / launch / explore / root / combine / dream</summary>
+    public string? Kind { get; set; }
+    /// <summary>提问，或者补的一句话</summary>
+    public string? Prompt { get; set; }
+    public string? NodeId { get; set; }
+    /// <summary>选择台上留下的原文，写成「材料编号:段号」</summary>
+    public List<string>? Picked { get; set; }
+    /// <summary>我要做什么</summary>
+    public string? Focus { get; set; }
+    /// <summary>同一次点击的重试用同一个值，不会跑两次</summary>
+    public string? ClientRequestId { get; set; }
+}
+
+public class MakeEmergenceWorkRequest
+{
+    public string? Kind { get; set; }
+}
+
+public class ChangeEmergenceStoreRequest
+{
+    public string? StoreId { get; set; }
 }

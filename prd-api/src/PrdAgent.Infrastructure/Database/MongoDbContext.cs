@@ -481,6 +481,10 @@ public class MongoDbContext
     // Emergence Explorer 涌现探索器
     public IMongoCollection<EmergenceTree> EmergenceTrees => _database.GetCollection<EmergenceTree>("emergence_trees");
     public IMongoCollection<EmergenceNode> EmergenceNodes => _database.GetCollection<EmergenceNode>("emergence_nodes");
+    public IMongoCollection<EmergenceMaterial> EmergenceMaterials => _database.GetCollection<EmergenceMaterial>("emergence_materials");
+    public IMongoCollection<EmergenceMessage> EmergenceMessages => _database.GetCollection<EmergenceMessage>("emergence_messages");
+    public IMongoCollection<EmergenceRun> EmergenceRuns => _database.GetCollection<EmergenceRun>("emergence_runs");
+    public IMongoCollection<EmergenceWork> EmergenceWorks => _database.GetCollection<EmergenceWork>("emergence_works");
 
     // Speech Agent 演讲智能体（首期 mode=mindmap：思维导图演讲）
     public IMongoCollection<PrdAgent.Core.Models.SpeechAgent.SpeechDeck> SpeechDecks => _database.GetCollection<PrdAgent.Core.Models.SpeechAgent.SpeechDeck>("speech_decks");

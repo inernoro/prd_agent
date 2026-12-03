@@ -2,20 +2,47 @@ import type { ApiResponse } from '@/types/api';
 
 // ── 数据类型 ──
 
-export type EmergenceTree = {
-  id: string;
-  title: string;
-  description?: string;
-  seedContent: string;
-  seedSourceType: string;
-  seedSourceId?: string;
-  ownerId: string;
-  nodeCount: number;
-  maxDepth: number;
-  isPublic: boolean;
-  createdAt: string;
-  updatedAt: string;
+/** 指到某份材料的某一段（从 1 数），带着引用那一刻的原文。没有权限看时 quote 为空 */
+export type EmergenceRef = {
+  materialId: string;
+  paragraph: number;
+  materialTitle: string;
+  quote: string;
+  hash: string;
 };
+
+export type EmergenceMaterialKind = 'document' | 'upload' | 'system' | 'seed';
+
+export type EmergenceMaterial = {
+  id: string;
+  kind: EmergenceMaterialKind;
+  title: string;
+  storeId?: string;
+  storeName?: string;
+  entryId?: string;
+  state: 'ok' | 'denied' | 'empty';
+  message?: string;
+  /** 一共几段 */
+  paragraphs: number;
+  /** 这次读到第几段。比总数少就是没读完 */
+  readTo: number;
+};
+
+/** 打开一份原文：全部段落，和每一段的指纹 */
+export type EmergenceMaterialText = {
+  id: string;
+  kind: EmergenceMaterialKind;
+  title: string;
+  storeId?: string;
+  storeName?: string;
+  entryId?: string;
+  state: 'ok' | 'denied' | 'empty';
+  message?: string;
+  paragraphs: string[];
+  hashes: string[];
+};
+
+export type EmergenceNodeStatus = 'idea' | 'planned' | 'building' | 'done';
 
 export type EmergenceNode = {
   id: string;
@@ -26,20 +53,133 @@ export type EmergenceNode = {
   description: string;
   techPlan?: string;
   groundingContent: string;
-  groundingType: string;
   groundingRef?: string;
   bridgeAssumptions: string[];
   missingCapabilities: string[];
-  dimension: 1 | 2 | 3;
   nodeType: 'seed' | 'capability' | 'combination' | 'fantasy';
   valueScore: number;
   difficultyScore: number;
-  status: 'idea' | 'planned' | 'building' | 'done';
-  positionX: number;
-  positionY: number;
+  status: EmergenceNodeStatus;
   tags: string[];
-  metadata: Record<string, string>;
   createdAt: string;
+  /** 下面几项旧节点没有 */
+  refs?: EmergenceRef[];
+  task?: string;
+  audience?: string;
+  unknown?: string;
+  main?: boolean;
+  face?: number;
+  wish?: string;
+  runId?: string;
+};
+
+export type EmergenceMessage = {
+  id: string;
+  role: 'user' | 'assistant';
+  text: string;
+  refs: EmergenceRef[];
+  runId?: string;
+  createdAt: string;
+};
+
+export type EmergenceRunKind = 'discuss' | 'launch' | 'explore' | 'root' | 'combine' | 'dream';
+
+/** 一次生成现在的样子。每次推来的都是完整的，接上就是最新 */
+export type EmergenceRun = {
+  id: string;
+  treeId: string;
+  kind: EmergenceRunKind;
+  status: 'Queued' | 'Running' | 'Done' | 'Error' | 'Cancelled';
+  phase: 'read' | 'think' | 'origin' | 'spread';
+  prompt?: string;
+  nodeId?: string;
+  picked: EmergenceRef[];
+  liveText: string;
+  draftTitle?: string;
+  draftDescription?: string;
+  thinkingTail?: string;
+  expected: number;
+  landed: number;
+  resolvedModel?: string;
+  resolvedPlatform?: string;
+  estimateSeconds?: number;
+  revision: number;
+  notice?: string;
+  createdAt: string;
+  startedAt?: string;
+};
+
+export type EmergenceWorkKind = 'knowledge' | 'web';
+/** 未开始、生成中、做好了、需要处理、做好过但被删了 */
+export type EmergenceWorkState = 'draft' | 'running' | 'done' | 'failed' | 'gone';
+
+export type EmergenceWork = {
+  id: string;
+  treeId: string;
+  nodeId: string;
+  kind: EmergenceWorkKind;
+  title: string;
+  state: EmergenceWorkState;
+  stateLabel: string;
+  progress?: number;
+  runId?: string;
+  siteId?: string;
+  entryId?: string;
+  storeId?: string;
+  storeName?: string;
+  createdAt: string;
+};
+
+/** 接手页一打开就看到的内容。交代只给智能体看，refs 才是可以写进作品的 */
+export type EmergenceHandoff = {
+  work: EmergenceWork;
+  nodeTitle: string;
+  originTitle?: string;
+  rounds: number;
+  description: string;
+  task: string;
+  audience: string;
+  unknown?: string;
+  refs: EmergenceRef[];
+  legacyGrounding?: string;
+  /** 预先写好的要求，用户可以改 */
+  request: string;
+};
+
+export type EmergenceTree = {
+  id: string;
+  title: string;
+  description?: string;
+  isPublic: boolean;
+  focus?: string;
+  fedCount: number;
+  useSystem: boolean;
+  /** 旧入口建的树：有一份种子全文 */
+  legacy: boolean;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type EmergenceDetail = {
+  tree: EmergenceTree;
+  canEdit: boolean;
+  materials: EmergenceMaterial[];
+  nodes: EmergenceNode[];
+  messages: EmergenceMessage[];
+  works: EmergenceWork[];
+  /** 还在跑的那一次 */
+  run?: EmergenceRun | null;
+};
+
+export type EmergenceTreeSummary = {
+  id: string;
+  title: string;
+  nodeCount: number;
+  directions: number;
+  /** 封面上的那句原文 */
+  quote: string;
+  works: EmergenceWorkKind[];
+  updatedAt: string;
 };
 
 // ── 请求类型 ──
@@ -47,50 +187,33 @@ export type EmergenceNode = {
 export type CreateEmergenceTreeInput = {
   title?: string;
   description?: string;
-  seedContent: string;
+  /** 旧入口的种子全文。不给就是先圈材料 */
+  seedContent?: string;
   seedSourceType?: string;
   seedSourceId?: string;
-  /** 是否注入本系统能力（分析本系统时开启） */
+  /** 范围里带不带系统能力 */
   injectSystemCapabilities?: boolean;
 };
 
 export type UpdateEmergenceNodeInput = {
   title?: string;
   description?: string;
-  status?: string;
-  positionX?: number;
-  positionY?: number;
-  tags?: string[];
+  task?: string;
+  audience?: string;
+  status?: EmergenceNodeStatus;
+};
+
+export type StartEmergenceRunInput = {
+  kind: EmergenceRunKind;
+  prompt?: string;
+  nodeId?: string;
+  /** 选择台上留下的原文，「材料编号:段号」 */
+  picked?: string[];
+  focus?: string;
 };
 
 // ── Contract 签名 ──
 
 export type CreateEmergenceTreeContract = (
   input: CreateEmergenceTreeInput
-) => Promise<ApiResponse<{ tree: EmergenceTree; seedNode: EmergenceNode }>>;
-
-export type ListEmergenceTreesContract = (
-  page?: number,
-  pageSize?: number
-) => Promise<ApiResponse<{ items: EmergenceTree[]; total: number; page: number; pageSize: number }>>;
-
-export type GetEmergenceTreeContract = (
-  treeId: string
-) => Promise<ApiResponse<{ tree: EmergenceTree; nodes: EmergenceNode[] }>>;
-
-export type DeleteEmergenceTreeContract = (
-  treeId: string
-) => Promise<ApiResponse<{ deleted: boolean }>>;
-
-export type UpdateEmergenceNodeContract = (
-  nodeId: string,
-  input: UpdateEmergenceNodeInput
-) => Promise<ApiResponse<{ updated: boolean }>>;
-
-export type DeleteEmergenceNodeContract = (
-  nodeId: string
-) => Promise<ApiResponse<{ deletedCount: number }>>;
-
-export type ExportEmergenceTreeContract = (
-  treeId: string
-) => Promise<ApiResponse<{ markdown: string }>>;
+) => Promise<ApiResponse<{ tree: { id: string; title: string } }>>;

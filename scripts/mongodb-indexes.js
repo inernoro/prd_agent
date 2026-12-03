@@ -2155,3 +2155,16 @@ db.hosted_site_comments.createIndex(
   { AiReplyDeployment: 1, AiReplyDueAt: 1 },
   { name: "idx_hosted_comment_ai_reply_due", partialFilterExpression: { AiReplyDueAt: { $type: "date" } } }
 );
+
+// collection: emergence_*
+// 涌现探索：按一次涌现取材料、讨论、方向和作品；执行器按部署作用域领取排队中的生成。仅 DBA 手动执行。
+db.emergence_trees.createIndex({ OwnerId: 1, UpdatedAt: -1 }, { name: "idx_emergence_trees_owner_updated" });
+db.emergence_nodes.createIndex({ TreeId: 1, CreatedAt: 1 }, { name: "idx_emergence_nodes_tree_created" });
+db.emergence_materials.createIndex({ TreeId: 1, Order: 1 }, { name: "idx_emergence_materials_tree_order" });
+db.emergence_messages.createIndex({ TreeId: 1, CreatedAt: 1 }, { name: "idx_emergence_messages_tree_created" });
+db.emergence_works.createIndex({ TreeId: 1 }, { name: "idx_emergence_works_tree" });
+db.emergence_works.createIndex({ OwnerId: 1, Kind: 1, UpdatedAt: -1 }, { name: "idx_emergence_works_owner_kind" });
+db.emergence_runs.createIndex({ Status: 1, DeploymentSlug: 1, CreatedAt: 1 }, { name: "idx_emergence_runs_queue" });
+db.emergence_runs.createIndex({ Kind: 1, Status: 1, CreatedAt: -1 }, { name: "idx_emergence_runs_timing" });
+db.design_artifact_runs_v2.createIndex({ EmergenceWorkId: 1 }, { name: "idx_design_run_v2_emergence_work", sparse: true });
+// end collection: emergence_*

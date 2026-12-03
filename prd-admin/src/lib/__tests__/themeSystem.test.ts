@@ -26,7 +26,6 @@ const TEAM_ACTIVITY_DIR = path.resolve(TEST_DIR, '../../pages/team-activity');
 const SETTINGS_PAGE_PATH = path.resolve(TEST_DIR, '../../pages/SettingsPage.tsx');
 const PEER_NODES_PATH = path.resolve(TEST_DIR, '../../pages/settings/PeerNodesSettings.tsx');
 const INFRA_SERVICES_PATH = path.resolve(TEST_DIR, '../../pages/infra-services/InfraServicesPage.tsx');
-const EMERGENCE_CARD_PATH = path.resolve(TEST_DIR, '../../pages/emergence/EmergenceTreeCard.tsx');
 const CDS_AGENT_PATH = path.resolve(TEST_DIR, '../../pages/cds-agent/CdsAgentPage.tsx');
 const PROJECT_ROUTE_PATH = path.resolve(TEST_DIR, '../../pages/project-route-agent/ProjectRouteAgentPage.tsx');
 const WEEKLY_POSTER_PATH = path.resolve(TEST_DIR, '../../pages/weekly-poster/PosterDesignerPage.tsx');
@@ -787,7 +786,6 @@ describe('主题系统契约', () => {
   it('设置子页、固定文字与动态文字色都服从自适应表面契约', () => {
     const peerNodes = fs.readFileSync(PEER_NODES_PATH, 'utf8');
     const infraServices = fs.readFileSync(INFRA_SERVICES_PATH, 'utf8');
-    const emergenceCard = fs.readFileSync(EMERGENCE_CARD_PATH, 'utf8');
 
     expect(peerNodes).toContain('className="surface-raised relative overflow-hidden');
     expect(peerNodes).not.toMatch(/linear-gradient\([^\n]*(?:22,\s*27,\s*36|34,\s*42,\s*55)/);
@@ -797,10 +795,6 @@ describe('主题系统契约', () => {
     expect(infraServices).toContain('<PageHeader');
     expect(infraServices).not.toMatch(/text-white(?:\/\d+)?\b/);
     expect(infraServices).not.toMatch(/rgba\(255\s*,\s*255\s*,\s*255|rgba\(0\s*,\s*0\s*,\s*0/);
-
-    expect(emergenceCard).toContain("color: 'var(--text-secondary)'");
-    expect(emergenceCard).toContain("background: 'linear-gradient(180deg, transparent, var(--bg-card-hover))'");
-    expect(emergenceCard).not.toMatch(/color:\s*hsla?\(/);
   });
 
   it('CDS Agent 跟随主题，不再固定暗色', () => {

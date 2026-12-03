@@ -1,0 +1,81 @@
+using System.Text.Json.Nodes;
+using PrdAgent.Core.Models;
+
+namespace PrdAgent.Api.Services.Emergence;
+
+/// <summary>树上的几条规矩，不碰数据库，方便逐条核对</summary>
+public static class EmergenceTreeRules
+{
+    public const int LaunchDirections = 3;
+    /// <summary>丁香紫（3）留给设想</summary>
+    private static readonly int[] Faces = { 0, 1, 2, 4, 5, 6, 7 };
+
+    public static EmergenceNode? Origin(IEnumerable<EmergenceNode> nodes) =>
+        nodes.FirstOrDefault(x => x.NodeType == EmergenceNodeType.Seed);
+
+    public static bool HasDirections(IEnumerable<EmergenceNode> nodes) => nodes.Any(x => x.NodeType != EmergenceNodeType.Seed);
+
+    /// <summary>原点下面的第一排。旧数据里没有种子的，没有父节点的就是第一排</summary>
+    public static List<EmergenceNode> Roots(IReadOnlyCollection<EmergenceNode> nodes)
+    {
+        var origin = Origin(nodes)?.Id;
+        return nodes.Where(x => x.NodeType == EmergenceNodeType.Capability && (x.ParentId == null || x.ParentId == origin)).ToList();
+    }
+
+    public static int NextFace(IReadOnlyCollection<EmergenceNode> nodes)
+    {
+        var used = nodes.Where(x => x.Face != null).Select(x => x.Face!.Value).ToHashSet();
+        return Faces.FirstOrDefault(x => !used.Contains(x), Faces[used.Count % Faces.Length]);
+    }
+
+    /// <summary>相邻、还没接起来过的方向，两两一对</summary>
+    public static List<(EmergenceNode A, EmergenceNode B)> OpenPairs(IReadOnlyCollection<EmergenceNode> nodes)
+    {
+        var roots = Roots(nodes);
+        var joined = nodes.Where(x => x.NodeType == EmergenceNodeType.Combination).Select(x => x.ParentIds).ToList();
+        return roots.Zip(roots.Skip(1)).Where(pair => !joined.Any(x => x.Contains(pair.First.Id) && x.Contains(pair.Second.Id))).ToList();
+    }
+
+    /// <summary>模型写的一个方向。没有一条依据是真的，就不算</summary>
+    public static EmergenceNode? ReadDirection(JsonObject item, EmergenceSources sources)
+    {
+        var title = Text(item, "title", 40);
+        var refs = sources.ResolveAll(Strings(item, "refs"));
+        if (title == null || refs.Count == 0 || IsOrigin(item)) return null;
+        var description = Text(item, "description", 300) ?? string.Empty;
+        return new EmergenceNode
+        {
+            Title = title,
+            Description = description,
+            Task = Text(item, "task", 400) ?? description,
+            Audience = Text(item, "audience", 100),
+            Unknown = Text(item, "unknown", 300),
+            Refs = refs,
+            GroundingType = EmergenceGroundingType.Document,
+            GroundingContent = string.Join("\n", refs.Select(x => x.Quote)),
+            GroundingRef = string.Join("；", refs.Select(x => $"《{x.MaterialTitle}》第 {x.Paragraph} 段")),
+            ValueScore = Score(item, "valueScore"),
+            DifficultyScore = Score(item, "difficultyScore"),
+            Tags = Strings(item, "tags").Take(3).Select(x => EmergencePrompts.Clip(x, 12)).ToList(),
+        };
+    }
+
+    public static bool IsOrigin(JsonObject item) => Text(item, "type", 20) == "origin";
+
+    public static string? Text(JsonObject item, string name, int max)
+    {
+        if (item[name] is not JsonValue value) return null;
+        var text = (value.TryGetValue<string>(out var raw) ? raw : value.ToString()).Trim();
+        return text.Length == 0 ? null : EmergencePrompts.Clip(text, max);
+    }
+
+    public static List<string> Strings(JsonObject item, string name) => item[name] switch
+    {
+        JsonArray list => list.OfType<JsonValue>().Select(x => x.ToString().Trim()).Where(x => x.Length > 0).ToList(),
+        JsonValue one => one.ToString().Split(new[] { ',', '，', '、' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList(),
+        _ => new List<string>(),
+    };
+
+    private static int Score(JsonObject item, string name) =>
+        item[name] is JsonValue value && double.TryParse(value.ToString(), out var score) ? Math.Clamp((int)Math.Round(score), 1, 5) : 3;
+}

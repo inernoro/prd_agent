@@ -2164,13 +2164,27 @@ export {
   deleteEmergenceTreeReal as deleteEmergenceTree,
   updateEmergenceNodeReal as updateEmergenceNode,
   deleteEmergenceNodeReal as deleteEmergenceNode,
-  exportEmergenceTreeReal as exportEmergenceTree,
+  updateEmergenceTreeReal as updateEmergenceTree,
+  addEmergenceMaterialsReal as addEmergenceMaterials,
+  addEmergenceUploadReal as addEmergenceUpload,
+  removeEmergenceMaterialReal as removeEmergenceMaterial,
+  readEmergenceMaterialReal as readEmergenceMaterial,
+  startEmergenceRunReal as startEmergenceRun,
+  getEmergenceRunReal as getEmergenceRun,
+  cancelEmergenceRunReal as cancelEmergenceRun,
+  watchEmergenceRunReal as watchEmergenceRun,
+  makeEmergenceWorkReal as makeEmergenceWork,
+  getEmergenceHandoffReal as getEmergenceHandoff,
+  getEmergenceHandoffBySiteReal as getEmergenceHandoffBySite,
+  changeEmergenceStoreReal as changeEmergenceStore,
 } from '@/services/real/emergence';
 export type {
-  EmergenceTree,
+  EmergenceDetail,
+  EmergenceHandoff,
   EmergenceNode,
-  CreateEmergenceTreeInput,
-  UpdateEmergenceNodeInput,
+  EmergenceRef,
+  EmergenceRun,
+  EmergenceWork,
 } from '@/services/contracts/emergence';
 
 // ── 个人任务树 ──

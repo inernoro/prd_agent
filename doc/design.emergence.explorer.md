@@ -1,130 +1,92 @@
-# 涌现探索器 · 设计
+# 涌现探索 · 设计
 
-> **版本**：v1.0 | **日期**：2026-04-07 | **状态**：已落地
+> **版本**：v2.0 | **日期**：2026-12-04 | **状态**：第一段已实现，后续分段见计划
 
-**一句话**：从一颗种子出发，让模型在三个维度上探索组合，把头脑风暴长成一棵可视的功能树。
-**谁该读**：做功能规划的产品；接手探索器的工程师。
-**读完能做什么**：说清三个维度各自产出什么。
+**一句话**：把几份材料放在一起问清楚，让模型写出一个原点和几个带原文依据的方向，再把方向交给知识库和网页托管去做，成果挂回方向。
+**谁该读**：用涌现规划下一步的人；接手涌现页面、接一种新作品的工程师。
+**读完能做什么**：说清依据怎么保证是真的、生成断了怎么接着看、作品怎么追到原文，以及老的涌现树怎么处理。
 
 ---
 
 ## 一、管理摘要
 
-- **解决什么问题**：团队在规划"下一步做什么"时缺少结构化的发散工具，头脑风暴结果散落在聊天记录和文档注释中
-- **方案概述**：可视化涌现探索工具——从一颗种子（文档/方案/想法）出发，通过 AI 在三个维度上探索和组合，生长出功能树
-- **业务价值**：让"下一步做什么"从拍脑袋变成有据可循的 AI 辅助决策
-- **影响范围**：后端（EmergenceController + EmergenceService）、管理后台（/emergence 页面，React Flow 画布）
-- **与文档空间的关系**：文档空间提供种子来源，涌现探索器消费种子内容
+- **解决什么问题**：材料散在几处，想法停在聊天里。讨论出的结论说不清从哪来，要做成东西还得把背景重新讲一遍。
+- **方案概述**：一次涌现从圈定材料开始，提问得到带引用的回答，引用过的原文攒起来。点「涌现」得到一个原点和三个方向，每个方向都有能点开的原文。方向可以继续拆、两两组合、放开设想，也可以直接存成条目或做成网页。
+- **业务价值**：每个结论都能点回原文，做出来的东西能追到当初那句话。
+- **影响范围**：管理后台的涌现页，知识库条目页和网页托管各加了一处「来自哪条方向」。
 
-## 二、核心概念
+## 二、谁会怎么用
 
-### 三维涌现模型
+产品负责人手上有几篇访谈和一份规则，想知道先做哪件事。放进来，问「几份材料哪里矛盾」，看回答下面摆着的原句。觉得差不多了，把这几段汇到一起，得到三个方向。挑一个做成网页发给同事，自己把它存进知识库。过几天同事问「这话哪来的」，从网页点回方向，再点回那一段原文。
 
-| 维度 | 含义 | 锚点要求 | AI 温度 |
-|------|------|---------|---------|
-| **一维·探索** | 从一个节点向下展开子功能 | 必须有现实锚点（文档证据） | 0.7 |
-| **二维·涌现** | 组合多个节点发现交叉价值 | 必须标注桥梁假设 | 0.7 |
-| **三维·幻想** | 放宽约束，想象 3-5 年后 | 必须标注未知数 | 0.9 |
+不想提问也可以直接涌现。没有自己的材料时，从系统已有的能力里想。
 
-### 反向自洽原则
+## 三、三种长法
 
-每个节点必须能顺着引用链回溯到种子文档。没有锚点的节点 = 幻觉。
+| 长法 | 从哪长 | 依据 | 还要说清 |
+| --- | --- | --- | --- |
+| 方向 | 原点，或者另一条方向往下拆 | 至少一段真实原文 | 要先弄清的事 |
+| 组合 | 两条相邻的主方向 | 继承两边，也可以再引 | 接起来要先成立的事 |
+| 设想 | 几条方向或组合 | 可以引用，不强求 | 要先成立的事 |
 
-```
-节点 → GroundingContent → 种子文档中的具体段落
-节点 → BridgeAssumptions → 组合成立的前提条件
-节点 → MissingCapabilities → 需要但当前没有的能力（借用法则）
-```
+没有依据的方向不收。画面上依据是原句，不是编号。
 
-### 种子文档 = 主角
+## 四、依据怎么保证是真的
 
-种子文档始终是 AI 分析的主上下文。系统能力扫描（InjectSystemCapabilities）是可选辅助。
+1. 服务端按当前用户的权限读材料，切成段，编上号，模型只看得到编过号的段落。
+2. 模型写完一条，服务端核对编号。不存在的、这次没读到的、不在范围里的去掉。
+3. 通过的引用冻结当时那一段的文字和指纹。原文后来改了，仍显示当时引用的内容，并说明已经改过。
+4. 一次最多读六万字，每份材料先分到一样多，用不完的让给长的。没读完的写明读到第几段。
+5. 看别人公开的涌现时，引用按看的人的权限显示。没有权限的材料只说看不了，不露标题和原句。
 
-## 三、数据模型
+## 五、生成怎么不怕中断
 
-### EmergenceTree（涌现树）
+生成是服务端的一个任务，页面只是看着它。模型写完一条，服务端就落一条，页面马上把占着位置的卡换成真的。
 
-| 字段 | 类型 | 说明 |
-|------|------|------|
-| Id | string | 主键 |
-| Title | string | 树标题 |
-| SeedContent | string | 种子内容（完整文本） |
-| SeedSourceType | string | text / document / conversation / url |
-| SeedSourceId | string? | 关联的文档条目 ID |
-| InjectSystemCapabilities | bool | 是否注入系统能力 |
-| NodeCount | int | 节点总数 |
-| MaxDepth | int | 最大深度 |
+页面拿到的是任务当前的完整样子，不是一条条增量。断线、刷新、去别的页面再回来，取一次就是最新的。用户点「停下」才会停，已经写完的留着。同一次涌现同时只跑一个任务。
 
-### EmergenceNode（涌现节点）
+## 六、作品怎么交接
 
-| 字段 | 类型 | 说明 |
-|------|------|------|
-| Id | string | 主键 |
-| TreeId | string | 所属树 |
-| ParentId | string? | 直接父节点 |
-| ParentIds | List\<string\> | 多父节点（涌现组合） |
-| Title | string | 功能名称 |
-| Description | string | 用户价值描述 |
-| GroundingContent | string | 现实锚点 |
-| GroundingType | string | document / capability / code / api |
-| TechPlan | string? | 实现思路 |
-| BridgeAssumptions | List\<string\> | 桥梁假设 |
-| MissingCapabilities | List\<string\> | 缺失能力 |
-| Dimension | int | 1/2/3 |
-| NodeType | string | seed / capability / combination / fantasy |
-| ValueScore | int | 价值评分 (1-5) |
-| DifficultyScore | int | 难度评分 (1-5) |
-| Status | string | idea / planned / building / done |
+选定方向要做成东西时，服务端冻结一份交接内容，分成两份：
 
-## 四、API 端点
+- **交代**：做什么、给谁看、还不知道的。只当作要求，不会出现在作品正文里。
+- **材料**：引用过的原文，不带材料名和段号。作品只能从这里取事实。
 
-| 方法 | 路径 | 用途 | 响应 |
-|------|------|------|------|
-| POST | /api/emergence/trees | 创建涌现树 | tree + seedNode |
-| GET | /api/emergence/trees | 列出涌现树 | 分页列表 |
-| GET | /api/emergence/trees/{id} | 获取树 + 全部节点 | tree + nodes |
-| DELETE | /api/emergence/trees/{id} | 删除树（级联） | |
-| PUT | /api/emergence/nodes/{id} | 更新节点 | |
-| DELETE | /api/emergence/nodes/{id} | 删除节点（级联子树） | |
-| POST | /api/emergence/nodes/{id}/explore | **SSE** 一维探索 | stage/node/error/done |
-| POST | /api/emergence/trees/{id}/emerge | **SSE** 二维/三维涌现 | stage/node/error/done |
-| GET | /api/emergence/trees/{id}/export | 导出 Markdown | markdown |
+作品的编号由「哪条方向、哪种作品」算出来，同一条方向重复点同一种，打开的是已有的那件。作品做到哪一步，直接读网页托管的任务或知识库的条目，涌现不另存一份状态。
 
-### SSE 事件格式
+条目一点就存，所以默认存进只有自己看得到的库，打开后可以换。
 
-```
-event: stage    → { stage, message }     // 阶段状态
-event: node     → { EmergenceNode }      // 新生成的节点
-event: error    → { message }            // LLM 错误详情
-event: done     → { totalNew, error? }   // 完成
-```
+## 七、数据设计
 
-## 五、AppCallerCode
+| 集合 | 存什么 | 说明 |
+| --- | --- | --- |
+| `emergence_trees` | 一次涌现：标题、目标、圈定范围、正在跑的任务 | 老的树是同一张表 |
+| `emergence_nodes` | 原点和方向：逐段依据、做什么、给谁看、要先弄清的事、状态 | 老节点的新字段为空 |
+| `emergence_materials` | 圈定的材料 | 知识条目只记编号，上传的文本存正文 |
+| `emergence_messages` | 讨论，回答带引用 | 攒下的原文从这里算出来 |
+| `emergence_runs` | 生成任务：输入、进度、正在写的那一条 | 带部署标记，别的分支领不走 |
+| `emergence_works` | 作品：交接内容，指向的条目或网页 | 状态不存在这里 |
 
-| Code | 用途 | 模型类型 |
-|------|------|---------|
-| `emergence-explorer.explore::chat` | 一维探索 | chat |
-| `emergence-explorer.emerge::chat` | 二维/三维涌现 | chat |
+## 八、老的涌现树
 
-需要在管理后台执行「初始化应用」（POST /api/settings/init/default-apps）注册到数据库。
+老的树、节点和公开状态都不改，用同一张画布打开。老节点只有一段文字依据，界面写明「来自方向说明」。老的种子当成一份材料，往下想时能逐段引用。
 
-## 六、前端架构
+## 九、模型调用
 
-- **React Flow** — 节点/边可视化画布
-- **useSseStream** — SSE 流式 hook，实时接收 stage/node/done 事件
-- **toast** — 探索结果反馈（成功/失败/0 节点警告）
-- **MiniMap** — 缩略导航
+提问用 `emergence-explorer.explore::chat`，涌现、往下拆、组合和设想按原来的分工用 `emergence-explorer.explore::chat` 和 `emergence-explorer.emerge::chat`。都走统一网关，页面显示实际用的模型、已用时间和通常时间。
 
-### 文档 → 涌现流转
+## 十、风险和取舍
 
-```
-文档空间 → 点击涌现按钮 → /emergence?seedSourceType=document&seedSourceId={id}&seedTitle={title}
-涌现创建对话框 → 通过 getDocumentContent(sourceId) 拉取文档全文
-→ 填入 seedContent → 创建涌现树 → 进入画布
-```
+- 材料总量超过六万字时只读前面一部分。以后按问题挑段落。
+- 网页只拿到引用过的原文，内容可能偏少。可以在网页托管里继续加资料。
+- 模型偶尔少写一两条。页面说明写出了几条，不补凑。
 
-## 七、关联设计文档
+## 实现来源
 
-- [design.knowledge-base.store.md](./design.knowledge-base.store.md) — 文档空间（涌现的种子来源）
-- [design.emergence.system.md](./design.emergence.system.md) — 系统涌现概念文档（涌现探索器是这个概念的具体实现）
-- `.claude/rules/no-rootless-tree.md` — 无根之木禁令 + 借用法则
+后端在 `prd-api/src/PrdAgent.Api/Services/Emergence/`，页面在 `prd-admin/src/pages/emergence/workbench/`，各处接手的共用件在 `prd-admin/src/components/emergence/`。
+
+## 关联文档
+
+- [涌现工作台计划](./plan.emergence.workbench.md)
+- [系统涌现](./design.emergence.system.md)
+- [知识库](./design.knowledge-base.store.md)

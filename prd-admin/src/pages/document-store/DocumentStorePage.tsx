@@ -175,6 +175,7 @@ import { resolveAvatarUrl } from '@/lib/avatar';
 import { DocBrowser } from '@/components/doc-browser/DocBrowser';
 import { DocEmptyState } from '@/components/doc-browser/DocEmptyState';
 import { BacklinksPanel } from '@/components/doc-browser/BacklinksPanel';
+import { EntryHandoff } from '@/components/emergence/Handoff';
 import { WikilinkHoverCard } from '@/components/doc-browser/WikilinkHoverCard';
 import { setWikilinkEntries } from '@/lib/wikilinkCache';
 import type {
@@ -2909,6 +2910,7 @@ function StoreDetailView({ storeId, onBack, onOpenLibrary, onOpenLegacySyncPanel
             const entry = entries.find(item => item.id === entryId);
             return (
               <>
+                {entry?.metadata?.emergenceWorkId && <EntryHandoff key={entry.metadata.emergenceWorkId} workId={entry.metadata.emergenceWorkId} onMoved={(nextStore) => navigate(`/document-store?store=${nextStore}&entry=${entryId}`)} />}
                 {canManageTutorialGraph && <TutorialLinkedPages sourceId={entry?.metadata?.sourceId} snapshot={tutorialGraph} onOpenRoute={openGatewayRoute} />}
                 <BacklinksPanel entryId={entryId} onJumpToEntry={(id) => setSelectedEntryId(id)} />
               </>

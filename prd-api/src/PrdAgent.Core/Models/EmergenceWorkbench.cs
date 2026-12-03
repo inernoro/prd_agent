@@ -1,0 +1,203 @@
+using System.Text.Json.Serialization;
+using PrdAgent.Core.Interfaces;
+
+namespace PrdAgent.Core.Models;
+
+/// <summary>
+/// 指到某份材料的某一段（从 1 数），并冻结当时的原文。
+/// 编号由服务端给，模型只能引用；原文之后被改，仍看得到当时引用的是什么。
+/// </summary>
+public class EmergenceRef
+{
+    public string MaterialId { get; set; } = string.Empty;
+    public int Paragraph { get; set; }
+    public string MaterialTitle { get; set; } = string.Empty;
+    /// <summary>引用那一刻的段落原文</summary>
+    public string Quote { get; set; } = string.Empty;
+    /// <summary>段落原文的指纹，用来发现原文后来改过</summary>
+    public string Hash { get; set; } = string.Empty;
+
+    [JsonIgnore]
+    public string Key => $"{MaterialId}:{Paragraph}";
+}
+
+/// <summary>
+/// 一次涌现圈定的一份材料。知识库文章只记身份，正文每次重新读、重新核对权限；
+/// 上传的文本没有别的出处，正文存在这里。
+/// </summary>
+public class EmergenceMaterial
+{
+    public string Id { get; set; } = Guid.NewGuid().ToString("N");
+    public string TreeId { get; set; } = string.Empty;
+    public string OwnerId { get; set; } = string.Empty;
+    public string Kind { get; set; } = EmergenceMaterialKind.Document;
+    public string Title { get; set; } = string.Empty;
+    public string? StoreId { get; set; }
+    public string? StoreName { get; set; }
+    public string? EntryId { get; set; }
+    /// <summary>只有上传的文本才有</summary>
+    [JsonIgnore]
+    public string? Body { get; set; }
+    /// <summary>圈定的先后。材料颜色和编号都按它排，移除前面的不影响后面的编号身份（身份是 Id）</summary>
+    public int Order { get; set; }
+    /// <summary>移出范围但讨论里引用过：不再读给模型，旧引用仍能核对权限、点开原文</summary>
+    public DateTime? RemovedAt { get; set; }
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+}
+
+public static class EmergenceMaterialKind
+{
+    public const string Document = "document";
+    public const string Upload = "upload";
+    /// <summary>系统能力：不落库，由 InjectSystemCapabilities 决定在不在范围里</summary>
+    public const string System = "system";
+    /// <summary>旧涌现树的种子全文：不落库，从 SeedContent 读</summary>
+    public const string Seed = "seed";
+
+    public const string SystemId = "system";
+    public const string SeedId = "seed";
+}
+
+/// <summary>讨论里的一条。回答里的 [1] 对应 Refs 的第 1 条</summary>
+public class EmergenceMessage
+{
+    public string Id { get; set; } = Guid.NewGuid().ToString("N");
+    public string TreeId { get; set; } = string.Empty;
+    public string OwnerId { get; set; } = string.Empty;
+    public string Role { get; set; } = EmergenceMessageRole.User;
+    public string Text { get; set; } = string.Empty;
+    public List<EmergenceRef> Refs { get; set; } = new();
+    public string? RunId { get; set; }
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+}
+
+public static class EmergenceMessageRole
+{
+    public const string User = "user";
+    public const string Assistant = "assistant";
+}
+
+/// <summary>一次生成。在服务端跑，离开页面不中断，回来按同一个 Id 接着看</summary>
+public class EmergenceRun : ITaskAuthorizedRun
+{
+    public string Id { get; set; } = Guid.NewGuid().ToString("N");
+    public string TreeId { get; set; } = string.Empty;
+    public string OwnerId { get; set; } = string.Empty;
+    public string Kind { get; set; } = EmergenceRunKind.Discuss;
+    public string Status { get; set; } = RunStatuses.Queued;
+
+    /// <summary>read / think / origin / spread</summary>
+    public string Phase { get; set; } = EmergenceRunPhase.Read;
+
+    // ── 输入，创建时冻结 ──
+    /// <summary>提问原文，或用户说的一句话</summary>
+    public string? Prompt { get; set; }
+    /// <summary>往下想的那个节点</summary>
+    public string? NodeId { get; set; }
+    /// <summary>用户在选择台上留下的原文</summary>
+    public List<EmergenceRef> Picked { get; set; } = new();
+
+    // ── 过程，给页面看 ──
+    /// <summary>回答写到哪了（讨论），编号已换成 [n]</summary>
+    public string LiveText { get; set; } = string.Empty;
+    /// <summary>正在写的这一条的标题和说明，还没写完</summary>
+    public string? DraftTitle { get; set; }
+    public string? DraftDescription { get; set; }
+    /// <summary>模型思考的最后一小段</summary>
+    public string? ThinkingTail { get; set; }
+    /// <summary>这次打算长几条，已经落了几条</summary>
+    public int Expected { get; set; }
+    public int Landed { get; set; }
+    /// <summary>这次实际用的模型和平台，网关告诉我们的，只用来显示</summary>
+    public string? ResolvedModel { get; set; }
+    public string? ResolvedPlatform { get; set; }
+    /// <summary>同类生成最近的用时中位数。没有记录就是空，不猜</summary>
+    public int? EstimateSeconds { get; set; }
+    /// <summary>每改一次加一，页面据此知道有没有新东西</summary>
+    public long Revision { get; set; }
+
+    // ── 结果 ──
+    /// <summary>给用户看的一句话：失败原因和怎么办，或完成但有缺口</summary>
+    public string? Notice { get; set; }
+    public bool CancelRequested { get; set; }
+
+    [JsonIgnore]
+    public string? TaskPermitId { get; set; }
+    /// <summary>只有同一次部署的执行器能领，见 DeploymentScope</summary>
+    [JsonIgnore]
+    public string? DeploymentSlug { get; set; }
+    [JsonIgnore]
+    public DateTime HeartbeatAt { get; set; } = DateTime.UtcNow;
+
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+    public DateTime? StartedAt { get; set; }
+    public DateTime? EndedAt { get; set; }
+}
+
+public static class EmergenceRunKind
+{
+    /// <summary>围绕材料提问</summary>
+    public const string Discuss = "discuss";
+    /// <summary>涌现出原点和三个方向</summary>
+    public const string Launch = "launch";
+    /// <summary>对一条继续往下想</summary>
+    public const string Explore = "explore";
+    /// <summary>再长一个主方向</summary>
+    public const string Root = "root";
+    /// <summary>把相邻的方向接起来</summary>
+    public const string Combine = "combine";
+    /// <summary>放开了想</summary>
+    public const string Dream = "dream";
+
+    public static readonly string[] All = { Discuss, Launch, Explore, Root, Combine, Dream };
+}
+
+public static class EmergenceRunPhase
+{
+    public const string Read = "read";
+    public const string Think = "think";
+    public const string Origin = "origin";
+    public const string Spread = "spread";
+}
+
+/// <summary>
+/// 从一条方向做出来的一件作品。这里只存交接的内容和它指向谁，
+/// 做到哪一步直接读各自的任务，不另存一份状态。
+/// 同一条方向的同一种作品只有一件：Id 由两者算出来，连点两次也只会建一件。
+/// </summary>
+public class EmergenceWork
+{
+    public string Id { get; set; } = string.Empty;
+    public string TreeId { get; set; } = string.Empty;
+    public string NodeId { get; set; } = string.Empty;
+    public string OwnerId { get; set; } = string.Empty;
+    public string Kind { get; set; } = EmergenceWorkKind.Web;
+
+    // ── 交接内容，交出去那一刻冻结 ──
+    public string Title { get; set; } = string.Empty;
+    public string Description { get; set; } = string.Empty;
+    /// <summary>做什么。只给下一个智能体看</summary>
+    public string Task { get; set; } = string.Empty;
+    /// <summary>给谁看。只给下一个智能体看</summary>
+    public string Audience { get; set; } = string.Empty;
+    /// <summary>还不知道什么。只给下一个智能体看</summary>
+    public string? Unknown { get; set; }
+    /// <summary>可以写进作品的原文</summary>
+    public List<EmergenceRef> Refs { get; set; } = new();
+    /// <summary>旧方向没有逐段依据，只有一段模型写的说明</summary>
+    public string? LegacyGrounding { get; set; }
+
+    // ── 指向谁 ──
+    /// <summary>知识条目</summary>
+    public string? EntryId { get; set; }
+    public string? StoreId { get; set; }
+
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+    public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
+}
+
+public static class EmergenceWorkKind
+{
+    public const string Knowledge = "knowledge";
+    public const string Web = "web";
+}

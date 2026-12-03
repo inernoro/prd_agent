@@ -8,6 +8,7 @@ using MongoDB.Bson;
 using MongoDB.Driver;
 using PrdAgent.Api.Extensions;
 using PrdAgent.Api.Services;
+using PrdAgent.Api.Services.Emergence;
 using PrdAgent.Core.Interfaces;
 using PrdAgent.Core.LlmGateway;
 using PrdAgent.Core.Models;
@@ -78,6 +79,7 @@ public sealed partial class DesignArtifactsController : ControllerBase
     private readonly IDesignGenerationSettingsService? _generationSettings;
     private readonly IPersonalStyleDerivationService? _styleDerivation;
     private readonly IModelResolver? _modelResolver;
+    private readonly EmergenceWorkService? _emergenceWorks;
 
     public DesignArtifactsController(
         MongoDbContext db,
@@ -92,7 +94,8 @@ public sealed partial class DesignArtifactsController : ControllerBase
         ILogger<DesignArtifactsController>? logger = null,
         IDesignGenerationSettingsService? generationSettings = null,
         IPersonalStyleDerivationService? styleDerivation = null,
-        IModelResolver? modelResolver = null)
+        IModelResolver? modelResolver = null,
+        EmergenceWorkService? emergenceWorks = null)
     {
         _db = db;
         _events = events;
@@ -107,6 +110,7 @@ public sealed partial class DesignArtifactsController : ControllerBase
         _generationSettings = generationSettings;
         _styleDerivation = styleDerivation;
         _modelResolver = modelResolver;
+        _emergenceWorks = emergenceWorks;
     }
 
     [HttpGet("model-options")]
@@ -242,6 +246,25 @@ public sealed partial class DesignArtifactsController : ControllerBase
                 ErrorCodes.PERMISSION_DENIED, "你在该团队是只读或非成员角色，无法把生成的网页放进这个空间"));
         }
 
+        EmergenceWork? emergenceWork = null;
+        DesignUploadedSource? emergenceSource = null;
+        if (!isCodeFilm && quickCreation == null && TrimOptional(request.EmergenceWorkId, 64) is { } emergenceWorkId)
+        {
+            if (_emergenceWorks == null) return Conflict(ApiResponse<object>.Fail("EMERGENCE_UNAVAILABLE", "暂时接不住从涌现带来的内容，请稍后再试"));
+            try { (emergenceWork, emergenceSource) = await _emergenceWorks.PrepareWebAsync(emergenceWorkId, userId); }
+            catch (EmergenceWorkException ex) { return BadRequest(ApiResponse<object>.Fail(ErrorCodes.INVALID_FORMAT, ex.Message)); }
+            // 同一条方向的网页只有一张：已经在做或做好了，就回到那一次
+            if (await _emergenceWorks.CurrentRunAsync(emergenceWork.Id) is { } current
+                && await _db.DesignArtifactRuns.Find(x => x.Id == current.Id && x.UserId == userId).FirstOrDefaultAsync(CancellationToken.None) is { } existing)
+            {
+                var siteId = existing.ArtifactSiteId ?? existing.ProducedArtifactSiteId;
+                if (existing.Status != RunStatuses.Done || siteId != null
+                    && await _db.HostedSites.CountDocumentsAsync(x => x.Id == siteId, cancellationToken: CancellationToken.None) > 0)
+                    return Accepted(ApiResponse<object>.Ok(ToDto(existing)));
+            }
+            instruction = EmergenceHandoff.Instruction(emergenceWork, instruction);
+        }
+
         var runtimeDecision = WebPageDesignRuntimePolicy.ResolveForNewRun(request.Runtime);
         var runtime = runtimeDecision.Runtime;
         if (runtimeDecision.ClientOverrideIgnored)
@@ -306,6 +329,7 @@ public sealed partial class DesignArtifactsController : ControllerBase
             _logger?.LogInformation("Reference style could not be derived: {Code}", ex.Code);
             return BadRequest(ApiResponse<object>.Fail("REFERENCE_SITE_STYLE_UNAVAILABLE", "无法提取这张网页的样式，请选择另一张你创建的 HTML 网页"));
         }
+        if (emergenceSource != null) uploadedSources.Insert(0, emergenceSource);
         if (references.Count == 0 && uploadedSources.Count == 0)
             return BadRequest(ApiResponse<object>.Fail(ErrorCodes.INVALID_FORMAT, "请至少选择一篇知识或上传一个文件作为网页内容来源"));
         if (references.Count > 3)
@@ -335,7 +359,11 @@ public sealed partial class DesignArtifactsController : ControllerBase
             : string.Equals(request.SourceSurface, DesignArtifactSourceSurfaces.KnowledgeBase, StringComparison.OrdinalIgnoreCase)
             ? DesignArtifactSourceSurfaces.KnowledgeBase
             : DesignArtifactSourceSurfaces.WebHosting;
-        var runId = Guid.NewGuid().ToString("N");
+        // 从方向来的：编号由「第几次做」算出来，两个页面同时点开始也只会建一次
+        var runId = emergenceWork == null ? Guid.NewGuid().ToString("N")
+            : Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes($"emergence-web:{emergenceWork.Id}:"
+                + await _db.DesignArtifactRuns.CountDocumentsAsync(x => x.EmergenceWorkId == emergenceWork.Id, cancellationToken: CancellationToken.None))))
+                .ToLowerInvariant()[..32];
         var createdAt = DateTime.UtcNow;
         DesignArtifactLlmRequestPolicy requestPolicy;
         try
@@ -387,7 +415,8 @@ public sealed partial class DesignArtifactsController : ControllerBase
             LlmRequestPolicy = requestPolicy,
             RuntimeConnectionId = capability.ConnectionId,
             Instruction = instruction,
-            Title = TrimOptional(request.Title, 200)
+            EmergenceWorkId = emergenceWork?.Id,
+            Title = TrimOptional(emergenceWork?.Title ?? request.Title, 200)
                     ?? (snapshots.Count > 0 ? snapshots[0].Title : Path.GetFileNameWithoutExtension(uploadedSources[0].FileName)),
             KnowledgeReferences = snapshots.ToList(),
             KnowledgeOriginals = originals,
@@ -424,7 +453,9 @@ public sealed partial class DesignArtifactsController : ControllerBase
         if (quickCreation != null && run.ToBson().LongLength > maxInitialRunBytes)
             return BadRequest(ApiResponse<object>.Fail(ErrorCodes.INVALID_FORMAT,
                 "这次稿件打包后超出任务存储容量，请减少文件体积后再提交"));
-        await _db.DesignArtifactRuns.InsertOneAsync(run, cancellationToken: CancellationToken.None);
+        try { await _db.DesignArtifactRuns.InsertOneAsync(run, cancellationToken: CancellationToken.None); }
+        catch (MongoWriteException ex) when (emergenceWork != null && ex.WriteError?.Category == ServerErrorCategory.DuplicateKey)
+        { return Accepted(ApiResponse<object>.Ok(ToDto(await _db.DesignArtifactRuns.Find(x => x.Id == runId).SingleAsync(CancellationToken.None)))); }
 
         var meta = new RunMeta
         {
@@ -1408,7 +1439,7 @@ public sealed partial class DesignArtifactsController : ControllerBase
         run.Operation,
         run.SourceSurface,
         run.Runtime,
-        run.Instruction,
+        instruction = EmergenceHandoff.Visible(run.Instruction),
         // 实际执行的模型与平台：刷新或恢复未完成任务时，面板靠它显示「{模型} · {平台}」，
         // 而不是只显示运行时名字（ai-model-visibility §4）。
         run.ResolvedModel,
@@ -1476,7 +1507,8 @@ public sealed partial class DesignArtifactsController : ControllerBase
         run.RestartedFromRunId,
         run.Error,
         failureCode = run.LifecycleFailureCode,
-        retryInstruction = IsRestartableWebGenerationFailure(run) ? run.Instruction : null,
+        retryInstruction = IsRestartableWebGenerationFailure(run) ? EmergenceHandoff.Visible(run.Instruction) : null,
+        run.EmergenceWorkId,
         runtimeFailure = ToRuntimeFailureDto(run.RuntimeFailure),
         cancelRequested = run.CancelRequestedAt.HasValue,
         run.CancelRequestedAt,
@@ -1571,6 +1603,7 @@ public sealed partial class DesignArtifactsController : ControllerBase
         Title = source.Title,
         TargetSiteId = source.TargetSiteId,
         LinkedRunId = source.Id,
+        EmergenceWorkId = source.EmergenceWorkId,
         RestartedFromRunId = source.Id,
         RestartIdempotencyKeyHash = keyHash,
         LlmRequestPolicy = source.LlmRequestPolicy,
@@ -1829,6 +1862,9 @@ public sealed class CreateDesignArtifactRunRequest
     public string? DesignSystemId { get; set; }
 
     public string? ReferenceSiteId { get; set; }
+
+    /// <summary>从涌现的一条方向带来的内容。有它就不用再选资料：材料和交代都由服务端按它取</summary>
+    public string? EmergenceWorkId { get; set; }
 
     /// <summary>直接上传的文件（附件编号，最多 5 个）；与知识库引用至少有一种。</summary>
     public List<string>? AttachmentIds { get; set; }

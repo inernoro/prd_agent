@@ -117,6 +117,7 @@ import { ShareDock, useDockDrag, DOCK_EVENTS, type DockDropDetail, type ShareDoc
 import { MobileBottomSheet } from '@/components/mobile/MobileBottomSheet';
 import { MobileFab } from '@/components/mobile/MobileFab';
 import SiteWorkbench, { type WorkbenchTarget } from '@/components/web-hosting/workbench/SiteWorkbench';
+import { getEmergenceHandoff } from '@/services';
 import GenerateSiteMenu from '@/components/web-hosting/GenerateSiteMenu';
 import GenerationSettingsDrawer from '@/components/web-hosting/GenerationSettingsDrawer';
 import { parseDesignArtifactLaunch } from '@/lib/designArtifactLaunch';
@@ -500,12 +501,28 @@ export default function WebPagesPage() {
     }
   };
 
+  /** 从涌现的一条方向来：做好过就打开那一张，没做过就带着要求和原文打开工作台 */
+  const openFromEmergence = async (workId: string) => {
+    const handoff = await getEmergenceHandoff(workId);
+    if (!handoff.success) { toast.error('从涌现带来的内容打不开', handoff.error?.message); return; }
+    const { siteId } = handoff.data.work;
+    const made = siteId ? await getSite(siteId) : null;
+    setWorkbenchTarget(made?.success ? { kind: 'site', site: made.data } : { kind: 'new', emergence: handoff.data });
+  };
+
   useEffect(() => {
     if (!location.search || consumedLaunchRef.current === location.search) return;
     if (new URLSearchParams(location.search).get('legacyCreate') === '1') {
       consumedLaunchRef.current = location.search;
       uploadDialogSpaceRef.current = currentSpace;
       setWorkbenchTarget({ kind: 'new' });
+      return;
+    }
+    const emergenceWork = new URLSearchParams(location.search).get('emergenceWork');
+    if (emergenceWork) {
+      consumedLaunchRef.current = location.search;
+      uploadDialogSpaceRef.current = currentSpace;
+      void openFromEmergence(emergenceWork);
       return;
     }
     const launch = parseDesignArtifactLaunch(location.search);

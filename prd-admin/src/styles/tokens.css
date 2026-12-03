@@ -1833,3 +1833,29 @@ html[data-perf-mode="performance"] .app-aurora {
   --cinema-glass: rgba(23, 37, 54, 0.60);
   --cinema-border: rgba(185, 218, 250, 0.26);
 }
+
+/* 涌现。--emw-m0 到 m4 是材料的颜色，接手的页面也用，所以深浅各一组。
+   涌现页自己是一片夜空，两种主题下都保持夜色：在页面里覆盖语义变量，正式按钮会跟着变。 */
+:root { --emw-m0: #ff8d9a; --emw-m1: #ffc467; --emw-m2: #5fdcc0; --emw-m3: #c7a4ff; --emw-m4: #ff9d62; --emw-core: #ffc467; --emw-sky: #150d0f; }
+[data-theme='light'] { --emw-m0: #b02548; --emw-m1: #8a5600; --emw-m2: #0b6a5b; --emw-m3: #6a3cc0; --emw-m4: #a4450d; --emw-core: #8a5600; }
+
+:is(.emw, body[data-emw-night] [role='dialog']) {
+  color-scheme: dark;
+  --emw-m0: #ff8d9a; --emw-m1: #ffc467; --emw-m2: #5fdcc0; --emw-m3: #c7a4ff; --emw-m4: #ff9d62; --emw-core: #ffc467; --emw-mini-mask: #150d0fa6;
+  --bg-base: #150d0f; --bg-elevated: #23181a; --bg-card: #ffe8cc0d; --bg-secondary: #ffe8cc12; --bg-tertiary: #352629; --bg-input: #ffe8cc0f; --panel-solid: #23181a; --nested-block-bg: #ffe8cc0a;
+  --text-primary: #fbf3e8; --text-secondary: #d3c5b4; --text-muted: #a89a8b;
+  --border-subtle: #ffe2bb1c; --border-default: #ffe2bb30; --selection-bg: #ffc4671f;
+  --accent-primary: #ffc467; --accent-fg-violet: #ffc467; --semantic-danger-text: #ff9c8f;
+  --button-primary-bg: #ffc467; --button-primary-bg-hover: #ffd58d; --button-primary-fg: #2a1603;
+}
+body[data-emw-night] [role='dialog'] { background: #23181a !important; border-color: #ffe2bb30 !important; color: #fbf3e8; }
+:is(.emw, body[data-emw-night] [role='dialog']) .map-btn.map-btn-primary { background: #ffc467 !important; color: #2a1603 !important; border-color: transparent !important; box-shadow: none !important; }
+:is(.emw, body[data-emw-night] [role='dialog']) .map-btn.map-btn-primary:hover:not(:disabled) { background: #ffd58d !important; }
+:is(.emw, body[data-emw-night] [role='dialog']) .map-btn.map-btn-ghost { color: #d3c5b4; }
+:is(.emw, body[data-emw-night] [role='dialog']) .map-btn.map-btn-ghost:hover:not(:disabled) { color: #fbf3e8; background: #ffe8cc14; }
+:is(.emw, body[data-emw-night] [role='dialog']) .map-btn.map-btn-secondary { color: #fbf3e8; background: #ffe8cc12; border-color: #ffe2bb30; }
+:is(.emw, body[data-emw-night] [role='dialog']) .map-btn.map-btn-secondary:hover:not(:disabled) { background: #ffe8cc1f; border-color: #ffe2bb59; }
+/* 五颗行星各自的光，和 FlatArt 里的画面对应 */
+[data-planet='0'] { --planet: #ff7c8c; } [data-planet='1'] { --planet: #ffbd57; } [data-planet='2'] { --planet: #4fd8b9; } [data-planet='3'] { --planet: #bb95ff; } [data-planet='4'] { --planet: #ff8b4a; }
+[data-planet='5'] { --planet: #c3d24e; } [data-planet='6'] { --planet: #ffab92; } [data-planet='7'] { --planet: #dc9a68; }
+.emw { --emw-planet-0: #ff7c8c; --emw-planet-1: #ffbd57; --emw-planet-2: #4fd8b9; --emw-planet-3: #bb95ff; --emw-planet-4: #ff8b4a; --emw-planet-5: #c3d24e; --emw-planet-6: #ffab92; --emw-planet-7: #dc9a68; }

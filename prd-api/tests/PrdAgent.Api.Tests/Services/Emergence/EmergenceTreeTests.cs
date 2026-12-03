@@ -1,0 +1,171 @@
+using System.Text.Json.Nodes;
+using PrdAgent.Api.Services.Emergence;
+using PrdAgent.Core.Models;
+using Shouldly;
+using Xunit;
+
+namespace PrdAgent.Api.Tests.Services.Emergence;
+
+public class EmergenceTreeTests
+{
+    private static readonly EmergenceSources Sources = EmergenceSources.Plan(new[]
+    { new LoadedMaterial(new EmergenceMaterial { Id = "a", Title = "客服问题" }, new[] { "一", "二", "三" }, EmergenceMaterialState.Ok) });
+
+    // ── 一边写一边落位 ──
+
+    [Fact]
+    public void Objects_come_out_as_soon_as_they_close()
+    {
+        var stream = new EmergenceObjectStream();
+        stream.Append("```json\n{\"type\":\"origin\",\"title\":\"原").ShouldBeEmpty();
+        stream.Draft().Title.ShouldBe("原");
+        stream.Append("点\",\"refs\":[\"M1-1\"]}\n{\"ti").Single()["title"]!.ToString().ShouldBe("原点");
+        stream.Append("tle\":\"方向 {一}\",\"description\":\"带\\\"引号\\\"和 } 括号").ShouldBeEmpty();
+        stream.Draft().ShouldBe(("方向 {一}", "带\"引号\"和 } 括号"));
+        stream.Append("\"}").Single()["title"]!.ToString().ShouldBe("方向 {一}");
+        stream.Draft().ShouldBe((null, null));
+    }
+
+    [Theory]
+    [InlineData("[{\"title\":\"甲\"},{\"title\":\"乙\"}]")]
+    [InlineData("好的，\"这是结果：\n{\"title\":\"甲\"}\n{\"title\":\"乙\"}")]
+    [InlineData("{\"directions\":[{\"title\":\"甲\",},{\"title\":\"乙\"}]}")]
+    public void Any_wrapping_gives_the_same_objects(string text)
+    {
+        var stream = new EmergenceObjectStream();
+        text.SelectMany(c => stream.Append(c.ToString())).Select(x => x["title"]!.ToString()).ShouldBe(new[] { "甲", "乙" });
+    }
+
+    // ── 方向必须有依据 ──
+
+    [Fact]
+    public void Direction_without_a_real_reference_is_not_a_direction()
+    {
+        EmergenceTreeRules.ReadDirection(Json("{\"title\":\"凭空\",\"refs\":[\"M1-9\"]}"), Sources).ShouldBeNull();
+        EmergenceTreeRules.ReadDirection(Json("{\"title\":\"没写\"}"), Sources).ShouldBeNull();
+        var node = EmergenceTreeRules.ReadDirection(Json("{\"title\":\"两问选套餐\",\"description\":\"先问再推荐\",\"audience\":\"客户\",\"refs\":[\"M1-2\",\"M7-1\",\"[M1-3]\"],\"valueScore\":\"9\",\"difficultyScore\":2.4}"), Sources)!;
+        node.Refs.Select(x => x.Paragraph).ShouldBe(new[] { 2, 3 });
+        node.Task.ShouldBe("先问再推荐", "没写做什么时用说明顶上");
+        (node.ValueScore, node.DifficultyScore).ShouldBe((5, 2));
+        node.GroundingContent.ShouldBe("二\n三", "旧的导出和展示仍能读到依据");
+    }
+
+    // ── 老数据 ──
+
+    [Fact]
+    public void Old_tree_keeps_its_shape()
+    {
+        var seed = Node("s", EmergenceNodeType.Seed);
+        var a = Node("a", EmergenceNodeType.Capability, "s"); var b = Node("b", EmergenceNodeType.Capability, "s"); var c = Node("c", EmergenceNodeType.Capability, "s");
+        var kid = Node("k", EmergenceNodeType.Capability, "a");
+        var combo = Node("x", EmergenceNodeType.Combination, "a", "b");
+        var all = new List<EmergenceNode> { seed, a, b, c, kid, combo };
+        EmergenceTreeRules.Origin(all).ShouldBe(seed);
+        EmergenceTreeRules.Roots(all).ShouldBe(new[] { a, b, c });
+        EmergenceTreeRules.OpenPairs(all).ShouldBe(new[] { (b, c) });
+        EmergenceTreeRules.HasDirections(new[] { seed }).ShouldBeFalse("只有种子的旧树还能接着涌现");
+        EmergenceTreeRules.Roots(new[] { a, Node("free", EmergenceNodeType.Capability) }).Select(x => x.Id).ShouldBe(new[] { "free" });
+    }
+
+    [Fact]
+    public void Faces_are_not_shared_until_they_run_out_and_lilac_stays_free()
+    {
+        var nodes = new List<EmergenceNode>();
+        for (var i = 0; i < 7; i++) nodes.Add(new EmergenceNode { Face = EmergenceTreeRules.NextFace(nodes) });
+        nodes.Select(x => x.Face!.Value).ShouldBe(new[] { 0, 1, 2, 4, 5, 6, 7 });
+        EmergenceTreeRules.NextFace(nodes).ShouldNotBe(3);
+    }
+
+    // ── 交代不进正文 ──
+
+    private static EmergenceWork Work(bool withRefs = true) => new()
+    {
+        Title = "两问选套餐", Description = "先问两个问题再推荐", Task = "做一页两问选套餐", Audience = "正在比较套餐的客户", Unknown = "能不能同时编辑没有写",
+        Refs = withRefs ? new() { EmergenceSources.ToRef(Sources.Items[0].Source, 2), EmergenceSources.ToRef(Sources.Items[0].Source, 3) } : new(),
+        LegacyGrounding = withRefs ? null : "源自种子文档",
+    };
+
+    [Fact]
+    public void Brief_goes_into_the_request_and_material_is_only_quotes()
+    {
+        var work = Work();
+        var material = EmergenceHandoff.Material(work, work.Refs);
+        material.Content.ShouldBe("二\n\n三");
+        foreach (var secret in new[] { work.Task, work.Audience, work.Unknown!, "客服问题", "第 2 段" })
+            material.Content.ShouldNotContain(secret);
+
+        var request = EmergenceHandoff.Request(work);
+        request.ShouldContain(work.Task); request.ShouldContain("给正在比较套餐的客户看。");
+        request.ShouldNotContain(work.Unknown!, Case.Sensitive, "还不知道的事不放进用户看得到、会被复述的要求里");
+        var instruction = EmergenceHandoff.Instruction(work, request + "\n标题要大");
+        instruction.ShouldContain(work.Unknown!);
+        EmergenceHandoff.Visible(instruction).ShouldBe(request + "\n标题要大", "用户看到的仍是自己写的要求");
+        EmergenceHandoff.Instruction(work, instruction).ShouldBe(instruction, "重试时不会越加越长");
+    }
+
+    [Fact]
+    public void Entry_body_has_no_brief_and_old_grounding_is_named_as_such()
+    {
+        var work = Work();
+        var body = EmergenceHandoff.EntryBody(work);
+        body.ShouldContain("> 二");
+        foreach (var secret in new[] { work.Task, work.Audience, work.Unknown!, "客服问题" }) body.ShouldNotContain(secret);
+        EmergenceHandoff.EntryBody(Work(withRefs: false)).ShouldContain("来自方向说明，不是逐段核对过的原文");
+    }
+
+    [Fact]
+    public void Same_direction_and_kind_is_one_work()
+    {
+        EmergenceHandoff.WorkId("n1", "web").ShouldBe(EmergenceHandoff.WorkId("n1", "web"));
+        new[] { EmergenceHandoff.WorkId("n1", "web"), EmergenceHandoff.WorkId("n1", "knowledge"), EmergenceHandoff.WorkId("n2", "web") }.Distinct().Count().ShouldBe(3);
+    }
+
+    [Fact]
+    public void Web_state_is_read_from_its_run()
+    {
+        EmergenceWorkService.WebState(null, 0, false, false).State.ShouldBe("draft");
+        EmergenceWorkService.WebState(RunStatuses.Running, 40, false, false).ShouldBe(("running", "生成中 40%"));
+        EmergenceWorkService.WebState(RunStatuses.Done, 100, true, true).State.ShouldBe("done");
+        EmergenceWorkService.WebState(RunStatuses.Done, 100, true, false).State.ShouldBe("gone", "网页被删了不能还说做好了");
+        EmergenceWorkService.WebState(RunStatuses.Error, 60, false, false).State.ShouldBe("failed");
+    }
+
+    // ── 权限 ──
+
+    [Fact]
+    public void Quotes_disappear_with_the_permission()
+    {
+        var refs = new[] { new EmergenceRef { MaterialId = "a", Paragraph = 1, MaterialTitle = "甲", Quote = "原文甲" }, new EmergenceRef { MaterialId = "gone", Paragraph = 1, MaterialTitle = "乙", Quote = "原文乙" } };
+        var denied = new LoadedMaterial(new EmergenceMaterial { Id = "a" }, Array.Empty<string>(), EmergenceMaterialState.Denied);
+        EmergenceMaterialService.Redact(refs, new Dictionary<string, LoadedMaterial> { ["a"] = denied })
+            .ShouldAllBe(x => x.Quote == "" && x.Hash == "" && x.MaterialTitle == "没有权限的材料");
+        EmergenceMaterialService.Redact(refs.Take(1), new Dictionary<string, LoadedMaterial> { ["a"] = denied with { State = EmergenceMaterialState.Empty } })
+            .Single().Quote.ShouldBe("原文甲", "文章被清空不等于没权限");
+    }
+
+    // ── 任务不会卡死 ──
+
+    [Fact]
+    public void Silent_run_is_closed_and_estimate_needs_history()
+    {
+        var now = DateTime.UtcNow;
+        EmergenceRunStore.IsAbandoned(new EmergenceRun { Status = RunStatuses.Running, HeartbeatAt = now.AddSeconds(-90) }, now).ShouldBeTrue();
+        EmergenceRunStore.IsAbandoned(new EmergenceRun { Status = RunStatuses.Running, HeartbeatAt = now.AddSeconds(-10), CreatedAt = now.AddHours(-1) }, now).ShouldBeFalse();
+        EmergenceRunStore.IsAbandoned(new EmergenceRun { Status = RunStatuses.Done, HeartbeatAt = now.AddDays(-1) }, now).ShouldBeFalse();
+        EmergenceRun Took(int s) => new() { StartedAt = now, EndedAt = now.AddSeconds(s) };
+        EmergenceRunStore.MedianSeconds(new[] { Took(10), Took(30) }).ShouldBeNull();
+        EmergenceRunStore.MedianSeconds(new[] { Took(10), Took(300), Took(30) }).ShouldBe(30);
+    }
+
+    [Fact]
+    public void System_capabilities_are_readable_sentences()
+    {
+        SystemCapabilities.Paragraphs.Count.ShouldBeGreaterThan(10);
+        SystemCapabilities.Paragraphs.ShouldContain(x => x.StartsWith("知识库：", StringComparison.Ordinal));
+        SystemCapabilities.Paragraphs.ShouldAllBe(x => !x.Contains("/api/") && !x.Contains('`'));
+    }
+
+    private static JsonObject Json(string text) => (JsonObject)JsonNode.Parse(text)!;
+    private static EmergenceNode Node(string id, string type, params string[] parents) =>
+        new() { Id = id, NodeType = type, ParentId = parents.FirstOrDefault(), ParentIds = parents.ToList() };
+}

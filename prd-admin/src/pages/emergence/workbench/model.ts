@@ -1,0 +1,158 @@
+/**
+ * 服务端给的一次涌现，换成画布要用的样子。只换形状，不另存状态。
+ * 旧涌现树也走这里：没有的字段按旧数据补出来，依据只有一段文字的照实标明。
+ */
+import type {
+  EmergenceDetail, EmergenceMaterial, EmergenceNode, EmergenceNodeStatus, EmergenceRef, EmergenceRun, EmergenceWork, EmergenceWorkKind,
+} from '@/services/contracts/emergence';
+
+export const ORIGIN = 'origin';
+export type Direction = {
+  id: string;
+  /** 'origin'、另一条方向的编号，或者 'mix'（由几条合起来的） */
+  parentId: string;
+  /** combo：两个方向接起来的新东西；dream：先不管做不做得到的设想。两种都挂在 parents 上 */
+  kind?: 'combo' | 'dream';
+  parents?: string[];
+  title: string; description: string; task: string; audience: string; unknown: string;
+  refs: EmergenceRef[];
+  /** 旧方向没有逐段依据，只有一段说明 */
+  grounding?: string;
+  value: number; difficulty: number;
+  status: EmergenceNodeStatus;
+  /** 让它长出来的那句话 */
+  wish?: string;
+  /** 主方向：有自己的一列、自己的行星和完整的卡 */
+  main?: boolean;
+  face?: number;
+};
+export type Tree = { directions: Direction[]; works: EmergenceWork[] };
+export type Session = Tree & {
+  id: string; title: string; focus: string; fed: number; system: boolean; legacy: boolean; canEdit: boolean;
+  materials: EmergenceMaterial[];
+  messages: EmergenceDetail['messages'];
+  origin?: { id?: string; title: string; refs: EmergenceRef[] };
+  run?: EmergenceRun;
+};
+
+export const STATUS_LABEL: Record<EmergenceNodeStatus, string> = { idea: '想法', planned: '计划中', building: '在做', done: '已完成' };
+export const STATUS_ORDER = Object.keys(STATUS_LABEL) as EmergenceNodeStatus[];
+export const WORK_LABEL: Record<EmergenceWorkKind, string> = { web: '网页', knowledge: '条目' };
+
+/** 丁香紫（3）留给设想 */
+const FACES = [0, 1, 2, 4, 5, 6, 7];
+
+export function toSession(detail: EmergenceDetail): Session {
+  const seed = detail.nodes.find((n) => n.nodeType === 'seed');
+  const rest = detail.nodes.filter((n) => n !== seed);
+  const byId = new Map(rest.map((n) => [n.id, n]));
+  const taken = new Set(rest.map((n) => n.face).filter((f): f is number => f != null));
+  const nextFace = () => { const face = FACES.find((f) => !taken.has(f)) ?? FACES[taken.size % FACES.length]; taken.add(face); return face; };
+  const directions = rest.map((n) => toDirection(n, byId, nextFace));
+  return {
+    id: detail.tree.id, title: detail.tree.title, focus: detail.tree.focus ?? '', fed: detail.tree.fedCount,
+    system: detail.tree.useSystem, legacy: detail.tree.legacy, canEdit: detail.canEdit,
+    materials: detail.materials, messages: detail.messages, works: detail.works, run: detail.run ?? undefined,
+    directions,
+    origin: directions.length ? { id: seed?.id, title: seed?.title ?? detail.tree.title, refs: seed?.refs ?? [] } : undefined,
+  };
+}
+
+function toDirection(n: EmergenceNode, byId: Map<string, EmergenceNode>, nextFace: () => number): Direction {
+  const parents = [...new Set([...n.parentIds, ...(n.parentId ? [n.parentId] : [])])].filter((id) => byId.has(id) && id !== n.id);
+  const base = {
+    id: n.id, title: n.title, description: n.description, refs: n.refs ?? [],
+    task: n.task || n.techPlan || n.description, audience: n.audience ?? '',
+    unknown: n.unknown || [...n.bridgeAssumptions, ...n.missingCapabilities].join('；'),
+    ...(n.refs?.length ? {} : { grounding: n.groundingContent }),
+    value: n.valueScore, difficulty: n.difficultyScore, status: n.status, wish: n.wish || undefined,
+  };
+  if (n.nodeType === 'fantasy' && parents.length) return { ...base, parentId: 'mix', kind: 'dream', parents };
+  if (n.nodeType === 'combination' && parents.length > 1) return { ...base, parentId: 'mix', kind: 'combo', parents };
+  /* 父节点不在了的旧数据，挂回原点，不丢 */
+  const up = n.parentId && byId.has(n.parentId) ? n.parentId : parents[0];
+  if (up && !loops(n.id, byId)) return { ...base, parentId: up, ...(n.main ? { main: true, face: n.face ?? nextFace() } : {}) };
+  return { ...base, parentId: ORIGIN, face: n.face ?? nextFace() };
+}
+function loops(id: string, byId: Map<string, EmergenceNode>) {
+  const seen = new Set<string>();
+  for (let at = byId.get(id); at?.parentId; at = byId.get(at.parentId)) { if (seen.has(at.id)) return true; seen.add(at.id); }
+  return false;
+}
+
+// ── 在树上找 ──
+export const rootsOf = (s: Pick<Tree, 'directions'>) => s.directions.filter((d) => d.parentId === ORIGIN);
+export const kidsOf = (s: Pick<Tree, 'directions'>, id: string) => s.directions.filter((d) => d.parentId === id);
+export const parentsOf = (s: Pick<Tree, 'directions'>, d: Direction) =>
+  (d.parents ?? []).map((id) => s.directions.find((x) => x.id === id)).filter((x): x is Direction => Boolean(x));
+export const isMain = (d: Direction) => Boolean(d.kind || d.main || d.parentId === ORIGIN);
+/** 一条方向在第几个主列下面。组合和设想跟着它的第一个来处 */
+export function rootIndex(s: Pick<Tree, 'directions'>, id: string, depth = 0): number {
+  const roots = rootsOf(s), at = s.directions.find((d) => d.id === id), index = roots.findIndex((r) => r.id === id);
+  if (index >= 0 || !at || depth > 40) return Math.max(0, index);
+  return rootIndex(s, at.kind ? at.parents![0] : at.parentId, depth + 1);
+}
+/** 还没接起来的相邻方向。和服务端的判断一致 */
+export const openPairs = (s: Pick<Tree, 'directions'>) => {
+  const roots = rootsOf(s);
+  return roots.slice(1).map((b, i) => [roots[i], b] as const)
+    .filter(([a, b]) => !s.directions.some((d) => d.kind === 'combo' && d.parents?.includes(a.id) && d.parents.includes(b.id)));
+};
+
+// ── 引用 ──
+export const refKey = (r: Pick<EmergenceRef, 'materialId' | 'paragraph'>) => `${r.materialId}:${r.paragraph}`;
+export const uniqueRefs = (refs: EmergenceRef[]) => [...new Map(refs.map((r) => [refKey(r), r])).values()];
+/** 讨论里引用过的原文，去重，先后就是攒进来的先后。没有权限看的不算攒下 */
+export const gathered = (s: Pick<Session, 'messages'>) => uniqueRefs(s.messages.flatMap((m) => m.role === 'assistant' ? m.refs : [])).filter((r) => r.quote);
+/** 一段原文被哪些方向用了 */
+export const usesOf = (s: Pick<Tree, 'directions'>, ref: EmergenceRef) => s.directions.filter((d) => d.refs.some((r) => refKey(r) === refKey(ref)));
+export const citedRefs = (s: Pick<Session, 'directions' | 'origin'>) => uniqueRefs([...(s.origin?.refs ?? []), ...s.directions.flatMap((d) => d.refs)]);
+
+/** 材料颜色按圈定的先后给，从选材料一直用到依据的边线 */
+const TONES = ['m0', 'm1', 'm2', 'm3', 'm4'];
+export const toneVar = (s: Pick<Session, 'materials'>, materialId: string) => {
+  const index = s.materials.findIndex((m) => m.id === materialId);
+  return index < 0 ? 'var(--text-muted)' : `var(--emw-${TONES[index % TONES.length]})`;
+};
+export const paragraphCount = (s: Pick<Session, 'materials'>) => s.materials.reduce((n, m) => n + m.paragraphs, 0);
+export const halfRead = (s: Pick<Session, 'materials'>) => s.materials.filter((m) => m.state === 'ok' && m.readTo < m.paragraphs);
+
+/** 截断处不留半个英文词和孤零零的标点 */
+export const clip = (text: string, size: number) =>
+  text.length > size ? `${text.slice(0, size).replace(/[A-Za-z0-9]+$/, '').replace(/[\s，。、：；「『（《]+$/, '')}…` : text;
+
+/** 正在写的这一条：先占好位置。没在长就是空 */
+export function growingAt(s: Session): Direction | undefined {
+  const run = s.run;
+  if (!run || run.kind === 'discuss' || run.kind === 'launch' || run.landed >= run.expected) return undefined;
+  const draft: Direction = {
+    id: `ghost-${run.id}-${run.landed}`, parentId: ORIGIN, title: run.draftTitle ?? '', description: run.draftDescription ?? '',
+    task: '', audience: '', unknown: '', refs: [], value: 0, difficulty: 0, status: 'idea',
+  };
+  if (run.kind === 'explore') return s.directions.some((d) => d.id === run.nodeId) ? { ...draft, parentId: run.nodeId! } : undefined;
+  if (run.kind === 'combine') { const pair = openPairs(s)[0]; return pair && { ...draft, parentId: 'mix', kind: 'combo', parents: pair.map((d) => d.id) }; }
+  if (run.kind === 'dream') {
+    const combos = s.directions.filter((d) => d.kind === 'combo');
+    return { ...draft, parentId: 'mix', kind: 'dream', parents: (combos.length ? combos : rootsOf(s)).map((d) => d.id) };
+  }
+  return draft;
+}
+
+/** 整棵树写成一份 Markdown，层级和画布一致 */
+export function treeMarkdown(s: Session) {
+  const line = (d: Direction, depth: number): string => {
+    const pad = '  '.repeat(depth + 1);
+    return [
+      `${'  '.repeat(depth)}- **${d.title}**（${STATUS_LABEL[d.status]}，价值 ${d.value}，难度 ${d.difficulty}）：${d.description}`,
+      ...(d.parents ? [`${pad}- ${d.kind === 'dream' ? '想自' : '接自'}${parentsOf(s, d).map((p) => `「${p.title}」`).join('和')}`] : []),
+      ...(d.task && d.task !== d.description ? [`${pad}- 做什么：${d.task}`] : []),
+      ...(d.audience ? [`${pad}- 给谁看：${d.audience}`] : []),
+      ...(d.refs.length ? [`${pad}- 依据：${d.refs.map((r) => `《${r.materialTitle}》第 ${r.paragraph} 段`).join('、')}`] : d.grounding ? [`${pad}- 依据（来自方向说明）：${d.grounding}`] : []),
+      ...(d.unknown ? [`${pad}- ${d.kind ? '要先成立' : '要先弄清'}：${d.unknown}`] : []),
+      ...s.works.filter((w) => w.nodeId === d.id && w.state === 'done').map((w) => `${pad}- 已做成${WORK_LABEL[w.kind]}：${w.title}`),
+      ...kidsOf(s, d.id).map((k) => line(k, depth + 1)),
+    ].join('\n');
+  };
+  const part = (title: string, list: Direction[]) => list.length ? `\n## ${title}\n\n${list.map((d) => line(d, 0)).join('\n')}\n` : '';
+  return `# ${s.origin?.title ?? s.title}\n${part('方向', rootsOf(s))}${part('组合', s.directions.filter((d) => d.kind === 'combo'))}${part('设想', s.directions.filter((d) => d.kind === 'dream'))}`;
+}

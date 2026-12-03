@@ -1,0 +1,43 @@
+/** 夜空里的三样东西：贯穿全程的核、代表方向的行星、历史封面。图形在 FlatArt */
+import type { CSSProperties } from 'react';
+import type { EmergenceTreeSummary } from '@/services/contracts/emergence';
+import { parentsOf, WORK_LABEL, type Direction, type Tree } from './model';
+import { Bloom, COVER_FACES, DreamFace, PlanetFace, SplitFace } from './FlatArt';
+import { WORK_REGISTRY } from './pieces';
+
+/** 主方向各有一颗自己的行星，挂在下面的跟着它 */
+export const planetOf = (s: Pick<Tree, 'directions'>, d: Direction): number => {
+  if (d.kind === 'dream') return 3;
+  if (d.face !== undefined) return d.face;
+  const up = s.directions.find(x => x.id === (d.kind === 'combo' ? d.parents![0] : d.parentId));
+  return up ? planetOf(s, up) : 0;
+};
+export const Planet = PlanetFace;
+/** 一条方向的脸：普通方向是一颗行星，组合是两颗各出一半，设想只有一圈轮廓 */
+export function DirectionFace({ session, direction, size }: { session: Pick<Tree, 'directions'>; direction: Direction; size?: number }) {
+  if (direction.kind === 'dream') return <DreamFace size={size} />;
+  if (direction.kind === 'combo') { const [a, b] = parentsOf(session, direction); if (a && b) return <SplitFace left={planetOf(session, a)} right={planetOf(session, b)} size={size} />; }
+  return <PlanetFace index={planetOf(session, direction)} size={size} />;
+}
+
+/** 同一颗核从首页走到画布：位置和大小由页面所处的阶段决定，不会消失再出现 */
+export const Core = () => <div className="emw-core" aria-hidden="true"><Bloom /></div>;
+
+/** 攒进来的原文排在核外面的一圈：一段一颗，颜色认材料 */
+export function Orbits({ tones }: { tones: string[] }) {
+  return <svg className="emw-orbits" viewBox="-100 -100 200 200" aria-hidden="true">
+    <circle r="90" className="emw-orbit" />
+    {tones.slice(0, 12).map((tone, i) => { const a = -Math.PI / 2 + i * 0.52; return <circle key={i} cx={Math.cos(a) * 90} cy={Math.sin(a) * 90} r="7" style={{ '--tone': tone } as CSSProperties} className="emw-orbit-dot" />; })}
+  </svg>;
+}
+
+/** 历史封面：那次的行星和最关键的一句原文。做出过作品的，写明做成了什么 */
+export function HistoryCover({ item }: { item: EmergenceTreeSummary }) {
+  const seed = [...item.id].reduce((n, c) => n + c.charCodeAt(0), 0);
+  const lead = seed % COVER_FACES;
+  return <span className="emw-cover" data-planet={lead} data-turn={seed % 2}>
+    {item.directions > 0 && <><Planet index={lead} /><Planet index={(lead + 2) % COVER_FACES} /></>}
+    {item.quote && <q>{item.quote}</q>}
+    {item.works.length > 0 && <span className="emw-cover-works">{item.works.map(kind => { const Icon = WORK_REGISTRY[kind].icon; return <em key={kind}><Icon size={12} aria-hidden />{WORK_LABEL[kind]}</em>; })}</span>}
+  </span>;
+}

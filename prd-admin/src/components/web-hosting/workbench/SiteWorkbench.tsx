@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { CheckCircle2, ExternalLink, Settings2 } from 'lucide-react';
+import { HandoffBar } from '@/components/emergence/Handoff';
+import type { EmergenceHandoff } from '@/services/contracts/emergence';
 import { Dialog } from '@/components/ui/Dialog';
 import { MapSectionLoader } from '@/components/ui/VideoLoader';
 import { getSite, type HostedSite } from '@/services/real/webPages';
@@ -15,7 +17,7 @@ import './siteWorkbench.css';
  * 「帮我修改」也进同一个窗口，生成完不用关掉再找入口。新建完成后同一段对话接着往下改。
  */
 export type WorkbenchTarget =
-  | { kind: 'new'; source?: WorkbenchSource | null }
+  | { kind: 'new'; source?: WorkbenchSource | null; emergence?: EmergenceHandoff | null }
   | { kind: 'site'; site: HostedSite };
 
 export default function SiteWorkbench({
@@ -144,6 +146,8 @@ export default function SiteWorkbench({
               </button>
             </div>
           )}
+          {/* 做好的网页记得自己来自哪条方向，从这里能一路追到原文 */}
+          {site && open && <HandoffBar key={site.id} siteId={site.id} />}
           <div className="min-h-0 flex-1">
             {site ? (
               <SiteEditStage
@@ -185,6 +189,7 @@ export default function SiteWorkbench({
               <NewSiteStage
                 key={session}
                 source={target.source}
+                emergence={target.emergence}
                 destinationTeamId={destinationTeamId}
                 pane={pane}
                 onPaneChange={setPane}

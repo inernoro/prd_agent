@@ -74,16 +74,6 @@
     "surface": 6,
     "hover": 0
   },
-  "/pages/emergence/EmergenceCanvas.tsx": {
-    "border": 2,
-    "surface": 0,
-    "hover": 0
-  },
-  "/pages/emergence/EmergenceNode.tsx": {
-    "border": 3,
-    "surface": 0,
-    "hover": 0
-  },
   "/pages/home/components/ProductMockup.tsx": {
     "border": 1,
     "surface": 9,

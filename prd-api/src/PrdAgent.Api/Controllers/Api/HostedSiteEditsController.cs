@@ -1025,7 +1025,7 @@ public sealed class HostedSiteEditsController : ControllerBase
 
     private static object ToSourceInputs(DesignArtifactRun run) => new
     {
-        run.Instruction,
+        instruction = PrdAgent.Api.Services.Emergence.EmergenceHandoff.Visible(run.Instruction),
         referenceStyleCheck = run.BrowserQuality?.ReferenceStyleCheck
             ?? (run.DesignDirection?.ReferenceSiteId == null ? null : "unavailable"),
         attachments = (run.UploadedSources ?? []).Select(file => new

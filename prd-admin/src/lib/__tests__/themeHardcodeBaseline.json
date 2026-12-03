@@ -1019,30 +1019,6 @@
     "darkRgbaBg": 1,
     "lightFg": 0
   },
-  "/pages/emergence/emergence.css": {
-    "whiteAlpha": 3,
-    "darkHex": 0,
-    "darkRgbaBg": 0,
-    "lightFg": 0
-  },
-  "/pages/emergence/EmergenceCanvas.tsx": {
-    "whiteAlpha": 5,
-    "darkHex": 0,
-    "darkRgbaBg": 2,
-    "lightFg": 0
-  },
-  "/pages/emergence/EmergenceIntroPage.tsx": {
-    "whiteAlpha": 1,
-    "darkHex": 0,
-    "darkRgbaBg": 0,
-    "lightFg": 0
-  },
-  "/pages/emergence/EmergenceNode.tsx": {
-    "whiteAlpha": 7,
-    "darkHex": 2,
-    "darkRgbaBg": 0,
-    "lightFg": 1
-  },
   "/pages/GroupsPage.tsx": {
     "whiteAlpha": 1,
     "darkHex": 0,
