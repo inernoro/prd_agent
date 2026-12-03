@@ -1,5 +1,5 @@
 import type { AcceptanceCase, AcceptanceCaseResult, AcceptanceTask, DesignProgramAnswer } from '../acceptance-types.js';
-import { designQuestionArtifactPrefix } from '../shared/design-questions.js';
+import { designQuestionArtifactPrefix, uncoveredDesignRisk } from '../shared/design-questions.js';
 import { designComparisonTarget, designSceneCoverage, designVisualCheckStatus, designVisualKey, designVisualRowForSlot, designVisualSlots, designVisualStandard,
   type DesignVisualCheckId } from '../shared/design-visual.js';
 import { designSlots, type DesignRun, type DesignSlot, type DesignVersion } from '../shared/design-workspace.js';
@@ -27,7 +27,7 @@ export function designProgramAnswer(version: DesignVersion, run: DesignRun, task
   if (item.wayId === 'mece' && item.assertions[0].type === 'number') {
     const covered = task.cases.filter(row => row.wayId !== 'mece' && (item.coveredQuestionIds?.includes(row.caseId)
       || row.ruleIds?.some(id => item.ruleIds?.includes(id)))).length;
-    const actual = `本轮有 ${covered} 道题覆盖该风险`;
+    const actual = covered > 0 ? `本轮有 ${covered} 道题覆盖该风险` : uncoveredDesignRisk;
     return { caseId: item.caseId, sourceId: version.sha256, assertions: [{ id: 'observed', actual, passed: covered >= 1 }],
       evidence: [{ kind: 'trace', assertionId: 'observed', caption: actual, value: covered, commit: run.commit }] };
   }

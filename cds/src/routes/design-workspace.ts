@@ -64,7 +64,7 @@ export function createDesignWorkspaceRouter(deps: {
     }
     if (id === undefined && version === undefined && fromVersion === undefined) {
       if (view === 'inbox') return res.json(await deps.service.feedbackInbox(projectId, actor));
-      if (view === 'assignees') return res.json(await deps.service.feedbackAssignees(projectId, actor));
+      if (view === 'assignees') return res.json(await deps.service.feedbackAssignees(projectId, actor, true));
     }
     if (view === 'thumbnails' && fromVersion === undefined) {
       res.json(await deps.service.thumbnailStatus(projectId, actor, designId(id, '稿件编号'), readVersion(version)));

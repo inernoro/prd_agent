@@ -154,7 +154,7 @@ export function createDesignAcceptanceContainer(shell: Shell, resolveImage: Imag
       return rejectPlanning(captureFailureStatus[reply.code as keyof typeof captureFailureStatus], reply.code, reply.message);
     }
     if (reply?.ok !== true || !reply.result || !/^[0-9a-f]{64}$/.test(reply.result.fixtureDigest)) return unavailable();
-    const { reference, implementation, checks, rules, fixtureDigest, readyMs, pixelDifference, comparisons, played } = reply.result;
+    const { reference, implementation, checks, rules, fixtureDigest, readyMs, pixelDifference, layoutIssues, comparisons, played } = reply.result;
     const validImage = (image: unknown): image is string => typeof image === 'string' && image.length <= 2 * 1024 * 1024
       && /^[A-Za-z0-9+/]+={0,2}$/.test(image);
     if (!validImage(reference) || !validImage(implementation) || !checks || !rules) return unavailable();
@@ -165,6 +165,7 @@ export function createDesignAcceptanceContainer(shell: Shell, resolveImage: Imag
     return { reference: Buffer.from(reference, 'base64'), implementation: Buffer.from(implementation, 'base64'), checks, rules, fixtureDigest,
       ...(typeof readyMs === 'number' && Number.isFinite(readyMs) && readyMs >= 0 ? { readyMs } : {}),
       ...(typeof pixelDifference === 'number' && pixelDifference >= 0 && pixelDifference <= 100 ? { pixelDifference } : {}),
+      ...(Array.isArray(layoutIssues) && layoutIssues.every(issue => typeof issue === 'string') ? { layoutIssues } : {}),
       comparisons: validDifferences, ...(played && validImage(played.image) ? { played } : {}) };
   };
 }

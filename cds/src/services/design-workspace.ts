@@ -1286,10 +1286,14 @@ export class DesignWorkspaceService {
     });
   }
 
-  async feedbackAssignees(projectId: string, actor: DesignActor) {
+  async feedbackAssignees(projectId: string, actor: DesignActor, withActivity = false) {
     writeFeedback(actor);
     const people = await this.deps.feedbackAssignees?.(projectId) ?? [];
-    return { projectId, items: people.filter(person => person.id !== actor.id) };
+    const activity = withActivity ? await this.recentActivity(projectId) : undefined;
+    return { projectId, items: people.filter(person => person.id !== actor.id).map(person => {
+      const activeAt = person.kind !== 'person' ? activity?.get(person.id)?.activeAt : undefined;
+      return activeAt ? { ...person, activeAt } : person;
+    }) };
   }
 
   async feedbackInbox(projectId: string, actor: DesignActor) {

@@ -475,7 +475,7 @@ export function DesignAcceptancePanel({ entry, version, busy, canWrite, canRevie
         if (open) next.set('panel', 'add-way'); else if (next.get('panel') === 'add-way') next.delete('panel');
         return next;
       }, { replace: !open })}
-      questionDetails={task && activeRun ? item => <DesignQuestionActions item={item} actorId={actorId}
+      questionDetails={task && activeRun ? (item, editor) => <DesignQuestionActions item={item} actorId={actorId} editor={editor}
         canReview={canReview} canWrite={canWrite} busy={busy} send={sendQuestion}
         allowReask={actorId !== undefined && (task.startedBy === actorId || task.cases.find(row => row.caseId === item.id)?.owner === actorId)} /> : undefined}
       readiness={!isBaseline ? <p>{entry.frozen === undefined ? '先定好要实施哪一版。' : `现在实施 V${entry.frozen}，这页查看 V${version.version}。`}</p>
@@ -493,7 +493,7 @@ export function DesignAcceptancePanel({ entry, version, busy, canWrite, canRevie
       </div>} />
       {disableWay && <Dialog open onOpenChange={open => { if (!open && !busy) setDisablePanel(false); }}>
         <DialogContent className="dw-modal dw-surface dw-disable-dialog">
-          <DialogTitle>停用{disableWay.name}</DialogTitle>
+          <DialogTitle>这一版不考</DialogTitle>
           <DialogDescription>{run?.taskId ? '当前验收已经锁题，停用将在下一轮生效。' : '停用后，这一版暂不出这类题。'}</DialogDescription>
           <form onSubmit={async event => {
             event.preventDefault();
@@ -670,7 +670,7 @@ export function DesignAcceptancePanel({ entry, version, busy, canWrite, canRevie
       close={() => setBinding(false)} bind={fields => send('implementation.bind', { version: version.version, ...fields })} />}
     {methodToDisable && <Dialog open onOpenChange={open => { if (!open && !busy) setDisablePanel(false); }}>
       <DialogContent className="dw-modal dw-surface dw-disable-dialog">
-        <DialogTitle>停用{methodToDisable.name}</DialogTitle>
+        <DialogTitle>这一版不考</DialogTitle>
         <DialogDescription>核对停用影响并填写理由。</DialogDescription>
         <ul className="dw-consequences" aria-label="停用影响">
           <li>该方式的 {methodToDisable.progress?.total ?? 0} 个检查条目暂不计入本版验收。</li>
