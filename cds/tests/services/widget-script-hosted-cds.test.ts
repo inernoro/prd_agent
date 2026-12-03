@@ -17,7 +17,7 @@ describe('buildWidgetScript 托管态', () => {
     const script = buildWidgetScript('b', 'feature/x', 'abc123', '极速');
     expect(script).toContain('var HOSTED_CDS=false;');
   });
-  it('托管态：深绿变体、首段「CDS 托管 CDS」、末尾提示禁用，展开面板不给部署按钮', () => {
+  it('托管态：显示「CDS 托管 CDS」，布局可查询服务日志，面板不给部署按钮', () => {
     const script = buildWidgetScript('b', 'claude/x', 'abc123', '发布', true);
     expect(script).toContain('var HOSTED_CDS=true;');
     expect(script).toContain("if(HOSTED_CDS)badgeClass+=' is-hosted-cds';");
@@ -27,8 +27,7 @@ describe('buildWidgetScript 托管态', () => {
     expect(script).toContain('for(var mi=0;mi<profiles.length&&!HOSTED_CDS;mi++)');
     expect(script).toContain('for(var i=0;i<profiles.length&&!HOSTED_CDS;i++)');
     expect(script).toContain('if(profiles.length>1&&!HOSTED_CDS)');
-    // 托管态的 CSS 只有一处定义，且不是蓝色 sha 高亮
-    expect(script).toContain('#cds-widget .cds-badge.is-hosted-cds .cds-sha{');
+    expect(script).toContain('<summary>服务日志</summary>');
   });
 });
 

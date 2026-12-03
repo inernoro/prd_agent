@@ -64,7 +64,7 @@ describe('widget bridge polling gate', () => {
     expect(script).toContain('function setWidgetPosition(x,y){');
     expect(script).toContain('var compactMobile=window.innerWidth<=640&&!expanded;');
     expect(script).toContain('var widgetWidth=Math.max(compactMobile?44:180,root.offsetWidth||0);');
-    expect(script).toContain('var widgetHeight=Math.max(compactMobile?44:50,root.offsetHeight||0);');
+    expect(script).toContain('var widgetHeight=Math.max(compactMobile?44:50,Math.ceil(root.getBoundingClientRect().height));');
     expect(script).toContain('setWidgetPosition(pos.x,pos.y);');
     expect(script).not.toContain('if(widgetWasDragged)return;');
   });
@@ -94,7 +94,8 @@ describe('widget bridge polling gate', () => {
     expect(script).toContain('return window.innerWidth<=640;');
     expect(script).toContain('function scheduleMobileCompact(delayMs){');
     // 同步进行中或失败时不缩：否则自动更新的转圈与失败态在手机上完全不可见（Codex review 2026-09-15 P2）。
-    expect(script).toContain('var compactNow=compact&&!expanded&&!syncState.visible;');
+    expect(script).toContain('var showSync=syncState.visible&&!delivery;');
+    expect(script).toContain('var compactNow=compact&&!expanded&&!showSync;');
     expect(script).toContain("root.setAttribute('data-cds-layout',compactNow?'compact':'full');");
     expect(script).toContain('if(compactNow){');
     expect(script).toContain('cds-badge cds-badge--compact');

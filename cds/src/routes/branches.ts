@@ -4749,7 +4749,10 @@ export function createBranchRouter(deps: RouterDeps): Router {
       && failure?.owner === 'external' && failure.code.startsWith('upstream.ci.')
       ? { title: failure.summary, message: failure.suggestedAction, actionUrl: failure.evidenceRefs[0], checkedAt: run.updatedAt }
       : null;
-    return maskBranchExtraProfilesEnv({ ...branch, lastDeploymentCiFailure,
+    const previewDeployment = run?.branchId === branch.id && run.projectId === (branch.projectId || 'default') && run.commitSha
+      ? { commitSha: run.commitSha, status: run.status }
+      : null;
+    return maskBranchExtraProfilesEnv({ ...branch, lastDeploymentCiFailure, previewDeployment,
       ...branchVersionFacts(branch, branch.currentVersionId ? stateService.getDeploymentVersion(branch.currentVersionId) : undefined) });
   }
 

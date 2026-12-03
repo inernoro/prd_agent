@@ -44,7 +44,7 @@ export function buildWidgetScript(
   const safeSha = String(initialSha || '').replace(/[^a-fA-F0-9]/g, '').slice(0, 40);
   const safeMode = String(initialModeLabel || '').replace(/[^一-龥A-Za-z]/g, '').slice(0, 8);
   const bridgeEnabled = process.env.CDS_BRIDGE_ENABLED === '1';
-  const mobileIdleBadge = '#cds-widget .cds-badge:not(:is(.cds-badge--compact,.is-expanded,.is-syncing,.is-sync-success,.is-sync-error))';
+  const mobileIdleBadge = '#cds-widget .cds-badge:not(:is(.cds-badge--compact,.is-expanded,.is-syncing,.is-sync-success,.is-sync-error,.has-delivery))';
 
   return `
 <script data-cds-widget>
@@ -73,27 +73,22 @@ export function buildWidgetScript(
     .cds-ai-badge-stop:hover{background:rgba(248,81,73,0.3);border-color:#f85149;color:#fff}
     .cds-ai-badge-stop:disabled{opacity:0.5;cursor:wait}
     .cds-ai-badge-dot{width:6px;height:6px;border-radius:50%;background:#60a5fa;box-shadow:0 0 6px #60a5fa;animation:cds-blink 1.5s ease-in-out infinite}
-    #cds-widget{--cds-safe-top:env(safe-area-inset-top,0px);--cds-safe-right:env(safe-area-inset-right,0px);--cds-safe-bottom:env(safe-area-inset-bottom,0px);--cds-safe-left:env(safe-area-inset-left,0px);position:fixed;left:12px;bottom:12px;z-index:99999;font-family:ui-monospace,SFMono-Regular,"SF Mono",Menlo,monospace;color:#e2e8f0;user-select:none;font-size:12px}
+    #cds-widget{--cds-safe-top:env(safe-area-inset-top,0px);--cds-safe-right:env(safe-area-inset-right,0px);--cds-safe-bottom:env(safe-area-inset-bottom,0px);--cds-safe-left:env(safe-area-inset-left,0px);--cds-control-size:44px;--cds-surface:#151d2c;--cds-control:#24334d;--cds-control-hover:#2e4061;--cds-border:#405474;--cds-text:#edf3ff;--cds-muted:#aebbd3;--cds-accent:#b5cdff;--cds-danger:#ffaeae;--cds-warn:#f2c38f;--cds-ring-edge:#f0fbff;--cds-ring-blue:#8cb9ff;--cds-ring-violet:#b5a6fb;--cds-ring-halo:rgba(100,165,255,.24);position:fixed;left:12px;bottom:12px;z-index:99999;font-family:ui-monospace,SFMono-Regular,"SF Mono",Menlo,monospace;color:var(--cds-text);user-select:none;font-size:12px}
     #cds-widget *{box-sizing:border-box}
-    #cds-widget:not([data-cds-connection="connected"]) .cds-badge{background:rgba(130,95,25,.9);border-color:rgba(240,136,62,.5)}
-    #cds-widget .cds-badge{position:relative;display:inline-flex;flex-direction:column;align-items:stretch;padding:5px 10px;border-radius:8px;background:rgba(35,134,54,0.85);backdrop-filter:blur(8px);border:1px solid rgba(63,185,80,0.3);box-shadow:0 2px 8px rgba(0,0,0,0.25);cursor:grab;line-height:1;overflow:hidden;transition:background .22s ease,border-color .22s ease,box-shadow .22s ease}
+    [data-theme="light"] #cds-widget{--cds-surface:#f8faff;--cds-control:#e8effb;--cds-control-hover:#dce8fa;--cds-border:#b2c3de;--cds-text:#22314b;--cds-muted:#51617c;--cds-accent:#365b9b;--cds-danger:#a13244;--cds-warn:#80501f;--cds-ring-edge:#46629f;--cds-ring-blue:#286cbb;--cds-ring-violet:#6560a9;--cds-ring-halo:rgba(66,109,180,.20)}
+    #cds-widget .cds-badge{position:relative;display:inline-flex;height:var(--cds-control-size);flex-direction:column;align-items:stretch;justify-content:center;padding:0 10px;border-radius:10px;background:var(--cds-control);box-shadow:inset 0 0 0 1px var(--cds-border),0 2px 8px rgba(0,0,0,.20);cursor:grab;line-height:1;overflow:hidden;transition:background .22s ease,box-shadow .22s ease}
     #cds-widget .cds-badge:active{cursor:grabbing}
     #cds-widget .cds-badge::before{content:'';position:absolute;inset:0;pointer-events:none;opacity:0}
-    #cds-widget .cds-badge.is-syncing{background:rgba(17,24,39,0.94);border-color:rgba(148,163,184,0.4);box-shadow:0 8px 24px rgba(15,23,42,0.35),inset 0 1px 0 rgba(255,255,255,0.05)}
     #cds-widget .cds-badge.is-syncing::before{opacity:1;background:linear-gradient(120deg,transparent 0%,rgba(255,255,255,0.1) 42%,transparent 72%);animation:cds-sync-sweep 1.7s ease-in-out infinite}
-    #cds-widget .cds-badge.is-sync-success{background:rgba(19,41,28,0.95);border-color:rgba(63,185,80,0.45)}
-    #cds-widget .cds-badge.is-sync-error{background:rgba(52,23,27,0.95);border-color:rgba(248,81,73,0.45)}
-    #cds-widget .cds-badge.is-hosted-cds{background:rgba(12,46,30,0.96);border-color:rgba(74,222,128,0.34);box-shadow:0 2px 10px rgba(0,0,0,0.35),inset 0 1px 0 rgba(255,255,255,0.05)}
-    #cds-widget .cds-badge.is-hosted-cds .cds-sha{background:rgba(74,222,128,0.14);border-color:rgba(74,222,128,0.32);color:#dcfce7}
-    #cds-widget .cds-hosted-label{font-size:10px;font-weight:700;letter-spacing:0.06em;padding:2px 6px;border-radius:4px;background:rgba(74,222,128,0.16);border:1px solid rgba(74,222,128,0.34);color:#bbf7d0;white-space:nowrap}
-    #cds-widget .cds-hosted-note{font-size:10px;color:#86efac;opacity:0.85;white-space:nowrap}
-    #cds-widget .cds-hosted-panel-note{margin-top:2px;padding:6px 8px;border-radius:6px;background:rgba(74,222,128,0.08);border:1px solid rgba(74,222,128,0.22);font-size:10px;line-height:1.5;color:#bbf7d0}
+    #cds-widget .cds-badge.is-sync-error{box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--cds-border),var(--cds-danger) 50%)}
+    #cds-widget .cds-hosted-label{font-size:10px;font-weight:700;padding:3px 6px;border-radius:4px;background:var(--cds-surface);color:var(--cds-accent);white-space:nowrap}
+    #cds-widget .cds-hosted-note{font-size:10px;color:var(--cds-muted);white-space:nowrap}
+    #cds-widget .cds-hosted-panel-note{margin:8px 0;font-size:11px;line-height:1.5;color:var(--cds-muted)}
     #cds-widget .cds-badge-main{position:relative;z-index:1;display:flex;align-items:center;gap:6px}
-    #cds-widget .cds-badge.cds-badge--compact{--cds-ring-edge:#f0fbff;--cds-ring-blue:#8cb9ff;--cds-ring-violet:#b5a6fb;--cds-ring-halo:rgba(100,165,255,0.28);width:44px;height:44px;padding:0;border:0;border-radius:50%;overflow:visible;background:transparent;backdrop-filter:none;box-shadow:none}
-    [data-theme="light"] #cds-widget .cds-badge.cds-badge--compact{--cds-ring-edge:#46629f;--cds-ring-blue:#286cbb;--cds-ring-violet:#6560a9;--cds-ring-halo:rgba(66,109,180,0.20)}
-    #cds-widget .cds-badge--compact .cds-ring-button{position:relative;width:44px;height:44px;border-radius:50%;padding:0;opacity:1}
+    #cds-widget .cds-badge.cds-badge--compact{width:var(--cds-control-size);padding:0;border-radius:50%;overflow:visible;background:transparent;box-shadow:none}
+    #cds-widget .cds-badge--compact .cds-ring-button{position:relative;width:var(--cds-control-size);height:var(--cds-control-size);border-radius:50%;padding:0;opacity:1}
     #cds-widget .cds-ring-outline{position:absolute;inset:0;pointer-events:none}
-    #cds-widget .cds-ring-outline::before,#cds-widget .cds-ring-outline::after{content:'';position:absolute;inset:4px;border-radius:50%}
+    #cds-widget .cds-ring-outline::before,#cds-widget .cds-ring-outline::after{content:'';position:absolute;inset:1px;border-radius:50%}
     #cds-widget .cds-ring-outline::before{background:conic-gradient(from 195deg,var(--cds-ring-blue),var(--cds-ring-edge) 34%,var(--cds-ring-edge) 58%,var(--cds-ring-violet) 82%,var(--cds-ring-blue));mask:radial-gradient(farthest-side,transparent calc(100% - 5px),#000 calc(100% - 4px))}
     #cds-widget .cds-ring-outline::after{box-shadow:0 0 0 3px color-mix(in srgb,var(--cds-ring-halo) 48%,transparent),0 0 12px var(--cds-ring-halo);transition:box-shadow .18s ease}
     #cds-widget .cds-ring-button:hover .cds-ring-outline::after{box-shadow:0 0 0 4px var(--cds-ring-halo),0 0 16px var(--cds-ring-halo)}
@@ -103,39 +98,69 @@ export function buildWidgetScript(
     #cds-widget .cds-badge.is-syncing .cds-badge-icon svg{animation:cds-spin .95s linear infinite}
     #cds-widget .cds-branch{max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
     #cds-widget .cds-tag{font-size:10px;padding:1px 5px;border-radius:4px;background:rgba(255,255,255,0.15);margin-left:2px}
-    #cds-widget .cds-sha{font-size:11.5px;font-weight:600;padding:2px 8px;border-radius:5px;background:rgba(56,139,253,0.18);color:#dbeafe;font-family:ui-monospace,SFMono-Regular,monospace;letter-spacing:0.6px;border:1px solid rgba(56,139,253,0.32)}
-    #cds-widget .cds-mode{font-size:10.5px;font-weight:600;padding:1px 6px;border-radius:5px;letter-spacing:0.3px;background:rgba(255,255,255,0.12);color:#e6edf3}
-    #cds-widget .cds-mode.fast{background:rgba(34,197,94,0.20);color:#86efac;border:1px solid rgba(34,197,94,0.36)}
-    #cds-widget .cds-mode.source{background:rgba(245,158,11,0.20);color:#fcd34d;border:1px solid rgba(245,158,11,0.36)}
-    #cds-widget .cds-sync-chip{display:inline-flex;align-items:center;gap:5px;padding:1px 7px;border-radius:999px;border:1px solid rgba(255,255,255,0.12);background:rgba(255,255,255,0.12);font-size:9px;color:#f8fafc;letter-spacing:0.2px}
-    #cds-widget .cds-sync-chip.done{background:rgba(63,185,80,0.16);border-color:rgba(63,185,80,0.34);color:#bef3c0}
-    #cds-widget .cds-sync-chip.error{background:rgba(248,81,73,0.18);border-color:rgba(248,81,73,0.34);color:#ffb4ae}
+    #cds-widget .cds-sha{font-size:11px;font-weight:600;padding:3px 6px;border-radius:5px;background:var(--cds-surface);color:var(--cds-accent);letter-spacing:.35px}
+    #cds-widget .cds-mode{font-size:10.5px;font-weight:600;padding:3px 6px;border-radius:5px;background:var(--cds-surface);color:var(--cds-muted)}
+    #cds-widget .cds-sync-chip{display:inline-flex;align-items:center;gap:5px;padding:1px 7px;border-radius:999px;border:1px solid var(--cds-border);background:var(--cds-surface);font-size:9px;color:var(--cds-accent);letter-spacing:.2px}
+    #cds-widget .cds-sync-chip.error{color:var(--cds-danger)}
     #cds-widget .cds-sync-chip .cds-spinner{width:8px;height:8px;border-width:1.5px}
     #cds-widget .cds-sync-rail{position:absolute;left:0;right:0;bottom:0;height:2px;background:rgba(255,255,255,0.08);overflow:hidden}
-    #cds-widget .cds-sync-rail span{display:block;height:100%;width:0;background:linear-gradient(90deg,#e5e7eb 0%,#93c5fd 45%,#3fb950 100%);box-shadow:0 0 10px rgba(147,197,253,0.5);transition:width .24s ease}
+    #cds-widget .cds-sync-rail span{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--cds-ring-edge),var(--cds-ring-blue),var(--cds-ring-violet));transition:width .24s ease}
     #cds-widget .cds-badge.is-sync-error .cds-sync-rail span{background:linear-gradient(90deg,#fecaca 0%,#f87171 100%);box-shadow:0 0 10px rgba(248,81,73,0.45)}
-    #cds-widget .cds-status-row{display:flex;align-items:center;gap:6px;margin-bottom:4px}
     #cds-widget .cds-status-dot{width:7px;height:7px;border-radius:50%;flex-shrink:0}
-    #cds-widget .cds-status-dot.cds-status-blink{animation:cds-blink 1.5s ease-in-out infinite;box-shadow:0 0 6px currentColor}
-    @keyframes cds-blink{0%,100%{opacity:1}50%{opacity:0.3}}
-    #cds-widget .cds-commit-sha{font-size:12px;font-weight:600;padding:2px 8px;border-radius:5px;background:rgba(56,139,253,0.18);color:#dbeafe;font-family:ui-monospace,SFMono-Regular,monospace;letter-spacing:0.6px;border:1px solid rgba(56,139,253,0.32);margin-left:auto;flex-shrink:0}
     #cds-widget .cds-commit-msg{font-size:10px;color:#8b949e;margin-bottom:6px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}
     #cds-widget button{display:flex;align-items:center;justify-content:center;padding:2px;border-radius:4px;border:none;background:transparent;color:inherit;cursor:pointer;opacity:0.6}
     #cds-widget button:hover{opacity:1}
     #cds-widget button:focus-visible{outline:2px solid #93c5fd;outline-offset:2px;opacity:1}
-    #cds-widget .cds-panel{margin-bottom:4px;padding:10px 12px;border-radius:8px;background:rgba(22,27,34,0.95);backdrop-filter:blur(12px);border:1px solid rgba(63,185,80,0.3);box-shadow:0 4px 16px rgba(0,0,0,0.4);min-width:260px;width:max-content;max-width:min(480px,calc(100vw - 40px));overflow:hidden}
-    #cds-widget .cds-panel-header{display:flex;min-height:36px;align-items:center;justify-content:space-between;gap:12px;margin:-6px -6px 8px;padding:2px 2px 8px 6px;border-bottom:1px solid rgba(148,163,184,0.16)}
-    #cds-widget .cds-panel-title{font-size:11px;font-weight:600;color:#f8fafc}
-    #cds-widget .cds-panel-close{width:36px;height:36px;flex-shrink:0;border:1px solid rgba(148,163,184,0.22);background:rgba(255,255,255,0.04)}
+    #cds-widget .cds-panel{margin-bottom:6px;padding:12px;border-radius:14px;background:var(--cds-surface);border:1px solid var(--cds-border);box-shadow:0 8px 30px rgba(4,13,30,.21);min-width:260px;width:330px;max-width:calc(100vw - 24px);max-height:calc(100vh - 76px);overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;font:12px/1.45 system-ui,sans-serif}
+    #cds-widget .cds-panel-header{position:sticky;top:-12px;z-index:2;display:flex;align-items:center;justify-content:space-between;gap:12px;margin:-6px -6px 9px;padding:4px 4px 6px 6px;background:var(--cds-surface)}
+    #cds-widget .cds-panel-title{font-size:14px;font-weight:650;color:var(--cds-text)}
+    #cds-widget .cds-panel-close{width:36px;height:36px;flex-shrink:0;background:var(--cds-control);opacity:1}
+    #cds-widget .cds-overview{padding:9px 10px;border:1px solid var(--cds-border);border-radius:9px;background:var(--cds-control)}
+    #cds-widget .cds-overview-top{display:flex;align-items:center;justify-content:space-between;gap:8px}
+    #cds-widget .cds-overview-status{display:flex;align-items:center;gap:6px;font-weight:600;color:var(--cds-accent)}
+    #cds-widget .cds-overview-status[data-status="error"]{color:var(--cds-danger)}
+    #cds-widget .cds-overview-status .cds-status-dot{background:currentColor}
+    #cds-widget .cds-overview .cds-commit-msg{font-size:11px;color:var(--cds-muted);margin:4px 0 0}
+    #cds-widget .cds-delivery{padding:8px 9px;margin-bottom:8px;border:1px solid var(--cds-border);border-radius:9px}
+    #cds-widget .cds-delivery-top{display:flex;align-items:baseline;justify-content:space-between;gap:8px}
+    #cds-widget .cds-delivery-top strong{font-size:12px}
+    #cds-widget .cds-delivery-version{color:var(--cds-muted);font-size:11px;white-space:nowrap}
+    #cds-widget .cds-version-label{color:var(--cds-muted)}
+    #cds-widget .cds-delivery p{margin:4px 0 0;color:var(--cds-muted);font-size:11px}
+    #cds-widget .cds-delivery a{display:inline-block;margin-top:5px;color:var(--cds-accent)}
+    #cds-widget .cds-delivery,#cds-widget .cds-pipeline-chip{color:var(--cds-accent)}
+    #cds-widget [data-delivery-tone="failed"]{color:var(--cds-danger);border-color:color-mix(in srgb,var(--cds-danger),var(--cds-border) 55%)}
+    #cds-widget .cds-pipeline-chip{display:inline-flex;align-items:center;gap:5px;padding:4px 6px;border:1px solid var(--cds-border);border-radius:6px;background:var(--cds-surface);white-space:nowrap;font-size:10px;line-height:1}
+    #cds-widget .is-compact .cds-pipeline-chip{align-self:center;margin-left:8px}
+    #cds-widget .is-compact.has-site-login .cds-pipeline-chip{margin-left:0}
+    #cds-widget .cds-copy-btn,#cds-widget .cds-retry-btn{min-height:28px;gap:5px;padding:3px 7px;border-radius:6px;color:var(--cds-accent);font-size:11px;opacity:1}
+    #cds-widget .cds-copy-btn:hover,#cds-widget .cds-retry-btn:hover,#cds-widget .cds-panel-close:hover{background:var(--cds-control-hover)}
+    #cds-widget .cds-notice{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;color:var(--cds-warn)}
+    #cds-widget .cds-panel-section{margin:11px 0 8px}
+    #cds-widget .cds-section-title{margin:0 0 4px;font-size:11px;font-weight:650;color:var(--cds-muted)}
+    #cds-widget .cds-entry{display:flex;align-items:center;gap:6px;min-height:44px;border-bottom:1px solid var(--cds-border)}
+    #cds-widget .cds-entry:last-child{border-bottom:0}
+    #cds-widget .cds-entry-link{display:flex;align-items:center;gap:8px;min-width:0;min-height:44px;flex:1;color:var(--cds-text);text-decoration:none;border-radius:6px}
+    #cds-widget .cds-entry-link:hover{color:var(--cds-accent)}
+    #cds-widget .cds-entry-link>span{display:grid;min-width:0}
+    #cds-widget .cds-entry-link strong,#cds-widget .cds-entry-link small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    #cds-widget .cds-entry-link strong{font-weight:600}
+    #cds-widget .cds-entry-link small,#cds-widget .cds-entry-empty{color:var(--cds-muted);font-size:11px}
+    #cds-widget .cds-entry-link>svg{flex-shrink:0;color:var(--cds-muted)}
+    #cds-widget .cds-panel-fold{border-top:1px solid var(--cds-border)}
+    #cds-widget .cds-panel-fold>summary{padding:8px 0;cursor:pointer;color:var(--cds-text);font-weight:550}
+    #cds-widget .cds-panel-fold>summary:hover{color:var(--cds-accent)}
+    #cds-widget .cds-tool-list{display:grid;gap:4px;margin:2px 0 8px}
+    #cds-widget .cds-tool-list .cds-log-btn{width:100%;min-height:32px;justify-content:flex-start;gap:6px;padding:4px 8px;opacity:1}
+    #cds-widget .cds-panel-feedback{font-size:11px;color:var(--cds-accent)}
     #cds-widget .cds-badge-actions{display:flex;align-items:stretch;width:max-content}
-    #cds-widget .cds-badge-actions.has-site-login{--cds-badge-radius:8px;--cds-login-surface:#1c2925;--cds-login-hover:#263a31;--cds-login-border:#3c5348;--cds-login-text:#eef5f1;--cds-login-icon:#a9d8be;border-radius:var(--cds-badge-radius);box-shadow:0 2px 8px rgba(0,0,0,0.25)}
-    [data-theme="light"] #cds-widget .cds-badge-actions.has-site-login{--cds-login-surface:#f2f7f4;--cds-login-hover:#e3efe7;--cds-login-border:#b9cfc0;--cds-login-text:#203e2e;--cds-login-icon:#397651}
-    #cds-widget .cds-badge-actions.has-site-login .cds-badge:not(.cds-badge--compact){min-height:36px;justify-content:center;border-radius:var(--cds-badge-radius) 0 0 var(--cds-badge-radius);box-shadow:none;border-right:0}
-    #cds-widget .cds-login-button{flex-shrink:0;gap:5px;padding:0 11px;border:1px solid var(--cds-login-border);border-radius:0 var(--cds-badge-radius) var(--cds-badge-radius) 0;background:var(--cds-login-surface);color:var(--cds-login-text);font:600 12px system-ui,sans-serif;white-space:nowrap;opacity:1}
-    #cds-widget .cds-login-button:hover{background:var(--cds-login-hover)}
-    #cds-widget .cds-login-button svg{width:16px;height:16px;flex-shrink:0;color:var(--cds-login-icon)}
+    #cds-widget .cds-badge-actions.has-site-login{--cds-badge-radius:10px;border-radius:var(--cds-badge-radius);box-shadow:0 2px 8px rgba(0,0,0,.20)}
+    #cds-widget .cds-badge-actions.has-site-login .cds-badge:not(.cds-badge--compact){border-radius:var(--cds-badge-radius) 0 0 var(--cds-badge-radius);box-shadow:inset 0 0 0 1px var(--cds-border)}
+    #cds-widget .cds-login-button{min-height:var(--cds-control-size);flex-shrink:0;gap:5px;padding:0 11px;border:1px solid var(--cds-border);border-left:0;border-radius:0 var(--cds-badge-radius) var(--cds-badge-radius) 0;background:var(--cds-surface);color:var(--cds-text);font:600 12px system-ui,sans-serif;white-space:nowrap;opacity:1}
+    #cds-widget .cds-login-button:hover{background:var(--cds-control-hover)}
+    #cds-widget .cds-login-button svg{width:16px;height:16px;flex-shrink:0;color:var(--cds-accent)}
     #cds-widget .cds-badge-actions.has-site-login.is-compact{align-items:center;gap:8px;box-shadow:none}
-    #cds-widget .is-compact .cds-login-button{min-height:36px;border-radius:var(--cds-badge-radius)}
+    #cds-widget .is-compact .cds-login-button{border:1px solid var(--cds-border);border-radius:var(--cds-badge-radius)}
     #cds-widget .cds-sync-panel{margin-bottom:8px;padding:7px 8px 8px;border-radius:7px;background:rgba(255,255,255,0.03);border:1px solid rgba(148,163,184,0.16)}
     #cds-widget .cds-sync-panel.done{background:rgba(63,185,80,0.06);border-color:rgba(63,185,80,0.26)}
     #cds-widget .cds-sync-panel.error{background:rgba(248,81,73,0.06);border-color:rgba(248,81,73,0.26)}
@@ -167,9 +192,10 @@ export function buildWidgetScript(
     #cds-widget .cds-mode-select{font-size:10px;padding:2px 4px;border-radius:4px;border:1px solid #30363d;background:#161b22;color:#c9d1d9;cursor:pointer;flex:1;min-width:0}
     #cds-widget .cds-mode-select:hover{border-color:#58a6ff}
     #cds-widget .cds-mode-select:focus{outline:none;border-color:#58a6ff}
+    #cds-widget .cds-panel .cds-deploy-btn,#cds-widget .cds-panel .cds-log-btn,#cds-widget .cds-panel .cds-mode-select,#cds-widget .cds-panel .cds-log-panel{background:var(--cds-control);border-color:var(--cds-border);color:var(--cds-text)}
     @media (max-width:640px){
       #cds-widget{width:max-content;max-width:calc(100vw - 24px)}
-      #cds-widget .cds-badge{max-width:calc(100vw - 24px);padding:4px 6px}
+      #cds-widget .cds-badge{max-width:calc(100vw - 24px);padding:0 6px}
       #cds-widget .cds-badge-actions.has-site-login{--cds-badge-radius:12px}
       #cds-widget .is-compact .cds-login-button{min-height:44px}
       ${mobileIdleBadge}{width:44px;height:44px;min-width:44px;max-width:44px;padding:0;border-radius:12px}
@@ -178,16 +204,19 @@ export function buildWidgetScript(
       ${mobileIdleBadge} button[data-action="toggle"]{width:44px;height:44px;padding:0;opacity:1}
       #cds-widget .cds-branch,#cds-widget .cds-mode,#cds-widget .cds-tag{display:none}
       #cds-widget .cds-hosted-label,#cds-widget .cds-hosted-note{display:none}
+      #cds-widget .has-site-login .has-delivery .cds-sha{display:none}
       #cds-widget .cds-panel{width:calc(100vw - 24px);min-width:min(260px,calc(100vw - 24px));max-width:calc(100vw - 24px);max-height:calc(100vh - 176px);overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain}
-      #cds-widget .cds-panel-header{position:sticky;top:-10px;z-index:2;background:rgba(22,27,34,0.98)}
       #cds-widget .cds-panel-close{width:44px;height:44px}
       #cds-widget button{min-width:44px;min-height:44px}
+      #cds-widget .cds-panel .cds-copy-btn,#cds-widget .cds-panel .cds-retry-btn{min-height:44px}
+      #cds-widget .cds-panel-fold>summary{min-height:44px;padding-block:12px}
+      #cds-widget .cds-tool-list .cds-log-btn{min-height:44px}
       #cds-widget .cds-deploy-btn{min-width:0}
       #cds-widget .cds-mode-select{min-height:44px}
     }
     #cds-widget .cds-spinner{display:inline-block;width:11px;height:11px;border:2px solid #30363d;border-top-color:#58a6ff;border-radius:50%;animation:cds-spin .8s linear infinite;flex-shrink:0}
     #cds-widget .cds-step{display:flex;align-items:center;gap:4px;font-size:10px;color:#8b949e}
-    #cds-widget .cds-step.done{color:#3fb950}
+    #cds-widget .cds-step.done{color:var(--cds-accent)}
     #cds-widget .cds-step.error{color:#f85149}
     #cds-widget .cds-icon{flex-shrink:0;width:13px;height:13px}
     #cds-bridge-ops{position:fixed;z-index:99999;min-width:280px;max-width:380px;padding:0;border-radius:10px;background:rgba(22,27,34,0.95);backdrop-filter:blur(12px);border:1px solid rgba(96,165,250,0.3);box-shadow:0 4px 20px rgba(0,0,0,0.4);font-family:ui-monospace,SFMono-Regular,"SF Mono",Menlo,monospace;font-size:12px;color:#e2e8f0;overflow:hidden;transition:opacity 0.3s,transform 0.3s}
@@ -230,6 +259,7 @@ export function buildWidgetScript(
   var ICON_EXPAND='<svg viewBox="0 0 16 16" fill="currentColor" style="width:12px;height:12px"><path d="M3.25 1A2.25 2.25 0 001 3.25v2a.75.75 0 001.5 0v-2a.75.75 0 01.75-.75h2a.75.75 0 000-1.5h-2zm9.5 0a.75.75 0 000 1.5h2a.75.75 0 01.75.75v2a.75.75 0 001.5 0v-2A2.25 2.25 0 0014.75 1h-2zM2.5 10.75a.75.75 0 00-1.5 0v2A2.25 2.25 0 003.25 15h2a.75.75 0 000-1.5h-2a.75.75 0 01-.75-.75v-2zm13 0a.75.75 0 00-1.5 0v2a.75.75 0 01-.75.75h-2a.75.75 0 000 1.5h2A2.25 2.25 0 0015.5 12.75v-2z"/></svg>';
 
   var ICON_LOGIN='<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4M3 12h12m-5-5 5 5-5 5"/></svg>';
+  var ICON_OPEN_ENTRY='<svg aria-hidden="true" class="cds-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3h7v7m0-7-10 10m7 0v7H4V6h7"/></svg>';
 
   // ── State ──
   var expanded=false;
@@ -243,6 +273,13 @@ export function buildWidgetScript(
   var deploying=false;
   var deployProfileId=null;
   var profiles=[];
+  var previewEntries=[];
+  var deliveryFacts={};
+  var liveDeliverySnapshot=null;
+  var activeDeliveryTarget='';
+  var deliveryNoticeTimer=null;
+  var completedDeliveryTarget='';
+  var panelFolds={logs:false,deployment:false};
   var branchStatus='';
   var branchConnectionState='connecting';
   var commitSha='${safeSha}';
@@ -252,6 +289,7 @@ export function buildWidgetScript(
   var resultMsg='';
   var resultOk=true;
   var logProfileId=null;
+  var logReadSequence=0;
   var logContent='';
   var logLoading=false;
   var logModalOpen=false;
@@ -503,6 +541,7 @@ export function buildWidgetScript(
 
   function initBranchStream(){
     invalidateBranchInfoRefresh();
+    liveDeliverySnapshot=null;
     if(branchStreamRetryTimer){clearTimeout(branchStreamRetryTimer);branchStreamRetryTimer=null;}
     if(branchEventSource)branchEventSource.close();
     var source;
@@ -512,7 +551,10 @@ export function buildWidgetScript(
       if(branchEventSource!==source)return;
       try{
         var transport=JSON.parse(msg.data);
-        if(transport.state!=='connected')invalidateBranchInfoRefresh();
+        if(transport.state!=='connected'){
+          invalidateBranchInfoRefresh();
+          liveDeliverySnapshot=null;
+        }
         if(transport.state==='connected'){
           if(branchConnectionState!=='connecting'&&branchConnectionState!=='connected')branchConnectionState='refreshing';
         }
@@ -535,12 +577,8 @@ export function buildWidgetScript(
         if(!branch||branch.id!==BRANCH_ID)return;
         branchStatus=branch.status||branchStatus;
         branchTags=branch.tags||branchTags;
-        if(evt.source==='github-webhook'){
-          activateSync(14,'收到 GitHub 更新，正在刷新预览',branch.githubCommitSha||'');
-          queueBranchInfoRefresh(900);
-        }else{
-          render();
-        }
+        if(evt.source==='github-webhook')queueBranchInfoRefresh(120);
+        render();
       }catch(e){}
     });
 
@@ -551,9 +589,12 @@ export function buildWidgetScript(
         if(!evt||evt.branchId!==BRANCH_ID)return;
         var patch=evt.patch||{};
         if(patch.tags)branchTags=patch.tags;
-        if(patch.githubCommitSha||patch.githubRepoFullName){
-          activateSync(16,'收到 GitHub 更新，正在刷新预览',patch.githubCommitSha||'');
-          queueBranchInfoRefresh(900);
+        if(evt.branch&&evt.branch.id===BRANCH_ID&&'runningCommitSha' in evt.branch){
+          liveDeliverySnapshot=evt.branch;
+          render();
+        }else if(!Object.keys(patch).length||'githubCommitSha' in patch||'ciImageStatus' in patch||'ciDiagnosis' in patch||'ciTargetSha' in patch||'lastDeployDispatchStatus' in patch){
+          liveDeliverySnapshot=null;
+          queueBranchInfoRefresh(1100);
         }else{
           render();
         }
@@ -565,6 +606,7 @@ export function buildWidgetScript(
       try{
         var evt=JSON.parse(msg.data);
         if(!evt||evt.branchId!==BRANCH_ID)return;
+        if(evt.branch&&evt.branch.id===BRANCH_ID&&'runningCommitSha' in evt.branch)liveDeliverySnapshot=evt.branch;
         syncFromBranchStatus(evt.status,evt.previousStatus||'');
         if(evt.status==='running'||evt.status==='error'||evt.status==='starting'||evt.status==='building'){
           queueBranchInfoRefresh(evt.status==='running'?180:700);
@@ -586,12 +628,14 @@ export function buildWidgetScript(
       try{
         var evt=JSON.parse(msg.data);
         if(!evt||evt.branchId!==BRANCH_ID)return;
+        liveDeliverySnapshot=null;deliveryFacts={};commitSha='';branchStatus='';
         finishSync(false,'分支已被移除');
       }catch(e){}
     });
 
     source.onerror=function(){
       if(branchEventSource!==source)return;
+      liveDeliverySnapshot=null;
       if(branchConnectionState!=='forbidden'&&branchConnectionState!=='unavailable')branchConnectionState='reconnecting';
       render();
       invalidateBranchInfoRefresh();
@@ -787,7 +831,7 @@ export function buildWidgetScript(
       panel.style.maxHeight=Math.max(0,safeHeight-otherHeight)+'px';
     }
     var widgetWidth=Math.max(compactMobile?44:180,root.offsetWidth||0);
-    var widgetHeight=Math.max(compactMobile?44:50,root.offsetHeight||0);
+    var widgetHeight=Math.max(compactMobile?44:50,Math.ceil(root.getBoundingClientRect().height));
     var maxX=Math.max(0,window.innerWidth-widgetWidth);
     var maxY=Math.max(0,window.innerHeight-widgetHeight);
     var minY=0;
@@ -831,7 +875,7 @@ export function buildWidgetScript(
 
   function renderCollapsed(){
     var restoreFocus=widgetContent.contains(document.activeElement);
-    var animate=!syncState.visible&&typeof widgetContent.animate==='function'
+    var animate=(!syncState.visible||getPreviewDelivery(liveDeliverySnapshot||deliveryFacts,commitSha,branchStatus))&&typeof widgetContent.animate==='function'
       &&!window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     var before=animate&&widgetContent.getBoundingClientRect();
     var ghost=before&&before.width>0?widgetContent.cloneNode(true):null;
@@ -858,6 +902,117 @@ export function buildWidgetScript(
       {duration:205,delay:55,fill:'backwards',easing:'cubic-bezier(.2,.75,.3,1)'});
   }
 
+  function escapeWidgetHtml(value){
+    return String(value).replace(/[&<>"']/g,function(char){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char];});
+  }
+
+  async function copyWidgetText(value){
+    if(navigator.clipboard&&navigator.clipboard.writeText){
+      await navigator.clipboard.writeText(value);
+      return;
+    }
+    var previous=document.activeElement;
+    var input=document.createElement('textarea');
+    input.value=value;
+    input.style.cssText='position:fixed;left:-9999px';
+    document.body.appendChild(input);
+    input.select();
+    try{
+      if(!document.execCommand('copy'))throw new Error('clipboard unavailable');
+    }finally{
+      input.remove();
+      if(previous&&previous.isConnected)previous.focus({preventScroll:true});
+    }
+  }
+
+  function renderPreviewEntries(){
+    var rows='';
+    previewEntries.forEach(function(entry){
+      if(!entry||typeof entry.url!=='string')return;
+      var url;
+      try{url=new URL(entry.url);}catch(_error){return;}
+      if((url.protocol!=='http:'&&url.protocol!=='https:')||url.username||url.password)return;
+      var name=escapeWidgetHtml(entry.name||url.hostname);
+      var href=escapeWidgetHtml(url.href);
+      var destination=escapeWidgetHtml(url.host+(url.pathname==='/'?'':url.pathname));
+      rows+='<div class="cds-entry"><a class="cds-entry-link" href="'+href+'" target="_blank" rel="noopener noreferrer">'+ICON_OPEN_ENTRY+'<span><strong>'+name+'</strong><small>'+destination+'</small></span></a><button type="button" class="cds-copy-btn" data-action="copy-preview" data-copy="'+href+'" aria-label="复制 '+name+' 的地址">'+ICON_COPY+'复制</button></div>';
+    });
+    return '<section class="cds-panel-section" aria-label="预览入口"><h3 class="cds-section-title">预览入口</h3>'+(rows||'<span class="cds-entry-empty">暂无已发布入口</span>')+'</section>';
+  }
+
+  function getPreviewDelivery(facts,runningSha,runtimeStatus){
+    var target=facts.targetCommitSha||facts.ciTargetSha||facts.githubCommitSha;
+    if(!target)return null;
+    var ci=facts.ciTargetSha===target?facts.ciImageStatus:'';
+    var diagnosis=facts.ciDiagnosis&&facts.ciDiagnosis.targetSha===target?facts.ciDiagnosis:null;
+    var deployment=facts.previewDeployment&&facts.previewDeployment.commitSha===target?facts.previewDeployment.status:'';
+    var dispatch=facts.lastDeployDispatchCommitSha===target?facts.lastDeployDispatchStatus:'';
+    var ciLink=ci?(facts.ciWorkflowRunUrl||(diagnosis&&diagnosis.actionUrl))||'':'';
+    function stage(label,chip,tone,message){return {label:label,chip:chip,tone:tone,target:target,message:message||'',ciLink:ciLink};}
+
+    if(ci==='failed'){
+      var failureLabel=diagnosis&&diagnosis.title;
+      if(!failureLabel){
+        if(facts.ciWorkflowConclusion==='cancelled')failureLabel='CI 构建已取消';
+        else if(facts.ciWorkflowConclusion==='timed_out')failureLabel='CI 构建超时';
+        else if(facts.ciWorkflowConclusion==='timed_out_no_run'||facts.ciWorkflowConclusion==='status_unknown')failureLabel='未确认 CI 构建结果';
+        else if(!facts.ciWorkflowConclusion)failureLabel='CI 镜像未就绪';
+        else failureLabel='CI 构建失败';
+      }
+      return stage(failureLabel,failureLabel,'failed',diagnosis?.message||facts.ciImageError||'');
+    }
+    if(ci==='waiting'){
+      if(diagnosis?.code==='building')return stage('CI 正在构建','CI 构建中','active');
+      if(diagnosis?.code==='queued')return stage('CI 等待执行','CI 排队中','active');
+      if(diagnosis?.code==='result_unsynced')return stage(diagnosis.title,'等待构建产物','active',diagnosis.message);
+      return stage('已推送，等待 CI','等待 CI','active');
+    }
+    if(deployment==='failed'||(!deployment&&(dispatch==='failed'||dispatch==='interrupted'))){
+      var failure=deployment?facts.lastDeploymentCiFailure:null;
+      if(failure?.actionUrl)ciLink=failure.actionUrl;
+      return stage(failure?.title||'部署失败',failure?'CI 失败':'部署失败','failed',failure?.message||'可展开服务日志查看原因。');
+    }
+    if(deployment==='cancelled')return stage('部署已取消','部署已取消','failed');
+    if(deployment==='pending'||deployment==='queued')return stage('部署排队中','部署排队中','active');
+    if(deployment==='preparing'||deployment==='building'||deployment==='starting'||deployment==='verifying'
+      ||(dispatch&&['building','starting','restarting'].includes(runtimeStatus)))return stage('正在部署','正在部署','active');
+    if(runtimeStatus==='running'&&runningSha===target)return stage('部署完成','部署完成','done');
+    if(deployment==='running')return stage('部署完成，运行版本待确认','版本待确认','active');
+    if(ci==='ready')return stage('CI 构建完成，等待部署','等待部署','active');
+    return stage('已推送','已推送','active');
+  }
+
+  function renderDelivery(delivery,facts){
+    var h='<div class="cds-delivery" data-delivery-tone="'+delivery.tone+'"><div class="cds-delivery-top"><strong>'+escapeWidgetHtml(delivery.label)+'</strong><span class="cds-delivery-version">目标 <code>'+escapeWidgetHtml(shortSha(delivery.target))+'</code></span></div>';
+    if(facts.githubCommitSha&&facts.githubCommitSha!==delivery.target){
+      h+='<p>最新推送 '+escapeWidgetHtml(shortSha(facts.githubCommitSha))+'</p>';
+    }
+    if(delivery.message)h+='<p>'+escapeWidgetHtml(delivery.message)+'</p>';
+    if(delivery.ciLink){
+      try{
+        var url=new URL(delivery.ciLink);
+        if(url.protocol==='https:'&&url.hostname==='github.com'&&!url.username&&!url.password){
+          h+='<a href="'+escapeWidgetHtml(url.href)+'" target="_blank" rel="noopener noreferrer">查看 GitHub 构建</a>';
+        }
+      }catch(_error){}
+    }
+    return h+'</div>';
+  }
+
+  function noteDeliveryCompletion(delivery){
+    if(delivery?.tone==='done'&&activeDeliveryTarget===delivery.target){
+      completedDeliveryTarget=delivery.target;
+      activeDeliveryTarget='';
+      clearTimeout(deliveryNoticeTimer);
+      deliveryNoticeTimer=setTimeout(function(){completedDeliveryTarget='';deliveryNoticeTimer=null;render();},6000);
+    }else if(delivery?.tone!=='done'){
+      activeDeliveryTarget=delivery?.tone==='active'?delivery.target:'';
+      if(deliveryNoticeTimer)clearTimeout(deliveryNoticeTimer);
+      deliveryNoticeTimer=null;
+      completedDeliveryTarget='';
+    }
+  }
+
   // ── Render ──
   function render(){
     var h='';
@@ -865,16 +1020,24 @@ export function buildWidgetScript(
     var loginButton=siteSignInEnabled?'<button class="cds-login-button" type="button" data-action="site-sign-in">'+ICON_LOGIN+'一键登录</button>':'';
     // 同步（自动更新）进行中或失败时不许缩成圆钮：缩了就看不见转圈、进度轨和失败态，
     // 用户会以为什么都没发生；同步结束（visible 归位）后下一次渲染自然回到紧凑态。
-    var compactNow=compact&&!expanded&&!syncState.visible;
+    var facts=liveDeliverySnapshot||deliveryFacts;
+    var runningSha=liveDeliverySnapshot?liveDeliverySnapshot.runningCommitSha:commitSha;
+    var currentStatus=liveDeliverySnapshot?.status||branchStatus;
+    var delivery=getPreviewDelivery(facts,runningSha,currentStatus);
+    var showSync=syncState.visible&&!delivery;
+    var compactNow=compact&&!expanded&&!showSync;
+    noteDeliveryCompletion(delivery);
+    var showCompleted=delivery&&delivery.target===completedDeliveryTarget;
+    var deliveryChip=delivery?'<span class="cds-pipeline-chip" data-delivery-tone="'+delivery.tone+'">'+escapeWidgetHtml(delivery.chip+(compactNow&&showCompleted?' · '+shortSha(runningSha):''))+'</span>':'';
     root.setAttribute('data-cds-layout',compactNow?'compact':'full');
     root.setAttribute('data-cds-connection',branchConnectionState);
     var connectionLabel=branchConnectionState==='connected'||branchConnectionState==='connecting'?'':branchConnectionState==='forbidden'?'状态读取无权限':branchConnectionState==='unavailable'?'状态暂不可用':branchConnectionState==='refreshing'?'正在核对状态':'状态重连中';
-    if(connectionLabel&&!compactNow)h+='<div role="status" style="color:#f0883e;font-size:11px;padding:3px 0">'+connectionLabel+'，当前信息可能过期</div>';
+    if(connectionLabel&&!compactNow&&!expanded)h+='<div role="status" style="color:var(--cds-warn);font-size:11px;padding:3px 0">'+connectionLabel+'，当前信息可能过期</div>';
 
     if(compactNow){
       h+='<div class="'+badgeActionsClass+' is-compact"><div class="cds-badge cds-badge--compact">';
-      h+='<button class="cds-ring-button" type="button" data-action="expand-compact" aria-label="展开 CDS 操纵面板" aria-expanded="false" aria-controls="cds-widget-panel" title="'+BRANCH_NAME+(commitSha?' @ '+shortSha(commitSha):'')+'"><span class="cds-ring-outline" aria-hidden="true"></span></button>';
-      h+='</div>'+loginButton+'</div>';
+      h+='<button class="cds-ring-button" type="button" data-action="expand-compact" aria-label="展开 CDS 操纵面板" aria-expanded="false" aria-controls="cds-widget-panel" title="'+BRANCH_NAME+(runningSha?' @ '+escapeWidgetHtml(shortSha(runningSha)):'')+'"><span class="cds-ring-outline" aria-hidden="true"></span></button>';
+      h+='</div>'+(delivery&&(delivery.tone!=='done'||showCompleted)?deliveryChip:'')+loginButton+'</div>';
       widgetContent.innerHTML=h;
       root.style.left=pos.x+'px';
       root.style.bottom=pos.y+'px';
@@ -887,17 +1050,20 @@ export function buildWidgetScript(
     if(expanded){
       h+='<div class="cds-panel" id="cds-widget-panel" role="region" aria-label="CDS 操纵面板">';
       h+='<div class="cds-panel-header"><span class="cds-panel-title">CDS 操纵面板</span><button class="cds-panel-close" data-action="close-panel" title="关闭 CDS 操纵面板" aria-label="关闭 CDS 操纵面板">'+ICON_X+'</button></div>';
-      if(!profiles.length && !branchStatus){
-        h+='<div style="color:#8b949e;font-size:11px;padding:4px 0"><span class="cds-spinner"></span> 加载中...</div>';
-      }else if(!branchStatus){
-        h+='<div style="color:#8b949e;font-size:11px;padding:4px 0">分支 "'+BRANCH_ID+'" 未在 CDS 中注册</div>';
+      if(connectionLabel){
+        h+='<div class="cds-notice" role="status">'+connectionLabel+'<button type="button" class="cds-retry-btn" data-action="retry-status"'+(branchConnectionState==='refreshing'?' disabled':'')+'>重新读取</button></div>';
+      }
+      if(!currentStatus){
+        if(branchConnectionState==='connecting')h+='<div class="cds-entry-empty" role="status">正在读取分支状态</div>';
+        else if(branchConnectionState==='connected')h+='<div class="cds-entry-empty">当前分支未在 CDS 注册</div>';
       }else{
-        if(syncState.visible){
+        if(delivery)h+=renderDelivery(delivery,facts);
+        if(showSync){
           var syncPanelClass='cds-sync-panel'+(syncState.phase==='done'?' done':syncState.phase==='error'?' error':'');
           h+='<div class="'+syncPanelClass+'" title="'+syncLabelText().replace(/"/g,'&quot;')+'">';
           h+='<div class="cds-sync-panel-head">';
           if(syncState.phase==='syncing')h+='<span class="cds-spinner" style="width:9px;height:9px;border-width:1.5px"></span>';
-          else if(syncState.phase==='done')h+='<span style="color:#3fb950">OK</span>';
+          else if(syncState.phase==='done')h+='<span>完成</span>';
           else h+='<span style="color:#f85149">!</span>';
           h+='<strong>'+syncLabelText()+'</strong>';
           h+='<span class="cds-sync-percent">'+Math.round(syncState.progress)+'%</span>';
@@ -905,23 +1071,29 @@ export function buildWidgetScript(
           h+='<span class="cds-sync-rail"><span style="width:'+Math.max(0,Math.min(100,Math.round(syncState.progress)))+'%"></span></span>';
           h+='</div>';
         }
-        var statusColor=connectionLabel?'#8b949e':branchStatus==='running'?'#3fb950':branchStatus==='error'||branchStatus==='stopped'?'#f85149':'#f0883e';
-        var statusBlink=!connectionLabel&&branchStatus==='running'?' cds-status-blink':'';
-        h+='<div class="cds-status-row">';
-        h+='<span style="font-size:11px;color:#8b949e">'+(connectionLabel?'上次状态: ':'状态: ')+'</span>';
-        h+='<span class="cds-status-dot'+statusBlink+'" style="background:'+statusColor+'"></span>';
-        h+='<span style="font-size:11px;color:'+statusColor+';font-style:italic;font-weight:600">'+branchStatus+'</span>';
-        if(commitSha)h+='<span class="cds-commit-sha" title="'+commitSha+'">'+shortSha(commitSha)+'</span>';
+        var captions={running:'运行中',building:'构建中',starting:'启动中',restarting:'重启中',stopping:'停止中',stopped:'已停止',idle:'未运行',error:'运行异常'};
+        var statusLabel=Object.prototype.hasOwnProperty.call(captions,currentStatus)?captions[currentStatus]:'状态未知';
+        h+='<div class="cds-overview"><div class="cds-overview-top"><span class="cds-overview-status"'+(currentStatus==='error'?' data-status="error"':'')+'><span class="cds-status-dot"></span>'+(connectionLabel?'上次状态 · ':'')+statusLabel+'</span>';
+        if(runningSha)h+='<button type="button" class="cds-copy-btn" data-action="copy-version" data-copy="'+escapeWidgetHtml(runningSha)+'" title="复制运行版本 '+escapeWidgetHtml(runningSha)+'" aria-label="复制运行版本"><span class="cds-version-label">运行版本</span><code>'+escapeWidgetHtml(shortSha(runningSha))+'</code>'+ICON_COPY+'</button>';
+        else h+='<span class="cds-entry-empty">运行版本未知</span>';
         h+='</div>';
-        if(commitMsg)h+='<div class="cds-commit-msg" title="'+commitMsg.replace(/"/g,'&quot;')+'">'+commitMsg+'</div>';
-        if(HOSTED_CDS){
-          h+='<div class="cds-hosted-panel-note">这是 CDS 托管的 CDS 预览实例：由父实例按分支部署，推送新 commit 即自动重建；实例内的部署 / docker 操作已禁用。</div>';
-          h+='<div style="display:flex;flex-direction:column;gap:4px;margin-top:6px">';
-          for(var hi=0;hi<profiles.length;hi++){
-            h+='<div class="cds-deploy-row"><button class="cds-log-btn" data-log-profile="'+profiles[hi].id+'" title="查看 '+profiles[hi].name+' 日志" style="width:auto;padding:0 8px;gap:6px">'+ICON_LOG+' '+profiles[hi].name+' 日志</button></div>';
+        if(commitMsg&&runningSha===commitSha)h+='<div class="cds-commit-msg" title="'+escapeWidgetHtml(commitMsg)+'">'+escapeWidgetHtml(commitMsg)+'</div>';
+        h+='</div>'+renderPreviewEntries()+'<div class="cds-panel-feedback" role="status"></div>';
+        if(HOSTED_CDS)h+='<div class="cds-hosted-panel-note">此预览由父实例部署，更新时请从父实例操作。</div>';
+        if(profiles.length){
+          h+='<details class="cds-panel-fold" data-panel-fold="logs"'+(panelFolds.logs?' open':'')+'><summary>服务日志</summary><div class="cds-tool-list">';
+          for(var li=0;li<profiles.length;li++){
+            h+='<button class="cds-log-btn" data-log-profile="'+escapeWidgetHtml(profiles[li].id)+'">'+ICON_LOG+' 查看 '+escapeWidgetHtml(profiles[li].name)+' 日志</button>';
           }
           h+='</div>';
+          if(logProfileId){
+            var activeLog=profiles.find(function(profile){return profile.id===logProfileId;});
+            h+='<div class="cds-log-header"><span>'+escapeWidgetHtml(activeLog?activeLog.name:logProfileId)+' 日志</span><div style="display:flex;gap:4px"><button data-action="open-log-modal" title="弹窗查看" aria-label="弹窗查看日志">'+ICON_EXPAND+'</button><button data-action="close-log" title="关闭日志" aria-label="关闭日志">'+ICON_X+'</button></div></div>';
+            h+='<div class="cds-log-panel">'+(logLoading?'<span class="cds-spinner"></span> 正在读取日志':escapeWidgetHtml(logContent||'暂无日志'))+'</div>';
+          }
+          h+='</details>';
         }
+        if(profiles.length&&!HOSTED_CDS)h+='<details class="cds-panel-fold" data-panel-fold="deployment"'+(panelFolds.deployment?' open':'')+'><summary>部署操作</summary>';
         // Deploy mode selectors
         for(var mi=0;mi<profiles.length&&!HOSTED_CDS;mi++){
           var mp=profiles[mi];
@@ -929,19 +1101,19 @@ export function buildWidgetScript(
             var modes=mp.deployModes;
             var activeMode=mp.activeDeployMode||'';
             h+='<div class="cds-mode-row">';
-            h+='<span class="cds-mode-label">'+mp.name+':</span>';
-            h+='<select class="cds-mode-select" data-mode-profile="'+mp.id+'">';
+            h+='<span class="cds-mode-label">'+escapeWidgetHtml(mp.name)+'</span>';
+            h+='<select class="cds-mode-select" data-mode-profile="'+escapeWidgetHtml(mp.id)+'" aria-label="'+escapeWidgetHtml(mp.name)+' 部署模式">';
             var modeKeys=Object.keys(modes);
             for(var mk=0;mk<modeKeys.length;mk++){
               var mKey=modeKeys[mk];
               var mLabel=modes[mKey].label||mKey;
               var sel=activeMode===mKey?' selected':'';
-              h+='<option value="'+mKey+'"'+sel+'>'+mLabel+'</option>';
+              h+='<option value="'+escapeWidgetHtml(mKey)+'"'+sel+'>'+escapeWidgetHtml(mLabel)+'</option>';
             }
             h+='</select></div>';
           }
         }
-        h+='<div style="display:flex;flex-direction:column;gap:4px">';
+        if(profiles.length&&!HOSTED_CDS)h+='<div class="cds-tool-list">';
         for(var i=0;i<profiles.length&&!HOSTED_CDS;i++){
           var p=profiles[i];
           var modeTag='';
@@ -950,10 +1122,9 @@ export function buildWidgetScript(
           }
           var isThis=deploying&&deployProfileId===p.id;
           h+='<div class="cds-deploy-row">';
-          h+='<button class="cds-deploy-btn" data-profile="'+p.id+'"'+(deploying?' disabled':'')+' style="opacity:'+(deploying&&!isThis?'0.5':'1')+'">';
+          h+='<button class="cds-deploy-btn" data-profile="'+escapeWidgetHtml(p.id)+'"'+(deploying?' disabled':'')+' style="opacity:'+(deploying&&!isThis?'0.5':'1')+'">';
           h+=(isThis?'<span class="cds-spinner"></span>':ICON_REFRESH);
-          h+=' 更新 '+p.name+modeTag+'</button>';
-          h+='<button class="cds-log-btn" data-log-profile="'+p.id+'" title="查看 '+p.name+' 日志">'+ICON_LOG+'</button>';
+          h+=' 更新 '+escapeWidgetHtml(p.name+modeTag)+'</button>';
           h+='</div>';
         }
         if(profiles.length>1&&!HOSTED_CDS){
@@ -962,7 +1133,7 @@ export function buildWidgetScript(
           h+=(isAll?'<span class="cds-spinner"></span>':ICON_REFRESH);
           h+=' 全量更新</button>';
         }
-        h+='</div>';
+        if(profiles.length&&!HOSTED_CDS)h+='</div></details>';
 
         // Steps
         if(steps.length){
@@ -979,17 +1150,9 @@ export function buildWidgetScript(
           h+='</div>';
         }
 
-        // Log panel (inline preview + open modal button)
-        if(logProfileId){
-          var _logPName=logProfileId;
-          for(var lpi=0;lpi<profiles.length;lpi++){if(profiles[lpi].id===logProfileId)_logPName=profiles[lpi].name;}
-          h+='<div class="cds-log-header"><span>'+_logPName+' 日志</span><div style="display:flex;gap:4px"><button data-action="open-log-modal" title="弹窗查看" style="background:none;border:none;color:#8b949e;cursor:pointer;font-size:12px;padding:2px 4px">'+ICON_EXPAND+'</button><button data-action="close-log" style="background:none;border:none;color:#8b949e;cursor:pointer;font-size:12px;padding:2px 4px">'+ICON_X+'</button></div></div>';
-          h+='<div class="cds-log-panel">'+(logLoading?'<span class="cds-spinner"></span> 加载中...':logContent||'(空)')+'</div>';
-        }
-
         // Result
         if(resultMsg){
-          h+='<div style="margin-top:6px;font-size:10px;color:'+(resultOk?'#3fb950':'#f85149')+'">'+resultMsg+'</div>';
+          h+='<div style="margin-top:6px;font-size:10px;color:'+(resultOk?'var(--cds-accent)':'var(--cds-danger)')+'">'+resultMsg+'</div>';
         }
       }
       h+='</div>';
@@ -999,21 +1162,23 @@ export function buildWidgetScript(
     var badgeClass='cds-badge';
     if(expanded)badgeClass+=' is-expanded';
     if(HOSTED_CDS)badgeClass+=' is-hosted-cds';
-    if(syncState.visible){
+    if(deliveryChip)badgeClass+=' has-delivery';
+    if(showSync){
       if(syncState.phase==='syncing')badgeClass+=' is-syncing';
       else if(syncState.phase==='done')badgeClass+=' is-sync-success';
       else if(syncState.phase==='error')badgeClass+=' is-sync-error';
     }
     h+='<div class="'+badgeActionsClass+'"><div class="'+badgeClass+'" onmousedown="return false">';
     h+='<div class="cds-badge-main">';
-    h+='<span class="cds-badge-icon">'+(syncState.visible&&syncState.phase==='syncing'?ICON_REFRESH:ICON_BRANCH)+'</span>';
+    h+='<span class="cds-badge-icon">'+(showSync&&syncState.phase==='syncing'?ICON_REFRESH:ICON_BRANCH)+'</span>';
     if(HOSTED_CDS)h+='<span class="cds-hosted-label">CDS 托管 CDS</span>';
     // 版本信息放最前（紧跟图标），避免被很长的分支名挤到看不见；sha / 模式各自配色。
-    if(commitSha)h+='<span class="cds-sha" title="'+commitSha+'">'+shortSha(commitSha)+'</span>';
+    if(runningSha)h+='<span class="cds-sha" title="'+escapeWidgetHtml(runningSha)+'">'+escapeWidgetHtml(shortSha(runningSha))+'</span>';
     if(DEPLOY_MODE_LABEL)h+='<span class="cds-mode'+(DEPLOY_MODE_LABEL==='极速'?' fast':' source')+'">'+DEPLOY_MODE_LABEL+'</span>';
     h+='<span class="cds-branch">'+BRANCH_NAME+'</span>';
     if(HOSTED_CDS)h+='<span class="cds-hosted-note">部署 / docker 已禁用</span>';
-    if(syncState.visible){
+    if(deliveryChip)h+=deliveryChip;
+    else if(showSync){
       var syncChipClass='cds-sync-chip'+(syncState.phase==='done'?' done':syncState.phase==='error'?' error':'');
       h+='<span class="'+syncChipClass+'" title="'+syncLabelText().replace(/"/g,'&quot;')+'">';
       if(syncState.phase==='syncing')h+='<span class="cds-spinner"></span>';
@@ -1028,11 +1193,13 @@ export function buildWidgetScript(
     h+='<button data-action="toggle" aria-expanded="'+expanded+'" aria-controls="cds-widget-panel" aria-label="'+(expanded?'收起 CDS 操纵面板':'展开 CDS 操纵面板')+'" title="'+(expanded?'收起操纵面板':'展开操纵面板')+'">'+(expanded?ICON_DOWN:ICON_UP)+'</button>';
     h+='<button data-action="dismiss" aria-label="关闭 CDS 调试工具" title="关闭 CDS 调试工具">'+ICON_X+'</button>';
     h+='</div>';
-    if(syncState.visible)h+='<span class="cds-sync-rail"><span style="width:'+Math.max(0,Math.min(100,Math.round(syncState.progress)))+'%"></span></span>';
+    if(showSync)h+='<span class="cds-sync-rail"><span style="width:'+Math.max(0,Math.min(100,Math.round(syncState.progress)))+'%"></span></span>';
     h+='</div>'+loginButton+'</div>';
 
+    var scrollTop=expanded?(widgetContent.querySelector('.cds-panel')?.scrollTop||0):0;
     widgetContent.innerHTML=h;
     setWidgetPosition(pos.x,pos.y);
+    if(scrollTop)widgetContent.querySelector('.cds-panel').scrollTop=scrollTop;
 
     // Attach drag to badge bar
     var badge=root.querySelector('.cds-badge');
@@ -1057,7 +1224,7 @@ export function buildWidgetScript(
     mh+='<button class="cds-log-modal-btn" data-action="copy-log">'+ICON_COPY+' 复制全部</button>';
     mh+='<button class="cds-log-modal-btn" data-action="close-log-modal">'+ICON_X+'</button>';
     mh+='</div></div>';
-    mh+='<div class="cds-log-modal-body">'+(logModalContent||'(空)')+'</div>';
+    mh+='<div class="cds-log-modal-body">'+escapeWidgetHtml(logModalContent||'暂无日志')+'</div>';
     mh+='</div>';
     overlay.innerHTML=mh;
     if(!existing){
@@ -1068,21 +1235,13 @@ export function buildWidgetScript(
         var act=btn.getAttribute('data-action');
         if(act==='close-log-modal'){logModalOpen=false;renderLogModal();}
         if(act==='copy-log'){
-          var text=logModalContent||'';
-          if(navigator.clipboard&&navigator.clipboard.writeText){
-            navigator.clipboard.writeText(text).then(function(){
-              btn.classList.add('copied');
-              btn.innerHTML=ICON_COPY+' 已复制';
-              setTimeout(function(){btn.classList.remove('copied');btn.innerHTML=ICON_COPY+' 复制全部';},1500);
-            });
-          }else{
-            var ta=document.createElement('textarea');
-            ta.value=text;ta.style.cssText='position:fixed;left:-9999px';
-            document.body.appendChild(ta);ta.select();document.execCommand('copy');document.body.removeChild(ta);
-            btn.classList.add('copied');
-            btn.innerHTML=ICON_COPY+' 已复制';
+          copyWidgetText(logModalContent||'').then(function(){
+            btn.classList.add('copied');btn.innerHTML=ICON_COPY+' 已复制';
+          }).catch(function(){
+            btn.textContent='复制失败，请重试';
+          }).finally(function(){
             setTimeout(function(){btn.classList.remove('copied');btn.innerHTML=ICON_COPY+' 复制全部';},1500);
-          }
+          });
         }
       });
       // ESC to close
@@ -1099,6 +1258,20 @@ export function buildWidgetScript(
     var btn=e.target.closest('button');
     if(!btn)return;
     var action=btn.getAttribute('data-action');
+    if(action==='copy-version'||action==='copy-preview'){
+      var copiedMessage=action==='copy-version'?'已复制运行版本':'已复制预览地址';
+      copyWidgetText(btn.getAttribute('data-copy')||'').then(function(){return copiedMessage;}).catch(function(){return '复制失败，请重试';}).then(function(message){
+        var feedback=widgetContent.querySelector('.cds-panel-feedback');
+        if(feedback)feedback.textContent=message;
+      });
+      return;
+    }
+    if(action==='retry-status'){
+      branchConnectionState='refreshing';
+      render();
+      fetchBranchInfo();
+      return;
+    }
     if(action==='site-sign-in'){
       var entry=loginEntry();
       if(!siteSignInEnabled||!entry||entry!==siteLoginEntry)return;
@@ -1109,6 +1282,7 @@ export function buildWidgetScript(
     }
     if(action==='dismiss'){
       avoidanceObserver.disconnect();
+      if(deliveryNoticeTimer)clearTimeout(deliveryNoticeTimer);
       window.removeEventListener('focus',recheckSiteSignIn);
       window.removeEventListener('pageshow',recheckSiteSignIn);
       if(avoidanceFrame)cancelAnimationFrame(avoidanceFrame);
@@ -1149,6 +1323,15 @@ export function buildWidgetScript(
       doDeploy(profileId==='__all__'?undefined:profileId);
     }
   });
+
+  root.addEventListener('toggle',function(e){
+    var details=e.target;
+    var fold=details.getAttribute('data-panel-fold');
+    if((fold==='logs'||fold==='deployment')&&widgetContent.contains(details)){
+      panelFolds[fold]=details.open;
+      setWidgetPosition(pos.x,pos.y);
+    }
+  },true);
 
   // Deploy mode change handler
   root.addEventListener('change',function(e){
@@ -1196,6 +1379,8 @@ export function buildWidgetScript(
       var profileRes=res.profileRes||{};
       var found=res.found||null;
       branchStatus=found?found.status:'';
+      deliveryFacts=found||{};
+      previewEntries=found&&Array.isArray(found.previewEntries)?found.previewEntries:[];
       // 每次刷新采用最新运行事实；缺证据时清空，不能保留注入的旧版本。
       commitSha=(found&&found.runningCommitSha)||'';
       commitMsg=found&&found.githubCommitSha===commitSha&&found.subject?found.subject:'';
@@ -1238,13 +1423,15 @@ export function buildWidgetScript(
 
   function fetchContainerLog(pid){
     if(logProfileId===pid){logProfileId=null;logContent='';render();return;}
+    var readSequence=++logReadSequence;
     logProfileId=pid;logContent='';logLoading=true;render();
     fetch(API+'/branches/'+BRANCH_ID+'/container-logs',{
       method:'POST',
       headers:{'Content-Type':'application/json'},
       body:JSON.stringify({profileId:pid})
-    }).then(function(r){return r.json();}).then(function(d){
-      logContent=d.logs||d.error||'(空)';
+    }).then(function(r){if(!r.ok)throw new Error('log read unavailable');return r.json();}).then(function(d){
+      if(readSequence!==logReadSequence||logProfileId!==pid)return;
+      logContent=typeof d.logs==='string'?d.logs:'';
       // Keep last 80 lines for inline panel
       var lines=logContent.split('\\n');
       if(lines.length>80)logContent=lines.slice(-80).join('\\n');
@@ -1255,7 +1442,10 @@ export function buildWidgetScript(
       // Scroll log panel to bottom
       var lp=root.querySelector('.cds-log-panel');
       if(lp)lp.scrollTop=lp.scrollHeight;
-    }).catch(function(e){logContent='Error: '+e.message;logLoading=false;render();});
+    }).catch(function(){
+      if(readSequence!==logReadSequence||logProfileId!==pid)return;
+      logContent='无法读取服务日志，请关闭后重试。';logLoading=false;render();
+    });
   }
 
   function doDeploy(profileId){
