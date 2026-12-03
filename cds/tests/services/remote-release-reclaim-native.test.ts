@@ -79,6 +79,13 @@ it('an unrelated named volume does not block reclamation',()=>{
  try{const result=f.run();expect(result.queryError).toBeUndefined();expect(result.removedWorktrees).toEqual([f.ids[2]]);}
  finally{docker('rm','-f',containers.pop()!);docker('volume','rm',volume);}
 });
+it('a named volume that aliases the release tree protects it',()=>{
+ const f=fixture(),volume='owned-remote-'+randomUUID();docker('volume','create','--driver','local','--opt','type=none','--opt','o=bind','--opt','device='+f.old,volume);
+ try{
+  const id=docker('create','--name',volume,'--mount',`type=volume,src=${volume},dst=/data,volume-nocopy`,'alpine:3.21','true');containers.push(id);
+  expect(f.run().heldReasons?.['worktree:'+f.ids[2]]).toBe('running-or-stopped-container');expect(fs.existsSync(f.old)).toBe(true);
+ }finally{for(const id of containers.splice(0))docker('rm','-f',id);docker('volume','rm',volume);}
+});
 it('an active native release lock prevents reclamation until the physical holder finishes',()=>{
  const f=fixture();const command=buildReleaseReclaimCommand(f.target,f.strategy,{removeWorktrees:[f.ids[2]],removeVersions:[]},f.proof)!;
  const output=execFileSync('flock',['-x',path.join(f.wt,'../.retention.lock'),'bash','-e','-c',command],{encoding:'utf8'});
