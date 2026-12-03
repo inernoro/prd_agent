@@ -71,14 +71,14 @@ async function fixture(hosted = false, width = 390, tags: string[] = [], profile
       const url = String(input);
       window.widgetFixture.calls.push(url);
       let body;
-      if (url === '/_cds/api/branches') body = { tabTitleEnabled: false, branches: [{ id: 'fixture-branch', status: window.widgetFixture.status, runningCommitSha: window.widgetFixture.runningSha, tags, ...window.widgetFixture.delivery,
+      if (url === '/_cds/api/branches') body = { consoleOrigin: 'https://cds.example.test', tabTitleEnabled: false, branches: [{ id: 'fixture-branch', projectId: 'fixture-project', branch: 'fixture/mobile', status: window.widgetFixture.status, runningCommitSha: window.widgetFixture.runningSha, tags, ...window.widgetFixture.delivery,
         previewEntries: profileCount ? [
           { name: 'MAP 工作台', url: 'https://preview.example.test/workspace' },
           { name: '模型网关', url: 'https://gateway.example.test/' },
           { name: '联系邮箱', url: 'mailto:team@example.test' },
         ] : [],
       }] };
-      else if (url === '/_cds/api/build-profiles') body = { profiles: Array.from({ length: profileCount }, (_, index) => ({ id: `service-${index}`, name: `合成服务 ${index}` })) };
+      else if (url === '/_cds/api/build-profiles?project=fixture-project') body = { profiles: Array.from({ length: profileCount }, (_, index) => ({ id: `service-${index}`, name: `合成服务 ${index}`, projectId: 'fixture-project' })) };
       else if (url === '/_cds/api/hosted-sso/panel/status') body = { enabled: false };
       else if (url === '/_cds/api/branches/fixture-branch/container-logs') body = { logs: '服务 ready\n当前路由 <root>' };
       else { window.widgetFixture.unknown.push(url); throw new Error(`未登记的夹具请求：${url}`); }
@@ -90,7 +90,7 @@ async function fixture(hosted = false, width = 390, tags: string[] = [], profile
   // 仅暴露实际渲染闭包与固定合成请求；不启用Bridge、不点击授权或发送请求。
   const hooks = '\nwindow.widgetFixture.showOwnedPanel=function(kind){if(kind==="handshake"){bridgeHandshakeRequest={id:"synthetic-handshake",agentName:"fixture"};renderHandshakeRequest();}else{bridgeNavRequest={id:"synthetic-navigate",url:"about:blank"};renderNavRequest();}};';
   await page.addScriptTag({ content: content.slice(0, close) + hooks + content.slice(close) });
-  await page.waitForFunction(() => window.widgetFixture.calls.length === 2 && !!document.querySelector('#cds-widget .cds-badge'), undefined, { timeout: 3000 });
+  await page.locator('#cds-widget[data-cds-connection="connected"] .cds-badge').waitFor({ timeout: 3000 });
   return page;
 }
 
@@ -162,6 +162,13 @@ try {
     const panel = page.getByRole('region', { name: 'CDS 操纵面板' });
     assert.equal(await panel.evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(28, 28, 28)');
     assert.equal(await panel.getByText('运行中', { exact: true }).isVisible(), true);
+    const shortcuts = panel.getByRole('navigation', { name: '项目快捷入口' });
+    assert.equal(await shortcuts.getByRole('link', { name: '监控', exact: true }).getAttribute('href'),
+      'https://cds.example.test/status/fixture-project?branchId=fixture-branch&branch=fixture%2Fmobile');
+    assert.equal(await shortcuts.getByRole('link', { name: '验收报告', exact: true }).getAttribute('href'),
+      'https://cds.example.test/reports?project=fixture-project&branchId=fixture-branch&branch=fixture%2Fmobile');
+    assert.equal(await panel.getByRole('link', { name: /MAP 工作台/ }).isVisible(), false);
+    await panel.getByText('预览入口', { exact: true }).click();
     const entry = panel.getByRole('link', { name: /MAP 工作台/ });
     assert.equal(await entry.getAttribute('href'), 'https://preview.example.test/workspace');
     assert.equal(await entry.getAttribute('target'), '_blank');

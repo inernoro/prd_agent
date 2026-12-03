@@ -3070,6 +3070,7 @@ describe('Branch Routes', () => {
       const now = new Date().toISOString();
       config.rootDomains = ['hidden-backup.example.test', 'example.test'];
       config.previewDomain = 'example.test';
+      config.publicBaseUrl = 'https://cds.example.test';
       stateService.addBuildProfile({
         id: 'admin',
         projectId: 'default',
@@ -3135,6 +3136,7 @@ describe('Branch Routes', () => {
 
       const res = await request(server, 'GET', '/api/branches?project=default');
       const branch = (res.body as any).branches.find((item: any) => item.id === 'dual-entry');
+      expect((res.body as any).consoleOrigin).toBe('https://cds.example.test');
 
       expect(res.status).toBe(200);
       expect(branch.previewUrl).toBe('https://dual-entry-feature-default.example.test');

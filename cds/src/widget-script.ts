@@ -117,7 +117,13 @@ export function buildWidgetScript(
     #cds-widget .cds-panel-header{position:sticky;top:-12px;z-index:2;display:flex;align-items:center;justify-content:space-between;gap:12px;margin:-6px -6px 9px;padding:4px 4px 6px 6px;background:var(--cds-surface)}
     #cds-widget .cds-panel-title{font-size:14px;font-weight:650;color:var(--cds-text)}
     #cds-widget .cds-panel-close{width:36px;height:36px;flex-shrink:0;background:var(--cds-control);opacity:1}
-    #cds-widget .cds-overview{padding:9px 10px;border:1px solid var(--cds-border);border-radius:9px;background:var(--cds-control)}
+    #cds-widget .cds-shortcuts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-bottom:10px}
+    #cds-widget .cds-shortcut{display:flex;align-items:center;gap:7px;min-height:44px;padding:5px 9px;border:1px solid var(--cds-border);border-radius:9px;background:var(--cds-control);color:var(--cds-text);font-weight:600;text-decoration:none}
+    #cds-widget .cds-shortcut:hover{background:var(--cds-control-hover)}
+    #cds-widget .cds-shortcut:focus-visible{outline:2px solid var(--cds-accent);outline-offset:2px}
+    #cds-widget .cds-shortcut .cds-icon{width:15px;height:15px;flex-shrink:0;color:var(--cds-accent)}
+    #cds-widget .cds-shortcut .cds-icon:last-child{width:11px;height:11px;margin-left:auto;color:var(--cds-muted)}
+    #cds-widget .cds-overview{margin-bottom:8px;padding:9px 10px;border:1px solid var(--cds-border);border-radius:9px;background:var(--cds-control)}
     #cds-widget .cds-overview-top{display:flex;align-items:center;justify-content:space-between;gap:8px}
     #cds-widget .cds-overview-status{display:flex;align-items:center;gap:6px;font-weight:600;color:var(--cds-accent)}
     #cds-widget .cds-overview-status[data-status="error"]{color:var(--cds-danger)}
@@ -137,8 +143,6 @@ export function buildWidgetScript(
     #cds-widget .cds-copy-btn,#cds-widget .cds-retry-btn{min-height:28px;gap:5px;padding:3px 7px;border-radius:6px;color:var(--cds-accent);font-size:11px;opacity:1}
     #cds-widget .cds-copy-btn:hover,#cds-widget .cds-retry-btn:hover,#cds-widget .cds-panel-close:hover{background:var(--cds-control-hover)}
     #cds-widget .cds-notice{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;color:var(--cds-warn)}
-    #cds-widget .cds-panel-section{margin:11px 0 8px}
-    #cds-widget .cds-section-title{margin:0 0 4px;font-size:11px;font-weight:650;color:var(--cds-muted)}
     #cds-widget .cds-entry{display:flex;align-items:center;gap:6px;min-height:44px;border-bottom:1px solid var(--cds-border)}
     #cds-widget .cds-entry:last-child{border-bottom:0}
     #cds-widget .cds-entry-link{display:flex;align-items:center;gap:8px;min-width:0;min-height:44px;flex:1;color:var(--cds-text);text-decoration:none;border-radius:6px}
@@ -278,12 +282,14 @@ export function buildWidgetScript(
   var deployProfileId=null;
   var profiles=[];
   var previewEntries=[];
+  var consoleOrigin='';
+  var projectId='';
   var deliveryFacts={};
   var liveDeliverySnapshot=null;
   var activeDeliveryTarget='';
   var deliveryNoticeTimer=null;
   var completedDeliveryTarget='';
-  var panelFolds={logs:false,deployment:false};
+  var panelFolds={preview:false,logs:false,deployment:false};
   var branchStatus='';
   var branchConnectionState='connecting';
   var commitSha='${safeSha}';
@@ -930,6 +936,27 @@ export function buildWidgetScript(
     }
   }
 
+  function renderShortcuts(){
+    if(!consoleOrigin||!projectId)return '';
+    var base;
+    try{base=new URL(consoleOrigin);}catch(_error){return '';}
+    if(base.protocol!=='https:'||base.username||base.password)return '';
+    var monitor=new URL('/status/'+encodeURIComponent(projectId),base);
+    var reports=new URL('/reports',base);
+    reports.searchParams.set('project',projectId);
+    [monitor,reports].forEach(function(url){
+      if(BRANCH_ID)url.searchParams.set('branchId',BRANCH_ID);
+      var branch=deliveryFacts.branch||BRANCH_NAME;
+      if(branch)url.searchParams.set('branch',branch);
+    });
+    var pulse='<svg aria-hidden="true" class="cds-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12h5l3-7 4 14 3-7h5"/></svg>';
+    var report='<svg aria-hidden="true" class="cds-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h9l4 4v14H6zM14 3v5h5M9 15l2 2 4-5"/></svg>';
+    return '<nav class="cds-shortcuts" aria-label="项目快捷入口">'+shortcut(monitor,pulse,'监控')+shortcut(reports,report,'验收报告')+'</nav>';
+    function shortcut(url,icon,label){
+      return '<a class="cds-shortcut" href="'+escapeWidgetHtml(url.href)+'" target="_blank" rel="noopener noreferrer">'+icon+'<span>'+label+'</span>'+ICON_OPEN_ENTRY+'</a>';
+    }
+  }
+
   function renderPreviewEntries(){
     var rows='';
     previewEntries.forEach(function(entry){
@@ -942,7 +969,7 @@ export function buildWidgetScript(
       var destination=escapeWidgetHtml(url.host+(url.pathname==='/'?'':url.pathname));
       rows+='<div class="cds-entry"><a class="cds-entry-link" href="'+href+'" target="_blank" rel="noopener noreferrer">'+ICON_OPEN_ENTRY+'<span><strong>'+name+'</strong><small>'+destination+'</small></span></a><button type="button" class="cds-copy-btn" data-action="copy-preview" data-copy="'+href+'" aria-label="复制 '+name+' 的地址">'+ICON_COPY+'复制</button></div>';
     });
-    return '<section class="cds-panel-section" aria-label="预览入口"><h3 class="cds-section-title">预览入口</h3>'+(rows||'<span class="cds-entry-empty">暂无已发布入口</span>')+'</section>';
+    return '<details class="cds-panel-fold" data-panel-fold="preview"'+(panelFolds.preview?' open':'')+'><summary>预览入口</summary><div class="cds-tool-list">'+(rows||'<span class="cds-entry-empty">暂无已发布入口</span>')+'</div></details>';
   }
 
   function getPreviewDelivery(facts,runningSha,runtimeStatus){
@@ -1062,6 +1089,7 @@ export function buildWidgetScript(
         if(branchConnectionState==='connecting')h+='<div class="cds-entry-empty" role="status">正在读取分支状态</div>';
         else if(branchConnectionState==='connected')h+='<div class="cds-entry-empty">当前分支未在 CDS 注册</div>';
       }else{
+        h+=renderShortcuts();
         if(delivery)h+=renderDelivery(delivery,facts);
         if(showSync){
           var syncPanelClass='cds-sync-panel'+(syncState.phase==='done'?' done':syncState.phase==='error'?' error':'');
@@ -1332,7 +1360,7 @@ export function buildWidgetScript(
   root.addEventListener('toggle',function(e){
     var details=e.target;
     var fold=details.getAttribute('data-panel-fold');
-    if((fold==='logs'||fold==='deployment')&&widgetContent.contains(details)){
+    if(Object.prototype.hasOwnProperty.call(panelFolds,fold)&&widgetContent.contains(details)){
       panelFolds[fold]=details.open;
       setWidgetPosition(pos.x,pos.y);
     }
@@ -1383,6 +1411,8 @@ export function buildWidgetScript(
       var branchRes=res.branchRes||{};
       var profileRes=res.profileRes||{};
       var found=res.found||null;
+      consoleOrigin=branchRes.consoleOrigin||'';
+      projectId=found?.projectId||'';
       branchStatus=found?found.status:'';
       deliveryFacts=found||{};
       previewEntries=found&&Array.isArray(found.previewEntries)?found.previewEntries:[];

@@ -120,6 +120,7 @@ import { workloadCgroupFlags } from '../services/workload-cgroup.js';
 import { isHumanSystemOwner } from '../services/human-auth.js';
 import { branchPinActor, createBranchPin, mayChangePin } from '../services/branch-pin.js';
 import { branchVersionFacts, confirmedRunningRevisionSha } from '../services/running-version.js';
+import { trustedAuthOrigin } from './passkeys.js';
 import { buildStandbyBranchConfiguration } from '../services/standby-mirror.js';
 import { canHumanAccessProject, isScopedHuman, profileForHumanView, branchForHumanView, resourceForHumanView, logPayloadForHumanView } from '../services/human-project-access.js';
 import { EVENT_LOOP_LAG_CRITICAL_MS, EVENT_LOOP_LAG_WARN_MS } from '../services/control-plane-pressure.js';
@@ -5801,6 +5802,8 @@ export function createBranchRouter(deps: RouterDeps): Router {
     const payload = {
       // 列表序列化同样给 extraProfiles env 脱敏（Codex P1），避免分支列表泄露额外服务原始密钥。
       branches: branchesWithSubject.map(branchForView),
+      consoleOrigin: trustedAuthOrigin(config.publicBaseUrl)?.origin
+        ?? trustedAuthOrigin(`https://${config.dashboardDomain || config.mainDomain || ''}`)?.origin,
       defaultBranch: state.defaultBranch,
       capacity: { maxContainers, runningContainers, totalMemGB },
       tabTitleEnabled: stateService.isTabTitleEnabled(),
