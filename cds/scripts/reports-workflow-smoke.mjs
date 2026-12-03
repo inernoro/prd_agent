@@ -34,7 +34,7 @@ const makeBranches = reports => reports.map((report, i) => ({ id: `b${i}`, proje
 const folders = [{ id: 'f1', name: '回归证据', projectId: 'fixture-project', createdAt: now.toISOString() }];
 const task = i => ({ id: `t${i}`, title: `审查样例${i}`, projectId: 'fixture-project', sourceType: 'github', sourceName: `reading-${i}`, branchName: 'feature/reading', status: 'completed', phase: 'completed', progress: { totalFiles: 8, scannedFiles: 8 }, createdAt: now.toISOString(), updatedAt: now.toISOString(), delivery: { status: 'not_requested' }, findingsSummary: { p1: 1 }, reportId: 'r0' });
 const results = [], metrics = [], unknown = new Set(), writes = [], pageErrors = [];
-async function fixture({ width = 1440, theme = 'light', count = 2, reviews = 2, decisionRows = false, failFolders = false, failReports = false, failReview = false, failOverview = false, directReports = [], failDirectReports = [], reportProjects = {}, inspection = { templates: [], tasks: [] }, failInspection = false } = {}) {
+async function fixture({ width = 1440, theme = 'light', count = 2, reviews = 2, decisionRows = false, unrecorded = false, failFolders = false, failReports = false, failReview = false, failOverview = false, directReports = [], failDirectReports = [], reportProjects = {}, inspection = { templates: [], tasks: [] }, failInspection = false } = {}) {
   const state = { count, reviews, decisionRows, failFolders, failReports, failReview, failOverview,
     directReports: new Map(directReports.map(report => [report.id, report])), failDirectReports: new Set(failDirectReports),
     metadataReads: [], reportReads: [], acceptanceReads: [], heldReports: new Map(), reportProjects, inspection, failInspection };
@@ -56,7 +56,7 @@ async function fixture({ width = 1440, theme = 'light', count = 2, reviews = 2, 
     const error = (status = 500) => route.fulfill({ status, headers: { 'x-cds-request-id': 'fixture-error' }, json: { error: '合成读取错误' } });
     const reports = (state.decisionRows ? makeDecisionReports().map((report, i) => state.decisionRows === 'long' && i === 0
       ? { ...report, title: longReportTitle, branch: longReportBranch }
-      : state.decisionRows === 'mixed' && i === 1 ? { ...report, projectId: 'fixture-other' } : report) : makeReports(state.count))
+      : state.decisionRows === 'mixed' && i === 1 ? { ...report, projectId: 'fixture-other' } : report) : makeReports(state.count).map(report => unrecorded ? { ...report, defectCounts: undefined } : report))
       .map(report => ({ ...report, projectId: state.reportProjects[report.id] ?? report.projectId })).concat(state.events ?? []);
     if (pathname === '/api/reports') {
       state.reportReads.push({ projectId: url.searchParams.get('projectId'), status: state.failReports ? (typeof state.failReports === 'number' ? state.failReports : 500) : 200 });
@@ -268,12 +268,15 @@ try {
     } finally { await context.close(); }
   });
   for (const theme of ['light', 'dark']) await check(`one-list-two-widths-${theme}`, async () => {
-    const { page, context } = await fixture({ theme, count: 60 });
+    const { page, context } = await fixture({ theme, count: 60, unrecorded: true });
     try {
       await page.goto(server.url + '/reports'); await row(page).waitFor();
       await page.getByRole('group', { name: '验收结论' }).getByRole('button', { name: /^通过/ }).click();
       const ids = () => page.locator('#reports-ledger [data-report-id]').evaluateAll(rows => rows.map(el => el.dataset.reportId));
       const rows = page.locator('[data-report-rows]'), before = await ids();
+      // 没记录缺陷数的行带一段读屏文字；它若不随清单滚动，整页会多出一条滚动条。
+      const scrolls = await page.evaluate(() => { const main = document.querySelector('.cds-main'), list = document.querySelector('[data-report-rows]'); return { hidden: list.querySelectorAll('.sr-only').length, list: list.scrollHeight - list.clientHeight, main: main.scrollHeight - main.clientHeight }; });
+      assert(scrolls.hidden > 0 && scrolls.list > 0 && scrolls.main <= 1, 'only the list scrolls, never the whole page: ' + JSON.stringify(scrolls));
       await rows.evaluate(el => { el.dataset.sameNode = 'yes'; }); const target = page.locator('#reports-ledger [data-report-id="r40"]'); await target.scrollIntoViewIfNeeded(); const scroll = await rows.evaluate(el => el.scrollTop);
       assert(scroll > 0); const wide = (await rows.boundingBox()).width;
       await target.click(); await page.locator('iframe').waitFor(); await settled(page);
