@@ -1358,7 +1358,7 @@ public class HostedSiteService : IHostedSiteService
             return null;
         var entry = site.Files.SingleOrDefault(file => file.Path == site.EntryFile);
         if (entry == null || entry.Size is <= 0 or > MaxEditableEntryBytes
-            || !entry.CosKey.StartsWith(site.CosPrefix, StringComparison.Ordinal)
+            || !entry.CosKey.StartsWith($"web-hosting/sites/{site.Id}/", StringComparison.Ordinal)
             || !Uri.TryCreate(site.SiteUrl, UriKind.Absolute, out var original) || original.Scheme != Uri.UriSchemeHttps)
             return null;
 

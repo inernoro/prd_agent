@@ -1433,9 +1433,10 @@ public partial class WebPagesController : ControllerBase
     private async Task<string> RefreshCodeFilmPlayerAsync(HostedSite site, string savedHtml, CancellationToken ct)
     {
         const string prefix = "code-film:";
-        if (site.SourceRef?.StartsWith(prefix, StringComparison.Ordinal) != true)
+        var source = site.SourceRef;
+        if (source == null || !source.StartsWith(prefix, StringComparison.Ordinal))
             return QuickCreationBrowserPlayback.RefreshHostedPlayer(savedHtml, site.CoverImageUrl);
-        var runId = site.SourceRef[prefix.Length..];
+        var runId = source[prefix.Length..];
         var run = await _db.DesignArtifactRuns.Find(row => row.Id == runId && row.QuickCreationPublishedSiteId == site.Id
             && row.UserId == site.OwnerUserId && row.QuickCreationHostedNarrationOverride).FirstOrDefaultAsync(ct);
         if (run?.QuickCreationNarrationMix != null)

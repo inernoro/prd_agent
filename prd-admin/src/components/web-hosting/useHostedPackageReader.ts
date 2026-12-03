@@ -22,7 +22,7 @@ export function useHostedPackageReader(
       : `/api/web-pages/${encodeURIComponent(siteId)}/annotation-reader`;
     void apiRequest<{ url: string | null }>(path, { signal: controller.signal, timeoutMs: 13000 }).then(result => {
       if (controller.signal.aborted) return;
-      const candidate = result.success ? result.data.url : null;
+      const candidate = result.success ? result.data?.url : null;
       let url: string | undefined;
       if (candidate) {
         try {
