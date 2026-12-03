@@ -87,6 +87,9 @@ public class HostedSite
     public List<string> PendingAssetCleanupKeys { get; set; } = new();
 
     [JsonIgnore]
+    public string? AnnotationReaderKey { get; set; }
+
+    [JsonIgnore]
     public DateTime? AssetCleanupNextAttemptAt { get; set; }
     [JsonIgnore]
     public int AssetCleanupAttemptCount { get; set; }

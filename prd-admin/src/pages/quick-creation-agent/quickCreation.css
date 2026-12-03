@@ -176,6 +176,20 @@
 .qc-scope .qc-composer, .qc-composer { background: var(--qc-surface); box-shadow: 0 0 0 1px var(--qc-border), 0 24px 48px -28px var(--qc-scrim); }
 .qc-scope .qc-composer:focus-within, .qc-composer:focus-within { box-shadow: 0 0 0 1.5px var(--accent-primary), 0 24px 48px -28px var(--qc-scrim); }
 
+.qc-landing-background {
+  height: clamp(10rem, 24vw, 20rem);
+  mix-blend-mode: screen;
+  opacity: .65;
+}
+[data-theme="light"] .qc-landing-background {
+  filter: grayscale(1) invert(1);
+  mix-blend-mode: multiply;
+  opacity: .25;
+}
+@media (max-width: 767px) {
+  .qc-landing-background { height: auto; }
+}
+
 /* ---------- 字重 ----------
  * 600 只给页面标题、状态标题与分区标题；500 给卡片标题、名字与按钮；正文与说明 400。
  * 中文在 600 下发闷，按钮一律 500；安静的文字按钮 400。 */

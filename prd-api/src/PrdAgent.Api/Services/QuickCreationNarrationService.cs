@@ -21,9 +21,10 @@ public sealed class QuickCreationNarrationService(
 
     public async Task<object?> GetOptionsAsync()
     {
-        var profiles = (await speech.GetQuickCreationProfilesAsync()).Select(profile => new
+        var profiles = (await ReadProfilesAsync()).Select(profile => new
         {
-            profileId = profile.Id, profileRevision = profile.Revision, profileName = profile.Name, profile.DefaultVoiceId,
+            profileId = profile.Id, profileRevision = profile.Revision, profileName = profile.Name,
+            DefaultVoiceId = PreferredVoiceId(profile),
             profile.MinSpeed, profile.MaxSpeed,
             voices = profile.Voices.OrderByDescending(voice => voice.Id == RecommendedVoiceId).Select(voice => new
             {
@@ -40,7 +41,7 @@ public sealed class QuickCreationNarrationService(
 
     internal async Task<QuickCreationNarrationChoice?> ResolveAsync(QuickCreationVoiceRequest? request, bool required)
     {
-        var profile = await speech.GetQuickCreationProfileAsync(request?.ProfileId);
+        var profile = (await ReadProfilesAsync()).FirstOrDefault(item => request?.ProfileId is not { } profileId || item.Id == profileId);
         if (profile == null)
         {
             if (required || request != null) throw new SpeechException("VOICE_UNAVAILABLE", "当前环境暂未配置豆包配音。", 503);
@@ -48,12 +49,20 @@ public sealed class QuickCreationNarrationService(
         }
         var options = SpeechCapabilityPolicy.ResolveOptions(profile, new SpeechOptions
         {
-            ProfileRevision = request?.ProfileRevision, VoiceId = request?.VoiceId, Speed = request?.Speed,
+            ProfileRevision = request?.ProfileRevision, VoiceId = request?.VoiceId ?? PreferredVoiceId(profile), Speed = request?.Speed,
             Format = profile.Formats.Contains("pcm") ? "pcm" : "mp3",
         });
         var voice = profile.Voices.Single(item => item.Id == options.VoiceId);
         return new(profile.Id, profile.Revision, voice.Id, voice.Name, options.Speed!.Value);
     }
+
+    private async Task<IReadOnlyList<SpeechProfile>> ReadProfilesAsync() =>
+        (await speech.GetQuickCreationProfilesAsync()).OrderByDescending(HasRecommendedVoice).ToArray();
+
+    private static bool HasRecommendedVoice(SpeechProfile profile) => profile.Voices.Any(voice => voice.Id == RecommendedVoiceId);
+
+    private static string PreferredVoiceId(SpeechProfile profile) =>
+        HasRecommendedVoice(profile) ? RecommendedVoiceId : profile.DefaultVoiceId;
 
     internal async Task<(byte[] Audio, string Mime)> PreviewAsync(string owner, QuickCreationNarrationChoice choice, CancellationToken ct)
     {

@@ -370,7 +370,7 @@ export function SiteCard({
           data-site-card-thumbnail
           className="relative shrink-0 cursor-pointer overflow-hidden"
           data-card-aspect={portrait ? 'portrait' : undefined}
-          style={{ height: portrait ? Math.round(SPEC.thumb * 1.45) : SPEC.thumb, background: 'var(--bg-well)', borderBottom: '1px solid var(--border-subtle)' }}
+          style={{ height: SPEC.thumb, background: 'var(--bg-well)', borderBottom: '1px solid var(--border-subtle)' }}
           onClick={onVisit}
         >
           {site.coverImageUrl ? (

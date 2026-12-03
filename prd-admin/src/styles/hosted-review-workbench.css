@@ -78,17 +78,6 @@
   border: 2px solid var(--review-b-paper); border-radius: 50%; box-shadow: 0 0 0 1px var(--review-b-line);
   background: var(--review-b-panel);
 }
-.review-annotation-unavailable {
-  display: flex; align-items: center; gap: 8px; padding: 8px 16px;
-  color: var(--review-b-muted); background: var(--review-b-panel); border-bottom: 1px solid var(--review-b-line);
-  font-size: 12px; line-height: 1.55;
-}
-.review-annotation-unavailable svg { flex: none; }
-.review-annotation-unavailable strong { color: var(--review-b-ink); }
-.review-workbench .review-document-stage:has(> .review-annotation-unavailable) {
-  display: flex; flex-direction: column;
-}
-.review-workbench .review-document-stage:has(> .review-annotation-unavailable) > iframe { flex: 1; min-height: 0; }
 .review-discussion-icon { position: relative; display: inline-flex; flex: none; }
 .review-discussion-icon:has(.review-discussion-badge) { margin-inline-end: 14px; }
 .review-discussion-badge {

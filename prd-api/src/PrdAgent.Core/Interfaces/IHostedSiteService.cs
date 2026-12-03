@@ -141,6 +141,9 @@ public interface IHostedSiteService
         string? publishedRevisionId = null,
         CancellationToken ct = default);
 
+    /// <summary>在已授权的生成站隔离域名上准备独立批注阅读入口。</summary>
+    Task<string?> GetAnnotationReaderAsync(HostedSite site, CancellationToken ct = default);
+
     /// <summary>发布已验证的完整 OpenDesign 文件包，并以单次站点 CAS 切换全部文件。</summary>
     Task<HostedSite> ReplaceWithVerifiedFilesAsync(
         string siteId,
@@ -796,6 +799,7 @@ public class SharedSiteInfo
     public string EntryFile { get; set; } = string.Empty;
     /// <summary>与站内预览相同的文件结构判据；多文件网站需要真实文档 URL。</summary>
     public string ContentShape { get; set; } = string.Empty;
+    public bool PackageAnnotationCandidate { get; set; }
     public bool RequiresPreviewBridge { get; set; }
     public bool ShowVersionHistory { get; set; }
     public string? ZipHomepageAssetPath { get; set; }

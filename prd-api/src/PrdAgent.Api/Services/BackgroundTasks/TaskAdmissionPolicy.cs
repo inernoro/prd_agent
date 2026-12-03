@@ -75,7 +75,7 @@ public static class TaskAdmissionPolicies
             new[] { AppCallerRegistry.Admin.WebHosting.GenerateHtml, AppCallerRegistry.McpSpeech.Synthesize }, false, 256);
         Register("DesignArtifactsController", "PreviewQuickCreationNarration",
             new[] { AppCallerRegistry.McpSpeech.Synthesize }, false, 1, 1);
-        Register("DesignArtifactsController", "ReplaceQuickCreationTrialNarration",
+        Register("DesignArtifactsController", "ReplaceQuickCreationTrialNarration ReplaceQuickCreationCompletedNarration",
             new[] { AppCallerRegistry.McpSpeech.Synthesize }, false, 256);
         Register("DesignArtifactsController", "StreamQuickCreationBrief",
             new[] { AppCallerRegistry.Admin.WebHosting.QuickCreationBrief }, false, 3);
