@@ -298,25 +298,26 @@ try {
       const crumb = page.getByRole('navigation', { name: '面包屑' }), reading = page.locator('iframe');
       const open = async id => { await page.locator(`#reports-ledger [data-report-id="${id}"]`).click(); await reading.waitFor(); assert.equal(new URL(page.url()).searchParams.get('report'), id, 'the open report is in the address'); };
       await page.goto(server.url + '/code-reviews'); await page.goto(server.url + '/reports'); await row(page).waitFor();
-      const target = page.locator('#reports-ledger [data-report-id="r12"]'); await target.scrollIntoViewIfNeeded();
-      const scroll = await page.locator('[data-report-rows]').evaluate(el => el.scrollTop);
-      await open('r12'); await settled(page); await shot(page, `reader-header-${width}-${theme}`);
+      const target = page.locator('#reports-ledger [data-report-id="r30"]'); await target.scrollIntoViewIfNeeded();
+      const scroll = await page.locator('[data-report-rows]').evaluate(el => el.scrollTop); assert(scroll > 0, 'start from the middle of the list');
+      await open('r30'); await settled(page); await shot(page, `reader-header-${width}-${theme}`);
       const header = await page.evaluate(() => { const back = document.querySelector('[aria-label="返回报告首页"]'), bar = back.parentElement, h = bar.querySelector('h2'); return { title: h.getBoundingClientRect().width, bar: bar.getBoundingClientRect().width, barHeight: bar.getBoundingClientRect().height, overflow: document.documentElement.scrollWidth > innerWidth,
         small: [...bar.querySelectorAll('button,a')].map(el => ({ name: el.getAttribute('aria-label') || el.textContent.trim(), w: el.getBoundingClientRect().width, h: el.getBoundingClientRect().height })).filter(x => x.w && (!x.name || (innerWidth < 1024 && (x.w < 44 || x.h < 44)))) }; });
       if (width === 1440) assert(await page.locator('[data-active-report]').evaluate(el => { const box = el.parentElement.getBoundingClientRect(), r = el.getBoundingClientRect(); return r.top >= box.top && r.bottom <= box.bottom; }), 'the directory shows where the open report lives');
       assert(header.title / header.bar > 0.6, 'the title gets most of the header: ' + JSON.stringify(header)); assert(!header.overflow); assert.deepEqual(header.small, [], 'icon actions are named and touchable');
-      await page.goBack(); await target.waitFor(); await settled(page);
+      // 清单常驻页面，那一行一直在；要等正文收起，才算真的退回来了。
+      await page.goBack(); await reading.waitFor({ state: 'detached' }); await settled(page);
       assert.equal(new URL(page.url()).pathname, '/reports', 'browser back returns to the list, not out of the acceptance center');
       const restored = await page.evaluate(() => ({ scroll: document.querySelector('[data-report-rows]').scrollTop, focus: document.activeElement?.getAttribute('data-report-id') || document.activeElement?.tagName }));
-      assert(Math.abs(restored.scroll - scroll) < 2 && restored.focus === 'r12', 'browser back restores scroll and focus: ' + JSON.stringify({ scroll, ...restored }));
+      assert(Math.abs(restored.scroll - scroll) < 2 && restored.focus === 'r30', 'browser back restores scroll and focus: ' + JSON.stringify({ expected: scroll, ...restored }));
       await page.goForward(); await reading.waitFor(); await page.reload(); await reading.waitFor();
-      await page.getByRole('button', { name: '返回报告首页' }).click(); await target.waitFor(); assert.equal(new URL(page.url()).searchParams.get('report'), null);
+      await page.getByRole('button', { name: '返回报告首页' }).click(); await reading.waitFor({ state: 'detached' }); assert.equal(new URL(page.url()).searchParams.get('report'), null);
       await page.locator('[data-report-rows]').evaluate(el => el.scrollTo(0, 0)); await open('r0');
       if (width === 1440) {
         await page.getByRole('button', { name: /^打开报告：功能验收 · 阅读对象03/ }).click(); await page.waitForURL(url => url.searchParams.get('report') === 'r3');
         await page.goBack(); await reading.waitFor({ state: 'detached' }); assert.equal(new URL(page.url()).searchParams.get('report'), null, 'one back step leaves the reader even after switching reports');
         await open('r0');
-        await crumb.getByRole('button', { name: '回归证据', exact: true }).click(); await row(page).waitFor();
+        await crumb.getByRole('button', { name: '回归证据', exact: true }).click(); await reading.waitFor({ state: 'detached' });
         assert.equal(await page.locator('#reports-ledger [data-report-id]').count(), 1, 'folder crumb narrows the list to that folder');
         await shot(page, `crumb-folder-${width}-${theme}`);
         assert.equal(await crumb.getByRole('button', { name: '回归证据', exact: true }).count(), 0, 'the current directory is not a link to itself');
