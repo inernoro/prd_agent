@@ -40,12 +40,12 @@ describe('hosted SSO administration', () => {
     const address = server.address();
     if (!address || typeof address === 'string') throw new Error('missing test listener');
 
-    const request = (path: string, token: string, body?: object, headers: http.OutgoingHttpHeaders = {}): Promise<{ status: number; body: string }> => new Promise((resolve, reject) => {
+    const request = (path: string, token: string, body?: object, headers: http.OutgoingHttpHeaders = {}): Promise<{ status: number; body: string; headers: http.IncomingHttpHeaders }> => new Promise((resolve, reject) => {
       const req = http.request({ hostname: '127.0.0.1', port: address.port, path, method: body ? 'PUT' : 'GET',
         headers: { Host: origin.host, Origin: origin.origin, Cookie: '__Host-cds_gh_session=' + token, 'Content-Type': 'application/json', ...headers } }, res => {
         const chunks: Buffer[] = [];
         res.on('data', chunk => chunks.push(chunk));
-        res.on('end', () => resolve({ status: res.statusCode ?? 0, body: Buffer.concat(chunks).toString() }));
+        res.on('end', () => resolve({ status: res.statusCode ?? 0, body: Buffer.concat(chunks).toString(), headers: res.headers }));
       });
       req.on('error', reject);
       req.end(body && JSON.stringify(body));
@@ -67,11 +67,30 @@ describe('hosted SSO administration', () => {
       expect(sso.site(branch.id)?.origin.origin).toBe(siteAddress);
       const read = JSON.parse((await request(sites, verified.token)).body) as { sites: unknown[] };
       expect(read.sites).toMatchObject([{ id: 'site-a', origins: [siteAddress], config: { origin: siteAddress } }]);
-      expect(JSON.parse((await request(panel + '/status', '', undefined, projectProxy)).body)).toEqual({ enabled: true });
+      expect(JSON.parse((await request(panel + '/status', '', undefined, projectProxy)).body)).toEqual({
+        enabled: true, sessionCheckUrl: `${origin.origin}${panel}/session`,
+      });
       expect(JSON.parse((await request(panel + '/status', '')).body)).toEqual({ enabled: false });
+      const session = panel + '/session';
+      const previewOrigin = { Origin: siteAddress };
+      const allowed = await request(session, ordinary.token, undefined, previewOrigin);
+      expect(allowed.status).toBe(200);
+      expect(JSON.parse(allowed.body)).toEqual({ ready: true });
+      expect(allowed.headers['access-control-allow-origin']).toBe(siteAddress);
+      expect(allowed.headers['access-control-allow-credentials']).toBe('true');
+      expect(allowed.headers['cache-control']).toBe('no-store');
+      const anonymous = await request(session, '', undefined, previewOrigin);
+      expect(JSON.parse(anonymous.body)).toEqual({ ready: false });
+      const unregistered = await request(session, ordinary.token, undefined, { Origin: 'https://unpublished.example.net' });
+      expect(unregistered.status).toBe(403);
+      expect(unregistered.headers['access-control-allow-origin']).toBeUndefined();
+      expect((await request(session, ordinary.token, undefined, { ...previewOrigin, ...projectProxy })).status).toBe(403);
       expect((await request(panel + '/start?returnUrl=/work&switchAccount=true', '', undefined, projectProxy)).status).toBe(303);
+      expect((await request(sites + '/site-a', verified.token, { ...payload, deniedUserIds: [owner.id] })).status).toBe(200);
+      expect(JSON.parse((await request(session, ordinary.token, undefined, previewOrigin)).body)).toEqual({ ready: false });
       expect((await request(sites + '/site-a', verified.token, { ...payload, suspended: true })).status).toBe(200);
       expect(sso.site(branch.id)).toBeUndefined();
+      expect((await request(session, ordinary.token, undefined, previewOrigin)).status).toBe(403);
       expect((await request(panel + '/start', '', undefined, projectProxy)).status).toBe(404);
     } finally {
       server.closeAllConnections();

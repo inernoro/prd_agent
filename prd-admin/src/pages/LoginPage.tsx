@@ -798,6 +798,7 @@ function LoginCard({
                 <>
                   <a
                     href={ssoLoading ? undefined : cdsHref}
+                    data-cds-login-entry
                     aria-disabled={ssoLoading}
                     className="inline-flex h-11 items-center justify-center gap-2 rounded-full border border-token-subtle bg-token-nested px-4 text-[13.5px] font-medium text-token-secondary transition-all hover-bg-soft/[0.07] aria-disabled:pointer-events-none aria-disabled:opacity-45"
                     style={{ fontFamily: 'var(--font-display)' }}

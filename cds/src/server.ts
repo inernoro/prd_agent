@@ -1296,6 +1296,7 @@ export function resolveApiLabel(method: string, path: string): string {
     'POST /auth/passkeys/login/verify': '验证免密登录',
     'POST /auth/passkeys/logout-everywhere': '退出所有站点',
     'GET /hosted-sso/panel/status': '查询项目 CDS 登录',
+    'GET /hosted-sso/panel/session': '检查预览登录会话',
     'GET /hosted-sso/panel/start': '跳转项目登录入口',
     'GET /hosted-sso/sites': '列出站点授权',
     'GET /instance-mode': '获取实例模式',

@@ -38,7 +38,7 @@ describe('widget bridge polling gate', () => {
     // 44px 和同步/失败可读性由真实 IIFE/CSS 夹具断言，不再把错误的通配隐藏规则锁成合同。
     expect(script).toContain('#cds-widget .cds-panel{width:calc(100vw - 24px)');
     expect(script).toContain('max-height:calc(100vh - 176px);overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain');
-    expect(script).toContain('data-action="close-panel" title="关闭 CDS 诊断面板" aria-label="关闭 CDS 诊断面板"');
+    expect(script).toContain('data-action="close-panel" title="关闭 CDS 操纵面板" aria-label="关闭 CDS 操纵面板"');
     // 断行为不断字面排版：合并 main 的手机端收起之后，关闭钮同样要安排重新收成徽章，
     // 否则同样是「收起」，走 toggle 会收、走关闭钮不会收。
     const code = script.replace(/^\s*<script[^>]*>/, '').replace(/<\/script>\s*$/, '');
@@ -74,7 +74,7 @@ describe('widget bridge polling gate', () => {
   it('exposes explicit labels and focus treatment for the controlled diagnostic panel', () => {
     const script = buildWidgetScript('branch-a', 'branch/a');
     expect(script).toContain('aria-expanded="\'+expanded+\'" aria-controls="cds-widget-panel"');
-    expect(script).toContain('role="region" aria-label="CDS 分支诊断"');
+    expect(script).toContain('role="region" aria-label="CDS 操纵面板"');
     expect(script).toContain('#cds-widget button:focus-visible{outline:2px solid #93c5fd;outline-offset:2px;opacity:1}');
     expect(script).toContain('aria-label="关闭 CDS 调试工具"');
   });

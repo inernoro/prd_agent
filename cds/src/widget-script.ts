@@ -120,6 +120,9 @@ export function buildWidgetScript(
     #cds-widget .cds-panel-header{display:flex;min-height:36px;align-items:center;justify-content:space-between;gap:12px;margin:-6px -6px 8px;padding:2px 2px 8px 6px;border-bottom:1px solid rgba(148,163,184,0.16)}
     #cds-widget .cds-panel-title{font-size:11px;font-weight:600;color:#f8fafc}
     #cds-widget .cds-panel-close{width:36px;height:36px;flex-shrink:0;border:1px solid rgba(148,163,184,0.22);background:rgba(255,255,255,0.04)}
+    #cds-widget .cds-badge-actions{display:flex;align-items:center;gap:6px;width:max-content}
+    #cds-widget .cds-login-button{min-height:44px;padding:0 12px;border:1px solid rgba(74,222,128,0.42);background:#207435;color:white;font:inherit;font-weight:600;white-space:nowrap;opacity:1}
+    #cds-widget .cds-login-button:hover{background:#195d29}
     #cds-widget .cds-sync-panel{margin-bottom:8px;padding:7px 8px 8px;border-radius:7px;background:rgba(255,255,255,0.03);border:1px solid rgba(148,163,184,0.16)}
     #cds-widget .cds-sync-panel.done{background:rgba(63,185,80,0.06);border-color:rgba(63,185,80,0.26)}
     #cds-widget .cds-sync-panel.error{background:rgba(248,81,73,0.06);border-color:rgba(248,81,73,0.26)}
@@ -213,7 +216,9 @@ export function buildWidgetScript(
 
   // ── State ──
   var expanded=false;
+  var siteLoginEntry;
   var siteSignInEnabled=false;
+  var siteSignInCheck=0;
   // 手机上整条徽章压在业务内容上（2026-09-14 稳定冒烟：移动首页底部被分支状态条遮挡）。
   // 窄屏进入 4 秒后收成 36px 的圆形小钮，只在用户点它时展开；桌面端不受影响。
   var compact=false;
@@ -615,19 +620,45 @@ export function buildWidgetScript(
   var pos={x:defaultWidgetLeft(),y:defaultWidgetBottom()};
   var panelOrigin=null;
   function setPanelExpanded(value){
-    if(value&&!expanded){
-      panelOrigin={x:pos.x,y:pos.y};
-      fetch('/_cds/api/hosted-sso/panel/status',{credentials:'omit',cache:'no-store'}).then(function(response){
-        return response.ok?response.json():null;
-      }).then(function(status){
-        if(!status||typeof status.enabled!=='boolean'||status.enabled===siteSignInEnabled)return;
-        siteSignInEnabled=status.enabled;
-        if(expanded)render();
-      }).catch(function(){});
-    }
+    if(value&&!expanded)panelOrigin={x:pos.x,y:pos.y};
     expanded=value;
     if(!value&&panelOrigin){pos.x=panelOrigin.x;pos.y=panelOrigin.y;panelOrigin=null;}
   }
+
+  function loginEntry(){
+    if(window.top!==window||!/^\\/login\\/?$/.test(location.pathname))return;
+    var link=document.querySelector('a[data-cds-login-entry][href]');
+    if(link&&link.origin===location.origin)return link.href;
+  }
+
+  function checkSiteSignIn(force){
+    if(!root.isConnected)return;
+    var entry=loginEntry();
+    if(entry===siteLoginEntry&&(!force||!entry))return;
+    if(entry!==siteLoginEntry&&siteSignInEnabled){
+      siteSignInEnabled=false;
+      render();
+    }
+    siteLoginEntry=entry;
+    var check=++siteSignInCheck;
+    if(!entry)return;
+    var signal=AbortSignal.timeout(5000);
+    fetch(API+'/hosted-sso/panel/status',{credentials:'omit',cache:'no-store',signal:signal}).then(function(response){
+      return response.ok?response.json():null;
+    }).then(function(status){
+      if(!status||status.enabled!==true||typeof status.sessionCheckUrl!=='string')return null;
+      return fetch(status.sessionCheckUrl,{credentials:'include',cache:'no-store',redirect:'error',signal:signal});
+    }).then(function(response){
+      return response&&response.ok?response.json():null;
+    }).catch(function(){return null;}).then(function(status){
+      if(!root.isConnected||check!==siteSignInCheck||loginEntry()!==entry)return;
+      var enabled=Boolean(status&&status.ready===true);
+      if(enabled===siteSignInEnabled)return;
+      siteSignInEnabled=enabled;
+      render();
+    });
+  }
+  function recheckSiteSignIn(){checkSiteSignIn(true);}
   var dragState=null;
   var widgetWasDragged=false;
   var avoidanceFrame=null;
@@ -708,10 +739,16 @@ export function buildWidgetScript(
     avoidanceFrame=requestAnimationFrame(function(){avoidanceFrame=null;avoidSemanticOverlays();});
   }
   var avoidanceObserver=new MutationObserver(function(records){
-    if(records.some(function(record){return !root.contains(record.target);}))scheduleWidgetAvoidance();
+    if(records.some(function(record){return !root.contains(record.target);})){
+      scheduleWidgetAvoidance();
+      checkSiteSignIn();
+    }
   });
-  avoidanceObserver.observe(document.body,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:['style','class','hidden','role','aria-live']});
+  avoidanceObserver.observe(document.body,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:['style','class','hidden','role','aria-live','href','data-cds-login-entry']});
   document.addEventListener('scroll',scheduleWidgetAvoidance,true);
+  window.addEventListener('focus',recheckSiteSignIn);
+  window.addEventListener('pageshow',recheckSiteSignIn);
+  checkSiteSignIn();
   if(window.visualViewport){
     var refreshVisualViewport=function(){if(expanded)setWidgetPosition(pos.x,pos.y);else scheduleWidgetAvoidance();};
     window.visualViewport.addEventListener('resize',refreshVisualViewport);
@@ -776,6 +813,7 @@ export function buildWidgetScript(
   // ── Render ──
   function render(){
     var h='';
+    var loginButton=siteSignInEnabled?'<button class="cds-login-button" type="button" data-action="site-sign-in">一键登录</button>':'';
     // 同步（自动更新）进行中或失败时不许缩成圆钮：缩了就看不见转圈、进度轨和失败态，
     // 用户会以为什么都没发生；同步结束（visible 归位）后下一次渲染自然回到紧凑态。
     var compactNow=compact&&!expanded&&!syncState.visible;
@@ -786,10 +824,10 @@ export function buildWidgetScript(
 
     if(compactNow){
       // 紧凑态：一颗 36px 圆钮 + 角标短 sha，不再有整行分支名、模式 chip 和两颗按钮。
-      h+='<div class="cds-badge cds-badge--compact" onmousedown="return false">';
+      h+='<div class="cds-badge-actions"><div class="cds-badge cds-badge--compact" onmousedown="return false">';
       h+='<button data-action="expand-compact" aria-label="显示分支信息 '+BRANCH_NAME+'" title="'+BRANCH_NAME+(commitSha?' @ '+shortSha(commitSha):'')+'">'+ICON_BRANCH+'</button>';
       if(commitSha)h+='<span class="cds-compact-sha">'+shortSha(commitSha).slice(0,4)+'</span>';
-      h+='</div>';
+      h+='</div>'+loginButton+'</div>';
       root.innerHTML=h;
       root.style.left=pos.x+'px';
       root.style.bottom=pos.y+'px';
@@ -800,11 +838,8 @@ export function buildWidgetScript(
 
     // Panel
     if(expanded){
-      h+='<div class="cds-panel" id="cds-widget-panel" role="region" aria-label="CDS 分支诊断">';
-      h+='<div class="cds-panel-header"><span class="cds-panel-title">CDS 分支诊断</span><button class="cds-panel-close" data-action="close-panel" title="关闭 CDS 诊断面板" aria-label="关闭 CDS 诊断面板">'+ICON_X+'</button></div>';
-      if(siteSignInEnabled){
-        h+='<div class="cds-status-row"><button type="button" data-action="site-sign-in">使用 CDS 登录</button><button type="button" data-action="site-switch">切换 CDS 账号</button></div>';
-      }
+      h+='<div class="cds-panel" id="cds-widget-panel" role="region" aria-label="CDS 操纵面板">';
+      h+='<div class="cds-panel-header"><span class="cds-panel-title">CDS 操纵面板</span><button class="cds-panel-close" data-action="close-panel" title="关闭 CDS 操纵面板" aria-label="关闭 CDS 操纵面板">'+ICON_X+'</button></div>';
       if(!profiles.length && !branchStatus){
         h+='<div style="color:#8b949e;font-size:11px;padding:4px 0"><span class="cds-spinner"></span> 加载中...</div>';
       }else if(!branchStatus){
@@ -922,7 +957,7 @@ export function buildWidgetScript(
       else if(syncState.phase==='done')badgeClass+=' is-sync-success';
       else if(syncState.phase==='error')badgeClass+=' is-sync-error';
     }
-    h+='<div class="'+badgeClass+'" onmousedown="return false">';
+    h+='<div class="cds-badge-actions"><div class="'+badgeClass+'" onmousedown="return false">';
     h+='<div class="cds-badge-main">';
     h+='<span class="cds-badge-icon">'+(syncState.visible&&syncState.phase==='syncing'?ICON_REFRESH:ICON_BRANCH)+'</span>';
     if(HOSTED_CDS)h+='<span class="cds-hosted-label">CDS 托管 CDS</span>';
@@ -943,11 +978,11 @@ export function buildWidgetScript(
     // 分支自定义标签照常显示；不再显示默认的「CDS」泛标签——部署类型已由前面的
     // 极速/发布 chip 表达（用户 2026-06-24：分支标改为极速或发布标）。
     if(branchTags.length){for(var ti=0;ti<branchTags.length;ti++){h+='<span class="cds-tag">'+branchTags[ti]+'</span>';}}
-    h+='<button data-action="toggle" aria-expanded="'+expanded+'" aria-controls="cds-widget-panel" aria-label="'+(expanded?'收起 CDS 诊断面板':'展开 CDS 诊断面板')+'" title="'+(expanded?'收起':'展开更新面板')+'">'+(expanded?ICON_DOWN:ICON_UP)+'</button>';
+    h+='<button data-action="toggle" aria-expanded="'+expanded+'" aria-controls="cds-widget-panel" aria-label="'+(expanded?'收起 CDS 操纵面板':'展开 CDS 操纵面板')+'" title="'+(expanded?'收起操纵面板':'展开操纵面板')+'">'+(expanded?ICON_DOWN:ICON_UP)+'</button>';
     h+='<button data-action="dismiss" aria-label="关闭 CDS 调试工具" title="关闭 CDS 调试工具">'+ICON_X+'</button>';
     h+='</div>';
     if(syncState.visible)h+='<span class="cds-sync-rail"><span style="width:'+Math.max(0,Math.min(100,Math.round(syncState.progress)))+'%"></span></span>';
-    h+='</div>';
+    h+='</div>'+loginButton+'</div>';
 
     root.innerHTML=h;
     setWidgetPosition(pos.x,pos.y);
@@ -1017,13 +1052,18 @@ export function buildWidgetScript(
     var btn=e.target.closest('button');
     if(!btn)return;
     var action=btn.getAttribute('data-action');
-    if(action==='site-sign-in'||action==='site-switch'){
-      var returnPath=location.pathname+location.search;
-      location.assign('/_cds/api/hosted-sso/panel/start?returnUrl='+encodeURIComponent(returnPath)+(action==='site-switch'?'&switchAccount=true':''));
+    if(action==='site-sign-in'){
+      var entry=loginEntry();
+      if(!siteSignInEnabled||!entry||entry!==siteLoginEntry)return;
+      var login=new URL(entry);
+      login.searchParams.set('useCurrentAccount','true');
+      location.assign(login.href);
       return;
     }
     if(action==='dismiss'){
       avoidanceObserver.disconnect();
+      window.removeEventListener('focus',recheckSiteSignIn);
+      window.removeEventListener('pageshow',recheckSiteSignIn);
       if(avoidanceFrame)cancelAnimationFrame(avoidanceFrame);
       document.removeEventListener('scroll',scheduleWidgetAvoidance,true);
       if(window.visualViewport){window.visualViewport.removeEventListener('resize',refreshVisualViewport);window.visualViewport.removeEventListener('scroll',refreshVisualViewport);}
@@ -1912,6 +1952,7 @@ export function buildWidgetScript(
   function checkUrlChange(){
     if(location.href!==bridgeLastUrl){
       bridgeLastUrl=location.href;
+      checkSiteSignIn();
       // Re-extract DOM for new page and send heartbeat immediately
       if(bridgeActive){
         setTimeout(bridgePoll,500);

@@ -49,7 +49,7 @@ it.each(['connecting', 'connected', 'reconnecting'])('实际角标首次渲染%s
   const start = script.indexOf('function render(){');
   const end = script.indexOf('    if(compactNow){', start);
   expect(start).toBeGreaterThan(0); expect(end).toBeGreaterThan(start);
-  const state = { compact: false, expanded: false, syncState: { visible: false },
+  const state = { compact: false, expanded: false, siteSignInEnabled: false, syncState: { visible: false },
     branchConnectionState: connection, root: { setAttribute: vi.fn() }, result: '' };
   vm.runInNewContext(script.slice(start, end) + 'return h;} result=render();', state);
   expect(state.root.setAttribute).toHaveBeenCalledWith('data-cds-connection', connection);
