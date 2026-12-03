@@ -766,14 +766,66 @@ describe('V37 锁题后的程序取证', () => {
       expect(capture.mock.calls.map(([input]) => input.programCase?.id)).toEqual([undefined, 'confirm-control']);
     }, 30_000);
 
-  it('页面已显示主体但脚本报错时仍判冒烟失败', async () => {
+  it.each([
+    { name: 'Playwright 拦截 Service Worker 的沙箱注入诊断', frame: '', top: '', status: 'pass' },
+    { name: '顶层应用脚本自身抛错', frame: '', top: 'throw new Error("synthetic startup error");', status: 'fail' },
+    { name: 'iframe 页面代码产生同一条 SecurityError', frame: 'void navigator.serviceWorker;', top: '', status: 'fail' },
+  ])('冒烟正确区分 $name', async ({ frame, top, status }) => {
+    const child = frame ? '&lt;script>' + frame + '&lt;/script>' : '<p>合成沙箱内嵌画面</p>';
     const markup = '<main data-ready="scene">实现主体</main>';
-    const { reference, capture } = browserScene(() => '', markup, () => markup + '<script>throw new Error("synthetic startup error");</script>');
+    const deployed = markup + '<iframe sandbox="allow-scripts" srcdoc="' + child + '"></iframe>' + '<script>' + top + '</script>';
+    const { reference, capture } = browserScene(() => '', markup, () => deployed);
     const fixture = await setup(37, capture, { privatePreview: true, scoped: true, programPrototype: reference });
     const { input, read } = await startRound(fixture);
     await fixture.command('acceptance.capture', implementer, input);
-    expect(read().results[smokeId]).toMatchObject({ status: 'fail',
-      assertions: expect.arrayContaining([{ id: 'observed', actual: expect.stringContaining('脚本错误'), passed: false }]) });
+    const result = read().results[smokeId];
+    expect(result.status, result.actual).toBe(status);
+    expect(result.assertions).toContainEqual(status === 'pass'
+      ? { id: 'observed', actual: expect.stringContaining('就绪'), passed: true }
+      : { id: 'observed', actual: expect.stringContaining('脚本错误'), passed: false });
+  }, 30_000);
+
+  const viewedPath = '/api/projects/fixture-virtual/design/viewed';
+  it.each([
+    { name: '同源演示稿阅读回执', target: viewedPath, method: 'POST', allowed: true },
+    { name: '同源演示稿 /_cds 阅读回执', target: '/_cds' + viewedPath, method: 'POST', allowed: true },
+    { name: '同源稿件命令', target: '/api/projects/fixture-virtual/design/commands', method: 'POST', allowed: false },
+    { name: '其他项目的阅读回执', target: '/api/projects/' + projectId + '/design/viewed', method: 'POST', allowed: false },
+    { name: '其他源的同路径请求', target: 'https://outside.invalid' + viewedPath, method: 'POST', allowed: false },
+    { name: '阅读路径的其他写方法', target: viewedPath, method: 'PUT', allowed: false },
+    { name: '阅读路径下的其他接口', target: viewedPath + '/extra', method: 'POST', allowed: false },
+    { name: '带额外参数的阅读请求', target: viewedPath + '?extra=1', method: 'POST', allowed: false },
+  ])('离线程序步骤正确处理 $name', async ({ target, method, allowed }) => {
+    const markup = '<main data-ready="scene"><button id="check">打开条目</button><output id="result">还未打开</output></main>';
+    const { reference, capture } = browserScene(() => '', markup, () => markup + `<script>
+      document.querySelector('#check').onclick = async () => {
+        let received = false;
+        try {
+          const reply = await fetch(${JSON.stringify(target)}, {
+            method: ${JSON.stringify(method)},
+            body: JSON.stringify({ kind: "design", designId: "DSN-FIXTURE", version: 37 }),
+          });
+          received = reply.ok;
+        } catch {}
+        const output = document.querySelector('#result');
+        output.dataset.offline = String(!navigator.onLine);
+        output.textContent = received ? '已收到阅读回执' : '页面仍可显示条目';
+      };
+    </script>`);
+    const result = await capture({
+      prototype: reference, commit, projectId, theme: 'light', rules: [], preview: privatePreview,
+      version: { createdAt: frozenAt, delivery: { files: demoData.files.map(path => ({ path })) } },
+      screen: { id: 'main', name: '离线合成用例', route: '#/design?project=fixture-virtual',
+        impl: '/design?project=' + projectId, readySelector: '[data-ready="scene"]', viewport: 'desktop', themes: ['light'] },
+      programCase: { id: 'opened', screenId: 'main', title: '离线打开条目', ruleIds: ['A-1'], theme: 'light', steps: [
+        { action: 'click', selector: '#check' },
+        { action: 'expect', selector: '#result', check: 'attribute', attribute: 'data-offline', equals: 'true' },
+        { action: 'expect', selector: '#result', check: 'text', equals: allowed ? '已收到阅读回执' : '页面仍可显示条目' },
+      ] },
+    });
+    expect(result?.played?.result).toEqual(allowed
+      ? { caseId: 'opened', status: 'passed' }
+      : { caseId: 'opened', status: 'unavailable', code: 'host-capability' });
   }, 30_000);
 
   it.each([

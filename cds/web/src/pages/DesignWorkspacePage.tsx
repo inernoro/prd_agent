@@ -117,6 +117,7 @@ export function DesignWorkspacePage() {
   }, [coverPending, project, loadPath, source.loading, source.error, refreshWorkspace]);
   const permissions = workspace?.permissions;
   const entry = workspace?.designs.find(row => row.id === draftId);
+  const openFeedbackCount = entry?.feedback?.filter(row => row.status !== 'closed').length ?? 0;
   const buildPrompt = entry ? designBuildPrompt(entry) : null;
   const requirementKey = params.get('brief');
   const requirement = workspace?.requirements?.find(row => row.designKey === requirementKey);
@@ -664,7 +665,7 @@ export function DesignWorkspacePage() {
               onClick={() => onChange({ ...deliveryQuery, tab: 'log', log: '', part: '', fb: '', file: '', about: '' }, true)}>按版本</button>
             <button type="button" role="tab" aria-label="反馈和资料" aria-selected={logView === 'delivery'} data-log="delivery"
               onClick={() => onChange({ ...deliveryQuery, tab: 'log', log: 'delivery', thread: '' }, true)}>反馈和资料
-              {(entry.feedback ?? []).filter(row => row.status !== 'closed').length > 0 && <small>{(entry.feedback ?? []).filter(row => row.status !== 'closed').length} 条进行中</small>}</button>
+              {openFeedbackCount > 0 && <small>{openFeedbackCount} 条反馈进行中</small>}</button>
             {params.get('part') === 'handoff' && <button type="button" className="ep-button" onClick={closeFull}>回到画面</button>}
           </nav>}
           {tab === 'log' && logView === 'delivery' && permissions && <div className="dr-delivery">
@@ -688,7 +689,7 @@ export function DesignWorkspacePage() {
               onClick={() => onChange({ ...deliveryQuery, tab: 'log', log: '', part: '', fb: '', file: '', about: '' }, true)}>按版本</button>
             <button type="button" role="tab" aria-label="反馈和资料" aria-selected={logView !== 'versions'} data-log="delivery"
               onClick={() => onChange({ ...deliveryQuery, tab: 'log', log: 'delivery', thread: '' }, true)}>反馈和资料
-              {(entry.feedback ?? []).filter(row => row.status !== 'closed').length > 0 && <small>{(entry.feedback ?? []).filter(row => row.status !== 'closed').length} 条进行中</small>}</button>
+              {openFeedbackCount > 0 && <small>{openFeedbackCount} 条反馈进行中</small>}</button>
           </nav>}
             onPick={(selected, key) => onChange({ version: String(selected), thread: key ?? '' }, true)}
             thread={threadParam} onThread={key => onChange({ thread: key ?? '' }, true)}

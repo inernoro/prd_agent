@@ -15,7 +15,10 @@ import {
 } from '../../../../src/shared/design-feedback';
 import type { DesignCommand } from './design-ui';
 import { designPublisherLabel } from './design-ui';
+import { ActorTag, actorOf, type ActorKind } from './DesignActorTag';
 import { DesignFeedbackHandover } from './DesignFeedbackHandover';
+
+export { actorNames, actorOf } from './DesignActorTag';
 
 type Feedback = NonNullable<DesignEntry['feedback']>[number];
 export type DesignMessage = { at: string; who: string; role: ActorKind | 'system'; authorId?: string; body: string; tag?: string; agree?: boolean };
@@ -26,15 +29,6 @@ export type DesignThread = {
 };
 export type CommentDraft = { screenName?: string; point?: { x: number; y: number }; placing: boolean };
 
-const agentish = /智能体|claude|codex|agent|授权密钥/i;
-/* V26 提议：发言人的身份来自数据（author.kind，服务端按凭据记录）；没有这个字段的旧数据才按名字猜。
- * 真实记录里一大半消息挂在一个管理员账号下，其实是实现智能体发的——按名字猜会猜错，所以要服务端记。 */
-export type ActorKind = NonNullable<DesignAuthor['kind']>;
-export const actorNames: Record<ActorKind, string> = { person: '人', 'design-agent': '设计智能体', 'impl-agent': '实现智能体', agent: '智能体' };
-export function actorOf(author: { label: string; kind?: string }): ActorKind {
-  if (author.kind === 'person' || author.kind === 'design-agent' || author.kind === 'impl-agent' || author.kind === 'agent') return author.kind;
-  return agentish.test(author.label) ? 'agent' : 'person';
-}
 const saidBy = (author: DesignAuthor) => ({ who: designPublisherLabel(author.label), role: actorOf(author), authorId: author.id });
 const zone = 'Asia/Shanghai';
 const stamp = new Intl.DateTimeFormat('zh-CN', { timeZone: zone, month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false });
@@ -111,7 +105,8 @@ type Filter = 'all' | 'here' | 'open' | 'closed';
 
 function Who({ who, role }: { who: string; role: DesignMessage['role'] }) {
   return <span className="dw-cv-who" data-role={role === 'person' || role === 'system' ? role : 'agent'}>
-    {role !== 'person' && role !== 'system' && <Bot aria-hidden />}{who}
+    {role !== 'person' && role !== 'system' && <Bot aria-hidden />}
+    {role === 'system' ? who : <ActorTag author={{ label: who, kind: role }} />}
   </span>;
 }
 
@@ -172,8 +167,8 @@ function ThreadCard({ entry, thread, now, screenName, expanded, onToggle, versio
       <span className="dw-cv-state" data-state={thread.state}>{thread.state === 'closed' && <Check aria-hidden />}{handover ? stageNames[handover.stage] : threadStateNames[thread.state]}</span>
     </p>
     <dl className="dw-cv-facts">
-      {handover && <><dt>交接</dt><dd className="dw-cv-hand"><span>{designPublisherLabel(handover.raiser.label)} 提出</span><span aria-hidden>→</span>
-        <span>{handover.handler ? designPublisherLabel(handover.handler.label) : '还没指定交接方'} 处理</span></dd></>}
+      {handover && <><dt>交接</dt><dd className="dw-cv-hand"><span><ActorTag author={handover.raiser} /> 提出</span><span aria-hidden>→</span>
+        <span>{handover.handler ? <><ActorTag author={handover.handler} /> 处理</> : '还没指定交接方'}</span></dd></>}
       <dt>谁和谁</dt>
       <dd className="dw-cv-people">{facts.people.map((person, index) => <span key={person.id}>{index > 0 && <i className="dw-cv-sep" aria-hidden>·</i>}
         <Who who={person.who} role={person.role} /></span>)}</dd>
