@@ -1,4 +1,5 @@
 import { designDatasetRequired, designDemoImplementationPath, designProgramEvidenceRequired, designSlots, designViewports, type DesignCaptureProvenance, type DesignCell, type DesignRun, type DesignScreen, type DesignSlot, type DesignTheme, type DesignVersion } from './design-workspace.js';
+import type { AcceptanceComparison } from '../acceptance-types.js';
 
 export const designVisualStandard = [
   ['V-01', '位置', '对图', '逐个指出页头、标签、主体、浮层、底部。位置保持一致，有调整时引用依据。'],
@@ -17,8 +18,19 @@ export type DesignVisualCheck = { status: 'passed' | 'failed' | 'missing'; evide
 export type DesignVisualChecks = Partial<Record<DesignVisualCheckId, DesignVisualCheck>>;
 export type DesignVisualRow = DesignCaptureProvenance & {
   imageId?: string; referenceImageId?: string; measured?: DesignCell['measured'];
+  readyMs?: number;
+  pixelDifference?: number;
+  imageSha256?: string;
+  layoutIssues?: string[];
+  comparisons?: Partial<Record<Exclude<AcceptanceComparison, 'design'>, {
+    imageId: string; commit: string; runId: string; version: number; percentage: number; approved?: true;
+  }>>;
   checks: DesignVisualChecks; by: string; at: string;
 };
+
+export function designComparisonTarget(row: DesignVisualRow | undefined, selected?: AcceptanceComparison, planned?: AcceptanceComparison): AcceptanceComparison {
+  return selected ?? (row?.comparisons?.last?.approved ? 'last' : planned ?? 'design');
+}
 export type DesignVisualStatus = 'passed' | 'failed' | 'missing' | 'no_image' | 'no_reference' | 'unverified';
 
 const visualStandardPath = '设计文档/视觉验收标准.md';
@@ -55,7 +67,10 @@ export function designProgramStatus(version: DesignVersion, run?: DesignRun) {
   const invalidProvenance = designDatasetRequired(version) && (
     keys.some(key => run?.programEvidence?.[key] && (!provenanceMatches(run.programEvidence[key]) || !provenanceMatches(run.visual?.[key])))
     || run?.cells.some(cell => (cell.imageId || cell.status === 'passed' || cell.status === 'failed') && !provenanceMatches(cell)));
-  const invalid = Boolean(invalidProvenance) || fixtures.size > 1 || proofs.some(proof => proof.commit !== run?.commit || proof.review?.matched === false);
+  // Published data is immutable, while an individual scenario can reach a different recorded state.
+  // Rechecks still have to match the exact fixture digest of their own screenshot.
+  const mismatchedLegacyFixture = fixtures.size > 1 && !(run?.taskId && version.demoData);
+  const invalid = Boolean(invalidProvenance) || mismatchedLegacyFixture || proofs.some(proof => proof.commit !== run?.commit || proof.review?.matched === false);
   const reviewed = proofs.filter(proof => proof.review?.matched && proof.review.by !== proof.by
     && proof.review.digest === proof.digest && proof.review.fixtureDigest === proof.fixtureDigest).length;
   return { total: keys.length, captured: proofs.length, reviewed, invalid, invalidProvenance: Boolean(invalidProvenance) };
