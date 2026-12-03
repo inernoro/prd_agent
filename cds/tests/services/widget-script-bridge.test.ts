@@ -73,7 +73,7 @@ describe('widget bridge polling gate', () => {
     const script = buildWidgetScript('branch-a', 'branch/a');
     expect(script).toContain('aria-expanded="\'+expanded+\'" aria-controls="cds-widget-panel"');
     expect(script).toContain('role="region" aria-label="CDS 操纵面板"');
-    expect(script).toContain('#cds-widget button:focus-visible{outline:2px solid #93c5fd;outline-offset:2px;opacity:1}');
+    expect(script).toContain('#cds-widget button:focus-visible{outline:2px solid var(--cds-accent);outline-offset:2px;opacity:1}');
     expect(script).toContain('aria-label="关闭 CDS 调试工具"');
   });
 

@@ -157,9 +157,10 @@ try {
     const badge = page.locator('.cds-badge');
     const badgeHeight = (await badge.boundingBox())!.height;
     assert.equal(badgeHeight, 44);
-    assert.equal(await badge.evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(36, 51, 77)');
+    assert.equal(await badge.evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(41, 41, 41)');
     await page.locator('button[data-action="toggle"]').click();
     const panel = page.getByRole('region', { name: 'CDS 操纵面板' });
+    assert.equal(await panel.evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(28, 28, 28)');
     assert.equal(await panel.getByText('运行中', { exact: true }).isVisible(), true);
     const entry = panel.getByRole('link', { name: /MAP 工作台/ });
     assert.equal(await entry.getAttribute('href'), 'https://preview.example.test/workspace');
@@ -202,7 +203,14 @@ try {
     assert.match(await panel.getByRole('button', { name: '复制运行版本' }).innerText(), /aaaaaaa/);
     await page.screenshot({ path: path.join(output, 'ci-failure-running-previous-version.png') });
     await panel.getByRole('button', { name: '关闭 CDS 操纵面板' }).click();
-    await page.locator('.cds-badge-actions.is-compact').getByText('CI 构建失败', { exact: true }).waitFor();
+    const status = page.locator('.cds-badge-actions.is-compact').getByText('CI 构建失败', { exact: true });
+    await status.waitFor();
+    await page.locator('.cds-collapse-ghost').waitFor({ state: 'detached' });
+    const ring = (await page.locator('.cds-ring-outline').boundingBox())!;
+    const chip = (await status.boundingBox())!;
+    assert.equal(ring.height, 28);
+    assert.equal(chip.height, ring.height);
+    assert.equal(chip.y, ring.y);
     await page.locator('.cds-ring-button').click();
     await update({ ciImageStatus: 'ready', ciWorkflowConclusion: 'success' });
     await delivery.getByText('CI 构建完成，等待部署', { exact: true }).waitFor();
@@ -238,15 +246,18 @@ try {
     const ring = page.getByRole('button', { name: '展开 CDS 操纵面板' });
     const appearance = await ring.evaluate(button => {
       const rect = button.getBoundingClientRect();
+      const outline = button.querySelector('.cds-ring-outline')!;
       return {
         width: rect.width, height: rect.height,
+        outlineWidth: outline.getBoundingClientRect().width,
         fill: getComputedStyle(button).backgroundColor,
         outerFill: getComputedStyle(button.parentElement!).backgroundColor,
-        outlineMask: getComputedStyle(button.querySelector('.cds-ring-outline')!, '::before').maskImage,
+        outlineMask: getComputedStyle(outline, '::before').maskImage,
       };
     });
     assert.equal(appearance.width, 44);
     assert.equal(appearance.height, 44);
+    assert.equal(appearance.outlineWidth, 28);
     assert.equal(appearance.fill, 'rgba(0, 0, 0, 0)');
     assert.equal(appearance.outerFill, 'rgba(0, 0, 0, 0)');
     assert.match(appearance.outlineMask, /radial-gradient.*(?:transparent|rgba\(0, 0, 0, 0\))/);
