@@ -1168,6 +1168,8 @@ function ReportsHome({
   onManageConnections: (report: AcceptanceReport) => void;
 }): JSX.Element {
   const compact = selectedId !== null;
+  // 报告论份，告警论条。
+  const unit = eventsSection ? '条' : '份';
   const [kindFilter, setKindFilter] = useState<string>('all');
   const [outcomeFilter, setOutcomeFilter] = useState<string>('all');
   const [showSuperseded, setShowSuperseded] = useState(false);
@@ -1555,7 +1557,7 @@ function ReportsHome({
                 onKeyDown={(event) => { if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); toggle(); } }}>
                 {item.folder ? <FolderOpen className="h-4 w-4 shrink-0" /> : null}
                 <span className="min-w-0 truncate">{item.label}</span>
-                <span className="shrink-0 text-xs font-normal text-muted-foreground">{item.count} 份</span>
+                <span className="shrink-0 text-xs font-normal text-muted-foreground">{item.count} {unit}</span>
                 {item.fail ? <span className="shrink-0 text-xs font-normal text-bad">{item.fail} {eventsSection ? '未恢复' : '未通过'}</span> : null}
                 <ChevronRight className={`h-3.5 w-3.5 shrink-0 text-muted-foreground transition ${collapsed ? '' : 'rotate-90 lg:opacity-0 lg:group-hover:opacity-100 lg:group-focus-visible:opacity-100'}`} />
                 {item.folder ? <span className="ml-auto shrink-0 lg:opacity-0 lg:focus-within:opacity-100 lg:group-hover:opacity-100" onClick={(event) => event.stopPropagation()}>
@@ -1644,7 +1646,7 @@ function ReportsHome({
         })}
         {shown < items.length ? <div ref={moreRows} className="py-4 text-center text-xs text-muted-foreground" role="status">继续向下滚动，还有 {items.length - shown} 行</div> : null}
         {ledgerRows.length ? <p className={`pt-4 text-xs text-muted-foreground ${REPORTS_LEDGER.gutter(compact)}`}>
-          共 {ledgerRows.length} 份
+          共 {ledgerRows.length} {unit}
           {hiddenSuperseded > 0 ? <> · {showSuperseded ? `含 ${hiddenSuperseded} 份旧版本` : `已收起 ${hiddenSuperseded} 份旧版本`} <button type="button" className="text-primary hover:underline" aria-pressed={showSuperseded} title="同一验收目标多次归档时，默认只显示最新一版" onClick={() => { setShowSuperseded((v) => !v); showFromTop(); }}>{showSuperseded ? '收起' : '显示'}</button></> : null}
         </p> : null}
         </div>

@@ -453,6 +453,7 @@ try {
       await page.getByRole('dialog', { name: '筛选报告' }).getByRole('button', { name: /^回归证据/ }).click(); await page.keyboard.press('Escape');
       assert.deepEqual(await ids(), ['r0']); await page.getByRole('button', { name: '去掉筛选 范围：回归证据' }).click(); assert.equal((await ids()).length, 12);
       await page.getByRole('button', { name: /^监控告警\s*2$/ }).click(); await page.locator('[data-report-id="e0"]').waitFor(); assert.deepEqual((await ids()).sort(), ['e0', 'e1']);
+      await page.getByText('共 2 条', { exact: true }).waitFor(); assert.equal(await page.getByText(/^\d+ 份$/).count(), 0, 'alerts are not counted as reports');
       await page.getByRole('group', { name: '告警状态' }).getByRole('button', { name: /^未恢复\s*1$/ }).click(); assert.deepEqual(await ids(), ['e0']);
       await page.getByRole('button', { name: '通知模板', exact: true }).waitFor(); await shot(page, `ledger-events-${width}-${theme}`);
       await page.locator('[data-report-id="e0"]').click(); await page.locator('iframe').waitFor(); await page.getByRole('navigation', { name: '面包屑' }).getByRole('button', { name: /监控告警|CDS 自身/ }).first().click();
