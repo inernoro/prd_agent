@@ -10,7 +10,7 @@ import { apiRequest, apiUrl } from '@/lib/api';
 import { requestAgentAccess } from '@/lib/agent-onboarding';
 import type { DesignComment, DesignEntry, DesignReviewer, DesignScreen, DesignTheme, DesignUpgrade, DesignVersion, DesignViewerState, DesignWorkspace } from '../../../src/shared/design-workspace';
 import { adoptedFrameworkVersion, currentDesignRun, designProgramEvidenceRequired, frameworkInUse, frameworkMaterialCandidates, isDesignRecordDelivery, latestDesignFeedbackAt, latestDesignRecordAt, type DesignMaterialKey, type FrameworkResolutions } from '../../../src/shared/design-workspace';
-import { type PlanningProject, usePlanningRead } from './engineering-planning/planning-ui';
+import { workspaceProjects, type PlanningProject, type WorkspaceProjectList, usePlanningRead } from './engineering-planning/planning-ui';
 import { DesignCanvas, DesignReviewDialog, type SidePin } from './design-workspace/DesignCanvas';
 import { DesignAcceptancePanel } from './design-workspace/DesignAcceptancePanel';
 import { DesignDeliveryPanel } from './design-workspace/DesignDelivery';
@@ -86,11 +86,12 @@ export function DesignWorkspacePage() {
   const frameworkFilter = params.get('frameworkFilter') || (libraryFilter ? frameworkId : null) || '';
   const query = { search, group, tag, status, system, module, framework: frameworkFilter };
 
-  const projects = usePlanningRead<{ projects: PlanningProject[] }>('/api/projects', 0);
-  const options = (projects.data?.projects ?? []).filter(row => !row.mirror);
+  const projects = usePlanningRead<WorkspaceProjectList>('/api/projects', 0);
+  const demo = projects.data?.workspaceDemoProjectId !== undefined;
+  const options = workspaceProjects(projects.data);
   const selector = params.get('project') ?? options[0]?.id ?? '';
   const option = options.find(row => row.id === selector);
-  const alias = usePlanningRead<PlanningProject>(!option && options.length && selector
+  const alias = usePlanningRead<PlanningProject>(!demo && !option && options.length && selector
     ? `/api/projects/${encodeURIComponent(selector)}` : null, reload);
   const project = option?.id ?? options.find(row => row.id === alias.data?.id)?.id ?? '';
   const authorized = Boolean(project);
@@ -132,7 +133,7 @@ export function DesignWorkspacePage() {
   const activeUpgrade = entry?.upgrade?.status === 'active' ? entry.upgrade : undefined;
   const versionGap = entry?.versionGap;
   const panel = params.get('panel');
-  const draftVisible = !requirementKey && !framework && Boolean(entry && version);
+  const draftVisible = !demo && !requirementKey && !framework && Boolean(entry && version);
   const currentSwitch = draftVisible && switchNotice?.designId === entry?.id ? switchNotice : undefined;
   useEffect(() => {
     if (!currentSwitch) return;
@@ -236,7 +237,7 @@ export function DesignWorkspacePage() {
   const objectScope = entry?.scope ?? requirement?.scope;
   const objectSystem = workspace?.systems?.find(row => row.id === objectScope?.systemId);
   const objectModule = objectSystem?.modules.find(row => row.id === objectScope?.moduleId);
-  const canvas = !!entry && tab === 'delivery';
+  const canvas = !demo && !!entry && tab === 'delivery';
   useEffect(() => {
     const source = deliveryReturn.current;
     if (!recordDelivery || !source || entry?.id !== source.designId || version?.version !== source.version) return;
@@ -529,13 +530,25 @@ export function DesignWorkspacePage() {
     </p>}
   </>;
   return <AppShell active="design" topbar={breadcrumbs} wide>
-    <Workspace fluid className={`ep-workspace dw-workspace${entry ? ' dw-workspace--detail' : ''}${canvas ? ' cds-workspace--fill dw-workspace--canvas' : ''}${entry && tab === 'log' ? ' cds-workspace--fill dw-workspace--log' : ''}`}>
+    <Workspace fluid className={`ep-workspace dw-workspace${entry && !demo ? ' dw-workspace--detail' : ''}${canvas ? ' cds-workspace--fill dw-workspace--canvas' : ''}${entry && !demo && tab === 'log' ? ' cds-workspace--fill dw-workspace--log' : ''}`}>
       {!draftVisible && messages}
       {!workspace ? (projects.error || source.error)
         ? <p role="alert" className="dw-placeholder">{projects.error ?? source.error} <button type="button" className="ep-button" onClick={() => refresh(value => value + 1)}>重试</button></p>
         : projects.loading || alias.loading || source.loading ? <DesignWorkspaceSkeleton search={params} />
-        : <p className="dw-placeholder">{options.length ? '请先在页头选择设计项目，再打开「用技能」接入实施智能体。'
+        : <p className="dw-placeholder">{demo ? '请在页头选择只读演示项目。' : options.length ? '请先在页头选择设计项目，再打开「用技能」接入实施智能体。'
           : '当前没有可查看的设计项目。请项目负责人授予访问权限后，再接入实施智能体。'}</p>
+      : demo && entry && version ? <article className="dw-surface p-4 space-y-3">
+        <MotionLink className="ep-button" to={`/design?project=${encodeURIComponent(project)}`}>返回稿件库</MotionLink>
+        <header>
+          <h1>{version.title}</h1>
+          <p className="ep-caption">只读演示 · V{version.version}</p>
+        </header>
+        <p>{version.note}</p>
+        <section aria-label="设计说明">
+          <h2>设计说明</h2>
+          <p>{version.rationale}</p>
+        </section>
+      </article>
       : requirementKey ? <DesignRequirementView key={`${project}/${requirementKey}`} project={project} requirement={requirement} workspace={workspace} command={command} busy={busy} startOpen={panel === 'brief-start'} />
       : framework ? <DesignFrameworkView key={framework.id} framework={framework} revision={frameworkVersion} tab={frameworkTab} designs={workspace.designs}
         onTab={value => onChange({ tab: value })} busy={busy}
@@ -646,7 +659,7 @@ export function DesignWorkspacePage() {
       </> : <>
         <DesignLibrary workspace={workspace} query={query} onChange={changeLibrary} mode={mode} theme={canvasTheme}
           viewer={viewer} frameworkList={frameworkList} onFramework={selectFramework}
-          onReview={openReview} onLarge={openLarge} headerActions={<>
+          onReview={openReview} onLarge={openLarge} headerActions={demo ? <span className="ep-caption">只读演示</span> : <>
             <DesignSkillsMenu linked={panel === 'cli' || panel === 'skills'} projectId={workspace.projectId}
               dismiss={() => { if (panel === 'cli' || panel === 'skills') dismissPanel(panel); }} onAccess={() => requestAgentAccess('design-publish')} />
             {permissions?.write && <button className="ep-button ep-button--primary" type="button" onClick={() => setUpload(true)}><Upload />发布稿件</button>}

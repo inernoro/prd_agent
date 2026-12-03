@@ -10,7 +10,7 @@ import type {
   PlanningBoard, PlanningDebtDetail, PlanningDebtList, PlanningReceipt, PlanningStats,
 } from '../../../src/shared/engineering-planning';
 import {
-  type PlanningInput, type PlanningProject, type PlanningView, planningError, planningPath, shortId,
+  type PlanningInput, workspaceProjects, type WorkspaceProjectList, type PlanningView, planningError, planningPath, shortId,
   usePlanningRead, viewLabels, views,
 } from './engineering-planning/planning-ui';
 import { DebtLedger, DebtList, DebtSearch, PlanningEmpty, type PlanningSelection } from './engineering-planning/PlanningViews';
@@ -58,19 +58,22 @@ export function EngineeringPlanningPage() {
   const pending = useRef<{ projectId: string; input: string; requestId: string }>();
   const working = useRef(false);
   const previousEvolution = useRef<{ scope: string; data: PlanningStats }>();
-  const projects = usePlanningRead<{ projects: PlanningProject[] }>('/api/projects', reload);
-  const options = (projects.data?.projects ?? []).filter(row => !row.mirror);
+  const projects = usePlanningRead<WorkspaceProjectList>('/api/projects', reload);
+  const demo = projects.data?.workspaceDemoProjectId !== undefined;
+  const options = workspaceProjects(projects.data);
   const activeProject = params.get('project') || options[0]?.id || '';
   const allowed = options.some(row => row.id === activeProject);
   const target = allowed ? planningPath(activeProject) : null;
   const requestedUtility = params.get('tools');
-  const utility = requestedUtility === 'cli' || requestedUtility === 'spec' || requestedUtility === 'changes' ? requestedUtility : null;
+  const utility = !demo && (requestedUtility === 'cli' || requestedUtility === 'spec' || requestedUtility === 'changes')
+    ? requestedUtility : null;
   const board = usePlanningRead<PlanningBoard>(target && !utility ? `${target}?timeline=1` : target, reload);
-  const { checkup, refreshCheckup } = usePlanningCheckup(target, reload);
+  const { checkup, refreshCheckup } = usePlanningCheckup(demo ? null : target, reload);
 
   const requestedView = params.get('view') as PlanningView | null;
   const selectUtility = (value: string) => change({ tools: value, item: '', kind: '' });
-  const view: PlanningView = requestedView && views.includes(requestedView) ? requestedView : 'timeline';
+  const view: PlanningView = requestedView && views.includes(requestedView)
+    && (!demo || requestedView === 'plan') ? requestedView : 'timeline';
   const debtLevel = ['debts', 'map', 'evolution'].includes(view);
   const requestedStatus = params.get('status') as PlanningDebtView;
   const status = planningDebtViews.includes(requestedStatus) ? requestedStatus : 'unpaid';
@@ -89,7 +92,7 @@ export function EngineeringPlanningPage() {
   const itemId = params.get('item') || '';
   const itemKind = params.get('kind') || '';
   const selected: PlanningSelection | undefined =
-    itemId && (itemKind === 'debt' || itemKind === 'decision' || itemKind === 'plan') ? { kind: itemKind, id: itemId } : undefined;
+    itemId && (!demo || itemKind === 'decision') && (itemKind === 'debt' || itemKind === 'decision' || itemKind === 'plan') ? { kind: itemKind, id: itemId } : undefined;
   const actionKey = JSON.stringify([activeProject, view, itemKind, itemId]);
   const action = actionEntry?.key === actionKey ? actionEntry.value : undefined;
   const debtQuery = new URLSearchParams({ view: status, sort, ...(q ? { q } : {}), ...(branch ? { branch } : {}),
@@ -254,8 +257,8 @@ export function EngineeringPlanningPage() {
   const causes = debtLevel ? data?.timeline ? debtCauses(data, data.timeline.debts) : [] : timeline.causes;
   const levels = data && <nav className="ep-level-tabs" aria-label="工程规划层级">
     <button type="button" aria-current={!debtLevel} onClick={() => selectView('timeline')}>决策主线 <small>{data.decisions.filter(row => row.status === 'accepted').length} 生效</small></button>
-    <button type="button" aria-current={debtLevel} aria-label={`债务分支 未还 ${unpaidCount ?? 0} 笔`}
-      onClick={() => selectView('debts')}>债务分支 <small aria-hidden>{unpaidCount ?? 0} 未还</small></button>
+    {!demo && <button type="button" aria-current={debtLevel} aria-label={`债务分支 未还 ${unpaidCount ?? 0} 笔`}
+      onClick={() => selectView('debts')}>债务分支 <small aria-hidden>{unpaidCount ?? 0} 未还</small></button>}
   </nav>;
   function focusCause(key: string) {
     if (key === 'proposals') return selectView('plan');
@@ -274,12 +277,13 @@ export function EngineeringPlanningPage() {
             {options.map(row => <option value={row.id} key={row.id}>{row.aliasName || row.name}</option>)}
           </select>
         </label>
+        {demo && <span className="ep-caption">只读演示</span>}
         {levels}
         <div className="ep-page-actions">
-          {allowed && <DecisionSearch key={activeProject} projectId={activeProject} reload={reload} onDecision={id => selectItem({ kind: 'decision', id })} />}
-          {allowed && <PlanningCheckupMenu key={activeProject} projectId={activeProject} data={checkup} onRefresh={refreshCheckup}
+          {allowed && !demo && <DecisionSearch key={activeProject} projectId={activeProject} reload={reload} onDecision={id => selectItem({ kind: 'decision', id })} />}
+          {allowed && !demo && <PlanningCheckupMenu key={activeProject} projectId={activeProject} data={checkup} onRefresh={refreshCheckup}
             onDebt={id => selectItem({ kind: 'debt', id })} />}
-          {allowed && <details className="ep-new ep-cli"><summary className="ep-button"><Terminal aria-hidden="true" />CLI</summary>
+          {allowed && !demo && <details className="ep-new ep-cli"><summary className="ep-button"><Terminal aria-hidden="true" />CLI</summary>
             <div><code>{`cdscli ${debtLevel ? 'debt list' : 'planning show'} --project ${activeProject}`}</code>
               <button type="button" onClick={event => { event.currentTarget.closest('details')!.open = false; selectUtility('cli'); }}>CLI 协作</button>
               <button type="button" onClick={event => { event.currentTarget.closest('details')!.open = false; selectUtility('spec'); }}>数据与 CLI 规范</button>
@@ -304,7 +308,7 @@ export function EngineeringPlanningPage() {
       {!action && error && <p className="ep-error" role="alert">{error}</p>}
       {projects.error ? <ReadStatus loading={false} error={projects.error} onRetry={refresh} />
         : !allowed ? projects.loading ? <ContentLoading variant="rows" label="加载授权项目" />
-          : <PlanningEmpty>{activeProject ? '没有可访问的工程规划项目，请选择已授权的项目。' : '当前没有可查看的项目'}</PlanningEmpty>
+          : <PlanningEmpty>{activeProject ? '没有可访问的工程规划项目，请选择已授权的项目。' : demo ? '此预览未配置只读演示项目。' : '当前没有可查看的项目'}</PlanningEmpty>
           : board.error || !data ? <ReadStatus loading={board.loading} error={board.error} onRetry={refresh} />
             : <>
               <div className="ep-contextbar" data-level={debtLevel ? 'debt' : 'decision'}>

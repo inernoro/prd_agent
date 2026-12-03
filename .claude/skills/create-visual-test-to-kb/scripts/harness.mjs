@@ -551,8 +551,9 @@ async function validateShot(page, path, expectText, allowBlockingOverlay = false
  *   - environment: cds 或 production；不传时继承 launch/createMobileContext 的同名选项
  *   - runId: 本轮稳定冒烟运行标识；不传时读取 STABLE_SMOKE_RUN_ID
  *   - commit: 本轮待验收提交；不传时读取 STABLE_SMOKE_COMMIT
- *   - failureEvidence: 当前图是否专门证明一个真实失败；只能用于 conditional/fail 报告
+ *   - failureEvidence: 当前图是否专门证明一个意外失败。按预期拒绝的负向用例用通过证据
  *   - failureReason: failureEvidence=true 时必须说明失败事实，归档门禁会核对
+ *   - failureSeverity: 失败分级。只有明确为 P2/P3 的非核心风险可用 conditional
  *   - allowBlockingOverlay: 当前截图本来就在验收全屏弹窗或教程遮罩；默认 false
  */
 export async function shot(page, outDir, name, caption, opts = {}) {
@@ -581,6 +582,7 @@ export async function shot(page, outDir, name, caption, opts = {}) {
     commit,
     failureEvidence = false,
     failureReason,
+    failureSeverity,
     allowBlockingOverlay = false,
   } = opts;
   assertOutsideRepo(outDir, '截图输出目录');
@@ -713,6 +715,7 @@ export async function shot(page, outDir, name, caption, opts = {}) {
     environment: targetEnvironment || pageEnvironment.targetEnvironment || undefined,
     failureEvidence: Boolean(failureEvidence),
     failureReason: failureReason || null,
+    failureSeverity: failureSeverity || undefined,
     allowBlockingOverlay: Boolean(allowBlockingOverlay),
     warnings: warnings.length ? warnings : undefined,
   };
