@@ -84,6 +84,7 @@ export class MongoAgentActivityStore implements AgentActivityStore {
   private pending = 0;
   private dropped = 0;
   private writes = 0;
+  private lastAt = 0;
   private readonly latestCache = new Map<string, { until: number; value: Awaited<ReturnType<AgentActivityStore['latest']>> }>();
   private constructor(private readonly client: MongoClient, private readonly collection: Collection<Stored>) {}
 
@@ -112,7 +113,9 @@ export class MongoAgentActivityStore implements AgentActivityStore {
       if (++this.dropped % 100 === 1) console.warn(`[agent-activity] 写入积压，已丢弃 ${this.dropped} 条读写记录`);
       return;
     }
-    const input = clip(value), at = new Date();
+    // 同一毫秒里的几次写入也要分得出先后，否则「最近一次」会随机。
+    this.lastAt = Math.max(Date.now(), this.lastAt + 1);
+    const input = clip(value), at = new Date(this.lastAt);
     this.latestCache.delete(input.projectId);
     this.pending++;
     this.chain = this.chain.then(() => this.write(input, at))
