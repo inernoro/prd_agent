@@ -68,6 +68,11 @@ it('a container created while the first listing is inspected still protects its 
 if [ "$1" = inspect ] && [ "$nth" = 1 ]; then "$real" create --name ${name} --mount type=bind,src=${f.old},dst=/source,readonly alpine:3.21 true >/dev/null; fi`);
  expect(result.heldReasons?.['worktree:'+f.ids[2]]).toBe('running-or-stopped-container');expect(fs.existsSync(f.old)).toBe(true);
 });
+it('a host that keeps starting short-lived containers does not starve reclamation',()=>{
+ const f=fixture();
+ const result=runWithDockerShim(f,`if [ "$1" = ps ]; then "$real" "$@"; printf '%064x\n' "$nth"; exit 0; fi`);
+ expect(result.queryError).toBeUndefined();expect(result.removedWorktrees).toEqual([f.ids[2]]);
+});
 it('a container whose bind source is gone only protects the tree that source belonged to',()=>{
  const f=fixture(),elsewhere=path.join(f.root,'elsewhere'),inside=path.join(f.old,'.mounted');
  for(const source of [elsewhere,inside]){fs.mkdirSync(source);const id=docker('create','--name','owned-remote-'+randomUUID(),'--mount',`type=bind,src=${source},dst=/source,readonly`,'alpine:3.21','true');containers.push(id);fs.rmdirSync(source);}

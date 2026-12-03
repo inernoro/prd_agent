@@ -50,7 +50,9 @@ function deferred() {
   return { promise, resolve };
 }
 
-describe('同实例四入口维护准入与真实请求完成条件', () => {
+// 每条用例拉起多个真实worker进程，等待都基于事件。这个上限只兜底卡死，不参与任何断言；
+// 默认五秒在慢机器满载时小于真实进程的启动耗时。
+describe('同实例四入口维护准入与真实请求完成条件', { timeout: 20_000 }, () => {
   let root: string, state: StateService, server: http.Server, shell: MockShellExecutor;
   let maintenance: SelfMaintenanceRuntime, filesPool: IsolatedShellExecutor;
   let coordinator: BranchOperationCoordinator;

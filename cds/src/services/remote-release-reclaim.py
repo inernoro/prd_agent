@@ -69,20 +69,26 @@ def inspect_mounts(ids):
    if m.get('Type')=='volume':found[id]+=volume_sources(m.get('Source'),options[m['Name']])
    elif m.get('Type')!='tmpfs':found[id].append(bind_source(m.get('Source')))
  return found
+def list_containers():
+ ids=query(['docker','ps','-aq','--no-trunc']).splitlines()
+ if len(ids)>5000 or any(not re.fullmatch('[a-f0-9]{64}',v) for v in ids):raise ValueError('container-query-unconfirmed')
+ return set(ids)
 def container_mounts():
- # Containers come and go between the two Docker calls. The answer is complete only when
- # every container in the latest listing has confirmed mounts: one that vanished holds no
- # reference, one created meanwhile is inspected too, one still listed but unreadable is unknown.
- deadline=time.monotonic()+15;known={};unread={}
+ # Containers come and go between the two Docker calls, so every container of the first listing
+ # and of the one taken after its inspection must be settled: mounts confirmed, or gone from a
+ # later listing. Later arrivals are not chased, otherwise a host that keeps starting short-lived
+ # containers would never finish. One that stays listed but unreadable is unknown.
+ deadline=time.monotonic()+15;required=list_containers();known={};failures={};arrivals=True
  while True:
-  ids=query(['docker','ps','-aq','--no-trunc']).splitlines()
-  if len(ids)>5000 or any(not re.fullmatch('[a-f0-9]{64}',v) for v in ids):raise ValueError('container-query-unconfirmed')
-  pending=[v for v in ids if v not in known]
-  if not pending:return [m for v in ids for m in known[v]]
-  if any(unread.get(v,0)>=2 for v in pending) or time.monotonic()>=deadline:raise ValueError('container-query-incomplete')
-  known.update(inspect_mounts(pending))
-  for v in pending:
-   if v not in known:unread[v]=unread.get(v,0)+1
+  pending=required-set(known)
+  if pending:
+   known.update(inspect_mounts(sorted(pending)))
+   for v in pending-set(known):failures[v]=failures.get(v,0)+1
+  live=list_containers()
+  if arrivals:required|=live;arrivals=False
+  required&=live|set(known);pending=required-set(known)
+  if not pending:return [m for v in required for m in known[v]]
+  if any(failures.get(v,0)>=3 for v in pending) or time.monotonic()>=deadline:raise ValueError('container-query-incomplete')
 before=None
 try:
  ordinary(wt);ordinary(wt.parent)
