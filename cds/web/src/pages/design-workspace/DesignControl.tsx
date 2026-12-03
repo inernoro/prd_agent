@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Bot, ChevronDown, User } from 'lucide-react';
-import { controlDuration, type DesignActivityRow, type DesignControlState, type DesignControlView, type DesignShipping } from '../../../../src/shared/design-control';
+import { controlDuration, designAssigneeRecentDays, type DesignActivityRow, type DesignAssignee, type DesignControlState, type DesignControlView, type DesignShipping } from '../../../../src/shared/design-control';
 import type { DesignAuthor, DesignEntry } from '../../../../src/shared/design-workspace';
 import { usePlanningRead } from '../engineering-planning/planning-ui';
 import { actorNames, actorOf } from './DesignConversation';
@@ -12,11 +12,16 @@ import './design-control.css';
  * 状态、到哪一步了、最近动静都由服务端算好，这里只负责说人话和发命令。
  */
 const stateNames: Record<DesignControlState, string> = { idle: '没人在做', waiting: '等收到', working: '正在做', stalled: '可能停了' };
+const deploymentStates = { live: '已上线', pending: '还没上线', unknown: '没查到' };
 const isAgent = (person: DesignAuthor) => actorOf(person) !== 'person';
 const clock = new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false });
 const at = (value: string) => Number.isFinite(Date.parse(value)) ? clock.format(new Date(value)) : '';
 const since = (value: string, now: number) => controlDuration(now - Date.parse(value));
 const ago = (value: string, now: number) => now - Date.parse(value) < 60_000 ? '刚刚' : `${since(value, now)}前`;
+const assigneeLabel = (person: DesignAuthor) => {
+  const label = designPublisherLabel(person.label), role = actorNames[actorOf(person)];
+  return isAgent(person) && label !== role && !label.startsWith(role + ' · ') ? `${role} · ${label}` : label;
+};
 
 /** 设计库卡片上的短词，代替日期；没人拿着时返回空。 */
 export function controlShort(view?: DesignControlView) {
@@ -55,6 +60,7 @@ export function DesignControlBar({ entry, actorId, canWrite, steward, busy, comm
   const line = useRef<HTMLButtonElement>(null);
   const [form, setForm] = useState<'give' | 'reclaim'>();
   const [to, setTo] = useState('');
+  const [morePeople, setMorePeople] = useState(false);
   const [note, setNote] = useState('');
   // 对方收到、中断都发生在别处：页面开着时每分钟重读一次，回到页面也重读，不靠用户刷新。
   const [pulse, setPulse] = useState(0);
@@ -71,9 +77,10 @@ export function DesignControlBar({ entry, actorId, canWrite, steward, busy, comm
   const ship = fresh?.shipping ?? entry.shipping;
   const activity = fresh?.activity ?? entry.activity ?? [];
   const control = view?.control, accepted = control?.accepted;
-  const people = usePlanningRead<{ items: DesignAuthor[] }>(form ? designPath(entry.projectId) + '?view=assignees' : null, 0);
+  const people = usePlanningRead<{ items: DesignAssignee[] }>(form ? designPath(entry.projectId) + '?view=assignees' : null, 0);
 
   useEffect(() => { setForm(undefined); setNote(''); setTo(''); }, [control?.id, accepted?.at, open]);
+  useEffect(() => { setMorePeople(false); setTo(''); }, [form]);
   useEffect(() => {
     if (!open) return;
     const away = (event: PointerEvent) => { if (!root.current?.contains(event.target as Node)) onOpen(false); };
@@ -105,10 +112,15 @@ export function DesignControlBar({ entry, actorId, canWrite, steward, busy, comm
   const time = !control ? '' : state === 'stalled' ? `${since(view.lastActiveAt!, now)}没动静`
     : now - Date.parse(accepted?.at ?? control.givenAt) < 60_000 ? '刚开始' : `已 ${since(accepted?.at ?? control.givenAt, now)}`;
 
-  const self: DesignAuthor | undefined = control && actorId ? { id: actorId, label: '先回到我手上' } : undefined;
+  const self: DesignAssignee | undefined = control && actorId ? { id: actorId, label: '先回到我手上', kind: 'person' } : undefined;
   const choices = [...(form === 'reclaim' && self ? [self] : []), ...(people.data?.items ?? []).filter(person => person.id !== control?.holder.id)];
-  const preferred = form === 'give' ? choices.find(person => person.id === control?.from.id) ?? choices[0] : choices[0];
-  const target = choices.find(person => person.id === to) ?? preferred;
+  const cutoff = now - designAssigneeRecentDays * 86_400_000;
+  const usual = (person: DesignAssignee) => actorOf(person) === 'person'
+    || (person.kind === 'design-agent' || person.kind === 'impl-agent') && Date.parse(person.activeAt ?? '') >= cutoff;
+  const recommended = choices.filter(usual);
+  const others = choices.filter(person => !usual(person));
+  const preferred = (form === 'give' ? recommended.find(person => person.id === control?.from.id) : undefined) ?? recommended[0];
+  const target = (morePeople ? choices : recommended).find(person => person.id === to) ?? preferred;
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     if (!form || !target || !note.trim()) return;
@@ -146,9 +158,18 @@ export function DesignControlBar({ entry, actorId, canWrite, steward, busy, comm
         {canReclaim && state === 'working' && <small>对方还在做，收回前先问一句</small>}
       </div>}
       {form && <form onSubmit={submit}>
-        <label>{form === 'give' ? '交给谁' : '收回来以后交给谁'}<select value={target?.id ?? ''} disabled={!choices.length} onChange={event => setTo(event.target.value)}>
-          {!choices.length && <option value="">{people.error ? '名单读取失败' : people.loading ? '正在读取名单' : '没有可以接手的人'}</option>}
-          {choices.map(person => <option key={person.id} value={person.id}>{designPublisherLabel(person.label)}</option>)}</select></label>
+        <label>{form === 'give' ? '交给谁' : '收回来以后交给谁'}<select value={target?.id ?? ''} disabled={!recommended.length && (!morePeople || !others.length)}
+          onChange={event => setTo(event.target.value)}>
+          {!recommended.length && <option value="">{people.error ? '名单读取失败' : people.loading ? '正在读取名单'
+            : morePeople ? '选一位接手人' : others.length ? '展开更多查看接手人' : '没有可以接手的人'}</option>}
+          {recommended.map(person => <option key={person.id} value={person.id}>{assigneeLabel(person)}</option>)}
+          {morePeople && <optgroup label="其他接手人">{others.map(person =>
+            <option key={person.id} value={person.id}>{assigneeLabel(person)}</option>)}</optgroup>}
+        </select></label>
+        {others.length > 0 && <button type="button" className="ep-link dw-ctl-more-people" aria-expanded={morePeople}
+          onClick={() => { if (morePeople && others.some(person => person.id === to)) setTo(''); setMorePeople(!morePeople); }}>
+          {morePeople ? '收起更多' : `更多（${others.length}）`}
+        </button>}
         {people.error && <p role="alert">接手人名单读取失败：{people.error}</p>}
         <label>{form === 'give' ? '要对方做什么' : '为什么收回来'}<input value={note} onChange={event => setNote(event.target.value)} maxLength={80} required autoFocus /></label>
         <p>{form === 'reclaim' ? `${name}马上写不进来，能继续看。${target?.id === actorId ? '回到你手上以后，也要点「收到」。' : ''}` : target ? `${designPublisherLabel(target.label)}点「收到」之前，这里写「等收到」。` : '先选接手的人。'}</p>
@@ -156,7 +177,9 @@ export function DesignControlBar({ entry, actorId, canWrite, steward, busy, comm
           <button type="button" className="ep-button" onClick={() => setForm(undefined)}>取消</button></div>
       </form>}
       {steps && <section><h4>到哪一步了{!ship?.live && <small>查不到主站现在是哪一版</small>}</h4><ol className="dw-ctl-ship">{steps.map(step => <li key={step.key} data-ship={step.key} data-done={step.done || undefined} data-now={step.now || undefined} data-unknown={step.unknown || undefined}>
-        <i aria-hidden /><b>{step.name}</b><small>{step.note}</small></li>)}</ol></section>}
+        <i aria-hidden /><b>{step.name}</b><small>{step.note}</small></li>)}</ol>
+        {ship?.deployments?.length ? <ul className="dw-ctl-deployments" aria-label="应用部署状态">{ship.deployments.map(row => <li key={row.app} data-deployment={row.state}>
+          <b>{row.label}</b> <span>{deploymentStates[row.state]}</span></li>)}</ul> : null}</section>}
       {moves.length > 0 && <section><h4>最近做过什么</h4><ol className="dw-ctl-moves">{moves.map(row => <li key={row.at + row.by.id + row.text}>
         <time dateTime={row.at}>{at(row.at)}</time><em data-write={row.write || undefined}>{row.write ? '写' : '看'}</em><span><b>{designPublisherLabel(row.by.label)}</b> {row.text}{row.ok ? '' : '，没成功'}{row.times > 1 ? ` ${row.times} 次` : ''}</span></li>)}</ol></section>}
       {handed.length > 0 && <section><h4>前面怎么交的</h4><ol className="dw-ctl-log">{handed.map(row => <li key={row.at + row.kind}>

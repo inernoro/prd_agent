@@ -1,5 +1,8 @@
 import type { DesignAuthor } from './design-workspace.js';
 
+export type DesignAssignee = DesignAuthor & { activeAt?: string };
+export const designAssigneeRecentDays = 14;
+
 /** 交出后写的「要对方做什么」；收到时写的「我在做什么、预计多久」。 */
 export type DesignControlEventKind = 'give' | 'accept' | 'finish' | 'reclaim';
 export type DesignControlEvent = { kind: DesignControlEventKind; controlId: string; at: string; by: DesignAuthor; to?: DesignAuthor; body: string };
@@ -80,6 +83,9 @@ export type DesignShipping = {
   merged?: { at: string };
   /** 主站现在是这份稿件的哪一版、什么时候上线；查不到主站时没有这个字段，不能当成没上线。 */
   live?: { done: boolean; version?: number; at?: string };
+  /** 本轮 PR 涉及的应用各自的正式部署。即使总体未知，也能看到哪一个应用缺证据。 */
+  deployments?: DesignApplicationDeployment[];
 };
+export type DesignApplicationDeployment = { app: string; label: string; state: 'live' | 'pending' | 'unknown' };
 /** 这份稿件最近的读写，新的在前。 */
 export type DesignActivityRow = { at: string; by: DesignAuthor; write: boolean; text: string; times: number; ok: boolean };

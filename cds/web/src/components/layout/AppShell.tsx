@@ -12,7 +12,7 @@ import type { ReactNode } from 'react';
 import { Outlet, useLocation } from 'react-router-dom';
 import { Activity, Check, CircleAlert, Clock, Contrast, Database, Expand, FileText, Gauge, KeyRound, Layers, LayoutGrid,
   LogOut, Menu, Monitor, Moon, MoreVertical, Plus, RefreshCw, Rocket, Scaling, Search, SearchCode, Settings, ShieldCheck,
-  Shrink, SlidersHorizontal, SquareTerminal, Sun, Target, Upload, UserRound, X } from 'lucide-react';
+  ChartColumn, ClipboardList, Shrink, SlidersHorizontal, SquareTerminal, Sun, Target, Upload, UserRound, X } from 'lucide-react';
 import { CommandPalette } from '@/components/CommandPalette';
 import { BugReportDialog, OPEN_BUG_REPORT_EVENT } from '@/components/BugReportDialog';
 import { OperatorApprovalModal } from '@/components/OperatorApprovalModal';
@@ -255,7 +255,9 @@ function ConsoleRouteFallback(): JSX.Element {
   const { pathname, search, hash } = useLocation();
   const scene = loadingSceneForPath(pathname);
   const monitoringHome = pathname === '/status' && readStatusLocation(new URLSearchParams(search)).view === 'home';
-  const workspace = monitoringHome ? 'bleed' : scene?.workspace;
+  // 验收清单贴边铺满；同一路由下的概况与巡检仍是普通页面。
+  const reportLedger = scene?.route === '/reports' && (new URLSearchParams(search).has('report') || !['overview', 'templates', 'tasks', 'matrix'].includes(new URLSearchParams(search).get('view') || ''));
+  const workspace = monitoringHome || reportLedger ? 'bleed' : scene?.workspace;
   const canManageProjects = useCanShowProjectActions();
   const canManageSettings = useCanManageConsole();
   const branchList = pathname.startsWith('/branches/') || pathname === '/branch-list';
@@ -307,6 +309,7 @@ function OwnerPageLoadingTopBar({ route, search, canManageSettings }: { route: s
     right={<>
       {monitorHome ? <span className="cds-loading-skeleton-panel h-8 w-40 rounded-md" aria-hidden="true" /> : null}
       <PaletteHint />
+      {reportActions && !params.has('report') ? <>{params.get('view') === 'overview' ? null : <Button disabled variant="ghost" size="sm"><ChartColumn />验收概况</Button>}<Button disabled variant="ghost" size="sm"><ClipboardList />功能巡检</Button></> : null}
       {!reports || reportActions ? refresh : null}
       {monitorHome && canManageSettings ? <Button disabled variant="outline" size="sm">通知设置</Button> : null}
       {monitor ? <Button disabled size="sm"><Plus />{monitorHome ? '接入我的服务' : '添加监控'}</Button> : null}
@@ -683,7 +686,7 @@ function RailNav({
           className="cds-rail-item"
           data-active={active === 'reports' ? 'true' : 'false'}
           aria-label="验收中心"
-          title="测试清单 / 执行任务 / 历史矩阵 / 验收报告"
+          title="验收中心（验收报告 / 功能巡检）"
           onClick={onNavigate}
           onMouseEnter={preloadReportsPage}
           onFocus={preloadReportsPage}
@@ -1154,6 +1157,9 @@ export function TopBar({ left, center, right, centerWide = false, actionsPending
   // 导致全屏 backdrop 只盖住顶栏(Bugbot #741 Medium「Sheet backdrop clipped」)。
   const sheetPosition = useAnchoredPosition({ open: actionsOpen, anchorRef: kebabRef, panelRef: sheetRef, widthRem: 18, align: 'end' });
   const toggleSheet = (): void => setActionsOpen(value => !value);
+  // 菜单里的动作把页面切走（含同一路由换视图）后就收起，否则遮罩会盖住刚打开的内容。
+  const { pathname, search } = useLocation();
+  useEffect(() => setActionsOpen(false), [pathname, search]);
   // ⋮ 动作 sheet 打开:锁背景滚动(否则触屏下背景仍可滚)+ 焦点陷阱(下方 useFocusTrap)。
   useEffect(() => {
     if (!actionsOpen) return undefined;
@@ -1259,6 +1265,10 @@ export function TopBar({ left, center, right, centerWide = false, actionsPending
 export interface CrumbItem {
   label: string;
   href?: string;
+  /** 同一路由内的上级（如报告所在的文件夹）没有独立地址，点击由页面自己回到那一层。 */
+  onSelect?: () => void;
+  /** 层级深时手机放不下，中间几级让位给首尾两级。 */
+  desktopOnly?: boolean;
   /**
    * Optional inline dropdown attached AFTER the label (Week 4.8 Round 4d).
    * Used for the "项目" segment so users can switch projects in 1 click
@@ -1283,10 +1293,12 @@ export function Crumb({ items }: CrumbProps): JSX.Element {
     <nav className="cds-crumb min-w-0" aria-label="面包屑">
       {items.map((item, idx) => {
         const isLast = idx === items.length - 1;
-        const className = cn('truncate', isLast ? 'cds-crumb-active' : 'transition-colors hover:text-foreground');
+        const className = cn('truncate', isLast && !item.onSelect ? 'cds-crumb-active' : 'transition-colors hover:text-foreground');
         return (
-          <span key={`${item.label}-${idx}`} className="inline-flex min-w-0 items-center gap-1.5">
-            {item.href && !isLast ? (
+          <span key={`${item.label}-${idx}`} className={cn('min-w-0 items-center gap-1.5', item.desktopOnly ? 'hidden md:inline-flex' : 'inline-flex')}>
+            {item.onSelect ? (
+              <button type="button" className={className} onClick={item.onSelect}>{item.label}</button>
+            ) : item.href && !isLast ? (
               item.href.startsWith('/') && !item.href.startsWith('//') ? <Link to={item.href} className={className}>
                 {item.label}
               </Link> : <a href={item.href} className={className}>

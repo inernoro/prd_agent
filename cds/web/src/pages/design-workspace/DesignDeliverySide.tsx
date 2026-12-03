@@ -105,7 +105,7 @@ export const saveScreenOrder = (value: ScreenOrder) => { try { localStorage.setI
  *  默认改了的在前（组内按流程），其余按区域；手机上先手机画面 */
 export function arrangeScreens(version: DesignVersion, order: ScreenOrder, all: boolean, screenId?: string) {
   const changed = changedScreens(version);
-  const every = version.screens.map(screen => ({ screen, title: screen.name, tip: version.acceptance.find(rule => rule.screenId === screen.id)?.rule }));
+  const every = version.screens.map(screen => ({ screen, title: screen.name, tip: undefined }));
   const declared = version.demo?.flatMap(row => {
     const screen = version.screens.find(screen => screen.id === row.screen);
     return screen ? [{ screen, title: row.title || screen.name, tip: row.tip }] : [];
@@ -153,10 +153,9 @@ function Flow({ entry, version, screenId, theme, onScreen, onAccept, onPoints, o
       {running && status && <p className="dw-muted" role="status">缩略图生成中 {status.completed}/{status.total}</p>}
       {/* V26（用户：这一块要稳定，不要按钮一上一下）。V34：先写这一屏改了什么、要做到什么，高度固定，按钮在下面不跳；点「全部」才展开 */}
       {current && <div className="dw-sp-tip dw-now">
-        {version.highlights ? <>
-          <p className="dw-now-t" title={current.title}><strong>{current.title}</strong><small>{current.screen.viewport === 'phone' ? '手机' : '桌面'}</small></p>
-          <NowScreen key={current.screen.id} version={version} screenId={current.screen.id} changes={changed.get(current.screen.id) ?? []} tip={current.tip} known={changed.size > 0} onAccept={onAccept} />
-        </> : <p title={current.title}><strong>{current.title}</strong>{current.tip ? ` · ${current.tip}` : ''}</p>}
+        <p className="dw-now-t" title={current.title}><strong>{current.title}</strong><small>{current.screen.viewport === 'phone' ? '手机' : '桌面'}</small></p>
+        <NowScreen key={current.screen.id} version={version} screenId={current.screen.id} changes={changed.get(current.screen.id) ?? []}
+          tip={current.tip} known={changed.size > 0} onAccept={onAccept} />
         <div className="dw-sp-acts">
           {next ? <button type="button" className="ep-button ep-button--primary" data-action="demo-next" onClick={() => onScreen(next.screen.id)} title={`下一步：${next.title}`}>
             <span className="dw-sp-next-t">下一步：{next.title}</span><ArrowRight /></button>
@@ -196,7 +195,7 @@ function NowScreen({ version, screenId, changes, tip, known, onAccept }: {
     .sort((a, b) => Number(b.rule.priority === 'high') - Number(a.rule.priority === 'high') || a.at - b.at).map(({ rule }) => rule);
   return <div className="dw-now-body" data-open={open || undefined}>
     {changes.length ? <p className="dw-now-change" title={changes.map(item => item.text).join('；')}><b>这版改了</b>{changes.map(item => `${highlightKindNames[item.kind]}：${item.text}`).join('；')}</p>
-      : <p className="dw-now-change" data-same title={tip}>{tip ? <><b>看什么</b>{tip}</> : known ? '这版没改这一屏。' : '这一版没有写改了哪些画面。'}</p>}
+      : (tip || version.highlights) && <p className="dw-now-change" data-same title={tip}>{tip ? <><b>看什么</b>{tip}</> : known ? '这版没改这一屏。' : '这一版没有写改了哪些画面。'}</p>}
     <div className="dw-now-rules"><h4>这一屏要做到{rules.length > 0 && <button type="button" className="ep-link" data-action="screen-rules" aria-expanded={open} onClick={() => setOpen(value => !value)}>{open ? '收起' : `全部 ${rules.length} 项`}</button>}</h4>
       {rules.length ? <ul>{(open ? rules : rules.slice(0, 3)).map(rule => <li key={rule.id} title={open ? undefined : rule.expected ? `${rule.rule}：${rule.expected}` : rule.rule}>
         <span>{rule.rule}</span>{open && <small>{rule.expected && `${rule.expected} `}<code>{rule.id}</code></small>}</li>)}</ul>

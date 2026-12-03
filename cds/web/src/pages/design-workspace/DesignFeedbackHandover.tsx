@@ -10,9 +10,10 @@ import './design-feedback-turn.css';
 
 type Handover = ReturnType<typeof feedbackHandover>;
 
-export function DesignFeedbackHandover({ entry, row, permissions, busy, command, refresh }: {
+export function DesignFeedbackHandover({ entry, row, permissions, busy, command, refresh, showHistory = true }: {
   entry: DesignEntry; row: DesignFeedback; permissions: DesignWorkspace['permissions']; busy: boolean; command: DesignCommand;
   refresh?: () => void;
+  showHistory?: boolean;
 }) {
   const hand = feedbackHandover(row);
   const proofs = row.stage ? entry.runs.slice().reverse().flatMap(run =>
@@ -25,7 +26,7 @@ export function DesignFeedbackHandover({ entry, row, permissions, busy, command,
   const figures = row.stage === 'done' ? new Set(row.transitions?.flatMap(step => step.proof ? [step.proof.imageId] : [])).size
     : row.attachments?.length ?? 0;
   if (row.turn) return <FeedbackTurn key={row.turn.no + '/' + row.stage} entry={entry} row={row} permissions={permissions}
-    busy={busy} command={command} proofs={proofs} refresh={refresh} />;
+    busy={busy} command={command} proofs={proofs} refresh={refresh} showHistory={showHistory} />;
   const canAssign = permissions.feedback && (permissions.human ?? permissions.review) && row.status !== 'closed'
     && entry.versions.some(version => version.highlights) && (permissions.steward || (hand.confirmer ?? row.author).id === permissions.actorId);
   return <><HandoverBar key={hand.stage} hand={hand} canAct={Boolean(row.stage && permissions.feedback)}
@@ -53,13 +54,13 @@ function FeedbackAssignee({ entry, busy, submit }: {
   </form>;
 }
 
-function FeedbackTurn({ entry, row, permissions, busy, command, proofs, refresh }: {
+function FeedbackTurn({ entry, row, permissions, busy, command, proofs, refresh, showHistory }: {
   entry: DesignEntry; row: DesignFeedback; permissions: DesignWorkspace['permissions']; busy: boolean; command: DesignCommand;
   proofs: DesignFeedbackProof[];
   refresh?: () => void;
+  showHistory: boolean;
 }) {
   const [now, setNow] = useState(Date.now);
-  const [showAll, setShowAll] = useState(false);
   const [asking, setAsking] = useState<DesignFeedbackAction>();
   const clock = feedbackTurnClock(row, now)!;
   const { turn, roles, holder } = clock;
@@ -72,7 +73,6 @@ function FeedbackTurn({ entry, row, permissions, busy, command, proofs, refresh 
   useEffect(() => { if (clock.overdue && turn.seat !== 'confirmer') refresh?.(); }, [clock.overdue, turn.seat, refresh]);
   const canAct = permissions.feedback && holder?.id === permissions.actorId && (!clock.overdue || turn.seat === 'confirmer');
   const moves = (row.transitions ?? []).filter(event => event.turn !== undefined);
-  const recent = moves.slice(showAll ? 0 : -3).reverse();
   const version = entry.versions.find(version => version.version === designImplementationTargetVersion(entry)) ?? entry.versions.at(-1);
   const steps = feedbackTurnActions(row);
   const usable = proofs.filter(proof => entry.runs.find(run => run.id === proof.runId)?.version === version?.version);
@@ -111,11 +111,11 @@ function FeedbackTurn({ entry, row, permissions, busy, command, proofs, refresh 
         <strong>{actor ? designPublisherLabel(actor.label) : '未指定'}</strong>
         <small>{holder && turn.seat === seat ? `已用 ${feedbackDuration(clock.limit - clock.remaining)}` : !holder ? '已完结' : '等待'}</small>
       </li>)}</ul>
-    {holder && <p className="dw-clock-now">{turn.start ? `${turn.start.by.label} ${dateLabel(turn.start.at)} 开始处理` : '还没开始处理'}
+    {holder && <p className="dw-clock-now">{turn.start ? `${designPublisherLabel(turn.start.by.label)} ${dateLabel(turn.start.at)} 收到，开始做` : '还没点收到'}
       {!canAct && <span> · 还没轮到你</span>}</p>}
     {canAct && !asking && <div className="dw-fl-acts">{!turn.start
       ? <button type="button" className="ep-button ep-button--primary" data-action={row.stage === 'raised' ? 'stage-take' : 'turn-start'}
-        disabled={busy} onClick={() => row.stage === 'raised' ? setAsking('take') : void apply('turn.start', {})}>{row.stage === 'raised' ? '接手处理' : '开始处理'}</button>
+        disabled={busy} onClick={() => row.stage === 'raised' ? setAsking('take') : void apply('turn.start', {})}>收到，开始做</button>
       : steps.map(step => <button type="button" key={step} className="ep-button" data-action={'stage-' + step}
         disabled={busy} onClick={() => setAsking(step)}>{label(step)}</button>)}</div>}
     {asking && canAct && <form className="dw-fl-stage-form" onSubmit={event => void submit(event)}>
@@ -133,13 +133,28 @@ function FeedbackTurn({ entry, row, permissions, busy, command, proofs, refresh 
         <button type="submit" className="ep-button ep-button--primary" disabled={busy || needsProof && !choices.length}>
           {asking === 'take' ? '接手' : next ? '提交，交给' + designPublisherLabel(next.label) : '提交并完结'}</button></div>
     </form>}
-    {recent.length > 0 && <ol className="dw-clock-moves" aria-label="每一步">{recent.map((move, index) => <li key={move.at + index}>
-      <time>{dateLabel(move.at)}</time><strong>{move.author.label} · {feedbackActionLabels[move.action]}</strong>
-      <span>{move.body}{move.next ? ' → ' + feedbackSeatNames[move.next] : ''}</span>
-      {move.proof && <small>{move.proof.screenId} · {move.proof.commit.slice(0, 8)}</small>}</li>)}</ol>}
+    {showHistory && <DesignFeedbackTurnHistory row={row} />}
+  </section>;
+}
+
+export function DesignFeedbackTurnHistory({ row }: { row: DesignFeedback }) {
+  const [showAll, setShowAll] = useState(false);
+  const moves = (row.transitions ?? []).filter(event => event.turn !== undefined);
+  if (!row.turn || !moves.length) return null;
+  const recent = moves.slice(showAll ? 0 : -3).reverse();
+  return <div className="dw-clock-moves-wrap">
+    <ol className="dw-clock-moves" aria-label="每一步">{recent.map((move, index) => {
+      const result = [move.body, move.next && '→ ' + feedbackSeatNames[move.next],
+        move.proof && `${move.proof.screenId} · ${move.proof.commit.slice(0, 8)}`].filter(Boolean).join(' · ');
+      const author = `${designPublisherLabel(move.author.label)} · ${feedbackActionLabels[move.action]}`;
+      return <li key={move.at + index} className="dw-clock-move">
+        <time dateTime={move.at}>{dateLabel(move.at)}</time>
+        <span title={`${author} · ${result}`}><strong>{author}</strong>{result && ` · ${result}`}</span>
+      </li>;
+    })}</ol>
     {moves.length > 3 && <button type="button" className="ep-link" data-action="moves-all" aria-expanded={showAll} onClick={() => setShowAll(value => !value)}>
       {showAll ? '只看最近 3 步' : '看全部 ' + moves.length + ' 步'}</button>}
-  </section>;
+  </div>;
 }
 
 const stageSteps: [Handover['stage'][], string][] = [[['raised'], '提出'], [['working', 'returned'], '处理'], [['review'], '待确认'], [['done'], '完结']];

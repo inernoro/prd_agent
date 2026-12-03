@@ -21,7 +21,7 @@ async function captureInstalled(request: InstalledDesignCaptureRequest, prototyp
     if (!fingerprint || fingerprint !== buildDigest) {
       return rejectPlanning(409, 'design_capture_build_mismatch', '隔离浏览器里的前端产物与正式站不一致，请更新本提交的渲染产物后重试。');
     }
-    const capture = createDesignAcceptanceBrowser(webDist, '/usr/bin/chromium', undefined, launchBrowser);
+    const capture = createDesignAcceptanceBrowser(webDist, '/usr/bin/chromium', undefined, launchBrowser, 'isolated');
     const result = await capture?.({ ...input, prototype });
     if (!result) return rejectPlanning(422, 'design_capture_incomplete', '未能进入原型与实现的同一画面，请核对画面绑定后重试。');
     const { reference, implementation, ...evidence } = result;

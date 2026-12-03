@@ -32,7 +32,7 @@ describe('台账空 ≠ 整页空', () => {
 
   it('台账那一格自己说清是「一份都没有」还是「被筛掉了」，并给出下一步', () => {
     // 两者的下一步完全不同：前者要新建，后者要清筛选。压成一句等于什么都没说。
-    const cell = page.slice(page.indexOf('{pageRows.length === 0 ? ('), page.indexOf('{pageRows.length === 0 ? (') + 900);
+    const cell = page.slice(page.indexOf('{ledgerRows.length === 0 && items.length === 0 ? ('), page.indexOf('{ledgerRows.length === 0 && items.length === 0 ? (') + 1000);
     expect(cell).toContain('还没有归档任何验收报告');
     expect(cell).toContain('当前筛选下没有报告');
     expect(cell).toMatch(/onClick=\{onCreate\}/);

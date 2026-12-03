@@ -25,7 +25,7 @@ describe('根因下钻要放开全部会挡住行的筛选', () => {
       .toContain("onFilterSelect('all')");
     expect(openCluster, '类型页签没放开').toContain("setKindFilter('all')");
     expect(openCluster, '被取代的版本没放出来，「全部报告」就不全').toContain('setShowSuperseded(true)');
-    expect(openCluster, '没回到第一页').toContain('setPage(0)');
+    expect(openCluster, '没从头显示').toContain('setLimit(ROW_BATCH)');
   });
 
   it('依赖数组带上 onFilterSelect，不会拿到过期的闭包', () => {

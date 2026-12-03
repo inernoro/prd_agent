@@ -9,6 +9,7 @@ import { resolveApiLabel } from '../../src/server.js';
 import { MemoryAgentActivityStore } from '../../src/services/agent-activity-store.js';
 import { DesignWorkspaceService, type DesignActor, type DesignWorkspaceCommit } from '../../src/services/design-workspace.js';
 import { createCommitContainment } from '../../src/services/commit-containment.js';
+import type { DesignShippingFacts } from '../../src/services/design-shipping.js';
 import type { ProjectRevisionStore } from '../../src/services/project-revision-store.js';
 import type { StateService } from '../../src/services/state.js';
 import type { AgentKey } from '../../src/types.js';
@@ -39,7 +40,7 @@ class MemoryRevisions implements ProjectRevisionStore<DesignWorkspaceCommit> {
 
 describe('稿件控制权', () => {
   let revisions: MemoryRevisions, server: Server, api: string, design: string, now: number, activity: MemoryAgentActivityStore;
-  let site: { installed?: { commit: string; url: string }; merged: Map<number, { state: 'open' } | { state: 'merged'; mergedAt: string; included?: boolean }> };
+  let site: { installed?: { commit: string; url: string }; merged: DesignShippingFacts['pullRequests'] };
 
   beforeEach(async () => {
     revisions = new MemoryRevisions();
@@ -96,6 +97,28 @@ describe('稿件控制权', () => {
   const give = async () => (await send('design', { type: 'control.give', toId: actors.impl.id, note: '按 V1 改记录页' }, 'd1')).body.result.id as string;
   const accept = (controlId: string | undefined, name = 'i1', expectMinutes = 120) =>
     send('impl', { type: 'control.accept', controlId, doing: '改记录页', expectMinutes }, name);
+
+  it('接手人目录只标记本项目真实写入动静，智能体可以交给真人', async () => {
+    const writeAt = new Date(now).toISOString();
+    const author = { id: actors.impl.id, label: '实现智能体', kind: 'impl-agent' as const };
+    activity.record({ projectId, keyId: keys.impl.id, actor: author, kind: 'write', ok: true, text: '回复了反馈' });
+    now += hour;
+    activity.record({ projectId, keyId: keys.impl.id, actor: author, kind: 'read', ok: true, text: '查看稿件' });
+    const otherUser = { id: actors.design.id, label: '设计智能体', kind: 'design-agent' as const };
+    const fromAgent = await get('design', '?view=assignees');
+    expect(fromAgent.status).toBe(200);
+    expect(fromAgent.body.items).toEqual([
+      { id: 'owner', label: '项目成员', kind: 'person' },
+      { ...author, activeAt: writeAt },
+    ]);
+    activity.record({ projectId: otherProject, keyId: keys.design.id, actor: otherUser, kind: 'beat', ok: true, text: '报到' });
+    const fromMember = await get('owner', '?view=assignees');
+    expect(fromMember.body.items).toContainEqual(otherUser);
+    expect(fromMember.body.items.find((item: { id: string }) => item.id === author.id).activeAt).toBe(writeAt);
+    const handoff = await send('design', { type: 'control.give', toId: person.id, note: '由项目成员核对' }, 'assignee');
+    expect(handoff.status).toBe(201);
+    expect(await status('owner')).toMatchObject({ state: 'waiting', mine: true, control: { holder: { id: person.id, kind: 'person' } } });
+  });
 
   it('没收到之前一直写等对方收到；收到后对方马上看得到在做什么、预计多久', async () => {
     expect(await status()).toMatchObject({ state: 'idle', text: '现在没人在做' });
@@ -246,6 +269,8 @@ describe('稿件控制权', () => {
     site.merged.set(7, { state: 'merged', mergedAt: '2026-12-02T00:00:00.000Z', included: true });
     expect((await shipping()).live).toEqual({ done: true, version: 2, at: '2026-12-01T00:00:00.000Z' });
     site.installed = undefined;
+    site.merged.set(7, { state: 'merged', mergedAt: '2026-12-02T00:00:00.000Z',
+      deployments: [{ app: 'cds', label: 'CDS', state: 'unknown' }] });
     expect(await shipping()).not.toHaveProperty('live');
   });
 
