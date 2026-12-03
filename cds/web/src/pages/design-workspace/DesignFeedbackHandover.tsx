@@ -6,6 +6,7 @@ import { checkFeedbackLanguage, feedbackActionLabels, feedbackDuration, feedback
   feedbackSeatNames, feedbackTurnActions, feedbackTurnClock } from '../../../../src/shared/design-feedback';
 import { designPath, designPublisherLabel, slotNames, type DesignCommand } from './design-ui';
 import { dateLabel, usePlanningRead } from '../engineering-planning/planning-ui';
+import { ActorTag } from './DesignActorTag';
 import './design-feedback-turn.css';
 
 type Handover = ReturnType<typeof feedbackHandover>;
@@ -102,16 +103,16 @@ function FeedbackTurn({ entry, row, permissions, busy, command, proofs, refresh,
     if (ok) setAsking(undefined);
   };
   return <section className="dw-fl-handover dw-feedback-turn" data-stage={row.stage} data-overdue={clock.overdue || undefined}>
-    <p className="dw-clock-head"><strong>{holder ? '轮到' + designPublisherLabel(holder.label) : '已完结'}</strong>
+    <p className="dw-clock-head"><strong>{holder ? <>轮到 <ActorTag author={holder} /></> : '已完结'}</strong>
       {holder ? <span>第 {turn.no} 步 · {clock.overdue ? '超时 ' + feedbackDuration(-clock.remaining) : '还剩 ' + feedbackDuration(clock.remaining)}</span>
         : <span>共 {moves.length} 步</span>}</p>
     <ul className="dw-clock-seats">{(Object.entries(roles) as Array<[DesignFeedbackSeat, DesignAuthor | undefined]>).map(([seat, actor]) =>
       <li key={seat} data-on={Boolean(holder) && turn.seat === seat || undefined}>
         <span>{feedbackSeatNames[seat]}</span>
-        <strong>{actor ? designPublisherLabel(actor.label) : '未指定'}</strong>
+        <strong>{actor ? <ActorTag author={actor} /> : '未指定'}</strong>
         <small>{holder && turn.seat === seat ? `已用 ${feedbackDuration(clock.limit - clock.remaining)}` : !holder ? '已完结' : '等待'}</small>
       </li>)}</ul>
-    {holder && <p className="dw-clock-now">{turn.start ? `${designPublisherLabel(turn.start.by.label)} ${dateLabel(turn.start.at)} 收到，开始做` : '还没点收到'}
+    {holder && <p className="dw-clock-now">{turn.start ? <span><ActorTag author={turn.start.by} /> {dateLabel(turn.start.at)} 收到，开始做</span> : '还没点收到'}
       {!canAct && <span> · 还没轮到你</span>}</p>}
     {canAct && !asking && <div className="dw-fl-acts">{!turn.start
       ? <button type="button" className="ep-button ep-button--primary" data-action={row.stage === 'raised' ? 'stage-take' : 'turn-start'}
@@ -146,10 +147,11 @@ export function DesignFeedbackTurnHistory({ row }: { row: DesignFeedback }) {
     <ol className="dw-clock-moves" aria-label="每一步">{recent.map((move, index) => {
       const result = [move.body, move.next && '→ ' + feedbackSeatNames[move.next],
         move.proof && `${move.proof.screenId} · ${move.proof.commit.slice(0, 8)}`].filter(Boolean).join(' · ');
-      const author = `${designPublisherLabel(move.author.label)} · ${feedbackActionLabels[move.action]}`;
+      const action = feedbackActionLabels[move.action];
+      const title = [designPublisherLabel(move.author.label), action, result].filter(Boolean).join(' · ');
       return <li key={move.at + index} className="dw-clock-move">
         <time dateTime={move.at}>{dateLabel(move.at)}</time>
-        <span title={`${author} · ${result}`}><strong>{author}</strong>{result && ` · ${result}`}</span>
+        <span title={title}><strong><ActorTag author={move.author} /> · {action}</strong>{result && ` · ${result}`}</span>
       </li>;
     })}</ol>
     {moves.length > 3 && <button type="button" className="ep-link" data-action="moves-all" aria-expanded={showAll} onClick={() => setShowAll(value => !value)}>
@@ -176,10 +178,10 @@ function HandoverBar({ hand, canAct, human, actorId, busy, proofs, figures, onSt
   return <div className="dw-fl-handover" data-stage={hand.stage}>
     <ol className="dw-fl-steps">{stageSteps.map(([, label], index) => <li key={label} data-on={index === at || undefined} data-past={index < at || undefined}>
       <b>{index < at ? <Check size={12} aria-hidden /> : index + 1}</b>{hand.stage === 'returned' && index === 1 ? '退回重做' : label}</li>)}</ol>
-    <p className="dw-fl-who-line"><span>{designPublisherLabel(hand.raiser.label)} 提出</span><span aria-hidden>→</span>
-      <span>{hand.handler ? <>{designPublisherLabel(hand.handler.label)} 处理</> : '还没指定交接方'}</span>
-      {hand.confirmer && <span>{designPublisherLabel(hand.confirmer.label)} 确认</span>}
-      {hand.holder ? <span className="dw-fl-ball">轮到 <b>{designPublisherLabel(hand.holder.label)}</b>{hand.owed > 0 && ` · 欠 ${hand.owed} 句`}</span>
+    <p className="dw-fl-who-line"><span><ActorTag author={hand.raiser} /> 提出</span><span aria-hidden>→</span>
+      <span>{hand.handler ? <><ActorTag author={hand.handler} /> 处理</> : '还没指定交接方'}</span>
+      {hand.confirmer && <span><ActorTag author={hand.confirmer} /> 确认</span>}
+      {hand.holder ? <span className="dw-fl-ball">轮到 <ActorTag author={hand.holder} />{hand.owed > 0 && ` · 欠 ${hand.owed} 句`}</span>
         : <span className="dw-fl-ball">{hand.stage === 'done' ? `完结${figures ? ` · ${figures} 张证据图` : ''}` : '待指定处理人'}</span>}
       {hand.stall && <span className="dw-fl-stall" data-stall={hand.stall}>{hand.stall === 'bad' ? `停了 ${hand.stalledDays} 天，需要人介入` : `停了 ${hand.stalledDays} 天`}</span>}</p>
     {actions.length > 0 && !selection && <span className="dw-fl-acts">{actions.map(action => <button key={action} type="button"

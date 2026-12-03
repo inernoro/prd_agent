@@ -239,6 +239,16 @@ async function serveImplementation(route: Route, target: URL, build: DesignBuild
   return body ? route.fulfill({ body, contentType: type }) : route.abort();
 }
 
+function isPlaywrightServiceWorkerBlockError(error: Error) {
+  const message = "Failed to read the 'serviceWorker' property from 'Navigator': "
+    + "Service worker is disabled because the context is sandboxed and lacks the 'allow-same-origin' flag.";
+  if (error.name !== 'SecurityError' || error.message !== message) return false;
+  // Playwright 1.61.0 injects its Service Worker guard without a source URL.
+  // Page scripts can produce the same message, so also require the guard's exact call sites.
+  const frames = error.stack?.split('\n').slice(1).map(line => line.trim());
+  return frames?.length === 2 && frames[0] === 'at <anonymous>:3:15' && frames[1] === 'at <anonymous>:5:7';
+}
+
 async function readImplementation(browser: Browser, build: DesignBuild, target: URL, project: string,
   runtime: ProgramCaptureInput, fixtures: FixtureSnapshot, reference: Buffer, date: Date, expectRecordDelivery: boolean,
   environment: DesignSmokeEnvironment, onFailure: (message: string, smokeFailure?: DesignSmokeFailure) => void) {
@@ -258,14 +268,27 @@ async function readImplementation(browser: Browser, build: DesignBuild, target: 
   try {
     let blockedMutation = false;
     await context.route('**/*', route => {
-      if (route.request().method() !== 'GET') blockedMutation = true;
+      const request = route.request();
+      const method = request.method();
+      if (method !== 'GET') {
+        const url = new URL(request.url());
+        const path = url.pathname.replace(/^\/_cds(?=\/api\/)/, '');
+        if (method === 'POST' && url.origin === renderOrigin && !url.search && path === `/api/projects/${project}/design/viewed`) {
+          // Acknowledge the read marker inside the isolated browser without storing it.
+          return route.fulfill({ status: 204 });
+        }
+        blockedMutation = true;
+        return route.abort();
+      }
       return serveImplementation(route, target, build, project, implementation).catch(() => route.abort());
     });
     await context.addInitScript(value => {
       try { localStorage.setItem('cds_theme', value); } catch { /* sandboxed documents have no storage */ }
     }, theme);
     page = await context.newPage();
-    page.on('pageerror', () => { scriptError = true; });
+    page.on('pageerror', error => {
+      if (!isPlaywrightServiceWorkerBlockError(error)) scriptError = true;
+    });
     await page.clock.setFixedTime(implementation === original || implementation.now === undefined ? date : new Date(implementation.now));
     const loadStarted = performance.now();
     await page.goto(target.href, { timeout: Math.max(captureTimeout, designSmokeLimits[environment]), waitUntil: 'domcontentloaded' });
