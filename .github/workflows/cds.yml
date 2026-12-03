@@ -47,6 +47,33 @@ jobs:
               - 'cds-compose.yml'
               - '.github/workflows/branch-image.yml'
 
+  agent-activity-mongo:
+    name: Agent Activity MongoDB
+    needs: changes
+    if: needs.changes.outputs.cds == 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      mongo:
+        image: mongo:8.0
+        ports: ["127.0.0.1:27017:27017"]
+        options: >-
+          --health-cmd "mongosh --quiet --eval 'db.adminCommand({ping:1}).ok'"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: ${{ env.PNPM_VERSION }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - run: pnpm -C cds install --frozen-lockfile
+      - name: Read and write records against a real MongoDB
+        env:
+          CDS_TEST_MONGO_URI: mongodb://127.0.0.1:27017/?directConnection=true
+        run: pnpm -C cds exec vitest run tests/integration/agent-activity-mongo.test.ts
+
   build-and-test:
     name: Build & Test
     needs: changes

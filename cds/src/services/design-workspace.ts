@@ -717,7 +717,7 @@ export class DesignWorkspaceService {
     const extras = detail ? { shipping: await this.shippingOf(projectId, entries[0], installed), activity: await this.designActivity(projectId, detail.designId) } : {};
     const designs = structuredClone(visible.map(entry => {
       const run = signoffs.get(entry.id);
-      return { ...entry, ...extras, control: this.controlOf(state, entry.id, activity), versionGap: designVersionGap(entry.frozen, entry.implementedVersion),
+      return { ...entry, ...extras, control: { ...this.controlOf(state, entry.id, activity), mine: state.controls.get(entry.id)?.current?.holder.id === actor.id }, versionGap: designVersionGap(entry.frozen, entry.implementedVersion),
         ...(run === undefined ? {} : { currentSignoffRunId: run?.id ?? null }) };
     }));
     const templates = this.deps.acceptanceTasks?.listTemplates(projectId) ?? [];
