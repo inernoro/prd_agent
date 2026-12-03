@@ -23,9 +23,7 @@ import {
 import { Trash2, RefreshCw, Copy, Search, Users2, MessageSquareText, AlertTriangle, Send, FolderKanban, FileText } from 'lucide-react';
 import { systemDialog } from '@/lib/systemDialog';
 import { toast } from '@/lib/toast';
-import ReactMarkdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
-import remarkBreaks from 'remark-breaks';
+import { Markdown } from '@/components/markdown/Markdown';
 import rehypeRaw from 'rehype-raw';
 import { LlmRequestDetailDialog } from '@/components/llm/LlmRequestDetailDialog';
 
@@ -111,8 +109,7 @@ function MessageMarkdown({ content }: { content: string }) {
   const text = (content ?? '').trim();
   return (
     <div className="prd-md">
-      <ReactMarkdown
-        remarkPlugins={[remarkGfm, remarkBreaks]}
+      <Markdown
         rehypePlugins={[rehypeRaw]}
         components={{
           a: ({ href, children, ...props }) => (
@@ -123,7 +120,7 @@ function MessageMarkdown({ content }: { content: string }) {
         }}
       >
         {unwrapMarkdownFences(text) || '（空内容）'}
-      </ReactMarkdown>
+      </Markdown>
     </div>
   );
 }

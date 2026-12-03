@@ -1,7 +1,6 @@
 import { renderToStaticMarkup } from 'react-dom/server';
-import ReactMarkdown from 'react-markdown';
-import remarkBreaks from 'remark-breaks';
-import remarkGfm from 'remark-gfm';
+import { Markdown } from '@/components/markdown/Markdown';
+import markdownTableStyles from '@/components/markdown/markdownTable.css?inline';
 import { remarkLooseStrong } from '@/components/streaming/remarkLooseStrong';
 import { sanitizeFileBaseName, saveBlobAsFile } from '../sourceDownload';
 import { namespaceAskCitations } from './askAnswerText';
@@ -44,12 +43,8 @@ const transcriptStyles = `
   .bubble :is(ol, ul) { padding-inline-start: 1.5em; }
   a { color: var(--link); }
   blockquote { padding-inline-start: 12px; border-inline-start: 2px solid var(--line); color: var(--muted); }
-  pre, .chat-table, .ask-citation-table { overflow-x: auto; }
-  pre { padding: 12px; background: var(--page); border-radius: 8px; }
+  pre { padding: 12px; background: var(--page); border-radius: 8px; overflow-x: auto; }
   code { font-family: ui-monospace, monospace; font-size: .9em; }
-  table { border-collapse: collapse; font-size: .9em; }
-  th, td { border: 1px solid var(--line); padding: 6px 10px; text-align: start; }
-  th { background: var(--page); }
   details { padding-top: 8px; margin-top: 14px; border-top: 1px solid var(--line); color: var(--muted); font-size: .87em; }
   summary { cursor: pointer; width: fit-content; }
   details li + li { margin-top: .7em; }
@@ -79,7 +74,8 @@ export function formatAskChat(title: string, messages: AskMessage[], format: Ask
       <meta name="viewport" content="width=device-width, initial-scale=1" />
       <meta httpEquiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'" />
       <title>{`${pageTitle} · 聊天记录`}</title>
-      <style>{transcriptStyles}</style>
+      {/* Keep the bundled CSS literal in this raw-text element, including the `>` combinators. */}
+      <style dangerouslySetInnerHTML={{ __html: transcriptStyles + markdownTableStyles }} />
     </head>
     <body><main>
       <header><p>向我提问 · 聊天记录</p><h1>{pageTitle}</h1></header>
@@ -95,7 +91,7 @@ export function formatAskChat(title: string, messages: AskMessage[], format: Ask
 }
 
 function ExportAnswer({ content, prefix }: { content: string; prefix: string }) {
-  return <ReactMarkdown remarkPlugins={[remarkGfm, remarkBreaks, remarkLooseStrong]}
+  return <Markdown remarkPlugins={[remarkLooseStrong]}
     remarkRehypeOptions={{ clobberPrefix: prefix, footnoteLabel: '引用原文', footnoteBackLabel: '返回正文' }}
     components={{
       section: ({ children, node }) => node?.properties.dataFootnotes !== undefined
@@ -107,8 +103,7 @@ function ExportAnswer({ content, prefix }: { content: string; prefix: string }) 
       a: ({ href, id, node, children }) => <a href={href} id={id}
         aria-describedby={node?.properties.dataFootnoteRef !== undefined ? `${prefix}footnote-label` : undefined}>{children}</a>,
       img: ({ alt }) => alt ? <span>{alt}</span> : null,
-      table: ({ children }) => <div className="chat-table"><table>{children}</table></div>,
-    }}>{content}</ReactMarkdown>;
+    }}>{content}</Markdown>;
 }
 
 export function downloadAskChat(title: string, messages: AskMessage[], format: AskExportFormat) {

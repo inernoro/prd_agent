@@ -17,10 +17,8 @@ import {
 } from '@/services/real/submissions';
 import { MarketplaceWatermarkCard } from '@/components/config-management/MarketplaceWatermarkCard';
 import type { MarketplaceCardContext } from '@/components/config-management/ConfigManagementDialogBase';
-import ReactMarkdown from 'react-markdown';
+import { Markdown } from '@/components/markdown/Markdown';
 import { MapSectionLoader } from '@/components/ui/VideoLoader';
-import remarkGfm from 'remark-gfm';
-import remarkBreaks from 'remark-breaks';
 
 interface SubmissionDetailModalProps {
   submissionId: string | null;
@@ -312,9 +310,9 @@ export function SubmissionDetailModal({ submissionId, onClose, onLikeChanged }: 
                   {/* ── 正文 Tab（仅文学创作） ── */}
                   {rightTab === 'article' && isLiterary && (
                     <div className="text-sm leading-relaxed arena-markdown" style={{ color: 'var(--text-secondary, var(--text-secondary))' }}>
-                      <ReactMarkdown remarkPlugins={[remarkGfm, remarkBreaks]}>
+                      <Markdown>
                         {detail.articleContent || '暂无文章内容'}
-                      </ReactMarkdown>
+                      </Markdown>
                     </div>
                   )}
 

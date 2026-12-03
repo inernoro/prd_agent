@@ -1,7 +1,5 @@
 import { useCallback, useMemo, useRef, useState, memo, type ReactNode } from 'react';
-import ReactMarkdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
-import remarkBreaks from 'remark-breaks';
+import { Markdown } from '@/components/markdown/Markdown';
 import remarkMath from 'remark-math';
 import rehypeKatex from 'rehype-katex';
 import rehypeRaw from 'rehype-raw';
@@ -108,9 +106,9 @@ const docSanitizeSchema = {
 // 正文渲染的插件链是 SSOT：任何「正文里的某种写法能不能活到渲染」的断言都必须走这两个常量，
 // 测试里另抄一条链就会与真实渲染漂移（predicate-and-wiring-discipline.md 形状 3）。
 // 划词就地 diff 的 <ins>/<del> 标记正是靠 rehypeRaw + 这份 sanitize 白名单活下来的。
-export const DOC_REMARK_PLUGINS: React.ComponentProps<typeof ReactMarkdown>['remarkPlugins'] =
-  [remarkGfm, remarkBreaks, remarkMath];
-export const DOC_REHYPE_PLUGINS: React.ComponentProps<typeof ReactMarkdown>['rehypePlugins'] =
+export const DOC_REMARK_PLUGINS: React.ComponentProps<typeof Markdown>['remarkPlugins'] =
+  [remarkMath];
+export const DOC_REHYPE_PLUGINS: React.ComponentProps<typeof Markdown>['rehypePlugins'] =
   [rehypeRaw, [rehypeSanitize, docSanitizeSchema], rehypeKatex];
 
 /**
@@ -203,7 +201,7 @@ function MarkdownViewerBase({ content, compact = false }: {
   ctx.current.imageIndexBySrc = imageIndexBySrc;
   ctx.current.theme = theme;
 
-  const components = useMemo<React.ComponentProps<typeof ReactMarkdown>['components']>(() => {
+  const components = useMemo<React.ComponentProps<typeof Markdown>['components']>(() => {
       const mkHeading =
       (Tag: 'h1' | 'h2' | 'h3' | 'h4' | 'h5' | 'h6') => ({ children }: { children?: React.ReactNode }) => {
         // childrenToText 拿到的是渲染后纯文本（HTML 标签已成元素、实体已解码），
@@ -321,13 +319,6 @@ function MarkdownViewerBase({ content, compact = false }: {
                 {children}
               </blockquote>
             ),
-            table: ({ children }) => (
-              <div className="my-4 overflow-x-auto rounded-lg" style={{ border: '1px solid var(--border-subtle)' }}>
-                <table className="w-full text-[12px]">{children}</table>
-              </div>
-            ),
-            th: ({ children }) => <th className="px-3 py-2 text-left font-semibold bg-token-nested border-b border-b-token-subtle" style={{ color: 'var(--text-primary)' }}>{children}</th>,
-            td: ({ children }) => <td className="px-3 py-1.5 border-b border-b-token-subtle" style={{ color: 'var(--text-secondary)' }}>{children}</td>,
             code: ({ className, children, ...props }) => {
               const match = /language-(\w+)/.exec(className || '');
               const text = String(children ?? '').replace(/\n$/, '');
@@ -414,13 +405,13 @@ function MarkdownViewerBase({ content, compact = false }: {
         WebkitUserSelect: 'text',
       }}
     >
-      <ReactMarkdown
+      <Markdown
         remarkPlugins={DOC_REMARK_PLUGINS}
         rehypePlugins={DOC_REHYPE_PLUGINS}
         components={components}
       >
         {body}
-      </ReactMarkdown>
+      </Markdown>
       {lightboxIdx !== null && imageList.length > 0 && (
         <ImageLightbox
           images={imageList.map((i) => i.src)}

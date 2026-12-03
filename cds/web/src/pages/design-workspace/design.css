@@ -382,6 +382,7 @@
 .dw-token-gap i { height: 5px; background: var(--dw-accent); border-radius: 2px; }
 .dw-token-radii > span { display: grid; gap: 4px; }
 .dw-token-radii i { border: 1px solid var(--dw-line); height: 22px; width: 34px; background: var(--dw-sunken); }
+.dw-notes { --markdown-table-border: var(--dw-line); --markdown-table-header: var(--dw-sunken); }
 .dw-notes-table { overflow-x: auto; }
 .dw-notes-table table { width: 100%; min-width: 420px; text-align: left; border-collapse: collapse; }
 .dw-notes-table th, .dw-notes-table td { padding: 7px 9px; border-bottom: 1px solid var(--dw-line); vertical-align: top; }
