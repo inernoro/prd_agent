@@ -75,6 +75,8 @@ export type DesignShipping = {
   pullRequest?: number;
   /** 这一版最近一轮验收：还没考 / 还没通过 / 通过。 */
   acceptance: 'none' | 'failed' | 'passed';
+  /** 没查到不等于没合并。已经上线的一定算已合并。 */
+  mergeState: 'merged' | 'open' | 'unknown';
   merged?: { at: string };
   /** 主站现在是这份稿件的哪一版、什么时候上线；查不到主站时没有这个字段，不能当成没上线。 */
   live?: { done: boolean; version?: number; at?: string };

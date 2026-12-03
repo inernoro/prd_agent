@@ -61,6 +61,7 @@ import { createReportsRouter, createPublicReportShareRouter } from './routes/rep
 import { createCodeReviewsRouter } from './routes/code-reviews.js';
 import { createEngineeringPlanningRouter, normalizedPlanningPath } from './routes/engineering-planning.js';
 import { designProjectKeyAuthor, resolveEngineeringPlanningAccess } from './services/engineering-planning-access.js';
+import { createPullRequestMerges } from './services/pull-request-merges.js';
 import { createCommitContainment } from './services/commit-containment.js';
 import { createAgentActivityMiddleware } from './middleware/agent-activity.js';
 import { MemoryAgentActivityStore, type AgentActivityStore } from './services/agent-activity-store.js';
@@ -6072,13 +6073,16 @@ export function createServer(deps: ServerDeps): express.Express {
     return image ? image.replace('/cds-dist:', '/cds-design-cover:') : undefined;
   };
   const siteContains = createCommitContainment(deps.shell, deps.config.repoRoot);
+  const pullRequestMerges = createPullRequestMerges({ recorded: (projectId, numbers) => planning.mergedPullRequests(projectId, numbers),
+    read: releaseMergeBackReader(deps.stateService, githubAppClient, undefined, deps.serverEventLogStore) });
   designWorkspace = new DesignWorkspaceService(designStore, {
     activity: agentActivity,
     shipping: async (projectId, numbers, installed) => {
-      const pullRequests = new Map<number, { mergedAt: string; included?: boolean }>();
-      for (const row of await planning.mergedPullRequests(projectId, numbers)) {
+      const pullRequests = new Map<number, { state: 'open' } | { state: 'merged'; mergedAt: string; included?: boolean }>();
+      for (const [number, row] of await pullRequestMerges(projectId, numbers)) {
+        if (row.state === 'open') { pullRequests.set(number, row); continue; }
         const included = installed && row.commit ? await siteContains(row.commit, installed.commit, row.mergedAt) : undefined;
-        pullRequests.set(row.number, { mergedAt: row.mergedAt, ...(included === undefined ? {} : { included }) });
+        pullRequests.set(number, { state: 'merged', mergedAt: row.mergedAt, ...(included === undefined ? {} : { included }) });
       }
       const update = installed && deps.stateService.getSelfUpdateHistory(20)
         .find(row => row.status === 'success' && row.toSha && installed.commit.startsWith(row.toSha.toLowerCase()));

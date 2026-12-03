@@ -53,14 +53,19 @@ describe('稿件页头：现在谁在做', () => {
   });
 
   it('合并了不等于上线；查不到主站不写成没上线', () => {
-    const base: DesignShipping = { version: 2, pullRequest: 7, acceptance: 'passed', merged: { at: '2026-12-03T07:31:00Z' } };
+    const base: DesignShipping = { version: 2, pullRequest: 7, acceptance: 'passed', mergeState: 'merged', merged: { at: '2026-12-03T07:31:00Z' } };
     const step = (shipping: DesignShipping, key: string) => draw(view({}), { shipping }).match(new RegExp(`<li data-ship="${key}"[^>]*>.*?</li>`))![0];
     expect(step({ ...base, live: { done: false, version: 1 } }, 'merge')).toContain('data-done="true"');
     expect(step({ ...base, live: { done: false, version: 1 } }, 'live')).toContain('主站是 V1');
     expect(step({ ...base, live: { done: false, version: 1 } }, 'live')).not.toContain('data-done');
     expect(text(draw(view({}), { shipping: { ...base, live: { done: false, version: 1 } } }))).toContain('没上线');
-    expect(text(draw(view({}), { shipping: base }))).toContain('没查到主站');
-    expect(text(draw(view({}), { shipping: base }))).not.toContain('没上线');
+    expect(text(draw(view({}), { shipping: base }))).toContain('上线没查到');
+    expect(text(draw(view({}), { shipping: base }))).toContain('查不到主站现在是哪一版，不代表没上线。');
+    expect(step({ ...base, live: { done: false } }, 'live')).toContain('主站还没有');
+    const unknown = step({ version: 2, pullRequest: 7, acceptance: 'passed', mergeState: 'unknown' }, 'merge');
+    expect(unknown).toContain('没查到');
+    expect(unknown).not.toContain('还没合并');
+    expect(draw(view({}), { shipping: base })).not.toContain('>没上线<');
     expect(step({ ...base, live: { done: true, version: 2, at: '2026-12-03T08:00:00Z' } }, 'live')).toContain('12/3 16:00');
   });
 

@@ -518,9 +518,9 @@ export class DesignWorkspaceService {
       Promise<{ id: string; pending: boolean }>;
     publicBaseUrl?: string;
     activity?: Pick<AgentActivityStore, 'latest' | 'forDesign'>;
-    /** 这些 PR 合并了没有、主站部署的提交包含它们没有。included 为空表示查不到，不是没上线。 */
+    /** 这些 PR 合并了没有、主站部署的提交包含它们没有。没返回的 PR、为空的 included 都表示查不到。 */
     shipping?: (projectId: string, pullRequests: number[], installed?: Preview) => Promise<{
-      installedAt?: string; pullRequests: Map<number, { mergedAt: string; included?: boolean }> }>;
+      installedAt?: string; pullRequests: Map<number, { state: 'open' } | { state: 'merged'; mergedAt: string; included?: boolean }> }>;
     now?: () => Date;
   } = {}) {}
 
@@ -1680,22 +1680,24 @@ export class DesignWorkspaceService {
     for (const run of entry.runs) if (run.pullRequest) byVersion.set(run.version, run.pullRequest);
     const numbers = [...new Set([...byVersion.values(), ...(entry.pullRequest ? [entry.pullRequest] : [])])];
     const facts = numbers.length || installed ? await this.deps.shipping?.(projectId, numbers, installed).catch(() => undefined) : undefined;
-    const merged = (number?: number) => number === undefined ? undefined : facts?.pullRequests.get(number);
+    const fact = (number?: number) => number === undefined ? undefined : facts?.pullRequests.get(number);
+    const merged = (number?: number) => { const row = fact(number); return row?.state === 'merged' ? row : undefined; };
     // 关联的 PR 已经随旧版合并，而这一版还没考过，那它不是这一版的 PR。
     const stale = entry.pullRequest !== undefined && [...byVersion].some(([row, number]) => row !== version && number === entry.pullRequest) && Boolean(merged(entry.pullRequest));
     const pullRequest = version === undefined ? undefined : byVersion.get(version) ?? (stale ? undefined : entry.pullRequest);
     const run = version === undefined ? undefined : entry.runs.filter(row => row.version === version).at(-1);
     const mergedAt = merged(pullRequest)?.mergedAt;
     if (version !== undefined && pullRequest !== undefined) byVersion.set(version, pullRequest);
-    const landed = [...byVersion].map(([row, number]) => ({ version: row, included: merged(number)?.included, merged: Boolean(merged(number)) }));
+    const landed = [...byVersion].map(([row, number]) => ({ version: row, included: fact(number)?.state === 'open' ? false : merged(number)?.included }));
     const onSite = [...landed.filter(row => row.included).map(row => row.version),
       ...entry.runs.filter(row => row.target === 'installed' && row.commit === installed?.commit && row.signed).map(row => row.version)];
     const current = onSite.length ? Math.max(...onSite) : undefined;
     const done = version !== undefined && current !== undefined && current >= version;
-    // 主站查不到，或这一版合并了却比不出包含关系：不下结论。
-    const known = Boolean(installed && facts) && (done || !landed.some(row => row.version === version && row.merged && row.included === undefined));
+    // 主站查不到，或者还有更新的版本比不出在不在主站上：不下结论。
+    const known = Boolean(installed && facts) && (done || !landed.some(row => row.version > (current ?? 0) && row.included === undefined));
     return { ...(version === undefined ? {} : { version }), ...(pullRequest === undefined ? {} : { pullRequest }),
       acceptance: !run ? 'none' : run.verdict === 'passed' || run.signed ? 'passed' : 'failed',
+      mergeState: mergedAt || done ? 'merged' : pullRequest === undefined || fact(pullRequest)?.state === 'open' ? 'open' : 'unknown',
       ...(mergedAt ? { merged: { at: mergedAt } } : {}),
       ...(known ? { live: { done, ...(current === undefined ? {} : { version: current }), ...(facts?.installedAt ? { at: facts.installedAt } : {}) } } : {}) };
   }

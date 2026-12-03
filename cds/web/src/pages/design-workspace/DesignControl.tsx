@@ -32,8 +32,8 @@ function shipSteps(ship: DesignShipping) {
     { key: 'pick', name: '定版本', done: ship.version !== undefined, note: ship.version === undefined ? '还没定' : `实施 V${ship.version}` },
     { key: 'code', name: '写代码', done: ship.pullRequest !== undefined, note: ship.pullRequest === undefined ? '还没开始' : `PR #${ship.pullRequest}` },
     { key: 'check', name: '验收', done: ship.acceptance === 'passed', note: { none: '还没考', failed: '还没通过', passed: '通过' }[ship.acceptance] },
-    { key: 'merge', name: '合并', done: Boolean(ship.merged || live?.done), note: ship.merged ? at(ship.merged.at) : live?.done ? '已合并' : '还没合并' },
-    { key: 'live', name: '上线', done: Boolean(live?.done), note: !live ? '没查到' : live.done ? live.at ? at(live.at) : '已上线' : live.version ? `主站是 V${live.version}` : '还没上线' },
+    { key: 'merge', name: '合并', done: ship.mergeState === 'merged', note: ship.merged ? at(ship.merged.at) : { merged: '已合并', open: '还没合并', unknown: '没查到' }[ship.mergeState] },
+    { key: 'live', name: '上线', done: Boolean(live?.done), note: !live ? '没查到' : live.done ? live.at ? at(live.at) : '已上线' : live.version ? `主站是 V${live.version}` : '主站还没有' },
   ];
   const current = steps.findIndex(step => !step.done);
   return steps.map((step, index) => ({ ...step, now: index === current }));
@@ -94,7 +94,7 @@ export function DesignControlBar({ entry, actorId, canWrite, steward, busy, comm
   const send = (type: string, fields: Record<string, unknown> = {}) => command(type, { designId: entry.id, ...(control ? { controlId: control.id } : {}), ...fields });
   const canReclaim = Boolean(control && !mine && canWrite && (steward || control.from.id === actorId));
   const steps = ship && shipSteps(ship);
-  const online = !ship?.live ? '没查到主站' : ship.live.done ? '已上线' : '没上线';
+  const online = !ship?.live ? '上线没查到' : ship.live.done ? '已上线' : '没上线';
 
   const you = !control ? '现在不用你做什么。' : mine ? state === 'waiting' ? '等你：点「收到，开始做」。' : '在你手上：做完点「做完了，交出去」。'
     : late && canReclaim ? state === 'waiting' ? `${name}一直没收到，你可以收回来换人。` : `${name}可能停了，你可以收回来换人。` : '现在不用你做什么。';
@@ -154,7 +154,8 @@ export function DesignControlBar({ entry, actorId, canWrite, steward, busy, comm
           <button type="button" className="ep-button" onClick={() => setForm(undefined)}>取消</button></div>
       </form>}
       {steps && <section><h4>到哪一步了</h4><ol className="dw-ctl-ship">{steps.map(step => <li key={step.key} data-ship={step.key} data-done={step.done || undefined} data-now={step.now || undefined}>
-        <i aria-hidden /><b>{step.name}</b><small>{step.note}</small></li>)}</ol></section>}
+        <i aria-hidden /><b>{step.name}</b><small>{step.note}</small></li>)}</ol>
+        {!ship?.live && <p className="dw-ctl-unknown">查不到主站现在是哪一版，不代表没上线。</p>}</section>}
       {moves.length > 0 && <section><h4>{control ? `${mine ? '你' : name}最近做过` : '最近做过'}</h4><ol className="dw-ctl-moves">{moves.map(row => <li key={row.at + row.text}>
         <time dateTime={row.at}>{at(row.at)}</time><em data-write={row.write || undefined}>{row.write ? '写' : '看'}</em><span>{row.ok ? '' : '没成功：'}{row.text}{row.times > 1 ? ` ${row.times} 次` : ''}</span></li>)}</ol></section>}
       {handed.length > 0 && <section><h4>前面怎么交的</h4><ol className="dw-ctl-log">{handed.map(row => <li key={row.at + row.kind}>

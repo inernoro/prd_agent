@@ -32,3 +32,4 @@
 /* 窄屏先保证「谁、什么状态」看得全，上线情况在面板里看 */
 @media (max-width: 760px) { .dw-ctl[data-late] .dw-ctl-live { display: none; } }
 @media (max-width: 360px) { .dw-ctl[data-late] .dw-ctl-line > small, .dw-ctl .dw-ctl-live { display: none; } }
+.dw-ctl-unknown { margin: 8px 0 0; font-size: 12.5px; color: var(--dw-muted); }

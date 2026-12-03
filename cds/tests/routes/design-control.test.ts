@@ -39,7 +39,7 @@ class MemoryRevisions implements ProjectRevisionStore<DesignWorkspaceCommit> {
 
 describe('稿件控制权', () => {
   let revisions: MemoryRevisions, server: Server, api: string, design: string, now: number, activity: MemoryAgentActivityStore;
-  let site: { installed?: { commit: string; url: string }; merged: Map<number, { mergedAt: string; included?: boolean }> };
+  let site: { installed?: { commit: string; url: string }; merged: Map<number, { state: 'open' } | { state: 'merged'; mergedAt: string; included?: boolean }> };
 
   beforeEach(async () => {
     revisions = new MemoryRevisions();
@@ -231,16 +231,19 @@ describe('稿件控制权', () => {
     const command = async (payload: object) => reply(await fetch(`${api}/${projectId}/design/commands`, { method: 'POST',
       headers: { 'Content-Type': 'application/json', 'x-fixture-user': 'owner' }, body: JSON.stringify({ requestId: randomUUID(), designId: design, ...payload }) }));
     const shipping = async () => (await get('owner', `?designId=${design}`)).body.designs[0].shipping;
-    expect(await shipping()).toEqual({ acceptance: 'none', live: { done: false, at: '2026-12-01T00:00:00.000Z' } });
+    expect(await shipping()).toEqual({ acceptance: 'none', mergeState: 'open', live: { done: false, at: '2026-12-01T00:00:00.000Z' } });
     const frozen = await command({ type: 'design.freeze', version: 2, reason: '定这一版' });
     expect(frozen.status, frozen.body.message).toBe(201);
     expect((await command({ type: 'design.link', pullRequest: 7 })).status).toBe(201);
-    expect(await shipping()).toEqual({ version: 2, pullRequest: 7, acceptance: 'none', live: { done: false, at: '2026-12-01T00:00:00.000Z' } });
-    site.merged.set(7, { mergedAt: '2026-12-02T00:00:00.000Z', included: false });
+    // 没收到合并通知、GitHub 也没查到：合并和上线都不下结论。
+    expect(await shipping()).toEqual({ version: 2, pullRequest: 7, acceptance: 'none', mergeState: 'unknown' });
+    site.merged.set(7, { state: 'open' });
+    expect(await shipping()).toEqual({ version: 2, pullRequest: 7, acceptance: 'none', mergeState: 'open', live: { done: false, at: '2026-12-01T00:00:00.000Z' } });
+    site.merged.set(7, { state: 'merged', mergedAt: '2026-12-02T00:00:00.000Z', included: false });
     expect(await shipping()).toMatchObject({ merged: { at: '2026-12-02T00:00:00.000Z' }, live: { done: false } });
-    site.merged.set(7, { mergedAt: '2026-12-02T00:00:00.000Z' });
+    site.merged.set(7, { state: 'merged', mergedAt: '2026-12-02T00:00:00.000Z' });
     expect(await shipping()).not.toHaveProperty('live');
-    site.merged.set(7, { mergedAt: '2026-12-02T00:00:00.000Z', included: true });
+    site.merged.set(7, { state: 'merged', mergedAt: '2026-12-02T00:00:00.000Z', included: true });
     expect((await shipping()).live).toEqual({ done: true, version: 2, at: '2026-12-01T00:00:00.000Z' });
     site.installed = undefined;
     expect(await shipping()).not.toHaveProperty('live');
