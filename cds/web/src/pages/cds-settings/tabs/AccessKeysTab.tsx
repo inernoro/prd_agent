@@ -595,9 +595,8 @@ function KeyActivity({ projectId, keyId }: { projectId: string; keyId: string })
             {state.rows.map((row) => (
               <li key={row.id} className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 py-1">
                 <time dateTime={row.at} title={formatKeyDateTime(row.at)} className="w-24 shrink-0 text-xs text-muted-foreground">{relativeTime(row.at)}</time>
-                <span className={row.kind === 'read' ? 'text-muted-foreground' : ''}>{row.text}{row.count > 1 ? `（${row.count} 次）` : ''}</span>
+                <span className={row.kind === 'read' ? 'text-muted-foreground' : ''}>{row.ok ? '' : '没成功：'}{row.text}{row.count > 1 ? `（${row.count} 次）` : ''}</span>
                 {row.object ? <span className="break-all font-mono text-xs text-muted-foreground">{row.object}</span> : null}
-                {row.ok ? null : <span className="text-xs font-medium text-destructive">没有成功</span>}
               </li>
             ))}
           </ul>

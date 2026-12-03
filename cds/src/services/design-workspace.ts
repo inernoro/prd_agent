@@ -1716,7 +1716,8 @@ export class DesignWorkspaceService {
       items: entries.filter(entry => id !== undefined || state.controls.has(entry.id)).map(entry => ({
         designId: entry.id, title: entry.versions.at(-1)!.title, version: entry.versions.at(-1)!.version,
         mine: state.controls.get(entry.id)?.current?.holder.id === actor.id, ...this.controlOf(state, entry.id, activity) })),
-      ...(id === undefined ? {} : { shipping: await this.shippingOf(projectId, entries[0], await this.deps.resolveInstalled?.(projectId).catch(() => undefined)) }),
+      ...(id === undefined ? {} : { activity: await this.designActivity(projectId, id),
+        shipping: await this.shippingOf(projectId, entries[0], await this.deps.resolveInstalled?.(projectId).catch(() => undefined)) }),
       agents: [...activity?.values() ?? []].map(({ last, activeAt }) => ({ actor: last.actor, activeAt,
         last: { at: last.at, kind: last.kind, text: last.text, object: last.object, ok: last.ok } }))
         .sort((a, b) => b.last.at.localeCompare(a.last.at)) };
