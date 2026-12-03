@@ -9,7 +9,7 @@ pnpm tsc          # Type check only
 pnpm test         # vitest
 ```
 
-## 已注册共享组件
+## 已注册共享组件（页面设计只有一套标准：先读 [`.design/map-admin/`](../.design/map-admin/rules.md) 和 `map-design` 技能）
 
 | 组件 | 路径 | 数据源 |
 |------|------|--------|

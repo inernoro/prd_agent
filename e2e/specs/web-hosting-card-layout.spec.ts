@@ -677,7 +677,8 @@ for (const width of [390, 1440]) {
         await expect(unlinkedCard.locator('.related-trigger')).toHaveCount(0);
         const portrait = page.locator('[data-hosted-site-id="layout-1"] [data-site-card-thumbnail]');
         await expect(portrait).toHaveAttribute('data-card-aspect', 'portrait');
-        expect(await portrait.evaluate(el => el.getBoundingClientRect().height)).toBe(({ small: 92, medium: 140, large: 190 })[size]);
+        // 缩略图固定 16:10，高度跟着列宽走；竖版封面在同一高度里完整显示
+        expect(await portrait.evaluate(el => { const box = el.getBoundingClientRect(); return box.width / box.height; })).toBeCloseTo(1.6, 1);
         const posterBounds = await portrait.locator('img').boundingBox();
         expect(posterBounds!.width / posterBounds!.height).toBeCloseTo(9 / 16, 2);
         const metrics = await cards.evaluateAll(elements => elements.map(card => {

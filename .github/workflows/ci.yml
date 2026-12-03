@@ -85,6 +85,10 @@ jobs:
               # 周报底稿。不登记的话，「只写一份周报、标签写错一个字」的 PR 会整个跳过这道闸——
               # 而那正是它要防的场景（形状 7：守卫自己没接上线）。
               - 'doc/report.*.md'
+              # 设计标准守卫（designFramework.test.ts）读这三处，只改标准或规则时也要跑。
+              - '.design/map-admin/**'
+              - '.claude/skills/map-design/**'
+              - '.claude/rules/admin-surface-hierarchy.md'
               - 'e2e/**'
               - 'scripts/ci/normalize-ubuntu-apt-sources.py'
               - '.github/workflows/ci.yml'

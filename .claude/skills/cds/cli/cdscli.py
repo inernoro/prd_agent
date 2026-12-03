@@ -44,6 +44,7 @@ import pathlib
 import re
 import secrets
 import shlex
+import shutil
 import socket
 import subprocess
 import sys
@@ -57,7 +58,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any, Optional
 
-VERSION = "0.26.38"  # ← bundled cli 变更时 bump；服务端自动读这一行
+VERSION = "0.26.39"  # ← bundled cli 变更时 bump；服务端自动读这一行
 
 CDS_SKILLS = ("cds", "cds-design", "cds-build", "cds-project-scan", "cds-deploy-pipeline", "cds-release", "preview-url")
 
@@ -4526,6 +4527,20 @@ def _design_framework_checks(markdown: str) -> list[dict]:
     return list(rows.values())
 
 
+def _design_starter(directory: Path, declared: Any) -> Path | None:
+    """The framework's starter pages, read only from inside the repository that holds the new draft."""
+    if not isinstance(declared, str) or not declared.strip():
+        return None
+    try:
+        top = subprocess.run(["git", "-C", str(directory), "rev-parse", "--show-toplevel"],
+                             capture_output=True, text=True, encoding="utf-8", check=True).stdout.strip()
+    except (OSError, subprocess.CalledProcessError):
+        return None
+    root = Path(top).resolve()
+    starter = (root / declared).resolve()
+    return starter if root in starter.parents and starter.is_dir() else None
+
+
 def _download_design_delivery(project: str, delivery: dict, out: Path, identity_headers: dict) -> list[dict[str, Any]]:
     """Save every file of one published version, verified against the fixed delivery index."""
     rows = delivery.get("files") or []
@@ -5159,7 +5174,10 @@ def cmd_design_workspace(args: argparse.Namespace) -> None:
             )
             (directory / prototype_entry).write_text(template.replace("{{title}}", html.escape(args.title)), encoding="utf-8", newline="\n")
         else:
-            screen.update(route="#/", entryReadySelector=".cds-main")
+            # 框架用 tokens.build 说明自己的正式前端：目录、外壳、就绪标志和起步模板。没写时按 CDS 前端处理。
+            build = (material.get("tokens") or {}).get("build")
+            build = build if isinstance(build, dict) else {}
+            screen.update(route="#/", entryReadySelector=build.get("readySelector") or ".cds-main")
             # 框架规则成为验收项，用 ruleId 保留每条规则的来源。
             acceptance = []
             for index, rule in enumerate(rules, start=1):
@@ -5200,16 +5218,21 @@ def cmd_design_workspace(args: argparse.Namespace) -> None:
                                           capture_output=True, text=True, check=True).stdout.strip()
             except (OSError, subprocess.CalledProcessError):
                 baseline = ""
+            frontend = {key: build[key] for key in ("web", "shared", "shellFile", "lazyPlaceholders", "omitAssets") if key in build
+                        } if build.get("web") else {"web": "cds/web", "shared": "cds/src/shared"}
             documents = {"versions.json": {"versions": []}, "changes/index.json": {"to": 1, "from": []},
-                         "prototype.json": {"web": "cds/web", "baseline": baseline, "entry": "src/main.tsx",
-                                            "shared": "cds/src/shared", "overrides": {}, "added": {},
-                                            "skipPreloads": [], "title": args.title}}
-            (directory / "src" / "main.tsx").write_text(
-                "/* 在正式 AppShell 中挂载要演示的页面，用演示数据提供请求响应。\n"
-                " * 改动的正式文件复制到 src/overrides，在 prototype.json 注册副本和新增文件。\n"
-                " * node <技能根>/cds/scripts/design/prototype-build.mjs --dir <本目录> --checkout <正式仓库检出>\n"
-                " * 门禁 G-10 核对构建指纹、正式壳体（.cds-main）和每条框架规则的自检。 */\n",
-                encoding="utf-8", newline="\n")
+                         "prototype.json": {**frontend, "baseline": baseline, "entry": "src/main.tsx",
+                                            "overrides": {}, "added": {}, "skipPreloads": [], "title": args.title}}
+            starter = _design_starter(directory, build.get("starter"))
+            if starter:
+                shutil.copytree(starter, directory / "src", dirs_exist_ok=True)
+            else:
+                (directory / "src" / "main.tsx").write_text(
+                    "/* 在正式 AppShell 中挂载要演示的页面，用演示数据提供请求响应。\n"
+                    " * 改动的正式文件复制到 src/overrides，在 prototype.json 注册副本和新增文件。\n"
+                    " * node <技能根>/cds/scripts/design/prototype-build.mjs --dir <本目录> --checkout <正式仓库检出>\n"
+                    " * 门禁 G-10 核对构建指纹、正式壳体和每条框架规则的自检。 */\n",
+                    encoding="utf-8", newline="\n")
 
         scaffold_manifest.update(screens=[screen], acceptance=acceptance)
         checks = {"total": len(entries), "passed": 0, "items": entries}
@@ -11931,7 +11954,6 @@ def cmd_update(args: argparse.Namespace) -> None:
     不动：项目凭据 / shell profile / 系统环境变量
     """
     import tempfile
-    import shutil
     import tarfile
     import io as _io
 
