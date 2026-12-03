@@ -224,7 +224,7 @@ jobs:
       cancel-in-progress: false
     environment:
       name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+      url: ${{ steps.deployment.outputs.page_url || steps.deployment-2.outputs.page_url || steps.deployment-3.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
       - name: Check current main before Pages writes
@@ -288,9 +288,32 @@ jobs:
         if: steps.main-head.outputs.publish == 'true'
         with:
           path: site
+      # 刚上传的产物要过几秒到几十秒，才会出现在 deploy-pages 查的列表里；它查不到就直接失败，
+      # 自己不重试（actions/deploy-pages#451）。公开接口和它查的不是同一份列表，先轮询公开接口没有用，
+      # 所以等一会儿再发布。三次都失败才算失败，不会把真正的发布故障盖过去。
       - name: Deploy to GitHub Pages
         if: steps.main-head.outputs.publish == 'true'
         id: deployment
+        continue-on-error: true
+        uses: actions/deploy-pages@v4
+      - name: Wait before the second Pages attempt
+        if: steps.main-head.outputs.publish == 'true' && steps.deployment.outcome == 'failure'
+        run: |
+          echo "::warning::Pages 第 1 次发布失败，30 秒后重试。原因见上一步日志。"
+          sleep 30
+      - name: Deploy to GitHub Pages (second attempt)
+        if: steps.main-head.outputs.publish == 'true' && steps.deployment.outcome == 'failure'
+        id: deployment-2
+        continue-on-error: true
+        uses: actions/deploy-pages@v4
+      - name: Wait before the last Pages attempt
+        if: steps.main-head.outputs.publish == 'true' && steps.deployment-2.outcome == 'failure'
+        run: |
+          echo "::warning::Pages 第 2 次发布失败，90 秒后最后重试一次。原因见上一步日志。"
+          sleep 90
+      - name: Deploy to GitHub Pages (last attempt)
+        if: steps.main-head.outputs.publish == 'true' && steps.deployment-2.outcome == 'failure'
+        id: deployment-3
         uses: actions/deploy-pages@v4
       - name: Preserve safe third-party response audit
         if: always()
