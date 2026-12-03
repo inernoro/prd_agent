@@ -33,6 +33,7 @@ import { readStatusLocation } from '@/lib/statusHome';
 import { MonitorViewNav } from './MonitorViewNav';
 import '@/pages/status/monitor-frame.css';
 import { canReadApproval } from '@/hooks/approvalPolling';
+import { readProjectActionsContour, rememberProjectActionsContour } from '@/lib/projectActionsContour';
 import { registerPasskey, signInWithPasskey } from '@/lib/passkeys';
 
 /*
@@ -152,8 +153,10 @@ export function useCanManageConsole(): boolean {
   return canManageSystemSettings(useContext(ConsoleAuthContext).status);
 }
 
+/** Until authentication resolves, keep the contour this browser last confirmed so the placeholders do not jump. */
 export function useCanShowProjectActions(): boolean {
-  return canShowProjectActions(useContext(ConsoleAuthContext).status);
+  const { status, pending } = useContext(ConsoleAuthContext);
+  return pending && !status ? readProjectActionsContour() : canShowProjectActions(status);
 }
 
 /** Never mount owner pages (and their effects) for members or unresolved authentication. */
@@ -450,7 +453,12 @@ function ShellChrome({ active, children }: { active: AppNavKey; children: ReactN
       signal: ctrl.signal,
     })
       .then((res) => res.ok ? res.json() as Promise<ShellAuthStatus> : null)
-      .then((data) => { if (!cancelled) { setAuthStatus(data); setAuthPending(false); } })
+      .then((data) => {
+        if (cancelled) return;
+        if (data?.user || data?.enabled === false) rememberProjectActionsContour(canShowProjectActions(data));
+        setAuthStatus(data);
+        setAuthPending(false);
+      })
       .catch(() => {
         if (cancelled) return;
         setAuthStatus(null);
