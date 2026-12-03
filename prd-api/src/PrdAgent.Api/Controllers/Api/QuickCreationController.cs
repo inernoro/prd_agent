@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using Markdig.Syntax;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Caching.Memory;
 using MongoDB.Driver;
@@ -40,6 +41,7 @@ public sealed partial class DesignArtifactsController
         await _db.UserPreferences.Find(row => row.UserId == userId).Project(row => row.QuickCreationVideoAspect)
             .FirstOrDefaultAsync(ct) == QuickCreationAspect.Portrait ? QuickCreationAspect.Portrait : QuickCreationAspect.Landscape;
 
+    private const string PastedManuscriptTitle = "粘贴的正文";
     private const string QuickCreationSampleName = "需求评审的三个习惯.md";
     private const string QuickCreationSample = """
         刚加入团队的同学，第一次参加需求评审时常常不知道该看什么。这份说明只讲三个习惯，养成之后，评审会快很多。
@@ -166,8 +168,16 @@ public sealed partial class DesignArtifactsController
         var content = request.Text ?? string.Empty;
         var error = GetQuickCreationTextError(content);
         if (error != null) return QuickCreationError(error);
-        return await SaveQuickCreationAttachmentAsync(TrimOptional(request.Name, 160) ?? "粘贴的正文.md",
-            "text/markdown", "doc", content, null, Encoding.UTF8.GetBytes(content), storage, ct);
+        var name = TrimOptional(request.Name, 160);
+        if (name == null || IsPastedManuscriptTitle(Path.GetFileNameWithoutExtension(name)))
+        {
+            var title = ReadPastedManuscriptTitle(content);
+            // The attachment filename also participates in safe workspace paths.
+            var safeName = title == null ? null : string.Concat(title.Select(c =>
+                char.IsControl(c) || "<>:\"/\\|?*".Contains(c) ? ' ' : c)).Trim(' ', '.');
+            name = (string.IsNullOrWhiteSpace(safeName) ? PastedManuscriptTitle : safeName) + ".md";
+        }
+        return await SaveQuickCreationAttachmentAsync(name, "text/markdown", "doc", content, null, Encoding.UTF8.GetBytes(content), storage, ct);
     }
 
     [HttpPost("/api/quick-creation/attachments/knowledge")]
@@ -445,7 +455,8 @@ public sealed partial class DesignArtifactsController
         {
             ArtifactType = film ? DesignArtifactTypes.CodeFilm : DesignArtifactTypes.WebPage,
             Instruction = instruction,
-            Title = brief?.SourceTitle ?? brief?.Title ?? source?.Title ?? request.Title ?? Path.GetFileNameWithoutExtension(byId[sourceIds[0]].FileName),
+            Title = ResolveQuickCreationTitle(byId[sourceIds[0]], film ? $"快速创作视频 · {template.Name}" : $"快速创作网页 · {template.Name}",
+                brief?.SourceTitle, brief?.Title, source?.Title, request.Title),
             AttachmentIds = sourceIds,
             DestinationTeamId = film ? null : request.DestinationTeamId,
         }, input, images, film ? null : QuickCreationCatalog.FreezeWebDirection(template));
@@ -724,32 +735,49 @@ public sealed partial class DesignArtifactsController
     }
 
     [HttpPost("/api/quick-creation/runs/{runId}/trial/narration")]
-    public async Task<IActionResult> ReplaceQuickCreationTrialNarration(string runId, [FromBody] QuickCreationVoiceRequest request,
-        [FromServices] IDesignArtifactWorkspaceBroker broker, [FromServices] QuickCreationNarrationService narration, CancellationToken ct)
+    public Task<IActionResult> ReplaceQuickCreationTrialNarration(string runId, [FromBody] QuickCreationVoiceRequest request,
+        [FromServices] IDesignArtifactWorkspaceBroker broker, [FromServices] QuickCreationNarrationService narration, CancellationToken ct) =>
+        ReplaceQuickCreationNarrationAsync(runId, request, broker, narration, trial: true, ct);
+
+    [HttpPost("/api/quick-creation/runs/{runId}/narration")]
+    public Task<IActionResult> ReplaceQuickCreationCompletedNarration(string runId, [FromBody] QuickCreationVoiceRequest request,
+        [FromServices] IDesignArtifactWorkspaceBroker broker, [FromServices] QuickCreationNarrationService narration, CancellationToken ct) =>
+        ReplaceQuickCreationNarrationAsync(runId, request, broker, narration, trial: false, ct);
+
+    private async Task<IActionResult> ReplaceQuickCreationNarrationAsync(string runId, QuickCreationVoiceRequest request,
+        IDesignArtifactWorkspaceBroker broker, QuickCreationNarrationService narration, bool trial, CancellationToken ct)
     {
         if (!QuickCreationEnabled()) return NotFound();
         var owner = await FindOwnedQuickRunAsync(runId, ct);
-        if (owner?.QuickCreation is not { BrowserFilm: true, Trial: true } || owner.Status != RunStatuses.Done) return NotFound();
-        await using var lease = await VideoAssetMutationLease.AcquireAsync(_db, "quick-creation-trial:" + runId, ct);
+        if (owner?.QuickCreation is not { BrowserFilm: true } input || input.Trial != trial || owner.Status != RunStatuses.Done) return NotFound();
+        await using var lease = await VideoAssetMutationLease.AcquireAsync(_db, (trial ? "quick-creation-trial:" : "code-film:") + runId, ct);
         var run = await FindOwnedQuickRunAsync(runId, ct);
-        if (run?.QuickCreation is not { BrowserFilm: true, Trial: true } || run.Status != RunStatuses.Done) return NotFound();
-        var started = await _db.DesignArtifactRuns.Find(QuickCreationScope() & Builders<DesignArtifactRun>.Filter.Where(row =>
-            row.UserId == run.UserId && row.ResumeFilmFromRunId == run.Id && row.QuickCreation != null && !row.QuickCreation.Trial)).AnyAsync(ct);
-        if (started) return Conflict(ApiResponse<object>.Fail("TRIAL_ALREADY_APPROVED", "这条试看已经续做，原试看仍可播放。"));
+        if (run?.QuickCreation is not { BrowserFilm: true } currentInput || currentInput.Trial != trial || run.Status != RunStatuses.Done) return NotFound();
+        if (trial)
+        {
+            var started = await _db.DesignArtifactRuns.Find(QuickCreationScope() & Builders<DesignArtifactRun>.Filter.Where(row =>
+                row.UserId == run.UserId && row.ResumeFilmFromRunId == run.Id && row.QuickCreation != null && !row.QuickCreation.Trial)).AnyAsync(ct);
+            if (started) return Conflict(ApiResponse<object>.Fail("TRIAL_ALREADY_APPROVED", "这条试看已经续做，原试看仍可播放。"));
+        }
+        if (run.BrowserFilmExport?.Status is "queued" or "running")
+            return Conflict(ApiResponse<object>.Fail("QUICK_CREATION_EXPORT_ACTIVE", "影片正在导出，请在导出结束后再换配音"));
         try
         {
             var choice = await narration.ResolveAsync(request, required: true);
-            if (run.QuickCreationNarrationMix?.Choice == choice) return Ok(ApiResponse<object>.Ok(await ToQuickRunAsync(run, ct)));
+            if (run.QuickCreationNarrationMix?.Choice == choice && run.QuickCreationNarrationError == null)
+                return Ok(ApiResponse<object>.Ok(await ToQuickRunAsync(run, ct)));
             var original = await ReadBrowserFilmBundleAsync(run, broker, ct);
             var mix = await narration.CreateMixAsync(run, original, choice!, ct);
-            var update = await _db.DesignArtifactRuns.UpdateOneAsync(row => row.Id == run.Id && row.UserId == run.UserId,
-                Builders<DesignArtifactRun>.Update.Set(row => row.QuickCreationNarrationMix, mix)
-                    .Set(row => row.QuickCreationNarrationError, null).Max(row => row.UpdatedAt, DateTime.UtcNow),
-                cancellationToken: CancellationToken.None);
-            if (update.ModifiedCount != 1) return Conflict(ApiResponse<object>.Fail("NARRATION_SAVE_FAILED", "配音没有保存，旧版本仍可播放。"));
-            run.QuickCreationNarrationMix = mix;
-            run.QuickCreationNarrationError = null;
-            return Ok(ApiResponse<object>.Ok(await ToQuickRunAsync(run, CancellationToken.None)));
+            var update = Builders<DesignArtifactRun>.Update.Set(row => row.QuickCreationNarrationMix, mix)
+                .Set(row => row.QuickCreationNarrationError, null).Max(row => row.UpdatedAt, DateTime.UtcNow);
+            if (!trial)
+                update = update.Set(row => row.QuickCreationHostedNarrationOverride, true).Unset(row => row.BrowserFilmExport);
+            var filters = Builders<DesignArtifactRun>.Filter;
+            var ownerScope = filters.Eq(row => row.Id, run.Id) & filters.Eq(row => row.UserId, run.UserId);
+            var updated = await _db.DesignArtifactRuns.FindOneAndUpdateAsync(ownerScope,
+                update, new FindOneAndUpdateOptions<DesignArtifactRun> { ReturnDocument = ReturnDocument.After }, CancellationToken.None);
+            if (updated == null) return Conflict(ApiResponse<object>.Fail("NARRATION_SAVE_FAILED", "配音没有保存，旧版本仍可播放。"));
+            return Ok(ApiResponse<object>.Ok(await ToQuickRunAsync(updated, CancellationToken.None)));
         }
         catch (SpeechException error) { return StatusCode(error.StatusCode, ApiResponse<object>.Fail(error.Code, error.Message)); }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
@@ -1194,7 +1222,9 @@ public sealed partial class DesignArtifactsController
             } : null,
             trial = input.Trial || run.ResumeFilmFromRunId != null && input.BrowserFilm && input.Revision == null
                 ? new { status = input.Trial ? status == "trial-ready" ? "ready" : "making" : "approved",
-                    scenes = 2, seconds = run.QuickCreationNarrationMix?.DurationSec ?? run.QuickCreationMedia?.DurationSec, restScenes = Math.Max(0, (input.PlannedScenes ?? 4) - 2) }
+                    scenes = 2, seconds = run.QuickCreationNarrationMix?.DurationSec ?? run.QuickCreationMedia?.DurationSec,
+                    restScenes = Math.Max(0, (input.PlannedScenes ?? 4) - 2),
+                    remainingWorkMinutes = status == "trial-ready" ? QuickCreationDuration.EstimateRemainingWorkMinutes(input.TargetDurationSec) : null }
                 : null,
             durationChoice = input.DurationChoiceSec,
             captions = run.QuickCreationNarrationMix?.Captions ?? run.QuickCreationMedia?.Captions,
@@ -1276,6 +1306,33 @@ public sealed partial class DesignArtifactsController
         chars = attachment.ExtractedText?.Length, error = attachment.QuickCreationReadError,
         excerpt = attachment.QuickCreationReadError == null ? attachment.ExtractedText : null,
     };
+
+    private static bool IsPastedManuscriptTitle(string? title) =>
+        string.Equals(title?.Trim(), PastedManuscriptTitle, StringComparison.Ordinal);
+
+    internal static string ResolveQuickCreationTitle(Attachment attachment, string fallback, params string?[] titles) =>
+        titles.FirstOrDefault(title => !string.IsNullOrWhiteSpace(title) && !IsPastedManuscriptTitle(title))
+        ?? ReadQuickCreationSourceTitle(attachment) ?? fallback;
+
+    private static string? ReadQuickCreationSourceTitle(Attachment attachment)
+    {
+        var name = Path.GetFileNameWithoutExtension(attachment.FileName);
+        return IsPastedManuscriptTitle(name) ? ReadPastedManuscriptTitle(attachment.ExtractedText) : name;
+    }
+
+    private static string? ReadPastedManuscriptTitle(string? content)
+    {
+        if (string.IsNullOrWhiteSpace(content)) return null;
+        var markdown = DocumentValidator.StripYamlFrontmatter(content.TrimStart('\uFEFF'));
+        var document = Markdig.Markdown.Parse(markdown);
+        // Only take a real leading heading. A later section or a prose sentence is not a work title.
+        if (document.FirstOrDefault() is not HeadingBlock heading) return null;
+        var line = markdown.AsSpan(heading.Span.Start);
+        var end = line.IndexOfAny('\r', '\n');
+        if (end >= 0) line = line[..end];
+        var title = TrimOptional(line.Trim().Trim('#').Trim().ToString(), 120);
+        return IsPastedManuscriptTitle(title) ? null : title;
+    }
 
     private static string DecodeQuickCreationText(byte[] bytes) => new UTF8Encoding(false, true).GetString(bytes).TrimStart('\uFEFF');
 

@@ -485,7 +485,7 @@ describe('annotation entry availability', () => {
     await mount({ ready: false });
     const entry = button('绑定页面元素 / 选中文字');
     expect(entry.disabled).toBe(true);
-    expect(entry.title).toContain('暂未连接批注层');
+    expect(entry.title).toBe('这份网页支持整页评论，请在讨论区留言。');
     expect(container.querySelector('textarea')).not.toBeNull();
     expect(container.textContent).not.toContain('先在网页上选择位置');
   });

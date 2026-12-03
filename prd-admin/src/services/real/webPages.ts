@@ -1344,6 +1344,7 @@ export interface SharedSiteInfo {
   entryFile: string;
   /** 与站内预览共用服务端文件结构分类；旧服务端缺字段时沿用原策略。 */
   contentShape?: HostedSite['contentShape'];
+  packageAnnotationCandidate?: boolean;
   requiresPreviewBridge?: boolean;
   isCodeVideo?: boolean;
   showVersionHistory?: boolean;

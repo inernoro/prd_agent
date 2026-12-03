@@ -184,6 +184,7 @@ export interface QcTrial {
   scenes: number;
   seconds?: number;
   restScenes: number;
+  remainingWorkMinutes?: [number, number] | null;
 }
 
 export interface QcRunNote {

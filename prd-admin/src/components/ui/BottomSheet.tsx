@@ -8,6 +8,7 @@ export interface BottomSheetProps {
   onOpenChange: (open: boolean) => void;
   title?: ReactNode;
   children: ReactNode;
+  actions?: ReactNode;
   /** auto = 内容自适应, half = 50vh, full = 全屏 */
   height?: 'auto' | 'half' | 'full';
   /** 是否显示拖拽指示条 (默认 true) */
@@ -33,6 +34,7 @@ export function BottomSheet({
   onOpenChange,
   title,
   children,
+  actions,
   height = 'auto',
   showDragHandle = true,
   dismissible = true,
@@ -97,7 +99,7 @@ export function BottomSheet({
             className ?? '',
           ].join(' ')}
           style={{
-            maxHeight: HEIGHT_MAP[height],
+            maxHeight: height === 'auto' && actions ? 'calc(100dvh - 24px)' : HEIGHT_MAP[height],
             height: height === 'auto' ? 'auto' : HEIGHT_MAP[height],
             paddingBottom: 'env(safe-area-inset-bottom, 0px)',
             transform: dragOffset > 0 ? `translateY(${dragOffset}px)` : undefined,
@@ -136,6 +138,11 @@ export function BottomSheet({
           <div data-bottom-sheet-body="" className="flex-1 min-h-0 overflow-y-auto px-5 pb-4">
             {children}
           </div>
+          {actions && (
+            <div className="flex shrink-0 items-center justify-end gap-2 border-t border-token-subtle px-5 py-3">
+              {actions}
+            </div>
+          )}
         </DialogPrimitive.Content>
       </DialogPrimitive.Portal>
     </DialogPrimitive.Root>

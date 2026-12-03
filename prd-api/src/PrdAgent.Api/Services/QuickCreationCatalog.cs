@@ -79,5 +79,7 @@ internal static class QuickCreationCatalog
     internal sealed record Category(string Id, string Name, string NameEn);
     internal sealed record Template(
         string Id, string Name, string NameEn, string CategoryId, string PosterUrl, string Film,
-        string Line, int DurationSec, string PromptRef, bool? NeedsImageTool, string GuideSha256);
+        string Line, int DurationSec, string PromptRef, bool? NeedsImageTool, string GuideSha256, bool EmbedsNarrationText = false);
+
+    internal static bool ShowCaptionsByDefault(string? templateId) => Find(templateId)?.EmbedsNarrationText != true;
 }
