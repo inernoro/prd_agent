@@ -23,6 +23,8 @@ export type DesignControlView = {
   /** 一句能直接显示的话，例如「实现智能体正在做：改记录页。已 20 分钟，预计 2 小时」。 */
   text: string;
   control?: DesignControl;
+  /** 是不是在当前查看的人手上。 */
+  mine?: boolean;
   /** 最近一次报到或写入；只读请求不算。 */
   lastActiveAt?: string;
   /** 预计几点前做完。 */
@@ -32,7 +34,7 @@ export type DesignControlView = {
   events: DesignControlEvent[];
 };
 
-export const designControlLimits = { events: 50, quietMs: 45 * 60_000, agentWaitMs: 30 * 60_000, personWaitMs: 24 * 60 * 60_000,
+export const designControlLimits = { events: 50, quietMs: 45 * 60_000, agentWaitMs: 4 * 60 * 60_000, personWaitMs: 48 * 60 * 60_000,
   agentExpectMinutes: 2 * 60, personExpectMinutes: 2 * 24 * 60, extendMinutes: 60, maxExpectMinutes: 7 * 24 * 60 } as const;
 
 export function controlDuration(ms: number): string {
