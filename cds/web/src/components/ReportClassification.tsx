@@ -1,6 +1,7 @@
 import { MotionLink as Link } from '@/components/layout/RouteMotion';
 import { monitorIncidentPath } from '../../../src/services/monitor-incident-link';
 import { useState } from 'react';
+import { Pencil } from 'lucide-react';
 import { NOTIFICATION_CATEGORIES, NOTIFICATION_SYSTEMS, NOTIFICATION_ENVIRONMENTS, NOTIFICATION_TEMPLATES, UNKNOWN_CLASSIFICATION, notificationTemplatePattern, type NotificationTemplateId, type ReportClassification } from '../../../src/shared/notification-templates';
 import { apiRequest, type AcceptanceReport } from '@/lib/api';
 import { Button } from '@/components/ui/button';
@@ -31,13 +32,18 @@ export function ClassificationSummary({ report, onSaved }: { report: AcceptanceR
     try { const res = await apiRequest<{ report: AcceptanceReport }>(`/api/reports/${report.id}`, { method: 'PATCH', body: { classification: value } }); onSaved?.(res.report); setEditing(false); }
     catch (e) { setError((e as Error).message); } finally { setSaving(false); }
   }
-  return <div className="shrink-0 space-y-1 border-b border-[hsl(var(--hairline))] bg-card px-3 py-2 text-xs" aria-label="报告交叉分类">
-    <p>类别：{c.categories.map(k => NOTIFICATION_CATEGORIES[k]).join('、') || '未分类'}　系统：{NOTIFICATION_SYSTEMS[c.primarySystem]}{c.relatedSystems.length ? `；关联 ${c.relatedSystems.map(k => NOTIFICATION_SYSTEMS[k]).join('、')}` : ''}　环境：{c.environments.map(k => NOTIFICATION_ENVIRONMENTS[k]).join('、')}</p>
-    <div className="flex flex-wrap items-center gap-3">
-      {report.monitorEvent ? <><span>事件：{report.monitorEvent.state === 'drill' ? '通知演练' : report.monitorEvent.state === 'recovered' ? '已恢复' : '检查异常'} · {report.monitorEvent.snapshots.length} {report.monitorEvent.state === 'drill' ? '条演练记录' : '条发生与恢复记录'}</span>
-        {report.monitorEvent.targetId && <Link className="text-primary underline" to={monitorIncidentPath(report.monitorEvent.targetId, report.monitorEvent.incidentId, report.monitorEvent.snapshots[0]?.detectedAt)}>查看同一监控目标</Link>}</>
-        : <button type="button" className="text-primary underline" onClick={() => { setValue(report.classification || UNKNOWN_CLASSIFICATION); setEditing(true); }}>编辑交叉分类</button>}
-    </div>
+  // 还没填的维度不占位：三项都未知时只说「未分类」，填了哪项才显示哪项。
+  const related = c.relatedSystems.map(k => NOTIFICATION_SYSTEMS[k]).join('、');
+  const known = [
+    c.categories.map(k => NOTIFICATION_CATEGORIES[k]).join('、'),
+    c.primarySystem === 'unknown' ? related : `${NOTIFICATION_SYSTEMS[c.primarySystem]}${related ? `（关联 ${related}）` : ''}`,
+    c.environments.filter(k => k !== 'unknown').map(k => NOTIFICATION_ENVIRONMENTS[k]).join('、'),
+  ].filter(Boolean);
+  return <span className="inline-flex min-w-0 flex-wrap items-center gap-x-2" aria-label="报告交叉分类">
+    <span>{known.join(' · ') || '未分类'}</span>
+    {report.monitorEvent ? <><span>事件：{report.monitorEvent.state === 'drill' ? '通知演练' : report.monitorEvent.state === 'recovered' ? '已恢复' : '检查异常'} · {report.monitorEvent.snapshots.length} {report.monitorEvent.state === 'drill' ? '条演练记录' : '条发生与恢复记录'}</span>
+      {report.monitorEvent.targetId && <Link className="text-primary underline" to={monitorIncidentPath(report.monitorEvent.targetId, report.monitorEvent.incidentId, report.monitorEvent.snapshots[0]?.detectedAt)}>查看同一监控目标</Link>}</>
+      : <Button variant="ghost" size="icon" className="h-[3.25rem] w-[3.25rem] text-muted-foreground [&_svg]:size-5 lg:h-6 lg:w-6 lg:[&_svg]:size-3.5" aria-label="编辑交叉分类" title="编辑分类（类别、系统、环境）" onClick={() => { setValue(report.classification || UNKNOWN_CLASSIFICATION); setEditing(true); }}><Pencil /></Button>}
     <Dialog open={editing} onOpenChange={setEditing}><DialogContent><DialogHeader><DialogTitle>编辑报告交叉分类</DialogTitle></DialogHeader>
       <ClassificationFilters value={{ categories: value.categories, systems: [value.primarySystem, ...value.relatedSystems], environments: value.environments }} onChange={v => {
         const known = v.systems.filter(k => k !== 'unknown');
@@ -50,7 +56,7 @@ export function ClassificationSummary({ report, onSaved }: { report: AcceptanceR
         {Object.entries(NOTIFICATION_SYSTEMS).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></label>
       {error && <p role="alert">{error}</p>}<Button disabled={saving} onClick={() => void save()}>{saving ? '正在保存' : '保存分类'}</Button>
     </DialogContent></Dialog>
-  </div>;
+  </span>;
 }
 export function NotificationTemplateCatalog() {
   const [open, setOpen] = useState(false);

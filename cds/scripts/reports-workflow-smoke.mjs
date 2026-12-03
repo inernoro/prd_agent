@@ -262,6 +262,39 @@ try {
       assert.equal(new URL(page.url()).searchParams.get('project'), null, 'entering from all projects returns to all projects');
     } finally { await context.close(); }
   });
+  for (const width of [1440, 390]) for (const theme of ['light', 'dark']) await check(`report-return-paths-${width}-${theme}`, async () => {
+    const { page, context } = await fixture({ width, theme, count: 35 });
+    try {
+      const crumb = page.getByRole('navigation', { name: '面包屑' }), reading = page.locator('iframe');
+      const open = async id => { await page.locator(`#reports-ledger [data-report-id="${id}"]`).click(); await reading.waitFor(); assert.equal(new URL(page.url()).searchParams.get('report'), id, 'the open report is in the address'); };
+      await page.goto(server.url + '/code-reviews'); await page.goto(server.url + '/reports'); await row(page).waitFor();
+      const target = page.locator('#reports-ledger [data-report-id="r12"]'); await target.scrollIntoViewIfNeeded();
+      const scroll = await page.locator('.cds-main').evaluate(el => el.scrollTop);
+      await open('r12'); await settled(page); await shot(page, `reader-header-${width}-${theme}`);
+      const header = await page.evaluate(() => { const back = document.querySelector('[aria-label="返回报告首页"]'), bar = back.parentElement, h = bar.querySelector('h2'); return { title: h.getBoundingClientRect().width, bar: bar.getBoundingClientRect().width, barHeight: bar.getBoundingClientRect().height, overflow: document.documentElement.scrollWidth > innerWidth,
+        small: [...bar.querySelectorAll('button,a')].map(el => ({ name: el.getAttribute('aria-label') || el.textContent.trim(), w: el.getBoundingClientRect().width, h: el.getBoundingClientRect().height })).filter(x => x.w && (!x.name || (innerWidth < 1024 && (x.w < 44 || x.h < 44)))) }; });
+      assert(header.title / header.bar > 0.6, 'the title gets most of the header: ' + JSON.stringify(header)); assert(!header.overflow); assert.deepEqual(header.small, [], 'icon actions are named and touchable');
+      await page.goBack(); await target.waitFor(); await settled(page);
+      assert.equal(new URL(page.url()).pathname, '/reports', 'browser back returns to the list, not out of the acceptance center');
+      const restored = await page.evaluate(() => ({ scroll: document.querySelector('.cds-main').scrollTop, focus: document.activeElement?.getAttribute('data-report-id') || document.activeElement?.tagName }));
+      assert(Math.abs(restored.scroll - scroll) < 2 && restored.focus === 'r12', 'browser back restores scroll and focus: ' + JSON.stringify({ scroll, ...restored }));
+      await page.goForward(); await reading.waitFor(); await page.reload(); await reading.waitFor();
+      await page.getByRole('button', { name: '返回报告首页' }).click(); await target.waitFor(); assert.equal(new URL(page.url()).searchParams.get('report'), null);
+      await page.locator('.cds-main').evaluate(el => el.scrollTo(0, 0)); await open('r0');
+      if (width === 1440) {
+        await page.getByRole('button', { name: /^打开报告：功能验收 · 阅读对象03/ }).click(); await page.waitForURL(url => url.searchParams.get('report') === 'r3');
+        await page.goBack(); await row(page).waitFor(); assert.equal(await reading.count(), 0, 'one back step leaves the reader even after switching reports');
+        await open('r0');
+        await crumb.getByRole('button', { name: '回归证据', exact: true }).click(); await row(page).waitFor();
+        assert.equal(await page.locator('#reports-ledger tbody tr').count(), 1, 'folder crumb narrows the list to that folder');
+        await shot(page, `crumb-folder-${width}-${theme}`);
+        assert.equal(await crumb.getByRole('button', { name: '回归证据', exact: true }).count(), 0, 'the current directory is not a link to itself');
+        await crumb.getByRole('button', { name: '阅读样例', exact: true }).click(); await page.waitForFunction(() => document.querySelectorAll('#reports-ledger tbody tr').length === 20);
+      }
+      await crumb.getByRole('button', { name: '验收中心', exact: true }).click(); await row(page).waitFor(); assert.equal(await reading.count(), 0);
+      assert.equal(await crumb.getByRole('button').count(), 0, 'at the top level there is nothing above to return to');
+    } finally { await context.close(); }
+  });
   for (const theme of ['light', 'dark']) for (const scope of ['', '?project=fixture-project']) await check(`report-split-drag-${theme}${scope ? '-project' : '-all'}`, async () => {
     const { page, context } = await fixture({ theme, count: 12 });
     try {
@@ -284,8 +317,7 @@ try {
       await shot(page, `split-dragging-${theme}${scope ? '-project' : '-all'}`);
       await page.mouse.up(); await page.mouse.move(x - 100, y);
       assert.deepEqual(await widths(), during, 'releasing ends the drag');
-      await page.reload(); if (!await reader.count()) { await row(page).waitFor(); await row(page).click(); }
-      await reader.waitFor(); await settled(page);
+      await page.reload(); await reader.waitFor(); await settled(page);
       assert(Math.abs((await widths()).list - during.list) < 2, 'width survives a reload');
       const again = await handle.boundingBox();
       await page.mouse.move(again.x + 6, y); await page.mouse.down(); await page.mouse.move(10, y, { steps: 6 }); await page.mouse.up();
@@ -512,7 +544,7 @@ try {
       await trigger.focus(); await page.keyboard.press('Enter');
       const menu = page.getByRole('menu'); await menu.waitFor();
       assert(await directory.isVisible(), 'Enter opens the menu without opening a report');
-      assert(await page.locator('span[title="功能验收 · 阅读对象01 · 2026-11-15"]').isVisible(), 'selected report remains unchanged');
+      assert(await page.locator('h2[title="功能验收 · 阅读对象01 · 2026-11-15"]').isVisible(), 'selected report remains unchanged');
       await page.keyboard.press('ArrowDown'); await page.keyboard.press('Tab');
       assert(await menu.evaluate(el => el.contains(document.activeElement)), 'menu owns its keyboard focus');
       await shot(page, 'directory-menu-keyboard');

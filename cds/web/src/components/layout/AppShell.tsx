@@ -1257,6 +1257,10 @@ export function TopBar({ left, center, right, centerWide = false, actionsPending
 export interface CrumbItem {
   label: string;
   href?: string;
+  /** 同一路由内的上级（如报告所在的文件夹）没有独立地址，点击由页面自己回到那一层。 */
+  onSelect?: () => void;
+  /** 层级深时手机放不下，中间几级让位给首尾两级。 */
+  desktopOnly?: boolean;
   /**
    * Optional inline dropdown attached AFTER the label (Week 4.8 Round 4d).
    * Used for the "项目" segment so users can switch projects in 1 click
@@ -1281,10 +1285,12 @@ export function Crumb({ items }: CrumbProps): JSX.Element {
     <nav className="cds-crumb min-w-0" aria-label="面包屑">
       {items.map((item, idx) => {
         const isLast = idx === items.length - 1;
-        const className = cn('truncate', isLast ? 'cds-crumb-active' : 'transition-colors hover:text-foreground');
+        const className = cn('truncate', isLast && !item.onSelect ? 'cds-crumb-active' : 'transition-colors hover:text-foreground');
         return (
-          <span key={`${item.label}-${idx}`} className="inline-flex min-w-0 items-center gap-1.5">
-            {item.href && !isLast ? (
+          <span key={`${item.label}-${idx}`} className={cn('min-w-0 items-center gap-1.5', item.desktopOnly ? 'hidden md:inline-flex' : 'inline-flex')}>
+            {item.onSelect ? (
+              <button type="button" className={className} onClick={item.onSelect}>{item.label}</button>
+            ) : item.href && !isLast ? (
               item.href.startsWith('/') && !item.href.startsWith('//') ? <Link to={item.href} className={className}>
                 {item.label}
               </Link> : <a href={item.href} className={className}>

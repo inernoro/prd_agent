@@ -28,10 +28,14 @@ describe('验收报告主页 · 桌面端返回入口', () => {
     expect(SRC).toContain('onBack={closeReport}');
     const close = SRC.slice(SRC.indexOf('const closeReport ='), SRC.indexOf('// 从列表发起的弹窗动作'));
     expect(close).toContain('setSelected(null)');
-    expect(close).toContain('position = { ...readingPosition.current }');
-    expect(close).toContain('scrollTo({ top: position.scroll })');
-    expect(close).toContain('currentProject.current !== returningProject');
-    expect(close).toContain('selectedRef.current');
+    expect(close).toContain('restoreReadingPosition()');
+    // 返回按钮与浏览器后退共用同一段恢复逻辑。
+    const restore = SRC.slice(SRC.indexOf('const restoreReadingPosition ='), SRC.indexOf('const directReport ='));
+    expect(restore).toContain('position = { ...readingPosition.current }');
+    expect(restore).toContain('scrollTo({ top: position.scroll })');
+    expect(restore).toContain('currentProject.current !== returningProject');
+    expect(restore).toContain('selectedRef.current');
+    expect(SRC).toContain("if (leavingReader && centerView === 'reports') restoreReadingPosition();");
   });
 
   it('未选中报告时显示清单或概况，已选正文不依赖清单读取成功', () => {
