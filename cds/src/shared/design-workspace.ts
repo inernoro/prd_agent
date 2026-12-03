@@ -1,4 +1,5 @@
 import type { designAcceptancePolicy } from './design-acceptance-standard.mjs';
+import type { DesignControlView } from './design-control.js';
 import type { designHandoffPolicy, DesignHandoffPlan, DesignHandoffState } from './design-handoff.js';
 import type { DesignAcceptancePlan, DesignCoverageRecord, DesignDimension, DesignFlow, DesignKnownIssue, DesignMethodId, DesignMethodSettings, DesignRegression, DesignSmoke } from './design-methods.js';
 import type { DesignVisualRow } from './design-visual.js';
@@ -289,6 +290,7 @@ export type DesignEntry = {
   generatedRenders?: Record<number, NonNullable<DesignVersion['renders']>>;
   implementedVersion?: number;
   versionGap?: DesignVersionGap;
+  control?: DesignControlView;
   upgrade?: DesignUpgrade;
   enabledMethods?: Record<number, string[]>;
   versionQuestions?: Record<number, DesignQuestion[]>;

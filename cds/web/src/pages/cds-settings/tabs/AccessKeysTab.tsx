@@ -563,9 +563,46 @@ function KeyRow({ entry, rowId, open, fresh, totalProjects, revokeUnknown, revok
               签发于 {formatKeyDateTime(entry.createdAt)} · 编号 <span className="font-mono">{entry.id}</span>{usable && entry.expiry !== 'never' ? ` · ${description.expiry}` : ''}
             </p>
           </div>
+          {entry.kind === 'project' && entry.projectId ? <KeyActivity projectId={entry.projectId} keyId={entry.id} /> : null}
         </div>
       ) : null}
     </article>
+  );
+}
+
+type KeyActivityRow = { id: string; kind: 'read' | 'write' | 'beat'; text: string; object?: string; ok: boolean; at: string; count: number };
+
+/** 这把 Key 最近读写了什么。展开时才读，短时间重复读同一个对象只算一条。 */
+function KeyActivity({ projectId, keyId }: { projectId: string; keyId: string }): JSX.Element {
+  const [state, setState] = useState<{ rows?: KeyActivityRow[]; error?: string }>({});
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    let active = true;
+    setState({});
+    apiRequest<{ items: KeyActivityRow[] }>(`/api/projects/${encodeURIComponent(projectId)}/agent-keys/${encodeURIComponent(keyId)}/activity`)
+      .then((data) => { if (active) setState({ rows: data.items }); })
+      .catch((error) => { if (active) setState({ error: error instanceof Error ? error.message : '请稍后重试' }); });
+    return () => { active = false; };
+  }, [projectId, keyId, attempt]);
+  return (
+    <section aria-label="最近读写" className="space-y-1 text-sm lg:col-span-2">
+      <h4 className="text-xs font-semibold text-muted-foreground">最近读写</h4>
+      {state.error ? (
+        <p role="alert" className="text-destructive">读写记录读取失败：{state.error}<Button type="button" variant="ghost" size="sm" className={actionClass} onClick={() => setAttempt((value) => value + 1)}>重试</Button></p>
+      ) : !state.rows ? <p className="text-muted-foreground">正在读取</p>
+        : !state.rows.length ? <p className="text-muted-foreground">最近 14 天没有读写记录。</p> : (
+          <ul className="max-h-72 overflow-y-auto">
+            {state.rows.map((row) => (
+              <li key={row.id} className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 py-1">
+                <time dateTime={row.at} title={formatKeyDateTime(row.at)} className="w-24 shrink-0 text-xs text-muted-foreground">{relativeTime(row.at)}</time>
+                <span className={row.kind === 'read' ? 'text-muted-foreground' : ''}>{row.text}{row.count > 1 ? `（${row.count} 次）` : ''}</span>
+                {row.object ? <span className="break-all font-mono text-xs text-muted-foreground">{row.object}</span> : null}
+                {row.ok ? null : <span className="text-xs font-medium text-destructive">没有成功</span>}
+              </li>
+            ))}
+          </ul>
+        )}
+    </section>
   );
 }
 

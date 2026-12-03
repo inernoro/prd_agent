@@ -61,6 +61,8 @@ import { createReportsRouter, createPublicReportShareRouter } from './routes/rep
 import { createCodeReviewsRouter } from './routes/code-reviews.js';
 import { createEngineeringPlanningRouter, normalizedPlanningPath } from './routes/engineering-planning.js';
 import { designProjectKeyAuthor, resolveEngineeringPlanningAccess } from './services/engineering-planning-access.js';
+import { createAgentActivityMiddleware } from './middleware/agent-activity.js';
+import { MemoryAgentActivityStore, type AgentActivityStore } from './services/agent-activity-store.js';
 import { environmentAuditFacts } from './services/environment-audit.js';
 import { createPlanningPreviewAccessRouter, createPreviewTokenRouter, normalizedPreviewAccessPath, previewAccessPerson } from './routes/planning-preview-access.js';
 import { PlanningPreviewAccess, previewPolicyReturnUrl, previewReturnPath, resolvePreviewClientSettings, type PreviewAccessCommit, type PreviewAccessClient } from './services/planning-preview-access.js';
@@ -663,6 +665,8 @@ export interface ServerDeps {
   /** 最近一次发布给 forwarder 的路由表（路由判定查询用） */
   getPublishedRoutes?: () => import('./forwarder/types.js').RouteRecord[];
   httpLogStore?: HttpLogSink | null;
+  /** 按 Agent Key 记录的读写；没有传入时只留在内存。 */
+  agentActivityStore?: AgentActivityStore;
   /** Optional persistent diagnostics logger for container/docker/system events. */
   serverEventLogStore?: ServerEventLogSink | null;
   /** Serializes/fences branch container lifecycle writes. */
@@ -1681,6 +1685,7 @@ export function resolveApiLabel(method: string, path: string): string {
     [/^POST \/projects\/(.+)\/scope-options\/apply$/, '采纳构建范围建议'],
     [/^GET \/projects\/(.+)\/agent-keys$/, '列出项目 Agent Keys'],
     [/^POST \/projects\/(.+)\/agent-keys$/, '创建项目 Agent Key'],
+    [/^GET \/projects\/(.+)\/agent-keys\/(.+)\/activity$/, '查看 Agent Key 读写'],
     [/^DELETE \/projects\/(.+)\/agent-keys\/(.+)$/, '删除项目 Agent Key'],
     // 项目级 Agent 会话
     [/^GET \/projects\/[^/]+\/agent-requests$/, '列出 Agent 请求'],
@@ -5466,6 +5471,9 @@ export function createServer(deps: ServerDeps): express.Express {
     next();
   });
 
+  const agentActivity = deps.agentActivityStore ?? new MemoryAgentActivityStore();
+  app.use('/api', createAgentActivityMiddleware(deps.stateService, agentActivity, resolveApiLabel));
+
   // ── API activity tracking middleware (before routes, after auth) ──
   app.use('/api', (req, res, next) => {
     if ((res.locals as { cdsSuppressActivity?: boolean }).cdsSuppressActivity) return next();
@@ -5621,6 +5629,7 @@ export function createServer(deps: ServerDeps): express.Express {
     shell: deps.shell,
     config: deps.config,
     githubApp: githubAppClient,
+    agentActivity,
     legacyProjectName: deps.config.repoRoot ? path.basename(deps.config.repoRoot) : 'prd_agent',
   }));
   // Pending imports — agent-authored CDS compose awaiting operator approval.
@@ -6062,6 +6071,7 @@ export function createServer(deps: ServerDeps): express.Express {
     return image ? image.replace('/cds-dist:', '/cds-design-cover:') : undefined;
   };
   designWorkspace = new DesignWorkspaceService(designStore, {
+    activity: agentActivity,
     publicBaseUrl,
     acceptanceTasks: acceptanceTaskService,
     approvedPlanFor: (projectId, planId) => planning.approvedDesignRequirement(projectId, planId),

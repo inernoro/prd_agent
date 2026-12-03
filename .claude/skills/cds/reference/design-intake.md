@@ -516,3 +516,22 @@ MECE 风险可以通过 `ruleIds` 关联稿件验收项，或通过 `covers` 关
 ## 反馈处理步骤
 
 `design inbox` 带回轮到当前身份的反馈及步骤编号。有步骤编号的条目先用 `design turn-start <稿件> --feedback-id <反馈> --turn <步骤>` 开始，接手时附一句 `--body`。处理后用 `design turn-finish`，附同一步骤编号、`--action` 和一句 `--body`。交付和复验附运行、画面和视口主题。退回或改交给出未满足的验收项 `--rule`。在原步原样重试时复用请求编号。项目确认人可以用 `design turn-assign` 给旧反馈补上交接人。
+
+## 控制权：谁在做，收到没有
+
+一份稿件同一时间只有一个人拿着控制权。交出之后，对方点了收到才算开始；没收到之前，CDS 一直显示「等对方收到」。状态由 CDS 计算，智能体不自己填。
+
+| 动作 | 命令 |
+|---|---|
+| 看现在在谁手上、停没停 | `cdscli design control [稿件]` |
+| 收到，开始做 | `cdscli design control-accept <稿件> --doing "改记录页" --expect 2h`，对应一条反馈时加 `--feedback-id`，会同时开始处理它 |
+| 续上（长任务每完成一步） | `cdscli design control-beat <稿件>` |
+| 交给下一个人 | `cdscli design control-give <稿件> --to <接手人编号> --note "请复验"`，编号从 `design feedback-assignees` 回读 |
+| 做完，不再交出 | `cdscli design control-finish <稿件> --note "记录页改完"` |
+| 收回 | `cdscli design control-reclaim <稿件> --note "原因" [--to <改交给谁>]` |
+
+- 预计用时已过，而且 45 分钟没有续上也没有任何写入，显示「可能停了」。只读查询不算动静。
+- 拿着控制权的一方之外，其他智能体不能发布或修改这份稿件。读取和反馈往来不受影响，项目成员不受影响。从来没有人交接过的稿件照旧。
+- 交出的智能体可以撤回对方还没收到的，或收回已经停了的。对方正在做时，由项目成员收回。
+- 命令返回控制权已被收回或已换手时，立即停下，不要换编号重试。
+- 会话标识存在工作区 `.cds/design-control.json`，不进版本库。同一把 Key 在另一个工作区不能接着写。
