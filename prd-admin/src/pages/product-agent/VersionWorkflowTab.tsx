@@ -294,6 +294,8 @@ export function InitiationWizard({ productId, applicationProducts, onApplication
       ? '重新发起立项'
       : '申领内部版本号';
   const formId = useId();
+  const [reviewEnabled, setReviewEnabled] = useState(false);
+  const [requirementDescription, setRequirementDescription] = useState(seed?.requirementDescription ?? '');
   const [sourceMode, setSourceMode] = useState<'existing' | 'upload'>(seed && !seed.reviewPassed ? 'upload' : 'existing');
   const [item, setItem] = useState<ProductInitiation | null>(seed ?? null);
   const [ownerId, setOwnerId] = useState(seed ? seed.ownerId ?? (seed.ownerName || seed.sourceType === 'import' ? '' : seed.createdBy) : currentUserId);
@@ -513,7 +515,7 @@ export function InitiationWizard({ productId, applicationProducts, onApplication
     setMessage('');
   };
 
-  const basePayload = () => ({
+  const basePayload = (includeReview = reviewEnabled) => ({
     linkedProductId,
     projectType,
     customerSource: projectType === 'custom' ? customerSource : undefined,
@@ -521,7 +523,7 @@ export function InitiationWizard({ productId, applicationProducts, onApplication
     ownerId: ownerId || undefined,
     planName,
     planUrl: planUrl.trim() || undefined,
-    requirementDescription: item?.requirementDescription ?? undefined,
+    requirementDescription: requirementDescription.trim() || undefined,
     projectMemberNames: item?.projectMemberNames,
     plannedProjectAt: plannedProjectAt ? new Date(`${plannedProjectAt}T00:00:00+08:00`).toISOString() : undefined,
     reviewMeetingRequired: meeting,
@@ -531,7 +533,7 @@ export function InitiationWizard({ productId, applicationProducts, onApplication
     isAiPoc: editingIssued && !isAiPoc ? item?.isAiPoc ?? undefined : isAiPoc === 'yes',
     developmentStatus: item?.developmentStatus,
     remark: remark.trim() || undefined,
-    reviewSubmissionId: item?.reviewSubmissionId || (sourceMode === 'existing' ? reviewSubmissionId || undefined : undefined),
+    reviewSubmissionId: item?.reviewSubmissionId || (includeReview && sourceMode === 'existing' ? reviewSubmissionId || undefined : undefined),
     versionType,
     requirementIds: item?.requirementIds ?? [],
   });
@@ -622,7 +624,6 @@ export function InitiationWizard({ productId, applicationProducts, onApplication
     return synced.data;
   };
   const submitDecision = async (reviewed: ProductInitiation) => {
-    if (reviewed.reviewPassed !== true) return;
     const res = await decideInitiation(reviewed.id, {
       reviewMeetingRequired: meeting,
       expectedMeetingAt: meeting ? reviewed.plannedProjectAt ?? undefined : undefined,
@@ -642,12 +643,12 @@ export function InitiationWizard({ productId, applicationProducts, onApplication
     }
   };
 
-  const confirmApplication = async () => {
+  const confirmApplication = async (withReview = reviewEnabled) => {
     if (submittingRef.current || completed) return;
     if (!linkedProductId.trim()) return setMessage('请选择所属应用');
     if (!ownerId && !item?.ownerName?.trim()) return setMessage('请选择产品负责人');
-    if (!editingIssued && sourceMode === 'existing' && !reviewSubmissionId && !item?.reviewPassed) return setMessage('请选择一个已有方案，或切换到上传新方案。');
-    if (!editingIssued && sourceMode === 'upload' && !file && !item?.reviewPassed
+    if (!editingIssued && withReview && sourceMode === 'existing' && !reviewSubmissionId && !item?.reviewPassed) return setMessage('请选择一个已有方案，或切换到上传新方案。');
+    if (!editingIssued && withReview && sourceMode === 'upload' && !file && !item?.reviewPassed
       && !(item?.status === 'review_pending' && item.reviewSubmissionId)) return setMessage('请在当前页面选择方案文件。');
     if (!planName.trim()) return setMessage('请填写方案名称');
     if (projectType === 'custom' && !customerSource.trim()) return setMessage('请填写客户来源');
@@ -662,7 +663,7 @@ export function InitiationWizard({ productId, applicationProducts, onApplication
     let hasSavedRecord = Boolean(item);
     try {
       // 全部填写项先落在原记录上，失败重试不会另建一条立项。
-      const payload = basePayload();
+      const payload = basePayload(withReview);
       const saved = item
         ? await updateInitiation(item.id, payload)
         : await createInitiation(applicationProducts ? linkedProductId : productId, payload);
@@ -683,11 +684,11 @@ export function InitiationWizard({ productId, applicationProducts, onApplication
           : '基础资料已保存，原 T 号、评审及下游关联保持不变。');
         return;
       }
-      const reviewed = saved.data.reviewPassed && (sourceMode === 'existing' || !file) ? saved.data : await runReview(saved.data);
-      if (reviewed.reviewPassed !== true) {
+      const reviewed = !withReview || (saved.data.reviewPassed && (sourceMode === 'existing' || !file)) ? saved.data : await runReview(saved.data);
+      if (withReview && reviewed.reviewPassed !== true) {
         setMessage(reviewed.reviewPassed === false
-          ? `评审未通过${reviewed.reviewScore == null ? '' : `，得分 ${reviewed.reviewScore}`}，未生成 T 号。填写内容及本次评审记录已保存，修改方案后可继续。`
-          : '评审尚未完成，暂未生成 T 号。填写内容及当前任务已保存，可从原记录继续。');
+          ? `评审未通过${reviewed.reviewScore == null ? '' : `，得分 ${reviewed.reviewScore}`}，未生成 T 号。填写内容及本次评审记录已保存，可修改后重评，也可跳过评审直接申领。`
+          : '评审尚未完成，暂未生成 T 号。填写内容及当前任务已保存，也可跳过评审直接申领。');
         return;
       }
       setFile(null);
@@ -710,10 +711,11 @@ export function InitiationWizard({ productId, applicationProducts, onApplication
     if (parsed.projectType) setProjectType(parsed.projectType);
     if (parsed.versionType) setVersionType(parsed.versionType);
     if (parsed.demandSource) setDemandSource(parsed.demandSource);
+    if (parsed.requirementDescription) setRequirementDescription(parsed.requirementDescription);
     if (parsed.planName && planNameDraft.isCurrentEdit(editVersion)) {
       planNameDraft.setPasted(parsed.planName, editVersion);
       const match = reviewSources.find((source) => source.title.replace(/\s+/g, '') === parsed.planName?.replace(/\s+/g, ''));
-      if (match && !item && sourceMode === 'existing') setReviewSubmissionId(match.id);
+      if (reviewEnabled && match && !item && sourceMode === 'existing') setReviewSubmissionId(match.id);
       const productMatches = availableProducts.filter((product) =>
         product.name.trim() && parsed.planName?.includes(product.name.trim()));
       if (parsed.matchedApplicationId && availableProducts.some((product) => product.id === parsed.matchedApplicationId)) setLinkedProductId(parsed.matchedApplicationId);
@@ -731,19 +733,20 @@ export function InitiationWizard({ productId, applicationProducts, onApplication
   if (item?.reviewPassed && item.reviewSubmissionId && !sourceOptions.some((option) => option.id === item.reviewSubmissionId)) {
     sourceOptions.unshift({ id: item.reviewSubmissionId, label: item.planName, searchExtra: planFileName ?? '' });
   }
-  const confirmationLabel = editingIssued ? '保存修改' : sourceMode === 'upload' && (!item?.reviewPassed || file)
+  const confirmationLabel = editingIssued ? '保存修改' : reviewEnabled && sourceMode === 'upload' && (!item?.reviewPassed || file)
     ? '确认并评审，通过后自动申领' : '确认申领';
 
   return <Dialog
     open
     onOpenChange={(open) => { if (!open && !submittingRef.current) onClose(); }}
     title={wizardTitle}
-    description={editingIssued ? '普通资料修改不改号；只有全局最新且无下游关联的记录可修改版本级别并重新发号。' : '一次填写并确认，无需人工审批。带 * 为必填，其余为选填；评审未通过不发号，已填内容会保留。'}
+    description={editingIssued ? '普通资料修改不改号；只有全局最新且无下游关联的记录可修改版本级别并重新发号。' : '一次填写并确认，无需人工审批。Agent 评审为选填，未评审或未通过也可直接申领。'}
     maxWidth={920}
     contentStyle={{ height: 'min(94vh, 960px)', maxHeight: '94vh' }}
     actions={<>
-      {!completed && <span className="mr-auto hidden text-xs text-token-muted sm:block">{editingIssued ? '版本级别变更会重新发号，普通资料不改号' : '评审通过后自动发放 T 号，无需人工审批'}</span>}
+      {!completed && <span className="mr-auto hidden text-xs text-token-muted sm:block">{editingIssued ? '版本级别变更会重新发号，普通资料不改号' : '确认后自动发放 T 号，Agent 评审选填'}</span>}
       <Button size="sm" onClick={onClose} disabled={busy}>{completed ? '完成' : '取消'}</Button>
+      {!completed && !editingIssued && reviewEnabled && <Button size="sm" onClick={() => void confirmApplication(false)} disabled={busy || !linkedProductId.trim()}>跳过评审，直接申领</Button>}
       {!completed && <Button size="sm" variant="primary" type="submit" form={formId} disabled={busy || !linkedProductId.trim()}>
         {busy && <MapSpinner size={14} />}{busy ? (reviewRunning ? '评审中，通过后自动继续…' : '正在保存并提交…') : confirmationLabel}
       </Button>}
@@ -755,7 +758,10 @@ export function InitiationWizard({ productId, applicationProducts, onApplication
       </section> : <form id={formId} onSubmit={(event) => { event.preventDefault(); void confirmApplication(); }} aria-busy={busy}>
         <fieldset disabled={busy} className="min-w-0 space-y-5 border-0 p-0">
           <section hidden={editingIssued} className="space-y-3" aria-labelledby={`${formId}-source`}>
-            <h4 id={`${formId}-source`} className="text-sm font-semibold text-token-primary">方案来源 <span className="text-xs font-normal text-token-muted">两种方式，任选其一</span></h4>
+            <h4 id={`${formId}-source`} className="text-sm font-semibold text-token-primary">Agent 评审（选填）</h4>
+            <label className="flex items-center gap-2 text-sm text-token-secondary"><input type="checkbox" checked={reviewEnabled} onChange={(event) => setReviewEnabled(event.target.checked)} />使用 Agent 评审或关联已有评审方案</label>
+            <p className="text-xs text-token-muted">无需选择方案或上传文件即可申领；启用后保留原评审逻辑，也可随时跳过。</p>
+            <div hidden={!reviewEnabled}>
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
               <label className="flex cursor-pointer items-start gap-2.5 rounded-md border p-3" style={{ borderColor: sourceMode === 'existing' ? 'var(--accent-primary)' : 'var(--border-subtle)', background: sourceMode === 'existing' ? 'var(--bg-input)' : undefined }}>
                 <input type="radio" name={`${formId}-mode`} checked={sourceMode === 'existing'} onChange={() => chooseSourceMode('existing')} disabled={Boolean(item)} style={{ accentColor: 'var(--accent-primary)' }} className="mt-0.5" />
@@ -767,7 +773,7 @@ export function InitiationWizard({ productId, applicationProducts, onApplication
               </label>
             </div>
             {sourceMode === 'existing' ? <div className="space-y-2">
-              <Field label="已有方案 *">
+              <Field label="已有方案（评审启用时选择）">
                 <ItemSearchSelect value={reviewSubmissionId} onChange={chooseReviewSource} options={sourceOptions} disabled={busy || Boolean(item)} placeholder="搜索方案名称或文件名" countUnit="个方案" emptyText={reviewSourcesLoaded ? '暂无可查看的方案，请选择上传新方案' : '正在读取已有方案'} />
               </Field>
               <p className="text-xs leading-5 text-token-secondary">{canUseAllReviews ? '当前可查看所有人的方案。' : '显示本人全部方案。'}不按评审或申领状态隐藏，确认时校验。每个方案仅能申领一个 T，每个 T 仅能申领一个 V。</p>
@@ -782,6 +788,7 @@ export function InitiationWizard({ productId, applicationProducts, onApplication
               {planFileName && !file && <p className="text-xs text-token-secondary">上次方案文件：{planFileName}。{item?.reviewPassed ? '评审已通过，无需重复上传。' : item?.status === 'review_pending' ? '可继续当前评审，或选择新文件。' : '修改后在此选择文件，填写内容无需重填。'}</p>}
             </div>}
             {item && !completed && <p className="text-xs text-token-muted">正在继续已保存的立项，方案来源不变；修改后仍保存到同一条记录。</p>}
+            </div>
           </section>
 
           <section className="space-y-3 border-t border-token-subtle pt-4" aria-labelledby={`${formId}-basic`}>
@@ -797,7 +804,8 @@ export function InitiationWizard({ productId, applicationProducts, onApplication
               <Field label="项目类别"><InitiationSelect value={projectType} onChange={(e) => setProjectType(e.target.value as typeof projectType)}><option value="standard">非定制</option><option value="custom">定制</option></InitiationSelect></Field>
               <Field label="版本级别"><InitiationSelect disabled={editingIssued && !item?.canChangeVersionType} value={versionType} onChange={(e) => setVersionType(e.target.value as typeof versionType)}>{Object.entries(SCALE_LABEL).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</InitiationSelect>{editingIssued && !item?.canChangeVersionType && <span className="mt-1 block text-xs text-token-muted">仅全局最新且无下游关联的记录可改版本级别。</span>}</Field>
               {projectType === 'custom' && <Field label="客户来源 *"><InitiationInput value={customerSource} onChange={(e) => setCustomerSource(e.target.value)} /></Field>}
-              <Field label="需求来源 *"><InitiationInput value={demandSource} onChange={(e) => setDemandSource(e.target.value)} placeholder="例如：内部、客户名称" /></Field>
+              <Field label="需求来源 *"><textarea aria-label="需求来源" value={demandSource} onChange={(e) => setDemandSource(e.target.value)} rows={3} className={INITIATION_CONTROL_CLASS} placeholder="自行填写或从通知原样识别；TAPD 链接单独提取到下方" /></Field>
+              {(demandSource === 'TAPD' || requirementDescription) && <Field label="TAPD 需求与补充说明" full><textarea value={requirementDescription} onChange={(event) => setRequirementDescription(event.target.value)} rows={5} className={INITIATION_CONTROL_CLASS} placeholder="保留每条 TAPD 需求的标题和完整链接" /></Field>}
               <Field label="是否需要 UI 设计 *"><InitiationSelect value={needUiDesign} onChange={(e) => setNeedUiDesign(e.target.value)}><option value="">请选择</option><option value="yes">是</option><option value="no">否</option></InitiationSelect></Field>
               <Field label="是否属于 AI POC 项目 *"><InitiationSelect value={isAiPoc} onChange={(e) => setIsAiPoc(e.target.value)}><option value="">请选择</option><option value="yes">是</option><option value="no">否</option></InitiationSelect></Field>
               <Field label="产品负责人 *"><UserSearchSelect value={ownerId} onChange={setOwnerId} onSelectUser={(user) => setOwnerDisplayName(user.displayName)} placeholder={ownerDisplayName ? `当前：${ownerDisplayName}（可搜索改选）` : '搜索并选择产品负责人'} /><span className="mt-1 block text-xs text-token-muted">默认申请人，代申请时可改选；不需要负责人审批。</span></Field>
@@ -814,7 +822,7 @@ export function InitiationWizard({ productId, applicationProducts, onApplication
                 {meeting && <Field label="计划召开稿次（自动识别）"><output className="block rounded-md border border-token-subtle bg-token-nested px-3 py-2 text-sm text-token-primary">{draftDefaultsPending && !busy ? '正在识别，未标注时默认第一稿' : `${['', '第一稿', '第二稿', '第三稿'][meetingDraftCount] ?? '第一稿'}${meetingDraftCount > 1 ? `（计划共 ${meetingDraftCount} 稿）` : '（默认）'}`}</output><span className="mt-1 block text-xs text-token-muted">按方案名称或文件名中的明确稿次识别，不按版本号或评审次数推断。</span></Field>}
               </div>
             </div>
-            <p className="text-xs leading-5 text-token-secondary">{editingIssued ? `当前立项号：${issuedCode}。所属应用和原会议安排保持不变；可修改版本级别时将按新类别重新发号，旧号不回收。` : <>Agent 评审通过后自动发放 T 号，无需人工审批。{meeting && '线下各稿会议结果在详情中后续回填。'}评审未通过不发号，已填写内容和历次评审记录都会保留。</>}</p>
+            <p className="text-xs leading-5 text-token-secondary">{editingIssued ? `当前立项号：${issuedCode}。所属应用和原会议安排保持不变；可修改版本级别时将按新类别重新发号，旧号不回收。` : <>确认后自动发放 T 号，无需人工审批，Agent 评审为选填。{meeting && '线下各稿会议结果在详情中后续回填。'}未评审或未通过均可直接申领，已填写内容和历次评审记录继续保留。</>}</p>
           </section>
         </fieldset>
       </form>}

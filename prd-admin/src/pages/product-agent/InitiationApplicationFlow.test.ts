@@ -91,13 +91,17 @@ describe('内部版本在申领表单内选择应用', () => {
     expect(application).not.toContain('type="datetime-local"');
   });
 
-  it('评审前保存所有填写项，只对服务端通过结果继续发号，失败继续原记录', () => {
+  it('保留可选评审与原记录续办，默认无需评审即可发号', () => {
     expect(application).toContain('reviewMeetingRequired: meeting');
     expect(application).toContain('primaryOwnerId: item?.primaryOwnerId ?? undefined');
     expect(application).not.toContain('产品主负责人 *');
     expect(application).toContain('无需人工审批');
     expect(application).toContain('useState(seed?.reviewMeetingRequired ?? !seed)');
-    expect(application).toContain('if (reviewed.reviewPassed !== true)');
+    expect(application).toContain('if (withReview && reviewed.reviewPassed !== true)');
+    expect(application).toContain('const [reviewEnabled, setReviewEnabled] = useState(false)');
+    expect(application).toContain('跳过评审，直接申领');
+    expect(application).toContain('const payload = basePayload(withReview)');
+    expect(application).toContain('if (parsed.requirementDescription) setRequirementDescription(parsed.requirementDescription)');
     expect(application).toContain('await submitDecision(reviewed)');
     expect(application).toContain('填写内容及本次评审记录已保存');
     expect(application).toContain('if (submittingRef.current || completed) return');

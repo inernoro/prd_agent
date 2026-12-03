@@ -36,10 +36,11 @@ public static class ProductInitiationIssuance
         string expectedStatus, UpdateDefinition<ProductInitiation>? decision = null, bool canNotify = false,
         SharedScheduledWorkBlockReason? deploymentBlock = null)
     {
-        if (expectedStatus is not ("decision_pending" or "owner_pending"))
+        if (expectedStatus is not ("draft" or "review_pending" or "review_failed" or "decision_pending" or "owner_pending"))
             throw new ArgumentException("不支持的自动发号来源状态", nameof(expectedStatus));
+        var isApplication = expectedStatus != "owner_pending";
         var eligible = Builders<ProductInitiation>.Filter.Where(x => x.Id == id && !x.IsDeleted
-            && x.Status == expectedStatus && x.ReviewPassed == true && (x.TCode == null || x.TCode == ""));
+            && x.Status == expectedStatus && (isApplication || x.ReviewPassed == true) && (x.TCode == null || x.TCode == ""));
         var item = await db.ProductInitiations.Find(eligible).FirstOrDefaultAsync();
         if (item == null) return null;
 
@@ -56,18 +57,18 @@ public static class ProductInitiationIssuance
         var update = Builders<ProductInitiation>.Update.Set(x => x.TCode, code).Set(x => x.Status, "approved")
             .Set(x => x.RequirementSyncPending, true).Set(x => x.IssuedAt, DateTime.UtcNow).Set(x => x.UpdatedAt, DateTime.UtcNow);
         // 仅新申领随实际T号原子保存标准名称；旧owner_pending补发和已发号记录不重命名。
-        if (expectedStatus == "decision_pending" && !string.IsNullOrWhiteSpace(item.AppName))
+        if (isApplication && !string.IsNullOrWhiteSpace(item.AppName))
         {
             item.PlanName = ProductVersionPlanName.Format(item.AppName, code, item.PlanName);
             update = update.Set(x => x.PlanName, item.PlanName);
         }
         item.TCode = code;
-        var notification = expectedStatus == "decision_pending"
+        var notification = isApplication
             ? await ProductClaimNotificationQueue.CreateAsync(db, item, item.OwnerId, false, canNotify, deploymentBlock)
             : null;
         update = update.Set(x => x.ClaimNotification, notification);
         if (decision != null) update = Builders<ProductInitiation>.Update.Combine(decision, update);
-        // 发号时重新检查评审、状态和软删除；并发重试不能覆盖已有编号或原资料。
+        // 发号时重新检查状态和软删除；历史补发仍检查评审；并发重试不能覆盖已有编号或原资料。
         var unchanged = eligible & Builders<ProductInitiation>.Filter.Eq(x => x.UpdatedAt, item.UpdatedAt);
         await lease.EnsureHeldAsync();
         var issued = await db.ProductInitiations.FindOneAndUpdateAsync(unchanged, update,
@@ -109,7 +110,7 @@ public static class ProductInitiationIssuance
     private static async Task CompleteRequirementSyncAsync(MongoDbContext db, ProductInitiation item)
     {
         await AdvanceRequirementsAsync(db, item.ProductId, item.RequirementIds,
-            RequirementWorkflowCatalog.Approved, item.CreatedBy, "立项评审通过，自动发放 T 号并流转到已立项");
+            RequirementWorkflowCatalog.Approved, item.CreatedBy, "立项确认后自动发放 T 号并流转到已立项");
         await db.ProductInitiations.UpdateOneAsync(x => x.Id == item.Id && x.TCode == item.TCode && !x.IsDeleted,
             Builders<ProductInitiation>.Update.Set(x => x.RequirementSyncPending, false), cancellationToken: CancellationToken.None);
     }
