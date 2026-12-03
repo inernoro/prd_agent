@@ -79,6 +79,11 @@ export const SITE_SOURCE_LABELS: Record<string, string> = {
   workflow: '工作流生成',
   api: 'MCP 生成',
   'saved-share': '保存自分享',
+  'design-agent': '网页生成',
+  'md-to-ppt': '网页 PPT',
+  'writing-template': '模板新建',
+  'category-gen': '文件夹生成',
+  'team-copy': '团队副本',
 };
 
 export function siteSourceLabel(sourceType: string): string {

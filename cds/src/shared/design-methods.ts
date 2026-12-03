@@ -3,6 +3,7 @@ import {
   designSceneCoverage, designVisualCheckStatus, designVisualKey, designVisualReference, designVisualRowForSlot, designVisualSlots,
   designVisualStandard, type DesignVisualCheckId, type DesignVisualStatus,
 } from './design-visual.js';
+import questionWays from './design-question-ways.json' with { type: 'json' };
 
 export const designDimensions = {
   correctness: '正确性',
@@ -13,25 +14,29 @@ export const designDimensions = {
   experience: '用户体验',
 } as const;
 export type DesignDimension = keyof typeof designDimensions;
+const methodSkills = (id: string) => {
+  const skills = questionWays.find(way => way.id === id)?.skills;
+  return skills ? [...new Set([...skills.ask, ...skills.answer])].join(' · ') : '';
+};
 
 export const designMethods = [
-  ['mece', 'MECE 覆盖', '验收项有没有覆盖六个维度', 'risk-matrix · acceptance-test-design'],
-  ['compare', '对照图', '实现和稿件逐画面是否一致', 'design-replication · cds-skeleton-review'],
-  ['visual', '视觉', '位置、对齐、遮挡、深色和视口是否符合要求', 'create-visual-test-to-kb · issues-visual-run'],
-  ['flow', '流程', '按角色走完关键任务，每一步结果是否正确', 'acceptance-scenario-orchestrator · flow-trace'],
-  ['human', '人工', '需要人判断的验收项，按清单逐项核对', 'acceptance-checklist · human-verify'],
-  ['smoke', '冒烟', '关键页面和接口能否正常打开和返回', 'smoke-test · stable-smoke'],
+  ['mece', 'MECE 覆盖', '验收项有没有覆盖六个维度', methodSkills('mece')],
+  ['compare', '对照图', '实现和稿件逐画面是否一致', methodSkills('compare')],
+  ['visual', '视觉', '位置、对齐、遮挡、深色和视口是否符合要求', methodSkills('visual')],
+  ['flow', '流程', '按角色走完关键任务，每一步结果是否正确', methodSkills('flow')],
+  ['human', '人工', '需要人判断的验收项，按清单逐项核对', methodSkills('human')],
+  ['smoke', '冒烟', '关键页面和接口能否正常打开和返回', methodSkills('smoke')],
   ['debt', '验收债务', '哪些声明缺少测量方法，有哪些问题已记债', 'acceptance-debt-loop'],
 ] as const;
 export const designObjectiveMethods = [
   ...designMethods.slice(0, 3),
-  ['regress', '历史易错', '以前出现过的问题这次是否复查通过', 'acceptance-test-design · flow-trace'],
+  ['regress', '历史易错', '以前出现过的问题这次是否复查通过', methodSkills('regress')],
   ...designMethods.slice(3),
 ] as const;
 export type DesignMethodId = typeof designObjectiveMethods[number][0];
 export type DesignAcceptancePlan = Partial<Record<DesignMethodId, { applicable?: boolean; enabled?: boolean; reason?: string }>>;
 export type DesignMethodSetting = { enabled: boolean; by: { id: string; label: string }; at: string; reason?: string };
-export type DesignMethodSettings = Partial<Record<DesignMethodId, DesignMethodSetting>>;
+export type DesignMethodSettings = Record<string, DesignMethodSetting | undefined>;
 export type DesignEvidenceStatus = 'passed' | 'failed' | 'missing';
 export type DesignMethodStatus = DesignEvidenceStatus | 'notrun' | 'not_applicable' | 'disabled';
 
@@ -39,7 +44,7 @@ type DesignIssueSource = { kind: 'defect' | 'ticket' | 'feedback'; ref: string; 
 export type DesignKnownIssue = { id: string; problem: string; sources: DesignIssueSource[]; how: string; check: string;
   screenIds: string[]; at: string; by: string };
 export type DesignRegression = { status: DesignEvidenceStatus; evidence: string; by: string; at: string };
-export type DesignCoverageRecord = { dimension: DesignDimension; risk: string; ruleIds: string[]; reason?: string; by?: string; at?: string };
+export type DesignCoverageRecord = { dimension: DesignDimension; risk: string; ruleIds: string[]; covers?: string[]; reason?: string; by?: string; at?: string };
 
 type DesignMethodEvidence = { id: string; title: string; dimension: DesignDimension; by: string; at: string; status: DesignEvidenceStatus };
 type DesignEvidenceResult = { expected: string; actual: string; status: DesignEvidenceStatus };
@@ -124,7 +129,7 @@ export function designCoverage(version: DesignVersion, run?: DesignRun, entry?: 
         : [{ dimension: id, risk: '', ruleIds: [] }];
     const risks = records.map(risk => {
       const status = risk.ruleIds.length && risk.ruleIds.every(ref => ruleIds.has(ref)) ? 'passed'
-        : !risk.ruleIds.length && risk.reason?.trim() ? 'not_applicable' : 'missing';
+        : !risk.ruleIds.length && !risk.covers?.length && risk.reason?.trim() ? 'not_applicable' : 'missing';
       return { ...risk, status } as const;
     });
     return { id, name, rules, risks, flows: flows.filter(flow => flow.dimension === id),

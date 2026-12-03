@@ -21,6 +21,17 @@ export function defaultDesignScreen(version: DesignVersion, requested?: string) 
     const screen = version.screens.find(candidate => candidate.id === step.screen);
     return screen ? [screen] : [];
   }) ?? [];
+  if (version.highlights) {
+    const changed = new Set([...(version.highlights.newScreens ?? []), ...version.highlights.changes.flatMap(change => change.screens ?? [])]);
+    const order = [...demo, ...version.screens];
+    if (isDesignPhoneViewport()) {
+      const mobile = order.find(screen => screen.viewport === 'phone' && changed.has(screen.id))
+        ?? order.find(screen => screen.viewport === 'phone');
+      if (mobile) return mobile;
+    }
+    const first = order.find(screen => changed.has(screen.id));
+    if (first) return first;
+  }
   if (isDesignPhoneViewport()) {
     const mobile = demo.find(screen => screen.viewport === 'phone') ?? version.screens.find(screen => screen.viewport === 'phone');
     if (mobile) return mobile;

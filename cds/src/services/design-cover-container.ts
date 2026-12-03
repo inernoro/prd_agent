@@ -142,9 +142,10 @@ export function createDesignAcceptanceContainer(shell: Shell, resolveImage: Imag
       ...input, kind: 'installed-acceptance', prototype: prototype.toString('base64'), buildDigest,
       version: { createdAt: version.createdAt, delivery: version.delivery && { files: version.delivery.files.map(({ path }) => ({ path })) } },
     };
+    if (JSON.stringify(request).length > 8 * 1024 * 1024) delete request.comparisonImages;
     const { output } = await runDesignBrowserContainer(shell, resolveImage, request, 45_000);
     const unavailable = () => rejectPlanning(503, 'design_capture_unavailable', '隔离取证浏览器暂不可用，请确认同提交渲染产物并重试。');
-    if (!output || output.length > 6 * 1024 * 1024) return unavailable();
+    if (!output || output.length > 8 * 1024 * 1024) return unavailable();
     let reply: InstalledDesignCaptureReply;
     try { reply = JSON.parse(output); }
     catch { return unavailable(); }
@@ -153,10 +154,17 @@ export function createDesignAcceptanceContainer(shell: Shell, resolveImage: Imag
       return rejectPlanning(captureFailureStatus[reply.code as keyof typeof captureFailureStatus], reply.code, reply.message);
     }
     if (reply?.ok !== true || !reply.result || !/^[0-9a-f]{64}$/.test(reply.result.fixtureDigest)) return unavailable();
-    const { reference, implementation, checks, rules, fixtureDigest } = reply.result;
+    const { reference, implementation, checks, rules, fixtureDigest, readyMs, pixelDifference, comparisons, played } = reply.result;
     const validImage = (image: unknown): image is string => typeof image === 'string' && image.length <= 2 * 1024 * 1024
       && /^[A-Za-z0-9+/]+={0,2}$/.test(image);
     if (!validImage(reference) || !validImage(implementation) || !checks || !rules) return unavailable();
-    return { reference: Buffer.from(reference, 'base64'), implementation: Buffer.from(implementation, 'base64'), checks, rules, fixtureDigest };
+    const validDifferences = Object.fromEntries((['last', 'production'] as const).flatMap(source => {
+      const percent = comparisons?.[source];
+      return typeof percent === 'number' && percent >= 0 && percent <= 100 ? [[source, percent]] : [];
+    }));
+    return { reference: Buffer.from(reference, 'base64'), implementation: Buffer.from(implementation, 'base64'), checks, rules, fixtureDigest,
+      ...(typeof readyMs === 'number' && Number.isFinite(readyMs) && readyMs >= 0 ? { readyMs } : {}),
+      ...(typeof pixelDifference === 'number' && pixelDifference >= 0 && pixelDifference <= 100 ? { pixelDifference } : {}),
+      comparisons: validDifferences, ...(played && validImage(played.image) ? { played } : {}) };
   };
 }

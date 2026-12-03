@@ -57,7 +57,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any, Optional
 
-VERSION = "0.26.36"  # ← bundled cli 变更时 bump；服务端自动读这一行
+VERSION = "0.26.37"  # ← bundled cli 变更时 bump；服务端自动读这一行
 
 CDS_SKILLS = ("cds", "cds-design", "cds-build", "cds-project-scan", "cds-deploy-pipeline", "cds-release", "preview-url")
 
@@ -3812,6 +3812,12 @@ def _acceptance_id(value: str) -> str:
     return urllib.parse.quote(value, safe="")
 
 
+def _acceptance_case_id(value: str) -> str:
+    if len(value) > 300:
+        die("题目编号超出长度限制", code=1)
+    return "%2F".join(_acceptance_id(segment) for segment in value.split("/"))
+
+
 def _acceptance_json_file(filename: str) -> dict[str, Any]:
     try:
         with open(filename, encoding="utf-8") as f:
@@ -4663,7 +4669,7 @@ def cmd_design_workspace(args: argparse.Namespace) -> None:
         die("请使用当前绑定的 CDS 项目或有权限的成员账号")
     base = "/api/projects/" + urllib.parse.quote(project, safe="") + "/design"
     identity_headers = _human_session_headers(args.as_user) if args.as_user else {}
-    human_action = args.design_action in ("sign", "enable-method", "disable-method") or (
+    human_action = args.design_action == "sign" or (
         args.design_action == "extract" and args.apply)
     if human_action and not identity_headers:
         die("请在 CDS 确认，或使用 --as-user 由有权成员在终端登录")
@@ -5193,6 +5199,59 @@ def cmd_design_workspace(args: argparse.Namespace) -> None:
             die("此稿件没有对应验收运行")
         ok({"projectId": project, "run": run})
 
+    if action in ("turn-start", "turn-finish", "turn-assign"):
+        command = {"type": action.replace("-", ".", 1), "designId": args.id, "feedbackId": args.feedback_id}
+        if args.body:
+            command["body"] = args.body
+        if action == "turn-assign":
+            command["handlerId"] = args.handler_id
+        else:
+            command["turn"] = args.turn
+        if action == "turn-finish":
+            command["action"] = args.action
+            if args.rule:
+                command["ruleId"] = args.rule
+            if args.handler_id:
+                command["handlerId"] = args.handler_id
+            if args.run or args.screen or args.slot:
+                if not (args.run and args.screen and args.slot):
+                    die("证据须同时提供运行、画面和视口主题")
+                command["proof"] = {"runId": args.run, "screenId": args.screen, "slot": args.slot}
+        receipt = send(command, endpoint="/feedback")
+        result = receipt.get("result") or {}
+        if result.get("id") != args.feedback_id or any(result.get(key) != command[key] for key in ("type", "designId")):
+            die("CDS 返回的反馈处理回执与本次操作不符")
+        ok(receipt)
+
+    if action in ("answer", "judge", "return-question", "reask", "versus", "question"):
+        command = {"type": "acceptance." + ("return" if action == "return-question" else action), "designId": args.id}
+        if action == "question":
+            value = read_input(args.file)
+            required = {"title", "path", "action", "expected"}
+            allowed = required | {"scenarioId", "screenId", "ruleId", "steps"}
+            if not isinstance(value, dict) or not required <= set(value) <= allowed:
+                die("题目文件须包含 title、path、action 和 expected，以及适用的原型试答步骤")
+            command.update(version=args.version, method=args.method, **value)
+        else:
+            command["runId"] = args.run
+            if action != "answer":
+                command["itemId"] = args.item
+            if action == "answer" and args.item:
+                command["items"] = args.item
+            elif action == "judge":
+                command.update(state=args.state, actual=args.reason)
+            elif action == "return-question":
+                command["reason"] = args.reason
+            elif action == "reask":
+                command["note"] = args.reason
+            elif action == "versus":
+                command["versus"] = args.versus
+        receipt = send(command)
+        result = receipt.get("result") or {}
+        if any(result.get(key) != command[key] for key in ("type", "designId", "runId", "version") if key in command):
+            die("CDS 返回的题目回执与本次操作不符")
+        ok(receipt)
+
     if action in ("coverage", "regress", "known-create"):
         if workspace.get("permissions", {}).get("visual") is not True:
             die("当前凭据没有验收回填权限，请使用项目写入凭据或以有权项目成员登录")
@@ -5275,6 +5334,8 @@ def cmd_design_workspace(args: argparse.Namespace) -> None:
         command.update(type="acceptance.sign", runId=args.run)
     elif action == "accept":
         command.update(type="acceptance.start", version=args.version or design.get("frozen"))
+        if args.scope:
+            command["scope"] = args.scope
         if args.installed:
             command["target"] = "installed"
         else:
@@ -5291,7 +5352,7 @@ def cmd_design_workspace(args: argparse.Namespace) -> None:
             ok(started)
         current = next(item for item in request("GET")["designs"] if item["id"] == args.id)
         run = next(item for item in current["runs"] if item["id"] == started["result"]["runId"])
-        if run.get("signed"):
+        if run.get("signed") or run.get("taskId"):
             ok(started)
         automation = _design_acceptance_browser(project, versions[run["version"]], run, identity_headers,
             lambda row: send({"type": "acceptance.record", "designId": args.id, "runId": run["id"], "commit": run["commit"], "cells": [row]}, use_flag=False))
@@ -5361,7 +5422,7 @@ def _register_design_parser(sub: Any) -> None:
     preview.add_argument("--theme", choices=("light", "dark"), default="light")
     preview.add_argument("--port", type=int, default=0, help="环回端口，默认自动选择")
     framework = sub.add_parser("framework", help="项目设计框架").add_subparsers(dest="design_action", required=True)
-    for routes, actions in ((design, ("intake", "delivery", "handoff", "brief-reply", "brief-claim", "brief-release", "feedback", "inbox", "feedback-assignees", "feedback-create", "feedback-reply", "feedback-stage", "feedback-resolve", "attach-evidence", "publish", "list", "reviewers", "request-review", "comments", "diff", "accept", "record", "visual", "capture", "recheck", "flow", "smoke", "coverage", "regress", "known-create", "result", "freeze", "unfreeze", "start-upgrade", "switch-upgrade", "cancel-upgrade", "bind", "sign", "scaffold", "extract", "enable-method", "disable-method")),
+    for routes, actions in ((design, ("intake", "delivery", "handoff", "brief-reply", "brief-claim", "brief-release", "feedback", "inbox", "feedback-assignees", "feedback-create", "feedback-reply", "feedback-stage", "feedback-resolve", "attach-evidence", "publish", "list", "reviewers", "request-review", "comments", "diff", "accept", "record", "visual", "capture", "recheck", "flow", "smoke", "coverage", "regress", "known-create", "result", "freeze", "unfreeze", "start-upgrade", "switch-upgrade", "cancel-upgrade", "bind", "sign", "scaffold", "extract", "enable-method", "disable-method", "answer", "judge", "return-question", "reask", "versus", "question", "turn-start", "turn-finish", "turn-assign")),
                             (framework, ("show", "list", "publish", "import"))):
         for action in actions:
             parser = routes.add_parser(action, help="发布项目框架版本" if action == "publish" and routes is framework else None)
@@ -5460,6 +5521,37 @@ def _register_design_parser(sub: Any) -> None:
                 target.add_argument("--installed", action="store_true", help="锁定当前主用 CDS 构建，只创建验收运行")
                 parser.add_argument("--commit")
                 parser.add_argument("--start-only", action="store_true", help="只创建验收运行，后续由人工补充证据")
+                parser.add_argument("--scope", choices=("all", "changed"), help="当前轮全部重新答，或复拍后沿用未变化的已通过题")
+            if action in ("answer", "judge", "return-question", "reask", "versus", "question"):
+                parser.add_argument("--request-id")
+                if action == "question":
+                    parser.add_argument("--version", required=True, type=int)
+                    parser.add_argument("--method", required=True)
+                    parser.add_argument("--file", required=True)
+                else:
+                    parser.add_argument("--run", required=True)
+                    parser.add_argument("--item", action="append" if action == "answer" else "store",
+                                        required=action != "answer")
+                if action in ("judge", "return-question", "reask"):
+                    parser.add_argument("--reason", required=True)
+                if action == "judge":
+                    parser.add_argument("--state", choices=("passed", "failed"), required=True)
+                if action == "versus":
+                    parser.add_argument("--versus", choices=("design", "last", "production"), required=True)
+            if action in ("turn-start", "turn-finish", "turn-assign"):
+                parser.add_argument("--request-id")
+                parser.add_argument("--feedback-id", required=True)
+                parser.add_argument("--body", required=action == "turn-finish")
+                if action != "turn-assign":
+                    parser.add_argument("--turn", required=True, type=int)
+                if action != "turn-start":
+                    parser.add_argument("--handler-id", required=action == "turn-assign")
+                if action == "turn-finish":
+                    parser.add_argument("--action", choices=("deliver", "confirm", "return", "verify", "reassign"), required=True)
+                    parser.add_argument("--rule")
+                    parser.add_argument("--run")
+                    parser.add_argument("--screen")
+                    parser.add_argument("--slot", choices=("desktop-light", "desktop-dark", "phone-light", "phone-dark"))
             if action in ("record", "visual", "capture", "recheck", "flow", "smoke", "coverage", "regress", "result", "sign"):
                 parser.add_argument("--run", required=action != "result")
             if action in ("record", "visual", "flow", "smoke", "coverage", "regress"):
@@ -5681,7 +5773,7 @@ def cmd_acceptance(args: argparse.Namespace) -> None:
         elif action in ("heartbeat", "release", "complete", "result"):
             payload = _acceptance_json_file(args.file) if action == "result" else {}
             payload["leaseToken"] = _acceptance_lease(task_id)
-            suffix = "/results/" + _acceptance_id(args.case) if action == "result" else "/" + action
+            suffix = "/results/" + _acceptance_case_id(args.case) if action == "result" else "/" + action
             body = _call("POST", path + suffix, body=payload)
             if action in ("release", "complete"):
                 os.unlink(_acceptance_lease_path(task_id))
