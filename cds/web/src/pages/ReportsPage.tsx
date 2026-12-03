@@ -1,20 +1,20 @@
 import { REPORTS_LEDGER, ReportsSkeleton } from '@/components/skeletons/ReportsSkeleton';
 import { AnchoredPopover } from '@/components/ui/anchored-popover';
-import { ClassificationFilters, ClassificationSummary, NotificationTemplateCatalog, type ClassificationSelection } from '@/components/ReportClassification';
+import { ClassificationFilters, ClassificationSummary, NotificationTemplateCatalog, classificationLabels, type ClassificationSelection } from '@/components/ReportClassification';
 import { matchesClassification } from '../../../src/shared/notification-templates';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { CSSProperties, PointerEvent as ReactPointerEvent } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from 'react';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { parseReportMetadata, REPORT_KINDS } from '../../../src/shared/report-kind';
 import { resolveKindFilter } from '@/lib/reportKindFilter';
 import { effectiveVerdict, severityCount } from '@/lib/defectCounts';
 import {
-  ArrowLeft, ArrowUpDown, Boxes, CalendarDays, Check, ChevronRight, ChevronsDownUp, ChevronsUpDown, CircleAlert, CircleCheck, CircleX, ClipboardCheck, Clock3, Database, Download, FileCode2, FileText, FolderOpen,
-  GitBranch, GitCommitHorizontal, GitPullRequest, History, Inbox, Layers, Link2, Maximize2, Minimize2, MoreVertical, Network, Pencil, Plus, RefreshCw, Save, Search, Share2, SlidersHorizontal, Trash2, Upload, X,
+  ArrowLeft, ArrowUpDown, Boxes, CalendarDays, ChartColumn, Check, ChevronRight, ChevronsDownUp, ChevronsUpDown, CircleAlert, CircleCheck, CircleX, ClipboardCheck, ClipboardList, Clock3, Database, Download, FileCode2, FileText, FolderOpen,
+  GitPullRequest, History, Inbox, Layers, Link2, Link2Off, Maximize2, Minimize2, MoreVertical, Network, Pencil, Plus, RefreshCw, Save, Search, Share2, SlidersHorizontal, Trash2, Upload, X,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { buildMarkdownReportDocument } from '@/lib/report-document';
-import { AppShell, Crumb, PaletteHint, TopBar, Workspace, useFocusTrap } from '@/components/layout/AppShell';
+import { AppShell, Crumb, PaletteHint, TopBar, Workspace, useFocusTrap, type CrumbItem } from '@/components/layout/AppShell';
 import { Button } from '@/components/ui/button';
 import { ConfirmAction } from '@/components/ui/confirm-action';
 import { DropdownDivider, DropdownItem, DropdownLabel, DropdownMenu } from '@/components/ui/dropdown-menu';
@@ -63,8 +63,9 @@ import { ReportsOverviewPanel } from '@/pages/reports/ReportsOverview';
 import { PipelinePanel } from '@/pages/reports/PipelinePanel';
 import { acceptanceView } from '@/lib/acceptance-api';
 import type { AcceptanceView } from '@/lib/acceptance-api';
-import { AcceptanceNavigation, AcceptanceWorkspace } from '@/pages/reports/AcceptanceWorkspace';
-import { ACCEPTANCE_LAYOUT_CLASS } from '@/components/reports/AcceptanceNavigation';
+import { AcceptanceWorkspace } from '@/pages/reports/AcceptanceWorkspace';
+import { ACCEPTANCE_LAYOUT_CLASS } from '@/components/reports/InspectionHeader';
+import { ReportSplitPane } from '@/components/reports/ReportSplitPane';
 
 interface ProjectLite {
   id: string;
@@ -98,6 +99,15 @@ function readOverviewWindow(): OverviewWindow {
   const saved = Number(sessionStorage.getItem('cds-report-overview-days'));
   return (OVERVIEW_WINDOWS as readonly number[]).includes(saved) ? (saved as OverviewWindow) : 7;
 }
+
+/** 验收中心首页的三块：人和智能体归档的验收报告、监控自动生成的告警、汇总图表。 */
+type ReportSection = 'reports' | 'events' | 'overview';
+type LedgerItem =
+  | { type: 'group'; key: string; label: string; depth: number; count: number; fail: number; folder?: ReportFolder }
+  | { type: 'report'; report: AcceptanceReport; depth: number }
+  | { type: 'note'; key: string; label: string };
+/** 清单每次续多少行；第一批已经远多于一屏。 */
+const ROW_BATCH = 120;
 
 type ReportSystemView = 'all' | 'none' | 'recent' | 'older' | 'shared' | 'failed';
 type ProjectFilter = 'all' | 'self' | string;
@@ -157,8 +167,35 @@ function formatTime(iso: string): string {
   return d.toLocaleString('zh-CN', { hour12: false });
 }
 
+/** 清单里只留扫读需要的精度；完整时间在悬停提示里。 */
+function formatShortTime(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  const pad = (value: number): string => String(value).padStart(2, '0');
+  const day = `${pad(d.getMonth() + 1)}/${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  return d.getFullYear() === new Date().getFullYear() ? day : `${d.getFullYear()}/${day}`;
+}
+
+function formatClock(iso: string): string {
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? iso : `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+/** 按读者本地时区归到哪一天；坏时间单独一组，不冒充某一天。 */
+function localDay(iso: string): string {
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? '' : `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+function dayLabel(day: string): string {
+  if (!day) return '时间未知';
+  const [year, month, date] = day.split('-').map(Number);
+  return `${year === new Date().getFullYear() ? '' : `${year}年`}${month}月${date}日 周${'日一二三四五六'[new Date(year, month - 1, date).getDay()]}`;
+}
+
 export function ReportsPage(): JSX.Element {
   const [searchParams, setSearchParams] = useSearchParams();
+  const navigate = useNavigate();
+  // 从清单点开报告时压入一条带此标记的历史；有标记才能安全地「后退」回清单，直达链接没有上一页可退。
+  const openedFromList = Boolean((useLocation().state as { reportFromList?: boolean } | null)?.reportFromList);
   const classificationFilters: ClassificationSelection = { categories: searchParams.get('categories')?.split(',').filter(Boolean) || [], systems: searchParams.get('systems')?.split(',').filter(Boolean) || [], environments: searchParams.get('environments')?.split(',').filter(Boolean) || [] };
   const setClassificationFilters = (v: ClassificationSelection) => { const next = new URLSearchParams(searchParams); for (const [key, values] of Object.entries(v)) { if (values.length) next.set(key, values.join(',')); else next.delete(key); } setSearchParams(next, { replace: true }); };
   const monitorTarget = searchParams.get('target') || '';
@@ -169,13 +206,24 @@ export function ReportsPage(): JSX.Element {
   const folderParam = searchParams.get('folder') || '';
   const centerView = acceptanceView(searchParams.get('view'), reportParam);
   const showOverview = centerView === 'reports' && searchParams.get('view') === 'overview';
-  const setOverviewView = (overview: boolean) => { overviewReturn.current = null; setSearchParams(current => { const next = new URLSearchParams(current); if (overview) next.set('view', 'overview'); else next.delete('view'); return next; }, { replace: true }); };
-  const classificationActive = Boolean(classificationFilters.categories.length || classificationFilters.systems.length || classificationFilters.environments.length);
+  const setSection = (section: ReportSection) => {
+    overviewReturn.current = null;
+    if (section !== 'overview') { setActiveFolder('all'); setSearchQuery(''); }
+    setSearchParams(current => {
+      const next = new URLSearchParams(current);
+      if (section === 'reports') next.delete('view'); else next.set('view', section);
+      // 「某个监控目标的告警」只在告警里成立；带着它切到验收报告，清单必然是空的。
+      if (section === 'reports') next.delete('target');
+      return next;
+    }, { replace: true });
+  };
   const listGeneration = useRef(0), folderScope = useRef(projectId);
   const [foldersError, setFoldersError] = useState('');
   const [reportsError, setReportsError] = useState('');
   const [refreshing, setRefreshing] = useState(false);
-  const readingPosition = useRef({ scroll: 0, reportId: '' });
+  /** 最近读过的报告，收起后焦点回到它那一行；滚动位置由清单自己记。 */
+  const readingPosition = useRef({ reportId: '' });
+  const alreadyOpened = useRef('');
   const navPanel = useRef<HTMLDivElement>(null);
   const reportActionOrigin = useRef<HTMLElement | null>(null);
   const currentProject = useRef(projectId);
@@ -201,6 +249,19 @@ export function ReportsPage(): JSX.Element {
     && (!reportParam || selectedReport.id === reportParam) ? selectedReport : null;
   const selectedRef = useRef(selected);
   selectedRef.current = selected;
+  /** 回到清单后恢复滚动和焦点；等两帧是因为清单从隐藏切回可见后才有高度。 */
+  const restoreReadingPosition = () => {
+    const returningProject = projectId, position = { ...readingPosition.current };
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      if (currentProject.current !== returningProject || selectedRef.current || currentCenterView.current !== 'reports') return;
+      if (document.activeElement instanceof HTMLElement && document.activeElement !== document.body && document.activeElement.isConnected) return;
+      const target = document.querySelector<HTMLElement>(`[data-report-id="${CSS.escape(position.reportId)}"]`)
+        ?? document.querySelector<HTMLElement>('#reports-ledger h2')
+        ?? document.querySelector<HTMLElement>('[data-reports-retry]');
+      target?.focus({ preventScroll: true });
+      target?.scrollIntoView({ block: 'nearest' });
+    }));
+  };
   const directReport = directReportState?.scope === currentReportScope.current ? directReportState : null;
   const [navDrawerOpen, setNavDrawerOpen] = useState(false);
   useFocusTrap(navDrawerOpen, navPanel);
@@ -396,8 +457,16 @@ export function ReportsPage(): JSX.Element {
 
   // A newly archived report need not exist in the already loaded list. Deep links read the actual report directly.
   useEffect(() => {
-    if (centerView === 'reports' && reportParam) void loadDirectReport();
-    else { setDirectReportState(null); setSelected(null); }
+    if (centerView === 'reports' && reportParam) {
+      // 刚从清单点开的报告手上已经有完整元数据，不必再读一遍；读失败反而会盖住能看的报告。
+      if (alreadyOpened.current === reportParam) alreadyOpened.current = '';
+      else void loadDirectReport();
+    } else {
+      const leavingReader = Boolean(selectedRef.current);
+      setDirectReportState(null); setSelected(null);
+      // 浏览器后退也走这里：和点返回按钮一样回到原来的滚动位置与那一行。
+      if (leavingReader && centerView === 'reports') restoreReadingPosition();
+    }
     return () => { reportReadGeneration.current++; };
   }, [loadDirectReport, centerView, reportParam]);
 
@@ -431,20 +500,26 @@ export function ReportsPage(): JSX.Element {
   }, [projectId, projects]);
 
   const allReports = state.status === 'ok' ? state.reports : [];
+  // 监控告警是系统自动写的，没有验收结论；和验收报告混排时，一次抖动就能把真正的报告挤出首屏。
+  const eventsSection = !showOverview && (searchParams.get('view') === 'events' || Boolean(monitorTarget) || Boolean(selected?.monitorEvent));
+  const sectionReports = useMemo(() => allReports.filter((r) => Boolean(r.monitorEvent) === eventsSection), [allReports, eventsSection]);
   const projectFilteredReports = useMemo(() => {
-    if (activeProjectFilter === 'all') return allReports;
-    if (activeProjectFilter === 'self') return allReports.filter((r) => !r.projectId);
-    return allReports.filter((r) => r.projectId === activeProjectFilter);
-  }, [allReports, activeProjectFilter]);
+    if (activeProjectFilter === 'all') return sectionReports;
+    if (activeProjectFilter === 'self') return sectionReports.filter((r) => !r.projectId);
+    return sectionReports.filter((r) => r.projectId === activeProjectFilter);
+  }, [sectionReports, activeProjectFilter]);
 
   // 文件夹与项目筛选联动（与 CreateReportDialog 同一防御）：全局页加载的是所有项目的
   // 文件夹，若不按当前项目筛选过滤，切到某个项目后仍会渲染其它项目的文件夹树
   // （跨项目串扰，2026-07-10 用户反馈）。'self' 只看无项目归属（CDS 自身）的文件夹。
   const scopedFolders = useMemo(() => {
-    if (activeProjectFilter === 'all') return folders;
-    if (activeProjectFilter === 'self') return folders.filter((f) => !f.projectId);
-    return folders.filter((f) => (f.projectId || null) === activeProjectFilter);
-  }, [folders, activeProjectFilter]);
+    // 只装着另一块内容的文件夹（例如只有监控告警的「监控事件」）在这里必然是 0，列出来只会让人点空。
+    const here = new Set(sectionReports.map((r) => r.folderId)), anywhere = new Set(allReports.map((r) => r.folderId));
+    const relevant = folders.filter((f) => here.has(f.id) || !anywhere.has(f.id) || folders.some((child) => child.parentId === f.id));
+    if (activeProjectFilter === 'all') return relevant;
+    if (activeProjectFilter === 'self') return relevant.filter((f) => !f.projectId);
+    return relevant.filter((f) => (f.projectId || null) === activeProjectFilter);
+  }, [folders, activeProjectFilter, sectionReports, allReports]);
 
   const visibleReports = useMemo(() => {
     if (activeFolder === 'all') return projectFilteredReports;
@@ -479,7 +554,6 @@ export function ReportsPage(): JSX.Element {
       && matchesClassification(r.classification, classificationFilters)
       && (!monitorTarget || r.monitorEvent?.targetId === monitorTarget));
   }, [visibleReports, searchQuery, searchParams]);
-  const searching = searchQuery.trim().length > 0;
 
   const folderCounts = useMemo(() => {
     const m = new Map<string, number>();
@@ -505,12 +579,12 @@ export function ReportsPage(): JSX.Element {
   const projectCounts = useMemo(() => {
     const m = new Map<string, number>();
     let self = 0;
-    for (const r of allReports) {
+    for (const r of sectionReports) {
       if (r.projectId) m.set(r.projectId, (m.get(r.projectId) ?? 0) + 1);
       else self += 1;
     }
-    return { byProject: m, self, total: allReports.length };
-  }, [allReports]);
+    return { byProject: m, self, total: sectionReports.length };
+  }, [sectionReports]);
 
   const folderCreateProjectId = useMemo(() => {
     if (projectId) return projectId;
@@ -528,36 +602,83 @@ export function ReportsPage(): JSX.Element {
     if (reportParam) setSearchParams(current => { const params = new URLSearchParams(current); params.delete('report'); return params; }, { replace: true });
   }, [reportParam, setSearchParams]);
 
-  const handleSelectReport = useCallback((report: AcceptanceReport) => {
+  /** 打开的报告写进网址：刷新还在、链接能直接发人、浏览器后退回到清单而不是离开验收中心。 */
+  const openReport = useCallback((report: AcceptanceReport) => {
     reportReadGeneration.current++;
     setDirectReportState(null);
-    if (!selected) readingPosition.current = { scroll: document.querySelector('.cds-main')?.scrollTop || 0, reportId: report.id };
-    setSelected(report);
     setNavDrawerOpen(false);
-    if (reportParam && reportParam !== report.id) setSearchParams(current => { const params = new URLSearchParams(current); params.set('report', report.id); return params; }, { replace: true });
-  }, [selected, reportParam, setSearchParams]);
+    // 网址更新是过渡更新（见 App.tsx 的 v7_startTransition）。报告放进同一次过渡，两者才会一起提交：
+    // 先显示报告会让清单高度先塌成 0，后退时的滚动位置就被记成了 0；换报告时也会闪一下空白。
+    startTransition(() => setSelected(report));
+    // 以地址栏当下的值为准：连按上下键时，上一次更新还没渲染完，组件里的参数是旧的。
+    const params = new URLSearchParams(window.location.search), opened = params.get('report') || '';
+    if (opened === report.id) return;
+    const fromList = Boolean((window.history.state as { usr?: { reportFromList?: boolean } | null } | null)?.usr?.reportFromList);
+    alreadyOpened.current = report.id;
+    params.set('report', report.id);
+    // 阅读中换一份报告只替换当前这条历史，后退一次就回清单，不用逐份退。
+    setSearchParams(params, opened ? { replace: true, state: fromList ? { reportFromList: true } : null } : { state: { reportFromList: true } });
+  }, [setSearchParams]);
+  const handleSelectReport = useCallback((report: AcceptanceReport) => {
+    readingPosition.current = { reportId: report.id };
+    openReport(report);
+  }, [openReport]);
+  const leaveReportUrl = useCallback(() => {
+    if (!reportParam) return;
+    if (openedFromList) navigate(-1);
+    else {
+      const fromEvent = Boolean(selectedRef.current?.monitorEvent);
+      setSearchParams(current => { const next = new URLSearchParams(current); next.delete('report'); if (fromEvent) next.set('view', 'events'); return next; }, { replace: true });
+    }
+  }, [reportParam, openedFromList, navigate, setSearchParams]);
+  const leaveReportUrlRef = useRef(leaveReportUrl);
+  leaveReportUrlRef.current = leaveReportUrl;
   const closeReport = () => {
     reportReadGeneration.current++;
     setDirectReportState(null);
     setSelected(null);
     setNavDrawerOpen(false);
-    const returningProject = projectId, position = { ...readingPosition.current };
-    if (reportParam) setSearchParams(current => { const next = new URLSearchParams(current); next.delete('report'); return next; }, { replace: true });
-    requestAnimationFrame(() => requestAnimationFrame(() => {
-      if (currentProject.current !== returningProject || selectedRef.current || currentCenterView.current !== 'reports') return;
-      if (document.activeElement instanceof HTMLElement && document.activeElement !== document.body && document.activeElement.isConnected) return;
-      document.querySelector('.cds-main')?.scrollTo({ top: position.scroll });
-      const target = document.querySelector<HTMLElement>(`[data-report-id="${CSS.escape(position.reportId)}"]`)
-        ?? document.querySelector<HTMLElement>('#reports-ledger h2')
-        ?? document.querySelector<HTMLElement>('[aria-label="验收中心导航"] [aria-current="page"]');
-      target?.focus({ preventScroll: true });
-    }));
+    leaveReportUrl();
+    restoreReadingPosition();
   };
+  /** 面包屑回到某一层目录：离开报告，并把清单收窄到那一层。 */
+  const openDirectory = (project: ProjectFilter, folder: FolderFilter, section: ReportSection = eventsSection ? 'events' : 'reports') => {
+    reportReadGeneration.current++;
+    setDirectReportState(null);
+    setSelected(null);
+    setNavDrawerOpen(false);
+    setSearchQuery('');
+    setActiveProjectFilter(project);
+    setActiveFolder(folder);
+    readingPosition.current = { reportId: '' };
+    document.querySelector('[data-report-rows]')?.scrollTo({ top: 0 });
+    const next = new URLSearchParams(searchParams);
+    for (const key of ['report', 'folder', 'view', 'target']) next.delete(key);
+    if (section !== 'reports') next.set('view', section);
+    if (next.toString() !== searchParams.toString()) setSearchParams(next);
+    restoreReadingPosition();
+  };
+
+  // Esc 收起正文回到清单；弹层、菜单、全屏和输入框各有自己的 Esc，先让它们。
+  const closeReportRef = useRef(closeReport);
+  closeReportRef.current = closeReport;
+  const reading = Boolean(selected);
+  useEffect(() => {
+    if (!reading) return undefined;
+    const onKey = (event: KeyboardEvent): void => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      if (event.target instanceof HTMLElement && event.target.matches('input,textarea,select,[contenteditable="true"]')) return;
+      if (document.querySelector('[role="dialog"],[role="menu"],[data-cds-anchored-popover],[data-report-expanded]')) return;
+      closeReportRef.current();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [reading]);
 
   const rememberReportActionOrigin = useCallback(() => {
     reportActionOrigin.current = navDrawerOpen
       ? document.querySelector<HTMLElement>('button[aria-label="打开报告目录"]')
-      : document.querySelector<HTMLElement>('[aria-haspopup="menu"][aria-expanded="true"]');
+      : document.querySelector<HTMLElement>('[aria-haspopup="menu"][aria-expanded="true"],[data-report-filter][aria-expanded="true"]');
   }, [navDrawerOpen]);
   const restoreReportActionFocus = (event: Event) => {
     const active = document.activeElement;
@@ -596,21 +717,19 @@ export function ReportsPage(): JSX.Element {
 
   const handleCreated = useCallback((report: AcceptanceReport) => {
     if (currentProject.current !== projectId) return;
-    reportReadGeneration.current++;
-    setDirectReportState(null);
     setCreateOpen(false);
     setToast(`已创建报告「${report.title}」`);
     setState((cur) => (cur.status === 'ok' ? { status: 'ok', reports: [report, ...cur.reports] } : cur));
-    setSelected(report);
-    if (reportParam) setSearchParams(current => { const next = new URLSearchParams(current); next.set('report', report.id); return next; }, { replace: true });
-  }, [projectId, reportParam, setSearchParams]);
+    openReport(report);
+  }, [projectId, openReport]);
 
   const handleDelete = useCallback(async (report: AcceptanceReport) => {
     try {
       await deleteReport(report.id);
       setToast(`已删除报告「${report.title}」`);
       setState((cur) => (cur.status === 'ok' ? { status: 'ok', reports: cur.reports.filter((r) => r.id !== report.id) } : cur));
-      setSelected((cur) => (cur?.id === report.id ? null : cur));
+      // 正在读的就是它：连同网址里的报告编号一起退掉，否则刷新会去找一份已删除的报告。
+      if (selectedRef.current?.id === report.id) { setSelected(null); leaveReportUrlRef.current(); }
     } catch (err) {
       setToast(`删除失败：${err instanceof ApiError ? err.message : String(err)}`);
     }
@@ -719,12 +838,25 @@ export function ReportsPage(): JSX.Element {
     }
   }, [foldersError]);
 
+  const inspectionFromAllProjects = useRef(false);
   const changeCenterView = (nextView: AcceptanceView): void => {
     reportReadGeneration.current++;
     setDirectReportState(null);
     overviewReturn.current = null;
     const next = new URLSearchParams(searchParams);
-    next.set('view', nextView);
+    if (nextView === 'reports') {
+      next.delete('view');
+      // 巡检必须落在某个项目上；从「全部项目」进去的，返回时仍回到「全部项目」。
+      if (inspectionFromAllProjects.current) next.delete('project');
+    } else {
+      next.set('view', nextView);
+      if (centerView === 'reports') {
+        inspectionFromAllProjects.current = !projectId && activeProjectFilter === 'all';
+        // 已经筛过项目，或者本来就只有一个项目时，不让用户再选一遍。
+        const scoped = projectId ? undefined : projects.find((project) => project.id === activeProjectFilter) ?? (projects.length === 1 ? projects[0] : undefined);
+        if (scoped) next.set('project', scoped.id);
+      }
+    }
     next.delete('report'); next.delete('task'); next.delete('case');
     setSelected(null);
     setNavDrawerOpen(false);
@@ -742,6 +874,36 @@ export function ReportsPage(): JSX.Element {
     setSearchParams(next);
   };
 
+  const directoryOpen = Boolean(selected) && navDrawerOpen;
+  // 清单和正文贴边铺满，中间只有一条能拖的线；概况与巡检仍是普通页面。
+  const ledgerShell = centerView === 'reports' && !showOverview;
+  // 面包屑从验收中心往下：项目（全局页才有）、逐级文件夹。阅读时最后一级就是报告所在目录，也能点回去；
+  // 报告标题只在正文头部出现一次，不在这里重复。
+  const directoryCrumbs: CrumbItem[] = [];
+  if (centerView !== 'reports') directoryCrumbs.push({ label: '功能巡检' });
+  else if (showOverview) directoryCrumbs.push({ label: '验收概况' });
+  else {
+    if (eventsSection) directoryCrumbs.push({ label: '监控告警', onSelect: () => openDirectory('all', 'all') });
+    const crumbProject: ProjectFilter = projectId ? 'all' : selected ? selected.projectId || 'self' : activeProjectFilter;
+    if (crumbProject !== 'all') {
+      const owner = projects.find((project) => project.id === crumbProject);
+      directoryCrumbs.push({ label: crumbProject === 'self' ? 'CDS 自身' : owner?.name || owner?.slug || crumbProject, onSelect: () => openDirectory(crumbProject, 'all') });
+    }
+    const crumbFolder = selected ? selected.folderId ?? (folders.length && !eventsSection ? 'none' : 'all') : activeFolder;
+    if (isReportSystemView(crumbFolder)) {
+      if (crumbFolder !== 'all') directoryCrumbs.push({ label: REPORT_SYSTEM_VIEW_DEFINITIONS.find((view) => view.id === crumbFolder)!.label, onSelect: () => openDirectory(crumbProject, crumbFolder) });
+    } else {
+      const chain: ReportFolder[] = [];
+      for (let folder = folders.find((item) => item.id === crumbFolder); folder && !chain.includes(folder); folder = folders.find((item) => item.id === folder!.parentId)) chain.unshift(folder);
+      for (const folder of chain) directoryCrumbs.push({ label: folder.name, onSelect: () => openDirectory(crumbProject, folder.id) });
+    }
+  }
+  const reportsRoot: CrumbItem = { label: '验收中心' };
+  if (centerView !== 'reports') reportsRoot.onSelect = () => changeCenterView('reports');
+  else if (selected || directoryCrumbs.length) reportsRoot.onSelect = () => openDirectory('all', 'all', 'reports');
+  directoryCrumbs.forEach((item, index) => { item.desktopOnly = index < directoryCrumbs.length - 1; });
+  if (!selected && directoryCrumbs.length) delete directoryCrumbs[directoryCrumbs.length - 1].onSelect;
+
   return (
     <AppShell
       active="reports"
@@ -750,7 +912,8 @@ export function ReportsPage(): JSX.Element {
           left={<Crumb items={[
             { label: 'CDS', href: '/project-list' },
             ...(projectId ? [{ label: projectName || projectId, href: `/branches/${encodeURIComponent(projectId)}` }] : []),
-            { label: '验收中心' },
+            reportsRoot,
+            ...directoryCrumbs,
           ]} />}
           right={(
             <>
@@ -771,6 +934,8 @@ export function ReportsPage(): JSX.Element {
                 </div>
               ) : null}
               {centerView === 'reports' ? <>
+                {!selected && !showOverview ? <Button variant="ghost" size="sm" title="通过率、覆盖和走向" onClick={() => setSection('overview')}><ChartColumn />验收概况</Button> : null}
+                {!selected ? <Button variant="ghost" size="sm" title="用同一张清单定期检查重要功能" onClick={() => changeCenterView('templates')}><ClipboardList />功能巡检</Button> : null}
                 <Button variant="outline" size="sm" disabled={refreshing || directReport?.status === 'loading'} onClick={() => { void load(); if (reportParam) void loadDirectReport(); }}><RefreshCw />{refreshing || directReport?.status === 'loading' ? '刷新中' : '刷新'}</Button>
                 <Button size="sm" onClick={() => setCreateOpen(true)}><Plus />新建报告</Button>
               </> : null}
@@ -779,11 +944,11 @@ export function ReportsPage(): JSX.Element {
         />
       )}
     >
-      <Workspace fluid className={selected || centerView !== 'reports' ? 'cds-workspace--fill' : undefined}>
-        <div className={ACCEPTANCE_LAYOUT_CLASS}>
-          <AcceptanceNavigation view={centerView} onChange={changeCenterView} />
-          {centerView !== 'reports' ? <div className="min-h-0 overflow-y-auto lg:flex-1"><AcceptanceWorkspace key={projectId} projectId={projectId} projects={projects} view={centerView} onProjectChange={changeAcceptanceProject} /></div> : null}
+      <Workspace fluid className={ledgerShell ? 'cds-workspace--fill cds-workspace--bleed' : centerView !== 'reports' ? 'cds-workspace--fill' : undefined}>
+        <div className={ledgerShell ? REPORTS_LEDGER.shell : ACCEPTANCE_LAYOUT_CLASS}>
+          {centerView !== 'reports' ? <AcceptanceWorkspace key={projectId} projectId={projectId} projects={projects} view={centerView} onProjectChange={changeAcceptanceProject} onViewChange={changeCenterView} onBack={() => changeCenterView('reports')} /> : null}
           {centerView === 'reports' ? <>
+          <div className={ledgerShell ? 'flex shrink-0 flex-col gap-2 px-4 pt-3 empty:hidden lg:px-5' : 'contents'}>
           {toast ? (
             <div className="shrink-0 rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))] px-3 py-2 text-sm">{toast}</div>
           ) : null}
@@ -792,29 +957,51 @@ export function ReportsPage(): JSX.Element {
           {reportsError && state.status === 'ok' ? <div role="alert" className="flex flex-wrap items-center gap-2 text-sm"><span className="min-w-0 flex-1 break-words">报告刷新失败，以下保留上次读取结果。{reportsError}</span><Button variant="outline" size="sm" disabled={refreshing} onClick={() => void load()}>重试读取报告</Button></div> : null}
           {directReport?.status === 'loading' && !selected ? <LoadingBlock label="正在打开验收报告" /> : null}
           {directReport?.status === 'error' ? <div role="alert" className="space-y-2"><ErrorBlock message={directReport.message || '报告未能打开，请重新读取。'} /><Button variant="outline" onClick={() => void loadDirectReport()}>重试打开报告</Button></div> : null}
-          {state.status === 'loading' && !selected && directReport?.status !== 'loading' ? <ReportsSkeleton overview={showOverview} /> : null}
-          {state.status === 'error' ? <div role="alert" className="space-y-2"><ErrorBlock message={selected ? `报告清单未读取成功，当前报告仍可阅读。${state.message}` : state.transient ? '报告暂时无法读取，请稍后重试。' : state.message} /><Button variant="outline" disabled={refreshing} onClick={() => void load()}>重试读取报告</Button></div> : null}
+          {state.status === 'error' ? <div role="alert" className="space-y-2"><ErrorBlock message={selected ? `报告清单未读取成功，当前报告仍可阅读。${state.message}` : state.transient ? '报告暂时无法读取，请稍后重试。' : state.message} /><Button data-reports-retry variant="outline" disabled={refreshing} onClick={() => void load()}>重试读取报告</Button></div> : null}
 
           {state.status === 'ok' && !selected && !showOverview && overviewState.status === 'error' ? <div role="alert" className="flex flex-wrap items-center gap-2 text-sm"><span className="min-w-0 flex-1 break-words">版本关系汇总未读取成功，当前保留原始报告清单，暂不折叠历史版本。{overviewState.message}</span><Button size="sm" variant="outline" onClick={() => void loadOverview()}>重试版本汇总</Button></div> : null}
-          {state.status === 'ok' && !selected ? <div className={REPORTS_LEDGER.toolbar}>
-            <div className={REPORTS_LEDGER.viewSwitch} role="group" aria-label="报告视图">
-              <Button size="sm" variant={!showOverview ? 'default' : 'ghost'} aria-pressed={!showOverview} onClick={() => setOverviewView(false)}>报告</Button>
-              <Button size="sm" variant={showOverview ? 'default' : 'ghost'} aria-pressed={showOverview} onClick={() => setOverviewView(true)}>验收概况</Button>
-            </div>
-            <details className="min-w-0"><summary className="cursor-pointer text-sm">分类筛选{classificationActive ? ` · 已选 ${classificationFilters.categories.length + classificationFilters.systems.length + classificationFilters.environments.length} 项` : ''}</summary><div className="mt-2"><ClassificationFilters value={classificationFilters} onChange={setClassificationFilters} /></div></details>
-            {classificationActive ? <Button variant="ghost" size="sm" onClick={() => setClassificationFilters({ categories: [], systems: [], environments: [] })}>清空分类筛选</Button> : null}
-            <NotificationTemplateCatalog />
-            {evidenceOrigin && !showOverview ? <Button variant="ghost" size="sm" onClick={() => {
-              overviewReturn.current = { scroll: evidenceOrigin.scroll, target: evidenceOrigin.target, afterGeneration: overviewReqRef.current + 1 };
-              setActiveProjectFilter(evidenceOrigin.project); setActiveFolder(evidenceOrigin.folder);
-              setSearchQuery(evidenceOrigin.search); setOverviewDays(evidenceOrigin.days);
-              setSearchParams(evidenceOrigin.query, { replace: true }); setEvidenceOrigin(null);
-            }}><ArrowLeft />返回原验收概况</Button> : null}
-            {monitorTarget ? <span className="text-xs text-muted-foreground">当前监控目标的事件报告</span> : null}
-            {showOverview && (classificationActive || monitorTarget) ? <span className="text-xs text-muted-foreground">报告筛选保留；概况按项目与完成窗口汇总全部目标。</span> : null}
-          </div> : null}
-          {state.status === 'ok' ? <div className={selected ? 'hidden' : undefined}>
+          </div>
+          {state.status === 'loading' && !selected && directReport?.status !== 'loading' ? <ReportsSkeleton overview={showOverview} /> : null}
+          {/* 清单只有这一份，打开报告时收窄、关上时展开，不换组件：筛选、分组和位置因此天然不变。
+              手机上正文占满，同一份清单改成左侧抽屉。真没有报告时才收起，搜索没命中也要留着，否则输入框跟着消失。 */}
+          {/* 清单没到、也没在读报告时不渲染：空分栏同样会占掉一半高度，把加载占位压成半屏再跳回来。 */}
+          {state.status === 'ok' || selected ? <ReportSplitPane reading={Boolean(selected)} plain={showOverview} list={state.status === 'ok' && (!selected || allReports.length > 0) ? <div
+            ref={navPanel}
+            role={directoryOpen ? 'dialog' : undefined} aria-modal={directoryOpen || undefined} aria-label={directoryOpen ? '报告目录' : undefined}
+            className={showOverview ? '' : !selected ? 'flex min-h-0 min-w-0 flex-1 flex-col bg-card' : `min-h-0 flex-col bg-card lg:static lg:z-auto lg:flex lg:w-[var(--report-nav-width)] lg:shrink-0 lg:shadow-none ${directoryOpen ? 'fixed inset-y-0 left-0 z-[95] flex w-[min(88vw,26.25rem)] shadow-2xl' : 'hidden'}`}
+          >
+            {directoryOpen ? (
+              <div className="flex h-11 shrink-0 items-center justify-between px-3 text-sm font-medium lg:hidden">
+                <span>报告目录</span>
+                <Button variant="ghost" size="sm" className="min-h-[3.25rem]" aria-label="收起报告目录" onClick={() => setNavDrawerOpen(false)}>关闭</Button>
+              </div>
+            ) : null}
             <ReportsHome
+              selectedId={selected?.id ?? null}
+              drawerOpen={directoryOpen}
+              foldersConfirmed={!foldersError}
+              onRenameFolder={requestRenameFolder}
+              onDeleteFolder={requestDeleteFolder}
+              key={eventsSection ? 'events' : 'reports'}
+              eventsSection={eventsSection}
+              sectionTotal={sectionReports.length}
+              eventCount={allReports.length - allReports.filter((report) => !report.monitorEvent).length}
+              onSectionChange={setSection}
+              lead={evidenceOrigin && !showOverview ? <Button variant="ghost" size="sm" className="h-7" onClick={() => {
+                overviewReturn.current = { scroll: evidenceOrigin.scroll, target: evidenceOrigin.target, afterGeneration: overviewReqRef.current + 1 };
+                setActiveProjectFilter(evidenceOrigin.project); setActiveFolder(evidenceOrigin.folder);
+                setSearchQuery(evidenceOrigin.search); setOverviewDays(evidenceOrigin.days);
+                setSearchParams(evidenceOrigin.query, { replace: true }); setEvidenceOrigin(null);
+              }}><ArrowLeft />返回原验收概况</Button> : null}
+              classification={classificationFilters}
+              onClassificationChange={setClassificationFilters}
+              monitorTarget={monitorTarget}
+              onClearUrlFilters={(keys = ['categories', 'systems', 'environments', 'target', 'folder']) => setSearchParams(current => {
+                const next = new URLSearchParams(current);
+                for (const key of keys) next.delete(key);
+                if (eventsSection) next.set('view', 'events');
+                return next;
+              }, { replace: true })}
               showOverview={showOverview}
               onRememberOverview={(target) => setEvidenceOrigin({ query: searchParams.toString(), project: activeProjectFilter, folder: activeFolder, search: searchQuery, days: overviewDays, scroll: document.querySelector('.cds-main')?.scrollTop || 0, target })}
               folderActionsAvailable={!foldersError}
@@ -856,95 +1043,12 @@ export function ReportsPage(): JSX.Element {
               onSync={openMapImport}
               onManageConnections={setKnowledgeDialogReport}
             />
-          </div> : null}
-
-          {selected ? (
-            <div className="flex min-h-0 flex-1 flex-col">
-              <div className="flex min-h-0 flex-1 flex-col gap-4 lg:flex-row">
-                {searchedReports.length > 0 ? (
-                    <ReportList
-                      folderActionsAvailable={!foldersError}
-                      foldersConfirmed={!foldersError}
-                      reports={searchedReports}
-                      folders={scopedFolders}
-                      projects={projects}
-                      projectCounts={projectCounts}
-                      activeProjectFilter={activeProjectFilter}
-                      counts={folderCounts}
-                      activeFilter={activeFolder}
-                      selectedId={selected?.id ?? null}
-                      searchQuery={searchQuery}
-                      searching={searching}
-                      onSearchChange={setSearchQuery}
-                      groupByProject={!projectId && activeProjectFilter === 'all'}
-                      onSelect={handleSelectReport}
-                      onDelete={requestDeleteReport}
-                      onMove={handleMove}
-                      onCopy={handleCopyLink}
-                      onSync={openMapImport}
-                      onManageConnections={setKnowledgeDialogReport}
-                      onProjectFilterSelect={handleProjectFilterChange}
-                      onFilterSelect={setActiveFolder}
-                      onCreateFolder={requestCreateFolder}
-                      onRenameFolderRequest={requestRenameFolder}
-                      onDeleteFolder={requestDeleteFolder}
-                      showProjectFilter={!projectId}
-                      className={selected ? 'hidden lg:flex' : undefined}
-                    />
-                ) : null}
-                <ReportViewer onClassified={(updated) => { setSelected(current => current?.id === updated.id ? updated : current); setState(cur => cur.status === 'ok' ? { ...cur, reports: cur.reports.map(r => r.id === updated.id ? updated : r) } : cur); }} report={selected} onBack={closeReport} onOpenNav={() => setNavDrawerOpen(true)} onSync={openMapImport} />
-              </div>
-              {/* 抽屉 z-[90]：全屏面板带（60-100），必须低于 dropdown/dialog portal（300），
-                  否则抽屉内的文件夹菜单与重命名弹窗会被抽屉整体盖住（2026-07-09 修复，
-                  刻度表见根 .claude/rules/cds-theme-tokens.md §4 新栈段） */}
-              {selected && navDrawerOpen ? (
-                <div className="fixed inset-0 z-[90] lg:hidden">
-                  <button
-                    type="button"
-                    className="absolute inset-0 bg-black/30"
-                    aria-label="关闭报告目录"
-                    onClick={() => setNavDrawerOpen(false)}
-                  />
-                  <div ref={navPanel} role="dialog" aria-modal="true" aria-label="报告目录" className="absolute left-0 top-0 flex h-full w-[min(88vw,26.25rem)] flex-col border-r border-[hsl(var(--hairline))] bg-[hsl(var(--background))] shadow-2xl">
-                    <div className="flex h-11 shrink-0 items-center justify-between border-b border-[hsl(var(--hairline))] px-3 text-sm font-medium">
-                      <span>报告目录</span>
-                      <Button variant="ghost" size="sm" className="min-h-[3.25rem]" aria-label="收起报告目录" onClick={() => setNavDrawerOpen(false)}>关闭</Button>
-                    </div>
-                    <ReportList
-                      folderActionsAvailable={!foldersError}
-                      foldersConfirmed={!foldersError}
-                      reports={searchedReports}
-                      folders={scopedFolders}
-                      projects={projects}
-                      projectCounts={projectCounts}
-                      activeProjectFilter={activeProjectFilter}
-                      counts={folderCounts}
-                      activeFilter={activeFolder}
-                      selectedId={selected?.id ?? null}
-                      searchQuery={searchQuery}
-                      searching={searching}
-                      onSearchChange={setSearchQuery}
-                      groupByProject={!projectId && activeProjectFilter === 'all'}
-                      onSelect={handleSelectReport}
-                      onDelete={requestDeleteReport}
-                      onMove={handleMove}
-                      onCopy={handleCopyLink}
-                      onSync={openMapImport}
-                      onManageConnections={setKnowledgeDialogReport}
-                      onProjectFilterSelect={handleProjectFilterChange}
-                      onFilterSelect={setActiveFolder}
-                      onCreateFolder={requestCreateFolder}
-                      onRenameFolderRequest={requestRenameFolder}
-                      onDeleteFolder={requestDeleteFolder}
-                      showProjectFilter={!projectId}
-                      resizable={false}
-                      className="min-h-0 flex-1 rounded-none border-0"
-                    />
-                  </div>
-                </div>
-              ) : null}
-            </div>
-          ) : null}
+          </div> : null}>
+            {selected ? <ReportViewer onClassified={(updated) => { setSelected(current => current?.id === updated.id ? updated : current); setState(cur => cur.status === 'ok' ? { ...cur, reports: cur.reports.map(r => r.id === updated.id ? updated : r) } : cur); }} report={selected} onBack={closeReport} onOpenNav={() => setNavDrawerOpen(true)} onSync={openMapImport} /> : null}
+          </ReportSplitPane> : null}
+          {/* 抽屉遮罩 z-[90]、抽屉 z-[95]：全屏面板带（60-100），必须低于 dropdown/dialog portal（300），
+              刻度表见根 .claude/rules/cds-theme-tokens.md §4 新栈段 */}
+          {directoryOpen ? <button type="button" className="fixed inset-0 z-[90] bg-black/30 lg:hidden" aria-label="关闭报告目录" onClick={() => setNavDrawerOpen(false)} /> : null}
           </> : null}
         </div>
       </Workspace>
@@ -1010,10 +1114,27 @@ export function ReportsPage(): JSX.Element {
  * 默认折叠被取代的早期版本（同一验收目标只展示最新版，标「v3 · 取代 2 份」）。
  */
 function ReportsHome({
+  eventsSection, sectionTotal, eventCount, onSectionChange, lead, classification, onClassificationChange, monitorTarget, onClearUrlFilters,
   onRememberOverview, onShowReports, showOverview = false, folderActionsAvailable = true, overviewState, pipelineState, isGlobalScope, onOpenProject, onRetryOverview, allReports, reports, folders, scopedFolders, projects, projectCounts, folderCounts,
   activeProjectFilter, activeFolder, searchQuery, onSearchChange, showProjectFilter, onProjectFilterSelect, onFilterSelect,
-  onCreateFolder, onCreate, onSelect, onDelete, onMove, onCopy, onSync, onManageConnections,
+  onCreateFolder, onRenameFolder, onDeleteFolder, foldersConfirmed, selectedId, drawerOpen, onCreate, onSelect, onDelete, onMove, onCopy, onSync, onManageConnections,
 }: {
+  onRenameFolder: (folder: ReportFolder) => void;
+  onDeleteFolder: (folder: ReportFolder) => void;
+  foldersConfirmed: boolean;
+  /** 正在读的报告；有值时清单收窄到正文左侧，没有时占满整页。 */
+  selectedId: string | null;
+  drawerOpen: boolean;
+  eventsSection: boolean;
+  sectionTotal: number;
+  eventCount: number;
+  onSectionChange: (section: ReportSection) => void;
+  /** 从概况钻取过来时的返回入口，和页签同一行。 */
+  lead: ReactNode;
+  classification: ClassificationSelection;
+  onClassificationChange: (value: ClassificationSelection) => void;
+  monitorTarget: string;
+  onClearUrlFilters: (keys?: string[]) => void;
   onShowReports: (clearFilters?: boolean) => void;
   onRememberOverview: (target: string) => void;
   showOverview?: boolean;
@@ -1046,10 +1167,14 @@ function ReportsHome({
   onSync: (report: AcceptanceReport) => void;
   onManageConnections: (report: AcceptanceReport) => void;
 }): JSX.Element {
+  const compact = selectedId !== null;
+  // 报告论份，告警论条。
+  const unit = eventsSection ? '条' : '份';
   const [kindFilter, setKindFilter] = useState<string>('all');
+  const [outcomeFilter, setOutcomeFilter] = useState<string>('all');
   const [showSuperseded, setShowSuperseded] = useState(false);
-  const [page, setPage] = useState(0);
-  const PAGE_SIZE = 20;
+  const [limit, setLimit] = useState(ROW_BATCH);
+  const showFromTop = (): void => { setLimit(ROW_BATCH); rowsBox.current?.scrollTo({ top: 0 }); };
 
   const overview = overviewState.status === 'ok' ? overviewState.overview : null;
   const reportById = useMemo(() => new Map(allReports.map((r) => [r.id, r] as const)), [allReports]);
@@ -1084,20 +1209,30 @@ function ReportsHome({
     }
     return m;
   }, [reports, kindFor, supersededIds, showSuperseded]);
-  const ledgerRows = useMemo(() => reports
+  const outcomeFor = useCallback((report: AcceptanceReport): string => report.monitorEvent?.state
+    ?? refById.get(report.id)?.verdict ?? effectiveVerdict(report) ?? 'none', [refById]);
+  const matchedRows = useMemo(() => reports
     .filter((r) => showSuperseded || !supersededIds.has(r.id))
     .filter((r) => kindFilter === 'all' || kindFor(r) === kindFilter)
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt)), [reports, kindFor, supersededIds, showSuperseded, kindFilter]);
-  const totalVisible = ledgerRows.length;
-  const pageCount = Math.max(1, Math.ceil(totalVisible / PAGE_SIZE));
-  const safePage = Math.min(page, pageCount - 1);
-  const pageRows = ledgerRows.slice(safePage * PAGE_SIZE, safePage * PAGE_SIZE + PAGE_SIZE);
+  const ledgerRows = useMemo(() => (outcomeFilter === 'all' ? matchedRows : matchedRows.filter((r) => outcomeFor(r) === outcomeFilter)), [matchedRows, outcomeFor, outcomeFilter]);
+  // 打开清单第一件事是「有没有没通过的」，所以常驻页签给结论；类型、文件夹、分类都进一个「筛选」。
+  const outcomeTabs = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const r of matchedRows) counts.set(outcomeFor(r), (counts.get(outcomeFor(r)) ?? 0) + 1);
+    const options: Array<[string, string]> = eventsSection
+      ? [['open', '未恢复'], ['recovered', '已恢复'], ['drill', '演练']]
+      : [['fail', '未通过'], ['conditional', '原则性通过'], ['pass', '通过'], ['none', '无结论']];
+    return [{ id: 'all', label: '全部', count: matchedRows.length },
+      ...options.map(([id, label]) => ({ id, label, count: counts.get(id) ?? 0 }))
+        // 少见的档没有内容就不占位；正选中的那一档必须留着，否则空清单没有控件能解释。
+        .filter((tab) => tab.count > 0 || tab.id === outcomeFilter || !['none', 'drill'].includes(tab.id))];
+  }, [matchedRows, outcomeFor, outcomeFilter, eventsSection]);
   const hiddenSuperseded = useMemo(() => reports.filter((r) => supersededIds.has(r.id)).length, [reports, supersededIds]);
   const kindTabs = useMemo(() => {
     const order = [...REPORT_KINDS, '其他'];
     return order.filter((k) => (kindCounts.get(k) ?? 0) > 0).map((k) => ({ kind: k, count: kindCounts.get(k) ?? 0 }));
   }, [kindCounts]);
-  const allCount = useMemo(() => Array.from(kindCounts.values()).reduce((a, b) => a + b, 0), [kindCounts]);
   // 选中的类型在新作用域里一份都没有时，页签会被 kindTabs 摘掉（它只留 count > 0 的），
   // 而 ledgerRows 还照着它过滤：台账空着，界面上却没有任何选中的控件能解释或清掉它。
   // 判据在 resolveKindFilter 里，这里只负责接线。
@@ -1105,7 +1240,7 @@ function ReportsHome({
     const next = resolveKindFilter(kindFilter, kindTabs);
     if (next === kindFilter) return;
     setKindFilter(next);
-    setPage(0);
+    setLimit(ROW_BATCH);
   }, [kindTabs, kindFilter]);
 
   const openById = useCallback((id: string) => {
@@ -1113,8 +1248,12 @@ function ReportsHome({
     if (r) onSelect(r);
   }, [reportById, onSelect]);
   const jumpTo = useCallback((anchor: 'clusters' | 'coverage' | 'ledger', clearFilters = false) => {
-    const id = anchor === 'clusters' ? 'reports-clusters' : anchor === 'coverage' ? 'reports-coverage' : 'reports-ledger';
-    if (anchor === 'ledger') onShowReports(clearFilters);
+    const id = anchor === 'clusters' ? 'reports-clusters' : 'reports-coverage';
+    if (anchor === 'ledger') {
+      onShowReports(clearFilters);
+      document.querySelector('.cds-main')?.scrollTo({ top: 0 });
+      return;
+    }
     requestAnimationFrame(() => document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
   }, [onShowReports]);
   // 「证据」= 把该对象的全部报告平铺进台账（搜索对象名），而不是只开最新一份。
@@ -1126,19 +1265,152 @@ function ReportsHome({
     onSearchChange(cluster.target);
     onFilterSelect('all');
     setKindFilter('all');
+    setOutcomeFilter('all');
     setShowSuperseded(true);
-    setPage(0);
+    setLimit(ROW_BATCH);
     window.setTimeout(() => jumpTo('ledger', true), 0);
   }, [onRememberOverview, onSearchChange, onFilterSelect, jumpTo]);
 
+  const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(() => new Set());
+  const [groupMode, setGroupMode] = useState<ReportGrouping>(() => (sessionStorage.getItem('cds-report-grouping') === 'folder' ? 'folder' : 'date'));
+  const [sortMode, setSortMode] = useState<ReportSort>(() => {
+    const saved = sessionStorage.getItem('cds-report-sort');
+    return saved === 'oldest' || saved === 'title' ? saved : 'newest';
+  });
+  const [contextMenu, setContextMenu] = useState<{ x: number; y: number; report: AcceptanceReport } | null>(null);
+  useEffect(() => { sessionStorage.setItem('cds-report-grouping', groupMode); }, [groupMode]);
+  useEffect(() => { sessionStorage.setItem('cds-report-sort', sortMode); }, [sortMode]);
+
+  const searching = searchQuery.trim().length > 0;
+  // 搜索时按文件夹分组会把零星命中拆得到处都是，直接平铺；按日期分组仍然有用，保留。
+  const grouping: 'date' | 'project' | 'folder' | 'flat' = groupMode === 'date' ? 'date' : searching ? 'flat' : isGlobalScope ? 'project' : 'folder';
+  const items = useMemo((): LedgerItem[] => {
+    const rows = [...ledgerRows].sort((a, b) => (sortMode === 'title' ? a.title.localeCompare(b.title, 'zh-CN')
+      : sortMode === 'oldest' ? a.createdAt.localeCompare(b.createdAt) : b.createdAt.localeCompare(a.createdAt)));
+    const failing = (list: AcceptanceReport[]): number => list.filter((r) => ['fail', 'open'].includes(outcomeFor(r))).length;
+    const asRows = (list: AcceptanceReport[], depth = 0): LedgerItem[] => list.map((report) => ({ type: 'report', report, depth }));
+    if (grouping === 'flat') return asRows(rows);
+    if (grouping === 'date') {
+      const days = new Map<string, AcceptanceReport[]>();
+      for (const r of rows) { const key = localDay(r.createdAt); days.set(key, [...(days.get(key) ?? []), r]); }
+      return [...days.entries()].sort(([a], [b]) => (sortMode === 'oldest' ? a.localeCompare(b) : b.localeCompare(a)))
+        .flatMap(([day, list]): LedgerItem[] => [
+          { type: 'group', key: `date:${day}`, label: dayLabel(day), depth: 0, count: list.length, fail: failing(list) },
+          ...(collapsedGroups.has(`date:${day}`) ? [] : asRows(list)),
+        ]);
+    }
+    const known = new Set(scopedFolders.map((folder) => folder.id));
+    const unknown = foldersConfirmed ? [] : rows.filter((r) => r.folderId && !known.has(r.folderId));
+    const placed = rows.filter((r) => !unknown.includes(r));
+    const inFolder = (id: string): AcceptanceReport[] => placed.filter((r) => r.folderId === id);
+    const children = (id: string | null): ReportFolder[] => scopedFolders.filter((folder) => (folder.parentId ?? null) === id);
+    const everything = (folder: ReportFolder): AcceptanceReport[] => [...inFolder(folder.id), ...children(folder.id).flatMap(everything)];
+    // 空文件夹只在没有任何筛选时出现（那时它是移动报告的目标），筛选中出现只会让人点空。
+    const unfiltered = activeFolder === 'all' && outcomeFilter === 'all' && kindFilter === 'all';
+    const folderItems = (folder: ReportFolder, depth: number): LedgerItem[] => {
+      const all = everything(folder);
+      if (!all.length && !unfiltered) return [];
+      return [{ type: 'group', key: folder.id, label: folder.name, depth, count: all.length, fail: failing(all), folder },
+        ...(collapsedGroups.has(folder.id) ? [] : [...children(folder.id).flatMap((child) => folderItems(child, depth + 1)), ...asRows(inFolder(folder.id), depth + 1)])];
+    };
+    const loose = placed.filter((r) => !r.folderId || !known.has(r.folderId));
+    const result: LedgerItem[] = [];
+    if (grouping === 'folder') result.push(...children(null).flatMap((folder) => folderItems(folder, 0)), ...asRows(loose));
+    else {
+      const present = new Set<string | null>([...scopedFolders.map((folder) => folder.projectId || null), ...placed.map((r) => r.projectId || null)]);
+      const ordered = [...(present.has(null) ? [null] : []), ...projects.filter((p) => present.has(p.id)).map((p) => p.id), ...[...present].filter((id) => id !== null && !projects.some((p) => p.id === id))];
+      for (const id of ordered) {
+        const roots = children(null).filter((folder) => (folder.projectId || null) === id);
+        const own = placed.filter((r) => (r.projectId || null) === id);
+        if (!own.length && (!unfiltered || !roots.length)) continue;
+        const key = `project:${id ?? 'self'}`;
+        result.push({ type: 'group', key, label: projectName(id), depth: 0, count: own.length, fail: failing(own) });
+        if (!collapsedGroups.has(key)) result.push(...roots.flatMap((folder) => folderItems(folder, 1)), ...asRows(loose.filter((r) => (r.projectId || null) === id)));
+      }
+    }
+    if (unknown.length) result.push({ type: 'note', key: 'unconfirmed-directory', label: '以下报告的所属目录暂不可确认' }, ...asRows(unknown));
+    return result;
+  }, [ledgerRows, sortMode, grouping, outcomeFor, collapsedGroups, scopedFolders, foldersConfirmed, activeFolder, outcomeFilter, kindFilter, projects, projectName]);
+  const groupKeys = useMemo(() => items.filter((item): item is Extract<LedgerItem, { type: 'group' }> => item.type === 'group').map((item) => item.key), [items]);
+  const allCollapsed = groupKeys.length > 0 && groupKeys.every((key) => collapsedGroups.has(key));
+
+  // 一次先渲染一屏多，滚到底再续，不让用户翻页；正在读的那一份无论排第几都要在场。
+  const selectedIndex = selectedId ? items.findIndex((item) => item.type === 'report' && item.report.id === selectedId) : -1;
+  const shown = Math.max(limit, selectedIndex + 40);
+  const rowsBox = useRef<HTMLDivElement>(null);
+  const moreRows = useRef<HTMLDivElement>(null);
+  const hasMore = shown < items.length;
+  useEffect(() => {
+    const target = moreRows.current;
+    if (!target || !hasMore || typeof IntersectionObserver === 'undefined') return undefined;
+    const observer = new IntersectionObserver((entries) => { if (entries.some((entry) => entry.isIntersecting)) setLimit(shown + ROW_BATCH); }, { root: rowsBox.current, rootMargin: '60% 0px' });
+    observer.observe(target);
+    return () => observer.disconnect();
+    // 概况页不渲染清单，切回来时触发点是新节点，必须重新挂。
+  }, [hasMore, shown, showOverview]);
+
+  // 同一张清单的两种宽度：展开时记住整页清单的位置，收起时放回去；收窄后停在正在读的那一份。
+  const fullScroll = useRef(0);
+  const located = useRef('');
+  const pick = (report: AcceptanceReport): void => {
+    if (!compact) fullScroll.current = rowsBox.current?.scrollTop ?? 0;
+    onSelect(report);
+  };
+  useLayoutEffect(() => {
+    const box = rowsBox.current;
+    if (!box) return;
+    if (!compact) { if (located.current) box.scrollTop = fullScroll.current; located.current = ''; return; }
+    const row = box.querySelector<HTMLElement>('[data-active-report]');
+    if (!row || !box.clientHeight) return;
+    const top = row.getBoundingClientRect().top - box.getBoundingClientRect().top;
+    const visible = top >= 40 && top + row.offsetHeight <= box.clientHeight;
+    if (!located.current || !visible) box.scrollTop += top - box.clientHeight / 3;
+    located.current = selectedId ?? '';
+  }, [compact, selectedId, drawerOpen, selectedIndex >= 0]);
+  const moveBetweenRows = (event: ReactKeyboardEvent<HTMLDivElement>): void => {
+    const step = event.key === 'ArrowDown' ? 1 : event.key === 'ArrowUp' ? -1 : 0;
+    const current = event.target instanceof HTMLElement && event.target.matches('[data-report-id]') ? event.target : null;
+    if (!step || !current || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    const all = [...event.currentTarget.querySelectorAll<HTMLElement>('[data-report-id]')];
+    const next = all[all.indexOf(current) + step];
+    if (!next) return;
+    event.preventDefault();
+    next.focus({ preventScroll: true });
+    next.scrollIntoView({ block: 'nearest' });
+    const report = reportById.get(next.dataset.reportId ?? '');
+    if (compact && report) pick(report);
+  };
+
   const filterMenu = (
-    <div className="flex items-center gap-1">
+    <div className="flex min-w-0 items-center gap-0.5">
       {showProjectFilter ? (
         <ProjectFilterMenu projects={projects} counts={projectCounts} active={activeProjectFilter} onSelect={onProjectFilterSelect} />
       ) : null}
-      <ReportFilterMenu folders={scopedFolders} counts={folderCounts} active={activeFolder} onSelect={onFilterSelect} onRequestCreate={onCreateFolder} />
+      <ReportArrangeMenu groupMode={groupMode} sortMode={sortMode} onGroupChange={setGroupMode} onSortChange={setSortMode} />
+      <LedgerFilterPanel
+        kinds={eventsSection ? [] : kindTabs}
+        kind={kindFilter}
+        onKindChange={(kind) => { setKindFilter(kind); setLimit(ROW_BATCH); }}
+        folders={eventsSection ? [] : scopedFolders}
+        counts={folderCounts}
+        folder={activeFolder}
+        onFolderChange={(folder) => { onFilterSelect(folder); setLimit(ROW_BATCH); }}
+        onCreateFolder={onCreateFolder}
+        showFolders={!eventsSection}
+        classification={classification}
+        onClassificationChange={(value) => { onClassificationChange(value); showFromTop(); }}
+        iconOnly={compact}
+      />
+      {groupKeys.length > 0 ? <Button variant="ghost" size="icon" className="h-7 w-7 text-muted-foreground" aria-label={allCollapsed ? '全部展开' : '全部折叠'} title={allCollapsed ? '全部展开' : '全部折叠'} onClick={() => setCollapsedGroups(allCollapsed ? new Set() : new Set(groupKeys))}>{allCollapsed ? <ChevronsUpDown /> : <ChevronsDownUp />}</Button> : null}
     </div>
   );
+  // 生效中的筛选逐个摆出来，能单独去掉；清单变少时用户知道是哪一条挡住的。
+  const activeFilters: Array<{ key: string; label: string; onRemove: () => void }> = [
+    ...(kindFilter !== 'all' ? [{ key: 'kind', label: `类型：${kindFilter}`, onRemove: () => setKindFilter('all') }] : []),
+    ...(activeFolder !== 'all' ? [{ key: 'folder', label: `范围：${REPORT_SYSTEM_VIEW_DEFINITIONS.find((view) => view.id === activeFolder)?.label ?? folders.find((folder) => folder.id === activeFolder)?.name ?? '文件夹'}`, onRemove: () => onFilterSelect('all') }] : []),
+    ...classificationLabels(classification).map((item) => ({ key: `${item.field}:${item.value}`, label: item.label, onRemove: () => onClassificationChange({ ...classification, [item.field]: classification[item.field].filter((value) => value !== item.value) }) })),
+    ...(monitorTarget ? [{ key: 'target', label: '只看当前监控目标', onRemove: () => onClearUrlFilters(['target']) }] : []),
+  ];
 
   // 台账空 ≠ 整页空。首页那块流水线讲的是「有几条改动在跑、几条部署了还没验」——
   // 一份报告都没有的时候，那句「部署了没验收」恰恰是最该被看见的一句，而原来这个
@@ -1164,7 +1436,7 @@ function ReportsHome({
   }
 
   return (
-    <div className="flex flex-col gap-6 pb-8">
+    <div className={showOverview ? 'flex flex-col gap-6 pb-8' : 'flex min-h-0 flex-1 flex-col'}>
       {/*
         首页（不选项目）= 跨项目流水线总览，服务老板 / 观察者 / 架构师的「纵观全局」。
         选中某个项目后才切到 ReportsOverviewPanel —— 那一屏是**项目明细**（结论优先），
@@ -1203,24 +1475,32 @@ function ReportsHome({
         </>
       ))}
 
-      <section id="reports-ledger" className={REPORTS_LEDGER.frame}>
-        {/*
-          台账表头拆成两行：第一行「标题 ——— 控件组」，第二行「类目页签」。
-          原来九个页签和四个控件挤同一行，一定会折，折叠开关还会孤零零掉到第二行最左边。
-          两组各自成立之后，类目多少个都不影响这一行的结构。
-        */}
-        <div className={REPORTS_LEDGER.heading}>
-          <div className="flex flex-wrap items-center gap-2">
-            <h2 tabIndex={-1} className="text-[0.9375rem] font-semibold tracking-tight">报告台账</h2>
-            <span className="flex-1" />
-            {filterMenu}
-            <div className="flex h-7 w-[12.5rem] items-center gap-1.5 rounded-md border border-[hsl(var(--hairline))] bg-card px-2 transition-colors focus-within:border-primary/60">
-              <Search className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+      {showOverview ? null : <section id="reports-ledger" className="flex min-h-0 flex-1 flex-col">
+        {/* 整页只有这一组工具。清单占满整页时结论页签常驻；收窄到正文左侧时收成下拉，只留两行。 */}
+        <div className={REPORTS_LEDGER.heading(compact)}>
+          <h2 tabIndex={-1} className="sr-only">{eventsSection ? '监控告警清单' : '验收报告清单'}</h2>
+          {lead}
+          {eventsSection ? <Button variant="ghost" size="sm" className="h-7 px-2" onClick={() => onSectionChange('reports')}><ArrowLeft />验收报告</Button> : null}
+          <div className={`flex min-w-0 flex-wrap items-center gap-0.5 ${compact ? 'lg:hidden' : ''}`} role="group" aria-label={eventsSection ? '告警状态' : '验收结论'}>
+            {outcomeTabs.map((tab) => (
+              <button key={tab.id} type="button" aria-pressed={outcomeFilter === tab.id} className={`inline-flex h-[1.875rem] shrink-0 items-center gap-1.5 rounded-md px-2.5 text-sm ${outcomeFilter === tab.id ? 'bg-[hsl(var(--accent))] font-semibold text-foreground' : 'text-[hsl(var(--foreground-muted))] hover:text-foreground'}`} onClick={() => { setOutcomeFilter(tab.id); showFromTop(); }}>
+                {tab.label}<b className={`font-mono text-[0.75rem] font-medium ${tab.count > 0 && (tab.id === 'fail' || tab.id === 'open') ? 'text-bad' : 'text-muted-foreground'}`}>{tab.count}</b>
+              </button>
+            ))}
+            {!eventsSection && eventCount > 0 ? (
+              <button type="button" className="ml-1 inline-flex h-[1.875rem] shrink-0 items-center gap-1.5 rounded-md px-2.5 text-sm text-[hsl(var(--foreground-muted))] hover:text-foreground" title="监控自动生成的告警记录，不参与验收结论" onClick={() => onSectionChange('events')}>
+                监控告警<b className="font-mono text-[0.75rem] font-medium text-muted-foreground">{eventCount}</b>
+              </button>
+            ) : null}
+          </div>
+          <div className={`flex min-w-0 basis-full flex-wrap items-center gap-1 ${compact ? '' : 'lg:flex-1 lg:basis-[24rem] lg:justify-end'}`}>
+            <div className={`flex h-8 min-w-[8rem] flex-1 items-center gap-1.5 rounded-md bg-[hsl(var(--surface-sunken))] px-2.5 focus-within:ring-1 focus-within:ring-primary/60 ${compact ? 'lg:basis-full' : 'lg:max-w-[18rem]'}`}>
+              <Search className="h-4 w-4 shrink-0 text-muted-foreground" />
               <input
                 value={searchQuery}
-                onChange={(event) => { onSearchChange(event.target.value); setPage(0); }}
-                placeholder="搜索报告标题"
-                aria-label="搜索报告标题"
+                onChange={(event) => { onSearchChange(event.target.value); showFromTop(); }}
+                placeholder={eventsSection ? '搜索告警标题' : '搜索报告标题'}
+                aria-label={eventsSection ? '搜索告警标题' : '搜索报告标题'}
                 className="h-full w-full min-w-0 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
               />
               {searchQuery ? (
@@ -1229,178 +1509,179 @@ function ReportsHome({
                 </button>
               ) : null}
             </div>
-            {hiddenSuperseded > 0 || showSuperseded ? (
-              <Button variant={showSuperseded ? 'secondary' : 'ghost'} size="sm" className="h-7" aria-pressed={showSuperseded} onClick={() => { setShowSuperseded((v) => !v); setPage(0); }} title="同一验收目标多次归档时，默认只显示最新一版">
-                {showSuperseded ? <Check /> : <History />}{showSuperseded ? '已展开被取代版本' : `折叠被取代版本 ${hiddenSuperseded}`}
+            {compact ? <span className="hidden lg:inline-flex"><DropdownMenu align="start" width={200} trigger={(
+              <Button variant="ghost" size="sm" className="h-7 gap-1.5 px-2" aria-label="按结论筛选" title="按结论筛选">
+                {outcomeTabs.find((tab) => tab.id === outcomeFilter)?.label ?? '全部'}<span className="font-mono text-[0.75rem] text-muted-foreground">{ledgerRows.length}</span>
               </Button>
-            ) : null}
+            )}>
+              {outcomeTabs.map((tab) => <DropdownItem key={tab.id} onSelect={() => { setOutcomeFilter(tab.id); showFromTop(); }}>
+                <span className="min-w-0 flex-1">{tab.label}</span><span className="text-xs text-muted-foreground">{tab.count}</span>{outcomeFilter === tab.id ? <Check className="h-4 w-4 text-primary" /> : null}
+              </DropdownItem>)}
+              {!eventsSection && eventCount > 0 ? <><DropdownDivider /><DropdownItem onSelect={() => onSectionChange('events')}><span className="min-w-0 flex-1">监控告警</span><span className="text-xs text-muted-foreground">{eventCount}</span></DropdownItem></> : null}
+            </DropdownMenu></span> : null}
+            {filterMenu}
+            {eventsSection && !compact ? <NotificationTemplateCatalog /> : null}
           </div>
-          <div className="flex min-w-0 flex-wrap items-center gap-0.5" role="group" aria-label="报告类型">
-            <button type="button" aria-pressed={kindFilter === 'all'} className={`inline-flex h-[1.875rem] shrink-0 items-center gap-1.5 rounded-md px-2.5 text-[0.78125rem] font-medium ${kindFilter === 'all' ? 'bg-[hsl(var(--accent))] text-foreground' : 'text-[hsl(var(--foreground-muted))] hover:text-foreground'}`} onClick={() => { setKindFilter('all'); setPage(0); }}>
-              全部<b className="font-mono text-[0.6875rem] font-medium text-muted-foreground">{allCount}</b>
-            </button>
-            {kindTabs.map((t) => (
-              <button key={t.kind} type="button" aria-pressed={kindFilter === t.kind} className={`inline-flex h-[1.875rem] shrink-0 items-center gap-1.5 rounded-md px-2.5 text-[0.78125rem] font-medium ${kindFilter === t.kind ? 'bg-[hsl(var(--accent))] text-foreground' : 'text-[hsl(var(--foreground-muted))] hover:text-foreground'}`} onClick={() => { setKindFilter(t.kind); setPage(0); }}>
-                {t.kind}<b className="font-mono text-[0.6875rem] font-medium text-muted-foreground">{t.count}</b>
-              </button>
-            ))}
-          </div>
+          {activeFilters.length ? (
+            <div className="flex basis-full flex-wrap items-center gap-1.5" role="group" aria-label="生效中的筛选">
+              {activeFilters.map((filter) => (
+                <button key={filter.key} type="button" className="inline-flex min-h-[1.5rem] items-center gap-1 rounded bg-[hsl(var(--accent))] px-2 text-xs text-foreground hover:text-primary" aria-label={`去掉筛选 ${filter.label}`} onClick={() => { filter.onRemove(); showFromTop(); }}>{filter.label}<X className="h-3 w-3 text-muted-foreground" /></button>
+              ))}
+              <Button variant="ghost" size="sm" className="h-7 px-2" onClick={() => { setKindFilter('all'); onFilterSelect('all'); onClearUrlFilters(); showFromTop(); }}>清空筛选</Button>
+            </div>
+          ) : null}
         </div>
-        {pageRows.length === 0 ? (
-          <div className="flex flex-col items-center gap-3 px-4 py-10 text-center text-sm text-muted-foreground">
+        <div ref={rowsBox} data-report-rows className="min-h-0 flex-1 overflow-y-auto pb-20" style={{ overscrollBehavior: 'contain' }} onKeyDown={moveBetweenRows}>
+        {ledgerRows.length === 0 && items.length === 0 ? (
+          <div className="flex flex-col items-center gap-3 px-4 py-16 text-center text-sm text-muted-foreground">
             {/* 「一份都还没有」与「筛掉了」是两回事：前者要给下一步动作，后者只要说清是筛的。 */}
-            {allReports.length === 0 ? (
-              <>
-                <span>还没有归档任何验收报告。上面的流水线来自分支与合并记录，不依赖台账。</span>
+            {sectionTotal === 0 ? (
+              eventsSection ? <span>还没有监控告警。检查出现异常时，CDS 会自动在这里留一份记录。</span> : <>
+                <span>还没有归档任何验收报告。</span>
                 <Button size="sm" onClick={onCreate}><Plus />新建报告</Button>
               </>
             ) : (
-              <span>当前筛选下没有报告</span>
+              <span>{searchQuery.trim() ? '没有匹配的报告标题' : '当前筛选下没有报告'}</span>
             )}
           </div>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className={REPORTS_LEDGER.table}>
-              <thead className="hidden lg:table-header-group">
-                <tr className="bg-[hsl(var(--surface-sunken))] text-left text-[0.6875rem] uppercase tracking-[0.04em] text-muted-foreground">
-                  {/*
-                    列宽在表头一次定死，配 table-fixed。
-                    此前只有标题列没写宽度，而表是 w-full——于是「谁没写宽度谁吃掉全部富余」：
-                    宽屏下固定列合计约 50rem，剩下的一千多像素全灌进标题列，标题文字只占三分之一，
-                    中间空出一大块（用户截图圈出来的就是它）。百分比之和恒为 100，富余按比例摊开。
-                  */}
-                  <th className={`${REPORTS_LEDGER.columnWidths[0]} px-3 py-2.5 font-medium`}>结论</th>
-                  <th className={`${REPORTS_LEDGER.columnWidths[1]} px-3 py-2.5 font-medium`}>报告 · 前缀 / 对象 / 目标日</th>
-                  <th className={`${REPORTS_LEDGER.columnWidths[2]} px-3 py-2.5 font-medium`}>档位</th>
-                  <th className={`${REPORTS_LEDGER.columnWidths[3]} px-3 py-2.5 font-medium`}>缺陷</th>
-                  <th className={`${REPORTS_LEDGER.columnWidths[4]} px-3 py-2.5 font-medium`}>验收对象</th>
-                  <th className={`${REPORTS_LEDGER.columnWidths[5]} px-3 py-2.5 font-medium`}>归档时间</th>
-                  <th className={`${REPORTS_LEDGER.columnWidths[6]} px-3 py-2.5 font-medium`} aria-label="操作" />
-                </tr>
-              </thead>
-              <tbody className="block lg:table-row-group">
-                {pageRows.map((r) => {
-                  const ref = refById.get(r.id);
-                  // 结论一律取生效值：聚合那边在 toRef 已经换算过，所以 ref 上的就是生效结论；
-                  // 不在窗口里、没有 ref 的行走同一条前端判据兜底，两条路得出同一个答案。
-                  const rowVerdict = ref?.verdict ?? effectiveVerdict(r);
-                  const rail = rowVerdict === 'fail' ? 'hsl(var(--bad))' : rowVerdict === 'conditional' ? 'hsl(var(--warn))' : 'transparent';
-                  const projectLabel = r.projectId ? projectName(r.projectId) : undefined;
-                  const dc = r.defectCounts ?? {};
-                  const p0 = severityCount(dc.p0 ?? dc.P0); const p1 = severityCount(dc.p1 ?? dc.P1); const p2 = severityCount(dc.p2 ?? dc.P2);
-                  const superseded = supersededIds.has(r.id);
-                  // 两种视口共用事实与操作，仅重组手机阅读顺序，避免结论/未知值分叉。
-                  const verdictFact = <span className="inline-flex items-center gap-1.5 text-[0.78125rem] font-semibold"><VerdictIcon verdict={rowVerdict} />{rowVerdict === 'pass' ? '通过' : rowVerdict === 'fail' ? '未通过' : rowVerdict === 'conditional' ? '原则性通过' : <span className="text-muted-foreground">无结论</span>}</span>;
-                  const tierFact = r.tier ? <span className="inline-flex items-center gap-1"><span className="text-muted-foreground lg:hidden">档位</span><span className="inline-flex h-5 items-center rounded border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))] px-1.5 text-[0.6875rem] font-semibold">{r.tier}</span></span> : null;
-                  const defectFact = <span className="inline-flex flex-wrap items-center gap-1"><span className="mr-1 text-muted-foreground lg:hidden">缺陷</span>{r.defectCounts ? (
-                    <span className="inline-flex gap-1 font-mono text-[0.6875rem]">
-                      <span className={`rounded px-1.5 py-0.5 ${p0 ? 'bg-[hsl(var(--bad-soft))] text-bad' : 'bg-[hsl(var(--surface-sunken))] text-muted-foreground'}`}>P0 {p0}</span>
-                      <span className={`rounded px-1.5 py-0.5 ${p1 ? 'bg-[hsl(var(--bad-soft))] text-bad' : 'bg-[hsl(var(--surface-sunken))] text-muted-foreground'}`}>P1 {p1}</span>
-                      <span className={`rounded px-1.5 py-0.5 ${p2 ? 'bg-[hsl(var(--warn-soft))] text-warn' : 'bg-[hsl(var(--surface-sunken))] text-muted-foreground'}`}>P2 {p2}</span>
-                    </span>
-                  ) : <span className="text-[0.6875rem] text-muted-foreground">未记录</span>}</span>;
-                  const deploymentContext = (
-                    <div className="flex min-w-0 flex-wrap items-center gap-1">
-                      {r.branch ? <ChangeKeyChip icon={GitBranch} text={r.branch} /> : null}
-                      {r.commitSha ? <ChangeKeyChip icon={GitCommitHorizontal} text={r.commitSha.slice(0, 8)} /> : null}
-                      {r.prNumber != null ? <ChangeKeyChip icon={GitPullRequest} text={`#${r.prNumber}`} tone="info" /> : null}
-                      {!r.branch && !r.commitSha && r.prNumber == null ? <span className="text-[0.6875rem] text-muted-foreground">未记录部署上下文</span> : null}
-                    </div>
-                  );
-                  const archiveFact = <span className="font-mono text-[0.71875rem] text-muted-foreground"><span className="mr-1 font-sans lg:hidden">归档</span>{formatTime(r.createdAt)}{r.shareToken ? <Share2 className="ml-1.5 inline h-3.5 w-3.5 text-info" aria-label="已分享" /> : null}</span>;
-                  const rowActions = <ReportRowActions
-                    folderActionsAvailable={folderActionsAvailable}
-                    report={r}
-                    folders={folders}
-                    onOpen={() => onSelect(r)}
-                    onDelete={() => onDelete(r)}
-                    onMove={(folderId) => onMove(r, folderId)}
-                    onCopy={() => onCopy(r)}
-                    onSync={() => onSync(r)}
-                    onManageConnections={() => onManageConnections(r)}
-                  />;
-                  return (
-                    <tr
-                      key={r.id}
-                      data-report-id={r.id}
-                      className={`${REPORTS_LEDGER.row} cursor-pointer transition-colors hover:bg-[hsl(var(--surface-sunken))] ${superseded ? 'opacity-60' : ''}`}
-                      style={{ boxShadow: `inset 3px 0 0 ${rail}` }}
-                      onClick={() => onSelect(r)}
-                      onKeyDown={(event) => { if (event.target !== event.currentTarget) return; if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onSelect(r); } }}
-                      role="button"
-                      tabIndex={0}
-                      title={reportTooltip(r, projectLabel)}
-                    >
-                      <td className="hidden whitespace-nowrap lg:table-cell lg:px-3 lg:py-3">{verdictFact}</td>
-                      <td className="order-first block min-w-0 lg:order-none lg:table-cell lg:px-3 lg:py-3">
-                        <div className="break-words font-semibold text-foreground">{r.title}</div>
-                        <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-[0.71875rem] text-muted-foreground">
-                          {superseded ? <span>已被更新的版本取代</span> : ref && ref.version > 1 ? <span>v{ref.version} · 取代 {ref.supersedes.length} 份早期版本</span> : null}
-                          {projectLabel ? <span className="hidden lg:inline">{projectLabel}</span> : null}
-                          <FormatBadge format={r.format} />
-                        </div>
-                      </td>
-                      <td className="flex flex-wrap items-center gap-x-3 gap-y-1 lg:hidden">{verdictFact}{tierFact}{defectFact}</td>
-                      <td className="hidden lg:table-cell lg:px-3 lg:py-3">{tierFact}</td>
-                      <td className="hidden whitespace-nowrap lg:table-cell lg:px-3 lg:py-3">{defectFact}</td>
-                      <td className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 lg:hidden">
-                        {isGlobalScope ? <span className="break-words text-[0.71875rem] text-muted-foreground">{projectLabel || '未关联项目'}</span> : null}
-                        {deploymentContext}
-                      </td>
-                      <td className="hidden min-w-0 lg:table-cell lg:px-3 lg:py-3">{deploymentContext}</td>
-                      <td className="flex items-center justify-between gap-2 lg:hidden">
-                        {archiveFact}
-                        <span className="shrink-0" onClick={event => event.stopPropagation()} onKeyDown={event => event.stopPropagation()}>{rowActions}</span>
-                      </td>
-                      <td className="hidden lg:table-cell lg:whitespace-nowrap lg:px-3 lg:py-3">{archiveFact}</td>
-                      <td className="hidden text-right lg:table-cell lg:px-2 lg:py-2" onClick={event => event.stopPropagation()} onKeyDown={event => event.stopPropagation()}>{rowActions}</td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[hsl(var(--hairline))] px-3 py-2 text-xs text-muted-foreground">
-          <span>
-            显示 {pageRows.length ? safePage * PAGE_SIZE + 1 : 0}–{safePage * PAGE_SIZE + pageRows.length} / {totalVisible}
-            {hiddenSuperseded > 0 && !showSuperseded ? ` · 已折叠 ${hiddenSuperseded} 份被取代版本，不进通过率分母` : ''}
-          </span>
-          {pageCount > 1 ? <span className="inline-flex items-center gap-1.5">
-            <Button variant="outline" size="sm" className="h-7" disabled={safePage === 0} onClick={() => setPage((p) => Math.max(0, p - 1))}>上一页</Button>
-            <span className="font-mono">{safePage + 1} / {pageCount}</span>
-            <Button variant="outline" size="sm" className="h-7" disabled={safePage >= pageCount - 1} onClick={() => setPage((p) => Math.min(pageCount - 1, p + 1))}>下一页</Button>
-          </span> : null}
+        ) : items.slice(0, shown).map((item) => {
+          if (item.type === 'group') {
+            const collapsed = collapsedGroups.has(item.key);
+            const toggle = () => setCollapsedGroups((current) => { const next = new Set(current); if (!next.delete(item.key)) next.add(item.key); return next; });
+            return (
+              <div key={item.key}
+                className={`group flex min-h-[2.75rem] cursor-pointer items-center gap-2 lg:min-h-[2rem] ${item.folder ? 'text-sm text-[hsl(var(--foreground-muted))] hover:text-foreground' : 'sticky top-0 z-[1] bg-card pb-1 pt-3 text-sm font-semibold'} ${REPORTS_LEDGER.gutter(compact)}`}
+                style={item.depth ? { paddingLeft: `${(compact ? 0.75 : 1.25) + item.depth * 1.25}rem` } : undefined}
+                role="button" tabIndex={0} aria-expanded={!collapsed} title={collapsed ? '展开' : '收起'}
+                onClick={toggle}
+                onKeyDown={(event) => { if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); toggle(); } }}>
+                {item.folder ? <FolderOpen className="h-4 w-4 shrink-0" /> : null}
+                <span className="min-w-0 truncate">{item.label}</span>
+                <span className="shrink-0 text-xs font-normal text-muted-foreground">{item.count} {unit}</span>
+                {item.fail ? <span className="shrink-0 text-xs font-normal text-bad">{item.fail} {eventsSection ? '未恢复' : '未通过'}</span> : null}
+                <ChevronRight className={`h-3.5 w-3.5 shrink-0 text-muted-foreground transition ${collapsed ? '' : 'rotate-90 lg:opacity-0 lg:group-hover:opacity-100 lg:group-focus-visible:opacity-100'}`} />
+                {item.folder ? <span className="ml-auto shrink-0 lg:opacity-0 lg:focus-within:opacity-100 lg:group-hover:opacity-100" onClick={(event) => event.stopPropagation()}>
+                  <FolderRowActions onRename={() => onRenameFolder(item.folder!)} onDelete={() => onDeleteFolder(item.folder!)} />
+                </span> : null}
+              </div>
+            );
+          }
+          if (item.type === 'note') return <p key={item.key} role="status" className={`py-2 text-xs text-muted-foreground ${REPORTS_LEDGER.gutter(compact)}`}>{item.label}</p>;
+          const r = item.report;
+          const ref = refById.get(r.id);
+          // 结论一律取生效值：聚合那边在 toRef 已经换算过，所以 ref 上的就是生效结论；
+          // 不在窗口里、没有 ref 的行走同一条前端判据兜底，两条路得出同一个答案。
+          const rowVerdict = ref?.verdict ?? effectiveVerdict(r);
+          const event = r.monitorEvent;
+          const active = r.id === selectedId;
+          const projectLabel = r.projectId ? projectName(r.projectId) : undefined;
+          const dc = r.defectCounts ?? {};
+          const p0 = severityCount(dc.p0 ?? dc.P0); const p1 = severityCount(dc.p1 ?? dc.P1); const p2 = severityCount(dc.p2 ?? dc.P2);
+          const superseded = supersededIds.has(r.id);
+          const outcome = event
+            ? { label: event.state === 'open' ? '未恢复' : event.state === 'recovered' ? '已恢复' : '演练', tone: event.state === 'open' ? 'text-bad' : event.state === 'recovered' ? 'text-ok' : 'text-muted-foreground' }
+            : { label: rowVerdict === 'pass' ? '通过' : rowVerdict === 'fail' ? '未通过' : rowVerdict === 'conditional' ? '原则性通过' : '无结论', tone: rowVerdict === 'pass' ? 'text-ok' : rowVerdict === 'fail' ? 'text-bad' : rowVerdict === 'conditional' ? 'text-warn' : 'text-muted-foreground' };
+          // 只显示有数的档；记录过且为零写「无缺陷」，没记录就留空，不能让未知看起来像零。
+          const defectFact = event
+            ? <span>{event.snapshots.length} 次</span>
+            : !r.defectCounts ? null : p0 + p1 + p2 === 0 ? <span>无缺陷</span>
+              : <span className="inline-flex gap-1.5 font-semibold">{p0 ? <span className="text-bad">P0 {p0}</span> : null}{p1 ? <span className="text-bad">P1 {p1}</span> : null}{p2 ? <span className="text-warn">P2 {p2}</span> : null}</span>;
+          const changeFact = event
+            ? <span className="truncate">{classificationLabels({ categories: [], systems: r.classification ? [r.classification.primarySystem] : [], environments: r.classification?.environments ?? [] }).map((label) => label.name).join(' · ')}</span>
+            : <>{r.prNumber != null ? <ChangeKey text={`#${r.prNumber}`} /> : null}{r.branch ? <ChangeKey text={r.branch} /> : null}{/* 提交号在报告头部和悬停提示里；清单里有分支或 PR 就够认出是哪次改动。 */}{r.commitSha && !r.branch && r.prNumber == null ? <ChangeKey text={r.commitSha.slice(0, 8)} /> : null}</>;
+          const hasChange = Boolean(event || r.prNumber != null || r.branch || r.commitSha);
+          const project = isGlobalScope && grouping !== 'project' ? projectLabel ?? 'CDS 自身' : '';
+          const time = <span className="whitespace-nowrap" title={formatTime(r.createdAt)}>{grouping === 'date' ? formatClock(r.createdAt) : formatShortTime(r.createdAt)}{r.shareToken ? <Share2 className="ml-1.5 inline h-3.5 w-3.5 text-info" aria-label="已分享" /> : null}</span>;
+          // 没记录就留白，读屏仍读得到；整列短横只会变成另一种噪音。
+          const unrecorded = <span className="sr-only">未记录</span>;
+          return (
+            <div
+              key={r.id}
+              data-report-id={r.id}
+              data-active-report={active || undefined}
+              aria-current={active ? 'true' : undefined}
+              className={`${REPORTS_LEDGER.row(compact)} ${active ? 'bg-[hsl(var(--accent))]' : 'hover:bg-[hsl(var(--surface-sunken)/0.6)]'} ${superseded ? 'opacity-60' : ''}`}
+              style={item.depth ? { paddingLeft: `${(compact ? 0.75 : 1.25) + item.depth * 1.25}rem` } : undefined}
+              onClick={() => pick(r)}
+              onContextMenu={(clicked) => { clicked.preventDefault(); clicked.stopPropagation(); setContextMenu({ x: clicked.clientX, y: clicked.clientY, report: r }); }}
+              onKeyDown={(pressed) => { if (pressed.target !== pressed.currentTarget) return; if (pressed.key === 'Enter' || pressed.key === ' ') { pressed.preventDefault(); pick(r); } }}
+              role="button"
+              tabIndex={0}
+              title={reportTooltip(r, projectLabel)}
+              aria-label={`打开报告：${r.title}（${outcome.label}）`}
+            >
+              <span className={`flex h-5 items-center ${outcome.tone}`} title={outcome.label}>{event
+                ? event.state === 'recovered' ? <CircleCheck className="h-[1.125rem] w-[1.125rem]" /> : <CircleAlert className="h-[1.125rem] w-[1.125rem]" />
+                : <VerdictIcon verdict={rowVerdict} />}</span>
+              <span className="min-w-0">
+                <span className={`block break-words text-sm text-foreground ${active ? 'font-semibold' : compact ? '' : 'font-medium'} ${compact ? 'lg:line-clamp-2' : 'lg:truncate'}`}><span>{r.title}</span>{superseded || (ref && ref.version > 1) || r.tier ? <small className="ml-2 text-xs font-normal text-muted-foreground">{superseded ? '已被更新的版本取代' : ref && ref.version > 1 ? `v${ref.version} · 取代 ${ref.supersedes.length} 份早期版本` : ''}{r.tier ? <span className="ml-1" title="验收档位">{r.tier}</span> : null}</small> : null}</span>
+                {/* 手机与收窄时的第二行：结论用字写出来，颜色不是唯一线索。 */}
+                <span className={`mt-0.5 flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-0.5 text-xs text-muted-foreground ${compact ? '' : 'lg:hidden'}`}>
+                  <span className={`font-medium lg:hidden ${outcome.tone}`}>{outcome.label}</span>
+                  {project ? <span>{project}</span> : null}
+                  {defectFact}
+                  {hasChange ? <span className="flex min-w-0 max-w-full flex-wrap gap-x-2 lg:hidden">{changeFact}</span> : null}
+                  {time}
+                </span>
+              </span>
+              {compact ? null : <>
+                <span className="hidden truncate text-xs text-muted-foreground lg:block">{project}</span>
+                <span className="hidden text-xs text-muted-foreground lg:block">{defectFact ?? unrecorded}</span>
+                <span className="hidden min-w-0 items-center gap-3 text-xs text-muted-foreground lg:flex">{hasChange ? changeFact : unrecorded}</span>
+                <span className="hidden text-right font-mono text-xs text-muted-foreground lg:block">{time}</span>
+              </>}
+              <span className="shrink-0 justify-self-end" onClick={(clicked) => clicked.stopPropagation()}><ReportRowActions
+                folderActionsAvailable={folderActionsAvailable}
+                report={r}
+                folders={folders}
+                onOpen={() => pick(r)}
+                onDelete={() => onDelete(r)}
+                onMove={(folderId) => onMove(r, folderId)}
+                onCopy={() => onCopy(r)}
+                onSync={() => onSync(r)}
+                onManageConnections={() => onManageConnections(r)}
+              /></span>
+            </div>
+          );
+        })}
+        {shown < items.length ? <div ref={moreRows} className="py-4 text-center text-xs text-muted-foreground" role="status">继续向下滚动，还有 {items.length - shown} 行</div> : null}
+        {ledgerRows.length ? <p className={`pt-4 text-xs text-muted-foreground ${REPORTS_LEDGER.gutter(compact)}`}>
+          共 {ledgerRows.length} {unit}
+          {hiddenSuperseded > 0 ? <> · {showSuperseded ? `含 ${hiddenSuperseded} 份旧版本` : `已收起 ${hiddenSuperseded} 份旧版本`} <button type="button" className="text-primary hover:underline" aria-pressed={showSuperseded} title="同一验收目标多次归档时，默认只显示最新一版" onClick={() => { setShowSuperseded((v) => !v); showFromTop(); }}>{showSuperseded ? '收起' : '显示'}</button></> : null}
+        </p> : null}
         </div>
-      </section>
+        {contextMenu ? (
+          <ReportContextMenu
+            folderActionsAvailable={folderActionsAvailable}
+            position={contextMenu}
+            folders={folders}
+            onClose={() => setContextMenu(null)}
+            onOpen={() => pick(contextMenu.report)}
+            onCopy={() => onCopy(contextMenu.report)}
+            onSync={() => onSync(contextMenu.report)}
+            onManageConnections={() => onManageConnections(contextMenu.report)}
+            onMove={(folderId) => onMove(contextMenu.report, folderId)}
+            onDelete={() => onDelete(contextMenu.report)}
+          />
+        ) : null}
+      </section>}
     </div>
   );
 }
 
 /**
- * 验收对象那一格的胶囊（分支 / commit / PR）。
+ * 分支 / commit / PR 那一格的文字。
  *
- * 高度必须是 min-h 不能是 h：分支名是长标识（`claude/knowledge-base-github-sync-76rjsp`
- * 这种），在 18.75rem 的格子里必然换行，而固定高度的胶囊不会跟着长高，第二行就掉到
- * 背景外面去——用户看到的是「字体溢出」。不截断是有意的：分支名的区分度全在尾巴上
- * （...-76rjsp 与 ...-t57jzo 只差尾巴），截掉等于让这一列认不出是哪条分支。
- *
- * 三处（分支 / commit / PR）共用这一个组件，不再各抄一份 class 串——抄三份就是
- * 改一处忘两处，这个洞刚才就是这么留下的。
+ * 分支名的区分度全在尾巴上（...-76rjsp 与 ...-t57jzo 只差尾巴），所以单行放不下时
+ * 省略中间、尾巴始终可见；手机上整段换行，不省略。三处共用这一个组件。
  */
-function ChangeKeyChip({
-  icon: Icon, text, tone,
-}: { icon: typeof GitBranch; text: string; tone?: 'info' }): JSX.Element {
-  return (
-    <span
-      className={`inline-flex min-h-[1.375rem] max-w-full items-center gap-1 rounded border border-[hsl(var(--hairline))] bg-[hsl(var(--code-bg))] px-1.5 py-[3px] font-mono text-[0.6875rem] leading-[1rem] ${
-        tone === 'info' ? 'text-info' : 'text-[hsl(var(--foreground-muted))]'
-      }`}
-    >
-      <Icon className="h-3 w-3 shrink-0" />
-      <span className="min-w-0 break-words">{text}</span>
-    </span>
-  );
+function ChangeKey({ text }: { text: string }): JSX.Element {
+  const TAIL = 9;
+  if (text.length <= TAIL * 3) return <span className="whitespace-nowrap font-mono" title={text}>{text}</span>;
+  return <>
+    <span className="min-w-0 break-words font-mono lg:hidden">{text}</span>
+    <span className="hidden min-w-0 font-mono lg:flex" title={text} aria-hidden="true"><span className="truncate">{text.slice(0, -TAIL)}</span><span className="shrink-0">{text.slice(-TAIL)}</span></span>
+  </>;
 }
 
 function KnowledgeBaseDialog({
@@ -1587,57 +1868,61 @@ function ProjectFilterMenu({
   );
 }
 
-function ReportFilterMenu({
-  folders, counts, active, onSelect, onRequestCreate,
+/** 清单唯一的筛选入口：类型、范围（文件夹）、分类放在一张面板里，角标是生效的条数。 */
+function LedgerFilterPanel({
+  kinds, kind, onKindChange, folders, counts, folder, onFolderChange, onCreateFolder, showFolders, classification, onClassificationChange, iconOnly = false,
 }: {
+  iconOnly?: boolean;
+  kinds: Array<{ kind: string; count: number }>;
+  kind: string;
+  onKindChange: (kind: string) => void;
   folders: ReportFolder[];
   counts: ReportCounts;
-  active: FolderFilter;
-  onSelect: (f: FolderFilter) => void;
-  onRequestCreate: () => void;
+  folder: FolderFilter;
+  onFolderChange: (folder: FolderFilter) => void;
+  onCreateFolder: () => void;
+  showFolders: boolean;
+  classification: ClassificationSelection;
+  onClassificationChange: (value: ClassificationSelection) => void;
 }): JSX.Element {
-  return (
-    <DropdownMenu
-      align="end"
-      width={268}
-      trigger={(
-        <Button variant="ghost" size="sm" className="h-7 shrink-0 gap-1.5 px-2" aria-label="打开报告库筛选" title="筛选报告">
-          <SlidersHorizontal />
-          <span className="hidden sm:inline">筛选</span>
-        </Button>
-      )}
-    >
-      <DropdownLabel>视图</DropdownLabel>
-      {REPORT_SYSTEM_VIEW_DEFINITIONS.map(({ id, label, Icon, count }) => (
-        <DropdownItem key={id} onSelect={() => onSelect(id)}>
-          <Icon className="h-4 w-4 shrink-0 text-muted-foreground" />
-          <span className="min-w-0 flex-1 truncate">{label}</span>
-          <span className="text-xs text-muted-foreground">{count(counts)}</span>
-          {active === id ? <Check className="h-4 w-4 shrink-0 text-primary" /> : null}
-        </DropdownItem>
-      ))}
-      <DropdownDivider />
-      <DropdownLabel>文件夹</DropdownLabel>
-      <DropdownItem onSelect={onRequestCreate}>
-        <Plus className="h-4 w-4 shrink-0 text-muted-foreground" />
-        <span className="min-w-0 flex-1 truncate">新建文件夹</span>
-      </DropdownItem>
-      <DropdownDivider />
-      {folders.length === 0 ? (
-        <DropdownItem disabled>
-          <FolderOpen className="h-4 w-4 shrink-0 text-muted-foreground" />
-          <span className="min-w-0 flex-1 truncate">暂无文件夹</span>
-        </DropdownItem>
-      ) : folders.map((folder) => (
-        <DropdownItem key={folder.id} onSelect={() => onSelect(folder.id)}>
-          <FolderOpen className="h-4 w-4 shrink-0 text-muted-foreground" />
-          <span className="min-w-0 flex-1 truncate" title={folder.name}>{folder.name}</span>
-          <span className="text-xs text-muted-foreground">{counts.byFolder.get(folder.id) ?? 0}</span>
-          {active === folder.id ? <Check className="h-4 w-4 shrink-0 text-primary" /> : null}
-        </DropdownItem>
-      ))}
-    </DropdownMenu>
+  const [open, setOpen] = useState(false);
+  const anchor = useRef<HTMLButtonElement>(null);
+  const activeCount = Number(kind !== 'all') + Number(folder !== 'all') + classification.categories.length + classification.systems.length + classification.environments.length;
+  const option = (active: boolean, label: string, count: number, onSelect: () => void, key: string): JSX.Element => (
+    <button key={key} type="button" aria-pressed={active} className={`inline-flex min-h-[2.75rem] items-center gap-1.5 rounded border px-2.5 text-xs lg:min-h-[1.75rem] ${active ? 'border-primary bg-[hsl(var(--accent))] text-foreground' : 'border-[hsl(var(--hairline))] text-[hsl(var(--foreground-muted))] hover:text-foreground'}`} onClick={onSelect}>
+      <span className="max-w-[12rem] truncate">{label}</span><span className="font-mono text-[0.6875rem] text-muted-foreground">{count}</span>
+    </button>
   );
+  return <>
+    <Button ref={anchor} data-report-filter variant={activeCount ? 'secondary' : 'ghost'} size="sm" className="h-7 shrink-0 gap-1.5 px-2" aria-label="打开报告库筛选" aria-haspopup="dialog" aria-expanded={open} title="筛选报告" onClick={() => setOpen((value) => !value)}>
+      <SlidersHorizontal />
+      <span className={iconOnly ? 'sr-only' : 'hidden sm:inline'}>筛选</span>
+      {activeCount ? <span className="font-mono text-[0.6875rem] text-primary">{activeCount}</span> : null}
+    </Button>
+    <AnchoredPopover open={open} anchorRef={anchor} align="end" widthRem={30} maxHeightRem={40} autoFocus="first" role="dialog" aria-label="筛选报告" onDismiss={() => setOpen(false)}
+      className="z-[300] space-y-4 overflow-y-auto rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-raised))] p-4 shadow-2xl">
+      {kinds.length ? <section className="space-y-2" role="group" aria-label="报告类型">
+        <h3 className="text-xs font-semibold text-muted-foreground">类型</h3>
+        <div className="flex flex-wrap gap-1.5">
+          {option(kind === 'all', '全部', kinds.reduce((sum, item) => sum + item.count, 0), () => onKindChange('all'), 'all')}
+          {kinds.map((item) => option(kind === item.kind, item.kind, item.count, () => onKindChange(item.kind), item.kind))}
+        </div>
+      </section> : null}
+      {showFolders ? <section className="space-y-2" role="group" aria-label="范围">
+        <h3 className="text-xs font-semibold text-muted-foreground">范围与文件夹</h3>
+        <div className="flex flex-wrap gap-1.5">
+          {/* 「不通过」已经是常驻页签，这里不再给第二个开关。 */}
+          {REPORT_SYSTEM_VIEW_DEFINITIONS.filter((view) => view.id !== 'failed').map((view) => option(folder === view.id, view.label, view.count(counts), () => onFolderChange(view.id), view.id))}
+          {folders.map((item) => option(folder === item.id, item.name, counts.byFolder.get(item.id) ?? 0, () => onFolderChange(item.id), item.id))}
+          <Button variant="ghost" size="sm" className="min-h-[2.75rem] px-2 lg:h-7 lg:min-h-0" onClick={() => { onCreateFolder(); setOpen(false); }}><Plus />新建文件夹</Button>
+        </div>
+      </section> : null}
+      <section className="space-y-2 [&>div]:border-0 [&>div]:bg-transparent [&>div]:p-0">
+        <h3 className="text-xs font-semibold text-muted-foreground">分类</h3>
+        <ClassificationFilters value={classification} onChange={onClassificationChange} />
+      </section>
+    </AnchoredPopover>
+  </>;
 }
 
 function ReportArrangeMenu({
@@ -1653,21 +1938,21 @@ function ReportArrangeMenu({
       align="end"
       width={240}
       trigger={(
-        <Button variant="ghost" size="icon" className="h-7 w-7 text-muted-foreground" aria-label="排序和分组" title="排序和分组">
-          <ArrowUpDown />
+        <Button variant="ghost" size="sm" className="h-7 shrink-0 gap-1.5 px-2" aria-label="排序和分组" title="排序和分组">
+          <ArrowUpDown /><span className="hidden lg:inline">{groupMode === 'date' ? '按日期' : '按项目'}</span>
         </Button>
       )}
     >
       <DropdownLabel>分组方式</DropdownLabel>
-      <DropdownItem onSelect={() => onGroupChange('folder')}>
-        <FolderOpen className="h-4 w-4 shrink-0 text-muted-foreground" />
-        <span className="min-w-0 flex-1">按文件夹</span>
-        {groupMode === 'folder' ? <Check className="h-4 w-4 text-primary" /> : null}
-      </DropdownItem>
       <DropdownItem onSelect={() => onGroupChange('date')}>
         <CalendarDays className="h-4 w-4 shrink-0 text-muted-foreground" />
-        <span className="min-w-0 flex-1">按报告时间</span>
+        <span className="min-w-0 flex-1">按日期</span>
         {groupMode === 'date' ? <Check className="h-4 w-4 text-primary" /> : null}
+      </DropdownItem>
+      <DropdownItem onSelect={() => onGroupChange('folder')}>
+        <FolderOpen className="h-4 w-4 shrink-0 text-muted-foreground" />
+        <span className="min-w-0 flex-1">按项目和文件夹</span>
+        {groupMode === 'folder' ? <Check className="h-4 w-4 text-primary" /> : null}
       </DropdownItem>
       <DropdownDivider />
       <DropdownLabel>报告排序</DropdownLabel>
@@ -1692,7 +1977,7 @@ function ReportArrangeMenu({
 
 function EmptyReportsState({ onCreate, filtered, filterMenu }: { onCreate: () => void; filtered: boolean; filterMenu?: JSX.Element }): JSX.Element {
   return (
-    <div className="relative flex flex-1 flex-col items-center justify-center gap-4 rounded-md border border-dashed border-border px-6 py-16 text-center">
+    <div className="relative flex flex-1 flex-col items-center justify-center gap-4 px-6 py-16 text-center">
       {filterMenu ? <div className="absolute right-2 top-2">{filterMenu}</div> : null}
       <div className="flex h-14 w-14 items-center justify-center rounded-full bg-[hsl(var(--surface-sunken))] text-muted-foreground">
         <ClipboardCheck className="h-7 w-7" />
@@ -1707,16 +1992,6 @@ function EmptyReportsState({ onCreate, filtered, filterMenu }: { onCreate: () =>
       </div>
       <Button onClick={onCreate}><Upload />上传 / 新建验收报告</Button>
     </div>
-  );
-}
-
-function FormatBadge({ format }: { format: ReportFormat }): JSX.Element {
-  const Icon = format === 'html' ? FileCode2 : FileText;
-  const label = format === 'html' ? 'HTML' : 'Markdown';
-  return (
-    <span className="inline-flex items-center gap-1 rounded border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))] px-1.5 py-0.5 text-[0.6875rem] font-medium text-muted-foreground">
-      <Icon className="h-3 w-3" />{label}
-    </span>
   );
 }
 
@@ -1753,434 +2028,6 @@ function reportTooltip(report: AcceptanceReport, projectName: string | undefined
     report.prNumber ? `PR：#${report.prNumber}` : null,
     `创建：${formatTime(report.createdAt)}`,
   ].filter(Boolean).join('\n');
-}
-
-function ReportList({
-  foldersConfirmed = true, folderActionsAvailable = true,
-  reports, folders, projects, projectCounts, activeProjectFilter, counts, activeFilter, selectedId, searchQuery, searching, onSearchChange,
-  groupByProject, onSelect, onDelete, onMove, onCopy, onSync, onManageConnections,
-  onProjectFilterSelect, onFilterSelect, onCreateFolder, onRenameFolderRequest, onDeleteFolder, showProjectFilter, resizable = true, className,
-}: {
-  reports: AcceptanceReport[];
-  folders: ReportFolder[];
-  projects: ProjectLite[];
-  projectCounts: ProjectCounts;
-  activeProjectFilter: ProjectFilter;
-  counts: ReportCounts;
-  activeFilter: FolderFilter;
-  selectedId: string | null;
-  searchQuery: string;
-  searching: boolean;
-  onSearchChange: (query: string) => void;
-  groupByProject: boolean;
-  onSelect: (report: AcceptanceReport) => void;
-  onDelete: (report: AcceptanceReport) => void;
-  onMove: (report: AcceptanceReport, folderId: string | null) => void;
-  onCopy: (report: AcceptanceReport) => void;
-  onSync: (report: AcceptanceReport) => void;
-  onManageConnections: (report: AcceptanceReport) => void;
-  onProjectFilterSelect: (f: ProjectFilter) => void;
-  onFilterSelect: (f: FolderFilter) => void;
-  onCreateFolder: () => void;
-  onRenameFolderRequest: (folder: ReportFolder) => void;
-  onDeleteFolder: (folder: ReportFolder) => void;
-  showProjectFilter: boolean;
-  foldersConfirmed?: boolean;
-  folderActionsAvailable?: boolean;
-  resizable?: boolean;
-  className?: string;
-}): JSX.Element {
-  const [navWidth, setNavWidth] = useState(340);
-  const [collapsedFolderIds, setCollapsedFolderIds] = useState<Set<string>>(() => new Set());
-  const [groupMode, setGroupMode] = useState<ReportGrouping>(() => (
-    sessionStorage.getItem('cds-report-grouping') === 'date' ? 'date' : 'folder'
-  ));
-  const [sortMode, setSortMode] = useState<ReportSort>(() => {
-    const saved = sessionStorage.getItem('cds-report-sort');
-    return saved === 'oldest' || saved === 'title' ? saved : 'newest';
-  });
-  const [contextMenu, setContextMenu] = useState<{ x: number; y: number; report: AcceptanceReport } | null>(null);
-
-  useEffect(() => { sessionStorage.setItem('cds-report-grouping', groupMode); }, [groupMode]);
-  useEffect(() => { sessionStorage.setItem('cds-report-sort', sortMode); }, [sortMode]);
-
-  const sortedReports = useMemo(() => [...reports].sort((a, b) => {
-    if (sortMode === 'title') return a.title.localeCompare(b.title, 'zh-CN');
-    const left = new Date(a.createdAt).getTime();
-    const right = new Date(b.createdAt).getTime();
-    return sortMode === 'oldest' ? left - right : right - left;
-  }), [reports, sortMode]);
-
-  const projectName = useMemo(() => {
-    const map = new Map<string, string>();
-    for (const p of projects) map.set(p.id, p.name || p.slug || p.id);
-    return map;
-  }, [projects]);
-
-  const knownFolderIds = useMemo(() => new Set(folders.map((folder) => folder.id)), [folders]);
-
-  const foldersByParent = useMemo(() => {
-    const map = new Map<string | null, ReportFolder[]>();
-    for (const folder of folders) {
-      const parentId = folder.parentId ?? null;
-      const siblings = map.get(parentId) ?? [];
-      siblings.push(folder);
-      map.set(parentId, siblings);
-    }
-    return map;
-  }, [folders]);
-
-  const reportsByFolder = useMemo(() => {
-    const map = new Map<string, AcceptanceReport[]>();
-    const root: AcceptanceReport[] = [], unknown: AcceptanceReport[] = [];
-    for (const report of sortedReports) {
-      if (report.folderId && !knownFolderIds.has(report.folderId) && !foldersConfirmed) { unknown.push(report); }
-      else if (report.folderId && knownFolderIds.has(report.folderId)) {
-        const bucket = map.get(report.folderId) ?? [];
-        bucket.push(report);
-        map.set(report.folderId, bucket);
-      } else {
-        root.push(report);
-      }
-    }
-    return { byFolder: map, root, unknown };
-  }, [sortedReports, knownFolderIds, foldersConfirmed]);
-
-  const folderVisibleReportCount = useMemo(() => {
-    const cache = new Map<string, number>();
-    const countFor = (folderId: string): number => {
-      const cached = cache.get(folderId);
-      if (cached !== undefined) return cached;
-      let total = reportsByFolder.byFolder.get(folderId)?.length ?? 0;
-      for (const child of foldersByParent.get(folderId) ?? []) total += countFor(child.id);
-      cache.set(folderId, total);
-      return total;
-    };
-    for (const folder of folders) countFor(folder.id);
-    return cache;
-  }, [folders, foldersByParent, reportsByFolder]);
-
-  const showEmptyFolders = activeFilter === 'all';
-
-  const toggleFolder = useCallback((folderId: string) => {
-    setCollapsedFolderIds((current) => {
-      const next = new Set(current);
-      if (next.has(folderId)) next.delete(folderId);
-      else next.add(folderId);
-      return next;
-    });
-  }, []);
-
-  // 「全部项目」视图按项目分组：分组行与文件夹共用折叠状态集合，键加 `project:` 前缀防撞。
-  const grouping = groupMode === 'folder' && groupByProject && !searching;
-  const groupKeys = useMemo(() => {
-    if (!grouping) return [] as Array<string | null>;
-    const present = new Set<string | null>();
-    for (const folder of folders) present.add(folder.projectId || null);
-    for (const report of reports) present.add(report.projectId || null);
-    const ordered: Array<string | null> = [];
-    if (present.has(null)) ordered.push(null);
-    for (const project of projects) if (present.has(project.id)) ordered.push(project.id);
-    for (const key of present) if (key !== null && !ordered.includes(key)) ordered.push(key);
-    return ordered;
-  }, [grouping, folders, reports, projects]);
-
-  const dateGroups = useMemo(() => {
-    if (groupMode !== 'date' || searching) return [] as Array<{ key: string; reports: AcceptanceReport[] }>;
-    const buckets = new Map<string, AcceptanceReport[]>();
-    for (const report of sortedReports) {
-      const date = new Date(report.createdAt);
-      const key = Number.isNaN(date.getTime())
-        ? '时间未知'
-        : `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
-      const bucket = buckets.get(key) ?? [];
-      bucket.push(report);
-      buckets.set(key, bucket);
-    }
-    return [...buckets.entries()]
-      .sort(([left], [right]) => (sortMode === 'oldest' ? left.localeCompare(right) : right.localeCompare(left)))
-      .map(([key, groupedReports]) => ({ key, reports: groupedReports }));
-  }, [groupMode, searching, sortedReports, sortMode]);
-
-  // 顶栏「全部折叠 / 全部展开」：一键作用于当前树里的所有文件夹（分组时含项目分组行）。
-  const collapsibleIds = useMemo(() => [
-    ...groupKeys.map((key) => `project:${key ?? 'self'}`),
-    ...(groupMode === 'folder' ? folders.map((folder) => folder.id) : dateGroups.map((group) => `date:${group.key}`)),
-  ], [groupKeys, folders, groupMode, dateGroups]);
-  const allCollapsed = collapsibleIds.length > 0 && collapsibleIds.every((id) => collapsedFolderIds.has(id));
-  const toggleAllFolders = useCallback(() => {
-    setCollapsedFolderIds(allCollapsed ? new Set() : new Set(collapsibleIds));
-  }, [allCollapsed, collapsibleIds]);
-
-  const beginResize = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
-    event.preventDefault();
-    const startX = event.clientX;
-    const startWidth = navWidth;
-    const onMove = (moveEvent: PointerEvent) => {
-      const next = Math.max(260, Math.min(560, startWidth + moveEvent.clientX - startX));
-      setNavWidth(next);
-    };
-    const onUp = () => {
-      window.removeEventListener('pointermove', onMove);
-      window.removeEventListener('pointerup', onUp);
-      document.body.style.userSelect = '';
-      document.body.style.cursor = '';
-    };
-    document.body.style.userSelect = 'none';
-    document.body.style.cursor = 'col-resize';
-    window.addEventListener('pointermove', onMove);
-    window.addEventListener('pointerup', onUp);
-  }, [navWidth]);
-
-  const renderReportRow = (report: AcceptanceReport, depth: number): JSX.Element => {
-    const active = report.id === selectedId;
-    const projectLabel = report.projectId ? projectName.get(report.projectId) ?? report.projectId : undefined;
-    return (
-      <div key={report.id}
-        className={`group flex min-h-[3.25rem] cursor-pointer items-center gap-2 lg:min-h-8 rounded px-2 text-sm transition-colors ${active ? 'bg-primary/10 text-primary' : 'hover:bg-[hsl(var(--surface-sunken))]'}`}
-        style={{ paddingLeft: `${(8 + depth * 16) / 16}rem` }}
-        onClick={() => onSelect(report)}
-        onContextMenu={(event) => {
-          event.preventDefault();
-          event.stopPropagation();
-          setContextMenu({ x: event.clientX, y: event.clientY, report });
-        }}
-        onKeyDown={(event) => {
-          if (event.target !== event.currentTarget) return;
-          if (event.key !== 'Enter' && event.key !== ' ') return;
-          event.preventDefault();
-          onSelect(report);
-        }}
-        role="button"
-        tabIndex={0}
-        title={reportTooltip(report, projectLabel)}
-        aria-label={`打开报告：${report.title}`}>
-        <VerdictIcon verdict={report.verdict} />
-        <span className="min-w-0 flex-1 truncate">{report.title}</span>
-        <div className="shrink-0 opacity-100 transition-opacity lg:opacity-0 lg:group-hover:opacity-100 lg:focus-within:opacity-100" onClick={(event) => event.stopPropagation()}>
-          <ReportRowActions
-                          folderActionsAvailable={folderActionsAvailable}
-            report={report}
-            folders={folders}
-            onOpen={() => onSelect(report)}
-            onDelete={() => onDelete(report)}
-            onMove={(folderId) => onMove(report, folderId)}
-            onCopy={() => onCopy(report)}
-            onSync={() => onSync(report)}
-            onManageConnections={() => onManageConnections(report)}
-          />
-        </div>
-      </div>
-    );
-  };
-
-  const renderFolder = (folder: ReportFolder, depth: number): JSX.Element[] => {
-    const count = folderVisibleReportCount.get(folder.id) ?? 0;
-    if (!showEmptyFolders && count === 0) return [];
-    const collapsed = collapsedFolderIds.has(folder.id);
-    const rows: JSX.Element[] = [
-      <div key={folder.id}
-        className="group flex min-h-[3.25rem] cursor-pointer items-center gap-1.5 lg:min-h-8 rounded px-2 text-sm text-muted-foreground transition-colors hover:bg-[hsl(var(--surface-sunken))] hover:text-foreground"
-        style={{ paddingLeft: `${(6 + depth * 16) / 16}rem` }}
-        title={`${folder.name}\n${count} 份报告`}
-        onClick={() => toggleFolder(folder.id)}
-        role="button"
-        tabIndex={0}
-        onKeyDown={(event) => {
-          if (event.target !== event.currentTarget) return;
-          if (event.key !== 'Enter' && event.key !== ' ') return;
-          event.preventDefault();
-          toggleFolder(folder.id);
-        }}>
-        <ChevronRight className={`h-3.5 w-3.5 shrink-0 transition-transform ${collapsed ? '' : 'rotate-90'}`} />
-        <FolderOpen className="h-4 w-4 shrink-0" />
-        <span className="min-w-0 flex-1 truncate">{folder.name}</span>
-        <span className="shrink-0 text-[0.6875rem] text-muted-foreground">{count}</span>
-        <div className="shrink-0 opacity-100 transition-opacity lg:opacity-0 lg:group-hover:opacity-100 lg:focus-within:opacity-100" onClick={(event) => event.stopPropagation()}>
-          <FolderRowActions
-            onRename={() => onRenameFolderRequest(folder)}
-            onDelete={() => onDeleteFolder(folder)}
-          />
-        </div>
-      </div>,
-    ];
-    if (!collapsed) {
-      for (const child of foldersByParent.get(folder.id) ?? []) rows.push(...renderFolder(child, depth + 1));
-      for (const report of reportsByFolder.byFolder.get(folder.id) ?? []) rows.push(renderReportRow(report, depth + 1));
-    }
-    return rows;
-  };
-
-  // 项目分组行：一级分组 = 项目（「全部项目」视图专用），下挂该项目的文件夹树 + 未归类报告。
-  const renderProjectGroup = (groupId: string | null): JSX.Element[] => {
-    const key = `project:${groupId ?? 'self'}`;
-    const label = groupId === null ? 'CDS 自身' : projectName.get(groupId) ?? groupId;
-    const groupFolderRoots = (foldersByParent.get(null) ?? []).filter((folder) => (folder.projectId || null) === groupId);
-    const groupRootReports = reportsByFolder.root.filter((report) => (report.projectId || null) === groupId);
-    const count = reports.filter((report) => (report.projectId || null) === groupId).length;
-    if (count === 0 && (!showEmptyFolders || groupFolderRoots.length === 0)) return [];
-    const collapsed = collapsedFolderIds.has(key);
-    const rows: JSX.Element[] = [
-      <div key={key}
-        className="group flex min-h-[3.25rem] cursor-pointer items-center gap-1.5 lg:min-h-8 rounded px-2 text-sm font-medium transition-colors hover:bg-[hsl(var(--surface-sunken))]"
-        title={`${label}\n${count} 份报告`}
-        onClick={() => toggleFolder(key)}
-        role="button"
-        tabIndex={0}
-        onKeyDown={(event) => {
-          if (event.target !== event.currentTarget) return;
-          if (event.key !== 'Enter' && event.key !== ' ') return;
-          event.preventDefault();
-          toggleFolder(key);
-        }}>
-        <ChevronRight className={`h-3.5 w-3.5 shrink-0 text-muted-foreground transition-transform ${collapsed ? '' : 'rotate-90'}`} />
-        <Boxes className="h-4 w-4 shrink-0 text-muted-foreground" />
-        <span className="min-w-0 flex-1 truncate">{label}</span>
-        <span className="shrink-0 text-[0.6875rem] font-normal text-muted-foreground">{count}</span>
-      </div>,
-    ];
-    if (!collapsed) {
-      for (const folder of groupFolderRoots) rows.push(...renderFolder(folder, 1));
-      for (const report of groupRootReports) rows.push(renderReportRow(report, 1));
-    }
-    return rows;
-  };
-
-  const renderDateGroup = (group: { key: string; reports: AcceptanceReport[] }): JSX.Element[] => {
-    const collapseKey = `date:${group.key}`;
-    const collapsed = collapsedFolderIds.has(collapseKey);
-    const rows: JSX.Element[] = [
-      <div key={collapseKey}
-        className="group flex min-h-[3.25rem] cursor-pointer items-center gap-1.5 lg:min-h-8 rounded px-2 text-sm font-medium transition-colors hover:bg-[hsl(var(--surface-sunken))]"
-        onClick={() => toggleFolder(collapseKey)}
-        role="button"
-        tabIndex={0}
-        onKeyDown={(event) => {
-          if (event.target !== event.currentTarget) return;
-          if (event.key !== 'Enter' && event.key !== ' ') return;
-          event.preventDefault();
-          toggleFolder(collapseKey);
-        }}>
-        <ChevronRight className={`h-3.5 w-3.5 shrink-0 text-muted-foreground transition-transform ${collapsed ? '' : 'rotate-90'}`} />
-        <CalendarDays className="h-4 w-4 shrink-0 text-muted-foreground" />
-        <span className="min-w-0 flex-1 truncate">{group.key}</span>
-        <span className="shrink-0 text-[0.6875rem] font-normal text-muted-foreground">{group.reports.length}</span>
-      </div>,
-    ];
-    if (!collapsed) for (const report of group.reports) rows.push(renderReportRow(report, 1));
-    return rows;
-  };
-
-  // 搜索时平铺命中项；「全部项目」时按项目分组；其余走文件夹树。
-  const treeRows = searching
-    ? sortedReports.map((report) => renderReportRow(report, 0))
-    : groupMode === 'date'
-      ? dateGroups.flatMap(renderDateGroup)
-      : grouping
-        ? groupKeys.flatMap((groupId) => renderProjectGroup(groupId))
-        : [
-          ...(foldersByParent.get(null) ?? []).flatMap((folder) => renderFolder(folder, 0)),
-          ...reportsByFolder.root.map((report) => renderReportRow(report, 0)),
-        ];
-
-  if (!searching && groupMode === 'folder' && reportsByFolder.unknown.length) {
-    treeRows.push(<div key="unconfirmed-directory" role="status" className="px-3 py-2 text-xs text-muted-foreground">以下报告的所属目录暂不可确认</div>, ...reportsByFolder.unknown.map(report => renderReportRow(report, 0)));
-  }
-
-  return (
-    <div className={`relative flex min-h-0 w-full flex-1 flex-col overflow-hidden rounded-md border border-[hsl(var(--hairline))] lg:flex-none lg:shrink-0 lg:w-[var(--report-nav-width)] ${className ?? ''}`}
-      style={{ '--report-nav-width': `${navWidth}px` } as CSSProperties}>
-      {/* 顶栏三件套（2026-07-10 用户定）：最左项目筛选，右侧筛选，最右全部折叠/展开；不再显示报告计数。 */}
-      <div className="flex items-center justify-between gap-2 border-b border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))] px-1 py-1.5">
-        <div className="flex min-w-0 items-center gap-1">
-          {showProjectFilter ? (
-            <ProjectFilterMenu
-              align="start"
-              projects={projects}
-              counts={projectCounts}
-              active={activeProjectFilter}
-              onSelect={onProjectFilterSelect}
-            />
-          ) : null}
-        </div>
-        <div className="flex shrink-0 items-center gap-1">
-          <ReportArrangeMenu groupMode={groupMode} sortMode={sortMode} onGroupChange={setGroupMode} onSortChange={setSortMode} />
-          <ReportFilterMenu
-            folders={folders}
-            counts={counts}
-            active={activeFilter}
-            onSelect={onFilterSelect}
-            onRequestCreate={onCreateFolder}
-          />
-          {collapsibleIds.length > 0 && !searching ? (
-            <Button
-              variant="ghost"
-              size="icon"
-              className="h-7 w-7 text-muted-foreground"
-              aria-label={allCollapsed ? '全部展开' : '全部折叠'}
-              title={allCollapsed ? '全部展开' : '全部折叠'}
-              onClick={toggleAllFolders}
-            >
-              {allCollapsed ? <ChevronsUpDown /> : <ChevronsDownUp />}
-            </Button>
-          ) : null}
-        </div>
-      </div>
-      <div className="shrink-0 border-b border-[hsl(var(--hairline))] px-2 py-1.5">
-        <div className="flex h-7 items-center gap-1.5 rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))] px-2 transition-colors focus-within:border-primary/60">
-          <Search className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-          <input
-            value={searchQuery}
-            onChange={(event) => onSearchChange(event.target.value)}
-            placeholder="搜索报告标题"
-            aria-label="搜索报告标题"
-            className="h-full w-full min-w-0 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
-          />
-          {searchQuery ? (
-            <button
-              type="button"
-              className="shrink-0 rounded p-0.5 text-muted-foreground transition-colors hover:text-foreground"
-              aria-label="清空搜索"
-              title="清空搜索"
-              onClick={() => onSearchChange('')}
-            >
-              <X className="h-3.5 w-3.5" />
-            </button>
-          ) : null}
-        </div>
-      </div>
-      <div className="min-h-0 flex-1 overflow-y-auto p-1.5 pb-24 sm:pb-1.5" style={{ overscrollBehavior: 'contain' }}>
-        {treeRows.length > 0 ? treeRows : (
-          <div className="px-2 py-8 text-center text-sm text-muted-foreground">
-            {searching ? '没有匹配的报告标题' : '当前筛选下没有报告'}
-          </div>
-        )}
-      </div>
-      {resizable ? (
-        <div
-          className="absolute right-0 top-0 hidden h-full w-1 cursor-col-resize bg-transparent transition-colors hover:bg-primary/40 lg:block"
-          role="separator"
-          aria-orientation="vertical"
-          title="拖拽调整导航宽度"
-          onPointerDown={beginResize}
-        />
-      ) : null}
-      {contextMenu ? (
-        <ReportContextMenu
-          folderActionsAvailable={folderActionsAvailable}
-          position={contextMenu}
-          folders={folders}
-          onClose={() => setContextMenu(null)}
-          onOpen={() => onSelect(contextMenu.report)}
-          onCopy={() => onCopy(contextMenu.report)}
-          onSync={() => onSync(contextMenu.report)}
-          onManageConnections={() => onManageConnections(contextMenu.report)}
-          onMove={(folderId) => onMove(contextMenu.report, folderId)}
-          onDelete={() => onDelete(contextMenu.report)}
-        />
-      ) : null}
-    </div>
-  );
 }
 
 function ReportRowActions({
@@ -2553,44 +2400,46 @@ function ReportViewer({
   }
 
   return (
-    <div className={`flex min-h-0 flex-1 flex-col overflow-hidden border border-[hsl(var(--hairline))] bg-[hsl(var(--background))] ${expanded ? 'fixed inset-0 z-[100] rounded-none' : 'rounded-md'}`}>
-      <div className="flex flex-col items-stretch gap-2 border-b border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))] px-3 py-2 md:flex-row md:items-center md:justify-between">
-        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1">
-          {onBack ? (
-            /* 桌面端也必须能回去（2026-09-08 验收发现）：主页改成「结论优先」之后，
-               /reports 的默认画面是结论头条而不是列表；这个按钮原来带 lg:hidden，
-               桌面端一旦打开报告就再也回不到首页——点左栏「报告」是同一条路由，
-               组件不重挂载、selected 不复位，用户只能刷新整页。故去掉断点限制。 */
-            <Button variant="ghost" size="icon" className="-ml-1 h-[3.25rem] w-[3.25rem] shrink-0 [&_svg]:size-7 lg:h-8 lg:w-8 lg:[&_svg]:size-5" aria-label="返回报告首页" title="返回报告首页" onClick={onBack}>
-              <ArrowLeft />
-            </Button>
-          ) : null}
-          {onOpenNav ? (
-            <Button variant="ghost" size="icon" className="h-[3.25rem] w-[3.25rem] shrink-0 [&_svg]:size-7 lg:hidden" aria-label="打开报告目录" title="打开报告目录" onClick={onOpenNav}>
-              <Layers />
-            </Button>
-          ) : null}
-          {report.verdict ? <VerdictBadge verdict={report.verdict} /> : null}
-          <span className="min-w-0 flex-1 break-words text-sm font-medium md:truncate" title={report.title}>{report.title}</span>
-          <FormatBadge format={report.format} />
-          <span className="inline-flex basis-full items-center gap-1 text-[0.6875rem] text-muted-foreground md:basis-auto md:shrink-0" title={`报告时间：${formatTime(report.createdAt)}`}>
-            <CalendarDays className="h-3.5 w-3.5" />报告时间 {formatTime(report.createdAt)}
-          </span>
+    <div data-report-expanded={expanded || undefined} className={`flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-card ${expanded ? 'fixed inset-0 z-[100]' : ''}`}>
+      {/* 先读结论和标题，再读时间与分类；操作只留图标，名称在悬停提示和读屏里。手机上标题独占一行。 */}
+      <div className="flex shrink-0 flex-wrap items-center gap-x-1 gap-y-1 px-3 py-2 lg:px-4">
+        {onBack ? (
+          /* 桌面端也必须能回去（2026-09-08 验收发现）：主页改成「结论优先」之后，
+             /reports 的默认画面是结论头条而不是列表；这个按钮原来带 lg:hidden，
+             桌面端一旦打开报告就再也回不到首页，用户只能刷新整页。故去掉断点限制。 */
+          <Button variant="ghost" size="icon" className="-ml-1 h-[3.25rem] w-[3.25rem] shrink-0 [&_svg]:size-7 lg:h-8 lg:w-8 lg:[&_svg]:size-5" aria-label="返回报告首页" title="收起报告，回到清单（Esc）" onClick={onBack}>
+            <ArrowLeft />
+          </Button>
+        ) : null}
+        {onOpenNav ? (
+          <Button variant="ghost" size="icon" className="h-[3.25rem] w-[3.25rem] shrink-0 [&_svg]:size-7 lg:hidden" aria-label="打开报告目录" title="打开报告目录" onClick={onOpenNav}>
+            <Layers />
+          </Button>
+        ) : null}
+        <div className="order-last min-w-0 basis-full px-1 lg:order-none lg:flex-1 lg:basis-0">
+          <h2 className="flex min-w-0 items-center gap-2 text-sm font-semibold" title={report.title}>
+            {report.verdict ? <VerdictBadge verdict={report.verdict} /> : null}
+            <span className="min-w-0 break-words lg:truncate">{report.title}</span>
+          </h2>
+          <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-4 text-xs text-muted-foreground">
+            <span title="报告时间">{formatTime(report.createdAt)}</span>
+            <ClassificationSummary report={report} onSaved={onClassified} />
+            {report.prNumber != null || report.branch || report.commitSha ? <span className="min-w-0 break-all font-mono" title="验收对应的改动">{[report.prNumber != null ? `#${report.prNumber}` : '', report.branch, report.commitSha?.slice(0, 8)].filter(Boolean).join(' · ')}</span> : null}
+          </div>
         </div>
-        <div className="flex min-w-0 flex-wrap items-center gap-2 md:shrink-0">
-          {report.prNumber && report.verdict ? <PushToPrControl report={report} /> : null}
-          <Button variant="outline" size="sm" className="h-7 gap-1 px-2 text-[0.6875rem]" onClick={() => onSync(report)} title="使用 MAP 当前登录账号保存到我的验收知识库">
-            <Save />保存到 MAP
-          </Button>
-          <Button asChild variant="outline" size="sm" className="h-7 gap-1 px-2 text-[0.6875rem]" title="下载正文、元数据和截图压缩包">
-            <a href={reportDownloadUrl(report.id)} download><Download />下载 ZIP</a>
-          </Button>
+        <div className="ml-auto flex shrink-0 items-center gap-0.5">
           <ShareControl report={report} />
-          <span className="text-[0.6875rem] text-muted-foreground">{formatBytes(report.sizeBytes)}</span>
+          <Button variant="ghost" size="icon" className={REPORT_ACTION_CLASS} onClick={() => onSync(report)} aria-label="保存到 MAP" title="保存到 MAP（使用当前登录账号写入我的验收知识库）">
+            <Save />
+          </Button>
+          <Button asChild variant="ghost" size="icon" className={REPORT_ACTION_CLASS}>
+            <a href={reportDownloadUrl(report.id)} download aria-label="下载压缩包" title={`下载压缩包（${report.format === 'html' ? 'HTML' : 'Markdown'} 正文 ${formatBytes(report.sizeBytes)}，含截图）`}><Download /></a>
+          </Button>
+          {report.prNumber && report.verdict ? <PushToPrControl report={report} /> : null}
           <Button
             variant="ghost"
             size="icon"
-            className="h-7 w-7 text-muted-foreground"
+            className={REPORT_ACTION_CLASS}
             aria-label={expanded ? '退出全屏查看' : '全屏查看报告'}
             title={expanded ? '退出全屏查看' : '全屏查看报告'}
             onClick={() => setExpanded((current) => !current)}
@@ -2599,7 +2448,6 @@ function ReportViewer({
           </Button>
         </div>
       </div>
-      <ClassificationSummary report={report} onSaved={onClassified} />
       <div className="min-h-0 flex-1 bg-white">
         {mdError ? (
           <div className="space-y-3 p-4">
@@ -2614,6 +2462,14 @@ function ReportViewer({
       </div>
     </div>
   );
+}
+
+/** 报告头部的图标按钮：桌面紧凑，触屏保留 44px 点击区。 */
+const REPORT_ACTION_CLASS = 'h-[3.25rem] w-[3.25rem] text-[hsl(var(--foreground-muted))] [&_svg]:size-7 lg:h-8 lg:w-8 lg:[&_svg]:size-[1.125rem]';
+
+/** 操作结果浮在按钮下方，不再塞进按钮行把标题挤短。 */
+function ReportActionHint({ text }: { text: string }): JSX.Element {
+  return <span role="status" className={text ? 'absolute right-0 top-full z-20 mt-1 w-max max-w-[18rem] break-all rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-raised))] px-2.5 py-1.5 text-xs text-foreground shadow-lg' : 'sr-only'}>{text}</span>;
 }
 
 /**
@@ -2661,23 +2517,30 @@ function ShareControl({ report }: { report: AcceptanceReport }): JSX.Element {
   }, [busy, report.id]);
 
   return (
-    <div className="flex items-center gap-1.5">
-      {hint ? <span className="text-[0.6875rem] text-muted-foreground">{hint}</span> : null}
-      <Button
-        variant={token ? 'secondary' : 'outline'}
-        size="sm"
-        className="h-7 gap-1 px-2 text-[0.6875rem]"
-        disabled={busy}
-        onClick={() => void onEnableOrCopy()}
-        title={token ? '复制匿名公开链接 /r/<token>' : '生成匿名只读公开链接（无需登录即可查看）'}
-      >
-        <Share2 />{token ? '复制公开链接' : '匿名分享'}
-      </Button>
+    <div className="relative flex items-center gap-0.5">
+      <ReportActionHint text={hint} />
+      {token ? (
+        <Button variant="ghost" size="icon" className={`${REPORT_ACTION_CLASS} text-primary`} disabled={busy} onClick={() => void onEnableOrCopy()} aria-label="复制公开链接" title="已公开分享，点击复制链接">
+          <Link2 />
+        </Button>
+      ) : (
+        /* 按钮只剩图标后看不出「匿名」二字，公开一份报告前先说清谁能看到。 */
+        <ConfirmAction
+          trigger={<Button variant="ghost" size="icon" className={REPORT_ACTION_CLASS} aria-label="匿名分享" title="生成公开链接"><Share2 /></Button>}
+          title="生成这份报告的公开链接？"
+          description="拿到链接的人不用登录就能查看，只读。随时可以撤销。"
+          confirmLabel="生成并复制"
+          destructive={false}
+          pending={busy}
+          scopeKey={report.id}
+          onConfirm={() => void onEnableOrCopy()}
+        />
+      )}
       {token ? (
         <ConfirmAction
           trigger={(
-            <Button variant="ghost" size="icon" className="h-7 w-7 text-muted-foreground" aria-label="撤销分享" title="撤销分享链接">
-              <Trash2 />
+            <Button variant="ghost" size="icon" className={REPORT_ACTION_CLASS} aria-label="撤销分享" title="撤销分享链接">
+              <Link2Off />
             </Button>
           )}
           title="撤销这份报告的公开链接？"
@@ -2715,18 +2578,18 @@ function PushToPrControl({ report }: { report: AcceptanceReport }): JSX.Element 
   }, [busy, report.id]);
 
   return (
-    <div className="flex items-center gap-1.5">
-      {hint ? <span className="max-w-[11.25rem] truncate text-[0.6875rem] text-muted-foreground">{hint}</span> : null}
-      <Button
-        variant="outline"
-        size="sm"
-        className="h-7 gap-1 px-2 text-[0.6875rem]"
-        disabled={busy}
-        onClick={() => void onPush()}
-        title={`使用 CDS 关联仓库的 GitHub App 权限，把验收结论同步到 PR #${report.prNumber} 的评论和 Check Run`}
-      >
-        <GitPullRequest />同步结论到 PR #{report.prNumber}
-      </Button>
+    <div className="relative flex items-center">
+      <ReportActionHint text={hint} />
+      <ConfirmAction
+        trigger={<Button variant="ghost" size="icon" className={REPORT_ACTION_CLASS} aria-label={`同步结论到 PR #${report.prNumber}`} title={`同步结论到 PR #${report.prNumber}`}><GitPullRequest /></Button>}
+        title={`把结论同步到 PR #${report.prNumber}？`}
+        description="会以 CDS 关联仓库的 GitHub App 身份，在 PR 上写入评论和检查结果。"
+        confirmLabel="同步"
+        destructive={false}
+        pending={busy}
+        scopeKey={report.id}
+        onConfirm={() => void onPush()}
+      />
     </div>
   );
 }

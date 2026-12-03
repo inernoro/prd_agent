@@ -141,7 +141,8 @@ export function RouteMotion(): null {
     media.addEventListener('change', preference); window.addEventListener('storage', preference); window.addEventListener('cds-motion-preference', preference);
     return () => { media.removeEventListener('change', preference); window.removeEventListener('storage', preference); window.removeEventListener('cds-motion-preference', preference); };
   }, []);
-  useEffect(() => {
+  // 绘制前就换到新页面的监听：新内容变矮会立刻触发滚动事件，晚一帧会把它记到上一页名下。
+  useLayoutEffect(() => {
     const pointer = (event: Event) => { lastSource = event.target instanceof Element ? event.target : null; };
     const save = (event: Event) => {
       if (restoring.has(location.key) || !(event.target instanceof HTMLElement)) return;

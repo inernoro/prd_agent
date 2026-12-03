@@ -22,7 +22,8 @@ afterEach(async () => {
 });
 async function untilFile(file: string): Promise<string> {
   for (let i = 0; i < 200; i++) {
-    try { return await readFile(file, 'utf8'); } catch { await new Promise(resolve => setTimeout(resolve, 10)); }
+    // 文件先被创建、后写入内容；只看「存在」会读到空的或半截的 JSON，要等到能解析才算就绪。
+    try { const text = await readFile(file, 'utf8'); JSON.parse(text); return text; } catch { await new Promise(resolve => setTimeout(resolve, 10)); }
   }
   throw new Error('Owned producer did not start');
 }
