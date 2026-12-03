@@ -121,19 +121,15 @@ public sealed class EmergenceWorkService(
     }
 
     /// <summary>
-    /// 一点就存，所以默认只存进只有自己看得到的库：上次自己选过的，或者材料所在的，
-    /// 都没有就用「涌现的方向」。要给别人看，由用户打开条目换库。
+    /// 一点就存，所以默认只存进只有自己看得到的库：上次自己选过的，没有就用「涌现的方向」。
+    /// 不放进材料所在的库，免得下次选整库时，把自己写的当成原始材料。要给别人看，由用户打开条目换库。
     /// </summary>
     private async Task<DocumentStore> DefaultStoreAsync(EmergenceWork work)
     {
         var last = await db.EmergenceWorks.Find(x => x.OwnerId == work.OwnerId && x.Kind == EmergenceWorkKind.Knowledge && x.StoreId != null && x.Id != work.Id)
             .SortByDescending(x => x.UpdatedAt).FirstOrDefaultAsync(CancellationToken.None);
-        var materialIds = work.Refs.Select(x => x.MaterialId).ToList();
-        var materialStores = (await db.EmergenceMaterials.Find(x => x.TreeId == work.TreeId && materialIds.Contains(x.Id)).SortBy(x => x.Order)
-            .ToListAsync(CancellationToken.None)).Select(x => x.StoreId);
-        foreach (var id in new[] { last?.StoreId }.Concat(materialStores).OfType<string>().Distinct())
-            if (await db.DocumentStores.Find(x => x.Id == id && x.OwnerId == work.OwnerId).FirstOrDefaultAsync(CancellationToken.None) is { } store
-                && IsPrivate(store)) return store;
+        if (last != null && await db.DocumentStores.Find(x => x.Id == last.StoreId && x.OwnerId == work.OwnerId).FirstOrDefaultAsync(CancellationToken.None) is { } store
+            && IsPrivate(store)) return store;
 
         var ownId = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes($"document-store:emergence:{work.OwnerId}"))).ToLowerInvariant()[..32];
         // 这个库被用户扔进回收站了，不去动它，另建一个

@@ -87,6 +87,8 @@ export const useWorkbench = create<Workbench>((set, get) => {
     watching?.abort.abort();
     const abort = new AbortController(), mine = generation;
     watching = { id: run.id, abort };
+    /* 从头到尾都算在涌现里。写完那一刻服务端先说「没在跑了」，动画还没走完，不能跟着换画面 */
+    if (run.kind === 'launch') set({ settling: true, setup: undefined });
     let landed = run.landed, phase = run.phase, last = run;
     void watchEmergenceRun(run.id, (snapshot) => {
       if (mine !== generation) return;
@@ -97,9 +99,14 @@ export const useWorkbench = create<Workbench>((set, get) => {
     }, abort.signal).then(async () => {
       if (mine !== generation || abort.signal.aborted) return;
       watching = undefined;
-      await refresh();
-      if (mine !== generation) return;
-      if (last.kind === 'launch' && get().session.directions.length) set({ settling: true, view: 'map', setup: undefined });
+      /* 这一次没取到就隔一会儿再取，不然会一直停在「正在写」 */
+      for (let i = 0; i < 5; i++) {
+        await refresh();
+        if (mine !== generation) return;
+        if (get().session.run?.id !== run.id) break;
+        await new Promise((r) => window.setTimeout(r, 1500 * (i + 1)));
+      }
+      if (last.kind === 'launch') set(get().session.directions.length ? { view: 'map' } : { settling: false });
       if (last.notice) (last.status === 'Error' ? toast.error : toast.info)(last.notice);
     });
   }

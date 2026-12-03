@@ -158,7 +158,7 @@ function DirectionList({ session }: { session: Session }) {
     {combos.length ? rows(combos) : session.canEdit && rootsOf(session).length > 1 && <Button variant="secondary" data-testid="mix-combo" disabled={busy} onClick={() => void grow({ kind: 'combine' })}>把方向接起来</Button>}
     {(dreams.length > 0 || session.canEdit) && <h3>设想</h3>}
     {dreams.length ? rows(dreams) : session.canEdit && <Button variant="secondary" data-testid="mix-dream" disabled={busy} onClick={() => void grow({ kind: 'dream' })}>放开了想</Button>}
-    {run && <p className="emw-thinking" role="status"><MapSpinner size={15} />正在写第 {Math.min(run.expected, run.landed + 1)} 条，共 {run.expected} 条{run.draftTitle && `：${run.draftTitle}`}</p>}
+    {run && <div className="emw-thinking" role="status"><MapSpinner size={15} />正在写第 {Math.min(run.expected, run.landed + 1)} 条，共 {run.expected} 条{run.draftTitle && `：${run.draftTitle}`}</div>}
   </div>;
 }
 
@@ -169,7 +169,7 @@ function Answering({ session }: { session: Session }) {
   const text = run.liveText.replace(/\[\d+\]/g, '');
   return <article className="emw-assistant" data-testid="answering">
     {text ? <p className="emw-answer"><StreamingText text={text} streaming /></p> : run.thinkingTail && <p className="emw-thought">{run.thinkingTail}</p>}
-    <p className="emw-thinking" role="status"><MapSpinner size={15} />{text ? '正在回答' : `正在对照 ${session.materials.length} 份材料`}，<RunClock /></p>
+    <div className="emw-thinking" role="status"><MapSpinner size={15} />{text ? '正在回答' : `正在对照 ${session.materials.length} 份材料`}，<RunClock /></div>
   </article>;
 }
 

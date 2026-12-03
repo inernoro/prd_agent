@@ -514,6 +514,7 @@
 .emw-progress .emw-phases { position: static; padding: 0; }
 .emw-progress p { display: flex; align-items: center; gap: 8px; max-width: min(720px, 100%); margin: 0; font-size: 13px; line-height: 1.6; color: var(--text-secondary); }
 .emw-progress > p:nth-of-type(1) { display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden; }
+.emw-progress > .emw-progress-run { min-height: 30px; }
 .emw-history > div { position: relative; min-width: 0; }
 .emw-history > div > button:first-child { display: block; width: 100%; min-width: 0; border-radius: 16px; }
 .emw-history > div > .map-btn { position: absolute; right: 8px; top: 8px; opacity: 0; transition: opacity .15s; }

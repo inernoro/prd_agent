@@ -43,10 +43,10 @@ export function GatherStage({ session, onPhase }: { session: Session; onPhase: (
   const [arrived, setArrived] = useState(false);
 
   useEffect(() => {
-    if (!settling || !arrived) return;
+    if (!settling || run || !arrived) return;
     const timer = window.setTimeout(() => patch({ settling: false, selected: window.innerWidth < 768 ? undefined : rootsOf(session)[0]?.id }), REST_MS);
     return () => window.clearTimeout(timer);
-  }, [settling, arrived, patch, session]);
+  }, [settling, run, arrived, patch, session]);
 
   useEffect(() => {
     const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -141,7 +141,7 @@ export function GatherStage({ session, onPhase }: { session: Session; onPhase: (
       <div className="emw-progress" role="status">
         <ol className="emw-phases" aria-label="涌现进度">{PHASES.map((p, i) => <li key={p.key} data-state={i < current ? 'done' : i === current ? 'active' : 'todo'}><i aria-hidden />{p.label}</li>)}</ol>
         <p>{writing ? `正在写第 ${Math.min(3, (run?.landed ?? 0) + 1)} 个方向：${writing}` : phase === 'pick' && run?.thinkingTail ? run.thinkingTail : `${strips.length} ${picked.length ? '段原文' : '份材料'}，离开这一页也会继续写`}</p>
-        {run && <p><RunClock /><Button variant="ghost" size="sm" data-testid="stop-launch" onClick={() => void stop()}>停下</Button></p>}
+        <p className="emw-progress-run">{run && <><RunClock /><Button variant="ghost" size="sm" data-testid="stop-launch" onClick={() => void stop()}>停下</Button></>}</p>
       </div>
     </section>
   );

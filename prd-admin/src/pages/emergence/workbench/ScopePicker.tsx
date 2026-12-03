@@ -106,9 +106,9 @@ export function ScopePicker({ onClose }: { onClose: () => void }) {
               {page?.items.map(entry => (
                 <button type="button" key={entry.id} data-testid="picker-entry" aria-pressed={has(entry.id)} disabled={inScope.has(entry.id)} className="emw-pick" onClick={() => toggle(entry)}>
                   <span className="emw-check" aria-hidden>{has(entry.id) && <Check size={13} />}</span>
-                  <span><strong>{entry.title}</strong>{entry.summary && <small>{entry.summary}</small>}</span>
+                  <span><strong>{entry.title.replace(/(.)\.(md|markdown|txt)$/i, '$1')}</strong>{entry.summary && <small>{entry.summary}</small>}</span>
                 </button>))}
-              {page?.loading && <p className="emw-thinking"><MapSpinner size={14} />正在读取</p>}
+              {page?.loading && <div className="emw-thinking"><MapSpinner size={14} />正在读取</div>}
               {page && !page.loading && !page.error && !page.items.length && <p>{keyword ? '这个库里没有匹配的文章。' : '这个库里还没有文章。'}</p>}
               {page && !page.loading && page.items.length < page.total && <Button variant="ghost" size="sm" onClick={() => void load(store.id, keyword, Math.floor(page.items.length / 30) + 1)}>再看 {Math.min(30, page.total - page.items.length)} 篇</Button>}
             </>}
