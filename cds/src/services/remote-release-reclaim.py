@@ -1,5 +1,5 @@
 # Embedded by the existing release retention command; no credentials or app data are read into output.
-import base64,fcntl,json,os,pathlib,re,stat,subprocess,sys
+import base64,fcntl,json,os,pathlib,re,stat,subprocess,sys,time
 repo,wt,public,spec=sys.argv[1:]
 repo=pathlib.Path(repo);wt=pathlib.Path(wt);public=pathlib.Path(public) if public else None
 spec=json.loads(base64.b64decode(spec));names=spec['worktrees'];versions=spec['versions']
@@ -24,24 +24,41 @@ def anchors():
   if not value.is_dir():raise ValueError('reference-target-unconfirmed')
   result.append(value)
  return result
+def mount_source(value):
+ source=value.get('Source')
+ if not source or not os.path.isabs(source):raise ValueError('mount-source-unconfirmed')
+ path=pathlib.Path(source)
+ # A container may outlive its bind source. The missing path still protects every
+ # existing ancestor/descendant, but must not block unrelated artifacts forever.
+ try:return path.resolve(strict=True)
+ except FileNotFoundError:return path.resolve()
+def inspect_mounts(ids):
+ # docker inspect exits non-zero when any one id is gone, yet still prints the others.
+ # Only rows that name their own container count; the caller settles the missing ones.
+ result=subprocess.run(['docker','inspect','--format','{"id":{{json .Id}},"mounts":{{json .Mounts}}}']+ids,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=15)
+ output=result.stdout.decode()
+ if len(output)>16*1024*1024:raise ValueError('container-query-budget-exceeded')
+ found={};wanted=set(ids)
+ for line in output.splitlines():
+  if not line.strip():continue
+  row=json.loads(line)
+  if row.get('id') not in wanted or not isinstance(row.get('mounts'),list):raise ValueError('mount-query-invalid')
+  found[row['id']]=[mount_source(m) for m in row['mounts'] if m.get('Type')!='tmpfs']
+ return found
 def container_mounts():
- ids=query(['docker','ps','-aq','--no-trunc']).splitlines()
- if len(ids)>5000 or any(not re.fullmatch('[a-f0-9]{64}',v) for v in ids):raise ValueError('container-query-unconfirmed')
- mounts=[]
- if ids:
-  output=query(['docker','inspect','--format','{{json .Mounts}}']+ids)
-  if len(output)>16*1024*1024:raise ValueError('container-query-budget-exceeded')
-  rows=output.splitlines()
-  if len(rows)!=len(ids):raise ValueError('container-query-incomplete')
-  for row in rows:
-   values=json.loads(row)
-   if not isinstance(values,list):raise ValueError('mount-query-invalid')
-   for m in values:
-    if m.get('Type')=='tmpfs':continue
-    source=m.get('Source')
-    if not source or not os.path.isabs(source):raise ValueError('mount-source-unconfirmed')
-    mounts.append(pathlib.Path(source).resolve(strict=True))
- return mounts
+ # Containers come and go between the two Docker calls. The answer is complete only when
+ # every container in the latest listing has confirmed mounts: one that vanished holds no
+ # reference, one created meanwhile is inspected too, one still listed but unreadable is unknown.
+ deadline=time.monotonic()+15;known={};unread={}
+ while True:
+  ids=query(['docker','ps','-aq','--no-trunc']).splitlines()
+  if len(ids)>5000 or any(not re.fullmatch('[a-f0-9]{64}',v) for v in ids):raise ValueError('container-query-unconfirmed')
+  pending=[v for v in ids if v not in known]
+  if not pending:return [m for v in ids for m in known[v]]
+  if any(unread.get(v,0)>=2 for v in pending) or time.monotonic()>=deadline:raise ValueError('container-query-incomplete')
+  known.update(inspect_mounts(pending))
+  for v in pending:
+   if v not in known:unread[v]=unread.get(v,0)+1
 before=None
 try:
  ordinary(wt);ordinary(wt.parent)
