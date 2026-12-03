@@ -1,23 +1,7 @@
-.web-hosting-toolbar-strip {
-  min-height: 56px;
-  padding: 4px 18px;
-  border-bottom: 1px solid var(--border-subtle);
-  background: var(--bg-toolbar);
-}
-
-.surface-nav-bar.web-hosting-toolbar[data-variant='plain'] {
-  display: flex;
-  flex: 1 1 auto;
-  flex-wrap: wrap;
-  align-items: center;
-  max-width: 100%;
-  gap: 6px 12px;
-}
-
 .web-hosting-toolbar-search {
   position: relative;
-  flex: 1 1 190px;
-  max-width: 280px;
+  flex: 1 1 220px;
+  max-width: 420px;
   min-width: min(100%, 160px);
 }
 
@@ -50,11 +34,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
-}
-
-.web-hosting-toolbar-browse {
-  column-gap: 10px;
+  gap: 8px;
 }
 
 .web-hosting-toolbar-actions {

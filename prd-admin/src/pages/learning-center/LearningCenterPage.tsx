@@ -95,8 +95,7 @@ export default function LearningCenterPage() {
           <div className="flex flex-col gap-5 pb-6">
             {/* 掌握度 + 等级总览 */}
             <div
-              className="rounded-2xl p-5 flex items-center gap-5 flex-wrap border border-token-subtle"
-              style={{ background: 'var(--bg-card, #1E1F20)' }}
+              className="flex flex-wrap items-center gap-5 px-1 py-2"
             >
               <MasteryRing pct={pct} complete={complete} />
               <div className="min-w-0 flex-1" style={{ minWidth: 220 }}>
@@ -113,7 +112,7 @@ export default function LearningCenterPage() {
 
               {/* 等级 / 经验:完成越多经验越多 */}
               <div
-                className="flex flex-col gap-2 border-l border-l-token-subtle"
+                className="flex flex-col gap-2"
                 style={{ minWidth: 200, paddingLeft: 16 }}
               >
                 <div className="flex items-baseline gap-2">
@@ -228,8 +227,7 @@ function TutorialCard({ item, onStart }: { item: TutorialProgressItem; onStart: 
   const diff = difficultyMeta(item.difficulty);
   return (
     <div
-      className="rounded-xl p-4 flex flex-col gap-2.5 border border-token-subtle"
-      style={{ background: 'var(--bg-card, #1E1F20)', borderLeft: `3px solid ${item.learned ? 'rgba(52,211,153,0.85)' : 'rgba(167,139,250,0.95)'}` }}
+      className="flex flex-col gap-2.5 rounded-xl bg-token-nested p-4"
     >
       <div className="flex items-start gap-2">
         <span className="text-[13.5px] font-semibold flex-1 min-w-0" style={{ color: 'var(--text-primary)', lineHeight: 1.4 }}>

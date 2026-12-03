@@ -42,7 +42,7 @@ import { WEB_HOSTING_UPLOAD_ACCEPT } from '@/lib/webHostingUploadLimits';
 /** 网页托管卡片拖进 ShareDock 投放槽时用的 MIME（页面与卡片共用同一个常量，不各写一份）。 */
 export const WEB_PAGE_MIME = 'application/x-map-site-id';
 
-/** 卡片尺寸档：宽度与设计稿一致（小 176 / 中 264 / 大 360）。 */
+/** 卡片尺寸档：宽度是每列的下限（小 176 / 中 264 / 大 360），富余的宽度由整行平分。 */
 export type SiteCardSize = 'small' | 'medium' | 'large';
 
 export const SITE_CARD_SIZES: { value: SiteCardSize; label: string; width: number }[] = [
@@ -237,11 +237,11 @@ export function SiteCard({
   // 拖卡片到 ShareDock 投放槽（把站点投给别的功能用）；与「拖文件进卡片替换内容」是两个方向，互不干扰
   const { onPointerDown } = useDockDrag({ mime: WEB_PAGE_MIME, id: site.id, label: site.title, icon: 'WEB' });
 
-  // 三档尺寸的规格（设计稿屏 2）：圆角、缩略图高、体 padding/gap、标题字号
+  // 三档尺寸的规格：圆角、文字区 padding/gap、标题字号
   const SPEC = {
-    small: { radius: 10, thumb: 92, pad: '8px 9px 9px', gap: 5, title: 11.5 },
-    medium: { radius: 11, thumb: 140, pad: '10px 11px 11px', gap: 5, title: 13 },
-    large: { radius: 12, thumb: 190, pad: '12px 13px 13px', gap: 8, title: 14.5 },
+    small: { radius: 10, pad: '7px 2px 0', gap: 2, title: 12.5 },
+    medium: { radius: 12, pad: '9px 2px 0', gap: 3, title: 13.5 },
+    large: { radius: 14, pad: '10px 2px 0', gap: 5, title: 15 },
   }[size];
 
   const form = resolveSiteForm(site);
@@ -339,16 +339,7 @@ export function SiteCard({
       />
 
       <div
-        className="relative flex h-full flex-col overflow-hidden border transition-colors duration-200"
-        style={{
-          borderRadius: SPEC.radius,
-          background: 'var(--bg-site-card)',
-          // 选中就是这一条边加粗变色 + 一圈同半径的柔光；不再往外面套第二个轮廓。
-          // box-sizing 是 border-box，加粗不推动布局。
-          borderWidth: selected ? 2 : 1,
-          borderColor: fileDragOver || selected ? 'var(--accent-primary)' : 'var(--border-subtle)',
-          boxShadow: selected ? 'var(--ring-focus)' : 'var(--shadow-site-card)',
-        }}
+        className="relative flex h-full flex-col"
       >
         {fileDragOver && (
           <div
@@ -368,9 +359,11 @@ export function SiteCard({
         {/* ── 缩略图层：只放「这是什么」+ 压在底部的操作条 ── */}
         <div
           data-site-card-thumbnail
-          className="relative shrink-0 cursor-pointer overflow-hidden"
+          className="site-thumb shrink-0 cursor-pointer"
+          data-active={selected || fileDragOver || undefined}
           data-card-aspect={portrait ? 'portrait' : undefined}
-          style={{ height: portrait ? Math.round(SPEC.thumb * 1.45) : SPEC.thumb, background: 'var(--bg-well)', borderBottom: '1px solid var(--border-subtle)' }}
+          // 预览按 1280×800 的网页缩放，缩略图跟着同一个比例，任何列宽都不露底、不裁切
+          style={{ aspectRatio: portrait ? '16 / 14.5' : '16 / 10', borderRadius: SPEC.radius }}
           onClick={onVisit}
         >
           {site.coverImageUrl ? (
@@ -407,8 +400,7 @@ export function SiteCard({
               </button>
             </span>}
           </div>
-          {form === 'html' && !videoJob && <span className={`absolute top-2 z-10 inline-flex size-5 items-center justify-center rounded-md bg-[var(--scrim-badge-bg)] text-token-secondary [@media(hover:none)]:right-11 group-hover:right-11 group-focus-within:right-11 ${selected || selectionMode ? 'right-11' : 'right-2'}`}
-            title="网页" aria-label="网页"><Globe size={11} /></span>}
+          {/* 普通网页不挂类型标：这一页全是网页，每张都标一遍等于没标。只标视频、PDF 这类例外 */}
           {video && <span className="pointer-events-none absolute bottom-2 left-2 z-10 inline-flex size-6 items-center justify-center rounded-full bg-black/65 text-white" aria-hidden>
             <FormIcon size={15} />
           </span>}

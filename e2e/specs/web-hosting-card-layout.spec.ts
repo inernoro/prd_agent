@@ -700,7 +700,12 @@ for (const width of [390, 1440]) {
           };
         }));
         for (const metric of metrics) {
-          if (width === 1440) expect(metric.cardWidth, JSON.stringify(metric)).toBe(({ small: 176, medium: 264, large: 360 })[size]);
+          // 尺寸档是每列的下限，富余的宽度由整行平分；不能窄过这一档，也不能宽到本该多放一列
+          if (width === 1440) {
+            const min = ({ small: 176, medium: 264, large: 360 })[size];
+            expect(metric.cardWidth, JSON.stringify(metric)).toBeGreaterThanOrEqual(min);
+            expect(metric.cardWidth, JSON.stringify(metric)).toBeLessThan(min * 1.5);
+          }
           expect(metric.overflow, JSON.stringify(metric)).toBe(false);
           expect(metric.wrapped, JSON.stringify(metric)).toBe(false);
           expect(metric.metricCount).toBe(3);
@@ -818,7 +823,7 @@ for (const width of [390, 1440]) {
                 nowrap: getComputedStyle(name).whiteSpace };
             }));
             for (const row of rows) {
-              expect(row.height).toBe(28);
+              expect(row.height).toBe(32);
               expect(row.overflow).toBe(false);
               expect(row.nowrap).toBe('nowrap');
               expect(row.nameRight).toBeLessThanOrEqual(row.countLeft - 7);

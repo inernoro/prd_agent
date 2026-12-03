@@ -44,6 +44,9 @@ describe('页头分区统一用分段控件', () => {
   const src = resolve(__dirname, '../../..');
   it.each([
     'components/design/TabBar.tsx',
+    'components/design/PageHeader.tsx',
+    'components/web-hosting/SharesWorkspace.tsx',
+    'pages/report-agent/components/ReportMainView.tsx',
     'pages/ai-toolbox/AiToolboxPage.tsx',
     'pages/ExecutiveDashboardPage.tsx',
     'pages/marketplace/MarketplacePage.tsx',

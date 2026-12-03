@@ -329,21 +329,23 @@ export function ShareDock({
         ref={dockRef}
         data-tour-id="share-dock-panel"
         className="fixed z-40 select-none"
-        style={{ left: pos.left + dockW - 36, top: pos.top }}
+        style={{ left: pos.left + dockW + DOCK_MARGIN - 20, top: pos.top }}
       >
         <button
           onClick={toggleCollapsed}
-          className={`share-dock__collapsed flex flex-col items-center gap-2 rounded-l-2xl px-2 py-3 transition-all ${dragging ? 'share-dock__collapsed--active' : ''}`}
+          className={`share-dock__collapsed flex w-5 cursor-pointer flex-col items-center gap-2 rounded-l-lg py-3 transition-all ${dragging ? 'share-dock__collapsed--active' : ''}`}
           aria-label="展开投放面板"
+          title={title}
         >
           <ChevronsLeft size={14} />
-          <span
+          {/* 平时只留一条窄把手，字在拖东西过来时才需要 */}
+          {dragging && <span
             className="text-[10px] tracking-wider"
             style={{ writingMode: 'vertical-rl' }}
           >
             {title}
-          </span>
-          {badgeCount > 0 && (
+          </span>}
+          {dragging && badgeCount > 0 && (
             <span className="share-dock__badge inline-flex min-w-[18px] items-center justify-center rounded-full px-1 py-0.5 text-[9px] font-semibold">
               {badgeCount}
             </span>

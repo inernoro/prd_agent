@@ -472,11 +472,9 @@ export default function DefectAgentPage() {
         </div>
       ) : (
         /* 卡片/列表视图 */
-        <Surface data-tour-id="defect-list-container" variant="raised" className="flex-1 min-h-0 rounded-xl">
-          <div className="h-full min-h-0 overflow-auto">
-            <DefectList />
-          </div>
-        </Surface>
+        <div data-tour-id="defect-list-container" className="min-h-0 flex-1 overflow-auto">
+          <DefectList />
+        </div>
       )}
 
       {/* Detail Modal：关闭时 useHistoryBackedView 负责弹栈/清理 ?defectId，不再需要 onClose 手动清参 */}

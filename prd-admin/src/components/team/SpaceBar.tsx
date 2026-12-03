@@ -230,10 +230,7 @@ export function SpaceBar({
 }
 
 /**
- * 顶栏的空间/团队切换器（设计稿屏 1·A 顶栏中段）：
- * `[人形] 团队 · PRD Agent [OWNER] [头像堆叠] ˅`，点开是空间列表 + 成员管理入口。
- *
- * 左栏「空间」节只放两行聚合（个人 / 团队），具体是哪个团队在这里换 —— 设计稿就是这么分工的。
+ * 左栏顶部的空间切换器：个人空间与每个团队都在这一处换，点开是空间列表 + 成员管理入口。
  */
 export function TeamSwitcher({
   current,
@@ -259,7 +256,7 @@ export function TeamSwitcher({
     return () => { alive = false; };
   }, [current]);
 
-  const label = current.kind === 'team' ? `团队 · ${team?.team.name ?? '团队空间'}` : '个人空间';
+  const label = current.kind === 'team' ? (team?.team.name ?? '团队空间') : '个人空间';
 
   return (
     <div className="relative">
@@ -267,14 +264,13 @@ export function TeamSwitcher({
         type="button"
         data-tour-id="webpages-team-switcher"
         onClick={() => setOpen((o) => !o)}
-        className="toolbar-fill flex h-[34px] cursor-pointer items-center gap-2 px-3 text-[13px] text-token-primary transition-colors"
+        className="toolbar-fill flex h-[34px] w-full cursor-pointer items-center gap-2 px-2.5 text-[13px] font-semibold text-token-primary transition-colors"
       >
         {current.kind === 'team' ? <Users size={13} /> : <User size={13} />}
-        <span className="max-w-[180px] truncate">{label}</span>
+        <span className="min-w-0 flex-1 truncate text-left">{label}</span>
         {roleLabel && (
           <span
-            className="rounded-[4px] px-1 text-[10px] uppercase"
-            style={{ fontFamily: 'var(--font-code)', color: 'var(--accent-fg-success)', border: '1px solid rgba(34,197,94,0.35)' }}
+            className="shrink-0 text-[11px] font-normal text-token-muted"
           >
             {roleLabel}
           </span>
@@ -306,7 +302,7 @@ export function TeamSwitcher({
         <>
           <div className="fixed inset-0 z-[60]" onClick={() => setOpen(false)} />
           <div
-            className="absolute left-0 top-[36px] z-[61] w-[240px] rounded-[12px] p-1.5"
+            className="absolute left-0 top-[38px] z-[61] w-[240px] rounded-[12px] p-1.5"
             style={{ background: 'var(--bg-elevated)', border: '1px solid var(--border-default)', boxShadow: '0 18px 40px rgba(0,0,0,0.5)' }}
           >
             <button
@@ -353,94 +349,6 @@ export function TeamSwitcher({
 
       {managerOpen && current.kind === 'team' && (
         <TeamManagerPanel initialTeamId={current.teamId} onClose={() => { setManagerOpen(false); void loadTeams(true); }} />
-      )}
-    </div>
-  );
-}
-
-/**
- * 空间切换的竖排形态（设计稿屏 1·A 左栏「空间」节）：个人空间 + 每个团队各占一行，
- * 右侧带成员数，行内「+」新建/加入。与横排 SpaceBar 同一套 createTeam/joinTeam 行为，
- * 只是换了摆法 —— 桌面走这一份（常驻左栏），移动端筛选抽屉仍用横排那份。
- */
-export function SpaceRailSection({
-  current,
-  onChange,
-  personalCount,
-  teamCount,
-  hint,
-}: {
-  current: Space;
-  onChange: (s: Space) => void;
-  /** 个人空间的站点数；拿不到就不显示数字，不编 */
-  personalCount?: number | null;
-  /** 团队空间的站点数（当前团队）；拿不到就不显示 */
-  teamCount?: number | null;
-  hint?: string;
-}) {
-  const { teams, loadTeams } = useTeamStore();
-
-  useEffect(() => { void loadTeams(); }, [loadTeams]);
-
-  // 设计稿左栏只有两行聚合：团队空间 / 个人空间，数字都是站点数。
-  // 具体切到哪个团队走顶栏的 TeamSwitcher —— 设计稿就是这么分工的。
-  const enterTeam = () => {
-    if (current.kind === 'team') return;
-    const remembered = sessionStorage.getItem(LAST_TEAM_KEY);
-    const target = teams.find((t) => t.team.id === remembered) ?? teams[0];
-    if (target) onChange({ kind: 'team', teamId: target.team.id });
-  };
-
-  const row = (opts: { key: string; on: boolean; icon: React.ReactNode; label: string; count?: number | null; disabled?: boolean; onClick: () => void }) => (
-    <button
-      key={opts.key}
-      type="button"
-      disabled={opts.disabled}
-      onClick={opts.onClick}
-      className="flex w-full items-center gap-2.5 transition-colors"
-      style={{
-        height: 34,
-        padding: '0 8px',
-        borderRadius: 'var(--radius-control)',
-        fontSize: 13,
-        cursor: opts.disabled ? 'not-allowed' : 'pointer',
-        ...(opts.on
-          ? { background: 'var(--selection-bg)', border: '1px solid var(--selection-border)', color: 'var(--selection-text)' }
-          : { background: 'transparent', border: '1px solid transparent', color: opts.disabled ? 'var(--text-disabled)' : 'var(--text-primary)' }),
-      }}
-    >
-      <span className="shrink-0 opacity-80">{opts.icon}</span>
-      <span className="flex-1 truncate text-left">{opts.label}</span>
-      {typeof opts.count === 'number' && (
-        <span className="shrink-0 tabular-nums" style={{ fontFamily: 'var(--font-code)', fontSize: 11, color: 'var(--text-tertiary)' }}>
-          {opts.count.toLocaleString()}
-        </span>
-      )}
-    </button>
-  );
-
-  return (
-    <div data-tour-id="webpages-space-bar" className="space-y-0.5">
-      <div className="px-2 pb-1.5" style={{ fontFamily: 'var(--font-code)', fontSize: 10, letterSpacing: 'var(--tracking-eyebrow)', color: 'var(--text-tertiary)' }}>空间</div>
-      {row({
-        key: 'team',
-        on: current.kind === 'team',
-        icon: <Users size={13} />,
-        label: '团队空间',
-        count: current.kind === 'team' ? teamCount ?? null : null,
-        disabled: teams.length === 0,
-        onClick: enterTeam,
-      })}
-      {row({
-        key: 'personal',
-        on: current.kind === 'personal',
-        icon: <User size={13} />,
-        label: '个人空间',
-        count: current.kind === 'personal' ? personalCount ?? null : null,
-        onClick: () => onChange({ kind: 'personal' }),
-      })}
-      {hint && (
-        <div className="px-2 pt-2" style={{ fontSize: 11, lineHeight: 1.6, color: 'var(--text-tertiary)' }}>{hint}</div>
       )}
     </div>
   );

@@ -6,10 +6,10 @@ import { useDataTheme } from '@/pages/report-agent/hooks/useDataTheme';
 import { useIsMobile } from '@/hooks/useBreakpoint';
 
 /**
- * 卡片嵌套深度上下文（手机端去 chrome 用）。
- * 顶层卡片 depth=0；任意 GlassCard 给子树提供 depth+1。
- * 手机端 depth>0（卡套卡）时收紧内边距 + 缩小圆角 + 去重阴影，消除「卡中卡」框线浪费，
- * 桌面端完全不受影响。见 .claude/rules/mobile-first-density.md。
+ * 卡片嵌套深度上下文。顶层卡片 depth=0；任意 GlassCard 给子树提供 depth+1。
+ * - 桌面 depth>0（卡套卡）：不描边、不投影，只留一块浅底，圆角小一档。
+ *   两圈同心的描边就是用户说的「圈圈套圈圈」，层级用底色就说得清。
+ * - 手机 depth>0：连底色也去掉，满铺到边。见 .claude/rules/mobile-first-density.md。
  */
 const GlassCardDepthContext = createContext(0);
 type GlassCardTone = 'adaptive' | 'dark';
@@ -109,6 +109,7 @@ export function GlassCard({
   const isMobile = useIsMobile();
   const flush = isMobile && (depth > 0 || mobileFlush);
   const removeChrome = flush && effectiveTone !== 'dark';
+  const nested = depth > 0 && !flush;
 
   // ── 入场动画：IntersectionObserver + CSS transition ──
   const ref = useRef<HTMLDivElement>(null);
@@ -134,11 +135,11 @@ export function GlassCard({
   const cardStyle = useMemo((): React.CSSProperties => {
     // ── 素色材质 / 性能模式：Obsidian 实底暗色表面 ──
     if (solidSurface) {
-      return buildObsidianStyle(variant, accentHue, glow, toneIsLight, style);
+      return nested ? buildNestedStyle(style) : buildObsidianStyle(variant, accentHue, glow, toneIsLight, style);
     }
     // ── 液态玻璃材质 ──
-    return buildGlassStyle(variant, accentHue, glow, toneIsLight, style);
-  }, [variant, accentHue, glow, solidSurface, toneIsLight, style]);
+    return nested ? buildNestedStyle(style) : buildGlassStyle(variant, accentHue, glow, toneIsLight, style);
+  }, [variant, accentHue, glow, solidSurface, toneIsLight, style, nested]);
 
   // 入场动画样式
   const animatedStyle: React.CSSProperties = animated && !isPerf
@@ -164,7 +165,7 @@ export function GlassCard({
       )[padding];
   const overflowClass = { hidden: 'overflow-hidden', visible: 'overflow-visible', auto: 'overflow-auto' };
   // 满铺卡手机端缩小圆角，弱化「卡中卡」框感
-  const radiusClass = flush ? 'rounded-[10px]' : 'rounded-[16px]';
+  const radiusClass = flush ? 'rounded-[10px]' : nested ? 'rounded-[12px]' : 'rounded-[16px]';
   // 满铺卡手机端去掉底色/边框/投影，内容直接坐在页面底色上（手机原生无卡框观感）
   const finalStyle: React.CSSProperties = removeChrome
     ? { ...animatedStyle, background: 'transparent', border: 'none', boxShadow: 'none' }
@@ -178,7 +179,7 @@ export function GlassCard({
           className={cn(
             radiusClass,
             'relative no-focus-ring',
-            !solidSurface && !removeChrome && 'glass-blur-pseudo',
+            !solidSurface && !removeChrome && !nested && 'glass-blur-pseudo',
             !animated && 'transition-[border-color,box-shadow,opacity] duration-200',
             overflowClass[overflow],
             paddingClass,
@@ -200,6 +201,18 @@ export function GlassCard({
       </GlassCardDepthContext.Provider>
     </GlassCardToneContext.Provider>
   );
+}
+
+// ── 卡片里的卡片 ──
+
+/** 边框留 1px 透明：悬停、选中要亮边时不推动布局；调用方自己传的边框和底色仍然优先 */
+function buildNestedStyle(extra?: React.CSSProperties): React.CSSProperties {
+  return {
+    background: 'var(--nested-block-bg)',
+    border: '1px solid transparent',
+    boxShadow: 'none',
+    ...extra,
+  };
 }
 
 // ── Obsidian 实底暗色风格（性能模式）──

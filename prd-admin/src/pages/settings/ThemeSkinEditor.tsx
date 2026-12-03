@@ -6,7 +6,6 @@ import { ENTRY_SKINS, useEntrySkinStore } from '@/stores/entrySkinStore';
  * （themeApplier.normalizeThemeConfig 归一化为设计预设），不再转嫁给用户。
  */
 
-import { GlassCard } from '@/components/design/GlassCard';
 import { useThemeStore } from '@/stores/themeStore';
 import { useMobileThemeStore } from '@/stores/mobileThemeStore';
 import { transitionThemeMode } from '@/lib/themeTransition';
@@ -26,7 +25,7 @@ export function ThemeSkinEditor() {
   const material = config.material ?? DEFAULT_THEME_CONFIG.material;
 
   return (
-    <GlassCard glow animated accentHue={234} className="h-full flex flex-col">
+    <div className="flex h-full flex-col">
       {/* 标题栏 */}
       <div className="flex items-center justify-between gap-3 mb-6">
         <div>
@@ -137,7 +136,7 @@ export function ThemeSkinEditor() {
           </div>
         </SettingSection>
       </div>
-    </GlassCard>
+    </div>
   );
 }
 

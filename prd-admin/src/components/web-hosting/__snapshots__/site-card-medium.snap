@@ -1,7 +1,7 @@
 div .flex.flex-col.h-full.relative.w-full [data-tour-id=webpages-card]
   input .hidden [type=file]
-  div .flex.flex-col.h-full.overflow-hidden.relative
-    div .overflow-hidden.relative.shrink-0 {height:140px}
+  div .flex.flex-col.h-full.relative
+    div .shrink-0 {aspect-ratio:16 / 10}
       img .absolute.h-full.inset-0.w-full
       div .absolute.gap-1.inline-flex.items-center.left-2.top-2.z-20
         div .flex
@@ -11,8 +11,6 @@ div .flex.flex-col.h-full.relative.w-full [data-tour-id=webpages-card]
               svg
           button .@[235px]:hidden.h-4.inline-flex.items-center.justify-center.w-4 [data-no-drag=true aria-label=查看状态：已分享 type=button]
             svg
-      span .[@media(hover:none)]:right-11.absolute.group-focus-within:right-11.group-hover:right-11.inline-flex.items-center.justify-center.right-2.size-5.top-2.z-10 [aria-label=网页]
-        svg
       div .[@media(hover:none)]:block.absolute.bottom-[7px].hidden.right-[7px].z-20
         button .h-7.inline-flex.items-center.justify-center.max-sm:h-11.max-sm:min-h-11.max-sm:min-w-11.max-sm:w-11.min-h-7.min-w-[26px].pointer-events-auto.shrink-0.w-[26px] [data-no-drag=true aria-label=更多设置 type=button]
           svg
@@ -35,7 +33,7 @@ div .flex.flex-col.h-full.relative.w-full [data-tour-id=webpages-card]
               svg
           button .h-7.inline-flex.items-center.justify-center.max-sm:h-11.max-sm:min-h-11.max-sm:min-w-11.max-sm:w-11.min-h-7.min-w-[26px].pointer-events-auto.shrink-0.w-[26px] [data-no-drag=true aria-label=更多设置 type=button]
             svg
-    div .flex.flex-1.flex-col {gap:5px;padding:10px 11px 11px}
+    div .flex.flex-1.flex-col {gap:3px;padding:9px 2px 0}
       div .flex.gap-1.5.items-center.min-w-0 {min-height:20px}
         h3 .min-w-0.truncate
           "多租户架构设计"

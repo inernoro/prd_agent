@@ -18,50 +18,26 @@
 
 .marketplace-workspace-body { display: flex; flex: 1; min-height: 0; }
 .marketplace-filter-rail {
-  flex: 0 0 212px;
+  flex: 0 0 216px;
   min-height: 0;
-  padding: 14px 10px;
+  padding: 14px 0 20px 16px;
   overflow-y: auto;
   overscroll-behavior: contain;
-  background: var(--bg-rail);
-  border-right: 1px solid var(--border-subtle);
 }
 .marketplace-filter-rail .marketplace-title-group { display: flex; align-items: center; gap: 4px; height: 30px; margin: -5px 0 14px; }
 .marketplace-filter-rail .marketplace-page-title { margin: 0; font-size: 14px; font-weight: 600; }
 .marketplace-filters fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
-.marketplace-filters fieldset + fieldset { margin-top: 24px; }
-.marketplace-filters legend { margin-bottom: 8px; padding: 0 8px; color: var(--text-primary); font-size: 12px; font-weight: 500; }
-.marketplace-filter-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-  min-height: 32px;
-  padding: 6px 10px;
-  border: 1px solid transparent;
-  border-radius: 7px;
-  background: transparent;
-  color: var(--text-secondary);
-  font-size: 12px;
-  font-weight: 400;
-  text-align: left;
-  cursor: pointer;
-}
-.marketplace-filter-row:hover { background: var(--bg-card-hover); color: var(--text-primary); }
-.marketplace-filter-row[data-active="true"] { background: var(--selection-bg); color: var(--selection-text); }
-.marketplace-filter-row svg { flex-shrink: 0; }
-.marketplace-filter-count { margin-left: auto; color: var(--text-muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+.marketplace-filters fieldset + fieldset { margin-top: 18px; }
+.marketplace-filters legend { margin-bottom: 4px; padding: 0 10px; color: var(--text-muted); font-size: 12px; }
 
 .marketplace-results { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; }
 .marketplace-workspace-toolbar {
   display: flex;
   align-items: center;
   gap: 12px;
-  min-height: 48px;
+  min-height: 58px;
   flex-shrink: 0;
-  padding: 0 18px;
-  background: transparent;
-  border-bottom: 1px solid var(--border-subtle);
+  padding: 0 20px;
 }
 .marketplace-workspace-search { flex: 0 1 320px; min-width: 160px; }
 .marketplace-workspace-search input { height: 34px; font-size: 13px; }

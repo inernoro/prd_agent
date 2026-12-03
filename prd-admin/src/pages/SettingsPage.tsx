@@ -390,15 +390,15 @@ export default function SettingsPage() {
          * 找一项要从左读到右；再加一个分区就折行。竖排按「个人 / 平台」分两段，一眼扫完。
          */
         <nav
-          className="flex w-[200px] shrink-0 flex-col overflow-y-auto px-2.5 pb-4"
-          style={{ borderRight: '1px solid var(--border-subtle)', overscrollBehavior: 'contain' }}
+          className="flex w-[216px] shrink-0 flex-col overflow-y-auto pb-4 pl-4"
+          style={{ overscrollBehavior: 'contain' }}
           aria-label="设置"
         >
-          <div className="flex h-12 shrink-0 items-center justify-between px-2.5">
+          <div className="flex h-14 shrink-0 items-center justify-between px-2.5">
             <h1 className="m-0 text-[14px] font-semibold text-token-primary">设置</h1>
             <TipsEntryButton compact />
           </div>
-          <div role="group" aria-label="设置分区" className="flex flex-col">
+          <div role="group" aria-label="设置分区" className="side-nav">
             {tabs.map((tab, index) => {
               const active = tab.key === visibleTab;
               const platform = !PERSONAL_TABS.has(tab.key);
@@ -409,10 +409,7 @@ export default function SettingsPage() {
                   type="button"
                   aria-pressed={active}
                   onClick={() => handleTabChange(tab.key)}
-                  className={`flex h-9 shrink-0 cursor-pointer items-center gap-2.5 rounded-[8px] px-2.5 text-left text-[13px] transition-colors ${active ? 'font-semibold' : 'hover-bg-soft'} ${firstPlatform ? 'mt-4' : ''}`}
-                  style={active
-                    ? { background: 'var(--selection-bg)', color: 'var(--selection-text)' }
-                    : { color: 'var(--text-secondary)' }}
+                  className={`side-nav-item ${firstPlatform ? 'mt-4' : ''}`}
                 >
                   <span className="flex shrink-0">{tab.icon}</span>
                   <span className="truncate">{tab.label}</span>

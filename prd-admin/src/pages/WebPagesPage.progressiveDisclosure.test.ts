@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
 const source = readFileSync(new URL('./WebPagesPage.tsx', import.meta.url), 'utf8');
+const panel = readFileSync(new URL('../components/web-hosting/SiteContextPanel.tsx', import.meta.url), 'utf8');
 
 describe('网页托管原版列表布局回归', () => {
   it('桌面保持原右栏三态，不以站点概览开关隐藏上下文', () => {
@@ -19,7 +20,7 @@ describe('网页托管原版列表布局回归', () => {
     const positions = ['placeholder="搜索标题、描述、标签"', 'data-tour-id="webpages-group-pills"', 'label="显示"', 'data-tour-id="webpages-view-toggle"', '<GenerateSiteMenu', 'data-tour-id="webpages-upload-primary"'].map((marker) => toolbar.indexOf(marker));
     expect(positions.every((position) => position >= 0)).toBe(true);
     expect(positions).toEqual([...positions].sort((a, b) => a - b));
-    expect(toolbar).toContain('ALL_GROUP_MODES.map');
+    expect(toolbar).toContain('availableGroupModes(currentSpace.kind).map');
     expect(toolbar).toContain('sortTourId="webpages-sort-pills"');
     expect(toolbar).toContain('cardSizeTourId="webpages-card-size-pills"');
     expect(toolbar).toContain('来源筛选');
@@ -43,6 +44,7 @@ describe('网页托管原版列表布局回归', () => {
     expect(source).toContain('data-tour-id="webpages-mobile-upload"');
     expect(source).toContain('aria-label="上传网页"');
     expect(source).toContain("gridTemplateColumns: isMobile ? 'repeat(2, minmax(0, 1fr))'");
-    expect(source).toContain('data-tour-id="webpages-guest-preview"');
+    // 访客预览作用于右栏正在讲的那个站点，所以按钮在右栏，不在页头
+    expect(panel).toContain('data-tour-id="webpages-guest-preview"');
   });
 });

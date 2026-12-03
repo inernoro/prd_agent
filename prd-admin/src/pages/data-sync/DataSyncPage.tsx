@@ -406,7 +406,7 @@ export default function DataSyncPage() {
     <div className="flex h-full min-h-0 flex-col gap-4">
       <PageHeader
         title="数据同步"
-        subtitle="从另一台 MAP 实例拉一次数据。授权是一次性的：跳过去、对方同意、执行一次。"
+        description="从另一台 MAP 实例拉一次数据。授权是一次性的：跳过去、对方同意、执行一次。"
       />
 
       {/* 外层只负责滚动，内层 min-h-full 让起始屏的历史卡撑满剩余空间（content-fills-canvas）。
