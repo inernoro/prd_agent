@@ -19,7 +19,8 @@ import type { DesignEntry, DesignVersion } from '../../../../src/shared/design-w
 import { feedbackActionLabels, feedbackClockStatus, feedbackMessageText } from '../../../../src/shared/design-feedback';
 import { designArtifact, designPublisherLabel } from './design-ui';
 import { ReadableNotes } from './DesignMarkdown';
-import { actorOf, handoverOf, stageGlyph, stageNames, type Handover, type Stage } from './DesignConversation';
+import { ActorTag, actorOf } from './DesignActorTag';
+import { handoverOf, stageGlyph, stageNames, type Handover, type Stage } from './DesignConversation';
 
 type State = Stage;
 type Act = '提问' | '回复' | '补写诉求' | '重开' | '声明处理' | typeof feedbackActionLabels[keyof typeof feedbackActionLabels];
@@ -113,8 +114,9 @@ function Raw({ text }: { text: string }) {
   </div>;
 }
 function Who({ name, author }: { name: string; author?: Who }) {
-  const kind = actorOf(author ?? { label: name });
-  return <span className="dr-who" data-agent={kind !== 'person' || undefined}>{kind !== 'person' && <Bot aria-hidden />}{name}</span>;
+  const identity = author ?? { label: name };
+  const agent = actorOf(identity) !== 'person';
+  return <span className="dr-who" data-agent={agent || undefined}>{agent && <Bot aria-hidden />}<ActorTag author={identity} /></span>;
 }
 const ago = (at: string) => {
   const minutes = Math.max(0, (Date.now() - Date.parse(at)) / 60000);

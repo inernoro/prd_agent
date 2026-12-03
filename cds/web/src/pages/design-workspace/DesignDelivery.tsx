@@ -11,9 +11,10 @@ import { designHandoffStatusNames } from '../../../../src/shared/design-handoff'
 import { feedbackActionLabels, feedbackClockStatus, feedbackDuration, feedbackMessageLabels, feedbackMessageText, feedbackSummary } from '../../../../src/shared/design-feedback';
 import { usePlanningRead } from '../engineering-planning/planning-ui';
 import { ReadableNotes } from './DesignMarkdown';
+import { ActorTag, actorNames, actorOf } from './DesignActorTag';
 import { DesignFeedbackHandover, DesignFeedbackTurnHistory } from './DesignFeedbackHandover';
 import { designArtifact, designDate, designFeedbackAwaitsViewer, designPath, designPublisherLabel, designSourceNames, slotNames, type DesignCommand } from './design-ui';
-import { actorNames, actorOf, DesignMessageForm, handoverOf, plainCheck, stageGlyph, stageNames, type Handover } from './DesignConversation';
+import { DesignMessageForm, handoverOf, plainCheck, stageGlyph, stageNames, type Handover } from './DesignConversation';
 
 const fileNames: Record<DesignDeliveryFile['kind'], string> = {
   manifest: '稿件清单', guide: '交付说明', rationale: '设计思路', document: '设计与开发文档', framework: '框架材料',
@@ -113,10 +114,6 @@ function LongNotes({ source }: { source: string }) {
     <ReadableNotes source={source} />
     {long && <button type="button" className="ep-link dw-fl-more" onClick={() => setOpen(value => !value)}>{open ? '收起' : `展开全文（共 ${source.length.toLocaleString('zh-CN')} 字）`}</button>}
   </div>;
-}
-export function ActorTag({ author }: { author: { label: string; kind?: string } }) {
-  const kind = actorOf(author);
-  return <span className="dw-fl-who" data-kind={kind}><b>{designPublisherLabel(author.label)}</b></span>;
 }
 function FeedbackList({ rows, selected, onSelect, onCreate, entry, permissions }: {
   rows: DesignFeedback[]; selected?: string; filter: 'pending' | 'all'; setFilter: (value: 'pending' | 'all') => void;
