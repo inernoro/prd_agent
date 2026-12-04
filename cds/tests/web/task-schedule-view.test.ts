@@ -1,12 +1,12 @@
 import { describe, it, expect } from 'vitest';
 import {
-  buildOverview, buildTimeline, computeHealth, countdownTo, formatClock, formatDuration,
-  groupJobs, groupKeyOf, scheduleLabel, taskHealthTone, msUntil, startOfNextDay, startOfToday,
+  buildTimeline, computeHealth, countdownTo, formatClock, formatDuration,
+  groupJobs, groupKeyOf, intervalLabel, markUnrecovered, scheduleLabel, taskHealthTone, msUntil, startOfNextDay, startOfToday,
 } from '../../web/src/lib/task-schedule-view.js';
 import type { ScheduledJob, ScheduledJobRun } from '../../web/src/types/task-schedule.js';
 
 /*
- * 任务调度页第一屏的状态数、24 小时轴的位置换算、健康度的成功率与 P50，
+ * 任务中心的分组、24 小时轴的位置换算、健康度的成功率与 P50，
  * 全是算术：写错了页面照样渲染、类型照样过，只有断言能抓住。
  */
 
@@ -120,64 +120,33 @@ describe('健康度', () => {
   });
 });
 
-describe('状态数', () => {
-  const stats = (jobs: ScheduledJob[], runs: ScheduledJobRun[]) =>
-    Object.fromEntries(buildOverview(jobs, runs, NOW).stats.map((stat) => [stat.key, stat.value]));
-
-  it('启用、需处理、停用和今天的结果分开数，停用的任务不算下一次触发', () => {
-    const jobs = [
-      job({ id: 'a', consecutiveFailureCount: 3, autoDisabledReason: '连续 3 次失败', enabled: false, nextRunAt: '2026-08-31T14:31:00.000Z' }),
-      job({ id: 'b', consecutiveFailureCount: 2 }),
-      job({ id: 'c', nextRunAt: '2026-08-31T14:35:00.000Z' }),
-    ];
-    const runs = [
-      run({ id: 'r1', jobId: 'c', status: 'success', queuedAt: '2026-08-31T09:00:00.000Z' }),
-      run({ id: 'r2', jobId: 'a', status: 'failed', queuedAt: '2026-08-31T09:10:00.000Z' }),
-      run({ id: 'r3', jobId: 'b', status: 'skipped', queuedAt: '2026-08-31T09:20:00.000Z' }),
-    ];
-    expect(stats(jobs, runs)).toEqual({ enabled: 2, attention: 2, paused: 1, today: 3, success: 1, failed: 1, skipped: 1, upcoming: 0 });
-    expect(buildOverview(jobs, runs, NOW).next?.id).toBe('c');
-  });
-
-  it('没有任务时全是 0，值为 0 不上红色', () => {
-    const overview = buildOverview([], [], NOW);
-    expect(overview.next).toBeNull();
-    for (const stat of overview.stats) expect([stat.value, stat.tone]).toEqual([0, 'text-muted-foreground']);
-  });
-
-  it('全部停用时启用是 0，不当成一切正常', () => {
-    expect(stats([job({ id: 'a', enabled: false }), job({ id: 'b', enabled: false })], [])).toMatchObject({ enabled: 0, paused: 2, attention: 0 });
-  });
-
-  it('只数 6 小时窗口内的触发', () => {
-    const jobs = [job({
-      id: 'ok',
-      nextRuns: [
-        '2026-08-31T15:00:00.000Z', // 窗口内
-        '2026-08-31T19:00:00.000Z', // 窗口内（4.5h）
-        '2026-08-31T23:00:00.000Z', // 窗口外（8.5h）
-        '2026-08-31T13:00:00.000Z', // 已过去
-      ],
-    })];
-    expect(stats(jobs, []).upcoming).toBe(2);
-  });
+describe('没恢复的失败', () => {
+  const failed = run({ id: 'r1', jobId: 'a', status: 'failed', queuedAt: '2026-08-31T09:00:00.000Z' });
+  const skipped = run({ id: 'r2', jobId: 'a', status: 'skipped', queuedAt: '2026-08-31T10:00:00.000Z' });
+  const success = run({ id: 'r3', jobId: 'a', status: 'success', queuedAt: '2026-08-31T11:00:00.000Z' });
+  const group = (runs: ScheduledJobRun[], over: Partial<ScheduledJob> = {}) => groupKeyOf(markUnrecovered([job({ id: 'a', ...over })], runs, NOW)[0], NOW);
 
   // 后端对「跳过」也清零连续失败计数，只看那个计数会把没修好的任务当成恢复。
-  it('失败之后只有跳过，仍要处理；成功跑过一次才算恢复；删掉的任务不算', () => {
-    const failed = run({ id: 'r1', jobId: 'a', status: 'failed', queuedAt: '2026-08-31T09:00:00.000Z' });
-    const skipped = run({ id: 'r2', jobId: 'a', status: 'skipped', queuedAt: '2026-08-31T10:00:00.000Z' });
-    const success = run({ id: 'r3', jobId: 'a', status: 'success', queuedAt: '2026-08-31T11:00:00.000Z' });
-    expect(stats([job({ id: 'a' })], [failed, skipped]).attention).toBe(1);
-    expect(stats([job({ id: 'a' })], [failed, skipped, success]).attention).toBe(0);
-    // 失败之前的成功不算恢复
-    expect(stats([job({ id: 'a' })], [{ ...success, queuedAt: '2026-08-31T08:00:00.000Z' }, failed]).attention).toBe(1);
-    expect(stats([job({ id: 'other' })], [failed])).toMatchObject({ attention: 0, failed: 1 });
+  it('失败之后只有跳过，仍要处理；成功跑过一次才算恢复', () => {
+    expect(group([failed, skipped])).toBe('attention');
+    expect(group([failed, skipped, success])).toBe('normal');
+    expect(group([{ ...success, queuedAt: '2026-08-31T08:00:00.000Z' }, failed])).toBe('attention');
+  });
+
+  it('定时失败不能靠手动补跑抹掉；人停用的任务不再提醒；别的任务不受影响', () => {
+    expect(group([failed, { ...success, trigger: 'manual' }])).toBe('attention');
+    expect(group([failed], { enabled: false })).toBe('paused');
+    expect(group([{ ...failed, jobId: 'deleted' }])).toBe('normal');
   });
 });
 
 describe('触发条件', () => {
   it('推送触发写明分支，不当成每天定时', () => {
     expect(scheduleLabel(job({ id: 'p', schedule: { type: 'push', event: 'push', branchPattern: 'main' } }))).toContain('推送 main');
+  });
+
+  it('整小时和整天用大单位', () => {
+    expect([10, 60, 360, 1440, 2880, 90].map(intervalLabel)).toEqual(['每 10 分钟', '每 1 小时', '每 6 小时', '每天', '每 2 天', '每 90 分钟']);
   });
 });
 

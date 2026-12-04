@@ -1,7 +1,7 @@
 /**
  * 任务调度页的派生视图逻辑。
  *
- * 抽出来不是为了复用（只有一个调用方），是为了**可测**：结论句的归因判断、
+ * 抽出来不是为了复用（只有一个调用方），是为了**可测**：分组判断、
  * 时间轴的百分比换算、健康度的成功率与 P50，全是算术，写错了页面照样渲染、
  * 类型照样过——只有断言能抓住。见 tests/web/task-schedule-view.test.ts。
  */
@@ -59,9 +59,15 @@ export function runStatusLabel(status: RunStatus): string {
   return '排队中';
 }
 
+/** 整小时、整天用大单位，「每 360 分钟」没人会换算。 */
+export function intervalLabel(minutes: number): string {
+  if (minutes % 1440 === 0) return minutes === 1440 ? '每天' : `每 ${minutes / 1440} 天`;
+  return minutes % 60 === 0 ? `每 ${minutes / 60} 小时` : `每 ${minutes} 分钟`;
+}
+
 export function scheduleLabel(job: ScheduledJob): string {
   if (job.schedule.type === 'manual') return '仅手动';
-  if (job.schedule.type === 'interval') return `每 ${job.schedule.intervalMinutes || 60} 分钟`;
+  if (job.schedule.type === 'interval') return intervalLabel(job.schedule.intervalMinutes || 60);
   if (job.schedule.type === 'push') {
     const branch = job.schedule.branchPattern || '任意分支';
     return job.schedule.event === 'pr-open' ? `${branch} 开 PR 时` : `推送 ${branch} 时`;
@@ -146,6 +152,7 @@ export function taskHealthTone(job: ScheduledJob): string {
 export function groupKeyOf(job: ScheduledJob, now: number): JobGroupKey {
   if (hasTaskHealthFailure(job)) return 'attention';
   if (job.autoDisabledReason || (job.consecutiveFailureCount || 0) > 0) return 'attention';
+  if (job.enabled && job.unrecovered) return 'attention';
   // 人主动停的不是问题，单独一组；被系统自动停的才要处理。
   if (!job.enabled) return 'paused';
   const delta = msUntil(job.nextRunAt, now);
@@ -187,69 +194,23 @@ export function startOfNextDay(now: number): number {
 }
 
 
-/** 面板顶上的状态数。只给事实，不写判断句；值为 0 时不上色，颜色只留给真的要看的数。 */
-export interface TaskStat {
-  key: 'enabled' | 'attention' | 'paused' | 'today' | 'success' | 'failed' | 'skipped' | 'upcoming';
-  label: string;
-  value: number;
-  tone: string;
-}
-
-export function buildOverview(jobs: ScheduledJob[], runs: ScheduledJobRun[], now: number): {
-  stats: TaskStat[];
-  next: ScheduledJob | null;
-} {
+/**
+ * 标出「今天挂过、之后还没成功跑过」的任务。只看 consecutiveFailureCount 不够：
+ * 后端对**跳过**也清零，一次失败后面跟一次跳过，计数归零而任务并没跑成功。
+ * 定时失败只有定时成功才算恢复，手动补跑不算。
+ */
+export function markUnrecovered(jobs: ScheduledJob[], runs: ScheduledJobRun[], now: number): ScheduledJob[] {
   const dayStart = startOfToday(now);
   const today = runs.filter((run) => Date.parse(run.queuedAt) >= dayStart);
-  const count = (status: RunStatus): number => today.filter((run) => run.status === status).length;
-
-  let next: ScheduledJob | null = null;
-  let nextDelta = Infinity;
-  for (const job of jobs) {
-    if (!job.enabled) continue;
-    const delta = msUntil(job.nextRunAt, now);
-    if (delta === null || delta < 0 || delta >= nextDelta) continue;
-    nextDelta = delta;
-    next = job;
-  }
-  const upcoming = jobs.reduce((sum, job) => sum + (job.nextRuns || []).filter((iso) => {
-    const at = Date.parse(iso);
-    return Number.isFinite(at) && at > now && at - now <= 6 * 60 * 60 * 1000;
-  }).length, 0);
-
-  /*
-   * 「今天挂过、之后还没成功跑过」也要处理。只看 consecutiveFailureCount 不够：
-   * patchJobAfterRun 对**跳过**也清零，一次失败后面跟一次跳过，计数归零而任务并没跑成功。
-   * 判据只认还存在的任务：删掉任务会留下运行史，它永远不可能再成功一次。
-   */
-  const unrecovered = (job: ScheduledJob): boolean => {
+  return jobs.map((job) => {
     const own = today.filter((run) => run.jobId === job.id);
     const failures = own.filter((run) => run.status === 'failed');
-    if (failures.length === 0) return false;
+    if (failures.length === 0) return job;
     const lastFailure = Math.max(...failures.map((run) => Date.parse(run.queuedAt)));
     const scheduled = failures.some((run) => run.trigger === 'schedule');
-    return !own.some((run) => run.status === 'success' && (!scheduled || run.trigger === 'schedule') && Date.parse(run.queuedAt) > lastFailure);
-  };
-  const attention = jobs.filter((job) => job.autoDisabledReason || (job.consecutiveFailureCount || 0) > 0
-    || (job.enabled && (hasTaskHealthFailure(job) || unrecovered(job)))).length;
-  const enabled = jobs.filter((job) => job.enabled && !job.autoDisabledReason).length;
-  const failed = count('failed');
-  const skipped = count('skipped');
-  const stat = (key: TaskStat['key'], label: string, value: number, tone = 'text-foreground'): TaskStat =>
-    ({ key, label, value, tone: value === 0 ? 'text-muted-foreground' : tone });
-  return {
-    next,
-    stats: [
-      stat('enabled', '启用', enabled),
-      stat('attention', '需处理', attention, 'text-bad'),
-      stat('paused', '停用', jobs.length - enabled),
-      stat('today', '今日执行', today.length),
-      stat('success', '成功', count('success'), 'text-ok'),
-      stat('failed', '失败', failed, 'text-bad'),
-      stat('skipped', '跳过', skipped, 'text-warn'),
-      stat('upcoming', '6 小时内', upcoming),
-    ],
-  };
+    const recovered = own.some((run) => run.status === 'success' && (!scheduled || run.trigger === 'schedule') && Date.parse(run.queuedAt) > lastFailure);
+    return recovered ? job : { ...job, unrecovered: true };
+  });
 }
 
 

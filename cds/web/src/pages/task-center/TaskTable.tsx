@@ -100,6 +100,8 @@ export function DayBars({ days, className = 'h-5' }: { days: TaskDay[]; classNam
 
 export interface TaskTableProps {
   jobs: ScheduledJob[];
+  /** 从项目页进来时先筛到这个项目。 */
+  initialProject?: string;
   runsByJob: Map<string, ScheduledJobRun[]>;
   projectName: (id: string) => string;
   actionText: (job: ScheduledJob) => string;
@@ -129,7 +131,7 @@ export function TaskMenu({ job, onEdit, onDuplicate, onDelete }: Pick<TaskTableP
 export function TaskTable(props: TaskTableProps): JSX.Element {
   const { jobs, runsByJob, projectName, actionText, now, wide, onOpen } = props;
   const [query, setQuery] = useState('');
-  const [project, setProject] = useState('');
+  const [project, setProject] = useState(() => jobs.some((job) => job.projectId === props.initialProject) ? props.initialProject || '' : '');
   const [type, setType] = useState<'' | TargetType>('');
   const [status, setStatus] = useState<TaskStatusKey | null>(null);
   const [sort, setSort] = useState<TaskSortKey>('attention');
@@ -148,7 +150,7 @@ export function TaskTable(props: TaskTableProps): JSX.Element {
         <span className="truncate text-[0.8438rem] font-semibold" title={job.name}>{job.name}</span>
       </span>
       <span className="block truncate pl-[0.8125rem] text-[0.6875rem] text-muted-foreground">
-        {taskIsBad(job) && job.health ? <span className="text-bad">{job.health.message} · </span> : null}{projectName(job.projectId)}
+        {job.enabled && taskIsBad(job) && job.health ? <span className="text-bad">{job.health.message} · </span> : null}{projectName(job.projectId)}
       </span>
     </span>
   );
@@ -270,7 +272,16 @@ function ChainCell({ job, text }: { job: ScheduledJob; text: string }): JSX.Elem
 }
 
 function LastRunCell({ job, run, now, onOpenRun }: { job: ScheduledJob; run?: ScheduledJobRun; now: number; onOpenRun: (run: ScheduledJobRun) => void }): JSX.Element {
-  if (!run) return <span className="text-xs text-muted-foreground">{job.lastRunAt ? formatFleetAgo(Date.parse(job.lastRunAt), now) : '还没执行过'}</span>;
+  if (!run) {
+    // 运行记录会裁剪，任务自己记着最后一次的结果。
+    if (!job.lastRunAt || !job.lastRunStatus) return <span className="text-xs text-muted-foreground">还没执行过</span>;
+    return (
+      <span className="block min-w-0">
+        <span className={`block truncate text-xs ${job.lastRunStatus === 'failed' ? 'text-bad' : 'text-ok'}`}>{runResultLabel({ status: job.lastRunStatus })}</span>
+        <span className="block truncate text-[0.6875rem] text-muted-foreground">{formatFleetAgo(Date.parse(job.lastRunAt), now)}</span>
+      </span>
+    );
+  }
   const tone = run.status === 'failed' ? 'text-bad' : run.status === 'skipped' ? 'text-warn' : run.status === 'success' ? 'text-ok' : 'text-primary';
   return (
     <button type="button" title="查看日志" onClick={(event) => { event.stopPropagation(); onOpenRun(run); }} className="block w-full min-w-0 text-left hover:underline">

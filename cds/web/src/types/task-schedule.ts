@@ -58,6 +58,8 @@ export interface ScheduledJob {
   consecutiveFailureCount?: number;
   /** 近 30 天每天的结果数，键是任务时区的日期。 */
   dailyStats?: Record<string, { success: number; failed: number; skipped: number }>;
+  /** 前端标记：今天失败过，之后还没有成功跑过。 */
+  unrecovered?: boolean;
   autoDisabledAt?: string;
   autoDisabledReason?: string;
 }

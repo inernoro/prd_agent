@@ -176,9 +176,3 @@ export function runResultLabel(run: Pick<ScheduledJobRun, 'status' | 'failureKin
 export function taskIsBad(job: ScheduledJob): boolean {
   return Boolean(job.autoDisabledReason) || hasTaskHealthFailure(job);
 }
-
-export function intervalText(ms: number): string {
-  const minutes = Math.round(ms / 60_000);
-  if (minutes % 1440 === 0) return minutes === 1440 ? '每天' : `每 ${minutes / 1440} 天`;
-  return minutes % 60 === 0 ? `每 ${minutes / 60} 小时` : `每 ${minutes} 分钟`;
-}

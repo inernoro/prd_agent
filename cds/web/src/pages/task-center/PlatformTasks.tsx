@@ -4,8 +4,7 @@ import { Button } from '@/components/ui/button';
 import { ContentLoading } from '@/components/skeletons/ContentLoading';
 import { releaseMoment } from '@/lib/releaseActivity';
 import { formatFleetAgo } from '@/lib/releaseFleet';
-import { intervalText } from '@/lib/task-center-view';
-import { countdownTo, formatDuration } from '@/lib/task-schedule-view';
+import { countdownTo, formatDuration, intervalLabel } from '@/lib/task-schedule-view';
 import type { PlatformTask } from '@/types/task-schedule';
 import { StatusChip, TASK_CARD, TASK_LINE } from './TaskTable';
 
@@ -58,7 +57,7 @@ export function PlatformTasks({ tasks, loading, error, now, onRetry }: {
           >
             <span className="min-w-0 truncate font-semibold" title={task.name}>{task.name}</span>
             <span className="text-xs text-muted-foreground max-lg:text-right">{task.group}</span>
-            <span className="text-xs">{intervalText(task.intervalMs)}</span>
+            <span className="text-xs">{intervalLabel(Math.round(task.intervalMs / 60_000))}</span>
             <span className={`flex items-center gap-1.5 text-xs max-lg:justify-end ${VIEW[task.status].ink}`}>
               <span className={`h-[0.4375rem] w-[0.4375rem] shrink-0 rounded-full ${VIEW[task.status].dot}`} />{VIEW[task.status].label}
             </span>

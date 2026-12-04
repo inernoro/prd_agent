@@ -27,7 +27,7 @@ import type {
 } from '@/types/task-schedule';
 import {
   buildTimeline, computeHealth, countdownTo, formatClock, formatDuration,
-  groupJobs, runStatusLabel, startOfToday, scheduleLabel, statusTone, taskHealthTone,
+  groupJobs, hasTaskHealthFailure, markUnrecovered, runStatusLabel, startOfToday, scheduleLabel, statusTone, taskHealthTone,
   type JobHealth, type TimelineHourTick, type TimelineLane,
 } from '@/lib/task-schedule-view';
 
@@ -168,8 +168,10 @@ export function TaskSchedulePage(): JSX.Element {
     return params.toString();
   }, [location.search]);
   const [projects, setProjects] = useState<ProjectLite[]>([]);
-  const [jobs, setJobs] = useState<ScheduledJob[]>([]);
+  const [rawJobs, setJobs] = useState<ScheduledJob[]>([]);
   const [runs, setRuns] = useState<ScheduledJobRun[]>([]);
+  const dayOf = startOfToday(Date.now());
+  const jobs = useMemo(() => markUnrecovered(rawJobs, runs, dayOf), [rawJobs, runs, dayOf]);
   /*
    * 选中任务的完整运行史，单独按 jobId 取。
    *
@@ -364,14 +366,8 @@ export function TaskSchedulePage(): JSX.Element {
     ].filter((group) => group.jobs.length > 0);
   }, [jobs, now]);
 
-  // 第一屏不该是一张空表单 —— 那正是这次重构要治的病。有任务就默认打开最该看的
-  // 那一个（分组已按「需要注意 → 即将触发 → 其他已启用」排好），新建始终是显式动作。
-  // 只在首次落位一次：用户点了「新建任务」把 selectedId 清空后，不许再被抢回去。
-  // 选中某个任务时运行流默认只看它 —— 归因要的就是这个。但低频任务只有一两条记录，
-  // 中栏会空掉大半（content-fills-canvas）。所以给一个显式的作用域开关，
-  // 而不是让用户靠「清空选中」来换回全部（那会把右栏打回空表单）。
+  // 详情里的运行流默认只看这个任务，可以切到全部任务对照。
   const [runScopeAll, setRunScopeAll] = useState(false);
-  // <2xl 时中栏在「运行流 / 概览」之间切；≥2xl 两者并列，这个值不参与渲染。
   const runScopeJobId = runScopeAll ? '' : selectedId;
 
   const visibleRuns = useMemo(() => {
@@ -611,6 +607,8 @@ export function TaskSchedulePage(): JSX.Element {
     }
   };
 
+  // 从某个项目点进来时先看这个项目的任务；它没有任务就看全部。
+  const resolvedProject = taskScheduleProjectReference(location.search) ? resolveTaskScheduleProjectId(location.search, projects) : '';
   const sectionBadge = (id: TaskSection): string => {
     if (id === 'tasks') return hasSnapshot ? `${jobs.length} 个` : '';
     if (id !== 'platform') return '';
@@ -670,7 +668,7 @@ export function TaskSchedulePage(): JSX.Element {
             <div className={TASK_LAYOUT.columns}>
 
               {/* 左：任务索引。窄屏（<xl）退回自然流并限高，桌面才满高填充。 */}
-              <section className={`${TASK_LAYOUT.panel} max-h-[52vh] xl:max-h-none`}>
+              <section className={`${TASK_LAYOUT.panel} max-xl:hidden`}>
                 <div className={TASK_LAYOUT.indexHeader}>
                   <button type="button" onClick={() => setSelectedId('')} className="flex h-8 items-center gap-1.5 rounded-md pr-2 text-sm font-semibold hover:text-primary">
                     <ArrowLeft className="h-4 w-4" />全部任务
@@ -712,6 +710,7 @@ export function TaskSchedulePage(): JSX.Element {
                       scheduleText={scheduleLabel(selectedJob)}
                       running={runningId === selectedJob.id}
                       togglingId={togglingId}
+                      onBack={() => setSelectedId('')}
                       onToggle={(job) => void toggleJob(job)}
                       onRun={(id) => void runNow(id)}
                       onEdit={editJob}
@@ -798,7 +797,7 @@ export function TaskSchedulePage(): JSX.Element {
         ) : (
           <div className="flex min-w-0 flex-col gap-4">
             <TaskTable
-              jobs={jobs} runsByJob={runsByJob} projectName={projectName} actionText={actionText} now={now} wide={wide}
+              jobs={jobs} initialProject={resolvedProject} runsByJob={runsByJob} projectName={projectName} actionText={actionText} now={now} wide={wide}
               runningId={runningId} togglingId={togglingId}
               onOpen={selectJob} onOpenRun={openRun} onRun={(id) => void runNow(id)} onToggle={(job) => void toggleJob(job)}
               onEdit={editJob} onDuplicate={duplicateJob} onDelete={(job) => void deleteJob(job)}
@@ -1643,7 +1642,7 @@ function JobRow({
           ))}
         </span>
       </div>
-      {job.health ? <div data-task-health={job.health.state} className="mt-1 text-xs text-muted-foreground">{job.health.message}{job.health.recoveryRequired ? '；需核实产物' : ''}</div> : null}
+      {job.health && (hasTaskHealthFailure(job) || job.health.state === 'running') ? <div data-task-health={job.health.state} className={`mt-1 text-xs ${hasTaskHealthFailure(job) ? 'text-bad' : 'text-primary-ink'}`}>{job.health.message}{job.health.recoveryRequired ? '；需核实产物' : ''}</div> : null}
       {job.autoDisabledReason ? (
         <div className="mt-1.5 rounded border border-destructive/30 bg-destructive/10 px-2 py-1 text-[0.625rem] leading-4 text-destructive">
           {job.autoDisabledReason}
@@ -1651,6 +1650,12 @@ function JobRow({
       ) : null}
     </button>
   );
+}
+
+/** 今天的只写钟点，更早的带上日期；每日任务的记录全是同一个钟点。 */
+function runClock(iso: string): string {
+  const at = new Date(iso);
+  return at.getTime() >= startOfToday(Date.now()) ? formatClock(iso) : `${at.getMonth() + 1}/${at.getDate()} ${formatClock(iso)}`;
 }
 
 /** 运行流的一行。动作链缩略来自 run.steps，点开展日志与逐步耗时。 */
@@ -1671,7 +1676,7 @@ function RunRow({
     <div className={`border-b border-[hsl(var(--hairline))]/70 ${bad ? 'bg-destructive/[0.08]' : ''}`}>
       <button type="button" onClick={onToggle} className="flex w-full items-center gap-3 px-4 py-2 text-left">
         <span className={`h-5 w-[3px] shrink-0 rounded-sm ${statusTone(run.status)}`} />
-        <span className="w-11 shrink-0 font-mono text-[0.6875rem] text-muted-foreground">{formatClock(run.startedAt || run.queuedAt)}</span>
+        <span className="w-[4.75rem] shrink-0 whitespace-nowrap font-mono text-[0.6875rem] text-muted-foreground">{runClock(run.startedAt || run.queuedAt)}</span>
         {showJobName
           ? <span className={`min-w-0 max-w-[11rem] flex-1 truncate text-[0.7812rem] font-medium ${bad ? 'text-bad' : ''}`}>{jobName}</span>
           : null}
@@ -1706,13 +1711,14 @@ function RunRow({
  * 拉到 1080px 就成了整屏最响的东西，而这一页的主要行为是**读状态**不是执行。
  */
 function JobDetailHeader({
-  job, projectLabel, scheduleText, running, togglingId, onToggle, onRun, onEdit, onDuplicate, onDelete,
+  job, projectLabel, scheduleText, running, togglingId, onBack, onToggle, onRun, onEdit, onDuplicate, onDelete,
 }: {
   job: ScheduledJob;
   projectLabel: string;
   scheduleText: string;
   running: boolean;
   togglingId: string;
+  onBack: () => void;
   onToggle: (job: ScheduledJob) => void;
   onRun: (jobId: string) => void;
   onEdit: (job: ScheduledJob) => void;
@@ -1729,6 +1735,7 @@ function JobDetailHeader({
      * sm 起再叠回单行。桌面观感零变化。
      */
     <div className="flex shrink-0 flex-col gap-2 border-b border-[hsl(var(--hairline))] px-4 py-2.5 sm:flex-row sm:items-center sm:gap-3">
+      <Button variant="ghost" size="sm" onClick={onBack} className="-ml-2 self-start xl:hidden"><ArrowLeft />全部任务</Button>
       <div className="min-w-0">
         <div className="flex items-center gap-2">
           <span className="truncate text-[0.9375rem] font-semibold">{job.name}</span>

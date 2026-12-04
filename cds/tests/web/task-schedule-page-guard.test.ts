@@ -1,7 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { TASK_LAYOUT } from '../../web/src/components/skeletons/TaskScheduleSkeleton';
 
 /**
  * 任务调度页里几处「删掉之后页面照样渲染、所有用例照样绿」的接线。
@@ -95,15 +94,23 @@ describe('任务调度页的接线', () => {
     expect(src).toMatch(/\}, \[mergedRuns\]\);/);
 
     // 今日统计仍然只看全局那份：否则同一屏的数字会随着选中谁而变。
-    const overview = src.slice(src.indexOf('const overview'), src.indexOf('const overview') + 160);
-    expect(overview, '今日统计不能吃 mergedRuns，否则数字随选中项漂移').toContain('buildOverview(jobs, runs, now)');
-    expect(overview).not.toContain('mergedRuns');
+    const today = src.slice(src.indexOf('const today = useMemo'), src.indexOf('const actionText'));
+    expect(today).toContain('runs.filter(');
+    expect(today).not.toContain('mergedRuns');
   });
 
-  it('顶上只有状态数，手机上也看得到', () => {
-    expect(src).toContain('className={TASK_LAYOUT.summaryStats}');
-    expect(TASK_LAYOUT.summaryStats).not.toContain('hidden');
-    expect(src).not.toMatch(/overview\.(headline|detail)/);
+  it('四个分区都接上了各自的内容，分区和任务都进地址栏', () => {
+    for (const part of ['<TaskTable', '<RunHistory', '<TaskAgenda', '<PlatformTasks', '<UpcomingTasks', '<TaskTrend', '<TaskFacts']) {
+      expect(src, part).toContain(part);
+    }
+    expect(src).toContain('taskSection(selectionParams)');
+    expect(src).toContain("params.set('section', next)");
+  });
+
+  it('复制出来的任务先停用，动作编号重新生成', () => {
+    const fn = src.slice(src.indexOf('const duplicateJob'), src.indexOf('const toggleJob'));
+    expect(fn).toContain('enabled: false');
+    expect(fn).toContain('id: emptyAction().id');
   });
 
   // 这里只能启停推送规则。它没有对应的编辑控件，保存时丢掉原条件就会悄悄变成「每天 02:00」。
