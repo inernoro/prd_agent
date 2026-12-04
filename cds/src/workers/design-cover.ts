@@ -1,19 +1,21 @@
 import { existsSync } from 'node:fs';
 import { createInterface } from 'node:readline';
+import { gunzipSync } from 'node:zlib';
 import { chromium } from 'playwright';
 import { runDesignHandoff, type DesignHandoffInput } from '../services/design-handoff-browser.js';
 import { captureDesignReference, type DesignReferenceTarget } from '../services/design-framework-browser.js';
 import { decorateDesignPrototype } from '../services/design-prototype.js';
 import { createDesignAcceptanceBrowser, fingerprintInstalledDesignBuild,
-  type InstalledDesignCaptureReply, type InstalledDesignCaptureRequest } from '../services/design-acceptance-browser.js';
+  type InstalledDesignCaptureBatch, type InstalledDesignCaptureReply, type InstalledDesignCaptureRequest } from '../services/design-acceptance-browser.js';
 import { PlanningError, rejectPlanning } from '../services/engineering-planning-input.js';
+import { createSharedDesignBrowser } from '../services/design-shared-browser.js';
 
 function launchBrowser(executablePath = '/usr/bin/chromium', args: string[] = []) {
   return chromium.launch({ executablePath, timeout: 5000,
     args: ['--disable-background-networking', '--no-proxy-server', ...args] });
 }
 
-async function captureInstalled(request: InstalledDesignCaptureRequest, prototype: Buffer): Promise<InstalledDesignCaptureReply> {
+async function captureInstalled(request: InstalledDesignCaptureRequest, prototype: Buffer, launch = launchBrowser): Promise<InstalledDesignCaptureReply> {
   const { kind: _kind, buildDigest, ...input } = request;
   const webDist = '/app/web/dist';
   try {
@@ -21,7 +23,7 @@ async function captureInstalled(request: InstalledDesignCaptureRequest, prototyp
     if (!fingerprint || fingerprint !== buildDigest) {
       return rejectPlanning(409, 'design_capture_build_mismatch', '隔离浏览器里的前端产物与正式站不一致，请更新本提交的渲染产物后重试。');
     }
-    const capture = createDesignAcceptanceBrowser(webDist, '/usr/bin/chromium', undefined, launchBrowser, 'isolated');
+    const capture = createDesignAcceptanceBrowser(webDist, '/usr/bin/chromium', undefined, launch, 'isolated');
     const result = await capture?.({ ...input, prototype });
     if (!result) return rejectPlanning(422, 'design_capture_incomplete', '未能进入原型与实现的同一画面，请核对画面绑定后重试。');
     const { reference, implementation, ...evidence } = result;
@@ -35,6 +37,29 @@ async function captureInstalled(request: InstalledDesignCaptureRequest, prototyp
   }
 }
 
+/* One browser renders the whole batch. Every screen still gets its own context, so nothing carries over between screens.
+ * Screens left when the time or output budget ends are returned as null and the server asks for them again. */
+async function captureInstalledBatch({ kind: _kind, jobs, budgetMs, prototypeGzip, ...shared }: InstalledDesignCaptureBatch) {
+  const prototype = gunzipSync(Buffer.from(prototypeGzip, 'base64'), { maxOutputLength: 8 * 1024 * 1024 });
+  const replies: Array<InstalledDesignCaptureReply | null> = [];
+  const pool = createSharedDesignBrowser(launchBrowser);
+  const deadline = Date.now() + budgetMs;
+  let size = 0;
+  try {
+    for (const job of jobs) {
+      if (replies.length && Date.now() > deadline) { replies.push(null); continue; }
+      const reply = await captureInstalled({ ...shared, ...job, kind: 'installed-acceptance', prototype: '' }, prototype, pool.launch);
+      const bytes = JSON.stringify(reply).length;
+      if (replies.length && size + bytes > 7 * 1024 * 1024) { replies.push(null); continue; }
+      size += bytes;
+      replies.push(reply);
+    }
+  } finally {
+    await pool.close();
+  }
+  return replies;
+}
+
 async function snapshot() {
   if (!existsSync('/.dockerenv') || process.getuid?.() !== 1000) throw new Error('Cover worker requires the render container');
   const reader = createInterface({ input: process.stdin });
@@ -45,7 +70,11 @@ async function snapshot() {
   const request = JSON.parse(input) as { prototype: string; target: DesignReferenceTarget }
     | { prototype: string; references: DesignReferenceTarget[]; retry?: boolean }
     | (Omit<DesignHandoffInput, 'prototype'> & { prototype: string })
-    | InstalledDesignCaptureRequest;
+    | InstalledDesignCaptureRequest | InstalledDesignCaptureBatch;
+  if ('kind' in request && request.kind === 'installed-acceptance-batch') {
+    process.stdout.write(JSON.stringify(await captureInstalledBatch(request)));
+    return;
+  }
   const prototype = Buffer.from(request.prototype, 'base64');
   if ('kind' in request) {
     if (request.kind !== 'installed-acceptance') throw new Error('Invalid capture kind');
