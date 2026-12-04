@@ -10,6 +10,7 @@ import { WORK_REGISTRY } from '@/components/emergence/works';
 import { useIsMobile } from '@/hooks/useBreakpoint';
 import type { EmergenceRef, EmergenceWork } from '@/services/contracts/emergence';
 import { clip, STATUS_LABEL, STATUS_ORDER, toneVar, treeMarkdown, type Direction, type Session } from './model';
+import { WorkPicture } from './Stars';
 import { useSession, useWorkbench } from './store';
 
 export const tone = (s: Session, materialId: string) => ({ '--tone': toneVar(s, materialId) }) as CSSProperties;
@@ -86,7 +87,7 @@ export function WorkThumb({ work, description }: { work: EmergenceWork; descript
   const Icon = WORK_REGISTRY[work.kind].icon, [broken, setBroken] = useState(false);
   return <span className="emw-thumb" data-kind={work.kind} aria-hidden="true">
     {work.kind === 'trial' ? <span className="emw-paper emw-paper-trial">{(work.rows ?? []).map((r) => <i key={r.id} data-held={r.held ?? undefined}>{r.ask}</i>)}</span>
-      : work.imageUrl && !broken ? <img src={work.imageUrl} alt="" loading="lazy" onError={() => setBroken(true)} />
+      : work.imageUrl && !broken ? <WorkPicture src={work.imageUrl} onBroken={() => setBroken(true)} />
         : work.page ? <SitePreview site={work.page} url={work.page.siteUrl} className="emw-thumb-page" decorative />
           : work.state === 'done' && ['web', 'video', 'deck'].includes(work.kind) ? <span className="emw-thumb-made"><Icon size={20} />{work.title}</span>
             : work.state === 'done' || work.kind === 'plan' ? <span className="emw-paper"><b>{work.title}</b>{description}</span> : <span className="emw-thumb-wait"><Icon size={20} /></span>}

@@ -55,6 +55,8 @@
 .emw-history small { display: block; margin-top: 3px; font-size: 12px; color: var(--text-muted); }
 .emw-cover { position: relative; display: block; aspect-ratio: 16 / 10.4; border-radius: 16px; overflow: hidden; isolation: isolate; background: color-mix(in srgb, var(--planet) 22%, var(--bg-base)); }
 .emw-cover > img { position: absolute; z-index: -1; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: top; transition: scale .6s cubic-bezier(.2, .8, .3, 1); } .emw-history > div > button:first-child:hover .emw-cover > img { scale: 1.03; }
+.emw-cover-page { z-index: -1; } .emw-cover-page span { display: none; } /* 封面比页面缩略图高一点，把页面多露一截 */ .emw-cover-page iframe { height: 840px !important; }
+:is(.emw-cover, .emw-thumb) > img[data-tall] { object-position: center; }
 .emw-past { display: grid; gap: 18px; } .emw-past > p { margin: 0; font-size: 14px; color: var(--text-secondary); } .emw-past > p > button { margin-left: 12px; } .emw-past-more { justify-self: center; }
 .emw-cover .emw-planet { position: absolute; z-index: -1; right: -9%; bottom: -44%; width: 64%; transition: transform .6s cubic-bezier(.2, .8, .3, 1); }
 .emw-cover .emw-planet + .emw-planet { right: 49%; bottom: 10%; width: 14%; }
@@ -526,7 +528,7 @@
 .emw-work-row .emw-thumb { width: 64px; height: 42px; } .emw-panel .emw-work-row strong small { margin-left: 8px; display: inline; font-weight: 400; }
 .emw-work-row > button:first-child { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; }
 .emw-work-row > button:first-child > span:last-child { min-width: 0; flex: 1; }
-.emw-thumb img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: top; }
+.emw-thumb > img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: top; }
 
 /* 选材料、出处 */
 .emw-search { display: flex; align-items: center; gap: 8px; padding: 0 12px; border: 1px solid var(--border-default); border-radius: 10px; background: var(--bg-input); color: var(--text-muted); }
@@ -573,6 +575,7 @@
   .emw[data-mode=gather][data-phase=pick] .emw-core { transform: translate(-50%, -50%) scale(.8); }
   .emw[data-mode=gather]:is([data-phase=origin], [data-phase=spread]) .emw-core { top: calc(27% + 14px); transform: translate(-50%, -50%) scale(.86); }
   .emw[data-mode=map] .emw-core { left: 83%; top: 126px; width: 330px; transform: translate(-50%, -50%) scale(.36); opacity: 1; }
+  .emw[data-mode=map] .emw-core { translate: 0 var(--slide, 0px); }
   .emw-home { padding: 0 14px 24px; }
   .emw-hero { grid-template-columns: minmax(0, 1fr); gap: 18px; min-height: 0; padding: 276px 0 26px; }
   .emw-hero h1 { margin-bottom: 18px; font-size: 38px; }
@@ -600,7 +603,7 @@
   .emw .emw-setup > footer .map-btn { position: static; translate: none; width: 100%; height: 54px; border-radius: 999px; } .emw-setup > footer .map-btn br { display: none; }
   .emw-strip { width: calc(100vw - 56px); } .emw-strip p { font-size: 14px; line-height: 1.5; -webkit-line-clamp: 2; } .emw-strip small { display: none; }
   .emw-strip[data-side] { text-align: center; }
-  .emw-gather-origin { top: calc(27% + 140px); font-size: 28px; }
+  .emw-gather-origin { top: calc(27% + 140px); font-size: 25px; line-height: 1.32; max-height: 66px; overflow: hidden; }
   .emw-gather-planet { width: 112px; } .emw-gather-planet strong { font-size: 13px; }
   .emw-phases { gap: 6px 12px; font-size: 12px; bottom: 14px; }
   .emw-list-origin { margin: 82px 0 0; max-width: 250px; font-size: 27px; font-weight: 670; letter-spacing: -.04em; line-height: 1.3; }
@@ -668,7 +671,14 @@
   .emw-top-run { display: none; }
   .emw-history > div > .map-btn { opacity: 1; min-width: 44px; min-height: 44px; } .emw-past input, .emw-past-more { min-height: 44px; font-size: 16px; }
   .emw-recent .emw-history > div { flex: 0 0 232px; }
-  .emw-progress { bottom: 8px; }
+  .emw-progress { bottom: 8px; } .emw-progress > .emw-progress-run { min-height: 44px; flex-wrap: nowrap; max-width: 100%; white-space: nowrap; } .emw-progress-run .emw-clock { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .emw .emw-chip { min-height: 44px; }
 }
 @media (prefers-reduced-motion: reduce) { .emw-picker * { transition-duration: .01ms !important; } }
+/* 矮的手机：太阳靠上、缩小，目标、行星和进度才都放得下 */
+@media (max-width: 767px) and (max-height: 740px) {
+  .emw[data-mode=gather] .emw-core { top: calc(20% + 38px); transform: translate(-50%, -50%) scale(.46); }
+  .emw[data-mode=gather][data-phase=pick] .emw-core { transform: translate(-50%, -50%) scale(.5); }
+  .emw[data-mode=gather]:is([data-phase=origin], [data-phase=spread]) .emw-core { top: calc(20% + 34px); transform: translate(-50%, -50%) scale(.5); }
+  .emw-gather-origin { top: calc(20% + 84px); font-size: 22px; max-height: 58px; }
+}

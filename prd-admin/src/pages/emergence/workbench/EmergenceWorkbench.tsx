@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { ArrowLeft, ArrowRight, ArrowUp, BookOpen, Check, ChevronRight, Download, History, Orbit, Paperclip, Plus, Sparkles, Square, X } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
@@ -135,7 +135,7 @@ function ResultCard() {
 }
 
 /* ── 手机：画布收成一条有层级的列表，层级和画布一致 ── */
-function DirectionList({ session }: { session: Session }) {
+function DirectionList({ session, onScroll }: { session: Session; onScroll: (top: number) => void }) {
   const selected = useWorkbench(s => s.selected), waiting = useWorkbench(s => s.busy);
   const { patch, grow } = useWorkbench.getState();
   const open = useOpenWork();
@@ -149,7 +149,7 @@ function DirectionList({ session }: { session: Session }) {
         <span><strong>{d.title}</strong><small>{d.description}</small><ProbeMark session={session} id={d.id} /></span><ChevronRight size={16} aria-hidden /></button>
       {session.works.filter(w => w.nodeId === d.id).map(w => { const Icon = WORK_REGISTRY[w.kind].icon; return <button type="button" key={w.id} className="emw-list-work" data-testid="list-work" data-kind={w.kind} data-state={w.state} onClick={() => open(w)}><Icon size={15} aria-hidden /><span>{WORK_LABEL[w.kind]}</span><em>{w.stateLabel}</em></button>; })}
     </li>))}</ul>;
-  return <div className="emw-list" data-testid="direction-list">
+  return <div className="emw-list" data-testid="direction-list" onScroll={e => onScroll(e.currentTarget.scrollTop)}>
     <h2 className="emw-list-origin">{session.origin?.title}</h2>
     <Button variant="secondary" data-testid="open-sources" onClick={() => patch({ selected: ORIGIN })}><BookOpen size={16} />参考的 {session.materials.length} 份材料，再长一个方向</Button>
     {rows(rootsOf(session))}
@@ -234,6 +234,10 @@ export function EmergenceWorkbench() {
   const growing = growingRun(session), probing = probingRun(session);
 
   const page = useRef<HTMLElement>(null), keyboard = useKeyboardInset(page, isMobile);
+  /* 太阳画在内容后面，跟着一起滚走。换一屏是从头看起，太阳也回到原处 */
+  const slide = useCallback((top: number) => { page.current?.style.setProperty('--slide', `${-top}px`); }, []);
+  const screen = `${mode}|${Boolean(picked || rooted)}|${session.id}`;
+  useLayoutEffect(() => slide(0), [screen, slide]);
 
   return (
     <main ref={page} className="emw" data-typing={keyboard || undefined} style={keyboard ? { height: `calc(100% - ${keyboard}px)` } : undefined} data-testid="emergence-workbench" data-mode={mode} data-phase={launching ? gatherPhase : undefined} data-setup={setup && mode === 'discussion' ? '' : undefined} data-session-id={session.id}>
@@ -252,7 +256,7 @@ export function EmergenceWorkbench() {
         </span>
       </header>
 
-      {mode === 'home' && <div className="emw-home" onScroll={e => page.current?.style.setProperty('--slide', `${-e.currentTarget.scrollTop}px`)}>
+      {mode === 'home' && <div className="emw-home" onScroll={e => slide(e.currentTarget.scrollTop)}>
         {opening === 'missing' && (missingId ? <ReadAgain text={missingReason} onRetry={() => void open(missingId)} /> : <p className="emw-error" role="alert">{missingReason}</p>)}
         <section className="emw-hero">
           <div><h1 data-tour-id="emergence-hero-title"><span>材料放进来，</span><span>方向浮出来。</span></h1><Composer studio={false} /><p>不想提问，就点太阳，从系统能力里长出三个方向。</p></div>
@@ -281,7 +285,7 @@ export function EmergenceWorkbench() {
 
       {mode === 'map' && <div className="emw-canvas">
         {!isMobile && session.canEdit && <LensRail />}
-        {isMobile ? (!picked && !rooted && <DirectionList session={session} />) : <DirectionMap session={session} narrow={Boolean(picked || rooted || reading)} />}
+        {isMobile ? (!picked && !rooted && <DirectionList session={session} onScroll={slide} />) : <DirectionMap session={session} narrow={Boolean(picked || rooted || reading)} />}
         {reading ? <SourceReader /> : null}
         {/* 手机上方向占一整屏，能做成什么排在最上面一行 */}
         {rooted && <aside className="emw-side" aria-label="参考的原文" hidden={Boolean(reading) && !isMobile}><OriginPanel onClose={() => patch({ selected: undefined })} /></aside>}

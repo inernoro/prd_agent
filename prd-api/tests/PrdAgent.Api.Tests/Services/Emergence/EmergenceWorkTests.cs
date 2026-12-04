@@ -38,6 +38,36 @@ public class EmergenceWorkTests
         (request.Length + EmergenceHandoff.Guard(work).Length).ShouldBeLessThan(EmergenceHandoff.MaxRequestCharacters);
     }
 
+    [Theory]
+    [InlineData(EmergenceWorkKind.Web)]
+    [InlineData(EmergenceWorkKind.Video)]
+    [InlineData(EmergenceWorkKind.Deck)]
+    [InlineData(EmergenceWorkKind.Poster)]
+    public void Notes_decide_the_wording_even_when_the_source_says_otherwise(string kind)
+    {
+        var work = Work(kind);
+        work.Notes.Add(new EmergenceNote { Kind = EmergenceNoteKind.Limit, Text = "看不懂审阅，要写成同事帮你看稿提意见" });
+        var sent = EmergenceHandoff.Request(work) + (kind == EmergenceWorkKind.Poster ? EmergenceHandoff.PosterFacts(work.Refs) : string.Empty);
+        sent.ShouldContain("同事帮你看稿提意见");
+        sent.ShouldContain("怎么换的，以它为准");
+        sent.ShouldContain("意思和数字不变");
+        sent.ShouldNotContain("说法只用", Case.Sensitive, "和要求打架的话不再出现"); sent.ShouldNotContain("只能用这里的数字和说法");
+    }
+
+    [Fact]
+    public void Cover_prefers_posters_and_pages_over_films()
+    {
+        EmergenceWorkView At(string kind, int minute, string? image = null, bool page = false) => new(kind + minute, "t", "n", kind, "标题", "done", "已做好", null, new DateTime(2026, 12, 4, 10, minute, 0))
+        { ImageUrl = image, Page = page ? new EmergencePage("s", "https://x.test", "index.html", null, "multi-file", false) : null };
+        var film = At(EmergenceWorkKind.Video, 50, "film.jpg"); var web = At(EmergenceWorkKind.Web, 10, page: true); var deck = At(EmergenceWorkKind.Deck, 20, "deck.jpg"); var poster = At(EmergenceWorkKind.Poster, 5, "a.png");
+        EmergenceWorkService.CoverFor(new[] { film, web, deck, poster })!.Id.ShouldBe(poster.Id);
+        EmergenceWorkService.CoverFor(new[] { film, deck, web })!.Id.ShouldBe(web.Id, "网页没有封面图，用页面本身，也比短片先");
+        EmergenceWorkService.CoverFor(new[] { film, deck })!.Id.ShouldBe(deck.Id);
+        EmergenceWorkService.CoverFor(new[] { film, At(EmergenceWorkKind.Knowledge, 59) })!.Id.ShouldBe(film.Id);
+        EmergenceWorkService.CoverFor(new[] { poster, At(EmergenceWorkKind.Poster, 8, "b.png") })!.ImageUrl.ShouldBe("b.png", "同一种用最近做的");
+        EmergenceWorkService.CoverFor(new[] { At(EmergenceWorkKind.Knowledge, 1) }).ShouldBeNull();
+    }
+
     [Fact]
     public void Poster_headline_is_written_for_the_reader_not_copied_from_the_direction()
     {
@@ -77,8 +107,8 @@ public class EmergenceWorkTests
     };
 
     private static EmergenceHandoff.PlanHead Head(ReviewPlanHead? filled = null, int version = 1) => new(filled ?? new(), "小林", version, new DateTime(2026, 12, 4));
-    private static string PlanOf(EmergenceWork work, EmergenceWork? trial = null, EmergenceHandoff.PlanHead? head = null, string? goal = "客户自己选不出", params EmergenceProbe[] probes) =>
-        EmergenceHandoff.PlanBody(work, goal, work.Refs, probes, trial, Array.Empty<EmergenceHandoff.PlanCheck>(), head ?? Head());
+    private static string PlanOf(EmergenceWork work, EmergenceWork? trial = null, EmergenceHandoff.PlanHead? head = null, string? goal = "客户自己选不出", EmergenceRef[]? goalRefs = null, params EmergenceProbe[] probes) =>
+        EmergenceHandoff.PlanBody(work, goal, work.Refs, probes, trial, Array.Empty<EmergenceHandoff.PlanCheck>(), head ?? Head(), goalRefs);
 
     [Fact]
     public void Plan_head_fills_what_is_known_and_says_the_rest_is_open()
@@ -98,7 +128,11 @@ public class EmergenceWorkTests
         Purposes(PlanOf(work, probes: Probe("甲", EmergenceProbeState.Open))).ShouldBe(new[] { "1. 解决的问题：客户自己选不出", "2. 帮到的人：第一次来看套餐的客户。先问人数，再指给一个套餐。", "3. 做的时候要避开：问题甲" });
         Purposes(PlanOf(work))[2].ShouldBe("3. 要先定下来：三个人但不审稿的推荐哪个");
         work.Unknown = null; work.Audience = string.Empty;
-        Purposes(PlanOf(work, goal: null)).ShouldBe(new[] { "1. 从现状出发：131 次问的是同一句" }, Case.Sensitive, "没有的不编来凑三句");
+        Purposes(PlanOf(work, goalRefs: new[] { work.Refs[0] })).ShouldBe(new[] { "1. 解决的问题：客户自己选不出", "2. 现在的问题：131 次问的是同一句" });
+        Purposes(PlanOf(work)).ShouldBe(new[] { "1. 解决的问题：客户自己选不出" }, Case.Sensitive, "目标不是从它来的，不算说明问题");
+        // 走查里取到过的那一句：目标也引了它，可它只是产品介绍
+        work.Audience = "还没选定套餐的买家"; work.Refs.Clear(); work.Refs.Add(Quote("基础套餐：供个人使用，包含内容整理和草稿导出。", 1));
+        Purposes(PlanOf(work, goalRefs: new[] { work.Refs[0] })).Length.ShouldBe(2, "说不出问题的原文不拿来凑第三句");
     }
 
     [Fact]

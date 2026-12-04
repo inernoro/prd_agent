@@ -130,6 +130,7 @@ public class EmergenceController : ControllerBase
             items = trees.Select(tree =>
             {
                 var roots = EmergenceTreeRules.Roots(nodes[tree.Id].ToList());
+                var shown = EmergenceWorkService.CoverFor(works[tree.Id]);
                 var cover = covers[tree.Id] is { } quoted && readable.Contains(quoted.MaterialId) ? quoted.Quote : null;
                 return new
                 {
@@ -139,7 +140,7 @@ public class EmergenceController : ControllerBase
                         ?? EmergenceSources.Split(seeds.GetValueOrDefault(tree.Id)).FirstOrDefault()
                         ?? (placed[tree.Id].Any() ? $"放好了 {placed[tree.Id].Count()} 份材料，还没有提问" : string.Empty), 60),
                     works = works[tree.Id].Select(x => x.Kind).Distinct(),
-                    imageUrl = works[tree.Id].LastOrDefault(x => x.ImageUrl != null)?.ImageUrl,
+                    imageUrl = shown?.ImageUrl, page = shown?.Page,
                 };
             }),
             total, page, pageSize,

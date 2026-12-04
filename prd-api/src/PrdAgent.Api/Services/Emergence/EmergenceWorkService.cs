@@ -52,7 +52,11 @@ public sealed partial class EmergenceWorkService(
     }
 
     /// <summary>交接内容从哪来：方向自己、一直带着的话、问过它的、试过它的</summary>
-    public sealed record WorkSource(EmergenceNode Node, string? Goal, List<EmergenceNote> Notes, List<EmergenceProbe> Probes, EmergenceWork? Trial);
+    public sealed record WorkSource(EmergenceNode Node, string? Goal, List<EmergenceNote> Notes, List<EmergenceProbe> Probes, EmergenceWork? Trial)
+    {
+        /// <summary>目标是从哪几段原文来的</summary>
+        public List<EmergenceRef> GoalRefs { get; init; } = new();
+    }
 
     public async Task<WorkSource?> SourceAsync(string treeId, string nodeId)
     {
@@ -61,7 +65,8 @@ public sealed partial class EmergenceWorkService(
         var trialId = EmergenceHandoff.WorkId(nodeId, EmergenceWorkKind.Trial);
         return new(node, EmergenceTreeRules.Origin(nodes)?.Title, EmergenceTreeRules.Carried(nodes, node).Select(x => x.Note).ToList(),
             await db.EmergenceProbes.Find(x => x.TreeId == treeId && x.NodeId == nodeId).SortBy(x => x.CreatedAt).ToListAsync(CancellationToken.None),
-            await db.EmergenceWorks.Find(x => x.Id == trialId).FirstOrDefaultAsync(CancellationToken.None));
+            await db.EmergenceWorks.Find(x => x.Id == trialId).FirstOrDefaultAsync(CancellationToken.None))
+        { GoalRefs = EmergenceTreeRules.Origin(nodes) is { } origin ? EmergenceTreeRules.Cited(new[] { origin }) : new() };
     }
 
     public static EmergenceWork Freeze(EmergenceWork work, WorkSource source)
@@ -297,7 +302,7 @@ public sealed partial class EmergenceWorkService(
         var (author, _) = await ActorAsync(userId);
         // 日期写给国内的人看
         return (work, EmergenceHandoff.PlanBody(work, source.Goal, await ReadableAsync(tree, userId, work.Refs), source.Probes, source.Trial, checks,
-            new(head ?? new ReviewPlanHead(), author, version, DateTime.UtcNow.AddHours(8))), version);
+            new(head ?? new ReviewPlanHead(), author, version, DateTime.UtcNow.AddHours(8)), source.GoalRefs), version);
     }
 
     private async Task<List<EmergenceRef>> ReadableAsync(EmergenceTree tree, string readerId, List<EmergenceRef> refs)

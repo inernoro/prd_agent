@@ -148,6 +148,8 @@ export type EmergenceWorkState = 'draft' | 'running' | 'review' | 'done' | 'fail
 /** 要找人试的一件事。held：没问题、有问题，没试是空 */
 export type EmergenceTrialRow = { id: string; ask: string; how: string; from: string; held?: boolean | null; /** 试出来怎样，或者弄清的答案 */ finding?: string | null };
 
+export type EmergencePage = { id: string; siteUrl: string; entryFile?: string; wrappedAssetType?: string | null; contentShape?: 'self-contained-html' | 'multi-file'; requiresPreviewBridge?: boolean };
+
 export type EmergenceWork = {
   id: string;
   treeId: string;
@@ -171,7 +173,7 @@ export type EmergenceWork = {
   /** 海报画好的那张 */
   imageUrl?: string;
   /** 没有封面图的网页和演示：拿它缩成小图 */
-  page?: { id: string; siteUrl: string; entryFile?: string; wrappedAssetType?: string | null; contentShape?: 'self-contained-html' | 'multi-file'; requiresPreviewBridge?: boolean } | null;
+  page?: EmergencePage | null;
   /** 短片来自哪个网页、哪一版 */
   upstream?: { workId?: string; siteId: string; title: string; versionAt?: string } | null;
   /** 试一次：几件事和结果。写回方向以后有 settledAt */
@@ -236,8 +238,9 @@ export type EmergenceTreeSummary = {
   quote: string;
   /** 做出来的几种，只带过去没开始做的不算 */
   works: EmergenceWorkKind[];
-  /** 最近做好的那件的样子 */
+  /** 封面用的那件的样子：一张图，或者把页面缩小 */
   imageUrl?: string | null;
+  page?: EmergencePage | null;
   updatedAt: string;
 };
 

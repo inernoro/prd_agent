@@ -201,6 +201,13 @@ public sealed partial class EmergenceWorkService
         }).ToList();
     }
 
+    /// <summary>封面先用哪种：海报和页面一眼看得懂，短片的封面往往只是一帧，放最后</summary>
+    private static readonly string[] CoverKinds = { EmergenceWorkKind.Poster, EmergenceWorkKind.Web, EmergenceWorkKind.Deck, EmergenceWorkKind.Video };
+
+    /// <summary>一次涌现的封面用哪一件：看得到样子的里面按种类挑，同一种用最近做的</summary>
+    public static EmergenceWorkView? CoverFor(IEnumerable<EmergenceWorkView> works) =>
+        works.Where(x => x.ImageUrl != null || x.Page != null).OrderBy(x => Array.IndexOf(CoverKinds, x.Kind) is var at and >= 0 ? at : CoverKinds.Length).ThenByDescending(x => x.CreatedAt).FirstOrDefault();
+
     public static EmergencePage? PageOf(HostedSite site) => string.IsNullOrWhiteSpace(site.SiteUrl) ? null
         : new(site.Id, site.SiteUrl, site.EntryFile, site.WrappedAssetType, HostedSiteContentShapeRules.Resolve(site), site.RequiresPreviewBridge);
 

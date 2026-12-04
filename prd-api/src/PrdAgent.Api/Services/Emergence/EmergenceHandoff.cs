@@ -9,7 +9,7 @@ namespace PrdAgent.Api.Services.Emergence;
 /// 交代（做什么、给谁看、还不知道的）只作为要求；材料（引用的原文）才可以写进作品。
 /// 混在一起送，生成服务会把内部交代当成可以发布的内容。
 /// </summary>
-public static class EmergenceHandoff
+public static partial class EmergenceHandoff
 {
     /// <summary>后面的话只给模型，不给用户看，也不进重试时回填的要求</summary>
     private const string GuardMark = "\n\n【只用来理解要求，不要写进页面】\n";
@@ -25,6 +25,11 @@ public static class EmergenceHandoff
     /// <summary>同一条方向的同一种作品只有一件</summary>
     public static string WorkId(string nodeId, string kind) => Hash($"emergence-work\n{nodeId}\n{kind}")[..32];
 
+    /// <summary>
+    /// 原文怎么用。要求和限制说了某个说法要怎么换，就照它换：只写「只用原文」，生成服务会把要换掉的词原样抄上去。
+    /// </summary>
+    private const string Wording = "数字和事实只用带入的原文。要求和限制里说了哪个说法要换、怎么换的，以它为准，换了再写，意思和数字不变。";
+
     /// <summary>接手页输入框里预先写好的要求，用户可以改</summary>
     public static string Request(EmergenceWork work)
     {
@@ -35,12 +40,12 @@ public static class EmergenceHandoff
             {
                 $"做一支短片，{(audience.Length > 0 ? $"讲给{audience}" : "讲清这件事")}：先说他们卡在哪，再讲「{work.Title.Trim()}」怎么帮到他们。",
                 // 「做什么」常常是一张网页、一张卡片，写进来会拍成「怎么做一张网页」
-                $"思路：{work.Description.Trim()}", "数字和说法只用带入的原文。",
+                $"思路：{work.Description.Trim()}", Wording,
             },
             EmergenceWorkKind.Deck => new List<string>
             {
                 $"做一份 6 页的演示，讲清「{work.Title.Trim()}」，5 分钟讲完。", audience.Length > 0 ? $"讲给{audience}听。" : string.Empty,
-                $"思路：{work.Description.Trim()}", "最后一页写要听众决定的一件事。数字和说法只用带入的原文。",
+                $"思路：{work.Description.Trim()}", "最后一页写要听众决定的一件事。", Wording,
             },
             EmergenceWorkKind.Poster => new List<string>
             {
@@ -60,7 +65,7 @@ public static class EmergenceHandoff
             var web = new List<string> { work.Task.Trim() };
             if (audience.Length > 0) web.Add($"给{audience}看。");
             if (!string.IsNullOrWhiteSpace(work.Description) && work.Description.Trim() != work.Task.Trim()) web.Add($"思路：{work.Description.Trim()}");
-            web.Add("数字和说法只用带入的原文。");
+            web.Add(Wording);
             return web;
         }
     }
@@ -87,7 +92,7 @@ public static class EmergenceHandoff
     /// 除了标题和这些原文，别的字都不要写。
     /// </summary>
     public static string PosterFacts(IReadOnlyList<EmergenceRef> refs) => refs.Count == 0 ? string.Empty
-        : "\n\n画面上可以写的事实（只能用这里的数字和说法，挑一两句最有力的，不必都写）：\n" + string.Join("\n", refs.Select(x => x.Quote.Trim()).Distinct().Select(x => $"- {EmergencePrompts.Clip(x, 160)}"))
+        : "\n\n画面上可以写的事实（数字和事实只能用这里的，挑一两句最有力的，不必都写。上面的要求和限制说了哪个说法要换、怎么换的，以它为准，换了再写，意思和数字不变）：\n" + string.Join("\n", refs.Select(x => x.Quote.Trim()).Distinct().Select(x => $"- {EmergencePrompts.Clip(x, 160)}"))
             + "\n除了标题和上面的事实，画面上不要再写别的字。";
 
     public static string Visible(string instruction)
@@ -141,19 +146,24 @@ public static class EmergenceHandoff
     public static int NextVersion(ReviewSubmission? sent) => sent == null ? 1 : (sent.EmergenceVersion ?? 1) + (sent.Status == ReviewStatuses.Error ? 0 : 1);
 
     /// <summary>项目目的三句：都是方向上已有的话，按要紧的先后取前三样，不新编</summary>
-    private static IEnumerable<string> Purposes(EmergenceWork work, string? goal, IReadOnlyList<EmergenceRef> refs, IReadOnlyList<EmergenceProbe> probes)
+    private static IEnumerable<string> Purposes(EmergenceWork work, string? goal, IReadOnlyList<EmergenceRef> refs, IReadOnlyList<EmergenceProbe> probes, IReadOnlyCollection<EmergenceRef> goalRefs)
     {
         var risks = probes.Where(x => x.State is EmergenceProbeState.Open or EmergenceProbeState.Firm).Select(x => Line(x.Title)).Take(2).ToList();
-        var quote = refs.FirstOrDefault(x => x.Quote.Length > 0)?.Quote;
+        // 说明问题的原文：目标也是从它来的，而且里面有人在问、在说，或者数得出来。产品介绍那样的话放在这里没有意义
+        var asked = goalRefs.Select(x => x.Key).ToHashSet(StringComparer.Ordinal);
+        var quote = refs.FirstOrDefault(x => x.Quote.Length > 0 && asked.Contains(x.Key) && Telling().IsMatch(x.Quote))?.Quote;
         return new[]
         {
             string.IsNullOrWhiteSpace(goal) ? null : $"解决的问题：{Line(goal)}",
             string.IsNullOrWhiteSpace(work.Audience) ? null : $"帮到的人：{Line(work.Audience)}。{Line(work.Description)}",
             risks.Count == 0 ? null : $"做的时候要避开：{string.Join("；", risks)}",
             string.IsNullOrWhiteSpace(work.Unknown) ? null : $"要先定下来：{Line(work.Unknown)}",
-            quote == null ? null : $"从现状出发：{EmergencePrompts.Clip(Line(quote), 80)}",
+            quote == null ? null : $"现在的问题：{EmergencePrompts.Clip(Line(quote), 80)}",
         }.OfType<string>().Take(3).Select((x, i) => $"{i + 1}. {x}");
     }
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"[？?「“]|\d\s*(?:次|人|位|条|%|％|成|倍|小时|天|分钟)")]
+    private static partial System.Text.RegularExpressions.Regex Telling();
 
     private static string Line(string text) => text.ReplaceLineEndings(" ").Trim();
 
@@ -161,7 +171,7 @@ public static class EmergenceHandoff
     /// 送评审的方案：把方向、依据、要求、追问和试过的结果排成评审要看的样子，一句判断都不新编。
     /// 依据只放原文，不带材料名和段号。
     /// </summary>
-    public static string PlanBody(EmergenceWork work, string? goal, IReadOnlyList<EmergenceRef> refs, IReadOnlyList<EmergenceProbe> probes, EmergenceWork? trial, IReadOnlyList<PlanCheck> checks, PlanHead head)
+    public static string PlanBody(EmergenceWork work, string? goal, IReadOnlyList<EmergenceRef> refs, IReadOnlyList<EmergenceProbe> probes, EmergenceWork? trial, IReadOnlyList<PlanCheck> checks, PlanHead head, IReadOnlyCollection<EmergenceRef>? goalRefs = null)
     {
         var sb = new StringBuilder();
         void Section(string title, IEnumerable<string> lines)
@@ -177,7 +187,7 @@ public static class EmergenceHandoff
             ("迭代类型", head.Filled.Iteration), ("作者", head.Author), ("审批人", head.Filled.Approver),
         }) sb.Append("| ").Append(name).Append(" | ").Append(Filled(value).Replace("|", "\\|", StringComparison.Ordinal)).AppendLine(" |");
         sb.AppendLine();
-        Section("项目目的", new[] { string.Join("\n", Purposes(work, goal, refs, probes)) });
+        Section("项目目的", new[] { string.Join("\n", Purposes(work, goal, refs, probes, goalRefs ?? Array.Empty<EmergenceRef>())) });
         Section("要解决的问题", new[] { goal?.Trim() ?? string.Empty });
         Section("现状和依据", refs.Count > 0 ? refs.Where(x => x.Quote.Length > 0).Select(x => "> " + x.Quote.ReplaceLineEndings(" ").Trim())
             : new[] { string.IsNullOrWhiteSpace(work.LegacyGrounding) ? string.Empty : $"{work.LegacyGrounding.Trim()}（来自方向说明，不是逐段核对过的原文）" });
