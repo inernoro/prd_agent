@@ -9,6 +9,8 @@ import type { EmergenceTreeSummary } from '@/services/contracts/emergence';
 import { HistoryCover } from './Stars';
 
 const PAGE = 24;
+/** 一屏看得完的时候不用找 */
+const FEW = 8;
 /** 今年的只写月日，隔年的带上年份 */
 const dayLabel = (at: string) => {
   const day = new Date(at);
@@ -51,7 +53,7 @@ export function HistoryDialog({ current, onOpen, onRemove, onClose }: { current:
   const shown = list?.items.filter((x) => x.id !== current) ?? [], searching = Boolean(list?.word), more = list ? list.total - list.items.length : 0;
   return <ResponsiveDialog open title="历史涌现" onOpenChange={(open) => { if (!open) onClose(); }} maxWidth={860} mobileHeight="full" content={
     <div className="emw-past" data-testid="history" data-total={list?.total}>
-      {(searching || typed || shown.length > 0) && <SearchField value={typed} onChange={setTyped} placeholder="找某一次：名字、方向或问过的话" className="sm:w-full" />}
+      {(searching || typed || (list?.total ?? 0) > FEW) && <SearchField value={typed} onChange={setTyped} placeholder="找某一次：名字、方向或问过的话" className="sm:w-full" />}
       {error ? <p role="alert">{error}<Button variant="secondary" size="sm" onClick={() => void read(1)}>再试一次</Button></p>
         : !list ? <MapSectionLoader text="正在读取" />
           : shown.length ? <HistoryGrid items={shown} onOpen={onOpen} onRemove={(item) => void remove(item)} />
