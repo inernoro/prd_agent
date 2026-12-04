@@ -284,7 +284,8 @@ describe('稿件通用验收手段', () => {
       const proof = page.getByRole('dialog', { name: /^A-01/ });
       await proof.getByText('已逐字复核旧稿的交接说明', { exact: false }).waitFor();
       expect(await proof.getByRole('button', { name: /我看过/ }).count()).toBe(0);
-      await page.keyboard.press('Escape');
+      await proof.getByRole('button', { name: '关闭', exact: true }).click();
+      await proof.waitFor({ state: 'hidden' });
       await tablist.getByRole('tab', { name: /^验收债务/ }).click();
       const debt = page.getByRole('tabpanel', { name: /^验收债务/ }).getByRole('link', { name: /DEBT-fixture-5/ });
       await debt.waitFor();
@@ -1490,7 +1491,9 @@ describe('设计的导航与状态', () => {
 function render(Page: ComponentType, url: string, input = workspace): string {
   vi.stubGlobal('document', { documentElement: { dataset: { theme: 'light' } } });
   vi.mocked(usePlanningRead).mockImplementation(endpoint => {
-    if (endpoint === '/api/projects') return { loading: false, data: { projects: [{ id: projectId, name: '虚拟工程项目' }] } };
+    if (endpoint === '/api/projects' || endpoint === '/api/projects?view=workspace-picker') {
+      return { loading: false, data: { projects: [{ id: projectId, name: '虚拟工程项目' }] } };
+    }
     if (endpoint?.split('?')[0] === `/api/projects/${projectId}/design`) return { loading: false, data: input };
     if (endpoint === `/api/projects/${projectId}/planning`) return { loading: false, data: board };
     if (endpoint === `/api/projects/${projectId}/planning?timeline=1`) {
@@ -2008,7 +2011,7 @@ describe('工程规划与设计 V2 前端回归', () => {
   it('用技能按当前选中项目打开实施接入，设计阶段仍走发布授权', async () => {
     const selectedProject = 'fixture-other-design';
     await withDesignBrowser(() => workspace, async page => {
-      await page.route('**/api/projects', route => route.fulfill({ json: { projects: [
+      await page.route(url => url.pathname === '/api/projects', route => route.fulfill({ json: { projects: [
         { id: projectId, name: '虚拟工程项目' }, { id: selectedProject, name: '切换后的项目' },
       ] } }));
       await page.route(url => url.pathname === `/api/projects/${selectedProject}/design`, route =>
@@ -2055,13 +2058,71 @@ describe('工程规划与设计 V2 前端回归', () => {
       await picker.selectOption(projectId);
       await page.getByText('用技能', { exact: true }).waitFor();
 
-      await page.route('**/api/projects', route => route.fulfill({ json: { projects: [] } }));
+      await page.route(url => url.pathname === '/api/projects', route => route.fulfill({ json: { projects: [] } }));
       await page.reload();
       await page.getByText(/请项目负责人授予访问权限后/).waitFor();
       expect(await picker.count()).toBe(0);
       expect(await page.getByText('用技能', { exact: true }).count()).toBe(0);
     }, { reducedMotion: 'reduce' });
   }, 20_000);
+
+  it('设计深链与项目选择器并行读取，但等待选择器确认范围后才显示稿件', async () => {
+    await withDesignBrowser(() => workspace, async page => {
+      let finishPicker!: () => void;
+      const gate = new Promise<void>(resolve => { finishPicker = resolve; });
+      await page.route(url => url.pathname === '/api/projects' && url.searchParams.get('view') === 'workspace-picker', async route => {
+        await gate;
+        await route.fulfill({ json: { projects: [{ id: projectId, name: '虚拟工程项目' }] } });
+      });
+      try {
+        const prioritized = page.waitForResponse(response => new URL(response.url()).pathname === `/api/projects/${projectId}/design`);
+        await page.goto(browserDesignUrl(), { waitUntil: 'domcontentloaded' });
+        expect((await prioritized).ok()).toBe(true);
+        expect(await page.getByRole('textbox', { name: '搜索稿件' }).count()).toBe(0);
+      } finally { finishPicker(); }
+      await page.getByRole('textbox', { name: '搜索稿件' }).waitFor();
+    }, { reducedMotion: 'reduce' });
+  }, 15_000);
+
+  it('先显示可操作的稿件，保留同一基线的核对结果并在基线变更后重查', async () => {
+    const detail = { ...workspace, designs: workspace.designs.map(row => ({ ...row, controlDetailsDeferred: true as const,
+      control: { state: 'idle' as const, events: [] } })) };
+    await withDesignBrowser(() => detail, async (page, commands) => {
+      let finishFirst!: () => void;
+      let finishNewVersion!: () => void;
+      const firstGate = new Promise<void>(resolve => { finishFirst = resolve; });
+      const versionGate = new Promise<void>(resolve => { finishNewVersion = resolve; });
+      let reads = 0;
+      await page.route(url => url.pathname === `/api/projects/${projectId}/design` && url.searchParams.get('view') === 'control', async route => {
+        const read = ++reads;
+        if (read === 2) return route.fulfill({ status: 503, json: { error: 'temporarily_unavailable' } });
+        await (read === 1 ? firstGate : versionGate);
+        await route.fulfill({ json: { items: [], activity: [], shipping: { acceptance: 'passed', mergeState: 'merged', live: { done: read === 1 } } } });
+      });
+      try {
+        await page.goto(browserDesignUrl({ design: detail.designs[0].id }), { waitUntil: 'domcontentloaded' });
+        await page.getByText('正在核对上线状态', { exact: true }).waitFor();
+        await page.getByRole('button', { name: '验收', exact: true }).waitFor();
+        finishFirst();
+        const control = page.getByRole('button', { name: /现在没人在做/ });
+        await control.getByText('已上线', { exact: true }).waitFor();
+        await control.click();
+        const panel = page.getByRole('dialog', { name: '现在谁在做', exact: true });
+        await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+        await panel.getByText('上线状态刷新失败', { exact: false }).waitFor();
+        expect(await control.getByText('已上线', { exact: true }).isVisible()).toBe(true);
+        await control.click();
+        await page.getByLabel('更多稿件操作', { exact: true }).click();
+        await page.getByRole('button', { name: '撤销定稿', exact: true }).click();
+        await page.getByRole('button', { name: '确认撤销定稿', exact: true }).click();
+        await expect.poll(() => commands[0]?.type).toBe('design.unfreeze');
+        await control.getByText('正在核对上线状态', { exact: true }).waitFor();
+        expect(await control.getByText('已上线', { exact: true }).count()).toBe(0);
+        finishNewVersion();
+        await control.getByText('没上线', { exact: true }).waitFor();
+      } finally { finishFirst(); finishNewVersion(); }
+    }, { reducedMotion: 'reduce' });
+  }, 15_000);
 
   it('A-19 首页范围行进入项目框架，稿件卡保留绑定版本和可升级状态', async () => {
     const html = design();

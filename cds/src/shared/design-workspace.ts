@@ -302,6 +302,8 @@ export type DesignEntry = {
   implementedVersion?: number;
   versionGap?: DesignVersionGap;
   control?: DesignControlView;
+  /** 内容投影用独立的控制视图读取上线状态和活动记录。 */
+  controlDetailsDeferred?: true;
   /** 只在读单份稿件时给出。 */
   shipping?: DesignShipping;
   activity?: DesignActivityRow[];
