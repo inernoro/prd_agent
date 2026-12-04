@@ -2084,22 +2084,43 @@ describe('工程规划与设计 V2 前端回归', () => {
     }, { reducedMotion: 'reduce' });
   }, 15_000);
 
-  it('先显示可操作的稿件，后台核对完成后更新上线状态', async () => {
+  it('先显示可操作的稿件，保留同一基线的核对结果并在基线变更后重查', async () => {
     const detail = { ...workspace, designs: workspace.designs.map(row => ({ ...row, controlDetailsDeferred: true as const,
       control: { state: 'idle' as const, events: [] } })) };
-    await withDesignBrowser(() => detail, async page => {
-      let finishDetails!: () => void;
-      const gate = new Promise<void>(resolve => { finishDetails = resolve; });
+    await withDesignBrowser(() => detail, async (page, commands) => {
+      let finishFirst!: () => void;
+      let finishNewVersion!: () => void;
+      const firstGate = new Promise<void>(resolve => { finishFirst = resolve; });
+      const versionGate = new Promise<void>(resolve => { finishNewVersion = resolve; });
+      let reads = 0;
       await page.route(url => url.pathname === `/api/projects/${projectId}/design` && url.searchParams.get('view') === 'control', async route => {
-        await gate;
-        await route.fulfill({ json: { items: [], activity: [], shipping: { acceptance: 'passed', mergeState: 'merged', live: { done: true } } } });
+        const read = ++reads;
+        if (read === 2) return route.fulfill({ status: 503, json: { error: 'temporarily_unavailable' } });
+        await (read === 1 ? firstGate : versionGate);
+        await route.fulfill({ json: { items: [], activity: [], shipping: { acceptance: 'passed', mergeState: 'merged', live: { done: read === 1 } } } });
       });
       try {
         await page.goto(browserDesignUrl({ design: detail.designs[0].id }), { waitUntil: 'domcontentloaded' });
         await page.getByText('正在核对上线状态', { exact: true }).waitFor();
         await page.getByRole('button', { name: '验收', exact: true }).waitFor();
-      } finally { finishDetails(); }
-      await page.getByText('已上线', { exact: true }).waitFor();
+        finishFirst();
+        const control = page.getByRole('button', { name: /现在没人在做/ });
+        await control.getByText('已上线', { exact: true }).waitFor();
+        await control.click();
+        const panel = page.getByRole('dialog', { name: '现在谁在做', exact: true });
+        await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+        await panel.getByText('上线状态刷新失败', { exact: false }).waitFor();
+        expect(await control.getByText('已上线', { exact: true }).isVisible()).toBe(true);
+        await control.click();
+        await page.getByLabel('更多稿件操作', { exact: true }).click();
+        await page.getByRole('button', { name: '撤销定稿', exact: true }).click();
+        await page.getByRole('button', { name: '确认撤销定稿', exact: true }).click();
+        await expect.poll(() => commands[0]?.type).toBe('design.unfreeze');
+        await control.getByText('正在核对上线状态', { exact: true }).waitFor();
+        expect(await control.getByText('已上线', { exact: true }).count()).toBe(0);
+        finishNewVersion();
+        await control.getByText('没上线', { exact: true }).waitFor();
+      } finally { finishFirst(); finishNewVersion(); }
     }, { reducedMotion: 'reduce' });
   }, 15_000);
 

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Bot, ChevronDown, User } from 'lucide-react';
 import { controlDuration, designAssigneeRecentDays, type DesignActivityRow, type DesignAssignee, type DesignControlState, type DesignControlView, type DesignShipping } from '../../../../src/shared/design-control';
-import type { DesignAuthor, DesignEntry } from '../../../../src/shared/design-workspace';
+import { designImplementationTargetVersion, type DesignAuthor, type DesignEntry } from '../../../../src/shared/design-workspace';
 import { usePlanningRead } from '../engineering-planning/planning-ui';
 import { actorNames, actorOf } from './DesignConversation';
 import { designPath, designPublisherLabel, type DesignCommand } from './design-ui';
@@ -53,8 +53,9 @@ function Name({ person }: { person: DesignAuthor }) {
 
 type Fresh = { items: Array<DesignControlView & { designId: string }>; shipping?: DesignShipping; activity?: DesignActivityRow[] };
 
-export function DesignControlBar({ entry, actorId, canWrite, steward, busy, command, open, onOpen }: {
-  entry: DesignEntry; actorId?: string; canWrite: boolean; steward: boolean; busy: boolean; command: DesignCommand; open: boolean; onOpen: (open: boolean) => void;
+export function DesignControlBar({ entry, actorId, canWrite, steward, busy, command, open, onOpen, detailsRevision }: {
+  entry: DesignEntry; actorId?: string; canWrite: boolean; steward: boolean; busy: boolean; command: DesignCommand; open: boolean;
+  onOpen: (open: boolean) => void; detailsRevision: number;
 }) {
   const root = useRef<HTMLDivElement>(null);
   const line = useRef<HTMLButtonElement>(null);
@@ -73,9 +74,15 @@ export function DesignControlBar({ entry, actorId, canWrite, steward, busy, comm
   const [base, setBase] = useState({ entry, pulse: 0 });
   if (base.entry !== entry) setBase({ entry, pulse });
   const refreshing = pulse > base.pulse;
+  const detailsScope = JSON.stringify([entry.projectId, entry.id, designImplementationTargetVersion(entry), entry.pullRequest, detailsRevision]);
   const details = usePlanningRead<Fresh>(entry.controlDetailsDeferred || refreshing
-    ? `${designPath(entry.projectId)}?view=control&designId=${encodeURIComponent(entry.id)}` : null, pulse);
-  const fresh = details.data;
+    ? `${designPath(entry.projectId)}?view=control&designId=${encodeURIComponent(entry.id)}` : null, `${detailsScope}\n${pulse}`);
+  const currentDetails = details.loading ? undefined : details.data;
+  const [lastDetails, setLastDetails] = useState<{ scope: string; value: Fresh }>();
+  useEffect(() => {
+    if (currentDetails) setLastDetails({ scope: detailsScope, value: currentDetails });
+  }, [currentDetails, detailsScope]);
+  const fresh = currentDetails ?? (lastDetails?.scope === detailsScope ? lastDetails.value : undefined);
   const view = (refreshing ? fresh?.items?.find(row => row.designId === entry.id) : undefined) ?? entry.control;
   const ship = fresh?.shipping ?? entry.shipping;
   const activity = fresh?.activity ?? entry.activity ?? [];
@@ -181,7 +188,7 @@ export function DesignControlBar({ entry, actorId, canWrite, steward, busy, comm
           <button type="button" className="ep-button" onClick={() => setForm(undefined)}>取消</button></div>
       </form>}
       {checking && <p role="status">正在读取上线状态和最近动静</p>}
-      {entry.controlDetailsDeferred && details.error && !fresh && <p role="alert">上线状态读取失败 <button type="button" className="ep-link" onClick={() => setPulse(value => value + 1)}>重试</button></p>}
+      {entry.controlDetailsDeferred && details.error && <p role="alert">{fresh ? '上线状态刷新失败' : '上线状态读取失败'} <button type="button" className="ep-link" onClick={() => setPulse(value => value + 1)}>重试</button></p>}
       {steps && <section><h4>到哪一步了{!ship?.live && <small>查不到主站现在是哪一版</small>}</h4><ol className="dw-ctl-ship">{steps.map(step => <li key={step.key} data-ship={step.key} data-done={step.done || undefined} data-now={step.now || undefined} data-unknown={step.unknown || undefined}>
         <i aria-hidden /><b>{step.name}</b><small>{step.note}</small></li>)}</ol>
         {ship?.deployments?.length ? <ul className="dw-ctl-deployments" aria-label="应用部署状态">{ship.deployments.map(row => <li key={row.app} data-deployment={row.state}>

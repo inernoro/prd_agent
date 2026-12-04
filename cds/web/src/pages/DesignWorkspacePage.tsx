@@ -53,6 +53,7 @@ export function DesignWorkspacePage() {
   const [params, setParams] = useSearchParams();
   const { key: locationKey, hash } = useLocation();
   const [reload, refresh] = useState(0);
+  const [controlRevision, refreshControl] = useState(0);
   const refreshWorkspace = useCallback(() => refresh(value => value + 1), []);
   const [openGallery, setOpenGallery] = useState<string>();
   const [busy, setBusy] = useState(false);
@@ -366,7 +367,10 @@ export function DesignWorkspacePage() {
       pending.current = undefined;
       if (!onSaved) setNotice(type === 'reference.generate' ? '已提交补图，请在画廊查看进度。'
         : type === 'handoff.check' ? '已提交交接检查。' : '操作已保存');
-      if (type !== 'reference.generate') refreshWorkspace();
+      if (type !== 'reference.generate') {
+        refreshWorkspace();
+        refreshControl(value => value + 1);
+      }
       return true;
     } catch (error) {
       setIssue(error instanceof Error ? error.message : '未能保存操作，请重试');
@@ -523,7 +527,7 @@ export function DesignWorkspacePage() {
       {summaryTabLinks}
       <DesignControlBar key={entry.id} entry={entry} actorId={permissions?.actorId} canWrite={Boolean(permissions?.write)} steward={Boolean(permissions?.steward)} busy={busy}
         command={(type, fields) => command(type, fields, () => { /* 结果就在这一条上，不另弹提示 */ })}
-        open={panel === 'control'} onOpen={setControlOpen} />
+        open={panel === 'control'} onOpen={setControlOpen} detailsRevision={controlRevision} />
       {switchFrom ? <div className="dw-implementation-mark dw-switch">
         {handoffBlocks
           ? <button className="ep-button dw-switch-implementation" type="button" title={`V${version.version} 通过交接检查后可开始实施`}
@@ -715,7 +719,7 @@ export function DesignWorkspacePage() {
       </>}
     </Workspace>
     {upload && <DesignUpload project={project} entries={workspace?.designs ?? []} close={() => setUpload(false)}
-      onPublished={id => { setUpload(false); refresh(value => value + 1); selectEntry(id); }} />}
+      onPublished={id => { setUpload(false); refreshWorkspace(); refreshControl(value => value + 1); selectEntry(id); }} />}
     {assignment && <DesignReviewerDialog key={`${project}/${assignment.id}`} project={project} entry={assignment} command={command}
       busy={busy} close={() => setAssignReviewers(undefined)} />}
     {large && <Dialog open onOpenChange={open => { if (!open) closeLarge(); }}>
