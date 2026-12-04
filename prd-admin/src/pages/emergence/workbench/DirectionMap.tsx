@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type FocusEvent as ReactFocusEvent } from 'react';
 import { getBezierPath, Handle, MiniMap, Position, ReactFlow, ReactFlowProvider, useReactFlow, useStore, useStoreApi, type Edge, type EdgeProps, type Node, type NodeChange, type NodeProps } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import { ArrowUpRight, Check, Compass, Maximize, MessagesSquare, Minus, PencilLine, Plus, TriangleAlert } from 'lucide-react';
@@ -278,12 +278,24 @@ function MapInner({ session, narrow }: { session: Session; narrow: boolean }) {
     if (type !== 'emergence' && type !== 'origin') return;
     if (armed) void probe(id, armed); else if (type === 'emergence') patch({ selected: id });
   };
+  /* 键盘走到没露全的卡上，把画布挪过去，连外圈和探出来的行星一起露出来。浏览器自己滚的那一下会被画布弹回去 */
+  const seek = (event: ReactFocusEvent<HTMLElement>) => {
+    const el = event.target as HTMLElement, pane = event.currentTarget, card = el.closest('.react-flow__node');
+    if (!card || !el.matches(':focus-visible')) return;
+    requestAnimationFrame(() => {
+      pane.scrollTo(0, 0);
+      const view = pane.getBoundingClientRect(), whole = card.getBoundingClientRect(), at = whole.width + 28 <= view.width && whole.height + 58 <= view.height ? whole : el.getBoundingClientRect();
+      const by = (start: number, end: number, from: number, to: number) => start < from ? from - start : end > to ? to - end : 0;
+      const dx = by(at.left, at.right, view.left + 14, view.right - 14), dy = by(at.top, at.bottom, view.top + 44, view.bottom - 14), now = flow.getViewport();
+      if (dx || dy) void flow.setViewport({ ...now, x: now.x + dx, y: now.y + dy }, { duration: 200 });
+    });
+  };
   const tidy = () => { setMoved(new Map()); frame(true); };
 
   return (
     <>
       <ReactFlow data-armed={armed ? '' : undefined} data-compact={compact || undefined} nodes={nodes} edges={edges} nodeTypes={nodeTypes} edgeTypes={edgeTypes} onNodesChange={onNodesChange} nodeDragThreshold={5}
-        onNodeClick={(_, node) => take(node.id, node.type)}
+        onNodeClick={(_, node) => take(node.id, node.type)} onFocus={seek} autoPanOnNodeFocus={false}
         onKeyDown={event => { const el = event.target as HTMLElement; if (event.key !== 'Enter' || !el.classList.contains('react-flow__node') || !el.dataset.id) return; const node = nodes.find(n => n.id === el.dataset.id); if (node?.type === 'origin' && !armed) patch({ selected: ORIGIN }); else take(el.dataset.id, node?.type); }}
         onPaneClick={() => patch({ selected: undefined })}
         minZoom={0.15} maxZoom={2} proOptions={{ hideAttribution: true }} nodesConnectable={false}

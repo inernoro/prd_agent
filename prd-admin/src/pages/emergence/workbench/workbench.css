@@ -16,10 +16,8 @@
 :is(.emw-dir, .emw-kid)[data-selected] { outline: 3px solid var(--planet); }
 .emw .emw-lenses section > button[aria-pressed=true] { outline: 2px solid var(--emw-paper); outline-offset: -2px; }
 .emw-sun[aria-pressed=true] > span:last-child { outline: 3px solid var(--emw-core); outline-offset: 7px; }
-.react-flow__node[data-over] > *, [data-armed] .react-flow__node-emergence:hover > * { outline: 4px dashed var(--emw-paper); outline-offset: 5px; border-radius: 22px; }
+.react-flow .react-flow__node[data-over] > *, [data-armed] .react-flow__node-emergence:hover > * { outline: 4px dashed var(--emw-paper); outline-offset: 5px; border-radius: 22px; }
 .emw-probes li[data-focus] { outline: 2px solid var(--emw-core); outline-offset: 2px; }
-/* 画布上的卡只露半张时也能走到，浏览器会把画布滚到刚好贴边 */
-.emw :is(.react-flow__node, .react-flow__node button) { scroll-margin: 14px; }
 .emw-suggest, .emw-picker-list, .emw-rail ul, .emw-trial ol { padding: var(--emw-room); margin: calc(-1 * var(--emw-room)); }
 .emw-home, .emw-suggest, .emw-log, .emw-rail ul, .emw-setup-body, .emw-tips, .emw-lenses-list, .emw-lens-row, .emw-decks, .emw-panel-body, .emw-picker-list, .emw-trial ol, .emw-lens-dialog ul, .emw-scope, .emw-recent .emw-history, .emw-list, .emw-outlets { scroll-padding: 8px; }
 

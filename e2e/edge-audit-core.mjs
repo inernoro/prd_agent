@@ -125,6 +125,7 @@ export const EDGE_FN = (opts) => {
     if (empty(own)) return;
     let left = at;
     for (const c of clippers(el)) {
+      if (c.pan && opts.focused && el === document.activeElement) for (const [side, , name] of SIDES) if (past(own, c.inner, side) > TOLERANCE) report('焦点走到了没露出来的地方', el, c.el, name, past(own, c.inner, side), left);
       if (empty(cut(own, c.inner))) return;                                        // 整个都在外面：滚走了，或者还没进来
       for (const [side, axis, name] of SIDES) {
         if (!c[axis]) continue;

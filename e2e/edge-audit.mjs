@@ -90,7 +90,8 @@ export async function auditScreen(page, { scope = 'body', allow = ALLOW, states 
     if (!await el.count()) continue;
     if (states.includes('聚焦')) {
       await page.keyboard.press('Shift');                                   // 让浏览器按键盘操作处理，才会出聚焦的描边
-      await el.evaluate((e) => { e.scrollIntoView({ block: 'nearest', inline: 'nearest' }); e.focus(); });
+      /* 滚进来交给浏览器和页面自己做，等它停稳 */
+      await el.evaluate((e) => { e.focus(); return new Promise((done) => { let was = '', same = 0, n = 0; const look = () => { const r = e.getBoundingClientRect(), now = `${r.x},${r.y}`; same = now === was ? same + 1 : 0; was = now; if (same > 5 || ++n > 60) done(); else requestAnimationFrame(look); }; look(); }); });
       await probe('聚焦', only, true);
       await el.evaluate((e) => e.blur()).catch(() => {});
     }
