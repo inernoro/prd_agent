@@ -777,10 +777,9 @@ describe('部署心跳过期后的精确租约回收', () => {
     const source = fs.readFileSync(new URL('../../src/index.ts', import.meta.url), 'utf8');
     expect(source).toContain("config.mode === 'executor' || !isRemoteExecutorOwned(branch.executorId)");
     const restore = source.indexOf('restoreDeploymentMemoryReservations(localMemoryBranches,');
-    const reconcile = source.indexOf('containerService.reconcileDeploymentMemoryReservations(localMemoryBranches,');
     expect(restore).toBeGreaterThan(source.indexOf('const containerService = new ContainerService('));
-    expect(reconcile).toBeGreaterThan(restore);
-    expect(reconcile).toBeLessThan(source.indexOf('const app = createServer('));
-    expect(source).toContain('creationSettled: (_owner, runtime) => Boolean(runtime.containerId && /^[a-f0-9]{64}$/.test(runtime.containerId))');
+    expect(restore).toBeLessThan(source.indexOf('const app = createServer('));
+    expect(source.slice(restore)).toMatch(/^restoreDeploymentMemoryReservations\(localMemoryBranches,\s+branch => stateService\.getEffectiveProfilesForBranch\(branch\), \{ shell \}/);
+    expect(source).toContain('creationSettled: (_owner, runtime) => !shutdownInProgress && Boolean(runtime.containerId && /^[a-f0-9]{64}$/.test(runtime.containerId))');
   });
 });
