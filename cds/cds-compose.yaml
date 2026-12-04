@@ -4,7 +4,7 @@
 
 x-cds-project:
   name: prd_agent
-  description: "PRD Agent 全栈项目 (.NET 8 + React 18 + Tauri 2.0)"
+  description: "PRD Agent 全栈项目 (.NET 8 + React 18)"
   repo: https://github.com/inernoro/prd_agent.git
 
 # 全局共享环境变量 — CDS 自动注入所有容器

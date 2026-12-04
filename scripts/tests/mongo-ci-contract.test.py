@@ -149,10 +149,10 @@ class MongoCiContractTests(unittest.TestCase):
                   "needs.release-script-test.result": release_result,
                   "github.event_name == 'workflow_dispatch' && inputs.llmgw_provider": "false",
                   "needs.llmgw-provider.result": "skipped"}
-        for output in ("server", "admin", "desktop", "cds", "design_runtime", "docs", "acceptance_report"):
+        for output in ("server", "admin", "cds", "design_runtime", "docs", "acceptance_report"):
             values[f"needs.changes.outputs.{output}"] = "true"
             values[f"needs.changes.outputs.{output} == 'true' || ({main})"] = "true"
-        for job in ("server-build", "admin-build", "desktop-check", "cds-build",
+        for job in ("server-build", "admin-build", "cds-build",
                     "design-runtime-test", "docs-readability", "acceptance-report-gate"):
             values[f"needs.{job}.result"] = "success"
         values.update(overrides or {})

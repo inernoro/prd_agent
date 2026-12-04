@@ -35,7 +35,6 @@ jobs:
     outputs:
       server: ${{ steps.filter.outputs.server }}
       admin: ${{ steps.filter.outputs.admin }}
-      desktop: ${{ steps.filter.outputs.desktop }}
       cds: ${{ steps.filter.outputs.cds }}
       docs: ${{ steps.filter.outputs.docs }}
       release_scripts: ${{ steps.filter.outputs.release_scripts }}
@@ -98,8 +97,6 @@ jobs:
               - 'e2e/**'
               - 'scripts/ci/normalize-ubuntu-apt-sources.py'
               - '.github/workflows/ci.yml'
-            desktop:
-              - 'prd-desktop/**'
               - 'scripts/ci/normalize-ubuntu-apt-sources.py'
               - '.github/workflows/ci.yml'
             # 设计执行服务（design-runtime/opendesign）：tsc + vitest。移植过来的纯函数测试读
@@ -779,155 +776,21 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
-  # 桌面客户端构建检查（不打包）
+  # 桌面端已删除。main 的必过检查里还有这个名字，所以留一个永远跳过的空任务；
+  # 从分支保护里去掉「Desktop Client Check」后，这一段可以删掉。
   desktop-check:
     name: Desktop Client Check
-    needs: changes
-    if: needs.changes.outputs.desktop == 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
-    runs-on: ubuntu-22.04
-    defaults:
-      run:
-        working-directory: prd-desktop
-
+    if: false
+    runs-on: ubuntu-latest
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v4
-        with:
-          version: ${{ env.PNPM_VERSION }}
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-
-      - name: Get pnpm store directory
-        id: pnpm_store
-        shell: bash
-        run: |
-          echo "path=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
-
-      - name: Cache pnpm store
-        uses: actions/cache@v4
-        with:
-          path: ${{ steps.pnpm_store.outputs.path }}
-          key: ${{ runner.os }}-pnpm-desktop-${{ hashFiles('prd-desktop/pnpm-lock.yaml', 'prd-desktop/package.json') }}
-          restore-keys: |
-            ${{ runner.os }}-pnpm-desktop-
-
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Rust toolchain fingerprint
-        id: rustc
-        run: |
-          if command -v sha256sum >/dev/null 2>&1; then
-            FP="$(rustc -Vv | sha256sum | awk '{print $1}')"
-          else
-            FP="$(rustc -Vv | shasum -a 256 | awk '{print $1}')"
-          fi
-          echo "fingerprint=$FP" >> "$GITHUB_OUTPUT"
-
-      - name: glibc fingerprint (Linux)
-        id: glibc
-        run: |
-          GLIBC_VER="$(getconf GNU_LIBC_VERSION 2>/dev/null || (ldd --version | head -n1))"
-          GLIBC_FP="$(printf '%s' "$GLIBC_VER" | sha256sum | cut -d ' ' -f1)"
-          echo "fingerprint=$GLIBC_FP" >> $GITHUB_OUTPUT
-
-      - name: Cache Cargo registry/git
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cargo/bin/
-            ~/.cargo/registry/index/
-            ~/.cargo/registry/cache/
-            ~/.cargo/registry/src/
-            ~/.cargo/git/db/
-            ~/.cargo/git/checkouts/
-          key: ${{ runner.os }}-cargo-registry-${{ steps.rustc.outputs.fingerprint }}-${{ hashFiles('prd-desktop/src-tauri/Cargo.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-cargo-registry-${{ steps.rustc.outputs.fingerprint }}-
-            ${{ runner.os }}-cargo-registry-
-
-      - name: Cache Cargo target (platform specific)
-        uses: actions/cache@v4
-        with:
-          path: |
-            prd-desktop/src-tauri/target/
-          key: ${{ runner.os }}-cargo-target-${{ steps.rustc.outputs.fingerprint }}-${{ steps.glibc.outputs.fingerprint }}-${{ hashFiles('prd-desktop/src-tauri/Cargo.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-cargo-target-${{ steps.rustc.outputs.fingerprint }}-${{ steps.glibc.outputs.fingerprint }}-
-            ${{ runner.os }}-cargo-target-${{ steps.rustc.outputs.fingerprint }}-
-            ${{ runner.os }}-cargo-target-
-
-      - name: Setup sccache
-        uses: mozilla-actions/sccache-action@v0.0.6
-      
-      - name: Enable sccache (best effort)
-        shell: bash
-        run: |
-          set +e
-          SCCACHE_GHA_ENABLED=true sccache --start-server
-          if [ $? -eq 0 ]; then
-            echo "RUSTC_WRAPPER=sccache" >> "$GITHUB_ENV"
-            echo "SCCACHE_GHA_ENABLED=true" >> "$GITHUB_ENV"
-          else
-            echo "sccache unavailable (likely GH cache transient issue), fallback to plain rustc"
-          fi
-          set -e
-
-      - name: Install system dependencies (Linux)
-        timeout-minutes: 10
-        run: |
-          sudo python3 "${{ github.workspace }}/scripts/ci/normalize-ubuntu-apt-sources.py" --root / --mirror princeton
-          sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
-
-      - name: Install frontend dependencies
-        run: pnpm install
-
-      - name: Type check frontend
-        run: pnpm tsc --noEmit
-
-      - name: Build frontend
-        run: pnpm build
-
-      - name: Generate Tauri icons
-        run: pnpm tauri:icons
-
-      - name: Check Rust (dev)
-        working-directory: prd-desktop/src-tauri
-        run: cargo check
-
-      - name: Check Rust (release)
-        working-directory: prd-desktop/src-tauri
-        run: cargo check --release
-
-      - name: Rust format check
-        working-directory: prd-desktop/src-tauri
-        run: cargo fmt --check
-
-      - name: Rust clippy
-        working-directory: prd-desktop/src-tauri
-        run: cargo clippy -- -D warnings
-
-      - name: sccache stats
-        if: always()
-        shell: bash
-        run: |
-          if command -v sccache >/dev/null 2>&1; then
-            sccache --show-stats || true
-          fi
+      - run: exit 0
 
   # CDS dashboard (Node/Express) — tsc + vitest (738 tests baseline).
   # Mirrors the dedicated `cds.yml` workflow so every aggregate `ci.yml`
   # run reports a unified ci-status for branch protection, even though
   # cds.yml still exists for operator familiarity. The jobs are
   # path-filtered so a PR that only touches cds/** doesn't pay the
-  # full admin+desktop+server price here.
+  # full admin+server price here.
   cds-build:
     name: CDS Build & Test
     needs: changes
@@ -1082,7 +945,7 @@ jobs:
   ci-status:
     name: CI Status
     runs-on: ubuntu-latest
-    needs: [changes, repository-layout, server-build, admin-build, desktop-check, cds-build, design-runtime-test, docs-readability, acceptance-report-gate, llmgw-provider]
+    needs: [changes, repository-layout, server-build, admin-build, cds-build, design-runtime-test, docs-readability, acceptance-report-gate, llmgw-provider]
     if: always()
     steps:
       - name: Check CI status
@@ -1090,7 +953,6 @@ jobs:
           echo "Changes detected:"
           echo "  Server: ${{ needs.changes.outputs.server }}"
           echo "  Admin: ${{ needs.changes.outputs.admin }}"
-          echo "  Desktop: ${{ needs.changes.outputs.desktop }}"
           echo "  CDS: ${{ needs.changes.outputs.cds }}"
           echo "  Design runtime: ${{ needs.changes.outputs.design_runtime }}"
           echo "  Docs: ${{ needs.changes.outputs.docs }}"
@@ -1106,7 +968,6 @@ jobs:
           main_push="${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}"
           server_required="${{ needs.changes.outputs.server == 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}"
           admin_required="${{ needs.changes.outputs.admin == 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}"
-          desktop_required="${{ needs.changes.outputs.desktop == 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}"
           cds_required="${{ needs.changes.outputs.cds == 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}"
           design_runtime_required="${{ needs.changes.outputs.design_runtime == 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}"
           docs_required="${{ needs.changes.outputs.docs == 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}"
@@ -1116,7 +977,6 @@ jobs:
           echo "Required jobs:"
           echo "  Server: $server_required"
           echo "  Admin: $admin_required"
-          echo "  Desktop: $desktop_required"
           echo "  CDS: $cds_required"
           echo "  Design runtime: $design_runtime_required"
           echo "  Docs: $docs_required"
@@ -1124,14 +984,13 @@ jobs:
 
           server_ok="$([[ "$server_required" != "true" || "${{ needs.server-build.result }}" == "success" ]] && echo true || echo false)"
           admin_ok="$([[ "$admin_required" != "true" || "${{ needs.admin-build.result }}" == "success" ]] && echo true || echo false)"
-          desktop_ok="$([[ "$desktop_required" != "true" || "${{ needs.desktop-check.result }}" == "success" ]] && echo true || echo false)"
           cds_ok="$([[ "$cds_required" != "true" || "${{ needs.cds-build.result }}" == "success" ]] && echo true || echo false)"
           design_runtime_ok="$([[ "$design_runtime_required" != "true" || "${{ needs.design-runtime-test.result }}" == "success" ]] && echo true || echo false)"
           docs_ok="$([[ "$docs_required" != "true" || "${{ needs.docs-readability.result }}" == "success" ]] && echo true || echo false)"
           acceptance_ok="$([[ "$acceptance_required" != "true" || "${{ needs.acceptance-report-gate.result }}" == "success" ]] && echo true || echo false)"
           layout_ok="$([[ "${{ needs.repository-layout.result }}" == "success" ]] && echo true || echo false)"
 
-          if [[ "$layout_ok" == "true" && "$server_ok" == "true" && "$admin_ok" == "true" && "$desktop_ok" == "true" && "$cds_ok" == "true" && "$design_runtime_ok" == "true" && "$docs_ok" == "true" && "$acceptance_ok" == "true" ]]; then
+          if [[ "$layout_ok" == "true" && "$server_ok" == "true" && "$admin_ok" == "true" && "$cds_ok" == "true" && "$design_runtime_ok" == "true" && "$docs_ok" == "true" && "$acceptance_ok" == "true" ]]; then
             echo "All required checks passed!"
             exit 0
           else
@@ -1139,7 +998,6 @@ jobs:
             echo "  Repository layout: ${{ needs.repository-layout.result }}"
             echo "  Server: ${{ needs.server-build.result }}"
             echo "  Admin: ${{ needs.admin-build.result }}"
-            echo "  Desktop: ${{ needs.desktop-check.result }}"
             echo "  CDS: ${{ needs.cds-build.result }}"
             echo "  Design runtime: ${{ needs.design-runtime-test.result }}"
             echo "  Docs: ${{ needs.docs-readability.result }}"

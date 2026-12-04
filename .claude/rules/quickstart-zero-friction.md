@@ -26,7 +26,7 @@ paths:
 
 ### 1. 唯一入口原则
 
-每个可独立启动的子系统（`cds/`、`prd-api/`、`prd-admin/`、`prd-desktop/`）必须提供**唯一**的启动入口脚本，脚本名一律为 `exec_*.sh` 或 `quickstart.sh`。禁止让用户读 README 才能知道要跑哪几条命令。
+每个可独立启动的子系统（`cds/`、`prd-api/`、`prd-admin/`）必须提供**唯一**的启动入口脚本，脚本名一律为 `exec_*.sh` 或 `quickstart.sh`。禁止让用户读 README 才能知道要跑哪几条命令。
 
 ### 2. 依赖自动检查 + 交互式安装
 
