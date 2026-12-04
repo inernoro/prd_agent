@@ -9,6 +9,7 @@ import { HeartLikeButton } from '@/components/effects/HeartLikeButton';
 import { glassPanel } from '@/lib/glassStyles';
 import { resolveAvatarUrl, DEFAULT_AVATAR_FALLBACK } from '@/lib/avatar';
 import { Tabs } from '@/components/ui/Tabs';
+import { useIsMobile } from '@/hooks/useBreakpoint';
 import {
   getSubmissionDetail,
   likeSubmission,
@@ -28,6 +29,7 @@ interface SubmissionDetailModalProps {
 }
 
 export function SubmissionDetailModal({ submissionId, onClose, onLikeChanged }: SubmissionDetailModalProps) {
+  const isMobile = useIsMobile();
   const [detail, setDetail] = useState<SubmissionDetail | null>(null);
   const [loading, setLoading] = useState(false);
   const [selectedAssetIndex, setSelectedAssetIndex] = useState(0);
@@ -114,16 +116,17 @@ export function SubmissionDetailModal({ submissionId, onClose, onLikeChanged }: 
         className="absolute top-4 right-4 z-10 h-10 w-10 rounded-full flex items-center justify-center transition-colors duration-200 hover-bg-soft"
         style={glassPanel}
       >
-        <X size={20} style={{ color: 'white' }} />
+        <X size={20} className="text-token-primary" />
       </button>
 
       {/* 主内容 */}
       <div
-        className="relative w-[96vw] max-w-[1400px] rounded-2xl overflow-hidden flex flex-col"
+        className="relative w-full max-w-[1400px] overflow-hidden flex flex-col md:w-[96vw] md:rounded-2xl"
         style={{
           ...glassPanel,
-          height: 'min(90vh, 820px)',
-          maxHeight: 'calc(100vh - 32px)',
+          // 手机上占满整屏，不做四边留缝的小弹窗
+          height: isMobile ? '100dvh' : 'min(90vh, 820px)',
+          maxHeight: isMobile ? undefined : 'calc(100vh - 32px)',
         }}
         onClick={(e) => e.stopPropagation()}
       >

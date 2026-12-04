@@ -14,6 +14,7 @@ import { MapSectionLoader } from '@/components/ui/VideoLoader';
 import { useSearchParams, useLocation } from 'react-router-dom';
 import { ArrowLeft, Search, Store, UploadCloud, Zap } from 'lucide-react';
 import { MarketplaceTile } from '@/components/marketplace/MarketplaceTile';
+import { MarketplaceHighlights } from '@/components/marketplace/MarketplaceHighlights';
 import { QuickConnectPanel } from './QuickConnectPanel';
 import { Button } from '@/components/design/Button';
 import {
@@ -22,16 +23,18 @@ import {
   sortMarketplaceItems,
   filterMarketplaceItems,
   type MarketplaceItemBase,
+  type MarketplaceSkill,
 } from '@/lib/marketplaceTypes';
 import { toast } from '@/lib/toast';
-import { getMarketplaceSkillTags, listMarketplaceSkills } from '@/services';
+import { getMarketplaceSkillTags, listMarketplaceSkillPicks, listMarketplaceSkills, pickMarketplaceSkill, unpickMarketplaceSkill } from '@/services';
+import { systemDialog } from '@/lib/systemDialog';
 import { useHomepageAssetsStore } from '@/stores/homepageAssetsStore';
 import { SkillUploadDialog } from './SkillUploadDialog';
 import { SkillOpenApiDialog } from './SkillOpenApiDialog';
 import { fetchOfficialSkillRoleLabels, type OfficialSkillRoleLabels } from './skillOpenApi/downloadOfficialSkill';
 import { useAuthStore } from '@/stores/authStore';
 import { useEdgeToEdgeMain } from '@/hooks/useEdgeToEdgeMain';
-import type { MarketplaceSkillDto, MarketplaceSkillScope } from '@/services/contracts/marketplaceSkills';
+import type { MarketplaceSkillDto, MarketplaceSkillPickDto, MarketplaceSkillScope } from '@/services/contracts/marketplaceSkills';
 import { TipsEntryButton } from '@/components/daily-tips/TipsEntryButton';
 import { useIsMobile } from '@/hooks/useBreakpoint';
 import { AnchoredMenu } from '@/components/ui/AnchoredMenu';
@@ -161,6 +164,8 @@ export const MarketplacePage: React.FC = () => {
   const sourceApp = searchParams.get('source') || '';
   const cardDemoEnabled = searchParams.get('demo') === 'cards' || location.pathname === '/_dev/marketplace-card-demo';
   const currentUserId = useAuthStore((s) => s.user?.userId);
+  const isAdmin = useAuthStore((s) => s.user?.role === 'ADMIN');
+  const [picks, setPicks] = useState<MarketplaceSkillPickDto[]>([]);
 
   const [categoryFilter, setCategoryFilter] = useState(typeFromUrl);
   const { sort: sortBy, setSort: setSortBy, cardSize, setCardSize } = useListDisplayPreferences({
@@ -229,6 +234,13 @@ export const MarketplacePage: React.FC = () => {
   }, [cardDemoEnabled]);
 
   useEffect(() => { void loadSkillTags(); }, [loadSkillTags]);
+
+  // 取不到推荐时这一栏退回「大家在用」，不影响看列表
+  useEffect(() => {
+    let alive = true;
+    listMarketplaceSkillPicks().then(res => { if (alive && res.success) setPicks(res.data?.items ?? []); }).catch(() => undefined);
+    return () => { alive = false; };
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -330,6 +342,26 @@ export const MarketplacePage: React.FC = () => {
     void refreshCurrentList(true);
   };
 
+  const togglePick = async (skill: MarketplaceSkill) => {
+    const pick = picks.find(item => item.skillId === skill.id);
+    if (pick) {
+      const res = await unpickMarketplaceSkill({ id: skill.id });
+      if (!res.success) { toast.error('没能取消推荐', res.error?.message); return; }
+      setPicks(list => list.filter(item => item.skillId !== skill.id));
+      return;
+    }
+    const reason = (await systemDialog.prompt({
+      title: `推荐「${skill.title}」`,
+      message: '写一句理由，大家会在市场顶上看到。14 天后自动撤下。',
+      placeholder: '例如：新人第一周就用得上',
+      confirmText: '推荐',
+    }))?.trim();
+    if (!reason) return;
+    const res = await pickMarketplaceSkill({ id: skill.id, reason });
+    if (!res.success) { toast.error('没能推荐', res.error?.message); return; }
+    setPicks(list => [res.data.item, ...list.filter(item => item.skillId !== skill.id)]);
+  };
+
   const viewLoading = loading || !snapshotMatches;
 
   const handleFork = async (typeKey: string, id: string, customName?: string) => {
@@ -378,6 +410,7 @@ export const MarketplacePage: React.FC = () => {
     scope === 'all' || ((dataByType.skill || []) as MarketplaceSkillDto[]).some(item => item.roles?.includes(key))),
   [roleLabels, scope, dataByType.skill]);
   const categoryLabel = CONFIG_TYPE_REGISTRY[categoryFilter]?.label ?? '配置';
+  const showHighlights = scope === 'all' && categoryFilter === 'skill' && !viewLoading && !loadError;
   const hasFilters = Boolean(searchKeyword || (categoryFilter === 'skill' && (tagFilter || roleFilter)));
   const filterCount = (categoryFilter === 'skill' ? Number(Boolean(tagFilter)) + Number(Boolean(roleFilter)) : 1);
   const viewTags = useMemo(() => {
@@ -476,6 +509,7 @@ export const MarketplacePage: React.FC = () => {
             {!isMobile && primaryActions}
           </div>
           <div className="marketplace-results-scroll" style={{ minHeight: 0, overflowY: 'auto', overscrollBehavior: 'contain' }}>
+            {showHighlights && !hasFilters && <MarketplaceHighlights skills={(dataByType.skill || []) as MarketplaceSkill[]} picks={picks} />}
             <div className="marketplace-results-heading">
               <h2>{scope !== 'all' ? MARKETPLACE_VIEWS[scope].label : hasFilters ? `筛选${categoryLabel}` : `全部${categoryLabel}`}</h2>
               <span role="status">{viewLoading ? '正在加载…' : loadError ? '加载失败' : `${filtered.length} 项`}</span>
@@ -502,7 +536,8 @@ export const MarketplacePage: React.FC = () => {
                   {filtered.map(item => (
                     <MarketplaceTile key={`${item.type}-${item.data.id}`} item={item} onFork={handleFork}
                       onEdit={selected => { if (selected.type === 'skill') setEditingSkill(selected.data as MarketplaceSkillDto); }}
-                      currentUserId={currentUserId} forking={forkingId === item.data.id} onFavoriteChange={handleFavoriteChange} />
+                      currentUserId={currentUserId} forking={forkingId === item.data.id} onFavoriteChange={handleFavoriteChange}
+                      onPick={isAdmin ? togglePick : undefined} picked={picks.some(pick => pick.skillId === item.data.id)} />
                   ))}
                 </div>
               )}

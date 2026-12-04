@@ -63,6 +63,15 @@ export interface MarketplaceSkillDto {
   isFavoritedByCurrentUser: boolean;
 }
 
+/** 管理员的一条推荐，14 天后自动撤下 */
+export interface MarketplaceSkillPickDto {
+  skillId: string;
+  reason: string;
+  pickedByName: string;
+  pickedByAvatar?: string | null;
+  pickedAt: string;
+}
+
 export interface MarketplaceSkillTagCount {
   tag: string;
   count: number;

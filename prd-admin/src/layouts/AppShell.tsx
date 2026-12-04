@@ -755,10 +755,7 @@ export default function AppShell() {
             <ChangelogBell size={18} compact />
             <button
               type="button"
-              onClick={() => {
-                setNotificationDialogOpen(true);
-                void loadNotifications({ silent: true });
-              }}
+              onClick={() => navigate('/notifications')}
               className="relative h-11 w-11 shrink-0 inline-flex items-center justify-center rounded-xl"
               style={{ color: 'var(--text-secondary)' }}
               aria-label="通知"

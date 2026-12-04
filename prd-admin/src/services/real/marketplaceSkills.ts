@@ -11,6 +11,7 @@ import type {
   ListMarketplaceSkillsContract,
   ListMyFavoriteSkillsContract,
   MarketplaceSkillDto,
+  MarketplaceSkillPickDto,
   UnfavoriteMarketplaceSkillContract,
   UpdateMarketplaceSkillContract,
   UploadMarketplaceSkillContract,
@@ -48,6 +49,17 @@ export const listMarketplaceSkillsReal: ListMarketplaceSkillsContract = async (i
 export const getMarketplaceSkillTagsReal: GetMarketplaceSkillTagsContract = async () => {
   return await apiRequest(api.marketplaceSkills.tags(), { method: 'GET' });
 };
+
+/** 还在有效期里的推荐，新的在前 */
+export const listMarketplaceSkillPicksReal = () =>
+  apiRequest<{ items: MarketplaceSkillPickDto[] }>(api.marketplaceSkills.picks(), { method: 'GET' });
+
+/** 推荐一个技能并写一句理由（仅管理员）；再推荐一次就是更新 */
+export const pickMarketplaceSkillReal = (input: { id: string; reason: string }) =>
+  apiRequest<{ item: MarketplaceSkillPickDto }>(api.marketplaceSkills.pick(encodeURIComponent(input.id)), { method: 'PUT', body: { reason: input.reason } });
+
+export const unpickMarketplaceSkillReal = (input: { id: string }) =>
+  apiRequest<{ id: string }>(api.marketplaceSkills.pick(encodeURIComponent(input.id)), { method: 'DELETE' });
 
 /**
  * 当前用户收藏的技能列表（供"我的空间 → 我收藏的技能"消费）

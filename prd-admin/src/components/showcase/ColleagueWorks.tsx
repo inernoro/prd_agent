@@ -1,8 +1,6 @@
 import { lazy, Suspense, useState } from 'react';
-import { PersonAvatar } from '@/components/ui/PersonAvatar';
-import { RelativeTime } from '@/components/ui/RelativeTime';
+import { PersonLine } from '@/components/ui/PersonLine';
 import type { SubmissionItem } from '@/services/real/submissions';
-import './colleague-works.css';
 
 const SubmissionDetailModal = lazy(() => import('./SubmissionDetailModal').then((m) => ({ default: m.SubmissionDetailModal })));
 
@@ -11,16 +9,13 @@ export function ColleagueWorks({ items }: { items: SubmissionItem[] }) {
   const [opened, setOpened] = useState<string | null>(null);
   return (
     <>
-      <ul className="colleague-works">
+      <ul className="m-0 list-none p-0">
         {items.map((item) => (
           <li key={item.id}>
-            <button type="button" onClick={() => setOpened(item.id)} title={`${item.ownerUserName}：${item.title}`}>
-              <PersonAvatar name={item.ownerUserName} file={item.ownerAvatarFileName} size={22} />
-              <span className="colleague-works-line">
-                <b>{item.ownerUserName}</b>{item.contentType === 'literary' ? ' 写了' : ' 画了'}「{item.title}」
-              </span>
-              <time dateTime={item.activityAt || item.createdAt}><RelativeTime value={item.activityAt || item.createdAt} refreshIntervalMs={0} /></time>
-            </button>
+            <PersonLine name={item.ownerUserName} avatar={item.ownerAvatarFileName} at={item.activityAt || item.createdAt}
+              title={`${item.ownerUserName}：${item.title}`} onClick={() => setOpened(item.id)}>
+              {item.contentType === 'literary' ? '写了' : '画了'}「{item.title}」
+            </PersonLine>
           </li>
         ))}
       </ul>

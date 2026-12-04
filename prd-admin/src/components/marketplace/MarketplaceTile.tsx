@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Download, Edit3, ExternalLink, Globe, Share2 } from 'lucide-react';
+import { Download, Edit3, ExternalLink, Globe, Share2, ThumbsUp } from 'lucide-react';
 import { PersonAvatar } from '@/components/ui/PersonAvatar';
 import { formatDistanceToNow } from '@/lib/dateUtils';
 import { isNewMarketplaceUpload, marketplaceReleaseTime, MARKETPLACE_HOT_DOWNLOADS } from '@/lib/marketplaceActivity';
@@ -14,13 +14,16 @@ import { skillShareDialog } from './skillShareDialogStore';
  * 市场列表里的一格。读者要判断的只有「是什么、谁做的、新不新、有多少人用」：
  * 标题、一行来历、两行说明。下载一直在，收藏、分享和编辑移上去才出现（已收藏的一直亮着）。
  */
-export function MarketplaceTile({ item, onFork, onEdit, currentUserId, forking = false, onFavoriteChange }: {
+export function MarketplaceTile({ item, onFork, onEdit, currentUserId, forking = false, onFavoriteChange, onPick, picked = false }: {
   item: MixedMarketplaceItem;
   onFork: (typeKey: string, id: string, customName?: string) => Promise<void>;
   onEdit?: (item: MixedMarketplaceItem) => void;
   currentUserId?: string;
   forking?: boolean;
   onFavoriteChange?: (item: MarketplaceSkill) => void;
+  /** 只有管理员传：推荐给大家，或取消推荐 */
+  onPick?: (item: MarketplaceSkill) => void;
+  picked?: boolean;
 }) {
   const typeDef = CONFIG_TYPE_REGISTRY[item.type];
   const [naming, setNaming] = useState(false);
@@ -83,6 +86,11 @@ export function MarketplaceTile({ item, onFork, onEdit, currentUserId, forking =
           <button type="button" className="mkt-tile-action" data-quiet title={`生成公开分享链接 · ${getShareCount(item)}`} aria-label="分享"
             onClick={() => skillShareDialog.open({ id: skill.id, title: skill.title })}>
             <Share2 size={14} />
+          </button>
+        )}
+        {skill && onPick && (
+          <button type="button" className="mkt-tile-action" data-quiet={picked ? undefined : true} aria-pressed={picked} title={picked ? '取消推荐' : '推荐给大家'} onClick={() => onPick(skill)}>
+            <ThumbsUp size={14} fill={picked ? 'currentColor' : 'none'} />
           </button>
         )}
         {skill && onEdit && currentUserId && item.data.ownerUserId === currentUserId && (

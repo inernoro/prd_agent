@@ -8,31 +8,23 @@
 import type { ReactNode } from 'react';
 import { useMemo } from 'react';
 import {
-  BookOpen,
-  Bug,
   ChevronRight,
-  Feather,
-  FileText,
   FolderOpen,
   GraduationCap,
-  Image as ImageIcon,
   Landmark,
-  LayoutGrid,
   Library,
   Megaphone,
   Moon,
-  Newspaper,
   Share2,
-  Store,
   Sun,
   type LucideIcon,
 } from 'lucide-react';
 import { AgentCardArtwork, getAgentCardTask, hasAgentCardArtwork } from '@/components/agent-shell/AgentCardArtwork';
 import { ColleagueWorks } from '@/components/showcase/ColleagueWorks';
 import { useColleagueWorks } from '@/components/showcase/useColleagueWorks';
-import { AppStoreAppIcon, AppStoreGrid } from '@/components/mobile/appStore';
+import { AppGrid, AppIcon } from '@/components/mobile/AppIcon';
 import { accentFor } from '@/lib/agentAccent';
-import { AS_COLOR } from '@/lib/appStoreTokens';
+import { MOBILE_APPS } from '@/lib/mobileEntries';
 import { resolveMobileCompat } from '@/lib/mobileCompatibility';
 import { transitionThemeMode } from '@/lib/themeTransition';
 import { useTrackedNavigate } from '@/lib/useTrackedNavigate';
@@ -47,20 +39,6 @@ import {
   useMobileHomeData,
 } from '@/pages/mobile-home/shared';
 import '@/pages/mobile-home/mobile-home.css';
-
-type Grad = { from: string; to: string };
-
-/** 一屏两行八个，最后一个是通往全部工具的入口 */
-const APP_GRID: Array<{ key: string; title: string; route: string; Icon: LucideIcon; accent: Grad }> = [
-  { key: 'document-store', title: '知识库', route: '/document-store', Icon: BookOpen, accent: { from: AS_COLOR.orange, to: '#9BA85E' } },
-  { key: 'report-agent', title: '周报', route: '/report-agent', Icon: FileText, accent: { from: AS_COLOR.blue, to: AS_COLOR.indigo } },
-  { key: 'visual-agent', title: '生图', route: '/visual-agent', Icon: ImageIcon, accent: { from: AS_COLOR.purple, to: AS_COLOR.indigo } },
-  { key: 'defect-agent', title: '缺陷', route: '/defect-agent', Icon: Bug, accent: { from: AS_COLOR.red, to: AS_COLOR.pink } },
-  { key: 'literary-agent', title: '文学创作', route: '/literary-agent', Icon: Feather, accent: { from: AS_COLOR.green, to: AS_COLOR.teal } },
-  { key: 'marketplace', title: '海鲜市场', route: '/marketplace', Icon: Store, accent: { from: '#3B7A75', to: AS_COLOR.teal } },
-  { key: 'daily-post', title: '米多早报', route: '/daily-post', Icon: Newspaper, accent: { from: '#C8623A', to: AS_COLOR.orange } },
-  { key: 'ai-toolbox', title: '全部工具', route: '/ai-toolbox', Icon: LayoutGrid, accent: { from: '#7A7772', to: '#5B5853' } },
-];
 
 /** 偶尔才去的地方。藏书阁在手机上只有这里能进（2026-09-11 视觉验收记的 P1），不能去掉。 */
 const MORE_ROWS: Array<{ key: string; title: string; route: string; Icon: LucideIcon }> = [
@@ -86,7 +64,7 @@ export default function MobileHomePage() {
   const agents = useMemo(
     () => BUILTIN_TOOLS.filter((t) => !t.wip && t.routePath && hasAgentCardArtwork(t.agentKey)
       && resolveMobileCompat(t.routePath)?.level !== 'pc-only'
-      && !APP_GRID.some((a) => a.route === t.routePath)
+      && !MOBILE_APPS.some((a) => a.route === t.routePath)
       && !MORE_ROWS.some((row) => row.route === t.routePath)).slice(0, 6),
     [],
   );
@@ -119,7 +97,7 @@ export default function MobileHomePage() {
               return (
                 <button key={`${item.route}-${item.lastActiveAt}-${item.progressLabel ?? ''}`} type="button" className="mh-row" data-lead={index === 0 || undefined}
                   onClick={() => openRoute(item.route, { id: item.agentKey, agentKey: item.agentKey, name: meta.label })}>
-                  <AppStoreAppIcon Icon={meta.Icon} accent={accentFor(item.agentKey)} size={index === 0 ? 46 : 34} />
+                  <AppIcon Icon={meta.Icon} hue={meta.hue} size={40} inCard />
                   <span className="min-w-0 flex-1">
                     <span className="mh-row-title">{item.title || '未命名工作'}</span>
                     <span className="mh-row-meta">{[meta.label, item.progressLabel, formatRelativeTime(item.lastActiveAt)].filter(Boolean).join(' · ')}</span>
@@ -137,12 +115,7 @@ export default function MobileHomePage() {
       )}
 
       <Section title="常用应用" headless={recent.length === 0}>
-        <div className="-mx-4">
-          <AppStoreGrid columns={4} items={APP_GRID.map((a) => ({
-            key: a.key, Icon: a.Icon, accent: a.accent, label: a.title,
-            onClick: () => openRoute(a.route, { id: a.key, agentKey: a.key, name: a.title }),
-          }))} />
-        </div>
+        <AppGrid items={MOBILE_APPS} onOpen={(app) => openRoute(app.route, { id: app.key, agentKey: app.key, name: app.title })} />
       </Section>
 
       {/* 自己做过的事上面已经有了；还没有人公开作品时才退回自己的动态 */}

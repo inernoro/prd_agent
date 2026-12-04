@@ -117,3 +117,28 @@
   .mkt-tile-action { min-width: 44px; height: 44px; }
   .mkt-tile { padding-bottom: 4px; }
 }
+
+/* 顶上两栏：推荐和最近。和首页一样只是几行字，不做成卡片。 */
+.mkt-highlights { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 8px 36px; margin: 0 -6px 24px; }
+.mkt-highlights > section:only-of-type { grid-column: 1 / -1; }
+.mkt-highlights h2 { margin: 0 0 6px; padding-left: 6px; color: var(--text-primary); font-size: 14px; font-weight: 600; line-height: 22px; }
+.mkt-highlights ul { margin: 0; padding: 0; list-style: none; }
+.mkt-pick { display: flex; align-items: center; gap: 9px; width: 100%; min-width: 0; height: 32px; padding: 0 6px; border-radius: 7px; text-align: left; cursor: pointer; }
+.mkt-pick:hover { background: var(--bg-card-hover); }
+.mkt-pick:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--selection-bg); }
+.mkt-pick-icon { display: grid; flex-shrink: 0; place-items: center; width: 24px; height: 24px; border-radius: 7px; background: var(--skill-glyph-tile); color: var(--skill-glyph-ink); }
+.mkt-pick-icon :is(.skill-glyph-wrap, .skill-glyph) { width: 18px; height: 18px; }
+.mkt-pick-text { display: flex; flex: 1; gap: 10px; min-width: 0; font-size: 13px; white-space: nowrap; }
+.mkt-pick-text b { flex-shrink: 0; max-width: 60%; overflow: hidden; color: var(--text-primary); font-weight: 600; text-overflow: ellipsis; }
+.mkt-pick-text span { min-width: 0; overflow: hidden; color: var(--text-secondary); text-overflow: ellipsis; }
+.mkt-pick-by { display: inline-flex; flex-shrink: 0; align-items: center; gap: 6px; color: var(--text-muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+@media (max-width: 767px) {
+  .mkt-highlights { grid-template-columns: minmax(0, 1fr); gap: 18px; margin: 0 0 20px; }
+  .mkt-highlights h2 { padding-left: 0; font-size: 17px; }
+  .mkt-highlights li:nth-child(n + 3) { display: none; }
+  .mkt-pick { gap: 10px; height: 52px; padding: 0; }
+  .mkt-pick-icon { width: 36px; height: 36px; border-radius: 10px; }
+  .mkt-pick-icon :is(.skill-glyph-wrap, .skill-glyph) { width: 26px; height: 26px; }
+  .mkt-pick-text { flex-direction: column; gap: 0; }
+  .mkt-pick-text b { max-width: 100%; font-size: 15px; }
+}

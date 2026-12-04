@@ -14,6 +14,7 @@ import type { VisualAgentWorkspace } from '@/services/contracts/visualAgent';
 import { Plus, Pencil, Trash2, FileText, SquarePen, FolderOpen, ChevronDown, ChevronRight, FolderPlus, MoveRight, BookOpen, Calendar, Clock, Folder } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { useOneShotParam } from '@/hooks/useOneShotParam';
 import { useBreakpoint } from '@/hooks/useBreakpoint';
 import { cn } from '@/lib/cn';
 
@@ -362,6 +363,8 @@ export default function LiteraryAgentWorkspaceListPage() {
       navigate(`/literary-agent/${res.data.workspace.id}`);
     }
   };
+
+  useOneShotParam('new', () => void onCreate());
 
   const onCreateFolder = async () => {
     const name = await systemDialog.prompt({
@@ -756,7 +759,7 @@ export default function LiteraryAgentWorkspaceListPage() {
             <div data-tour-id="literary-empty" className="text-center">
               <FileText size={36} className="mx-auto mb-2" style={{ color: 'var(--text-muted)', opacity: 0.5 }} />
               <div className="text-[12px]" style={{ color: 'var(--text-muted)' }}>
-                暂无文章，右键可创建文件夹或文章。
+                还没有文章，点「新建」写第一篇。
               </div>
             </div>
           </GlassCard>

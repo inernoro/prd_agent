@@ -187,7 +187,8 @@ export default function DefectAgentPage() {
 
   // 显示待处理缺陷的通知（每次会话显示一次）
   useEffect(() => {
-    if (loading || notifiedRef.current) return;
+    // 正在填缺陷时不打断，条子会盖住标题和关闭按钮
+    if (loading || notifiedRef.current || showSubmitPanel || querySubmitAction) return;
     if (filter !== 'assigned') return;
 
     // 获取已通知的缺陷 ID（使用 sessionStorage，每次登录清空）
@@ -215,7 +216,7 @@ export default function DefectAgentPage() {
       pendingDefects.forEach((d) => notifiedIds.add(d.id));
       sessionStorage.setItem(NOTIFICATION_STORAGE_KEY, JSON.stringify([...notifiedIds]));
     }
-  }, [defects, loading, filter]);
+  }, [defects, loading, filter, showSubmitPanel, querySubmitAction]);
 
   const tabItems = useMemo(
     () => [

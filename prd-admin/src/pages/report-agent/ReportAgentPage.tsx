@@ -92,7 +92,7 @@ export default function ReportAgentPage() {
   }, []);
   useEffect(() => {
     // 通知的明确目标优先于用户的通用落地偏好，已有报告编辑器由 report query 恢复。
-    if (requestedTab === 'report' || requestedTab === 'team') {
+    if (requestedTab === 'report' || requestedTab === 'team' || requestedTab === 'dailyLog') {
       const previous = appliedTarget.current;
       if (!previous || previous.tab !== requestedTab || (notificationId && previous.key !== location.key)) {
         appliedTarget.current = { tab: requestedTab, key: location.key };

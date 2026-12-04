@@ -263,12 +263,6 @@
     "darkRgbaBg": 1,
     "lightFg": 0
   },
-  "/components/mobile/appStore.tsx": {
-    "whiteAlpha": 0,
-    "darkHex": 1,
-    "darkRgbaBg": 0,
-    "lightFg": 1
-  },
   "/components/mobile/MobileBottomSheet.tsx": {
     "whiteAlpha": 0,
     "darkHex": 0,
@@ -436,12 +430,6 @@
     "darkHex": 1,
     "darkRgbaBg": 0,
     "lightFg": 0
-  },
-  "/components/ui/MobileTabBar.tsx": {
-    "whiteAlpha": 0,
-    "darkHex": 0,
-    "darkRgbaBg": 1,
-    "lightFg": 8
   },
   "/components/ui/UpdateTimeline.tsx": {
     "whiteAlpha": 0,
