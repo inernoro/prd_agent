@@ -5287,7 +5287,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
         const readyMs = Date.parse(now);
         if (Number.isFinite(updateMs) && Number.isFinite(readyMs) && readyMs > updateMs) {
           last.totalElapsedMs = readyMs - updateMs;
-          try { this.save([...HINT_SELF_UPDATE_HISTORY, ...HINT_GLOBAL]); } catch { /* 失败不致命 */ }
+          try { this.save(); } catch { /* 失败不致命 */ }
         }
       }
     }

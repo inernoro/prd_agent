@@ -1,4 +1,3 @@
-import { isDeepStrictEqual } from 'node:util';
 import { notificationFunction } from './shared/notification-templates.js';
 import { NotificationReportRecorder, systemForProject } from './services/notification-report.js';
 import type { AlarmEvent } from './services/alarm-route.js';
@@ -2553,16 +2552,14 @@ await initAuthStore();
       const yaml = fs.readFileSync(file, 'utf-8');
       const cds = parseCdsCompose(yaml);
       if (!cds) continue;
-      let changed = false;
       for (const bp of cds.buildProfiles) {
         if (!bp.deployModes || Object.keys(bp.deployModes).length === 0) continue;
         const existing = stateService.getBuildProfile(bp.id);
-        if (existing && !isDeepStrictEqual(existing.deployModes, bp.deployModes)) {
+        if (existing) {
           stateService.updateBuildProfile(bp.id, { deployModes: bp.deployModes });
-          changed = true;
         }
       }
-      if (changed) stateService.save([{ kind: 'global' }]);
+      stateService.save();
       break; // Only process first matching compose file
     } catch { /* skip */ }
   }
@@ -4883,9 +4880,12 @@ janitorService.setRemoveFn(async id => {
     dockerEventMonitor.start();
     void systemLogMonitor.start();
     if (schedulerService.isEnabled()) {
-      const changedBranches = stateService.getAllBranches().filter(branch => branch.heatState === undefined && branch.status === 'running');
-      for (const branch of changedBranches) branch.heatState = 'hot';
-      if (changedBranches.length) stateService.save(changedBranches.map(branch => ({ kind: 'branches', id: branch.id })));
+      for (const b of stateService.getAllBranches()) {
+        if (b.heatState === undefined && b.status === 'running') {
+          b.heatState = 'hot';
+        }
+      }
+      stateService.save();
       schedulerService.start();
     }
     if (config.mode !== 'executor') {

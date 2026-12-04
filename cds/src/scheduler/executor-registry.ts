@@ -82,7 +82,7 @@ export class ExecutorRegistry {
     };
 
     this.stateService.setExecutor(node);
-    this.stateService.save([{ kind: 'global' }]);
+    this.stateService.save();
     return node;
   }
 
