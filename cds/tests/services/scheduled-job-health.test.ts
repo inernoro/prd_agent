@@ -83,7 +83,7 @@ describe('自动化任务健康与安全恢复', () => {
     expect(events.some(e => e.type === 'scheduled-job.unhealthy')).toBe(true);
     const projected = { ...state.getScheduledJob(row.id)!, health: service.health(state.getScheduledJob(row.id)!) };
     expect(groupKeyOf(projected as any, Date.now())).toBe('attention');
-    expect(buildOverview([projected as any], [manual] as any, Date.now()).stats.find(stat => stat.key === 'attention')?.value).toBe(1);
+    expect(buildOverview([projected as any], [manual] as any, Date.now()).state).toBe('failing');
   });
   it('手动成功和普通编辑都不能替停摆任务重新安排时钟', async () => {
     const row = job({ nextRunAt: null });
