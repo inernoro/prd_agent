@@ -1,4 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import type { IShellExecutor } from '../../src/types.js';
+import { ObservationExecutionError } from '../../src/services/isolated-shell-executor.js';
 import { MockShellExecutor } from '../../src/services/shell-executor.js';
 import {
   cleanupUnusedBranchNetworks,
@@ -7,6 +9,45 @@ import {
 } from '../../src/services/docker-network-reclaim.js';
 
 describe('docker network reclaim', () => {
+  it('rechecks an existing network without acquiring an operation slot or creating a network', async () => {
+    vi.useFakeTimers();
+    try {
+      const exec = vi.fn<IShellExecutor['exec']>()
+        .mockRejectedValueOnce(new ObservationExecutionError('capacity'))
+        .mockResolvedValue({ stdout: '[]', stderr: '', exitCode: 0 });
+      const result = ensureDockerNetworkWithReclaim({ exec }, 'cds-proj-prd-agent', {
+        inspectTimeoutMs: 700, deploymentCheck: true,
+      });
+      const completed = expect(result).resolves.toBeUndefined();
+      await vi.advanceTimersByTimeAsync(500);
+      await completed;
+      expect(exec.mock.calls).toEqual(Array.from({ length: 2 }, () => [
+        'docker network inspect cds-proj-prd-agent',
+        { timeout: 700, executionLane: 'observation', executionPurpose: 'deployment-check' },
+      ]));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('does not create a network when the Docker daemon did not confirm its absence', async () => {
+    const exec = vi.fn<IShellExecutor['exec']>()
+      .mockResolvedValue({ stdout: '', stderr: 'Cannot connect to the Docker daemon', exitCode: 1 });
+    await expect(ensureDockerNetworkWithReclaim({ exec }, 'cds-proj-prd-agent', { deploymentCheck: true }))
+      .rejects.toThrow('部署所需的网络状态暂未确认，请稍后重新部署。');
+    expect(exec).toHaveBeenCalledTimes(1);
+  });
+
+  it('creates a network when the deployment check confirms it is missing', async () => {
+    const exec = vi.fn<IShellExecutor['exec']>()
+      .mockResolvedValueOnce({ stdout: '[]', stderr: 'Error response from daemon: network cds-proj-prd-agent not found', exitCode: 1 })
+      .mockResolvedValueOnce({ stdout: 'network-id', stderr: '', exitCode: 0 });
+    await ensureDockerNetworkWithReclaim({ exec }, 'cds-proj-prd-agent', { deploymentCheck: true });
+    expect(exec).toHaveBeenNthCalledWith(1, 'docker network inspect cds-proj-prd-agent',
+      { executionLane: 'observation', executionPurpose: 'deployment-check' });
+    expect(exec).toHaveBeenNthCalledWith(2, 'docker network create cds-proj-prd-agent', undefined);
+  });
+
   it('detects Docker default address pool exhaustion', () => {
     expect(isDockerNetworkAddressPoolExhausted({
       stdout: '',
