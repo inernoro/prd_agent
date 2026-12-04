@@ -1,5 +1,4 @@
 using PrdAgent.Core.Security;
-using PrdAgent.Api.Services.MdToPpt;
 using System.Text;
 using System.Text.Json;
 using System.Runtime.CompilerServices;
@@ -283,91 +282,29 @@ public sealed class HostedSiteEditRunWorker : BackgroundService
 
             HostedSiteEditableEntry? editable = null;
             HostedSiteRevision? parent = null;
-            string? presentationHtml = null;
             if (run.Operation == DesignArtifactOperations.Edit)
             {
-                if (run.ArtifactType == DesignArtifactTypes.HtmlPpt && run.PptEditContext is { } frozenBase)
-                {
-                    var continuation = scope.ServiceProvider.GetRequiredService<IHtmlPptContinuationService>();
-                    var resolvedBase = await continuation.ValidateFrozenContextAsync(frozenBase, run.UserId, executionCts.Token);
-                    editable = await sites.GetEditableEntryHtmlAsync(frozenBase.BaseSiteId, run.UserId, executionCts.Token);
-                    if (editable.ContentVersion != frozenBase.BaseContentVersion
-                        || editable.Site.PublishedRevisionId != frozenBase.BasePublishedRevisionId)
-                        throw new InvalidOperationException("演示稿线上版本已变化，修改任务未发送模型请求");
-                    parent = await revisions.GetAsync(frozenBase.BaseSiteId, frozenBase.BaseRevisionId,
-                        run.UserId, executionCts.Token)
-                        ?? throw new InvalidOperationException("演示稿基稿不存在或无权访问");
-                    presentationHtml = resolvedBase.Html;
-                }
-                else if (run.ArtifactType == DesignArtifactTypes.HtmlPpt)
-                {
-                    var parentRunId = run.PresentationInput?.ParentRunId;
-                    if (string.IsNullOrWhiteSpace(parentRunId))
-                        throw new InvalidOperationException("演示稿修改任务缺少冻结来源版本");
-                    var presentationParent = await db.MdToPptRuns.Find(item => item.Id == parentRunId
-                            && item.UserId == run.UserId
-                            && item.Status == "done")
-                        .FirstOrDefaultAsync(CancellationToken.None)
-                        ?? throw new InvalidOperationException("演示稿来源版本不存在或无权访问");
-                    presentationHtml = presentationParent.Html;
-                    var parentDesign = await db.DesignArtifactRuns.Find(item => item.DeploymentSlug == DeploymentScope.Current
-                            && item.Id == parentRunId
-                            && item.UserId == run.UserId
-                            && item.ArtifactType == DesignArtifactTypes.HtmlPpt
-                            && item.Status == RunStatuses.Done)
-                        .FirstOrDefaultAsync(CancellationToken.None)
-                        ?? throw new InvalidOperationException("演示稿来源产物不存在或无权访问");
-                    if (string.IsNullOrWhiteSpace(run.TargetSiteId)
-                        || !string.Equals(run.TargetSiteId, parentDesign.ArtifactSiteId, StringComparison.Ordinal)
-                        || string.IsNullOrWhiteSpace(parentDesign.ArtifactRevisionId)
-                        || !string.Equals(parentDesign.ArtifactSiteId, parentDesign.ProducedArtifactSiteId, StringComparison.Ordinal)
-                        || !string.Equals(parentDesign.ArtifactRevisionId, parentDesign.ProducedArtifactRevisionId, StringComparison.Ordinal)
-                        || !string.Equals(
-                            run.PresentationInput?.ParentPackageHash,
-                            parentDesign.WorkspaceResultSha256,
-                            StringComparison.OrdinalIgnoreCase))
-                        throw new InvalidOperationException("演示稿来源产物与冻结版本不一致");
-
-                    editable = await sites.GetEditableEntryHtmlAsync(
-                        run.TargetSiteId,
-                        run.UserId,
-                        CancellationToken.None);
-                    parent = await revisions.GetAsync(
-                        run.TargetSiteId,
-                        parentDesign.ArtifactRevisionId,
-                        run.UserId,
-                        CancellationToken.None);
-                    if (parent == null
-                        || parent.Status != HostedSiteRevisionStatuses.Published
-                        || !string.Equals(parent.SourceRunId, parentRunId, StringComparison.Ordinal)
-                        || !string.Equals(editable.Site.PublishedRevisionId, parent.Id, StringComparison.Ordinal)
-                        || parent.PublishedContentVersion != editable.ContentVersion)
-                        throw new InvalidOperationException("演示稿来源站点已发生变化，请恢复当前版本后重试");
-                }
-                else
-                {
-                    if (string.IsNullOrWhiteSpace(run.TargetSiteId))
-                        throw new InvalidOperationException("页面修改任务缺少目标站点");
-                    editable = await sites.GetEditableEntryHtmlAsync(run.TargetSiteId, run.UserId, CancellationToken.None);
-                    if (!await RenewLeaseAsync(
-                            db,
-                            run.Id,
-                            leaseOwner,
-                            DateTime.UtcNow,
-                            LeaseDuration,
-                            CancellationToken.None))
-                        throw new DesignArtifactRunLeaseLostException(run.Id);
-                    parent = await revisions.EnsureCurrentSnapshotAsync(
-                        run.TargetSiteId,
-                        run.UserId,
-                        editable,
-                        executionCts.Token);
-                    executionCts.Token.ThrowIfCancellationRequested();
-                }
+                if (string.IsNullOrWhiteSpace(run.TargetSiteId))
+                    throw new InvalidOperationException("页面修改任务缺少目标站点");
+                editable = await sites.GetEditableEntryHtmlAsync(run.TargetSiteId, run.UserId, CancellationToken.None);
+                if (!await RenewLeaseAsync(
+                        db,
+                        run.Id,
+                        leaseOwner,
+                        DateTime.UtcNow,
+                        LeaseDuration,
+                        CancellationToken.None))
+                    throw new DesignArtifactRunLeaseLostException(run.Id);
+                parent = await revisions.EnsureCurrentSnapshotAsync(
+                    run.TargetSiteId,
+                    run.UserId,
+                    editable,
+                    executionCts.Token);
+                executionCts.Token.ThrowIfCancellationRequested();
             }
 
             var knowledgeChars = run.KnowledgeReferences.Sum(x => x.Content.Length);
-            var executorInputHtml = NormalizeExecutorInput(run, presentationHtml ?? editable?.Html);
+            var executorInputHtml = NormalizeExecutorInput(run, editable?.Html);
             if ((executorInputHtml?.Length ?? 0) + knowledgeChars > MaxModelInputChars)
                 throw new InvalidOperationException("页面与知识正文过长，首版最多支持约 24 万字符，请减少引用或精简内容");
 
@@ -526,8 +463,6 @@ public sealed class HostedSiteEditRunWorker : BackgroundService
             }
 
             var html = HardenExecutorOutput(output.ToString(), verifiedFiles);
-            var isOpenDesignPresentation = run.ArtifactType == DesignArtifactTypes.HtmlPpt
-                                           && run.Runtime == DesignArtifactRuntimes.OpenDesign;
             var browserQuality = ParseBrowserQualitySummary(
                 verifiedFiles,
                 requireHardPass: false);
@@ -552,14 +487,12 @@ public sealed class HostedSiteEditRunWorker : BackgroundService
             {
                 if (verifiedFiles == null)
                     throw new InvalidOperationException("OpenDesign 没有提交受信产物文件包，请重新生成");
-                if (run.Operation != DesignArtifactOperations.Edit
-                    || run.ArtifactType == DesignArtifactTypes.HtmlPpt)
+                if (run.Operation != DesignArtifactOperations.Edit)
                 {
                     verifiedFiles = PrepareWorkspaceFilesForHosting(
                         sites,
                         verifiedFiles,
                         html,
-                        trustedPresentation: isOpenDesignPresentation,
                         preserveVerifiedWebPackage: run.ArtifactType == DesignArtifactTypes.WebPage);
                     html = Encoding.UTF8.GetString(Convert.FromBase64String(
                         verifiedFiles.Single(file => file.Path == "index.html").ContentBase64));
@@ -569,47 +502,6 @@ public sealed class HostedSiteEditRunWorker : BackgroundService
                     verifiedFiles,
                     new DesignArtifactLifecycleLeaseAuthority(leaseOwner),
                     CancellationToken.None);
-            }
-
-            if (run.ArtifactType == DesignArtifactTypes.HtmlPpt)
-            {
-                var presentationArtifact = await PersistArtifactWithLeaseAsync(
-                    db,
-                    run,
-                    leaseOwner,
-                    html,
-                    parent,
-                    editable,
-                    sites,
-                    revisions,
-                    DateTime.UtcNow,
-                    LeaseDuration,
-                    executionCts.Token,
-                    verifiedFiles,
-                    _logger);
-                run.ArtifactSiteId = presentationArtifact.SiteId;
-                run.ArtifactRevisionId = presentationArtifact.RevisionId;
-                if (!await RecordProducedArtifactAsync(
-                        db,
-                        run.Id,
-                        leaseOwner,
-                        presentationArtifact.SiteId,
-                        presentationArtifact.RevisionId,
-                        CancellationToken.None))
-                {
-                    throw new DesignArtifactRunLeaseLostException(run.Id);
-                }
-                await CompletePresentationAsync(
-                    db,
-                    run,
-                    leaseOwner,
-                    publicLifecycle,
-                    projection,
-                    meta,
-                    html,
-                    presentationArtifact,
-                    CancellationToken.None);
-                return;
             }
 
             executionCts.Token.ThrowIfCancellationRequested();
@@ -804,141 +696,6 @@ public sealed class HostedSiteEditRunWorker : BackgroundService
                 editable == null ? string.Empty : HostedSiteRevisionRules.ExtractVisibleText(editable.Html),
             }.Where(value => !string.IsNullOrWhiteSpace(value)));
 
-    private async Task CompletePresentationAsync(
-        MongoDbContext db, DesignArtifactRun run, string leaseOwner,
-        IWebPageDesignArtifactLifecycleAdapter publicLifecycle, RunProjection projection, RunMeta meta,
-        string html, PersistedDesignArtifact artifact, CancellationToken ct)
-    {
-        var completedAt = await CompletePresentationRecordAsync(db, run,
-            new DesignArtifactLifecycleLeaseAuthority(leaseOwner), publicLifecycle, html, artifact, ct);
-        var htmlHash = ComputeHtmlHash(html);
-        meta.Status = RunStatuses.Done;
-        meta.EndedAt = completedAt;
-        await projection.WriteAsync(() => _events.SetRunAsync(
-            RunKinds.DesignArtifact,
-            meta,
-            RunTtl,
-            ct: CancellationToken.None));
-        await projection.WriteAsync(() => _events.AppendEventAsync(
-            RunKinds.DesignArtifact,
-            run.Id,
-            "done",
-            new
-            {
-                runId = run.Id,
-                siteId = artifact.SiteId,
-                siteUrl = artifact.SiteUrl,
-                revisionId = artifact.RevisionId,
-                total = run.PresentationInput?.TargetPages ?? 0,
-                degraded = 0,
-                htmlHash,
-            },
-            RunTtl,
-            CancellationToken.None));
-    }
-
-    internal static async Task<DateTime> CompletePresentationRecordAsync(
-        MongoDbContext db, DesignArtifactRun run, DesignArtifactLifecycleLeaseAuthority lease,
-        IWebPageDesignArtifactLifecycleAdapter publicLifecycle, string html,
-        PersistedDesignArtifact artifact, CancellationToken ct)
-    {
-        var current = await db.DesignArtifactRuns.Find(item => item.Id == run.Id
-                && item.DeploymentSlug == DeploymentScope.Current && item.UserId == run.UserId
-                && item.ArtifactType == DesignArtifactTypes.HtmlPpt && item.Runtime == DesignArtifactRuntimes.OpenDesign)
-            .SingleOrDefaultAsync(ct) ?? throw new InvalidOperationException("演示稿公共任务不存在");
-        if (current.ProducedArtifactSiteId != artifact.SiteId || current.ProducedArtifactRevisionId != artifact.RevisionId)
-            throw new InvalidOperationException("演示稿完整产物身份尚未保存");
-        var revision = await db.HostedSiteRevisions.Find(item => item.Id == artifact.RevisionId
-                && item.SiteId == artifact.SiteId && item.CreatedByUserId == run.UserId
-                && item.SourceRunId == run.Id && item.Runtime == DesignArtifactRuntimes.OpenDesign)
-            .SingleOrDefaultAsync(ct) ?? throw new InvalidOperationException("演示稿完整版本尚未保存");
-        WebPageDesignArtifactLifecycleAdapter.ValidateSavedPresentation(current, revision);
-        if (!string.Equals(revision.Html, html, StringComparison.Ordinal))
-            throw new InvalidOperationException("演示稿完成正文与已保存文件包不一致");
-        var completedAt = DateTime.UtcNow;
-        var htmlHash = ComputeHtmlHash(html);
-        var update = Builders<MdToPptRun>.Update
-            .Set(item => item.Status, "done")
-            .Set(item => item.Runtime, DesignArtifactRuntimes.OpenDesign)
-            .Set(item => item.Provider, DesignArtifactRuntimes.OpenDesign)
-            .Set(item => item.Html, html)
-            .Set(item => item.HtmlHash, htmlHash)
-            .Set(item => item.Model, run.ResolvedModel)
-            .Set(item => item.Platform, run.ResolvedPlatform)
-            .Set(item => item.ResolvedModels,
-                string.IsNullOrWhiteSpace(run.ResolvedModel) ? new List<string>() : new List<string> { run.ResolvedModel })
-            .Set(item => item.ResolvedPlatforms,
-                string.IsNullOrWhiteSpace(run.ResolvedPlatform) ? new List<string>() : new List<string> { run.ResolvedPlatform })
-            .Set(item => item.Total, run.PresentationInput?.TargetPages ?? 0)
-            .Set(item => item.Degraded, 0)
-            .Set(item => item.PublishedSiteId, artifact.SiteId)
-            .Set(item => item.PublishedVersionId, artifact.RevisionId)
-            .Set(item => item.Error, null)
-            .Set(item => item.ErrorCode, null)
-            .Set(item => item.ArtifactContractSynchronizedAt, completedAt)
-            .Set(item => item.UpdatedAt, completedAt);
-        run.ArtifactSiteId = artifact.SiteId;
-        run.ArtifactRevisionId = artifact.RevisionId;
-
-        try
-        {
-            await publicLifecycle.CompleteAsync(
-                run.Id,
-                lease,
-                ct);
-            if (artifact.RevisionStatus == HostedSiteRevisionStatuses.Published)
-            {
-                await publicLifecycle.BindPublishedAsync(
-                    run.Id,
-                    artifact.SiteId,
-                    artifact.RevisionId,
-                    ct);
-                if (run.Operation != DesignArtifactOperations.Edit)
-                {
-                    var baseline = await db.HostedSiteRevisions
-                        .Find(item => item.Id == artifact.RevisionId
-                                      && item.SiteId == artifact.SiteId
-                                      && item.CreatedByUserId == run.UserId
-                                      && item.SourceRunId == run.Id
-                                      && item.Status == HostedSiteRevisionStatuses.Published)
-                        .Project(item => item.PublishedContentVersion)
-                        .SingleOrDefaultAsync(ct);
-                    if (baseline == default)
-                        throw new InvalidOperationException("演示稿初始版本与生成任务不一致，请稍后重试");
-
-                    var pointerWrite = await db.HostedSites.UpdateOneAsync(
-                        item => item.Id == artifact.SiteId
-                                && item.OwnerUserId == run.UserId
-                                && item.SourceRef == run.Id
-                                && item.ContentVersion == baseline
-                                && (item.PublishedRevisionId == null
-                                    || item.PublishedRevisionId == artifact.RevisionId),
-                        Builders<HostedSite>.Update.Set(item => item.PublishedRevisionId, artifact.RevisionId),
-                        cancellationToken: ct);
-                    if (pointerWrite.MatchedCount != 1)
-                        throw new InvalidOperationException("演示稿初始版本指针已变化，请稍后重试");
-                }
-            }
-        }
-        catch
-        {
-            // 完整产物已保存；兼容记录保持非终态，恢复器按同一 manifest 收口，不重新付费。
-            throw new DesignArtifactRunLeaseLostException(run.Id);
-        }
-
-        var compatibilityWrite = await db.MdToPptRuns.UpdateOneAsync(
-            item => item.Id == run.Id && item.UserId == run.UserId && (item.Status == "running" || item.Status == "done"),
-            update,
-            cancellationToken: ct);
-        if (compatibilityWrite.MatchedCount != 1)
-            throw new InvalidOperationException("演示稿兼容记录未能进入完成态，请稍后重试");
-        return completedAt;
-    }
-
-    internal static string ComputeHtmlHash(string html) =>
-        Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(html)))
-            .ToLowerInvariant();
-
     /// <summary>
     /// 知识与上传文件可能本身就是 HTML（日报、导出的网页）：「主干落地 &lt;b&gt;31&lt;/b&gt; 次」里数字和量词
     /// 被标签隔开，拿原文比对，页面上的「31 次」就成了「来源里没有的数字」而被拒收。
@@ -1013,7 +770,7 @@ public sealed class HostedSiteEditRunWorker : BackgroundService
         string phaseCode)
     {
         // 同一已存结果恢复保存时保留已确认进度，不把读取/保存提示倒退成新一轮执行。
-        if (run.ArtifactType == DesignArtifactTypes.HtmlPpt || !string.IsNullOrWhiteSpace(run.WorkspaceResultAssetKey))
+        if (!string.IsNullOrWhiteSpace(run.WorkspaceResultAssetKey))
             progress = Math.Max(run.Progress, progress);
         var now = DateTime.UtcNow;
         run.Progress = progress;
@@ -1131,18 +888,6 @@ public sealed class HostedSiteEditRunWorker : BackgroundService
         }
         if (cancelled == null) return;
 
-        if (cancelled.ArtifactType == DesignArtifactTypes.HtmlPpt)
-        {
-            await db.MdToPptRuns.UpdateOneAsync(
-                item => item.Id == cancelled.Id && item.UserId == cancelled.UserId && item.Status == "running",
-                Builders<MdToPptRun>.Update
-                    .Set(item => item.Status, "error")
-                    .Set(item => item.Error, message)
-                    .Set(item => item.ErrorCode, "design_artifact_cancelled")
-                    .Set(item => item.UpdatedAt, DateTime.UtcNow),
-                cancellationToken: CancellationToken.None);
-        }
-
         var projection = new RunProjection(_logger, runId);
         var meta = new RunMeta
         {
@@ -1224,20 +969,6 @@ public sealed class HostedSiteEditRunWorker : BackgroundService
             update,
             cancellationToken: CancellationToken.None);
         if (write.ModifiedCount == 0) return;
-
-        if (current!.ArtifactType == DesignArtifactTypes.HtmlPpt)
-        {
-            await db.MdToPptRuns.UpdateOneAsync(
-                item => item.Id == current.Id && item.UserId == current.UserId && item.Status == "running",
-                Builders<MdToPptRun>.Update
-                    .Set(item => item.Status, "error")
-                    .Set(item => item.Error, message)
-                    .Set(item => item.ErrorCode, errorCode)
-                    .Set(item => item.Model, current.ResolvedModel)
-                    .Set(item => item.Platform, current.ResolvedPlatform)
-                    .Set(item => item.UpdatedAt, DateTime.UtcNow),
-                cancellationToken: CancellationToken.None);
-        }
 
         var projection = new RunProjection(_logger, runId);
         var meta = new RunMeta
@@ -1484,53 +1215,32 @@ public sealed class HostedSiteEditRunWorker : BackgroundService
             if (string.IsNullOrWhiteSpace(run.TargetSiteId) || parent == null || editable == null)
                 throw new InvalidOperationException("页面修改任务缺少待保存的版本上下文");
             HostedSiteRevision? draft = null;
-            var createdDraft = false;
             try
             {
-                if (run.ArtifactType == DesignArtifactTypes.HtmlPpt && hostedFiles != null)
-                {
-                    var existing = await db.HostedSiteRevisions.Find(item => item.SiteId == run.TargetSiteId
-                            && item.CreatedByUserId == run.UserId && item.SourceRunId == run.Id)
-                        .Limit(2).ToListAsync(ct);
-                    if (existing.Count > 1) throw new InvalidOperationException("演示稿恢复版本身份不唯一");
-                    draft = existing.SingleOrDefault();
-                    if (draft != null && (draft.Status != HostedSiteRevisionStatuses.Draft
-                        || draft.Runtime != run.Runtime || draft.ParentRevisionId != parent.Id
-                        || draft.BasedOnContentVersion != editable.ContentVersion || draft.Html != html
-                        || HostedSitePreviewAccessService.ComputePackageFingerprint(draft.VerifiedFiles)
-                            != HostedSitePreviewAccessService.ComputePackageFingerprint(hostedFiles.Select(file =>
-                                new HostedSiteRevisionFile { Path = file.Path, Content = file.Content,
-                                    Sha256 = file.Sha256, MimeType = file.MimeType }).ToArray())))
-                        throw new InvalidOperationException("演示稿恢复版本与完整产物或基稿不一致");
-                }
-                if (draft == null)
-                {
-                    createdDraft = true;
-                    draft = verifiedFiles == null
-                        ? await revisions.CreateDraftAsync(
-                            run.TargetSiteId,
-                            run.UserId,
-                            html,
-                            run.Instruction,
-                            run.Runtime,
-                            run.Id,
-                            parent.Id,
-                            run.KnowledgeReferences.Select(x => x.EntryId).ToList(),
-                            editable.ContentVersion,
-                            ct)
-                        : await revisions.CreateVerifiedDraftAsync(
-                            run.TargetSiteId,
-                            run.UserId,
-                            html,
-                            hostedFiles!,
-                            run.Instruction,
-                            run.Runtime,
-                            run.Id,
-                            parent.Id,
-                            run.KnowledgeReferences.Select(x => x.EntryId).ToList(),
-                            editable.ContentVersion,
-                            ct);
-                }
+                draft = verifiedFiles == null
+                    ? await revisions.CreateDraftAsync(
+                        run.TargetSiteId,
+                        run.UserId,
+                        html,
+                        run.Instruction,
+                        run.Runtime,
+                        run.Id,
+                        parent.Id,
+                        run.KnowledgeReferences.Select(x => x.EntryId).ToList(),
+                        editable.ContentVersion,
+                        ct)
+                    : await revisions.CreateVerifiedDraftAsync(
+                        run.TargetSiteId,
+                        run.UserId,
+                        html,
+                        hostedFiles!,
+                        run.Instruction,
+                        run.Runtime,
+                        run.Id,
+                        parent.Id,
+                        run.KnowledgeReferences.Select(x => x.EntryId).ToList(),
+                        editable.ContentVersion,
+                        ct);
                 if (!await RenewLeaseAsync(
                         db,
                         run.Id,
@@ -1545,7 +1255,7 @@ public sealed class HostedSiteEditRunWorker : BackgroundService
             {
                 try
                 {
-                    if (createdDraft) await revisions.CompensateUnpublishedDraftAsync(
+                    await revisions.CompensateUnpublishedDraftAsync(
                         run.TargetSiteId,
                         run.Id,
                         run.UserId,
@@ -1728,17 +1438,14 @@ public sealed class HostedSiteEditRunWorker : BackgroundService
         IHostedSiteService sites,
         IReadOnlyList<DesignWorkspaceFile> files,
         string hardenedHtml,
-        bool trustedPresentation = false,
         bool preserveVerifiedWebPackage = false)
     {
         var verified = BuildVerifiedHostedSiteFiles(files, hardenedHtml).ToArray();
         // 普通网页已由执行器完成安全物化并通过 Broker 验真，和修改草稿一样保留整包字节。
-        // 再套旧上传 HTML 的改写会使 index 与包内 manifest 失配；PPT 原有桥接合同仍单独保留。
+        // 再套旧上传 HTML 的改写会使 index 与包内 manifest 失配。
         if (preserveVerifiedWebPackage) return verified;
         var entryIndex = Array.FindIndex(verified, file => file.Path == "index.html");
-        var prepared = trustedPresentation
-            ? sites.PrepareTrustedPresentationHtmlForHosting(verified[entryIndex].Content, "index.html")
-            : sites.PrepareHtmlForHosting(verified[entryIndex].Content, "index.html");
+        var prepared = sites.PrepareHtmlForHosting(verified[entryIndex].Content, "index.html");
         verified[entryIndex] = new HostedSiteVerifiedFile(
             "index.html",
             prepared,
@@ -1751,10 +1458,9 @@ public sealed class HostedSiteEditRunWorker : BackgroundService
         IHostedSiteService sites,
         IReadOnlyList<DesignWorkspaceFile> files,
         string hardenedHtml,
-        bool trustedPresentation = false,
         bool preserveVerifiedWebPackage = false)
     {
-        var prepared = PrepareVerifiedHostedSiteFiles(sites, files, hardenedHtml, trustedPresentation, preserveVerifiedWebPackage)
+        var prepared = PrepareVerifiedHostedSiteFiles(sites, files, hardenedHtml, preserveVerifiedWebPackage)
             .Select(file => new DesignWorkspaceFile(
                 file.Path,
                 Convert.ToBase64String(file.Content),
@@ -1762,7 +1468,7 @@ public sealed class HostedSiteEditRunWorker : BackgroundService
                 file.Content.LongLength,
                 file.MimeType))
             .ToArray();
-        return trustedPresentation ? DesignArtifactWorkspaceContract.RebuildPublicManifest(prepared) : prepared;
+        return prepared;
     }
 
     internal static string HardenExecutorOutput(

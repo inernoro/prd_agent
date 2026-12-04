@@ -19,7 +19,6 @@ using MongoDB.Driver;
 using Moq;
 using PrdAgent.Api.Controllers.Api;
 using PrdAgent.Api.Services;
-using PrdAgent.Api.Services.MdToPpt;
 using PrdAgent.Core.Interfaces;
 using PrdAgent.Core.Models;
 using PrdAgent.Infrastructure.Database;
@@ -389,11 +388,7 @@ public class GatewayKeyGateContractTests
         try
         {
             await SeedPptCallerGovernanceAsync(data);
-            var (scope, grant) = await IssueTrustedManualGrantAsync(
-                connectionString,
-                databaseName,
-                data,
-                fixture);
+            var (scope, grant) = await SeedPptManualGrantAsync(data, fixture);
             var counter = new GatewayRuntimeGrantCallCounter(data);
             await using var app = BuildHostWithGateway(
                 NativeResponsesGateway(
@@ -459,7 +454,7 @@ public class GatewayKeyGateContractTests
                 {
                     Id = "tenant-test", MonthlyBudgetUsd = 100m, BudgetReservationUsd = 1m,
                 });
-            var (scope, grant) = await IssueTrustedManualGrantAsync(connectionString, databaseName, data, fixture);
+            var (scope, grant) = await SeedPptManualGrantAsync(data, fixture);
             if (chatStream)
             {
                 grant.RunId = scope.RootOutlineRunId;
@@ -1120,244 +1115,22 @@ public class GatewayKeyGateContractTests
         return (scope, grant);
     }
 
-    private static PptCompletionFixture BuildPptCompletionFixture()
-    {
-        var sourcePlanPath = Environment.GetEnvironmentVariable("PPT_COMPLETION_SOURCE_PLAN_PATH");
-        string sourcePlanJson;
-        if (!string.IsNullOrWhiteSpace(sourcePlanPath))
-        {
-            sourcePlanJson = File.ReadAllText(sourcePlanPath);
-            Sha256(System.Text.Encoding.UTF8.GetBytes(sourcePlanJson)).ShouldBe(
-                "f811184612a2379787782f123531347bb4cd7db90600217d5f81f363fa3f3cb2");
-        }
-        else
-        {
-            var fallback = MdToPptSourcePlan.Create(
-                "# Trusted source\n\nThe release condition must remain visible.",
-                Array.Empty<DesignKnowledgeSnapshot>());
-            sourcePlanJson = fallback.SerializeBound(fallback.Bind(new[]
-            {
-                new MdToPptOutlinePageDto
-                {
-                    Title = "Trusted source",
-                    SourceBlockIds = fallback.Blocks.Select(block => block.Id).ToList(),
-                },
-            }, 1));
-        }
-
-        var catalog = MdToPptSourcePlan.RestoreCatalog(sourcePlanJson);
-        var pages = MdToPptSourcePlan.RestoreBound(sourcePlanJson);
-        if (!string.IsNullOrWhiteSpace(sourcePlanPath))
-        {
-            catalog.Blocks.Count.ShouldBe(210);
-            pages.Count.ShouldBe(34);
-            catalog.Fingerprint.ShouldBe("93fea52f8a30d753cf1d49e80732d8fd4bb788b53a138320e2b9e5d80de30646");
-        }
-        var parentHtml = "<!doctype html><html><body><h1>Trusted parent artifact</h1>"
-                         + string.Join(string.Empty, pages.Select((page, index) =>
-                             $"<section data-slide-index=\"{index + 1}\"><h2>{System.Net.WebUtility.HtmlEncode(page.DisplayTitle)}</h2>"
-                             + string.Join(string.Empty, page.Blocks.Select(block =>
-                                 $"<div data-mdppt-source=\"{block.Id}\">{block.Html}</div>"))
-                             + "</section>"))
-                         + "</body></html>";
-        var parentHtmlHash = Sha256(System.Text.Encoding.UTF8.GetBytes(parentHtml));
-        var packageBytes = BuildTrustedResultPackage("trusted-parent-run", "trusted-base", parentHtml);
-        var parsed = DesignArtifactWorkspaceContract.ParseAndValidateResult(
-            packageBytes,
-            "trusted-parent-run",
-            "trusted-base",
-            DesignArtifactWorkspaceBroker.MaxOutputBytes);
-        parsed.IndexHtml.ShouldBe(parentHtml);
-        var parentPackageHash = Sha256(packageBytes);
-        parentPackageHash.ShouldNotBe(parentHtmlHash);
-        return new PptCompletionFixture(
-            catalog.Fingerprint,
-            sourcePlanJson,
-            MdToPptSourcePlan.Hash(sourcePlanJson),
-            parentHtml,
-            parentHtmlHash,
-            parentPackageHash);
-    }
+    private static PptCompletionFixture BuildPptCompletionFixture() => new(
+        new string('1', 64), "{}", new string('2', 64),
+        "<!doctype html><html><body><h1>Trusted parent artifact</h1></body></html>",
+        new string('3', 64), new string('4', 64));
 
     private static async Task<(GatewayRuntimeBudgetScopeRecord Scope, GatewayRuntimeGrantRecord Grant)>
-        IssueTrustedManualGrantAsync(
-            string connectionString,
-            string databaseName,
-            LlmGatewayDataContext gateway,
-            PptCompletionFixture fixture)
+        SeedPptManualGrantAsync(LlmGatewayDataContext data, PptCompletionFixture fixture)
     {
-        var map = new MongoDbContext(connectionString, databaseName);
-        var now = DateTime.UtcNow;
-        var rootId = $"outline-http-{Guid.NewGuid():N}";
-        var parentId = $"generation-http-{Guid.NewGuid():N}";
-        var manualId = $"manual-http-{Guid.NewGuid():N}";
-        var completionId = $"pptc-http-{Guid.NewGuid():N}";
-        var scopeId = $"scope-http-{Guid.NewGuid():N}";
-        var candidateCommit = DesignArtifactGatewayGrantService.ActualRuntimeCommit();
-        candidateCommit.ShouldNotBeNullOrWhiteSpace();
-
-        var generation = new GatewayPptCompletionStageBudgetRecord
-        {
-            MaxPhysicalCalls = 4,
-            UsedPhysicalCalls = 4,
-            MaxBodyUtf8Bytes = 300_000,
-            MaxOutputTokens = 8192,
-        };
-        var manual = new GatewayPptCompletionStageBudgetRecord
-        {
-            MaxPhysicalCalls = 1,
-            MaxBodyUtf8Bytes = 300_000,
-            MaxOutputTokens = 8192,
-        };
-        var scope = new GatewayRuntimeBudgetScopeRecord
-        {
-            Id = scopeId,
-            TenantId = "tenant-test",
-            RootOutlineRunId = rootId,
-            UserId = "trusted-user",
-            SourcePlanHash = fixture.StableSourceHash,
-            ImmutableCarryUsd = 34.493745m,
-            AuthorizedLimitUsd = 50m,
-            SpentUsd = 34.493745m,
-            InputUsdPerMillion = 4m,
-            OutputUsdPerMillion = 20m,
-            LongContextThresholdTokens = 272_000,
-            LongContextInputUsdPerMillion = 8m,
-            LongContextOutputUsdPerMillion = 30m,
-            InputByteTokenMultiplier = 1,
-            MaxOutputTokens = 8192,
-            ExpectedLogicalModelPublicId = "default-chat-curated",
-            ExpectedProvider = "native-platform",
-            ExpectedModel = "gpt-5.6-sol",
-            Status = "active",
-            ActivatedByUserId = "trusted-user",
-            ExpiresAt = now.AddMinutes(30),
-        };
-        generation.PerCallUpperUsd = GatewayPptCompletionBudgetMath.PerCallUpper(
-            scope, generation.MaxBodyUtf8Bytes, generation.MaxOutputTokens);
-        manual.PerCallUpperUsd = GatewayPptCompletionBudgetMath.PerCallUpper(
-            scope, manual.MaxBodyUtf8Bytes, manual.MaxOutputTokens);
-        manual.PerCallUpperUsd.ShouldBe(2.678528m);
-        scope.PptCompletion = new GatewayPptCompletionBudgetRecord
-        {
-            Id = completionId,
-            ContractHash = new string('a', 64),
-            CandidateCommit = candidateCommit!,
-            RootOutlineRunId = rootId,
-            StableSourceHash = fixture.StableSourceHash,
-            GenerationRunId = parentId,
-            Status = GatewayPptCompletionStatuses.GenerationActive,
-            FutureHeldUsd = manual.PerCallUpperUsd,
-            GenerationAndRepairs = generation,
-            ManualSave = manual,
-            ExpiresAt = now.AddMinutes(30),
-        };
-        await gateway.Database.GetCollection<GatewayRuntimeBudgetScopeRecord>("llmgw_runtime_budget_scopes")
-            .InsertOneAsync(scope);
-
-        await map.MdToPptRuns.InsertManyAsync(new[]
-        {
-            new MdToPptRun
-            {
-                Id = rootId,
-                UserId = scope.UserId,
-                Op = "outline",
-                Status = "done",
-                SourcePlanVersion = MdToPptSourcePlan.Version,
-                SourcePlanJson = fixture.SourcePlanJson,
-                SourcePlanHash = fixture.SourcePlanHash,
-            },
-            new MdToPptRun
-            {
-                Id = parentId,
-                UserId = scope.UserId,
-                Op = "convert",
-                Status = "done",
-                ParentOutlineRunId = rootId,
-                HtmlHash = fixture.ParentHtmlHash,
-                SourcePlanVersion = MdToPptSourcePlan.Version,
-                SourcePlanJson = fixture.SourcePlanJson,
-                SourcePlanHash = fixture.SourcePlanHash,
-            },
-            new MdToPptRun
-            {
-                Id = manualId,
-                UserId = scope.UserId,
-                Op = "manual-edit",
-                Status = "running",
-                ParentRunId = parentId,
-                ParentOutlineRunId = rootId,
-                ParentHtmlHash = fixture.ParentHtmlHash,
-                SourcePlanVersion = MdToPptSourcePlan.Version,
-                SourcePlanJson = fixture.SourcePlanJson,
-                SourcePlanHash = fixture.SourcePlanHash,
-            },
-        });
-        await map.DesignArtifactRuns.InsertManyAsync(new[]
-        {
-            new DesignArtifactRun
-            {
-                Id = parentId,
-                DeploymentSlug = DeploymentScope.Current,
-                UserId = scope.UserId,
-                Status = RunStatuses.Done,
-                ArtifactType = DesignArtifactTypes.HtmlPpt,
-                Operation = DesignArtifactOperations.Generate,
-                Runtime = DesignArtifactRuntimes.OpenDesign,
-                WorkspaceResultSha256 = fixture.ParentPackageHash,
-                PresentationInput = new DesignArtifactPresentationInput
-                {
-                    SourcePlanJson = fixture.SourcePlanJson,
-                    SourcePlanHash = fixture.SourcePlanHash,
-                },
-            },
-            new DesignArtifactRun
-            {
-                Id = manualId,
-                DeploymentSlug = DeploymentScope.Current,
-                UserId = scope.UserId,
-                Status = RunStatuses.Running,
-                ArtifactType = DesignArtifactTypes.HtmlPpt,
-                Operation = DesignArtifactOperations.Edit,
-                Runtime = DesignArtifactRuntimes.OpenDesign,
-                LlmRequestPolicy = new DesignArtifactLlmRequestPolicy { Model = "default-chat-curated" },
-                PresentationInput = new DesignArtifactPresentationInput
-                {
-                    ParentRunId = parentId,
-                    ParentPackageHash = fixture.ParentPackageHash,
-                    SourcePlanJson = fixture.SourcePlanJson,
-                    SourcePlanHash = fixture.SourcePlanHash,
-                    ManualEditHtml = fixture.ParentHtml,
-                    ManualEditHtmlHash = fixture.ParentHtmlHash,
-                },
-            },
-        });
-
-        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
-        {
-            ["LlmGateway:ServeBaseUrl"] = "http://gateway",
-            ["LlmGateway:InternalTenantId"] = scope.TenantId,
-        }).Build();
-        var environment = new Mock<IHostEnvironment>();
-        environment.SetupGet(item => item.EnvironmentName).Returns("Production");
-        var service = new DesignArtifactGatewayGrantService(gateway, map, configuration, environment.Object,
-            new PrdAgent.Infrastructure.Security.TaskExecutionAuthorizer(gateway, configuration));
-        var manualRun = await map.DesignArtifactRuns.Find(item => item.Id == manualId).SingleAsync();
-        using var execution = PrdAgent.Core.Security.TaskExecutionContext.Enter(
-            await PlatformExecutionFixture.AdmitDesignRunAsync(gateway, configuration, manualRun));
-        var issued = await service.IssueAsync(
-            manualRun,
-            now.AddMinutes(20),
-            CancellationToken.None);
-        var grant = await gateway.Database.GetCollection<GatewayRuntimeGrantRecord>("llmgw_runtime_grants")
-            .Find(item => item.Id == issued.Id)
-            .SingleAsync();
-        grant.BudgetScopeId.ShouldBe(scope.Id);
-        grant.PptCompletionId.ShouldBe(completionId);
-        grant.PptCompletionPhase.ShouldBe(GatewayPptCompletionPhases.ManualSave);
-        grant.MaxCalls.ShouldBe(1);
-        return (await gateway.Database.GetCollection<GatewayRuntimeBudgetScopeRecord>("llmgw_runtime_budget_scopes")
-            .Find(item => item.Id == scope.Id).SingleAsync(), grant);
+        var (scope, grant) = PptCompletionHttpRecords(fixture);
+        // 真实上界由请求体与输出上限推出，固定写 1 美元会把合法请求也判成超额。
+        var manual = scope.PptCompletion!.ManualSave;
+        manual.PerCallUpperUsd = GatewayPptCompletionBudgetMath.PerCallUpper(scope, manual.MaxBodyUtf8Bytes, manual.MaxOutputTokens);
+        scope.PptCompletion.FutureHeldUsd = manual.PerCallUpperUsd;
+        await data.Database.GetCollection<GatewayRuntimeBudgetScopeRecord>("llmgw_runtime_budget_scopes").InsertOneAsync(scope);
+        await data.Database.GetCollection<GatewayRuntimeGrantRecord>("llmgw_runtime_grants").InsertOneAsync(grant);
+        return (scope, grant);
     }
 
     private static byte[] BuildTrustedResultPackage(string runId, string baseRevision, string html)
