@@ -546,7 +546,7 @@ function PoolDroppable({ children, acceptDrop }: { children: ReactNode; acceptDr
       className="rounded-[12px] p-3 min-h-[90px] flex-1 overflow-y-auto"
       style={{
         background: highlight ? 'hsl(var(--primary) / 0.08)' : 'var(--nested-block-bg)',
-        border: `1px ${highlight ? 'dashed hsl(var(--primary) / 0.5)' : 'solid var(--nested-block-border)'}`,
+        border: `1px ${highlight ? 'dashed hsl(var(--primary) / 0.5)' : 'solid transparent'}`,
       }}
     >
       {children}

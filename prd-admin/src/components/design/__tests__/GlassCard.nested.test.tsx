@@ -10,7 +10,7 @@ import { GlassCard } from '../GlassCard';
  * 「圈圈套圈圈」（用户 2026-12-03）：卡片里再放卡片，两圈同心描边加两层投影。
  * 只在共用组件里收一次，几百处嵌套才会一起变；哪天有人把描边加回来，这里会红。
  */
-describe('嵌套的 GlassCard 只留一块浅底', () => {
+describe('GlassCard 只有能独立拿走的那张才有边', () => {
   let host: HTMLDivElement;
   let root: Root;
   beforeEach(() => {
@@ -19,14 +19,24 @@ describe('嵌套的 GlassCard 只留一块浅底', () => {
   });
   afterEach(() => { act(() => root.unmount()); host.remove(); });
 
-  it('外层有边，里层没有边也没有投影', () => {
+  const styleOf = (selector: string) => host.querySelector<HTMLElement>(selector)!.style;
+
+  it('页面里的一段内容没有底、没有边、没有左右留白，里面的小块只留浅底', () => {
     act(() => root.render(<GlassCard className="outer"><GlassCard className="inner" variant="subtle">内容</GlassCard></GlassCard>));
-    const outer = host.querySelector<HTMLElement>('.outer')!;
-    const inner = host.querySelector<HTMLElement>('.inner')!;
-    expect(outer.getAttribute('style')).toContain('var(--glass-border');
-    expect(inner.style.border).toContain('transparent');
-    expect(inner.style.boxShadow).toBe('none');
-    expect(inner.style.background).toBe('var(--nested-block-bg)');
+    expect(styleOf('.outer').background).toBe('');
+    expect(styleOf('.outer').border).toContain('transparent');
+    expect(host.querySelector('.outer')!.className).not.toMatch(/(^| )p-/);
+    expect(styleOf('.inner').border).toContain('transparent');
+    expect(styleOf('.inner').boxShadow).toBe('none');
+    expect(styleOf('.inner').background).toBe('var(--nested-block-bg)');
+  });
+
+  it('能点的卡和浮在别的内容上面的弹窗仍然有实底和边', () => {
+    act(() => root.render(<><GlassCard className="click" onClick={() => {}}>卡</GlassCard><GlassCard className="float" floating>弹窗</GlassCard></>));
+    for (const selector of ['.click', '.float']) {
+      expect(host.querySelector(selector)!.getAttribute('style')).toContain('var(--glass-border');
+      expect(host.querySelector(selector)!.getAttribute('style')).toContain('var(--glass-bg-start');
+    }
   });
 
   it('调用方自己传的边框仍然生效：报错、选中这类边框是信息，不是装饰', () => {

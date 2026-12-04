@@ -521,6 +521,7 @@ export function GlobalDefectSubmitDialog() {
       onClick={closeIfIdle}
     >
       <GlassCard
+        floating
         variant="default"
         className="w-full max-w-[760px] flex flex-col"
         style={{ height: 'min(820px, calc(100dvh - 24px))', maxHeight: 'calc(100dvh - 24px)' }}

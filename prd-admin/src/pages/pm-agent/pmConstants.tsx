@@ -14,8 +14,6 @@ import type {
   PmRiskStatus,
 } from '@/services/contracts/pmAgent';
 
-// ── 项目管理智能体强调色（左导航高亮 / 卡片辉光走 .pa-accent-blue）──
-export const PM_ACCENT = '#3B82F6';
 
 // ── 项目类型注册表（S / I / O）──
 export const PROJECT_TYPE_REGISTRY: Record<PmProjectType, { label: string; short: string; color: string; desc: string }> = {

@@ -1,27 +1,18 @@
 import { Button } from '@/components/design/Button';
+import { SegmentPills } from '@/components/design/SegmentPills';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { RefObject } from 'react';
 import { Link } from 'react-router-dom';
-import type { LucideIcon } from 'lucide-react';
-import { AnimatePresence, motion } from 'motion/react';
-import {
-  Sparkles, Calendar, Tag, RefreshCw, Filter, X, FileText,
-  Wrench, Zap, Gauge, Shuffle, Shield, Package, FlaskConical, Cog,
-  Github, GitCommit, GitPullRequest, ExternalLink, Brain, Wand2, Radio, UserCheck, Flame,
-  Bug, FileCheck2, Eye,
-} from 'lucide-react';
+import { Sparkles, RefreshCw, X, FileText, Github, GitCommit, Brain, Wand2, Radio, UserCheck, Bug, FileCheck2, Eye } from 'lucide-react';
 import { useChangelogStore } from '@/stores/changelogStore';
 import { MapSectionLoader, MapSpinner } from '@/components/ui/VideoLoader';
 import { SseTypingBlock } from '@/components/sse/SseTypingBlock';
-import { glassPanel } from '@/lib/glassStyles';
 import { getChangelogGitHubLogs, getChangelogGitHubPendingReview, getChangelogGitHubHotfixes, postChangelogAiSummary } from '@/services';
 import type {
   ChangelogEntry,
   ChangelogRelease,
   GitHubLinkedDefect,
-  GitHubLogEntry,
   GitHubLogsView,
-  GitHubPendingReviewEntry,
   GitHubPendingReviewView,
   GitHubHotfixEntry,
   GitHubHotfixesView,
@@ -38,72 +29,33 @@ import {
 import { WeeklyReportSourcesProvider } from './components/weeklyReportSourcesContext';
 import { AiNewsTimeline } from '@/components/ai-news/AiNewsTimeline';
 import { groupGitHubLogsByWeek } from './lib/groupGitHubLogsByWeek';
-import { burstParticles } from './lib/burstParticles';
-import { AnimatedNumber } from './components/AnimatedNumber';
 import { useIsMobile } from '@/hooks/useBreakpoint';
 import { useReaderChromeStore } from '@/stores/readerChromeStore';
-import './changelog-dynamic.css';
 
 
-interface TypeBadgeMeta {
-  label: string;
-  color: string;
-  bg: string;
-  border: string;
-  icon: LucideIcon;
-}
-
-/** 更新类型枚举：changelogs/*.md 第一列只允许这些 key，UI 只展示中文 label。 */
-const TYPE_BADGE_REGISTRY: Record<string, TypeBadgeMeta> = {
-  feat: { label: '新功能', color: 'var(--semantic-success-text)', bg: 'var(--semantic-success-soft)', border: 'var(--semantic-success-border)', icon: Sparkles },
-  fix: { label: '修复', color: 'var(--semantic-orange-text)', bg: 'var(--semantic-orange-soft)', border: 'var(--semantic-orange-border)', icon: Wrench },
-  perf: { label: '优化', color: 'var(--semantic-purple-text)', bg: 'var(--semantic-purple-soft)', border: 'var(--semantic-purple-border)', icon: Gauge },
-  refactor: { label: '重构', color: 'var(--semantic-info-text)', bg: 'var(--semantic-info-soft)', border: 'var(--semantic-info-border)', icon: Shuffle },
-  docs: { label: '文档', color: 'var(--semantic-cyan-text)', bg: 'var(--semantic-cyan-soft)', border: 'var(--semantic-cyan-border)', icon: FileText },
-  chore: { label: '杂项', color: 'var(--semantic-neutral-text)', bg: 'var(--semantic-neutral-soft)', border: 'var(--semantic-neutral-border)', icon: Package },
-  test: { label: '测试', color: 'var(--semantic-success-text)', bg: 'var(--semantic-success-soft)', border: 'var(--semantic-success-border)', icon: FlaskConical },
-  ci: { label: '构建', color: 'var(--semantic-neutral-text)', bg: 'var(--semantic-neutral-soft)', border: 'var(--semantic-neutral-border)', icon: Cog },
-  build: { label: '构建', color: 'var(--semantic-neutral-text)', bg: 'var(--semantic-neutral-soft)', border: 'var(--semantic-neutral-border)', icon: Cog },
-  release: { label: '发布', color: 'var(--semantic-warning-text)', bg: 'var(--semantic-warning-soft)', border: 'var(--semantic-warning-border)', icon: Calendar },
-  security: { label: '安全', color: 'var(--semantic-danger-text)', bg: 'var(--semantic-danger-soft)', border: 'var(--semantic-danger-border)', icon: Shield },
-  ops: { label: '运维', color: 'var(--semantic-warning-text)', bg: 'var(--semantic-warning-soft)', border: 'var(--semantic-warning-border)', icon: Cog },
-  style: { label: '样式', color: 'var(--semantic-purple-text)', bg: 'var(--semantic-purple-soft)', border: 'var(--semantic-purple-border)', icon: Package },
-  polish: { label: '润色', color: 'var(--semantic-pink-text)', bg: 'var(--semantic-pink-soft)', border: 'var(--semantic-pink-border)', icon: Zap },
-  rule: { label: '规范', color: 'var(--semantic-purple-text)', bg: 'var(--semantic-purple-soft)', border: 'var(--semantic-purple-border)', icon: Shield },
-  merge: { label: '合并', color: 'var(--semantic-indigo-text)', bg: 'var(--semantic-indigo-soft)', border: 'var(--semantic-indigo-border)', icon: GitCommit },
-  revert: { label: '回滚', color: 'var(--semantic-danger-text)', bg: 'var(--semantic-danger-soft)', border: 'var(--semantic-danger-border)', icon: Shuffle },
+/** 改动类型的中文名；写在前面的排在筛选前面 */
+const TYPE_LABELS: Record<string, string> = {
+  feat: '新功能',
+  fix: '修复',
+  perf: '优化',
+  refactor: '重构',
+  docs: '文档',
+  chore: '杂项',
+  test: '测试',
+  ci: '构建',
+  build: '构建',
+  release: '发布',
+  security: '安全',
+  ops: '运维',
+  style: '样式',
+  polish: '润色',
+  rule: '规范',
+  merge: '合并',
+  revert: '回滚',
 };
 
-const CHANGELOG_TYPE_ORDER = [
-  'feat',
-  'fix',
-  'perf',
-  'refactor',
-  'docs',
-  'chore',
-  'test',
-  'ci',
-  'build',
-  'release',
-  'security',
-  'ops',
-  'style',
-  'polish',
-  'rule',
-  'merge',
-  'revert',
-];
-
-const FALLBACK_BADGE: TypeBadgeMeta = {
-  label: '其他',
-  color: 'var(--semantic-neutral-text)',
-  bg: 'var(--semantic-neutral-soft)',
-  border: 'var(--semantic-neutral-border)',
-  icon: Tag as LucideIcon,
-};
-
-function getTypeBadge(type: string) {
-  return TYPE_BADGE_REGISTRY[type.toLowerCase()] ?? FALLBACK_BADGE;
+function typeLabel(type: string) {
+  return TYPE_LABELS[type.toLowerCase()] ?? '其他';
 }
 
 function isUnarchivedRelease(release: ChangelogRelease): boolean {
@@ -119,6 +71,21 @@ interface FlatEntry extends ChangelogEntry {
 }
 
 type HistorySubtab = 'releases' | 'fragments' | 'github_logs' | 'github_pending_review' | 'hotfix';
+
+const HISTORY_TABS: { value: HistorySubtab; label: string; shortLabel: string }[] = [
+  { value: 'releases', label: '已发布', shortLabel: '已发布' },
+  { value: 'fragments', label: '未发布', shortLabel: '未发布' },
+  { value: 'github_logs', label: '代码提交', shortLabel: '提交' },
+  { value: 'github_pending_review', label: '待审核', shortLabel: '待审' },
+  { value: 'hotfix', label: '缺陷修复', shortLabel: '修复' },
+];
+const HISTORY_TAB_SOURCE: Record<HistorySubtab, string> = {
+  releases: '已经上线的改动',
+  fragments: '合并了、还没上线的改动',
+  github_logs: '最近一周的提交，35 秒自动同步一次',
+  github_pending_review: '还在等审核的合并请求',
+  hotfix: '为同事上报的缺陷做的修复，点编号看缺陷',
+};
 type HistorySummaryStatus = 'idle' | 'loading' | 'ready' | 'error';
 
 // v4：新增 repoTotalCommitCount / matched* / coAuthors 字段，bump key 使旧缓存自然失效
@@ -861,44 +828,8 @@ export default function ChangelogPage() {
         }
       }
     }
-    return { availableTypes: CHANGELOG_TYPE_ORDER.filter((type) => types.has(type)) };
+    return { availableTypes: Object.keys(TYPE_LABELS).filter((type) => types.has(type)) };
   }, [currentWeek, releases]);
-
-  // 每个类型的条目数（热度）：releases + fragments 合并统计，驱动筛选 chip 的热度角标。
-  // 统计窗口 = 最近 30 天（用户 2026-06-11 指定），让角标反映「近期」热度而非全史累计
-  const typeCounts = useMemo(() => {
-    const cutoff = new Date();
-    cutoff.setDate(cutoff.getDate() - 30);
-    const cutoffKey = `${cutoff.getFullYear()}-${`${cutoff.getMonth() + 1}`.padStart(2, '0')}-${`${cutoff.getDate()}`.padStart(2, '0')}`;
-    const result: Record<string, number> = {};
-    const add = (type: string) => {
-      const key = type.toLowerCase();
-      if (!key) return;
-      result[key] = (result[key] ?? 0) + 1;
-    };
-    if (releases) {
-      for (const r of releases.releases ?? []) {
-        for (const d of r.days ?? []) {
-          if (d.date < cutoffKey) continue;
-          for (const e of d.entries ?? []) add(e.type);
-        }
-      }
-    }
-    if (currentWeek) {
-      for (const f of currentWeek.fragments ?? []) {
-        if (f.date < cutoffKey) continue;
-        for (const e of f.entries ?? []) add(e.type);
-      }
-    }
-    return result;
-  }, [currentWeek, releases]);
-
-  // 热度排名（仅条目数 >= 5 的类型参与发光，避免小样本也戴火焰）
-  const hotTypeRanking = useMemo(() => (
-    availableTypes
-      .filter((t) => (typeCounts[t] ?? 0) >= 5)
-      .sort((a, b) => (typeCounts[b] ?? 0) - (typeCounts[a] ?? 0))
-  ), [availableTypes, typeCounts]);
 
   const matchFilter = useCallback((e: ChangelogEntry): boolean => {
     if (typeFilter && e.type.toLowerCase() !== typeFilter) return false;
@@ -1011,17 +942,10 @@ export default function ChangelogPage() {
   );
 
   const githubLogVisibleCount = githubLogList.visibleCount;
-  // 当前可见的提交按自然周分组；startIndex 用于保持入场动画的全局 stagger 次序
-  const githubLogWeekGroups = useMemo(() => {
-    const rows = githubLogs?.logs ?? [];
-    const groups = groupGitHubLogsByWeek(rows.slice(0, githubLogVisibleCount));
-    let offset = 0;
-    return groups.map((group) => {
-      const withOffset = { ...group, startIndex: offset };
-      offset += group.logs.length;
-      return withOffset;
-    });
-  }, [githubLogs, githubLogVisibleCount]);
+  const githubLogWeekGroups = useMemo(
+    () => groupGitHubLogsByWeek((githubLogs?.logs ?? []).slice(0, githubLogVisibleCount)),
+    [githubLogs, githubLogVisibleCount],
+  );
 
   useEffect(() => {
     if (activeTab !== 'update_center' || historySubtab !== 'releases') return;
@@ -1105,71 +1029,9 @@ export default function ChangelogPage() {
         : historySubtab === 'github_pending_review'
           ? 'GitHub 待审核提交'
           : '热修复';
-  const activeTotal = counts[historySubtab];
 
-  // 新提交/新条目到达时给「共 N 次提交」chip 一道扫光（同页签内数值增长才触发，切页签不闪）
-  const [totalFlash, setTotalFlash] = useState(false);
-  const prevTotalRef = useRef<{ tab: HistorySubtab; value: number } | null>(null);
-  useEffect(() => {
-    const prev = prevTotalRef.current;
-    prevTotalRef.current = { tab: historySubtab, value: activeTotal };
-    if (prev && prev.tab === historySubtab && activeTotal > prev.value) {
-      setTotalFlash(true);
-      const timer = setTimeout(() => setTotalFlash(false), 1000);
-      return () => clearTimeout(timer);
-    }
-  }, [activeTotal, historySubtab]);
 
   const anyLoading = loadingReleases || loadingCurrent || loadingGitHubLogs || loadingGitHubPendingReview || loadingGitHubHotfixes;
-
-  // 类型筛选 chips：桌面渲染在 header 筛选行；手机端并入「更新记录」顶部的单条横滚控制条
-  // （mobile-first-density：进内容前 ≤1 条控制条）
-  const typeChipButtons = availableTypes.map((t) => {
-    const meta = getTypeBadge(t);
-    const active = typeFilter === t;
-    const Icon = meta.icon;
-    const count = typeCounts[t] ?? 0;
-    const hotRank = hotTypeRanking.indexOf(t);
-    const hotClass = hotRank === 0 ? ' clg-chip-hot1' : hotRank === 1 || hotRank === 2 ? ' clg-chip-hot2' : '';
-    return (
-      <button
-        key={t}
-        type="button"
-        onClick={(e) => {
-          setTypeFilter(active ? null : t);
-          if (!active) burstParticles(e.clientX, e.clientY, meta.color);
-        }}
-        title={`${meta.label} · 近 30 天 ${count} 条${hotRank === 0 ? ' · 最热' : ''}`}
-        className={`clg-chip ${isMobile ? 'h-7 pl-2 pr-2.5 text-[12px]' : 'h-8 pl-2.5 pr-3 text-[13px]'} shrink-0 rounded-lg font-medium cursor-pointer inline-flex items-center gap-1.5${hotClass}`}
-        style={{
-          background: meta.bg,
-          border: `1px solid ${meta.border}`,
-          color: meta.color,
-          lineHeight: '1',
-          boxShadow: active ? `0 0 0 2px ${meta.border}` : undefined,
-        }}
-      >
-        <Icon size={13} />
-        {meta.label}
-        {count > 0 && (
-          isMobile ? (
-            <span className="ml-0.5 tabular-nums opacity-85">
-              {count}
-            </span>
-          ) : hotRank === 0 ? (
-            <span className="clg-badge clg-badge-hot">
-              <Flame size={9} strokeWidth={2.5} />
-              {count}
-            </span>
-          ) : (
-            <span className="clg-badge" style={{ background: meta.color }}>
-              {count}
-            </span>
-          )
-        )}
-      </button>
-    );
-  });
 
   return (
     <WeeklyReportSourcesProvider>
@@ -1229,46 +1091,8 @@ export default function ChangelogPage() {
       <WeeklyReportSourceDialog />
 
       {activeTab === 'update_center' && (
-      <div ref={scrollRootRef} className={`${isMobile ? 'gap-3 pr-0' : 'gap-5 pr-1'} clg-scroll flex flex-col flex-1 min-h-0 overflow-y-auto`}
+      <div ref={scrollRootRef} className={`${isMobile ? 'gap-3 pr-0' : 'gap-5 pr-1'} flex flex-col flex-1 min-h-0 overflow-y-auto`}
         style={{ overscrollBehavior: 'contain' }}>
-      {/* ── Header（桌面专属；手机端状态/刷新已并入 TabBar，类型筛选并入更新记录控制条） ── */}
-      {!isMobile && (
-      <header className="flex flex-col gap-3">
-        {/* 筛选器 */}
-        {availableTypes.length > 0 && (
-          <div data-tour-id="changelog-filter" className="flex flex-wrap items-center gap-2 pt-1">
-            <div className="inline-flex items-center gap-1.5 text-[13px] font-medium text-token-secondary">
-              <Filter size={14} />
-              筛选
-            </div>
-
-            <div className="flex flex-wrap ml-1" style={{ gap: '12px 10px', paddingTop: '6px' }}>
-              {typeChipButtons}
-            </div>
-
-            {typeFilter && (
-              <button
-                type="button"
-                onClick={() => setTypeFilter(null)}
-                className="clg-neutral-button h-8 px-3 rounded-lg text-[13px] inline-flex items-center gap-1.5 ml-2 transition-all cursor-pointer bg-token-nested border border-token-nested text-token-secondary"
-              >
-                <X size={13} />
-                清除筛选
-              </button>
-            )}
-
-            {!isMobile && <span
-              className="ml-auto inline-flex items-center gap-1 text-[11px] self-end pb-1 text-token-muted opacity-75"
-              title="角标统计最近 30 天的条目数，越久没有新增热度自然衰减；火焰徽章 = 近 30 天最热类型"
-            >
-              <Flame size={10} style={{ color: '#fb923c' }} />
-              近 30 天热度
-            </span>}
-          </div>
-        )}
-      </header>
-      )}
-
       {/* 数据源不可用提示 */}
       {currentWeek && !currentWeek.dataSourceAvailable && (
         <div
@@ -1297,191 +1121,45 @@ export default function ChangelogPage() {
         </div>
       )}
 
-      {/* ── 更新区：已发布流水 / 未发布碎片 / GitHub 提交 ───────────────────── */}
-      {/* 手机端去卡中卡：section 不再套玻璃卡壳，列表满铺；控制条合并为单条横滚（计数 + 子 tab + 类型筛选 + AI 总结） */}
-      <section style={isMobile ? undefined : glassPanel} className={isMobile ? '' : 'rounded-2xl p-5'}>
-        <div className={`${isMobile ? 'flex items-center gap-2 mb-3' : 'flex flex-wrap items-center justify-between gap-3 mb-4'}`}>
-          <div className={`${isMobile ? 'contents' : 'flex items-center gap-4 flex-wrap'}`}>
-            {!isMobile && (
-              <div className="flex items-center justify-between gap-3">
-                <h2 className="text-[18px] font-semibold tracking-wide text-token-primary">
-                更新记录
-                </h2>
-              </div>
-            )}
-            {isMobile && (
-              <span
-                className={`clg-sweep h-7 px-2 shrink-0 rounded-full inline-flex items-center gap-1 text-[11px] font-medium${totalFlash ? ' clg-sweep-on' : ''}`}
-                style={{
-                  color: 'var(--text-secondary)',
-                  background: 'var(--bg-card)',
-                  border: '1px solid var(--border-subtle)',
-                  fontVariantNumeric: 'tabular-nums',
-                }}
-                title={`${activeSummaryLabel}总数量`}
-              >
-                <AnimatedNumber value={activeTotal} />
-                {historySubtab === 'github_logs' ? '次提交' : historySubtab === 'github_pending_review' ? '个 PR' : '条'}
-              </span>
-            )}
-            <div className={`${isMobile ? 'flex-1 min-w-0 flex items-center gap-1.5 overflow-x-auto' : 'contents'}`} style={isMobile ? { scrollbarWidth: 'none' } : undefined}>
-            {([
-              { key: 'releases', label: '已发布', icon: <Calendar size={13} /> },
-              { key: 'fragments', label: '未发布', icon: <FileText size={13} /> },
-              {
-                key: 'github_logs',
-                label: 'GitHub 提交',
-                // GitHub 提交 icon 上叠加一颗"动态刷新"指示点（呼吸 + 旋转），强调内容是近实时的
-                icon: isMobile ? <Github size={13} /> : (
-                  <span className="relative inline-flex">
-                    <Github size={13} />
-                    <span
-                      className="absolute -top-0.5 -right-0.5 inline-flex h-2 w-2 items-center justify-center"
-                      aria-hidden
-                    >
-                      <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
-                      <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-emerald-400" />
-                    </span>
-                  </span>
-                ),
-              },
-              { key: 'github_pending_review', label: 'GitHub 待审核提交', icon: <GitPullRequest size={13} /> },
-              { key: 'hotfix', label: '热修复', icon: <Flame size={13} /> },
-            ] as const).map((tab) => {
-              const active = historySubtab === tab.key;
-              const count = counts[tab.key];
-              const fragmentFileCount = currentWeek?.totalDays ?? currentWeek?.fragments?.length ?? 0;
-              const mobileLabel = tab.key === 'github_logs'
-                ? '提交'
-                : tab.key === 'github_pending_review'
-                  ? '待审'
-                  : tab.key === 'hotfix'
-                    ? '热修复'
-                    : tab.label;
-              const tabTitle = tab.key === 'fragments' && currentWeek
-                ? `${fragmentFileCount} 个碎片文件 · ${count} 条未发布改动\n来源：changelogs/*.md\n进入已发布流水：发布到 admin 生产环境后合入 CHANGELOG.md`
-                : undefined;
-              return (
-                <button
-                  key={tab.key}
-                  type="button"
-                  onClick={() => setHistorySubtab(tab.key)}
-                  title={tabTitle}
-                  className={`${isMobile ? 'h-8 shrink-0 px-2.5 rounded-full text-[12px]' : 'h-8 px-3 rounded-lg text-[12px]'} inline-flex items-center gap-1.5 font-medium transition-all`}
-                  style={{
-                    background: active ? 'var(--selection-bg)' : 'var(--nested-block-bg)',
-                    border: `1px solid ${active ? 'var(--selection-border)' : 'var(--nested-block-border)'}`,
-                    color: active ? 'var(--selection-text)' : 'var(--text-muted)',
-                    cursor: 'pointer',
-                  }}
-                >
-                  {tab.icon}
-                  {isMobile ? mobileLabel : tab.label}
-                  {!isMobile && <span
-                    className="ml-0.5 inline-flex h-5 min-w-5 items-center justify-center rounded-md px-1.5 text-[11px] font-semibold"
-                    style={{
-                      background: active ? 'var(--selection-bg)' : 'var(--nested-block-bg)',
-                      color: active ? 'var(--selection-text)' : 'var(--text-muted)',
-                      border: `1px solid ${active ? 'var(--selection-border)' : 'var(--nested-block-border)'}`,
-                      fontVariantNumeric: 'tabular-nums',
-                    }}
-                  >
-                    <AnimatedNumber value={count} />
-                  </span>}
-                </button>
-              );
-            })}
-            {isMobile && availableTypes.length > 0 && (
-              <>
-                <span aria-hidden className="mx-0.5 h-4 w-px shrink-0" style={{ background: 'var(--border-secondary)' }} />
-                <div data-tour-id="changelog-type-filter" className="flex shrink-0 items-center gap-1.5">
-                  {typeChipButtons}
-                  {typeFilter && (
-                    <button
-                      type="button"
-                      onClick={() => setTypeFilter(null)}
-                      className="h-7 w-7 shrink-0 rounded-lg inline-flex items-center justify-center transition-colors"
-                      style={{
-                        background: 'var(--bg-card)',
-                        border: '1px solid var(--border-secondary)',
-                        color: 'var(--text-secondary)',
-                      }}
-                      title="清除类型筛选"
-                      aria-label="清除类型筛选"
-                    >
-                      <X size={13} />
-                    </button>
-                  )}
-                </div>
-              </>
-            )}
-            </div>
-          </div>
-          <div className={`${isMobile ? 'contents' : 'flex items-center gap-3 flex-wrap justify-end'}`}>
-            {!isMobile && <span
-              className={`clg-sweep h-7 px-2.5 rounded-lg inline-flex items-center gap-1.5 text-[12px] font-medium${totalFlash ? ' clg-sweep-on' : ''}`}
-              style={{
-                color: 'var(--text-secondary)',
-                background: 'var(--nested-block-bg)',
-                border: '1px solid transparent',
-                fontVariantNumeric: 'tabular-nums',
-              }}
-              title={`${activeSummaryLabel}总数量`}
+      <section>
+        <div className="mb-4 flex items-center gap-2 overflow-x-auto no-scrollbar sm:flex-wrap">
+          <SegmentPills<HistorySubtab>
+            ariaLabel="更新来源"
+            options={HISTORY_TABS.map(({ value, label, shortLabel }) => ({
+              value,
+              label: isMobile ? shortLabel : label,
+              badge: isMobile || !counts[value] ? undefined : <span className="text-[11px] tabular-nums opacity-60">{counts[value]}</span>,
+              title: HISTORY_TAB_SOURCE[value],
+            }))}
+            value={historySubtab}
+            onChange={setHistorySubtab}
+          />
+          {availableTypes.length > 0 && (historySubtab === 'releases' || historySubtab === 'fragments') && (
+            <select
+              data-tour-id="changelog-filter"
+              aria-label="类型"
+              value={typeFilter ?? ''}
+              onChange={(e) => setTypeFilter(e.target.value || null)}
+              className="toolbar-fill h-[34px] shrink-0 px-3 text-[13px] text-token-secondary"
             >
-              共 <AnimatedNumber value={activeTotal} /> {historySubtab === 'github_logs' ? '次提交' : historySubtab === 'github_pending_review' ? '个 PR' : '条'}
-            </span>}
-            {!isMobile && <span className="text-[11px] text-token-muted">
-              {historySubtab === 'releases' && '来自 admin 生产发布流水'}
-              {historySubtab === 'fragments' && '来自已合并但未上生产的 changelogs/*.md 碎片'}
-              {historySubtab === 'github_logs' && (
-                <span className="inline-flex items-center gap-1">
-                  {githubLogs?.source === 'local' ? '来自本地 git log' : '来自 GitHub commits API'}
-                  {githubLogs?.repoTotalCommitCount != null
-                    ? <> · 仓库总提交 <AnimatedNumber value={githubLogs.repoTotalCommitCount} style={{ color: 'var(--text-secondary)', fontWeight: 600 }} /> 次 · 下方列出最近一周 {githubLogs.totalCount ?? githubLogs.logs.length} 条</>
-                    : ' · 最近一周'}
-                  {' · 35 秒自动同步 · '}
-                  <span className="relative inline-flex h-1.5 w-1.5 shrink-0" aria-hidden>
-                    <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
-                    <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-emerald-400" />
-                  </span>
-                  {liveFetchedAtRelative ? ` ${liveFetchedAtRelative}` : ' 实时同步中'}
-                </span>
-              )}
-              {historySubtab === 'github_pending_review' && (
-                <span className="inline-flex items-center gap-1">
-                  来自 GitHub Pull Requests API · open PR · 待 code review / CI
-                  {githubPendingReview?.fetchedAt ? ` · ${formatRelativeTime(githubPendingReview.fetchedAt)}同步` : ''}
-                </span>
-              )}
-              {historySubtab === 'hotfix' && (
-                <span className="inline-flex items-center gap-1">
-                  专门修复了他人上报缺陷的提交 · 点缺陷编号可查看缺陷详情
-                  {githubHotfixes?.fetchedAt ? ` · ${formatRelativeTime(githubHotfixes.fetchedAt)}同步` : ''}
-                </span>
-              )}
-            </span>}
-            {historySubtab !== 'hotfix' && (
-            <button
-              type="button"
+              <option value="">全部类型</option>
+              {availableTypes.map((t) => <option key={t} value={t}>{typeLabel(t)}</option>)}
+            </select>
+          )}
+          {historySubtab === 'github_logs' && liveFetchedAtRelative && <span className="shrink-0 text-[12px] text-token-muted">最近一周 · {liveFetchedAtRelative}</span>}
+          {historySubtab !== 'hotfix' && (
+            <Button
+              size="sm"
+              variant="secondary"
+              className="shrink-0 sm:ml-auto"
               onClick={() => { void summarizeCurrentTab(); }}
               disabled={activeSummaryStatus === 'loading'}
-              aria-label="AI 总结"
-              className={`${isMobile ? 'h-8 w-8 rounded-full justify-center' : 'h-8 px-3 rounded-lg text-[12px] gap-1.5'} inline-flex shrink-0 items-center font-medium transition-all disabled:cursor-not-allowed${activeSummaryStatus === 'loading' || isMobile ? '' : ' clg-ai-shimmer'}`}
-              style={{
-                background: activeSummaryStatus === 'loading'
-                  ? 'var(--selection-bg)'
-                  : 'var(--nested-block-bg)',
-                border: `1px solid ${activeSummaryStatus === 'loading' ? 'var(--selection-border)' : 'var(--nested-block-border)'}`,
-                color: activeSummaryStatus === 'loading' ? 'var(--selection-text)' : 'var(--text-secondary)',
-                boxShadow: activeSummaryStatus === 'loading' ? '0 0 0 1px var(--selection-border)' : 'none',
-              }}
               title="总结当前页签的更新内容"
             >
-              {activeSummaryStatus === 'loading' ? <MapSpinner size={12} /> : <Wand2 size={13} />}
-              {!isMobile && (activeSummaryStatus === 'loading' ? '总结中' : 'AI 总结')}
-            </button>
-            )}
-          </div>
+              {activeSummaryStatus === 'loading' ? <MapSpinner size={14} /> : <Wand2 size={14} />}
+              {activeSummaryStatus === 'loading' ? '总结中' : 'AI 总结'}
+            </Button>
+          )}
         </div>
 
         {(activeSummaryStatus !== 'idle' || activeSummary) && (
@@ -1598,14 +1276,7 @@ export default function ChangelogPage() {
             {loadingReleases && !releases && <MapSectionLoader text="正在加载已发布流水…" />}
 
             {!loadingReleases && releases && publishedTimelineGroups.length === 0 && (
-              <div
-                className="rounded-xl px-4 py-6 text-center text-[12px]"
-                style={{
-                  background: 'var(--nested-block-bg)',
-                  border: '1px dashed var(--nested-block-border)',
-                  color: 'var(--text-muted)',
-                }}
-              >
+              <div className="py-20 text-center text-[13px] text-token-muted">
                 暂无已发布流水
               </div>
             )}
@@ -1617,41 +1288,20 @@ export default function ChangelogPage() {
                       key={group.date}
                       {...(groupIdx === 0 ? { 'data-tour-id': 'changelog-latest' } : {})}
                     >
-                      <div className="flex items-center gap-2 mb-3 flex-wrap">
-                        <div
-                          className="inline-flex items-center gap-2 px-2.5 py-1 rounded-md"
-                          style={{
-                            background: 'var(--nested-block-bg)',
-                            border: '1px solid transparent',
-                            color: 'var(--text-secondary)',
-                            fontSize: '13px',
-                            fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
-                            fontWeight: 600,
-                          }}
-                        >
-                          <Calendar size={13} />
-                          {group.date}
-                        </div>
-                        <span className="text-[11px] text-token-muted">
-                          · {group.rows.length} 条
-                        </span>
+                      <div className="mb-2 flex flex-wrap items-center gap-2">
+                        <h3 className="text-[14px] font-semibold text-token-primary">{group.date}</h3>
+                        <span className="text-[12px] text-token-muted">{group.rows.length} 条</span>
                         {group.versionEvents.map((version) => (
                           <span
                             key={version}
-                            className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-semibold font-mono"
-                            style={{
-                              background: 'var(--semantic-indigo-soft)',
-                              border: '1px solid var(--semantic-indigo-border)',
-                              color: 'var(--semantic-indigo-text)',
-                            }}
+                            className="text-[12px] text-token-muted"
                           >
-                            <Tag size={11} />
-                            版本发布 {version}
+                            {version} 上线
                           </span>
                         ))}
                       </div>
                       {group.rows.length > 0 && (
-                        <div className="flex flex-col gap-1.5">
+                        <div className="flex flex-col">
                           {group.rows.map((entry, idx) => (
                             <EntryRow
                               key={`${group.date}-${entry.releaseVersion ?? ''}-${idx}`}
@@ -1690,27 +1340,13 @@ export default function ChangelogPage() {
             {!currentWeek && <MapSectionLoader text="正在加载未发布改动…" />}
 
             {currentWeek && (currentWeek.fragments?.length ?? 0) === 0 && (
-              <div
-                className="rounded-xl px-4 py-6 text-center text-[12px]"
-                style={{
-                  background: 'var(--nested-block-bg)',
-                  border: '1px dashed var(--nested-block-border)',
-                  color: 'var(--text-muted)',
-                }}
-              >
+              <div className="py-20 text-center text-[13px] text-token-muted">
                 暂无未发布改动
               </div>
             )}
 
             {currentWeek && (currentWeek.fragments?.length ?? 0) > 0 && fragmentGroups.length === 0 && (
-              <div
-                className="rounded-xl px-4 py-6 text-center text-[12px]"
-                style={{
-                  background: 'var(--nested-block-bg)',
-                  border: '1px dashed var(--nested-block-border)',
-                  color: 'var(--text-muted)',
-                }}
-              >
+              <div className="py-20 text-center text-[13px] text-token-muted">
                 当前筛选条件下暂无未发布改动
               </div>
             )}
@@ -1720,28 +1356,12 @@ export default function ChangelogPage() {
                 {fragmentGroups.slice(0, fragmentList.visibleCount).map((group) => (
                     <div
                       key={group.date}
-                      className="rounded-xl px-4 py-3 bg-token-nested border border-token-nested"
                     >
-                      <div className="flex items-center gap-2 mb-3 flex-wrap">
-                        <div
-                          className="inline-flex items-center gap-2 px-2.5 py-1 rounded-md"
-                          style={{
-                            background: 'var(--bg-card)',
-                            border: '1px solid var(--border-secondary)',
-                            color: 'var(--text-secondary)',
-                            fontSize: '13px',
-                            fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
-                            fontWeight: 600,
-                          }}
-                        >
-                          <Calendar size={13} />
-                          {group.date}
-                        </div>
-                        <span className="text-[11px] text-token-muted">
-                          · {group.rows.length} 条
-                        </span>
+                      <div className="mb-2 flex flex-wrap items-center gap-2">
+                        <h3 className="text-[14px] font-semibold text-token-primary">{group.date}</h3>
+                        <span className="text-[12px] text-token-muted">{group.rows.length} 条</span>
                       </div>
-                      <div className="flex flex-col gap-1.5">
+                      <div className="flex flex-col">
                         {group.rows.map((entry, idx) => (
                           <EntryRow
                             key={`${group.date}-${entry.fileName}-${idx}`}
@@ -1784,14 +1404,7 @@ export default function ChangelogPage() {
             )}
 
             {!loadingGitHubLogs && githubLogs && githubLogs.logs.length === 0 && (
-              <div
-                className="rounded-xl px-4 py-6 text-center text-[12px]"
-                style={{
-                  background: 'var(--nested-block-bg)',
-                  border: '1px dashed var(--nested-block-border)',
-                  color: 'var(--text-muted)',
-                }}
-              >
+              <div className="py-20 text-center text-[13px] text-token-muted">
                 暂无 GitHub 提交
               </div>
             )}
@@ -1801,38 +1414,26 @@ export default function ChangelogPage() {
                 {githubLogWeekGroups.map((group) => (
                   <div
                     key={group.weekStart}
-                    className="rounded-xl px-4 py-3 bg-token-nested border border-token-nested"
+                    className="pb-2"
                   >
-                    <div className="flex items-center gap-2 mb-3 flex-wrap">
-                      <div
-                        className="inline-flex items-center gap-2 px-2.5 py-1 rounded-md"
-                        style={{
-                          background: 'var(--bg-card)',
-                          border: '1px solid var(--border-secondary)',
-                          color: 'var(--text-secondary)',
-                          fontSize: '13px',
-                          fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
-                          fontWeight: 600,
-                        }}
-                      >
-                        <Calendar size={13} />
-                        {group.label}
-                      </div>
-                      <span className="text-[11px] text-token-muted">
-                        · {group.logs.length} 条提交
-                      </span>
+                    <div className="mb-2 flex flex-wrap items-center gap-2">
+                      <h3 className="text-[14px] font-semibold text-token-primary">{group.label}</h3>
+                      <span className="text-[12px] text-token-muted">{group.logs.length} 条提交</span>
                     </div>
                     <div className="flex flex-col gap-2">
-                      <AnimatePresence initial={false}>
-                        {group.logs.map((log, idx) => (
-                          <GitHubLogRow
-                            key={log.sha}
-                            log={log}
-                            index={group.startIndex + idx}
-                            isLiveNew={newGitHubLogShas.has(log.sha)}
-                          />
-                        ))}
-                      </AnimatePresence>
+                      {group.logs.map((log) => (
+                        <CommitRow
+                          key={log.sha}
+                          title={log.message}
+                          hint={[log.shortSha, formatCommitDateTime(log.commitTimeUtc) ?? log.commitTimeUtc, `GitHub 作者：${log.authorName}`].join(' · ')}
+                          person={[log.matchedDisplayName ?? log.authorName, ...(log.coAuthors ?? []).map((co) => co.matchedDisplayName ?? co.name)].join('、')}
+                          avatarUrl={log.authorAvatarUrl}
+                          time={formatRelativeTime(log.commitTimeUtc) || formatDisplayDate('', log.commitTimeUtc)}
+                          defects={log.linkedDefects ?? []}
+                          href={log.htmlUrl}
+                          isNew={newGitHubLogShas.has(log.sha)}
+                        />
+                      ))}
                     </div>
                   </div>
                 ))}
@@ -1868,51 +1469,29 @@ export default function ChangelogPage() {
             )}
 
             {!loadingGitHubPendingReview && githubPendingReview && githubPendingReviewRows.length === 0 && (
-              <div
-                className="rounded-xl px-4 py-6 text-center text-[12px]"
-                style={{
-                  background: 'var(--nested-block-bg)',
-                  border: '1px dashed var(--nested-block-border)',
-                  color: 'var(--text-muted)',
-                }}
-              >
+              <div className="py-20 text-center text-[13px] text-token-muted">
                 暂无 GitHub 待审核提交
               </div>
             )}
 
             {githubPendingReviewRows.length > 0 && (
               <div
-                className="rounded-xl px-4 py-3 bg-token-nested border border-token-nested"
+                className="pb-2"
               >
-                <div className="flex items-center gap-2 mb-3 flex-wrap">
-                  <div
-                    className="inline-flex items-center gap-2 px-2.5 py-1 rounded-md"
-                    style={{
-                      background: 'var(--bg-card)',
-                      border: '1px solid var(--border-secondary)',
-                      color: 'var(--text-secondary)',
-                      fontSize: '13px',
-                      fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
-                      fontWeight: 600,
-                    }}
-                  >
-                    <GitPullRequest size={13} />
-                    Open PR
-                  </div>
-                  <span className="text-[11px] text-token-muted">
-                    · {githubPendingReviewRows.length} 个待审核提交
-                  </span>
-                </div>
-                <div className="flex flex-col gap-2">
-                  <AnimatePresence initial={false}>
-                    {githubPendingReviewRows.map((item, idx) => (
-                      <GitHubPendingReviewRow
-                        key={item.number}
-                        item={item}
-                        index={idx}
-                      />
-                    ))}
-                  </AnimatePresence>
+                <div className="flex flex-col">
+                  {githubPendingReviewRows.map((item) => (
+                    <CommitRow
+                      key={item.number}
+                      title={item.title}
+                      hint={`#${item.number} · ${item.headBranch} → ${item.baseBranch}`}
+                      person={item.authorName}
+                      avatarUrl={item.authorAvatarUrl}
+                      note={item.isDraft ? '草稿' : undefined}
+                      time={formatRelativeTime(item.updatedAtUtc) || formatDisplayDate('', item.updatedAtUtc)}
+                      defects={item.linkedDefects ?? []}
+                      href={item.htmlUrl}
+                    />
+                  ))}
                 </div>
               </div>
             )}
@@ -1937,50 +1516,15 @@ export default function ChangelogPage() {
             )}
 
             {!loadingGitHubHotfixes && githubHotfixes && githubHotfixRows.length === 0 && (
-              <div
-                className="rounded-xl px-4 py-8 text-center"
-                style={{
-                  background: 'var(--nested-block-bg)',
-                  border: '1px dashed var(--nested-block-border)',
-                  color: 'var(--text-muted)',
-                }}
-              >
-                <Flame size={26} className="mx-auto mb-2" style={{ color: '#fb923c', opacity: 0.6 }} />
-                <div className="text-[13px]">暂无热修复记录</div>
-                <div className="text-[11px] mt-1 opacity-80">
-                  当有人修复了缺陷提交人上报的缺陷（缺陷分享 / AI 自动修复）后，这里会列出对应的提交与缺陷。
-                </div>
-              </div>
+              <div className="py-20 text-center text-[13px] text-token-muted">还没有缺陷修复。有人修好同事上报的缺陷后，会列在这里。</div>
             )}
 
             {githubHotfixRows.length > 0 && (
               <div
-                className="rounded-xl px-4 py-3 bg-token-nested border border-token-nested"
+                className="pb-2"
               >
-                <div className="flex items-center gap-2 mb-3 flex-wrap">
-                  <div
-                    className="inline-flex items-center gap-2 px-2.5 py-1 rounded-md"
-                    style={{
-                      background: 'var(--semantic-orange-soft)',
-                      border: '1px solid var(--semantic-orange-border)',
-                      color: 'var(--semantic-orange-text)',
-                      fontSize: '13px',
-                      fontWeight: 600,
-                    }}
-                  >
-                    <Flame size={13} />
-                    热修复
-                  </div>
-                  <span className="text-[11px] text-token-muted">
-                    · {githubHotfixRows.length} 条缺陷修复
-                  </span>
-                </div>
-                <div className="flex flex-col gap-2">
-                  <AnimatePresence initial={false}>
-                    {githubHotfixRows.map((item, idx) => (
-                      <HotfixRow key={item.traceId} item={item} index={idx} />
-                    ))}
-                  </AnimatePresence>
+                <div className="flex flex-col">
+                  {githubHotfixRows.map((item) => <HotfixRow key={item.traceId} item={item} />)}
                 </div>
               </div>
             )}
@@ -2037,114 +1581,17 @@ function IncrementalSentinel({
   );
 }
 
-/** 单行更新条目 */
+/** 单行更新条目：改了什么最重要，类型和模块只是旁注 */
 function EntryRow({ entry, newCutoff }: { entry: FlatEntry; newCutoff: number | null }) {
-  const meta = getTypeBadge(entry.type);
-  const Icon = meta.icon;
-  const isMobile = useIsMobile();
-  const isFresh = (() => {
-    if (newCutoff === null) return false;
-    if (!entry.commitTimeUtc) return false;
-    const t = Date.parse(entry.commitTimeUtc);
-    if (Number.isNaN(t)) return false;
-    return t > newCutoff;
-  })();
-
-  if (isMobile) {
-    return (
-      <motion.div
-        layout
-        initial={{ opacity: 0, y: 8 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.24, ease: [0.25, 0.46, 0.45, 0.94] }}
-        className="surface-row rounded-2xl px-3.5 py-3 bg-token-nested border border-token-nested"
-      >
-        <div
-          className="text-[14px] leading-snug font-medium line-clamp-2 text-token-secondary"
-          title={entry.description}
-        >
-          {entry.description}
-        </div>
-        <div className="mt-2 flex items-center gap-2 text-[11px] min-w-0 text-token-muted">
-          {isFresh && (
-            <span
-              className="shrink-0 font-semibold tracking-wider"
-              style={{ color: 'var(--semantic-success-text)' }}
-              title="自上次查看更新中心以来有新提交"
-            >
-              NEW
-            </span>
-          )}
-          <span
-            className="shrink-0 inline-flex items-center gap-1 font-medium"
-            style={{ color: meta.color }}
-          >
-            <Icon size={11} />
-            {meta.label}
-          </span>
-          <span aria-hidden style={{ color: 'var(--border-default)' }}>·</span>
-          <span className="min-w-0 truncate font-mono">
-            {entry.module}
-          </span>
-        </div>
-      </motion.div>
-    );
-  }
-
+  const committedAt = entry.commitTimeUtc ? Date.parse(entry.commitTimeUtc) : NaN;
+  const isFresh = newCutoff !== null && committedAt > newCutoff;
   return (
-    <motion.div
-      layout
-      initial={{ opacity: 0, y: 10, scale: 0.995 }}
-      animate={{ opacity: 1, y: 0, scale: 1 }}
-      transition={{ duration: 0.28, ease: [0.25, 0.46, 0.45, 0.94] }}
-      className="surface-row rounded-lg px-3.5 py-2.5 flex items-center gap-3 bg-token-nested border border-token-nested"
-    >
-      {isFresh && (
-        <span
-          className="shrink-0 text-[9px] font-bold tracking-wider px-1.5 h-[18px] rounded inline-flex items-center"
-          style={{
-            background: 'var(--semantic-success-soft)',
-            color: 'var(--semantic-success-text)',
-            border: '1px solid var(--semantic-success-border)',
-            lineHeight: '1.3',
-          }}
-          title="自上次查看更新中心以来有新提交"
-        >
-          NEW
-        </span>
-      )}
-      <div
-        className="shrink-0 inline-flex items-center gap-1 px-2 h-[24px] rounded-md text-[12px] font-semibold"
-        style={{
-          background: meta.bg,
-          color: meta.color,
-          border: `1px solid ${meta.border}`,
-          letterSpacing: '0.02em',
-        }}
-      >
-        <Icon size={11} />
-        {meta.label}
-      </div>
-      <div
-        className="shrink-0 inline-flex items-center gap-1 h-[24px] px-2 rounded-md text-[12px]"
-        style={{
-          color: 'var(--text-secondary)',
-          background: 'var(--nested-block-bg)',
-          border: '1px solid transparent',
-          fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
-          fontWeight: 500,
-        }}
-      >
-        <Tag size={11} />
-        {entry.module}
-      </div>
-      <div
-        className="text-[13px] leading-relaxed flex-1 truncate text-token-secondary min-w-0"
-        title={entry.description}
-      >
-        {entry.description}
-      </div>
-    </motion.div>
+    <div className="flex items-baseline gap-3 rounded-lg px-2 py-2 hover-bg-soft">
+      <span className="w-12 shrink-0 whitespace-nowrap text-[12px] text-token-muted">{typeLabel(entry.type)}</span>
+      <span className="line-clamp-2 min-w-0 flex-1 text-[14px] leading-relaxed text-token-primary sm:line-clamp-1" title={entry.description}>{entry.description}</span>
+      {isFresh && <span className="shrink-0 text-[11px] font-medium" style={{ color: 'var(--semantic-success-text)' }} title="上次打开之后新增的">新</span>}
+      <span className="hidden w-[110px] shrink-0 truncate text-right text-[12px] text-token-muted sm:block">{entry.module}</span>
+    </div>
   );
 }
 
@@ -2251,7 +1698,7 @@ function LinkedDefectsPopover({ defects }: { defects: GitHubLinkedDefect[] }) {
             <button
               type="button"
               onClick={() => setOpen(false)}
-              className="clg-neutral-button h-6 w-6 inline-flex items-center justify-center rounded-md text-token-secondary"
+              className="hover-bg-soft h-6 w-6 inline-flex items-center justify-center rounded-md text-token-secondary"
               title="关闭"
             >
               <X size={13} />
@@ -2375,307 +1822,40 @@ function LinkedDefectsPopover({ defects }: { defects: GitHubLinkedDefect[] }) {
   );
 }
 
-function GitHubPendingReviewRow({ item, index }: { item: GitHubPendingReviewEntry; index: number }) {
-  const updatedTime = formatRelativeTime(item.updatedAtUtc);
-  const avatarLetter = (item.authorName || '?').trim().charAt(0).toUpperCase() || '?';
-  const linkedDefects = item.linkedDefects ?? [];
-  const statusLabel = item.isDraft ? '草稿' : '待审核';
-  const statusStyle = item.isDraft
-    ? {
-        background: 'var(--semantic-orange-soft)',
-        color: 'var(--semantic-orange-text)',
-        border: '1px solid var(--semantic-orange-border)',
-      }
-    : {
-        background: 'var(--semantic-success-soft)',
-        color: 'var(--semantic-success-text)',
-        border: '1px solid var(--semantic-success-border)',
-      };
-
+/** 提交、待审核共用的一行：说明在前，人和时间是旁注，编号放进悬停提示 */
+function CommitRow({ title, hint, person, avatarUrl, note, time, defects, href, isNew }: {
+  title: string; hint: string; person: string; avatarUrl?: string | null; note?: string; time: string;
+  defects: GitHubLinkedDefect[]; href: string; isNew?: boolean;
+}) {
   return (
-    <motion.div
-      layout
-      initial={{ opacity: 0, y: 10, scale: 0.995 }}
-      animate={{ opacity: 1, y: 0, scale: 1 }}
-      exit={{ opacity: 0, y: -8, scale: 0.99 }}
-      transition={{ duration: 0.28, delay: Math.min(index, 8) * 0.025, ease: [0.25, 0.46, 0.45, 0.94] }}
-      className="surface-row rounded-lg px-3.5 py-3 flex items-center gap-3"
-      style={{
-        background: 'var(--nested-block-bg)',
-        border: '1px solid transparent',
-        textDecoration: 'none',
-      }}
-      title={`${item.headBranch} -> ${item.baseBranch}`}
-    >
-      <div
-        className="shrink-0 inline-flex items-center gap-1 px-2 h-[24px] rounded-md text-[12px] font-semibold"
-        style={{
-          background: 'var(--semantic-indigo-soft)',
-          color: 'var(--semantic-indigo-text)',
-          border: '1px solid var(--semantic-indigo-border)',
-          fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
-        }}
-      >
-        <GitPullRequest size={11} />
-        #{item.number}
-      </div>
-      <div
-        className="shrink-0 inline-flex items-center gap-1 px-2 h-[24px] rounded-md text-[12px] font-semibold"
-        style={{
-          background: 'var(--semantic-cyan-soft)',
-          color: 'var(--semantic-cyan-text)',
-          border: '1px solid var(--semantic-cyan-border)',
-          fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
-        }}
-      >
-        <GitCommit size={11} />
-        {item.shortSha}
-      </div>
-      <div
-        className="shrink-0 inline-flex items-center gap-1.5 h-[26px] px-2 rounded-md text-[12px] text-token-secondary bg-token-nested border border-token-nested"
-      >
-        {item.authorAvatarUrl ? (
-          <img
-            src={item.authorAvatarUrl}
-            alt=""
-            className="h-4 w-4 rounded-full"
-            referrerPolicy="no-referrer"
-            loading="lazy"
-          />
-        ) : (
-          <span
-            className="h-4 w-4 rounded-full inline-flex items-center justify-center text-[9px] font-semibold"
-            style={{
-              background: 'var(--semantic-indigo-soft)',
-              color: 'var(--semantic-indigo-text)',
-            }}
-          >
-            {avatarLetter}
-          </span>
-        )}
-        {item.authorName}
-      </div>
-      <div className="min-w-0 flex-1">
-        <div className="text-[13px] leading-relaxed truncate text-token-secondary">
-          {item.title}
-        </div>
-        <div
-          className="mt-0.5 text-[11px] truncate"
-          style={{
-            color: 'var(--text-muted)',
-            fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
-          }}
-        >
-          {`${item.headBranch} -> ${item.baseBranch}`}
-        </div>
-      </div>
-      <span
-        className="shrink-0 inline-flex items-center h-[24px] px-2 rounded-md text-[12px] font-semibold"
-        style={statusStyle}
-      >
-        {statusLabel}
-      </span>
-      <div
-        className="shrink-0 text-[12px]"
-        style={{
-          color: 'var(--text-muted)',
-          fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
-          fontVariantNumeric: 'tabular-nums',
-        }}
-      >
-        {updatedTime || formatDisplayDate('', item.updatedAtUtc)}
-      </div>
-      <LinkedDefectsPopover defects={linkedDefects} />
-      <a href={item.htmlUrl} target="_blank" rel="noreferrer" className="shrink-0 inline-flex" title="查看 GitHub PR">
-        <ExternalLink size={13} style={{ color: 'var(--text-muted)', opacity: 0.65, flexShrink: 0 }} />
-      </a>
-    </motion.div>
-  );
-}
-
-function GitHubLogRow({ log, index, isLiveNew }: { log: GitHubLogEntry; index: number; isLiveNew: boolean }) {
-  const commitDateTime = formatCommitDateTime(log.commitTimeUtc) ?? log.commitTimeUtc;
-  const relativeTime = formatRelativeTime(log.commitTimeUtc);
-  const avatarLetter = (log.authorName || '?').trim().charAt(0).toUpperCase() || '?';
-  // 彩蛋：匹配到系统用户时，作者名直接显示系统显示名（GitHub 原名进 tooltip），不再单列两个名字
-  const isMatched = Boolean(log.matchedDisplayName);
-  const primaryAuthorLabel = log.matchedDisplayName ?? log.authorName;
-  const coAuthors = log.coAuthors ?? [];
-  const linkedDefects = log.linkedDefects ?? [];
-  const authorTooltip = [
-    `GitHub 作者：${log.authorName}`,
-    isMatched
-      ? `已匹配系统用户：${log.matchedDisplayName}${log.matchedUsername && log.matchedUsername !== log.matchedDisplayName ? `（${log.matchedUsername}）` : ''}`
-      : null,
-    coAuthors.length > 0
-      ? `联合作者：${coAuthors.map((co) => (co.matchedDisplayName ? `${co.name} = ${co.matchedDisplayName}` : co.name)).join('、')}`
-      : null,
-  ].filter(Boolean).join('\n');
-  return (
-    <motion.div
-      layout
-      initial={{ opacity: 0, y: isLiveNew ? -18 : 10, scale: isLiveNew ? 0.985 : 0.995 }}
-      animate={{ opacity: 1, y: 0, scale: 1 }}
-      exit={{ opacity: 0, y: -8, scale: 0.99 }}
-      transition={{
-        duration: isLiveNew ? 0.44 : 0.28,
-        delay: isLiveNew ? Math.min(index, 6) * 0.035 : 0,
-        ease: [0.25, 0.46, 0.45, 0.94],
-      }}
-      className="surface-row relative rounded-lg px-3.5 py-3 flex items-center gap-3"
-      style={{
-        background: isLiveNew
-          ? 'linear-gradient(90deg, var(--semantic-success-soft), var(--semantic-indigo-soft), var(--nested-block-bg))'
-          : 'var(--nested-block-bg)',
-        border: `1px solid ${isLiveNew ? 'var(--semantic-success-border)' : 'var(--nested-block-border)'}`,
-        boxShadow: isLiveNew ? '0 0 0 1px rgba(74, 222, 128, 0.08), 0 18px 42px rgba(16, 185, 129, 0.10)' : 'none',
-        textDecoration: 'none',
-      }}
-      title={commitDateTime}
-    >
-      <div
-        className="shrink-0 inline-flex items-center gap-1 px-2 h-[24px] rounded-md text-[12px] font-semibold"
-        style={{
-          background: 'var(--semantic-indigo-soft)',
-          color: 'var(--semantic-indigo-text)',
-          border: '1px solid var(--semantic-indigo-border)',
-          fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
-        }}
-      >
-        <GitCommit size={11} />
-        {log.shortSha}
-      </div>
-      <div
-        className="shrink-0 inline-flex items-center gap-1.5 h-[26px] px-2 rounded-md text-[12px]"
-        style={{
-          color: isMatched ? 'var(--semantic-success-text)' : 'var(--text-secondary)',
-          background: isMatched ? 'var(--semantic-success-soft)' : 'var(--nested-block-bg)',
-          border: `1px solid ${isMatched ? 'var(--semantic-success-border)' : 'var(--nested-block-border)'}`,
-        }}
-        title={authorTooltip}
-      >
-        {log.authorAvatarUrl ? (
-          <img
-            src={log.authorAvatarUrl}
-            alt=""
-            className="h-4 w-4 rounded-full"
-            referrerPolicy="no-referrer"
-            loading="lazy"
-          />
-        ) : (
-          <span
-            className="h-4 w-4 rounded-full inline-flex items-center justify-center text-[9px] font-semibold"
-            style={{
-              background: 'var(--semantic-indigo-soft)',
-              color: 'var(--semantic-indigo-text)',
-            }}
-          >
-            {avatarLetter}
-          </span>
-        )}
-        {primaryAuthorLabel}
-        {isMatched && <UserCheck size={11} style={{ flexShrink: 0 }} />}
-        {coAuthors.map((co) => (
-          <span
-            key={co.name}
-            className="inline-flex items-center gap-0.5"
-            style={{ color: co.matchedDisplayName ? 'var(--semantic-success-text)' : 'var(--text-muted)' }}
-          >
-            <span style={{ opacity: 0.55 }}>+</span>
-            {co.matchedDisplayName ?? co.name}
-            {co.matchedDisplayName && <UserCheck size={10} style={{ flexShrink: 0 }} />}
-          </span>
-        ))}
-      </div>
-      <div className="text-[13px] leading-relaxed flex-1 truncate text-token-secondary min-w-0">
-        {log.message}
-      </div>
-      <div
-        className="shrink-0 text-[12px]"
-        style={{
-          color: 'var(--text-muted)',
-          fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
-          fontVariantNumeric: 'tabular-nums',
-        }}
-      >
-        {relativeTime || formatDisplayDate('', log.commitTimeUtc)}
-      </div>
-      <LinkedDefectsPopover defects={linkedDefects} />
-      <a href={log.htmlUrl} target="_blank" rel="noreferrer" className="shrink-0 inline-flex" title="查看 GitHub commit">
-        <ExternalLink size={13} style={{ color: 'var(--text-muted)', opacity: 0.65, flexShrink: 0 }} />
-      </a>
-    </motion.div>
+    <div className="flex items-center gap-3 rounded-lg px-2 py-2 hover-bg-soft" title={hint}>
+      {avatarUrl
+        ? <img src={avatarUrl} alt="" className="h-5 w-5 shrink-0 rounded-full" referrerPolicy="no-referrer" loading="lazy" />
+        : <span aria-hidden className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-token-nested text-[10px] text-token-secondary">{(person.trim()[0] || '?').toUpperCase()}</span>}
+      <a href={href} target="_blank" rel="noreferrer" className="line-clamp-2 min-w-0 flex-1 text-[14px] leading-relaxed text-token-primary no-underline hover:underline sm:line-clamp-1">{title}</a>
+      {isNew && <span className="shrink-0 text-[11px] font-medium" style={{ color: 'var(--semantic-success-text)' }}>新</span>}
+      {note && <span className="shrink-0 text-[12px] text-token-muted">{note}</span>}
+      <LinkedDefectsPopover defects={defects} />
+      <span className="hidden max-w-[160px] shrink-0 truncate text-[12px] text-token-muted sm:block">{person}</span>
+      <span className="w-[72px] shrink-0 text-right text-[12px] tabular-nums text-token-muted">{time}</span>
+    </div>
   );
 }
 
 const HOTFIX_MONO = 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
 
-/** 热修复单行：被修复缺陷（可点编号进详情）+ 修复 commit/PR + 发布状态 + 验收链接 */
-function HotfixRow({ item, index }: { item: GitHubHotfixEntry; index: number }) {
-  const statusMeta = getPublishStatusMeta(item.publishStatus);
-  const relativeTime = formatRelativeTime(item.createdAt);
+/** 一条缺陷修复：标题进缺陷详情，下面一行是谁提的、改在哪、怎么验收 */
+function HotfixRow({ item }: { item: GitHubHotfixEntry }) {
   const defectUrl = `/defect-agent?defectId=${encodeURIComponent(item.defectId)}`;
   const reporterAvatar = resolveAvatarUrl({ avatarFileName: item.reporterAvatarFileName ?? undefined });
   return (
-    <motion.div
-      layout
-      initial={{ opacity: 0, y: 10, scale: 0.995 }}
-      animate={{ opacity: 1, y: 0, scale: 1 }}
-      exit={{ opacity: 0, y: -8, scale: 0.99 }}
-      transition={{ duration: 0.28, delay: Math.min(index, 8) * 0.025, ease: [0.25, 0.46, 0.45, 0.94] }}
-      className="surface-row rounded-lg px-3.5 py-3 flex flex-col gap-2 bg-token-nested border border-token-nested"
-    >
-      {/* 主行：热修复标记 + 缺陷编号（可点）+ 标题 + 发布状态 + 时间 */}
-      <div className="flex items-center gap-2 flex-wrap min-w-0">
-        <span
-          className="shrink-0 inline-flex items-center gap-1 px-2 h-[24px] rounded-md text-[12px] font-semibold"
-          style={{
-            background: 'var(--semantic-orange-soft)',
-            color: 'var(--semantic-orange-text)',
-            border: '1px solid var(--semantic-orange-border)',
-          }}
-        >
-          <Flame size={11} />
-          热修复
-        </span>
-        <Link
-          to={defectUrl}
-          className="shrink-0 inline-flex items-center gap-1 px-2 h-[24px] rounded-md text-[12px] font-semibold transition-all hover:brightness-110"
-          style={{
-            background: 'var(--semantic-info-soft)',
-            color: 'var(--semantic-info-text)',
-            border: '1px solid var(--semantic-info-border)',
-            fontFamily: HOTFIX_MONO,
-          }}
-          title="查看缺陷详情"
-        >
-          <Bug size={11} />
-          {item.defectNo ? `#${item.defectNo}` : '缺陷'}
-        </Link>
-        <Link
-          to={defectUrl}
-          className="text-[13px] leading-relaxed flex-1 truncate hover:underline text-token-secondary min-w-0"
-          title={item.defectTitle || '未命名缺陷'}
-        >
+    <div className="flex flex-col gap-1 rounded-lg px-2 py-2.5 hover-bg-soft">
+      <div className="flex min-w-0 items-center gap-3">
+        <Link to={defectUrl} className="line-clamp-2 min-w-0 flex-1 text-[14px] leading-relaxed text-token-primary hover:underline sm:line-clamp-1" title={item.defectNo ? `缺陷 ${item.defectNo}` : undefined}>
           {item.defectTitle || '未命名缺陷'}
         </Link>
-        <span
-          className="shrink-0 inline-flex items-center h-[24px] px-2 rounded-md text-[12px] font-semibold"
-          style={{
-            color: statusMeta.color,
-            background: statusMeta.bg,
-            border: `1px solid ${statusMeta.border}`,
-          }}
-        >
-          {statusMeta.label}
-        </span>
-        <span
-          className="shrink-0 text-[12px]"
-          style={{ color: 'var(--text-muted)', fontFamily: HOTFIX_MONO, fontVariantNumeric: 'tabular-nums' }}
-          title={item.createdAt ? new Date(item.createdAt).toLocaleString() : undefined}
-        >
-          {relativeTime}
-        </span>
+        <span className="shrink-0 text-[12px] text-token-muted">{getPublishStatusMeta(item.publishStatus).label}</span>
+        <span className="w-[72px] shrink-0 text-right text-[12px] tabular-nums text-token-muted" title={item.createdAt ? new Date(item.createdAt).toLocaleString() : undefined}>{formatRelativeTime(item.createdAt)}</span>
       </div>
 
       {/* 次行：提交人 + 修复 commit / PR + 验收链接 */}
@@ -2693,13 +1873,7 @@ function HotfixRow({ item, index }: { item: GitHubHotfixEntry; index: number }) 
             />
             提交人 {item.reporterName}
             {item.isSubmittedByMe && (
-              <span
-                className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[11px]"
-                style={{ color: 'var(--semantic-purple-text)', background: 'var(--semantic-purple-soft)', border: '1px solid var(--semantic-purple-border)' }}
-              >
-                <UserCheck size={10} />
-                我提交的
-              </span>
+              <span>（我提交的）</span>
             )}
           </span>
         )}
@@ -2741,6 +1915,6 @@ function HotfixRow({ item, index }: { item: GitHubHotfixEntry; index: number }) 
           </a>
         )}
       </div>
-    </motion.div>
+    </div>
   );
 }

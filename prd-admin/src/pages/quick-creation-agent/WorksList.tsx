@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { ChevronRight, Globe, PlayCircle, Plus } from 'lucide-react';
 import { Badge } from '@/components/design/Badge';
 import { Button } from '@/components/design/Button';
-import { SegmentedTabs } from '@/components/design/SegmentedTabs';
+import { SegmentPills } from '@/components/design/SegmentPills';
 import { RelativeTime } from '@/components/ui/RelativeTime';
 import { StyleFrame } from './TemplateFrames';
 import type { QcTemplate, QcWork } from './types';
@@ -48,20 +48,18 @@ export function WorksList({ works, total, templates, onOpen, onCreate }: {
         </div>
         <Button variant="primary" className="max-md:min-h-11" onClick={onCreate}><Plus size={15} />新建</Button>
       </div>
-      {/* 公共组件 SegmentedTabs 沿用正式实现（32px），触控高度差异记为框架债务 */}
-      <div className="overflow-x-auto" data-qc-touch-exempt>
-        <SegmentedTabs<Filter>
-          ariaLabel="按状态筛选"
-          value={filter}
-          onChange={setFilter}
-          items={[
-            { key: 'all', label: total != null && total > works.length ? `最近 ${works.length}` : `全部 ${works.length}` },
-            { key: 'active', label: `进行中 ${counts.active}` },
-            { key: 'attention', label: `需要处理 ${counts.attention}` },
-            { key: 'published', label: `已发布 ${counts.published}` },
-          ]}
-        />
-      </div>
+      <SegmentPills<Filter>
+        ariaLabel="按状态筛选"
+        className="self-start"
+        value={filter}
+        onChange={setFilter}
+        options={[
+          { value: 'all', label: total != null && total > works.length ? '最近' : '全部', badge: works.length },
+          { value: 'active', label: '进行中', badge: counts.active },
+          { value: 'attention', label: '需要处理', badge: counts.attention },
+          { value: 'published', label: '已发布', badge: counts.published },
+        ]}
+      />
       <ul className="m-0 list-none divide-y divide-[var(--border-faint)] overflow-hidden rounded-[var(--radius-card)] border border-token-subtle bg-[var(--bg-card)] p-0">
         {shown.map(w => {
           const t = tpl(w.templateId);
