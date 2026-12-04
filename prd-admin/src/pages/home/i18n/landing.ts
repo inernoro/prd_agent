@@ -456,7 +456,7 @@ const zh: TranslationShape = {
     // 这种句子放到任何一家公司的首页都成立，等于没说；居中三行排下来也是首屏最难看的一块。
     // 换成这一页接下来真的会演给你看的东西。
     subtitle:
-      '三十几个 Agent 在同一个台面上干活，模型调度和交付环境都在下面接着。你说一句话，产物落在画布或文档里，不是聊天记录里。',
+      '三十来个 Agent 在同一个台面上干活，模型调度和交付环境都在下面接着。你说一句话，产物落在画布或文档里，不是聊天记录里。',
     primaryCta: '进入 MAP',
     tagline: '说一句话，产物落在画布或文档里，不在聊天记录里',
     loopPrompts: ['把仓库的 doc/ 目录同步进知识库', '为新品发布会做一张海报：暖色，留白'],
@@ -595,7 +595,7 @@ const zh: TranslationShape = {
         { name: '规则 · 判据与接线纪律', time: '昨天' },
         { name: '规则 · 跨项目隔离', time: '昨天' },
         { name: '验收报告', time: '3d' },
-        { name: '报告 · MD 转 PPT', time: '3d' },
+        { name: '报告 · 会议录音整理', time: '3d' },
         { name: '报告 · 网关剥离波 2.5', time: '5d' },
         { name: '设计文档', time: '1w' },
         { name: '设计 · 首页重构', time: '1w' },
@@ -696,9 +696,9 @@ const zh: TranslationShape = {
   tail: {
     toolbox: {
       eyebrow: '百宝箱 · /ai-toolbox',
-      title: '不是六个 Agent，是三十几个，都在同一个台面上',
+      title: '不是六个 Agent，是三十来个，都在同一个台面上',
       description:
-        '这就是登录后「百宝箱」那一页：权属、类型、搜索、最近使用，一个不少。下面这十六个是从三十几个里挑出来的一屏，名字和图标取自百宝箱那份注册表；一句话是为这一屏改短的，完整那版在百宝箱里。',
+        '这就是登录后「百宝箱」那一页：权属、类型、搜索、最近使用，一个不少。下面这十六个是从三十来个里挑出来的一屏，名字和图标取自百宝箱那份注册表；一句话是为这一屏改短的，完整那版在百宝箱里。',
       note: '带「预览」标的是还没通过完整验收的，摆在这里而不是藏起来：能用到什么程度就说到什么程度。',
       tabs: ['全部', '我的', '别人的', '收藏'],
       kindTabs: ['全部类型', '智能体', '工具'],
@@ -710,7 +710,7 @@ const zh: TranslationShape = {
       emptyHint: '搜「配图」，跟配图相关的都浮上来',
       previewTag: '预览',
       beats: [
-        '三十几个 Agent，按干的活分四组',
+        '三十来个 Agent，按干的活分四组',
         '想干什么就搜什么',
         '跟「配图」相关的浮上来，其余淡下去',
         '选一个，直接开工',
@@ -721,7 +721,7 @@ const zh: TranslationShape = {
           items: [
             { name: '视觉创作智能体', desc: '文生图、图生图、多图组合，画布与对话同屏', icon: 'Palette' },
             { name: '文学创作智能体', desc: '写作、润色，整篇读完按段落语义一次配图', icon: 'PenTool' },
-            { name: '视觉分镜台', desc: '一句话拆成电影分镜，关键帧实时生长、逐镜精修', icon: 'Clapperboard', preview: true },
+            { name: '快速创作', desc: '把稿子做成视频或网页，选个风格就能出片', icon: 'Clapperboard', preview: true },
             { name: '视频创作智能体', desc: '文章转视频教程，AI 驱动分镜脚本与预览图', icon: 'Video' },
           ],
         },
@@ -730,7 +730,7 @@ const zh: TranslationShape = {
           items: [
             { name: '缺陷管理智能体', desc: '缺陷提交与跟踪，信息提取、分类、生成报告', icon: 'Bug' },
             { name: 'PR 审查智能体', desc: '用你自己的 GitHub 账号审查任意有权访问的 PR', icon: 'GitPullRequest' },
-            { name: '前端搭档智能体', desc: '给后端同事用：接 API、写组件、修报错、看截图现象', icon: 'FolderKanban', preview: true },
+            { name: '产品评审智能体', desc: '按多个维度过一遍方案，指出漏掉的地方', icon: 'ClipboardCheck' },
             { name: 'CDS Agent', desc: '远程跑 Claude Code / Codex 类沙箱任务，流式对话', icon: 'Terminal', preview: true },
           ],
         },
@@ -739,7 +739,7 @@ const zh: TranslationShape = {
           items: [
             { name: '我的分享', desc: '网页托管 / 周报 / 知识库 / 工作流的分享，统一在一处管', icon: 'Share2' },
             { name: '周报智能体', desc: '创建、提交、审阅，AI 生成、团队汇总、计划比对', icon: 'FileBarChart' },
-            { name: 'MD 转网页 PPT', desc: '粘一段 Markdown，出一份 reveal.js 网页演示', icon: 'FileText' },
+            { name: '网页托管', desc: '传上去就有链接，分享、统计都在一处', icon: 'Globe', preview: true },
             { name: '转录工作台', desc: '多模型 ASR 转写、时间戳编辑、模板转文案', icon: 'AudioLines' },
           ],
         },
@@ -748,12 +748,12 @@ const zh: TranslationShape = {
           items: [
             { name: '项目管理', desc: '立项、看板、甘特图，AI 自动把需求拆成任务', icon: 'FolderKanban', preview: true },
             { name: '产品管理', desc: '产品到缺陷全链路串联，版本化管理与分级追溯', icon: 'Blocks', preview: true },
-            { name: 'AI 竞技场智能体', desc: '多模型盲测对战，匿名 PK 后揭晓真实身份', icon: 'Swords' },
-            { name: '毒舌秘书', desc: '把模糊想法转成 MECE 执行清单', icon: 'PaSecretary', preview: true },
+            { name: '个人任务树', desc: '把要做的事拆开，推进到哪一眼看清', icon: 'ListTree', preview: true },
+            { name: '智能体接入台', desc: '让你常用的 AI 工具直接用上平台能力', icon: 'Plug', preview: true },
           ],
         },
       ],
-      footer: '这里列了 16 个，注册表里还有二十来个——搜索框比翻页快。',
+      footer: '这里列了 16 个，百宝箱里还有十几个——搜索框比翻页快。',
     },
     workflow: {
       eyebrow: '工作流 · /workflow-agent',
@@ -1027,7 +1027,7 @@ const zh: TranslationShape = {
     chapters: [
       { title: '视觉创作', headline: '一句话，一张图。', line: '产物落在画布上，不在聊天记录里' },
       { title: '文学与知识库', headline: '边写，边配图。', line: '读过的东西，自己连成一张网' },
-      { title: '百宝箱', headline: '三十几个 Agent。', line: '摆在同一个台面上' },
+      { title: '百宝箱', headline: '三十来个 Agent。', line: '摆在同一个台面上' },
       { title: '工作流', headline: '排好了，它自己跑。', line: '一串活儿，不用人盯' },
       { title: '模型池', headline: '一个倒下，下一个顶上。', line: '限流、超时、宕机，用户都感觉不到' },
       { title: 'CDS', headline: 'push，就上线。', line: '分支即环境，push 是唯一那一步' },
@@ -1369,7 +1369,7 @@ const en: TranslationShape = {
           items: [
             { name: 'Visual agent', desc: 'Text-to-image, image-to-image, composites — canvas and chat on one screen', icon: 'Palette' },
             { name: 'Writing agent', desc: 'Draft and polish, then illustrate every paragraph by meaning', icon: 'PenTool' },
-            { name: 'Storyboard bench', desc: 'One sentence becomes film shots; keyframes grow live, refined shot by shot', icon: 'Clapperboard', preview: true },
+            { name: 'Quick create', desc: 'Turn a draft into a video or a web page; pick a style and go', icon: 'Clapperboard', preview: true },
             { name: 'Video agent', desc: 'Turns an article into a tutorial video with AI-driven shots and previews', icon: 'Video' },
           ],
         },
@@ -1378,7 +1378,7 @@ const en: TranslationShape = {
           items: [
             { name: 'Defect agent', desc: 'File and track defects, with extraction, triage and generated reports', icon: 'Bug' },
             { name: 'PR review agent', desc: 'Reviews any PR you can access, using your own GitHub account', icon: 'GitPullRequest' },
-            { name: 'Frontend partner', desc: 'For backend folks: wire APIs, write components, fix errors, read screenshots', icon: 'FolderKanban', preview: true },
+            { name: 'Product review agent', desc: 'Checks a proposal from several angles and points out the gaps', icon: 'ClipboardCheck' },
             { name: 'CDS agent', desc: 'Runs Claude Code / Codex sandbox tasks remotely, streaming', icon: 'Terminal', preview: true },
           ],
         },
@@ -1387,7 +1387,7 @@ const en: TranslationShape = {
           items: [
             { name: 'My shares', desc: 'Every share link — hosted pages, weeklies, docs, workflows — in one place', icon: 'Share2' },
             { name: 'Weekly report agent', desc: 'Create, submit, review — AI drafts, the team rolls up, plans compare', icon: 'FileBarChart' },
-            { name: 'Markdown to slides', desc: 'Paste Markdown, get a reveal.js deck', icon: 'FileText' },
+            { name: 'Web hosting', desc: 'Upload, get a link; sharing and visits in one place', icon: 'Globe', preview: true },
             { name: 'Transcription bench', desc: 'Multi-model ASR, timestamp editing, templates into copy', icon: 'AudioLines' },
           ],
         },
@@ -1396,12 +1396,12 @@ const en: TranslationShape = {
           items: [
             { name: 'Project management', desc: 'Kickoff, boards, Gantt — AI breaks requirements into tasks', icon: 'FolderKanban', preview: true },
             { name: 'Product management', desc: 'Product to defect end to end, versioned and traceable by tier', icon: 'Blocks', preview: true },
-            { name: 'AI arena', desc: 'Blind multi-model duels; identities revealed after the vote', icon: 'Swords' },
-            { name: 'Blunt secretary', desc: 'Turns a vague idea into a MECE action list', icon: 'PaSecretary', preview: true },
+            { name: 'Task tree', desc: 'Break work down and see how far each branch has come', icon: 'ListTree', preview: true },
+            { name: 'Agent connections', desc: 'Let the AI tools you already use reach the platform', icon: 'Plug', preview: true },
           ],
         },
       ],
-      footer: 'Sixteen shown here; the registry holds another twenty or so — search beats paging.',
+      footer: 'Sixteen shown here; the toolbox holds another dozen or so — search beats paging.',
     },
     workflow: {
       eyebrow: 'Workflows · /workflow-agent',

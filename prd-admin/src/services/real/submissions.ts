@@ -23,12 +23,15 @@ export interface SubmissionItem {
 export async function listPublicSubmissions(params?: {
   contentType?: string;
   ownerUserId?: string;
+  /** 按作品名或作者找 */
+  keyword?: string;
   skip?: number;
   limit?: number;
 }) {
   const query = new URLSearchParams();
   if (params?.contentType) query.set('contentType', params.contentType);
   if (params?.ownerUserId) query.set('ownerUserId', params.ownerUserId);
+  if (params?.keyword) query.set('keyword', params.keyword);
   if (params?.skip != null) query.set('skip', String(params.skip));
   if (params?.limit != null) query.set('limit', String(params.limit));
   const qs = query.toString();

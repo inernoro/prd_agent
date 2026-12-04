@@ -1016,24 +1016,3 @@ export function GlobalDefectSubmitDialog() {
     </>
   ), document.body);
 }
-
-/**
- * DefectSubmitButton - 侧边栏提交缺陷按钮
- * 带呼吸动画效果
- */
-export function DefectSubmitButton({ collapsed }: { collapsed: boolean }) {
-  const openDialog = useGlobalDefectStore((s) => s.openDialog);
-
-  return (
-    <button
-      type="button"
-      onClick={() => openDialog()}
-      className="h-6 w-6 inline-flex items-center justify-center rounded-md transition-colors duration-200 hover-bg-soft shrink-0"
-      style={{ color: 'var(--text-muted)' }}
-      aria-label="提交缺陷"
-      title={collapsed ? '提交缺陷 (Cmd/Ctrl+B)' : '提交缺陷'}
-    >
-      <Bug size={14} className="defect-submit-breath" />
-    </button>
-  );
-}

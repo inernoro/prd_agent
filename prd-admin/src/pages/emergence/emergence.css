@@ -11,9 +11,9 @@
 .shimmer-line {
   background: linear-gradient(
     90deg,
-    rgba(255, 255, 255, 0.04) 0%,
-    rgba(255, 255, 255, 0.12) 50%,
-    rgba(255, 255, 255, 0.04) 100%
+    var(--nested-block-bg) 0%,
+    var(--border-default) 50%,
+    var(--nested-block-bg) 100%
   );
   background-size: 200% 100%;
   animation: emergence-shimmer 1.6s ease-in-out infinite;

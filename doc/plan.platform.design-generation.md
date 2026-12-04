@@ -208,5 +208,4 @@
 
 - [知识驱动设计生成体系](./design.platform.design-generation.md)
 - [网页托管与分享](./design.web-hosting.md)
-- [MD 转 PPT 对话工作台收尾](./plan.md-to-ppt.chat-redesign.md)
 - [知识库技术债务台账](https://github.com/inernoro/prd_agent/blob/853023509128fb785541408fd88591db860ce9bf/doc/debt.knowledge-base.md)

@@ -29,6 +29,7 @@ const ReportAgentPage = lazy(() => import('@/pages/report-agent').then(m => ({ d
 const TranscriptAgentPage = lazy(() => import('@/pages/transcript-agent').then(m => ({ default: m.TranscriptAgentPage })));
 const ShortcutsPage = lazy(() => import('@/pages/shortcuts-agent').then(m => ({ default: m.ShortcutsPage })));
 const WorkflowListPage = lazy(() => import('@/pages/workflow-agent').then(m => ({ default: m.WorkflowListPage })));
+const PortfolioShowcasePage = lazy(() => import('@/pages/PortfolioShowcasePage'));
 const MarketplacePage = lazy(() => import('@/pages/marketplace').then(m => ({ default: m.MarketplacePage })));
 const WritingWorkspacePage = lazy(() => import('@/pages/document-store/writing/WritingWorkspacePage'));
 const WritingCollectionPage = lazy(() => import('@/pages/document-store/writing/WritingCollectionPage'));
@@ -888,6 +889,19 @@ export const NAV_REGISTRY: NavRegistryEntry[] = [
       icon: 'FolderHeart',
       section: 'infra',
       tags: ['资源', '素材', '附件'],
+    },
+  },
+  {
+    path: '/showcase',
+    permission: 'access',
+    element: shellGuarded('access', <PortfolioShowcasePage />),
+    nav: {
+      label: '作品广场',
+      shortLabel: '作品',
+      description: '看看大家公开的图、文章和视频',
+      icon: 'GalleryHorizontalEnd',
+      section: 'infra',
+      tags: ['作品', '广场', '图片', '文章', '视频'],
     },
   },
   {

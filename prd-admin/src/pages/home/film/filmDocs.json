@@ -156,7 +156,6 @@
 "design.skill.marketplace-open-api",
 "design.skill.role-bundle",
 "design.skill.unified-skill-system",
-"design.speech-agent",
 "design.team-activity",
 "design.team-activity.voc",
 "design.video-agent.remotion-gap",
@@ -257,7 +256,6 @@
 "plan.emergence.tiktok-douyin-poster",
 "plan.frontend.apple-design-migration",
 "plan.frontend.mobile-adaptation",
-"plan.md-to-ppt.chat-redesign",
 "plan.platform.business-monitoring",
 "plan.platform.core-business-stability",
 "plan.platform.design-generation",
@@ -378,7 +376,6 @@
 "spec.report-agent",
 "spec.report-agent.phase5",
 "spec.report-agent.v2",
-"spec.speech-agent",
 "spec.srs",
 "spec.submission-gallery"
 ]

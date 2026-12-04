@@ -60,7 +60,6 @@ export const MOBILE_COMPAT_REGISTRY: Record<string, MobileCompatEntry> = {
   '/workflow-agent':          { level: 'pc-only', note: '工作流画布需要桌面端鼠标操作' },
   '/video-agent':             { level: 'pc-only', note: '视频生成需要大屏预览' },
   '/transcript-agent':        { level: 'pc-only', note: '转录工作台信息密度高' },
-  '/showcase':                { level: 'pc-only', note: '瀑布流展示专为宽屏设计' },
 };
 
 /**

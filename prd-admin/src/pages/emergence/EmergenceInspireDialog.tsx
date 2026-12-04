@@ -54,9 +54,6 @@ export function EmergenceInspireDialog({ parentTitle, onClose, onSubmit }: Props
       <div
         onClick={(e) => e.stopPropagation()}
         className="surface-popover flex max-h-[80vh] w-[min(520px,calc(100vw-32px))] flex-col rounded-[16px]"
-        style={{
-          backdropFilter: 'blur(40px) saturate(180%)',
-        }}
       >
         {/* 头部 */}
         <div className="surface-panel-header flex shrink-0 items-center gap-3 px-5 pb-3 pt-4">
@@ -100,7 +97,7 @@ export function EmergenceInspireDialog({ parentTitle, onClose, onSubmit }: Props
                 <button
                   key={preset}
                   onClick={() => setPrompt(prev => prev ? `${prev}\n${preset}` : preset)}
-                  className="surface-state-warning cursor-pointer rounded-[8px] px-2.5 py-1 text-[11px] transition-colors duration-150 hover:brightness-125"
+                  className="surface-row cursor-pointer rounded-[8px] px-2.5 py-1 text-[11px] transition-colors duration-150"
                 >
                   {preset}
                 </button>

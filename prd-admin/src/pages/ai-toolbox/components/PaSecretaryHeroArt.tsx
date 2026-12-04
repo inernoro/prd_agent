@@ -1,7 +1,7 @@
 import { useId } from 'react';
 
 /**
- * 毒舌秘书空状态大图 — 深蓝科技风（参考首页卡片 PaAgentCardArt）
+ * 毒舌秘书空状态大图 — 深蓝科技风
  * 圆角深蓝渐变底 + 科技网格 + 星芒（idle 呼吸 + 光环脉冲）
  */
 export function PaSecretaryHeroArt({ size = 88 }: { size?: number }) {

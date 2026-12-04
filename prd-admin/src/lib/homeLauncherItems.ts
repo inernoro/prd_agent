@@ -148,6 +148,14 @@ export function buildStaticInfra(p: LauncherPerms): ToolboxItem[] {
       routePath: '/my-assets',
     } as ToolboxItem,
     {
+      id: '__showcase__',
+      name: '作品广场',
+      description: '看看大家公开的图、文章和视频',
+      icon: 'GalleryHorizontalEnd',
+      tags: ['作品', '广场', '图片', '文章', '视频'],
+      routePath: '/showcase',
+    } as ToolboxItem,
+    {
       id: '__marketplace__',
       name: '海鲜市场',
       description: '社区共享的提示词、水印、参考图、工具',

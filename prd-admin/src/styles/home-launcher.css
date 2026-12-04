@@ -15,7 +15,9 @@
   height: 260px;
   pointer-events: none;
   background: var(--home-ambient-background);
-  mask-image: linear-gradient(180deg, #000 0%, rgba(0, 0, 0, 0.7) 52%, transparent 100%);
+  /* 左边也淡出：导航没有自己的底色，硬边会切出一条竖缝 */
+  mask-image: linear-gradient(180deg, #000 0%, rgba(0, 0, 0, 0.7) 52%, transparent 100%), linear-gradient(90deg, transparent, black 160px);
+  mask-composite: intersect;
   opacity: calc(var(--home-ambient-opacity) * 0.5);
   filter: saturate(0.8);
 }

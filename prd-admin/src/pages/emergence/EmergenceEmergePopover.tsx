@@ -58,7 +58,6 @@ export function EmergenceEmergePopover({ disabled, onEmerge }: Props) {
               top: anchor.y,
               right: `calc(100vw - ${anchor.x + 340}px)`,
               width: 340,
-              backdropFilter: 'blur(40px) saturate(180%)',
             }}
           >
             <div className="px-4 pt-3.5 pb-2">
@@ -77,7 +76,7 @@ export function EmergenceEmergePopover({ disabled, onEmerge }: Props) {
               </div>
               <div className="min-w-0">
                 <p className="mb-0.5 text-[12px] font-semibold text-token-primary">
-                  二维涌现·跨系统组合
+                  把想法组合起来
                 </p>
                 <p className="text-[11px] leading-[1.55] text-token-muted">
                   AI 把已有的 2+ 个节点"接上"，在当前技术边界内发现它们的组合产物。结果必须基于现实锚点，每条都能落地。
@@ -95,7 +94,7 @@ export function EmergenceEmergePopover({ disabled, onEmerge }: Props) {
               </div>
               <div className="min-w-0">
                 <p className="mb-0.5 text-[12px] font-semibold text-token-primary">
-                  三维幻想·放飞想象
+                  大胆设想
                 </p>
                 <p className="text-[11px] leading-[1.55] text-token-muted">
                   放宽技术约束，想 3-5 年后的可能性。每条幻想都会标注"需要假设什么"，帮你辨别哪些是火花、哪些需要等风。

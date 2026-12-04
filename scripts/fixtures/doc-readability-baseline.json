@@ -850,12 +850,6 @@
       "bare": 0,
       "impl": 0,
       "src": 1
-    },
-    "spec.speech-agent.md": {
-      "missing": 0,
-      "bare": 0,
-      "impl": 0,
-      "src": 1
     }
   }
 }

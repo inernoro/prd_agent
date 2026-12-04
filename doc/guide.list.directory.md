@@ -64,7 +64,6 @@
 - [周报 Agent Phase 5 — 用户故事 · 规格](./spec.report-agent.phase5.md) `spec.report-agent.phase5`
 - [周报 Agent v2.0 产品需求 · 规格](./spec.report-agent.v2.md) `spec.report-agent.v2`
 - [周报 Agent (Report Agent) — 产品需求文档 · 规格](./spec.report-agent.md) `spec.report-agent`
-- [演讲智能体 (Speech Agent) · 产品规格 · 规格](./spec.speech-agent.md) `spec.speech-agent`
 - [PRD Agent 系统需求规格 · 规格](./spec.srs.md) `spec.srs`
 - [作品投稿与画廊展示 · 规格](./spec.submission-gallery.md) `spec.submission-gallery`
 
@@ -186,7 +185,6 @@
 - [海鲜市场技能开放接口设计 (Skill Marketplace Open API) · 设计](./design.skill.marketplace-open-api.md) `design.skill.marketplace-open-api`
 - [角色技能套装 · 设计](./design.skill.role-bundle.md) `design.skill.role-bundle`
 - [技能系统统一设计 · 设计](./design.skill.unified-skill-system.md) `design.skill.unified-skill-system`
-- [演讲智能体 · 设计](./design.speech-agent.md) `design.speech-agent`
 - [团队动态与用户体验之声（VOC） · 设计](./design.team-activity.voc.md) `design.team-activity.voc`
 - [团队动态（工作日志时间线）设计 · 设计](./design.team-activity.md) `design.team-activity`
 - [Remotion 视频质量差距分析 · 设计](./design.video-agent.remotion-gap.md) `design.video-agent.remotion-gap`
@@ -367,7 +365,6 @@
 - [抖音与 TikTok 真订阅闭环 · 计划](./plan.emergence.tiktok-douyin-poster.md) `plan.emergence.tiktok-douyin-poster`
 - [前端 Apple 设计系统迁移 · 计划](./plan.frontend.apple-design-migration.md) `plan.frontend.apple-design-migration`
 - [前端移动端适配 · 计划](./plan.frontend.mobile-adaptation.md) `plan.frontend.mobile-adaptation`
-- [MD 转 PPT 对话工作台收尾 · 计划](./plan.md-to-ppt.chat-redesign.md) `plan.md-to-ppt.chat-redesign`
 - [知识驱动设计生成体系 · 计划](./plan.platform.design-generation.md) `plan.platform.design-generation`
 - [OpenDesign 六步实施计划](./plan.platform.open-design.md) `plan.platform.open-design`
 - [OpenDesign 内核与能力边界](./design.platform.open-design.kernel.md) `design.platform.open-design.kernel`

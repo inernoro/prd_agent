@@ -596,6 +596,8 @@ public sealed class DailyTipsController : ControllerBase
     /// </summary>
     internal static readonly string[] RetiredSeedSourceIds =
     {
+        // 作品广场不再有大标题、返回按钮和排序说明，旧教程的落点都已不在
+        "showcase-page-guide",
         "webpages-basics", "visual-first-image", "library-publish",
         // 网页托管「本周改动」碎片教程已退役:其内容(排序/分组 pill、视图切换、整页提亮)
         // 已并入网页托管的本页上手教程。
@@ -1113,24 +1115,21 @@ public sealed class DailyTipsController : ControllerBase
                 }),
 
             // 12. 作品广场 —— 本页教程
-            T("showcase-page-guide", "card",
-                "作品广场：本页 6 步上手教程",
-                "浏览全平台 AI 生成的优秀作品（视觉 + 文学），发现灵感。",
+            T("showcase-gallery-page-guide", "card",
+                "作品广场：本页 3 步上手教程",
+                "看看大家公开的图、文章和视频。",
                 "/showcase",
                 "开始本页教程",
-                "[data-tour-id=showcase-hero-title]",
+                "[data-tour-id=showcase-search]",
                 0,
                 new DailyTipAutoAction
                 {
                     Scroll = "center",
                     Steps = new List<DailyTipTourStep>
                     {
-                        new() { Selector = "[data-tour-id=showcase-hero-title]", Title = "第 1 步：欢迎来到作品广场", Body = "这里展示全平台由 AI 生成的优秀作品（视觉创作 + 文学创作），逛一逛找灵感。", NavigateTo = "/showcase" },
-                        new() { Selector = "[data-tour-id=showcase-tabs]", Title = "第 2 步：按类型筛选", Body = "全部 / 视觉创作 / 文学创作 三个 tab 切换。" },
-                        new() { Selector = "[data-tour-id=showcase-sort]", Title = "第 3 步：排序", Body = "默认按「最受欢迎」展示，热门作品靠前。" },
-                        new() { Selector = "[data-tour-id=showcase-search]", Title = "第 4 步：搜索作品", Body = "顶部搜索框按关键词找作品。" },
-                        new() { Selector = "[data-tour-id=showcase-gallery]", Title = "第 5 步：浏览作品墙", Body = "瀑布流展示作品，点开看大图和作者主页。" },
-                        new() { Selector = "[data-tour-id=showcase-back]", Title = "第 6 步：返回首页", Body = "左上角返回按钮回到首页。看完点「完成」" },
+                        new() { Selector = "[data-tour-id=showcase-search]", Title = "第 1 步：找作品", Body = "按作品名或作者查找；左边的分区可以只看图、文章或视频。", NavigateTo = "/showcase" },
+                        new() { Selector = "[data-tour-id=showcase-creators]", Title = "第 2 步：只看某个人", Body = "点一个头像，只看这位同事的作品，再点一次恢复。" },
+                        new() { Selector = "[data-tour-id=showcase-gallery]", Title = "第 3 步：打开作品", Body = "点开看大图和创作过程，喜欢就点个赞。看完点「完成」" },
                     },
                 }),
 

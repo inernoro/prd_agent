@@ -44,37 +44,31 @@ export interface EmergenceNodeData {
 
 type EmergenceNodeType = NodeProps & { data: EmergenceNodeData };
 
-// ── 维度视觉配置（使用项目色彩规范 rgba 格式）──
-const dimensionConfig: Record<number, {
-  accent: string; accentBg: string; accentBorder: string;
-  label: string; Icon: typeof Zap;
-}> = {
-  1: {
-    accent: 'rgba(59,130,246,0.85)', accentBg: 'rgba(59,130,246,0.08)', accentBorder: 'rgba(59,130,246,0.15)',
-    label: '系统内', Icon: Zap,
-  },
-  2: {
-    accent: 'rgba(147,51,234,0.85)', accentBg: 'rgba(147,51,234,0.08)', accentBorder: 'rgba(147,51,234,0.15)',
-    label: '跨系统', Icon: Sparkle,
-  },
-  3: {
-    accent: 'rgba(234,179,8,0.85)', accentBg: 'rgba(234,179,8,0.08)', accentBorder: 'rgba(234,179,8,0.15)',
-    label: '幻想', Icon: Star,
-  },
+const tint = (color: string, percent: number) => `color-mix(in srgb, ${color} ${percent}%, transparent)`;
+const dimension = (accent: string, Icon: typeof Zap) => ({ accent, accentBg: tint(accent, 10), Icon });
+const dimensionConfig: Record<number, ReturnType<typeof dimension>> = {
+  1: dimension('var(--accent-fg-blue)', Zap),
+  2: dimension('var(--accent-fg-violet)', Sparkle),
+  3: dimension('var(--accent-fg-amber)', Star),
+};
+
+// 卡片是一张实心的纸，想法的种类只用左上角的小图标区分
+const paper: React.CSSProperties = {
+  background: 'var(--panel-solid)', borderRadius: 14, boxShadow: 'var(--shadow-card)', minWidth: 220, maxWidth: 300,
 };
 
 const statusConfig: Record<string, { icon: typeof CheckCircle2; label: string; color: string; bg: string; next: string }> = {
-  idea: { icon: Lightbulb, label: '想法', color: 'rgba(255,255,255,0.5)', bg: 'rgba(255,255,255,0.04)', next: 'planned' },
-  planned: { icon: Clock, label: '计划中', color: 'var(--accent-fg-blue)', bg: 'rgba(59,130,246,0.08)', next: 'building' },
-  building: { icon: Pencil, label: '开发中', color: 'var(--accent-fg-amber)', bg: 'rgba(234,179,8,0.08)', next: 'done' },
-  done: { icon: CheckCircle2, label: '已完成', color: 'var(--accent-fg-success)', bg: 'rgba(34,197,94,0.08)', next: 'idea' },
+  idea: { icon: Lightbulb, label: '想法', color: 'var(--text-muted)', bg: 'var(--nested-block-bg)', next: 'planned' },
+  planned: { icon: Clock, label: '计划中', color: 'var(--accent-fg-blue)', bg: tint('var(--accent-fg-blue)', 10), next: 'building' },
+  building: { icon: Pencil, label: '开发中', color: 'var(--accent-fg-amber)', bg: tint('var(--accent-fg-amber)', 10), next: 'done' },
+  done: { icon: CheckCircle2, label: '已完成', color: 'var(--accent-fg-success)', bg: tint('var(--accent-fg-success)', 10), next: 'idea' },
 };
 
 function StarRating({ score, max = 5 }: { score: number; max?: number }) {
   return (
     <span className="inline-flex gap-px">
       {Array.from({ length: max }, (_, i) => (
-        <span key={i} className="text-[10px]" style={{ opacity: i < score ? 1 : 0.2 }}>★</span>
+        <span key={i} className="text-[11px]" style={{ opacity: i < score ? 1 : 0.2 }}>★</span>
       ))}
     </span>
   );
@@ -85,7 +79,7 @@ function TypingCursor({ accent }: { accent: string }) {
   return (
     <span
       className="inline-block ml-0.5 align-middle emergence-typing-cursor"
-      style={{ width: 4, height: 9, background: accent, borderRadius: 1, boxShadow: `0 0 6px ${accent}` }}
+      style={{ width: 4, height: 9, background: accent, borderRadius: 1 }}
     />
   );
 }
@@ -153,14 +147,7 @@ function PlaceholderNode({ data }: EmergenceNodeType) {
     <div
       className={`${showLive || showThinking ? '' : 'emergence-placeholder '}emergence-node-enter p-3`}
       style={{
-        background: `linear-gradient(180deg, var(--glass-bg-start) 0%, var(--glass-bg-end) 100%)`,
-        border: `1px dashed ${dim.accentBorder}`,
-        borderRadius: 16,
-        boxShadow: '0 8px 16px -4px rgba(0, 0, 0, 0.3), inset 0 1px 1px rgba(255, 255, 255, 0.06)',
-        backdropFilter: 'blur(40px) saturate(180%)',
-        WebkitBackdropFilter: 'blur(40px) saturate(180%)',
-        minWidth: 220,
-        maxWidth: 300,
+        ...paper,
         width: 240,
         animationDelay: delay,
       }}
@@ -171,14 +158,14 @@ function PlaceholderNode({ data }: EmergenceNodeType) {
       {/* 标题行：图标 + 阶段标签 / shimmer */}
       <div className="flex items-center gap-2 mb-2">
         <div className="w-7 h-7 rounded-[8px] flex items-center justify-center flex-shrink-0"
-          style={{ background: dim.accentBg, border: `1px solid ${dim.accentBorder}` }}>
+          style={{ background: dim.accentBg }}>
           {showThinking
             ? <BrainCircuit size={13} className="emergence-pulse" style={{ color: dim.accent, opacity: 0.9 }} />
             : <dim.Icon size={13} style={{ color: dim.accent, opacity: showLive ? 0.9 : 0.5 }} />}
         </div>
         <div className="flex-1 min-w-0">
           {headerLabel ? (
-            <div className="text-[10px] tracking-wider" style={{ color: dim.accent, opacity: 0.85 }}>
+            <div className="text-[11px] tracking-wider" style={{ color: dim.accent, opacity: 0.85 }}>
               {headerLabel}
             </div>
           ) : (
@@ -191,7 +178,7 @@ function PlaceholderNode({ data }: EmergenceNodeType) {
         <div className="mb-2">
           {/* 正在生长的节点卡：标题 → 描述 → 评分 → 标签 → 次要长字段 */}
           {draft?.title ? (
-            <div className="text-[13px] font-semibold mb-1 emergence-live-text"
+            <div className="text-[14px] font-semibold mb-1 emergence-live-text"
               style={{
                 color: 'var(--text-primary)', wordBreak: 'break-word',
                 display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden',
@@ -204,7 +191,7 @@ function PlaceholderNode({ data }: EmergenceNodeType) {
           ) : null}
 
           {draft?.description ? (
-            <p className="text-[11px] leading-[1.5] mb-1.5 emergence-live-text"
+            <p className="text-[12px] leading-[1.5] mb-1.5 emergence-live-text"
               style={{
                 color: 'var(--text-muted)', wordBreak: 'break-word',
                 display: '-webkit-box', WebkitLineClamp: 3, WebkitBoxOrient: 'vertical', overflow: 'hidden',
@@ -217,7 +204,7 @@ function PlaceholderNode({ data }: EmergenceNodeType) {
           ) : null}
 
           {(draft?.valueScore !== undefined || draft?.difficultyScore !== undefined) && (
-            <div className="flex items-center gap-3 text-[11px] mb-1.5 emergence-live-text"
+            <div className="flex items-center gap-3 text-[12px] mb-1.5 emergence-live-text"
               style={{ color: 'var(--text-muted)' }}>
               {draft?.valueScore !== undefined && <span>价值 <StarRating score={draft.valueScore} /></span>}
               {draft?.difficultyScore !== undefined && <span>难度 <StarRating score={draft.difficultyScore} /></span>}
@@ -227,7 +214,7 @@ function PlaceholderNode({ data }: EmergenceNodeType) {
           {draft && draft.tags.length > 0 && (
             <div className="flex gap-1 flex-wrap mb-1.5" style={{ maxHeight: 40, overflow: 'hidden' }}>
               {draft.tags.slice(0, 3).map((tag) => (
-                <span key={tag} className="surface-row text-[10px] px-1.5 py-0.5 rounded-[6px] emergence-live-text">
+                <span key={tag} className="surface-row text-[11px] px-1.5 py-0.5 rounded-[6px] emergence-live-text">
                   {tag}
                 </span>
               ))}
@@ -237,7 +224,7 @@ function PlaceholderNode({ data }: EmergenceNodeType) {
           {draft?.activeField && (
             <div className="mb-1.5">
               <StreamTailWindow height={30} fade={10}>
-                <p className="text-[10px] leading-[1.5] emergence-live-text"
+                <p className="text-[11px] leading-[1.5] emergence-live-text"
                   style={{ color: 'var(--text-muted)', opacity: 0.75, wordBreak: 'break-word' }}>
                   <span style={{ color: dim.accent, opacity: 0.9 }}>{draft.activeField.label} </span>
                   {draft.activeField.text}
@@ -249,12 +236,11 @@ function PlaceholderNode({ data }: EmergenceNodeType) {
 
           {/* 已完成的构思：勾选 chip 让进度可感知 */}
           {doneCount > 0 && (
-            <div className="flex gap-1 flex-wrap pt-1.5 mt-0.5" style={{ borderTop: '1px solid rgba(255,255,255,0.05)', maxHeight: 44, overflow: 'hidden' }}>
+            <div className="flex gap-1 flex-wrap pt-1.5 mt-0.5" style={{ maxHeight: 44, overflow: 'hidden' }}>
               {preview.doneTitles.map((t) => (
-                <span key={t} className="inline-flex items-center gap-1 text-[9px] px-1.5 py-0.5 rounded-[6px] emergence-live-text"
+                <span key={t} className="inline-flex items-center gap-1 text-[11px] px-1.5 py-0.5 rounded-[6px] emergence-live-text"
                   style={{
-                    background: 'rgba(34,197,94,0.08)',
-                    border: '1px solid rgba(34,197,94,0.18)',
+                    background: tint('var(--accent-fg-success)', 10),
                     color: 'var(--accent-fg-success)',
                     maxWidth: '100%',
                   }}>
@@ -299,10 +285,9 @@ function PlaceholderNode({ data }: EmergenceNodeType) {
       )}
 
       {/* 底部进度文案（随生成进度变化，不再是静止占位文案） */}
-      <div className="pt-2 flex items-center justify-center gap-1.5"
-        style={{ borderTop: '1px solid rgba(255,255,255,0.05)' }}>
+      <div className="pt-2 flex items-center justify-center gap-1.5">
         <Sparkle size={11} className="emergence-twinkle" style={{ color: dim.accent, animationDelay: delay }} />
-        <span className="text-[10px] emergence-pulse" style={{ color: 'var(--text-muted)', animationDelay: delay }}>
+        <span className="text-[11px] emergence-pulse" style={{ color: 'var(--text-muted)', animationDelay: delay }}>
           {footerLabel}
         </span>
       </div>
@@ -320,24 +305,8 @@ function EmergenceNodeInner(props: EmergenceNodeType) {
   const sc = statusConfig[data.status] ?? statusConfig.idea;
   const isSeed = data.nodeType === 'seed';
 
-  // 样式 memo 必须在任何条件 return 之前,以遵守 rules-of-hooks
-  const cardStyle = useMemo((): React.CSSProperties => ({
-    background: `linear-gradient(180deg, var(--glass-bg-start) 0%, var(--glass-bg-end) 100%)`,
-    border: `1px ${data.dimension === 2 ? 'dashed' : 'solid'} ${dim.accentBorder.replace('0.15', selected ? '0.4' : '0.18')}`,
-    borderRadius: 16,
-    boxShadow: [
-      selected ? `0 0 0 2px ${dim.accent.replace('0.85', '0.3')}` : '',
-      '0 8px 16px -4px rgba(0, 0, 0, 0.3)',
-      'inset 0 1px 1px rgba(255, 255, 255, 0.08)',
-      data.dimension === 3 ? `0 0 24px -4px rgba(234,179,8,0.12)` : '',
-    ].filter(Boolean).join(', '),
-    backdropFilter: 'blur(40px) saturate(180%)',
-    WebkitBackdropFilter: 'blur(40px) saturate(180%)',
-    minWidth: 220,
-    maxWidth: 300,
-  }), [dim, selected, data.dimension]);
+  const cardStyle: React.CSSProperties = selected ? { ...paper, boxShadow: '0 0 0 2px var(--accent-primary)' } : paper;
 
-  // 占位骨架节点走独立渲染路径(hooks 已全部执行完毕)
   if (data.isPlaceholder) return <PlaceholderNode {...props} />;
 
   return (
@@ -354,11 +323,11 @@ function EmergenceNodeInner(props: EmergenceNodeType) {
       {/* 标题行 */}
       <div className="flex items-center gap-2 mb-2">
         <div className="w-7 h-7 rounded-[8px] flex items-center justify-center flex-shrink-0"
-          style={{ background: dim.accentBg, border: `1px solid ${dim.accentBorder}` }}>
+          style={{ background: dim.accentBg }}>
           <dim.Icon size={13} style={{ color: dim.accent }} />
         </div>
         <div className="min-w-0 flex-1">
-          <div className="text-[13px] font-semibold truncate" style={{ color: 'var(--text-primary)' }}>
+          <div className="text-[14px] font-semibold truncate" style={{ color: 'var(--text-primary)' }}>
             {data.label}
           </div>
         </div>
@@ -366,29 +335,29 @@ function EmergenceNodeInner(props: EmergenceNodeType) {
         <button
           onClick={(e) => { e.stopPropagation(); data.onStatusChange?.(sc.next); }}
           className="flex items-center gap-1 px-1.5 py-0.5 rounded-[6px] cursor-pointer transition-all duration-200 flex-shrink-0 hover:brightness-125"
-          style={{ background: sc.bg, border: `1px solid ${sc.color.replace('0.85', '0.2')}` }}
+          style={{ background: sc.bg }}
           title={`点击切换状态 → ${statusConfig[sc.next]?.label}`}
         >
           <sc.icon size={10} style={{ color: sc.color }} />
-          <span className="text-[9px] font-semibold" style={{ color: sc.color }}>{sc.label}</span>
+          <span className="text-[11px] font-semibold" style={{ color: sc.color }}>{sc.label}</span>
         </button>
       </div>
 
       {/* 描述 */}
-      <p className="text-[11px] leading-[1.5] mb-2"
+      <p className="text-[12px] leading-[1.5] mb-2"
         style={{ color: 'var(--text-muted)', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>
         {data.description}
       </p>
 
       {/* 评分行 */}
-      <div className="flex items-center gap-3 text-[11px] mb-2" style={{ color: 'var(--text-muted)' }}>
+      <div className="flex items-center gap-3 text-[12px] mb-2" style={{ color: 'var(--text-muted)' }}>
         <span>价值 <StarRating score={data.valueScore} /></span>
         <span>难度 <StarRating score={data.difficultyScore} /></span>
       </div>
 
       {/* 假设条件（二维/三维） */}
       {data.bridgeAssumptions?.length > 0 && (
-        <p className="text-[10px] italic mb-2" style={{ color: 'var(--text-muted)', opacity: 0.7 }}>
+        <p className="text-[11px] italic mb-2" style={{ color: 'var(--text-muted)', opacity: 0.7 }}>
           假设：{data.bridgeAssumptions.slice(0, 2).join('；')}
         </p>
       )}
@@ -396,13 +365,13 @@ function EmergenceNodeInner(props: EmergenceNodeType) {
       {/* 缺失能力警告 */}
       {data.missingCapabilities?.length > 0 && (
         <div className="mb-2 p-1.5 rounded-[6px]"
-          style={{ background: 'rgba(234,179,8,0.06)', border: '1px solid rgba(234,179,8,0.15)' }}>
+          style={{ background: tint('var(--accent-fg-amber)', 8) }}>
           <div className="flex items-start gap-1.5">
             <AlertTriangle size={10} className="mt-0.5 flex-shrink-0" style={{ color: 'var(--accent-fg-amber)' }} />
             <div>
-              <p className="text-[9px] font-semibold mb-0.5" style={{ color: 'var(--accent-fg-amber)' }}>需外部支持</p>
+              <p className="text-[11px] font-semibold mb-0.5" style={{ color: 'var(--accent-fg-amber)' }}>需外部支持</p>
               {data.missingCapabilities.slice(0, 2).map((mc, i) => (
-                <p key={i} className="text-[9px] leading-[1.4]" style={{ color: 'var(--text-muted)' }}>{mc}</p>
+                <p key={i} className="text-[11px] leading-[1.4]" style={{ color: 'var(--text-muted)' }}>{mc}</p>
               ))}
             </div>
           </div>
@@ -413,7 +382,7 @@ function EmergenceNodeInner(props: EmergenceNodeType) {
       {data.tags?.length > 0 && (
         <div className="flex gap-1 flex-wrap mb-2">
           {data.tags.slice(0, 3).map((tag) => (
-            <span key={tag} className="surface-row text-[10px] px-1.5 py-0.5 rounded-[6px]">
+            <span key={tag} className="surface-row text-[11px] px-1.5 py-0.5 rounded-[6px]">
               {tag}
             </span>
           ))}
@@ -422,16 +391,15 @@ function EmergenceNodeInner(props: EmergenceNodeType) {
 
       {/* 操作按钮：左=增加灵感（带提示词） 右=探索（不带提示词） */}
       {(data.onExplore || data.onInspire) && (
-        <div className="pt-2 flex items-stretch gap-1.5" style={{ borderTop: '1px solid rgba(255,255,255,0.05)' }}>
+        <div className="pt-2 flex items-stretch gap-1.5">
           {data.onInspire && (
             <button
               onClick={(e) => { e.stopPropagation(); if (!data.isExploring) data.onInspire?.(); }}
               disabled={data.isExploring}
-              className="flex-1 h-7 rounded-[8px] text-[11px] font-semibold flex items-center justify-center gap-1.5 transition-all duration-150 hover:brightness-125 active:scale-[0.97] disabled:active:scale-100"
+              className="flex-1 h-7 rounded-[8px] text-[12px] font-semibold flex items-center justify-center gap-1.5 transition-all duration-150 hover:brightness-125 active:scale-[0.97] disabled:active:scale-100"
               style={{
-                background: 'rgba(234,179,8,0.08)',
-                border: '1px solid rgba(234,179,8,0.2)',
-                color: 'var(--accent-fg-amber)',
+                background: 'var(--nested-block-bg)',
+                color: 'var(--text-secondary)',
                 opacity: data.isExploring ? 0.4 : 1,
                 cursor: data.isExploring ? 'not-allowed' : 'pointer',
               }}
@@ -445,11 +413,10 @@ function EmergenceNodeInner(props: EmergenceNodeType) {
               data-tour-id="emergence-explore-btn"
               onClick={(e) => { e.stopPropagation(); if (!data.isExploring) data.onExplore?.(); }}
               disabled={data.isExploring}
-              className="flex-1 h-7 rounded-[8px] text-[11px] font-semibold flex items-center justify-center gap-1.5 transition-all duration-150 hover:brightness-125 active:scale-[0.97] disabled:active:scale-100"
+              className="flex-1 h-7 rounded-[8px] text-[12px] font-semibold flex items-center justify-center gap-1.5 transition-all duration-150 hover:brightness-125 active:scale-[0.97] disabled:active:scale-100"
               style={{
-                background: dim.accentBg,
-                border: `1px solid ${dim.accentBorder}`,
-                color: dim.accent,
+                background: 'var(--nested-block-bg)',
+                color: 'var(--text-primary)',
                 cursor: data.isExploring ? 'progress' : 'pointer',
               }}
               title={data.isExploring ? '该节点正在流式探索中…' : '直接探索，AI 自由发散子能力'}
