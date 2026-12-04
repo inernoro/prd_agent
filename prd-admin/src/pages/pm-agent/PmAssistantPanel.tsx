@@ -179,7 +179,7 @@ export function PmAssistantPanel({ prefill }: { prefill?: { text: string; nonce:
     <div className="h-full min-h-0 flex flex-col">
       {/* 头部 */}
       <div className="shrink-0 flex items-center gap-2 px-5 py-3.5 border-b border-token-subtle">
-        <Sparkles size={16} className="text-blue-300" />
+        <Sparkles size={16} className="text-token-secondary" />
         <div className="flex flex-col min-w-0">
           <span className="text-sm font-semibold text-token-primary">AI助手</span>
           <span className="text-[11px] text-token-muted truncate">基于你全部相关项目的数据，跨项目问答与操作</span>
@@ -204,7 +204,7 @@ export function PmAssistantPanel({ prefill }: { prefill?: { text: string; nonce:
         {history.length === 0 && !pendingQ && (
           <div className="h-full flex flex-col items-center justify-center gap-3 text-center px-6">
             <div className="w-12 h-12 rounded-2xl flex items-center justify-center bg-blue-500/10">
-              <Sparkles size={22} className="text-blue-300" />
+              <Sparkles size={22} className="text-token-secondary" />
             </div>
             <div className="text-sm text-token-secondary font-medium">问点什么吧</div>
             <div className="text-[12px] text-token-muted leading-relaxed max-w-md">
@@ -364,7 +364,7 @@ function ActionResults({ items }: { items: PmAssistantActionResult[] }) {
               <span className="text-[11px] text-token-muted shrink-0 truncate" style={{ maxWidth: 120 }}>{r.projectTitle}</span>
             )}
             <span className="text-[12px] text-token-primary truncate flex-1">{r.title}</span>
-            <span className="flex items-center gap-1 text-[11px] text-blue-300/70 opacity-0 group-hover:opacity-100 transition-opacity shrink-0">
+            <span className="flex items-center gap-1 text-[11px] text-token-muted opacity-0 group-hover:opacity-100 transition-opacity shrink-0">
               查看 <ExternalLink size={11} />
             </span>
           </button>
@@ -408,7 +408,7 @@ function AiRow({ text, streaming, children }: { text?: string; streaming?: boole
   return (
     <div className="flex items-start gap-2">
       <div className="w-7 h-7 rounded-full shrink-0 flex items-center justify-center bg-blue-500/15 mt-0.5">
-        <Sparkles size={14} className="text-blue-300" />
+        <Sparkles size={14} className="text-token-secondary" />
       </div>
       <div className="group relative max-w-[85%] text-[13px] text-token-primary bg-token-nested border border-token-subtle rounded-2xl rounded-tl-sm px-3 py-2 leading-relaxed whitespace-pre-wrap">
         {children ?? text}
