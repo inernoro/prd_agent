@@ -228,8 +228,7 @@ public sealed partial class EmergenceWorkService
         var drawn = (await db.ImageGenRunItems.Find(Builders<ImageGenRunItem>.Filter.In(x => x.RunId, runIds) & Builders<ImageGenRunItem>.Filter.Eq(x => x.Status, ImageGenRunItemStatus.Done))
             .Project(x => x.Url).ToListAsync(CancellationToken.None)).OfType<string>().ToHashSet();
         // 用户传上去的参考图也在这里，只认这几次画出来的
-        var images = (await db.ImageAssets.Find(Builders<ImageAsset>.Filter.In(x => x.WorkspaceId, boards)).SortByDescending(x => x.CreatedAt).ToListAsync(CancellationToken.None))
-            .Where(x => Drawn(x, drawn)).ToLookup(x => x.WorkspaceId!, x => x.Url);
+        var images = (await PicturesAsync(boards)).Where(x => Drawn(x, drawn)).ToLookup(x => x.WorkspaceId!, x => x.Url);
         return boards.ToDictionary(x => x, board =>
         {
             var mine = runs.Where(x => x.WorkspaceId == board).OrderByDescending(x => x.CreatedAt).ToList();
@@ -237,6 +236,11 @@ public sealed partial class EmergenceWorkService
                 images[board].FirstOrDefault(), mine.FirstOrDefault()?.Status, mine.Any(x => x.Status == ImageGenRunStatus.Completed));
         });
     }
+
+    /// <summary>画布上的图，新的在前。只取认图要用的几项</summary>
+    private Task<List<ImageAsset>> PicturesAsync(IEnumerable<string> boards) =>
+        db.ImageAssets.Find(Builders<ImageAsset>.Filter.In(x => x.WorkspaceId, boards)).SortByDescending(x => x.CreatedAt).Project<ImageAsset>(Builders<ImageAsset>.Projection
+            .Include(x => x.WorkspaceId).Include(x => x.Url).Include(x => x.OriginalUrl).Include(x => x.Sha256).Include(x => x.DisplaySha256).Include(x => x.OriginalSha256)).ToListAsync(CancellationToken.None);
 
     private static bool Drawn(ImageAsset asset, IReadOnlySet<string> urls) => urls.Contains(asset.Url) || asset.OriginalUrl != null && urls.Contains(asset.OriginalUrl);
 
@@ -252,7 +256,7 @@ public sealed partial class EmergenceWorkService
         var runIds = await db.ImageGenRuns.Find(x => x.OwnerAdminId == ownerId && x.WorkspaceId == boardId).Project(x => x.Id).ToListAsync(CancellationToken.None);
         var urls = (await db.ImageGenRunItems.Find(Builders<ImageGenRunItem>.Filter.In(x => x.RunId, runIds) & Builders<ImageGenRunItem>.Filter.Eq(x => x.Status, ImageGenRunItemStatus.Done))
             .Project(x => x.Url).ToListAsync(CancellationToken.None)).OfType<string>().ToHashSet();
-        return urls.Count == 0 ? new() : (await db.ImageAssets.Find(x => x.WorkspaceId == boardId).ToListAsync(CancellationToken.None)).Where(x => Drawn(x, urls)).ToList();
+        return urls.Count == 0 ? new() : (await PicturesAsync(new[] { boardId })).Where(x => Drawn(x, urls)).ToList();
     }
 
     private async Task<Dictionary<string, ReviewRow>> ReviewsAsync(IReadOnlyCollection<string> workIds)
