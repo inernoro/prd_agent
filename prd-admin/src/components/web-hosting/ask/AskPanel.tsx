@@ -162,7 +162,7 @@ export default function AskPanel({
             aria-label="关闭"
             style={{
               display: 'flex', alignItems: 'center', justifyContent: 'center',
-              width: 30, height: 30, borderRadius: 8, border: 'none',
+              width: 30, height: 30, borderRadius: 'var(--radius-item)', border: 'none',
               background: 'transparent', color: 'var(--text-muted)', cursor: 'pointer', flexShrink: 0,
             }}
           >
@@ -231,7 +231,7 @@ export default function AskPanel({
             maxLength={ASK_MAX_QUESTION_LENGTH}
             style={{
               flex: 1, resize: 'none', maxHeight: 120,
-              padding: '9px 11px', borderRadius: 10,
+              padding: '9px 11px', borderRadius: 'var(--radius-control)',
               border: '1px solid transparent', background: 'var(--bg-secondary)',
               color: 'var(--text-primary)',
               // 16px 是 iOS 的临界值：小于它 Safari 会在聚焦时自动放大整个页面
@@ -245,7 +245,7 @@ export default function AskPanel({
             aria-label="发送"
             style={{
               display: 'flex', alignItems: 'center', justifyContent: 'center',
-              width: 38, height: 38, borderRadius: 10, border: 'none', flexShrink: 0,
+              width: 38, height: 38, borderRadius: 'var(--radius-control)', border: 'none', flexShrink: 0,
               background: !draft.trim() || isBusy || blocked ? 'var(--bg-tertiary)' : 'var(--button-primary-bg)',
               color: !draft.trim() || isBusy || blocked ? 'var(--text-muted)' : 'var(--button-primary-fg)',
               cursor: !draft.trim() || isBusy || blocked ? 'default' : 'pointer',

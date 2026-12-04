@@ -121,7 +121,7 @@ export function SkillOpenApiDialog({ onClose, presetScopes, contextLabel }: Prop
     >
       <div
         className={cn(
-          'surface-popover flex max-h-[88vh] w-[min(760px,calc(100vw-32px))] flex-col overflow-hidden rounded-[20px] text-token-primary',
+          'surface-popover flex max-h-[88vh] w-[min(760px,calc(100vw-32px))] flex-col overflow-hidden rounded-2xl text-token-primary',
           activeTab === 'guide' && 'h-[88vh]',
         )}
         style={{

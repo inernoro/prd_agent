@@ -63,7 +63,7 @@
   background: color-mix(in srgb, var(--accent-fg-info) 12%, var(--review-b-paper));
 }
 .review-workbench .review-count, .review-workbench .related-count {
-  min-width: 20px; min-height: 18px; border-radius: 9px;
+  min-width: 20px; min-height: 18px; border-radius: var(--radius-item);
   background: var(--review-b-line); color: var(--review-b-ink);
 }
 .review-workbench .review-sidebar {
@@ -94,7 +94,7 @@
 .review-reader-tabs { display: flex; flex: 1; min-width: 0; gap: 8px; }
 .review-reader-tabs > button {
   display: inline-flex; flex: 1; min-width: 0; align-items: center; justify-content: center; gap: 5px;
-  min-height: 44px; border-radius: 8px; color: var(--review-b-muted); white-space: nowrap; font-size: 13px;
+  min-height: 44px; border-radius: var(--radius-item); color: var(--review-b-muted); white-space: nowrap; font-size: 13px;
 }
 .review-reader-tabs > button[aria-selected="true"] {
   color: var(--review-b-ink); background: var(--review-b-line); font-weight: 600;
@@ -113,7 +113,7 @@
   grid-column: 1; grid-row: 2; justify-self: start;
 }
 .review-workbench[data-review-layout="mobile"] .review-reader-toolbar .review-version-trigger {
-  min-width: 56px; min-height: 44px; padding: 0 9px; border-radius: 8px;
+  min-width: 56px; min-height: 44px; padding: 0 9px; border-radius: var(--radius-item);
 }
 .review-workbench[data-review-layout="mobile"] .review-reader-toolbar .review-version-trigger > svg:first-child,
 .review-workbench[data-review-layout="mobile"] .review-reader-toolbar .review-version-reading,

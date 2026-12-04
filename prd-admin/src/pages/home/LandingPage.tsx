@@ -1,6 +1,7 @@
 import { useState, type CSSProperties } from 'react';
 import { useHref } from 'react-router-dom';
 
+import { MapMarkGlyph } from '@/components/ui/MapBrandMark';
 import { HeroSection, HERO_GRADIENT, HERO_GRADIENT_FG, HERO_GRADIENT_STOPS } from './sections/HeroSection';
 import { StatsStrip } from './sections/StatsStrip';
 import { MinimalFooter } from './sections/MinimalFooter';
@@ -60,35 +61,6 @@ import { LanguageProvider, useLanguage } from './contexts/LanguageContext';
  * 背景：StaticBackdrop 纯 CSS 静态层。
  * 国际化：LanguageProvider 仅作用于本页（中 / EN 切换器在顶栏右上角）。
  */
-
-function MapLogo({ className = 'w-10 h-10' }: { className?: string }) {
-  return (
-    <svg className={className} viewBox="0 0 512 512" xmlns="http://www.w3.org/2000/svg">
-      <defs>
-        <linearGradient id="brandGradient" x1="0%" y1="0%" x2="100%" y2="100%">
-          {/* 色标从 HERO_GRADIENT_STOPS 取：这里原是第三份手抄副本，起点漂成旧值 */}
-          {HERO_GRADIENT_STOPS.map((stopColor, index) => (
-            <stop key={stopColor} offset={`${index * 50}%`} style={{ stopColor, stopOpacity: 1 }} />
-          ))}
-        </linearGradient>
-      </defs>
-      <rect x="0" y="0" width="512" height="512" rx="102" ry="102" fill="url(#brandGradient)" />
-      <text
-        x="256"
-        y="268"
-        fontFamily="-apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica Neue, Arial, sans-serif"
-        fontSize="190"
-        fontWeight="900"
-        textAnchor="middle"
-        dominantBaseline="middle"
-        style={{ fill: HERO_GRADIENT_FG }}
-        letterSpacing="-6"
-      >
-        MAP
-      </text>
-    </svg>
-  );
-}
 
 /**
  * 墨场的三支色：陶土 / 钢青 / 松绿（前两支是主体，第三支只做稀有点缀），取自八色墨带（`lib/tileAccent.ts` 的 INK_HUES
@@ -169,7 +141,7 @@ function LandingInner() {
           <div className="max-w-[1440px] mx-auto flex items-center justify-between gap-4">
             {/* Logo —— 品牌文字只在 xl+ 显示（英文品牌长，避免溢出）*/}
             <div className="flex items-center gap-3 shrink-0">
-              <MapLogo className="w-9 h-9 rounded-[10px]" />
+              <MapMarkGlyph size={32} tone={HERO_GRADIENT_STOPS[1]} />
               <span
                 className="text-[15px] font-medium text-token-primary hidden xl:inline"
                 style={{ fontFamily: 'var(--font-display)', letterSpacing: '-0.005em' }}
@@ -234,7 +206,7 @@ function LandingInner() {
             <style>{`@keyframes landingMenuIn{from{opacity:0;transform:translateY(-8px)}to{opacity:1;transform:translateY(0)}}`}</style>
             <div className="flex items-center justify-between px-6 py-4">
               <div className="flex items-center gap-3">
-                <MapLogo className="w-9 h-9 rounded-[10px]" />
+                <MapMarkGlyph size={32} tone={HERO_GRADIENT_STOPS[1]} />
                 <span className="text-[15px] font-medium text-token-primary" style={{ fontFamily: 'var(--font-display)' }}>
                   {t.footer.brand}
                 </span>

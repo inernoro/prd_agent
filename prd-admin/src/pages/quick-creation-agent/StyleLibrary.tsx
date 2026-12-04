@@ -87,7 +87,7 @@ export function CompactStyleBrowser({ filter: f, templates, categories, selected
           <button key={t.id} type="button" role="radio" aria-checked={on} data-style={t.id}
             onClick={() => onSelect(t.id)}
             className={cn('flex min-w-0 items-center gap-2 rounded-lg p-1.5 text-left max-md:min-h-11', on ? 'bg-[var(--selection-bg)]' : 'hover-bg-soft')}>
-            <span className="w-14 shrink-0 overflow-hidden rounded-[5px]"><StyleFrame template={{ ...t, frame: undefined }} /></span>
+            <span className="w-14 shrink-0 overflow-hidden rounded"><StyleFrame template={{ ...t, frame: undefined }} /></span>
             <span className="min-w-0 flex-1">
               <span className="block truncate text-[12.5px] font-medium text-token-primary">{t.name}</span>
               <span className="block truncate text-[11px] text-token-muted">{f.catName.get(t.categoryId)}</span>
@@ -124,7 +124,7 @@ export function StylePickerChip({ templates, categories, selected, onSelect, onB
       <Popover.Trigger asChild>
         <button type="button" data-qc="style-chip" data-template={selected?.id ?? ''} aria-label={`${outputLabel ? outputLabel + ' · ' : ''}风格：${selected?.name ?? '未选'}，点此更换`}
           className="inline-flex h-8 min-w-0 max-w-full items-center gap-1.5 rounded-lg pl-1 pr-1.5 text-[12px] text-token-primary hover-bg-soft max-md:h-11 max-md:w-11 max-md:justify-center max-md:px-0">
-          {selected && <span className="w-7 shrink-0 overflow-hidden rounded-[4px]"><StyleFrame template={{ ...selected, frame: undefined }} /></span>}
+          {selected && <span className="w-7 shrink-0 overflow-hidden rounded"><StyleFrame template={{ ...selected, frame: undefined }} /></span>}
           <span className="min-w-0 truncate max-md:sr-only">{outputLabel && `${outputLabel} · `}{selected?.name ?? '选风格'}</span>
           <ChevronDown size={13} className="shrink-0 text-token-muted max-md:hidden" aria-hidden />
         </button>
@@ -172,7 +172,7 @@ export function StyleLibrary({ templates, categories, source, selected, onSelect
   return (
     <div className="h-full overflow-y-auto" style={{ overscrollBehavior: 'contain' }} data-qc="template-preview">
       <section className="grid gap-4 p-2.5 sm:p-4 lg:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)] lg:p-5" aria-label="当前风格">
-        <div key={selected.id} className="qc-rise self-start overflow-hidden rounded-[12px] border border-token-subtle shadow-[var(--shadow-card-sm)]">
+        <div key={selected.id} className="qc-rise self-start overflow-hidden rounded-lg border border-token-subtle shadow-[var(--shadow-card-sm)]">
           <StyleFrame template={{ ...selected, frame: undefined }} />
         </div>
         <div className="flex min-w-0 flex-col">
@@ -186,7 +186,7 @@ export function StyleLibrary({ templates, categories, source, selected, onSelect
             <span className="font-medium text-token-primary">样片《{selected.film}》</span> · {formatClock(selected.durationSec)}
             <p className="m-0 mt-1">{selected.line}</p>
           </div>
-          <div className="mt-3 rounded-[10px] bg-[var(--bg-secondary)] px-3 py-2.5 text-[12.5px] leading-5 text-token-secondary">
+          <div className="mt-3 rounded-lg bg-[var(--bg-secondary)] px-3 py-2.5 text-[12.5px] leading-5 text-token-secondary">
             {kind === 'video'
               ? '生成时，智能体按这个风格的风格说明用代码逐帧画出成片；内容、配音和字幕来自你的稿件。'
               : '生成网页时，按这个风格的配色、字体与版式出页面；内容来自你的稿件。'}
@@ -207,7 +207,7 @@ export function StyleLibrary({ templates, categories, source, selected, onSelect
           const on = t.id === selected.id;
           return (
             <button key={t.id} type="button" role="radio" aria-checked={on} onClick={() => onSelect(t.id)} data-template={t.id}
-              className={cn('group flex flex-col overflow-hidden rounded-[12px] border bg-[var(--bg-input)] text-left transition-[border-color,box-shadow]',
+              className={cn('group flex flex-col overflow-hidden rounded-lg border bg-[var(--bg-input)] text-left transition-[border-color,box-shadow]',
                 on ? 'border-[color:var(--accent-primary)] shadow-[0_0_0_1px_var(--accent-primary)]' : 'border-token-subtle hover:border-[var(--border-default)]')}>
               <span className="relative block"><StyleFrame template={{ ...t, frame: undefined }} />
                 {on && <span className="absolute right-1.5 top-1.5 inline-flex h-5 w-5 items-center justify-center rounded-full bg-[color:var(--accent-primary)] text-[color:var(--accent-on-primary)]"><Check size={12} strokeWidth={3} aria-hidden /></span>}

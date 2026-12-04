@@ -128,7 +128,7 @@ export function MobileTabBar({ className }: MobileTabBarProps) {
                     style={{
                       width: 44,
                       height: 44,
-                      borderRadius: 14,
+                      borderRadius: 'var(--radius-card)',
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'center',

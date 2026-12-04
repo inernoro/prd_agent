@@ -141,7 +141,7 @@ function AssetGridCard({
     >
       {/* Thumbnail */}
       <div
-        className="relative flex aspect-[4/3] w-full items-center justify-center overflow-hidden rounded-[12px]"
+        className="relative flex aspect-[4/3] w-full items-center justify-center overflow-hidden rounded-lg"
         style={{ background: 'var(--nested-block-bg)', boxShadow: isSelected ? '0 0 0 2px var(--accent-primary)' : undefined }}
       >
         {isImageAsset(asset) && (asset.thumbnailUrl || asset.url) ? (

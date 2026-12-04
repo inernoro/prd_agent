@@ -1152,8 +1152,6 @@ export function ReportEditor({ reportId, weekYear, weekNumber, onClose }: Props)
               className="text-[20px] font-semibold"
               style={{
                 color: 'var(--text-primary)',
-                fontFamily: isLight ? 'var(--font-serif)' : undefined,
-                letterSpacing: isLight ? '-0.01em' : undefined,
                 lineHeight: 1.2,
               }}
             >
@@ -1349,8 +1347,6 @@ export function ReportEditor({ reportId, weekYear, weekNumber, onClose }: Props)
                   className="text-[17px] font-semibold"
                   style={{
                     color: 'var(--text-primary)',
-                    fontFamily: isLight ? 'var(--font-serif)' : undefined,
-                    letterSpacing: isLight ? '-0.01em' : undefined,
                   }}
                 >
                   {report.teamName}
@@ -1589,7 +1585,7 @@ export function ReportEditor({ reportId, weekYear, weekNumber, onClose }: Props)
                         width: 30,
                         height: 22,
                         marginTop: 1,
-                        borderRadius: 6,
+                        borderRadius: 'var(--radius-tag)',
                         fontSize: 11,
                         fontWeight: 600,
                         letterSpacing: '0.05em',
@@ -1606,7 +1602,6 @@ export function ReportEditor({ reportId, weekYear, weekNumber, onClose }: Props)
                           className="text-[18px] font-semibold leading-tight"
                           style={{
                             color: 'var(--text-primary)',
-                            fontFamily: isLight ? 'var(--font-serif)' : undefined,
                             letterSpacing: isLight ? '-0.01em' : '-0.005em',
                           }}
                         >

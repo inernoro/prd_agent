@@ -535,10 +535,10 @@ export default function AppShell() {
   const activeNavItem = visibleItems.find((it) => it.key === activeKey);
   // 不在导航里的页面也要写自己的名字：先查全部入口的目录，两个只有手机才有的页面单列
   const mobileAppName = useMemo(() => {
-    if (isHomePage) return 'PRD Agent';
+    if (isHomePage) return 'MAP';
     const own: Record<string, string> = { '/notifications': '通知', '/profile': '我的' };
     return activeNavItem?.label ?? own[activeKey]
-      ?? getLauncherCatalog({ permissions, isRoot }).find((it) => it.route.split(/[?#]/)[0] === activeKey)?.name ?? 'PRD Agent';
+      ?? getLauncherCatalog({ permissions, isRoot }).find((it) => it.route.split(/[?#]/)[0] === activeKey)?.name ?? 'MAP';
   }, [isHomePage, activeNavItem?.label, activeKey, permissions, isRoot]);
   // 移动端沉浸阅读：DocBrowser 阅读态接管顶栏（文档标题 + 返回），铃铛/汉堡随之隐藏，
   // 返回一步恢复（stores/readerChromeStore.ts）
@@ -554,7 +554,7 @@ export default function AppShell() {
   const asideWidth = 68;
   // 专注模式（fullBleedMain）、移动端下隐藏侧栏，主区最大化
   const focusHideAside = fullBleedMain || isMobile;
-  // 侧栏和正文是同一张纸，主区只需让出它的宽度
+  // 主区只需让出导航的宽度
   const mainPadLeft = focusHideAside ? 0 : asideWidth;
   // 桌面端（非专注模式）内容区渲染为全屏画布面板；移动端与 fullBleed 保持原结构
   const useCanvasPanel = !isMobile && !fullBleedMain;
@@ -883,9 +883,9 @@ export default function AppShell() {
 
       {/* 主体容器（背景动画已临时移除以消除渲染卡顿） */}
       <div className="relative h-full w-full">
-        {/* 左侧导航（手机隐藏）：没有自己的底色、边线和分隔线，和页面是同一张纸，只有当前页浮起一小块 */}
+        {/* 左侧导航（手机隐藏）：比页面退后一层，正文像一张纸压在上面；栏内不画线，只有当前页浮起一小块 */}
         <aside
-          className="entry-shell-chrome absolute flex flex-col items-center gap-1.5 p-2"
+          className="app-rail entry-shell-chrome absolute flex flex-col items-center gap-1.5 p-2"
           style={{
             display: focusHideAside ? 'none' : undefined,
             left: 0,
@@ -953,7 +953,7 @@ export default function AppShell() {
             </button>
             {/* 皮肤切换已挪进用户菜单（横排三选项），侧栏底部只留头像，让它真正贴底 */}
             <div
-              className="flex w-[38px] shrink-0 justify-center rounded-[10px]"
+              className="flex w-[38px] shrink-0 justify-center rounded-lg"
             >
               <div className="flex flex-col items-center justify-center gap-1">
                 {/* 头像是唯一的用户菜单入口：点一次开菜单，菜单开着时再点一次进「修改我的头像」。
@@ -989,7 +989,7 @@ export default function AppShell() {
 
             <DropdownMenu.Portal>
               <DropdownMenu.Content
-                className="rounded-[14px] p-1.5 z-50"
+                className="rounded-xl p-1.5 z-50"
                 style={{ ...glassPanel, width: 280 }}
                 sideOffset={8}
                 side="top"
@@ -1050,7 +1050,7 @@ export default function AppShell() {
                 <DropdownMenu.RadioGroup
                   value={mobileThemeMode}
                   aria-label="外观"
-                  className="mx-1 mb-1 flex items-stretch gap-1 rounded-[10px] p-0.5"
+                  className="mx-1 mb-1 flex items-stretch gap-1 rounded-lg p-0.5"
                   style={{ background: 'var(--bg-input-hover)' }}
                 >
                   {THEME_MODE_OPTIONS.map((option) => {
@@ -1067,7 +1067,7 @@ export default function AppShell() {
                           type="button"
                           title={option.description}
                           onClick={(event) => handleThemeModeSelect(option.value, event)}
-                          className="flex h-8 flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-[8px] px-2 outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-[var(--border-focus)]"
+                          className="flex h-8 flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-md px-2 outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-[var(--border-focus)]"
                           // 分段控件的选中态：抬起的实心面 + 正文色（Apple segmented control 写法）
                           style={
                             selected

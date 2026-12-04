@@ -226,7 +226,7 @@ export function PermissionMatrix({
                     title="点击查看权限详情"
                   >
                     <div
-                      className="w-8 h-8 rounded-[10px] flex items-center justify-center transition-all duration-250 ease-out shrink-0"
+                      className="w-8 h-8 rounded-lg flex items-center justify-center transition-all duration-250 ease-out shrink-0"
                       style={{
                         background: hoveredRow === menu.appKey ? 'rgba(99, 102, 241, 0.18)' : 'var(--bg-card-hover)',
                         transform: hoveredRow === menu.appKey ? 'scale(1.08)' : 'scale(1)',

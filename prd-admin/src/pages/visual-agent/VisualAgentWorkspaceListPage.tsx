@@ -348,7 +348,7 @@ function ModelPickerButton(props: {
         style={{
           minHeight: 36,
           padding: '0 9px',
-          borderRadius: 7,
+          borderRadius: 'var(--radius-item)',
           border: 0,
           background: open ? 'var(--bg-secondary)' : 'transparent',
           color: open ? 'var(--text-primary)' : 'var(--text-secondary)',
@@ -375,7 +375,7 @@ function ModelPickerButton(props: {
           style={{ position: 'fixed', top: pos.top, left: pos.left, zIndex: 9999 }}
         >
           <div
-            className="rounded-[12px] overflow-hidden"
+            className="rounded-lg overflow-hidden"
             style={{
               width: pos.width,
               maxHeight: pos.maxHeight,
@@ -398,7 +398,7 @@ function ModelPickerButton(props: {
                   className="w-full text-left hover-bg-soft transition-colors"
                   style={{
                     padding: compact ? VISUAL_MODEL_DESKTOP_MENU.rowPadding : '12px 10px',
-                    borderRadius: 8,
+                    borderRadius: 'var(--radius-item)',
                     border: active ? '1px solid var(--report-accent-border)' : '1px solid transparent',
                     background: active ? 'var(--report-accent-soft)' : 'transparent',
                     color: 'var(--text-primary)',
@@ -577,7 +577,7 @@ function QuickInputBox(props: {
         // 否则一聚焦玻璃的边就没了。
         className="glass-pane overflow-hidden cursor-text transition-colors"
         style={{
-          borderRadius: 8,
+          borderRadius: 'var(--radius-item)',
           border: `1px solid ${focused ? 'var(--border-focus)' : 'var(--border-subtle)'}`,
           boxShadow: focused
             ? 'inset 0 1px 0 var(--glass-edge), var(--glass-shadow), 0 0 0 3px rgba(var(--accent-primary-rgb), 0.14)'
@@ -621,7 +621,7 @@ function QuickInputBox(props: {
             <div
               className="absolute inset-0 z-40 flex items-center justify-center gap-2 pointer-events-none"
               style={{
-                borderRadius: 6,
+                borderRadius: 'var(--radius-tag)',
                 background: 'var(--panel-solid)',
                 border: '1px dashed var(--border-focus)',
                 color: 'var(--text-secondary)',
@@ -690,7 +690,7 @@ function QuickInputBox(props: {
               <span
                 className="grid place-items-center shrink-0 transition-colors"
                 style={{
-                  width: 56, height: 56, borderRadius: 6,
+                  width: 56, height: 56, borderRadius: 'var(--radius-tag)',
                   border: `1px dashed ${isDragging ? 'var(--border-focus)' : 'var(--border-default)'}`,
                   color: 'var(--text-muted)',
                 }}
@@ -712,7 +712,7 @@ function QuickInputBox(props: {
                   src={selectedImage.previewUrl}
                   alt=""
                   style={{
-                    width: 56, height: 56, borderRadius: 6, objectFit: 'cover', display: 'block',
+                    width: 56, height: 56, borderRadius: 'var(--radius-tag)', objectFit: 'cover', display: 'block',
                     boxShadow: 'inset 0 0 0 1px var(--border-subtle)',
                   }}
                 />
@@ -723,7 +723,7 @@ function QuickInputBox(props: {
                     onClick={(e) => { e.stopPropagation(); onRemoveImage(); }}
                     className="absolute -top-1.5 -right-1.5 grid place-items-center transition-opacity opacity-0 group-hover/ref:opacity-100 focus-visible:opacity-100"
                     style={{
-                      width: 18, height: 18, borderRadius: 9, border: 0, cursor: 'pointer',
+                      width: 18, height: 18, borderRadius: 'var(--radius-item)', border: 0, cursor: 'pointer',
                       background: 'var(--panel-solid)', color: 'var(--text-secondary)',
                       boxShadow: '0 1px 4px rgba(0,0,0,0.35)',
                     }}
@@ -776,7 +776,7 @@ function QuickInputBox(props: {
               onClick={handleImageButtonClick}
               disabled={loading}
               className="inline-flex items-center gap-1.5 shrink-0 whitespace-nowrap hover-bg-soft disabled:opacity-50 disabled:cursor-not-allowed"
-              style={{ minHeight: 36, padding: '0 9px', borderRadius: 7, border: 0, background: 'transparent', color: 'var(--text-secondary)', fontSize: 10, cursor: 'pointer' }}
+              style={{ minHeight: 36, padding: '0 9px', borderRadius: 'var(--radius-item)', border: 0, background: 'transparent', color: 'var(--text-secondary)', fontSize: 10, cursor: 'pointer' }}
               title="添加参考图（也可粘贴或拖入）"
             >
               <Image size={13} />
@@ -801,7 +801,7 @@ function QuickInputBox(props: {
                     disabled
                     title={modelsLoading ? '正在读取可用的绘图模型' : '暂时读不到可用的绘图模型'}
                     className="inline-flex items-center gap-1.5"
-                    style={{ minHeight: 36, padding: '0 9px', borderRadius: 7, border: 0, background: 'transparent', color: 'var(--text-muted)', fontSize: 10, opacity: 0.55, cursor: 'not-allowed' }}
+                    style={{ minHeight: 36, padding: '0 9px', borderRadius: 'var(--radius-item)', border: 0, background: 'transparent', color: 'var(--text-muted)', fontSize: 10, opacity: 0.55, cursor: 'not-allowed' }}
                   >
                     <Sparkles size={13} className="shrink-0" />
                     {modelsLoading ? '读取模型…' : '模型暂不可用'}
@@ -819,7 +819,7 @@ function QuickInputBox(props: {
               data-tour-id="visual-defect-btn"
               onClick={(e) => { e.stopPropagation(); openDefectDialog(); }}
               className="inline-flex items-center gap-1.5 shrink-0 whitespace-nowrap hover-bg-soft"
-              style={{ minHeight: 36, padding: '0 9px', borderRadius: 7, border: 0, background: 'transparent', color: 'var(--text-secondary)', fontSize: 10, cursor: 'pointer' }}
+              style={{ minHeight: 36, padding: '0 9px', borderRadius: 'var(--radius-item)', border: 0, background: 'transparent', color: 'var(--text-secondary)', fontSize: 10, cursor: 'pointer' }}
               title="提交缺陷 (Cmd/Ctrl+B)"
             >
               <Bug size={13} />
@@ -837,7 +837,7 @@ function QuickInputBox(props: {
             style={{
               minHeight: 40,
               padding: '0 16px',
-              borderRadius: 7,
+              borderRadius: 'var(--radius-item)',
               border: 0,
               background: canSubmit ? 'var(--text-primary)' : 'var(--bg-tertiary)',
               color: canSubmit ? 'var(--bg-base)' : 'var(--text-muted)',
@@ -946,7 +946,7 @@ function ProjectCard(props: {
             <span
               className="grid place-items-center"
               style={{
-                width: 40, height: 40, borderRadius: 10,
+                width: 40, height: 40, borderRadius: 'var(--radius-control)',
                 background: 'var(--nested-block-bg)',
                 color: 'var(--text-secondary)',
                 fontSize: 17, fontWeight: 600,
@@ -1862,7 +1862,7 @@ export default function VisualAgentWorkspaceListPage(props: { fullscreenMode?: b
             aria-label="返回"
             onClick={onHeaderBack}
             className="grid place-items-center hover-bg-soft"
-            style={{ width: 30, height: 30, borderRadius: 7, border: 0, background: 'transparent', color: 'var(--text-secondary)', cursor: 'pointer' }}
+            style={{ width: 30, height: 30, borderRadius: 'var(--radius-item)', border: 0, background: 'transparent', color: 'var(--text-secondary)', cursor: 'pointer' }}
           >
             <ArrowLeft size={16} />
           </button>
@@ -1877,7 +1877,7 @@ export default function VisualAgentWorkspaceListPage(props: { fullscreenMode?: b
             style={{
               width: 30,
               height: 30,
-              borderRadius: 7,
+              borderRadius: 'var(--radius-item)',
               border: '1px solid var(--border-subtle)',
               color: 'var(--text-secondary)',
             }}

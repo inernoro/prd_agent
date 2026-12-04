@@ -654,7 +654,7 @@ export function TeamDashboard() {
             className="absolute inset-0 backdrop-blur-sm transition-opacity duration-200"
             style={{
               opacity: memberDrawerOpen ? 1 : 0,
-              background: isLight ? 'var(--modal-overlay)' : 'rgba(0, 0, 0, 0.5)',
+              background: isLight ? 'var(--modal-overlay)' : 'var(--modal-overlay)',
             }}
           />
           <div
@@ -680,7 +680,7 @@ export function TeamDashboard() {
               <div>
                 <div
                   className="text-[15px] font-semibold"
-                  style={{ fontFamily: isLight ? 'var(--font-serif)' : undefined, letterSpacing: isLight ? '-0.01em' : undefined }}
+                  style={{ letterSpacing: isLight ? '-0.01em' : undefined }}
                 >
                   团队成员
                 </div>
@@ -890,7 +890,7 @@ export function TeamDashboard() {
             <div>
               <div
                 className="text-[16px] font-semibold mb-1"
-                style={{ fontFamily: isLight ? 'var(--font-serif)' : undefined, letterSpacing: isLight ? '-0.01em' : undefined }}
+                style={{ letterSpacing: isLight ? '-0.01em' : undefined }}
               >
                 {selectedTeam.name}
               </div>
@@ -917,7 +917,7 @@ export function TeamDashboard() {
                 {viewMode === 'issues' ? <AlertCircle size={16} /> : <FileText size={16} />}
                 <span
                   className="text-[16px] font-semibold tracking-tight"
-                  style={{ fontFamily: isLight ? 'var(--font-serif)' : undefined, letterSpacing: isLight ? '-0.01em' : undefined }}
+                  style={{ letterSpacing: isLight ? '-0.01em' : undefined }}
                 >
                   {viewMode === 'issues' ? '团队问题视图' : '团队周报列表'}
                 </span>
@@ -1066,7 +1066,7 @@ export function TeamDashboard() {
                 <Sparkles size={16} />
                 <span
                   className="text-[16px] font-semibold tracking-tight"
-                  style={{ fontFamily: isLight ? 'var(--font-serif)' : undefined, letterSpacing: isLight ? '-0.01em' : undefined }}
+                  style={{ letterSpacing: isLight ? '-0.01em' : undefined }}
                 >
                   团队周报AI分析
                 </span>

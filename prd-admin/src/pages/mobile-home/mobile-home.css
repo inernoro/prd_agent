@@ -5,7 +5,7 @@
 .mh-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
 .mh-heading h2 { margin: 0; font-size: 17px; font-weight: 600; line-height: 24px; }
 .mh-heading button { min-height: 44px; margin: -10px 0; padding-left: 16px; color: var(--text-muted); font-size: 14px; }
-.mh-block { overflow: hidden; border-radius: 16px; background: var(--bg-site-card); }
+.mh-block { overflow: hidden; border-radius: var(--radius-card); background: var(--bg-site-card); }
 .mh-row { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 52px; padding: 8px 14px; text-align: left; }
 .mh-row:active, .mh-line:active { background: var(--bg-secondary); }
 .mh-row[data-lead] { padding-block: 14px 10px; }
@@ -25,4 +25,4 @@
 .mh-bars b[data-zero] { background: var(--bg-tertiary); }
 .mh-shelf { display: flex; gap: 12px; margin: 0 -16px; padding: 0 16px; overflow-x: auto; overscroll-behavior-x: contain; }
 .mh-shelf > button { flex: 0 0 156px; text-align: left; }
-.mh-shelf-art { position: relative; display: block; aspect-ratio: 16 / 10; margin-bottom: 8px; overflow: hidden; border-radius: 12px; background: var(--media-card-base); }
+.mh-shelf-art { position: relative; display: block; aspect-ratio: 16 / 10; margin-bottom: 8px; overflow: hidden; border-radius: var(--radius-control); background: var(--media-card-base); }

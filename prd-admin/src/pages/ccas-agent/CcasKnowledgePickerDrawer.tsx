@@ -224,11 +224,11 @@ export function CcasKnowledgePickerDrawer({
   const drawer = (
     <div
       className="fixed inset-0 z-[100] flex items-center justify-center"
-      style={{ background: 'rgba(0,0,0,0.55)' }}
+      style={{ background: 'var(--modal-overlay)' }}
       onClick={onClose}
     >
       <div
-        className="surface-tone-dark rounded-xl border border-token-subtle bg-[var(--panel-solid)] flex flex-col shadow-2xl"
+        className="surface-tone-dark rounded-3xl border border-token-subtle bg-[var(--panel-solid)] flex flex-col shadow-2xl"
         style={{ width: '90vw', maxWidth: 980, height: '85vh', maxHeight: '85vh' }}
         onClick={(e) => e.stopPropagation()}
       >
@@ -305,7 +305,7 @@ export function CcasKnowledgePickerDrawer({
                 return (
                   <section
                     key={store.id}
-                    className="rounded-[14px] bg-token-nested overflow-hidden"
+                    className="rounded-xl bg-token-nested overflow-hidden"
                   >
                     <header
                       className="px-3 py-2 flex items-center gap-2 cursor-pointer hover-bg-soft select-none"

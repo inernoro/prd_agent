@@ -27,7 +27,7 @@
  * （复刻台账 2026-08-21，判据是并排图不是规格）。
  */
 export const SELECTION_OVERLAY_PANEL = {
-  borderRadius: 16,
+  borderRadius: 'var(--radius-card)',
   background: 'var(--selection-overlay-bg)',
   border: '1px solid var(--selection-overlay-border)',
   boxShadow: 'var(--shadow-glass-dropdown)',
@@ -40,7 +40,7 @@ export const SELECTION_OVERLAY_PANEL = {
  * 与面板同底同边同影，只是矮，所以不挂顶部那条渐变——32px 高的条子上再压一条线太吵。
  */
 export const SELECTION_OVERLAY_BAR = {
-  borderRadius: 10,
+  borderRadius: 'var(--radius-control)',
   background: 'var(--selection-overlay-bg)',
   border: '1px solid var(--selection-overlay-border)',
   boxShadow: 'var(--shadow-glass-dropdown)',

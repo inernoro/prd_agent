@@ -137,7 +137,7 @@ export function MobileSheetRow({
         style={{
           width: 30,
           height: 30,
-          borderRadius: 8,
+          borderRadius: 'var(--radius-item)',
           background: accent ?? C.surface,
         }}
       >

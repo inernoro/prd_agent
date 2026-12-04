@@ -117,7 +117,8 @@ export class MobileSafeBoundary extends React.Component<Props, State> {
 
     const outdated = isRecoverableAssetLoadError(error);
     return (
-      <div className="flex h-full w-full overflow-auto" role="alert" data-page-error>
+      // 登录页、全屏页外面没有页面外壳，不自带底色就会露出启动时的黑底，浅色下字看不见
+      <div className="flex h-full w-full overflow-auto" style={{ background: 'var(--bg-base)' }} role="alert" data-page-error>
         <EmptyState
           title={outdated ? '页面有新版本' : '这一页没能打开'}
           description={outdated ? '刷新后就能继续，已保存的内容不受影响。' : '其他页面可以照常使用。重试还不行的话，把技术信息复制给管理员。'}
@@ -129,7 +130,7 @@ export class MobileSafeBoundary extends React.Component<Props, State> {
               </div>
               <details className="max-w-[min(640px,86vw)] text-left text-[12px] text-token-muted">
                 <summary className="cursor-pointer text-center">技术信息</summary>
-                <pre className="mt-2 max-h-[280px] select-all overflow-auto whitespace-pre-wrap break-words rounded-[12px] bg-token-nested p-3 text-[11px] leading-[1.5]">{this.details()}</pre>
+                <pre className="mt-2 max-h-[280px] select-all overflow-auto whitespace-pre-wrap break-words rounded-lg bg-token-nested p-3 text-[11px] leading-[1.5]">{this.details()}</pre>
               </details>
             </div>
           )}

@@ -102,7 +102,7 @@ function CcasHelpDrawer({ open, onClose }: { open: boolean; onClose: () => void 
   const drawer = (
     <div
       className="fixed inset-0 z-[100] flex justify-end"
-      style={{ background: 'rgba(0,0,0,0.55)' }}
+      style={{ background: 'var(--modal-overlay)' }}
       onClick={onClose}
     >
       <aside
@@ -124,7 +124,7 @@ function CcasHelpDrawer({ open, onClose }: { open: boolean; onClose: () => void 
           className="flex-1 px-5 py-4 space-y-4 text-sm text-token-secondary"
           style={{ minHeight: 0, overflowY: 'auto', overscrollBehavior: 'contain' }}
         >
-          <section className="rounded-[14px] bg-token-nested p-4">
+          <section className="rounded-xl bg-token-nested p-4">
             <h3 className="text-sm font-medium text-token-primary mb-2">推荐使用路径</h3>
             <ol className="list-decimal list-inside space-y-1.5 text-token-secondary">
               <li>先在「知识库」上传项目背景、设备清单、接口规范、历史 PRD。</li>
@@ -134,7 +134,7 @@ function CcasHelpDrawer({ open, onClose }: { open: boolean; onClose: () => void 
             </ol>
           </section>
 
-          <section className="rounded-[14px] bg-token-nested p-4">
+          <section className="rounded-xl bg-token-nested p-4">
             <h3 className="text-sm font-medium text-token-primary mb-2">五个功能区怎么用</h3>
             <div className="space-y-2 text-token-secondary">
               <p><span className="text-token-primary">PRD 文档生成：</span>把产品背景、产线设备、关联模式写清楚，AI 会按工程版或敏捷版模板输出；初稿生成后可用底部「改稿助手」多轮追问微调。</p>

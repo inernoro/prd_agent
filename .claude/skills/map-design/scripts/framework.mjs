@@ -64,7 +64,7 @@ const tokens = {
     { use: '补充信息', size: 12, weight: 400 },
   ],
   space: [4, 8, 12, 16, 24, 32],
-  radius: { control: value('light', '--radius-control'), card: value('light', '--radius-card'), chip: value('light', '--radius-chip') },
+  radius: Object.fromEntries(['tag', 'item', 'control', 'card', 'panel', 'dialog'].map((tier) => [tier, value('light', `--radius-${tier}`)])),
   font: { sans: value('light', '--font-body'), mono: value('light', '--font-code') },
   skeleton: {
     页面外边距: '四边 16px，手机左右 8 到 10px，由 AppShell 给，页面不再加',

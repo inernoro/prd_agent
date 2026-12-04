@@ -89,7 +89,7 @@
   width: 28px;
   height: 28px;
   flex-shrink: 0;
-  border-radius: 7px;
+  border-radius: var(--radius-item);
   color: var(--talk-secondary);
 }
 
@@ -117,7 +117,7 @@
   height: 28px;
   min-height: 28px;
   padding: 0 10px;
-  border-radius: 14px;
+  border-radius: var(--radius-card);
   color: var(--talk-secondary);
   font-size: 12.5px;
 }
@@ -136,7 +136,7 @@
 .review-talk-note {
   margin: 0 14px 8px;
   padding: 9px 12px;
-  border-radius: 10px;
+  border-radius: var(--radius-control);
   background: var(--talk-note);
   font-size: 12.5px;
   line-height: 1.55;
@@ -157,7 +157,7 @@
   height: 30px;
   padding: 0 12px;
   margin: 0 0 8px;
-  border-radius: 15px;
+  border-radius: var(--radius-card);
   background: var(--talk-action);
   color: var(--talk-on-action);
   box-shadow: var(--talk-shadow);
@@ -170,7 +170,7 @@
   align-items: center;
   height: 16px;
   padding: 0 5px;
-  border-radius: 8px;
+  border-radius: var(--radius-item);
   background: var(--talk-action);
   color: var(--talk-on-action);
   font-size: 10.5px;
@@ -207,7 +207,7 @@
   margin: 0 0 8px;
   padding: 11px 12px 6px;
   border: 0;
-  border-radius: 10px;
+  border-radius: var(--radius-control);
   background: var(--talk-paper);
   box-shadow: 0 0 0 1px var(--talk-line);
   cursor: pointer;
@@ -352,7 +352,7 @@
 .review-discussion.review-discussion--b .review-thread-actions button {
   min-height: 28px;
   padding: 0 8px;
-  border-radius: 7px;
+  border-radius: var(--radius-item);
   color: var(--talk-secondary);
   font-size: 12.5px;
 }
@@ -427,7 +427,7 @@
   gap: 5px;
   padding: 8px;
   border: 0;
-  border-radius: 14px;
+  border-radius: var(--radius-card);
   background: var(--talk-field);
   box-shadow: inset 0 0 0 1px var(--talk-line-strong);
 }
@@ -493,7 +493,7 @@
   width: 28px;
   height: 28px;
   margin: -6px -4px -6px 0;
-  border-radius: 7px;
+  border-radius: var(--radius-item);
   color: var(--talk-secondary);
 }
 
@@ -507,7 +507,7 @@
   gap: 8px;
   padding: 6px 6px 6px 10px;
   margin: 0 0 6px;
-  border-radius: 8px;
+  border-radius: var(--radius-item);
   color: var(--talk-error, var(--accent-fg-error));
   background: var(--talk-error-bg, var(--bg-nested));
   font-size: 12.5px;
@@ -523,7 +523,7 @@
 
 .review-composer-error button {
   padding: 3px 10px;
-  border-radius: 7px;
+  border-radius: var(--radius-item);
   box-shadow: inset 0 0 0 1px currentColor;
   color: inherit;
   font-weight: 600;
@@ -535,7 +535,7 @@
   height: 32px;
   min-height: 32px;
   padding: 0;
-  border-radius: 9px;
+  border-radius: var(--radius-item);
   color: var(--talk-on-action);
   background: var(--talk-action);
 }
@@ -576,7 +576,7 @@
   width: max-content;
   transform: translateX(-50%);
   padding: 8px 12px;
-  border-radius: 9px;
+  border-radius: var(--radius-item);
   color: var(--talk-paper);
   background: var(--talk-ink);
   box-shadow: var(--talk-shadow);
@@ -685,7 +685,7 @@
 .review-comment-files li {
   padding: 4px 7px;
   border: 1px solid var(--talk-line, var(--border-subtle));
-  border-radius: 6px;
+  border-radius: var(--radius-tag);
   color: var(--talk-action, var(--text-secondary));
 }
 

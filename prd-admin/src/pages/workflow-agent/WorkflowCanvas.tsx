@@ -1172,7 +1172,7 @@ function CanvasInner({
               color="rgba(255,255,255,0.04)"
             />
             <MiniMap
-              className="border border-token-subtle" style={{ background: 'rgba(0,0,0,0.3)', borderRadius: 10 }}
+              className="border border-token-subtle" style={{ background: 'rgba(0,0,0,0.3)', borderRadius: 'var(--radius-control)' }}
               maskColor="rgba(0,0,0,0.5)"
               nodeColor={(n) => `hsla(${(n.data as unknown as CapsuleNodeData)?.accentHue ?? 210}, 50%, 50%, 0.4)`}
             />
@@ -1358,7 +1358,7 @@ function CanvasLogPanel({ entries, designProgress, onClear, onClose }: { entries
         {entries.length > 0 && (
           <button
             onClick={onClear}
-            className="workflow-icon-button p-1 rounded-[6px] transition-colors"
+            className="workflow-icon-button p-1 rounded transition-colors"
             title="清空日志"
           >
             <Trash2 className="w-3 h-3" />
@@ -1366,7 +1366,7 @@ function CanvasLogPanel({ entries, designProgress, onClear, onClose }: { entries
         )}
         <button
           onClick={onClose}
-          className="workflow-icon-button p-1 rounded-[6px] transition-colors"
+          className="workflow-icon-button p-1 rounded transition-colors"
           title="关闭"
         >
           <X className="w-3 h-3" />
@@ -1400,7 +1400,7 @@ function CanvasLogPanel({ entries, designProgress, onClear, onClose }: { entries
         {entries.map((entry) => (
           <div
             key={entry.id}
-            className="flex items-start gap-1.5 px-2 py-1 rounded-[6px] transition-colors"
+            className="flex items-start gap-1.5 px-2 py-1 rounded transition-colors"
             style={{ background: entry.level === 'error' ? 'rgba(239,68,68,0.04)' : 'transparent' }}
           >
             <span
@@ -1662,7 +1662,7 @@ function ConnectDropMenu({
                     style={{ '--workflow-accent-hue': `${meta.accentHue}` } as React.CSSProperties}
                   >
                     <div
-                      className="workflow-accent-icon w-5 h-5 rounded-[5px] flex items-center justify-center flex-shrink-0"
+                      className="workflow-accent-icon w-5 h-5 rounded flex items-center justify-center flex-shrink-0"
                     >
                       <Icon className="w-2.5 h-2.5" />
                     </div>
@@ -1791,7 +1791,7 @@ function NodeEditPanel({
       >
         <div className="flex items-center gap-2 min-w-0">
           <div
-            className="w-5 h-5 rounded-[6px] flex items-center justify-center flex-shrink-0"
+            className="w-5 h-5 rounded flex items-center justify-center flex-shrink-0"
             style={{
               background: `hsla(${node.data.accentHue}, 60%, 55%, 0.15)`,
               color: `hsla(${node.data.accentHue}, 60%, 65%, 0.95)`,
@@ -2139,14 +2139,14 @@ function ScriptCodeEditorInput({
         <button
           type="button"
           onClick={handleFormat}
-          className="surface-action h-7 px-2.5 rounded-[8px] text-[10px] font-medium transition-all"
+          className="surface-action h-7 px-2.5 rounded-md text-[10px] font-medium transition-all"
         >
           格式化
         </button>
         <button
           type="button"
           onClick={() => setFullscreenOpen(true)}
-          className="surface-action-accent h-7 px-2.5 rounded-[8px] text-[10px] font-medium transition-all inline-flex items-center gap-1"
+          className="surface-action-accent h-7 px-2.5 rounded-md text-[10px] font-medium transition-all inline-flex items-center gap-1"
           title="全屏编辑"
         >
           <Maximize2 className="w-3 h-3" />
@@ -2171,7 +2171,7 @@ function ScriptCodeEditorInput({
           <button
             type="button"
             onClick={handleFormat}
-            className="surface-action h-8 px-3 rounded-[10px] text-[11px] font-medium transition-all"
+            className="surface-action h-8 px-3 rounded-lg text-[11px] font-medium transition-all"
           >
             格式化代码
           </button>
@@ -2190,7 +2190,7 @@ function ScriptCodeEditorInput({
             <div className="min-h-0 flex flex-col">
               <div className="text-[11px] mb-1 text-token-muted">高亮预览</div>
               <div
-                className="surface-code flex-1 min-h-0 rounded-[8px] overflow-auto"
+                className="surface-code flex-1 min-h-0 rounded-md overflow-auto"
               >
                 <SyntaxHighlighter
                   language="javascript"
@@ -2311,13 +2311,13 @@ function PaletteItem({ meta }: { meta: CapsuleTypeMeta }) {
     <div
       draggable
       onDragStart={onDragStart}
-      className="workflow-palette-item flex items-center gap-2 px-2 py-1.5 rounded-[8px] cursor-grab active:cursor-grabbing transition-colors"
+      className="workflow-palette-item flex items-center gap-2 px-2 py-1.5 rounded-md cursor-grab active:cursor-grabbing transition-colors"
       style={{ '--workflow-accent-hue': `${meta.accentHue}` } as React.CSSProperties}
       title={meta.description}
     >
       <GripVertical className="workflow-palette-grip w-3 h-3 flex-shrink-0" />
       <div
-        className="workflow-accent-icon w-6 h-6 rounded-[6px] flex items-center justify-center flex-shrink-0"
+        className="workflow-accent-icon w-6 h-6 rounded flex items-center justify-center flex-shrink-0"
       >
         <Icon className="w-3 h-3" />
       </div>

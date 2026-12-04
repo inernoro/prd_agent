@@ -2,7 +2,7 @@ import type { LucideIcon } from 'lucide-react';
 import type { MobileEntry } from '@/lib/mobileEntries';
 
 /**
- * 手机上唯一的一种应用图标：同一块浅底，图形自己带颜色，里面再淡淡填一层。
+ * 全站只有这一种带底的图标（手机应用图标、知识库卡片）：同一块浅底，图形自己带颜色，里面再淡淡填一层。
  * 不用渐变底配白线，也不给每个图标换一种底色。样子在 tokens.css 的 app-icon 那几行里改。
  */
 export function AppIcon({ Icon, hue, size = 58, inCard = false }: {

@@ -73,7 +73,7 @@ export const MarkdownContent = memo(function MarkdownContent({ content, classNam
                   className={`relative group/code ${isReading ? 'my-6' : 'my-2'}`}
                   style={isReading ? {
                     border: '1px solid var(--border-subtle)',
-                    borderRadius: '10px',
+                    borderRadius: 'var(--radius-control)',
                     overflow: 'hidden',
                     boxShadow: '0 4px 14px rgba(0,0,0,0.18)',
                   } : undefined}

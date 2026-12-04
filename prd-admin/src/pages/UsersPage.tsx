@@ -1006,7 +1006,7 @@ export default function UsersPage() {
         {/* Bulk action bar */}
         {selectedUserIds.size > 0 && (
           <div
-            className="mt-3 flex items-center gap-3 rounded-[10px] px-4 py-2.5"
+            className="mt-3 flex items-center gap-3 rounded-lg px-4 py-2.5"
             style={{
               background: 'rgba(239,68,68,0.08)',
               border: '1px solid rgba(239,68,68,0.25)',
@@ -1129,7 +1129,7 @@ export default function UsersPage() {
                               role={u.role}
                               onChangeAvatar={() => openChangeAvatar(u)}
                             >
-                              <div className="relative h-8 w-8 rounded-[7px] overflow-hidden shrink-0 cursor-pointer ring-1 ring-white/8 hover:ring-[var(--accent-gold)]/40 transition-all">
+                              <div className="relative h-8 w-8 rounded-md overflow-hidden shrink-0 cursor-pointer ring-1 ring-white/8 hover:ring-[var(--accent-gold)]/40 transition-all">
                                 <UserAvatar
                                   src={resolveAvatarUrl({
                                     username: u.username,
@@ -1175,7 +1175,7 @@ export default function UsersPage() {
                         {/* 角色 */}
                         <td className="py-2 px-2 text-center whitespace-nowrap">
                           <span
-                            className="inline-flex items-center gap-0.5 text-[10px] font-bold px-1.5 py-0.5 rounded-[4px]"
+                            className="inline-flex items-center gap-0.5 text-[10px] font-bold px-1.5 py-0.5 rounded"
                             style={{ background: rm.bg, border: `1px solid ${rm.border}`, color: rm.color }}
                           >
                             <rm.icon size={10} />
@@ -1187,7 +1187,7 @@ export default function UsersPage() {
                         <td className="py-2 px-2 text-center whitespace-nowrap">
                           {u.systemRoleKey ? (
                             <span
-                              className="inline-block text-[10px] font-mono px-1.5 py-0.5 rounded-[4px]"
+                              className="inline-block text-[10px] font-mono px-1.5 py-0.5 rounded"
                               style={{ background: 'var(--bg-elevated)', border: '1px solid var(--border-default)', color: 'var(--text-primary)' }}
                               title="系统角色 key"
                             >
@@ -1195,7 +1195,7 @@ export default function UsersPage() {
                             </span>
                           ) : (
                             <span
-                              className="inline-block text-[10px] font-mono px-1.5 py-0.5 rounded-[4px]"
+                              className="inline-block text-[10px] font-mono px-1.5 py-0.5 rounded"
                               style={{ background: 'rgba(156,163,175,0.1)', color: 'var(--text-muted)' }}
                               title={u.role === 'ADMIN' ? '未显式设置；按业务角色兜底为 admin' : '未显式设置；按业务角色兜底为 none（无后台权限）'}
                             >
@@ -1208,7 +1208,7 @@ export default function UsersPage() {
                         <td className="py-2 px-2 text-center whitespace-nowrap">
                           {u.miduoSsoSubjectMasked ? (
                             <span
-                              className="inline-flex items-center gap-1 text-[10px] font-mono px-1.5 py-0.5 rounded-[4px]"
+                              className="inline-flex items-center gap-1 text-[10px] font-mono px-1.5 py-0.5 rounded"
                               style={{ background: 'rgba(34,197,94,0.10)', color: 'var(--semantic-success-text)', border: '1px solid rgba(34,197,94,0.20)' }}
                               title={u.miduoSsoDisplayNameSnapshot || '已绑定'}
                             >
@@ -1222,11 +1222,11 @@ export default function UsersPage() {
                         {/* 账户启用状态独立于临时登录限制；两者可以同时存在。 */}
                         <td className="py-2 px-2 text-center whitespace-nowrap">
                           {u.status === 'Active' ? (
-                            <span className="inline-block text-[10px] font-medium px-1.5 py-0.5 rounded-[4px]" style={{ background: 'rgba(34,197,94,0.12)', color: 'var(--semantic-success-text)' }}>
+                            <span className="inline-block text-[10px] font-medium px-1.5 py-0.5 rounded" style={{ background: 'rgba(34,197,94,0.12)', color: 'var(--semantic-success-text)' }}>
                               已启用
                             </span>
                           ) : (
-                            <span className="inline-block text-[10px] font-medium px-1.5 py-0.5 rounded-[4px]" style={{ background: 'rgba(156,163,175,0.12)', color: 'var(--semantic-neutral-text)' }}>
+                            <span className="inline-block text-[10px] font-medium px-1.5 py-0.5 rounded" style={{ background: 'rgba(156,163,175,0.12)', color: 'var(--semantic-neutral-text)' }}>
                               已禁用
                             </span>
                           )}
@@ -1273,7 +1273,7 @@ export default function UsersPage() {
                             <DropdownMenu.Trigger asChild>
                               <button
                                 type="button"
-                                className="inline-flex items-center justify-center h-6 w-6 rounded-[6px] transition-colors opacity-0 group-hover:opacity-100 hover-bg-soft text-token-secondary"
+                                className="inline-flex items-center justify-center h-6 w-6 rounded transition-colors opacity-0 group-hover:opacity-100 hover-bg-soft text-token-secondary"
                                 aria-label="更多操作"
                               >
                                 <MoreVertical size={14} />
@@ -1284,11 +1284,11 @@ export default function UsersPage() {
                                 side="bottom"
                                 align="end"
                                 sideOffset={4}
-                                className="rounded-[10px] p-1 min-w-[160px]"
+                                className="rounded-lg p-1 min-w-[160px]"
                                 style={{ zIndex: 90, ...glassPanel }}
                               >
                                 <DropdownMenu.Item
-                                  className="flex items-center gap-2 rounded-[6px] px-2.5 py-1.5 text-[12px] outline-none cursor-pointer hover-bg-soft"
+                                  className="flex items-center gap-2 rounded px-2.5 py-1.5 text-[12px] outline-none cursor-pointer hover-bg-soft"
                                   style={{ color: u.status === 'Active' ? 'rgba(239,68,68,0.9)' : 'rgba(34,197,94,0.9)' }}
                                   disabled={statusUpdatingUserId === u.userId}
                                   onSelect={(e) => { e.preventDefault(); onToggleStatus(u); }}
@@ -1300,20 +1300,20 @@ export default function UsersPage() {
 
                                 <DropdownMenu.Sub>
                                   <DropdownMenu.SubTrigger
-                                    className="flex items-center justify-between gap-2 rounded-[6px] px-2.5 py-1.5 text-[12px] outline-none cursor-pointer hover-bg-soft text-token-primary"
+                                    className="flex items-center justify-between gap-2 rounded px-2.5 py-1.5 text-[12px] outline-none cursor-pointer hover-bg-soft text-token-primary"
                                   >
                                     切换角色
                                     <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M9 18l6-6-6-6" /></svg>
                                   </DropdownMenu.SubTrigger>
                                   <DropdownMenu.Portal>
-                                    <DropdownMenu.SubContent sideOffset={4} className="rounded-[10px] p-1 min-w-[120px] max-h-[320px] overflow-auto" style={{ zIndex: 91, ...glassPanel }}>
+                                    <DropdownMenu.SubContent sideOffset={4} className="rounded-lg p-1 min-w-[120px] max-h-[320px] overflow-auto" style={{ zIndex: 91, ...glassPanel }}>
                                       {ALL_ROLES.map((r) => {
                                         const meta = getRoleMeta(r);
                                         const Icon = meta.icon;
                                         return (
                                           <DropdownMenu.Item
                                             key={r}
-                                            className="flex items-center gap-2 rounded-[6px] px-2.5 py-1.5 text-[12px] outline-none cursor-pointer hover-bg-soft"
+                                            className="flex items-center gap-2 rounded px-2.5 py-1.5 text-[12px] outline-none cursor-pointer hover-bg-soft"
                                             style={{ color: u.role === r ? meta.color : 'var(--text-primary)' }}
                                             disabled={roleUpdatingUserId === u.userId || u.role === r}
                                             onSelect={(e) => { e.preventDefault(); onSetRole(u, r); }}
@@ -1332,7 +1332,7 @@ export default function UsersPage() {
 
                                 {isLockedUser(u) && (
                                   <DropdownMenu.Item
-                                    className="flex items-center gap-2 rounded-[6px] px-2.5 py-1.5 text-[12px] outline-none cursor-pointer hover-bg-soft text-token-primary"
+                                    className="flex items-center gap-2 rounded px-2.5 py-1.5 text-[12px] outline-none cursor-pointer hover-bg-soft text-token-primary"
                                     disabled={unlockingUserId === u.userId}
                                     onSelect={(e) => { e.preventDefault(); onUnlock(u); }}
                                   >
@@ -1341,40 +1341,40 @@ export default function UsersPage() {
                                 )}
                                 {isHumanUser(u) && (
                                   <DropdownMenu.Item
-                                    className="flex items-center gap-2 rounded-[6px] px-2.5 py-1.5 text-[12px] outline-none cursor-pointer hover-bg-soft text-token-primary"
+                                    className="flex items-center gap-2 rounded px-2.5 py-1.5 text-[12px] outline-none cursor-pointer hover-bg-soft text-token-primary"
                                     onSelect={(e) => { e.preventDefault(); openChangeDisplayName(u); }}
                                   >
                                     <Pencil size={12} /> 修改姓名
                                   </DropdownMenu.Item>
                                 )}
                                 <DropdownMenu.Item
-                                  className="flex items-center gap-2 rounded-[6px] px-2.5 py-1.5 text-[12px] outline-none cursor-pointer hover-bg-soft text-token-primary"
+                                  className="flex items-center gap-2 rounded px-2.5 py-1.5 text-[12px] outline-none cursor-pointer hover-bg-soft text-token-primary"
                                   onSelect={(e) => { e.preventDefault(); openChangeAvatar(u); }}
                                 >
                                   修改头像
                                 </DropdownMenu.Item>
                                 <DropdownMenu.Item
-                                  className="flex items-center gap-2 rounded-[6px] px-2.5 py-1.5 text-[12px] outline-none cursor-pointer hover-bg-soft text-token-primary"
+                                  className="flex items-center gap-2 rounded px-2.5 py-1.5 text-[12px] outline-none cursor-pointer hover-bg-soft text-token-primary"
                                   onSelect={(e) => { e.preventDefault(); openChangePassword(u); }}
                                 >
                                   修改密码
                                 </DropdownMenu.Item>
                                 <DropdownMenu.Item
-                                  className="flex items-center gap-2 rounded-[6px] px-2.5 py-1.5 text-[12px] outline-none cursor-pointer hover-bg-soft text-token-primary"
+                                  className="flex items-center gap-2 rounded px-2.5 py-1.5 text-[12px] outline-none cursor-pointer hover-bg-soft text-token-primary"
                                   onSelect={(e) => { e.preventDefault(); openForceExpire(u); }}
                                 >
                                   一键过期
                                 </DropdownMenu.Item>
                                 {canAuthzManage && (
                                   <DropdownMenu.Item
-                                    className="flex items-center gap-2 rounded-[6px] px-2.5 py-1.5 text-[12px] outline-none cursor-pointer hover-bg-soft text-token-primary"
+                                    className="flex items-center gap-2 rounded px-2.5 py-1.5 text-[12px] outline-none cursor-pointer hover-bg-soft text-token-primary"
                                     onSelect={(e) => { e.preventDefault(); void openUserAuthz(u); }}
                                   >
                                     后台权限
                                   </DropdownMenu.Item>
                                 )}
                                 <DropdownMenu.Item
-                                  className="flex items-center gap-2 rounded-[6px] px-2.5 py-1.5 text-[12px] outline-none cursor-pointer hover-bg-soft text-token-primary"
+                                  className="flex items-center gap-2 rounded px-2.5 py-1.5 text-[12px] outline-none cursor-pointer hover-bg-soft text-token-primary"
                                   onSelect={(e) => { e.preventDefault(); void openRateLimitConfig(u); }}
                                 >
                                   <Gauge size={12} /> 限流配置
@@ -1383,7 +1383,7 @@ export default function UsersPage() {
                                 <DropdownMenu.Separator className="h-px my-1" style={{ background: 'var(--nested-block-border)' }} />
 
                                 <DropdownMenu.Item
-                                  className="flex items-center gap-2 rounded-[6px] px-2.5 py-1.5 text-[12px] outline-none cursor-pointer hover-bg-soft text-token-primary"
+                                  className="flex items-center gap-2 rounded px-2.5 py-1.5 text-[12px] outline-none cursor-pointer hover-bg-soft text-token-primary"
                                   disabled={switchingUserId === u.userId}
                                   onSelect={(e) => { e.preventDefault(); onSwitchToUser(u); }}
                                 >
@@ -1393,13 +1393,13 @@ export default function UsersPage() {
                                 <DropdownMenu.Separator className="h-px my-1" style={{ background: 'var(--nested-block-border)' }} />
 
                                 <DropdownMenu.Item
-                                  className="flex items-center gap-2 rounded-[6px] px-2.5 py-1.5 text-[12px] outline-none cursor-pointer hover-bg-soft text-token-primary"
+                                  className="flex items-center gap-2 rounded px-2.5 py-1.5 text-[12px] outline-none cursor-pointer hover-bg-soft text-token-primary"
                                   onSelect={(e) => { e.preventDefault(); navigate(`/logs?tab=llm&userId=${encodeURIComponent(u.userId)}`); }}
                                 >
                                   LLM 日志
                                 </DropdownMenu.Item>
                                 <DropdownMenu.Item
-                                  className="flex items-center gap-2 rounded-[6px] px-2.5 py-1.5 text-[12px] outline-none cursor-pointer hover-bg-soft text-token-primary"
+                                  className="flex items-center gap-2 rounded px-2.5 py-1.5 text-[12px] outline-none cursor-pointer hover-bg-soft text-token-primary"
                                   onSelect={(e) => { e.preventDefault(); navigate(`/logs?tab=system&userId=${encodeURIComponent(u.userId)}`); }}
                                 >
                                   系统日志
@@ -1471,7 +1471,7 @@ export default function UsersPage() {
               {/* 头像预览（点击提示创建后可修改） */}
               <div className="shrink-0">
                 <div
-                  className="h-16 w-16 rounded-[12px] overflow-hidden flex items-center justify-center relative group cursor-pointer bg-token-input-hover border border-token-default"
+                  className="h-16 w-16 rounded-lg overflow-hidden flex items-center justify-center relative group cursor-pointer bg-token-input-hover border border-token-default"
                   title="创建成功后可设置头像"
                   onClick={() => toast.info('提示', '请先完成用户创建，创建成功后将自动弹出头像设置')}
                 >
@@ -1505,7 +1505,7 @@ export default function UsersPage() {
                         setCreateDisplayName(val);
                       }
                     }}
-                    className="mt-1.5 h-9 w-full rounded-[10px] px-3 text-sm outline-none bg-token-input border border-token-default text-token-primary"
+                    className="mt-1.5 h-9 w-full rounded-lg px-3 text-sm outline-none bg-token-input border border-token-default text-token-primary"
                     placeholder="4-32位"
                     autoComplete="off"
                   />
@@ -1519,7 +1519,7 @@ export default function UsersPage() {
                       setCreateDisplayNameManuallyEdited(true);
                       setCreateError(null);
                     }}
-                    className="mt-1.5 h-9 w-full rounded-[10px] px-3 text-sm outline-none bg-token-input border border-token-default text-token-primary"
+                    className="mt-1.5 h-9 w-full rounded-lg px-3 text-sm outline-none bg-token-input border border-token-default text-token-primary"
                     placeholder="自动同步"
                     autoComplete="off"
                   />
@@ -1538,7 +1538,7 @@ export default function UsersPage() {
                     setCreateError(null);
                   }}
                   type="password"
-                  className="mt-1.5 h-9 w-full rounded-[10px] px-3 text-sm outline-none bg-token-input border border-token-default text-token-primary"
+                  className="mt-1.5 h-9 w-full rounded-lg px-3 text-sm outline-none bg-token-input border border-token-default text-token-primary"
                   placeholder="设置登录密码"
                   autoComplete="new-password"
                 />
@@ -1551,7 +1551,7 @@ export default function UsersPage() {
                     setCreateMiduoMobile(e.target.value);
                     setCreateError(null);
                   }}
-                  className="mt-1.5 h-9 w-full rounded-[10px] px-3 text-sm outline-none bg-token-input border border-token-default text-token-primary"
+                  className="mt-1.5 h-9 w-full rounded-lg px-3 text-sm outline-none bg-token-input border border-token-default text-token-primary"
                   placeholder="可选，仅保存 hash"
                   autoComplete="off"
                 />
@@ -1564,14 +1564,14 @@ export default function UsersPage() {
               <div className="flex flex-col">
                 <div className="text-sm font-semibold mb-2 text-token-secondary">角色</div>
                 <div
-                  className="rounded-[10px] p-2 space-y-1 flex-1 overflow-y-auto max-h-[260px] bg-token-nested border border-token-subtle"
+                  className="rounded-lg p-2 space-y-1 flex-1 overflow-y-auto max-h-[260px] bg-token-nested border border-token-subtle"
                 >
                   {ALL_ROLES.map((key) => {
                     const meta = getRoleMeta(key);
                     return (
                       <label
                         key={key}
-                        className="flex items-center gap-2 px-2 py-1.5 rounded-[6px] cursor-pointer transition-colors hover-bg-soft"
+                        className="flex items-center gap-2 px-2 py-1.5 rounded cursor-pointer transition-colors hover-bg-soft"
                       >
                         <input
                           type="radio"
@@ -1593,7 +1593,7 @@ export default function UsersPage() {
               <div className="flex flex-col">
                 <div className="text-sm font-semibold mb-2 text-token-secondary">权限</div>
                 <div
-                  className="rounded-[10px] p-2 space-y-1 flex-1 bg-token-nested border border-token-subtle"
+                  className="rounded-lg p-2 space-y-1 flex-1 bg-token-nested border border-token-subtle"
                 >
                   {(createSystemRoles.length > 0 ? createSystemRoles : [
                     { key: 'admin', name: '管理员' },
@@ -1604,7 +1604,7 @@ export default function UsersPage() {
                   ]).map((r) => (
                     <label
                       key={r.key}
-                      className="flex items-center gap-2 px-2 py-1.5 rounded-[6px] cursor-pointer transition-colors hover-bg-soft"
+                      className="flex items-center gap-2 px-2 py-1.5 rounded cursor-pointer transition-colors hover-bg-soft"
                     >
                       <input
                         type="radio"
@@ -1630,7 +1630,7 @@ export default function UsersPage() {
 
             {createError && (
               <div
-                className="rounded-[10px] px-3 py-2 text-sm"
+                className="rounded-lg px-3 py-2 text-sm"
                 style={{ background: 'rgba(239,68,68,0.10)', border: '1px solid rgba(239,68,68,0.28)', color: 'var(--accent-fg-danger)' }}
               >
                 {createError}
@@ -1667,7 +1667,7 @@ export default function UsersPage() {
               <MapSectionLoader />
             ) : (
               <>
-                <div className="rounded-[12px] p-3 bg-token-nested border border-token-subtle">
+                <div className="rounded-lg p-3 bg-token-nested border border-token-subtle">
                   <div className="flex items-center justify-between gap-2">
                     <div>
                       <div className="text-sm font-semibold text-token-secondary">第一步：粘贴交接信息</div>
@@ -1680,7 +1680,7 @@ export default function UsersPage() {
                   <textarea
                     value={miduoHandoffText}
                     onChange={(e) => setMiduoHandoffText(e.target.value)}
-                    className="mt-3 min-h-[88px] w-full rounded-[10px] px-3 py-2 text-sm outline-none font-mono bg-token-input border border-token-default text-token-primary"
+                    className="mt-3 min-h-[88px] w-full rounded-lg px-3 py-2 text-sm outline-none font-mono bg-token-input border border-token-default text-token-primary"
                     placeholder="把 APP00013 接入交付信息粘贴到这里"
                   />
                 </div>
@@ -1710,7 +1710,7 @@ export default function UsersPage() {
                   </span>
                 </label>
                 {passwordLoginBreakGlassEnabled && (
-                  <div className="rounded-[10px] px-3 py-2 text-[12px]" style={{ background: 'rgba(245,158,11,0.10)', border: '1px solid rgba(245,158,11,0.28)', color: 'rgba(252,211,77,0.95)' }}>
+                  <div className="rounded-lg px-3 py-2 text-[12px]" style={{ background: 'rgba(245,158,11,0.10)', border: '1px solid rgba(245,158,11,0.28)', color: 'rgba(252,211,77,0.95)' }}>
                     当前已启用破窗环境变量，密码登录入口会临时显示。
                   </div>
                 )}
@@ -1720,7 +1720,7 @@ export default function UsersPage() {
                     <input
                       value={miduoBaseUrl}
                       onChange={(e) => setMiduoBaseUrl(e.target.value)}
-                      className="mt-1.5 h-9 w-full rounded-[10px] px-3 text-sm outline-none bg-token-input border border-token-default text-token-primary"
+                      className="mt-1.5 h-9 w-full rounded-lg px-3 text-sm outline-none bg-token-input border border-token-default text-token-primary"
                       placeholder="https://admin.example.com"
                     />
                   </div>
@@ -1729,7 +1729,7 @@ export default function UsersPage() {
                     <input
                       value={miduoAppCode}
                       onChange={(e) => setMiduoAppCode(e.target.value)}
-                      className="mt-1.5 h-9 w-full rounded-[10px] px-3 text-sm outline-none bg-token-input border border-token-default text-token-primary"
+                      className="mt-1.5 h-9 w-full rounded-lg px-3 text-sm outline-none bg-token-input border border-token-default text-token-primary"
                       placeholder="APP00013"
                     />
                   </div>
@@ -1742,7 +1742,7 @@ export default function UsersPage() {
                     value={miduoAppSecret}
                     onChange={(e) => setMiduoAppSecret(e.target.value)}
                     type="password"
-                    className="mt-1.5 h-9 w-full rounded-[10px] px-3 text-sm outline-none bg-token-input border border-token-default text-token-primary"
+                    className="mt-1.5 h-9 w-full rounded-lg px-3 text-sm outline-none bg-token-input border border-token-default text-token-primary"
                     placeholder={miduoHasSecret ? '留空保持原密钥' : '输入 appSecret'}
                     autoComplete="new-password"
                   />
@@ -1752,7 +1752,7 @@ export default function UsersPage() {
                   <input
                     value={miduoRedirectUri}
                     onChange={(e) => setMiduoRedirectUri(e.target.value)}
-                    className="mt-1.5 h-9 w-full rounded-[10px] px-3 text-sm outline-none bg-token-input border border-token-default text-token-primary"
+                    className="mt-1.5 h-9 w-full rounded-lg px-3 text-sm outline-none bg-token-input border border-token-default text-token-primary"
                     placeholder={`${window.location.origin}/login`}
                   />
                 </div>
@@ -1761,12 +1761,12 @@ export default function UsersPage() {
                   <input
                     value={miduoLabel}
                     onChange={(e) => setMiduoLabel(e.target.value)}
-                    className="mt-1.5 h-9 w-full rounded-[10px] px-3 text-sm outline-none bg-token-input border border-token-default text-token-primary"
+                    className="mt-1.5 h-9 w-full rounded-lg px-3 text-sm outline-none bg-token-input border border-token-default text-token-primary"
                     placeholder="米多星球"
                   />
                 </div>
                 {miduoConfigError && (
-                  <div className="rounded-[10px] px-3 py-2 text-sm" style={{ background: 'rgba(239,68,68,0.10)', border: '1px solid rgba(239,68,68,0.28)', color: 'var(--accent-fg-danger)' }}>
+                  <div className="rounded-lg px-3 py-2 text-sm" style={{ background: 'rgba(239,68,68,0.10)', border: '1px solid rgba(239,68,68,0.28)', color: 'var(--accent-fg-danger)' }}>
                     {miduoConfigError}
                   </div>
                 )}
@@ -1776,7 +1776,7 @@ export default function UsersPage() {
                   </Button>
                 </div>
 
-                <div className="rounded-[12px] p-3 bg-token-nested border border-token-subtle">
+                <div className="rounded-lg p-3 bg-token-nested border border-token-subtle">
                   <div className="flex items-center justify-between gap-2">
                     <div>
                       <div className="text-sm font-semibold text-token-secondary">第三步：导入用户绑定</div>
@@ -1789,11 +1789,11 @@ export default function UsersPage() {
                   <textarea
                     value={miduoImportText}
                     onChange={(e) => setMiduoImportText(e.target.value)}
-                    className="mt-3 min-h-[180px] w-full rounded-[10px] px-3 py-2 text-sm outline-none font-mono bg-token-input border border-token-default text-token-primary"
+                    className="mt-3 min-h-[180px] w-full rounded-lg px-3 py-2 text-sm outline-none font-mono bg-token-input border border-token-default text-token-primary"
                     placeholder={'zhangsan 张三 13800001111\nlisi 李四 13900002222'}
                   />
                   {miduoImportResult && (
-                    <div className="mt-3 rounded-[10px] px-3 py-2 text-sm bg-token-input border border-token-default text-token-primary">
+                    <div className="mt-3 rounded-lg px-3 py-2 text-sm bg-token-input border border-token-default text-token-primary">
                       <div>成功 {miduoImportResult.importedCount} 条，失败 {miduoImportResult.failedCount} 条</div>
                       {miduoImportResult.failedItems.length > 0 && (
                         <div className="mt-2 max-h-[120px] overflow-auto space-y-1" style={{ color: 'rgba(239,68,68,0.95)' }}>
@@ -1857,7 +1857,7 @@ export default function UsersPage() {
                   setNameValue(e.target.value);
                   setNameError(null);
                 }}
-                className="mt-2 h-10 w-full rounded-[14px] px-4 text-sm outline-none bg-token-input border border-token-default text-token-primary"
+                className="mt-2 h-10 w-full rounded-xl px-4 text-sm outline-none bg-token-input border border-token-default text-token-primary"
                 placeholder="请输入姓名（1-50 字符）"
                 autoComplete="off"
               />
@@ -1865,7 +1865,7 @@ export default function UsersPage() {
 
             {nameError && (
               <div
-                className="rounded-[14px] px-4 py-3 text-sm"
+                className="rounded-xl px-4 py-3 text-sm"
                 style={{ background: 'rgba(239,68,68,0.10)', border: '1px solid rgba(239,68,68,0.28)', color: 'var(--accent-fg-danger)' }}
               >
                 {nameError}
@@ -1908,7 +1908,7 @@ export default function UsersPage() {
                   setPwdSubmitError(null);
                 }}
                 type="password"
-                className="mt-2 h-10 w-full rounded-[14px] px-4 text-sm outline-none bg-token-input border border-token-default text-token-primary"
+                className="mt-2 h-10 w-full rounded-xl px-4 text-sm outline-none bg-token-input border border-token-default text-token-primary"
                 placeholder="设置登录密码"
                 autoComplete="new-password"
               />
@@ -1920,7 +1920,7 @@ export default function UsersPage() {
 
             {pwdSubmitError && (
               <div
-                className="rounded-[14px] px-4 py-3 text-sm"
+                className="rounded-xl px-4 py-3 text-sm"
                 style={{ background: 'rgba(239,68,68,0.10)', border: '1px solid rgba(239,68,68,0.28)', color: 'var(--accent-fg-danger)' }}
               >
                 {pwdSubmitError}
@@ -1984,7 +1984,7 @@ export default function UsersPage() {
 
             {forceExpireError && (
               <div
-                className="rounded-[14px] px-4 py-3 text-sm"
+                className="rounded-xl px-4 py-3 text-sm"
                 style={{ border: '1px solid rgba(239,68,68,0.35)', background: 'rgba(239,68,68,0.08)', color: 'var(--accent-fg-danger)' }}
               >
                 {forceExpireError}
@@ -2045,12 +2045,12 @@ export default function UsersPage() {
             <div className="grid grid-cols-2 gap-3">
               <div className="min-w-0">
                 <div className="text-sm font-semibold text-token-secondary">额外允许（勾选 permission）</div>
-                <div className="mt-2 rounded-[14px] p-2 overflow-auto min-h-[160px] max-h-[220px] bg-token-input border border-token-default">
+                <div className="mt-2 rounded-xl p-2 overflow-auto min-h-[160px] max-h-[220px] bg-token-input border border-token-default">
                   {authzCatalog.map((p) => {
                     const k = String(p.key || '').trim();
                     const checked = authzAllowSet.has(k);
                     return (
-                      <label key={`allow-${k}`} className="flex items-start gap-2 px-2 py-1 rounded-[10px] hover-bg-soft">
+                      <label key={`allow-${k}`} className="flex items-start gap-2 px-2 py-1 rounded-lg hover-bg-soft">
                         <input
                           type="checkbox"
                           checked={checked}
@@ -2075,12 +2075,12 @@ export default function UsersPage() {
 
               <div className="min-w-0">
                 <div className="text-sm font-semibold text-token-secondary">禁止（勾选 permission）</div>
-                <div className="mt-2 rounded-[14px] p-2 overflow-auto min-h-[160px] max-h-[220px] bg-token-input border border-token-default">
+                <div className="mt-2 rounded-xl p-2 overflow-auto min-h-[160px] max-h-[220px] bg-token-input border border-token-default">
                   {authzCatalog.map((p) => {
                     const k = String(p.key || '').trim();
                     const checked = authzDenySet.has(k);
                     return (
-                      <label key={`deny-${k}`} className="flex items-start gap-2 px-2 py-1 rounded-[10px] hover-bg-soft">
+                      <label key={`deny-${k}`} className="flex items-start gap-2 px-2 py-1 rounded-lg hover-bg-soft">
                         <input
                           type="checkbox"
                           checked={checked}
@@ -2141,7 +2141,7 @@ export default function UsersPage() {
 
                 {/* 豁免开关 */}
                 <div
-                  className="rounded-[14px] p-4 bg-token-input border border-token-default"
+                  className="rounded-xl p-4 bg-token-input border border-token-default"
                 >
                   <label className="flex items-center gap-3 cursor-pointer">
                     <input
@@ -2165,7 +2165,7 @@ export default function UsersPage() {
                 {/* 自定义配置 */}
                 {!rateLimitIsExempt && (
                   <div
-                    className="rounded-[14px] p-4 bg-token-input border border-token-default"
+                    className="rounded-xl p-4 bg-token-input border border-token-default"
                   >
                     <label className="flex items-center gap-3 cursor-pointer">
                       <input
@@ -2198,7 +2198,7 @@ export default function UsersPage() {
                             disabled={rateLimitSaving}
                             min={1}
                             max={100000}
-                            className="mt-1 h-10 w-full rounded-[10px] px-3 text-sm outline-none bg-token-input-hover border border-token-default text-token-primary"
+                            className="mt-1 h-10 w-full rounded-lg px-3 text-sm outline-none bg-token-input-hover border border-token-default text-token-primary"
                           />
                         </div>
                         <div>
@@ -2212,7 +2212,7 @@ export default function UsersPage() {
                             disabled={rateLimitSaving}
                             min={1}
                             max={10000}
-                            className="mt-1 h-10 w-full rounded-[10px] px-3 text-sm outline-none bg-token-input-hover border border-token-default text-token-primary"
+                            className="mt-1 h-10 w-full rounded-lg px-3 text-sm outline-none bg-token-input-hover border border-token-default text-token-primary"
                           />
                         </div>
                       </div>

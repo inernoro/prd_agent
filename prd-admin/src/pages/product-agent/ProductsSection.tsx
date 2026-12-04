@@ -480,8 +480,8 @@ function ProductEditModal({
   };
 
   return (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/50" onClick={onClose}>
-      <div className="w-[440px] rounded-xl border border-token-subtle bg-token-card p-5 flex flex-col gap-3" onClick={(e) => e.stopPropagation()}>
+    <div className="fixed inset-0 z-[100] flex items-center justify-center bg-[var(--modal-overlay)]" onClick={onClose}>
+      <div className="w-[440px] rounded-3xl border border-token-subtle bg-token-card p-5 flex flex-col gap-3" onClick={(e) => e.stopPropagation()}>
         <h2 className="text-sm font-semibold text-token-primary">{isNew ? '新建产品' : '修改产品'}</h2>
         <div className="flex flex-col gap-1">
           <label className="text-xs text-token-secondary">产品名称</label>

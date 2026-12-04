@@ -10,7 +10,7 @@ import { Sparkles } from 'lucide-react';
 export function AgentTurn({ children, status }: { children: ReactNode; status?: ReactNode }) {
   return (
     <div className="qc-rise flex gap-2.5" data-turn="agent">
-      <span className="mt-0.5 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-[9px] bg-[color:var(--accent-primary)] text-[color:var(--accent-on-primary)]" aria-hidden>
+      <span className="mt-0.5 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-[color:var(--accent-primary)] text-[color:var(--accent-on-primary)]" aria-hidden>
         <Sparkles size={14} />
       </span>
       <div className="min-w-0 flex-1">

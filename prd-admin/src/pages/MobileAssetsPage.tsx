@@ -96,7 +96,7 @@ export default function MobileAssetsPage() {
               const size = asset.sizeBytes > 1024 * 1024 ? `${(asset.sizeBytes / (1024 * 1024)).toFixed(1)} MB` : `${(asset.sizeBytes / 1024).toFixed(0)} KB`;
               return (
                 <div key={asset.id} className={`min-w-0${audio ? ' col-span-2' : ''}`}>
-                  <div className={`flex w-full items-center justify-center overflow-hidden rounded-[12px] bg-token-nested${audio ? ' py-5' : ' aspect-[4/3]'}`}>
+                  <div className={`flex w-full items-center justify-center overflow-hidden rounded-lg bg-token-nested${audio ? ' py-5' : ' aspect-[4/3]'}`}>
                     {asset.thumbnailUrl ? <img src={asset.thumbnailUrl} alt="" className="h-full w-full object-cover" loading="lazy" />
                       : asset.type === 'webpage' && asset.url ? <SitePreview url={asset.url} className="h-full w-full" />
                         : <AssetIcon size={28} strokeWidth={1.6} className="text-token-muted" />}

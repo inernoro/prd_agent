@@ -71,7 +71,7 @@ const topBtnStyle: React.CSSProperties = {
   gap: 5,
   background: 'rgba(45,45,55,0.85)',
   border: '1px solid var(--border-subtle)',
-  borderRadius: 6,
+  borderRadius: 'var(--radius-tag)',
   padding: '5px 9px',
   color: '#cfcfd6',
   cursor: 'pointer',
@@ -902,7 +902,7 @@ export function UniverseGraphPage({ storeIdOverride, storeNameOverride, loadGrap
 
         {/* 搜索（结构名 + 正文标题双字段过滤,直接作用于画布） */}
         <div
-          className="bg-token-nested border border-token-subtle" style={{ flexShrink: 0, display: 'flex', alignItems: 'center', gap: 6, borderRadius: 8, padding: '4px 8px' }}
+          className="bg-token-nested border border-token-subtle" style={{ flexShrink: 0, display: 'flex', alignItems: 'center', gap: 6, borderRadius: 'var(--radius-item)', padding: '4px 8px' }}
         >
           <Search size={13} style={{ color: '#8a8c9a', flexShrink: 0 }} />
           <input
@@ -923,7 +923,7 @@ export function UniverseGraphPage({ storeIdOverride, storeNameOverride, loadGrap
               flexShrink: 0,
               background: 'rgba(35,60,45,0.9)',
               border: '1px solid #3c6a4e',
-              borderRadius: 6,
+              borderRadius: 'var(--radius-tag)',
               padding: '5px 9px',
               color: '#9fdcb4',
               fontSize: 12,
@@ -941,7 +941,7 @@ export function UniverseGraphPage({ storeIdOverride, storeNameOverride, loadGrap
               flexShrink: 0,
               background: 'rgba(70,38,38,0.9)',
               border: '1px solid #7a4444',
-              borderRadius: 6,
+              borderRadius: 'var(--radius-tag)',
               padding: '5px 9px',
               color: '#ffb4b4',
               fontSize: 12,
@@ -1005,7 +1005,7 @@ export function UniverseGraphPage({ storeIdOverride, storeNameOverride, loadGrap
               setStoreId(e.target.value);
               navigate(`/document-store/${e.target.value}/universe`);
             }}
-            className="border border-token-subtle" style={{ flexShrink: 0, background: 'rgba(45,45,55,0.85)', borderRadius: 6, padding: '5px 8px', color: '#cfcfd6', fontSize: 12 }}
+            className="border border-token-subtle" style={{ flexShrink: 0, background: 'rgba(45,45,55,0.85)', borderRadius: 'var(--radius-tag)', padding: '5px 8px', color: '#cfcfd6', fontSize: 12 }}
           >
             {stores.map((s) => (
               <option key={s.id} value={s.id}>{s.name}</option>
@@ -1055,7 +1055,7 @@ export function UniverseGraphPage({ storeIdOverride, storeNameOverride, loadGrap
             height: 32,
             background: 'rgba(45,45,45,0.85)',
             border: '1px solid #3a3a3a',
-            borderRadius: 6,
+            borderRadius: 'var(--radius-tag)',
             cursor: 'pointer',
             display: 'flex',
             alignItems: 'center',
@@ -1078,7 +1078,7 @@ export function UniverseGraphPage({ storeIdOverride, storeNameOverride, loadGrap
               background: 'rgba(36,36,36,0.96)',
               backdropFilter: 'blur(8px)',
               border: '1px solid #3a3a3a',
-              borderRadius: 8,
+              borderRadius: 'var(--radius-item)',
               boxShadow: '0 8px 24px rgba(0,0,0,0.5)',
               zIndex: 12,
               maxHeight: 'calc(100% - 64px)',
@@ -1181,7 +1181,7 @@ export function UniverseGraphPage({ storeIdOverride, storeNameOverride, loadGrap
               position: 'absolute',
               background: 'rgba(36,36,36,0.96)',
               border: '1px solid #3a3a3a',
-              borderRadius: 6,
+              borderRadius: 'var(--radius-tag)',
               padding: '8px 12px',
               color: '#fff',
               fontSize: 12,
@@ -1217,7 +1217,7 @@ export function UniverseGraphPage({ storeIdOverride, storeNameOverride, loadGrap
               height: 28,
               background: 'rgba(36,36,36,0.85)',
               border: '1px solid #3a3a3a',
-              borderRadius: 6,
+              borderRadius: 'var(--radius-tag)',
               color: '#a8a8a8',
               cursor: 'pointer',
             }}
@@ -1228,7 +1228,7 @@ export function UniverseGraphPage({ storeIdOverride, storeNameOverride, loadGrap
             style={{
               background: 'rgba(36,36,36,0.85)',
               border: '1px solid #3a3a3a',
-              borderRadius: 6,
+              borderRadius: 'var(--radius-tag)',
               padding: '6px 10px',
               fontSize: 11,
               color: '#8a8a8a',
@@ -1251,7 +1251,7 @@ export function UniverseGraphPage({ storeIdOverride, storeNameOverride, loadGrap
                这行字又回到 2.2:1。canvas 上 backdrop-filter 也救不回来。 */
             background: 'var(--overlay-panel-solid)',
             border: '1px solid var(--border-subtle)',
-            borderRadius: 8,
+            borderRadius: 'var(--radius-item)',
             padding: '4px 8px',
             zIndex: 5,
           }}
@@ -1284,7 +1284,7 @@ export function UniverseGraphPage({ storeIdOverride, storeNameOverride, loadGrap
               transform: 'translateX(-50%)',
               background: 'rgba(60,30,30,0.95)',
               border: '1px solid rgba(255,90,90,0.5)',
-              borderRadius: 8,
+              borderRadius: 'var(--radius-item)',
               padding: '12px 16px',
               color: '#ffd0d0',
               fontSize: 13,

@@ -966,7 +966,7 @@ export default function MobileVisualAgentEditor(props: { workspaceId: string; on
       {/* 模型选择（仅多个逻辑模型时可达） */}
       {poolSheetOpen
         ? createPortal(
-            <div className="fixed inset-0 z-[120] flex flex-col justify-end" style={{ background: 'rgba(0,0,0,0.5)' }} onClick={() => setPoolSheetOpen(false)}>
+            <div className="fixed inset-0 z-[120] flex flex-col justify-end" style={{ background: 'var(--modal-overlay)' }} onClick={() => setPoolSheetOpen(false)}>
               <div
                 className="surface-tone-dark rounded-t-2xl flex flex-col"
                 style={{

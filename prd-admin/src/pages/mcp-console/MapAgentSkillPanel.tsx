@@ -77,7 +77,7 @@ export function MapAgentSkillPanel({
 
   return (
     <section
-      className="flex shrink-0 flex-col gap-2.5 rounded-[12px] px-3.5 py-3"
+      className="flex shrink-0 flex-col gap-2.5 rounded-lg px-3.5 py-3"
       style={{ background: 'var(--bg-card)', border: '1px solid var(--border-subtle)' }}
       aria-label="MAP 配套技能"
     >
@@ -90,7 +90,7 @@ export function MapAgentSkillPanel({
               aria-label="技能安装客户端"
               value={selectedClient}
               onChange={(event) => { setSelectedClient(event.target.value as ClientKind); setCopied(null); }}
-              className="rounded-[6px] px-1.5 py-1 text-[12px]"
+              className="rounded px-1.5 py-1 text-[12px]"
               style={{ background: 'var(--bg-secondary)', color: 'var(--text-primary)', border: '1px solid transparent' }}
             >
               {Object.entries(CLIENT_REGISTRY).map(([key, item]) => <option key={key} value={key}>{item.label}</option>)}
@@ -129,7 +129,7 @@ export function MapAgentSkillPanel({
               <a
                 href={downloadUrl}
                 download
-                className="inline-flex h-8 items-center gap-1.5 rounded-[7px] px-2.5 text-[11.5px] font-medium"
+                className="inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-[11.5px] font-medium"
                 style={{ background: 'var(--accent-primary-soft)', color: 'var(--accent-primary)', border: '1px solid var(--border-subtle)' }}
               ><Download size={12} aria-hidden />下载技能 ZIP</a>
             ) : null}
@@ -138,7 +138,7 @@ export function MapAgentSkillPanel({
                 key={action}
                 type="button"
                 onClick={() => void copyAction(action)}
-                className="inline-flex h-8 items-center gap-1.5 rounded-[7px] px-2.5 text-[11.5px] font-medium"
+                className="inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-[11.5px] font-medium"
                 style={{ background: 'var(--bg-secondary)', border: '1px solid transparent', color: 'var(--text-secondary)' }}
               ><Copy size={12} aria-hidden />{copied === `${client}:${action}` ? `${label}已复制` : label}</button>
             ))}

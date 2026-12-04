@@ -259,7 +259,7 @@ export function CcasPrdTab({ meta }: Props) {
     <div className="grid min-h-0 flex-1 grid-cols-1 auto-rows-max content-start gap-8 overflow-y-auto lg:grid-cols-2 lg:auto-rows-auto lg:content-stretch lg:overflow-hidden">
       {/* 左：表单 + 控制 */}
       <div className="flex flex-col gap-3 pr-1 lg:min-h-0 lg:overflow-y-auto" style={{ overscrollBehavior: 'contain' }}>
-        <section className="rounded-[14px] bg-token-nested p-4">
+        <section className="rounded-xl bg-token-nested p-4">
           <h2 className="text-sm font-medium text-token-primary mb-3">1. 选择文档模板</h2>
           <div className="grid grid-cols-1 gap-2">
             {meta.templates.map((t) => (
@@ -286,7 +286,7 @@ export function CcasPrdTab({ meta }: Props) {
           </div>
         </section>
 
-        <section className="rounded-[14px] bg-token-nested p-4">
+        <section className="rounded-xl bg-token-nested p-4">
           <h2 className="text-sm font-medium text-token-primary mb-3">2. 填写产品/项目描述</h2>
           <textarea
             value={input}
@@ -297,7 +297,7 @@ export function CcasPrdTab({ meta }: Props) {
           />
         </section>
 
-        <section className="rounded-[14px] bg-token-nested p-4">
+        <section className="rounded-xl bg-token-nested p-4">
           <div className="flex items-center justify-between mb-3">
             <h2 className="text-sm font-medium text-token-primary">
               3. 已有 Markdown（可选，AI 会在此基础上补全/优化）
@@ -339,7 +339,7 @@ export function CcasPrdTab({ meta }: Props) {
           )}
         </section>
 
-        <section className="rounded-[14px] bg-token-nested p-4">
+        <section className="rounded-xl bg-token-nested p-4">
           <div className="flex items-center justify-between mb-2">
             <h2 className="text-sm font-medium text-token-primary flex items-center gap-1.5">
               <BookOpen className="w-4 h-4 text-token-muted" />
@@ -388,7 +388,7 @@ export function CcasPrdTab({ meta }: Props) {
           )}
         </section>
 
-        <section className="rounded-[14px] bg-token-nested p-4 flex flex-col gap-2">
+        <section className="rounded-xl bg-token-nested p-4 flex flex-col gap-2">
           <h2 className="text-sm font-medium text-token-primary">5. 生成</h2>
           <div className="flex flex-wrap gap-2">
             <Button

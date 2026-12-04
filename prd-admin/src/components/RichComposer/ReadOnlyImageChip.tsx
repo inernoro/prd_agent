@@ -36,7 +36,7 @@ export function ReadOnlyImageChip({
     margin: '0 2px',
     background: ready ? 'rgba(96, 165, 250, 0.18)' : 'rgba(156, 163, 175, 0.18)',
     border: `1px solid ${ready ? 'rgba(96, 165, 250, 0.35)' : 'rgba(156, 163, 175, 0.35)'}`,
-    borderRadius: 4,
+    borderRadius: 'var(--radius-tag)',
     verticalAlign: 'middle',
     cursor: onClick ? 'pointer' : 'default',
     userSelect: 'none',

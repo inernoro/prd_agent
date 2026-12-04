@@ -183,7 +183,7 @@ export function ToolCard({ item, source = 'mine', displayMode = 'compact', showW
       onClick={handleClick}
       onContextMenu={(event) => { event.preventDefault(); setMenuAt({ x: event.clientX, y: event.clientY }); }}
     >
-      <div className="tool-tile-art" style={hasArtwork ? undefined : { background: accent.soft, color: accent.color }}>
+      <div className="tool-tile-art" data-plain={hasArtwork ? undefined : ''}>
         {hasArtwork ? <AgentCardArtwork agentKey={item.agentKey} tint={accent.color} /> : <ToolIcon size={34} strokeWidth={1.6} />}
       </div>
       <div className="tool-tile-body">

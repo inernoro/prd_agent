@@ -67,6 +67,7 @@ import { useEdgeToEdgeMain } from '@/hooks/useEdgeToEdgeMain';
 import { TipsEntryButton } from '@/components/daily-tips/TipsEntryButton';
 import { useHistoryBackedView } from '@/hooks/useHistoryBackedView';
 import { MobileBottomSheet } from '@/components/mobile/MobileBottomSheet';
+import { AppIcon } from '@/components/mobile/AppIcon';
 import { Button } from '@/components/design/Button';
 import { MapSpinner, MapSectionLoader } from '@/components/ui/VideoLoader';
 import { TeamScopeBar, type TeamScope } from '@/components/team/TeamScopeBar';
@@ -464,10 +465,10 @@ function CreateStoreDialog({ onClose, onCreated }: {
   return (
     <div className="surface-backdrop fixed inset-0 z-50 flex items-center justify-center"
       onClick={(e) => { if (e.target === e.currentTarget) safeClose(); }}>
-      <div className="surface-popover w-[420px] max-w-[92vw] rounded-[16px] p-6">
+      <div className="surface-popover w-[420px] max-w-[92vw] rounded-xl p-6">
         <div className="flex items-center justify-between mb-5">
           <div className="flex items-center gap-2.5">
-            <div className="surface-action-accent flex h-8 w-8 items-center justify-center rounded-[10px]">
+            <div className="surface-action-accent flex h-8 w-8 items-center justify-center rounded-lg">
               <Library size={15} />
             </div>
             <span className="text-[15px] font-semibold text-token-primary">
@@ -475,7 +476,7 @@ function CreateStoreDialog({ onClose, onCreated }: {
             </span>
           </div>
           <button onClick={safeClose} disabled={loading}
-            className="hover-bg-soft flex h-7 w-7 cursor-pointer items-center justify-center rounded-[8px] text-token-muted transition-colors duration-200 disabled:opacity-40 disabled:cursor-not-allowed">
+            className="hover-bg-soft flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-token-muted transition-colors duration-200 disabled:opacity-40 disabled:cursor-not-allowed">
             <X size={15} />
           </button>
         </div>
@@ -483,14 +484,14 @@ function CreateStoreDialog({ onClose, onCreated }: {
         <div className="mb-4">
           <label className="mb-1.5 block text-[12px] text-token-muted">空间名称</label>
           <input value={name} onChange={e => setName(e.target.value)} placeholder="如：产品文档库" disabled={loading}
-            className="prd-field h-9 w-full rounded-[10px] px-3 text-[13px] outline-none transition-colors duration-200 disabled:opacity-60"
+            className="prd-field h-9 w-full rounded-lg px-3 text-[13px] outline-none transition-colors duration-200 disabled:opacity-60"
             onKeyDown={e => { if (e.key === 'Enter') handleCreate(); }}
           />
         </div>
         <div className="mb-4">
           <label className="mb-1.5 block text-[12px] text-token-muted">描述（可选）</label>
           <input value={description} onChange={e => setDescription(e.target.value)} placeholder="这个空间用来存放什么文档" disabled={loading}
-            className="prd-field h-9 w-full rounded-[10px] px-3 text-[13px] outline-none transition-colors duration-200 disabled:opacity-60"
+            className="prd-field h-9 w-full rounded-lg px-3 text-[13px] outline-none transition-colors duration-200 disabled:opacity-60"
           />
         </div>
 
@@ -576,10 +577,10 @@ function EditStoreDialog({ storeId, initialName, initialTags, onClose, onSaved }
   return (
     <div className="surface-backdrop fixed inset-0 z-50 flex items-center justify-center"
       onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className="surface-popover w-[440px] max-w-[92vw] rounded-[16px] p-6">
+      <div className="surface-popover w-[440px] max-w-[92vw] rounded-xl p-6">
         <div className="flex items-center justify-between mb-5">
           <div className="flex items-center gap-2.5">
-            <div className="surface-action-accent flex h-8 w-8 items-center justify-center rounded-[10px]">
+            <div className="surface-action-accent flex h-8 w-8 items-center justify-center rounded-lg">
               <Pencil size={14} />
             </div>
             <span className="text-[15px] font-semibold text-token-primary">
@@ -587,7 +588,7 @@ function EditStoreDialog({ storeId, initialName, initialTags, onClose, onSaved }
             </span>
           </div>
           <button onClick={onClose}
-            className="hover-bg-soft flex h-7 w-7 cursor-pointer items-center justify-center rounded-[8px] text-token-muted transition-colors duration-200">
+            className="hover-bg-soft flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-token-muted transition-colors duration-200">
             <X size={15} />
           </button>
         </div>
@@ -599,7 +600,7 @@ function EditStoreDialog({ storeId, initialName, initialTags, onClose, onSaved }
             value={name}
             onChange={e => setName(e.target.value)}
             placeholder="如：产品文档库"
-            className="prd-field h-9 w-full rounded-[10px] px-3 text-[13px] outline-none transition-colors duration-200"
+            className="prd-field h-9 w-full rounded-lg px-3 text-[13px] outline-none transition-colors duration-200"
             onKeyDown={e => { if (e.key === 'Enter') handleSave(); }}
           />
         </div>
@@ -609,10 +610,10 @@ function EditStoreDialog({ storeId, initialName, initialTags, onClose, onSaved }
             标签 <span className="text-[10px] text-token-muted">（回车或逗号分隔，最多 10 个）</span>
           </label>
           <div
-            className="prd-field flex min-h-9 flex-wrap items-center gap-1.5 rounded-[10px] px-2 py-1.5">
+            className="prd-field flex min-h-9 flex-wrap items-center gap-1.5 rounded-lg px-2 py-1.5">
             {tags.map(t => (
               <span key={t}
-                className="surface-action-accent inline-flex h-6 items-center gap-1 rounded-[6px] px-2 text-[11px] font-medium">
+                className="surface-action-accent inline-flex h-6 items-center gap-1 rounded px-2 text-[11px] font-medium">
                 # {t}
                 <button
                   onClick={() => removeTag(t)}
@@ -750,13 +751,13 @@ export function ShareDialog({ storeId, storeName, isPublic, entryId, entryTitle,
     <>
         <div className="flex items-center justify-between mb-4 flex-shrink-0">
           <div className="flex items-center gap-2.5">
-            <div className="surface-action-accent flex h-8 w-8 items-center justify-center rounded-[10px]">
+            <div className="surface-action-accent flex h-8 w-8 items-center justify-center rounded-lg">
               <Share2 size={15} />
             </div>
             <span className="text-[15px] font-semibold text-token-primary">分享</span>
           </div>
           <button onClick={onClose}
-            className="hover-bg-soft flex h-7 w-7 cursor-pointer items-center justify-center rounded-[8px] text-token-muted transition-colors">
+            className="hover-bg-soft flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-token-muted transition-colors">
             <X size={15} />
           </button>
         </div>
@@ -782,29 +783,29 @@ export function ShareDialog({ storeId, storeName, isPublic, entryId, entryTitle,
               onRevoke={() => handleRevoke(activeLink.id)}
             />
           ) : (
-            <div className="surface-inset rounded-[12px] p-4">
+            <div className="surface-inset rounded-lg p-4">
               {/* 还没链接：范围 + 有效期 摆在一起，一次点完 */}
               <div className="mb-2 flex gap-1">
                 <button type="button" onClick={() => setScope('entry')} disabled={!pickedEntryId}
                   title={pickedEntryId ? `只分享《${pickedEntryTitle ?? ''}》` : '先打开一篇文档，才能单独分享它'}
-                  className={`flex h-9 flex-1 items-center justify-center gap-1.5 rounded-[9px] px-3 text-[12px] font-semibold transition-colors ${!pickedEntryId ? 'cursor-not-allowed opacity-45 text-token-muted' : activeScope === 'entry' ? 'surface-action-accent cursor-pointer' : 'cursor-pointer text-token-muted hover-bg-soft'}`}>
+                  className={`flex h-9 flex-1 items-center justify-center gap-1.5 rounded-md px-3 text-[12px] font-semibold transition-colors ${!pickedEntryId ? 'cursor-not-allowed opacity-45 text-token-muted' : activeScope === 'entry' ? 'surface-action-accent cursor-pointer' : 'cursor-pointer text-token-muted hover-bg-soft'}`}>
                   <FileText size={12} /> 只分享当前这篇
                 </button>
                 <button type="button" onClick={() => setScope('store')}
-                  className={`flex h-9 flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-[9px] px-3 text-[12px] font-semibold transition-colors ${activeScope === 'store' ? 'surface-action-accent' : 'text-token-muted hover-bg-soft'}`}>
+                  className={`flex h-9 flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-md px-3 text-[12px] font-semibold transition-colors ${activeScope === 'store' ? 'surface-action-accent' : 'text-token-muted hover-bg-soft'}`}>
                   <Library size={12} /> 整个知识库
                 </button>
               </div>
               <div className="flex gap-2">
                 <select value={expiresInDays} onChange={e => setExpiresInDays(Number(e.target.value))}
-                  className="prd-field h-9 flex-1 cursor-pointer rounded-[9px] px-3 text-[12px] outline-none">
+                  className="prd-field h-9 flex-1 cursor-pointer rounded-md px-3 text-[12px] outline-none">
                   <option value={0}>永不过期</option>
                   <option value={1}>1 天后过期</option>
                   <option value={7}>7 天后过期</option>
                   <option value={30}>30 天后过期</option>
                   <option value={90}>90 天后过期</option>
                 </select>
-                <Button variant="primary" size="xs" className="h-9 rounded-[9px]" onClick={handleCreate} disabled={creating}>
+                <Button variant="primary" size="xs" className="h-9 rounded-md" onClick={handleCreate} disabled={creating}>
                   {creating ? <MapSpinner size={12} /> : <LinkIcon size={12} />}
                   {creating ? '生成中…' : '生成链接'}
                 </Button>
@@ -820,14 +821,14 @@ export function ShareDialog({ storeId, storeName, isPublic, entryId, entryTitle,
               </div>
               <div className="space-y-1.5">
                 {scopeLinks.slice(1).map(link => (
-                  <div key={link.id} className="surface-row flex items-center gap-2 rounded-[9px] px-3 py-2">
+                  <div key={link.id} className="surface-row flex items-center gap-2 rounded-md px-3 py-2">
                     <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-token-muted">{buildShareUrl(link)}</span>
                     <button onClick={() => copyText(buildShareUrl(link))}
-                      className="surface-action flex h-7 flex-shrink-0 cursor-pointer items-center gap-1 rounded-[8px] px-2.5 text-[11px] font-semibold">
+                      className="surface-action flex h-7 flex-shrink-0 cursor-pointer items-center gap-1 rounded-md px-2.5 text-[11px] font-semibold">
                       <Copy size={11} /> 复制
                     </button>
                     <button onClick={() => handleRevoke(link.id)}
-                      className="hover-text-error flex h-7 flex-shrink-0 cursor-pointer items-center gap-1 rounded-[8px] px-2 text-[11px] text-token-muted transition-colors">
+                      className="hover-text-error flex h-7 flex-shrink-0 cursor-pointer items-center gap-1 rounded-md px-2 text-[11px] text-token-muted transition-colors">
                       <Trash2 size={11} /> 撤销
                     </button>
                   </div>
@@ -838,7 +839,7 @@ export function ShareDialog({ storeId, storeName, isPublic, entryId, entryTitle,
 
           {/* 只分享一篇时，如果整库链接还生效，必须当面说清并给出撤销入口 */}
           {activeScope === 'entry' && liveStoreLinks.length > 0 && (
-            <div className="mt-3 rounded-[12px] p-3.5"
+            <div className="mt-3 rounded-lg p-3.5"
               style={{ background: 'var(--semantic-warning-soft)', border: '1px solid var(--semantic-warning-border)' }}>
               <div className="flex items-center gap-1.5 text-[12px] font-semibold" style={{ color: 'var(--semantic-warning-text)' }}>
                 <AlertCircle size={12} /> 这个知识库另有整库分享链接生效中
@@ -851,7 +852,7 @@ export function ShareDialog({ storeId, storeName, isPublic, entryId, entryTitle,
                   <div key={link.id} className="flex items-center gap-2">
                     <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-token-muted">{buildShareUrl(link)}</span>
                     <button onClick={() => handleRevoke(link.id)}
-                      className="hover-text-error flex h-7 flex-shrink-0 cursor-pointer items-center gap-1 rounded-[8px] px-2 text-[11px] text-token-muted transition-colors">
+                      className="hover-text-error flex h-7 flex-shrink-0 cursor-pointer items-center gap-1 rounded-md px-2 text-[11px] text-token-muted transition-colors">
                       <Trash2 size={11} /> 撤销
                     </button>
                   </div>
@@ -862,7 +863,7 @@ export function ShareDialog({ storeId, storeName, isPublic, entryId, entryTitle,
 
           {/* 已发布到智识殿堂时的公开直链：与分享短链是两回事，单篇范围下不适用 */}
           {isPublic && activeScope === 'store' && (
-            <div className="surface-inset mt-3 rounded-[12px] p-4">
+            <div className="surface-inset mt-3 rounded-lg p-4">
               <div className="mb-1.5 flex items-center gap-1.5">
                 <Globe size={12} className="text-token-accent" />
                 <span className="text-[12px] font-semibold text-token-accent">智识殿堂公开页</span>
@@ -872,9 +873,9 @@ export function ShareDialog({ storeId, storeName, isPublic, entryId, entryTitle,
               </p>
               <div className="flex items-center gap-2">
                 <input value={directLink} readOnly
-                  className="prd-field h-9 min-w-0 flex-1 rounded-[9px] px-3 font-mono text-[12px] outline-none" />
+                  className="prd-field h-9 min-w-0 flex-1 rounded-md px-3 font-mono text-[12px] outline-none" />
                 <button onClick={() => copyText(directLink)}
-                  className="surface-action flex h-9 flex-shrink-0 cursor-pointer items-center gap-1.5 rounded-[9px] px-3.5 text-[12px] font-semibold">
+                  className="surface-action flex h-9 flex-shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-3.5 text-[12px] font-semibold">
                   <Copy size={12} /> 复制
                 </button>
               </div>
@@ -888,7 +889,7 @@ export function ShareDialog({ storeId, storeName, isPublic, entryId, entryTitle,
   if (!isMobile && anchorRef) {
     return (
       <AnchoredMenu open onClose={onClose} anchorRef={anchorRef} minWidth={420}
-        className="surface-popover flex max-h-[80vh] w-[440px] max-w-[92vw] flex-col rounded-[16px] p-5">
+        className="surface-popover flex max-h-[80vh] w-[440px] max-w-[92vw] flex-col rounded-xl p-5">
         {body}
       </AnchoredMenu>
     );
@@ -901,7 +902,7 @@ export function ShareDialog({ storeId, storeName, isPublic, entryId, entryTitle,
   return createPortal(
     <div className="surface-backdrop fixed inset-0 z-50 flex items-center justify-center"
       onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className="surface-popover flex flex-col rounded-[16px] p-6"
+      <div className="surface-popover flex flex-col rounded-xl p-6"
         style={{ height: 'auto', maxHeight: '85vh', width: 560, maxWidth: '92vw' }}>
         {body}
       </div>
@@ -930,31 +931,31 @@ export function DownloadDialog({ storeName, entryTitle, busy, onDownload, onClos
   return createPortal(
     <div className="surface-backdrop fixed inset-0 z-50 flex items-center justify-center"
       onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className="surface-popover flex flex-col rounded-[16px] p-6"
+      <div className="surface-popover flex flex-col rounded-xl p-6"
         style={{ height: 'auto', maxHeight: '85vh', width: 460, maxWidth: '92vw' }}>
         <div className="mb-4 flex flex-shrink-0 items-center justify-between">
           <div className="flex items-center gap-2.5">
-            <div className="surface-action-accent flex h-8 w-8 items-center justify-center rounded-[10px]">
+            <div className="surface-action-accent flex h-8 w-8 items-center justify-center rounded-lg">
               <Download size={15} />
             </div>
             <span className="text-[15px] font-semibold text-token-primary">下载文档</span>
           </div>
           <button onClick={onClose}
-            className="hover-bg-soft flex h-7 w-7 cursor-pointer items-center justify-center rounded-[8px] text-token-muted transition-colors">
+            className="hover-bg-soft flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-token-muted transition-colors">
             <X size={15} />
           </button>
         </div>
 
         <div className="flex-1 min-h-0 overflow-y-auto">
           <div className="mb-2 text-[12px] font-semibold text-token-primary">下载范围</div>
-          <div className="surface-inset flex gap-1 rounded-[10px] p-1">
+          <div className="surface-inset flex gap-1 rounded-lg p-1">
             <button type="button" onClick={() => setScope('entry')} disabled={!entryTitle}
               title={entryTitle ? `只下载《${entryTitle}》` : '先打开一篇文档，才能单独下载它'}
-              className={`flex h-8 flex-1 items-center justify-center gap-1.5 rounded-[8px] px-3 text-[12px] font-semibold transition-colors ${!entryTitle ? 'cursor-not-allowed opacity-45 text-token-muted' : activeScope === 'entry' ? 'surface-action-accent cursor-pointer' : 'cursor-pointer text-token-muted hover-bg-soft'}`}>
+              className={`flex h-8 flex-1 items-center justify-center gap-1.5 rounded-md px-3 text-[12px] font-semibold transition-colors ${!entryTitle ? 'cursor-not-allowed opacity-45 text-token-muted' : activeScope === 'entry' ? 'surface-action-accent cursor-pointer' : 'cursor-pointer text-token-muted hover-bg-soft'}`}>
               <FileText size={12} /> 当前文章
             </button>
             <button type="button" onClick={() => setScope('store')}
-              className={`flex h-8 flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-[8px] px-3 text-[12px] font-semibold transition-colors ${activeScope === 'store' ? 'surface-action-accent' : 'text-token-muted hover-bg-soft'}`}>
+              className={`flex h-8 flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-md px-3 text-[12px] font-semibold transition-colors ${activeScope === 'store' ? 'surface-action-accent' : 'text-token-muted hover-bg-soft'}`}>
               <Library size={12} /> 整个知识库
             </button>
           </div>
@@ -969,7 +970,7 @@ export function DownloadDialog({ storeName, entryTitle, busy, onDownload, onClos
           <div className="space-y-1.5">
             {DOC_DOWNLOAD_FORMATS.map(opt => (
               <button key={opt.value} type="button" onClick={() => setFormat(opt.value)}
-                className={`surface-row flex w-full cursor-pointer items-center gap-2.5 rounded-[10px] px-3 py-2.5 text-left transition-colors ${format === opt.value ? 'surface-row-active' : ''}`}
+                className={`surface-row flex w-full cursor-pointer items-center gap-2.5 rounded-lg px-3 py-2.5 text-left transition-colors ${format === opt.value ? 'surface-row-active' : ''}`}
                 style={format === opt.value
                   ? { background: 'var(--selection-bg)', border: '1px solid var(--selection-border)' }
                   : undefined}>
@@ -2384,7 +2385,7 @@ function StoreDetailView({ storeId, onBack, onOpenLibrary, onOpenLegacySyncPanel
   const syncTone = syncBusy ? 'var(--semantic-warning-text)'
     : store.peerSyncStatus === 'error' ? 'var(--accent-fg-danger)'
       : syncEstablished ? 'var(--accent-fg-info)' : 'var(--text-secondary)';
-  const railButton = 'hover-bg-soft relative inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-[8px] transition-colors';
+  const railButton = 'hover-bg-soft relative inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-md transition-colors';
 
   /*
    * 桌面库内只有两处头部，各管一件事：左栏顶上是「这个库」，阅读区顶上是「这篇文档」。
@@ -2427,7 +2428,7 @@ function StoreDetailView({ storeId, onBack, onOpenLibrary, onOpenLegacySyncPanel
           <MapSpinner size={12} /> 上传中
         </span>
       )}
-      <WritingPublicationActions storeId={storeId} entryId={selectedDocEntry?.id} hasPublication={selectedDocEntry?.hasWritingPublication} className="hover-bg-soft inline-flex h-7 items-center gap-1.5 whitespace-nowrap rounded-[8px] px-2.5 text-[12px] text-token-secondary" />
+      <WritingPublicationActions storeId={storeId} entryId={selectedDocEntry?.id} hasPublication={selectedDocEntry?.hasWritingPublication} className="hover-bg-soft inline-flex h-7 items-center gap-1.5 whitespace-nowrap rounded-md px-2.5 text-[12px] text-token-secondary" />
       {canWriteEntries && hasWritingPermission && continuesWriting && (
         <Button variant="ghost" size="xs" onClick={() => navigate(`/document-store/${storeId}/write/${selectedDocEntry?.id}`)}>
           <FilePlus size={13} /> 继续成文
@@ -2471,7 +2472,7 @@ function StoreDetailView({ storeId, onBack, onOpenLibrary, onOpenLegacySyncPanel
         title={
           <div className="flex items-center gap-2">
             <button onClick={onBack} aria-label="返回知识库列表"
-              className="hover-bg-soft cursor-pointer rounded-[8px] px-2 py-1 text-[12px] text-token-muted transition-colors duration-200">
+              className="hover-bg-soft cursor-pointer rounded-md px-2 py-1 text-[12px] text-token-muted transition-colors duration-200">
               <ArrowLeft size={14} />
             </button>
             <span className="text-[13px] font-semibold text-token-primary">{store.name}</span>
@@ -2486,7 +2487,7 @@ function StoreDetailView({ storeId, onBack, onOpenLibrary, onOpenLegacySyncPanel
                 原「发送到」按钮已合并进面板：发送只是方向为 push 的同步，不再独立成门面。 */}
             <button
               onClick={() => setShowSyncCenter(true)}
-              className={`surface-action flex h-7 cursor-pointer items-center gap-1.5 rounded-[8px] px-3 text-[11px] font-semibold transition-all ${syncBusy ? 'animate-pulse' : ''}`}
+              className={`surface-action flex h-7 cursor-pointer items-center gap-1.5 rounded-md px-3 text-[11px] font-semibold transition-all ${syncBusy ? 'animate-pulse' : ''}`}
               style={syncBusy
                 ? { color: 'rgba(252,211,77,0.98)', background: 'rgba(245,158,11,0.14)', boxShadow: 'inset 0 0 0 1px rgba(245,158,11,0.42)' }
                 : store.peerSyncStatus === 'error'
@@ -2503,7 +2504,7 @@ function StoreDetailView({ storeId, onBack, onOpenLibrary, onOpenLegacySyncPanel
               <button
                 type="button"
                 onClick={() => setShowTutorialGraph(true)}
-                className="surface-action flex h-7 cursor-pointer items-center gap-1.5 rounded-[8px] px-2.5 text-[11px] font-semibold text-token-primary"
+                className="surface-action flex h-7 cursor-pointer items-center gap-1.5 rounded-md px-2.5 text-[11px] font-semibold text-token-primary"
                 title="查看页面、教程步骤和验收证据的双向关系"
               >
                 <Network size={13} /><span className="sr-only">教程关系</span>
@@ -2514,7 +2515,7 @@ function StoreDetailView({ storeId, onBack, onOpenLibrary, onOpenLegacySyncPanel
                 <Share2 size={13} /> 分享
               </Button>
             </span>
-            <WritingPublicationActions storeId={storeId} entryId={selectedDocEntry?.id} hasPublication={selectedDocEntry?.hasWritingPublication} className="surface-action inline-flex h-7 items-center gap-1.5 rounded-[8px] px-3 text-[11px] font-semibold text-token-primary" />
+            <WritingPublicationActions storeId={storeId} entryId={selectedDocEntry?.id} hasPublication={selectedDocEntry?.hasWritingPublication} className="surface-action inline-flex h-7 items-center gap-1.5 rounded-md px-3 text-[11px] font-semibold text-token-primary" />
             {canWriteEntries && hasWritingPermission && <Button variant="secondary" size="xs" onClick={() => navigate(`/document-store/${storeId}/write${entries.find(e => e.id === selectedDocEntry?.id)?.metadata?.['writing_template'] ? `/${selectedDocEntry?.id}` : ''}`)}><FilePlus size={13} />{entries.find(e => e.id === selectedDocEntry?.id)?.metadata?.['writing_template'] ? '继续成文' : '按模版成文'}</Button>}
             {selectedDocEntry && (
               <Button
@@ -2530,7 +2531,7 @@ function StoreDetailView({ storeId, onBack, onOpenLibrary, onOpenLegacySyncPanel
             {/* 顶栏「上传文档」按钮已下线：库内「新增」收敛为右下角调色盘 FAB（唯一入口）。
                 上传中的状态提示保留在此处，避免用户点完 FAB 上传后失去反馈。 */}
             {uploading && (
-              <span className="flex h-7 items-center gap-1.5 rounded-[8px] px-3 text-[11px] font-semibold"
+              <span className="flex h-7 items-center gap-1.5 rounded-md px-3 text-[11px] font-semibold"
                 style={{ color: 'var(--accent-fg-blue)', background: 'rgba(59,130,246,0.12)' }}>
                 <MapSpinner size={12} /> 上传中
               </span>
@@ -2538,7 +2539,7 @@ function StoreDetailView({ storeId, onBack, onOpenLibrary, onOpenLegacySyncPanel
             <DocumentTrashButton storeId={storeId} onRestored={async () => { await loadEntries(); await loadStore(); }} />
             {/* 更多：收纳低频管理动作（发布 / 关系图谱 / 统计 / 订阅），折叠屏只占一个位 */}
             <button ref={moreRef} type="button" onClick={toggleMore} aria-label="更多操作" aria-haspopup="menu" aria-expanded={moreOpen}
-              className="surface-action inline-flex h-7 w-8 cursor-pointer items-center justify-center rounded-[8px]">
+              className="surface-action inline-flex h-7 w-8 cursor-pointer items-center justify-center rounded-md">
               <MoreHorizontal size={14} />
             </button>
             {storeMenu}
@@ -2584,7 +2585,7 @@ function StoreDetailView({ storeId, onBack, onOpenLibrary, onOpenLegacySyncPanel
           <div
             role="status"
             aria-live="polite"
-            className="mx-3 mb-3 flex shrink-0 items-start gap-3 rounded-[14px] px-4 py-3"
+            className="mx-3 mb-3 flex shrink-0 items-start gap-3 rounded-xl px-4 py-3"
             style={{ background: 'var(--semantic-info-bg)', border: '1px solid var(--semantic-info-border)' }}>
             <div className="mt-0.5 shrink-0"><MapSpinner size={16} /></div>
             <div className="min-w-0">
@@ -2626,12 +2627,12 @@ function StoreDetailView({ storeId, onBack, onOpenLibrary, onOpenLegacySyncPanel
               >
                 {store.name} · {entries.filter(e => !e.isFolder && e.sourceType !== 'github_directory').length} 个文档
               </div>
-              <WritingPublicationActions storeId={storeId} entryId={selectedDocEntry?.id} hasPublication={selectedDocEntry?.hasWritingPublication} className="hover-bg-soft flex w-full items-center gap-2 rounded-[7px] px-2.5 py-1.5 text-left text-[12px] text-token-secondary" />
-              {canWriteEntries && hasWritingPermission && selectedDocEntry && <button type="button" onClick={() => navigate(`/document-store/${storeId}/write${entries.find(e => e.id === selectedDocEntry.id)?.metadata?.['writing_template'] ? `/${selectedDocEntry.id}` : ''}`)} className="hover-bg-soft flex w-full cursor-pointer items-center gap-2 rounded-[7px] px-2.5 py-1.5 text-left text-[12px] text-token-secondary"><FilePlus size={13} />{entries.find(e => e.id === selectedDocEntry.id)?.metadata?.['writing_template'] ? '继续成文' : '按模版成文'}</button>}
+              <WritingPublicationActions storeId={storeId} entryId={selectedDocEntry?.id} hasPublication={selectedDocEntry?.hasWritingPublication} className="hover-bg-soft flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-[12px] text-token-secondary" />
+              {canWriteEntries && hasWritingPermission && selectedDocEntry && <button type="button" onClick={() => navigate(`/document-store/${storeId}/write${entries.find(e => e.id === selectedDocEntry.id)?.metadata?.['writing_template'] ? `/${selectedDocEntry.id}` : ''}`)} className="hover-bg-soft flex w-full cursor-pointer items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-[12px] text-token-secondary"><FilePlus size={13} />{entries.find(e => e.id === selectedDocEntry.id)?.metadata?.['writing_template'] ? '继续成文' : '按模版成文'}</button>}
               <button
                 type="button"
                 onClick={() => setShowShareDialog(true)}
-                className="hover-bg-soft flex w-full cursor-pointer items-center gap-2 rounded-[7px] px-2.5 py-1.5 text-left text-[12px] text-token-secondary transition-colors"
+                className="hover-bg-soft flex w-full cursor-pointer items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-[12px] text-token-secondary transition-colors"
               >
                 <Share2 size={13} className="flex-shrink-0 text-token-muted" />
                 <span className="truncate">分享</span>
@@ -2640,7 +2641,7 @@ function StoreDetailView({ storeId, onBack, onOpenLibrary, onOpenLegacySyncPanel
                 <button
                   type="button"
                   onClick={() => setShowDesignLauncher(true)}
-                  className="hover-bg-soft flex w-full cursor-pointer items-center gap-2 rounded-[7px] px-2.5 py-1.5 text-left text-[12px] text-token-secondary transition-colors"
+                  className="hover-bg-soft flex w-full cursor-pointer items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-[12px] text-token-secondary transition-colors"
                 >
                   <Wand2 size={13} className="flex-shrink-0 text-token-muted" />
                   <span className="truncate">智能生成</span>
@@ -3130,7 +3131,7 @@ function StoreDetailView({ storeId, onBack, onOpenLibrary, onOpenLegacySyncPanel
         <div
           data-testid="document-upload-progress"
           data-phase={uploadProgress.phase}
-          className="fixed left-1/2 z-[70] -translate-x-1/2 rounded-[14px] px-4 py-3"
+          className="fixed left-1/2 z-[70] -translate-x-1/2 rounded-xl px-4 py-3"
           style={{
             width: 'min(360px,88vw)',
             bottom: `calc(env(safe-area-inset-bottom, 0px) + var(--mobile-tab-height, 0px) + ${isMobile ? 88 : 20}px)`,
@@ -3169,11 +3170,11 @@ function StoreDetailView({ storeId, onBack, onOpenLibrary, onOpenLegacySyncPanel
             return (
               <div
                 key={r.runId}
-                className="surface-popover flex items-center gap-2.5 rounded-[12px] border border-token-subtle px-3 py-2.5 cursor-pointer"
+                className="surface-popover flex items-center gap-2.5 rounded-lg border border-token-subtle px-3 py-2.5 cursor-pointer"
                 title="点击展开查看进度"
                 onClick={() => setReprocessTarget({ id: r.sourceEntryId, title: r.sourceTitle })}
               >
-                <div className="bg-token-nested flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-[8px]"
+                <div className="bg-token-nested flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-md"
                   style={{ color: accent }}>
                   {r.status === 'done'
                     ? <CheckCircle2 size={14} />
@@ -3193,7 +3194,7 @@ function StoreDetailView({ storeId, onBack, onOpenLibrary, onOpenLegacySyncPanel
                   <Wand2 size={12} className="flex-shrink-0 text-token-muted" />
                 ) : (
                   <button
-                    className="hover-bg-soft flex h-5 w-5 flex-shrink-0 items-center justify-center rounded-[6px] text-token-muted"
+                    className="hover-bg-soft flex h-5 w-5 flex-shrink-0 items-center justify-center rounded text-token-muted"
                     title="移除"
                     onClick={(e) => { e.stopPropagation(); dismissRun(r.runId); }}
                   >
@@ -3324,17 +3325,17 @@ function SubscribeDialog({ storeId, onClose, onCreated, onOpenGitHubWizard }: {
   return (
     <div className="surface-backdrop fixed inset-0 z-50 flex items-center justify-center"
       onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className="surface-popover w-[560px] max-w-[92vw] rounded-[16px] p-6">
+      <div className="surface-popover w-[560px] max-w-[92vw] rounded-xl p-6">
         <div className="flex items-center justify-between mb-5">
           <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-[10px] flex items-center justify-center"
+            <div className="w-8 h-8 rounded-lg flex items-center justify-center"
               style={{ background: `rgba(${accentColor},0.08)`, border: `1px solid rgba(${accentColor},0.12)` }}>
               {mode === 'github' ? <Github size={15} style={{ color: `rgba(${accentColor},0.85)` }} /> : <Rss size={15} style={{ color: `rgba(${accentColor},0.85)` }} />}
             </div>
             <span className="text-[15px] font-semibold" style={{ color: 'var(--text-primary)' }}>添加订阅源</span>
           </div>
           <button onClick={onClose}
-            className="hover-bg-soft w-7 h-7 rounded-[8px] flex items-center justify-center cursor-pointer transition-colors duration-200"
+            className="hover-bg-soft w-7 h-7 rounded-md flex items-center justify-center cursor-pointer transition-colors duration-200"
             style={{ color: 'var(--text-muted)' }}>
             <X size={15} />
           </button>
@@ -3344,7 +3345,7 @@ function SubscribeDialog({ storeId, onClose, onCreated, onOpenGitHubWizard }: {
         <div className="flex gap-2 mb-4">
           {([['url', 'URL 订阅', Rss], ['github', 'GitHub 目录', Github]] as const).map(([m, label, Icon]) => (
             <button key={m} onClick={() => { setMode(m); setError(''); }}
-              className="flex-1 py-2 rounded-[10px] text-[12px] font-semibold cursor-pointer flex items-center justify-center gap-1.5 transition-all duration-200"
+              className="flex-1 py-2 rounded-lg text-[12px] font-semibold cursor-pointer flex items-center justify-center gap-1.5 transition-all duration-200"
               style={{
                 background: mode === m ? `rgba(${m === 'github' ? '130,80,223' : '234,179,8'},0.1)` : 'var(--bg-nested)',
                 border: mode === m ? `1px solid rgba(${m === 'github' ? '130,80,223' : '234,179,8'},0.2)` : '1px solid var(--border-subtle)',
@@ -3359,7 +3360,7 @@ function SubscribeDialog({ storeId, onClose, onCreated, onOpenGitHubWizard }: {
           {mode === 'github' ? (
             <>
               {/* 推荐路径：不用让用户去 GitHub 抄地址，登录后系统把目录列出来给他勾 */}
-              <div className="rounded-[12px] p-3.5"
+              <div className="rounded-lg p-3.5"
                 style={{ background: 'rgba(130,80,223,0.06)', border: '1px solid rgba(130,80,223,0.14)' }}>
                 <div className="text-[13px] font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>
                   用 GitHub 账号登录后勾选目录
@@ -3383,7 +3384,7 @@ function SubscribeDialog({ storeId, onClose, onCreated, onOpenGitHubWizard }: {
                 <label className="block text-[12px] mb-1.5" style={{ color: 'var(--text-muted)' }}>GitHub 目录地址</label>
                 <input value={githubUrl} onChange={e => setGithubUrl(e.target.value)}
                   placeholder="https://github.com/owner/repo/tree/main/doc"
-                  className="prd-field w-full h-9 px-3 rounded-[10px] text-[13px] outline-none" />
+                  className="prd-field w-full h-9 px-3 rounded-lg text-[13px] outline-none" />
                 <p className="text-[11px] mt-1" style={{ color: 'var(--text-muted)' }}>
                   自动同步目录下所有 .md 文件，支持增量更新（SHA 去重）
                 </p>
@@ -3391,14 +3392,14 @@ function SubscribeDialog({ storeId, onClose, onCreated, onOpenGitHubWizard }: {
               <div>
                 <label className="block text-[12px] mb-1.5" style={{ color: 'var(--text-muted)' }}>标题（可选，默认用仓库名）</label>
                 <input value={title} onChange={e => setTitle(e.target.value)} placeholder="如：项目文档"
-                  className="prd-field w-full h-9 px-3 rounded-[10px] text-[13px] outline-none" />
+                  className="prd-field w-full h-9 px-3 rounded-lg text-[13px] outline-none" />
               </div>
               <div>
                 <label className="block text-[12px] mb-1.5" style={{ color: 'var(--text-muted)' }}>同步间隔</label>
                 <div className="flex gap-2">
                   {[60, 360, 720, 1440].map(m => (
                     <button key={m} onClick={() => setGithubInterval(m)}
-                      className="flex-1 py-1.5 rounded-[8px] text-[11px] font-semibold cursor-pointer transition-all duration-200"
+                      className="flex-1 py-1.5 rounded-md text-[11px] font-semibold cursor-pointer transition-all duration-200"
                       style={{
                         background: githubInterval === m ? 'rgba(130,80,223,0.1)' : 'var(--bg-nested)',
                         border: githubInterval === m ? '1px solid rgba(130,80,223,0.2)' : '1px solid var(--border-subtle)',
@@ -3415,19 +3416,19 @@ function SubscribeDialog({ storeId, onClose, onCreated, onOpenGitHubWizard }: {
               <div>
                 <label className="block text-[12px] mb-1.5" style={{ color: 'var(--text-muted)' }}>标题</label>
                 <input value={title} onChange={e => setTitle(e.target.value)} placeholder="如：React 官方博客"
-                  className="prd-field w-full h-9 px-3 rounded-[10px] text-[13px] outline-none" />
+                  className="prd-field w-full h-9 px-3 rounded-lg text-[13px] outline-none" />
               </div>
               <div>
                 <label className="block text-[12px] mb-1.5" style={{ color: 'var(--text-muted)' }}>源地址（RSS / 网页 URL）</label>
                 <input value={sourceUrl} onChange={e => setSourceUrl(e.target.value)} placeholder="https://example.com/feed.xml"
-                  className="prd-field w-full h-9 px-3 rounded-[10px] text-[13px] outline-none" />
+                  className="prd-field w-full h-9 px-3 rounded-lg text-[13px] outline-none" />
               </div>
               <div>
                 <label className="block text-[12px] mb-1.5" style={{ color: 'var(--text-muted)' }}>同步间隔</label>
                 <div className="flex gap-2">
                   {[15, 60, 360, 1440].map(m => (
                     <button key={m} onClick={() => setInterval(m)}
-                      className="flex-1 py-1.5 rounded-[8px] text-[11px] font-semibold cursor-pointer transition-all duration-200"
+                      className="flex-1 py-1.5 rounded-md text-[11px] font-semibold cursor-pointer transition-all duration-200"
                       style={{
                         background: interval === m ? 'rgba(234,179,8,0.1)' : 'var(--bg-nested)',
                         border: interval === m ? '1px solid rgba(234,179,8,0.2)' : '1px solid var(--border-subtle)',
@@ -4117,7 +4118,7 @@ export function DocumentStorePage() {
       <div className="flex h-full min-h-0 items-center justify-center px-6" style={{ background: 'var(--bg-primary)' }}>
         <div className="flex max-w-[320px] flex-col items-center text-center">
           <div
-            className="mb-5 flex h-16 w-16 items-center justify-center rounded-[20px]"
+            className="mb-5 flex h-16 w-16 items-center justify-center rounded-2xl"
             style={{ background: 'var(--bg-elevated)', border: '1px solid var(--border-faint)' }}>
             <MapSpinner size={24} />
           </div>
@@ -4208,7 +4209,7 @@ export function DocumentStorePage() {
   );
   const sectionHeader = (label: string, count: number | null, pinned: boolean, trailing?: React.ReactNode) => (
     <div className="col-span-full flex min-w-0 items-center gap-2 pt-1">
-      {pinned && <Pin size={12} style={{ color: 'rgba(234,179,8,0.9)', fill: 'rgba(234,179,8,0.9)' }} />}
+      {pinned && <Pin size={12} className="text-token-muted" fill="currentColor" />}
       <span className="whitespace-nowrap text-[13px] font-semibold text-token-secondary">
         {label}{count !== null && <span className="ml-1.5 font-normal tabular-nums text-token-muted">{count}</span>}
       </span>
@@ -4296,7 +4297,7 @@ export function DocumentStorePage() {
               onClick={() => setTagOpen(o => !o)}
               aria-expanded={tagOpen}
               disabled={tagStats.length === 0}
-              className={`h-8 cursor-pointer px-2.5 rounded-[8px] text-[12px] flex items-center gap-1.5 transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${tagFilter.length > 0 ? 'hover:brightness-110' : 'hover-bg-soft'}`}
+              className={`h-8 cursor-pointer px-2.5 rounded-md text-[12px] flex items-center gap-1.5 transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${tagFilter.length > 0 ? 'hover:brightness-110' : 'hover-bg-soft'}`}
               style={tagFilter.length > 0
                 ? { background: 'var(--selection-bg)', border: '1px solid var(--selection-border)', color: 'var(--selection-text)' }
                 : { border: '1px solid transparent', color: 'var(--text-secondary)' }}
@@ -4315,7 +4316,7 @@ export function DocumentStorePage() {
             </button>
             {tagOpen && (
               <div
-                className="surface-popover absolute right-0 top-[36px] z-[120] w-[260px] rounded-[10px] overflow-hidden"
+                className="surface-popover absolute right-0 top-[36px] z-[120] w-[260px] rounded-lg overflow-hidden"
               >
                 {/* 标签搜索 */}
                 <div className="border-b border-token-subtle p-2">
@@ -4326,7 +4327,7 @@ export function DocumentStorePage() {
                       value={tagQuery}
                       onChange={(e) => setTagQuery(e.target.value)}
                       placeholder="搜索标签"
-                      className="prd-field w-full h-7 pl-7 pr-2 rounded-[6px] text-[12px] outline-none"
+                      className="prd-field w-full h-7 pl-7 pr-2 rounded text-[12px] outline-none"
                     />
                   </div>
                 </div>
@@ -4375,7 +4376,7 @@ export function DocumentStorePage() {
                     <button
                       type="button"
                       onClick={() => setTagFilter([])}
-                      className="hover-bg-soft text-[11px] px-2 h-6 rounded-[6px] transition-colors"
+                      className="hover-bg-soft text-[11px] px-2 h-6 rounded transition-colors"
                       style={{ color: 'var(--text-muted)' }}
                     >
                       清除全部
@@ -4390,7 +4391,7 @@ export function DocumentStorePage() {
               type="button"
               data-tour-id="library-sort"
               onClick={() => setSortOpen(o => !o)}
-              className="hover-bg-soft h-8 cursor-pointer px-2.5 rounded-[8px] text-[12px] flex items-center gap-1.5 transition-colors"
+              className="hover-bg-soft h-8 cursor-pointer px-2.5 rounded-md text-[12px] flex items-center gap-1.5 transition-colors"
               // 默认排序不点亮：强调色留给「你改过的东西」，一直亮着就等于没亮
               style={sortKey === 'updated-desc'
                 ? { border: '1px solid transparent', color: 'var(--text-secondary)' }
@@ -4402,7 +4403,7 @@ export function DocumentStorePage() {
             </button>
             {sortOpen && (
               <div
-                className="surface-popover absolute right-0 top-[36px] z-[120] min-w-[160px] rounded-[10px] py-1"
+                className="surface-popover absolute right-0 top-[36px] z-[120] min-w-[160px] rounded-lg py-1"
               >
                 {SORT_OPTIONS.map(opt => {
                   const active = opt.key === sortKey;
@@ -4425,7 +4426,7 @@ export function DocumentStorePage() {
               {/* 低频动作收进一个菜单：它们每周用一次，不该每天占着四颗按钮的位置 */}
               <div className="relative flex-none" ref={listMoreRef}>
                 <button type="button" onClick={() => setListMoreOpen(v => !v)} aria-label="更多操作" aria-expanded={listMoreOpen} title="更多操作"
-                  className="hover-bg-soft flex h-8 w-8 cursor-pointer items-center justify-center rounded-[8px] text-token-secondary">
+                  className="hover-bg-soft flex h-8 w-8 cursor-pointer items-center justify-center rounded-md text-token-secondary">
                   <MoreHorizontal size={16} />
                 </button>
                 <AnchoredMenu open={listMoreOpen} onClose={() => setListMoreOpen(false)} anchorRef={listMoreRef} minWidth={200}>
@@ -4494,7 +4495,7 @@ export function DocumentStorePage() {
               type="button"
               data-tour-id="library-mobile-filter"
               onClick={() => setShowMobileFilters(true)}
-              className="h-10 px-3 rounded-[12px] inline-flex items-center gap-1.5 shrink-0"
+              className="h-10 px-3 rounded-lg inline-flex items-center gap-1.5 shrink-0"
               style={{
                 background: mobileFilterCount > 0 ? 'var(--selection-bg)' : 'var(--bg-input)',
                 border: `1px solid ${mobileFilterCount > 0 ? 'var(--selection-border)' : 'var(--border-subtle)'}`,
@@ -4540,7 +4541,7 @@ export function DocumentStorePage() {
             {tab === 'team' && (
               <section className="space-y-2">
                 <div className="text-[12px] font-semibold" style={{ color: 'var(--text-muted)' }}>团队范围</div>
-                <div className="surface-inset rounded-[14px] p-2">
+                <div className="surface-inset rounded-xl p-2">
                   <TeamScopeBar
                     moduleKey="document-store"
                     value={teamScope}
@@ -4617,7 +4618,7 @@ export function DocumentStorePage() {
                   <button
                     type="button"
                     onClick={() => { setShowMobileFilters(false); setShowAccountViewers(true); }}
-                    className="surface-action hover-bg-soft h-16 rounded-[14px] flex flex-col items-center justify-center gap-1 text-token-primary"
+                    className="surface-action hover-bg-soft h-16 rounded-xl flex flex-col items-center justify-center gap-1 text-token-primary"
                   >
                     <BarChart3 size={17} />
                     <span className="text-[12px]">统计</span>
@@ -4625,7 +4626,7 @@ export function DocumentStorePage() {
                   <button
                     type="button"
                     onClick={() => { setShowMobileFilters(false); setShowSendToPeer(true); }}
-                    className="surface-action hover-bg-soft h-16 rounded-[14px] flex flex-col items-center justify-center gap-1 text-token-primary"
+                    className="surface-action hover-bg-soft h-16 rounded-xl flex flex-col items-center justify-center gap-1 text-token-primary"
                   >
                     <ArrowLeftRight size={17} />
                     <span className="text-[12px]">批量同步</span>
@@ -4633,7 +4634,7 @@ export function DocumentStorePage() {
                   <button
                     type="button"
                     onClick={() => { setShowMobileFilters(false); setShowOpenApi(true); }}
-                    className="surface-action hover-bg-soft h-16 rounded-[14px] flex flex-col items-center justify-center gap-1 text-token-primary"
+                    className="surface-action hover-bg-soft h-16 rounded-xl flex flex-col items-center justify-center gap-1 text-token-primary"
                   >
                     <KeyRound size={17} />
                     <span className="text-[12px]">接入 AI</span>
@@ -4642,7 +4643,7 @@ export function DocumentStorePage() {
                   <button
                     type="button"
                     onClick={() => { setShowMobileFilters(false); setShowListTrash(true); }}
-                    className="surface-action hover-bg-soft h-16 rounded-[14px] flex flex-col items-center justify-center gap-1 text-token-primary"
+                    className="surface-action hover-bg-soft h-16 rounded-xl flex flex-col items-center justify-center gap-1 text-token-primary"
                   >
                     <Trash2 size={17} />
                     <span className="text-[12px]">回收站</span>
@@ -4704,7 +4705,7 @@ export function DocumentStorePage() {
                   <button
                     key={s.key}
                     type="button"
-                    className="surface-inset rounded-[12px] p-4 flex flex-col items-center text-center transition-colors hover:bg-[var(--bg-card-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)]"
+                    className="surface-inset rounded-lg p-4 flex flex-col items-center text-center transition-colors hover:bg-[var(--bg-card-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)]"
                     onClick={() => {
                       if (s.key === 'emergence') {
                         navigate('/emergence');
@@ -4767,13 +4768,8 @@ export function DocumentStorePage() {
                 && (s as DocumentStoreWithPreview).ownerId === currentUserId;
               const ownerName = isInteraction ? (s as InteractionStoreCard).ownerName : undefined;
               const isOwnInteraction = isInteraction && (s as InteractionStoreCard).isOwner;
-              // 按库 id 稳定取色（复刻设计稿图1的多彩图标）
-              const ICON_PALETTE: [string, string][] = [
-                ['#3ecf8e', '#27a06b'], ['#5b8cff', '#3a6fe0'], ['#f5a623', '#d98314'],
-                ['#ff6b9c', '#e0467a'], ['#7c5cff', '#5b3fd0'], ['#26c0c0', '#159191'],
-              ];
-              const ci = Math.abs([...s.id].reduce((a, c) => (a * 31 + c.charCodeAt(0)) | 0, 0)) % ICON_PALETTE.length;
-              const [c1, c2] = ICON_PALETTE[ci];
+              // 按库 id 稳定取一个色相，图标样子和手机上的应用图标同一套
+              const iconHue = [152, 222, 34, 340, 262, 186][Math.abs([...s.id].reduce((a, c) => (a * 31 + c.charCodeAt(0)) | 0, 0)) % 6];
               const category = s.tags?.[0];
               const CatIcon = iconForStore(s as DocumentStoreWithPreview);
               const isPinned = pinnedIds.has(s.id);
@@ -4791,12 +4787,12 @@ export function DocumentStorePage() {
               // 置顶的图钉是状态，常显；没置顶时它是动作，和「更多」一起悬停才展开
               const pinButton = (
                 <button
-                  className={`h-7 w-7 rounded-[8px] flex items-center justify-center cursor-pointer hover-bg-soft`}
+                  className={`h-7 w-7 rounded-md flex items-center justify-center cursor-pointer hover-bg-soft`}
                   title={isPinned ? '取消置顶' : '置顶到最前'}
                   aria-label={isPinned ? '取消置顶' : '置顶'}
                   onClick={(e) => { e.stopPropagation(); handleTogglePin(s.id); }}
-                  style={{ color: isPinned ? 'rgba(234,179,8,0.98)' : 'var(--text-muted)' }}>
-                  <Pin size={13} style={{ fill: isPinned ? 'rgba(234,179,8,0.95)' : 'none' }} />
+                  style={{ color: isPinned ? 'var(--text-secondary)' : 'var(--text-muted)' }}>
+                  <Pin size={13} fill={isPinned ? 'currentColor' : 'none'} />
                 </button>
               );
               // 头像文件名字段名因来源而异：我的/团队列表是 ownerAvatarFileName，收藏/点赞列表是 ownerAvatar
@@ -4835,10 +4831,7 @@ export function DocumentStorePage() {
                     }}>
                     <div className="flex items-start gap-2.5">
                       {/* 类别图标：按模板/标签反映知识库类别（验收→清单、周报→报纸、教程→学士帽…） */}
-                      <div className="w-9 h-9 rounded-[10px] flex items-center justify-center flex-shrink-0"
-                        style={{ background: `linear-gradient(135deg, ${c1}, ${c2})` }}>
-                        <CatIcon size={17} style={{ color: '#fff' }} />
-                      </div>
+                      <AppIcon Icon={CatIcon} hue={iconHue} size={36} inCard />
                       <div className="min-w-0 flex-1">
                         <h3 className="m-0 min-w-0 truncate text-[14px] font-semibold" style={{ color: 'var(--text-primary)' }}>
                           {s.name}
@@ -4870,7 +4863,7 @@ export function DocumentStorePage() {
                         )}
                         {s.hasActiveShare && (
                           <span className="inline-flex h-6 w-6 flex-shrink-0 items-center justify-center"
-                            style={{ color: 'rgba(234,179,8,0.9)' }}
+                            style={{ color: 'var(--text-muted)' }}
                             title="该知识库已对外分享" aria-label="已分享">
                             <Share2 size={13} />
                           </span>
@@ -4887,7 +4880,7 @@ export function DocumentStorePage() {
                         {canManage && (
                           <div className="relative">
                             <button
-                              className={`h-7 w-7 rounded-[8px] flex items-center justify-center cursor-pointer hover-bg-soft`}
+                              className={`h-7 w-7 rounded-md flex items-center justify-center cursor-pointer hover-bg-soft`}
                               title="更多操作（也可直接右键卡片）"
                               onClick={(e) => { e.stopPropagation(); const box = e.currentTarget.getBoundingClientRect(); setCardCtxMenu({ x: box.left, y: box.bottom + 4, storeId: s.id }); }}
                               style={{ color: 'var(--text-muted)' }}>
@@ -4938,11 +4931,9 @@ export function DocumentStorePage() {
                           <UserAvatar
                             src={resolveAvatarUrl({ avatarFileName: ownerAvatarFileName })}
                             className="w-6 h-6 rounded-full"
-                            style={{ border: '2px solid var(--bg-card, #1b1b1e)' }}
                           />
                         ) : (
-                          <span className="w-6 h-6 rounded-full flex items-center justify-center text-[10px] font-bold text-token-primary"
-                            style={{ background: `linear-gradient(135deg, ${c1}, ${c2})`, border: '2px solid var(--bg-card, #1b1b1e)' }}>
+                          <span className="flex h-6 w-6 items-center justify-center rounded-full bg-token-nested text-[10px] font-bold text-token-secondary">
                             {s.name.trim().charAt(0).toUpperCase()}
                           </span>
                         )}
@@ -5137,17 +5128,17 @@ function StorePickerDialog({ actionLabel, scope, teamId, onPick, onCreateNew, on
   const dialog = (
     <div
       className="surface-backdrop fixed inset-0 z-[110] flex items-center justify-center"
-      style={{ background: 'rgba(0,0,0,0.45)' }}
+      style={{ background: 'var(--modal-overlay)' }}
       onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <div
-        className="surface-popover flex flex-col rounded-[16px]"
+        className="surface-popover flex flex-col rounded-3xl"
         style={{ width: 'min(420px, 92vw)', maxHeight: '70vh' }}>
         <div className="shrink-0 px-4 pt-4 pb-3">
           <div className="flex items-center justify-between">
             <p className="text-[14px] font-semibold text-token-primary">{actionLabel}：放进哪个知识库？</p>
             <button
               onClick={onClose}
-              className="hover-bg-soft flex h-7 w-7 cursor-pointer items-center justify-center rounded-[8px] text-token-muted">
+              className="hover-bg-soft flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-token-muted">
               <X size={14} />
             </button>
           </div>
@@ -5157,7 +5148,7 @@ function StorePickerDialog({ actionLabel, scope, teamId, onPick, onCreateNew, on
               onChange={(e) => setQ(e.target.value)}
               placeholder="按名称过滤…"
               autoFocus
-              className="mt-2.5 w-full rounded-[10px] px-3 py-2 text-[12px] text-token-primary outline-none"
+              className="mt-2.5 w-full rounded-lg px-3 py-2 text-[12px] text-token-primary outline-none"
               style={{ background: 'var(--bg-input)', border: '1px solid var(--border-faint)' }}
             />
           )}
@@ -5177,7 +5168,7 @@ function StorePickerDialog({ actionLabel, scope, teamId, onPick, onCreateNew, on
               <button
                 key={s.id}
                 onClick={() => onPick(s.id)}
-                className="hover-bg-soft flex w-full cursor-pointer items-center justify-between gap-2 rounded-[10px] px-3 py-2.5 text-left transition-colors">
+                className="hover-bg-soft flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-3 py-2.5 text-left transition-colors">
                 <span className="flex min-w-0 items-center gap-2.5">
                   <Library size={14} className="shrink-0 text-token-muted" />
                   <span className="truncate text-[13px] text-token-primary">{s.name}</span>

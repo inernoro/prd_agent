@@ -113,7 +113,7 @@ export function LibraryRail({
               <button
                 type="button"
                 onClick={() => { setCreatingFolder((value) => !value); setFolderName(''); }}
-                className="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-[6px] text-token-muted transition-colors hover-bg-soft hover-text-primary"
+                className="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded text-token-muted transition-colors hover-bg-soft hover-text-primary"
                 title="创建一个可拖入网页的文件夹"
                 aria-label="创建文件夹"
                 data-tour-id="webpages-create-folder"
@@ -150,14 +150,14 @@ export function LibraryRail({
                   }}
                   placeholder="文件夹名称"
                   aria-label="文件夹名称"
-                  className="h-7 min-w-0 flex-1 rounded-[7px] px-2 text-[11px] outline-none"
+                  className="h-7 min-w-0 flex-1 rounded-md px-2 text-[11px] outline-none"
                   style={{ background: 'var(--bg-input)', border: '1px solid var(--accent-primary)', color: 'var(--text-primary)' }}
                 />
                 <button
                   type="button"
                   disabled={!folderName.trim() || creatingFolderPending}
                   onClick={() => void submitFolder()}
-                  className="h-7 shrink-0 rounded-[7px] px-2 text-[10px] font-semibold disabled:opacity-40"
+                  className="h-7 shrink-0 rounded-md px-2 text-[10px] font-semibold disabled:opacity-40"
                   style={{ background: 'var(--accent-primary)', color: 'var(--accent-on-primary)' }}
                 >
                   创建

@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
-import { ShieldCheck, ShieldAlert, Copy, Check, ChevronDown, Clock, Trash2 } from 'lucide-react';
+import { ArrowLeft, ChevronRight, ShieldCheck, ShieldAlert, Copy, Check, ChevronDown, Clock, Trash2, X } from 'lucide-react';
 import { MapSpinner } from '@/components/ui/VideoLoader';
 import { GlassCard } from '@/components/design/GlassCard';
 import { Button } from '@/components/design/Button';
@@ -154,7 +154,7 @@ export function TemplatePickerDialog({ open, onClose, onImport, importing, initi
     >
       <Surface
         variant="raised"
-        className="w-full max-w-[640px] max-h-[85vh] flex flex-col rounded-[16px] overflow-hidden"
+        className="w-full max-w-[640px] max-h-[85vh] flex flex-col rounded-xl overflow-hidden"
       >
         {/* 头部 */}
         <div className="surface-panel-header flex items-center justify-between px-5 py-4 flex-shrink-0">
@@ -164,7 +164,7 @@ export function TemplatePickerDialog({ open, onClose, onImport, importing, initi
                 onClick={handleBack}
                 className="surface-action w-7 h-7 rounded-lg flex items-center justify-center text-[13px] transition-colors"
               >
-                ←
+                <ArrowLeft size={15} />
               </button>
             )}
             <h2 className="text-[15px] font-semibold text-token-primary">
@@ -173,9 +173,10 @@ export function TemplatePickerDialog({ open, onClose, onImport, importing, initi
           </div>
           <button
             onClick={onClose}
-            className="w-7 h-7 rounded-lg flex items-center justify-center text-[12px] text-token-muted transition-colors hover-bg-soft"
+            aria-label="关闭"
+            className="inline-flex h-7 w-7 items-center justify-center rounded-md text-token-muted transition-colors hover-bg-soft"
           >
-            关闭
+            <X size={15} />
           </button>
         </div>
 
@@ -235,21 +236,11 @@ function TemplateGallery({ onSelect }: { onSelect: (tpl: WorkflowTemplate) => vo
           className="group"
         >
           <div className="p-4 flex items-start gap-4">
-            <div
-              className="surface-inset w-12 h-12 rounded-[12px] flex items-center justify-center text-[24px] flex-shrink-0"
-            >
-              {tpl.icon}
-            </div>
             <div className="flex-1 min-w-0">
               <div className="flex items-center gap-2">
                 <h3 className="text-[14px] font-semibold text-token-primary">
                   {tpl.name}
                 </h3>
-                <span
-                  className="surface-action surface-action-success text-[10px] px-1.5 py-0.5 rounded-full"
-                >
-                  模板
-                </span>
               </div>
               <p className="text-[12px] mt-1 text-token-muted">
                 {tpl.description}
@@ -265,11 +256,7 @@ function TemplateGallery({ onSelect }: { onSelect: (tpl: WorkflowTemplate) => vo
                 ))}
               </div>
             </div>
-            <div
-              className="flex items-center justify-center w-8 h-8 rounded-lg flex-shrink-0 self-center opacity-40 group-hover:opacity-70 text-token-secondary transition-opacity"
-            >
-              →
-            </div>
+            <ChevronRight size={16} aria-hidden className="shrink-0 self-center text-token-muted" />
           </div>
         </GlassCard>
       ))}
@@ -311,7 +298,7 @@ function TemplateConfigForm({
   return (
     <div className="space-y-5">
       {/* 描述 */}
-      <Surface variant="inset" className="rounded-[10px] p-3.5">
+      <Surface variant="inset" className="rounded-lg p-3.5">
         <div className="flex items-center gap-2 mb-1.5">
           <span className="text-[18px]">{template.icon}</span>
           <span className="text-[13px] font-medium text-token-primary">
@@ -481,7 +468,7 @@ function CookieFieldInput({
             onChange={(e) => { onChange(e.target.value); onValidationChange(null); }}
             placeholder={field.placeholder}
             rows={3}
-            className="prd-field prd-textarea-min w-full px-3 py-2 pr-20 rounded-[8px] text-[12px] resize-y font-mono"
+            className="prd-field prd-textarea-min w-full px-3 py-2 pr-20 rounded-md text-[12px] resize-y font-mono"
           />
           {/* 右侧按钮组 */}
           <div className="absolute top-2 right-2 flex gap-1">
@@ -489,7 +476,7 @@ function CookieFieldInput({
             {cookieHistory.length > 0 && (
               <button
                 onClick={() => setShowHistory(!showHistory)}
-                className={`surface-action flex items-center justify-center w-7 h-7 rounded-[6px] transition-colors ${showHistory ? 'surface-action-accent' : ''}`}
+                className={`surface-action flex items-center justify-center w-7 h-7 rounded transition-colors ${showHistory ? 'surface-action-accent' : ''}`}
                 title="历史记录"
               >
                 <Clock size={13} />
@@ -499,7 +486,7 @@ function CookieFieldInput({
             <button
               onClick={handleCopy}
               disabled={!value}
-              className={`surface-action flex items-center justify-center w-7 h-7 rounded-[6px] transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${copied ? 'surface-action-success' : ''}`}
+              className={`surface-action flex items-center justify-center w-7 h-7 rounded transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${copied ? 'surface-action-success' : ''}`}
               title="复制 Cookie"
             >
               {copied ? <Check size={13} /> : <Copy size={13} />}
@@ -510,7 +497,7 @@ function CookieFieldInput({
         {/* 历史记录下拉 */}
         {showHistory && cookieHistory.length > 0 && (
           <div
-            className="surface-popover max-h-popover absolute top-full left-0 right-0 z-10 mt-1 rounded-[8px] overflow-y-auto overflow-hidden"
+            className="surface-popover max-h-popover absolute top-full left-0 right-0 z-10 mt-1 rounded-md overflow-y-auto overflow-hidden"
           >
             <div className="surface-panel-header px-3 py-2 text-[11px] font-medium text-token-muted">
               历史记录
@@ -531,7 +518,7 @@ function CookieFieldInput({
                 </div>
                 <button
                   onClick={(e) => handleDeleteHistory(e, entry.cookie)}
-                  className="surface-action surface-action-danger flex-shrink-0 w-6 h-6 flex items-center justify-center rounded-[4px] transition-colors"
+                  className="surface-action surface-action-danger flex-shrink-0 w-6 h-6 flex items-center justify-center rounded transition-colors"
                   title="删除此记录"
                 >
                   <Trash2 size={11} />
@@ -548,7 +535,7 @@ function CookieFieldInput({
           <button
             onClick={handleValidateCookie}
             disabled={validating || !value.trim()}
-            className={`surface-action flex items-center gap-1.5 h-7 px-3 rounded-[6px] text-[11px] font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${validating ? '' : 'surface-action-accent'}`}
+            className={`surface-action flex items-center gap-1.5 h-7 px-3 rounded text-[11px] font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${validating ? '' : 'surface-action-accent'}`}
           >
             {validating ? <MapSpinner size={12} /> : <ShieldCheck size={12} />}
             {validating ? '验证中...' : '验证 Cookie'}
@@ -563,7 +550,7 @@ function CookieFieldInput({
                 setCurlCopied(true);
                 setTimeout(() => setCurlCopied(false), 2000);
               }}
-              className={`surface-action flex items-center gap-1 h-7 px-2.5 rounded-[6px] text-[11px] font-medium transition-colors ${curlCopied ? 'surface-action-success' : ''}`}
+              className={`surface-action flex items-center gap-1 h-7 px-2.5 rounded text-[11px] font-medium transition-colors ${curlCopied ? 'surface-action-success' : ''}`}
             >
               {curlCopied ? <Check size={11} /> : <Copy size={11} />}
               {curlCopied ? '已复制' : '复制 cURL'}
@@ -572,7 +559,7 @@ function CookieFieldInput({
           {validation?.apiResults && validation.apiResults.length > 0 && (
             <button
               onClick={() => setShowApiDetails(prev => !prev)}
-              className="surface-action flex items-center gap-1 h-7 px-2.5 rounded-[6px] text-[11px] font-medium transition-colors"
+              className="surface-action flex items-center gap-1 h-7 px-2.5 rounded text-[11px] font-medium transition-colors"
             >
               {showApiDetails ? '收起详情' : '查看 API 调用详情'}
             </button>
@@ -582,7 +569,7 @@ function CookieFieldInput({
         {/* 验证结果 */}
         {validation && (
           <div
-            className={`rounded-[8px] p-2.5 text-[11px] space-y-2 ${validation.valid ? 'surface-state-success' : 'surface-state-danger'}`}
+            className={`rounded-md p-2.5 text-[11px] space-y-2 ${validation.valid ? 'surface-state-success' : 'surface-state-danger'}`}
           >
             <div className="flex items-center gap-1.5">
               {validation.valid ? <ShieldCheck size={12} /> : <ShieldAlert size={12} />}
@@ -596,7 +583,7 @@ function CookieFieldInput({
               <div className="space-y-1.5 pt-1 border-t border-token-nested">
                 <div className="font-medium text-token-muted">后端请求了以下接口：</div>
                 {validation.apiResults.map((r, i) => (
-                  <div key={i} className="surface-code rounded-[6px] p-2">
+                  <div key={i} className="surface-code rounded p-2">
                     <div className="flex items-center gap-2 mb-1">
                       <span
                         className={`px-1 py-0.5 rounded text-[9px] font-bold ${r.status >= 200 && r.status < 300 ? 'surface-action-success' : 'surface-action-danger'}`}
@@ -710,12 +697,12 @@ function WorkspaceFieldInput({
             value={value}
             onChange={(e) => onChange(e.target.value)}
             placeholder={field.placeholder}
-            className={`prd-field w-full h-9 px-3 rounded-[8px] text-[13px] ${hasOptions ? 'pr-9' : ''}`}
+            className={`prd-field w-full h-9 px-3 rounded-md text-[13px] ${hasOptions ? 'pr-9' : ''}`}
           />
           {hasOptions && (
             <button
               onClick={() => setShowDropdown(!showDropdown)}
-              className="absolute right-1 top-1/2 -translate-y-1/2 w-7 h-7 flex items-center justify-center rounded-[6px] text-token-muted transition-colors hover-bg-soft"
+              className="absolute right-1 top-1/2 -translate-y-1/2 w-7 h-7 flex items-center justify-center rounded text-token-muted transition-colors hover-bg-soft"
             >
               <ChevronDown size={14} className={`transition-transform ${showDropdown ? 'rotate-180' : ''}`} />
             </button>
@@ -732,7 +719,7 @@ function WorkspaceFieldInput({
         {/* 下拉列表 */}
         {showDropdown && hasOptions && (
           <div
-            className="surface-popover max-h-popover absolute top-full left-0 right-0 z-10 mt-1 rounded-[8px] overflow-y-auto overflow-hidden"
+            className="surface-popover max-h-popover absolute top-full left-0 right-0 z-10 mt-1 rounded-md overflow-y-auto overflow-hidden"
           >
             {/* API 加载的工作空间 */}
             {apiWorkspaces.length > 0 && (
@@ -830,7 +817,7 @@ function GenericFieldInput({
         <select
           value={value}
           onChange={(e) => onChange(e.target.value)}
-          className="prd-field w-full h-9 px-3 rounded-[8px] text-[13px]"
+          className="prd-field w-full h-9 px-3 rounded-md text-[13px]"
         >
           {field.options.map((opt) => (
             <option key={opt.value} value={opt.value}>{opt.label}</option>
@@ -842,7 +829,7 @@ function GenericFieldInput({
           onChange={(e) => onChange(e.target.value)}
           placeholder={field.placeholder}
           rows={3}
-          className="prd-field prd-textarea-min w-full px-3 py-2 rounded-[8px] text-[12px] resize-y font-mono"
+          className="prd-field prd-textarea-min w-full px-3 py-2 rounded-md text-[12px] resize-y font-mono"
         />
       ) : field.type === 'month' ? (
         <input
@@ -850,7 +837,7 @@ function GenericFieldInput({
           value={value}
           onChange={(e) => onChange(e.target.value)}
           placeholder={field.placeholder}
-          className="prd-field w-full h-9 px-3 rounded-[8px] text-[13px]"
+          className="prd-field w-full h-9 px-3 rounded-md text-[13px]"
         />
       ) : field.type === 'auth-picker' ? (
         <AuthPicker
@@ -865,7 +852,7 @@ function GenericFieldInput({
           value={value}
           onChange={(e) => onChange(e.target.value)}
           placeholder={field.placeholder}
-          className="prd-field w-full h-9 px-3 rounded-[8px] text-[13px]"
+          className="prd-field w-full h-9 px-3 rounded-md text-[13px]"
         />
       )}
       {field.helpTip && (
