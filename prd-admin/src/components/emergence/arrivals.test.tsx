@@ -5,6 +5,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { EmergenceHandoff, EmergenceWork, EmergenceWorkKind } from '@/services/contracts/emergence';
 import { MdToPptAgentPage } from '@/pages/md-to-ppt-agent/MdToPptAgentPage';
+import { EmergenceOutline } from '@/pages/md-to-ppt-agent/EmergenceOutline';
 import { seedPptFromEmergence } from '@/pages/md-to-ppt-agent/emergenceHandoff';
 import { activatePptSessionContext, resolvePptSessionContext } from '@/pages/md-to-ppt-agent/sessionContext';
 import { QuickCreationAgentPage } from '@/pages/quick-creation-agent/QuickCreationAgentPage';
@@ -77,10 +78,12 @@ describe('不带交接编号，原来的用法不变', () => {
     expect(host.querySelector('[data-testid=composer-shell]')).not.toBeNull();
     expect(host.querySelector('[data-testid=handoff-strip]')).toBeNull();
     expect(emergence()).toEqual([]);
+    expect(host.textContent).toContain('创意起点');
     await write([...host.querySelectorAll('textarea')].at(-1)!, '介绍一下季度计划');
     await press('发送');
     expect(outline().content).toBe('介绍一下季度计划');
     expect(outline()).not.toHaveProperty('emergenceWorkId');
+    expect(host.querySelector('[data-testid=emergence-outline]')).toBeNull();
     const storage = { getItem: (key: string) => sessionStorage.getItem(key), setItem: (key: string, value: string) => sessionStorage.setItem(key, value) };
     activatePptSessionContext(resolvePptSessionContext({ key: 'a', search: '?emergenceWork=w' }, storage), storage);
     expect(resolvePptSessionContext({ key: 'b', search: '' }, storage).id, '从涌现来过一次，不占用户自己的会话').toBe('legacy');
@@ -139,6 +142,22 @@ describe('带着交接编号，接住交代，由用户点开始', () => {
     await act(async () => host.querySelector<HTMLButtonElement>('[data-testid=plan-send]')!.click());
     expect(started()).toHaveLength(1);
     expect(JSON.parse(started()[0].body)).toMatchObject({ emergenceWorkId: 'w', checks: { c1: 'yes', c2: 'no' } });
+  });
+});
+
+describe('手机上的演示', () => {
+  const page = (title: string) => ({ title, bullets: ['131 次问的是同一句'] });
+  const show = (props: Partial<Parameters<typeof EmergenceOutline>[0]>) => act(async () => root.render(<EmergenceOutline pages={[page('先问人数')]} writing={false} busy={false} failed={false} onConfirm={() => {}} {...props} />));
+  it('大纲列好才能确认，没做成能照着再来', async () => {
+    const confirm = vi.fn(), button = () => host.querySelector<HTMLButtonElement>('[data-testid=emergence-outline-confirm]');
+    await show({ pages: [page('先问人数'), undefined], writing: true });
+    expect(host.textContent).toContain('正在列大纲，到第 1 页');
+    expect(button()).toBeNull();
+    await show({ onConfirm: confirm });
+    await act(async () => button()!.click());
+    expect(confirm).toHaveBeenCalledOnce();
+    await show({ failed: true });
+    expect(button()!.textContent).toContain('重新生成');
   });
 });
 

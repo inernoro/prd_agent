@@ -60,6 +60,7 @@ import { buildPptPublishRequest, markLaunchDraftSent, publishDestinationLabel, r
 import { HandoffStrip } from '@/components/emergence/Handoff';
 import { useEmergenceHandoff } from '@/components/emergence/useHandoff';
 import type { EmergenceHandoff } from '@/services/contracts/emergence';
+import { EmergenceOutline } from './EmergenceOutline';
 import { seedPptFromEmergence } from './emergenceHandoff';
 import { activatePptSessionContext, resolvePptSessionContext, type PptSessionContext } from './sessionContext';
 import { NextStepBar } from './NextStepBar';
@@ -3852,7 +3853,10 @@ function MdToPptSessionPage({ context, emergence }: { context: PptSessionContext
             </div>
           )}
 
-          {emergence && <HandoffStrip handoff={emergence} />}
+          {emergence && !generatedHtml && !isStreaming && (outlineDraft || isProcessing) && (
+            <EmergenceOutline pages={outlineDraft?.outline ?? []} writing={outlineStreaming || outlineAdjusting || !outlineDraft} busy={isProcessing} failed={artifactPhase === 'error' || (emergence.work.state === 'failed' && Boolean(emergence.work.runId))} onConfirm={confirmOutlineDraft} />
+          )}
+          {emergence && messages.length === 0 && <HandoffStrip handoff={emergence} />}
           {!emergence && <div className="overflow-x-auto pb-1" style={{ scrollbarWidth: 'none' }}>
             <div className="flex min-w-max gap-2">
               {MOBILE_CREATION_MODES.map((mode) => (
@@ -3935,7 +3939,7 @@ function MdToPptSessionPage({ context, emergence }: { context: PptSessionContext
             </div>
           </div>
 
-          {messages.length === 0 && !generatedHtml && (
+          {messages.length === 0 && !generatedHtml && !emergence && (
             <div className="space-y-2">
               <div className="text-xs font-semibold text-token-secondary">创意起点</div>
               {QUICK_STARTS.map((q) => (
@@ -4033,6 +4037,8 @@ function MdToPptSessionPage({ context, emergence }: { context: PptSessionContext
               )}
             </div>
           )}
+          {/* 开始以后，先看做到哪了，带来的内容放在后面 */}
+          {emergence && messages.length > 0 && <HandoffStrip handoff={emergence} />}
         </div>
       </div>
 

@@ -240,12 +240,12 @@ function MapInner({ session, narrow }: { session: Session; narrow: boolean }) {
 
   /* 只在换了一棵树、开始或结束生成、右侧开合时重新取景；生成过程中镜头不动 */
   const scene = `${session.id}|${narrow}|${compact}|${growing ? `${growing.id}` : session.directions.length}|${session.directions.filter(isMain).length}|${session.works.length}|${sizes.size > 0}`;
-  const store = useStoreApi(), dense = session.directions.some(d => d.parentId !== 'origin');
+  const store = useStoreApi(), dense = session.works.length > 0 || session.directions.some(d => d.parentId !== 'origin');
   const focus = growing && session.directions.some(d => d.id === growing.nodeId) ? growing.nodeId : ghost?.id ?? selected;
   const latest = useRef({ target, sizes, focus, dense });
   latest.current = { target, sizes, focus, dense };
   /* 按最终位置取景，不按滑到一半的位置 */
-  const frame = useCallback(() => {
+  const frame = useCallback((all = false) => {
     const { width, height } = store.getState(), boxes = [...latest.current.target];
     if (!width || !boxes.length) return;
     const left = Math.min(...boxes.map(([, b]) => b.x)), right = Math.max(...boxes.map(([, b]) => b.x + b.w)), bottom = Math.max(...boxes.map(([id, b]) => b.y + (latest.current.sizes.get(id)?.height ?? 90)));
@@ -256,13 +256,13 @@ function MapInner({ session, narrow }: { session: Session; narrow: boolean }) {
     /* 太阳旁边放得下说明，只让第一排避开；放不下，整棵树都往下挪 */
     const top = Math.round(under + 14 - (beside ? (latest.current.sizes.get('origin')?.height ?? 236) * first.zoom : -18));
     const whole = first.y >= top ? first : getViewportForBounds(bounds, width, height, 0.15, 1.25, { ...fit, top: `${top}px` });
-    /* 树大到看不清时不硬塞：对准正在看的那一条，其余靠小地图和拖动 */
-    const at = latest.current.target.get(latest.current.focus ?? '');
+    /* 树大到看不清时不硬塞：对准正在看的那一条，其余靠小地图和拖动。点「整理」就是要看整棵 */
+    const at = all ? undefined : latest.current.target.get(latest.current.focus ?? '');
     const zoom = 0.56;
     void flow.setViewport(whole.zoom >= 0.46 || !at ? whole : { zoom, x: Math.min(20 - left * zoom, Math.max(width - 20 - right * zoom, width / 2 - (at.x + at.w / 2) * zoom)), y: at.y * zoom + under > height * 0.72 ? Math.max(height - 22 - bottom * zoom, height * 0.42 - at.y * zoom) : under + 22 }, { duration: 420 });
   }, [flow, store]);
   useEffect(() => {
-    const timer = window.setTimeout(frame, 120);
+    const timer = window.setTimeout(() => frame(), 120);
     return () => window.clearTimeout(timer);
   }, [scene, frame]);
   /* 手上拿着论点就追问它，没拿就打开它。点和键盘一样 */
@@ -270,7 +270,7 @@ function MapInner({ session, narrow }: { session: Session; narrow: boolean }) {
     if (type !== 'emergence' && type !== 'origin') return;
     if (armed) void probe(id, armed); else if (type === 'emergence') patch({ selected: id });
   };
-  const tidy = () => { setMoved(new Map()); frame(); };
+  const tidy = () => { setMoved(new Map()); frame(true); };
 
   return (
     <>
@@ -285,7 +285,7 @@ function MapInner({ session, narrow }: { session: Session; narrow: boolean }) {
           nodeColor={n => n.type === 'emergence' ? planetVar(session, (n.data as DirectionData).direction) : n.type === 'origin' ? 'var(--emw-core)' : 'var(--text-muted)'} />
       </ReactFlow>
       <TreeCard />
-      {picked && session.canEdit && !armed && !probingRun(session) && <NodeBar direction={picked} narrow={compact} />}
+      {picked && session.canEdit && !armed && !probingRun(session) && <NodeBar direction={picked} />}
       <ArmedHint />
       <div className="emw-zoom" role="group" aria-label="画布">
         <button type="button" aria-label="缩小" onClick={() => void flow.zoomOut({ duration: 200 })}><Minus size={15} /></button>

@@ -23,6 +23,7 @@ import { TrialSheet } from './TrialSheet';
 import { Sky } from './FlatArt';
 import { Core, DirectionFace, Orbits, Planet, planetOf } from './Stars';
 import { growingRun, probingRun, runningOf, useSession, useWorkbench } from './store';
+import { useKeyboardInset } from './useKeyboardInset';
 import './workbench.css';
 
 const QUESTIONS = ['几份材料哪里矛盾？', '真正的问题是什么？', '从哪里破局，能产生什么价值？'];
@@ -230,8 +231,10 @@ export function EmergenceWorkbench() {
   };
   const growing = growingRun(session), probing = probingRun(session);
 
+  const page = useRef<HTMLElement>(null), keyboard = useKeyboardInset(page, isMobile);
+
   return (
-    <main className="emw" data-testid="emergence-workbench" data-mode={mode} data-phase={launching ? gatherPhase : undefined} data-setup={setup && mode === 'discussion' ? '' : undefined} data-session-id={session.id}>
+    <main ref={page} className="emw" data-typing={keyboard || undefined} style={keyboard ? { height: `calc(100% - ${keyboard}px)` } : undefined} data-testid="emergence-workbench" data-mode={mode} data-phase={launching ? gatherPhase : undefined} data-setup={setup && mode === 'discussion' ? '' : undefined} data-session-id={session.id}>
       <Sky />
       <Core />
       <header className="emw-top">
@@ -247,7 +250,7 @@ export function EmergenceWorkbench() {
         </span>
       </header>
 
-      {mode === 'home' && <div className="emw-home">
+      {mode === 'home' && <div className="emw-home" onScroll={e => page.current?.style.setProperty('--slide', `${-e.currentTarget.scrollTop}px`)}>
         {opening === 'missing' && <p className="emw-error" role="alert">{missingReason}</p>}
         <section className="emw-hero">
           <div><h1 data-tour-id="emergence-hero-title"><span>材料放进来，</span><span>方向浮出来。</span></h1><Composer studio={false} /><p>不想提问，就点太阳，从系统能力里长出三个方向。</p></div>

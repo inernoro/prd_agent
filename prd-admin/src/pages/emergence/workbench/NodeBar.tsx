@@ -50,7 +50,7 @@ const BAR_W = OUTLETS.reduce((n, g) => n + g.kinds.length * 48, 0) + (OUTLETS.le
  * 点中一条方向，操作条就浮在它旁边，大小不随画布缩放。
  * 先试上面，再试下面，左中右各试一次。都会压住别的卡时，停到画布底部，并写上是哪一条。
  */
-export function NodeBar({ direction, narrow }: { direction: Direction; narrow: boolean }) {
+export function NodeBar({ direction }: { direction: Direction }) {
   const flow = useReactFlow(), session = useSession();
   const [vx, vy, zoom] = useStore(s => s.transform), width = useStore(s => s.width), height = useStore(s => s.height);
   /* 位置和高度都取画布上真实的那一份，拖动、让位时跟着走 */
@@ -62,7 +62,10 @@ export function NodeBar({ direction, narrow }: { direction: Direction; narrow: b
   };
   if (!me?.measured?.height || !width) return null;
   const own = rect(me), w = BAR_W + (moveOf(session, direction) ? 58 : 0), others = nodes.filter(n => n !== me).map(rect);
-  const keep: Rect[] = [{ l: 0, t: 0, r: 246, b: narrow ? 0 : 150 }, { l: width - 176, t: 0, r: width, b: 44 }];
+  /* 左上的说明、右上的小地图和「整理」在哪就避开哪：它们随窗口宽窄会挪、会收起 */
+  const map = document.querySelector('[data-testid=direction-map]')?.getBoundingClientRect();
+  const keep: Rect[] = !map ? [] : [...document.querySelectorAll('.emw-tree, .emw-mini, .emw-zoom')].map(el => el.getBoundingClientRect()).filter(r => r.width > 0)
+    .map(r => ({ l: r.left - map.left, t: r.top - map.top, r: r.right - map.left, b: r.bottom - map.top }));
   const spots = [own.t - BAR_H - 8, own.b + 8].flatMap((t, side) => [own.l - 6, (own.l + own.r - w) / 2, own.r - w + 6].map((x, i) => {
     const l = Math.max(8, Math.min(width - w - 8, x)), box = { l, t, r: l + w, b: t + BAR_H };
     const over = [...others, ...keep, own].reduce((n, o) => n + hit(box, o), 0), out = Math.max(0, 6 - t) + Math.max(0, t + BAR_H + 6 - height);

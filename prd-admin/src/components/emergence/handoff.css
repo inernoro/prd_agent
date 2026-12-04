@@ -51,5 +51,5 @@
 .emw-poster-handoff > div { max-height: min(38vh, 340px); overflow-y: auto; overscroll-behavior: contain; padding: 0 8px 8px; scrollbar-width: thin; }
 @media (max-width: 767px) {
   .emw-poster-handoff > button { min-height: 44px; } .emw-poster-handoff > div { max-height: none; }
-  .emw-handoff button, .emw-handoff-bar button, .emw-trace button, .emw-store select { min-height: 44px; }
+  .emw-handoff button, .emw-handoff-bar button, .emw-trace button, .emw-store select { min-height: 44px; } .emw-handoff > header button + button, .emw-handoff-bar .emw-handoff-acts button { min-width: 44px; justify-content: flex-end; text-align: right; } .emw-handoff .emw-upstream { min-height: 0; margin-block: -11px; padding-block: 11px; }
 }

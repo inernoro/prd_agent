@@ -40,6 +40,8 @@
 .emw-hero h1 span { display: block; }
 .emw-hero h1 span + span { color: var(--emw-core); }
 /* 和花盘同心 */
+/* 首页往下滑，太阳和它上面的按钮跟着走，不压在文字上 */
+.emw[data-mode=home] :is(.emw-core, .emw-ignite) { translate: 0 var(--slide, 0px); }
 .emw-ignite { position: absolute; left: 76%; top: 37%; width: 0; height: 0; display: grid; place-items: center; }
 /* 正式按钮悬停时会改 transform，居中用独立的 translate，不然一悬停就偏开 */
 .emw .emw-ignite .map-btn { position: absolute; left: 0; top: 0; translate: -50% -50%; }
@@ -540,6 +542,9 @@
 .emw-picker > footer { display: flex; justify-content: space-between; align-items: center; margin-top: 14px; font-size: 13px; color: var(--text-secondary); }
 
 @media (max-width: 767px) {
+  /* 键盘弹出时地方小，只留正在写的和前后文 */
+  .emw[data-typing] .emw-core { opacity: 0; } .emw-panel-body :is(input, textarea) { scroll-margin-block: 40px; }
+  .emw[data-typing] :is(.emw-suggest, .emw-rail, .emw-top, .emw-setup > footer p, .emw-setup h2, .emw-setup > header, .emw-outlets) { display: none; }
   .emw-top { padding: 4px 6px 4px 12px; gap: 8px; min-height: 50px; }
   .emw-brand { display: none; }
   .emw-top-actions { gap: 0; }
@@ -548,7 +553,7 @@
   .emw-compose { padding: 10px 12px; border-radius: 16px; }
   .emw .emw-chip { min-height: 44px; max-width: 100%; }
   .emw-chip > button:first-of-type { min-height: 42px; }
-  .emw-chip > button:last-child { width: 34px; height: 42px; min-height: 42px; }
+  .emw-chip > button:last-child { width: 40px; height: 42px; min-height: 42px; }
   .emw-compose[data-studio] .emw-scope { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
   .emw-compose[data-studio] .emw-scope > * { flex: none; }
   .emw-scope > span:first-child { display: none; }
@@ -618,7 +623,7 @@
   .emw-panel > header h2 { padding-top: 9px; }
   .emw-panel-body { padding: 0 16px 14px; }
   .emw-field :is(textarea, input) { min-height: 44px; font-size: 16px; }
-  .emw-work-row > button:first-child { min-height: 56px; }
+  .emw-work-row > button:first-child { min-height: 56px; } .emw .emw-work-row > button:last-child { min-width: 44px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .emw * { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
@@ -640,7 +645,7 @@
 .emw-progress > .emw-progress-run { min-height: 30px; }
 .emw-history > div { position: relative; min-width: 0; }
 .emw-history > div > button:first-child { display: block; width: 100%; min-width: 0; border-radius: 16px; }
-.emw-history > div > .map-btn { position: absolute; right: 8px; top: 8px; opacity: 0; transition: opacity .15s; }
+.emw-history > div > .map-btn { position: absolute; right: 8px; top: 8px; opacity: 0; transition: opacity .15s; background: color-mix(in srgb, var(--bg-base) 78%, transparent); }
 .emw-history > div:is(:hover, :focus-within) > .map-btn { opacity: 1; }
 .emw-history > div > button:first-child:hover .emw-cover { background: color-mix(in srgb, var(--planet) 32%, var(--bg-base)); }
 .emw-lead { margin: 0; font-size: 14.5px; line-height: 1.7; color: var(--text-primary); }
