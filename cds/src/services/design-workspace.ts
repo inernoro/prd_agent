@@ -88,6 +88,36 @@ type PreparedCapture = { binding: string; outcome: DesignCaptureOutcome;
   alternatives?: Awaited<ReturnType<DesignWorkspaceService['comparisonReferences']>> };
 const captureGroupSize = 18;
 
+/** A renderer that stops answering three times in a row is down and ends the run. One lost container is not:
+ * the remaining rows continue, and the lost ones get one more try at the end. Returns false when the first row shows the renderer cannot start. */
+export async function replayEach<T>(rows: readonly T[], take: (row: T, index: number, retry: boolean) => Promise<void>,
+  fail: (error: PlanningError) => void, gate: readonly string[] = []): Promise<boolean> {
+  const lost: T[] = [];
+  let inARow = 0;
+  const stops = (error: PlanningError) => error.status === 403 || error.status === 409 || error.status === 503;
+  for (const [index, row] of rows.entries()) {
+    try {
+      await take(row, index, false);
+      inARow = 0;
+    } catch (error) {
+      if (!(error instanceof PlanningError)) throw error;
+      if (!index && gate.includes(error.code)) { fail(error); return false; }
+      inARow = error.status === 503 ? inARow + 1 : 0;
+      if (inARow === 1 || inARow === 2) { lost.push(row); continue; }
+      fail(error);
+      if (stops(error)) return true;
+    }
+  }
+  for (const row of lost) {
+    try { await take(row, -1, true); } catch (error) {
+      if (!(error instanceof PlanningError)) throw error;
+      fail(error);
+      if (stops(error)) break;
+    }
+  }
+  return true;
+}
+
 /** Render the next group while the current one is being saved. Groups never render at the same time, so they do not slow each other's timed checks. */
 export function preparedGroups(render: (start: number) => Promise<Map<string, PreparedCapture>>, total: number) {
   type Group = { prepared: Map<string, PreparedCapture> } | { error: unknown };
@@ -2621,23 +2651,16 @@ export class DesignWorkspaceService {
           const groups = preparedGroups(start => this.prepareCaptures(projectId, actor, id, run.id, queue.slice(start, start + captureGroupSize),
             requested && [...requested], retakeOnly), queue.length);
           let prepared = new Map<string, PreparedCapture>();
-          for (const [index, capture] of queue.entries()) {
-            const captureId = 'replay-' + designDigest(stableJson([replay.id, capture])).slice(0, 40);
-            if (index && (index - 1) % captureGroupSize === 0) {
-              prepared = await groups(index);
-            }
-            try {
-              await this.captureProgramAcceptance('acceptance.capture', {
-                type: 'acceptance.capture', requestId: captureId, designId: id, runId: run.id, ...capture,
-              }, projectId, actor, captureId, requested && [...requested], retakeOnly, prepared.get(designVisualKey(capture.screenId, capture.slot)));
-            } catch (error) {
-              if (!(error instanceof PlanningError)) throw error;
-              problem ??= error.message;
-              if (!index && ['design_capture_reference_timeout', 'design_capture_reference_unavailable',
-                'design_capture_unavailable'].includes(error.code)) return;
-              if (error.status === 403 || error.status === 409 || error.status === 503) break;
-            }
-          }
+          const fail = (error: PlanningError) => { problem ??= error.message; };
+          const started = await replayEach(queue, async (capture, index, retry) => {
+            const captureId = 'replay-' + designDigest(stableJson([replay.id, capture, ...(retry ? ['retry'] : [])])).slice(0, 40);
+            if (index > 0 && (index - 1) % captureGroupSize === 0) prepared = await groups(index);
+            await this.captureProgramAcceptance('acceptance.capture', {
+              type: 'acceptance.capture', requestId: captureId, designId: id, runId: run.id, ...capture,
+            }, projectId, actor, captureId, requested && [...requested], retakeOnly,
+            retry ? undefined : prepared.get(designVisualKey(capture.screenId, capture.slot)));
+          }, fail, ['design_capture_reference_timeout', 'design_capture_reference_unavailable', 'design_capture_unavailable']);
+          if (!started) return;
           if (!retakeOnly) {
             const scenes = new Map<string, { scene: DesignHandoffCase; item?: AcceptanceCase }>();
             for (const item of waiting) for (const scene of designComparisonCases(version, item)) scenes.set(scene.id, { scene });
@@ -2646,19 +2669,11 @@ export class DesignWorkspaceService {
             const groups = preparedGroups(start => this.prepareCases(projectId, actor, id, run.id,
               rows.slice(start, start + captureGroupSize).map(row => row.scene)), rows.length);
             let ready = new Map<string, PreparedCapture>();
-            for (const [index, { scene, item }] of rows.entries()) {
-              const caseRequest = 'replay-question-' + designDigest(stableJson([replay.id, scene.id])).slice(0, 40);
-              if (index % captureGroupSize === 0) {
-                ready = await groups(index);
-              }
-              try {
-                await this.replayDesignCase(projectId, actor, id, run.id, scene, caseRequest, item, ready.get(scene.id));
-              } catch (error) {
-                if (!(error instanceof PlanningError)) throw error;
-                problem ??= error.message;
-                if (error.status === 403 || error.status === 409 || error.status === 503) break;
-              }
-            }
+            await replayEach(rows, async ({ scene, item }, index, retry) => {
+              const caseRequest = 'replay-question-' + designDigest(stableJson([replay.id, scene.id, ...(retry ? ['retry'] : [])])).slice(0, 40);
+              if (index >= 0 && index % captureGroupSize === 0) ready = await groups(index);
+              await this.replayDesignCase(projectId, actor, id, run.id, scene, caseRequest, item, retry ? undefined : ready.get(scene.id));
+            }, fail);
           }
           await this.syncDesignAnswers(projectId, id, run.id, requested && [...requested], retakeOnly);
         } catch {

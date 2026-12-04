@@ -153,7 +153,9 @@ const inputLimit = 8 * 1024 * 1024;
 const batchInputLimit = 3 * 1024 * 1024;
 const batchSize = 6;
 const batchLanes = 3;
-const captureBudgetMs = 20_000;
+const captureBudgetMs = 30_000;
+// The last screen of a group may start just before the budget ends and still needs its full time.
+const lastCaptureMs = 90_000;
 const captureUnavailable = () => rejectPlanning(503, 'design_capture_unavailable', '隔离取证浏览器暂不可用，请确认同提交渲染产物并重试。');
 
 function readEncodedCapture(value: EncodedCapture | undefined): ProgramCapture {
@@ -220,7 +222,7 @@ export function createDesignAcceptanceContainer(shell: Shell, resolveImage: Imag
       commit: input.commit, projectId: input.projectId, version: pickVersion(input.version) };
     const trimmed = JSON.stringify(request).length > inputLimit;
     if (trimmed) delete request.comparisonImages;
-    const { output } = await runDesignBrowserContainer(shell, resolveImage, request, 70_000, input.measureSmoke ? timedCpu : groupCpu);
+    const { output } = await runDesignBrowserContainer(shell, resolveImage, request, lastCaptureMs, input.measureSmoke ? timedCpu : groupCpu);
     if (!output || output.length > inputLimit) return captureUnavailable();
     let reply: InstalledDesignCaptureReply;
     try { reply = JSON.parse(output); } catch { return captureUnavailable(); }
@@ -264,7 +266,7 @@ export function createDesignAcceptanceContainer(shell: Shell, resolveImage: Imag
     const render = async (group: number[]) => {
       const request: InstalledDesignCaptureBatch = { ...shared, kind: 'installed-acceptance-batch',
         jobs: group.map(index => pickJob(inputs[index])), budgetMs: group.length * captureBudgetMs };
-      const { output } = await runDesignBrowserContainer(shell, resolveImage, request, request.budgetMs + 70_000,
+      const { output } = await runDesignBrowserContainer(shell, resolveImage, request, request.budgetMs + lastCaptureMs,
         inputs[group[0]].measureSmoke ? timedCpu : groupCpu);
       if (!output || output.length > inputLimit) return;
       let replies: unknown;

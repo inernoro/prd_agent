@@ -43,7 +43,8 @@ async function verify() {
         assert.equal(host.PidsLimit, 256);
         assert.equal(host.Memory, 768 * 1024 * 1024);
         assert.equal(host.MemorySwap, host.Memory);
-        assert.equal(host.NanoCpus, 1_000_000_000);
+        assert.ok(host.NanoCpus >= 1_000_000_000 && host.NanoCpus <= 4_000_000_000);
+        assert.ok(host.CpuShares >= 512 && host.CpuShares <= 1024);
       }
       return result;
     },

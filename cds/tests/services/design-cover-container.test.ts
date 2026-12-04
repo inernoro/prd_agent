@@ -8,7 +8,7 @@ import { MockShellExecutor } from '../../src/services/shell-executor.js';
 import type { DesignAcceptanceCapture, InstalledDesignCaptureBatch, InstalledDesignCaptureJob, ProgramCaptureInput } from '../../src/services/design-acceptance-browser.js';
 import { createDesignCaptureCache } from '../../src/services/design-capture-cache.js';
 import { PlanningError } from '../../src/services/engineering-planning-input.js';
-import { preparedGroups } from '../../src/services/design-workspace.js';
+import { preparedGroups, replayEach } from '../../src/services/design-workspace.js';
 import { createSharedDesignBrowser } from '../../src/services/design-shared-browser.js';
 import type { DesignReferenceTarget } from '../../src/services/design-framework-browser.js';
 
@@ -250,6 +250,23 @@ describe('isolated installed design acceptance', () => {
     await expect(groups(37)).rejects.toThrow('fixture fault');
     expect(started).toEqual([1, 19, 37]);
     expect(peak).toBe(1);
+  });
+
+  it('goes on after one lost container and retries it at the end, but stops when the renderer is down', async () => {
+    const attempt = async (answers: Record<string, Array<'ok' | number>>, gate: string[] = []) => {
+      const taken: string[] = [], failures: number[] = [];
+      const finished = await replayEach(Object.keys(answers), async (row, _index, retry) => {
+        taken.push(retry ? row + ' again' : row);
+        const answer = answers[row].shift()!;
+        if (answer !== 'ok') throw new PlanningError(answer, answer === 503 ? 'design_capture_unavailable' : 'fixture', 'fixture');
+      }, error => failures.push(error.status), gate);
+      return { taken, failures, finished };
+    };
+    expect(await attempt({ a: ['ok'], b: [503, 'ok'], c: [422], d: ['ok'] }))
+      .toEqual({ taken: ['a', 'b', 'c', 'd', 'b again'], failures: [422], finished: true });
+    expect(await attempt({ a: [503], b: [503], c: [503], d: ['ok'] })).toEqual({ taken: ['a', 'b', 'c'], failures: [503], finished: true });
+    expect(await attempt({ a: ['ok'], b: [409], c: ['ok'] })).toEqual({ taken: ['a', 'b'], failures: [409], finished: true });
+    expect(await attempt({ a: [503], b: ['ok'] }, ['design_capture_unavailable'])).toEqual({ taken: ['a'], failures: [503], finished: false });
   });
 
   it('ignores damaged and expired captures', async () => {
