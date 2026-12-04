@@ -6,7 +6,7 @@ import { AcceptanceError, type AcceptanceTaskService } from './acceptance-tasks.
 import { designActiveQuestionWays, designQuestionArtifactPrefix, designQuestionCases, designQuestionPlanEnabled, designQuestionWays, type DesignQuestion } from '../shared/design-questions.js';
 import { designComparisonCases, designProgramAnswer, designSmokeAssertions, reviewOfProgramImage, verifiedDesignProgramRow } from './design-question-evidence.js';
 import type {
-  DesignCell, DesignComment, DesignEntry, DesignFramework, DesignFrameworkCheck, DesignMaterial, DesignReviewer, DesignReviewNotice, DesignRun, DesignSlot, DesignVersion, DesignWorkspace,
+  DesignCell, DesignComment, DesignEntry, DesignFramework, DesignFrameworkCheck, DesignMaterial, DesignReviewer, DesignReviewNotice, DesignRun, DesignScreen, DesignSlot, DesignSmokeEnvironment, DesignVersion, DesignWorkspace,
   DesignDelivery, DesignDeliveryFile, DesignFeedback, DesignFrameworkCharter, DesignImplementation, DesignIntake, DesignRequirement, DesignScope, DesignSharePreparation, DesignSystem, DesignThumbnailStatus, DesignUpgrade, DesignViewerState, FrameworkResolutions,
 } from '../shared/design-workspace.js';
 import type { DesignAuthor, DesignFeedbackAction, DesignFeedbackMessage, DesignFeedbackProof, DesignFeedbackStage, DesignInboxItem } from '../shared/design-workspace.js';
@@ -28,7 +28,7 @@ import { designEvidenceStatus, designKnownIssues, designMethodApplicable, design
 import { evaluateDesignAcceptance } from './design-acceptance.js';
 import { checkDesignFramework, type DesignFrameworkProbe } from './design-framework-check.js';
 import type { DesignCoverCapture, DesignReferenceCapture, DesignReferenceTarget } from './design-framework-browser.js';
-import type { DesignAcceptanceCapture } from './design-acceptance-browser.js';
+import type { DesignAcceptanceCapture, DesignCaptureOutcome, ProgramCaptureInput } from './design-acceptance-browser.js';
 import { issueDesignShareHandoff, type DesignShareHandoffConfig } from './design-share-handoff.js';
 import { compareDesignVersions } from './design-version-diff.js';
 import {
@@ -84,6 +84,13 @@ type WorkspaceState = {
   deliveryFiles: Map<string, { archiveId: string; root: string; file: DesignDeliveryFile }>;
 };
 type Context = { projectId: string; actor: DesignActor; state: WorkspaceState; now: string };
+type PreparedCapture = { binding: string; outcome: DesignCaptureOutcome;
+  alternatives?: Awaited<ReturnType<DesignWorkspaceService['comparisonReferences']>> };
+const captureGroupSize = 18;
+const preparedResult = async (outcome: DesignCaptureOutcome) => {
+  if ('error' in outcome) throw outcome.error;
+  return outcome.value;
+};
 type Update = { result: Receipt['result']; changes: Changes };
 type DesignArtifact = { bytes: Buffer; mime: string; file?: DesignDeliveryFile; attachment?: string };
 export type DesignWorkspaceRead = { summary: true } | { designId: string; version?: number; fromVersion?: number; contentOnly?: true };
@@ -2191,8 +2198,65 @@ export class DesignWorkspaceService {
     return { ...version, ...presentation };
   }
 
+  private captureScene(version: DesignVersion, run: DesignRun, screen: DesignScreen, slot: DesignSlot) {
+    const path = screen.impl ?? designDemoImplementationPath(screen) ?? conflict('请补绑定该画面再取证');
+    const preview = run.target !== 'installed' && run.pullRequest !== undefined
+      ? { pullRequest: run.pullRequest, url: run.previewUrl } : undefined;
+    const rules = version.acceptance.filter(rule => rule.slots.includes(slot)
+      && (rule.screenId === screen.id || !rule.screenId && designAcceptanceTarget(version, rule, slot)?.id === screen.id));
+    return { path, preview, rules, binding: stableJson([screen, path, rules, ...(preview ? [preview] : [])]) };
+  }
+
+  private smokeItem(run: DesignRun, screen: DesignScreen, slot: DesignSlot, environment: DesignSmokeEnvironment, items?: readonly string[]) {
+    const task = run.taskId ? this.deps.acceptanceTasks?.getTask(run.taskId) : undefined;
+    return task?.cases.find(item => item.wayId === 'smoke' && !item.programCase
+      && item.screenId === screen.id && item.assertions[1]?.standard?.max !== undefined && (item.slot ?? designVisualSlots(screen)[0]) === slot
+      && (!item.smokeEnvironment || item.smokeEnvironment === environment)
+      && (!items || items.includes(item.caseId)) && (!task.results[item.caseId] || task.results[item.caseId].status === 'not-run'));
+  }
+
+  private async captureRequest(projectId: string, actor: DesignActor, entry: DesignEntry, run: DesignRun, version: DesignVersion,
+    screen: DesignScreen, slot: DesignSlot, { path, preview, rules }: ReturnType<DesignWorkspaceService['captureScene']>, measureSmoke: boolean) {
+    const alternatives = run.taskId ? await this.comparisonReferences(projectId, actor, entry, run, screen.id, slot) : undefined;
+    const prototype = await this.artifact(projectId, actor, version.prototypeId);
+    const input: ProgramCaptureInput = { prototype: prototype.bytes, screen: { ...screen, impl: path }, theme: visualSlotTheme(slot), rules, commit: run.commit,
+      version, projectId, ...(preview ? { preview } : {}), ...(measureSmoke ? { measureSmoke: true } : {}),
+      ...(alternatives?.length ? { comparisonImages: alternatives.map(({ source, png, fixtureDigest }) => ({ source, png, fixtureDigest })) } : {}) };
+    return { input, alternatives };
+  }
+
+  /**
+   * Render a group of waiting screens together. The results are still saved one by one through the ordinary capture command,
+   * which checks the run, the deployed build and the screen binding again. A screen without an outcome is captured on its own.
+   */
+  private async prepareCaptures(projectId: string, actor: DesignActor, id: string, runId: string,
+    targets: ReadonlyArray<{ screenId: string; slot: DesignSlot }>, items?: readonly string[], retakeOnly = false): Promise<Map<string, PreparedCapture>> {
+    const prepared = new Map<string, PreparedCapture>();
+    const capture = this.deps.captureAcceptance;
+    if (!capture?.batch || !targets.length) return prepared;
+    const state = await this.load(projectId);
+    const entry = state.designs.get(id) ?? missing('该稿件不存在');
+    const run = runOf(entry, runId);
+    const version = await this.programVersion(projectId, state, implementationVersion(entry, versionOf(entry, run.version)));
+    const requests = [];
+    for (const { screenId, slot } of targets) {
+      const screen = version.screens.find(value => value.id === screenId);
+      if (!screen || run.programEvidence?.[designVisualKey(screenId, slot)]) continue;
+      const scene = this.captureScene(version, run, screen, slot);
+      const item = retakeOnly ? undefined : this.smokeItem(run, screen, slot, capture.smokeEnvironment ?? 'browser', items);
+      requests.push({ key: designVisualKey(screenId, slot), binding: scene.binding,
+        ...await this.captureRequest(projectId, actor, entry, run, version, screen, slot, scene, Boolean(item)) });
+    }
+    const outcomes = await capture.batch(requests.map(request => request.input));
+    for (const [index, { key, binding, alternatives }] of requests.entries()) {
+      const outcome = outcomes[index];
+      if (outcome) prepared.set(key, { binding, alternatives, outcome });
+    }
+    return prepared;
+  }
+
   private async captureProgramAcceptance(type: 'acceptance.capture' | 'acceptance.recheck', input: Record<string, unknown>,
-    projectId: string, actor: DesignActor, requestId: string, items?: readonly string[], retakeOnly = false): Promise<Receipt> {
+    projectId: string, actor: DesignActor, requestId: string, items?: readonly string[], retakeOnly = false, prepared?: PreparedCapture): Promise<Receipt> {
     designRecord(input, '程序取证请求', ['type', 'requestId', 'designId', 'runId', 'screenId', 'slot']);
     requireProjectRead(actor);
     const id = designId(input.designId, '稿件编号');
@@ -2237,26 +2301,20 @@ export class DesignWorkspaceService {
         }
         if (!recheck && previous) conflict('此画面已取证，保留原证据供独立复验');
         if (!capture) return rejectPlanning(503, 'design_capture_unavailable', '本实例的程序取证浏览器暂不可用。请在提供取证的 CDS 构建中运行。');
-        const path = screen.impl ?? designDemoImplementationPath(screen);
-        if (!path) return conflict('请补绑定该画面再取证');
-        const preview = run.target !== 'installed' && run.pullRequest !== undefined
-          ? { pullRequest: run.pullRequest, url: run.previewUrl } : undefined;
-        const rules = version.acceptance.filter(rule => rule.slots.includes(slot)
-          && (rule.screenId === screenId || !rule.screenId && designAcceptanceTarget(version, rule, slot)?.id === screenId));
-        if (run.taskId && !result) alternatives = await this.comparisonReferences(projectId, actor, entry, run, screenId, slot);
-        const captureBinding = stableJson([screen, path, rules, ...(preview ? [preview] : [])]);
+        const scene = this.captureScene(version, run, screen, slot);
+        const { path, rules, binding: captureBinding } = scene;
         if (!result) {
-          const task = run.taskId && this.deps.acceptanceTasks?.getTask(run.taskId);
-          const item = !recheck && !retakeOnly && task && task.cases.find(item => item.wayId === 'smoke' && !item.programCase
-            && item.screenId === screenId && item.assertions[1]?.standard?.max !== undefined && (item.slot ?? designVisualSlots(screen)[0]) === slot
-            && (!item.smokeEnvironment || item.smokeEnvironment === smokeEnvironment)
-            && (!items || items.includes(item.caseId)) && (!task.results[item.caseId] || task.results[item.caseId].status === 'not-run'));
+          const item = recheck || retakeOnly ? undefined : this.smokeItem(run, screen, slot, smokeEnvironment, items);
           if (item) pendingSmoke = { run, item, versionHash: version.sha256 };
+          if (prepared?.binding === captureBinding) {
+            alternatives = prepared.alternatives;
+            result = preparedResult(prepared.outcome);
+          } else {
+            const request = await this.captureRequest(projectId, actor, entry, run, version, screen, slot, scene, Boolean(item));
+            alternatives = request.alternatives;
+            result = capture({ ...request.input, ...(recheck ? { fresh: true } : {}) });
+          }
           binding = captureBinding;
-          const prototype = await this.artifact(projectId, actor, version.prototypeId);
-          result = capture({ prototype: prototype.bytes, screen: { ...screen, impl: path }, theme: visualSlotTheme(slot), rules, commit: run.commit,
-            version, projectId, ...(preview ? { preview } : {}), ...(item ? { measureSmoke: true } : {}),
-            ...(alternatives?.length ? { comparisonImages: alternatives.map(({ source, png, fixtureDigest }) => ({ source, png, fixtureDigest })) } : {}) });
         }
         if (binding !== captureBinding) conflict('画面绑定或规则已经变化，请重新取证');
         const value = await result;
@@ -2291,6 +2349,7 @@ export class DesignWorkspaceService {
             referenceImageId: reference.id, measured, by: 'CDS 程序', at: now, ...provenance, smokeEnvironment,
             ...(value.smokeFailure ? { smokeFailure: value.smokeFailure } : {}),
             ...(value.readyMs === undefined ? {} : { readyMs: value.readyMs }),
+            ...(value.takenAt ? { takenAt: value.takenAt } : {}),
             ...(value.pixelDifference === undefined ? {} : { pixelDifference: value.pixelDifference }),
             ...(value.layoutIssues === undefined ? {} : { layoutIssues: value.layoutIssues }),
             ...(run.taskId ? { imageSha256: designDigest(value.implementation), comparisons } : {}) } };
@@ -2413,8 +2472,40 @@ export class DesignWorkspaceService {
     if (answers.length) await tasks.recordDesignProgramAnswers(task.id, run.commit, answers);
   }
 
+  private caseScene(version: DesignVersion, programCase: DesignHandoffCase) {
+    const screen = version.screens.find(screen => screen.id === programCase.screenId) ?? missing('题目画面不存在');
+    return { screen, path: screen.impl ?? designDemoImplementationPath(screen) ?? conflict('请补绑定题目的实现画面') };
+  }
+
+  private async caseRequest(projectId: string, actor: DesignActor, run: DesignRun, version: DesignVersion,
+    programCase: DesignHandoffCase): Promise<ProgramCaptureInput> {
+    const { screen, path } = this.caseScene(version, programCase);
+    const prototype = await this.artifact(projectId, actor, version.prototypeId);
+    const preview = run.target !== 'installed' && run.pullRequest !== undefined ? { pullRequest: run.pullRequest, url: run.previewUrl } : undefined;
+    return { prototype: prototype.bytes, screen: { ...screen, impl: path }, theme: programCase.theme, rules: [],
+      commit: run.commit, projectId, version, programCase, ...(preview ? { preview } : {}) };
+  }
+
+  private async prepareCases(projectId: string, actor: DesignActor, id: string, runId: string, cases: readonly DesignHandoffCase[]) {
+    const prepared = new Map<string, PreparedCapture>();
+    const capture = this.deps.captureAcceptance;
+    if (!capture?.batch || !cases.length) return prepared;
+    const state = await this.load(projectId);
+    const entry = state.designs.get(id) ?? missing('该稿件不存在');
+    const run = runOf(entry, runId);
+    const version = await this.programVersion(projectId, state, implementationVersion(entry, versionOf(entry, run.version)));
+    const waiting = cases.filter(item => !run.programCases?.[item.id]);
+    const inputs = await Promise.all(waiting.map(item => this.caseRequest(projectId, actor, run, version, item)));
+    const outcomes = await capture.batch(inputs);
+    for (const [index, item] of waiting.entries()) {
+      const outcome = outcomes[index];
+      if (outcome) prepared.set(item.id, { binding: this.caseScene(version, item).path, outcome });
+    }
+    return prepared;
+  }
+
   private async replayDesignCase(projectId: string, actor: DesignActor, designId: string, runId: string,
-    programCase: DesignHandoffCase, requestId: string, item?: AcceptanceCase) {
+    programCase: DesignHandoffCase, requestId: string, item?: AcceptanceCase, prepared?: PreparedCapture) {
     const capture = this.deps.captureAcceptance;
     if (!capture) return rejectPlanning(503, 'design_capture_unavailable', '隔离执行环境暂不可用，请沿用本轮重试');
     const key = stableJson([projectId, runId, programCase.id]);
@@ -2434,14 +2525,12 @@ export class DesignWorkspaceService {
           const existing = run.programCases?.[programCase.id];
           if (existing && !item) return { result: { type: 'program.question', designId, runId, replayed: existing }, changes: {} };
           const version = await this.programVersion(projectId, state, implementationVersion(entry, versionOf(entry, run.version)));
-          const screen = version.screens.find(screen => screen.id === programCase.screenId) ?? missing('题目画面不存在');
-          const path = screen.impl ?? designDemoImplementationPath(screen) ?? conflict('请补绑定题目的实现画面');
+          const path = this.caseScene(version, programCase).path;
+          const screen = version.screens.find(screen => screen.id === programCase.screenId)!;
           if (!execution) {
             capturedPath = path;
-            const prototype = await this.artifact(projectId, actor, version.prototypeId);
-            const preview = run.target !== 'installed' && run.pullRequest !== undefined ? { pullRequest: run.pullRequest, url: run.previewUrl } : undefined;
-            execution = capture({ prototype: prototype.bytes, screen: { ...screen, impl: path }, theme: programCase.theme, rules: [],
-              commit: run.commit, projectId, version, programCase, ...(preview ? { preview } : {}) });
+            execution = prepared?.binding === path ? preparedResult(prepared.outcome)
+              : capture(await this.caseRequest(projectId, actor, run, version, programCase));
           }
           if (capturedPath !== path) conflict('实现画面地址已经变化，请重新运行');
           const value = await execution;
@@ -2530,30 +2619,41 @@ export class DesignWorkspaceService {
         let problem: string | undefined;
         try {
           if (task.scope === 'changed') await this.syncDesignAnswers(projectId, id, run.id, [...(requested ?? waiting.map(item => item.caseId))], retakeOnly);
-          let firstCapture = true;
-          for (const capture of captures.values()) {
+          // Try one screen before spending time on the rest, then render the others in groups.
+          const queue = [...captures.values()];
+          let prepared = new Map<string, PreparedCapture>();
+          for (const [index, capture] of queue.entries()) {
             const captureId = 'replay-' + designDigest(stableJson([replay.id, capture])).slice(0, 40);
+            if (index && (index - 1) % captureGroupSize === 0) {
+              prepared = await this.prepareCaptures(projectId, actor, id, run.id, queue.slice(index, index + captureGroupSize), requested && [...requested], retakeOnly)
+                .catch(error => { if (!(error instanceof PlanningError)) throw error; return new Map<string, PreparedCapture>(); });
+            }
             try {
               await this.captureProgramAcceptance('acceptance.capture', {
                 type: 'acceptance.capture', requestId: captureId, designId: id, runId: run.id, ...capture,
-              }, projectId, actor, captureId, requested && [...requested], retakeOnly);
+              }, projectId, actor, captureId, requested && [...requested], retakeOnly, prepared.get(designVisualKey(capture.screenId, capture.slot)));
             } catch (error) {
               if (!(error instanceof PlanningError)) throw error;
               problem ??= error.message;
-              if (firstCapture && ['design_capture_reference_timeout', 'design_capture_reference_unavailable',
+              if (!index && ['design_capture_reference_timeout', 'design_capture_reference_unavailable',
                 'design_capture_unavailable'].includes(error.code)) return;
               if (error.status === 403 || error.status === 409 || error.status === 503) break;
             }
-            firstCapture = false;
           }
           if (!retakeOnly) {
             const scenes = new Map<string, { scene: DesignHandoffCase; item?: AcceptanceCase }>();
             for (const item of waiting) for (const scene of designComparisonCases(version, item)) scenes.set(scene.id, { scene });
             for (const item of waiting) if (item.programCase) scenes.set(item.programCase.id, { scene: item.programCase, item });
-            for (const { scene, item } of scenes.values()) {
+            const rows = [...scenes.values()];
+            let ready = new Map<string, PreparedCapture>();
+            for (const [index, { scene, item }] of rows.entries()) {
               const caseRequest = 'replay-question-' + designDigest(stableJson([replay.id, scene.id])).slice(0, 40);
+              if (index % captureGroupSize === 0) {
+                ready = await this.prepareCases(projectId, actor, id, run.id, rows.slice(index, index + captureGroupSize).map(row => row.scene))
+                  .catch(error => { if (!(error instanceof PlanningError)) throw error; return new Map<string, PreparedCapture>(); });
+              }
               try {
-                await this.replayDesignCase(projectId, actor, id, run.id, scene, caseRequest, item);
+                await this.replayDesignCase(projectId, actor, id, run.id, scene, caseRequest, item, ready.get(scene.id));
               } catch (error) {
                 if (!(error instanceof PlanningError)) throw error;
                 problem ??= error.message;
