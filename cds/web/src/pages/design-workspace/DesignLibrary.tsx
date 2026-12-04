@@ -1,6 +1,6 @@
 import { Folder, Grid2X2, Layers, List, Maximize, MessageSquare, Search, X } from 'lucide-react';
 import { Link } from 'react-router-dom';
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import type { DesignComment, DesignEntry, DesignModuleRef, DesignTheme, DesignVersion, DesignViewerState, DesignWorkspace } from '../../../../src/shared/design-workspace';
 import { charterOf, FrameworkBadge, FrameworkPreview, FrameworkStatus, frameworkUses } from './DesignFramework';
 import { DesignRequirementList } from './DesignRequirements';
@@ -22,13 +22,30 @@ type LibraryQuery = {
 };
 const normalize = (value: string) => value.normalize('NFKC').toLowerCase();
 
+const pageTheme = (): DesignTheme => document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light';
+/** 列表跟着 CDS 自己的深浅走，和画布里临时看的深浅无关；在列表里切换时也立刻跟上。 */
+function usePageTheme(): DesignTheme {
+  const [theme, setTheme] = useState(pageTheme);
+  useEffect(() => {
+    const follow = () => setTheme(pageTheme());
+    follow();
+    const observer = new MutationObserver(follow);
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+    return () => observer.disconnect();
+  }, []);
+  return theme;
+}
+
+/** 先用和 CDS 同色的封面和截图，没有才用另一套。 */
 function DesignCover({ projectId, version, theme, pending }: {
   projectId: string; version: DesignVersion; theme: DesignTheme; pending?: boolean;
 }) {
   const screen = version.screens.find(scene => version.renders?.[scene.id]?.[theme])
     ?? version.screens.find(scene => version.renders?.[scene.id]);
   const selectedTheme = screen?.themes.includes(theme) ? theme : screen?.themes[0] ?? theme;
-  const render = version.cover ?? (screen && version.renders?.[screen.id]?.[selectedTheme]);
+  const shot = screen && version.renders?.[screen.id];
+  const render = [version.cover, version.coverDark].find(cover => cover?.theme === theme) ?? shot?.[theme]
+    ?? version.cover ?? shot?.[selectedTheme];
   if (render) return <img src={designArtifact(projectId, render.id)} alt="" loading="lazy" />;
   return <span className="dw-mini-empty" aria-hidden>{pending ? '封面生成中' : <Layers size={16} />}</span>;
 }
@@ -82,13 +99,14 @@ function DesignCard({ entry, workspace, viewer, theme, href, onLarge, task }: Ca
   </article>;
 }
 
-export function DesignLibrary({ workspace, query, onChange, mode, theme, viewer, frameworkList, onFramework, onReview, onLarge, headerActions }: {
+export function DesignLibrary({ workspace, query, onChange, mode, viewer, frameworkList, onFramework, onReview, onLarge, headerActions }: {
   workspace: DesignWorkspace; query: LibraryQuery; onChange: (fields: Record<string, string>) => void;
-  mode: 'cards' | 'list'; theme: DesignTheme; viewer: DesignViewerState; frameworkList: boolean;
+  mode: 'cards' | 'list'; viewer: DesignViewerState; frameworkList: boolean;
   onFramework: (id: string) => void;
   onReview: (entry: DesignEntry, comment: DesignComment, version: DesignVersion) => void; onLarge: CardProps['onLarge'];
   headerActions?: ReactNode;
 }) {
+  const theme = usePageTheme();
   const { frameworks, permissions, projectId } = workspace;
   const systems = workspace.systems ?? [];
   const requirements = workspace.requirements ?? [];
