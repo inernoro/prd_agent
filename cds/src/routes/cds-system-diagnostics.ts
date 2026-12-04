@@ -25,6 +25,8 @@ import {
   summarizeCpuProfile,
 } from '../services/cpu-profile.js';
 import { isScopedHuman } from '../services/human-project-access.js';
+import { isAuthenticatedHuman } from '../services/human-auth.js';
+import { collectBrowserExperience, getExperienceSamples } from '../services/experience-diagnostics.js';
 
 function denySystemScope(req: Request, res: Response): boolean {
   const projectKey = (req as { cdsProjectKey?: { projectId: string } }).cdsProjectKey;
@@ -53,6 +55,7 @@ export function createCdsSystemDiagnosticsRouter(): Router {
       generatedAt: new Date().toISOString(),
       eventLoop: getEventLoopLag(),
       mainThread: getMainThreadDiagnostics(),
+      experience: getExperienceSamples(),
       process: {
         pid: process.pid,
         uptimeSec: Math.round(process.uptime()),
@@ -67,6 +70,15 @@ export function createCdsSystemDiagnosticsRouter(): Router {
       },
       cpuProfileInFlight: isCpuProfileInFlight(),
     });
+  });
+
+  router.post('/client-performance', (req, res) => {
+    if (!isAuthenticatedHuman(req)) {
+      res.status(403).json({ error: 'browser_session_required' });
+      return;
+    }
+    collectBrowserExperience(req.body);
+    res.sendStatus(204);
   });
 
   router.post('/cds-system/diagnostics/cpu-profile', async (req, res) => {
