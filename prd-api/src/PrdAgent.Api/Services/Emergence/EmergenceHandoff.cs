@@ -156,7 +156,7 @@ public static class EmergenceHandoff
         Section("想过会出什么问题", probes.Where(x => x.State is EmergenceProbeState.Open or EmergenceProbeState.Firm or EmergenceProbeState.Grown)
             .Select(x => $"**{x.Title}**\n\n{x.Text}\n\n{(x.State == EmergenceProbeState.Open ? "打算这样补" : "已经补上")}：{x.Fix}"));
         if (trial?.SettledAt != null)
-            Section("找人试过的结果", new[] { string.Join("\n", trial.Rows.Select(x => $"- {(x.Held == true ? "没问题" : "有问题")}：{x.Ask}（{x.How}）{(x.Found is { } found ? $"{(EmergenceTrials.IsAnswer(x) ? "答案" : "试出来")}：{found}" : string.Empty)}")) });
+            Section("找人试过的结果", new[] { string.Join("\n", trial.Rows.Select(x => $"- {(x.Held == true ? "没问题" : "有问题")}：{x.Ask}（{x.How.TrimEnd('。')}）{(x.Found is { } found ? $"。{(EmergenceTrials.IsAnswer(x) ? "答案" : "试出来")}：{found}" : string.Empty)}")) });
         Section("还不确定的", new[] { work.Unknown?.Trim() ?? string.Empty });
         if (checks.Count > 0)
         {

@@ -84,7 +84,7 @@ public class EmergenceWorkTests
         var plan = EmergenceHandoff.PlanBody(work, "客户自己选不出", work.Refs,
             new[] { Probe("甲", EmergenceProbeState.Open), Probe("乙", EmergenceProbeState.Firm), Probe("丙", EmergenceProbeState.Dropped), Probe("丁", EmergenceProbeState.Clear) }, trial,
             new[] { new EmergenceHandoff.PlanCheck("安全", "权限控制", "yes"), new("安全", "用户注销", "no"), new("数据", "旧数据", "gap"), new("业务", "短信费", null) });
-        foreach (var part in new[] { "客户自己选不出", "> 131 次问的是同一句", work.Task, work.Audience, "- 限制：不改现有页面", "问题甲", "打算这样补：页面先给答案", "已经补上：页面先给答案", "- 有问题：客户看得懂（找 5 位试用）试出来：三位都点了最贵的", work.Unknown! })
+        foreach (var part in new[] { "客户自己选不出", "> 131 次问的是同一句", work.Task, work.Audience, "- 限制：不改现有页面", "问题甲", "打算这样补：页面先给答案", "已经补上：页面先给答案", "- 有问题：客户看得懂（找 5 位试用）。试出来：三位都点了最贵的", work.Unknown! })
             plan.ShouldContain(part);
         foreach (var gone in new[] { "问题丙", "问题丁", "客服问题整理", "第 1 段" }) plan.ShouldNotContain(gone);
         plan.ShouldContain("| 权限控制 | [√]是 [ ]否 | [√]是 [ ]否 |");

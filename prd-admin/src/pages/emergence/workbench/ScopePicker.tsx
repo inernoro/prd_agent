@@ -70,7 +70,9 @@ export function ScopePicker({ onClose }: { onClose: () => void }) {
     if (!stores) return;
     const turn = ++asked.current;
     if (!keyword) { setPages({}); setFound(''); if (open) void load(open, ''); return; }
-    void Promise.all(stores.slice(0, MOST).map(async s => {
+    /* 库太多问不完时，先问名字对上的 */
+    const first = [...stores.filter(s => named(s, keyword)), ...stores.filter(s => !named(s, keyword))].slice(0, MOST);
+    void Promise.all(first.map(async s => {
       const word = named(s, keyword) ? '' : keyword;
       return [s.id, pageOf(await listKnowledgeEntriesPaged(s.id, { page: 1, pageSize: PAGE, keyword: word || undefined }), word)] as const;
     })).then(all => { if (turn === asked.current) { setPages(Object.fromEntries(all)); setFound(keyword); } });

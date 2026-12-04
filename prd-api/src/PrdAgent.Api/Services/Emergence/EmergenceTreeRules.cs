@@ -110,7 +110,7 @@ public static class EmergenceTreeRules
     {
         var said = Pairs($"{node.Title}。{node.Description}。{node.Task}");
         if (notes.FirstOrDefault(x => Covered(x.Text, said)) is { } note) return $"要守的「{EmergencePrompts.Clip(note.Text, 30)}」";
-        // 方向的名字和说明各写一遍才算同一条，只借了名字不算
+        // 说的是不是同一件事看说明，只借了名字不算
         return nodes.FirstOrDefault(x => x.NodeType != EmergenceNodeType.Seed && Covered(x.Description, said)) is { } had ? $"已经有的「{had.Title}」" : null;
 
         static bool Covered(string text, HashSet<string> said)

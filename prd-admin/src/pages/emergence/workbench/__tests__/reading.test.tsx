@@ -61,6 +61,16 @@ it('按库名找到的库，列出它全部的文章', async () => {
   expect(document.body.textContent).toContain('没有匹配的知识库或文章');
 });
 
+it('库很多时，名字对上的排在后面也找得到', async () => {
+  library();
+  api.stores.mockImplementation(async (_p: number, _s: number, o?: object) => ({ success: true, data: { items: o ? [] : [...Array.from({ length: 60 }, (_, i) => store('c', `会议 ${i}`)).map((x, i) => ({ ...x, id: `x${i}` })), store('a', '客服 FAQ')] } }));
+  const answer = api.entries.getMockImplementation()!;
+  api.entries.mockImplementation(async (id: string, q: object) => answer(id === 'a' ? 'a' : 'c', q));
+  await show(<ScopePicker onClose={vi.fn()} />);
+  await search('faq');
+  expect(all('picker-entry').map((x) => x.textContent)).toEqual(['退款怎么办', '三个人买哪个']);
+});
+
 it('查找时只有一行「正在查找」，全部问完才一起摆出来', async () => {
   library();
   const done: (() => void)[] = [], answer = api.entries.getMockImplementation()!;
