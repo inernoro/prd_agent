@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { MongoSplitStateBackingStore, type ISplitMongoCollection, type ISplitMongoHandle } from '../../src/infra/state-store/mongo-split-store.js';
 import type { BranchEntry, CdsState, DeploymentRun, DeploymentVersion, GithubWebhookDelivery, Project, ProjectActivityLog, SelfUpdateRecord, PersistedDeploymentIntent } from '../../src/types.js';
+import { getExperienceSamples } from '../../src/services/experience-diagnostics.js';
 import { StateService } from '../../src/services/state.js';
 import { SchedulerService } from '../../src/services/scheduler.js';
 import { DeploymentRunService } from '../../src/services/deployment-run.js';
@@ -139,6 +140,22 @@ function makeActivityLog(projectId: string, seq: number, at: string): ProjectAct
 }
 
 describe('MongoSplitStateBackingStore', () => {
+  it('records the unscoped caller for a full snapshot and leaves a hinted save partial', async () => {
+    const store = new MongoSplitStateBackingStore(new FakeSplitHandle());
+    await store.init();
+    const state = emptyState();
+    function triggerUnscopedSave() { store.save(state); }
+    triggerUnscopedSave();
+    await store.flush();
+    const samples = () => getExperienceSamples().filter(sample => sample.kind === 'state-snapshot');
+    const full = samples().at(-1);
+    expect(full).toMatchObject({ reason: 'unscoped-save' });
+    expect(full?.caller).toEqual(expect.arrayContaining([expect.stringContaining('triggerUnscopedSave')]));
+    store.save(state, [{ kind: 'global' }]);
+    await store.flush();
+    expect(samples().at(-1)).toEqual(full);
+  });
+
   it.each(['touch-only', 'pending-global-hint', 'pending-full'] as const)('scheduler access persists only its branch while preserving %s work', async mode => {
     const handle = new FakeSplitHandle(), store = new MongoSplitStateBackingStore(handle);
     await store.init();

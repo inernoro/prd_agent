@@ -156,6 +156,19 @@ describe('human project grants through the production server', () => {
     vi.unstubAllEnvs();
   });
 
+  it('accepts browser timing from a member through the real access middleware', async () => {
+    const view = '4d'.repeat(16);
+    const response = await fetch(base + '/api/client-performance', { method: 'POST',
+      headers: { Cookie: member, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ kind: 'page', view, route: 'design', phase: 'waiting', from: 'navigation',
+        elapsedMs: 5300, browserAt: Date.now(), resources: [], path: '/private/suppressed' }) });
+    expect(response.status).toBe(204);
+    expect((await call('GET', '/api/cds-system/diagnostics/main-thread', member)).status).toBe(403);
+    const diagnostic = await call('GET', '/api/cds-system/diagnostics/main-thread');
+    expect(diagnostic.body.experience).toEqual(expect.arrayContaining([expect.objectContaining({ view, elapsedMs: 5300 })]));
+    expect(JSON.stringify(diagnostic.body.experience)).not.toContain('/private/suppressed');
+  });
+
   it('isolates project, cached branch and build-profile lists; old owner keeps global access', async () => {
     expect((await call('GET', '/api/projects', member)).body).toMatchObject({ projects: [], canManageProjects: false });
     // Warm the all-project cache as owner before the member request.

@@ -1,3 +1,4 @@
+import { useExperienceReady } from '@/lib/experience-diagnostics';
 import { MotionLink as Link, useSurfaceNavigate as useNavigate } from '@/components/layout/RouteMotion';
 import { ContentLoading } from '@/components/skeletons/ContentLoading';
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -678,6 +679,7 @@ export function ProjectListPage(): JSX.Element {
     return () => window.clearTimeout(timer);
   }, [toast]);
 
+  useExperienceReady('projects', 'projects', state.status === 'ok');
   const projects = state.status === 'ok' ? state.projects : [];
   const canManageProjects = state.status === 'ok' && state.canManageProjects;
   const showProjectCreator = state.status === 'ok' ? state.canManageProjects : canShowProjectActions;

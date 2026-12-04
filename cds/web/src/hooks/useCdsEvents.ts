@@ -19,6 +19,7 @@
 
 import { useEffect, useSyncExternalStore } from 'react';
 import { apiUrl } from '@/lib/api';
+import { observeExperienceStream } from '@/lib/experience-diagnostics';
 import { reconnectDelayMs } from '@/lib/cdsReconnectPolicy';
 
 // 与后端 cds-events-bus.ts 的 CdsEventType 对应
@@ -187,6 +188,7 @@ const INITIAL_STATE: StoreState = {
 let state: StoreState = INITIAL_STATE;
 const listeners = new Set<() => void>();
 let eventSource: EventSource | null = null;
+let stopStreamExperience: (() => void) | null = null;
 let reconnectTimer: number | null = null;
 let connectAttempt = 0;
 let stopped = false; // 用户调用 stop() 后置 true,不再自动重连
@@ -222,17 +224,21 @@ function openConnection(): void {
 
   setState({ connection: 'connecting', lastError: null });
 
-  const url = apiUrl('/api/cds-events');
+  const diagnostics = observeExperienceStream(apiUrl('/api/cds-events'));
+  const url = diagnostics.url;
   let es: EventSource;
   try {
     es = new EventSource(url, { withCredentials: true });
   } catch (err) {
+    diagnostics.error();
     handleFatalError(err as Error);
     return;
   }
   eventSource = es;
+  stopStreamExperience = diagnostics.stop;
 
   const onOpen = (): void => {
+    diagnostics.open();
     connectAttempt = 0;
     setState({
       connection: 'connected',
@@ -246,7 +252,7 @@ function openConnection(): void {
   const handleEvent = (type: CdsEventType, raw: MessageEvent): void => {
     let envelope: CdsEventEnvelope;
     try {
-      envelope = JSON.parse(raw.data) as CdsEventEnvelope;
+      envelope = diagnostics.frame(raw.data, () => JSON.parse(raw.data) as CdsEventEnvelope);
     } catch {
       return;
     }
@@ -254,7 +260,7 @@ function openConnection(): void {
   };
 
   es.onopen = onOpen;
-  es.onerror = onError;
+  es.onerror = () => { diagnostics.error(); onError(); };
 
   // 注册所有事件类型
   const types: CdsEventType[] = [
@@ -472,6 +478,8 @@ function handleFatalError(err: Error): void {
 }
 
 function closeConnection(): void {
+  stopStreamExperience?.();
+  stopStreamExperience = null;
   if (eventSource) {
     try { eventSource.close(); } catch { /* tolerate */ }
     eventSource = null;
