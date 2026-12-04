@@ -24,6 +24,7 @@ import { DeploymentRunService } from '../../src/services/deployment-run.js';
 import { ExecutorRegistry } from '../../src/scheduler/executor-registry.js';
 import { deploymentPhaseBudget, setDeploymentPhaseMemoryProvider } from '../../src/services/deployment-phase-budget.js';
 import { commitServiceReplacements } from '../../src/services/service-replacement.js';
+import { ObservationExecutionError } from '../../src/services/isolated-shell-executor.js';
 import { branchAppNetworkName } from '../../src/services/branch-network.js';
 import { captureDeploymentInput } from '../../src/services/deployment-input.js';
 import { refreshArtifactWaiters, requestArtifactWaitRefresh } from '../../src/services/artifact-admission-wait.js';
@@ -6341,6 +6342,82 @@ describe('Branch Routes', () => {
         } finally { release(); await deploy; }
       });
     }
+
+    // 2026-12-04 复盘：六个服务都已就绪、入口已切到新版本，回收旧容器时一次查询超时就把整次部署记成失败。
+    it.each([
+      { name: '收尾查询超时一次后重查成功', timeouts: 1, endpoint: '/deploy' }, { name: '收尾查询一直超时', timeouts: Infinity, endpoint: '/deploy' },
+      { name: '收尾查询超时一次后重查成功', timeouts: 1, endpoint: '/deploy/api' }, { name: '收尾查询一直超时', timeouts: Infinity, endpoint: '/deploy/api' },
+    ])('$name：$endpoint 新版本已上线，部署仍记成功', async ({ timeouts, endpoint }) => {
+      const id = 'finalize-timeout', oldCid = 'a'.repeat(64);
+      await request(server, 'POST', '/api/build-profiles', { id: 'api', name: 'API', dockerImage: 'node',
+        command: 'node server.js', workDir: '.', containerPort: 3000 });
+      const entry: BranchEntry = { id, projectId: 'default', branch: `feature/${id}`,
+        worktreePath: path.join(tmpDir, 'worktrees', id), status: 'running', createdAt: new Date().toISOString(),
+        services: { api: { profileId: 'api', containerName: 'old-api', containerId: oldCid, hostPort: 10002, status: 'running', networkName: 'cds-test-network',
+          servingRuntime: { containerName: 'old-api', containerId: oldCid, hostPort: 10002, networkName: 'cds-test-network' } } } };
+      stateService.addBranch(entry); stateService.save();
+      let expired = 0;
+      const originalExec = mock.exec.bind(mock);
+      mock.exec = async (command, options) => {
+        const cutOver = stateService.getBranch(id)!.services.api.retainedRuntimes?.some(runtime => runtime.containerId === oldCid);
+        if (cutOver && options?.executionLane === 'observation' && expired < timeouts) { expired++; throw new ObservationExecutionError('deadline'); }
+        return originalExec(command, options);
+      };
+      try {
+        const response = await request(server, 'POST', `/api/branches/${id}${endpoint}`);
+        expect(response.status, JSON.stringify(response.body)).toBe(200);
+        const service = stateService.getBranch(id)!.services.api;
+        expect(expired).toBeGreaterThanOrEqual(Math.min(timeouts, 3));
+        expect(deploymentRunService.list({ branchId: id })[0]).toMatchObject({ status: 'running' });
+        expect(stateService.getBranch(id)).toMatchObject({ status: 'running' });
+        // 单服务部署只更新就绪时间，整分支部署才更新 lastDeployAt。
+        expect(stateService.getBranch(id)![endpoint === '/deploy' ? 'lastDeployAt' : 'lastReadyAt']).toBeTruthy();
+        expect(service.servingRuntime!.containerName).not.toBe('old-api');
+        const log = stateService.getLogs(id).at(-1)!;
+        expect(log.status).toBe('completed');
+        const warning = log.events.find(event => event.step === 'replacement-cleanup');
+        const removed = mock.commands.some(command => command === `docker rm ${oldCid}`);
+        if (timeouts === 1) {
+          expect(warning).toBeUndefined(); expect(removed).toBe(true); expect(service.retainedRuntimes).toEqual([]);
+        } else {
+          // 没查清旧容器就不删，留着回收责任，并写进部署记录。
+          expect(warning).toMatchObject({ status: 'warning', log: expect.stringContaining('连续 3 次没有查到 Docker 状态') });
+          expect(removed).toBe(false);
+          expect(service.retainedRuntimes).toEqual([expect.objectContaining({ containerId: oldCid })]);
+        }
+      } finally { mock.exec = originalExec; }
+    }, 20_000);
+
+    it.each(['/deploy', '/deploy/api'])('服务真失败：%s 清理候选时查询一直超时，仍报失败且保留原失败原因', async endpoint => {
+      const id = 'failed-cleanup-timeout', oldCid = 'a'.repeat(64);
+      await request(server, 'POST', '/api/build-profiles', { id: 'api', name: 'API', dockerImage: 'node',
+        command: 'node server.js', workDir: '.', containerPort: 3000 });
+      const entry: BranchEntry = { id, projectId: 'default', branch: `feature/${id}`,
+        worktreePath: path.join(tmpDir, 'worktrees', id), status: 'running', createdAt: new Date().toISOString(),
+        services: { api: { profileId: 'api', containerName: 'old-api', containerId: oldCid, hostPort: 10002, status: 'running', networkName: 'cds-test-network',
+          servingRuntime: { containerName: 'old-api', containerId: oldCid, hostPort: 10002, networkName: 'cds-test-network' } } } };
+      stateService.addBranch(entry); stateService.save();
+      vi.spyOn(containerService, 'runService').mockImplementation(async (_entry, _profile, service) => {
+        service.containerId = 'b'.repeat(64); service.creationIssued = true;
+        throw new Error('候选服务启动后退出 (exit code: 1)');
+      });
+      const originalExec = mock.exec.bind(mock);
+      let expired = 0;
+      mock.exec = async (command, options) => {
+        if (stateService.getBranch(id)!.services.api.status === 'error' && options?.executionLane === 'observation') { expired++; throw new ObservationExecutionError('deadline'); }
+        return originalExec(command, options);
+      };
+      try {
+        await request(server, 'POST', `/api/branches/${id}${endpoint}`);
+        expect(expired).toBeGreaterThanOrEqual(3);
+        const run = deploymentRunService.list({ branchId: id })[0];
+        expect(run.status).toBe('failed');
+        expect(run.failure?.summary).toContain('候选服务启动后退出 (exit code: 1)');
+        expect(run.failure?.summary).not.toContain('状态查询超时');
+        expect(stateService.getBranch(id)!.services.api).toMatchObject({ status: 'error', servingRuntime: expect.objectContaining({ containerId: oldCid }) });
+        expect(mock.commands.some(command => command.startsWith('docker rm '))).toBe(false);
+      } finally { mock.exec = originalExec; }
+    }, 20_000);
 
     it.each([{ readiness: false, captureFails: false, priorLive: true, created: true, oldEntry: 'live' }, { readiness: false, captureFails: true, priorLive: true, created: true, oldEntry: 'live' },
       { readiness: true, captureFails: false, priorLive: true, created: true, oldEntry: 'live' }, { readiness: true, captureFails: true, priorLive: true, created: true, oldEntry: 'live' },
