@@ -8,7 +8,7 @@ import type { DesignHandoffCase, DesignHandoffCaseResult } from '../shared/desig
 import previewContract from '../shared/design-preview-contract.json' with { type: 'json' };
 import { designSmokeFailures, designSmokeLimits, designViewports, isDesignRecordDelivery, type DesignRule, type DesignScreen,
   type DesignSmokeEnvironment, type DesignSmokeFailure, type DesignTheme } from '../shared/design-workspace.js';
-import { designBrowserPath, launchDesignBrowser, readPrototypeScreen } from './design-framework-browser.js';
+import { designBrowserPath, designPrototypePageTimeoutMs, launchDesignBrowser, readPrototypeScreen } from './design-framework-browser.js';
 import { designDigest, localDesignPath } from './design-package.js';
 import { decorateDesignPrototype, designPrototypeCsp } from './design-prototype.js';
 import { compareDesignObservations, designLayoutIssues, measureDesignPage, observeDesignRules } from './design-acceptance-observations.js';
@@ -50,6 +50,8 @@ export type InstalledDesignCaptureReply = { ok: true; result: EncodedCapture }
 const renderOrigin = 'https://cds-design-implementation.invalid';
 const snapshotLimit = 2 * 1024 * 1024;
 const captureTimeout = 5500;
+// Allow the reference to load and settle before measuring the implementation separately.
+const captureBrowserLifetimeMs = 2 * designPrototypePageTimeoutMs + 18_000;
 const fixtureDigestOf = ({ responses, artifacts }: FixtureSnapshot) => designDigest(JSON.stringify({ responses, artifacts }));
 const screenshotOptions = { animations: 'disabled', caret: 'hide', timeout: captureTimeout } as const;
 const sceneParameters = ['tab', 'full', 'check', 'pane', 'panel', 'part', 'view', 'mode', 'side', 'status', 'log', 'demo', 'compare-screen', 'compare-slot'];
@@ -443,16 +445,18 @@ export function createDesignAcceptanceBrowser(webDist: string, executablePath?: 
       return undefined;
     }
     const browser = await launchBrowser(executable, evidenceRenderArgs);
-    const expires = setTimeout(() => { void browser.close().catch(() => {}); }, 24_000);
+    const expires = setTimeout(() => { void browser.close().catch(() => {}); }, captureBrowserLifetimeMs);
     try {
       let referenceFailure = '原型未到达声明画面。';
+      let referenceTimedOut = false;
       const prior = await readPrototypeScreen(browser, decorateDesignPrototype(prototype.toString('utf8')), screen, theme,
         async page => {
           const fixtures = await readDemoFixtures(page, project);
           const image = await takeScreenshot(page);
           return { fixtures, observed: await measureDesignPage(page), image };
-        }, date, message => { referenceFailure = message; });
-      if (!prior) return rejectPlanning(422, 'design_capture_reference_unavailable', referenceFailure);
+        }, date, (message, timedOut) => { referenceFailure = message; referenceTimedOut = timedOut; });
+      if (!prior) return rejectPlanning(422, referenceTimedOut ? 'design_capture_reference_timeout'
+        : 'design_capture_reference_unavailable', referenceFailure);
       // An explicit record entry must render the embedded panel. Older bindings can still use the original overlay.
       const expectRecordDelivery = recordDelivery && [target, bound].some(url => url.searchParams.get('tab') === 'log');
       let implementationFailure = '实现未到达同数据画面。';
