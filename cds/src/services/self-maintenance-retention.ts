@@ -21,6 +21,8 @@ interface RetentionSlot {
   source: { sha: string; branch: string } | null;
   phase: 'allocated' | 'complete' | 'retained' | 'retiring' | 'restoring' | 'discarding';
   existed?: boolean[];
+  /** 依赖没变所以没存；人工恢复时沿用现场依赖，或按该提交的锁文件重装。 */
+  withoutDependencies?: true;
   writer?: ExecAssignment;
   retirementToken?: string;
 }
@@ -155,6 +157,7 @@ function validateSlot(slot: RetentionSlot, base: MaintenanceDirectoryIdentity): 
       || typeof slot.source.branch !== 'string' || slot.source.branch.length > 512)
     || slot.phase !== 'allocated' && slot.phase !== 'discarding' && (!Array.isArray(slot.existed)
       || slot.existed.length !== 5 || slot.existed.some(v => typeof v !== 'boolean'))
+    || slot.withoutDependencies !== undefined && slot.withoutDependencies !== true
     || slot.writer !== undefined && !writerConfirmed(slot.writer)) throw fail();
   if (slot.retirementToken !== undefined && !uuid.test(slot.retirementToken)) throw fail();
 }
@@ -232,11 +235,21 @@ export function reserveRetention(root: MaintenanceDirectoryIdentity, backup: Mai
     producer: boot ? structuredClone(boot) : null, phase: 'allocated' });
   writeManifest(manifest);
 }
-export function completeRetention(root: MaintenanceDirectoryIdentity, ownerId: string, existed: boolean[], writer?: ExecAssignment): void {
+export function completeRetention(root: MaintenanceDirectoryIdentity, ownerId: string, existed: boolean[], writer?: ExecAssignment,
+  withoutDependencies = false): void {
   const manifest = readManifest(root), slot = manifest.slots.find(slot => slot.ownerId === ownerId);
   if (!slot || slot.phase !== 'allocated') throw fail();
   slot.existed = [...existed]; slot.phase = 'complete';
+  if (withoutDependencies) slot.withoutDependencies = true; else delete slot.withoutDependencies;
   if (writerConfirmed(writer)) slot.writer = { ...writer };
+  writeManifest(manifest);
+}
+/** 同票补存依赖前把恢复点退回未完成；中途崩溃与首次保存中途崩溃同样处理，不会把半份依赖当完整副本。 */
+export function reopenRetention(root: MaintenanceDirectoryIdentity, ownerId: string): void {
+  const manifest = readManifest(root), slot = manifest.slots.find(slot => slot.ownerId === ownerId);
+  if (!slot || slot.phase !== 'complete' || slot.producer?.initialization !== undefined
+    && slot.producer.initialization !== initialization) throw fail();
+  slot.phase = 'allocated';
   writeManifest(manifest);
 }
 export function recoverCompleteRetention(root: MaintenanceDirectoryIdentity): void {
