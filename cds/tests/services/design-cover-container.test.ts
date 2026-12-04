@@ -305,7 +305,10 @@ describe('isolated installed design acceptance', () => {
     launched[0].alive = false;
     await pool.launch();
     expect(launched).toHaveLength(2);
+    // Different launch options need their own process. Closing the pool closes all of them.
+    await pool.launch(undefined, ['--fixture']);
+    expect(launched).toHaveLength(3);
     await pool.close();
-    expect(launched[1].alive).toBe(false);
+    expect(launched.map(browser => browser.alive)).toEqual([false, false, false]);
   });
 });
