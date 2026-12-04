@@ -74,6 +74,8 @@ function acceptanceSceneQuery(url: URL) {
     if (query.get('full') === 'delivery') query.delete('full');
   } else if (tab === 'preview' || tab === null) {
     query.set('tab', 'delivery');
+  } else if (tab === 'rationale' || tab === 'spec') {
+    query.set('tab', 'notes');
   } else if (tab === 'delivery' && query.has('part') && !query.has('full')) {
     query.set('full', 'delivery');
   }
