@@ -67,6 +67,8 @@ export function UploadSiteDialog({ item, folders, inTeam, shareLinks, initialFil
   const uploadIdRef = useRef('');
   const xhrRef = useRef<XMLHttpRequest | null>(null);
   const abortRef = useRef<AbortController | null>(null);
+  /** 找回上次检查的请求；用户选了新文件就作废，不能让旧结果盖掉新上传 */
+  const resumeRef = useRef<AbortController | null>(null);
   const uploading = view.kind === 'uploading';
 
   // 严格模式会把挂载副作用跑两遍，所以每次挂载都要回到「开着」
@@ -146,6 +148,7 @@ export function UploadSiteDialog({ item, folders, inTeam, shareLinks, initialFil
   }, [fail, finish, settleReview]);
 
   const choose = useCallback(async (next: File) => {
+    resumeRef.current?.abort();
     setFile(next);
     setPages(null);
     const sizeError = getWebHostingUploadError(next);
@@ -177,15 +180,18 @@ export function UploadSiteDialog({ item, folders, inTeam, shareLinks, initialFil
     if (initialFile) { void choose(initialFile); return; }
     void (async () => {
       let shown = false;
+      const controller = new AbortController();
+      resumeRef.current = controller;
       const pending = await resumePendingSiteOptimization({
         targetSiteId: item?.id,
+        signal: controller.signal,
         onStage: (text) => {
-          if (closedRef.current) return;
+          if (closedRef.current || controller.signal.aborted) return;
           setStage(text);
           if (!shown) { shown = true; startedAtRef.current = Date.now(); setView((current) => current.kind === 'drop' ? { kind: 'uploading' } : current); }
         },
       });
-      if (!pending || closedRef.current) return;
+      if (!pending || closedRef.current || controller.signal.aborted) return;
       if (pending.success) settleReview(pending.data);
       else if (shown) fail(pending.error?.message || '上次的文件没有处理完，请重新选择', false);
     })();
@@ -355,7 +361,7 @@ function DoneView({ site, missing, folders, inTeam, shareLinks, onChange, onShar
   const [more, setMore] = useState(false);
   return (
     <div>
-      <div className="site-thumb w-full" style={{ height: 'min(34dvh, 280px)' }}>
+      <div className="site-thumb w-full" style={{ aspectRatio: '16 / 10' }}>
         <SitePreview site={site} url={site.siteUrl} className="h-full w-full" />
       </div>
       <div className="mt-3"><SiteTitleField site={site} onChange={onChange} /></div>

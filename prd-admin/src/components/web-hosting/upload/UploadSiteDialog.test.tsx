@@ -175,6 +175,18 @@ describe('失败、停止和后台', () => {
     expect(api.confirmSiteOptimization).toHaveBeenCalledWith('opt', 'optimized');
     expect(text()).toContain('可以打开了');
   });
+
+  it('选了新文件后，上次检查的结果不能再盖上来', async () => {
+    let finish!: (value: unknown) => void;
+    api.resumePendingSiteOptimization.mockReturnValue(new Promise((resolve) => { finish = resolve; }));
+    api.uploadSite.mockResolvedValue(ok(site()));
+    await open();
+    await choose('a.html');
+    await act(async () => finish(ok({ outcome: 'saved', site: site({ id: 'old', title: '上次那个' }) })));
+    await flush();
+    expect(props.onSaved).toHaveBeenCalledTimes(1);
+    expect(document.querySelector<HTMLInputElement>('input[aria-label="标题"]')!.value).toBe('hero-fx');
+  });
 });
 
 describe('更多设置改了就存', () => {
