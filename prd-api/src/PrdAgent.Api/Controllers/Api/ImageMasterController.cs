@@ -1552,10 +1552,10 @@ public class ImageMasterController : ControllerBase
                 _logger.LogInformation("[CreateWorkspaceImageGenRun] StylePrompt applied: {StylePrompt}", stylePrompt);
             }
 
-            // 从涌现带来的海报：从头画时，把能写上去的原文和不能出现的话接在后面，只给模型看。
-            // 拿着图继续改时，要说的已经在图里，不再接一遍。
-            var emergencePrompt = isLayering || ws.EmergenceWorkId == null || request?.ImageRefs is { Count: > 0 } || !string.IsNullOrWhiteSpace(request?.InitImageAssetSha256) ? null
-                : await HttpContext.RequestServices.GetRequiredService<PrdAgent.Api.Services.Emergence.EmergenceWorkService>().PosterPromptAsync(ws.EmergenceWorkId, adminId, prompt);
+            // 从涌现带来的海报：把能写上去的原文和不能出现的话接在后面，只给模型看。要不要接，由涌现那边看参考图是不是这块画布画的。
+            var emergencePrompt = isLayering || ws.EmergenceWorkId == null ? null
+                : await HttpContext.RequestServices.GetRequiredService<PrdAgent.Api.Services.Emergence.EmergenceWorkService>().PosterPromptAsync(ws.EmergenceWorkId, adminId, prompt, wid,
+                    (request?.ImageRefs ?? []).SelectMany(x => new[] { x.AssetSha256, x.Url }).Append(request?.InitImageAssetSha256).Where(x => !string.IsNullOrWhiteSpace(x)).ToList());
 
             var targetKey = (request?.TargetKey ?? string.Empty).Trim();
             if (string.IsNullOrWhiteSpace(targetKey)) return BadRequest(ApiResponse<object>.Fail(ErrorCodes.INVALID_FORMAT, "targetKey 不能为空"));

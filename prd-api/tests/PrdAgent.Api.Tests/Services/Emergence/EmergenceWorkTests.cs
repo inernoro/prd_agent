@@ -30,7 +30,7 @@ public class EmergenceWorkTests
         var work = Work(kind);
         var request = EmergenceHandoff.Request(work);
         foreach (var part in new[] { what, work.Title, work.Audience, "要求：手机上十秒看完", "限制：不改现有页面" }) request.ShouldContain(part);
-        foreach (var secret in new[] { work.Unknown!, "客服问题整理", "第 1 段", "131 次" }) request.ShouldNotContain(secret);
+        foreach (var secret in new[] { work.Unknown!, work.Task, "客服问题整理", "第 1 段", "131 次" }) request.ShouldNotContain(secret);
         var sent = EmergenceHandoff.Instruction(work, request);
         sent.ShouldContain($"{noun}不要对这件事下结论");
         EmergenceHandoff.Visible(sent).ShouldBe(request);
@@ -108,8 +108,20 @@ public class EmergenceWorkTests
         EmergenceWorkService.PosterState(false, false, false, null, false).State.ShouldBe("gone");
         EmergenceWorkService.PosterState(true, false, false, ImageGenRunStatus.Failed, false).State.ShouldBe("failed");
         EmergenceWorkService.PlanState(ReviewStatuses.Done, 86, true).ShouldBe(("done", "评审通过，86 分"));
+        EmergenceWorkService.PlanState(ReviewStatuses.Done, 64, false).ShouldBe(("review", "评审没通过，64 分"), "没通过还要改了再送，不能显示成做好了");
         EmergenceWorkService.PlanState(ReviewStatuses.Error, null, null).State.ShouldBe("failed");
         EmergenceWorkService.PlanState(null, null, null).State.ShouldBe("draft");
+    }
+
+    [Fact]
+    public void Poster_facts_are_skipped_only_when_redrawing_its_own_image()
+    {
+        var drawn = new[] { new ImageAsset { Sha256 = "AA", OriginalSha256 = "bb", Url = "https://x/shown.png", OriginalUrl = "https://x/raw.png" } };
+        EmergenceWorkService.ContinuesDrawing(new[] { "aa" }, drawn).ShouldBeTrue();
+        EmergenceWorkService.ContinuesDrawing(new[] { "用户传的", "bb" }, drawn).ShouldBeTrue("拿着画好的图，再配一张参考");
+        EmergenceWorkService.ContinuesDrawing(new[] { null, "", "https://x/raw.png" }, drawn).ShouldBeTrue();
+        EmergenceWorkService.ContinuesDrawing(new[] { "品牌图" }, drawn).ShouldBeFalse("用户自己传的图里没有这些事实");
+        EmergenceWorkService.ContinuesDrawing(new[] { "品牌图", "", null }, Array.Empty<ImageAsset>()).ShouldBeFalse("第一次画就放了一张品牌图");
     }
 
     // ── 试一次 ──

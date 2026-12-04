@@ -1650,11 +1650,9 @@ export const api = {
     },
     nodes: {
       update: (nodeId: string) => `/api/emergence/nodes/${nodeId}`,
-      delete: (nodeId: string) => `/api/emergence/nodes/${nodeId}`,
       works: (nodeId: string) => `/api/emergence/nodes/${nodeId}/works`,
     },
     runs: {
-      detail: (runId: string) => `/api/emergence/runs/${runId}`,
       cancel: (runId: string) => `/api/emergence/runs/${runId}/cancel`,
       stream: (runId: string) => `/api/emergence/runs/${runId}/stream`,
     },

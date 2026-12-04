@@ -19,7 +19,7 @@ public sealed record EmergenceWorkView(
     public string? SubmissionId { get; init; }
     /// <summary>演示还在定大纲时，大纲任务的编号</summary>
     public string? OutlineRunId { get; init; }
-    /// <summary>海报画好的那张</summary>
+    /// <summary>做出来的样子：海报画好的那张，网页、短片和演示托管时的封面。没有就是空</summary>
     public string? ImageUrl { get; init; }
     /// <summary>短片来自哪个网页、哪一版</summary>
     public EmergenceUpstream? Upstream { get; init; }
@@ -132,7 +132,8 @@ public sealed partial class EmergenceWorkService
         null => ("draft", "写好了，还没送评审"),
         ReviewStatuses.Queued => ("review", "已送评审，打开就开始"),
         ReviewStatuses.Running => ("running", "评审中"),
-        ReviewStatuses.Done => ("done", $"评审{(passed == true ? "通过" : "没通过")}{(score is { } n ? $"，{n} 分" : string.Empty)}"),
+        // 没通过的还要用户改了再送，和「等你确认」一样提示
+        ReviewStatuses.Done => (passed == false ? "review" : "done", $"评审{(passed == true ? "通过" : "没通过")}{(score is { } n ? $"，{n} 分" : string.Empty)}"),
         _ => ("failed", "评审没有完成，可以重来"),
     };
 
@@ -144,7 +145,7 @@ public sealed partial class EmergenceWorkService
         var runs = await RunsAsync(Ids(RunKinds));
         var siteIds = runs.Values.SelectMany(x => new[] { SiteOf(x), x.QuickCreation?.Source is { Kind: "site" } source ? source.Id : null }).OfType<string>().Distinct().ToList();
         var sites = siteIds.Count == 0 ? new Dictionary<string, SiteRow>()
-            : (await db.HostedSites.Find(Builders<HostedSite>.Filter.In(x => x.Id, siteIds)).Project(x => new SiteRow(x.Id, x.Title, x.ContentVersion)).ToListAsync(CancellationToken.None)).ToDictionary(x => x.Id);
+            : (await db.HostedSites.Find(Builders<HostedSite>.Filter.In(x => x.Id, siteIds)).Project(x => new SiteRow(x.Id, x.Title, x.ContentVersion) { Cover = x.CoverImageUrl }).ToListAsync(CancellationToken.None)).ToDictionary(x => x.Id);
         var outlines = await OutlinesAsync(Ids(EmergenceWorkKind.Deck));
         var posters = await PostersAsync(works.Where(x => x.Kind == EmergenceWorkKind.Poster && x.WorkspaceId != null).ToList());
         var reviews = await ReviewsAsync(Ids(EmergenceWorkKind.Plan));
@@ -152,6 +153,8 @@ public sealed partial class EmergenceWorkService
         // 还没开始的短片，来自同一条方向做好的那张网页
         var webs = await UpstreamsAsync(works.Where(x => x.Kind == EmergenceWorkKind.Video && !runs.ContainsKey(x.Id)).ToList());
 
+        // 正在重做的也显示原来那张，好过又变回图标
+        string? CoverOf(DesignArtifactRun? run) => run != null && SiteOf(run) is { } made && sites.GetValueOrDefault(made)?.Cover is { Length: > 0 } cover ? cover : null;
         return works.OrderBy(x => x.CreatedAt).Select(work =>
         {
             EmergenceWorkView View((string State, string Label) at, int? progress = null) =>
@@ -175,22 +178,22 @@ public sealed partial class EmergenceWorkService
                         with { WorkspaceId = poster?.Exists == true ? work.WorkspaceId : null, ImageUrl = poster?.ImageUrl };
                 case EmergenceWorkKind.Deck:
                     var outline = outlines.GetValueOrDefault(work.Id);
-                    if (run != null) return View(MadeState(run.Status, run.Progress, false), run.Progress) with { OutlineRunId = outline?.Status == "done" ? outline.Id : null, RunId = run.Id, SiteId = SiteOf(run) is { } deckSite && sites.ContainsKey(deckSite) ? deckSite : null };
+                    if (run != null) return View(MadeState(run.Status, run.Progress, false), run.Progress) with { OutlineRunId = outline?.Status == "done" ? outline.Id : null, RunId = run.Id, SiteId = SiteOf(run) is { } deckSite && sites.ContainsKey(deckSite) ? deckSite : null, ImageUrl = CoverOf(run) };
                     return View(OutlineState(outline?.Status)) with { OutlineRunId = outline?.Id };
                 case EmergenceWorkKind.Video:
                     var from = run == null ? webs.GetValueOrDefault(work.NodeId)
                         : run.QuickCreation?.Source is { Kind: "site" } source ? new EmergenceUpstream(sites.ContainsKey(source.Id) ? EmergenceHandoff.WorkId(work.NodeId, EmergenceWorkKind.Web) : null, source.Id, source.Title, run.QuickCreation.SourceVersionAt) : null;
                     return View(MadeState(run?.Status, run?.Progress ?? 0, run?.QuickCreation?.Trial == true), run?.Progress)
-                        with { RunId = run?.Id, SiteId = run != null && SiteOf(run) is { } filmSite && sites.ContainsKey(filmSite) ? filmSite : null, Upstream = from };
+                        with { RunId = run?.Id, SiteId = run != null && SiteOf(run) is { } filmSite && sites.ContainsKey(filmSite) ? filmSite : null, Upstream = from, ImageUrl = CoverOf(run) };
                 default:
                     var siteId = run == null ? null : SiteOf(run);
                     var web = WebState(run?.Status, run?.Progress ?? 0, siteId != null, siteId != null && sites.ContainsKey(siteId));
-                    return View(web, run?.Progress) with { RunId = run?.Id, SiteId = web.State == "done" ? siteId : null };
+                    return View(web, run?.Progress) with { RunId = run?.Id, SiteId = web.State == "done" ? siteId : null, ImageUrl = CoverOf(run) };
             }
         }).ToList();
     }
 
-    private sealed record SiteRow(string Id, string Title, DateTime ContentVersion);
+    private sealed record SiteRow(string Id, string Title, DateTime ContentVersion) { public string? Cover { get; init; } }
     private sealed record OutlineRow(string Id, string? WorkId, string Status, DateTime CreatedAt);
     private sealed record PosterRow(bool Exists, bool Drawing, string? ImageUrl, ImageGenRunStatus? Last, bool EverMade);
     private sealed record ReviewRow(string Id, string? WorkId, string Status, string? ResultId, bool? Passed) { public int? Score { get; init; } }
@@ -225,15 +228,31 @@ public sealed partial class EmergenceWorkService
         var drawn = (await db.ImageGenRunItems.Find(Builders<ImageGenRunItem>.Filter.In(x => x.RunId, runIds) & Builders<ImageGenRunItem>.Filter.Eq(x => x.Status, ImageGenRunItemStatus.Done))
             .Project(x => x.Url).ToListAsync(CancellationToken.None)).OfType<string>().ToHashSet();
         // 用户传上去的参考图也在这里，只认这几次画出来的
-        var images = (await db.ImageAssets.Find(Builders<ImageAsset>.Filter.In(x => x.WorkspaceId, boards)).SortByDescending(x => x.CreatedAt)
-            .Project(x => new { x.WorkspaceId, x.Url, x.OriginalUrl }).ToListAsync(CancellationToken.None))
-            .Where(x => drawn.Contains(x.Url) || x.OriginalUrl != null && drawn.Contains(x.OriginalUrl)).ToLookup(x => x.WorkspaceId!, x => x.Url);
+        var images = (await db.ImageAssets.Find(Builders<ImageAsset>.Filter.In(x => x.WorkspaceId, boards)).SortByDescending(x => x.CreatedAt).ToListAsync(CancellationToken.None))
+            .Where(x => Drawn(x, drawn)).ToLookup(x => x.WorkspaceId!, x => x.Url);
         return boards.ToDictionary(x => x, board =>
         {
             var mine = runs.Where(x => x.WorkspaceId == board).OrderByDescending(x => x.CreatedAt).ToList();
             return new PosterRow(alive.Contains(board), mine.Any(x => x.Status is ImageGenRunStatus.Queued or ImageGenRunStatus.ScopedQueued or ImageGenRunStatus.Running),
                 images[board].FirstOrDefault(), mine.FirstOrDefault()?.Status, mine.Any(x => x.Status == ImageGenRunStatus.Completed));
         });
+    }
+
+    private static bool Drawn(ImageAsset asset, IReadOnlySet<string> urls) => urls.Contains(asset.Url) || asset.OriginalUrl != null && urls.Contains(asset.OriginalUrl);
+
+    /// <summary>给的参考图里，有没有这块画布之前画出来的。有就是拿着图继续改；用户自己传的品牌图、风格图不算</summary>
+    public static bool ContinuesDrawing(IEnumerable<string?> references, IEnumerable<ImageAsset> drawn)
+    {
+        var known = drawn.SelectMany(x => new[] { x.Sha256, x.DisplaySha256, x.OriginalSha256, x.Url, x.OriginalUrl }).Where(x => !string.IsNullOrWhiteSpace(x)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return references.Any(x => !string.IsNullOrWhiteSpace(x) && known.Contains(x.Trim()));
+    }
+
+    private async Task<List<ImageAsset>> DrawnAsync(string boardId, string ownerId)
+    {
+        var runIds = await db.ImageGenRuns.Find(x => x.OwnerAdminId == ownerId && x.WorkspaceId == boardId).Project(x => x.Id).ToListAsync(CancellationToken.None);
+        var urls = (await db.ImageGenRunItems.Find(Builders<ImageGenRunItem>.Filter.In(x => x.RunId, runIds) & Builders<ImageGenRunItem>.Filter.Eq(x => x.Status, ImageGenRunItemStatus.Done))
+            .Project(x => x.Url).ToListAsync(CancellationToken.None)).OfType<string>().ToHashSet();
+        return urls.Count == 0 ? new() : (await db.ImageAssets.Find(x => x.WorkspaceId == boardId).ToListAsync(CancellationToken.None)).Where(x => Drawn(x, urls)).ToList();
     }
 
     private async Task<Dictionary<string, ReviewRow>> ReviewsAsync(IReadOnlyCollection<string> workIds)

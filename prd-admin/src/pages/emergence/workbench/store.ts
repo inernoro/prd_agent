@@ -83,7 +83,7 @@ type Workbench = {
   markTrial: (workId: string, rowId: string, held: boolean | null) => Promise<void>;
   settleTrial: (workId: string) => Promise<boolean>;
   make: (nodeId: string, kind: EmergenceWorkKind) => Promise<EmergenceWork | undefined>;
-  remove: (treeId: string) => Promise<void>;
+  remove: (treeId: string) => Promise<boolean>;
 };
 
 export const useWorkbench = create<Workbench>((set, get) => {
@@ -179,7 +179,7 @@ export const useWorkbench = create<Workbench>((set, get) => {
     patch: (change) => set(change),
     refresh,
     loadHistory: async () => {
-      const result = await listEmergenceTrees(1, 60);
+      const result = await listEmergenceTrees(1, 6);
       if (result.success) set({ history: result.data.items }); else set((s) => ({ history: s.history ?? [] }));
     },
     open: async (treeId, at) => {
@@ -352,9 +352,10 @@ export const useWorkbench = create<Workbench>((set, get) => {
     },
     remove: async (treeId) => {
       const result = await deleteEmergenceTree(treeId);
-      if (!result.success) return fail(result.error?.message);
+      if (!result.success) { fail(result.error?.message); return false; }
       set((s) => ({ history: s.history?.filter((h) => h.id !== treeId) }));
       if (get().session.id === treeId) get().startNew();
+      return true;
     },
   };
 });

@@ -48,9 +48,6 @@ public class EmergenceTree
     /// <summary>正在跑的那次生成。一棵树同时只跑一次</summary>
     public string? ActiveRunId { get; set; }
 
-    /// <summary>从哪一次接着聊、另开出来的</summary>
-    public string? ForkedFromId { get; set; }
-
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
 }

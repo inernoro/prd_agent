@@ -133,10 +133,14 @@ public sealed partial class EmergenceWorkService(
         await db.EmergenceWorks.UpdateOneAsync(x => x.Id == work.Id, Builders<EmergenceWork>.Update.Set(x => x.WorkspaceId, id), cancellationToken: CancellationToken.None);
     }
 
-    /// <summary>画海报时真正交给模型的话：用户写的，加上能写上去的原文，加上哪些话不能出现</summary>
-    public async Task<string?> PosterPromptAsync(string workId, string userId, string prompt)
+    /// <summary>
+    /// 画海报时真正交给模型的话：用户写的，加上能写上去的原文，加上哪些话不能出现。
+    /// 拿着这块画布之前画的图继续改时，要说的已经在图里，不再接一遍，返回空。
+    /// </summary>
+    public async Task<string?> PosterPromptAsync(string workId, string userId, string prompt, string boardId, IReadOnlyCollection<string?> references)
     {
         if (await db.EmergenceWorks.Find(x => x.Id == workId && x.OwnerId == userId && x.Kind == EmergenceWorkKind.Poster).FirstOrDefaultAsync(CancellationToken.None) is not { } work) return null;
+        if (references.Count > 0 && ContinuesDrawing(references, await DrawnAsync(boardId, userId))) return null;
         var tree = await db.EmergenceTrees.Find(x => x.Id == work.TreeId && x.OwnerId == userId).FirstOrDefaultAsync(CancellationToken.None);
         var refs = tree == null ? new List<EmergenceRef>() : (await ReadableAsync(tree, userId, work.Refs)).Where(x => x.Quote.Length > 0).ToList();
         return prompt + EmergenceHandoff.PosterFacts(refs) + EmergenceHandoff.Guard(work);

@@ -34,7 +34,8 @@ public static class EmergenceHandoff
             EmergenceWorkKind.Video => new List<string>
             {
                 $"做一支短片，{(audience.Length > 0 ? $"讲给{audience}" : "讲清这件事")}：先说他们卡在哪，再讲「{work.Title.Trim()}」怎么帮到他们。",
-                $"做什么：{work.Task.Trim()}", "数字和说法只用带入的原文。",
+                // 「做什么」常常是一张网页、一张卡片，写进来会拍成「怎么做一张网页」
+                $"思路：{work.Description.Trim()}", "数字和说法只用带入的原文。",
             },
             EmergenceWorkKind.Deck => new List<string>
             {

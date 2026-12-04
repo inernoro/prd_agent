@@ -1,10 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { ArrowLeft, ArrowRight, ArrowUp, BookOpen, Check, ChevronRight, Download, History, Orbit, Paperclip, Plus, Sparkles, Square, Trash2, X } from 'lucide-react';
+import { ArrowLeft, ArrowRight, ArrowUp, BookOpen, Check, ChevronRight, Download, History, Orbit, Paperclip, Plus, Sparkles, Square, X } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
 import { Button } from '@/components/design/Button';
 import { StreamingText } from '@/components/streaming/StreamingText';
-import { ResponsiveDialog } from '@/components/ui/ResponsiveDialog';
 import { MapSectionLoader, MapSpinner } from '@/components/ui/VideoLoader';
 import { useIsMobile } from '@/hooks/useBreakpoint';
 import { useHistoryBackedView } from '@/hooks/useHistoryBackedView';
@@ -12,6 +11,7 @@ import { systemDialog } from '@/lib/systemDialog';
 import type { EmergenceTreeSummary } from '@/services/contracts/emergence';
 import { DirectionMap, ProbeMark } from './DirectionMap';
 import { DirectionPanel } from './DirectionPanel';
+import { HistoryDialog, HistoryGrid } from './HistoryDialog';
 import { GatherStage, type GatherPhase } from './GatherStage';
 import { LensRail } from './LensRail';
 import { OriginPanel } from './OriginPanel';
@@ -21,7 +21,7 @@ import { CitedText, ExportDialog, QuoteRef, RunClock, SourceReader, tone, toneOf
 import { WORK_REGISTRY } from '@/components/emergence/works';
 import { TrialSheet } from './TrialSheet';
 import { Sky } from './FlatArt';
-import { Core, DirectionFace, HistoryCover, Orbits, Planet, planetOf } from './Stars';
+import { Core, DirectionFace, Orbits, Planet, planetOf } from './Stars';
 import { growingRun, probingRun, runningOf, useSession, useWorkbench } from './store';
 import './workbench.css';
 
@@ -131,13 +131,6 @@ function ResultCard() {
   </article>;
 }
 
-const dayLabel = (at: string) => new Intl.DateTimeFormat('zh-CN', { month: 'numeric', day: 'numeric' }).format(new Date(at));
-function HistoryGrid({ items, onOpen, onRemove }: { items: EmergenceTreeSummary[]; onOpen: (id: string) => void; onRemove?: (item: EmergenceTreeSummary) => void }) {
-  return <div className="emw-history">{items.map(s => <div key={s.id}><button type="button" data-testid="history-item" data-session={s.id} onClick={() => onOpen(s.id)}>
-    <HistoryCover item={s} /><strong>{s.title}</strong><small>{dayLabel(s.updatedAt)}{s.directions > 0 ? ` · ${s.directions} 个方向` : ' · 还在聊'}</small></button>
-    {onRemove && <Button variant="ghost" size="sm" aria-label={`删除 ${s.title}`} title="删除" onClick={() => onRemove(s)}><Trash2 size={14} /></Button>}</div>)}</div>;
-}
-
 /* ── 手机：画布收成一条有层级的列表，层级和画布一致 ── */
 function DirectionList({ session }: { session: Session }) {
   const selected = useWorkbench(s => s.selected), waiting = useWorkbench(s => s.busy);
@@ -233,7 +226,7 @@ export function EmergenceWorkbench() {
   const pickHistory = (id: string) => { setAllHistory(false); void open(id); };
   const drop = async (item: EmergenceTreeSummary) => {
     const sure = await systemDialog.confirm({ title: `删除「${item.title}」？`, message: '材料清单、讨论和方向都会删掉，不能恢复。已经存进知识库的条目和做好的网页会留着。', confirmText: '删除', cancelText: '留着', tone: 'danger' });
-    if (sure) await remove(item.id);
+    return sure ? remove(item.id) : false;
   };
   const growing = growingRun(session), probing = probingRun(session);
 
@@ -250,7 +243,7 @@ export function EmergenceWorkbench() {
           {inMap && session.canEdit && <Button variant="ghost" size="sm" data-testid="back-to-talk" onClick={() => patch({ view: 'discussion', selected: undefined })}><ArrowLeft size={15} />讨论</Button>}
           {inMap && !isMobile && <Button variant="ghost" size="sm" data-testid="export" onClick={() => setExporting(true)}><Download size={15} />导出</Button>}
           {studio && <Button variant="ghost" size="sm" data-testid="new-session" data-tour-id="emergence-create-tree" onClick={() => { startNew(); void loadHistory(); }}><Plus size={15} />新的涌现</Button>}
-          <Button variant="ghost" size="sm" data-testid="all-history" onClick={() => { setAllHistory(true); void loadHistory(); }}><History size={16} />历史</Button>
+          <Button variant="ghost" size="sm" data-testid="all-history" onClick={() => setAllHistory(true)}><History size={16} />历史</Button>
         </span>
       </header>
 
@@ -292,7 +285,7 @@ export function EmergenceWorkbench() {
 
       {session.canEdit && <TrialSheet />}
       {exporting && <ExportDialog onClose={() => setExporting(false)} />}
-      {allHistory && <ResponsiveDialog open title="历史涌现" onOpenChange={setAllHistory} maxWidth={860} mobileHeight="full" content={past.length ? <HistoryGrid items={past} onOpen={pickHistory} onRemove={item => void drop(item)} /> : <p>做过的涌现会出现在这里。</p>} />}
+      {allHistory && <HistoryDialog current={session.id} onOpen={pickHistory} onRemove={drop} onClose={() => setAllHistory(false)} />}
     </main>
   );
 }

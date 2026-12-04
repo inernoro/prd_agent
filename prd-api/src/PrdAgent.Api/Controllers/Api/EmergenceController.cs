@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using System.Text.Json;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -99,19 +100,22 @@ public class EmergenceController : ControllerBase
 
     /// <summary>最近的涌现：封面要用的都在这里，不用逐棵再查</summary>
     [HttpGet("trees")]
-    public async Task<IActionResult> ListTrees([FromQuery] int page = 1, [FromQuery] int pageSize = 20)
+    public async Task<IActionResult> ListTrees([FromQuery] int page = 1, [FromQuery] int pageSize = 20, [FromQuery] string? q = null)
     {
         var userId = GetUserId();
         pageSize = Math.Clamp(pageSize, 1, 100);
         page = Math.Max(1, page);
         // 只开了头、什么都没留下的不算一次涌现
         var filter = Builders<EmergenceTree>.Filter.Eq(x => x.OwnerId, userId) & Builders<EmergenceTree>.Filter.Ne(x => x.Title, string.Empty);
+        if (!string.IsNullOrWhiteSpace(q)) filter &= Builders<EmergenceTree>.Filter.In(x => x.Id, await FindTreesAsync(userId, q.Trim()));
         var total = await _db.EmergenceTrees.CountDocumentsAsync(filter);
         var trees = await _db.EmergenceTrees.Find(filter).SortByDescending(x => x.UpdatedAt).Skip((page - 1) * pageSize).Limit(pageSize)
             .Project<EmergenceTree>(Builders<EmergenceTree>.Projection.Exclude(x => x.SeedContent)).ToListAsync(None);
         var ids = trees.Select(x => x.Id).ToList();
         var nodes = (await _db.EmergenceNodes.Find(Builders<EmergenceNode>.Filter.In(x => x.TreeId, ids)).SortBy(x => x.CreatedAt).ToListAsync(None)).ToLookup(x => x.TreeId);
-        var works = (await _db.EmergenceWorks.Find(Builders<EmergenceWork>.Filter.In(x => x.TreeId, ids)).ToListAsync(None)).ToLookup(x => x.TreeId);
+        // 封面写的是做出来的作品，只带过去、没开始做的不算
+        var works = (await _works.ViewAsync(await _db.EmergenceWorks.Find(Builders<EmergenceWork>.Filter.In(x => x.TreeId, ids)).ToListAsync(None)))
+            .Where(x => x.State == "done" || x.Kind == EmergenceWorkKind.Plan && x.SubmissionId != null && x.State == "review").ToLookup(x => x.TreeId);
         // 封面用一句原文。权限收回以后，这里也不能再显示
         var covers = trees.ToDictionary(x => x.Id, x => nodes[x.Id].ToList() is var own && EmergenceTreeRules.Origin(own)?.Refs.FirstOrDefault() is { } first
             ? first : EmergenceTreeRules.Roots(nodes[x.Id].ToList()).SelectMany(d => d.Refs).FirstOrDefault());
@@ -135,10 +139,25 @@ public class EmergenceController : ControllerBase
                         ?? EmergenceSources.Split(seeds.GetValueOrDefault(tree.Id)).FirstOrDefault()
                         ?? (placed[tree.Id].Any() ? $"放好了 {placed[tree.Id].Count()} 份材料，还没有提问" : string.Empty), 60),
                     works = works[tree.Id].Select(x => x.Kind).Distinct(),
+                    imageUrl = works[tree.Id].LastOrDefault(x => x.ImageUrl != null)?.ImageUrl,
                 };
             }),
             total, page, pageSize,
         }));
+    }
+
+    /// <summary>记得哪个词就搜哪个词：这次的名字、方向和目标、问过的话</summary>
+    private async Task<List<string>> FindTreesAsync(string userId, string q)
+    {
+        var word = new MongoDB.Bson.BsonRegularExpression(Regex.Escape(EmergencePrompts.Clip(q, 60).TrimEnd('…')), "i");
+        var mine = await _db.EmergenceTrees.Find(x => x.OwnerId == userId).Project(x => new { x.Id, x.Title }).ToListAsync(None);
+        var ids = mine.Select(x => x.Id).ToList();
+        var nodes = Builders<EmergenceNode>.Filter;
+        var messages = Builders<EmergenceMessage>.Filter;
+        var found = mine.Where(x => x.Title.Contains(q, StringComparison.OrdinalIgnoreCase)).Select(x => x.Id)
+            .Concat(await _db.EmergenceNodes.Find(nodes.In(x => x.TreeId, ids) & (nodes.Regex(x => x.Title, word) | nodes.Regex(x => x.Description, word))).Project(x => x.TreeId).ToListAsync(None))
+            .Concat(await _db.EmergenceMessages.Find(messages.In(x => x.TreeId, ids) & messages.Eq(x => x.Role, EmergenceMessageRole.User) & messages.Regex(x => x.Text, word)).Project(x => x.TreeId).ToListAsync(None));
+        return found.Distinct().ToList();
     }
 
     /// <summary>
@@ -620,7 +639,7 @@ public class EmergenceController : ControllerBase
         var fork = new EmergenceTree
         {
             Title = from.Title, OwnerId = from.OwnerId, SeedSourceType = EmergenceSeedSourceType.Workbench,
-            InjectSystemCapabilities = from.InjectSystemCapabilities, ForkedFromId = from.Id,
+            InjectSystemCapabilities = from.InjectSystemCapabilities,
         };
         var materials = await _db.EmergenceMaterials.Find(x => x.TreeId == from.Id).ToListAsync(None);
         if (from.SeedContent.Length > 0)

@@ -21,8 +21,8 @@ const e = encodeURIComponent;
 export const createEmergenceTreeReal: CreateEmergenceTreeContract = (input) =>
   apiRequest(api.emergence.trees.create(), { method: 'POST', body: input });
 
-export const listEmergenceTreesReal = (page = 1, pageSize = 20) =>
-  apiRequest<{ items: EmergenceTreeSummary[]; total: number }>(`${api.emergence.trees.list()}?page=${page}&pageSize=${pageSize}`);
+export const listEmergenceTreesReal = (page = 1, pageSize = 20, q = '') =>
+  apiRequest<{ items: EmergenceTreeSummary[]; total: number }>(`${api.emergence.trees.list()}?page=${page}&pageSize=${pageSize}${q ? `&q=${e(q)}` : ''}`);
 
 export const getEmergenceTreeReal = (treeId: string) =>
   apiRequest<EmergenceDetail>(api.emergence.trees.detail(e(treeId)));
@@ -52,9 +52,6 @@ export const readEmergenceMaterialReal = (treeId: string, materialId: string) =>
 export const updateEmergenceNodeReal = (nodeId: string, body: UpdateEmergenceNodeInput) =>
   apiRequest<{ updated: boolean }>(api.emergence.nodes.update(e(nodeId)), { method: 'PUT', body });
 
-export const deleteEmergenceNodeReal = (nodeId: string) =>
-  apiRequest<{ deletedCount: number }>(api.emergence.nodes.delete(e(nodeId)), { method: 'DELETE' });
-
 // ── 生成 ──
 
 /** 同一次点击（含断网后的重试）用同一个 clientRequestId，不会跑两次 */
@@ -62,9 +59,6 @@ export const startEmergenceRunReal = (treeId: string, input: StartEmergenceRunIn
   apiRequest<{ run: EmergenceRun | null; treeId: string; probeId?: string }>(api.emergence.trees.runs(e(treeId)), {
     method: 'POST', body: { ...input, clientRequestId }, headers: { 'Idempotency-Key': clientRequestId },
   });
-
-export const getEmergenceRunReal = (runId: string) =>
-  apiRequest<{ run: EmergenceRun }>(api.emergence.runs.detail(e(runId)));
 
 export const cancelEmergenceRunReal = (runId: string) =>
   apiRequest<{ cancelled: boolean }>(api.emergence.runs.cancel(e(runId)), { method: 'POST', body: {} });

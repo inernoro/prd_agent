@@ -229,7 +229,10 @@ export type EmergenceTreeSummary = {
   directions: number;
   /** 封面上的那句原文 */
   quote: string;
+  /** 做出来的几种，只带过去没开始做的不算 */
   works: EmergenceWorkKind[];
+  /** 最近做好的那件的样子 */
+  imageUrl?: string | null;
   updatedAt: string;
 };
 

@@ -77,12 +77,12 @@ export function SourceReader() {
   );
 }
 
-/** 作品缩略图：海报是画好的那张，条目和方案画成一页纸，试一次是几行勾，其余做好以后画成一张页面，还没有成品时只放图标 */
+/** 作品缩略图：有画面的用它自己的画面，条目和方案画成一页纸，试一次是几行勾，其余做好以后画成一张页面，还没有成品时只放图标 */
 export function WorkThumb({ work, description }: { work: EmergenceWork; description?: string }) {
-  const Icon = WORK_REGISTRY[work.kind].icon;
+  const Icon = WORK_REGISTRY[work.kind].icon, [broken, setBroken] = useState(false);
   return <span className="emw-thumb" data-kind={work.kind} aria-hidden="true">
     {work.kind === 'trial' ? <span className="emw-paper emw-paper-trial">{(work.rows ?? []).map((r) => <i key={r.id} data-held={r.held ?? undefined}>{r.ask}</i>)}</span>
-      : work.imageUrl ? <img src={work.imageUrl} alt="" loading="lazy" />
+      : work.imageUrl && !broken ? <img src={work.imageUrl} alt="" loading="lazy" onError={() => setBroken(true)} />
         : work.state === 'done' && ['video', 'deck'].includes(work.kind) ? <span className="emw-thumb-made"><Icon size={20} />{work.title}</span>
           : work.state === 'done' || work.kind === 'plan' ? <span className="emw-paper"><b>{work.title}</b>{description}</span> : <span className="emw-thumb-wait"><Icon size={20} /></span>}
   </span>;
