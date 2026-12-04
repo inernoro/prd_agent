@@ -299,6 +299,8 @@ describe('V28 记录中的反馈和资料取证', () => {
     ['旧反馈详情', 'tab=delivery&part=feedback&fb=FDB-demo', 'tab=log&log=delivery&part=feedback&fb=FDB-demo', 'desktop'],
     ['旧资料详情', 'tab=delivery&file=file-demo', 'tab=log&log=delivery&file=file-demo', 'desktop'],
     ['旧反馈锚点', 'tab=delivery#dw-feedback-FDB-demo', 'tab=log&log=delivery#dw-feedback-FDB-demo', 'desktop'],
+    ['设计思路旧入口', 'tab=rationale', 'tab=notes', 'desktop'],
+    ['设计规范旧入口', 'tab=spec', 'tab=rationale', 'desktop'],
   ] as const)('%s的两个入口到达同提交构建校验', async (_name, route, binding, viewport) => {
     const { build, openBuild, take } = captureScene(route, binding, viewport);
     await expect(take()).rejects.toMatchObject({ status: 409, code: 'design_capture_preview_build_unavailable' });
@@ -320,6 +322,7 @@ describe('V28 记录中的反馈和资料取证', () => {
     ['反馈锚点', 'tab=delivery#dw-feedback-FDB-demo', 'tab=log&log=delivery#dw-feedback-FDB-other'],
     ['弹板', 'tab=delivery&full=delivery', 'tab=log&log=delivery&panel=unfreeze'],
     ['全文面板', 'tab=delivery&full=delivery', 'tab=log&log=delivery&full=need'],
+    ['设计思路与需求', 'tab=rationale', 'tab=need'],
   ])('%s的绑定不匹配时拒绝取证', async (_name, route, binding, bindingProject) => {
     const { openBuild, take } = captureScene(route, binding, 'desktop', bindingProject);
     await expect(take()).rejects.toMatchObject({ status: 422, code: 'design_capture_binding_mismatch' });
