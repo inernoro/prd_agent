@@ -321,7 +321,7 @@ export interface TailTranslation {
     description: string;
     note: string;
     steps: Array<{ title: string; desc: string }>;
-    surfaces: Array<{ name: string; desc: string; state: string; href?: string; hrefLabel?: string }>;
+    surfaces: Array<{ name: string; desc: string; state: string }>;
   };
   closing: {
     eyebrow: string;
@@ -971,7 +971,7 @@ const zh: TranslationShape = {
       eyebrow: '从这里开始',
       title: '登录，挑一个，说一句话',
       description: '没有安装、没有配置向导、不用先建项目。三步之内你会拿到第一个产物。',
-      note: '桌面端与移动端和网页版是同一套账号、同一份数据，换个地方接着干。',
+      note: '移动端和网页版是同一套账号、同一份数据，换个地方接着干。',
       steps: [
         { title: '登录', desc: '一个账号进整个台面，权限跟着角色走' },
         { title: '挑一个 Agent', desc: '不知道挑哪个就搜你要干的事' },
@@ -979,7 +979,6 @@ const zh: TranslationShape = {
       ],
       surfaces: [
         { name: '网页', desc: '打开就用，主力形态', state: '可用' },
-        { name: '桌面端', desc: 'Tauri 打包，本地文件直连', state: '可用', href: 'https://github.com/inernoro/prd_agent/releases', hrefLabel: '去下载' },
         { name: '移动端', desc: '看进度、审阅、回一句', state: '可用' },
       ],
     },
@@ -1616,7 +1615,7 @@ const en: TranslationShape = {
       eyebrow: 'Start here',
       title: 'Log in, pick one, say a sentence',
       description: 'No install, no setup wizard, no project to create first. You will have your first artifact within three steps.',
-      note: 'Desktop and mobile share the same account and the same data as the web — pick up where you left off.',
+      note: 'Mobile shares the same account and the same data as the web — pick up where you left off.',
       steps: [
         { title: 'Log in', desc: 'One account for the whole desk; permissions follow your role' },
         { title: 'Pick an agent', desc: 'Not sure which? Search for the thing you need done' },
@@ -1624,7 +1623,6 @@ const en: TranslationShape = {
       ],
       surfaces: [
         { name: 'Web', desc: 'Open and go — the primary surface', state: 'Available' },
-        { name: 'Desktop', desc: 'Packaged with Tauri, direct access to local files', state: 'Available', href: 'https://github.com/inernoro/prd_agent/releases', hrefLabel: 'Download' },
         { name: 'Mobile', desc: 'Check progress, review, reply in a line', state: 'Available' },
       ],
     },

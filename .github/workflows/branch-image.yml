@@ -10,7 +10,7 @@ name: Branch Image
 # 决策）：只改了 prd-api/ 就只构建 api 镜像，只改了 prd-admin/ 就只构建 admin，仅改 cds/ 或
 # docs 则两者都不构建。某个 commit 缺某组件镜像时，CDS 侧 runService 会**逐组件回退到固定
 # 主分支镜像**（`:branch-main`，由 main 分支构建经 `type=ref,event=branch,prefix=branch-`
-# 维护），保证预览总能起来、不硬失败。tag push 不会命中（用 branches 过滤；tag 走 desktop-release.yml）。
+# 维护），保证预览总能起来、不硬失败。tag push 不会命中（用 branches 过滤）。
 #
 # 例外（2026-06-23 修复 main 部署 404）：**默认分支 main 无论改了什么都构建两镜像**，不走
 # path-filter 跳过。原因有二：① `:branch-main` 是所有 feature 分支缺组件时的**回退镜像源**，

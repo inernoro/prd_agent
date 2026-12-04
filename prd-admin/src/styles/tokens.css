@@ -271,7 +271,7 @@
   --ask-dock-shadow: 0 20px 48px -14px rgba(10, 10, 14, 0.60), inset 0 1px 0 rgba(255, 255, 255, 0.10);
   --ask-dock-hint-shadow: 0 8px 24px -8px rgba(10, 10, 14, 0.50);
 
-  /* Glass 组件变量（与 prd-desktop 对齐） */
+  /* Glass 组件变量 */
   --glass-bg: rgba(15, 23, 42, 0.55);
   --glass-bg-strong: rgba(15, 23, 42, 0.72);
   --glass-ring: rgba(255, 255, 255, 0.10);

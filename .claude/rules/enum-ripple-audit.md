@@ -5,7 +5,6 @@ paths:
   - "prd-admin/src/types/**/*.ts"
   - "prd-admin/src/lib/**/*.ts"
   - "prd-admin/src/pages/**/*.tsx"
-  - "prd-desktop/src/types/**/*.ts"
 ---
 
 # 枚举/常量扩展涟漪审计

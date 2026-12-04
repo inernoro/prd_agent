@@ -52,7 +52,6 @@
 | 性能优化 | perf, performance, optimize | 性能优化 |
 | UI/UX | ui, style, layout, design, 样式 | UI/UX |
 | 移动端 | mobile, responsive, 移动端 | 移动端 |
-| 桌面端 | desktop, tauri, 桌面 | 桌面端 |
 | DevOps/测试 | test, ci, deploy, build, script | DevOps/测试 |
 | 文档 | docs, readme, 文档 | 文档 |
 | 安全/权限 | auth, permission, security, rbac | 安全/权限 |

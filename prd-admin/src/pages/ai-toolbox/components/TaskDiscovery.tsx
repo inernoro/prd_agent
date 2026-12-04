@@ -1,6 +1,5 @@
-import { useMemo, useState } from 'react';
+import { useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { DesktopDownloadDialog } from '@/components/ui/DesktopDownloadDialog';
 import { useToolboxStore } from '@/stores/toolboxStore';
 import type { ToolboxItem } from '@/services';
 import '@/components/workspace/workspace.css';
@@ -18,17 +17,12 @@ export function TaskDiscovery({
   recentOnly?: boolean;
 }) {
   const navigate = useNavigate();
-  const [downloadOpen, setDownloadOpen] = useState(false);
   const track = useToolboxStore((s) => s.trackRecentlyUsed);
   const activeTag = useToolboxStore((s) => s.activeTagFilter);
   const setTag = useToolboxStore((s) => s.setActiveTagFilter);
   const recent = useToolboxStore((s) => s.recentlyUsedIds);
   const select = useToolboxStore((s) => s.selectItem);
   function openRecent(item: ToolboxItem) {
-    if (item.agentKey === 'prd-agent') {
-      setDownloadOpen(true);
-      return;
-    }
     track(item.id);
     if (item.routePath) {
       if (item.agentKey === 'cds-agent') window.location.assign(item.routePath);
@@ -111,10 +105,6 @@ export function TaskDiscovery({
           </div>
         )}
       </section>
-      <DesktopDownloadDialog
-        open={downloadOpen}
-        onOpenChange={setDownloadOpen}
-      />
     </>
   );
 }

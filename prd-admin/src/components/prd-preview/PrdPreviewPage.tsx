@@ -1,6 +1,6 @@
 /**
  * PRD 预览页（Web 版）
- * 从 prd-desktop 移植，invoke() 替换为 apiRequest()，去除 Tauri 依赖。
+ * PRD 预览页。
  * 保留完整功能：三栏布局、目录导航、评论、引用高亮、划词提问。
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';

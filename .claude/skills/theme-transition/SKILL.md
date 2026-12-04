@@ -99,7 +99,7 @@ function toggleTheme(event) {
 }
 ```
 
-#### React（prd-admin / prd-desktop）
+#### React（prd-admin）
 
 ```tsx
 import { useCallback, useRef } from 'react';
@@ -185,7 +185,6 @@ if (document.startViewTransition) {
 |--------|---------|-----------|---------|
 | **CDS** (Vanilla) | `cds/web/style.css` | `cds/web/app.js` | 已实现 (参考实现) |
 | **prd-admin** (React) | `src/styles/globals.css` | 新建 `useThemeTransition` hook | 与 Zustand theme store 集成 |
-| **prd-desktop** (Tauri+React) | `src/styles/globals.css` | 同 React 方案 | WebView 原生支持 |
 | **prd-video** (Remotion) | 不适用 | 不适用 | 视频无主题切换需求 |
 
 ## 反模式
