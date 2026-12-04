@@ -319,7 +319,8 @@ export class SelfMaintenanceRuntime {
     const recovery = !capture;
     const owner = this.qualify(ticket, recovery);
     if (action === 'snapshot' && checkpoint.snapshotStarted
-      || action === 'dependencies' && (!checkpoint.existed || checkpoint.dependenciesStarted || checkpoint.artifactsRestored) || action === 'restore' && !checkpoint.existed
+      || action === 'dependencies' && (!checkpoint.existed || checkpoint.dependenciesStarted || checkpoint.artifactsRestored)
+      || action === 'restore' && !checkpoint.existed
       || action === 'program' && checkpoint.recoveryProgram) {
       throw new Error('CDS 恢复点尚未完整保存，已停止重复文件操作。');
     }
