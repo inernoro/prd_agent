@@ -89,6 +89,13 @@ describe('稿件页头：现在谁在做', () => {
     expect(html).toMatch(/data-ship="live" data-unknown="true"/);
   });
 
+  it('面板是带名字的弹出框，盖住后面的画布时，取证不当成文字被遮挡', () => {
+    const panel = draw(view({ state: 'waiting', mine: true, control: control(owner, false) })).match(/<section[^>]*class="dw-ctl-panel"[^>]*>/)![0];
+    expect(panel).toContain('role="dialog"');
+    expect(panel).toContain('aria-label="现在谁在做"');
+    expect(panel).not.toContain('aria-modal');
+  });
+
   it('设计库卡片写短词，没人拿着就照旧写日期', () => {
     expect(controlShort(undefined)).toBeUndefined();
     expect(controlShort(view({}))).toBeUndefined();

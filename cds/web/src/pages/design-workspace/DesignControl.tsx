@@ -138,7 +138,7 @@ export function DesignControlBar({ entry, actorId, canWrite, steward, busy, comm
       onClick={() => void send('control.accept')}>收到，开始做</button>}
     {mine && canWrite && accepted && <button type="button" className="ep-button dw-ctl-go" data-action="control-pass" disabled={busy}
       onClick={() => { onOpen(true); requestAnimationFrame(() => setForm('give')); }}>做完了，交出去</button>}
-    {open && <section className="dw-ctl-panel" data-design-panel="control" aria-label="现在谁在做">
+    {open && <section className="dw-ctl-panel" data-design-panel="control" role="dialog" aria-label="现在谁在做">
       <header><h3>现在谁在做</h3><span className="dw-ctl-state">{stateNames[state]}</span></header>
       <p className="dw-ctl-you" data-you={mine || late && canReclaim || undefined}>{you}</p>
       {control ? <dl>
