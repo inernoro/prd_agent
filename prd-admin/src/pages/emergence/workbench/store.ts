@@ -4,7 +4,7 @@
  */
 import { create } from 'zustand';
 import {
-  addEmergenceLenses, addEmergenceMaterials, addEmergenceUpload, cancelEmergenceRun, createEmergenceTree, deleteEmergenceTree, getEmergenceTree, listEmergenceLenses, listEmergenceTrees, makeEmergenceWork, removeEmergenceDeck, settleEmergenceProbe,
+  addEmergenceLenses, addEmergenceMaterials, addEmergenceUpload, cancelEmergenceRun, createEmergenceTree, deleteEmergenceTree, getEmergenceTree, listEmergenceLenses, listEmergenceTrees, makeEmergenceWork, markEmergenceTrial, removeEmergenceDeck, settleEmergenceProbe, settleEmergenceTrial,
   removeEmergenceMaterial, startEmergenceRun, updateEmergenceNode, updateEmergenceTree, watchEmergenceRun,
 } from '@/services';
 import type { EmergenceLens, EmergenceNoteKind, EmergenceRef, EmergenceRun, EmergenceTreeSummary, EmergenceWork, EmergenceWorkKind, StartEmergenceRunInput, UpdateEmergenceNodeInput } from '@/services/contracts/emergence';
@@ -43,6 +43,8 @@ type Workbench = {
   deck: string;
   /** 手上拿着的论点，下一次点节点就用它问 */
   armed?: LensPick;
+  /** 正在写哪一次「试一次」的结果 */
+  trying?: string;
   /** 问过的又问一次：面板翻到这份上次的结果 */
   focusProbe?: string;
   /** 正在发请求，按钮先不让再点 */
@@ -50,7 +52,7 @@ type Workbench = {
   /** 涌现的动画还在收尾：方向已经齐了，等它们走到位再换画布 */
   settling: boolean;
 
-  patch: (change: Partial<Pick<Workbench, 'view' | 'selected' | 'reading' | 'lit' | 'setup' | 'draft' | 'note' | 'settling'>>) => void;
+  patch: (change: Partial<Pick<Workbench, 'trying' | 'view' | 'selected' | 'reading' | 'lit' | 'setup' | 'draft' | 'note' | 'settling'>>) => void;
   loadHistory: () => Promise<void>;
   open: (treeId: string, at?: { node?: string }) => Promise<void>;
   startNew: () => void;
@@ -77,6 +79,9 @@ type Workbench = {
   /** target 是方向的编号，或者 origin */
   probe: (target: string, pick: LensPick) => Promise<void>;
   settle: (probeId: string, how: 'firm' | 'grow' | 'drop') => Promise<void>;
+  /** 写一件的结果，null 是还没试 */
+  markTrial: (workId: string, rowId: string, held: boolean | null) => Promise<void>;
+  settleTrial: (workId: string) => Promise<boolean>;
   make: (nodeId: string, kind: EmergenceWorkKind) => Promise<EmergenceWork | undefined>;
   remove: (treeId: string) => Promise<void>;
 };
@@ -85,6 +90,8 @@ export const useWorkbench = create<Workbench>((set, get) => {
   let watching: { id: string; abort: AbortController } | undefined;
   /** 换了一次涌现以后，上一次迟到的结果不许盖过来 */
   let generation = 0;
+  /** 正在存的试用结果。写回方向前先等它们存完 */
+  let marking: Promise<unknown> = Promise.resolve();
 
   const fail = (message?: string) => { toast.error(message ?? '没有成功，请再试一次'); };
 
@@ -178,7 +185,7 @@ export const useWorkbench = create<Workbench>((set, get) => {
     open: async (treeId, at) => {
       const mine = ++generation;
       watching?.abort.abort(); watching = undefined;
-      set({ session: { ...EMPTY, id: treeId }, opening: 'loading', view: 'discussion', selected: undefined, reading: undefined, lit: undefined, setup: undefined, draft: '', note: '', settling: false, armed: undefined, focusProbe: undefined });
+      set({ session: { ...EMPTY, id: treeId }, opening: 'loading', view: 'discussion', selected: undefined, reading: undefined, lit: undefined, setup: undefined, draft: '', note: '', settling: false, armed: undefined, focusProbe: undefined, trying: undefined });
       const result = await getEmergenceTree(treeId);
       if (mine !== generation) return;
       if (!result.success) { set({ session: EMPTY, opening: 'missing', missingReason: result.error?.message ?? '这次涌现打不开，请稍后再试' }); return; }
@@ -188,7 +195,7 @@ export const useWorkbench = create<Workbench>((set, get) => {
     },
     startNew: () => {
       generation += 1; watching?.abort.abort(); watching = undefined;
-      set({ session: EMPTY, opening: 'idle', view: 'discussion', selected: undefined, reading: undefined, lit: undefined, setup: undefined, draft: '', note: '', settling: false, armed: undefined, focusProbe: undefined });
+      set({ session: EMPTY, opening: 'idle', view: 'discussion', selected: undefined, reading: undefined, lit: undefined, setup: undefined, draft: '', note: '', settling: false, armed: undefined, focusProbe: undefined, trying: undefined });
     },
 
     addMaterials: async (entryIds) => {
@@ -302,7 +309,7 @@ export const useWorkbench = create<Workbench>((set, get) => {
     arm: (armed) => set({ armed: armed && { lensId: armed.lensId, deck: armed.deck } }),
     probe: async (target, pick) => {
       const { session, lenses } = get(), nodeId = target === ORIGIN ? session.origin?.id : target;
-      set({ armed: undefined, focusProbe: undefined });
+      set({ armed: undefined, focusProbe: undefined, trying: undefined });
       if (!nodeId || !session.canEdit) return;
       const shown = target === session.origin?.id ? ORIGIN : target;
       set({ selected: shown, reading: undefined });
@@ -319,6 +326,22 @@ export const useWorkbench = create<Workbench>((set, get) => {
       if (!result.success) fail(result.error?.message);
       await refresh();
       if (result.success && how === 'grow' && result.data.nodeId) set({ selected: result.data.nodeId });
+    },
+    markTrial: async (workId, rowId, held) => {
+      const put = (change: (w: EmergenceWork) => EmergenceWork) => set((s) => ({ session: { ...s.session, works: s.session.works.map((w) => w.id === workId ? change(w) : w) } }));
+      /* 先改画面再存：一件一件点，不用等 */
+      put((w) => ({ ...w, rows: w.rows?.map((r) => r.id === rowId ? { ...r, held } : r) }));
+      const saving = markEmergenceTrial(workId, rowId, held);
+      marking = Promise.allSettled([marking, saving]);
+      const result = await saving;
+      if (result.success) put((w) => ({ ...result.data.work, rows: w.rows })); else { fail(result.error?.message); await refresh(); }
+    },
+    settleTrial: async (workId) => {
+      await marking;
+      const result = await settleEmergenceTrial(workId);
+      if (!result.success) fail(result.error?.message);
+      await refresh();
+      return result.success;
     },
     make: async (nodeId, kind) => {
       const result = await makeEmergenceWork(nodeId, kind);

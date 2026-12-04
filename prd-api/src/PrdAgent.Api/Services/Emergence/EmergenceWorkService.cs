@@ -1,28 +1,17 @@
 using System.Security.Cryptography;
 using System.Text;
 using MongoDB.Driver;
+using MongoDB.Driver.Linq;
 using PrdAgent.Core.Interfaces;
 using PrdAgent.Core.Models;
 using PrdAgent.Infrastructure.Database;
 
 namespace PrdAgent.Api.Services.Emergence;
 
-/// <summary>一件作品现在到哪了。每次从它自己的任务、网页或条目读出来，不存</summary>
-public sealed record EmergenceWorkView(
-    string Id, string TreeId, string NodeId, string Kind, string Title,
-    /* draft 要求已带入，未开始；running 生成中；done 做好了；failed 需要处理；gone 做好过，后来被删了 */
-    string State, string StateLabel, int? Progress,
-    string? RunId, string? SiteId, string? EntryId, string? StoreId, string? StoreName, DateTime CreatedAt);
-
-/// <summary>接手页一打开就看到的内容</summary>
-public sealed record EmergenceHandoffView(
-    EmergenceWorkView Work, string NodeTitle, string? OriginTitle, int Rounds, string Description, string Task, string Audience,
-    string? Unknown, List<EmergenceNote> Notes, List<EmergenceRef> Refs, string? LegacyGrounding, string Request);
-
 public sealed class EmergenceWorkException(string message) : Exception(message);
 
 /// <summary>把方向交给别的智能体，再把做出来的东西收回到这条方向下面</summary>
-public sealed class EmergenceWorkService(
+public sealed partial class EmergenceWorkService(
     MongoDbContext db, EmergenceMaterialService materials, EntryContentWriteService entryWriter, IUserService users, ILogger<EmergenceWorkService> logger)
 {
     /// <summary>打开已有的，或者新建一件。同一条方向同一种作品连点多少次都是同一件</summary>
@@ -30,45 +19,134 @@ public sealed class EmergenceWorkService(
     {
         var id = EmergenceHandoff.WorkId(node.Id, kind);
         var work = await db.EmergenceWorks.Find(x => x.Id == id).FirstOrDefaultAsync(CancellationToken.None);
-        var nodes = await db.EmergenceNodes.Find(x => x.TreeId == tree.Id).ToListAsync(CancellationToken.None);
-        var notes = EmergenceTreeRules.Carried(nodes, node).Select(x => x.Note).ToList();
+        var source = await SourceAsync(tree.Id, node.Id);
         if (work == null)
         {
-            work = Freeze(new EmergenceWork { Id = id, TreeId = tree.Id, NodeId = node.Id, OwnerId = tree.OwnerId, Kind = kind }, node, notes);
+            work = Freeze(new EmergenceWork { Id = id, TreeId = tree.Id, NodeId = node.Id, OwnerId = tree.OwnerId, Kind = kind }, source!);
             try { await db.EmergenceWorks.InsertOneAsync(work, cancellationToken: CancellationToken.None); }
             catch (MongoWriteException ex) when (ex.WriteError?.Category == ServerErrorCategory.DuplicateKey)
             { work = await db.EmergenceWorks.Find(x => x.Id == id).SingleAsync(CancellationToken.None); }
         }
-        else if (kind == EmergenceWorkKind.Web && (await LatestRunsAsync(new[] { work.Id })).Count == 0)
-        {
-            // 还没开始做，就用方向上最新的内容；一旦开始，之后改方向不影响它
-            Freeze(work, node, notes);
-            await db.EmergenceWorks.ReplaceOneAsync(x => x.Id == id, work, cancellationToken: CancellationToken.None);
-        }
-        if (kind == EmergenceWorkKind.Knowledge) await EnsureEntryAsync(tree, work, node, notes);
+        else await RefreshDraftAsync(work, source);
+        if (kind == EmergenceWorkKind.Knowledge) await EnsureEntryAsync(tree, work, source!);
+        if (kind == EmergenceWorkKind.Poster) await EnsureWorkspaceAsync(work);
         return work;
     }
 
-    private static EmergenceWork Freeze(EmergenceWork work, EmergenceNode node, List<EmergenceNote> notes)
+    /// <summary>还没开始做，就用方向上最新的内容；一旦开始，之后改方向不影响它</summary>
+    public async Task RefreshDraftAsync(EmergenceWork work, WorkSource? source = null)
     {
-        work.Notes = notes;
+        if (work.Kind == EmergenceWorkKind.Knowledge || await StartedAsync(work)) return;
+        source ??= await SourceAsync(work.TreeId, work.NodeId);
+        if (source == null) return;
+        var update = Builders<EmergenceWork>.Update;
+        Freeze(work, source);
+        // 只写交接内容：同时在写「指向谁」和试一次结果的，不被盖掉
+        var filter = Builders<EmergenceWork>.Filter.Eq(x => x.Id, work.Id);
+        if (work.Kind == EmergenceWorkKind.Trial)
+            filter &= Builders<EmergenceWork>.Filter.Eq(x => x.SettledAt, null) & Builders<EmergenceWork>.Filter.Not(Builders<EmergenceWork>.Filter.ElemMatch(x => x.Rows, x => x.Held != null));
+        await db.EmergenceWorks.UpdateOneAsync(filter, update.Combine(
+            update.Set(x => x.Notes, work.Notes), update.Set(x => x.Title, work.Title), update.Set(x => x.Description, work.Description), update.Set(x => x.Task, work.Task),
+            update.Set(x => x.Audience, work.Audience), update.Set(x => x.Unknown, work.Unknown), update.Set(x => x.Refs, work.Refs),
+            update.Set(x => x.LegacyGrounding, work.LegacyGrounding), update.Set(x => x.Rows, work.Rows), update.Set(x => x.UpdatedAt, work.UpdatedAt)), cancellationToken: CancellationToken.None);
+    }
+
+    /// <summary>交接内容从哪来：方向自己、一直带着的话、问过它的、试过它的</summary>
+    public sealed record WorkSource(EmergenceNode Node, string? Goal, List<EmergenceNote> Notes, List<EmergenceProbe> Probes, EmergenceWork? Trial);
+
+    public async Task<WorkSource?> SourceAsync(string treeId, string nodeId)
+    {
+        var nodes = await db.EmergenceNodes.Find(x => x.TreeId == treeId).ToListAsync(CancellationToken.None);
+        if (nodes.FirstOrDefault(x => x.Id == nodeId) is not { } node) return null;
+        var trialId = EmergenceHandoff.WorkId(nodeId, EmergenceWorkKind.Trial);
+        return new(node, EmergenceTreeRules.Origin(nodes)?.Title, EmergenceTreeRules.Carried(nodes, node).Select(x => x.Note).ToList(),
+            await db.EmergenceProbes.Find(x => x.TreeId == treeId && x.NodeId == nodeId).SortBy(x => x.CreatedAt).ToListAsync(CancellationToken.None),
+            await db.EmergenceWorks.Find(x => x.Id == trialId).FirstOrDefaultAsync(CancellationToken.None));
+    }
+
+    public static EmergenceWork Freeze(EmergenceWork work, WorkSource source)
+    {
+        var node = source.Node;
+        work.Notes = source.Notes;
         work.Title = node.Title;
         work.Description = node.Description;
         work.Task = string.IsNullOrWhiteSpace(node.Task) ? node.TechPlan ?? node.Description : node.Task;
         work.Audience = node.Audience ?? string.Empty;
-        work.Unknown = string.IsNullOrWhiteSpace(node.Unknown)
-            ? string.Join("；", node.BridgeAssumptions.Concat(node.MissingCapabilities)) is { Length: > 0 } legacy ? legacy : null
-            : node.Unknown;
+        work.Unknown = EmergenceTrials.StillUnknown(node, source.Trial);
         work.Refs = node.Refs;
         work.LegacyGrounding = node.Refs.Count == 0 ? node.GroundingContent : null;
+        if (work.Kind == EmergenceWorkKind.Trial) work.Rows = EmergenceTrials.Rows(node, source.Probes);
         work.UpdatedAt = DateTime.UtcNow;
         return work;
     }
 
+    // ── 试一次 ──
+
+    /// <summary>写一件的结果。马上存，试一半关掉也在</summary>
+    public async Task MarkTrialAsync(EmergenceWork work, string rowId, bool? held)
+    {
+        var filter = Builders<EmergenceWork>.Filter;
+        var done = await db.EmergenceWorks.UpdateOneAsync(
+            filter.Eq(x => x.Id, work.Id) & filter.Eq(x => x.SettledAt, null) & filter.ElemMatch(x => x.Rows, x => x.Id == rowId),
+            Builders<EmergenceWork>.Update.Set(x => x.Rows.FirstMatchingElement().Held, held).Set(x => x.UpdatedAt, DateTime.UtcNow), cancellationToken: CancellationToken.None);
+        if (done.MatchedCount == 0) throw new EmergenceWorkException(work.SettledAt != null ? "结果已经写回方向了，不能再改。" : "这件事已经不在清单里了，关掉再打开看看。");
+    }
+
+    /// <summary>把结果写回方向。没写完不能写回；有问题的成为限制，写不下时一条都不写</summary>
+    public async Task SettleTrialAsync(EmergenceWork work)
+    {
+        if (work.SettledAt != null) return;
+        if (work.Rows.Count == 0 || work.Rows.Any(x => x.Held == null)) throw new EmergenceWorkException($"还有 {work.Rows.Count(x => x.Held == null)} 件没写结果，写完再写回方向。");
+        var source = await SourceAsync(work.TreeId, work.NodeId) ?? throw new EmergenceWorkException("这条方向已经不在了。");
+        var limits = EmergenceTrials.Limits(work).Where(x => source.Notes.All(n => n.Text != x)).ToList();
+        if (source.Node.Notes.Count + limits.Count > EmergenceTreeRules.MaxNotes)
+            throw new EmergenceWorkException($"这条方向已经带着 {source.Node.Notes.Count} 句话，一条方向最多带 {EmergenceTreeRules.MaxNotes} 句。先去掉 {source.Node.Notes.Count + limits.Count - EmergenceTreeRules.MaxNotes} 句不用的，再写回。");
+        // 先写限制再标成写过：中间断了，再点一次不会重复写，也不会标了写过却没有限制
+        foreach (var text in limits)
+            await db.EmergenceNodes.UpdateOneAsync(Builders<EmergenceNode>.Filter.Eq(x => x.Id, work.NodeId) & Builders<EmergenceNode>.Filter.Not(Builders<EmergenceNode>.Filter.ElemMatch(x => x.Notes, x => x.Text == text)),
+                Builders<EmergenceNode>.Update.Push(x => x.Notes, new EmergenceNote { Kind = EmergenceNoteKind.Limit, Text = text }), cancellationToken: CancellationToken.None);
+        var now = DateTime.UtcNow;
+        await db.EmergenceWorks.UpdateOneAsync(x => x.Id == work.Id && x.SettledAt == null, Builders<EmergenceWork>.Update.Set(x => x.SettledAt, now).Set(x => x.UpdatedAt, now), cancellationToken: CancellationToken.None);
+    }
+
+    // ── 海报 ──
+
+    /// <summary>
+    /// 一张海报一块画布，编号由作品算出来，连点两次也只有一块。画布被用户删掉以后，再点会另开一块。
+    /// 画好以后不自动投稿：内容来自用户自己的材料，要不要公开由用户点。
+    /// </summary>
+    private async Task EnsureWorkspaceAsync(EmergenceWork work)
+    {
+        if (work.WorkspaceId != null && await db.ImageMasterWorkspaces.CountDocumentsAsync(x => x.Id == work.WorkspaceId, cancellationToken: CancellationToken.None) > 0) return;
+        var id = work.WorkspaceId == null ? work.Id : Guid.NewGuid().ToString("N");
+        var now = DateTime.UtcNow;
+        var assetsHash = Guid.NewGuid().ToString("N");
+        var board = new ImageMasterWorkspace
+        {
+            Id = id, OwnerUserId = work.OwnerId, Title = EmergencePrompts.Clip(work.Title, 40), ScenarioType = "image-gen", EmergenceWorkId = work.Id, SuppressAutoSubmit = true,
+            AssetsHash = assetsHash, CanvasHash = string.Empty, ContentHash = LiteraryWorkspaceHash.ComputeContentHash(string.Empty, assetsHash),
+            CreatedAt = now, UpdatedAt = now, LastOpenedAt = now,
+        };
+        try { await db.ImageMasterWorkspaces.InsertOneAsync(board, cancellationToken: CancellationToken.None); }
+        catch (MongoWriteException ex) when (ex.WriteError?.Category == ServerErrorCategory.DuplicateKey) { }
+        work.WorkspaceId = id;
+        await db.EmergenceWorks.UpdateOneAsync(x => x.Id == work.Id, Builders<EmergenceWork>.Update.Set(x => x.WorkspaceId, id), cancellationToken: CancellationToken.None);
+    }
+
+    /// <summary>画海报时真正交给模型的话：用户写的，加上能写上去的原文，加上哪些话不能出现</summary>
+    public async Task<string?> PosterPromptAsync(string workId, string userId, string prompt)
+    {
+        if (await db.EmergenceWorks.Find(x => x.Id == workId && x.OwnerId == userId && x.Kind == EmergenceWorkKind.Poster).FirstOrDefaultAsync(CancellationToken.None) is not { } work) return null;
+        var tree = await db.EmergenceTrees.Find(x => x.Id == work.TreeId && x.OwnerId == userId).FirstOrDefaultAsync(CancellationToken.None);
+        var refs = tree == null ? new List<EmergenceRef>() : (await ReadableAsync(tree, userId, work.Refs)).Where(x => x.Quote.Length > 0).ToList();
+        return prompt + EmergenceHandoff.PosterFacts(refs) + EmergenceHandoff.Guard(work);
+    }
+
     // ── 知识条目 ──
 
-    private async Task EnsureEntryAsync(EmergenceTree tree, EmergenceWork work, EmergenceNode node, List<EmergenceNote> notes)
+    private async Task EnsureEntryAsync(EmergenceTree tree, EmergenceWork work, WorkSource source)
     {
+        var node = source.Node;
         var entryId = work.EntryId ?? work.Id;
         var existing = await db.DocumentEntries.Find(x => x.Id == entryId).FirstOrDefaultAsync(CancellationToken.None);
         if (existing != null && !string.IsNullOrEmpty(existing.DocumentId))
@@ -83,7 +161,7 @@ public sealed class EmergenceWorkService(
             // 条目被删过的，重新存一篇新的，不去动回收站里的那篇
             if (await db.DocumentEntriesIncludingTrash.CountDocumentsAsync(x => x.Id == entryId, cancellationToken: CancellationToken.None) > 0)
                 entryId = Guid.NewGuid().ToString("N");
-            Freeze(work, node, notes);
+            Freeze(work, source);
             existing = new DocumentEntry
             {
                 Id = entryId, StoreId = store.Id, Title = work.Title, Summary = EmergencePrompts.Clip(work.Description, 200),
@@ -174,98 +252,33 @@ public sealed class EmergenceWorkService(
         return work;
     }
 
-    // ── 网页 ──
+    // ── 交出去 ──
 
     /// <summary>
-    /// 开始做网页：交代写进要求，材料只放原文，两份分开。材料按此刻的权限重新核对，
+    /// 开始做：交代写进要求，材料只放原文，两份分开。材料按此刻的权限重新核对，
     /// 已经看不到的原文不带出去。
     /// </summary>
-    public async Task<(EmergenceWork Work, DesignUploadedSource Source)> PrepareWebAsync(string workId, string userId)
+    public async Task<(EmergenceWork Work, DesignUploadedSource Source)> PrepareAsync(string workId, string userId, string kind)
     {
-        var work = await db.EmergenceWorks.Find(x => x.Id == workId && x.OwnerId == userId && x.Kind == EmergenceWorkKind.Web).FirstOrDefaultAsync(CancellationToken.None)
-            ?? throw new EmergenceWorkException("从涌现带来的内容已经不在了，回到方向重新点一次「网页」。");
+        var name = NameOf(kind);
+        var work = await db.EmergenceWorks.Find(x => x.Id == workId && x.OwnerId == userId && x.Kind == kind).FirstOrDefaultAsync(CancellationToken.None)
+            ?? throw new EmergenceWorkException($"从涌现带来的内容已经不在了，回到方向重新点一次「{name}」。");
         var tree = await db.EmergenceTrees.Find(x => x.Id == work.TreeId && x.OwnerId == userId).FirstOrDefaultAsync(CancellationToken.None)
             ?? throw new EmergenceWorkException("这次涌现已经被删除，方向带不过来了。");
         var readable = await ReadableAsync(tree, userId, work.Refs);
         if (work.Refs.Count > 0 && readable.All(x => x.Quote.Length == 0))
-            throw new EmergenceWorkException("这条方向引用的原文，你现在都没有权限查看，不能用它们做网页。");
+            throw new EmergenceWorkException($"这条方向引用的原文，你现在都没有权限查看，不能用它们做{name}。");
         return (work, EmergenceHandoff.Material(work, readable.Where(x => x.Quote.Length > 0).ToList()));
     }
 
-    /// <summary>已经在做或做好的那一次。重复点开始时直接回到它</summary>
-    public async Task<DesignArtifactRun?> CurrentRunAsync(string workId) =>
-        (await LatestRunsAsync(new[] { workId })).GetValueOrDefault(workId) is { } run && run.Status != RunStatuses.Error && run.Status != RunStatuses.Cancelled ? run : null;
-
-    private async Task<Dictionary<string, DesignArtifactRun>> LatestRunsAsync(IReadOnlyCollection<string> workIds)
+    /// <summary>送评审的方案全文。没送之前每次都按方向上最新的内容重排</summary>
+    public async Task<(EmergenceWork Work, string Markdown)> PreparePlanAsync(string workId, string userId, IReadOnlyList<EmergenceHandoff.PlanCheck> checks, bool latest = true)
     {
-        if (workIds.Count == 0) return new();
-        var runs = await db.DesignArtifactRuns.Find(Builders<DesignArtifactRun>.Filter.In(x => x.EmergenceWorkId, workIds))
-            .Project<DesignArtifactRun>(Builders<DesignArtifactRun>.Projection
-                .Include(x => x.Id).Include(x => x.EmergenceWorkId).Include(x => x.Status).Include(x => x.Progress)
-                .Include(x => x.ArtifactSiteId).Include(x => x.ProducedArtifactSiteId).Include(x => x.CreatedAt).Include(x => x.UserId))
-            .ToListAsync(CancellationToken.None);
-        return runs.GroupBy(x => x.EmergenceWorkId!).ToDictionary(x => x.Key, x => x.OrderByDescending(r => r.CreatedAt).First());
-    }
-
-    // ── 读 ──
-
-    public async Task<List<EmergenceWorkView>> ViewAsync(IReadOnlyCollection<EmergenceWork> works)
-    {
-        var runs = await LatestRunsAsync(works.Where(x => x.Kind == EmergenceWorkKind.Web).Select(x => x.Id).ToList());
-        var siteIds = runs.Values.Select(SiteOf).OfType<string>().ToList();
-        var sites = siteIds.Count == 0 ? new HashSet<string>()
-            : (await db.HostedSites.Find(Builders<HostedSite>.Filter.In(x => x.Id, siteIds)).Project(x => x.Id).ToListAsync(CancellationToken.None)).ToHashSet();
-        var entryIds = works.Select(x => x.EntryId).OfType<string>().ToList();
-        var entries = entryIds.Count == 0 ? new Dictionary<string, string>()
-            : (await db.DocumentEntries.Find(Builders<DocumentEntry>.Filter.In(x => x.Id, entryIds)).Project(x => new { x.Id, x.StoreId }).ToListAsync(CancellationToken.None))
-                .ToDictionary(x => x.Id, x => x.StoreId);
-        var storeIds = entries.Values.Distinct().ToList();
-        var stores = storeIds.Count == 0 ? new Dictionary<string, string>()
-            : (await db.DocumentStores.Find(Builders<DocumentStore>.Filter.In(x => x.Id, storeIds)).Project(x => new { x.Id, x.Name }).ToListAsync(CancellationToken.None))
-                .ToDictionary(x => x.Id, x => x.Name);
-        return works.OrderBy(x => x.CreatedAt).Select(work =>
-        {
-            if (work.Kind == EmergenceWorkKind.Knowledge)
-            {
-                var storeId = work.EntryId != null ? entries.GetValueOrDefault(work.EntryId) : null;
-                var storeName = storeId != null ? stores.GetValueOrDefault(storeId) : null;
-                return View(work, storeId == null ? "gone" : "done", storeId == null ? "条目已删除，再点一次会重新存" : $"已存入「{storeName}」", storeId: storeId, storeName: storeName);
-            }
-            var run = runs.GetValueOrDefault(work.Id);
-            var siteId = run == null ? null : SiteOf(run);
-            var (state, label) = WebState(run?.Status, run?.Progress ?? 0, siteId != null, siteId != null && sites.Contains(siteId));
-            return View(work, state, label, run?.Progress, run?.Id, state == "done" ? siteId : null);
-        }).ToList();
-
-        static string? SiteOf(DesignArtifactRun run) => run.ArtifactSiteId ?? run.ProducedArtifactSiteId;
-        static EmergenceWorkView View(EmergenceWork work, string state, string label, int? progress = null, string? runId = null, string? siteId = null,
-            string? storeId = null, string? storeName = null) =>
-            new(work.Id, work.TreeId, work.NodeId, work.Kind, work.Title, state, label, progress, runId, siteId, storeId == null ? null : work.EntryId, storeId, storeName, work.CreatedAt);
-    }
-
-    /// <summary>网页作品的状态只从生成任务和网页本身推出来</summary>
-    public static (string State, string Label) WebState(string? runStatus, int progress, bool produced, bool siteExists) => runStatus switch
-    {
-        null => ("draft", "要求已带入，未开始"),
-        RunStatuses.Queued => ("running", "排队中"),
-        RunStatuses.Running or RunStatuses.Committing => ("running", $"生成中 {Math.Clamp(progress, 0, 99)}%"),
-        RunStatuses.Done when siteExists => ("done", "已做好"),
-        RunStatuses.Done when produced => ("gone", "网页已删除，可以重新做"),
-        RunStatuses.Cancelled => ("failed", "已停下，可以接着做"),
-        _ => ("failed", "没有做成，需要处理"),
-    };
-
-    public async Task<EmergenceHandoffView> HandoffAsync(EmergenceWork work, string readerId)
-    {
-        var tree = await db.EmergenceTrees.Find(x => x.Id == work.TreeId).FirstOrDefaultAsync(CancellationToken.None);
-        var nodes = tree == null ? new List<EmergenceNode>()
-            : await db.EmergenceNodes.Find(x => x.TreeId == tree.Id && (x.Id == work.NodeId || x.NodeType == EmergenceNodeType.Seed)).ToListAsync(CancellationToken.None);
-        var rounds = tree == null ? 0
-            : (int)await db.EmergenceMessages.CountDocumentsAsync(x => x.TreeId == tree.Id && x.Role == EmergenceMessageRole.User, cancellationToken: CancellationToken.None);
-        return new((await ViewAsync(new[] { work }))[0], nodes.FirstOrDefault(x => x.Id == work.NodeId)?.Title ?? work.Title,
-            EmergenceTreeRules.Origin(nodes)?.Title, rounds, work.Description, work.Task, work.Audience, work.Unknown, work.Notes,
-            tree == null ? EmergenceMaterialService.Redact(work.Refs, new Dictionary<string, LoadedMaterial>()) : await ReadableAsync(tree, readerId, work.Refs),
-            work.LegacyGrounding, EmergenceHandoff.Request(work));
+        var (work, _) = await PrepareAsync(workId, userId, EmergenceWorkKind.Plan);
+        var source = await SourceAsync(work.TreeId, work.NodeId) ?? throw new EmergenceWorkException("这条方向已经不在了。");
+        if (latest) Freeze(work, source);
+        var tree = await db.EmergenceTrees.Find(x => x.Id == work.TreeId).SingleAsync(CancellationToken.None);
+        return (work, EmergenceHandoff.PlanBody(work, source.Goal, await ReadableAsync(tree, userId, work.Refs), source.Probes, source.Trial, checks));
     }
 
     private async Task<List<EmergenceRef>> ReadableAsync(EmergenceTree tree, string readerId, List<EmergenceRef> refs)

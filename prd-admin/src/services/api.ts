@@ -1662,6 +1662,10 @@ export const api = {
       detail: (workId: string) => `/api/emergence/works/${workId}`,
       bySite: (siteId: string) => `/api/emergence/works/by-site/${siteId}`,
       store: (workId: string) => `/api/emergence/works/${workId}/store`,
+      byEntry: (entryId: string) => `/api/emergence/works/by-entry/${entryId}`,
+      trial: (workId: string) => `/api/emergence/works/${workId}/trial`,
+      settleTrial: (workId: string) => `/api/emergence/works/${workId}/trial/settle`,
+      plan: (workId: string) => `/api/emergence/works/${workId}/plan`,
     },
     lenses: {
       list: () => '/api/emergence/lenses',

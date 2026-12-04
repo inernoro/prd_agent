@@ -53,6 +53,14 @@ public class ReviewSubmission
     /// </summary>
     public int ErrorRetryCount { get; set; } = 0;
 
+    /// <summary>从涌现的一条方向写成的方案。方向下面显示的评审状态就是按它找到这里读出来的</summary>
+    [MongoDB.Bson.Serialization.Attributes.BsonIgnoreIfNull]
+    public string? EmergenceWorkId { get; set; }
+
+    /// <summary>从涌现送来时用户勾的全局规则，重送时先放回去</summary>
+    [MongoDB.Bson.Serialization.Attributes.BsonIgnoreIfNull]
+    public Dictionary<string, string>? EmergenceChecks { get; set; }
+
     /// <summary>申诉状态：null（未申诉）/ Pending / Approved / Rejected</summary>
     public string? AppealStatus { get; set; }
 

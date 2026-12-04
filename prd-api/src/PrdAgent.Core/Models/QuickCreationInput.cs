@@ -4,11 +4,16 @@ namespace PrdAgent.Core.Models;
 public sealed class QuickCreationInput
 {
     public QuickCreationSource? Source { get; set; }
+    /// <summary>来源网页当时是哪一版：发布的版本和它的更新时间</summary>
+    public string? SourceRevisionId { get; set; }
+    public DateTime? SourceVersionAt { get; set; }
     public string Aspect { get; set; } = QuickCreationAspect.Landscape;
     public string TemplateId { get; set; } = string.Empty;
     public string StyleSha256 { get; set; } = string.Empty;
     public string Ask { get; set; } = string.Empty;
     public List<string> AttachmentIds { get; set; } = new();
+    /// <summary>其中哪些是服务端从涌现的方向放进来的。改一版时会重新放，不重复带</summary>
+    public List<string>? CarriedAttachmentIds { get; set; }
     public string? BriefId { get; set; }
     public int? BriefRevision { get; set; }
     public const string BriefUserRequestsPath = "brief/user-requests.txt";

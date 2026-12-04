@@ -1,10 +1,10 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { getBezierPath, getViewportForBounds, Handle, MiniMap, Position, ReactFlow, ReactFlowProvider, useReactFlow, useStore, useStoreApi, type Edge, type EdgeProps, type Node, type NodeChange, type NodeProps } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
-import { ArrowUpRight, Compass, Maximize, MessagesSquare, Minus, PencilLine, Plus, TriangleAlert } from 'lucide-react';
+import { ArrowUpRight, Check, Compass, Maximize, MessagesSquare, Minus, PencilLine, Plus, TriangleAlert } from 'lucide-react';
 import { MapSpinner } from '@/components/ui/VideoLoader';
 import type { EmergenceRef, EmergenceRun, EmergenceWork } from '@/services/contracts/emergence';
-import { cracksOf, goalRefs, growingAt, isMain, kidsOf, openPairs, ORIGIN, parentsOf, toneVar, WORK_LABEL, type Direction, type Session } from './model';
+import { cracksOf, goalRefs, growingAt, isMain, kidsOf, openPairs, ORIGIN, parentsOf, toneVar, triedOf, WORK_LABEL, type Direction, type Session } from './model';
 import { ArmedHint } from './LensRail';
 import { growingRun, probingRun, useSession, useWorkbench } from './store';
 import { Score, StatusChip, useOpenWork, WorkThumb } from './pieces';
@@ -26,7 +26,7 @@ const ShelfNode = memo(function ShelfNode({ data }: NodeProps & { data: { works:
   return <div className="emw-shelf" data-testid="shelf" data-many={data.works.length > 2 || undefined}>
     <Dock type="target" side={Position.Left} />
     {data.works.map(work => (
-      <button type="button" className="nodrag" key={work.id} data-testid="work-node" data-kind={work.kind} data-state={work.state} title={`${WORK_LABEL[work.kind]}，${work.stateLabel}`} onClick={event => { event.stopPropagation(); open(work); }}>
+      <button type="button" className="nodrag" key={work.id} data-testid="work-node" data-kind={work.kind} data-state={work.state} title={`${WORK_LABEL[work.kind]}，${work.stateLabel}`} onClick={event => { event.stopPropagation(); void open(work); }}>
         <WorkThumb work={work} description={data.description} /><span><strong>{WORK_LABEL[work.kind]}</strong><em>{work.stateLabel}</em></span></button>))}
   </div>;
 });
@@ -68,7 +68,7 @@ const DirectionNode = memo(function DirectionNode({ data, selected }: NodeProps 
   const busy = useWorkbench(s => s.busy), { grow, patch, move } = useWorkbench.getState();
   const { direction: d, depth, tones } = data;
   const run = growingRun(session), mine = run?.nodeId === d.id;
-  const kids = kidsOf(session, d.id).length;
+  const kids = kidsOf(session, d.id).length, tried = triedOf(session, d.id), failed = tried?.find(r => r.held === false);
   const explore = !kids && session.canEdit && <button type="button" className="nodrag" data-tour-id="emergence-explore-btn" disabled={busy || Boolean(run)} onClick={event => { event.stopPropagation(); void grow({ kind: 'explore', nodeId: d.id }); }} aria-label={`继续探索：${d.title}`}>{mine ? <MapSpinner size={13} /> : <Compass size={14} aria-hidden />}{depth === 0 && (mine ? '探索中' : '继续探索')}</button>;
   if (depth > 0) return <article className="emw-kid" data-planet={planetOf(session, d)} data-selected={selected || undefined}>
     <Dock type="target" side={Position.Left} /><Asking id={d.id} />
@@ -82,7 +82,8 @@ const DirectionNode = memo(function DirectionNode({ data, selected }: NodeProps 
     <DirectionFace session={session} direction={d} /><Cracks states={cracksOf(session, d.id)} /><Asking id={d.id} />
     {d.kind ? <small className="emw-kind">{d.kind === 'combo' ? '组合' : '设想'}</small> : <StatusChip direction={d} />}
     <h3>{d.title}</h3><p>{d.description}</p>
-    {d.unknown && <p className="emw-need"><TriangleAlert size={13} aria-hidden /><span><b>{d.kind ? '要先成立' : '要先弄清'}</b>{d.unknown}</span></p>}
+    {tried ? <p className="emw-need" data-held={!failed}>{failed ? <TriangleAlert size={13} aria-hidden /> : <Check size={13} aria-hidden />}<span><b>{failed ? '试过，有问题' : '试过，没问题'}</b>{failed?.ask ?? `${tried.length} 件事都试过了`}</span></p>
+      : d.unknown && <p className="emw-need"><TriangleAlert size={13} aria-hidden /><span><b>{d.kind ? '要先成立' : '要先弄清'}</b>{d.unknown}</span></p>}
     <div className="emw-scores"><Score label="价值" value={d.value} /><Score label="难度" value={d.difficulty} />{d.refs.length > 0 && <span className="emw-dots" title={`${d.refs.length} 段依据`}>{tones.map(t => <i key={t} style={{ background: t }} />)}<em>{d.refs.length} 段</em></span>}</div>
     {session.canEdit && <footer><button type="button" className="nodrag" data-testid="add-note" onClick={event => { event.stopPropagation(); patch({ selected: d.id }); toComposer('note-text'); }}><PencilLine size={14} aria-hidden />{d.notes.length ? `带着 ${d.notes.length} 句` : '说一句'}</button>{explore}</footer>}
     <Dock id="l" type="source" side={Position.Left} style={{ top: 104 }} /><Dock id="r" type="source" side={Position.Right} style={{ top: 104 }} />

@@ -57,6 +57,10 @@ import { sessionStorageOrNull } from '@/lib/designArtifactLaunch';
 import { listMyTeams } from '@/services/real/teams';
 import { cancelDesignArtifactRun, restartDesignArtifactRun } from '@/services/real/webPages';
 import { buildPptPublishRequest, markLaunchDraftSent, publishDestinationLabel, resolveLaunchDraft } from './launchHandoff';
+import { HandoffStrip } from '@/components/emergence/Handoff';
+import { useEmergenceHandoff } from '@/components/emergence/useHandoff';
+import type { EmergenceHandoff } from '@/services/contracts/emergence';
+import { seedPptFromEmergence } from './emergenceHandoff';
 import { activatePptSessionContext, resolvePptSessionContext, type PptSessionContext } from './sessionContext';
 import { NextStepBar } from './NextStepBar';
 import { SelectionFeedbackOverlay, type SelectionRectPct } from './SelectionFeedbackOverlay';
@@ -1492,18 +1496,44 @@ export function MdToPptAgentPage() {
   useEffect(() => {
     activatePptSessionContext(context, { setItem: (key, value) => sessionStorage.setItem(key, value) });
   }, [context]);
+  // 从涌现来的：先取交接内容，再按它决定从哪一步接着做
+  const { handoff, error, loading } = useEmergenceHandoff(context.emergenceWorkId);
+  if (loading) return <div role="status" className="flex h-full items-center justify-center gap-2 text-sm text-token-muted"><MapSpinner size={14} />正在读取从涌现带来的内容</div>;
+  if (error) return <div role="alert" className="flex h-full items-center justify-center p-6 text-center text-sm text-token-secondary">{error}</div>;
   // 切换知识启动时卸载旧观察者；迟到的旧结果只能属于旧组件和旧存储键。
-  return <MdToPptSessionPage key={context.id} context={context} />;
+  return <MdToPptSessionPage key={context.id} context={context} emergence={handoff} />;
 }
 
-function MdToPptSessionPage({ context }: { context: PptSessionContext }) {
+/** 这个标签页没有这份演示的对话时，按服务端的进度起一个：恢复生成、恢复大纲，或者放好要求 */
+function seedSession(context: PptSessionContext, emergence: EmergenceHandoff): { session: SessionState | null; input: string } {
+  const saved = loadSession(context.sessionKey);
+  const seed = seedPptFromEmergence(emergence, Boolean(saved?.messages?.length || saved?.activeRunId || saved?.outlineDraft));
+  if (!seed.runId && !seed.outlineRunId) return { session: saved, input: seed.input };
+  if (seed.outlineRunId) {
+    try { sessionStorage.setItem(context.outlineRunKey, JSON.stringify({ id: seed.outlineRunId, msgId: 'emergence', sourceText: emergence.request, instructionText: emergence.request })); }
+    catch { /* 存不下时仍能重新列大纲 */ }
+  }
+  return {
+    session: {
+      messages: [
+        ...(seed.outlineRunId ? [{ id: 'emergence', role: 'assistant' as const, phase: 'outline' as const, content: '正在找回这份大纲' }] : []),
+        ...(seed.runId ? [{ id: 'emergence-run', role: 'assistant' as const, phase: 'generating' as const, content: '正在找回这份演示' }] : []),
+      ],
+      activeRunId: seed.runId ?? '', theme: 'tech-dark',
+    },
+    input: seed.input,
+  };
+}
+
+function MdToPptSessionPage({ context, emergence }: { context: PptSessionContext; emergence?: EmergenceHandoff }) {
   const SESSION_KEY = context.sessionKey;
   const OUTLINE_RUN_KEY = context.outlineRunKey;
   const mountedRef = useRef(true);
 
   // ─── Session lazy-load: run BEFORE any other useState so saveSession
   // never overwrites sessionStorage with empty initial state on first render.
-  const [savedSession] = useState<SessionState | null>(() => loadSession(SESSION_KEY));
+  const [seeded] = useState(() => emergence ? seedSession(context, emergence) : null);
+  const [savedSession] = useState<SessionState | null>(() => seeded ? seeded.session : loadSession(SESSION_KEY));
 
   // ─── Global settings (收进设置区，不占对话空间）
   // 成品执行器由服务端统一固定为 OpenDesign；这里只保留设计风格，不暴露运行时选择。
@@ -1537,7 +1567,7 @@ function MdToPptSessionPage({ context }: { context: PptSessionContext }) {
   const [messages, setMessages] = useState<ChatMessage[]>(savedSession?.messages ?? []);
   // 从网页工作台「网页 PPT」带过来的要求：只预填、不自动发送；判定见 launchHandoff.ts。
   const [launchDraft] = useState(() => resolveLaunchDraft(context.launch, sessionStorageOrNull()));
-  const [input, setInput] = useState(launchDraft.input);
+  const [input, setInput] = useState(seeded?.input || launchDraft.input);
   // 在团队空间发起的交接，发布也落进同一个团队；团队名只用于展示，拿不到就显示编号。
   const destinationTeamId = context.destinationTeamId;
   const [destinationTeamName, setDestinationTeamName] = useState<string | null>(null);
@@ -2095,7 +2125,7 @@ function MdToPptSessionPage({ context }: { context: PptSessionContext }) {
             const outline = (d.outline ?? []).filter(Boolean);
             setOutlineDraft({
               sourceText: saved!.sourceText,
-              instructionText: saved!.instructionText,
+              instructionText: run.instructionText ?? saved!.instructionText,
               attachmentText: saved!.attachmentText,
               summary: d.summary ?? '',
               totalPages: outline.length || (d.totalPages ?? 0),
@@ -2433,6 +2463,7 @@ function MdToPptSessionPage({ context }: { context: PptSessionContext }) {
       const cleanup = streamMdToPptOutline({
         content: userText,
         attachmentText: attachmentText || undefined,
+        emergenceWorkId: context.emergenceWorkId,
         knowledgeReferences: kbRefs
           .filter((item): item is KbRef & { entryId: string; storeId: string } => !!item.entryId && !!item.storeId)
           .map((item) => ({ entryId: item.entryId, storeId: item.storeId })),
@@ -2575,7 +2606,7 @@ function MdToPptSessionPage({ context }: { context: PptSessionContext }) {
       });
       cleanupRef.current = cleanup;
     },
-    [messages, pushMsg, outlineDraft, OUTLINE_RUN_KEY]
+    [messages, pushMsg, outlineDraft, OUTLINE_RUN_KEY, context.emergenceWorkId]
   );
 
   // ─── Convert 核心（大纲编辑器「确认生成」与旧版气泡共用）
@@ -3821,7 +3852,8 @@ function MdToPptSessionPage({ context }: { context: PptSessionContext }) {
             </div>
           )}
 
-          <div className="overflow-x-auto pb-1" style={{ scrollbarWidth: 'none' }}>
+          {emergence && <HandoffStrip handoff={emergence} />}
+          {!emergence && <div className="overflow-x-auto pb-1" style={{ scrollbarWidth: 'none' }}>
             <div className="flex min-w-max gap-2">
               {MOBILE_CREATION_MODES.map((mode) => (
                 <button
@@ -3837,7 +3869,7 @@ function MdToPptSessionPage({ context }: { context: PptSessionContext }) {
                 </button>
               ))}
             </div>
-          </div>
+          </div>}
 
           <div className="rounded-lg border border-token-subtle bg-[var(--panel-solid)] p-3 shadow-[0_18px_60px_rgba(0,0,0,.28)] focus-within:border-[color:var(--border-focus)]">
             {launchImportNotice}
@@ -4025,7 +4057,8 @@ function MdToPptSessionPage({ context }: { context: PptSessionContext }) {
             style={{ minHeight: 0, overflowY: 'auto', overscrollBehavior: 'contain' }}
           >
             {/* Empty state */}
-            {messages.length === 0 && (
+            {emergence && <HandoffStrip handoff={emergence} />}
+            {messages.length === 0 && !emergence && (
               <div className="flex flex-col items-center justify-center h-full gap-3 text-center">
                 <div className="w-10 h-10 rounded-xl bg-token-card-hover flex items-center justify-center">
                   <Wand2 size={18} className="text-[color:var(--accent-primary)]" />

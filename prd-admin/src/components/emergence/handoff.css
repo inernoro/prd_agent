@@ -40,10 +40,16 @@
 .emw-handoff-bar { flex: none; display: flex; align-items: center; gap: 8px; min-height: 34px; padding: 0 16px; font-size: 13px; color: var(--text-secondary); background: color-mix(in srgb, var(--emw-core) 8%, transparent); }
 .emw-handoff-bar svg { flex: none; color: var(--emw-core); } .emw-handoff-bar > span { flex: none; }
 .emw-handoff-bar button { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-primary); text-decoration: underline; text-decoration-color: var(--border-default); text-underline-offset: 4px; }
-.emw-handoff-bar button + button { flex: none; margin-left: auto; }
+.emw-handoff-bar > .emw-handoff-acts { flex: none; display: flex; align-items: center; gap: 14px; margin-left: auto; } .emw-handoff-acts button { display: inline-flex; align-items: center; gap: 5px; }
+.emw-upstream { text-decoration: underline; text-decoration-color: var(--border-default); text-underline-offset: 4px; }
 .emw-reader-dialog { max-height: 66vh; overflow-y: auto; overscroll-behavior: contain; }
 .emw-reader-note { margin: 12px; padding: 12px 14px; border-radius: 10px; font-size: 13.5px; line-height: 1.7; color: var(--text-primary); background: color-mix(in srgb, var(--emw-core) 12%, transparent); }
 .emw-reader-note b { display: block; }
+.emw-poster-handoff { margin: 8px 0; border-radius: 12px; background: var(--bg-elevated); color: var(--text-primary); }
+.emw-poster-handoff > button { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 34px; padding: 0 12px; border: 0; background: transparent; color: inherit; font: inherit; font-size: 12.5px; font-weight: 600; text-align: left; cursor: pointer; }
+.emw-poster-handoff > button span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .emw-poster-handoff > button svg { transition: rotate .15s; } .emw-poster-handoff[data-open] > button svg { rotate: 180deg; }
+.emw-poster-handoff > div { max-height: min(38vh, 340px); overflow-y: auto; overscroll-behavior: contain; padding: 0 8px 8px; scrollbar-width: thin; }
 @media (max-width: 767px) {
+  .emw-poster-handoff > button { min-height: 44px; } .emw-poster-handoff > div { max-height: none; }
   .emw-handoff button, .emw-handoff-bar button, .emw-trace button, .emw-store select { min-height: 44px; }
 }

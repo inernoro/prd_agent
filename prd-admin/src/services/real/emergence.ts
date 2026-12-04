@@ -118,3 +118,19 @@ export const getEmergenceHandoffBySiteReal = (siteId: string) =>
 
 export const changeEmergenceStoreReal = (workId: string, storeId: string) =>
   apiRequest<EmergenceHandoff>(api.emergence.works.store(e(workId)), { method: 'PUT', body: { storeId } });
+
+/** 这篇条目是不是从涌现存下来的。不是就返回 null */
+export const getEmergenceHandoffByEntryReal = (entryId: string) =>
+  apiRequest<EmergenceHandoff | null>(api.emergence.works.byEntry(e(entryId)));
+
+/** 试一次：写一件的结果，null 是还没试 */
+export const markEmergenceTrialReal = (workId: string, rowId: string, held: boolean | null) =>
+  apiRequest<{ work: EmergenceWork }>(api.emergence.works.trial(e(workId)), { method: 'PUT', body: { rowId, held } });
+
+/** 试一次：结果写回方向 */
+export const settleEmergenceTrialReal = (workId: string) =>
+  apiRequest<{ work: EmergenceWork }>(api.emergence.works.settleTrial(e(workId)), { method: 'POST' });
+
+/** 方案现在的全文 */
+export const getEmergencePlanReal = (workId: string) =>
+  apiRequest<{ markdown: string }>(api.emergence.works.plan(e(workId)));

@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using MongoDB.Driver;
 using PrdAgent.Api.Extensions;
+using PrdAgent.Api.Services.Emergence;
 using PrdAgent.Api.Services;
 using PrdAgent.Core.Helpers;
 using PrdAgent.Core.Interfaces;
@@ -450,11 +451,25 @@ public class MdToPptController : ControllerBase
 
         IReadOnlyList<DesignKnowledgeSnapshot> knowledgeReferences;
         MdToPptSourcePlan? sourcePlan = null;
+        // 从涌现的一条方向带来的：原文由服务端按此刻的权限取，和用户写的要求分开
+        EmergenceWork? emergence = null;
+        var material = req.AttachmentText;
         try
         {
+            if (!string.IsNullOrWhiteSpace(req.EmergenceWorkId))
+            {
+                (emergence, var quotes) = await EmergenceWorks.PrepareAsync(req.EmergenceWorkId.Trim(), userId, EmergenceWorkKind.Deck);
+                material = string.Join("\n\n", new[] { quotes.Content, req.AttachmentText }.Where(x => !string.IsNullOrWhiteSpace(x)));
+            }
             knowledgeReferences = await ResolveKnowledgeReferencesAsync(userId, req.KnowledgeReferences, HttpContext.RequestAborted);
-            if (knowledgeReferences.Count > 0 || !string.IsNullOrWhiteSpace(req.AttachmentText))
-                sourcePlan = MdToPptSourcePlan.Create(req.AttachmentText, knowledgeReferences);
+            if (knowledgeReferences.Count > 0 || !string.IsNullOrWhiteSpace(material))
+                sourcePlan = MdToPptSourcePlan.Create(material, knowledgeReferences);
+        }
+        catch (EmergenceWorkException ex)
+        {
+            Response.StatusCode = StatusCodes.Status400BadRequest;
+            await Response.WriteAsJsonAsync(new { error = ex.Message, code = "emergence_unavailable" }, HttpContext.RequestAborted);
+            return;
         }
         catch (MdToPptSourcePlanException ex)
         {
@@ -500,7 +515,8 @@ public class MdToPptController : ControllerBase
             userSuppliedContentHash: ComputeTextHash(req.Content, req.AttachmentText, req.ChatHistory),
             sourcePlanPageCount: sourcePlan != null ? targetPages : 0,
             sourcePlanJson: sourcePlanCatalog,
-            sourcePlanHash: sourcePlanCatalog == null ? null : ComputeTextHash(sourcePlanCatalog));
+            sourcePlanHash: sourcePlanCatalog == null ? null : ComputeTextHash(sourcePlanCatalog),
+            emergence: emergence);
         string? taskBudgetScopeId;
         try
         {
@@ -543,8 +559,8 @@ public class MdToPptController : ControllerBase
             "7. meta.totalPages 必须等于实际 page 行总数；page 从 index=1 连续输出，每页恰好一次";
 
         var userContent = BuildPartitionedKnowledgeContext(
-            req.Content,
-            req.AttachmentText,
+            emergence == null ? req.Content : EmergenceHandoff.Instruction(emergence, req.Content),
+            material,
             req.ChatHistory,
             knowledgeReferences);
 
@@ -1323,29 +1339,72 @@ public class MdToPptController : ControllerBase
             }
         }
 
-        var authoritativeContent = BuildPartitionedKnowledgeContext(req.Content, null, null, knowledgeReferences);
-        req.Content = authoritativeContent;
+        // 从涌现来的：要求只作为要求，能写进演示的只有原文。编号跟着大纲走，不听页面报的
+        EmergenceWork? emergence = null;
+        var instructionText = req.Content ?? string.Empty;
+        if (parentOutlineRun?.EmergenceWorkId is { } emergenceWorkId)
+        {
+            try
+            {
+                (emergence, var quotes) = await EmergenceWorks.PrepareAsync(emergenceWorkId, userId, EmergenceWorkKind.Deck);
+                req.Content = knowledgeReferences.Count == 0 ? quotes.Content : BuildPartitionedKnowledgeContext(quotes.Content, null, null, knowledgeReferences);
+            }
+            catch (EmergenceWorkException ex)
+            {
+                Response.StatusCode = StatusCodes.Status400BadRequest;
+                await Response.WriteAsJsonAsync(new { error = ex.Message, code = "emergence_unavailable" }, HttpContext.RequestAborted);
+                return;
+            }
+        }
+        else
+        {
+            var authoritativeContent = BuildPartitionedKnowledgeContext(req.Content, null, null, knowledgeReferences);
+            req.Content = authoritativeContent;
+        }
         SetSseHeaders();
         await WriteSsePreambleAsync();
         await WriteEventAsync("start", null);
 
+        string? emergenceRunId = null;
+        if (emergence != null)
+        {
+            // 正在生成就接着看那一份。编号由「第几次做」算出来：两个页面同时点开始，只会生成一份
+            var earlier = await _db.MdToPptRuns.Find(x => x.EmergenceWorkId == emergence.Id && x.UserId == userId && x.Op == "convert").Project(x => new { x.Id, x.Status, x.CreatedAt }).ToListAsync(CancellationToken.None);
+            emergenceRunId = EmergenceHandoff.WorkId(emergence.Id, $"deck-{earlier.Count}");
+            // 刚建好还没排进队列的也算；排队之前就失败的不算，可以重来
+            var making = (await MakingPresentationAsync(emergence.Id))
+                ?? earlier.FirstOrDefault(x => x.Status == "running" && x.CreatedAt > DateTime.UtcNow.AddSeconds(-30))?.Id;
+            if (making != null) { await WatchPresentationAsync(making); return; }
+        }
+
         var template = await ResolveTemplateAsync(userId, req.TemplateId);
-        var run = await CreateRunAsync(
-            userId,
-            "agent",
-            template != null ? $"custom:{template.Name}" : req.Theme,
-            "convert",
-            req.Content,
-            knowledgeReferences.Count > 0
-                ? DesignArtifactSourceSurfaces.KnowledgeBase
-                : DesignArtifactSourceSurfaces.HtmlPpt,
-            knowledgeReferences.ToList(),
-            parentOutlineRunId: parentOutlineRun?.Id,
-            parentPlanContentHash: parentOutlineRun?.OutlineHash,
-            userSuppliedContentHash: ComputeTextHash(userSuppliedContent, req.AttachmentText),
-            sourcePlanPageCount: sourcePlanJson != null ? parentOutlineRun!.SourcePlanPageCount : 0,
-            sourcePlanJson: sourcePlanJson,
-            sourcePlanHash: sourcePlanHash);
+        MdToPptRun run;
+        try
+        {
+            run = await CreateRunAsync(
+                userId,
+                "agent",
+                template != null ? $"custom:{template.Name}" : req.Theme,
+                "convert",
+                req.Content,
+                knowledgeReferences.Count > 0
+                    ? DesignArtifactSourceSurfaces.KnowledgeBase
+                    : DesignArtifactSourceSurfaces.HtmlPpt,
+                knowledgeReferences.ToList(),
+                parentOutlineRunId: parentOutlineRun?.Id,
+                parentPlanContentHash: parentOutlineRun?.OutlineHash,
+                userSuppliedContentHash: ComputeTextHash(userSuppliedContent, req.AttachmentText),
+                sourcePlanPageCount: sourcePlanJson != null ? parentOutlineRun!.SourcePlanPageCount : 0,
+                sourcePlanJson: sourcePlanJson,
+                sourcePlanHash: sourcePlanHash,
+                runId: emergenceRunId,
+                emergence: emergence);
+        }
+        catch (MongoWriteException ex) when (emergenceRunId != null && ex.WriteError?.Category == ServerErrorCategory.DuplicateKey)
+        {
+            await WatchPresentationAsync(emergenceRunId);
+            return;
+        }
         await WriteEventAsync("run", new { runId = run.Id });
         if (req.OutlinePages is not { Count: > 0 })
         {
@@ -1363,7 +1422,8 @@ public class MdToPptController : ControllerBase
                     outlineJson,
                     req.OutlinePages.Count,
                     template != null ? $"custom:{template.Name}" : req.Theme ?? string.Empty,
-                    "根据冻结来源和确认大纲生成完整演示稿；先规划视觉叙事，再逐页成型，最后逐页检查并修正。",
+                    "根据冻结来源和确认大纲生成完整演示稿；先规划视觉叙事，再逐页成型，最后逐页检查并修正。"
+                        + (emergence == null ? string.Empty : "\n\n用户要求：\n" + EmergenceHandoff.Instruction(emergence, instructionText)),
                     StyleInstruction: template?.StyleSpec,
                     SourcePlanJson: sourcePlanJson,
                     SourcePlanHash: sourcePlanHash),
@@ -1821,6 +1881,7 @@ public class MdToPptController : ControllerBase
             editContext = editBase?.Context,
             editContextError,
             outlineJson = run.OutlineJson,
+            instructionText = run.EmergenceRequest,
             sourceSurface = run.SourceSurface,
             inputAuthority = run.InputAuthority,
             userSuppliedContentHash = run.UserSuppliedContentHash,
@@ -1981,7 +2042,8 @@ public class MdToPptController : ControllerBase
         string? runId = null,
         int sourcePlanPageCount = 0,
         string? sourcePlanJson = null,
-        string? sourcePlanHash = null)
+        string? sourcePlanHash = null,
+        EmergenceWork? emergence = null)
     {
         var run = new MdToPptRun
         {
@@ -1999,7 +2061,9 @@ public class MdToPptController : ControllerBase
             ParentHtmlHash = string.IsNullOrWhiteSpace(parentHtmlHash) ? null : parentHtmlHash.Trim(),
             ParentOutlineRunId = string.IsNullOrWhiteSpace(parentOutlineRunId) ? null : parentOutlineRunId.Trim(),
             ParentPlanContentHash = string.IsNullOrWhiteSpace(parentPlanContentHash) ? null : parentPlanContentHash.Trim(),
-            Title = DeriveTitle(content, op),
+            Title = emergence?.Title ?? DeriveTitle(content, op),
+            EmergenceWorkId = emergence?.Id,
+            EmergenceRequest = emergence != null && op == "outline" ? content : null,
             ContentPreview = (content ?? string.Empty).Trim() is { Length: > 0 } cp
                 ? (cp.Length > 200 ? cp[..200] : cp)
                 : string.Empty,
@@ -4114,6 +4178,21 @@ public class MdToPptController : ControllerBase
         return $"<section{attrs}><div class=\"pp-root\"{wrapperAttr}>{inner}</div></section>";
     }
 
+    private EmergenceWorkService EmergenceWorks => HttpContext.RequestServices.GetRequiredService<EmergenceWorkService>();
+
+    private async Task<string?> MakingPresentationAsync(string workId) =>
+        await EmergenceWorks.CurrentRunAsync(workId) is { Status: RunStatuses.Queued or RunStatuses.Running or RunStatuses.Committing } run ? run.Id : null;
+
+    /// <summary>同一份演示已经在生成：接着看那一份，不再生成第二份</summary>
+    private async Task WatchPresentationAsync(string runId)
+    {
+        await WriteEventAsync("run", new { runId });
+        // 另一个页面刚建好记录、还没进队列时，等它一小会儿
+        for (var i = 0; i < 20 && await _db.DesignArtifactRuns.CountDocumentsAsync(x => x.Id == runId, cancellationToken: CancellationToken.None) == 0; i++)
+            await Task.Delay(300, CancellationToken.None);
+        await StreamOpenDesignPptRunAsync(runId);
+    }
+
     private async Task StreamOpenDesignPptRunAsync(string runId)
     {
         var lastProgress = -1;
@@ -4461,6 +4540,9 @@ public class MdToPptKnowledgeReferencesResolveRequest
 
 public class MdToPptOutlineRequest
 {
+    /// <summary>从涌现的一条方向带来的。原文由服务端取，不由页面传</summary>
+    public string? EmergenceWorkId { get; set; }
+
     /// <summary>主内容（Markdown / 文本）</summary>
     public string? Content { get; set; }
 

@@ -1,0 +1,24 @@
+import { BookOpenText, ClipboardCheck, Clapperboard, FlaskConical, Globe2, Image, Presentation, type LucideIcon } from 'lucide-react';
+import type { EmergenceWork, EmergenceWorkKind } from '@/services/contracts/emergence';
+
+/**
+ * 一条方向能做成的东西。接一种新作品在这里加一行：叫什么、谁来做、在哪打开。
+ * 涌现页和各个接手页都从这里取，不各写一份。
+ */
+export const WORK_REGISTRY: Record<EmergenceWorkKind, { icon: LucideIcon; label: string; action: string; /** 试一次就在画布上写，没有自己的页面 */ path?: (work: EmergenceWork) => string }> = {
+  web: { icon: Globe2, label: '网页', action: '做成网页，发个链接就能看', path: (w) => `/web-pages?emergenceWork=${w.id}` },
+  video: { icon: Clapperboard, label: '短片', action: '做成一分钟短片', path: (w) => `/quick-creation-agent?emergenceWork=${w.id}` },
+  deck: { icon: Presentation, label: '演示', action: '做成演示，拿去讲一遍', path: (w) => `/md-to-ppt-agent?emergenceWork=${w.id}` },
+  poster: { icon: Image, label: '海报', action: '做成一张海报', path: (w) => `/visual-agent/${w.workspaceId}?emergenceWork=${w.id}` },
+  plan: { icon: ClipboardCheck, label: '方案', action: '写成方案，送去评审', path: (w) => w.submissionId ? `/review-agent/submissions/${w.submissionId}` : `/review-agent/submit?emergenceWork=${w.id}` },
+  trial: { icon: FlaskConical, label: '试一次', action: '找人试一次，把结果写回来' },
+  knowledge: { icon: BookOpenText, label: '条目', action: '存进知识库', path: (w) => `/document-store?store=${w.storeId ?? ''}&entry=${w.entryId ?? ''}&emergenceWork=${w.id}` },
+};
+
+/** 三种去处：讲给别人、往前推、留下来 */
+export const OUTLETS: { name: string; kinds: EmergenceWorkKind[] }[] = [
+  { name: '讲给别人', kinds: ['web', 'video', 'deck', 'poster'] }, { name: '往前推', kinds: ['plan', 'trial'] }, { name: '留下来', kinds: ['knowledge'] },
+];
+
+/** 某一版是什么时候的，说给人听 */
+export const versionLabel = (at?: string | null) => at ? `${new Date(at).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false })} 的那一版` : '';

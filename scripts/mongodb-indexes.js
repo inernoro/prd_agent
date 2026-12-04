@@ -2170,4 +2170,7 @@ db.emergence_runs.createIndex({ TreeId: 1, CreatedAt: -1 }, { name: "idx_emergen
 db.emergence_runs.createIndex({ Status: 1, DeploymentSlug: 1, CreatedAt: 1 }, { name: "idx_emergence_runs_queue" });
 db.emergence_runs.createIndex({ Kind: 1, Status: 1, CreatedAt: -1 }, { name: "idx_emergence_runs_timing" });
 db.design_artifact_runs_v2.createIndex({ EmergenceWorkId: 1 }, { name: "idx_design_run_v2_emergence_work", sparse: true });
+db.md_to_ppt_runs.createIndex({ EmergenceWorkId: 1 }, { name: "idx_md_to_ppt_emergence_work", sparse: true });
+db.review_submissions.createIndex({ EmergenceWorkId: 1 }, { name: "idx_review_submission_emergence_work", sparse: true });
+db.image_gen_runs.createIndex({ OwnerAdminId: 1, WorkspaceId: 1, CreatedAt: -1 }, { name: "idx_image_gen_runs_owner_workspace" });
 // end collection: emergence_*

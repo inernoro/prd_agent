@@ -28,6 +28,8 @@ import {
   addKnowledgeAttachment, approveQuickCreationTrial, createQuickCreationRun, estimateQuickCreation, getQuickCreationRun, listQuickCreationAssets, listQuickCreationTemplates, listQuickCreationWorks,
   addTextAttachment, getQuickCreationNarration, getQuickCreationPreferences, setQuickCreationPreferences, publishQuickCreationRun, replaceQuickCreationNarration, retryAttachmentRead, retryQuickCreationRun, uploadQuickCreationAttachment,
 } from '@/services/real/quickCreation';
+import { HandoffBar, HandoffStrip } from '@/components/emergence/Handoff';
+import { useEmergenceHandoff } from '@/components/emergence/useHandoff';
 import { AttachmentTray, MaterialsPanel, SentAttachments } from './AttachmentTray';
 import { AgentTurn, UserTurn } from './Conversation';
 import { BriefConversation, BriefStrip } from './BriefChat';
@@ -72,6 +74,10 @@ export function QuickCreationAgentPage() {
   const fromHosting = params.get('from') === 'web-pages';
   const fromVideos = params.get('from') === 'videos';
   const requestedTeam = params.get('destTeam');
+  /* 从涌现的一条方向来：做什么、给谁看、依据哪几段都带着，放不放稿件都能开始 */
+  const workId = runId ? null : params.get('emergenceWork');
+  const { handoff, error: handoffError, loading: handoffLoading } = useEmergenceHandoff(workId);
+  const [revisingRunId, setRevisingRunId] = useState<string>();
   const destinationTeamId = fromHosting && requestedTeam && TEAM_ID_PATTERN.test(requestedTeam) ? requestedTeam : undefined;
 
   const [templates, setTemplates] = useState<QcTemplate[]>([]);
@@ -280,11 +286,22 @@ export function QuickCreationAgentPage() {
     else setTrialApprovalError({ runId: item.id, message: result.error?.message ?? '试看仍可播放，可以重试续做',
       notRetained: result.error?.code === 'FILM_CHECKPOINT_NOT_RETAINED' });
   };
+  /* 已经在做或做过的，回到那一支；还没开始的，把写好的要求放进输入框 */
+  const prefilled = useRef<string>();
+  useEffect(() => {
+    if (!handoff || revisingRunId) return;
+    if (handoff.work.runId) { showPage({ run: handoff.work.runId }, true); return; }
+    if (prefilled.current === handoff.work.id) return;
+    prefilled.current = handoff.work.id;
+    setKind('video'); setAsk(handoff.request); setAttachments([]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 只在交接内容读到的时候放一次，之后用户改的不覆盖
+  }, [handoff, revisingRunId]);
   const reviseRun = (item: QcRun) => {
-    showPage({}); setKind(item.kind); setTemplateId(item.templateId); setStylePicked(true);
+    setRevisingRunId(item.emergenceWorkId ? item.id : undefined);
+    showPage(item.emergenceWorkId ? { emergenceWork: item.emergenceWorkId } : {}); setKind(item.kind); setTemplateId(item.templateId); setStylePicked(true);
     setAspectOverride(item.aspect ?? 'landscape');
     setDuration(item.durationChoice ?? 'auto'); setTrialChoice(item.status === 'trial-ready' ? true : null); setAsk(item.briefUserRequests ?? item.ask);
-    setAttachments(item.attachments); setPane('chat'); setPanel(null); setRightTab('select');
+    setAttachments(item.attachments.filter(a => !item.carriedAttachmentIds?.includes(a.id))); setPane('chat'); setPanel(null); setRightTab('select');
     const choice = item.narration;
     setNarrationChoice(narrationOptions
       ? choice ? refreshNarrationChoice(narrationOptions, choice) : defaultNarration(narrationOptions)
@@ -396,7 +413,7 @@ export function QuickCreationAgentPage() {
     else { setAsk(value => value ? value + '\n' + pasted : pasted); toast.error('没能转成附件', `${res.error?.message || '请稍后重试'}，正文暂时留在输入框里`); }
   };
   const sum = summarizeAttachments(attachments);
-  const hasText = attachments.some(a => a.status === 'ready' && a.kind !== 'image');
+  const hasText = !!handoff || attachments.some(a => a.status === 'ready' && a.kind !== 'image');
   const attachmentBlockReason = adding || sum.reading ? '还有附件在读取，读完即可生成' : null;
   const blockReason = attachmentBlockReason ?? (!hasText ? '放进稿件才能生成，或者直接说想做什么' : null);
   const draftTitle = attachments.find(a => a.status === 'ready' && a.kind !== 'image')?.name.replace(/\.(md|markdown|txt)$/i, '') ?? (template ? `未命名 · ${template.name}` : '未命名');
@@ -452,6 +469,7 @@ export function QuickCreationAgentPage() {
       aspect: output === 'video' && browserFilm ? aspect : undefined,
       trial: browserFilm && output === 'video' ? (filmComparison ? false : trialChoice ?? undefined) : undefined,
       narration: browserFilm && output === 'video' && !filmComparison ? narrationChoice : undefined,
+      ...(handoff && !fromBrief ? { title: handoff.work.title, emergenceWorkId: handoff.work.id, reviseRunId: revisingRunId } : {}),
       ...(fromBrief ? { briefId: fromBrief.id, briefRevision: fromBrief.revision, briefMode: mode } : {}),
     }, filmComparison).finally(() => { submitLock.current = false; setSubmitting(false); });
     if (!res.success) { toast.error('没有提交成功', `${res.error?.message || '请稍后重试'}，稿件仍在输入框里`); return; }
@@ -641,7 +659,7 @@ export function QuickCreationAgentPage() {
         <Popover.Content side="top" align="start" sideOffset={8} collisionPadding={12} data-qc="output-popover" aria-label="做成什么"
           className="qc-menu-surface max-h-[var(--radix-popover-content-available-height)] overflow-y-auto z-[110] w-[360px] max-w-[calc(100vw-24px)] rounded-2xl border border-[var(--border-default)] p-4 shadow-lg">
           <div className="text-[12.5px] text-token-muted">做成什么</div>
-          <div className="mt-2">{outputSwitch}</div>
+          <div className="mt-2">{handoff ? <span className="text-[13px] text-token-primary">视频</span> : outputSwitch}</div>
           {kind === 'video' ? (
             <>
               <div className="mt-4 text-[12.5px] text-token-muted">多长</div>
@@ -691,10 +709,10 @@ export function QuickCreationAgentPage() {
           onKeyDown={e => {
             if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing) return;
             e.preventDefault();
-            if (e.metaKey || e.ctrlKey) quickSubmit();
+            if (e.metaKey || e.ctrlKey || handoff) quickSubmit();
             else void sendToBrief(ask);
           }}
-          title={`Enter 发给快速创作；Ctrl / ⌘ + Enter ${submitLabel}`}
+          title={handoff ? `Enter ${submitLabel}` : `Enter 发给快速创作；Ctrl / ⌘ + Enter ${submitLabel}`}
           placeholder={placeholder}
           className="block w-full resize-none overflow-y-auto bg-transparent px-4 pb-1 pt-3.5 text-base leading-relaxed text-token-primary outline-none placeholder:text-token-muted sm:text-[15px]" />
         <div className="flex min-w-0 items-center gap-0.5 px-2 pb-2 pt-1" data-qc="composer-tools">
@@ -750,6 +768,18 @@ export function QuickCreationAgentPage() {
     </div>
   );
 
+  /* 从涌现来的：先看清带来了什么，再挑风格开始。不要求放稿件 */
+  const handoffBody = (
+    <div className="h-full overflow-y-auto" data-qc="handoff">
+      <div className="mx-auto flex w-full max-w-[780px] flex-col gap-5 px-4 pb-24 pt-8 max-md:pt-4">
+        {handoffLoading ? <div role="status" className="flex items-center gap-2 text-[13px] text-token-muted"><MapSpinner size={14} />正在读取从涌现带来的内容…</div>
+          : handoffError ? <p role="alert" className="m-0 text-[13px] text-token-secondary">{handoffError}</p>
+            : handoff && <HandoffStrip handoff={handoff} />}
+        {composer}
+        <StyleInspiration templates={templates} selectedId={template?.id} onSelect={selectStyle} onBrowseAll={() => setStyleSheetOpen(true)} />
+      </div>
+    </div>
+  );
   const landingBody = (
     <div className="qc-landing relative isolate h-full overflow-y-auto" data-qc="landing">
       <img src="/quick-creation/landing-background.webp" alt="" aria-hidden="true" decoding="async"
@@ -1071,10 +1101,11 @@ export function QuickCreationAgentPage() {
           <div role="status" className="flex h-full items-center justify-center gap-2 text-[13px] text-token-muted"><MapSpinner size={14} />{reconnecting ? '任务状态暂时没有读到，正在重新连接…' : '正在打开任务…'}</div>
         ) : runId ? (
           <div className="flex h-full min-h-0 flex-col">
+            {run?.emergenceWorkId && <HandoffBar key={run.emergenceWorkId} workId={run.emergenceWorkId} />}
             {reconnecting && <p role="status" data-qc="reconnecting" className="m-0 shrink-0 px-3 py-2 text-[13px] text-token-secondary">连接暂时中断，正在恢复状态。这里保留了上一次读到的进度。</p>}
             <div className="min-h-0 flex-1"><WorkbenchLayout pane={runError ? 'preview' : pane} conversation={runConversation} composer={runFooter} preview={preview} /></div>
           </div>
-        ) : chatting ? chatBody : landingBody}
+        ) : workId ? handoffBody : chatting ? chatBody : landingBody}
       </div>
       {!runId && composeSheets}
     </div>

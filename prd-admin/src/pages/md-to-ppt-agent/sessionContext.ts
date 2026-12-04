@@ -9,6 +9,8 @@ export interface PptSessionContext {
   sessionKey: string;
   outlineRunKey: string;
   launch: DesignArtifactLaunchContext | null;
+  /** 从涌现的一条方向来的作品编号。会话跟着它走，不占「上一次会话」的位置 */
+  emergenceWorkId?: string;
   /** 发布落到哪个团队：知识交接带在 launch 里，不带资料的空白会话单独带；都没有即个人空间。 */
   destinationTeamId?: string;
 }
@@ -57,6 +59,8 @@ export function resolvePptSessionContext(
     return contextFor(id, launch);
   }
   const params = new URLSearchParams(location.search);
+  const workId = params.get('emergenceWork');
+  if (workId) return { ...contextFor(`emergence:${workId}`, null), emergenceWorkId: workId };
   if (params.get(FRESH_PPT_SESSION_PARAM) === '1') {
     return contextFor(JSON.stringify(['fresh', location.key]), null, validTeamId(params.get('destTeam')));
   }
@@ -72,6 +76,8 @@ export function resolvePptSessionContext(
 }
 
 export function activatePptSessionContext(context: PptSessionContext, storage: Pick<Storage, 'setItem'>): void {
+  /* 从涌现来的不记：下次直接打开这一页，仍是用户自己上一次的会话 */
+  if (context.emergenceWorkId) return;
   try {
     storage.setItem(ACTIVE_CONTEXT_KEY, JSON.stringify({
       id: context.id,

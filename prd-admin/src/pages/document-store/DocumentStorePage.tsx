@@ -2864,7 +2864,7 @@ function StoreDetailView({ storeId, onBack, onOpenLibrary, onOpenLegacySyncPanel
           : null}
       />
       {videoEntryId && <QuickVideoLauncher key={videoEntryId} source={{ kind: 'kb-entry', id: videoEntryId, storeId }}
-        onClose={() => setVideoEntryId(undefined)} onStarted={() => { setVideoEntryId(undefined); refreshSourceVideos(); }} />}
+        onClose={() => setVideoEntryId(undefined)} onStarted={() => { setVideoEntryId(undefined); refreshSourceVideos(); }} onEmergence={navigate} />}
       {canManageTutorialGraph && showTutorialGraph && tutorialGraph && (
         <TutorialLinkGraphDrawer
           storeId={storeId}

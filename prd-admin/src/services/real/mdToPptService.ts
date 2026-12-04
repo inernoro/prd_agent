@@ -131,6 +131,8 @@ export interface OutlineStreamPageEvent {
 }
 
 export interface MdToPptOutlineStreamOptions extends MdToPptOutlineRequest {
+  /** 从涌现的一条方向带来的。原文由服务端取 */
+  emergenceWorkId?: string;
   onMeta?: (meta: OutlineStreamMeta) => void;
   onPage?: (page: OutlineStreamPageEvent) => void;
   /** 服务器权威：大纲也是一次 Run，runId 用于刷新后取回结果 */
@@ -178,6 +180,7 @@ export function streamMdToPptOutline(options: MdToPptOutlineStreamOptions): () =
           })),
           chatHistory: options.chatHistory,
           targetPages: options.targetPages,
+          emergenceWorkId: options.emergenceWorkId,
         }),
         signal: abortController.signal,
       });
@@ -793,6 +796,8 @@ export async function publishMdToPpt(req: MdToPptPublishRequest): Promise<{
 // ============ Runs（server-authority：刷新可重连/查看历史）============
 
 export interface MdToPptRunDetail {
+  /** 从涌现来的大纲：当时的要求，换个标签页也找得回 */
+  instructionText?: string | null;
   editContext?: MdToPptEditContext | null;
   editContextError?: string | null;
   id: string;

@@ -737,12 +737,12 @@ public class EmergenceController : ControllerBase
     [HttpPost("nodes/{nodeId}/works")]
     public async Task<IActionResult> MakeWork(string nodeId, [FromBody] MakeEmergenceWorkRequest request)
     {
-        if (request.Kind is not (EmergenceWorkKind.Knowledge or EmergenceWorkKind.Web)) return Bad("还不能做成这一种");
+        if (!EmergenceWorkKind.IsKnown(request.Kind)) return Bad("还不能做成这一种");
         var node = await _db.EmergenceNodes.Find(x => x.Id == nodeId).FirstOrDefaultAsync(None);
         if (node == null || node.NodeType == EmergenceNodeType.Seed) return NotFound(ApiResponse<object>.Fail(ErrorCodes.NOT_FOUND, "这条方向已经不在了"));
         var tree = await OwnTreeAsync(node.TreeId);
         if (tree == null) return TreeMissing();
-        var work = await _works.GetOrCreateAsync(tree, node, request.Kind);
+        var work = await _works.GetOrCreateAsync(tree, node, request.Kind!);
         await TouchAsync(tree.Id);
         return Ok(ApiResponse<object>.Ok(new { work = (await _works.ViewAsync(new[] { work }))[0] }));
     }
@@ -755,20 +755,60 @@ public class EmergenceController : ControllerBase
         return await HandoffAsync(await _db.EmergenceWorks.Find(x => x.Id == workId && x.OwnerId == userId).FirstOrDefaultAsync(None));
     }
 
-    /// <summary>从一张做好的网页找回它来自哪条方向。不是从涌现来的返回空</summary>
+    /// <summary>从一张做好的网页、演示或托管的短片找回它来自哪条方向。不是从涌现来的返回空</summary>
     [HttpGet("works/by-site/{siteId}")]
     public async Task<IActionResult> GetWorkBySite(string siteId)
     {
         var userId = GetUserId();
         var run = await _db.DesignArtifactRuns.Find(x => x.UserId == userId && x.EmergenceWorkId != null
-            && (x.ArtifactSiteId == siteId || x.ProducedArtifactSiteId == siteId)).FirstOrDefaultAsync(None);
+            && (x.ArtifactSiteId == siteId || x.ProducedArtifactSiteId == siteId || x.QuickCreationPublishedSiteId == siteId)).FirstOrDefaultAsync(None);
         var work = run == null ? null : await _db.EmergenceWorks.Find(x => x.Id == run.EmergenceWorkId && x.OwnerId == userId).FirstOrDefaultAsync(None);
+        return work == null ? Ok(ApiResponse<object?>.Ok(null)) : await HandoffAsync(work);
+    }
+
+    /// <summary>从一篇存下来的条目找回它来自哪条方向。不是从涌现来的返回空</summary>
+    [HttpGet("works/by-entry/{entryId}")]
+    public async Task<IActionResult> GetWorkByEntry(string entryId)
+    {
+        var userId = GetUserId();
+        var work = await _db.EmergenceWorks.Find(x => x.EntryId == entryId && x.OwnerId == userId && x.Kind == EmergenceWorkKind.Knowledge).FirstOrDefaultAsync(None);
         return work == null ? Ok(ApiResponse<object?>.Ok(null)) : await HandoffAsync(work);
     }
 
     private async Task<IActionResult> HandoffAsync(EmergenceWork? work) => work == null
         ? NotFound(ApiResponse<object>.Fail(ErrorCodes.NOT_FOUND, "从涌现带来的内容已经不在了，回到方向重新点一次"))
         : Ok(ApiResponse<object>.Ok(await _works.HandoffAsync(work, GetUserId())));
+
+    /// <summary>试一次：写一件的结果，空是还没试。当场存下来</summary>
+    [HttpPut("works/{workId}/trial")]
+    public Task<IActionResult> MarkTrial(string workId, [FromBody] MarkEmergenceTrialRequest request) =>
+        TrialAsync(workId, work => _works.MarkTrialAsync(work, request.RowId?.Trim() ?? string.Empty, request.Held));
+
+    /// <summary>试一次：结果写回方向，有问题的成为限制</summary>
+    [HttpPost("works/{workId}/trial/settle")]
+    public Task<IActionResult> SettleTrial(string workId) => TrialAsync(workId, async work =>
+    {
+        await _works.SettleTrialAsync(work);
+        await TouchAsync(work.TreeId);
+    });
+
+    private async Task<IActionResult> TrialAsync(string workId, Func<EmergenceWork, Task> change)
+    {
+        var userId = GetUserId();
+        Task<EmergenceWork> Read() => _db.EmergenceWorks.Find(x => x.Id == workId && x.OwnerId == userId && x.Kind == EmergenceWorkKind.Trial).FirstOrDefaultAsync(None);
+        if (await Read() is not { } work) return await HandoffAsync(null);
+        try { await change(work); }
+        catch (EmergenceWorkException ex) { return Bad(ex.Message); }
+        return Ok(ApiResponse<object>.Ok(new { work = (await _works.ViewAsync(new[] { await Read() }))[0] }));
+    }
+
+    /// <summary>方案现在的全文，送评审之前给用户看</summary>
+    [HttpGet("works/{workId}/plan")]
+    public async Task<IActionResult> GetPlan(string workId)
+    {
+        try { return Ok(ApiResponse<object>.Ok(new { markdown = (await _works.PreparePlanAsync(workId, GetUserId(), Array.Empty<EmergenceHandoff.PlanCheck>())).Markdown })); }
+        catch (EmergenceWorkException ex) { return Bad(ex.Message); }
+    }
 
     /// <summary>存下来的条目换一个知识库</summary>
     [HttpPut("works/{workId}/store")]
@@ -894,6 +934,12 @@ public class CreateEmergenceRunRequest
     public string? Focus { get; set; }
     /// <summary>同一次点击的重试用同一个值，不会跑两次</summary>
     public string? ClientRequestId { get; set; }
+}
+
+public class MarkEmergenceTrialRequest
+{
+    public string? RowId { get; set; }
+    public bool? Held { get; set; }
 }
 
 public class MakeEmergenceWorkRequest

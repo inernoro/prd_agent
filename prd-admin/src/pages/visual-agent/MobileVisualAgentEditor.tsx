@@ -39,6 +39,7 @@ import { buildVisualAgentModelOptions, selectVisualModel, visualImageSizeChoices
 import { VisualModelIcon, VisualModelOptionContent, VisualModelMenuHeading, VisualModelMenuHint } from '@/components/visual-agent/VisualModelOptionContent';
 import { buildInlineImageToken, tryParseWxH } from '@/lib/visualAgentPromptUtils';
 import { parseVisualAgentHandoff } from '@/lib/visualAgentHandoff';
+import { PosterHandoff, portraitSize } from '@/components/emergence/PosterHandoff';
 
 // 与 AdvancedVisualAgentTab 的持久化契约一致（schemaVersion=1）
 const PERSIST_SCHEMA_VERSION = 1;
@@ -126,6 +127,9 @@ export default function MobileVisualAgentEditor(props: { workspaceId: string; on
 
   const [loading, setLoading] = useState(true);
   const [title, setTitle] = useState('');
+  /** 从涌现的一条方向带来的海报 */
+  const [emergenceWorkId, setEmergenceWorkId] = useState<string | null>(null);
+  const [wantsPortrait, setWantsPortrait] = useState(false);
   const [assets, setAssets] = useState<ImageAsset[]>([]);
   const [cards, setCards] = useState<GenCard[]>([]);
   const [input, setInput] = useState('');
@@ -182,6 +186,13 @@ export default function MobileVisualAgentEditor(props: { workspaceId: string; on
   useEffect(() => {
     if (sizeChoices.length) setSize(previous => sizeChoices.some(x => x.size === previous) ? previous : sizeChoices[0].size);
   }, [sizeChoices]);
+
+  useEffect(() => {
+    if (!wantsPortrait || !sizeChoices.length) return;
+    setWantsPortrait(false);
+    const portrait = portraitSize(sizeChoices);
+    if (portrait) setSize(portrait);
+  }, [wantsPortrait, sizeChoices]);
 
   const hasRunning = cards.some((c) => c.status === 'running');
   const observedRunIds = cards.filter(c => c.status === 'running' && c.runId).map(c => c.runId).join(',');
@@ -290,6 +301,7 @@ export default function MobileVisualAgentEditor(props: { workspaceId: string; on
       if (!alive) return;
       if (detailRes.success && detailRes.data) {
         setTitle(detailRes.data.workspace?.title || '未命名');
+        setEmergenceWorkId(detailRes.data.workspace?.emergenceWorkId ?? null);
         const sorted = [...(detailRes.data.assets ?? [])].sort(
           (a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()
         );
@@ -776,7 +788,11 @@ export default function MobileVisualAgentEditor(props: { workspaceId: string; on
           </div>
         ) : null}
 
-        {empty ? (
+        {!loading && emergenceWorkId ? (
+          <PosterHandoff key={emergenceWorkId} workId={emergenceWorkId} onDraft={(request) => { setWantsPortrait(true); setInput((previous) => previous.trim() ? previous : request); }} />
+        ) : null}
+
+        {empty && !emergenceWorkId ? (
           <div className="flex-1 flex flex-col items-center justify-center gap-3 px-6 text-center">
             <div className="text-[15px] font-medium" style={{ color: 'rgba(255,255,255,0.85)' }}>
               说一句话，生成第一张图

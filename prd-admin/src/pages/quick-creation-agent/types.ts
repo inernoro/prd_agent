@@ -225,6 +225,10 @@ export interface QcSourceVideoJob {
 }
 
 export interface QcRun {
+  /** 从涌现的一条方向带来的 */
+  emergenceWorkId?: string | null;
+  /** 服务端替这条方向放进来的资料，改一版时会重新放 */
+  carriedAttachmentIds?: string[] | null;
   source?: QcSource;
   linkedSource?: QcSource & { href: string };
   aspect?: QcAspect;
@@ -358,6 +362,10 @@ export interface CreateRunInput {
   duration?: DurationChoice;
   trial?: boolean;
   narration?: QcNarrationChoice;
+  /** 从涌现的一条方向带来的。材料由服务端取，同一条方向只做一支 */
+  emergenceWorkId?: string;
+  /** 从哪一支改一版。不传时，已经做好的直接打开 */
+  reviseRunId?: string;
 }
 
 export interface QcBriefContext {

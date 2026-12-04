@@ -7,7 +7,8 @@ import type { EmergenceWorkKind } from '@/services/contracts/emergence';
 import { moveOf, WORK_LABEL, type Direction } from './model';
 import { OutletArt } from './FlatArt';
 import { DirectionFace } from './Stars';
-import { OUTLETS, useOpenWork, WORK_REGISTRY } from './pieces';
+import { OUTLETS, WORK_REGISTRY } from '@/components/emergence/works';
+import { useOpenWork } from './pieces';
 import { useSession, useWorkbench } from './store';
 
 /** 一条方向能做成什么。做过的带一个点，再点就是打开它 */
@@ -20,13 +21,13 @@ export function Outlets({ direction: d }: { direction: Direction }) {
   const go = async (kind: EmergenceWorkKind) => {
     const had = session.works.find(w => w.nodeId === d.id && w.kind === kind);
     /* 做好的直接打开；没做好或被删的先问服务端要最新的那一件 */
-    if (had?.state === 'done' || had?.state === 'running') return open(had);
+    if (had && had.state !== 'draft' && had.state !== 'gone') return void open(had);
     setMaking(kind);
     const work = await make(d.id, kind);
     setMaking(undefined);
     if (!work) return;
     /* 存条目是一下子的事，人留在画布上；要换一个库，打开条目再换 */
-    if (kind === 'knowledge') toast.success(work.stateLabel, '就挂在这条方向下面，点开可以换一个知识库'); else open(work);
+    if (kind === 'knowledge') toast.success(work.stateLabel, '就挂在这条方向下面，点开可以换一个知识库'); else void open(work);
   };
   return <div className="emw-outlets" role="toolbar" aria-label={`把「${d.title}」做成什么`}>
     {OUTLETS.map(g => <span key={g.name} role="group" aria-label={g.name}>{g.kinds.map(kind => {

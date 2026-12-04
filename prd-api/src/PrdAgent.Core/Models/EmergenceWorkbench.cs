@@ -310,6 +310,14 @@ public class EmergenceWork
     /// <summary>知识条目</summary>
     public string? EntryId { get; set; }
     public string? StoreId { get; set; }
+    /// <summary>海报画在哪张画布上</summary>
+    public string? WorkspaceId { get; set; }
+
+    // ── 试一次 ──
+    /// <summary>要试的几件事和结果。写过任何一件以后就不再跟着方向变</summary>
+    public List<EmergenceTrialRow> Rows { get; set; } = new();
+    /// <summary>什么时候写回方向的。写回以后不再改</summary>
+    public DateTime? SettledAt { get; set; }
 
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
@@ -319,4 +327,30 @@ public static class EmergenceWorkKind
 {
     public const string Knowledge = "knowledge";
     public const string Web = "web";
+    /// <summary>短片，快速创作来做</summary>
+    public const string Video = "video";
+    /// <summary>演示，MD 转 PPT 来做</summary>
+    public const string Deck = "deck";
+    /// <summary>海报，视觉创作来做</summary>
+    public const string Poster = "poster";
+    /// <summary>方案，送产品评审</summary>
+    public const string Plan = "plan";
+    /// <summary>找人试一次，结果写回方向</summary>
+    public const string Trial = "trial";
+
+    public static bool IsKnown(string? kind) => kind is Knowledge or Web or Video or Deck or Poster or Plan or Trial;
+}
+
+/// <summary>要找人试的一件事</summary>
+public class EmergenceTrialRow
+{
+    public string Id { get; set; } = string.Empty;
+    /// <summary>靠不住的是什么</summary>
+    public string Ask { get; set; } = string.Empty;
+    /// <summary>怎么试</summary>
+    public string How { get; set; } = string.Empty;
+    /// <summary>从哪来：要先弄清、哪个论点、给谁看</summary>
+    public string From { get; set; } = string.Empty;
+    /// <summary>没问题、有问题，没试是空</summary>
+    public bool? Held { get; set; }
 }

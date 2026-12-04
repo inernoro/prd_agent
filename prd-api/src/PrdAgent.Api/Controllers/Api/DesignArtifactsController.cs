@@ -199,7 +199,7 @@ public sealed partial class DesignArtifactsController : ControllerBase
         CreateDesignArtifactRunRequest request, QuickCreationInput? quickCreation = null,
         List<DesignReferenceImage>? quickImages = null, DesignArtifactDesignDirection? quickDirection = null,
         string? retryOfRunId = null, DesignArtifactRun? resumeFilm = null, int? retryFilmScene = null,
-        List<QuickCreationRunNote>? quickCreationNotes = null)
+        List<QuickCreationRunNote>? quickCreationNotes = null, string? emergenceWorkId = null)
     {
         var userId = this.GetRequiredUserId();
         var taskPermitId = TaskExecutionContext.Current?.PermitId;
@@ -248,10 +248,10 @@ public sealed partial class DesignArtifactsController : ControllerBase
 
         EmergenceWork? emergenceWork = null;
         DesignUploadedSource? emergenceSource = null;
-        if (!isCodeFilm && quickCreation == null && TrimOptional(request.EmergenceWorkId, 64) is { } emergenceWorkId)
+        if (!isCodeFilm && quickCreation == null && TrimOptional(request.EmergenceWorkId, 64) is { } webWorkId)
         {
             if (_emergenceWorks == null) return Conflict(ApiResponse<object>.Fail("EMERGENCE_UNAVAILABLE", "暂时接不住从涌现带来的内容，请稍后再试"));
-            try { (emergenceWork, emergenceSource) = await _emergenceWorks.PrepareWebAsync(emergenceWorkId, userId); }
+            try { (emergenceWork, emergenceSource) = await _emergenceWorks.PrepareAsync(webWorkId, userId, EmergenceWorkKind.Web); }
             catch (EmergenceWorkException ex) { return BadRequest(ApiResponse<object>.Fail(ErrorCodes.INVALID_FORMAT, ex.Message)); }
             // 同一条方向的网页只有一张：已经在做或做好了，就回到那一次
             if (await _emergenceWorks.CurrentRunAsync(emergenceWork.Id) is { } current
@@ -415,7 +415,7 @@ public sealed partial class DesignArtifactsController : ControllerBase
             LlmRequestPolicy = requestPolicy,
             RuntimeConnectionId = capability.ConnectionId,
             Instruction = instruction,
-            EmergenceWorkId = emergenceWork?.Id,
+            EmergenceWorkId = emergenceWork?.Id ?? emergenceWorkId,
             Title = TrimOptional(emergenceWork?.Title ?? request.Title, 200)
                     ?? (snapshots.Count > 0 ? snapshots[0].Title : Path.GetFileNameWithoutExtension(uploadedSources[0].FileName)),
             KnowledgeReferences = snapshots.ToList(),
@@ -1648,6 +1648,7 @@ public sealed partial class DesignArtifactsController : ControllerBase
             Theme = presentation.Theme,
             Op = restarted.Operation == DesignArtifactOperations.Edit ? "patch" : "convert",
             ParentOutlineRunId = sourceCompatibility.ParentOutlineRunId,
+            EmergenceWorkId = sourceCompatibility.EmergenceWorkId,
             ParentPlanContentHash = sourceCompatibility.ParentPlanContentHash,
             ParentRunId = presentation.ParentRunId,
             ParentHtmlHash = presentation.ParentPackageHash,

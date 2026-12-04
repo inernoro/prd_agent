@@ -17,7 +17,9 @@ import { LensRail } from './LensRail';
 import { OriginPanel } from './OriginPanel';
 import { ScopePicker } from './ScopePicker';
 import { clip, gathered, halfRead, kidsOf, ORIGIN, paragraphCount, refKey, rootsOf, toneVar, WORK_LABEL, type Direction, type Session } from './model';
-import { CitedText, ExportDialog, QuoteRef, RunClock, SourceReader, tone, toneOf, useOpenWork, WORK_REGISTRY } from './pieces';
+import { CitedText, ExportDialog, QuoteRef, RunClock, SourceReader, tone, toneOf, useOpenWork } from './pieces';
+import { WORK_REGISTRY } from '@/components/emergence/works';
+import { TrialSheet } from './TrialSheet';
 import { Sky } from './FlatArt';
 import { Core, DirectionFace, HistoryCover, Orbits, Planet, planetOf } from './Stars';
 import { growingRun, probingRun, runningOf, useSession, useWorkbench } from './store';
@@ -288,6 +290,7 @@ export function EmergenceWorkbench() {
         {picked && <aside className="emw-side" aria-label="选定的方向" hidden={Boolean(reading) && !isMobile}><DirectionPanel key={picked.id} direction={picked} onClose={() => patch({ selected: undefined })} /></aside>}
       </div>}
 
+      {session.canEdit && <TrialSheet />}
       {exporting && <ExportDialog onClose={() => setExporting(false)} />}
       {allHistory && <ResponsiveDialog open title="历史涌现" onOpenChange={setAllHistory} maxWidth={860} mobileHeight="full" content={past.length ? <HistoryGrid items={past} onOpen={pickHistory} onRemove={item => void drop(item)} /> : <p>做过的涌现会出现在这里。</p>} />}
     </main>

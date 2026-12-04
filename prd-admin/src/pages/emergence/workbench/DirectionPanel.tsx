@@ -5,7 +5,7 @@ import { TraceDialog } from '@/components/emergence/Handoff';
 import { MapSpinner } from '@/components/ui/VideoLoader';
 import { useIsMobile } from '@/hooks/useBreakpoint';
 import type { EmergenceNote, EmergenceNoteKind, EmergenceWork, InheritedNote } from '@/services/contracts/emergence';
-import { kidsOf, NOTE_LABEL, ORIGIN, parentsOf, WORK_LABEL, type Direction } from './model';
+import { kidsOf, NOTE_LABEL, ORIGIN, parentsOf, triedOf, WORK_LABEL, type Direction } from './model';
 import { Evidence, Field, Score, StatusChip, useOpenWork, WorkThumb } from './pieces';
 import { Outlets } from './NodeBar';
 import { ProbeList } from './Probes';
@@ -19,7 +19,7 @@ function WorkRow({ work, description, onTrace }: { work: EmergenceWork; descript
     <li className="emw-work-row" data-testid={`work-${work.kind}`} data-state={work.state}>
       <button type="button" data-testid={`open-${work.kind}`} onClick={() => open(work)}><WorkThumb work={work} description={description} />
         <span><strong>{WORK_LABEL[work.kind]}</strong><em>{work.stateLabel}</em></span></button>
-      {work.state !== 'draft' && <Button variant="ghost" size="sm" data-testid={`trace-${work.kind}`} aria-label={`${WORK_LABEL[work.kind]}的出处`} title="出处" onClick={onTrace}><Route size={15} /></Button>}
+      {work.state !== 'draft' && work.kind !== 'trial' && <Button variant="ghost" size="sm" data-testid={`trace-${work.kind}`} aria-label={`${WORK_LABEL[work.kind]}的出处`} title="出处" onClick={onTrace}><Route size={15} /></Button>}
     </li>
   );
 }
@@ -80,6 +80,7 @@ export function DirectionPanel({ direction, onClose }: { direction: Direction; o
   const [tracing, setTracing] = useState<EmergenceWork>();
   const works = session.works.filter((w) => w.nodeId === direction.id);
   const from = parentsOf(session, direction), up = session.directions.find((d) => d.id === direction.parentId);
+  const tried = triedOf(session, direction.id);
   const go = (d: Direction) => <button type="button" key={d.id} onClick={() => patch({ selected: d.id })}><DirectionFace session={session} direction={d} size={20} />{d.title}</button>;
 
   return (
@@ -102,7 +103,8 @@ export function DirectionPanel({ direction, onClose }: { direction: Direction; o
           <Field label="做什么" long testId="direction-task" value={direction.task} disabled={!session.canEdit} onSave={(task) => void editNode(direction.id, { task })} />
           <Field label="给谁看" placeholder="写一个具体的人" testId="direction-audience" value={direction.audience} disabled={!session.canEdit} onSave={(audience) => void editNode(direction.id, { audience })} />
         </section>
-        {direction.unknown && <section data-testid="panel-unknown"><h3>{direction.kind ? '要先成立' : '要先弄清'}</h3><p className="emw-unknown">{direction.unknown}</p></section>}
+        {tried && <section data-testid="panel-tried"><h3>试过的结果</h3>{tried.map((r) => <p key={r.id} className="emw-unknown" data-held={Boolean(r.held)}><b>{r.held ? '没问题' : '有问题'}</b>{r.ask}</p>)}</section>}
+        {direction.unknown && !tried?.some((r) => r.ask === direction.unknown) && <section data-testid="panel-unknown"><h3>{direction.kind ? '要先成立' : '要先弄清'}</h3><p className="emw-unknown">{direction.unknown}</p></section>}
         <section><h3>依据</h3><Evidence session={session} direction={direction} /></section>
       </div>
       {session.canEdit && <NoteComposer direction={direction} />}

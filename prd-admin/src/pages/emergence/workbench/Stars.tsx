@@ -3,7 +3,7 @@ import type { CSSProperties } from 'react';
 import type { EmergenceTreeSummary } from '@/services/contracts/emergence';
 import { parentsOf, WORK_LABEL, type Direction, type Tree } from './model';
 import { Bloom, COVER_FACES, DreamFace, PlanetFace, SplitFace } from './FlatArt';
-import { WORK_REGISTRY } from './pieces';
+import { WORK_REGISTRY } from '@/components/emergence/works';
 
 /** 主方向各有一颗自己的行星，挂在下面的跟着它 */
 export const planetOf = (s: Pick<Tree, 'directions'>, d: Direction): number => {

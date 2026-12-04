@@ -138,9 +138,12 @@ export type EmergenceRun = {
   startedAt?: string;
 };
 
-export type EmergenceWorkKind = 'knowledge' | 'web';
-/** 未开始、生成中、做好了、需要处理、做好过但被删了 */
-export type EmergenceWorkState = 'draft' | 'running' | 'done' | 'failed' | 'gone';
+export type EmergenceWorkKind = 'knowledge' | 'web' | 'video' | 'deck' | 'poster' | 'plan' | 'trial';
+/** 未开始、生成中、等你确认、做好了、需要处理、做好过但被删了 */
+export type EmergenceWorkState = 'draft' | 'running' | 'review' | 'done' | 'failed' | 'gone';
+
+/** 要找人试的一件事。held：没问题、有问题，没试是空 */
+export type EmergenceTrialRow = { id: string; ask: string; how: string; from: string; held?: boolean | null };
 
 export type EmergenceWork = {
   id: string;
@@ -156,6 +159,19 @@ export type EmergenceWork = {
   entryId?: string;
   storeId?: string;
   storeName?: string;
+  /** 海报画在哪块画布 */
+  workspaceId?: string;
+  /** 方案送出去的那份评审 */
+  submissionId?: string;
+  /** 演示还在定大纲时，大纲任务的编号 */
+  outlineRunId?: string;
+  /** 海报画好的那张 */
+  imageUrl?: string;
+  /** 短片来自哪个网页、哪一版 */
+  upstream?: { workId?: string; siteId: string; title: string; versionAt?: string } | null;
+  /** 试一次：几件事和结果。写回方向以后有 settledAt */
+  rows?: EmergenceTrialRow[] | null;
+  settledAt?: string | null;
   createdAt: string;
 };
 

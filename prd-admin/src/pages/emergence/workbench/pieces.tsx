@@ -1,29 +1,29 @@
 import { useEffect, useState, type CSSProperties } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { BookOpenText, ExternalLink, Globe2, X, type LucideIcon } from 'lucide-react';
+import { ExternalLink, X } from 'lucide-react';
 import { Button } from '@/components/design/Button';
 import { ResponsiveDialog } from '@/components/ui/ResponsiveDialog';
 import { MaterialReader } from '@/components/emergence/Handoff';
+import { WORK_REGISTRY } from '@/components/emergence/works';
 import { useIsMobile } from '@/hooks/useBreakpoint';
-import type { EmergenceRef, EmergenceWork, EmergenceWorkKind } from '@/services/contracts/emergence';
+import type { EmergenceRef, EmergenceWork } from '@/services/contracts/emergence';
 import { clip, STATUS_LABEL, STATUS_ORDER, toneVar, treeMarkdown, type Direction, type Session } from './model';
 import { useSession, useWorkbench } from './store';
-
-/** 作品种类：图标、怎么说、做好以后在哪打开。接一种新作品在这里加一行 */
-export const WORK_REGISTRY: Record<EmergenceWorkKind, { icon: LucideIcon; action: string; openPath: (work: EmergenceWork) => string }> = {
-  web: { icon: Globe2, action: '做成网页，发个链接就能看', openPath: (w) => `/web-pages?emergenceWork=${w.id}` },
-  knowledge: { icon: BookOpenText, action: '存进知识库', openPath: (w) => `/document-store?store=${w.storeId ?? ''}&entry=${w.entryId ?? ''}&emergenceWork=${w.id}` },
-};
-/** 去处：讲给别人、留下来 */
-export const OUTLETS: { name: string; kinds: EmergenceWorkKind[] }[] = [{ name: '讲给别人', kinds: ['web'] }, { name: '留下来', kinds: ['knowledge'] }];
 
 export const tone = (s: Session, materialId: string) => ({ '--tone': toneVar(s, materialId) }) as CSSProperties;
 export const toneOf = (color: string) => ({ '--tone': color }) as CSSProperties;
 const where = (r: EmergenceRef) => r.quote ? `${r.materialTitle} · 第 ${r.paragraph} 段` : '你没有权限查看这份材料';
 
+/** 打开一件作品。试一次就在画布上；画布被删掉的海报先让服务端另开一块 */
 export function useOpenWork() {
   const navigate = useNavigate();
-  return (work: EmergenceWork) => navigate(WORK_REGISTRY[work.kind].openPath(work));
+  return async (work: EmergenceWork) => {
+    const { make, patch } = useWorkbench.getState();
+    const at = work.kind === 'poster' && !work.workspaceId ? await make(work.nodeId, work.kind) : work;
+    if (!at) return;
+    const { path } = WORK_REGISTRY[at.kind];
+    if (path) navigate(path(at)); else patch({ trying: at.id });
+  };
 }
 
 /** 回答下面直接把原句摆出来：不用点开也看得见依据是什么 */
@@ -77,11 +77,14 @@ export function SourceReader() {
   );
 }
 
-/** 作品缩略图：条目画成一页纸，网页做好以后画成一张页面，还没有成品时只放图标 */
+/** 作品缩略图：海报是画好的那张，条目和方案画成一页纸，试一次是几行勾，其余做好以后画成一张页面，还没有成品时只放图标 */
 export function WorkThumb({ work, description }: { work: EmergenceWork; description?: string }) {
   const Icon = WORK_REGISTRY[work.kind].icon;
   return <span className="emw-thumb" data-kind={work.kind} aria-hidden="true">
-    {work.state === 'done' ? <span className="emw-paper"><b>{work.title}</b>{description}</span> : <span className="emw-thumb-wait"><Icon size={20} /></span>}
+    {work.kind === 'trial' ? <span className="emw-paper emw-paper-trial">{(work.rows ?? []).map((r) => <i key={r.id} data-held={r.held ?? undefined}>{r.ask}</i>)}</span>
+      : work.imageUrl ? <img src={work.imageUrl} alt="" loading="lazy" />
+        : work.state === 'done' && ['video', 'deck'].includes(work.kind) ? <span className="emw-thumb-made"><Icon size={20} />{work.title}</span>
+          : work.state === 'done' || work.kind === 'plan' ? <span className="emw-paper"><b>{work.title}</b>{description}</span> : <span className="emw-thumb-wait"><Icon size={20} /></span>}
   </span>;
 }
 

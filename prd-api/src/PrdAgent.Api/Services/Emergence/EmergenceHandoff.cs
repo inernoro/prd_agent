@@ -13,6 +13,12 @@ public static class EmergenceHandoff
 {
     /// <summary>后面的话只给模型，不给用户看，也不进重试时回填的要求</summary>
     private const string GuardMark = "\n\n【只用来理解要求，不要写进页面】\n";
+
+    /// <summary>做出来的东西怎么称呼，写进给模型的话里</summary>
+    private static string Noun(string kind) => kind switch
+    {
+        EmergenceWorkKind.Video => "成片", EmergenceWorkKind.Deck => "演示", EmergenceWorkKind.Poster => "画面", _ => "页面",
+    };
     /// <summary>网页生成要求的上限是 4000 字，留出补充说明的位置</summary>
     public const int MaxRequestCharacters = 4000;
 
@@ -22,27 +28,64 @@ public static class EmergenceHandoff
     /// <summary>接手页输入框里预先写好的要求，用户可以改</summary>
     public static string Request(EmergenceWork work)
     {
-        var lines = new List<string> { work.Task.Trim() };
-        if (!string.IsNullOrWhiteSpace(work.Audience)) lines.Add($"给{work.Audience.Trim()}看。");
-        if (!string.IsNullOrWhiteSpace(work.Description) && work.Description.Trim() != work.Task.Trim()) lines.Add($"思路：{work.Description.Trim()}");
-        lines.Add("数字和说法只用带入的原文。");
+        var audience = work.Audience.Trim();
+        var lines = work.Kind switch
+        {
+            EmergenceWorkKind.Video => new List<string>
+            {
+                $"做一支短片，{(audience.Length > 0 ? $"讲给{audience}" : "讲清这件事")}：先说他们卡在哪，再讲「{work.Title.Trim()}」怎么帮到他们。",
+                $"做什么：{work.Task.Trim()}", "数字和说法只用带入的原文。",
+            },
+            EmergenceWorkKind.Deck => new List<string>
+            {
+                $"做一份 6 页的演示，讲清「{work.Title.Trim()}」，5 分钟讲完。", audience.Length > 0 ? $"讲给{audience}听。" : string.Empty,
+                $"思路：{work.Description.Trim()}", "最后一页写要听众决定的一件事。数字和说法只用带入的原文。",
+            },
+            EmergenceWorkKind.Poster => new List<string>
+            {
+                $"一张竖版海报，纯平面插画，大色块。主标题「{work.Title.Trim()}」。", $"把这件事画成一个场景，一眼看懂：{work.Description.Trim()}",
+                audience.Length > 0 ? $"给{audience}看。" : string.Empty,
+            },
+            _ => WebLines(),
+        };
         var room = 2400;
         var notes = work.Notes.Select(x => $"{EmergenceNoteKind.Label(x.Kind)}：{x.Text.Trim()}").TakeWhile(x => (room -= x.Length) > 0).ToList();
         lines.AddRange(notes);
         if (notes.Count < work.Notes.Count) lines.Add($"另有 {work.Notes.Count - notes.Count} 条写不下，列在上面的交代里，也要做到。");
         return string.Join("\n", lines.Where(x => x.Length > 0));
+
+        List<string> WebLines()
+        {
+            var web = new List<string> { work.Task.Trim() };
+            if (audience.Length > 0) web.Add($"给{audience}看。");
+            if (!string.IsNullOrWhiteSpace(work.Description) && work.Description.Trim() != work.Task.Trim()) web.Add($"思路：{work.Description.Trim()}");
+            web.Add("数字和说法只用带入的原文。");
+            return web;
+        }
     }
 
     /// <summary>真正交给生成服务的要求：用户写的，加上哪些话不能出现</summary>
-    public static string Instruction(EmergenceWork work, string request)
+    public static string Instruction(EmergenceWork work, string request) => Visible(request).Trim() + Guard(work);
+
+    /// <summary>哪些话只用来理解、不能出现在作品里。给模型看，不给用户看</summary>
+    public static string Guard(EmergenceWork work)
     {
-        var sb = new StringBuilder(Visible(request).Trim()).Append(GuardMark);
+        var noun = Noun(work.Kind);
+        var sb = new StringBuilder(GuardMark);
         if (!string.IsNullOrWhiteSpace(work.Unknown))
-            sb.Append("还没有确认的事：").Append(work.Unknown.Trim()).AppendLine("。页面不要对这件事下结论，也不要把这句话写出来。");
-        sb.Append("页面只写读者要看的内容。不要出现「做什么」「给谁看」「还不知道」「依据」「资料」这类内部说法，")
+            sb.Append("还没有确认的事：").Append(work.Unknown.Trim()).Append("。").Append(noun).AppendLine("不要对这件事下结论，也不要把这句话写出来。");
+        sb.Append(noun).Append("只写读者要看的内容。不要出现「做什么」「给谁看」「还不知道」「依据」「资料」这类内部说法，")
           .Append("不要提到资料的名字、段落编号和来源，也不要复述上面的要求。");
         return sb.ToString();
     }
+
+    /// <summary>
+    /// 海报只有一句话能说，没有单独的材料通道：能写上去的原文接在要求后面，单独成段。
+    /// 除了标题和这些原文，别的字都不要写。
+    /// </summary>
+    public static string PosterFacts(IReadOnlyList<EmergenceRef> refs) => refs.Count == 0 ? string.Empty
+        : "\n\n画面上可以写的事实（只能用这里的数字和说法，挑一两句最有力的，不必都写）：\n" + string.Join("\n", refs.Select(x => x.Quote.Trim()).Distinct().Select(x => $"- {EmergencePrompts.Clip(x, 160)}"))
+            + "\n除了标题和上面的事实，画面上不要再写别的字。";
 
     public static string Visible(string instruction)
     {
@@ -83,6 +126,46 @@ public static class EmergenceHandoff
             // 旧方向没有逐段依据，照实写，不冒充原文
             sb.AppendLine("来自方向说明，不是逐段核对过的原文：").AppendLine().AppendLine(work.LegacyGrounding?.Trim() ?? "没有写下依据。").AppendLine();
         return sb.ToString().TrimEnd() + "\n";
+    }
+
+    /// <summary>评审要勾的一条规则，和用户勾了什么：no 不涉及，yes 涉及并且写了，gap 涉及但还没写，空是没勾</summary>
+    public sealed record PlanCheck(string Category, string Text, string? Answer);
+
+    /// <summary>
+    /// 送评审的方案：把方向、依据、要求、追问和试过的结果排成评审要看的样子，一句判断都不新编。
+    /// 依据只放原文，不带材料名和段号。
+    /// </summary>
+    public static string PlanBody(EmergenceWork work, string? goal, IReadOnlyList<EmergenceRef> refs, IReadOnlyList<EmergenceProbe> probes, EmergenceWork? trial, IReadOnlyList<PlanCheck> checks)
+    {
+        var sb = new StringBuilder();
+        void Section(string title, IEnumerable<string> lines)
+        {
+            var text = string.Join("\n\n", lines.Where(x => x.Length > 0));
+            if (text.Length > 0) sb.Append("## ").AppendLine(title).AppendLine().AppendLine(text).AppendLine();
+        }
+        sb.Append("# ").AppendLine(work.Title.ReplaceLineEndings(" ").Trim()).AppendLine().AppendLine(work.Description.Trim()).AppendLine();
+        Section("要解决的问题", new[] { goal?.Trim() ?? string.Empty });
+        Section("现状和依据", refs.Count > 0 ? refs.Where(x => x.Quote.Length > 0).Select(x => "> " + x.Quote.ReplaceLineEndings(" ").Trim())
+            : new[] { string.IsNullOrWhiteSpace(work.LegacyGrounding) ? string.Empty : $"{work.LegacyGrounding.Trim()}（来自方向说明，不是逐段核对过的原文）" });
+        Section("给谁用", new[] { work.Audience.Trim() });
+        Section("做什么", new[] { work.Task.Trim() });
+        Section("一直要守的", new[] { string.Join("\n", work.Notes.Select(x => $"- {EmergenceNoteKind.Label(x.Kind)}：{x.Text.Trim()}")) });
+        Section("想过会出什么问题", probes.Where(x => x.State is EmergenceProbeState.Open or EmergenceProbeState.Firm or EmergenceProbeState.Grown)
+            .Select(x => $"**{x.Title}**\n\n{x.Text}\n\n{(x.State == EmergenceProbeState.Open ? "打算这样补" : "已经补上")}：{x.Fix}"));
+        if (trial?.SettledAt != null)
+            Section("找人试过的结果", new[] { string.Join("\n", trial.Rows.Select(x => $"- {(x.Held == true ? "没问题" : "有问题")}：{x.Ask}（{x.How}）")) });
+        Section("还不确定的", new[] { work.Unknown?.Trim() ?? string.Empty });
+        if (checks.Count > 0)
+        {
+            sb.AppendLine("## 全局规则检查清单").AppendLine().AppendLine("| 分类 | 检查项 | 是否涉及 | 方案是否包含 |").AppendLine("| --- | --- | --- | --- |");
+            foreach (var check in checks)
+                sb.Append("| ").Append(check.Category).Append(" | ").Append(check.Text).Append(" | ")
+                    .Append(Box(check.Answer switch { "yes" or "gap" => true, "no" => false, _ => null })).Append(" | ")
+                    .Append(Box(check.Answer switch { "yes" => true, "gap" => false, _ => null })).AppendLine(" |");
+        }
+        return sb.ToString().TrimEnd() + "\n";
+
+        static string Box(bool? yes) => $"{(yes == true ? "[√]" : "[ ]")}是 {(yes == false ? "[√]" : "[ ]")}否";
     }
 
     public static class EntryMetadata

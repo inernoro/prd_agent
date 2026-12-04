@@ -1666,7 +1666,7 @@ export default function WebPagesPage() {
       }}
     >
       {videoSource && <QuickVideoLauncher key={videoSource} source={{ kind: 'site', id: videoSource }}
-        onClose={() => setVideoSource(undefined)} onStarted={() => { setVideoSource(undefined); refreshSourceVideos(); }} />}
+        onClose={() => setVideoSource(undefined)} onStarted={() => { setVideoSource(undefined); refreshSourceVideos(); }} onEmergence={navigate} />}
       {/* 右侧投放面板：桌面保留拖拽工作流；手机端用主按钮与分享入口，避免浮层遮挡首屏。 */}
       {!isMobile && (
         <ShareDock

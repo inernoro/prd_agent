@@ -2,6 +2,7 @@
  * 服务端给的一次涌现，换成画布要用的样子。只换形状，不另存状态。
  * 旧涌现树也走这里：没有的字段按旧数据补出来，依据只有一段文字的照实标明。
  */
+import { WORK_REGISTRY } from '@/components/emergence/works';
 import { isAssumption } from './lens';
 import { locateParagraph } from '@/components/emergence/paragraph';
 import type {
@@ -46,7 +47,9 @@ export type Session = Tree & {
 export const STATUS_LABEL: Record<EmergenceNodeStatus, string> = { idea: '想法', planned: '计划中', building: '在做', done: '已完成' };
 export const STATUS_ORDER = Object.keys(STATUS_LABEL) as EmergenceNodeStatus[];
 export const NOTE_LABEL: Record<EmergenceNoteKind, string> = { must: '要求', limit: '限制', idea: '创意' };
-export const WORK_LABEL: Record<EmergenceWorkKind, string> = { web: '网页', knowledge: '条目' };
+export const WORK_LABEL = Object.fromEntries(Object.entries(WORK_REGISTRY).map(([kind, w]) => [kind, w.label])) as Record<EmergenceWorkKind, string>;
+/** 试过并写回方向的结果。试的是哪几件记在那一次里，方向后来改了也看得到 */
+export const triedOf = (s: Pick<Tree, 'works'>, nodeId: string) => s.works.find((w) => w.nodeId === nodeId && w.kind === 'trial' && w.settledAt)?.rows ?? undefined;
 
 /** 丁香紫（3）留给设想 */
 const FACES = [0, 1, 2, 4, 5, 6, 7];

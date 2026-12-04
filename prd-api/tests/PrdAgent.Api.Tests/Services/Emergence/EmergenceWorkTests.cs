@@ -1,0 +1,164 @@
+using PrdAgent.Api.Services.Emergence;
+using PrdAgent.Core.Interfaces;
+using PrdAgent.Core.Models;
+using Shouldly;
+using Xunit;
+
+namespace PrdAgent.Api.Tests.Services.Emergence;
+
+/// <summary>第四段：短片、演示、海报、方案和试一次</summary>
+public class EmergenceWorkTests
+{
+    private static EmergenceRef Quote(string text, int paragraph) => new() { MaterialId = "m", MaterialTitle = "客服问题整理", Paragraph = paragraph, Quote = text };
+
+    private static EmergenceWork Work(string kind) => new()
+    {
+        Id = "w", Kind = kind, NodeId = "n", Title = "两问选套餐", Description = "先问人数，再指给一个套餐。", Task = "做一张一屏的选择页", Audience = "第一次来看套餐的客户",
+        Unknown = "三个人但不审稿的推荐哪个",
+        Notes = { new EmergenceNote { Kind = EmergenceNoteKind.Must, Text = "手机上十秒看完" }, new EmergenceNote { Kind = EmergenceNoteKind.Limit, Text = "不改现有页面" } },
+        Refs = { Quote("131 次问的是同一句", 1), Quote("58 人接着问该买哪个", 2) },
+    };
+
+    // ── 交出去 ──
+
+    [Theory]
+    [InlineData(EmergenceWorkKind.Video, "短片", "成片")]
+    [InlineData(EmergenceWorkKind.Deck, "6 页的演示", "演示")]
+    [InlineData(EmergenceWorkKind.Poster, "竖版海报", "画面")]
+    public void Every_outlet_already_knows_what_for_whom_and_the_limits(string kind, string what, string noun)
+    {
+        var work = Work(kind);
+        var request = EmergenceHandoff.Request(work);
+        foreach (var part in new[] { what, work.Title, work.Audience, "要求：手机上十秒看完", "限制：不改现有页面" }) request.ShouldContain(part);
+        foreach (var secret in new[] { work.Unknown!, "客服问题整理", "第 1 段", "131 次" }) request.ShouldNotContain(secret);
+        var sent = EmergenceHandoff.Instruction(work, request);
+        sent.ShouldContain($"{noun}不要对这件事下结论");
+        EmergenceHandoff.Visible(sent).ShouldBe(request);
+        (request.Length + EmergenceHandoff.Guard(work).Length).ShouldBeLessThan(EmergenceHandoff.MaxRequestCharacters);
+    }
+
+    [Fact]
+    public void Poster_facts_are_quotes_without_their_source()
+    {
+        var facts = EmergenceHandoff.PosterFacts(Work(EmergenceWorkKind.Poster).Refs);
+        facts.ShouldContain("- 131 次问的是同一句");
+        foreach (var secret in new[] { "客服问题整理", "第 1 段", "做一张一屏的选择页" }) facts.ShouldNotContain(secret);
+        EmergenceHandoff.PosterFacts(Array.Empty<EmergenceRef>()).ShouldBeEmpty();
+    }
+
+    // ── 方案 ──
+
+    private static EmergenceProbe Probe(string id, string state, DateTime? at = null) => new()
+    {
+        Id = id, NodeId = "n", State = state, Title = $"问题{id}", Text = "周末没人答", See = "翻上个月周末的咨询", Fix = "页面先给答案",
+        Lens = new EmergenceLens { Title = "值守" }, CreatedAt = at ?? DateTime.UnixEpoch,
+    };
+
+    [Fact]
+    public void Plan_puts_together_what_is_there_and_ticks_nothing_for_the_user()
+    {
+        var trial = new EmergenceWork { SettledAt = DateTime.UtcNow, Rows = { new() { Ask = "客户看得懂", How = "找 5 位试用", Held = false } } };
+        var work = Work(EmergenceWorkKind.Plan);
+        var plan = EmergenceHandoff.PlanBody(work, "客户自己选不出", work.Refs,
+            new[] { Probe("甲", EmergenceProbeState.Open), Probe("乙", EmergenceProbeState.Firm), Probe("丙", EmergenceProbeState.Dropped), Probe("丁", EmergenceProbeState.Clear) }, trial,
+            new[] { new EmergenceHandoff.PlanCheck("安全", "权限控制", "yes"), new("安全", "用户注销", "no"), new("数据", "旧数据", "gap"), new("业务", "短信费", null) });
+        foreach (var part in new[] { "客户自己选不出", "> 131 次问的是同一句", work.Task, work.Audience, "- 限制：不改现有页面", "问题甲", "打算这样补：页面先给答案", "已经补上：页面先给答案", "- 有问题：客户看得懂", work.Unknown! })
+            plan.ShouldContain(part);
+        foreach (var gone in new[] { "问题丙", "问题丁", "客服问题整理", "第 1 段" }) plan.ShouldNotContain(gone);
+        plan.ShouldContain("| 权限控制 | [√]是 [ ]否 | [√]是 [ ]否 |");
+        plan.ShouldContain("| 用户注销 | [ ]是 [√]否 | [ ]是 [ ]否 |");
+        plan.ShouldContain("| 旧数据 | [√]是 [ ]否 | [ ]是 [√]否 |");
+        plan.ShouldContain("| 短信费 | [ ]是 [ ]否 | [ ]是 [ ]否 |", Case.Sensitive, "没勾的照实留空");
+    }
+
+    [Fact]
+    public void Plan_without_probes_or_trial_has_no_empty_sections()
+    {
+        var work = Work(EmergenceWorkKind.Plan);
+        work.Notes.Clear(); work.Unknown = null;
+        var plan = EmergenceHandoff.PlanBody(work, null, work.Refs, Array.Empty<EmergenceProbe>(), new EmergenceWork { Rows = { new() { Ask = "还没试完", Held = true } } }, Array.Empty<EmergenceHandoff.PlanCheck>());
+        foreach (var title in new[] { "要解决的问题", "一直要守的", "想过会出什么问题", "找人试过的结果", "还不确定的", "检查清单" }) plan.ShouldNotContain(title);
+    }
+
+    // ── 状态读各自的任务 ──
+
+    private static DesignArtifactRun Run(string id, string status, int minute, bool trial = false) => new()
+    { Id = id, Status = status, CreatedAt = DateTime.UnixEpoch.AddMinutes(minute), QuickCreation = new QuickCreationInput { Trial = trial } };
+
+    [Fact]
+    public void A_failed_second_version_does_not_hide_the_finished_first_one()
+    {
+        EmergenceWorkService.Latest(new[] { Run("好的", RunStatuses.Done, 1), Run("没改成", RunStatuses.Error, 2) }).Id.ShouldBe("好的");
+        EmergenceWorkService.Latest(new[] { Run("好的", RunStatuses.Done, 1), Run("正在改", RunStatuses.Running, 2) }).Id.ShouldBe("正在改");
+        EmergenceWorkService.Latest(new[] { Run("失败", RunStatuses.Error, 1), Run("重试", RunStatuses.Queued, 2) }).Id.ShouldBe("重试");
+        EmergenceWorkService.Latest(new[] { Run("试看", RunStatuses.Done, 1, trial: true), Run("续做失败", RunStatuses.Error, 2) }).Id.ShouldBe("续做失败", "试看不是成片，续做没成要说出来");
+    }
+
+    [Fact]
+    public void States_are_read_from_each_agents_own_record()
+    {
+        EmergenceWorkService.MadeState(RunStatuses.Done, 100, true).State.ShouldBe("review", "试看要等用户确认");
+        EmergenceWorkService.MadeState(RunStatuses.Done, 100, false).State.ShouldBe("done");
+        EmergenceWorkService.MadeState(null, 0, false).State.ShouldBe("draft");
+        EmergenceWorkService.OutlineState("done").State.ShouldBe("review");
+        EmergenceWorkService.OutlineState("error").State.ShouldBe("failed");
+        EmergenceWorkService.PosterState(true, true, true, ImageGenRunStatus.Running, true).State.ShouldBe("running");
+        EmergenceWorkService.PosterState(true, false, true, ImageGenRunStatus.Failed, true).State.ShouldBe("done", "后来一张没画成，画好的还在");
+        EmergenceWorkService.PosterState(true, false, false, ImageGenRunStatus.Completed, true).State.ShouldBe("gone", "画好的图被删了");
+        EmergenceWorkService.PosterState(false, false, false, null, false).State.ShouldBe("gone");
+        EmergenceWorkService.PosterState(true, false, false, ImageGenRunStatus.Failed, false).State.ShouldBe("failed");
+        EmergenceWorkService.PlanState(ReviewStatuses.Done, 86, true).ShouldBe(("done", "评审通过，86 分"));
+        EmergenceWorkService.PlanState(ReviewStatuses.Error, null, null).State.ShouldBe("failed");
+        EmergenceWorkService.PlanState(null, null, null).State.ShouldBe("draft");
+    }
+
+    // ── 试一次 ──
+
+    private static readonly EmergenceNode Node = new() { Id = "n", Title = "两问选套餐", Audience = "第一次来看套餐的客户", Unknown = "三个人但不审稿的推荐哪个" };
+
+    [Fact]
+    public void Trial_lists_the_weak_spots_with_unsettled_ones_first()
+    {
+        var rows = EmergenceTrials.Rows(Node, new[] { Probe("固", EmergenceProbeState.Firm), Probe("开", EmergenceProbeState.Open, DateTime.UnixEpoch.AddDays(1)), Probe("清", EmergenceProbeState.Clear), Probe("长", EmergenceProbeState.Grown) });
+        rows.Select(x => x.Ask).ShouldBe(new[] { Node.Unknown, "问题开", "问题固", "第一次来看套餐的客户用得明白" });
+        rows.ShouldAllBe(x => x.How.Length > 0 && x.From.Length > 0 && x.Held == null);
+        EmergenceTrials.Rows(Node, Enumerable.Range(0, 9).Select(i => Probe(i.ToString(), EmergenceProbeState.Open))).Count.ShouldBe(EmergenceTrials.MaxRows);
+        EmergenceTrials.Rows(new EmergenceNode { Id = "旧" }, Array.Empty<EmergenceProbe>()).Single().Ask.ShouldBe("第一次看到它的人用得明白");
+    }
+
+    [Fact]
+    public void Half_done_trial_is_kept_and_only_failures_become_limits()
+    {
+        var work = new EmergenceWork { Kind = EmergenceWorkKind.Trial, Rows = EmergenceTrials.Rows(Node, new[] { Probe("甲", EmergenceProbeState.Open) }) };
+        EmergenceTrials.Started(work).ShouldBeFalse();
+        EmergenceTrials.StateOf(work).Label.ShouldBe("3 件事等你去试");
+        work.Rows[0].Held = false;
+        EmergenceTrials.Started(work).ShouldBeTrue("写过一件，要试的事就不再跟着方向变");
+        EmergenceTrials.StateOf(work).ShouldBe(("draft", "还有 2 件没写结果"));
+        work.Rows[1].Held = true; work.Rows[2].Held = true;
+        EmergenceTrials.Limits(work).ShouldBe(new[] { "试过有问题，要避开：三个人但不审稿的推荐哪个" });
+        work.SettledAt = DateTime.UtcNow;
+        EmergenceTrials.StateOf(work).ShouldBe(("done", "试过，1 件有问题"));
+    }
+
+    [Fact]
+    public void What_was_tried_is_no_longer_unknown_until_the_direction_changes()
+    {
+        var trial = new EmergenceWork { Rows = { new() { Ask = Node.Unknown!, Held = true } } };
+        EmergenceTrials.StillUnknown(Node, trial).ShouldBe(Node.Unknown, "没写回以前还是不知道");
+        trial.SettledAt = DateTime.UtcNow;
+        EmergenceTrials.StillUnknown(Node, trial).ShouldBeNull();
+        EmergenceTrials.StillUnknown(new EmergenceNode { Unknown = "换了一件事" }, trial).ShouldBe("换了一件事");
+    }
+
+    [Fact]
+    public void Next_work_carries_what_the_trial_found()
+    {
+        var limit = new EmergenceNote { Kind = EmergenceNoteKind.Limit, Text = "试过有问题，要避开：只看一句话" };
+        var trial = new EmergenceWork { SettledAt = DateTime.UtcNow, Rows = { new() { Ask = Node.Unknown!, Held = false } } };
+        var web = EmergenceWorkService.Freeze(new EmergenceWork { Kind = EmergenceWorkKind.Web }, new(Node, "目标", new() { limit }, new(), trial));
+        web.Notes.ShouldContain(limit);
+        web.Unknown.ShouldBeNull();
+        web.Rows.ShouldBeEmpty();
+    }
+}
