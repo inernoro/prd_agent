@@ -16,14 +16,23 @@ interface ServerExperience {
   backpressure: boolean | null;
 }
 
-type ExperienceSample = { receivedAt: number } & (BrowserExperience | ServerExperience);
+export type FullSnapshotReason = 'unscoped-save' | 'write-recovery' | 'pending-full' | 'explicit-save';
+
+interface SnapshotExperience {
+  kind: 'state-snapshot';
+  reason: FullSnapshotReason;
+  cloneMs: number;
+  caller: string[];
+}
+
+type ExperienceSample = { receivedAt: number } & (BrowserExperience | ServerExperience | SnapshotExperience);
 
 const capacity = 200;
 const samples: ExperienceSample[] = [];
 let intakeMinute = -1;
 let intakeCount = 0;
 
-function append(event: BrowserExperience | ServerExperience): void {
+function append(event: BrowserExperience | ServerExperience | SnapshotExperience): void {
   samples.push({ ...event, receivedAt: Date.now() });
   if (samples.length > capacity) samples.shift();
 }
@@ -43,6 +52,17 @@ export function collectBrowserExperience(input: unknown): void {
 
 export function getExperienceSamples(): ExperienceSample[] {
   return samples.slice();
+}
+
+export function snapshotCallers(stack: string | undefined): string[] {
+  return (stack ?? '').split('\n').slice(2, 7).flatMap(frame => {
+    const match = /^\s*at\s+(?:(?:async\s+)?([\w.$<>]+)\s+\()?(?:.*[\\/])?([\w.-]+\.[cm]?[jt]s):(\d+):(\d+)\)?$/.exec(frame);
+    return match ? [`${match[1] ? match[1] + ' ' : ''}${match[2]}:${match[3]}:${match[4]}`] : [];
+  });
+}
+
+export function recordFullSnapshot(reason: FullSnapshotReason, cloneMs: number, caller: string[]): void {
+  append({ kind: 'state-snapshot', reason, cloneMs: Math.round(cloneMs), caller });
 }
 
 /** Only the diagnostic subset gets an extra first-write observation. */

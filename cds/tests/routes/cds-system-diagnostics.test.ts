@@ -5,6 +5,7 @@ import express from 'express';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { createCdsSystemDiagnosticsRouter } from '../../src/routes/cds-system-diagnostics.js';
+import { recordFullSnapshot, snapshotCallers } from '../../src/services/experience-diagnostics.js';
 import { sseConnectionTrackerMiddleware } from '../../src/services/main-thread-diagnostics.js';
 import { ReleaseCommitRailReader } from '../../src/services/release-commit-rail.js';
 
@@ -83,6 +84,17 @@ describe('主线程诊断路由', () => {
       expect.objectContaining({ kind: 'stream', view, firstFrameMs: 6010, parseMs: 18 }),
     ]);
     expect(JSON.stringify(found)).not.toMatch(/private-contents|should-not-appear|你好/);
+  });
+
+  it('关联全量复制原因与调用位置，移除绝对路径', async () => {
+    const caller = snapshotCallers('Error\n    at MongoSplitStore.save (/secret/server/store.ts:23:1)\n    at StateService.save (file:///home/owner/state.ts:10:2)\n    at trigger (/home/owner/server.js:12:7)');
+    recordFullSnapshot('unscoped-save', 1122.3, caller);
+    const res = await call(server, 'GET', '/api/cds-system/diagnostics/main-thread');
+    expect(res.body.experience).toEqual(expect.arrayContaining([expect.objectContaining({
+      kind: 'state-snapshot', reason: 'unscoped-save', cloneMs: 1122,
+      caller: ['StateService.save state.ts:10:2', 'trigger server.js:12:7'],
+    })]));
+    expect(JSON.stringify(res.body.experience)).not.toContain('/home/');
   });
 
   it('项目级 Key 不能读也不能采样', async () => {
