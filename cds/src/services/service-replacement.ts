@@ -7,6 +7,7 @@ import { runtimeRef, serviceRuntimeRefs, servingRuntime, pinServingRuntimeDuring
 import { archiveBranchContainerLogs } from './container-log-archiver.js';
 import { resolveBranchEnvLayers } from './branch-env-layers.js';
 import { deploymentPhaseBudget } from './deployment-phase-budget.js';
+import { isObservationUnknown } from './observation-recheck.js';
 
 function staticConsumerAliases(entry: BranchEntry, profileId: string, state: StateService): Set<string> {
   const project = entry.projectId ? state.getProject(entry.projectId) : undefined;
@@ -309,6 +310,8 @@ export async function commitServiceReplacements(options: {
   operationId?: string; operationGeneration?: number;
   assertCurrent?: (step: string) => void;
   onFailureDiagnostics?: (snapshots: OperationLogContainerSnapshot[]) => void;
+  /** 旧版本或失败候选因查不到状态而暂时保留，不影响部署结论，但调用方必须让人看得见。 */
+  onCleanupUnconfirmed?: (error: Error) => void;
 }): Promise<void> {
   const { entry, profileIds, state, container, assertCurrent } = options;
   const selected = profileIds.map(id => entry.services[id]).filter((service): service is ServiceState => Boolean(service));
@@ -320,7 +323,13 @@ export async function commitServiceReplacements(options: {
       options.onFailureDiagnostics?.(archived.map(snapshot => ({ ...snapshot, source: 'deploy-error', tailLines: 500 })));
       state.save(); await state.flush();
       assertCurrent?.('after failed replacement archive persistence');
-      await abortUnpublishedServiceReplacements(options);
+      try { await abortUnpublishedServiceReplacements(options); }
+      catch (error) {
+        // 服务已经确定失败。清理候选时查不到状态只影响清理：候选保留，原失败原因照常上报。
+        if (!isObservationUnknown(error)) throw error;
+        assertCurrent?.('after unconfirmed failed replacement cleanup');
+        options.onCleanupUnconfirmed?.(error);
+      }
     }
     return;
   }
@@ -349,10 +358,18 @@ export async function commitServiceReplacements(options: {
   } finally {
     for (const release of pins) release();
   }
-  await retireReplacedRuntimes(options);
-  await container.cleanupUnusedReplacementNetworks(entry, { branchId: entry.id, projectId: entry.projectId,
-    operationId: options.operationId, operationGeneration: options.operationGeneration,
-    assertCurrent: () => assertCurrent?.('unused replacement network cleanup') });
+  // 到这里新版本已经就绪、入口已切换并落盘。后面只是回收旧容器和空网络：查不到状态就原样保留，
+  // 下次部署再回收；不能把已经上线的部署改判为失败。删除被拒、归属不符等确定的失败仍然抛出。
+  try {
+    await retireReplacedRuntimes(options);
+    await container.cleanupUnusedReplacementNetworks(entry, { branchId: entry.id, projectId: entry.projectId,
+      operationId: options.operationId, operationGeneration: options.operationGeneration,
+      assertCurrent: () => assertCurrent?.('unused replacement network cleanup') });
+  } catch (error) {
+    if (!isObservationUnknown(error)) throw error;
+    assertCurrent?.('after unconfirmed old runtime retirement');
+    options.onCleanupUnconfirmed?.(error);
+  }
   entry.replacementNetwork = undefined;
   entry.replacementOperationId = undefined;
   state.save([{ kind: 'branches', id: entry.id }]); await state.flush();

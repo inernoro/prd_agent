@@ -25,7 +25,6 @@ public interface IHostedSiteService
     /// 返回已通过演示稿浏览器质检的 OpenDesign 产物托管字节。
     /// 保留父窗口导航桥接，但不向已自带导航的演示稿叠加第二套视觉提示。
     /// </summary>
-    byte[] PrepareTrustedPresentationHtmlForHosting(byte[] htmlBytes, string entryFile = "index.html");
 
     /// <summary>
     /// 以稳定 sourceRef 创建 HTML 站点。站点 ID 和对象 key 均由 owner + sourceRef 确定，

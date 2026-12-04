@@ -546,9 +546,7 @@ public sealed partial class DesignArtifactsController : ControllerBase
             && source.Operation == DesignArtifactOperations.Generate;
         var isInterruptedRestart = IsRestartableInterrupted(source)
             && (!isWebGeneration || IsWebGenerationRetryScope(source.DeploymentSlug, DeploymentScope.Current, DeploymentScope.CurrentDurable));
-        var isPresentationQualityRepair = IsRestartablePresentationQualityFailure(source);
         var canRestart = isInterruptedRestart
-            || isPresentationQualityRepair
             || IsRestartableWebGenerationFailure(source);
         if (!canRestart)
             return Conflict(ApiResponse<object>.Fail(
@@ -598,133 +596,35 @@ public sealed partial class DesignArtifactsController : ControllerBase
             }
         }
 
-        MdToPptRun? sourceCompatibility = null;
-        if (source.ArtifactType == DesignArtifactTypes.HtmlPpt)
-        {
-            sourceCompatibility = await _db.MdToPptRuns.Find(item => item.Id == source.Id
-                    && item.UserId == userId)
-                .FirstOrDefaultAsync(CancellationToken.None);
-            var parentOutline = string.IsNullOrWhiteSpace(sourceCompatibility?.ParentOutlineRunId)
-                ? null
-                : await _db.MdToPptRuns.Find(item => item.Id == sourceCompatibility.ParentOutlineRunId
-                        && item.UserId == userId
-                        && item.Op == "outline"
-                        && item.Status == "done")
-                    .FirstOrDefaultAsync(CancellationToken.None);
-            if (sourceCompatibility == null
-                || string.IsNullOrWhiteSpace(sourceCompatibility.ParentOutlineRunId)
-                || string.IsNullOrWhiteSpace(sourceCompatibility.ParentPlanContentHash)
-                || parentOutline == null
-                || !string.Equals(
-                    sourceCompatibility.ParentPlanContentHash,
-                    parentOutline.OutlineHash,
-                    StringComparison.OrdinalIgnoreCase)
-                || !string.Equals(
-                    sourceCompatibility.SourcePlanHash,
-                    source.PresentationInput?.SourcePlanHash,
-                    StringComparison.OrdinalIgnoreCase)
-                || !string.Equals(
-                    sourceCompatibility.SourcePlanJson,
-                    source.PresentationInput?.SourcePlanJson,
-                    StringComparison.Ordinal))
-                return Conflict(ApiResponse<object>.Fail(
-                    "DESIGN_ARTIFACT_RESTART_INPUT_CHANGED",
-                    "原演示稿任务的大纲或来源边界缺失或发生变化，无法按冻结输入继续打磨"));
-        }
-
         string? currentHtml = null;
         if (source.Operation == DesignArtifactOperations.Edit)
         {
-            if (source.ArtifactType == DesignArtifactTypes.HtmlPpt)
+            if (string.IsNullOrWhiteSpace(source.TargetSiteId))
+                return Conflict(ApiResponse<object>.Fail("DESIGN_ARTIFACT_RESTART_INPUT_MISSING", "原修改任务缺少目标站点，无法重开"));
+            try
             {
-                var parentRunId = source.PresentationInput?.ParentRunId;
-                var parent = string.IsNullOrWhiteSpace(parentRunId)
-                    ? null
-                    : await _db.MdToPptRuns.Find(item => item.Id == parentRunId
-                            && item.UserId == userId
-                            && item.Status == "done")
-                        .FirstOrDefaultAsync(CancellationToken.None);
-                var parentArtifact = string.IsNullOrWhiteSpace(parentRunId)
-                    ? null
-                    : await _db.DesignArtifactRuns.Find(item => item.DeploymentSlug == DeploymentScope.Current
-                            && item.Id == parentRunId
-                            && item.UserId == userId
-                            && item.ArtifactType == DesignArtifactTypes.HtmlPpt
-                            && item.Status == RunStatuses.Done)
-                        .FirstOrDefaultAsync(CancellationToken.None);
-                if (parent == null || parentArtifact == null
-                    || string.IsNullOrWhiteSpace(source.PresentationInput?.ParentPackageHash)
-                    || !string.Equals(
-                        parentArtifact.WorkspaceResultSha256,
-                        source.PresentationInput.ParentPackageHash,
-                        StringComparison.OrdinalIgnoreCase))
-                    return Conflict(ApiResponse<object>.Fail(
-                        "DESIGN_ARTIFACT_RESTART_INPUT_CHANGED",
-                        "原演示稿已不可用或发生变化，不能冒充上次冻结输入重开"));
-                currentHtml = parent.Html;
+                currentHtml = (await _sites.GetEditableEntryHtmlAsync(
+                    source.TargetSiteId,
+                    userId,
+                    CancellationToken.None)).Html;
             }
-            else
+            catch (Exception ex) when (ex is KeyNotFoundException or InvalidOperationException)
             {
-                if (string.IsNullOrWhiteSpace(source.TargetSiteId))
-                    return Conflict(ApiResponse<object>.Fail("DESIGN_ARTIFACT_RESTART_INPUT_MISSING", "原修改任务缺少目标站点，无法重开"));
-                try
-                {
-                    currentHtml = (await _sites.GetEditableEntryHtmlAsync(
-                        source.TargetSiteId,
-                        userId,
-                        CancellationToken.None)).Html;
-                }
-                catch (Exception ex) when (ex is KeyNotFoundException or InvalidOperationException)
-                {
-                    return Conflict(ApiResponse<object>.Fail("DESIGN_ARTIFACT_RESTART_INPUT_MISSING", "原页面已不可用，无法按冻结要求重开"));
-                }
-                var currentHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
-                        DesignArtifactWorkspaceContract.NormalizeCurrentHtmlForRemoteEditing(currentHtml))))
-                    .ToLowerInvariant();
-                if (string.IsNullOrWhiteSpace(source.VersionBoundary?.BaseContentHash)
-                    || !string.Equals(source.VersionBoundary.BaseContentHash, currentHash, StringComparison.Ordinal))
-                    return Conflict(ApiResponse<object>.Fail(
-                        "DESIGN_ARTIFACT_RESTART_INPUT_CHANGED",
-                        "原页面已发生变化，不能冒充上次冻结输入重开；请从当前页面重新发起修改"));
+                return Conflict(ApiResponse<object>.Fail("DESIGN_ARTIFACT_RESTART_INPUT_MISSING", "原页面已不可用，无法按冻结要求重开"));
             }
+            var currentHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
+                    DesignArtifactWorkspaceContract.NormalizeCurrentHtmlForRemoteEditing(currentHtml))))
+                .ToLowerInvariant();
+            if (string.IsNullOrWhiteSpace(source.VersionBoundary?.BaseContentHash)
+                || !string.Equals(source.VersionBoundary.BaseContentHash, currentHash, StringComparison.Ordinal))
+                return Conflict(ApiResponse<object>.Fail(
+                    "DESIGN_ARTIFACT_RESTART_INPUT_CHANGED",
+                    "原页面已发生变化，不能冒充上次冻结输入重开；请从当前页面重新发起修改"));
         }
 
         var now = DateTime.UtcNow;
         var restarted = CloneForRestart(source, capability, deterministicId, keyHash, now);
-        if (isPresentationQualityRepair)
-        {
-            var candidate = source.LatestPreviewHtml!.Trim();
-            restarted.PresentationInput!.RepairCandidateHtml = candidate;
-            restarted.PresentationInput.RepairCandidateHtmlHash = Convert.ToHexString(
-                    SHA256.HashData(Encoding.UTF8.GetBytes(candidate)))
-                .ToLowerInvariant();
-        }
         WebPageDesignArtifactLifecycleAdapter.InitializeNewRun(restarted, capability, currentHtml);
-        if (source.ArtifactType == DesignArtifactTypes.HtmlPpt)
-        {
-            var restartedCompatibility = BuildRestartedPresentationCompatibilityRun(
-                source,
-                restarted,
-                sourceCompatibility!,
-                now);
-            try
-            {
-                await _db.MdToPptRuns.InsertOneAsync(
-                    restartedCompatibility,
-                    cancellationToken: CancellationToken.None);
-            }
-            catch (MongoWriteException ex) when (ex.WriteError?.Category == ServerErrorCategory.DuplicateKey)
-            {
-                var existingCompatibility = await _db.MdToPptRuns
-                    .Find(item => item.Id == deterministicId)
-                    .FirstOrDefaultAsync(CancellationToken.None);
-                if (existingCompatibility == null
-                    || !IsEquivalentRestartCompatibility(existingCompatibility, restartedCompatibility))
-                    return Conflict(ApiResponse<object>.Fail(
-                        "DESIGN_ARTIFACT_RESTART_CONFLICT",
-                        "重开请求冲突，请刷新后重试"));
-            }
-        }
         try
         {
             await _db.DesignArtifactRuns.InsertOneAsync(restarted, cancellationToken: CancellationToken.None);
@@ -911,7 +811,6 @@ public sealed partial class DesignArtifactsController : ControllerBase
             .Find(run => run.Id == runId
                          && run.UserId == userId
                          && (run.ArtifactType == DesignArtifactTypes.WebPage
-                             || run.ArtifactType == DesignArtifactTypes.HtmlPpt
                              || run.ArtifactType == DesignArtifactTypes.CodeFilm)
                          && (run.Operation == DesignArtifactOperations.Generate
                              || run.Operation == DesignArtifactOperations.Edit))
@@ -1525,28 +1424,6 @@ public sealed partial class DesignArtifactsController : ControllerBase
         && string.IsNullOrWhiteSpace(run.ArtifactSiteId)
         && string.IsNullOrWhiteSpace(run.ArtifactRevisionId);
 
-    private static bool IsRestartablePresentationQualityFailure(DesignArtifactRun run) =>
-        run.Runtime == DesignArtifactRuntimes.OpenDesign
-        && run.ArtifactType == DesignArtifactTypes.HtmlPpt
-        && run.Operation == DesignArtifactOperations.Generate
-        && run.Status == RunStatuses.Error
-        && run.RuntimeFailure?.Code is "design_output_quality_rejected" or "design_browser_quality_rejected"
-        && !string.IsNullOrWhiteSpace(run.LatestPreviewHtml)
-        && run.LatestPreviewRevision.HasValue
-        && run.PresentationInput is
-        {
-            SourceContent.Length: > 0,
-            SourceContentHash.Length: > 0,
-            OutlineJson.Length: > 0,
-            OutlineHash.Length: > 0,
-            SourcePlanJson.Length: > 0,
-            SourcePlanHash.Length: > 0,
-        }
-        && string.IsNullOrWhiteSpace(run.ProducedArtifactSiteId)
-        && string.IsNullOrWhiteSpace(run.ProducedArtifactRevisionId)
-        && string.IsNullOrWhiteSpace(run.ArtifactSiteId)
-        && string.IsNullOrWhiteSpace(run.ArtifactRevisionId);
-
     private static DesignArtifactRun CloneForRestart(
         DesignArtifactRun source,
         DesignArtifactProviderCapability capability,
@@ -1580,7 +1457,6 @@ public sealed partial class DesignArtifactsController : ControllerBase
         DesignBrief = source.DesignBrief,
         BrandPackage = source.BrandPackage,
         DesignContextProvenance = source.DesignContextProvenance,
-        PresentationInput = ClonePresentationInput(source.PresentationInput),
         UploadedSources = source.UploadedSources,
         ReferenceImages = source.ReferenceImages,
         Progress = 2,
@@ -1593,94 +1469,6 @@ public sealed partial class DesignArtifactsController : ControllerBase
         CreatedAt = now,
         UpdatedAt = now,
     };
-
-    private static MdToPptRun BuildRestartedPresentationCompatibilityRun(
-        DesignArtifactRun source,
-        DesignArtifactRun restarted,
-        MdToPptRun sourceCompatibility,
-        DateTime now)
-    {
-        var presentation = source.PresentationInput
-                           ?? throw new InvalidOperationException("原演示稿任务缺少冻结输入，无法重开");
-        var preview = presentation.SourceContent.Trim();
-        return new MdToPptRun
-        {
-            Id = restarted.Id,
-            UserId = restarted.UserId,
-            Status = "running",
-            Engine = "agent",
-            Runtime = DesignArtifactRuntimes.OpenDesign,
-            Provider = DesignArtifactRuntimes.OpenDesign,
-            ArtifactContractVersion = DesignArtifactContractVersions.Current,
-            Theme = presentation.Theme,
-            Op = restarted.Operation == DesignArtifactOperations.Edit ? "patch" : "convert",
-            ParentOutlineRunId = sourceCompatibility.ParentOutlineRunId,
-            ParentPlanContentHash = sourceCompatibility.ParentPlanContentHash,
-            ParentRunId = presentation.ParentRunId,
-            ParentHtmlHash = presentation.ParentPackageHash,
-            InputAuthority = restarted.InputAuthority,
-            UserSuppliedContentHash = restarted.UserSuppliedContentHash,
-            Title = restarted.Title ?? string.Empty,
-            ContentPreview = preview.Length > 200 ? preview[..200] : preview,
-            SourcePlanVersion = 1,
-            SourcePlanPageCount = presentation.TargetPages,
-            SourcePlanJson = presentation.SourcePlanJson ?? presentation.OutlineJson ?? string.Empty,
-            SourcePlanHash = presentation.SourcePlanHash ?? presentation.OutlineHash,
-            Total = presentation.TargetPages,
-            SourceSurface = restarted.SourceSurface,
-            KnowledgeReferences = restarted.KnowledgeReferences.ToList(),
-            CreatedAt = now,
-            UpdatedAt = now,
-        };
-    }
-
-    private static bool IsEquivalentRestartCompatibility(MdToPptRun existing, MdToPptRun expected) =>
-        existing.Id == expected.Id
-        && existing.UserId == expected.UserId
-        && existing.Status == expected.Status
-        && existing.Engine == expected.Engine
-        && existing.Runtime == expected.Runtime
-        && existing.Provider == expected.Provider
-        && existing.ArtifactContractVersion == expected.ArtifactContractVersion
-        && existing.Theme == expected.Theme
-        && existing.Op == expected.Op
-        && existing.ParentOutlineRunId == expected.ParentOutlineRunId
-        && existing.ParentPlanContentHash == expected.ParentPlanContentHash
-        && existing.ParentRunId == expected.ParentRunId
-        && existing.ParentHtmlHash == expected.ParentHtmlHash
-        && existing.InputAuthority == expected.InputAuthority
-        && existing.UserSuppliedContentHash == expected.UserSuppliedContentHash
-        && existing.Title == expected.Title
-        && existing.ContentPreview == expected.ContentPreview
-        && existing.SourcePlanVersion == expected.SourcePlanVersion
-        && existing.SourcePlanPageCount == expected.SourcePlanPageCount
-        && existing.SourcePlanJson == expected.SourcePlanJson
-        && existing.SourcePlanHash == expected.SourcePlanHash
-        && existing.Total == expected.Total
-        && existing.SourceSurface == expected.SourceSurface
-        && JsonSerializer.Serialize(existing.KnowledgeReferences) == JsonSerializer.Serialize(expected.KnowledgeReferences);
-
-    private static DesignArtifactPresentationInput? ClonePresentationInput(DesignArtifactPresentationInput? source) =>
-        source == null
-            ? null
-            : new DesignArtifactPresentationInput
-            {
-                Version = source.Version,
-                TargetPages = source.TargetPages,
-                SourceContent = source.SourceContent,
-                SourceContentHash = source.SourceContentHash,
-                OutlineJson = source.OutlineJson,
-                OutlineHash = source.OutlineHash,
-                SourcePlanJson = source.SourcePlanJson,
-                SourcePlanHash = source.SourcePlanHash,
-                Theme = source.Theme,
-                ParentRunId = source.ParentRunId,
-                ParentPackageHash = source.ParentPackageHash,
-                ManualEditHtml = source.ManualEditHtml,
-                ManualEditHtmlHash = source.ManualEditHtmlHash,
-                RepairCandidateHtml = source.RepairCandidateHtml,
-                RepairCandidateHtmlHash = source.RepairCandidateHtmlHash,
-            };
 
     private async Task ProjectCancellationBestEffortAsync(DesignArtifactRun run)
     {

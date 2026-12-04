@@ -91,7 +91,7 @@ public sealed class OpenDesignServiceArtifactExecutor : IDesignArtifactExecutor,
     public bool Supports(string artifactType, string operation) =>
         artifactType == DesignArtifactTypes.CodeFilm
             ? operation == DesignArtifactOperations.Generate
-            : artifactType is DesignArtifactTypes.WebPage or DesignArtifactTypes.HtmlPpt
+            : artifactType == DesignArtifactTypes.WebPage
               && operation is DesignArtifactOperations.Generate or DesignArtifactOperations.Edit;
 
     internal async Task<byte[]?> RenderFilmCoverAsync(string? codeFilmSlot, byte[] bundle, double[] coverTimes,

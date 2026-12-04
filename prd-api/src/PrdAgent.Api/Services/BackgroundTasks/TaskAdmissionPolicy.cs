@@ -68,9 +68,9 @@ public static class TaskAdmissionPolicies
         Register("DocumentStoreController", "UpdateEntryContent",
             new[] { AppCallerRegistry.Admin.KnowledgeBase.Index }, false, 1, 1,
             timing: TaskAdmissionTiming.AuthenticatedPaidBranch);
-        Add("DocumentStoreController", "CreativePublishEntry SelectionRewrite GenerateSubtitle TranscribeEntry RestyleTranscribeRun Reprocess SendReprocessChat GenerateWritingDraft StartRecordingUpload CompleteRecordingUpload RetryRecordingArchive LiveTranscription StartAutoLink", new[] { "document-store.", "transcript-agent.", "prd-agent-web.web-hosting.", "md-to-ppt-agent." });
+        Add("DocumentStoreController", "CreativePublishEntry SelectionRewrite GenerateSubtitle TranscribeEntry RestyleTranscribeRun Reprocess SendReprocessChat GenerateWritingDraft StartRecordingUpload CompleteRecordingUpload RetryRecordingArchive LiveTranscription StartAutoLink", new[] { "document-store.", "transcript-agent.", "prd-agent-web.web-hosting." });
         Add("ShortVideoMaterialController", "CreateRun", new[] { "video-agent.", "workflow-agent.", "transcript-agent.", "document-store." });
-        Add("DesignArtifactsController", "CreateRun", new[] { "prd-agent-web.web-hosting.", "md-to-ppt-agent." }, maxCalls: 256);
+        Add("DesignArtifactsController", "CreateRun", new[] { "prd-agent-web.web-hosting." }, maxCalls: 256);
         Register("DesignArtifactsController", "CreateQuickCreationRun RetryQuickCreationRun ApproveQuickCreationTrial ReviseQuickCreationFilm",
             new[] { AppCallerRegistry.Admin.WebHosting.GenerateHtml, AppCallerRegistry.McpSpeech.Synthesize }, false, 256);
         Register("DesignArtifactsController", "PreviewQuickCreationNarration",
@@ -84,10 +84,8 @@ public static class TaskAdmissionPolicies
             {
                 AppCallerRegistry.Admin.WebHosting.GenerateHtml,
                 AppCallerRegistry.Admin.WebHosting.EditHtml,
-                AppCallerRegistry.MdToPptAgent.Generation.HtmlGenerate,
-                AppCallerRegistry.MdToPptAgent.Generation.Patch,
             }, false, 256);
-        Add("HostedSiteEditsController", "CreateRun", new[] { "prd-agent-web.web-hosting.", "md-to-ppt-agent." }, maxCalls: 256);
+        Add("HostedSiteEditsController", "CreateRun", new[] { "prd-agent-web.web-hosting." }, maxCalls: 256);
         Add("WebPageAskController", "RegenerateAskQuestions AskStream AskStreamByShare", new[] { "prd-agent-web.web-hosting." });
         Add("WeeklyPosterController", "Autopilot AutopilotStream GeneratePageImage GenerateImagesRun", new[] { "report-agent.", "visual-agent." });
         Add("ReportAgentController", "GenerateReport GenerateTeamSummary ImportReportFromMarkdown PolishDailyLogItem RunTeamWorkflow", new[] { "report-agent.", "workflow-agent." });
@@ -112,9 +110,6 @@ public static class TaskAdmissionPolicies
         Add("TutorialEmailController", "GenerateTemplate", new[] { "tutorial-email." });
         Add("EmailAgentController", "DraftStream PolishStream", new[] { "email-agent." });
         Add("FrontEndAgentController", "AssistStream", new[] { "front-end-agent." });
-        Add("MdToPptController", "Convert Outline OutlineStream ConfirmOutline Patch Publish", new[] { "md-to-ppt-agent.", "prd-agent-web.web-hosting." }, maxCalls: 256);
-        Register("MdToPptController", "CreateTemplate",
-            new[] { AppCallerRegistry.MdToPptAgent.Template.Extract }, false, 128);
         Add("PmAgentController", "Decompose GoalDecompose AssistantAsk GenerateBriefing GenerateClosureReport GenerateHealthDiagnosis SuggestMilestones RefineBriefing RestyleBriefing", new[] { "pm-agent." });
         Add("MarketplaceSkillsController", "DraftDescription", new[] { "marketplace-skill." });
         Register("MarketplaceSkillsController", "Upload",
