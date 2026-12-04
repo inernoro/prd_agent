@@ -414,22 +414,19 @@ for (const resume of ['点重试', '读回已保存回复']) {
   });
 }
 
-test('右侧快捷上传直接提交 ZIP，普通上传仍可搜索并指定首页', async ({ page }) => {
+test('右侧快捷上传直接提交 ZIP，上传窗口遇到多个网页时先看预览再选首页', async ({ page }) => {
   const { ZipWriter, TextReader, Uint8ArrayWriter } = createRequire(new URL('../../prd-admin/package.json', import.meta.url))('@zip.js/zip.js');
   const zip = new ZipWriter(new Uint8ArrayWriter(), { useWebWorkers: false });
-  await zip.add('bundle/report.md', new TextReader('# Report'));
-  await zip.add('bundle/manifest.json', new TextReader('{}'));
+  await zip.add('bundle/compare.html', new TextReader('<title>三种对比</title><link rel="stylesheet" href="css/a.css"><h1 id="compare">对比</h1>'));
+  await zip.add('bundle/pages/detail.html', new TextReader('<title>详情页</title><h1>详情</h1>'));
   await zip.add('bundle/run.sh', new TextReader('echo sample'));
-  const longPath = `bundle/checkpoints/${'a'.repeat(112)}.json`;
-  await zip.add(longPath, new TextReader('{}'));
-  for (let index = 0; index < 8; index++) {
-    await zip.add(`bundle/checkpoints/result-${index}.json`, new TextReader('{}'));
-  }
+  await zip.add('bundle/scan.html', new TextReader('<title>扫描报告</title><h1>报告</h1>'));
+  await zip.add('bundle/css/a.css', new TextReader('h1{color:rgb(1,2,3)}'));
   const buffer = Buffer.from(await zip.close());
   // Simulate a legacy ZIP with backslashes in both its local header and its central directory.
-  const pathWithSlash = 'bundle/manifest.json';
+  const pathWithSlash = 'bundle/pages/detail.html';
   for (let index = buffer.indexOf(pathWithSlash); index !== -1; index = buffer.indexOf(pathWithSlash, index + pathWithSlash.length)) {
-    buffer.write('bundle\\manifest.json', index);
+    buffer.write('bundle\\pages\\detail.html', index);
   }
   let uploadBody: string | null = null;
   let resumeRequests = 0;
@@ -474,52 +471,32 @@ test('右侧快捷上传直接提交 ZIP，普通上传仍可搜索并指定首�
   ]);
   await chooser.setFiles({ name: 'scan.zip', mimeType: 'application/zip', buffer });
   await expect(dock.getByRole('button', { name: '无密码分享' })).toBeVisible();
-  await expect(dock.getByRole('combobox', { name: '打开站点时' })).toHaveCount(0);
   expect(uploadBody).toContain('filename="scan.zip"');
   expect(uploadBody).not.toMatch(/name="(?:entryFile|openAsDirectory)"/);
 
   await dock.getByRole('button', { name: '收起投放面板' }).click();
   await page.getByRole('button', { name: '上传网页', exact: true }).click();
-  const dialog = page.getByRole('dialog', { name: '上传站点' });
+  const dialog = page.getByRole('dialog', { name: '上传网页' });
   const fileInput = dialog.locator('input[type="file"]');
-  try {
-    await expect.poll(() => resumeRequests).toBe(1);
-    await expect(page.getByText('正在恢复上次文件检查', { exact: true })).toBeVisible();
-    await expect(fileInput).toHaveCount(0);
-  } finally {
-    finishResume();
-  }
-  await expect(fileInput).toBeEnabled();
+  // 上次的检查还没查完，也不挡着人传新文件
+  await expect.poll(() => resumeRequests).toBe(1);
   await fileInput.setInputFiles({ name: 'scan.zip', mimeType: 'application/zip', buffer });
-  const mode = dialog.getByRole('combobox', { name: '打开站点时' });
-  await expect(mode).toHaveValue('auto');
-  await expect(mode.locator('option')).toHaveText(['系统查找', '文件目录', '手动选择']);
-  const files = dialog.getByRole('group', { name: '选择首页文件' });
-  await expect(files).toHaveCount(0);
-  await mode.selectOption('directory');
-  await expect(files).toHaveCount(0);
-  await mode.selectOption('manual');
-  const list = files.getByRole('list', { name: 'ZIP 文件列表' });
-  await expect(list.getByRole('radio')).toHaveCount(11);
-  await expect(list.getByRole('radio', { name: 'run.sh' })).toHaveCount(0);
-  await page.setViewportSize({ width: 1024, height: 500 });
-  expect(await list.getByText(longPath.replace('bundle/', ''), { exact: true }).evaluate(node =>
-    node.clientHeight > 18 && node.scrollWidth === node.clientWidth)).toBe(true);
-  const submit = dialog.getByRole('button', { name: '开始上传' });
-  await expect(submit).toBeDisabled();
-  const search = files.getByRole('searchbox', { name: '搜索文件名或路径' });
-  await search.fill('manifest');
-  await expect(list.getByRole('radio')).toHaveCount(1);
-  await list.getByRole('radio', { name: 'manifest.json' }).check();
-  await search.fill('report');
-  await expect(files.getByText('已选 manifest.json')).toBeVisible();
+  finishResume();
+  const picker = page.getByRole('dialog', { name: '哪个是首页？' });
+  const pages = picker.getByRole('radio');
+  await expect(pages).toHaveCount(3);
+  await expect(pages.first()).toBeChecked();
+  await expect(picker.getByText('扫描报告')).toBeVisible();
+  // 预览真的渲染出来，样式也从包里带上了
+  await expect(picker.frameLocator('iframe[title="compare.html 预览"]').locator('#compare')).toHaveCSS('color', 'rgb(1, 2, 3)');
+  await picker.getByText('三种对比').click();
   const request = page.waitForRequest(req => new URL(req.url()).pathname === '/api/web-pages/optimization/uploads'
     && req.method() === 'POST');
-  await submit.click();
+  await picker.getByRole('button', { name: '用这一页' }).click();
   const payload = (await request).postDataJSON();
-  expect(payload).toMatchObject({ entryIndex: 1 });
+  expect(payload).toMatchObject({ entryIndex: 0 });
   expect(payload).not.toHaveProperty('entryFile');
-  await expect(page.getByRole('dialog', { name: '上传完成' })).toBeVisible();
+  await expect(page.getByRole('dialog', { name: '可以打开了' })).toBeVisible();
   expect(resumeRequests).toBe(1);
 });
 

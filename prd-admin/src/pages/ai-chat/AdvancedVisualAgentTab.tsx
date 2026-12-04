@@ -2644,7 +2644,7 @@ export default function AdvancedVisualAgentTab(props: { workspaceId: string; ini
         && candidate.status === 'running'
         ? { ...candidate, status: 'error' as const, errorMessage: message }
         : candidate));
-      toast.error('AI 分层失败', message, 7000);
+      toast.error('AI 分层失败', message);
       return null;
     } finally {
       layeringRunningRef.current = false;
@@ -2718,7 +2718,6 @@ export default function AdvancedVisualAgentTab(props: { workspaceId: string; ini
       toast.error(
         'PSD 导出失败',
         error instanceof Error ? error.message : '图片分层或 PSD 写入失败',
-        6000,
       );
     } finally {
       toast.dismiss(loadingId);
@@ -2834,7 +2833,7 @@ export default function AdvancedVisualAgentTab(props: { workspaceId: string; ini
       downloadLayeredPsd(blob, label || 'frame');
       toast.success('PSD 已生成', `包含 ${members.length} 个可编辑图层，每层各自带包围盒。`, 6000);
     } catch (error) {
-      toast.error('PSD 导出失败', error instanceof Error ? error.message : 'PSD 写入失败', 6000);
+      toast.error('PSD 导出失败', error instanceof Error ? error.message : 'PSD 写入失败');
     } finally {
       toast.dismiss(loadingId);
     }
@@ -2859,7 +2858,7 @@ export default function AdvancedVisualAgentTab(props: { workspaceId: string; ini
         'png',
       );
     } catch (error) {
-      toast.error('打包失败', error instanceof Error ? error.message : 'ZIP 打包失败', 6000);
+      toast.error('打包失败', error instanceof Error ? error.message : 'ZIP 打包失败');
     }
   }, []);
 
@@ -3097,7 +3096,7 @@ export default function AdvancedVisualAgentTab(props: { workspaceId: string; ini
       const visible = layerSources.filter((layer) => !layer.hidden).length;
       toast.success('PSD 已生成', `${layerSources.length} 个图层（${visible} 个可见）+ 1 个隐藏原图参考层。`, 6000);
     } catch (error) {
-      toast.error('PSD 导出失败', error instanceof Error ? error.message : 'PSD 写入失败', 6000);
+      toast.error('PSD 导出失败', error instanceof Error ? error.message : 'PSD 写入失败');
     } finally {
       setLayerExportBusy(null);
     }
@@ -3111,7 +3110,7 @@ export default function AdvancedVisualAgentTab(props: { workspaceId: string; ini
       downloadBlob(blob, `${exportName}-合成`, 'png');
       toast.success('合成 PNG 已生成', '与面板预览一致：只包含当前可见图层，并带上不透明度。', 5000);
     } catch (error) {
-      toast.error('合成图导出失败', error instanceof Error ? error.message : '合成失败', 6000);
+      toast.error('合成图导出失败', error instanceof Error ? error.message : '合成失败');
     } finally {
       setLayerExportBusy(null);
     }
@@ -3130,7 +3129,7 @@ export default function AdvancedVisualAgentTab(props: { workspaceId: string; ini
       if (items.length === 0) throw new Error('还没有出图的图层可以打包');
       await exportAllAsZip(items, `${exportName}-图层`, 'png');
     } catch (error) {
-      toast.error('打包失败', error instanceof Error ? error.message : 'ZIP 打包失败', 6000);
+      toast.error('打包失败', error instanceof Error ? error.message : 'ZIP 打包失败');
     } finally {
       setLayerExportBusy(null);
     }
@@ -3149,10 +3148,9 @@ export default function AdvancedVisualAgentTab(props: { workspaceId: string; ini
       toast.error(
         `自检未通过（${bad.length}/${rows.length} 项读不到）`,
         bad.map((row) => `${row.name}：${row.detail}`).join('；'),
-        9000,
       );
     } catch (error) {
-      toast.error('自检未通过', error instanceof Error ? error.message : '无法读取图层', 8000);
+      toast.error('自检未通过', error instanceof Error ? error.message : '无法读取图层');
     } finally {
       setLayerExportBusy(null);
     }
