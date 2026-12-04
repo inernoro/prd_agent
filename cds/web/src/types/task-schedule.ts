@@ -1,6 +1,6 @@
 /** 任务调度页与其派生视图逻辑共用的数据形状，对齐 cds/src/types.ts 的服务端契约。 */
 
-export type ScheduleType = 'manual' | 'interval' | 'daily';
+export type ScheduleType = 'manual' | 'interval' | 'daily' | 'push';
 export type TargetType = 'http' | 'command' | 'release';
 export type RunStatus = 'queued' | 'running' | 'success' | 'failed' | 'skipped';
 export type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
@@ -35,7 +35,11 @@ export interface ScheduledJob {
   name: string;
   description?: string;
   enabled: boolean;
-  schedule: { type: ScheduleType; intervalMinutes?: number; timeOfDay?: string; timezone?: string };
+  schedule: {
+    type: ScheduleType; intervalMinutes?: number; timeOfDay?: string; timezone?: string;
+    /** push 专用，由发布中心编辑；本页只展示并原样带回。 */
+    branchPattern?: string; event?: 'push' | 'pr-open'; pathPattern?: string;
+  };
   target?: ScheduledJobTarget;
   actions?: ScheduledJobAction[];
   timeoutSeconds: number;

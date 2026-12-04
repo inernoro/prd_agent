@@ -166,7 +166,8 @@ describe('证据表的状态判定不做 failed / success 二分', () => {
 
   it('EvidenceSection 复用 shared 的映射，且回滚只给真正成功的版本（接线守卫）', () => {
     const source = read('pages/release-center/EvidenceSection.tsx');
-    expect(source).toMatch(/import \{[^}]*runTone[^}]*\} from '\.\/shared'/);
+    expect(source).toContain('<ReleaseRunTable');
+    expect(read('pages/release-center/ReleaseActivity.tsx')).toMatch(/import \{[^}]*runTone[^}]*\} from '\.\/shared'/);
     expect(source).toContain("run.status === 'success' || run.status === 'rollback_success'");
     // 「不是失败」不足以给出回滚入口——回滚到一个还没发完的版本是没有意义的。
     expect(source).not.toMatch(/!failed\s*\?[^]*回滚到此版本/);
@@ -217,11 +218,11 @@ describe('全环境矩阵不把在途发布画成失败', () => {
     expect(fleet).toContain("status: run?.status || ''");
   });
 
-  it('单元格与结论句都走共享判定，不各写一套状态表', () => {
+  it('单元格与状态数都走共享判定，不各写一套状态表', () => {
     expect(matrix).toMatch(/import \{[^}]*runTone[^}]*\} from '\.\/shared'/);
     expect(matrix).not.toContain("lastRelease.ok");
     expect(fleet).toMatch(/import \{[^}]*isReleaseTerminal[^}]*\}/);
-    expect(fleet).toContain('!isReleaseTerminal(st)');
+    expect(fleet).toContain('!isReleaseTerminal(status)');
   });
 });
 

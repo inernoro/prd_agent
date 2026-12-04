@@ -34,7 +34,7 @@ export function ReleaseApprovalPage(): JSX.Element {
   const [refresh, setRefresh] = useState(0);
   const refreshInbox = useCallback(() => setRefresh(n => n + 1), []);
   const scope = projectId && targetId ? { projectId, targetId } : selectedScope;
-  const back = canManage ? { label: '环境管理', href: scope ? hrefCenter(scope) : '/release-center' }
+  const back = canManage ? { label: '发布中心', href: scope ? hrefCenter(scope) : '/release-center' }
     : { label: '项目列表', href: '/project-list' };
   return <AppShell active="release-center" topbar={<TopBar left={<Crumb items={[back, { label: '审批列表' }]} />} />}>
     <Workspace fluid className="overflow-y-auto">
@@ -314,7 +314,7 @@ function ApprovalDetail({ id, scope, onScope, onResolved, onChanged }: {
             {review && !loadError ? <><Button variant="outline" onClick={() => open('reject')}>拒绝</Button><Button onClick={() => open('approve')}><Check />批准申请</Button></> : null}
             {waiting && !loadError ? <Button onClick={() => void copyLink()}><Copy />复制审批链接</Button> : null}
             {reapply && !loadError ? <Button onClick={() => open('reapply')}>重新申请</Button> : null}
-            {mayContinue && !loadError ? <Button asChild><Link to={record.action === 'release' ? releaseApprovalWorkbenchPath(record) : center}>{record.action === 'release' ? '前往发布工作台' : '返回环境管理'}</Link></Button> : null}
+            {mayContinue && !loadError ? <Button asChild><Link to={record.action === 'release' ? releaseApprovalWorkbenchPath(record) : center}>{record.action === 'release' ? '前往发布工作台' : '返回发布中心'}</Link></Button> : null}
             {mayContinueBatch && !loadError ? <Button asChild><Link to={`/release-console?${new URLSearchParams({ project: record.projectId, mode: 'batch' })}`}>前往批次发布</Link></Button> : null}
             {!review && !waiting && !reapply && !mayContinue && !mayContinueBatch && !loadError ? <Button variant="outline" onClick={close}>返回列表</Button> : null}
           </>}

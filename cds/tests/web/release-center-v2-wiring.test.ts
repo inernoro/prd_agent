@@ -117,8 +117,10 @@ describe('发布中心 v2 · 后端字段必须真的接到屏幕上', () => {
     // 提交说明由 EvidenceSection 承接——两处的兜底口径必须一致。
     expect(jsxElement(page, 'EvidenceSection')).toContain('commitMeta={commitMeta}');
     const evidenceSource = read('pages/release-center/EvidenceSection.tsx');
-    expect(evidenceSource).toContain('commitMeta[run.commitSha]');
-    expect(evidenceSource).toContain("subject || `提交 ${run.commitSha.slice(0, 12)}`");
+    expect(evidenceSource).toContain('commitMeta={commitMeta}');
+    const runTable = read('pages/release-center/ReleaseActivity.tsx');
+    expect(runTable).toContain('commitMeta[run.commitSha]');
+    expect(runTable).toContain("subject || '没有提交说明'");
     expect(timeline).toContain('commitMeta[run.commitSha]');
     expect(timeline).toContain("meta?.subject || `提交 ${run.commitSha.slice(0, 12)}`");
   });
@@ -284,14 +286,14 @@ describe('发布中心 v2 · 布局纪律', () => {
 });
 
 /**
- * 2026-08-14 按设计稿 design_handoff_release_center 重构：五分区 + 常驻监控条。
- * 宽屏判定走**实测宽度**（ResizeObserver，阈值 1264），不是媒体查询——
- * 媒体查询量视口，这一页量的是内容区，左边还有 72px 图标栏，两者在 1280 那档对不上。
+ * 2026-08-14 按设计稿 design_handoff_release_center 重构：分区导航。
+ * 宽屏判定走**实测宽度**（ResizeObserver），不是媒体查询——
+ * 媒体查询量视口，这一页量的是内容区，左边还有图标栏，两者对不上。
  */
 describe('发布中心 · 分区外壳', () => {
-  it('分区齐全，且第一屏是矩阵不是单目标详情', () => {
+  it('分区齐全，且第一屏是全部环境不是单目标详情', () => {
     expect(page).toContain('<ReleaseCenterNavigation section={section} badgeFor={sectionBadge} onSelect={setSection}');
-    for (const label of ['全环境矩阵', '发布记录', '定时与自动发布', '环境与配置', '健康监测', '审批与追溯']) {
+    for (const label of ['全部环境', '发布记录', '定时与自动发布', '环境与配置', '健康监测', '审批与追溯']) {
       expect(navigation, `缺分区 ${label}`).toContain(`label: '${label}'`);
     }
     // 初值来自 URL（`?section=`），缺省/非法值由 releaseCenterSection 退回 fleet，
@@ -302,13 +304,6 @@ describe('发布中心 · 分区外壳', () => {
   it('宽屏判定用实测宽度，不用媒体查询', () => {
     expect(page).toContain('new ResizeObserver');
     expect(page).toContain('node.offsetWidth >= threshold');
-    expect(page).toContain('useMeasuredWide(threshold = 1264)');
-  });
-
-  it('监控条常驻：判断句 + 归因指标都走可单测的纯函数', () => {
-    expect(page).toContain('buildFleetVerdict(fleetEnvs, nowMs)');
-    expect(page).toContain('buildFleetMetrics(fleetEnvs)');
-    // 判据不许在 JSX 里再算一遍
-    expect(page).not.toContain("filter((env) => env.health === 'failed').length > 0 ?");
+    expect(page).toContain('useMeasuredWide(threshold = 1100)');
   });
 });

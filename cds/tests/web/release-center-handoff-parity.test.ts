@@ -25,16 +25,17 @@ const health = read('pages/release-center/HealthSection.tsx');
 const evidence = read('pages/release-center/EvidenceSection.tsx');
 
 describe('稿子 §0 全局外壳', () => {
-  it('顶栏：标题 + release center 副标题 + 项目胶囊 + 新建环境 + 发布控制台主按钮', () => {
-    expect(page).toContain('release center · 环境生命周期');
+  it('顶栏：发布中心 + 项目胶囊 + 新建环境 + 发布工作台，名称与左侧菜单一致', () => {
+    expect(page).toContain("{ label: '发布中心' }]");
+    expect(page).not.toContain('环境生命周期');
     expect(page).toContain('aria-label="项目"');
     expect(page).toContain('新建环境');
-    expect(page).toContain('发布控制台');
+    expect(page).toContain('发布工作台');
   });
 
   it('分区导航齐全，且带计数角标', () => {
     expect(page).toContain('<ReleaseCenterNavigation section={section} badgeFor={sectionBadge} onSelect={setSection}');
-    for (const label of ['全环境矩阵', '发布记录', '定时与自动发布', '环境与配置', '健康监测', '审批与追溯']) {
+    for (const label of ['全部环境', '发布记录', '定时与自动发布', '环境与配置', '健康监测', '审批与追溯']) {
       expect(navigation, `缺分区 ${label}`).toContain(`label: '${label}'`);
     }
     expect(page).toContain('sectionBadge');
@@ -93,27 +94,28 @@ describe('分区 → 组件的接线', () => {
   });
 });
 
-describe('稿子 §1 监控条', () => {
-  it('状态点 + 判断句 + 数据截至 + 四指标 + 去处理按钮', () => {
-    expect(page).toContain('cds-verdict-pulse');
-    expect(page).toContain('buildFleetVerdict');
-    expect(page).toContain('数据截至');
-    expect(page).toContain('buildFleetMetrics');
-    expect(page).toContain('去处理 ');
-    // 判断句里的环境名必须是可点的链接（下钻到该环境的配置）
-    expect(page).toContain('underline decoration-dotted');
-  });
-});
-
-describe('稿子 §2 全环境矩阵', () => {
-  it('十列表头齐全', () => {
-    for (const col of ['环境', '类型', '健康', '可用率 24H', '线上 SHA', '落后主干', '最近一次发布', 'DORA 30D', '能力', '操作']) {
-      expect(matrix, `缺列 ${col}`).toContain(`>${col}</span>`);
+/** 用户 2026-12-05：「面板就是面板，就是功能和状态和操作」，不要左上角一大段文字。 */
+describe('面板只放功能、状态和操作', () => {
+  it('第一屏没有整句判断和数据说明', () => {
+    for (const gone of ['buildFleetVerdict', 'buildFleetMetrics', 'cds-verdict-pulse', '数据截至', '去处理 ']) {
+      expect(page, gone).not.toContain(gone);
     }
   });
 
-  it('列宽照标注：1fr/76/104/92/92/116/170/170/110/192', () => {
-    expect(matrix).toContain("'minmax(12.5rem,1fr) 4.75rem 6.5rem 5.75rem 5.75rem 7.25rem 10.625rem 10.625rem 6.875rem 12rem'");
+  it('状态数可以点，点了就筛', () => {
+    expect(matrix).toContain('data-fleet-status={item.key}');
+    expect(matrix).toContain('fleetHasStatus(env, status)');
+  });
+});
+
+describe('全部环境', () => {
+  it('七列表头齐全，原来十列的内容都还在', () => {
+    for (const col of ['环境', '健康', '线上版本', '最近发布', '下次自动发布', '近 30 天', '操作']) {
+      expect(matrix, `缺列 ${col}`).toContain(`>${col}</span>`);
+    }
+    for (const value of ['fleetTypeText(env.type)', 'fleetAvailabilityText(env)', 'env.liveSha.slice(0, 7)', 'fleetBehindText(env)', 'env.dora.deploys', 'env.lastRelease.by', 'env.promotableSha']) {
+      expect(matrix, `丢了 ${value}`).toContain(value);
+    }
   });
 
   it('五种排序 chip 与默认严重度', () => {
@@ -125,20 +127,16 @@ describe('稿子 §2 全环境矩阵', () => {
 
   it('单元格文案分级：类型 / 健康 / 缺数据都按稿子的词', () => {
     const fleet = read('lib/releaseFleet.ts');
-    for (const word of ['生产', '预发', '其它', '健康', '失败', '未监测', '已是最新', '无法计算']) {
+    for (const word of ['生产', '预发', '其它', '健康', '异常', '未监测', '已是最新', '无法计算']) {
       expect(fleet, `缺文案 ${word}`).toContain(`'${word}'`);
     }
     expect(matrix).toContain('未发布过');
     expect(matrix).toContain('从未发布');
     expect(matrix).toContain('样本不足');
-    expect(matrix).toContain('近 30 天不足 3 次发布');
   });
 
-  it('徽标与能力列：主目标 / 未启用 / 可回滚 / 可提升 / 无', () => {
-    for (const word of ['主目标', '未启用', '可回滚', '可提升 ']) {
-      expect(matrix, `缺徽标 ${word}`).toContain(word);
-    }
-    expect(matrix).toContain(">无</span>");
+  it('徽标：主目标 / 未启用 / 可提升', () => {
+    for (const word of ['主目标', '未启用', '可提升 ']) expect(matrix, `缺徽标 ${word}`).toContain(word);
   });
 
   it('操作列三个控件，停用与不可回滚各自置灰并说明原因', () => {
@@ -158,7 +156,7 @@ describe('稿子 §2 全环境矩阵', () => {
   });
 
   it('窄屏塌成单列卡片，按钮 2.75rem 命中区，不横向滚动', () => {
-    expect(matrix).toContain("tall ? 'h-11'");
+    expect(matrix).toContain("tall ? '[&_button]:h-11'");
     expect(matrix).toContain('grid-cols-[5.75rem_minmax(0,1fr)]');
     expect(matrix).not.toContain('overflow-x-auto');
   });
@@ -177,7 +175,9 @@ describe('稿子 §3 环境与配置（唯一写入口）', () => {
     }
     expect(config).toContain('CODE_CONTROL');
     expect(config).toContain('未配置');
-    expect(config).toContain('该环境不支持回滚');
+    // 没填回滚命令时后端会重新发布历史成功版本，不能写成不支持
+    expect(config).not.toContain('该环境不支持回滚');
+    expect(config).toContain('留空则重新发布历史成功版本');
   });
 
   /**
@@ -220,9 +220,8 @@ describe('稿子 §3 环境与配置（唯一写入口）', () => {
 describe('稿子 §4 自动发布规则', () => {
   const rules = read('pages/release-center/AutoRulesSection.tsx');
 
-  it('分区头：标题 + 说明 + 新建规则', () => {
+  it('分区头：标题 + 新建规则', () => {
     expect(rules).toContain('自动发布规则');
-    expect(rules).toContain('分支满足条件时自动发到目标环境');
     expect(rules).toContain('新建规则');
   });
 
@@ -280,8 +279,8 @@ describe('稿子 §5 健康监测', () => {
     }
   });
 
-  it('未监测提示块说明「留空而非 0」', () => {
-    expect(health).toContain('留空而不是写 0');
+  it('未监测的环境点名', () => {
+    expect(health).toContain('未监测 {unmonitored.length} 个');
   });
 
   it('右卡片 24 根柱子，尺寸与配色照稿子；未监测不画柱子', () => {
@@ -293,39 +292,36 @@ describe('稿子 §5 健康监测', () => {
     expect(health).toContain('bg-bad');
     expect(health).toContain('bg-warn');
     expect(health).toContain('bg-ok');
-    expect(health).toContain('未配置健康检查地址，趋势不可绘制');
+    expect(health).toContain('未配置健康检查地址');
   });
 });
 
-describe('稿子 §6 证据归档', () => {
-  it('六列 + 两个按钮，列宽照标注', () => {
-    expect(evidence).toContain("'9.375rem 8.125rem 5.75rem 6.5rem 5.5rem minmax(0,1fr) auto'");
-    for (const col of ['时间', '环境', 'SHA', '结果', '耗时', '操作人']) {
-      expect(evidence, `缺列 ${col}`).toContain(`>${col}</span>`);
-    }
-    expect(evidence).toContain('日志');
-    expect(evidence).toContain('验收报告');
-    expect(evidence).toContain('cursor-not-allowed');
+describe('发布记录', () => {
+  const table = read('pages/release-center/ReleaseActivity.tsx');
+
+  it('和「最近发布」是同一张表，列顺序一致', () => {
+    const at = table.indexOf('export function ReleaseRunTable');
+    const heads = [...table.slice(at).matchAll(/<span>([^<{]+)<\/span>/g)].map((m) => m[1]).slice(0, 6);
+    expect(heads).toEqual(['结果', '内容', '环境', '发布人', '时间', '用时']);
+    expect(evidence).toContain('<ReleaseRunTable');
   });
 
-  /**
-   * 「环境」这一列只有横跨环境时才有意义。只列选中环境的记录，这一列就是 40 行
-   * 一模一样的值——稿子画它是因为这张表是全项目的归档，不是单环境的日志页。
-   */
-  it('证据表横跨所有环境：环境名按 run.targetId 归属，不是照抄选中环境', () => {
-    expect(evidence).toContain('rows.find((item) => item.target.id === targetId)');
-    expect(evidence).toContain('const owner = rowOf(run.targetId)');
-    expect(evidence).toContain('owner?.target.name || run.targetId');
-    expect(evidence).not.toContain('>{row.target.name}</span>');
-    // 页面要把全项目的 run 传进来，不是只传选中目标那一份
-    expect(page).toContain('rows={rows}');
+  it('横跨全部环境：环境名按 run.targetId 归属，不夹一列环境选择', () => {
+    expect(table).toContain('owners.get(run.targetId)');
+    expect(table).toContain("name || '已归档的环境'");
     const at = page.indexOf('<EvidenceSection');
     expect(page.slice(at, at + 400)).toContain('runs={runs}');
+    expect(page).toContain("section !== 'evidence' && rows.length > 0");
   });
 
-  it('底部日志预览 + 保留策略写在分区头部', () => {
-    expect(evidence).toContain('日志预览');
-    expect(evidence).toContain('保留 90 天，生产永久');
+  it('日志展开在被点的那一行下面；没有点不了的按钮，也不写没有依据的保留期', () => {
+    expect(evidence).toContain('data-release-log={run.releaseId}');
+    expect(evidence).not.toContain('验收报告');
+    expect(evidence).not.toContain('保留 90 天');
+  });
+
+  it('超过一页给「再显示」，不悄悄截断', () => {
+    expect(evidence).toContain('visible.length > limit');
   });
 
   /**

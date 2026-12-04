@@ -777,7 +777,7 @@ function ReleaseConsoleWorkspace({ account }: { account: string }): JSX.Element 
       topbar={(
         <TopBar
           left={<div className="flex min-w-0 flex-wrap items-center gap-3">
-            <Crumb items={[{ label: 'CDS', href: '/project-list' }, { label: '发布工作台' }]} />
+            <Crumb items={[{ label: 'CDS', href: '/project-list' }, { label: '发布中心', href: projectAvailable ? `/release-center?project=${encodeURIComponent(projectId)}` : '/release-center' }, { label: '发布工作台' }]} />
             <label className="flex min-w-0 items-center gap-2 text-sm text-muted-foreground">当前项目
               <select aria-label="当前项目" disabled={commandPending} value={projectAvailable ? projectId : ''} className="h-9 min-w-0 max-w-[22rem] rounded-md border border-input bg-background px-3 text-sm text-foreground" onChange={(event) => selectProject(event.target.value)}><option value="" disabled>请选择当前实例中的项目</option>{projects.map((project) => <option key={project.id} value={project.id}>{project.name || project.id}</option>)}</select>
             </label>
@@ -790,7 +790,7 @@ function ReleaseConsoleWorkspace({ account }: { account: string }): JSX.Element 
                   ? inFlight && liveRow ? `已知运行 · ${liveRow.target.name}；另有请求待核对` : '当前项目有发布请求待核对'
                   : inFlight && liveRow ? `发布中 · ${liveRow.target.name}` : '当前项目暂无进行中记录'}
               </span> : null}
-              {projectAvailable ? <Button variant="outline" size="sm" asChild><Link to={`/release-center?${new URLSearchParams({ project: projectId, ...(!batchMode && row ? { target: row.target.id } : {}) })}`}>环境管理</Link></Button> : <Button variant="outline" size="sm" disabled>环境管理</Button>}
+              {projectAvailable ? <Button variant="outline" size="sm" asChild><Link to={`/release-center?${new URLSearchParams({ project: projectId, ...(!batchMode && row ? { target: row.target.id } : {}) })}`}>发布中心</Link></Button> : <Button variant="outline" size="sm" disabled>发布中心</Button>}
               <Button variant="outline" size="sm" onClick={refreshProjectData} disabled={!projectsLoaded}>
                 <RefreshCw />
                 刷新
@@ -1529,10 +1529,9 @@ function ReleaseConsoleWorkspace({ account }: { account: string }): JSX.Element 
           >
             <div className="flex flex-col gap-3 p-4">
               <p className="text-xs leading-relaxed text-muted-foreground">
-                这一页只读。当前后端的计划模板只登记步骤名，不登记每步命令，所以下面多数步骤看不到命令行——
-                真正执行的脚本在「部署命令」一栏与实时输出里。要改步骤、命令、健康检查地址，去
-                <Link className="mx-1 text-primary hover:underline" to={`/release-center?project=${encodeURIComponent(projectId)}&section=config`}>环境管理</Link>
-                的配置页签——后端没有第二处可写入口，这里再放一个编辑器就是画一个存不下去的表单。
+                步骤、命令和健康检查地址在
+                <Link className="mx-1 text-primary hover:underline" to={`/release-center?project=${encodeURIComponent(projectId)}&section=config`}>发布中心</Link>
+                修改
               </p>
               {(activePlan?.steps || []).length === 0 ? (
                 <p className="rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))] p-3 text-xs text-muted-foreground">

@@ -2,7 +2,7 @@ import type { ReleaseCenterSection } from '@/lib/releaseCenter';
 import { LoadingBlock } from '@/pages/cds-settings/components';
 
 const RELEASE_SECTIONS: ReadonlyArray<{ id: ReleaseCenterSection; label: string }> = [
-  { id: 'fleet', label: '全环境矩阵' },
+  { id: 'fleet', label: '全部环境' },
   { id: 'evidence', label: '发布记录' },
   { id: 'rules', label: '定时与自动发布' },
   { id: 'config', label: '环境与配置' },
@@ -47,25 +47,20 @@ export function ReleaseCenterSkeleton({ section = 'fleet' }: { section?: Release
     <div className={RELEASE_CENTER_BODY_CLASS} aria-hidden="true">
       <div className={RELEASE_CENTER_SECTIONS_CLASS}>
         {section === 'fleet' ? <>
-          <div className="cds-surface-raised cds-hairline flex min-h-[6.5rem] flex-wrap items-start gap-4 rounded-[0.875rem] border px-[1.625rem] py-[1.375rem] max-lg:px-4">
-            <div className="min-w-0 flex-1 basis-[20rem] space-y-3"><div className="cds-loading-skeleton-line h-5 w-80 max-w-full" /><div className="cds-loading-skeleton-line h-3 w-96 max-w-full" /></div>
-            <div className="flex gap-2">{[0, 1, 2].map(index => <span key={index} className="cds-loading-skeleton-panel h-16 w-32 rounded-[0.625rem]" />)}</div>
-          </div>
           <div className="cds-surface-raised cds-hairline overflow-hidden rounded-[0.875rem] border">
-            <div className="flex flex-wrap items-center justify-between gap-3 px-[1.125rem] py-4"><div className="cds-loading-skeleton-line h-4 w-40" /><div className="cds-loading-skeleton-line h-7 w-44" /></div>
+            <div className="flex flex-wrap items-center gap-2 px-[1.125rem] py-3">{[0, 1, 2, 3].map(index => <span key={index} className="cds-loading-skeleton-panel h-8 w-20 rounded-lg" />)}</div>
             {[0, 1, 2].map(index => <div key={index} className="flex items-center gap-4 border-t border-[hsl(var(--hairline)/0.6)] px-[1.125rem] py-4"><span className="cds-loading-skeleton-line h-4 w-48 max-w-full" /><span className="flex-1" /><span className="cds-loading-skeleton-panel h-8 w-44 rounded-lg max-sm:w-20" /></div>)}
           </div>
           <div className="grid min-w-0 items-start gap-4 xl:grid-cols-[minmax(0,1fr)_21rem]">{[5, 3].map(count => <div key={count} className="cds-surface-raised cds-hairline overflow-hidden rounded-[0.875rem] border">
-            <div className="px-[1.125rem] py-4"><div className="cds-loading-skeleton-line h-4 w-24" /></div>
+            <div className="flex h-14 items-center px-[1.125rem]"><div className="cds-loading-skeleton-line h-4 w-24" /></div>
             {Array.from({ length: count }, (_, index) => <div key={index} className="space-y-2 border-t border-[hsl(var(--hairline)/0.6)] px-[1.125rem] py-3"><div className="cds-loading-skeleton-line h-3 w-3/5" /><div className="cds-loading-skeleton-line h-3 w-2/5" /></div>)}
           </div>)}</div>
         </> : section === 'trace' ? <>
           <section className="min-w-0 border-b border-[hsl(var(--hairline))] py-5">
             <div className="flex flex-wrap items-start justify-between gap-3">
-              <div className="flex min-w-0 flex-col gap-2"><span className="cds-loading-skeleton-line my-1 h-5 w-24" /><span className="cds-loading-skeleton-line h-3 w-64 max-w-full" /><span className="cds-loading-skeleton-line my-1 h-3 w-36" /></div>
+              <div className="flex min-w-0 flex-col gap-2"><span className="cds-loading-skeleton-line my-1 h-5 w-24" /><span className="cds-loading-skeleton-line my-1 h-3 w-36" /></div>
               <div className="flex flex-wrap gap-2">{['w-40', 'w-[7.25rem]', 'w-28', 'w-[7.25rem]'].map((width, index) => <span key={index} className={`cds-loading-skeleton-panel h-9 rounded-md ${width}`} />)}</div>
             </div>
-            <div className="mt-3 flex h-4 items-center"><div className="cds-loading-skeleton-line h-3 w-32" /></div>
             <div className="mt-3 flex h-5 items-center"><div className="cds-loading-skeleton-line h-3 w-36" /></div>
             <div className="mt-5 grid min-w-0 gap-5 border-t border-[hsl(var(--hairline))] pt-4 lg:grid-cols-2">
               <div className="space-y-3"><div className="flex h-8 items-center justify-between gap-3"><span className="cds-loading-skeleton-line h-3 w-24" /><span className="cds-loading-skeleton-panel h-8 w-32 rounded-md" /></div><div className="cds-loading-skeleton-line h-3 w-72 max-w-full" /></div>
@@ -75,7 +70,7 @@ export function ReleaseCenterSkeleton({ section = 'fleet' }: { section?: Release
             </div>
           </section>
           <section className="min-w-0 border-b border-[hsl(var(--hairline))] pb-5">
-            <div className="mb-5 flex flex-wrap items-center justify-between gap-3"><div className="space-y-2"><div className="cds-loading-skeleton-line h-6 w-28" /><div className="cds-loading-skeleton-line h-3 w-60 max-w-full" /></div><div className="flex h-10 items-center gap-2"><div className="cds-loading-skeleton-line h-3 w-7" /><div className="cds-loading-skeleton-panel h-10 w-48 rounded-md" /></div></div>
+            <div className="mb-5 flex flex-wrap items-center justify-between gap-3"><div className="cds-loading-skeleton-line h-6 w-28" /><div className="flex h-10 items-center gap-2"><div className="cds-loading-skeleton-line h-3 w-7" /><div className="cds-loading-skeleton-panel h-10 w-48 rounded-md" /></div></div>
             <div className="grid min-w-0 gap-6 xl:grid-cols-[minmax(0,1fr)_20rem]">
               <div className="space-y-5">
                 <div className="space-y-5 py-5">{[0, 1].map(index => <div key={index} className={`space-y-2 ${index ? 'ml-4 border-l-2 border-[hsl(var(--hairline))] pl-5' : ''}`}><div className="cds-loading-skeleton-line h-4 w-44" /><div className="cds-loading-skeleton-line h-3 w-32" /></div>)}</div>
@@ -90,8 +85,10 @@ export function ReleaseCenterSkeleton({ section = 'fleet' }: { section?: Release
               </aside>
             </div>
           </section>
-        </> : <>
-          <div className="cds-loading-skeleton-panel h-24 rounded-[0.875rem]" />
+        </> : section === 'evidence' ? <div className="cds-surface-raised cds-hairline overflow-hidden rounded-[0.875rem] border">
+          <div className="flex flex-wrap items-center gap-2 px-[1.125rem] py-3">{[0, 1].map(index => <span key={index} className="cds-loading-skeleton-panel h-8 w-20 rounded-lg" />)}</div>
+          {[0, 1, 2, 3, 4, 5].map(index => <div key={index} className="space-y-2 border-t border-[hsl(var(--hairline)/0.6)] px-[1.125rem] py-3"><div className="cds-loading-skeleton-line h-3 w-3/5" /><div className="cds-loading-skeleton-line h-3 w-2/5" /></div>)}
+        </div> : <>
           <div className="grid min-w-0 gap-4 xl:grid-cols-[16.25rem_minmax(0,1fr)]"><div className="cds-loading-skeleton-panel h-40 rounded-lg" /><LoadingBlock label="正在加载分区" /></div>
         </>}
       </div>

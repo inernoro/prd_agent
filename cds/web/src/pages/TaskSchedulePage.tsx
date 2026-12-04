@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { apiRequest } from '@/lib/api';
 import { userErrorMessage } from '@/lib/userErrorMessage';
+import { releaseMoment } from '@/lib/releaseActivity';
 import { createLatestWinsGate } from '@/lib/latest-wins';
 import { parseCurlCommand } from '@/lib/curl-import';
 import { resolveTaskScheduleProjectId, taskScheduleProjectReference } from '@/lib/task-schedule-project';
@@ -66,6 +67,8 @@ type FormState = {
   description: string;
   enabled: boolean;
   scheduleType: ScheduleType;
+  /** 推送触发的原始条件。本页不编辑它，保存时原样带回。 */
+  pushSchedule?: ScheduledJob['schedule'];
   intervalMinutes: string;
   timeOfDay: string;
   timezone: string;
@@ -307,11 +310,12 @@ export function TaskSchedulePage(): JSX.Element {
 
   const groupedJobs = useMemo(() => {
     // 判据在 lib/task-schedule-view 里（可断言）；这里只负责渲染顺序与文案。
-    const { attention, soon, normal } = groupJobs(jobs, now);
+    const { attention, soon, normal, paused } = groupJobs(jobs, now);
     return [
-      { key: 'attention', label: '需要注意', tone: 'text-bad', jobs: attention },
+      { key: 'attention', label: '需处理', tone: 'text-bad', jobs: attention },
       { key: 'soon', label: '即将触发', tone: 'text-primary-ink', jobs: soon },
-      { key: 'normal', label: '其他已启用', tone: 'text-muted-foreground', jobs: normal },
+      { key: 'normal', label: '已启用', tone: 'text-muted-foreground', jobs: normal },
+      { key: 'paused', label: '已停用', tone: 'text-muted-foreground', jobs: paused },
     ].filter((group) => group.jobs.length > 0);
   }, [jobs, now]);
 
@@ -562,24 +566,9 @@ export function TaskSchedulePage(): JSX.Element {
                   卡片内部又用左分割线切了一段统计——同一行里三种分组语言。
                   现在统一成「结论句 + 等分统计段」，与详情里的指标条同一套节奏。 */}
               <div className={TASK_LAYOUT.summary}>
-                <div className={TASK_LAYOUT.summaryText}>
-                  <div className="flex items-center gap-2">
-                    <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${overview.tone === 'bad' ? 'bg-bad' : overview.tone === 'warn' ? 'bg-warn' : 'bg-ok'}`} />
-                    <span className="min-w-0 break-words text-base font-semibold">{loadError ? '上次记录：' : ''}{overview.headline}</span>
-                  </div>
-                  <div className="mt-1 break-words text-sm leading-5 text-muted-foreground">{overview.detail}</div>
-                </div>
-                {/*
-                  * 从 lg 起才露，不是 md：这一条统计段是固定宽的（5 个 86px 格 + 188px
-                  * 的下一次触发 = 618px）。768px 那一档扣掉 72px 左栏与主区左右内边距，
-                  * 剩下的宽度几乎全被它吃掉，结论条被压到接近零并被父级 overflow-hidden
-                  * 裁掉——而结论条正是这一页存在的理由（Codex #1471 P2）。
-                  * 1024px 起才有余量：888 − 618 ≈ 270px 留给结论条。
-                  * 露不出来的那一档不是信息丢失：统计值在下面的调度轴与运行流里都还在。
-                  */}
                 <div className={TASK_LAYOUT.summaryStats}>
                   {overview.stats.map((stat) => (
-                    <div key={stat.label} className={TASK_LAYOUT.summaryStat}>
+                    <div key={stat.key} data-task-stat={stat.key} className={TASK_LAYOUT.summaryStat}>
                       <div className="truncate text-[0.625rem] uppercase tracking-wide text-muted-foreground">{stat.label}</div>
                       <div className={`mt-0.5 font-mono text-[1.0625rem] font-semibold leading-tight ${stat.tone}`}>{stat.value}</div>
                     </div>
@@ -587,8 +576,8 @@ export function TaskSchedulePage(): JSX.Element {
                   <div className={TASK_LAYOUT.nextStat}>
                     <div className="truncate text-[0.625rem] uppercase tracking-wide text-muted-foreground">下一次触发</div>
                     <div className="mt-0.5 flex items-baseline gap-2">
-                      <span className="font-mono text-[1.0625rem] font-semibold leading-tight text-primary-ink">{overview.nextCountdown}</span>
-                      <span className="min-w-0 truncate text-[0.6875rem] text-muted-foreground">{overview.nextName}</span>
+                      <span className="shrink-0 whitespace-nowrap font-mono text-[1.0625rem] font-semibold leading-tight text-primary-ink">{countdownTo(overview.next?.nextRunAt, now)}</span>
+                      <span className="min-w-0 truncate text-[0.6875rem] text-muted-foreground" title={overview.next?.name}>{overview.next?.name || '无'}</span>
                     </div>
                   </div>
                 </div>
@@ -697,7 +686,7 @@ export function TaskSchedulePage(): JSX.Element {
                         <JobOverview
                           job={selectedJob}
                           scheduleText={scheduleLabel(selectedJob)}
-                          countdown={countdownTo(selectedJob.nextRunAt, now)}
+                          nextRun={releaseMoment(selectedJob.nextRunAt, now)}
                           health={healthOf(selectedJob.id)}
                           releaseNames={releaseNames}
                           onEdit={() => { selectJob(selectedJob); openEditor(); }}
@@ -809,6 +798,11 @@ export function TaskSchedulePage(): JSX.Element {
                         <Field label="间隔分钟" className="w-32">
                           <input className={compactInputClass} value={form.intervalMinutes} onChange={(e) => setForm({ ...form, intervalMinutes: e.target.value })} inputMode="numeric" />
                         </Field>
+                      ) : null}
+                      {form.scheduleType === 'push' ? (
+                        <div className="rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))] px-3 py-2 text-xs text-muted-foreground" data-push-schedule>
+                          {scheduleLabelFromForm(form)}，分支条件在发布中心修改。
+                        </div>
                       ) : null}
                       {form.scheduleType === 'manual' ? (
                         <div className="rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))] px-3 py-2 text-xs text-muted-foreground">
@@ -1254,6 +1248,7 @@ function Field({ label, children, className = '' }: { label: string; children: R
 
 function scheduleLabelFromForm(form: FormState): string {
   if (form.scheduleType === 'manual') return '仅手动触发';
+  if (form.scheduleType === 'push') return `推送 ${form.pushSchedule?.branchPattern || '任意分支'} 时触发`;
   if (form.scheduleType === 'interval') return `每 ${form.intervalMinutes || 60} 分钟触发`;
   return `每天 ${form.timeOfDay || '02:00'} 触发`;
 }
@@ -1268,6 +1263,7 @@ function jobToForm(job: ScheduledJob): FormState {
     description: job.description || '',
     enabled: job.enabled,
     scheduleType: job.schedule.type,
+    ...(job.schedule.type === 'push' ? { pushSchedule: job.schedule } : {}),
     intervalMinutes: String(job.schedule.intervalMinutes || 60),
     timeOfDay: job.schedule.timeOfDay || '02:00',
     timezone: job.schedule.timezone || 'Asia/Shanghai',
@@ -1286,7 +1282,9 @@ function formToPayload(form: FormState): Omit<ScheduledJob, 'id' | 'createdAt' |
     name: form.name,
     description: form.description,
     enabled: form.enabled,
-    schedule: form.scheduleType === 'manual'
+    schedule: form.scheduleType === 'push' && form.pushSchedule
+      ? form.pushSchedule
+      : form.scheduleType === 'manual'
       ? { type: 'manual', timezone: form.timezone }
       : form.scheduleType === 'interval'
         ? { type: 'interval', intervalMinutes: Number(form.intervalMinutes) || 60, timezone: form.timezone }
@@ -1337,7 +1335,6 @@ function TimelineBand({
       <div className={`${TASK_LAYOUT.timelineHeader} ${compact ? 'hidden' : 'flex'}`}>
         <div className="flex items-center gap-3">
           <span className="text-sm font-semibold">今日调度轴</span>
-          <span className="text-xs text-muted-foreground">左侧已发生，右侧待触发</span>
         </div>
         <div className="hidden items-center gap-4 text-[0.6875rem] text-muted-foreground sm:flex">
           <span className="flex items-center gap-1.5"><span className="h-0.5 w-4 rounded bg-ok" />成功</span>
@@ -1537,7 +1534,7 @@ function JobRow({
       <div className="flex items-center gap-2">
         <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${taskHealthTone(job)}`} />
         <span className={`min-w-0 flex-1 truncate text-[0.8125rem] font-semibold ${selected ? 'text-primary-ink' : ''}`}>{job.name}</span>
-        <span className={`shrink-0 font-mono text-[0.6875rem] ${disabled ? 'text-bad' : selected ? 'text-primary-ink' : 'text-muted-foreground'}`}>
+        <span className={`shrink-0 font-mono text-[0.6875rem] ${job.autoDisabledReason ? 'text-bad' : selected ? 'text-primary-ink' : 'text-muted-foreground'}`}>
           {disabled ? '已停用' : countdown}
         </span>
       </div>
@@ -1664,7 +1661,7 @@ function JobDetailHeader({
         <div className="flex items-center gap-2">
           <span className="truncate text-[0.9375rem] font-semibold">{job.name}</span>
           {disabled ? (
-            <span className="shrink-0 rounded-full border border-destructive/40 bg-destructive/10 px-2 py-px text-[0.6562rem] font-semibold text-destructive">已停用</span>
+            <span className={`shrink-0 rounded-full border px-2 py-px text-[0.6562rem] font-semibold ${job.autoDisabledReason ? 'border-destructive/40 bg-destructive/10 text-destructive' : 'border-[hsl(var(--hairline))] text-muted-foreground'}`}>已停用</span>
           ) : null}
         </div>
         <div className="mt-0.5 flex items-center gap-2 text-[0.7188rem] text-muted-foreground">
@@ -1697,11 +1694,12 @@ function JobDetailHeader({
  * 重复一种节奏，比再发明第三种容器好。
  */
 function JobOverview({
-  job, scheduleText, countdown, health, releaseNames, onEdit,
+  job, scheduleText, nextRun, health, releaseNames, onEdit,
 }: {
   job: ScheduledJob;
   scheduleText: string;
-  countdown: string;
+  /** 具体时刻。左栏已有倒计时，这里不再重复同一个数。 */
+  nextRun: string;
   health: JobHealth;
   releaseNames: ReadonlyMap<string, string>;
   onEdit: () => void;
@@ -1712,8 +1710,8 @@ function JobOverview({
     : (job.target ? [{ ...job.target, id: 'legacy' }] : []);
   const stats = [
     {
-      label: disabled ? '已停用' : '下次触发',
-      value: disabled ? '——:——' : countdown,
+      label: '下次触发',
+      value: disabled ? '已停用' : nextRun || '—',
       tone: disabled ? 'text-muted-foreground' : 'text-primary-ink',
     },
     {
@@ -1731,9 +1729,9 @@ function JobOverview({
   ];
   return (
     <>
-      <div className="flex shrink-0 items-stretch border-b border-[hsl(var(--hairline))]">
+      <div className="grid shrink-0 grid-cols-4 items-stretch border-b border-[hsl(var(--hairline))] sm:flex">
         {stats.map((stat) => (
-          <div key={stat.label} className="min-w-0 flex-1 border-r border-[hsl(var(--hairline))] px-4 py-2 last:border-r-0">
+          <div key={stat.label} className="min-w-0 flex-1 border-r border-[hsl(var(--hairline))] px-4 py-2 last:border-r-0 max-sm:first:col-span-4 max-sm:first:border-b max-sm:first:border-r-0">
             <div className="truncate text-[0.625rem] uppercase tracking-wide text-muted-foreground">{stat.label}</div>
             <div className={`mt-0.5 truncate font-mono text-[0.9375rem] font-semibold leading-tight ${stat.tone}`}>{stat.value}</div>
           </div>

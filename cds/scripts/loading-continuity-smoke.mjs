@@ -119,7 +119,7 @@ try {
       if (route.startsWith('/release-center/approval?')) {
         const crumbs = page.getByRole('navigation', { name: '面包屑', exact: true });
         assert(await crumbs.getByText('审批列表', { exact: true }).isVisible(), 'approval list lost its heading while loading');
-        assert.equal(await crumbs.getByRole('link', { name: '环境管理', exact: true }).getAttribute('href'), '/release-center?project=fixture-project&target=fixture-release-target');
+        assert.equal(await crumbs.getByRole('link', { name: '发布中心', exact: true }).getAttribute('href'), '/release-center?project=fixture-project&target=fixture-release-target');
       }
       await fs.writeFile(path.join(out, `pending-${scene.kind}.html`), await page.content());
       result.sameShape = result.code.present && result.data.present && result.code.shape === result.data.shape;
@@ -158,7 +158,7 @@ try {
         assert(await localMethod.getByText('可用', { exact: true }).isVisible(), 'older basic mode must still show password login as available');
       }
       if (!before && scene.kind === 'release-center') {
-        await page.getByRole('heading', { name: '还没有站点发布目标', exact: true }).waitFor();
+        await page.getByRole('heading', { name: '没有发布环境', exact: true }).waitFor();
       }
       if (!before && scene.kind === 'engineering-planning') {
         await page.getByRole('region', { name: '工程规划时间线', exact: true }).waitFor();
@@ -179,7 +179,7 @@ try {
       if (!before && scene.kind === 'release-console') {
         await page.getByRole('region', { name: '批次发布', exact: true }).waitFor();
         await page.getByRole('combobox', { name: '已验收版本', exact: true }).waitFor();
-        await page.getByText('需要至少两个已启用的发布目标，可先通过「环境管理」补齐。', { exact: true }).waitFor();
+        await page.getByText('需要至少两个已启用的发布目标，可先到「发布中心」补齐。', { exact: true }).waitFor();
         assert(await page.getByRole('link', { name: '逐目标发布', exact: true }).isVisible(), `${route}: per-target release entry missing`);
         assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${route}: batch empty state overflows`);
         result.batchEmptyStateReachable = true;

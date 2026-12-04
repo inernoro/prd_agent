@@ -80,7 +80,7 @@ describe('定时与自动发布', () => {
   it('读取失败时不说「没有自动发布」', () => {
     const html = renderToStaticMarkup(createElement(UpcomingReleases, { entries: [], loading: false, error: '连接超时', nowMs: NOW, onOpen: noop, onCreate: noop }));
     expect(html).toContain('连接超时');
-    expect(html).not.toContain('没有自动发布。');
+    expect(html).not.toContain('没有自动发布');
   });
 });
 
@@ -101,6 +101,30 @@ describe('最近发布', () => {
     expect(html).toContain('已归档的环境');
     expect(html).toContain('进行中');
     expect(html).not.toContain('发布成功');
+  });
+});
+
+describe('最近发布的近 30 天数字', () => {
+  const dora = (over: object) => ({
+    windowDays: 30, fromAt: '', toAt: '', frequency: { successCount: 39, perDay: 1.3, medianIntervalMs: 1 },
+    changeFailure: { total: 42, failed: 3, ratio: 3 / 42 },
+    recovery: { sampleCount: 3, p50Ms: 41 * 60_000, p90Ms: null, ongoingCount: 0, recoveredUnknownDurationCount: 0 },
+    leadTime: { sampleCount: 0, eligibleCount: 0, p50Ms: null, p90Ms: null }, ...over,
+  });
+  const render = (value: ReturnType<typeof dora>): string => renderToStaticMarkup(createElement(RecentReleases, {
+    runs: [run({})], rows: ROWS, commitMeta: {}, dora: value, nowMs: NOW, onOpenLogs: noop, onSelect: noop, onSeeAll: noop,
+  }));
+
+  it('次数、失败率和恢复用时', () => {
+    const html = render(dora({}));
+    for (const text of ['42 次', '7.1%', '41 分钟']) expect(html).toContain(text);
+  });
+
+  it('样本不足的那一项不出现，不写成 0', () => {
+    const html = render(dora({ changeFailure: { total: 1, failed: 0, ratio: null }, recovery: { sampleCount: 0, p50Ms: null, p90Ms: null, ongoingCount: 0, recoveredUnknownDurationCount: 0 } }));
+    expect(html).toContain('1 次');
+    expect(html).not.toContain('失败率');
+    expect(html).not.toContain('恢复用时');
   });
 });
 
