@@ -156,16 +156,10 @@
     "lightFg": 6
   },
   "/components/llm-logs/LlmGenerationsView.tsx": {
-    "whiteAlpha": 1,
-    "darkHex": 0,
-    "darkRgbaBg": 0,
-    "lightFg": 2
-  },
-  "/components/llm-logs/llmLogsView.helpers.ts": {
     "whiteAlpha": 0,
     "darkHex": 0,
     "darkRgbaBg": 0,
-    "lightFg": 16
+    "lightFg": 1
   },
   "/components/marketplace/SkillDetailModal.tsx": {
     "whiteAlpha": 0,
@@ -581,18 +575,6 @@
     "darkRgbaBg": 0,
     "lightFg": 0
   },
-  "/pages/changelog/changelog-dynamic.css": {
-    "whiteAlpha": 1,
-    "darkHex": 0,
-    "darkRgbaBg": 0,
-    "lightFg": 1
-  },
-  "/pages/changelog/ChangelogPage.tsx": {
-    "whiteAlpha": 0,
-    "darkHex": 0,
-    "darkRgbaBg": 0,
-    "lightFg": 2
-  },
   "/pages/channels/components/TaskDetailDrawer.tsx": {
     "whiteAlpha": 0,
     "darkHex": 0,
@@ -645,7 +627,7 @@
     "whiteAlpha": 0,
     "darkHex": 0,
     "darkRgbaBg": 0,
-    "lightFg": 4
+    "lightFg": 1
   },
   "/pages/defect-agent/components/DefectSubmitPanel.tsx": {
     "whiteAlpha": 0,
@@ -1655,23 +1637,11 @@
     "darkRgbaBg": 0,
     "lightFg": 5
   },
-  "/pages/team-activity/ExperienceBoard.tsx": {
-    "whiteAlpha": 0,
-    "darkHex": 0,
-    "darkRgbaBg": 0,
-    "lightFg": 1
-  },
   "/pages/team-activity/ExperienceDrill.tsx": {
     "whiteAlpha": 0,
     "darkHex": 0,
     "darkRgbaBg": 0,
     "lightFg": 2
-  },
-  "/pages/team-activity/ExperienceMap.tsx": {
-    "whiteAlpha": 2,
-    "darkHex": 0,
-    "darkRgbaBg": 0,
-    "lightFg": 0
   },
   "/pages/team-activity/RequirementConvertModal.tsx": {
     "whiteAlpha": 0,
