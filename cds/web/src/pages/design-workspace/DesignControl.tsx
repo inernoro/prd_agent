@@ -72,8 +72,11 @@ export function DesignControlBar({ entry, actorId, canWrite, steward, busy, comm
   }, []);
   const [base, setBase] = useState({ entry, pulse: 0 });
   if (base.entry !== entry) setBase({ entry, pulse });
-  const fresh = usePlanningRead<Fresh>(pulse > base.pulse ? `${designPath(entry.projectId)}?view=control&designId=${encodeURIComponent(entry.id)}` : null, pulse).data;
-  const view = fresh?.items.find(row => row.designId === entry.id) ?? entry.control;
+  const refreshing = pulse > base.pulse;
+  const details = usePlanningRead<Fresh>(entry.controlDetailsDeferred || refreshing
+    ? `${designPath(entry.projectId)}?view=control&designId=${encodeURIComponent(entry.id)}` : null, pulse);
+  const fresh = details.data;
+  const view = (refreshing ? fresh?.items?.find(row => row.designId === entry.id) : undefined) ?? entry.control;
   const ship = fresh?.shipping ?? entry.shipping;
   const activity = fresh?.activity ?? entry.activity ?? [];
   const control = view?.control, accepted = control?.accepted;
@@ -103,7 +106,8 @@ export function DesignControlBar({ entry, actorId, canWrite, steward, busy, comm
   const send = (type: string, fields: Record<string, unknown> = {}) => command(type, { designId: entry.id, ...(control ? { controlId: control.id } : {}), ...fields });
   const canReclaim = Boolean(control && !mine && canWrite && (steward || control.from.id === actorId));
   const steps = ship && shipSteps(ship);
-  const online = !ship?.live ? '没查到上线没有' : ship.live.done ? '已上线' : '没上线';
+  const checking = entry.controlDetailsDeferred && details.loading && !ship;
+  const online = checking ? '正在核对上线状态' : !ship?.live ? '没查到上线没有' : ship.live.done ? '已上线' : '没上线';
 
   const you = !control ? '现在不用你做什么。' : mine ? state === 'waiting' ? '等你：点「收到，开始做」。' : '在你手上：做完点「做完了，交出去」。'
     : late && canReclaim ? state === 'waiting' ? `${name}一直没收到，你可以收回来换人。` : `${name}可能停了，你可以收回来换人。` : '现在不用你做什么。';
@@ -176,6 +180,8 @@ export function DesignControlBar({ entry, actorId, canWrite, steward, busy, comm
         <div className="dw-ctl-acts"><button type="submit" className="ep-button ep-button--primary" disabled={busy || !note.trim() || !target}>{form === 'reclaim' ? '收回来' : target ? `交给${designPublisherLabel(target.label)}` : '交出去'}</button>
           <button type="button" className="ep-button" onClick={() => setForm(undefined)}>取消</button></div>
       </form>}
+      {checking && <p role="status">正在读取上线状态和最近动静</p>}
+      {entry.controlDetailsDeferred && details.error && !fresh && <p role="alert">上线状态读取失败 <button type="button" className="ep-link" onClick={() => setPulse(value => value + 1)}>重试</button></p>}
       {steps && <section><h4>到哪一步了{!ship?.live && <small>查不到主站现在是哪一版</small>}</h4><ol className="dw-ctl-ship">{steps.map(step => <li key={step.key} data-ship={step.key} data-done={step.done || undefined} data-now={step.now || undefined} data-unknown={step.unknown || undefined}>
         <i aria-hidden /><b>{step.name}</b><small>{step.note}</small></li>)}</ol>
         {ship?.deployments?.length ? <ul className="dw-ctl-deployments" aria-label="应用部署状态">{ship.deployments.map(row => <li key={row.app} data-deployment={row.state}>

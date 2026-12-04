@@ -93,22 +93,25 @@ export function DesignWorkspacePage() {
   const frameworkFilter = params.get('frameworkFilter') || (libraryFilter ? frameworkId : null) || '';
   const query = { search, group, tag, status, system, module, framework: frameworkFilter };
 
-  const projects = usePlanningRead<WorkspaceProjectList>('/api/projects', 0);
+  const projects = usePlanningRead<WorkspaceProjectList>('/api/projects?view=workspace-picker', 0);
   const demo = projects.data?.workspaceDemoProjectId !== undefined;
   const options = workspaceProjects(projects.data);
   const selector = params.get('project') ?? options[0]?.id ?? '';
   const option = options.find(row => row.id === selector);
-  const alias = usePlanningRead<PlanningProject>(!demo && !option && options.length && selector
-    ? `/api/projects/${encodeURIComponent(selector)}` : null, reload);
-  const project = option?.id ?? options.find(row => row.id === alias.data?.id)?.id ?? '';
-  const authorized = Boolean(project);
   const draftId = params.get('design');
   const versionParam = params.get('version');
   const selectedVersion = Number(versionParam);
-  const loadPath = !authorized ? null : draftId
-    ? designDetailPath(project, draftId, Number.isSafeInteger(selectedVersion) && selectedVersion > 0 ? selectedVersion : undefined)
-    : designPath(project) + '?view=summary';
+  // The design endpoint resolves the selector and checks access. Start deep-link reads
+  // alongside the picker while waiting for its project scope before rendering.
+  const loadPath = !selector || (demo && !option) ? null : draftId
+    ? designDetailPath(selector, draftId, Number.isSafeInteger(selectedVersion) && selectedVersion > 0 ? selectedVersion : undefined) + '&view=content'
+    : designPath(selector) + '?view=summary';
   const source = usePlanningRead<DesignWorkspace>(loadPath, reload);
+  const alias = usePlanningRead<PlanningProject>(!demo && !option && options.length && selector && source.error
+    ? `/api/projects/${encodeURIComponent(selector)}` : null, reload);
+  const resolvedProjectId = source.data?.projectId ?? alias.data?.id;
+  const project = option?.id ?? (demo ? '' : options.find(row => row.id === resolvedProjectId)?.id ?? '');
+  const authorized = Boolean(project);
   const workspace = source.data?.projectId === project ? source.data : undefined;
   useExperienceReady('design', `${params.get('project') ?? ''}:${draftId ?? 'workspace'}`, Boolean(workspace));
   const coverPending = !draftId && workspace?.coverPending;
@@ -559,7 +562,7 @@ export function DesignWorkspacePage() {
   return <AppShell active="design" topbar={breadcrumbs} wide>
     <Workspace fluid className={`ep-workspace dw-workspace${entry && !demo ? ' dw-workspace--detail' : ''}${canvas ? ' cds-workspace--fill dw-workspace--canvas' : ''}${entry && !demo && tab === 'log' ? ' cds-workspace--fill dw-workspace--log' : ''}`}>
       {!draftVisible && messages}
-      {!workspace ? (projects.error || source.error)
+      {!workspace ? (projects.error || (authorized && source.error))
         ? <p role="alert" className="dw-placeholder">{projects.error ?? source.error} <button type="button" className="ep-button" onClick={() => refresh(value => value + 1)}>重试</button></p>
         : projects.loading || alias.loading || source.loading ? <DesignWorkspaceSkeleton search={params} />
         : <p className="dw-placeholder">{demo ? '请在页头选择只读演示项目。' : options.length ? '请先在页头选择设计项目，再打开「用技能」接入实施智能体。'

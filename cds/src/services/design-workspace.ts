@@ -86,7 +86,7 @@ type WorkspaceState = {
 type Context = { projectId: string; actor: DesignActor; state: WorkspaceState; now: string };
 type Update = { result: Receipt['result']; changes: Changes };
 type DesignArtifact = { bytes: Buffer; mime: string; file?: DesignDeliveryFile; attachment?: string };
-export type DesignWorkspaceRead = { summary: true } | { designId: string; version?: number; fromVersion?: number };
+export type DesignWorkspaceRead = { summary: true } | { designId: string; version?: number; fromVersion?: number; contentOnly?: true };
 type DesignPresentation = Pick<DesignVersion, 'demo' | 'videos' | 'goals' | 'demoData' | 'highlights' | 'highlightsHistory' | 'ways' | 'waysOff'>;
 
 function versionPoints(version: DesignVersion, supplemental?: DesignVersion['highlights']) {
@@ -714,7 +714,15 @@ export class DesignWorkspaceService {
         })),
         runs: expanded ? entry.runs.map(run => expanded.has(run.version) ? run : designRunSummary(run, true)) : entry.runs };
     }));
-    const extras = detail ? { shipping: await this.shippingOf(projectId, entries[0], installed), activity: await this.designActivity(projectId, detail.designId) } : {};
+    let extras: Pick<DesignEntry, 'shipping' | 'activity' | 'controlDetailsDeferred'> = {};
+    if (detail?.contentOnly) {
+      extras = { controlDetailsDeferred: true };
+    } else if (detail) {
+      const [shipping, activity] = await Promise.all([
+        this.shippingOf(projectId, entries[0], installed), this.designActivity(projectId, detail.designId),
+      ]);
+      extras = { shipping, activity };
+    }
     const designs = structuredClone(visible.map(entry => {
       const run = signoffs.get(entry.id);
       return { ...entry, ...extras, control: { ...this.controlOf(state, entry.id, activity), mine: state.controls.get(entry.id)?.current?.holder.id === actor.id }, versionGap: designVersionGap(entry.frozen, entry.implementedVersion),
@@ -1722,12 +1730,19 @@ export class DesignWorkspaceService {
     const state = await this.load(projectId);
     const activity = await this.recentActivity(projectId);
     const entries = id === undefined ? [...state.designs.values()] : [state.designs.get(id) ?? missing('该稿件不存在')];
+    let details: Pick<DesignEntry, 'shipping' | 'activity'> = {};
+    if (id !== undefined) {
+      const installed = this.deps.resolveInstalled?.(projectId).catch(() => undefined) ?? Promise.resolve(undefined);
+      const [history, shipping] = await Promise.all([
+        this.designActivity(projectId, id), installed.then(preview => this.shippingOf(projectId, entries[0], preview)),
+      ]);
+      details = { activity: history, shipping };
+    }
     return { projectId, actorId: actor.id,
       items: entries.filter(entry => id !== undefined || state.controls.has(entry.id)).map(entry => ({
         designId: entry.id, title: entry.versions.at(-1)!.title, version: entry.versions.at(-1)!.version,
         mine: state.controls.get(entry.id)?.current?.holder.id === actor.id, ...this.controlOf(state, entry.id, activity) })),
-      ...(id === undefined ? {} : { activity: await this.designActivity(projectId, id),
-        shipping: await this.shippingOf(projectId, entries[0], await this.deps.resolveInstalled?.(projectId).catch(() => undefined)) }),
+      ...details,
       agents: [...activity?.values() ?? []].map(({ last, activeAt }) => ({ actor: last.actor, activeAt,
         last: { at: last.at, kind: last.kind, text: last.text, object: last.object, ok: last.ok } }))
         .sort((a, b) => b.last.at.localeCompare(a.last.at)) };

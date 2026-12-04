@@ -3285,7 +3285,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     const kept = [observation, ...(monitor.observations || [])].slice(0, MAX_OBSERVATIONS);
     monitor.observations = kept;
     monitor.updatedAt = new Date().toISOString();
-    this.save();
+    this.save(HINT_GLOBAL);
   }
 
   getMonitorSubscriptions(): NonNullable<CdsState['monitorSubscriptions']> {
@@ -3656,7 +3656,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     }
     const merged = { ...this.state.cdsConnections[id], ...fields, id };
     this.state.cdsConnections[id] = merged;
-    this.save();
+    this.save(HINT_GLOBAL);
     return merged;
   }
 
@@ -5958,7 +5958,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
       if (existing) existing.lastObservedAt = date;
       else this.state.legacyDataCases.push({ ...observation, id, firstObservedAt: date, lastObservedAt: date, status: 'needs-owner' });
     }
-    if (observations.length) this.save();
+    if (observations.length) this.save(HINT_GLOBAL);
   }
 
   confirmLegacyDataCase(id: string, disposition: 'business-data' | 'ephemeral-test' | 'unknown', confirmedBy: string, note: string) {
