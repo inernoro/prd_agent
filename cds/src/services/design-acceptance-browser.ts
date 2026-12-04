@@ -74,6 +74,9 @@ const evidenceRenderArgs = [
   '--disable-gpu', '--disable-gpu-compositing', '--disable-partial-raster',
   '--disable-skia-runtime-opts', '--force-color-profile=srgb', '--run-all-compositor-stages-before-draw',
 ];
+// Waiting for every compositor stage makes pixels repeatable, but a page that swaps an embedded prototype can wait for ever:
+// the page then draws no more frames and the next click never lands. Flows are judged by their steps, not by pixels.
+const flowRenderArgs = evidenceRenderArgs.filter(arg => arg !== '--run-all-compositor-stages-before-draw');
 const mimeTypes: Record<string, string> = {
   '.js': 'text/javascript', '.css': 'text/css', '.woff': 'font/woff', '.woff2': 'font/woff2',
   '.png': 'image/png', '.svg': 'image/svg+xml', '.webp': 'image/webp', '.ico': 'image/x-icon',
@@ -458,7 +461,7 @@ export function createDesignAcceptanceBrowser(webDist: string, executablePath?: 
       if (preview) return rejectPlanning(409, 'design_capture_preview_build_unavailable', '当前 PR 预览的 CDS 构建无法核对。请从同一提交部署受管的 CDS 预览后重试。');
       return undefined;
     }
-    const browser = await launchBrowser(executable, evidenceRenderArgs);
+    const browser = await launchBrowser(executable, input.programCase ? flowRenderArgs : evidenceRenderArgs);
     const expires = setTimeout(() => { void browser.close().catch(() => {}); }, captureBrowserLifetimeMs);
     try {
       let referenceFailure = '原型未到达声明画面。';

@@ -7,7 +7,8 @@ export type DesignHandoffInput = { prototype: Buffer; screens: DesignScreen[]; c
 export type DesignHandoffExecutor = (input: DesignHandoffInput) => Promise<DesignHandoffCaseResult[] | undefined>;
 const origin = 'https://cds-design.invalid';
 const host = origin + '/workspace';
-const stepMs = 2000;
+// A busy host needs longer to settle a page after a click. A passing step never waits for this limit.
+const stepMs = 6000;
 const nativeChecks = ['media-playing', 'audio-playing', 'fullscreen'];
 type CheckStep = Extract<DesignHandoffStep, { action: 'expect' | 'remember' }>;
 
