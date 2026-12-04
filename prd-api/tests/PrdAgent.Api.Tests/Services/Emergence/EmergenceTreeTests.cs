@@ -177,6 +177,7 @@ public class EmergenceTreeTests
             new() { Id = "c", ParentId = "a", NodeType = EmergenceNodeType.Combination },
         };
         nodes.Select(x => EmergenceTreeRules.CanMove(nodes, x)).ShouldBe(new[] { false, false, true, false });
+        EmergenceTreeRules.NextFace(nodes).ShouldBe(1, "旧树第一排没存过行星，第一颗算它的");
         EmergenceTreeRules.HasKids(nodes, "a").ShouldBeTrue();
         EmergenceTreeRules.HasKids(nodes, "a1").ShouldBeFalse();
     }

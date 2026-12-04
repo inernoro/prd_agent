@@ -506,7 +506,7 @@
   .emw .emw-facts .emw-status.emw-status, .emw-panel .emw-from > button, .emw-panel .emw-say-box > div button, .emw-say input, .emw-panel .emw-tips button, .emw-panel.emw-roots h3 button, .emw-panel .emw-notes li span button, .emw-panel .emw-root-acts button, .emw-panel .emw-more { min-height: 44px; }
   .emw-panel .emw-notes .emw-note-x { width: 44px; height: 44px; } .emw-notes li { grid-template-columns: 14px minmax(0, 1fr) 44px; align-items: center; } .emw-notes li > svg { margin: 0; }
   .emw-say input { font-size: 16px; }
-  .emw-outlets { flex: none; margin: 0 -16px; padding: 4px 16px; border-radius: 0; overflow-x: auto; scrollbar-width: none; background: var(--bg-tertiary); } .emw-outlets > span { flex: none; } .emw-panel .emw-say-box > div .emw-say-go { width: 44px; }
+  .emw-outlets { flex: none; margin: 0 -16px; padding: 4px 16px; border-radius: 0; overflow-x: auto; scrollbar-width: none; background: var(--bg-tertiary); } .emw-outlets > span { flex: none; } .emw-panel .emw-say-box > div .emw-say-go { width: 44px; min-height: 44px; }
   .emw-list > .map-btn[data-testid=open-sources] { margin-top: 12px; }
   .emw-list strong { display: block; font-size: 15px; font-weight: 620; }
   .emw-list small { display: block; margin-top: 2px; font-size: 13px; line-height: 1.5; color: var(--text-secondary); }

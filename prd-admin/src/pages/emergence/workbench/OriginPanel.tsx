@@ -18,7 +18,8 @@ const PAGE = 30;
 const OPEN_FIRST = 6;
 
 /** 一份材料的每一段：被谁用了、哪些没人用。指着一段，画布上用到它的方向亮着 */
-function Paragraphs({ material, pinned, onPin }: { material: EmergenceMaterial; pinned?: string; onPin: (key?: string) => void }) {
+type Pin = { key: string; uses: string[] };
+function Paragraphs({ material, pinned, onPin }: { material: EmergenceMaterial; pinned?: Pin; onPin: (pin?: Pin) => void }) {
   const session = useSession();
   const patch = useWorkbench((s) => s.patch), setGoal = useWorkbench((s) => s.setGoal);
   const [text, setText] = useState<EmergenceMaterialText>();
@@ -34,12 +35,12 @@ function Paragraphs({ material, pinned, onPin }: { material: EmergenceMaterial; 
   if (text.state !== 'ok') return <p className="emw-legacy">{text.message}</p>;
   return <>
     <ul className="emw-root-list">{text.paragraphs.slice(0, shown).map((quote, i) => {
-      const p = i + 1, key = `${material.id}:${p}`, uses = usesAt(session, material.id, p, text.hashes), on = pinned === key;
+      const p = i + 1, key = `${material.id}:${p}`, uses = usesAt(session, material.id, p, text.hashes), on = pinned?.key === key;
       const goal = session.origin?.refs.some((r) => r.materialId === material.id && locateParagraph(r, text.hashes) === p);
       const unread = p > material.readTo, left = !unread && !uses.length && !goal, ids = uses.map((d) => d.id);
       return <li key={p}><button type="button" data-testid="root-ref" data-ref={key} data-left={left || undefined} data-unread={unread || undefined} aria-pressed={on}
-        onMouseEnter={() => patch({ lit: ids })} onMouseLeave={() => patch({ lit: undefined })} onFocus={() => patch({ lit: ids })} onBlur={() => patch({ lit: undefined })}
-        onClick={() => onPin(on ? undefined : key)}>
+        onMouseEnter={() => patch({ lit: ids })} onMouseLeave={() => patch({ lit: pinned?.uses })} onFocus={() => patch({ lit: ids })} onBlur={() => patch({ lit: pinned?.uses })}
+        onClick={() => onPin(on ? undefined : { key, uses: ids })}>
         <i aria-hidden /><span><q>{quote}</q><small>{uses.slice(0, 5).map((d) => <DirectionFace key={d.id} session={session} direction={d} size={15} />)}{uses.length ? `${uses.length} 条方向用到${goal ? '，目标也用到' : ''}` : goal ? '目标用到' : unread ? '太长，这次没读到' : '还没人用'}</small></span></button>
         {on && <span className="emw-root-acts">
           {session.canEdit && <button type="button" className="emw-as-goal" data-testid="as-goal" onClick={() => { void setGoal(clip(quote, 34), { materialId: material.id, paragraph: p }); onPin(undefined); }}><Target size={14} aria-hidden />把这一段定为目标</button>}
@@ -58,7 +59,9 @@ export function OriginPanel({ onClose }: { onClose: () => void }) {
   const patch = useWorkbench((s) => s.patch), grow = useWorkbench((s) => s.grow), setGoal = useWorkbench((s) => s.setGoal), waiting = useWorkbench((s) => s.busy);
   const [adding, setAdding] = useState(false);
   const [wish, setWish] = useState('');
-  const [pinned, setPinned] = useState<string>();
+  const [pinned, setPinned] = useState<Pin>();
+  /* 点住的那一段一直亮着，再点一下或换了目标才放开 */
+  const pin = (next?: Pin) => { setPinned(next); patch({ lit: next?.uses }); };
   const [opened, setOpened] = useState<Record<string, boolean>>({});
   useEffect(() => () => patch({ lit: undefined }), [patch]);
   const total = paragraphCount(session), left = unusedCount(session), busy = waiting || Boolean(growingRun(session));
@@ -78,7 +81,7 @@ export function OriginPanel({ onClose }: { onClose: () => void }) {
             <h3><button type="button" aria-expanded={open} onClick={() => setOpened({ ...opened, [m.id]: !open })}><FileText size={14} aria-hidden />{m.title}</button>
               <small>{m.state === 'ok' ? m.storeName ?? (m.kind === 'upload' ? '本次上传' : m.kind === 'system' ? 'MAP' : `${m.paragraphs} 段`) : ''}</small></h3>
             {/* 材料段数变了说明原文改过，重新读一次 */}
-            {m.state !== 'ok' ? <p className="emw-legacy">{m.message}</p> : open && <Paragraphs key={m.paragraphs} material={m} pinned={pinned} onPin={setPinned} />}
+            {m.state !== 'ok' ? <p className="emw-legacy">{m.message}</p> : open && <Paragraphs key={m.paragraphs} material={m} pinned={pinned} onPin={pin} />}
           </section>;
         })}
       </div>

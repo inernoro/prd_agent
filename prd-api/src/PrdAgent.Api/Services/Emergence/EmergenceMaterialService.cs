@@ -97,7 +97,7 @@ public sealed class EmergenceMaterialService(MongoDbContext db, IKnowledgeEntryR
     }
 
     /// <summary>上传进知识库的文件，名字带着后缀，显示和引用时去掉</summary>
-    private static string CleanTitle(string title) =>
+    public static string CleanTitle(string title) =>
         System.Text.RegularExpressions.Regex.Replace(title.Trim(), @"(?<=.)\.(md|markdown|txt)$", string.Empty, System.Text.RegularExpressions.RegexOptions.IgnoreCase);
 
     private static LoadedMaterial Ok(EmergenceMaterial material, string? body)

@@ -118,6 +118,7 @@ public class EmergenceController : ControllerBase
         var early = trees.Where(x => EmergenceTreeRules.Roots(nodes[x.Id].ToList()).Count == 0).Select(x => x.Id).ToList();
         var asked = (await _db.EmergenceMessages.Find(x => early.Contains(x.TreeId) && x.Role == EmergenceMessageRole.User).SortBy(x => x.CreatedAt).ToListAsync(None)).ToLookup(x => x.TreeId, x => x.Text);
         var seeds = (await _db.EmergenceTrees.Find(x => early.Contains(x.Id)).Project(x => new { x.Id, x.SeedContent }).ToListAsync(None)).ToDictionary(x => x.Id, x => x.SeedContent);
+        var placed = (await _db.EmergenceMaterials.Find(x => early.Contains(x.TreeId) && x.RemovedAt == null).Project(x => x.TreeId).ToListAsync(None)).ToLookup(x => x);
         return Ok(ApiResponse<object>.Ok(new
         {
             items = trees.Select(tree =>
@@ -129,7 +130,8 @@ public class EmergenceController : ControllerBase
                     tree.Id, tree.Title, tree.Description, tree.NodeCount, tree.IsPublic, tree.CreatedAt, tree.UpdatedAt,
                     directions = roots.Count,
                     quote = EmergencePrompts.Clip(cover ?? roots.FirstOrDefault()?.Description ?? asked[tree.Id].LastOrDefault()
-                        ?? EmergenceSources.Split(seeds.GetValueOrDefault(tree.Id)).FirstOrDefault() ?? string.Empty, 60),
+                        ?? EmergenceSources.Split(seeds.GetValueOrDefault(tree.Id)).FirstOrDefault()
+                        ?? (placed[tree.Id].Any() ? $"放好了 {placed[tree.Id].Count()} 份材料，还没有提问" : string.Empty), 60),
                     works = works[tree.Id].Select(x => x.Kind).Distinct(),
                 };
             }),
@@ -292,9 +294,9 @@ public class EmergenceController : ControllerBase
                 await _db.EmergenceMaterials.InsertOneAsync(new EmergenceMaterial
                 {
                     TreeId = treeId, OwnerId = userId, Kind = EmergenceMaterialKind.Document, EntryId = entry.EntryId,
-                    StoreId = entry.StoreId, StoreName = entry.StoreName, Title = entry.Title, Order = order++,
+                    StoreId = entry.StoreId, StoreName = entry.StoreName, Title = EmergenceMaterialService.CleanTitle(entry.Title), Order = order++,
                 }, cancellationToken: None);
-                await NameAsync(treeId, entry.Title);
+                await NameAsync(treeId, EmergenceMaterialService.CleanTitle(entry.Title));
                 room--;
             }
             catch (DesignKnowledgeSnapshotException ex) { skipped.Add(ex.Message); }

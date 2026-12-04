@@ -22,10 +22,17 @@ public static class EmergenceTreeRules
         return nodes.Where(x => x.NodeType == EmergenceNodeType.Capability && (x.ParentId == null || x.ParentId == origin)).ToList();
     }
 
+    /// <summary>
+    /// 下一颗没人用的行星。旧树的第一排没存过行星，页面按先后给它们，这里也把那几颗算作有人用，
+    /// 不然后来的会占掉第一颗，原来的跟着变色。
+    /// </summary>
     public static int NextFace(IReadOnlyCollection<EmergenceNode> nodes)
     {
         var used = nodes.Where(x => x.Face != null).Select(x => x.Face!.Value).ToHashSet();
-        return Faces.FirstOrDefault(x => !used.Contains(x), Faces[used.Count % Faces.Length]);
+        foreach (var _ in Roots(nodes).Where(x => x.Face == null)) used.Add(Free(used));
+        return Free(used);
+
+        static int Free(HashSet<int> used) => Faces.FirstOrDefault(x => !used.Contains(x), Faces[used.Count % Faces.Length]);
     }
 
     /// <summary>相邻、还没接起来过的方向，两两一对</summary>
