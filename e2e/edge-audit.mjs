@@ -95,7 +95,7 @@ export async function auditScreen(page, { scope = 'body', allow = ALLOW, states 
       await probe('聚焦', only, true);
       await el.evaluate((e) => e.blur()).catch(() => {});
     }
-    const spot = states.includes('悬停') || client ? await el.evaluate((e) => { e.scrollIntoView({ block: 'nearest', inline: 'nearest' }); const r = e.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2; return { x, y, on: e.contains(document.elementFromPoint(x, y)) }; }) : undefined;
+    const spot = states.includes('悬停') || client ? await el.evaluate((e) => { if (!e.closest('.react-flow, [data-pannable]')) e.scrollIntoView({ block: 'nearest', inline: 'nearest' }); const r = e.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2; return { x, y, on: e.contains(document.elementFromPoint(x, y)) }; }) : undefined;
     if (states.includes('悬停') && spot?.on) { await page.mouse.move(spot.x, spot.y); await probe('悬停', only); await page.mouse.move(1, 1); }
     if (client) {
       /* 按下用浏览器调试接口强制，不真的按：真按会把东西点开、拖走 */
