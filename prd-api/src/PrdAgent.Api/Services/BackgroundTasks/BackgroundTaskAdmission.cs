@@ -110,7 +110,6 @@ public sealed class BackgroundTaskAdmissionRegistry
             typeof(DataSync.DataSyncRunWorker), typeof(Toolbox.ToolboxRunWorker),
             typeof(ImageGenRunWorker), typeof(ProfileAvatarGenerationCleanupService),
             typeof(DocumentAssetCleanupService), typeof(ChatRunWorker),
-            typeof(MdToPpt.HtmlPptDesignArtifactRecoveryWorker), typeof(MdToPpt.HtmlPptPublishRecoveryWorker),
             typeof(HostedSiteEditRunWorker), typeof(QuickCreationExportWorker), typeof(QuickCreationHostingWorker),
             typeof(HostedCommentReplyWorker), typeof(WorkflowRunWorker),
             typeof(HostedSiteDeletionCleanupService), typeof(HostedSiteOptimizationCleanupService),

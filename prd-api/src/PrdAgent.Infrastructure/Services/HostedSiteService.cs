@@ -376,9 +376,6 @@ public class HostedSiteService : IHostedSiteService
     public byte[] PrepareHtmlForHosting(byte[] htmlBytes, string entryFile = "index.html") =>
         RewritePublishedEntryHtml(htmlBytes, entryFile);
 
-    public byte[] PrepareTrustedPresentationHtmlForHosting(byte[] htmlBytes, string entryFile = "index.html") =>
-        RewritePublishedEntryHtml(htmlBytes, entryFile, bridgeOnly: true);
-
     public async Task<HostedSite> CreateFromHtmlIdempotentAsync(
         string userId,
         byte[] htmlBytes,
