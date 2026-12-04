@@ -30,6 +30,10 @@ paths:
 | R-21 | 右下角 | 只放当前页面的主按钮，最多一颗 | 再叠一颗通知、教程或反馈按钮 |
 | R-22 | 新增通知 | 出错或点名要这个人动手才弹（`needsAttention`），其余只在铃铛上计数 | 完成、播报也弹出来 |
 | R-23 | 目录和列表的一行 | 标题加右边一样信息 | 图标、彩色标签、日期、徽章都摆上 |
+| R-25 | 手机常用功能 | 首页图标 1 下，底部「+」2 下落到能打字；入口登记在 `lib/mobileEntries.ts` | 点了新建却停在列表上 |
+| R-26 | 手机应用图标 | `components/mobile/AppIcon`，同一块浅底，图形带颜色 | 渐变底配白线、每个图标换底色 |
+| R-27 | 手机上的文案 | 说「点这里选」 | 拖拽、右键、悬停、快捷键 |
+| R-28 | 手机上的浮层 | 选项用 `MobileBottomSheet`，填写和阅读用整页 | 把电脑居中弹窗缩小 |
 | R-06 | 左右两栏的页面 | 手机上整页上下滚动（`auto-rows-max` 加外层 `overflow-y-auto`），宽屏再各自滚动 | 手机上也各占一半高度，内容叠在一起 |
 | R-16 | 图片、网页缩略图 | 内容自己就是卡片（`site-thumb`），文字放在下面 | 缩略图外面再包一张卡 |
 
@@ -65,6 +69,7 @@ paths:
 - `prd-admin/src/lib/__tests__/designFramework.test.ts`：框架材料和正式样式一致，本文引用的编号都在标准里。
 - `prd-admin/src/components/ui/__tests__/ContextMenu.test.tsx`：菜单的先后和折叠由共用件决定。
 - `prd-admin/src/components/notifications/useNotificationToast.test.tsx`：不用动手的通知不弹。
+- `prd-admin/src/lib/mobileEntries.test.ts`：手机入口都有真实页面、手机能用，落地参数有人接。
 - `prd-admin/src/lib/__tests__/pageSurfaceGuard.test.ts`：后台页面不许引用整页动画背景，读 store 必须带选择器。
 
 ## 七、由来
@@ -76,3 +81,5 @@ paths:
 同日用户要求除网页托管外的页面也做到一致、减负、减少多余渲染。量下来最重的两页是整页画布动画：数据分享和前端搭档闲置时每秒仍在画 64 帧。
 
 2026-12-04 用户看完知识库目录、右键菜单、右下角按钮和通知后要求分清重点和次重点，冷门工具收进「更多」，由此补上 R-19 到 R-23。
+
+同日用户说手机首页图标像安卓、手机要有自己的规范，由此补上 R-24 到 R-28。

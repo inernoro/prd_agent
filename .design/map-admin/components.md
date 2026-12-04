@@ -26,6 +26,9 @@
 | 加载 | `MapSpinner`、`MapSectionLoader` | components/ui/VideoLoader.tsx |
 | 轻提示 | `toast` | lib/toast |
 | 右键、「⋯」和「+」的菜单 | `ContextMenu`，冷门项标 `rare`，删除这类标 `danger` | components/ui/ContextMenu.tsx |
+| 手机应用图标、四个一行的入口 | `AppIcon`、`AppGrid`，入口登记在 `lib/mobileEntries.ts` | components/mobile/AppIcon.tsx |
+| 手机上弹出几个选项 | `MobileBottomSheet` | components/mobile/MobileBottomSheet.tsx |
+| 「谁 做了什么 什么时候」一行 | `PersonLine`，头像没设就用名字第一个字 | components/ui/PersonLine.tsx |
 | 页面右下角的主按钮 | `CreatePaletteFab` | components/doc-browser/CreatePaletteFab.tsx |
 | 通知要不要弹 | `needsAttention` | lib/notificationPresentation.ts |
 
@@ -58,3 +61,6 @@
 | 一行里有图标、彩色标签、日期和徽章 | 只留标题和右边一样信息（R-23） |
 | 菜单十几项平铺，彩色图标 | 冷门项标 `rare`，删除标 `danger`，图标不配色（R-20） |
 | 页面顶上摆一排不常用的图标 | 收进「⋯」（R-19） |
+| 手机上点「新建」却到了列表 | 落地参数直达，用 `useOneShotParam` 接（R-25） |
+| 手机上把电脑弹窗缩小了用 | 选项用底部面板，填写用整页（R-28） |
+| 页面看着冷清 | 用 `PersonLine` 露出人和刚发生的事，不加大图、排行和彩色大卡 |

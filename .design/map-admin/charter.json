@@ -21,6 +21,7 @@
   "ruleSources": [
     { "rule": "R-11、R-12、R-13、R-14", "from": "2026-12-03 全站界面改版，用户以知识库页头为基准确认", "evidence": "prd-admin/src/components/design/SegmentPills.tsx 与 GlassCard 的守卫测试" },
     { "rule": "R-16", "from": "非常用页面统一改版", "evidence": "prd-admin/src/components/design/ListPage.tsx" },
+    { "rule": "R-24 到 R-28", "from": "2026-12-04 用户指出手机首页图标像安卓，要求常用功能一到三步到位、手机有自己的规范", "evidence": "prd-admin/src/lib/mobileEntries.test.ts 与 .claude/skills/map-design/scripts/measure.mjs" },
     { "rule": "R-19 到 R-23", "from": "2026-12-04 知识库目录、菜单和通知改版，用户要求分清重点、次重点和冷门工具", "evidence": "prd-admin/src/components/ui/__tests__/ContextMenu.test.tsx 与 docBrowserRow.test.ts" },
     { "rule": "R-17", "from": "闲置重绘实测，两页停着不动每秒仍画 64 帧", "evidence": "prd-admin/src/lib/__tests__/pageSurfaceGuard.test.ts" },
     { "rule": "R-01 到 R-10", "from": "FW-MAP-ADMIN v1", "evidence": "编号和含义沿用，R-05、R-06 写得更具体" },

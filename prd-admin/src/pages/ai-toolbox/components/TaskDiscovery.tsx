@@ -53,7 +53,7 @@ export function TaskDiscovery({
   if (compact)
     return (
       <select
-        className="workspace-select shrink-0"
+        className="toolbar-fill shrink-0"
         aria-label="按任务发现工具"
         value={activeTag || ''}
         onChange={(event) => setTag(event.target.value || null)}

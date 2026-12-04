@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { X, Share2 } from 'lucide-react';
 import { Button } from '@/components/design/Button';
+import { useIsMobile } from '@/hooks/useBreakpoint';
 import type { MarketplaceSkillDto } from '@/services/contracts/marketplaceSkills';
 import { SkillContentBrowser } from './SkillContentBrowser';
 import { skillShareDialog, useSkillShareDialogStore } from './skillShareDialogStore';
@@ -19,6 +20,7 @@ export function SkillDetailModal({
   skill: MarketplaceSkillDto;
   onClose: () => void;
 }) {
+  const isMobile = useIsMobile();
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
@@ -47,12 +49,13 @@ export function SkillDetailModal({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="surface-popover flex flex-col rounded-xl"
+        className="surface-popover flex flex-col md:rounded-xl"
         style={{
-          width: '82vw',
+          // 手机上占满整屏，不做四边留缝的小弹窗
+          width: isMobile ? '100vw' : '82vw',
           maxWidth: '1400px',
-          height: '85vh',
-          maxHeight: '85vh',
+          height: isMobile ? '100dvh' : '85vh',
+          maxHeight: isMobile ? '100dvh' : '85vh',
           color: 'var(--text-primary)',
         }}
       >

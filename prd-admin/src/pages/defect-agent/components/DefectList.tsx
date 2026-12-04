@@ -108,7 +108,7 @@ export function DefectList() {
         {searchBar}
         {/* 列表头部 */}
         <div
-          className="flex items-center gap-3 px-3 py-2 text-[10px] font-medium select-none sticky top-0 z-10 surface-inset"
+          className="hidden items-center gap-3 px-3 py-2 text-[10px] font-medium select-none sticky top-0 z-10 surface-inset md:flex"
           style={{ color: 'var(--text-muted)' }}
         >
           <div className="w-1 flex-shrink-0" />

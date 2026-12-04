@@ -9,7 +9,7 @@ import type { ApiResponse } from '@/types/api';
 
 /**
  * 海鲜市场卡片通用基础字段（与 `marketplaceTypes.tsx` 的 `MarketplaceItemBase` 对齐）
- * 后端 `MarketplaceSkillsController.ToDto` 产出这些字段，供通用 `MarketplaceCard` 消费
+ * 后端 `MarketplaceSkillsController.ToDto` 产出这些字段，供市场列表的 `MarketplaceTile` 消费
  */
 export interface MarketplaceSkillDto {
   // === 通用海鲜市场字段 ===
@@ -61,6 +61,15 @@ export interface MarketplaceSkillDto {
   shareCount: number;
   favoriteCount: number;
   isFavoritedByCurrentUser: boolean;
+}
+
+/** 管理员的一条推荐，14 天后自动撤下 */
+export interface MarketplaceSkillPickDto {
+  skillId: string;
+  reason: string;
+  pickedByName: string;
+  pickedByAvatar?: string | null;
+  pickedAt: string;
 }
 
 export interface MarketplaceSkillTagCount {

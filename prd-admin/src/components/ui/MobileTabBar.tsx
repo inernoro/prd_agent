@@ -1,69 +1,10 @@
-import { useState, useCallback, useEffect, type CSSProperties } from 'react';
-import { createPortal } from 'react-dom';
+import { useState, useCallback } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { cn } from '@/lib/cn';
-import {
-  Home,
-  Compass,
-  Plus,
-  BookOpen,
-  UserCircle,
-  Image,
-  PenLine,
-  Bug,
-  FileBarChart,
-  Presentation,
-  Mic,
-  ChevronRight,
-  X,
-  type LucideIcon,
-} from 'lucide-react';
-
-/* ── 快速创建入口 ── */
-interface CreateAction {
-  key: string;
-  label: string;
-  desc?: string;
-  icon: LucideIcon;
-  path: string;
-  color: string;
-}
-
-/** 最近热门：平台当前主推的创作方式（带「热门」标签的大行卡） */
-const HOT_ACTIONS: CreateAction[] = [
-  {
-    key: 'quick-record',
-    label: '快速录音',
-    desc: '立即录音，结束后直接查看播放与原文',
-    icon: Mic,
-    path: '/document-store?quickRecord=1',
-    color: '#60A5FA',
-  },
-  {
-    key: 'kb-article',
-    label: '知识库文章',
-    desc: '新建一篇文章，沉淀文档与知识',
-    icon: BookOpen,
-    path: '/document-store',
-    color: '#FFB340',
-  },
-  {
-    key: 'md-to-ppt',
-    label: 'MD 转网页 PPT',
-    desc: '粘贴 Markdown，AI 直出网页演示',
-    icon: Presentation,
-    path: '/md-to-ppt-agent',
-    color: '#7DD3FC',
-  },
-];
-
-/** 开始创作：核心 Agent 快捷入口（四宫格） */
-const AGENT_ACTIONS: CreateAction[] = [
-  { key: 'visual',   label: '视觉创作', icon: Image,        path: '/visual-agent',   color: '#FB923C' },
-  { key: 'literary', label: '文学创作', icon: PenLine,       path: '/literary-agent', color: '#34D399' },
-  { key: 'defect',   label: '缺陷管理', icon: Bug,           path: '/defect-agent',   color: '#F87171' },
-  { key: 'report',   label: '周报',     icon: FileBarChart,  path: '/report-agent',   color: '#A78BFA' },
-];
+import { BookOpen, Compass, Home, Plus, UserCircle, type LucideIcon } from 'lucide-react';
+import { AppGrid } from '@/components/mobile/AppIcon';
+import { MobileBottomSheet } from '@/components/mobile/MobileBottomSheet';
+import { MOBILE_CREATE } from '@/lib/mobileEntries';
 
 /* ── 底部 5 个固定 Tab ── */
 interface FixedTab {
@@ -90,12 +31,8 @@ interface MobileTabBarProps {
 }
 
 /**
- * 移动端底部 Tab 导航栏 — 5 固定 Tab + 「快速创建」底部抽屉。
- *
- * | 首页 | 浏览 | + | 知识库 | 我的 |
- *
- * 中间 "+" 点击后从底部滑出创建抽屉（最近热门大行卡 + 核心 Agent 四宫格），
- * 点背景 / × / ESC 关闭。抽屉通过 createPortal 挂到 body（frontend-modal 规则）。
+ * 手机底部五个固定位置：首页、浏览、新建、知识库、我的。
+ * 中间的「+」只做新建，选一项直接落到能说话或打字的地方（mobileEntries 的 MOBILE_CREATE）。
  */
 /** 底部 Tab 的根路径集合：tab 根之间互切属同级切换，用 replace 不进 history。 */
 const TAB_ROOT_PATHS = new Set(
@@ -120,23 +57,6 @@ export function MobileTabBar({ className }: MobileTabBarProps) {
     centerBorder: 'var(--mobile-tab-center-border)',
     centerShadow: 'var(--mobile-tab-center-shadow)',
     centerIcon: 'var(--mobile-tab-center-icon)',
-    sheetBg: 'var(--mobile-sheet-bg)',
-    sheetBorder: 'var(--mobile-sheet-border)',
-    sheetShadow: 'var(--mobile-sheet-shadow)',
-    sheetGrip: 'var(--mobile-sheet-grip)',
-    sheetTitle: 'var(--mobile-sheet-title)',
-    sheetSub: 'var(--mobile-sheet-copy)',
-    sheetLabel: 'var(--mobile-sheet-copy)',
-    sheetItemBg: 'var(--mobile-sheet-item-bg)',
-    sheetItemBorder: 'var(--mobile-sheet-item-border)',
-    sheetItemDivider: 'var(--mobile-sheet-item-divider)',
-    sheetItemTitle: 'var(--text-primary)',
-    sheetItemDesc: 'var(--mobile-sheet-copy)',
-    sheetChevron: 'var(--mobile-sheet-chevron)',
-    closeBg: 'var(--mobile-sheet-close-bg)',
-    closeBorder: 'var(--mobile-sheet-close-border)',
-    closeIcon: 'var(--mobile-sheet-close-icon)',
-    activePress: 'mobile-press-soft',
   } as const;
 
   const handleActionSelect = useCallback((path: string) => {
@@ -152,207 +72,11 @@ export function MobileTabBar({ className }: MobileTabBarProps) {
     setMenuOpen(false);
   }, []);
 
-  // ESC 关闭抽屉
-  useEffect(() => {
-    if (!menuOpen) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setMenuOpen(false);
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [menuOpen]);
-
-  /** 抽屉内条目的入场动画（开启时轻微上浮 + 淡入，逐项错峰） */
-  const itemAnim = (index: number): CSSProperties => ({
-    opacity: menuOpen ? 1 : 0,
-    transform: menuOpen ? 'translateY(0)' : 'translateY(10px)',
-    transition: menuOpen
-      ? `opacity 0.3s ease ${index * 40 + 90}ms, transform 0.34s cubic-bezier(0.22, 1, 0.36, 1) ${index * 40 + 90}ms`
-      : 'opacity 0.12s ease, transform 0.12s ease',
-  });
-
-  /* ── 「快速创建」底部抽屉 ── */
-  const createSheet = (
-    <div
-      aria-hidden={!menuOpen}
-      className="fixed inset-0"
-      style={{
-        zIndex: 200,
-        pointerEvents: menuOpen ? 'auto' : 'none',
-        visibility: menuOpen ? 'visible' : 'hidden',
-        transition: menuOpen ? 'visibility 0s' : 'visibility 0s linear 0.3s',
-      }}
-    >
-      {/* 背景遮罩 */}
-      <div
-        className="absolute inset-0"
-        style={{
-          background: 'rgba(0, 0, 0, 0.55)',
-          backdropFilter: 'blur(6px)',
-          WebkitBackdropFilter: 'blur(6px)',
-          opacity: menuOpen ? 1 : 0,
-          transition: 'opacity 0.28s ease',
-        }}
-        onClick={closeMenu}
-      />
-
-      {/* 抽屉本体 */}
-      <div
-        role={menuOpen ? 'dialog' : undefined}
-        aria-modal={menuOpen ? 'true' : undefined}
-        aria-label="快速创建"
-        className="absolute left-0 right-0 bottom-0"
-        style={{
-          borderRadius: '24px 24px 0 0',
-          background: T.sheetBg,
-          border: T.sheetBorder,
-          borderBottom: 'none',
-          boxShadow: T.sheetShadow,
-          paddingBottom: 'calc(env(safe-area-inset-bottom, 0px) + 20px)',
-          transform: menuOpen ? 'translateY(0)' : 'translateY(105%)',
-          transition: menuOpen
-            ? 'transform 0.38s cubic-bezier(0.32, 0.72, 0, 1)'
-            : 'transform 0.26s cubic-bezier(0.55, 0, 1, 0.45)',
-        }}
-      >
-        {/* 顶部拖拽指示条 */}
-        <div className="flex justify-center pt-2.5 pb-1">
-          <div style={{ width: 36, height: 4, borderRadius: 999, background: T.sheetGrip }} />
-        </div>
-
-        {/* 标题行 */}
-        <div className="flex items-center justify-between px-5 pt-1 pb-1">
-          <div>
-            <div className="text-[17px] font-bold" style={{ color: T.sheetTitle }}>
-              快速创建
-            </div>
-            <div className="text-[12px] mt-0.5" style={{ color: T.sheetSub }}>
-              选一种方式，开始今天的产出
-            </div>
-          </div>
-          <button
-            onClick={closeMenu}
-            aria-label="关闭"
-            className="flex items-center justify-center active:scale-90 transition-transform"
-            style={{
-              width: 32,
-              height: 32,
-              borderRadius: 16,
-              background: T.closeBg,
-              border: T.closeBorder,
-            }}
-          >
-            <X size={16} style={{ color: T.closeIcon }} />
-          </button>
-        </div>
-
-        {/* 最近热门 */}
-        <div className="px-5 mt-3" style={itemAnim(0)}>
-          <div className="text-[11px] font-semibold tracking-wide mb-2" style={{ color: T.sheetLabel }}>
-            最近热门
-          </div>
-          <div
-            className="rounded-2xl overflow-hidden"
-            style={{ background: T.sheetItemBg, border: T.sheetItemBorder }}
-          >
-            {HOT_ACTIONS.map((action, i) => {
-              const Icon = action.icon;
-              return (
-                <button
-                  key={action.key}
-                  onClick={() => handleActionSelect(action.path)}
-                  className={cn('w-full flex items-center gap-3 px-4 py-3.5 text-left transition-colors', T.activePress)}
-                  style={{
-                    minHeight: 'var(--mobile-min-touch, 44px)',
-                    borderBottom: i < HOT_ACTIONS.length - 1 ? T.sheetItemDivider : 'none',
-                  }}
-                >
-                  <div
-                    className="flex items-center justify-center shrink-0"
-                    style={{
-                      width: 40,
-                      height: 40,
-                      borderRadius: 12,
-                      background: `${action.color}1F`,
-                      border: `1px solid ${action.color}30`,
-                    }}
-                  >
-                    <Icon size={19} style={{ color: action.color }} />
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <div className="flex items-center gap-1.5">
-                      <span className="text-[14px] font-semibold" style={{ color: T.sheetItemTitle }}>
-                        {action.label}
-                      </span>
-                      <span
-                        className="px-1.5 py-px rounded-full text-[10px] font-semibold shrink-0"
-                        style={{
-                          background: 'rgba(255,159,10,0.16)',
-                          color: '#FFB340',
-                          border: '1px solid rgba(255,159,10,0.25)',
-                        }}
-                      >
-                        热门
-                      </span>
-                    </div>
-                    <div className="text-[11px] mt-0.5 truncate" style={{ color: T.sheetItemDesc }}>
-                      {action.desc}
-                    </div>
-                  </div>
-                  <ChevronRight size={16} className="shrink-0" style={{ color: T.sheetChevron }} />
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
-        {/* 开始创作 */}
-        <div className="px-5 mt-4" style={itemAnim(1)}>
-          <div className="text-[11px] font-semibold tracking-wide mb-2" style={{ color: T.sheetLabel }}>
-            开始创作
-          </div>
-          <div className="grid grid-cols-4 gap-2">
-            {AGENT_ACTIONS.map((action) => {
-              const Icon = action.icon;
-              return (
-                <button
-                  key={action.key}
-                  onClick={() => handleActionSelect(action.path)}
-                  className="flex flex-col items-center gap-1.5 py-3 rounded-2xl active:scale-95 transition-transform"
-                  style={{
-                    background: T.sheetItemBg,
-                    border: T.sheetItemBorder,
-                    minHeight: 'var(--mobile-min-touch, 44px)',
-                  }}
-                >
-                  <div
-                    className="flex items-center justify-center"
-                    style={{
-                      width: 42,
-                      height: 42,
-                      borderRadius: 14,
-                      background: `${action.color}1F`,
-                      border: `1px solid ${action.color}30`,
-                      boxShadow: `0 0 16px ${action.color}14`,
-                    }}
-                  >
-                    <Icon size={20} style={{ color: action.color }} />
-                  </div>
-                  <span className="text-[11px] font-medium whitespace-nowrap" style={{ color: T.sheetItemTitle }}>
-                    {action.label}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      </div>
-    </div>
-  );
-
   return (
     <>
-      {createPortal(createSheet, document.body)}
+      <MobileBottomSheet open={menuOpen} onClose={closeMenu} title="新建">
+        <div className="px-4 pb-2 pt-2"><AppGrid items={MOBILE_CREATE} onOpen={(item) => handleActionSelect(item.route)} /></div>
+      </MobileBottomSheet>
 
       {/* ── Tab Bar ── */}
       <nav
@@ -395,8 +119,8 @@ export function MobileTabBar({ className }: MobileTabBarProps) {
                 <button
                   key={tab.key}
                   onClick={toggleMenu}
-                  aria-label="快速创建"
-                  title="快速创建"
+                  aria-label="新建"
+                  title="新建"
                   className="flex-1 flex items-center justify-center active:scale-95 transition-transform"
                   style={{ minHeight: 'var(--mobile-min-touch, 44px)' }}
                 >

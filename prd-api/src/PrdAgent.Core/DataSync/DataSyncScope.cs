@@ -355,6 +355,7 @@ public static class DataSyncScope
             new DataSyncCollection("emergence_nodes", System.Array.Empty<string>()),
             new DataSyncCollection("emergence_trees", System.Array.Empty<string>()),
             new DataSyncCollection("marketing_consult_reports", new[] { "ShareToken" }),
+            new DataSyncCollection("marketplace_skill_picks", System.Array.Empty<string>()),
             new DataSyncCollection("marketplace_skills", System.Array.Empty<string>()),
             new DataSyncCollection("messages", System.Array.Empty<string>()),
             new DataSyncCollection("reprocess_agents", System.Array.Empty<string>()),

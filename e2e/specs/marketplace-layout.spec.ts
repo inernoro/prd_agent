@@ -7,7 +7,7 @@ test('市场平铺：实际组件铺满可用宽度，搜索、分类与角色�
   await installMarketplaceFixture(page);
   await page.setViewportSize({ width: 2560, height: 1200 });
   await page.goto('/marketplace');
-  await expect(page.locator('.mkt-card-density-tile')).toHaveCount(24, { timeout: 30_000 });
+  await expect(page.locator('.mkt-tile')).toHaveCount(24, { timeout: 30_000 });
   await expect(page.getByRole('button', { name: '技能', exact: true })).toHaveAttribute('aria-pressed', 'true');
   const geometry = await page.locator('.marketplace-tile-grid').evaluate(el => {
     const grid = el.getBoundingClientRect();
@@ -25,14 +25,14 @@ test('市场平铺：实际组件铺满可用宽度，搜索、分类与角色�
   expect(uploadBox!.x + uploadBox!.width).toBeLessThanOrEqual(toolbarBox!.x + toolbarBox!.width);
   await page.setViewportSize({ width: 2560, height: 1200 });
   await page.getByPlaceholder('搜索名称、描述').fill('Git');
-  await expect(page.locator('.mkt-card')).toHaveCount(2);
+  await expect(page.locator('.mkt-tile')).toHaveCount(2);
   await page.getByRole('button', { name: '清空筛选' }).click();
   const roles = page.locator('[data-tour-id="marketplace-role-row"]');
   await roles.getByRole('button', { name: '产品经理', exact: true }).click();
-  await expect(page.locator('.mkt-card')).toHaveCount(8);
+  await expect(page.locator('.mkt-tile')).toHaveCount(8);
   await page.getByRole('button', { name: '清空筛选' }).click();
   await page.locator('[data-tour-id="marketplace-tag-filters"]').getByRole('button', { name: /工具/ }).click();
-  await expect(page.locator('.mkt-card')).toHaveCount(12);
+  await expect(page.locator('.mkt-tile')).toHaveCount(12);
   await page.getByRole('button', { name: '清空筛选' }).click();
   await page.getByRole('button', { name: /^显示/ }).click();
   const request = page.waitForRequest(req => req.url().includes('/api/marketplace/skills?') && req.url().includes('sort=new'));
@@ -51,7 +51,7 @@ test('接入 AI 桌面浮层宽度固定且描述按设计换行', async ({ page
   await installMarketplaceFixture(page);
   await page.setViewportSize({ width: 1600, height: 1000 });
   await page.goto('/marketplace');
-  await expect(page.locator('.mkt-card')).toHaveCount(24, { timeout: 30_000 });
+  await expect(page.locator('.mkt-tile')).toHaveCount(24, { timeout: 30_000 });
   await page.getByRole('button', { name: '接入 AI', exact: true }).click();
   const panel = page.locator('.marketplace-quick-connect');
   await expect(panel).toBeVisible();
@@ -62,7 +62,7 @@ test('手机筛选和接入浮层：小屏不横溢出，生成结果与 Esc 关
   await installMarketplaceFixture(page);
   await page.setViewportSize({ width: 375, height: 844 });
   await page.goto('/marketplace');
-  await expect(page.locator('.mkt-card-density-tile')).toHaveCount(24, { timeout: 30_000 });
+  await expect(page.locator('.mkt-tile')).toHaveCount(24, { timeout: 30_000 });
   await expect(page.locator('.marketplace-filter-rail')).toHaveCount(0);
   const categoryAnchor = page.locator('[data-tour-id="marketplace-category-tabs"]');
   await expect(categoryAnchor).toBeVisible();
@@ -70,7 +70,7 @@ test('手机筛选和接入浮层：小屏不横溢出，生成结果与 Esc 关
   await page.getByRole('button', { name: /^筛选/ }).click();
   await expect(categoryAnchor).toHaveCount(1);
   await page.getByRole('button', { name: '产品经理', exact: true }).click();
-  await expect(page.locator('.mkt-card')).toHaveCount(8);
+  await expect(page.locator('.mkt-tile')).toHaveCount(8);
   await page.keyboard.press('Escape');
   await page.getByRole('button', { name: '接入 AI', exact: true }).click();
   await page.getByRole('button', { name: '一键生成', exact: true }).click();
@@ -87,33 +87,33 @@ test('个人技能范围：收藏即时移除、分类联动及上传元信息�
   await page.clock.install({ time: new Date('2026-11-06T12:00:00Z') });
   await installMarketplaceFixture(page);
   await page.goto('/marketplace?scope=favorites');
-  await expect(page.locator('.mkt-card')).toHaveCount(3, { timeout: 30_000 });
-  await expect(page.locator('.mkt-card-release-time').first()).toHaveText('3 天前更新');
-  await expect(page.locator('.mkt-card-release-time').first()).toHaveAttribute('datetime', '2026-11-03T00:00:00Z');
-  await expect(page.locator('.mkt-card-release-time').first()).toHaveAttribute('title', /上传时间：2026-10-01.*更新时间：2026-11-03/);
-  await expect(page.locator('.mkt-card-version').first()).toHaveText('v1.0.0');
+  await expect(page.locator('.mkt-tile')).toHaveCount(3, { timeout: 30_000 });
+  await expect(page.locator('.mkt-tile-meta time').first()).toHaveText('3 天前更新');
+  await expect(page.locator('.mkt-tile-meta time').first()).toHaveAttribute('datetime', '2026-11-03T00:00:00Z');
+  await expect(page.locator('.mkt-tile-meta time').first()).toHaveAttribute('title', /上传时间：2026-10-01.*更新时间：2026-11-03/);
+  await expect(page.locator('.mkt-tile-version').first()).toHaveText('v1.0.0');
   await page.locator('[data-tour-id="marketplace-tag-filters"]').getByRole('button', { name: '工具 2', exact: true }).click();
-  await expect(page.locator('.mkt-card')).toHaveCount(2);
-  await page.locator('.mkt-card').filter({ hasText: 'dev-starter · 开发入门套装 · 进阶' }).getByTitle('取消收藏', { exact: true }).click();
-  await expect(page.locator('.mkt-card')).toHaveCount(1);
+  await expect(page.locator('.mkt-tile')).toHaveCount(2);
+  await page.locator('.mkt-tile').filter({ hasText: 'dev-starter · 开发入门套装 · 进阶' }).getByTitle('取消收藏', { exact: true }).click();
+  await expect(page.locator('.mkt-tile')).toHaveCount(1);
   await page.getByRole('button', { name: '我的技能', exact: true }).click();
   await expect(page).toHaveURL(/scope=mine/);
-  await expect(page.locator('.mkt-card')).toHaveCount(4);
-  await expect(page.locator('.mkt-card').getByTitle('编辑', { exact: true })).toHaveCount(4);
+  await expect(page.locator('.mkt-tile')).toHaveCount(4);
+  await expect(page.locator('.mkt-tile').getByTitle('编辑', { exact: true })).toHaveCount(4);
   await expect(page.locator('[data-tour-id="marketplace-tag-filters"]').getByRole('button', { name: '工具 4', exact: true })).toBeVisible();
   await page.getByPlaceholder('搜索名称、描述').fill('html-ppt');
-  await expect(page.locator('.mkt-card')).toHaveCount(2);
+  await expect(page.locator('.mkt-tile')).toHaveCount(2);
   await page.getByRole('button', { name: '我的收藏', exact: true }).click();
-  await expect(page.locator('.mkt-card')).toHaveCount(2);
+  await expect(page.locator('.mkt-tile')).toHaveCount(2);
   await expect(page.getByPlaceholder('搜索名称、描述')).toHaveValue('');
   await page.getByRole('button', { name: '全部内容', exact: true }).click();
-  await expect(page.locator('.mkt-card')).toHaveCount(24);
-  await expect(page.locator('.mkt-card').filter({ has: page.getByTitle('monthly-report', { exact: true }) }).locator('.mkt-card-version')).toHaveCount(0);
+  await expect(page.locator('.mkt-tile')).toHaveCount(24);
+  await expect(page.locator('.mkt-tile').filter({ has: page.getByTitle('monthly-report', { exact: true }) }).locator('.mkt-tile-version')).toHaveCount(0);
   await page.getByPlaceholder('搜索名称、描述').fill('goal-pipeline-board');
-  await expect(page.locator('.mkt-card').filter({ has: page.getByTitle('goal-pipeline-board', { exact: true }) }).locator('.mkt-card-version')).toHaveText('v2.0.0');
+  await expect(page.locator('.mkt-tile').filter({ has: page.getByTitle('goal-pipeline-board', { exact: true }) }).locator('.mkt-tile-version')).toHaveText('v2.0.0');
 });
 
-test('新热标记与右下时间：七天边界准确，筛选不改变热标记，元信息位于作者栏上方', async ({ page }) => {
+test('新热标记与来历一行：七天边界准确，筛选不改变热标记，长版本号不挤掉时间', async ({ page }) => {
   await page.clock.install({ time: new Date('2026-11-06T12:00:00Z') });
   const items = await installMarketplaceFixture(page);
   items[0].title = '七天边界与热门标记验收技能';
@@ -127,32 +127,32 @@ test('新热标记与右下时间：七天边界准确，筛选不改变热标�
   items[2].contentUpdatedAt = null;
   items[2].updatedAt = '2026-11-06T12:00:00Z'; // 下载/收藏刚活跃的历史技能仍显示上传日期。
   await page.goto('/marketplace');
-  await expect(page.locator('.mkt-card')).toHaveCount(24, { timeout: 30_000 });
-  const fresh = page.locator('.mkt-card').filter({ has: page.getByTitle(items[0].title, { exact: true }) });
-  const old = page.locator('.mkt-card').filter({ has: page.getByTitle(items[1].title, { exact: true }) });
+  await expect(page.locator('.mkt-tile')).toHaveCount(24, { timeout: 30_000 });
+  const fresh = page.locator('.mkt-tile').filter({ has: page.getByTitle(items[0].title, { exact: true }) });
+  const old = page.locator('.mkt-tile').filter({ has: page.getByTitle(items[1].title, { exact: true }) });
   await expect(fresh.getByLabel('七天内新上传')).toHaveText('新');
   await expect(fresh.getByLabel('热门内容')).toHaveText('热');
-  await expect(old.locator('.mkt-card-activity-badge')).toHaveCount(0);
+  await expect(old.locator('.mkt-tile-mark')).toHaveCount(0);
   await expect(fresh.locator('time')).toHaveText('1 小时前上传');
-  await expect(page.locator('.mkt-card').filter({ has: page.getByTitle(items[2].title, { exact: true }) }).locator('time')).toHaveText('2026-10-01');
+  await expect(page.locator('.mkt-tile').filter({ has: page.getByTitle(items[2].title, { exact: true }) }).locator('time')).toHaveText('2026-10-01');
   for (const width of [1600, 375]) {
     await page.setViewportSize({ width, height: 1000 });
     const geometry = await fresh.evaluate(el => {
       const box = (selector: string) => el.querySelector(selector)!.getBoundingClientRect();
       const card = el.getBoundingClientRect();
-      return { cardRight: card.right, timeRight: box('time').right, versionRight: box('.mkt-card-version').right,
-        timeLeft: box('time').left, metaBottom: box('.mkt-card-release-meta').bottom,
-        footerTop: box('.mkt-card-glass-footer').top, titleRight: box('.mkt-card-title').right,
-        badgeLeft: box('.mkt-card-activity').left, contentRight: box('.mkt-card-glass-footer').right };
+      return { cardRight: card.right, timeRight: box('time').right, versionRight: box('.mkt-tile-version').right,
+        timeLeft: box('time').left, metaBottom: box('.mkt-tile-meta').bottom,
+        footerTop: box('.mkt-tile-actions').top, titleRight: box('.mkt-tile-name').right,
+        badgeLeft: box('.mkt-tile-mark').left };
     });
-    expect(geometry.timeRight).toBeCloseTo(geometry.contentRight, 0);
+    // 版本再长也只压自己，时间完整留在格子里
     expect(geometry.timeRight).toBeLessThan(geometry.cardRight);
     expect(geometry.versionRight).toBeLessThan(geometry.timeLeft);
     expect(geometry.metaBottom).toBeLessThanOrEqual(geometry.footerTop);
     expect(geometry.titleRight).toBeLessThan(geometry.badgeLeft);
   }
   await page.getByPlaceholder('搜索名称、描述').fill(items[0].title);
-  await expect(page.locator('.mkt-card')).toHaveCount(1);
+  await expect(page.locator('.mkt-tile')).toHaveCount(1);
   await expect(fresh.getByLabel('热门内容')).toHaveText('热');
 });
 
@@ -163,18 +163,18 @@ test('个人列表请求失败可重试，取消收藏失败保留列表与状�
   }));
   await page.goto('/marketplace?scope=favorites');
   await expect(page.getByRole('alert')).toBeVisible({ timeout: 30_000 });
-  await expect(page.locator('.mkt-card')).toHaveCount(0);
+  await expect(page.locator('.mkt-tile')).toHaveCount(0);
   await page.unroute('**/api/marketplace/skills?*scope=favorites*');
   await page.getByRole('button', { name: '重试', exact: true }).click();
-  await expect(page.locator('.mkt-card')).toHaveCount(3);
+  await expect(page.locator('.mkt-tile')).toHaveCount(3);
   await page.route('**/api/marketplace/skills/*/unfavorite', route => route.fulfill({
     status: 503, contentType: 'application/json', body: JSON.stringify({ success: false, error: { message: '暂时不可用' } }),
   }));
-  const favorite = page.locator('.mkt-card-favorite').first();
+  const favorite = page.locator('.mkt-tile-favorite').first();
   await favorite.click();
   await expect(favorite).toBeEnabled();
   await expect(favorite).toHaveAttribute('data-active', 'true');
-  await expect(page.locator('.mkt-card')).toHaveCount(3);
+  await expect(page.locator('.mkt-tile')).toHaveCount(3);
 });
 
 for (const scope of ['all', 'mine'] as const) {
@@ -193,22 +193,22 @@ for (const scope of ['all', 'mine'] as const) {
     });
     try {
       await page.goto('/marketplace?scope=favorites');
-      await expect(page.locator('.mkt-card')).toHaveCount(3, { timeout: 60_000 });
-      const card = page.locator('.mkt-card').filter({ has: page.getByTitle(item.title, { exact: true }) });
+      await expect(page.locator('.mkt-tile')).toHaveCount(3, { timeout: 60_000 });
+      const card = page.locator('.mkt-tile').filter({ has: page.getByTitle(item.title, { exact: true }) });
       const requestStarted = page.waitForRequest(request => request.url().endsWith(`/${item.id}/unfavorite`));
       await card.getByTitle('取消收藏', { exact: true }).click();
       await requestStarted;
       await page.getByRole('button', { name: scope === 'all' ? '全部内容' : '我的技能', exact: true }).click();
       const count = scope === 'all' ? 24 : 4;
-      await expect(page.locator('.mkt-card')).toHaveCount(count);
+      await expect(page.locator('.mkt-tile')).toHaveCount(count);
       await expect(card).toBeVisible();
       const response = page.waitForResponse(response => response.url().endsWith(`/${item.id}/unfavorite`));
       releaseResponse();
       await (await response).finished();
       await page.waitForLoadState('networkidle');
-      await expect(page.locator('.mkt-card')).toHaveCount(count);
+      await expect(page.locator('.mkt-tile')).toHaveCount(count);
       await expect(card).toBeVisible();
-      await expect(card.locator('.mkt-card-favorite')).toHaveAttribute('data-active', 'false');
+      await expect(card.locator('.mkt-tile-favorite')).toHaveAttribute('data-active', 'false');
     } finally {
       releaseResponse();
     }
@@ -229,19 +229,19 @@ for (const refreshFails of [false, true]) {
     });
     try {
       await page.goto('/marketplace');
-      await expect(page.locator('.mkt-card')).toHaveCount(24, { timeout: 30_000 });
-      const card = page.locator('.mkt-card').filter({ has: page.getByTitle(item.title, { exact: true }) });
+      await expect(page.locator('.mkt-tile')).toHaveCount(24, { timeout: 30_000 });
+      const card = page.locator('.mkt-tile').filter({ has: page.getByTitle(item.title, { exact: true }) });
       const started = page.waitForRequest(request => request.url().endsWith(`/${item.id}/favorite`));
       await card.getByTitle('收藏', { exact: true }).click();
       await started;
       await page.getByRole('button', { name: '我的收藏', exact: true }).click();
-      await expect(page.locator('.mkt-card')).toHaveCount(3);
+      await expect(page.locator('.mkt-tile')).toHaveCount(3);
       if (refreshFails) await page.route('**/api/marketplace/skills?*', route => route.fulfill({
         status: 503, json: { success: false, error: { code: 'TEMPORARY', message: '暂时不可用' } },
       }));
       releaseFavorite();
-      await expect(page.locator('.mkt-card')).toHaveCount(4);
-      await expect(card.locator('.mkt-card-favorite')).toHaveAttribute('data-active', 'true');
+      await expect(page.locator('.mkt-tile')).toHaveCount(4);
+      await expect(card.locator('.mkt-tile-favorite')).toHaveAttribute('data-active', 'true');
       await expect(page.locator('[data-tour-id="marketplace-tag-filters"]').getByRole('button', { name: '工具 3', exact: true })).toBeVisible();
       if (refreshFails) {
         await expect(page.getByText('列表刷新失败', { exact: true })).toBeVisible();
@@ -250,8 +250,8 @@ for (const refreshFails of [false, true]) {
         await page.getByRole('button', { name: /^显示/ }).click();
         await page.getByRole('button', { name: '最新', exact: true }).click();
         await page.waitForLoadState('networkidle');
-        await expect(page.locator('.mkt-card')).toHaveCount(4);
-        await expect(card.locator('.mkt-card-favorite')).toHaveAttribute('data-active', 'true');
+        await expect(page.locator('.mkt-tile')).toHaveCount(4);
+        await expect(card.locator('.mkt-tile-favorite')).toHaveAttribute('data-active', 'true');
       }
     } finally {
       releaseFavorite();
@@ -283,8 +283,8 @@ for (const responseOrder of ['list-first', 'favorite-first'] as const) {
     });
     try {
       await page.goto('/marketplace?scope=favorites');
-      await expect(page.locator('.mkt-card')).toHaveCount(3, { timeout: 30_000 });
-      const card = page.locator('.mkt-card').filter({ has: page.getByTitle(item.title, { exact: true }) });
+      await expect(page.locator('.mkt-tile')).toHaveCount(3, { timeout: 30_000 });
+      const card = page.locator('.mkt-tile').filter({ has: page.getByTitle(item.title, { exact: true }) });
       const favoriteStarted = page.waitForRequest(request => request.url().endsWith(`/${item.id}/unfavorite`));
       await card.getByTitle('取消收藏', { exact: true }).click();
       await favoriteStarted;
@@ -294,7 +294,7 @@ for (const responseOrder of ['list-first', 'favorite-first'] as const) {
       const favoriteResponse = page.waitForResponse(response => response.url().endsWith(`/${item.id}/unfavorite`));
       if (responseOrder === 'list-first') {
         releaseList();
-        await expect(page.locator('.mkt-card')).toHaveCount(3);
+        await expect(page.locator('.mkt-tile')).toHaveCount(3);
         releaseFavorite();
         await (await favoriteResponse).finished();
       } else {
@@ -304,7 +304,7 @@ for (const responseOrder of ['list-first', 'favorite-first'] as const) {
         releaseList();
       }
       await page.waitForLoadState('networkidle');
-      await expect(page.locator('.mkt-card')).toHaveCount(2);
+      await expect(page.locator('.mkt-tile')).toHaveCount(2);
       await expect(card).toHaveCount(0);
     } finally {
       releaseFavorite();
@@ -324,16 +324,16 @@ for (const scope of ['mine', 'favorites'] as const) {
     });
     try {
       await page.goto('/marketplace');
-      await expect(page.locator('.mkt-card')).toHaveCount(24, { timeout: 30_000 });
+      await expect(page.locator('.mkt-tile')).toHaveCount(24, { timeout: 30_000 });
       await expect(page.locator('[data-tour-id="marketplace-tag-filters"]')).toBeVisible();
       const started = page.waitForRequest(request => request.url().includes(`scope=${scope}`));
       await page.getByRole('button', { name: scope === 'mine' ? '我的技能' : '我的收藏', exact: true }).click();
       await started;
-      await expect(page.locator('.mkt-card')).toHaveCount(0);
+      await expect(page.locator('.mkt-tile')).toHaveCount(0);
       await expect(page.locator('[data-tour-id="marketplace-tag-filters"]')).toHaveCount(0);
       await expect(page.locator('[data-tour-id="marketplace-role-row"]')).toHaveCount(0);
       releaseList();
-      await expect(page.locator('.mkt-card')).toHaveCount(scope === 'mine' ? 4 : 3);
+      await expect(page.locator('.mkt-tile')).toHaveCount(scope === 'mine' ? 4 : 3);
       await expect(page.locator('[data-tour-id="marketplace-tag-filters"]').getByRole('button', {
         name: scope === 'mine' ? '工具 4' : '工具 2', exact: true,
       })).toBeVisible();
@@ -347,7 +347,7 @@ test('收藏后台只刷新技能，无关类型故障不触发刷新失败提�
   const items = await installMarketplaceFixture(page);
   const item = items.find(item => item.id === 'fixture-skill-20')!;
   await page.goto('/marketplace');
-  await expect(page.locator('.mkt-card')).toHaveCount(24, { timeout: 30_000 });
+  await expect(page.locator('.mkt-tile')).toHaveCount(24, { timeout: 30_000 });
   await page.waitForLoadState('networkidle');
   const unrelatedRequests: string[] = [];
   await page.route('**/api/**', async route => {
@@ -358,12 +358,12 @@ test('收藏后台只刷新技能，无关类型故障不触发刷新失败提�
     } else await route.fallback();
   });
   const refreshed = page.waitForResponse(response => new URL(response.url()).pathname === '/api/marketplace/skills' && response.ok());
-  const card = page.locator('.mkt-card').filter({ has: page.getByTitle(item.title, { exact: true }) });
+  const card = page.locator('.mkt-tile').filter({ has: page.getByTitle(item.title, { exact: true }) });
   await card.getByTitle('取消收藏', { exact: true }).click();
   await refreshed;
   await page.waitForLoadState('networkidle');
-  await expect(card.locator('.mkt-card-favorite')).toHaveAttribute('data-active', 'false');
-  await expect(page.locator('.mkt-card')).toHaveCount(24);
+  await expect(card.locator('.mkt-tile-favorite')).toHaveAttribute('data-active', 'false');
+  await expect(page.locator('.mkt-tile')).toHaveCount(24);
   expect(unrelatedRequests).toEqual([]);
   await expect(page.getByText('列表刷新失败', { exact: true })).toHaveCount(0);
 });
@@ -373,27 +373,27 @@ for (const scope of ['all', 'favorites'] as const) {
     const items = await installMarketplaceFixture(page);
     const item = items.find(item => item.id === 'fixture-skill-20')!;
     await page.goto(scope === 'all' ? '/marketplace' : '/marketplace?scope=favorites');
-    await expect(page.locator('.mkt-card')).toHaveCount(scope === 'all' ? 24 : 3, { timeout: 30_000 });
+    await expect(page.locator('.mkt-tile')).toHaveCount(scope === 'all' ? 24 : 3, { timeout: 30_000 });
     await page.route('**/api/marketplace/skills?*', route => route.fulfill({
       status: 503, json: { success: false, error: { code: 'TEMPORARY', message: '暂时不可用' } },
     }));
     const failed = page.waitForResponse(response => new URL(response.url()).pathname === '/api/marketplace/skills' && response.status() === 503);
-    const card = page.locator('.mkt-card').filter({ has: page.getByTitle(item.title, { exact: true }) });
+    const card = page.locator('.mkt-tile').filter({ has: page.getByTitle(item.title, { exact: true }) });
     await card.getByTitle('取消收藏', { exact: true }).click();
     await (await failed).finished();
     await page.waitForLoadState('networkidle');
     const expected = scope === 'all' ? 24 : 2;
-    await expect(page.locator('.mkt-card')).toHaveCount(expected);
+    await expect(page.locator('.mkt-tile')).toHaveCount(expected);
     await expect(page.getByText('列表刷新失败', { exact: true })).toBeVisible();
     await expect(page.locator('.marketplace-empty[role="alert"]')).toHaveCount(0);
-    if (scope === 'all') await expect(card.locator('.mkt-card-favorite')).toHaveAttribute('data-active', 'false');
+    if (scope === 'all') await expect(card.locator('.mkt-tile-favorite')).toHaveAttribute('data-active', 'false');
     else await expect(card).toHaveCount(0);
     await page.unroute('**/api/marketplace/skills?*');
     await page.getByRole('button', { name: /^显示/ }).click();
     const refreshed = page.waitForResponse(response => response.url().includes('sort=new') && new URL(response.url()).pathname === '/api/marketplace/skills' && response.ok());
     await page.getByRole('button', { name: '最新', exact: true }).click();
     await refreshed;
-    await expect(page.locator('.mkt-card')).toHaveCount(expected);
+    await expect(page.locator('.mkt-tile')).toHaveCount(expected);
   });
 }
 
@@ -410,9 +410,9 @@ test('收藏请求期间后台计数更新后失败，回到最新服务端快�
   });
   try {
     await page.goto('/marketplace');
-    await expect(page.locator('.mkt-card')).toHaveCount(24, { timeout: 30_000 });
-    const card = page.locator('.mkt-card').filter({ has: page.getByTitle(pendingItem.title, { exact: true }) });
-    const button = card.locator('.mkt-card-favorite');
+    await expect(page.locator('.mkt-tile')).toHaveCount(24, { timeout: 30_000 });
+    const card = page.locator('.mkt-tile').filter({ has: page.getByTitle(pendingItem.title, { exact: true }) });
+    const button = card.locator('.mkt-tile-favorite');
     await expect(button).toHaveText('2');
     const started = page.waitForRequest(request => request.url().endsWith(`/${pendingItem.id}/unfavorite`));
     await button.click();
@@ -421,7 +421,7 @@ test('收藏请求期间后台计数更新后失败，回到最新服务端快�
     pendingItem.favoriteCount = 1;
     pendingItem.description = '其他用户操作后的最新快照';
     const refreshed = page.waitForResponse(response => new URL(response.url()).pathname === '/api/marketplace/skills');
-    await page.locator('.mkt-card').filter({ has: page.getByTitle(otherItem.title, { exact: true }) })
+    await page.locator('.mkt-tile').filter({ has: page.getByTitle(otherItem.title, { exact: true }) })
       .getByTitle('收藏', { exact: true }).click();
     await (await refreshed).finished();
     await expect(card.getByText(pendingItem.description, { exact: true })).toBeVisible();
@@ -472,9 +472,9 @@ for (const promptFails of [false, true]) {
     });
     try {
       await page.goto('/marketplace');
-      await expect(page.locator('.mkt-card')).toHaveCount(24, { timeout: 30_000 });
+      await expect(page.locator('.mkt-tile')).toHaveCount(24, { timeout: 30_000 });
       const started = page.waitForRequest(request => request.url().endsWith(`/${item.id}/unfavorite`));
-      await page.locator('.mkt-card').filter({ has: page.getByTitle(item.title, { exact: true }) })
+      await page.locator('.mkt-tile').filter({ has: page.getByTitle(item.title, { exact: true }) })
         .getByTitle('取消收藏', { exact: true }).click();
       await started;
       await page.getByRole('button', { name: /^显示/ }).click();
@@ -487,7 +487,7 @@ for (const promptFails of [false, true]) {
       if (promptFails) await expect.soft(page.getByText('列表刷新失败', { exact: true })).toBeVisible();
       await page.keyboard.press('Escape');
       await page.getByRole('button', { name: '提示词', exact: true }).click();
-      await expect(page.locator('.mkt-card')).toHaveCount(promptFails ? 1 : 2);
+      await expect(page.locator('.mkt-tile')).toHaveCount(promptFails ? 1 : 2);
       await expect(page.getByTitle(promptFails ? oldPrompt.title : newPrompt.title, { exact: true })).toBeVisible();
     } finally {
       releaseFavorite();
