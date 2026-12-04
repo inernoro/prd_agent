@@ -487,7 +487,6 @@ public static class DataSyncScope
         ["short_links"] = "凭据/票据/分享令牌：跨实例复制等于复制访问权",
         ["short_video_material_runs"] = "运行时会话/缓存/派生数据：跨实例没有意义，重新跑一次即可",
         ["site_view_events"] = "日志与埋点：量大且只对源站有意义",
-        ["skill_agent_sessions"] = "运行时会话/缓存/派生数据：跨实例没有意义，重新跑一次即可",
         ["team_activity_logs"] = "日志与埋点：量大且只对源站有意义",
         ["toolbox_messages"] = "运行时会话/缓存/派生数据：跨实例没有意义，重新跑一次即可",
         ["toolbox_runs"] = "运行时会话/缓存/派生数据：跨实例没有意义，重新跑一次即可",
