@@ -91,24 +91,6 @@
       "rationale": "仅用于开发期固定视觉基准比对。"
     },
     {
-      "path": "pages/_dev/RichComposerLab.tsx",
-      "category": "development-probe",
-      "scope": "富文本编辑器实验页",
-      "rationale": "仅用于开发期固定视觉基准比对。"
-    },
-    {
-      "path": "pages/_dev/StreamingTextLab.tsx",
-      "category": "development-probe",
-      "scope": "流式文本实验页",
-      "rationale": "仅用于开发期固定视觉基准比对。"
-    },
-    {
-      "path": "pages/_mockup/InlineCommentOverlayProbe.tsx",
-      "category": "development-probe",
-      "scope": "行内评论浮层原型",
-      "rationale": "仅用于开发期固定视觉基准比对。"
-    },
-    {
       "path": "pages/ai-chat/AdvancedVisualAgentTab.tsx",
       "category": "canvas",
       "scope": "高级视觉创作画布",
@@ -155,12 +137,6 @@
       "category": "marketing-artifact",
       "scope": "首页首屏",
       "rationale": "首页首屏使用独立品牌视觉。"
-    },
-    {
-      "path": "components/login/XAiBackdrop.tsx",
-      "category": "marketing-artifact",
-      "scope": "登录页品牌背景",
-      "rationale": "背景光效属于品牌插画，不承担界面信息层级。"
     },
     {
       "path": "pages/literary-agent/ArticleIllustrationEditorPage.tsx",

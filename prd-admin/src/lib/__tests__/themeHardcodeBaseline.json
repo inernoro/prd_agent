@@ -131,42 +131,6 @@
     "darkRgbaBg": 0,
     "lightFg": 0
   },
-  "/components/effects/CssRainBackground.tsx": {
-    "whiteAlpha": 0,
-    "darkHex": 0,
-    "darkRgbaBg": 2,
-    "lightFg": 0
-  },
-  "/components/effects/GlowingCard.tsx": {
-    "whiteAlpha": 1,
-    "darkHex": 0,
-    "darkRgbaBg": 0,
-    "lightFg": 0
-  },
-  "/components/effects/NeonButton.tsx": {
-    "whiteAlpha": 4,
-    "darkHex": 0,
-    "darkRgbaBg": 0,
-    "lightFg": 1
-  },
-  "/components/effects/OrbitLoader.tsx": {
-    "whiteAlpha": 2,
-    "darkHex": 0,
-    "darkRgbaBg": 0,
-    "lightFg": 0
-  },
-  "/components/effects/RippleImageTransition.css": {
-    "whiteAlpha": 2,
-    "darkHex": 1,
-    "darkRgbaBg": 0,
-    "lightFg": 1
-  },
-  "/components/effects/SliceFlipTransition.css": {
-    "whiteAlpha": 7,
-    "darkHex": 1,
-    "darkRgbaBg": 1,
-    "lightFg": 3
-  },
   "/components/file-preview/FilePreview.tsx": {
     "whiteAlpha": 0,
     "darkHex": 0,
@@ -202,18 +166,6 @@
     "darkHex": 0,
     "darkRgbaBg": 0,
     "lightFg": 16
-  },
-  "/components/login/ConvergingBeamsBackdrop.tsx": {
-    "whiteAlpha": 4,
-    "darkHex": 3,
-    "darkRgbaBg": 0,
-    "lightFg": 0
-  },
-  "/components/login/XAiBackdrop.tsx": {
-    "whiteAlpha": 20,
-    "darkHex": 3,
-    "darkRgbaBg": 3,
-    "lightFg": 0
   },
   "/components/marketplace/SkillDetailModal.tsx": {
     "whiteAlpha": 0,
@@ -880,30 +832,6 @@
     "darkHex": 0,
     "darkRgbaBg": 1,
     "lightFg": 3
-  },
-  "/pages/lab-showcase/ShowcaseLabTab.tsx": {
-    "whiteAlpha": 5,
-    "darkHex": 8,
-    "darkRgbaBg": 5,
-    "lightFg": 3
-  },
-  "/pages/lab-tools/ToolsLabTab.tsx": {
-    "whiteAlpha": 0,
-    "darkHex": 0,
-    "darkRgbaBg": 0,
-    "lightFg": 1
-  },
-  "/pages/lab-workshop/WorkshopLabTab.tsx": {
-    "whiteAlpha": 0,
-    "darkHex": 0,
-    "darkRgbaBg": 1,
-    "lightFg": 5
-  },
-  "/pages/labs/liquid-glass-demo.css": {
-    "whiteAlpha": 32,
-    "darkHex": 2,
-    "darkRgbaBg": 0,
-    "lightFg": 4
   },
   "/pages/labs/MySharesPage.tsx": {
     "whiteAlpha": 1,
