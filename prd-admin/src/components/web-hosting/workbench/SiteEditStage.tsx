@@ -117,7 +117,7 @@ export default function SiteEditStage({
     if (!outcome.ok) {
       toast.error('离线版网页没有下载成功', outcome.failure.detail
         ? `${outcome.failure.text}（${outcome.failure.detail}）`
-        : outcome.failure.text, 8000);
+        : outcome.failure.text);
       return;
     }
     const result = describeOfflineExportResult(outcome.summary);

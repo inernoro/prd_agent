@@ -1,7 +1,6 @@
 import { cn } from '@/lib/cn';
-import { useToastStore, type Toast as ToastModel } from '@/lib/toast';
+import { toast as toastApi, useToastStore, type Toast as ToastModel } from '@/lib/toast';
 import { CheckCircle2, XCircle, Info, AlertTriangle, LoaderCircle, X } from 'lucide-react';
-import { useEffect, useState } from 'react';
 import { glassToast } from '@/lib/glassStyles';
 
 const icons = {
@@ -52,28 +51,10 @@ export function ToastContainer() {
 }
 
 function ToastItem({ toast }: { toast: ToastModel }) {
-  const removeToast = useToastStore((s) => s.removeToast);
-  const [isExiting, setIsExiting] = useState(false);
-
   const Icon = toast.loading ? LoaderCircle : icons[toast.type];
   const color = colors[toast.type];
 
-  useEffect(() => {
-    // 提前 300ms 开始退出动画，与 duration 联动（store 里 setTimeout(remove, duration) 后退出）
-    const exitDelay = Math.max(0, (toast.duration ?? 3000) - 300);
-    const timer = setTimeout(() => {
-      setIsExiting(true);
-    }, exitDelay);
-
-    return () => clearTimeout(timer);
-  }, [toast.duration]);
-
-  const handleClose = () => {
-    setIsExiting(true);
-    setTimeout(() => {
-      removeToast(toast.id);
-    }, 300);
-  };
+  const handleClose = () => toastApi.close(toast.id);
 
   const handleActionClick = () => {
     try {
@@ -88,9 +69,12 @@ function ToastItem({ toast }: { toast: ToastModel }) {
       className={cn(
         'pointer-events-auto min-w-[320px] max-w-[420px] rounded-[16px] p-4 shadow-lg',
         'flex items-start gap-3 transition-all duration-300',
-        isExiting ? 'opacity-0 translate-x-8' : 'opacity-100 translate-x-0'
+        toast.leaving ? 'opacity-0 translate-x-8' : 'opacity-100 translate-x-0'
       )}
       style={glassToast(color.bg, color.border)}
+      role={toast.type === 'error' ? 'alert' : 'status'}
+      onMouseEnter={() => toastApi.hold(toast.id)}
+      onMouseLeave={() => toastApi.release(toast.id)}
     >
       <Icon
         size={20}
@@ -101,7 +85,7 @@ function ToastItem({ toast }: { toast: ToastModel }) {
       <div className="flex-1 min-w-0">
         <div className="font-semibold text-[13px] text-token-primary mb-1">{toast.title}</div>
         {toast.message && (
-          <div className="text-[12px] text-token-secondary whitespace-pre-wrap">{toast.message}</div>
+          <div className="select-text whitespace-pre-wrap break-words text-[13px] leading-relaxed text-token-secondary">{toast.message}</div>
         )}
       </div>
 

@@ -3399,6 +3399,8 @@ function UploadEditDialog({ item, folders, onClose, onSaved, onShareSite, initia
   const xhrRef = useRef<XMLHttpRequest | null>(null);
   // 重传走 fetch（FormData 不能过 apiRequest），拿不到 XHR，中止只能靠这个
   const abortRef = useRef<AbortController | null>(null);
+  /** 上一次失败的提示；重试时收掉，免得旧原因还挂在新结果旁边 */
+  const failureRef = useRef<string | undefined>(undefined);
   // 用户点了「转到后台」→ 本窗关掉但 XHR 不中断，完成后由页面 toast + 刷新兜底
   const backgroundedRef = useRef(false);
   const [created, setCreated] = useState<HostedSite | null>(null);
@@ -3563,6 +3565,7 @@ function UploadEditDialog({ item, folders, onClose, onSaved, onShareSite, initia
     const pendingTag = tagInput.trim();
     const effectiveTags = pendingTag && !tags.includes(pendingTag) ? [...tags, pendingTag] : tags;
 
+    if (failureRef.current) toast.dismiss(failureRef.current);
     startedAtRef.current = Date.now();
     setElapsed(0);
     setSent({ loaded: 0, total: file?.size ?? 0 });
@@ -3591,7 +3594,7 @@ function UploadEditDialog({ item, folders, onClose, onSaved, onShareSite, initia
         });
         if (!reviewed.success) {
           if (reviewed.error?.code !== 'ABORTED') {
-            toast.error('上传检查失败', reviewed.error?.message || '请稍后重试');
+            failureRef.current = toast.error('上传检查失败', reviewed.error?.message || '请稍后重试');
           } else {
             toast.info('已停止等待', '如果文件已经全部送达，干净的 ZIP 仍可能完成保存；稍后刷新列表确认即可。');
           }
@@ -3606,6 +3609,9 @@ function UploadEditDialog({ item, folders, onClose, onSaved, onShareSite, initia
           return;
         }
         finishSavedSite(reviewed.data.site);
+        // 照原包发布了，但缺的文件要让作者知道，不能等访客发现
+        const missing = reviewed.data.analysis?.warnings.find((text) => text.includes('包里没有的文件'));
+        if (missing) toast.warning('已发布，但可能缺图或样式', missing, Infinity);
         return;
       }
 
@@ -3657,7 +3663,7 @@ function UploadEditDialog({ item, folders, onClose, onSaved, onShareSite, initia
         });
         if (!res.success) {
           // 用户自己点的中止不是错误，不弹红条
-          if (res.error?.code !== 'ABORTED') toast.error('上传失败', res.error?.message || '请稍后重试');
+          if (res.error?.code !== 'ABORTED') failureRef.current = toast.error('上传失败', res.error?.message || '请稍后重试');
           return;
         }
         finishSavedSite(res.data);

@@ -1653,9 +1653,15 @@ public sealed partial class HostedSiteOptimizationService : IHostedSiteOptimizat
                         output[file.LogicalPath] = ReadEntry(file.Entry);
                 }
             }
-            var missing = FindMissingRuntimeReferences(output);
+            // 缺一张图或一份样式，页面多半还能看；拦下整包反而让人什么都传不上去。
+            // 这里只放弃自动精简，照原包保存，并把缺的文件交给作者判断。
+            var missing = FindMissingRuntimeReferences(output, includeScriptTemplates: false);
             if (missing.Count > 0)
-                return Blocked(analysis, $"入口引用的本地资源缺失：{string.Join("、", missing.Take(3))}");
+            {
+                analysis.Warnings.Add(
+                    $"页面引用了 {missing.Count} 个包里没有的文件：{string.Join("、", missing.Take(3))}{(missing.Count > 3 ? " 等" : string.Empty)}");
+                return new OptimizedBuild { Analysis = analysis };
+            }
 
             foreach (var path in output.Keys.ToList())
                 output[path] = RewriteRootReferencesForArtifact(output[path], MimeFor(path), path);
@@ -1733,7 +1739,12 @@ public sealed partial class HostedSiteOptimizationService : IHostedSiteOptimizat
         }
     }
 
-    private static List<string> FindMissingRuntimeReferences(IReadOnlyDictionary<string, byte[]> output)
+    /// <param name="includeScriptTemplates">
+    /// 脚本字符串里也会写 &lt;img src=...&gt;，那是运行时才拼出来的地址，不能拿来判定文件缺失；
+    /// 但补回被精简的依赖时宁可多认几个，所以由调用方决定要不要算进来。
+    /// </param>
+    private static List<string> FindMissingRuntimeReferences(
+        IReadOnlyDictionary<string, byte[]> output, bool includeScriptTemplates)
     {
         var missing = new List<string>();
         foreach (var (owner, bytes) in output)
@@ -1743,9 +1754,9 @@ public sealed partial class HostedSiteOptimizationService : IHostedSiteOptimizat
             if (extension is ".html" or ".htm")
                 text = VisibleHtmlText(text);
             var htmlBase = extension is ".html" or ".htm"
-                ? HtmlBaseHrefRegex().Match(text).Groups["path"].Value
+                ? HtmlBaseHrefRegex().Match(WithoutScriptBodies(text)).Groups["path"].Value
                 : null;
-            foreach (var value in RuntimeReferences(extension, text))
+            foreach (var value in RuntimeReferences(extension, text, includeScriptTemplates))
             {
                 var normalizedValue = value.Trim().Trim('"', '\'');
                 if (IsIgnoredReference(normalizedValue) || IsExternalReference(normalizedValue)) continue;
@@ -1761,12 +1772,13 @@ public sealed partial class HostedSiteOptimizationService : IHostedSiteOptimizat
         return missing.Distinct(StringComparer.Ordinal).OrderBy(x => x, StringComparer.Ordinal).ToList();
     }
 
-    private static IEnumerable<string> RuntimeReferences(string extension, string text)
+    private static IEnumerable<string> RuntimeReferences(string extension, string text, bool includeScriptTemplates)
     {
         if (extension is ".html" or ".htm")
         {
             text = VisibleHtmlText(text);
-            foreach (Match tag in HtmlResourceTagRegex().Matches(text))
+            var markup = includeScriptTemplates ? text : WithoutScriptBodies(text);
+            foreach (Match tag in HtmlResourceTagRegex().Matches(markup))
             {
                 foreach (Match attribute in HtmlResourceAttributeRegex().Matches(tag.Value))
                     yield return attribute.Groups["path"].Value;
@@ -1778,10 +1790,10 @@ public sealed partial class HostedSiteOptimizationService : IHostedSiteOptimizat
                     if (!string.IsNullOrWhiteSpace(value)) yield return value;
                 }
             }
-            foreach (Match attribute in HtmlStyleAttributeRegex().Matches(text))
+            foreach (Match attribute in HtmlStyleAttributeRegex().Matches(markup))
             foreach (var reference in CssReferences(attribute.Groups["body"].Value))
                 yield return reference;
-            foreach (Match block in InlineStyleRegex().Matches(text))
+            foreach (Match block in InlineStyleRegex().Matches(markup))
             foreach (var reference in CssReferences(block.Groups["body"].Value))
                 yield return reference;
             foreach (Match block in InlineScriptRegex().Matches(text))
@@ -1865,7 +1877,7 @@ public sealed partial class HostedSiteOptimizationService : IHostedSiteOptimizat
     {
         while (true)
         {
-            var restorable = FindMissingRuntimeReferences(output)
+            var restorable = FindMissingRuntimeReferences(output, includeScriptTemplates: true)
                 .Where(byPath.ContainsKey)
                 .ToList();
             if (restorable.Count == 0) return;
@@ -1911,6 +1923,15 @@ public sealed partial class HostedSiteOptimizationService : IHostedSiteOptimizat
 
     private static string VisibleHtmlText(string text)
         => HtmlCommentRegex().Replace(text, string.Empty);
+
+    // 去掉脚本正文、保留开头标签：外链脚本的 src 仍要检查。
+    private static string WithoutScriptBodies(string text)
+        => InlineScriptRegex().Replace(text, match =>
+        {
+            var body = match.Groups["body"];
+            var start = body.Index - match.Index;
+            return string.Concat(match.Value.AsSpan(0, start), match.Value.AsSpan(start + body.Length));
+        });
 
     private static bool TryDecodeUtf8(byte[] bytes, out string text)
     {
