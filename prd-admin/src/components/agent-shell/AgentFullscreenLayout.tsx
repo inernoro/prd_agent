@@ -38,7 +38,11 @@ export function AgentFullscreenLayout<K extends string>({
   children: ReactNode;
 }) {
   // 左侧导航可收起（释放横向空间）；纯 UI 偏好，sessionStorage 持久化（遵守 no-localstorage）
-  const [collapsed, setCollapsed] = useState(() => sessionStorage.getItem('agent-nav-collapsed') === '1');
+  const [collapsed, setCollapsed] = useState(() => {
+    const saved = sessionStorage.getItem('agent-nav-collapsed');
+    // 手机上默认收成图标条，不然导航占掉半屏
+    return saved === null ? window.innerWidth < 768 : saved === '1';
+  });
   const toggleCollapsed = () => setCollapsed((v) => {
     const next = !v;
     sessionStorage.setItem('agent-nav-collapsed', next ? '1' : '0');

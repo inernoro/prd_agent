@@ -26,7 +26,7 @@ export function Breakdown({ title, rows, empty }: { title: ReactNode; rows: Brea
               <li key={`${row.label}-${index}`} className="min-w-0">
                 <div className="flex items-baseline justify-between gap-3 text-[13px]">
                   <span className="truncate text-token-secondary">{row.label}</span>
-                  <span className="shrink-0 tabular-nums text-token-primary">{row.text ?? row.value}</span>
+                  <span className="shrink-0 tabular-nums text-token-primary">{row.text ?? row.value.toLocaleString()}</span>
                 </div>
                 <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-token-nested">
                   {ratio > 0 && <div className="h-full rounded-full" style={{ width: `${Math.max(Math.min(ratio, 1) * 100, 2)}%`, background: 'var(--text-muted)' }} />}
@@ -47,7 +47,7 @@ export function FigureRow({ items }: { items: Array<{ label: string; value: numb
       {items.map(item => {
         const body = (
           <>
-            <span className="block text-[26px] font-semibold leading-8 tabular-nums text-token-primary">{item.value}</span>
+            <span className="block text-[26px] font-semibold leading-8 tabular-nums text-token-primary">{typeof item.value === 'number' ? item.value.toLocaleString() : item.value}</span>
             <span className="block text-[12px] text-token-muted">{item.label}</span>
           </>
         );

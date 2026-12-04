@@ -125,13 +125,13 @@ function ShareRow({ share }: { share: MyShareItem }) {
   return (
     <>
       <ListRow
-        title={<span className={closed ? 'text-token-muted' : undefined} title={share.title}>{share.title}</span>}
+        title={<span className={closed ? 'text-token-muted' : undefined} title={share.title}>{share.title || '未命名'}</span>}
         meta={[
           typeLabel(share.targetType),
           closed,
           share.accessLevel === 'password' && '要密码',
           share.accessLevel === 'team-member' && '只限团队',
-          `${share.viewCount} 次访问`,
+          `${share.viewCount.toLocaleString()} 次访问`,
           `${formatDate(share.createdAt)} 分享`,
           !closed && share.expiresAt && `${formatDate(share.expiresAt)} 到期`,
         ]}

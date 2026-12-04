@@ -1054,9 +1054,9 @@ function SkillListItem({ skill, active, onClick, dragOver, onDragStart, onDragOv
       className="side-nav-item w-full"
       data-active={active || dragOver || undefined}
     >
-      <span className={`min-w-0 flex-1 truncate text-left ${skill.isEnabled ? '' : 'opacity-55'}`}>{skill.title}</span>
+      <span className={`min-w-0 flex-1 truncate text-left ${skill.isEnabled ? '' : 'opacity-55'}`}>{skill.title || '未命名'}</span>
       <span className="shrink-0 text-[12px] text-token-muted">
-        {skill.isEnabled ? (skill.usageCount > 0 ? `${skill.usageCount} 次` : '') : '已停用'}
+        {skill.isEnabled ? (skill.usageCount > 0 ? `${skill.usageCount.toLocaleString()} 次` : '') : '已停用'}
       </span>
     </button>
   );
