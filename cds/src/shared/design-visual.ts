@@ -21,6 +21,8 @@ export type DesignVisualRow = DesignCaptureProvenance & {
   smokeFailure?: import('./design-workspace.js').DesignSmokeFailure;
   imageId?: string; referenceImageId?: string; measured?: DesignCell['measured'];
   readyMs?: number;
+  /** The images were captured earlier from identical page files and reused for this run. */
+  takenAt?: string;
   pixelDifference?: number;
   imageSha256?: string;
   layoutIssues?: string[];
