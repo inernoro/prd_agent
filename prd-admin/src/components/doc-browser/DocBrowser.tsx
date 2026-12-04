@@ -4210,6 +4210,7 @@ export function DocBrowser({
       {/* 库内唯一「新增」入口：右下角竖排 FAB 菜单（有任一写回调才渲染；只读调用方自动无 FAB）。
           偶尔才用的收在「更多」后面。 */}
       {(onCreateDocument || onUploadAudio || onUploadFile || onOpenVideoParser || onCreateFolder || onImportFromHosting)
+        && !(isMobile && editMode) /* 手机上正在写字，悬浮按钮会压在正文上 */
         && !(isMobile && selectedEntryData
           && (selectedEntryData.contentType ?? '').toLowerCase().startsWith('audio/')
           && transcriptNoteMd) && (
