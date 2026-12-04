@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { AlertCircle, ChevronDown, Send } from 'lucide-react';
 import { Button } from '@/components/design/Button';
 import { PageHeader } from '@/components/design/PageHeader';
-import { directionPath, HandoffStrip } from '@/components/emergence/Handoff';
+import { directionPath, HandoffBar } from '@/components/emergence/Handoff';
 import { useEmergenceHandoff } from '@/components/emergence/useHandoff';
 import { MarkdownContent } from '@/components/ui/MarkdownContent';
 import { MapSectionLoader, MapSpinner } from '@/components/ui/VideoLoader';
@@ -81,7 +81,7 @@ export function EmergencePlanPage({ workId, again }: { workId: string; /** 重�
           <section data-testid="plan-notifies"><h2 className="text-[14px] font-semibold text-token-primary">送出去以后</h2>
             <p className="mt-1 text-[13px] leading-6 text-token-secondary">评完的结果会挂回这条方向，也会提醒你。评审管理员能看到方案全文。
               {intake?.notifies.length ? `评审结果和总评会发到：${intake.notifies.map((n) => n.name + (n.mentionAll ? '（会提醒所有人）' : '')).join('、')}。` : intake ? '没有配置通知群，不会发到群里。' : ''}</p></section>
-          <HandoffStrip handoff={handoff} />
+          <HandoffBar workId={workId} />
         </aside>
       </div>}
   </div>;

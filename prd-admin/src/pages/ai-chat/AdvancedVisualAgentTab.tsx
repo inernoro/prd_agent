@@ -1437,8 +1437,10 @@ export default function AdvancedVisualAgentTab(props: { workspaceId: string; ini
     }
   }, [allSizeOptions, ratiosByResolution, composerSize, sizeToAspectMap]);
 
-  // 从涌现带来的海报要竖版：等当前模型的尺寸读到以后放一次，之后用户改的不覆盖
+  // 从涌现带来的海报要竖版：每次打开等当前模型的尺寸读到以后放一次，重试也按竖版；之后用户改的不覆盖
   const [wantsPortrait, setWantsPortrait] = useState(false);
+  const fromEmergence = Boolean(workspace?.emergenceWorkId);
+  useEffect(() => { if (fromEmergence) setWantsPortrait(true); }, [fromEmergence]);
   useEffect(() => {
     if (!wantsPortrait || allSizeOptions.length === 0) return;
     setWantsPortrait(false);
@@ -9313,8 +9315,7 @@ export default function AdvancedVisualAgentTab(props: { workspaceId: string; ini
             ) : null}
 
             {workspace?.emergenceWorkId ? (
-              <PosterHandoff key={workspace.emergenceWorkId} workId={workspace.emergenceWorkId} onDraft={(request) => {
-                setWantsPortrait(true);
+              <PosterHandoff key={`handoff-${workspace.emergenceWorkId}`} workId={workspace.emergenceWorkId} asked={messages.some((m) => m.role === 'User')} onDraft={(request) => {
                 // 用户已经写了东西就不放，免得把他的话和要求混在一起
                 if (richComposerRef.current?.getPlainText().trim()) return;
                 richComposerRef.current?.focus();

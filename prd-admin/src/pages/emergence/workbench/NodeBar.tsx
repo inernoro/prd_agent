@@ -71,5 +71,5 @@ export function NodeBar({ direction, narrow }: { direction: Direction; narrow: b
   const at = spots[0], dock = at.over > 90;
   if (own.r < 0 || own.l > width || own.b < 0 || own.t > height) return null;
   return <div className="emw-bar" data-testid="node-bar" data-side={dock ? 'dock' : at.side ? 'below' : 'above'} key={`${direction.id}${dock}`} style={dock ? undefined : { width: w, transform: `translate(${Math.round(at.l)}px, ${Math.round(at.t)}px)` }}>
-    <div>{dock && <strong><DirectionFace session={session} direction={direction} size={26} />{direction.title}</strong>}<Outlets direction={direction} /></div></div>;
+    <div>{dock && <strong><DirectionFace session={session} direction={direction} size={26} /><span>{direction.title}</span></strong>}<Outlets direction={direction} /></div></div>;
 }

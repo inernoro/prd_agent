@@ -1836,7 +1836,7 @@ html[data-perf-mode="performance"] .app-aurora {
 
 /* 涌现。--emw-m0 到 m4 是材料的颜色，接手的页面也用，所以深浅各一组。
    涌现页自己是一片夜空，两种主题下都保持夜色：在页面里覆盖语义变量，正式按钮会跟着变。 */
-:root { --emw-m0: #ff8d9a; --emw-m1: #ffc467; --emw-m2: #5fdcc0; --emw-m3: #c7a4ff; --emw-m4: #ff9d62; --emw-core: #ffc467; --emw-sky: #150d0f; }
+:root, .surface-tone-dark { --emw-m0: #ff8d9a; --emw-m1: #ffc467; --emw-m2: #5fdcc0; --emw-m3: #c7a4ff; --emw-m4: #ff9d62; --emw-core: #ffc467; --emw-sky: #150d0f; }
 [data-theme='light'] { --emw-m0: #b02548; --emw-m1: #8a5600; --emw-m2: #0b6a5b; --emw-m3: #6a3cc0; --emw-m4: #a4450d; --emw-core: #8a5600; }
 
 :is(.emw, body[data-emw-night] [role='dialog']) {

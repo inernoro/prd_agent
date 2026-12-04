@@ -2379,7 +2379,7 @@ public class ReviewAgentController : ControllerBase
 // 请求模型
 // ──────────────────────────────────────────────
 
-public record CreateReviewSubmissionRequest(string Title, string AttachmentId, string? EmergenceWorkId = null, Dictionary<string, string>? Checks = null);
+public record CreateReviewSubmissionRequest(string? Title, string? AttachmentId, string? EmergenceWorkId = null, Dictionary<string, string>? Checks = null);
 
 public class CreateReviewWebhookRequest
 {

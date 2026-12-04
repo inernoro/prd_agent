@@ -160,7 +160,11 @@ public sealed partial class EmergenceWorkService(
         {
             // 条目被删过的，重新存一篇新的，不去动回收站里的那篇
             if (await db.DocumentEntriesIncludingTrash.CountDocumentsAsync(x => x.Id == entryId, cancellationToken: CancellationToken.None) > 0)
+            {
+                // 连点时另一次可能刚刚存好，那一篇不是被删的
+                if (await db.DocumentEntries.Find(x => x.Id == entryId).FirstOrDefaultAsync(CancellationToken.None) is { } saved) { await BindEntryAsync(work, saved.Id, saved.StoreId); return; }
                 entryId = Guid.NewGuid().ToString("N");
+            }
             Freeze(work, source);
             existing = new DocumentEntry
             {
@@ -217,11 +221,13 @@ public sealed partial class EmergenceWorkService(
         if (await db.DocumentStores.CountDocumentsAsync(x => x.Id == ownId, cancellationToken: CancellationToken.None) == 0
             && await db.DocumentStoresIncludingTrash.CountDocumentsAsync(x => x.Id == ownId, cancellationToken: CancellationToken.None) > 0)
             ownId = Guid.NewGuid().ToString("N");
-        return await db.DocumentStores.FindOneAndUpdateAsync<DocumentStore>(x => x.Id == ownId,
-            Builders<DocumentStore>.Update.SetOnInsert(x => x.Name, "涌现的方向").SetOnInsert(x => x.Description, "从涌现探索存下来的方向")
-                .SetOnInsert(x => x.OwnerId, work.OwnerId).SetOnInsert(x => x.IsPublic, false)
-                .SetOnInsert(x => x.CreatedAt, DateTime.UtcNow).Set(x => x.UpdatedAt, DateTime.UtcNow),
-            new FindOneAndUpdateOptions<DocumentStore> { IsUpsert = true, ReturnDocument = ReturnDocument.After }, CancellationToken.None);
+        // 第一次存就连点时，几个请求会同时建这个库，没抢到的用抢到的那一个
+        if (await db.DocumentStores.Find(x => x.Id == ownId).FirstOrDefaultAsync(CancellationToken.None) is { } own) return own;
+        var now = DateTime.UtcNow;
+        var fresh = new DocumentStore { Id = ownId, Name = "涌现的方向", Description = "从涌现探索存下来的方向", OwnerId = work.OwnerId, IsPublic = false, CreatedAt = now, UpdatedAt = now };
+        try { await db.DocumentStores.InsertOneAsync(fresh, cancellationToken: CancellationToken.None); return fresh; }
+        catch (MongoWriteException ex) when (ex.WriteError?.Category == ServerErrorCategory.DuplicateKey)
+        { return await db.DocumentStores.Find(x => x.Id == ownId).SingleAsync(CancellationToken.None); }
     }
 
     private static bool IsPrivate(DocumentStore store) =>

@@ -302,6 +302,7 @@ export default function MobileVisualAgentEditor(props: { workspaceId: string; on
       if (detailRes.success && detailRes.data) {
         setTitle(detailRes.data.workspace?.title || '未命名');
         setEmergenceWorkId(detailRes.data.workspace?.emergenceWorkId ?? null);
+        setWantsPortrait(Boolean(detailRes.data.workspace?.emergenceWorkId));
         const sorted = [...(detailRes.data.assets ?? [])].sort(
           (a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()
         );
@@ -789,7 +790,7 @@ export default function MobileVisualAgentEditor(props: { workspaceId: string; on
         ) : null}
 
         {!loading && emergenceWorkId ? (
-          <PosterHandoff key={emergenceWorkId} workId={emergenceWorkId} onDraft={(request) => { setWantsPortrait(true); setInput((previous) => previous.trim() ? previous : request); }} />
+          <PosterHandoff key={`handoff-${emergenceWorkId}`} workId={emergenceWorkId} asked={!empty} onDraft={(request) => setInput((previous) => previous.trim() ? previous : request)} />
         ) : null}
 
         {empty && !emergenceWorkId ? (
