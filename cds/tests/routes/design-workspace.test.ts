@@ -293,12 +293,13 @@ describe('private CDS design workspace', () => {
       const image = png(1280, 800);
       let finish!: (bytes: Buffer) => void;
       const capture = new Promise<Buffer>(resolve => { finish = resolve; });
-      return { image, captureCover: vi.fn(async (_prototype: Buffer, _target: DesignReferenceTarget) => capture),
-        finish: () => finish(image) };
+      const captureCover = vi.fn(async (_prototype: Buffer, _target: DesignReferenceTarget) => capture);
+      return { image, captureCover, finish: () => finish(image),
+        lightCaptures: () => captureCover.mock.calls.filter(([, target]) => target.theme === 'light').length };
     }
 
     it('queues a private cover after publication without waiting for a library read or modifying the submitted ZIP', async () => {
-      const { image, captureCover, finish } = pausedCover();
+      const { image, captureCover, lightCaptures, finish } = pausedCover();
       base = await openApi(openWorkspace(undefined, directory, captureCover));
       const archive = draft('A design with no cover in its package');
       const route = { sourceMode: 'private', intent: 'create', designKey: 'fixture/cover', sourcePath: 'design/cover' };
@@ -326,7 +327,7 @@ describe('private CDS design workspace', () => {
           sha256: createHash('sha256').update(image).digest('hex') });
         return designs[0].versions[0];
       });
-      expect(captureCover).toHaveBeenCalledTimes(1);
+      expect(lightCaptures()).toBe(1);
       const cover = await get(`/artifacts/${version.cover.id}`, 'read-designer');
       expect(cover.status).toBe(200);
       expect(cover.headers.get('content-type')).toContain('image/png');
@@ -354,7 +355,7 @@ describe('private CDS design workspace', () => {
       expect(before.designs[0].versions[0]).not.toHaveProperty('cover');
       const reference = before.designs[0].versions[0].renders.members.dark;
 
-      const { image, captureCover, finish } = pausedCover();
+      const { image, captureCover, lightCaptures, finish } = pausedCover();
       base = await openApi(openWorkspace(undefined, directory, captureCover));
       try {
         expect((await get('?view=summary', 'outside')).status).toBe(404);
@@ -373,7 +374,7 @@ describe('private CDS design workspace', () => {
         return designs[0].versions[0].cover;
       });
       expect(cover.id).not.toBe(reference.id);
-      expect(captureCover).toHaveBeenCalledTimes(1);
+      expect(lightCaptures()).toBe(1);
 
       base = await openApi(openWorkspace());
       const persisted = await (await get('?view=summary', 'read-designer')).json();
@@ -382,6 +383,38 @@ describe('private CDS design workspace', () => {
       const thumbnail = await (await get(`?view=thumbnails&designId=${designId}&version=1`, 'read-designer')).json();
       expect(thumbnail.renders).toEqual({ members: { dark: reference } });
       expect(Buffer.from(await (await get(`/artifacts/${reference.id}`, 'read-designer')).arrayBuffer())).toEqual(deliveredReference);
+    });
+
+    it('also captures the same screen in dark when the design declares it, and keeps the light cover when dark fails', async () => {
+      const light = png(1280, 800);
+      const dark = png(1280, 800, Buffer.alloc((1280 * 3 + 1) * 800, 1));
+      let darkReady = false;
+      const captureCover = vi.fn(async (_prototype: Buffer, target: DesignReferenceTarget) =>
+        target.theme === 'light' ? light : darkReady ? dark : undefined);
+      base = await openApi(openWorkspace(undefined, directory, captureCover));
+      const screens = [{ id: 'members', name: 'Members', route: '#members', viewport: 'desktop', themes: ['light', 'dark'], impl: '/members/' }];
+      expect((await publish('both-themes', draft('Both themes', { screens }))).status).toBe(201);
+      const summary = async () => (await (await get('?view=summary', 'read-designer')).json()).designs[0].versions[0];
+      await vi.waitFor(() => expect(captureCover).toHaveBeenCalledTimes(3));
+      const partial = await vi.waitFor(async () => {
+        const version = await summary();
+        expect(version.cover).toMatchObject({ screenId: 'members', theme: 'light' });
+        return version;
+      });
+      expect(partial).not.toHaveProperty('coverDark');
+
+      darkReady = true;
+      base = await openApi(openWorkspace(undefined, directory, captureCover));
+      const complete = await vi.waitFor(async () => {
+        const version = await summary();
+        expect(version.coverDark).toMatchObject({ screenId: 'members', theme: 'dark' });
+        return version;
+      });
+      expect(complete.cover).toEqual(partial.cover);
+      expect(Buffer.from(await (await get(`/artifacts/${complete.coverDark.id}`, 'read-designer')).arrayBuffer())).toEqual(dark);
+      expect(captureCover).toHaveBeenCalledTimes(4);
+      await summary();
+      expect(captureCover).toHaveBeenCalledTimes(4);
     });
   });
 

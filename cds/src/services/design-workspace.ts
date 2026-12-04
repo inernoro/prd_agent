@@ -256,7 +256,8 @@ function apply(state: WorkspaceState, commit: DesignWorkspaceCommit) {
     }
     if (update.generatedCover) {
       const { version, cover } = update.generatedCover;
-      design.versions = design.versions.map(row => row.version === version ? { ...row, cover } : row);
+      design.versions = design.versions.map(row => row.version !== version ? row
+        : row.cover ? { ...row, coverDark: cover } : { ...row, cover });
     }
     if (update.generatedRender) {
       const { version, screenId, theme, id, sha256 } = update.generatedRender;
@@ -377,13 +378,19 @@ function designVersionSummary(version: DesignVersion, cover: boolean): DesignVer
     screens: coverScreen ? [{ id: coverScreen.id, name: coverScreen.name, viewport: coverScreen.viewport,
       themes: coverScreen.themes, route: '', impl: null }] : [],
     acceptance: [], ...(cover && version.cover ? { cover: version.cover } : {}),
+    ...(cover && version.coverDark ? { coverDark: version.coverDark } : {}),
     ...(coverScreen ? { renders: { [coverScreen.id]: version.renders![coverScreen.id] } } : {}) };
 }
 
+/** 还缺的下一张封面：先浅色，再同一屏的深色，列表跟着 CDS 的深浅选用。 */
 function coverTarget(version: DesignVersion): DesignReferenceTarget | undefined {
   const firstStep = version.demo?.[0]?.screen;
-  const screen = version.screens.find(row => row.id === firstStep) ?? version.screens[0];
+  const screen = version.screens.find(row => row.id === (version.cover?.screenId ?? firstStep)) ?? version.screens[0];
   if (!screen) return undefined;
+  if (version.cover) {
+    return version.cover.theme === 'light' && !version.coverDark && screen.themes.includes('dark')
+      ? { screen, theme: 'dark' } : undefined;
+  }
   const theme = screen.themes.includes('light') ? 'light' : screen.themes[0];
   return theme ? { screen, theme } : undefined;
 }
@@ -1240,36 +1247,18 @@ export class DesignWorkspaceService {
   private queueCover(projectId: string, id: string, version: DesignVersion): boolean {
     const capture = this.deps.captureCover;
     const target = coverTarget(version);
-    if (!capture || version.cover || !target) return false;
+    if (!capture || !target) return false;
     const key = `${projectId}/${id}/${version.version}`;
     if (this.coverJobs.has(key)) return true;
     if ((this.coverRetryAfter.get(key) ?? 0) > Date.now() || this.coverJobs.size >= 16) return false;
     this.coverJobs.add(key);
     this.coverQueue = this.coverQueue.then(async () => {
-      const entry = (await this.load(projectId)).designs.get(id);
-      if (!entry || versionOf(entry, version.version).cover) return;
-      const prototype = await this.artifact(projectId, coverActor, version.prototypeId);
-      const prototypeSha = designDigest(prototype.bytes);
-      if (version.prototypeSha256 && prototypeSha !== version.prototypeSha256) throw new Error('Cover source digest mismatch');
-      const captureOnce = () => capture(prototype.bytes, target).catch(() => undefined);
-      const bytes = await captureOnce() ?? await captureOnce();
-      const dimensions = bytes && designPngDimensions(bytes);
-      const view = designViewports[target.screen.viewport];
-      if (!bytes || !dimensions || dimensions.width !== view.width || dimensions.height !== view.height) {
-        throw new Error('Cover capture is unavailable');
+      for (;;) {
+        const entry = (await this.load(projectId)).designs.get(id);
+        const next = entry && coverTarget(versionOf(entry, version.version));
+        if (!next) break;
+        if (!await this.generateCover(projectId, id, version, next, capture)) break;
       }
-      const cover = { id: randomUUID(), sha256: designDigest(bytes), screenId: target.screen.id, theme: target.theme };
-      const token = { designId: id, version: version.version, prototypeSha, screenId: cover.screenId, theme: cover.theme };
-      await this.mutate(projectId, coverActor, 'design-cover-' + designDigest(stableJson(token)), token, ({ state }) => {
-        const current = state.designs.get(id) ?? missing('该稿件不存在');
-        const check = versionOf(current, version.version);
-        const result = { type: 'cover.generated', designId: id, version: version.version, screenId: cover.screenId };
-        if (check.cover || check.prototypeId !== version.prototypeId) return { result, changes: {} };
-        return { result, changes: {
-          assets: [{ id: cover.id, mime: 'image/png', base64: bytes.toString('base64') }],
-          design: { id, generatedCover: { version: version.version, cover } },
-        } };
-      });
       this.coverRetryAfter.delete(key);
     }).catch(() => {
       this.coverRetryAfter.delete(key);
@@ -1278,6 +1267,35 @@ export class DesignWorkspaceService {
       console.warn('[design-cover] Could not generate cover', { projectId, designId: id, version: version.version });
     }).finally(() => this.coverJobs.delete(key));
     return true;
+  }
+
+  private async generateCover(projectId: string, id: string, version: DesignVersion, target: DesignReferenceTarget, capture: DesignCoverCapture): Promise<boolean> {
+    const prototype = await this.artifact(projectId, coverActor, version.prototypeId);
+    const prototypeSha = designDigest(prototype.bytes);
+    if (version.prototypeSha256 && prototypeSha !== version.prototypeSha256) throw new Error('Cover source digest mismatch');
+    const captureOnce = () => capture(prototype.bytes, target).catch(() => undefined);
+    const bytes = await captureOnce() ?? await captureOnce();
+    const dimensions = bytes && designPngDimensions(bytes);
+    const view = designViewports[target.screen.viewport];
+    if (!bytes || !dimensions || dimensions.width !== view.width || dimensions.height !== view.height) {
+      throw new Error('Cover capture is unavailable');
+    }
+    const cover = { id: randomUUID(), sha256: designDigest(bytes), screenId: target.screen.id, theme: target.theme };
+    const token = { designId: id, version: version.version, prototypeSha, screenId: cover.screenId, theme: cover.theme };
+    let saved = false;
+    await this.mutate(projectId, coverActor, 'design-cover-' + designDigest(stableJson(token)), token, ({ state }) => {
+      const current = state.designs.get(id) ?? missing('该稿件不存在');
+      const check = versionOf(current, version.version);
+      const result = { type: 'cover.generated', designId: id, version: version.version, screenId: cover.screenId };
+      const wanted = coverTarget(check);
+      saved = wanted?.theme === cover.theme && wanted.screen.id === cover.screenId && check.prototypeId === version.prototypeId;
+      if (!saved) return { result, changes: {} };
+      return { result, changes: {
+        assets: [{ id: cover.id, mime: 'image/png', base64: bytes.toString('base64') }],
+        design: { id, generatedCover: { version: version.version, cover } },
+      } };
+    });
+    return saved;
   }
 
   private queueReferences(projectId: string, actor: DesignActor, id: string, versionNumber: number) {
