@@ -366,10 +366,68 @@ export class DeploymentPhaseBudget {
 
 export const deploymentPhaseBudget = new DeploymentPhaseBudget();
 
+const RECOVERY_INSPECT_BATCH_SIZE = 64;
+const RECOVERY_INSPECT_MAX_BATCHES = 16;
+const RECOVERY_INSPECT_BUDGET_MS = 15_000;
+const CONTAINER_ID = /^[a-f0-9]{64}$/;
+const MISSING_CONTAINER = /^(?:error(?::| response from daemon:)\s*)?no such (?:container|object):\s*([a-f0-9]{64})$/i;
+const RECOVERY_INSPECT_FORMAT = '{"id":{{json .Id}},"status":{{json .State.Status}},"running":{{json .State.Running}},"restarting":{{json .State.Restarting}},"project":{{json (index .Config.Labels "cds.project.id")}},"branch":{{json (index .Config.Labels "cds.branch.id")}},"profile":{{json (index .Config.Labels "cds.profile.id")}}}';
+
+interface RecoveryContainerReceipt {
+  id: string;
+  status: string;
+  running: boolean;
+  restarting: boolean;
+  project: string;
+  branch: string;
+  profile: string;
+}
+
+type RecoveryContainers = Map<string, RecoveryContainerReceipt | 'missing'>;
+
+async function inspectRecoveryContainers(shell: IShellExecutor, ids: readonly string[]): Promise<RecoveryContainers> {
+  const deadline = performance.now() + RECOVERY_INSPECT_BUDGET_MS;
+  const verified: RecoveryContainers = new Map();
+  for (let offset = 0; offset < ids.length && offset < RECOVERY_INSPECT_BATCH_SIZE * RECOVERY_INSPECT_MAX_BATCHES;
+    offset += RECOVERY_INSPECT_BATCH_SIZE) {
+    const remaining = Math.floor(deadline - performance.now());
+    if (remaining <= 0) break;
+    const batch = ids.slice(offset, offset + RECOVERY_INSPECT_BATCH_SIZE);
+    const expected = new Set(batch);
+    try {
+      const result = await shell.exec(`docker inspect --type container --format '${RECOVERY_INSPECT_FORMAT}' ${batch.join(' ')}`,
+        { timeout: Math.min(5000, remaining), executionLane: 'observation' });
+      if (performance.now() >= deadline) break;
+      const errors = result.stderr.split('\n').map(line => line.trim()).filter(Boolean);
+      const missing = errors.map(line => MISSING_CONTAINER.exec(line)?.[1]);
+      // Docker can return JSON for containers it found together with one exact error per missing ID.
+      // Any other failure leaves the batch unconfirmed and the background reconciler can retry.
+      if (result.exitCode !== 0 && (result.exitCode !== 1 || !missing.length || missing.some(id => !id || !expected.has(id)))) break;
+      if (result.exitCode === 0 && errors.length) break;
+      const receipts: RecoveryContainers = new Map();
+      const conflicts = new Set<string>();
+      for (const line of result.stdout.split('\n')) {
+        try {
+          const receipt = JSON.parse(line) as RecoveryContainerReceipt | null;
+          if (!receipt || !expected.has(receipt.id)) continue;
+          if (receipts.has(receipt.id)) conflicts.add(receipt.id);
+          receipts.set(receipt.id, receipt);
+        } catch { /* Missing or malformed receipts retain their reservation. */ }
+      }
+      if (result.exitCode === 1) for (const id of missing) {
+        if (id && receipts.has(id)) conflicts.add(id);
+        else if (id) receipts.set(id, 'missing');
+      }
+      for (const [id, receipt] of receipts) if (!conflicts.has(id)) verified.set(id, receipt);
+    } catch { break; }
+  }
+  return verified;
+}
+
 export async function restoreDeploymentMemoryReservations(
   branches: readonly BranchEntry[], profiles: (branch: BranchEntry) => BuildProfile[],
   options: { shell?: IShellExecutor; budget?: DeploymentPhaseBudget } = {},
-): Promise<void> {
+): Promise<{ confirmedFinished: number; retained: number }> {
   const budget = options.budget || deploymentPhaseBudget;
   const candidates: Array<{ branch: BranchEntry; profileId: string; runtime: ServiceRuntimeRef; memoryMB: number }> = [];
   for (const branch of branches) {
@@ -384,31 +442,20 @@ export async function restoreDeploymentMemoryReservations(
       if (incomplete) candidates.push({ branch, profileId: service.profileId, runtime, memoryMB: hints.get(service.profileId) || 512 });
     }
   }
-  // A stopped immutable container cannot consume a startup reservation. Verify its
-  // identity and terminal Docker state without changing the retained runtime or container.
-  const receipts = new Map<string, { status: string; project: string; branch: string; profile: string }>();
-  const absentIds = new Set<string>();
-  const ids = [...new Set(candidates.map(item => item.runtime.containerId).filter((id): id is string => !!id && /^[a-f0-9]{64}$/.test(id)))].slice(0, 64);
-  if (options.shell && ids.length) {
-    const format = '{"id":{{json .Id}},"status":{{json .State.Status}},"project":{{json (index .Config.Labels "cds.project.id")}},"branch":{{json (index .Config.Labels "cds.branch.id")}},"profile":{{json (index .Config.Labels "cds.profile.id")}}}';
-    try {
-      const result = await options.shell.exec(`docker inspect --format '${format}' ${ids.join(' ')}`, { timeout: 5000, executionLane: 'observation' });
-      for (const line of result.stdout.trim().split('\n')) {
-        try {
-          const receipt = JSON.parse(line);
-          if (ids.includes(receipt.id)) receipts.set(receipt.id, receipt);
-        } catch { /* Missing or malformed receipts retain their reservation. */ }
-      }
-      if (result.exitCode !== 0) for (const match of result.stderr.matchAll(/No such (?:container|object):\s*([a-f0-9]{64})\b/gi)) {
-        if (ids.includes(match[1]) && !receipts.has(match[1])) absentIds.add(match[1]);
-      }
-    } catch { /* Unavailable Docker is unknown, not evidence of a stopped runtime. */ }
-  }
+  const ids = [...new Set(candidates.map(item => item.runtime.containerId).filter((id): id is string => !!id && CONTAINER_ID.test(id)))];
+  const receipts: RecoveryContainers = options.shell ? await inspectRecoveryContainers(options.shell, ids) : new Map();
+  let confirmedFinished = 0;
   for (const { branch, profileId, runtime, memoryMB } of candidates) {
     const receipt = runtime.containerId ? receipts.get(runtime.containerId) : undefined;
-    const stopped = receipt && ['exited', 'dead'].includes(receipt.status)
+    const stopped = receipt && receipt !== 'missing' && ['exited', 'dead'].includes(receipt.status)
+      && receipt.running === false && receipt.restarting === false
       && receipt.project === (branch.projectId || '_unknown') && receipt.branch === branch.id && receipt.profile === profileId;
-    if (!stopped && !(runtime.containerId && absentIds.has(runtime.containerId))) budget.reserveKnownMemory(runtime.containerName, memoryMB,
+    if (stopped || receipt === 'missing') {
+      confirmedFinished += 1;
+      continue;
+    }
+    budget.reserveKnownMemory(runtime.containerName, memoryMB,
       { projectId: branch.projectId, branchId: branch.id, profileId }, 64, true, runtime.containerId);
   }
+  return { confirmedFinished, retained: candidates.length - confirmedFinished };
 }
