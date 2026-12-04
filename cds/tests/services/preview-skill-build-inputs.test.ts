@@ -8,7 +8,7 @@ import { CDS_SKILL_KEYS } from '../../src/shared/agent-setup.js';
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 const workflow = yaml.load(fs.readFileSync(path.join(repoRoot, '.github/workflows/cds-prebuilt.yml'), 'utf8')) as {
   on: { push: { paths: string[] } };
-  jobs: Record<string, { steps: Array<{
+  jobs: Record<string, { if?: string; needs?: string | string[]; steps: Array<{
     name?: string;
     run?: string;
     if?: string;
@@ -40,18 +40,18 @@ describe('preview image bundled skill inputs', () => {
     for (const skill of CDS_SKILL_KEYS) expect(filters.cds).toContain(`.claude/skills/${skill}/**`);
   });
 
-  it('loads the preview candidate locally without publishing its commit tag', () => {
+  it('loads the preview candidate locally before any push', () => {
     const steps = workflow.jobs['build-and-push'].steps;
     const build = steps.find(step => step.with?.file === './cds/Dockerfile.preview');
     expect(build?.with).toMatchObject({ push: false, load: true });
-    expect(build?.with?.tags).toBe('ghcr.io/${{ github.repository_owner }}/${{ github.event.repository.name }}/cds-preview:sha-${{ github.sha }}');
+    expect(build?.with?.tags).toBe('ghcr.io/${{ github.repository_owner }}/${{ github.event.repository.name }}/cds-preview:candidate-${{ github.sha }}');
   });
 
-  it('publishes the same local image only after the required runtime smoke succeeds', () => {
+  it('pushes the same local image only after the required runtime smoke succeeds', () => {
     const steps = workflow.jobs['build-and-push'].steps;
     const buildIndex = steps.findIndex(step => step.with?.file === './cds/Dockerfile.preview');
     const smokeIndex = steps.findIndex(step => step.name === 'Smoke CDS preview runtime');
-    const publishIndex = steps.findIndex(step => step.name === 'Publish verified CDS preview runtime');
+    const publishIndex = steps.findIndex(step => step.name === 'Push CDS preview candidate');
     const image = steps[buildIndex].with!.tags;
     expect(smokeIndex).toBeGreaterThan(buildIndex);
     expect(publishIndex).toBeGreaterThan(smokeIndex);
@@ -61,5 +61,33 @@ describe('preview image bundled skill inputs', () => {
     expect(steps[smokeIndex]['continue-on-error']).not.toBe(true);
     expect(steps[publishIndex].if).toBe('success()');
     expect(steps[publishIndex].run).toBe(`docker push ${image}`);
+  });
+});
+
+describe('verified build reuse', () => {
+  const run = (job: string) => workflow.jobs[job].steps.map(step => step.run ?? '').join('\n');
+
+  it('fingerprints exactly the inputs that trigger a build', () => {
+    const listed = run('prepare').match(/git ls-tree HEAD -- ([\s\S]*?) \| sha256sum/)?.[1].split(/[\s\\]+/).filter(Boolean);
+    expect(listed).toEqual(workflow.on.push.paths.map(pattern => pattern.replace(/\/\*\*$/, '')));
+  });
+
+  it('puts the deployable commit tag on an image only after every check passed or the same inputs were verified', () => {
+    const { publish, ...others } = workflow.jobs;
+    expect(JSON.stringify(others)).not.toMatch(/:sha-/);
+    expect(publish.needs).toEqual(['prepare', 'tests', 'web-verification', 'build-and-push']);
+    for (const job of ['tests', 'web-verification', 'build-and-push']) {
+      expect(publish.if).toContain(`needs.${job}.result == 'success'`);
+      expect(workflow.jobs[job].if).toBe("needs.prepare.outputs.reuse != 'true'");
+    }
+    expect(publish.steps.some(step => step['continue-on-error'])).toBe(false);
+  });
+
+  it('marks inputs as verified only from a full run, after the commit tags exist', () => {
+    const full = workflow.jobs.publish.steps.find(step => step.name === 'Publish the candidate that passed every check')!;
+    expect(full.if).toBe("needs.prepare.outputs.reuse != 'true'");
+    expect(full.run!.indexOf(':verified-$INPUTS" "')).toBeGreaterThan(full.run!.indexOf(':sha-$GITHUB_SHA"'));
+    const restamp = workflow.jobs.publish.steps.find(step => step.name === 'Restamp the verified build for this commit')!;
+    expect(restamp.run).not.toMatch(/(?:-t|push) "[^"]*:verified-/);
   });
 });
