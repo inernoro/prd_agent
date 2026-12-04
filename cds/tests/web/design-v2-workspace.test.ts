@@ -1476,6 +1476,16 @@ describe('设计的导航与状态', () => {
     expect(folder).not.toContain('<iframe');
   });
 
+  it.each(['light', 'dark'] as const)('设计库缩略图跟随 CDS 的%s，缺这一套时才用另一套', theme => {
+    const shot = (id: string, color: 'light' | 'dark') => ({ id, sha256: '6'.repeat(64), screenId: currentScreen.id, theme: color });
+    const both = { ...second, screens: [currentScreen], renders: undefined, cover: shot('fixture-cover-light', 'light'), coverDark: shot('fixture-cover-dark', 'dark') };
+    const tile = (version: DesignVersion) => design('&mode=cards', { ...workspace, designs: [{ ...bound, versions: [version] }] }, theme);
+    const other = theme === 'light' ? 'dark' : 'light';
+    expect(tile(both)).toContain(`/artifacts/fixture-cover-${theme}`);
+    expect(tile(both)).not.toContain(`/artifacts/fixture-cover-${other}`);
+    expect(tile({ ...both, coverDark: undefined })).toContain('/artifacts/fixture-cover-light');
+  });
+
   it('展示 V2 与登记基线 V1 的关系，当前稿只读时仍可回看基线', () => {
     const url = `&design=${historyDraft.id}&version=2`;
     const html = design(url, historyWorkspace);
@@ -1488,8 +1498,8 @@ describe('设计的导航与状态', () => {
   });
 });
 
-function render(Page: ComponentType, url: string, input = workspace): string {
-  vi.stubGlobal('document', { documentElement: { dataset: { theme: 'light' } } });
+function render(Page: ComponentType, url: string, input = workspace, theme = 'light'): string {
+  vi.stubGlobal('document', { documentElement: { dataset: { theme } } });
   vi.mocked(usePlanningRead).mockImplementation(endpoint => {
     if (endpoint === '/api/projects' || endpoint === '/api/projects?view=workspace-picker') {
       return { loading: false, data: { projects: [{ id: projectId, name: '虚拟工程项目' }] } };
@@ -1512,8 +1522,8 @@ function render(Page: ComponentType, url: string, input = workspace): string {
   }
 }
 
-function design(query = '', input = workspace): string {
-  return render(DesignWorkspacePage, `/design?project=${projectId}${query}`, input);
+function design(query = '', input = workspace, theme = 'light'): string {
+  return render(DesignWorkspacePage, `/design?project=${projectId}${query}`, input, theme);
 }
 
 function text(html: string): string {

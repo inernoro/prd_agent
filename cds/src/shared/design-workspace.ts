@@ -168,6 +168,8 @@ export type DesignVersion = {
   group?: string; scope?: DesignScope; tags: string[]; decisionIds: string[]; resolves: Record<string, string>;
   renders?: Record<string, Partial<Record<DesignTheme, { id: string; sha256: string }>>>;
   cover?: DesignCover;
+  /** 同一屏的深色封面；只有这一屏声明了深浅两套时才有。 */
+  coverDark?: DesignCover;
   handoffPlan?: DesignHandoffPlan;
   handoff?: DesignHandoffState;
   demo?: DesignDemoStep[];
