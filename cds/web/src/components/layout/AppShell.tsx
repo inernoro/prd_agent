@@ -301,7 +301,6 @@ function OwnerPageLoadingTopBar({ route, search, canManageSettings }: { route: s
   return <TopBar
     left={release ? <span className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1">
       <Crumb items={[{ label: 'CDS', href: '/project-list' }, { label: '发布中心' }]} />
-      <span className="cds-ident text-[0.7188rem] text-muted-foreground">release center · 环境生命周期</span>
       <span className="cds-loading-skeleton-panel h-7 w-[12.75rem] max-w-full rounded-full" aria-hidden="true" />
     </span> : <Crumb items={[{ label: 'CDS', href: '/project-list' }, { label }]} />}
     center={monitor ? <MonitorViewNav /> : undefined}
