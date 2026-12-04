@@ -269,7 +269,7 @@ describe('重启后的部署内存预留', () => {
       hostPort: 10001, status: 'error',
     } } } as unknown as BranchEntry;
     const shell = new MockShellExecutor();
-    shell.addResponsePattern(/docker inspect/, () => ({ stdout: JSON.stringify({ id, status, project: 'project', branch: 'branch', profile: 'web', ...receipt }), stderr: '', exitCode: 0 }));
+    shell.addResponsePattern(/docker inspect/, () => ({ stdout: JSON.stringify({ id, status, running: status === 'running', restarting: status === 'restarting', project: 'project', branch: 'branch', profile: 'web', ...receipt }), stderr: '', exitCode: 0 }));
     const budget = new DeploymentPhaseBudget(() => 2000);
     return { branch, shell, budget };
   }
@@ -291,10 +291,60 @@ describe('重启后的部署内存预留', () => {
     expect(f.budget.memorySnapshot()).toHaveLength(1);
   });
 
-  it.each([{ id: 'b'.repeat(64) }, { project: 'other' }, { branch: 'other' }, { profile: 'other' }])('停止证据身份不一致时保持预留 %j', async receipt => {
+  it.each([{ id: 'b'.repeat(64) }, { project: 'other' }, { branch: 'other' }, { profile: 'other' }, { running: true }, { restarting: true }])('停止证据身份或状态不一致时保持预留 %j', async receipt => {
     const f = fixture('exited', receipt);
     await restoreDeploymentMemoryReservations([f.branch], () => [], { shell: f.shell, budget: f.budget });
     expect(f.budget.memorySnapshot()).toHaveLength(1);
+  });
+
+  it('一次恢复可分批核完数百个历史容器，保留状态不明和仍在运行的预约', async () => {
+    const f = fixture('exited');
+    f.branch.services = {};
+    const kindById = new Map<string, number>();
+    for (let i = 0; i < 562; i++) {
+      const profile = `web-${i}`;
+      const containerId = (i + 1).toString(16).padStart(64, '0');
+      kindById.set(containerId, i);
+      f.branch.services[profile] = { profileId: profile, containerName: profile, containerId, creationIssued: true,
+        hostPort: 10000 + i, status: 'error' } as BranchEntry['services'][string];
+    }
+    f.shell.addResponsePatternFirst(/docker inspect/, match => {
+      const ids = match.input!.match(/\b[a-f0-9]{64}\b/g)!;
+      expect(ids.length).toBeLessThanOrEqual(64);
+      const stdout: string[] = [], stderr: string[] = [];
+      for (const id of ids) {
+        const i = kindById.get(id)!;
+        if (i % 3 === 0) stderr.push(`Error response from daemon: No such container: ${id}`);
+        else stdout.push(JSON.stringify({ id, status: i < 560 ? 'exited' : 'running', running: i >= 560,
+          restarting: false, project: i === 1 ? 'foreign' : 'project', branch: 'branch', profile: `web-${i}` }));
+      }
+      return { stdout: stdout.join('\n'), stderr: stderr.join('\n'), exitCode: stderr.length ? 1 : 0 };
+    });
+    const result = await restoreDeploymentMemoryReservations([f.branch], () => [], { shell: f.shell, budget: f.budget });
+    expect(f.shell.commands).toHaveLength(9);
+    expect(result).toEqual({ confirmedFinished: 560, retained: 2 });
+    expect(f.budget.memorySnapshot().map(item => item.key)).toEqual(['web-1', 'web-560']);
+  });
+
+  it.each(['daemon error', 'conflicting receipt', 'prefixed error'])('缺席证据不明确时保留预约 (%s)', async kind => {
+    const f = fixture('exited');
+    const absent = `Error: No such object: ${id}`;
+    f.shell.addResponsePatternFirst(/docker inspect/, () => ({
+      stdout: kind === 'conflicting receipt' ? JSON.stringify({ id, status: 'running', running: true }) : '',
+      stderr: kind === 'daemon error' ? `${absent}\ndaemon unavailable` : kind === 'prefixed error' ? `Warning: ${absent}` : absent,
+      exitCode: 1,
+    }));
+    await restoreDeploymentMemoryReservations([f.branch], () => [], { shell: f.shell, budget: f.budget });
+    expect(f.budget.memorySnapshot()).toHaveLength(1);
+  });
+
+  it('超过启动读取的总时限时保留预约', async () => {
+    const f = fixture('exited');
+    const clock = vi.spyOn(performance, 'now').mockReturnValueOnce(0).mockReturnValueOnce(0).mockReturnValue(15_001);
+    try {
+      const result = await restoreDeploymentMemoryReservations([f.branch], () => [], { shell: f.shell, budget: f.budget });
+      expect(result).toEqual({ confirmedFinished: 0, retained: 1 });
+    } finally { clock.mockRestore(); }
   });
 
   it('无法读取 Docker 时保持未知运行的预留，不执行清理', async () => {

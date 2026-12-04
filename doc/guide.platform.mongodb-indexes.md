@@ -38,11 +38,6 @@ DBA 必须按脚本说明设置 `PRD_GATEWAY_DB=1` 后执行清单。API 和 LLM
 `idx_hosted_site_deletion_due`。两者都服务于按分钟轮询的清理任务——没有它们，每一轮空扫都是
 整表扫描加排序。同样只通过 DBA 清单创建。执行与验证步骤见 3.1 节。
 
-本轮设计产物生命周期新增一项人工维护索引：`md_to_ppt_runs` 的
-`idx_md_to_ppt_runs_contract_recovery`。它服务于 HTML PPT 专用 Run 与公共设计产物账本的周期恢复，
-先按合同版本和同步状态筛选，再按更新时间从最旧记录开始收敛。该索引仍只通过上述 DBA 清单创建，
-应用启动和恢复 Worker 都不会自动建索引。
-
 网页生成「我的风格」新增一项人工维护索引：`personal_design_styles` 的
 `idx_personal_design_styles_owner_updated`。风格画廊按归属人列出自己的风格、新建前按归属人计数，
 两条读法都以 `OwnerUserId` 为前导；集合很小（每人最多 20 套），缺索引只会让打开风格画廊变慢，

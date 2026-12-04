@@ -19,7 +19,7 @@ public sealed class RunTaskProvenanceTests
     {
         typeof(RunMeta), typeof(ImageGenRun), typeof(TranscriptRun), typeof(DocumentStoreAgentRun),
         typeof(ShortVideoMaterialRun), typeof(DesignArtifactRun), typeof(WorkflowExecution),
-        typeof(VideoGenRun), typeof(VideoGenScene), typeof(VideoToDocRun), typeof(MdToPptRun),
+        typeof(VideoGenRun), typeof(VideoGenScene), typeof(VideoToDocRun),
         typeof(RequirementAssessmentRun), typeof(ToolboxRun), typeof(DocumentRecordingUploadSession),
         typeof(ChatAgentMessage), typeof(InfraAgentMessage),
     }.Select(type => new object[] { type });

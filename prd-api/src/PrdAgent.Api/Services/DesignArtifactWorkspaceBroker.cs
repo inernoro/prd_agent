@@ -305,8 +305,6 @@ public sealed class DesignArtifactWorkspaceBroker : IDesignArtifactWorkspaceBrok
         DesignArtifactRun run, string? currentHtml, CancellationToken ct)
     {
         if (run.Operation != DesignArtifactOperations.Edit) return null;
-        if (run.ArtifactType == DesignArtifactTypes.HtmlPpt)
-            return await ReadCurrentPresentationFilesAsync(run, currentHtml, ct);
         if (_sites == null || string.IsNullOrWhiteSpace(run.TargetSiteId))
             throw new InvalidOperationException("当前站点工作区读取服务不可用，请联系管理员后重试");
 
@@ -362,61 +360,6 @@ public sealed class DesignArtifactWorkspaceBroker : IDesignArtifactWorkspaceBrok
             throw CurrentVersionChanged();
         return files;
     }
-
-    private async Task<IReadOnlyList<DesignWorkspaceFile>> ReadCurrentPresentationFilesAsync(
-        DesignArtifactRun run,
-        string? currentHtml,
-        CancellationToken ct)
-    {
-        var parentRunId = run.PresentationInput?.ParentRunId?.Trim();
-        if (string.IsNullOrWhiteSpace(parentRunId))
-            throw new InvalidOperationException("演示稿修改任务缺少冻结的来源版本，请从已完成版本重新发起");
-        var parent = await _db.DesignArtifactRuns.Find(item => item.DeploymentSlug == DeploymentScope.Current
-                && item.Id == parentRunId
-                && item.UserId == run.UserId
-                && item.ArtifactType == DesignArtifactTypes.HtmlPpt
-                && item.Status == RunStatuses.Done)
-            .FirstOrDefaultAsync(ct);
-        if (parent == null || string.IsNullOrWhiteSpace(parent.WorkspaceResultAssetKey))
-            throw new InvalidOperationException("演示稿来源版本已不可用，请恢复历史版本后重试");
-        var package = await ReadResultAsync(parent.Id, ct);
-        var expected = DesignArtifactWorkspaceContract.NormalizeCurrentHtmlForRemoteEditing(package.IndexHtml);
-        if (string.IsNullOrWhiteSpace(currentHtml)
-            || !string.Equals(
-                expected,
-                DesignArtifactWorkspaceContract.NormalizeCurrentHtmlForRemoteEditing(currentHtml),
-                StringComparison.Ordinal)
-            || (!string.IsNullOrWhiteSpace(run.PresentationInput?.ParentPackageHash)
-                && !FixedEquals(run.PresentationInput.ParentPackageHash, parent.WorkspaceResultSha256)))
-            throw CurrentVersionChanged();
-        return MaterializeCurrentPresentationFiles(package);
-    }
-
-    internal static IReadOnlyList<DesignWorkspaceFile> MaterializeCurrentPresentationFiles(
-        ParsedDesignWorkspaceResult package)
-    {
-        var normalizedIndexBytes = Encoding.UTF8.GetBytes(package.IndexHtml);
-        return package.Files
-            .Where(file => !string.Equals(file.Path, DesignArtifactPublicRevision.InternalManifestPath, StringComparison.Ordinal)
-                           && !IsPresentationRuntimeEvidencePath(file.Path))
-            .Select(file => string.Equals(file.Path, "index.html", StringComparison.Ordinal)
-                ? new DesignWorkspaceFile(
-                    "current/index.html",
-                    Convert.ToBase64String(normalizedIndexBytes),
-                    Sha256Hex(normalizedIndexBytes),
-                    normalizedIndexBytes.LongLength,
-                    file.MediaType)
-                : file with { Path = "current/" + file.Path })
-            .ToList();
-    }
-
-    internal static bool IsPresentationRuntimeEvidencePath(string path) =>
-        path.Equals("assets/accessibility-static-report.json", StringComparison.OrdinalIgnoreCase)
-        || path.Equals("assets/design-tokens.json", StringComparison.OrdinalIgnoreCase)
-        || path.Equals("assets/page-outline.json", StringComparison.OrdinalIgnoreCase)
-        || path.Equals("assets/provenance.json", StringComparison.OrdinalIgnoreCase)
-        || path.Equals("assets/visual-quality-report.json", StringComparison.OrdinalIgnoreCase)
-        || path.StartsWith("assets/quality/", StringComparison.OrdinalIgnoreCase);
 
     private async Task<HostedSiteEditableEntry> ReadAuthorizedCurrentEntryAsync(DesignArtifactRun run, CancellationToken ct)
     {

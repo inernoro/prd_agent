@@ -426,16 +426,6 @@ builder.Services.AddScoped<PrdAgent.Api.Services.IDesignArtifactCancellationCoor
     PrdAgent.Api.Services.DesignArtifactCancellationCoordinator>();
 builder.Services.AddScoped<PrdAgent.Api.Services.IWebPageDesignArtifactLifecycleAdapter,
     PrdAgent.Api.Services.WebPageDesignArtifactLifecycleAdapter>();
-builder.Services.AddScoped<PrdAgent.Api.Services.MdToPpt.IHtmlPptDesignArtifactAdapter,
-    PrdAgent.Api.Services.MdToPpt.HtmlPptDesignArtifactAdapter>();
-builder.Services.AddScoped<PrdAgent.Api.Services.MdToPpt.IHtmlPptContinuationService,
-    PrdAgent.Api.Services.MdToPpt.HtmlPptContinuationService>();
-builder.Services.AddScoped<PrdAgent.Api.Services.MdToPpt.IHtmlPptOpenDesignRunService,
-    PrdAgent.Api.Services.MdToPpt.HtmlPptOpenDesignRunService>();
-builder.Services.AddHostedService<PrdAgent.Api.Services.MdToPpt.HtmlPptDesignArtifactRecoveryWorker>();
-builder.Services.AddScoped<PrdAgent.Api.Services.MdToPpt.IHtmlPptPublishCoordinator,
-    PrdAgent.Api.Services.MdToPpt.HtmlPptPublishCoordinator>();
-builder.Services.AddHostedService<PrdAgent.Api.Services.MdToPpt.HtmlPptPublishRecoveryWorker>();
 builder.Services.AddHttpClient("DesignArtifactRuntimeProxy", client =>
 {
     client.Timeout = Timeout.InfiniteTimeSpan;

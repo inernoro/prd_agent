@@ -60,7 +60,6 @@ public static class ModelReferenceFieldClassifications
         ["PrdAgent.Core.Models.LlmRequestLog.OfferingId"] = "snapshot:never-rewrite",
         ["PrdAgent.Core.Models.LlmRequestLog.PlatformId"] = "snapshot:never-rewrite",
         ["PrdAgent.Core.Models.MarketingConsultReport.Model"] = "snapshot:never-rewrite",
-        ["PrdAgent.Core.Models.MdToPptRun.Model"] = "snapshot:never-rewrite",
         ["PrdAgent.Core.Models.ModelGroupItem.ModelId"] = "handler:map.legacy-pools",
         ["PrdAgent.Core.Models.ModelGroupItem.PlatformId"] = "handler:map.legacy-pools",
         ["PrdAgent.Core.Models.ModelLabRunItem.LogicalModelId"] = "snapshot:never-rewrite",
