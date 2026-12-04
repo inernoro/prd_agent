@@ -39,7 +39,7 @@ describe('发布追溯 · 真实数据口径', () => {
   it('文件重叠和历史包含不冒充冲突验证与批准', () => {
     expect(html).toContain('shared.ts');
     expect(html).toContain('双方重叠');
-    expect(html).toContain('尚未经过预合并核验');
+    expect(html).toContain('合并冲突未核验');
     expect(html).toContain('未记录独立批准证据');
     expect(html).toContain('主干已包含该版本历史');
   });
