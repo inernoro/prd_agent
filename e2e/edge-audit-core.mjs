@@ -232,6 +232,8 @@ export const EDGE_FN = (opts) => {
     list.add(root);
     for (const el of root.querySelectorAll('*')) list.add(el);
     if (opts.only) for (const el of root.parentElement?.children ?? []) list.add(el);
+    /* 点进输入框，亮起来的常常是外面那个框 */
+    if (opts.focused) for (let up = root.parentElement; up && up !== document.body; up = up.parentElement) if (ring(css(up)) > 0) list.add(up);
   }
   for (const el of list) {
     if (el.namespaceURI.includes('svg') && el.tagName.toLowerCase() !== 'svg' || !visible(el)) continue;

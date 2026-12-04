@@ -7,6 +7,7 @@ import { useIsMobile } from '@/hooks/useBreakpoint';
 import type { EmergenceNote, EmergenceNoteKind, EmergenceWork, InheritedNote } from '@/services/contracts/emergence';
 import { foundOf, kidsOf, NOTE_LABEL, ORIGIN, parentsOf, triedOf, WORK_LABEL, type Direction } from './model';
 import { Evidence, Field, Score, StatusChip, useOpenWork, WorkThumb } from './pieces';
+import { Slide } from './Slide';
 import { Outlets } from './NodeBar';
 import { ProbeList } from './Probes';
 import { DirectionFace } from './Stars';
@@ -51,7 +52,7 @@ function NoteComposer({ direction }: { direction: Direction }) {
   const grow = useWorkbench((s) => s.grow), keepNote = useWorkbench((s) => s.keepNote), waiting = useWorkbench((s) => s.busy);
   const [kind, setKind] = useState<EmergenceNoteKind>('must');
   const [text, setText] = useState('');
-  const ui = NOTE_UI[kind], have = [...direction.notes, ...direction.inherited].map((n) => n.text);
+  const ui = NOTE_UI[kind], have = [...direction.notes, ...direction.inherited].map((n) => n.text), tips = ui.tips.filter((t) => !have.includes(t));
   const kids = kidsOf(session, direction.id).length, busy = waiting || Boolean(growingRun(session));
   const say = (value: string) => {
     const prompt = value.trim();
@@ -62,7 +63,7 @@ function NoteComposer({ direction }: { direction: Direction }) {
   const label = busy ? '正在长' : text.trim() || kids ? '往下长' : '继续探索';
   return <div className="emw-say" data-testid="composer">
     {/* 点进输入框才给提示，平时不占地方 */}
-    <p className="emw-tips">{ui.tips.filter((t) => !have.includes(t)).map((t) => <button type="button" key={t} data-testid="note-tip" disabled={busy} onClick={() => say(t)}>{t}</button>)}</p>
+    {tips.length > 0 && <div className="emw-tips"><Slide>{tips.map((t) => <button type="button" key={t} data-testid="note-tip" disabled={busy} onClick={() => say(t)}>{t}</button>)}</Slide></div>}
     <div className="emw-say-box">
       <label><span className="sr-only">{ui.hint}</span><input data-testid="note-text" value={text} maxLength={200} placeholder={ui.hint} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) say(text); }} /></label>
       <div><span role="radiogroup" aria-label="这句话是">{NOTE_KINDS.map((k) => { const Icon = NOTE_UI[k].icon; return <button type="button" role="radio" key={k} data-testid={`note-${k}`} aria-checked={k === kind} onClick={() => setKind(k)}><Icon size={14} aria-hidden />{NOTE_LABEL[k]}</button>; })}</span>

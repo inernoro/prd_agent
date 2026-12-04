@@ -8,7 +8,7 @@ import stillDesk from '@/assets/emergence/river.webp';
 import stillPhone from '@/assets/emergence/river-phone.webp';
 import { useWorkbench } from '../store';
 import type { RiverLine } from './lines';
-import { allowMotion, hasWebGL, startsStill } from './motion';
+import { allowMotion, hasWebGL, useStill } from './motion';
 import type { Scene } from './scene';
 import type { LandStrip, Layout, Rect } from './types';
 
@@ -67,7 +67,7 @@ export function Hero({ phone, lines, fed, held, flying, flight, onLive, onLanded
   onLive: (live: boolean) => void; onLanded: () => void;
 }) {
   const root = useRef<HTMLDivElement>(null), layout = useRef<Layout>(), scene = useRef<Scene>();
-  const [still, setStill] = useState(startsStill);
+  const still = useStill();
   const [ready, setReady] = useState(false);
   const now = useRef({ lines, fed, held, flying, onLive, onLanded });
   now.current = { lines, fed, held, flying, onLive, onLanded };
@@ -156,6 +156,6 @@ export function Hero({ phone, lines, fed, held, flying, flight, onLive, onLanded
     <div ref={root} className="emw-hero-fx" data-testid="hero-fx" data-ready={ready || undefined} data-still={still || undefined} aria-hidden="true">
       <img src={phone ? stillPhone : stillDesk} alt="" style={{ '--span': SPAN } as CSSProperties} />
     </div>
-    {still && ready && !flying && <button type="button" className="emw-motion" data-testid="play-motion" onClick={() => { allowMotion(); setReady(false); setStill(false); }}><Play size={13} fill="currentColor" aria-hidden />播放动效</button>}
+    {still && ready && !flying && <button type="button" className="emw-motion" data-testid="play-motion" onClick={() => { setReady(false); allowMotion(); }}><Play size={13} fill="currentColor" aria-hidden />播放动效</button>}
   </>;
 }

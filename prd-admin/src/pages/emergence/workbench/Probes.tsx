@@ -9,6 +9,7 @@ import { glyphOf, letterOf } from './lens';
 import { LensDialog } from './LensRail';
 import { probesOf } from './model';
 import { RunClock } from './pieces';
+import { Slide } from './Slide';
 import { probingRun, runningOf, useSession, useWorkbench } from './store';
 
 const SETTLED: Record<Exclude<EmergenceProbeState, 'open' | 'dropped'>, string> = { firm: '已加固', grown: '已长成方向', clear: '没问出问题' };
@@ -25,13 +26,13 @@ function MobilePick({ target, asked }: { target: string; asked: EmergenceProbe[]
   if (!lenses && lensError) return <ReadAgain text={lensError} onRetry={() => void loadLenses()} />;
   if (!lenses) return <div className="emw-thinking"><MapSpinner size={14} />正在读取论点</div>;
   const left = lenses.filter((l) => l.deck === deck && !asked.some((p) => p.lens.id === l.id));
-  return <div className="emw-lens-row" aria-label="用论点追问">
+  return <Slide className="emw-lens-row" aria-label="用论点追问">
     <label><span className="sr-only">哪一副牌</span><select data-testid="deck-select" value={deck} onChange={(e) => setDeck(e.target.value)}>{[...new Set(lenses.map((l) => l.deck))].map((g) => <option key={g}>{g}</option>)}</select></label>
     {left.length > 1 && <button type="button" data-testid="lens" data-whole disabled={busy} onClick={() => void probe(target, { deck })}>整副问一遍</button>}
     {left.slice(0, 20).map((l) => <button type="button" key={l.id} data-testid="lens" data-lens={l.title} disabled={busy} onClick={() => void probe(target, { lensId: l.id })}><LensArt glyph={glyphOf(l)} letter={letterOf(l)} severe={l.severe} />{l.title}</button>)}
     <button type="button" data-testid="lens-add" onClick={() => setAdding(true)}><Plus size={16} aria-hidden />放进来</button>
     {adding && <LensDialog onClose={() => setAdding(false)} />}
-  </div>;
+  </Slide>;
 }
 
 /** 论点问出来的：会出什么问题、怎么看出来、怎么加固。加固以后，办法变成一直带着的要求 */

@@ -1,17 +1,18 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type FocusEvent as ReactFocusEvent } from 'react';
-import { getBezierPath, Handle, MiniMap, Position, ReactFlow, ReactFlowProvider, useReactFlow, useStore, useStoreApi, type Edge, type EdgeProps, type Node, type NodeChange, type NodeProps } from '@xyflow/react';
+import { getBezierPath, Handle, MiniMap, Position, ReactFlow, ReactFlowProvider, useReactFlow, useStore, useStoreApi, type Edge, type EdgeProps, type Node, type NodeChange, type NodeProps, type Viewport } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import { ArrowUpRight, Check, Compass, Maximize, MessagesSquare, Minus, PencilLine, Plus, TriangleAlert } from 'lucide-react';
 import { MapSpinner } from '@/components/ui/VideoLoader';
 import type { EmergenceRef, EmergenceRun, EmergenceWork } from '@/services/contracts/emergence';
 import { cracksOf, foundOf, goalRefs, growingAt, isMain, kidsOf, openPairs, ORIGIN, parentsOf, toneVar, triedOf, WORK_LABEL, type Direction, type Session } from './model';
+import { isStill } from './hero/motion';
 import { ArmedHint } from './LensRail';
 import { growingRun, probingRun, useSession, useWorkbench } from './store';
 import { Score, StatusChip, useOpenWork, WorkThumb } from './pieces';
 import { NodeBar } from './NodeBar';
 import { Cracks, DreamFace, SplitFace } from './FlatArt';
 import { DirectionFace, Planet, planetOf, Sun } from './Stars';
-import { DREAM_PORT, LANE, layoutTree, needsCompact, openingView, shelfOf, wholeView, type Box } from './treeLayout';
+import { DREAM_PORT, LANE, layoutTree, needsCompact, openingView, reveal, shelfOf, wholeView, type Box } from './treeLayout';
 
 /**
  * 整棵树都在这里：原点、方向、往下拆的、组合、设想，还有每个方向做成的作品。
@@ -167,7 +168,7 @@ function useGlide(target: Map<string, Box>) {
   const last = useRef(target);
   useEffect(() => {
     const from = last.current, start = performance.now();
-    const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches || ![...target].some(([id, b]) => { const a = from.get(id); return a && Math.abs(a.x - b.x) + Math.abs(a.y - b.y) > 1; });
+    const still = isStill() || ![...target].some(([id, b]) => { const a = from.get(id); return a && Math.abs(a.x - b.x) + Math.abs(a.y - b.y) > 1; });
     let frame = 0;
     const step = () => {
       const t = still ? 1 : Math.min(1, (performance.now() - start) / 380), k = 1 - (1 - t) ** 3;
@@ -260,15 +261,28 @@ function MapInner({ session, narrow }: { session: Session; narrow: boolean }) {
   /* 关掉右侧以后，镜头还留在刚才看的那一条附近 */
   const seen = useRef(selected); if (selected) seen.current = selected;
   const focus = growing && session.directions.some(d => d.id === growing.nodeId) ? growing.nodeId : ghost?.id ?? selected ?? seen.current;
-  const latest = useRef({ target, sizes, focus, dense, compact });
-  latest.current = { target, sizes, focus, dense, compact };
+  const latest = useRef({ target, sizes, focus, dense, compact, picked: selected });
+  latest.current = { target, sizes, focus, dense, compact, picked: selected };
+  const held = useRef(moved); held.current = moved;
+  /* 这张卡整个露出来的镜头。外圈最宽的是论点拖在上面的时候，按那时候留 */
+  const shown = useCallback((view: Viewport, id?: string): Viewport => {
+    const { width, height, nodeLookup } = store.getState(), now = latest.current, node = id ? nodeLookup.get(id) : undefined, box = id ? now.target.get(id) : undefined;
+    if (!id || !box || !width) return view;
+    const at = held.current.get(id) ?? box, ring = 10, kid = node?.type !== 'emergence' || (node.data as DirectionData).depth > 0;
+    const card = id === 'origin' ? { l: at.x + box.w / 2 - 62, t: at.y, r: at.x + box.w / 2 + 62, b: at.y + 138 }
+      : { l: at.x - ring, t: at.y - ring - (kid ? 0 : 34), r: at.x + box.w + ring, b: at.y + (now.sizes.get(id)?.height ?? 90) + ring };
+    const map = document.querySelector('[data-testid=direction-map]')!.getBoundingClientRect();
+    const over = [...document.querySelectorAll('.emw-tree, .emw-mini, .emw-zoom')].map(el => el.getBoundingClientRect()).filter(r => r.width > 0).map(r => ({ l: r.left - map.left, t: r.top - map.top, r: r.right - map.left, b: r.bottom - map.top }));
+    return reveal(view, card, { width, height, below: now.dense ? 92 : 14, over });
+  }, [store]);
+  const show = useCallback((id: string) => { const view = flow.getViewport(), next = shown(view, id); if (next !== view) void flow.setViewport(next, { duration: isStill() ? 0 : 260 }); }, [flow, shown]);
   /* 按最终位置取景，不按滑到一半的位置。点「整理」就是要看整棵 */
   const frame = useCallback((all = false) => {
     const { width, height } = store.getState(), now = latest.current;
     if (!width || !now.target.size) return;
     const room = { width, height, card: cardSize(), dense: now.dense }, size = (id: string) => now.sizes.get(id)?.height;
-    void flow.setViewport(all ? wholeView(now.target, size, room) : openingView(now.target, size, room, now.compact, now.focus), { duration: 420 });
-  }, [flow, store]);
+    void flow.setViewport(all ? wholeView(now.target, size, room) : shown(openingView(now.target, size, room, now.compact, now.focus), now.picked), { duration: isStill() ? 0 : 420 });
+  }, [flow, store, shown]);
   useEffect(() => {
     const timer = window.setTimeout(() => frame(), 120);
     return () => window.clearTimeout(timer);
@@ -278,17 +292,18 @@ function MapInner({ session, narrow }: { session: Session; narrow: boolean }) {
     if (type !== 'emergence' && type !== 'origin') return;
     if (armed) void probe(id, armed); else if (type === 'emergence') patch({ selected: id });
   };
-  /* 键盘走到没露全的卡上，把画布挪过去，连外圈和探出来的行星一起露出来。浏览器自己滚的那一下会被画布弹回去 */
+  /* 换一条看，或者窗口变了：不重新取景，只挪够它露全的那一点。右侧刚打开的那一下由上面重新取景，它也会露全 */
+  const was = useRef(narrow);
+  useEffect(() => {
+    const same = was.current === narrow; was.current = narrow;
+    if (!same || !selected) return;
+    const timer = window.setTimeout(() => show(selected), 60);
+    return () => window.clearTimeout(timer);
+  }, [selected, narrow, width, height, show]);
+  /* 键盘走到没露全的卡上也一样。浏览器自己滚的那一下会被画布弹回去 */
   const seek = (event: ReactFocusEvent<HTMLElement>) => {
-    const el = event.target as HTMLElement, pane = event.currentTarget, card = el.closest('.react-flow__node');
-    if (!card || !el.matches(':focus-visible')) return;
-    requestAnimationFrame(() => {
-      pane.scrollTo(0, 0);
-      const view = pane.getBoundingClientRect(), whole = card.getBoundingClientRect(), at = whole.width + 28 <= view.width && whole.height + 58 <= view.height ? whole : el.getBoundingClientRect();
-      const by = (start: number, end: number, from: number, to: number) => start < from ? from - start : end > to ? to - end : 0;
-      const dx = by(at.left, at.right, view.left + 14, view.right - 14), dy = by(at.top, at.bottom, view.top + 44, view.bottom - 14), now = flow.getViewport();
-      if (dx || dy) void flow.setViewport({ ...now, x: now.x + dx, y: now.y + dy }, { duration: 200 });
-    });
+    const el = event.target as HTMLElement, pane = event.currentTarget, id = el.closest<HTMLElement>('.react-flow__node')?.dataset.id;
+    if (id && el.matches(':focus-visible')) requestAnimationFrame(() => { pane.scrollTo(0, 0); show(id); });
   };
   const tidy = () => { setMoved(new Map()); frame(true); };
 
@@ -308,8 +323,8 @@ function MapInner({ session, narrow }: { session: Session; narrow: boolean }) {
       {picked && session.canEdit && !armed && !probingRun(session) && <NodeBar direction={picked} />}
       <ArmedHint />
       <div className="emw-zoom" role="group" aria-label="画布">
-        <button type="button" aria-label="缩小" onClick={() => void flow.zoomOut({ duration: 200 })}><Minus size={15} /></button>
-        <button type="button" aria-label="放大" onClick={() => void flow.zoomIn({ duration: 200 })}><Plus size={15} /></button>
+        <button type="button" aria-label="缩小" onClick={() => void flow.zoomOut({ duration: isStill() ? 0 : 200 })}><Minus size={15} /></button>
+        <button type="button" aria-label="放大" onClick={() => void flow.zoomIn({ duration: isStill() ? 0 : 200 })}><Plus size={15} /></button>
         <button type="button" data-testid="tidy" onClick={tidy}><Maximize size={14} aria-hidden />整理</button>
       </div>
     </>

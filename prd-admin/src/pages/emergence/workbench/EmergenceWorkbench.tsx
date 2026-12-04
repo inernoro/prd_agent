@@ -27,6 +27,8 @@ import { Core, DirectionFace, Orbits, Planet, planetOf } from './Stars';
 import { growingRun, probingRun, runningOf, useSession, useWorkbench } from './store';
 import { useKeyboardInset } from './useKeyboardInset';
 import { Hero, type Flight } from './hero/Hero';
+import { useStill } from './hero/motion';
+import { Slide } from './Slide';
 import { useRiverLines } from './hero/useRiverLines';
 import './workbench.css';
 
@@ -48,7 +50,7 @@ function Composer({ studio }: { studio: boolean }) {
 
   return (
     <div className="emw-compose" data-studio={studio || undefined} data-tour-id="emergence-seed-input">
-      <div className="emw-scope" data-testid="scope" data-count={session.materials.length}>
+      <Slide className="emw-scope" data-testid="scope" data-count={session.materials.length}>
         <span>本次范围</span>
         <button type="button" className="emw-chip" data-testid="scope-system" aria-pressed={session.system} disabled={busy || (session.system && !own.length)}
           style={session.system ? toneOf(session.materials.length ? toneVar(session, 'system') : 'var(--emw-m0)') : undefined} onClick={() => void setSystem(!session.system)}>
@@ -58,13 +60,13 @@ function Composer({ studio }: { studio: boolean }) {
             <button type="button" onClick={() => patch({ reading: { materialId: m.id, paragraph: 1, materialTitle: m.title, quote: '', hash: '' } })}>{m.title}</button>
             <button type="button" aria-label={`移除 ${m.title}`} disabled={busy || m.kind === 'seed'} onClick={() => void removeMaterial(m.id)}><X size={12} /></button></span>))}
         {session.materials.length > 0 && <em>{paragraphCount(session)} 段</em>}
-      </div>
+      </Slide>
       {partial.length > 0 && <p className="emw-partial" data-testid="partial">材料太长，一次读不完：{partial.map(m => `《${clip(m.title, 14)}》读到第 ${m.readTo} 段，共 ${m.paragraphs} 段`).join('；')}。没读到的不会被引用。</p>}
       {own.some(m => m.state !== 'ok') && <p className="emw-error" role="alert">{own.filter(m => m.state !== 'ok').map(m => `《${m.title}》：${m.message}`).join('；')}</p>}
       <label className="emw-question"><span className="sr-only">围绕材料提问</span>
         <textarea data-testid="question" rows={1} value={draft} placeholder={studio ? '接着问' : '围绕材料问一句'} onChange={e => patch({ draft: e.target.value })}
           onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); if (!busy) void ask(draft); } }} /></label>
-      {suggestions.length > 0 && <div className="emw-suggest">{suggestions.map(q => <button type="button" key={q} data-testid="suggestion" disabled={busy} onClick={() => void ask(q)}>{q}</button>)}</div>}
+      {suggestions.length > 0 && <Slide className="emw-suggest">{suggestions.map(q => <button type="button" key={q} data-testid="suggestion" disabled={busy} onClick={() => void ask(q)}>{q}</button>)}</Slide>}
       <div className="emw-tools" data-tour-id="emergence-steps">
         <Button variant="ghost" size="sm" data-testid="open-picker" disabled={busy} onClick={() => setPicking(true)}><BookOpen size={16} />选知识库</Button>
         <Button variant="ghost" size="sm" data-testid="upload" disabled={busy} onClick={() => file.current?.click()}>{adding ? <MapSpinner size={14} /> : <Paperclip size={16} />}上传材料</Button>
@@ -215,8 +217,10 @@ export function EmergenceWorkbench() {
     const timer = window.setInterval(() => { if (document.visibilityState === 'visible') void refresh(); }, 5000);
     return () => window.clearInterval(timer);
   }, [making, refresh]);
-  /* 弹窗挂在 body 下面，夜色也要跟过去 */
+  /* 弹窗挂在 body 下面，夜色和动不动也要跟过去 */
   useEffect(() => { document.body.dataset.emwNight = ''; return () => { delete document.body.dataset.emwNight; }; }, []);
+  const still = useStill();
+  useLayoutEffect(() => { document.body.dataset.emwMotion = still ? 'still' : 'on'; return () => { delete document.body.dataset.emwMotion; }; }, [still]);
 
   const run = runningOf(session);
   const launching = run?.kind === 'launch' || settling;
@@ -277,7 +281,7 @@ export function EmergenceWorkbench() {
           <div><h1 data-tour-id="emergence-hero-title"><span>材料放进来，</span><span>方向浮出来。</span></h1><Composer studio={false} /><p>不想提问，就点这颗太阳，从{session.materials.some(m => m.kind !== 'system') ? `这 ${session.materials.length} 份材料` : '系统能力'}里长出三个方向。</p></div>
           <div className="emw-ignite" data-tour-id="emergence-dimensions"><button type="button" className="emw-corebtn" data-testid="launch" disabled={waiting} onClick={() => void go()}>{waiting ? <MapSpinner size={22} /> : <>直接<br />涌现</>}</button></div>
         </section>
-        <section className="emw-recent" aria-label="最近涌现" data-tour-id="emergence-tree-list"><h2>最近涌现</h2>{historyError ? <ReadAgain text={historyError} onRetry={() => void loadHistory()} /> : !history ? <MapSectionLoader text="正在读取" /> : past.length ? <HistoryGrid items={past.slice(0, 4)} onOpen={pickHistory} /> : <p>做过的涌现会出现在这里。</p>}</section>
+        <section className="emw-recent" aria-label="最近涌现" data-tour-id="emergence-tree-list"><h2>最近涌现</h2>{historyError ? <ReadAgain text={historyError} onRetry={() => void loadHistory()} /> : !history ? <MapSectionLoader text="正在读取" /> : past.length ? <HistoryGrid row items={past.slice(0, 4)} onOpen={pickHistory} /> : <p>做过的涌现会出现在这里。</p>}</section>
       </div>}
       {mode === 'home' && reading && <SourceReader over />}
 

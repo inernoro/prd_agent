@@ -9,6 +9,7 @@ import { OutletArt } from './FlatArt';
 import { DirectionFace } from './Stars';
 import { OUTLETS, WORK_REGISTRY } from '@/components/emergence/works';
 import { useOpenWork } from './pieces';
+import { Slide } from './Slide';
 import { useSession, useWorkbench } from './store';
 
 /** 一条方向能做成什么。做过的带一个点，再点就是打开它 */
@@ -29,7 +30,7 @@ export function Outlets({ direction: d }: { direction: Direction }) {
     /* 存条目是一下子的事，人留在画布上；要换一个库，打开条目再换 */
     if (kind === 'knowledge') toast.success(work.stateLabel, '就挂在这条方向下面，点开可以换一个知识库'); else void open(work);
   };
-  return <div className="emw-outlets" role="toolbar" aria-label={`把「${d.title}」做成什么`}>
+  return <Slide className="emw-outlets" role="toolbar" aria-label={`把「${d.title}」做成什么`}>
     {OUTLETS.map(g => <span key={g.name} role="group" aria-label={g.name}>{g.kinds.map(kind => {
       const work = session.works.find(w => w.nodeId === d.id && w.kind === kind);
       return <button type="button" key={kind} data-testid={`make-${kind}`} data-made={work?.state} disabled={Boolean(making)} title={work ? `打开，${work.stateLabel}` : WORK_REGISTRY[kind].action} onClick={() => void go(kind)}>
@@ -38,7 +39,7 @@ export function Outlets({ direction: d }: { direction: Direction }) {
     {way && up && <span role="group" aria-label="在树上的位置">{way === 'demote'
       ? <button type="button" data-testid="demote" title={`收回到「${up.title}」下面`} onClick={() => void move(d.id, false)}><CornerLeftUp size={20} aria-hidden />收回</button>
       : <button type="button" data-testid="promote" title="升为主方向，有自己的一列" onClick={() => void move(d.id, true)}><ArrowUpRight size={20} aria-hidden />升级</button>}</span>}
-  </div>;
+  </Slide>;
 }
 
 type Rect = { l: number; t: number; r: number; b: number };

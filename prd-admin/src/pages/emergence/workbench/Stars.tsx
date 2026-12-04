@@ -40,10 +40,10 @@ export function Orbits({ tones }: { tones: string[] }) {
   </svg>;
 }
 
-/** 作品的画面放进横着的小框。网页截图看顶上那一屏；竖图按中间裁，顶上常常是一片空白 */
+/** 作品的画面放进横着的小框。网页截图看顶上那一屏；竖图（海报、竖版短片）整张放进去不裁，背后用同一张放大虚化垫底 */
 export function WorkPicture({ src, onBroken }: { src: string; onBroken: () => void }) {
   const [tall, setTall] = useState(false);
-  return <img src={src} alt="" loading="lazy" data-tall={tall || undefined} onLoad={e => setTall(e.currentTarget.naturalHeight > e.currentTarget.naturalWidth)} onError={onBroken} />;
+  return <>{tall && <img src={src} alt="" className="emw-behind" />}<img src={src} alt="" loading="lazy" data-tall={tall || undefined} onLoad={e => setTall(e.currentTarget.naturalHeight > e.currentTarget.naturalWidth)} onError={onBroken} /></>;
 }
 
 /** 作品标签最多放几个，再多写「+几」。按手机上最窄的封面算 */

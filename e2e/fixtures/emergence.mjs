@@ -23,7 +23,7 @@ const MAP = [seed, ...ROOTS, kid('b1', 'b', '套餐卡片的第一行'), kid('b2
   node('join', '选完直接给客服看', { nodeType: 'combination', parentId: 'a', parentIds: ['a', 'b'] }), node('dream', '不用选的套餐', { nodeType: 'fantasy', parentId: 'a', parentIds: ['a', 'c'] })];
 const BIG = [seed, ...Array.from({ length: 7 }, (_, i) => node(`r${i}`, `第 ${i + 1} 个主方向的名字`, { face: i })), ...Array.from({ length: 16 }, (_, i) => kid(`k${i}`, `r${i % 7}`, `往下拆的第 ${i + 1} 条`))];
 const page = { id: 'site', siteUrl: 'https://fixture.invalid/page.html', entryFile: 'index.html', wrappedAssetType: null, contentShape: 'self-contained-html', requiresPreviewBridge: false };
-export const PICTURE = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="600" height="900"><rect width="600" height="900" fill="#f4efe4"/><circle cx="300" cy="420" r="210" fill="#ff8f4d"/></svg>')}`;
+export const PICTURE = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="600" height="900"><rect width="600" height="900" fill="#f4efe4"/><text x="300" y="130" font-size="84" font-weight="700" text-anchor="middle" fill="#16324f">几个人用</text><circle cx="300" cy="450" r="210" fill="#ff8f4d"/><text x="300" y="830" font-size="60" text-anchor="middle" fill="#16324f">十秒选好</text></svg>')}`;
 const work = (id, nodeId, kind, state, stateLabel, over = {}) => ({ id, treeId: 't', nodeId, kind, title: '问人数的选择器', state, stateLabel, createdAt: AT, ...over });
 const ROWS = [{ id: 'unknown', ask: '三个人以上但不审稿的人，该推荐哪个', how: '问三位这样的客户', from: '还没弄清的', held: true, finding: '推荐协作套餐' }, { id: 'r2', ask: '改了价格，页面没跟着改', how: '后台把价格改一个数', from: '追问', held: false, finding: '' }, { id: 'r3', ask: '手机上一屏放不下', how: '用 375 宽看一眼', from: '要求', held: null }];
 const WORKS = [work('w-web', 'a', 'web', 'done', '已做好', { siteId: 'site', page }), work('w-video', 'a', 'video', 'running', '生成中 40%'), work('w-poster', 'a', 'poster', 'done', '已做好', { workspaceId: 'ws', imageUrl: PICTURE }),
@@ -37,7 +37,9 @@ const MESSAGES = [{ id: 'q1', role: 'user', text: '两篇文章哪里矛盾？',
 const tree = (id, over = {}) => ({ id, title: '客户自己选不出该买哪个', isPublic: false, focus: '', fedCount: 3, useSystem: false, legacy: false, createdAt: AT, updatedAt: AT, ...over });
 const detail = (id, over = {}) => ({ tree: tree(id), canEdit: true, materials: ALL, nodes: [], messages: [], works: [], inherited: {}, probes: [], run: null, ...over });
 
-export async function installEmergenceFixture(target) {
+/** 从首页点「直接涌现」也走得完：先想一会儿，再写原点和三个方向，最后写完。thinkMs 是想多久 */
+export async function installEmergenceFixture(target, { thinkMs = 5000 } = {}) {
+  let launched = 0;
   const trees = {
     't-talk': detail('t-talk', { messages: MESSAGES }), 't-run': detail('t-run', { run: run({ treeId: 't-run', picked: [ref('talk', 3), ref('service', 2), ref('price', 1), ref('talk', 1)] }) }),
     't-map': detail('t-map', { messages: MESSAGES, nodes: MAP, works: WORKS, probes: PROBES, inherited: { b1: [{ id: 'n9', kind: 'must', text: '手机上十秒看完', fromId: 'b', fromTitle: '把差别写成一句话' }] } }),
@@ -65,11 +67,19 @@ export async function installEmergenceFixture(target) {
         const t = trees[id] ?? trees['t-map'];
         if (sub === 'materials' && subId) return send({ ...material(subId in TEXT ? subId : 'talk'), paragraphs: TEXT[subId] ?? TEXT.talk, hashes: (TEXT[subId] ?? TEXT.talk).map((_, i) => `${subId}${i + 1}`), headings: [{ at: 0, text: '原话', hash: 'h' }] });
         if (sub === 'materials') { t.materials = [...t.materials, ...(body().entryIds ?? []).map((e) => material(e.replace('e-', '')))]; t.tree.useSystem = false; return send({ skipped: [] }); }
+        if (sub === 'runs' && body().kind === 'launch') { launched = Date.now(); t.run = run({ id: `go-${id}`, treeId: id, picked: [] }); return send({ treeId: id, run: t.run }); }
         if (sub === 'runs') return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ success: false, data: null, error: { code: 'FIXTURE', message: '固定数据里不跑模型' } }) });
         if (method === 'GET') return send(t);
         return send({ updated: true });
       }
       if (kind === 'lenses') return send({ items: LENSES });
+      if (kind === 'runs' && id.startsWith('go-')) {
+        const t = trees[id.slice(3)], past = Date.now() - launched - thinkMs, landed = Math.max(0, Math.min(3, Math.floor(past / 900)));
+        if (past > 0) { t.nodes = [seed, ...ROOTS.slice(0, landed)]; t.run = { ...(t.run ?? run({ id, treeId: id.slice(3) })), phase: past < 900 ? 'origin' : 'spread', landed, revision: 2 + landed + (past < 900 ? 0 : 1) }; }
+        const now = { ...t.run, ...(past > 3600 ? { status: 'Done' } : {}) };
+        if (past > 3600) t.run = null;
+        return sub === 'stream' ? route.fulfill({ status: 200, contentType: 'text/event-stream', body: `event: snapshot\ndata: ${JSON.stringify(now)}\n\n${past > 3600 ? 'event: done\ndata: {}\n\n' : ''}` }) : send({ run: now });
+      }
       if (kind === 'runs') return sub === 'stream' ? route.fulfill({ status: 200, contentType: 'text/event-stream', body: `event: snapshot\ndata: ${JSON.stringify(trees['t-run'].run)}\n\n` }) : send({ run: trees['t-run'].run });
       if (kind === 'works') return id === 'by-site' || id === 'by-entry' ? send(id === 'by-entry' ? null : handoff('w-web')) : sub === 'plan' ? send({ markdown: `# 问人数的选择器\n\n| 项 | 内容 |\n| --- | --- |\n| 版本 | V1 |\n\n## 项目目的\n\n${TEXT.service[0]}` }) : method === 'GET' ? send(handoff(id)) : send({ work: WORKS.find((w) => w.id === id) });
       return send({ updated: true, settled: true, work: WORKS[0] });

@@ -1,0 +1,148 @@
+/**
+ * 涌现工作台的几条几何约定，用固定数据，不连后端、不调模型：
+ * 句子飞到哪就站在哪、选中的卡整个露出来、横滑的行看得出那头还有、竖图封面不裁。
+ * 外圈有没有被切掉由 edge-audit 管，不在这里重复。
+ */
+import { expect, test, type Page } from '@playwright/test';
+import { installEmergenceFixture } from '../fixtures/emergence.mjs';
+
+type Box = { l: number; t: number; r: number; b: number };
+const id = (name: string) => `[data-testid="${name}"]`;
+const overlap = (a: Box, b: Box) => Math.min(a.r, b.r) - Math.max(a.l, b.l) > 1 && Math.min(a.b, b.b) - Math.max(a.t, b.t) > 1;
+const apart = (boxes: Box[]) => boxes.flatMap((a, i) => boxes.slice(i + 1).map((b) => overlap(a, b))).every((hit) => !hit);
+
+/** 记下首页那块画布要把每个字送到哪：它去量每个字的时候，量到的就是落点 */
+const watchLanding = () => {
+  const seen: Record<string, { l: number; t: number; r: number; b: number }> = {}, measure = Range.prototype.getBoundingClientRect;
+  (window as unknown as { landing: typeof seen }).landing = seen;
+  Range.prototype.getBoundingClientRect = function () {
+    const r = measure.call(this), strip = this.startContainer.parentElement?.closest('.emw-strip');
+    if (strip && r.width) { const key = strip.querySelector('p')!.textContent!, was = seen[key]; seen[key] = was ? { l: Math.min(was.l, r.left), t: Math.min(was.t, r.top), r: Math.max(was.r, r.right), b: Math.max(was.b, r.bottom) } : { l: r.left, t: r.top, r: r.right, b: r.bottom }; }
+    return r;
+  };
+};
+/** 页面上的句子现在站在哪。放不下、没站出来的不算 */
+const standing = (page: Page) => page.evaluate(() => {
+  const core = document.querySelector('.emw-core')!.getBoundingClientRect();
+  return { core: { x: core.x + core.width / 2, b: core.bottom }, strips: Array.from(document.querySelectorAll<HTMLElement>('.emw-strip')).filter((e) => e.dataset.out === undefined).map((e) => {
+    const p = e.querySelector('p')!, range = document.createRange(); range.selectNodeContents(p);
+    const r = range.getBoundingClientRect(); return { text: p.textContent!, opacity: Number(e.style.opacity), l: r.left, t: r.top, r: r.right, b: r.bottom };
+  }) };
+});
+const home = async (page: Page) => { await page.goto('/emergence'); await page.locator(id('launch')).waitFor(); await expect(page.locator(`${id('hero-fx')}[data-ready]`)).toBeAttached({ timeout: 20_000 }); };
+const stands = (at: Awaited<ReturnType<typeof standing>>, phone: boolean) => {
+  expect(at.strips.length, '站出来的句子').toBeGreaterThanOrEqual(phone ? 3 : 6);
+  expect(apart(at.strips), '句子互不重叠').toBe(true);
+  if (phone) return expect(at.strips.every((s) => s.t > at.core.b), '都在太阳下面').toBe(true);
+  expect(at.strips.filter((s) => s.r < at.core.x).length, '左边三句').toBe(3);
+  expect(at.strips.filter((s) => s.l > at.core.x).length, '右边三句').toBe(3);
+};
+
+for (const [name, viewport] of [['桌面', { width: 1440, height: 900 }], ['手机', { width: 390, height: 844 }]] as const) {
+  const phone = name === '手机', landed = id(phone ? 'direction-list' : 'direction-map');
+  test.describe(`${name}，系统开着减少动态`, () => {
+    test.use({ viewport, hasTouch: phone, isMobile: phone, contextOptions: { reducedMotion: 'reduce' } });
+    test.beforeEach(async ({ page }) => { await page.addInitScript(watchLanding); await installEmergenceFixture(page, { thinkMs: 9000 }); });
+
+    test('点过「播放动效」就整页照常动，字飞到句子站着的地方', async ({ page }) => {
+      await home(page);
+      await expect(page.locator('body')).toHaveAttribute('data-emw-motion', 'still');
+      await page.locator(id('play-motion')).click();
+      await expect(page.locator('body')).toHaveAttribute('data-emw-motion', 'on');
+      await expect(page.locator(`${id('hero-fx')}[data-ready]:not([data-still])`)).toBeAttached({ timeout: 20_000 });
+      await page.locator(id('launch')).click();
+      await expect(page.locator(`.emw[data-flying] ${id('gather-stage')}`)).toBeAttached();
+      await expect.poll(async () => (await standing(page)).strips.filter((s) => s.opacity > 0.95).length, { timeout: 20_000 }).toBeGreaterThanOrEqual(phone ? 3 : 6);
+      await expect(async () => stands(await standing(page), phone)).toPass({ timeout: 2000 });
+      const at = await standing(page), aim = await page.evaluate(() => (window as unknown as { landing: Record<string, Box> }).landing);
+      for (const s of at.strips) {
+        expect(aim[s.text], `「${s.text}」有落点`).toBeTruthy();
+        for (const side of ['l', 't'] as const) expect(Math.abs(aim[s.text][side] - s[side]), `「${s.text}」的落点和站的地方一致`).toBeLessThan(4);
+      }
+      /* 模型还在想，站好的句子就开始往太阳里汇 */
+      await expect.poll(() => page.evaluate(() => document.querySelector<HTMLElement>('.emw-gather')?.dataset.phase === 'pick' && Number(document.querySelector<HTMLElement>('.emw-strip')!.style.opacity) < 0.2), { timeout: 8000, intervals: [50] }).toBe(true);
+      await expect(page.locator(landed)).toBeVisible({ timeout: 40_000 });
+    });
+
+    test('没点就都静着，句子也站对位置，写方向时不留淡字', async ({ page }) => {
+      await home(page);
+      await page.locator(id('launch')).click();
+      await page.locator(id('gather-stage')).waitFor();
+      await expect.poll(async () => (await standing(page)).strips.every((s) => s.opacity > 0.95)).toBe(true);
+      await expect(async () => stands(await standing(page), phone)).toPass({ timeout: 5000 });
+      await expect(page.locator('.emw[data-flying]')).toHaveCount(0);
+      expect(await page.evaluate(() => Array.from(document.querySelectorAll('.emw, .emw *')).flatMap((e) => e.getAnimations()).filter((a) => Number(a.effect?.getComputedTiming().duration) > 50).length), '没有在动的').toBe(0);
+      await expect(page.locator(`${id('gather-stage')}:is([data-phase=origin], [data-phase=spread])`)).toBeAttached({ timeout: 30_000 });
+      await expect.poll(async () => (await standing(page)).strips.every((s) => s.opacity === 0), { timeout: 700, intervals: [60] }).toBe(true);
+      await expect(page.locator(landed)).toBeVisible({ timeout: 40_000 });
+    });
+  });
+}
+
+test.describe('画布', () => {
+  test.use({ viewport: { width: 1280, height: 800 } });
+  for (const tree of ['t-map', 't-big']) test(`${tree}：点哪条，哪条连外圈和行星整个露出来，不压在浮着的东西下面`, async ({ page }) => {
+    await installEmergenceFixture(page);
+    await page.goto(`/emergence?tree=${tree}`);
+    await page.locator('.react-flow__node-emergence').first().waitFor();
+    await page.waitForTimeout(900);
+    const nodes = await page.locator('.react-flow__node-emergence').evaluateAll((list) => list.map((n) => (n as HTMLElement).dataset.id!)), bad: string[] = [];
+    for (const node of nodes) {
+      await page.locator(`.react-flow__node[data-id="${node}"]`).evaluate((n) => (n as HTMLElement).click());
+      await expect(page.locator(`.react-flow__node[data-id="${node}"] > [data-selected]`)).toBeAttached();
+      await page.waitForTimeout(700);
+      bad.push(...await page.evaluate((n) => {
+        const pane = document.querySelector('.react-flow')!.getBoundingClientRect(), el = document.querySelector<HTMLElement>(`.react-flow__node[data-id="${n}"] > *`)!, r = el.getBoundingClientRect(), ring = 3 * r.width / el.offsetWidth;
+        const face = el.querySelector(':scope > .emw-planet')?.getBoundingClientRect(), a = { l: r.left - ring, r: r.right + ring, t: Math.min(r.top - ring, face?.top ?? Infinity), b: r.bottom + ring };
+        const out = Object.entries({ 左: pane.left - a.l, 右: a.r - pane.right, 上: pane.top - a.t, 下: a.b - pane.bottom }).filter(([, v]) => v > 0.5).map(([side, v]) => `${n} 出${side}边 ${Math.round(v)}`);
+        for (const [what, css] of [['操作条', '.emw-bar > div'], ['说明', '.emw-tree'], ['小地图', '.emw-mini'], ['整理', '.emw-zoom']]) {
+          const q = document.querySelector(css)?.getBoundingClientRect();
+          if (q?.width && Math.min(a.r, q.right) - Math.max(a.l, q.left) > 0.5 && Math.min(a.b, q.bottom) - Math.max(a.t, q.top) > 0.5) out.push(`${n} 被${what}压住`);
+        }
+        return out;
+      }, node));
+    }
+    expect(nodes.length).toBeGreaterThan(7);
+    expect(bad).toEqual([]);
+  });
+});
+
+const threeSources = async (page: Page) => {
+  await page.locator(id('open-picker')).click();
+  await page.locator(id('picker-entry')).first().click();
+  await page.locator(id('picker-entry')).nth(1).click();
+  await page.locator(id('picker-store'), { hasText: '产品资料' }).getByText(/整库/).click();
+  await page.locator(id('picker-apply')).click();
+  await expect(page.locator(id('scope-material'))).toHaveCount(3);
+};
+test('桌面上建议的问题放不下就换行，每一条都完整', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await installEmergenceFixture(page); await home(page); await threeSources(page);
+  expect(await page.locator(id('suggestion')).evaluateAll((list) => list.map((b) => { const r = b.getBoundingClientRect(), box = b.closest('.emw-compose')!.getBoundingClientRect(); return r.left >= box.left && r.right <= box.right; }))).toEqual([true, true, true]);
+});
+test.describe('手机横滑的行', () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  test('那头还有就渐隐，滑到头渐隐收掉，最后一项完整', async ({ page }) => {
+    await installEmergenceFixture(page); await home(page); await threeSources(page);
+    for (const name of ['.emw-scope', '.emw-suggest', '.emw-recent .emw-history']) {
+      const row = page.locator(name), mask = () => row.evaluate((e) => getComputedStyle(e).maskImage);
+      await expect(row).toHaveAttribute('data-more', 'end');
+      expect(await mask()).toContain('gradient');
+      await row.evaluate((e) => { e.scrollLeft = e.scrollWidth; });
+      await expect(row).toHaveAttribute('data-more', 'start');
+      expect(await row.evaluate((e) => { const a = e.lastElementChild!.getBoundingClientRect(), b = e.getBoundingClientRect(); return b.right - a.right; }), '最后一项和边上留着空').toBeGreaterThanOrEqual(5);
+    }
+  });
+});
+test('竖图封面整张放进去，作品标签不压在图上', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await installEmergenceFixture(page); await home(page);
+  await page.locator(id('all-history')).click();
+  const picture = page.locator(`${id('history')} .emw-cover > img[data-tall]`).first();
+  await picture.scrollIntoViewIfNeeded();
+  expect(await picture.evaluate((img: HTMLImageElement) => {
+    const s = getComputedStyle(img), box = img.getBoundingClientRect(), width = box.height * img.naturalWidth / img.naturalHeight, right = box.right - 14, left = right - width;
+    const tag = img.closest('.emw-cover')!.querySelector('.emw-cover-works')!.getBoundingClientRect();
+    return { fit: s.objectFit, whole: width <= box.width, behind: Boolean(img.parentElement!.querySelector('.emw-behind')), clear: tag.right <= left };
+  })).toEqual({ fit: 'contain', whole: true, behind: true, clear: true });
+});

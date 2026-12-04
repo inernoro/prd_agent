@@ -3,6 +3,7 @@ import { Button } from '@/components/design/Button';
 import { planetSpot, stripRows } from './gatherLayout';
 import { HAND_OVER, type Flight } from './hero/Hero';
 import type { RiverLine } from './hero/lines';
+import { isStill } from './hero/motion';
 import { gathered, refKey, rootsOf, toneVar, type Session } from './model';
 import { RunClock } from './pieces';
 import { runningOf, useWorkbench } from './store';
@@ -59,7 +60,7 @@ export function GatherStage({ session, onPhase, lines, flight }: { session: Sess
   }, [settling, run, arrived, patch, session]);
 
   useEffect(() => {
-    const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const still = isStill();
     /* 矮的手机上太阳靠上、缩小，和 workbench.css 里的同一个条件 */
     const small = window.matchMedia('(max-width: 767px) and (max-height: 740px)');
     let begin = performance.now();
@@ -90,7 +91,7 @@ export function GatherStage({ session, onPhase, lines, flight }: { session: Sess
       if (!waiting && !formed) formed = now;
       const since = formed ? now - formed : 0;
       /* 还在想的时候，一轮汇完停一停再来一轮 */
-      const round = absorbAt(rs.length) + 1600, t = waiting ? (still ? 900 : (now - begin) % round) : round;
+      const round = absorbAt(rs.length) + 1600, t = waiting ? (still ? 1200 : (now - begin) % round) : round;
 
       const tallest = narrow ? Math.max(0, ...quotes.current.slice(0, rs.length).map(q => q?.offsetHeight ?? 0)) : 0, start = cy + h * 0.185, rowsOf = stripRows({ start, above, tall: tallest, count: rs.length, wish: h * 0.076 });
       rs.forEach((strip, i) => {
@@ -98,8 +99,8 @@ export function GatherStage({ session, onPhase, lines, flight }: { session: Sess
         if (!node) return;
         if (narrow && i >= rowsOf.fit) { node.style.opacity = '0'; node.dataset.out = ''; return; }
         delete node.dataset.out;
-        /* 方向开始写了：没落完的就在原地淡掉，不往星上跳 */
-        if (!waiting && !flying) { node.style.opacity = String(Math.max(0, Number(node.style.opacity) - 0.08)); return; }
+        /* 方向开始写了：没落完的就在原地淡掉，不往星上跳。静的时候直接收起，不留一层淡字 */
+        if (!waiting && !flying) { node.style.opacity = still ? '0' : String(Math.max(0, Number(node.style.opacity) - 0.08)); return; }
         const left = i % 2 === 0, row = Math.floor(i / 2), rows = left ? Math.ceil(rs.length / 2) : Math.floor(rs.length / 2);
         const nw = node.offsetWidth, nh = node.offsetHeight;
         /* 左右两列对着核站，中间一行离核最远，形成一个弧 */

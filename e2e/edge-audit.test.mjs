@@ -21,6 +21,7 @@ const BAD = {
   '按下才有的一圈被切掉': ['<style>.press:active { box-shadow: 0 0 0 5px #c00 }</style><div style="overflow:hidden;margin:60px;width:200px;padding:2px"><button class="press">按</button></div>', '外圈被切', '左', 3],
   '角标伸到卡片外面': ['<div style="overflow:hidden;position:relative;width:120px;height:60px;margin:60px"><span style="position:absolute;right:-6px;top:-6px;width:18px;height:18px;background:#c00;border-radius:50%"></span></div>', '本身被切', '右', 6],
   '画布把滚动弹回去，焦点落在外面': ['<div data-pannable onscroll="this.scrollLeft=0" style="position:relative;overflow:hidden;width:200px;height:80px;margin:60px"><button class="ring" style="position:absolute;left:170px;width:90px">卡</button></div>', '焦点走到了没露出来的地方', '右', 60],
+  '点进输入框，外面那个框的描边被提示条盖住': ['<style>.box:focus-within { outline: 3px solid #c00 }</style><div style="position:relative;margin:80px;width:240px"><div class="box" style="padding:10px;background:#eee"><input></div><div style="position:absolute;left:-10px;right:-10px;bottom:100%;height:40px;background:#333"></div></div>', '描边被旁边的盖住', '上', 3],
   '文字切掉下半': ['<div style="overflow:hidden;height:28px;width:200px;margin:60px"><p>第一行字<br>第二行字</p></div>', '文字被切掉半行', '下'],
   '文字横着切断没有省略号': ['<div style="overflow:hidden;white-space:nowrap;width:60px;margin:60px">很长很长的一段名字放不下</div>', '文字横着被切断', '右'],
   '圆角卡片里露出直角': ['<div style="border-radius:16px;background:#eee;width:200px;margin:60px"><div style="background:#c00;height:50px"></div><p>字</p></div>', '圆角里露出直角'],

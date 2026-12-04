@@ -53,6 +53,26 @@ export function openingView(boxes: Map<string, Box>, size: (id: string) => numbe
   };
 }
 
+type Frame = { l: number; t: number; r: number; b: number };
+/**
+ * 选中哪条、键盘走到哪条，镜头就把它整个露出来：连外圈和伸出去的行星在内，离画布的边都有空，也不压在左上的说明、右上的小地图和底部的操作条下面。
+ * 只挪够用的那一点，不改缩放。比画布还大的，先保证左上看得见。
+ */
+export function reveal(view: Viewport, card: Frame, room: { width: number; height: number; /** 底部留给停靠的操作条 */ below: number; /** 浮在上面的东西 */ over: Frame[] }): Viewport {
+  const pad = 14, z = view.zoom, at = (dx: number, dy: number): Frame => ({ l: card.l * z + view.x + dx, t: card.t * z + view.y + dy, r: card.r * z + view.x + dx, b: card.b * z + view.y + dy });
+  const fit = (lo: number, hi: number, min: number, max: number) => lo < min || hi - lo > max - min ? min - lo : hi > max ? max - hi : 0;
+  const now = at(0, 0), max = { r: room.width - pad, b: room.height - Math.max(pad, room.below) };
+  let dx = fit(now.l, now.r, pad, max.r), dy = fit(now.t, now.b, pad, max.b);
+  for (const o of room.over) {
+    const c = at(dx, dy), w = Math.min(c.r, o.r) - Math.max(c.l, o.l), h = Math.min(c.b, o.b) - Math.max(c.t, o.t);
+    if (w <= 0 || h <= 0) continue;
+    /* 往下让，或者往旁边让，挑动得少又放得下的 */
+    const down = o.b + 8 - c.t, side = o.l < room.width / 2 ? o.r + 8 - c.l : o.l - 8 - c.r;
+    if (c.b + down <= max.b && (Math.abs(down) <= Math.abs(side) || c.l + side < pad || c.r + side > max.r)) dy += down; else dx += side;
+  }
+  return dx || dy ? { zoom: z, x: view.x + dx, y: view.y + dy } : view;
+}
+
 /* 还没量到时的估计值，第一帧以后就换成真实高度 */
 const GUESS = { origin: 236, root: 236, kid: 92, work: 70 };
 

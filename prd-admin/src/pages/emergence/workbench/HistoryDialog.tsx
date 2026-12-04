@@ -7,16 +7,18 @@ import { ResponsiveDialog } from '@/components/ui/ResponsiveDialog';
 import { MapSectionLoader, MapSpinner } from '@/components/ui/VideoLoader';
 import { listEmergenceTrees } from '@/services';
 import type { EmergenceTreeSummary } from '@/services/contracts/emergence';
+import { Slide } from './Slide';
 import { HistoryCover } from './Stars';
 
 const PAGE = 24;
 /** 一屏看得完的时候不用找 */
 const FEW = 8;
 
-export function HistoryGrid({ items, onOpen, onRemove }: { items: EmergenceTreeSummary[]; onOpen: (id: string) => void; onRemove?: (item: EmergenceTreeSummary) => void }) {
-  return <div className="emw-history">{items.map((s) => <div key={s.id}><button type="button" data-testid="history-item" data-session={s.id} onClick={() => onOpen(s.id)}>
+export function HistoryGrid({ items, onOpen, onRemove, row }: { items: EmergenceTreeSummary[]; /** 首页那一排，手机上横着滑 */ row?: boolean; onOpen: (id: string) => void; onRemove?: (item: EmergenceTreeSummary) => void }) {
+  const Box = row ? Slide : 'div';
+  return <Box className="emw-history">{items.map((s) => <div key={s.id}><button type="button" data-testid="history-item" data-session={s.id} onClick={() => onOpen(s.id)}>
     <HistoryCover item={s} /><strong>{s.title}</strong><small><RelativeTime value={s.updatedAt} refreshIntervalMs={0} />{s.directions > 0 ? ` · ${s.directions} 个方向` : ' · 还在聊'}</small></button>
-    {onRemove && <Button variant="ghost" size="sm" aria-label={`删除 ${s.title}`} title="删除" onClick={() => onRemove(s)}><Trash2 size={14} /></Button>}</div>)}</div>;
+    {onRemove && <Button variant="ghost" size="sm" aria-label={`删除 ${s.title}`} title="删除" onClick={() => onRemove(s)}><Trash2 size={14} /></Button>}</div>)}</Box>;
 }
 
 /** 全部历史：一页一页往前翻，也能按名字、方向和问过的话找 */

@@ -51,16 +51,16 @@ it('读不出来就说读不出来，不说没做过', async () => {
   expect(document.body.textContent).not.toContain('做过的涌现会出现在这里');
 });
 
-it('竖图放进横框按中间裁，横图看顶上；没有封面图的网页把页面缩小', async () => {
+it('竖图整张放进横框，背后垫同一张，横图看顶上；没有封面图的网页把页面缩小', async () => {
   list.mockResolvedValue({ success: true, data: { total: 3, items: [tree('竖', { works: ['video'], imageUrl: '/v.png' }), tree('横', { works: ['web'], imageUrl: '/w.png' }), tree('页', { works: ['web'], page: { id: 's', siteUrl: 'https://x.test/i.html' } })] } });
   await show();
   const [tall, wide, page] = [...document.querySelectorAll('.emw-cover')], load = (box: Element, w: number, h: number) => act(async () => {
     const img = box.querySelector('img')!; Object.defineProperties(img, { naturalWidth: { value: w }, naturalHeight: { value: h } }); img.dispatchEvent(new Event('load'));
   });
   await load(tall, 1080, 1920); await load(wide, 1280, 800);
-  expect(tall.querySelector('img')!.hasAttribute('data-tall')).toBe(true);
+  expect([...tall.querySelectorAll('img')].map(img => [img.className, img.hasAttribute('data-tall'), img.getAttribute('src')])).toEqual([['emw-behind', false, '/v.png'], ['', true, '/v.png']]);
   expect(wide.querySelector('img')!.hasAttribute('data-tall')).toBe(false);
-  expect(readFileSync('src/pages/emergence/workbench/workbench.css', 'utf8'), '竖图真的改成中间').toMatch(/img\[data-tall\] \{ object-position: center; \}/);
+  expect(readFileSync('src/pages/emergence/workbench/workbench.css', 'utf8'), '竖图不裁').toMatch(/img\[data-tall\] \{ object-fit: contain;/);
   expect(page.querySelector('.emw-cover-page')).not.toBeNull();
   expect(page.querySelector('q')).toBeNull();
 });
