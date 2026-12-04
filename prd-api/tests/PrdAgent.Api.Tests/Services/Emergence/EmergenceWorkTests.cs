@@ -207,4 +207,15 @@ public class EmergenceWorkTests
         web.Unknown.ShouldBeNull();
         web.Rows.ShouldBeEmpty();
     }
+
+    [Fact]
+    public void Page_thumbnail_carries_what_the_hosting_list_needs()
+    {
+        var site = new HostedSite { Id = "s", SiteUrl = "https://x.test/a/index.html", EntryFile = "index.html", Files = { new HostedSiteFile { Path = "index.html", Size = 10 } } };
+        EmergenceWorkService.PageOf(site).ShouldBe(new EmergencePage("s", "https://x.test/a/index.html", "index.html", null, HostedSiteContentShapes.SelfContainedHtml, false));
+        site.Files.Add(new HostedSiteFile { Path = "app.js", Size = 10 });
+        EmergenceWorkService.PageOf(site)!.ContentShape.ShouldBe(HostedSiteContentShapes.MultiFile, "带着别的文件的走直链");
+        site.SiteUrl = string.Empty;
+        EmergenceWorkService.PageOf(site).ShouldBeNull("打不开的不放，退回按种类分的底色和图标");
+    }
 }
