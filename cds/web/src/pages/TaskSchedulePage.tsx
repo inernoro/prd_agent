@@ -1,24 +1,33 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { AlarmClock, ArrowDown, ArrowUp, CalendarClock, Globe2, Pencil, Play, Plus, RefreshCw, Rocket, Save, SlidersHorizontal, Terminal, Trash2, type LucideIcon } from 'lucide-react';
+import { AlarmClock, ArrowDown, ArrowLeft, ArrowUp, CalendarClock, ChevronDown, Globe2, Pencil, Play, Plus, RefreshCw, Rocket, Save, SlidersHorizontal, Terminal, Trash2, type LucideIcon } from 'lucide-react';
 import { useLocation, useSearchParams } from 'react-router-dom';
 import { AppShell, Crumb, PaletteHint, TopBar, Workspace } from '@/components/layout/AppShell';
 import { MotionLink } from '@/components/layout/RouteMotion';
 import { Button } from '@/components/ui/button';
+import { DropdownItem, DropdownMenu } from '@/components/ui/dropdown-menu';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { apiRequest } from '@/lib/api';
 import { userErrorMessage } from '@/lib/userErrorMessage';
+import { releaseMoment } from '@/lib/releaseActivity';
 import { createLatestWinsGate } from '@/lib/latest-wins';
 import { parseCurlCommand } from '@/lib/curl-import';
 import { resolveTaskScheduleProjectId, taskScheduleProjectReference } from '@/lib/task-schedule-project';
 import { ErrorBlock } from '@/pages/cds-settings/components';
-import { TASK_LAYOUT, TaskScheduleSkeleton } from '@/components/skeletons/TaskScheduleSkeleton';
+import { TASK_LAYOUT, TASK_SECTIONS_CLASS, TaskCenterNavigation, TaskScheduleSkeleton } from '@/components/skeletons/TaskScheduleSkeleton';
+import { useMeasuredWide } from '@/hooks/useMeasuredWide';
+import { isTaskRunning, taskActions, taskSection, type TaskSection } from '@/lib/task-center-view';
+import { PlatformTasks } from '@/pages/task-center/PlatformTasks';
+import { RunDetails, RunHistory, RunRows } from '@/pages/task-center/RunTable';
+import { TaskAgenda, UpcomingTasks } from '@/pages/task-center/TaskAgenda';
+import { TaskFacts, TaskTrend } from '@/pages/task-center/TaskInsight';
+import { RunButton, TASK_CARD, TASK_LINE, TaskMenu, TaskSwitch, TaskTable } from '@/pages/task-center/TaskTable';
 import type {
-  HttpMethod, RunStatus, ScheduleType, ScheduledJob, ScheduledJobAction,
+  HttpMethod, PlatformTask, RunStatus, ScheduleType, ScheduledJob, ScheduledJobAction,
   ScheduledJobRun, ScheduledJobTarget, TargetType,
 } from '@/types/task-schedule';
 import {
-  buildOverview, buildTimeline, computeHealth, countdownTo, formatClock, formatDuration,
-  groupJobs, runStatusLabel, scheduleLabel, statusTone, taskHealthTone,
+  buildTimeline, computeHealth, countdownTo, formatClock, formatDuration,
+  groupJobs, runStatusLabel, startOfToday, scheduleLabel, statusTone, taskHealthTone,
   type JobHealth, type TimelineHourTick, type TimelineLane,
 } from '@/lib/task-schedule-view';
 
@@ -66,12 +75,15 @@ type FormState = {
   description: string;
   enabled: boolean;
   scheduleType: ScheduleType;
+  /** 推送触发的原始条件。本页不编辑它，保存时原样带回。 */
+  pushSchedule?: ScheduledJob['schedule'];
   intervalMinutes: string;
   timeOfDay: string;
   timezone: string;
   actions: ActionForm[];
   timeoutSeconds: string;
   retryCount: string;
+  graceSeconds: string;
   completion: ScheduledJob['completion'] | null;
 };
 
@@ -90,6 +102,7 @@ const emptyForm = (projectId = ''): FormState => ({
   actions: [],
   timeoutSeconds: '300',
   retryCount: '0',
+  graceSeconds: '120',
   completion: null,
 });
 
@@ -105,6 +118,13 @@ const emptyAction = (): ActionForm => ({
   command: '',
   cwd: '',
 });
+
+/** 新建时的起点。都先停在编辑窗口，地址和命令由人填。 */
+const TASK_TEMPLATES: Array<{ key: string; label: string; icon: LucideIcon; build: (projectId: string) => FormState }> = [
+  { key: 'probe', label: '接口探活', icon: Globe2, build: (projectId) => ({ ...emptyForm(projectId), name: '接口探活', scheduleType: 'interval', intervalMinutes: '30', timeoutSeconds: '30', retryCount: '2', actions: [{ ...emptyAction(), name: '检查接口', method: 'GET' }] }) },
+  { key: 'sync', label: '每日调用接口', icon: CalendarClock, build: (projectId) => ({ ...emptyForm(projectId), name: '每日同步', timeOfDay: '03:00', actions: [{ ...emptyAction(), name: '触发同步' }] }) },
+  { key: 'script', label: '每日执行命令', icon: Terminal, build: (projectId) => ({ ...emptyForm(projectId), name: '每日脚本', timeOfDay: '04:00', actions: [{ ...emptyAction(), name: '执行命令', type: 'command', targetType: 'command' }] }) },
+];
 
 const textareaClass = 'w-full resize-y rounded-md border border-input bg-background px-3 py-2 text-sm outline-none ring-offset-background focus-visible:ring-2 focus-visible:ring-ring';
 const compactInputClass = 'h-9 w-full rounded-md border border-input bg-background px-2.5 text-sm outline-none ring-offset-background focus-visible:ring-2 focus-visible:ring-ring';
@@ -123,6 +143,16 @@ export function TaskSchedulePage(): JSX.Element {
   const location = useLocation();
   const [selectionParams, setSelectionParams] = useSearchParams();
   const selectedId = selectionParams.get('job') || '';
+  const section = taskSection(selectionParams);
+  const setSection = useCallback((next: TaskSection) => {
+    setSelectionParams(previous => {
+      const params = new URLSearchParams(previous);
+      params.delete('job');
+      if (next === 'tasks') params.delete('section'); else params.set('section', next);
+      return params;
+    }, { replace: true });
+  }, [setSelectionParams]);
+  const [rootRef, wide] = useMeasuredWide(1040);
   const setSelectedId = useCallback((id: string) => {
     setSelectionParams(previous => {
       const next = new URLSearchParams(previous);
@@ -134,6 +164,7 @@ export function TaskSchedulePage(): JSX.Element {
   const projectSearch = useMemo(() => {
     const params = new URLSearchParams(location.search);
     params.delete('job');
+    params.delete('section');
     return params.toString();
   }, [location.search]);
   const [projects, setProjects] = useState<ProjectLite[]>([]);
@@ -160,6 +191,8 @@ export function TaskSchedulePage(): JSX.Element {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [runningId, setRunningId] = useState('');
+  const [togglingId, setTogglingId] = useState('');
+  const [platform, setPlatform] = useState<{ tasks: PlatformTask[] | null; loading: boolean; error: string }>({ tasks: null, loading: true, error: '' });
   const [error, setError] = useState('');
   const [loadError, setLoadError] = useState('');
   const [hasSnapshot, setHasSnapshot] = useState(false);
@@ -191,7 +224,7 @@ export function TaskSchedulePage(): JSX.Element {
     try {
       const [projectRes, jobRes, runRes] = await Promise.all([
         apiRequest<{ projects?: ProjectLite[] }>('/api/projects'),
-        apiRequest<{ jobs: ScheduledJob[] }>('/api/scheduled-jobs?nextRuns=24'),
+        apiRequest<{ jobs: ScheduledJob[] }>('/api/scheduled-jobs?nextRuns=64'),
         apiRequest<{ runs: ScheduledJobRun[] }>('/api/scheduled-jobs/runs?limit=400'),
       ]);
       if (!readGate.current.accept(ticket)) return;
@@ -217,6 +250,21 @@ export function TaskSchedulePage(): JSX.Element {
     const refresh = window.setInterval(() => { void load(true); }, 30_000);
     return () => { readGate.current.newSession(); window.clearInterval(refresh); };
   }, [load]);
+
+  // 平台任务是单独一份数据：读不到不影响自己的任务。
+  const loadPlatform = useCallback(async () => {
+    try {
+      const { tasks } = await apiRequest<{ tasks: PlatformTask[] }>('/api/cds-system/platform-tasks');
+      setPlatform({ tasks: tasks || [], loading: false, error: '' });
+    } catch (err) {
+      setPlatform((previous) => ({ ...previous, loading: false, error: userErrorMessage(err) }));
+    }
+  }, []);
+  useEffect(() => {
+    void loadPlatform();
+    const refresh = window.setInterval(() => { void loadPlatform(); }, 30_000);
+    return () => window.clearInterval(refresh);
+  }, [loadPlatform]);
 
   // 发布目标 id → 环境名。任务里只存 id，直接显示没人认得出是哪个环境。
   const [releaseNames, setReleaseNames] = useState<ReadonlyMap<string, string>>(new Map());
@@ -307,11 +355,12 @@ export function TaskSchedulePage(): JSX.Element {
 
   const groupedJobs = useMemo(() => {
     // 判据在 lib/task-schedule-view 里（可断言）；这里只负责渲染顺序与文案。
-    const { attention, soon, normal } = groupJobs(jobs, now);
+    const { attention, soon, normal, paused } = groupJobs(jobs, now);
     return [
-      { key: 'attention', label: '需要注意', tone: 'text-bad', jobs: attention },
+      { key: 'attention', label: '需处理', tone: 'text-bad', jobs: attention },
       { key: 'soon', label: '即将触发', tone: 'text-primary-ink', jobs: soon },
-      { key: 'normal', label: '其他已启用', tone: 'text-muted-foreground', jobs: normal },
+      { key: 'normal', label: '已启用', tone: 'text-muted-foreground', jobs: normal },
+      { key: 'paused', label: '已停用', tone: 'text-muted-foreground', jobs: paused },
     ].filter((group) => group.jobs.length > 0);
   }, [jobs, now]);
 
@@ -343,7 +392,11 @@ export function TaskSchedulePage(): JSX.Element {
     return `${scope} · 最近 ${visibleRuns.length} 条`;
   }, [runFilter, runScopeJobId, jobNameOf, visibleRuns.length]);
 
-  const overview = useMemo(() => buildOverview(jobs, runs, now), [jobs, runs, now]);
+  const today = useMemo(() => {
+    const rows = runs.filter((run) => Date.parse(run.queuedAt) >= startOfToday(now));
+    return { total: rows.length, failed: rows.filter((run) => run.status === 'failed').length, running: rows.filter((run) => run.status === 'running').length };
+  }, [runs, now]);
+  const actionText = useCallback((job: ScheduledJob) => taskActions(job).map((action) => actionDescription(actionFromTarget(action), releaseNames)).join('；'), [releaseNames]);
   const timeline = useMemo(() => buildTimeline(jobs, runsByJob, now, selectedId), [jobs, runsByJob, now, selectedId]);
   // 选中态顶部那条 44px 细带：只画这一个任务。onlyJobId 让它在任务排名靠后时也不会落空。
   const laneStrip = useMemo(
@@ -366,11 +419,49 @@ export function TaskSchedulePage(): JSX.Element {
     setEditorOpen(true);
   };
 
-  const newJob = (): void => {
+  const newJob = (build: (projectId: string) => FormState = emptyForm): void => {
     // 只重置表单，不动 selectedId —— 表单是不是「新建」由 form.id 决定。
     // 清掉选中的话，关掉浮层后右栏会塌成空状态，用户回不到刚才在看的那个任务。
-    setForm(emptyForm(resolveTaskScheduleProjectId(location.search, projects)));
+    setForm(build(resolveTaskScheduleProjectId(location.search, projects)));
     openEditor();
+  };
+
+  const editJob = (job: ScheduledJob): void => {
+    setForm(jobToForm(job));
+    openEditor();
+  };
+
+  /** 复制出来的任务先停用，免得和原任务同一时刻各跑一遍。 */
+  const duplicateJob = (job: ScheduledJob): void => {
+    const { id: _id, ...copy } = jobToForm(job);
+    setForm({ ...copy, name: `${job.name} 副本`, enabled: false, actions: copy.actions.map((action) => ({ ...action, id: emptyAction().id })) });
+    openEditor();
+  };
+
+  const toggleJob = async (job: ScheduledJob): Promise<void> => {
+    setTogglingId(job.id);
+    setError('');
+    try {
+      const res = await apiRequest<{ job: ScheduledJob }>(`/api/scheduled-jobs/${encodeURIComponent(job.id)}`, { method: 'PATCH', body: { enabled: !job.enabled } });
+      setJobs((previous) => previous.map((item) => item.id === job.id ? { ...item, ...res.job } : item));
+      setToast(res.job.enabled ? '任务已启用' : '任务已停用');
+      await load(true);
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setTogglingId('');
+    }
+  };
+
+  const recoverRun = (job: ScheduledJob, runId: string): void => {
+    setError('');
+    void apiRequest(`/api/scheduled-jobs/${encodeURIComponent(job.id)}/recover`, { method: 'POST', body: { runId } })
+      .then(() => load(true)).catch(err => setError((err as Error).message));
+  };
+
+  const openRun = (run: ScheduledJobRun): void => {
+    setExpandedRunId(run.id);
+    setSection('runs');
   };
 
   const openActionDialog = (index: number | null = null, preset?: 'http' | 'command'): void => {
@@ -487,13 +578,13 @@ export function TaskSchedulePage(): JSX.Element {
     }
   };
 
-  const deleteJob = async (): Promise<void> => {
-    if (!form.id) return;
-    if (!window.confirm(`删除任务 "${form.name}"?`)) return;
+  const deleteJob = async (target: { id?: string; name: string } = form): Promise<void> => {
+    if (!target.id) return;
+    if (!window.confirm(`删除任务「${target.name}」？运行记录会保留。`)) return;
     setSaving(true);
     setError('');
     try {
-      await apiRequest(`/api/scheduled-jobs/${encodeURIComponent(form.id)}`, { method: 'DELETE' });
+      await apiRequest(`/api/scheduled-jobs/${encodeURIComponent(target.id)}`, { method: 'DELETE' });
       setToast('任务已删除');
       setSelectedId('');
       setForm(emptyForm(resolveTaskScheduleProjectId(location.search, projects)));
@@ -520,6 +611,16 @@ export function TaskSchedulePage(): JSX.Element {
     }
   };
 
+  const sectionBadge = (id: TaskSection): string => {
+    if (id === 'tasks') return hasSnapshot ? `${jobs.length} 个` : '';
+    if (id !== 'platform') return '';
+    const attention = platform.tasks?.filter((task) => task.status === 'attention' || task.status === 'failed').length || 0;
+    return attention ? `${attention} 需看` : '';
+  };
+  const runRowProps = {
+    jobs, projectName, now, openId: expandedRunId, onOpen: setExpandedRunId, onSelectJob: selectJob, onRecover: recoverRun,
+  };
+
   return (
     <AppShell
       active="task-schedule"
@@ -528,22 +629,33 @@ export function TaskSchedulePage(): JSX.Element {
         <TopBar
           left={(
             <>
-              <Crumb items={[{ label: 'CDS', href: '/project-list' }, { label: '任务调度' }]} />
+              <Crumb items={[{ label: 'CDS', href: '/project-list' }, { label: '任务中心' }]} />
             </>
           )}
           right={(
             <>
               <PaletteHint />
-              <Button variant="outline" size="sm" onClick={() => void load()}>
+              <Button variant="outline" size="sm" onClick={() => { void load(); void loadPlatform(); }}>
                 <RefreshCw />
                 刷新
               </Button>
+              <DropdownMenu width={210} trigger={<Button size="sm" disabled={!hasSnapshot}><Plus />新建任务<ChevronDown /></Button>}>
+                <DropdownItem onSelect={() => newJob()}><Plus className="h-4 w-4" />空白任务</DropdownItem>
+                {TASK_TEMPLATES.map((template) => (
+                  <DropdownItem key={template.key} onSelect={() => newJob(template.build)}><template.icon className="h-4 w-4" />{template.label}</DropdownItem>
+                ))}
+                <DropdownItem asChild href="/release-center?section=rules"><Rocket className="h-4 w-4" />定时发布</DropdownItem>
+              </DropdownMenu>
             </>
           )}
         />
       )}
     >
-      <Workspace fluid className="cds-workspace--fill min-h-0">
+      <Workspace fluid className="cds-workspace--fill cds-workspace--bleed">
+        <div ref={rootRef} className="flex h-full min-h-0 flex-col">
+        {loading && !hasSnapshot ? <TaskScheduleSkeleton section={section} detail={Boolean(selectedId)} /> : <>
+        <TaskCenterNavigation section={selectedJob ? 'tasks' : section} badgeFor={sectionBadge} onSelect={setSection} />
+        <div className={TASK_SECTIONS_CLASS}>
         {error ? <ErrorBlock message={error} /> : null}
         {loadError ? <div role="alert" className={`mb-3 flex flex-wrap items-center gap-2 rounded-md border px-3 py-2 ${hasSnapshot ? 'border-warn/30 bg-warn-soft text-warn' : 'border-bad/30 bg-bad-soft text-bad'}`}><p className="min-w-0 flex-1 basis-[15rem] text-sm">{hasSnapshot ? '刷新失败：' : '任务读取失败：'}{loadError}；{hasSnapshot ? '最新状态待确认。' : '尚未确认是否存在任务。'}</p><Button className="min-h-11" size="sm" variant="outline" disabled={loading} onClick={() => void load()}>重试读取</Button></div> : null}
         {toast ? (
@@ -552,77 +664,21 @@ export function TaskSchedulePage(): JSX.Element {
           </div>
         ) : null}
 
-        {loading && !hasSnapshot ? <TaskScheduleSkeleton /> : !hasSnapshot ? null : (
+        {!hasSnapshot ? null : selectedJob ? (
           <div className={TASK_LAYOUT.root}>
-
-            {/* 值班条：常驻，跨左右两栏。它回答的是页面级的「有没有出事」，
-                与选中了哪个任务无关，所以不进右栏。 */}
-            <div className="flex flex-wrap items-stretch gap-3">
-              {/* 一块，不是三块。原来是「卡片 + 橙色实心块」两种容器并排，
-                  卡片内部又用左分割线切了一段统计——同一行里三种分组语言。
-                  现在统一成「结论句 + 等分统计段」，与详情里的指标条同一套节奏。 */}
-              <div className={TASK_LAYOUT.summary}>
-                <div className={TASK_LAYOUT.summaryText}>
-                  <div className="flex items-center gap-2">
-                    <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${overview.tone === 'bad' ? 'bg-bad' : overview.tone === 'warn' ? 'bg-warn' : 'bg-ok'}`} />
-                    <span className="min-w-0 break-words text-base font-semibold">{loadError ? '上次记录：' : ''}{overview.headline}</span>
-                  </div>
-                  <div className="mt-1 break-words text-sm leading-5 text-muted-foreground">{overview.detail}</div>
-                </div>
-                {/*
-                  * 从 lg 起才露，不是 md：这一条统计段是固定宽的（5 个 86px 格 + 188px
-                  * 的下一次触发 = 618px）。768px 那一档扣掉 72px 左栏与主区左右内边距，
-                  * 剩下的宽度几乎全被它吃掉，结论条被压到接近零并被父级 overflow-hidden
-                  * 裁掉——而结论条正是这一页存在的理由（Codex #1471 P2）。
-                  * 1024px 起才有余量：888 − 618 ≈ 270px 留给结论条。
-                  * 露不出来的那一档不是信息丢失：统计值在下面的调度轴与运行流里都还在。
-                  */}
-                <div className={TASK_LAYOUT.summaryStats}>
-                  {overview.stats.map((stat) => (
-                    <div key={stat.label} className={TASK_LAYOUT.summaryStat}>
-                      <div className="truncate text-[0.625rem] uppercase tracking-wide text-muted-foreground">{stat.label}</div>
-                      <div className={`mt-0.5 font-mono text-[1.0625rem] font-semibold leading-tight ${stat.tone}`}>{stat.value}</div>
-                    </div>
-                  ))}
-                  <div className={TASK_LAYOUT.nextStat}>
-                    <div className="truncate text-[0.625rem] uppercase tracking-wide text-muted-foreground">下一次触发</div>
-                    <div className="mt-0.5 flex items-baseline gap-2">
-                      <span className="font-mono text-[1.0625rem] font-semibold leading-tight text-primary-ink">{overview.nextCountdown}</span>
-                      <span className="min-w-0 truncate text-[0.6875rem] text-muted-foreground">{overview.nextName}</span>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            {/* 高度契约：Workspace 是 height:100% 的 flex 列，外面那层 div 必须 xl:flex-1
-                才把确定高度传下来——少了它，这条 grid 写多少 flex-1 都只有内容高
-                （实测索引 381px 而不是 660px，四档冒烟里「脊柱被压扁」那条会红）。
-
-                主从：左栏索引是这一屏的脊柱，满高常驻；右栏按「选没选中任务」分两态。
-                此前索引被时间轴压到 y=445（52% 屏高）、只有 280×367，而它是使用频率
-                最高的元件；同时 2xl 才存在的第三栏让「新建」在 1536px 以下不可见。
-                两栏之后没有断点分歧，那个洞从结构上被填掉。 */}
+            {/* 左边换任务，右边看这一个：状态、走势、动作链和它的运行流。 */}
             <div className={TASK_LAYOUT.columns}>
 
               {/* 左：任务索引。窄屏（<xl）退回自然流并限高，桌面才满高填充。 */}
               <section className={`${TASK_LAYOUT.panel} max-h-[52vh] xl:max-h-none`}>
                 <div className={TASK_LAYOUT.indexHeader}>
-                  <div className="text-sm font-semibold">任务</div>
+                  <button type="button" onClick={() => setSelectedId('')} className="flex h-8 items-center gap-1.5 rounded-md pr-2 text-sm font-semibold hover:text-primary">
+                    <ArrowLeft className="h-4 w-4" />全部任务
+                  </button>
                   <span className="font-mono text-xs text-muted-foreground">{jobs.length}</span>
-                  <div className="flex-1" />
-                  <Button size="sm" onClick={newJob}>
-                    <Plus />
-                    新建
-                  </Button>
                 </div>
                 <div className="min-h-0 flex-1 overflow-auto p-2">
-                  {jobs.length === 0 ? (
-                    <div className="flex min-h-48 flex-col items-center justify-center gap-3 px-4 text-center text-sm text-muted-foreground">
-                      <AlarmClock className="h-9 w-9 opacity-60" />
-                      <div>还没有定时任务。新建一个任务后，可以每天定时调用接口或执行命令。</div>
-                    </div>
-                  ) : groupedJobs.map((group) => (
+                  {groupedJobs.map((group) => (
                     <div key={group.key}>
                       <div className="flex items-center gap-2 px-1 pb-1 pt-2">
                         <span className={`text-[0.625rem] font-semibold uppercase tracking-wide ${group.tone}`}>{group.label}</span>
@@ -649,26 +705,22 @@ export function TaskSchedulePage(): JSX.Element {
               {/* 右：两态。未选中 = 值班概览（时间轴在这里满高展开）；
                   选中 = 这一个任务（时间轴收成 44px 细带，高度让给动作链与运行流）。 */}
               <section className={TASK_LAYOUT.panel}>
-                {selectedJob ? (
                   <>
-                    {/* 三层表头（页面 / 上下文 / 详情）连排是噪音：细带自己就写着任务名，
-                        原来那行「今天 · X」与它、与详情头三处重复。合并成一层。 */}
                     <JobDetailHeader
                       job={selectedJob}
                       projectLabel={projectName(selectedJob.projectId)}
                       scheduleText={scheduleLabel(selectedJob)}
                       running={runningId === selectedJob.id}
-                      onRun={() => void runNow(selectedJob.id)}
-                      onEdit={() => { selectJob(selectedJob); openEditor(); }}
-                      onBack={() => setSelectedId('')}
+                      togglingId={togglingId}
+                      onToggle={(job) => void toggleJob(job)}
+                      onRun={(id) => void runNow(id)}
+                      onEdit={editJob}
+                      onDuplicate={duplicateJob}
+                      onDelete={(job) => void deleteJob(job)}
                     />
-                    {selectedJob.health ? <div role="status" className="border-b px-4 py-2 text-sm">
-                      定时健康：{selectedJob.health.message}
-                      {selectedJob.recoveryRequiredRunId ? <Button variant="ghost" size="sm" onClick={() => {
-                        setError('');
-                        void apiRequest(`/api/scheduled-jobs/${encodeURIComponent(selectedJob.id)}/recover`, { method: 'POST', body: { runId: selectedJob.recoveryRequiredRunId } })
-                          .then(() => load()).catch(err => setError((err as Error).message));
-                      }}>核实已有产物</Button> : null}
+                    {selectedJob.health ? <div role="status" className="flex flex-wrap items-center gap-2 border-b border-[hsl(var(--hairline))] px-4 py-2 text-xs">
+                      <span className={`h-[0.4375rem] w-[0.4375rem] rounded-full ${taskHealthTone(selectedJob)}`} />{selectedJob.health.message}
+                      {selectedJob.recoveryRequiredRunId ? <Button variant="outline" size="sm" onClick={() => recoverRun(selectedJob, selectedJob.recoveryRequiredRunId!)}>核实已有产物</Button> : null}
                     </div> : null}
                     {selectedRuns.jobId === selectedId && selectedRuns.failed ? (
                       <div
@@ -697,10 +749,12 @@ export function TaskSchedulePage(): JSX.Element {
                         <JobOverview
                           job={selectedJob}
                           scheduleText={scheduleLabel(selectedJob)}
-                          countdown={countdownTo(selectedJob.nextRunAt, now)}
+                          nextRun={releaseMoment(selectedJob.nextRunAt, now)}
                           health={healthOf(selectedJob.id)}
+                          runs={runsByJob.get(selectedJob.id) || []}
+                          now={now}
                           releaseNames={releaseNames}
-                          onEdit={() => { selectJob(selectedJob); openEditor(); }}
+                          onEdit={() => editJob(selectedJob)}
                         />
                       </div>
                       <div className="flex min-h-0 max-h-[60vh] flex-col overflow-hidden xl:max-h-none">
@@ -715,39 +769,60 @@ export function TaskSchedulePage(): JSX.Element {
                           showJobName={runScopeAll}
                           expandedRunId={expandedRunId}
                           onToggleRun={(id) => setExpandedRunId(expandedRunId === id ? '' : id)}
+                          jobOf={(id) => jobs.find((job) => job.id === id)}
+                          onRecover={recoverRun}
                         />
                       </div>
                     </div>
                   </>
-                ) : (
-                  <div className="flex min-h-0 flex-1 flex-col overflow-auto">
-                    <TimelineBand
-                      lanes={timeline.lanes}
-                      hourTicks={timeline.hourTicks}
-                      nowRatio={timeline.nowRatio}
-                      nowLabel={timeline.nowLabel}
-                      hiddenCount={timeline.hiddenCount}
-                    />
-                    <div className="min-h-0 flex-1 border-t border-[hsl(var(--hairline))]">
-                      <RunStream
-                        caption={runFilterCaption}
-                        scopeLabel=""
-                        onToggleScope={null}
-                        filter={runFilter}
-                        onFilter={setRunFilter}
-                        runs={visibleRuns}
-                        jobNameOf={jobNameOf}
-                        showJobName
-                        expandedRunId={expandedRunId}
-                        onToggleRun={(id) => setExpandedRunId(expandedRunId === id ? '' : id)}
-                      />
-                    </div>
-                  </div>
-                )}
               </section>
             </div>
           </div>
+        ) : section === 'runs' ? (
+          <RunHistory runs={runs} {...runRowProps} />
+        ) : section === 'calendar' ? (
+          <div className="flex min-w-0 flex-col gap-4">
+            <TaskAgenda jobs={jobs} runs={runs} projectName={projectName} now={now} onSelectJob={selectJob} />
+            <TimelineBand
+              lanes={timeline.lanes}
+              hourTicks={timeline.hourTicks}
+              nowRatio={timeline.nowRatio}
+              nowLabel={timeline.nowLabel}
+              hiddenCount={timeline.hiddenCount}
+            />
+          </div>
+        ) : section === 'platform' ? (
+          <PlatformTasks {...platform} now={now} onRetry={() => { setPlatform((previous) => ({ ...previous, loading: true, error: '' })); void loadPlatform(); }} />
+        ) : jobs.length === 0 ? (
+          <EmptyTasks onCreate={newJob} platformCount={platform.tasks?.length || 0} onSeePlatform={() => setSection('platform')} />
+        ) : (
+          <div className="flex min-w-0 flex-col gap-4">
+            <TaskTable
+              jobs={jobs} runsByJob={runsByJob} projectName={projectName} actionText={actionText} now={now} wide={wide}
+              runningId={runningId} togglingId={togglingId}
+              onOpen={selectJob} onOpenRun={openRun} onRun={(id) => void runNow(id)} onToggle={(job) => void toggleJob(job)}
+              onEdit={editJob} onDuplicate={duplicateJob} onDelete={(job) => void deleteJob(job)}
+            />
+            <div className="grid min-w-0 items-start gap-4 xl:grid-cols-[minmax(0,1fr)_21rem]">
+              <section className={TASK_CARD} aria-label="最近运行">
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 px-[1.125rem] py-3 text-[0.7188rem] text-muted-foreground">
+                  <h2 className="text-sm font-bold text-foreground">最近运行</h2>
+                  <span>今天 <span className="cds-ident text-foreground">{today.total} 次</span></span>
+                  {today.failed ? <span>失败 <span className="cds-ident text-bad">{today.failed}</span></span> : null}
+                  {today.running ? <span>执行中 <span className="cds-ident text-foreground">{today.running}</span></span> : null}
+                  <span className="flex-1" />
+                  {runs.length ? <Button variant="ghost" size="sm" onClick={() => setSection('runs')}>全部记录</Button> : null}
+                </div>
+                {runs.length === 0 ? <p className={`${TASK_LINE} px-[1.125rem] py-6 text-xs text-muted-foreground`}>还没有运行记录</p>
+                  : <RunRows runs={runs.slice(0, 8)} {...runRowProps} />}
+              </section>
+              <UpcomingTasks jobs={jobs} projectName={projectName} now={now} onSelectJob={selectJob} onSeeAll={() => setSection('calendar')} />
+            </div>
+          </div>
         )}
+        </div>
+        </>}
+        </div>
         {/* 创建/编辑走 shadcn Dialog：遮罩与层级由组件统一负责，不自己造
             （自己写死中性色遮罩会被 palette-contrast-guard 的棘轮拦下，那条拦得对）。
             浮层限高而非定高：表单只有三段时浮层就该只有三段高。写死 820px 会在动作链
@@ -810,6 +885,11 @@ export function TaskSchedulePage(): JSX.Element {
                           <input className={compactInputClass} value={form.intervalMinutes} onChange={(e) => setForm({ ...form, intervalMinutes: e.target.value })} inputMode="numeric" />
                         </Field>
                       ) : null}
+                      {form.scheduleType === 'push' ? (
+                        <div className="rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))] px-3 py-2 text-xs text-muted-foreground" data-push-schedule>
+                          {scheduleLabelFromForm(form)}，分支条件在发布中心修改。
+                        </div>
+                      ) : null}
                       {form.scheduleType === 'manual' ? (
                         <div className="rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))] px-3 py-2 text-xs text-muted-foreground">
                           保存后通过“立即执行”触发。
@@ -839,6 +919,9 @@ export function TaskSchedulePage(): JSX.Element {
                           <input className={compactInputClass} value={form.retryCount} onChange={(e) => setForm({ ...form, retryCount: e.target.value })} inputMode="numeric" />
                         </Field>
                       </div>
+                      <Field label="漏跑宽限秒数">
+                        <input className={compactInputClass} value={form.graceSeconds} onChange={(e) => setForm({ ...form, graceSeconds: e.target.value })} inputMode="numeric" />
+                      </Field>
                       <p className="text-xs text-muted-foreground">自动重试仅适用于 GET。发布、命令和写请求失败后需核实已有结果。</p>
                       <Field label="报告验收">
                         <label className="flex items-center gap-2 text-sm">
@@ -1254,6 +1337,7 @@ function Field({ label, children, className = '' }: { label: string; children: R
 
 function scheduleLabelFromForm(form: FormState): string {
   if (form.scheduleType === 'manual') return '仅手动触发';
+  if (form.scheduleType === 'push') return `推送 ${form.pushSchedule?.branchPattern || '任意分支'} 时触发`;
   if (form.scheduleType === 'interval') return `每 ${form.intervalMinutes || 60} 分钟触发`;
   return `每天 ${form.timeOfDay || '02:00'} 触发`;
 }
@@ -1268,12 +1352,14 @@ function jobToForm(job: ScheduledJob): FormState {
     description: job.description || '',
     enabled: job.enabled,
     scheduleType: job.schedule.type,
+    ...(job.schedule.type === 'push' ? { pushSchedule: job.schedule } : {}),
     intervalMinutes: String(job.schedule.intervalMinutes || 60),
     timeOfDay: job.schedule.timeOfDay || '02:00',
     timezone: job.schedule.timezone || 'Asia/Shanghai',
     actions: normalizeJobActions(job),
     timeoutSeconds: String(job.timeoutSeconds || 300),
     retryCount: String(job.retryCount || 0),
+    graceSeconds: String(job.scheduleGraceSeconds ?? 120),
     completion: job.completion || null,
   };
 }
@@ -1286,7 +1372,9 @@ function formToPayload(form: FormState): Omit<ScheduledJob, 'id' | 'createdAt' |
     name: form.name,
     description: form.description,
     enabled: form.enabled,
-    schedule: form.scheduleType === 'manual'
+    schedule: form.scheduleType === 'push' && form.pushSchedule
+      ? form.pushSchedule
+      : form.scheduleType === 'manual'
       ? { type: 'manual', timezone: form.timezone }
       : form.scheduleType === 'interval'
         ? { type: 'interval', intervalMinutes: Number(form.intervalMinutes) || 60, timezone: form.timezone }
@@ -1295,6 +1383,7 @@ function formToPayload(form: FormState): Omit<ScheduledJob, 'id' | 'createdAt' |
     actions,
     timeoutSeconds: Number(form.timeoutSeconds) || 300,
     retryCount: Number(form.retryCount) || 0,
+    scheduleGraceSeconds: Number(form.graceSeconds) || 120,
     completion: form.completion,
   };
 }
@@ -1337,7 +1426,6 @@ function TimelineBand({
       <div className={`${TASK_LAYOUT.timelineHeader} ${compact ? 'hidden' : 'flex'}`}>
         <div className="flex items-center gap-3">
           <span className="text-sm font-semibold">今日调度轴</span>
-          <span className="text-xs text-muted-foreground">左侧已发生，右侧待触发</span>
         </div>
         <div className="hidden items-center gap-4 text-[0.6875rem] text-muted-foreground sm:flex">
           <span className="flex items-center gap-1.5"><span className="h-0.5 w-4 rounded bg-ok" />成功</span>
@@ -1448,7 +1536,7 @@ function TimelineBand({
  * onToggleScope 为 null 时不渲染范围切换（未选中任务时没有「只看某个」可切）。
  */
 function RunStream({
-  caption, scopeLabel, onToggleScope, filter, onFilter, runs, jobNameOf, showJobName, expandedRunId, onToggleRun,
+  caption, scopeLabel, onToggleScope, filter, onFilter, runs, jobNameOf, showJobName, expandedRunId, onToggleRun, jobOf, onRecover,
 }: {
   caption: string;
   scopeLabel: string;
@@ -1460,6 +1548,8 @@ function RunStream({
   showJobName: boolean;
   expandedRunId: string;
   onToggleRun: (runId: string) => void;
+  jobOf: (jobId: string) => ScheduledJob | undefined;
+  onRecover: (job: ScheduledJob, runId: string) => void;
 }): JSX.Element {
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
@@ -1505,6 +1595,8 @@ function RunStream({
             showJobName={showJobName}
             expanded={expandedRunId === run.id}
             onToggle={() => onToggleRun(run.id)}
+            job={jobOf(run.jobId)}
+            onRecover={onRecover}
           />
         ))}
       </div>
@@ -1537,7 +1629,7 @@ function JobRow({
       <div className="flex items-center gap-2">
         <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${taskHealthTone(job)}`} />
         <span className={`min-w-0 flex-1 truncate text-[0.8125rem] font-semibold ${selected ? 'text-primary-ink' : ''}`}>{job.name}</span>
-        <span className={`shrink-0 font-mono text-[0.6875rem] ${disabled ? 'text-bad' : selected ? 'text-primary-ink' : 'text-muted-foreground'}`}>
+        <span className={`shrink-0 font-mono text-[0.6875rem] ${job.autoDisabledReason ? 'text-bad' : selected ? 'text-primary-ink' : 'text-muted-foreground'}`}>
           {disabled ? '已停用' : countdown}
         </span>
       </div>
@@ -1563,8 +1655,10 @@ function JobRow({
 
 /** 运行流的一行。动作链缩略来自 run.steps，点开展日志与逐步耗时。 */
 function RunRow({
-  run, jobName, showJobName, expanded, onToggle,
+  run, jobName, showJobName, expanded, onToggle, job, onRecover,
 }: {
+  job?: ScheduledJob;
+  onRecover: (job: ScheduledJob, runId: string) => void;
   run: ScheduledJobRun;
   jobName: string;
   /** 只看一个任务时每行都印同一个名字，12 行全是被截断的同一串字——那列该消失。 */
@@ -1599,35 +1693,7 @@ function RunRow({
       </button>
 
       {expanded ? (
-        <div className="px-4 pb-3 pl-[3.4rem]">
-          {run.steps && run.steps.length > 0 ? (
-            <div className="mb-2 space-y-1">
-              {run.steps.map((step) => (
-                <div key={step.index} className="flex items-center gap-2 rounded border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))]/60 px-2 py-1">
-                  <span className={`h-1.5 w-1.5 shrink-0 rounded-sm ${statusTone(step.status)}`} />
-                  <span className="font-mono text-[0.625rem] text-muted-foreground">{step.index}</span>
-                  <span className="min-w-0 flex-1 truncate text-[0.7188rem]">{step.name}</span>
-                  <span className="shrink-0 font-mono text-[0.6562rem] text-muted-foreground">
-                    {step.status === 'not-run' ? '未执行' : formatDuration(step.durationMs)}
-                    {step.httpStatus ? ` · ${step.httpStatus}` : step.exitCode !== undefined ? ` · exit ${step.exitCode}` : ''}
-                  </span>
-                </div>
-              ))}
-            </div>
-          ) : null}
-          {run.scheduledFor ? <div className="mb-2 text-xs">应执行：{new Date(run.scheduledFor).toLocaleString()} · {run.failureKind || runStatusLabel(run.status)}</div> : null}
-          {run.recovery ? <div data-recovery-record className="mb-2 text-xs text-warn">
-            已核实已有产物：{new Date(run.recovery.verifiedAt).toLocaleString()}；原失败：{run.recovery.error || '执行失败，原因见原运行记录'}
-            {run.recovery.failedAt ? <span>（{new Date(run.recovery.failedAt).toLocaleString()}）</span> : null}
-          </div> : null}
-          {run.artifacts?.map(artifact => <a key={artifact.reportId} className="mb-2 block text-xs underline" href={`/reports?report=${encodeURIComponent(artifact.reportId)}`}>已验证报告 · {artifact.sha256.slice(0, 12)} · {artifact.sizeBytes} 字节</a>)}
-          {run.error ? <div className="mb-2 text-[0.7188rem] text-destructive">{run.error}</div> : null}
-          {run.log ? (
-            <pre className="max-h-44 overflow-auto whitespace-pre-wrap rounded border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))] p-2 font-mono text-[0.6875rem] leading-5 text-muted-foreground">
-              {run.log}
-            </pre>
-          ) : null}
-        </div>
+        <div className="px-4 pb-3" data-run-detail={run.id}><RunDetails run={run} job={job} onRecover={onRecover} /></div>
       ) : null}
     </div>
   );
@@ -1640,15 +1706,18 @@ function RunRow({
  * 拉到 1080px 就成了整屏最响的东西，而这一页的主要行为是**读状态**不是执行。
  */
 function JobDetailHeader({
-  job, projectLabel, scheduleText, running, onRun, onEdit, onBack,
+  job, projectLabel, scheduleText, running, togglingId, onToggle, onRun, onEdit, onDuplicate, onDelete,
 }: {
   job: ScheduledJob;
   projectLabel: string;
   scheduleText: string;
   running: boolean;
-  onRun: () => void;
-  onEdit: () => void;
-  onBack: () => void;
+  togglingId: string;
+  onToggle: (job: ScheduledJob) => void;
+  onRun: (jobId: string) => void;
+  onEdit: (job: ScheduledJob) => void;
+  onDuplicate: (job: ScheduledJob) => void;
+  onDelete: (job: ScheduledJob) => void;
 }): JSX.Element {
   const disabled = Boolean(job.autoDisabledReason) || !job.enabled;
   return (
@@ -1664,7 +1733,7 @@ function JobDetailHeader({
         <div className="flex items-center gap-2">
           <span className="truncate text-[0.9375rem] font-semibold">{job.name}</span>
           {disabled ? (
-            <span className="shrink-0 rounded-full border border-destructive/40 bg-destructive/10 px-2 py-px text-[0.6562rem] font-semibold text-destructive">已停用</span>
+            <span className={`shrink-0 rounded-full border px-2 py-px text-[0.6562rem] font-semibold ${job.autoDisabledReason ? 'border-destructive/40 bg-destructive/10 text-destructive' : 'border-[hsl(var(--hairline))] text-muted-foreground'}`}>已停用</span>
           ) : null}
         </div>
         <div className="mt-0.5 flex items-center gap-2 text-[0.7188rem] text-muted-foreground">
@@ -1675,15 +1744,13 @@ function JobDetailHeader({
       </div>
       <div className="hidden flex-1 sm:block" />
       <div className="flex flex-wrap items-center gap-2 sm:shrink-0 sm:flex-nowrap">
-        <Button size="sm" onClick={onRun} disabled={running}>
-          <Play />
-          {running ? '执行中' : '立即执行'}
-        </Button>
-        <Button variant="outline" size="sm" onClick={onEdit}>
+        <TaskSwitch job={job} busy={togglingId === job.id} onToggle={onToggle} />
+        <RunButton primary job={job} running={running || isTaskRunning(job)} onRun={onRun} />
+        <Button variant="outline" size="sm" onClick={() => onEdit(job)}>
           <Pencil />
           编辑配置
         </Button>
-        <Button variant="ghost" size="sm" onClick={onBack}>返回值班概览</Button>
+        <TaskMenu job={job} onEdit={onEdit} onDuplicate={onDuplicate} onDelete={onDelete} />
       </div>
     </div>
   );
@@ -1697,11 +1764,14 @@ function JobDetailHeader({
  * 重复一种节奏，比再发明第三种容器好。
  */
 function JobOverview({
-  job, scheduleText, countdown, health, releaseNames, onEdit,
+  job, scheduleText, nextRun, health, runs, now, releaseNames, onEdit,
 }: {
+  runs: ScheduledJobRun[];
+  now: number;
   job: ScheduledJob;
   scheduleText: string;
-  countdown: string;
+  /** 具体时刻。左栏已有倒计时，这里不再重复同一个数。 */
+  nextRun: string;
   health: JobHealth;
   releaseNames: ReadonlyMap<string, string>;
   onEdit: () => void;
@@ -1712,8 +1782,8 @@ function JobOverview({
     : (job.target ? [{ ...job.target, id: 'legacy' }] : []);
   const stats = [
     {
-      label: disabled ? '已停用' : '下次触发',
-      value: disabled ? '——:——' : countdown,
+      label: '下次触发',
+      value: disabled ? '已停用' : nextRun || '—',
       tone: disabled ? 'text-muted-foreground' : 'text-primary-ink',
     },
     {
@@ -1731,9 +1801,9 @@ function JobOverview({
   ];
   return (
     <>
-      <div className="flex shrink-0 items-stretch border-b border-[hsl(var(--hairline))]">
+      <div className="grid shrink-0 grid-cols-4 items-stretch border-b border-[hsl(var(--hairline))] sm:flex">
         {stats.map((stat) => (
-          <div key={stat.label} className="min-w-0 flex-1 border-r border-[hsl(var(--hairline))] px-4 py-2 last:border-r-0">
+          <div key={stat.label} className="min-w-0 flex-1 border-r border-[hsl(var(--hairline))] px-4 py-2 last:border-r-0 max-sm:first:col-span-4 max-sm:first:border-b max-sm:first:border-r-0">
             <div className="truncate text-[0.625rem] uppercase tracking-wide text-muted-foreground">{stat.label}</div>
             <div className={`mt-0.5 truncate font-mono text-[0.9375rem] font-semibold leading-tight ${stat.tone}`}>{stat.value}</div>
           </div>
@@ -1741,22 +1811,8 @@ function JobOverview({
       </div>
 
       <div className="min-h-0 flex-1 space-y-4 overflow-auto p-4">
-        {health.bars.length > 0 ? (
-          <div className="flex items-center gap-2.5">
-            <span className="shrink-0 text-[0.625rem] uppercase tracking-wide text-muted-foreground">最近 {health.bars.length} 次</span>
-            {/* 原来是 h-6 flex-1 的大方块：拉宽后每格 105px，像被切碎的进度条而不是走势。 */}
-            <div className="flex items-end gap-[2px]">
-              {health.bars.map((status, index) => (
-                <span
-                  key={index}
-                  className={`h-3.5 w-2 rounded-[1px] ${statusTone(status)}`}
-                  style={{ opacity: 0.45 + (index / Math.max(1, health.bars.length - 1)) * 0.55 }}
-                />
-              ))}
-            </div>
-            <span className="shrink-0 text-[0.6562rem] text-muted-foreground">越靠右越新</span>
-          </div>
-        ) : null}
+        <TaskTrend job={job} runs={runs} now={now} />
+        <TaskFacts job={job} />
 
         <div>
           <div className="mb-2 flex items-center gap-2">
@@ -1816,5 +1872,21 @@ function JobOverview({
         ) : null}
       </div>
     </>
+  );
+}
+
+function EmptyTasks({ onCreate, platformCount, onSeePlatform }: {
+  onCreate: (build?: (projectId: string) => FormState) => void; platformCount: number; onSeePlatform: () => void;
+}): JSX.Element {
+  return (
+    <section className={`${TASK_CARD} px-5 py-10 text-center`}>
+      <AlarmClock className="mx-auto h-9 w-9 text-muted-foreground" />
+      <h2 className="mt-3 text-base font-semibold">还没有定时任务</h2>
+      <div className="mt-4 flex flex-wrap justify-center gap-2">
+        <Button size="sm" onClick={() => onCreate()}><Plus />空白任务</Button>
+        {TASK_TEMPLATES.map((template) => <Button key={template.key} variant="outline" size="sm" onClick={() => onCreate(template.build)}><template.icon />{template.label}</Button>)}
+      </div>
+      {platformCount ? <button type="button" className="mt-4 text-xs text-primary underline" onClick={onSeePlatform}>平台任务 {platformCount} 个</button> : null}
+    </section>
   );
 }

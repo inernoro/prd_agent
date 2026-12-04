@@ -282,7 +282,7 @@ function takeFairScheduledRuns(
   perJob: number,
 ): ScheduledJobRun[] {
   const all = runs || [];
-  if (perJob <= 0 || all.length === 0) return [];
+  if (all.length === 0) return [];
   const byJob = new Map<string, ScheduledJobRun[]>();
   for (const run of [...all].sort((a, b) => Date.parse(b.queuedAt) - Date.parse(a.queuedAt))) {
     const list = byJob.get(run.jobId);
@@ -293,9 +293,26 @@ function takeFairScheduledRuns(
   const live: ScheduledJobRun[][] = [];
   const orphan: ScheduledJobRun[][] = [];
   for (const list of byJob.values()) (liveIds.has(list[0].jobId) ? live : orphan).push(list);
-  return [...live, ...orphan]
-    .flatMap((list) => list.slice(0, perJob))
+  // 再怎么压缩，现存任务也留下最近几次的结果（不带日志）。原来一路收到 0 条：文档里别的
+  // 内容本来就超限时，每次重启都把全部运行记录清空，任务页只剩重启之后的那一两条。
+  const floor = live.length > 0 ? Math.max(1, Math.min(MIN_RUNS_PER_LIVE_JOB, Math.floor(MAX_FLOOR_RUNS / live.length))) : 0;
+  const take = (list: ScheduledJobRun[], min: number): ScheduledJobRun[] =>
+    list.slice(0, Math.max(perJob, min)).map((run, index) => index < perJob ? run : leanScheduledRun(run));
+  return [...live.flatMap((list) => take(list, floor)), ...orphan.flatMap((list) => take(list, 0))]
     .sort((a, b) => Date.parse(b.queuedAt) - Date.parse(a.queuedAt));
+}
+
+const MIN_RUNS_PER_LIVE_JOB = 20;
+const MAX_FLOOR_RUNS = 1000;
+
+/** 只留结果：状态、时间、步骤和截短的原因。 */
+function leanScheduledRun(run: ScheduledJobRun): ScheduledJobRun {
+  const { log: _log, steps, error, ...rest } = run;
+  return {
+    ...rest,
+    ...(error ? { error: error.slice(0, 300) } : {}),
+    ...(steps ? { steps: steps.slice(0, 20).map(({ error: _error, ...step }) => step) } : {}),
+  };
 }
 
 function compactGlobalRestToFit(restOfState: GlobalRest): GlobalRest {

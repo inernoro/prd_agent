@@ -302,8 +302,9 @@ describe('发布中心 · 分区外壳', () => {
   });
 
   it('宽屏判定用实测宽度，不用媒体查询', () => {
-    expect(page).toContain('new ResizeObserver');
-    expect(page).toContain('node.offsetWidth >= threshold');
-    expect(page).toContain('useMeasuredWide(threshold = 1100)');
+    const hook = read('hooks/useMeasuredWide.ts');
+    expect(hook).toContain('new ResizeObserver');
+    expect(hook).toContain('node.offsetWidth >= threshold');
+    expect(page).toContain('useMeasuredWide(1100)');
   });
 });

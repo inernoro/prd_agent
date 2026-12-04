@@ -1,6 +1,6 @@
 /** 任务调度页与其派生视图逻辑共用的数据形状，对齐 cds/src/types.ts 的服务端契约。 */
 
-export type ScheduleType = 'manual' | 'interval' | 'daily';
+export type ScheduleType = 'manual' | 'interval' | 'daily' | 'push';
 export type TargetType = 'http' | 'command' | 'release';
 export type RunStatus = 'queued' | 'running' | 'success' | 'failed' | 'skipped';
 export type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
@@ -35,7 +35,11 @@ export interface ScheduledJob {
   name: string;
   description?: string;
   enabled: boolean;
-  schedule: { type: ScheduleType; intervalMinutes?: number; timeOfDay?: string; timezone?: string };
+  schedule: {
+    type: ScheduleType; intervalMinutes?: number; timeOfDay?: string; timezone?: string;
+    /** push 专用，由发布中心编辑；本页只展示并原样带回。 */
+    branchPattern?: string; event?: 'push' | 'pr-open'; pathPattern?: string;
+  };
   target?: ScheduledJobTarget;
   actions?: ScheduledJobAction[];
   timeoutSeconds: number;
@@ -52,6 +56,8 @@ export interface ScheduledJob {
   /** 服务端投影的后续触发时刻。前端不自己按 schedule 推算，避免复制一份到期判定。 */
   nextRuns?: string[];
   consecutiveFailureCount?: number;
+  /** 近 30 天每天的结果数，键是任务时区的日期。 */
+  dailyStats?: Record<string, { success: number; failed: number; skipped: number }>;
   autoDisabledAt?: string;
   autoDisabledReason?: string;
 }
@@ -86,4 +92,18 @@ export interface ScheduledJobRun {
   log?: string;
   error?: string;
   steps?: ScheduledJobRunStep[];
+  releaseId?: string;
+}
+
+/** CDS 自己的后台工作，对齐 cds/src/services/platform-tasks.ts。 */
+export interface PlatformTask {
+  id: string;
+  name: string;
+  group: string;
+  intervalMs: number;
+  status: 'waiting' | 'running' | 'success' | 'attention' | 'failed';
+  message?: string;
+  lastFinishedAt?: string;
+  durationMs?: number;
+  nextRunAt: string;
 }
