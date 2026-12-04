@@ -874,12 +874,10 @@ describe('主题系统契约', () => {
     ]).size);
   });
 
-  it('移动端兼容提示复用跨主题语义色与固定暗色表面契约', () => {
+  it('手机提示跟着当前主题走，不钉死深色', () => {
     const gate = fs.readFileSync(MOBILE_COMPAT_GATE_PATH, 'utf8');
 
-    expect(gate).toContain("color: 'var(--semantic-warning-text)'");
-    expect(gate).toContain('className="surface-tone-dark w-full max-w-md rounded-2xl p-5 border border-token-subtle"');
-    expect(gate).toContain('data-surface-tone="dark"');
-    expect(gate).not.toContain("color: 'rgba(255, 236, 179");
+    expect(gate).toContain('surface-popover');
+    expect(gate).not.toMatch(/surface-tone-dark|rgba\(|#[0-9a-f]{3,8}\b/i);
   });
 });

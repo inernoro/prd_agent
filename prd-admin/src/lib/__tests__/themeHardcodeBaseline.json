@@ -185,12 +185,6 @@
     "darkRgbaBg": 0,
     "lightFg": 1
   },
-  "/components/MobileCompatGate.tsx": {
-    "whiteAlpha": 1,
-    "darkHex": 0,
-    "darkRgbaBg": 2,
-    "lightFg": 2
-  },
   "/components/PdfThumbnail.tsx": {
     "whiteAlpha": 0,
     "darkHex": 1,

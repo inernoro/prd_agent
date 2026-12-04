@@ -658,7 +658,7 @@ export function TeamDashboard() {
             }}
           />
           <div
-            className="relative h-full flex-none surface p-0 overflow-y-auto overflow-x-hidden"
+            className="surface-popover relative h-full flex-none p-0 overflow-y-auto overflow-x-hidden"
             style={{
               width: 'min(560px, 92vw)',
               minWidth: 'min(560px, 92vw)',
@@ -910,7 +910,7 @@ export function TeamDashboard() {
       )}
 
       {hasScopedTeams && selectedTeamId && (viewMode === 'report_list' || viewMode === 'issues') && (
-        <GlassCard variant="subtle" className="surface-raised p-0 overflow-hidden flex-1 min-h-0 flex flex-col">
+        <GlassCard variant="subtle" className="p-0 overflow-hidden flex-1 min-h-0 flex flex-col">
           <div className="px-5 py-4 flex items-center justify-between gap-3 flex-wrap" style={{ borderBottom: '1px solid var(--border-primary)' }}>
             <div className="min-w-0">
               <div className="flex items-center gap-2.5">
@@ -1059,7 +1059,7 @@ export function TeamDashboard() {
       )}
 
       {hasScopedTeams && selectedTeamId && viewMode === 'ai_summary' && canAccessTeamAiSummary && (
-        <GlassCard variant="subtle" className="surface-raised p-0 overflow-hidden">
+        <GlassCard variant="subtle" className="p-0 overflow-hidden">
           <div className="px-5 py-4 flex items-center justify-between gap-3" style={{ borderBottom: '1px solid var(--border-primary)' }}>
             <div className="min-w-0">
               <div className="flex items-center gap-2.5">
@@ -1147,7 +1147,7 @@ export function TeamDashboard() {
       </div>
       {overduePopoverOpen && overduePopoverPos && reportsView?.submissionDeadline && createPortal(
         <div
-          className={`surface rounded-xl ${isLight ? '' : 'shadow-xl'}`}
+          className={"surface-popover rounded-xl"}
           style={{
             position: 'fixed',
             left: overduePopoverPos.left,
@@ -1230,7 +1230,7 @@ export function TeamDashboard() {
       )}
       {pendingPopoverOpen && pendingPopoverPos && pendingMembers.length > 0 && createPortal(
         <div
-          className={`surface rounded-xl ${isLight ? '' : 'shadow-xl'}`}
+          className={"surface-popover rounded-xl"}
           style={{
             position: 'fixed',
             left: pendingPopoverPos.left,

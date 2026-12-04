@@ -6,7 +6,6 @@
   "/components/doc-browser/AcceptanceEvidenceGraph.tsx": 6,
   "/components/doc-browser/DocumentStoreBrowser.tsx": 1,
   "/components/llm-logs/GenerationDetailsDrawer.tsx": 12,
-  "/components/MobileCompatGate.tsx": 2,
   "/components/ui/MarkdownContent.tsx": 1,
   "/components/ui/UpdateTimeline.tsx": 2,
   "/components/visual-agent/DrawingBoardDialog.tsx": 1,
