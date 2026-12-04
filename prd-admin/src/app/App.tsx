@@ -1,4 +1,5 @@
 import HostedCollectionPage from '@/pages/hosted-collections/HostedCollectionPage';
+import { MobileSafeBoundary } from '@/components/MobileSafeBoundary';
 import { lazy, Suspense, useCallback, useEffect, useRef } from 'react';
 import { Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { useAuthStore } from '@/stores/authStore';
@@ -263,6 +264,8 @@ export default function App() {
       {!isLoginRoute && <BehaviorTrackerMount />}
       {/* 路由切换顶栏进度条：绕过 Suspense transition 语义，立刻给用户视觉反馈 */}
       <NavigationProgressBar />
+      {/* 外壳内的页面由 AppShell 自己兜；这一层兜住分享页、全屏编辑器这些不在外壳里的页面 */}
+      <MobileSafeBoundary resetKey={location.pathname}>
       <Suspense fallback={<SuspenseVideoLoader />}>
       <Routes location={location}>
         {/* Landing page - public · 用透明 fallback，避免 MAP 闪屏打断朦胧动效节奏 */}
@@ -469,6 +472,7 @@ export default function App() {
         <Route path="*" element={<Navigate to="/home" replace />} />
       </Routes>
       </Suspense>
+      </MobileSafeBoundary>
       {/* 教程入口 + 引导:挂在 App 根(Router 内、Routes 外),全局唯一实例。
           这样跨任意路由(含 shell→全屏编辑器)导航时都不卸载,本页教程能从列表「贯通」进编辑器;
           入口也始终在右上角常驻。

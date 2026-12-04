@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { Button } from '@/components/design/Button';
 import { useDefectStore } from '@/stores/defectStore';
 import { useAuthStore } from '@/stores/authStore';
+import { useIsMobile } from '@/hooks/useBreakpoint';
 import { deleteDefect, closeDefect } from '@/services';
 import { toast } from '@/lib/toast';
 import type { DefectReport } from '@/services/contracts/defectAgent';
@@ -49,6 +50,7 @@ function formatDate(iso: string | null | undefined) {
 export function DefectListRow({ defect, isRead }: DefectListRowProps) {
   const { selectedDefectId, setSelectedDefectId, removeDefectFromList, updateDefectInList, loadStats } = useDefectStore(useShallow((s) => ({ selectedDefectId: s.selectedDefectId, setSelectedDefectId: s.setSelectedDefectId, removeDefectFromList: s.removeDefectFromList, updateDefectInList: s.updateDefectInList, loadStats: s.loadStats })));
   const userId = useAuthStore((s) => s.user?.userId);
+  const isMobile = useIsMobile();
   const [deleting, setDeleting] = useState(false);
   const [completing, setCompleting] = useState(false);
 
@@ -250,6 +252,24 @@ export function DefectListRow({ defect, isRead }: DefectListRowProps) {
 
     return null;
   };
+
+  // 手机上一行放不下这些列，标题会被挤没：标题独占一行，级别、状态、时间放下面
+  if (isMobile) {
+    return (
+      <button type="button" className="flex w-full flex-col gap-1.5 px-2 py-3 text-left active:bg-token-nested" style={{ borderBottom: '1px solid var(--border-subtle)' }}
+        aria-pressed={isSelected} onClick={() => setSelectedDefectId(isSelected ? null : defect.id)}>
+        <span className="line-clamp-2 text-[15px] font-medium leading-[21px]" style={{ color: isRead ? 'var(--text-secondary)' : 'var(--text-primary)' }}>
+          {!isRead && !isArchived && <span className="mr-2 inline-block h-2 w-2 rounded-full align-middle" style={{ background: 'var(--accent-fg-blue)' }} aria-label="未查看" />}
+          {title}
+        </span>
+        <span className="flex w-full items-center gap-2 text-[12px] text-token-muted">
+          <span className="inline-flex shrink-0 items-center gap-1"><SeverityIcon size={14} style={{ color: severity.color }} />{severity.label}</span>
+          {renderStatusBadge()}
+          <span className="ml-auto shrink-0">{assigneeDisplayName} · {formatDate(defect.createdAt)}</span>
+        </span>
+      </button>
+    );
+  }
 
   return (
     <>

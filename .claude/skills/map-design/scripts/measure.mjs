@@ -101,7 +101,11 @@ function probe() {
     }
     return false;
   });
+  const typing = innerWidth < 768 ? [...scope.querySelectorAll('textarea, input:not([type]), input[type="text"], input[type="search"]')].filter(shown).filter((el) => el.getBoundingClientRect().width < 160) : [];
+  /* 手机上做不了的操作，不该出现在文字里 */
+  const mouse = innerWidth < 768 ? [...new Set([scope.innerText, ...[...scope.querySelectorAll('textarea, input')].filter(shown).map((el) => el.placeholder)].join('\n').match(/拖拽|拖到|拖进|右键|悬停|双击|Ctrl|Cmd|⌘|Shift/g) ?? [])] : [];
   return {
+    mouse, typing: typing.map((el) => `${name(el)} 只有 ${Math.round(el.getBoundingClientRect().width)}px 宽`),
     corner: corner.map(name),
     borders, nested: [...new Set(nested)], contrast: [...new Set(contrast)], touch: [...new Set(touch)], barHeights: [...new Set(bars)],
     shell: Boolean(document.querySelector('[data-app-sidebar-account], main')),
@@ -121,10 +125,11 @@ const CHECKS = [
   ['R-03', '文字对比度不低于 4.5', (m) => m.texts ? m.contrast.slice(0, 4).join('；') : '没有量到任何文字'],
   ['R-04', '没有 emoji', (m) => m.emoji ? `${m.emoji} 个` : ''],
   ['R-05', '一屏最多一个主按钮', (m) => m.primary > 1 ? `${m.primary} 个` : ''],
-  ['R-06', '没有整页横向溢出，可点区域够大', (m) => [m.overflow > 0 ? `横向超出 ${m.overflow}px` : '', ...m.touch.slice(0, 4)].filter(Boolean).join('；')],
+  ['R-06', '没有整页横向溢出，可点区域够大', (m) => [m.overflow > 0 ? `横向超出 ${m.overflow}px` : '', ...m.touch.slice(0, 4), ...m.typing.slice(0, 2)].filter(Boolean).join('；')],
   ['R-11', '从外到内最多一圈边框', (m) => m.nested.slice(0, 4).join('；')],
   ['R-12', '页头一行里的控件等高', (m) => m.phone || m.barHeights.length < 2 ? '' : m.barHeights.join(' / ')],
   ['R-21', '右下角最多一颗按钮', (m) => m.corner.length > 1 ? m.corner.join('、') : ''],
+  ['R-27', '手机上没有鼠标和键盘的说法', (m) => m.mouse.join('、')],
   ['R-17', '停着不动时不重绘', (m) => m.frames > 6 ? `2 秒画了 ${m.frames} 帧` : ''],
 ];
 const results = [];

@@ -22,17 +22,16 @@
 ## 已落地底座
 
 - `appStore.tsx`、MobileBottomSheet、移动首页、资产、个人页和通知页已有双主题迁移。
-- 移动首页已采用“继续上次、常用、近七日、动态、档案”的摘要结构。
+- 移动首页按“继续上次、常用应用、我的动态、近 7 日、更多”排列，内容直接铺在页面上；百宝箱手机和电脑共用一页。
 - 玻璃 TabBar、核心移动原语和部分 token 已对齐系统蓝。
 
 以上完成事实不再逐组件记录；后续以代码、主题棘轮和视觉证据为准。
 
 ## P1：移动端收尾
 
-1. `MobileToolboxView` 的字号、间距、圆角和 accent 全部改用现有 AS token。
-2. `MobileVisualAgentEditor` 接入双主题 token，移除固定暗色背景和硬编码强调色。
-3. Fab、OverflowMenu、CompatGate、Segmented 等共享 chrome 补齐双主题。
-4. 所有一级移动页验证浅色、暗色、安全区、键盘、底部导航和长内容滚动。
+1. `MobileVisualAgentEditor` 接入双主题 token，移除固定暗色背景和硬编码强调色。
+2. Fab、OverflowMenu、CompatGate 等共享 chrome 补齐双主题。
+3. 所有一级移动页验证浅色、暗色、安全区、键盘、底部导航和长内容滚动。
 
 ## P2：PC 设计底座
 

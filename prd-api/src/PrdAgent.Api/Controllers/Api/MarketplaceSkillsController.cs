@@ -198,6 +198,83 @@ public class MarketplaceSkillsController : ControllerBase
     }
 
     // ======================================================================
+    // 推荐（管理员挑选，14 天后自动撤下）
+    // ======================================================================
+
+    public sealed class PickSkillRequest
+    {
+        /// <summary>一句话理由，所有人都会看到</summary>
+        public string? Reason { get; set; }
+    }
+
+    [HttpGet("picks")]
+    [AllowAnonymous]
+    public async Task<IActionResult> Picks(CancellationToken ct)
+    {
+        var since = DateTime.UtcNow - MarketplaceSkillPick.Lifetime;
+        var items = await _db.MarketplaceSkillPicks
+            .Find(x => x.PickedAt > since)
+            .SortByDescending(x => x.PickedAt)
+            .Limit(20)
+            .ToListAsync(ct);
+        return Ok(ApiResponse<object>.Ok(new { items = items.Select(ToPickDto) }));
+    }
+
+    [HttpPut("{id}/pick")]
+    public async Task<IActionResult> Pick(string id, [FromBody] PickSkillRequest request, CancellationToken ct)
+    {
+        var reason = MarketplaceSkillPick.NormalizeReason(request.Reason);
+        if (reason == null)
+            return BadRequest(ApiResponse<object>.Fail("INVALID_REASON", $"写一句推荐理由，不超过 {MarketplaceSkillPick.ReasonMaxChars} 个字"));
+
+        var admin = await FindAdminAsync(ct);
+        if (admin == null)
+            return StatusCode(403, ApiResponse<object>.Fail("PERMISSION_DENIED", "仅管理员可以推荐技能"));
+
+        var exists = OfficialMarketplaceSkillInjector.IsOfficialId(id)
+            ? OfficialMarketplaceSkillInjector.BuildDtoById(id, Request, _config, admin.UserId) != null
+            : await _db.MarketplaceSkills.Find(x => x.Id == id && x.IsPublic).AnyAsync(ct);
+        if (!exists)
+            return NotFound(ApiResponse<object>.Fail("DOCUMENT_NOT_FOUND", "技能不存在或已下架"));
+
+        var pick = new MarketplaceSkillPick
+        {
+            Id = id,
+            Reason = reason,
+            PickedByUserId = admin.UserId,
+            PickedByName = string.IsNullOrWhiteSpace(admin.DisplayName) ? admin.Username : admin.DisplayName,
+            PickedByAvatar = admin.AvatarFileName,
+            PickedAt = DateTime.UtcNow,
+        };
+        await _db.MarketplaceSkillPicks.ReplaceOneAsync(x => x.Id == id, pick, new ReplaceOptions { IsUpsert = true }, ct);
+        return Ok(ApiResponse<object>.Ok(new { item = ToPickDto(pick) }));
+    }
+
+    [HttpDelete("{id}/pick")]
+    public async Task<IActionResult> Unpick(string id, CancellationToken ct)
+    {
+        if (await FindAdminAsync(ct) == null)
+            return StatusCode(403, ApiResponse<object>.Fail("PERMISSION_DENIED", "仅管理员可以取消推荐"));
+        await _db.MarketplaceSkillPicks.DeleteOneAsync(x => x.Id == id, ct);
+        return Ok(ApiResponse<object>.Ok(new { id }));
+    }
+
+    private async Task<User?> FindAdminAsync(CancellationToken ct)
+    {
+        var userId = this.GetRequiredUserId();
+        return await _db.Users.Find(x => x.UserId == userId && x.Role == UserRole.ADMIN).FirstOrDefaultAsync(ct);
+    }
+
+    private static object ToPickDto(MarketplaceSkillPick pick) => new
+    {
+        skillId = pick.Id,
+        reason = pick.Reason,
+        pickedByName = pick.PickedByName,
+        pickedByAvatar = pick.PickedByAvatar,
+        pickedAt = pick.PickedAt,
+    };
+
+    // ======================================================================
     // Zip 同源代理（详情弹窗在线预览）
     // ======================================================================
 
@@ -857,6 +934,7 @@ public class MarketplaceSkillsController : ControllerBase
         }
 
         await _db.MarketplaceSkills.DeleteOneAsync(x => x.Id == id, ct);
+        await _db.MarketplaceSkillPicks.DeleteOneAsync(x => x.Id == id, ct);
         return Ok(ApiResponse<object>.Ok(new { deleted = true }));
     }
 

@@ -21,40 +21,43 @@
 .toolbox-gallery-toolbar,
 .toolbox-gallery-options { display: flex; align-items: center; gap: 18px; }
 .toolbox-gallery-toolbar { width: 100%; min-width: 0; justify-content: space-between; flex-wrap: wrap; row-gap: 8px; }
-.toolbox-gallery-options { flex-shrink: 0; gap: 14px; margin-left: auto; }
-.toolbox-gallery-options .workspace-select { min-height: 30px; padding: 0 8px; font-size: 12px; }
+.toolbox-gallery-options { flex-shrink: 0; gap: 8px; margin-left: auto; }
+.toolbox-gallery-options select { height: 34px; padding: 0 10px; color: var(--text-secondary); font-size: 13px; cursor: pointer; }
 .toolbox-gallery > .surface-nav-bar { overflow: visible; }
-.toolbox-kind-select { position: relative; display: flex; align-items: center; height: 30px; min-width: 124px; border-radius: var(--radius-control); background: var(--bg-secondary); color: var(--text-secondary); }
-.toolbox-kind-select select { width: 100%; height: 100%; appearance: none; padding: 0 30px 0 32px; border-radius: inherit; outline: none; background: transparent; color: inherit; font-size: 12px; cursor: pointer; }
-.toolbox-kind-select select:focus-visible { outline: 2px solid var(--border-focus); outline-offset: 2px; }
-.toolbox-kind-select option { background: var(--bg-elevated); color: var(--text-primary); }
-.toolbox-kind-select > svg { position: absolute; right: 10px; pointer-events: none; }
-.toolbox-kind-select > .toolbox-kind-icon { right: auto; left: 10px; }
-.toolbox-gallery-count { min-width: 65px; white-space: nowrap; text-align: right; color: var(--text-secondary); font-size: 12px; }
 .toolbox-gallery .toolbox-content { overscroll-behavior: contain; }
-.toolbox-gallery .toolbox-card-grid { grid-template-columns: repeat(auto-fill, minmax(min(100%, 244px), 1fr)); gap: 12px; }
-.toolbox-gallery .toolbox-tool-card { min-height: 0; padding: 0; gap: 0; border-radius: 12px; isolation: isolate; }
-.toolbox-gallery .toolbox-tool-card:hover { box-shadow: var(--media-card-shadow); }
-.toolbox-card-visual { position: relative; flex-shrink: 0; width: 100%; aspect-ratio: 2 / 1; overflow: hidden; }
-.toolbox-gallery .toolbox-tool-card[data-has-artwork="true"] .toolbox-card-heading { position: absolute; top: 12px; right: 12px; }
-.toolbox-gallery .toolbox-card-heading > div > div { align-items: center; }
-.toolbox-gallery-caption { min-width: 0; padding: 9px 42px 10px 16px; border-top: 1px solid var(--media-card-edge); background: var(--media-card-base); }
-.toolbox-gallery-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 16px; font-weight: 600; line-height: 22px; color: var(--text-on-media); }
-.toolbox-gallery-description { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: 2px; font-size: 12px; line-height: 18px; color: var(--text-on-media-muted); }
-.toolbox-gallery .toolbox-card-footer { padding-top: 0; border-top: 0; }
-.toolbox-gallery .toolbox-tool-card[data-has-footer-details="false"] .toolbox-card-footer { position: absolute; right: 13px; bottom: 19px; margin: 0; }
-.toolbox-gallery .toolbox-card-footer button[aria-pressed] { width: 24px; height: 24px; border-radius: 6px; }
-.toolbox-gallery .toolbox-card-footer button[aria-pressed]:hover { background: var(--media-card-tag-bg); }
-.toolbox-gallery .toolbox-card-footer button[aria-pressed] svg { width: 15px; height: 15px; }
-.toolbox-gallery .toolbox-card-tags { position: absolute; right: 12px; bottom: 76px; left: 12px; margin: 0; padding: 6px; border: 1px solid var(--media-card-tag-border); border-radius: 7px; background: var(--media-card-panel); opacity: 0; pointer-events: none; transform: translateY(4px); transition: opacity 150ms ease, transform 150ms ease; }
-.toolbox-gallery .toolbox-tool-card:hover .toolbox-card-tags,
-.toolbox-gallery .toolbox-tool-card:focus-within .toolbox-card-tags { opacity: 1; pointer-events: auto; transform: translateY(0); }
-.toolbox-gallery .toolbox-tool-card[data-has-artwork="false"] { min-height: 220px; padding: 16px; border: 1px solid var(--border-subtle); }
-.toolbox-gallery .toolbox-tool-card[data-has-artwork="false"] .toolbox-gallery-caption { margin-top: auto; padding: 12px 0; border: 0; background: transparent; }
-.toolbox-gallery .toolbox-tool-card[data-has-artwork="false"] .toolbox-gallery-name { color: var(--text-primary); }
-.toolbox-gallery .toolbox-tool-card[data-has-artwork="false"] .toolbox-gallery-description { color: var(--text-muted); }
-.toolbox-gallery .toolbox-tool-card[data-has-footer-details="true"] .toolbox-card-footer { margin: 0; }
-.toolbox-gallery .toolbox-tool-card:focus-visible { outline: 2px solid var(--border-focus); outline-offset: 2px; }
+/* 一格：插画就是卡片，名称和用途写在下面的页面上。 */
+.toolbox-group + .toolbox-group { margin-top: 32px; }
+.toolbox-group-heading { display: flex; align-items: baseline; gap: 8px; margin: 0 0 12px; color: var(--text-primary); font-size: 15px; font-weight: 600; }
+.toolbox-group-heading span,
+.toolbox-group-heading small { color: var(--text-muted); font-size: 12px; font-weight: 400; font-variant-numeric: tabular-nums; }
+.toolbox-gallery .toolbox-card-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 244px), 1fr)); gap: 24px 16px; }
+.tool-tile { min-width: 0; cursor: pointer; }
+.tool-tile-art { position: relative; display: grid; place-items: center; width: 100%; aspect-ratio: 2 / 1; overflow: hidden; border-radius: 14px; background: var(--media-card-base); transition: filter 160ms ease; }
+.tool-tile:hover .tool-tile-art { filter: brightness(1.12); }
+.tool-tile-body { display: flex; align-items: flex-start; gap: 4px; padding: 10px 2px 0; }
+.tool-tile-title { display: flex; align-items: baseline; gap: 6px; min-width: 0; margin: 0; font-size: 15px; font-weight: 600; line-height: 22px; }
+.tool-tile-name { min-width: 0; overflow: hidden; color: var(--text-primary); font: inherit; text-align: left; text-overflow: ellipsis; white-space: nowrap; cursor: inherit; }
+.tool-tile-name:focus-visible { outline: 2px solid var(--border-focus); outline-offset: 2px; border-radius: 4px; }
+.tool-tile-mark { flex-shrink: 0; color: var(--text-muted); font-size: 12px; font-weight: 400; }
+.tool-tile-mark[data-kind='new'] { color: var(--accent-fg-blue); font-weight: 500; }
+.tool-tile-desc { margin: 1px 0 0; overflow: hidden; color: var(--text-muted); font-size: 13px; line-height: 19px; text-overflow: ellipsis; white-space: nowrap; }
+.tool-tile-desc > span::after { content: ' · '; }
+.tool-tile-actions { display: flex; flex-shrink: 0; align-items: center; margin-right: -4px; cursor: default; }
+.tool-tile-action { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: 8px; color: var(--text-muted); cursor: pointer; transition: opacity 120ms ease; }
+.tool-tile-action:hover { background: var(--bg-secondary); color: var(--text-primary); }
+.tool-tile-action[aria-pressed='true'] { color: var(--accent-fg-amber); }
+.tool-tile-action[data-quiet] { opacity: 0; }
+.tool-tile:is(:hover, :focus-within) .tool-tile-action[data-quiet] { opacity: 1; }
+.tool-tile-publish { height: 28px; padding: 0 10px; border-radius: 8px; background: var(--bg-secondary); color: var(--text-primary); font-size: 12px; font-weight: 500; cursor: pointer; }
+.tool-tile :is(.tool-tile-action, .tool-tile-publish):focus-visible { outline: 2px solid var(--border-focus); outline-offset: -2px; }
+@media (hover: none) { .tool-tile-action[data-quiet] { opacity: 1; } }
+/* 列表复用同一格和相同操作，只改变图文排布。 */
+.toolbox-gallery .toolbox-card-grid[data-display-mode="list"] { grid-template-columns: 1fr; gap: 2px; }
+.tool-tile[data-display-mode="list"] { display: flex; align-items: center; gap: 14px; margin: 0 -8px; padding: 8px; border-radius: 12px; }
+.tool-tile[data-display-mode="list"]:hover { background: var(--bg-secondary); }
+.tool-tile[data-display-mode="list"] .tool-tile-art { flex-shrink: 0; width: 104px; border-radius: 10px; }
+.tool-tile[data-display-mode="list"] .tool-tile-art > svg { width: 22px; height: 22px; }
+.tool-tile[data-display-mode="list"] .tool-tile-body { flex: 1; align-items: center; min-width: 0; padding: 0 4px 0 0; }
 .toolbox-results-heading,
 .toolbox-results-title { display: flex; align-items: center; gap: 12px; min-width: 0; }
 .toolbox-results-heading { justify-content: space-between; margin-bottom: 12px; }
@@ -63,25 +66,27 @@
 .toolbox-quick-more:hover { color: var(--text-primary); background: var(--bg-card-hover); }
 .toolbox-discovery-empty { min-height: 270px; padding: 24px; }
 .toolbox-empty-icon { display: flex; align-items: center; justify-content: center; width: 52px; height: 52px; border-radius: 14px; color: var(--text-muted); background: var(--bg-tertiary); }
-/* 列表复用同一张卡和相同操作，只改变图文排布。 */
-.toolbox-gallery .toolbox-card-grid[data-display-mode="list"] { grid-template-columns: 1fr; gap: 10px; }
-.toolbox-gallery .toolbox-card-grid[data-display-mode="list"] .toolbox-tool-card { display: grid; grid-template-columns: 148px minmax(0, 1fr) auto; min-height: 90px; }
-.toolbox-gallery .toolbox-card-grid[data-display-mode="list"] .toolbox-card-visual { height: 90px; aspect-ratio: auto; }
-.toolbox-gallery .toolbox-card-grid[data-display-mode="list"] .toolbox-gallery-caption { grid-column: 2; grid-row: 1; align-self: stretch; display: flex; flex-direction: column; justify-content: center; border-top: 0; padding: 12px 140px 12px 20px; }
-.toolbox-gallery .toolbox-card-grid[data-display-mode="list"] .toolbox-card-heading { z-index: 20; }
-.toolbox-gallery .toolbox-card-grid[data-display-mode="list"] .toolbox-card-footer { bottom: 32px; right: 20px; }
-.toolbox-gallery .toolbox-card-grid[data-display-mode="list"] .toolbox-card-tags { top: 10px; bottom: auto; left: auto; max-width: 280px; right: 70px; }
-.toolbox-gallery .toolbox-card-grid[data-display-mode="list"] .toolbox-tool-card[data-has-artwork="false"] { padding: 0; }
-.toolbox-gallery .toolbox-card-grid[data-display-mode="list"] .toolbox-tool-card[data-has-artwork="false"] .toolbox-card-heading { align-self: center; justify-self: center; grid-column: 1; grid-row: 1; }
-.toolbox-gallery .toolbox-card-grid[data-display-mode="list"] .toolbox-tool-card[data-has-footer-details="true"] .toolbox-gallery-caption { padding-right: 16px; }
-.toolbox-gallery .toolbox-card-grid[data-display-mode="list"] .toolbox-tool-card[data-has-footer-details="true"] .toolbox-card-footer { grid-column: 3; grid-row: 1; align-self: center; position: static; max-width: 260px; min-width: 0; padding: 12px 20px 12px 0; }
 @media (max-width: 1100px) {
   .toolbox-discovery-search { width: 250px; }
   .toolbox-header-actions { gap: 10px; }
   .toolbox-gallery-options { gap: 10px; }
 }
-@media (max-width: 860px) {
-  .toolbox-gallery-options .toolbox-kind-select { min-width: 108px; }
-  .toolbox-gallery-count { display: none; }
+@media (prefers-reduced-motion: reduce) { .tool-tile-art { transition: none; } }
+@media (max-width: 767px) {
+  .toolbox-mobile-head { display: flex; gap: 8px; padding: 8px 4px 0; }
+  .toolbox-mobile-head .toolbox-discovery-search { flex: 1; width: auto; height: 40px; }
+  .toolbox-mobile-head .map-btn { width: 40px; height: 40px; padding: 0; }
+  .toolbox-gallery-toolbar { flex-wrap: nowrap; justify-content: flex-start; gap: 8px; padding: 0 4px; overflow-x: auto; scrollbar-width: none; }
+  .toolbox-gallery-toolbar > * { flex-shrink: 0; }
+  .toolbox-gallery-options { margin-left: 0; }
+  .toolbox-gallery .toolbox-content { padding: 0 4px 24px; }
+  .toolbox-gallery .toolbox-card-grid { grid-template-columns: 1fr 1fr; gap: 18px 12px; }
+  .tool-tile-art { border-radius: 12px; aspect-ratio: 16 / 10; }
+  .tool-tile-body { padding-top: 8px; }
+  .tool-tile-title { font-size: 14px; line-height: 20px; }
+  .tool-tile-desc { font-size: 12px; line-height: 17px; }
+  /* 手机上长按出菜单，收藏也在里面；窄格子里不再各放一颗按钮，已收藏的仍亮着 */
+  .tool-tile-action { width: 32px; height: 32px; }
+  .tool-tile-action[data-quiet]:not([aria-haspopup]) { display: none; }
+  .toolbox-discovery-empty { min-height: 200px; }
 }
-@media (prefers-reduced-motion: reduce) { .toolbox-gallery .toolbox-card-tags { transition: none; } }

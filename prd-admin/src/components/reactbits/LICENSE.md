@@ -16,7 +16,6 @@ upstream changed.
 | File | Upstream | Variant |
 |------|----------|---------|
 | `Threads.tsx` / `Threads.css` | `src/ts-default/Backgrounds/Threads/` at `c83b5e7e026f003af33ff9ebc3d93afb5c86ad22` | TS + CSS |
-| `SpotlightCard.tsx` | `src/ts-tailwind/Components/SpotlightCard/SpotlightCard.tsx` | TS + Tailwind |
 | `BlurText.tsx` / `CountUp.tsx` / `DecryptedText.tsx` / `ShinyText.tsx` / `SplitText.tsx` | same path tree | TS + Tailwind |
 
 注：曾短暂引入 `PixelCard.tsx` 用于官方卡，后改为自研的 `SkillGlyph`（手绘古典线描），
