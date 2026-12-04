@@ -1293,3 +1293,44 @@ test('首页作品广场和视频资产都能预览团队发布的成片', async
   preview = page.getByRole('dialog', { name: '团队分享的成片' });
   await expect(preview.frameLocator('iframe').getByRole('button', { name: '播放团队成片' })).toBeVisible();
 });
+
+test('单篇分享的标题与说明保持紧凑且底边留空', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const token = 'standalone-review';
+  const site = { id: 'standalone', title: '单篇网页', description: '由知识驱动设计生成',
+    siteUrl: 'https://hosting.example/standalone/index.html', entryFile: 'index.html', viewerIsOwner: true, contentShape: 'multi-file' };
+  const sharePath = `/api/web-pages/shares/view/${token}`;
+  const contextsPath = `/api/web-pages/${site.id}/collection-contexts`;
+  await page.addInitScript(() => {
+    localStorage.setItem('prd-admin-auth', JSON.stringify({ state: {
+      isAuthenticated: true, user: { userId: 'author', username: 'author' },
+      token: 'author-session', permissions: [], permissionsLoaded: true,
+      menuCatalog: [], menuCatalogLoaded: true,
+    }, version: 0 }));
+  });
+  await page.route('https://hosting.example/**', route => route.fulfill({ contentType: 'text/html; charset=utf-8', body: '<!doctype html><h1>单篇正文</h1>' }));
+  await page.route('**/api/**', route => {
+    const { pathname } = new URL(route.request().url());
+    let data: unknown = { items: [] };
+    if (pathname === sharePath) {
+      data = { title: site.title, shareType: 'single', sites: [site], createdBy: 'author', createdAt: '2026-11-26T12:00:00Z' };
+    }
+    if (pathname === contextsPath) data = { items: [], total: 0, totalContexts: 0, page: 1, pageSize: 20 };
+    if (pathname === `${sharePath}/revisions`) data = [{ id: 'current', siteId: site.id, versionLabel: 'V1',
+      contentVersionKey: '2026-11-26T12:00:00Z', canPreview: true, isCurrent: true, siteUrl: site.siteUrl }];
+    if (pathname.endsWith('/comments')) data = { comments: [], commentsEnabled: true, canComment: true };
+    return route.fulfill({ json: { success: true, data, error: null } });
+  });
+  await page.goto(`/s/wp/${token}`);
+  await expect(page.frameLocator('iframe[title="单篇网页"]').getByRole('heading', { name: '单篇正文' })).toBeVisible();
+  const toolbar = page.locator('.review-reader-toolbar');
+  await expect(toolbar.getByRole('button', { name: '修改标题' })).toBeVisible();
+  await expect(toolbar.getByText(site.description, { exact: true })).toBeVisible();
+  const geometry = await toolbar.evaluate(bar => {
+    const title = bar.querySelector('.review-reader-identity-line > span')!.getBoundingClientRect();
+    const description = bar.querySelector('.review-reader-source')!.getBoundingClientRect();
+    return { gap: description.top - title.bottom, bottom: bar.getBoundingClientRect().bottom - description.bottom };
+  });
+  expect.soft(geometry.gap, '标题到说明的间距').toBeLessThanOrEqual(5);
+  expect.soft(geometry.bottom, '说明到工具栏底边的间距').toBeGreaterThanOrEqual(7);
+});
