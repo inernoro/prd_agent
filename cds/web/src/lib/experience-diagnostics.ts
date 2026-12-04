@@ -4,6 +4,7 @@ import { EXPERIENCE_TRACE_QUERY, experienceResource, experienceStream,
 import { apiUrl } from '@/lib/api';
 
 const STALL_MS = 5_000;
+const TRACE_SETTING = 'cds:performance-trace';
 const tasks: PerformanceEntry[] = [];
 let observing = false;
 let measuredDocument = false;
@@ -12,6 +13,15 @@ let visibleRoute: { route: ExperienceRoute; mark: PageMark } | undefined;
 let lastTaskReport = -10_000;
 
 type PageMark = { start: number; from: 'navigation' | 'route'; done: boolean };
+
+function tracingEnabled(): boolean {
+  const optIn = new URLSearchParams(location.search).get('cdsPerf');
+  try {
+    if (optIn === '1') sessionStorage.setItem(TRACE_SETTING, '1');
+    if (optIn === '0') sessionStorage.removeItem(TRACE_SETTING);
+    return sessionStorage.getItem(TRACE_SETTING) === '1';
+  } catch { return optIn === '1'; }
+}
 
 function randomId(): string | undefined {
   return typeof crypto.randomUUID === 'function' ? crypto.randomUUID().replace(/-/g, '') : undefined;
@@ -60,6 +70,7 @@ function resourceTimings(start: number) {
 export function useExperienceReady(route: ExperienceRoute, visit: string, ready: boolean): void {
   const mark = useRef<PageMark>();
   useEffect(() => {
+    if (!tracingEnabled()) return;
     observeTasks();
     const nav = performance.getEntriesByType('navigation')[0];
     const isDocument = !measuredDocument && nav && new URL(nav.name).pathname === location.pathname;
@@ -103,8 +114,9 @@ function reportPage(route: ExperienceRoute, mark: PageMark, phase: 'ready' | 'wa
 export function observeExperienceStream(path: string) {
   const url = new URL(path, location.origin);
   const stream = url.origin === location.origin ? experienceStream(url.pathname) : null;
-  view ??= randomId();
-  const trace = stream && view ? randomId() : undefined;
+  const enabled = stream !== null && tracingEnabled();
+  if (enabled) view ??= randomId();
+  const trace = enabled && view ? randomId() : undefined;
   if (trace) url.searchParams.set(EXPERIENCE_TRACE_QUERY, trace);
   const started = performance.now();
   let openedMs: number | null = null;
