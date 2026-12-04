@@ -3,13 +3,15 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ModelTypePicker } from '@/components/model/ModelTypePicker';
 import { GlassCard } from '@/components/design/GlassCard';
 import { PageHeader } from '@/components/design/PageHeader';
-import { Badge } from '@/components/design/Badge';
+import { Button } from '@/components/design/Button';
+import { EmptyState, SearchField } from '@/components/design/ListPage';
+import { SegmentPills } from '@/components/design/SegmentPills';
 import { useBreakpoint } from '@/hooks/useBreakpoint';
 import { Dialog } from '@/components/ui/Dialog';
 import { readSseStream } from '@/lib/sse';
 import { useAuthStore } from '@/stores/authStore';
 import { SystemPromptsPanel } from '@/components/skills/SystemPromptsPanel';
-import { Sparkles, Square, Copy, Save } from 'lucide-react';
+import { ArrowLeft, Copy, PanelLeftClose, PanelLeftOpen, Plus, Save, Sparkles, Square, Trash2 } from 'lucide-react';
 import {
   listAdminSkills,
   createAdminSkill,
@@ -27,7 +29,6 @@ import {
 interface SkillTemplate {
   title: string;
   description: string;
-  icon: string;
   category: string;
   tags: string[];
   roles: string[];
@@ -35,14 +36,12 @@ interface SkillTemplate {
   acceptsUserInput: boolean;
   promptTemplate: string;
   outputMode: string;
-  color: { bg: string; text: string; border: string };
 }
 
 const SKILL_TEMPLATES: SkillTemplate[] = [
   {
     title: 'PRD 需求审查',
     description: '对 PRD 文档进行全面审查，检查需求完整性、一致性和可行性',
-    icon: '🔍',
     category: 'analysis',
     tags: ['审查', '需求', 'PRD'],
     roles: ['PM'],
@@ -50,12 +49,10 @@ const SKILL_TEMPLATES: SkillTemplate[] = [
     acceptsUserInput: false,
     promptTemplate: '请对当前 PRD 文档进行全面审查，包括：\n1. 需求完整性检查\n2. 逻辑一致性验证\n3. 技术可行性评估\n4. 边界条件分析\n5. 改进建议',
     outputMode: 'chat',
-    color: { bg: 'rgba(99, 102, 241, 0.12)', text: 'var(--accent-fg-blue)', border: 'rgba(99, 102, 241, 0.25)' },
   },
   {
     title: '测试用例生成',
     description: '根据 PRD 自动生成测试用例，覆盖功能测试、边界测试和异常场景',
-    icon: '🧪',
     category: 'testing',
     tags: ['测试', 'QA', '用例'],
     roles: ['QA'],
@@ -63,12 +60,10 @@ const SKILL_TEMPLATES: SkillTemplate[] = [
     acceptsUserInput: true,
     promptTemplate: '根据当前 PRD 内容，生成完整的测试用例，包括：\n1. 正向功能测试\n2. 边界值测试\n3. 异常场景测试\n4. 兼容性测试\n5. 性能测试建议\n\n输出格式：表格（编号/模块/测试点/步骤/预期结果/优先级）',
     outputMode: 'chat',
-    color: { bg: 'rgba(34, 197, 94, 0.12)', text: 'var(--accent-fg-success)', border: 'rgba(34, 197, 94, 0.25)' },
   },
   {
     title: '技术方案评估',
     description: '从开发角度分析 PRD，评估技术复杂度并给出架构建议',
-    icon: '💻',
     category: 'development',
     tags: ['技术', '架构', '评估'],
     roles: ['DEV'],
@@ -76,12 +71,10 @@ const SKILL_TEMPLATES: SkillTemplate[] = [
     acceptsUserInput: true,
     promptTemplate: '请从技术角度分析当前 PRD，包括：\n1. 技术复杂度评估（高/中/低）\n2. 推荐技术架构方案\n3. 数据模型设计建议\n4. API 接口设计\n5. 潜在技术风险\n6. 工作量估算（人天）',
     outputMode: 'chat',
-    color: { bg: 'rgba(59, 130, 246, 0.12)', text: 'var(--accent-fg-blue)', border: 'rgba(59, 130, 246, 0.25)' },
   },
   {
     title: '用户故事拆分',
     description: '将 PRD 拆分为用户故事，按优先级排序并估算故事点',
-    icon: '📖',
     category: 'analysis',
     tags: ['用户故事', '拆分', '敏捷'],
     roles: ['PM'],
@@ -89,12 +82,10 @@ const SKILL_TEMPLATES: SkillTemplate[] = [
     acceptsUserInput: false,
     promptTemplate: '将当前 PRD 拆分为用户故事：\n1. 按功能模块分组\n2. 每个故事包含：标题、As a/I want/So that 描述、验收标准\n3. 标注优先级（P0/P1/P2）\n4. 估算故事点\n5. 标注依赖关系',
     outputMode: 'chat',
-    color: { bg: 'rgba(168, 85, 247, 0.12)', text: 'var(--accent-fg-violet)', border: 'rgba(168, 85, 247, 0.25)' },
   },
   {
     title: 'API 文档生成',
     description: '根据 PRD 中的功能描述，自动生成 RESTful API 接口文档',
-    icon: '📡',
     category: 'development',
     tags: ['API', '文档', '接口'],
     roles: ['DEV'],
@@ -102,12 +93,10 @@ const SKILL_TEMPLATES: SkillTemplate[] = [
     acceptsUserInput: true,
     promptTemplate: '根据 PRD 生成 RESTful API 文档：\n1. 接口列表（路径/方法/描述）\n2. 请求参数（Query/Body/Path）\n3. 响应结构（JSON Schema）\n4. 错误码定义\n5. 认证方式说明\n\n格式：Markdown，每个接口一个章节',
     outputMode: 'chat',
-    color: { bg: 'rgba(236, 72, 153, 0.12)', text: 'var(--accent-fg-danger)', border: 'rgba(236, 72, 153, 0.25)' },
   },
   {
     title: '竞品对比分析',
     description: '将 PRD 功能与市场竞品对比，找出差异化优势和改进空间',
-    icon: '📊',
     category: 'analysis',
     tags: ['竞品', '分析', '市场'],
     roles: [],
@@ -115,12 +104,10 @@ const SKILL_TEMPLATES: SkillTemplate[] = [
     acceptsUserInput: true,
     promptTemplate: '基于当前 PRD 进行竞品分析：\n1. 核心功能对比矩阵\n2. 差异化优势识别\n3. 功能缺口分析\n4. 用户体验对比\n5. 改进建议（优先级排序）\n\n{{userInput}}',
     outputMode: 'chat',
-    color: { bg: 'rgba(245, 158, 11, 0.12)', text: 'var(--accent-fg-warning)', border: 'rgba(245, 158, 11, 0.25)' },
   },
   {
     title: '数据库设计',
     description: '从 PRD 中提取数据实体，生成数据库表结构设计',
-    icon: '🗃️',
     category: 'development',
     tags: ['数据库', '设计', '建模'],
     roles: ['DEV'],
@@ -128,12 +115,10 @@ const SKILL_TEMPLATES: SkillTemplate[] = [
     acceptsUserInput: false,
     promptTemplate: '根据 PRD 设计数据库结构：\n1. 实体识别与关系分析（ER 图描述）\n2. 集合/表结构设计（字段名/类型/说明/索引）\n3. 数据关联关系\n4. 索引设计建议\n5. 数据迁移注意事项',
     outputMode: 'chat',
-    color: { bg: 'rgba(20, 184, 166, 0.12)', text: 'var(--accent-fg-blue)', border: 'rgba(20, 184, 166, 0.25)' },
   },
   {
     title: '风险评估报告',
     description: '识别项目中的风险点，评估影响程度并制定应对策略',
-    icon: '⚠️',
     category: 'analysis',
     tags: ['风险', '评估', '项目管理'],
     roles: ['PM'],
@@ -141,12 +126,10 @@ const SKILL_TEMPLATES: SkillTemplate[] = [
     acceptsUserInput: false,
     promptTemplate: '对当前 PRD 进行风险评估：\n1. 风险识别（技术/业务/资源/时间）\n2. 风险矩阵（概率 × 影响程度）\n3. 每个风险的应对策略\n4. 关键里程碑风险预警\n5. 风险监控建议',
     outputMode: 'chat',
-    color: { bg: 'rgba(239, 68, 68, 0.12)', text: 'var(--accent-fg-danger)', border: 'rgba(239, 68, 68, 0.25)' },
   },
   {
     title: '验收标准生成',
     description: '为 PRD 中每个功能点生成可量化的验收标准',
-    icon: '✅',
     category: 'testing',
     tags: ['验收', '标准', 'DoD'],
     roles: ['QA', 'PM'],
@@ -154,15 +137,14 @@ const SKILL_TEMPLATES: SkillTemplate[] = [
     acceptsUserInput: false,
     promptTemplate: '为 PRD 中每个功能模块生成验收标准（Definition of Done）：\n1. 功能验收标准（可测试的条目）\n2. 性能验收标准（响应时间/吞吐量）\n3. 安全验收标准\n4. 兼容性验收标准\n5. 文档验收标准\n\n格式：复选框列表，每个条目可直接用于验收',
     outputMode: 'chat',
-    color: { bg: 'rgba(16, 185, 129, 0.12)', text: 'var(--accent-fg-success)', border: 'rgba(16, 185, 129, 0.25)' },
   },
 ];
 
-const CATEGORY_MAP: Record<string, { label: string; icon: string }> = {
-  analysis: { label: '分析', icon: '📋' },
-  testing: { label: '测试', icon: '🧪' },
-  development: { label: '开发', icon: '💻' },
-  general: { label: '通用', icon: '⚡' },
+const CATEGORY_LABEL: Record<string, string> = {
+  analysis: '分析',
+  testing: '测试',
+  development: '开发',
+  general: '通用',
 };
 
 // ━━━ 默认配置 ━━━━━━━━
@@ -300,13 +282,7 @@ export default function SkillsPage() {
 
   // ━━━ 统计 ━━━
 
-  const stats = useMemo(() => {
-    const total = skills.length;
-    const enabled = skills.filter(s => s.isEnabled).length;
-    const system = skills.filter(s => s.visibility === 'system').length;
-    const categories = [...new Set(skills.map(s => s.category))].length;
-    return { total, enabled, system, categories };
-  }, [skills]);
+  const enabledCount = useMemo(() => skills.filter(s => s.isEnabled).length, [skills]);
 
   // ━━━ 填充表单 ━━━
 
@@ -361,7 +337,7 @@ export default function SkillsPage() {
     setTitle(tpl.title);
     setDescription(tpl.description);
     setSkillKey('');
-    setIcon(tpl.icon);
+    setIcon('');
     setCategory(tpl.category);
     setTags(tpl.tags.join(', '));
     setRoles(tpl.roles);
@@ -600,11 +576,14 @@ export default function SkillsPage() {
 
   // ━━━ 分组显示 ━━━
 
-  const grouped = useMemo(() => {
-    const system = skills.filter(s => s.visibility === 'system');
-    const pub = skills.filter(s => s.visibility === 'public');
-    return { system, public: pub };
-  }, [skills]);
+  const groups = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    const hit = (s: AdminSkill) => !q || s.title.toLowerCase().includes(q) || s.skillKey.toLowerCase().includes(q);
+    return [
+      { label: '系统技能', items: skills.filter(s => s.visibility === 'system' && hit(s)) },
+      { label: '公共技能', items: skills.filter(s => s.visibility === 'public' && hit(s)) },
+    ].filter(group => group.items.length > 0);
+  }, [skills, searchQuery]);
 
   // ━━━ 模板过滤 ━━━
 
@@ -642,7 +621,7 @@ export default function SkillsPage() {
   }, []);
 
   return (
-    <div className="flex flex-col gap-4 h-[calc(100vh-6rem)]">
+    <div className="flex h-full min-h-0 flex-col gap-4">
       {/* ━━━ 顶部 Header ━━━ */}
       <PageHeader
         title="技能管理"
@@ -651,285 +630,104 @@ export default function SkillsPage() {
         onTabChange={(k) => { setActiveTab(k as TabKey); setSelected(null); setIsCreating(false); }}
         actions={
           activeTab === 'skills' ? (
-            <div className="flex items-center gap-2">
-              <button
-                onClick={handleNew}
-                className="text-xs px-3 py-1.5 rounded-lg transition"
-                style={{
-                  background: 'var(--gold-gradient)',
-                  color: '#fff',
-                  boxShadow: '0 2px 8px -1px rgba(99, 102, 241, 0.35)',
-                }}
-              >
-                + 新建技能
-              </button>
-            </div>
+            <Button size="sm" variant="primary" onClick={handleNew}><Plus size={14} />新建技能</Button>
           ) : undefined
         }
       />
 
-      {/* ━━━ 统计卡片 ━━━ */}
-      {activeTab === 'skills' && !mobileShowEditor && (
-        <div className={`grid gap-3 ${isMobile ? 'grid-cols-2' : 'grid-cols-4'}`}>
-          <StatCard label="总技能数" value={stats.total} icon="⚡" color="rgba(99, 102, 241, 0.9)" />
-          <StatCard label="已启用" value={stats.enabled} icon="✅" color="rgba(34, 197, 94, 0.9)" />
-          <StatCard label="系统技能" value={stats.system} icon="🔒" color="rgba(245, 158, 11, 0.9)" />
-          <StatCard label="分类数" value={stats.categories} icon="📂" color="rgba(168, 85, 247, 0.9)" />
-        </div>
-      )}
 
       {/* ━━━ Tab: 技能管理 ━━━ */}
       {activeTab === 'skills' && (
-        <div className={`flex gap-0 flex-1 min-h-0 ${isMobile ? 'flex-col' : ''}`}>
-          {/* 左侧列表 - 可折叠 */}
-          {(!isMobile || !mobileShowEditor) && (
-            <div
-              className="shrink-0 flex flex-col transition-all duration-300 ease-in-out overflow-hidden"
-              style={{ width: isMobile ? '100%' : listCollapsed ? '48px' : '280px' }}
-            >
-              <GlassCard className="flex-1 flex flex-col overflow-hidden h-full" padding="none"
-                style={{ borderRadius: listCollapsed ? '14px' : undefined }}
-              >
-                {/* 折叠态 - 只显示图标条 */}
-                {listCollapsed && !isMobile ? (
-                  <div className="flex flex-col items-center py-3 gap-1 flex-1">
-                    <button
-                      onClick={() => setListCollapsed(false)}
-                      className="w-8 h-8 rounded-lg flex items-center justify-center text-token-muted hover-text-primary hover-bg-soft transition"
-                      title="展开列表"
-                    >
-                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M9 18l6-6-6-6"/></svg>
-                    </button>
-                    <div className="w-6 border-t border-token-subtle my-1" />
-                    {skills.slice(0, 8).map(s => (
-                      <button
-                        key={s.skillKey}
-                        onClick={() => { handleSelect(s); setListCollapsed(false); }}
-                        className={`w-8 h-8 rounded-lg flex items-center justify-center text-sm transition ${
-                          selected?.skillKey === s.skillKey ? 'bg-token-card' : 'hover-bg-soft'
-                        }`}
-                        title={s.title}
-                      >
-                        {s.icon || '⚡'}
-                      </button>
-                    ))}
-                    {skills.length > 8 && (
-                      <span className="text-[9px] text-token-muted mt-1">+{skills.length - 8}</span>
-                    )}
-                  </div>
-                ) : (
-                  <>
-                    {/* 展开态 - 搜索 + 列表 */}
-                    <div className="p-3 border-b border-token-subtle flex items-center gap-2">
-                      <input
-                        type="text"
-                        value={searchQuery}
-                        onChange={(e) => setSearchQuery(e.target.value)}
-                        placeholder="搜索技能..."
-                        className="field-input text-xs flex-1"
-                        style={{ marginBottom: 0 }}
-                      />
-                      {!isMobile && (
-                        <button
-                          onClick={() => setListCollapsed(true)}
-                          className="w-7 h-7 rounded-lg flex items-center justify-center text-token-muted hover-text-primary hover-bg-soft transition shrink-0"
-                          title="折叠列表"
-                        >
-                          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M15 18l-6-6 6-6"/></svg>
-                        </button>
-                      )}
-                    </div>
-
-                    <div className="flex-1 overflow-y-auto p-2 space-y-3">
-                      {loading && <MapSectionLoader />}
-
-                      {!loading && grouped.system.length > 0 && (
-                        <div>
-                          <div className="text-[10px] uppercase tracking-wider text-token-muted px-2 mb-1 flex items-center gap-1.5">
-                            <span style={{ color: 'rgba(245, 158, 11, 0.7)' }}>●</span> 系统技能
-                          </div>
-                          {grouped.system
-                            .filter(s => !searchQuery || s.title.toLowerCase().includes(searchQuery.toLowerCase()) || s.skillKey.toLowerCase().includes(searchQuery.toLowerCase()))
-                            .map(s => (
-                              <SkillListItem
-                                key={s.skillKey} skill={s}
-                                active={selected?.skillKey === s.skillKey}
-                                onClick={() => handleSelect(s)}
-                                dragOver={dragOverKey === s.skillKey}
-                                onDragStart={(e) => handleDragStart(e, s.skillKey)}
-                                onDragOver={(e) => handleDragOver(e, s.skillKey)}
-                                onDragLeave={handleDragLeave}
-                                onDrop={(e) => handleDrop(e, s.skillKey)}
-                              />
-                            ))}
-                        </div>
-                      )}
-
-                      {!loading && grouped.public.length > 0 && (
-                        <div>
-                          <div className="text-[10px] uppercase tracking-wider text-token-muted px-2 mb-1 flex items-center gap-1.5">
-                            <span style={{ color: 'rgba(34, 197, 94, 0.7)' }}>●</span> 公共技能
-                          </div>
-                          {grouped.public
-                            .filter(s => !searchQuery || s.title.toLowerCase().includes(searchQuery.toLowerCase()) || s.skillKey.toLowerCase().includes(searchQuery.toLowerCase()))
-                            .map(s => (
-                              <SkillListItem
-                                key={s.skillKey} skill={s}
-                                active={selected?.skillKey === s.skillKey}
-                                onClick={() => handleSelect(s)}
-                                dragOver={dragOverKey === s.skillKey}
-                                onDragStart={(e) => handleDragStart(e, s.skillKey)}
-                                onDragOver={(e) => handleDragOver(e, s.skillKey)}
-                                onDragLeave={handleDragLeave}
-                                onDrop={(e) => handleDrop(e, s.skillKey)}
-                              />
-                            ))}
-                        </div>
-                      )}
-
-                      {!loading && skills.length === 0 && (
-                        <div className="text-center py-12 px-4">
-                          <div className="text-3xl mb-3">🎯</div>
-                          <div className="text-sm text-token-secondary mb-1">还没有技能</div>
-                          <div className="text-xs text-token-muted mb-4">从模板市场一键创建，或手动新建</div>
-                          <button
-                            onClick={() => setActiveTab('templates')}
-                            className="text-xs px-4 py-2 rounded-lg transition"
-                            style={{
-                              background: 'rgba(99, 102, 241, 0.15)',
-                              border: '1px solid rgba(99, 102, 241, 0.3)',
-                              color: 'var(--accent-fg-violet)',
-                            }}
-                          >
-                            浏览模板市场 →
-                          </button>
-                        </div>
-                      )}
-                    </div>
-                  </>
+        <div className={`flex min-h-0 flex-1 gap-8 ${isMobile ? 'flex-col' : ''}`}>
+          {/* 左侧列表，和正文同一个面；收起后由编辑区左上角的按钮展开 */}
+          {(isMobile ? !mobileShowEditor : !listCollapsed) && (
+            <div className={`flex min-h-0 flex-col gap-3 ${isMobile ? 'flex-1' : 'w-[268px] shrink-0'}`}>
+              <div className="flex items-center gap-1.5">
+                <SearchField value={searchQuery} onChange={setSearchQuery} placeholder="查找技能" className="min-w-0 flex-1 sm:w-auto" />
+                {!isMobile && (
+                  <button type="button" aria-label="收起列表" title="收起列表" onClick={() => setListCollapsed(true)}
+                    className="inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg text-token-muted hover-bg-soft hover-text-primary">
+                    <PanelLeftClose size={15} />
+                  </button>
                 )}
-              </GlassCard>
+              </div>
+              <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto" style={{ overscrollBehavior: 'contain' }}>
+                {loading && <MapSectionLoader />}
+                {!loading && groups.map(group => (
+                  <section key={group.label}>
+                    <h3 className="mb-1 px-2.5 text-[12px] text-token-muted">{group.label} {group.items.length}</h3>
+                    {group.items.map(s => (
+                      <SkillListItem
+                        key={s.skillKey} skill={s}
+                        active={selected?.skillKey === s.skillKey}
+                        onClick={() => handleSelect(s)}
+                        dragOver={dragOverKey === s.skillKey}
+                        onDragStart={(e) => handleDragStart(e, s.skillKey)}
+                        onDragOver={(e) => handleDragOver(e, s.skillKey)}
+                        onDragLeave={handleDragLeave}
+                        onDrop={(e) => handleDrop(e, s.skillKey)}
+                      />
+                    ))}
+                  </section>
+                ))}
+                {!loading && skills.length > 0 && groups.length === 0 && (
+                  <p className="px-2.5 text-[13px] text-token-muted">没有叫「{searchQuery}」的技能</p>
+                )}
+                {!loading && skills.length === 0 && <p className="px-2.5 text-[13px] text-token-muted">还没有技能</p>}
+              </div>
             </div>
           )}
-
-          {/* 间距 */}
-          {(!isMobile || !mobileShowEditor) && <div className="w-3 shrink-0" />}
 
           {/* 右侧编辑器 - 占满剩余空间 */}
           {(!isMobile || mobileShowEditor) && (
             <div className="flex-1 min-w-0 flex flex-col min-h-0">
             <GlassCard className="flex-1 flex flex-col h-full" overflow="hidden" padding="none">
               {!showEditor ? (
-                <div className="flex-1 flex flex-col items-center justify-center text-center px-6">
-                  <div className="text-5xl mb-4">⚡</div>
-                  <div className="text-sm text-token-secondary mb-2">选择左侧技能编辑</div>
-                  <div className="text-xs text-token-muted mb-6">或从模板市场一键创建新技能</div>
-                  <div className="flex gap-2">
-                    <button
-                      onClick={handleNew}
-                      className="text-xs px-4 py-2 rounded-lg transition"
-                      style={{
-                        background: 'var(--nested-block-bg)',
-                        border: '1px solid transparent',
-                        color: 'var(--text-secondary)',
-                      }}
-                    >
-                      空白新建
-                    </button>
-                    <button
-                      onClick={() => setActiveTab('templates')}
-                      className="text-xs px-4 py-2 rounded-lg transition"
-                      style={{
-                        background: 'var(--gold-gradient)',
-                        color: '#fff',
-                        boxShadow: '0 2px 8px -1px rgba(99, 102, 241, 0.35)',
-                      }}
-                    >
-                      从模板创建
-                    </button>
-                  </div>
-                </div>
+                <EmptyState
+                  title={skills.length ? '从左边选一个技能来改' : '先建第一个技能'}
+                  description={skills.length ? `一共 ${skills.length} 个，启用了 ${enabledCount} 个` : '可以从模板开始，也可以自己写'}
+                  action={(
+                    <div className="flex gap-2">
+                      {!isMobile && listCollapsed && <Button size="sm" onClick={() => setListCollapsed(false)}>展开列表</Button>}
+                      <Button size="sm" variant="primary" onClick={() => setActiveTab('templates')}>从模板创建</Button>
+                    </div>
+                  )}
+                />
               ) : (
                 <>
                   {/* 顶栏 */}
-                  <div className="p-4 border-b border-token-subtle flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      {isMobile && (
-                        <button
-                          onClick={handleMobileBack}
-                          className="text-xs px-2 py-1.5 rounded-lg bg-token-nested text-token-secondary hover-bg-soft transition"
-                        >
-                          &larr; 返回
-                        </button>
-                      )}
-                      {!isMobile && listCollapsed && (
-                        <button
-                          onClick={() => setListCollapsed(false)}
-                          className="text-xs px-2 py-1.5 rounded-lg bg-token-nested text-token-muted hover-text-primary hover-bg-soft transition"
-                          title="展开技能列表"
-                        >
-                          ☰
-                        </button>
-                      )}
-                      <span className="text-lg">{icon || '⚡'}</span>
-                      <h2 className="text-sm font-semibold">
-                        {isCreating ? '新增技能' : `编辑：${selected?.title ?? ''}`}
-                      </h2>
-                      {selected && (
-                        <Badge variant={selected.isEnabled ? 'success' : 'danger'} size="sm">
-                          {selected.isEnabled ? '已启用' : '已禁用'}
-                        </Badge>
-                      )}
-                    </div>
-                    <div className="flex items-center gap-2">
-                      {msg && (
-                        <span className={`text-xs ${msg.type === 'ok' ? 'text-green-400' : 'text-red-400'}`}>
-                          {msg.text}
-                        </span>
-                      )}
-                      <button
-                        onClick={handleSave} disabled={saving}
-                        className="text-xs px-3 py-1.5 rounded-lg transition disabled:opacity-40"
-                        style={{
-                          background: 'var(--gold-gradient)',
-                          color: '#fff',
-                          boxShadow: '0 2px 8px -1px rgba(99, 102, 241, 0.35)',
-                        }}
-                      >
-                        {saving ? '保存中...' : '保存'}
+                  <div className="flex shrink-0 flex-wrap items-center gap-2 pb-4">
+                    {isMobile && <Button size="sm" variant="ghost" onClick={handleMobileBack}><ArrowLeft size={14} />返回</Button>}
+                    {!isMobile && listCollapsed && (
+                      <button type="button" aria-label="展开列表" title="展开列表" onClick={() => setListCollapsed(false)}
+                        className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg text-token-muted hover-bg-soft hover-text-primary">
+                        <PanelLeftOpen size={15} />
                       </button>
-                      {selected && !isCreating && (
-                        <button
-                          onClick={handleDelete}
-                          className="text-xs px-3 py-1.5 rounded-lg bg-red-500/20 text-[color:var(--accent-fg-danger)] hover:bg-red-500/30 transition"
-                        >
-                          删除
-                        </button>
-                      )}
-                    </div>
+                    )}
+                    <h2 className="min-w-0 flex-1 truncate text-[17px] font-semibold text-token-primary">
+                      {isCreating ? '新技能' : selected?.title}
+                      {selected && !selected.isEnabled && <span className="ml-2 text-[12px] font-normal text-token-muted">已停用</span>}
+                    </h2>
+                    {msg && <span role="status" className="text-[12px]" style={{ color: msg.type === 'ok' ? 'var(--accent-fg-success)' : 'var(--accent-fg-danger)' }}>{msg.text}</span>}
+                    {selected && !isCreating && <Button size="sm" variant="ghost" onClick={handleDelete}><Trash2 size={14} />删除</Button>}
+                    <Button size="sm" variant="primary" onClick={handleSave} disabled={saving}>{saving ? '保存中' : '保存'}</Button>
                   </div>
 
                   {/* 编辑表单 */}
-                  <div className="flex-1 overflow-y-auto p-4 space-y-5">
+                  <div className="min-h-0 flex-1 space-y-5 overflow-y-auto" style={{ overscrollBehavior: 'contain' }}>
                     {/* ━━━ 核心区：名称 + 角色 + 提示词模板 ━━━ */}
                     <div className="grid grid-cols-1 sm:grid-cols-[1fr_auto] gap-3 items-end">
                       <Field label="名称 *">
-                        <div className="flex items-center gap-2">
-                          <input value={icon} onChange={e => setIcon(e.target.value)}
-                            className="field-input w-12 text-center shrink-0" placeholder="⚡" title="图标" />
-                          <input value={title} onChange={e => setTitle(e.target.value)}
-                            className="field-input flex-1" placeholder="技能名称" />
-                        </div>
+                        <input value={title} onChange={e => setTitle(e.target.value)} className="field-input" placeholder="技能名称" />
                       </Field>
                       <div>
                         <label className="text-xs text-token-secondary mb-1 block">适用角色</label>
                         <div className="flex gap-1.5">
                           {ROLE_OPTIONS.map(r => (
                             <button key={r} onClick={() => toggleRole(r)}
-                              className={`text-xs px-3 py-1.5 rounded-lg border transition ${
-                                roles.includes(r)
-                                  ? 'border-amber-400/60 bg-amber-500/20 text-amber-300'
-                                  : 'border-token-subtle bg-token-nested text-token-muted hover-border-token'
+                              aria-pressed={roles.includes(r)}
+                              className={`h-8 cursor-pointer rounded-lg px-3 text-[12px] transition-colors ${
+                                roles.includes(r) ? 'bg-token-elevated font-semibold text-token-primary shadow-sm' : 'bg-token-nested text-token-muted hover-text-primary'
                               }`}
                             >{r}</button>
                           ))}
@@ -974,8 +772,7 @@ export default function SkillsPage() {
                         <input type="checkbox" checked={isBuiltIn} onChange={e => setIsBuiltIn(e.target.checked)} />
                         内置
                       </label>
-                      <span className="text-token-muted">|</span>
-                      <Field label="排序">
+                                            <Field label="排序">
                         <input type="number" value={order} onChange={e => setOrder(Number(e.target.value))}
                           className="field-input w-16" />
                       </Field>
@@ -992,13 +789,10 @@ export default function SkillsPage() {
                           className={`transition-transform ${advancedOpen ? 'rotate-90' : ''}`}
                         ><path d="M9 18l6-6-6-6"/></svg>
                         高级配置
-                        <span className="text-token-muted">
-                          （SkillKey / 分类 / 描述 / 标签 / 上下文 / 输出模式 / 模型类型）
-                        </span>
                       </button>
 
                       {advancedOpen && (
-                        <div className="mt-3 space-y-4 pl-3 border-l border-token-subtle">
+                        <div className="mt-4 space-y-6">
                           <Section title="基本信息">
                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                               <Field label="SkillKey">
@@ -1007,8 +801,8 @@ export default function SkillsPage() {
                               </Field>
                               <Field label="分类">
                                 <select value={category} onChange={e => setCategory(e.target.value)} className="field-input">
-                                  {Object.entries(CATEGORY_MAP).map(([k, v]) => (
-                                    <option key={k} value={k}>{v.icon} {v.label}</option>
+                                  {Object.entries(CATEGORY_LABEL).map(([k, v]) => (
+                                    <option key={k} value={k}>{v}</option>
                                   ))}
                                 </select>
                               </Field>
@@ -1094,27 +888,14 @@ export default function SkillsPage() {
       {/* ━━━ Tab: 模板市场 ━━━ */}
       {activeTab === 'templates' && (
         <div className="flex flex-col gap-4 flex-1 min-h-0">
-          {/* 搜索 + 过滤 */}
-          <div className={`flex gap-3 ${isMobile ? 'flex-col' : 'items-center'}`}>
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="搜索模板名称、描述、标签..."
-              className="field-input flex-1"
-              style={{ maxWidth: isMobile ? '100%' : '320px', marginBottom: 0 }}
+          <div className="flex flex-wrap items-center gap-3">
+            <SearchField value={searchQuery} onChange={setSearchQuery} placeholder="查找模板" />
+            <SegmentPills
+              ariaLabel="模板分类"
+              value={categoryFilter}
+              onChange={setCategoryFilter}
+              options={[{ value: 'all', label: '全部' }, ...Object.entries(CATEGORY_LABEL).map(([value, label]) => ({ value, label }))]}
             />
-            <div className="flex gap-1.5 flex-wrap">
-              <FilterChip label="全部" active={categoryFilter === 'all'} onClick={() => setCategoryFilter('all')} />
-              {Object.entries(CATEGORY_MAP).map(([k, v]) => (
-                <FilterChip
-                  key={k}
-                  label={`${v.icon} ${v.label}`}
-                  active={categoryFilter === k}
-                  onClick={() => setCategoryFilter(k)}
-                />
-              ))}
-            </div>
           </div>
 
           {/* 模板网格 */}
@@ -1132,13 +913,7 @@ export default function SkillsPage() {
                 );
               })}
             </div>
-            {filteredTemplates.length === 0 && (
-              <div className="text-center py-16">
-                <div className="text-3xl mb-3">🔍</div>
-                <div className="text-sm text-token-secondary">没有找到匹配的模板</div>
-                <div className="text-xs text-token-muted mt-1">试试其他关键词或分类</div>
-              </div>
-            )}
+            {filteredTemplates.length === 0 && <EmptyState title="没有对得上的模板" description="换个词，或者看看全部分类" />}
           </div>
         </div>
       )}
@@ -1157,7 +932,7 @@ export default function SkillsPage() {
           <div className="min-h-0 flex flex-col gap-4">
             {optError && (
               <div className="rounded-[14px] px-4 py-3 text-sm"
-                style={{ border: '1px solid transparent', background: 'var(--nested-block-bg)', color: 'rgba(255,120,120,0.95)' }}>
+                style={{ border: '1px solid transparent', background: 'var(--nested-block-bg)', color: 'var(--accent-fg-danger)' }}>
                 {optError}
               </div>
             )}
@@ -1166,32 +941,16 @@ export default function SkillsPage() {
                 技能：{title || '—'}
               </div>
               <div className="flex items-center gap-2">
-                <button onClick={() => void startOptimize()} disabled={optBusy}
-                  className="text-xs px-3 py-1.5 rounded-lg transition disabled:opacity-40 inline-flex items-center gap-1.5"
-                  style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent', color: 'var(--text-secondary)' }}>
-                  <Sparkles size={14} /> 重新优化
-                </button>
-                <button onClick={cancelOptimize} disabled={!optBusy}
-                  className="text-xs px-3 py-1.5 rounded-lg transition disabled:opacity-40 inline-flex items-center gap-1.5 bg-red-500/20 text-[color:var(--accent-fg-danger)]">
-                  <Square size={14} /> 停止
-                </button>
-                <button onClick={applyOptimized} disabled={optBusy || !optText.trim()}
-                  className="text-xs px-3 py-1.5 rounded-lg transition disabled:opacity-40 inline-flex items-center gap-1.5"
-                  style={{ background: 'var(--gold-gradient)', color: '#fff', boxShadow: '0 2px 8px -1px rgba(99, 102, 241, 0.35)' }}>
-                  <Save size={14} /> 替换到编辑器
-                </button>
-                <button onClick={async () => {
-                    const t = optText.trim();
-                    if (!t) return;
-                    try { await navigator.clipboard.writeText(t); setMsg({ type: 'ok', text: '已复制优化结果' }); } catch { /* ignore */ }
-                  }} disabled={optBusy || !optText.trim()}
-                  className="text-xs px-3 py-1.5 rounded-lg transition disabled:opacity-40 inline-flex items-center gap-1.5"
-                  style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent', color: 'var(--text-secondary)' }}>
-                  <Copy size={14} /> 复制
-                </button>
+                {optBusy
+                  ? <Button size="sm" onClick={cancelOptimize}><Square size={13} />停止</Button>
+                  : <Button size="sm" onClick={() => void startOptimize()}><Sparkles size={13} />重新优化</Button>}
+                <Button size="sm" disabled={optBusy || !optText.trim()} onClick={async () => {
+                  try { await navigator.clipboard.writeText(optText.trim()); setMsg({ type: 'ok', text: '已复制优化结果' }); } catch { /* 剪贴板不可用时保留原文供手动复制 */ }
+                }}><Copy size={13} />复制</Button>
+                <Button size="sm" variant="primary" onClick={applyOptimized} disabled={optBusy || !optText.trim()}><Save size={13} />用这一版</Button>
               </div>
             </div>
-            <div className="grid gap-4 min-h-0" style={{ gridTemplateColumns: '1fr 1fr' }}>
+            <div className="grid gap-4 min-h-0" style={{ gridTemplateColumns: isMobile ? '1fr' : '1fr 1fr' }}>
               <GlassCard className="p-4 min-h-0 flex flex-col">
                 <div className="text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>原文</div>
                 <textarea value={optOriginal} readOnly
@@ -1217,32 +976,20 @@ export default function SkillsPage() {
       <style>{`
         .field-input {
           width: 100%;
-          padding: 6px 10px;
+          padding: 7px 10px;
           border-radius: 8px;
-          border: 1px solid var(--border-default);
-          background: var(--bg-card, rgba(255, 255, 255, 0.03));
-          color: rgba(255,255,255,0.9);
+          border: 1px solid transparent;
+          background: var(--nested-block-bg);
+          color: var(--text-primary);
           font-size: 13px;
           outline: none;
           transition: border-color 0.15s;
         }
-        .field-input:focus {
-          border-color: rgba(255,255,255,0.3);
-        }
-        .field-input:disabled {
-          opacity: 0.4;
-          cursor: not-allowed;
-        }
-        select.field-input {
-          cursor: pointer;
-        }
-        select.field-input option {
-          background: var(--bg-card, rgba(255, 255, 255, 0.03));
-          color: #fff;
-        }
-        textarea.field-input {
-          resize: vertical;
-        }
+        .field-input:focus { border-color: var(--border-default); }
+        .field-input:disabled { opacity: 0.4; cursor: not-allowed; }
+        select.field-input { cursor: pointer; }
+        select.field-input option { background: var(--bg-elevated); color: var(--text-primary); }
+        textarea.field-input { resize: vertical; }
       `}</style>
 
     </div>
@@ -1251,163 +998,25 @@ export default function SkillsPage() {
 
 // ━━━ 子组件 ━━━━━━━━
 
-function StatCard({ label, value, icon, color }: { label: string; value: number; icon: string; color: string }) {
+function TemplateCard({ template, created, onUse }: { template: SkillTemplate; created: boolean; onUse: () => void }) {
   return (
-    <GlassCard padding="sm" className="flex items-center gap-3">
-      <div
-        className="w-9 h-9 rounded-lg flex items-center justify-center text-base shrink-0"
-        style={{ background: `${color}15`, border: `1px solid ${color}30` }}
-      >
-        {icon}
-      </div>
-      <div className="min-w-0">
-        <div className="text-lg font-bold" style={{ color }}>{value}</div>
-        <div className="text-[10px] text-token-muted truncate">{label}</div>
-      </div>
+    <GlassCard interactive={!created} padding="none" className={created ? 'bg-token-nested' : undefined}>
+      <button type="button" onClick={onUse} disabled={created}
+        className="flex h-full w-full cursor-pointer flex-col gap-1.5 p-4 text-left disabled:cursor-default">
+        <span className="text-[14px] font-semibold text-token-primary">{template.title}</span>
+        <span className="line-clamp-2 flex-1 text-[13px] leading-6 text-token-secondary">{template.description}</span>
+        <span className="mt-1 text-[12px] text-token-muted">
+          {created ? '已经建过了' : [CATEGORY_LABEL[template.category] ?? CATEGORY_LABEL.general, template.roles.join('、')].filter(Boolean).join(' · ')}
+        </span>
+      </button>
     </GlassCard>
-  );
-}
-
-function TemplateCard({
-  template,
-  created,
-  onUse,
-}: {
-  template: SkillTemplate;
-  created: boolean;
-  onUse: () => void;
-}) {
-  const catInfo = CATEGORY_MAP[template.category] || CATEGORY_MAP.general;
-
-  return (
-    <GlassCard interactive padding="none" className="flex flex-col">
-      {/* 头部 */}
-      <div className="p-4 pb-3">
-        <div className="flex items-start justify-between gap-2 mb-2">
-          <div className="flex items-center gap-2.5">
-            <div
-              className="w-10 h-10 rounded-xl flex items-center justify-center text-xl shrink-0"
-              style={{
-                background: template.color.bg,
-                border: `1px solid ${template.color.border}`,
-              }}
-            >
-              {template.icon}
-            </div>
-            <div className="min-w-0">
-              <div className="text-sm font-semibold text-token-primary truncate">{template.title}</div>
-              <div className="flex items-center gap-1.5 mt-0.5">
-                <Badge variant="subtle" size="sm">{catInfo.icon} {catInfo.label}</Badge>
-                {template.roles.length > 0 && (
-                  <Badge variant="featured" size="sm">{template.roles.join('/')}</Badge>
-                )}
-              </div>
-            </div>
-          </div>
-        </div>
-        <div className="text-xs text-token-muted leading-relaxed line-clamp-2">
-          {template.description}
-        </div>
-      </div>
-
-      {/* 标签区 */}
-      <div className="px-4 pb-3 flex flex-wrap gap-1.5">
-        {template.tags.map(tag => (
-          <span
-            key={tag}
-            className="text-[10px] px-2 py-0.5 rounded-full"
-            style={{
-              background: 'var(--nested-block-bg)',
-              border: '1px solid transparent',
-              color: 'var(--text-muted)',
-            }}
-          >
-            {tag}
-          </span>
-        ))}
-        {template.acceptsUserInput && (
-          <span
-            className="text-[10px] px-2 py-0.5 rounded-full"
-            style={{
-              background: 'rgba(59, 130, 246, 0.1)',
-              border: '1px solid rgba(59, 130, 246, 0.2)',
-              color: 'var(--accent-fg-blue)',
-            }}
-          >
-            支持输入
-          </span>
-        )}
-      </div>
-
-      {/* 预览提示词（摘要） */}
-      <div className="px-4 pb-3 flex-1">
-        <div
-          className="text-[11px] leading-relaxed rounded-lg p-2.5 font-mono line-clamp-3"
-          style={{
-            background: 'var(--nested-block-bg)',
-            border: '1px solid transparent',
-            color: 'var(--text-muted)',
-          }}
-        >
-          {template.promptTemplate.slice(0, 120)}...
-        </div>
-      </div>
-
-      {/* 底部操作 */}
-      <div className="px-4 pb-4 pt-1 border-t border-token-subtle">
-        <button
-          onClick={created ? undefined : onUse}
-          disabled={created}
-          className="w-full text-xs py-2 rounded-lg font-medium transition"
-          style={
-            created
-              ? {
-                  background: 'var(--nested-block-bg)',
-                  color: 'var(--text-muted)',
-                  cursor: 'default',
-                }
-              : {
-                  background: template.color.bg,
-                  border: `1px solid ${template.color.border}`,
-                  color: template.color.text,
-                }
-          }
-        >
-          {created ? '✓ 已创建' : '使用此模板'}
-        </button>
-      </div>
-    </GlassCard>
-  );
-}
-
-function FilterChip({ label, active, onClick }: { label: string; active: boolean; onClick: () => void }) {
-  return (
-    <button
-      onClick={onClick}
-      className="text-xs px-3 py-1.5 rounded-lg transition"
-      style={
-        active
-          ? {
-              background: 'var(--gold-gradient)',
-              color: '#fff',
-              boxShadow: '0 2px 8px -1px rgba(99, 102, 241, 0.35)',
-            }
-          : {
-              background: 'var(--nested-block-bg)',
-              border: '1px solid var(--border-subtle)',
-              color: 'var(--text-secondary)',
-            }
-      }
-    >
-      {label}
-    </button>
   );
 }
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
     <div>
-      <h3 className="text-xs font-semibold text-token-secondary uppercase tracking-wider mb-2 border-b border-token-subtle pb-1">
+      <h3 className="mb-2 text-[13px] font-semibold text-token-primary">
         {title}
       </h3>
       {children}
@@ -1432,46 +1041,23 @@ function SkillListItem({ skill, active, onClick, dragOver, onDragStart, onDragOv
   onDragLeave?: () => void;
   onDrop?: (e: React.DragEvent) => void;
 }) {
-  const catInfo = CATEGORY_MAP[skill.category] || CATEGORY_MAP.general;
-
   return (
-    <div
+    <button
+      type="button"
       draggable
       onDragStart={onDragStart}
       onDragOver={onDragOver}
       onDragLeave={onDragLeave}
       onDrop={onDrop}
       onClick={onClick}
-      className={`w-full text-left px-3 py-2.5 rounded-lg text-xs transition cursor-pointer ${
-        active
-          ? 'bg-token-nested border border-token-subtle'
-          : dragOver
-            ? 'bg-token-nested border border-amber-400/40'
-            : 'hover-bg-soft border border-transparent'
-      }`}
-      style={{ cursor: 'grab' }}
+      title="拖动可以调整顺序"
+      className="side-nav-item w-full"
+      data-active={active || dragOver || undefined}
     >
-      <div className="flex items-center gap-2.5">
-        <span className="text-base">{skill.icon || '⚡'}</span>
-        <div className="flex-1 min-w-0">
-          <div className="flex items-center gap-1.5">
-            <span className="font-medium truncate">{skill.title}</span>
-            {!skill.isEnabled && (
-              <span className="w-1.5 h-1.5 rounded-full bg-red-400/60 shrink-0" />
-            )}
-          </div>
-          <div className="flex items-center gap-1.5 mt-0.5">
-            <span className="text-[10px] text-token-muted">{catInfo.icon} {catInfo.label}</span>
-            {skill.roles.length > 0 && (
-              <span className="text-[10px] text-token-muted">· {skill.roles.join('/')}</span>
-            )}
-            {skill.usageCount > 0 && (
-              <span className="text-[10px] text-token-muted">· {skill.usageCount} 次</span>
-            )}
-          </div>
-        </div>
-        <span className="text-[10px] text-token-muted shrink-0">#{skill.order}</span>
-      </div>
-    </div>
+      <span className={`min-w-0 flex-1 truncate text-left ${skill.isEnabled ? '' : 'opacity-55'}`}>{skill.title}</span>
+      <span className="shrink-0 text-[12px] text-token-muted">
+        {skill.isEnabled ? (skill.usageCount > 0 ? `${skill.usageCount} 次` : '') : '已停用'}
+      </span>
+    </button>
   );
 }

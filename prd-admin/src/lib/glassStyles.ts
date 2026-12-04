@@ -71,16 +71,6 @@ export const glassPopoverCompact: React.CSSProperties = {
 };
 
 /**
- * 切换开关容器（GlassSwitch 外框）
- */
-export const glassSwitchTrack: React.CSSProperties = {
-  background: 'var(--nested-block-bg, rgba(255, 255, 255, 0.04))',
-  border: '1px solid var(--glass-border, rgba(255, 255, 255, 0.1))',
-  backdropFilter: 'blur(12px) saturate(150%)',
-  WebkitBackdropFilter: 'blur(12px) saturate(150%)',
-};
-
-/**
  * 全屏遮罩（MaskPaintCanvas 等全屏遮罩层）
  */
 export const glassOverlay: React.CSSProperties = {

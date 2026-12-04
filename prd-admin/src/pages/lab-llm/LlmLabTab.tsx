@@ -5,7 +5,7 @@ import JSZip from 'jszip';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 
 import { GlassCard } from '@/components/design/GlassCard';
-import { GlassSwitch } from '@/components/design/GlassSwitch';
+import { SegmentPills } from '@/components/design/SegmentPills';
 import { Button } from '@/components/design/Button';
 import { Badge } from '@/components/design/Badge';
 import { PlatformLabel } from '@/components/design/PlatformLabel';
@@ -41,7 +41,6 @@ import { getModelLabModelOptions } from '@/services';
 import { ModelPickerDialog } from '@/pages/lab-llm/components/ModelPickerDialog';
 import { useAuthStore } from '@/stores/authStore';
 import { clearLlmLabImagesForUser, getLlmLabImageBlob, putLlmLabImageBlob } from '@/lib/llmLabImageDb';
-import { emitBackdropBusyEnd, emitBackdropBusyStart, waitForBackdropBusyStopped } from '@/lib/backdropBusy';
 import { systemDialog } from '@/lib/systemDialog';
 import { toast } from '@/lib/toast';
 import { ASPECT_OPTIONS as NEW_ASPECT_OPTIONS } from '@/lib/imageAspectOptions';
@@ -926,7 +925,6 @@ export default function LlmLabTab() {
   const [visionSortBy, setVisionSortBy] = useState<SortBy>('ttft');
   const visionAbortRef = useRef<AbortController | null>(null);
   const visionFileInputRef = useRef<HTMLInputElement | null>(null);
-  const didMountForBackdropBusyRef = useRef(false);
   const suiteCycleRef = useRef<Record<LabMode, number>>({} as Record<LabMode, number>);
   const [sortBy, setSortBy] = useState<SortBy>('ttft');
   const allModelsRef = useRef<Model[]>([]);
@@ -998,16 +996,6 @@ export default function LlmLabTab() {
       revokeAllObjectUrls();
     };
   }, [revokeAllObjectUrls]);
-
-  // “一键开始实验/运行中”期间：联动全局背景（变亮 + 转动），直到完成/取消/失败
-  useEffect(() => {
-    if (!didMountForBackdropBusyRef.current) {
-      didMountForBackdropBusyRef.current = true;
-      return;
-    }
-    if (running) emitBackdropBusyStart();
-    else emitBackdropBusyEnd();
-  }, [running]);
 
   const attachLocalBlobsToImageItems = useCallback(
     async (items: CachedImageItem[], kind: 'single' | 'batch') => {
@@ -1540,7 +1528,6 @@ export default function LlmLabTab() {
     setBatchRunning(false);
     setBatchActiveModelLabel('');
     // 批量生图停止：同步结束背景运行态
-    emitBackdropBusyEnd();
   };
 
   const clearLabLocalCacheAndResults = useCallback(async () => {
@@ -1653,7 +1640,6 @@ export default function LlmLabTab() {
     setImageRunning(true);
     setSingleSelected({});
     // 单张生图：让全局背景进入运行态（直到生成完成/失败）
-    emitBackdropBusyStart();
 
     const groupId = `single_${Date.now()}`;
     setSingleGroupId(groupId);
@@ -1729,7 +1715,6 @@ export default function LlmLabTab() {
     if (anyFailed) setImageError('部分模型生成失败（请查看对应图片卡片）');
     } finally {
     setImageRunning(false);
-      emitBackdropBusyEnd();
     }
   };
 
@@ -1813,9 +1798,7 @@ export default function LlmLabTab() {
 
     setBatchError(null);
     setPlanLoading(true);
-    emitBackdropBusyStart();
     let nextPlan: ImageGenPlanResponse | null = null;
-    let stopId: string | null = null;
     try {
       const sp = String(imageGenPlanSystemPromptText ?? '').trim();
       const res = await planImageGen({ text, maxItems: 10, systemPromptOverride: sp || undefined });
@@ -1838,12 +1821,9 @@ export default function LlmLabTab() {
       }
     } finally {
       setPlanLoading(false);
-      stopId = emitBackdropBusyEnd() || null;
     }
     if (nextPlan) {
       setPlanResult(nextPlan);
-      // 顺序：先请求背景 stop（刹车到停）-> 背景完全停止后再弹窗
-      if (stopId) await waitForBackdropBusyStopped(stopId, 2800);
       setPlanDialogOpen(true);
     }
   };
@@ -1872,7 +1852,6 @@ export default function LlmLabTab() {
     setBatchItems({});
     setPlanDialogOpen(false);
     setBatchRunning(true);
-    emitBackdropBusyStart();
 
     const items = (planResult.items ?? []) as ImageGenPlanItem[];
     try {
@@ -2003,7 +1982,6 @@ export default function LlmLabTab() {
     batchAbortRef.current = null;
     setBatchRunning(false);
     setBatchActiveModelLabel('');
-      emitBackdropBusyEnd();
     }
   };
 
@@ -2602,7 +2580,7 @@ export default function LlmLabTab() {
                 试验区
               </div>
               <div className="mt-1 text-xs text-token-muted">
-                保存实验配置与历史（Mongo）
+                配置和结果都会保存
               </div>
             </div>
             <button
@@ -2855,29 +2833,29 @@ export default function LlmLabTab() {
           <div className="flex items-start justify-between gap-3 min-w-0">
             <div className="min-w-0 flex-1 overflow-x-auto pr-1">
               <div className="inline-flex items-center gap-2 w-max">
-                <GlassSwitch
+                <SegmentPills
+                  ariaLabel="实验类型"
                   options={[
-                    { key: 'infer', label: '推理' },
-                    { key: 'image', label: '生图' },
-                    { key: 'vision', label: '识图' },
+                    { value: 'infer', label: '推理' },
+                    { value: 'image', label: '生图' },
+                    { value: 'vision', label: '识图' },
                   ]}
                   value={mainMode}
-                  onChange={(key) => onMainModeChange(key as MainMode)}
-                  accentHue={234}
+                  onChange={(next) => onMainModeChange(next)}
                 />
 
                 {mainMode === 'infer' ? (
-                  <GlassSwitch
+                  <SegmentPills
+                    ariaLabel="推理任务"
                     options={[
-                      { key: 'intent', label: '意图' },
-                      { key: 'json', label: 'JSON' },
-                      { key: 'mcp', label: 'MCP' },
-                      { key: 'functionCall', label: 'FunctionCall' },
-                      { key: 'imageGenPlan', label: '生图意图' },
+                      { value: 'intent', label: '意图' },
+                      { value: 'json', label: 'JSON' },
+                      { value: 'mcp', label: 'MCP' },
+                      { value: 'functionCall', label: 'FunctionCall' },
+                      { value: 'imageGenPlan', label: '生图意图' },
                     ]}
                     value={mode}
-                    onChange={(key) => onModeClick(key as LabMode)}
-                    accentHue={234}
+                    onChange={(next) => onModeClick(next)}
                   />
                 ) : mainMode === 'vision' ? (
                   <div className="inline-flex items-center gap-2 text-xs text-token-muted">
@@ -2886,15 +2864,15 @@ export default function LlmLabTab() {
                   </div>
                 ) : (
                   <div className="inline-flex items-center gap-2 w-max">
-                    <GlassSwitch
+                    <SegmentPills
+                      ariaLabel="生图方式"
                       options={[
-                        { key: 'single', label: '单张' },
-                        { key: 'batch', label: '批量' },
-                        { key: 'fullSize', label: '全尺寸' },
+                        { value: 'single', label: '单张' },
+                        { value: 'batch', label: '批量' },
+                        { value: 'fullSize', label: '全尺寸' },
                       ]}
                       value={imageSubMode}
-                      onChange={(key) => setImageSubMode(key as ImageSubMode)}
-                      accentHue={234}
+                      onChange={(next) => setImageSubMode(next)}
                     />
                     {imageSubMode === 'single' ? (
                       <label className="shrink-0 text-xs text-token-muted">
@@ -3309,8 +3287,8 @@ export default function LlmLabTab() {
           <div className="flex items-center justify-between shrink-0">
             <div className="min-w-0 text-sm font-semibold text-token-primary">
               {mode === 'imageGenPlan'
-                ? '实时结果（按 识别条目数 分组（倒序），组内按 TTFT/总耗时）'
-                : `实时结果（按 ${sortBy === 'ttft' ? '首字延迟 TTFT' : '总时长'} 优先排序）`}
+                ? '结果，识别条目多的在前'
+                : `结果，${sortBy === 'ttft' ? '先出字' : '先写完'}的在前`}
             </div>
             <div className="flex items-center gap-2">
               {mode === 'imageGenPlan' ? (
@@ -3321,18 +3299,18 @@ export default function LlmLabTab() {
                   判定主模型：{(allModels.find((m) => (m as any).isMain && (m as any).enabled)?.name ?? '未设置').toString()}
                 </div>
               ) : null}
-              <GlassSwitch
+              <SegmentPills
+                ariaLabel="结果排序"
                 options={
                   mode === 'imageGenPlan'
-                    ? [{ key: 'imagePlanItemsDesc', label: '识别条目', icon: <Zap size={14} /> }]
+                    ? [{ value: 'imagePlanItemsDesc', label: '识别条目', icon: <Zap size={14} /> }]
                     : [
-                        { key: 'ttft', label: '首字延迟', icon: <Zap size={14} /> },
-                        { key: 'total', label: '总时长', icon: <Clock3 size={14} /> },
+                        { value: 'ttft', label: '首字延迟', icon: <Zap size={14} /> },
+                        { value: 'total', label: '总时长', icon: <Clock3 size={14} /> },
                       ]
                 }
                 value={sortBy}
-                onChange={(key) => setSortBy(key as SortBy)}
-                accentHue={234}
+                onChange={(next) => setSortBy(next)}
               />
               {!running && failedRunCount > 0 ? (
                 <Button
@@ -3425,7 +3403,7 @@ export default function LlmLabTab() {
                   这里将实时展示对比结果
                 </div>
                 <div className="mt-1 text-xs text-token-muted">
-                  点击上方“一键开始实验”，会按模型展示 TTFT、总耗时与输出预览
+                  选好模型，点右上角开始，每个模型的速度和回答会并排出现
                 </div>
               </div>
             ) : (
@@ -3652,17 +3630,17 @@ export default function LlmLabTab() {
             <>
           <div className="flex items-center justify-between shrink-0">
             <div className="min-w-0 text-sm font-semibold text-token-primary">
-              {`识图结果（按 ${visionSortBy === 'ttft' ? '首字延迟 TTFT' : '总时长'} 优先排序）`}
+              {`结果，${visionSortBy === 'ttft' ? '先出字' : '先写完'}的在前`}
             </div>
             <div className="flex items-center gap-2">
-              <GlassSwitch
+              <SegmentPills
+                ariaLabel="识图结果排序"
                 options={[
-                  { key: 'ttft', label: '首字延迟', icon: <Zap size={14} /> },
-                  { key: 'total', label: '总时长', icon: <Clock3 size={14} /> },
+                  { value: 'ttft', label: '首字延迟', icon: <Zap size={14} /> },
+                  { value: 'total', label: '总时长', icon: <Clock3 size={14} /> },
                 ]}
                 value={visionSortBy}
-                onChange={(key) => setVisionSortBy(key as SortBy)}
-                accentHue={234}
+                onChange={(next) => setVisionSortBy(next)}
               />
               {visionRunning ? <Badge variant="subtle">识图中</Badge> : <Badge variant="subtle">就绪</Badge>}
             </div>

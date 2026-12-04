@@ -11,12 +11,6 @@
     "darkRgbaBg": 0,
     "lightFg": 1
   },
-  "/components/agent-shell/agent-cards.css": {
-    "whiteAlpha": 1,
-    "darkHex": 0,
-    "darkRgbaBg": 0,
-    "lightFg": 1
-  },
   "/components/ai-news/AiNewsTimeline.tsx": {
     "whiteAlpha": 2,
     "darkHex": 0,
@@ -71,23 +65,11 @@
     "darkRgbaBg": 0,
     "lightFg": 0
   },
-  "/components/design/GlassSwitch.tsx": {
-    "whiteAlpha": 2,
-    "darkHex": 0,
-    "darkRgbaBg": 0,
-    "lightFg": 0
-  },
   "/components/design/KpiCard.tsx": {
     "whiteAlpha": 1,
     "darkHex": 0,
     "darkRgbaBg": 0,
     "lightFg": 4
-  },
-  "/components/design/SegmentedTabs.tsx": {
-    "whiteAlpha": 1,
-    "darkHex": 0,
-    "darkRgbaBg": 0,
-    "lightFg": 1
   },
   "/components/doc-browser/AcceptanceEvidenceGraph.tsx": {
     "whiteAlpha": 2,
@@ -414,7 +396,7 @@
     "lightFg": 8
   },
   "/lib/glassStyles.ts": {
-    "whiteAlpha": 15,
+    "whiteAlpha": 13,
     "darkHex": 0,
     "darkRgbaBg": 11,
     "lightFg": 0
@@ -808,12 +790,6 @@
     "darkHex": 0,
     "darkRgbaBg": 1,
     "lightFg": 3
-  },
-  "/pages/labs/MySharesPage.tsx": {
-    "whiteAlpha": 1,
-    "darkHex": 0,
-    "darkRgbaBg": 0,
-    "lightFg": 6
   },
   "/pages/labs/ShareLinkTesterPage.tsx": {
     "whiteAlpha": 0,
@@ -1253,12 +1229,6 @@
     "darkRgbaBg": 0,
     "lightFg": 0
   },
-  "/pages/product-agent/OverviewShell.tsx": {
-    "whiteAlpha": 0,
-    "darkHex": 1,
-    "darkRgbaBg": 0,
-    "lightFg": 7
-  },
   "/pages/product-agent/ProductAssistantPanel.tsx": {
     "whiteAlpha": 0,
     "darkHex": 1,
@@ -1306,12 +1276,6 @@
     "darkHex": 1,
     "darkRgbaBg": 0,
     "lightFg": 0
-  },
-  "/pages/product-agent/ReportsTab.tsx": {
-    "whiteAlpha": 0,
-    "darkHex": 2,
-    "darkRgbaBg": 0,
-    "lightFg": 1
   },
   "/pages/product-agent/RequirementCreateForm.tsx": {
     "whiteAlpha": 0,
@@ -1606,12 +1570,6 @@
     "darkHex": 3,
     "darkRgbaBg": 0,
     "lightFg": 1
-  },
-  "/pages/SkillsPage.tsx": {
-    "whiteAlpha": 4,
-    "darkHex": 0,
-    "darkRgbaBg": 0,
-    "lightFg": 18
   },
   "/pages/system-logs/SystemLogsTab.tsx": {
     "whiteAlpha": 0,
