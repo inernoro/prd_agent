@@ -1,17 +1,17 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
-import { getBezierPath, getViewportForBounds, Handle, MiniMap, Position, ReactFlow, ReactFlowProvider, useReactFlow, useStore, useStoreApi, type Edge, type EdgeProps, type Node, type NodeChange, type NodeProps } from '@xyflow/react';
+import { getBezierPath, Handle, MiniMap, Position, ReactFlow, ReactFlowProvider, useReactFlow, useStore, useStoreApi, type Edge, type EdgeProps, type Node, type NodeChange, type NodeProps } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import { ArrowUpRight, Check, Compass, Maximize, MessagesSquare, Minus, PencilLine, Plus, TriangleAlert } from 'lucide-react';
 import { MapSpinner } from '@/components/ui/VideoLoader';
 import type { EmergenceRef, EmergenceRun, EmergenceWork } from '@/services/contracts/emergence';
-import { cracksOf, goalRefs, growingAt, isMain, kidsOf, openPairs, ORIGIN, parentsOf, toneVar, triedOf, WORK_LABEL, type Direction, type Session } from './model';
+import { cracksOf, foundOf, goalRefs, growingAt, isMain, kidsOf, openPairs, ORIGIN, parentsOf, toneVar, triedOf, WORK_LABEL, type Direction, type Session } from './model';
 import { ArmedHint } from './LensRail';
 import { growingRun, probingRun, useSession, useWorkbench } from './store';
 import { Score, StatusChip, useOpenWork, WorkThumb } from './pieces';
 import { NodeBar } from './NodeBar';
 import { Bloom, Cracks, DreamFace, SplitFace } from './FlatArt';
 import { DirectionFace, Planet, planetOf } from './Stars';
-import { DREAM_PORT, LANE, layoutTree, shelfOf, type Box } from './treeLayout';
+import { DREAM_PORT, LANE, layoutTree, needsCompact, openingView, shelfOf, wholeView, type Box } from './treeLayout';
 
 /**
  * 整棵树都在这里：原点、方向、往下拆的、组合、设想，还有每个方向做成的作品。
@@ -82,7 +82,7 @@ const DirectionNode = memo(function DirectionNode({ data, selected }: NodeProps 
     <DirectionFace session={session} direction={d} /><Cracks states={cracksOf(session, d.id)} /><Asking id={d.id} />
     {d.kind ? <small className="emw-kind">{d.kind === 'combo' ? '组合' : '设想'}</small> : <StatusChip direction={d} />}
     <h3>{d.title}</h3><p>{d.description}</p>
-    {tried ? <p className="emw-need" data-held={!failed}>{failed ? <TriangleAlert size={13} aria-hidden /> : <Check size={13} aria-hidden />}<span><b>{failed ? '试过，有问题' : '试过，没问题'}</b>{failed?.ask ?? `${tried.length} 件事都试过了`}</span></p>
+    {tried ? <p className="emw-need" data-held={!failed}>{failed ? <TriangleAlert size={13} aria-hidden /> : <Check size={13} aria-hidden />}<span><b>{failed ? '试过，有问题' : '试过，没问题'}</b>{failed ? foundOf(failed) ?? failed.ask : `${tried.length} 件事都试过了`}</span></p>
       : d.unknown && <p className="emw-need"><TriangleAlert size={13} aria-hidden /><span><b>{d.kind ? '要先成立' : '要先弄清'}</b>{d.unknown}</span></p>}
     <div className="emw-scores"><Score label="价值" value={d.value} /><Score label="难度" value={d.difficulty} />{d.refs.length > 0 && <span className="emw-dots" title={`${d.refs.length} 段依据`}>{tones.map(t => <i key={t} style={{ background: t }} />)}<em>{d.refs.length} 段</em></span>}</div>
     {session.canEdit && <footer><button type="button" className="nodrag" data-testid="add-note" onClick={event => { event.stopPropagation(); patch({ selected: d.id }); toComposer('note-text'); }}><PencilLine size={14} aria-hidden />{d.notes.length ? `带着 ${d.notes.length} 句` : '说一句'}</button>{explore}</footer>}
@@ -150,9 +150,8 @@ function TreeCard() {
   </aside>;
 }
 
-const FIT = { top: '14px', bottom: '22px', left: '20px', right: '20px' } as const;
-/* 卡片密的时候，底部留给停靠的操作条 */
-const DOCKED = { ...FIT, bottom: '88px' } as const;
+/** 左上那块说明占多大，树要避开它 */
+const cardSize = () => { const el = document.querySelector('.emw-tree'); return { width: el?.clientWidth ?? 0, height: el?.clientHeight ?? 0 }; };
 
 /** 给新长出来的让位时，已有的卡滑过去，线跟着走；新卡直接落在自己的位置 */
 function useGlide(target: Map<string, Box>) {
@@ -178,8 +177,6 @@ function MapInner({ session, narrow }: { session: Session; narrow: boolean }) {
   const lit = useWorkbench(s => s.lit), selected = useWorkbench(s => s.selected), patch = useWorkbench(s => s.patch);
   const armed = useWorkbench(s => s.armed), probe = useWorkbench(s => s.probe);
   const flow = useReactFlow();
-  /* 画布放不下完整的五列时换成字更大的矮卡，整棵树仍然看得全；细节点开在右侧 */
-  const compact = useStore(state => state.width) < 1040 && session.directions.some(d => d.kind === 'combo');
   const [sizes, setSizes] = useState<ReadonlyMap<string, { width: number; height: number }>>(new Map());
   /* 用户自己拖过的位置；「整理」把它们清掉 */
   const [moved, setMoved] = useState<ReadonlyMap<string, { x: number; y: number }>>(new Map());
@@ -193,6 +190,16 @@ function MapInner({ session, narrow }: { session: Session; narrow: boolean }) {
   const ghost = useMemo(() => spot ? latestDraft.current : undefined, [spot]);
 
   const { directions, works } = session;
+  const width = useStore(state => state.width), height = useStore(state => state.height);
+  const dense = works.length > 0 || directions.some(d => d.parentId !== 'origin');
+  /* 整棵缩进来以后正文看不清，就换成字更大的矮卡，细节点开在右侧。按完整卡的高度算，换过去以后不会又换回来 */
+  const tall = useRef(new Map<string, number>());
+  const wanted = useMemo(() => needsCompact({ directions, works }, id => tall.current.get(id), { width, height, card: cardSize(), dense }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 量到新的高度时重算
+    [directions, works, width, height, dense, sizes]);
+  /* 生成到一半不换卡，镜头不会跟着跳 */
+  const small = useRef(wanted); if (!growing) small.current = wanted;
+  const compact = small.current;
   const target = useMemo(() => layoutTree({ directions, works }, ghost, id => sizes.get(id)?.height, compact), [directions, works, ghost, sizes, compact]);
   const glide = useGlide(target);
   const { nodes, edges } = useMemo(() => {
@@ -234,32 +241,25 @@ function MapInner({ session, narrow }: { session: Session; narrow: boolean }) {
 
   const onNodesChange = useCallback((changes: NodeChange[]) => {
     const measured = changes.filter(c => c.type === 'dimensions' && c.dimensions), dragged = changes.filter(c => c.type === 'position' && c.position);
+    if (measured.length && !small.current) for (const c of measured) if (c.type === 'dimensions' && c.dimensions) tall.current.set(c.id, c.dimensions.height);
     if (measured.length) setSizes(old => { const next = new Map(old); for (const c of measured) if (c.type === 'dimensions' && c.dimensions) next.set(c.id, c.dimensions); return next; });
     if (dragged.length) setMoved(old => { const next = new Map(old); for (const c of dragged) if (c.type === 'position' && c.position) next.set(c.id, c.position); return next; });
   }, []);
 
   /* 只在换了一棵树、开始或结束生成、右侧开合时重新取景；生成过程中镜头不动 */
   const scene = `${session.id}|${narrow}|${compact}|${growing ? `${growing.id}` : session.directions.length}|${session.directions.filter(isMain).length}|${session.works.length}|${sizes.size > 0}`;
-  const store = useStoreApi(), dense = session.works.length > 0 || session.directions.some(d => d.parentId !== 'origin');
-  const focus = growing && session.directions.some(d => d.id === growing.nodeId) ? growing.nodeId : ghost?.id ?? selected;
-  const latest = useRef({ target, sizes, focus, dense });
-  latest.current = { target, sizes, focus, dense };
-  /* 按最终位置取景，不按滑到一半的位置 */
+  const store = useStoreApi();
+  /* 关掉右侧以后，镜头还留在刚才看的那一条附近 */
+  const seen = useRef(selected); if (selected) seen.current = selected;
+  const focus = growing && session.directions.some(d => d.id === growing.nodeId) ? growing.nodeId : ghost?.id ?? selected ?? seen.current;
+  const latest = useRef({ target, sizes, focus, dense, compact });
+  latest.current = { target, sizes, focus, dense, compact };
+  /* 按最终位置取景，不按滑到一半的位置。点「整理」就是要看整棵 */
   const frame = useCallback((all = false) => {
-    const { width, height } = store.getState(), boxes = [...latest.current.target];
-    if (!width || !boxes.length) return;
-    const left = Math.min(...boxes.map(([, b]) => b.x)), right = Math.max(...boxes.map(([, b]) => b.x + b.w)), bottom = Math.max(...boxes.map(([id, b]) => b.y + (latest.current.sizes.get(id)?.height ?? 90)));
-    const under = document.querySelector('.emw-tree')?.clientHeight ?? 0, bounds = { x: left, y: 0, width: right - left, height: bottom };
-    const fit = latest.current.dense ? DOCKED : FIT, first = getViewportForBounds(bounds, width, height, 0.15, 1.25, fit);
-    /* 第一排和它的连线要落在左上说明的下面 */
-    const sun = latest.current.target.get('origin')!, beside = (sun.x + 40) * first.zoom + first.x > (document.querySelector('.emw-tree')?.clientWidth ?? 0) + 24;
-    /* 太阳旁边放得下说明，只让第一排避开；放不下，整棵树都往下挪 */
-    const top = Math.round(under + 14 - (beside ? (latest.current.sizes.get('origin')?.height ?? 236) * first.zoom : -18));
-    const whole = first.y >= top ? first : getViewportForBounds(bounds, width, height, 0.15, 1.25, { ...fit, top: `${top}px` });
-    /* 树大到看不清时不硬塞：对准正在看的那一条，其余靠小地图和拖动。点「整理」就是要看整棵 */
-    const at = all ? undefined : latest.current.target.get(latest.current.focus ?? '');
-    const zoom = 0.56;
-    void flow.setViewport(whole.zoom >= 0.46 || !at ? whole : { zoom, x: Math.min(20 - left * zoom, Math.max(width - 20 - right * zoom, width / 2 - (at.x + at.w / 2) * zoom)), y: at.y * zoom + under > height * 0.72 ? Math.max(height - 22 - bottom * zoom, height * 0.42 - at.y * zoom) : under + 22 }, { duration: 420 });
+    const { width, height } = store.getState(), now = latest.current;
+    if (!width || !now.target.size) return;
+    const room = { width, height, card: cardSize(), dense: now.dense }, size = (id: string) => now.sizes.get(id)?.height;
+    void flow.setViewport(all ? wholeView(now.target, size, room) : openingView(now.target, size, room, now.compact, now.focus), { duration: 420 });
   }, [flow, store]);
   useEffect(() => {
     const timer = window.setTimeout(() => frame(), 120);

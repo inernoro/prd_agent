@@ -4,7 +4,7 @@ namespace PrdAgent.Api.Services.Emergence;
 
 /// <summary>
 /// 试一次：把一条方向还靠不住的地方排成几件事，找真实的人试，再把结果写回来。
-/// 有问题的成为限制，往下拆和做作品时都避开。规矩都在这里，不碰数据库。
+/// 有问题的写下试出来怎样，成为限制；要先弄清的写下答案，成为要求。往下拆和做作品时都带着。规矩都在这里，不碰数据库。
 /// </summary>
 public static class EmergenceTrials
 {
@@ -15,7 +15,7 @@ public static class EmergenceTrials
     {
         var rows = new List<EmergenceTrialRow>();
         if (UnknownOf(node) is { } unknown)
-            rows.Add(new() { Id = "unknown", Ask = unknown, How = "拿这句话去问能拍板的人，要到一个明确的答复。", From = "要先弄清" });
+            rows.Add(new() { Id = EmergenceTrialRow.UnknownId, Ask = unknown, How = "拿这句话去问能拍板的人，要到一个明确的答复。", From = "要先弄清" });
         rows.AddRange(probes.Where(x => x.NodeId == node.Id && x.State is EmergenceProbeState.Open or EmergenceProbeState.Firm)
             .OrderBy(x => x.State == EmergenceProbeState.Open ? 0 : 1).ThenBy(x => x.CreatedAt)
             .Select(x => new EmergenceTrialRow { Id = x.Id, Ask = x.Title, How = x.See, From = x.Lens.Title }));
@@ -30,16 +30,21 @@ public static class EmergenceTrials
     /// <summary>写过任何一件，就不再跟着方向变：试到一半，要试的事不能换掉</summary>
     public static bool Started(EmergenceWork work) => work.SettledAt != null || work.Rows.Any(x => x.Held != null);
 
-    /// <summary>有问题的写成限制</summary>
-    public static List<string> Limits(EmergenceWork work) =>
-        work.Rows.Where(x => x.Held == false).Select(x => $"试过有问题，要避开：{EmergencePrompts.Clip(x.Ask.ReplaceLineEndings(" ").Trim(), 80)}").Distinct().ToList();
+    public const int MaxFinding = 120;
+
+    public static bool IsAnswer(EmergenceTrialRow row) => row.Held == true && row.Id == EmergenceTrialRow.UnknownId;
+
+    /// <summary>写回方向的话，就是用户写的那一句：有问题的是限制，弄清了的是要求。问句留在清单里，后面的作品看不懂它要避开什么</summary>
+    public static List<EmergenceNote> NotesOf(EmergenceWork work) =>
+        work.Rows.Where(x => x.Found != null).Select(x => new EmergenceNote { Kind = IsAnswer(x) ? EmergenceNoteKind.Must : EmergenceNoteKind.Limit, Text = EmergencePrompts.Clip(x.Found!.ReplaceLineEndings(" "), MaxFinding) })
+            .DistinctBy(x => x.Text).ToList();
 
     public static (string State, string Label) StateOf(EmergenceWork work)
     {
-        var left = work.Rows.Count(x => x.Held == null);
+        var left = work.Rows.Count(x => x.Open);
         var failed = work.Rows.Count(x => x.Held == false);
         if (work.SettledAt != null) return ("done", failed == 0 ? $"试过，{work.Rows.Count} 件都没问题" : $"试过，{failed} 件有问题");
-        return ("draft", left == 0 ? "都写好了，还没写回方向" : left == work.Rows.Count ? $"{left} 件事等你去试" : $"还有 {left} 件没写结果");
+        return ("draft", left == 0 ? "都写好了，还没写回方向" : !Started(work) ? $"{left} 件事等你去试" : $"还有 {left} 件没写结果");
     }
 
     /// <summary>旧方向没有「要先弄清」，用它当时写的假设和缺口</summary>

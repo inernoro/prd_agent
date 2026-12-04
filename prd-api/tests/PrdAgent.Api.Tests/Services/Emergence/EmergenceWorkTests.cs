@@ -29,12 +29,34 @@ public class EmergenceWorkTests
     {
         var work = Work(kind);
         var request = EmergenceHandoff.Request(work);
-        foreach (var part in new[] { what, work.Title, work.Audience, "要求：手机上十秒看完", "限制：不改现有页面" }) request.ShouldContain(part);
+        if (kind != EmergenceWorkKind.Poster) request.ShouldContain(work.Title);
+        foreach (var part in new[] { what, work.Audience, "要求：手机上十秒看完", "限制：不改现有页面" }) request.ShouldContain(part);
         foreach (var secret in new[] { work.Unknown!, work.Task, "客服问题整理", "第 1 段", "131 次" }) request.ShouldNotContain(secret);
         var sent = EmergenceHandoff.Instruction(work, request);
         sent.ShouldContain($"{noun}不要对这件事下结论");
         EmergenceHandoff.Visible(sent).ShouldBe(request);
         (request.Length + EmergenceHandoff.Guard(work).Length).ShouldBeLessThan(EmergenceHandoff.MaxRequestCharacters);
+    }
+
+    [Fact]
+    public void Poster_headline_is_written_for_the_reader_not_copied_from_the_direction()
+    {
+        var request = EmergenceHandoff.Request(Work(EmergenceWorkKind.Poster));
+        request.ShouldNotContain("两问选套餐", Case.Sensitive, "方向名是自己人的说法");
+        request.ShouldContain("读者看得懂的话，8 到 14 个字");
+    }
+
+    [Fact]
+    public void Readers_in_the_unsettled_case_are_told_to_ask_first()
+    {
+        foreach (var kind in new[] { EmergenceWorkKind.Web, EmergenceWorkKind.Video, EmergenceWorkKind.Deck })
+        {
+            var guard = EmergenceHandoff.Guard(Work(kind));
+            guard.ShouldContain("先问一下再决定"); guard.ShouldContain("不要留空");
+        }
+        EmergenceHandoff.Guard(Work(EmergenceWorkKind.Poster)).ShouldNotContain("先问一下", Case.Sensitive, "海报上不写标题和事实以外的字");
+        var settled = Work(EmergenceWorkKind.Web); settled.Unknown = null;
+        EmergenceHandoff.Guard(settled).ShouldNotContain("先问一下", Case.Sensitive, "都弄清了就不提");
     }
 
     [Fact]
@@ -57,12 +79,12 @@ public class EmergenceWorkTests
     [Fact]
     public void Plan_puts_together_what_is_there_and_ticks_nothing_for_the_user()
     {
-        var trial = new EmergenceWork { SettledAt = DateTime.UtcNow, Rows = { new() { Ask = "客户看得懂", How = "找 5 位试用", Held = false } } };
+        var trial = new EmergenceWork { SettledAt = DateTime.UtcNow, Rows = { new() { Ask = "客户看得懂", How = "找 5 位试用", Held = false, Finding = "三位都点了最贵的" } } };
         var work = Work(EmergenceWorkKind.Plan);
         var plan = EmergenceHandoff.PlanBody(work, "客户自己选不出", work.Refs,
             new[] { Probe("甲", EmergenceProbeState.Open), Probe("乙", EmergenceProbeState.Firm), Probe("丙", EmergenceProbeState.Dropped), Probe("丁", EmergenceProbeState.Clear) }, trial,
             new[] { new EmergenceHandoff.PlanCheck("安全", "权限控制", "yes"), new("安全", "用户注销", "no"), new("数据", "旧数据", "gap"), new("业务", "短信费", null) });
-        foreach (var part in new[] { "客户自己选不出", "> 131 次问的是同一句", work.Task, work.Audience, "- 限制：不改现有页面", "问题甲", "打算这样补：页面先给答案", "已经补上：页面先给答案", "- 有问题：客户看得懂", work.Unknown! })
+        foreach (var part in new[] { "客户自己选不出", "> 131 次问的是同一句", work.Task, work.Audience, "- 限制：不改现有页面", "问题甲", "打算这样补：页面先给答案", "已经补上：页面先给答案", "- 有问题：客户看得懂（找 5 位试用）试出来：三位都点了最贵的", work.Unknown! })
             plan.ShouldContain(part);
         foreach (var gone in new[] { "问题丙", "问题丁", "客服问题整理", "第 1 段" }) plan.ShouldNotContain(gone);
         plan.ShouldContain("| 权限控制 | [√]是 [ ]否 | [√]是 [ ]否 |");
@@ -145,10 +167,22 @@ public class EmergenceWorkTests
         EmergenceTrials.Started(work).ShouldBeFalse();
         EmergenceTrials.StateOf(work).Label.ShouldBe("3 件事等你去试");
         work.Rows[0].Held = false;
+        EmergenceTrials.StateOf(work).Label.ShouldBe("还有 3 件没写结果", "有问题却没写试出来怎样，不算写完");
+        work.Rows[0].Finding = "  ";
+        work.Rows[0].Open.ShouldBeTrue("空格不算写了");
+        work.Rows[0].Finding = "两个人也会去买\n协作套餐";
         EmergenceTrials.Started(work).ShouldBeTrue("写过一件，要试的事就不再跟着方向变");
         EmergenceTrials.StateOf(work).ShouldBe(("draft", "还有 2 件没写结果"));
         work.Rows[1].Held = true; work.Rows[2].Held = true;
-        EmergenceTrials.Limits(work).ShouldBe(new[] { "试过有问题，要避开：三个人但不审稿的推荐哪个" });
+        EmergenceTrials.NotesOf(work).Select(x => (x.Kind, x.Text)).ShouldBe(new[] { (EmergenceNoteKind.Limit, "两个人也会去买 协作套餐") }, "限制就是写下的那句话，不是问句");
+        work.Rows[0].Held = true;
+        EmergenceTrials.NotesOf(work).Single().Kind.ShouldBe(EmergenceNoteKind.Must, "要先弄清的弄清了，答案是一条要求");
+        work.Rows[0].Finding = null;
+        work.Rows[0].Open.ShouldBeTrue("弄清了要写下答案是什么");
+        work.Rows[1].Open.ShouldBeFalse("别的没问题就不用写");
+        work.Rows[1].Finding = "点错时留下的";
+        EmergenceTrials.NotesOf(work).ShouldBeEmpty();
+        work.Rows[0].Held = false; work.Rows[0].Finding = "两个人也会去买协作套餐";
         work.SettledAt = DateTime.UtcNow;
         EmergenceTrials.StateOf(work).ShouldBe(("done", "试过，1 件有问题"));
     }

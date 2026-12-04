@@ -210,7 +210,7 @@ public sealed class EmergenceRunner(
 
     // ── 往下想、再长一个、接起来、放开了想 ──
 
-    private sealed record GrowPlan(string Job, string Ask, string Caller, double Temperature, Action<JsonObject, EmergenceNode> Place, IReadOnlySet<string>? Only = null);
+    private sealed record GrowPlan(string Job, string Ask, string Caller, double Temperature, Action<JsonObject, EmergenceNode> Place, IReadOnlySet<string>? Only = null, Func<EmergenceNode, string?>? Repeats = null);
 
     private async Task<string?> GrowAsync(EmergenceRun run, EmergenceTree tree, EmergenceSources sources, CancellationToken ct)
     {
@@ -224,14 +224,17 @@ public sealed class EmergenceRunner(
             _ => Dream(nodes),
         };
         var goal = EmergenceTreeRules.Origin(nodes) is { } origin ? $"目标：{origin.Title}\n" : string.Empty;
+        var repeated = new List<string>();
         await WriteObjectsAsync(run, tree, _ => EmergencePrompts.Grow(sources.ToPrompt(), plan.Job),
-            count => $"{goal}{plan.Ask}\n已经有的，不要重复：{exists}\n写出 {count} 条。", plan.Caller, plan.Temperature,
+            count => $"{goal}{plan.Ask}\n已经有的，不要重复：{exists}\n{string.Concat(repeated.Select(x => $"刚才写的不能用：{x}。换一件完全不同的。\n"))}写出 {count} 条。", plan.Caller, plan.Temperature,
             async item =>
             {
                 if (Landed().Count >= run.Expected || EmergenceTreeRules.ReadDirection(item, sources, plan.Only) is not { } node) return;
+                if (plan.Repeats?.Invoke(node) is { } same) { repeated.Add($"「{node.Title}」说的还是{same}"); return; }
                 plan.Place(item, node);
                 await LandAsync(run, tree, node, nodes);
             }, Landed, ct);
+        if (Landed().Count == 0 && repeated.Count > 0) throw new EmergenceRunException("这次想出来的和已经有的是一回事，没有留下。再点一次，或者先多接几个方向。");
         if (Landed().Count == 0) throw new EmergenceRunException("这次没有写出有依据的内容，原来的都在，可以再点一次。");
         return null;
 
@@ -297,15 +300,14 @@ public sealed class EmergenceRunner(
         var combos = nodes.Where(x => x.NodeType == EmergenceNodeType.Combination).ToList();
         var from = combos.Count > 0 ? combos : EmergenceTreeRules.Roots(nodes);
         if (from.Count == 0) throw new EmergenceRunException("先涌现出几个方向，再放开了想。");
-        return new("你在帮用户放开了想：先不管现在能不能做到，如果下面这些都成了，再往前走会是什么样。"
-                + "写一个具体的画面，task 写今天就能试的一小步，unknown 写它要先成立什么。",
-            string.Concat(from.Take(6).Select(x => EmergencePrompts.Describe(x))) + Notes(nodes, from.ToArray()),
+        var notes = NotesOf(nodes, from.ToArray());
+        return new(EmergencePrompts.DreamJob, EmergencePrompts.DreamRequest(from.Take(6).ToList(), notes),
             AppCallerRegistry.EmergenceExplorer.Emerge.Chat, 0.9,
             (_, node) =>
             {
                 node.ParentId = from[0].Id; node.ParentIds = from.Select(x => x.Id).ToList();
                 Assume(node, EmergenceNodeType.Fantasy, 3);
-            });
+            }, Repeats: node => EmergenceTreeRules.SameAs(node, nodes, notes));
     }
 
     private static void Assume(EmergenceNode node, string type, int dimension)
@@ -314,8 +316,10 @@ public sealed class EmergenceRunner(
         if (node.Unknown != null) node.BridgeAssumptions = new List<string> { node.Unknown };
     }
 
-    private static string Notes(IReadOnlyCollection<EmergenceNode> nodes, params EmergenceNode[] from) =>
-        EmergencePrompts.Carried(from.SelectMany(x => EmergenceTreeRules.Carried(nodes, x)).Select(x => x.Note).DistinctBy(x => x.Text).ToList());
+    private static string Notes(IReadOnlyCollection<EmergenceNode> nodes, params EmergenceNode[] from) => EmergencePrompts.Carried(NotesOf(nodes, from));
+
+    private static List<EmergenceNote> NotesOf(IReadOnlyCollection<EmergenceNode> nodes, params EmergenceNode[] from) =>
+        from.SelectMany(x => EmergenceTreeRules.Carried(nodes, x)).Select(x => x.Note).DistinctBy(x => x.Text).ToList();
 
     private static string? Wish(EmergenceRun run) => string.IsNullOrWhiteSpace(run.Prompt) ? null : run.Prompt.Trim();
 

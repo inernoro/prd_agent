@@ -102,8 +102,8 @@ public sealed class EmergenceMaterialService(MongoDbContext db, IKnowledgeEntryR
 
     private static LoadedMaterial Ok(EmergenceMaterial material, string? body)
     {
-        var paragraphs = EmergenceSources.Split(body);
-        return paragraphs.Count == 0 ? Empty(material) : new(material, paragraphs, EmergenceMaterialState.Ok);
+        var (paragraphs, headings) = EmergenceSources.Read(body, material.Title);
+        return paragraphs.Count == 0 ? Empty(material) : new(material, paragraphs, EmergenceMaterialState.Ok) { Headings = headings };
     }
 
     private static LoadedMaterial Denied(EmergenceMaterial material) =>
@@ -114,10 +114,10 @@ public sealed class EmergenceMaterialService(MongoDbContext db, IKnowledgeEntryR
 
     /// <summary>
     /// 读的人看不到的材料，引用它的原文也不给看，只留下「有这么一条依据」。
-    /// 材料已经找不到的（旧数据），同样不给看。
+    /// 材料已经找不到的（旧数据），同样不给看。看得到的，段号按现在的原文重新认。
     /// </summary>
     public static List<EmergenceRef> Redact(IEnumerable<EmergenceRef> refs, IReadOnlyDictionary<string, LoadedMaterial> loaded) =>
         refs.Select(x => loaded.TryGetValue(x.MaterialId, out var source) && source.State != EmergenceMaterialState.Denied
-            ? x
+            ? EmergenceSources.Follow(source, x)
             : new EmergenceRef { MaterialId = x.MaterialId, Paragraph = x.Paragraph, MaterialTitle = LoadedMaterial.HiddenTitle }).ToList();
 }

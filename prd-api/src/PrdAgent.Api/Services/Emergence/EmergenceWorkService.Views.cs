@@ -21,12 +21,17 @@ public sealed record EmergenceWorkView(
     public string? OutlineRunId { get; init; }
     /// <summary>做出来的样子：海报画好的那张，网页、短片和演示托管时的封面。没有就是空</summary>
     public string? ImageUrl { get; init; }
+    /// <summary>没有封面的网页和演示：页面本身，架子上拿它缩成小图</summary>
+    public EmergencePage? Page { get; init; }
     /// <summary>短片来自哪个网页、哪一版</summary>
     public EmergenceUpstream? Upstream { get; init; }
     /// <summary>试一次：几件事和结果</summary>
     public List<EmergenceTrialRow>? Rows { get; init; }
     public DateTime? SettledAt { get; init; }
 }
+
+/// <summary>和网页托管列表取缩略图用的是同一组字段</summary>
+public sealed record EmergencePage(string Id, string SiteUrl, string EntryFile, string? WrappedAssetType, string ContentShape, bool RequiresPreviewBridge);
 
 public sealed record EmergenceUpstream(string? WorkId, string SiteId, string Title, DateTime? VersionAt);
 
@@ -145,7 +150,9 @@ public sealed partial class EmergenceWorkService
         var runs = await RunsAsync(Ids(RunKinds));
         var siteIds = runs.Values.SelectMany(x => new[] { SiteOf(x), x.QuickCreation?.Source is { Kind: "site" } source ? source.Id : null }).OfType<string>().Distinct().ToList();
         var sites = siteIds.Count == 0 ? new Dictionary<string, SiteRow>()
-            : (await db.HostedSites.Find(Builders<HostedSite>.Filter.In(x => x.Id, siteIds)).Project(x => new SiteRow(x.Id, x.Title, x.ContentVersion) { Cover = x.CoverImageUrl }).ToListAsync(CancellationToken.None)).ToDictionary(x => x.Id);
+            : (await db.HostedSites.Find(Builders<HostedSite>.Filter.In(x => x.Id, siteIds)).Project<HostedSite>(Builders<HostedSite>.Projection.Include(x => x.Id).Include(x => x.Title).Include(x => x.ContentVersion).Include(x => x.CoverImageUrl)
+                .Include(x => x.SiteUrl).Include(x => x.EntryFile).Include(x => x.WrappedAssetType).Include(x => x.Files)).ToListAsync(CancellationToken.None))
+                .ToDictionary(x => x.Id, x => new SiteRow(x.Id, x.Title, x.ContentVersion) { Cover = x.CoverImageUrl, Page = PageOf(x) });
         var outlines = await OutlinesAsync(Ids(EmergenceWorkKind.Deck));
         var posters = await PostersAsync(works.Where(x => x.Kind == EmergenceWorkKind.Poster && x.WorkspaceId != null).ToList());
         var reviews = await ReviewsAsync(Ids(EmergenceWorkKind.Plan));
@@ -155,6 +162,7 @@ public sealed partial class EmergenceWorkService
 
         // 正在重做的也显示原来那张，好过又变回图标
         string? CoverOf(DesignArtifactRun? run) => run != null && SiteOf(run) is { } made && sites.GetValueOrDefault(made)?.Cover is { Length: > 0 } cover ? cover : null;
+        EmergencePage? PageFor(DesignArtifactRun? run) => run != null && CoverOf(run) == null && SiteOf(run) is { } made ? sites.GetValueOrDefault(made)?.Page : null;
         return works.OrderBy(x => x.CreatedAt).Select(work =>
         {
             EmergenceWorkView View((string State, string Label) at, int? progress = null) =>
@@ -178,7 +186,7 @@ public sealed partial class EmergenceWorkService
                         with { WorkspaceId = poster?.Exists == true ? work.WorkspaceId : null, ImageUrl = poster?.ImageUrl };
                 case EmergenceWorkKind.Deck:
                     var outline = outlines.GetValueOrDefault(work.Id);
-                    if (run != null) return View(MadeState(run.Status, run.Progress, false), run.Progress) with { OutlineRunId = outline?.Status == "done" ? outline.Id : null, RunId = run.Id, SiteId = SiteOf(run) is { } deckSite && sites.ContainsKey(deckSite) ? deckSite : null, ImageUrl = CoverOf(run) };
+                    if (run != null) return View(MadeState(run.Status, run.Progress, false), run.Progress) with { OutlineRunId = outline?.Status == "done" ? outline.Id : null, RunId = run.Id, SiteId = SiteOf(run) is { } deckSite && sites.ContainsKey(deckSite) ? deckSite : null, ImageUrl = CoverOf(run), Page = PageFor(run) };
                     return View(OutlineState(outline?.Status)) with { OutlineRunId = outline?.Id };
                 case EmergenceWorkKind.Video:
                     var from = run == null ? webs.GetValueOrDefault(work.NodeId)
@@ -188,12 +196,15 @@ public sealed partial class EmergenceWorkService
                 default:
                     var siteId = run == null ? null : SiteOf(run);
                     var web = WebState(run?.Status, run?.Progress ?? 0, siteId != null, siteId != null && sites.ContainsKey(siteId));
-                    return View(web, run?.Progress) with { RunId = run?.Id, SiteId = web.State == "done" ? siteId : null, ImageUrl = CoverOf(run) };
+                    return View(web, run?.Progress) with { RunId = run?.Id, SiteId = web.State == "done" ? siteId : null, ImageUrl = CoverOf(run), Page = PageFor(run) };
             }
         }).ToList();
     }
 
-    private sealed record SiteRow(string Id, string Title, DateTime ContentVersion) { public string? Cover { get; init; } }
+    public static EmergencePage? PageOf(HostedSite site) => string.IsNullOrWhiteSpace(site.SiteUrl) ? null
+        : new(site.Id, site.SiteUrl, site.EntryFile, site.WrappedAssetType, HostedSiteContentShapeRules.Resolve(site), site.RequiresPreviewBridge);
+
+    private sealed record SiteRow(string Id, string Title, DateTime ContentVersion) { public string? Cover { get; init; } public EmergencePage? Page { get; init; } }
     private sealed record OutlineRow(string Id, string? WorkId, string Status, DateTime CreatedAt);
     private sealed record PosterRow(bool Exists, bool Drawing, string? ImageUrl, ImageGenRunStatus? Last, bool EverMade);
     private sealed record ReviewRow(string Id, string? WorkId, string Status, string? ResultId, bool? Passed) { public int? Score { get; init; } }

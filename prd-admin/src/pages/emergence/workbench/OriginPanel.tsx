@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { ArrowUp, FileText, Plus, Sprout, Target, X } from 'lucide-react';
 import { Button } from '@/components/design/Button';
 import { locateParagraph } from '@/components/emergence/paragraph';
+import { ReadAgain } from '@/components/emergence/ReadAgain';
 import { MapSpinner } from '@/components/ui/VideoLoader';
 import { readEmergenceMaterial } from '@/services';
 import type { EmergenceMaterial, EmergenceMaterialText } from '@/services/contracts/emergence';
@@ -26,13 +27,15 @@ function Paragraphs({ material, pinned, onPin }: { material: EmergenceMaterial; 
   const patch = useWorkbench((s) => s.patch), setGoal = useWorkbench((s) => s.setGoal);
   const [text, setText] = useState<EmergenceMaterialText>();
   const [error, setError] = useState('');
+  const [turn, setTurn] = useState(0);
   const [shown, setShown] = useState(PAGE);
   useEffect(() => {
     let alive = true;
+    setError('');
     void readEmergenceMaterial(session.id, material.id).then((r) => { if (alive) { if (r.success) setText(r.data); else setError(r.error?.message ?? '原文暂时打不开，请稍后再试'); } });
     return () => { alive = false; };
-  }, [session.id, material.id]);
-  if (error) return <p className="emw-error" role="alert">{error}</p>;
+  }, [session.id, material.id, turn]);
+  if (error) return <ReadAgain text={error} onRetry={() => setTurn(turn + 1)} />;
   if (!text) return <div className="emw-thinking"><MapSpinner size={14} />正在读取</div>;
   if (text.state !== 'ok') return <p className="emw-legacy">{text.message}</p>;
   return <>
@@ -45,7 +48,7 @@ function Paragraphs({ material, pinned, onPin }: { material: EmergenceMaterial; 
         onClick={() => onPin(on ? undefined : { key, uses: ids })}>
         <i aria-hidden /><span><q>{quote}</q><small>{uses.slice(0, 5).map((d) => <DirectionFace key={d.id} session={session} direction={d} size={15} />)}{uses.length ? `${uses.length} 条方向用到${goal ? '，目标也用到' : ''}` : goal ? '目标用到' : unread ? '太长，这次没读到' : '还没人用'}</small></span></button>
         {on && <span className="emw-root-acts">
-          {session.canEdit && <button type="button" className="emw-as-goal" data-testid="as-goal" onClick={() => { void setGoal(clip(quote, 34), { materialId: material.id, paragraph: p }); onPin(undefined); }}><Target size={14} aria-hidden />把这一段定为目标</button>}
+          {session.canEdit && <button type="button" className="emw-as-goal" data-testid="as-goal" onClick={() => { void setGoal(clip(quote, 34), { materialId: material.id, paragraph: p, hash: text.hashes[i] }); onPin(undefined); }}><Target size={14} aria-hidden />把这一段定为目标</button>}
           <button type="button" data-testid="root-read" onClick={() => patch({ reading: { materialId: material.id, paragraph: p, materialTitle: material.title, quote, hash: text.hashes[i] } })}>看上下文</button></span>}</li>;
     })}</ul>
     {text.paragraphs.length > shown && <button type="button" className="emw-more" data-testid="root-more" onClick={() => setShown(shown + PAGE * 3)}>还有 {text.paragraphs.length - shown} 段，再看一些</button>}

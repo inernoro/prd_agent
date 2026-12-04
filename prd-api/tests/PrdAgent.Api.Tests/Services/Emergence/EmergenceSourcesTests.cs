@@ -21,7 +21,7 @@ public class EmergenceSourcesTests
     {
         var (text, refs) = Sample().Cite("发完价目表仍有人问[M1-2]，说明书却说可以自己选【M2-2】。");
         text.ShouldBe("发完价目表仍有人问[1]，说明书却说可以自己选[2]。");
-        refs.Select(x => x.Key).ShouldBe(new[] { "a:2", "b:2" });
+        refs.Select(x => (x.MaterialId, x.Paragraph)).ShouldBe(new[] { ("a", 2), ("b", 2) });
         refs[0].Quote.ShouldBe("仍有 58 人接着问");
     }
 
@@ -101,8 +101,58 @@ public class EmergenceSourcesTests
     public void Split_drops_layout_and_keeps_words()
     {
         var text = "---\ntitle: 说明\n---\n# 标题\n\n- 第一条\n> 引用\n---\n```js\n| 套餐 | 价格 |\n|---|---|\n| 基础 | 10 |\n![图](a.png)\n**加粗**的话";
-        EmergenceSources.Split(text).ShouldBe(new[] { "标题", "第一条", "引用", "套餐 | 价格", "基础 | 10", "加粗的话" });
+        EmergenceSources.Split(text).ShouldBe(new[] { "第一条", "引用", "套餐 | 价格", "基础 | 10", "加粗的话" });
         EmergenceSources.Split("\r\n \r\n").ShouldBeEmpty();
+    }
+
+    private const string Article = "# 客服问题整理\n\n131 次问的是同一句\n\n## 还要看一遍说明书的\n58 人接着问该买哪个\n发完价目表仍然选不出";
+    private static LoadedMaterial Loaded(string body, string title = "客服问题整理")
+    {
+        var (paragraphs, headings) = EmergenceSources.Read(body, title);
+        return new(new EmergenceMaterial { Id = "a", Title = title }, paragraphs, EmergenceMaterialState.Ok) { Headings = headings };
+    }
+
+    [Fact]
+    public void Headings_are_shown_but_can_not_be_cited_or_counted()
+    {
+        var material = Loaded(Article);
+        material.Paragraphs.ShouldBe(new[] { "131 次问的是同一句", "58 人接着问该买哪个", "发完价目表仍然选不出" });
+        material.Headings.ShouldBe(new[] { new EmergenceHeading(0, "客服问题整理"), new EmergenceHeading(1, "还要看一遍说明书的") });
+        var sources = EmergenceSources.Plan(new[] { material });
+        sources.UnusedCodes(Array.Empty<EmergenceRef>()).ShouldBe(new[] { "M1-1", "M1-2", "M1-3" }, Case.Sensitive, "标题不是没人用的原文");
+        var prompt = sources.ToPrompt();
+        prompt.ShouldContain("（标题）还要看一遍说明书的\n[M1-2] 58 人接着问该买哪个".ReplaceLineEndings());
+        prompt.ShouldNotContain("（标题）客服问题整理", Case.Sensitive, "材料名已经写过了");
+    }
+
+    [Theory]
+    [InlineData("客服问题整理\n正文", "客服问题整理.md", 1, "第一行就是文章名")]
+    [InlineData("正文\n客服问题整理", "客服问题整理", 2, "只认第一行")]
+    [InlineData("小标题\n---\n正文", "x", 1, "下面画线的标题")]
+    [InlineData("这是完整的一句话。\n---\n正文", "x", 2, "分隔线上面的正文不是标题")]
+    [InlineData("- 一条\n---\n正文", "x", 2, "列表不是标题")]
+    [InlineData("```\n# 注释\n```\n正文", "x", 2, "代码里的井号不是标题")]
+    [InlineData("#话题 不是标题", "x", 1, "井号后面没有空格")]
+    [InlineData("# 只有标题\n## 还是标题", "x", 2, "整篇都是标题，就当普通段落")]
+    public void Only_real_headings_are_left_out(string body, string title, int paragraphs, string why) => EmergenceSources.Split(body, title).Count.ShouldBe(paragraphs, why);
+
+    [Fact]
+    public void References_stored_when_headings_had_numbers_still_point_at_their_own_words()
+    {
+        // 以前标题也算一段：第 2 段是 131 次，第 4 段是 58 人，第 1、3 段是标题
+        var old = new[] { "客服问题整理", "131 次问的是同一句", "还要看一遍说明书的", "58 人接着问该买哪个", "发完价目表仍然选不出" };
+        EmergenceRef Stored(int paragraph) => new() { MaterialId = "a", MaterialTitle = "客服问题整理", Paragraph = paragraph, Quote = old[paragraph - 1], Hash = EmergenceSources.Hash(old[paragraph - 1]) };
+        var material = Loaded(Article);
+        var loaded = new Dictionary<string, LoadedMaterial> { ["a"] = material };
+        var now = EmergenceMaterialService.Redact(Enumerable.Range(1, 5).Select(Stored), loaded);
+        now.Select(x => x.Paragraph).ShouldBe(new[] { 0, 1, 0, 2, 3 }, "正文换成现在的段号，标题没有段号");
+        now.Select(x => x.Quote).ShouldBe(old, Case.Sensitive, "引用的原话不动");
+        // 旧的第 2 段和新的第 2 段不是同一段，不能合成一条
+        Stored(2).Key.ShouldNotBe(EmergenceSources.ToRef(material, 2).Key);
+        Stored(2).Key.ShouldBe(EmergenceSources.ToRef(material, 1).Key);
+        EmergenceSources.UsedParagraphs(material, new[] { Stored(1), Stored(2), Stored(3) }).ShouldBe(new[] { 1 });
+        var gone = new EmergenceRef { MaterialId = "a", Paragraph = 2, Quote = "改掉了", Hash = EmergenceSources.Hash("改掉了") };
+        EmergenceMaterialService.Redact(new[] { gone }, loaded)[0].ShouldBeSameAs(gone, "认不出来的不猜");
     }
 
     [Fact]

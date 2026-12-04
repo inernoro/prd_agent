@@ -4,6 +4,8 @@ import { ExternalLink, X } from 'lucide-react';
 import { Button } from '@/components/design/Button';
 import { ResponsiveDialog } from '@/components/ui/ResponsiveDialog';
 import { MaterialReader } from '@/components/emergence/Handoff';
+import { refKey, whereOf } from '@/components/emergence/paragraph';
+import { SitePreview } from '@/components/SitePreview';
 import { WORK_REGISTRY } from '@/components/emergence/works';
 import { useIsMobile } from '@/hooks/useBreakpoint';
 import type { EmergenceRef, EmergenceWork } from '@/services/contracts/emergence';
@@ -12,7 +14,6 @@ import { useSession, useWorkbench } from './store';
 
 export const tone = (s: Session, materialId: string) => ({ '--tone': toneVar(s, materialId) }) as CSSProperties;
 export const toneOf = (color: string) => ({ '--tone': color }) as CSSProperties;
-const where = (r: EmergenceRef) => r.quote ? `${r.materialTitle} · 第 ${r.paragraph} 段` : '你没有权限查看这份材料';
 
 /** 打开一件作品。试一次就在画布上；画布被删掉的海报先让服务端另开一块 */
 export function useOpenWork() {
@@ -30,7 +31,7 @@ export function useOpenWork() {
 export function QuoteRef({ session, value }: { session: Session; value: EmergenceRef }) {
   const patch = useWorkbench((s) => s.patch);
   return <button type="button" className="emw-quote" data-testid="citation" style={tone(session, value.materialId)} disabled={!value.quote} onClick={() => patch({ reading: value })}>
-    {value.quote && <q>{clip(value.quote, 46)}</q>}<small>{where(value)}</small></button>;
+    {value.quote && <q>{clip(value.quote, 46)}</q>}<small>{whereOf(value)}</small></button>;
 }
 
 /** 正文里的 [n] 换成可点的角标 */
@@ -41,7 +42,7 @@ export function CitedText({ session, text, refs }: { session: Session; text: str
     if (!n) return part;
     const ref = refs[n - 1];
     return ref
-      ? <button key={i} type="button" className="emw-sup" style={tone(session, ref.materialId)} disabled={!ref.quote} onClick={() => patch({ reading: ref })} aria-label={`查看引用 ${n}：${where(ref)}`}>{n}</button>
+      ? <button key={i} type="button" className="emw-sup" style={tone(session, ref.materialId)} disabled={!ref.quote} onClick={() => patch({ reading: ref })} aria-label={`查看引用 ${n}：${whereOf(ref)}`}>{n}</button>
       /* 还在写的时候引用没定下来，先只显示数字 */
       : <span key={i} className="emw-sup">{n}</span>;
   })}</p>;
@@ -51,8 +52,8 @@ export function Evidence({ session, direction }: { session: Session; direction: 
   const patch = useWorkbench((s) => s.patch);
   if (!direction.refs.length) return <p className="emw-unknown" data-testid="legacy-grounding">{direction.grounding || '没有写下依据。'}<small>来自方向说明，不是能逐段核对的原文。</small></p>;
   return <ul className="emw-evidence">{direction.refs.map((ref) => (
-    <li key={`${ref.materialId}:${ref.paragraph}`} style={tone(session, ref.materialId)}>
-      <button type="button" data-testid="evidence" disabled={!ref.quote} onClick={() => patch({ reading: ref })}>{ref.quote && <q>{ref.quote}</q>}<small>{where(ref)}</small></button>
+    <li key={refKey(ref)} style={tone(session, ref.materialId)}>
+      <button type="button" data-testid="evidence" disabled={!ref.quote} onClick={() => patch({ reading: ref })}>{ref.quote && <q>{ref.quote}</q>}<small>{whereOf(ref)}</small></button>
     </li>
   ))}</ul>;
 }
@@ -77,14 +78,19 @@ export function SourceReader() {
   );
 }
 
-/** 作品缩略图：有画面的用它自己的画面，条目和方案画成一页纸，试一次是几行勾，其余做好以后画成一张页面，还没有成品时只放图标 */
+/**
+ * 作品缩略图：有封面的用封面；网页和演示没有封面，就把页面本身缩小，和网页托管列表同一种。
+ * 条目和方案画成一页纸，试一次是几行勾，还没有成品时只放图标。每一种的底色和图标都不一样，一排放着也分得开。
+ */
 export function WorkThumb({ work, description }: { work: EmergenceWork; description?: string }) {
   const Icon = WORK_REGISTRY[work.kind].icon, [broken, setBroken] = useState(false);
   return <span className="emw-thumb" data-kind={work.kind} aria-hidden="true">
     {work.kind === 'trial' ? <span className="emw-paper emw-paper-trial">{(work.rows ?? []).map((r) => <i key={r.id} data-held={r.held ?? undefined}>{r.ask}</i>)}</span>
       : work.imageUrl && !broken ? <img src={work.imageUrl} alt="" loading="lazy" onError={() => setBroken(true)} />
-        : work.state === 'done' && ['video', 'deck'].includes(work.kind) ? <span className="emw-thumb-made"><Icon size={20} />{work.title}</span>
-          : work.state === 'done' || work.kind === 'plan' ? <span className="emw-paper"><b>{work.title}</b>{description}</span> : <span className="emw-thumb-wait"><Icon size={20} /></span>}
+        : work.page ? <SitePreview site={work.page} url={work.page.siteUrl} className="emw-thumb-page" decorative />
+          : work.state === 'done' && ['web', 'video', 'deck'].includes(work.kind) ? <span className="emw-thumb-made"><Icon size={20} />{work.title}</span>
+            : work.state === 'done' || work.kind === 'plan' ? <span className="emw-paper"><b>{work.title}</b>{description}</span> : <span className="emw-thumb-wait"><Icon size={20} /></span>}
+    {(work.page || work.imageUrl || work.kind === 'knowledge' || work.kind === 'plan') && <Icon className="emw-thumb-kind" size={12} />}
   </span>;
 }
 

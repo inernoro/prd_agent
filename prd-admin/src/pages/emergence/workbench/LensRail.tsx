@@ -3,6 +3,7 @@ import { Check, ChevronDown, FileUp, Plus, Trash2, X } from 'lucide-react';
 import { Button } from '@/components/design/Button';
 import { useIsMobile } from '@/hooks/useBreakpoint';
 import { ResponsiveDialog } from '@/components/ui/ResponsiveDialog';
+import { ReadAgain } from '@/components/emergence/ReadAgain';
 import { MapSpinner } from '@/components/ui/VideoLoader';
 import { systemDialog } from '@/lib/systemDialog';
 import type { EmergenceLens } from '@/services/contracts/emergence';
@@ -19,7 +20,7 @@ const Art = ({ held }: { held: Pick<Held, 'lens'> }) => held.lens ? <LensArt gly
 
 /** 左边一排论点。拖到任何一条方向、组合、设想或太阳上，它就替你追问一次；也可以点一张，再点节点 */
 export function LensRail() {
-  const lenses = useWorkbench((s) => s.lenses), deck = useWorkbench((s) => s.deck), armed = useWorkbench((s) => s.armed);
+  const lenses = useWorkbench((s) => s.lenses), deck = useWorkbench((s) => s.deck), armed = useWorkbench((s) => s.armed), lensError = useWorkbench((s) => s.lensError);
   const { arm, probe, setDeck, loadLenses, removeDeck } = useWorkbench.getState();
   const [choosing, setChoosing] = useState(false);
   const [drag, setDrag] = useState<{ held: Held; x: number; y: number; over?: string }>();
@@ -62,6 +63,7 @@ export function LensRail() {
     else if (!p.moved && !cancelled) toggle(p.held);
   };
 
+  if (!lenses && lensError) return <aside className="emw-lenses" aria-label="我的论点" data-testid="lens-rail"><h2>我的论点</h2><ReadAgain text="没读到" onRetry={() => void loadLenses()} /></aside>;
   if (!lenses) return <aside className="emw-lenses" aria-label="我的论点" data-testid="lens-rail"><h2>我的论点</h2><span className="emw-lenses-wait" role="status"><MapSpinner size={16} /><span className="sr-only">正在读取论点</span></span></aside>;
   const decks = [...new Set(lenses.map((l) => l.deck))], cards = lenses.filter((l) => l.deck === deck);
   const whole: Held = { key: `deck:${deck}`, deck, title: deck, ask: `${cards.length} 张里挑最要紧的，一次最多问三张` };

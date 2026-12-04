@@ -4,9 +4,9 @@
  */
 import { WORK_REGISTRY } from '@/components/emergence/works';
 import { isAssumption } from './lens';
-import { locateParagraph } from '@/components/emergence/paragraph';
+import { locateParagraph, placeOf, refKey } from '@/components/emergence/paragraph';
 import type {
-  EmergenceDetail, EmergenceMaterial, EmergenceNode, EmergenceNodeStatus, EmergenceNote, EmergenceNoteKind, EmergenceProbe, EmergenceRef, EmergenceRun, EmergenceWork, EmergenceWorkKind, InheritedNote,
+  EmergenceDetail, EmergenceMaterial, EmergenceNode, EmergenceNodeStatus, EmergenceNote, EmergenceNoteKind, EmergenceProbe, EmergenceRef, EmergenceRun, EmergenceTrialRow, EmergenceWork, EmergenceWorkKind, InheritedNote,
 } from '@/services/contracts/emergence';
 
 export const ORIGIN = 'origin';
@@ -48,6 +48,11 @@ export const STATUS_LABEL: Record<EmergenceNodeStatus, string> = { idea: '想法
 export const STATUS_ORDER = Object.keys(STATUS_LABEL) as EmergenceNodeStatus[];
 export const NOTE_LABEL: Record<EmergenceNoteKind, string> = { must: '要求', limit: '限制', idea: '创意' };
 export const WORK_LABEL = Object.fromEntries(Object.entries(WORK_REGISTRY).map(([kind, w]) => [kind, w.label])) as Record<EmergenceWorkKind, string>;
+/** 试一次里要带一句话的：有问题的写试出来怎样，要先弄清的写答案。用不上的不算，和服务端一致 */
+export const isAnswer = (r: EmergenceTrialRow) => r.held === true && r.id === 'unknown';
+export const needsFinding = (r: EmergenceTrialRow) => r.held === false || isAnswer(r);
+export const foundOf = (r: EmergenceTrialRow) => needsFinding(r) ? r.finding?.trim() || undefined : undefined;
+export const isOpenRow = (r: EmergenceTrialRow) => r.held == null || (needsFinding(r) && !foundOf(r));
 /** 试过并写回方向的结果。试的是哪几件记在那一次里，方向后来改了也看得到 */
 export const triedOf = (s: Pick<Tree, 'works'>, nodeId: string) => s.works.find((w) => w.nodeId === nodeId && w.kind === 'trial' && w.settledAt)?.rows ?? undefined;
 
@@ -117,7 +122,7 @@ export const openPairs = (s: Pick<Tree, 'directions'>) => {
 };
 
 // ── 引用 ──
-export const refKey = (r: Pick<EmergenceRef, 'materialId' | 'paragraph'>) => `${r.materialId}:${r.paragraph}`;
+export { refKey };
 export const uniqueRefs = (refs: EmergenceRef[]) => [...new Map(refs.map((r) => [refKey(r), r])).values()];
 /** 讨论里引用过的原文，去重，先后就是攒进来的先后。没有权限看的不算攒下 */
 export const gathered = (s: Pick<Session, 'messages'>) => uniqueRefs(s.messages.flatMap((m) => m.role === 'assistant' ? m.refs : [])).filter((r) => r.quote);
@@ -182,7 +187,7 @@ export function treeMarkdown(s: Session) {
       ...(d.parents ? [`${pad}- ${d.kind === 'dream' ? '想自' : '接自'}${parentsOf(s, d).map((p) => `「${p.title}」`).join('和')}`] : []),
       ...(d.task && d.task !== d.description ? [`${pad}- 做什么：${d.task}`] : []),
       ...(d.audience ? [`${pad}- 给谁看：${d.audience}`] : []),
-      ...(d.refs.length ? [`${pad}- 依据：${d.refs.map((r) => `《${r.materialTitle}》第 ${r.paragraph} 段`).join('、')}`] : d.grounding ? [`${pad}- 依据（来自方向说明）：${d.grounding}`] : []),
+      ...(d.refs.length ? [`${pad}- 依据：${d.refs.map((r) => `《${r.materialTitle}》${placeOf(r)}`).join('、')}`] : d.grounding ? [`${pad}- 依据（来自方向说明）：${d.grounding}`] : []),
       ...d.notes.map((n) => `${pad}- ${NOTE_LABEL[n.kind]}：${n.text}`),
       ...(d.unknown ? [`${pad}- ${d.kind ? '要先成立' : '要先弄清'}：${d.unknown}`] : []),
       ...s.works.filter((w) => w.nodeId === d.id && w.state === 'done').map((w) => `${pad}- 已做成${WORK_LABEL[w.kind]}：${w.title}`),

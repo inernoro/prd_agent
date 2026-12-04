@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { EmergenceDetail, EmergenceMaterial, EmergenceNode, EmergenceProbe, EmergenceRef, EmergenceRun } from '@/services/contracts/emergence';
 import { locateParagraph } from '@/components/emergence/paragraph';
 import { cracksOf, gathered, goalRefs, growingAt, moveOf, openPairs, ORIGIN, toSession, treeMarkdown, unusedCount, usageLine, usesAt } from '../model';
-import { layoutTree, type Box } from '../treeLayout';
+import { BODY, layoutTree, needsCompact, openingView, READABLE, wholeView, type Box } from '../treeLayout';
 
 const ref = (materialId: string, paragraph: number, quote = `${materialId} 的第 ${paragraph} 段`): EmergenceRef => ({ materialId, paragraph, materialTitle: `材料${materialId}`, quote, hash: `${materialId}${paragraph}` });
 const node = (id: string, over: Partial<EmergenceNode> = {}): EmergenceNode => ({
@@ -51,6 +51,11 @@ describe('攒下的原文和占位', () => {
   it('引用过的去重，没权限看的不算', () => {
     const message = { id: 'm', role: 'assistant' as const, text: '', createdAt: '', refs: [ref('a', 1), ref('a', 1), ref('b', 2, '')] };
     expect(gathered({ messages: [message, { ...message, role: 'user', refs: [ref('b', 3)] }] })).toEqual([ref('a', 1)]);
+  });
+  it('同一句话按指纹认：段号变过也是一条，段号撞上也不会并成一条', () => {
+    const old = { ...ref('a', 2, '131 次'), hash: 'x' }, now = { ...ref('a', 1, '131 次'), hash: 'x' }, other = { ...ref('a', 2, '58 人'), hash: 'y' };
+    const message = { id: 'm', role: 'assistant' as const, text: '', createdAt: '', refs: [old, now, other] };
+    expect(gathered({ messages: [message] }).map((r) => r.quote)).toEqual(['131 次', '58 人']);
   });
   it('正在写的那一条占在它要落的位置上', () => {
     const nodes = [seed, node('1'), node('2'), node('3')];
@@ -171,5 +176,34 @@ describe('树长大以后谁也不压谁', () => {
   it('旧树只有组合没有主方向，也排得开', () => {
     const s = toSession(detail([seed, node('1'), node('11', { parentId: '1' }), node('12', { parentId: '1' }), node('c', { parentIds: ['11', '12'], nodeType: 'combination' })]));
     expect(clash(layoutTree(s, undefined, tall))).toEqual([]);
+  });
+});
+
+describe('缩小以后正文还看得清', () => {
+  const size = (id: string) => id === 'origin' ? 240 : id.startsWith('shelf') ? 150 : /^\d\D/.test(id) ? 92 : 330, card = { width: 190, height: 150 };
+  const few = toSession(detail([seed, node('1'), node('2'), node('3')]));
+  /* 走查那一棵：三个方向、两个组合、一个设想、往下拆的五条 */
+  const eleven = toSession(detail([seed, node('1'), node('2'), node('3'), node('c1', { parentIds: ['1', '2'], nodeType: 'combination' }), node('c2', { parentIds: ['2', '3'], nodeType: 'combination' }),
+    node('f', { parentIds: ['c1', 'c2'], nodeType: 'fantasy' }), ...['1a', '1b', '1c', '2a', '2b'].map((id) => node(id, { parentId: id[0] }))]));
+  const room = (width: number, height: number, dense = true) => ({ width, height, card, dense });
+  const px = (zoom: number, compact: boolean) => zoom * BODY[compact ? 'compact' : 'full'];
+
+  it('三个方向用完整的卡；十一张卡不管右边开没开，都换精简卡', () => {
+    expect(needsCompact(few, size, room(1340, 800, false))).toBe(false);
+    for (const width of [1340, 990]) expect(needsCompact(eleven, size, room(width, 800)), `${width} 宽`).toBe(true);
+    expect(needsCompact(eleven, size, room(3200, 2000)), '屏幕够大就不用换').toBe(false);
+  });
+  it('进来时正文不小于 10 像素；放不下就停在正看的那一条附近，「整理」才看整棵', () => {
+    const small = (id: string) => Math.round((size(id) ?? 0) * 0.8);
+    for (const [w, h] of [[1340, 800], [990, 800], [800, 600]]) {
+      const boxes = layoutTree(eleven, undefined, small, true), at = boxes.get('c2')!, view = openingView(boxes, small, room(w, h), true, 'c2');
+      expect(px(view.zoom, true), `${w}x${h}`).toBeGreaterThanOrEqual(READABLE - 0.3);
+      expect(at.x * view.zoom + view.x, '正看的那一条在画面里').toBeGreaterThanOrEqual(0);
+      expect((at.x + at.w) * view.zoom + view.x).toBeLessThanOrEqual(w);
+      expect(at.y * view.zoom + view.y).toBeGreaterThanOrEqual(0);
+      expect(at.y * view.zoom + view.y).toBeLessThan(h);
+    }
+    const tight = layoutTree(eleven, undefined, small, true);
+    expect(wholeView(tight, small, room(800, 500)).zoom).toBeLessThan(openingView(tight, small, room(800, 500), true, 'c2').zoom);
   });
 });

@@ -45,11 +45,13 @@
 .emw-reader-dialog { max-height: 66vh; overflow-y: auto; overscroll-behavior: contain; }
 .emw-reader-note { margin: 12px; padding: 12px 14px; border-radius: 10px; font-size: 13.5px; line-height: 1.7; color: var(--text-primary); background: color-mix(in srgb, var(--emw-core) 12%, transparent); }
 .emw-reader-note b { display: block; }
+.emw-again { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 8px 0; font-size: 13.5px; line-height: 1.6; color: var(--text-secondary); } .emw-again > span { min-width: 0; } .emw-again > button { flex: none; }
+.emw-reader-body h4 { margin: 18px 0 2px; padding: 4px 12px 4px 38px; border-radius: 10px; font-size: 15px; line-height: 1.6; font-weight: 650; color: var(--text-primary); } .emw-reader-body h4[data-hit] { background: color-mix(in srgb, var(--tone, var(--emw-core)) 16%, transparent); }
 .emw-poster-handoff { margin: 8px 0; border-radius: 12px; background: var(--bg-elevated); color: var(--text-primary); }
 .emw-poster-handoff > button { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 34px; padding: 0 12px; border: 0; background: transparent; color: inherit; font: inherit; font-size: 12.5px; font-weight: 600; text-align: left; cursor: pointer; }
 .emw-poster-handoff > button span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .emw-poster-handoff > button svg { transition: rotate .15s; } .emw-poster-handoff[data-open] > button svg { rotate: 180deg; }
 .emw-poster-handoff > div { max-height: min(38vh, 340px); overflow-y: auto; overscroll-behavior: contain; padding: 0 8px 8px; scrollbar-width: thin; }
 @media (max-width: 767px) {
-  .emw-poster-handoff > button { min-height: 44px; } .emw-poster-handoff > div { max-height: none; }
+  .emw-again > button { min-height: 44px; } .emw-poster-handoff > button { min-height: 44px; } .emw-poster-handoff > div { max-height: none; }
   .emw-handoff button, .emw-handoff-bar button, .emw-trace button, .emw-store select { min-height: 44px; } .emw-handoff > header button + button, .emw-handoff-bar .emw-handoff-acts button { min-width: 44px; justify-content: flex-end; text-align: right; } .emw-handoff .emw-upstream { min-height: 0; margin-block: -11px; padding-block: 11px; }
 }

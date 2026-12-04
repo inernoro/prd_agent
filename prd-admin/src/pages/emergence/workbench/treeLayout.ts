@@ -4,6 +4,7 @@
  * 两个方向之间的空列留给它们的组合，设想在最下面。
  * 高度用画布真实量到的数，所以文字多几行、作品多几件，都只会把下面的往下推，不会压住。
  */
+import { getViewportForBounds, type Viewport } from '@xyflow/react';
 import { isMain, kidsOf, rootIndex, rootsOf, type Direction, type Tree } from './model';
 
 export type Box = { x: number; y: number; w: number };
@@ -11,6 +12,47 @@ export const LANE = 248, SLOT = 100;
 const GAP = 22, STACK = 12, TWIG = 30, ORIGIN_W = 430, STEP = 152;
 export const DREAM_PORT = 104;
 export const shelfOf = (id: string) => `shelf-${id}`;
+/** 卡片上最小的正文字号，和 workbench.css 里的一致。精简卡字大、内容少，缩小以后仍然看得清 */
+export const BODY = { full: 12.5, compact: 18.5 };
+/** 缩小以后，正文至少还要有这么多像素 */
+export const READABLE = 10;
+const legible = (zoom: number, compact: boolean) => zoom * BODY[compact ? 'compact' : 'full'] >= READABLE - 0.25;
+
+const FIT = { top: '14px', bottom: '22px', left: '20px', right: '20px' } as const;
+/* 卡片密的时候，底部留给停靠的操作条 */
+const DOCKED = { ...FIT, bottom: '88px' } as const;
+type Room = { width: number; height: number; /** 左上角那块说明 */ card: { width: number; height: number }; dense: boolean };
+
+/** 正好放下整棵树的镜头。第一排和它的连线要落在左上说明的下面 */
+export function wholeView(boxes: Map<string, Box>, size: (id: string) => number | undefined, { width, height, card, dense }: Room): Viewport {
+  const all = [...boxes], left = Math.min(...all.map(([, b]) => b.x)), right = Math.max(...all.map(([, b]) => b.x + b.w)), bottom = Math.max(...all.map(([id, b]) => b.y + (size(id) ?? 90)));
+  const bounds = { x: left, y: 0, width: right - left, height: bottom }, fit = dense ? DOCKED : FIT;
+  const first = getViewportForBounds(bounds, width, height, 0.15, 1.25, fit);
+  /* 太阳旁边放得下说明，只让第一排避开；放不下，整棵树都往下挪 */
+  const sun = boxes.get('origin')!, beside = (sun.x + 40) * first.zoom + first.x > card.width + 24;
+  const top = Math.round(card.height + 14 - (beside ? (size('origin') ?? GUESS.origin) * first.zoom : -18));
+  return first.y >= top ? first : getViewportForBounds(bounds, width, height, 0.15, 1.25, { ...fit, top: `${top}px` });
+}
+
+/** 整棵树放进来以后，完整的卡还看得清就用完整的，看不清就换成字更大的精简卡 */
+export const needsCompact = (s: Tree, size: (id: string) => number | undefined, room: Room) =>
+  room.width > 0 && !legible(wholeView(layoutTree(s, undefined, size), size, room).zoom, false);
+
+/**
+ * 进来时镜头停在哪。精简卡也看不清整棵的，就停在正看着的那一条附近，其余靠小地图和拖动。
+ */
+export function openingView(boxes: Map<string, Box>, size: (id: string) => number | undefined, room: Room, compact: boolean, focus?: string): Viewport {
+  const whole = wholeView(boxes, size, room), at = boxes.get(focus ?? '') ?? boxes.get('origin')!;
+  if (legible(whole.zoom, compact)) return whole;
+  const { width, height, card } = room, all = [...boxes], zoom = READABLE / BODY[compact ? 'compact' : 'full'] + 0.02;
+  const left = Math.min(...all.map(([, b]) => b.x)), right = Math.max(...all.map(([, b]) => b.x + b.w)), bottom = Math.max(...all.map(([id, b]) => b.y + (size(id) ?? 90)));
+  return {
+    zoom, x: Math.min(20 - left * zoom, Math.max(width - 20 - right * zoom, width / 2 - (at.x + at.w / 2) * zoom)),
+    /* 在上面几排就从头看起，在下面就把它放到中间 */
+    y: at.y * zoom + card.height > height * 0.72 ? Math.max(height - 22 - bottom * zoom, height * 0.42 - at.y * zoom) : card.height + 22,
+  };
+}
+
 /* 还没量到时的估计值，第一帧以后就换成真实高度 */
 const GUESS = { origin: 236, root: 236, kid: 92, work: 70 };
 

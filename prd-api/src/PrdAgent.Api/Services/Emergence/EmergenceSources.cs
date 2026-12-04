@@ -5,11 +5,15 @@ using PrdAgent.Core.Models;
 
 namespace PrdAgent.Api.Services.Emergence;
 
-/// <summary>这一刻读到的一份材料。读不到时 Paragraphs 为空，State 说明是哪一种</summary>
+/// <summary>标题一行，排在第几段前面（从 0 数）。原文里照样显示，但不编号：拿标题当依据，等于没有依据</summary>
+public sealed record EmergenceHeading(int At, string Text);
+
+/// <summary>这一刻读到的一份材料。Paragraphs 只有能引用的段落。读不到时为空，State 说明是哪一种</summary>
 public sealed record LoadedMaterial(
     EmergenceMaterial Material, IReadOnlyList<string> Paragraphs, string State, string? Message = null)
 {
     public bool Readable => State == EmergenceMaterialState.Ok;
+    public IReadOnlyList<EmergenceHeading> Headings { get; init; } = Array.Empty<EmergenceHeading>();
 
     // 看不到的材料，名字和所在的库也不给看
     public const string HiddenTitle = "没有权限的材料";
@@ -86,7 +90,11 @@ public sealed partial class EmergenceSources
         {
             sb.Append("【材料 M").Append(item.Index).Append("：").Append(item.Source.Material.Title).AppendLine("】");
             for (var i = 0; i < item.ReadCount; i++)
+            {
+                // 标题没有编号，只让模型知道下面这几段在说什么
+                foreach (var heading in item.Source.Headings.Where(x => x.At == i && !SameName(x.Text, item.Source.Material.Title))) sb.Append("（标题）").AppendLine(heading.Text);
                 sb.Append('[').Append(Code(item, i + 1)).Append("] ").AppendLine(item.Source.Paragraphs[i]);
+            }
             if (item.ReadCount < item.Source.Paragraphs.Count)
                 sb.AppendLine($"（这份材料共 {item.Source.Paragraphs.Count} 段，这次只给了前 {item.ReadCount} 段，没给的不要猜）");
             sb.AppendLine();
@@ -174,6 +182,19 @@ public sealed partial class EmergenceSources
         return null;
     }
 
+    /// <summary>
+    /// 引用换成现在的段号。以前标题也算一段，存下来的段号会比现在大，所以段号一律按指纹重新认。
+    /// 那时引用的就是标题的，段号记成 0。原文改过、认不出来的不动，打开时会说明原文已更新。
+    /// </summary>
+    public static EmergenceRef Follow(LoadedMaterial source, EmergenceRef reference)
+    {
+        var paragraph = Locate(source.Paragraphs, reference) ?? (source.Headings.Any(x => Hash(x.Text) == reference.Hash) ? 0 : reference.Paragraph);
+        return paragraph == reference.Paragraph ? reference : new EmergenceRef
+        {
+            MaterialId = reference.MaterialId, Paragraph = paragraph, MaterialTitle = reference.MaterialTitle, Quote = reference.Quote, Hash = reference.Hash,
+        };
+    }
+
     public static string Hash(string text) =>
         Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text))).ToLowerInvariant()[..16];
 
@@ -181,9 +202,29 @@ public sealed partial class EmergenceSources
     /// 正文切成段：一行一段，去掉只为排版存在的行和行首标记。
     /// 整篇挤在一行的（例如网页转出来的文字）按句子再切，不然引用一段等于引用全文。
     /// </summary>
-    public static List<string> Split(string? body)
+    public static List<string> Split(string? body, string? title = null) => Read(body, title).Paragraphs;
+
+    /// <summary>
+    /// 正文切成段落，标题单独放。标题是 Markdown 的标题行，和跟文章名一样的第一行。
+    /// 整篇只有标题的，就当普通段落，不然这份材料一段都用不了。
+    /// </summary>
+    public static (List<string> Paragraphs, List<EmergenceHeading> Headings) Read(string? body, string? title = null)
     {
-        var result = new List<string>();
+        var lines = Lines(body, title);
+        var plain = lines.All(x => x.Heading);
+        var paragraphs = new List<string>();
+        var headings = new List<EmergenceHeading>();
+        foreach (var (text, heading) in lines)
+            if (heading && !plain) headings.Add(new(paragraphs.Count, text)); else paragraphs.Add(text);
+        return (paragraphs, headings);
+    }
+
+    private static bool SameName(string text, string? title) =>
+        !string.IsNullOrWhiteSpace(title) && string.Equals(EmergenceMaterialService.CleanTitle(text), EmergenceMaterialService.CleanTitle(title), StringComparison.OrdinalIgnoreCase);
+
+    private static List<(string Text, bool Heading)> Lines(string? body, string? title)
+    {
+        var result = new List<(string Text, bool Heading)>();
         if (string.IsNullOrWhiteSpace(body)) return result;
         var lines = body.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n');
         var start = 0;
@@ -192,16 +233,21 @@ public sealed partial class EmergenceSources
             var close = Array.FindIndex(lines, 1, x => x.Trim() is "---" or "...");
             if (close > 0 && close < 60) start = close + 1;
         }
+        var code = false;
         for (var i = start; i < lines.Length; i++)
         {
             var line = lines[i].Trim();
+            if (line.StartsWith("```", StringComparison.Ordinal) || line.StartsWith("~~~", StringComparison.Ordinal)) code = !code;
             if (line.Length == 0 || LayoutOnly().IsMatch(line)) continue;
+            // 代码里的 # 是注释，不是标题
+            var heading = !code && (HeadingMark().IsMatch(line) || Underlined(line, i + 1 < lines.Length ? lines[i + 1].Trim() : string.Empty));
             line = Image().Replace(line, string.Empty);
             line = LeadingMark().Replace(line, string.Empty).Replace("**", string.Empty).Replace("__", string.Empty).Trim();
             if (line.StartsWith('|') && line.EndsWith('|'))
                 line = string.Join(" | ", line.Trim('|').Split('|').Select(x => x.Trim()));
             if (line.Length == 0) continue;
-            if (line.Length <= LongParagraph) { result.Add(line); continue; }
+            heading |= result.Count == 0 && SameName(line, title);
+            if (line.Length <= LongParagraph) { result.Add((line, heading)); continue; }
             var sb = new StringBuilder();
             foreach (var sentence in Sentence().Matches(line).Select(x => x.Value))
             {
@@ -210,13 +256,23 @@ public sealed partial class EmergenceSources
                 {
                     sb.Append(piece);
                     if (sb.Length < SplitTarget) continue;
-                    result.Add(sb.ToString().Trim()); sb.Clear();
+                    result.Add((sb.ToString().Trim(), false)); sb.Clear();
                 }
             }
-            if (sb.ToString().Trim() is { Length: > 0 } tail) result.Add(tail);
+            if (sb.ToString().Trim() is { Length: > 0 } tail) result.Add((tail, false));
         }
         return result;
     }
+
+    /// <summary>下面画一道线的标题。只认短的、不成句的一行，免得把分隔线上面的正文当成标题</summary>
+    private static bool Underlined(string line, string next) =>
+        line.Length <= 40 && Underline().IsMatch(next) && !LeadingMark().IsMatch(line) && !line.StartsWith('|') && !"。！？!?；;：:，,".Contains(line[^1]);
+
+    [GeneratedRegex(@"^(?:={3,}|-{3,})$")]
+    private static partial Regex Underline();
+
+    [GeneratedRegex(@"^#{1,6}\s+\S")]
+    private static partial Regex HeadingMark();
 
     [GeneratedRegex(@"M(\d{1,3})\s*[-－–—]\s*(\d{1,5})", RegexOptions.IgnoreCase)]
     private static partial Regex SingleCode();

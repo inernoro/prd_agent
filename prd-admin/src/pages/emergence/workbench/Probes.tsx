@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { ChevronDown, CornerDownRight, Plus, RotateCcw, ShieldCheck, Square, X } from 'lucide-react';
+import { ReadAgain } from '@/components/emergence/ReadAgain';
 import { MapSpinner } from '@/components/ui/VideoLoader';
 import { useIsMobile } from '@/hooks/useBreakpoint';
 import type { EmergenceProbe, EmergenceProbeState } from '@/services/contracts/emergence';
@@ -16,11 +17,12 @@ const words = (p: EmergenceProbe) => p.lens.code?.startsWith('S-') ? ['怎么做
 
 /** 手机上没有左边那一排，论点直接列在面板里，点一下就追问 */
 function MobilePick({ target, asked }: { target: string; asked: EmergenceProbe[] }) {
-  const lenses = useWorkbench((s) => s.lenses), deck = useWorkbench((s) => s.deck), waiting = useWorkbench((s) => s.busy);
+  const lenses = useWorkbench((s) => s.lenses), deck = useWorkbench((s) => s.deck), lensError = useWorkbench((s) => s.lensError), waiting = useWorkbench((s) => s.busy);
   const { setDeck, probe, loadLenses } = useWorkbench.getState();
   const busy = Boolean(runningOf(useSession())) || waiting;
   const [adding, setAdding] = useState(false);
   useEffect(() => { void loadLenses(); }, [loadLenses]);
+  if (!lenses && lensError) return <ReadAgain text={lensError} onRetry={() => void loadLenses()} />;
   if (!lenses) return <div className="emw-thinking"><MapSpinner size={14} />正在读取论点</div>;
   const left = lenses.filter((l) => l.deck === deck && !asked.some((p) => p.lens.id === l.id));
   return <div className="emw-lens-row" aria-label="用论点追问">

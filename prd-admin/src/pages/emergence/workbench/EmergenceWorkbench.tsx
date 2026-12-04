@@ -4,6 +4,8 @@ import { ArrowLeft, ArrowRight, ArrowUp, BookOpen, Check, ChevronRight, Download
 import { useShallow } from 'zustand/react/shallow';
 import { Button } from '@/components/design/Button';
 import { StreamingText } from '@/components/streaming/StreamingText';
+import { ReadAgain } from '@/components/emergence/ReadAgain';
+import { whereOf } from '@/components/emergence/paragraph';
 import { MapSectionLoader, MapSpinner } from '@/components/ui/VideoLoader';
 import { useIsMobile } from '@/hooks/useBreakpoint';
 import { useHistoryBackedView } from '@/hooks/useHistoryBackedView';
@@ -108,7 +110,7 @@ function SetupStage() {
       <h2>让这几句话汇到一起</h2>
       <ul>{used.map(ref => { const on = !off.includes(refKey(ref)); return <li key={refKey(ref)} style={tone(session, ref.materialId)}>
         <button type="button" data-testid="setup-ref" aria-pressed={on} onClick={() => patch({ setup: { off: on ? [...off, refKey(ref)] : off.filter(k => k !== refKey(ref)) } })}>
-          <span className="emw-check" aria-hidden>{on && <Check size={13} />}</span><span><q>{ref.quote}</q><small>{ref.materialTitle} · 第 {ref.paragraph} 段</small></span></button></li>; })}</ul>
+          <span className="emw-check" aria-hidden>{on && <Check size={13} />}</span><span><q>{ref.quote}</q><small>{whereOf(ref)}</small></span></button></li>; })}</ul>
       <label className="emw-focus"><span>我要做什么</span><input data-testid="setup-focus" value={focus} maxLength={200} placeholder="可以不填，从原文里看出来。比如：让客户自己就能选对" onChange={e => setFocus(e.target.value)} /></label>
       {session.directions.length > 0 && <p className="emw-partial">这次会另开一次涌现，已有的方向和作品留在历史里。</p>}
     </div>
@@ -172,8 +174,8 @@ function Answering({ session }: { session: Session }) {
 
 export function EmergenceWorkbench() {
   const session = useSession();
-  const { view, selected, reading, setup, settling, opening, missingReason, history } = useWorkbench(useShallow(s => ({
-    view: s.view, selected: s.selected, reading: s.reading, setup: s.setup, settling: s.settling, opening: s.opening, missingReason: s.missingReason, history: s.history,
+  const { view, selected, reading, setup, settling, opening, missingReason, missingId, history, historyError } = useWorkbench(useShallow(s => ({
+    view: s.view, selected: s.selected, reading: s.reading, setup: s.setup, settling: s.settling, opening: s.opening, missingReason: s.missingReason, missingId: s.missingId, history: s.history, historyError: s.historyError,
   })));
   const { patch, open, startNew, launch, loadHistory, refresh, stop, remove } = useWorkbench.getState();
   const waiting = useWorkbench(s => s.busy);
@@ -251,12 +253,12 @@ export function EmergenceWorkbench() {
       </header>
 
       {mode === 'home' && <div className="emw-home" onScroll={e => page.current?.style.setProperty('--slide', `${-e.currentTarget.scrollTop}px`)}>
-        {opening === 'missing' && <p className="emw-error" role="alert">{missingReason}</p>}
+        {opening === 'missing' && (missingId ? <ReadAgain text={missingReason} onRetry={() => void open(missingId)} /> : <p className="emw-error" role="alert">{missingReason}</p>)}
         <section className="emw-hero">
           <div><h1 data-tour-id="emergence-hero-title"><span>材料放进来，</span><span>方向浮出来。</span></h1><Composer studio={false} /><p>不想提问，就点太阳，从系统能力里长出三个方向。</p></div>
           <div className="emw-ignite" data-tour-id="emergence-dimensions"><Button variant="primary" className="emw-corebtn" data-testid="launch" disabled={waiting} onClick={() => void launch()}>{waiting ? <MapSpinner size={22} /> : <>直接<br />涌现</>}</Button></div>
         </section>
-        <section className="emw-recent" aria-label="最近涌现" data-tour-id="emergence-tree-list"><h2>最近涌现</h2>{!history ? <MapSectionLoader text="正在读取" /> : past.length ? <HistoryGrid items={past.slice(0, 4)} onOpen={pickHistory} /> : <p>做过的涌现会出现在这里。</p>}</section>
+        <section className="emw-recent" aria-label="最近涌现" data-tour-id="emergence-tree-list"><h2>最近涌现</h2>{historyError ? <ReadAgain text={historyError} onRetry={() => void loadHistory()} /> : !history ? <MapSectionLoader text="正在读取" /> : past.length ? <HistoryGrid items={past.slice(0, 4)} onOpen={pickHistory} /> : <p>做过的涌现会出现在这里。</p>}</section>
       </div>}
 
       {mode === 'discussion' && (opening === 'loading' ? <MapSectionLoader text="正在打开这次涌现" /> : <div className="emw-talk" data-reading={reading ? '' : undefined}>

@@ -5,7 +5,7 @@ import { TraceDialog } from '@/components/emergence/Handoff';
 import { MapSpinner } from '@/components/ui/VideoLoader';
 import { useIsMobile } from '@/hooks/useBreakpoint';
 import type { EmergenceNote, EmergenceNoteKind, EmergenceWork, InheritedNote } from '@/services/contracts/emergence';
-import { kidsOf, NOTE_LABEL, ORIGIN, parentsOf, triedOf, WORK_LABEL, type Direction } from './model';
+import { foundOf, kidsOf, NOTE_LABEL, ORIGIN, parentsOf, triedOf, WORK_LABEL, type Direction } from './model';
 import { Evidence, Field, Score, StatusChip, useOpenWork, WorkThumb } from './pieces';
 import { Outlets } from './NodeBar';
 import { ProbeList } from './Probes';
@@ -103,7 +103,7 @@ export function DirectionPanel({ direction, onClose }: { direction: Direction; o
           <Field label="做什么" long testId="direction-task" value={direction.task} disabled={!session.canEdit} onSave={(task) => void editNode(direction.id, { task })} />
           <Field label="给谁看" placeholder="写一个具体的人" testId="direction-audience" value={direction.audience} disabled={!session.canEdit} onSave={(audience) => void editNode(direction.id, { audience })} />
         </section>
-        {tried && <section data-testid="panel-tried"><h3>试过的结果</h3>{tried.map((r) => <p key={r.id} className="emw-unknown" data-held={Boolean(r.held)}><b>{r.held ? '没问题' : '有问题'}</b>{r.ask}</p>)}</section>}
+        {tried && <section data-testid="panel-tried"><h3>试过的结果</h3>{tried.map((r) => <p key={r.id} className="emw-unknown" data-held={Boolean(r.held)}><b>{r.held ? '没问题' : '有问题'}</b>{r.ask}{foundOf(r) && <q>{foundOf(r)}</q>}</p>)}</section>}
         {direction.unknown && !tried?.some((r) => r.ask === direction.unknown) && <section data-testid="panel-unknown"><h3>{direction.kind ? '要先成立' : '要先弄清'}</h3><p className="emw-unknown">{direction.unknown}</p></section>}
         <section><h3>依据</h3><Evidence session={session} direction={direction} /></section>
       </div>

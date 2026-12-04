@@ -4,6 +4,7 @@ import { AlertCircle, ChevronDown, Send } from 'lucide-react';
 import { Button } from '@/components/design/Button';
 import { PageHeader } from '@/components/design/PageHeader';
 import { directionPath, HandoffBar } from '@/components/emergence/Handoff';
+import { ReadAgain } from '@/components/emergence/ReadAgain';
 import { useEmergenceHandoff } from '@/components/emergence/useHandoff';
 import { MarkdownContent } from '@/components/ui/MarkdownContent';
 import { MapSectionLoader, MapSpinner } from '@/components/ui/VideoLoader';
@@ -36,7 +37,8 @@ export function PlanChecks({ intake, value, onChange }: { intake: ReviewPlanInta
 /** 从涌现来的方案：服务端把方向、依据、要求、追问和试过的结果排好，看过就送，不用存成文件再上传 */
 export function EmergencePlanPage({ workId, again }: { workId: string; /** 重送哪一份、按哪种重送 */ again?: { submissionId: string; mode: ReviewResendMode } }) {
   const navigate = useNavigate();
-  const { handoff, error } = useEmergenceHandoff(workId);
+  const { handoff, error, gone, retry } = useEmergenceHandoff(workId);
+  const [turn, setTurn] = useState(0);
   const [plan, setPlan] = useState<{ markdown?: string; error?: string }>({});
   const [intake, setIntake] = useState<ReviewPlanIntake>();
   const [checks, setChecks] = useState<Record<string, string>>({});
@@ -54,10 +56,12 @@ export function EmergencePlanPage({ workId, again }: { workId: string; /** 重�
   }, [againId]);
   useEffect(() => {
     let alive = true;
-    void getEmergencePlan(workId).then((r) => { if (alive) setPlan(r.success ? { markdown: r.data.markdown } : { error: r.error?.message ?? '方案暂时排不出来，请稍后再试' }); });
-    void getReviewPlanIntake().then((r) => { if (alive && r.success) setIntake(r.data); });
+    void getEmergencePlan(workId).then((r) => { if (alive) setPlan((p) => p.error ? p : r.success ? { markdown: r.data.markdown } : { error: r.error?.message ?? '方案暂时排不出来，请稍后再试' }); });
+    /* 规则清单读不到就没法送，也要说出来 */
+    void getReviewPlanIntake().then((r) => { if (alive) { if (r.success) setIntake(r.data); else setPlan((p) => ({ error: p.error ?? r.error?.message ?? '评审的规则清单暂时读不到，请稍后再试' })); } });
     return () => { alive = false; };
-  }, [workId]);
+  }, [workId, turn]);
+  const reread = () => { setPlan({}); setTurn(turn + 1); if (error) retry(); };
   const send = async () => {
     setSending(true); setFailed('');
     const sent = again ? { result: await resendReviewFromEmergence(again.submissionId, again.mode, checks), id: again.submissionId }
@@ -70,7 +74,7 @@ export function EmergencePlanPage({ workId, again }: { workId: string; /** 重�
   return <div className="flex h-full min-h-0 flex-col gap-4" data-testid="plan-page">
     <PageHeader title={handoff ? `方案：${handoff.work.title}` : '方案'} onBack={back} backLabel="回到方向"
       actions={<Button variant="primary" size="sm" className="h-9 px-5 max-md:min-h-11" data-testid="plan-send" disabled={!plan.markdown || sending || !intake} onClick={() => void send()}>{sending ? <MapSpinner size={14} /> : <Send size={14} />}{again ? '重新送去评审' : '送去评审'}</Button>} />
-    {problem ? <p role="alert" className="text-[14px] text-token-secondary">{problem}</p> : !handoff || !plan.markdown ? <MapSectionLoader text="正在把方向排成方案" /> :
+    {problem ? gone ? <p role="alert" className="text-[14px] text-token-secondary">{problem}</p> : <ReadAgain text={problem} onRetry={reread} /> : !handoff || !plan.markdown ? <MapSectionLoader text="正在把方向排成方案" /> :
       <div className="grid min-h-0 flex-1 auto-rows-max grid-cols-1 gap-x-10 gap-y-6 overflow-y-auto lg:grid-cols-[minmax(0,1fr)_340px]" style={{ overscrollBehavior: 'contain' }}>
         <div className="flex min-w-0 flex-col gap-5 pb-8">
           {failed && <p role="alert" className="flex items-center gap-2 text-[13px]" style={{ color: 'var(--semantic-danger-text)' }}><AlertCircle size={14} />{failed}</p>}

@@ -240,4 +240,41 @@ public class EmergenceTreeTests
     private static JsonObject Json(string text) => (JsonObject)JsonNode.Parse(text)!;
     private static EmergenceNode Node(string id, string type, params string[] parents) =>
         new() { Id = id, NodeType = type, ParentId = parents.FirstOrDefault(), ParentIds = parents.ToList() };
+
+    // ── 提示词和放开了想 ──
+
+    [Fact]
+    public void Every_way_of_growing_shares_one_rule_for_readers_and_tasks()
+    {
+        foreach (var prompt in new[] { EmergencePrompts.Launch("材料", 3), EmergencePrompts.Grow("材料", "往下想"), EmergencePrompts.Grow("材料", EmergencePrompts.DreamJob) })
+        {
+            prompt.ShouldContain("做好以后看到它、用到它的人");
+            prompt.ShouldContain("不写做它的人");
+            prompt.ShouldContain("task 只写做成什么样");
+            prompt.ShouldContain("找谁试、怎么验证");
+        }
+    }
+
+    private static readonly EmergenceNote Rule = new() { Text = "每次更新套餐或快捷回复，都用对应套餐实测一遍再发布" };
+    private static EmergenceNode Dreamed(string title, string description) => new() { Title = title, Description = description, Task = string.Empty };
+
+    [Fact]
+    public void Dream_that_only_renames_a_rule_or_a_direction_is_not_kept()
+    {
+        var had = new[] { new EmergenceNode { Id = "a", NodeType = EmergenceNodeType.Combination, Title = "两问选套餐", Description = "先问几个人用、要不要审稿，再指给他一个套餐" } };
+        EmergenceTreeRules.SameAs(Dreamed("改稿实测发布门槛", "每次更新套餐或快捷回复，都用对应套餐实测，通过了才能发布。"), had, new[] { Rule })!.ShouldContain("要守的");
+        EmergenceTreeRules.SameAs(Dreamed("开口就知道", "顾客先说几个人用、要不要审稿，马上指给他一个套餐。"), had, new[] { Rule })!.ShouldContain("两问选套餐");
+        EmergenceTreeRules.SameAs(Dreamed("套餐会自己长大", "团队第三个人第一次点开稿子，页面右下角冒出一张小票，写着从今天起换成哪个套餐、这个月多付几块钱。"), had, new[] { Rule }).ShouldBeNull();
+        EmergenceTreeRules.SameAs(Dreamed("随便", "手机上十秒看完的一张小票"), had, new[] { new EmergenceNote { Text = "手机上看完" } }).ShouldBeNull("太短的要求不拿来判断");
+    }
+
+    [Fact]
+    public void Dream_starts_from_directions_and_keeps_rules_as_a_floor()
+    {
+        var ask = EmergencePrompts.DreamRequest(new[] { new EmergenceNode { Title = "两问选套餐", Description = "先问人数", Task = "做一张选购卡", Unknown = "三个人推荐哪个", Audience = "顾客" } }, new[] { Rule });
+        ask.IndexOf("底线", StringComparison.Ordinal).ShouldBeGreaterThan(ask.IndexOf("两问选套餐", StringComparison.Ordinal));
+        ask.ShouldContain("它们不是要写的内容");
+        ask.ShouldNotContain("做一张选购卡"); ask.ShouldNotContain("三个人推荐哪个");
+        EmergencePrompts.DreamRequest(Array.Empty<EmergenceNode>(), Array.Empty<EmergenceNote>()).ShouldNotContain("底线");
+    }
 }

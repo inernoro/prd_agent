@@ -29,6 +29,7 @@ import {
   addTextAttachment, getQuickCreationNarration, getQuickCreationPreferences, setQuickCreationPreferences, publishQuickCreationRun, replaceQuickCreationNarration, retryAttachmentRead, retryQuickCreationRun, uploadQuickCreationAttachment,
 } from '@/services/real/quickCreation';
 import { HandoffBar, HandoffStrip } from '@/components/emergence/Handoff';
+import { ReadAgain } from '@/components/emergence/ReadAgain';
 import { useEmergenceHandoff } from '@/components/emergence/useHandoff';
 import { AttachmentTray, MaterialsPanel, SentAttachments } from './AttachmentTray';
 import { AgentTurn, UserTurn } from './Conversation';
@@ -76,7 +77,7 @@ export function QuickCreationAgentPage() {
   const requestedTeam = params.get('destTeam');
   /* 从涌现的一条方向来：做什么、给谁看、依据哪几段都带着，放不放稿件都能开始 */
   const workId = runId ? null : params.get('emergenceWork');
-  const { handoff, error: handoffError, loading: handoffLoading } = useEmergenceHandoff(workId);
+  const { handoff, error: handoffError, gone: handoffGone, loading: handoffLoading, retry: readHandoff } = useEmergenceHandoff(workId);
   const [revisingRunId, setRevisingRunId] = useState<string>();
   const destinationTeamId = fromHosting && requestedTeam && TEAM_ID_PATTERN.test(requestedTeam) ? requestedTeam : undefined;
 
@@ -773,7 +774,7 @@ export function QuickCreationAgentPage() {
     <div className="h-full overflow-y-auto" data-qc="handoff">
       <div className="mx-auto flex w-full max-w-[780px] flex-col gap-5 px-4 pb-24 pt-8 max-md:pt-4">
         {handoffLoading ? <div role="status" className="flex items-center gap-2 text-[13px] text-token-muted"><MapSpinner size={14} />正在读取从涌现带来的内容…</div>
-          : handoffError ? <p role="alert" className="m-0 text-[13px] text-token-secondary">{handoffError}</p>
+          : handoffError && !handoffGone ? <ReadAgain text={handoffError} onRetry={readHandoff} /> : handoffError ? <p role="alert" className="m-0 text-[13px] text-token-secondary">{handoffError}</p>
             : handoff && <HandoffStrip handoff={handoff} />}
         {composer}
         <StyleInspiration templates={templates} selectedId={template?.id} onSelect={selectStyle} onBrowseAll={() => setStyleSheetOpen(true)} />

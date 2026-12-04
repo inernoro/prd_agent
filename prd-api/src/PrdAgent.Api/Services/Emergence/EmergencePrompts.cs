@@ -35,8 +35,10 @@ public static class EmergencePrompts
 
     private const string Fields = """
         每个对象这样写：
-        {"title":"方向的名字，4 到 12 个字，一看就知道做什么","description":"具体怎么做、解决谁的什么麻烦，一两句，不超过 60 个字","task":"马上可以动手做的一件事，写清做成什么样，不超过 80 个字","audience":"给谁看，写具体的人，不超过 20 个字","unknown":"材料没写到、动手前要先弄清的一件事，不超过 50 个字","refs":["M1-2","M2-1"],"valueScore":4,"difficultyScore":2,"tags":["两三个词"]}
+        {"title":"方向的名字，4 到 12 个字，一看就知道做什么","description":"具体怎么做、解决谁的什么麻烦，一两句，不超过 60 个字","task":"要做出来的那一件东西，写清它长什么样、有哪几部分，不超过 80 个字","audience":"做好以后看到它、用到它的人，不超过 20 个字","unknown":"材料没写到、动手前要先弄清的一件事，不超过 50 个字","refs":["M1-2","M2-1"],"valueScore":4,"difficultyScore":2,"tags":["两三个词"]}
         - refs 至少一条，是这个方向真正依据的段落，一般 2 到 4 条。
+        - audience 写最后的读者，不写做它的人。例如做一张就诊路线图，写「第一次来看病的人」，不写「负责导诊的护士长」；做一张导诊口诀卡，读者才是「导诊台的护士」。
+        - task 只写做成什么样。找谁试、怎么验证、收集反馈、看数据、上线以后做什么，都不写进 task。
         - task 和 audience 会交给别人去做，不要出现材料的名字和编号。
         - valueScore、difficultyScore 是 1 到 5 的整数。
         - 一个对象写一行。只输出对象，不要代码块，不要解释。
@@ -122,6 +124,32 @@ public static class EmergencePrompts
     /// <summary>一直带着的要求和限制。没有就是空</summary>
     public static string Carried(IReadOnlyCollection<EmergenceNote> notes) => notes.Count == 0 ? string.Empty
         : "一直要守的，每一条都不能违反：\n" + string.Concat(notes.Select(x => $"- {EmergenceNoteKind.Label(x.Kind)}：{x.Text}\n"));
+
+    /// <summary>
+    /// 放开了想。要求和限制只当底线，单独放，不和出发点混在一起：
+    /// 混在一起时，模型会把刚写的要求换个标题交回来。
+    /// </summary>
+    public const string DreamJob = """
+        你在帮用户放开了想。先不管现在能不能做到：下面这些要是都做成了，再往前走一步，会出现什么现在还没有的东西。
+
+        写一个看得见的画面：
+        - description 从最后用到它的人写起：谁，在什么时候、什么地方，看到或用上了一件以前没有的什么，接着事情怎么不一样了。
+        - 这件东西要是新的。不是把下面任何一条做得更快、更全、更准，也不是把几条并在一起。
+        - 写给用到它的人看得见的东西，不写内部怎么检查、怎么审批、怎么更新、怎么守规矩。
+        - task 写这个画面里最先能做出来的一件小东西，写清它长什么样。unknown 写这个画面要先成立什么。
+        """;
+
+    public static string DreamRequest(IReadOnlyCollection<EmergenceNode> from, IReadOnlyCollection<EmergenceNote> notes)
+    {
+        var sb = new StringBuilder("从这些出发，假设它们都已经做成了：\n");
+        foreach (var node in from) sb.AppendLine($"- {node.Title}：{Clip(node.Description, 200)}{(string.IsNullOrWhiteSpace(node.Audience) ? string.Empty : $"（给{node.Audience}）")}");
+        if (notes.Count > 0)
+        {
+            sb.AppendLine("底线，画面里不能违反，但它们不是要写的内容，标题、说明和 task 都不要讲它们：");
+            foreach (var note in notes) sb.AppendLine($"- {note.Text}");
+        }
+        return sb.ToString();
+    }
 
     /// <summary>用户这次补的一句话。三种话管的事不一样</summary>
     public static string Wish(string wish, string? kind) => kind switch

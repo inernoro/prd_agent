@@ -17,8 +17,9 @@ public class EmergenceRef
     /// <summary>段落原文的指纹，用来发现原文后来改过</summary>
     public string Hash { get; set; } = string.Empty;
 
+    /// <summary>同一段的认法。按原文的指纹，不按段号：切段的办法变过，旧段号会和现在别的段撞上</summary>
     [JsonIgnore]
-    public string Key => $"{MaterialId}:{Paragraph}";
+    public string Key => $"{MaterialId}:{(Hash.Length > 0 ? Hash : Paragraph)}";
 }
 
 /// <summary>用户补的一句话。要求和限制留在方向上，往下拆的继承，做成作品时写进交代；创意只用一次，不留下</summary>
@@ -353,4 +354,17 @@ public class EmergenceTrialRow
     public string From { get; set; } = string.Empty;
     /// <summary>没问题、有问题，没试是空</summary>
     public bool? Held { get; set; }
+    /// <summary>一句话：试出来怎样，或者弄清的答案是什么。写回以后成为限制或要求</summary>
+    public string? Finding { get; set; }
+
+    /// <summary>结果里要带上这句话：有问题的，和要先弄清而弄清了的</summary>
+    [JsonIgnore]
+    public bool NeedsFinding => Held == false || (Held == true && Id == UnknownId);
+    public const string UnknownId = "unknown";
+    /// <summary>写了并且用得上的那句话</summary>
+    [JsonIgnore]
+    public string? Found => NeedsFinding && !string.IsNullOrWhiteSpace(Finding) ? Finding.Trim() : null;
+    /// <summary>还没写完：没选结果，或者该写的一句没写</summary>
+    [JsonIgnore]
+    public bool Open => Held == null || (NeedsFinding && Found == null);
 }

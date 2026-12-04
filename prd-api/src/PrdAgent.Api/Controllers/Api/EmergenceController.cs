@@ -243,8 +243,8 @@ public class EmergenceController : ControllerBase
                 if (request.GoalFrom is { } from)
                 {
                     var source = await _materials.FindAsync(tree, from.MaterialId ?? string.Empty, tree.OwnerId, None);
-                    if (source is not { Readable: true } || from.Paragraph < 1 || from.Paragraph > source.Paragraphs.Count) return Bad("这一段原文现在读不到了，换一段再试");
-                    taken = EmergenceSources.ToRef(source, from.Paragraph);
+                    if (source is not { Readable: true } || EmergenceSources.Locate(source.Paragraphs, new EmergenceRef { Paragraph = from.Paragraph, Hash = from.Hash ?? string.Empty }) is not { } at) return Bad("这一段原文改过了，重新打开再选一次");
+                    taken = EmergenceSources.ToRef(source, at);
                 }
                 EmergenceTreeRules.Retarget(origin, goal, taken);
                 await _db.EmergenceNodes.UpdateOneAsync(x => x.Id == origin.Id,
@@ -396,6 +396,8 @@ public class EmergenceController : ControllerBase
             paragraphs = material.Paragraphs,
             // 引用里存着当时那一段的指纹，页面据此找到它现在在第几段，或者说明原文改过了
             hashes = material.Paragraphs.Select(EmergenceSources.Hash),
+            // 标题照样显示，没有段号，也不能引用
+            headings = material.Headings.Select(x => new { x.At, x.Text, hash = EmergenceSources.Hash(x.Text) }),
         }));
     }
 
@@ -801,9 +803,9 @@ public class EmergenceController : ControllerBase
     /// <summary>试一次：写一件的结果，空是还没试。当场存下来</summary>
     [HttpPut("works/{workId}/trial")]
     public Task<IActionResult> MarkTrial(string workId, [FromBody] MarkEmergenceTrialRequest request) =>
-        TrialAsync(workId, work => _works.MarkTrialAsync(work, request.RowId?.Trim() ?? string.Empty, request.Held));
+        TrialAsync(workId, work => _works.MarkTrialAsync(work, request.RowId?.Trim() ?? string.Empty, request.Held, request.Finding));
 
-    /// <summary>试一次：结果写回方向，有问题的成为限制</summary>
+    /// <summary>试一次：结果写回方向，有问题的成为限制，弄清了的成为要求</summary>
     [HttpPost("works/{workId}/trial/settle")]
     public Task<IActionResult> SettleTrial(string workId) => TrialAsync(workId, async work =>
     {
@@ -909,6 +911,8 @@ public class EmergenceParagraphRequest
 {
     public string? MaterialId { get; set; }
     public int Paragraph { get; set; }
+    /// <summary>点的那一段的指纹。页面打开以后原文改过，也不会定成别的一段</summary>
+    public string? Hash { get; set; }
 }
 
 public class EmergenceNoteRequest
@@ -959,6 +963,8 @@ public class MarkEmergenceTrialRequest
 {
     public string? RowId { get; set; }
     public bool? Held { get; set; }
+    /// <summary>试出来怎样，或者答案是什么。空着不带就是没改</summary>
+    public string? Finding { get; set; }
 }
 
 public class MakeEmergenceWorkRequest

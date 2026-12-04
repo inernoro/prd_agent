@@ -5,7 +5,8 @@ import { ResponsiveDialog } from '@/components/ui/ResponsiveDialog';
 import { MapSectionLoader } from '@/components/ui/VideoLoader';
 import { changeEmergenceStore, getEmergenceHandoff, getEmergenceHandoffBySite, makeEmergenceWork, readEmergenceMaterial } from '@/services';
 import { listDocumentStoresWithPreview } from '@/services/real/documentStore';
-import { locateParagraph } from './paragraph';
+import { locateParagraph, refKey, whereOf } from './paragraph';
+import { ReadAgain } from './ReadAgain';
 import { toast } from '@/lib/toast';
 import { versionLabel, WORK_REGISTRY } from './works';
 import type { EmergenceHandoff, EmergenceMaterialText, EmergenceRef } from '@/services/contracts/emergence';
@@ -25,7 +26,8 @@ export const directionPath = (h: EmergenceHandoff) => `/emergence?tree=${h.work.
 /** 整篇原文，被引用的那一段标出来。每次打开都重新读，权限也重新核对 */
 export function MaterialReader({ treeId, value, style }: { treeId: string; value: EmergenceRef; style?: CSSProperties }) {
   const [state, setState] = useState<{ id: string; text?: EmergenceMaterialText; error?: string }>({ id: '' });
-  const hit = useRef<HTMLParagraphElement>(null);
+  const [turn, setTurn] = useState(0);
+  const hit = useRef<HTMLParagraphElement & HTMLHeadingElement>(null);
   const { materialId } = value;
   useEffect(() => {
     let alive = true;
@@ -33,24 +35,29 @@ export function MaterialReader({ treeId, value, style }: { treeId: string; value
       if (alive) setState(r.success ? { id: materialId, text: r.data } : { id: materialId, error: r.error?.message ?? '原文暂时打不开，请稍后再试' });
     });
     return () => { alive = false; };
-  }, [treeId, materialId]);
+  }, [treeId, materialId, turn]);
   const text = state.id === materialId ? state.text : undefined;
   const at = text && value.hash ? locateParagraph(value, text.hashes) : value.paragraph;
+  /* 以前标题也能引用，打开时标出那个标题，不说原文改过 */
+  const titled = text && at === 0 ? (text.headings ?? []).find((h) => h.hash === value.hash) : undefined;
   useEffect(() => { if (text) hit.current?.scrollIntoView({ block: 'center' }); }, [text, at]);
-  if (state.id === materialId && (state.error || (text && text.state !== 'ok'))) return <p className="emw-reader-note" role="alert">{state.error ?? text?.message}</p>;
+  if (state.id === materialId && state.error) return <ReadAgain text={state.error} onRetry={() => { setState({ id: '' }); setTurn(turn + 1); }} />;
+  if (text && text.state !== 'ok') return <p className="emw-reader-note" role="alert">{text.message}</p>;
   if (!text) return <MapSectionLoader text="正在打开原文" />;
   return <div className="emw-reader-body" style={style} data-testid="source-reader" data-material={materialId} data-paragraph={at}>
-    {at === 0 && <blockquote className="emw-reader-note" data-testid="source-changed"><b>原文已更新</b>当时引用的是：「{value.quote}」</blockquote>}
-    {text.paragraphs.map((p, i) => <p key={i} ref={i + 1 === at ? hit : undefined} data-hit={i + 1 === at || undefined}><span>{i + 1}</span>{p}</p>)}
+    {at === 0 && !titled && <blockquote className="emw-reader-note" data-testid="source-changed"><b>原文已更新</b>当时引用的是：「{value.quote}」</blockquote>}
+    {[...text.paragraphs, undefined].map((p, i) => <Fragment key={i}>
+      {(text.headings ?? []).filter((h) => h.at === i).map((h, n) => <h4 key={n} ref={h === titled ? hit : undefined} data-hit={h === titled || undefined} data-testid="reader-heading">{h.text}</h4>)}
+      {p !== undefined && <p ref={i + 1 === at ? hit : undefined} data-hit={i + 1 === at || undefined}><span>{i + 1}</span>{p}</p>}
+    </Fragment>)}
   </div>;
 }
 
-const where = (r: EmergenceRef) => r.quote ? `${r.materialTitle} · 第 ${r.paragraph} 段` : '你没有权限查看这份材料';
 /** 引用的原文。点开就是那一段 */
 export function QuoteList({ treeId, refs, onRead }: { treeId: string; refs: EmergenceRef[]; onRead?: (ref: EmergenceRef) => void }) {
   const [reading, setReading] = useState<EmergenceRef>();
   return <><ul className="emw-evidence">{refs.map((ref) => (
-    <li key={`${ref.materialId}:${ref.paragraph}`} style={tone(refs, ref)}><button type="button" data-testid="evidence" disabled={!ref.quote} onClick={() => onRead ? onRead(ref) : setReading(ref)}>{ref.quote && <q>{ref.quote}</q>}<small>{where(ref)}</small></button></li>
+    <li key={refKey(ref)} style={tone(refs, ref)}><button type="button" data-testid="evidence" disabled={!ref.quote} onClick={() => onRead ? onRead(ref) : setReading(ref)}>{ref.quote && <q>{ref.quote}</q>}<small>{whereOf(ref)}</small></button></li>
   ))}</ul>
     {reading && <ResponsiveDialog open onOpenChange={(open) => { if (!open) setReading(undefined); }} title={reading.materialTitle} maxWidth={640} mobileHeight="full" content={<div className="emw-reader-dialog"><MaterialReader treeId={treeId} value={reading} style={tone(refs, reading)} /></div>} />}
   </>;
@@ -84,18 +91,19 @@ export function HandoffStrip({ handoff, children }: { handoff: EmergenceHandoff;
 export function TraceDialog({ workId, onClose, onRead, onDirection }: { workId: string; onClose: () => void; onRead?: (ref: EmergenceRef) => void; onDirection: () => void }) {
   const navigate = useNavigate();
   const [state, setState] = useState<{ handoff?: EmergenceHandoff; error?: string }>({});
+  const [turn, setTurn] = useState(0);
   useEffect(() => {
     let alive = true;
     void getEmergenceHandoff(workId).then((r) => { if (alive) setState(r.success ? { handoff: r.data } : { error: r.error?.message ?? '出处暂时打不开，请稍后再试' }); });
     return () => { alive = false; };
-  }, [workId]);
+  }, [workId, turn]);
   const { handoff: h, error } = state;
   const row = (Icon: LucideIcon, label: string, title: string, note: ReactNode, action?: () => void) => (
     <li data-testid="trace-step"><span className="emw-trace-icon"><Icon size={16} /></span><div><small>{label}</small>
       {action ? <button type="button" onClick={action}>{title}</button> : <strong>{title}</strong>}{note}</div></li>
   );
   return <ResponsiveDialog open onOpenChange={(open) => { if (!open) onClose(); }} title={h ? `《${h.work.title}》的出处` : '出处'} maxWidth={620} mobileHeight="full" content={
-    error ? <p role="alert">{error}</p> : !h ? <MapSectionLoader text="正在查出处" /> : <ol className="emw-trace" data-testid="trace">
+    error ? <ReadAgain text={error} onRetry={() => { setState({}); setTurn(turn + 1); }} /> : !h ? <MapSectionLoader text="正在查出处" /> : <ol className="emw-trace" data-testid="trace">
       {row(WORK_REGISTRY[h.work.kind].icon, WORK_REGISTRY[h.work.kind].label, h.work.title, <p>{h.work.stateLabel}</p>, WORK_REGISTRY[h.work.kind].path && (() => { onClose(); navigate(WORK_REGISTRY[h.work.kind].path!(h.work)); }))}
       {h.work.upstream && row(WORK_REGISTRY.web.icon, '上一步的网页', h.work.upstream.title, <p>{versionLabel(h.work.upstream.versionAt) || '现在的这一版'}</p>, () => { onClose(); navigate(`/web-pages?focusSite=${encodeURIComponent(h.work.upstream!.siteId)}`); })}
       {row(CornerDownRight, '选定的方向', h.nodeTitle, <p>{h.task}</p>, () => { onClose(); onDirection(); })}

@@ -44,7 +44,7 @@ public static class EmergenceHandoff
             },
             EmergenceWorkKind.Poster => new List<string>
             {
-                $"一张竖版海报，纯平面插画，大色块。主标题「{work.Title.Trim()}」。", $"把这件事画成一个场景，一眼看懂：{work.Description.Trim()}",
+                $"一张竖版海报，纯平面插画，大色块。", "主标题用一句读者看得懂的话，8 到 14 个字，说这件事对他们有什么用。", $"把这件事画成一个场景，一眼看懂：{work.Description.Trim()}",
                 audience.Length > 0 ? $"给{audience}看。" : string.Empty,
             },
             _ => WebLines(),
@@ -74,7 +74,9 @@ public static class EmergenceHandoff
         var noun = Noun(work.Kind);
         var sb = new StringBuilder(GuardMark);
         if (!string.IsNullOrWhiteSpace(work.Unknown))
-            sb.Append("还没有确认的事：").Append(work.Unknown.Trim()).Append("。").Append(noun).AppendLine("不要对这件事下结论，也不要把这句话写出来。");
+            sb.Append("还没有确认的事：").Append(work.Unknown.Trim()).Append("。").Append(noun).AppendLine("不要对这件事下结论，也不要把这句话写出来。"
+                // 海报上除了标题和事实不写别的字，没有地方说「先问一下」
+                + (work.Kind == EmergenceWorkKind.Poster ? string.Empty : "读者正好是这种情况时，用一句话告诉他：这种情况还没有定下来，先问一下再决定。不要留空，不要只给一个按钮，也不要编联系方式。"));
         sb.Append(noun).Append("只写读者要看的内容。不要出现「做什么」「给谁看」「还不知道」「依据」「资料」这类内部说法，")
           .Append("不要提到资料的名字、段落编号和来源，也不要复述上面的要求。");
         return sb.ToString();
@@ -154,7 +156,7 @@ public static class EmergenceHandoff
         Section("想过会出什么问题", probes.Where(x => x.State is EmergenceProbeState.Open or EmergenceProbeState.Firm or EmergenceProbeState.Grown)
             .Select(x => $"**{x.Title}**\n\n{x.Text}\n\n{(x.State == EmergenceProbeState.Open ? "打算这样补" : "已经补上")}：{x.Fix}"));
         if (trial?.SettledAt != null)
-            Section("找人试过的结果", new[] { string.Join("\n", trial.Rows.Select(x => $"- {(x.Held == true ? "没问题" : "有问题")}：{x.Ask}（{x.How}）")) });
+            Section("找人试过的结果", new[] { string.Join("\n", trial.Rows.Select(x => $"- {(x.Held == true ? "没问题" : "有问题")}：{x.Ask}（{x.How}）{(x.Found is { } found ? $"{(EmergenceTrials.IsAnswer(x) ? "答案" : "试出来")}：{found}" : string.Empty)}")) });
         Section("还不确定的", new[] { work.Unknown?.Trim() ?? string.Empty });
         if (checks.Count > 0)
         {

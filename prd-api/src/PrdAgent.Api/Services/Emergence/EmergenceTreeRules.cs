@@ -102,6 +102,31 @@ public static class EmergenceTreeRules
         };
     }
 
+    /// <summary>
+    /// 放开了想，却把已有的要求、限制或方向换个标题写了一遍：说的是哪一条。真的是新的就是空。
+    /// 看原来那句话有多少字词出现在新写的里面，只提到一部分不算。
+    /// </summary>
+    public static string? SameAs(EmergenceNode node, IEnumerable<EmergenceNode> nodes, IEnumerable<EmergenceNote> notes)
+    {
+        var said = Pairs($"{node.Title}。{node.Description}。{node.Task}");
+        if (notes.FirstOrDefault(x => Covered(x.Text, said)) is { } note) return $"要守的「{EmergencePrompts.Clip(note.Text, 30)}」";
+        // 方向的名字和说明各写一遍才算同一条，只借了名字不算
+        return nodes.FirstOrDefault(x => x.NodeType != EmergenceNodeType.Seed && Covered(x.Description, said)) is { } had ? $"已经有的「{had.Title}」" : null;
+
+        static bool Covered(string text, HashSet<string> said)
+        {
+            var pairs = Pairs(text);
+            // 太短的话碰巧重合的多，不拿来判断
+            return pairs.Count >= 10 && pairs.Count(said.Contains) >= pairs.Count * 0.6;
+        }
+
+        static HashSet<string> Pairs(string? text)
+        {
+            var kept = new string((text ?? string.Empty).Where(char.IsLetterOrDigit).ToArray());
+            return Enumerable.Range(0, Math.Max(0, kept.Length - 1)).Select(i => kept.Substring(i, 2)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        }
+    }
+
     /// <summary>可以手动升降的：往下拆出来的。原点下面那一排本来就是主方向，组合和设想有自己的位置</summary>
     public static bool CanMove(IReadOnlyCollection<EmergenceNode> nodes, EmergenceNode node) =>
         node.NodeType == EmergenceNodeType.Capability && Roots(nodes).All(x => x.Id != node.Id);

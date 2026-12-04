@@ -25,7 +25,10 @@ type Workbench = {
   /** 打开已有的一次：loading 时画面还没有内容；missing 是打不开 */
   opening: 'idle' | 'loading' | 'missing';
   missingReason: string;
+  /** 没读到、值得再读一次的是哪一次。不在了或没有权限的是空 */
+  missingId?: string;
   history?: EmergenceTreeSummary[];
+  historyError?: string;
   /** 讨论还是画布。有方向时默认看画布 */
   view: 'discussion' | 'map';
   selected?: string;
@@ -40,6 +43,7 @@ type Workbench = {
   note: string;
   /** 左边的论点。还没读回来时是空 */
   lenses?: EmergenceLens[];
+  lensError?: string;
   deck: string;
   /** 手上拿着的论点，下一次点节点就用它问 */
   armed?: LensPick;
@@ -69,7 +73,7 @@ type Workbench = {
   /** 记下或去掉一句一直带着的话 */
   keepNote: (nodeId: string, change: { add: { kind: EmergenceNoteKind; text: string } } | { remove: string }) => Promise<void>;
   move: (nodeId: string, main: boolean) => Promise<void>;
-  setGoal: (goal: string, from?: { materialId: string; paragraph: number }) => Promise<void>;
+  setGoal: (goal: string, from?: { materialId: string; paragraph: number; hash: string }) => Promise<void>;
   loadLenses: () => Promise<void>;
   /** 返回没放进去的原因 */
   addLenses: (cards: LensDraft[]) => Promise<string | undefined>;
@@ -79,8 +83,8 @@ type Workbench = {
   /** target 是方向的编号，或者 origin */
   probe: (target: string, pick: LensPick) => Promise<void>;
   settle: (probeId: string, how: 'firm' | 'grow' | 'drop') => Promise<void>;
-  /** 写一件的结果，null 是还没试 */
-  markTrial: (workId: string, rowId: string, held: boolean | null) => Promise<void>;
+  /** 写一件的结果，null 是还没试。finding 是试出来怎样或答案，不给就是没改 */
+  markTrial: (workId: string, rowId: string, held: boolean | null, finding?: string) => Promise<void>;
   settleTrial: (workId: string) => Promise<boolean>;
   make: (nodeId: string, kind: EmergenceWorkKind) => Promise<EmergenceWork | undefined>;
   remove: (treeId: string) => Promise<boolean>;
@@ -180,7 +184,9 @@ export const useWorkbench = create<Workbench>((set, get) => {
     refresh,
     loadHistory: async () => {
       const result = await listEmergenceTrees(1, 6);
-      if (result.success) set({ history: result.data.items }); else set((s) => ({ history: s.history ?? [] }));
+      if (result.success) set({ history: result.data.items, historyError: undefined });
+      /* 有旧的先看旧的；一次都没读到就说没读到，不说没做过 */
+      else set((s) => ({ historyError: s.history ? undefined : result.error?.message ?? '最近涌现暂时读不出来' }));
     },
     open: async (treeId, at) => {
       const mine = ++generation;
@@ -188,7 +194,7 @@ export const useWorkbench = create<Workbench>((set, get) => {
       set({ session: { ...EMPTY, id: treeId }, opening: 'loading', view: 'discussion', selected: undefined, reading: undefined, lit: undefined, setup: undefined, draft: '', note: '', settling: false, armed: undefined, focusProbe: undefined, trying: undefined });
       const result = await getEmergenceTree(treeId);
       if (mine !== generation) return;
-      if (!result.success) { set({ session: EMPTY, opening: 'missing', missingReason: result.error?.message ?? '这次涌现打不开，请稍后再试' }); return; }
+      if (!result.success) { set({ session: EMPTY, opening: 'missing', missingReason: result.error?.message ?? '这次涌现打不开，请稍后再试', missingId: result.error?.code === 'NOT_FOUND' ? undefined : treeId }); return; }
       const session = toSession(result.data);
       set({ session, opening: 'idle', view: session.directions.length ? 'map' : 'discussion', selected: session.directions.some((d) => d.id === at?.node) ? at!.node : undefined });
       follow();
@@ -290,8 +296,9 @@ export const useWorkbench = create<Workbench>((set, get) => {
     },
     loadLenses: async () => {
       if (get().lenses) return;
+      set({ lensError: undefined });
       const result = await listEmergenceLenses();
-      if (result.success) set({ lenses: result.data.items }); else fail(result.error?.message);
+      set(result.success ? { lenses: result.data.items } : { lensError: result.error?.message ?? '论点暂时读不到' });
     },
     addLenses: async (cards) => {
       const result = await addEmergenceLenses(cards.map(({ id: _, ...card }) => card));
@@ -327,11 +334,11 @@ export const useWorkbench = create<Workbench>((set, get) => {
       await refresh();
       if (result.success && how === 'grow' && result.data.nodeId) set({ selected: result.data.nodeId });
     },
-    markTrial: async (workId, rowId, held) => {
+    markTrial: async (workId, rowId, held, finding) => {
       const put = (change: (w: EmergenceWork) => EmergenceWork) => set((s) => ({ session: { ...s.session, works: s.session.works.map((w) => w.id === workId ? change(w) : w) } }));
       /* 先改画面再存：一件一件点，不用等 */
-      put((w) => ({ ...w, rows: w.rows?.map((r) => r.id === rowId ? { ...r, held } : r) }));
-      const saving = markEmergenceTrial(workId, rowId, held);
+      put((w) => ({ ...w, rows: w.rows?.map((r) => r.id === rowId ? { ...r, held, finding: finding ?? r.finding } : r) }));
+      const saving = markEmergenceTrial(workId, rowId, held, finding);
       marking = Promise.allSettled([marking, saving]);
       const result = await saving;
       if (result.success) put((w) => ({ ...result.data.work, rows: w.rows })); else { fail(result.error?.message); await refresh(); }

@@ -59,8 +59,11 @@ export type EmergenceMaterialText = {
   entryId?: string;
   state: 'ok' | 'denied' | 'empty';
   message?: string;
+  /** 能引用的段落，段号就是先后 */
   paragraphs: string[];
   hashes: string[];
+  /** 标题，at 是排在第几段前面（从 0 数）。照样显示，没有段号 */
+  headings?: { at: number; text: string; hash: string }[];
 };
 
 export type EmergenceNodeStatus = 'idea' | 'planned' | 'building' | 'done';
@@ -143,7 +146,7 @@ export type EmergenceWorkKind = 'knowledge' | 'web' | 'video' | 'deck' | 'poster
 export type EmergenceWorkState = 'draft' | 'running' | 'review' | 'done' | 'failed' | 'gone';
 
 /** 要找人试的一件事。held：没问题、有问题，没试是空 */
-export type EmergenceTrialRow = { id: string; ask: string; how: string; from: string; held?: boolean | null };
+export type EmergenceTrialRow = { id: string; ask: string; how: string; from: string; held?: boolean | null; /** 试出来怎样，或者弄清的答案 */ finding?: string | null };
 
 export type EmergenceWork = {
   id: string;
@@ -167,6 +170,8 @@ export type EmergenceWork = {
   outlineRunId?: string;
   /** 海报画好的那张 */
   imageUrl?: string;
+  /** 没有封面图的网页和演示：拿它缩成小图 */
+  page?: { id: string; siteUrl: string; entryFile?: string; wrappedAssetType?: string | null; contentShape?: 'self-contained-html' | 'multi-file'; requiresPreviewBridge?: boolean } | null;
   /** 短片来自哪个网页、哪一版 */
   upstream?: { workId?: string; siteId: string; title: string; versionAt?: string } | null;
   /** 试一次：几件事和结果。写回方向以后有 settledAt */
@@ -266,7 +271,7 @@ export type UpdateEmergenceTreeInput = {
   focus?: string;
   goal?: string;
   /** 目标取自哪一段原文 */
-  goalFrom?: { materialId: string; paragraph: number };
+  goalFrom?: { materialId: string; paragraph: number; hash: string };
 };
 
 export type StartEmergenceRunInput = {

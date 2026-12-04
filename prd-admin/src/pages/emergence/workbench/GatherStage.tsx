@@ -31,6 +31,9 @@ export function GatherStage({ session, onPhase }: { session: Session; onPhase: (
     ? picked.slice(0, 6).map(r => ({ key: refKey(r), m: r.materialId, text: r.quote, from: r.materialTitle }))
     : session.materials.filter(m => m.state === 'ok').slice(0, 6).map(m => ({ key: m.id, m: m.id, text: m.title, from: `${m.readTo} 段` }));
   const strips = kept.current;
+  /* 站出来的最多六句，数字写实际选的 */
+  const total = useRef({ refs: 0, materials: 0 });
+  if (run?.picked.length || !total.current.refs) total.current = { refs: picked.length, materials: session.materials.filter(m => m.state === 'ok').length };
 
   useEffect(() => { onPhase(phase); }, [phase, onPhase]);
 
@@ -140,7 +143,7 @@ export function GatherStage({ session, onPhase }: { session: Session; onPhase: (
       {[0, 1, 2].map(i => <div key={i} ref={el => { planets.current[i] = el; }} className="emw-gather-planet" style={{ opacity: 0 }}><Planet index={i} size={84} /><strong>{roots[i]?.title}</strong></div>)}
       <div className="emw-progress" role="status">
         <ol className="emw-phases" aria-label="涌现进度">{PHASES.map((p, i) => <li key={p.key} data-state={i < current ? 'done' : i === current ? 'active' : 'todo'}><i aria-hidden />{p.label}</li>)}</ol>
-        <p>{writing ? `正在写第 ${Math.min(3, (run?.landed ?? 0) + 1)} 个方向：${writing}` : phase === 'pick' && run?.thinkingTail ? run.thinkingTail : `${strips.length} ${picked.length ? '段原文' : '份材料'}，离开这一页也会继续写`}</p>
+        <p>{writing ? `正在写第 ${Math.min(3, (run?.landed ?? 0) + 1)} 个方向：${writing}` : phase === 'pick' && run?.thinkingTail ? run.thinkingTail : `${total.current.refs ? `${total.current.refs} 段原文` : `${total.current.materials} 份材料`}，离开这一页也会继续写`}</p>
         <p className="emw-progress-run">{run && <><RunClock /><Button variant="ghost" size="sm" data-testid="stop-launch" onClick={() => void stop()}>停下</Button></>}</p>
       </div>
     </section>

@@ -83,28 +83,32 @@ public sealed partial class EmergenceWorkService(
     // ── 试一次 ──
 
     /// <summary>写一件的结果。马上存，试一半关掉也在</summary>
-    public async Task MarkTrialAsync(EmergenceWork work, string rowId, bool? held)
+    public async Task MarkTrialAsync(EmergenceWork work, string rowId, bool? held, string? finding)
     {
         var filter = Builders<EmergenceWork>.Filter;
+        var change = Builders<EmergenceWork>.Update.Set(x => x.Rows.FirstMatchingElement().Held, held).Set(x => x.UpdatedAt, DateTime.UtcNow);
+        // 没带这句话就是没动它：点错了再点回来，写过的还在
+        if (finding != null) change = change.Set(x => x.Rows.FirstMatchingElement().Finding, EmergencePrompts.Clip(finding.ReplaceLineEndings(" ").Trim(), EmergenceTrials.MaxFinding));
         var done = await db.EmergenceWorks.UpdateOneAsync(
             filter.Eq(x => x.Id, work.Id) & filter.Eq(x => x.SettledAt, null) & filter.ElemMatch(x => x.Rows, x => x.Id == rowId),
-            Builders<EmergenceWork>.Update.Set(x => x.Rows.FirstMatchingElement().Held, held).Set(x => x.UpdatedAt, DateTime.UtcNow), cancellationToken: CancellationToken.None);
+            change, cancellationToken: CancellationToken.None);
         if (done.MatchedCount == 0) throw new EmergenceWorkException(work.SettledAt != null ? "结果已经写回方向了，不能再改。" : "这件事已经不在清单里了，关掉再打开看看。");
     }
 
-    /// <summary>把结果写回方向。没写完不能写回；有问题的成为限制，写不下时一条都不写</summary>
+    /// <summary>把结果写回方向。没写完不能写回；有问题的成为限制，弄清了的成为要求，写不下时一条都不写</summary>
     public async Task SettleTrialAsync(EmergenceWork work)
     {
         if (work.SettledAt != null) return;
-        if (work.Rows.Count == 0 || work.Rows.Any(x => x.Held == null)) throw new EmergenceWorkException($"还有 {work.Rows.Count(x => x.Held == null)} 件没写结果，写完再写回方向。");
+        if (work.Rows.Count == 0 || work.Rows.Any(x => x.Open))
+            throw new EmergenceWorkException(work.Rows.Count(x => x.Held == null) is > 0 and var left ? $"还有 {left} 件没写结果，写完再写回方向。" : $"还有 {work.Rows.Count(x => x.Open)} 件没写试出来怎样，补一句话再写回方向。");
         var source = await SourceAsync(work.TreeId, work.NodeId) ?? throw new EmergenceWorkException("这条方向已经不在了。");
-        var limits = EmergenceTrials.Limits(work).Where(x => source.Notes.All(n => n.Text != x)).ToList();
-        if (source.Node.Notes.Count + limits.Count > EmergenceTreeRules.MaxNotes)
-            throw new EmergenceWorkException($"这条方向已经带着 {source.Node.Notes.Count} 句话，一条方向最多带 {EmergenceTreeRules.MaxNotes} 句。先去掉 {source.Node.Notes.Count + limits.Count - EmergenceTreeRules.MaxNotes} 句不用的，再写回。");
-        // 先写限制再标成写过：中间断了，再点一次不会重复写，也不会标了写过却没有限制
-        foreach (var text in limits)
-            await db.EmergenceNodes.UpdateOneAsync(Builders<EmergenceNode>.Filter.Eq(x => x.Id, work.NodeId) & Builders<EmergenceNode>.Filter.Not(Builders<EmergenceNode>.Filter.ElemMatch(x => x.Notes, x => x.Text == text)),
-                Builders<EmergenceNode>.Update.Push(x => x.Notes, new EmergenceNote { Kind = EmergenceNoteKind.Limit, Text = text }), cancellationToken: CancellationToken.None);
+        var found = EmergenceTrials.NotesOf(work).Where(x => source.Notes.All(n => n.Text != x.Text)).ToList();
+        if (source.Node.Notes.Count + found.Count > EmergenceTreeRules.MaxNotes)
+            throw new EmergenceWorkException($"这条方向已经带着 {source.Node.Notes.Count} 句话，一条方向最多带 {EmergenceTreeRules.MaxNotes} 句。先去掉 {source.Node.Notes.Count + found.Count - EmergenceTreeRules.MaxNotes} 句不用的，再写回。");
+        // 先写这几句再标成写过：中间断了，再点一次不会重复写，也不会标了写过却没有写上
+        foreach (var note in found)
+            await db.EmergenceNodes.UpdateOneAsync(Builders<EmergenceNode>.Filter.Eq(x => x.Id, work.NodeId) & Builders<EmergenceNode>.Filter.Not(Builders<EmergenceNode>.Filter.ElemMatch(x => x.Notes, x => x.Text == note.Text)),
+                Builders<EmergenceNode>.Update.Push(x => x.Notes, note), cancellationToken: CancellationToken.None);
         var now = DateTime.UtcNow;
         await db.EmergenceWorks.UpdateOneAsync(x => x.Id == work.Id && x.SettledAt == null, Builders<EmergenceWork>.Update.Set(x => x.SettledAt, now).Set(x => x.UpdatedAt, now), cancellationToken: CancellationToken.None);
     }

@@ -58,6 +58,7 @@ import { listMyTeams } from '@/services/real/teams';
 import { cancelDesignArtifactRun, restartDesignArtifactRun } from '@/services/real/webPages';
 import { buildPptPublishRequest, markLaunchDraftSent, publishDestinationLabel, resolveLaunchDraft } from './launchHandoff';
 import { HandoffStrip } from '@/components/emergence/Handoff';
+import { ReadAgain } from '@/components/emergence/ReadAgain';
 import { useEmergenceHandoff } from '@/components/emergence/useHandoff';
 import type { EmergenceHandoff } from '@/services/contracts/emergence';
 import { EmergenceOutline } from './EmergenceOutline';
@@ -1498,9 +1499,9 @@ export function MdToPptAgentPage() {
     activatePptSessionContext(context, { setItem: (key, value) => sessionStorage.setItem(key, value) });
   }, [context]);
   // 从涌现来的：先取交接内容，再按它决定从哪一步接着做
-  const { handoff, error, loading } = useEmergenceHandoff(context.emergenceWorkId);
+  const { handoff, error, gone, loading, retry } = useEmergenceHandoff(context.emergenceWorkId);
   if (loading) return <div role="status" className="flex h-full items-center justify-center gap-2 text-sm text-token-muted"><MapSpinner size={14} />正在读取从涌现带来的内容</div>;
-  if (error) return <div role="alert" className="flex h-full items-center justify-center p-6 text-center text-sm text-token-secondary">{error}</div>;
+  if (error) return <div className="flex h-full items-center justify-center p-6 text-center text-sm text-token-secondary">{gone ? <span role="alert">{error}</span> : <ReadAgain text={error} onRetry={retry} />}</div>;
   // 切换知识启动时卸载旧观察者；迟到的旧结果只能属于旧组件和旧存储键。
   return <MdToPptSessionPage key={context.id} context={context} emergence={handoff} />;
 }
