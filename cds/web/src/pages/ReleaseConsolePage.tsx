@@ -51,6 +51,7 @@ import { buildConsoleStance, isShownRunCurrent, planRollbackToVersion, sameCommi
 import { PROJECT_TAG_TONE_CLASS, projectTags, type ProjectTagKey } from '@/lib/projectTags';
 import { releaseEtaText } from '@/lib/releaseEta';
 import { releaseActorLabel } from '@/lib/releaseProvenance';
+import { cleanReleaseLog } from '@/lib/releaseActivity';
 import { resolveReleaseSteps } from '@/lib/releaseSteps';
 import { initialReleaseCenterProject, rememberReleaseCenterProject, resolveReleaseProject, resolveInitialReleaseProject } from '@/lib/releaseCenter';
 import { BatchReleasePanel } from './release-center/BatchReleasePanel';
@@ -722,7 +723,7 @@ function ReleaseConsoleWorkspace({ account }: { account: string }): JSX.Element 
     if (shownLogs.length === 0) { say('还没有输出'); return; }
     // 复制的是「时间 + 原文」，与屏幕上看到的一致——不带 level 前缀，
     // 那是渲染时的着色依据，不是日志内容。
-    const text = shownLogs.map((log) => `${formatClock(log.at)} ${log.message}`).join('\n');
+    const text = cleanReleaseLog(shownLogs.map((log) => `${formatClock(log.at)} ${log.message}`).join('\n'));
     try {
       await navigator.clipboard.writeText(text);
       say(`已复制 ${shownLogs.length} 行`);
@@ -1358,7 +1359,7 @@ function ReleaseConsoleWorkspace({ account }: { account: string }): JSX.Element 
                     <div key={log.seq} className="cds-log-line flex gap-2.5">
                       <span className="shrink-0 text-muted-foreground">{formatClock(log.at)}</span>
                       <span className={`min-w-0 whitespace-pre-wrap break-words ${LOG_TONE_CLASS[logLineTone(log.level, log.message)]}`}>
-                        {log.message}
+                        {cleanReleaseLog(log.message)}
                       </span>
                     </div>
                   ))}

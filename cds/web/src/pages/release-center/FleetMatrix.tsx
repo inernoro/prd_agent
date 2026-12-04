@@ -13,7 +13,8 @@
  *     它带着钉死的 commit，必须留在本页走 StartReleaseDialog（见 RowActions）
  */
 
-import { ArrowUpCircle, ListChecks, RotateCcw, Rocket } from 'lucide-react';
+import { useState } from 'react';
+import { ArrowUpCircle, ListChecks, RotateCcw, Rocket, Search } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { runTone, statusLabel } from './shared';
 import {
@@ -42,7 +43,15 @@ export interface FleetMatrixProps {
   onInspect: (envId: string) => void;
   /** 行内动作。deploy/rollback 跳发布控制台，promote 留在发布中心本页。 */
   onExecute: (envId: string, intent: 'deploy' | 'promote' | 'rollback') => void;
+  /** 打开最近一次发布的日志。 */
+  onOpenLogs: (envId: string) => void;
 }
+
+/** 环境不多时搜索和筛选只是占地方；一套系统发给很多客户时没有它们就找不到。 */
+const FILTER_THRESHOLD = 6;
+const TYPE_FILTERS: Array<{ key: 'all' | FleetEnv['type']; label: string }> = [
+  { key: 'all', label: '全部' }, { key: 'production', label: '生产' }, { key: 'staging', label: '预发' }, { key: 'other', label: '其它' },
+];
 
 const TYPE_CLASS: Record<FleetEnv['type'], string> = {
   production: 'text-bad',
@@ -65,7 +74,7 @@ const HEALTH_TEXT: Record<FleetEnv['health'], string> = {
 /** 表头与单元格共用同一套列宽，改一处就够——两处各写一份必然漂移。 */
 const COLUMNS = 'minmax(12.5rem,1fr) 4.75rem 6.5rem 5.75rem 5.75rem 7.25rem 10.625rem 10.625rem 6.875rem 12rem';
 
-function LastReleaseCell({ env, nowMs }: { env: FleetEnv; nowMs: number }): JSX.Element {
+function LastReleaseCell({ env, nowMs, onOpenLogs }: { env: FleetEnv; nowMs: number; onOpenLogs: (envId: string) => void }): JSX.Element {
   if (!env.lastRelease) return <span className="text-muted-foreground">从未发布</span>;
   const duration = formatFleetDuration(env.lastRelease.durationSec);
   // 状态走 shared 那份唯一映射。原来这里按布尔二分，发布进行中的环境一律红字
@@ -77,12 +86,18 @@ function LastReleaseCell({ env, nowMs }: { env: FleetEnv; nowMs: number }): JSX.
   const toneClass = tone === 'bad' ? 'text-bad' : tone === 'warn' ? 'text-warn' : 'text-muted-foreground';
   const tail = [duration, label].filter(Boolean).join(' · ');
   return (
-    <span className="block min-w-0">
+    <button
+      type="button"
+      title={`查看日志：${formatFleetAgo(env.lastRelease.atMs, nowMs)} · ${env.lastRelease.by}`}
+      disabled={!status}
+      onClick={(event) => { event.stopPropagation(); onOpenLogs(env.id); }}
+      className="block w-full min-w-0 text-left enabled:hover:underline"
+    >
       <span className="block truncate text-xs">
         {formatFleetAgo(env.lastRelease.atMs, nowMs)} · {env.lastRelease.by}
       </span>
       <span className={`block truncate cds-ident text-[0.6562rem] ${toneClass}`}>{tail}</span>
-    </span>
+    </button>
   );
 }
 
@@ -186,8 +201,13 @@ function RowActions({ env, onInspect, onExecute, tall }: {
   );
 }
 
-export function FleetMatrix({ envs, sort, onSort, nowMs, wide, onInspect, onExecute }: FleetMatrixProps): JSX.Element {
-  const sorted = sortFleet(envs, sort);
+export function FleetMatrix({ envs, sort, onSort, nowMs, wide, onInspect, onExecute, onOpenLogs }: FleetMatrixProps): JSX.Element {
+  const [query, setQuery] = useState('');
+  const [type, setType] = useState<'all' | FleetEnv['type']>('all');
+  const filterable = envs.length > FILTER_THRESHOLD;
+  const keyword = filterable ? query.trim().toLowerCase() : '';
+  const sorted = sortFleet(envs, sort).filter((env) => (!filterable || type === 'all' || env.type === type)
+    && (!keyword || `${env.name} ${env.host} ${env.liveSha} ${env.lastRelease?.by || ''}`.toLowerCase().includes(keyword)));
   const enabled = envs.filter((env) => env.enabled).length;
   const failing = envs.filter((env) => env.health === 'failed').length;
 
@@ -200,6 +220,27 @@ export function FleetMatrix({ envs, sort, onSort, nowMs, wide, onInspect, onExec
             {envs.length} 个环境 · {enabled} 启用 · {failing} 失败
           </span>
         </div>
+        {filterable ? (
+          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2 max-lg:basis-full">
+            <label className="flex h-8 min-w-0 max-w-[18rem] flex-1 items-center gap-2 rounded-lg border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))] px-2.5 text-[0.7812rem] focus-within:border-[hsl(var(--hairline-strong))]">
+              <Search className="h-4 w-4 shrink-0 text-muted-foreground" />
+              <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="环境、主机、版本或发布人" aria-label="搜索环境" className="min-w-0 flex-1 bg-transparent outline-none" />
+            </label>
+            <span className="flex items-center gap-1" aria-label="环境类型">
+              {TYPE_FILTERS.filter((item) => item.key === 'all' || envs.some((env) => env.type === item.key)).map((item) => (
+                <button
+                  key={item.key}
+                  type="button"
+                  aria-pressed={type === item.key}
+                  onClick={() => setType(item.key)}
+                  className={`h-7 rounded-lg px-2.5 text-[0.7188rem] ${type === item.key ? 'bg-[hsl(var(--surface-sunken))] font-semibold' : 'text-muted-foreground hover:bg-[hsl(var(--surface-sunken))]'}`}
+                >
+                  {item.label} {item.key === 'all' ? envs.length : envs.filter((env) => env.type === item.key).length}
+                </button>
+              ))}
+            </span>
+          </div>
+        ) : null}
         <div className="flex flex-wrap items-center gap-1.5">
           <span className="mr-1 text-[0.6875rem] text-muted-foreground">排序</span>
           {FLEET_SORTS.map((item) => (
@@ -223,6 +264,11 @@ export function FleetMatrix({ envs, sort, onSort, nowMs, wide, onInspect, onExec
       {envs.length === 0 ? (
         <p className="border-t border-[hsl(var(--hairline)/0.6)] px-[1.125rem] py-6 text-xs text-muted-foreground">
           这个项目还没有发布环境。用右上角「新建环境」加一个。
+        </p>
+      ) : sorted.length === 0 ? (
+        <p className="border-t border-[hsl(var(--hairline)/0.6)] px-[1.125rem] py-6 text-xs text-muted-foreground">
+          没有符合条件的环境。
+          <button type="button" className="ml-2 text-primary underline" onClick={() => { setQuery(''); setType('all'); }}>清除筛选</button>
         </p>
       ) : wide ? (
         <>
@@ -263,14 +309,14 @@ export function FleetMatrix({ envs, sort, onSort, nowMs, wide, onInspect, onExec
                   {fleetAvailabilityText(env)}
                 </span>
                 <span className="cds-ident text-[0.7812rem]">{env.liveSha ? env.liveSha.slice(0, 7) : <span className="text-muted-foreground">未发布过</span>}</span>
-                <span className={`text-xs ${
+                <span title={env.behindReason || undefined} className={`text-xs ${
                   env.behindMain === null ? 'text-muted-foreground'
                     : env.behindMain === 0 ? 'text-ok'
                     : env.behindMain >= 12 ? 'font-bold text-bad' : ''
                 }`}>
                   {fleetBehindText(env)}
                 </span>
-                <LastReleaseCell env={env} nowMs={nowMs} />
+                <LastReleaseCell env={env} nowMs={nowMs} onOpenLogs={onOpenLogs} />
                 <DoraCell env={env} />
                 <CapabilityCell env={env} />
                 <RowActions env={env} onInspect={onInspect} onExecute={onExecute} tall={false} />
@@ -305,7 +351,7 @@ export function FleetMatrix({ envs, sort, onSort, nowMs, wide, onInspect, onExec
                 <dt className="text-[0.7188rem] text-muted-foreground">落后主干</dt>
                 <dd>{fleetBehindText(env)}</dd>
                 <dt className="text-[0.7188rem] text-muted-foreground">最近发布</dt>
-                <dd><LastReleaseCell env={env} nowMs={nowMs} /></dd>
+                <dd><LastReleaseCell env={env} nowMs={nowMs} onOpenLogs={onOpenLogs} /></dd>
                 <dt className="text-[0.7188rem] text-muted-foreground">DORA 30D</dt>
                 <dd><DoraCell env={env} /></dd>
                 <dt className="text-[0.7188rem] text-muted-foreground">能力</dt>

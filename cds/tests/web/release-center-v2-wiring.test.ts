@@ -289,9 +289,9 @@ describe('发布中心 v2 · 布局纪律', () => {
  * 媒体查询量视口，这一页量的是内容区，左边还有 72px 图标栏，两者在 1280 那档对不上。
  */
 describe('发布中心 · 分区外壳', () => {
-  it('五个分区齐全，且第一屏是矩阵不是单目标详情', () => {
+  it('分区齐全，且第一屏是矩阵不是单目标详情', () => {
     expect(page).toContain('<ReleaseCenterNavigation section={section} badgeFor={sectionBadge} onSelect={setSection}');
-    for (const label of ['全环境矩阵', '环境与配置', '自动发布规则', '健康监测', '证据归档']) {
+    for (const label of ['全环境矩阵', '发布记录', '定时与自动发布', '环境与配置', '健康监测', '审批与追溯']) {
       expect(navigation, `缺分区 ${label}`).toContain(`label: '${label}'`);
     }
     // 初值来自 URL（`?section=`），缺省/非法值由 releaseCenterSection 退回 fleet，

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { AlarmClock, ArrowDown, ArrowUp, CalendarClock, Globe2, Pencil, Play, Plus, RefreshCw, Rocket, Save, SlidersHorizontal, Terminal, Trash2, type LucideIcon } from 'lucide-react';
 import { useLocation, useSearchParams } from 'react-router-dom';
 import { AppShell, Crumb, PaletteHint, TopBar, Workspace } from '@/components/layout/AppShell';
+import { MotionLink } from '@/components/layout/RouteMotion';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { apiRequest } from '@/lib/api';
@@ -216,6 +217,26 @@ export function TaskSchedulePage(): JSX.Element {
     const refresh = window.setInterval(() => { void load(true); }, 30_000);
     return () => { readGate.current.newSession(); window.clearInterval(refresh); };
   }, [load]);
+
+  // 发布目标 id → 环境名。任务里只存 id，直接显示没人认得出是哪个环境。
+  const [releaseNames, setReleaseNames] = useState<ReadonlyMap<string, string>>(new Map());
+  const releaseProjects = [...new Set(jobs
+    .filter((job) => [...(job.actions || []), ...(job.target ? [job.target] : [])].some((action) => action.type === 'release'))
+    .map((job) => job.projectId))].sort().join(',');
+  useEffect(() => {
+    if (!releaseProjects) return undefined;
+    let cancelled = false;
+    // 读不到名字时退回显示编号，不影响任务本身。
+    void Promise.allSettled(releaseProjects.split(',').map((projectId) => apiRequest<{
+      targets?: Array<{ id: string; name: string }>; archivedTargets?: Array<{ id: string; name: string }>;
+    }>(`/api/releases/targets?project=${encodeURIComponent(projectId)}`))).then((results) => {
+      if (cancelled) return;
+      setReleaseNames(new Map(results.flatMap((result) => result.status === 'fulfilled'
+        ? [...(result.value.targets || []), ...(result.value.archivedTargets || [])].map((target) => [target.id, target.name] as const)
+        : [])));
+    });
+    return () => { cancelled = true; };
+  }, [releaseProjects]);
 
   useEffect(() => {
     if (!taskScheduleProjectReference(location.search) || projects.length === 0 || selectedId) return;
@@ -678,6 +699,7 @@ export function TaskSchedulePage(): JSX.Element {
                           scheduleText={scheduleLabel(selectedJob)}
                           countdown={countdownTo(selectedJob.nextRunAt, now)}
                           health={healthOf(selectedJob.id)}
+                          releaseNames={releaseNames}
                           onEdit={() => { selectJob(selectedJob); openEditor(); }}
                         />
                       </div>
@@ -891,7 +913,7 @@ export function TaskSchedulePage(): JSX.Element {
                               {action.targetType === 'http' ? <Globe2 className="h-4 w-4 text-muted-foreground" /> : <Terminal className="h-4 w-4 text-muted-foreground" />}
                               <span className="truncate">{actionTitle(action)}</span>
                             </div>
-                            <div className="mt-0.5 truncate text-xs text-muted-foreground">{actionDescription(action)}</div>
+                            <div className="mt-0.5 truncate text-xs text-muted-foreground">{actionDescription(action, releaseNames)}</div>
                           </div>
                           <div className="flex shrink-0 items-center gap-1">
                             <IconButton label="上移" disabled={index === 0} onClick={() => moveAction(index, -1)} icon={ArrowUp} />
@@ -986,8 +1008,8 @@ export function TaskSchedulePage(): JSX.Element {
                     <Rocket className="h-4 w-4" />
                     发布动作
                   </div>
-                  <div className="font-mono text-[0.6875rem] leading-5">{releaseActionSummary(actionDraft.release)}</div>
-                  <div>本页只展示与启停发布规则；来源、目标与闸门请到发布中心的「自动发布」页签编辑，避免在两处各改一半。</div>
+                  <div className="text-[0.75rem] leading-5">{releaseActionSummary(actionDraft.release, releaseNames)}</div>
+                  <div>本页只展示与启停发布规则；来源、目标与闸门请到发布中心的「定时与自动发布」编辑，避免在两处各改一半。</div>
                 </div>
               ) : actionDraft.targetType === 'http' ? (
                 <div className="space-y-3">
@@ -1154,17 +1176,18 @@ function actionTitle(action: ActionLike): string {
   return action.targetType === 'http' ? '调用 HTTP 接口' : '执行命令脚本';
 }
 
-function actionDescription(action: ActionLike): string {
-  if (action.targetType === 'release') return releaseActionSummary(action.release);
+function actionDescription(action: ActionLike, releaseNames: ReadonlyMap<string, string>): string {
+  if (action.targetType === 'release') return releaseActionSummary(action.release, releaseNames);
   if (action.targetType === 'http') return `${action.method} ${action.url}`;
   return action.command.split('\n')[0] || '命令脚本';
 }
 
 /** 一行说清「发到哪、发哪一版、有没有闸」。用户扫一眼就知道这条规则会做什么。 */
-function releaseActionSummary(release?: ScheduledJobTarget): string {
+function releaseActionSummary(release: ScheduledJobTarget | undefined, names: ReadonlyMap<string, string>): string {
   if (!release?.targetId) return '发布动作';
+  const nameOf = (id?: string): string => (id && names.get(id)) || id || '未配置的环境';
   const source = release.source?.kind === 'promote'
-    ? `提升 ${release.source.fromTargetId} 正在跑的版本`
+    ? `提升 ${nameOf(release.source.fromTargetId)} 正在跑的版本`
     : release.source?.kind === 'branch'
       ? `分支 ${release.source.branchId}`
       : '来源未配置';
@@ -1174,7 +1197,7 @@ function releaseActionSummary(release?: ScheduledJobTarget): string {
     release.rollbackOnFailure ? '失败自动回滚' : '',
     release.skipWhenUnchanged ? '版本未变则跳过' : '',
   ].filter(Boolean);
-  return `发布到 ${release.targetId} · ${source}${flags.length ? ` · ${flags.join(' / ')}` : ''}`;
+  return `发布到 ${nameOf(release.targetId)} · ${source}${flags.length ? ` · ${flags.join(' / ')}` : ''}`;
 }
 
 function targetPayloadFromAction(action: ActionDraft): ScheduledJobTarget {
@@ -1674,12 +1697,13 @@ function JobDetailHeader({
  * 重复一种节奏，比再发明第三种容器好。
  */
 function JobOverview({
-  job, scheduleText, countdown, health, onEdit,
+  job, scheduleText, countdown, health, releaseNames, onEdit,
 }: {
   job: ScheduledJob;
   scheduleText: string;
   countdown: string;
   health: JobHealth;
+  releaseNames: ReadonlyMap<string, string>;
   onEdit: () => void;
 }): JSX.Element {
   const disabled = Boolean(job.autoDisabledReason) || !job.enabled;
@@ -1757,8 +1781,16 @@ function JobOverview({
                     </span>
                     <span className="truncate text-[0.7812rem] font-medium">{actionTitle(actionFromTarget(action))}</span>
                   </div>
-                  <div className="mt-0.5 truncate font-mono text-[0.6562rem] text-muted-foreground">{actionDescription(actionFromTarget(action))}</div>
+                  <div className="mt-0.5 truncate font-mono text-[0.6562rem] text-muted-foreground">{actionDescription(actionFromTarget(action), releaseNames)}</div>
                 </div>
+                {action.type === 'release' && action.targetId ? (
+                  <Button asChild variant="outline" size="sm" className="shrink-0">
+                    <MotionLink to={`/release-center?${new URLSearchParams({ project: job.projectId, section: 'rules', target: action.targetId })}`}>
+                      <Rocket />
+                      在发布中心打开
+                    </MotionLink>
+                  </Button>
+                ) : null}
               </div>
             </div>
           ))}

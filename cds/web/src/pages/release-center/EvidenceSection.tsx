@@ -24,6 +24,7 @@ import { Button } from '@/components/ui/button';
 import { ApiError, apiRequest } from '@/lib/api';
 import { resolveReleaseSteps } from '@/lib/releaseSteps';
 import { releaseActorLabel } from '@/lib/releaseProvenance';
+import { RELEASE_TRIGGER_LABELS, cleanReleaseLog, releaseTrigger } from '@/lib/releaseActivity';
 import { FailureDiagnosis } from './FailureDiagnosis';
 import { formatDateTime, runTone, statusLabel } from './shared';
 import type { CenterRow, ReleaseRun, ReleaseTargetChange } from './types';
@@ -75,9 +76,19 @@ export function EvidenceSection({
   const rowOf = (targetId: string): CenterRow | undefined => rows.find((item) => item.target.id === targetId);
   const [selectedId, setSelectedId] = useState('');
   const [diagnosedId, setDiagnosedId] = useState('');
-  const visible = filter === 'failed' ? runs.filter((run) => isReleaseFailed(run.status)) : runs;
-  const selected = runs.find((run) => run.releaseId === selectedId) || visible[0] || runs[0];
-  const failedCount = runs.filter((run) => isReleaseFailed(run.status)).length;
+  const [envId, setEnvId] = useState('');
+  const [actor, setActor] = useState('');
+  const envOptions = [...new Set(runs.map((run) => run.targetId))].map((id) => ({ id, name: rowOf(id)?.target.name || id }));
+  const actorOptions = [...new Set(runs.map((run) => releaseActorLabel(run.operator)))].sort((a, b) => a.localeCompare(b));
+  const scoped = runs.filter((run) => (!envId || run.targetId === envId) && (!actor || releaseActorLabel(run.operator) === actor));
+  const visible = filter === 'failed' ? scoped.filter((run) => isReleaseFailed(run.status)) : scoped;
+  const selected = visible.find((run) => run.releaseId === selectedId) || visible[0];
+  const failedCount = scoped.filter((run) => isReleaseFailed(run.status)).length;
+  // 切项目后旧的环境或发布人不在新数据里，留着会让列表莫名其妙地空着。
+  useEffect(() => {
+    if (envId && !runs.some((run) => run.targetId === envId)) setEnvId('');
+    if (actor && !runs.some((run) => releaseActorLabel(run.operator) === actor)) setActor('');
+  }, [runs, envId, actor]);
   const [changes, setChanges] = useState<ReleaseTargetChange[]>([]);
   const [changesError, setChangesError] = useState('');
   const [changesLoading, setChangesLoading] = useState(false);
@@ -104,11 +115,13 @@ export function EvidenceSection({
     <div className="flex min-w-0 flex-col gap-4">
     <section className="cds-surface-raised cds-hairline overflow-hidden rounded-[0.875rem] border">
       <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-[hsl(var(--hairline)/0.6)] px-[1.125rem] py-4">
-        <h2 className="text-sm font-bold">证据归档</h2>
+        <h2 className="text-sm font-bold">发布记录</h2>
         <span className="text-[0.7188rem] text-muted-foreground">日志与验收报告保留 90 天，生产永久</span>
         <span className="flex-1" />
+        {envOptions.length > 1 ? <RecordFilter label="环境" all="全部环境" value={envId} onChange={setEnvId} options={envOptions} /> : null}
+        {actorOptions.length > 1 ? <RecordFilter label="发布人" all="全部发布人" value={actor} onChange={setActor} options={actorOptions.map((name) => ({ id: name, name }))} /> : null}
         <span className="flex items-center gap-1">
-          {([['all', `全部 ${runs.length}`], ['failed', `仅失败 ${failedCount}`]] as const).map(([key, label]) => (
+          {([['all', `全部 ${scoped.length}`], ['failed', `仅失败 ${failedCount}`]] as const).map(([key, label]) => (
             <button
               key={key}
               type="button"
@@ -128,7 +141,7 @@ export function EvidenceSection({
 
       {visible.length === 0 ? (
         <p className="px-[1.125rem] py-6 text-xs text-muted-foreground">
-          {runs.length === 0 ? '这个项目还没有发布记录。' : '近期没有失败的发布。'}
+          {runs.length === 0 ? '这个项目还没有发布记录。' : scoped.length === 0 ? '没有符合条件的发布记录。' : '这个范围内没有失败的发布。'}
         </p>
       ) : (
         <>
@@ -174,7 +187,7 @@ export function EvidenceSection({
                         合进同一格（说明在上、操作人在下），不额外加一列破坏列宽标注。 */}
                     <span className="flex min-w-0 flex-col">
                       <span className="truncate">{subject || `提交 ${run.commitSha.slice(0, 12)}`}</span>
-                      <span className="truncate text-[0.6875rem] text-muted-foreground">{releaseActorLabel(run.operator)}</span>
+                      <span className="truncate text-[0.6875rem] text-muted-foreground">{releaseActorLabel(run.operator)} · {RELEASE_TRIGGER_LABELS[releaseTrigger(run)]}</span>
                     </span>
                     <span className="flex flex-wrap items-center justify-end gap-1.5 [&_button]:h-[1.8125rem] [&_button]:px-2.5">
                       {failed ? (
@@ -238,7 +251,7 @@ export function EvidenceSection({
               <RunSteps run={selected} />
               <pre className="m-0 mt-2.5 max-h-[20rem] overflow-auto whitespace-pre-wrap break-words rounded-[0.5625rem] bg-[hsl(var(--surface-base))] px-3 py-2.5 cds-ident text-xs leading-[1.75]">
                 {selected.logs && selected.logs.length > 0
-                  ? selected.logs.map((log) => `${new Date(log.at).toLocaleTimeString()} ${log.message}`).join('\n')
+                  ? cleanReleaseLog(selected.logs.map((log) => `${new Date(log.at).toLocaleTimeString()} ${log.message}`).join('\n'))
                   : '这条发布没有留下日志。'}
               </pre>
             </div>
@@ -289,6 +302,22 @@ export function EvidenceSection({
       )}
     </section>
     </div>
+  );
+}
+
+function RecordFilter({ label, all, value, onChange, options }: {
+  label: string; all: string; value: string; onChange: (value: string) => void; options: Array<{ id: string; name: string }>;
+}): JSX.Element {
+  return (
+    <select
+      aria-label={label}
+      value={value}
+      onChange={(event) => onChange(event.target.value)}
+      className="h-[1.875rem] max-w-[11rem] rounded-[0.4375rem] border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))] px-2 text-[0.7188rem]"
+    >
+      <option value="">{all}</option>
+      {options.map((option) => <option key={option.id} value={option.id}>{option.name}</option>)}
+    </select>
   );
 }
 

@@ -32,9 +32,9 @@ describe('稿子 §0 全局外壳', () => {
     expect(page).toContain('发布控制台');
   });
 
-  it('分区导航五格，且带计数角标', () => {
+  it('分区导航齐全，且带计数角标', () => {
     expect(page).toContain('<ReleaseCenterNavigation section={section} badgeFor={sectionBadge} onSelect={setSection}');
-    for (const label of ['全环境矩阵', '环境与配置', '自动发布规则', '健康监测', '证据归档']) {
+    for (const label of ['全环境矩阵', '发布记录', '定时与自动发布', '环境与配置', '健康监测', '审批与追溯']) {
       expect(navigation, `缺分区 ${label}`).toContain(`label: '${label}'`);
     }
     expect(page).toContain('sectionBadge');
@@ -43,7 +43,7 @@ describe('稿子 §0 全局外壳', () => {
 
   /** 稿子 Interactions：分区映射成 `?section=…`，一条链接就能把这一屏发给别人。 */
   it('分区可分享：?section= 双向绑定，非法值退回 fleet', () => {
-    expect(RELEASE_CENTER_SECTIONS).toEqual(['fleet', 'config', 'rules', 'health', 'evidence']);
+    expect(RELEASE_CENTER_SECTIONS).toEqual(['fleet', 'evidence', 'rules', 'config', 'health', 'trace']);
     for (const id of RELEASE_CENTER_SECTIONS) {
       expect(releaseCenterSection(new URLSearchParams(`section=${id}`))).toBe(id);
     }

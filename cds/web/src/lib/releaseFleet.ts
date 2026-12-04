@@ -57,6 +57,8 @@ export interface FleetEnv {
   liveSha: string;
   /** 落后主干几个提交。后端算不出时缺席（null），不是 0。 */
   behindMain: number | null;
+  /** 算不出落后数时后端给的原因。 */
+  behindReason: string;
   health: FleetHealth;
   /**
    * 近 24 小时可用率，**百分数 0..100**。没接探测时是 null。
@@ -181,6 +183,7 @@ export function toFleetEnv(row: CenterRow): FleetEnv {
     enabled: row.target.isEnabled !== false,
     liveSha: row.currentCommit || '',
     behindMain: typeof row.commitPosition?.behindCount === 'number' ? row.commitPosition.behindCount : null,
+    behindReason: row.commitPosition?.reason || '',
     health,
     // ×100：后端给的是比率，这一层统一成百分数（漏乘会把 100% 显示成 1.00%）
     availability24h: typeof probe?.availability24h === 'number' ? probe.availability24h * 100 : null,
