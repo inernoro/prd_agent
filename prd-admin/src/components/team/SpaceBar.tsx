@@ -123,7 +123,7 @@ export function SpaceBar({
       key={key}
       type="button"
       onClick={onClick}
-      className="h-8 px-3 rounded-[8px] text-[13px] flex items-center gap-1.5 shrink-0 whitespace-nowrap transition-colors"
+      className="h-8 px-3 rounded-md text-[13px] flex items-center gap-1.5 shrink-0 whitespace-nowrap transition-colors"
       style={on
         ? { background: 'var(--accent-primary-solid)', color: 'var(--accent-on-solid)' }
         : { background: 'var(--bg-input)', border: '1px solid var(--border-subtle)', color: 'var(--text-muted)' }}
@@ -144,7 +144,7 @@ export function SpaceBar({
           data-tour-id="webpages-space-add"
           title="新建 / 加入团队空间"
           onClick={() => { setAdding((o) => !o); setAddValue(''); }}
-          className="h-8 w-8 rounded-[8px] flex items-center justify-center shrink-0"
+          className="h-8 w-8 rounded-md flex items-center justify-center shrink-0"
           style={{ background: 'var(--bg-input)', border: '1px dashed var(--border-subtle)', color: 'var(--text-muted)' }}
         >
           {adding ? <X size={15} /> : <Plus size={15} />}
@@ -158,7 +158,7 @@ export function SpaceBar({
               onChange={(e) => setAddValue(e.target.value)}
               placeholder="输入团队空间名称"
               title="输入名称回车或点「创建」；粘贴 INV- 邀请码可直接加入"
-              className="h-8 px-3 rounded-[8px] text-[13px] outline-none shrink-0 w-[240px]"
+              className="h-8 px-3 rounded-md text-[13px] outline-none shrink-0 w-[240px]"
               style={{ background: 'var(--bg-input)', border: '1px solid rgba(212,175,55,0.5)', color: 'var(--text-primary)', opacity: addBusy ? 0.6 : 1 }}
               onKeyDown={(e) => {
                 if (e.key === 'Enter') void submitAdd();
@@ -169,7 +169,7 @@ export function SpaceBar({
               type="button"
               disabled={!addValue.trim() || addBusy}
               onClick={() => void submitAdd()}
-              className="h-8 px-3 rounded-[8px] text-[13px] shrink-0"
+              className="h-8 px-3 rounded-md text-[13px] shrink-0"
               style={addValue.trim() && !addBusy
                 ? { background: 'var(--accent-primary-solid)', color: 'var(--accent-on-solid)' }
                 : { background: 'var(--nested-block-bg)', color: 'var(--text-muted)', cursor: 'not-allowed' }}
@@ -303,13 +303,13 @@ export function TeamSwitcher({
         <>
           <div className="fixed inset-0 z-[60]" onClick={() => setOpen(false)} />
           <div
-            className="absolute left-0 top-[38px] z-[61] w-[240px] rounded-[12px] p-1.5"
-            style={{ background: 'var(--bg-elevated)', border: '1px solid var(--border-default)', boxShadow: '0 18px 40px rgba(0,0,0,0.5)' }}
+            className="absolute left-0 top-[38px] z-[61] w-[240px] rounded-3xl p-1.5"
+            style={{ background: 'var(--bg-elevated)', border: '1px solid var(--border-default)', boxShadow: '0 18px 40px var(--modal-overlay)' }}
           >
             <button
               type="button"
               onClick={() => { onChange({ kind: 'personal' }); setOpen(false); }}
-              className="flex h-8 w-full items-center gap-2 rounded-[8px] px-2 text-[12.5px]"
+              className="flex h-8 w-full items-center gap-2 rounded-md px-2 text-[12.5px]"
               style={current.kind === 'personal'
                 ? { background: 'var(--selection-bg)', color: 'var(--selection-text)' }
                 : { color: 'var(--text-primary)' }}
@@ -321,7 +321,7 @@ export function TeamSwitcher({
                 key={t.team.id}
                 type="button"
                 onClick={() => { onChange({ kind: 'team', teamId: t.team.id }); setOpen(false); }}
-                className="flex h-8 w-full items-center gap-2 rounded-[8px] px-2 text-[12.5px]"
+                className="flex h-8 w-full items-center gap-2 rounded-md px-2 text-[12.5px]"
                 style={current.kind === 'team' && current.teamId === t.team.id
                   ? { background: 'var(--selection-bg)', color: 'var(--selection-text)' }
                   : { color: 'var(--text-primary)' }}
@@ -337,7 +337,7 @@ export function TeamSwitcher({
                 <button
                   type="button"
                   onClick={() => { setManagerOpen(true); setOpen(false); }}
-                  className="flex h-8 w-full items-center gap-2 rounded-[8px] px-2 text-[12.5px]"
+                  className="flex h-8 w-full items-center gap-2 rounded-md px-2 text-[12.5px]"
                   style={{ color: 'var(--text-secondary)' }}
                 >
                   <UserPlus size={13} /> 成员与角色
@@ -392,7 +392,7 @@ export function TeamSpaceHeader({
         )}
       </button>
       {team.myRole === 'admin' && (
-        <button type="button" className="h-8 px-3 rounded-[8px] text-[12px] flex items-center gap-1.5 border border-token-subtle"
+        <button type="button" className="h-8 px-3 rounded-md text-[12px] flex items-center gap-1.5 border border-token-subtle"
           style={{ background: 'var(--bg-input)', color: 'var(--text-primary)' }}
           onClick={() => { setManagerInitialTab('invite'); setManagerOpen(true); }} title="搜索用户并直接添加为成员">
           <UserPlus size={13} />
@@ -403,7 +403,7 @@ export function TeamSpaceHeader({
         <span className="text-[11px] px-1.5 py-0.5 rounded bg-token-nested" style={{ color: 'var(--text-muted)' }}>你是查看者（只读）</span>
       )}
       {team.myRole === 'admin' && (
-        <button type="button" className="h-8 w-8 rounded-[8px] flex items-center justify-center ml-auto border border-token-subtle"
+        <button type="button" className="h-8 w-8 rounded-md flex items-center justify-center ml-auto border border-token-subtle"
           style={{ background: 'transparent', color: 'var(--text-muted)' }}
           title="成员与角色 / 重命名 / 删除空间" onClick={() => { setManagerInitialTab(null); setManagerOpen(true); }}>
           <Settings size={15} />

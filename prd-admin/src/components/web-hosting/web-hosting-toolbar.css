@@ -23,7 +23,7 @@
 
 .web-hosting-toolbar-shortcut {
   padding: 0 4px;
-  border-radius: var(--radius-2xs);
+  border-radius: var(--radius-tag);
   background: var(--bg-card-hover);
   color: var(--text-tertiary);
   font: 10px var(--font-code);
@@ -61,7 +61,7 @@
 .web-hosting-card-menu [role='menuitem'] {
   gap: 9px;
   padding-inline: 9px;
-  border-radius: var(--radius-field);
+  border-radius: var(--radius-control);
   font-size: 13px;
 }
 

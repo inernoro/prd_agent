@@ -88,7 +88,7 @@ export const AskMarkdown = memo(function AskMarkdown({ content, sourceTitle = 'æ
       <code
         style={{
           padding: '1px 5px',
-          borderRadius: 4,
+          borderRadius: 'var(--radius-tag)',
           background: 'var(--nested-block-bg)',
           fontSize: '0.92em',
           wordBreak: 'break-all',
@@ -102,7 +102,7 @@ export const AskMarkdown = memo(function AskMarkdown({ content, sourceTitle = 'æ
         style={{
           margin: 0,
           padding: 10,
-          borderRadius: 8,
+          borderRadius: 'var(--radius-item)',
           background: 'var(--nested-block-bg)',
           overflowX: 'auto',
           fontSize: 12,

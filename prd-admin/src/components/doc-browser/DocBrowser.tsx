@@ -119,7 +119,7 @@ function TagPickerChip({ tag, onRemove }: { tag: string; onRemove: () => void })
     <span ref={pickerRef} className="relative inline-flex items-center">
       <span
         onClick={(e) => { e.stopPropagation(); setPicking(v => !v); }}
-        className="inline-flex h-6 items-center gap-1 rounded-[6px] px-2 text-[11px] font-medium cursor-pointer"
+        className="inline-flex h-6 items-center gap-1 rounded px-2 text-[11px] font-medium cursor-pointer"
         style={{ background: c.bg, color: c.text, border: `1px solid ${c.border}` }}
         title="点击换颜色"
       >
@@ -334,9 +334,9 @@ export type DocBrowserEntry = {
  * 历史教训（2026-07-31 用户反馈「按钮忽大忽小，没有任何规矩」）：这一排原本混着
  * h-6 / h-7 / h-8 与 py-0.5 药丸，同一行里三四种高度，看上去毫无章法。
  */
-const TOOLBAR_BTN = 'h-7 px-2.5 rounded-[8px] text-[11px] font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors flex-shrink-0';
-const TOOLBAR_ICON_BTN = 'h-7 w-7 rounded-[8px] inline-flex items-center justify-center cursor-pointer transition-colors flex-shrink-0';
-const TOOLBAR_ICON_BTN_MOBILE = 'h-8 w-8 rounded-[9px] inline-flex items-center justify-center cursor-pointer transition-colors flex-shrink-0';
+const TOOLBAR_BTN = 'h-7 px-2.5 rounded-md text-[11px] font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors flex-shrink-0';
+const TOOLBAR_ICON_BTN = 'h-7 w-7 rounded-md inline-flex items-center justify-center cursor-pointer transition-colors flex-shrink-0';
+const TOOLBAR_ICON_BTN_MOBILE = 'h-8 w-8 rounded-md inline-flex items-center justify-center cursor-pointer transition-colors flex-shrink-0';
 
 /** 阅读区「更多」菜单项：图标 + 文字，比一排彩色图标钮更好认。 */
 function ReaderMoreItem({ icon, label, onClick }: { icon: ReactNode; label: string; onClick: () => void }) {
@@ -821,10 +821,10 @@ function EntryTagEditor({
   return (
     <div className="surface-backdrop fixed inset-0 z-[60] flex items-center justify-center"
       onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className="surface-popover w-[440px] max-w-[92vw] rounded-[16px] p-6">
+      <div className="surface-popover w-[440px] max-w-[92vw] rounded-xl p-6">
         <div className="flex items-center justify-between mb-5">
           <div className="flex items-center gap-2.5 min-w-0">
-            <div className="surface-action-accent flex h-8 w-8 items-center justify-center rounded-[10px]">
+            <div className="surface-action-accent flex h-8 w-8 items-center justify-center rounded-lg">
               <Tags size={14} />
             </div>
             <div className="min-w-0">
@@ -837,7 +837,7 @@ function EntryTagEditor({
             </div>
           </div>
           <button onClick={onClose}
-            className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-[8px] text-token-muted transition-colors duration-200 hover-bg-soft">
+            className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-token-muted transition-colors duration-200 hover-bg-soft">
             <X size={15} />
           </button>
         </div>
@@ -847,7 +847,7 @@ function EntryTagEditor({
             标签 <span className="text-[10px] text-token-muted">（回车或逗号分隔，最多 10 个；点击标签可换颜色）</span>
           </label>
           <div
-            className="prd-field flex min-h-9 flex-wrap items-center gap-1.5 rounded-[10px] px-2 py-1.5">
+            className="prd-field flex min-h-9 flex-wrap items-center gap-1.5 rounded-lg px-2 py-1.5">
             {tags.map(tag => (
               <TagPickerChip key={tag} tag={tag} onRemove={() => removeTag(tag)} />
             ))}
@@ -867,13 +867,13 @@ function EntryTagEditor({
         <div className="flex justify-end gap-2">
           <button
             onClick={onClose}
-            className="surface-action h-8 cursor-pointer rounded-[8px] px-3 text-[12px] font-semibold">
+            className="surface-action h-8 cursor-pointer rounded-md px-3 text-[12px] font-semibold">
             取消
           </button>
           <button
             onClick={handleSave}
             disabled={saving}
-            className="surface-action-accent h-8 cursor-pointer rounded-[8px] px-3 text-[12px] font-semibold disabled:opacity-60">
+            className="surface-action-accent h-8 cursor-pointer rounded-md px-3 text-[12px] font-semibold disabled:opacity-60">
             {saving ? '保存中…' : '保存'}
           </button>
         </div>
@@ -937,10 +937,10 @@ function EntryRenameDialog({
   return (
     <div className="surface-backdrop fixed inset-0 z-[60] flex items-center justify-center"
       onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className="surface-popover w-[440px] max-w-[92vw] rounded-[16px] p-6">
+      <div className="surface-popover w-[440px] max-w-[92vw] rounded-xl p-6">
         <div className="flex items-center justify-between mb-5">
           <div className="flex items-center gap-2.5 min-w-0">
-            <div className="surface-action-accent flex h-8 w-8 items-center justify-center rounded-[10px]">
+            <div className="surface-action-accent flex h-8 w-8 items-center justify-center rounded-lg">
               <Pencil size={14} />
             </div>
             <div className="min-w-0">
@@ -949,14 +949,14 @@ function EntryRenameDialog({
             </div>
           </div>
           <button onClick={onClose}
-            className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-[8px] text-token-muted transition-colors duration-200 hover-bg-soft">
+            className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-token-muted transition-colors duration-200 hover-bg-soft">
             <X size={15} />
           </button>
         </div>
 
         <div className="mb-4">
           <label className="mb-1.5 block text-[12px] text-token-muted">新标题</label>
-          <div className="prd-field flex items-center rounded-[10px] px-3 py-1.5">
+          <div className="prd-field flex items-center rounded-lg px-3 py-1.5">
             <input
               ref={inputRef}
               type="text"
@@ -973,13 +973,13 @@ function EntryRenameDialog({
 
         <div className="flex items-center justify-end gap-2">
           <button onClick={onClose}
-            className="h-8 px-4 rounded-[8px] text-[12px] text-token-secondary transition-colors duration-200 hover-bg-soft">
+            className="h-8 px-4 rounded-md text-[12px] text-token-secondary transition-colors duration-200 hover-bg-soft">
             取消
           </button>
           <button
             onClick={handleSave}
             disabled={saving || !title.trim()}
-            className="h-8 px-4 rounded-[8px] text-[12px] font-medium surface-action-primary inline-flex items-center gap-1.5 disabled:opacity-50">
+            className="h-8 px-4 rounded-md text-[12px] font-medium surface-action-primary inline-flex items-center gap-1.5 disabled:opacity-50">
             {saving ? <MapSpinner size={12} /> : <Save size={12} />}
             保存
           </button>
@@ -1196,7 +1196,7 @@ function TreeNode({
             <input
               autoFocus
               defaultValue={entry.title}
-              className="min-w-0 flex-1 rounded-[6px] px-1.5 py-0.5 text-[13px] outline-none"
+              className="min-w-0 flex-1 rounded px-1.5 py-0.5 text-[13px] outline-none"
               style={{ background: 'var(--bg-input)', border: '1px solid var(--border-focus)', color: 'var(--text-primary)' }}
               onClick={(e) => e.stopPropagation()}
               onDoubleClick={(e) => e.stopPropagation()}
@@ -2811,7 +2811,7 @@ export function DocBrowser({
     ? (mobileDetailChromeless ? 'flex flex-1 overflow-hidden' : 'flex flex-1 overflow-hidden p-3 rounded-2xl surface-raised')
     : unified
       ? 'flex flex-1 gap-0 overflow-hidden'
-      : (mobileDetailChromeless ? 'surface-inset flex flex-1 gap-0 overflow-hidden' : 'surface-inset flex flex-1 gap-0 overflow-hidden rounded-[12px]');
+      : (mobileDetailChromeless ? 'surface-inset flex flex-1 gap-0 overflow-hidden' : 'surface-inset flex flex-1 gap-0 overflow-hidden rounded-lg');
   // cards 模式下左右各自包圆角卡片；inset 模式下走原生分隔线
   const sidebarClass = isCards
     ? 'surface-reading relative flex flex-shrink-0 flex-col rounded-xl overflow-hidden'
@@ -2908,7 +2908,7 @@ export function DocBrowser({
         </button>
         <AnchoredMenu open={readerMoreOpen} onClose={() => setReaderMoreOpen(false)}
           anchorRef={readerMoreRef} minWidth={190}
-          className="surface-popover rounded-[10px] p-1.5"
+          className="surface-popover rounded-lg p-1.5"
           style={{ maxHeight: 'min(70vh, 480px)', overflowY: 'auto', overscrollBehavior: 'contain' }}>
           {infoAny && (
             <div className="menu-note max-w-[260px] whitespace-normal">
@@ -3016,7 +3016,7 @@ export function DocBrowser({
       {sidebarAsMobileDrawer && (
         <div
           className="fixed inset-0 z-[130]"
-          style={{ background: 'rgba(0,0,0,0.48)', backdropFilter: 'blur(8px)', WebkitBackdropFilter: 'blur(8px)' }}
+          style={{ background: 'var(--modal-overlay)', backdropFilter: 'blur(8px)', WebkitBackdropFilter: 'blur(8px)' }}
           onClick={() => setMobileDirectoryOpen(false)}
           aria-hidden
         />
@@ -3048,7 +3048,7 @@ export function DocBrowser({
             <button
               type="button"
               onClick={() => setMobileDirectoryOpen(false)}
-              className="surface-action flex h-8 w-8 cursor-pointer items-center justify-center rounded-[9px]"
+              className="surface-action flex h-8 w-8 cursor-pointer items-center justify-center rounded-md"
               aria-label="关闭目录"
               title="关闭目录"
             >
@@ -3117,7 +3117,7 @@ export function DocBrowser({
 
           <AnchoredMenu open={showFilterPanel} onClose={() => setShowFilterPanel(false)}
             anchorRef={filterAnchorRef} minWidth={256}
-            className="surface-popover max-h-[70vh] w-[256px] max-w-[92vw] overflow-y-auto rounded-[12px] p-3">
+            className="surface-popover max-h-[70vh] w-[256px] max-w-[92vw] overflow-y-auto rounded-lg p-3">
             {sidebarFilters && (
               <div className="mb-3">
                 <div className="mb-1.5 text-[12px] font-medium text-token-muted">排序</div>
@@ -3181,11 +3181,11 @@ export function DocBrowser({
                 onKeyDown={e => e.key === 'Enter' && handleCreateFolder()}
                 placeholder="文件夹名称..."
                 autoFocus
-                className="flex-1 h-7 px-2.5 rounded-[8px] text-[11px] outline-none"
+                className="flex-1 h-7 px-2.5 rounded-md text-[11px] outline-none"
                 style={{ background: 'var(--bg-secondary)', border: '1px solid transparent', color: 'var(--text-primary)' }}
               />
               <button onClick={handleCreateFolder}
-                className="h-7 px-2.5 rounded-[8px] text-[10px] font-semibold cursor-pointer"
+                className="h-7 px-2.5 rounded-md text-[10px] font-semibold cursor-pointer"
                 style={{ background: 'var(--semantic-warning-soft)', color: 'var(--semantic-warning-text)', border: '1px solid var(--semantic-warning-border)' }}>
                 创建
               </button>
@@ -3213,7 +3213,7 @@ export function DocBrowser({
               ) : (
                 <>
                   {/* 空状态引导 — 符合 guided-exploration.md 原则 */}
-                  <div className="h-12 w-12 rounded-[14px] flex items-center justify-center relative"
+                  <div className="h-12 w-12 rounded-xl flex items-center justify-center relative"
                     style={{
                       background: 'linear-gradient(135deg, rgba(168,85,247,0.12), rgba(59,130,246,0.10))',
                       border: '1px solid rgba(168,85,247,0.18)',
@@ -3232,7 +3232,7 @@ export function DocBrowser({
                     <div className="flex items-center gap-1.5 mt-1">
                       {onUploadFile && (
                         <button onClick={onUploadFile}
-                          className="text-[10.5px] px-2.5 py-1 rounded-[8px] cursor-pointer transition-all"
+                          className="text-[10.5px] px-2.5 py-1 rounded-md cursor-pointer transition-all"
                           style={{
                             background: 'rgba(168,85,247,0.14)',
                             border: '1px solid rgba(168,85,247,0.25)',
@@ -3243,7 +3243,7 @@ export function DocBrowser({
                       )}
                       {onCreateDocument && (
                         <button onClick={onCreateDocument}
-                          className="text-[10.5px] px-2.5 py-1 rounded-[8px] cursor-pointer text-token-muted hover-text-primary"
+                          className="text-[10.5px] px-2.5 py-1 rounded-md cursor-pointer text-token-muted hover-text-primary"
                           style={{ background: 'var(--bg-card)', border: '1px solid var(--border-subtle)' }}>
                           新建文档
                         </button>
@@ -3708,7 +3708,7 @@ export function DocBrowser({
                 const src = isGithub ? '每日从 GitHub 仓库自动同步' : '定期从订阅源自动拉取更新';
                 return (
                   <div
-                    className="shrink-0 flex items-start gap-2 mx-6 mt-3 px-3 py-2 rounded-[8px] text-[11.5px] leading-relaxed"
+                    className="shrink-0 flex items-start gap-2 mx-6 mt-3 px-3 py-2 rounded-md text-[11.5px] leading-relaxed"
                     style={{ background: 'var(--semantic-warning-soft)', border: '1px solid var(--semantic-warning-border)', color: 'var(--semantic-warning-text)' }}>
                     <AlertTriangle size={14} className="shrink-0 mt-0.5" />
                     <span>
@@ -4114,12 +4114,12 @@ export function DocBrowser({
                       <>
                         <div
                           className="fixed inset-0 z-[150]"
-                          style={{ background: 'rgba(0,0,0,0.46)', backdropFilter: 'blur(8px)', WebkitBackdropFilter: 'blur(8px)' }}
+                          style={{ background: 'var(--modal-overlay)', backdropFilter: 'blur(8px)', WebkitBackdropFilter: 'blur(8px)' }}
                           onClick={() => { setCommentPanelOpen(false); setActiveCommentKey(null); }}
                           aria-hidden
                         />
                         <div
-                          className="fixed inset-x-0 bottom-0 z-[151] overflow-hidden rounded-t-[22px]"
+                          className="fixed inset-x-0 bottom-0 z-[151] overflow-hidden rounded-t-3xl"
                           style={{
                             height: 'min(76dvh, 620px)',
                             border: '1px solid var(--border-subtle)',
@@ -4448,7 +4448,7 @@ function SelectionActionPopover({
           {i > 0 && <span className="w-px h-4 mx-0.5" style={{ background: 'var(--border-subtle)' }} />}
           <button
             onClick={a.onClick}
-            className="h-6.5 px-2 rounded-[8px] flex items-center gap-1.5 cursor-pointer hover-bg-soft transition-colors"
+            className="h-6.5 px-2 rounded-md flex items-center gap-1.5 cursor-pointer hover-bg-soft transition-colors"
             style={{ color: SELECTION_OVERLAY_LABEL }}
           >
             {a.icon}

@@ -53,11 +53,11 @@ export function EmergenceInspireDialog({ parentTitle, onClose, onSubmit }: Props
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="surface-popover flex max-h-[80vh] w-[min(520px,calc(100vw-32px))] flex-col rounded-[16px]"
+        className="surface-popover flex max-h-[80vh] w-[min(520px,calc(100vw-32px))] flex-col rounded-xl"
       >
         {/* 头部 */}
         <div className="surface-panel-header flex shrink-0 items-center gap-3 px-5 pb-3 pt-4">
-          <div className="surface-state-warning flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-[10px]">
+          <div className="surface-state-warning flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-lg">
             <Lightbulb size={15} />
           </div>
           <div className="flex-1 min-w-0">
@@ -70,7 +70,7 @@ export function EmergenceInspireDialog({ parentTitle, onClose, onSubmit }: Props
           </div>
           <button
             onClick={onClose}
-            className="hover-bg-soft flex h-7 w-7 cursor-pointer items-center justify-center rounded-[8px] text-token-muted transition-colors duration-200 hover:text-token-primary"
+            className="hover-bg-soft flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-token-muted transition-colors duration-200 hover:text-token-primary"
           >
             <X size={14} />
           </button>
@@ -87,7 +87,7 @@ export function EmergenceInspireDialog({ parentTitle, onClose, onSubmit }: Props
             onChange={(e) => setPrompt(e.target.value)}
             placeholder="例:从移动端用户体验角度发散,关注加载性能和离线可用..."
             rows={4}
-            className="prd-field w-full resize-none rounded-[10px] p-3 text-[12px] leading-[1.6] outline-none"
+            className="prd-field w-full resize-none rounded-lg p-3 text-[12px] leading-[1.6] outline-none"
           />
 
           <div>
@@ -97,7 +97,7 @@ export function EmergenceInspireDialog({ parentTitle, onClose, onSubmit }: Props
                 <button
                   key={preset}
                   onClick={() => setPrompt(prev => prev ? `${prev}\n${preset}` : preset)}
-                  className="surface-row cursor-pointer rounded-[8px] px-2.5 py-1 text-[11px] transition-colors duration-150"
+                  className="surface-row cursor-pointer rounded-md px-2.5 py-1 text-[11px] transition-colors duration-150"
                 >
                   {preset}
                 </button>

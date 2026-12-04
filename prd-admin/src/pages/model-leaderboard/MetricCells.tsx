@@ -161,7 +161,7 @@ export function HeatCell({
 
   return (
     <div
-      className="text-right rounded-[7px]"
+      className="text-right rounded-md"
       style={{
         padding: '6px 10px',
         marginLeft: 6,

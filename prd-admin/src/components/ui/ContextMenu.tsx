@@ -139,7 +139,7 @@ function ContextMenuPortal({ items, x, y, onClose, anchorRef, label = '操作菜
         const next = event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1 : (index + (event.key === 'ArrowDown' ? 1 : -1) + buttons.length) % buttons.length;
         buttons[next]?.focus();
       }}
-      className={['surface-popover fixed z-[10000] rounded-[12px] p-1', className].filter(Boolean).join(' ')}
+      className={['surface-popover fixed z-[10000] rounded-lg p-1', className].filter(Boolean).join(' ')}
       style={{
         left: pos.x,
         top: pos.y,

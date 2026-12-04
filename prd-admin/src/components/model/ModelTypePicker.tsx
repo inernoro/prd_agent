@@ -69,14 +69,14 @@ export function ModelTypePicker({ value, onChange, disabled, compact }: ModelTyp
         type="button"
         disabled={disabled}
         onClick={() => !disabled && setOpen((v) => !v)}
-        className="model-type-trigger w-full flex items-center gap-3 px-3 py-2.5 rounded-[12px] text-left transition-all disabled:cursor-not-allowed disabled:opacity-60"
+        className="model-type-trigger w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-left transition-all disabled:cursor-not-allowed disabled:opacity-60"
         data-open={open}
         data-active={!!selected}
       >
         {selected ? (
           <>
             <span
-              className="model-type-icon shrink-0 w-8 h-8 rounded-[10px] flex items-center justify-center"
+              className="model-type-icon shrink-0 w-8 h-8 rounded-lg flex items-center justify-center"
             >
               <selected.icon size={16} />
             </span>
@@ -104,7 +104,7 @@ export function ModelTypePicker({ value, onChange, disabled, compact }: ModelTyp
       {open && (
         <div
           ref={popoverRef}
-          className="surface-popover absolute z-50 mt-1 w-full rounded-[12px] overflow-y-auto overflow-hidden shadow-lg max-h-[360px]"
+          className="surface-popover absolute z-50 mt-1 w-full rounded-lg overflow-y-auto overflow-hidden shadow-lg max-h-[360px]"
         >
           <div className="p-2 space-y-3">
             {(['core', 'extended', 'media'] as const).map((cat) => {
@@ -128,11 +128,11 @@ export function ModelTypePicker({ value, onChange, disabled, compact }: ModelTyp
                             onChange(def.value);
                             setOpen(false);
                           }}
-                          className="model-type-option flex items-center gap-2.5 px-2.5 py-2 rounded-[10px] text-left transition-all group"
+                          className="model-type-option flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-left transition-all group"
                           data-active={isSelected}
                         >
                           <span
-                            className="model-type-icon shrink-0 w-7 h-7 rounded-[8px] flex items-center justify-center"
+                            className="model-type-icon shrink-0 w-7 h-7 rounded-md flex items-center justify-center"
                           >
                             <def.icon size={14} />
                           </span>
@@ -178,7 +178,7 @@ function InlineGrid({
   disabled?: boolean;
 }) {
   return (
-    <div className="surface-inset rounded-[12px] overflow-hidden">
+    <div className="surface-inset rounded-lg overflow-hidden">
       <div className="p-2 space-y-3">
         {(['core', 'extended', 'media'] as const).map((cat) => {
           const items = grouped[cat];
@@ -199,11 +199,11 @@ function InlineGrid({
                       type="button"
                       disabled={disabled}
                       onClick={() => onChange(def.value)}
-                      className="model-type-option flex items-center gap-2.5 px-2.5 py-2 rounded-[10px] text-left transition-all group disabled:cursor-not-allowed disabled:opacity-50"
+                      className="model-type-option flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-left transition-all group disabled:cursor-not-allowed disabled:opacity-50"
                       data-active={isSelected}
                     >
                       <span
-                        className="model-type-icon shrink-0 w-7 h-7 rounded-[8px] flex items-center justify-center"
+                        className="model-type-icon shrink-0 w-7 h-7 rounded-md flex items-center justify-center"
                       >
                         <def.icon size={14} />
                       </span>
@@ -284,7 +284,7 @@ function FilterTag({
     <button
       type="button"
       onClick={onClick}
-      className="model-type-option flex items-center gap-1 px-2 py-1 rounded-[8px] text-[11px] font-medium text-token-muted transition-all whitespace-nowrap"
+      className="model-type-option flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-medium text-token-muted transition-all whitespace-nowrap"
       data-active={isActive}
     >
       {Icon && <Icon size={12} />}

@@ -30,7 +30,7 @@ const STATUS_STYLE: Record<AuthorizationHealthStatus, { icon: typeof ShieldCheck
 
 function Metric({ label, value, hint }: { label: string; value: string | number; hint: string }) {
   return (
-    <div className="rounded-[14px] p-4" style={{ background: 'var(--nested-block-bg)' }}>
+    <div className="rounded-xl p-4" style={{ background: 'var(--nested-block-bg)' }}>
       <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>{label}</div>
       <div className="mt-1 text-2xl font-semibold tabular-nums" style={{ color: 'var(--text-primary)' }}>{value}</div>
       <div className="mt-1 text-[11px] leading-relaxed" style={{ color: 'var(--text-muted)' }}>{hint}</div>
@@ -46,7 +46,7 @@ function HealthCard({ item }: { item: AuthorizationHealthItem }) {
   const canOpenAction = !item.actionPermission
     || hasEffectivePermission(permissions, item.actionPermission, isRoot);
   return (
-    <article className="rounded-[14px] p-4 flex flex-col gap-3" style={{ background: 'var(--nested-block-bg)' }}>
+    <article className="rounded-xl p-4 flex flex-col gap-3" style={{ background: 'var(--nested-block-bg)' }}>
       <div className="flex items-start gap-3">
         <Icon size={18} className="mt-0.5 shrink-0" style={{ color: style.color }} />
         <div className="min-w-0 flex-1">

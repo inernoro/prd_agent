@@ -305,11 +305,11 @@ export function TeamManagerPanel({ onClose, initialTab, initialTeamId }: {
   const modal = (
     <div
       className="fixed inset-0 z-[10000] flex items-center justify-center p-4"
-      style={{ background: 'rgba(0,0,0,0.55)' }}
+      style={{ background: 'var(--modal-overlay)' }}
       onClick={onClose}
     >
       <div
-        className="rounded-[14px] flex flex-col w-full border border-token-subtle"
+        className="rounded-3xl flex flex-col w-full border border-token-subtle"
         style={{ height: '80vh', maxHeight: '80vh', maxWidth: '880px', background: 'var(--bg-elevated)', boxShadow: '0 24px 80px rgba(0,0,0,0.6)' }}
         onClick={(e) => e.stopPropagation()}
       >
@@ -369,15 +369,15 @@ export function TeamManagerPanel({ onClose, initialTab, initialTeamId }: {
                     value={newTeamName}
                     onChange={(e) => setNewTeamName(e.target.value)}
                     placeholder="团队空间名称"
-                    className="w-full h-8 px-2 rounded-[8px] text-[13px] outline-none border border-token-subtle"
+                    className="w-full h-8 px-2 rounded-md text-[13px] outline-none border border-token-subtle"
                     style={{ background: 'var(--bg-input)', color: 'var(--text-primary)' }}
                     onKeyDown={(e) => e.key === 'Enter' && handleCreate()}
                   />
                   <div className="flex gap-1.5">
-                    <button type="button" className="flex-1 h-8 rounded-[8px] text-[12px]" style={{ background: 'var(--accent-gold, #d4af37)', color: 'var(--accent-on-gold)' }} onClick={handleCreate}>
+                    <button type="button" className="flex-1 h-8 rounded-md text-[12px]" style={{ background: 'var(--accent-gold, #d4af37)', color: 'var(--accent-on-gold)' }} onClick={handleCreate}>
                       创建
                     </button>
-                    <button type="button" className="px-2 h-8 rounded-[8px] text-[12px] text-token-muted" onClick={() => setCreating(false)}>
+                    <button type="button" className="px-2 h-8 rounded-md text-[12px] text-token-muted" onClick={() => setCreating(false)}>
                       取消
                     </button>
                   </div>
@@ -385,7 +385,7 @@ export function TeamManagerPanel({ onClose, initialTab, initialTeamId }: {
               ) : (
                 <button
                   type="button"
-                  className="w-full h-8 rounded-[8px] text-[12px] flex items-center justify-center gap-1.5 border border-token-subtle"
+                  className="w-full h-8 rounded-md text-[12px] flex items-center justify-center gap-1.5 border border-token-subtle"
                   style={{ background: 'var(--bg-input)', color: 'var(--text-primary)' }}
                   onClick={() => setCreating(true)}
                 >
@@ -411,7 +411,7 @@ export function TeamManagerPanel({ onClose, initialTab, initialTeamId }: {
                     <button
                       key={tk}
                       type="button"
-                      className="px-3 h-8 rounded-[8px] text-[13px]"
+                      className="px-3 h-8 rounded-md text-[13px]"
                       style={tab === tk ? { background: 'var(--nested-block-bg)', color: 'var(--text-primary)' } : { color: 'var(--text-muted)' }}
                       onClick={() => setTab(tk)}
                     >
@@ -420,12 +420,12 @@ export function TeamManagerPanel({ onClose, initialTab, initialTeamId }: {
                   ))}
                   <div className="ml-auto flex items-center gap-1">
                     {canLeave && (
-                      <button type="button" className="px-2.5 h-8 rounded-[8px] text-[12px] flex items-center gap-1 text-token-muted" onClick={handleLeave}>
+                      <button type="button" className="px-2.5 h-8 rounded-md text-[12px] flex items-center gap-1 text-token-muted" onClick={handleLeave}>
                         <LogOut size={12} /> 退出
                       </button>
                     )}
                     {isAdmin && (
-                      <button type="button" className="px-2.5 h-8 rounded-[8px] text-[12px] flex items-center gap-1" style={{ color: 'var(--danger, #ef4444)' }} onClick={handleDeleteTeam}>
+                      <button type="button" className="px-2.5 h-8 rounded-md text-[12px] flex items-center gap-1" style={{ color: 'var(--danger, #ef4444)' }} onClick={handleDeleteTeam}>
                         <Trash2 size={12} /> 解散团队
                       </button>
                     )}
@@ -529,7 +529,7 @@ export function TeamManagerPanel({ onClose, initialTab, initialTeamId }: {
                               value={webHostingRoles[m.userId] ?? 'editor'}
                               onChange={(e) => handleWebHostingRoleChange(m.userId, e.target.value as WebHostingRole)}
                               title="网页托管权限"
-                              className="h-7 px-2 rounded-[6px] text-[12px] outline-none border border-token-subtle"
+                              className="h-7 px-2 rounded text-[12px] outline-none border border-token-subtle"
                               style={{ background: 'var(--bg-input)', color: 'var(--text-primary)' }}
                             >
                               {WEB_HOSTING_ROLE_OPTIONS.map((r) => (
@@ -552,7 +552,7 @@ export function TeamManagerPanel({ onClose, initialTab, initialTeamId }: {
                               value={m.role}
                               onChange={(e) => handleRoleChange(m.userId, e.target.value as TeamRole)}
                               title="管理权限"
-                              className="h-7 px-2 rounded-[6px] text-[12px] outline-none border border-token-subtle"
+                              className="h-7 px-2 rounded text-[12px] outline-none border border-token-subtle"
                               style={{ background: 'var(--bg-input)', color: 'var(--text-primary)' }}
                             >
                               <option value="member">成员</option>
@@ -588,14 +588,14 @@ export function TeamManagerPanel({ onClose, initialTab, initialTeamId }: {
                               value={inviteQuery}
                               onChange={(e) => setInviteQuery(e.target.value)}
                               placeholder="搜索用户昵称 / 用户名"
-                              className="w-full h-9 pl-8 pr-3 rounded-[8px] text-[13px] outline-none border border-token-subtle"
+                              className="w-full h-9 pl-8 pr-3 rounded-md text-[13px] outline-none border border-token-subtle"
                               style={{ background: 'var(--bg-input)', color: 'var(--text-primary)' }}
                             />
                           </div>
 
                           {/* 搜索结果（多选） */}
                           {inviteResults.length > 0 && (
-                            <div className="rounded-[8px] py-1 border border-token-subtle" style={{ background: 'var(--bg-base)' }}>
+                            <div className="rounded-md py-1 border border-token-subtle" style={{ background: 'var(--bg-base)' }}>
                               {inviteResults.map((u) => {
                                 const selected = pendingIds.has(u.userId);
                                 return (
@@ -609,7 +609,7 @@ export function TeamManagerPanel({ onClose, initialTab, initialTeamId }: {
                                     <span className="text-[13px] flex-1 truncate text-token-primary">{u.displayName}</span>
                                     <span className="text-[11px] text-token-muted">@{u.username}</span>
                                     <div
-                                      className="w-5 h-5 rounded-[4px] flex items-center justify-center shrink-0"
+                                      className="w-5 h-5 rounded flex items-center justify-center shrink-0"
                                       style={selected
                                         ? { background: 'var(--accent-gold, #d4af37)' }
                                         : { border: '1px solid var(--border-subtle)', background: 'transparent' }}
@@ -648,7 +648,7 @@ export function TeamManagerPanel({ onClose, initialTab, initialTeamId }: {
                           <button
                             type="button"
                             disabled={pendingIds.size === 0 || inviting}
-                            className="flex items-center gap-1.5 h-9 px-4 rounded-[8px] text-[13px]"
+                            className="flex items-center gap-1.5 h-9 px-4 rounded-md text-[13px]"
                             style={pendingIds.size > 0
                               ? { background: 'var(--accent-gold, #d4af37)', color: 'var(--accent-on-gold)', cursor: 'pointer' }
                               : { background: 'var(--nested-block-bg)', color: 'var(--text-muted)', cursor: 'not-allowed' }}

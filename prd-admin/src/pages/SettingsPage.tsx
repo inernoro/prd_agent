@@ -88,7 +88,7 @@ function NavOrderSettings() {
       style={{
         gap: 2,
         padding: 2,
-        borderRadius: 8,
+        borderRadius: 'var(--radius-item)',
         background: 'var(--nested-block-bg)',
         border: '1px solid transparent',
       }}
@@ -100,7 +100,7 @@ function NavOrderSettings() {
           onClick={() => setActiveScope(key)}
           style={{
             padding: '2px 10px',
-            borderRadius: 6,
+            borderRadius: 'var(--radius-tag)',
             fontSize: 11,
             fontWeight: 500,
             border: 'none',

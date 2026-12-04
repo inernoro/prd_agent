@@ -125,7 +125,6 @@ function LauncherCard({
   onTogglePin: (e: React.MouseEvent) => void;
   badge?: string;
 }) {
-  const accent = item.accentColor ?? '#818CF8';
   return (
     <button
       type="button"
@@ -137,29 +136,25 @@ function LauncherCard({
       title={item.description}
     >
       <div
-        className="surface-option relative w-full rounded-[12px] p-2.5 flex flex-col items-start gap-1.5 cursor-pointer"
+        className="surface-option relative w-full rounded-lg p-2.5 flex flex-col items-start gap-1.5 cursor-pointer"
         data-active={isActive}
         style={{
           minHeight: 96,
-          border: '1px solid var(--border-faint)',
-          boxShadow: 'var(--shadow-card-sm)',
-          '--item-accent': accent,
-        } as React.CSSProperties}
+        }}
       >
         {/* 顶部：图标 + 徽标 */}
         <div className="flex items-center justify-between w-full">
           <div
-            className="agent-switcher-card-icon shrink-0 w-8 h-8 rounded-[8px] flex items-center justify-center"
+            className="agent-switcher-card-icon shrink-0 w-8 h-8 rounded-md flex items-center justify-center"
           >
             {getIcon(item.icon, 15)}
           </div>
           <div className="flex items-center gap-1">
             {item.wip && (
               <span
-                className="shrink-0 text-[9px] font-bold px-1 py-0.5 rounded leading-none"
-                style={{ background: 'var(--status-going-soft)', color: 'var(--semantic-warning-text)' }}
+                className="shrink-0 text-[10.5px] leading-none text-token-muted"
               >
-                WIP
+                开发中
               </span>
             )}
             {badge && (
@@ -195,12 +190,11 @@ function LauncherCard({
           tabIndex={0}
           onClick={onTogglePin}
           onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onTogglePin(e as unknown as React.MouseEvent); } }}
-          className="absolute top-1.5 right-1.5 w-5 h-5 rounded-[5px] flex items-center justify-center transition-opacity cursor-pointer"
+          className="absolute top-1.5 right-1.5 w-5 h-5 rounded flex items-center justify-center transition-opacity cursor-pointer"
           style={{
             opacity: isPinned ? 1 : isActive ? 0.85 : 0,
             background: isPinned ? 'var(--selection-icon-bg)' : 'var(--nested-block-bg)',
             color: isPinned ? 'var(--selection-text)' : 'var(--text-muted)',
-            border: `1px solid ${isPinned ? 'var(--selection-border)' : 'var(--nested-block-border)'}`,
           }}
           title={isPinned ? '取消置顶' : '置顶到前台'}
           aria-label={isPinned ? '取消置顶' : '置顶'}
@@ -481,7 +475,7 @@ export function AgentSwitcher() {
       >
         <Surface
           variant="raised"
-          className="h-full flex flex-col rounded-[20px] overflow-hidden"
+          className="h-full flex flex-col rounded-2xl overflow-hidden"
         >
           {/* 搜索栏 */}
           <div

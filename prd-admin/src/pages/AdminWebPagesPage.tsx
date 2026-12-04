@@ -244,11 +244,11 @@ function ViewersModal({ site, onClose }: { site: AdminSite; onClose: () => void 
   const modal = (
     <div
       className="fixed inset-0 z-[10000] flex items-center justify-center p-4"
-      style={{ background: 'rgba(0,0,0,0.55)' }}
+      style={{ background: 'var(--modal-overlay)' }}
       onClick={onClose}
     >
       <div
-        className="w-full max-w-2xl flex flex-col rounded-xl shadow-2xl"
+        className="w-full max-w-2xl flex flex-col rounded-3xl shadow-2xl"
         style={{
           maxHeight: '82vh',
           background: 'var(--bg-elevated)',

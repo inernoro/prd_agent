@@ -33,7 +33,7 @@
   padding: 8px;
   margin-bottom: 10px;
   border: 0;
-  border-radius: 9px;
+  border-radius: var(--radius-item);
   cursor: pointer;
   font: inherit;
   font-size: 12.5px;
@@ -57,7 +57,7 @@
   align-items: center;
   gap: 6px;
   padding: 8px 9px;
-  border-radius: 9px;
+  border-radius: var(--radius-item);
   margin-bottom: 3px;
   cursor: pointer;
 }
@@ -87,7 +87,7 @@
   color: var(--text-muted);
   cursor: pointer;
   padding: 3px;
-  border-radius: 6px;
+  border-radius: var(--radius-tag);
   display: grid;
   place-items: center;
 }
@@ -100,7 +100,7 @@
   font: inherit;
   font-size: 12.4px;
   padding: 4px 7px;
-  border-radius: 7px;
+  border-radius: var(--radius-item);
   border: 1px solid var(--border-subtle);
   background: var(--bg-input);
   color: var(--text-primary);
@@ -152,7 +152,7 @@
   gap: 8px;
   margin: 0;
   padding: 8px 11px;
-  border-radius: 9px;
+  border-radius: var(--radius-item);
   font-size: 12.4px;
   background: var(--bg-input);
   color: var(--text-secondary);
@@ -190,7 +190,7 @@
 .chat-starters { display: flex; flex-direction: column; gap: 7px; }
 .chat-starters button {
   padding: 9px 12px;
-  border-radius: 10px;
+  border-radius: var(--radius-control);
   border: 0;
   background: var(--nested-block-bg);
   color: var(--text-secondary);
@@ -210,7 +210,7 @@
 .chat-avatar {
   flex: 0 0 27px;
   height: 27px;
-  border-radius: 8px;
+  border-radius: var(--radius-item);
   display: grid;
   place-items: center;
   font-size: 10.5px;
@@ -225,7 +225,7 @@
 
 .chat-bubble {
   border: 0;
-  border-radius: 14px;
+  border-radius: var(--radius-card);
   padding: 10px 14px;
   font-size: 13.6px;
   line-height: 1.75;
@@ -257,7 +257,7 @@
   align-items: center;
   gap: 5px;
   padding: 4px 9px;
-  border-radius: 7px;
+  border-radius: var(--radius-item);
   border: 1px solid var(--border-subtle);
   background: transparent;
   color: var(--text-secondary);
@@ -284,7 +284,7 @@
   align-items: center;
   gap: 9px;
   padding: 9px 13px;
-  border-radius: 12px;
+  border-radius: var(--radius-control);
   font-size: 12.9px;
   color: var(--text-muted);
   background: var(--bg-input);
@@ -317,13 +317,13 @@
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 12.2px;
   padding: 1px 5px;
-  border-radius: 4px;
+  border-radius: var(--radius-tag);
   background: var(--bg-card-hover);
 }
 .chat-markdown pre {
   overflow-x: auto;
   padding: 11px 13px;
-  border-radius: 9px;
+  border-radius: var(--radius-item);
   background: var(--bg-card-hover);
   margin: 0 0 10px;
 }
@@ -349,7 +349,7 @@
   resize: none;
   max-height: 160px;
   padding: 10px 13px;
-  border-radius: 12px;
+  border-radius: var(--radius-control);
   border: 1px solid transparent;
   background: var(--nested-block-bg);
   color: var(--text-primary);
@@ -367,7 +367,7 @@
   width: 36px;
   height: 36px;
   border: 0;
-  border-radius: 10px;
+  border-radius: var(--radius-control);
   background: var(--accent-primary);
   color: #fff;
   display: grid;
@@ -380,7 +380,7 @@
 /* ── 工具卡：等待期有阶段推进，完成后产物就地可见 ────────── */
 .chat-tool {
   border: 1px solid var(--border-subtle);
-  border-radius: 12px;
+  border-radius: var(--radius-control);
   overflow: hidden;
   background: var(--bg-input);
   margin-bottom: 8px;
@@ -412,7 +412,7 @@
 .chat-tool-steps s {
   text-decoration: none;
   padding: 2px 7px;
-  border-radius: 6px;
+  border-radius: var(--radius-tag);
   background: var(--bg-card);
   border: 1px solid var(--border-faint);
 }
@@ -471,7 +471,7 @@
   flex-wrap: wrap;
   margin: 0 12px 11px;
   padding: 9px 11px;
-  border-radius: 9px;
+  border-radius: var(--radius-item);
   font-size: 12.4px;
   background: rgba(95, 191, 127, 0.14);
   color: var(--text-secondary);

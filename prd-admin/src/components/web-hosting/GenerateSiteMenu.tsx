@@ -17,7 +17,7 @@ export default function GenerateSiteMenu({ onGenerate, onOpenSettings }: {
         data-tour-id="webpages-generate-primary"
         onClick={onGenerate}
         title="用资料生成网页或视频"
-        className="inline-flex h-[34px] cursor-pointer items-center gap-1.5 rounded-[9px] px-3.5 text-[13px] font-semibold transition-shadow focus-visible:outline-none focus-visible:ring-2"
+        className="inline-flex h-[34px] cursor-pointer items-center gap-1.5 rounded-md px-3.5 text-[13px] font-semibold transition-shadow focus-visible:outline-none focus-visible:ring-2"
         style={{ background: 'var(--accent-primary)', color: 'var(--accent-on-primary)' }}
       >
         <Sparkles size={15} />

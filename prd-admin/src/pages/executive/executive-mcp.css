@@ -25,7 +25,7 @@
   min-width: 0;
   padding: 11px;
   border: 1px solid var(--border-secondary);
-  border-radius: 8px;
+  border-radius: var(--radius-item);
   background: var(--bg-sunken);
   color: var(--text-primary);
   text-align: left;
@@ -93,7 +93,7 @@
   min-width: 0;
   padding: 10px;
   border: 1px solid var(--border-secondary);
-  border-radius: 7px;
+  border-radius: var(--radius-item);
   text-align: left;
   background: var(--bg-sunken);
   color: var(--text-primary);
@@ -142,7 +142,7 @@
   background: var(--panel-solid);
   color: var(--text-primary);
   border: 1px solid var(--border-secondary);
-  border-radius: 6px;
+  border-radius: var(--radius-tag);
   min-height: 32px;
   max-width: 190px;
   padding: 4px 7px;
@@ -212,7 +212,7 @@
   margin: 14px 0;
   padding: 10px;
   background: var(--bg-sunken);
-  border-radius: 7px;
+  border-radius: var(--radius-item);
   border: 1px solid var(--border-secondary);
 }
 .op-mcp-artifact h3 {

@@ -173,9 +173,9 @@ export function ReviewAgentDimensionsModal({ open, onClose }: Props) {
 
   return createPortal(
     <div className="fixed inset-0 z-[100] flex items-center justify-center p-4" onClick={onClose}>
-      <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" />
+      <div className="absolute inset-0 bg-[var(--modal-overlay)] backdrop-blur-sm" />
       <div
-        className="relative w-full max-w-xl rounded-2xl overflow-hidden flex flex-col border border-token-subtle bg-token-card"
+        className="relative w-full max-w-xl rounded-3xl overflow-hidden flex flex-col border border-token-subtle bg-token-card"
         style={{ maxHeight: '85vh' }}
         onClick={e => e.stopPropagation()}
       >

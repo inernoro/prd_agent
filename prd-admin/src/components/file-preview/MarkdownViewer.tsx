@@ -280,7 +280,7 @@ function MarkdownViewerBase({ content, compact = false }: {
               // 锚点 → SPA 内 scroll，不新开标签页
               if (href && href.startsWith('#')) {
                 return (
-                  <a href={href} className="underline underline-offset-2" style={{ color: 'rgba(96,165,250,0.9)' }}
+                  <a href={href} className="underline underline-offset-2" style={{ color: 'var(--accent-fg-blue)' }}
                     onClick={(e) => {
                       e.preventDefault();
                       const id = decodeURIComponent(href.slice(1));
@@ -291,7 +291,7 @@ function MarkdownViewerBase({ content, compact = false }: {
                   </a>
                 );
               }
-              return <a href={href} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2" style={{ color: 'rgba(96,165,250,0.9)' }}>{children}</a>;
+              return <a href={href} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2" style={{ color: 'var(--accent-fg-blue)' }}>{children}</a>;
             },
             ul: ({ children, className }) => {
               const isTaskList = className?.includes('contains-task-list');
@@ -308,7 +308,7 @@ function MarkdownViewerBase({ content, compact = false }: {
             },
             blockquote: ({ children }) => (
               <blockquote
-                className="my-4 pl-4 pr-3 py-2 rounded-r-[6px]"
+                className="my-4 pl-4 pr-3 py-2 rounded-r"
                 style={{
                   borderLeft: '3px solid var(--accent-primary, var(--accent-gold))',
                   background: 'var(--bg-input-hover)',
@@ -343,7 +343,7 @@ function MarkdownViewerBase({ content, compact = false }: {
                       language={match[1]}
                       PreTag="div"
                       customStyle={{
-                        margin: 0, borderRadius: '10px', fontSize: '12px',
+                        margin: 0, borderRadius: 'var(--radius-control)', fontSize: '12px',
                         background: 'var(--code-block-bg)', border: '1px solid var(--code-block-border)',
                       }}
                     >
@@ -356,7 +356,7 @@ function MarkdownViewerBase({ content, compact = false }: {
               return (
                 <CodeBlockShell text={text}>
                 <pre
-                  style={{ margin: 0, padding: '14px 16px', borderRadius: '10px', fontSize: '12px', lineHeight: 1.6, background: 'var(--code-block-bg)', border: '1px solid var(--code-block-border)', color: 'var(--code-block-text)', fontFamily: "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace", whiteSpace: 'pre', overflowX: 'auto' }}
+                  style={{ margin: 0, padding: '14px 16px', borderRadius: 'var(--radius-control)', fontSize: '12px', lineHeight: 1.6, background: 'var(--code-block-bg)', border: '1px solid var(--code-block-border)', color: 'var(--code-block-text)', fontFamily: "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace", whiteSpace: 'pre', overflowX: 'auto' }}
                 >
                   {text}
                 </pre>

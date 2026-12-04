@@ -69,7 +69,7 @@ export function RevokeClientDialog({
             type="button"
             onClick={() => onOpenChange(false)}
             disabled={busy}
-            className="h-8 cursor-pointer rounded-[9px] px-3 text-[12px] font-medium"
+            className="h-8 cursor-pointer rounded-md px-3 text-[12px] font-medium"
             style={{
               background: 'var(--bg-card)',
               border: '1px solid var(--border-subtle)',
@@ -82,7 +82,7 @@ export function RevokeClientDialog({
             type="button"
             onClick={() => void confirm()}
             disabled={busy}
-            className="h-8 cursor-pointer rounded-[9px] px-3 text-[12px] font-semibold"
+            className="h-8 cursor-pointer rounded-md px-3 text-[12px] font-semibold"
             style={{
               background: 'var(--button-danger-bg)',
               border: '1px solid var(--button-danger-border)',

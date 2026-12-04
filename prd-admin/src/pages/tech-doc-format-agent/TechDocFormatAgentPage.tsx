@@ -500,7 +500,7 @@ export function TechDocFormatAgentPage() {
                 />
               </label>
 
-              <div className="rounded-[14px] bg-token-nested p-4">
+              <div className="rounded-xl bg-token-nested p-4">
                 <div className="mb-2 flex items-center justify-between gap-2">
                   <div>
                     <div className="flex items-center gap-2 text-xs font-semibold text-[color:var(--text-primary)]">
@@ -556,7 +556,7 @@ export function TechDocFormatAgentPage() {
                 )}
               </div>
 
-              <div className="rounded-[14px] bg-token-nested p-4">
+              <div className="rounded-xl bg-token-nested p-4">
                 <div className="mb-3 flex items-start justify-between gap-2">
                   <div>
                     <div className="flex items-center gap-2 text-xs font-semibold text-[color:var(--text-primary)]">
@@ -846,7 +846,7 @@ export function TechDocFormatAgentPage() {
             </div>
 
             <div
-              className="mt-3 min-h-0 flex-1 rounded-[14px] bg-token-nested p-4"
+              className="mt-3 min-h-0 flex-1 rounded-xl bg-token-nested p-4"
               style={{ overflowY: 'auto', overscrollBehavior: 'contain' }}
             >
               {generatedDoc ? (
@@ -901,7 +901,7 @@ export function TechDocFormatAgentPage() {
               <div className="shrink-0 mt-3 text-xs text-[color:var(--text-secondary)]">当前文件：{checkFileName}</div>
             )}
             <textarea
-              className="mt-3 min-h-0 flex-1 resize-none rounded-[14px] bg-token-nested p-4 font-mono text-xs leading-relaxed text-[color:var(--text-primary)] outline-none focus:border-indigo-400/50"
+              className="mt-3 min-h-0 flex-1 resize-none rounded-xl bg-token-nested p-4 font-mono text-xs leading-relaxed text-[color:var(--text-primary)] outline-none focus:border-indigo-400/50"
               style={{ overflowY: 'auto', overscrollBehavior: 'contain' }}
               value={checkDoc}
               onChange={(e) => setCheckDoc(e.target.value)}
@@ -944,7 +944,7 @@ export function TechDocFormatAgentPage() {
             </div>
           </div>
           <pre
-            className="mt-3 min-h-0 flex-1 whitespace-pre-wrap rounded-[14px] bg-token-nested p-4 font-mono text-xs leading-relaxed text-[color:var(--text-primary)]"
+            className="mt-3 min-h-0 flex-1 whitespace-pre-wrap rounded-xl bg-token-nested p-4 font-mono text-xs leading-relaxed text-[color:var(--text-primary)]"
             style={{ overflowY: 'auto', overscrollBehavior: 'contain' }}
           >
             {PM2502_TECH_DOC_TEMPLATE}
@@ -990,7 +990,7 @@ function MetricCard({
         : 'text-[color:var(--text-primary)]';
 
   return (
-    <div className="rounded-[14px] bg-token-nested p-4">
+    <div className="rounded-xl bg-token-nested p-4">
       <div className={`text-lg font-semibold ${toneClass}`}>{value}</div>
       <div className="mt-1 text-xs text-[color:var(--text-secondary)]">{label}</div>
     </div>

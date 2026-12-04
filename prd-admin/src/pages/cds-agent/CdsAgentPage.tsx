@@ -3977,7 +3977,7 @@ export default function CdsAgentPage() {
 	                )}
 	              </div>
 	            )}
-	            <label className="mt-1 flex h-[34px] items-center gap-2 rounded-[9px] px-3" style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}>
+	            <label className="mt-1 flex h-[34px] items-center gap-2 rounded-md px-3" style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}>
 	              <Search size={13} className="text-token-muted" />
 	              <input
 	                value={sessionQuery}

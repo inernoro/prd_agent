@@ -454,7 +454,7 @@ export function PersonalStyleCard({ style, selected, onSelect, onEdit, onDelete 
     >
       <div className="relative">
         <div
-          className="flex w-full flex-col justify-center gap-1.5 overflow-hidden rounded-[10px] px-[12%]"
+          className="flex w-full flex-col justify-center gap-1.5 overflow-hidden rounded-lg px-[12%]"
           style={{
             aspectRatio: '1200 / 760',
             background: paper ?? 'var(--bg-tertiary)',
@@ -539,7 +539,7 @@ function SectionHeading({ title, hint }: { title: string; hint: string }) {
 function CardSkeleton() {
   return (
     <div className="flex animate-pulse flex-col gap-2 rounded-xl p-2" style={{ border: '1px solid var(--border-subtle)' }} aria-hidden>
-      <div className="w-full rounded-[10px]" style={{ aspectRatio: '1200 / 760', background: 'var(--bg-tertiary)' }} />
+      <div className="w-full rounded-lg" style={{ aspectRatio: '1200 / 760', background: 'var(--bg-tertiary)' }} />
       <div className="h-3 w-1/2 rounded-sm" style={{ background: 'var(--bg-tertiary)' }} />
       <div className="h-2.5 w-4/5 rounded-sm" style={{ background: 'var(--bg-tertiary)' }} />
     </div>

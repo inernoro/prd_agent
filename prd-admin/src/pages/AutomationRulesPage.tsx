@@ -63,7 +63,7 @@ const triggerTypeIcon: Record<string, React.ReactNode> = {
   incoming_webhook: <Link size={12} />,
 };
 const inputCls =
-  'w-full px-3 py-2 rounded-[12px] text-sm outline-none transition-colors'
+  'w-full px-3 py-2 rounded-lg text-sm outline-none transition-colors'
   + ' hover:border-token-subtle focus:ring-2 focus:ring-white/10';
 const inputStyle: React.CSSProperties = {
   background: 'var(--bg-secondary)',
@@ -86,7 +86,7 @@ function HookUrlDisplay({ hookId, onRegenerate }: { hookId: string; onRegenerate
   const curlCmd = `curl -X POST '${url}' \\\n  -H 'Content-Type: application/json' \\\n  -d '{"key": "value"}'`;
   return (
     <div className="space-y-2">
-      <div className="flex items-center gap-2 p-2.5 rounded-[12px] min-w-0" style={{ background: 'rgba(34,197,94,0.06)', border: '1px solid rgba(34,197,94,0.15)' }}>
+      <div className="flex items-center gap-2 p-2.5 rounded-lg min-w-0" style={{ background: 'rgba(34,197,94,0.06)', border: '1px solid rgba(34,197,94,0.15)' }}>
         <Link size={14} style={{ color: 'var(--accent-fg-emerald)', flexShrink: 0 }} />
         <code className="flex-1 text-xs break-all" style={{ color: 'var(--accent-fg-emerald)' }}>{url}</code>
       </div>
@@ -145,7 +145,7 @@ function UserMultiSelect({ allUsers, selectedIds, onChange }: {
   return (
     <div ref={ref} className="relative">
       <button type="button" onClick={() => setOpen(!open)}
-        className="relative w-full pr-9 h-9 rounded-[12px] text-sm outline-none transition-colors flex items-center px-3 hover:border-token-subtle"
+        className="relative w-full pr-9 h-9 rounded-lg text-sm outline-none transition-colors flex items-center px-3 hover:border-token-subtle"
         style={inputStyle}
       >
         <span className="truncate">
@@ -156,12 +156,12 @@ function UserMultiSelect({ allUsers, selectedIds, onChange }: {
         <ChevronDown size={16} className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2" style={{ color: 'var(--text-muted)' }} />
       </button>
       {open && (
-        <div className="absolute z-[120] mt-2 w-full rounded-[14px] overflow-hidden" style={selectContentStyle}>
+        <div className="absolute z-[120] mt-2 w-full rounded-xl overflow-hidden" style={selectContentStyle}>
           <div className="p-2 border-b" style={{ borderColor: 'var(--border-default)' }}>
             <div className="relative">
               <Search size={14} className="absolute left-2.5 top-1/2 -translate-y-1/2" style={{ color: 'var(--text-muted)' }} />
               <input ref={searchRef} type="text" value={search} onChange={(e) => setSearch(e.target.value)}
-                placeholder="搜索用户..." className="w-full pl-8 pr-3 h-8 rounded-[8px] text-sm outline-none"
+                placeholder="搜索用户..." className="w-full pl-8 pr-3 h-8 rounded-md text-sm outline-none"
                 style={{ background: 'var(--bg-secondary)', border: '1px solid transparent', color: 'var(--text-primary)' }}
               />
             </div>
@@ -477,7 +477,7 @@ export default function AutomationRulesPage() {
               {eventWorkflows.map((wf) => (
                 <div key={wf.id}
                   onClick={() => navigate(`/workflow-agent/${wf.id}`)}
-                  className="flex items-center gap-3 px-3 py-2 rounded-[10px] cursor-pointer transition-all surface-row"
+                  className="flex items-center gap-3 px-3 py-2 rounded-lg cursor-pointer transition-all surface-row"
                 >
                   <Zap size={14} style={{ color: 'var(--accent-fg-amber)', flexShrink: 0 }} />
                   <div className="flex-1 min-w-0">
@@ -497,7 +497,7 @@ export default function AutomationRulesPage() {
                 </div>
               ))}
             </div>
-            <div className="mt-3 px-1 py-2 rounded-[10px] text-xs" style={{ background: 'rgba(168,85,247,0.04)', border: '1px solid rgba(168,85,247,0.08)', color: 'var(--text-muted)' }}>
+            <div className="mt-3 px-1 py-2 rounded-lg text-xs" style={{ background: 'rgba(168,85,247,0.04)', border: '1px solid rgba(168,85,247,0.08)', color: 'var(--text-muted)' }}>
               事件驱动工作流比简单规则更强大：可以添加条件判断、数据处理、LLM 分析等中间步骤。
               推荐在<button onClick={() => navigate('/workflow-agent')} className="underline mx-0.5" style={{ color: 'var(--accent-fg-violet)' }}>工作流编辑器</button>中创建事件触发的工作流来替代简单自动化规则。
             </div>
@@ -525,7 +525,7 @@ export default function AutomationRulesPage() {
                   <Plus size={14} /> 新建
                 </button>
                 {showNewMenu && (
-                  <div className="absolute right-0 top-full mt-1 z-[120] w-48 rounded-[12px] overflow-hidden" style={selectContentStyle}>
+                  <div className="absolute right-0 top-full mt-1 z-[120] w-48 rounded-lg overflow-hidden" style={selectContentStyle}>
                     <div className="p-1">
                       <button onClick={() => handleNew('event')}
                         className={selectItemClass + ' w-full text-left flex items-center gap-2'}
@@ -580,7 +580,7 @@ export default function AutomationRulesPage() {
                     <div
                       key={rule.id}
                       onClick={() => handleSelectRule(rule)}
-                      className={`w-full text-left px-3 py-2.5 rounded-[10px] transition-all cursor-pointer ${!selected ? 'surface-row' : ''}`}
+                      className={`w-full text-left px-3 py-2.5 rounded-lg transition-all cursor-pointer ${!selected ? 'surface-row' : ''}`}
                       style={{
                         background: selected ? 'rgba(59,130,246,0.1)' : 'transparent',
                         border: selected ? '1px solid rgba(59,130,246,0.25)' : '1px solid transparent',
@@ -697,7 +697,7 @@ export default function AutomationRulesPage() {
                           className={inputCls + ' h-20 resize-none'} style={inputStyle}
                         />
                       </div>
-                      <div className="mt-2 p-2.5 rounded-[10px] text-xs" style={{ background: 'rgba(168,85,247,0.05)', border: '1px solid rgba(168,85,247,0.1)' }}>
+                      <div className="mt-2 p-2.5 rounded-lg text-xs" style={{ background: 'rgba(168,85,247,0.05)', border: '1px solid rgba(168,85,247,0.1)' }}>
                         <div className="font-medium mb-1" style={{ color: 'var(--accent-fg-violet)' }}>示例</div>
                         <div style={{ color: 'var(--text-muted)' }}>
                           POST <code className="px-1 py-0.5 rounded bg-token-nested">{`{"username":"张三","repo":"my-project"}`}</code>
@@ -714,7 +714,7 @@ export default function AutomationRulesPage() {
                     <SectionTitle>执行动作</SectionTitle>
                     <div className="space-y-2">
                       {edit.actions.map((action, idx) => (
-                        <div key={idx} className="p-3 rounded-[12px] space-y-2 surface-inset">
+                        <div key={idx} className="p-3 rounded-lg space-y-2 surface-inset">
                           <div className="flex items-center justify-between">
                             <span className="text-xs font-medium flex items-center gap-1.5">
                               {actionTypeIcons[action.type]}
@@ -782,9 +782,9 @@ export default function AutomationRulesPage() {
 
       {/* 手动触发浮层 */}
       {triggerRuleId && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center" style={{ background: 'rgba(0,0,0,0.5)' }}
+        <div className="fixed inset-0 z-50 flex items-center justify-center" style={{ background: 'var(--modal-overlay)' }}
           onClick={(e) => { if (e.target === e.currentTarget) setTriggerRuleId(null); }}>
-          <div className="w-[400px] max-w-[calc(100vw-2rem)] rounded-[16px] p-5 space-y-3 border border-token-subtle" style={{ ...glassPopoverCompact, background: 'var(--overlay-panel-solid)', boxShadow: '0 20px 60px rgba(0,0,0,0.5)' }}>
+          <div className="w-[400px] max-w-[calc(100vw-2rem)] rounded-3xl p-5 space-y-3 border border-token-subtle" style={{ ...glassPopoverCompact, background: 'var(--overlay-panel-solid)', boxShadow: '0 20px 60px rgba(0,0,0,0.5)' }}>
             <div className="text-sm font-semibold">手动触发</div>
             <input value={triggerTitle} onChange={(e) => setTriggerTitle(e.target.value)}
               placeholder="标题（可选）" className={inputCls} style={inputStyle} />

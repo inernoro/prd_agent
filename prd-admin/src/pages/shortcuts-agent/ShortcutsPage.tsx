@@ -214,7 +214,7 @@ function ICloudTemplatePanel() {
   // 未配置 — 显示配置引导
   return (
     <div style={{
-      borderRadius: 12, overflow: 'hidden',
+      borderRadius: 'var(--radius-control)', overflow: 'hidden',
       background: 'var(--nested-block-bg)',
     }}>
       <button
@@ -237,7 +237,7 @@ function ICloudTemplatePanel() {
           {/* 影响说明：先讲清「不配会怎样」，再讲怎么配，促使一次性配好 */}
           <div style={{
             fontSize: 12.5, color: 'var(--text-secondary)', lineHeight: 1.6, marginBottom: 12,
-            padding: '10px 12px', borderRadius: 10,
+            padding: '10px 12px', borderRadius: 'var(--radius-control)',
             background: 'rgba(255,149,0,0.08)', border: '1px solid rgba(255,149,0,0.18)',
           }}>
             <strong style={{ color: 'var(--accent-fg-warning)' }}>配一次，全站受益。</strong>
@@ -288,7 +288,7 @@ function ICloudTemplatePanel() {
               onChange={(e) => setICloudUrl(e.target.value)}
               placeholder="https://www.icloud.com/shortcuts/..."
               style={{
-                flex: 1, padding: '8px 12px', borderRadius: 10, fontSize: 13,
+                flex: 1, padding: '8px 12px', borderRadius: 'var(--radius-control)', fontSize: 13,
                 border: '1px solid var(--border-subtle)',
                 background: 'var(--surface-card)', color: 'var(--text-primary)',
                 outline: 'none',
@@ -298,7 +298,7 @@ function ICloudTemplatePanel() {
               onClick={handleSave}
               disabled={saving || !iCloudUrl.trim()}
               style={{
-                padding: '8px 16px', borderRadius: 10, border: 'none',
+                padding: '8px 16px', borderRadius: 'var(--radius-control)', border: 'none',
                 background: 'var(--accent-primary-solid)', color: '#fff', fontSize: 13,
                 fontWeight: 600, cursor: 'pointer',
                 opacity: saving || !iCloudUrl.trim() ? 0.5 : 1,
@@ -464,7 +464,7 @@ function CreateShortcutDialog({
           {/* 收藏说明 — 收藏是必备功能 */}
           <div style={{
             display: 'flex', alignItems: 'center', gap: 8, padding: '10px 14px',
-            borderRadius: 10, background: 'rgba(52, 199, 89, 0.08)',
+            borderRadius: 'var(--radius-control)', background: 'rgba(52, 199, 89, 0.08)',
             border: '1px solid rgba(52, 199, 89, 0.2)',
           }}>
             <Bookmark size={14} style={{ color: 'var(--accent-fg-success)', flexShrink: 0 }} />
@@ -487,7 +487,7 @@ function CreateShortcutDialog({
                   onClick={() => { setBindingType(key); setBindingTargetId(''); }}
                   style={{
                     flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6,
-                    padding: '10px 0', borderRadius: 10, border: 'none', cursor: 'pointer', fontSize: 13,
+                    padding: '10px 0', borderRadius: 'var(--radius-control)', border: 'none', cursor: 'pointer', fontSize: 13,
                     fontWeight: bindingType === key ? 600 : 400,
                     background: bindingType === key ? (key === 'collect' ? 'var(--surface-card)' : `${c}20`) : 'var(--surface-card)',
                     color: bindingType === key ? (key === 'collect' ? 'var(--text-primary)' : c) : 'var(--text-secondary)',
@@ -555,7 +555,7 @@ function CreateShortcutDialog({
                       key={ic}
                       onClick={() => setIcon(ic)}
                       style={{
-                        width: 30, height: 30, borderRadius: 6, fontSize: 15,
+                        width: 30, height: 30, borderRadius: 'var(--radius-tag)', fontSize: 15,
                         border: 'none', cursor: 'pointer',
                         background: icon === ic ? 'var(--accent-muted)' : 'var(--surface-card)',
                         outline: icon === ic ? '2px solid var(--accent-primary)' : '1px solid var(--border-subtle)',
@@ -576,7 +576,7 @@ function CreateShortcutDialog({
                       key={c}
                       onClick={() => setColor(c)}
                       style={{
-                        width: 28, height: 28, borderRadius: 6, border: 'none', cursor: 'pointer',
+                        width: 28, height: 28, borderRadius: 'var(--radius-tag)', border: 'none', cursor: 'pointer',
                         background: c,
                         outline: color === c ? '2px solid var(--text-primary)' : 'none',
                         outlineOffset: 2,
@@ -593,7 +593,7 @@ function CreateShortcutDialog({
             onClick={handleSubmit}
             disabled={submitting || (bindingType !== 'collect' && !bindingTargetId)}
             style={{
-              padding: '12px 0', borderRadius: 10, border: 'none', cursor: 'pointer',
+              padding: '12px 0', borderRadius: 'var(--radius-control)', border: 'none', cursor: 'pointer',
               fontSize: 15, fontWeight: 600,
               background: 'var(--accent-primary-solid)', color: '#fff',
               opacity: submitting || (bindingType !== 'collect' && !bindingTargetId) ? 0.5 : 1,
@@ -648,7 +648,7 @@ function QRCodePanel({
 
       {/* QR Code */}
       <div style={{
-        padding: 16, borderRadius: 16, background: '#ffffff',
+        padding: 16, borderRadius: 'var(--radius-card)', background: '#ffffff',
       }}>
         <QRCodeSVG value={installPageUrl} size={220} level="H" />
       </div>
@@ -664,7 +664,7 @@ function QRCodePanel({
 
       {/* Token (one-time display) */}
       <div style={{
-        width: '100%', padding: 12, borderRadius: 10,
+        width: '100%', padding: 12, borderRadius: 'var(--radius-control)',
         background: 'var(--surface-card)', border: '1px solid var(--border-subtle)',
       }}>
         <div style={{ fontSize: 11, color: 'var(--text-muted)', marginBottom: 4 }}>
@@ -680,7 +680,7 @@ function QRCodePanel({
           <button
             onClick={copyConfig}
             style={{
-              padding: 6, borderRadius: 6, background: 'none',
+              padding: 6, borderRadius: 'var(--radius-tag)', background: 'none',
               border: '1px solid var(--border-subtle)', cursor: 'pointer',
               color: configCopied ? 'var(--accent-fg-success)' : 'var(--text-muted)',
             }}
@@ -702,7 +702,7 @@ function QRCodePanel({
           <button
             onClick={copyToken}
             style={{
-              padding: 6, borderRadius: 6, background: 'none',
+              padding: 6, borderRadius: 'var(--radius-tag)', background: 'none',
               border: '1px solid var(--border-subtle)', cursor: 'pointer',
               color: copied ? 'var(--accent-fg-success)' : 'var(--text-muted)',
             }}
@@ -732,7 +732,7 @@ const labelStyle: React.CSSProperties = {
 const inputStyle: React.CSSProperties = {
   width: '100%',
   padding: '10px 12px',
-  borderRadius: 10,
+  borderRadius: 'var(--radius-control)',
   border: '1px solid var(--border-subtle)',
   background: 'var(--surface-card)',
   color: 'var(--text-primary)',

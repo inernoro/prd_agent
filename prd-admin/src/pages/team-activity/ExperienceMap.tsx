@@ -305,12 +305,12 @@ export function ExperienceMap({
                 <g key={c.leaf.target} style={{ cursor: clickable ? 'pointer' : 'default' }} onClick={clickable ? () => onSelectTarget!(c.leaf.target, { label: `${c.group.label} · ${c.leaf.label}`, metric: c.leaf.metric, kind: c.leaf.status === 'error' ? 'api-error' : c.leaf.status === 'slow' ? 'slow-endpoint' : undefined }) : undefined}>
                   <title>{`${c.group.label} · ${c.leaf.label}\n${c.leaf.target}\n${c.leaf.metric}`}</title>
                   <rect
-                    rx={4}
+                    rx={Math.min(12, r.w / 5, r.h / 5)}
                     style={{
-                      x: `${r.x + 1}px`,
-                      y: `${r.y + 1}px`,
-                      width: `${Math.max(0, r.w - 2)}px`,
-                      height: `${Math.max(0, r.h - 2)}px`,
+                      x: `${r.x + 2}px`,
+                      y: `${r.y + 2}px`,
+                      width: `${Math.max(0, r.w - 4)}px`,
+                      height: `${Math.max(0, r.h - 4)}px`,
                       fill,
                       transition: `${MORPH}, fill .5s ease`,
                     }}

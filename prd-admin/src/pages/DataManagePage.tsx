@@ -91,15 +91,15 @@ function StatCard({
   const colors = accentColors[accent];
 
   return (
-    <div className="relative overflow-hidden rounded-[12px] p-3.5 transition-all duration-200" style={{ background: colors.bg, border: `1px solid ${colors.border}` }}>
+    <div className="relative overflow-hidden rounded-lg p-3.5 transition-all duration-200" style={{ background: colors.bg, border: `1px solid ${colors.border}` }}>
       <div className="relative flex items-start gap-3">
-        <div className="shrink-0 w-9 h-9 rounded-[10px] flex items-center justify-center" style={{ background: 'var(--bg-input)', border: '1px solid var(--bg-card-hover)' }}>
+        <div className="shrink-0 w-9 h-9 rounded-lg flex items-center justify-center" style={{ background: 'var(--bg-input)', border: '1px solid var(--bg-card-hover)' }}>
           <span style={{ color: colors.icon }}>{icon}</span>
         </div>
         <div className="min-w-0 flex-1">
           <div className="text-[11px] font-semibold uppercase tracking-wider truncate text-token-muted">{label}</div>
           <div className="mt-1 text-xl font-bold tabular-nums tracking-tight" style={{ color: colors.text, letterSpacing: '-0.02em' }}>
-            {loading ? <span className="inline-block w-14 h-6 rounded-[8px] animate-pulse bg-token-card-hover" /> : value}
+            {loading ? <span className="inline-block w-14 h-6 rounded-md animate-pulse bg-token-card-hover" /> : value}
           </div>
           {subValue && <div className="mt-0.5 text-[10px] text-token-muted">{subValue}</div>}
         </div>
@@ -114,9 +114,9 @@ function DangerActionCard({ title, description, buttonText, onAction, loading, c
 }) {
   const needsConfirm = confirmTitle && confirmDescription;
   return (
-    <div className="rounded-[12px] p-3 transition-all duration-200" style={{ background: 'rgba(239,68,68,0.04)', border: '1px solid rgba(239,68,68,0.12)' }}>
+    <div className="rounded-lg p-3 transition-all duration-200" style={{ background: 'rgba(239,68,68,0.04)', border: '1px solid rgba(239,68,68,0.12)' }}>
       <div className="flex items-start gap-2.5">
-        <div className="shrink-0 w-7 h-7 rounded-[8px] flex items-center justify-center mt-0.5" style={{ background: 'rgba(239,68,68,0.1)', border: '1px solid rgba(239,68,68,0.15)' }}>
+        <div className="shrink-0 w-7 h-7 rounded-md flex items-center justify-center mt-0.5" style={{ background: 'rgba(239,68,68,0.1)', border: '1px solid rgba(239,68,68,0.15)' }}>
           <AlertTriangle size={14} style={{ color: 'var(--accent-fg-danger)' }} />
         </div>
         <div className="min-w-0 flex-1">
@@ -170,7 +170,7 @@ function CollectionDataViewerDialog({ open, onOpenChange, collectionName }: { op
           </div>
           <Button variant="secondary" size="xs" onClick={loadData} disabled={loading}>{loading ? <MapSpinner size={13} /> : <RefreshCw size={13} />}刷新</Button>
         </div>
-        <div className="flex-1 overflow-auto rounded-[12px] bg-token-nested border border-token-nested">
+        <div className="flex-1 overflow-auto rounded-lg bg-token-nested border border-token-nested">
           {loading ? (
             <MapSectionLoader text="加载中..." />
           ) : viewMode === 'table' ? (
@@ -199,7 +199,7 @@ function CollectionDataViewerDialog({ open, onOpenChange, collectionName }: { op
           ) : (
             <div className="p-4 space-y-3 overflow-auto">
               {data?.data.map((row, idx) => (
-                <pre key={idx} className="p-3 rounded-[8px] text-xs overflow-x-auto bg-token-nested text-token-primary">{JSON.stringify(row, null, 2)}</pre>
+                <pre key={idx} className="p-3 rounded-md text-xs overflow-x-auto bg-token-nested text-token-primary">{JSON.stringify(row, null, 2)}</pre>
               ))}
             </div>
           )}
@@ -249,24 +249,24 @@ function CollectionValidationDialog({ open, onOpenChange, collectionName, onRefr
     <Dialog open={open} onOpenChange={onOpenChange} title={`字段匹配验证：${collectionName}`} description={data?.hasEntity ? `实体类：${data.entityName}` : '无对应实体类'} maxWidth={1200} content={
       <div className="flex flex-col gap-4 min-h-[400px] max-h-[70vh]">
         <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-          <div className="rounded-[10px] p-3 bg-token-nested border border-token-nested">
+          <div className="rounded-lg p-3 bg-token-nested border border-token-nested">
             <div className="text-xs text-token-muted">扫描文档</div>
             <div className="text-lg font-bold mt-1 text-token-primary">{fmtNum(data?.scannedDocuments ?? 0)}</div>
           </div>
-          <div className="rounded-[10px] p-3" style={{ background: 'rgba(34,197,94,0.06)', border: '1px solid rgba(34,197,94,0.15)' }}>
+          <div className="rounded-lg p-3" style={{ background: 'rgba(34,197,94,0.06)', border: '1px solid rgba(34,197,94,0.15)' }}>
             <div className="text-xs text-token-muted">有效文档</div>
             <div className="text-lg font-bold mt-1" style={{ color: 'var(--accent-fg-success)' }}>{fmtNum(data?.validDocuments ?? 0)}</div>
           </div>
-          <div className="rounded-[10px] p-3" style={{ background: 'rgba(239,68,68,0.06)', border: '1px solid rgba(239,68,68,0.15)' }}>
+          <div className="rounded-lg p-3" style={{ background: 'rgba(239,68,68,0.06)', border: '1px solid rgba(239,68,68,0.15)' }}>
             <div className="text-xs text-token-muted">问题文档</div>
             <div className="text-lg font-bold mt-1" style={{ color: 'var(--accent-fg-danger)' }}>{fmtNum(data?.invalidDocuments ?? 0)}</div>
           </div>
-          <div className="rounded-[10px] p-3" style={{ background: 'rgba(59,130,246,0.06)', border: '1px solid rgba(59,130,246,0.15)' }}>
+          <div className="rounded-lg p-3" style={{ background: 'rgba(59,130,246,0.06)', border: '1px solid rgba(59,130,246,0.15)' }}>
             <div className="text-xs text-token-muted">实体字段数</div>
             <div className="text-lg font-bold mt-1" style={{ color: 'var(--accent-fg-blue)' }}>{data?.entityFields.length ?? 0}</div>
           </div>
         </div>
-        <div className="flex-1 overflow-auto rounded-[12px] bg-token-nested border border-token-nested">
+        <div className="flex-1 overflow-auto rounded-lg bg-token-nested border border-token-nested">
           {loading ? (
             <MapSectionLoader text="扫描中..." />
           ) : !data?.hasEntity ? (
@@ -276,7 +276,7 @@ function CollectionValidationDialog({ open, onOpenChange, collectionName, onRefr
           ) : (
             <div className="p-4 space-y-4">
               {data.invalidItems.map((item, idx) => (
-                <div key={idx} className="rounded-[10px] p-3" style={{ background: 'rgba(239,68,68,0.04)', border: '1px solid rgba(239,68,68,0.12)' }}>
+                <div key={idx} className="rounded-lg p-3" style={{ background: 'rgba(239,68,68,0.04)', border: '1px solid rgba(239,68,68,0.12)' }}>
                   <div className="flex items-center justify-between gap-3 mb-2">
                     <div className="text-sm font-mono text-token-primary">ID: {item.documentId}</div>
                     <ConfirmTip title="确认删除？" description="将删除该文档（不可恢复）" confirmText="删除" onConfirm={() => handleDeleteDocument(item.documentId)} disabled={deleting === item.documentId}>
@@ -286,7 +286,7 @@ function CollectionValidationDialog({ open, onOpenChange, collectionName, onRefr
                   <div className="space-y-1 mb-2">
                     {item.issues.map((issue, i) => (<div key={i} className="text-xs flex items-center gap-2" style={{ color: 'rgba(239,68,68,0.9)' }}><AlertTriangle size={12} />{issue}</div>))}
                   </div>
-                  <pre className="p-2 rounded-[6px] text-xs overflow-x-auto max-h-[150px] bg-token-nested text-token-secondary">{JSON.stringify(item.document, null, 2)}</pre>
+                  <pre className="p-2 rounded text-xs overflow-x-auto max-h-[150px] bg-token-nested text-token-secondary">{JSON.stringify(item.document, null, 2)}</pre>
                 </div>
               ))}
             </div>
@@ -315,7 +315,7 @@ function MappingRow({ mapping, onView, onValidate, onDelete, deleting }: { mappi
   const isProtected = protectedCollections.includes(mapping.collectionName.toLowerCase());
 
   return (
-    <div className="grid gap-3 items-center px-3 py-2.5 rounded-[10px] transition-colors hover-bg-soft" style={{ gridTemplateColumns: '2fr 4fr 6fr', background: getStatusColor(), border: '1px solid var(--bg-card-hover)' }}>
+    <div className="grid gap-3 items-center px-3 py-2.5 rounded-lg transition-colors hover-bg-soft" style={{ gridTemplateColumns: '2fr 4fr 6fr', background: getStatusColor(), border: '1px solid var(--bg-card-hover)' }}>
       <div className="min-w-0"><Badge variant={mapping.appOwners.length > 0 ? 'subtle' : 'danger'} size="sm">{appDisplay}</Badge></div>
       <div className="min-w-0">
         <div className="text-sm font-medium truncate" style={{ color: mapping.hasEntity ? 'var(--text-primary)' : 'rgba(239,68,68,0.8)' }}>{entityDisplay}</div>
@@ -445,7 +445,7 @@ export default function DataManagePage() {
   };
 
   const UserRow = ({ u }: { u: AdminUserPreviewItem }) => (
-    <div className="grid gap-2 rounded-[10px] px-3 py-2.5 surface-row" style={{ gridTemplateColumns: '1.2fr 1fr 0.6fr 0.6fr 1fr' }}>
+    <div className="grid gap-2 rounded-lg px-3 py-2.5 surface-row" style={{ gridTemplateColumns: '1.2fr 1fr 0.6fr 0.6fr 1fr' }}>
       <div className="min-w-0"><div className="text-sm font-medium truncate text-token-primary">{u.username || '-'}</div><div className="text-xs truncate text-token-muted">{u.displayName || '-'}</div></div>
       <div className="min-w-0 text-xs font-mono self-center truncate text-token-secondary">{u.userId?.slice(0, 8) || '-'}...</div>
       <div className="text-xs self-center text-token-secondary">{getRoleMeta(u.role).label}</div>
@@ -461,8 +461,8 @@ export default function DataManagePage() {
         <Button variant="primary" size="sm" onClick={() => setTransferOpen(true)} title="配置导入/导出"><Database size={14} />{isMobile ? '导入/导出' : '配置导入/导出'}</Button>
       </>} />
 
-      {err && <div className="rounded-[12px] px-4 py-2.5 text-[13px] flex items-center gap-2.5" style={{ background: 'linear-gradient(135deg, rgba(239,68,68,0.08) 0%, rgba(239,68,68,0.04) 100%)', border: '1px solid rgba(239,68,68,0.2)', color: 'rgba(239,68,68,0.9)' }}><AlertTriangle size={15} />{err}</div>}
-      {msg && <div className="rounded-[12px] px-4 py-2.5 text-[13px] flex items-center gap-2.5" style={{ background: 'linear-gradient(135deg, rgba(34,197,94,0.08) 0%, rgba(34,197,94,0.04) 100%)', border: '1px solid rgba(34,197,94,0.2)', color: 'rgba(34,197,94,0.9)' }}><Zap size={15} />{msg}</div>}
+      {err && <div className="rounded-lg px-4 py-2.5 text-[13px] flex items-center gap-2.5" style={{ background: 'linear-gradient(135deg, rgba(239,68,68,0.08) 0%, rgba(239,68,68,0.04) 100%)', border: '1px solid rgba(239,68,68,0.2)', color: 'rgba(239,68,68,0.9)' }}><AlertTriangle size={15} />{err}</div>}
+      {msg && <div className="rounded-lg px-4 py-2.5 text-[13px] flex items-center gap-2.5" style={{ background: 'linear-gradient(135deg, rgba(34,197,94,0.08) 0%, rgba(34,197,94,0.04) 100%)', border: '1px solid rgba(34,197,94,0.2)', color: 'rgba(34,197,94,0.9)' }}><Zap size={15} />{msg}</div>}
 
       {/* 上栏：统计 */}
       <GlassCard>
@@ -496,7 +496,7 @@ export default function DataManagePage() {
               <select
                 value={selectedAppValue}
                 onChange={(e) => handleMobileAppFilterChange(e.target.value)}
-                className="h-[36px] w-full rounded-[10px] px-3 pr-9 text-sm font-semibold outline-none prd-field"
+                className="h-[36px] w-full rounded-lg px-3 pr-9 text-sm font-semibold outline-none prd-field"
                 aria-label="按应用筛选"
               >
                 <option value="__all__">全部应用</option>
@@ -519,12 +519,12 @@ export default function DataManagePage() {
           )}
           <div className="relative">
             <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-token-muted" />
-            <input type="text" value={searchText} onChange={(e) => setSearchText(e.target.value)} placeholder="搜索集合或实体..." className="h-[32px] pl-9 pr-3 rounded-[8px] text-sm outline-none transition-all prd-field w-full sm:w-[200px]" />
+            <input type="text" value={searchText} onChange={(e) => setSearchText(e.target.value)} placeholder="搜索集合或实体..." className="h-[32px] pl-9 pr-3 rounded-md text-sm outline-none transition-all prd-field w-full sm:w-[200px]" />
           </div>
         </div>
         <div className="overflow-x-auto">
         <div className="min-w-[600px]">
-        <div className="grid gap-3 items-center px-3 py-2 rounded-[8px] text-[10px] font-semibold uppercase tracking-wider mb-2" style={{ gridTemplateColumns: '2fr 4fr 6fr', color: 'var(--text-muted)', background: 'var(--nested-block-bg)' }}>
+        <div className="grid gap-3 items-center px-3 py-2 rounded-md text-[10px] font-semibold uppercase tracking-wider mb-2" style={{ gridTemplateColumns: '2fr 4fr 6fr', color: 'var(--text-muted)', background: 'var(--nested-block-bg)' }}>
           <div>应用</div><div>实体类</div><div>集合名 / 操作</div>
         </div>
         <div className="space-y-1.5 max-h-[400px] overflow-y-auto">
@@ -558,7 +558,7 @@ export default function DataManagePage() {
       <Dialog open={usersPurgeOpen} onOpenChange={(open) => { setUsersPurgeOpen(open); if (!open) { setUsersPurgeStep(1); setUsersConfirmText(''); setUsersPreview(null); } }} title={usersPurgeStep === 1 ? '预览：清理用户数据' : '二次确认：删除用户数据'} description={usersPurgeStep === 1 ? '将删除非管理员用户账号（ADMIN 保留）。' : '该操作不可恢复。'} maxWidth={900} content={
         <div className="min-h-0 flex flex-col gap-4">
           {usersPurgeStep === 1 ? (<>
-            <div className="rounded-[12px] p-4" style={{ background: 'linear-gradient(135deg, var(--bg-input) 0%, rgba(0,0,0,0.08) 100%)', border: '1px solid var(--border-subtle)' }}>
+            <div className="rounded-lg p-4" style={{ background: 'linear-gradient(135deg, var(--bg-input) 0%, rgba(0,0,0,0.08) 100%)', border: '1px solid var(--border-subtle)' }}>
               {usersPreviewLoading ? (<div className="flex items-center gap-2 text-sm text-token-muted"><MapSpinner size={14} />加载预览中...</div>) : usersPreview ? (
                 <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
                   <div><div className="text-xs text-token-muted">总用户</div><div className="text-xl font-bold mt-1 text-token-primary">{fmtNum(usersPreview.totalUsers)}</div></div>
@@ -571,24 +571,24 @@ export default function DataManagePage() {
             {usersPreview?.notes?.length ? <div className="text-xs space-y-1 text-token-muted">{usersPreview.notes.map((t, idx) => <div key={idx}>- {t}</div>)}</div> : null}
             <div className="space-y-2">
               <div className="flex items-center gap-2"><Users size={14} style={{ color: 'rgba(239,68,68,0.75)' }} /><span className="text-sm font-medium text-token-primary">将删除的用户（示例）</span></div>
-              <div className="rounded-[12px] p-3 max-h-[200px] overflow-y-auto overflow-x-auto bg-token-nested border border-token-nested">
+              <div className="rounded-lg p-3 max-h-[200px] overflow-y-auto overflow-x-auto bg-token-nested border border-token-nested">
                 <div className="min-w-[500px] space-y-2">
-                <div className="grid gap-2 px-3 py-2 rounded-[8px] text-[10px] font-semibold uppercase tracking-wider" style={{ gridTemplateColumns: '1.2fr 1fr 0.6fr 0.6fr 1fr', color: 'var(--text-muted)', background: 'var(--nested-block-bg)' }}><div>账号</div><div>UserId</div><div>Role</div><div>Status</div><div>CreatedAt</div></div>
+                <div className="grid gap-2 px-3 py-2 rounded-md text-[10px] font-semibold uppercase tracking-wider" style={{ gridTemplateColumns: '1.2fr 1fr 0.6fr 0.6fr 1fr', color: 'var(--text-muted)', background: 'var(--nested-block-bg)' }}><div>账号</div><div>UserId</div><div>Role</div><div>Status</div><div>CreatedAt</div></div>
                 {usersPreviewLoading ? <div className="text-sm py-4 text-center text-token-muted">加载中...</div> : usersPreview?.sampleWillDeleteUsers?.length ? usersPreview.sampleWillDeleteUsers.map((u) => <UserRow key={u.userId} u={u} />) : <div className="text-sm py-4 text-center text-token-muted">无（可能只有管理员账号）</div>}
                 </div>
               </div>
             </div>
             <div className="space-y-2">
               <div className="flex items-center gap-2"><Users size={14} style={{ color: 'rgba(34,197,94,0.75)' }} /><span className="text-sm font-medium text-token-primary">将保留的管理员（示例）</span></div>
-              <div className="rounded-[12px] p-3 max-h-[150px] overflow-y-auto overflow-x-auto bg-token-nested border border-token-nested">
+              <div className="rounded-lg p-3 max-h-[150px] overflow-y-auto overflow-x-auto bg-token-nested border border-token-nested">
                 <div className="min-w-[500px] space-y-2">
                 {usersPreview?.sampleWillKeepAdmins?.length ? usersPreview.sampleWillKeepAdmins.map((u) => <UserRow key={u.userId} u={u} />) : <div className="text-sm py-4 text-center text-token-muted">无管理员账号（异常）</div>}
                 </div>
               </div>
             </div>
           </>) : (<>
-            <div className="rounded-[12px] px-4 py-3 text-sm flex items-center gap-3" style={{ background: 'linear-gradient(135deg, rgba(239,68,68,0.15) 0%, rgba(239,68,68,0.08) 100%)', border: '1px solid rgba(239,68,68,0.30)', color: 'rgba(239,68,68,0.95)' }}><AlertTriangle size={18} />将删除非管理员用户账号，该操作不可恢复。</div>
-            <div className="space-y-3"><div className="text-sm font-medium text-token-primary">请输入 <code className="px-1.5 py-0.5 rounded bg-token-nested font-mono">DELETE</code> 以确认</div><input value={usersConfirmText} onChange={(e) => setUsersConfirmText(e.target.value)} placeholder="DELETE" className="w-full h-[44px] rounded-[12px] px-4 text-sm outline-none transition-all prd-field" autoFocus /></div>
+            <div className="rounded-lg px-4 py-3 text-sm flex items-center gap-3" style={{ background: 'linear-gradient(135deg, rgba(239,68,68,0.15) 0%, rgba(239,68,68,0.08) 100%)', border: '1px solid rgba(239,68,68,0.30)', color: 'rgba(239,68,68,0.95)' }}><AlertTriangle size={18} />将删除非管理员用户账号，该操作不可恢复。</div>
+            <div className="space-y-3"><div className="text-sm font-medium text-token-primary">请输入 <code className="px-1.5 py-0.5 rounded bg-token-nested font-mono">DELETE</code> 以确认</div><input value={usersConfirmText} onChange={(e) => setUsersConfirmText(e.target.value)} placeholder="DELETE" className="w-full h-[44px] rounded-lg px-4 text-sm outline-none transition-all prd-field" autoFocus /></div>
           </>)}
           <div className="pt-3 flex items-center justify-end gap-2 border-t border-token-nested">
             <Button variant="secondary" size="sm" onClick={() => { if (usersPurgeStep === 1) setUsersPurgeOpen(false); else { setUsersPurgeStep(1); setUsersConfirmText(''); } }}>{usersPurgeStep === 1 ? '取消' : '返回预览'}</Button>

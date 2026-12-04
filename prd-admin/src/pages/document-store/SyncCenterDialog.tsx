@@ -664,7 +664,7 @@ function SyncTopology({ storeName, nodeName, direction, tone, hasNode }: {
 function TopoNode({ icon, name, role, style, muted }: { icon: ReactNode; name: string; role: string; style: React.CSSProperties; muted?: boolean }) {
   return (
     <div className="flex flex-col items-center gap-2 min-w-0">
-      <div className="flex h-[62px] w-[62px] items-center justify-center rounded-[18px] border transition-all"
+      <div className="flex h-[62px] w-[62px] items-center justify-center rounded-2xl border transition-all"
         style={muted ? { borderColor: 'rgba(148,163,184,0.24)', background: 'rgba(15,23,42,0.4)', color: 'var(--text-muted)' } : style}>
         {icon}
       </div>

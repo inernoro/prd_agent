@@ -344,7 +344,7 @@ function FlowInner({ meta }: Props) {
     <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-[340px_1fr] gap-4 overflow-hidden">
       {/* 左：表单 + 控制 + 历史 */}
       <div className="flex flex-col gap-3 min-h-0 overflow-y-auto pr-1" style={{ overscrollBehavior: 'contain' }}>
-        <section className="rounded-[14px] bg-token-nested p-4">
+        <section className="rounded-xl bg-token-nested p-4">
           <h2 className="text-sm font-medium text-token-primary mb-3">流程描述</h2>
           <label className="block text-xs text-token-secondary mb-1">流程标题</label>
           <input
@@ -379,7 +379,7 @@ function FlowInner({ meta }: Props) {
           />
         </section>
 
-        <section className="rounded-[14px] bg-token-nested p-4 flex flex-col gap-2">
+        <section className="rounded-xl bg-token-nested p-4 flex flex-col gap-2">
           <div className="flex flex-wrap gap-2">
             <Button onClick={onParse} disabled={isStreaming || !description.trim()} className="!h-9 !px-3 !text-xs">
               {isStreaming ? (
@@ -418,7 +418,7 @@ function FlowInner({ meta }: Props) {
           </div>
         </section>
 
-        <section className="rounded-[14px] bg-token-nested p-4">
+        <section className="rounded-xl bg-token-nested p-4">
           <h2 className="text-sm font-medium text-token-primary mb-2 flex items-center gap-1.5">
             <ListTree className="w-4 h-4" /> 我的流程图（{diagrams.length}）
             <Button variant="ghost" onClick={reloadDiagrams} className="!h-6 !px-1.5 !text-[10px] ml-auto">

@@ -44,12 +44,12 @@ export function ImportPasswordModal({
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[110] flex items-center justify-center bg-black/60 px-4"
+      className="fixed inset-0 z-[110] flex items-center justify-center bg-[var(--modal-overlay)] px-4"
       onClick={onClose}
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="surface-tone-dark w-full max-w-sm rounded-xl border border-token-subtle bg-[var(--panel-solid)] flex flex-col"
+        className="surface-tone-dark w-full max-w-sm rounded-3xl border border-token-subtle bg-[var(--panel-solid)] flex flex-col"
       >
         <div className="shrink-0 flex items-center justify-between px-5 py-3.5">
           <div className="text-sm font-medium text-token-primary inline-flex items-center gap-1.5">

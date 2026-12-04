@@ -177,7 +177,7 @@ export function SitePreview({
           <span
             className="inline-flex items-center gap-1"
             style={{
-              fontSize: 10, padding: '2px 6px', borderRadius: 'var(--radius-xs)',
+              fontSize: 10, padding: '2px 6px', borderRadius: 'var(--radius-tag)',
               color: 'var(--accent-fg-warning)', border: '1px solid var(--semantic-warning-border)',
               background: 'var(--semantic-warning-soft)',
             }}

@@ -207,7 +207,7 @@ export default function ShareLinkTesterPage() {
               {buildUrls(result).map((item) => {
                 const fullUrl = origin + item.path;
                 return (
-                  <div key={item.key} className="rounded-[14px] bg-token-nested p-4">
+                  <div key={item.key} className="rounded-xl bg-token-nested p-4">
                     <div className="flex items-center justify-between gap-2 mb-2">
                       <div className="flex items-center gap-2">
                         <span className="text-sm font-medium" style={{ color: 'var(--text-primary)' }}>
