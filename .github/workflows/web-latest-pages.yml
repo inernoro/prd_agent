@@ -32,7 +32,10 @@ permissions:
 
 env:
   # Public asset-ID API reads the same retained bytes without browser/proxy
-  # download redirects. No token is attached to these reads.
+  # download redirects. Steps that read them set PRD_AGENT_RELEASE_API_TOKEN so
+  # GitHub counts the reads against this repository instead of the anonymous
+  # quota shared by every job on the runner's address. The token goes to
+  # api.github.com only and is dropped on redirects.
   PRD_AGENT_RELEASE_DOWNLOAD_TRANSPORT: github-api
 
 jobs:
@@ -96,6 +99,7 @@ jobs:
       - name: Retain the original bytes without rebuilding
         env:
           GH_TOKEN: ${{ github.token }}
+          PRD_AGENT_RELEASE_API_TOKEN: ${{ github.token }}
           ORIGINAL_COMMIT: ${{ inputs.retain_commit }}
           ORIGINAL_SHA256: ${{ inputs.retain_original_sha256 }}
           DRAFT_ID: ${{ inputs.retain_draft_id }}
@@ -129,6 +133,7 @@ jobs:
         id: restore
         env:
           GH_TOKEN: ${{ github.token }}
+          PRD_AGENT_RELEASE_API_TOKEN: ${{ github.token }}
         run: python3 scripts/lib/release-artifacts.py restore --repo "$GITHUB_REPOSITORY" --ref "sha-$GITHUB_SHA" --commit "$GITHUB_SHA" --directory bundle --github-output "$GITHUB_OUTPUT"
       - uses: pnpm/action-setup@v4
         if: steps.restore.outputs.exists != 'true'
@@ -189,6 +194,7 @@ jobs:
       - name: Publish once; validate and reuse on retry
         env:
           GH_TOKEN: ${{ github.token }}
+          PRD_AGENT_RELEASE_API_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
           python3 scripts/lib/release-artifacts.py publish --repo "$GITHUB_REPOSITORY" --ref "sha-$GITHUB_SHA" --directory bundle
@@ -274,6 +280,7 @@ jobs:
       - name: Prepare Pages from the retained bundle
         if: steps.main-head.outputs.publish == 'true'
         env:
+          PRD_AGENT_RELEASE_API_TOKEN: ${{ github.token }}
           PUBLISH_LATEST: ${{ github.event_name == 'push' || inputs.publish_latest == true }}
           RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
