@@ -15,12 +15,16 @@ export function isDockerNetworkAddressPoolExhausted(result: ExecResult): boolean
 export async function ensureDockerNetworkWithReclaim(
   shell: IShellExecutor,
   network: string,
-  opts: { inspectTimeoutMs?: number; createTimeoutMs?: number } = {},
+  opts: { inspectTimeoutMs?: number; createTimeoutMs?: number; deploymentCheck?: boolean } = {},
 ): Promise<void> {
   validateDockerNetworkName(network);
-  const inspect = await execDeploymentCheck(shell, `docker network inspect ${network}`, timeoutOpt(opts.inspectTimeoutMs) ?? {});
+  const inspectCommand = `docker network inspect ${network}`;
+  const inspectOptions = timeoutOpt(opts.inspectTimeoutMs);
+  const inspect = opts.deploymentCheck
+    ? await execDeploymentCheck(shell, inspectCommand, inspectOptions ?? {})
+    : await shell.exec(inspectCommand, inspectOptions);
   if (inspect.exitCode === 0) return;
-  if (!/no such network|network [^\r\n]+ not found/i.test(combinedOutput(inspect))) {
+  if (opts.deploymentCheck && !/no such network|network [^\r\n]+ not found/i.test(combinedOutput(inspect))) {
     throw new Error('部署所需的网络状态暂未确认，请稍后重新部署。');
   }
 

@@ -4381,7 +4381,7 @@ export class ContainerService {
    */
   private async ensureNetwork(network?: string): Promise<void> {
     const target = network || this.config.dockerNetwork;
-    await ensureDockerNetworkWithReclaim(this.shell, target);
+    await ensureDockerNetworkWithReclaim(this.shell, target, { deploymentCheck: true });
   }
 
   /**
