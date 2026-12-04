@@ -67,7 +67,7 @@ body {
   }
 }
 
-/* ── Glass 组件类（与 prd-desktop 对齐） ── */
+/* ── Glass 组件类 ── */
 .ui-glass-panel {
   background: var(--glass-bg);
   border: 1px solid var(--glass-ring);

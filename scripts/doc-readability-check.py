@@ -315,7 +315,7 @@ SHELL_CONTROL = re.compile(r"^\s*(?:for\s|while\s|until\s|if\s|case\s|function\s
 # 源码面不止六个产品目录：脚本、技能、规则、工作流同样是实现，散落在散文里
 # 一样让读者去读实现。只认产品目录 = 判据比它该管的范围窄。
 SOURCE_PATH = re.compile(
-    r"(?<![\w./-])(?:prd-api|prd-admin|prd-desktop|prd-video|cds|llmgw"
+    r"(?<![\w./-])(?:prd-api|prd-admin|prd-video|cds|llmgw"
     r"|scripts|\.claude/skills|\.claude/rules|\.agents/skills|\.Codex/rules|\.github/workflows)/[\w./-]+"
     r"\.(?:cs|csproj|ts|tsx|js|jsx|mjs|py|rs|css|scss|less|sh|yml|yaml|json|html|vue|sql|razor|cshtml)\b")
 # 仓库根上的入口文件没有目录前缀（exec_dep.sh / quick.ps1 / cds-compose.yml），

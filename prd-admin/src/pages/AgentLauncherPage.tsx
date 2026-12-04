@@ -80,7 +80,6 @@ import { ColleagueWorks } from '@/components/showcase/ColleagueWorks';
 import { useColleagueWorks } from '@/components/showcase/useColleagueWorks';
 import { ShowcaseGallery } from '@/components/showcase/ShowcaseGallery';
 import { SHOWCASE_TYPES } from '@/components/showcase/showcaseTypes';
-import { DesktopDownloadDialog } from '@/components/ui/DesktopDownloadDialog';
 import { WeeklyPosterModal } from '@/components/weekly-poster/WeeklyPosterModal';
 import { SegmentPills } from '@/components/design/SegmentPills';
 import { getAccent } from '@/lib/tileAccent';
@@ -378,7 +377,6 @@ export default function AgentLauncherPage() {
   // 收起时铺满左栏（两列六行），与右侧「近 7 日 + 我的动态」大致等高，
   // 不在工作带里留一块空白；有更多脚印时由「全部 N」展开。
   const [workExpanded, setWorkExpanded] = useState(false);
-  const [downloadDialogOpen, setDownloadDialogOpen] = useState(false);
   const searchRef = useRef<HTMLInputElement>(null);
 
   const { items, itemsLoading, loadItems } = useToolboxStore(useShallow((s) => ({ items: s.items, itemsLoading: s.itemsLoading, loadItems: s.loadItems })));
@@ -489,10 +487,6 @@ export default function AgentLauncherPage() {
   const openRoute = useTrackedNavigate();
 
   const handleClick = useCallback((item: ToolboxItem) => {
-    if (item.agentKey === 'prd-agent') {
-      setDownloadDialogOpen(true);
-      return;
-    }
     if (!item.routePath) {
       useToolboxStore.getState().selectItem(item);
     }
@@ -953,8 +947,6 @@ export default function AgentLauncherPage() {
           )}
         </div>
       </div>}
-
-      <DesktopDownloadDialog open={downloadDialogOpen} onOpenChange={setDownloadDialogOpen} />
 
       {/* 周报海报弹窗：登录后首屏挂载时自动拉取并展示（本会话已关闭则不再弹） */}
       {showingDesk && <WeeklyPosterModal />}

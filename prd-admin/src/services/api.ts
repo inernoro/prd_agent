@@ -169,10 +169,6 @@ export const api = {
       timeseries: () => '/api/logs/llm/timeseries',
       sessions: () => '/api/logs/llm/sessions',
     },
-    desktopPresence: {
-      list: () => '/api/logs/desktop-presence',
-      byUserId: (userId: string) => `/api/logs/desktop-presence/${userId}`,
-    },
     settings: {
       llm: () => '/api/logs/settings/llm',
     },
@@ -247,19 +243,6 @@ export const api = {
 
   // ============ Assets 资源管理 ============
   assets: {
-    desktop: {
-      skins: {
-        list: () => '/api/assets/desktop/skins',
-        byId: (id: string) => `/api/assets/desktop/skins/${id}`,
-      },
-      keys: {
-        list: () => '/api/assets/desktop/keys',
-        byId: (id: string) => `/api/assets/desktop/keys/${id}`,
-      },
-      upload: () => '/api/assets/desktop/upload',
-      matrix: () => '/api/assets/desktop/matrix',
-    },
-    desktopBranding: () => '/api/assets/desktop-branding',
     avatars: {
       nohead: () => '/api/assets/avatars/nohead',
     },

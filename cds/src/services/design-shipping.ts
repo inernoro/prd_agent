@@ -16,14 +16,13 @@ type PullRequestDeployment = { state: 'open' } | {
 export type DesignShippingFacts = { installedAt?: string; pullRequests: Map<number, PullRequestDeployment> };
 
 // The MAP production release publishes the Web application, API, gateway and design runtime.
-// CDS upgrades its own instance. Desktop installers have their own release lifecycle.
+// CDS upgrades its own instance.
 const applications: ReadonlyArray<{ app: string; label: string; source?: 'instance' | 'production' }> = [
   { app: 'cds', label: 'CDS', source: 'instance' },
   { app: 'prd-admin', label: 'MAP 前端', source: 'production' },
   { app: 'prd-api', label: 'MAP 后端', source: 'production' },
   { app: 'llmgw', label: 'LLM 网关', source: 'production' },
   { app: 'design-runtime', label: '设计运行时', source: 'production' },
-  { app: 'prd-desktop', label: '桌面端' },
 ];
 
 export function createDesignShippingLookup(deps: {

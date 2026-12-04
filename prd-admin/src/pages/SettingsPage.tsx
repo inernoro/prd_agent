@@ -11,7 +11,6 @@ import { ThemeSkinEditor } from '@/pages/settings/ThemeSkinEditor';
 import AssetsManagePage from '@/pages/AssetsManagePage';
 import AuthzPage from '@/pages/AuthzPage';
 import DataManagePage from '@/pages/DataManagePage';
-import { UpdateAccelerationSettings } from '@/pages/settings/UpdateAccelerationSettings';
 import { UserSpaceSettings } from '@/pages/settings/UserSpaceSettings';
 import { AccountSettings } from '@/pages/settings/AccountSettings';
 import { NavLayoutEditor } from '@/pages/settings/NavLayoutEditor';
@@ -35,7 +34,6 @@ import {
   UserCircle2,
   Database,
   ListOrdered,
-  Zap,
   Sparkles,
   Save,
   Users,
@@ -344,7 +342,6 @@ export default function SettingsPage() {
     if (hasPerm('authz.manage')) list.push({ key: 'authz', label: '权限管理', icon: <UserCog size={14} /> });
     if (hasPerm('data.read')) list.push({ key: 'data', label: '数据管理', icon: <Database size={14} /> });
     list.push({ key: 'infra-services', label: '基础设施服务', icon: <Server size={14} /> });
-    if (hasPerm('settings.write')) list.push({ key: 'update-accel', label: '更新加速', icon: <Zap size={14} /> });
     if (hasPerm('short-links.manage')) list.push({ key: 'short-links', label: '分享短链', icon: <Link2 size={14} /> });
     if (hasPerm('peer-sync.manage')) list.push({ key: 'peer-sync', label: '系统互联', icon: <Globe size={14} /> });
     return list;
@@ -435,7 +432,6 @@ export default function SettingsPage() {
         {visibleTab === 'authz' && <AuthzPage />}
         {visibleTab === 'data' && <DataManagePage />}
         {visibleTab === 'infra-services' && <InfraServicesPage />}
-        {visibleTab === 'update-accel' && <UpdateAccelerationSettings />}
         {visibleTab === 'short-links' && <ShortLinksAdminSettings />}
         {visibleTab === 'peer-sync' && <PeerNodesSettings />}
       </div>

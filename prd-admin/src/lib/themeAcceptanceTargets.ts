@@ -52,7 +52,6 @@ export const THEME_ACCEPTANCE_TARGETS: readonly ThemeAcceptanceTarget[] = [
   settingsTarget('authz'),
   settingsTarget('data'),
   settingsTarget('infra-services'),
-  settingsTarget('update-accel'),
   settingsTarget('short-links'),
   settingsTarget('peer-sync'),
 ];

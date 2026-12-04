@@ -2,14 +2,12 @@
 paths:
   - "prd-admin/src/**/*.ts"
   - "prd-admin/src/**/*.tsx"
-  - "prd-desktop/src/**/*.ts"
-  - "prd-desktop/src/**/*.tsx"
 ---
 
 # 前端架构规则
 
 **一句话**：前端只发指令、只展示后端结果，不维护业务中间态；类型到图标或组件的映射一律走注册表，不写 switch。
-**什么时候撞上**：写 prd-admin 或 prd-desktop 的任何 TypeScript 代码。
+**什么时候撞上**：写 prd-admin 的任何 TypeScript 代码。
 
 ## 核心原则
 

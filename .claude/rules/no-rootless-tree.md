@@ -2,7 +2,6 @@
 paths:
   - "prd-api/src/**/*.cs"
   - "prd-admin/src/**/*.tsx"
-  - "prd-desktop/src/**/*.tsx"
 ---
 
 # 无根之木禁令 & 借用法则
