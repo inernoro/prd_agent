@@ -250,7 +250,6 @@ function getAppDisplayName(app: string): string {
     'document-store': '知识库 文档空间',
     'channel-adapter': 'Channel Adapter 渠道接入',
     'emergence-explorer': 'Emergence Explorer 涌现探索',
-    'skill-agent': 'Skill Agent 技能',
     system: 'System 系统',
     admin: 'Admin 管理后台',
     'prd-agent-web': 'Admin 管理后台',

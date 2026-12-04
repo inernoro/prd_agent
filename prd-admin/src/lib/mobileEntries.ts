@@ -1,5 +1,5 @@
 import {
-  BookOpen, Bug, CalendarCheck, Feather, FileText, FilePlus, Globe, Image, LayoutGrid, Mic, Newspaper, Presentation, Store,
+  BookOpen, Bug, CalendarCheck, Clapperboard, Feather, FileText, FilePlus, Globe, Image, LayoutGrid, Mic, Newspaper, Store,
   type LucideIcon,
 } from 'lucide-react';
 import { INK_HUES } from '@/lib/tileAccent';
@@ -36,6 +36,6 @@ export const MOBILE_CREATE: MobileEntry[] = [
   { key: 'daily-log', title: '记日报', route: '/report-agent?tab=dailyLog', Icon: CalendarCheck, hue: INK_HUES.slate },
   { key: 'image', title: '生图', route: '/visual-agent', Icon: Image, hue: INK_HUES.clay },
   { key: 'article', title: '写文章', route: '/literary-agent?new=1', Icon: Feather, hue: INK_HUES.pine },
-  { key: 'ppt', title: '做 PPT', route: '/md-to-ppt-agent', Icon: Presentation, hue: INK_HUES.steel },
+  { key: 'quick', title: '快速创作', route: '/quick-creation-agent', Icon: Clapperboard, hue: INK_HUES.steel },
   { key: 'web', title: '传网页', route: '/web-pages?new=1', Icon: Globe, hue: INK_HUES.celadon },
 ];

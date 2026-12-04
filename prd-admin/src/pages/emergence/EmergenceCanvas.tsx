@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
+import { useIsMobile } from '@/hooks/useBreakpoint';
 import { useHistoryBackedView } from '@/hooks/useHistoryBackedView';
 import {
   ReactFlow,
@@ -15,10 +16,10 @@ import {
   useReactFlow,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
-import { Sparkle, TreePine, Download, Plus, Star, MousePointerClick, Zap, X, Info, Wand2, StopCircle } from 'lucide-react';
+import { Download, Plus, StopCircle, Wand2 } from 'lucide-react';
 import { useSseStream, connectSse, type SsePhase } from '@/lib/useSseStream';
 import { toast } from '@/lib/toast';
-import { TabBar } from '@/components/design/TabBar';
+import { PageHeader } from '@/components/design/PageHeader';
 import { Button } from '@/components/design/Button';
 import { MapSectionLoader } from '@/components/ui/VideoLoader';
 import { api } from '@/services/api';
@@ -32,11 +33,10 @@ import { EmergenceFlowNode, type EmergenceNodeData } from './EmergenceNode';
 import { EmergenceCreateDialog } from './EmergenceCreateDialog';
 import { EmergenceIntroPage } from './EmergenceIntroPage';
 import { EmergenceInspireDialog } from './EmergenceInspireDialog';
-import { EmergenceTreeCard } from './EmergenceTreeCard';
+import { EmergenceTreeCard, type TreeSummary } from './EmergenceTreeCard';
 import { EmergenceEmergePopover } from './EmergenceEmergePopover';
 import './emergence.css';
 
-const INTRO_SEEN_KEY = 'emergence.intro.seen';
 // 一次探索/涌现预期的子节点数（仅用于预留 band 居中，多/少都不影响已落位节点）
 const EXPECTED_CHILDREN = 4;
 // 生成"播放"结束、临时面板消失后，等这么久再出第一个节点。
@@ -49,10 +49,12 @@ const REVEAL_INTERVAL_MS = 650;
 const nodeTypes = { emergence: EmergenceFlowNode };
 
 // ── 维度颜色（MiniMap / 边复用）──
-const dimColor: Record<number, string> = {
-  1: 'rgba(59,130,246,0.7)',
-  2: 'rgba(147,51,234,0.7)',
-  3: 'rgba(234,179,8,0.7)',
+const dimColor: Record<number, string> = Object.fromEntries(['blue', 'violet', 'amber'].map((name, index) => [index + 1, `color-mix(in srgb, var(--accent-fg-${name}) 55%, transparent)`]));
+
+const GUIDE = {
+  seed: '点第一张卡上的「探索」，看看它能长出什么',
+  explored: '有三个以上想法后，可以用右上角的「涌现」把它们组合起来',
+  emerged: '再试试「涌现」里的大胆设想',
 };
 
 // 布局常量
@@ -749,15 +751,14 @@ function EmergenceCanvasInner({ treeId, onBack }: CanvasProps) {
   }, [treeId, treeTitle]);
 
   // ── 引导状态 ──
+  const isMobile = useIsMobile();
   const [guideStep, setGuideStep] = useState<'seed' | 'explored' | 'emerged'>('seed');
-  const [guideDismissed, setGuideDismissed] = useState(false);
 
   useEffect(() => {
-    if (guideDismissed) return;
     if (nodeCount <= 1) setGuideStep('seed');
     else if (nodeCount < 5) setGuideStep('explored');
     else setGuideStep('emerged');
-  }, [nodeCount, guideDismissed]);
+  }, [nodeCount]);
 
   void exploreTick; // 订阅 tick，stop 按钮 / 探索态随之刷新
   const exploreCount = activeExploresRef.current.size;
@@ -765,29 +766,11 @@ function EmergenceCanvasInner({ treeId, onBack }: CanvasProps) {
   // 渐显未完成也算"流式中"：停止按钮保持、涌现/整理保持禁用，直到子节点全部出完
   const isStreaming = isExploring || isEmerging || revealingRef.current.size > 0;
 
-  const guideContent: Record<string, { title: string; desc: string; icon: typeof Zap }> = {
-    seed: { title: '点击种子节点的「探索」按钮', desc: 'AI 会基于种子内容，在系统内寻找可实现的子功能', icon: MousePointerClick },
-    explored: { title: '继续探索，或尝试涌现', desc: '节点达到 3 个后，顶部会出现「二维涌现」按钮——AI 将组合多个节点发现新可能', icon: Sparkle },
-    emerged: { title: '尝试三维幻想', desc: '放宽技术约束，想象 3-5 年后的可能性。每个幻想仍需标注假设条件', icon: Star },
-  };
-
   return (
     <div className="h-full min-h-0 flex flex-col">
-      {/* 顶部 TabBar */}
-      <TabBar
-        title={
-          <div className="flex items-center gap-2">
-            <button onClick={onBack} className="text-[12px] cursor-pointer hover-bg-soft px-2 py-1 rounded-[8px] transition-colors duration-200"
-              style={{ color: 'var(--text-muted)' }}>
-              ← 返回
-            </button>
-            <TreePine size={14} style={{ color: 'var(--text-muted)' }} />
-            <span className="text-[13px] font-semibold" style={{ color: 'var(--text-primary)' }}>{treeTitle}</span>
-            <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>{nodeCount} 个节点</span>
-          </div>
-        }
+      <PageHeader title={treeTitle} description={isStreaming ? undefined : GUIDE[guideStep]} onBack={onBack} backLabel="返回涌现树列表" meta={<span className="shrink-0 text-[13px] text-token-muted">{nodeCount} 个想法</span>}
         actions={
-          <div className="flex items-center gap-2">
+          <>
             {isStreaming && (
               <Button
                 variant="ghost"
@@ -798,7 +781,7 @@ function EmergenceCanvasInner({ treeId, onBack }: CanvasProps) {
                 }}
                 title={isExploring && exploreCount > 1 ? `停止全部 ${exploreCount} 条探索` : '停止当前 AI 流式生成'}
               >
-                <StopCircle size={13} style={{ color: 'rgba(239,68,68,0.85)' }} />
+                <StopCircle size={13} style={{ color: 'var(--semantic-danger-text)' }} />
                 {isExploring && exploreCount > 1 ? `停止 ${exploreCount} 条` : '停止'}
               </Button>
             )}
@@ -817,7 +800,7 @@ function EmergenceCanvasInner({ treeId, onBack }: CanvasProps) {
             <Button variant="secondary" size="xs" onClick={handleExport}>
               <Download size={13} /> 导出
             </Button>
-          </div>
+          </>
         }
       />
 
@@ -847,101 +830,26 @@ function EmergenceCanvasInner({ treeId, onBack }: CanvasProps) {
           panActivationKeyCode="Space"
           selectionOnDrag={false}
         >
-          <Background variant={BackgroundVariant.Dots} gap={20} size={1} color="rgba(255,255,255,0.03)" />
-          <MiniMap
-            style={{ background: 'rgba(0,0,0,0.4)', borderRadius: 12, border: '1px solid rgba(255,255,255,0.08)' }}
-            maskColor="rgba(0,0,0,0.6)"
+          <Background variant={BackgroundVariant.Dots} gap={20} size={1} color="var(--border-default)" />
+          {!isMobile && <MiniMap
+            style={{ background: 'var(--bg-secondary)', borderRadius: 12 }}
+            maskColor="var(--nested-block-bg)"
             nodeColor={(n) => dimColor[(n.data as EmergenceNodeData)?.dimension ?? 1] ?? dimColor[1]}
             pannable
             zoomable={false}
-          />
+          />}
 
           {/* 图例 */}
-          <Panel position="bottom-left">
-            <div
-              className="surface-tone-dark flex items-center gap-3.5 px-3.5 py-2 rounded-[10px]"
-              style={{
-                background: 'rgba(15,16,20,0.85)',
-                border: '1px solid rgba(255,255,255,0.1)',
-                backdropFilter: 'blur(16px) saturate(140%)',
-                WebkitBackdropFilter: 'blur(16px) saturate(140%)',
-                boxShadow: '0 4px 12px -2px rgba(0,0,0,0.5)',
-              }}
-            >
-              {[
-                { d: 1 as const, label: '一维·系统内', solid: 'rgb(120,180,255)' },
-                { d: 2 as const, label: '二维·跨系统', solid: 'rgb(200,150,255)' },
-                { d: 3 as const, label: '三维·幻想', solid: 'rgb(252,211,77)' },
-              ].map(item => (
-                <span key={item.d} className="inline-flex items-center gap-1.5">
-                  <span
-                    style={{
-                      width: 8,
-                      height: 8,
-                      borderRadius: '50%',
-                      background: item.solid,
-                      boxShadow: `0 0 6px ${item.solid}`,
-                      flexShrink: 0,
-                    }}
-                  />
-                  <span
-                    className="text-[11px] font-medium whitespace-nowrap"
-                    style={{ color: item.solid }}
-                  >
-                    {item.label}
-                  </span>
+          {!isMobile && <Panel position="bottom-left">
+            <div className="flex items-center gap-4 text-[12px] text-token-secondary">
+              {['现在就能做', '组合出来的', '大胆设想'].map((label, index) => (
+                <span key={label} className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                  <span className="size-2 rounded-full" style={{ background: dimColor[index + 1] }} />{label}
                 </span>
               ))}
             </div>
-          </Panel>
+          </Panel>}
 
-          {/* 引导面板 */}
-          {!guideDismissed && guideContent[guideStep] && !isStreaming && (
-            <Panel position="bottom-right">
-              {(() => {
-                const g = guideContent[guideStep];
-                return (
-                  <div className="w-[260px] p-3.5 rounded-[12px] relative"
-                    style={{
-                      background: 'linear-gradient(180deg, var(--glass-bg-start) 0%, var(--glass-bg-end) 100%)',
-                      border: '1px solid rgba(147,51,234,0.18)',
-                      backdropFilter: 'blur(40px) saturate(180%)',
-                      boxShadow: '0 8px 24px -4px rgba(0,0,0,0.4), inset 0 1px 1px rgba(255,255,255,0.08)',
-                    }}>
-                    <button
-                      onClick={() => setGuideDismissed(true)}
-                      className="absolute top-2 right-2 w-5 h-5 rounded-[6px] flex items-center justify-center cursor-pointer hover-bg-soft transition-colors duration-200"
-                      style={{ color: 'var(--text-muted)' }}>
-                      <X size={11} />
-                    </button>
-                    <div className="flex items-start gap-2.5">
-                      <div className="w-7 h-7 rounded-[8px] flex items-center justify-center flex-shrink-0 mt-0.5"
-                        style={{ background: 'rgba(147,51,234,0.1)', border: '1px solid rgba(147,51,234,0.15)' }}>
-                        <g.icon size={13} style={{ color: 'var(--accent-fg-violet)' }} />
-                      </div>
-                      <div className="min-w-0 pr-4">
-                        <p className="text-[12px] font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>
-                          {g.title}
-                        </p>
-                        <p className="text-[11px] leading-[1.5]" style={{ color: 'var(--text-muted)' }}>
-                          {g.desc}
-                        </p>
-                      </div>
-                    </div>
-                    <div className="flex gap-1.5 mt-3 justify-center">
-                      {['seed', 'explored', 'emerged'].map((s) => (
-                        <div key={s} className="h-1 rounded-full transition-all duration-300"
-                          style={{
-                            width: s === guideStep ? 20 : 6,
-                            background: s === guideStep ? 'rgba(147,51,234,0.7)' : 'rgba(255,255,255,0.1)',
-                          }} />
-                      ))}
-                    </div>
-                  </div>
-                );
-              })()}
-            </Panel>
-          )}
         </ReactFlow>
       </div>
 
@@ -970,17 +878,9 @@ export function EmergenceExplorerPage() {
     onExit: () => setSelectedTreeId(null),
     onRestore: (id) => { setSelectedTreeId(id); },
   });
-  const [trees, setTrees] = useState<Array<{ id: string; title: string; description?: string; nodeCount: number; updatedAt: string }>>([]);
+  const [trees, setTrees] = useState<TreeSummary[]>([]);
   const [loading, setLoading] = useState(true);
-  const [showIntro, setShowIntro] = useState<boolean>(() => {
-    if (typeof window === 'undefined') return false;
-    return sessionStorage.getItem(INTRO_SEEN_KEY) !== '1';
-  });
-
-  const dismissIntro = useCallback(() => {
-    sessionStorage.setItem(INTRO_SEEN_KEY, '1');
-    setShowIntro(false);
-  }, []);
+  const [showIntro, setShowIntro] = useState(false);
 
   const seedTitle = searchParams.get('seedTitle');
   const seedSourceType = searchParams.get('seedSourceType');
@@ -988,10 +888,9 @@ export function EmergenceExplorerPage() {
 
   useEffect(() => {
     if (seedSourceId) {
-      dismissIntro();
       setShowCreate(true);
     }
-  }, [seedSourceId, dismissIntro]);
+  }, [seedSourceId]);
 
   const loadTrees = useCallback(async () => {
     setLoading(true);
@@ -1011,99 +910,24 @@ export function EmergenceExplorerPage() {
     );
   }
 
-  // 介绍页
-  if (showIntro) {
-    return (
-      <>
-        <EmergenceIntroPage
-          hasTrees={trees.length > 0}
-          onStart={dismissIntro}
-          onCreateFirst={() => {
-            dismissIntro();
-            setShowCreate(true);
-          }}
-        />
-        {showCreate && (
-          <EmergenceCreateDialog
-            onClose={() => {
-              setShowCreate(false);
-              if (seedSourceId) setSearchParams({}, { replace: true });
-            }}
-            onCreated={(treeId) => {
-              setShowCreate(false);
-              setSelectedTreeId(treeId);
-              if (seedSourceId) setSearchParams({}, { replace: true });
-            }}
-            initialSeedTitle={seedTitle ? decodeURIComponent(seedTitle) : undefined}
-            initialSeedSourceType={seedSourceType ?? undefined}
-            initialSeedSourceId={seedSourceId ?? undefined}
-          />
-        )}
-      </>
-    );
-  }
-
-  // 树列表模式
+  const intro = showIntro || (!loading && trees.length === 0);
   return (
-    <div className="h-full min-h-0 flex flex-col overflow-x-hidden overflow-y-auto gap-5">
-      <TabBar
-        title="涌现探索器"
-        icon={<TreePine size={14} />}
-        actions={
-          <div className="flex items-center gap-2">
-            <Button data-tour-id="emergence-about" variant="ghost" size="xs" onClick={() => setShowIntro(true)}>
-              <Info size={13} /> 关于涌现
-            </Button>
-            <Button data-tour-id="emergence-create-tree" variant="primary" size="xs" onClick={() => setShowCreate(true)}>
-              <Plus size={13} /> 新建涌现树
-            </Button>
-          </div>
-        }
-      />
+    <div className="flex h-full min-h-0 flex-col gap-5">
+      <PageHeader title="涌现" description="从一段内容出发，和 AI 一起找下一步做什么"
+        onBack={showIntro && trees.length > 0 ? () => setShowIntro(false) : undefined}
+        actions={trees.length > 0 && (
+          <>
+            {!showIntro && <Button data-tour-id="emergence-about" variant="ghost" size="xs" onClick={() => setShowIntro(true)}>怎么用</Button>}
+            <Button data-tour-id="emergence-create-tree" variant="primary" size="xs" onClick={() => setShowCreate(true)}><Plus size={15} />新建涌现树</Button>
+          </>
+        )} />
 
-      <div data-tour-id="emergence-tree-list" className="px-5 pb-6 w-full">
-        {loading ? (
-          <MapSectionLoader text="加载中..." />
-        ) : trees.length === 0 ? (
-          <div className="flex flex-col items-center justify-center py-12">
-            <TreePine size={44} style={{ color: 'var(--text-muted)', opacity: 0.3, marginBottom: 20 }} />
-            <p className="text-[16px] font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>
-              涌现探索器
-            </p>
-            <p className="text-[12px] mb-6" style={{ color: 'var(--text-muted)' }}>
-              从一颗种子开始，AI 帮你发现下一步做什么
-            </p>
-
-            <div className="grid grid-cols-3 gap-4 mb-8 max-w-[560px] w-full">
-              {[
-                { step: '1', icon: TreePine, title: '种下种子', desc: '上传一段文档或方案作为起点' },
-                { step: '2', icon: Zap, title: '探索生长', desc: '点击节点，AI 基于现实能力生成子功能' },
-                { step: '3', icon: Sparkle, title: '涌现组合', desc: '多个节点交叉组合，发现意想不到的可能' },
-              ].map(s => (
-                <div key={s.step} className="surface-inset rounded-[12px] p-4 flex flex-col items-center text-center">
-                  <div className="w-8 h-8 rounded-full flex items-center justify-center mb-2.5"
-                    style={{ background: 'rgba(147,51,234,0.08)', border: '1px solid rgba(147,51,234,0.12)' }}>
-                    <s.icon size={14} style={{ color: 'var(--accent-fg-violet)' }} />
-                  </div>
-                  <p className="text-[12px] font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>
-                    {s.title}
-                  </p>
-                  <p className="text-[11px] leading-[1.5]" style={{ color: 'var(--text-muted)' }}>
-                    {s.desc}
-                  </p>
-                </div>
-              ))}
-            </div>
-
-            <Button variant="primary" size="md" onClick={() => setShowCreate(true)}>
-              <Plus size={15} /> 种下第一颗种子
-            </Button>
-          </div>
+      <div data-tour-id="emergence-tree-list" className="flex min-h-0 flex-1 flex-col overflow-y-auto" style={{ overscrollBehavior: 'contain' }}>
+        {loading && trees.length === 0 ? <MapSectionLoader text="正在读取涌现树" /> : intro ? (
+          <EmergenceIntroPage onCreate={() => setShowCreate(true)} />
         ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 items-stretch">
-            {trees.map(t => (
-              <EmergenceTreeCard key={t.id} tree={t} onOpen={setSelectedTreeId} />
-            ))}
+          <div className="grid grid-cols-1 gap-4 pb-6 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+            {trees.map((tree) => <EmergenceTreeCard key={tree.id} tree={tree} onOpen={setSelectedTreeId} />)}
           </div>
         )}
       </div>
@@ -1116,6 +940,7 @@ export function EmergenceExplorerPage() {
           }}
           onCreated={(treeId) => {
             setShowCreate(false);
+            setShowIntro(false);
             setSelectedTreeId(treeId);
             if (seedSourceId) setSearchParams({}, { replace: true });
           }}

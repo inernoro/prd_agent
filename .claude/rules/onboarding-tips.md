@@ -43,7 +43,7 @@ paths:
   | 海鲜市场 | `/marketplace` | `marketplace-page-guide` | 6 |
   | 模型排行榜 | `/model-leaderboard` | `model-leaderboard-page-guide` | 9 |
   | 智识殿堂 | `/library` | `library-landing-page-guide` | 7 |
-  | 作品广场 | `/showcase` | `showcase-page-guide` | 6 |
+  | 作品广场 | `/showcase` | `showcase-gallery-page-guide` | 3 |
   | 缺陷管理 | `/defect-agent` | `defect-page-guide` | 8（贯通:浏览→打开提交面板→填写→提交） |
   | PR 审查 | `/pr-review` | `pr-review-page-guide` | 4 |
   | 涌现探索器 | `/emergence` | `emergence-page-guide` | 4 |

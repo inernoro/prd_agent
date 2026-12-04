@@ -79,6 +79,7 @@ import { RelativeTime } from '@/components/ui/RelativeTime';
 import { ColleagueWorks } from '@/components/showcase/ColleagueWorks';
 import { useColleagueWorks } from '@/components/showcase/useColleagueWorks';
 import { ShowcaseGallery } from '@/components/showcase/ShowcaseGallery';
+import { SHOWCASE_TYPES } from '@/components/showcase/showcaseTypes';
 import { DesktopDownloadDialog } from '@/components/ui/DesktopDownloadDialog';
 import { WeeklyPosterModal } from '@/components/weekly-poster/WeeklyPosterModal';
 import { SegmentPills } from '@/components/design/SegmentPills';
@@ -156,7 +157,7 @@ type HomeQuickLink = {
 const QUICK_LINKS_BASE: HomeQuickLink[] = [
   { id: 'marketplace', icon: Store, label: '海鲜市场', desc: '发现和 Fork 优质提示词与配置', path: '/marketplace' },
   { id: 'library', icon: Library, label: '智识殿堂', desc: '探索社区共享的知识库', path: '/library' },
-  { id: 'showcase', icon: Sparkles, label: '作品广场', desc: '探索 AI 驱动的创意作品与灵感', path: '/showcase' },
+  { id: 'showcase', icon: Sparkles, label: '作品广场', desc: '看看大家公开的图、文章和视频', path: '/showcase' },
   { id: 'updates', icon: Sparkles, label: '更新中心', desc: '代码级周报 · 本周仓库变更速览', path: '/changelog' },
 ];
 
@@ -236,7 +237,7 @@ const FEATURED_AGENT_KEYS = [
   'literary-agent',
   'defect-agent',
   'report-agent',
-  'md-to-ppt-agent',
+  'quick-creation-agent',
   'pr-review',
 ];
 
@@ -369,6 +370,7 @@ function SectionHead({
 
 export default function AgentLauncherPage() {
   const [searchQuery, setSearchQuery] = useState('');
+  const [showcaseType, setShowcaseType] = useState('');
   const [deskOpen, setDeskOpen] = useState(false);
   const cinematic = useEntrySkinStore(s => s.skin === 'companion');
   const showingDesk = !cinematic || deskOpen;
@@ -941,8 +943,11 @@ export default function AgentLauncherPage() {
               </section>
 
               <section className="home-desk-section" aria-labelledby="home-showcase-heading">
-                <SectionHead title="作品广场" headingId="home-showcase-heading" />
-                <ShowcaseGallery />
+                <SectionHead title="作品广场" headingId="home-showcase-heading" action={
+                  <SegmentPills ariaLabel="按类型看作品" value={showcaseType} onChange={setShowcaseType}
+                    options={SHOWCASE_TYPES.map(({ key, label }) => ({ value: key, label }))} />
+                } />
+                <ShowcaseGallery type={showcaseType} onShowAll={() => setShowcaseType('')} />
               </section>
             </>
           )}

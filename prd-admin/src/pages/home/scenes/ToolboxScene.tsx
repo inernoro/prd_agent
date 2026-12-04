@@ -63,8 +63,10 @@ const ICON_PATHS: Record<string, string> = {
   FileText: 'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6M9 13h6M9 17h4',
   AudioLines: 'M2 12h2M6 8v8M10 5v14M14 8v8M18 10v4M22 12h-2',
   Blocks: 'M4 4h7v7H4zM13 13h7v7h-7zM13 4h7v7h-7zM4 13h7v7H4z',
-  Swords: 'M14 4h6v6M20 4l-8 8M4 14l6 6M4 20h6v-6M10 4H4v6M20 20h-6v-6',
-  PaSecretary: 'M12 3a4 4 0 1 0 0 8 4 4 0 0 0 0-8M4 21a8 8 0 0 1 16 0',
+  ClipboardCheck: 'M9 3h6v4H9zM9 5H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-3M9 14l2 2 4-4',
+  Globe: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18',
+  ListTree: 'M8 5h13M13 12h8M13 19h8M3 4v6a2 2 0 0 0 2 2h4M3 10v7a2 2 0 0 0 2 2h4',
+  Plug: 'M9 2v5M15 2v5M6 7h12v4a6 6 0 0 1-12 0zM12 17v5',
 };
 export const FALLBACK_ICON = 'M4 4h16v16H4z';
 

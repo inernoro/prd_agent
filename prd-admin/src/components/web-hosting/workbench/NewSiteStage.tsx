@@ -38,7 +38,7 @@ import {
 } from '../designAttachments';
 import { runtimeCardTitle, titleFromFileName } from '../siteGenerateOptions';
 import { useSiteGenerationRun } from './useSiteGenerationRun';
-import { missingRuntimeBlocker } from './outputForm';
+import { missingRuntimeBlocker } from './missingRuntimeBlocker';
 import { PersonalStyleDialog } from './PersonalStyleDialog';
 import { DESIGN_SYSTEM_KEY_PREFIX, presetSelection, selectionStyleId, type StyleGallerySelection } from './StyleGallery';
 import { StyleThumbnail } from './StyleThumbnail';

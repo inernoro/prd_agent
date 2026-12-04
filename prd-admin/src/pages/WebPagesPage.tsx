@@ -511,7 +511,7 @@ export default function WebPagesPage() {
       return;
     }
     const launch = parseDesignArtifactLaunch(location.search);
-    if (!launch || launch.target !== 'web-page') return;
+    if (!launch) return;
     consumedLaunchRef.current = location.search;
     // 深链直接开生成工作台时也要快照空间：这条路径以前从不设 ref，
     // 归属会用到上一次打开上传弹窗时的旧值（或默认的个人空间）。

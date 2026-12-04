@@ -31,7 +31,7 @@ import {
 } from './useSiteEditSession';
 import type { GenerationIntro } from './NewSiteStage';
 import { RevisionRunRecord } from './RevisionRunRecord';
-import { missingRuntimeBlocker } from './outputForm';
+import { missingRuntimeBlocker } from './missingRuntimeBlocker';
 import {
   AssistantBubble,
   PageSkeleton,

@@ -479,7 +479,7 @@ describe('主题系统契约', () => {
     expect(tagPalette).not.toMatch(/text:\s*'rgba\(/);
     expect(shareDock).toContain('share-dock__panel');
     expect(shareDock).not.toMatch(/text-white|bg-black|bg-\[#/);
-    expect(creatorFilter).toContain("'var(--text-secondary)'");
+    expect(creatorFilter).toContain('creator-chip');
     expect(creatorFilter).not.toMatch(/rgba\(255\s*,\s*255\s*,\s*255/);
   });
 
@@ -798,9 +798,8 @@ describe('主题系统契约', () => {
     expect(infraServices).not.toMatch(/text-white(?:\/\d+)?\b/);
     expect(infraServices).not.toMatch(/rgba\(255\s*,\s*255\s*,\s*255|rgba\(0\s*,\s*0\s*,\s*0/);
 
-    expect(emergenceCard).toContain("color: 'var(--text-secondary)'");
-    expect(emergenceCard).toContain("background: 'linear-gradient(180deg, transparent, var(--bg-card-hover))'");
-    expect(emergenceCard).not.toMatch(/color:\s*hsla?\(/);
+    expect(emergenceCard).toContain('text-token-primary');
+    expect(emergenceCard).not.toMatch(/hsla|linear-gradient|rgba/);
   });
 
   it('CDS Agent 跟随主题，不再固定暗色', () => {

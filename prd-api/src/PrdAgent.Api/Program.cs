@@ -484,11 +484,8 @@ builder.Services.AddScoped<PrdAgent.Api.Services.PmAgentService>();
 builder.Services.AddScoped<PrdAgent.Api.Services.MarketingConsultService>();
 
 // 演讲智能体（长文本 → 思维导图演讲）
-builder.Services.AddScoped<PrdAgent.Api.Services.SpeechAgentService>();
 
 // 技能引导 Agent
-builder.Services.AddScoped<PrdAgent.Infrastructure.Services.SkillAgentService>();
-builder.Services.AddSingleton<PrdAgent.Core.Interfaces.ISkillAgentSessionStore, PrdAgent.Infrastructure.Services.SkillAgentSessionStore>();
 
 // 文档订阅同步引擎。用户可控 URL 禁止自动重定向，避免首跳校验后跳入内网。
 builder.Services.AddHttpClient("DocumentSync")

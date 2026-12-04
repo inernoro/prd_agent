@@ -2439,7 +2439,7 @@ function StoreDetailView({ storeId, onBack, onOpenLibrary, onOpenLegacySyncPanel
         </Button>
       </span>
       {selectedDocEntry && (
-        <Button variant="secondary" size="xs" onClick={() => setShowDesignLauncher(true)} title="用当前文档生成网页或 HTML PPT">
+        <Button variant="secondary" size="xs" onClick={() => setShowDesignLauncher(true)} title="用当前文档生成网页或视频">
           <Wand2 size={13} /> 智能生成
         </Button>
       )}
@@ -2521,7 +2521,7 @@ function StoreDetailView({ storeId, onBack, onOpenLibrary, onOpenLegacySyncPanel
                 variant="primary"
                 size="xs"
                 onClick={() => setShowDesignLauncher(true)}
-                title="用当前文档生成网页或 HTML PPT"
+                title="用当前文档生成网页或视频"
               >
                 <Wand2 size={13} /> 智能生成
               </Button>

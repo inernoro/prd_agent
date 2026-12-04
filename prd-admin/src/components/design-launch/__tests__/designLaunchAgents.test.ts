@@ -1,28 +1,20 @@
 import { describe, expect, it } from 'vitest';
-import { DESIGN_ARTIFACT_TARGETS, parseDesignArtifactLaunch } from '@/lib/designArtifactLaunch';
-import { buildGenerateLaunchPath, contentSourceEntryId, DESIGN_LAUNCH_AGENTS } from '../designLaunchAgents';
+import { parseDesignArtifactLaunch } from '@/lib/designArtifactLaunch';
+import { buildGenerateLaunchPath, contentSourceEntryId } from '../designLaunchAgents';
 
-describe('生成入口的智能体清单', () => {
-  it('每个生成目标都有一张卡，且只有一张', () => {
-    expect(DESIGN_LAUNCH_AGENTS.map((agent) => agent.target)).toEqual([...DESIGN_ARTIFACT_TARGETS]);
-    for (const agent of DESIGN_LAUNCH_AGENTS) {
-      expect(agent.title.trim()).not.toBe('');
-      expect(agent.description.trim()).not.toBe('');
-    }
-  });
-
+describe('用内容做成网页的深链', () => {
   it('入口构造的深链能被工作台原样解析回来源', () => {
     const source = { storeId: 'store-a', entryId: 'entry-b', title: '周会 & 复盘', storeName: '团队知识库' };
-    for (const target of DESIGN_ARTIFACT_TARGETS) {
-      const path = buildGenerateLaunchPath(target, source);
-      expect(parseDesignArtifactLaunch(path.slice(path.indexOf('?')))).toEqual({
-        target,
-        sourceStoreId: 'store-a',
-        sourceEntryId: 'entry-b',
-        sourceTitle: '周会 & 复盘',
-        sourceStoreName: '团队知识库',
-      });
-    }
+    const path = buildGenerateLaunchPath(source);
+    expect(path.startsWith('/web-pages?')).toBe(true);
+    expect(parseDesignArtifactLaunch(path.slice(path.indexOf('?')))).toEqual({
+      sourceStoreId: 'store-a',
+      sourceEntryId: 'entry-b',
+      sourceTitle: '周会 & 复盘',
+      sourceStoreName: '团队知识库',
+    });
+    // 已经删掉的网页 PPT 深链不再认，免得老书签打开一个空的生成页
+    expect(parseDesignArtifactLaunch('?designTarget=html-ppt&sourceStore=s&sourceEntry=e&sourceTitle=t')).toBeNull();
   });
 });
 

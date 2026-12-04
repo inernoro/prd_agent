@@ -50,7 +50,7 @@ import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { cn } from '@/lib/cn';
 import { PA_SECRETARY_ICON, PaSecretary } from '@/lib/paSecretaryIconRegistry';
-import { glassPanel, glassSidebar, glassMobileHeader } from '@/lib/glassStyles';
+import { glassPanel, glassMobileHeader } from '@/lib/glassStyles';
 import { useAuthStore } from '@/stores/authStore';
 import { useAgentSwitcherStore } from '@/stores/agentSwitcherStore';
 import { useThemeStore } from '@/stores/themeStore';
@@ -73,7 +73,7 @@ import { useReaderChromeStore } from '@/stores/readerChromeStore';
 import { MobileSafeBoundary } from '@/components/MobileSafeBoundary';
 import { MobileCompatGate } from '@/components/MobileCompatGate';
 import { resolveAvatarUrl } from '@/lib/avatar';
-import { isMenuKeyboardActivation, resolveAccountAvatarAction } from './accountAvatarAction';
+import { resolveAccountAvatarAction } from './accountAvatarAction';
 import { UserAvatar } from '@/components/ui/UserAvatar';
 import { AvatarProgressRing } from '@/components/daily-tips/AvatarProgressRing';
 import { LearningCenterMenuHint } from '@/components/daily-tips/LearningCenterTeaser';
@@ -96,7 +96,7 @@ import { finishEntryArrival, useEntryArrival } from '@/components/effects/entryA
 import { useNotificationToast } from '@/components/notifications/useNotificationToast';
 import { needsAttention, notificationToastKey } from '@/lib/notificationPresentation';
 import { isEscalationNotification } from '@/lib/notificationTypeRegistry';
-import { GlobalDefectSubmitDialog, DefectSubmitButton } from '@/components/ui/GlobalDefectSubmitDialog';
+import { GlobalDefectSubmitDialog } from '@/components/ui/GlobalDefectSubmitDialog';
 import { useGlobalDefectStore } from '@/stores/globalDefectStore';
 import { NotificationSubscriptionsPanel } from '@/components/notifications/NotificationSubscriptionsPanel';
 import { ChangelogBell } from '@/components/changelog/ChangelogBell';
@@ -184,7 +184,6 @@ export default function AppShell() {
   const isRoot = useAuthStore((s) => s.isRoot);
   const hasLlmGatewayAccess = canOpenLlmGateway(permissions, isRoot);
   const canAiEditAvatar = isRoot || permissions.includes('super') || permissions.includes('visual-agent.use');
-  const collapsed = useLayoutStore((s) => s.navCollapsed);
   const fullBleedMain = useLayoutStore((s) => s.fullBleedMain);
   const edgeToEdgeMain = useLayoutStore((s) => s.edgeToEdgeMain);
   const mobileDrawerOpen = useLayoutStore((s) => s.mobileDrawerOpen);
@@ -282,19 +281,6 @@ export default function AppShell() {
       return;
     }
     handleUserMenuOpenChange(true);
-  }, [handleUserMenuOpenChange]);
-  // 展开态的用户名按钮：纯 toggle，不再是 Trigger（一个 Root 只能有一个锚点，锚点归头像）。
-  const handleUserMenuTogglePointerDown = useCallback((event: React.PointerEvent<HTMLButtonElement>) => {
-    if (event.button !== 0) return;
-    event.preventDefault();
-    handleUserMenuOpenChange(!userMenuOpenRef.current);
-  }, [handleUserMenuOpenChange]);
-  // 不再是 Trigger 就没有它自带的键盘激活；Enter / Space 不发 pointerdown，
-  // 必须自己补，否则这个按钮对键盘用户是死的。
-  const handleUserMenuToggleKeyDown = useCallback((event: React.KeyboardEvent<HTMLButtonElement>) => {
-    if (!isMenuKeyboardActivation(event.key)) return;
-    event.preventDefault();
-    handleUserMenuOpenChange(!userMenuOpenRef.current);
   }, [handleUserMenuOpenChange]);
   const [notificationDialogOpen, setNotificationDialogOpen] = useState(false);
   const [notificationDialogTab, setNotificationDialogTab] = useState<'list' | 'subscriptions'>('list');
@@ -565,15 +551,10 @@ export default function AppShell() {
   const setThemeConfig = useThemeStore((s) => s.setConfig);
   const materialChoice = useThemeStore((s) => s.config.material ?? 'solid');
   const glassOn = materialChoice === 'glass';
-  // 侧边栏玻璃恒开：sidebarGlass 已归一化为系统预设 always（素色材质下由 token 自动压平）。
-  // 不再读存量 config.sidebarGlass——旧值 never/auto 的用户已无 UI 可改，读原始值会让
-  // 侧栏永远丢玻璃处理（Codex P2）。
-  const useSidebarGlass = true;
-
-  const asideWidth = collapsed ? 68 : 176;
+  const asideWidth = 68;
   // 专注模式（fullBleedMain）、移动端下隐藏侧栏，主区最大化
   const focusHideAside = fullBleedMain || isMobile;
-  // 侧栏为全高贴边直边栏（flush rail），主区只需让出栏宽本身
+  // 侧栏和正文是同一张纸，主区只需让出它的宽度
   const mainPadLeft = focusHideAside ? 0 : asideWidth;
   // 桌面端（非专注模式）内容区渲染为全屏画布面板；移动端与 fullBleed 保持原结构
   const useCanvasPanel = !isMobile && !fullBleedMain;
@@ -902,15 +883,9 @@ export default function AppShell() {
 
       {/* 主体容器（背景动画已临时移除以消除渲染卡顿） */}
       <div className="relative h-full w-full">
-        {/* 侧边栏：全高贴边直边栏（移动端隐藏）。
-            2026-07-08 由"12px 悬浮圆角浮岛"改为业界主流的 flush rail
-            （Linear/Slack/Notion/Arc 均此做法）：首页画布全出血后，
-            浮岛侧栏与贴边内容不成对，通到顶底的直边栏两种画布都协调。 */}
+        {/* 左侧导航（手机隐藏）：没有自己的底色、边线和分隔线，和页面是同一张纸，只有当前页浮起一小块 */}
         <aside
-          className={cn(
-            'entry-shell-chrome absolute flex flex-col p-2 transition-[width] duration-220 ease-out',
-            collapsed ? 'gap-1.5 items-center' : 'gap-1.5'
-          )}
+          className="entry-shell-chrome absolute flex flex-col items-center gap-1.5 p-2"
           style={{
             display: focusHideAside ? 'none' : undefined,
             left: 0,
@@ -919,18 +894,6 @@ export default function AppShell() {
             width: focusHideAside ? 0 : asideWidth,
             zIndex: 12,
             opacity: focusHideAside ? 0 : 1,
-            // 根据主题配置决定是否使用液态玻璃效果
-            // 强制创建持久的 GPU 合成层，避免状态变化时频繁创建/销毁合成层导致闪烁
-            transform: 'translateZ(0)',
-            willChange: 'transform',
-            ...(useSidebarGlass ? glassSidebar : {
-              backgroundColor: 'var(--bg-elevated, #1e1e24)',
-              backgroundImage: 'linear-gradient(180deg, rgba(36,38,44,1) 0%, rgba(20,24,28,1) 100%)',
-            }),
-            // flush rail：无圆角、无边线，只靠底色深浅和正文分开（覆盖 glassSidebar 的四边 border/浮岛投影）
-            borderRadius: 0,
-            border: 'none',
-            boxShadow: 'none',
             pointerEvents: focusHideAside ? 'none' : 'auto',
           }}
         >
@@ -940,12 +903,9 @@ export default function AppShell() {
             onClick={() => navigate('/')}
             aria-label="返回首页"
             title="MAP 智能体平台"
-            className={cn(
-              'shrink-0 flex items-center transition-opacity hover:opacity-90',
-              collapsed ? 'justify-center py-2' : 'px-3 py-2'
-            )}
+            className="flex shrink-0 items-center justify-center py-2 transition-opacity hover:opacity-80"
           >
-            <MapBrandMark expanded={!collapsed} />
+            <MapBrandMark />
           </button>
 
           {/* 首页固定在最上面，和下面的导航同一种行、同一个间距，读起来是一列 */}
@@ -957,49 +917,15 @@ export default function AppShell() {
 
           {/* 导航区域容器：包含滚动指示器 */}
           <div className="relative flex-1 min-h-0">
-            {/* 顶部渐变阴影：提示可向上滚动 */}
-            <div
-              className="pointer-events-none absolute top-0 left-0 right-0 z-10 transition-opacity duration-200"
-              style={{
-                height: 32,
-                background: 'linear-gradient(to bottom, var(--bg-elevated, #1e1e24) 0%, transparent 100%)',
-                opacity: !isHomePage && navScrollState.canScroll && !navScrollState.atTop ? 0.95 : 0,
-              }}
-            />
-
             <nav
               ref={navRef}
-              className={cn(
-                'h-full flex flex-col overflow-y-auto overflow-x-hidden nav-scroll-hidden',
-                collapsed ? 'items-center' : ''
-              )}
-              style={{ paddingRight: collapsed ? 0 : 2, paddingBottom: 8 }}
+              className="rail-scroll nav-scroll-hidden flex h-full flex-col items-center overflow-y-auto overflow-x-hidden pb-2"
+              data-more-above={navScrollState.canScroll && !navScrollState.atTop || undefined}
+              data-more-below={navScrollState.canScroll && !navScrollState.atBottom || undefined}
             >
               {groupedNav.map((group, gi) => (
-                <div key={group.key}>
-                  {/* 分组：一小段细线加两侧等距留白，只比行距大一档，不把一列切成几块 */}
-                  {gi > 0 && (
-                    <div
-                      className={cn('mx-auto', collapsed ? 'my-2.5' : 'my-3 mx-3')}
-                      style={{
-                        height: 1,
-                        background: 'var(--border-faint)',
-                        width: collapsed ? 20 : undefined,
-                      }}
-                    />
-                  )}
-
-                  {/* 分组标题（仅展开时显示；自定义导航模式下 group.label 为空，不渲染） */}
-                  {!collapsed && group.label && (
-                    <div
-                      className="px-2.5 pt-1 pb-1 text-[10px] font-semibold tracking-[0.08em] uppercase select-none"
-                      style={{ color: 'var(--text-muted, var(--text-muted))' }}
-                    >
-                      {group.label}
-                    </div>
-                  )}
-
-                  {/* 分组内的导航项 */}
+                // 分组只靠留白，不画线
+                <div key={group.key} className={gi > 0 ? 'mt-4' : undefined}>
                   <div className="flex flex-col gap-1 items-center px-1">
                     {group.items.map((it) => {
                       return (
@@ -1012,24 +938,12 @@ export default function AppShell() {
               ))}
             </nav>
 
-            {/* 底部渐变阴影：提示可向下滚动 */}
-            <div
-              className="pointer-events-none absolute bottom-0 left-0 right-0 z-10 transition-opacity duration-200"
-              style={{
-                height: 40,
-                background: 'linear-gradient(to top, var(--bg-elevated, #1e1e24) 0%, transparent 100%)',
-                opacity: !isHomePage && navScrollState.canScroll && !navScrollState.atBottom ? 0.95 : 0,
-              }}
-            />
           </div>
 
           {/* ── 底部用户区域 ── */}
           <div
             data-app-sidebar-account
-            className={cn(
-              'shrink-0',
-              collapsed ? 'flex flex-col items-center gap-1 py-1' : 'px-1 py-1'
-            )}
+            className="flex shrink-0 flex-col items-center gap-1 py-1"
           >
             <button type="button" className="rail-bell" onClick={() => setNotificationDialogOpen(true)}
               aria-label={notificationCount > 0 ? `通知，${notificationCount} 条未处理` : '通知'}
@@ -1039,23 +953,13 @@ export default function AppShell() {
             </button>
             {/* 皮肤切换已挪进用户菜单（横排三选项），侧栏底部只留头像，让它真正贴底 */}
             <div
-              className={cn(
-                'group relative shrink-0 rounded-[10px]',
-                collapsed ? 'w-[38px] flex justify-center' : 'px-2 py-1.5'
-              )}
-              style={{ background: 'transparent' }}
+              className="flex w-[38px] shrink-0 justify-center rounded-[10px]"
             >
-              {/* 悬停背景效果 */}
-              <div
-                className="absolute inset-0 rounded-[10px] opacity-0 group-hover:opacity-100 transition-opacity duration-200"
-                style={{ background: 'var(--nested-block-bg)' }}
-              />
-
-              <div className={cn('relative flex items-center', collapsed ? 'flex-col justify-center gap-1' : 'gap-3')}>
+              <div className="flex flex-col items-center justify-center gap-1">
                 {/* 头像是唯一的用户菜单入口：点一次开菜单，菜单开着时再点一次进「修改我的头像」。
                     原来的「···」按钮已移除，头像因此落到侧栏最底部。 */}
                 <DropdownMenu.Root open={userMenuOpen} onOpenChange={handleUserMenuOpenChange} modal={false}>
-                  <div className={cn('flex items-center', collapsed ? 'flex-col gap-1' : 'gap-3 flex-1 min-w-0')}>
+                  <div className="flex flex-col items-center gap-1">
                     <DropdownMenu.Trigger asChild>
                       <button
                         type="button"
@@ -1081,24 +985,6 @@ export default function AppShell() {
                       </button>
                     </DropdownMenu.Trigger>
 
-                    {/* 用户信息（仅展开时显示，点击后打开用户菜单） */}
-                    {!collapsed && (
-                      <button
-                        type="button"
-                        onPointerDown={handleUserMenuTogglePointerDown}
-                        onKeyDown={handleUserMenuToggleKeyDown}
-                        className="min-w-0 flex-1 cursor-pointer rounded-[8px] text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)]"
-                        aria-haspopup="menu"
-                        aria-expanded={userMenuOpen}
-                        title="用户菜单"
-                      >
-                        <div className="min-w-0 flex-1">
-                          <div className="text-[12px] font-semibold truncate" style={{ color: 'var(--text-primary)', letterSpacing: '-0.01em' }}>
-                            {user?.displayName || 'Admin'}
-                          </div>
-                        </div>
-                      </button>
-                    )}
                   </div>
 
             <DropdownMenu.Portal>
@@ -1330,10 +1216,6 @@ export default function AppShell() {
             </DropdownMenu.Portal>
                 </DropdownMenu.Root>
 
-                {/* 提交缺陷按钮（仅展开时显示，在 DropdownMenu 外部） */}
-                {!collapsed && (
-                  <DefectSubmitButton collapsed={collapsed} />
-                )}
               </div>
             </div>
           </div>

@@ -1301,7 +1301,7 @@ test('首页作品广场和视频资产都能预览团队发布的成片', async
 
   await homeVideos.getByRole('link', { name: '查看广场视频' }).click();
   await expect(page).toHaveURL(/\/showcase\?type=video$/);
-  await expect(page.getByRole('tab', { name: '视频', exact: true })).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByRole('button', { name: '视频', exact: true })).toHaveAttribute('aria-pressed', 'true');
   await page.locator('[data-video-shelf=showcase]').getByRole('button', { name: '预览 团队分享的成片' }).click();
   preview = page.getByRole('dialog', { name: '团队分享的成片' });
   await expect(preview.frameLocator('iframe').getByRole('button', { name: '播放团队成片' })).toBeVisible();

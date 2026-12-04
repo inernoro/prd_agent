@@ -49,7 +49,7 @@ public static class TaskAdmissionPolicies
             timing: TaskAdmissionTiming.AuthenticatedPaidBranch);
         Add("GapsController", "GenerateSummaryReport", new[] { "prd-agent-desktop.gap." }, root: true);
         Add("PrdAgentSkillsController", "Execute GenerateFromMessage GenerateFromConversation", new[] { "prd-agent." }, root: true);
-        Add("ImageGenController", "StoryboardScript Plan ClarifyPrompt Generate Compose BatchStream CreateRun", new[] { "visual-agent." });
+        Add("ImageGenController", "Plan ClarifyPrompt Generate Compose BatchStream CreateRun", new[] { "visual-agent." });
         Add("ImageMasterController", "GenerateWorkspaceTitle CreateWorkspaceImageGenRun AddMessage AddWorkspaceMessage DescribeAsset", new[] { "visual-agent." });
         Register("ImageMasterController", "GenerateArticleMarkers",
             new[] { AppCallerRegistry.LiteraryAgent.Content.Chat }, false, 128);
@@ -115,9 +115,7 @@ public static class TaskAdmissionPolicies
         Add("MdToPptController", "Convert Outline OutlineStream ConfirmOutline Patch Publish", new[] { "md-to-ppt-agent.", "prd-agent-web.web-hosting." }, maxCalls: 256);
         Register("MdToPptController", "CreateTemplate",
             new[] { AppCallerRegistry.MdToPptAgent.Template.Extract }, false, 128);
-        Add("SpeechAgentController", "GenerateMindmap GenerateNodeImage GenerateNodeNotes GenerateNotesBatch RewriteNode CreateFromDocument", new[] { "speech-agent.", "document-store." });
         Add("PmAgentController", "Decompose GoalDecompose AssistantAsk GenerateBriefing GenerateClosureReport GenerateHealthDiagnosis SuggestMilestones RefineBriefing RestyleBriefing", new[] { "pm-agent." });
-        Add("SkillAgentController", "SendMessage TestSkill AutoTest ExportSkillZip", new[] { "skill-agent.", "prd-agent." });
         Add("MarketplaceSkillsController", "DraftDescription", new[] { "marketplace-skill." });
         Register("MarketplaceSkillsController", "Upload",
             new[] { AppCallerRegistry.MarketplaceSkill.Summary }, false, 128,
