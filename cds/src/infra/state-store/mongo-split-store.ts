@@ -280,7 +280,19 @@ function takeFairScheduledRuns(
 }
 
 function compactGlobalRestToFit(restOfState: GlobalRest): GlobalRest {
-  if (jsonByteLength(restOfState) <= MAX_GLOBAL_REST_BYTES) return restOfState;
+  // Each retention step only changes these five fields. Count the other fields
+  // once, including their escaped UTF-8 size, and keep the same retention tiers.
+  const historyFields = ['logs', 'containerLogArchives', 'serviceDeployments', 'releaseRuns', 'scheduledJobRuns'] as const;
+  const fixed: Partial<GlobalRest> = { ...restOfState };
+  for (const key of historyFields) delete fixed[key];
+  const fixedBytes = jsonByteLength(fixed);
+  const fits = () => {
+    const history = Object.fromEntries(historyFields.map(key => [key, restOfState[key]]));
+    const historyBytes = jsonByteLength(history);
+    // Account for one pair of outer braces and a comma only when both sides contain fields.
+    return fixedBytes + historyBytes - 2 + Number(fixedBytes > 2 && historyBytes > 2) <= MAX_GLOBAL_REST_BYTES;
+  };
+  if (fits()) return restOfState;
 
   // These fields are diagnostic/history data. They must never make the
   // control-plane state unflushable; projects/branches already live in split
@@ -306,7 +318,7 @@ function compactGlobalRestToFit(restOfState: GlobalRest): GlobalRest {
       restOfState.scheduledJobs,
       maxEntries,
     );
-    if (jsonByteLength(restOfState) <= MAX_GLOBAL_REST_BYTES) return restOfState;
+    if (fits()) return restOfState;
   }
 
   return restOfState;

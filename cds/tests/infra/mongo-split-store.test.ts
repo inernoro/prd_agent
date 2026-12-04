@@ -1090,6 +1090,33 @@ describe('MongoSplitStateBackingStore', () => {
     expect(Object.keys(global.containerLogArchives || {}).length).toBeLessThan(260);
   });
 
+  it('measures unchanged UTF-8 data once across multiple history compaction tiers', async () => {
+    const handle = new FakeSplitHandle();
+    const store = new MongoSplitStateBackingStore(handle);
+    await store.init();
+    const state = emptyState();
+    const payload = '测x"\\'.repeat(1_540_000);
+    state.customEnv = { PAYLOAD: payload };
+    state.containerLogArchives = Object.fromEntries(Array.from({ length: 30 }, (_, i) => [`preview-${i}`, [{
+      id: `archive-${i}`, ts: '2026-12-05T00:00:00Z', profileId: 'api', containerName: 'fixture', logs: 'a'.repeat(65_000),
+    }]]));
+    const stringify = vi.spyOn(JSON, 'stringify');
+    let unchangedPayloadSerializations = 0;
+    try {
+      store.save(state, [{ kind: 'global' }]);
+      await store.flush();
+      unchangedPayloadSerializations = stringify.mock.calls.filter(([value]) => value?.customEnv?.PAYLOAD === payload).length;
+    } finally {
+      stringify.mockRestore();
+    }
+    const persisted = handle.global.docs.get('global')!.state;
+    expect(persisted.customEnv.PAYLOAD).toBe(payload);
+    expect(Object.keys(persisted.containerLogArchives || {})).toHaveLength(10);
+    expect(Buffer.byteLength(JSON.stringify(persisted), 'utf8')).toBeLessThanOrEqual(12 * 1024 * 1024);
+    // One size check for the fixed fields and one canonical serialization for the write.
+    expect(unchangedPayloadSerializations).toBe(2);
+  });
+
   it('keeps batch receipts and referenced release evidence when diagnostic state is compacted', async () => {
     const handle = new FakeSplitHandle();
     const store = new MongoSplitStateBackingStore(handle);
