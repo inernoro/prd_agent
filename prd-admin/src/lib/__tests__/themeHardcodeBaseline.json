@@ -377,12 +377,6 @@
     "darkRgbaBg": 0,
     "lightFg": 0
   },
-  "/components/ui/DesktopDownloadDialog.tsx": {
-    "whiteAlpha": 0,
-    "darkHex": 0,
-    "darkRgbaBg": 0,
-    "lightFg": 1
-  },
   "/components/ui/GlobalDefectSubmitDialog.tsx": {
     "whiteAlpha": 1,
     "darkHex": 0,
@@ -1822,12 +1816,6 @@
     "darkHex": 2,
     "darkRgbaBg": 0,
     "lightFg": 0
-  },
-  "/pages/settings/UpdateAccelerationSettings.tsx": {
-    "whiteAlpha": 0,
-    "darkHex": 0,
-    "darkRgbaBg": 0,
-    "lightFg": 1
   },
   "/pages/ShareViewPage.tsx": {
     "whiteAlpha": 6,

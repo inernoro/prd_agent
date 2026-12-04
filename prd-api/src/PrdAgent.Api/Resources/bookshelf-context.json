@@ -983,7 +983,7 @@
       "name": "frontend-architecture",
       "title": "前端架构规则",
       "oneLine": "前端只发指令、只展示后端结果，不维护业务中间态；类型到图标或组件的映射一律走注册表，不写 switch。",
-      "whenHit": "写 prd-admin 或 prd-desktop 的任何 TypeScript 代码。",
+      "whenHit": "写 prd-admin 的任何 TypeScript 代码。",
       "history": "```tsx\n// 错误：在组件中硬编码类型判断\nfunction FileIcon({ mimeType }: Props) {\n  if (mimeType === 'text/markdown') return <FileText />;\n  if (mimeType === 'application/pdf') return <FileText color=\"red\" />;\n  if (mimeType.includes('presentation')) return <Presentation />;\n  return <File />;\n}\n```\n\n**问题**：新增类型要改这个组件 + 可能还有其他地方在做同样的判断。无法复用、无法统一维护。"
     },
     {

@@ -188,7 +188,6 @@ export const BUILTIN_TOOLS: ToolboxItem[] = [
     wip: true,
   },
   // ========== 智能体（定制版，有专门页面 + 完备生命周期 + 存储）==========
-  // 注：PRD 解读智能体 Web 端已下线，统一改为下载桌面端体验，不再注册到百宝箱
   {
     id: 'builtin-visual-agent',
     name: '视觉创作智能体',
