@@ -12,6 +12,7 @@ import { preserveServingRuntime, runtimeRef } from '../services/service-runtime.
 import { buildCdsSkillManifest, copyCdsSkillSource } from '../services/cds-skill-manifest.js';
 import { CDS_SKILL_KEYS } from '../shared/agent-setup.js';
 import { recoverBranchRuntime } from '../services/branch-runtime-recovery.js';
+import { isObservationUnknown } from '../services/observation-recheck.js';
 import { prepareServiceReplacement, commitServiceReplacements, preserveReplacementNames, reserveServiceReplacements, replacementLaunchEntry } from '../services/service-replacement.js';
 import { deploymentPhaseBudget, type SourceStartAdmission } from '../services/deployment-phase-budget.js';
 import { remoteProxyOwner, readOwnedRemoteChunk, type RemoteDeploymentIdentity } from '../services/remote-deployment-owner.js';
@@ -1504,6 +1505,13 @@ export function detectContainerFatalCause(logText: string): ContainerFatalCause 
   return null;
 }
 
+/** 部署结论不变，但留着没回收的容器必须写在部署记录里。 */
+function cleanupUnconfirmedEvent(error: Error): OperationLogEvent {
+  return { step: 'replacement-cleanup', status: 'warning',
+    title: '旧容器暂时没有回收：查不到 Docker 状态，已原样保留，不影响本次部署结论，下次部署时再回收',
+    log: error.message, timestamp: new Date().toISOString() };
+}
+
 /**
  * 就绪探测超时时,优先去容器日志里找真实根因。找到就把根因点名到 errorMessage,
  * 找不到才降级到通用文案。拉 400 行:Spring/Flyway 启动栈动辄上百行,80 行尾窗
@@ -1769,6 +1777,8 @@ interface RunServiceWithPortRetryOptions {
   /** 本次部署 pull 到的完整提交：极速版先试它的 CI 镜像（见 container.ts runService 同名字段）。 */
   latestCommitSha?: string;
   artifactCommitSha?: string;
+  /** 见 ContainerService.runService：调用方随后会做就绪探测。 */
+  readinessFollows?: boolean;
   /** 用上了最新提交的镜像时回调，调用方改正部署记录里的提交。 */
   onLatestCommitImage?: (commitSha: string) => void;
 }
@@ -1855,6 +1865,7 @@ async function runServiceWithPortRetry(options: RunServiceWithPortRetryOptions):
             options.assertCurrent?.('after created runtime receipt');
           } : undefined,
           sourceCheckout: options.sourceCheckout,
+          readinessFollows: options.readinessFollows,
           onSourceCompileFallback: options.onSourceCompileFallback,
           sourceStartAdmission: options.sourceStartAdmission,
           ledgerImages: options.ledgerImages,
@@ -14455,7 +14466,10 @@ export function createBranchRouter(deps: RouterDeps): Router {
         let healthy = false;
         let lastStatus = 'unknown';
         while (Date.now() - startedAt < HEALTH_TIMEOUT_MS) {
-          const status = await containerService.getInfraHealth(infra.containerName);
+          const status = await containerService.getInfraHealth(infra.containerName).catch((error: unknown) => {
+            if (isObservationUnknown(error)) return 'unknown' as const; // 这次没查到，等下一轮，不终止部署
+            throw error;
+          });
           lastStatus = status;
           if (status === 'healthy') { healthy = true; break; }
           // 'none' 表示该容器没配 healthcheck — 视为通过(不阻塞)
@@ -14807,6 +14821,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
               assertCurrent: (step) => assertBranchOperationCurrent(branchOperationLease, step),
               operationGeneration: branchOperationLease?.generation,
               sourceStartAdmission,
+              readinessFollows: true,
               // 极速版镜像拉取失败 → 回退源码编译前回补构建槽（可能排队）。
               // 非极速版部署已持槽，此钩子不会触发第二次 acquire。
               onSourceCompileFallback: async () => {
@@ -15085,6 +15100,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
       await commitServiceReplacements({ entry, profileIds: profiles.map(profile => profile.id), state: stateService,
         operationId: branchOperationLease?.operationId, operationGeneration: branchOperationLease?.generation,
         onFailureDiagnostics: snapshots => { opLog.containerLogSnapshots ||= snapshots; },
+        onCleanupUnconfirmed: error => logEvent(cleanupUnconfirmedEvent(error)),
         container: containerService, assertCurrent: step => assertBranchOperationCurrent(branchOperationLease, step) });
       const activeStatuses = activeServices.map(([, s]) => s.status);
       const hasRunning = activeStatuses.some((s) => s === 'running');
@@ -15908,6 +15924,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
           assertCurrent: (step) => assertBranchOperationCurrent(branchOperationLease, step),
           operationGeneration: branchOperationLease?.generation,
           sourceStartAdmission,
+          readinessFollows: true,
           // 极速版镜像拉取失败 → 回退源码编译前回补构建槽（可能排队）。
           onSourceCompileFallback: async () => {
             if (!buildSlot) buildSlot = await acquireGateSlot();
@@ -16044,6 +16061,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
       await commitServiceReplacements({ entry, profileIds: [profile.id], state: stateService,
         operationId: branchOperationLease?.operationId, operationGeneration: branchOperationLease?.generation,
         onFailureDiagnostics: snapshots => { opLog.containerLogSnapshots ||= snapshots; },
+        onCleanupUnconfirmed: error => logEvent(cleanupUnconfirmedEvent(error)),
         container: containerService, assertCurrent: step => assertBranchOperationCurrent(branchOperationLease, step) });
       // Update overall status
       assertBranchOperationCurrent(branchOperationLease, 'before-profile-deploy-finalize');
@@ -23559,7 +23577,8 @@ python3 <项目技能目录>/cds/cli/cdscli.py connect --host https://<cds-host>
           }
         }
 
-        await commitServiceReplacements({ entry, profileIds: profiles.map(profile => profile.id), state: stateService, container: containerService });
+        await commitServiceReplacements({ entry, profileIds: profiles.map(profile => profile.id), state: stateService, container: containerService,
+          onCleanupUnconfirmed: error => { const event = cleanupUnconfirmedEvent(error); send(event.step, event.status, `${event.title}（${event.log}）`); } });
         const hasError = Object.values(entry.services).some(s => s.status === 'error');
         entry.status = hasError ? 'error' : 'running';
         stateService.save();

@@ -226,7 +226,9 @@ function diagnoseBootDisks(): string | null {
 const operationShell = new IsolatedShellExecutor(new ShellExecutor(), {
   isolatedLane: 'operation', concurrency: 9, reservedCleanup: 1, maxQueued: 64, defaultTimeoutMs: 15 * 60_000,
 });
-const localShell = new IsolatedShellExecutor(operationShell);
+// 页面轮询、资源采样和回收盘点仍是原来的 2 个槽；另加 2 个只给部署核对用，
+// 免得部署查询在队列里等到期限用完、一次都没执行就超时（2026-12-04 复盘）。
+const localShell = new IsolatedShellExecutor(operationShell, { concurrency: 4, reservedDeploymentChecks: 2 });
 const startupStreams = new ObservationStreamExecutor();
 const eventStreams = new ObservationStreamExecutor(2);
 const userLogStreams = new ObservationStreamExecutor(2);
