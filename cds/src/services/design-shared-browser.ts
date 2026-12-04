@@ -3,15 +3,16 @@ import type { Browser, BrowserContext, BrowserContextOptions } from 'playwright'
 type Launch = (executablePath?: string, args?: string[]) => Promise<Browser>;
 
 /**
- * Reuses one Chromium process for several captures. Callers keep the launch-and-close contract:
+ * Reuses one Chromium process for captures that ask for the same launch options. Callers keep the launch-and-close contract:
  * closing the handle closes only the contexts that capture opened, and a crashed browser is replaced on the next launch.
  */
 export function createSharedDesignBrowser(launchBrowser: Launch) {
-  let running: Promise<Browser> | undefined;
+  const running = new Map<string, Promise<Browser>>();
   const open = async (executablePath?: string, args?: string[]) => {
-    const current = await running?.catch(() => undefined);
-    if (!current?.isConnected()) running = launchBrowser(executablePath, args);
-    return running!;
+    const key = JSON.stringify([executablePath, args]);
+    const current = await running.get(key)?.catch(() => undefined);
+    if (!current?.isConnected()) running.set(key, launchBrowser(executablePath, args));
+    return running.get(key)!;
   };
   return {
     launch: async (executablePath?: string, args?: string[]): Promise<Browser> => {
@@ -34,6 +35,8 @@ export function createSharedDesignBrowser(launchBrowser: Launch) {
       };
       return handle as Browser;
     },
-    close: async () => { await (await running?.catch(() => undefined))?.close().catch(() => {}); },
+    close: async () => {
+      await Promise.all([...running.values()].map(async browser => (await browser.catch(() => undefined))?.close().catch(() => {})));
+    },
   };
 }
