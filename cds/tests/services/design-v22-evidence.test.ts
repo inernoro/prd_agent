@@ -6,14 +6,15 @@ import os from 'node:os';
 import path from 'node:path';
 import { deflateSync } from 'node:zlib';
 import express from 'express';
-import { chromium, type Page } from 'playwright';
+import { chromium, errors, type Browser, type Page } from 'playwright';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createDesignWorkspaceRouter } from '../../src/routes/design-workspace.js';
 import { AcceptanceTaskService } from '../../src/services/acceptance-tasks.js';
 import { createDesignAcceptanceBrowser, takeScreenshot, type DesignAcceptanceCapture, type OpenDesignPreviewBuild } from '../../src/services/design-acceptance-browser.js';
-import { designBrowserPath } from '../../src/services/design-framework-browser.js';
+import { designBrowserPath, readPrototypeScreen } from '../../src/services/design-framework-browser.js';
 import { runDesignHandoff, type DesignHandoffExecutor } from '../../src/services/design-handoff-browser.js';
 import { DesignWorkspaceService, type DesignActor, type DesignWorkspaceCommit } from '../../src/services/design-workspace.js';
+import { PlanningError } from '../../src/services/engineering-planning-input.js';
 import { FileProjectRevisionStore } from '../../src/services/project-revision-store.js';
 import { StateService } from '../../src/services/state.js';
 import type { DesignVisualChecks } from '../../src/shared/design-visual.js';
@@ -298,6 +299,8 @@ describe('V28 记录中的反馈和资料取证', () => {
     ['旧反馈详情', 'tab=delivery&part=feedback&fb=FDB-demo', 'tab=log&log=delivery&part=feedback&fb=FDB-demo', 'desktop'],
     ['旧资料详情', 'tab=delivery&file=file-demo', 'tab=log&log=delivery&file=file-demo', 'desktop'],
     ['旧反馈锚点', 'tab=delivery#dw-feedback-FDB-demo', 'tab=log&log=delivery#dw-feedback-FDB-demo', 'desktop'],
+    ['设计思路旧入口', 'tab=rationale', 'tab=notes', 'desktop'],
+    ['设计规范旧入口', 'tab=spec', 'tab=rationale', 'desktop'],
   ] as const)('%s的两个入口到达同提交构建校验', async (_name, route, binding, viewport) => {
     const { build, openBuild, take } = captureScene(route, binding, viewport);
     await expect(take()).rejects.toMatchObject({ status: 409, code: 'design_capture_preview_build_unavailable' });
@@ -319,6 +322,7 @@ describe('V28 记录中的反馈和资料取证', () => {
     ['反馈锚点', 'tab=delivery#dw-feedback-FDB-demo', 'tab=log&log=delivery#dw-feedback-FDB-other'],
     ['弹板', 'tab=delivery&full=delivery', 'tab=log&log=delivery&panel=unfreeze'],
     ['全文面板', 'tab=delivery&full=delivery', 'tab=log&log=delivery&full=need'],
+    ['设计思路与需求', 'tab=rationale', 'tab=need'],
   ])('%s的绑定不匹配时拒绝取证', async (_name, route, binding, bindingProject) => {
     const { openBuild, take } = captureScene(route, binding, 'desktop', bindingProject);
     await expect(take()).rejects.toMatchObject({ status: 422, code: 'design_capture_binding_mismatch' });
@@ -715,6 +719,52 @@ describe('V37 锁题后的程序取证', () => {
       (executablePath, args) => chromium.launch({ executablePath, args }))!);
     return { reference, openBuild, capture };
   }
+
+  it('隔离取证允许原型加载超过 3.5 秒，仍记录实现页面的独立计时', async () => {
+    const { reference, capture } = browserScene(() => '');
+    const slowReference = Buffer.concat([reference, Buffer.from(`<script>
+      const start = performance.now();
+      while (performance.now() - start < 4200) {}
+    </script>`)]);
+    const fixture = await setup(37, capture, { privatePreview: true, scoped: true, programPrototype: slowReference });
+    const { input, read } = await startRound(fixture);
+    await fixture.command('acceptance.capture', implementer, input);
+    expect(read().results[compareId]).toMatchObject({ status: 'pass' });
+    expect(read().results[smokeId]).toMatchObject({ status: 'pass' });
+  }, 30_000);
+
+  it.each(['打开发布原型', '等待发布原型字体和加载状态'])('%s超时会回报阶段和时限', async step => {
+    const goto = vi.fn();
+    const waitForFunction = vi.fn();
+    const stalled = step === '打开发布原型' ? goto : waitForFunction;
+    stalled.mockRejectedValue(new errors.TimeoutError('test timeout'));
+    const context = { newPage: async () => ({ goto, waitForFunction }), route: vi.fn(), close: vi.fn() };
+    const browser = { newContext: async () => context } as unknown as Browser;
+    const failure = vi.fn();
+    const screen = { ...published(37).screens[0], readySelector: undefined, entryReadySelector: undefined };
+    await expect(readPrototypeScreen(browser, '<main></main>', screen, 'light', vi.fn(), undefined, failure))
+      .resolves.toBeUndefined();
+    expect(goto).toHaveBeenCalledWith(expect.any(String), { timeout: 15_000, waitUntil: 'load' });
+    expect(stalled.mock.calls[0]?.at(-1)).toMatchObject({ timeout: 15_000 });
+    expect(failure).toHaveBeenCalledWith(`${step}超时（15 秒）。`, true);
+    expect(context.close).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['design_capture_reference_timeout', 1, 2],
+    ['design_capture_binding_mismatch', 2, 1],
+  ] as const)('首组取证返回 %s 后重放保留真实的完成范围', async (code, attempts, remaining) => {
+    const problem = code === 'design_capture_reference_timeout' ? '打开发布原型超时（15 秒）。' : '实现画面绑定不匹配。';
+    const capture = vi.fn<DesignAcceptanceCapture>().mockRejectedValueOnce(new PlanningError(422, code, problem))
+      .mockResolvedValue({ ...observed(), readyMs: 100, pixelDifference: 0, layoutIssues: [] });
+    const fixture = await setup(37, capture, { bothThemes: true, privatePreview: true, scoped: true });
+    const { input, read } = await startRound(fixture);
+    const darkId = 'compare/main/desktop-dark';
+    await fixture.command('acceptance.answer', implementer, { runId: input.runId, items: [compareId, darkId] });
+    await vi.waitFor(() => expect(read().replay).toMatchObject({ requested: 2, remaining, problem, finishedAt: expect.any(String) }));
+    expect(capture).toHaveBeenCalledTimes(attempts);
+    expect(read().results[compareId]).toBeUndefined();
+  });
 
   it('没有声明程序检查时，零像素差也由独立评审核对规则', async () => {
     const { reference, capture } = browserScene(() => '');
