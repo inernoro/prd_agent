@@ -8,7 +8,7 @@ import { readEmergenceMaterial } from '@/services';
 import type { EmergenceMaterial, EmergenceMaterialText } from '@/services/contracts/emergence';
 import { clip, goalRefs, unusedCount, usageLine, usesAt } from './model';
 import { NoteList } from './DirectionPanel';
-import { Bloom } from './FlatArt';
+import { Sun } from './Stars';
 import { Field, tone } from './pieces';
 import { ProbeList } from './Probes';
 import { ScopePicker } from './ScopePicker';
@@ -73,7 +73,7 @@ export function OriginPanel({ onClose }: { onClose: () => void }) {
   const go = () => { if (wish.trim() && !busy) { void grow({ kind: 'root', prompt: wish.trim() }); setWish(''); } };
   return (
     <div className="emw-panel emw-roots" data-testid="origin-panel" data-left={left}>
-      <header><Bloom /><h2>我要做什么</h2><Button variant="ghost" size="sm" aria-label="收起目标" onClick={onClose}><X size={16} /></Button></header>
+      <header><Sun /><h2>我要做什么</h2><Button variant="ghost" size="sm" aria-label="收起目标" onClick={onClose}><X size={16} /></Button></header>
       <div className="emw-panel-body">
         <div className="emw-goal"><Field key={session.origin?.title} label="目标" quiet long required maxLength={60} testId="goal" value={session.origin?.title ?? session.title} disabled={!session.canEdit} onSave={(goal) => void setGoal(goal)} /></div>
         <ProbeList target={session.origin?.id} />

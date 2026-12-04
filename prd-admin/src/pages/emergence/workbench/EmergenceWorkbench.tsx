@@ -26,6 +26,8 @@ import { Sky } from './FlatArt';
 import { Core, DirectionFace, Orbits, Planet, planetOf } from './Stars';
 import { growingRun, probingRun, runningOf, useSession, useWorkbench } from './store';
 import { useKeyboardInset } from './useKeyboardInset';
+import { Hero, type Flight } from './hero/Hero';
+import { useRiverLines } from './hero/useRiverLines';
 import './workbench.css';
 
 const QUESTIONS = ['几份材料哪里矛盾？', '真正的问题是什么？', '从哪里破局，能产生什么价值？'];
@@ -60,7 +62,7 @@ function Composer({ studio }: { studio: boolean }) {
       {partial.length > 0 && <p className="emw-partial" data-testid="partial">材料太长，一次读不完：{partial.map(m => `《${clip(m.title, 14)}》读到第 ${m.readTo} 段，共 ${m.paragraphs} 段`).join('；')}。没读到的不会被引用。</p>}
       {own.some(m => m.state !== 'ok') && <p className="emw-error" role="alert">{own.filter(m => m.state !== 'ok').map(m => `《${m.title}》：${m.message}`).join('；')}</p>}
       <label className="emw-question"><span className="sr-only">围绕材料提问</span>
-        <textarea data-testid="question" rows={studio ? 1 : 2} value={draft} placeholder={studio ? '接着问' : '围绕材料问一句'} onChange={e => patch({ draft: e.target.value })}
+        <textarea data-testid="question" rows={1} value={draft} placeholder={studio ? '接着问' : '围绕材料问一句'} onChange={e => patch({ draft: e.target.value })}
           onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); if (!busy) void ask(draft); } }} /></label>
       {suggestions.length > 0 && <div className="emw-suggest">{suggestions.map(q => <button type="button" key={q} data-testid="suggestion" disabled={busy} onClick={() => void ask(q)}>{q}</button>)}</div>}
       <div className="emw-tools" data-tour-id="emergence-steps">
@@ -117,7 +119,7 @@ function SetupStage() {
     <footer>
       <Orbits tones={kept.map(r => toneVar(session, r.materialId))} />
       <p><b>{kept.length}</b> 段原文<ArrowRight size={14} aria-hidden /><b>1</b> 个原点<ArrowRight size={14} aria-hidden /><b>3</b> 个方向{rest > 0 && <small>其余 {rest} 段也会读</small>}</p>
-      <Button variant="primary" className="emw-corebtn" data-testid="setup-go" disabled={waiting} onClick={() => { useWorkbench.setState(s => ({ session: { ...s.session, focus: focus.trim() } })); void launch(); }}>开始<br />涌现</Button>
+      <button type="button" className="emw-corebtn" data-testid="setup-go" disabled={waiting} onClick={() => { useWorkbench.setState(s => ({ session: { ...s.session, focus: focus.trim() } })); void launch(); }}>开始<br />涌现</button>
     </footer>
   </section>;
 }
@@ -220,10 +222,22 @@ export function EmergenceWorkbench() {
   const launching = run?.kind === 'launch' || settling;
   const inMap = view === 'map' && session.directions.length > 0 && !launching;
   const studio = Boolean(session.id);
-  const turns = session.messages.length, live = run?.kind === 'discuss' ? run.revision : 0;
-  useEffect(() => { if (log.current) log.current.scrollTop = log.current.scrollHeight; }, [turns, live, view, session.id]);
+  const turns = session.messages.length, written = run?.kind === 'discuss' ? run.revision : 0;
+  useEffect(() => { if (log.current) log.current.scrollTop = log.current.scrollHeight; }, [turns, written, view, session.id]);
 
-  const mode = launching ? 'gather' : inMap ? 'map' : studio ? 'discussion' : 'home';
+  /* 只放了材料、还没问也没涌现，就还在首页：选进来的句子当场流进河里，点那颗太阳就从它们长出来 */
+  const untouched = !session.messages.length && !session.directions.length && !run;
+  const mode = launching ? 'gather' : inMap ? 'map' : studio && (opening === 'loading' || !untouched) ? 'discussion' : 'home';
+  /* 从首页点进汇聚：画布还在动就走转场，走完换成静态的核，整页始终最多一块画布在动 */
+  const [live, setLive] = useState(false), [held, setHeld] = useState(false);
+  const [from, setFrom] = useState<{ mode: string; home: boolean; flying: boolean }>({ mode, home: false, flying: false });
+  if (from.mode !== mode) setFrom({ mode, home: from.mode === 'home', flying: from.mode === 'home' && mode === 'gather' && live });
+  const flying = mode === 'gather' && from.mode === 'gather' && from.flying, flight = useRef<Flight>({ at: 1 });
+  const landed = useCallback(() => setFrom(f => ({ ...f, flying: false })), []);
+  const river = useRiverLines(session, mode === 'home', isMobile);
+  /* 地址里写着要打开哪一次，正要去读：不先亮一下首页 */
+  const arriving = !session.id && opening === 'idle' && Boolean(params.get('tree'));
+  const go = async () => { setHeld(true); await launch(); setHeld(false); };
   const past = (history ?? []).filter(s => s.id !== session.id);
   const picked = session.directions.find(d => d.id === selected), rooted = selected === ORIGIN;
   const pickHistory = (id: string) => { setAllHistory(false); void open(id); };
@@ -240,8 +254,9 @@ export function EmergenceWorkbench() {
   useLayoutEffect(() => slide(0), [screen, slide]);
 
   return (
-    <main ref={page} className="emw" data-typing={keyboard || undefined} style={keyboard ? { height: `calc(100% - ${keyboard}px)` } : undefined} data-testid="emergence-workbench" data-mode={mode} data-phase={launching ? gatherPhase : undefined} data-setup={setup && mode === 'discussion' ? '' : undefined} data-session-id={session.id}>
+    <main ref={page} className="emw" data-typing={keyboard || undefined} style={keyboard ? { height: `calc(100% - ${keyboard}px)` } : undefined} data-testid="emergence-workbench" data-mode={mode} data-flying={flying || undefined} data-held={held || undefined} data-phase={launching ? gatherPhase : undefined} data-setup={setup && mode === 'discussion' ? '' : undefined} data-session-id={session.id}>
       <Sky />
+      {(mode === 'home' || flying) && !arriving && <Hero phone={isMobile} lines={river.lines} fed={river.fed} held={held} flying={flying} flight={flight} onLive={setLive} onLanded={landed} />}
       <Core />
       <header className="emw-top">
         <span className="emw-brand" data-tour-id="emergence-about"><Orbit size={19} strokeWidth={1.5} aria-hidden />涌现探索</span>
@@ -259,16 +274,16 @@ export function EmergenceWorkbench() {
       {mode === 'home' && <div className="emw-home" onScroll={e => slide(e.currentTarget.scrollTop)}>
         {opening === 'missing' && (missingId ? <ReadAgain text={missingReason} onRetry={() => void open(missingId)} /> : <p className="emw-error" role="alert">{missingReason}</p>)}
         <section className="emw-hero">
-          <div><h1 data-tour-id="emergence-hero-title"><span>材料放进来，</span><span>方向浮出来。</span></h1><Composer studio={false} /><p>不想提问，就点太阳，从系统能力里长出三个方向。</p></div>
-          <div className="emw-ignite" data-tour-id="emergence-dimensions"><Button variant="primary" className="emw-corebtn" data-testid="launch" disabled={waiting} onClick={() => void launch()}>{waiting ? <MapSpinner size={22} /> : <>直接<br />涌现</>}</Button></div>
+          <div><h1 data-tour-id="emergence-hero-title"><span>材料放进来，</span><span>方向浮出来。</span></h1><Composer studio={false} /><p>不想提问，就点这颗太阳，从{session.materials.some(m => m.kind !== 'system') ? `这 ${session.materials.length} 份材料` : '系统能力'}里长出三个方向。</p></div>
+          <div className="emw-ignite" data-tour-id="emergence-dimensions"><button type="button" className="emw-corebtn" data-testid="launch" disabled={waiting} onClick={() => void go()}>{waiting ? <MapSpinner size={22} /> : <>直接<br />涌现</>}</button></div>
         </section>
         <section className="emw-recent" aria-label="最近涌现" data-tour-id="emergence-tree-list"><h2>最近涌现</h2>{historyError ? <ReadAgain text={historyError} onRetry={() => void loadHistory()} /> : !history ? <MapSectionLoader text="正在读取" /> : past.length ? <HistoryGrid items={past.slice(0, 4)} onOpen={pickHistory} /> : <p>做过的涌现会出现在这里。</p>}</section>
       </div>}
+      {mode === 'home' && reading && <SourceReader />}
 
       {mode === 'discussion' && (opening === 'loading' ? <MapSectionLoader text="正在打开这次涌现" /> : <div className="emw-talk" data-reading={reading ? '' : undefined}>
         <div className="emw-talk-main">
           <div className="emw-log" ref={log} role="log" aria-label="讨论记录">
-            {!turns && !run && !session.directions.length && <div className="emw-empty"><h1>{session.materials.filter(m => m.kind !== 'system').length || 1} 份材料放好了</h1><p>问几句，把话说清楚。也可以现在就涌现。</p></div>}
             {session.messages.map(m => m.role === 'user' ? <p key={m.id} className="emw-user">{m.text}</p> : (
               <article key={m.id} className="emw-assistant" data-testid="answer"><CitedText session={session} text={m.text} refs={m.refs} />
                 {m.refs.length > 0 && <footer className="emw-quotes" data-testid="answer-refs" data-count={m.refs.length}><small>引用 {m.refs.length} 段</small>{m.refs.map(ref => <QuoteRef key={refKey(ref)} session={session} value={ref} />)}</footer>}</article>))}
@@ -281,7 +296,7 @@ export function EmergenceWorkbench() {
         {setup && <SetupStage />}
       </div>)}
 
-      {mode === 'gather' && <GatherStage key={session.id} session={session} onPhase={onPhase} />}
+      {mode === 'gather' && <GatherStage key={session.id} session={session} onPhase={onPhase} lines={from.home || session.materials.every(m => m.kind === 'system') ? river.lines : []} flight={flight} />}
 
       {mode === 'map' && <div className="emw-canvas">
         {!isMobile && session.canEdit && <LensRail />}

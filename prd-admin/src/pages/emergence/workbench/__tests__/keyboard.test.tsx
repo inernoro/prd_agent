@@ -6,14 +6,15 @@ import { useKeyboardInset } from '../useKeyboardInset';
 
 function Page({ on }: { on: boolean }) {
   const ref = useRef<HTMLDivElement>(null), inset = useKeyboardInset(ref, on);
-  return <div><div ref={ref} data-inset={inset}><textarea /><button>别处</button></div></div>;
+  return <div><div ref={ref} data-inset={inset}><div className="emw-compose"><textarea /><button>提问</button></div></div></div>;
 }
 
 it('手机键盘盖住多少就让开多少，收起来就还原；电脑上不管', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const view = Object.assign(new EventTarget(), { offsetTop: 0, height: 800 });
   vi.stubGlobal('visualViewport', view);
-  Element.prototype.scrollIntoView = () => {};
+  const scrolled: Element[] = [];
+  Element.prototype.scrollIntoView = function () { scrolled.push(this); };
   const host = document.body.appendChild(document.createElement('div')), root = createRoot(host);
   const inset = () => host.querySelector<HTMLElement>('[data-inset]')!.dataset.inset;
   const keyboard = (height: number, offsetTop = 0) => act(async () => { Object.assign(view, { height, offsetTop }); view.dispatchEvent(new Event('resize')); });
@@ -24,6 +25,7 @@ it('手机键盘盖住多少就让开多少，收起来就还原；电脑上不�
   expect(inset(), '没在写字，别的原因变矮不管').toBe('0');
   await act(async () => host.querySelector('textarea')!.focus());
   expect(inset()).toBe('280');
+  expect(scrolled.at(-1)!.className, '连「提问」一起滚进来').toBe('emw-compose');
   await keyboard(460, 120);
   expect(inset(), '页面被推上去过，盖住的就少了').toBe('160');
   await act(async () => host.querySelector('textarea')!.blur());

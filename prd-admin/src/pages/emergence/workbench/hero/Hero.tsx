@@ -1,0 +1,161 @@
+/**
+ * 首页主视觉「落句」的外壳：量出页面的构图，把鼠标、打字、材料、按下和转场接到特效上。
+ * 画面本身在 scene.ts，要画的时候才加载；加载之前、没有 WebGL 的时候，是一张烤好的静态图。
+ */
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MutableRefObject } from 'react';
+import { Play } from 'lucide-react';
+import stillDesk from '@/assets/emergence/river.webp';
+import stillPhone from '@/assets/emergence/river-phone.webp';
+import { useWorkbench } from '../store';
+import type { RiverLine } from './lines';
+import { allowMotion, hasWebGL, startsStill } from './motion';
+import type { Scene } from './scene';
+import type { LandStrip, Layout, Rect } from './types';
+
+/** 静态图的边长相当于几个核直径，和 scripts/bake-emergence-core.mjs 里的同一个数 */
+const SPAN = 4.3;
+/** 句子站好以后，画布上的字和页面上的字在这一段里交接 */
+export const HAND_OVER = { from: 0.68, for: 0.12 };
+/** 转场和汇聚那一幕之间传的两样东西：走到哪了，句子站在哪 */
+export interface Flight { at: number; place?: (strips: HTMLElement[]) => void }
+
+const FAR: Rect = { x0: -9e3, y0: -9e3, x1: -8e3, y1: -8e3 };
+const box = (el: Element, base: DOMRect): Rect => { const r = el.getBoundingClientRect(); return { x0: r.left - base.left, y0: r.top - base.top, x1: r.right - base.left, y1: r.bottom - base.top }; };
+
+/** 核摆在哪、多大：由标题栏、输入框和「最近涌现」中间空出来的地方决定 */
+export function heroLayout(stage: { w: number; h: number; phone: boolean; narrow: boolean }, copy: Rect, recent: Rect, composer: Rect): Layout {
+  const { w, h, phone, narrow } = stage;
+  if (phone) return {
+    w, h, phone, icon: false, core: { x: w / 2, y: 140, r: 54 }, field: Math.min(w * 0.52, 190),
+    quiet: [{ x0: -50, x1: w + 50, y0: copy.y0 - 4, y1: h + 900 }, FAR], source: { x: w / 2, y: copy.y0 },
+  };
+  const left = copy.x1 + (narrow ? 26 : 44), free = Math.max(120, w - left), top = Math.max(200, Math.min(recent.y0, h));
+  return {
+    w, h, phone, icon: false,
+    core: { x: left + free * (narrow ? 0.5 : 0.47), y: top * 0.5 + (narrow ? 0 : 8), r: Math.max(48, Math.min(112, free * 0.15, top * 0.175)) },
+    field: Math.min(free * 0.5, top * 0.6),
+    quiet: [{ ...copy, x1: copy.x1 + 6 }, { x0: -50, x1: w + 50, y0: recent.y0 - 4, y1: h + 400 }],
+    source: { x: composer.x1, y: (composer.y0 + composer.y1) / 2 },
+  };
+}
+export const heroSize = (w: number) => w < 1100 ? 'narrow' : w < 1640 ? 'desk' : 'wide';
+
+/** 页面上的句子，每个字现在站在哪 */
+function glyphsOf(strips: HTMLElement[], base: DOMRect): LandStrip[] {
+  const range = document.createRange();
+  return strips.flatMap(el => {
+    const para = el.querySelector('p'), node = para?.firstChild;
+    if (!para || !node || node.nodeType !== Node.TEXT_NODE) return [];
+    const text = node.textContent ?? '', frame = para.getBoundingClientRect(), size = parseFloat(getComputedStyle(para).fontSize);
+    let at = 0;
+    return [{ text, glyphs: [...text].map(ch => {
+      range.setStart(node, at); at += ch.length; range.setEnd(node, at);
+      const r = range.getBoundingClientRect();
+      /* 被截掉的行不落位 */
+      return { ch, x: r.left + r.width / 2 - base.left, y: r.top + r.height / 2 - base.top, size: r.bottom > frame.bottom + 2 || !r.width ? 0 : size };
+    }) }];
+  });
+}
+
+export function Hero({ phone, lines, fed, held, flying, flight, onLive, onLanded }: {
+  phone: boolean;
+  lines: RiverLine[]; /** 放进了材料，不是系统能力 */ fed: boolean;
+  /** 已经点了涌现，在等服务端开始 */ held: boolean;
+  /** 正在转到汇聚那一幕 */ flying: boolean;
+  flight: MutableRefObject<Flight>;
+  /** 画布真的在动：只有这时才有转场 */
+  onLive: (live: boolean) => void; onLanded: () => void;
+}) {
+  const root = useRef<HTMLDivElement>(null), layout = useRef<Layout>(), scene = useRef<Scene>();
+  const [still, setStill] = useState(startsStill);
+  const [ready, setReady] = useState(false);
+  const now = useRef({ lines, fed, held, flying, onLive, onLanded });
+  now.current = { lines, fed, held, flying, onLive, onLanded };
+
+  /* 整页。父组件的 ref 这时还没挂上，从自己往上找 */
+  const pageOf = () => root.current?.closest<HTMLElement>('.emw') ?? null;
+
+  /* 构图：谁的大小变了都重新量一次。转场时首页已经收起，用最后量到的 */
+  useLayoutEffect(() => {
+    const el = pageOf();
+    if (!el || flying) return;
+    const measure = () => {
+      const copy = el.querySelector('.emw-hero > div'), recent = el.querySelector('.emw-recent'), composer = el.querySelector('.emw-compose');
+      if (!copy || !recent || !composer || !root.current) return;
+      el.dataset.size = phone ? 'phone' : heroSize(el.clientWidth);
+      const base = root.current.getBoundingClientRect(), at = heroLayout({ w: el.clientWidth, h: el.clientHeight, phone, narrow: el.clientWidth < 1100 }, box(copy, base), box(recent, base), box(composer, base));
+      layout.current = at;
+      for (const [k, v] of [['--cx', at.core.x], ['--cy', at.core.y], ['--cr', at.core.r]] as const) el.style.setProperty(k, `${v.toFixed(1)}px`);
+      scene.current?.redraw();
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const watch = new ResizeObserver(measure);
+    for (const name of ['.emw-hero > div', '.emw-recent', '.emw-compose']) { const part = el.querySelector(name); if (part) watch.observe(part); }
+    watch.observe(el);
+    return () => watch.disconnect();
+  }, [phone, flying]);
+
+  useEffect(() => {
+    const el = pageOf(), host = root.current;
+    if (!el || !host || !hasWebGL()) return;
+    let gone = false;
+    const canvas = document.createElement('canvas'), off = new AbortController(), on = { signal: off.signal };
+    const stop = () => { setReady(false); now.current.onLive(false); if (now.current.flying) now.current.onLanded(); };
+    void import('./scene').then(({ createScene }) => {
+      if (gone || !layout.current) return;
+      const probe = host.appendChild(document.createElement('i'));
+      const made = createScene({
+        canvas, still, font: getComputedStyle(el).fontFamily, home: () => layout.current!,
+        rgb: css => { probe.style.color = css; const n = getComputedStyle(probe).color.match(/[\d.]+/g)?.map(Number) ?? [255, 244, 226]; return [n[0] / 255, n[1] / 255, n[2] / 255]; },
+        /* 下一幕的核已经在那儿了，只是还没显出来：直接照着它走 */
+        next: () => { const r = el.querySelector('.emw-core')!.getBoundingClientRect(), base = host.getBoundingClientRect(); return { x: r.left + r.width / 2 - base.left, y: r.top + r.height / 2 - base.top, r: r.width / 1.8 }; },
+        onFirstFrame: () => { setReady(true); now.current.onLive(!still); },
+        onLost: stop,
+        onLaunch: at => {
+          flight.current.at = at;
+          if (at >= 0.86 && now.current.flying) el.dataset.landed = ''; else delete el.dataset.landed;
+          /* 半路停下：星正往回走，按钮上的字等它到了再出来 */
+          if (at > 0.04 && !now.current.flying) el.dataset.away = ''; else delete el.dataset.away;
+          if (at >= 1 && now.current.flying) now.current.onLanded();
+        },
+      });
+      scene.current = made; host.append(canvas);
+      made.lines(now.current.lines, now.current.fed); made.typed(useWorkbench.getState().draft);
+      const local = (e: PointerEvent) => { const b = host.getBoundingClientRect(); made.pointer(e.clientX - b.left, e.clientY - b.top, true); };
+      el.addEventListener('pointermove', e => { if (e.pointerType !== 'touch') local(e); }, on);
+      el.addEventListener('pointerleave', () => made.pointer(0, 0, false), on);
+      const core = (e: Event) => (e.target as Element).closest?.('.emw-corebtn');
+      el.addEventListener('pointerover', e => made.hover(Boolean(core(e))), on);
+      el.addEventListener('focusin', e => made.hover(Boolean(core(e) && (e.target as Element).matches(':focus-visible'))), on);
+      el.addEventListener('focusout', () => made.hover(false), on);
+      el.addEventListener('pointerdown', e => { if (core(e)) made.press(true); }, on);
+      for (const name of ['pointerup', 'pointercancel', 'pointerleave', 'keyup'] as const) el.addEventListener(name, () => { if (!now.current.held) made.press(false); }, on);
+      el.addEventListener('keydown', e => { if (core(e) && (e.key === ' ' || e.key === 'Enter')) made.press(true); }, on);
+      /* 拼音还没选字的时候不往河里送 */
+      let composing = false;
+      el.addEventListener('compositionstart', () => { composing = true; }, on);
+      el.addEventListener('compositionend', () => { composing = false; window.setTimeout(() => { if (!gone) made.typed(useWorkbench.getState().draft); }); }, on);
+      off.signal.addEventListener('abort', useWorkbench.subscribe((s, p) => { if (s.draft !== p.draft && !composing) made.typed(s.draft); }));
+    }).catch(() => { if (!gone) stop(); });
+    return () => {
+      gone = true; off.abort(); scene.current?.dispose(); scene.current = undefined; canvas.remove(); host.querySelector('i')?.remove();
+      flight.current = { at: 1 }; delete el.dataset.landed; delete el.dataset.away; now.current.onLive(false);
+    };
+  }, [still, flight]);
+
+  useEffect(() => { scene.current?.lines(lines, fed); }, [lines, fed]);
+  useEffect(() => { scene.current?.press(held); }, [held]);
+  useLayoutEffect(() => {
+    if (!scene.current) return;
+    if (flying) { flight.current = { at: 0, place: strips => scene.current?.land(glyphsOf(strips, root.current!.getBoundingClientRect())) }; }
+    scene.current.launch(flying);
+  }, [flying, flight]);
+
+  return <>
+    <div ref={root} className="emw-hero-fx" data-testid="hero-fx" data-ready={ready || undefined} data-still={still || undefined} aria-hidden="true">
+      <img src={phone ? stillPhone : stillDesk} alt="" style={{ '--span': SPAN } as CSSProperties} />
+    </div>
+    {still && ready && !flying && <button type="button" className="emw-motion" data-testid="play-motion" onClick={() => { allowMotion(); setReady(false); setStill(false); }}><Play size={13} fill="currentColor" aria-hidden />播放动效</button>}
+  </>;
+}

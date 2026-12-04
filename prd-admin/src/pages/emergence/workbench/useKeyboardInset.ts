@@ -22,7 +22,7 @@ export function useKeyboardInset(area: RefObject<HTMLElement>, on: boolean): num
     document.addEventListener('focusout', read);
     return () => { view.removeEventListener('resize', read); view.removeEventListener('scroll', read); document.removeEventListener('focusin', read); document.removeEventListener('focusout', read); setInset(0); };
   }, [area, on]);
-  /* 变矮以后，正在写的那一行可能滚到外面去了 */
-  useEffect(() => { if (inset) document.activeElement?.scrollIntoView({ block: 'nearest' }); }, [inset]);
+  /* 变矮以后，正在写的那一行可能滚到外面去了。提问框连着它下面的「提问」一起滚进来 */
+  useEffect(() => { const at = document.activeElement; if (inset) (at?.closest('.emw-compose') ?? at)?.scrollIntoView({ block: 'nearest' }); }, [inset]);
   return inset;
 }

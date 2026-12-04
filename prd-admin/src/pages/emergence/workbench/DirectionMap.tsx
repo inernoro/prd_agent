@@ -9,8 +9,8 @@ import { ArmedHint } from './LensRail';
 import { growingRun, probingRun, useSession, useWorkbench } from './store';
 import { Score, StatusChip, useOpenWork, WorkThumb } from './pieces';
 import { NodeBar } from './NodeBar';
-import { Bloom, Cracks, DreamFace, SplitFace } from './FlatArt';
-import { DirectionFace, Planet, planetOf } from './Stars';
+import { Cracks, DreamFace, SplitFace } from './FlatArt';
+import { DirectionFace, Planet, planetOf, Sun } from './Stars';
 import { DREAM_PORT, LANE, layoutTree, needsCompact, openingView, shelfOf, wholeView, type Box } from './treeLayout';
 
 /**
@@ -49,21 +49,29 @@ const SlotNode = memo(function SlotNode() {
   return <button type="button" className="emw-slot nodrag" data-testid="slot" onClick={event => { event.stopPropagation(); patch({ selected: 'origin' }); toComposer('root-wish'); }}><span><Plus size={30} strokeWidth={1.6} aria-hidden /></span>再长一个方向</button>;
 });
 
-/** 原点：一直陪着用户的那颗核，停在这里。点花盘看参考的原文，点下面那行回到讨论 */
+/** 原点：一直陪着用户的那颗核，停在这里。点它看参考的原文，点下面那行回到讨论 */
 const OriginNode = memo(function OriginNode({ data, selected }: NodeProps & { data: { title: string; turns: number; count: number; articles: number; own: boolean } }) {
   const patch = useWorkbench(state => state.patch), armed = useWorkbench(state => state.armed);
   const session = useSession(), states = cracksOf(session, session.origin?.id);
   return <div className="emw-origin"><Asking id={session.origin?.id} />
-    <button type="button" className="emw-sun nodrag" data-testid="sun" aria-pressed={Boolean(selected)} aria-label={`目标和参考的 ${data.articles} 份材料`} onClick={event => { if (armed) return; event.stopPropagation(); patch({ selected: selected ? undefined : 'origin' }); }}><Bloom />{states.length > 0 && <i className="emw-tree-crack" data-left={states.includes('open') || undefined} aria-hidden="true" />}<span><b>{data.articles}</b>份材料</span></button>
+    <button type="button" className="emw-sun nodrag" data-testid="sun" aria-pressed={Boolean(selected)} aria-label={`目标和参考的 ${data.articles} 份材料`} onClick={event => { if (armed) return; event.stopPropagation(); patch({ selected: selected ? undefined : 'origin' }); }}><Sun large />{states.length > 0 && <i className="emw-tree-crack" data-left={states.includes('open') || undefined} aria-hidden="true" />}<span><b>{data.articles}</b>份材料</span></button>
     <h2>{data.title}</h2>
     {data.own && <button type="button" className="emw-origin-back nodrag" onClick={event => { event.stopPropagation(); patch({ view: 'discussion', selected: undefined }); }}><MessagesSquare size={14} aria-hidden />{data.turns ? `来自 ${data.turns} 轮讨论，${data.count} 段原文` : data.count ? `来自 ${data.count} 段原文` : '回到讨论'}</button>}
     <Dock type="source" side={Position.Bottom} />
   </div>;
 });
 
+/** 行星的亮面朝着核。挪动以后跟着变，粗到十五度一档，拖着走的时候不会一直重画 */
+function useLit(id: string) {
+  return useStore(s => {
+    const me = s.nodeLookup.get(id)?.internals.positionAbsolute, node = s.nodeLookup.get(ORIGIN), sun = node?.internals.positionAbsolute;
+    return me && sun ? Math.round(Math.atan2(sun.y + 74 - me.y, sun.x + 215 - me.x - 50) / Math.PI * 12) / 12 * Math.PI : undefined;
+  });
+}
 type DirectionData = { direction: Direction; depth: number; tones: string[] };
 /** 方向、组合和设想是同一种卡：状态、依据、价值难度、要先弄清的事、说一句、继续探索 */
-const DirectionNode = memo(function DirectionNode({ data, selected }: NodeProps & { data: DirectionData }) {
+const DirectionNode = memo(function DirectionNode({ id, data, selected }: NodeProps & { data: DirectionData }) {
+  const lit = useLit(id);
   const session = useSession();
   const busy = useWorkbench(s => s.busy), { grow, patch, move } = useWorkbench.getState();
   const { direction: d, depth, tones } = data;
@@ -79,7 +87,7 @@ const DirectionNode = memo(function DirectionNode({ data, selected }: NodeProps 
   return <article className="emw-dir" data-planet={planetOf(session, d)} data-kind={d.kind} data-selected={selected || undefined}>
     <Dock type="target" side={Position.Top} style={d.kind ? { top: -34 } : { left: 50, top: -34 }} />
     {d.kind === 'dream' && <><Dock id="tl" type="target" side={Position.Left} style={{ top: DREAM_PORT }} /><Dock id="tr" type="target" side={Position.Right} style={{ top: DREAM_PORT }} /></>}
-    <DirectionFace session={session} direction={d} /><Cracks states={cracksOf(session, d.id)} /><Asking id={d.id} />
+    <DirectionFace session={session} direction={d} lit={lit} /><Cracks states={cracksOf(session, d.id)} /><Asking id={d.id} />
     {d.kind ? <small className="emw-kind">{d.kind === 'combo' ? '组合' : '设想'}</small> : <StatusChip direction={d} />}
     <h3>{d.title}</h3><p>{d.description}</p>
     {tried ? <p className="emw-need" data-held={!failed}>{failed ? <TriangleAlert size={13} aria-hidden /> : <Check size={13} aria-hidden />}<span><b>{failed ? '试过，有问题' : '试过，没问题'}</b>{failed ? foundOf(failed) ?? failed.ask : `${tried.length} 件事都试过了`}</span></p>

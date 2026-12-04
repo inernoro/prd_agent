@@ -1,30 +1,10 @@
 /**
- * 平面插画：花盘、行星和星点。全部是纯色几何图形，没有透视、渐变、阴影和光晕。
+ * 平面插画：行星、作品和星点。图案是纯色几何图形；行星上面只叠一层受光和一圈同色的光，和那颗会发光的核放在一起才像一套。
  * 颜色属于画面，和界面隔离在这一个文件里。
  */
 import { memo, useId } from 'react';
 
 const INK = 'var(--emw-sky)', GOLD = '#ffc467', ORANGE = '#ff8f4d', ROSE = '#ff6f83', TEAL = '#3fcdae', CREAM = '#fff0d8';
-
-/* 平面插画用的色阶：从中心的金，经过橙和玫红，退到夜色里的紫 */
-const GLOW: [number, number[]][] = [[0, [255, 217, 138]], [0.2, [255, 196, 103]], [0.42, [255, 143, 77]], [0.64, [242, 89, 107]], [0.84, [140, 47, 95]], [1, [58, 24, 56]]];
-const blend = (a: number[], b: number[], t: number) => `rgb(${a.map((v, i) => Math.round(v * (1 - t) + b[i] * t)).join(' ')})`;
-const glow = (t: number) => { const i = Math.max(1, GLOW.findIndex(([at]) => t <= at)), [a, b] = [GLOW[i - 1], GLOW[i]]; return blend(a[1], b[1], (t - a[0]) / (b[0] - a[0])); };
-/* 花盘：几百粒种子按黄金角一圈圈往外排，每一粒都朝着中心，越往外越细、越暗。同色的合成一条路径，画起来轻 */
-const SHADES = 18;
-const SEEDS = Array.from({ length: SHADES }, () => '');
-for (let n = 42; n < 422; n += 1) {
-  const r = 23.2 * Math.sqrt(n), t = Math.min(1, (r - 140) / 336), a = n * 2.399963, x = Math.cos(a), y = Math.sin(a), rx = 33 * (1 - 0.64 * t), ry = 14.4 * (1 - 0.68 * t);
-  const at = (d: number) => `${(500 + x * (r + d)).toFixed(1)} ${(500 + y * (r + d)).toFixed(1)}`, arc = `A${rx.toFixed(1)} ${ry.toFixed(1)} ${(a * 180 / Math.PI % 360).toFixed(1)} 0 1 `;
-  SEEDS[Math.min(SHADES - 1, Math.floor(t * SHADES))] += `M${at(-rx)}${arc}${at(rx)}${arc}${at(-rx)}Z`;
-}
-
-export const Bloom = memo(function Bloom() {
-  return <svg className="emw-bloom" viewBox="0 0 1000 1000" aria-hidden="true">
-    {SEEDS.map((d, i) => <path key={i} d={d} fill={glow((i + 0.5) / SHADES)} />)}
-    <circle cx="500" cy="500" r="104" fill={GOLD} />
-  </svg>;
-});
 
 /* 五颗行星：同样大的圆，靠图案区分 */
 const FACES = [
@@ -39,17 +19,26 @@ const FACES = [
 ];
 /* 历史封面只用前五颗 */
 export const COVER_FACES = 5;
-export function PlanetFace({ index, size }: { index: number; size?: number }) {
+/* 行星的光：外面一圈同色的晕，球面上朝着核的一侧亮、背着的一侧暗。lit 是核在哪个方向（弧度），没有核的地方当它在左上 */
+const HALO = [ROSE, GOLD, TEAL, '#bb95ff', ORANGE, '#c9d65a', '#ffb9a3', '#e0a070'], UP = -Math.PI * 0.68;
+function Lit({ id, lit = UP }: { id: string; lit?: number }) {
+  return <radialGradient id={`${id}s`} cx={50 + Math.cos(lit) * 30} cy={50 + Math.sin(lit) * 30} r="60" gradientUnits="userSpaceOnUse">
+    <stop offset="0" stopColor="#fff4dc" stopOpacity=".55" /><stop offset=".45" stopColor="#fff4dc" stopOpacity="0" /><stop offset=".72" stopColor={INK} stopOpacity="0" /><stop offset="1" stopColor={INK} stopOpacity=".62" />
+  </radialGradient>;
+}
+const Halo = ({ id, color }: { id: string; color: string }) => <><radialGradient id={`${id}h`}><stop offset=".68" stopColor={color} stopOpacity=".42" /><stop offset=".84" stopColor={color} stopOpacity=".1" /><stop offset="1" stopColor={color} stopOpacity="0" /></radialGradient><circle cx="50" cy="50" r="72" fill={`url(#${id}h)`} data-halo="" /></>;
+const Shade = ({ id }: { id: string }) => <circle cx="50" cy="50" r="50" fill={`url(#${id}s)`} data-lit="" />;
+export function PlanetFace({ index, size, lit }: { index: number; size?: number; lit?: number }) {
   const id = useId();
-  return <svg className="emw-planet" viewBox="0 0 100 100" aria-hidden="true" style={size ? { width: size, height: size } : undefined}><clipPath id={id}><circle cx="50" cy="50" r="50" /></clipPath><g clipPath={`url(#${id})`}>{FACES[index]}</g></svg>;
+  return <svg className="emw-planet" viewBox="0 0 100 100" aria-hidden="true" style={size ? { width: size, height: size } : undefined}><clipPath id={id}><circle cx="50" cy="50" r="50" /></clipPath><Lit id={id} lit={lit} /><Halo id={id} color={HALO[index]} /><g clipPath={`url(#${id})`}>{FACES[index]}<Shade id={id} /></g></svg>;
 }
 
 /* 组合：左半颗、右半颗，中间留一道缝 */
-export function SplitFace({ left, right, size }: { left: number; right: number; size?: number }) {
+export function SplitFace({ left, right, size, lit }: { left: number; right: number; size?: number; lit?: number }) {
   const id = useId();
   return <svg className="emw-planet" viewBox="0 0 100 100" aria-hidden="true" style={size ? { width: size, height: size } : undefined}>
-    <clipPath id={`${id}l`}><path d="M48 0A50 50 0 0 0 48 100Z" /></clipPath><clipPath id={`${id}r`}><path d="M52 0A50 50 0 0 1 52 100Z" /></clipPath>
-    <g clipPath={`url(#${id}l)`}>{FACES[left]}</g><g clipPath={`url(#${id}r)`}>{FACES[right]}</g></svg>;
+    <Lit id={id} lit={lit} /><clipPath id={`${id}l`}><path d="M48 0A50 50 0 0 0 48 100Z" /></clipPath><clipPath id={`${id}r`}><path d="M52 0A50 50 0 0 1 52 100Z" /></clipPath>
+    <g clipPath={`url(#${id}l)`}>{FACES[left]}<Shade id={id} /></g><g clipPath={`url(#${id}r)`}>{FACES[right]}<Shade id={id} /></g></svg>;
 }
 /* 设想：还没长实，只有一圈圆点和一个核 */
 export function DreamFace({ size }: { size?: number }) {

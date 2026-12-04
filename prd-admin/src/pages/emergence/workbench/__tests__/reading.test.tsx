@@ -146,7 +146,7 @@ it('汇聚时飘的最多六句，数字写实际选的', async () => {
   HTMLCanvasElement.prototype.getContext = vi.fn(() => null) as never;
   const picked = [1, 2, 3, 4, 5, 6, 7].map((n) => ({ ...ref, paragraph: n, hash: `h${n}`, quote: `第 ${n} 句` }));
   useWorkbench.setState({ session: { ...session(), id: 't', materials: [material], directions: [], run: { id: 'r', treeId: 't', kind: 'launch', status: 'Running', phase: 'think', picked, liveText: '', expected: 3, landed: 0, revision: 1, createdAt: new Date().toISOString() } } });
-  await show(<GatherStage session={session()} onPhase={vi.fn()} />);
+  await show(<GatherStage session={session()} onPhase={vi.fn()} lines={[]} flight={{ current: { at: 1 } }} />);
   expect(document.querySelectorAll('.emw-strip')).toHaveLength(6);
   expect(document.querySelector('.emw-progress')!.textContent).toContain('7 段原文');
 });

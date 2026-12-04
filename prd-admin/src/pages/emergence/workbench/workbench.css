@@ -1,5 +1,7 @@
 /* 颜色字面量只在 palette.css。这里只取语义变量和那里定义的 --emw-* */
-.emw { height: 100%; min-height: 0; position: relative; display: flex; flex-direction: column; overflow: hidden; isolation: isolate; background: var(--bg-base); color: var(--text-primary); }
+.emw { height: 100%; min-height: 0; position: relative; display: flex; flex-direction: column; overflow: hidden; isolation: isolate; border-radius: 14px; background: var(--bg-base); color: var(--text-primary); }
+/* 外壳是浅色时，夜色这一块要像一张放在上面的画，不是挖出来的洞 */
+[data-theme=light] .emw { border-radius: 18px; box-shadow: 0 0 0 1px color-mix(in srgb, var(--emw-ink) 14%, transparent), 0 18px 40px -18px color-mix(in srgb, var(--emw-ink) 45%, transparent); }
 .emw *, .emw-picker * { box-sizing: border-box; }
 /* 本页自己的按钮（正式 Button 组件带 map-btn，不受影响） */
 .emw button:where(:not(.map-btn)), :is(.emw-picker, .emw-history) button:where(:not(.map-btn)) { font: inherit; cursor: pointer; color: inherit; background: transparent; border: 0; padding: 0; text-align: left; }
@@ -7,25 +9,31 @@
 .emw .map-btn { white-space: nowrap; }
 .emw-sky { position: absolute; inset: 0; z-index: -2; width: 100%; height: 100%; pointer-events: none; }
 /* 有正文的时候，星点让开 */
-.emw:not([data-mode=home]) .emw-sky :is(path, circle) { opacity: .28; }
+.emw-sky :is(path, circle) { opacity: .28; transition: opacity .6s; } .emw:is([data-mode=home], [data-flying]) .emw-sky :is(path, circle) { opacity: 0; }
 .emw-setup:focus { outline: none; }
-.emw-planet { display: block; flex: none; pointer-events: none; user-select: none; }
+.emw-planet { display: block; flex: none; overflow: visible; pointer-events: none; user-select: none; }
 
-/* 那颗核：首页在右边，正中的金色圆就是「直接涌现」；聊天时收到右侧，涌现时走到正中，最后停在画布的原点 */
-.emw-core { position: absolute; z-index: -1; left: 76%; top: 37%; width: clamp(460px, 43vw, 800px); aspect-ratio: 1; pointer-events: none; transform: translate(-50%, -50%) scale(1); transition: left .85s cubic-bezier(.5, 0, .15, 1), top .85s cubic-bezier(.5, 0, .15, 1), transform .85s cubic-bezier(.5, 0, .15, 1), opacity .5s; }
-.emw-bloom { display: block; width: 100%; height: 100%; overflow: visible; }
-.emw-core .emw-bloom { animation: emw-spin 220s steps(1760) infinite; }
-@keyframes emw-spin { to { transform: rotate(360deg) } }
-.emw[data-mode=discussion] .emw-core { left: calc(100% - 174px); top: 186px; width: 600px; transform: translate(-50%, -50%) scale(.31); }
-.emw[data-mode=discussion][data-setup] .emw-core { left: 77%; top: 44%; transform: translate(-50%, -50%) scale(.68); }
-.emw[data-mode=gather] .emw-core { left: 50%; top: calc(40% + 32px); width: 600px; transform: translate(-50%, -50%) scale(.5); }
-.emw[data-mode=gather][data-phase=pick] .emw-core { transform: translate(-50%, -50%) scale(.6); }
-.emw[data-mode=gather]:is([data-phase=origin], [data-phase=spread]) .emw-core { top: calc(40% - 20px); transform: translate(-50%, -50%) scale(.66); }
-.emw[data-mode=map] .emw-core { left: 34%; top: 22%; width: 600px; transform: translate(-50%, -50%) scale(.2); opacity: 0; transition-duration: .4s; }
-.emw:is([data-mode=discussion], [data-mode=map]) .emw-core .emw-bloom { animation-play-state: paused; }
-/* 核就是按钮 */
-.emw .emw-corebtn.map-btn { transform: none !important; z-index: 1; display: grid; place-content: center; width: 132px; height: 132px; padding: 0; border-radius: 50%; font-size: 22px; line-height: 1.28; font-weight: 720; text-align: center; letter-spacing: .02em; transition: scale .2s; }
-.emw .emw-corebtn.map-btn:hover { scale: 1.06; }
+/* 那颗核。盒子是星体的直径，光尘伸到盒子外面。首页由画布画，离开首页换成烤好的静态图：聊天时收到右侧，涌现时走到正中，最后停在画布的原点 */
+.emw-star { display: block; position: relative; flex: none; width: 34px; aspect-ratio: 1; pointer-events: none; }
+.emw-star > img { position: absolute; left: 50%; top: 50%; width: 294.12%; max-width: none; aspect-ratio: 1; translate: -50% -50%; transition: opacity .5s; }
+.emw-star > .emw-star-bare { width: 200%; opacity: 0; }
+.emw-core { position: absolute; z-index: -1; left: var(--cx, 76%); top: var(--cy, 37%); width: 132px; transform: translate(-50%, -50%) scale(1.3); transition: left .85s cubic-bezier(.5, 0, .15, 1), top .85s cubic-bezier(.5, 0, .15, 1), transform .85s cubic-bezier(.5, 0, .15, 1), opacity .5s; }
+.emw[data-mode=home] .emw-core { opacity: 0; transition: none; }
+.emw[data-mode=discussion] .emw-core { left: calc(100% - 174px); top: 186px; transform: translate(-50%, -50%) scale(.5); }
+.emw[data-mode=discussion][data-setup] .emw-core { left: 77%; top: 44%; transform: translate(-50%, -50%) scale(1); }
+.emw[data-mode=gather] .emw-core { left: 50%; top: calc(40% + 32px); transform: translate(-50%, -50%) scale(1.06); }
+.emw[data-mode=gather][data-phase=pick] .emw-core { transform: translate(-50%, -50%) scale(1.14); }
+.emw[data-mode=gather]:is([data-phase=origin], [data-phase=spread]) .emw-core { top: calc(40% - 20px); transform: translate(-50%, -50%) scale(1.2); }
+/* 句子都落进去了，只剩那颗星 */
+.emw[data-mode=gather] .emw-core > img { opacity: 0; } .emw[data-mode=gather] .emw-core > .emw-star-bare { opacity: 1; }
+/* 首页的画布正往这儿走：先占好位置不显出来，到了再接手 */
+.emw[data-flying] .emw-core { opacity: 0; transition: opacity .22s; } .emw[data-flying][data-landed] .emw-core { opacity: 1; } .emw[data-flying] .emw-core > img { transition: none; }
+.emw[data-mode=map] .emw-core { left: 34%; top: 22%; transform: translate(-50%, -50%) scale(.6); opacity: 0; transition-duration: .4s; }
+/* 星就是按钮：按钮本身是透明的，只管字、焦点和点击 */
+.emw .emw-corebtn.emw-corebtn { z-index: 1; display: grid; place-content: center; width: 132px; height: 132px; border-radius: 50%; font-size: 22px; line-height: 1.28; font-weight: 720; text-align: center; letter-spacing: .04em; white-space: nowrap; color: var(--button-primary-fg); -webkit-tap-highlight-color: transparent; transition: scale .2s, opacity .2s; }
+.emw[data-away] .emw-corebtn { opacity: 0; }
+.emw .emw-corebtn:hover { scale: 1.05; } .emw .emw-corebtn:active { scale: .96; } .emw .emw-corebtn:focus-visible { outline-offset: 9px; }
+.emw .emw-corebtn:disabled { cursor: default; scale: none; }
 
 /* 顶栏 */
 .emw-top { flex: none; display: flex; align-items: center; gap: 14px; min-height: 56px; padding: 8px 22px 8px 28px; }
@@ -34,23 +42,34 @@
 .emw-top-actions { margin-left: auto; display: flex; gap: 4px; flex: none; }
 
 /* 首页 */
-.emw-home { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; width: 100%; padding: 0 clamp(20px, 4.6vw, 76px) 30px; scrollbar-width: thin; }
-.emw-hero { flex: 1 0 auto; display: grid; grid-template-columns: minmax(0, 540px) minmax(0, 1fr); gap: 40px; align-items: center; min-height: 420px; padding-bottom: 26px; }
-.emw-hero h1 { margin: 0 0 30px; font-size: clamp(40px, 5.1vw, 76px); line-height: 1.12; font-weight: 680; letter-spacing: -.045em; }
+.emw-home { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; width: 100%; padding: 0 clamp(20px, 4.9vw, 96px) 30px; scrollbar-width: none; }
+.emw-hero { flex: 1 0 auto; display: flex; align-items: center; min-height: 380px; padding-bottom: 22px; }
+.emw-hero > div:first-child { width: min(540px, 43%); transition: opacity .4s; } .emw-recent { transition: opacity .4s; }
+.emw-hero h1 { margin: 0 0 30px; font-size: 72px; line-height: 1.12; font-weight: 700; letter-spacing: -.035em; white-space: nowrap; }
 .emw-hero h1 span { display: block; }
 .emw-hero h1 span + span { color: var(--emw-core); }
-/* 和花盘同心 */
-/* 首页往下滑，太阳和它上面的按钮跟着走，不压在文字上 */
-.emw[data-mode=home] :is(.emw-core, .emw-ignite) { translate: 0 var(--slide, 0px); }
-.emw-ignite { position: absolute; left: 76%; top: 37%; width: 0; height: 0; display: grid; place-items: center; }
-/* 正式按钮悬停时会改 transform，居中用独立的 translate，不然一悬停就偏开 */
-.emw .emw-ignite .map-btn { position: absolute; left: 0; top: 0; translate: -50% -50%; }
+.emw-hero .emw-question textarea { min-height: 52px; }
+.emw[data-size=wide] .emw-home { padding-inline: 112px; } .emw[data-size=wide] .emw-hero h1 { font-size: 88px; margin-bottom: 36px; } .emw[data-size=wide] .emw-hero > div:first-child { width: 620px; } .emw[data-size=wide] .emw-hero .emw-question textarea { min-height: 62px; }
+.emw[data-size=narrow] .emw-home { padding-inline: 34px; } .emw[data-size=narrow] .emw-hero { min-height: 300px; } .emw[data-size=narrow] .emw-hero h1 { font-size: 50px; margin-bottom: 22px; } .emw[data-size=narrow] .emw-hero > div:first-child { width: min(430px, 50%); }
+/* 已经点了涌现，正在等服务端开始：字让开，星还按着 */
+.emw[data-held] :is(.emw-hero > div:first-child, .emw-recent) { opacity: .3; }
+/* 主视觉：画布铺满整页，画在内容后面。画出第一帧之前、没有 WebGL 时，是核那儿的一张静态图 */
+.emw-hero-fx { position: absolute; z-index: -1; inset: 0; overflow: hidden; pointer-events: none; }
+.emw-hero-fx > img { position: absolute; left: var(--cx); top: var(--cy); width: calc(var(--cr) * 2 * var(--span)); max-width: none; aspect-ratio: 1; translate: -50% -50%; -webkit-mask: radial-gradient(closest-side, black 62%, transparent 100%); mask: radial-gradient(closest-side, black 62%, transparent 100%); }
+.emw-hero-fx > canvas { position: absolute; left: 0; top: 0; opacity: 0; transition: opacity .5s ease-out; } .emw-hero-fx[data-ready] > canvas { opacity: 1; }
+/* 首页往下滑，主视觉和它上面的按钮跟着走，不压在文字上 */
+.emw[data-mode=home] :is(.emw-hero-fx, .emw-ignite, .emw-motion) { translate: 0 var(--slide, 0px); }
+.emw-ignite { position: absolute; left: var(--cx); top: var(--cy); width: 0; height: 0; display: grid; place-items: center; }
+.emw .emw-ignite > .emw-corebtn.emw-corebtn { position: absolute; translate: -50% -50%; left: 0; top: 0; width: calc(var(--cr) * 2); height: calc(var(--cr) * 2); font-size: max(12.5px, calc(var(--cr) * .285)); }
+.emw .emw-motion { position: absolute; z-index: 3; right: 22px; top: 62px; display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px 0 9px; border-radius: 999px; font-size: 12px; color: var(--text-secondary); background: var(--bg-secondary); box-shadow: inset 0 0 0 1px var(--border-subtle); } .emw .emw-motion:hover { color: var(--text-primary); }
+.emw[data-mode=home] .emw-reader { position: absolute; z-index: 4; right: 0; top: 56px; bottom: 0; width: min(400px, 40%); }
 .emw-hero > div > p { margin: 14px 2px 0; font-size: 13px; color: var(--text-muted); }
 .emw-recent { flex: none; }
 .emw-recent h2 { margin: 0 0 12px; font-size: 14px; font-weight: 600; color: var(--text-secondary); }
 .emw-recent > p { color: var(--text-muted); font-size: 13px; }
 .emw-history { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 22px 18px; }
 .emw-recent .emw-history { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.emw[data-size=narrow] .emw-recent .emw-history { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; } .emw[data-size=narrow] .emw-recent .emw-history > :nth-child(4) { display: none; } .emw[data-size=narrow] .emw-recent .emw-cover { aspect-ratio: 16 / 8.2; } .emw[data-size=wide] .emw-recent .emw-cover { aspect-ratio: 16 / 9.2; }
 .emw-history strong { display: block; margin-top: 11px; font-size: 14px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-primary); }
 .emw-history small { display: block; margin-top: 3px; font-size: 12px; color: var(--text-muted); }
 .emw-cover { position: relative; display: block; aspect-ratio: 16 / 10.4; border-radius: 16px; overflow: hidden; isolation: isolate; background: color-mix(in srgb, var(--planet) 22%, var(--bg-base)); }
@@ -58,6 +77,8 @@
 .emw-cover-page { z-index: -1; } .emw-cover-page span { display: none; } /* 封面比页面缩略图高一点，把页面多露一截 */ .emw-cover-page iframe { height: 840px !important; }
 :is(.emw-cover, .emw-thumb) > img[data-tall] { object-position: center; }
 .emw-past { display: grid; gap: 18px; } .emw-past > p { margin: 0; font-size: 14px; color: var(--text-secondary); } .emw-past > p > button { margin-left: 12px; } .emw-past-more { justify-self: center; }
+/* 封面是剪纸一样的大色块，不上光 */
+.emw-cover .emw-planet :is([data-lit], [data-halo]) { display: none; }
 .emw-cover .emw-planet { position: absolute; z-index: -1; right: -9%; bottom: -44%; width: 64%; transition: transform .6s cubic-bezier(.2, .8, .3, 1); }
 .emw-cover .emw-planet + .emw-planet { right: 49%; bottom: 10%; width: 14%; }
 .emw-cover[data-turn='1'] .emw-planet:first-child { right: -14%; left: auto; bottom: -62%; width: 80%; }
@@ -66,7 +87,7 @@
 /* 左下角留给作品标签，小行星让到右上 */
 .emw-cover[data-works] .emw-planet + .emw-planet { right: 5%; bottom: 66%; width: 12%; }
 .emw-cover[data-works] q { width: 70%; }
-.emw-cover .emw-bloom { position: absolute; z-index: -1; right: 4%; bottom: -12%; width: 46%; height: auto; }
+.emw-cover .emw-star { position: absolute; z-index: -1; right: 19%; bottom: 26%; width: 13%; }
 .emw-cover q { position: absolute; left: 15px; top: 13px; width: 76%; font-size: 13px; line-height: 1.55; quotes: none; color: var(--text-primary); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .emw-cover-works { position: absolute; left: 12px; bottom: 11px; display: flex; gap: 5px; }
 .emw-cover-works em { display: inline-flex; align-items: center; gap: 4px; padding: 3px 8px; border-radius: 999px; font-size: 11px; font-style: normal; color: var(--text-primary); background: color-mix(in srgb, var(--bg-base) 78%, transparent); }
@@ -101,9 +122,6 @@
 .emw-log { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 22px 2px 28px; display: flex; flex-direction: column; gap: 22px; scrollbar-width: thin; mask-image: linear-gradient(transparent, black 26px, black calc(100% - 22px), transparent); }
 .emw-log > :first-child { margin-top: auto; }
 .emw-log > * { flex: none; }
-.emw-log > .emw-empty { margin-block: auto; }
-.emw-empty h1 { margin: 0; font-size: clamp(30px, 3.6vw, 48px); font-weight: 660; letter-spacing: -.04em; }
-.emw-empty p { margin: 10px 0 0; font-size: 15px; color: var(--text-secondary); }
 .emw-user { align-self: flex-end; margin: 14px 0 0; max-width: 78%; padding: 9px 16px; border-radius: 20px 20px 5px 20px; background: var(--selection-bg); font-size: 15px; line-height: 1.6; }
 .emw-answer { margin: 0; font-size: 18px; line-height: 1.8; text-wrap: pretty; }
 .emw-answer .emw-sup.emw-sup { display: inline-grid; place-items: center; min-width: 19px; height: 19px; margin: 0 3px; padding: 0 4px; border-radius: 999px; vertical-align: 3px; font-size: 11px; font-weight: 700; color: var(--tone); background: color-mix(in srgb, var(--tone) 20%, transparent); }
@@ -166,7 +184,7 @@
 .emw-setup > footer > * { position: absolute; left: 77%; }
 .emw-setup > footer .emw-orbits { top: calc(44% - 28px); width: 500px; transform: translate(-50%, -50%); }
 .emw-setup .emw-orbit { stroke-width: .5; } .emw-setup .emw-orbit-dot { r: 4.6px; }
-.emw .emw-setup > footer .map-btn { top: calc(44% - 28px); translate: -50% -50%; }
+.emw .emw-setup > footer > .emw-corebtn.emw-corebtn { top: calc(44% - 28px); translate: -50% -50%; }
 .emw-setup > footer p { top: calc(44% + 244px); transform: translateX(-50%); display: flex; flex-wrap: wrap; align-items: baseline; justify-content: center; gap: 4px 9px; width: 340px; margin: 0; font-size: 15px; color: var(--text-secondary); }
 .emw-setup > footer b { font-size: 28px; font-weight: 700; color: var(--emw-core); font-variant-numeric: tabular-nums; }
 .emw-setup > footer svg:not(.emw-orbits) { align-self: center; color: var(--text-muted); }
@@ -184,7 +202,7 @@
 .emw-gather { flex: 1; min-height: 0; position: relative; overflow: hidden; }
 .emw-gather > canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
 .emw-strip { position: absolute; top: 0; left: 0; width: min(310px, 27vw); margin: 0; will-change: transform, opacity; }
-.emw-strip p { margin: 0; font-size: 18px; line-height: 1.62; letter-spacing: -.01em; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.emw-strip p { margin: 0; font-size: 18px; font-weight: 500; line-height: 1.62; letter-spacing: -.01em; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .emw-strip small { display: inline-flex; align-items: center; gap: 7px; margin-top: 5px; font-size: 12px; color: var(--tone); }
 .emw-strip i { width: 8px; height: 8px; border-radius: 50%; background: var(--tone); }
 .emw-strip[data-side=left] { text-align: right; }
@@ -278,13 +296,13 @@
 [data-compact] .emw-origin h2 { font-size: 30px; white-space: nowrap; } .emw [data-compact] .emw-origin > .emw-origin-back { font-size: 18px; }
 
 
-/* 花盘是能点的：正中写着几篇原文 */
-.emw .emw-sun.emw-sun { position: absolute; top: -16px; left: 50%; width: 180px; height: 180px; margin-left: -90px; border-radius: 50%; cursor: pointer; }
-.emw-sun > span { position: absolute; inset: 0; margin: auto; display: grid; place-content: center; width: 64px; height: 64px; border-radius: 50%; background: var(--emw-core); color: var(--button-primary-fg); text-align: center; font-size: 11.5px; line-height: 1.25; font-weight: 600; transition: scale .2s; }
+/* 原点是能点的：正中写着几篇原文 */
+.emw .emw-sun.emw-sun { position: absolute; top: 14px; left: 50%; width: 120px; height: 120px; margin-left: -60px; border-radius: 50%; cursor: pointer; } .emw-sun > .emw-star { position: absolute; inset: 0; margin: auto; width: 92px; }
+.emw-sun > span:last-child { position: absolute; inset: 0; margin: auto; display: grid; place-content: center; width: 92px; height: 92px; border-radius: 50%; color: var(--button-primary-fg); text-align: center; font-size: 11.5px; line-height: 1.25; font-weight: 600; transition: scale .2s; }
 .emw-sun b { display: block; font-size: 22px; line-height: 1; font-weight: 720; }
-.emw-sun:hover > span { scale: 1.12; }
-.emw-sun[aria-pressed=true] > span { outline: 3px solid var(--emw-core); outline-offset: 5px; }
-[data-compact] .emw-sun > span { width: 82px; height: 82px; font-size: 16px; } [data-compact] .emw-sun b { font-size: 29px; }
+.emw-sun:hover > span:last-child { scale: 1.08; }
+.emw-sun[aria-pressed=true] > span:last-child { outline: 3px solid var(--emw-core); outline-offset: 7px; }
+[data-compact] .emw-sun > span:last-child { font-size: 16px; } [data-compact] .emw-sun b { font-size: 29px; }
 :is(.react-flow__node, .react-flow__edge) { transition: opacity .2s; }
 .emw-map .emw-dim.emw-dim { opacity: .2; }
 /* 再长一个 */
@@ -436,7 +454,7 @@
 .emw-panel .emw-notes .emw-note-x { display: grid; place-items: center; width: 26px; height: 24px; border-radius: 50%; color: var(--text-muted); }
 .emw-panel .emw-notes .emw-note-x:hover { color: var(--text-primary); background: var(--bg-secondary); }
 .emw-panel .emw-say-box > div .emw-say-keep { margin-left: auto; } .emw-panel .emw-say-box > div .emw-say-keep + .emw-say-go { margin-left: 2px; }
-.emw-roots > header .emw-bloom { width: 38px; height: 38px; margin: -2px -2px 0 -4px; flex: none; }
+.emw-roots > header .emw-star { width: 18px; margin: 8px 12px 0 12px; }
 .emw-roots-sum { display: flex; align-items: center; gap: 8px; } .emw-roots-sum p { flex: 1; margin: 0; font-size: 13.5px; line-height: 1.6; color: var(--text-secondary); } .emw-roots-sum b { color: var(--text-primary); }
 .emw-panel.emw-roots section h3 { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin-bottom: 4px; }
 .emw-panel.emw-roots h3 button { display: inline-flex; align-items: center; gap: 7px; font-size: 14.5px; font-weight: 640; color: var(--text-primary); } .emw-roots h3 svg { color: var(--tone); flex: none; }
@@ -551,7 +569,7 @@
 
 @media (max-width: 767px) {
   /* 键盘弹出时地方小，只留正在写的和前后文 */
-  .emw[data-typing] .emw-core { opacity: 0; } .emw-panel-body :is(input, textarea) { scroll-margin-block: 40px; }
+  .emw[data-typing]:not([data-mode=home]) .emw-core { opacity: 0; } .emw-panel-body :is(input, textarea) { scroll-margin-block: 40px; }
   .emw[data-typing] :is(.emw-suggest, .emw-rail, .emw-top, .emw-setup > footer p, .emw-setup h2, .emw-setup > header, .emw-outlets) { display: none; }
   .emw-top { padding: 4px 6px 4px 12px; gap: 8px; min-height: 50px; }
   .emw-brand { display: none; }
@@ -568,19 +586,18 @@
   .emw .emw-suggest > button { min-height: 44px; }
   .emw-tools .map-btn { padding-inline: 8px; font-size: 13px; white-space: nowrap; flex: none; }
   .emw-tools { gap: 0; }
-  .emw-core { left: 50%; top: 180px; width: 272px; }
-  .emw[data-mode=discussion] .emw-core { left: 50px; top: 85px; width: 330px; transform: translate(-50%, -50%) scale(.155); }
-  .emw[data-mode=discussion][data-setup] .emw-core { left: 83%; top: 142px; transform: translate(-50%, -50%) scale(.36); }
-  .emw[data-mode=gather] .emw-core { top: calc(27% + 34px); width: 330px; transform: translate(-50%, -50%) scale(.72); }
-  .emw[data-mode=gather][data-phase=pick] .emw-core { transform: translate(-50%, -50%) scale(.8); }
-  .emw[data-mode=gather]:is([data-phase=origin], [data-phase=spread]) .emw-core { top: calc(27% + 14px); transform: translate(-50%, -50%) scale(.86); }
-  .emw[data-mode=map] .emw-core { left: 83%; top: 126px; width: 330px; transform: translate(-50%, -50%) scale(.36); opacity: 1; }
+  .emw-core { width: 88px; }
+  .emw[data-mode=discussion] .emw-core { left: 50px; top: 85px; transform: translate(-50%, -50%) scale(.23); }
+  .emw[data-mode=discussion][data-setup] .emw-core { left: 83%; top: 142px; transform: translate(-50%, -50%) scale(.46); }
+  .emw[data-mode=gather] .emw-core { top: calc(27% + 34px); transform: translate(-50%, -50%) scale(.9); }
+  .emw[data-mode=gather][data-phase=pick] .emw-core { transform: translate(-50%, -50%) scale(.98); }
+  .emw[data-mode=gather]:is([data-phase=origin], [data-phase=spread]) .emw-core { top: calc(27% + 14px); transform: translate(-50%, -50%) scale(1.04); }
+  .emw[data-mode=map] .emw-core { left: 83%; top: 126px; transform: translate(-50%, -50%) scale(.46); opacity: 1; }
   .emw[data-mode=map] .emw-core { translate: 0 var(--slide, 0px); }
   .emw-home { padding: 0 14px 24px; }
-  .emw-hero { grid-template-columns: minmax(0, 1fr); gap: 18px; min-height: 0; padding: 276px 0 26px; }
-  .emw-hero h1 { margin-bottom: 18px; font-size: 38px; }
-  .emw-ignite { left: 50%; top: 180px; }
-  .emw .emw-corebtn.map-btn { width: 88px; height: 88px; font-size: 17px; }
+  .emw-hero { align-items: flex-start; min-height: 0; padding: 236px 0 22px; } .emw-hero > div:first-child { width: 100%; }
+  .emw-hero h1 { margin-bottom: 18px; font-size: 38px; letter-spacing: -.03em; }
+  .emw .emw-motion { right: 10px; top: 50px; height: 44px; }
   .emw-recent .emw-history { display: flex; gap: 12px; margin-inline: -14px; padding-inline: 14px; overflow-x: auto; scrollbar-width: none; }
 
   .emw-history { grid-template-columns: 1fr; }
@@ -600,7 +617,7 @@
   .emw-setup li > button { padding: 10px 0; gap: 12px; } .emw-setup li q { font-size: 16px; }
   .emw-setup > footer { display: grid; gap: 10px; padding-top: 10px; } .emw-setup > footer .emw-orbits, .emw-setup > footer small { display: none; }
   .emw-setup > footer > * { position: static; } .emw-setup > footer p { width: auto; transform: none; } .emw-setup > footer b { font-size: 22px; }
-  .emw .emw-setup > footer .map-btn { position: static; translate: none; width: 100%; height: 54px; border-radius: 999px; } .emw-setup > footer .map-btn br { display: none; }
+  .emw .emw-setup > footer > .emw-corebtn.emw-corebtn { position: static; translate: none; width: 100%; height: 54px; border-radius: 999px; font-size: 17px; background: var(--emw-core); } .emw-setup > footer .emw-corebtn br { display: none; }
   .emw-strip { width: calc(100vw - 56px); } .emw-strip p { font-size: 14px; line-height: 1.5; -webkit-line-clamp: 2; } .emw-strip small { display: none; }
   .emw-strip[data-side] { text-align: center; }
   .emw-gather-origin { top: calc(27% + 140px); font-size: 25px; line-height: 1.32; max-height: 66px; overflow: hidden; }
@@ -677,8 +694,8 @@
 @media (prefers-reduced-motion: reduce) { .emw-picker * { transition-duration: .01ms !important; } }
 /* 矮的手机：太阳靠上、缩小，目标、行星和进度才都放得下 */
 @media (max-width: 767px) and (max-height: 740px) {
-  .emw[data-mode=gather] .emw-core { top: calc(20% + 38px); transform: translate(-50%, -50%) scale(.46); }
-  .emw[data-mode=gather][data-phase=pick] .emw-core { transform: translate(-50%, -50%) scale(.5); }
-  .emw[data-mode=gather]:is([data-phase=origin], [data-phase=spread]) .emw-core { top: calc(20% + 34px); transform: translate(-50%, -50%) scale(.5); }
+  .emw[data-mode=gather] .emw-core { top: calc(20% + 38px); transform: translate(-50%, -50%) scale(.66); }
+  .emw[data-mode=gather][data-phase=pick] .emw-core { transform: translate(-50%, -50%) scale(.7); }
+  .emw[data-mode=gather]:is([data-phase=origin], [data-phase=spread]) .emw-core { top: calc(20% + 34px); transform: translate(-50%, -50%) scale(.7); }
   .emw-gather-origin { top: calc(20% + 84px); font-size: 22px; max-height: 58px; }
 }

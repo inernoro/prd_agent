@@ -165,4 +165,17 @@ public class EmergenceSourcesTests
         string.Concat(parts).ShouldBe(line);
         EmergenceSources.Split(new string('长', 3000)).ShouldAllBe(x => x.Length <= 700);
     }
+
+    /// <summary>首页那条河没放材料时，流的是前端写着的几句系统能力。目录改了它们不会自己变，从这一头也看住</summary>
+    [Fact]
+    public void System_sentences_on_the_home_page_are_what_the_model_really_reads()
+    {
+        var root = new DirectoryInfo(AppContext.BaseDirectory);
+        while (root != null && !Directory.Exists(Path.Combine(root.FullName, "prd-admin"))) root = root.Parent;
+        var code = File.ReadAllText(Path.Combine(root!.FullName, "prd-admin", "src", "pages", "emergence", "workbench", "hero", "lines.ts"));
+        var list = code[code.IndexOf("SYSTEM_LINES = [", StringComparison.Ordinal)..]; list = list[..list.IndexOf("];", StringComparison.Ordinal)];
+        var lines = System.Text.RegularExpressions.Regex.Matches(list, "'([^']+)'").Select(x => x.Groups[1].Value).ToList();
+        lines.Count.ShouldBeGreaterThanOrEqualTo(6);
+        lines.ShouldAllBe(x => SystemCapabilities.Paragraphs.Contains(x));
+    }
 }

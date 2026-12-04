@@ -14,7 +14,7 @@ describe('说成功却没有数据', () => {
     answer('<!doctype html><html><body><div id="root"></div></body></html>', 'text/html');
     const result = await apiRequest('/api/x');
     expect(result.success).toBe(false);
-    expect(result.error?.code).toBe('SERVER_UNAVAILABLE');
+    expect(result.error?.code).toBe('INVALID_FORMAT');
     expect(result.error?.message).not.toContain('<');
   });
   it('直接返回数据的旧接口照旧', async () => {
