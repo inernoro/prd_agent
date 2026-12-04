@@ -33,7 +33,6 @@ const WEEKLY_POSTER_PATH = path.resolve(TEST_DIR, '../../pages/weekly-poster/Pos
 const STYLE_DEBT_REPORT_PATH = path.resolve(TEST_DIR, '../../../scripts/style-debt-report.mjs');
 const REPORT_COLORS_PATH = path.resolve(TEST_DIR, '../../pages/report-agent/hooks/lightModeColors.ts');
 const REPORT_AGENT_DIR = path.resolve(TEST_DIR, '../../pages/report-agent');
-const CHANGELOG_DYNAMIC_PATH = path.resolve(TEST_DIR, '../../pages/changelog/changelog-dynamic.css');
 const CHANGELOG_PAGE_PATH = path.resolve(TEST_DIR, '../../pages/changelog/ChangelogPage.tsx');
 const DOC_BROWSER_PATH = path.resolve(TEST_DIR, '../../components/doc-browser/DocBrowser.tsx');
 const BACKLINKS_PANEL_PATH = path.resolve(TEST_DIR, '../../components/doc-browser/BacklinksPanel.tsx');
@@ -427,21 +426,13 @@ describe('主题系统契约', () => {
   });
 
   it('更新中心和文档目录只消费共享阴影与选择态契约', () => {
-    const changelog = fs.readFileSync(CHANGELOG_DYNAMIC_PATH, 'utf8');
     const changelogPage = fs.readFileSync(CHANGELOG_PAGE_PATH, 'utf8');
     const docBrowser = fs.readFileSync(DOC_BROWSER_PATH, 'utf8');
     const backlinksPanel = fs.readFileSync(BACKLINKS_PANEL_PATH, 'utf8');
-    const registryStart = changelogPage.indexOf('const TYPE_BADGE_REGISTRY');
-    const registryEnd = changelogPage.indexOf('const CHANGELOG_TYPE_ORDER', registryStart);
-    const typeBadgeRegistry = changelogPage.slice(registryStart, registryEnd);
 
-    expect(changelog).toContain('var(--shadow-floating-badge)');
-    expect(changelog).toContain('var(--shadow-floating-badge-hot)');
-    expect(changelog).toContain('color: var(--bg-base)');
-    expect(changelog).not.toMatch(/box-shadow:\s*0\s+\d+px\s+\d+px\s+rgba/);
-    expect(typeBadgeRegistry).toContain("color: 'var(--semantic-orange-text)'");
-    expect(typeBadgeRegistry).toContain("color: 'var(--semantic-indigo-text)'");
-    expect(typeBadgeRegistry).not.toMatch(/#[0-9a-f]{3,8}|rgba\(/i);
+    // 每条更新只写改了什么；类型是灰色旁注，不给每种类型配一套颜色
+    expect(changelogPage).toContain('const TYPE_LABELS');
+    expect(changelogPage).not.toMatch(/TYPE_LABELS[^;]*(?:#[0-9a-f]{3,8}|rgba\(|var\(--)/i);
     expect(changelogPage).not.toMatch(/color:\s*'(?:#86efac|#fdba74|#fca5a5|#fcd34d|#cbd5e1|#f0abfc|#bfdbfe|#7dd3fc|#dbeafe|#a5b4fc)'/i);
     expect(changelogPage).not.toMatch(/rgba\(255\s*,\s*255\s*,\s*255/);
     expect(changelogPage).not.toContain("background: 'rgba(30, 30, 40, 0.98)'");
@@ -789,7 +780,7 @@ describe('主题系统契约', () => {
     const infraServices = fs.readFileSync(INFRA_SERVICES_PATH, 'utf8');
     const emergenceCard = fs.readFileSync(EMERGENCE_CARD_PATH, 'utf8');
 
-    expect(peerNodes).toContain('className="surface-raised relative overflow-hidden');
+    expect(peerNodes).not.toContain('surface-raised');
     expect(peerNodes).not.toMatch(/linear-gradient\([^\n]*(?:22,\s*27,\s*36|34,\s*42,\s*55)/);
     expect(peerNodes).not.toMatch(/rgba\(255\s*,\s*255\s*,\s*255/);
 
@@ -883,12 +874,10 @@ describe('主题系统契约', () => {
     ]).size);
   });
 
-  it('移动端兼容提示复用跨主题语义色与固定暗色表面契约', () => {
+  it('手机提示跟着当前主题走，不钉死深色', () => {
     const gate = fs.readFileSync(MOBILE_COMPAT_GATE_PATH, 'utf8');
 
-    expect(gate).toContain("color: 'var(--semantic-warning-text)'");
-    expect(gate).toContain('className="surface-tone-dark w-full max-w-md rounded-2xl p-5 border border-token-subtle"');
-    expect(gate).toContain('data-surface-tone="dark"');
-    expect(gate).not.toContain("color: 'rgba(255, 236, 179");
+    expect(gate).toContain('surface-popover');
+    expect(gate).not.toMatch(/surface-tone-dark|rgba\(|#[0-9a-f]{3,8}\b/i);
   });
 });

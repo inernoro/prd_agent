@@ -716,7 +716,7 @@ export const NAV_REGISTRY: NavRegistryEntry[] = [
     nav: {
       label: '实验室',
       shortLabel: '实验室',
-      description: 'Model Lab / 桌面实验 / 工具箱',
+      description: '同一段提示词，同时看几个大模型的回答',
       icon: 'FlaskConical',
       section: 'utility',
       tags: ['实验室', 'lab', 'beta'],

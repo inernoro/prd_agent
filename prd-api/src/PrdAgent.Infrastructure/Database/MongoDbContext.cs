@@ -355,10 +355,6 @@ public class MongoDbContext
     public IMongoCollection<VideoExportTask> VideoExportTasks => _database.GetCollection<VideoExportTask>("video_export_tasks");
     public IMongoCollection<DirectVideoJobOwnership> DirectVideoJobOwnerships => _database.GetCollection<DirectVideoJobOwnership>("direct_video_job_ownerships");
 
-    // MD 转网页 PPT 生成运行记录（server-authority：刷新可重连/查看）
-    public IMongoCollection<MdToPptRun> MdToPptRuns => _database.GetCollection<MdToPptRun>("md_to_ppt_runs");
-    public IMongoCollection<MdToPptTemplate> MdToPptTemplates => _database.GetCollection<MdToPptTemplate>("md_to_ppt_templates");
-
     // Web Hosting 网页托管与分享
     public IMongoCollection<HostedCollection> HostedCollections => _database.GetCollection<HostedCollection>("hosted_collections");
 

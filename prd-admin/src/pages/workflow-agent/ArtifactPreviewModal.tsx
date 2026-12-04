@@ -207,7 +207,7 @@ export function ArtifactPreviewModal({ artifact, onClose }: ArtifactPreviewModal
       onClick={onClose}
     >
       <div
-        className="surface-raised relative w-[90vw] max-w-5xl max-h-[85vh] rounded-2xl flex flex-col overflow-hidden"
+        className="surface-popover relative w-[90vw] max-w-5xl max-h-[85vh] rounded-2xl flex flex-col overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}

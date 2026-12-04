@@ -298,7 +298,7 @@ export function BasicCapabilities() {
       }
     >
       <div className={cn('toolbox-capability-layout', isMobile && 'toolbox-capability-layout-mobile')}>
-        <Surface variant="default" className="toolbox-capability-list-panel rounded-xl p-3">
+        <Surface variant="plain" className="toolbox-capability-list-panel">
           <div className="space-y-4">
             {Object.entries(groupedCapabilities).map(([category, caps]) => (
               <div key={category}>
@@ -361,7 +361,7 @@ export function BasicCapabilities() {
         </Surface>
 
         {/* Chat Panel */}
-        <Surface variant="default" className="toolbox-capability-workspace flex-1 min-w-0 flex flex-col rounded-xl overflow-hidden">
+        <Surface variant="plain" className="toolbox-capability-workspace flex-1 min-w-0 flex flex-col rounded-xl overflow-hidden">
           {selectedCap ? (
             <>
               {/* Chat Header */}

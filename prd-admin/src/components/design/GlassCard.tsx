@@ -6,6 +6,8 @@ import { useIsMobile } from '@/hooks/useBreakpoint';
 
 /**
  * 卡片嵌套深度上下文。顶层卡片 depth=0；任意 GlassCard 给子树提供 depth+1。
+ * - 桌面 depth=0 但只是页面里的一段内容：没有底色、没有边、没有左右留白，直接写在纸面上。
+ *   能点、能拖、浮在别的内容上面的，才是「可以独立拿走的一张卡」，才有边和投影。
  * - 桌面 depth>0（卡套卡）：不描边、不投影，只留一块浅底，圆角小一档。
  *   两圈同心的描边就是用户说的「圈圈套圈圈」，层级用底色就说得清。
  * - 手机 depth>0：连底色也去掉，满铺到边。见 .claude/rules/mobile-first-density.md。
@@ -36,6 +38,8 @@ export interface GlassCardProps {
    * 内容直接坐在页面底色上，营造手机原生「无卡框」观感。嵌套卡片(depth>0)手机端已自动满铺，无需传此参。
    */
   mobileFlush?: boolean;
+  /** 浮在别的内容上面（弹窗、浮层）：保留实底、细边和投影，否则会透出下面的字。 */
+  floating?: boolean;
   /** 固定暗色可视化表面会自动向嵌套 GlassCard 继承。 */
   tone?: GlassCardTone;
   /** 是否可被拖拽（HTML5 DnD，已不推荐，新代码用 onPointerDown + useDockDrag） */
@@ -49,7 +53,10 @@ export interface GlassCardProps {
 }
 
 /**
- * 卡片：一圈细边加一块底。
+ * 一段内容，或者一张可以独立拿走的卡。
+ *
+ * 默认是前者：什么底都没有，直接写在纸面上，几段内容叠在一页上才不会变成一摞盒子。
+ * interactive / onClick / draggable / floating / tone="dark" 的才画边。
  *
  * 光晕、彩色描边、入场动画在 2026-12-03 全部移除：它们不说明任何事，却让每张卡各带一个
  * 滚动监听器、一份状态和两三层渐变；一页十几张卡时，装饰比内容还重。
@@ -64,6 +71,7 @@ export function GlassCard({
   style,
   overflow = 'visible',
   mobileFlush = false,
+  floating = false,
   tone = 'adaptive',
   draggable,
   onDragStart,
@@ -82,18 +90,24 @@ export function GlassCard({
   const isMobile = useIsMobile();
   const flush = isMobile && (depth > 0 || mobileFlush);
   const removeChrome = flush && effectiveTone !== 'dark';
-  const nested = depth > 0 && !flush;
+  // 浮层、可点、可拖的才是一张卡
+  const standalone = interactive || floating || draggable || Boolean(onClick) || Boolean(onPointerDown) || effectiveTone === 'dark';
+  const flat = (depth > 0 ? !floating : !standalone) && !flush;
+  const section = flat && depth === 0;
 
   const cardStyle = useMemo((): React.CSSProperties => {
-    if (nested) return buildNestedStyle(style);
+    if (section) return { border: '1px solid transparent', ...style };
+    if (flat) return buildFlatStyle(style);
     return solidSurface ? buildSolidStyle(variant, toneIsLight, style) : buildGlassStyle(variant, toneIsLight, style);
-  }, [variant, solidSurface, toneIsLight, style, nested]);
+  }, [variant, solidSurface, toneIsLight, style, flat, section]);
 
   // 内边距：桌面保持原值；手机端整体收紧一档；嵌套满铺卡再收紧一档；
   // 顶层 mobileFlush 卡手机端直接 p-0（满铺到边，交给内容自己控制间距）
   const topFlush = isMobile && mobileFlush;
   const paddingClass = topFlush
     ? ''
+    : section
+      ? { none: '', sm: 'py-1', md: 'pb-3 pt-1', lg: 'pb-5 pt-2' }[padding]
     : (
         flush
           ? { none: '', sm: 'p-2', md: 'p-2.5', lg: 'p-3' }
@@ -103,7 +117,7 @@ export function GlassCard({
       )[padding];
   const overflowClass = { hidden: 'overflow-hidden', visible: 'overflow-visible', auto: 'overflow-auto' };
   // 满铺卡手机端缩小圆角，弱化「卡中卡」框感
-  const radiusClass = flush ? 'rounded-[10px]' : nested ? 'rounded-[12px]' : 'rounded-[16px]';
+  const radiusClass = flush ? 'rounded-[10px]' : section ? '' : depth > 0 ? 'rounded-[12px]' : 'rounded-[16px]';
   // 满铺卡手机端去掉底色/边框/投影，内容直接坐在页面底色上（手机原生无卡框观感）
   const finalStyle: React.CSSProperties = removeChrome
     ? { ...cardStyle, background: 'transparent', border: 'none', boxShadow: 'none' }
@@ -116,7 +130,7 @@ export function GlassCard({
           className={cn(
             radiusClass,
             'relative no-focus-ring',
-            !solidSurface && !removeChrome && !nested && 'glass-blur-pseudo',
+            !solidSurface && !removeChrome && !flat && 'glass-blur-pseudo',
             'transition-[border-color,box-shadow,opacity] duration-200',
             overflowClass[overflow],
             paddingClass,
@@ -140,10 +154,10 @@ export function GlassCard({
   );
 }
 
-// ── 卡片里的卡片 ──
+// ── 一段内容，或卡片里的卡片 ──
 
 /** 边框留 1px 透明：悬停、选中要亮边时不推动布局；调用方自己传的边框和底色仍然优先 */
-function buildNestedStyle(extra?: React.CSSProperties): React.CSSProperties {
+function buildFlatStyle(extra?: React.CSSProperties): React.CSSProperties {
   return {
     background: 'var(--nested-block-bg)',
     border: '1px solid transparent',

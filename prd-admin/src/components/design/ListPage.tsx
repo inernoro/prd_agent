@@ -45,7 +45,7 @@ export function ListRow({ title, meta, trailing, onClick, selected }: {
   const body = (
     <>
       <div className="min-w-0 flex-1">
-        <div className="truncate text-[14px] font-medium text-token-primary">{title}</div>
+        <div className="truncate text-[14px] font-medium text-token-primary">{title || '未命名'}</div>
         {details.length > 0 && (
           <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-3 text-[12px] text-token-muted">
             {details.map((item, index) => <span key={index} className="truncate">{item}</span>)}
