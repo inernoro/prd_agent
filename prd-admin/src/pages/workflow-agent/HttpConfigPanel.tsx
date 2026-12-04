@@ -135,7 +135,7 @@ function KvTable({ entries, onChange, placeholder }: {
   }
 
   return (
-    <div className="surface-inset rounded-[8px] overflow-hidden">
+    <div className="surface-inset rounded-md overflow-hidden">
       {/* 表头 */}
       <div className="bg-token-nested text-token-muted border-b border-token-subtle grid grid-cols-[28px_1fr_1fr_28px] text-[10px] font-medium px-1">
         <div className="py-1.5 text-center" />
@@ -325,7 +325,7 @@ export function HttpConfigPanel({ values, onBatchChange, disabled }: {
   return (
     <div className="space-y-0">
       {/* ── URL 栏 ── */}
-      <div className="surface-inset flex items-center gap-0 rounded-t-[10px] overflow-hidden">
+      <div className="surface-inset flex items-center gap-0 rounded-t-lg overflow-hidden">
         {/* Method 下拉 */}
         <select
           value={method}
@@ -376,7 +376,7 @@ export function HttpConfigPanel({ values, onBatchChange, disabled }: {
       </div>
 
       {/* ── Tab 内容 ── */}
-      <div className="surface-inset rounded-b-[10px] p-3 border-t-0">
+      <div className="surface-inset rounded-b-lg p-3 border-t-0">
         {/* Params */}
         {activeTab === 'params' && (
           <div className="space-y-2">
@@ -417,11 +417,11 @@ export function HttpConfigPanel({ values, onBatchChange, disabled }: {
               disabled={disabled}
               placeholder='{"key": "value"}'
               rows={6}
-              className="prd-field w-full px-3 py-2 rounded-[8px] text-[12px] outline-none resize-y font-mono"
+              className="prd-field w-full px-3 py-2 rounded-md text-[12px] outline-none resize-y font-mono"
             />
             <div className="flex items-center gap-2">
               <button
-                className="surface-row text-token-muted text-[10px] px-2 py-0.5 rounded-[6px] transition-colors"
+                className="surface-row text-token-muted text-[10px] px-2 py-0.5 rounded transition-colors"
                 onClick={() => {
                   try {
                     const formatted = JSON.stringify(JSON.parse(values.body || ''), null, 2);
@@ -450,7 +450,7 @@ export function HttpConfigPanel({ values, onBatchChange, disabled }: {
                 placeholder={"curl 'https://api.example.com/data' \\\n  -H 'Authorization: Bearer token' \\\n  -X POST \\\n  -d '{\"key\":\"value\"}'"}
                 rows={4}
                 disabled={disabled}
-                className="prd-field w-full px-3 py-2 rounded-[8px] text-[11px] outline-none resize-y font-mono"
+                className="prd-field w-full px-3 py-2 rounded-md text-[11px] outline-none resize-y font-mono"
                 autoFocus
               />
               {curlError && (
@@ -459,7 +459,7 @@ export function HttpConfigPanel({ values, onBatchChange, disabled }: {
               <button
                 onClick={handleCurlImport}
                 disabled={!curlRaw.trim() || disabled}
-                className="surface-action-primary h-7 px-4 rounded-[8px] text-[11px] font-semibold transition-colors disabled:opacity-40"
+                className="surface-action-primary h-7 px-4 rounded-md text-[11px] font-semibold transition-colors disabled:opacity-40"
               >
                 AUTO 解析并填入
               </button>
@@ -477,7 +477,7 @@ export function HttpConfigPanel({ values, onBatchChange, disabled }: {
                 onClick={handleCurlExport}
                 disabled={!url || disabled}
                 className={cn(
-                  'h-7 px-4 rounded-[8px] text-[11px] font-medium transition-colors disabled:opacity-30',
+                  'h-7 px-4 rounded-md text-[11px] font-medium transition-colors disabled:opacity-30',
                   curlCopied ? 'surface-state-success' : 'surface-inset text-token-accent'
                 )}
               >
@@ -499,7 +499,7 @@ export function HttpConfigPanel({ values, onBatchChange, disabled }: {
             onChange={(e) => onBatchChange({ responseExtract: e.target.value })}
             disabled={disabled}
             placeholder="$.data 或留空返回完整响应"
-            className="prd-field w-full h-[32px] px-3 rounded-[8px] text-[12px] outline-none font-mono"
+            className="prd-field w-full h-[32px] px-3 rounded-md text-[12px] outline-none font-mono"
           />
         </div>
       )}

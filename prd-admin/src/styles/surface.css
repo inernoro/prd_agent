@@ -180,15 +180,13 @@
 /* ── .surface-backdrop — 自定义弹层遮罩，替代页面内重复 backdrop inline style ── */
 .surface-backdrop {
   background: var(--modal-overlay);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
 }
 
 .surface-popover {
   /* --panel-solid 深色下有 8% 透明，菜单压在文字上会透出来，所以垫一层页面底色 */
   background: linear-gradient(var(--panel-solid), var(--panel-solid)), var(--bg-base);
-  border: 1px solid var(--border-subtle);
-  box-shadow: var(--shadow-card-hover);
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--paper-lift-2);
 }
 
 .surface-panel-header {
@@ -226,9 +224,8 @@
 }
 
 .agent-switcher-card-icon {
-  color: var(--item-accent, var(--accent-primary));
+  color: var(--text-secondary);
   background: var(--nested-block-bg);
-  border: 1px solid var(--nested-block-border);
 }
 
 .surface-option[data-active="true"] .agent-switcher-card-icon {
@@ -294,7 +291,7 @@
 
 .viz-sticky-surface {
   color: var(--text-secondary);
-  background: var(--viz-sticky-bg);
+  background: var(--bg-base);
   border-color: var(--border-faint);
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
@@ -419,7 +416,7 @@
   height: 28px;
   min-width: 40px;
   padding: 0 12px;
-  border-radius: 7px;
+  border-radius: var(--radius-item);
   font-size: 13px;
 }
 
@@ -467,7 +464,7 @@
 .site-thumb {
   position: relative;
   overflow: hidden;
-  border-radius: 12px;
+  border-radius: var(--radius-control);
   background: var(--bg-well);
 }
 
@@ -476,7 +473,7 @@
 .web-hosting-card-more-trigger[data-scrim] { color: var(--text-primary); background: var(--scrim-button-bg); }
 @media (max-width: 639px) {
   .web-hosting-card-more-trigger[data-scrim] { margin: 0 -7px -7px 0; background: transparent; }
-  .web-hosting-card-more-trigger[data-scrim] > svg { box-sizing: content-box; padding: 7px; border-radius: 9px; background: var(--scrim-button-bg); }
+  .web-hosting-card-more-trigger[data-scrim] > svg { box-sizing: content-box; padding: 7px; border-radius: var(--radius-item); background: var(--scrim-button-bg); }
 }
 
 .site-thumb::after {
@@ -561,6 +558,31 @@
 }
 
 /* 最左侧的全局导航：没有自己的底色，图标在上、短名在下；平时淡，当前页浮起一小块。 */
+/* 导航栏的底：比页面深一层，不画线、不加投影。右侧上下两个角补成圆弧，
+   正文那一边看起来就是一张左边带圆角的纸。正文自己的底色和尺寸都不动。 */
+.app-rail::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: var(--rail-shade);
+  pointer-events: none;
+}
+
+.app-rail::after {
+  --corner: var(--radius-panel);
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 100%;
+  width: var(--corner);
+  background:
+    radial-gradient(circle at 100% 100%, transparent calc(var(--corner) - 0.5px), var(--rail-shade) var(--corner)) 0 0 / var(--corner) var(--corner) no-repeat,
+    radial-gradient(circle at 100% 0, transparent calc(var(--corner) - 0.5px), var(--rail-shade) var(--corner)) 0 100% / var(--corner) var(--corner) no-repeat;
+  pointer-events: none;
+}
+
 .rail-scroll[data-more-above] { mask-image: linear-gradient(to bottom, transparent, black 28px); }
 .rail-scroll[data-more-below] { mask-image: linear-gradient(to top, transparent, black 28px); }
 .rail-scroll[data-more-above][data-more-below] { mask-image: linear-gradient(to bottom, transparent, black 28px calc(100% - 28px), transparent); }
@@ -573,7 +595,7 @@
   gap: 4px;
   width: 56px;
   height: 52px;
-  border-radius: 12px;
+  border-radius: var(--radius-control);
   color: var(--text-muted);
   font-size: 11px;
   line-height: 14px;
@@ -612,7 +634,7 @@
   width: 100%;
   min-height: 32px;
   padding: 0 10px;
-  border-radius: 8px;
+  border-radius: var(--radius-item);
   color: var(--text-primary);
   font-size: 13px;
   text-align: left;
@@ -799,7 +821,7 @@
   width: 15px;
   height: 15px;
   border: 1.5px solid var(--border-strong);
-  border-radius: 4px;
+  border-radius: var(--radius-tag);
   color: var(--button-primary-fg);
 }
 
@@ -846,7 +868,7 @@
   gap: 4px;
   height: 24px;
   padding: 0 8px;
-  border-radius: 6px;
+  border-radius: var(--radius-tag);
   background: var(--bg-secondary);
   color: var(--text-secondary);
   font-size: 12px;
@@ -875,7 +897,7 @@
   justify-content: center;
   width: 40px;
   height: 40px;
-  border-radius: 12px;
+  border-radius: var(--radius-control);
   color: var(--text-secondary);
   cursor: pointer;
   transition: background-color 120ms ease, color 120ms ease;
@@ -890,7 +912,7 @@
   right: 1px;
   min-width: 16px;
   padding: 0 4px;
-  border-radius: 8px;
+  border-radius: var(--radius-item);
   background: var(--bg-tertiary);
   color: var(--text-primary);
   font-size: 10px;
@@ -915,7 +937,7 @@
   width: min(360px, calc(100vw - 32px));
   padding: 16px;
   border: 1px solid var(--border-subtle);
-  border-radius: 14px;
+  border-radius: var(--radius-card);
   background: linear-gradient(var(--panel-solid), var(--panel-solid)), var(--bg-base);
   box-shadow: var(--shadow-card-hover);
   animation: notice-in 200ms ease-out;
@@ -936,7 +958,7 @@
   justify-content: center;
   width: 28px;
   height: 28px;
-  border-radius: 8px;
+  border-radius: var(--radius-item);
   background: var(--bg-secondary);
   color: var(--text-muted);
 }
@@ -959,7 +981,7 @@
   width: 100%;
   min-height: 60px;
   padding: 10px 12px;
-  border-radius: 10px;
+  border-radius: var(--radius-control);
   box-shadow: inset 0 -1px 0 var(--border-faint);
   text-align: left;
   transition: background-color 120ms ease;
@@ -1041,7 +1063,7 @@ button.list-row:focus-visible {
 .surface-nav-bar {
   min-height: 46px;
   padding: 0 16px;
-  border-radius: 14px;
+  border-radius: var(--radius-card);
   position: relative;
   overflow: hidden;
   background: var(--nav-surface-bg);
@@ -1105,7 +1127,7 @@ button.list-row:focus-visible {
   .surface-nav-bar {
     min-height: 38px;
     padding: 0 8px;
-    border-radius: 12px;
+    border-radius: var(--radius-control);
   }
 
   .surface-nav-content {
@@ -1398,7 +1420,7 @@ button.list-row:focus-visible {
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  border-radius: 9px;
+  border-radius: var(--radius-item);
   border: 1px solid transparent;
   background: transparent;
   color: var(--text-muted);
@@ -1454,7 +1476,7 @@ button.list-row:focus-visible {
   justify-content: center;
   gap: 7px;
   flex-shrink: 0;
-  border-radius: 9px;
+  border-radius: var(--radius-item);
   padding: 0 12px;
   font-size: 12px;
 }
@@ -1465,7 +1487,7 @@ button.list-row:focus-visible {
   gap: 4px;
   flex-shrink: 0;
   padding: 2px;
-  border-radius: 11px;
+  border-radius: var(--radius-control);
   background: var(--nested-block-bg);
   border: 1px solid var(--border-subtle);
 }
@@ -1477,7 +1499,7 @@ button.list-row:focus-visible {
   justify-content: center;
   gap: 5px;
   flex-shrink: 0;
-  border-radius: 8px;
+  border-radius: var(--radius-item);
   padding: 0 8px;
   font-size: 11px;
 }
@@ -1642,7 +1664,7 @@ button.list-row:focus-visible {
   gap: 12px;
   min-height: 106px;
   padding: 14px;
-  border-radius: 14px;
+  border-radius: var(--radius-card);
   border: 1px solid var(--border-subtle);
   background: var(--bg-card);
   color: inherit;
@@ -1695,7 +1717,7 @@ button.list-row:focus-visible {
 .open-api-option-icon {
   width: 36px;
   height: 36px;
-  border-radius: 12px;
+  border-radius: var(--radius-control);
   background: var(--bg-input-hover);
   border: 1px solid var(--border-subtle);
   color: var(--accent-primary, var(--accent-gold));
@@ -1773,7 +1795,7 @@ button.list-row:focus-visible {
 .open-api-summary-icon {
   width: 30px;
   height: 30px;
-  border-radius: 10px;
+  border-radius: var(--radius-control);
   background: var(--bg-input-hover);
   border: 1px solid var(--border-subtle);
   color: var(--accent-primary, var(--accent-gold));
@@ -2398,7 +2420,7 @@ button.list-row:focus-visible {
   justify-content: center;
   width: 24px;
   height: 24px;
-  border-radius: 6px;
+  border-radius: var(--radius-tag);
   background: transparent;
   color: var(--text-muted);
   cursor: pointer;
@@ -2432,7 +2454,7 @@ button.list-row:focus-visible {
   gap: 6px;
   padding: 0 16px;
   height: 32px;
-  border-radius: 10px;
+  border-radius: var(--radius-control);
   font-size: 12px;
   font-weight: 600;
   background: var(--accent-primary-solid);
@@ -2478,7 +2500,7 @@ button.list-row:focus-visible {
   gap: 5px;
   padding: 0 12px;
   height: 28px;
-  border-radius: 8px;
+  border-radius: var(--radius-item);
   font-size: 11px;
   font-weight: 500;
   background: transparent;
@@ -2532,7 +2554,7 @@ button.list-row:focus-visible {
   gap: 6px;
   padding: 0 16px;
   height: 32px;
-  border-radius: 10px;
+  border-radius: var(--radius-control);
   font-size: 12px;
   font-weight: 600;
   cursor: pointer;

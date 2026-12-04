@@ -1,0 +1,50 @@
+import { readFileSync, readdirSync } from 'node:fs';
+import { resolve, relative, sep } from 'node:path';
+import { describe, expect, it } from 'vitest';
+
+/** 纸张皮肤的两条底线（.design/map-admin/rules.md R-29、R-30）。 */
+
+const SRC = resolve(process.cwd(), 'src');
+/** 保留自己样子的品牌页、海报、画布和已隐藏的旧页面，见设计标准第五节 */
+const OWN_LOOK = /^(pages\/(library|bookshelf|home|weekly-poster|pa-agent|_dev|frontend-partner|ai-chat|arena|project-route-agent|lab-arena)|components\/(effects|weekly-poster|visual-agent))\//;
+
+const files = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+  const full = resolve(dir, entry.name);
+  if (entry.isDirectory()) return files(full);
+  return /\.(tsx|css)$/.test(entry.name) && !/\.test\./.test(entry.name) ? [full] : [];
+});
+
+describe('纸张皮肤', () => {
+  it('圆角只用六档，不写像素', () => {
+    const offenders: string[] = [];
+    let scanned = 0;
+    for (const file of files(SRC)) {
+      const name = relative(SRC, file).split(sep).join('/');
+      if (OWN_LOOK.test(name)) continue;
+      scanned += 1;
+      const source = readFileSync(file, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+      const pattern = name.endsWith('.css')
+        ? /border(?:-(?:top|bottom)-(?:left|right))?-radius:\s*([\d.]+)px/g
+        : /\brounded(?:-(?:t|b|l|r|tl|tr|bl|br))?-\[([\d.]+)px\]/g;
+      for (const match of source.matchAll(pattern)) if (Number(match[1]) > 3 && Number(match[1]) < 100) offenders.push(`${name}: ${match[0]}`);
+    }
+    expect(scanned).toBeGreaterThan(300);
+    expect(offenders, '改用 rounded-* 或 var(--radius-*)').toEqual([]);
+  });
+
+  it('浅色是中性的白纸：不发黄，卡片比页面亮', () => {
+    const tokens = readFileSync(resolve(SRC, 'styles/tokens.css'), 'utf8');
+    const light = tokens.slice(tokens.indexOf('[data-theme="light"] {'));
+    const rgb = (name: string) => {
+      const hex = light.match(new RegExp(`--${name}: *#([0-9A-Fa-f]{6});`))![1];
+      return [0, 2, 4].map((at) => parseInt(hex.slice(at, at + 2), 16));
+    };
+    for (const name of ['bg-base', 'bg-card', 'bg-elevated']) {
+      const [r, , b] = rgb(name);
+      expect(r - b, `--${name} 偏黄`).toBeLessThanOrEqual(4);
+    }
+    expect(rgb('bg-card')[1] - rgb('bg-base')[1], '卡片和页面拉不开').toBeGreaterThanOrEqual(10);
+    const art = Number(/--media-art-filter:[^;]*brightness\(([\d.]+)\)/.exec(light)?.[1]);
+    expect(art, '插画提亮后会和白纸糊在一起').toBeLessThan(1);
+  });
+});

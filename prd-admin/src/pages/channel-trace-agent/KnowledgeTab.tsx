@@ -425,12 +425,12 @@ function KnowledgeEditorModal({
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 px-4"
+      className="fixed inset-0 z-[100] flex items-center justify-center bg-[var(--modal-overlay)] px-4"
       onClick={onClose}
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-2xl rounded-xl border border-token-subtle bg-token-card flex flex-col"
+        className="w-full max-w-2xl rounded-3xl border border-token-subtle bg-token-card flex flex-col"
         style={{ maxHeight: '85vh' }}
       >
         <div className="shrink-0 flex items-center justify-between px-5 py-3.5">

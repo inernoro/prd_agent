@@ -279,7 +279,7 @@ export function CcasQaTab({ meta: _meta }: Props) {
 
       {/* Composer */}
       <div className="shrink-0 pt-3">
-        <div className="rounded-[14px] bg-token-nested">
+        <div className="rounded-xl bg-token-nested">
           <textarea
             value={input}
             onChange={(e) => setInput(e.target.value)}
@@ -411,7 +411,7 @@ function Welcome({
             key={p.label}
             type="button"
             onClick={() => onPick(p.q)}
-            className="text-left rounded-[14px] bg-token-nested hover-bg-soft hover-border-token transition px-3 py-2.5"
+            className="text-left rounded-xl bg-token-nested hover-bg-soft hover-border-token transition px-3 py-2.5"
           >
             <div className="text-[12px] text-token-primary">{p.label}</div>
             <div className="text-[10px] text-token-muted mt-0.5 truncate">{p.q}</div>

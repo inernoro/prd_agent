@@ -68,7 +68,7 @@ export function ProgressPreview({ run, template }: { run: QcRun; template: QcTem
     const sections = run.sections ?? [];
     return (
       <div className="flex h-full min-h-0 flex-col gap-4 overflow-y-auto p-4 lg:flex-row lg:p-5" data-qc="outline-preview">
-        <div className="min-w-0 flex-1 overflow-hidden rounded-[12px] border border-token-subtle bg-[var(--bg-elevated)]">
+        <div className="min-w-0 flex-1 overflow-hidden rounded-lg border border-token-subtle bg-[var(--bg-elevated)]">
           <div className="flex items-center gap-1.5 border-b border-token-subtle px-3 py-2" aria-hidden>
             <span className="h-2 w-2 rounded-full bg-[var(--bg-tertiary)]" /><span className="h-2 w-2 rounded-full bg-[var(--bg-tertiary)]" /><span className="h-2 w-2 rounded-full bg-[var(--bg-tertiary)]" />
             <span className="ml-2 truncate text-[11.5px] text-token-muted">{run.title}</span>
@@ -81,7 +81,7 @@ export function ProgressPreview({ run, template }: { run: QcRun; template: QcTem
           <div className="mb-2 text-[12px] font-medium text-token-secondary">页面大纲 · {sections.length} 节</div>
           <ol className="space-y-1.5">
             {sections.map((section, index) => (
-              <li key={section.anchor} className="flex items-center gap-2 rounded-[10px] border border-token-subtle bg-[var(--bg-input)] px-2.5 py-2 text-[12.5px]">
+              <li key={section.anchor} className="flex items-center gap-2 rounded-lg border border-token-subtle bg-[var(--bg-input)] px-2.5 py-2 text-[12.5px]">
                 <span className="w-4 tabular-nums text-token-muted">{index + 1}</span>
                 <span className="min-w-0 flex-1 truncate text-token-primary">{section.title}</span>
               </li>
@@ -130,7 +130,7 @@ export function ProgressPreview({ run, template }: { run: QcRun; template: QcTem
             </>
           ) : <span className="text-token-muted" role="status">{statusText}</span>}
         </div>
-        <div className={cn('relative overflow-hidden rounded-[12px] border shadow-[var(--shadow-card-sm)]',
+        <div className={cn('relative overflow-hidden rounded-lg border shadow-[var(--shadow-card-sm)]',
           focus?.status === 'failed' ? 'border-[color:var(--accent-fg-error)]' : 'border-token-subtle')}>
           {focus ? (
             <div key={focus.index} className={cn('qc-rise', focus.status === 'drawing' && 'qc-shimmer')}><SceneFrame key={`${run.id}-${focus.index}`} runId={run.id} scene={focus} template={template} portrait={portrait} /></div>
@@ -155,7 +155,7 @@ export function ProgressPreview({ run, template }: { run: QcRun; template: QcTem
             const on = s.index === focus?.index;
             return (
               <figure key={s.index} className="m-0" data-scene={s.index} data-scene-status={s.status}>
-                <div className={cn('overflow-hidden rounded-[8px] border',
+                <div className={cn('overflow-hidden rounded-md border',
                   s.status === 'failed' ? 'border-[color:var(--accent-fg-error)]' : on ? 'border-[color:var(--accent-primary)] shadow-[0_0_0_1px_var(--accent-primary)]' : 'border-token-subtle',
                   s.status === 'drawing' && 'qc-shimmer')}>
                   {s.status === 'waiting' ? <FrameSkeleton portrait={portrait} /> : <div className={cn(s.status === 'drawn' && 'opacity-80')}><SceneFrame runId={run.id} scene={s} template={template} portrait={portrait} /></div>}
@@ -247,7 +247,7 @@ export function VideoPlayer({ run, template }: { run: QcRun; template: QcTemplat
 
   return (
     <div className="h-full space-y-4 overflow-y-auto p-2.5 sm:p-4 lg:p-5" style={{ overscrollBehavior: 'contain' }} data-qc="video-player" data-scene-index={current?.index ?? 1} data-playing={playing ? 'true' : 'false'}>
-      <div ref={box} className="mx-auto overflow-hidden rounded-[12px] border border-token-subtle bg-[var(--bg-elevated)] shadow-[var(--shadow-card-sm)]" style={{ maxWidth: 'min(100%, calc((100dvh - 400px) * 16 / 9))' }}>
+      <div ref={box} className="mx-auto overflow-hidden rounded-lg border border-token-subtle bg-[var(--bg-elevated)] shadow-[var(--shadow-card-sm)]" style={{ maxWidth: 'min(100%, calc((100dvh - 400px) * 16 / 9))' }}>
         <div className="relative" tabIndex={media ? 0 : undefined} aria-label="影片画面" aria-keyshortcuts="Space"
           onKeyDown={event => {
             if (!media || event.code !== 'Space' || event.repeat || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
@@ -306,7 +306,7 @@ export function VideoPlayer({ run, template }: { run: QcRun; template: QcTemplat
           <div className="grid gap-2 sm:grid-cols-3">
             {run.keyPoints.map((k, i) => (
               <button key={k.text} type="button" data-qc={`key-point-${i + 1}`} disabled={!media} onClick={() => { seek(k.atSec ?? 0); void play(); }}
-                className={cn('flex items-start gap-2.5 rounded-[10px] border bg-[var(--bg-input)] px-3 py-2.5 text-left text-[12.5px] leading-5 hover-bg-soft max-md:min-h-11',
+                className={cn('flex items-start gap-2.5 rounded-lg border bg-[var(--bg-input)] px-3 py-2.5 text-left text-[12.5px] leading-5 hover-bg-soft max-md:min-h-11',
                   current && k.atSec != null && current.startSec === k.atSec ? 'border-[color:var(--accent-primary)]/60' : 'border-token-subtle')}>
                 <span className="font-[var(--font-code)] text-[color:var(--accent-primary)]">{formatClock(k.atSec ?? 0)}</span>
                 <span className="text-token-primary">{k.text}</span>
@@ -357,7 +357,7 @@ export function WebPreview({ run, template }: { run: QcRun; template: QcTemplate
   const previewDestination = previewUrl && anchor ? `${previewUrl.split('#')[0]}#${encodeURIComponent(anchor)}` : previewUrl;
   return (
     <div className="h-full space-y-4 overflow-y-auto p-2.5 sm:p-4 lg:p-5" style={{ overscrollBehavior: 'contain' }} data-qc="web-preview" data-active-anchor={anchor ?? ''}>
-      <div className="overflow-hidden rounded-[12px] border border-token-subtle bg-[var(--bg-elevated)] shadow-[var(--shadow-card-sm)]">
+      <div className="overflow-hidden rounded-lg border border-token-subtle bg-[var(--bg-elevated)] shadow-[var(--shadow-card-sm)]">
         <div className="flex items-center gap-2 border-b border-token-subtle px-3 py-1.5">
           <span className="min-w-0 flex-1 truncate text-[12px] text-token-muted">{run.title} · {template.name}</span>
           <div className="hidden rounded-lg border border-token-subtle p-0.5 sm:inline-flex" role="group" aria-label="预览尺寸">
@@ -385,7 +385,7 @@ export function WebPreview({ run, template }: { run: QcRun; template: QcTemplate
           <div className="grid gap-2 sm:grid-cols-3">
             {points.map((k, i) => (
               <button key={(k.anchor ?? '') + k.text} type="button" data-qc={`web-point-${i + 1}`} disabled={!previewUrl || !k.anchor} onClick={() => setAnchor(k.anchor)}
-                className={cn('flex items-start gap-2.5 rounded-[10px] border bg-[var(--bg-input)] px-3 py-2.5 text-left text-[12.5px] leading-5 hover-bg-soft max-md:min-h-11', anchor === k.anchor ? 'border-[color:var(--accent-primary)]/60' : 'border-token-subtle')}>
+                className={cn('flex items-start gap-2.5 rounded-lg border bg-[var(--bg-input)] px-3 py-2.5 text-left text-[12.5px] leading-5 hover-bg-soft max-md:min-h-11', anchor === k.anchor ? 'border-[color:var(--accent-primary)]/60' : 'border-token-subtle')}>
                 <span className="font-[var(--font-code)] text-[color:var(--accent-primary)]">{String(i + 1).padStart(2, '0')}</span>
                 <span className="text-token-primary">{k.text}</span>
               </button>

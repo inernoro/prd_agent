@@ -98,7 +98,7 @@ export function TeamWebPagesSection({ teamId }: { teamId: string | null }) {
                       {siteTeams.map((name) => (
                         <span
                           key={name}
-                          className="inline-flex items-center gap-1 h-[18px] px-1.5 rounded-[5px] text-[10px] font-medium"
+                          className="inline-flex items-center gap-1 h-[18px] px-1.5 rounded text-[10px] font-medium"
                           style={{ background: 'rgba(212,175,55,0.12)', color: 'var(--accent-gold, #d4af37)', border: '1px solid rgba(212,175,55,0.25)' }}
                         >
                           <Users size={9} /> {name}

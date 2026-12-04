@@ -30,7 +30,7 @@ function codeBoxStyle(): React.CSSProperties {
   return {
     background: 'var(--nested-block-bg)',
     border: '1px solid var(--border-subtle)',
-    borderRadius: 14,
+    borderRadius: 'var(--radius-card)',
     padding: 12,
     overflow: 'auto',
     fontFamily:
@@ -837,7 +837,7 @@ function PreviewTickerRow({ it }: { it: LlmRequestLogListItem }) {
 
   return (
     <div
-      className="mt-2 rounded-[12px] px-3 py-2"
+      className="mt-2 rounded-lg px-3 py-2"
       style={{
         border: '1px solid rgba(165,180,252,0.18)',
         background: 'rgba(165,180,252,0.045)',
@@ -1403,7 +1403,7 @@ export function LlmLogsPanel({ embedded, defaultAppKey, customApis }: {
             <input
               value={qGroupId}
               onChange={(e) => setQGroupId(e.target.value)}
-              className="h-9 w-full rounded-[12px] pl-9 pr-3 text-sm outline-none"
+              className="h-9 w-full rounded-lg pl-9 pr-3 text-sm outline-none"
               style={inputStyle}
               placeholder="groupId"
             />
@@ -1413,7 +1413,7 @@ export function LlmLogsPanel({ embedded, defaultAppKey, customApis }: {
             <input
               value={qSessionId}
               onChange={(e) => setQSessionId(e.target.value)}
-              className="h-9 w-full rounded-[12px] pl-9 pr-3 text-sm outline-none"
+              className="h-9 w-full rounded-lg pl-9 pr-3 text-sm outline-none"
               style={inputStyle}
               placeholder="sessionId"
             />
@@ -1423,7 +1423,7 @@ export function LlmLogsPanel({ embedded, defaultAppKey, customApis }: {
             <input
               value={qRequestId}
               onChange={(e) => setQRequestId(e.target.value)}
-              className="h-9 w-full rounded-[12px] pl-9 pr-3 text-sm outline-none"
+              className="h-9 w-full rounded-lg pl-9 pr-3 text-sm outline-none"
               style={inputStyle}
               placeholder="requestId"
             />
@@ -1696,7 +1696,7 @@ export function LlmLogsPanel({ embedded, defaultAppKey, customApis }: {
                                   side="bottom"
                                   align="start"
                                   sideOffset={8}
-                                  className="rounded-[12px] p-2 min-w-[260px] max-w-[520px]"
+                                  className="rounded-lg p-2 min-w-[260px] max-w-[520px]"
                                   style={{
                                     zIndex: 120,
                                     ...glassPanel,
@@ -1711,14 +1711,14 @@ export function LlmLogsPanel({ embedded, defaultAppKey, customApis }: {
                                   </div>
                                   {sizes.length ? (
                                     <div
-                                      className="mt-2 rounded-[10px] p-2 bg-token-nested"
+                                      className="mt-2 rounded-lg p-2 bg-token-nested"
                                       style={{ border: '1px solid var(--border-default)', maxHeight: 220, overflow: 'auto' }}
                                     >
                                       <div className="flex flex-wrap gap-1.5">
                                         {sizes.map((s, idx) => (
                                           <span
                                             key={`${s}-${idx}`}
-                                            className="inline-flex items-center rounded-[10px] px-2 py-1 text-[11px] font-semibold"
+                                            className="inline-flex items-center rounded-lg px-2 py-1 text-[11px] font-semibold"
                                             style={{ border: '1px solid transparent', color: 'var(--text-secondary)', background: 'var(--nested-block-bg)' }}
                                             title={s}
                                           >
@@ -1771,7 +1771,7 @@ export function LlmLogsPanel({ embedded, defaultAppKey, customApis }: {
                   <PreviewTickerRow it={it} />
                   {it.error ? (
                     <div
-                      className="mt-2 rounded-[12px] px-3 py-2 text-xs flex items-start gap-2 min-w-0"
+                      className="mt-2 rounded-lg px-3 py-2 text-xs flex items-start gap-2 min-w-0"
                       style={{
                         background: 'rgba(239,68,68,0.06)',
                         border: '1px solid rgba(239,68,68,0.18)',
@@ -1827,7 +1827,7 @@ export function LlmLogsPanel({ embedded, defaultAppKey, customApis }: {
             <div className="py-10 text-center text-token-muted">暂无详情</div>
           ) : (
             <div className="h-full min-h-0 grid gap-3 grid-cols-1 md:grid-cols-2 overflow-auto md:overflow-hidden">
-              <div className="rounded-[16px] p-3 overflow-hidden flex flex-col min-h-0 border border-token-subtle bg-token-nested">
+              <div className="rounded-xl p-3 overflow-hidden flex flex-col min-h-0 border border-token-subtle bg-token-nested">
                 <div className="flex items-center justify-between gap-2 flex-wrap">
                   <div className="text-sm font-semibold text-token-primary">Request（密钥已隐藏）</div>
                   <div className="flex items-center gap-2 flex-wrap">
@@ -1905,7 +1905,7 @@ export function LlmLogsPanel({ embedded, defaultAppKey, customApis }: {
                     return (
                       <div
                         key={row.k}
-                        className="rounded-[12px] px-2.5 py-1.5 min-w-0 bg-token-nested"
+                        className="rounded-lg px-2.5 py-1.5 min-w-0 bg-token-nested"
                         style={{ border: '1px solid var(--border-subtle)', minWidth: 0, ...(ss?.container ?? {}) }}
                       >
                       <div className="flex items-center gap-2">
@@ -1933,7 +1933,7 @@ export function LlmLogsPanel({ embedded, defaultAppKey, customApis }: {
                   })}
                 </div>
                 {detail.isFallback ? (
-                  <div className="mt-2 rounded-[10px] px-3 py-2" style={{ background: 'rgba(245, 158, 11, 0.08)', border: '1px solid rgba(245, 158, 11, 0.25)' }}>
+                  <div className="mt-2 rounded-lg px-3 py-2" style={{ background: 'rgba(245, 158, 11, 0.08)', border: '1px solid rgba(245, 158, 11, 0.25)' }}>
                     <div className="text-[12px] font-semibold" style={{ color: 'var(--accent-fg-amber)' }}>模型已降级</div>
                     <div className="text-[11px] mt-0.5" style={{ color: 'var(--accent-fg-amber)' }}>
                       {detail.expectedModel ? `期望: ${detail.expectedModel} → 实际: ${detail.model}` : ''}
@@ -1979,7 +1979,7 @@ export function LlmLogsPanel({ embedded, defaultAppKey, customApis }: {
                   );
                 })()}
                 {detail.responseToolCalls ? (
-                  <div className="mt-2 rounded-[10px] px-3 py-2" style={{ background: 'rgba(56,189,248,0.06)', border: '1px solid rgba(56,189,248,0.22)' }}>
+                  <div className="mt-2 rounded-lg px-3 py-2" style={{ background: 'rgba(56,189,248,0.06)', border: '1px solid rgba(56,189,248,0.22)' }}>
                     <div className="text-[12px] font-semibold mb-1" style={{ color: 'var(--accent-fg-blue)' }}>
                       函数调用 tool_calls{typeof detail.toolCallCount === 'number' ? ` ×${detail.toolCallCount}` : ''}
                     </div>
@@ -2082,15 +2082,15 @@ export function LlmLogsPanel({ embedded, defaultAppKey, customApis }: {
                 </div>
               </div>
 
-              <div className="rounded-[16px] p-3 overflow-hidden flex flex-col min-h-0 border border-token-subtle bg-token-nested">
+              <div className="rounded-xl p-3 overflow-hidden flex flex-col min-h-0 border border-token-subtle bg-token-nested">
                 <div className="flex items-center justify-between gap-2">
                   <div className="text-sm font-semibold shrink-0 text-token-primary">Response</div>
                   <div className="flex items-center gap-1.5 flex-wrap justify-end">
-                    <div className="flex items-center rounded-[8px] p-0.5 bg-token-nested" style={{ border: '1px solid var(--border-subtle)' }}>
+                    <div className="flex items-center rounded-md p-0.5 bg-token-nested" style={{ border: '1px solid var(--border-subtle)' }}>
                       <button
                         type="button"
                         onClick={() => setAnswerView('preview')}
-                        className="h-7 px-2.5 rounded-[6px] text-[11px] font-semibold"
+                        className="h-7 px-2.5 rounded text-[11px] font-semibold"
                         style={{
                           color: answerView === 'preview' ? 'var(--text-primary)' : 'var(--text-muted)',
                           background: answerView === 'preview' ? 'rgba(165,180,252,0.10)' : 'transparent',
@@ -2102,7 +2102,7 @@ export function LlmLogsPanel({ embedded, defaultAppKey, customApis }: {
                       <button
                         type="button"
                         onClick={() => setAnswerView('raw')}
-                        className="h-7 px-2.5 rounded-[6px] text-[11px] font-semibold"
+                        className="h-7 px-2.5 rounded text-[11px] font-semibold"
                         style={{
                           color: answerView === 'raw' ? 'var(--text-primary)' : 'var(--text-muted)',
                           background: answerView === 'raw' ? 'rgba(165,180,252,0.10)' : 'transparent',
@@ -2115,7 +2115,7 @@ export function LlmLogsPanel({ embedded, defaultAppKey, customApis }: {
                         <button
                           type="button"
                           onClick={() => setAnswerVisibleChars((v) => !v)}
-                          className="h-7 px-2.5 rounded-[6px] text-[11px] font-semibold"
+                          className="h-7 px-2.5 rounded text-[11px] font-semibold"
                           title="当内容包含 \\uXXXX 时，可一键转换为真实字符，避免 Raw 难以阅读"
                           style={{
                             color: answerVisibleChars ? 'var(--text-primary)' : 'var(--text-muted)',
@@ -2238,7 +2238,7 @@ export function LlmLogsPanel({ embedded, defaultAppKey, customApis }: {
                       ].map((it) => (
                         <div
                           key={it.k}
-                          className="rounded-[12px] px-3 py-2 min-w-0 overflow-hidden bg-token-nested"
+                          className="rounded-lg px-3 py-2 min-w-0 overflow-hidden bg-token-nested"
                           style={{ border: '1px solid var(--border-subtle)', minWidth: 0 }}
                         >
                           <div className="text-[11px] text-token-muted">
@@ -2346,7 +2346,7 @@ export function LlmLogsPanel({ embedded, defaultAppKey, customApis }: {
 
                       return (
                     <div className="mb-3">
-                      <div className="rounded-[14px] p-3 bg-token-nested" style={{ border: '1px solid var(--border-subtle)' }}>
+                      <div className="rounded-xl p-3 bg-token-nested" style={{ border: '1px solid var(--border-subtle)' }}>
                         {/* Prompt */}
                         <div className="text-[12px] mb-3 text-token-secondary">
                           {(detail?.questionText ?? '').trim() || '（无提示词）'}
@@ -2359,7 +2359,7 @@ export function LlmLogsPanel({ embedded, defaultAppKey, customApis }: {
                             {effInputs.length > 0 ? (
                               <div className="space-y-2">
                               {effInputs.map((img, idx) => (
-                                <div key={`in-${idx}`} className="rounded-[12px] overflow-hidden" style={{ border: '1px solid transparent', background: 'var(--nested-block-bg)' }}>
+                                <div key={`in-${idx}`} className="rounded-lg overflow-hidden" style={{ border: '1px solid transparent', background: 'var(--nested-block-bg)' }}>
                                   <div className="px-3 py-1.5 flex items-center justify-between gap-2 border-b border-token-subtle">
                                     <div className="text-[11px] font-semibold truncate text-token-primary">
                                       {img.label}{effInputs.length > 1 ? ` #${idx + 1}` : ''}
@@ -2377,7 +2377,7 @@ export function LlmLogsPanel({ embedded, defaultAppKey, customApis }: {
                               ))}
                               </div>
                             ) : (
-                              <div className="rounded-[12px] flex items-center justify-center" style={{ border: '1px solid transparent', background: 'var(--nested-block-bg)', height: 120 }}>
+                              <div className="rounded-lg flex items-center justify-center" style={{ border: '1px solid transparent', background: 'var(--nested-block-bg)', height: 120 }}>
                                 <div className="text-[11px] text-token-muted">（无输入）</div>
                               </div>
                             )}
@@ -2388,7 +2388,7 @@ export function LlmLogsPanel({ embedded, defaultAppKey, customApis }: {
                             {effOutputs.length > 0 ? (
                               <div className="space-y-2">
                               {effOutputs.map((img, idx) => (
-                                <div key={`out-${idx}`} className="rounded-[12px] overflow-hidden" style={{ border: '1px solid transparent', background: 'var(--nested-block-bg)' }}>
+                                <div key={`out-${idx}`} className="rounded-lg overflow-hidden" style={{ border: '1px solid transparent', background: 'var(--nested-block-bg)' }}>
                                   <div className="px-3 py-1.5 flex items-center justify-between gap-2 border-b border-token-subtle">
                                     <div className="text-[11px] font-semibold truncate text-token-primary">
                                       {img.label}{effOutputs.length > 1 ? ` #${idx + 1}` : ''}
@@ -2406,7 +2406,7 @@ export function LlmLogsPanel({ embedded, defaultAppKey, customApis }: {
                               ))}
                               </div>
                             ) : (
-                              <div className="rounded-[12px] flex items-center justify-center" style={{ border: '1px solid transparent', background: 'var(--nested-block-bg)', flex: 1, minHeight: 120 }}>
+                              <div className="rounded-lg flex items-center justify-center" style={{ border: '1px solid transparent', background: 'var(--nested-block-bg)', flex: 1, minHeight: 120 }}>
                                 {detail?.status === 'running' ? (
                                   <MapSectionLoader text="生成中…" />
                                 ) : detail?.status === 'failed' || detail?.status === 'cancelled' ? (
@@ -2441,7 +2441,7 @@ export function LlmLogsPanel({ embedded, defaultAppKey, customApis }: {
                     ) : null}
                     {/* 思考过程折叠区（仅 DeepSeek 等模型有 thinkingText 时显示） */}
                     {thinkingText ? (
-                      <div className="mb-3 rounded-[12px]" style={{ border: '1px solid rgba(245,158,11,0.2)', background: 'rgba(245,158,11,0.04)' }}>
+                      <div className="mb-3 rounded-lg" style={{ border: '1px solid rgba(245,158,11,0.2)', background: 'rgba(245,158,11,0.04)' }}>
                         <button
                           type="button"
                           className="w-full flex items-center gap-2 px-3 py-2 text-left"
@@ -2480,7 +2480,7 @@ export function LlmLogsPanel({ embedded, defaultAppKey, customApis }: {
                     ) : (
                       <div
                         className={[
-                          'rounded-[14px] p-3 llm-json-scanBox',
+                          'rounded-xl p-3 llm-json-scanBox',
                           jsonCheckPhase === 'scanning' ? 'llm-json-scanBox--scanning' : '',
                           jsonCheckPhase === 'failed' ? 'llm-json-scanBox--failed' : '',
                           jsonCheckPhase === 'passed' ? 'llm-json-scanBox--passed' : '',

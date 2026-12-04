@@ -44,7 +44,7 @@ function NotificationRow({ item, busyId, busyAll, onOpen, onConfirm }: { item: A
         <RelativeTime value={item.createdAt} mode="compact" className="shrink-0 pt-0.5 text-[12px] tabular-nums text-token-muted" />
         {item.actionUrl && <Button size="sm" className="shrink-0" disabled={busyAll || busyId === item.id} onClick={() => onOpen(item)}>{item.actionLabel || '去处理'}</Button>}
         <button type="button" aria-label={open ? '收起详情' : '展开详情'} aria-expanded={open} onClick={() => setOpen(value => !value)}
-          className="hover-bg-soft inline-flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-[8px] text-token-muted">
+          className="hover-bg-soft inline-flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-token-muted">
           <ChevronDown size={15} style={{ transform: open ? 'rotate(180deg)' : undefined }} />
         </button>
       </div>

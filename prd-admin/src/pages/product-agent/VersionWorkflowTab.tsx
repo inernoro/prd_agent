@@ -1029,9 +1029,9 @@ function Modal({ title, onClose, width, children, compact = false }: { title: st
     return () => window.removeEventListener('keydown', closeOnEscape);
   }, [onClose]);
   return createPortal(
-    <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm" onClick={onClose}>
+    <div className="fixed inset-0 z-[100] flex items-center justify-center bg-[var(--modal-overlay)] p-4 backdrop-blur-sm" onClick={onClose}>
       <div
-        className={`flex w-full ${width} flex-col rounded-2xl border border-token-subtle bg-[#15171c]`}
+        className={`flex w-full ${width} flex-col rounded-3xl border border-token-subtle bg-[#15171c]`}
         style={{ height: compact ? 'auto' : 'min(90vh, 760px)', maxHeight: '90vh' }}
         onClick={(event) => event.stopPropagation()}
       >

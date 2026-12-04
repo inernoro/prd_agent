@@ -96,7 +96,7 @@ export function CreatePaletteFab({ items, onDoubleActivation, inlineCorner = fal
         aria-haspopup="menu"
         aria-expanded={open}
         title="单击新增内容，双击直接录音"
-        className={`create-fab ${open ? 'z-[130]' : 'z-[60]'}`}
+        className={`create-fab ${open ? 'z-[130]' : 'z-40'}`}
         style={{ bottom, right }}
         onClick={handleMainActivation}
       >

@@ -832,7 +832,7 @@ function EmergenceCanvasInner({ treeId, onBack }: CanvasProps) {
         >
           <Background variant={BackgroundVariant.Dots} gap={20} size={1} color="var(--border-default)" />
           {!isMobile && <MiniMap
-            style={{ background: 'var(--bg-secondary)', borderRadius: 12 }}
+            style={{ background: 'var(--bg-secondary)', borderRadius: 'var(--radius-control)' }}
             maskColor="var(--nested-block-bg)"
             nodeColor={(n) => dimColor[(n.data as EmergenceNodeData)?.dimension ?? 1] ?? dimColor[1]}
             pannable

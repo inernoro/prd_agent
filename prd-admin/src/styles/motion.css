@@ -224,9 +224,9 @@
   transition: opacity 0.15s ease;
 }
 .defect-md a:hover { opacity: 0.8; }
-.defect-md img { max-width: 100%; height: auto; border-radius: 8px; }
-.defect-md code { background: rgba(255,255,255,0.06); border-radius: 4px; padding: 1px 4px; font-size: 0.9em; overflow-wrap: anywhere; }
-.defect-md pre { background: var(--nested-block-bg); border: 1px solid var(--border-subtle); border-radius: 8px; padding: 10px; overflow: auto; margin: 0.5em 0; max-width: 100%; }
+.defect-md img { max-width: 100%; height: auto; border-radius: var(--radius-item); }
+.defect-md code { background: rgba(255,255,255,0.06); border-radius: var(--radius-tag); padding: 1px 4px; font-size: 0.9em; overflow-wrap: anywhere; }
+.defect-md pre { background: var(--nested-block-bg); border: 1px solid var(--border-subtle); border-radius: var(--radius-item); padding: 10px; overflow: auto; margin: 0.5em 0; max-width: 100%; }
 .defect-md pre code { background: transparent; border: 0; padding: 0; overflow-wrap: normal; word-break: normal; }
 .defect-md blockquote { border-left: 3px solid rgba(255,255,255,0.15); padding-left: 12px; margin: 0.5em 0; color: var(--text-muted); }
 .defect-md h1, .defect-md h2, .defect-md h3, .defect-md h4 { color: var(--text-primary); margin: 0.6em 0 0.3em; }
@@ -402,7 +402,7 @@
 
 .model-map-stage {
   position: relative;
-  border-radius: 18px;
+  border-radius: var(--radius-panel);
   border: 1px solid var(--border-subtle);
   background:
     radial-gradient(520px 360px at 50% 46%, rgba(250, 204, 21, 0.07) 0%, rgba(255,255,255,0.02) 44%, rgba(0,0,0,0) 74%),
@@ -500,7 +500,7 @@
   transform: translate(-50%, -50%);
   width: min(240px, 62%);
   padding: 12px 14px;
-  border-radius: 16px;
+  border-radius: var(--radius-card);
   background: rgba(15, 15, 18, 1);
   border: 1px solid rgba(255,255,255,0.14);
   box-shadow: 0 18px 60px rgba(0,0,0,0.42);
@@ -753,7 +753,7 @@
   100% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0); }
 }
 .defect-field-flash {
-  border-radius: 12px;
+  border-radius: var(--radius-control);
   animation: defectFieldFlash 0.9s ease-in-out 1;
   pointer-events: none;
 }

@@ -72,11 +72,11 @@ export function SiteViewersDrawer({
   const modal = (
     <div
       className="fixed inset-0 z-[10000] flex items-center justify-center p-4"
-      style={{ background: 'rgba(0,0,0,0.55)' }}
+      style={{ background: 'var(--modal-overlay)' }}
       onClick={onClose}
     >
       <div
-        className="w-full max-w-lg rounded-2xl border flex flex-col border-token-subtle"
+        className="w-full max-w-lg rounded-3xl border flex flex-col border-token-subtle"
         style={{ height: '80vh', maxHeight: '80vh', background: 'var(--bg-elevated)', color: 'var(--text-primary)', boxShadow: '0 24px 64px rgba(0,0,0,0.35)' }}
         onClick={(e) => e.stopPropagation()}
       >

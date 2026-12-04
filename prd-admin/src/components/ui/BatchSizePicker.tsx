@@ -59,7 +59,7 @@ export function BatchSizePicker({ sizesByResolution, disabled, onApply }: BatchS
           side="bottom"
           align="end"
           sideOffset={6}
-          className="z-50 rounded-[16px] p-3"
+          className="z-50 rounded-xl p-3"
           style={{
             ...glassPanel,
             width: 280,
@@ -81,7 +81,7 @@ export function BatchSizePicker({ sizesByResolution, disabled, onApply }: BatchS
                 <button
                   key={tier}
                   type="button"
-                  className="flex-1 h-7 rounded-[8px] text-[12px] font-semibold transition-colors"
+                  className="flex-1 h-7 rounded-md text-[12px] font-semibold transition-colors"
                   style={{
                     background: isSelected ? 'var(--selection-bg)' : 'var(--nested-block-bg)',
                     border: isSelected ? '1px solid var(--selection-border)' : '1px solid var(--nested-block-border)',
@@ -116,7 +116,7 @@ export function BatchSizePicker({ sizesByResolution, disabled, onApply }: BatchS
                   <button
                     key={ratio}
                     type="button"
-                    className="flex flex-col items-center justify-center gap-1 py-2 rounded-[8px] transition-colors"
+                    className="flex flex-col items-center justify-center gap-1 py-2 rounded-md transition-colors"
                     style={{
                       background: 'var(--nested-block-bg)',
                       border: '1px solid transparent',

@@ -445,8 +445,8 @@ function KbEntryViewModal({ entryId, onClose }: { entryId: string; onClose: () =
   }, [entryId]);
 
   return createPortal(
-    <div className="fixed inset-0 z-[10000] flex items-center justify-center bg-black/60 p-4" onClick={onClose}>
-      <div className="flex w-full max-w-3xl flex-col rounded-xl border border-token-subtle bg-token-card" style={{ height: '86vh', maxHeight: '86vh' }} onClick={(e) => e.stopPropagation()}>
+    <div className="fixed inset-0 z-[10000] flex items-center justify-center bg-[var(--modal-overlay)] p-4" onClick={onClose}>
+      <div className="flex w-full max-w-3xl flex-col rounded-3xl border border-token-subtle bg-token-card" style={{ height: '86vh', maxHeight: '86vh' }} onClick={(e) => e.stopPropagation()}>
         <div className="flex shrink-0 items-center justify-between border-b border-token-subtle px-5 py-3">
           <h3 className="truncate text-sm font-semibold text-token-primary">{data?.title ?? '加载中…'}</h3>
           <button onClick={onClose} className="text-token-muted hover-text-primary"><X size={18} /></button>
@@ -475,8 +475,8 @@ function KbAddModal({ onClose, onAdded }: { onClose: () => void; onAdded: () => 
   };
 
   return createPortal(
-    <div className="fixed inset-0 z-[10000] flex items-center justify-center bg-black/60 p-4" onClick={onClose}>
-      <div className="flex w-full max-w-2xl flex-col rounded-xl border border-token-subtle bg-token-card" style={{ maxHeight: '88vh' }} onClick={(e) => e.stopPropagation()}>
+    <div className="fixed inset-0 z-[10000] flex items-center justify-center bg-[var(--modal-overlay)] p-4" onClick={onClose}>
+      <div className="flex w-full max-w-2xl flex-col rounded-3xl border border-token-subtle bg-token-card" style={{ maxHeight: '88vh' }} onClick={(e) => e.stopPropagation()}>
         <div className="flex shrink-0 items-center justify-between border-b border-token-subtle px-5 py-3">
           <h3 className="text-sm font-semibold text-token-primary">添加问策资料</h3>
           <button onClick={onClose} className="text-token-muted hover-text-primary"><X size={18} /></button>

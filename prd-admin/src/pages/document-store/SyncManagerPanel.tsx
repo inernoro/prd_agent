@@ -76,7 +76,7 @@ export function StoreSyncBadge({ storeId, onManage }: { storeId: string; onManag
     <button
       onClick={onManage}
       title={`本知识库已加入旧版同步配对（${links.length} 个），点击管理`}
-      className={`surface-action flex h-7 cursor-pointer items-center gap-1.5 rounded-[8px] px-2.5 text-[11px] font-semibold transition-all ${meta.cls}`}
+      className={`surface-action flex h-7 cursor-pointer items-center gap-1.5 rounded-md px-2.5 text-[11px] font-semibold transition-all ${meta.cls}`}
     >
       {meta.icon}
       {meta.text}
@@ -218,7 +218,7 @@ export function SyncManagerPanel() {
           <MapSectionLoader text="正在加载同步配对…" />
         ) : links.length === 0 ? (
           <div className="flex flex-col items-center justify-center py-20 text-center">
-            <div className="surface-action-accent flex h-12 w-12 items-center justify-center rounded-[14px] mb-4">
+            <div className="surface-action-accent flex h-12 w-12 items-center justify-center rounded-xl mb-4">
               <FolderSync size={22} />
             </div>
             <p className="text-[15px] font-semibold text-token-primary mb-1.5">还没有同步配对</p>
@@ -235,10 +235,10 @@ export function SyncManagerPanel() {
         ) : (
           <div className="flex flex-col gap-2.5">
             {links.map(link => (
-              <div key={link.id} className="surface-popover rounded-[14px] p-4">
+              <div key={link.id} className="surface-popover rounded-xl p-4">
                 <div className="flex items-start justify-between gap-3 flex-wrap">
                   <div className="flex items-center gap-2.5 min-w-0">
-                    <div className="surface-action-accent flex h-9 w-9 items-center justify-center rounded-[10px] shrink-0">
+                    <div className="surface-action-accent flex h-9 w-9 items-center justify-center rounded-lg shrink-0">
                       {link.linkType === 'remote' ? <Globe size={16} /> : <FolderSync size={16} />}
                     </div>
                     <div className="min-w-0">
@@ -248,7 +248,7 @@ export function SyncManagerPanel() {
                         <span className="truncate max-w-[180px]">{link.remoteStoreName ?? link.remoteStoreId}</span>
                       </div>
                       <div className="flex items-center gap-2 mt-1 text-[11px] text-token-muted">
-                        <span className="px-1.5 py-0.5 rounded-[6px] bg-token-nested">
+                        <span className="px-1.5 py-0.5 rounded bg-token-nested">
                           {link.linkType === 'remote' ? '跨环境' : '本地'}
                         </span>
                         {link.linkType === 'remote' && link.remoteBaseUrl && (
@@ -275,7 +275,7 @@ export function SyncManagerPanel() {
                         <button
                           key={d.key}
                           onClick={() => handleDirection(link, d.key)}
-                          className={`inline-flex items-center gap-1 px-2 py-1 rounded-[8px] text-[12px] transition-colors duration-150 ${
+                          className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-[12px] transition-colors duration-150 ${
                             active ? 'surface-action-accent text-token-primary' : 'text-token-muted hover-bg-soft'
                           }`}
                           title={namedDirLabel(d.key, link)}
@@ -351,16 +351,16 @@ function StartLinkDialog({ stores, onClose, onDone }: {
   return (
     <div className="surface-backdrop fixed inset-0 z-50 flex items-center justify-center"
       onClick={(e) => { if (e.target === e.currentTarget && !busy) onClose(); }}>
-      <div className="surface-popover w-[480px] max-w-[92vw] rounded-[16px] p-6">
+      <div className="surface-popover w-[480px] max-w-[92vw] rounded-xl p-6">
         <div className="flex items-center justify-between mb-5">
           <div className="flex items-center gap-2.5">
-            <div className="surface-action-accent flex h-8 w-8 items-center justify-center rounded-[10px]">
+            <div className="surface-action-accent flex h-8 w-8 items-center justify-center rounded-lg">
               <LinkIcon size={15} />
             </div>
             <span className="text-[15px] font-semibold text-token-primary">配对同环境两个库</span>
           </div>
           <button onClick={() => !busy && onClose()} disabled={busy}
-            className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-[8px] text-token-muted hover-bg-soft disabled:opacity-40">
+            className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-token-muted hover-bg-soft disabled:opacity-40">
             <X size={15} />
           </button>
         </div>
@@ -368,7 +368,7 @@ function StartLinkDialog({ stores, onClose, onDone }: {
         <div className="mb-4">
           <label className="mb-1.5 block text-[12px] text-token-muted">本地知识库</label>
           <select value={localStoreId} onChange={e => setLocalStoreId(e.target.value)} disabled={busy}
-            className="prd-field h-9 w-full rounded-[10px] px-3 text-[13px] outline-none disabled:opacity-60">
+            className="prd-field h-9 w-full rounded-lg px-3 text-[13px] outline-none disabled:opacity-60">
             {localOptions.length === 0 && <option value="">（暂无知识库）</option>}
             {localOptions.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
           </select>
@@ -377,7 +377,7 @@ function StartLinkDialog({ stores, onClose, onDone }: {
         <div className="mb-4">
           <label className="mb-1.5 block text-[12px] text-token-muted">对端知识库（同环境）</label>
           <select value={targetStoreId} onChange={e => setTargetStoreId(e.target.value)} disabled={busy}
-            className="prd-field h-9 w-full rounded-[10px] px-3 text-[13px] outline-none disabled:opacity-60">
+            className="prd-field h-9 w-full rounded-lg px-3 text-[13px] outline-none disabled:opacity-60">
             <option value="">请选择…</option>
             {targetOptions.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
           </select>
@@ -390,7 +390,7 @@ function StartLinkDialog({ stores, onClose, onDone }: {
               const Icon = d.icon;
               return (
                 <button key={d.key} onClick={() => setDirection(d.key)} disabled={busy}
-                  className={`flex-1 inline-flex items-center justify-center gap-1 h-9 rounded-[10px] text-[12px] transition-colors disabled:opacity-60 ${
+                  className={`flex-1 inline-flex items-center justify-center gap-1 h-9 rounded-lg text-[12px] transition-colors disabled:opacity-60 ${
                     direction === d.key ? 'surface-action-accent text-token-primary' : 'text-token-muted hover-bg-soft'}`}>
                   <Icon size={12} />{d.label}
                 </button>

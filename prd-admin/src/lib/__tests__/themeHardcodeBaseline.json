@@ -36,8 +36,8 @@
     "lightFg": 2
   },
   "/components/daily-tips/AvatarProgressRing.tsx": {
-    "whiteAlpha": 1,
-    "darkHex": 2,
+    "whiteAlpha": 0,
+    "darkHex": 1,
     "darkRgbaBg": 0,
     "lightFg": 0
   },
@@ -74,7 +74,7 @@
   "/components/doc-browser/AcceptanceEvidenceGraph.tsx": {
     "whiteAlpha": 2,
     "darkHex": 3,
-    "darkRgbaBg": 4,
+    "darkRgbaBg": 3,
     "lightFg": 8
   },
   "/components/doc-browser/BulkActionBar.tsx": {
@@ -86,7 +86,7 @@
   "/components/doc-browser/DocBrowser.tsx": {
     "whiteAlpha": 0,
     "darkHex": 0,
-    "darkRgbaBg": 2,
+    "darkRgbaBg": 0,
     "lightFg": 1
   },
   "/components/doc-browser/DocumentStoreBrowser.tsx": {
@@ -104,7 +104,7 @@
   "/components/doc-browser/VersionHistoryModal.tsx": {
     "whiteAlpha": 0,
     "darkHex": 1,
-    "darkRgbaBg": 1,
+    "darkRgbaBg": 0,
     "lightFg": 0
   },
   "/components/effects/BlackHoleVortex.tsx": {
@@ -123,7 +123,7 @@
     "whiteAlpha": 0,
     "darkHex": 0,
     "darkRgbaBg": 0,
-    "lightFg": 4
+    "lightFg": 2
   },
   "/components/itemSearchCombobox.tsx": {
     "whiteAlpha": 1,
@@ -134,7 +134,7 @@
   "/components/llm-logs/GenerationDetailsDrawer.tsx": {
     "whiteAlpha": 1,
     "darkHex": 2,
-    "darkRgbaBg": 1,
+    "darkRgbaBg": 0,
     "lightFg": 6
   },
   "/components/llm-logs/LlmGenerationsView.tsx": {
@@ -142,18 +142,6 @@
     "darkHex": 0,
     "darkRgbaBg": 0,
     "lightFg": 1
-  },
-  "/components/marketplace/SkillDetailModal.tsx": {
-    "whiteAlpha": 0,
-    "darkHex": 0,
-    "darkRgbaBg": 1,
-    "lightFg": 0
-  },
-  "/components/marketplace/SkillShareDialog.tsx": {
-    "whiteAlpha": 0,
-    "darkHex": 0,
-    "darkRgbaBg": 1,
-    "lightFg": 0
   },
   "/components/mobile/MobileBottomSheet.tsx": {
     "whiteAlpha": 0,
@@ -224,7 +212,7 @@
   "/components/streaming/AiPreviewModal.tsx": {
     "whiteAlpha": 0,
     "darkHex": 0,
-    "darkRgbaBg": 1,
+    "darkRgbaBg": 0,
     "lightFg": 1
   },
   "/components/sync/SendToPeerDialog.tsx": {
@@ -233,16 +221,10 @@
     "darkRgbaBg": 9,
     "lightFg": 17
   },
-  "/components/team/GroupAccessDialog.tsx": {
-    "whiteAlpha": 0,
-    "darkHex": 0,
-    "darkRgbaBg": 1,
-    "lightFg": 0
-  },
   "/components/team/TeamManagerPanel.tsx": {
     "whiteAlpha": 0,
     "darkHex": 1,
-    "darkRgbaBg": 1,
+    "darkRgbaBg": 0,
     "lightFg": 0
   },
   "/components/ui/GlobalDefectSubmitDialog.tsx": {
@@ -350,14 +332,8 @@
   "/components/web-hosting/ShareAnalyticsDrawer.tsx": {
     "whiteAlpha": 0,
     "darkHex": 0,
-    "darkRgbaBg": 1,
+    "darkRgbaBg": 0,
     "lightFg": 4
-  },
-  "/components/web-hosting/SiteViewersDrawer.tsx": {
-    "whiteAlpha": 0,
-    "darkHex": 0,
-    "darkRgbaBg": 1,
-    "lightFg": 0
   },
   "/components/weekly-poster/AutoPublishDialog.tsx": {
     "whiteAlpha": 0,
@@ -418,12 +394,6 @@
     "darkHex": 0,
     "darkRgbaBg": 0,
     "lightFg": 6
-  },
-  "/pages/AdminWebPagesPage.tsx": {
-    "whiteAlpha": 0,
-    "darkHex": 0,
-    "darkRgbaBg": 1,
-    "lightFg": 0
   },
   "/pages/ai-chat/AdvancedVisualAgentTab.tsx": {
     "whiteAlpha": 51,
@@ -488,7 +458,7 @@
   "/pages/authz/MenuPermissionDialog.tsx": {
     "whiteAlpha": 1,
     "darkHex": 0,
-    "darkRgbaBg": 1,
+    "darkRgbaBg": 0,
     "lightFg": 0
   },
   "/pages/authz/PermissionMatrix.tsx": {
@@ -500,37 +470,25 @@
   "/pages/authz/PermissionPopover.tsx": {
     "whiteAlpha": 1,
     "darkHex": 0,
-    "darkRgbaBg": 1,
+    "darkRgbaBg": 0,
     "lightFg": 0
   },
   "/pages/AuthzPage.tsx": {
     "whiteAlpha": 0,
     "darkHex": 0,
-    "darkRgbaBg": 4,
+    "darkRgbaBg": 2,
     "lightFg": 0
   },
   "/pages/AutomationRulesPage.tsx": {
     "whiteAlpha": 0,
     "darkHex": 0,
-    "darkRgbaBg": 1,
+    "darkRgbaBg": 0,
     "lightFg": 4
-  },
-  "/pages/ccas-agent/CcasAgentPage.tsx": {
-    "whiteAlpha": 0,
-    "darkHex": 0,
-    "darkRgbaBg": 1,
-    "lightFg": 0
   },
   "/pages/ccas-agent/CcasFlowTab.tsx": {
     "whiteAlpha": 1,
     "darkHex": 1,
     "darkRgbaBg": 0,
-    "lightFg": 0
-  },
-  "/pages/ccas-agent/CcasKnowledgePickerDrawer.tsx": {
-    "whiteAlpha": 0,
-    "darkHex": 0,
-    "darkRgbaBg": 1,
     "lightFg": 0
   },
   "/pages/ccas-agent/sql/CcasSqlDeduper.tsx": {
@@ -638,7 +596,7 @@
   "/pages/document-store/DocApplyDiffModal.tsx": {
     "whiteAlpha": 2,
     "darkHex": 0,
-    "darkRgbaBg": 4,
+    "darkRgbaBg": 3,
     "lightFg": 7
   },
   "/pages/document-store/DocumentGalaxyView.tsx": {
@@ -649,9 +607,9 @@
   },
   "/pages/document-store/DocumentStorePage.tsx": {
     "whiteAlpha": 1,
-    "darkHex": 4,
-    "darkRgbaBg": 2,
-    "lightFg": 6
+    "darkHex": 2,
+    "darkRgbaBg": 1,
+    "lightFg": 2
   },
   "/pages/document-store/GalaxyStandalonePage.tsx": {
     "whiteAlpha": 0,
@@ -662,7 +620,7 @@
   "/pages/document-store/InlineCommentDrawer.tsx": {
     "whiteAlpha": 1,
     "darkHex": 0,
-    "darkRgbaBg": 1,
+    "darkRgbaBg": 0,
     "lightFg": 2
   },
   "/pages/document-store/ReaderPanel.tsx": {
@@ -674,25 +632,25 @@
   "/pages/document-store/RecordAudioSheet.tsx": {
     "whiteAlpha": 0,
     "darkHex": 0,
-    "darkRgbaBg": 3,
+    "darkRgbaBg": 2,
     "lightFg": 2
   },
   "/pages/document-store/ReprocessChatDrawer.tsx": {
     "whiteAlpha": 4,
     "darkHex": 0,
-    "darkRgbaBg": 7,
+    "darkRgbaBg": 5,
     "lightFg": 9
   },
   "/pages/document-store/SubscriptionDetailDrawer.tsx": {
     "whiteAlpha": 0,
     "darkHex": 0,
-    "darkRgbaBg": 1,
+    "darkRgbaBg": 0,
     "lightFg": 3
   },
   "/pages/document-store/SubtitleGenerationDrawer.tsx": {
     "whiteAlpha": 1,
     "darkHex": 0,
-    "darkRgbaBg": 3,
+    "darkRgbaBg": 2,
     "lightFg": 3
   },
   "/pages/document-store/SyncCenterDialog.tsx": {
@@ -710,7 +668,7 @@
   "/pages/document-store/TranscribeFlowDrawer.tsx": {
     "whiteAlpha": 0,
     "darkHex": 0,
-    "darkRgbaBg": 3,
+    "darkRgbaBg": 2,
     "lightFg": 3
   },
   "/pages/document-store/UniverseGraphPage.tsx": {
@@ -725,22 +683,16 @@
     "darkRgbaBg": 0,
     "lightFg": 9
   },
-  "/pages/email-agent/EmailAgentPage.tsx": {
-    "whiteAlpha": 0,
-    "darkHex": 0,
-    "darkRgbaBg": 1,
-    "lightFg": 0
-  },
   "/pages/email-agent/EmailAiDrawer.tsx": {
     "whiteAlpha": 0,
     "darkHex": 1,
-    "darkRgbaBg": 1,
+    "darkRgbaBg": 0,
     "lightFg": 0
   },
   "/pages/email-agent/EmailTemplateEditorModal.tsx": {
     "whiteAlpha": 0,
     "darkHex": 2,
-    "darkRgbaBg": 1,
+    "darkRgbaBg": 0,
     "lightFg": 0
   },
   "/pages/emergence/EmergenceNode.tsx": {
@@ -845,12 +797,6 @@
     "darkRgbaBg": 2,
     "lightFg": 17
   },
-  "/pages/LoginPage.tsx": {
-    "whiteAlpha": 1,
-    "darkHex": 0,
-    "darkRgbaBg": 0,
-    "lightFg": 3
-  },
   "/pages/marketplace/skillOpenApi/statusBadge.tsx": {
     "whiteAlpha": 0,
     "darkHex": 0,
@@ -884,12 +830,6 @@
   "/pages/open-platform/OpenApiPanel.tsx": {
     "whiteAlpha": 0,
     "darkHex": 3,
-    "darkRgbaBg": 2,
-    "lightFg": 0
-  },
-  "/pages/open-platform/TutorialEmailPanel.tsx": {
-    "whiteAlpha": 0,
-    "darkHex": 0,
     "darkRgbaBg": 1,
     "lightFg": 0
   },
@@ -998,7 +938,7 @@
   "/pages/pm-agent/goals-canvas/GoalDetailDrawer.tsx": {
     "whiteAlpha": 0,
     "darkHex": 0,
-    "darkRgbaBg": 1,
+    "darkRgbaBg": 0,
     "lightFg": 8
   },
   "/pages/pm-agent/goals-canvas/GoalFlowNode.tsx": {
@@ -1040,7 +980,7 @@
   "/pages/pm-agent/MilestoneDetailDrawer.tsx": {
     "whiteAlpha": 0,
     "darkHex": 0,
-    "darkRgbaBg": 1,
+    "darkRgbaBg": 0,
     "lightFg": 8
   },
   "/pages/pm-agent/MilestoneDetailPage.tsx": {
@@ -1385,17 +1325,17 @@
     "darkRgbaBg": 0,
     "lightFg": 2
   },
+  "/pages/quick-creation-agent/quickCreation.css": {
+    "whiteAlpha": 0,
+    "darkHex": 1,
+    "darkRgbaBg": 0,
+    "lightFg": 0
+  },
   "/pages/report-agent/components/DailyLogPanel.tsx": {
     "whiteAlpha": 0,
     "darkHex": 0,
     "darkRgbaBg": 0,
     "lightFg": 6
-  },
-  "/pages/report-agent/components/MarkdownImportModal.tsx": {
-    "whiteAlpha": 0,
-    "darkHex": 0,
-    "darkRgbaBg": 1,
-    "lightFg": 0
   },
   "/pages/report-agent/components/MyRecordsListPanel.tsx": {
     "whiteAlpha": 0,
@@ -1460,7 +1400,7 @@
   "/pages/report-agent/components/TeamDashboard.tsx": {
     "whiteAlpha": 0,
     "darkHex": 0,
-    "darkRgbaBg": 2,
+    "darkRgbaBg": 1,
     "lightFg": 5
   },
   "/pages/report-agent/components/TeamIssuesPanel.tsx": {
@@ -1540,12 +1480,6 @@
     "darkHex": 2,
     "darkRgbaBg": 4,
     "lightFg": 10
-  },
-  "/pages/shitu-agent/ShituHelpDrawer.tsx": {
-    "whiteAlpha": 0,
-    "darkHex": 0,
-    "darkRgbaBg": 1,
-    "lightFg": 0
   },
   "/pages/shortcuts-agent/ShortcutInstallPage.tsx": {
     "whiteAlpha": 0,
@@ -1646,7 +1580,7 @@
   "/pages/visual-agent/MobileVisualAgentEditor.tsx": {
     "whiteAlpha": 37,
     "darkHex": 1,
-    "darkRgbaBg": 2,
+    "darkRgbaBg": 1,
     "lightFg": 19
   },
   "/pages/visual-agent/VisualAgentFullscreenPage.tsx": {
@@ -1670,7 +1604,7 @@
   "/pages/WebPagesPage.tsx": {
     "whiteAlpha": 0,
     "darkHex": 0,
-    "darkRgbaBg": 3,
+    "darkRgbaBg": 1,
     "lightFg": 9
   },
   "/pages/weekly-poster/PosterDesignerPage.tsx": {
@@ -1752,7 +1686,7 @@
     "lightFg": 9
   },
   "/styles/base.css": {
-    "whiteAlpha": 10,
+    "whiteAlpha": 4,
     "darkHex": 1,
     "darkRgbaBg": 2,
     "lightFg": 1

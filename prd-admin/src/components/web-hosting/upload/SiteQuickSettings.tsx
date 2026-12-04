@@ -29,7 +29,7 @@ export function SiteTitleField({ site, onChange }: { site: HostedSite; onChange:
         onChange={(event) => setValue(event.target.value)}
         onBlur={() => { void save(); }}
         onKeyDown={(event) => { if (event.key === 'Enter' && !event.nativeEvent.isComposing) event.currentTarget.blur(); }}
-        className="-mx-2 h-9 w-[calc(100%+16px)] rounded-[8px] border-0 bg-transparent px-2 text-[18px] font-semibold text-token-primary outline-none hover-bg-soft focus:bg-token-nested"
+        className="-mx-2 h-9 w-[calc(100%+16px)] rounded-md border-0 bg-transparent px-2 text-[18px] font-semibold text-token-primary outline-none hover-bg-soft focus:bg-token-nested"
       />
       {error && <p role="alert" className="text-[12px]" style={{ color: 'var(--semantic-danger-text)' }}>{error}</p>}
     </div>

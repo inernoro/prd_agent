@@ -31,7 +31,7 @@ export function PageHeader({ title, description, onBack, backLabel = '返回', t
         <div className="flex min-w-0 items-center gap-2">
           {onBack && (
             <button type="button" onClick={onBack} aria-label={backLabel} title={backLabel}
-              className="-ml-1 inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-[9px] text-token-secondary hover-bg-soft">
+              className="-ml-1 inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-md text-token-secondary hover-bg-soft">
               <ArrowLeft size={16} />
             </button>
           )}

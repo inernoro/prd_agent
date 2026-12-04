@@ -156,7 +156,7 @@ export function InlineCommentDrawer({
 
   return (
     <div className="fixed inset-0 z-50 flex justify-end"
-      style={{ background: 'rgba(0,0,0,0.5)', backdropFilter: 'blur(8px)' }}
+      style={{ background: 'var(--modal-overlay)', backdropFilter: 'blur(8px)' }}
       onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <div className="w-[460px] max-w-[92vw] h-full flex flex-col border-l border-l-token-subtle"
         style={{ background: 'linear-gradient(180deg, var(--glass-bg-start) 0%, var(--glass-bg-end) 100%)', backdropFilter: 'blur(40px) saturate(180%)', boxShadow: '-24px 0 48px -12px rgba(0,0,0,0.5)' }}>
@@ -165,7 +165,7 @@ export function InlineCommentDrawer({
         <div className="flex items-center justify-between px-5 py-4 border-b border-b-token-subtle"
           >
           <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-8 h-8 rounded-[10px] flex items-center justify-center flex-shrink-0"
+            <div className="w-8 h-8 rounded-lg flex items-center justify-center flex-shrink-0"
               style={{ background: 'rgba(168,85,247,0.1)', border: '1px solid rgba(168,85,247,0.2)' }}>
               <MessageSquareText size={15} style={{ color: 'var(--accent-fg-violet)' }} />
             </div>
@@ -179,7 +179,7 @@ export function InlineCommentDrawer({
             </div>
           </div>
           <button onClick={onClose}
-            className="w-7 h-7 rounded-[8px] flex items-center justify-center cursor-pointer hover-bg-soft transition-colors duration-200 flex-shrink-0"
+            className="w-7 h-7 rounded-md flex items-center justify-center cursor-pointer hover-bg-soft transition-colors duration-200 flex-shrink-0"
             style={{ color: 'var(--text-muted)' }}>
             <X size={15} />
           </button>
@@ -201,7 +201,7 @@ export function InlineCommentDrawer({
                     清除
                   </button>
                 </div>
-                <div className="px-3 py-2 rounded-[8px] text-[11px] mb-2 max-h-24 overflow-y-auto"
+                <div className="px-3 py-2 rounded-md text-[11px] mb-2 max-h-24 overflow-y-auto"
                   style={{
                     background: 'rgba(168,85,247,0.08)',
                     border: '1px solid rgba(168,85,247,0.18)',
@@ -211,7 +211,7 @@ export function InlineCommentDrawer({
                 </div>
               </>
             ) : (
-              <div className="px-3 py-2.5 rounded-[8px] text-[11px] mb-2 bg-token-nested"
+              <div className="px-3 py-2.5 rounded-md text-[11px] mb-2 bg-token-nested"
                 style={{ border: '1px dashed var(--border-subtle)', color: 'var(--text-muted)' }}>
                 在正文里选中一段文字可对该处评论；也可直接在下方写对整篇文档的评论
               </div>
@@ -228,7 +228,7 @@ export function InlineCommentDrawer({
               }}
               placeholder="写下你的批注…（⌘/Ctrl + Enter 发送）"
               rows={3}
-              className="w-full px-3 py-2 rounded-[8px] text-[12px] outline-none resize-none bg-token-nested border border-token-subtle"
+              className="w-full px-3 py-2 rounded-md text-[12px] outline-none resize-none bg-token-nested border border-token-subtle"
               style={{ color: 'var(--text-primary)' }}
             />
             <div className="flex items-center justify-between mt-2">
@@ -239,7 +239,7 @@ export function InlineCommentDrawer({
               <button
                 onClick={handleSubmit}
                 disabled={submitting || !draft.trim()}
-                className="h-7 px-3 rounded-[8px] text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                className="h-7 px-3 rounded-md text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                 style={{
                   background: 'rgba(168,85,247,0.12)',
                   border: '1px solid rgba(168,85,247,0.25)',
@@ -328,7 +328,7 @@ function CommentCard({
   onLocate?: (selectedText: string) => void;
 }) {
   return (
-    <div className="p-3 rounded-[10px]"
+    <div className="p-3 rounded-lg"
       style={{
         background: orphaned ? 'rgba(245,158,11,0.04)' : 'var(--nested-block-bg)',
         border: orphaned ? '1px solid rgba(245,158,11,0.15)' : '1px solid var(--border-subtle)',

@@ -7,12 +7,12 @@
 /* 只有文字的作品：一张白纸写着标题 */
 .work-card-text { display: -webkit-box; margin: 0; padding: 22px 18px 24px; overflow: hidden; color: var(--text-primary); background: var(--bg-site-card); font-size: 18px; font-weight: 600; line-height: 1.5; -webkit-box-orient: vertical; -webkit-line-clamp: 5; }
 .work-card-meta { display: flex; align-items: center; gap: 6px; min-height: 28px; margin: 4px 2px 0; color: var(--text-muted); font-size: 12px; }
-.work-card-like { display: inline-flex; align-items: center; gap: 4px; height: 28px; margin-right: -6px; padding: 0 6px; border-radius: 8px; font-variant-numeric: tabular-nums; cursor: pointer; transition: color 120ms ease; }
+.work-card-like { display: inline-flex; align-items: center; gap: 4px; height: 28px; margin-right: -6px; padding: 0 6px; border-radius: var(--radius-item); font-variant-numeric: tabular-nums; cursor: pointer; transition: color 120ms ease; }
 .work-card-like:hover, .work-card-like[aria-pressed='true'] { color: var(--semantic-danger-text); }
 .work-card-like[aria-pressed='true'] svg { fill: currentColor; }
 @media (max-width: 767px) { .work-card-like { height: 44px; min-width: 44px; justify-content: flex-end; } }
-.work-card-withdraw { position: absolute; z-index: 26; top: 8px; right: 8px; display: grid; width: 28px; height: 28px; place-items: center; border-radius: 9px; color: var(--text-primary); background: var(--scrim-button-bg); opacity: 0; cursor: pointer; transition: opacity 120ms ease; }
+.work-card-withdraw { position: absolute; z-index: 26; top: 8px; right: 8px; display: grid; width: 28px; height: 28px; place-items: center; border-radius: var(--radius-item); color: var(--text-primary); background: var(--scrim-button-bg); opacity: 0; cursor: pointer; transition: opacity 120ms ease; }
 .work-card:hover .work-card-withdraw, .work-card-withdraw:focus-visible { opacity: 1; }
-.creator-chip { display: inline-flex; flex-shrink: 0; align-items: center; gap: 7px; height: 34px; padding: 0 12px 0 6px; border-radius: 17px; color: var(--text-secondary); font-size: 13px; white-space: nowrap; cursor: pointer; transition: background-color 120ms ease, color 120ms ease; }
+.creator-chip { display: inline-flex; flex-shrink: 0; align-items: center; gap: 7px; height: 34px; padding: 0 12px 0 6px; border-radius: var(--radius-panel); color: var(--text-secondary); font-size: 13px; white-space: nowrap; cursor: pointer; transition: background-color 120ms ease, color 120ms ease; }
 .creator-chip:hover { color: var(--text-primary); }
 .creator-chip[aria-pressed='true'] { color: var(--text-primary); background: var(--bg-site-card); font-weight: 600; }

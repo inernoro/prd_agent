@@ -165,7 +165,7 @@ export function PrHistoryModal({ itemId, htmlUrl, onClose }: Props) {
 
   const modal = (
     <div
-      className="fixed inset-0 z-[100] flex items-center justify-center bg-black/70 backdrop-blur-sm"
+      className="fixed inset-0 z-[100] flex items-center justify-center bg-[var(--modal-overlay)] backdrop-blur-sm"
       style={{
         // 显式 inset 避免任何 Tailwind v4 处理 `inset-0` 的边缘情况
         position: 'fixed',
@@ -178,7 +178,7 @@ export function PrHistoryModal({ itemId, htmlUrl, onClose }: Props) {
       onClick={onClose}
     >
       <div
-        className="relative w-full max-w-5xl rounded-xl border border-token-subtle bg-token-card shadow-2xl flex flex-col overflow-hidden"
+        className="relative w-full max-w-5xl rounded-3xl border border-token-subtle bg-token-card shadow-2xl flex flex-col overflow-hidden"
         style={{
           // 关键：用 inline style 强制高度 = 视口 90%，绕过 Tailwind JIT
           // 可能遇到的任何 arbitrary value 问题（用户反馈过两次 modal 超出
@@ -518,9 +518,9 @@ function buildTimelineDescription(ev: PrHistoryTimelineEvent): string {
     case 'committed':
       return '推送了提交';
     case 'reviewed':
-      if (ev.state === 'APPROVED') return '提交了评审：✅ 批准';
-      if (ev.state === 'CHANGES_REQUESTED') return '提交了评审：❌ 需要修改';
-      if (ev.state === 'COMMENTED') return '提交了评审：💬 评论';
+      if (ev.state === 'APPROVED') return '提交了评审：批准';
+      if (ev.state === 'CHANGES_REQUESTED') return '提交了评审：需要修改';
+      if (ev.state === 'COMMENTED') return '提交了评审：评论';
       return '提交了评审';
     case 'commented':
       return '发表了评论';

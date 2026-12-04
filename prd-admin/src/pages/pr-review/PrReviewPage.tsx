@@ -123,7 +123,7 @@ export function PrReviewPage() {
       <div className="min-h-0 flex-1 overflow-y-auto" style={{ overscrollBehavior: 'contain' }}>
         {/* 深链自动发起审查提示 */}
         {autoStartNotice && (
-          <div className="mb-4 flex items-center gap-3 rounded-[10px] bg-token-nested px-3 py-2 text-[13px] text-token-secondary">
+          <div className="mb-4 flex items-center gap-3 rounded-lg bg-token-nested px-3 py-2 text-[13px] text-token-secondary">
             <GitPullRequest size={14} className="shrink-0" />
             <div className="flex-1 break-all">{autoStartNotice}</div>
             <button
@@ -139,7 +139,7 @@ export function PrReviewPage() {
 
         {/* Error banner */}
         {errorMessage && (
-          <div role="alert" className="mb-4 flex items-center gap-3 rounded-[10px] px-3 py-2 text-[13px]" style={{ background: 'var(--semantic-danger-soft)', color: 'var(--semantic-danger-text)' }}>
+          <div role="alert" className="mb-4 flex items-center gap-3 rounded-lg px-3 py-2 text-[13px]" style={{ background: 'var(--semantic-danger-soft)', color: 'var(--semantic-danger-text)' }}>
             <div className="flex-1">{errorMessage}</div>
             <button
               type="button"

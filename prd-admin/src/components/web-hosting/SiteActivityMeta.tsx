@@ -4,7 +4,7 @@ import type { HostedSiteActivity } from '@/services/real/webPages';
 
 export function SiteNewBadge({ activity }: { activity?: HostedSiteActivity }) {
   return activity?.isNew ? <span className="shrink-0" aria-label="新创建，尚未打开" title="近 7 天创建，您尚未打开"
-    style={{ padding: '1px 5px', borderRadius: 4, fontSize: 10, fontWeight: 600, lineHeight: '16px',
+    style={{ padding: '1px 5px', borderRadius: 'var(--radius-tag)', fontSize: 10, fontWeight: 600, lineHeight: '16px',
       color: 'var(--accent-fg-blue)', background: 'var(--semantic-info-soft)', border: '1px solid var(--semantic-info-border)' }}>新</span> : null;
 }
 
@@ -14,7 +14,7 @@ export function SiteEditCount({ activity, compact = false, badge = false, icon =
   return <span
     data-site-edit-badge={badge || icon ? '' : undefined}
     className={`${badge ? 'inline-flex shrink-0 items-center gap-1 whitespace-nowrap backdrop-blur-md' : 'inline-flex min-w-0 items-center gap-1 whitespace-nowrap'} ${className}`}
-    style={badge ? { height: 20, padding: '0 6px', borderRadius: 6, fontSize: 10, lineHeight: '16px',
+    style={badge ? { height: 20, padding: '0 6px', borderRadius: 'var(--radius-tag)', fontSize: 10, lineHeight: '16px',
       fontFamily: 'var(--font-code)', color: 'var(--text-secondary)', background: 'var(--bg-elevated)',
       border: '1px solid var(--border-subtle)', boxShadow: 'var(--scrim-badge-shadow)' } : undefined}
     aria-label={count === undefined ? '编辑次数暂不可用' : `已编辑 ${count} 次`}

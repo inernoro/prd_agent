@@ -294,13 +294,13 @@ export function AudioWavePlayer({
       <div
         className={dock
           ? `flex w-full items-center gap-4 ${className}`
-          : `flex w-[480px] max-w-[92%] flex-col items-center gap-3 rounded-[14px] p-4 ${className}`}
+          : `flex w-[480px] max-w-[92%] flex-col items-center gap-3 rounded-xl p-4 ${className}`}
         style={dock ? undefined : { background: 'rgba(239,68,68,0.06)', border: '1px solid rgba(239,68,68,0.18)' }}>
         <p className="text-[12px] text-token-secondary">{error}</p>
         <a
           href={src}
           download
-          className="flex items-center gap-1.5 rounded-[8px] px-3 py-2 text-[12px] font-semibold"
+          className="flex items-center gap-1.5 rounded-md px-3 py-2 text-[12px] font-semibold"
           style={{ background: 'var(--bg-elevated)', color: 'var(--text-primary)' }}>
           <Download size={13} /> 下载原录音
         </a>
@@ -383,7 +383,7 @@ export function AudioWavePlayer({
         <div
           {...sliderProps}
           ref={dockTrackRef}
-          className="flex h-11 min-w-0 flex-1 touch-none items-center gap-[3px] overflow-hidden rounded-[6px]"
+          className="flex h-11 min-w-0 flex-1 touch-none items-center gap-[3px] overflow-hidden rounded"
           style={{ cursor: seekable ? 'pointer' : 'default' }}
           title={seekable ? '点击或拖动跳到对应位置' : undefined}
         >
@@ -404,7 +404,7 @@ export function AudioWavePlayer({
           disabled={!ready}
           title="点击切换倍速"
           aria-label={`播放倍速 ${PLAYBACK_RATES[rateIdx].toFixed(2)}`}
-          className="hover-bg-soft h-9 min-w-14 shrink-0 cursor-pointer rounded-[10px] px-2 font-mono text-[13px] tabular-nums"
+          className="hover-bg-soft h-9 min-w-14 shrink-0 cursor-pointer rounded-lg px-2 font-mono text-[13px] tabular-nums"
           style={{ color: 'var(--text-secondary)', border: '1px solid var(--border-subtle)' }}
         >
           {PLAYBACK_RATES[rateIdx]}×
@@ -418,7 +418,7 @@ export function AudioWavePlayer({
       // flush：稿面 B1 的播放区是**通铺**的，波形与控件直接落在分区底上，
       // 不套卡。包一层白卡会把「播放区通铺白 / 原文区灰底」这层分区关系抹掉，
       // 两位判官都指到了这处。非 flush 时维持原样，其余调用方不受影响。
-      className={flush ? `w-full ${className}` : `w-[480px] max-w-[92%] rounded-[14px] p-4 ${className}`}
+      className={flush ? `w-full ${className}` : `w-[480px] max-w-[92%] rounded-xl p-4 ${className}`}
       style={flush ? undefined : {
         // 设计稿 `MAP 录音转录交付页 v2` 硬约束：全稿无紫色，强调色只用于
         // 播放进度 / 可点击文本 / 当前句底色。这里走 --accent-fg-info（双主题蓝），

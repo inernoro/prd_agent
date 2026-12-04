@@ -407,7 +407,7 @@ export function SiteCard({
           {videoJob ? <QuickVideoJobLink job={videoJob} from="web-pages" className="absolute right-2 top-2 z-20 max-w-[calc(100%-2.75rem)] truncate" />
             : form !== 'html' && <span data-site-card-type
             className={`absolute top-2 z-20 inline-flex items-center gap-[3px] backdrop-blur-md transition-[right] [@media(hover:none)]:right-11 group-hover:right-11 group-focus-within:right-11 ${selected || selectionMode ? 'right-11' : 'right-2'}`}
-            style={{ height: 20, padding: '0 4px', borderRadius: 'var(--radius-chip)', fontFamily: 'var(--font-code)', fontSize: 9,
+            style={{ height: 20, padding: '0 4px', borderRadius: 'var(--radius-tag)', fontFamily: 'var(--font-code)', fontSize: 9,
               background: 'var(--scrim-badge-bg)', color: 'var(--text-secondary)', border: '1px solid var(--scrim-badge-border)' }}
             title={[formConfig.hint, formBadge].filter(Boolean).join(' · ')}><FormIcon size={10} />{formConfig.label}</span>}
 
@@ -450,7 +450,7 @@ export function SiteCard({
             <span
               className="inline-flex h-5 w-5 items-center justify-center transition-opacity hover:!opacity-100 group-hover:opacity-100"
               style={{
-                borderRadius: 'var(--radius-chip)',
+                borderRadius: 'var(--radius-tag)',
                 background: selected ? 'var(--accent-primary)' : 'var(--scrim-badge-bg)',
                 border: `1px solid ${selected ? 'var(--accent-primary)' : 'var(--border-strong)'}`,
                 opacity: 1,

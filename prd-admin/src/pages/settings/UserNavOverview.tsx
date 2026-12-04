@@ -260,7 +260,7 @@ export function UserNavOverview({ titleNode, defaultNavOrder, defaultNavHidden, 
       <GlassCard className="flex-1 min-h-0 flex flex-col gap-2">
         <div className="flex flex-wrap items-center gap-2">
           <div className="text-[12px] font-semibold text-token-primary">每个人的导航</div>
-          <label className="surface-inset ml-auto flex items-center gap-1.5 rounded-[8px] px-2 py-1">
+          <label className="surface-inset ml-auto flex items-center gap-1.5 rounded-md px-2 py-1">
             <Search size={12} className="text-token-muted" />
             <input
               value={keyword}
@@ -405,7 +405,7 @@ function NavRow({
       : { borderLeft: '3px solid var(--nested-block-border)', opacity: 0.82 };
   return (
     <div
-      className="surface-inset flex flex-col gap-2 rounded-[12px] p-3"
+      className="surface-inset flex flex-col gap-2 rounded-lg p-3"
       style={rowStyle}
       data-user-nav-row={dataUserId ?? 'default'}
       data-user-nav-kind={kind}

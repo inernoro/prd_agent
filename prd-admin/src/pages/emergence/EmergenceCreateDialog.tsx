@@ -158,11 +158,11 @@ export function EmergenceCreateDialog({ onClose, onCreated, initialSeedTitle, in
     <div className="surface-backdrop fixed inset-0 z-50 flex items-center justify-center"
       onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
 
-      <div className="surface-popover w-[520px] max-w-[92vw] rounded-[16px] p-6">
+      <div className="surface-popover w-[520px] max-w-[92vw] rounded-xl p-6">
         {/* 标题 */}
         <div className="flex items-center justify-between mb-5">
           <div className="flex items-center gap-2.5">
-            <div className="surface-action-accent flex h-8 w-8 items-center justify-center rounded-[10px]">
+            <div className="surface-action-accent flex h-8 w-8 items-center justify-center rounded-lg">
               <TreePine size={15} />
             </div>
             <span className="text-[15px] font-semibold text-token-primary">
@@ -170,7 +170,7 @@ export function EmergenceCreateDialog({ onClose, onCreated, initialSeedTitle, in
             </span>
           </div>
           <button onClick={onClose}
-            className="hover-bg-soft flex h-7 w-7 cursor-pointer items-center justify-center rounded-[8px] text-token-muted transition-colors duration-200 hover:text-token-primary">
+            className="hover-bg-soft flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-token-muted transition-colors duration-200 hover:text-token-primary">
             <X size={15} />
           </button>
         </div>
@@ -184,7 +184,7 @@ export function EmergenceCreateDialog({ onClose, onCreated, initialSeedTitle, in
             value={title}
             onChange={e => setTitle(e.target.value)}
             placeholder="如：文档空间功能涌现"
-            className="prd-field h-9 w-full rounded-[10px] px-3 text-[13px] outline-none transition-colors duration-200"
+            className="prd-field h-9 w-full rounded-lg px-3 text-[13px] outline-none transition-colors duration-200"
           />
         </div>
 
@@ -195,14 +195,14 @@ export function EmergenceCreateDialog({ onClose, onCreated, initialSeedTitle, in
           </label>
 
           {/* 模式切换 Tab */}
-          <div className="surface-inset mb-3 flex gap-1 rounded-[10px] p-1">
+          <div className="surface-inset mb-3 flex gap-1 rounded-lg p-1">
             {modes.map(m => {
               const isActive = activeMode === m.key;
               return (
                 <button
                   key={m.key}
                   onClick={() => setActiveMode(m.key)}
-                  className={`flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-[8px] py-1.5 text-[11px] font-semibold transition-all duration-200 ${
+                  className={`flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-md py-1.5 text-[11px] font-semibold transition-all duration-200 ${
                     isActive ? 'surface-action-accent' : 'text-token-muted hover-bg-soft'
                   }`}
                 >
@@ -226,9 +226,9 @@ export function EmergenceCreateDialog({ onClose, onCreated, initialSeedTitle, in
 
               {uploadedFileName ? (
                 /* 已上传文件 */
-                <div className="surface-inset rounded-[10px] p-4">
+                <div className="surface-inset rounded-lg p-4">
                   <div className="flex items-center gap-3">
-                    <div className="surface-action-success flex h-10 w-10 items-center justify-center rounded-[10px]">
+                    <div className="surface-action-success flex h-10 w-10 items-center justify-center rounded-lg">
                       <FileText size={18} />
                     </div>
                     <div className="flex-1 min-w-0">
@@ -252,7 +252,7 @@ export function EmergenceCreateDialog({ onClose, onCreated, initialSeedTitle, in
                   type="button"
                   onClick={() => fileInputRef.current?.click()}
                   disabled={uploading}
-                  className="w-full py-8 rounded-[10px] flex flex-col items-center justify-center gap-2 cursor-pointer transition-all duration-200"
+                  className="w-full py-8 rounded-lg flex flex-col items-center justify-center gap-2 cursor-pointer transition-all duration-200"
                   style={{
                     background: 'var(--nested-block-bg)',
                     border: `1.5px dashed ${dragging ? 'var(--accent-primary)' : 'var(--border-subtle)'}`,
@@ -287,7 +287,7 @@ export function EmergenceCreateDialog({ onClose, onCreated, initialSeedTitle, in
                     setTitle(t.title);
                     setSeedSourceType('text');
                   }}
-                  className={`cursor-pointer rounded-[10px] p-3 text-left transition-all duration-200 ${
+                  className={`cursor-pointer rounded-lg p-3 text-left transition-all duration-200 ${
                     seedContent === t.content ? 'surface-action-accent' : 'surface-row'
                   }`}
                 >
@@ -305,7 +305,7 @@ export function EmergenceCreateDialog({ onClose, onCreated, initialSeedTitle, in
           {/* 手动输入模式 */}
           {activeMode === 'text' && (
             fetchingDoc ? (
-              <div className="surface-inset rounded-[10px]">
+              <div className="surface-inset rounded-lg">
                 <MapSectionLoader text="正在加载文档内容…" />
               </div>
             ) : (
@@ -314,14 +314,14 @@ export function EmergenceCreateDialog({ onClose, onCreated, initialSeedTitle, in
                 onChange={e => { setSeedContent(e.target.value); setSeedSourceType('text'); }}
                 placeholder={'输入一段文档、产品方案、功能标题、或一段对话…'}
                 rows={seedContent.length > 500 ? 8 : 5}
-                className="prd-field w-full resize-y rounded-[10px] px-3 py-2.5 text-[13px] leading-[1.6] outline-none transition-colors duration-200"
+                className="prd-field w-full resize-y rounded-lg px-3 py-2.5 text-[13px] leading-[1.6] outline-none transition-colors duration-200"
               />
             )
           )}
 
           {/* 种子预览（上传或选择后显示） */}
           {seedContent && activeMode !== 'text' && (
-            <div className="surface-inset mt-2 max-h-[80px] overflow-y-auto rounded-[8px] p-2.5">
+            <div className="surface-inset mt-2 max-h-[80px] overflow-y-auto rounded-md p-2.5">
               <p className="text-[11px] leading-[1.5] text-token-muted">
                 {seedContent.slice(0, 300)}{seedContent.length > 300 ? '…' : ''}
               </p>
@@ -330,7 +330,7 @@ export function EmergenceCreateDialog({ onClose, onCreated, initialSeedTitle, in
         </div>
 
         {/* 结合本系统能力开关 */}
-        <div className="surface-inset mb-4 flex items-center justify-between rounded-[10px] p-3">
+        <div className="surface-inset mb-4 flex items-center justify-between rounded-lg p-3">
           <div>
             <p className="text-[12px] font-semibold text-token-primary">
               结合本系统能力
@@ -344,7 +344,7 @@ export function EmergenceCreateDialog({ onClose, onCreated, initialSeedTitle, in
 
         {/* 错误提示 */}
         {error && (
-          <p className="surface-state-danger mb-3 rounded-[8px] px-3 py-2 text-[12px]">{error}</p>
+          <p className="surface-state-danger mb-3 rounded-md px-3 py-2 text-[12px]">{error}</p>
         )}
 
         {/* 操作按钮 */}

@@ -312,7 +312,7 @@ function MicroPreview({
   const { line, area } = sparkPath(seg, 160, 26);
   return (
     <div
-      className="surface-popover rounded-[11px] px-3 py-3 pointer-events-none"
+      className="surface-popover rounded-lg px-3 py-3 pointer-events-none"
       style={{
         position: 'fixed',
         left,
@@ -529,7 +529,7 @@ function BrushPopover({
         top: popPos.top,
         width: popPos.width,
         zIndex: 10030,
-        borderRadius: 13,
+        borderRadius: 'var(--radius-card)',
         minHeight: 0,
         overscrollBehavior: 'contain',
         animation: 'voc-brush-in .2s ease both',
@@ -654,7 +654,7 @@ function BrushHandle({ side, onStart }: { side: 'left' | 'right'; onStart: (clie
         transform: 'translate(-50%,-50%)',
         width: 16,
         height: 32,
-        borderRadius: 5,
+        borderRadius: 'var(--radius-tag)',
         background: TEAL,
         cursor: 'ew-resize',
         boxShadow: '0 2px 8px rgba(0,0,0,0.4), 0 0 0 1px rgba(0,0,0,0.2)',

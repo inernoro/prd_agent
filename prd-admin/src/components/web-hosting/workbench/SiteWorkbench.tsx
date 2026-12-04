@@ -129,7 +129,7 @@ export default function SiteWorkbench({
         maxWidth: 'calc(100vw - 16px)',
         height: 'min(800px, calc(100dvh - 16px))',
         maxHeight: 'calc(100dvh - 16px)',
-        borderRadius: 16,
+        borderRadius: 'var(--radius-card)',
       }}
       content={(
         <div data-testid="site-workbench" className="flex h-full min-h-0 flex-col" style={{ minHeight: 0 }}>

@@ -54,7 +54,7 @@ const dimensionConfig: Record<number, ReturnType<typeof dimension>> = {
 
 // 卡片是一张实心的纸，想法的种类只用左上角的小图标区分
 const paper: React.CSSProperties = {
-  background: 'var(--panel-solid)', borderRadius: 14, boxShadow: 'var(--shadow-card)', minWidth: 220, maxWidth: 300,
+  background: 'var(--panel-solid)', borderRadius: 'var(--radius-card)', boxShadow: 'var(--shadow-card)', minWidth: 220, maxWidth: 300,
 };
 
 const statusConfig: Record<string, { icon: typeof CheckCircle2; label: string; color: string; bg: string; next: string }> = {
@@ -157,7 +157,7 @@ function PlaceholderNode({ data }: EmergenceNodeType) {
 
       {/* 标题行：图标 + 阶段标签 / shimmer */}
       <div className="flex items-center gap-2 mb-2">
-        <div className="w-7 h-7 rounded-[8px] flex items-center justify-center flex-shrink-0"
+        <div className="w-7 h-7 rounded-md flex items-center justify-center flex-shrink-0"
           style={{ background: dim.accentBg }}>
           {showThinking
             ? <BrainCircuit size={13} className="emergence-pulse" style={{ color: dim.accent, opacity: 0.9 }} />
@@ -169,7 +169,7 @@ function PlaceholderNode({ data }: EmergenceNodeType) {
               {headerLabel}
             </div>
           ) : (
-            <div className="shimmer-line" style={{ height: 10, width: '70%', borderRadius: 4, animationDelay: delay }} />
+            <div className="shimmer-line" style={{ height: 10, width: '70%', borderRadius: 'var(--radius-tag)', animationDelay: delay }} />
           )}
         </div>
       </div>
@@ -187,7 +187,7 @@ function PlaceholderNode({ data }: EmergenceNodeType) {
               {cursorOnTitle && <TypingCursor accent={dim.accent} />}
             </div>
           ) : draft ? (
-            <div className="shimmer-line mb-1.5" style={{ height: 12, width: '65%', borderRadius: 4 }} />
+            <div className="shimmer-line mb-1.5" style={{ height: 12, width: '65%', borderRadius: 'var(--radius-tag)' }} />
           ) : null}
 
           {draft?.description ? (
@@ -200,7 +200,7 @@ function PlaceholderNode({ data }: EmergenceNodeType) {
               {cursorOnDesc && <TypingCursor accent={dim.accent} />}
             </p>
           ) : draft?.titleDone ? (
-            <div className="shimmer-line mb-1.5" style={{ height: 8, width: '90%', borderRadius: 4 }} />
+            <div className="shimmer-line mb-1.5" style={{ height: 8, width: '90%', borderRadius: 'var(--radius-tag)' }} />
           ) : null}
 
           {(draft?.valueScore !== undefined || draft?.difficultyScore !== undefined) && (
@@ -214,7 +214,7 @@ function PlaceholderNode({ data }: EmergenceNodeType) {
           {draft && draft.tags.length > 0 && (
             <div className="flex gap-1 flex-wrap mb-1.5" style={{ maxHeight: 40, overflow: 'hidden' }}>
               {draft.tags.slice(0, 3).map((tag) => (
-                <span key={tag} className="surface-row text-[11px] px-1.5 py-0.5 rounded-[6px] emergence-live-text">
+                <span key={tag} className="surface-row text-[11px] px-1.5 py-0.5 rounded emergence-live-text">
                   {tag}
                 </span>
               ))}
@@ -238,7 +238,7 @@ function PlaceholderNode({ data }: EmergenceNodeType) {
           {doneCount > 0 && (
             <div className="flex gap-1 flex-wrap pt-1.5 mt-0.5" style={{ maxHeight: 44, overflow: 'hidden' }}>
               {preview.doneTitles.map((t) => (
-                <span key={t} className="inline-flex items-center gap-1 text-[11px] px-1.5 py-0.5 rounded-[6px] emergence-live-text"
+                <span key={t} className="inline-flex items-center gap-1 text-[11px] px-1.5 py-0.5 rounded emergence-live-text"
                   style={{
                     background: tint('var(--accent-fg-success)', 10),
                     color: 'var(--accent-fg-success)',
@@ -274,12 +274,12 @@ function PlaceholderNode({ data }: EmergenceNodeType) {
       ) : (
         <>
           <div className="space-y-1.5 mb-2">
-            <div className="shimmer-line" style={{ height: 8, width: '95%', borderRadius: 4, animationDelay: delay }} />
-            <div className="shimmer-line" style={{ height: 8, width: '60%', borderRadius: 4, animationDelay: `calc(${delay} + 0.08s)` }} />
+            <div className="shimmer-line" style={{ height: 8, width: '95%', borderRadius: 'var(--radius-tag)', animationDelay: delay }} />
+            <div className="shimmer-line" style={{ height: 8, width: '60%', borderRadius: 'var(--radius-tag)', animationDelay: `calc(${delay} + 0.08s)` }} />
           </div>
           <div className="flex items-center gap-2 mb-2">
-            <div className="shimmer-line" style={{ height: 8, width: 60, borderRadius: 4, animationDelay: delay }} />
-            <div className="shimmer-line" style={{ height: 8, width: 60, borderRadius: 4, animationDelay: `calc(${delay} + 0.1s)` }} />
+            <div className="shimmer-line" style={{ height: 8, width: 60, borderRadius: 'var(--radius-tag)', animationDelay: delay }} />
+            <div className="shimmer-line" style={{ height: 8, width: 60, borderRadius: 'var(--radius-tag)', animationDelay: `calc(${delay} + 0.1s)` }} />
           </div>
         </>
       )}
@@ -322,7 +322,7 @@ function EmergenceNodeInner(props: EmergenceNodeType) {
 
       {/* 标题行 */}
       <div className="flex items-center gap-2 mb-2">
-        <div className="w-7 h-7 rounded-[8px] flex items-center justify-center flex-shrink-0"
+        <div className="w-7 h-7 rounded-md flex items-center justify-center flex-shrink-0"
           style={{ background: dim.accentBg }}>
           <dim.Icon size={13} style={{ color: dim.accent }} />
         </div>
@@ -334,7 +334,7 @@ function EmergenceNodeInner(props: EmergenceNodeType) {
         {/* 可点击状态徽章 */}
         <button
           onClick={(e) => { e.stopPropagation(); data.onStatusChange?.(sc.next); }}
-          className="flex items-center gap-1 px-1.5 py-0.5 rounded-[6px] cursor-pointer transition-all duration-200 flex-shrink-0 hover:brightness-125"
+          className="flex items-center gap-1 px-1.5 py-0.5 rounded cursor-pointer transition-all duration-200 flex-shrink-0 hover:brightness-125"
           style={{ background: sc.bg }}
           title={`点击切换状态 → ${statusConfig[sc.next]?.label}`}
         >
@@ -364,7 +364,7 @@ function EmergenceNodeInner(props: EmergenceNodeType) {
 
       {/* 缺失能力警告 */}
       {data.missingCapabilities?.length > 0 && (
-        <div className="mb-2 p-1.5 rounded-[6px]"
+        <div className="mb-2 p-1.5 rounded"
           style={{ background: tint('var(--accent-fg-amber)', 8) }}>
           <div className="flex items-start gap-1.5">
             <AlertTriangle size={10} className="mt-0.5 flex-shrink-0" style={{ color: 'var(--accent-fg-amber)' }} />
@@ -382,7 +382,7 @@ function EmergenceNodeInner(props: EmergenceNodeType) {
       {data.tags?.length > 0 && (
         <div className="flex gap-1 flex-wrap mb-2">
           {data.tags.slice(0, 3).map((tag) => (
-            <span key={tag} className="surface-row text-[11px] px-1.5 py-0.5 rounded-[6px]">
+            <span key={tag} className="surface-row text-[11px] px-1.5 py-0.5 rounded">
               {tag}
             </span>
           ))}
@@ -396,7 +396,7 @@ function EmergenceNodeInner(props: EmergenceNodeType) {
             <button
               onClick={(e) => { e.stopPropagation(); if (!data.isExploring) data.onInspire?.(); }}
               disabled={data.isExploring}
-              className="flex-1 h-7 rounded-[8px] text-[12px] font-semibold flex items-center justify-center gap-1.5 transition-all duration-150 hover:brightness-125 active:scale-[0.97] disabled:active:scale-100"
+              className="flex-1 h-7 rounded-md text-[12px] font-semibold flex items-center justify-center gap-1.5 transition-all duration-150 hover:brightness-125 active:scale-[0.97] disabled:active:scale-100"
               style={{
                 background: 'var(--nested-block-bg)',
                 color: 'var(--text-secondary)',
@@ -413,7 +413,7 @@ function EmergenceNodeInner(props: EmergenceNodeType) {
               data-tour-id="emergence-explore-btn"
               onClick={(e) => { e.stopPropagation(); if (!data.isExploring) data.onExplore?.(); }}
               disabled={data.isExploring}
-              className="flex-1 h-7 rounded-[8px] text-[12px] font-semibold flex items-center justify-center gap-1.5 transition-all duration-150 hover:brightness-125 active:scale-[0.97] disabled:active:scale-100"
+              className="flex-1 h-7 rounded-md text-[12px] font-semibold flex items-center justify-center gap-1.5 transition-all duration-150 hover:brightness-125 active:scale-[0.97] disabled:active:scale-100"
               style={{
                 background: 'var(--nested-block-bg)',
                 color: 'var(--text-primary)',

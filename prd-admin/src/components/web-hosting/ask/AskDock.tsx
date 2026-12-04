@@ -309,7 +309,7 @@ export default function AskDock({
   });
 
   const iconBtn: React.CSSProperties = {
-    width: 26, height: 26, borderRadius: 7, flexShrink: 0, cursor: 'pointer',
+    width: 26, height: 26, borderRadius: 'var(--radius-item)', flexShrink: 0, cursor: 'pointer',
     border: '1px solid var(--border-subtle)', background: 'transparent',
     color: 'var(--text-muted)', display: 'flex', alignItems: 'center', justifyContent: 'center',
   };
@@ -351,7 +351,7 @@ export default function AskDock({
               cursor: 'pointer', pointerEvents: 'auto', fontFamily: 'inherit', fontWeight: 400,
             }}
           >
-            {i === 0 && <MapMarkGlyph size={13} tone="var(--accent-primary)" nodes={false} />}
+            {i === 0 && <MapMarkGlyph size={13} tone="var(--accent-primary)" />}
             {q}
           </button>
         ))}
@@ -459,14 +459,14 @@ export default function AskDock({
             color: 'var(--button-primary-fg)', fontFamily: 'inherit',
           }}
         >
-          <MapMarkGlyph size={17} tone="var(--button-primary-fg)" nodes={false} />
+          <MapMarkGlyph size={17} tone="var(--button-primary-fg)" />
           <span style={{ fontSize: 13, fontWeight: 600 }}>向我提问</span>
           {/* 折起来也要留痕：不留的话用户以为对话没了，回头重问一遍白烧额度。
               角标画在胶囊**内部**——外层是 overflow:hidden，探出边界的那种角标会被整块裁掉。 */}
           {rounds > 0 && (
             <span
               style={{
-                minWidth: 18, height: 18, padding: '0 5px', borderRadius: 9, flexShrink: 0,
+                minWidth: 18, height: 18, padding: '0 5px', borderRadius: 'var(--radius-item)', flexShrink: 0,
                 background: 'var(--bg-elevated)', color: 'var(--text-primary)', fontSize: 10,
                 fontFamily: 'var(--font-code, ui-monospace, monospace)',
                 display: 'flex', alignItems: 'center', justifyContent: 'center',
@@ -502,7 +502,7 @@ export default function AskDock({
           {!isMobile && (
             <span
               style={{
-                flexShrink: 0, padding: '3px 7px', borderRadius: 6,
+                flexShrink: 0, padding: '3px 7px', borderRadius: 'var(--radius-tag)',
                 border: '1px solid var(--ask-dock-glass-border)',
                 fontFamily: 'var(--font-code, ui-monospace, monospace)', fontSize: 10.5,
                 color: 'var(--text-tertiary)',
@@ -643,7 +643,7 @@ export default function AskDock({
                   window.setTimeout(() => sideInputRef.current?.focus(), 0);
                 }}
                 style={{
-                  width: '100%', height: 30, borderRadius: 9, cursor: 'pointer',
+                  width: '100%', height: 30, borderRadius: 'var(--radius-item)', cursor: 'pointer',
                   border: '1px dashed var(--border-subtle)', background: 'transparent',
                   color: 'var(--text-tertiary)', fontSize: 11.5, fontFamily: 'inherit',
                   display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8,
@@ -656,7 +656,7 @@ export default function AskDock({
               <div
                 style={{
                   display: 'flex', alignItems: 'flex-end', gap: 8, padding: '4px 5px 4px 14px',
-                  borderRadius: 20, background: 'var(--bg-secondary)', border: '1px solid transparent',
+                  borderRadius: 'var(--radius-panel)', background: 'var(--bg-secondary)', border: '1px solid transparent',
                 }}
               >
                 <textarea
@@ -715,7 +715,7 @@ export default function AskDock({
           <div
             className="ask-dock-history"
             style={{
-              position: 'absolute', top: 46, left: 8, right: 8, zIndex: 3, borderRadius: 12,
+              position: 'absolute', top: 46, left: 8, right: 8, zIndex: 3, borderRadius: 'var(--radius-control)',
               background: 'var(--overlay-panel-solid)', border: '1px solid var(--border-default)',
               boxShadow: 'var(--shadow-glass-dropdown)', overflow: 'hidden',
               opacity: historyOpen ? 1 : 0,
@@ -799,7 +799,7 @@ export default function AskDock({
           >
             <ChevronLeft size={13} />
           </button>
-          <MapMarkGlyph size={18} tone="var(--accent-primary)" nodes={false} />
+          <MapMarkGlyph size={18} tone="var(--accent-primary)" />
           {/* 逐字换行而不是 writing-mode：竖条是 flex 列，vertical-rl 的块在主轴上算不出高度，
               真机量到这一格只有 4px，四个字整个被压没了（截图里竖条上是空的）。
               逐字堆叠在 44px 宽的竖条里是完全确定的，也省掉 writing-mode 的浏览器差异。 */}
@@ -816,7 +816,7 @@ export default function AskDock({
           {rounds > 0 && (
             <div
               style={{
-                minWidth: 18, height: 18, borderRadius: 9, padding: '0 5px',
+                minWidth: 18, height: 18, borderRadius: 'var(--radius-item)', padding: '0 5px',
                 background: 'var(--button-primary-bg)', color: 'var(--button-primary-fg)',
                 fontSize: 10, fontFamily: 'var(--font-code, ui-monospace, monospace)',
                 display: 'flex', alignItems: 'center', justifyContent: 'center',

@@ -272,7 +272,7 @@ export default function SitePreviewModal({
 
   const modal = (
     <div
-      className="fixed inset-0 z-[100] flex items-center justify-center bg-black/70 backdrop-blur-sm sm:p-4"
+      className="fixed inset-0 z-[100] flex items-center justify-center bg-[var(--modal-overlay)] backdrop-blur-sm sm:p-4"
       onClick={event => { if (event.target === event.currentTarget) onClose(); }}
     >
       <div
@@ -281,7 +281,7 @@ export default function SitePreviewModal({
         aria-modal="true"
         aria-labelledby="site-preview-dialog-title"
         tabIndex={-1}
-        className="review-workbench review-b-surface relative flex flex-col shadow-2xl sm:rounded-xl sm:border sm:border-token-subtle"
+        className="review-workbench review-b-surface relative flex flex-col shadow-2xl sm:rounded-3xl sm:border sm:border-token-subtle"
         data-theme={theme}
         data-review-layout={isMobile ? 'mobile' : 'desktop'}
         style={{ width: viewportMobile ? '100vw' : '90vw', height: viewportMobile ? '100dvh' : '90dvh', maxWidth: '1400px' }}

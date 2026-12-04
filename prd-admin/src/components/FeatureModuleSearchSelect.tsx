@@ -132,7 +132,7 @@ export function FeatureModuleSearchSelect({
   const dropdownPanel = open && pos && !disabled && createPortal(
     <div
       ref={panelRef}
-      className="rounded-[8px] flex flex-col overflow-hidden"
+      className="rounded-md flex flex-col overflow-hidden"
       style={{ position: 'fixed', top: pos.top, bottom: pos.bottom, left: pos.left, width: pos.width, maxHeight: pos.maxHeight, ...itemComboboxPanelStyle }}
     >
       {!isSearching && flatOptions.length > 0 && (
@@ -253,7 +253,7 @@ export function FeatureModuleSearchSelect({
     <div className="relative">
       <div
         ref={triggerRef}
-        className={`flex items-center gap-2 w-full rounded-[8px] px-2.5 text-[13px] ${triggerHeight} ${disabled ? 'opacity-50 pointer-events-none' : ''}`}
+        className={`flex items-center gap-2 w-full rounded-md px-2.5 text-[13px] ${triggerHeight} ${disabled ? 'opacity-50 pointer-events-none' : ''}`}
         style={itemComboboxTriggerStyle(open)}
       >
         <Search size={13} style={{ color: 'var(--text-muted)', flexShrink: 0 }} />

@@ -150,7 +150,7 @@ export function EmailAiDrawer({ open, onClose, initialMode = 'draft', initialCon
   if (!open) return null;
 
   const drawer = (
-    <div className="fixed inset-0 z-[100] flex justify-end" style={{ background: 'rgba(0,0,0,0.55)' }} onClick={onClose}>
+    <div className="fixed inset-0 z-[100] flex justify-end" style={{ background: 'var(--modal-overlay)' }} onClick={onClose}>
       <aside
         className="surface-tone-dark h-full border-l border-token-subtle bg-[#0f1014] shadow-2xl flex flex-col"
         style={{ width: 'min(94vw, 620px)', maxHeight: '100vh' }}
@@ -172,7 +172,7 @@ export function EmailAiDrawer({ open, onClose, initialMode = 'draft', initialCon
             <button
               type="button"
               onClick={() => setMode('draft')}
-              className={`h-8 px-3 rounded-[7px] text-xs inline-flex items-center gap-1.5 transition ${
+              className={`h-8 px-3 rounded-md text-xs inline-flex items-center gap-1.5 transition ${
                 mode === 'draft' ? 'bg-indigo-500/25 text-white' : 'text-token-secondary hover-text-primary'
               }`}
             >
@@ -181,7 +181,7 @@ export function EmailAiDrawer({ open, onClose, initialMode = 'draft', initialCon
             <button
               type="button"
               onClick={() => setMode('polish')}
-              className={`h-8 px-3 rounded-[7px] text-xs inline-flex items-center gap-1.5 transition ${
+              className={`h-8 px-3 rounded-md text-xs inline-flex items-center gap-1.5 transition ${
                 mode === 'polish' ? 'bg-indigo-500/25 text-white' : 'text-token-secondary hover-text-primary'
               }`}
             >
