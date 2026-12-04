@@ -20,7 +20,10 @@ const messages: Record<FailureCode, string> = {
   cancelled: '状态查询已取消。', unavailable: '状态查询执行器暂不可用，请稍后重试。',
   cleanup: '状态查询进程清理尚未确认，请稍后重试。', closed: '状态查询执行器已关闭。', callback: '状态查询输出处理失败，请稍后重试。',
 };
+/** 超时发生在排队还是执行阶段；只留耗时，不含命令、输入或环境。 */
+export interface ObservationTiming { phase: 'queued' | 'running'; timeoutMs: number; queuedMs: number; runningMs: number }
 export class ObservationExecutionError extends Error {
+  timing?: ObservationTiming;
   constructor(readonly code: FailureCode) { super(messages[code]); this.name = 'ObservationExecutionError'; }
 }
 export class OperationExecutionError extends ObservationExecutionError {
@@ -41,6 +44,10 @@ interface Job {
   startError?: unknown;
   startRejected?: boolean;
   cleanup: boolean;
+  deploymentCheck: boolean;
+  timeoutMs: number;
+  queuedAt: number;
+  startedAt?: number;
   bytes: number;
   dataTail: Promise<void>;
   ackBytes: number;
@@ -94,10 +101,14 @@ export class IsolatedShellExecutor implements IShellExecutor {
   private readonly defaultTimeoutMs: number;
   private readonly reservedCleanup: number;
   private readonly reservedCleanupBytes: number;
+  private readonly reservedDeploymentChecks: number;
+  private activeDeploymentChecks = 0;
 
   constructor(private readonly operation: IShellExecutor, config: {
     concurrency?: number; maxQueued?: number; maxBytes?: number; processFactory?: (owner: string) => ChildProcess;
     isolatedLane?: 'observation' | 'operation'; defaultTimeoutMs?: number; reservedCleanup?: number; reservedCleanupBytes?: number;
+    /** 只留给部署核对查询的执行槽；页面轮询、资源采样和回收盘点用不到。 */
+    reservedDeploymentChecks?: number;
   } = {}) {
     this.concurrency = config.concurrency ?? 2;
     this.maxQueued = config.maxQueued ?? 64;
@@ -108,6 +119,9 @@ export class IsolatedShellExecutor implements IShellExecutor {
     this.reservedCleanupBytes = config.reservedCleanupBytes ?? (this.reservedCleanup > 0 ? Math.min(256 * 1024, Math.floor(this.maxBytes / 4)) : 0);
     if (!Number.isSafeInteger(this.reservedCleanup) || this.reservedCleanup < 0 || this.reservedCleanup >= this.concurrency ||
       (this.reservedCleanup > 0 && this.isolatedLane !== 'operation')) throw new Error('Invalid cleanup reservation');
+    this.reservedDeploymentChecks = config.reservedDeploymentChecks ?? 0;
+    if (!Number.isSafeInteger(this.reservedDeploymentChecks) || this.reservedDeploymentChecks < 0 || this.reservedDeploymentChecks >= this.concurrency ||
+      (this.reservedDeploymentChecks > 0 && this.isolatedLane !== 'observation')) throw new Error('Invalid deployment check reservation');
     for (const n of [this.concurrency, this.maxQueued, this.maxBytes, this.defaultTimeoutMs]) {
       if (!Number.isSafeInteger(n) || n < 1) throw new Error('Invalid observation executor capacity');
     }
@@ -190,7 +204,8 @@ export class IsolatedShellExecutor implements IShellExecutor {
     const timeout = continuous ? Infinity : options.timeout && Number.isFinite(options.timeout) && options.timeout > 0 ? options.timeout : this.defaultTimeoutMs;
     return new Promise((resolve, reject) => {
       const id = ++this.nextId;
-      const job: Job = { id, command, options: wireOptions, onData: options.onData, beforeStart: options.beforeStart, onAssigned: options.onAssigned, cleanup, bytes, dataTail: Promise.resolve(), ackBytes: 0, active: false,
+      const job: Job = { id, command, options: wireOptions, onData: options.onData, beforeStart: options.beforeStart, onAssigned: options.onAssigned, cleanup, deploymentCheck: this.isolatedLane === 'observation' && options.executionPurpose === 'deployment-check',
+        timeoutMs: timeout, queuedAt: performance.now(), bytes, dataTail: Promise.resolve(), ackBytes: 0, active: false,
         deadline: performance.now() + timeout, timer: continuous ? undefined : setTimeout(() => this.cancel(id, 'deadline'), Math.min(timeout, 2_147_483_647)), signal: options.signal, resolve, reject };
       if (job.signal) { job.abort = () => this.cancel(id, 'cancelled'); job.signal.addEventListener('abort', job.abort, { once: true }); }
       this.jobs.set(id, job); this.queue.push(job); this.bytes += bytes; if (cleanup) this.cleanupBytes += bytes;
@@ -297,11 +312,15 @@ export class IsolatedShellExecutor implements IShellExecutor {
   private drain(): void {
     if (!this.ready || !this.factory || this.closed || this.unavailable) return;
     while (this.active < this.concurrency && this.queue.length) {
-      const index = this.queue.findIndex(job => job.cleanup ? this.activeCleanup < this.reservedCleanup : this.active - this.activeCleanup < this.concurrency - this.reservedCleanup);
+      // 部署核对先出队；其他查询最多用到「总槽位减保留槽」，再多也堵不住部署。
+      let index = this.reservedDeploymentChecks > 0 ? this.queue.findIndex(job => job.deploymentCheck) : -1;
+      if (index < 0) index = this.queue.findIndex(job => job.cleanup ? this.activeCleanup < this.reservedCleanup
+        : this.active - this.activeCleanup - this.activeDeploymentChecks < this.concurrency - this.reservedCleanup - this.reservedDeploymentChecks);
       if (index < 0) break;
       const job = this.queue.splice(index, 1)[0];
       if (job.deadline <= performance.now()) { this.finish(job, undefined, 'deadline'); continue; }
-      job.active = true; this.active++; if (job.cleanup) this.activeCleanup++; this.refPool();
+      job.active = true; job.startedAt = performance.now(); this.active++; if (job.cleanup) this.activeCleanup++;
+      if (job.deploymentCheck) this.activeDeploymentChecks++; this.refPool();
       this.send({ type: 'exec', id: job.id, command: job.command, options: job.options,
         requireAuthorization: this.isolatedLane === 'operation' || !!job.beforeStart });
     }
@@ -316,13 +335,19 @@ export class IsolatedShellExecutor implements IShellExecutor {
   private finish(job: Job, result?: ExecResult, failure?: FailureCode): void {
     if (!this.jobs.delete(job.id)) return;
     clearTimeout(job.timer); if (job.abort) job.signal?.removeEventListener('abort', job.abort);
-    if (job.active) { this.active--; if (job.cleanup) this.activeCleanup--; } else { const i = this.queue.indexOf(job); if (i >= 0) this.queue.splice(i, 1); }
+    if (job.active) { this.active--; if (job.cleanup) this.activeCleanup--; if (job.deploymentCheck) this.activeDeploymentChecks--; } else { const i = this.queue.indexOf(job); if (i >= 0) this.queue.splice(i, 1); }
     this.bytes -= job.bytes;
     if (job.cleanup) this.cleanupBytes -= job.bytes;
     const error = failure === 'cleanup' ? failure : job.failure ?? failure;
     if (error === 'cleanup') job.reject(this.executionError(error));
     else if (job.startRejected) job.reject(job.startError);
-    else if (error) job.reject(this.executionError(error)); else job.resolve(result!);
+    else if (error) {
+      const rejection = this.executionError(error);
+      if (error === 'deadline') rejection.timing = { phase: job.startedAt === undefined ? 'queued' : 'running', timeoutMs: job.timeoutMs,
+        queuedMs: Math.round((job.startedAt ?? performance.now()) - job.queuedAt),
+        runningMs: job.startedAt === undefined ? 0 : Math.round(performance.now() - job.startedAt) };
+      job.reject(rejection);
+    } else job.resolve(result!);
     this.drain();
   }
 

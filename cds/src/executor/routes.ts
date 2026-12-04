@@ -481,6 +481,7 @@ export function createExecutorRouter(deps: ExecutorRouterDeps): Router {
               actor: actor || 'executor',
               trigger: trigger || 'executor-deploy',
               preserveContainerNames: preserveReplacementNames(entry, target),
+              readinessFollows: true,
               onRuntimeCreated: target !== svc ? async runtime => {
                 assertCurrent(); svc.pendingRuntime = runtimeRef(runtime);
                 stateService.save([{ kind: 'branches', id: entry.id }]); await stateService.flush(); assertCurrent();
@@ -523,7 +524,9 @@ export function createExecutorRouter(deps: ExecutorRouterDeps): Router {
       // Update overall status
       assertCurrent();
       await commitServiceReplacements({ entry, profileIds: profilesData.map(profile => profile.id), state: stateService,
-        container: containerService, operationId: operationId || undefined, operationGeneration: remoteOwner?.operationGeneration, assertCurrent });
+        container: containerService, operationId: operationId || undefined, operationGeneration: remoteOwner?.operationGeneration, assertCurrent,
+        onCleanupUnconfirmed: error => sendEvent('step', { step: 'replacement-cleanup', status: 'warning',
+          title: '旧容器暂时没有回收：查不到 Docker 状态，已原样保留，不影响本次部署结论，下次部署时再回收', log: error.message }) });
       assertCurrent();
       const statuses = Object.values(entry.services).map(s => s.status);
       // 无服务(期望清单为空 / 已全部收敛拆除) → idle，与 master 端空清单清理一致（Bugbot Medium）：

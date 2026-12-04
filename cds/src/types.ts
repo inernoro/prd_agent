@@ -5501,8 +5501,11 @@ export interface ExecOptions {
   beforeStart?: () => void;
   /** Qualified private executor assignment; callback remains in the control process. Unknown identities stay null. */
   onAssigned?: (assignment: ExecAssignment) => void;
-  /** 仅用于已确认创建且按本次调用独立命名的临时容器回收，占用保留清理槽。 */
-  executionPurpose?: 'temporary-cleanup';
+  /**
+   * temporary-cleanup：仅用于已确认创建且按本次调用独立命名的临时容器回收，占用保留清理槽。
+   * deployment-check：部署、换版与回收过程中的只读核对，查不到会影响结论，优先出队并可用保留槽。
+   */
+  executionPurpose?: 'temporary-cleanup' | 'deployment-check';
   cwd?: string;
   /** timeout=0仅用于关闭全文捕获且提供AbortSignal和消费回调的持续流；其他调用使用有限预算。 */
   timeout?: number;
