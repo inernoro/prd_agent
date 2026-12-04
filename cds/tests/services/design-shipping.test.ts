@@ -80,13 +80,10 @@ describe('设计稿的应用上线状态', () => {
     ] });
   });
 
-  it('CDS 单应用仍用主站构建，桌面端不能使用同项目的 Web 发布', async () => {
+  it('CDS 单应用仍用主站构建', async () => {
     const { shipping, locateProduction } = setup(['cds/src/server.ts'], { commit: mapCommit, at: mapAt });
     expect(await shipping()).toMatchObject({ included: true, deployedAt: cdsAt, deployments: [{ app: 'cds', state: 'live' }] });
     expect(locateProduction).not.toHaveBeenCalled();
-    expect(await setup(['prd-desktop/src/client.rs'], { commit: mapCommit, at: mapAt }, true).shipping()).toMatchObject({
-      deployments: [{ app: 'prd-desktop', state: 'unknown' }],
-    });
   });
 
   it('新增的项目应用无正式部署证据时，已上线的 CDS 不能替它通过', async () => {

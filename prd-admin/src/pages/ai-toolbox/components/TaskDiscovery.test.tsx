@@ -4,10 +4,6 @@ import { createRoot } from 'react-dom/client';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
 import { BUILTIN_TOOLS, useToolboxStore } from '@/stores/toolboxStore';
-vi.mock('@/components/ui/DesktopDownloadDialog', () => ({
-  DesktopDownloadDialog: ({ open }: { open: boolean }) =>
-    open ? <div>桌面下载入口</div> : null,
-}));
 import { TaskDiscovery } from './TaskDiscovery';
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 const initial = useToolboxStore.getState();
@@ -79,17 +75,4 @@ it('CDS最近入口保持完整页面导航', async () => {
   const { select } = await open(item);
   expect(assign).toHaveBeenCalledWith(item.routePath);
   expect(select).not.toHaveBeenCalled();
-});
-it('桌面端工具保留下载入口而不进入通用对话', async () => {
-  const item = {
-    ...BUILTIN_TOOLS[0],
-    id: 'desktop-prd',
-    name: 'PRD 桌面',
-    agentKey: 'prd-agent',
-    routePath: undefined,
-  };
-  const { select, track } = await open(item);
-  expect(node.textContent).toContain('桌面下载入口');
-  expect(select).not.toHaveBeenCalled();
-  expect(track).not.toHaveBeenCalled();
 });

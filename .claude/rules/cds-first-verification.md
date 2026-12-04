@@ -14,7 +14,7 @@
 
 **这张表是快照，不是 SSOT——SSOT 是 `.github/workflows/`。** 它写于 2026-09-15，而流水线会增减：
 本条规则自己在 review 里被连着纠正了七轮，每一轮都是某一行少算了一条 workflow 或多算了一个步骤
-（Admin 不跑 lint、Desktop 不跑 lint 与 vitest、cds 有三条流水线而不是一条、脚本与 Dockerfile
+（Admin 不跑 lint、cds 有三条流水线而不是一条、脚本与 Dockerfile
 其实大多有 CI……）。所以引用这张表之前，**先扫一眼你改的路径出现在哪些 workflow 的触发条件里**：
 
 ```bash
@@ -35,7 +35,7 @@ grep -rn "prd-api" .github/workflows/ | grep -v "^.*#"
 **这张表也不打算穷举 workflow。** 仓库里有十几条，还会增减；把它们的触发条件和步骤在这里抄一份，
 就是让同一份判据存在两处、各自漂移（`predicate-and-wiring-discipline.md` 形状 3）。
 所以表只负责一件 `.github/workflows/` 一眼看不出来的事：**哪些检查压根没有远端判据**
-（Admin 与 Desktop 的 lint、Desktop 的 vitest、Integration / Manual 测试、`thirdparty/`、
+（Admin 的 lint、Integration / Manual 测试、`thirdparty/`、
 `docker-compose*.yml`、清单外的脚本）——那才是会让人误报「已验证」的地方。
 「我这条路径会触发哪几条流水线」一律现查，不要背表。
 
@@ -47,8 +47,6 @@ grep -rn "prd-api" .github/workflows/ | grep -v "^.*#"
 | `prd-admin` 的 **tsc + vite build** | **Branch Image workflow 的 `Build prd-admin image` 绿**——`prd-admin/Dockerfile` 里跑的 `pnpm run build` 就是 `tsc && vite build`，编不过镜像就建不出来（本地 `pnpm build` 跑一遍更快） | GitHub Actions `branch-image.yml` | push 之后，**每次 push 都跑**（它由 push 触发、`prd-admin/**` 在它的 path filter 里） |
 | `prd-admin` 的 **vitest** | CI 的 `Admin Dashboard Build` job 绿（本地 `pnpm test` 跑一遍更快） | 本地 或 Actions | 本地即时；那个 job 在 `ci.yml` 里，**普通 feature 分支 push 不会跑**——要么开 PR 到 main/develop，要么手动 dispatch。镜像构建不覆盖它：`pnpm run build` 里没有测试 |
 | `prd-admin` 的 **lint** | 只有本地 `pnpm lint`——`Admin Dashboard Build` 没有 lint 步骤（它只跑 Type check / Run tests / Build，而 `build` 就是 `tsc && vite build`） | **只能本地** | 本地即时 |
-| `prd-desktop/src-tauri/**/*.rs` | CI 的 `Desktop Client Check` job 绿：`cargo check`（dev + release）、`cargo fmt --check`、`cargo clippy -- -D warnings` | 本地 或 Actions | 同在 `ci.yml` 里：**feature 分支 push 不会跑**，要开 PR 到 main/develop 或手动 dispatch |
-| `prd-desktop` 前端 `.ts/.tsx` | tsc 与 vite build 由同一个 job 复核；**lint 与 vitest 只能本地**——那个 job 没有这两步，而 `prd-desktop/src` 下确实有五个测试文件 | tsc/build：本地或 Actions；lint/test：**只能本地** | tsc/build 同上一行（开 PR 或 dispatch 才跑）；lint 与 vitest 本地即时 |
 | `cds/**` | **不止一条流水线**，用下面那条命令列全再逐条看（至少有 `CDS Build & Test`、专用的 `CDS CI`、所有分支都跑的 `CDS Prebuilt`，改到端口巡检相关文件还会多一条）。全量 vitest 只在前者（PR / main，含回环 SSH）与 `CDS Prebuilt`（每次 push，分三片并行）里跑；`CDS CI` 只有演练与浏览器冒烟，它绿不等于用例绿。任一条绿都不代表其余绿 | 本地 或 Actions | 各条触发范围不同，以命令列出的为准 |
 | `llmgw/**` | 编译有远端判据，两条：① 三家的镜像都在 `branch-image.yml` 里构建（`console-api` 跑 `dotnet publish`、`web` 跑 `pnpm build`），push 即触发；② `Server Build & Test` 也覆盖 `serving` **与 `console-api`**——前者直接在 `PrdAgent.sln` 里，后者虽不是 sln 的项目条目，但 `PrdAgent.Api.Tests` 对它有 `ProjectReference`，于是被传递编译、相关测试照跑（`ci.yml` 的 server 过滤器也含 `llmgw/console-api/**`）。**此外还有开 PR 才触发的检查**，用下面那条命令列全。其余校验见 `llmgw/AGENTS.md` | 本地 或 Actions | 见命令列出的各条 |
 | 发布链路脚本与部分技能脚本 | CI 的 `Production Release Script Test` job 绿。它跑的是一份**显式清单**（`exec_dep.sh`、`scripts/lib/*`、`scripts/tests/test_*.py`、`*.test.mjs`、cdscli、周报/日报技能的脚本……），清单见 `ci.yml` 的 `release-script-test` path filter | 本地 或 Actions | 它在 `ci.yml` 里，所以**普通 feature 分支 push 不会跑**——要么开 PR 到 main/develop，要么手动 dispatch |
@@ -136,7 +134,7 @@ on:
 - **第一节表里给出了远端判据的**（sln 编译、非集成非手工 xUnit、各家镜像构建……以表为准，
   别照这个括号背）：本地只是加速器，它让你更快发现错误，但「验证过了」这句话要引那条
   流水线的结论。注意「有判据」不等于「这次 push 就有结论」——第四列写的才是什么时候有。
-- **第一节标着「只能本地」的**（Admin 与 Desktop 的 lint、Desktop 的 vitest、Integration /
+- **第一节标着「只能本地」的**（Admin 的 lint、Integration /
   Manual 测试）：**本地跑绿就是它的验证结论**，没有第二个地方能给。
   交付里如实写清跑了哪条命令、结果如何即可，不必也不该去等一个不存在的远端绿灯。
 - **第一节标着「无既定门禁」的**（compose、`thirdparty/`、清单外的脚本）：连该跑什么都没有

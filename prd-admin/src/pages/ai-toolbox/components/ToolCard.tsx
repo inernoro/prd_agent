@@ -4,7 +4,6 @@ import { useNavigate } from 'react-router-dom';
 import { Copy, Edit, ExternalLink, GitFork, Globe2, MoreHorizontal, Star, Trash2 } from 'lucide-react';
 import type { ToolboxItem } from '@/services';
 import { useToolboxStore, NEW_BADGE_WINDOW_MS } from '@/stores/toolboxStore';
-import { DesktopDownloadDialog } from '@/components/ui/DesktopDownloadDialog';
 import ContextMenu, { type ContextMenuItem } from '@/components/ui/ContextMenu';
 import { AgentCardArtwork, getAgentCardTask, hasAgentCardArtwork } from '@/components/agent-shell/AgentCardArtwork';
 import { useIsMobile } from '@/hooks/useBreakpoint';
@@ -45,7 +44,6 @@ export function ToolCard({ item, source = 'mine', displayMode = 'compact', showW
   const isMobile = useIsMobile();
   const moreRef = useRef<HTMLButtonElement>(null);
   const [menuAt, setMenuAt] = useState<{ x: number; y: number } | null>(null);
-  const [downloadDialogOpen, setDownloadDialogOpen] = useState(false);
   const [forking, setForking] = useState(false);
   const [togglingPublish, setTogglingPublish] = useState(false);
 
@@ -59,7 +57,7 @@ export function ToolCard({ item, source = 'mine', displayMode = 'compact', showW
   // 不能拿 createdByName 兜底：内置的代码审查员写着「官方」，会被误判成自建草稿。
   const isOwn = source === 'mine' && !isBuiltin && (item.type === 'custom' || !!item.createdByUserId || !!item.createdBy);
   /** 内置但没有独立页面的普通版，可以复制一份自己改 */
-  const isForkableBuiltin = source === 'mine' && isBuiltin && !item.routePath && item.agentKey !== 'prd-agent';
+  const isForkableBuiltin = source === 'mine' && isBuiltin && !item.routePath;
   const isNewShared = isShared && !!item.createdAt && Date.now() - new Date(item.createdAt).getTime() < NEW_BADGE_WINDOW_MS;
   const authorId = item.createdByUserId || item.createdBy;
   // 后端查不到作者时写「用户 #末六位」，不写会误导人的「匿名用户」
@@ -97,10 +95,6 @@ export function ToolCard({ item, source = 'mine', displayMode = 'compact', showW
   };
 
   const handleClick = () => {
-    if (item.agentKey === 'prd-agent') {
-      setDownloadDialogOpen(true);
-      return;
-    }
     trackRecentlyUsed(item.id);
     if (isCustomized && item.routePath) {
       if (item.agentKey === 'cds-agent') {
@@ -217,10 +211,9 @@ export function ToolCard({ item, source = 'mine', displayMode = 'compact', showW
           </button>
         </div>
       </div>
-      {/* 菜单和下载框挂在 body 上，但点击仍会沿组件树冒泡回卡片，在这里拦住 */}
+      {/* 菜单挂在 body 上，但点击仍会沿组件树冒泡回卡片，在这里拦住 */}
       <div className="contents" onClick={(event) => event.stopPropagation()} onContextMenu={(event) => event.stopPropagation()}>
         {menuAt && <ContextMenu items={menuItems} x={menuAt.x} y={menuAt.y} anchorRef={moreRef} onClose={() => setMenuAt(null)} label={`${item.name}的操作`} />}
-        <DesktopDownloadDialog open={downloadDialogOpen} onOpenChange={setDownloadDialogOpen} />
       </div>
     </article>
   );

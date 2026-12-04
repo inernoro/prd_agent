@@ -46,9 +46,6 @@ Thumbs.db
 Cargo.lock
 *.rs.bk
 
-# Track Tauri app lockfile for reproducible CI/builds
-!prd-desktop/src-tauri/Cargo.lock
-
 # .NET
 *.dll
 *.exe
@@ -65,12 +62,6 @@ coverage/
 *.swp
 *.swo
 *~
-
-# Tauri icons (generated from prd-desktop/icon.png)
-prd-desktop/src-tauri/icons/
-
-# Tauri updater signing key (private key - never commit)
-prd-desktop/src-tauri/tauri-updater.key
 
 # Local Development / Setup
 mongodb/

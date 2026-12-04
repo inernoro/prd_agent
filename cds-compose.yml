@@ -3,7 +3,7 @@
 
 x-cds-project:
   name: prd_agent
-  description: "PRD Agent 全栈项目 (.NET 8 + React 18 + Tauri 2.0)"
+  description: "PRD Agent 全栈项目 (.NET 8 + React 18)"
   repo: https://github.com/inernoro/prd_agent.git
 
 # 全局共享结构默认（波4：repo cds-compose.yml = 纯结构种子）
