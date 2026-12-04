@@ -1997,9 +1997,8 @@ public sealed class DesignArtifactLifecycleServiceTests
         Assert.Equal(256, policy.InteractiveMaxCalls);
         Assert.Equal(16, policy.AgentMaxCalls);
         Assert.Equal(
-            from artifact in new[] { DesignArtifactTypes.WebPage, DesignArtifactTypes.HtmlPpt }
             from operation in new[] { DesignArtifactOperations.Generate, DesignArtifactOperations.Edit }
-            select DesignArtifactGatewayGrantService.CallerFor(new DesignArtifactRun { ArtifactType = artifact, Operation = operation }),
+            select DesignArtifactGatewayGrantService.CallerFor(new DesignArtifactRun { ArtifactType = DesignArtifactTypes.WebPage, Operation = operation }),
             policy.AppCallers);
     }
 

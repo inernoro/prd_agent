@@ -759,7 +759,7 @@ export function QuickCreationAgentPage() {
         <div className="mt-8 max-md:mt-6">{composer}</div>
         <Starters onSample={() => void addKnowledge(SAMPLE_KB_ENTRY)} onKnowledge={openKnowledge} onSay={t => void sendToBrief(t)} showSay={!attachments.length && !!template} />
         {fromHosting && <div className="mt-3 text-center">
-          <Button variant="ghost" size="sm" onClick={() => navigate('/web-pages?legacyCreate=1')}>参考网页或制作网页 PPT</Button>
+          <Button variant="ghost" size="sm" onClick={() => navigate('/web-pages?legacyCreate=1')}>照着一个网页来做</Button>
         </div>}
         <StyleInspiration templates={templates} selectedId={template?.id} onSelect={selectStyle} onBrowseAll={() => setStyleSheetOpen(true)} />
         {browserFilm && <div className="mt-12"><VideoShelf scope="team" compact /></div>}

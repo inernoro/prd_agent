@@ -1124,6 +1124,8 @@ public class GatewayKeyGateContractTests
         SeedPptManualGrantAsync(LlmGatewayDataContext data, PptCompletionFixture fixture)
     {
         var (scope, grant) = PptCompletionHttpRecords(fixture);
+        // 许可必须先写进库：准入替身只会补内存里的那份，库里缺它时计数器对不上就判密钥失效。
+        grant.TaskPermitId = Guid.NewGuid().ToString("N");
         // 真实上界由请求体与输出上限推出，固定写 1 美元会把合法请求也判成超额。
         var manual = scope.PptCompletion!.ManualSave;
         manual.PerCallUpperUsd = GatewayPptCompletionBudgetMath.PerCallUpper(scope, manual.MaxBodyUtf8Bytes, manual.MaxOutputTokens);
