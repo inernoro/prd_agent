@@ -55,7 +55,7 @@
   gap: 9px;
   max-width: 100%;
   padding: 5px 9px 5px 7px;
-  border-radius: 10px;
+  border-radius: var(--radius-control);
   background: var(--bg-card);
   cursor: pointer;
   transition: background 180ms;
@@ -113,7 +113,7 @@
   justify-content: center;
   width: 20px;
   height: 20px;
-  border-radius: 6px;
+  border-radius: var(--radius-tag);
   border: 1px solid var(--border-subtle);
   background: var(--nested-block-bg);
   color: var(--text-muted);
@@ -199,7 +199,7 @@
 
 .home-desk-deck {
   margin-top: 12px;
-  border-radius: 14px;
+  border-radius: var(--radius-card);
   background: var(--home-panel-bg);
 }
 
@@ -245,7 +245,7 @@
   flex-shrink: 0;
   height: 22px;
   min-width: 22px;
-  border-radius: 6px;
+  border-radius: var(--radius-tag);
   background: var(--bg-tertiary);
   color: var(--text-muted);
   font-family: inherit;
@@ -308,7 +308,7 @@
   min-width: 0;
   height: 30px;
   padding: 0 8px;
-  border-radius: 7px;
+  border-radius: var(--radius-item);
   cursor: pointer;
   background: transparent;
   color: var(--text-secondary);
@@ -412,7 +412,7 @@
   justify-content: center;
   height: 19px;
   min-width: 19px;
-  border-radius: 5px;
+  border-radius: var(--radius-tag);
   background: var(--bg-tertiary);
   color: var(--text-secondary);
   font-family: inherit;
@@ -446,7 +446,7 @@
   min-width: 0;
   height: 32px;
   padding: 0 6px;
-  border-radius: 7px;
+  border-radius: var(--radius-item);
   text-align: left;
   cursor: pointer;
   transition: background-color 0.16s;
@@ -469,7 +469,7 @@
   flex-shrink: 0;
   width: 21px;
   height: 21px;
-  border-radius: 6px;
+  border-radius: var(--radius-tag);
   background: var(--work-accent-soft);
   color: var(--work-accent-text);
 }
@@ -503,7 +503,7 @@
 .home-desk-work-state {
   flex-shrink: 0;
   padding: 1px 5px;
-  border-radius: 5px;
+  border-radius: var(--radius-tag);
   background: var(--nested-block-bg);
   color: var(--work-accent-text);
   font-size: 12px;
@@ -527,7 +527,7 @@
   width: 100%;
   height: 28px;
   margin-top: 4px;
-  border-radius: 7px;
+  border-radius: var(--radius-item);
   cursor: pointer;
   background: transparent;
   color: var(--text-muted);
@@ -555,7 +555,7 @@
   min-width: 0;
   height: 32px;
   padding: 0 6px;
-  border-radius: 7px;
+  border-radius: var(--radius-item);
   cursor: pointer;
   text-align: left;
   transition: background-color 0.16s;
@@ -623,7 +623,7 @@
   place-items: center;
   aspect-ratio: 2 / 1;
   overflow: hidden;
-  border-radius: 12px;
+  border-radius: var(--radius-control);
   background: var(--media-card-base);
   transition: filter 160ms ease;
 }
@@ -651,20 +651,20 @@
   min-width: 0;
   margin: 0 -8px;
   padding: 8px;
-  border-radius: 10px;
+  border-radius: var(--radius-control);
   cursor: pointer;
   text-align: left;
 }
 
 .home-desk-row:hover { background: var(--bg-card-hover); }
-.home-desk-row-icon { display: grid; place-items: center; flex-shrink: 0; width: 34px; height: 34px; border-radius: 10px; }
+.home-desk-row-icon { display: grid; place-items: center; flex-shrink: 0; width: 34px; height: 34px; border-radius: var(--radius-control); }
 .home-desk-row-name { color: var(--text-primary); font-size: 14px; font-weight: 500; line-height: 20px; }
 .home-desk-row-desc { color: var(--text-muted); font-size: 12px; line-height: 18px; }
 
 .home-desk-tile:focus-visible,
 .home-desk-row:focus-visible {
   outline: none;
-  border-radius: 12px;
+  border-radius: var(--radius-control);
   box-shadow: 0 0 0 3px var(--selection-bg);
 }
 

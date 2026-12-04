@@ -58,7 +58,7 @@ function WorkflowCard({ workflow, onEdit, onCanvas, onExecutions, onDelete }: {
     >
       <div className="flex flex-1 flex-col p-4 pb-2">
         <div className="flex items-center gap-2.5">
-          {workflow.avatarUrl && <img src={workflow.avatarUrl} alt="" className="h-8 w-8 shrink-0 rounded-[8px] object-cover" />}
+          {workflow.avatarUrl && <img src={workflow.avatarUrl} alt="" className="h-8 w-8 shrink-0 rounded-md object-cover" />}
           <h3 className="min-w-0 flex-1 truncate text-[14px] font-semibold text-token-primary">{workflow.name || '未命名工作流'}</h3>
           {!workflow.isEnabled && <span className="shrink-0 text-[11px] text-token-muted">已停用</span>}
         </div>
@@ -92,7 +92,7 @@ function WorkflowAiStarter({ onStart, busy }: { onStart: (prompt: string) => voi
   const [prompt, setPrompt] = useState('');
   function submit() { const t = prompt.trim(); if (t && !busy) onStart(t); }
   return (
-    <div className="toolbar-fill rounded-[16px] px-4 pb-3 pt-4">
+    <div className="toolbar-fill rounded-xl px-4 pb-3 pt-4">
       <div className="flex flex-col gap-2">
         <div className="flex items-center gap-2 flex-wrap">
           <span className="text-[14px] font-semibold text-token-primary">一句话生成工作流</span>

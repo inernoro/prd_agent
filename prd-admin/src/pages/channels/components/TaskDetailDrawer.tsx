@@ -70,7 +70,7 @@ export function TaskDetailDrawer({
       onClick={onClose}
     >
       {/* Backdrop */}
-      <div className="absolute inset-0 bg-black/50 backdrop-blur-sm" />
+      <div className="absolute inset-0 bg-[var(--modal-overlay)] backdrop-blur-sm" />
 
       {/* Drawer */}
       <div

@@ -159,7 +159,7 @@ export function AskRefusalCard({
   return (
     <div
       style={{
-        marginTop: 14, padding: 14, borderRadius: 12,
+        marginTop: 14, padding: 14, borderRadius: 'var(--radius-control)',
         background: tone.bg, border: `1px solid ${tone.border}`,
         display: 'flex', flexDirection: 'column', gap: 8,
       }}
@@ -176,7 +176,7 @@ export function AskRefusalCard({
           style={{
             alignSelf: 'flex-start', marginTop: 2,
             display: 'flex', alignItems: 'center', gap: 6,
-            padding: '7px 14px', borderRadius: 9, cursor: 'pointer',
+            padding: '7px 14px', borderRadius: 'var(--radius-item)', cursor: 'pointer',
             // 主动作（登录）用实心，重试是次动作用描边——两者不该长得一样重
             border: action === 'login' ? 'none' : `1px solid ${tone.border}`,
             background: action === 'login' ? 'var(--button-primary-bg)' : 'transparent',

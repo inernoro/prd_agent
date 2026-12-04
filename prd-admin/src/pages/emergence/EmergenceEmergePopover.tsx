@@ -53,7 +53,7 @@ export function EmergenceEmergePopover({ disabled, onEmerge }: Props) {
       {open &&
         createPortal(
           <div
-            className="surface-popover fixed z-[90] overflow-hidden rounded-[14px]"
+            className="surface-popover fixed z-[90] overflow-hidden rounded-xl"
             style={{
               top: anchor.y,
               right: `calc(100vw - ${anchor.x + 340}px)`,
@@ -71,7 +71,7 @@ export function EmergenceEmergePopover({ disabled, onEmerge }: Props) {
               disabled={disabled}
               className="surface-panel-footer hover-bg-soft flex w-full cursor-pointer items-start gap-3 px-4 py-3 text-left transition-colors duration-150 disabled:opacity-50"
             >
-              <div className="surface-action-accent flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-[10px]">
+              <div className="surface-action-accent flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-lg">
                 <Sparkle size={14} />
               </div>
               <div className="min-w-0">
@@ -89,7 +89,7 @@ export function EmergenceEmergePopover({ disabled, onEmerge }: Props) {
               disabled={disabled}
               className="surface-panel-footer hover-bg-soft flex w-full cursor-pointer items-start gap-3 px-4 py-3 text-left transition-colors duration-150 disabled:opacity-50"
             >
-              <div className="surface-state-warning flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-[10px]">
+              <div className="surface-state-warning flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-lg">
                 <Star size={14} />
               </div>
               <div className="min-w-0">

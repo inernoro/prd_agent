@@ -21,7 +21,9 @@ paths:
 | R-12 | 页头 | `PageHeader`：标题、分区或一句说明、动作放在一行，直接坐在页面上；全局导航已经写了页名，就不再重复图标和页名 | 外面包一条带边框和底色的横条；图标方块配大标题；居中的窄页头 |
 | R-13 | 页面里的分区、列表、表格 | 直接写在页面上；`GlassCard` 不加参数就是这样 | 每个分区各画一个带底色和投影的盒子 |
 | R-11 | 能点能拖的卡、弹窗 | `GlassCard interactive` / `floating`，弹窗用 `surface-popover` | 给不能点的内容也套上卡片 |
-| R-13 | 左侧导航栏、右侧信息栏 | 和正文同一个面，靠留白分开；行用 `side-nav-item` | 单独画底色再加一条竖线 |
+| R-13 | 页面里的左侧目录、右侧信息栏 | 和正文同一个面，靠留白分开；行用 `side-nav-item` | 单独画底色再加一条竖线 |
+| R-30 | 最左边的全局导航 | `app-rail`：比页面深一层，正文左边带圆角 | 和页面同色，或画一条竖线 |
+| R-29 | 圆角 | `rounded-*` 或 `var(--radius-*)`，六档里选 | 写 `rounded-[10px]`、`border-radius: 8px` |
 | R-14 | 查找框、下拉、次要按钮 | `toolbar-fill` 或 `surface-search-field`，只用浅底，聚焦时才出边 | 每个控件各描一圈边 |
 | R-14 | 卡片里的小块 | 嵌套 `GlassCard`、`surface-inset`，只有浅底 | 再描一圈边、再加投影 |
 | R-16 | 查找框、列表行、空状态、翻页 | `components/design/ListPage.tsx` 的 `SearchField`、`ListRow`、`EmptyState`、`Pager` | 每页自己写一份 |
@@ -68,6 +70,7 @@ paths:
 - `prd-admin/src/components/design/__tests__/SegmentPills.test.tsx`：点名检查页头分区都走分段控件。
 - `prd-admin/src/components/design/__tests__/GlassCard.nested.test.tsx`：不能点的分区没有底和边，能点的卡和弹窗才有。
 - `prd-admin/src/lib/__tests__/designFramework.test.ts`：框架材料和正式样式一致，本文引用的编号都在标准里。
+- `prd-admin/src/styles/__tests__/paperSkin.test.ts`：圆角只用六档，浅色不发黄、卡片比页面亮。
 - `prd-admin/src/components/ui/__tests__/ContextMenu.test.tsx`：菜单的先后和折叠由共用件决定。
 - `prd-admin/src/components/notifications/useNotificationToast.test.tsx`：不用动手的通知不弹。
 - `prd-admin/src/lib/mobileEntries.test.ts`：手机入口都有真实页面、手机能用，落地参数有人接。
@@ -84,3 +87,5 @@ paths:
 2026-12-04 用户看完知识库目录、右键菜单、右下角按钮和通知后要求分清重点和次重点，冷门工具收进「更多」，由此补上 R-19 到 R-23。
 
 同日用户说手机首页图标像安卓、手机要有自己的规范，由此补上 R-24 到 R-28。
+
+2026-12-05 用户说导航没有边界感、浅色太黄，要求整套皮肤以「纸张、圆润、简洁」为主题、对比度要高，由此补上 R-29 和 R-30。

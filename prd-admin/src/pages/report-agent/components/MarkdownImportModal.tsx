@@ -198,12 +198,12 @@ export function MarkdownImportModal({
       className="fixed inset-0 z-[100] flex items-center justify-center backdrop-blur-sm"
       style={{
         position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, padding: '16px',
-        background: isLight ? 'var(--modal-overlay)' : 'rgba(0, 0, 0, 0.7)',
+        background: isLight ? 'var(--modal-overlay)' : 'var(--modal-overlay)',
       }}
       onClick={() => { if (!importing) onClose(); }}
     >
       <div
-        className={`relative w-full max-w-2xl mx-4 rounded-xl border flex flex-col overflow-hidden ${isLight ? '' : 'shadow-2xl'}`}
+        className={`relative w-full max-w-2xl mx-4 rounded-3xl border flex flex-col overflow-hidden ${isLight ? '' : 'shadow-2xl'}`}
         style={{
           height: '80vh',
           maxHeight: '80vh',

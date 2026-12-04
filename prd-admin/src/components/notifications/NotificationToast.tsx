@@ -34,7 +34,7 @@ export function NotificationToast({ item, others, busy, onOpen, onShowAll, onDis
         </div>
       </div>
       <button type="button" onClick={onDismiss} aria-label="关闭提醒" title="关闭提醒，通知仍保留在列表里"
-        className="hover-bg-soft -mr-1 -mt-1 inline-flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-[8px] text-token-muted">
+        className="hover-bg-soft -mr-1 -mt-1 inline-flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-token-muted">
         <X size={15} />
       </button>
     </section>,

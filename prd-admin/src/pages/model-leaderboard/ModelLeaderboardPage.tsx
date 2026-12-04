@@ -463,7 +463,7 @@ export default function ModelLeaderboardPage() {
                   type="button"
                   onClick={() => void runSync()}
                   disabled={syncing}
-                  className="mt-1 self-start h-[32px] px-3.5 inline-flex items-center gap-2 rounded-[9px] text-[13px] font-medium transition-colors disabled:opacity-60"
+                  className="mt-1 self-start h-[32px] px-3.5 inline-flex items-center gap-2 rounded-md text-[13px] font-medium transition-colors disabled:opacity-60"
                   style={{ background: 'var(--accent-gold)', color: 'var(--accent-on-gold)' }}
                 >
                   {syncing ? <MapSpinner size={14} /> : <CloudDownload size={14} />}
@@ -796,7 +796,7 @@ function trimZero(v: number): string {
 function EmptyNote({ title, body, action }: { title: string; body: string; action?: React.ReactNode }) {
   return (
     <div
-      className="mt-6 mx-6 rounded-[12px] px-5 py-6 flex flex-col gap-2"
+      className="mt-6 mx-6 rounded-lg px-5 py-6 flex flex-col gap-2"
       style={{ background: 'var(--bg-card)', border: '1px solid var(--border-subtle)' }}
     >
       <span className="text-[14px] font-semibold" style={{ color: 'var(--text-primary)' }}>{title}</span>
@@ -842,7 +842,7 @@ function ModelCell({ entry, lead }: { entry: ModelLeaderboardEntry; lead: boolea
           width: lead ? 26 : 24,
           height: lead ? 26 : 24,
           fontSize: lead ? 9 : 8.5,
-          borderRadius: 7,
+          borderRadius: 'var(--radius-item)',
           background: lead ? 'color-mix(in srgb, var(--accent-gold) 16%, transparent)' : 'var(--nested-block-bg)',
           border: `1px solid ${lead ? 'color-mix(in srgb, var(--accent-gold) 40%, transparent)' : 'var(--border-subtle)'}`,
           color: lead ? 'var(--accent-gold)' : 'var(--text-muted)',
@@ -865,7 +865,7 @@ function ModelCell({ entry, lead }: { entry: ModelLeaderboardEntry; lead: boolea
           </span>
           {open && (
             <span
-              className="font-mono text-[8.5px] rounded-[4px] px-[5px] py-px shrink-0"
+              className="font-mono text-[8.5px] rounded px-[5px] py-px shrink-0"
               style={{
                 letterSpacing: '0.08em',
                 color: 'var(--semantic-success-text)',
@@ -944,7 +944,7 @@ function ScoreRow({
                 </span>
                 {entry.preliminary && (
                   <span
-                    className="font-mono text-[8.5px] rounded-[4px] px-[5px] py-px shrink-0"
+                    className="font-mono text-[8.5px] rounded px-[5px] py-px shrink-0"
                     style={{
                       letterSpacing: '0.06em',
                       color: 'var(--accent-gold)',

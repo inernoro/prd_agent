@@ -166,7 +166,7 @@ export function McpCallsPanel({
           aria-label="筛选调用客户端"
           value={keyId}
           onChange={(e) => { setKeyId(e.target.value); setSkip(0); }}
-          className="h-8 rounded-[9px] px-2.5 text-[12px]"
+          className="h-8 rounded-md px-2.5 text-[12px]"
           style={{
             background: 'var(--bg-card)',
             border: '1px solid var(--border-subtle)',
@@ -184,7 +184,7 @@ export function McpCallsPanel({
           aria-label="筛选调用结果"
           value={status}
           onChange={(e) => { setStatus(e.target.value); setSkip(0); }}
-          className="h-8 rounded-[9px] px-2.5 text-[12px]"
+          className="h-8 rounded-md px-2.5 text-[12px]"
           style={{
             background: 'var(--bg-card)',
             border: '1px solid var(--border-subtle)',
@@ -211,7 +211,7 @@ export function McpCallsPanel({
         </div>
       ) : loadError ? (
         <div
-          className="flex flex-1 flex-col items-center justify-center gap-3 rounded-[14px] p-8 text-center"
+          className="flex flex-1 flex-col items-center justify-center gap-3 rounded-xl p-8 text-center"
           style={{ background: 'var(--bg-card)', border: '1px solid var(--semantic-warning-border)' }}
         >
           <p className="text-[13px] font-medium" style={{ color: 'var(--text-primary)' }}>
@@ -225,7 +225,7 @@ export function McpCallsPanel({
           <button
             type="button"
             onClick={() => void load()}
-            className="rounded-[8px] px-3.5 py-1.5 text-[12.5px] font-medium"
+            className="rounded-md px-3.5 py-1.5 text-[12.5px] font-medium"
             style={{ background: 'var(--accent-primary)', color: 'var(--accent-on-solid)' }}
           >
             重试
@@ -233,7 +233,7 @@ export function McpCallsPanel({
         </div>
       ) : groups.length === 0 ? (
         <div
-          className="flex flex-1 flex-col items-center justify-center gap-2 rounded-[14px] p-8 text-center"
+          className="flex flex-1 flex-col items-center justify-center gap-2 rounded-xl p-8 text-center"
           style={{ background: 'var(--bg-card)', border: '1px solid var(--border-subtle)' }}
         >
           {/* 「一条都没有」和「这一档筛没了」是两件事。上一版共用同一段引导语，于是
@@ -404,7 +404,7 @@ function EventRow({
 
       {expanded && (
         <div
-          className="flex flex-col gap-2.5 rounded-b-[11px] px-3.5 py-3"
+          className="flex flex-col gap-2.5 rounded-b-lg px-3.5 py-3"
           style={{ background: 'var(--bg-sunken)', borderTop: '1px solid var(--border-faint)' }}
         >
           {bad && nextStep && <p className="mcp-event-next-step">{nextStep}</p>}
@@ -431,7 +431,7 @@ function EventRow({
                 return (
                   <div
                     key={step.id}
-                    className="flex flex-wrap items-baseline gap-2 rounded-[8px] px-2.5 py-1.5"
+                    className="flex flex-wrap items-baseline gap-2 rounded-md px-2.5 py-1.5"
                     style={{ background: 'var(--bg-nested)' }}
                   >
                     <span className="w-[46px] shrink-0 text-[10.5px] tabular-nums" style={{ color: 'var(--text-muted)' }}>

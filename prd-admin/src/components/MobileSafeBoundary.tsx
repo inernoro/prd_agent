@@ -129,7 +129,7 @@ export class MobileSafeBoundary extends React.Component<Props, State> {
               </div>
               <details className="max-w-[min(640px,86vw)] text-left text-[12px] text-token-muted">
                 <summary className="cursor-pointer text-center">技术信息</summary>
-                <pre className="mt-2 max-h-[280px] select-all overflow-auto whitespace-pre-wrap break-words rounded-[12px] bg-token-nested p-3 text-[11px] leading-[1.5]">{this.details()}</pre>
+                <pre className="mt-2 max-h-[280px] select-all overflow-auto whitespace-pre-wrap break-words rounded-lg bg-token-nested p-3 text-[11px] leading-[1.5]">{this.details()}</pre>
               </details>
             </div>
           )}

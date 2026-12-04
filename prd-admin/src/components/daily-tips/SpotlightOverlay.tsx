@@ -232,7 +232,7 @@ function EntryLandingFx({
           top: rect.y - 16,
           width: rect.w + 32,
           height: rect.h + 32,
-          borderRadius: 18,
+          borderRadius: 'var(--radius-panel)',
           zIndex: 10000,
           pointerEvents: 'none',
           opacity: 0,
@@ -251,7 +251,7 @@ function EntryLandingFx({
           top: rect.y,
           width: rect.w,
           height: rect.h,
-          borderRadius: 10,
+          borderRadius: 'var(--radius-control)',
           zIndex: 10000,
           pointerEvents: 'none',
           opacity: 0,
@@ -736,7 +736,7 @@ export function SpotlightOverlay() {
           bottom: 150,
           width: 'min(340px, calc(100vw - 40px))',
           padding: '12px 14px',
-          borderRadius: 14,
+          borderRadius: 'var(--radius-card)',
           background: 'linear-gradient(180deg, rgba(30,20,22,0.98), rgba(15,10,12,0.98))',
           border: '1px solid rgba(251,146,60,0.4)',
           boxShadow: '0 20px 50px -20px rgba(0,0,0,0.8)',
@@ -829,7 +829,7 @@ export function SpotlightOverlay() {
     top: ringBox.top,
     width: ringBox.width,
     height: ringBox.height,
-    borderRadius: 12,
+    borderRadius: 'var(--radius-control)',
     pointerEvents: 'none',
     boxShadow:
       '0 0 0 2px rgba(129, 140, 248, 0.9), 0 0 0 9999px rgba(0, 0, 0, 0.55), 0 0 30px 6px rgba(129, 140, 248, 0.55)',
@@ -886,7 +886,7 @@ export function SpotlightOverlay() {
             display: 'flex',
             flexDirection: 'column',
             padding: '12px 14px 14px',
-            borderRadius: 14,
+            borderRadius: 'var(--radius-card)',
             background: 'linear-gradient(180deg, rgba(26,26,34,0.98), rgba(15,16,20,0.98))',
             border: '1px solid rgba(129,140,248,0.35)',
             boxShadow: '0 20px 50px -20px rgba(0,0,0,0.8), 0 0 0 1px rgba(255,255,255,0.04)',
@@ -1046,7 +1046,7 @@ export function SpotlightOverlay() {
                 }}
                 className="bg-token-nested" style={{ fontSize: 12, fontWeight: 600, padding: '5px 10px', border: 'none', borderRadius: 999, color: 'rgba(255,255,255,0.8)', cursor: 'pointer' }}
               >
-                {steps && steps.length > 0 ? '完成 🎉' : '知道了'}
+                {steps && steps.length > 0 ? '完成' : '知道了'}
               </button>
             )}
           </div>

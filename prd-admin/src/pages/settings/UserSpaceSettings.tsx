@@ -73,7 +73,7 @@ function ToolRow({
   return (
     <div
       className={cn(
-        'surface-row group flex cursor-pointer items-center gap-3 rounded-[10px] border border-token-nested transition-colors',
+        'surface-row group flex cursor-pointer items-center gap-3 rounded-lg border border-token-nested transition-colors',
         compact ? 'px-3 py-2' : 'px-3 py-2.5',
       )}
       onClick={onClick}
@@ -87,7 +87,7 @@ function ToolRow({
       }}
     >
       <div
-        className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[8px]"
+        className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md"
         style={{
           background: `${accent}18`,
           border: `1px solid ${accent}30`,
@@ -139,7 +139,7 @@ function Metric({
   hint: string;
 }) {
   return (
-    <div className="surface-inset min-w-0 rounded-[12px] px-3 py-3">
+    <div className="surface-inset min-w-0 rounded-lg px-3 py-3">
       <div className="flex items-center gap-2 text-[11px] text-token-muted">
         {icon}
         <span className="truncate">{label}</span>
@@ -168,7 +168,7 @@ function SectionHeader({
   return (
     <div className="mb-3 flex shrink-0 items-center justify-between gap-3">
       <div className="flex min-w-0 items-center gap-2.5">
-        <div className="surface-action-accent flex h-8 w-8 shrink-0 items-center justify-center rounded-[9px]">
+        <div className="surface-action-accent flex h-8 w-8 shrink-0 items-center justify-center rounded-md">
           {icon}
         </div>
         <div className="min-w-0">
@@ -210,9 +210,9 @@ function InteractionCard({
       type="button"
       disabled={disabled}
       onClick={onClick}
-      className="surface-row group flex w-full cursor-pointer items-start gap-3 rounded-[12px] border border-token-nested px-3 py-3 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-50"
+      className="surface-row group flex w-full cursor-pointer items-start gap-3 rounded-lg border border-token-nested px-3 py-3 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-50"
     >
-      <div className="surface-action-accent flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px]">
+      <div className="surface-action-accent flex h-9 w-9 shrink-0 items-center justify-center rounded-lg">
         {icon}
       </div>
       <div className="min-w-0 flex-1">
@@ -328,7 +328,7 @@ export function UserSpaceSettings() {
           <div className="flex flex-col gap-5 xl:flex-row xl:items-stretch">
             <div className="flex min-w-0 flex-1 flex-col justify-between gap-5">
               <div className="flex flex-col gap-4 md:flex-row md:items-start">
-                <div className="surface-action-accent flex h-16 w-16 shrink-0 items-center justify-center rounded-[18px] text-[24px] font-bold text-token-primary">
+                <div className="surface-action-accent flex h-16 w-16 shrink-0 items-center justify-center rounded-2xl text-[24px] font-bold text-token-primary">
                   {profileInitial}
                 </div>
                 <div className="min-w-0 flex-1">
@@ -414,7 +414,7 @@ export function UserSpaceSettings() {
                 <button
                   type="button"
                   onClick={() => openSwitcher()}
-                  className="surface-row flex min-h-[96px] cursor-pointer flex-col justify-between rounded-[12px] border border-token-nested px-4 py-3 text-left transition-colors"
+                  className="surface-row flex min-h-[96px] cursor-pointer flex-col justify-between rounded-lg border border-token-nested px-4 py-3 text-left transition-colors"
                 >
                   <div className="flex items-center gap-2 text-[12px] font-semibold text-token-primary">
                     <Keyboard size={15} />
@@ -660,7 +660,7 @@ function QuickToolCard({
 }) {
   if (!item) {
     return (
-      <div className="surface-inset flex min-h-[96px] flex-col justify-between rounded-[12px] px-4 py-3">
+      <div className="surface-inset flex min-h-[96px] flex-col justify-between rounded-lg px-4 py-3">
         <div className="text-[12px] font-semibold text-token-primary">{emptyTitle}</div>
         <div className="text-[11px] leading-relaxed text-token-muted">{emptyHint}</div>
       </div>
@@ -672,7 +672,7 @@ function QuickToolCard({
     <button
       type="button"
       onClick={() => onClick(item)}
-      className="surface-row flex min-h-[96px] cursor-pointer flex-col justify-between rounded-[12px] border border-token-nested px-4 py-3 text-left transition-colors"
+      className="surface-row flex min-h-[96px] cursor-pointer flex-col justify-between rounded-lg border border-token-nested px-4 py-3 text-left transition-colors"
     >
       <div className="flex items-center justify-between gap-2">
         <div className="text-[12px] font-semibold text-token-muted">{title}</div>
@@ -680,7 +680,7 @@ function QuickToolCard({
       </div>
       <div className="flex items-center gap-2">
         <span
-          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[8px]"
+          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md"
           style={{ background: `${accent}18`, border: `1px solid ${accent}30`, color: accent }}
         >
           {getIcon(item.icon, 14)}

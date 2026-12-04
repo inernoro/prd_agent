@@ -97,7 +97,7 @@ const ASK_EXAMPLES = ['这场主要得出了哪些结论？', '大家在哪些�
 /** 命中句默认只列这么多，其余展开再看：常用词能命中几十句，全铺出来会把「说话人」推到几屏之外 */
 const MATCH_PREVIEW_COUNT = 5;
 
-const SECTION_CARD = 'rounded-[14px] p-4';
+const SECTION_CARD = 'rounded-xl p-4';
 const SECTION_CARD_STYLE: React.CSSProperties = {
   background: 'var(--bg-nested)',
   border: '1px solid var(--border-faint)',
@@ -806,7 +806,7 @@ export function TranscriptKaraoke({
         </div>
         {documentMode && !playerCollapsed && followEnabled && currentSegment && !isDesktop && (
           <div
-            className="w-full max-w-[760px] rounded-[12px] px-3 py-2.5"
+            className="w-full max-w-[760px] rounded-lg px-3 py-2.5"
             // 稿面这张卡是**中性灰底 + 圆角**，蓝色留给里面那枚说话人胶囊。
             // 我原先整张卡都用蓝，于是它和原文列表里的当前句高亮同色——
             // 两种不同语义共用一个颜色，谁也说不清蓝底到底在指什么。
@@ -894,7 +894,7 @@ export function TranscriptKaraoke({
               放大镜 + 输入框 + 命中计数三样加起来就是这个下限，于是搜索行在 390px 屏上
               整行右溢出——右边那颗「继续跟随」被视口切掉一半（判官记的正是这处）。
             */}
-            <label className={`flex min-w-0 flex-1 items-center gap-2 ${workbench ? 'h-9 rounded-[10px] px-3' : 'min-h-11 rounded-full px-4'}`} style={{ background: 'var(--bg-secondary)', border: '1px solid transparent' }}>
+            <label className={`flex min-w-0 flex-1 items-center gap-2 ${workbench ? 'h-9 rounded-lg px-3' : 'min-h-11 rounded-full px-4'}`} style={{ background: 'var(--bg-secondary)', border: '1px solid transparent' }}>
               <Search size={14} className="shrink-0 text-token-muted" />
               <input
                 value={keyword}
@@ -922,7 +922,7 @@ export function TranscriptKaraoke({
                   onClick={() => gotoHit(-1)}
                   aria-label="上一个命中"
                   title="上一个命中"
-                  className={`flex flex-shrink-0 cursor-pointer items-center justify-center ${workbench ? 'h-9 w-8 rounded-[8px]' : 'h-11 w-11 rounded-[12px]'}`}
+                  className={`flex flex-shrink-0 cursor-pointer items-center justify-center ${workbench ? 'h-9 w-8 rounded-md' : 'h-11 w-11 rounded-lg'}`}
                   style={{ border: '1px solid var(--border-default)', color: 'var(--text-secondary)' }}
                 >
                   <ChevronUp size={16} />
@@ -932,7 +932,7 @@ export function TranscriptKaraoke({
                   onClick={() => gotoHit(1)}
                   aria-label="下一个命中"
                   title="下一个命中"
-                  className={`flex flex-shrink-0 cursor-pointer items-center justify-center ${workbench ? 'h-9 w-8 rounded-[8px]' : 'h-11 w-11 rounded-[12px]'}`}
+                  className={`flex flex-shrink-0 cursor-pointer items-center justify-center ${workbench ? 'h-9 w-8 rounded-md' : 'h-11 w-11 rounded-lg'}`}
                   style={{ border: '1px solid var(--border-default)', color: 'var(--text-secondary)' }}
                 >
                   <ChevronDown size={16} />
@@ -948,7 +948,7 @@ export function TranscriptKaraoke({
               <button
                 type="button"
                 onClick={resumeFollow}
-                className="min-h-11 flex-shrink-0 rounded-[10px] px-3 text-[13px] font-semibold"
+                className="min-h-11 flex-shrink-0 rounded-lg px-3 text-[13px] font-semibold"
                 style={{ background: 'var(--selection-bg)', color: 'var(--selection-text)' }}
               >
                 {/* 稿面 D1 这颗带一个向下箭头：它说的是「跳回正在播的那一句」，不是一个开关 */}
@@ -973,7 +973,7 @@ export function TranscriptKaraoke({
                     type="button"
                     onClick={() => setSpeakerFilter(picked ? null : chip.speaker)}
                     aria-pressed={picked}
-                    className={`flex shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap ${workbench ? 'h-8 rounded-full px-3 text-[13px] font-medium hover-bg-soft' : 'min-h-10 rounded-[12px] px-3 text-[12px] font-semibold'}`}
+                    className={`flex shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap ${workbench ? 'h-8 rounded-full px-3 text-[13px] font-medium hover-bg-soft' : 'min-h-10 rounded-lg px-3 text-[12px] font-semibold'}`}
                     style={picked
                       ? { background: 'var(--selection-bg)', color: 'var(--selection-text)', border: '1px solid var(--accent-fg-info)' }
                       : { color: 'var(--text-secondary)', border: workbench ? '1px solid transparent' : '1px solid var(--border-default)' }}
@@ -1038,7 +1038,7 @@ export function TranscriptKaraoke({
                 // 稿面 B2 的编辑态是一张**蓝色描边卡**，抬头一行是「时间 · 说话人（可改） · 改说话人」，
                 // 底下一行是「保存 / 取消」加一句「仅修改原文，音频不变」——那句话是承诺：
                 // 用户在这里改字不会动到音频，不写出来他不敢改。
-                <div key={i} className="w-full rounded-[12px] p-3" style={{ background: 'var(--bg-elevated)', border: '1px solid var(--accent-fg-info)' }}>
+                <div key={i} className="w-full rounded-lg p-3" style={{ background: 'var(--bg-elevated)', border: '1px solid var(--accent-fg-info)' }}>
                   <div className="mb-2 flex items-center gap-2">
                     <span className="font-mono text-[11px] tabular-nums" style={{ color: 'var(--text-muted)' }}>
                       {s.start >= 0 ? formatClock(s.start) : ''}
@@ -1129,7 +1129,7 @@ export function TranscriptKaraoke({
                       // 稿面的保存是**蓝色实心**，取消是无框文字——主次要分得出来。
                       // 形状是圆角矩形（约 10px）而不是全圆胶囊，两颗同高同宽成对
                       // （P2 判分记的是「体量涨了一档、形状语言与稿面不同」）。
-                      className="flex min-h-10 min-w-[64px] items-center justify-center rounded-[8px] px-4 text-[12px] font-semibold disabled:opacity-50"
+                      className="flex min-h-10 min-w-[64px] items-center justify-center rounded-md px-4 text-[12px] font-semibold disabled:opacity-50"
                       style={{ background: 'var(--accent-fg-info)', color: 'var(--bg-card)' }}>
                       {/* 稿面这颗是纯文字胶囊，没有图标——加个对勾看着更「完整」，但那是稿面没有的东西 */}
                       保存
@@ -1140,7 +1140,7 @@ export function TranscriptKaraoke({
                       type="button"
                       disabled={savingEdit}
                       onClick={() => { setEditingIndex(null); setAssignSpeakerDraft(''); }}
-                      className="flex min-h-10 min-w-[64px] items-center justify-center gap-1 rounded-[8px] px-4 text-[12px] font-semibold"
+                      className="flex min-h-10 min-w-[64px] items-center justify-center gap-1 rounded-md px-4 text-[12px] font-semibold"
                       style={{ border: '1px solid var(--border-default)', color: 'var(--text-secondary)' }}
                     >
                       取消
@@ -1180,7 +1180,7 @@ export function TranscriptKaraoke({
                     window.getSelection()?.removeAllRanges();
                     startEdit();
                   }}
-                  className="group/row grid w-full items-baseline gap-x-3 rounded-[10px] px-3 py-2 transition-colors duration-200 hover:bg-[var(--bg-elevated)] motion-reduce:transition-none"
+                  className="group/row grid w-full items-baseline gap-x-3 rounded-lg px-3 py-2 transition-colors duration-200 hover:bg-[var(--bg-elevated)] motion-reduce:transition-none"
                   style={{
                     gridTemplateColumns: '58px 88px minmax(0, 1fr) 28px',
                     cursor: canSeek || onSaveNote ? 'pointer' : 'default',
@@ -1222,7 +1222,7 @@ export function TranscriptKaraoke({
                       onClick={(event) => { event.stopPropagation(); startEdit(); }}
                       title="修改这句原文"
                       aria-label="修改这句原文"
-                      className="flex h-7 w-7 cursor-pointer items-center justify-center self-start rounded-[8px] text-token-muted opacity-0 transition-opacity focus-visible:opacity-100 group-hover/row:opacity-100"
+                      className="flex h-7 w-7 cursor-pointer items-center justify-center self-start rounded-md text-token-muted opacity-0 transition-opacity focus-visible:opacity-100 group-hover/row:opacity-100"
                     >
                       <Pencil size={14} aria-hidden />
                     </button>
@@ -1248,7 +1248,7 @@ export function TranscriptKaraoke({
                   }
                   if (followEnabled && s.start >= 0) seekRef.current?.(s.start);
                 }}
-                className={`min-h-11 w-full overflow-hidden rounded-[10px] px-3 py-1.5 leading-relaxed transition-colors duration-200 motion-reduce:transition-none ${documentMode ? 'text-left' : 'text-center'} ${followEnabled ? 'cursor-pointer' : 'cursor-default'}`}
+                className={`min-h-11 w-full overflow-hidden rounded-lg px-3 py-1.5 leading-relaxed transition-colors duration-200 motion-reduce:transition-none ${documentMode ? 'text-left' : 'text-center'} ${followEnabled ? 'cursor-pointer' : 'cursor-default'}`}
                 style={{
                   // 稿面的当前句**只靠底色**区分，字号字重与其它行一样。
                   // 我另外加了放大 + 加粗 + 时间戳染蓝三层强调，判官记的是「强调强度超出稿面」——
@@ -1533,14 +1533,14 @@ export function TranscriptKaraoke({
                             onKeyDown={event => { if (event.key === 'Enter') void addLexiconTerm('mine'); }}
                             placeholder="例如：人名、产品名、团队黑话"
                             aria-label="补充词条"
-                            className="h-9 min-w-0 flex-1 rounded-[8px] px-2 text-[12px] text-token-primary outline-none"
+                            className="h-9 min-w-0 flex-1 rounded-md px-2 text-[12px] text-token-primary outline-none"
                             style={{ background: 'var(--bg-secondary)', border: '1px solid transparent' }}
                           />
                           <button
                             type="button"
                             disabled={!lexicon || savingLexicon || lexiconDraft.trim().length < 2}
                             onClick={() => void addLexiconTerm('mine')}
-                            className="min-h-9 rounded-[8px] px-3 text-[11px] font-semibold disabled:opacity-50"
+                            className="min-h-9 rounded-md px-3 text-[11px] font-semibold disabled:opacity-50"
                             style={{ background: 'var(--selection-bg)', color: 'var(--text-primary)' }}
                           >
                             {savingLexicon ? '保存中' : '加入我的词典'}
@@ -1551,7 +1551,7 @@ export function TranscriptKaraoke({
                               type="button"
                               disabled={!lexicon || savingLexicon || lexiconDraft.trim().length < 2}
                               onClick={() => void addLexiconTerm('system')}
-                              className="min-h-9 rounded-[8px] px-3 text-[11px] disabled:opacity-50"
+                              className="min-h-9 rounded-md px-3 text-[11px] disabled:opacity-50"
                               style={{ background: 'var(--bg-elevated)', color: 'var(--text-secondary)' }}
                               title="加进全局词典，所有人默认引用"
                             >
@@ -1575,7 +1575,7 @@ export function TranscriptKaraoke({
                 // 稿面的命中面板是**一整块**浅灰底：抬头与命中句同处一块里，
                 // 才读得出「这些句子属于这个词」。此前抬头裸在外面、每句各自一个灰块，
                 // 分组这一层就丢了（两位判官都指到这处）。
-                <div className={workbench ? 'mt-5' : 'mt-3 rounded-[11px] p-3'} style={workbench ? undefined : { background: 'var(--bg-elevated)' }}>
+                <div className={workbench ? 'mt-5' : 'mt-3 rounded-lg p-3'} style={workbench ? undefined : { background: 'var(--bg-elevated)' }}>
                   <div className="mb-1.5 flex items-baseline justify-between gap-2">
                     <p className="text-[12px] font-semibold text-token-primary">
                       {/* 「点击跳播」是稿面 B3 写在这里的可供性提示：这几句都点得动，点了从那一秒开始播 */}
@@ -1607,7 +1607,7 @@ export function TranscriptKaraoke({
                         // 它们是「这个词到底在哪几句里出现」的答案，压成小字就不像答案了
                         // 正文比时间戳/说话人那层元信息要明显大一档：同为 14px 时层级被压平，
                         // 稿面那句「你第一次导入的时候…」在这个宽度下是要折成两行的（P2 判分记的这处）
-                        className={`grid shrink-0 cursor-pointer items-start gap-2 text-left leading-relaxed text-token-secondary ${workbench ? '-mx-2 rounded-[8px] px-2 py-1.5 text-[14px] hover:bg-[var(--bg-elevated)]' : 'min-h-11 px-1 py-2 text-[16px]'}`}
+                        className={`grid shrink-0 cursor-pointer items-start gap-2 text-left leading-relaxed text-token-secondary ${workbench ? '-mx-2 rounded-md px-2 py-1.5 text-[14px] hover:bg-[var(--bg-elevated)]' : 'min-h-11 px-1 py-2 text-[16px]'}`}
                         // 稿面这块是紧凑列表，没有逐行分隔线——面板本身那块灰底已经是分组
                         style={{ gridTemplateColumns: '44px 1fr' }}>
                         <span className="pt-[1px] font-mono text-[10px] tabular-nums" style={{ color: 'var(--accent-fg-info)' }}>
@@ -1668,7 +1668,7 @@ export function TranscriptKaraoke({
               <div className={`mb-2 flex items-baseline justify-between gap-2 ${workbench ? '' : 'px-1'}`}>
                 <h3 className={sectionTitle} style={{ scrollMarginTop: 100 }}>会议纪要</h3>
                 {onRestyle && (
-                  <button type="button" onClick={onRestyle} className="flex min-h-9 items-center gap-1 rounded-[8px] px-2 text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                  <button type="button" onClick={onRestyle} className="flex min-h-9 items-center gap-1 rounded-md px-2 text-[11px]" style={{ color: 'var(--text-muted)' }}>
                     <RefreshCw size={11} /> 重新生成
                   </button>
                 )}
@@ -1703,7 +1703,7 @@ export function TranscriptKaraoke({
                   居中 + 把承诺挪到按钮下方当脚注之后，卡片以一行灰字结尾，
                   扫读起点也从左边挪到了中间（判分记的正是这两处）。
                 */
-                <div className="mt-3 rounded-[11px] px-3.5 py-4" style={{ background: 'var(--bg-elevated)' }}>
+                <div className="mt-3 rounded-lg px-3.5 py-4" style={{ background: 'var(--bg-elevated)' }}>
                   <p className="text-[14px] font-bold text-token-primary">还没有整理结果</p>
                   <p className="mt-1.5 text-[12px] leading-relaxed text-token-muted">
                     原文已经在下方，可以直接读。需要结论与要点时点下面一颗，整理完这里就会有内容。整理只读取原文，不会修改录音。
@@ -1773,7 +1773,7 @@ export function TranscriptKaraoke({
                       style={{ borderTop: index === 0 ? 'none' : '1px solid var(--border-faint)' }}
                     >
                       <span
-                        className="mt-[2px] flex h-4 w-4 flex-shrink-0 items-center justify-center rounded-[5px]"
+                        className="mt-[2px] flex h-4 w-4 flex-shrink-0 items-center justify-center rounded"
                         style={{
                           background: todo.done ? 'var(--accent-fg-success)' : 'transparent',
                           border: todo.done ? 'none' : '1px solid var(--border-default)',
@@ -1810,7 +1810,7 @@ export function TranscriptKaraoke({
                   ))}
                 </ul>
               ) : (
-                <div className="mt-3 rounded-[11px] px-3 py-4 text-center" style={{ background: 'var(--bg-elevated)' }}>
+                <div className="mt-3 rounded-lg px-3 py-4 text-center" style={{ background: 'var(--bg-elevated)' }}>
                   <p className="text-[12px] text-token-secondary">这次整理没有产出待办</p>
                   <p className="mt-1 text-[11px] leading-relaxed text-token-muted">
                     待办来自整理结果里的勾选项；换一个带行动项的整理方式重跑，这里就会列出来
@@ -1856,7 +1856,7 @@ export function TranscriptKaraoke({
                 </p>
               )}
               {speakers.length === 0 && timelineSegments.length > 0 && (
-                <div className="rounded-[12px] px-3.5 py-3" style={{ background: 'var(--bg-elevated)' }}>
+                <div className="rounded-lg px-3.5 py-3" style={{ background: 'var(--bg-elevated)' }}>
                   <p className="text-[13px] font-semibold text-token-primary">未能区分说话人</p>
                   <p className="mt-1 text-[12px] leading-relaxed text-token-muted">
                     上游没有区分出说话人（常见于单声道录音或多人抢话）。原文按时间分句展示，
@@ -1924,12 +1924,12 @@ export function TranscriptKaraoke({
                                 autoFocus
                                 value={speakerDraft}
                                 onChange={event => setSpeakerDraft(event.target.value)}
-                                className="h-9 min-w-0 flex-1 rounded-[8px] px-2 text-[13px] outline-none"
+                                className="h-9 min-w-0 flex-1 rounded-md px-2 text-[13px] outline-none"
                                 style={{ background: 'var(--bg-secondary)', border: '1px solid transparent' }}
                               />
                               <button
                                 type="button"
-                                className="min-h-9 shrink-0 rounded-[8px] px-2 text-[12px] font-semibold"
+                                className="min-h-9 shrink-0 rounded-md px-2 text-[12px] font-semibold"
                                 style={{ color: 'var(--accent-fg-info)' }}
                                 disabled={savingEdit}
                                 onClick={() => {
@@ -1943,7 +1943,7 @@ export function TranscriptKaraoke({
                               </button>
                               <button
                                 type="button"
-                                className="min-h-9 shrink-0 rounded-[8px] px-2 text-[12px] text-token-muted"
+                                className="min-h-9 shrink-0 rounded-md px-2 text-[12px] text-token-muted"
                                 onClick={() => setRenamingSpeaker(null)}
                               >
                                 取消
@@ -1965,7 +1965,7 @@ export function TranscriptKaraoke({
                                   onClick={() => { setRenamingSpeaker(speaker); setSpeakerDraft(speaker); }}
                                   aria-label={`修改说话人「${speaker}」的名称`}
                                   title="修改这个说话人的名称"
-                                  className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-[8px] text-token-muted hover-bg-soft"
+                                  className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-md text-token-muted hover-bg-soft"
                                 >
                                   <Pencil size={14} />
                                 </button>
@@ -2004,7 +2004,7 @@ export function TranscriptKaraoke({
               */}
               {lastUnanswered && (
                 <p
-                  className="mb-3 rounded-[11px] px-3 py-2.5 text-[12px] leading-relaxed"
+                  className="mb-3 rounded-lg px-3 py-2.5 text-[12px] leading-relaxed"
                   style={{ background: 'var(--semantic-warning-soft)', color: 'var(--semantic-warning-text)' }}
                 >
                   上一问「{lastUnanswered}」：原文无相关内容，已如实说明。
@@ -2033,7 +2033,7 @@ export function TranscriptKaraoke({
                           key={example}
                           type="button"
                           onClick={() => setQuestion(example)}
-                          className="cursor-pointer rounded-[10px] px-3 py-2 text-left text-[13px] text-token-secondary hover:bg-[var(--bg-elevated)]"
+                          className="cursor-pointer rounded-lg px-3 py-2 text-left text-[13px] text-token-secondary hover:bg-[var(--bg-elevated)]"
                           style={{ border: '1px solid var(--border-subtle)' }}
                         >
                           {example}

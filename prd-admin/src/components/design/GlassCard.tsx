@@ -117,7 +117,7 @@ export function GlassCard({
       )[padding];
   const overflowClass = { hidden: 'overflow-hidden', visible: 'overflow-visible', auto: 'overflow-auto' };
   // 满铺卡手机端缩小圆角，弱化「卡中卡」框感
-  const radiusClass = flush ? 'rounded-[10px]' : section ? '' : depth > 0 ? 'rounded-[12px]' : 'rounded-[16px]';
+  const radiusClass = flush ? 'rounded-lg' : section ? '' : depth > 0 ? 'rounded-lg' : 'rounded-xl';
   // 满铺卡手机端去掉底色/边框/投影，内容直接坐在页面底色上（手机原生无卡框观感）
   const finalStyle: React.CSSProperties = removeChrome
     ? { ...cardStyle, background: 'transparent', border: 'none', boxShadow: 'none' }

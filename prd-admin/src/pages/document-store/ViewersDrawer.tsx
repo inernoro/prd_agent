@@ -232,7 +232,7 @@ export function ViewersDrawer(props: ViewersDrawerProps) {
         {/* 头部 */}
         <div className="surface-panel-header flex items-center justify-between px-5 py-4">
           <div className="flex items-center gap-2.5 min-w-0">
-            <div className="surface-action-accent flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-[10px]">
+            <div className="surface-action-accent flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-lg">
               <Users size={15} />
             </div>
             <div className="min-w-0">
@@ -245,7 +245,7 @@ export function ViewersDrawer(props: ViewersDrawerProps) {
             </div>
           </div>
           <button onClick={onClose}
-            className="flex h-7 w-7 flex-shrink-0 cursor-pointer items-center justify-center rounded-[8px] text-token-muted transition-colors duration-200 hover-bg-soft">
+            className="flex h-7 w-7 flex-shrink-0 cursor-pointer items-center justify-center rounded-md text-token-muted transition-colors duration-200 hover-bg-soft">
             <X size={15} />
           </button>
         </div>
@@ -253,11 +253,11 @@ export function ViewersDrawer(props: ViewersDrawerProps) {
         <div className="flex-1 overflow-y-auto" style={{ overscrollBehavior: 'contain' }}>
           {/* 时间档 + 导出 */}
           <div className="mx-5 mt-4 flex items-center justify-between gap-2">
-            <div className="inline-flex rounded-[8px] p-0.5" style={{ background: 'var(--bg-input)' }}>
+            <div className="inline-flex rounded-md p-0.5" style={{ background: 'var(--bg-input)' }}>
               {RANGE_OPTIONS.map(opt => (
                 <button key={opt.days}
                   onClick={() => setDays(opt.days)}
-                  className="cursor-pointer rounded-[6px] px-2.5 py-1 text-[11px] font-medium transition-colors"
+                  className="cursor-pointer rounded px-2.5 py-1 text-[11px] font-medium transition-colors"
                   style={days === opt.days
                     ? { background: 'var(--button-primary-bg)', color: 'var(--button-primary-fg)' }
                     : { color: 'var(--text-muted)' }}>
@@ -269,7 +269,7 @@ export function ViewersDrawer(props: ViewersDrawerProps) {
               onClick={() => exportCsv(events, exportName)}
               disabled={events.length === 0}
               title="导出当前已加载的最近 50 条访问明细为 CSV"
-              className="inline-flex items-center gap-1 rounded-[8px] px-2.5 py-1.5 text-[11px] font-medium transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+              className="inline-flex items-center gap-1 rounded-md px-2.5 py-1.5 text-[11px] font-medium transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
               style={{ background: 'var(--bg-input)', color: 'var(--text-secondary)' }}>
               <Download size={12} /> 导出
             </button>
@@ -282,7 +282,7 @@ export function ViewersDrawer(props: ViewersDrawerProps) {
           ) : (
             <>
               {/* KPI：首行三大指标 + 次行三衍生指标 */}
-              <div className="surface-inset mx-5 mt-3 rounded-[12px] p-4" style={{ position: 'relative' }}>
+              <div className="surface-inset mx-5 mt-3 rounded-lg p-4" style={{ position: 'relative' }}>
                 {analyticsLoading && (
                   <div className="absolute right-3 top-3"><MapSpinner size={12} /></div>
                 )}
@@ -343,7 +343,7 @@ export function ViewersDrawer(props: ViewersDrawerProps) {
             {eventsLoading ? (
               <div className="py-6"><MapSectionLoader text="加载访客明细…" /></div>
             ) : events.length === 0 ? (
-              <div className="surface-inset rounded-[10px] border border-dashed border-token-subtle py-10 text-center">
+              <div className="surface-inset rounded-lg border border-dashed border-token-subtle py-10 text-center">
                 <Eye size={22} className="mx-auto mb-2 text-token-muted opacity-30" />
                 <p className="text-[11px] text-token-muted">还没有访客记录</p>
                 <p className="mt-1 text-[10px] text-token-muted-faint">
@@ -380,7 +380,7 @@ function ChartCard({ title, children }: { title: string; children: React.ReactNo
   return (
     <div className="mx-5 mt-3">
       <p className="mb-1.5 text-[11px] font-semibold text-token-muted">{title}</p>
-      <div className="surface-inset rounded-[12px] p-2.5">
+      <div className="surface-inset rounded-lg p-2.5">
         {children}
       </div>
     </div>
@@ -434,7 +434,7 @@ function TopEntries({ items, onOpen }: {
           <li
             key={it.entryId ?? idx}
             onClick={clickable ? () => onOpen!(it.storeId!, it.entryId!) : undefined}
-            className={`flex items-center gap-2 rounded-[6px] px-1.5 py-1 ${clickable ? 'cursor-pointer hover-bg-soft transition-colors' : ''}`}
+            className={`flex items-center gap-2 rounded px-1.5 py-1 ${clickable ? 'cursor-pointer hover-bg-soft transition-colors' : ''}`}
             title={clickable ? '打开该文档' : undefined}
           >
             <span className="w-4 flex-shrink-0 text-center text-[10px] font-bold tabular-nums text-token-muted">{idx + 1}</span>
@@ -472,7 +472,7 @@ function TopStores({ items, onOpen }: {
           <li
             key={it.storeId ?? idx}
             onClick={clickable ? () => onOpen!(it.storeId!) : undefined}
-            className={`flex items-center gap-2 rounded-[6px] px-1.5 py-1 ${clickable ? 'cursor-pointer hover-bg-soft transition-colors' : ''}`}
+            className={`flex items-center gap-2 rounded px-1.5 py-1 ${clickable ? 'cursor-pointer hover-bg-soft transition-colors' : ''}`}
             title={clickable ? '打开该知识库' : undefined}
           >
             <span className="w-4 flex-shrink-0 text-center text-[10px] font-bold tabular-nums text-token-muted">{idx + 1}</span>
@@ -530,7 +530,7 @@ function ViewEventRow({ ev, onOpen }: {
     <li
       onClick={clickable ? () => onOpen!(ev.storeId!, ev.entryId!) : undefined}
       title={clickable ? '打开该文档' : undefined}
-      className={`surface-row flex items-center gap-2.5 rounded-[8px] px-2.5 py-2 ${clickable ? 'cursor-pointer' : ''}`}>
+      className={`surface-row flex items-center gap-2.5 rounded-md px-2.5 py-2 ${clickable ? 'cursor-pointer' : ''}`}>
       {ev.viewerUserId ? (
         // 登录访客：渲染真实头像（resolveAvatarUrl 自动兜底 nohead.png）
         <UserAvatar

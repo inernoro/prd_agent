@@ -142,9 +142,9 @@ function KnowledgePickerDialog({ storeId, versionId, onClose, onSaved }: {
   const shown = kw.trim() ? docs.filter((d) => d.title.toLowerCase().includes(kw.trim().toLowerCase())) : docs;
 
   return createPortal(
-    <div className="fixed inset-0 z-[10000] flex items-center justify-center bg-black/50" onClick={onClose}>
+    <div className="fixed inset-0 z-[10000] flex items-center justify-center bg-[var(--modal-overlay)]" onClick={onClose}>
       <div
-        className="surface-tone-dark rounded-xl border border-token-subtle bg-[#16181d] flex flex-col"
+        className="surface-tone-dark rounded-3xl border border-token-subtle bg-[#16181d] flex flex-col"
         style={{ width: 520, maxWidth: '92vw', height: '70vh', maxHeight: '70vh' }}
         onClick={(e) => e.stopPropagation()}
       >

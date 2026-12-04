@@ -120,7 +120,7 @@ export default function LearningCenterPage() {
                   <span
                     className="inline-flex items-center justify-center font-bold"
                     style={{
-                      minWidth: 30, height: 30, padding: '0 8px', borderRadius: 8, fontSize: 13,
+                      minWidth: 30, height: 30, padding: '0 8px', borderRadius: 'var(--radius-item)', fontSize: 13,
                       background: 'var(--nested-block-bg)', color: 'var(--text-primary)',
                     }}
                   >
@@ -221,7 +221,7 @@ function TutorialCard({ item, onStart }: { item: TutorialProgressItem; onStart: 
   const diff = difficultyMeta(item.difficulty);
   return (
     <div
-      className="flex flex-col gap-2.5 rounded-[14px] bg-token-nested p-4"
+      className="flex flex-col gap-2.5 rounded-xl bg-token-nested p-4"
     >
       <div className="flex items-start gap-2">
         <span className="text-[13.5px] font-semibold flex-1 min-w-0" style={{ color: 'var(--text-primary)', lineHeight: 1.4 }}>

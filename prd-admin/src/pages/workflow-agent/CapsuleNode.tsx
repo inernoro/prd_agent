@@ -90,7 +90,7 @@ function CapsuleNodeInner({ data, selected }: CapsuleNodeType) {
 
       {/* ── 节点主体 (拖拽手柄) ── */}
       <div
-        className={`capsule-node-body ${statusClass} rounded-[14px] px-4 py-3 cursor-grab active:cursor-grabbing`}
+        className={`capsule-node-body ${statusClass} rounded-xl px-4 py-3 cursor-grab active:cursor-grabbing`}
         style={{
           background: sc.bg,
           border: `1.5px solid ${selected ? `hsla(${data.accentHue}, 70%, 60%, 0.6)` : sc.border}`,
@@ -112,7 +112,7 @@ function CapsuleNodeInner({ data, selected }: CapsuleNodeType) {
         {/* 头部：图标 + 名称 */}
         <div className="flex items-center gap-2.5">
           <div
-            className="w-8 h-8 rounded-[10px] flex items-center justify-center flex-shrink-0"
+            className="w-8 h-8 rounded-lg flex items-center justify-center flex-shrink-0"
             style={{
               background: `hsla(${data.accentHue}, 60%, 55%, 0.15)`,
               color: `hsla(${data.accentHue}, 60%, 65%, 0.95)`,

@@ -887,7 +887,7 @@ function ResetCard({
     <GlassCard>
       <div>
         <div className="flex items-center gap-4 mb-6">
-          <MapMark className="w-14 h-14 rounded-[16px]" />
+          <MapMark className="w-14 h-14 rounded-xl" />
           <div className="min-w-0">
             <div
               className="text-[20px] font-medium text-token-primary"

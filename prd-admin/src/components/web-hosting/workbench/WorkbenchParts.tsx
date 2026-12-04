@@ -432,7 +432,7 @@ export function WorkbenchComposer({
             </div>
           )}
           {disabled && onStop ? (
-            <button type="button" onClick={onStop} disabled={stopDisabled} aria-label="停止生成" title="停止生成" className="flex h-[34px] w-[34px] items-center justify-center rounded-[9px] bg-[var(--accent-primary)] text-[var(--accent-on-primary)] disabled:opacity-50">
+            <button type="button" onClick={onStop} disabled={stopDisabled} aria-label="停止生成" title="停止生成" className="flex h-[34px] w-[34px] items-center justify-center rounded-md bg-[var(--accent-primary)] text-[var(--accent-on-primary)] disabled:opacity-50">
               {stopDisabled ? <MapSpinner size={13} /> : <Square size={13} fill="currentColor" aria-hidden />}
             </button>
           ) : <button
@@ -441,7 +441,7 @@ export function WorkbenchComposer({
             disabled={!canSend}
             aria-label={sendLabel}
             title={sendTitle}
-            className="flex h-[34px] w-[34px] items-center justify-center rounded-[9px] transition-colors disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2"
+            className="flex h-[34px] w-[34px] items-center justify-center rounded-md transition-colors disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2"
             style={state === 'ready'
               ? { background: 'var(--accent-primary)', color: 'var(--accent-on-primary)' }
               : state === 'idle'
@@ -512,7 +512,7 @@ export function WorkbenchPreview({ title, note, actions, children, nextHint, too
           {actions}
         </div>
       </div>
-      <div data-web-generating={generating ? '' : undefined} className="relative min-h-0 flex-1 overflow-hidden rounded-[10px]" style={{ border: '1px solid var(--border-subtle)', background: 'var(--bg-card)' }}>
+      <div data-web-generating={generating ? '' : undefined} className="relative min-h-0 flex-1 overflow-hidden rounded-lg" style={{ border: '1px solid var(--border-subtle)', background: 'var(--bg-card)' }}>
         {children}
       </div>
       {nextHint && <p className="text-[12px] leading-relaxed text-token-secondary">{nextHint}</p>}
@@ -560,7 +560,7 @@ export function ComposerSheet({ title, onClose, children, footer }: {
     <div
       role="dialog"
       aria-label={title}
-      className="absolute inset-0 z-30 flex flex-col rounded-[14px]"
+      className="absolute inset-0 z-30 flex flex-col rounded-xl"
       // 必须不透明：bg-card 是半透明的，下面的对话会透上来（2026-09-24 验收撞见）。
       style={{ background: 'var(--bg-elevated)', border: '1px solid var(--border-default)' }}
       onKeyDown={(event) => { if (event.key === 'Escape') onClose(); }}

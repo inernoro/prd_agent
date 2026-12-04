@@ -1018,7 +1018,7 @@ export default function InfraServicesPage() {
                 <Button size="sm" onClick={() => setCreateOpen(true)} disabled={agentBusy || !activeConnection}><Plus size={14} />新建会话</Button>
               </>
             )}
-            <a href="/cds-agent" className="button-primary map-btn map-btn-size-sm inline-flex h-[28px] items-center gap-2 rounded-[9px] px-3 text-[12px] font-semibold">
+            <a href="/cds-agent" className="button-primary map-btn map-btn-size-sm inline-flex h-[28px] items-center gap-2 rounded-md px-3 text-[12px] font-semibold">
               <Terminal size={14} />打开 CDS Agent
             </a>
           </>

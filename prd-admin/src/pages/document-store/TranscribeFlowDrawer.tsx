@@ -448,7 +448,7 @@ export function TranscribeFlowDrawer({
       {running && !restylingSavedTranscript && (
         <div className="mx-auto flex w-full max-w-[340px] flex-col items-center text-center" aria-live="polite">
           <motion.div
-            className="mb-4 flex h-20 w-20 items-center justify-center rounded-[24px]"
+            className="mb-4 flex h-20 w-20 items-center justify-center rounded-3xl"
             style={{ background: 'var(--bg-elevated)', border: '1px solid var(--border-faint)' }}
             animate={{ borderColor: ['var(--border-faint)', 'rgba(96,165,250,0.55)', 'var(--border-faint)'] }}
             transition={{ duration: 2.4, repeat: Infinity }}>
@@ -474,7 +474,7 @@ export function TranscribeFlowDrawer({
       {/* 三步横向标志：移动端只表达里程碑，不用纵向清单占满首屏。 */}
       <div
         aria-label="处理进度"
-        className={running ? 'mx-auto w-full max-w-[340px] rounded-[16px] p-4' : 'w-full'}
+        className={running ? 'mx-auto w-full max-w-[340px] rounded-xl p-4' : 'w-full'}
         style={running ? { background: 'var(--bg-elevated)', border: '1px solid var(--border-faint)' } : undefined}>
         {restylingSavedTranscript ? (
           <div className="flex items-start gap-2.5" aria-live="polite">
@@ -540,7 +540,7 @@ export function TranscribeFlowDrawer({
           完成后不在这里展示——完成态的摘要在下方操作区之后以 markdown 渲染（限高内滚），
           保证「查看/换方式/归档」操作不被长摘要顶出屏幕（2026-07-13 用户反馈按钮太靠下）。 */}
       {includeSummary && summaryText && status !== 'done' && (
-        <div className="surface-inset mx-auto w-full max-w-[380px] rounded-[12px] p-3.5">
+        <div className="surface-inset mx-auto w-full max-w-[380px] rounded-lg p-3.5">
           <p className="mb-2 text-[11px] font-semibold text-token-muted">整理结果</p>
           <div className="text-[13px] leading-relaxed text-token-primary">
             <StreamingText
@@ -558,7 +558,7 @@ export function TranscribeFlowDrawer({
           只设 errorMessage；若只在 failed 态渲染，用户会看到按钮停转却无任何解释（Codex P2） */}
       {errorMessage && (
         <div
-          className="rounded-[10px] p-3 text-[12px]"
+          className="rounded-lg p-3 text-[12px]"
           style={{
             background: 'rgba(239,68,68,0.08)',
             border: '1px solid rgba(239,68,68,0.2)',
@@ -575,7 +575,7 @@ export function TranscribeFlowDrawer({
             onOpenEntry?.(outputEntryId);
             onClose();
           }}
-          className="flex w-full cursor-pointer items-center justify-between rounded-[12px] px-4 py-3 transition-colors"
+          className="flex w-full cursor-pointer items-center justify-between rounded-lg px-4 py-3 transition-colors"
           style={{
             background: 'rgba(34,197,94,0.08)',
             border: '1px solid rgba(34,197,94,0.2)',
@@ -589,7 +589,7 @@ export function TranscribeFlowDrawer({
 
       {status === 'done' && inPlace && (
         <div
-          className="rounded-[12px] px-4 py-3"
+          className="rounded-lg px-4 py-3"
           style={{
             background: 'rgba(34,197,94,0.08)',
             border: '1px solid rgba(34,197,94,0.2)',
@@ -607,7 +607,7 @@ export function TranscribeFlowDrawer({
         <button
           type="button"
           onClick={() => setShowOrganize(true)}
-          className="flex min-h-11 w-full cursor-pointer items-center justify-between rounded-[12px] px-4 py-3 text-left transition-colors"
+          className="flex min-h-11 w-full cursor-pointer items-center justify-between rounded-lg px-4 py-3 text-left transition-colors"
           style={{ background: 'var(--bg-elevated)', border: '1px solid var(--border-faint)' }}>
           <span>
             <span className="block text-[13px] font-semibold text-token-primary">一键整理</span>
@@ -619,7 +619,7 @@ export function TranscribeFlowDrawer({
 
       {/* 整理完全由用户主动展开和选择，不在原文完成后强制执行。 */}
       {status === 'done' && outputEntryId && styles.length > 0 && showOrganize && (
-        <div className="surface-inset rounded-[12px] p-3.5">
+        <div className="surface-inset rounded-lg p-3.5">
           <div className="mb-1 flex items-center justify-between gap-2">
             <p className="text-[12px] font-semibold text-token-primary">选择整理方式</p>
             <button type="button" onClick={() => setShowOrganize(false)} className="min-h-11 px-2 text-[11px] text-token-muted">收起</button>
@@ -650,7 +650,7 @@ export function TranscribeFlowDrawer({
               onChange={(e) => setCustomPrompt(e.target.value)}
               rows={3}
               placeholder="描述你想要的整理方式，例如：按时间线整理成流水记录，标注每件事的相关人。"
-              className="mb-2 w-full resize-none rounded-[10px] px-3 py-2 text-[12px] text-token-primary outline-none"
+              className="mb-2 w-full resize-none rounded-lg px-3 py-2 text-[12px] text-token-primary outline-none"
               style={{ background: 'var(--bg-input)', border: '1px solid var(--border-faint)' }}
             />
           )}
@@ -674,11 +674,11 @@ export function TranscribeFlowDrawer({
                 onChange={(e) => setStyleContext(e.target.value)}
                 rows={6}
                 placeholder={selectedStyle.contextInput.placeholder}
-                className="w-full resize-y rounded-[10px] px-3 py-2 text-[12px] leading-relaxed text-token-primary outline-none"
+                className="w-full resize-y rounded-lg px-3 py-2 text-[12px] leading-relaxed text-token-primary outline-none"
                 style={{ background: 'var(--bg-input)', border: '1px solid var(--border-faint)' }}
               />
               {meetingContextFields.length > 0 && (
-                <div className="mt-2 rounded-[9px] px-3 py-2" style={{ background: 'var(--bg-elevated)' }}>
+                <div className="mt-2 rounded-md px-3 py-2" style={{ background: 'var(--bg-elevated)' }}>
                   <p className="mb-1.5 text-[10px] font-semibold text-token-muted">已识别字段</p>
                   <div className="space-y-1">
                     {meetingContextFields.map(field => (
@@ -695,7 +695,7 @@ export function TranscribeFlowDrawer({
               value={styleContext}
               onChange={(e) => setStyleContext(e.target.value)}
               placeholder="补充背景（可选），例如：参会人：张三、李四；主题：季度复盘"
-              className="mb-2.5 w-full rounded-[10px] px-3 py-2 text-[12px] text-token-primary outline-none"
+              className="mb-2.5 w-full rounded-lg px-3 py-2 text-[12px] text-token-primary outline-none"
               style={{ background: 'var(--bg-input)', border: '1px solid var(--border-faint)' }}
             />
           )}
@@ -711,7 +711,7 @@ export function TranscribeFlowDrawer({
 
       {/* 归档到文件夹：默认跟随源音频位置，可现在归档到指定文件夹 */}
       {status === 'done' && outputEntryId && !inPlace && onMoveNote && (folders?.length ?? 0) > 0 && (
-        <div className="surface-inset rounded-[12px] p-3.5">
+        <div className="surface-inset rounded-lg p-3.5">
           <p className="mb-1 text-[12px] font-semibold text-token-primary">归档到文件夹</p>
           <p className="mb-2 text-[11px] text-token-muted">默认跟随源音频所在位置，选择后立即移动转录笔记。</p>
           <div className="flex items-center gap-2">
@@ -729,7 +729,7 @@ export function TranscribeFlowDrawer({
                   .catch(() => setArchivedTo(null))
                   .finally(() => setArchiving(false));
               }}
-              className="w-full cursor-pointer rounded-[10px] px-3 py-2 text-[12px] text-token-primary outline-none"
+              className="w-full cursor-pointer rounded-lg px-3 py-2 text-[12px] text-token-primary outline-none"
               style={{ background: 'var(--bg-input)', border: '1px solid var(--border-faint)' }}>
               <option value="">选择文件夹…</option>
               <option value="__root__">库根目录</option>
@@ -745,7 +745,7 @@ export function TranscribeFlowDrawer({
 
       {/* 原文是默认产物且可直接校对；用户主动整理后，第二个页签用所选类型命名。 */}
       {status === 'done' && outputEntryId && (
-        <div className="surface-inset rounded-[12px] p-3.5">
+        <div className="surface-inset rounded-lg p-3.5">
           <div className="mb-2 flex items-center justify-between">
             <div className="flex items-center gap-1">
               {([
@@ -757,7 +757,7 @@ export function TranscribeFlowDrawer({
                 <button
                   key={key}
                   onClick={() => setSummaryView(key)}
-                  className="cursor-pointer rounded-[7px] px-2 py-0.5 text-[11px] font-semibold transition-colors"
+                  className="cursor-pointer rounded-md px-2 py-0.5 text-[11px] font-semibold transition-colors"
                   style={summaryView === key
                     ? { background: 'rgba(59,130,246,0.16)', color: 'var(--accent-fg-blue)' }
                     : { color: 'var(--text-muted)' }}>
@@ -769,14 +769,14 @@ export function TranscribeFlowDrawer({
               <button
                 type="button"
                 onClick={() => { setRawDraft(rawTranscript || ''); setEditingRaw(true); }}
-                className="min-h-11 cursor-pointer rounded-[7px] px-2 text-[11px] font-semibold"
+                className="min-h-11 cursor-pointer rounded-md px-2 text-[11px] font-semibold"
                 style={{ color: 'var(--accent-primary, rgba(96,165,250,0.95))' }}>
                 编辑原文
               </button>
             ) : outputEntryId && onEditNote && !inPlace && (
               <button
                 onClick={() => { onEditNote(outputEntryId); onClose(); }}
-                className="cursor-pointer rounded-[7px] px-2 py-0.5 text-[11px] font-semibold transition-colors hover-bg-soft"
+                className="cursor-pointer rounded-md px-2 py-0.5 text-[11px] font-semibold transition-colors hover-bg-soft"
                 style={{ color: 'var(--accent-primary, rgba(96,165,250,0.95))' }}>
                 编辑笔记
               </button>
@@ -794,7 +794,7 @@ export function TranscribeFlowDrawer({
                   value={rawDraft}
                   onChange={(event) => setRawDraft(event.target.value)}
                   rows={8}
-                  className="w-full resize-y rounded-[10px] px-3 py-2 text-[13px] leading-relaxed text-token-primary outline-none"
+                  className="w-full resize-y rounded-lg px-3 py-2 text-[13px] leading-relaxed text-token-primary outline-none"
                   style={{ background: 'var(--bg-input)', border: '1px solid var(--border-faint)' }}
                 />
                 <div className="mt-2 flex justify-end gap-2">
@@ -808,7 +808,7 @@ export function TranscribeFlowDrawer({
               <button
                 type="button"
                 onClick={() => { setRawDraft(rawTranscript); setEditingRaw(true); }}
-                className="min-h-11 w-full cursor-text whitespace-pre-wrap rounded-[8px] px-2 py-2 text-left text-[13px] leading-relaxed text-token-primary hover-bg-soft"
+                className="min-h-11 w-full cursor-text whitespace-pre-wrap rounded-md px-2 py-2 text-left text-[13px] leading-relaxed text-token-primary hover-bg-soft"
                 title="点击修改原文">
                 {rawTranscript}
               </button>
@@ -826,7 +826,7 @@ export function TranscribeFlowDrawer({
   const header = (
     <div className="flex items-center justify-between">
       <div className="flex min-w-0 items-center gap-2.5">
-        <div className="surface-action-accent flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-[10px]">
+        <div className="surface-action-accent flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-lg">
           <AudioLines size={15} />
         </div>
         <div className="min-w-0">
@@ -837,7 +837,7 @@ export function TranscribeFlowDrawer({
       <button
         onClick={onClose}
         aria-label="关闭录音转录"
-        className="flex h-11 w-11 cursor-pointer items-center justify-center rounded-[10px] text-token-muted hover-bg-soft">
+        className="flex h-11 w-11 cursor-pointer items-center justify-center rounded-lg text-token-muted hover-bg-soft">
         <X size={15} />
       </button>
     </div>
@@ -893,7 +893,7 @@ export function TranscribeFlowDrawer({
     <motion.div
       className={`surface-backdrop fixed inset-0 z-[100] flex ${isMobile ? 'items-end' : 'justify-end'}`}
       initial={{ backgroundColor: 'rgba(0,0,0,0)' }}
-      animate={{ backgroundColor: 'rgba(0,0,0,0.4)' }}
+      animate={{ backgroundColor: 'var(--modal-overlay)' }}
       exit={{ backgroundColor: 'rgba(0,0,0,0)' }}
       transition={{ duration: 0.2 }}
       onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>

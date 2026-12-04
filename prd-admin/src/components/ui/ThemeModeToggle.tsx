@@ -34,7 +34,7 @@ export function ThemeModeToggle({ mode, onToggle, variant = 'stacked' }: ThemeMo
         onClick={onToggle}
         aria-label={actionLabel}
         title={actionLabel}
-        className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-[9px] px-3 transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)]"
+        className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-3 transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)]"
         style={{
           minHeight: 36,
           fontSize: 13,
@@ -55,7 +55,7 @@ export function ThemeModeToggle({ mode, onToggle, variant = 'stacked' }: ThemeMo
       onClick={onToggle}
       aria-label={actionLabel}
       title={actionLabel}
-      className="group/theme relative flex w-14 cursor-pointer flex-col items-center justify-center gap-0 rounded-[14px] py-1.5 transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)]"
+      className="group/theme relative flex w-14 cursor-pointer flex-col items-center justify-center gap-0 rounded-xl py-1.5 transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)]"
       style={{
         color: 'var(--text-secondary)',
         background: 'var(--launcher-control-bg)',

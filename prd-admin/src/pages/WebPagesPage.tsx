@@ -1091,7 +1091,7 @@ export default function WebPagesPage() {
    */
   const batchGroupPicker = (teamScope.scope === 'team' && canEditInWebHosting(myWebHostingRole) && teamGroups.length > 0) ? (
     <select
-      className="h-8 px-2 rounded-[9px] text-[12px] outline-none bg-token-input border border-token-default text-token-primary"
+      className="h-8 px-2 rounded-md text-[12px] outline-none bg-token-input border border-token-default text-token-primary"
       value=""
       onChange={async (e) => {
         const v = e.target.value;
@@ -1724,7 +1724,7 @@ export default function WebPagesPage() {
                 type="button"
                 onClick={() => setShowMobileFilters(true)}
                 data-tour-id="webpages-mobile-filter"
-                className="h-11 px-3 rounded-[12px] inline-flex items-center gap-1.5 shrink-0"
+                className="h-11 px-3 rounded-lg inline-flex items-center gap-1.5 shrink-0"
                 style={{
                   background: filterCount > 0 ? 'var(--selection-bg)' : 'var(--bg-card)',
                   border: `1px solid ${filterCount > 0 ? 'var(--selection-border)' : 'var(--border-subtle)'}`,
@@ -1741,7 +1741,7 @@ export default function WebPagesPage() {
                 aria-label="上传网页"
                 title="上传网页"
                 data-tour-id="webpages-mobile-upload"
-                className="h-11 w-11 rounded-[12px] inline-flex items-center justify-center shrink-0"
+                className="h-11 w-11 rounded-lg inline-flex items-center justify-center shrink-0"
                 style={{
                   background: 'var(--bg-card)',
                   border: '1px solid var(--border-subtle)',
@@ -1784,14 +1784,14 @@ export default function WebPagesPage() {
               <div className="px-5 pb-4 space-y-5">
                 <section className="space-y-2">
                   <div className="text-[12px] font-semibold text-token-muted">空间</div>
-                  <div className="rounded-[14px] p-2 bg-token-nested border border-token-subtle">
+                  <div className="rounded-xl p-2 bg-token-nested border border-token-subtle">
                     <SpaceBar current={currentSpace} onChange={enterSpace} />
                   </div>
                 </section>
 
                 {currentSpace.kind === 'team' && (
                   <section className="space-y-2">
-                    <div className="rounded-[14px] p-2 bg-token-nested border border-token-subtle">
+                    <div className="rounded-xl p-2 bg-token-nested border border-token-subtle">
                       <TeamSpaceHeader teamId={currentSpace.teamId} myWebHostingRole={myWebHostingRole} />
                     </div>
                   </section>
@@ -1809,7 +1809,7 @@ export default function WebPagesPage() {
                           setShowMobileFolderCreate((value) => !value);
                           setMobileFolderName('');
                         }}
-                        className="inline-flex h-7 items-center gap-1 rounded-[8px] px-2 text-[11px] font-semibold bg-token-nested text-token-primary border border-token-subtle"
+                        className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-[11px] font-semibold bg-token-nested text-token-primary border border-token-subtle"
                         data-tour-id="webpages-mobile-create-folder"
                         aria-label="创建文件夹"
                       >
@@ -1852,13 +1852,13 @@ export default function WebPagesPage() {
                             }}
                             placeholder="文件夹名称"
                             aria-label="文件夹名称"
-                            className="h-9 min-w-0 flex-1 rounded-[10px] px-3 text-[13px] outline-none bg-token-nested text-token-primary border border-token-default"
+                            className="h-9 min-w-0 flex-1 rounded-lg px-3 text-[13px] outline-none bg-token-nested text-token-primary border border-token-default"
                           />
                           <button
                             type="button"
                             disabled={!mobileFolderName.trim() || mobileFolderPending}
                             onClick={() => void submitMobileFolder()}
-                            className="h-9 shrink-0 rounded-[10px] px-3 text-[12px] font-semibold disabled:opacity-40"
+                            className="h-9 shrink-0 rounded-lg px-3 text-[12px] font-semibold disabled:opacity-40"
                             style={{ background: 'var(--accent-primary)', color: 'var(--accent-on-primary)' }}
                           >
                             {mobileFolderPending ? <MapSpinner size={12} /> : '创建'}
@@ -1982,7 +1982,7 @@ export default function WebPagesPage() {
                         setShowMobileFilters(false);
                         setShowAnalytics(true);
                       }}
-                      className="h-11 rounded-[12px] inline-flex items-center justify-center gap-1.5 text-[13px] font-semibold bg-token-nested text-token-primary border border-token-subtle"
+                      className="h-11 rounded-lg inline-flex items-center justify-center gap-1.5 text-[13px] font-semibold bg-token-nested text-token-primary border border-token-subtle"
                     >
                       <BarChart3 size={15} /> 分享统计
                     </button>
@@ -1993,11 +1993,11 @@ export default function WebPagesPage() {
                         setShareTargetId(null);
                         setShowSharesPanel(true);
                       }}
-                      className="h-11 rounded-[12px] inline-flex items-center justify-center gap-1.5 text-[13px] font-semibold bg-token-nested text-token-primary border border-token-subtle"
+                      className="h-11 rounded-lg inline-flex items-center justify-center gap-1.5 text-[13px] font-semibold bg-token-nested text-token-primary border border-token-subtle"
                     >
                       <Link2 size={15} /> 分享管理
                     </button>
-                    <button type="button" onClick={() => { setShowMobileFilters(false); setShowCollectionLibrary(true); }} className="h-11 rounded-[12px] inline-flex items-center justify-center gap-1.5 text-[13px] font-semibold bg-token-nested text-token-primary border border-token-subtle"><FolderOpen size={15} />我的合集</button>
+                    <button type="button" onClick={() => { setShowMobileFilters(false); setShowCollectionLibrary(true); }} className="h-11 rounded-lg inline-flex items-center justify-center gap-1.5 text-[13px] font-semibold bg-token-nested text-token-primary border border-token-subtle"><FolderOpen size={15} />我的合集</button>
                     {currentSpace.kind === 'team' && canEditInWebHosting(myWebHostingRole) && (
                       <button
                         type="button"
@@ -2005,7 +2005,7 @@ export default function WebPagesPage() {
                           setShowMobileFilters(false);
                           setShowCopyFromPersonal(true);
                         }}
-                        className="h-11 rounded-[12px] inline-flex items-center justify-center gap-1.5 text-[13px] font-semibold col-span-2 bg-token-nested text-token-primary border border-token-subtle"
+                        className="h-11 rounded-lg inline-flex items-center justify-center gap-1.5 text-[13px] font-semibold col-span-2 bg-token-nested text-token-primary border border-token-subtle"
                       >
                         <FolderInput size={15} /> 从个人空间添加
                       </button>
@@ -2569,7 +2569,7 @@ function TeamGroupsTree({
             if (e.key === 'Enter') void commitRename();
             if (e.key === 'Escape') setEditing(null);
           }}
-          className="w-full h-7 px-2 rounded-[6px] text-[12px] outline-none"
+          className="w-full h-7 px-2 rounded text-[12px] outline-none"
           style={{ background: 'var(--bg-input)', border: '1px solid rgba(212,175,55,0.5)', color: 'var(--text-primary)' }}
         />
       );
@@ -2649,7 +2649,7 @@ function TeamGroupsTree({
           value={name}
           onChange={(e) => setName(e.target.value)}
           placeholder={kind === 'topic' ? '新专题名称，回车创建' : '新分类名称，回车创建'}
-          className="w-full h-7 px-2 rounded-[6px] text-[12px] outline-none"
+          className="w-full h-7 px-2 rounded text-[12px] outline-none"
           style={{ background: 'var(--bg-input)', border: '1px solid rgba(212,175,55,0.5)', color: 'var(--text-primary)' }}
           onBlur={() => { if (!name.trim()) setCreating(null); else void submitCreate(); }}
           onKeyDown={(e) => { if (e.key === 'Enter') void submitCreate(); if (e.key === 'Escape') setCreating(null); }}
@@ -2762,8 +2762,8 @@ function CopyFromPersonalDialog({
   };
 
   return createPortal(
-    <div className="fixed inset-0 z-[10000] flex items-center justify-center p-4" style={{ background: 'rgba(0,0,0,0.55)' }} onClick={onClose}>
-      <div className="rounded-[14px] w-full flex flex-col" style={{ maxWidth: 560, height: '70vh', maxHeight: '70vh', background: 'var(--bg-elevated)', border: '1px solid var(--border-subtle)' }} onClick={(e) => e.stopPropagation()}>
+    <div className="fixed inset-0 z-[10000] flex items-center justify-center p-4" style={{ background: 'var(--modal-overlay)' }} onClick={onClose}>
+      <div className="rounded-3xl w-full flex flex-col" style={{ maxWidth: 560, height: '70vh', maxHeight: '70vh', background: 'var(--bg-elevated)', border: '1px solid var(--border-subtle)' }} onClick={(e) => e.stopPropagation()}>
         <div className="shrink-0 px-5 h-[52px] flex items-center justify-between border-b border-token-subtle">
           <span className="text-[15px] font-semibold text-token-primary">从个人空间添加网页</span>
           <button type="button" onClick={onClose} className="text-token-muted"><X size={18} /></button>
@@ -2775,7 +2775,7 @@ function CopyFromPersonalDialog({
               value={keyword}
               onChange={(e) => setKeyword(e.target.value)}
               placeholder="搜索个人空间的网页…"
-              className="w-full h-8 pl-8 pr-2 rounded-[8px] text-[13px] outline-none bg-token-input border border-token-subtle text-token-primary"
+              className="w-full h-8 pl-8 pr-2 rounded-md text-[13px] outline-none bg-token-input border border-token-subtle text-token-primary"
             />
           </div>
           {groups.length > 0 && (
@@ -2783,7 +2783,7 @@ function CopyFromPersonalDialog({
               value={targetGroupId}
               onChange={(e) => setTargetGroupId(e.target.value)}
               title="副本归入的专题/分类（可选）"
-              className="h-8 px-2 rounded-[8px] text-[12px] outline-none bg-token-input border border-token-subtle text-token-primary"
+              className="h-8 px-2 rounded-md text-[12px] outline-none bg-token-input border border-token-subtle text-token-primary"
             >
               <option value="">不归入分组</option>
               {groups.map((g) => (
@@ -2807,7 +2807,7 @@ function CopyFromPersonalDialog({
             filtered.map((site) => {
               const copied = copiedIds.has(site.id);
               return (
-                <div key={site.id} className="flex items-center gap-3 px-3 py-2 rounded-[10px] bg-token-input border border-token-subtle">
+                <div key={site.id} className="flex items-center gap-3 px-3 py-2 rounded-lg bg-token-input border border-token-subtle">
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-[13px] font-medium text-token-primary">{site.title}</p>
                     <p className="truncate text-[11px] text-token-muted">
@@ -2853,7 +2853,7 @@ function MoveSiteDialog({
       key={key}
       type="button"
       onClick={onClick}
-      className="w-full flex items-center gap-2 px-3 py-2 rounded-[8px] text-[13px] text-left"
+      className="w-full flex items-center gap-2 px-3 py-2 rounded-md text-[13px] text-left"
       style={on
         ? { background: 'rgba(212,175,55,0.16)', color: 'var(--text-primary)', border: '1px solid var(--accent-gold, #d4af37)' }
         : { background: 'var(--bg-input)', color: 'var(--text-primary)', border: '1px solid var(--border-subtle)' }}
@@ -2863,8 +2863,8 @@ function MoveSiteDialog({
   );
 
   return createPortal(
-    <div className="fixed inset-0 z-[10000] flex items-center justify-center p-4" style={{ background: 'rgba(0,0,0,0.55)' }} onClick={onClose}>
-      <div className="rounded-[14px] w-full flex flex-col" style={{ maxWidth: 420, maxHeight: '80vh', background: 'var(--bg-elevated)', border: '1px solid var(--border-subtle)' }} onClick={(e) => e.stopPropagation()}>
+    <div className="fixed inset-0 z-[10000] flex items-center justify-center p-4" style={{ background: 'var(--modal-overlay)' }} onClick={onClose}>
+      <div className="rounded-3xl w-full flex flex-col" style={{ maxWidth: 420, maxHeight: '80vh', background: 'var(--bg-elevated)', border: '1px solid var(--border-subtle)' }} onClick={(e) => e.stopPropagation()}>
         <div className="shrink-0 px-5 h-[52px] flex items-center justify-between border-b border-token-subtle">
           <span className="text-[15px] font-semibold truncate text-token-primary">移动「{site.title}」</span>
           <button type="button" onClick={onClose} className="text-token-muted"><X size={18} /></button>
@@ -2887,7 +2887,7 @@ function MoveSiteDialog({
             value={folder}
             onChange={(e) => setFolder(e.target.value)}
             placeholder="文件夹名（留空 = 不归档）"
-            className="w-full h-9 px-3 rounded-[8px] text-[13px] outline-none bg-token-input border border-token-subtle text-token-primary"
+            className="w-full h-9 px-3 rounded-md text-[13px] outline-none bg-token-input border border-token-subtle text-token-primary"
           />
         </div>
         <div className="shrink-0 flex justify-end gap-2 px-4 py-3 border-t border-token-subtle">
@@ -3577,7 +3577,7 @@ function ShareDialog({ siteId, siteIds, onClose, onCreated, site, existingShareC
     alignItems: 'center',
     gap: 6,
     padding: '10px 6px',
-    borderRadius: 10,
+    borderRadius: 'var(--radius-control)',
     cursor: 'pointer',
     textAlign: 'center',
     transition: 'border-color 120ms, background 120ms',
@@ -4054,7 +4054,7 @@ function ShareDialog({ siteId, siteIds, onClose, onCreated, site, existingShareC
                   style={{
                     background: 'var(--bg-elevated)',
                     border: '2px solid #ef4444',
-                    borderRadius: 12,
+                    borderRadius: 'var(--radius-control)',
                     boxShadow: '0 0 0 1px rgba(239, 68, 68, 0.35), 0 24px 70px rgba(0, 0, 0, 0.55)',
                     maxWidth: 480,
                     width: '100%',

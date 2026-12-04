@@ -47,7 +47,7 @@ export function OptimizationReview({ review, onSaved, onCancel }: {
       {preview ? (
         <>
           <p className="text-[14px] text-token-secondary">这是精简后的样子，还没有保存。点一点页面，没问题再用它。</p>
-          <iframe title="精简后的预览" src={preview.previewUrl} sandbox={DIRECT_PREVIEW_SANDBOX} className="w-full rounded-[12px] border-0 bg-white" style={{ height: 'min(46dvh, 420px)' }} />
+          <iframe title="精简后的预览" src={preview.previewUrl} sandbox={DIRECT_PREVIEW_SANDBOX} className="w-full rounded-lg border-0 bg-white" style={{ height: 'min(46dvh, 420px)' }} />
           <p className="text-[13px] text-token-muted">
             {preview.analysis.originalFiles.toLocaleString()} 个文件变成 {preview.fileCount.toLocaleString()} 个，少了 {fmtBytes(preview.analysis.savedUncompressedBytes)}。
             {preview.analysis.warnings.join('；')}

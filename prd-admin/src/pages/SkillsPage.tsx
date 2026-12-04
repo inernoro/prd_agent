@@ -750,7 +750,7 @@ export default function SkillsPage() {
                             setOptOpen(true);
                             void startOptimize();
                           }}
-                          className="absolute bottom-2 right-2 h-8 w-8 inline-flex items-center justify-center rounded-[10px] transition-colors"
+                          className="absolute bottom-2 right-2 h-8 w-8 inline-flex items-center justify-center rounded-lg transition-colors"
                           style={{
                             background: optBusy ? 'rgba(239,68,68,0.12)' : 'var(--nested-block-bg)',
                             border: optBusy ? '1px solid rgba(239,68,68,0.28)' : '1px solid var(--border-subtle)',
@@ -931,7 +931,7 @@ export default function SkillsPage() {
         content={
           <div className="min-h-0 flex flex-col gap-4">
             {optError && (
-              <div className="rounded-[14px] px-4 py-3 text-sm"
+              <div className="rounded-xl px-4 py-3 text-sm"
                 style={{ border: '1px solid transparent', background: 'var(--nested-block-bg)', color: 'var(--accent-fg-danger)' }}>
                 {optError}
               </div>
@@ -954,7 +954,7 @@ export default function SkillsPage() {
               <GlassCard className="p-4 min-h-0 flex flex-col">
                 <div className="text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>原文</div>
                 <textarea value={optOriginal} readOnly
-                  className="mt-3 flex-1 min-h-[360px] w-full rounded-[14px] px-3 py-3 text-sm outline-none resize-none"
+                  className="mt-3 flex-1 min-h-[360px] w-full rounded-xl px-3 py-3 text-sm outline-none resize-none"
                   style={{ border: '1px solid transparent', background: 'var(--nested-block-bg)', color: 'var(--text-primary)', lineHeight: 1.6,
                     fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace' }} />
               </GlassCard>
@@ -964,7 +964,7 @@ export default function SkillsPage() {
                   <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>字符：{optText.length.toLocaleString()}</div>
                 </div>
                 <textarea value={optText} readOnly
-                  className="mt-3 flex-1 min-h-[360px] w-full rounded-[14px] px-3 py-3 text-sm outline-none resize-none"
+                  className="mt-3 flex-1 min-h-[360px] w-full rounded-xl px-3 py-3 text-sm outline-none resize-none"
                   style={{ border: '1px solid transparent', background: 'var(--nested-block-bg)', color: 'var(--text-primary)', lineHeight: 1.6,
                     fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace' }} />
               </GlassCard>

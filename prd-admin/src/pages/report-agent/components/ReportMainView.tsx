@@ -80,8 +80,6 @@ export function ReportMainView() {
     setActiveTab,
   } = useReportAgentStore(useShallow((s) => ({ reports: s.reports, teams: s.teams, templates: s.templates, showReportEditor: s.showReportEditor, setShowReportEditor: s.setShowReportEditor, setSelectedReportId: s.setSelectedReportId, loadReports: s.loadReports, setActiveTab: s.setActiveTab })));
 
-  const dataTheme = useDataTheme();
-  const isLight = dataTheme === 'light';
   const isMobile = useIsMobile();
 
   const now = useMemo(() => getISOWeek(new Date()), []);
@@ -259,8 +257,6 @@ export function ReportMainView() {
                 className="text-[20px] font-semibold"
                 style={{
                   color: 'var(--text-primary)',
-                  fontFamily: isLight ? 'var(--font-serif)' : undefined,
-                  letterSpacing: isLight ? '-0.01em' : undefined,
                   lineHeight: 1.2,
                 }}
               >
@@ -510,7 +506,6 @@ function MiniReportCard({
           className="text-[12px] font-medium truncate leading-snug"
           style={{
             color: 'var(--text-secondary)',
-            fontFamily: isLight ? 'var(--font-serif)' : undefined,
           }}
         >
           {report.teamName || '未知团队'}
@@ -836,8 +831,6 @@ function ReportTimelineView({
                   className="text-[20px] font-semibold leading-tight"
                   style={{
                     color: 'var(--text-primary)',
-                    fontFamily: isLight ? 'var(--font-serif)' : undefined,
-                    letterSpacing: isLight ? '-0.015em' : undefined,
                   }}
                 >
                   {formatWeekDateRange(selectedWeekGroup)}
@@ -930,7 +923,6 @@ function TimelineReportItem({
           className="text-[15px] font-semibold truncate"
           style={{
             color: 'var(--text-primary)',
-            fontFamily: isLight ? 'var(--font-serif)' : undefined,
           }}
         >
           {report.teamName || '未知团队'}
@@ -1055,8 +1047,6 @@ function getISOWeekStartLocal(weekYear: number, weekNumber: number): Date {
 
 function OnboardingGuide({ hasTeam, hasTemplate }: { hasTeam: boolean; hasTemplate: boolean }) {
   const { setActiveTab } = useReportAgentStore(useShallow((s) => ({ setActiveTab: s.setActiveTab })));
-  const dataTheme = useDataTheme();
-  const isLight = dataTheme === 'light';
 
   const steps = [
     {
@@ -1084,15 +1074,12 @@ function OnboardingGuide({ hasTeam, hasTemplate }: { hasTeam: boolean; hasTempla
       <div className="flex flex-col items-center text-center mb-6">
         <FileText
           size={32}
-          style={{ color: 'var(--accent-fg-blue)' }}
-          className="mb-3"
+          className="mb-3 text-token-muted"
         />
         <div
           className="text-[18px] font-semibold mb-1"
           style={{
             color: 'var(--text-primary)',
-            fontFamily: isLight ? 'var(--font-serif)' : undefined,
-            letterSpacing: isLight ? '-0.01em' : undefined,
           }}
         >
           快速开始
@@ -1109,12 +1096,8 @@ function OnboardingGuide({ hasTeam, hasTemplate }: { hasTeam: boolean; hasTempla
             <button
               onClick={step.action}
               disabled={!step.action}
-              className="flex flex-col items-center gap-2 p-4 rounded-xl w-[140px] transition-all duration-200 cursor-pointer hover:scale-[1.02]"
-              style={{
-                background: step.done ? 'var(--semantic-success-bg)' : 'var(--bg-secondary)',
-                border: `1px solid ${step.done ? 'var(--semantic-success-border)' : 'var(--border-primary)'}`,
-                opacity: step.action ? 1 : 0.5,
-              }}
+              className="flex w-[140px] cursor-pointer flex-col items-center gap-2 rounded-xl p-4 transition-colors hover-bg-soft disabled:cursor-default"
+              style={{ background: step.done ? 'var(--semantic-success-soft)' : 'var(--bg-secondary)', opacity: step.action ? 1 : 0.5 }}
             >
               <div
                 className="w-8 h-8 rounded-full flex items-center justify-center text-[14px] font-bold"

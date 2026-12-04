@@ -186,7 +186,7 @@ export default function ReportTeamShareViewPage() {
                 autoFocus
                 style={{
                   padding: '10px 40px 10px 16px',
-                  borderRadius: 10,
+                  borderRadius: 'var(--radius-control)',
                   border: `1px solid ${wrongPassword ? 'rgba(239, 68, 68, 0.5)' : 'var(--border-subtle)'}`,
                   background: 'var(--nested-block-bg)',
                   color: '#fff',
@@ -220,7 +220,7 @@ export default function ReportTeamShareViewPage() {
               disabled={submitting || !password.trim()}
               style={{
                 padding: '10px 20px',
-                borderRadius: 10,
+                borderRadius: 'var(--radius-control)',
                 border: 'none',
                 background: wrongPassword
                   ? 'linear-gradient(135deg, rgba(239, 68, 68, 0.8), rgba(239, 68, 68, 0.6))'
@@ -409,7 +409,7 @@ const pageStyles: Record<string, React.CSSProperties> = {
     position: 'relative',
     maxWidth: 440,
     width: '92%',
-    borderRadius: 20,
+    borderRadius: 'var(--radius-panel)',
     padding: '40px 32px',
     background: 'rgba(17, 17, 17, 0.85)',
     backdropFilter: 'blur(40px) saturate(130%)',
@@ -432,7 +432,7 @@ const pageStyles: Record<string, React.CSSProperties> = {
   },
   primaryBtn: {
     padding: '10px 24px',
-    borderRadius: 10,
+    borderRadius: 'var(--radius-control)',
     border: 'none',
     background: 'linear-gradient(135deg, rgba(59, 130, 246, 0.8), rgba(99, 102, 241, 0.8))',
     color: '#fff',
@@ -465,7 +465,7 @@ const pageStyles: Record<string, React.CSSProperties> = {
     justifyContent: 'center',
     width: 28,
     height: 28,
-    borderRadius: 8,
+    borderRadius: 'var(--radius-item)',
     background: 'var(--nested-block-bg)',
     border: '1px solid var(--border-subtle)',
     color: 'rgba(255,255,255,0.7)',
@@ -495,7 +495,7 @@ const pageStyles: Record<string, React.CSSProperties> = {
     alignItems: 'center',
     gap: 8,
     padding: '12px 16px',
-    borderRadius: 12,
+    borderRadius: 'var(--radius-control)',
     background: 'var(--nested-block-bg)',
     border: '1px solid var(--border-subtle)',
   },
@@ -526,7 +526,7 @@ const pageStyles: Record<string, React.CSSProperties> = {
   },
   emptyHint: {
     padding: '24px 20px',
-    borderRadius: 12,
+    borderRadius: 'var(--radius-control)',
     background: 'var(--nested-block-bg)',
     border: '1px solid var(--border-subtle)',
     color: 'rgba(255,255,255,0.5)',
@@ -535,7 +535,7 @@ const pageStyles: Record<string, React.CSSProperties> = {
   },
   summaryCard: {
     padding: '14px 16px',
-    borderRadius: 12,
+    borderRadius: 'var(--radius-control)',
     background: 'rgba(168,85,247,0.06)',
     border: '1px solid rgba(168,85,247,0.16)',
   },
@@ -547,7 +547,7 @@ const pageStyles: Record<string, React.CSSProperties> = {
   },
   reportCard: {
     padding: '16px 18px',
-    borderRadius: 12,
+    borderRadius: 'var(--radius-control)',
     background: 'var(--nested-block-bg)',
     border: '1px solid var(--border-subtle)',
   },
