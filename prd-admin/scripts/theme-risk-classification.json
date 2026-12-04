@@ -157,22 +157,10 @@
       "rationale": "首页首屏使用独立品牌视觉。"
     },
     {
-      "path": "components/effects/HomeAmbientBackdrop.tsx",
-      "category": "marketing-artifact",
-      "scope": "首页环境光背景",
-      "rationale": "环境光属于品牌插画，不承担界面信息层级。"
-    },
-    {
       "path": "components/login/XAiBackdrop.tsx",
       "category": "marketing-artifact",
       "scope": "登录页品牌背景",
       "rationale": "背景光效属于品牌插画，不承担界面信息层级。"
-    },
-    {
-      "path": "components/three/AttentionLandscape.tsx",
-      "category": "data-visualization",
-      "scope": "注意力地形三维可视化",
-      "rationale": "光照和材质颜色是三维数据视觉的一部分。"
     },
     {
       "path": "pages/literary-agent/ArticleIllustrationEditorPage.tsx",
@@ -239,12 +227,6 @@
       "category": "artifact-output",
       "scope": "导出的 TAPD HTML 与图表主题",
       "rationale": "颜色属于独立导出物，不受管理界面主题变量控制。"
-    },
-    {
-      "path": "pages/ai-toolbox/components/ProjectRouteAgentCardArt.tsx",
-      "category": "marketing-artifact",
-      "scope": "百宝箱卡片插画",
-      "rationale": "颜色属于卡片插画，不承担普通界面文字层级。"
     }
   ],
   "infrastructureFiles": [

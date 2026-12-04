@@ -306,7 +306,6 @@ describe('双皮肤硬编码棘轮（admin-dual-theme）', () => {
   it('翻过底的浮层面板：配色 100% 走 token，零硬编码', () => {
     const OVERLAY_PANELS = [
       'components/daily-tips/TipsDrawer.tsx',
-      'components/daily-tips/TipCard.tsx',
       'components/doc-browser/SelectionAiPopover.tsx',
       'components/doc-browser/SelectionImagePopover.tsx',
       'components/doc-browser/InlineCommentComposer.tsx',
