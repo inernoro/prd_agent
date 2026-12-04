@@ -12,7 +12,7 @@
 .ask-md .ask-citations > summary::-webkit-details-marker { display: none; }
 .ask-md .ask-citations[open] > summary .ask-citations-chevron { transform: rotate(90deg); }
 .ask-md .ask-citations-list { overscroll-behavior: contain; scrollbar-width: thin; padding: 1px 4px 2px 0; }
-.ask-md .ask-citation-note { margin: 0 0 10px; padding: 5px 7px; border-radius: 4px; color: var(--text-secondary); }
+.ask-md .ask-citation-note { margin: 0 0 10px; padding: 5px 7px; border-radius: var(--radius-tag); color: var(--text-secondary); }
 .ask-md .ask-citation-note:last-child { margin-bottom: 0; }
 .ask-md .ask-citation-note:focus { outline: none; box-shadow: inset 2px 0 var(--accent-primary); background: var(--selection-bg); }
 .ask-md .ask-citation-note::marker { color: var(--text-muted); font-size: 10px; }
@@ -55,7 +55,7 @@
 .ask-citation-popover-header { flex-shrink: 0; display: flex; align-items: center; gap: 6px; padding: 10px 12px; border-bottom: 1px solid var(--border-subtle); }
 .ask-citation-popover-header > span { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-weight: 500; }
 .ask-citation-popover-header > svg { flex-shrink: 0; }
-.ask-citation-popover-header button { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; border-radius: 5px; cursor: pointer; }
+.ask-citation-popover-header button { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; border-radius: var(--radius-tag); cursor: pointer; }
 .ask-citation-popover-list { padding: 0 12px; overscroll-behavior: contain; scrollbar-width: thin; }
 .ask-citation-card { padding: 10px 0; }
 .ask-citation-card + .ask-citation-card { border-top: 1px solid var(--border-subtle); }

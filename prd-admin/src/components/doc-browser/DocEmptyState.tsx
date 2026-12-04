@@ -113,7 +113,7 @@ export function DocEmptyState(props: DocEmptyStateProps) {
               style={{
                 background: 'var(--button-primary-bg)',
                 color: 'var(--button-primary-fg)',
-                borderRadius: 8,
+                borderRadius: 'var(--radius-item)',
                 padding: '7px 14px',
                 fontSize: 13,
                 fontWeight: 600,
@@ -134,7 +134,7 @@ export function DocEmptyState(props: DocEmptyStateProps) {
                 background: 'transparent',
                 color: 'var(--text-secondary)',
                 border: '1px solid var(--border-faint)',
-                borderRadius: 8,
+                borderRadius: 'var(--radius-item)',
                 padding: '7px 14px',
                 fontSize: 13,
                 fontWeight: 500,
@@ -154,7 +154,7 @@ export function DocEmptyState(props: DocEmptyStateProps) {
                 background: 'transparent',
                 color: 'var(--text-secondary)',
                 border: '1px solid var(--border-faint)',
-                borderRadius: 8,
+                borderRadius: 'var(--radius-item)',
                 padding: '7px 14px',
                 fontSize: 13,
                 fontWeight: 500,
@@ -175,7 +175,7 @@ export function DocEmptyState(props: DocEmptyStateProps) {
           maxWidth: 340,
           background: 'var(--bg-card)',
           border: '1px solid var(--border-faint)',
-          borderRadius: 12,
+          borderRadius: 'var(--radius-control)',
           padding: 12,
         }}
       >

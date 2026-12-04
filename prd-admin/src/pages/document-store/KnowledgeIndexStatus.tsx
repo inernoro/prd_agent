@@ -87,7 +87,7 @@ export function KnowledgeIndexStatus({ entryId, revision, inline = false, onlyAc
   }
 
   return (
-    <div role="status" aria-live="polite" className="mx-3 mb-3 flex shrink-0 items-center gap-2 rounded-[10px] border border-[var(--border-subtle)] px-3 py-2 text-[12px] text-token-secondary">
+    <div role="status" aria-live="polite" className="mx-3 mb-3 flex shrink-0 items-center gap-2 rounded-lg border border-[var(--border-subtle)] px-3 py-2 text-[12px] text-token-secondary">
       <Icon aria-hidden="true" size={14} className={busy ? 'shrink-0 animate-spin' : 'shrink-0'} />
       <span className="min-w-0 flex-1">
         {current?.error ?? data?.displayMessage ?? '正在读取知识库问答索引状态…'}

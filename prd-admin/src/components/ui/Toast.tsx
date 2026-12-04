@@ -10,32 +10,12 @@ const icons = {
   warning: AlertTriangle,
 };
 
-/**
- * bg / border 是低透明度语义色，叠在 --toast-bg-base 上，暗浅两套主题都成立；
- * icon 是不透明前景（图标 + 动作按钮文字），必须走 token —— 500 档饱和色
- * 在浅色暖纸底上只有 1.9:1，看不清。见 tokens.css 的 --accent-fg-*。
- */
+/** 提示是一张白纸，只有图标带颜色；颜色走 token，深浅两套都看得清。 */
 const colors = {
-  success: {
-    bg: 'rgba(34, 197, 94, 0.18)',
-    border: 'rgba(34, 197, 94, 0.38)',
-    icon: 'var(--accent-fg-success)',
-  },
-  error: {
-    bg: 'rgba(239, 68, 68, 0.18)',
-    border: 'rgba(239, 68, 68, 0.38)',
-    icon: 'var(--accent-fg-error)',
-  },
-  info: {
-    bg: 'rgba(59, 130, 246, 0.18)',
-    border: 'rgba(59, 130, 246, 0.38)',
-    icon: 'var(--accent-fg-info)',
-  },
-  warning: {
-    bg: 'rgba(251, 146, 60, 0.18)',
-    border: 'rgba(251, 146, 60, 0.38)',
-    icon: 'var(--accent-fg-warning)',
-  },
+  success: 'var(--accent-fg-success)',
+  error: 'var(--accent-fg-error)',
+  info: 'var(--accent-fg-info)',
+  warning: 'var(--accent-fg-warning)',
 };
 
 export function ToastContainer() {
@@ -68,11 +48,11 @@ function ToastItem({ toast }: { toast: ToastModel }) {
   return (
     <div
       className={cn(
-        'pointer-events-auto min-w-[320px] max-w-[420px] rounded-[16px] p-4 shadow-lg',
+        'pointer-events-auto min-w-[320px] max-w-[420px] rounded-xl p-4 shadow-lg',
         'flex items-start gap-3 transition-all duration-300',
         toast.leaving ? 'opacity-0 translate-x-8' : 'opacity-100 translate-x-0'
       )}
-      style={glassToast(color.bg, color.border)}
+      style={glassToast}
       role={toast.type === 'error' ? 'alert' : 'status'}
       onMouseEnter={() => toastApi.hold(toast.id)}
       onMouseLeave={() => toastApi.release(toast.id)}
@@ -80,7 +60,7 @@ function ToastItem({ toast }: { toast: ToastModel }) {
       <Icon
         size={20}
         className={toast.loading ? 'animate-spin' : undefined}
-        style={{ color: color.icon, flexShrink: 0, marginTop: 2 }}
+        style={{ color, flexShrink: 0, marginTop: 2 }}
       />
 
       <div className="flex-1 min-w-0">
@@ -94,7 +74,7 @@ function ToastItem({ toast }: { toast: ToastModel }) {
         <button
           onClick={handleActionClick}
           className="flex-shrink-0 px-2.5 h-7 rounded-lg text-[12px] font-medium hover-bg-soft transition-colors"
-          style={{ color: color.icon, border: `1px solid ${color.border}` }}
+          style={{ background: 'var(--bg-secondary)', color }}
         >
           {toast.action.label}
         </button>

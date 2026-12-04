@@ -390,7 +390,7 @@ export default function PrdPreviewPage(props: {
           src={safeSrc}
           alt={alt || ''}
           loading="lazy"
-          style={{ maxWidth: '100%', borderRadius: 8 }}
+          style={{ maxWidth: '100%', borderRadius: 'var(--radius-item)' }}
           onError={(e) => {
             const el = e.currentTarget;
             // 避免死循环：只降级一次

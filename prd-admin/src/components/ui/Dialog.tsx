@@ -67,11 +67,11 @@ export function Dialog({
       // 22px 是控制台密度里合适的视觉尺寸，但它同时也是点击区，手指按不准。
       // 手机端放到 32px（mobile-first-density 的 ≥36px 是给主操作定的，
       // 关闭还有点遮罩和 Esc 两条退路，32 够用），桌面维持 22。
-      className="h-[32px] w-[32px] sm:h-[22px] sm:w-[22px] shrink-0 inline-flex items-center justify-center rounded-[5px] transition-colors hover-bg-soft"
+      className="h-[32px] w-[32px] sm:h-7 sm:w-7 shrink-0 inline-flex items-center justify-center rounded-md transition-colors hover-bg-soft"
       style={{ color: 'var(--text-secondary)' }}
       aria-label="关闭"
     >
-      <X size={12} strokeWidth={2.2} />
+      <X size={15} />
     </DialogPrimitive.Close>
   );
 
@@ -86,7 +86,7 @@ export function Dialog({
           onCloseAutoFocus={onCloseAutoFocus}
           {...(description ? {} : ({ 'aria-describedby': undefined } as const))}
           className={[
-            'w-[92vw] rounded-[8px] overflow-hidden flex flex-col prd-dialog-content',
+            'w-[92vw] rounded-3xl overflow-hidden flex flex-col prd-dialog-content',
             contentClassName ?? '',
           ].join(' ')}
           style={{
@@ -95,11 +95,11 @@ export function Dialog({
             ...contentStyle,
           }}
         >
-          <div className="shrink-0 flex items-center justify-between gap-3 relative px-4 pt-3.5">
+          <div className="shrink-0 flex items-center justify-between gap-3 relative px-5 pt-4">
             {closePlacement === 'left' && closeButton}
             <div className="min-w-0 flex-shrink-0">
               <DialogPrimitive.Title
-                className="flex items-center gap-2 text-[13px] font-[650]"
+                className="flex items-center gap-2 text-[15px] font-semibold"
                 style={{ color: 'var(--text-primary)' }}
               >
                 {tone === 'danger' && (
@@ -130,10 +130,10 @@ export function Dialog({
 
           {/* px-4 同时兼作 Safari 的 box-shadow 呼吸位——上一版内边距挂在外层容器上，
               滚动容器自身零内边距才需要 -mx-1 px-1 那个补丁，现在内边距就在这里了。 */}
-          <div className="flex-1 min-h-0 overflow-y-auto px-4 pb-4 pt-2 prd-dialog-body">{content}</div>
+          <div className="flex-1 min-h-0 overflow-y-auto px-5 pb-5 pt-3 prd-dialog-body">{content}</div>
 
           {actions && (
-            <div className="shrink-0 flex items-center justify-end gap-2 px-3 py-2.5 prd-dialog-actions">
+            <div className="shrink-0 flex items-center justify-end gap-2 px-5 pb-4 pt-1 prd-dialog-actions">
               {actions}
             </div>
           )}

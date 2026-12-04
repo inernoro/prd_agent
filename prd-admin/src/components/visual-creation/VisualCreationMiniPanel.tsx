@@ -81,7 +81,7 @@ function ResultLightbox({ url, onClose }: { url: string; onClose: () => void }) 
           maxWidth: '92vw',
           maxHeight: '88vh',
           objectFit: 'contain',
-          borderRadius: 8,
+          borderRadius: 'var(--radius-item)',
           boxShadow: '0 12px 64px rgba(0,0,0,0.6)',
         }}
         onClick={(e) => e.stopPropagation()}
@@ -96,7 +96,7 @@ function ResultLightbox({ url, onClose }: { url: string; onClose: () => void }) 
           right: 20,
           width: 36,
           height: 36,
-          borderRadius: 10,
+          borderRadius: 'var(--radius-control)',
           background: 'rgba(255,255,255,0.12)',
           border: '1px solid rgba(255,255,255,0.2)',
           color: 'rgba(255,255,255,0.85)',
@@ -121,7 +121,7 @@ function ResultLightbox({ url, onClose }: { url: string; onClose: () => void }) 
           alignItems: 'center',
           gap: 6,
           padding: '7px 14px',
-          borderRadius: 10,
+          borderRadius: 'var(--radius-control)',
           fontSize: 12,
           background: 'rgba(255,255,255,0.12)',
           border: '1px solid rgba(255,255,255,0.2)',
@@ -396,7 +396,7 @@ export function VisualCreationMiniPanel({
     gap: 12,
     padding: '14px 16px',
     background: 'rgba(18,18,24,0.92)',
-    borderRadius: 10,
+    borderRadius: 'var(--radius-control)',
     border: '1px solid rgba(168,85,247,0.2)',
   };
 
@@ -412,7 +412,7 @@ export function VisualCreationMiniPanel({
     width: '100%',
     background: 'rgba(255,255,255,0.05)',
     border: '1px solid rgba(255,255,255,0.1)',
-    borderRadius: 8,
+    borderRadius: 'var(--radius-item)',
     color: 'rgba(255,255,255,0.9)',
     fontSize: 13,
     padding: '8px 10px',
@@ -428,7 +428,7 @@ export function VisualCreationMiniPanel({
     display: 'inline-flex',
     alignItems: 'center',
     gap: 5,
-    borderRadius: 8,
+    borderRadius: 'var(--radius-item)',
     fontWeight: 500,
     fontSize: 12,
     cursor: 'pointer',
@@ -452,7 +452,7 @@ export function VisualCreationMiniPanel({
   const selectStyle: React.CSSProperties = {
     background: 'rgba(255,255,255,0.05)',
     border: '1px solid rgba(255,255,255,0.1)',
-    borderRadius: 8,
+    borderRadius: 'var(--radius-item)',
     color: 'rgba(255,255,255,0.85)',
     fontSize: 12,
     padding: '5px 8px',
@@ -523,7 +523,7 @@ export function VisualCreationMiniPanel({
                     width: 52,
                     height: 52,
                     objectFit: 'cover',
-                    borderRadius: 8,
+                    borderRadius: 'var(--radius-item)',
                     border: '1px solid rgba(168,85,247,0.4)',
                   }}
                 />
@@ -634,7 +634,7 @@ export function VisualCreationMiniPanel({
             flexDirection: 'column',
             gap: 8,
             padding: '10px 12px',
-            borderRadius: 8,
+            borderRadius: 'var(--radius-item)',
             background: 'rgba(168,85,247,0.08)',
             border: '1px solid rgba(168,85,247,0.25)',
           }}
@@ -682,7 +682,7 @@ export function VisualCreationMiniPanel({
         <div
           style={{
             padding: '8px 12px',
-            borderRadius: 8,
+            borderRadius: 'var(--radius-item)',
             background: 'rgba(239,68,68,0.1)',
             border: '1px solid rgba(239,68,68,0.3)',
             color: 'var(--accent-fg-danger)',
@@ -706,7 +706,7 @@ export function VisualCreationMiniPanel({
               display: 'block',
               width: '100%',
               padding: 0,
-              borderRadius: 10,
+              borderRadius: 'var(--radius-control)',
               overflow: 'hidden',
               border: '1px solid rgba(168,85,247,0.3)',
               background: 'rgba(0,0,0,0.3)',
@@ -733,7 +733,7 @@ export function VisualCreationMiniPanel({
                 alignItems: 'center',
                 gap: 4,
                 padding: '3px 8px',
-                borderRadius: 6,
+                borderRadius: 'var(--radius-tag)',
                 fontSize: 11,
                 background: 'rgba(0,0,0,0.55)',
                 color: 'rgba(255,255,255,0.85)',

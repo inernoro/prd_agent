@@ -2565,7 +2565,7 @@ export default function LlmLabTab() {
       {copyToast ? (
         <div
           key={copyToast.id}
-          className="surface-popover pointer-events-none fixed left-1/2 top-[88px] z-[9999] -translate-x-1/2 rounded-[12px] px-3 py-2 text-[13px] font-semibold text-token-primary"
+          className="surface-popover pointer-events-none fixed left-1/2 top-[88px] z-[9999] -translate-x-1/2 rounded-lg px-3 py-2 text-[13px] font-semibold text-token-primary"
         >
           {copyToast.text}
         </div>
@@ -2585,7 +2585,7 @@ export default function LlmLabTab() {
             </div>
             <button
               type="button"
-              className="surface-action inline-flex h-[30px] shrink-0 items-center justify-center gap-2 rounded-[10px] px-3 text-[12px] font-semibold text-token-primary transition-colors hover-bg-soft disabled:cursor-not-allowed disabled:opacity-60"
+              className="surface-action inline-flex h-[30px] shrink-0 items-center justify-center gap-2 rounded-lg px-3 text-[12px] font-semibold text-token-primary transition-colors hover-bg-soft disabled:cursor-not-allowed disabled:opacity-60"
               onClick={openCreateExperiment}
               disabled={experimentsLoading}
             >
@@ -2600,7 +2600,7 @@ export default function LlmLabTab() {
             </div>
             <button
               type="button"
-              className="prd-field inline-flex h-10 w-full items-center justify-between gap-2 rounded-[14px] px-3 text-sm text-token-primary"
+              className="prd-field inline-flex h-10 w-full items-center justify-between gap-2 rounded-xl px-3 text-sm text-token-primary"
               onClick={openLoadExperiment}
               disabled={experimentsLoading}
               title="点击加载实验"
@@ -2621,7 +2621,7 @@ export default function LlmLabTab() {
                 min={1}
                 max={50}
                 onChange={(e) => setParams((p) => ({ ...p, maxConcurrency: Math.max(1, Math.min(50, Number(e.target.value || 1))) }))}
-                className="prd-field mt-1 h-9 w-full rounded-[12px] px-2 text-sm outline-none"
+                className="prd-field mt-1 h-9 w-full rounded-lg px-2 text-sm outline-none"
               />
             </label>
             <label className="text-xs text-token-muted">
@@ -2631,7 +2631,7 @@ export default function LlmLabTab() {
                 value={params.repeatN}
                 min={1}
                 onChange={(e) => setParams((p) => ({ ...p, repeatN: Math.max(1, Number(e.target.value || 1)) }))}
-                className="prd-field mt-1 h-9 w-full rounded-[12px] px-2 text-sm outline-none"
+                className="prd-field mt-1 h-9 w-full rounded-lg px-2 text-sm outline-none"
               />
             </label>
           </div>
@@ -2689,7 +2689,7 @@ export default function LlmLabTab() {
                     >
                       <button
                         type="button"
-                        className="surface-action inline-flex h-[30px] shrink-0 items-center justify-center gap-2 rounded-[10px] px-3 text-[12px] font-semibold text-token-primary transition-colors hover-bg-soft disabled:cursor-not-allowed disabled:opacity-60"
+                        className="surface-action inline-flex h-[30px] shrink-0 items-center justify-center gap-2 rounded-lg px-3 text-[12px] font-semibold text-token-primary transition-colors hover-bg-soft disabled:cursor-not-allowed disabled:opacity-60"
                         title="将该集合模型加入当前实验"
                       >
                         <Tag size={14} />
@@ -2748,7 +2748,7 @@ export default function LlmLabTab() {
                       return (
                         <div
                           key={pid}
-                          className="surface-inset rounded-[14px] p-3"
+                          className="surface-inset rounded-xl p-3"
                         >
                           <div className="flex items-center justify-between gap-2">
                             <div className="flex items-center gap-2 min-w-0">
@@ -2770,7 +2770,7 @@ export default function LlmLabTab() {
                                   role="button"
                                   tabIndex={0}
                                   className={cn(
-                                    'surface-row flex w-full min-w-0 items-center justify-between gap-3 rounded-[12px] px-3 py-[6px] text-xs',
+                                    'surface-row flex w-full min-w-0 items-center justify-between gap-3 rounded-lg px-3 py-[6px] text-xs',
                                     'transition-[transform,filter,background-color,border-color] duration-150',
                                     isDisabled ? 'text-token-muted opacity-75 hover:brightness-[1.03]' : 'text-token-primary hover:-translate-y-px hover:brightness-[1.06]'
                                   )}
@@ -2793,7 +2793,7 @@ export default function LlmLabTab() {
                                   </span>
                                   <button
                                     type="button"
-                                    className="surface-action inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-[10px] text-token-muted transition-colors hover-bg-soft"
+                                    className="surface-action inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-token-muted transition-colors hover-bg-soft"
                                     title="从实验中移除该模型"
                                     onClick={(e) => {
                                       e.stopPropagation();
@@ -2883,7 +2883,7 @@ export default function LlmLabTab() {
                           min={1}
                           max={20}
                           onChange={(e) => setSingleN(Math.max(1, Math.min(20, Number(e.target.value || 1))))}
-                          className="prd-field ml-2 h-[28px] w-[64px] rounded-[10px] px-2 text-[12px] outline-none"
+                          className="prd-field ml-2 h-[28px] w-[64px] rounded-lg px-2 text-[12px] outline-none"
                         />
                       </label>
                     ) : null}
@@ -2895,15 +2895,15 @@ export default function LlmLabTab() {
                         <DropdownMenu.Trigger asChild>
                           <button
                             type="button"
-                            className="surface-action inline-flex h-[28px] shrink-0 items-center gap-2 rounded-[10px] px-2 text-token-primary transition-colors hover-bg-soft"
+                            className="surface-action inline-flex h-[28px] shrink-0 items-center gap-2 rounded-lg px-2 text-token-primary transition-colors hover-bg-soft"
                             aria-label="选择图片比例"
                             title="选择图片比例"
                           >
                             <span
-                              className="surface-inset flex h-4 w-4 shrink-0 items-center justify-center rounded-[6px]"
+                              className="surface-inset flex h-4 w-4 shrink-0 items-center justify-center rounded"
                             >
                               <span
-                                className="rounded-[4px] border-2 border-token-subtle bg-token-nested"
+                                className="rounded border-2 border-token-subtle bg-token-nested"
                                 style={{
                                   width: Math.max(6, Math.round(currentAspectOpt.iconW * 0.55)),
                                   height: Math.max(6, Math.round(currentAspectOpt.iconH * 0.55)),
@@ -2921,7 +2921,7 @@ export default function LlmLabTab() {
                             side="bottom"
                             align="start"
                             sideOffset={8}
-                            className="surface-popover z-[90] min-w-[200px] rounded-[12px] p-1"
+                            className="surface-popover z-[90] min-w-[200px] rounded-lg p-1"
                           >
                             {ASPECT_OPTIONS.map((opt) => {
                               const active = imgSize === opt.size;
@@ -2929,15 +2929,15 @@ export default function LlmLabTab() {
                               return (
                                 <DropdownMenu.Item
                                   key={opt.id}
-                                  className="flex cursor-pointer items-center justify-between gap-3 rounded-[10px] px-2 py-2 text-sm text-token-primary outline-none hover-bg-soft"
+                                  className="flex cursor-pointer items-center justify-between gap-3 rounded-lg px-2 py-2 text-sm text-token-primary outline-none hover-bg-soft"
                                   onSelect={() => setImgSize(opt.size)}
                                 >
                                   <div className="flex items-center gap-2 min-w-0">
                                     <span
-                                      className="surface-inset flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-[8px]"
+                                      className="surface-inset flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-md"
                                     >
                                       <span
-                                        className="rounded-[5px] border-2 border-token-subtle bg-token-nested"
+                                        className="rounded border-2 border-token-subtle bg-token-nested"
                                         style={{
                                           width: Math.max(6, Math.round(opt.iconW * scale)),
                                           height: Math.max(6, Math.round(opt.iconH * scale)),
@@ -3140,12 +3140,12 @@ export default function LlmLabTab() {
                       onChange={(e) => handleVisionImageUpload(e.target.files)}
                     />
                     <div
-                      className="surface-inset flex min-h-[140px] flex-wrap content-start items-start gap-2 rounded-[14px] p-2.5"
+                      className="surface-inset flex min-h-[140px] flex-wrap content-start items-start gap-2 rounded-xl p-2.5"
                     >
                       {visionImages.map((img) => (
                         <div
                           key={img.id}
-                          className="surface-inset group relative h-16 w-16 overflow-hidden rounded-[10px]"
+                          className="surface-inset group relative h-16 w-16 overflow-hidden rounded-lg"
                         >
                           <img src={img.preview} alt={img.name} className="w-full h-full object-cover" />
                           <button
@@ -3162,7 +3162,7 @@ export default function LlmLabTab() {
                       {visionImages.length < 10 && (
                         <button
                           type="button"
-                          className="surface-inset flex h-16 w-16 flex-col items-center justify-center gap-1 rounded-[10px] border-dashed text-token-muted transition-colors hover-bg-soft"
+                          className="surface-inset flex h-16 w-16 flex-col items-center justify-center gap-1 rounded-lg border-dashed text-token-muted transition-colors hover-bg-soft"
                           onClick={() => visionFileInputRef.current?.click()}
                           title="点击上传图片"
                         >
@@ -3181,7 +3181,7 @@ export default function LlmLabTab() {
                     <textarea
                       value={promptText}
                       onChange={(e) => setPromptText(e.target.value)}
-                      className="prd-field h-[140px] w-full resize-none rounded-[14px] px-3 py-2 text-sm outline-none"
+                      className="prd-field h-[140px] w-full resize-none rounded-xl px-3 py-2 text-sm outline-none"
                       placeholder="输入识图提示词（如：请描述这张图片的内容）"
                     />
                   </div>
@@ -3207,14 +3207,14 @@ export default function LlmLabTab() {
                       ref={imageGenPlanSystemPromptRef}
                       value={imageGenPlanSystemPromptText}
                       onChange={(e) => setImageGenPlanSystemPromptText(e.target.value)}
-                      className="prd-field h-36 w-full resize-none rounded-[14px] px-3 py-2 text-[12px] outline-none disabled:opacity-60"
+                      className="prd-field h-36 w-full resize-none rounded-xl px-3 py-2 text-[12px] outline-none disabled:opacity-60"
                       placeholder="系统提示词"
                       disabled={!imageGenPlanSystemPromptUnlocked}
                     />
 
                     {!imageGenPlanSystemPromptUnlocked ? (
                       <div
-                        className="surface-backdrop absolute inset-0 flex items-center justify-center rounded-[14px] border border-token-subtle"
+                        className="surface-backdrop absolute inset-0 flex items-center justify-center rounded-xl border border-token-subtle"
                       >
                         <Button
                           variant="primary"
@@ -3248,7 +3248,7 @@ export default function LlmLabTab() {
                           (e.currentTarget as HTMLTextAreaElement).select();
                         }
                       }}
-                      className="prd-field h-36 w-full resize-none rounded-[14px] px-3 py-2 text-sm outline-none"
+                      className="prd-field h-36 w-full resize-none rounded-xl px-3 py-2 text-sm outline-none"
                       placeholder={mainMode === 'infer' ? '输入或粘贴内容' : imageSubMode === 'single' ? '输入图片描述' : imageSubMode === 'batch' ? '输入需求描述' : '输入图片描述（将生成 10 比例 × 3 档 = 30 张）'}
                     />
                   </div>
@@ -3270,7 +3270,7 @@ export default function LlmLabTab() {
                       (e.currentTarget as HTMLTextAreaElement).select();
                     }
                   }}
-                  className="prd-field mt-2 h-36 w-full resize-none rounded-[14px] px-3 py-2 text-sm outline-none"
+                  className="prd-field mt-2 h-36 w-full resize-none rounded-xl px-3 py-2 text-sm outline-none"
                   placeholder={mainMode === 'infer' ? '输入或粘贴内容' : imageSubMode === 'single' ? '输入图片描述' : '输入需求描述'}
                 />
               </>
@@ -3293,7 +3293,7 @@ export default function LlmLabTab() {
             <div className="flex items-center gap-2">
               {mode === 'imageGenPlan' ? (
                 <div
-                  className="surface-action-accent rounded-[10px] px-2 py-1 text-xs font-semibold"
+                  className="surface-action-accent rounded-lg px-2 py-1 text-xs font-semibold"
                   title="标准答案由系统设置的主模型生成（会自动加入本次对比）"
                 >
                   判定主模型：{(allModels.find((m) => (m as any).isMain && (m as any).enabled)?.name ?? '未设置').toString()}
@@ -3384,7 +3384,7 @@ export default function LlmLabTab() {
 
           {runError ? (
             <div
-              className="surface-state-danger mt-2 flex min-w-0 items-start gap-2 rounded-[12px] px-3 py-2 text-xs"
+              className="surface-state-danger mt-2 flex min-w-0 items-start gap-2 rounded-lg px-3 py-2 text-xs"
             >
               <XCircle size={14} className="shrink-0 mt-[1px]" />
               <div className="min-w-0 break-words" style={{ wordBreak: 'break-word' }}>
@@ -3410,7 +3410,7 @@ export default function LlmLabTab() {
               <div className="space-y-2">
                 {params.repeatN > 1 && sortedItems.length > 0 && sortedItems.every((x) => !x.repeatIndex && !x.repeatN) ? (
                   <div
-                    className="surface-inset rounded-[12px] px-3 py-2 text-xs text-token-muted"
+                    className="surface-inset rounded-lg px-3 py-2 text-xs text-token-muted"
                   >
                     已设置重复 {params.repeatN} 次，但当前返回仍为聚合结果（未拆分为多个 block）。这通常表示你连接的后端实例未升级到支持 repeat 拆分的版本。
                   </div>
@@ -3418,7 +3418,7 @@ export default function LlmLabTab() {
                 {sortedItems.map((it, idx) => (
                   <div
                     key={it.itemId}
-                    className="surface-inset rounded-[14px] p-3"
+                    className="surface-inset rounded-xl p-3"
                   >
                     {mode === 'imageGenPlan'
                       ? (() => {
@@ -3439,7 +3439,7 @@ export default function LlmLabTab() {
 
                           return (
                             <div
-                              className="mb-2 px-2 py-1 rounded-[10px] text-xs font-semibold inline-flex items-center"
+                              className="mb-2 px-2 py-1 rounded-lg text-xs font-semibold inline-flex items-center"
                               style={{
                                 border: '1px solid rgba(250, 204, 21, 0.22)',
                                 background: 'rgba(250, 204, 21, 0.06)',
@@ -3584,7 +3584,7 @@ export default function LlmLabTab() {
                         <div className="flex items-center gap-1 shrink-0">
                           <button
                             type="button"
-                            className="surface-action inline-flex items-center gap-1 rounded-[10px] px-2 py-1 text-[11px] font-semibold text-token-secondary transition-colors hover-bg-soft"
+                            className="surface-action inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-semibold text-token-secondary transition-colors hover-bg-soft"
                             onClick={() => {
                               const text = it.rawText || it.preview || (it.status === 'running' ? '（等待输出）' : '（无输出）');
                               void copyToClipboard(text);
@@ -3597,7 +3597,7 @@ export default function LlmLabTab() {
                           </button>
                           <button
                             type="button"
-                            className="surface-action inline-flex items-center gap-1 rounded-[10px] px-2 py-1 text-[11px] font-semibold text-token-secondary transition-colors hover-bg-soft"
+                            className="surface-action inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-semibold text-token-secondary transition-colors hover-bg-soft"
                             onClick={() => {
                               const text = it.rawText || it.preview || (it.status === 'running' ? '（等待输出）' : '（无输出）');
                               setPreviewDialog({ open: true, title: it.displayName || '输出预览', text });
@@ -3611,7 +3611,7 @@ export default function LlmLabTab() {
                         </div>
                       </div>
                       <div
-                        className="surface-inset mt-1 min-w-0 rounded-[12px] px-2.5 py-2"
+                        className="surface-inset mt-1 min-w-0 rounded-lg px-2.5 py-2"
                       >
                         <InlineMarquee
                           text={it.preview || (it.status === 'running' ? '（等待输出）' : '（无输出）')}
@@ -3648,7 +3648,7 @@ export default function LlmLabTab() {
 
           {visionRunError ? (
             <div
-              className="surface-state-danger mt-2 flex min-w-0 items-start gap-2 rounded-[12px] px-3 py-2 text-xs"
+              className="surface-state-danger mt-2 flex min-w-0 items-start gap-2 rounded-lg px-3 py-2 text-xs"
             >
               <XCircle size={14} className="shrink-0 mt-[1px]" />
               <div className="min-w-0 break-words" style={{ wordBreak: 'break-word' }}>
@@ -3675,7 +3675,7 @@ export default function LlmLabTab() {
                 {visionSortedItems.map((it) => (
                   <div
                     key={it.itemId}
-                    className="surface-inset rounded-[14px] p-3"
+                    className="surface-inset rounded-xl p-3"
                   >
                     <div className="flex items-center justify-between gap-3 min-w-0">
                       <div className="min-w-0">
@@ -3720,7 +3720,7 @@ export default function LlmLabTab() {
                         <div className="flex items-center gap-1 shrink-0">
                           <button
                             type="button"
-                            className="surface-action inline-flex items-center gap-1 rounded-[10px] px-2 py-1 text-[11px] font-semibold text-token-secondary transition-colors hover-bg-soft"
+                            className="surface-action inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-semibold text-token-secondary transition-colors hover-bg-soft"
                             onClick={() => {
                               const text = it.rawText || it.preview || (it.status === 'running' ? '（等待输出）' : '（无输出）');
                               void copyToClipboard(text);
@@ -3733,7 +3733,7 @@ export default function LlmLabTab() {
                           </button>
                           <button
                             type="button"
-                            className="surface-action inline-flex items-center gap-1 rounded-[10px] px-2 py-1 text-[11px] font-semibold text-token-secondary transition-colors hover-bg-soft"
+                            className="surface-action inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-semibold text-token-secondary transition-colors hover-bg-soft"
                             onClick={() => {
                               const text = it.rawText || it.preview || (it.status === 'running' ? '（等待输出）' : '（无输出）');
                               setPreviewDialog({ open: true, title: it.displayName || '输出预览', text });
@@ -3747,7 +3747,7 @@ export default function LlmLabTab() {
                         </div>
                       </div>
                       <div
-                        className="surface-inset mt-1 min-w-0 rounded-[12px] px-2.5 py-2"
+                        className="surface-inset mt-1 min-w-0 rounded-lg px-2.5 py-2"
                       >
                         <InlineMarquee
                           text={it.preview || (it.status === 'running' ? '（等待输出）' : '（无输出）')}
@@ -3858,7 +3858,7 @@ export default function LlmLabTab() {
                           <div
                             key={it.key}
                             className={[
-                              'rounded-[12px] overflow-hidden relative',
+                              'rounded-lg overflow-hidden relative',
                               canSelect ? 'cursor-zoom-in' : 'cursor-default',
                             ].join(' ')}
                             style={{
@@ -3918,7 +3918,7 @@ export default function LlmLabTab() {
                             {canSelect ? (
                               <button
                                 type="button"
-                                className="absolute right-2 top-2 h-8 w-8 rounded-[10px] inline-flex items-center justify-center transition-colors hover-bg-soft"
+                                className="absolute right-2 top-2 h-8 w-8 rounded-lg inline-flex items-center justify-center transition-colors hover-bg-soft"
                                 style={{
                                   border: selected ? '2px solid rgba(250,204,21,0.95)' : '1px solid var(--border-default)',
                                   background: selected ? 'rgba(250,204,21,0.12)' : 'var(--nested-block-bg)',
@@ -3938,7 +3938,7 @@ export default function LlmLabTab() {
                             {/* 放大提示 */}
                             {canSelect ? (
                               <div
-                                className="surface-action pointer-events-none absolute bottom-2 left-2 inline-flex h-8 w-8 items-center justify-center rounded-[10px] text-token-secondary"
+                                className="surface-action pointer-events-none absolute bottom-2 left-2 inline-flex h-8 w-8 items-center justify-center rounded-lg text-token-secondary"
                                 title="点击放大预览"
                                 aria-label="点击放大预览"
                               >
@@ -3950,7 +3950,7 @@ export default function LlmLabTab() {
                               <button
                                 type="button"
                                 className={[
-                                  'inline-flex items-center gap-1 rounded-[10px] px-2 py-1 text-[11px] font-semibold',
+                                  'inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-semibold',
                                   'transition-all duration-150',
                                   'border border-token-subtle text-token-primary bg-black/35 backdrop-blur-sm shadow-sm',
                                   'hover-bg-soft hover-border-token hover:-translate-y-px',
@@ -3974,7 +3974,7 @@ export default function LlmLabTab() {
                               <button
                                 type="button"
                                 className={[
-                                  'inline-flex items-center gap-1 rounded-[10px] px-2 py-1 text-[11px] font-semibold',
+                                  'inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-semibold',
                                   'transition-all duration-150',
                                   'border border-token-subtle text-token-primary bg-black/35 backdrop-blur-sm shadow-sm',
                                   'hover-bg-soft hover-border-token hover:-translate-y-px',
@@ -3993,7 +3993,7 @@ export default function LlmLabTab() {
                             </div>
 
                             <div
-                              className="absolute left-2 top-2 rounded-[10px] border border-token-subtle bg-black/40 px-2 py-1 text-[11px] font-semibold text-token-primary shadow-sm backdrop-blur-sm"
+                              className="absolute left-2 top-2 rounded-lg border border-token-subtle bg-black/40 px-2 py-1 text-[11px] font-semibold text-token-primary shadow-sm backdrop-blur-sm"
                             >
                               {`模型 #${Number(it.sourceModelIndex ?? 0) + 1} · #${Number(it.variantIndex ?? 0) + 1}`}
                             </div>
@@ -4005,7 +4005,7 @@ export default function LlmLabTab() {
                         <div className="pb-2">
                           <div className="flex items-center justify-between gap-2">
                             <div
-                              className="surface-action-accent shrink-0 rounded-[10px] px-2 py-1 text-xs font-semibold"
+                              className="surface-action-accent shrink-0 rounded-lg px-2 py-1 text-xs font-semibold"
                             >
                               布局预览：将生成 {wantN} × {modelCount} = {total} 张
                             </div>
@@ -4049,7 +4049,7 @@ export default function LlmLabTab() {
                               return (
                                 <div
                                   key={g.model.modelId}
-                                  className="surface-inset flex min-h-0 flex-col rounded-[14px] p-3"
+                                  className="surface-inset flex min-h-0 flex-col rounded-xl p-3"
                                 >
                                   <div className="flex items-center justify-between gap-2">
                                     <div className="truncate text-xs font-semibold text-token-primary" title={g.model.displayName}>
@@ -4120,7 +4120,7 @@ export default function LlmLabTab() {
                 <div className="flex items-center gap-2 min-w-0">
                   {batchHasFormula ? (
                     <div
-                      className="surface-action-accent rounded-[10px] px-2 py-1 text-xs font-semibold"
+                      className="surface-action-accent rounded-lg px-2 py-1 text-xs font-semibold"
                     >
                       布局预览：将生成 {batchPlanTotal} × {imageGenModelCount} = {batchTotal} 张
                     </div>
@@ -4205,7 +4205,7 @@ export default function LlmLabTab() {
                         return (
                           <div
                             key={it.key}
-                            className="surface-inset flex flex-col gap-2 rounded-[14px] p-3"
+                            className="surface-inset flex flex-col gap-2 rounded-xl p-3"
                           >
                             <div className="flex items-start justify-between gap-2">
                               <div className="min-w-0 text-xs font-semibold text-token-primary">
@@ -4238,7 +4238,7 @@ export default function LlmLabTab() {
                               </div>
                             </div>
                             <div
-                              className="rounded-[12px] overflow-hidden relative bg-token-nested"
+                              className="rounded-lg overflow-hidden relative bg-token-nested"
                               style={{ border: '1px solid var(--border-default)', height: imageThumbHeight }}
                               onClick={() => {
                                 if (!(it.status === 'done' && src)) return;
@@ -4268,7 +4268,7 @@ export default function LlmLabTab() {
 
                               {it.status === 'done' && src ? (
                                 <div
-                                  className="surface-action pointer-events-none absolute bottom-2 left-2 inline-flex h-8 w-8 items-center justify-center rounded-[10px] text-token-secondary"
+                                  className="surface-action pointer-events-none absolute bottom-2 left-2 inline-flex h-8 w-8 items-center justify-center rounded-lg text-token-secondary"
                                   title="点击放大预览"
                                   aria-label="点击放大预览"
                                 >
@@ -4280,7 +4280,7 @@ export default function LlmLabTab() {
                                 <button
                                   type="button"
                                   className={[
-                                    'inline-flex items-center gap-1 rounded-[10px] px-2 py-1 text-[11px] font-semibold',
+                                    'inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-semibold',
                                     'transition-all duration-150',
                                     'border border-token-subtle text-token-primary bg-black/35 backdrop-blur-sm shadow-sm',
                                     'hover-bg-soft hover-border-token hover:-translate-y-px',
@@ -4304,7 +4304,7 @@ export default function LlmLabTab() {
                                 <button
                                   type="button"
                                   className={[
-                                    'inline-flex items-center gap-1 rounded-[10px] px-2 py-1 text-[11px] font-semibold',
+                                    'inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-semibold',
                                     'transition-all duration-150',
                                     'border border-token-subtle text-token-primary bg-black/35 backdrop-blur-sm shadow-sm',
                                     'hover-bg-soft hover-border-token hover:-translate-y-px',
@@ -4337,7 +4337,7 @@ export default function LlmLabTab() {
                           {groups.map((g) => (
                             <div
                               key={g.key}
-                              className="surface-inset flex min-h-0 flex-col rounded-[14px] p-3"
+                              className="surface-inset flex min-h-0 flex-col rounded-xl p-3"
                             >
                               <div className="flex items-center justify-between gap-2">
                                 <div className="truncate text-xs font-semibold text-token-primary" title={g.model.displayName}>
@@ -4349,7 +4349,7 @@ export default function LlmLabTab() {
                               </div>
                               {g.items.length === 0 ? (
                                 <div
-                                  className="surface-inset mt-2 flex items-center justify-center rounded-[12px] text-xs text-token-muted"
+                                  className="surface-inset mt-2 flex items-center justify-center rounded-lg text-xs text-token-muted"
                                   style={{
                                     height: imageThumbHeight,
                                   }}
@@ -4394,13 +4394,13 @@ export default function LlmLabTab() {
                 : '解析模型：意图模型'}
             </div>
 
-            <div className="surface-inset mt-3 flex-1 min-h-0 overflow-auto rounded-[14px] p-3">
+            <div className="surface-inset mt-3 flex-1 min-h-0 overflow-auto rounded-xl p-3">
               {planResult?.items?.length ? (
                 <div className="grid gap-3 grid-cols-1 sm:grid-cols-2 md:grid-cols-3">
                   {planResult.items.map((it, idx) => (
                     <div
                       key={`${idx}_${it.prompt}`}
-                      className="surface-inset flex min-h-0 flex-col rounded-[14px] p-3"
+                      className="surface-inset flex min-h-0 flex-col rounded-xl p-3"
                       style={{
                         minHeight: 306,
                       }}
@@ -4424,13 +4424,13 @@ export default function LlmLabTab() {
                           return (
                             <>
                               <span
-                                className="surface-action inline-flex items-center rounded-[10px] px-2 py-1 text-[11px] font-semibold text-token-secondary"
+                                className="surface-action inline-flex items-center rounded-lg px-2 py-1 text-[11px] font-semibold text-token-secondary"
                                 title="解析到的尺寸（单条覆盖）或回退全局尺寸"
                               >
                                 尺寸：{sizeLabel}
                               </span>
                               <span
-                                className="surface-action inline-flex items-center rounded-[10px] px-2 py-1 text-[11px] font-semibold text-token-secondary"
+                                className="surface-action inline-flex items-center rounded-lg px-2 py-1 text-[11px] font-semibold text-token-secondary"
                                 title="从提示词/尺寸推导出的比例"
                               >
                                 比例：{ratio ?? '—'}
@@ -4442,7 +4442,7 @@ export default function LlmLabTab() {
 
                       {/* 中间区域：做成“预览窗”尺寸与风格，内容展示提示词 */}
                       <div
-                        className="surface-inset mt-2 flex flex-col items-center justify-center gap-2 rounded-[12px] px-3 text-center text-token-muted"
+                        className="surface-inset mt-2 flex flex-col items-center justify-center gap-2 rounded-lg px-3 text-center text-token-muted"
                         style={{
                           height: 208,
                         }}
@@ -4462,7 +4462,7 @@ export default function LlmLabTab() {
                       </div>
 
                       <div className="mt-2 flex items-center justify-between gap-2">
-                        <div className="surface-action inline-flex items-center rounded-[10px] px-2 py-1 text-[11px] font-semibold text-token-secondary">
+                        <div className="surface-action inline-flex items-center rounded-lg px-2 py-1 text-[11px] font-semibold text-token-secondary">
                           条目 #{idx + 1}
                         </div>
                         <Button
@@ -4577,7 +4577,7 @@ export default function LlmLabTab() {
             </div>
             <div
               className={[
-                'surface-inset flex-1 min-h-0 overflow-auto rounded-[14px] p-3 llm-json-scanBox',
+                'surface-inset flex-1 min-h-0 overflow-auto rounded-xl p-3 llm-json-scanBox',
                 previewJsonCheckPhase === 'scanning' ? 'llm-json-scanBox--scanning' : '',
                 previewJsonCheckPhase === 'failed' ? 'llm-json-scanBox--failed' : '',
                 previewJsonCheckPhase === 'passed' ? 'llm-json-scanBox--passed' : '',
@@ -4631,7 +4631,7 @@ export default function LlmLabTab() {
               </Button>
             </div>
 
-            <div className="surface-inset flex-1 min-h-0 overflow-auto rounded-[14px] p-3">
+            <div className="surface-inset flex-1 min-h-0 overflow-auto rounded-xl p-3">
               {imagePreviewDialog.src ? (
                 <div className="w-full h-full flex items-center justify-center">
                   <img
@@ -4678,21 +4678,21 @@ export default function LlmLabTab() {
             <input
               value={createExperimentName}
               onChange={(e) => setCreateExperimentName(e.target.value)}
-              className="prd-field h-10 w-full rounded-[14px] px-3 text-sm outline-none"
+              className="prd-field h-10 w-full rounded-xl px-3 text-sm outline-none"
               placeholder="例如：默认实验"
               autoFocus
             />
             <div className="flex items-center justify-end gap-2">
               <button
                 type="button"
-                className="surface-action inline-flex h-10 items-center justify-center gap-2 rounded-[12px] px-4 text-[13px] font-semibold text-token-primary transition-colors hover-bg-soft disabled:cursor-not-allowed disabled:opacity-60"
+                className="surface-action inline-flex h-10 items-center justify-center gap-2 rounded-lg px-4 text-[13px] font-semibold text-token-primary transition-colors hover-bg-soft disabled:cursor-not-allowed disabled:opacity-60"
                 onClick={() => setCreateExperimentOpen(false)}
               >
                 取消
               </button>
               <button
                 type="button"
-                className="surface-action-accent inline-flex h-10 items-center justify-center gap-2 rounded-[12px] px-4 text-[13px] font-semibold transition-colors hover-bg-soft disabled:cursor-not-allowed disabled:opacity-60"
+                className="surface-action-accent inline-flex h-10 items-center justify-center gap-2 rounded-lg px-4 text-[13px] font-semibold transition-colors hover-bg-soft disabled:cursor-not-allowed disabled:opacity-60"
                 onClick={confirmCreateExperiment}
                 disabled={!createExperimentName.trim()}
               >
@@ -4716,7 +4716,7 @@ export default function LlmLabTab() {
               </div>
               <button
                 type="button"
-                className="surface-action-accent inline-flex h-[30px] shrink-0 items-center justify-center gap-2 rounded-[10px] px-3 text-[12px] font-semibold transition-colors hover-bg-soft disabled:cursor-not-allowed disabled:opacity-60"
+                className="surface-action-accent inline-flex h-[30px] shrink-0 items-center justify-center gap-2 rounded-lg px-3 text-[12px] font-semibold transition-colors hover-bg-soft disabled:cursor-not-allowed disabled:opacity-60"
                 onClick={load}
                 disabled={experimentsLoading}
               >
@@ -4729,12 +4729,12 @@ export default function LlmLabTab() {
                 暂无实验
               </div>
             ) : (
-              <div className="surface-inset max-h-[420px] overflow-auto rounded-[14px] pr-1">
+              <div className="surface-inset max-h-[420px] overflow-auto rounded-xl pr-1">
                 <div className="p-2 grid gap-1">
                   {experiments.map((e) => (
                     <div
                       key={e.id}
-                      className="flex items-center justify-between gap-3 rounded-[12px] px-3 py-2 text-token-primary hover-bg-soft"
+                      className="flex items-center justify-between gap-3 rounded-lg px-3 py-2 text-token-primary hover-bg-soft"
                     >
                       <button
                         type="button"
@@ -4752,7 +4752,7 @@ export default function LlmLabTab() {
 
                       <button
                         type="button"
-                        className="surface-action inline-flex h-[30px] shrink-0 items-center justify-center gap-2 rounded-[10px] px-3 text-[12px] font-semibold text-token-primary transition-colors hover-bg-soft disabled:cursor-not-allowed disabled:opacity-60"
+                        className="surface-action inline-flex h-[30px] shrink-0 items-center justify-center gap-2 rounded-lg px-3 text-[12px] font-semibold text-token-primary transition-colors hover-bg-soft disabled:cursor-not-allowed disabled:opacity-60"
                         onClick={async (evt) => {
                           evt.stopPropagation();
                           const ok = await systemDialog.confirm({
@@ -4779,14 +4779,14 @@ export default function LlmLabTab() {
             <div className="flex items-center justify-end gap-2">
               <button
                 type="button"
-                className="surface-action inline-flex h-10 items-center justify-center gap-2 rounded-[12px] px-4 text-[13px] font-semibold text-token-primary transition-colors hover-bg-soft disabled:cursor-not-allowed disabled:opacity-60"
+                className="surface-action inline-flex h-10 items-center justify-center gap-2 rounded-lg px-4 text-[13px] font-semibold text-token-primary transition-colors hover-bg-soft disabled:cursor-not-allowed disabled:opacity-60"
                 onClick={() => setLoadExperimentOpen(false)}
               >
                 取消
               </button>
               <button
                 type="button"
-                className="surface-action-accent inline-flex h-10 items-center justify-center gap-2 rounded-[12px] px-4 text-[13px] font-semibold transition-colors hover-bg-soft disabled:cursor-not-allowed disabled:opacity-60"
+                className="surface-action-accent inline-flex h-10 items-center justify-center gap-2 rounded-lg px-4 text-[13px] font-semibold transition-colors hover-bg-soft disabled:cursor-not-allowed disabled:opacity-60"
                 onClick={confirmLoadExperiment}
                 disabled={!loadExperimentId}
               >

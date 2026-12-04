@@ -477,7 +477,7 @@ function CreateTransferDialog({
               />
               {selectedReceiver && (
                 <div
-                  className="flex items-center gap-2.5 px-3 py-2 rounded-[8px]"
+                  className="flex items-center gap-2.5 px-3 py-2 rounded-md"
                   style={{ background: 'rgba(34,197,94,0.06)', border: '1px solid rgba(34,197,94,0.15)' }}
                 >
                   <img
@@ -521,7 +521,7 @@ function CreateTransferDialog({
               </div>
               <input
                 type="text"
-                className="w-full rounded-[10px] px-3.5 py-2.5 text-[13px] outline-none transition-all duration-200 focus:ring-1 bg-token-input border border-token-nested text-token-primary"
+                className="w-full rounded-lg px-3.5 py-2.5 text-[13px] outline-none transition-all duration-200 focus:ring-1 bg-token-input border border-token-nested text-token-primary"
                 placeholder="例如：我要换账号了，数据给你"
                 value={message}
                 onChange={(e) => setMessage(e.target.value)}
@@ -537,7 +537,7 @@ function CreateTransferDialog({
                 <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-token-muted" />
                 <input
                   type="text"
-                  className="w-full rounded-[10px] pl-9 pr-3.5 py-2 text-[13px] outline-none transition-all duration-200 focus:ring-1 bg-token-input border border-token-nested text-token-primary"
+                  className="w-full rounded-lg pl-9 pr-3.5 py-2 text-[13px] outline-none transition-all duration-200 focus:ring-1 bg-token-input border border-token-nested text-token-primary"
                   placeholder="搜索工作区、提示词、参考图..."
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
@@ -691,7 +691,7 @@ function DataSection({
         </div>
         <button
           type="button"
-          className="text-[11px] px-2 py-0.5 rounded-[6px] transition-colors hover-bg-soft text-token-accent"
+          className="text-[11px] px-2 py-0.5 rounded transition-colors hover-bg-soft text-token-accent"
           onClick={onToggleAll}
         >
           {selectedCount === count ? '取消全选' : '全选'}
@@ -750,7 +750,7 @@ function WorkspaceCheckItem({ ws, checked, onChange }: { ws: ShareableWorkspace;
   if (isLiterary) {
     return (
       <label
-        className="group cursor-pointer block rounded-[12px] overflow-hidden transition-all duration-200"
+        className="group cursor-pointer block rounded-lg overflow-hidden transition-all duration-200"
         style={{
           background: 'var(--nested-block-bg)',
           border: `1px solid ${checked ? 'var(--accent-primary)' : 'var(--border-subtle)'}`,
@@ -762,7 +762,7 @@ function WorkspaceCheckItem({ ws, checked, onChange }: { ws: ShareableWorkspace;
           {/* Checkbox + Icon area */}
           <div className="shrink-0 w-10 flex flex-col items-center gap-1.5 py-3 pl-2.5">
             <div
-              className="w-[18px] h-[18px] rounded-[5px] flex items-center justify-center transition-all duration-150"
+              className="w-[18px] h-[18px] rounded flex items-center justify-center transition-all duration-150"
               style={{
                 background: checked ? 'var(--accent-primary-solid)' : 'transparent',
                 border: `1.5px solid ${checked ? 'var(--accent-primary)' : 'var(--border-subtle)'}`,
@@ -788,7 +788,7 @@ function WorkspaceCheckItem({ ws, checked, onChange }: { ws: ShareableWorkspace;
             {/* Content preview */}
             {hasContentPreview && (
               <div
-                className="text-[11px] leading-[1.6] rounded-[8px] px-2.5 py-2"
+                className="text-[11px] leading-[1.6] rounded-md px-2.5 py-2"
                 style={{
                   color: 'var(--text-secondary)',
                   background: 'var(--nested-block-bg)',
@@ -816,7 +816,7 @@ function WorkspaceCheckItem({ ws, checked, onChange }: { ws: ShareableWorkspace;
             href={wsRoute}
             target="_blank"
             rel="noopener noreferrer"
-            className="shrink-0 w-7 h-7 mt-2.5 mr-2 rounded-[6px] flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity duration-150"
+            className="shrink-0 w-7 h-7 mt-2.5 mr-2 rounded flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity duration-150"
             style={{ background: 'var(--nested-block-bg)', color: 'var(--text-secondary)' }}
             onClick={(e) => e.stopPropagation()}
             title="在新标签页打开"
@@ -835,7 +835,7 @@ function WorkspaceCheckItem({ ws, checked, onChange }: { ws: ShareableWorkspace;
 
       {/* Cover area */}
       <div
-        className="aspect-[4/3] w-full relative overflow-hidden rounded-[10px] transition-all duration-200"
+        className="aspect-[4/3] w-full relative overflow-hidden rounded-lg transition-all duration-200"
         style={{
           background: 'var(--nested-block-bg)',
           border: `1px solid ${checked ? 'var(--accent-primary)' : 'var(--border-subtle)'}`,
@@ -847,7 +847,7 @@ function WorkspaceCheckItem({ ws, checked, onChange }: { ws: ShareableWorkspace;
         {/* Checkbox overlay - top left */}
         <div className="absolute top-2 left-2 z-10">
           <div
-            className="w-5 h-5 rounded-[5px] flex items-center justify-center transition-all duration-150"
+            className="w-5 h-5 rounded flex items-center justify-center transition-all duration-150"
             style={{
               background: checked ? 'var(--accent-primary-solid)' : 'rgba(0,0,0,0.5)',
               border: `1.5px solid ${checked ? 'var(--accent-primary)' : 'var(--border-subtle)'}`,
@@ -864,7 +864,7 @@ function WorkspaceCheckItem({ ws, checked, onChange }: { ws: ShareableWorkspace;
           href={wsRoute}
           target="_blank"
           rel="noopener noreferrer"
-          className="absolute top-2 right-2 z-10 w-6 h-6 rounded-[6px] flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity duration-150"
+          className="absolute top-2 right-2 z-10 w-6 h-6 rounded flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity duration-150"
           style={{ background: 'rgba(0,0,0,0.5)', color: 'rgba(255,255,255,0.8)', backdropFilter: 'blur(4px)', WebkitBackdropFilter: 'blur(4px)' }}
           onClick={(e) => e.stopPropagation()}
           title="在新标签页打开"
@@ -918,7 +918,7 @@ function ConfigCheckItem({
 }) {
   return (
     <label
-      className="flex items-center gap-3 rounded-[10px] px-3 py-2.5 cursor-pointer transition-all duration-150"
+      className="flex items-center gap-3 rounded-lg px-3 py-2.5 cursor-pointer transition-all duration-150"
       style={{
         background: checked ? 'var(--bg-card-hover)' : 'var(--bg-input)',
         border: `1px solid ${checked ? 'var(--border-strong, var(--border-default))' : 'var(--nested-block-border)'}`,
@@ -926,7 +926,7 @@ function ConfigCheckItem({
     >
       <input type="checkbox" checked={checked} onChange={onChange} className="sr-only" />
       <div
-        className="shrink-0 w-5 h-5 rounded-[5px] flex items-center justify-center transition-all duration-150"
+        className="shrink-0 w-5 h-5 rounded flex items-center justify-center transition-all duration-150"
         style={{
           background: checked ? 'var(--accent-primary-solid)' : 'transparent',
           border: `1.5px solid ${checked ? 'var(--accent-primary)' : 'var(--border-subtle)'}`,

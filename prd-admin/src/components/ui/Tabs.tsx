@@ -36,7 +36,7 @@ export function Tabs({
             type="button"
             onClick={() => handleChange(item.key)}
             className={cn(
-              'flex h-[28px] items-center gap-2 rounded-[9px] px-3 text-[12px] font-semibold transition-colors',
+              'flex h-[28px] items-center gap-2 rounded-md px-3 text-[12px] font-semibold transition-colors',
               isActive
                 ? 'surface-action text-token-primary'
                 : 'text-token-muted hover:text-token-secondary'

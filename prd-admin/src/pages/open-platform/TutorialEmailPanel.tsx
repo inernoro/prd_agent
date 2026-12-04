@@ -420,12 +420,12 @@ function ComposeView() {
                         ? {
                             background: 'var(--button-primary-bg)',
                             color: 'var(--button-primary-fg)',
-                            borderBottomRightRadius: 4,
+                            borderBottomRightRadius: 'var(--radius-tag)',
                           }
                         : {
                             background: 'var(--bg-card)',
                             color: 'var(--text-primary)',
-                            borderBottomLeftRadius: 4,
+                            borderBottomLeftRadius: 'var(--radius-tag)',
                           }
                     }
                   >
@@ -444,7 +444,7 @@ function ComposeView() {
               {generating && (
                 <div className="flex justify-start">
                   <div className="px-3 py-2 rounded-xl text-sm flex items-center gap-2 bg-token-nested"
-                    style={{ color: 'var(--text-muted)', borderBottomLeftRadius: 4 }}>
+                    style={{ color: 'var(--text-muted)', borderBottomLeftRadius: 'var(--radius-tag)' }}>
                     <MapSpinner size={14} />
                     AI 正在生成邮件...
                   </div>
@@ -523,9 +523,9 @@ function TemplatesView() {
     <div className="flex-1 min-h-0 overflow-y-auto space-y-3">
       {previewHtml && (
         <div className="fixed inset-0 z-50 flex items-center justify-center"
-          style={{ background: 'rgba(0,0,0,0.5)' }}
+          style={{ background: 'var(--modal-overlay)' }}
           onClick={() => setPreviewHtml(null)}>
-          <div className="max-w-2xl w-full max-h-[80vh] rounded-lg overflow-hidden"
+          <div className="max-w-2xl w-full max-h-[80vh] rounded-3xl overflow-hidden"
             style={{ background: 'white' }}
             onClick={(e) => e.stopPropagation()}>
             <iframe

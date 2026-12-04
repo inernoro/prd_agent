@@ -119,7 +119,7 @@ export function FailureCard({ failure, onAction }: { failure: QcFailure; onActio
   return (
     <section className="qc-rise" data-qc="failure-card" role="alert">
       <div className="flex items-start gap-3">
-        <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px]" style={{ color: 'var(--accent-fg-error)' }}><AlertTriangle size={17} aria-hidden /></span>
+        <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg" style={{ color: 'var(--accent-fg-error)' }}><AlertTriangle size={17} aria-hidden /></span>
         <div className="min-w-0 flex-1">
           <div className="text-[14px] font-semibold text-token-primary">{failure.message}</div>
           <div className="mt-1 text-[12.5px] leading-5 text-token-secondary">已保存：{failure.saved.join('、')}。</div>
@@ -171,7 +171,7 @@ export function RunProgress({ run }: { run: QcRun }) {
   if (finished && !showSteps) {
     return (
       <button type="button" onClick={() => setShowSteps(true)} data-qc="run-progress"
-        className="flex w-full items-center gap-2 rounded-[10px] px-1 py-1.5 text-left text-[12.5px] hover-bg-soft max-md:min-h-11">
+        className="flex w-full items-center gap-2 rounded-lg px-1 py-1.5 text-left text-[12.5px] hover-bg-soft max-md:min-h-11">
         <CircleCheck size={15} className="shrink-0 text-[color:var(--accent-fg-success)]" aria-hidden />
         <span className="min-w-0 truncate text-token-secondary">{completionLabel}{finishedTime && `，${finishedTime}`}</span>
         <span className="ml-auto inline-flex shrink-0 items-center gap-0.5 text-token-muted">过程<ChevronDown size={13} /></span>

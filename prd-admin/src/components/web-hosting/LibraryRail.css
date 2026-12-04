@@ -79,7 +79,7 @@
   justify-content: center;
   width: 24px;
   height: 24px;
-  border-radius: 6px;
+  border-radius: var(--radius-tag);
   color: var(--text-muted);
   cursor: pointer;
 }

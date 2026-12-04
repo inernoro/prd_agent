@@ -1327,7 +1327,7 @@ export function DailyLogPanel() {
                     size="sm"
                     onClick={handleQuickAdd}
                     disabled={!quickInput.trim() || saving || totalSelectedTagCount === 0}
-                    style={{ borderRadius: 12 }}
+                    style={{ borderRadius: 'var(--radius-control)' }}
                   >
                     <Send size={13} />
                   </Button>
@@ -1337,7 +1337,7 @@ export function DailyLogPanel() {
                     title="AI 润色当前输入"
                     onClick={() => setPolishTarget({ scope: 'quick', text: quickInput.trim() })}
                     disabled={!quickInput.trim() || saving}
-                    style={{ borderRadius: 12 }}
+                    style={{ borderRadius: 'var(--radius-control)' }}
                   >
                     <Sparkles size={13} style={{ color: 'rgba(168, 85, 247, 0.9)' }} />
                   </Button>

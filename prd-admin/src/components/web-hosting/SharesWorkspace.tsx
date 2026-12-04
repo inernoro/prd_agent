@@ -364,7 +364,7 @@ function TierSection({
           <div
             key={l.id}
             // 一行一条，用细线分开；失效的整行压暗，不再给每一行套框或上底色
-            className="group flex flex-wrap items-center gap-4 rounded-[10px] px-3 py-3 transition-colors hover-bg-soft"
+            className="group flex flex-wrap items-center gap-4 rounded-lg px-3 py-3 transition-colors hover-bg-soft"
             style={{ boxShadow: 'inset 0 -1px 0 var(--border-faint)', opacity: tier === 'active' ? 1 : 0.65 }}
           >
             <div className="min-w-0 flex-1 basis-60">
@@ -514,7 +514,7 @@ function RowButton({
       type="button"
       onClick={onClick}
       disabled={disabled}
-      className="inline-flex h-7 items-center whitespace-nowrap rounded-[7px] px-2.5 text-[12px]"
+      className="inline-flex h-7 items-center whitespace-nowrap rounded-md px-2.5 text-[12px]"
       style={{
         background: danger ? 'var(--semantic-danger-soft)' : accent ? 'var(--semantic-warning-soft)' : 'var(--bg-secondary)',
         color: danger ? 'var(--accent-fg-danger)' : accent ? 'var(--semantic-warning-text)' : 'var(--text-secondary)',

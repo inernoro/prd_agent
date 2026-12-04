@@ -98,7 +98,7 @@ export function SelectionRewritePrompt({
         </span>
         <button
           onClick={onClose}
-          className="w-5 h-5 rounded-[6px] flex items-center justify-center cursor-pointer hover-bg-soft transition-colors"
+          className="w-5 h-5 rounded flex items-center justify-center cursor-pointer hover-bg-soft transition-colors"
           style={{ color: 'var(--text-muted)' }}
           title="关闭（Esc）"
         >
@@ -118,7 +118,7 @@ export function SelectionRewritePrompt({
             }
           }}
           placeholder="想怎么改？例：能否细化一些？"
-          className="flex-1 h-8 px-2.5 rounded-[10px] text-[12px] outline-none"
+          className="flex-1 h-8 px-2.5 rounded-lg text-[12px] outline-none"
           style={SELECTION_OVERLAY_FIELD}
         />
         <button
@@ -232,7 +232,7 @@ export function InlineDiffReviewBar({
           </span>
           <button
             onClick={onStop}
-            className="h-6.5 px-2 rounded-[8px] text-[11px] font-semibold flex items-center gap-1 cursor-pointer bg-token-nested border border-token-subtle shrink-0"
+            className="h-6.5 px-2 rounded-md text-[11px] font-semibold flex items-center gap-1 cursor-pointer bg-token-nested border border-token-subtle shrink-0"
             style={{ color: 'var(--text-secondary)' }}
             title="停止生成，保留已改好的部分"
           >
@@ -256,14 +256,14 @@ export function InlineDiffReviewBar({
           </span>
           <button
             onClick={onRetry}
-            className="h-6.5 px-2 rounded-[8px] text-[11px] font-semibold flex items-center gap-1 cursor-pointer shrink-0"
+            className="h-6.5 px-2 rounded-md text-[11px] font-semibold flex items-center gap-1 cursor-pointer shrink-0"
             style={SELECTION_OVERLAY_CHIP}
           >
             <RotateCcw size={10} /> 重试
           </button>
           <button
             onClick={onDiscard}
-            className="h-6.5 px-2 rounded-[8px] text-[11px] font-semibold flex items-center gap-1 cursor-pointer shrink-0"
+            className="h-6.5 px-2 rounded-md text-[11px] font-semibold flex items-center gap-1 cursor-pointer shrink-0"
             style={SELECTION_OVERLAY_CHIP}
           >
             <Undo2 size={10} /> 撤销
@@ -281,7 +281,7 @@ export function InlineDiffReviewBar({
           </span>
           <button
             onClick={onRetry}
-            className="h-7 w-7 rounded-[8px] flex items-center justify-center cursor-pointer shrink-0"
+            className="h-7 w-7 rounded-md flex items-center justify-center cursor-pointer shrink-0"
             style={SELECTION_OVERLAY_CHIP}
             title="换个说法重新改"
           >
@@ -290,7 +290,7 @@ export function InlineDiffReviewBar({
           <button
             onClick={onDiscard}
             disabled={applying}
-            className="h-7 px-2.5 rounded-[8px] text-[11px] font-semibold flex items-center gap-1 cursor-pointer shrink-0 disabled:opacity-40"
+            className="h-7 px-2.5 rounded-md text-[11px] font-semibold flex items-center gap-1 cursor-pointer shrink-0 disabled:opacity-40"
             style={SELECTION_OVERLAY_CHIP}
             title="丢弃这次改动，恢复原文"
           >
@@ -299,7 +299,7 @@ export function InlineDiffReviewBar({
           <button
             onClick={onAccept}
             disabled={applying}
-            className="h-7 px-3 rounded-[8px] text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer shrink-0 disabled:opacity-40"
+            className="h-7 px-3 rounded-md text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer shrink-0 disabled:opacity-40"
             style={SELECTION_OVERLAY_PRIMARY}
             title="把改动保存进文档"
           >

@@ -35,7 +35,7 @@ function SectionHeader({
     <div className="flex items-center justify-between gap-3 mb-3 shrink-0">
       <div className="flex items-center gap-2.5 min-w-0">
         <div
-          className="surface-state-danger flex h-7 w-7 shrink-0 items-center justify-center rounded-[8px]"
+          className="surface-state-danger flex h-7 w-7 shrink-0 items-center justify-center rounded-md"
         >
           {icon}
         </div>
@@ -147,7 +147,7 @@ export function MyFavoriteSkills() {
         >
           <div className="text-[13px] font-medium">还没有收藏的技能</div>
           <div className="text-[11px] max-w-[320px] leading-relaxed">
-            去海鲜市场的「技能」Tab，在喜欢的卡片右上角点♥️收藏，收藏列表会出现在这里
+            去海鲜市场的「技能」Tab，在喜欢的卡片右上角点收藏，就会出现在这里
           </div>
           <Button
             variant="secondary"
@@ -189,10 +189,10 @@ function FavoriteSkillRow({
 }) {
   return (
     <div
-      className="surface-row group flex items-center gap-3 rounded-[10px] border border-token-nested px-3 py-2.5 transition-colors"
+      className="surface-row group flex items-center gap-3 rounded-lg border border-token-nested px-3 py-2.5 transition-colors"
     >
       <div
-        className="surface-action-accent flex h-9 w-9 shrink-0 items-center justify-center rounded-[8px] text-[18px]"
+        className="surface-action-accent flex h-9 w-9 shrink-0 items-center justify-center rounded-md text-[18px]"
       >
         {item.iconEmoji || <Package size={16} />}
       </div>

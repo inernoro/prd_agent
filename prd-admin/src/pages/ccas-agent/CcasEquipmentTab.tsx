@@ -144,7 +144,7 @@ export function CcasEquipmentTab({ meta }: Props) {
     <div className="grid min-h-0 flex-1 grid-cols-1 auto-rows-max content-start gap-8 overflow-y-auto lg:grid-cols-[360px_1fr] lg:auto-rows-auto lg:content-stretch lg:overflow-hidden">
       {/* 左：生成表单 */}
       <div className="flex flex-col gap-3 pr-1 lg:min-h-0 lg:overflow-y-auto" style={{ overscrollBehavior: 'contain' }}>
-        <section className="rounded-[14px] bg-token-nested p-4">
+        <section className="rounded-xl bg-token-nested p-4">
           <h2 className="text-sm font-medium text-token-primary mb-3 flex items-center gap-1.5">
             <Plus className="w-4 h-4" /> 生成新素材
           </h2>
@@ -210,7 +210,7 @@ export function CcasEquipmentTab({ meta }: Props) {
           </div>
         </section>
 
-        <section className="rounded-[14px] bg-token-nested p-4">
+        <section className="rounded-xl bg-token-nested p-4">
           <h2 className="text-sm font-medium text-token-primary mb-3 flex items-center gap-1.5">
             <Upload className="w-4 h-4" /> 上传本地图片
           </h2>
@@ -301,7 +301,7 @@ export function CcasEquipmentTab({ meta }: Props) {
             items.map((it) => (
               <div
                 key={it.id}
-                className="rounded-[14px] bg-token-nested overflow-hidden flex flex-col"
+                className="rounded-xl bg-token-nested overflow-hidden flex flex-col"
               >
                 <div className="aspect-square bg-token-nested relative">
                   <img src={it.url} alt={it.equipmentType} className="w-full h-full object-contain" loading="lazy" />

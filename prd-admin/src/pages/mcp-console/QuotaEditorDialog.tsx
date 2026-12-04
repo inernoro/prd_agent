@@ -215,7 +215,7 @@ export function QuotaEditorDialog({
                     value={fixedModel}
                     disabled={modelsLoading}
                     onChange={(e) => setFixedModel(e.target.value)}
-                    className="h-9 rounded-[9px] px-2.5 text-[12px]"
+                    className="h-9 rounded-md px-2.5 text-[12px]"
                     style={{
                       background: 'var(--bg-secondary)',
                       border: '1px solid transparent',
@@ -234,7 +234,7 @@ export function QuotaEditorDialog({
             <button
               type="button"
               onClick={() => changeOpen(false)}
-              className="h-9 rounded-[10px] px-4 text-[13px] font-medium"
+              className="h-9 rounded-lg px-4 text-[13px] font-medium"
               style={{
                 background: 'var(--bg-card)',
                 border: '1px solid var(--border-subtle)',
@@ -247,7 +247,7 @@ export function QuotaEditorDialog({
               type="button"
               disabled={saving}
               onClick={() => void save()}
-              className="h-9 rounded-[10px] px-4 text-[13px] font-semibold disabled:opacity-60"
+              className="h-9 rounded-lg px-4 text-[13px] font-semibold disabled:opacity-60"
               style={{ background: 'var(--accent-primary-solid)', color: 'var(--accent-on-primary)' }}
             >
               {saving ? '保存中…' : '保存设置'}
@@ -284,7 +284,7 @@ function QuotaField({
         aria-label={label}
         inputMode="numeric"
         onChange={(e) => onChange(e.target.value.replace(/[^0-9]/g, ''))}
-        className="h-8 w-[92px] rounded-[9px] px-2.5 text-right text-[13px] tabular-nums"
+        className="h-8 w-[92px] rounded-md px-2.5 text-right text-[13px] tabular-nums"
         style={{
           background: 'var(--bg-secondary)',
           border: '1px solid transparent',

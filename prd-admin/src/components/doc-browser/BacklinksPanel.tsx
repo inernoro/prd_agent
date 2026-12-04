@@ -208,7 +208,7 @@ export function BacklinksPanel({ entryId, onLoaded, onJumpToEntry }: Props) {
                 background: 'var(--selection-bg)',
                 color: 'var(--selection-text)',
                 padding: '2px 8px',
-                borderRadius: 10,
+                borderRadius: 'var(--radius-control)',
                 fontSize: 11,
                 fontWeight: 500,
               }}
@@ -226,7 +226,7 @@ export function BacklinksPanel({ entryId, onLoaded, onJumpToEntry }: Props) {
                   style={{
                     background: 'var(--bg-nested)',
                     border: '1px solid transparent',
-                    borderRadius: 8,
+                    borderRadius: 'var(--radius-item)',
                     padding: '14px 16px',
                     cursor: 'pointer',
                     textAlign: 'left',
@@ -265,7 +265,7 @@ export function BacklinksPanel({ entryId, onLoaded, onJumpToEntry }: Props) {
                           color: 'var(--semantic-purple-text)',
                           background: 'var(--semantic-purple-bg)',
                           padding: '1px 6px',
-                          borderRadius: 8,
+                          borderRadius: 'var(--radius-item)',
                           fontWeight: 500,
                         }}
                       >
@@ -326,7 +326,7 @@ export function BacklinksPanel({ entryId, onLoaded, onJumpToEntry }: Props) {
                 background: 'var(--bg-nested)',
                 color: 'var(--text-muted)',
                 padding: '1px 6px',
-                borderRadius: 8,
+                borderRadius: 'var(--radius-item)',
                 fontSize: 10,
                 fontWeight: 500,
               }}
@@ -344,7 +344,7 @@ export function BacklinksPanel({ entryId, onLoaded, onJumpToEntry }: Props) {
                   style={{
                     background: 'var(--semantic-info-bg)',
                     border: '1px solid var(--semantic-info-border)',
-                    borderRadius: 6,
+                    borderRadius: 'var(--radius-tag)',
                     padding: '4px 10px',
                     cursor: 'pointer',
                     fontSize: 12,

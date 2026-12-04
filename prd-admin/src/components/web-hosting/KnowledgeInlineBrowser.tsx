@@ -256,7 +256,7 @@ export default function KnowledgeInlineBrowser({
         type="button"
         aria-pressed={active}
         onClick={() => chooseStore(id)}
-        className="flex min-h-10 w-full items-center justify-between gap-2 rounded-[10px] px-3 py-2 text-left text-[13px] transition-colors hover-bg-soft focus-visible:outline-none focus-visible:ring-2"
+        className="flex min-h-10 w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-left text-[13px] transition-colors hover-bg-soft focus-visible:outline-none focus-visible:ring-2"
         style={{
           background: active ? 'var(--selection-bg)' : undefined,
           color: active ? 'var(--text-primary)' : 'var(--text-secondary)',
@@ -305,7 +305,7 @@ export default function KnowledgeInlineBrowser({
 
       <div className="flex min-h-0 min-w-0 flex-col">
         <form
-          className="mx-4 mb-1.5 mt-3.5 flex h-10 shrink-0 items-center gap-2 rounded-[10px] px-3"
+          className="mx-4 mb-1.5 mt-3.5 flex h-10 shrink-0 items-center gap-2 rounded-lg px-3"
           style={{ background: 'var(--bg-secondary)', border: '1px solid transparent' }}
           onSubmit={(event) => { event.preventDefault(); setKeyword(keywordInput.trim()); }}
         >
@@ -346,14 +346,14 @@ export default function KnowledgeInlineBrowser({
                   disabled={disabled}
                   onClick={() => toggle(selection)}
                   title={`${selection.storeName} / ${selection.title}`}
-                  className="flex w-full items-center gap-3 rounded-[10px] px-2.5 py-3 text-left transition-colors hover-bg-soft disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2"
+                  className="flex w-full items-center gap-3 rounded-lg px-2.5 py-3 text-left transition-colors hover-bg-soft disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2"
                   style={{
                     background: checked ? 'var(--bg-card-hover)' : undefined,
                     opacity: blocked ? 0.55 : undefined,
                   }}
                 >
                   <span
-                    className="flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-[4px]"
+                    className="flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded"
                     style={{
                       background: checked ? 'var(--accent-primary)' : 'transparent',
                       border: `1.5px solid ${checked ? 'var(--accent-primary)' : 'var(--border-strong)'}`,
@@ -379,7 +379,7 @@ export default function KnowledgeInlineBrowser({
               onClick={() => void loadMoreEntries()}
               disabled={loadingMore}
               data-knowledge-load-more
-              className="mt-1 w-full rounded-[10px] px-2.5 py-2.5 text-[12px] text-token-secondary transition-colors hover-bg-soft disabled:opacity-60"
+              className="mt-1 w-full rounded-lg px-2.5 py-2.5 text-[12px] text-token-secondary transition-colors hover-bg-soft disabled:opacity-60"
               style={{ border: '1px dashed var(--border-default)' }}
             >
               {loadingMore

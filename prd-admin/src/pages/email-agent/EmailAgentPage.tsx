@@ -310,7 +310,7 @@ function EmailTemplateDetail({
               <Button variant="secondary" size="sm" onClick={onDuplicate}>
                 <Files className="w-3.5 h-3.5" />
               </Button>
-              <button type="button" onClick={onDelete} className="h-[28px] px-2 rounded-[9px] text-token-muted hover:text-red-300 hover-bg-soft inline-flex items-center">
+              <button type="button" onClick={onDelete} className="h-[28px] px-2 rounded-md text-token-muted hover:text-red-300 hover-bg-soft inline-flex items-center">
                 <Trash2 className="w-3.5 h-3.5" />
               </button>
             </>
@@ -411,7 +411,7 @@ function EmailHelpDrawer({ open, onClose }: { open: boolean; onClose: () => void
   if (!open) return null;
 
   const drawer = (
-    <div className="fixed inset-0 z-[100] flex justify-end" style={{ background: 'rgba(0,0,0,0.55)' }} onClick={onClose}>
+    <div className="fixed inset-0 z-[100] flex justify-end" style={{ background: 'var(--modal-overlay)' }} onClick={onClose}>
       <aside
         className="h-full border-l border-token-subtle bg-token-card shadow-2xl flex flex-col"
         style={{ width: 'min(92vw, 480px)', maxHeight: '100vh' }}

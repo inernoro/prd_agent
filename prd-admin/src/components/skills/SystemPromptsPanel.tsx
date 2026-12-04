@@ -260,12 +260,12 @@ export function SystemPromptsPanel() {
   return (
     <div className="flex flex-col gap-4 flex-1 min-h-0">
       {err && (
-        <div className="rounded-[14px] px-4 py-3 text-sm" style={{ border: '1px solid transparent', background: 'var(--nested-block-bg)', color: 'rgba(255,120,120,0.95)' }}>
+        <div className="rounded-xl px-4 py-3 text-sm" style={{ border: '1px solid transparent', background: 'var(--nested-block-bg)', color: 'rgba(255,120,120,0.95)' }}>
           {err}
         </div>
       )}
       {msg && (
-        <div className="rounded-[14px] px-4 py-3 text-sm" style={{ border: '1px solid transparent', background: 'var(--nested-block-bg)', color: 'rgba(34,197,94,0.95)' }}>
+        <div className="rounded-xl px-4 py-3 text-sm" style={{ border: '1px solid transparent', background: 'var(--nested-block-bg)', color: 'rgba(34,197,94,0.95)' }}>
           {msg}
         </div>
       )}
@@ -286,7 +286,7 @@ export function SystemPromptsPanel() {
               return (
                 <div
                   key={r}
-                  className="rounded-[16px] px-4 py-3.5 transition-all duration-200 cursor-pointer hover:scale-[1.01]"
+                  className="rounded-xl px-4 py-3.5 transition-all duration-200 cursor-pointer hover:scale-[1.01]"
                   style={{
                     background: active
                       ? 'linear-gradient(135deg, rgba(99, 102, 241, 0.12) 0%, rgba(99, 102, 241, 0.08) 100%)'
@@ -307,7 +307,7 @@ export function SystemPromptsPanel() {
                     <div className="text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>{label}</div>
                     <button
                       type="button"
-                      className="h-[28px] px-2.5 rounded-[10px] text-[12px] font-semibold transition-colors inline-flex items-center gap-1.5 shrink-0"
+                      className="h-[28px] px-2.5 rounded-lg text-[12px] font-semibold transition-colors inline-flex items-center gap-1.5 shrink-0"
                       style={{ background: 'var(--bg-input-hover)', border: '1px solid var(--border-default)', color: 'var(--text-primary)' }}
                       onClick={(e) => { e.stopPropagation(); goTest(r); }}
                       title="跳转到 AI 百宝箱手动选模型对话（PRD 解读 Web 端已下线）"
@@ -396,7 +396,7 @@ export function SystemPromptsPanel() {
                     onChange={(e) => setStructured((prev) => ({ ...prev, [field.key]: e.target.value }))}
                     placeholder={field.placeholder}
                     disabled={loading || saving || !settings}
-                    className="flex-1 min-h-0 w-full rounded-[14px] px-3 py-2.5 text-[13px] outline-none resize-none"
+                    className="flex-1 min-h-0 w-full rounded-xl px-3 py-2.5 text-[13px] outline-none resize-none"
                     style={{
                       border: '1px solid transparent',
                       background: 'var(--bg-secondary)',
@@ -414,7 +414,7 @@ export function SystemPromptsPanel() {
                 onChange={(e) => setSystemPromptText(e.target.value)}
                 placeholder="建议包含：资料使用说明、输出结构（Markdown 小节）、PRD 未覆盖时的处理方式、边界约束等"
                 disabled={loading || saving || !settings}
-                className="h-full w-full rounded-[14px] px-3 py-3 text-sm outline-none resize-none"
+                className="h-full w-full rounded-xl px-3 py-3 text-sm outline-none resize-none"
                 style={{
                   border: '1px solid transparent',
                   background: 'var(--nested-block-bg)',

@@ -507,7 +507,7 @@ export default function SystemImagerySettings() {
       {!hasModel && (
         <div
           className="text-xs"
-          style={{ padding: '10px 12px', borderRadius: '10px', background: 'var(--bg-secondary)', color: 'var(--text-muted)' }}
+          style={{ padding: '10px 12px', borderRadius: 'var(--radius-control)', background: 'var(--bg-secondary)', color: 'var(--text-muted)' }}
         >
           当前没有可用的文生图模型，生成按钮不可用。请先到 LLM Gateway 控制台（左下角「模型网关」→ 模型池）配置一个 text2img 池。
         </div>
@@ -516,7 +516,7 @@ export default function SystemImagerySettings() {
       {inventoryFailed && (
         <div
           className="text-xs"
-          style={{ padding: '10px 12px', borderRadius: '10px', background: 'var(--bg-secondary)', color: 'var(--accent-fg-amber)' }}
+          style={{ padding: '10px 12px', borderRadius: 'var(--radius-control)', background: 'var(--bg-secondary)', color: 'var(--accent-fg-amber)' }}
         >
           配图清单没拉到，这一屏现在不知道哪些图位真的缺图，生成按钮已停用。
           刷新重试即可；在拉到清单之前不要生成，否则会把已经有的图重画一遍。
@@ -533,7 +533,7 @@ export default function SystemImagerySettings() {
           <div
             key={module.id}
             style={{
-              borderRadius: '12px',
+              borderRadius: 'var(--radius-control)',
               border: '1px solid transparent',
               background: 'var(--bg-nested)',
               overflow: 'hidden',
@@ -549,7 +549,7 @@ export default function SystemImagerySettings() {
                 className="text-[11px] shrink-0"
                 style={{
                   padding: '1px 6px',
-                  borderRadius: '6px',
+                  borderRadius: 'var(--radius-tag)',
                   background: 'var(--bg-secondary)',
                   color: 'var(--text-muted)',
                   fontFamily: 'var(--font-mono, ui-monospace, monospace)',
@@ -625,7 +625,7 @@ export default function SystemImagerySettings() {
                       style={{
                         width: '108px',
                         height: '72px',
-                        borderRadius: '8px',
+                        borderRadius: 'var(--radius-item)',
                         border: '1px solid transparent',
                         background: running ? HATCH : 'var(--bg-secondary)',
                         backgroundColor: 'var(--bg-secondary)',
@@ -750,7 +750,7 @@ export default function SystemImagerySettings() {
                   minHeight: 0,
                   resize: 'vertical',
                   padding: '12px',
-                  borderRadius: '10px',
+                  borderRadius: 'var(--radius-control)',
                   border: '1px solid transparent',
                   background: 'var(--bg-secondary)',
                   color: 'var(--text-primary)',

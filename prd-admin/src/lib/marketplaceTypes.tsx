@@ -159,7 +159,7 @@ const PREVIEW_HEIGHT = '100px';
  */
 const PromptPreviewRenderer: React.FC<{ item: MarketplacePrompt }> = ({ item }) => (
   <div
-    className="overflow-auto border rounded-[6px] bg-token-nested"
+    className="overflow-auto border rounded bg-token-nested"
     style={{ borderColor: 'var(--border-subtle)', height: PREVIEW_HEIGHT }}
   >
     <style>{`
@@ -195,7 +195,7 @@ const RefImagePreviewRenderer: React.FC<{ item: MarketplaceRefImage }> = ({ item
   <div className="grid gap-2" style={{ gridTemplateColumns: 'minmax(0, 1fr) 100px', height: PREVIEW_HEIGHT }}>
     {/* 左侧：提示词预览 */}
     <div
-      className="overflow-auto border rounded-[6px] p-2 bg-token-nested"
+      className="overflow-auto border rounded p-2 bg-token-nested"
       style={{ borderColor: 'var(--border-subtle)' }}
     >
       <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
@@ -204,7 +204,7 @@ const RefImagePreviewRenderer: React.FC<{ item: MarketplaceRefImage }> = ({ item
     </div>
     {/* 右侧：图片预览（简单边框，非透明图无需象棋格） */}
     <div
-      className="flex items-center justify-center overflow-hidden rounded-[6px] bg-token-nested border border-token-subtle"
+      className="flex items-center justify-center overflow-hidden rounded bg-token-nested border border-token-subtle"
 
     >
       {item.imageUrl ? (
@@ -240,7 +240,7 @@ const WatermarkPreviewRenderer: React.FC<{ item: MarketplaceWatermark }> = ({ it
     />
     {/* 右侧：预览图 */}
     <div
-      className="relative flex items-center justify-center overflow-hidden rounded-[6px]"
+      className="relative flex items-center justify-center overflow-hidden rounded"
       style={{
         background: item.previewUrl
           ? 'repeating-conic-gradient(#3a3a3a 0% 25%, #2a2a2a 0% 50%) 50% / 12px 12px'
@@ -321,7 +321,7 @@ const SkillPreviewRenderer: React.FC<{ item: MarketplaceSkill }> = ({ item }) =>
 
   return (
     <div
-      className="relative overflow-hidden rounded-[6px] flex bg-token-nested"
+      className="relative overflow-hidden rounded flex bg-token-nested"
       style={{ height: PREVIEW_HEIGHT, border: '1px solid rgba(56, 189, 248, 0.22)' }}
     >
       {/* 左：封面图 / 兜底 emoji */}
@@ -414,7 +414,7 @@ const SkillPreviewRenderer: React.FC<{ item: MarketplaceSkill }> = ({ item }) =>
               type="button"
               onClick={(e) => stopAndOpen(e, item.previewUrl)}
               title={item.previewUrl!}
-              className="inline-flex items-center gap-1 px-1.5 rounded-[4px] text-[10px] transition-colors hover-bg-soft min-w-0"
+              className="inline-flex items-center gap-1 px-1.5 rounded text-[10px] transition-colors hover-bg-soft min-w-0"
               style={{
                 height: 18,
                 color: 'rgba(125, 211, 252, 0.92)',

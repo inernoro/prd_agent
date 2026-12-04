@@ -737,7 +737,10 @@ describe('主题系统契约', () => {
       tokens.indexOf('/* 固定暗色可视化表面'),
     );
 
-    ['accent', 'status-done', 'status-going', 'status-idle'].forEach((name) => {
+    // 周报不再另立一套浅色品牌色，强调色在两个主题里都跟随全站
+    expect(darkBlock).toContain('--report-accent: var(--accent-primary);');
+    expect(lightBlock).not.toContain('--report-accent:');
+    ['status-done', 'status-going', 'status-idle'].forEach((name) => {
       expect(darkBlock).toContain(`--report-${name}:`);
       expect(lightBlock).toContain(`--report-${name}:`);
     });

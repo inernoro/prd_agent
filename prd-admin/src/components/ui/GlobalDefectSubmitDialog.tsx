@@ -955,7 +955,7 @@ export function GlobalDefectSubmitDialog() {
                         key={opt.value}
                         type="button"
                         onClick={() => setSeverity(opt.value)}
-                        className={`px-2 py-1 rounded-[7px] text-[11px] font-medium transition-opacity hover:opacity-90 ${
+                        className={`px-2 py-1 rounded-md text-[11px] font-medium transition-opacity hover:opacity-90 ${
                           active ? 'surface-action-accent' : 'surface-action'
                         }`}
                       >

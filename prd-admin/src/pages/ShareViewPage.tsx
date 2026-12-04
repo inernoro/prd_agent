@@ -76,7 +76,7 @@ function SlideKeyboardInvite({ yield: stepAside }: { yield?: boolean }) {
 
   const key: React.CSSProperties = {
     display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
-    minWidth: 20, height: 20, padding: '0 5px', borderRadius: 5,
+    minWidth: 20, height: 20, padding: '0 5px', borderRadius: 'var(--radius-tag)',
     background: 'var(--bg-tertiary)', border: '1px solid var(--border-default)',
     fontSize: 11, fontFamily: 'ui-monospace, monospace', lineHeight: 1,
   };
@@ -150,7 +150,7 @@ export const LATE_SWAP_GUARD_MS = 6000;
 const OVERLAY_CHIP: React.CSSProperties = {
   position: 'absolute',
   padding: '7px 11px',
-  borderRadius: 8,
+  borderRadius: 'var(--radius-item)',
   background: 'rgba(17,17,17,0.82)',
   color: 'rgba(255,255,255,0.86)',
   fontSize: 12,
@@ -654,7 +654,7 @@ function ShareViewContent({ tokenOverride, siteIdOverride, passwordOverride, emb
               style={{
                 marginTop: 20,
                 padding: '10px 24px',
-                borderRadius: 10,
+                borderRadius: 'var(--radius-control)',
                 border: '1px solid rgba(96, 165, 250, 0.5)',
                 background: 'rgba(96, 165, 250, 0.18)',
                 color: '#fff',
@@ -744,7 +744,7 @@ function ShareViewContent({ tokenOverride, siteIdOverride, passwordOverride, emb
             <div
               className="surface-tone-dark"
               style={{
-                margin: '0 0 20px', padding: '10px 14px', borderRadius: 10, textAlign: 'left',
+                margin: '0 0 20px', padding: '10px 14px', borderRadius: 'var(--radius-control)', textAlign: 'left',
                 background: 'var(--semantic-warning-soft)', border: '1px solid var(--semantic-warning-border)',
                 color: 'var(--text-secondary)', fontSize: 13, lineHeight: 1.65,
               }}
@@ -767,7 +767,7 @@ function ShareViewContent({ tokenOverride, siteIdOverride, passwordOverride, emb
                 autoFocus
                 style={{
                   padding: '10px 40px 10px 16px',
-                  borderRadius: 10,
+                  borderRadius: 'var(--radius-control)',
                   border: `1px solid ${wrongPassword ? 'rgba(239, 68, 68, 0.5)' : 'var(--border-subtle)'}`,
                   background: 'var(--nested-block-bg)',
                   color: '#fff',
@@ -797,7 +797,7 @@ function ShareViewContent({ tokenOverride, siteIdOverride, passwordOverride, emb
               disabled={submitting || !password.trim()}
               style={{
                 padding: '10px 20px',
-                borderRadius: 10,
+                borderRadius: 'var(--radius-control)',
                 border: 'none',
                 background: wrongPassword
                   ? 'linear-gradient(135deg, rgba(239, 68, 68, 0.8), rgba(239, 68, 68, 0.6))'
@@ -1148,7 +1148,7 @@ function ShareViewContent({ tokenOverride, siteIdOverride, passwordOverride, emb
                 height: 38,
                 display: 'grid',
                 placeItems: 'center',
-                borderRadius: 10,
+                borderRadius: 'var(--radius-control)',
                 background: 'var(--panel-solid)',
                 color: 'var(--text-primary)',
                 boxShadow: '0 6px 18px rgba(0,0,0,0.24)',
@@ -1347,7 +1347,7 @@ const styles: Record<string, React.CSSProperties> = {
     zIndex: 2,
     maxWidth: 440,
     width: '90%',
-    borderRadius: 20,
+    borderRadius: 'var(--radius-panel)',
     // 素色材质会全局清除 backdrop-filter：底色必须自身够不透明（承载密码表单），不能靠 blur 救可读性
     background: 'rgba(14, 15, 20, 0.92)',
     backdropFilter: 'blur(40px) saturate(130%)',

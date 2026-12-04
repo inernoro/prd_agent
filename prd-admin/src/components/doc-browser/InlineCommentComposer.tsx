@@ -65,7 +65,7 @@ export function InlineCommentComposer({
         top,
         left,
         width,
-        borderRadius: 14,
+        borderRadius: 'var(--radius-card)',
         padding: 12,
         background: 'var(--overlay-panel-bg)',
         border: '1px solid rgba(168,85,247,0.4)',
@@ -77,7 +77,7 @@ export function InlineCommentComposer({
     >
       <div className="flex items-center justify-between mb-2">
         <span className="text-[10px] font-semibold" style={{ color: 'var(--text-muted)' }}>划词批注</span>
-        <button onClick={onClose} className="w-5 h-5 rounded-[6px] flex items-center justify-center cursor-pointer hover-bg-soft transition-colors"
+        <button onClick={onClose} className="w-5 h-5 rounded flex items-center justify-center cursor-pointer hover-bg-soft transition-colors"
           style={{ color: 'var(--text-muted)' }} title="关闭">
           <X size={13} />
         </button>
@@ -87,7 +87,7 @@ export function InlineCommentComposer({
         <span className="text-[10px] font-semibold" style={{ color: 'var(--accent-fg-violet)' }}>你选中的内容</span>
       </div>
       <div
-        className="px-2.5 py-1.5 rounded-[8px] text-[12px] mb-2 max-h-24 overflow-y-auto"
+        className="px-2.5 py-1.5 rounded-md text-[12px] mb-2 max-h-24 overflow-y-auto"
         style={{
           background: 'rgba(168,85,247,0.12)',
           // 顺序敏感：border shorthand 必须在 borderLeft 之前，否则 shorthand 会重置左侧
@@ -113,7 +113,7 @@ export function InlineCommentComposer({
         }}
         placeholder="写下你的批注…（⌘/Ctrl + Enter 发送）"
         rows={3}
-        className="w-full px-2.5 py-2 rounded-[8px] text-[12px] outline-none resize-none bg-token-nested border border-token-subtle"
+        className="w-full px-2.5 py-2 rounded-md text-[12px] outline-none resize-none bg-token-nested border border-token-subtle"
         style={{ color: 'var(--text-primary)' }}
       />
       <div className="flex items-center justify-between mt-2">
@@ -124,7 +124,7 @@ export function InlineCommentComposer({
         <button
           onClick={handleSubmit}
           disabled={submitting || !draft.trim()}
-          className="h-7 px-3 rounded-[8px] text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+          className="h-7 px-3 rounded-md text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
           style={{ background: 'rgba(168,85,247,0.18)', border: '1px solid rgba(168,85,247,0.35)', color: 'var(--accent-fg-violet)' }}
         >
           {submitting ? <MapSpinner size={11} /> : <Send size={11} />}
