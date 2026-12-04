@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 /** 首页主视觉的外壳：没有 WebGL 有静态图，减少动态先给静帧，离开就释放，句子来自真实材料，转场落到页面上的字 */
+import { readFileSync } from 'node:fs';
 import { act, createRef } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { MemoryRouter } from 'react-router-dom';
@@ -132,4 +133,15 @@ it('核摆在文字和卡片中间空出来的地方，各种窗口都不压字�
     const narrow = w < 1100, copy = { x0: 70, y0: 120, x1: narrow ? 500 : 640, y1: 480 }, at = heroLayout({ w, h, phone: false, narrow }, copy, { x0: 70, y0: h - 290, x1: w - 70, y1: h }, copy);
     expect(at.core.x - at.core.r).toBeGreaterThan(copy.x1); expect(at.core.x + at.core.r).toBeLessThan(w); expect(at.core.y + at.core.r).toBeLessThan(h - 290);
   }
+});
+it('手机上材料标签和建议各占一行横着滑，矮的手机核和标题一起往上收，「提问」才不会被挤出去', () => {
+  const css = readFileSync('src/pages/emergence/workbench/workbench.css', 'utf8'), phone = css.slice(css.indexOf('@media (max-width: 767px)')), low = css.slice(css.indexOf('@media (max-width: 767px) and (max-height: 740px)'));
+  expect(phone).toContain('  .emw-scope { flex-wrap: nowrap; overflow-x: auto;');
+  expect(phone).toContain('  .emw-scope > * { flex: none; }');
+  expect(css).toMatch(/\.emw-suggest \{ display: flex;[^}]*overflow-x: auto;/);
+  const top = (block: string) => Number(block.match(/\.emw-hero \{[^}]*?padding(?:-top)?: (\d+)px/)![1]), at = (y0: number) => heroLayout({ w: 359, h: 539, phone: true, narrow: true }, { x0: 14, y0, x1: 345, y1: y0 + 300 }, { x0: 0, y0: 600, x1: 359, y1: 800 }, { x0: 14, y0: y0 + 100, x1: 345, y1: y0 + 300 });
+  const tall = 50 + top(phone), short = 50 + top(low);
+  expect(short).toBeLessThanOrEqual(tall - 50);
+  expect(at(short).core.r).toBeLessThan(at(tall).core.r);
+  for (const y0 of [tall, short]) expect(y0 - at(y0).core.y - at(y0).core.r, '核和标题之间留得下两行句子').toBeGreaterThan(60);
 });

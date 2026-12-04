@@ -22,11 +22,11 @@ export interface Flight { at: number; place?: (strips: HTMLElement[]) => void }
 const FAR: Rect = { x0: -9e3, y0: -9e3, x1: -8e3, y1: -8e3 };
 const box = (el: Element, base: DOMRect): Rect => { const r = el.getBoundingClientRect(); return { x0: r.left - base.left, y0: r.top - base.top, x1: r.right - base.left, y1: r.bottom - base.top }; };
 
-/** 核摆在哪、多大：由标题栏、输入框和「最近涌现」中间空出来的地方决定 */
+/** 核摆在哪、多大（矮的手机上文字靠上，核跟着收小）：由标题栏、输入框和「最近涌现」中间空出来的地方决定 */
 export function heroLayout(stage: { w: number; h: number; phone: boolean; narrow: boolean }, copy: Rect, recent: Rect, composer: Rect): Layout {
-  const { w, h, phone, narrow } = stage;
+  const { w, h, phone, narrow } = stage, short = copy.y0 < 260;
   if (phone) return {
-    w, h, phone, icon: false, core: { x: w / 2, y: 140, r: 54 }, field: Math.min(w * 0.52, 190),
+    w, h, phone, icon: false, core: short ? { x: w / 2, y: 116, r: 46 } : { x: w / 2, y: 140, r: 54 }, field: Math.min(w * 0.52, 190),
     quiet: [{ x0: -50, x1: w + 50, y0: copy.y0 - 4, y1: h + 900 }, FAR], source: { x: w / 2, y: copy.y0 },
   };
   const left = copy.x1 + (narrow ? 26 : 44), free = Math.max(120, w - left), top = Math.max(200, Math.min(recent.y0, h));

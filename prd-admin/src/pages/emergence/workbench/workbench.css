@@ -580,8 +580,9 @@
   .emw .emw-chip { min-height: 44px; max-width: 100%; }
   .emw-chip > button:first-of-type { min-height: 42px; }
   .emw-chip > button:last-child { width: 40px; height: 42px; min-height: 42px; }
-  .emw-compose[data-studio] .emw-scope { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
-  .emw-compose[data-studio] .emw-scope > * { flex: none; }
+  /* 放了几份材料都只占一行，横着滑：不把「提问」挤到屏幕外面 */
+  .emw-scope { flex-wrap: nowrap; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; }
+  .emw-scope > * { flex: none; }
   .emw-scope > span:first-child { display: none; }
   .emw .emw-suggest > button { min-height: 44px; }
   .emw-tools .map-btn { padding-inline: 8px; font-size: 13px; white-space: nowrap; flex: none; }
@@ -692,8 +693,9 @@
   .emw .emw-chip { min-height: 44px; }
 }
 @media (prefers-reduced-motion: reduce) { .emw-picker * { transition-duration: .01ms !important; } }
-/* 矮的手机：太阳靠上、缩小，目标、行星和进度才都放得下 */
+/* 矮的手机：太阳靠上、缩小，目标、行星和进度才都放得下；首页的「提问」也露得出来 */
 @media (max-width: 767px) and (max-height: 740px) {
+  .emw-hero { padding-top: 186px; } .emw-hero h1 { margin-bottom: 14px; font-size: 34px; }
   .emw[data-mode=gather] .emw-core { top: calc(20% + 38px); transform: translate(-50%, -50%) scale(.66); }
   .emw[data-mode=gather][data-phase=pick] .emw-core { transform: translate(-50%, -50%) scale(.7); }
   .emw[data-mode=gather]:is([data-phase=origin], [data-phase=spread]) .emw-core { top: calc(20% + 34px); transform: translate(-50%, -50%) scale(.7); }
