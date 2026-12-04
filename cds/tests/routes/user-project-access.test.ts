@@ -171,10 +171,12 @@ describe('human project grants through the production server', () => {
 
   it('isolates project, cached branch and build-profile lists; old owner keeps global access', async () => {
     expect((await call('GET', '/api/projects', member)).body).toMatchObject({ projects: [], canManageProjects: false });
+    expect((await call('GET', '/api/projects?view=workspace-picker', member)).body.projects).toEqual([]);
     // Warm the all-project cache as owner before the member request.
     expect((await call('GET', '/api/branches')).body.branches).toHaveLength(2);
     expect((await grant(['project-a'])).status).toBe(200);
     expect((await call('GET', '/api/projects', member)).body.projects.map((p: any) => p.id)).toEqual(['project-a']);
+    expect((await call('GET', '/api/projects?view=workspace-picker', member)).body.projects.map((p: { id: string }) => p.id)).toEqual(['project-a']);
     const branches = await call('GET', '/api/branches', member);
     expect(branches.body.branches.map((b: any) => b.projectId)).toEqual(['project-a']);
     expect(branches.body.capacity).toBeUndefined();

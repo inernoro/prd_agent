@@ -72,7 +72,8 @@ export function createDesignWorkspaceRouter(deps: {
     }
     let projection: DesignWorkspaceRead | undefined;
     if (view === 'summary' && id === undefined && version === undefined && fromVersion === undefined) projection = { summary: true };
-    else if (view === undefined && id !== undefined) projection = { designId: designId(id, '稿件编号'),
+    else if ((view === undefined || view === 'content') && id !== undefined) projection = { designId: designId(id, '稿件编号'),
+      ...(view === 'content' ? { contentOnly: true } : {}),
       ...(version === undefined ? {} : { version: readVersion(version) }),
       ...(fromVersion === undefined ? {} : { fromVersion: readVersion(fromVersion) }) };
     else if (view !== undefined || version !== undefined || fromVersion !== undefined) return invalidDesign('请指定稿件和需要读取的版本');
