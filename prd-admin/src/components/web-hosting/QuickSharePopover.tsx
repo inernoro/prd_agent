@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Check, ChevronRight, Copy, Eye, Globe, Lock, QrCode, Settings2, Share2, Timer, Trash2, Users } from 'lucide-react';
 
 // 加载态一律走 MapSpinner（frontend-architecture 的强制规则）：品牌色与动效语言要统一，
 // 各处自己拿个图标转圈就会散。这个文件此前三处都是自己转的。
 import { QRCodeSVG } from 'qrcode.react';
 
+import { Button } from '@/components/design/Button';
 import { MapSpinner } from '@/components/ui/VideoLoader';
 import { AnchoredMenu } from '@/components/ui/AnchoredMenu';
 import { toast } from '@/lib/toast';
@@ -38,6 +39,7 @@ import { isWideningBeyondCollaborators, runWithPrivateSourceGate } from './priva
 export function QuickSharePopover({
   anchorEl = null,
   inline = false,
+  createOnOpen = false,
   site,
   links,
   onClose,
@@ -46,6 +48,8 @@ export function QuickSharePopover({
 }: {
   anchorEl?: HTMLElement | null;
   inline?: boolean;
+  /** 打开就生成并复制链接：外面那颗按钮已经写着「分享」，不用再点一次 */
+  createOnOpen?: boolean;
   site: { id: string; title: string };
   /** 已加载的全部分享链接（本页 loadShares 的结果），面板自己从里面挑这个站点的那条 */
   links: ShareLinkItem[];
@@ -151,6 +155,18 @@ export function QuickSharePopover({
     }
   };
 
+  // 外面点过「分享」的人要的就是链接：先只说结果，想改再展开
+  const [brief, setBrief] = useState(createOnOpen);
+  const createdOnOpen = useRef(false);
+  useEffect(() => {
+    if (!createOnOpen || createdOnOpen.current) return;
+    createdOnOpen.current = true;
+    if (link) void copy(quickShareUrl(origin, link));
+    else void handleCreate();
+    // 只在打开那一刻做一次
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const patch = async (kind: 'visibility' | 'expiry', body: { visibility?: ShareVisibility; expiresInDays?: number }) => {
     if (!link) return;
     setBusy(kind);
@@ -209,6 +225,19 @@ export function QuickSharePopover({
   const url = link ? quickShareUrl(origin, link) : '';
   // 存量链接没有这个字段，按后端读路径的口径当 public——不是当 owner-only（见 resolveVisibility）
   const visibility: ShareVisibility = link ? resolveVisibility(link) : 'public';
+
+  if (brief && !busy && link) {
+    return (
+      <div className="flex items-center gap-3">
+        <p className="min-w-0 flex-1 text-[13px] leading-relaxed text-token-secondary">{describeQuickShare(link)}</p>
+        <button type="button" onClick={() => setBrief(false)} className="h-9 shrink-0 text-[13px] text-token-secondary underline underline-offset-2">改一下</button>
+        <Button variant="primary" onClick={() => { void copy(url); }}><Copy size={14} />复制链接</Button>
+      </div>
+    );
+  }
+  if (brief) {
+    return <Button variant="primary" className="w-full" disabled={busy !== null} onClick={() => { void handleCreate(); }}>{busy ? <><MapSpinner size={14} />正在生成链接</> : '分享'}</Button>;
+  }
 
   const content = (
     <>

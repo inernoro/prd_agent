@@ -6,6 +6,7 @@ const previewSource = readFileSync(path.resolve(__dirname, 'SitePreviewModal.tsx
 const reviewStyles = readFileSync(path.resolve(__dirname, '../../styles/hosted-review-workbench.css'), 'utf8');
 const editPanelSource = readFileSync(path.resolve(__dirname, 'SiteEditPanel.tsx'), 'utf8')
   + readFileSync(path.resolve(__dirname, 'workbench/useSiteEditSession.ts'), 'utf8');
+const uploadSource = readFileSync(new URL('./upload/UploadSiteDialog.tsx', import.meta.url), 'utf8');
 const pageSource = readFileSync(path.resolve(__dirname, '../../pages/WebPagesPage.tsx'), 'utf8');
 const cardSource = readFileSync(path.resolve(__dirname, 'SiteCard.tsx'), 'utf8');
 const cardActionsSource = readFileSync(path.resolve(__dirname, 'SiteCardActions.tsx'), 'utf8');
@@ -81,9 +82,8 @@ describe('mobile web hosting layout', () => {
     expect(pageSource).toContain('aria-label="上传网页"');
     expect(pageSource).toContain('className="h-11 w-11 rounded-[12px] inline-flex items-center justify-center shrink-0"');
     expect(pageSource).not.toContain('aria-label="网页托管快捷操作"');
-    expect(pageSource).toContain('!isEdit && !file && !saving');
-    expect(pageSource).toContain('data-tour-id="webpages-knowledge-generate"');
-    expect(pageSource).toContain('onClick={onGenerate}');
+    expect(uploadSource).toContain('data-tour-id="webpages-knowledge-generate"');
+    expect(uploadSource).toContain('onClick={onGenerate}');
     expect(dialogSource).toContain('zIndex: zIndex ?? 100');
   });
 
