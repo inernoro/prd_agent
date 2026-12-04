@@ -31,9 +31,9 @@ public sealed class EmergenceLensService(MongoDbContext db)
     /// <summary>放进来的同名同副的卡换成新的，不会越放越多。返回没放进去的原因</summary>
     public async Task<string?> AddAsync(string userId, IReadOnlyList<EmergenceLens> cards)
     {
-        var ready = cards.Select((x, i) => Clean(x, userId, i)).OfType<EmergenceLens>().DistinctBy(x => x.Id).Take(MaxPerImport).ToList();
+        var ready = Prepare(cards, userId, DateTime.UtcNow);
         if (ready.Count == 0) return "没有可以放进来的论点。每张要有名字和一句要问的话";
-        if (ready.Any(x => Standard.Any(s => s.Deck == x.Deck))) return $"「{ready[0].Deck}」是内置的一副，换个名字再放";
+        if (BuiltInDeck(ready) is { } taken) return $"「{taken}」是内置的一副，换个名字再放";
         var ids = ready.Select(x => x.Id).ToList();
         var others = await db.EmergenceLenses.CountDocumentsAsync(x => x.OwnerId == userId && !ids.Contains(x.Id), cancellationToken: CancellationToken.None);
         if (others + ready.Count > MaxOwned) return $"自己的论点最多 {MaxOwned} 张，先去掉几副不用的";
@@ -45,7 +45,14 @@ public sealed class EmergenceLensService(MongoDbContext db)
     public Task RemoveDeckAsync(string userId, string deck) =>
         db.EmergenceLenses.DeleteManyAsync(x => x.OwnerId == userId && x.Deck == deck, CancellationToken.None);
 
-    public static EmergenceLens? Clean(EmergenceLens card, string userId, int order)
+    /// <summary>同一次放进来的用同一个时间。列表先按时间倒着排，各取各的时间会把前面的卡排到后面</summary>
+    public static List<EmergenceLens> Prepare(IEnumerable<EmergenceLens> cards, string userId, DateTime at) =>
+        cards.Select((x, i) => Clean(x, userId, i, at)).OfType<EmergenceLens>().DistinctBy(x => x.Id).Take(MaxPerImport).ToList();
+
+    /// <summary>撞上内置的是哪一副</summary>
+    public static string? BuiltInDeck(IEnumerable<EmergenceLens> cards) => cards.FirstOrDefault(x => Standard.Any(s => s.Deck == x.Deck))?.Deck;
+
+    private static EmergenceLens? Clean(EmergenceLens card, string userId, int order, DateTime at)
     {
         string? Text(string? value, int max) => string.IsNullOrWhiteSpace(value) ? null : EmergencePrompts.Clip(value.ReplaceLineEndings(" ").Trim(), max);
         var title = Text(card.Title, 24);
@@ -56,7 +63,7 @@ public sealed class EmergenceLensService(MongoDbContext db)
         {
             Id = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes($"emergence-lens\n{userId}\n{deck}\n{title}"))).ToLowerInvariant()[..32],
             OwnerId = userId, Deck = deck, Title = title, Ask = ask, Part = Text(card.Part, 40), Code = Text(card.Code, 12), Source = Text(card.Source, 80),
-            Breaks = Text(card.Breaks, 600), See = Text(card.See, 600), Fix = Text(card.Fix, 600), Order = order,
+            Breaks = Text(card.Breaks, 600), See = Text(card.See, 600), Fix = Text(card.Fix, 600), Order = order, CreatedAt = at,
         };
     }
 

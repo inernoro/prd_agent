@@ -354,8 +354,8 @@
 .emw-lens-ghost em { position: absolute; left: 12px; top: calc(100% + 7px); padding: 4px 11px; border-radius: 999px; background: var(--emw-core); color: var(--button-primary-fg); font-size: 12.5px; font-style: normal; white-space: nowrap; }
 .react-flow__node[data-over] > *, [data-armed] .react-flow__node-emergence:hover > * { outline: 4px dashed var(--emw-paper); outline-offset: 5px; border-radius: 22px; }
 [data-armed] :is(.react-flow__node-emergence, .react-flow__node-origin, .emw-sun) { cursor: crosshair; }
-.emw-armed { position: absolute; left: 50%; top: 12px; z-index: 6; translate: -50% 0; display: flex; align-items: center; gap: 8px; margin: 0; padding: 7px 8px 7px 17px; border-radius: 999px; background: var(--emw-paper); color: var(--emw-ink); font-size: 14px; font-weight: 620; white-space: nowrap; }
-.emw .emw-armed button { display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; color: var(--emw-ink); }
+.emw-armed { position: absolute; left: 0; right: 0; bottom: 14px; z-index: 7; width: fit-content; max-width: calc(100% - 24px); display: flex; align-items: center; gap: 8px; margin: 0 auto; padding: 7px 8px 7px 17px; border-radius: 999px; background: var(--emw-paper); color: var(--emw-ink); font-size: 14px; font-weight: 620; line-height: 1.4; }
+.emw .emw-armed button { flex: none; display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; color: var(--emw-ink); }
 .emw-asking { position: absolute; z-index: 3; left: 50%; bottom: calc(100% + 42px); translate: -50% 0; padding: 5px 13px; border-radius: 999px; background: var(--emw-paper); color: var(--emw-ink); font-size: 13px; font-weight: 620; white-space: nowrap; animation: emw-ask .7s ease-in-out infinite alternate; }
 .emw-kid .emw-asking { bottom: calc(100% - 8px); } .emw-origin .emw-asking { bottom: auto; top: 150px; } [data-compact] .emw-asking { font-size: 20px; }
 @keyframes emw-ask { to { translate: -50% -4px } }

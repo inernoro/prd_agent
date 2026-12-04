@@ -30,6 +30,20 @@ public class EmergenceProbeTests
     }
 
     [Fact]
+    public void Material_the_goal_came_from_cannot_be_taken_away()
+    {
+        var origin = new EmergenceNode { Id = "o", NodeType = EmergenceNodeType.Seed };
+        var direction = new EmergenceNode { Id = "a", ParentId = "o", Refs = { new EmergenceRef { MaterialId = "别的", Paragraph = 1 } } };
+        var nodes = new List<EmergenceNode> { origin, direction };
+        EmergenceTreeRules.UserOf(nodes, "m").ShouldBeNull();
+        EmergenceTreeRules.Retarget(origin, "甲段说的事", EmergenceSources.ToRef(Material, 1));
+        EmergenceTreeRules.UserOf(nodes, "m").ShouldBe("目标");
+        EmergenceTreeRules.UserOf(nodes, "别的").ShouldBe("有方向");
+        EmergenceTreeRules.Retarget(origin, "手写的一句", null);
+        EmergenceTreeRules.UserOf(nodes, "m").ShouldBeNull("换了目标就能拿走");
+    }
+
+    [Fact]
     public void What_hardens_the_goal_goes_with_the_whole_tree()
     {
         var nodes = new List<EmergenceNode>
@@ -61,12 +75,32 @@ public class EmergenceProbeTests
     public void Same_card_put_in_again_replaces_itself()
     {
         EmergenceLens Card(string title) => new() { Deck = "评分表", Title = title, Ask = "有没有写清楚\n给谁用" };
-        var first = EmergenceLensService.Clean(Card("给谁用"), "u", 0)!;
-        EmergenceLensService.Clean(Card("给谁用"), "u", 5)!.Id.ShouldBe(first.Id);
-        EmergenceLensService.Clean(Card("给谁用"), "别人", 0)!.Id.ShouldNotBe(first.Id);
+        EmergenceLens One(EmergenceLens card, string user = "u") => EmergenceLensService.Prepare(new[] { card }, user, DateTime.UtcNow).Single();
+        var first = One(Card("给谁用"));
+        One(Card("给谁用")).Id.ShouldBe(first.Id);
+        One(Card("给谁用"), "别人").Id.ShouldNotBe(first.Id);
         first.Ask.ShouldBe("有没有写清楚 给谁用");
         first.Own.ShouldBeTrue();
-        EmergenceLensService.Clean(new EmergenceLens { Title = "只有名字" }, "u", 0).ShouldBeNull();
+        EmergenceLensService.Prepare(new[] { new EmergenceLens { Title = "只有名字" } }, "u", DateTime.UtcNow).ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void Cards_put_in_together_stay_in_the_order_of_the_file()
+    {
+        // 慢一点也不能乱：取卡的过程里时间在走
+        IEnumerable<EmergenceLens> Slow()
+        {
+            for (var i = 0; i < 5; i++) { Thread.Sleep(3); yield return new EmergenceLens { Deck = "评分表", Title = $"第 {i} 张", Ask = "有没有写清楚给谁用" }; }
+        }
+        EmergenceLensService.Prepare(Slow(), "u", DateTime.UtcNow).OrderByDescending(x => x.CreatedAt).ThenBy(x => x.Order).Select(x => x.Title)
+            .ShouldBe(Enumerable.Range(0, 5).Select(i => $"第 {i} 张"));
+    }
+
+    [Fact]
+    public void Says_which_deck_has_the_same_name_as_a_built_in_one()
+    {
+        var cards = new[] { "评分表", "五层防线" }.Select(deck => new EmergenceLens { Deck = deck, Title = "给谁用", Ask = "有没有写清楚给谁用" });
+        EmergenceLensService.BuiltInDeck(EmergenceLensService.Prepare(cards, "u", DateTime.UtcNow)).ShouldBe("五层防线");
     }
 
     // ── 追问 ──
@@ -124,6 +158,9 @@ public class EmergenceProbeTests
         var grown = EmergenceTreeRules.FromProbe(nodes, target, probe);
         (grown.ParentId, grown.Title, grown.Task, grown.Audience, grown.Face).ShouldBe(("a", "周末没人答", "由选择页先给答案", "第一次来的客户", (int?)null));
         grown.Refs.Single().Paragraph.ShouldBe(1, "没引新的就沿用它问的那条的依据");
-        EmergenceTreeRules.FromProbe(nodes, origin, probe).Face.ShouldBe(1, "从目标长出来的是主方向，有自己的行星");
+        EmergenceTreeRules.Retarget(origin, "乙段说的事", EmergenceSources.ToRef(Material, 2));
+        var fromGoal = EmergenceTreeRules.FromProbe(nodes, origin, probe);
+        fromGoal.Face.ShouldBe(1, "从目标长出来的是主方向，有自己的行星");
+        fromGoal.Refs.Single().Paragraph.ShouldBe(2, "目标只有定为目标的那一段时，依据就是它");
     }
 }

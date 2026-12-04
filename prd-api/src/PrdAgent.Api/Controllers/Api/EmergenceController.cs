@@ -346,9 +346,11 @@ public class EmergenceController : ControllerBase
     public async Task<IActionResult> RemoveMaterial(string treeId, string materialId)
     {
         if (await OwnTreeAsync(treeId) == null) return TreeMissing();
-        if (await _db.EmergenceNodes.CountDocumentsAsync(x => x.TreeId == treeId && x.Refs.Any(r => r.MaterialId == materialId), cancellationToken: None) > 0)
-            return Bad("有方向正在用这份材料，不能移除。可以新开一次涌现。");
-        var cited = await _db.EmergenceMessages.CountDocumentsAsync(x => x.TreeId == treeId && x.Refs.Any(r => r.MaterialId == materialId), cancellationToken: None) > 0;
+        var nodes = await _db.EmergenceNodes.Find(x => x.TreeId == treeId).ToListAsync(None);
+        if (EmergenceTreeRules.UserOf(nodes, materialId) is { } user)
+            return Bad($"{user}正在用这份材料，不能移除。可以新开一次涌现。");
+        // 讨论和追问里引用过的只是移出范围，旧引用仍点得开
+        var cited = await _db.EmergenceProbes.CountDocumentsAsync(x => x.TreeId == treeId && x.Refs.Any(r => r.MaterialId == materialId), cancellationToken: None) > 0 || await _db.EmergenceMessages.CountDocumentsAsync(x => x.TreeId == treeId && x.Refs.Any(r => r.MaterialId == materialId), cancellationToken: None) > 0;
         if (cited)
             await _db.EmergenceMaterials.UpdateOneAsync(x => x.Id == materialId && x.TreeId == treeId, Builders<EmergenceMaterial>.Update.Set(x => x.RemovedAt, DateTime.UtcNow), cancellationToken: None);
         else await _db.EmergenceMaterials.DeleteOneAsync(x => x.Id == materialId && x.TreeId == treeId, None);

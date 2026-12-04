@@ -17,6 +17,13 @@ public static class EmergenceTreeRules
     public static List<EmergenceRef> Cited(IEnumerable<EmergenceNode> nodes) =>
         nodes.SelectMany(x => x.GoalRef == null ? x.Refs : x.Refs.Append(x.GoalRef)).ToList();
 
+    /// <summary>谁在用这份材料，说给用户听。没人用才能移除；目标取自哪一段也算在用</summary>
+    public static string? UserOf(IReadOnlyCollection<EmergenceNode> nodes, string materialId)
+    {
+        bool Uses(EmergenceNode node) => Cited(new[] { node }).Any(x => x.MaterialId == materialId);
+        return nodes.Any(x => x.NodeType != EmergenceNodeType.Seed && Uses(x)) ? "有方向" : nodes.Any(Uses) ? "目标" : null;
+    }
+
     /// <summary>换目标。上一次带进来的那一段跟着撤掉，讨论里攒下的依据不动</summary>
     public static void Retarget(EmergenceNode origin, string goal, EmergenceRef? from)
     {
@@ -83,7 +90,7 @@ public static class EmergenceTreeRules
     /// <summary>追问出来的问题单独做一条。内容就是问出来的那些，不再问一次模型</summary>
     public static EmergenceNode FromProbe(IReadOnlyCollection<EmergenceNode> nodes, EmergenceNode target, EmergenceProbe probe)
     {
-        var refs = probe.Refs.Count > 0 ? probe.Refs : target.Refs.Take(2).ToList();
+        var refs = probe.Refs.Count > 0 ? probe.Refs : Cited(new[] { target }).DistinctBy(x => x.Key).Take(2).ToList();
         var goal = target.NodeType == EmergenceNodeType.Seed;
         return new EmergenceNode
         {
