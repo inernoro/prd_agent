@@ -110,13 +110,16 @@ describe('isolated installed design acceptance', () => {
     const pair = { fixtureDigest: 'c'.repeat(64), reference: thumbnail.toString('base64'),
       implementation: thumbnail.toString('base64'), checks: {}, rules: {} };
     let layoutIssues: unknown = [];
+    let referenceTimedOut = false;
     const requests: Array<{ commit: string; buildDigest: string; prototype: string }> = [];
     shell.addResponsePattern(/^docker create /, () => ({ stdout: id, stderr: '', exitCode: 0 }));
     shell.addResponse('docker rm -f ' + id, { stdout: '', stderr: '', exitCode: 0 });
     shell.addResponsePattern(/^docker start /, (_match, options) => {
       const request = JSON.parse(options!.stdin!);
       requests.push(request);
-      return { stdout: JSON.stringify({ ok: true, result: { ...pair, layoutIssues } }), stderr: '', exitCode: 0 };
+      const reply = referenceTimedOut ? { ok: false, code: 'design_capture_reference_timeout', message: '打开发布原型超时（15 秒）。' }
+        : { ok: true, result: { ...pair, layoutIssues } };
+      return { stdout: JSON.stringify(reply), stderr: '', exitCode: 0 };
     });
     try {
       await mkdir(path.join(root, 'assets'));
@@ -143,6 +146,9 @@ describe('isolated installed design acceptance', () => {
       expect(requests[2].buildDigest).not.toEqual(requests[0].buildDigest);
       layoutIssues = [false];
       expect(await capture(captureInput)).not.toHaveProperty('layoutIssues');
+      referenceTimedOut = true;
+      await expect(capture(captureInput)).rejects.toMatchObject({ status: 422, code: 'design_capture_reference_timeout',
+        message: '打开发布原型超时（15 秒）。' });
     } finally {
       await rm(root, { force: true, recursive: true });
     }
