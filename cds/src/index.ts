@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import { notificationFunction } from './shared/notification-templates.js';
 import { NotificationReportRecorder, systemForProject } from './services/notification-report.js';
 import type { AlarmEvent } from './services/alarm-route.js';
@@ -204,6 +205,12 @@ import { selfCheckAuth, SELF_CHECK_HEADER } from './services/self-check-auth.js'
 const configPath = process.argv[2] || undefined;
 const config = loadConfig(configPath);
 
+function logStartupStage(stage: string, startedAt: number): void {
+  console.log(`[startup-timing] ${JSON.stringify({ stage, durationMs: Math.round(performance.now() - startedAt),
+    sinceProcessStartMs: Math.round(process.uptime() * 1000) })}`);
+}
+
+
 /**
  * 启动依赖起不来时的磁盘诊断：**仓库盘与 docker 数据根都量**（Codex 十轮 P2）。
  * mongo 的数据落在 docker 那侧，两者常不在同一个文件系统上；2026-07-27 撑爆的
@@ -247,6 +254,7 @@ async function startExecutionPool(name: string, pool: IsolatedShellExecutor | Ob
     console.warn(`[execution-pool] ${JSON.stringify({ name, outcome: 'unavailable', ...pool.getLifecycle() })}`);
   }
 }
+const executionPoolStartedAt = performance.now();
 await startExecutionPool('operation', operationShell, '[execution] 操作执行器暂不可用；明确拒绝任务，不从Master启动命令。');
 if (!isPreviewInstance()) {
   await Promise.all([
@@ -257,6 +265,7 @@ if (!isPreviewInstance()) {
     startExecutionPool('container-event', eventStreams, '[observation] 容器事件执行器暂不可用；保留未知状态。'),
   ]);
 }
+logStartupStage('execution-pools', executionPoolStartedAt);
 if (isPreviewInstance()) {
   console.log('[preview-instance] CDS 预览实例模式已启用：宿主操作(docker/systemd/nginx)已禁用，');
   console.log('[preview-instance] 后台服务(janitor/auto-lifecycle/docker-events/self-update)将跳过启动。');
@@ -2192,8 +2201,10 @@ async function initStateService(): Promise<void> {
   console.log(`  [storage] mongo backend active (uri=${uri.replace(/\/\/[^@]*@/, '//***:***@')}, db=${dbName})`);
 }
 
+const storageStartedAt = performance.now();
 await initStateService();
 config.storageInstanceId = await stateService.ensureStorageInstanceId(config.storageInstanceId);
+logStartupStage('state-restore', storageStartedAt);
 const acceptanceResourceRoot = path.resolve(process.env.CDS_RESOURCE_ROOT || '/var/lib/cds-resource-lifecycle');
 const ownedResourceLifecycle = new OwnedResourceLifecycle({ shell, instanceId: config.storageInstanceId,
   journal: stateService.resourceRetirementJournal(config.storageInstanceId, 'tasks'),
@@ -2542,14 +2553,16 @@ await initAuthStore();
       const yaml = fs.readFileSync(file, 'utf-8');
       const cds = parseCdsCompose(yaml);
       if (!cds) continue;
+      let changed = false;
       for (const bp of cds.buildProfiles) {
         if (!bp.deployModes || Object.keys(bp.deployModes).length === 0) continue;
         const existing = stateService.getBuildProfile(bp.id);
-        if (existing) {
+        if (existing && !isDeepStrictEqual(existing.deployModes, bp.deployModes)) {
           stateService.updateBuildProfile(bp.id, { deployModes: bp.deployModes });
+          changed = true;
         }
       }
-      stateService.save();
+      if (changed) stateService.save([{ kind: 'global' }]);
       break; // Only process first matching compose file
     } catch { /* skip */ }
   }
@@ -2737,6 +2750,7 @@ const containerService = new ContainerService(shell, config, {
   getInfraPublishHosts: () => stateService.getInfraPublishHosts(),
 }, activeServerEventLogStore, startupStreams, userLogHub);
 
+const runtimeRestoreStartedAt = performance.now();
 await containerService.restoreStaticWebRuntimes(stateService.getAllBranches());
 // 对外受理部署前恢复并核对历史预约；只读 Docker 实况，未知结果保留，绝不停止或删除容器。
 const localMemoryBranches = stateService.getAllBranches().filter(branch =>
@@ -2746,6 +2760,7 @@ const memoryRecovery = await restoreDeploymentMemoryReservations(localMemoryBran
 if (memoryRecovery.confirmedFinished || memoryRecovery.retained) console.log(
   `  [deployment-memory] 批量核验已结束 ${memoryRecovery.confirmedFinished} 项历史预约，恢复 ${memoryRecovery.retained} 项待确认预约`,
 );
+logStartupStage('runtime-restore', runtimeRestoreStartedAt);
 
 // 2026-09-08 宿主过载复盘：托管容器挂低权重 slice。探测一次 docker cgroup driver，
 // 决定 docker run 要不要带 --cgroup-parent（systemd driver 才有权重效果）。
@@ -4191,6 +4206,7 @@ janitorService.setRemoveFn(async id => {
     return;
   }
   try {
+    const infraReconcileStartedAt = performance.now();
     const discovered = await containerService.discoverInfraContainers();
     const stateServices = stateService.getInfraServices();
 
@@ -4230,7 +4246,10 @@ janitorService.setRemoveFn(async id => {
       console.log(`  [infra] ${stateServices.length} service(s) configured, ${running} running`);
     }
 
+    logStartupStage('infra-reconcile', infraReconcileStartedAt);
+
     // ── Discover and reconcile app containers ──
+    const appReconcileStartedAt = performance.now();
     const appDiscovery = await containerService.discoverAppContainersWithStatus();
     const appContainers = appDiscovery.containers;
     const branches = stateService.getAllBranches();
@@ -4509,6 +4528,7 @@ janitorService.setRemoveFn(async id => {
       console.log(`  [boot] Recovered ${recoveredInFlight} stale in-flight branch(es) because services were already running.`);
       stateService.save();
     }
+    logStartupStage('app-reconcile', appReconcileStartedAt);
   } catch (err) {
     console.error('  [infra] Discovery failed:', (err as Error).message);
   }
@@ -4863,12 +4883,9 @@ janitorService.setRemoveFn(async id => {
     dockerEventMonitor.start();
     void systemLogMonitor.start();
     if (schedulerService.isEnabled()) {
-      for (const b of stateService.getAllBranches()) {
-        if (b.heatState === undefined && b.status === 'running') {
-          b.heatState = 'hot';
-        }
-      }
-      stateService.save();
+      const changedBranches = stateService.getAllBranches().filter(branch => branch.heatState === undefined && branch.status === 'running');
+      for (const branch of changedBranches) branch.heatState = 'hot';
+      if (changedBranches.length) stateService.save(changedBranches.map(branch => ({ kind: 'branches', id: branch.id })));
       schedulerService.start();
     }
     if (config.mode !== 'executor') {
@@ -5919,6 +5936,7 @@ function listenWithRetry(
   // 监听地址（见 services/listen-host.ts）：单机部署只绑回环，对外走前置 nginx；
   // 集群角色（executor / 已注册远端成员）自动放开——那种部署里别的机器确实要连过来。
   // 不给 host 参数时 Node 绑全部网卡，等于把控制面裸端口挂公网、绕过 nginx。
+  const listenStartedAt = performance.now();
   const bind = currentListenDecision();
   const doListen = (attempt: number) => {
     if (listening) return; // retry scheduled before success became visible
@@ -5933,6 +5951,7 @@ function listenWithRetry(
       void reconcileSelfUpdateAfterRestart();
       // 监听地址永远不该靠猜：直连裸端口失败时，这一行就是答案。
       console.log(`  ${label}: ${describeListenDecision(bind)}`);
+      logStartupStage(`${label.toLowerCase()}-listening`, listenStartedAt);
       onSuccess();
     });
     // 2026-05-28: 给所有 listenWithRetry 的 server 统一应用 keepalive 超时,
