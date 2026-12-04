@@ -113,17 +113,11 @@
     "darkRgbaBg": 0,
     "lightFg": 1
   },
-  "/components/doc-browser/CreatePaletteFab.tsx": {
+  "/components/doc-browser/DocBrowser.tsx": {
     "whiteAlpha": 0,
     "darkHex": 0,
     "darkRgbaBg": 2,
     "lightFg": 1
-  },
-  "/components/doc-browser/DocBrowser.tsx": {
-    "whiteAlpha": 1,
-    "darkHex": 0,
-    "darkRgbaBg": 2,
-    "lightFg": 3
   },
   "/components/doc-browser/DocumentStoreBrowser.tsx": {
     "whiteAlpha": 0,
@@ -257,12 +251,6 @@
     "darkRgbaBg": 3,
     "lightFg": 0
   },
-  "/components/marketplace/MarketplaceCard.tsx": {
-    "whiteAlpha": 1,
-    "darkHex": 0,
-    "darkRgbaBg": 0,
-    "lightFg": 0
-  },
   "/components/marketplace/SkillDetailModal.tsx": {
     "whiteAlpha": 0,
     "darkHex": 0,
@@ -274,12 +262,6 @@
     "darkHex": 0,
     "darkRgbaBg": 1,
     "lightFg": 0
-  },
-  "/components/mobile/appStore.tsx": {
-    "whiteAlpha": 3,
-    "darkHex": 5,
-    "darkRgbaBg": 6,
-    "lightFg": 2
   },
   "/components/mobile/MobileBottomSheet.tsx": {
     "whiteAlpha": 0,
@@ -305,12 +287,6 @@
     "darkRgbaBg": 2,
     "lightFg": 2
   },
-  "/components/MobileSafeBoundary.tsx": {
-    "whiteAlpha": 0,
-    "darkHex": 1,
-    "darkRgbaBg": 1,
-    "lightFg": 0
-  },
   "/components/model/PoolHealthOverview.tsx": {
     "whiteAlpha": 0,
     "darkHex": 0,
@@ -327,12 +303,6 @@
     "whiteAlpha": 0,
     "darkHex": 0,
     "darkRgbaBg": 1,
-    "lightFg": 0
-  },
-  "/components/reactbits/SpotlightCard.tsx": {
-    "whiteAlpha": 1,
-    "darkHex": 0,
-    "darkRgbaBg": 0,
     "lightFg": 0
   },
   "/components/RichComposer/ImageMentionPlugin.tsx": {
@@ -461,12 +431,6 @@
     "darkRgbaBg": 0,
     "lightFg": 0
   },
-  "/components/ui/MobileTabBar.tsx": {
-    "whiteAlpha": 0,
-    "darkHex": 0,
-    "darkRgbaBg": 1,
-    "lightFg": 8
-  },
   "/components/ui/UpdateTimeline.tsx": {
     "whiteAlpha": 0,
     "darkHex": 0,
@@ -570,9 +534,9 @@
     "lightFg": 17
   },
   "/layouts/AppShell.tsx": {
-    "whiteAlpha": 1,
+    "whiteAlpha": 0,
     "darkHex": 3,
-    "darkRgbaBg": 4,
+    "darkRgbaBg": 2,
     "lightFg": 1
   },
   "/lib/appStoreTokens.ts": {
@@ -683,12 +647,6 @@
     "darkRgbaBg": 0,
     "lightFg": 0
   },
-  "/pages/ai-toolbox/components/ToolCard.tsx": {
-    "whiteAlpha": 1,
-    "darkHex": 0,
-    "darkRgbaBg": 0,
-    "lightFg": 5
-  },
   "/pages/ai-toolbox/components/ToolDetail.tsx": {
     "whiteAlpha": 1,
     "darkHex": 0,
@@ -706,12 +664,6 @@
     "darkHex": 0,
     "darkRgbaBg": 1,
     "lightFg": 0
-  },
-  "/pages/ai-toolbox/MobileToolboxView.tsx": {
-    "whiteAlpha": 0,
-    "darkHex": 0,
-    "darkRgbaBg": 0,
-    "lightFg": 2
   },
   "/pages/ai-toolbox/SharedConversation.tsx": {
     "whiteAlpha": 0,
@@ -2082,10 +2034,10 @@
     "lightFg": 8
   },
   "/pages/WebPagesPage.tsx": {
-    "whiteAlpha": 1,
+    "whiteAlpha": 0,
     "darkHex": 0,
     "darkRgbaBg": 3,
-    "lightFg": 11
+    "lightFg": 9
   },
   "/pages/weekly-poster/PosterDesignerPage.tsx": {
     "whiteAlpha": 68,
@@ -2202,9 +2154,9 @@
     "lightFg": 0
   },
   "/styles/surface.css": {
-    "whiteAlpha": 42,
+    "whiteAlpha": 17,
     "darkHex": 2,
-    "darkRgbaBg": 21,
-    "lightFg": 7
+    "darkRgbaBg": 0,
+    "lightFg": 2
   }
 }

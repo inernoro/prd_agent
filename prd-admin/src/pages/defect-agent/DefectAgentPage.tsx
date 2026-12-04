@@ -75,6 +75,8 @@ export default function DefectAgentPage() {
   // 先把分享暂存的截图读进内存 stash，再拉起提交面板（面板挂载时同步领取注入）
   useEffect(() => {
     if (!querySubmitAction) return;
+    // 专门来提缺陷的，这次不弹待处理提醒：条子会盖住填写页的标题和关闭按钮
+    notifiedRef.current = true;
     setSearchParams(clearDefectSubmitActionParams(searchParams), { replace: true });
     void consumeSharedDefectPayload().finally(() => {
       setShowSubmitPanel(true);
@@ -187,7 +189,7 @@ export default function DefectAgentPage() {
 
   // 显示待处理缺陷的通知（每次会话显示一次）
   useEffect(() => {
-    if (loading || notifiedRef.current) return;
+    if (loading || notifiedRef.current || showSubmitPanel) return;
     if (filter !== 'assigned') return;
 
     // 获取已通知的缺陷 ID（使用 sessionStorage，每次登录清空）
@@ -215,7 +217,7 @@ export default function DefectAgentPage() {
       pendingDefects.forEach((d) => notifiedIds.add(d.id));
       sessionStorage.setItem(NOTIFICATION_STORAGE_KEY, JSON.stringify([...notifiedIds]));
     }
-  }, [defects, loading, filter]);
+  }, [defects, loading, filter, showSubmitPanel]);
 
   const tabItems = useMemo(
     () => [

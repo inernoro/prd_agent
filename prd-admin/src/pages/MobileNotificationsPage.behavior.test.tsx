@@ -8,7 +8,6 @@ const api = vi.hoisted(() => ({ list: vi.fn(), handle: vi.fn(), all: vi.fn(), ba
 vi.mock('@/services', () => ({ getAdminNotifications: api.list, handleAdminNotification: api.handle, handleAllAdminNotifications: api.all, handleBatchAdminNotifications: api.batch, createLlmGatewaySsoTicket: api.ticket }));
 vi.mock('react-router-dom', () => ({ useNavigate: () => api.navigate }));
 vi.mock('@/lib/toast', () => ({ toast: { error: api.error, success: api.success } }));
-vi.mock('@/hooks/useAppStoreColors', () => ({ useAppStoreColors: () => ({ bg: 'white', label: 'black' }) }));
 vi.mock('@/components/ui/VideoLoader', () => ({ MapSpinner: () => <span>提交中</span> }));
 
 const notice = { id: 'route-a', title: '线路甲余额不足', message: '本次请求已通过备用线路完成。', level: 'warning', status: 'open', actionUrl: '/logs?requestId=req-a', createdAt: '2026-11-13T00:00:00Z', updatedAt: '2026-11-13T01:00:00Z', pushEpisode: 2, incidentId: 'incident-a', incidentState: 'active', requestOutcome: 'fallback_succeeded', occurrenceCount: 182, firstOccurredAt: '2026-11-13T00:00:00Z', lastOccurredAt: '2026-11-13T01:00:00Z' };

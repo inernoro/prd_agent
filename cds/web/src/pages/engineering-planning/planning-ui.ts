@@ -51,7 +51,7 @@ export function planningError(error: unknown) {
 }
 
 type Read<T> = { key: string; data?: T; error?: string };
-export function usePlanningRead<T>(path: string | null, reload: number): Omit<Read<T>, 'key'> & { loading: boolean } {
+export function usePlanningRead<T>(path: string | null, reload: number | string): Omit<Read<T>, 'key'> & { loading: boolean } {
   const [state, setState] = useState<Read<T>>({ key: '' });
   const key = `${path ?? ''}\n${reload}`;
   useEffect(() => {

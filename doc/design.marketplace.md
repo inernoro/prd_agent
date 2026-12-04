@@ -78,7 +78,7 @@ AI 配置（提示词、风格图、水印参数）的调校耗时且依赖经�
 | `getDisplayName` | 从数据中提取展示名称 |
 | `PreviewRenderer` | 类型专属预览渲染器组件 |
 
-通用组件 `MarketplaceCard` 读取注册表，自动渲染标题栏（图标 + 名称 + 类型标签）、预览区（委托给 PreviewRenderer）和底栏（Fork 次数 + 作者信息 + 下载按钮），无需为新类型修改卡片代码。
+通用组件 `MarketplaceTile` 读取注册表，每格三行：标题和作者、说明、操作（下载常驻，收藏和分享移上去才出现），无需为新类型修改卡片代码。
 
 ### 4.2 白名单 Fork 机制（后端）
 
@@ -129,7 +129,7 @@ AI 配置（提示词、风格图、水印参数）的调校耗时且依赖经�
 ┌──────────────────────────────────────────────────────────┐
 │  前端展示层                                               │
 │                                                          │
-│  MarketplacePage ──→ MarketplaceCard ──→ PreviewRenderer │
+│  MarketplacePage ──→ MarketplaceTile ──→ PreviewRenderer │
 │       │                    │                              │
 │       ▼                    ▼                              │
 │  CONFIG_TYPE_REGISTRY (类型注册表)                         │
@@ -356,7 +356,7 @@ AI 配置（提示词、风格图、水印参数）的调校耗时且依赖经�
 |------|------|
 | `prd-admin/src/lib/marketplaceTypes.tsx` | 前端类型注册表 + 预览渲染器 + 工具函数 |
 | `prd-admin/src/pages/marketplace/MarketplacePage.tsx` | 独立市场页面 |
-| `prd-admin/src/components/marketplace/MarketplaceCard.tsx` | 通用卡片组件 |
+| `prd-admin/src/components/marketplace/MarketplaceTile.tsx` | 通用卡片组件 |
 | `prd-admin/src/components/config-management/ConfigManagementDialogBase.tsx` | 弹窗内嵌入口 |
 | `prd-admin/src/components/effects/MarketplaceBackground.tsx` | 背景动效管理 |
 | `prd-api/src/PrdAgent.Core/Interfaces/IMarketplaceItem.cs` | IMarketplaceItem + IForkable 接口 |

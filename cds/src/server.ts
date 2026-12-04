@@ -1338,6 +1338,7 @@ export function resolveApiLabel(method: string, path: string): string {
     'GET /host-stats': '获取主机状态',
     'GET /cds-system/perf-health': '运维健康观测',
     'GET /cds-system/diagnostics/main-thread': '主线程诊断',
+    'POST /client-performance': '页面性能观测',
     'POST /cds-system/diagnostics/cpu-profile': '采样主线程CPU',
     'GET /state-stream': '订阅状态流',
     'GET /activity-stream': '订阅活动流',
@@ -2493,6 +2494,10 @@ export function createServer(deps: ServerDeps): express.Express {
   // 让请求内容绕过路由级保护。匹配语义与 Express 默认的大小写/尾斜杠一致。
   app.use((req, res, next) => {
     if (/^\/(?:login|preview-access|auth\/sso)\/?$/i.test(req.path)) res.setHeader('Referrer-Policy', 'no-referrer');
+    if (req.method === 'POST' && req.path === '/api/client-performance') {
+      res.locals.cdsSkipHttpLog = true;
+      res.locals.cdsSuppressActivity = true;
+    }
     if (isAccountCredentialRequest(req) || isSealedStorageRequest(req) || isDatabasePassCredentialRequest(req) || normalizedPrivateWorkspacePath(req.path) || /^\/api\/cluster\/identity\//i.test(req.path)) {
       (res.locals as { cdsSuppressRequestBodyLog?: boolean }).cdsSuppressRequestBodyLog = true;
       (res.locals as { cdsSuppressRequestDetails?: boolean }).cdsSuppressRequestDetails = true;

@@ -253,9 +253,9 @@ function CreateTab() {
     const res = await createSkillAgentSession();
     if (res.success && res.data) {
       setSessionId(res.data.sessionId);
-      setStages(res.data.stages);
+      setStages(res.data.stages ?? []);
       setCurrentStageIndex(res.data.stageIndex);
-      setMessages([{ role: 'assistant', content: res.data.welcome.message }]);
+      setMessages([{ role: 'assistant', content: res.data.welcome?.message ?? '说说你想做一个什么技能。' }]);
       sessionStorage.setItem(SESSION_STORAGE_KEY, res.data.sessionId);
       setTimeout(() => inputRef.current?.focus(), 200);
     }

@@ -1,3 +1,4 @@
+import { useExperienceReady, observeExperienceStream } from '@/lib/experience-diagnostics';
 import { AnchoredPopover } from '@/components/ui/anchored-popover';
 import { BranchSearchDropdown } from '@/components/branch/BranchSearchDropdown';
 import { listRemoteBranches, type RemoteBranch } from '@/lib/remoteBranches';
@@ -1685,6 +1686,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
   const account = authStatus?.enabled === false ? 'local' : authStatus?.user?.githubLogin || authStatus?.user?.username;
   const viewPreferencesKey = account ? branchViewsStorageKey(`${authStatus?.mode ?? 'local'}:${account}`, projectId) : null;
   const [state, setState] = useState<LoadState>({ status: 'loading' });
+  useExperienceReady('branches', projectId, state.status === 'ok');
   const canOpenPreview = canUseConsolePreview(state.status === 'ok' ? state.previewMode : undefined, canManageConsole);
   const [selectedBranchIds, setSelectedBranchIds] = useState<string[]>(() => [...(restoredRelationTask?.selectedBranchIds || [])]);
   const [manualBranchName, setManualBranchName] = useState('');
@@ -2408,9 +2410,11 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
   const cardPhaseTimersRef = useRef<Map<string, number>>(new Map());
   useEffect(() => {
     if (!projectId) return;
-    const source = new EventSource(`/api/branches/stream?project=${encodeURIComponent(projectId)}`);
-    source.onopen = () => setSseConnected(true);
+    const diagnostics = observeExperienceStream(`/api/branches/stream?project=${encodeURIComponent(projectId)}`);
+    const source = new EventSource(diagnostics.url);
+    source.onopen = () => { diagnostics.open(); setSseConnected(true); };
     source.onerror = () => {
+      diagnostics.error();
       setSseConnected(false);
       // 2026-05-28 阻断浏览器原生 3s 重试。SSE 断开后由 manual refresh 按钮兜底重连
       try { source.close(); } catch { /* tolerate */ }
@@ -2426,7 +2430,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
       if (needsEmptyRecheck) void confirmEmptyBranchList(action.type === 'sseSnapshot' ? action.source : '实时事件');
     };
     source.addEventListener('snapshot', (ev) => {
-      const data = parseSseJson<{ branches?: BranchSummary[]; projectId?: string }>(ev);
+      const data = diagnostics.frame((ev as MessageEvent).data, () => parseSseJson<{ branches?: BranchSummary[]; projectId?: string }>(ev));
       if (!data) {
         applySseAction({ type: 'sseMalformed', source: '实时快照' });
         return;
@@ -2538,6 +2542,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
       }, 360));
     });
     return () => {
+      diagnostics.stop();
       source.close();
       // 切项目 / 卸载:清掉所有未触发的动效计时器,避免泄漏 + 对旧项目的延迟移除。
       // 但 leave 计时器被清前必须先把「回收」收尾(真正从列表移除),否则一个已被
@@ -2567,10 +2572,12 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
 
   useEffect(() => {
     if (!canManageConsole) return;
-    const source = new EventSource(apiUrl('/api/activity-stream'));
+    const diagnostics = observeExperienceStream(apiUrl('/api/activity-stream'));
+    const source = new EventSource(diagnostics.url);
+    source.onopen = diagnostics.open;
     source.onmessage = (event) => {
       try {
-        const parsed = JSON.parse(event.data) as ActivityEvent;
+        const parsed = diagnostics.frame(event.data, () => JSON.parse(event.data) as ActivityEvent);
         if (!parsed.id || !parsed.path) return;
         setActivityEvents((current) => {
           const next = current.some((item) => item.id === parsed.id) ? current : [parsed, ...current];
@@ -2581,12 +2588,13 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
       }
     };
     source.onerror = () => {
+      diagnostics.error();
       // 2026-05-28 之前注释说 "let browser retry",但 Cloudflare 偶发 400 时
       // 浏览器每 3s 重试会产生 400 风暴。改为单次 close 阻断,真断了由其他
       // 拉取路径兜底(host-stats setInterval 还在跑)。
       try { source.close(); } catch { /* tolerate */ }
     };
-    return () => source.close();
+    return () => { diagnostics.stop(); source.close(); };
   }, [canManageConsole]);
 
   const allBranches = state.status === 'ok' ? state.branches : [];

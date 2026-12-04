@@ -91,14 +91,14 @@ import {
 } from './downloadFormats';
 import { buildEntryDownload, ORIGINAL_DOWNLOAD_FAILURE_MESSAGE } from './entryDownload';
 import {
-  hasQuickRecordRequest,
+  quickCaptureAction,
   hasRecordInStoreRequest,
   withoutRecordInStoreRequest,
   parseDocumentStoreDeepLink,
   withDocumentStoreEntry,
   withoutDocumentStoreTabRequest,
   withoutOrphanedDocumentStoreEntry,
-  withoutQuickRecordRequest,
+  withoutQuickCaptureRequest,
 } from './documentStoreDeepLink';
 import { QuickVideoJobLink, QuickVideoLauncher, useQuickVideoSourceJobs } from '@/pages/quick-creation-agent/QuickVideoLauncher';
 import { GenerateFromContentDialog } from '@/components/design-launch/GenerateFromContentDialog';
@@ -3527,7 +3527,7 @@ export function DocumentStorePage() {
   const [detailInitialAction, setDetailInitialAction] = useState<DetailInitialActionRequest | null>(null);
   const detailInitialActionSequenceRef = useRef(0);
   const [quickCaptureResolving, setQuickCaptureResolving] = useState(
-    () => hasQuickRecordRequest(location.search),
+    () => !!quickCaptureAction(location.search),
   );
   type QuickCaptureResponse = Awaited<ReturnType<typeof getOrCreateQuickCaptureStore>>;
   const quickCaptureRequestRef = useRef<QuickCaptureRequestHolder<QuickCaptureResponse>>({ current: null });
@@ -3634,7 +3634,9 @@ export function DocumentStorePage() {
   // 右下角悬浮「+」双击快捷录音：服务端幂等找到或创建快捷知识库，进入后复用详情页同一录音状态机。
   // quickRecord 是一次性意图，消费后从 URL 删除，避免刷新页面再次自动打开麦克风。
   useEffect(() => {
-    if (!hasQuickRecordRequest(location.search)) {
+    const captureAction = quickCaptureAction(location.search);
+    const captureName = captureAction === 'doc' ? '新建文档' : '快捷录音';
+    if (!captureAction) {
       setQuickCaptureResolving(false);
       return;
     }
@@ -3647,11 +3649,11 @@ export function DocumentStorePage() {
       .then((res) => {
         if (!alive) return;
         if (!res.success) {
-          toast.error('快捷录音启动失败', res.error?.message ?? '无法准备快捷知识库');
+          toast.error(`${captureName}没能开始`, res.error?.message ?? '无法准备快捷知识库');
           setQuickCaptureResolving(false);
           navigate({
             pathname: location.pathname,
-            search: withoutQuickRecordRequest(location.search),
+            search: withoutQuickCaptureRequest(location.search),
             hash: location.hash,
           }, { replace: true });
           return;
@@ -3661,7 +3663,7 @@ export function DocumentStorePage() {
         setDetailInitialAction({
           id: ++detailInitialActionSequenceRef.current,
           storeId: res.data.id,
-          action: 'record',
+          action: captureAction,
         });
         setSelectedStoreId(res.data.id);
         // navigate 会先触发本 effect 的 cleanup；若只依赖 finally，alive 已变为 false，
@@ -3669,16 +3671,16 @@ export function DocumentStorePage() {
         setQuickCaptureResolving(false);
         navigate({
           pathname: location.pathname,
-          search: withDocumentStoreEntry(withoutQuickRecordRequest(location.search), res.data.id, null),
+          search: withDocumentStoreEntry(withoutQuickCaptureRequest(location.search), res.data.id, null),
           hash: location.hash,
         }, { replace: true });
       })
       .catch(() => {
         if (!alive) return;
-        toast.error('快捷录音启动失败', '无法准备快捷知识库，请稍后重试');
+        toast.error(`${captureName}没能开始`, '无法准备快捷知识库，请稍后重试');
         navigate({
           pathname: location.pathname,
-          search: withoutQuickRecordRequest(location.search),
+          search: withoutQuickCaptureRequest(location.search),
           hash: location.hash,
         }, { replace: true });
       })
@@ -4121,9 +4123,9 @@ export function DocumentStorePage() {
             style={{ background: 'var(--bg-elevated)', border: '1px solid var(--border-faint)' }}>
             <MapSpinner size={24} />
           </div>
-          <p className="text-[16px] font-semibold text-token-primary">正在打开快捷录音</p>
+          <p className="text-[16px] font-semibold text-token-primary">{quickCaptureAction(location.search) === 'doc' ? '正在新建文档' : '正在打开快捷录音'}</p>
           <p className="mt-2 text-[12px] leading-relaxed text-token-muted">
-            正在准备你的快捷知识库，完成后会自动开始录音
+            正在准备你的快捷知识库，好了会自动开始
           </p>
         </div>
       </div>

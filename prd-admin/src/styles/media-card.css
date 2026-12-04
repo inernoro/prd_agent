@@ -30,19 +30,6 @@
   opacity: var(--media-art-tint-opacity-hover);
 }
 
-.agent-card-artwork-wash {
-  background: var(--media-art-wash);
-  mix-blend-mode: var(--media-art-wash-blend);
-}
-
-.agent-card-artwork-overlay {
-  background: var(--media-card-overlay);
-}
-
-.agent-card-artwork[data-compact='true'] .agent-card-artwork-overlay {
-  background: var(--media-card-overlay-compact);
-}
-
 @media (prefers-reduced-motion: reduce) {
   .agent-card-artwork-image,
   .agent-card-artwork-tint {

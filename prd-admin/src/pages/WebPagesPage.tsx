@@ -123,6 +123,7 @@ import GenerationSettingsDrawer from '@/components/web-hosting/GenerationSetting
 import { parseDesignArtifactLaunch } from '@/lib/designArtifactLaunch';
 import { listQuickCreationTemplates } from '@/services/real/quickCreation';
 import { useLocation, useNavigate } from 'react-router-dom';
+import { useOneShotParam } from '@/hooks/useOneShotParam';
 import { listMyTeams } from '@/services/real/teams';
 import { SiteNewBadge } from '@/components/web-hosting/SiteActivityMeta';
 import { returnedSiteSpace, highlightReturnedSite, retainReturnTarget } from '@/components/web-hosting/returnToHostedSite';
@@ -454,6 +455,7 @@ export default function WebPagesPage() {
     setEditItem(null);
     setShowUploadDialog(true);
   };
+  useOneShotParam('new', openCreateUploadDialog);
   const openQuickCreation = async () => {
     // The recent-delivery lookup may finish while the user is starting a new creation.
     checkedRecentDelivery.current = true;
@@ -3367,6 +3369,7 @@ function UploadEditDialog({ item, folders, onClose, onSaved, onShareSite, initia
   initialFile?: File | null;
   onGenerate: () => void;
 }) {
+  const isMobile = useIsMobile();
   const isEdit = !!item;
   const [title, setTitle] = useState(item?.title ?? '');
   const [description, setDescription] = useState(item?.description ?? '');
@@ -3693,6 +3696,7 @@ function UploadEditDialog({ item, folders, onClose, onSaved, onShareSite, initia
     <Dialog
       open={true}
       onOpenChange={v => { if (!v) closeDialog(); }}
+      contentStyle={isMobile ? { width: '100vw', maxWidth: '100vw', height: '100dvh', maxHeight: '100dvh', borderRadius: 0 } : undefined}
       title={created ? '上传完成' : optimizationPreview ? '查看优化效果' : optimization ? '发现可安全精简的内容' : isEdit ? '编辑站点' : '上传站点'}
       content={
         created ? (
@@ -4060,7 +4064,7 @@ function UploadEditDialog({ item, folders, onClose, onSaved, onShareSite, initia
                   </div>
                 ) : (
                   <div className="text-center leading-relaxed">
-                    <p className="text-sm text-token-secondary">把文件拖到这里，或点击选择</p>
+                    <p className="text-sm text-token-secondary"><span className="md:hidden">点这里选文件</span><span className="hidden md:inline">把文件拖到这里，或点击选择</span></p>
                     <p className="mt-1 text-xs text-token-muted">.html / .htm · .zip（≤20000 个文件，可选首页）</p>
                     <p className="text-xs text-token-muted">.md · .pdf · .mp4 / .webm / .mov</p>
                     <p className="text-xs text-token-muted">图片：.png / .jpg / .jpeg / .gif / .webp / .svg / .avif / .ico / .bmp</p>

@@ -1481,13 +1481,19 @@ import {
   favoriteMarketplaceSkillReal,
   forkMarketplaceSkillReal,
   getMarketplaceSkillTagsReal,
+  listMarketplaceSkillPicksReal,
   listMarketplaceSkillsReal,
   listMyFavoriteSkillsReal,
+  pickMarketplaceSkillReal,
   unfavoriteMarketplaceSkillReal,
+  unpickMarketplaceSkillReal,
   updateMarketplaceSkillReal,
   uploadMarketplaceSkillReal,
 } from '@/services/real/marketplaceSkills';
 export const listMarketplaceSkills: ListMarketplaceSkillsContract = withAuth(listMarketplaceSkillsReal);
+export const listMarketplaceSkillPicks = withAuth(listMarketplaceSkillPicksReal);
+export const pickMarketplaceSkill = withAuth(pickMarketplaceSkillReal);
+export const unpickMarketplaceSkill = withAuth(unpickMarketplaceSkillReal);
 export const listMyFavoriteSkills: ListMyFavoriteSkillsContract = withAuth(listMyFavoriteSkillsReal);
 export const getMarketplaceSkillTags: GetMarketplaceSkillTagsContract = withAuth(getMarketplaceSkillTagsReal);
 export const uploadMarketplaceSkill: UploadMarketplaceSkillContract = withAuth(uploadMarketplaceSkillReal);

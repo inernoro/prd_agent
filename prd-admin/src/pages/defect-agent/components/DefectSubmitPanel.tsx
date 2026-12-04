@@ -523,7 +523,7 @@ export function DefectSubmitPanel() {
               onPaste={handlePaste}
               onFocus={() => setFocused(true)}
               onBlur={() => setFocused(false)}
-              placeholder={'描述您发现的问题...\n\n第一行建议写清问题标题\n\n支持粘贴截图或拖拽文件\n\n提示：点击右下角 AI 按钮可自动润色内容'}
+              placeholder={isMobile ? '写清楚哪里不对，第一行当标题' : '描述您发现的问题...\n\n第一行建议写清问题标题\n\n支持粘贴截图或拖拽文件\n\n提示：点击右下角 AI 按钮可自动润色内容'}
               className={cn(
                 'text-token-primary flex-1 shrink-0 text-[16px] sm:text-[13px] resize-none outline-none no-focus-ring bg-transparent',
                 isMobile ? 'p-3' : 'p-4'

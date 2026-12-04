@@ -5,13 +5,20 @@ export interface DocumentStoreDeepLink {
 
 export const QUICK_RECORD_QUERY_PARAM = 'quickRecord';
 
-export function hasQuickRecordRequest(search: string): boolean {
-  return new URLSearchParams(search).get(QUICK_RECORD_QUERY_PARAM) === '1';
+/** 同样进快捷库，落地就是一篇正在编辑的空文档 */
+export const QUICK_DOC_QUERY_PARAM = 'quickDoc';
+
+/** 手机「+」和悬浮按钮的一次性意图：进快捷库之后直接做什么 */
+export function quickCaptureAction(search: string): 'record' | 'doc' | null {
+  const params = new URLSearchParams(search);
+  if (params.get(QUICK_RECORD_QUERY_PARAM) === '1') return 'record';
+  return params.get(QUICK_DOC_QUERY_PARAM) === '1' ? 'doc' : null;
 }
 
-export function withoutQuickRecordRequest(search: string): string {
+export function withoutQuickCaptureRequest(search: string): string {
   const params = new URLSearchParams(search);
   params.delete(QUICK_RECORD_QUERY_PARAM);
+  params.delete(QUICK_DOC_QUERY_PARAM);
   const query = params.toString();
   return query ? `?${query}` : '';
 }

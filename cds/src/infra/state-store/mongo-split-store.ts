@@ -69,6 +69,7 @@ import type { StateBackingStore, StateDirtyKind, StateSaveHint } from './backing
 import { performance } from 'node:perf_hooks';
 import { pruneWebhookDeliveries } from '../../services/webhook-delivery-retention.js';
 import { recordMainThreadSection, timeMainThreadSection } from '../../services/main-thread-diagnostics.js';
+import { recordFullSnapshot, snapshotCallers, type FullSnapshotReason } from '../../services/experience-diagnostics.js';
 
 /** Mongo 集合最小接口 — 与 mongo-backing-store 风格一致，便于单测。 */
 export interface ISplitMongoCollection<TDoc extends { _id: string }> {
@@ -550,6 +551,7 @@ export class MongoSplitStateBackingStore implements StateBackingStore {
   private liveStateRef: CdsState | null = null;
   private dirtyGeneration = 0;
   private dirtyAll = false;
+  private dirtyAllCaller: string[] = [];
   private dirtyKinds = new Set<StateDirtyKind>();
   private dirtyIds = new Map<StateDirtyKind, Set<string> | null>();
   private snapshotScheduled = false;
@@ -777,6 +779,7 @@ export class MongoSplitStateBackingStore implements StateBackingStore {
     }
     if (!hints || hints.length === 0) {
       // 无 hint = 调用方没有（或无法）声明改动范围 → 本 tick 退化为全量快照。
+      if (!this.dirtyAll) this.dirtyAllCaller = snapshotCallers(new Error().stack);
       this.dirtyAll = true;
     } else if (!this.dirtyAll) {
       for (const hint of hints) this.noteHint(hint);
@@ -833,17 +836,20 @@ export class MongoSplitStateBackingStore implements StateBackingStore {
     this.dirtyState = null;
     // 队列里若还挂着一个全量快照（写入被慢 IO 拖住时可能发生），部分快照无法
     // 与它合并出正确语义 —— 直接升级为新的全量快照整体替换（live ⊇ 一切 pending）。
-    const useFull = this.dirtyAll || this.needFullResync || this.pendingWrite?.full != null;
+    const fullReason = this.needFullResync ? 'write-recovery'
+      : this.dirtyAll ? 'unscoped-save' : this.pendingWrite?.full != null ? 'pending-full' : null;
+    const caller = this.dirtyAllCaller;
+    this.dirtyAllCaller = [];
     const kinds = this.dirtyKinds;
     const idMap = this.dirtyIds;
     this.dirtyAll = false;
     this.dirtyKinds = new Set();
     this.dirtyIds = new Map();
-    if (useFull) {
+    if (fullReason) {
       this.deploymentRunDirtyGeneration = Math.max(this.deploymentRunDirtyGeneration, generation);
       this.deploymentRunDirtyIds.clear();
       this.needFullResync = false;
-      const snapshot = timeMainThreadSection('state.snapshot.full-clone', () => structuredClone(live));
+      const snapshot = this.cloneFullState(live, fullReason, caller);
       this.cache = snapshot;
       this.pendingWrite = { generation, full: snapshot };
     } else {
@@ -853,6 +859,13 @@ export class MongoSplitStateBackingStore implements StateBackingStore {
         : partial;
     }
     this.drainWrites();
+  }
+
+  private cloneFullState(state: CdsState, reason: FullSnapshotReason, caller: string[] = []): CdsState {
+    const started = performance.now();
+    const snapshot = timeMainThreadSection('state.snapshot.full-clone', () => structuredClone(state));
+    recordFullSnapshot(reason, performance.now() - started, caller);
+    return snapshot;
   }
 
   /** 按脏范围构建部分快照：只克隆被点名的 kind/实体，id 集用于删除检测。 */
@@ -1198,7 +1211,7 @@ export class MongoSplitStateBackingStore implements StateBackingStore {
         // 找回（排队中的本就是 full 则它自身即对账，两种情况都消费 needFullResync）。
         const queued = this.pendingWrite;
         if (queued && !queued.full && this.liveStateRef) {
-          const snapshot = structuredClone(this.liveStateRef);
+          const snapshot = this.cloneFullState(this.liveStateRef, 'write-recovery');
           this.cache = snapshot;
           this.pendingWrite = { generation: queued.generation, full: snapshot };
           this.needFullResync = false;
@@ -1208,6 +1221,7 @@ export class MongoSplitStateBackingStore implements StateBackingStore {
           // 失败本身也是待保存工作，不依赖下一条业务操作才重试。
           this.dirtyState = this.liveStateRef;
           this.dirtyAll = true;
+          this.dirtyAllCaller = [];
           this.dirtyGeneration = this.writeGeneration;
         }
         this.rejectFlushWaiters(err);
@@ -1245,10 +1259,11 @@ export class MongoSplitStateBackingStore implements StateBackingStore {
     this.liveStateRef = state;
     this.dirtyState = null;
     this.dirtyAll = false;
+    this.dirtyAllCaller = [];
     this.dirtyKinds = new Set();
     this.dirtyIds = new Map();
     this.pendingWrite = null;
-    this.cache = structuredClone(state);
+    this.cache = this.cloneFullState(state, 'explicit-save', snapshotCallers(new Error().stack));
 
     const snapshot = this.cache;
     const now = new Date().toISOString();
