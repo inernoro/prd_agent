@@ -19,7 +19,8 @@ paths:
 |---|---|---|---|
 | R-12 | 页面分区、范围、排序、视图切换 | `SegmentPills`（`TabBar` / `PageHeader` 内部就是它） | 下划线页签、描边胶囊、自写按钮组 |
 | R-12 | 页头 | `PageHeader`：标题、分区或一句说明、动作放在一行，直接坐在页面上；全局导航已经写了页名，就不再重复图标和页名 | 外面包一条带边框和底色的横条；图标方块配大标题；居中的窄页头 |
-| R-13 | 整页只有一个列表或一张表 | 列表直接铺在页面上 | 用 `GlassCard` / `Surface` 把整页包起来 |
+| R-13 | 页面里的分区、列表、表格 | 直接写在页面上；`GlassCard` 不加参数就是这样 | 每个分区各画一个带底色和投影的盒子 |
+| R-11 | 能点能拖的卡、弹窗 | `GlassCard interactive` / `floating`，弹窗用 `surface-popover` | 给不能点的内容也套上卡片 |
 | R-13 | 左侧导航栏、右侧信息栏 | 和正文同一个面，靠留白分开；行用 `side-nav-item` | 单独画底色再加一条竖线 |
 | R-14 | 查找框、下拉、次要按钮 | `toolbar-fill` 或 `surface-search-field`，只用浅底，聚焦时才出边 | 每个控件各描一圈边 |
 | R-14 | 卡片里的小块 | 嵌套 `GlassCard`、`surface-inset`，只有浅底 | 再描一圈边、再加投影 |
@@ -65,12 +66,12 @@ paths:
 ## 六、守卫
 
 - `prd-admin/src/components/design/__tests__/SegmentPills.test.tsx`：点名检查页头分区都走分段控件。
-- `prd-admin/src/components/design/__tests__/GlassCard.nested.test.tsx`：嵌套卡片不许再有边框和投影。
+- `prd-admin/src/components/design/__tests__/GlassCard.nested.test.tsx`：不能点的分区没有底和边，能点的卡和弹窗才有。
 - `prd-admin/src/lib/__tests__/designFramework.test.ts`：框架材料和正式样式一致，本文引用的编号都在标准里。
 - `prd-admin/src/components/ui/__tests__/ContextMenu.test.tsx`：菜单的先后和折叠由共用件决定。
 - `prd-admin/src/components/notifications/useNotificationToast.test.tsx`：不用动手的通知不弹。
 - `prd-admin/src/lib/mobileEntries.test.ts`：手机入口都有真实页面、手机能用，落地参数有人接。
-- `prd-admin/src/lib/__tests__/pageSurfaceGuard.test.ts`：后台页面不许引用整页动画背景，读 store 必须带选择器。
+- `prd-admin/src/lib/__tests__/pageSurfaceGuard.test.ts`：后台页面不许引用整页动画背景，不许给分区各画盒子，读 store 必须带选择器。
 
 ## 七、由来
 

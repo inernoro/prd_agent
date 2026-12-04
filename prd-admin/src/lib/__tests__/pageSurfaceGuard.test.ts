@@ -26,9 +26,7 @@ const FILES = sources(SRC).map((full) => ({
 
 /** 登录前的首页、对外分享页和组件陈列页不在管理后台的壳里，可以有自己的画面。 */
 const OWN_SCENERY = new Set([
-  'components/effects/index.ts',
   'pages/home/LandingPage.tsx',
-  'pages/lab-showcase/ShowcaseLabTab.tsx',
   'pages/ShareViewPage.tsx',
   'pages/ShortLinkRouter.tsx',
 ]);
@@ -42,6 +40,15 @@ describe('管理后台页面共用同一个面', () => {
         && /from ['"][^'"]*\/(BlackHoleVortex|ParticleVortex|NightSkyBackground|StaticBackdrop)['"]/.test(text))
       .map(({ file }) => file);
     expect(offenders, '后台页面直接坐在外壳的背景上，不要再铺一层').toEqual([]);
+  });
+
+  it('页面里的分区不再各画一个盒子', () => {
+    const offenders = FILES
+      .filter(({ file, text }) => file.startsWith('pages/') && file.endsWith('.tsx') && /["'` ](?:surface|surface-raised)["'` ]/.test(
+        text.replace(/surface surface-interactive/g, '').replace(/\/\/.*|\/\*[\s\S]*?\*\//g, ''),
+      ))
+      .map(({ file }) => file);
+    expect(offenders, '内容直接写在页面上；小块用 surface-inset，能点的卡用 GlassCard interactive，弹窗用 surface-popover').toEqual([]);
   });
 
   it('读 store 必须说清要哪几个字段', () => {

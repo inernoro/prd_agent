@@ -27,7 +27,7 @@ import { PmAssistantPanel } from './PmAssistantPanel';
 import { PmTodosCard } from './PmTodosCard';
 import { PmQuickActionsCard } from './PmQuickActionsCard';
 import { PmReportsSection } from './PmReportsSection';
-import { PROJECT_TYPE_REGISTRY, LIFECYCLE_REGISTRY, GRADE_REGISTRY, PM_ACCENT } from './pmConstants';
+import { PROJECT_TYPE_REGISTRY, LIFECYCLE_REGISTRY, GRADE_REGISTRY } from './pmConstants';
 
 type WorkspaceNav = 'home' | 'projects' | 'reports' | 'global' | 'dashboard' | 'knowledge' | 'audit';
 
@@ -108,11 +108,10 @@ export function PmAgentPage() {
       items={NAV}
       active={active}
       onSelect={setActive}
-      accent={PM_ACCENT}
     >
       {active === 'home' ? (
         // 首页：AI 助手主区（70%）+ 右栏待办/便捷操作（30%），撑满高度各自滚动
-        <div className="flex-1 min-h-0 flex pa-accent-blue">
+        <div className="flex-1 min-h-0 flex">
           <div className="h-full min-h-0 min-w-0 flex flex-col" style={{ width: '70%' }}>
             <PmAssistantPanel prefill={prefill} />
           </div>
@@ -122,7 +121,7 @@ export function PmAgentPage() {
           </aside>
         </div>
       ) : (
-        <div className="flex-1 min-h-0 flex flex-col p-5 pa-accent-blue">
+        <div className="flex-1 min-h-0 flex flex-col p-5">
           {active === 'projects' && <ProjectsSection onOpen={(id) => navigate(`/pm-agent/p/${id}`)} />}
           {active === 'reports' && <PmReportsSection />}
           {active === 'global' && canViewGlobal && <GlobalView onOpen={(id) => navigate(`/pm-agent/p/${id}`)} />}

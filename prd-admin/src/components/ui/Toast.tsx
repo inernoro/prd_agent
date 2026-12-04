@@ -41,8 +41,9 @@ const colors = {
 export function ToastContainer() {
   const toasts = useToastStore((s) => s.toasts);
 
+  // 停在页头下面：报错要一直留到人关掉，压在右上角就把页头的按钮挡到点不了
   return (
-    <div className="fixed top-4 right-4 z-[9999] flex flex-col gap-2 pointer-events-none">
+    <div className="fixed right-4 top-20 z-[9999] flex flex-col gap-2 pointer-events-none">
       {toasts.map((toast) => (
         <ToastItem key={toast.id} toast={toast} />
       ))}

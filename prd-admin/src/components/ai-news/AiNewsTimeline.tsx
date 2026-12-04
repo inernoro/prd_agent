@@ -12,7 +12,6 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { MapSpinner } from '@/components/ui/VideoLoader';
-import { glassPanel } from '@/lib/glassStyles';
 import { getAiNewsLatest, getAiNewsExcerpt, getAiNewsCommentary, type AiNewsFeed, type AiNewsItem } from '@/services/real/aiNews';
 import {
   labelMeta,
@@ -392,7 +391,7 @@ export function AiNewsTimeline() {
   return (
     <div className="flex flex-col gap-4 h-full min-h-0">
       {/* ── Header ── */}
-      <header style={glassPanel} className="rounded-2xl px-5 py-4 flex items-center gap-3 shrink-0 flex-wrap">
+      <header className="flex items-center gap-3 shrink-0 flex-wrap">
         <span
           className="ainews-live-dot inline-flex shrink-0"
           style={{ width: 10, height: 10, borderRadius: '50%', background: NEWS_CYAN, boxShadow: `0 0 10px ${NEWS_CYAN}` }}
@@ -484,7 +483,7 @@ export function AiNewsTimeline() {
             <MapSpinner size={26} color={NEWS_CYAN} />
           </div>
         ) : error || (feed?.degraded ?? false) ? (
-          <div style={glassPanel} className="rounded-2xl flex flex-col items-center justify-center text-center gap-2 py-20">
+          <div className="flex flex-col items-center justify-center text-center gap-2 py-20">
             <Newspaper size={30} style={{ color: 'var(--text-muted)' }} />
             <div className="text-[14px]" style={{ color: 'var(--text-primary)' }}>暂无最新资讯</div>
             <div className="text-[12px] max-w-[260px]" style={{ color: 'var(--text-muted)' }}>
@@ -587,13 +586,8 @@ export function AiNewsTimeline() {
                           target="_blank"
                           rel="noopener noreferrer"
                           className="ainews-item group relative rounded-xl overflow-hidden flex flex-col p-4 transition-all duration-200 hover:-translate-y-0.5"
-                          style={{ ...glassPanel, animationDelay: `${Math.min(idx, 10) * 26}ms` }}
+                          style={{ background: 'var(--nested-block-bg)', animationDelay: `${Math.min(idx, 10) * 26}ms` }}
                         >
-                          <span className="absolute left-0 top-0 bottom-0 w-[3px]" style={{ background: meta.color }} />
-                          <span
-                            className="absolute inset-0 rounded-xl opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none"
-                            style={{ boxShadow: `inset 0 0 0 1px ${newsTint(meta.color, 33)}, 0 0 22px ${newsTint(meta.color, 10)}` }}
-                          />
                           {sourceHeader(it, meta)}
                           <div
                             className="text-[13.5px] font-medium leading-snug line-clamp-2 transition-colors mt-2"
@@ -639,7 +633,7 @@ export function AiNewsTimeline() {
             style={{ overscrollBehavior: 'contain' }}
           >
             {/* 今日概览 + 分类分布（点分类条可筛选） */}
-            <section style={glassPanel} className="rounded-2xl p-4 shrink-0">
+            <section className="shrink-0">
               <div className="flex items-center gap-2 mb-3">
                 <BarChart3 size={15} style={{ color: NEWS_CYAN }} />
                 <h3 className="text-[13px] font-semibold" style={{ color: 'var(--text-primary)' }}>今日概览</h3>
@@ -674,7 +668,7 @@ export function AiNewsTimeline() {
 
             {/* 精选速览 */}
             {featuredItems.length > 0 && (
-              <section style={glassPanel} className="rounded-2xl p-4 flex flex-col min-h-0">
+              <section className="flex flex-col min-h-0">
                 <div className="flex items-center gap-2 mb-3 shrink-0">
                   <Sparkles size={15} style={{ color: NEWS_CYAN }} />
                   <h3 className="text-[13px] font-semibold" style={{ color: 'var(--text-primary)' }}>精选速览</h3>

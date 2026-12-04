@@ -20,9 +20,7 @@ import {
   HardDrive,
   Type,
   Eye,
-  BarChart3,
   Clock,
-  Database,
   Music,
   Film,
   Share2,
@@ -139,19 +137,12 @@ function AssetGridCard({
           onSelect();
         }
       }}
-      className="group surface-row relative rounded-xl overflow-hidden cursor-pointer transition-all duration-200"
-      style={{
-        background: 'var(--bg-nested)',
-        border: isSelected
-          ? '1px solid var(--accent-primary, #818CF8)'
-          : '1px solid var(--border-faint)',
-        boxShadow: isSelected ? '0 0 0 2px rgba(129,140,248,0.15)' : undefined,
-      }}
+      className="group relative cursor-pointer"
     >
       {/* Thumbnail */}
       <div
-        className="relative w-full aspect-[4/3] flex items-center justify-center overflow-hidden"
-        style={{ background: 'var(--bg-input)' }}
+        className="relative flex aspect-[4/3] w-full items-center justify-center overflow-hidden rounded-[12px]"
+        style={{ background: 'var(--nested-block-bg)', boxShadow: isSelected ? '0 0 0 2px var(--accent-primary)' : undefined }}
       >
         {isImageAsset(asset) && (asset.thumbnailUrl || asset.url) ? (
           // 图片：直接渲染，无 overlay
@@ -221,7 +212,7 @@ function AssetGridCard({
       </div>
 
       {/* Info */}
-      <div className="p-3">
+      <div className="px-0.5 pt-2">
         <div
           className="text-[13px] font-medium truncate"
           style={{ color: 'var(--text-primary)' }}
@@ -229,24 +220,9 @@ function AssetGridCard({
         >
           {asset.title}
         </div>
-        <div className="flex items-center gap-2 mt-1.5">
-          <span
-            className="inline-block px-1.5 py-0.5 rounded text-[10px] font-medium"
-            style={{
-              background: TYPE_CONFIG[asset.type]?.bg,
-              color: TYPE_CONFIG[asset.type]?.text,
-            }}
-          >
-            {TYPE_CONFIG[asset.type]?.label || asset.type}
-          </span>
-          {asset.source && (
-            <span className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
-              {asset.source}
-            </span>
-          )}
-          <span className="text-[11px] ml-auto" style={{ color: 'var(--text-muted)' }}>
-            {formatShortDate(asset.createdAt)}
-          </span>
+        <div className="mt-0.5 flex items-center justify-between gap-2 text-[11px] text-token-muted">
+          <span className="truncate">{asset.source || TYPE_CONFIG[asset.type]?.label || asset.type}</span>
+          <span className="shrink-0">{formatShortDate(asset.createdAt)}</span>
         </div>
       </div>
     </div>
@@ -274,13 +250,7 @@ function AssetListRow({
           onSelect();
         }
       }}
-      className="surface-row flex items-center gap-3 px-3 py-2.5 rounded-lg cursor-pointer transition-all duration-150"
-      style={{
-        background: isSelected ? 'rgba(129,140,248,0.08)' : 'transparent',
-        border: isSelected
-          ? '1px solid rgba(129,140,248,0.25)'
-          : '1px solid transparent',
-      }}
+      className={`flex cursor-pointer items-center gap-3 rounded-lg px-3 py-2.5 transition-colors hover-bg-soft ${isSelected ? 'bg-token-nested' : ''}`}
     >
       {/* Thumbnail */}
       <div
@@ -316,13 +286,7 @@ function AssetListRow({
       )}
 
       {/* Type */}
-      <span
-        className="text-[10px] px-1.5 py-0.5 rounded font-medium flex-shrink-0"
-        style={{
-          background: TYPE_CONFIG[asset.type]?.bg,
-          color: TYPE_CONFIG[asset.type]?.text,
-        }}
-      >
+      <span className="w-12 flex-shrink-0 text-[12px] text-token-muted">
         {TYPE_CONFIG[asset.type]?.label || asset.type}
       </span>
 
@@ -358,10 +322,10 @@ function DetailPanel({
 
   return (
     <div
-      className="surface w-[340px] flex-shrink-0 flex flex-col overflow-hidden rounded-[16px]"
+      className="flex w-[300px] flex-shrink-0 flex-col overflow-hidden"
     >
       {/* Header */}
-      <div className="flex items-center justify-between px-4 py-3" style={{ borderBottom: '1px solid var(--border-faint)' }}>
+      <div className="flex items-center justify-between px-4 pb-1 pt-2">
         <span className="text-[13px] font-semibold" style={{ color: 'var(--text-primary)' }}>
           资产详情
         </span>
@@ -400,7 +364,7 @@ function DetailPanel({
       </div>
 
       {/* Actions */}
-      <div className="px-4 py-4 flex flex-col gap-2" style={{ borderTop: '1px solid var(--border-faint)' }}>
+      <div className="flex flex-col gap-2 px-4 py-4">
         {asset.url && !isAudioAsset(asset) && (
           <>
             <button
@@ -619,25 +583,18 @@ function StatsPanel({
 
   return (
     <div
-      className="surface w-[340px] flex-shrink-0 flex flex-col overflow-hidden rounded-[16px]"
+      className="flex w-[300px] flex-shrink-0 flex-col overflow-hidden"
     >
       {/* Header */}
-      <div className="px-4 py-3" style={{ borderBottom: '1px solid var(--border-faint)' }}>
-        <div className="flex items-center gap-2">
-          <BarChart3 size={14} style={{ color: 'var(--accent-primary, #818CF8)' }} />
-          <span className="text-[13px] font-semibold" style={{ color: 'var(--text-primary)' }}>
-            资产概览
-          </span>
-        </div>
-      </div>
+      <div className="px-4 pt-2 text-[13px] font-semibold text-token-primary">资产概览</div>
 
       <div className="flex-1 overflow-auto px-4 py-4 space-y-5">
         {/* Summary cards */}
-        <div className="grid grid-cols-2 gap-2.5">
-          <StatCard icon={<FolderOpen size={14} />} label="总数" value={String(allTotal)} color="var(--accent-fg-violet)" />
-          <StatCard icon={<Database size={14} />} label="总存储" value={formatBytes(totalSizeBytes)} color="var(--accent-fg-success)" />
-          <StatCard icon={<Image size={14} />} label="图片" value={String(categoryCounts['image'] ?? 0)} color="var(--accent-fg-warning)" />
-          <StatCard icon={<FileText size={14} />} label="文档" value={String(categoryCounts['document'] ?? 0)} color="var(--accent-fg-violet)" />
+        <div className="grid grid-cols-2 gap-x-4 gap-y-4">
+          <StatCard label="总数" value={String(allTotal)} />
+          <StatCard label="总存储" value={formatBytes(totalSizeBytes)} />
+          <StatCard label="图片" value={String(categoryCounts['image'] ?? 0)} />
+          <StatCard label="文档" value={String(categoryCounts['document'] ?? 0)} />
         </div>
 
         {/* Latest activity */}
@@ -671,8 +628,7 @@ function StatsPanel({
                       className="h-full rounded-full transition-all duration-500"
                       style={{
                         width: `${Math.max((count / maxSourceCount) * 100, 4)}%`,
-                        background: 'var(--accent-primary, #818CF8)',
-                        opacity: 0.7,
+                        background: 'var(--text-muted)',
                       }}
                     />
                   </div>
@@ -684,8 +640,7 @@ function StatsPanel({
 
         {/* Hint */}
         <div
-          className="text-[11px] leading-relaxed pt-2"
-          style={{ color: 'var(--text-muted)', borderTop: '1px solid var(--border-faint)' }}
+          className="text-[11px] leading-relaxed text-token-muted"
         >
           点击左侧资产卡片查看详情
         </div>
@@ -694,19 +649,11 @@ function StatsPanel({
   );
 }
 
-function StatCard({ icon, label, value, color }: { icon: React.ReactNode; label: string; value: string; color: string }) {
+function StatCard({ label, value }: { label: string; value: string }) {
   return (
-    <div
-      className="rounded-xl px-3 py-2.5 space-y-1"
-      style={{ background: 'var(--bg-nested)', border: '1px solid transparent' }}
-    >
-      <div className="flex items-center gap-1.5">
-        <span style={{ color }}>{icon}</span>
-        <span className="text-[10px] font-medium" style={{ color: 'var(--text-muted)' }}>{label}</span>
-      </div>
-      <div className="text-[16px] font-bold" style={{ color: 'var(--text-primary)' }}>
-        {value}
-      </div>
+    <div>
+      <div className="text-[18px] font-semibold text-token-primary">{value}</div>
+      <div className="text-[11px] text-token-muted">{label}</div>
     </div>
   );
 }
@@ -992,7 +939,7 @@ export default function DesktopAssetsPage() {
       ) : (
       <div className="flex-1 flex overflow-hidden min-h-0 gap-4">
         {/* Main area */}
-        <div ref={scrollRef} className="flex-1 min-w-0 overflow-y-auto pr-1">
+        <div ref={scrollRef} className="min-w-0 flex-1 overflow-y-auto pr-1">
           {loading && assets.length === 0 ? (
             <div className="flex items-center justify-center py-24">
               <MapSectionLoader />
@@ -1015,7 +962,7 @@ export default function DesktopAssetsPage() {
           ) : filtered.length === 0 ? (
             <EmptyState tab={activeTab} />
           ) : viewMode === 'grid' ? (
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6 gap-3">
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6 gap-x-4 gap-y-5 p-0.5">
               {filtered.map((asset) => (
                 <AssetGridCard
                   key={asset.id}
@@ -1034,7 +981,7 @@ export default function DesktopAssetsPage() {
               >
                 <div className="w-10 flex-shrink-0" />
                 <div className="flex-1">名称</div>
-                <div className="w-14 flex-shrink-0 text-center">类型</div>
+                <div className="w-12 flex-shrink-0">类型</div>
                 <div className="w-16 text-right flex-shrink-0">大小</div>
                 <div className="w-24 text-right flex-shrink-0">日期</div>
               </div>

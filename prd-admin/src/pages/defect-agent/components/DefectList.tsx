@@ -106,20 +106,13 @@ export function DefectList() {
     return (
       <div className="flex flex-col">
         {searchBar}
-        {/* 列表头部 */}
-        <div
-          className="hidden items-center gap-3 px-3 py-2 text-[10px] font-medium select-none sticky top-0 z-10 surface-inset md:flex"
-          style={{ color: 'var(--text-muted)' }}
-        >
-          <div className="w-1 flex-shrink-0" />
-          <div className="w-2 flex-shrink-0" />
-          <span className="w-[46px] flex-shrink-0">严重性</span>
-          <span className="flex-1 min-w-0">标题</span>
-          <span className="w-[52px] flex-shrink-0">状态</span>
-          <span className="w-[26px] flex-shrink-0" />
-          <span className="w-[58px] flex-shrink-0">人员</span>
-          <span className="w-[64px] flex-shrink-0 text-right">时间</span>
-          <span className="w-5 flex-shrink-0" />
+        <div className="hidden select-none items-center gap-3 px-3 py-2 text-[12px] text-token-muted md:flex">
+          <span className="w-12 shrink-0">级别</span>
+          <span className="min-w-0 flex-1">标题</span>
+          <span className="w-[76px] shrink-0 text-right">状态</span>
+          <span className="w-[92px] shrink-0">处理人</span>
+          <span className="w-[72px] shrink-0 text-right">时间</span>
+          <span className="w-5 shrink-0" />
         </div>
 
         {/* 进行中的缺陷 */}

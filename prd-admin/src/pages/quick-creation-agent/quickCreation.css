@@ -171,7 +171,6 @@
   color: var(--text-primary);
 }
 .qc-menu-surface { background: var(--qc-surface); }
-.qc-scope { background: var(--qc-bg); }
 .qc-scope [data-workbench-pane="preview"] { background: var(--qc-bg); }
 .qc-scope .qc-composer, .qc-composer { background: var(--qc-surface); box-shadow: 0 0 0 1px var(--qc-border), 0 24px 48px -28px var(--qc-scrim); }
 .qc-scope .qc-composer:focus-within, .qc-composer:focus-within { box-shadow: 0 0 0 1.5px var(--accent-primary), 0 24px 48px -28px var(--qc-scrim); }

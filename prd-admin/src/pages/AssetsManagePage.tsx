@@ -369,7 +369,7 @@ export default function AssetsManagePage() {
 
       {/* ==================== 单文件资源 Tab ==================== */}
       {activeTab === 'single' && (
-        <Surface className="overflow-hidden rounded-[16px] p-4">
+        <Surface variant="plain" className="pb-4 pt-1">
           <div className="flex items-center justify-between gap-3 mb-5">
             <SectionTitle icon={<User size={16} />} title="无头像兜底" badge="required" />
           </div>
@@ -549,7 +549,7 @@ function HomepageAssetsSection({
   return (
     <div className="flex flex-col gap-4">
       {/* 快捷卡显示与背景 */}
-      <Surface className="overflow-hidden rounded-[16px] p-4">
+      <Surface variant="plain" className="pb-4 pt-1">
         <div className="flex items-center justify-between gap-3 mb-4">
           <SectionTitle icon={<Home size={16} />} title="首页快捷入口" badge={`${quickLinkIds.length}/${MAX_HOME_QUICK_LINKS} 已启用`} />
         </div>
@@ -719,7 +719,7 @@ function HomepageAssetsSection({
       </Surface>
 
       {/* 通用 Agent 封面图 + 视频 */}
-      <Surface className="overflow-hidden rounded-[16px] p-4">
+      <Surface variant="plain" className="pb-4 pt-1">
         <div className="flex items-center justify-between gap-3 mb-4">
           <SectionTitle icon={<Sparkles size={16} />} title="通用 Agent 封面（图片 + 动态视频）" badge={`${agentSlots.length} 个`} />
         </div>
@@ -819,7 +819,7 @@ function MarketplaceAssetsSection({
 }) {
   return (
     <div className="flex flex-col gap-4">
-      <Surface className="overflow-hidden rounded-[16px] p-4">
+      <Surface variant="plain" className="pb-4 pt-1">
         <div className="flex items-center justify-between gap-3 mb-4">
           <SectionTitle
             icon={<Store size={16} />}
@@ -854,7 +854,7 @@ function MarketplaceAssetsSection({
       </Surface>
 
       {/* 演示视频：通用基础设施分区，所有功能都可以往 DEMO_VIDEO_SLOTS 登记 */}
-      <Surface className="overflow-hidden rounded-[16px] p-4">
+      <Surface variant="plain" className="pb-4 pt-1">
         <div className="flex items-center justify-between gap-3 mb-4">
           <SectionTitle
             icon={<VideoIcon size={16} />}
@@ -1053,7 +1053,7 @@ function HomepageSlotTile({
 function PosterDesignSection() {
   return (
     <div className="space-y-4">
-      <Surface className="rounded-[16px] p-4">
+      <Surface variant="plain" className="pb-4 pt-1">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="min-w-0">
             <div className="text-[16px] font-bold text-token-primary">

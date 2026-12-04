@@ -301,11 +301,6 @@ select optgroup {
 
 .prd-textarea-min { min-height: 72px; }
 .max-h-popover { max-height: 240px; }
-.workflow-status-dot { background: var(--border-subtle); }
-.workflow-status-dot-enabled {
-  background: var(--canvas-state-completed);
-  box-shadow: 0 0 6px var(--canvas-border-completed);
-}
 .workflow-log-level-info { background: var(--accent-primary, var(--accent-gold)); }
 .workflow-log-level-success { background: var(--canvas-state-completed); }
 .workflow-log-level-error { background: var(--canvas-state-failed); }
