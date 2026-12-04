@@ -221,12 +221,13 @@ public class ReviewAgentController : ControllerBase
         if (await Existing() is { } sent) return Ok(ApiResponse<object>.Ok(new { submission = sent }));
         EmergenceWork work;
         string markdown;
-        try { (work, markdown) = await _emergenceWorks.PreparePlanAsync(workId, userId, await ReadPlanChecksAsync(req.Checks)); }
+        int version;
+        try { (work, markdown, version) = await _emergenceWorks.PreparePlanAsync(workId, userId, await ReadPlanChecksAsync(req.Checks), req.Head); }
         catch (Services.Emergence.EmergenceWorkException ex) { return BadRequest(ApiResponse<object>.Fail(ErrorCodes.INVALID_FORMAT, ex.Message)); }
         var submission = new ReviewSubmission
         {
             Id = Services.Emergence.EmergenceHandoff.WorkId(workId, "review"), SubmitterId = userId, SubmitterName = GetDisplayName() ?? userId, EmergenceWorkId = workId,
-            Title = work.Title, FileName = PlanFileName(work.Title), ExtractedContent = markdown, EmergenceChecks = req.Checks, Status = ReviewStatuses.Queued,
+            Title = work.Title, FileName = PlanFileName(work.Title), ExtractedContent = markdown, EmergenceChecks = req.Checks, EmergenceHead = req.Head, EmergenceVersion = version, Status = ReviewStatuses.Queued,
         };
         try { await _db.ReviewSubmissions.InsertOneAsync(submission, cancellationToken: CancellationToken.None); }
         catch (MongoWriteException ex) when (ex.WriteError?.Category == ServerErrorCategory.DuplicateKey)
@@ -684,6 +685,8 @@ public class ReviewAgentController : ControllerBase
                 .Set(x => x.FileName, plan.FileName)
                 .Set(x => x.ExtractedContent, plan.Text)
                 .Set(x => x.EmergenceChecks, req.Checks)
+                .Set(x => x.EmergenceHead, req.Head)
+                .Set(x => x.EmergenceVersion, plan.Version ?? submission.EmergenceVersion)
                 .Set(x => x.Status, ReviewStatuses.Queued)
                 .Unset(x => x.ResultId)
                 .Unset(x => x.IsPassed)
@@ -728,6 +731,8 @@ public class ReviewAgentController : ControllerBase
                 .Set(x => x.FileName, plan.FileName)
                 .Set(x => x.ExtractedContent, plan.Text)
                 .Set(x => x.EmergenceChecks, req.Checks)
+                .Set(x => x.EmergenceHead, req.Head)
+                .Set(x => x.EmergenceVersion, plan.Version ?? submission.EmergenceVersion)
                 .Set(x => x.Status, ReviewStatuses.Queued)
                 .Unset(x => x.ResultId)
                 .Unset(x => x.IsPassed)
@@ -992,6 +997,8 @@ public class ReviewAgentController : ControllerBase
                 .Set(x => x.FileName, plan.FileName)
                 .Set(x => x.ExtractedContent, plan.Text)
                 .Set(x => x.EmergenceChecks, req.Checks)
+                .Set(x => x.EmergenceHead, req.Head)
+                .Set(x => x.EmergenceVersion, plan.Version ?? submission.EmergenceVersion)
                 .Set(x => x.Status, ReviewStatuses.Queued)
                 .Set(x => x.RerunCount, 0)  // 申诉成功后重新上传 = 该方案的"新一轮首次评审"，RerunCount 清零
                 .Unset(x => x.ResultId)
@@ -1016,9 +1023,13 @@ public class ReviewAgentController : ControllerBase
 
         /// <summary>全局规则逐条勾的结果，键是检查项编号</summary>
         public Dictionary<string, string>? Checks { get; set; }
+
+        /// <summary>文档头里由用户填的几项</summary>
+        public ReviewPlanHead? Head { get; set; }
     }
 
-    private sealed record ReuploadedPlan(string AttachmentId, string FileName, string Text);
+    /// <summary>Version 只有从涌现重排的才有</summary>
+    private sealed record ReuploadedPlan(string AttachmentId, string FileName, string Text, int? Version = null);
 
     /// <summary>重新送审的内容：传来的文件，或者从涌现重排的方案</summary>
     private async Task<(ReuploadedPlan? Plan, IActionResult? Refused)> ReadReuploadAsync(ReviewSubmission submission, ReuploadRequest? req, string userId, CancellationToken ct)
@@ -1027,8 +1038,8 @@ public class ReviewAgentController : ControllerBase
         {
             try
             {
-                var (work, markdown) = await _emergenceWorks.PreparePlanAsync(submission.EmergenceWorkId, userId, await ReadPlanChecksAsync(req.Checks));
-                return (new(string.Empty, PlanFileName(work.Title), markdown), null);
+                var (work, markdown, version) = await _emergenceWorks.PreparePlanAsync(submission.EmergenceWorkId, userId, await ReadPlanChecksAsync(req.Checks), req.Head);
+                return (new(string.Empty, PlanFileName(work.Title), markdown, version), null);
             }
             catch (Services.Emergence.EmergenceWorkException ex) { return (null, BadRequest(ApiResponse<object>.Fail(ErrorCodes.INVALID_FORMAT, ex.Message))); }
         }
@@ -2379,7 +2390,7 @@ public class ReviewAgentController : ControllerBase
 // 请求模型
 // ──────────────────────────────────────────────
 
-public record CreateReviewSubmissionRequest(string? Title, string? AttachmentId, string? EmergenceWorkId = null, Dictionary<string, string>? Checks = null);
+public record CreateReviewSubmissionRequest(string? Title, string? AttachmentId, string? EmergenceWorkId = null, Dictionary<string, string>? Checks = null, ReviewPlanHead? Head = null);
 
 public class CreateReviewWebhookRequest
 {

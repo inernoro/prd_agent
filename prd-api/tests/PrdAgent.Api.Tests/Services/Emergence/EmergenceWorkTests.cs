@@ -76,6 +76,64 @@ public class EmergenceWorkTests
         Lens = new EmergenceLens { Title = "值守" }, CreatedAt = at ?? DateTime.UnixEpoch,
     };
 
+    private static EmergenceHandoff.PlanHead Head(ReviewPlanHead? filled = null, int version = 1) => new(filled ?? new(), "小林", version, new DateTime(2026, 12, 4));
+    private static string PlanOf(EmergenceWork work, EmergenceWork? trial = null, EmergenceHandoff.PlanHead? head = null, string? goal = "客户自己选不出", params EmergenceProbe[] probes) =>
+        EmergenceHandoff.PlanBody(work, goal, work.Refs, probes, trial, Array.Empty<EmergenceHandoff.PlanCheck>(), head ?? Head());
+
+    [Fact]
+    public void Plan_head_fills_what_is_known_and_says_the_rest_is_open()
+    {
+        var plan = PlanOf(Work(EmergenceWorkKind.Plan));
+        foreach (var row in new[] { "| 文档名称 | 两问选套餐 |", "| 版本 | V1（2026-12-04） |", "| 作者 | 小林 |", "| 产品线/模块 | 待定 |", "| 迭代类型 | 待定 |", "| 审批人 | 待定 |", "**功能归属**：待定" }) plan.ShouldContain(row);
+        plan = PlanOf(Work(EmergenceWorkKind.Plan), head: Head(new() { Product = "官网|套餐页", Iteration = "优化", Approver = " 老王 \n", Place = "价目表" }, 3));
+        foreach (var row in new[] { "| 版本 | V3（", "| 产品线/模块 | 官网\\|套餐页 |", "| 迭代类型 | 优化 |", "| 审批人 | 老王 |", "**功能归属**：价目表" }) plan.ShouldContain(row);
+        plan.ShouldNotContain("待定");
+    }
+
+    [Fact]
+    public void Plan_purposes_are_three_lines_already_said_somewhere()
+    {
+        string[] Purposes(string plan) => plan.ReplaceLineEndings("\n").Split("## 项目目的\n\n")[1].Split("\n\n")[0].Split('\n');
+        var work = Work(EmergenceWorkKind.Plan);
+        Purposes(PlanOf(work, probes: Probe("甲", EmergenceProbeState.Open))).ShouldBe(new[] { "1. 解决的问题：客户自己选不出", "2. 帮到的人：第一次来看套餐的客户。先问人数，再指给一个套餐。", "3. 做的时候要避开：问题甲" });
+        Purposes(PlanOf(work))[2].ShouldBe("3. 要先定下来：三个人但不审稿的推荐哪个");
+        work.Unknown = null; work.Audience = string.Empty;
+        Purposes(PlanOf(work, goal: null)).ShouldBe(new[] { "1. 从现状出发：131 次问的是同一句" }, Case.Sensitive, "没有的不编来凑三句");
+    }
+
+    [Fact]
+    public void Plan_says_what_the_trial_found_once()
+    {
+        var work = Work(EmergenceWorkKind.Plan);
+        PlanOf(work).ReplaceLineEndings("\n").ShouldContain("## 找人试过的结果\n\n还没试。");
+        PlanOf(work, new EmergenceWork { Rows = { new() { Ask = "看得懂", Held = false, Finding = "没写回" } } }).ShouldContain("还没试。");
+        var trial = new EmergenceWork { SettledAt = DateTime.UtcNow, Rows =
+        {
+            new() { Id = EmergenceTrialRow.UnknownId, Ask = "三个人推荐哪个", How = "去问能拍板的人", Held = true, Finding = "不审稿就买基础套餐" },
+            new() { Id = "p", Ask = "按钮找得到", How = "找 5 位试用", Held = false, Finding = "两位没看到按钮" }, new() { Id = "read", Ask = "看得懂", How = "请他们复述", Held = true },
+        } };
+        work.Notes.AddRange(EmergenceTrials.NotesOf(trial));
+        var plan = PlanOf(work, trial);
+        plan.ShouldContain("- 弄清了，照这个做：不审稿就买基础套餐"); plan.ShouldContain("- 有问题，要避开：两位没看到按钮");
+        foreach (var once in new[] { "不审稿就买基础套餐", "两位没看到按钮" }) plan.Split(once).Length.ShouldBe(2, $"「{once}」只写一遍");
+        foreach (var how in new[] { "去问能拍板的人", "找 5 位试用", "请他们复述" }) plan.ShouldNotContain(how);
+        plan.ShouldContain("- 要求：手机上十秒看完", Case.Sensitive, "别的要求还在");
+        // 加上「试出来怎样」以前写回的：问句只写一遍
+        var old = new EmergenceWork { SettledAt = DateTime.UtcNow, Rows = { new() { Ask = "多人共用怎么买", How = "问三位", Held = false } } };
+        work.Notes.Add(new EmergenceNote { Kind = EmergenceNoteKind.Limit, Text = "试过有问题，要避开：多人共用怎么买" });
+        PlanOf(work, old).Split("多人共用怎么买").Length.ShouldBe(2);
+        PlanOf(work, new EmergenceWork { SettledAt = DateTime.UtcNow, Rows = { new() { Ask = "看得懂", Held = true } } }).ShouldContain("没有留下观察记录");
+    }
+
+    [Fact]
+    public void Plan_version_goes_up_only_after_a_review_that_ran()
+    {
+        EmergenceHandoff.NextVersion(null).ShouldBe(1);
+        EmergenceHandoff.NextVersion(new() { Status = ReviewStatuses.Done }).ShouldBe(2, "加上版本以前送的算第一版");
+        EmergenceHandoff.NextVersion(new() { Status = ReviewStatuses.Done, EmergenceVersion = 2 }).ShouldBe(3);
+        EmergenceHandoff.NextVersion(new() { Status = ReviewStatuses.Error, EmergenceVersion = 2 }).ShouldBe(2, "中途出错的没评成");
+    }
+
     [Fact]
     public void Plan_puts_together_what_is_there_and_ticks_nothing_for_the_user()
     {
@@ -83,10 +141,10 @@ public class EmergenceWorkTests
         var work = Work(EmergenceWorkKind.Plan);
         var plan = EmergenceHandoff.PlanBody(work, "客户自己选不出", work.Refs,
             new[] { Probe("甲", EmergenceProbeState.Open), Probe("乙", EmergenceProbeState.Firm), Probe("丙", EmergenceProbeState.Dropped), Probe("丁", EmergenceProbeState.Clear) }, trial,
-            new[] { new EmergenceHandoff.PlanCheck("安全", "权限控制", "yes"), new("安全", "用户注销", "no"), new("数据", "旧数据", "gap"), new("业务", "短信费", null) });
-        foreach (var part in new[] { "客户自己选不出", "> 131 次问的是同一句", work.Task, work.Audience, "- 限制：不改现有页面", "问题甲", "打算这样补：页面先给答案", "已经补上：页面先给答案", "- 有问题：客户看得懂（找 5 位试用）。试出来：三位都点了最贵的", work.Unknown! })
+            new[] { new EmergenceHandoff.PlanCheck("安全", "权限控制", "yes"), new("安全", "用户注销", "no"), new("数据", "旧数据", "gap"), new("业务", "短信费", null) }, Head());
+        foreach (var part in new[] { "客户自己选不出", "> 131 次问的是同一句", work.Task, work.Audience, "- 限制：不改现有页面", "问题甲", "打算这样补：页面先给答案", "已经补上：页面先给答案", "- 有问题，要避开：三位都点了最贵的", work.Unknown! })
             plan.ShouldContain(part);
-        foreach (var gone in new[] { "问题丙", "问题丁", "客服问题整理", "第 1 段" }) plan.ShouldNotContain(gone);
+        foreach (var gone in new[] { "找 5 位试用", "问题丙", "问题丁", "客服问题整理", "第 1 段" }) plan.ShouldNotContain(gone);
         plan.ShouldContain("| 权限控制 | [√]是 [ ]否 | [√]是 [ ]否 |");
         plan.ShouldContain("| 用户注销 | [ ]是 [√]否 | [ ]是 [ ]否 |");
         plan.ShouldContain("| 旧数据 | [√]是 [ ]否 | [ ]是 [√]否 |");
@@ -98,8 +156,8 @@ public class EmergenceWorkTests
     {
         var work = Work(EmergenceWorkKind.Plan);
         work.Notes.Clear(); work.Unknown = null;
-        var plan = EmergenceHandoff.PlanBody(work, null, work.Refs, Array.Empty<EmergenceProbe>(), new EmergenceWork { Rows = { new() { Ask = "还没试完", Held = true } } }, Array.Empty<EmergenceHandoff.PlanCheck>());
-        foreach (var title in new[] { "要解决的问题", "一直要守的", "想过会出什么问题", "找人试过的结果", "还不确定的", "检查清单" }) plan.ShouldNotContain(title);
+        var plan = EmergenceHandoff.PlanBody(work, null, work.Refs, Array.Empty<EmergenceProbe>(), new EmergenceWork { Rows = { new() { Ask = "还没试完", Held = true } } }, Array.Empty<EmergenceHandoff.PlanCheck>(), Head());
+        foreach (var title in new[] { "要解决的问题", "一直要守的", "想过会出什么问题", "还不确定的", "检查清单" }) plan.ShouldNotContain(title);
     }
 
     // ── 状态读各自的任务 ──

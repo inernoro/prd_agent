@@ -285,14 +285,19 @@ public sealed partial class EmergenceWorkService(
         return (work, EmergenceHandoff.Material(work, readable.Where(x => x.Quote.Length > 0).ToList()));
     }
 
-    /// <summary>送评审的方案全文。没送之前每次都按方向上最新的内容重排</summary>
-    public async Task<(EmergenceWork Work, string Markdown)> PreparePlanAsync(string workId, string userId, IReadOnlyList<EmergenceHandoff.PlanCheck> checks, bool latest = true)
+    /// <summary>送评审的方案全文，和这次是第几版。没送之前每次都按方向上最新的内容重排</summary>
+    public async Task<(EmergenceWork Work, string Markdown, int Version)> PreparePlanAsync(string workId, string userId, IReadOnlyList<EmergenceHandoff.PlanCheck> checks, ReviewPlanHead? head)
     {
         var (work, _) = await PrepareAsync(workId, userId, EmergenceWorkKind.Plan);
         var source = await SourceAsync(work.TreeId, work.NodeId) ?? throw new EmergenceWorkException("这条方向已经不在了。");
-        if (latest) Freeze(work, source);
+        Freeze(work, source);
         var tree = await db.EmergenceTrees.Find(x => x.Id == work.TreeId).SingleAsync(CancellationToken.None);
-        return (work, EmergenceHandoff.PlanBody(work, source.Goal, await ReadableAsync(tree, userId, work.Refs), source.Probes, source.Trial, checks));
+        var sent = await db.ReviewSubmissions.Find(x => x.EmergenceWorkId == workId && x.SubmitterId == userId).FirstOrDefaultAsync(CancellationToken.None);
+        var version = EmergenceHandoff.NextVersion(sent);
+        var (author, _) = await ActorAsync(userId);
+        // 日期写给国内的人看
+        return (work, EmergenceHandoff.PlanBody(work, source.Goal, await ReadableAsync(tree, userId, work.Refs), source.Probes, source.Trial, checks,
+            new(head ?? new ReviewPlanHead(), author, version, DateTime.UtcNow.AddHours(8))), version);
     }
 
     private async Task<List<EmergenceRef>> ReadableAsync(EmergenceTree tree, string readerId, List<EmergenceRef> refs)

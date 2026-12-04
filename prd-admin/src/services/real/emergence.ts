@@ -1,5 +1,6 @@
 import { apiRequest } from '@/services/real/apiClient';
 import { api } from '@/services/api';
+import type { ReviewPlanHead } from '@/services/real/reviewAgent';
 import type { ApiResponse } from '@/types/api';
 import { connectSse } from '@/lib/useSseStream';
 import type {
@@ -132,6 +133,6 @@ export const markEmergenceTrialReal = (workId: string, rowId: string, held: bool
 export const settleEmergenceTrialReal = (workId: string) =>
   need<{ work: EmergenceWork }>(api.emergence.works.settleTrial(e(workId)), { method: 'POST' });
 
-/** 方案现在的全文 */
-export const getEmergencePlanReal = (workId: string) =>
-  need<{ markdown: string }>(api.emergence.works.plan(e(workId)));
+/** 方案现在的全文。带上填好的文档头，只排不存 */
+export const getEmergencePlanReal = (workId: string, head: ReviewPlanHead) =>
+  need<{ markdown: string }>(api.emergence.works.plan(e(workId)), { method: 'POST', body: head });

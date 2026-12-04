@@ -39,6 +39,22 @@ public static class EmergenceTrials
         work.Rows.Where(x => x.Found != null).Select(x => new EmergenceNote { Kind = IsAnswer(x) ? EmergenceNoteKind.Must : EmergenceNoteKind.Limit, Text = EmergencePrompts.Clip(x.Found!.ReplaceLineEndings(" "), MaxFinding) })
             .DistinctBy(x => x.Text).ToList();
 
+    /// <summary>加上「试出来怎样」以前，有问题的写回方向时是这样一句</summary>
+    private static string OldLimit(EmergenceTrialRow row) => $"试过有问题，要避开：{EmergencePrompts.Clip(row.Ask.ReplaceLineEndings(" ").Trim(), 80)}";
+
+    /// <summary>这次试用写回到方向上的是哪几句</summary>
+    public static HashSet<string> WrittenBack(EmergenceWork? trial) => trial?.SettledAt == null ? new()
+        : NotesOf(trial).Select(x => x.Text).Concat(trial.Rows.Where(x => x.Held == false).Select(OldLimit)).ToHashSet(StringComparer.Ordinal);
+
+    /// <summary>方案里的「找人试过的结果」：只有试出来的话，怎么试是给试的人看的，不写</summary>
+    public static string Report(EmergenceWork? trial)
+    {
+        if (trial?.SettledAt == null) return "还没试。";
+        var lines = trial.Rows.Where(x => x.Held == false || x.Found != null)
+            .Select(x => $"- {(IsAnswer(x) ? "弄清了，照这个做" : "有问题，要避开")}：{(x.Found ?? x.Ask).ReplaceLineEndings(" ").Trim()}").ToList();
+        return lines.Count > 0 ? string.Join("\n", lines) : "试过，没有发现问题，没有留下观察记录。";
+    }
+
     public static (string State, string Label) StateOf(EmergenceWork work)
     {
         var left = work.Rows.Count(x => x.Open);

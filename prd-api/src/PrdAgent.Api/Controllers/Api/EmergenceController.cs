@@ -823,11 +823,11 @@ public class EmergenceController : ControllerBase
         return Ok(ApiResponse<object>.Ok(new { work = (await _works.ViewAsync(new[] { await Read() }))[0] }));
     }
 
-    /// <summary>方案现在的全文，送评审之前给用户看</summary>
-    [HttpGet("works/{workId}/plan")]
-    public async Task<IActionResult> GetPlan(string workId)
+    /// <summary>方案现在的全文，送评审之前给用户看。只排不存</summary>
+    [HttpPost("works/{workId}/plan")]
+    public async Task<IActionResult> PreviewPlan(string workId, [FromBody] ReviewPlanHead? head)
     {
-        try { return Ok(ApiResponse<object>.Ok(new { markdown = (await _works.PreparePlanAsync(workId, GetUserId(), Array.Empty<EmergenceHandoff.PlanCheck>())).Markdown })); }
+        try { return Ok(ApiResponse<object>.Ok(new { markdown = (await _works.PreparePlanAsync(workId, GetUserId(), Array.Empty<EmergenceHandoff.PlanCheck>(), head)).Markdown })); }
         catch (EmergenceWorkException ex) { return Bad(ex.Message); }
     }
 

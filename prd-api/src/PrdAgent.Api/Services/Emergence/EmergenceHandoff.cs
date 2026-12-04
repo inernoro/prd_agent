@@ -134,11 +134,34 @@ public static class EmergenceHandoff
     /// <summary>评审要勾的一条规则，和用户勾了什么：no 不涉及，yes 涉及并且写了，gap 涉及但还没写，空是没勾</summary>
     public sealed record PlanCheck(string Category, string Text, string? Answer);
 
+    /// <summary>文档头：用户填的几项，加上系统知道的作者、版本和日期</summary>
+    public sealed record PlanHead(ReviewPlanHead Filled, string Author, int Version, DateTime Today);
+
+    /// <summary>下一次送的是第几版。评审中途出错的那次没评成，重来还是同一版</summary>
+    public static int NextVersion(ReviewSubmission? sent) => sent == null ? 1 : (sent.EmergenceVersion ?? 1) + (sent.Status == ReviewStatuses.Error ? 0 : 1);
+
+    /// <summary>项目目的三句：都是方向上已有的话，按要紧的先后取前三样，不新编</summary>
+    private static IEnumerable<string> Purposes(EmergenceWork work, string? goal, IReadOnlyList<EmergenceRef> refs, IReadOnlyList<EmergenceProbe> probes)
+    {
+        var risks = probes.Where(x => x.State is EmergenceProbeState.Open or EmergenceProbeState.Firm).Select(x => Line(x.Title)).Take(2).ToList();
+        var quote = refs.FirstOrDefault(x => x.Quote.Length > 0)?.Quote;
+        return new[]
+        {
+            string.IsNullOrWhiteSpace(goal) ? null : $"解决的问题：{Line(goal)}",
+            string.IsNullOrWhiteSpace(work.Audience) ? null : $"帮到的人：{Line(work.Audience)}。{Line(work.Description)}",
+            risks.Count == 0 ? null : $"做的时候要避开：{string.Join("；", risks)}",
+            string.IsNullOrWhiteSpace(work.Unknown) ? null : $"要先定下来：{Line(work.Unknown)}",
+            quote == null ? null : $"从现状出发：{EmergencePrompts.Clip(Line(quote), 80)}",
+        }.OfType<string>().Take(3).Select((x, i) => $"{i + 1}. {x}");
+    }
+
+    private static string Line(string text) => text.ReplaceLineEndings(" ").Trim();
+
     /// <summary>
     /// 送评审的方案：把方向、依据、要求、追问和试过的结果排成评审要看的样子，一句判断都不新编。
     /// 依据只放原文，不带材料名和段号。
     /// </summary>
-    public static string PlanBody(EmergenceWork work, string? goal, IReadOnlyList<EmergenceRef> refs, IReadOnlyList<EmergenceProbe> probes, EmergenceWork? trial, IReadOnlyList<PlanCheck> checks)
+    public static string PlanBody(EmergenceWork work, string? goal, IReadOnlyList<EmergenceRef> refs, IReadOnlyList<EmergenceProbe> probes, EmergenceWork? trial, IReadOnlyList<PlanCheck> checks, PlanHead head)
     {
         var sb = new StringBuilder();
         void Section(string title, IEnumerable<string> lines)
@@ -147,16 +170,25 @@ public static class EmergenceHandoff
             if (text.Length > 0) sb.Append("## ").AppendLine(title).AppendLine().AppendLine(text).AppendLine();
         }
         sb.Append("# ").AppendLine(work.Title.ReplaceLineEndings(" ").Trim()).AppendLine().AppendLine(work.Description.Trim()).AppendLine();
+        sb.AppendLine("| 文档信息 | 内容 |").AppendLine("| --- | --- |");
+        foreach (var (name, value) in new[]
+        {
+            ("文档名称", work.Title), ("产品线/模块", head.Filled.Product), ("版本", $"V{head.Version}（{head.Today:yyyy-MM-dd}）"),
+            ("迭代类型", head.Filled.Iteration), ("作者", head.Author), ("审批人", head.Filled.Approver),
+        }) sb.Append("| ").Append(name).Append(" | ").Append(Filled(value).Replace("|", "\\|", StringComparison.Ordinal)).AppendLine(" |");
+        sb.AppendLine();
+        Section("项目目的", new[] { string.Join("\n", Purposes(work, goal, refs, probes)) });
         Section("要解决的问题", new[] { goal?.Trim() ?? string.Empty });
         Section("现状和依据", refs.Count > 0 ? refs.Where(x => x.Quote.Length > 0).Select(x => "> " + x.Quote.ReplaceLineEndings(" ").Trim())
             : new[] { string.IsNullOrWhiteSpace(work.LegacyGrounding) ? string.Empty : $"{work.LegacyGrounding.Trim()}（来自方向说明，不是逐段核对过的原文）" });
         Section("给谁用", new[] { work.Audience.Trim() });
-        Section("做什么", new[] { work.Task.Trim() });
-        Section("一直要守的", new[] { string.Join("\n", work.Notes.Select(x => $"- {EmergenceNoteKind.Label(x.Kind)}：{x.Text.Trim()}")) });
+        Section("实现思路", new[] { $"**功能归属**：{Filled(head.Filled.Place)}", $"**做什么**：{work.Task.Trim()}" });
+        // 试出来的要求和限制写在「找人试过的结果」里，这里不再写一遍
+        var found = EmergenceTrials.WrittenBack(trial);
+        Section("一直要守的", new[] { string.Join("\n", work.Notes.Where(x => !found.Contains(x.Text)).Select(x => $"- {EmergenceNoteKind.Label(x.Kind)}：{x.Text.Trim()}")) });
         Section("想过会出什么问题", probes.Where(x => x.State is EmergenceProbeState.Open or EmergenceProbeState.Firm or EmergenceProbeState.Grown)
             .Select(x => $"**{x.Title}**\n\n{x.Text}\n\n{(x.State == EmergenceProbeState.Open ? "打算这样补" : "已经补上")}：{x.Fix}"));
-        if (trial?.SettledAt != null)
-            Section("找人试过的结果", new[] { string.Join("\n", trial.Rows.Select(x => $"- {(x.Held == true ? "没问题" : "有问题")}：{x.Ask}（{x.How.TrimEnd('。')}）{(x.Found is { } found ? $"。{(EmergenceTrials.IsAnswer(x) ? "答案" : "试出来")}：{found}" : string.Empty)}")) });
+        Section("找人试过的结果", new[] { EmergenceTrials.Report(trial) });
         Section("还不确定的", new[] { work.Unknown?.Trim() ?? string.Empty });
         if (checks.Count > 0)
         {
@@ -168,6 +200,7 @@ public static class EmergenceHandoff
         }
         return sb.ToString().TrimEnd() + "\n";
 
+        static string Filled(string? value) => string.IsNullOrWhiteSpace(value) ? "待定" : EmergencePrompts.Clip(Line(value), 80);
         static string Box(bool? yes) => $"{(yes == true ? "[√]" : "[ ]")}是 {(yes == false ? "[√]" : "[ ]")}否";
     }
 

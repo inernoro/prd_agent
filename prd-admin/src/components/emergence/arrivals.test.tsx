@@ -137,11 +137,18 @@ describe('带着交接编号，接住交代，由用户点开始', () => {
     expect(host.querySelector('[data-testid=plan-body]')!.textContent).toContain('先问人数');
     expect(host.querySelector('[data-testid=plan-notifies]')!.textContent).toContain('产品评审群（会提醒所有人）');
     expect(started()).toEqual([]);
+    /* 系统不知道的几项填在顶部，正文跟着重排，送的时候带上；不填也能送 */
+    const box = host.querySelector<HTMLInputElement>('[data-testid=head-approver]')!, drawn = () => calls.filter((c) => c.url.endsWith('/plan'));
+    const before = drawn().length;
+    await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(box, '老王'); box.dispatchEvent(new Event('input', { bubbles: true })); });
+    await act(async () => { await new Promise((r) => setTimeout(r, 600)); });
+    expect(drawn()).toHaveLength(before + 1);
+    expect(JSON.parse(drawn().at(-1)!.body)).toEqual({ approver: '老王' });
     await act(async () => host.querySelector<HTMLButtonElement>('[data-testid=check-yes]')!.click());
     await act(async () => host.querySelector<HTMLButtonElement>('[data-testid=checks-rest]')!.click());
     await act(async () => host.querySelector<HTMLButtonElement>('[data-testid=plan-send]')!.click());
     expect(started()).toHaveLength(1);
-    expect(JSON.parse(started()[0].body)).toMatchObject({ emergenceWorkId: 'w', checks: { c1: 'yes', c2: 'no' } });
+    expect(JSON.parse(started()[0].body)).toMatchObject({ emergenceWorkId: 'w', checks: { c1: 'yes', c2: 'no' }, head: { approver: '老王' } });
   });
 });
 
