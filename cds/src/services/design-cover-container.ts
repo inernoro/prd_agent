@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { availableParallelism } from 'node:os';
 import { promisify } from 'node:util';
 import { gzip } from 'node:zlib';
 import type { IShellExecutor } from '../types.js';
@@ -16,7 +17,13 @@ import { shellQuoteArg } from './secure-database-cli.js';
 type Shell = Pick<IShellExecutor, 'exec'>;
 type Image = () => Promise<string | undefined>;
 
-async function runDesignBrowserContainer(shell: Shell, resolveImage: Image, input: object, timeout: number): Promise<{
+/* Chromium spreads one page over several processes. On 2026-12-05 the main site, with one core per container, measured
+ * seven to ten seconds for pages that open in under one second on a laptop. Timed checks get the cores of an ordinary laptop and run alone.
+ * Untimed groups run side by side, so they take fewer and give way to deployments when the host is busy. */
+const timedCpu = { cores: 4, shares: 1024 };
+const groupCpu = { cores: 2, shares: 512 };
+
+async function runDesignBrowserContainer(shell: Shell, resolveImage: Image, input: object, timeout: number, cpu = { cores: 1, shares: 1024 }): Promise<{
   output?: string;
   unavailable?: boolean;
 }> {
@@ -37,7 +44,9 @@ async function runDesignBrowserContainer(shell: Shell, resolveImage: Image, inpu
       'docker create --rm --interactive --init --pull=missing',
       '--network=none --read-only --cap-drop=ALL --security-opt=no-new-privileges:true',
       // PID quotas count Chromium threads, including the raster and font workers.
-      '--user=1000:1000 --pids-limit=256 --memory=768m --memory-swap=768m --cpus=1',
+      '--user=1000:1000 --pids-limit=256 --memory=768m --memory-swap=768m',
+      // Docker refuses a limit above the number of cores on the host.
+      `--cpus=${Math.min(cpu.cores, availableParallelism())} --cpu-shares=${cpu.shares}`,
       '--tmpfs /tmp:rw,noexec,nosuid,nodev,size=160m,mode=1777 --log-driver=none',
       '--name', name, shellQuoteArg(image),
     ].join(' ');
@@ -211,7 +220,7 @@ export function createDesignAcceptanceContainer(shell: Shell, resolveImage: Imag
       commit: input.commit, projectId: input.projectId, version: pickVersion(input.version) };
     const trimmed = JSON.stringify(request).length > inputLimit;
     if (trimmed) delete request.comparisonImages;
-    const { output } = await runDesignBrowserContainer(shell, resolveImage, request, 70_000);
+    const { output } = await runDesignBrowserContainer(shell, resolveImage, request, 70_000, input.measureSmoke ? timedCpu : groupCpu);
     if (!output || output.length > inputLimit) return captureUnavailable();
     let reply: InstalledDesignCaptureReply;
     try { reply = JSON.parse(output); } catch { return captureUnavailable(); }
@@ -255,7 +264,8 @@ export function createDesignAcceptanceContainer(shell: Shell, resolveImage: Imag
     const render = async (group: number[]) => {
       const request: InstalledDesignCaptureBatch = { ...shared, kind: 'installed-acceptance-batch',
         jobs: group.map(index => pickJob(inputs[index])), budgetMs: group.length * captureBudgetMs };
-      const { output } = await runDesignBrowserContainer(shell, resolveImage, request, request.budgetMs + 70_000);
+      const { output } = await runDesignBrowserContainer(shell, resolveImage, request, request.budgetMs + 70_000,
+        inputs[group[0]].measureSmoke ? timedCpu : groupCpu);
       if (!output || output.length > inputLimit) return;
       let replies: unknown;
       try { replies = JSON.parse(output); } catch { return; }

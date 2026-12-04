@@ -87,6 +87,21 @@ type Context = { projectId: string; actor: DesignActor; state: WorkspaceState; n
 type PreparedCapture = { binding: string; outcome: DesignCaptureOutcome;
   alternatives?: Awaited<ReturnType<DesignWorkspaceService['comparisonReferences']>> };
 const captureGroupSize = 18;
+
+/** Render the next group while the current one is being saved. Groups never render at the same time, so they do not slow each other's timed checks. */
+export function preparedGroups(render: (start: number) => Promise<Map<string, PreparedCapture>>, total: number) {
+  type Group = { prepared: Map<string, PreparedCapture> } | { error: unknown };
+  const begin = (start: number): Promise<Group> => render(start).then(prepared => ({ prepared }),
+    error => error instanceof PlanningError ? { prepared: new Map<string, PreparedCapture>() } : { error });
+  let next: { start: number; group: Promise<Group> } | undefined;
+  return async (start: number) => {
+    const group = await (next?.start === start ? next.group : begin(start));
+    const following = start + captureGroupSize;
+    next = following < total ? { start: following, group: begin(following) } : undefined;
+    if ('error' in group) throw group.error;
+    return group.prepared;
+  };
+}
 const preparedResult = async (outcome: DesignCaptureOutcome) => {
   if ('error' in outcome) throw outcome.error;
   return outcome.value;
@@ -2603,12 +2618,13 @@ export class DesignWorkspaceService {
           if (task.scope === 'changed') await this.syncDesignAnswers(projectId, id, run.id, [...(requested ?? waiting.map(item => item.caseId))], retakeOnly);
           // Try one screen before spending time on the rest, then render the others in groups.
           const queue = [...captures.values()];
+          const groups = preparedGroups(start => this.prepareCaptures(projectId, actor, id, run.id, queue.slice(start, start + captureGroupSize),
+            requested && [...requested], retakeOnly), queue.length);
           let prepared = new Map<string, PreparedCapture>();
           for (const [index, capture] of queue.entries()) {
             const captureId = 'replay-' + designDigest(stableJson([replay.id, capture])).slice(0, 40);
             if (index && (index - 1) % captureGroupSize === 0) {
-              prepared = await this.prepareCaptures(projectId, actor, id, run.id, queue.slice(index, index + captureGroupSize), requested && [...requested], retakeOnly)
-                .catch(error => { if (!(error instanceof PlanningError)) throw error; return new Map<string, PreparedCapture>(); });
+              prepared = await groups(index);
             }
             try {
               await this.captureProgramAcceptance('acceptance.capture', {
@@ -2627,12 +2643,13 @@ export class DesignWorkspaceService {
             for (const item of waiting) for (const scene of designComparisonCases(version, item)) scenes.set(scene.id, { scene });
             for (const item of waiting) if (item.programCase) scenes.set(item.programCase.id, { scene: item.programCase, item });
             const rows = [...scenes.values()];
+            const groups = preparedGroups(start => this.prepareCases(projectId, actor, id, run.id,
+              rows.slice(start, start + captureGroupSize).map(row => row.scene)), rows.length);
             let ready = new Map<string, PreparedCapture>();
             for (const [index, { scene, item }] of rows.entries()) {
               const caseRequest = 'replay-question-' + designDigest(stableJson([replay.id, scene.id])).slice(0, 40);
               if (index % captureGroupSize === 0) {
-                ready = await this.prepareCases(projectId, actor, id, run.id, rows.slice(index, index + captureGroupSize).map(row => row.scene))
-                  .catch(error => { if (!(error instanceof PlanningError)) throw error; return new Map<string, PreparedCapture>(); });
+                ready = await groups(index);
               }
               try {
                 await this.replayDesignCase(projectId, actor, id, run.id, scene, caseRequest, item, ready.get(scene.id));

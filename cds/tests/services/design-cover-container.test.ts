@@ -7,6 +7,8 @@ import { createDesignAcceptanceContainer, createDesignReferenceContainer } from 
 import { MockShellExecutor } from '../../src/services/shell-executor.js';
 import type { DesignAcceptanceCapture, InstalledDesignCaptureBatch, InstalledDesignCaptureJob, ProgramCaptureInput } from '../../src/services/design-acceptance-browser.js';
 import { createDesignCaptureCache } from '../../src/services/design-capture-cache.js';
+import { PlanningError } from '../../src/services/engineering-planning-input.js';
+import { preparedGroups } from '../../src/services/design-workspace.js';
 import { createSharedDesignBrowser } from '../../src/services/design-shared-browser.js';
 import type { DesignReferenceTarget } from '../../src/services/design-framework-browser.js';
 
@@ -196,6 +198,11 @@ describe('isolated installed design acceptance', () => {
       expect(requests[0].jobs[0]).toMatchObject({ screen: { id: 'timed' }, measureSmoke: true });
       expect(requests.every(request => gunzipSync(Buffer.from(request.prototypeGzip, 'base64')).toString() === 'fixture prototype')).toBe(true);
       expect(peak).toBe(3);
+      // A timed check gets more cores than the groups that run side by side, within what the host has.
+      const limits = shell.commands.filter(command => command.startsWith('docker create ')).map(command =>
+        [Number(command.match(/--cpus=(\d+)/)![1]), Number(command.match(/--cpu-shares=(\d+)/)![1])]);
+      const cores = (wanted: number) => Math.min(wanted, os.availableParallelism());
+      expect(limits).toEqual([[cores(4), 1024], ...Array.from({ length: 5 }, () => [cores(2), 512])]);
       expect(first.every(outcome => outcome !== undefined)).toBe(true);
       expect(first.at(-1)).toMatchObject({ error: { code: 'design_capture_implementation_unavailable' } });
 
@@ -216,6 +223,33 @@ describe('isolated installed design acceptance', () => {
     } finally {
       await rm(root, { force: true, recursive: true });
     }
+  });
+
+  it('renders the next group while the current one is saved, one group at a time', async () => {
+    const started: number[] = [], finish = new Map<number, () => void>();
+    let running = 0, peak = 0;
+    const groups = preparedGroups(async start => {
+      started.push(start);
+      peak = Math.max(peak, ++running);
+      await new Promise<void>(resolve => finish.set(start, resolve));
+      running--;
+      if (start === 19) throw new PlanningError(503, 'design_capture_unavailable', 'fixture');
+      if (start === 37) throw new Error('fixture fault');
+      return new Map([['screen-' + start, { binding: 'fixture', outcome: {} as never }]]) as never;
+    }, 50);
+    const first = groups(1);
+    expect(started).toEqual([1]);
+    finish.get(1)!();
+    expect([...(await first).keys()]).toEqual(['screen-1']);
+    expect(started).toEqual([1, 19]);
+    finish.get(19)!();
+    // An unavailable renderer leaves the group to single captures. Other faults still stop the run.
+    expect((await groups(19)).size).toBe(0);
+    expect(started).toEqual([1, 19, 37]);
+    finish.get(37)!();
+    await expect(groups(37)).rejects.toThrow('fixture fault');
+    expect(started).toEqual([1, 19, 37]);
+    expect(peak).toBe(1);
   });
 
   it('ignores damaged and expired captures', async () => {
