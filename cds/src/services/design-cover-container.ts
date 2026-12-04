@@ -129,7 +129,7 @@ export function createDesignReferenceContainer(shell: Shell, resolveImage: Image
 const captureFailureStatus = {
   design_capture_build_mismatch: 409, design_capture_commit_changed: 409,
   design_capture_missing_fixture: 422, design_capture_invalid_scene: 422, design_capture_binding_mismatch: 422,
-  design_capture_reference_unavailable: 422, design_capture_implementation_unavailable: 422,
+  design_capture_reference_unavailable: 422, design_capture_reference_timeout: 422, design_capture_implementation_unavailable: 422,
   design_capture_incomplete: 422, design_capture_smoke_content: 422, design_capture_smoke_script: 422,
 } as const;
 
@@ -143,7 +143,7 @@ export function createDesignAcceptanceContainer(shell: Shell, resolveImage: Imag
       version: { createdAt: version.createdAt, delivery: version.delivery && { files: version.delivery.files.map(({ path }) => ({ path })) } },
     };
     if (JSON.stringify(request).length > 8 * 1024 * 1024) delete request.comparisonImages;
-    const { output } = await runDesignBrowserContainer(shell, resolveImage, request, 45_000);
+    const { output } = await runDesignBrowserContainer(shell, resolveImage, request, 70_000);
     const unavailable = () => rejectPlanning(503, 'design_capture_unavailable', '隔离取证浏览器暂不可用，请确认同提交渲染产物并重试。');
     if (!output || output.length > 8 * 1024 * 1024) return unavailable();
     let reply: InstalledDesignCaptureReply;
