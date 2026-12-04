@@ -64,16 +64,7 @@ export function buildStaticAgents(): ToolboxItem[] {
 
 /** 实用工具（权限门控） */
 export function buildStaticUtilities(p: LauncherPerms): ToolboxItem[] {
-  const items: ToolboxItem[] = [
-    {
-      id: '__skill-agent__',
-      name: '技能创建助手',
-      description: 'AI 引导你逐步创建可复用的技能模板',
-      icon: 'Wand2',
-      tags: ['技能', 'skill', 'AI', '创建', '模板'],
-      routePath: '/skill-agent',
-    } as ToolboxItem,
-  ];
+  const items: ToolboxItem[] = [];
 
   if (p.canReadPrompts) {
     items.push({

@@ -56,6 +56,25 @@ public class PrdAgentSkillsController : ControllerBase
     private string GetUserId()
         => User.FindFirst("userId")?.Value ?? User.FindFirst("sub")?.Value ?? "";
 
+    /// <summary>
+    /// 把自己公开过的技能收回（公开主页上的「撤下」）。
+    /// </summary>
+    [HttpPost("{skillKey}/unpublish")]
+    public async Task<IActionResult> Unpublish(string skillKey, CancellationToken ct)
+    {
+        var userId = GetUserId();
+        var update = Builders<Skill>.Update
+            .Set(s => s.IsPublic, false)
+            .Set(s => s.PublishedAt, (DateTime?)null)
+            .Set(s => s.UpdatedAt, DateTime.UtcNow);
+        // 只看有没有匹配到：已经撤下的再撤一次也算成功
+        var result = await _db.Skills.UpdateOneAsync(
+            s => s.SkillKey == skillKey && s.OwnerUserId == userId, update, cancellationToken: ct);
+        return result.MatchedCount == 0
+            ? NotFound(ApiResponse<object>.Fail(ErrorCodes.NOT_FOUND, "技能不存在或无权操作"))
+            : Ok(ApiResponse<object>.Ok(new { skillKey, published = false }));
+    }
+
     private static string ToKebabCase(string input)
     {
         if (string.IsNullOrWhiteSpace(input)) return "untitled-skill";

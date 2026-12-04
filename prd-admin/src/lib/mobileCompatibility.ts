@@ -42,7 +42,6 @@ export const MOBILE_COMPAT_REGISTRY: Record<string, MobileCompatEntry> = {
   '/marketplace':             { level: 'full' },
   '/library':                 { level: 'full' },
   '/shortcuts-agent':         { level: 'full' },
-  '/md-to-ppt-agent':         { level: 'full' },
 
   // ── 受限：可以用但体验降级 ──
   '/executive':               { level: 'limited', note: '图表较宽，横屏查看更佳' },

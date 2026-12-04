@@ -18,7 +18,6 @@ import { ProductAgentAppearance } from '@/pages/product-agent/VersionAppearance'
 
 // ── 页面组件（lazy 加载） ─────────────────────────────────
 const VisualAgentFullscreenPage = lazy(() => import('@/pages/visual-agent/VisualAgentFullscreenPage'));
-const VisualStoryboardPage = lazy(() => import('@/pages/visual-storyboard/VisualStoryboardPage'));
 const LiteraryAgentWorkspaceListPage = lazy(() => import('@/pages/literary-agent').then(m => ({ default: m.LiteraryAgentWorkspaceListPage })));
 const ChatPage = lazy(() => import('@/pages/chat').then(m => ({ default: m.ChatPage })));
 const ActiveTasksPage = lazy(() => import('@/pages/active-tasks').then(m => ({ default: m.ActiveTasksPage })));
@@ -55,7 +54,6 @@ const ProductVersionProductRoute = lazy(() => import('@/pages/product-agent/Prod
 const ProductObjectDetailPage = lazy(() => import('@/pages/product-agent/ProductObjectDetailPage').then(m => ({ default: m.ProductObjectDetailPage })));
 const KnowledgeDetailPage = lazy(() => import('@/pages/product-agent').then(m => ({ default: m.KnowledgeDetailPage })));
 const ChangelogPage = lazy(() => import('@/pages/changelog/ChangelogPage'));
-const SkillAgentPage = lazy(() => import('@/pages/SkillAgentPage'));
 const McpConsolePage = lazy(() => import('@/pages/mcp-console/McpConsolePage'));
 const ArenaPage = lazy(() => import('@/pages/arena/ArenaPage').then(m => ({ default: m.ArenaPage })));
 const ReviewAgentSubmitPage = lazy(() => import('@/pages/product-agent/review/ReviewAgentSubmitPage').then(m => ({ default: m.ReviewAgentSubmitPage })));
@@ -86,13 +84,8 @@ const MyAssetsPage = lazy(() => import('@/pages/MyAssetsPage'));
 const CdsAgentPage = lazy(() => import('@/pages/cds-agent').then(m => ({ default: m.CdsAgentPage })));
 const InfraServicesPage = lazy(() => import('@/pages/infra-services').then(m => ({ default: m.InfraServicesPage })));
 const OpenPlatformTabsPage = lazy(() => import('@/pages/OpenPlatformTabsPage'));
-const MdToPptAgentPage = lazy(() => import('@/pages/md-to-ppt-agent/MdToPptAgentPage').then(m => ({ default: m.MdToPptAgentPage })));
 const QuickCreationAgentPage = lazy(() => import('@/pages/quick-creation-agent/QuickCreationAgentPage').then(m => ({ default: m.QuickCreationAgentPage })));
 const TechDocFormatAgentPage = lazy(() => import('@/pages/tech-doc-format-agent').then(m => ({ default: m.TechDocFormatAgentPage })));
-const SpeechAgentListPage = lazy(() => import('@/pages/speech-agent').then(m => ({ default: m.SpeechAgentListPage })));
-const SpeechAgentCreatePage = lazy(() => import('@/pages/speech-agent').then(m => ({ default: m.SpeechAgentCreatePage })));
-const SpeechAgentEditorPage = lazy(() => import('@/pages/speech-agent').then(m => ({ default: m.SpeechAgentEditorPage })));
-const SpeechAgentPlayPage = lazy(() => import('@/pages/speech-agent').then(m => ({ default: m.SpeechAgentPlayPage })));
 const LearningCenterPage = lazy(() => import('@/pages/learning-center/LearningCenterPage'));
 const ModelLeaderboardPage = lazy(() => import('@/pages/model-leaderboard/ModelLeaderboardPage'));
 const BookshelfPage = lazy(() => import('@/pages/bookshelf/BookshelfPage'));
@@ -354,37 +347,6 @@ export const NAV_REGISTRY: NavRegistryEntry[] = [
       tags: ['任务', '任务树', '卡点', '进度', '智能体'],
     },
   },
-  {
-    path: '/speech-agent/new',
-    permission: 'speech-agent.use',
-    element: shellGuarded('speech-agent.use', <SpeechAgentCreatePage />),
-  },
-  {
-    path: '/speech-agent/:deckId/play',
-    placement: 'fullscreen',
-    permission: 'speech-agent.use',
-    element: fullscreenGuarded('speech-agent.use', <SpeechAgentPlayPage />),
-  },
-  {
-    path: '/speech-agent/:deckId',
-    permission: 'speech-agent.use',
-    element: shellGuarded('speech-agent.use', <SpeechAgentEditorPage />),
-  },
-  {
-    path: '/speech-agent',
-    permission: 'speech-agent.use',
-    element: shellGuarded('speech-agent.use', <SpeechAgentListPage />),
-    nav: {
-      label: '演讲智能体',
-      shortLabel: '演讲',
-      description: '把长文本/文档转成可上台讲的思维导图（首期 mindmap 模式）',
-      icon: 'Mic',
-      section: 'agent',
-      appKey: 'speech-agent',
-      wip: true,
-      tags: ['演讲', '导图', 'PPT', '思维导图', '智能体'],
-    },
-  },
 
   // ╔══════════════ 百宝箱（8）══════════════════════════════
   {
@@ -402,33 +364,10 @@ export const NAV_REGISTRY: NavRegistryEntry[] = [
     },
   },
   {
-    path: '/visual-storyboard',
-    permission: 'visual-agent.use',
-    element: shellGuarded('visual-agent.use', <VisualStoryboardPage />),
-    nav: {
-      label: '视觉分镜台',
-      shortLabel: '分镜',
-      description: '想法/文章拆成电影分镜，关键帧实时生长、逐镜精修，预留 image-to-video',
-      icon: 'Clapperboard',
-      section: 'toolbox',
-      appKey: 'visual-storyboard',
-      tags: ['视频', '分镜', '关键帧', '故事板', 'storyboard'],
-      wip: true,
-    },
-  },
-  {
     path: '/arena',
     permission: 'arena-agent.use',
     element: shellGuarded('arena-agent.use', <ArenaPage />),
-    nav: {
-      label: 'AI 竞技场智能体',
-      shortLabel: '竞技场',
-      description: '多模型盲测对战，匿名 PK 后揭晓真实身份',
-      icon: 'Swords',
-      section: 'toolbox',
-      appKey: 'arena',
-      tags: ['竞技场', '模型对比', '盲测'],
-    },
+    // 2026-12-04 先收起来：不进导航、百宝箱和搜索，旧链接还能打开
   },
   {
     path: '/review-agent',
@@ -556,31 +495,13 @@ export const NAV_REGISTRY: NavRegistryEntry[] = [
     path: '/pa-agent',
     permission: 'pa-agent.use',
     element: shellGuarded('pa-agent.use', <PaAgentPage />),
-    nav: {
-      label: '毒舌秘书',
-      shortLabel: '毒舌',
-      description: '把模糊想法转成 MECE 执行清单的 MBB 级私人助理。毒舌幽默、不堆鸡汤、能落盘。',
-      icon: 'PaSecretary',
-      section: 'toolbox',
-      appKey: 'pa-agent',
-      wip: true,
-      tags: ['助理', 'PA', '任务', '四象限', 'MECE'],
-    },
+    // 2026-12-04 先收起来：不进导航、百宝箱和搜索，旧链接还能打开
   },
   {
     path: '/front-end-agent',
     permission: 'front-end-agent.use',
     element: shellGuarded('front-end-agent.use', <FrontEndAgentPage />),
-    nav: {
-      label: '前端搭档智能体',
-      shortLabel: '前端',
-      description: '给后端同事用的前端交付助手：接 API、写组件、修报错、看截图现象',
-      icon: 'FolderKanban',
-      section: 'toolbox',
-      appKey: 'front-end-agent',
-      wip: true,
-      tags: ['前端', 'API', '组件', '报错', 'CSS', '智能体'],
-    },
+    // 2026-12-04 先收起来：不进导航、百宝箱和搜索，旧链接还能打开
   },
   {
     path: '/tapd-bug-agent',
@@ -697,16 +618,7 @@ export const NAV_REGISTRY: NavRegistryEntry[] = [
     path: '/project-route-agent',
     permission: 'project-route-agent.use',
     element: shellGuarded('project-route-agent.use', <ProjectRouteAgentPage />),
-    nav: {
-      label: '项目路由智能体',
-      shortLabel: '路由',
-      description: '上传方案 md，AI 识别应用 / 模块并定位仓库 routemap 项目路径',
-      icon: 'Route',
-      section: 'toolbox',
-      appKey: 'project-route-agent',
-      wip: true,
-      tags: ['路由', 'routemap', '项目定位', '仓库', '方案'],
-    },
+    // 2026-12-04 先收起来：不进导航、百宝箱和搜索，旧链接还能打开
   },
   {
     path: '/channel-trace-agent',
@@ -735,21 +647,6 @@ export const NAV_REGISTRY: NavRegistryEntry[] = [
       section: 'toolbox',
       appKey: 'transcript-agent',
       tags: ['转录', '语音', 'ASR', '字幕'],
-    },
-  },
-  {
-    path: '/md-to-ppt-agent',
-    permission: 'access',
-    element: shellGuarded('access', <MdToPptAgentPage />),
-    nav: {
-      label: 'MD 转网页 PPT',
-      shortLabel: 'PPT',
-      description: '将 Markdown 或文档内容 AI 直出 reveal.js 网页 PPT，支持局部修改与一键发布',
-      icon: 'FileText',
-      section: 'toolbox',
-      appKey: 'md-to-ppt-agent',
-      tags: ['PPT', 'Markdown', '演示', '网页', 'reveal.js'],
-      wip: true,
     },
   },
   {
@@ -809,19 +706,6 @@ export const NAV_REGISTRY: NavRegistryEntry[] = [
       icon: 'Plug',
       section: 'utility',
       tags: ['MCP', '接入', '智能体', 'agent', '密钥', '连接器', 'connector'],
-    },
-  },
-  {
-    path: '/skill-agent',
-    permission: 'access',
-    element: shellGuarded('access', <SkillAgentPage />),
-    nav: {
-      label: '技能创建助手',
-      shortLabel: '技能助手',
-      description: 'AI 引导你逐步创建可复用的技能模板',
-      icon: 'Wand2',
-      section: 'utility',
-      tags: ['技能', 'skill', 'AI', '创建', '模板'],
     },
   },
   {

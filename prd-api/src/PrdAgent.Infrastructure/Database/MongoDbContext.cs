@@ -320,8 +320,6 @@ public class MongoDbContext
     public IMongoCollection<Skill> Skills => _database.GetCollection<Skill>("skills");
 
     // 技能生成 Agent 会话持久化：保证刷新 / 重启 / 2h 后不丢失中间态
-    // 建议由 DBA 手动添加 LastActiveAt TTL 索引（7 天），见 doc/guide.platform.mongodb-indexes.md
-    public IMongoCollection<SkillAgentSession> SkillAgentSessions => _database.GetCollection<SkillAgentSession>("skill_agent_sessions");
 
     // Workflow Agent 工作流引擎
     public IMongoCollection<Workflow> Workflows => _database.GetCollection<Workflow>("workflows");
@@ -483,9 +481,6 @@ public class MongoDbContext
     public IMongoCollection<EmergenceTree> EmergenceTrees => _database.GetCollection<EmergenceTree>("emergence_trees");
     public IMongoCollection<EmergenceNode> EmergenceNodes => _database.GetCollection<EmergenceNode>("emergence_nodes");
 
-    // Speech Agent 演讲智能体（首期 mode=mindmap：思维导图演讲）
-    public IMongoCollection<PrdAgent.Core.Models.SpeechAgent.SpeechDeck> SpeechDecks => _database.GetCollection<PrdAgent.Core.Models.SpeechAgent.SpeechDeck>("speech_decks");
-    public IMongoCollection<PrdAgent.Core.Models.SpeechAgent.SpeechNode> SpeechNodes => _database.GetCollection<PrdAgent.Core.Models.SpeechAgent.SpeechNode>("speech_nodes");
 
     // 个人任务树
     public IMongoCollection<TaskTree> TaskTrees => _database.GetCollection<TaskTree>("task_trees");

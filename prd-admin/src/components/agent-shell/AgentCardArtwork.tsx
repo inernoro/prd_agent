@@ -6,17 +6,14 @@ interface AgentCardPresentation {
 
 const AGENT_CARD_PRESENTATION: Readonly<Record<string, AgentCardPresentation>> = {
   'visual-agent': { task: '完成视觉创作' },
-  'visual-storyboard': { task: '生成视频分镜' },
   'chat-agent': { task: '随时开口对话' },
   'literary-agent': { task: '撰写完整文章' },
   'mcp-console': { task: '接上你的智能体' },
   'defect-agent': { task: '闭环产品缺陷' },
   'video-agent': { task: '生成成片视频' },
   'report-agent': { task: '汇总本周进展' },
-  'md-to-ppt-agent': { task: '生成演示页面' },
   'quick-creation-agent': { task: '把稿件做成视频或网页' },
   'task-tree-agent': { task: '梳理今日任务' },
-  'speech-agent': { task: '组织上台表达' },
   'pm-agent': { task: '推进项目交付' },
   'product-agent': { task: '管理产品全链' },
   'pa-agent': { task: '拆解模糊想法' },

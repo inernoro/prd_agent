@@ -236,7 +236,7 @@ const FEATURED_AGENT_KEYS = [
   'literary-agent',
   'defect-agent',
   'report-agent',
-  'md-to-ppt-agent',
+  'quick-creation-agent',
   'pr-review',
 ];
 

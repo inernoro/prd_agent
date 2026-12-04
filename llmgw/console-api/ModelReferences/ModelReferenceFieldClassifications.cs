@@ -79,7 +79,6 @@ public static class ModelReferenceFieldClassifications
         ["PrdAgent.Core.Models.ProjectRoutePlan.Model"] = "snapshot:never-rewrite",
         ["PrdAgent.Core.Models.QuickCreationBriefMessage.Model"] = "snapshot:never-rewrite",
         ["PrdAgent.Core.Models.SkillExecutionConfig.ExpectedModel"] = "metadata:non-routing-or-specialized-catalog",
-        ["PrdAgent.Core.Models.SpeechAgent.SpeechDeck.Model"] = "snapshot:never-rewrite",
         ["PrdAgent.Core.Models.SpeechProfile.Model"] = "handler:map.speech-profiles",
         ["PrdAgent.Core.Models.SpeechProfile.ModelPoolId"] = "handler:map.speech-profiles",
         ["PrdAgent.Core.Models.SpeechProfile.OfferingId"] = "handler:map.speech-profiles",

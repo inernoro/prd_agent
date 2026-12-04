@@ -345,21 +345,6 @@ public static class VisualAgent
         public const string ExtractStyle = "visual-agent.image-gen.extract-style::vision";
     }
 
-    /// <summary>
-    /// 视觉分镜台（storyboard-first）：把想法/文章拆成镜头，每镜先以关键帧图存在。
-    /// 关键帧渲染复用 VisualAgent.Image.Text2Img 生图链路，这里只负责"拆镜 + 写每镜的图 prompt / 运动 prompt"。
-    /// </summary>
-    public static class Storyboard
-    {
-        [AppCallerMetadata(
-            "视觉分镜台-拆镜",
-            "把想法/文章拆成镜头，生成每镜关键帧图 prompt + 运动 prompt（预留 image-to-video）",
-            ModelTypes = new[] { ModelTypes.Chat },
-            Category = "ImageGen"
-        )]
-        public const string Script = "visual-agent.storyboard.script::chat";
-    }
-
     public static class Scene
     {
         [AppCallerMetadata(
@@ -1472,46 +1457,6 @@ public static class PrReview
     }
 }
 
-public static class SpeechAgent
-{
-    public const string AppName = "演讲智能体";
-
-    public static class Mindmap
-    {
-        [AppCallerMetadata(
-            "导图大纲生成",
-            "将长文本拆解为思维导图大纲（root → 章节 → 要点）",
-            ModelTypes = new[] { ModelTypes.Chat },
-            Category = "Generation"
-        )]
-        public const string Outline = "speech-agent.mindmap.outline::chat";
-
-        [AppCallerMetadata(
-            "演讲备注生成",
-            "为单个节点生成演讲备注（口播稿）",
-            ModelTypes = new[] { ModelTypes.Chat },
-            Category = "Generation"
-        )]
-        public const string SpeakerNotes = "speech-agent.mindmap.speaker-notes::chat";
-
-        [AppCallerMetadata(
-            "节点 AI 重写",
-            "对单个节点的标题+要点重写（可指定风格：精简/故事化/数字化/反问开场/雷军风/TED 风等）",
-            ModelTypes = new[] { ModelTypes.Chat },
-            Category = "Generation"
-        )]
-        public const string NodeRewrite = "speech-agent.node-rewrite::chat";
-
-        [AppCallerMetadata(
-            "节点配图生成",
-            "为单个节点生成 AI 插画（取代 SVG 简笔）",
-            ModelTypes = new[] { ModelTypes.ImageGen },
-            Category = "Generation"
-        )]
-        public const string NodeImage = "speech-agent.node-image::generation";
-    }
-}
-
 public static class EmergenceExplorer
 {
     public const string AppName = "Emergence Explorer";
@@ -1814,36 +1759,6 @@ public static class FrontEndAgent
             Category = "Code"
         )]
         public const string VisualDiagnosis = "front-end-agent.assistant::vision";
-    }
-}
-
-/// <summary>
-/// Skill Agent 技能引导创建
-/// </summary>
-public static class SkillAgent
-{
-    public const string AppName = "Skill Agent 技能";
-
-    public static class Guide
-    {
-        [AppCallerMetadata(
-            "技能引导-对话",
-            "引导用户逐步创建技能的对话模型",
-            ModelTypes = new[] { ModelTypes.Chat },
-            Category = "Skill"
-        )]
-        public const string Chat = "skill-agent.guide::chat";
-    }
-
-    public static class Export
-    {
-        [AppCallerMetadata(
-            "技能导出-生成说明",
-            "为技能导出包生成 README 和使用示例",
-            ModelTypes = new[] { ModelTypes.Chat },
-            Category = "Skill"
-        )]
-        public const string GenerateReadme = "skill-agent.export.readme::chat";
     }
 }
 
