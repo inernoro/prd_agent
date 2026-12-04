@@ -719,8 +719,6 @@
   --shadow-card-active: 0 1px 2px rgba(0, 0, 0, 0.15), 0 0 0 1px rgba(255, 255, 255, 0.08);
   --shadow-floating-badge: 0 2px 8px rgba(0, 0, 0, 0.38);
   --shadow-floating-badge-hot: 0 2px 8px rgba(244, 63, 94, 0.40);
-  --shadow-hot-rank-1: 0 0 14px color-mix(in srgb, currentColor 22%, transparent);
-  --shadow-hot-rank-2: 0 0 10px color-mix(in srgb, currentColor 14%, transparent);
 
   /* 模态弹窗蒙层:暗色 / 浅色统一变量,modal portal 直接消费即可主题感知 */
   --modal-overlay: rgba(0, 0, 0, 0.5);
@@ -1240,8 +1238,6 @@
   --shadow-card-active: 0 1px 2px rgba(89, 65, 50, 0.06), 0 0 0 1px rgba(89, 65, 50, 0.10);  /* segmented control 选中态 */
   --shadow-floating-badge: 0 1px 3px rgba(89, 65, 50, 0.12), 0 0 0 1px rgba(248, 245, 239, 0.82);
   --shadow-floating-badge-hot: 0 2px 5px rgba(190, 24, 93, 0.18), 0 0 0 1px rgba(248, 245, 239, 0.70);
-  --shadow-hot-rank-1: 0 0 0 1px color-mix(in srgb, currentColor 18%, transparent);
-  --shadow-hot-rank-2: 0 0 0 1px color-mix(in srgb, currentColor 12%, transparent);
 
   /* 第三波新增:统一 modal overlay,8 处弹窗一改全改 */
   --modal-overlay: rgba(15, 23, 42, 0.18);

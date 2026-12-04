@@ -348,6 +348,7 @@ export function DefectSubmitPanel() {
       onClick={closeIfIdle}
     >
       <GlassCard
+        floating
         variant="default"
         className={cn(
           'w-full flex flex-col',
