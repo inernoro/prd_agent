@@ -44,7 +44,6 @@ public static class AdminMenuCatalog
         new("skills", "/skills", "技能管理", null, "Zap", 210),
         new("lab", "/lab", "实验室", null, "FlaskConical", 220),
         new("automations", "/automations", "自动化", null, "Zap", 230),
-        new("arena", "/arena", "AI 竞技场", null, "Swords", 240),
         new("shortcuts-agent", "/shortcuts-agent", "快捷指令", null, "Smartphone", 250),
         new("transcript-agent", "/transcript-agent", "转录工作台", null, "FileAudio", 260),
         new("pr-review", "/pr-review", "PR 审查工作台", null, "GitPullRequest", 265),
@@ -70,7 +69,7 @@ public static class AdminMenuCatalog
             // 基础功能：只需要基础访问权限
             // 注：web-pages / document-store 有独立 Controller 权限（WebPagesRead / DocumentStoreRead），
             // 不在此列——交由下方 Controller 扫描路径检查，避免无对应权限的用户看到侧边栏条目却无法使用。
-            if (menu.AppKey is "home" or "ai-toolbox" or "my-assets" or "settings" or "arena" or "shortcuts-agent" or "marketplace")
+            if (menu.AppKey is "home" or "ai-toolbox" or "my-assets" or "settings" or "shortcuts-agent" or "marketplace")
             {
                 if (permSet.Contains(AdminPermissionCatalog.Access))
                 {

@@ -114,7 +114,7 @@ public class EmergenceController : ControllerBase
         var ids = trees.Select(x => x.Id).ToList();
         var nodes = (await _db.EmergenceNodes.Find(Builders<EmergenceNode>.Filter.In(x => x.TreeId, ids)).SortBy(x => x.CreatedAt).ToListAsync(None)).ToLookup(x => x.TreeId);
         // 封面写的是做出来的作品，只带过去、没开始做的不算
-        var works = (await _works.ViewAsync(await _db.EmergenceWorks.Find(Builders<EmergenceWork>.Filter.In(x => x.TreeId, ids)).ToListAsync(None)))
+        var works = EmergenceWorkService.Listed(await _works.ViewAsync(await _db.EmergenceWorks.Find(Builders<EmergenceWork>.Filter.In(x => x.TreeId, ids)).ToListAsync(None)))
             .Where(x => x.State == "done" || x.Kind == EmergenceWorkKind.Plan && x.SubmissionId != null && x.State == "review").ToLookup(x => x.TreeId);
         // 封面用一句原文。权限收回以后，这里也不能再显示
         var covers = trees.ToDictionary(x => x.Id, x => nodes[x.Id].ToList() is var own && EmergenceTreeRules.Origin(own)?.Refs.FirstOrDefault() is { } first
@@ -190,7 +190,7 @@ public class EmergenceController : ControllerBase
         var lastProbe = own ? await _db.EmergenceRuns.Find(x => x.TreeId == treeId && x.Kind == EmergenceRunKind.Probe).SortByDescending(x => x.CreatedAt).FirstOrDefaultAsync(None) : null;
         var messages = own ? await _db.EmergenceMessages.Find(x => x.TreeId == treeId).SortBy(x => x.CreatedAt).ToListAsync(None) : new List<EmergenceMessage>();
         foreach (var message in messages) message.Refs = EmergenceMaterialService.Redact(message.Refs, byId);
-        var works = own ? await _works.ViewAsync(await _db.EmergenceWorks.Find(x => x.TreeId == treeId).ToListAsync(None)) : new List<EmergenceWorkView>();
+        var works = own ? EmergenceWorkService.Listed(await _works.ViewAsync(await _db.EmergenceWorks.Find(x => x.TreeId == treeId).ToListAsync(None))) : new List<EmergenceWorkView>();
         return Ok(ApiResponse<object>.Ok(new
         {
             tree = new
@@ -759,7 +759,7 @@ public class EmergenceController : ControllerBase
     [HttpPost("nodes/{nodeId}/works")]
     public async Task<IActionResult> MakeWork(string nodeId, [FromBody] MakeEmergenceWorkRequest request)
     {
-        if (!EmergenceWorkKind.IsKnown(request.Kind)) return Bad("还不能做成这一种");
+        if (!EmergenceWorkKind.CanMake(request.Kind)) return Bad(request.Kind == EmergenceWorkKind.Deck ? "演示不再新做了，做好的还能打开" : "还不能做成这一种");
         var node = await _db.EmergenceNodes.Find(x => x.Id == nodeId).FirstOrDefaultAsync(None);
         if (node == null || node.NodeType == EmergenceNodeType.Seed) return NotFound(ApiResponse<object>.Fail(ErrorCodes.NOT_FOUND, "这条方向已经不在了"));
         var tree = await OwnTreeAsync(node.TreeId);

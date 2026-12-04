@@ -169,10 +169,6 @@ export const api = {
       timeseries: () => '/api/logs/llm/timeseries',
       sessions: () => '/api/logs/llm/sessions',
     },
-    desktopPresence: {
-      list: () => '/api/logs/desktop-presence',
-      byUserId: (userId: string) => `/api/logs/desktop-presence/${userId}`,
-    },
     settings: {
       llm: () => '/api/logs/settings/llm',
     },
@@ -201,23 +197,6 @@ export const api = {
     byKey: (skillKey: string) => `/api/skills/${encodeURIComponent(skillKey)}`,
   },
 
-  // ============ Skill Agent 技能引导创建 ============
-  skillAgent: {
-    createSession: () => '/api/skill-agent/sessions',
-    session: (sessionId: string) => `/api/skill-agent/sessions/${sessionId}`,
-    sendMessage: (sessionId: string) => `/api/skill-agent/sessions/${sessionId}/messages`,
-    save: (sessionId: string) => `/api/skill-agent/sessions/${sessionId}/save`,
-    autoTest: (sessionId: string) => `/api/skill-agent/sessions/${sessionId}/auto-test`,
-    exportMd: (sessionId: string) => `/api/skill-agent/sessions/${sessionId}/export/md`,
-    exportZip: (sessionId: string) => `/api/skill-agent/sessions/${sessionId}/export/zip`,
-    testSkill: (skillKey: string) => `/api/skill-agent/test/${encodeURIComponent(skillKey)}`,
-    skillMd: (skillKey: string) => `/api/skill-agent/skills/${encodeURIComponent(skillKey)}/md`,
-    exportSkillZip: (skillKey: string) => `/api/skill-agent/skills/${encodeURIComponent(skillKey)}/export/zip`,
-    drafts: () => '/api/skill-agent/sessions/drafts',
-    publish: (skillKey: string) => `/api/skill-agent/skills/${encodeURIComponent(skillKey)}/publish`,
-    unpublish: (skillKey: string) => `/api/skill-agent/skills/${encodeURIComponent(skillKey)}/unpublish`,
-    plaza: () => '/api/skill-agent/plaza',
-  },
 
   // ============ Prompts (系统提示词 + 覆盖) ============
   prompts: {
@@ -264,19 +243,6 @@ export const api = {
 
   // ============ Assets 资源管理 ============
   assets: {
-    desktop: {
-      skins: {
-        list: () => '/api/assets/desktop/skins',
-        byId: (id: string) => `/api/assets/desktop/skins/${id}`,
-      },
-      keys: {
-        list: () => '/api/assets/desktop/keys',
-        byId: (id: string) => `/api/assets/desktop/keys/${id}`,
-      },
-      upload: () => '/api/assets/desktop/upload',
-      matrix: () => '/api/assets/desktop/matrix',
-    },
-    desktopBranding: () => '/api/assets/desktop-branding',
     avatars: {
       nohead: () => '/api/assets/avatars/nohead',
     },
@@ -412,7 +378,6 @@ export const api = {
       /** 仅文生图(text2img)可用的模型池——分镜台关键帧等纯文生图场景用，避免选到 img2img/vision-only 池 */
       modelsText2Img: () => '/api/visual-agent/image-gen/models/text2img',
       /** 视觉分镜台：把想法/文章拆成镜头（含每镜关键帧图 prompt + 运动 prompt） */
-      storyboardScript: () => '/api/visual-agent/image-gen/storyboard-script',
       /** 根据平台侧模型ID获取适配信息（尺寸选项等） */
       adapterInfo: (modelId: string) => `/api/visual-agent/image-gen/adapter-info?modelId=${encodeURIComponent(modelId)}`,
       /** Visual Agent 域内日志查询（避免跨权限调用 /api/logs/llm） */

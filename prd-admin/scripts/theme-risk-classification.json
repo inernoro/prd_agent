@@ -7,12 +7,6 @@
   },
   "intentionalVisualFiles": [
     {
-      "path": "components/showcase/LiteraryCard.tsx",
-      "category": "artifact-preview",
-      "scope": "文学作品封面卡片",
-      "rationale": "固定明暗关系属于作品封面合成结果，不跟随管理界面主题。"
-    },
-    {
       "path": "components/daily-tips/SpotlightOverlay.tsx",
       "category": "dark-island",
       "scope": "新手引导聚光浮层",
@@ -41,12 +35,6 @@
       "category": "artifact-preview",
       "scope": "作品展厅预览卡片",
       "rationale": "预览卡片保留作品自身视觉，外层已声明暗色表面。"
-    },
-    {
-      "path": "components/showcase/SubmissionCard.tsx",
-      "category": "artifact-preview",
-      "scope": "作品投稿预览卡片",
-      "rationale": "卡片首要职责是还原投稿作品视觉。"
     },
     {
       "path": "components/ui/ImageLightbox.tsx",
@@ -199,12 +187,6 @@
       "rationale": "编辑画布及图像叠层需要稳定视觉对比。"
     },
     {
-      "path": "pages/visual-storyboard/VisualStoryboardPage.tsx",
-      "category": "canvas",
-      "scope": "视觉分镜画布",
-      "rationale": "分镜画布与作品预览需要稳定视觉对比。"
-    },
-    {
       "path": "pages/weekly-poster/PosterDesignerPage.tsx",
       "category": "artifact-authoring",
       "scope": "周报海报画布与作品渲染",
@@ -239,12 +221,6 @@
       "category": "full-dark-experience",
       "scope": "技能公开分享页",
       "rationale": "公开分享页是脱离管理后台的独立暗色阅读体验。"
-    },
-    {
-      "path": "pages/speech-agent/SpeechAgentPlayPage.tsx",
-      "category": "full-dark-experience",
-      "scope": "语音播放体验",
-      "rationale": "媒体播放页采用独立暗色舞台，保证波形与字幕对比。"
     },
     {
       "path": "pages/workflow-agent/tapdHtmlTemplate.ts",

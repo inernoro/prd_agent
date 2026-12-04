@@ -21,7 +21,6 @@ prd_agent/
 ├── prd-api/          # .NET 8 后端 (C# 12)
 │   └── src/ → PrdAgent.Api/ + PrdAgent.Core/ + PrdAgent.Infrastructure/
 ├── prd-admin/        # React 18 管理后台 (Vite, Zustand, Radix UI)
-├── prd-desktop/      # Tauri 2.0 桌面客户端 (Rust + React)
 ├── prd-video/        # Remotion 视频合成
 ├── cds/              # Cloud Dev Suite — 分支预览部署工具 (独立 Node/Express)
 ├── doc/              # 编号文档 (design.*, spec.*, plan.*, rule.*, guide.*, report.*)

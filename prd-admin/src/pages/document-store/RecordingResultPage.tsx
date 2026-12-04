@@ -1275,7 +1275,7 @@ export function RecordingResultPage() {
   }, [onPickOrganizeStyle, state]);
 
   /*
-   * 「生成网页」：把这份转录交给网页设计 / HTML PPT 智能体。与「导出」不同，
+   * 「生成网页」：把这份转录交给网页设计或快速创作。与「导出」不同，
    * 原文还没出来时它**照样摆出来**但点不了，并写明原因——用户刚录完就在这一屏等，
    * 得让他知道这件事马上能做，而不是找不到入口。原因判定收在一个纯函数里。
    */
@@ -1301,7 +1301,7 @@ export function RecordingResultPage() {
       data-testid="recording-generate-web"
       disabled={generate.kind === 'blocked'}
       aria-disabled={generate.kind === 'blocked'}
-      title={generate.kind === 'blocked' ? generate.reason : '用这份转录生成网页或 HTML PPT'}
+      title={generate.kind === 'blocked' ? generate.reason : '用这份转录生成网页或视频'}
       onClick={() => { if (generate.kind === 'ready') setShowGenerate(true); }}
       className="flex min-h-11 shrink-0 cursor-pointer items-center gap-1.5 rounded-[12px] px-3.5 py-1.5 text-left text-[14px] font-semibold disabled:cursor-not-allowed"
       style={{

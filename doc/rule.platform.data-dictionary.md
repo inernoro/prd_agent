@@ -246,41 +246,6 @@
 
 ---
 
-## 桌面端（prd-desktop）本地持久化
-
-### localStorage（Zustand persist）
-
-| Key | 值 | 实现文件 |
-|---|---|---|
-| `auth-storage` | 认证信息（token/refresh/sessionKey/user） | `prd-desktop/src/stores/authStore.ts` |
-| `session-storage` | 会话/角色/模式/文档/群游标等（partialize） | `prd-desktop/src/stores/sessionStore.ts` |
-| `message-storage` | 已加载消息（partialize），并在 rehydrate 时 revive Date | `prd-desktop/src/stores/messageStore.ts` |
-| `prd-citation-preview-storage` | `drawerWidth` | 引用预览抽屉宽度 |
-| `ui-prefs-storage` | UI 偏好设置（主题、布局等） | `prd-desktop/src/stores/uiPrefsStore.ts` |
-| `settings-storage` | 用户设置（服务器地址、开发者模式等） | `prd-desktop/src/stores/settingsStore.ts` |
-| `desktop-branding-storage` | 桌面端品牌配置（名称、图标 URL 等） | `prd-desktop/src/stores/desktopBrandingStore.ts` |
-| `remote-assets-storage` | 远程资产缓存 | `prd-desktop/src/stores/remoteAssetsStore.ts` |
-
-### localStorage（手写 key）
-
-| Key | 值 | 说明 |
-|---|---|---|
-| `prdAgent.sidebarWidth` | string（number） | Sidebar 展开宽度 |
-
-### sessionStorage
-
-| Key | 值 | 说明 |
-|---|---|---|
-| `demo-prd-content` | string | 演示模式的 PRD 内容缓存 |
-
-### 落盘文件（Tauri）
-
-| 路径 | 格式 | 说明 |
-|---|---|---|
-| `{app_data_dir}/config.json` | JSON（pretty） | 桌面端配置（`apiBaseUrl/isDeveloper/clientId`），由 `src-tauri/src/commands/config.rs` 读写 |
-
----
-
 ## 实现来源
 
 给要跳去看代码的人；只读这篇文档的人可以整块跳过。
@@ -289,9 +254,6 @@
 |------|------|
 | Redis 基本配置 | `prd-api/src/PrdAgent.Api/Program.cs` |
 | localStorage | `prd-admin/src/stores/authStore.ts`、`prd-admin/src/main.tsx` |
-| localStorage（Zustand persist） | `prd-desktop/src/stores/prdCitationPreviewStore.ts` |
-| localStorage（手写 key） | `prd-desktop/src/components/Layout/Sidebar.tsx` |
-| sessionStorage | `prd-desktop/src/components/Settings/SettingsModal.tsx` |
 
 ---
 

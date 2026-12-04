@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Trash2 } from 'lucide-react';
 import { Button } from '@/components/design/Button';
 import { SearchField } from '@/components/design/ListPage';
+import { RelativeTime } from '@/components/ui/RelativeTime';
 import { ResponsiveDialog } from '@/components/ui/ResponsiveDialog';
 import { MapSectionLoader, MapSpinner } from '@/components/ui/VideoLoader';
 import { listEmergenceTrees } from '@/services';
@@ -11,15 +12,10 @@ import { HistoryCover } from './Stars';
 const PAGE = 24;
 /** 一屏看得完的时候不用找 */
 const FEW = 8;
-/** 今年的只写月日，隔年的带上年份 */
-const dayLabel = (at: string) => {
-  const day = new Date(at);
-  return new Intl.DateTimeFormat('zh-CN', { month: 'numeric', day: 'numeric', ...(day.getFullYear() === new Date().getFullYear() ? {} : { year: 'numeric' as const }) }).format(day);
-};
 
 export function HistoryGrid({ items, onOpen, onRemove }: { items: EmergenceTreeSummary[]; onOpen: (id: string) => void; onRemove?: (item: EmergenceTreeSummary) => void }) {
   return <div className="emw-history">{items.map((s) => <div key={s.id}><button type="button" data-testid="history-item" data-session={s.id} onClick={() => onOpen(s.id)}>
-    <HistoryCover item={s} /><strong>{s.title}</strong><small>{dayLabel(s.updatedAt)}{s.directions > 0 ? ` · ${s.directions} 个方向` : ' · 还在聊'}</small></button>
+    <HistoryCover item={s} /><strong>{s.title}</strong><small><RelativeTime value={s.updatedAt} refreshIntervalMs={0} />{s.directions > 0 ? ` · ${s.directions} 个方向` : ' · 还在聊'}</small></button>
     {onRemove && <Button variant="ghost" size="sm" aria-label={`删除 ${s.title}`} title="删除" onClick={() => onRemove(s)}><Trash2 size={14} /></Button>}</div>)}</div>;
 }
 

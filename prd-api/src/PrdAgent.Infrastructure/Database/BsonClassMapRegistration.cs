@@ -77,7 +77,6 @@ public static class BsonClassMapRegistration
             RegisterTeam();
             RegisterWebHostingExtras();
             RegisterEmergence();
-            RegisterSkillAgentSession();
             RegisterInfraAgentRuntimeProfile();
             RegisterInfraAgentSession();
             RegisterInfraAgentMessage();
@@ -1143,19 +1142,6 @@ public static class BsonClassMapRegistration
                 cm.SetIgnoreExtraElements(true);
             });
         }
-    }
-
-    private static void RegisterSkillAgentSession()
-    {
-        if (BsonClassMap.IsClassMapRegistered(typeof(SkillAgentSession))) return;
-        BsonClassMap.RegisterClassMap<SkillAgentSession>(cm =>
-        {
-            cm.AutoMap();
-            cm.MapIdMember(x => x.Id)
-                .SetSerializer(new StringOrObjectIdSerializer())
-                .SetIdGenerator(GuidStringIdGenerator.Instance);
-            cm.SetIgnoreExtraElements(true);
-        });
     }
 
     private static void RegisterInfraAgentSession()

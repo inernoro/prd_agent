@@ -1416,22 +1416,6 @@ db.submission_likes.createIndex(
   { name: "uniq_submission_likes_sid_uid", unique: true }
 )
 
-// collection: skill_agent_sessions
-// (Id + UserId) 用于上层查询（Id 即 _id，自动索引；UserId 复合加速跨用户隔离校验）
-db.skill_agent_sessions.createIndex(
-  { "UserId": 1, "LastActiveAt": -1 },
-  { name: "ix_skill_agent_sessions_user_recent" }
-)
-
-// LastActiveAt 上 7 天 TTL，用户超过 7 天无活动的会话自动清理
-db.skill_agent_sessions.createIndex(
-  { "LastActiveAt": 1 },
-  {
-    name: "ttl_skill_agent_sessions_7d",
-    expireAfterSeconds: 604800
-  }
-)
-
 // collection: pa_user_profiles
 // UserId 唯一 — 每个用户最多一条 profile，重复插入应被 unique 索引拦截
 db.pa_user_profiles.createIndex(

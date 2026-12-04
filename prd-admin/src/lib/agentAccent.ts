@@ -14,7 +14,6 @@ import { Bot, type LucideIcon } from 'lucide-react';
 export const AGENT_ACCENT: Record<string, { from: string; to: string }> = {
   'prd-agent':        { from: '#37708A', to: '#6BA3B8' }, // iOS Blue → Teal
   'visual-agent':     { from: '#C8623A', to: '#E0956B' }, // iOS Purple → Pink
-  'visual-storyboard':{ from: '#B0522E', to: '#D98F6B' }, // Pink → Purple
   'literary-agent':   { from: '#3F7A5E', to: '#68A385' }, // iOS Green → Teal
   'defect-agent':     { from: '#A8703C', to: '#D2A25E' }, // iOS Orange → Red
   'video-agent':      { from: '#C05B3C', to: '#D9A05E' }, // iOS Pink → Purple

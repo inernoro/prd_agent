@@ -23,7 +23,6 @@ public class EmergenceWorkTests
 
     [Theory]
     [InlineData(EmergenceWorkKind.Video, "短片", "成片")]
-    [InlineData(EmergenceWorkKind.Deck, "6 页的演示", "演示")]
     [InlineData(EmergenceWorkKind.Poster, "竖版海报", "画面")]
     public void Every_outlet_already_knows_what_for_whom_and_the_limits(string kind, string what, string noun)
     {
@@ -41,7 +40,6 @@ public class EmergenceWorkTests
     [Theory]
     [InlineData(EmergenceWorkKind.Web)]
     [InlineData(EmergenceWorkKind.Video)]
-    [InlineData(EmergenceWorkKind.Deck)]
     [InlineData(EmergenceWorkKind.Poster)]
     public void Notes_decide_the_wording_even_when_the_source_says_otherwise(string kind)
     {
@@ -52,6 +50,15 @@ public class EmergenceWorkTests
         sent.ShouldContain("怎么换的，以它为准");
         sent.ShouldContain("意思和数字不变");
         sent.ShouldNotContain("说法只用", Case.Sensitive, "和要求打架的话不再出现"); sent.ShouldNotContain("只能用这里的数字和说法");
+    }
+
+    [Fact]
+    public void Decks_are_no_longer_made_but_finished_ones_still_open()
+    {
+        EmergenceWorkKind.CanMake(EmergenceWorkKind.Deck).ShouldBeFalse();
+        EmergenceWorkView At(string kind, string id, string? site) => new(id, "t", "n", kind, "标题", "done", "已做好", null, DateTime.UtcNow) { SiteId = site };
+        EmergenceWorkService.Listed(new[] { At(EmergenceWorkKind.Deck, "好的", "s"), At(EmergenceWorkKind.Deck, "没做完", null), At(EmergenceWorkKind.Web, "网页", null) })
+            .Select(x => x.Id).ShouldBe(new[] { "好的", "网页" }, "做演示的页面下线了，没做完的接不下去");
     }
 
     [Fact]
@@ -79,7 +86,7 @@ public class EmergenceWorkTests
     [Fact]
     public void Readers_in_the_unsettled_case_are_told_to_ask_first()
     {
-        foreach (var kind in new[] { EmergenceWorkKind.Web, EmergenceWorkKind.Video, EmergenceWorkKind.Deck })
+        foreach (var kind in new[] { EmergenceWorkKind.Web, EmergenceWorkKind.Video })
         {
             var guard = EmergenceHandoff.Guard(Work(kind));
             guard.ShouldContain("先问一下再决定"); guard.ShouldContain("不要留空");
@@ -214,8 +221,6 @@ public class EmergenceWorkTests
         EmergenceWorkService.MadeState(RunStatuses.Done, 100, true).State.ShouldBe("review", "试看要等用户确认");
         EmergenceWorkService.MadeState(RunStatuses.Done, 100, false).State.ShouldBe("done");
         EmergenceWorkService.MadeState(null, 0, false).State.ShouldBe("draft");
-        EmergenceWorkService.OutlineState("done").State.ShouldBe("review");
-        EmergenceWorkService.OutlineState("error").State.ShouldBe("failed");
         EmergenceWorkService.PosterState(true, true, true, ImageGenRunStatus.Running, true).State.ShouldBe("running");
         EmergenceWorkService.PosterState(true, false, true, ImageGenRunStatus.Failed, true).State.ShouldBe("done", "后来一张没画成，画好的还在");
         EmergenceWorkService.PosterState(true, false, false, ImageGenRunStatus.Completed, true).State.ShouldBe("gone", "画好的图被删了");

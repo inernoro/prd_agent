@@ -330,7 +330,7 @@ public static class EmergenceWorkKind
     public const string Web = "web";
     /// <summary>短片，快速创作来做</summary>
     public const string Video = "video";
-    /// <summary>演示，MD 转 PPT 来做</summary>
+    /// <summary>演示。做它的页面已经下线，只认以前做好的，不再新做</summary>
     public const string Deck = "deck";
     /// <summary>海报，视觉创作来做</summary>
     public const string Poster = "poster";
@@ -339,7 +339,8 @@ public static class EmergenceWorkKind
     /// <summary>找人试一次，结果写回方向</summary>
     public const string Trial = "trial";
 
-    public static bool IsKnown(string? kind) => kind is Knowledge or Web or Video or Deck or Poster or Plan or Trial;
+    /// <summary>现在能做的几种</summary>
+    public static bool CanMake(string? kind) => kind is Knowledge or Web or Video or Poster or Plan or Trial;
 }
 
 /// <summary>要找人试的一件事</summary>

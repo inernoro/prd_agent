@@ -168,8 +168,6 @@ export type EmergenceWork = {
   workspaceId?: string;
   /** 方案送出去的那份评审 */
   submissionId?: string;
-  /** 演示还在定大纲时，大纲任务的编号 */
-  outlineRunId?: string;
   /** 海报画好的那张 */
   imageUrl?: string;
   /** 没有封面图的网页和演示：拿它缩成小图 */

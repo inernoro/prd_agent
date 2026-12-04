@@ -17,7 +17,7 @@ public static partial class EmergenceHandoff
     /// <summary>做出来的东西怎么称呼，写进给模型的话里</summary>
     private static string Noun(string kind) => kind switch
     {
-        EmergenceWorkKind.Video => "成片", EmergenceWorkKind.Deck => "演示", EmergenceWorkKind.Poster => "画面", _ => "页面",
+        EmergenceWorkKind.Video => "成片", EmergenceWorkKind.Poster => "画面", _ => "页面",
     };
     /// <summary>网页生成要求的上限是 4000 字，留出补充说明的位置</summary>
     public const int MaxRequestCharacters = 4000;
@@ -41,11 +41,6 @@ public static partial class EmergenceHandoff
                 $"做一支短片，{(audience.Length > 0 ? $"讲给{audience}" : "讲清这件事")}：先说他们卡在哪，再讲「{work.Title.Trim()}」怎么帮到他们。",
                 // 「做什么」常常是一张网页、一张卡片，写进来会拍成「怎么做一张网页」
                 $"思路：{work.Description.Trim()}", Wording,
-            },
-            EmergenceWorkKind.Deck => new List<string>
-            {
-                $"做一份 6 页的演示，讲清「{work.Title.Trim()}」，5 分钟讲完。", audience.Length > 0 ? $"讲给{audience}听。" : string.Empty,
-                $"思路：{work.Description.Trim()}", "最后一页写要听众决定的一件事。", Wording,
             },
             EmergenceWorkKind.Poster => new List<string>
             {

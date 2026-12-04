@@ -478,7 +478,7 @@ describe('主题系统契约', () => {
     expect(tagPalette).not.toMatch(/text:\s*'rgba\(/);
     expect(shareDock).toContain('share-dock__panel');
     expect(shareDock).not.toMatch(/text-white|bg-black|bg-\[#/);
-    expect(creatorFilter).toContain("'var(--text-secondary)'");
+    expect(creatorFilter).toContain('creator-chip');
     expect(creatorFilter).not.toMatch(/rgba\(255\s*,\s*255\s*,\s*255/);
   });
 

@@ -17,8 +17,6 @@ public sealed record EmergenceWorkView(
     public string? StoreName { get; init; }
     public string? WorkspaceId { get; init; }
     public string? SubmissionId { get; init; }
-    /// <summary>演示还在定大纲时，大纲任务的编号</summary>
-    public string? OutlineRunId { get; init; }
     /// <summary>做出来的样子：海报画好的那张，网页、短片和演示托管时的封面。没有就是空</summary>
     public string? ImageUrl { get; init; }
     /// <summary>没有封面的网页和演示：页面本身，架子上拿它缩成小图</summary>
@@ -56,7 +54,6 @@ public sealed partial class EmergenceWorkService
         EmergenceWorkKind.Trial => EmergenceTrials.Started(work),
         EmergenceWorkKind.Plan => await db.ReviewSubmissions.CountDocumentsAsync(x => x.EmergenceWorkId == work.Id, cancellationToken: CancellationToken.None) > 0,
         EmergenceWorkKind.Poster => work.WorkspaceId != null && await db.ImageGenRuns.CountDocumentsAsync(x => x.OwnerAdminId == work.OwnerId && x.WorkspaceId == work.WorkspaceId, cancellationToken: CancellationToken.None) > 0,
-        EmergenceWorkKind.Deck => await db.MdToPptRuns.CountDocumentsAsync(x => x.EmergenceWorkId == work.Id, cancellationToken: CancellationToken.None) > 0,
         _ => (await RunsAsync(new[] { work.Id })).Count > 0,
     };
 
@@ -113,15 +110,6 @@ public sealed partial class EmergenceWorkService
         _ => ("failed", "没有做成，需要处理"),
     };
 
-    /// <summary>演示还没开始生成时，看大纲到哪了</summary>
-    public static (string State, string Label) OutlineState(string? outlineStatus) => outlineStatus switch
-    {
-        null => RunState(null, 0),
-        "running" => ("running", "正在列大纲"),
-        "done" => ("review", "大纲列好了，等你确认"),
-        _ => ("failed", "大纲没有列成，需要处理"),
-    };
-
     /// <summary>画过的图还在就是做好了；图都删了、画布也删了，说清楚</summary>
     public static (string State, string Label) PosterState(bool boardExists, bool drawing, bool hasImage, ImageGenRunStatus? last, bool everMade) =>
         !boardExists ? ("gone", "画布已删除，再点一次会另开一块")
@@ -144,6 +132,9 @@ public sealed partial class EmergenceWorkService
 
     // ── 读 ──
 
+    /// <summary>列出来的作品。做演示的页面已经下线：做好、网页还在的照样列着能打开，没做完的接不下去，不列（数据不动）</summary>
+    public static List<EmergenceWorkView> Listed(IEnumerable<EmergenceWorkView> works) => works.Where(x => x.Kind != EmergenceWorkKind.Deck || x.SiteId != null).ToList();
+
     public async Task<List<EmergenceWorkView>> ViewAsync(IReadOnlyCollection<EmergenceWork> works)
     {
         List<string> Ids(params string[] kinds) => works.Where(x => kinds.Contains(x.Kind)).Select(x => x.Id).ToList();
@@ -153,7 +144,6 @@ public sealed partial class EmergenceWorkService
             : (await db.HostedSites.Find(Builders<HostedSite>.Filter.In(x => x.Id, siteIds)).Project<HostedSite>(Builders<HostedSite>.Projection.Include(x => x.Id).Include(x => x.Title).Include(x => x.ContentVersion).Include(x => x.CoverImageUrl)
                 .Include(x => x.SiteUrl).Include(x => x.EntryFile).Include(x => x.WrappedAssetType).Include(x => x.Files)).ToListAsync(CancellationToken.None))
                 .ToDictionary(x => x.Id, x => new SiteRow(x.Id, x.Title, x.ContentVersion) { Cover = x.CoverImageUrl, Page = PageOf(x) });
-        var outlines = await OutlinesAsync(Ids(EmergenceWorkKind.Deck));
         var posters = await PostersAsync(works.Where(x => x.Kind == EmergenceWorkKind.Poster && x.WorkspaceId != null).ToList());
         var reviews = await ReviewsAsync(Ids(EmergenceWorkKind.Plan));
         var (entries, stores) = await EntriesAsync(works.Select(x => x.EntryId).OfType<string>().ToList());
@@ -185,9 +175,8 @@ public sealed partial class EmergenceWorkService
                     return View(work.WorkspaceId == null ? RunState(null, 0) : PosterState(poster?.Exists == true, poster?.Drawing == true, poster?.ImageUrl != null, poster?.Last, poster?.EverMade == true))
                         with { WorkspaceId = poster?.Exists == true ? work.WorkspaceId : null, ImageUrl = poster?.ImageUrl };
                 case EmergenceWorkKind.Deck:
-                    var outline = outlines.GetValueOrDefault(work.Id);
-                    if (run != null) return View(MadeState(run.Status, run.Progress, false), run.Progress) with { OutlineRunId = outline?.Status == "done" ? outline.Id : null, RunId = run.Id, SiteId = SiteOf(run) is { } deckSite && sites.ContainsKey(deckSite) ? deckSite : null, ImageUrl = CoverOf(run), Page = PageFor(run) };
-                    return View(OutlineState(outline?.Status)) with { OutlineRunId = outline?.Id };
+                    return View(MadeState(run?.Status, run?.Progress ?? 0, false), run?.Progress)
+                        with { RunId = run?.Id, SiteId = run != null && SiteOf(run) is { } deckSite && sites.ContainsKey(deckSite) ? deckSite : null, ImageUrl = CoverOf(run), Page = PageFor(run) };
                 case EmergenceWorkKind.Video:
                     var from = run == null ? webs.GetValueOrDefault(work.NodeId)
                         : run.QuickCreation?.Source is { Kind: "site" } source ? new EmergenceUpstream(sites.ContainsKey(source.Id) ? EmergenceHandoff.WorkId(work.NodeId, EmergenceWorkKind.Web) : null, source.Id, source.Title, run.QuickCreation.SourceVersionAt) : null;
@@ -212,7 +201,6 @@ public sealed partial class EmergenceWorkService
         : new(site.Id, site.SiteUrl, site.EntryFile, site.WrappedAssetType, HostedSiteContentShapeRules.Resolve(site), site.RequiresPreviewBridge);
 
     private sealed record SiteRow(string Id, string Title, DateTime ContentVersion) { public string? Cover { get; init; } public EmergencePage? Page { get; init; } }
-    private sealed record OutlineRow(string Id, string? WorkId, string Status, DateTime CreatedAt);
     private sealed record PosterRow(bool Exists, bool Drawing, string? ImageUrl, ImageGenRunStatus? Last, bool EverMade);
     private sealed record ReviewRow(string Id, string? WorkId, string Status, string? ResultId, bool? Passed) { public int? Score { get; init; } }
 
@@ -227,11 +215,6 @@ public sealed partial class EmergenceWorkService
         var sites = await db.HostedSites.Find(Builders<HostedSite>.Filter.In(x => x.Id, runs.Keys)).Project(x => new SiteRow(x.Id, x.Title, x.ContentVersion)).ToListAsync(CancellationToken.None);
         return sites.ToDictionary(x => webs[runs[x.Id]], x => new EmergenceUpstream(runs[x.Id], x.Id, x.Title, x.ContentVersion));
     }
-
-    private async Task<Dictionary<string, OutlineRow>> OutlinesAsync(IReadOnlyCollection<string> workIds) => workIds.Count == 0 ? new()
-        : (await db.MdToPptRuns.Find(Builders<MdToPptRun>.Filter.In(x => x.EmergenceWorkId, workIds) & Builders<MdToPptRun>.Filter.Eq(x => x.Op, "outline"))
-            .Project(x => new OutlineRow(x.Id, x.EmergenceWorkId, x.Status, x.CreatedAt)).ToListAsync(CancellationToken.None))
-            .GroupBy(x => x.WorkId!).ToDictionary(x => x.Key, x => x.OrderByDescending(r => r.CreatedAt).First());
 
     private async Task<Dictionary<string, PosterRow>> PostersAsync(IReadOnlyCollection<EmergenceWork> works)
     {

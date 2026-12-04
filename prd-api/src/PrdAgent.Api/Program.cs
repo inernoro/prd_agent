@@ -489,11 +489,8 @@ builder.Services.AddScoped<PrdAgent.Api.Services.PmAgentService>();
 builder.Services.AddScoped<PrdAgent.Api.Services.MarketingConsultService>();
 
 // 演讲智能体（长文本 → 思维导图演讲）
-builder.Services.AddScoped<PrdAgent.Api.Services.SpeechAgentService>();
 
 // 技能引导 Agent
-builder.Services.AddScoped<PrdAgent.Infrastructure.Services.SkillAgentService>();
-builder.Services.AddSingleton<PrdAgent.Core.Interfaces.ISkillAgentSessionStore, PrdAgent.Infrastructure.Services.SkillAgentSessionStore>();
 
 // 文档订阅同步引擎。用户可控 URL 禁止自动重定向，避免首跳校验后跳入内网。
 builder.Services.AddHttpClient("DocumentSync")
@@ -1643,14 +1640,6 @@ builder.Services.AddScoped<IWebhookNotificationService>(sp =>
     var logger = sp.GetRequiredService<ILogger<PrdAgent.Infrastructure.Services.WebhookNotificationService>>();
     return new PrdAgent.Infrastructure.Services.WebhookNotificationService(db, openPlatformService, httpClientFactory, automationHub, logger);
 });
-
-// 桌面更新加速服务
-builder.Services.AddHttpClient("GitHubUpdate", client =>
-{
-    client.Timeout = TimeSpan.FromSeconds(120);
-    client.DefaultRequestHeaders.Add("User-Agent", "PrdAgent-UpdateAccelerator");
-});
-builder.Services.AddSingleton<PrdAgent.Api.Services.DesktopUpdateAccelerator>();
 
 // 注册缺口通知服务
 builder.Services.AddScoped<IGapNotificationService>(sp =>

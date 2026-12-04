@@ -329,24 +329,6 @@
     "darkRgbaBg": 1,
     "lightFg": 1
   },
-  "/components/showcase/LiteraryCard.tsx": {
-    "whiteAlpha": 4,
-    "darkHex": 8,
-    "darkRgbaBg": 5,
-    "lightFg": 5
-  },
-  "/components/showcase/ShowcaseGallery.tsx": {
-    "whiteAlpha": 10,
-    "darkHex": 7,
-    "darkRgbaBg": 5,
-    "lightFg": 6
-  },
-  "/components/showcase/SubmissionCard.tsx": {
-    "whiteAlpha": 4,
-    "darkHex": 0,
-    "darkRgbaBg": 1,
-    "lightFg": 2
-  },
   "/components/showcase/SubmissionDetailModal.tsx": {
     "whiteAlpha": 1,
     "darkHex": 2,
@@ -394,12 +376,6 @@
     "darkHex": 1,
     "darkRgbaBg": 0,
     "lightFg": 0
-  },
-  "/components/ui/DesktopDownloadDialog.tsx": {
-    "whiteAlpha": 0,
-    "darkHex": 0,
-    "darkRgbaBg": 0,
-    "lightFg": 1
   },
   "/components/ui/GlobalDefectSubmitDialog.tsx": {
     "whiteAlpha": 1,
@@ -535,8 +511,8 @@
   },
   "/layouts/AppShell.tsx": {
     "whiteAlpha": 0,
-    "darkHex": 3,
-    "darkRgbaBg": 2,
+    "darkHex": 0,
+    "darkRgbaBg": 0,
     "lightFg": 1
   },
   "/lib/appStoreTokens.ts": {
@@ -558,7 +534,7 @@
     "lightFg": 8
   },
   "/lib/glassStyles.ts": {
-    "whiteAlpha": 17,
+    "whiteAlpha": 15,
     "darkHex": 0,
     "darkRgbaBg": 11,
     "lightFg": 0
@@ -598,12 +574,6 @@
     "darkHex": 0,
     "darkRgbaBg": 1,
     "lightFg": 1
-  },
-  "/pages/ai-toolbox/components/PaAgentCardArt.tsx": {
-    "whiteAlpha": 1,
-    "darkHex": 3,
-    "darkRgbaBg": 0,
-    "lightFg": 0
   },
   "/pages/ai-toolbox/components/PaSecretaryHeroArt.tsx": {
     "whiteAlpha": 1,
@@ -1115,12 +1085,6 @@
     "darkRgbaBg": 0,
     "lightFg": 1
   },
-  "/pages/md-to-ppt-agent/MdToPptAgentPage.tsx": {
-    "whiteAlpha": 5,
-    "darkHex": 18,
-    "darkRgbaBg": 2,
-    "lightFg": 3
-  },
   "/pages/mobile-home/DailyPostPage.tsx": {
     "whiteAlpha": 0,
     "darkHex": 1,
@@ -1408,12 +1372,6 @@
     "darkHex": 0,
     "darkRgbaBg": 0,
     "lightFg": 2
-  },
-  "/pages/PortfolioShowcasePage.tsx": {
-    "whiteAlpha": 31,
-    "darkHex": 3,
-    "darkRgbaBg": 5,
-    "lightFg": 22
   },
   "/pages/pr-review/PrRawContentModal.tsx": {
     "whiteAlpha": 0,
@@ -1853,12 +1811,6 @@
     "darkRgbaBg": 0,
     "lightFg": 0
   },
-  "/pages/settings/UpdateAccelerationSettings.tsx": {
-    "whiteAlpha": 0,
-    "darkHex": 0,
-    "darkRgbaBg": 0,
-    "lightFg": 1
-  },
   "/pages/ShareViewPage.tsx": {
     "whiteAlpha": 6,
     "darkHex": 2,
@@ -1889,12 +1841,6 @@
     "darkRgbaBg": 2,
     "lightFg": 4
   },
-  "/pages/SkillAgentPage.tsx": {
-    "whiteAlpha": 0,
-    "darkHex": 0,
-    "darkRgbaBg": 1,
-    "lightFg": 23
-  },
   "/pages/SkillShareViewPage.tsx": {
     "whiteAlpha": 1,
     "darkHex": 3,
@@ -1905,13 +1851,7 @@
     "whiteAlpha": 4,
     "darkHex": 0,
     "darkRgbaBg": 0,
-    "lightFg": 19
-  },
-  "/pages/speech-agent/SpeechAgentPlayPage.tsx": {
-    "whiteAlpha": 8,
-    "darkHex": 10,
-    "darkRgbaBg": 0,
-    "lightFg": 6
+    "lightFg": 18
   },
   "/pages/system-logs/SystemLogsTab.tsx": {
     "whiteAlpha": 0,
@@ -2026,12 +1966,6 @@
     "darkHex": 0,
     "darkRgbaBg": 1,
     "lightFg": 1
-  },
-  "/pages/visual-storyboard/VisualStoryboardPage.tsx": {
-    "whiteAlpha": 9,
-    "darkHex": 1,
-    "darkRgbaBg": 6,
-    "lightFg": 8
   },
   "/pages/WebPagesPage.tsx": {
     "whiteAlpha": 0,

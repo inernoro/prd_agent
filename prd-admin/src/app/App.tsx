@@ -95,7 +95,6 @@ const WebHostingShareDemo = lazy(() => import('@/pages/_dev/WebHostingShareDemo'
 const WebHostingCardsDemo = lazy(() => import('@/pages/_dev/WebHostingCardsDemo'));
 const StreamingTextLab = lazy(() => import('@/pages/_dev/StreamingTextLab'));
 const MobileAuditPage = lazy(() => import('@/pages/_dev/MobileAuditPage'));
-const PortfolioShowcasePage = lazy(() => import('@/pages/PortfolioShowcasePage'));
 const MarketplacePage = lazy(() => import('@/pages/marketplace').then(m => ({ default: m.MarketplacePage })));
 
 // 全屏路由的子路由组件（NAV_REGISTRY 已注册了主路由，这些是 sub-route 专用）
@@ -379,18 +378,6 @@ export default function App() {
             <RequireAuth>
               <RequirePermission perm="visual-agent.use">
                 <VisualAgentFullscreenPage />
-              </RequirePermission>
-            </RequireAuth>
-          }
-        />
-
-        {/* 作品广场 - 独立全屏页面 */}
-        <Route
-          path="/showcase"
-          element={
-            <RequireAuth>
-              <RequirePermission perm="access">
-                <PortfolioShowcasePage />
               </RequirePermission>
             </RequireAuth>
           }

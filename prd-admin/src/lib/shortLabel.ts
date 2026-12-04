@@ -20,7 +20,6 @@ export const SHORT_LABEL_MAP: Record<string, string> = {
 
   // ── 智能体（与 AGENT_DEFINITIONS / BUILTIN_TOOLS 对齐） ─────────
   'visual-agent': '视觉',
-  'visual-storyboard': '分镜',
   'literary-agent': '文学',
   'video-agent': '视频',
   'defect-agent': '缺陷',
@@ -41,9 +40,7 @@ export const SHORT_LABEL_MAP: Record<string, string> = {
   'task-tree': '任务树',
   'pm-agent': '项目',
   'product-agent': '产品',
-  'skill-agent': '技能助手',
   'workflow-agent': '工作流',
-  'md-to-ppt-agent': 'PPT',
   'tech-doc-format-agent': '技分',
   'front-end-agent': '前端',
   'tapd-bug-agent': '提缺陷',

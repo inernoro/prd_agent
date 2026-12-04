@@ -8,7 +8,8 @@ import type { EmergenceWork, EmergenceWorkKind } from '@/services/contracts/emer
 export const WORK_REGISTRY: Record<EmergenceWorkKind, { icon: LucideIcon; label: string; action: string; /** 试一次就在画布上写，没有自己的页面 */ path?: (work: EmergenceWork) => string }> = {
   web: { icon: Globe2, label: '网页', action: '做成网页，发个链接就能看', path: (w) => `/web-pages?emergenceWork=${w.id}` },
   video: { icon: Clapperboard, label: '短片', action: '做成一分钟短片', path: (w) => `/quick-creation-agent?emergenceWork=${w.id}` },
-  deck: { icon: Presentation, label: '演示', action: '做成演示，拿去讲一遍', path: (w) => `/md-to-ppt-agent?emergenceWork=${w.id}` },
+  /* 做演示的页面已经下线，不在 OUTLETS 里，也就不能新做。以前做好的是一张托管网页，直接打开它 */
+  deck: { icon: Presentation, label: '演示', action: '', path: (w) => `/web-pages?openSite=${w.siteId ?? ''}` },
   poster: { icon: Image, label: '海报', action: '做成一张海报', path: (w) => `/visual-agent/${w.workspaceId}?emergenceWork=${w.id}` },
   plan: { icon: ClipboardCheck, label: '方案', action: '写成方案，送去评审', path: (w) => w.submissionId ? `/review-agent/submissions/${w.submissionId}` : `/review-agent/submit?emergenceWork=${w.id}` },
   trial: { icon: FlaskConical, label: '试一次', action: '找人试一次，把结果写回来' },
@@ -16,8 +17,8 @@ export const WORK_REGISTRY: Record<EmergenceWorkKind, { icon: LucideIcon; label:
 };
 
 /** 三种去处：讲给别人、往前推、留下来 */
-export const OUTLETS: { name: string; kinds: EmergenceWorkKind[] }[] = [
-  { name: '讲给别人', kinds: ['web', 'video', 'deck', 'poster'] }, { name: '往前推', kinds: ['plan', 'trial'] }, { name: '留下来', kinds: ['knowledge'] },
+export const OUTLETS: { name: string; kinds: Exclude<EmergenceWorkKind, 'deck'>[] }[] = [
+  { name: '讲给别人', kinds: ['web', 'video', 'poster'] }, { name: '往前推', kinds: ['plan', 'trial'] }, { name: '留下来', kinds: ['knowledge'] },
 ];
 
 /** 某一版是什么时候的，说给人听 */

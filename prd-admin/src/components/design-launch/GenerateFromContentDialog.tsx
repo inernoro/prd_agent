@@ -1,16 +1,10 @@
-import { FileText, Globe, Video, type LucideIcon } from 'lucide-react';
+import { Globe, Video } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { ResponsiveDialog } from '@/components/ui/ResponsiveDialog';
-import type { DesignArtifactTarget } from '@/lib/designArtifactLaunch';
-import { buildGenerateLaunchPath, DESIGN_LAUNCH_AGENTS, type GenerateContentSource } from './designLaunchAgents';
-
-const AGENT_ICON: Record<DesignArtifactTarget, LucideIcon> = {
-  'web-page': Globe,
-  'html-ppt': FileText,
-};
+import { buildGenerateLaunchPath, type GenerateContentSource } from './designLaunchAgents';
 
 /**
- * 「选择生成智能体」弹窗：全站所有「用这份内容生成网页 / HTML PPT」入口共用这一份。
+ * 「用这份内容做成」弹窗：全站所有从知识内容出发的生成入口共用这一份。
  *
  * 受控形态（open / onOpenChange 由调用方持有）：同一页面常有多个触发点
  * （知识库顶栏按钮 + 移动端更多菜单），它们打开的是同一个弹窗。
@@ -40,38 +34,28 @@ export function GenerateFromContentDialog({
     <ResponsiveDialog
       open={open && !!source}
       onOpenChange={onOpenChange}
-      title="选择生成智能体"
+      title="做成什么"
       description={`${sourceLabel}：${source?.title || ''}。目标页会自动带入，不需要再次选择。`}
       maxWidth={620}
       content={(
         <div className="grid gap-3 sm:grid-cols-2">
-          {DESIGN_LAUNCH_AGENTS.map((agent) => {
-            const Icon = AGENT_ICON[agent.target];
-            return (
-              <button
-                key={agent.target}
-                type="button"
-                data-design-target={agent.target}
-                onClick={() => {
-                  if (!source) return;
-                  onOpenChange(false);
-                  navigate(buildGenerateLaunchPath(agent.target, source));
-                }}
-                className="rounded-xl border border-token-subtle bg-token-nested p-4 text-left transition-colors hover:border-blue-500"
-              >
-                <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-blue-500/10 text-blue-500">
-                  <Icon size={20} />
-                </span>
-                <span className="mt-3 block text-sm font-semibold text-token-primary">{agent.title}</span>
-                <span className="mt-1 block text-xs leading-relaxed text-token-muted">{agent.description}</span>
-              </button>
-            );
-          })}
+          <button type="button" data-design-target="web-page"
+            onClick={() => {
+              if (!source) return;
+              onOpenChange(false);
+              navigate(buildGenerateLaunchPath(source));
+            }}
+            className="rounded-xl bg-token-nested p-4 text-left hover-bg-soft">
+            <Globe size={20} className="text-token-secondary" />
+            <span className="mt-3 block text-sm font-semibold text-token-primary">网页</span>
+            <span className="mt-1 block text-xs leading-relaxed text-token-muted">补充两句话，生成并保存成可继续修改的网页。</span>
+          </button>
           {onGenerateVideo && <button type="button" data-design-target="video"
             onClick={() => { onOpenChange(false); onGenerateVideo(); }}
-            className="rounded-xl border border-token-subtle bg-token-nested p-4 text-left">
+            className="rounded-xl bg-token-nested p-4 text-left hover-bg-soft">
             <Video size={20} className="text-token-secondary" />
-            <span className="mt-3 block text-sm font-semibold text-token-primary">生成视频</span>
+            <span className="mt-3 block text-sm font-semibold text-token-primary">视频</span>
+            <span className="mt-1 block text-xs leading-relaxed text-token-muted">选一个模板，做成能直接播放的短片。</span>
           </button>}
         </div>
       )}

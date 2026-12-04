@@ -42,7 +42,6 @@ export const MOBILE_COMPAT_REGISTRY: Record<string, MobileCompatEntry> = {
   '/marketplace':             { level: 'full' },
   '/library':                 { level: 'full' },
   '/shortcuts-agent':         { level: 'full' },
-  '/md-to-ppt-agent':         { level: 'full' },
 
   // ── 受限：可以用但体验降级 ──
   '/executive':               { level: 'limited', note: '图表较宽，横屏查看更佳' },
@@ -61,7 +60,6 @@ export const MOBILE_COMPAT_REGISTRY: Record<string, MobileCompatEntry> = {
   '/workflow-agent':          { level: 'pc-only', note: '工作流画布需要桌面端鼠标操作' },
   '/video-agent':             { level: 'pc-only', note: '视频生成需要大屏预览' },
   '/transcript-agent':        { level: 'pc-only', note: '转录工作台信息密度高' },
-  '/showcase':                { level: 'pc-only', note: '瀑布流展示专为宽屏设计' },
 };
 
 /**

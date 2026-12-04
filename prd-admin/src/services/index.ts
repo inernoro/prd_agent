@@ -78,7 +78,6 @@ import type {
   PlanImageGenContract,
   RunImageGenBatchStreamContract,
   RunImageGenRunStreamContract,
-  ScriptStoryboardContract,
   StreamImageGenRunWithRetryContract,
 } from '@/services/contracts/imageGen';
 import type { DeleteModelLabGroupContract, ListModelLabGroupsContract, UpsertModelLabGroupContract } from '@/services/contracts/modelLabGroups';
@@ -131,17 +130,6 @@ import type {
   CreateWorkspaceImageGenRunContract,
   ReconcileWorkspaceCanvasContract,
 } from '@/services/contracts/visualAgent';
-import type {
-  CreateDesktopAssetKeyContract,
-  CreateDesktopAssetSkinContract,
-  DeleteDesktopAssetKeyContract,
-  DeleteDesktopAssetSkinContract,
-  ListDesktopAssetKeysContract,
-  ListDesktopAssetSkinsContract,
-  UpdateDesktopAssetSkinContract,
-  UploadDesktopAssetContract,
-} from '@/services/contracts/desktopAssets';
-import type { GetDesktopBrandingSettingsContract, UpdateDesktopBrandingSettingsContract } from '@/services/contracts/desktopBranding';
 import type {
   AdoptHomepageAssetContract,
   DeleteHomepageAssetContract,
@@ -395,7 +383,6 @@ import {
   getImageGenRunReal,
   getImageGenSizeCapsReal,
   planImageGenReal,
-  scriptStoryboardReal,
   runImageGenBatchStreamReal,
   runImageGenRunStreamReal,
   streamImageGenRunWithRetryReal,
@@ -467,17 +454,6 @@ import {
   updateAdminGapStatusReal,
   updateAdminGroupReal,
 } from '@/services/real/adminGroups';
-import {
-  createDesktopAssetKey as createDesktopAssetKeyReal,
-  createDesktopAssetSkin as createDesktopAssetSkinReal,
-  deleteDesktopAssetSkin as deleteDesktopAssetSkinReal,
-  listDesktopAssetKeys as listDesktopAssetKeysReal,
-  deleteDesktopAssetKey as deleteDesktopAssetKeyReal,
-  listDesktopAssetSkins as listDesktopAssetSkinsReal,
-  updateDesktopAssetSkin as updateDesktopAssetSkinReal,
-  uploadDesktopAsset as uploadDesktopAssetReal,
-  getDesktopAssetsMatrix as getDesktopAssetsMatrixReal,
-} from '@/services/real/desktopAssets';
 import { uploadNoHeadAvatar as uploadNoHeadAvatarReal } from '@/services/real/avatarAssets';
 import { uploadUserAvatar as uploadUserAvatarReal } from '@/services/real/userAvatarUpload';
 import {
@@ -489,7 +465,6 @@ import {
   uploadMyAvatar as uploadMyAvatarReal,
   updateMyAvatar as updateMyAvatarReal,
 } from '@/services/real/profile';
-import { getDesktopBrandingSettings as getDesktopBrandingSettingsReal, updateDesktopBrandingSettings as updateDesktopBrandingSettingsReal } from '@/services/real/desktopBranding';
 import {
   listHomepageAssets as listHomepageAssetsReal,
   uploadHomepageAsset as uploadHomepageAssetReal,
@@ -1005,7 +980,6 @@ export const upsertModelLabModelSet: UpsertModelLabModelSetContract = withAuth(u
 export const runModelLabStream: RunModelLabStreamContract = withAuth(runModelLabStreamReal);
 
 export const planImageGen: PlanImageGenContract = withAuth(planImageGenReal);
-export const scriptStoryboard: ScriptStoryboardContract = withAuth(scriptStoryboardReal);
 export const clarifyImageGenPrompt: ClarifyImageGenPromptContract = withAuth(clarifyImageGenPromptReal);
 export const generateImageGen: GenerateImageGenContract = withAuth(generateImageGenReal);
 export const runImageGenBatchStream: RunImageGenBatchStreamContract = withAuth(runImageGenBatchStreamReal);
@@ -1027,15 +1001,6 @@ export const removeDocumentFromSession = withAuth(removeDocumentFromSessionReal)
 
 export const suggestGroupName: SuggestGroupNameContract = withAuth(suggestGroupNameReal);
 
-export const listDesktopAssetSkins: ListDesktopAssetSkinsContract = withAuth(listDesktopAssetSkinsReal);
-export const createDesktopAssetSkin: CreateDesktopAssetSkinContract = withAuth(createDesktopAssetSkinReal);
-export const updateDesktopAssetSkin: UpdateDesktopAssetSkinContract = withAuth(updateDesktopAssetSkinReal);
-export const deleteDesktopAssetSkin: DeleteDesktopAssetSkinContract = withAuth(deleteDesktopAssetSkinReal);
-export const listDesktopAssetKeys: ListDesktopAssetKeysContract = withAuth(listDesktopAssetKeysReal);
-export const createDesktopAssetKey: CreateDesktopAssetKeyContract = withAuth(createDesktopAssetKeyReal);
-export const deleteDesktopAssetKey: DeleteDesktopAssetKeyContract = withAuth(deleteDesktopAssetKeyReal);
-export const uploadDesktopAsset: UploadDesktopAssetContract = withAuth(uploadDesktopAssetReal);
-export const getDesktopAssetsMatrix = withAuth(getDesktopAssetsMatrixReal);
 
 export const uploadNoHeadAvatar: UploadNoHeadAvatarContract = withAuth(uploadNoHeadAvatarReal);
 export const uploadUserAvatar: UploadUserAvatarContract = withAuth(uploadUserAvatarReal);
@@ -1047,8 +1012,6 @@ export const getPendingMyAvatarGenerationRunId = getPendingMyAvatarGenerationRun
 export const hasRecoverableMyAvatarGeneration = hasRecoverableMyAvatarGenerationReal;
 export const applyGeneratedMyAvatar = withAuth(applyGeneratedMyAvatarReal);
 
-export const getDesktopBrandingSettings: GetDesktopBrandingSettingsContract = withAuth(getDesktopBrandingSettingsReal);
-export const updateDesktopBrandingSettings: UpdateDesktopBrandingSettingsContract = withAuth(updateDesktopBrandingSettingsReal);
 
 export const listHomepageAssets: ListHomepageAssetsContract = withAuth(listHomepageAssetsReal);
 export const uploadHomepageAsset: UploadHomepageAssetContract = withAuth(uploadHomepageAssetReal);

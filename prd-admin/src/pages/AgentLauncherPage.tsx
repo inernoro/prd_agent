@@ -79,7 +79,7 @@ import { RelativeTime } from '@/components/ui/RelativeTime';
 import { ColleagueWorks } from '@/components/showcase/ColleagueWorks';
 import { useColleagueWorks } from '@/components/showcase/useColleagueWorks';
 import { ShowcaseGallery } from '@/components/showcase/ShowcaseGallery';
-import { DesktopDownloadDialog } from '@/components/ui/DesktopDownloadDialog';
+import { SHOWCASE_TYPES } from '@/components/showcase/showcaseTypes';
 import { WeeklyPosterModal } from '@/components/weekly-poster/WeeklyPosterModal';
 import { SegmentPills } from '@/components/design/SegmentPills';
 import { getAccent } from '@/lib/tileAccent';
@@ -156,7 +156,7 @@ type HomeQuickLink = {
 const QUICK_LINKS_BASE: HomeQuickLink[] = [
   { id: 'marketplace', icon: Store, label: '海鲜市场', desc: '发现和 Fork 优质提示词与配置', path: '/marketplace' },
   { id: 'library', icon: Library, label: '智识殿堂', desc: '探索社区共享的知识库', path: '/library' },
-  { id: 'showcase', icon: Sparkles, label: '作品广场', desc: '探索 AI 驱动的创意作品与灵感', path: '/showcase' },
+  { id: 'showcase', icon: Sparkles, label: '作品广场', desc: '看看大家公开的图、文章和视频', path: '/showcase' },
   { id: 'updates', icon: Sparkles, label: '更新中心', desc: '代码级周报 · 本周仓库变更速览', path: '/changelog' },
 ];
 
@@ -236,7 +236,7 @@ const FEATURED_AGENT_KEYS = [
   'literary-agent',
   'defect-agent',
   'report-agent',
-  'md-to-ppt-agent',
+  'quick-creation-agent',
   'pr-review',
 ];
 
@@ -369,6 +369,7 @@ function SectionHead({
 
 export default function AgentLauncherPage() {
   const [searchQuery, setSearchQuery] = useState('');
+  const [showcaseType, setShowcaseType] = useState('');
   const [deskOpen, setDeskOpen] = useState(false);
   const cinematic = useEntrySkinStore(s => s.skin === 'companion');
   const showingDesk = !cinematic || deskOpen;
@@ -376,7 +377,6 @@ export default function AgentLauncherPage() {
   // 收起时铺满左栏（两列六行），与右侧「近 7 日 + 我的动态」大致等高，
   // 不在工作带里留一块空白；有更多脚印时由「全部 N」展开。
   const [workExpanded, setWorkExpanded] = useState(false);
-  const [downloadDialogOpen, setDownloadDialogOpen] = useState(false);
   const searchRef = useRef<HTMLInputElement>(null);
 
   const { items, itemsLoading, loadItems } = useToolboxStore(useShallow((s) => ({ items: s.items, itemsLoading: s.itemsLoading, loadItems: s.loadItems })));
@@ -487,10 +487,6 @@ export default function AgentLauncherPage() {
   const openRoute = useTrackedNavigate();
 
   const handleClick = useCallback((item: ToolboxItem) => {
-    if (item.agentKey === 'prd-agent') {
-      setDownloadDialogOpen(true);
-      return;
-    }
     if (!item.routePath) {
       useToolboxStore.getState().selectItem(item);
     }
@@ -941,15 +937,16 @@ export default function AgentLauncherPage() {
               </section>
 
               <section className="home-desk-section" aria-labelledby="home-showcase-heading">
-                <SectionHead title="作品广场" headingId="home-showcase-heading" />
-                <ShowcaseGallery />
+                <SectionHead title="作品广场" headingId="home-showcase-heading" action={
+                  <SegmentPills ariaLabel="按类型看作品" value={showcaseType} onChange={setShowcaseType}
+                    options={SHOWCASE_TYPES.map(({ key, label }) => ({ value: key, label }))} />
+                } />
+                <ShowcaseGallery type={showcaseType} onShowAll={() => setShowcaseType('')} />
               </section>
             </>
           )}
         </div>
       </div>}
-
-      <DesktopDownloadDialog open={downloadDialogOpen} onOpenChange={setDownloadDialogOpen} />
 
       {/* 周报海报弹窗：登录后首屏挂载时自动拉取并展示（本会话已关闭则不再弹） */}
       {showingDesk && <WeeklyPosterModal />}

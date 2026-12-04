@@ -59,14 +59,6 @@ public class MdToPptRun : PrdAgent.Core.Interfaces.ITaskAuthorizedRun
     /// <summary>客户端提供的内容分区 SHA-256；知识正文仍以 KnowledgeReferences 为权威。</summary>
     public string? UserSuppliedContentHash { get; set; }
 
-    /// <summary>从涌现的一条方向带来的。大纲和生成都带着，精修不带</summary>
-    [MongoDB.Bson.Serialization.Attributes.BsonIgnoreIfNull]
-    public string? EmergenceWorkId { get; set; }
-
-    /// <summary>从涌现带来的大纲：用户当时写的要求。别处打开时按它接着做</summary>
-    [MongoDB.Bson.Serialization.Attributes.BsonIgnoreIfNull]
-    public string? EmergenceRequest { get; set; }
-
     /// <summary>用于历史列表展示的标题（取自首个标题行或内容前缀）</summary>
     public string Title { get; set; } = string.Empty;
 

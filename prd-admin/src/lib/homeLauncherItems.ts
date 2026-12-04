@@ -64,16 +64,7 @@ export function buildStaticAgents(): ToolboxItem[] {
 
 /** 实用工具（权限门控） */
 export function buildStaticUtilities(p: LauncherPerms): ToolboxItem[] {
-  const items: ToolboxItem[] = [
-    {
-      id: '__skill-agent__',
-      name: '技能创建助手',
-      description: 'AI 引导你逐步创建可复用的技能模板',
-      icon: 'Wand2',
-      tags: ['技能', 'skill', 'AI', '创建', '模板'],
-      routePath: '/skill-agent',
-    } as ToolboxItem,
-  ];
+  const items: ToolboxItem[] = [];
 
   if (p.canReadPrompts) {
     items.push({
@@ -155,6 +146,14 @@ export function buildStaticInfra(p: LauncherPerms): ToolboxItem[] {
       icon: 'FolderHeart',
       tags: ['资源', '素材', '附件'],
       routePath: '/my-assets',
+    } as ToolboxItem,
+    {
+      id: '__showcase__',
+      name: '作品广场',
+      description: '看看大家公开的图、文章和视频',
+      icon: 'GalleryHorizontalEnd',
+      tags: ['作品', '广场', '图片', '文章', '视频'],
+      routePath: '/showcase',
     } as ToolboxItem,
     {
       id: '__marketplace__',

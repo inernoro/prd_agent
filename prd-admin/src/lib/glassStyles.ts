@@ -39,18 +39,6 @@ export const glassBar: React.CSSProperties = {
 };
 
 /**
- * 侧边栏玻璃（AppShell 侧边栏启用玻璃模式时）
- */
-export const glassSidebar: React.CSSProperties = {
-  background:
-    'var(--glass-bg-start, rgba(255, 255, 255, 0.06))',
-  border: '1px solid var(--glass-border, rgba(255, 255, 255, 0.12))',
-  backdropFilter: 'blur(40px) saturate(200%)',
-  WebkitBackdropFilter: 'blur(40px) saturate(200%)',
-  boxShadow: 'var(--shadow-glass-sidebar)',
-};
-
-/**
  * Tooltip — 紧凑、高不透明度、小模糊
  */
 export const glassTooltip: React.CSSProperties = {

@@ -4,10 +4,6 @@ import { createRoot, type Root } from 'react-dom/client';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { EmergenceHandoff, EmergenceWork, EmergenceWorkKind } from '@/services/contracts/emergence';
-import { MdToPptAgentPage } from '@/pages/md-to-ppt-agent/MdToPptAgentPage';
-import { EmergenceOutline } from '@/pages/md-to-ppt-agent/EmergenceOutline';
-import { seedPptFromEmergence } from '@/pages/md-to-ppt-agent/emergenceHandoff';
-import { activatePptSessionContext, resolvePptSessionContext } from '@/pages/md-to-ppt-agent/sessionContext';
 import { QuickCreationAgentPage } from '@/pages/quick-creation-agent/QuickCreationAgentPage';
 import { ReviewAgentSubmitPage } from '@/pages/review-agent/ReviewAgentSubmitPage';
 import MobileVisualAgentEditor from '@/pages/visual-agent/MobileVisualAgentEditor';
@@ -34,18 +30,7 @@ const render = async (page: ReactElement, at: string) => {
 };
 const emergence = () => calls.filter((c) => c.url.includes('/api/emergence'));
 /** 真正开始做东西的请求 */
-const started = () => calls.filter((c) => c.method === 'POST' && /quick-creation\/runs|outline-stream|\/convert|image-gen\/runs|submissions/.test(c.url));
-
-/** 像人一样写进输入框再点按钮 */
-const write = async (box: HTMLTextAreaElement, text: string) => act(async () => {
-  Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(box, text);
-  box.dispatchEvent(new Event('input', { bubbles: true }));
-});
-const press = async (label: string) => {
-  const button = [...host.querySelectorAll('button')].find((b) => b.textContent!.trim() === label || b.getAttribute('aria-label') === label)!;
-  for (let i = 0; i < 8; i++) await act(async () => { if (!i) button.click(); await new Promise((r) => setTimeout(r, 0)); });
-};
-const outline = () => JSON.parse(calls.find((c) => c.url.includes('outline-stream'))!.body);
+const started = () => calls.filter((c) => c.method === 'POST' && /quick-creation\/runs|image-gen\/runs|submissions/.test(c.url));
 
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
@@ -73,21 +58,6 @@ describe('不带交接编号，原来的用法不变', () => {
     expect(calls.length).toBeGreaterThan(0);
     expect(emergence()).toEqual([]);
   });
-  it('MD 转 PPT：仍恢复上一次的会话，输入框是空的', async () => {
-    await render(<MdToPptAgentPage />, '/md-to-ppt-agent');
-    expect(host.querySelector('[data-testid=composer-shell]')).not.toBeNull();
-    expect(host.querySelector('[data-testid=handoff-strip]')).toBeNull();
-    expect(emergence()).toEqual([]);
-    expect(host.textContent).toContain('创意起点');
-    await write([...host.querySelectorAll('textarea')].at(-1)!, '介绍一下季度计划');
-    await press('发送');
-    expect(outline().content).toBe('介绍一下季度计划');
-    expect(outline()).not.toHaveProperty('emergenceWorkId');
-    expect(host.querySelector('[data-testid=emergence-outline]')).toBeNull();
-    const storage = { getItem: (key: string) => sessionStorage.getItem(key), setItem: (key: string, value: string) => sessionStorage.setItem(key, value) };
-    activatePptSessionContext(resolvePptSessionContext({ key: 'a', search: '?emergenceWork=w' }, storage), storage);
-    expect(resolvePptSessionContext({ key: 'b', search: '' }, storage).id, '从涌现来过一次，不占用户自己的会话').toBe('legacy');
-  });
   it('视觉创作：画布上没有编号就不问交代，仍是示例和空输入框', async () => {
     answer = (url) => url.includes('/workspaces/ws') ? { workspace: { id: 'ws', title: '我的画布' }, assets: [], messages: [], canvas: null } : undefined;
     await render(<MobileVisualAgentEditor workspaceId="ws" onOpenCanvas={() => {}} />, '/visual-agent/ws');
@@ -112,15 +82,6 @@ describe('带着交接编号，接住交代，由用户点开始', () => {
     expect(host.querySelector('[data-testid=handoff-upstream]')!.textContent).toContain('选择页');
     expect(host.querySelector('[data-qc=submit]')).not.toBeNull();
     expect(started()).toEqual([]);
-  });
-  it('MD 转 PPT：要求在输入框里，没有自动列大纲', async () => {
-    answer = (url) => url.includes('/api/emergence/works/w') ? handoff('deck') : undefined;
-    await render(<MdToPptAgentPage />, '/md-to-ppt-agent?emergenceWork=w');
-    expect([...host.querySelectorAll('textarea')].map((x) => x.value)).toContain('写好的要求');
-    expect(host.querySelector('[data-testid=handoff-strip]')).not.toBeNull();
-    expect(started()).toEqual([]);
-    await press('发送');
-    expect(outline()).toMatchObject({ content: '写好的要求', emergenceWorkId: 'w' });
   });
   it('视觉创作：要求在输入框里，没有自动画', async () => {
     answer = (url) => url.includes('/api/emergence/works/w') ? handoff('poster', { workspaceId: 'ws' }) : url.includes('/workspaces/ws') ? { workspace: { id: 'ws', title: '海报', emergenceWorkId: 'w' }, assets: [], messages: [], canvas: null } : undefined;
@@ -152,41 +113,12 @@ describe('带着交接编号，接住交代，由用户点开始', () => {
   });
 });
 
-describe('手机上的演示', () => {
-  const page = (title: string) => ({ title, bullets: ['131 次问的是同一句'] });
-  const show = (props: Partial<Parameters<typeof EmergenceOutline>[0]>) => act(async () => root.render(<EmergenceOutline pages={[page('先问人数')]} writing={false} busy={false} failed={false} onConfirm={() => {}} {...props} />));
-  it('大纲列好才能确认，没做成能照着再来', async () => {
-    const confirm = vi.fn(), button = () => host.querySelector<HTMLButtonElement>('[data-testid=emergence-outline-confirm]');
-    await show({ pages: [page('先问人数'), undefined], writing: true });
-    expect(host.textContent).toContain('正在列大纲，到第 1 页');
-    expect(button()).toBeNull();
-    await show({ onConfirm: confirm });
-    await act(async () => button()!.click());
-    expect(confirm).toHaveBeenCalledOnce();
-    await show({ failed: true });
-    expect(button()!.textContent).toContain('重新生成');
-  });
-});
-
-describe('演示接着做到哪一步，由服务端的任务说了算', () => {
-  it.each([
-    ['还没开始', {}, { input: '写好的要求' }],
-    ['大纲在列', { state: 'running', outlineRunId: 'o' }, { outlineRunId: 'o', input: '' }],
-    ['等确认大纲', { state: 'review', outlineRunId: 'o' }, { outlineRunId: 'o', input: '' }],
-    ['在生成', { state: 'running', runId: 'r', outlineRunId: 'o' }, { runId: 'r', input: '' }],
-    ['没生成成，能回到大纲重来', { state: 'failed', runId: 'r', outlineRunId: 'o' }, { runId: 'r', outlineRunId: 'o', input: '' }],
-    ['大纲没列成，要求还在', { state: 'failed', outlineRunId: 'o' }, { outlineRunId: 'o', input: '写好的要求' }],
-  ] as [string, Partial<EmergenceWork>, object][])('%s', (_, at, expected) => {
-    expect(seedPptFromEmergence(handoff('deck', at), false)).toEqual(expected);
-    expect(seedPptFromEmergence(handoff('deck', at), true), '这个标签页里已经在聊的不覆盖').toEqual({ input: '' });
-  });
-});
-
 describe('作品登记', () => {
-  it('七种都有去处、有名字，除了试一次都有接手的页面', () => {
+  it('能做的六种都有去处、有名字，除了试一次都有接手的页面；演示不再新做，做好的打开那张网页', () => {
     const kinds = OUTLETS.flatMap((o) => o.kinds);
-    expect([...kinds].sort()).toEqual(Object.keys(WORK_REGISTRY).sort());
+    expect([...kinds, 'deck'].sort()).toEqual(Object.keys(WORK_REGISTRY).sort());
     expect(kinds.filter((k) => !WORK_REGISTRY[k].path)).toEqual(['trial']);
+    expect(WORK_REGISTRY.deck.path!(work('deck', { siteId: 's' }))).toBe('/web-pages?openSite=s');
     expect(WORK_REGISTRY.plan.path!(work('plan'))).toContain('/review-agent/submit?emergenceWork=w');
     expect(WORK_REGISTRY.plan.path!(work('plan', { submissionId: 's' }))).toBe('/review-agent/submissions/s');
   });

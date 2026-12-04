@@ -116,7 +116,6 @@ public sealed class HtmlPptOpenDesignRunService : IHtmlPptOpenDesignRunService
             Instruction = input.Instruction.Trim(),
             Title = compatibilityRun.Title,
             LinkedRunId = compatibilityRun.Id,
-            EmergenceWorkId = compatibilityRun.EmergenceWorkId,
             RuntimeBudgetScopeId = input.RuntimeBudgetScopeId,
             PptCompletionId = input.PptCompletionId,
             PptEditContext = input.EditContext,

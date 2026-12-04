@@ -560,7 +560,10 @@
   font-size: 12px;
 }
 
-/* 最左侧的全局导航：和页面里的侧栏同一套选中色，只是图标在上、短名在下。 */
+/* 最左侧的全局导航：没有自己的底色，图标在上、短名在下；平时淡，当前页浮起一小块。 */
+.rail-scroll[data-more-above] { mask-image: linear-gradient(to bottom, transparent, black 28px); }
+.rail-scroll[data-more-below] { mask-image: linear-gradient(to top, transparent, black 28px); }
+.rail-scroll[data-more-above][data-more-below] { mask-image: linear-gradient(to bottom, transparent, black 28px calc(100% - 28px), transparent); }
 .rail-item {
   display: flex;
   flex-shrink: 0;
@@ -571,7 +574,7 @@
   width: 56px;
   height: 52px;
   border-radius: 12px;
-  color: var(--text-secondary);
+  color: var(--text-muted);
   font-size: 11px;
   line-height: 14px;
   white-space: nowrap;
@@ -580,12 +583,11 @@
 }
 
 .rail-item:hover {
-  background: var(--bg-secondary);
   color: var(--text-primary);
 }
 
 .rail-item[aria-current='page'] {
-  background: var(--bg-tertiary);
+  background: var(--bg-site-card);
   color: var(--text-primary);
   font-weight: 600;
 }

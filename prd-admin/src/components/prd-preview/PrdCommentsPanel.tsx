@@ -1,6 +1,6 @@
 /**
  * PRD 评论面板（Web 版）
- * 从 prd-desktop 移植，invoke() 替换为 apiRequest()。
+ * PRD 评论面板。
  */
 import { MapSectionLoader } from '@/components/ui/VideoLoader';
 import { useEffect, useMemo, useRef, useState } from 'react';

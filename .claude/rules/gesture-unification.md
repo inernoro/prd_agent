@@ -1,7 +1,6 @@
 ---
 paths:
   - "prd-admin/src/**/*.tsx"
-  - "prd-desktop/src/**/*.tsx"
 ---
 
 # 画布手势统一原则（Gesture Unification）

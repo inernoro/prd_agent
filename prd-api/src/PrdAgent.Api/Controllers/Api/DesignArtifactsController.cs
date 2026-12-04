@@ -1648,7 +1648,6 @@ public sealed partial class DesignArtifactsController : ControllerBase
             Theme = presentation.Theme,
             Op = restarted.Operation == DesignArtifactOperations.Edit ? "patch" : "convert",
             ParentOutlineRunId = sourceCompatibility.ParentOutlineRunId,
-            EmergenceWorkId = sourceCompatibility.EmergenceWorkId,
             ParentPlanContentHash = sourceCompatibility.ParentPlanContentHash,
             ParentRunId = presentation.ParentRunId,
             ParentHtmlHash = presentation.ParentPackageHash,

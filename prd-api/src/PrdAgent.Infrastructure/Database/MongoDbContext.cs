@@ -320,8 +320,6 @@ public class MongoDbContext
     public IMongoCollection<Skill> Skills => _database.GetCollection<Skill>("skills");
 
     // 技能生成 Agent 会话持久化：保证刷新 / 重启 / 2h 后不丢失中间态
-    // 建议由 DBA 手动添加 LastActiveAt TTL 索引（7 天），见 doc/guide.platform.mongodb-indexes.md
-    public IMongoCollection<SkillAgentSession> SkillAgentSessions => _database.GetCollection<SkillAgentSession>("skill_agent_sessions");
 
     // Workflow Agent 工作流引擎
     public IMongoCollection<Workflow> Workflows => _database.GetCollection<Workflow>("workflows");
@@ -360,9 +358,6 @@ public class MongoDbContext
     // MD 转网页 PPT 生成运行记录（server-authority：刷新可重连/查看）
     public IMongoCollection<MdToPptRun> MdToPptRuns => _database.GetCollection<MdToPptRun>("md_to_ppt_runs");
     public IMongoCollection<MdToPptTemplate> MdToPptTemplates => _database.GetCollection<MdToPptTemplate>("md_to_ppt_templates");
-
-    // Desktop 更新加速缓存
-    public IMongoCollection<DesktopUpdateCache> DesktopUpdateCaches => _database.GetCollection<DesktopUpdateCache>("desktop_update_caches");
 
     // Web Hosting 网页托管与分享
     public IMongoCollection<HostedCollection> HostedCollections => _database.GetCollection<HostedCollection>("hosted_collections");
@@ -489,9 +484,6 @@ public class MongoDbContext
     public IMongoCollection<EmergenceProbe> EmergenceProbes => _database.GetCollection<EmergenceProbe>("emergence_probes");
     public IMongoCollection<EmergenceWork> EmergenceWorks => _database.GetCollection<EmergenceWork>("emergence_works");
 
-    // Speech Agent 演讲智能体（首期 mode=mindmap：思维导图演讲）
-    public IMongoCollection<PrdAgent.Core.Models.SpeechAgent.SpeechDeck> SpeechDecks => _database.GetCollection<PrdAgent.Core.Models.SpeechAgent.SpeechDeck>("speech_decks");
-    public IMongoCollection<PrdAgent.Core.Models.SpeechAgent.SpeechNode> SpeechNodes => _database.GetCollection<PrdAgent.Core.Models.SpeechAgent.SpeechNode>("speech_nodes");
 
     // 个人任务树
     public IMongoCollection<TaskTree> TaskTrees => _database.GetCollection<TaskTree>("task_trees");
@@ -1903,23 +1895,6 @@ public class MongoDbContext
             // ignore
         }
         // ShortLinkCounters：仅依赖 _id 唯一（Id="global"），无需额外索引
-
-        // ========== Desktop 更新加速缓存索引 ==========
-
-        // DesktopUpdateCaches：(Version, Target) 唯一
-        try
-        {
-            DesktopUpdateCaches.Indexes.CreateOne(new CreateIndexModel<DesktopUpdateCache>(
-                Builders<DesktopUpdateCache>.IndexKeys.Ascending(x => x.Version).Ascending(x => x.Target),
-                new CreateIndexOptions { Name = "uniq_desktop_update_caches_version_target", Unique = true }));
-        }
-        catch (MongoCommandException ex) when (IsIndexConflict(ex))
-        {
-            // ignore
-        }
-        DesktopUpdateCaches.Indexes.CreateOne(new CreateIndexModel<DesktopUpdateCache>(
-            Builders<DesktopUpdateCache>.IndexKeys.Descending(x => x.CreatedAt),
-            new CreateIndexOptions { Name = "idx_desktop_update_caches_created" }));
 
         // ========== 作品投稿展示索引 ==========
 
