@@ -891,7 +891,7 @@ jobs:
           time timeout 120 google-chrome --headless=new --no-sandbox --disable-gpu --dump-dom about:blank > /dev/null
 
       - name: Run tests
-        run: pnpm test --shard=${{ matrix.shard }}/3
+        run: pnpm exec vitest run --shard=${{ matrix.shard }}/3
 
       - name: Retain native SSH lifecycle evidence
         if: always()
