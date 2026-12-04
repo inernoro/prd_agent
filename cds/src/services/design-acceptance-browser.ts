@@ -19,15 +19,17 @@ type PreviewBuildInput = { projectId: string; commit: string; preview: { pullReq
 type DesignBuild = { read: (file: string) => Promise<Buffer | undefined>; current: () => Promise<boolean> };
 export type OpenDesignPreviewBuild = (input: PreviewBuildInput) => Promise<DesignBuild | undefined>;
 
-type ProgramCaptureInput = {
+export type ProgramCaptureInput = {
   prototype: Buffer; screen: DesignScreen; theme: DesignTheme; rules: DesignRule[];
   commit: string; projectId: string; preview?: PreviewBuildInput['preview'];
   version: { createdAt: string; delivery?: { files: Array<{ path: string }> } };
   comparisonImages?: Array<{ source: 'last' | 'production'; png: string; fixtureDigest: string }>;
   programCase?: DesignHandoffCase;
   measureSmoke?: boolean;
+  /** Independent rechecks must render again instead of reading an earlier capture. */
+  fresh?: boolean;
 };
-type ProgramCapture = {
+export type ProgramCapture = {
   fixtureDigest: string; reference: Buffer; implementation: Buffer;
   checks: ReturnType<typeof compareDesignObservations>; rules: ReturnType<typeof observeDesignRules>;
   readyMs?: number;
@@ -36,14 +38,22 @@ type ProgramCapture = {
   layoutIssues?: string[];
   comparisons?: Partial<Record<'last' | 'production', number>>;
   played?: { result: DesignHandoffCaseResult; image: string };
+  /** Set when identical inputs were captured earlier and that result was used. */
+  takenAt?: string;
 };
+export type DesignCaptureOutcome = { value: ProgramCapture | undefined } | { error: unknown };
 export type DesignAcceptanceCapture = ((input: ProgramCaptureInput) => Promise<ProgramCapture | undefined>) & {
   readonly smokeEnvironment?: DesignSmokeEnvironment;
+  /** Render several screens in a few shared browsers. A missing outcome was not attempted. */
+  readonly batch?: (inputs: readonly ProgramCaptureInput[]) => Promise<Array<DesignCaptureOutcome | undefined>>;
 };
-export type InstalledDesignCaptureRequest = Omit<ProgramCaptureInput, 'prototype' | 'preview'> & {
-  kind: 'installed-acceptance'; prototype: string; buildDigest: string;
-};
-type EncodedCapture = Omit<ProgramCapture, 'reference' | 'implementation'> & { reference: string; implementation: string };
+type InstalledCaptureShared = { prototype: string; buildDigest: string } & Pick<ProgramCaptureInput, 'commit' | 'projectId' | 'version'>;
+export type InstalledDesignCaptureRequest = InstalledCaptureShared & Omit<ProgramCaptureInput, 'prototype' | 'preview' | 'fresh'> & { kind: 'installed-acceptance' };
+export type InstalledDesignCaptureJob = Pick<ProgramCaptureInput, 'screen' | 'theme' | 'rules' | 'comparisonImages' | 'programCase' | 'measureSmoke'>;
+/** The prototype is compressed because several batches share one command pool with a fixed input budget. */
+export type InstalledDesignCaptureBatch = Omit<InstalledCaptureShared, 'prototype'> & { kind: 'installed-acceptance-batch'; prototypeGzip: string;
+  jobs: InstalledDesignCaptureJob[]; budgetMs: number };
+export type EncodedCapture = Omit<ProgramCapture, 'reference' | 'implementation' | 'takenAt'> & { reference: string; implementation: string };
 export type InstalledDesignCaptureReply = { ok: true; result: EncodedCapture }
   | { ok: false; code: string; message: string };
 

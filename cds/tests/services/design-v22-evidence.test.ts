@@ -406,7 +406,7 @@ describe('程序验收的签收门槛', () => {
     await expect(fixture.command('acceptance.recheck', member, input)).rejects.toMatchObject({ status: 403 });
     await recheckOverHttp(fixture.service, input.runId);
     expect(capture).toHaveBeenCalledTimes(2);
-    expect(capture.mock.calls[1]).toEqual(capture.mock.calls[0]);
+    expect(capture.mock.calls[1]).toEqual([{ ...(capture.mock.calls[0]![0] as object), fresh: true }]);
     expect(await sign()).toMatchObject({ result: { runId: input.runId, implementedVersion: 23 } });
     expect((await fixture.entry()).runs.at(-1)).toMatchObject({
       pullRequest: privatePreview.pullRequest, previewUrl: privatePreview.url, commit, signed: { by: implementer.id, verdict: 'passed' },
@@ -495,7 +495,7 @@ describe('程序验收的签收门槛', () => {
 
     await recheckOverHttp(fixture.service);
     expect(capture).toHaveBeenCalledTimes(2);
-    expect(capture.mock.calls[1]).toEqual(capture.mock.calls[0]);
+    expect(capture.mock.calls[1]).toEqual([{ ...(capture.mock.calls[0]![0] as object), fresh: true }]);
     expect(await read()).toMatchObject({
       programEvidence: { 'main/desktop-light': { review: { by: designer.id, matched: true } } },
     });
@@ -764,6 +764,35 @@ describe('V37 锁题后的程序取证', () => {
     await vi.waitFor(() => expect(read().replay).toMatchObject({ requested: 2, remaining, problem, finishedAt: expect.any(String) }));
     expect(capture).toHaveBeenCalledTimes(attempts);
     expect(read().results[compareId]).toBeUndefined();
+  });
+
+  it('先试一组，其余成批取证；批里没答的单独补拍，失败的照实记录', async () => {
+    const ready = () => ({ ...observed(), readyMs: 100, pixelDifference: 0, layoutIssues: [] });
+    const darkId = 'compare/main/desktop-dark';
+    for (const outcome of ['done', 'missing', 'failed'] as const) {
+      const single = vi.fn<DesignAcceptanceCapture>().mockImplementation(async () => ready());
+      const batch = vi.fn<NonNullable<DesignAcceptanceCapture['batch']>>().mockImplementation(async inputs => inputs.map(() => outcome === 'done'
+        ? { value: { ...ready(), takenAt: '2026-12-01T00:00:00.000Z' } }
+        : outcome === 'failed' ? { error: new PlanningError(422, 'design_capture_implementation_unavailable', '实现未到达同数据画面。') } : undefined));
+      const fixture = await setup(37, Object.assign(single, { batch }), { bothThemes: true, privatePreview: true, scoped: true });
+      const { input, read } = await startRound(fixture);
+      await fixture.command('acceptance.answer', implementer, { runId: input.runId, items: [compareId, darkId] });
+      await vi.waitFor(() => expect(read().replay).toMatchObject({ finishedAt: expect.any(String) }));
+      expect(batch).toHaveBeenCalledTimes(1);
+      expect(batch.mock.calls[0][0].map(row => row.theme)).toEqual(['dark']);
+      expect(single.mock.calls.map(([row]) => row.theme)).toEqual(outcome === 'missing' ? ['light', 'dark'] : ['light']);
+      expect(read().replay).toMatchObject({ requested: 2, remaining: outcome === 'failed' ? 1 : 0 });
+      expect(read().results[darkId]?.status).toBe(outcome === 'failed' ? undefined : read().results[compareId]!.status);
+    }
+  });
+
+  it('独立复验重新取证，不读以前的图', async () => {
+    const capture = vi.fn<DesignAcceptanceCapture>().mockImplementation(async () => ({ ...observed(), readyMs: 100, pixelDifference: 0, layoutIssues: [] }));
+    const fixture = await setup(37, capture, { privatePreview: true, scoped: true });
+    const { input } = await startRound(fixture);
+    await fixture.command('acceptance.capture', implementer, input);
+    await fixture.command('acceptance.recheck', designer, input);
+    expect(capture.mock.calls.map(([row]) => row.fresh)).toEqual([undefined, true]);
   });
 
   it('没有声明程序检查时，零像素差也由独立评审核对规则', async () => {
