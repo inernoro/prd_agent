@@ -1083,6 +1083,79 @@ class ReleaseArtifactTests(unittest.TestCase):
                 self.assertNotIn("private response", diagnostic.read_text() + self.diagnostics_output.getvalue())
                 self.assertNotIn("token=", diagnostic.read_text() + self.diagnostics_output.getvalue())
 
+    def test_opted_in_token_reaches_only_the_github_api_and_is_dropped_on_redirects(self):
+        token = "ghs_test-token.never_persisted"
+        api = f"https://api.github.com/repos/{REPO}/releases/assets/800"
+        others = [f"https://github.com/{REPO}/releases/download/web-{REF_A}/file.zip", "https://get.miduo.org/" + api,
+                  "https://api.github.com.invalid/repos", "https://user@api.github.com/repos", "https://pages.invalid/latest"]
+        for url, expected in [(api, "Bearer " + token), *[(url, None) for url in others]]:
+            with self.subTest(url=url), mock.patch.dict(os.environ, {"PRD_AGENT_RELEASE_API_TOKEN": token}), mock.patch.object(artifacts.urllib.request, "urlopen", return_value=PublicHttpResponse(b"bytes")) as opening:
+                self.assertEqual(artifacts.read_url(url), b"bytes")
+                request = opening.call_args.args[0]
+                self.assertEqual(request.get_header("Authorization"), expected)
+                self.assertEqual(self.audit_records("public_artifact_get", "finish")[-1]["request"]["authentication"],
+                                 "workflow_token" if expected else "anonymous")
+                if expected:
+                    # The real urllib redirect step, as used for signed storage URLs.
+                    following = artifacts.urllib.request.HTTPRedirectHandler().redirect_request(
+                        request, None, 302, "Found", {}, "https://storage.invalid/file?signature=x")
+                    self.assertIsNone(following.get_header("Authorization"))
+                    self.assertEqual(following.get_header("Accept"), "application/octet-stream")
+        self.assertNotIn(token, self.audit_path.read_text() + self.diagnostics_output.getvalue())
+        with mock.patch.dict(os.environ, {"PRD_AGENT_RELEASE_API_TOKEN": "bad\ntoken"}), mock.patch.object(artifacts.urllib.request, "urlopen") as opening:
+            with self.assertRaisesRegex(artifacts.ArtifactError, "malformed"):
+                artifacts.read_url(api)
+            opening.assert_not_called()
+
+    def test_rate_limited_workflow_read_waits_within_bound_and_always_records_the_quota(self):
+        url = f"https://api.github.com/repos/{REPO}/releases/tags/web-{REF_A}"
+        now = 1_800_000_000
+        body = json.dumps({"message": "API rate limit exceeded for 203.0.113.7. (But here's the good news)"}).encode()
+        exhausted = lambda seconds: {"X-RateLimit-Limit": "1000", "X-RateLimit-Remaining": "0", "X-RateLimit-Reset": str(now + seconds)}
+        # label, token, status, headers, waits, recovers
+        cases = [("reset-soon", True, 403, exhausted(30), [31], True),
+                 ("secondary-limit", True, 429, {"Retry-After": "60"}, [60], True),
+                 ("reset-too-far", True, 403, exhausted(1800), [], False),
+                 ("quota-left-is-a-refusal", True, 403, {"X-RateLimit-Remaining": "12", "X-RateLimit-Reset": str(now + 30)}, [], False),
+                 ("release-host-stays-anonymous", False, 403, exhausted(30), [], False)]
+        for label, authenticated, status, headers, waits, recovers in cases:
+            with self.subTest(case=label):
+                self.sleeping.reset_mock()
+                failure = urllib.error.HTTPError(url, status, "refused", headers, io.BytesIO(body))
+                with mock.patch.dict(os.environ, {"PRD_AGENT_RELEASE_API_TOKEN": "ghs_test" if authenticated else ""}), \
+                        mock.patch.object(artifacts.time, "time", return_value=now), \
+                        mock.patch.object(artifacts.urllib.request, "urlopen", side_effect=[failure, PublicHttpResponse(b"bytes")]) as opening:
+                    if recovers:
+                        self.assertEqual(artifacts.read_url(url), b"bytes")
+                    else:
+                        with self.assertRaises(artifacts.ArtifactError) as caught:
+                            artifacts.read_url(url)
+                        self.assertEqual("GitHub rate limit" in str(caught.exception), label != "quota-left-is-a-refusal")
+                self.assertEqual(self.sleeping.call_args_list, [mock.call(wait) for wait in waits])
+                self.assertEqual(opening.call_count, 2 if recovers else 1)
+                record = self.audit_records("public_artifact_get", "finish")[-2 if recovers else -1]
+                self.assertEqual(record["decision"]["willRetrySameUrl"], recovers)
+                self.assertEqual(record["response"]["upstreamReason"], "API rate limit exceeded")
+                expected = headers.get("X-RateLimit-Remaining")
+                self.assertEqual(record["response"]["rateLimit"]["remaining"], int(expected) if expected else None)
+        self.assertNotIn("203.0.113.7", self.audit_path.read_text() + self.diagnostics_output.getvalue())
+        # A limit that never clears still ends after three requests.
+        self.sleeping.reset_mock()
+        with mock.patch.dict(os.environ, {"PRD_AGENT_RELEASE_API_TOKEN": "ghs_test"}), mock.patch.object(artifacts.urllib.request, "urlopen",
+                side_effect=lambda *args, **kwargs: (_ for _ in ()).throw(urllib.error.HTTPError(url, 429, "refused", {"Retry-After": "5"}, io.BytesIO(body)))) as opening:
+            with self.assertRaises(artifacts.ArtifactError):
+                artifacts.read_url(url)
+        self.assertEqual(opening.call_count, 3)
+
+    def test_every_workflow_step_reading_the_release_api_uses_its_own_quota_and_release_hosts_do_not(self):
+        source = (ROOT / ".github/workflows/web-latest-pages.yml").read_text(encoding="utf-8")
+        steps = re.split(r"(?m)^      - ", source)
+        reading = [step for step in steps if re.search(r"release-artifacts\.py (?:fetch|publish|restore) ", step)]
+        self.assertEqual(len(reading), 4)
+        for step in steps:
+            self.assertEqual("          PRD_AGENT_RELEASE_API_TOKEN: ${{ github.token }}\n" in step, step in reading, step.splitlines()[0])
+        self.assertNotIn("PRD_AGENT_RELEASE_API_TOKEN", (ROOT / "exec_dep.sh").read_text(encoding="utf-8"))
+
     def test_get_retry_bound_retry_after_and_integrity_errors_never_reread_or_fallback(self):
         url = "https://api.github.com/repos/example/map/releases/assets/800"
         cases = [(503, None, 3, [1, 2]), (504, "10", 3, [10, 10]),
