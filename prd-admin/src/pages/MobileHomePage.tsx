@@ -1,7 +1,7 @@
 /**
  * 移动端首页（<768px）。
  *
- * 打开手机多半是接着干活，所以顺序是：继续上次 → 常用应用 → 我的动态 → 近 7 日 → 别人在做什么 → 更多。
+ * 打开手机多半是接着干活，所以顺序是：继续上次 → 常用应用 → 大家最近做的 → 近 7 日 → 别人在做什么 → 更多。
  * 每一段直接铺在页面上，只有「继续上次」和「更多」是一块浅底；没有内容的段落不出现。
  * 全部真实数据（useMobileHomeData / BUILTIN_TOOLS），取不到就说取不到，不拿 0 充数。
  */
@@ -28,6 +28,8 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { AgentCardArtwork, getAgentCardTask, hasAgentCardArtwork } from '@/components/agent-shell/AgentCardArtwork';
+import { ColleagueWorks } from '@/components/showcase/ColleagueWorks';
+import { useColleagueWorks } from '@/components/showcase/useColleagueWorks';
 import { AppStoreAppIcon, AppStoreGrid } from '@/components/mobile/appStore';
 import { accentFor } from '@/lib/agentAccent';
 import { AS_COLOR } from '@/lib/appStoreTokens';
@@ -74,6 +76,7 @@ export default function MobileHomePage() {
   // 打开智能体一律走带记账的出口，否则手机上的启动不计入「你常用的」
   const openRoute = useTrackedNavigate();
   const data = useMobileHomeData();
+  const colleagueWorks = useColleagueWorks(4);
   const setThemeMode = useMobileThemeStore((st) => st.setMode);
   // 用解析后的明暗，不用偏好本身：选了「随系统」时偏好既不是 dark 也不是 light
   const isDark = useResolvedThemeMode() === 'dark';
@@ -142,7 +145,12 @@ export default function MobileHomePage() {
         </div>
       </Section>
 
-      <Section title="我的动态" action={data.feed.length > 0 ? { label: '全部', onClick: () => openRoute('/my-assets') } : undefined}>
+      {/* 自己做过的事上面已经有了；还没有人公开作品时才退回自己的动态 */}
+      {colleagueWorks === null || colleagueWorks.length > 0 ? (
+        <Section title="大家最近做的" action={{ label: '作品广场', onClick: () => openRoute('/showcase') }}>
+          {colleagueWorks ? <ColleagueWorks items={colleagueWorks} /> : <p className="mh-note">正在看看大家在做什么…</p>}
+        </Section>
+      ) : <Section title="我的动态" action={data.feed.length > 0 ? { label: '全部', onClick: () => openRoute('/my-assets') } : undefined}>
         {data.feed.length === 0 && feedNotice ? (
           <p className="mh-note">{feedNotice}<button type="button" onClick={data.reload}>重试</button></p>
         ) : data.feed.length === 0 ? (
@@ -157,7 +165,7 @@ export default function MobileHomePage() {
         {feedNotice && data.feed.length > 0 && (
           <p className="mh-note">{feedNotice}<button type="button" onClick={data.reload}>重试</button></p>
         )}
-      </Section>
+      </Section>}
 
       {showStats && (
         <Section title="近 7 日">

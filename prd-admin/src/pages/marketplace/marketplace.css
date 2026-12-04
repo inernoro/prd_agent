@@ -64,7 +64,7 @@
   transition: background-color 140ms ease;
 }
 .mkt-tile[data-clickable] { cursor: pointer; }
-.mkt-tile:hover { background: var(--bg-secondary); }
+.mkt-tile:hover { background: color-mix(in srgb, var(--text-primary) 4%, var(--bg-site-card)); }
 .mkt-tile-icon {
   display: grid;
   flex-shrink: 0;
@@ -86,8 +86,9 @@
 .mkt-tile-mark { flex-shrink: 0; font-size: 12px; font-weight: 500; }
 .mkt-tile-mark[data-kind='new'] { color: var(--accent-fg-blue); }
 .mkt-tile-mark[data-kind='hot'] { color: var(--accent-fg-amber); }
-.mkt-tile-meta { display: flex; gap: 8px; min-width: 0; margin: 0; color: var(--text-muted); font-size: 12px; line-height: 18px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.mkt-tile-meta { display: flex; align-items: center; gap: 7px; min-width: 0; margin: 0; color: var(--text-muted); font-size: 12px; line-height: 18px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .mkt-tile-meta time { flex-shrink: 0; }
+.mkt-tile-author { color: var(--text-secondary); font-weight: 500; }
 .mkt-tile-version { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .mkt-tile-desc { display: -webkit-box; overflow: hidden; min-height: 40px; margin: 12px 0 6px; color: var(--text-secondary); font-size: 13px; line-height: 20px; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .mkt-tile-actions { display: flex; align-items: center; gap: 2px; margin: auto -8px 0; cursor: default; }

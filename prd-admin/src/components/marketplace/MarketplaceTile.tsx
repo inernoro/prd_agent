@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Download, Edit3, ExternalLink, Globe, Share2 } from 'lucide-react';
+import { PersonAvatar } from '@/components/ui/PersonAvatar';
 import { formatDistanceToNow } from '@/lib/dateUtils';
 import { isNewMarketplaceUpload, marketplaceReleaseTime, MARKETPLACE_HOT_DOWNLOADS } from '@/lib/marketplaceActivity';
 import { CONFIG_TYPE_REGISTRY, type MarketplaceSkill, type MixedMarketplaceItem } from '@/lib/marketplaceTypes';
@@ -63,7 +64,8 @@ export function MarketplaceTile({ item, onFork, onEdit, currentUserId, forking =
             {item.data.forkCount >= MARKETPLACE_HOT_DOWNLOADS && <span className="mkt-tile-mark" data-kind="hot" role="img" aria-label="热门内容" title={`下载量达到 ${MARKETPLACE_HOT_DOWNLOADS} 次`}>热</span>}
           </h3>
           <p className="mkt-tile-meta">
-            <span className="truncate">{isOfficial ? '官方' : item.data.ownerUserName || '未知'}</span>
+            {!isOfficial && <PersonAvatar name={item.data.ownerUserName || '未知'} file={item.data.ownerUserAvatar} size={18} />}
+            <span className="mkt-tile-author truncate">{isOfficial ? '官方' : item.data.ownerUserName || '未知'}</span>
             {version && <span className="mkt-tile-version" title="版本号">{version.replace(/^v?/i, 'v')}</span>}
             {release && <time dateTime={release.dateTime} title={release.title}>{release.text}</time>}
           </p>

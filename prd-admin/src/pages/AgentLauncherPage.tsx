@@ -76,6 +76,8 @@ import { migrateLegacyNavId, getLauncherCatalog, resolveCatalogId } from '@/lib/
 import { navIdFromPath } from '@/app/navRegistry';
 import { useTrackedNavigate } from '@/lib/useTrackedNavigate';
 import { RelativeTime } from '@/components/ui/RelativeTime';
+import { ColleagueWorks } from '@/components/showcase/ColleagueWorks';
+import { useColleagueWorks } from '@/components/showcase/useColleagueWorks';
 import { ShowcaseGallery } from '@/components/showcase/ShowcaseGallery';
 import { DesktopDownloadDialog } from '@/components/ui/DesktopDownloadDialog';
 import { WeeklyPosterModal } from '@/components/weekly-poster/WeeklyPosterModal';
@@ -401,6 +403,7 @@ export default function AgentLauncherPage() {
 
   // 近 7 日 + 我的动态：与移动首页同一份数据源
   const pulse = useHomePulse(8);
+  const colleagueWorks = useColleagueWorks(WORK_PREVIEW_COUNT);
 
   // 真实打开次数（agentSwitcherStore 已把 usageCounts / recentVisits 同步到服务端）
   const usageCounts = useAgentSwitcherStore((s) => s.usageCounts);
@@ -590,6 +593,12 @@ export default function AgentLauncherPage() {
     ].filter((shelf) => shelf.items.length > 0);
   }, [groups.agents, recentVisits, usageCounts, launcherCatalog]);
 
+  const openAssets = (
+    <button type="button" className="home-desk-more" onClick={() => openRoute('/my-assets', { id: 'my-assets', name: '我的资源' })}>
+      我的资源<ArrowRight size={12} />
+    </button>
+  );
+
   const renderGroupBody = (meta: CatalogGroupMeta, list: ToolboxItem[]) =>
     meta.layout === 'tile' ? (
       <div className="home-desk-grid-tile">
@@ -750,6 +759,7 @@ export default function AgentLauncherPage() {
                     title="手边的活儿"
                     count={workItems.length > 0 ? workItems.length : undefined}
                     headingId="home-continue-heading"
+                    action={openAssets}
                   />
                   {workItems.length === 0 && (workLoading || workFailed) ? (
                     // 加载中和取不到都不是"没活干"。空态那句引导只对真的空着的人说。
@@ -801,16 +811,23 @@ export default function AgentLauncherPage() {
                   )}
                 </section>
 
-                <section className="home-desk-col home-desk-col--feed" aria-labelledby="home-feed-heading">
-                  <SectionHead
-                    title="我的动态"
-                    headingId="home-feed-heading"
-                    action={
-                      <button type="button" className="home-desk-more" onClick={() => openRoute('/my-assets', { id: 'my-assets', name: '我的资源' })}>
-                        我的资源<ArrowRight size={12} />
-                      </button>
-                    }
-                  />
+                {/* 自己做过的事左边已经有了，右边留给同事；还没有人公开作品时才退回自己的动态。 */}
+                {colleagueWorks === null || colleagueWorks.length > 0 ? (
+                  <section className="home-desk-col" aria-labelledby="home-colleagues-heading">
+                    <SectionHead
+                      title="大家最近做的"
+                      headingId="home-colleagues-heading"
+                      action={
+                        <button type="button" className="home-desk-more" onClick={() => openRoute('/showcase', { id: 'showcase', name: '作品广场' })}>
+                          作品广场<ArrowRight size={12} />
+                        </button>
+                      }
+                    />
+                    {/* 和左边差不多高，不把台面撑出一块空白 */}
+                    {colleagueWorks ? <ColleagueWorks items={colleagueWorks.slice(0, Math.max(3, workItems.length))} /> : <p className="home-desk-empty">正在看看大家在做什么…</p>}
+                  </section>
+                ) : <section className="home-desk-col home-desk-col--feed" aria-labelledby="home-feed-heading">
+                  <SectionHead title="我的动态" headingId="home-feed-heading" />
                   {pulse.feed.length === 0 && !feedNotice ? (
                     <p className="home-desk-empty">
                       {pulse.loading ? '正在读取你的动态…' : '生成配图、创作文章或提交缺陷之后，动态会出现在这里。'}
@@ -845,7 +862,7 @@ export default function AgentLauncherPage() {
                       <button type="button" className="home-desk-retry" onClick={pulse.reload}>重试</button>
                     </p>
                   )}
-                </section>
+                </section>}
               </div>
             )}
           </div>

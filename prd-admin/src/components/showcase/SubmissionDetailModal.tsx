@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   X, Eye, ChevronLeft, ChevronRight, FileText, Wand2,
   ImageIcon, Palette, Brush, Layers, Sparkles, Maximize,
@@ -101,7 +102,7 @@ export function SubmissionDetailModal({ submissionId, onClose, onLikeChanged }: 
   const mainImageUrl = selectedAsset?.url || sub?.coverUrl || '';
   const avatarUrl = sub ? resolveAvatarUrl({ avatarFileName: sub.ownerAvatarFileName }) : '';
 
-  return (
+  return createPortal(
     <div
       className="fixed inset-0 z-[200] flex items-center justify-center"
       style={{ background: 'rgba(0, 0, 0, 0.88)', backdropFilter: 'blur(8px)' }}
@@ -131,12 +132,13 @@ export function SubmissionDetailModal({ submissionId, onClose, onLikeChanged }: 
             <MapSectionLoader />
           </div>
         ) : detail ? (
-          <div className="flex h-full min-h-0">
+          // 手机上先看图、再看信息，上下排；宽屏左右排
+          <div className="flex h-full min-h-0 flex-col md:flex-row">
 
             {/* ═══ 左侧缩略图列表 — 更宽 + 上下阴影渐隐 ═══ */}
             {assets.length > 1 && (
               <div
-                className="shrink-0 relative border-r border-r-token-subtle"
+                className="hidden shrink-0 relative border-r border-r-token-subtle md:block"
                 style={{ width: 120, background: 'var(--nested-block-bg)' }}
               >
                 {/* 顶部阴影渐隐 */}
@@ -189,10 +191,10 @@ export function SubmissionDetailModal({ submissionId, onClose, onLikeChanged }: 
             )}
 
             {/* ═══ 中间主图预览 ═══ */}
-            <div className="flex-1 min-w-0 flex flex-col relative"
+            <div className="h-[42%] shrink-0 min-w-0 flex flex-col relative md:h-auto md:flex-1"
               style={{ background: 'rgba(0,0,0,0.3)' }}
             >
-              <div className="flex-1 min-h-0 flex items-center justify-center p-6">
+              <div className="flex-1 min-h-0 flex items-center justify-center p-3 md:p-6">
                 {mainImageUrl ? (
                   <img
                     src={mainImageUrl}
@@ -244,8 +246,7 @@ export function SubmissionDetailModal({ submissionId, onClose, onLikeChanged }: 
 
             {/* ═══ 右侧信息面板 ═══ */}
             <div
-              className="shrink-0 flex flex-col overflow-hidden border-l border-l-token-subtle"
-              style={{ width: 380 }}
+              className="flex min-h-0 flex-1 flex-col overflow-hidden md:w-[380px] md:flex-none"
             >
               {/* 作者信息 + 统计 */}
               <div className="shrink-0 px-5 pt-5 pb-3 border-b border-b-token-subtle" >
@@ -582,7 +583,8 @@ export function SubmissionDetailModal({ submissionId, onClose, onLikeChanged }: 
           </div>
         )}
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
 

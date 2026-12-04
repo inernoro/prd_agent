@@ -280,8 +280,8 @@
 
 
   --text-primary: #f7f7fb;
-  --text-secondary: rgba(247, 247, 251, 0.80);
-  --text-muted: rgba(247, 247, 251, 0.68);
+  --text-secondary: rgba(247, 247, 251, 0.88);
+  --text-muted: rgba(247, 247, 251, 0.76);
 
   /* Markdown 代码块 / 行内代码：正文阅读区唯一的等宽块，必须跟着主题翻面。
      浅色纸面上摆黑底白字的代码框曾是「文档样式混乱」的头号来源（2026-07-31）。 */
@@ -394,7 +394,7 @@
   --launcher-tile-bg: rgba(255, 255, 255, 0.055);
   --launcher-tile-border: rgba(255, 255, 255, 0.10);
   /* 首页工作带的实体面板：靠面分区，替代过去满屏的贯通发丝线 */
-  --home-panel-bg: rgba(255, 255, 255, 0.045);
+  --home-panel-bg: rgba(255, 255, 255, 0.075);
   --launcher-control-bg: rgba(255, 255, 255, 0.045);
   --launcher-control-border: rgba(255, 255, 255, 0.09);
   --launcher-theme-icon: #E8A87C;
@@ -494,7 +494,7 @@
   --text-on-media: #f7f7fb;
   --text-on-media-muted: rgba(247, 247, 251, 0.66);
   --media-card-shadow: 0 8px 22px -10px rgba(0, 0, 0, 0.60);
-  --media-art-filter: saturate(0.96) contrast(1.18) brightness(0.96);
+  --media-art-filter: saturate(0.96) contrast(1.06) brightness(1.18);
   --media-art-opacity: 0.96;
   --media-art-opacity-hover: 1;
   --media-art-tint-opacity: 0.68;
@@ -504,9 +504,9 @@
   --media-art-wash-blend: normal;
 
   --accent-green: #7cfc00;
-  --skill-glyph-ink: #A8BEFF;
-  --skill-glyph-tile: #202C45;
-  --skill-glyph-tile-border: #35486E;
+  --skill-glyph-ink: #F0B79E;
+  --skill-glyph-tile: #3A2A23;
+  --skill-glyph-tile-border: #5A4034;
   --accent-primary: #D97757;
   --accent-primary-rgb: 217, 119, 87;
   /*
@@ -638,7 +638,7 @@
      ────────────────────────────────────────────────────────────── */
 
   /* 文字：设计稿用得最多的一档是 .55（元信息、mono 眉标、计数），token 体系原来断在 .68 */
-  --text-tertiary: rgba(247, 247, 251, 0.55);
+  --text-tertiary: rgba(247, 247, 251, 0.66);
   --text-disabled: rgba(247, 247, 251, 0.45);
 
   /* 底色第三、四层：侧栏比内容区更暗一档，缩略图井比侧栏更暗 */
@@ -646,7 +646,9 @@
   --bg-well: #0f0f13;
   --bg-toolbar: #141418;
   --bg-row: rgba(255, 255, 255, 0.04);
-  --bg-site-card: rgba(255, 255, 255, 0.045);
+  --bg-site-card: rgba(255, 255, 255, 0.075);
+  /* 分段控件选中的那一段：比底槽明显亮一档 */
+  --segment-selected-bg: rgba(255, 255, 255, 0.18);
 
   /* 描边：控件档（比 subtle 重、比 default 轻），以及一直被消费却从未定义的 border-strong */
   --border-control: rgba(255, 255, 255, 0.14);
@@ -857,13 +859,14 @@
 
 
   /* ── 设计稿规格 token · 浅色档（暖纸）。与深色档同批双写，见 :root 同名注释 ── */
-  --text-tertiary: rgba(15, 23, 42, 0.60);
+  --text-tertiary: rgba(15, 23, 42, 0.70);
   --text-disabled: rgba(15, 23, 42, 0.45);
   --bg-rail: #E9E4DB;
   --bg-well: #E7E2D9;
   --bg-toolbar: #F3EFE8;
   --bg-row: #F8F5EF;
-  --bg-site-card: #F8F5EF;
+  --bg-site-card: #FDFBF7;
+  --segment-selected-bg: #FFFEFB;
   --border-control: rgba(26, 26, 31, 0.14);
   --border-strong: rgba(26, 26, 31, 0.28);
   /* 浅色实心底上的字是暖白，不是纯白 */
@@ -1023,8 +1026,8 @@
 
   /* 文字色加深到 slate-900 色阶,确保米底上达到 WCAG AAA 7:1 对比度 */
   --text-primary: #0F172A;
-  --text-secondary: rgba(15, 23, 42, 0.78);
-  --text-muted: rgba(15, 23, 42, 0.68);          /* 暖灰底上保持 WCAG AA 对比度。 */
+  --text-secondary: rgba(15, 23, 42, 0.86);
+  --text-muted: rgba(15, 23, 42, 0.76);          /* 暖灰底上保持 WCAG AA 对比度。 */
 
   /* 浅色下代码块走「比纸面深一档的暖灰 + 石墨字」，与正文同源，不再是纸上的黑洞。 */
   --code-block-bg: #F1ECE3;
@@ -1074,9 +1077,9 @@
   --workflow-accent-text-lightness: 30%;
 
   /* 浅色品牌交互统一为暖赤陶；蓝色只保留给 semantic-info。 */
-  --skill-glyph-ink: #345BC8;
-  --skill-glyph-tile: #EDF2FF;
-  --skill-glyph-tile-border: #D6E0FB;
+  --skill-glyph-ink: #9A4527;
+  --skill-glyph-tile: #F7E7DC;
+  --skill-glyph-tile-border: #EBCFBD;
   --accent-primary: #3F5D45;
   --accent-primary-rgb: 63, 93, 69;
   --accent-primary-solid-hover: #33503A;
@@ -1347,6 +1350,7 @@
    仅用于热力图、趋势图等需要稳定暗色画布的创作型区域。 */
 :where(html:not([data-product-agent-appearance][data-theme="light"])) .surface-tone-dark {
   --shadow-card-active: 0 1px 2px rgba(0, 0, 0, 0.15), 0 0 0 1px rgba(255, 255, 255, 0.08);
+  --segment-selected-bg: rgba(255, 255, 255, 0.18);
   /* 与 :root 同批新增：岛内也要有值，否则浅色页里的暗岛会退回浅色档的描边 */
   --border-strong: rgba(255, 255, 255, 0.24);
   /* 下面这一组是「经由 CSS 类被消费」的那种漏网之鱼（Codex PR #1476 P1）。
@@ -1391,8 +1395,8 @@
   --border-default: rgba(255, 255, 255, 0.18);
   --border-hover: rgba(255, 255, 255, 0.24);
   --text-primary: #f7f7fb;
-  --text-secondary: rgba(247, 247, 251, 0.80);
-  --text-muted: rgba(247, 247, 251, 0.68);
+  --text-secondary: rgba(247, 247, 251, 0.88);
+  --text-muted: rgba(247, 247, 251, 0.76);
   --text-disabled: rgba(247, 247, 251, 0.45);
   --text-on-media: #f7f7fb;
   --text-on-media-muted: rgba(247, 247, 251, 0.72);

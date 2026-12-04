@@ -404,7 +404,7 @@
 }
 
 .surface-choice:is([aria-pressed='true'], [aria-selected='true']) {
-  background: var(--panel-solid);
+  background: var(--segment-selected-bg);
   color: var(--text-primary);
   box-shadow: var(--shadow-card-active);
 }
