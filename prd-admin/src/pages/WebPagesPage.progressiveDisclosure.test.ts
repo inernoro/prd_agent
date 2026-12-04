@@ -36,9 +36,9 @@ describe('网页托管原版列表布局回归', () => {
     expect(source).not.toContain('webpages-ai-edit-primary');
     expect(source).not.toContain('onVersionHistory');
     expect(source).toContain("label: '帮我修改'");
-    expect(source).toContain('onGenerate: () => void');
-    expect(source).toContain('data-tour-id="webpages-knowledge-generate"');
-    expect(source).toContain('onClick={onGenerate}');
+    const upload = readFileSync(new URL('../components/web-hosting/upload/UploadSiteDialog.tsx', import.meta.url), 'utf8');
+    expect(upload).toContain('data-tour-id="webpages-knowledge-generate"');
+    expect(upload).toContain('onClick={onGenerate}');
     expect(source).toContain('parseDesignArtifactLaunch(location.search)');
     expect(source).toContain('<MobileFab onClick={openQuickCreation} icon={Sparkles} label="生成" tourId="webpages-mobile-generate" />');
     expect(source).toContain('data-tour-id="webpages-mobile-upload"');
