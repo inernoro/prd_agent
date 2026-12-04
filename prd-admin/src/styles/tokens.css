@@ -402,28 +402,6 @@
   --home-name-background: linear-gradient(100deg, #f7f7fb 0%, #c8c5be 100%);
   --home-name-fill: transparent;
 
-  /* 登录页固定暗色视觉：石墨、暖银、冷白，不跟随应用内容主题反相。 */
-  --login-bg: #0e0f11;
-  --login-backdrop-overlay: radial-gradient(ellipse 82% 58% at 50% -8%, rgba(222, 224, 220, 0.10) 0%, rgba(143, 146, 142, 0.045) 34%, rgba(14, 15, 17, 0.24) 66%, rgba(14, 15, 17, 0.84) 100%);
-  --login-panel-bg: rgba(23, 24, 27, 0.78);
-  --login-field-bg: rgba(28, 29, 32, 0.70);
-  --login-border: rgba(247, 247, 251, 0.12);
-  --login-border-strong: rgba(247, 247, 251, 0.18);
-  --login-title-shadow: 0 0 30px rgba(232, 233, 230, 0.18), 0 0 90px rgba(188, 190, 186, 0.06);
-  --login-title-shadow-strong: 0 0 40px rgba(247, 247, 251, 0.27), 0 0 110px rgba(188, 190, 186, 0.09);
-  --login-hud-shadow: 0 0 28px rgba(210, 212, 208, 0.10), inset 0 0 14px rgba(210, 212, 208, 0.035);
-  --login-hud-shadow-strong: 0 0 38px rgba(230, 231, 228, 0.15), inset 0 0 20px rgba(230, 231, 228, 0.05);
-  --login-horizon: linear-gradient(90deg, transparent 0%, rgba(205, 207, 203, 0.14) 30%, rgba(240, 241, 238, 0.68) 50%, rgba(181, 183, 179, 0.16) 70%, transparent 100%);
-  --login-horizon-shadow: 0 0 24px rgba(232, 233, 230, 0.20), 0 -1px 34px rgba(188, 190, 186, 0.07);
-  --login-sun: radial-gradient(circle at center, rgba(232, 233, 230, 0.08) 0%, rgba(196, 198, 194, 0.09) 35%, rgba(137, 139, 136, 0.04) 60%, transparent 75%);
-  --login-grid-horizontal: rgba(215, 217, 213, 0.16);
-  --login-grid-vertical: rgba(215, 217, 213, 0.075);
-  --login-mark-start: #292a2d;
-  --login-mark-mid: #4a4b50;
-  --login-mark-end: #8d8f94;
-  --login-cta-gradient: linear-gradient(115deg, #303136 0%, #4d4f54 58%, #71737a 100%);
-  --login-cta-shadow: 0 0 32px rgba(214, 216, 212, 0.08), 0 10px 32px rgba(0, 0, 0, 0.50);
-
   /* 智能体图片卡契约：组件只消费这些 token，不直接判断 light / dark。 */
   --agent-card-artwork-ccas-agent: url('../assets/agent-card-art/ccas-agent.webp');
   --agent-card-artwork-cds-agent: url('../assets/agent-card-art/cds-agent.webp');
@@ -859,7 +837,7 @@
   --paper-lift-1: 0 1px 2px rgba(28, 28, 30, 0.05), 0 2px 8px -2px rgba(28, 28, 30, 0.06);
   --paper-lift-2: 0 2px 6px -2px rgba(28, 28, 30, 0.07), 0 14px 32px -12px rgba(28, 28, 30, 0.18);
   --paper-lift-3: 0 4px 12px -6px rgba(28, 28, 30, 0.08), 0 30px 64px -24px rgba(28, 28, 30, 0.28);
-  --rail-shade: rgba(28, 28, 30, 0.07);
+  --rail-shade: rgba(28, 28, 30, 0.08);
   /* 结论块在浅色档换成同族的深蓝（浅色的品牌交互是暖赤陶，蓝只留给 semantic-info）；
      字距不在这里重定义——它是排印规格，两个主题同值。 */
   --info-callout-bg: rgba(29, 78, 216, 0.06);
@@ -868,7 +846,7 @@
   --info-action-border: rgba(29, 78, 216, 0.45);
   color-scheme: light;
 
-  --bg-base: #EFEFED;
+  --bg-base: #ECEBE9;
   --bg-elevated: #E8E7E5;
   /* 浅色是近白的中性纸：页面浅灰白、卡片更白、文字石墨，靠明度拉开层级，不靠米黄。 */
   --bg-card: #FDFCFB;
@@ -1183,7 +1161,7 @@
 
   /* 浅色原图保持自然材质，只做轻微色彩校正与类别提示。 */
   --media-card-shadow: 0 8px 22px -12px rgba(28, 28, 30, 0.28);
-  --media-art-filter: saturate(0.42) contrast(1.16) brightness(1.03);
+  --media-art-filter: saturate(0.6) contrast(1.24) brightness(0.91);
   --media-art-opacity: 1;
   --media-art-opacity-hover: 1;
   --media-art-tint-opacity: 0.06;

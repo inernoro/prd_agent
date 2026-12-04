@@ -44,5 +44,7 @@ describe('纸张皮肤', () => {
       expect(r - b, `--${name} 偏黄`).toBeLessThanOrEqual(4);
     }
     expect(rgb('bg-card')[1] - rgb('bg-base')[1], '卡片和页面拉不开').toBeGreaterThanOrEqual(10);
+    const art = Number(/--media-art-filter:[^;]*brightness\(([\d.]+)\)/.exec(light)?.[1]);
+    expect(art, '插画提亮后会和白纸糊在一起').toBeLessThan(1);
   });
 });

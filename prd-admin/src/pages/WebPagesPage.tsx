@@ -1472,12 +1472,8 @@ export default function WebPagesPage() {
                               key={opt.value}
                               type="button"
                               onClick={() => setActiveSource(activeSource === opt.value ? null : opt.value)}
-                              className="h-7 rounded-full px-2.5 text-[12px] transition-colors"
-                              style={
-                                activeSource === opt.value
-                                  ? { background: 'var(--selection-bg)', border: '1px solid var(--selection-border)', color: 'var(--selection-text)' }
-                                  : { background: 'var(--bg-input)', border: '1px solid var(--border-subtle)', color: 'var(--text-muted)' }
-                              }
+                              aria-pressed={activeSource === opt.value}
+                              className="filter-chip"
                             >
                               {opt.label}
                             </button>

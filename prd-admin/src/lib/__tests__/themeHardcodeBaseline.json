@@ -36,8 +36,8 @@
     "lightFg": 2
   },
   "/components/daily-tips/AvatarProgressRing.tsx": {
-    "whiteAlpha": 1,
-    "darkHex": 2,
+    "whiteAlpha": 0,
+    "darkHex": 1,
     "darkRgbaBg": 0,
     "lightFg": 0
   },
@@ -796,12 +796,6 @@
     "darkHex": 0,
     "darkRgbaBg": 2,
     "lightFg": 17
-  },
-  "/pages/LoginPage.tsx": {
-    "whiteAlpha": 1,
-    "darkHex": 0,
-    "darkRgbaBg": 0,
-    "lightFg": 3
   },
   "/pages/marketplace/skillOpenApi/statusBadge.tsx": {
     "whiteAlpha": 0,
