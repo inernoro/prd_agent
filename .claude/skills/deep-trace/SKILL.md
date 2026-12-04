@@ -1,6 +1,6 @@
 ---
 name: deep-trace
-description: 'Performs end-to-end cross-layer data flow tracing for untrusted code changes. Traces data from entry to exit across backend C#, Rust Tauri, and frontend React layers, verifying field names, types, serialization rules, and error handling at every seam. Trigger words: "/deep-trace", "深度追踪", "deep trace".'
+description: 'Performs end-to-end cross-layer data flow tracing for untrusted code changes. Traces data from entry to exit across the C# backend and the React frontend, verifying field names, types, serialization rules, and error handling at every seam. Trigger words: "/deep-trace", "深度追踪", "deep trace".'
 ---
 
 # 跨层数据流深度追踪
@@ -11,7 +11,7 @@ description: 'Performs end-to-end cross-layer data flow tracing for untrusted co
 
 ## 核心理念
 
-不信任任何一层的"看起来对"。跨层系统（后端 C# -> Rust Tauri -> 前端 React）中，一个字段名拼写差异、一个 serde 规则遗漏、一个 null 处理缺失，都可能在运行时静默失败。Deep Trace 逐层穿透，不放过任何接缝。
+不信任任何一层的"看起来对"。跨层系统（后端 C# -> JSON -> 前端 React）中，一个字段名拼写差异、一个序列化规则遗漏、一个 null 处理缺失，都可能在运行时静默失败。Deep Trace 逐层穿透，不放过任何接缝。
 
 ## 触发条件
 
@@ -31,9 +31,8 @@ description: 'Performs end-to-end cross-layer data flow tracing for untrusted co
 | 接缝位置 | 验证点 |
 |----------|--------|
 | C# DTO -> JSON 序列化 | 属性名 camelCase？`[JsonPropertyName]`？匿名对象？ |
-| JSON -> Rust struct 反序列化 | `serde(rename_all = "camelCase")` 是否一致？ |
-| Rust -> Tauri command 返回 | 返回类型与前端 `invoke<T>` 泛型是否匹配？ |
-| 前端 invoke -> 组件 state | 字段名是否拼写一致？可选字段是否处理 undefined？ |
+| JSON -> 前端类型 | `apiRequest<T>` 的泛型与实际返回是否一致？ |
+| 接口返回 -> 组件 state | 字段名是否拼写一致？可选字段是否处理 undefined？ |
 | 组件 event -> 另一组件 | CustomEvent detail 结构是否与监听方解构匹配？ |
 | 前端 -> 后端请求体 | 参数名与后端 DTO 属性是否一一对应？ |
 
@@ -49,16 +48,12 @@ description: 'Performs end-to-end cross-layer data flow tracing for untrusted co
   |---------|---------|-------|
   | PromptTemplate | promptTemplate | ? |
 
-### 接缝 2: JSON -> Rust
-- Rust struct: `XxxResponse`
-- serde 配置: `rename_all = "camelCase"`
+### 接缝 2: JSON -> 前端
+- 前端类型: `XxxResponse`
 - 字段映射:
-  | JSON 键 | Rust 字段 | 匹配? |
+  | JSON 键 | 前端字段 | 匹配? |
   |---------|----------|-------|
-  | promptTemplate | prompt_template | ? |
-
-### 接缝 3: Rust -> 前端
-...
+  | promptTemplate | promptTemplate | ? |
 ```
 
 ### 2. 链路穿透（Chain Penetration）
@@ -75,24 +70,16 @@ description: 'Performs end-to-end cross-layer data flow tracing for untrusted co
 ```
 追踪字段: promptTemplate
 
-[诞生] Controller:353 → var promptTemplate = resultBuilder.ToString().Trim()
-  类型: string, 可能为空: 已检查 (line 355)
+[诞生] Controller → var promptTemplate = resultBuilder.ToString().Trim()
+  类型: string, 可能为空: 已检查
   ↓
-[序列化] Controller:361 → new { promptTemplate }
+[序列化] Controller → new { promptTemplate }
   JSON: { "promptTemplate": "..." }
   ↓
-[反序列化] skill.rs:200 → ExtractPromptTemplateResponse { prompt_template }
-  serde camelCase: promptTemplate → prompt_template 匹配
-  ↓
-[Tauri 返回] skill.rs:209 → Result<ApiResponse<ExtractPromptTemplateResponse>>
-  ↓
-[前端接收] MessageList.tsx:1391 → resp.data.promptTemplate
+[前端接收] service → res.data.promptTemplate
   类型: string 一致
   ↓
-[事件传递] MessageList.tsx:1399 → detail.formData.promptTemplate
-  ↓
-[消费] SkillManagerModal.tsx:69 → { ...EMPTY_FORM, ...initialFormData }
-  promptTemplate 覆盖默认空字符串 一致
+[消费] 表单 → setPromptTemplate(res.data.promptTemplate)
 
 结论: 全链路字段名匹配，类型一致，null 已处理
 ```
@@ -108,9 +95,7 @@ description: 'Performs end-to-end cross-layer data flow tracing for untrusted co
 | 后端 Controller | 认证检查 | 查找 GetUserId / Unauthorized |
 | 后端 Controller | 必填验证 | 查找 IsNullOrWhiteSpace / [Required] |
 | 后端 Controller | 错误响应格式 | 确认 ApiResponse.Fail 包含 code + message |
-| Rust command | 参数类型 | 对比前端 invoke 传参与 Rust 函数签名 |
-| Rust command | 错误处理 | Result<T, String> 是否有 map_err |
-| 前端 | 成功判断 | resp?.success && resp.data?.xxx |
+| 前端 | 成功判断 | res.success && res.data?.xxx |
 | 前端 | 错误处理 | throw / catch / 用户提示 |
 
 ### 4. 边界穿透测试（Boundary Penetration）
@@ -136,8 +121,7 @@ description: 'Performs end-to-end cross-layer data flow tracing for untrusted co
 
 **检查清单**:
 - [ ] 后端 Controller 路由存在且正确
-- [ ] Tauri command 已在 `lib.rs` 的 `invoke_handler` 中注册
-- [ ] 前端 `invoke` 的 command name 与 Rust `#[command]` 函数名一致
+- [ ] 前端请求路径与方法和 Controller 路由一致
 - [ ] 如有新的 MongoDB 集合，已在 `MongoDbContext` 注册
 - [ ] 如有新的权限，已在 `AdminPermissionCatalog` 注册
 - [ ] CLAUDE.md Codebase Skill 段落是否需要更新
@@ -152,7 +136,6 @@ git diff --name-only [base]..HEAD
 
 # 按层分类
 # 后端: *.cs
-# Rust: *.rs
 # 前端: *.tsx, *.ts
 ```
 
@@ -175,7 +158,7 @@ git diff --name-only [base]..HEAD
 
 ## 追踪对象
 - 功能: [功能名称]
-- 涉及层: [后端 / Rust / 前端]
+- 涉及层: [后端 / 前端]
 - 文件: [文件列表]
 
 ## 数据流图
@@ -185,8 +168,7 @@ git diff --name-only [base]..HEAD
 | 接缝 | 状态 | 备注 |
 |------|------|------|
 | C# -> JSON | 通过/未通过 | ... |
-| JSON -> Rust | 通过/未通过 | ... |
-| Rust -> 前端 | 通过/未通过 | ... |
+| JSON -> 前端 | 通过/未通过 | ... |
 
 ## 链路穿透
 [关键字段的逐层追踪结果]
@@ -226,6 +208,5 @@ git diff --name-only [base]..HEAD
 
 1. **只追踪变更涉及的链路**，不要扩散到无关代码
 2. **优先追踪新增接缝**，已有接缝只做抽检
-3. **关注序列化规则差异**：C# PascalCase vs JSON camelCase vs Rust snake_case
-4. **Tauri command 注册是高频遗漏点**，务必检查 lib.rs
-5. **匿名对象比显式 DTO 更容易出错**，重点关注
+3. **关注序列化规则差异**：C# PascalCase 与 JSON camelCase
+4. **匿名对象比显式 DTO 更容易出错**，重点关注
