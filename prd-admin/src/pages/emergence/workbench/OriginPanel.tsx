@@ -5,9 +5,11 @@ import { locateParagraph } from '@/components/emergence/paragraph';
 import { MapSpinner } from '@/components/ui/VideoLoader';
 import { readEmergenceMaterial } from '@/services';
 import type { EmergenceMaterial, EmergenceMaterialText } from '@/services/contracts/emergence';
-import { clip, paragraphCount, unusedCount, usesAt } from './model';
+import { clip, goalRefs, unusedCount, usageLine, usesAt } from './model';
+import { NoteList } from './DirectionPanel';
 import { Bloom } from './FlatArt';
 import { Field, tone } from './pieces';
+import { ProbeList } from './Probes';
 import { ScopePicker } from './ScopePicker';
 import { DirectionFace } from './Stars';
 import { growingRun, useSession, useWorkbench } from './store';
@@ -36,7 +38,7 @@ function Paragraphs({ material, pinned, onPin }: { material: EmergenceMaterial; 
   return <>
     <ul className="emw-root-list">{text.paragraphs.slice(0, shown).map((quote, i) => {
       const p = i + 1, key = `${material.id}:${p}`, uses = usesAt(session, material.id, p, text.hashes), on = pinned?.key === key;
-      const goal = session.origin?.refs.some((r) => r.materialId === material.id && locateParagraph(r, text.hashes) === p);
+      const goal = goalRefs(session).some((r) => r.materialId === material.id && locateParagraph(r, text.hashes) === p);
       const unread = p > material.readTo, left = !unread && !uses.length && !goal, ids = uses.map((d) => d.id);
       return <li key={p}><button type="button" data-testid="root-ref" data-ref={key} data-left={left || undefined} data-unread={unread || undefined} aria-pressed={on}
         onMouseEnter={() => patch({ lit: ids })} onMouseLeave={() => patch({ lit: pinned?.uses })} onFocus={() => patch({ lit: ids })} onBlur={() => patch({ lit: pinned?.uses })}
@@ -64,16 +66,17 @@ export function OriginPanel({ onClose }: { onClose: () => void }) {
   const pin = (next?: Pin) => { setPinned(next); patch({ lit: next?.uses }); };
   const [opened, setOpened] = useState<Record<string, boolean>>({});
   useEffect(() => () => patch({ lit: undefined }), [patch]);
-  const total = paragraphCount(session), left = unusedCount(session), busy = waiting || Boolean(growingRun(session));
-  const used = session.materials.reduce((n, m) => n + m.used.length, 0);
+  const left = unusedCount(session), busy = waiting || Boolean(growingRun(session));
   const go = () => { if (wish.trim() && !busy) { void grow({ kind: 'root', prompt: wish.trim() }); setWish(''); } };
   return (
     <div className="emw-panel emw-roots" data-testid="origin-panel" data-left={left}>
       <header><Bloom /><h2>我要做什么</h2><Button variant="ghost" size="sm" aria-label="收起目标" onClick={onClose}><X size={16} /></Button></header>
       <div className="emw-panel-body">
         <div className="emw-goal"><Field key={session.origin?.title} label="目标" quiet long required maxLength={60} testId="goal" value={session.origin?.title ?? session.title} disabled={!session.canEdit} onSave={(goal) => void setGoal(goal)} /></div>
+        <ProbeList target={session.origin?.id} />
+        {session.origin?.id && <NoteList title="整棵树都带着" nodeId={session.origin.id} own={session.origin.notes} />}
         <h3 className="emw-roots-title">参考的原文</h3>
-        <div className="emw-roots-sum"><p>{session.materials.length} 份，{total} 段。用上了 <b>{used}</b> 段，<b>{left}</b> 段还没人用。</p>
+        <div className="emw-roots-sum"><p>{session.materials.length} 份，{usageLine(session)}</p>
           {session.canEdit && <Button variant="ghost" size="sm" data-testid="add-source" onClick={() => setAdding(true)}><Plus size={15} />放进新材料</Button>}</div>
         {session.materials.map((m, i) => {
           const open = opened[m.id] ?? i < OPEN_FIRST;

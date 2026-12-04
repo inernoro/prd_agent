@@ -480,6 +480,7 @@ builder.Services.AddHostedService<PrdAgent.Api.Services.EscalationNotificationCl
 // 涌现探索器
 builder.Services.AddScoped<PrdAgent.Api.Services.IKnowledgeEntryReader, PrdAgent.Api.Services.DesignKnowledgeSnapshotResolver>();
 builder.Services.AddScoped<PrdAgent.Api.Services.Emergence.EmergenceMaterialService>();
+builder.Services.AddScoped<PrdAgent.Api.Services.Emergence.EmergenceLensService>();
 builder.Services.AddScoped<PrdAgent.Api.Services.Emergence.EmergenceRunner>();
 builder.Services.AddScoped<PrdAgent.Api.Services.Emergence.EmergenceWorkService>();
 builder.Services.AddSingleton<PrdAgent.Api.Services.Emergence.EmergenceRunSignal>();

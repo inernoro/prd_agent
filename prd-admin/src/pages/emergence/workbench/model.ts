@@ -2,9 +2,10 @@
  * 服务端给的一次涌现，换成画布要用的样子。只换形状，不另存状态。
  * 旧涌现树也走这里：没有的字段按旧数据补出来，依据只有一段文字的照实标明。
  */
+import { isAssumption } from './lens';
 import { locateParagraph } from '@/components/emergence/paragraph';
 import type {
-  EmergenceDetail, EmergenceMaterial, EmergenceNode, EmergenceNodeStatus, EmergenceNote, EmergenceNoteKind, EmergenceRef, EmergenceRun, EmergenceWork, EmergenceWorkKind, InheritedNote,
+  EmergenceDetail, EmergenceMaterial, EmergenceNode, EmergenceNodeStatus, EmergenceNote, EmergenceNoteKind, EmergenceProbe, EmergenceRef, EmergenceRun, EmergenceWork, EmergenceWorkKind, InheritedNote,
 } from '@/services/contracts/emergence';
 
 export const ORIGIN = 'origin';
@@ -36,7 +37,9 @@ export type Session = Tree & {
   id: string; title: string; focus: string; fed: number; system: boolean; legacy: boolean; canEdit: boolean;
   materials: EmergenceMaterial[];
   messages: EmergenceDetail['messages'];
-  origin?: { id?: string; title: string; refs: EmergenceRef[] };
+  origin?: { id?: string; title: string; refs: EmergenceRef[]; /** 目标取自哪一段 */ goalRef?: EmergenceRef; /** 加固目标留下的，整棵树都带着 */ notes: EmergenceNote[] };
+  probes: EmergenceProbe[];
+  probeFailed?: NonNullable<EmergenceDetail['probeFailed']>;
   run?: EmergenceRun;
 };
 
@@ -59,8 +62,9 @@ export function toSession(detail: EmergenceDetail): Session {
     id: detail.tree.id, title: detail.tree.title, focus: detail.tree.focus ?? '', fed: detail.tree.fedCount,
     system: detail.tree.useSystem, legacy: detail.tree.legacy, canEdit: detail.canEdit,
     materials: detail.materials, messages: detail.messages, works: detail.works, run: detail.run ?? undefined,
+    probes: detail.probes ?? [], probeFailed: detail.probeFailed ?? undefined,
     directions,
-    origin: directions.length ? { id: seed?.id, title: seed?.title ?? detail.tree.title, refs: seed?.refs ?? [] } : undefined,
+    origin: directions.length ? { id: seed?.id, title: seed?.title ?? detail.tree.title, refs: seed?.refs ?? [], goalRef: seed?.goalRef ?? undefined, notes: seed?.notes ?? [] } : undefined,
   };
 }
 
@@ -114,6 +118,8 @@ export const refKey = (r: Pick<EmergenceRef, 'materialId' | 'paragraph'>) => `${
 export const uniqueRefs = (refs: EmergenceRef[]) => [...new Map(refs.map((r) => [refKey(r), r])).values()];
 /** 讨论里引用过的原文，去重，先后就是攒进来的先后。没有权限看的不算攒下 */
 export const gathered = (s: Pick<Session, 'messages'>) => uniqueRefs(s.messages.flatMap((m) => m.role === 'assistant' ? m.refs : [])).filter((r) => r.quote);
+/** 目标用到的：讨论里攒下的，加上定目标的那一段 */
+export const goalRefs = (s: Pick<Session, 'origin'>) => uniqueRefs([...(s.origin?.refs ?? []), ...(s.origin?.goalRef ? [s.origin.goalRef] : [])]);
 /** 一段原文现在被哪些方向用了。原文前面插了段落，也认得出来 */
 export const usesAt = (s: Pick<Tree, 'directions'>, materialId: string, paragraph: number, hashes: string[]) =>
   s.directions.filter((d) => d.refs.some((r) => r.materialId === materialId && locateParagraph(r, hashes) === paragraph));
@@ -127,7 +133,21 @@ export const toneVar = (s: Pick<Session, 'materials'>, materialId: string) => {
 export const paragraphCount = (s: Pick<Session, 'materials'>) => s.materials.reduce((n, m) => n + m.paragraphs, 0);
 /** 读到了、但目标和方向都没用到的有几段 */
 export const unusedCount = (s: Pick<Session, 'materials'>) => s.materials.reduce((n, m) => n + m.readTo - m.used.filter((p) => p <= m.readTo).length, 0);
+/** 「用上了几段」说成一句话。没读到的照实说，不算用上也不算没人用 */
+export function usageLine(s: Pick<Session, 'materials'>) {
+  const total = paragraphCount(s), left = unusedCount(s), read = s.materials.reduce((n, m) => n + m.readTo, 0), unread = total - read;
+  const tail = unread ? `，还有 ${unread} 段太长这次没读到` : '';
+  if (!total) return '还没有能读的原文。';
+  if (left) return `${total} 段。用上了 ${read - left} 段，${left} 段还没人用${tail}。`;
+  return unread ? `${total} 段。读到的 ${read} 段都用上了${tail}。` : `${total} 段都用上了。`;
+}
 export const halfRead = (s: Pick<Session, 'materials'>) => s.materials.filter((m) => m.state === 'ok' && m.readTo < m.paragraphs);
+
+// ── 追问 ──
+export const probesOf = (s: Pick<Session, 'probes'>, nodeId?: string) => s.probes.filter((p) => p.nodeId === nodeId);
+/** 行星上的缝：没处理的是黑的，处理过的用金色补上。没问出问题的没有缝 */
+export const cracksOf = (s: Pick<Session, 'probes'>, nodeId?: string) =>
+  probesOf(s, nodeId).map((p) => p.state).filter((x): x is 'open' | 'firm' | 'grown' => x === 'open' || x === 'firm' || x === 'grown');
 
 /** 截断处不留半个英文词和孤零零的标点 */
 export const clip = (text: string, size: number) =>
@@ -136,7 +156,7 @@ export const clip = (text: string, size: number) =>
 /** 正在写的这一条：先占好位置。没在长就是空 */
 export function growingAt(s: Session): Direction | undefined {
   const run = s.run;
-  if (!run || run.kind === 'discuss' || run.kind === 'launch' || run.landed >= run.expected) return undefined;
+  if (!run || run.kind === 'discuss' || run.kind === 'launch' || run.kind === 'probe' || run.landed >= run.expected) return undefined;
   const draft: Direction = {
     id: `ghost-${run.id}-${run.landed}`, parentId: ORIGIN, title: run.draftTitle ?? '', description: run.draftDescription ?? '',
     task: '', audience: '', unknown: '', refs: [], notes: [], inherited: [], value: 0, difficulty: 0, status: 'idea',
@@ -167,5 +187,13 @@ export function treeMarkdown(s: Session) {
     ].join('\n');
   };
   const part = (title: string, list: Direction[]) => list.length ? `\n## ${title}\n\n${list.map((d) => line(d, 0)).join('\n')}\n` : '';
-  return `# ${s.origin?.title ?? s.title}\n${part('方向', rootsOf(s))}${part('组合', s.directions.filter((d) => d.kind === 'combo'))}${part('设想', s.directions.filter((d) => d.kind === 'dream'))}`;
+  const nameOf = (id: string) => s.directions.find((d) => d.id === id)?.title ?? '目标';
+  const SETTLED = { open: '还没处理', firm: '已加固', grown: '单独做了一条', clear: '没问出问题', dropped: '不算问题' } as const;
+  const asked = s.probes.map((p) => `- ${p.lens.deck}「${p.lens.title}」问「${nameOf(p.nodeId)}」：${p.title}。${p.text}${p.fix ? `${/[。！？]$/.test(p.text) ? '' : '。'}怎么加固：${p.fix}` : ''}（${SETTLED[p.state]}）`);
+  /* 加固过的关键假设，写成项目约定 .quality-review.json 要的样子，可以直接抄 */
+  const held = s.probes.filter((p) => isAssumption(p.lens) && p.state === 'firm');
+  const agreed = [...new Set(held.map((p) => p.lens.code!))].sort().map((code) => ({ id: code, if_broken: held.filter((p) => p.lens.code === code).map((p) => p.fix.replace(/[。；]+$/, '')).join('；') }));
+  const goalNotes = s.origin?.notes.length ? `\n整棵树都带着：\n\n${s.origin.notes.map((n) => `- ${NOTE_LABEL[n.kind]}：${n.text}`).join('\n')}\n` : '';
+  const review = `${asked.length ? `\n## 追问\n\n${asked.join('\n')}\n` : ''}${agreed.length ? `\n## 关键假设\n\n\`\`\`json\n"assumptions": ${JSON.stringify(agreed, null, 2)}\n\`\`\`\n` : ''}`;
+  return `# ${s.origin?.title ?? s.title}\n${goalNotes}${part('方向', rootsOf(s))}${part('组合', s.directions.filter((d) => d.kind === 'combo'))}${part('设想', s.directions.filter((d) => d.kind === 'dream'))}${review}`;
 }

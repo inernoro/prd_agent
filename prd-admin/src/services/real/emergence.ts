@@ -5,6 +5,7 @@ import type {
   CreateEmergenceTreeContract,
   EmergenceDetail,
   EmergenceHandoff,
+  EmergenceLens,
   EmergenceMaterialText,
   EmergenceRun,
   EmergenceTreeSummary,
@@ -58,7 +59,7 @@ export const deleteEmergenceNodeReal = (nodeId: string) =>
 
 /** 同一次点击（含断网后的重试）用同一个 clientRequestId，不会跑两次 */
 export const startEmergenceRunReal = (treeId: string, input: StartEmergenceRunInput, clientRequestId: string) =>
-  apiRequest<{ run: EmergenceRun; treeId: string }>(api.emergence.trees.runs(e(treeId)), {
+  apiRequest<{ run: EmergenceRun | null; treeId: string; probeId?: string }>(api.emergence.trees.runs(e(treeId)), {
     method: 'POST', body: { ...input, clientRequestId }, headers: { 'Idempotency-Key': clientRequestId },
   });
 
@@ -88,6 +89,20 @@ export async function watchEmergenceRunReal(runId: string, onSnapshot: (run: Eme
     await new Promise<void>((resolve) => window.setTimeout(resolve, wait));
   }
 }
+
+// ── 论点和追问 ──
+
+export const listEmergenceLensesReal = () => apiRequest<{ items: EmergenceLens[] }>(api.emergence.lenses.list());
+
+export const addEmergenceLensesReal = (items: Omit<EmergenceLens, 'id' | 'own'>[]) =>
+  apiRequest<{ items: EmergenceLens[] }>(api.emergence.lenses.list(), { method: 'POST', body: { items } });
+
+export const removeEmergenceDeckReal = (deck: string) =>
+  apiRequest<{ items: EmergenceLens[] }>(api.emergence.lenses.removeDeck(), { method: 'POST', body: { deck } });
+
+/** firm 加固，grow 单独做一条，drop 不算问题 */
+export const settleEmergenceProbeReal = (probeId: string, how: 'firm' | 'grow' | 'drop') =>
+  apiRequest<{ settled: boolean; nodeId?: string }>(api.emergence.probes.settle(e(probeId)), { method: 'POST', body: { how } });
 
 // ── 作品 ──
 

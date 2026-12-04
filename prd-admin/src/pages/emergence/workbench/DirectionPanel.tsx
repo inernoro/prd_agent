@@ -4,10 +4,11 @@ import { Button } from '@/components/design/Button';
 import { TraceDialog } from '@/components/emergence/Handoff';
 import { MapSpinner } from '@/components/ui/VideoLoader';
 import { useIsMobile } from '@/hooks/useBreakpoint';
-import type { EmergenceNoteKind, EmergenceWork, InheritedNote } from '@/services/contracts/emergence';
-import { kidsOf, NOTE_LABEL, parentsOf, WORK_LABEL, type Direction } from './model';
+import type { EmergenceNote, EmergenceNoteKind, EmergenceWork, InheritedNote } from '@/services/contracts/emergence';
+import { kidsOf, NOTE_LABEL, ORIGIN, parentsOf, WORK_LABEL, type Direction } from './model';
 import { Evidence, Field, Score, StatusChip, useOpenWork, WorkThumb } from './pieces';
 import { Outlets } from './NodeBar';
+import { ProbeList } from './Probes';
 import { DirectionFace } from './Stars';
 import { growingRun, useSession, useWorkbench } from './store';
 
@@ -30,17 +31,17 @@ const NOTE_UI: Record<EmergenceNoteKind, { icon: LucideIcon; hint: string; tips:
 };
 const NOTE_KINDS = Object.keys(NOTE_UI) as EmergenceNoteKind[];
 
-/** 这条方向带着的话：要求和限制会留下来，往下拆和做成作品时都算数 */
-function NoteList({ direction }: { direction: Direction }) {
-  const canEdit = useSession().canEdit;
+/** 带着的话：要求和限制会留下来，往下拆和做成作品时都算数。目标带着的，整棵树都算数 */
+export function NoteList({ title, nodeId, own, inherited = [] }: { title: string; nodeId: string; own: EmergenceNote[]; inherited?: InheritedNote[] }) {
+  const { canEdit, origin } = useSession();
   const keepNote = useWorkbench((s) => s.keepNote), patch = useWorkbench((s) => s.patch);
-  const notes = [...direction.notes, ...direction.inherited];
+  const notes = [...own, ...inherited];
   if (!notes.length) return null;
-  return <section className="emw-notes" data-testid="notes" data-count={notes.length}><h3>一直带着的话</h3>
+  return <section className="emw-notes" data-testid="notes" data-count={notes.length}><h3>{title}</h3>
     <ul>{notes.map((n) => {
       const Icon = NOTE_UI[n.kind].icon, from = 'fromId' in n ? n as InheritedNote : undefined;
-      return <li key={n.id} data-kind={n.kind}><Icon size={14} aria-hidden /><span><b>{NOTE_LABEL[n.kind]}</b>{n.text}{from && <button type="button" onClick={() => patch({ selected: from.fromId })}>来自「{from.fromTitle}」</button>}</span>
-        {!from && canEdit && <button type="button" className="emw-note-x" aria-label={`去掉：${n.text}`} onClick={() => void keepNote(direction.id, { remove: n.id })}><X size={14} /></button>}</li>;
+      return <li key={n.id} data-kind={n.kind}><Icon size={14} aria-hidden /><span><b>{NOTE_LABEL[n.kind]}</b>{n.text}{from && <button type="button" onClick={() => patch({ selected: from.fromId === origin?.id ? ORIGIN : from.fromId })}>{from.fromId === origin?.id ? '来自目标，整棵树都带着' : `来自「${from.fromTitle}」`}</button>}</span>
+        {!from && canEdit && <button type="button" className="emw-note-x" aria-label={`去掉：${n.text}`} onClick={() => void keepNote(nodeId, { remove: n.id })}><X size={14} /></button>}</li>;
     })}</ul></section>;
 }
 
@@ -92,7 +93,8 @@ export function DirectionPanel({ direction, onClose }: { direction: Direction; o
           {from.length > 0 && <div className="emw-from" data-testid="panel-from">{direction.kind === 'combo' ? '接自' : '想自'}{from.map(go)}</div>}
         </section>
         {isMobile && session.canEdit && <Outlets direction={direction} />}
-        <NoteList direction={direction} />
+        <ProbeList target={direction.id} />
+        <NoteList title="一直带着的话" nodeId={direction.id} own={direction.notes} inherited={direction.inherited} />
         {works.length > 0 && <section aria-label="已经做出来的"><h3>已经做出来的</h3><ul className="emw-works">{works.map((w) => <WorkRow key={w.id} work={w} description={direction.description} onTrace={() => setTracing(w)} />)}</ul></section>}
 
         <p className="emw-lead">{direction.description}</p>

@@ -88,6 +88,11 @@ public class EmergenceNode
     /// <summary>逐段依据。编号由服务端核对过，点开就是那一段</summary>
     public List<EmergenceRef> Refs { get; set; } = new();
 
+    /// <summary>
+    /// 原点专用：目标取自哪一段原文。和讨论里攒下的依据分开存，换了目标就跟着换，不会留下一段没人认领的依据
+    /// </summary>
+    public EmergenceRef? GoalRef { get; set; }
+
     /// <summary>做什么：交给下一步的任务，用户可以改</summary>
     public string? Task { get; set; }
 

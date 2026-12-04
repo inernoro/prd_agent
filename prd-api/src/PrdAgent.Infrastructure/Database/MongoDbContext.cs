@@ -484,6 +484,8 @@ public class MongoDbContext
     public IMongoCollection<EmergenceMaterial> EmergenceMaterials => _database.GetCollection<EmergenceMaterial>("emergence_materials");
     public IMongoCollection<EmergenceMessage> EmergenceMessages => _database.GetCollection<EmergenceMessage>("emergence_messages");
     public IMongoCollection<EmergenceRun> EmergenceRuns => _database.GetCollection<EmergenceRun>("emergence_runs");
+    public IMongoCollection<EmergenceLens> EmergenceLenses => _database.GetCollection<EmergenceLens>("emergence_lenses");
+    public IMongoCollection<EmergenceProbe> EmergenceProbes => _database.GetCollection<EmergenceProbe>("emergence_probes");
     public IMongoCollection<EmergenceWork> EmergenceWorks => _database.GetCollection<EmergenceWork>("emergence_works");
 
     // Speech Agent 演讲智能体（首期 mode=mindmap：思维导图演讲）

@@ -1841,7 +1841,7 @@ html[data-perf-mode="performance"] .app-aurora {
 
 :is(.emw, body[data-emw-night] [role='dialog']) {
   color-scheme: dark;
-  --emw-m0: #ff8d9a; --emw-m1: #ffc467; --emw-m2: #5fdcc0; --emw-m3: #c7a4ff; --emw-m4: #ff9d62; --emw-core: #ffc467; --emw-mini-mask: #150d0fa6;
+  --emw-m0: #ff8d9a; --emw-m1: #ffc467; --emw-m2: #5fdcc0; --emw-m3: #c7a4ff; --emw-m4: #ff9d62; --emw-core: #ffc467; --emw-mini-mask: #150d0fa6; --emw-paper: #fff0d8; --emw-ink: #2a1a14;
   --bg-base: #150d0f; --bg-elevated: #23181a; --bg-card: #ffe8cc0d; --bg-secondary: #ffe8cc12; --bg-tertiary: #352629; --bg-input: #ffe8cc0f; --panel-solid: #23181a; --nested-block-bg: #ffe8cc0a;
   --text-primary: #fbf3e8; --text-secondary: #d3c5b4; --text-muted: #a89a8b;
   --border-subtle: #ffe2bb1c; --border-default: #ffe2bb30; --selection-bg: #ffc4671f;

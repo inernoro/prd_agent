@@ -26,16 +26,18 @@ public class EmergenceController : ControllerBase
     private readonly MongoDbContext _db;
     private readonly EmergenceMaterialService _materials;
     private readonly EmergenceWorkService _works;
+    private readonly EmergenceLensService _lenses;
     private readonly EmergenceRunSignal _signal;
     private readonly IKnowledgeEntryReader _knowledge;
     private readonly ILogger<EmergenceController> _logger;
 
     public EmergenceController(MongoDbContext db, EmergenceMaterialService materials, EmergenceWorkService works,
-        EmergenceRunSignal signal, IKnowledgeEntryReader knowledge, ILogger<EmergenceController> logger)
+        EmergenceLensService lenses, EmergenceRunSignal signal, IKnowledgeEntryReader knowledge, ILogger<EmergenceController> logger)
     {
         _db = db;
         _materials = materials;
         _works = works;
+        _lenses = lenses;
         _signal = signal;
         _knowledge = knowledge;
         _logger = logger;
@@ -159,9 +161,13 @@ public class EmergenceController : ControllerBase
         foreach (var node in nodes)
         {
             node.Refs = EmergenceMaterialService.Redact(node.Refs, byId);
+            if (node.GoalRef != null) node.GoalRef = EmergenceMaterialService.Redact(new[] { node.GoalRef }, byId)[0];
             if (node.Refs.Any(x => x.Quote.Length == 0)) { node.GroundingContent = string.Empty; node.GroundingRef = null; }
         }
-        var cited = nodes.SelectMany(x => x.Refs).ToList();
+        var cited = EmergenceTreeRules.Cited(nodes);
+        var probes = own ? await _db.EmergenceProbes.Find(x => x.TreeId == treeId && x.State != EmergenceProbeState.Dropped).SortBy(x => x.CreatedAt).ToListAsync(None) : new List<EmergenceProbe>();
+        // 最近一次追问没问成的，留在面板里说清原因，直到再问一次
+        var lastProbe = own ? await _db.EmergenceRuns.Find(x => x.TreeId == treeId && x.Kind == EmergenceRunKind.Probe).SortByDescending(x => x.CreatedAt).FirstOrDefaultAsync(None) : null;
         var messages = own ? await _db.EmergenceMessages.Find(x => x.TreeId == treeId).SortBy(x => x.CreatedAt).ToListAsync(None) : new List<EmergenceMessage>();
         foreach (var message in messages) message.Refs = EmergenceMaterialService.Redact(message.Refs, byId);
         var works = own ? await _works.ViewAsync(await _db.EmergenceWorks.Find(x => x.TreeId == treeId).ToListAsync(None)) : new List<EmergenceWorkView>();
@@ -181,6 +187,8 @@ public class EmergenceController : ControllerBase
             nodes,
             messages,
             works,
+            probes,
+            probeFailed = lastProbe is { Status: RunStatuses.Error } failed ? new { failed.NodeId, failed.LensId, failed.Deck, failed.Notice } : null,
             run = run != null && EmergenceRunStore.IsActive(run) ? run : null,
         }));
     }
@@ -211,16 +219,17 @@ public class EmergenceController : ControllerBase
             var origin = await _db.EmergenceNodes.Find(x => x.TreeId == treeId && x.NodeType == EmergenceNodeType.Seed).FirstOrDefaultAsync(None);
             if (origin != null)
             {
-                var change = Builders<EmergenceNode>.Update.Set(x => x.Title, goal);
-                // 目标取自某一段原文时，那一段就是目标的依据，不再算没人用
+                // 目标取自某一段原文时，那一段就是目标的依据，不再算没人用；换了目标，上一次那段跟着撤掉
+                EmergenceRef? taken = null;
                 if (request.GoalFrom is { } from)
                 {
                     var source = await _materials.FindAsync(tree, from.MaterialId ?? string.Empty, tree.OwnerId, None);
                     if (source is not { Readable: true } || from.Paragraph < 1 || from.Paragraph > source.Paragraphs.Count) return Bad("这一段原文现在读不到了，换一段再试");
-                    if (!EmergenceSources.UsedParagraphs(source, origin.Refs).Contains(from.Paragraph))
-                        change = change.Push(x => x.Refs, EmergenceSources.ToRef(source, from.Paragraph));
+                    taken = EmergenceSources.ToRef(source, from.Paragraph);
                 }
-                await _db.EmergenceNodes.UpdateOneAsync(x => x.Id == origin.Id, change, cancellationToken: None);
+                EmergenceTreeRules.Retarget(origin, goal, taken);
+                await _db.EmergenceNodes.UpdateOneAsync(x => x.Id == origin.Id,
+                    Builders<EmergenceNode>.Update.Set(x => x.Title, origin.Title).Set(x => x.GoalRef, origin.GoalRef), cancellationToken: None);
             }
         }
         await _db.EmergenceTrees.UpdateOneAsync(x => x.Id == treeId, update, cancellationToken: None);
@@ -241,6 +250,7 @@ public class EmergenceController : ControllerBase
         await _db.EmergenceNodes.DeleteManyAsync(x => x.TreeId == treeId, None);
         await _db.EmergenceMaterials.DeleteManyAsync(x => x.TreeId == treeId, None);
         await _db.EmergenceMessages.DeleteManyAsync(x => x.TreeId == treeId, None);
+        await _db.EmergenceProbes.DeleteManyAsync(x => x.TreeId == treeId, None);
         await _db.EmergenceWorks.DeleteManyAsync(x => x.TreeId == treeId, None);
         _logger.LogInformation("[emergence] tree deleted {TreeId} by {UserId}", treeId, userId);
         return Ok(ApiResponse<object>.Ok(new { deleted = true }));
@@ -443,6 +453,7 @@ public class EmergenceController : ControllerBase
         }
         var result = await _db.EmergenceNodes.DeleteManyAsync(n => doomed.Contains(n.Id), None);
         await _db.EmergenceWorks.DeleteManyAsync(x => doomed.Contains(x.NodeId), None);
+        await _db.EmergenceProbes.DeleteManyAsync(x => doomed.Contains(x.NodeId), None);
         await _db.EmergenceTrees.UpdateOneAsync(t => t.Id == node.TreeId,
             Builders<EmergenceTree>.Update.Inc(t => t.NodeCount, -(int)result.DeletedCount).Set(t => t.UpdatedAt, DateTime.UtcNow), cancellationToken: None);
         return Ok(ApiResponse<object>.Ok(new { deletedCount = result.DeletedCount }));
@@ -485,6 +496,28 @@ public class EmergenceController : ControllerBase
                 if (expected == 0) return Bad("相邻的方向都已经接起来了");
                 break;
             case EmergenceRunKind.Dream: expected = 1; break;
+            case EmergenceRunKind.Probe:
+                if (nodes.All(x => x.Id != request.NodeId)) return Bad("要追问的那一条已经不在了，刷新后再试");
+                if (request.LensId != null)
+                {
+                    // 问过的直接打开上次的结果，说过不算问题的重新摆出来，都不再调用模型
+                    var had = await _db.EmergenceProbes.Find(x => x.Id == EmergenceProbes.IdOf(request.NodeId!, request.LensId)).FirstOrDefaultAsync(None);
+                    if (had != null)
+                    {
+                        if (had.State == EmergenceProbeState.Dropped)
+                            await _db.EmergenceProbes.UpdateOneAsync(x => x.Id == had.Id, Builders<EmergenceProbe>.Update.Set(x => x.State, EmergenceProbeState.Open), cancellationToken: None);
+                        return Ok(ApiResponse<object>.Ok(new { run = (EmergenceRun?)null, treeId, probeId = had.Id }));
+                    }
+                    if ((await _lenses.ListAsync(userId)).All(x => x.Id != request.LensId)) return Bad("这张论点已经不在了，换一张再问");
+                    expected = 1;
+                    break;
+                }
+                var asked = (await _db.EmergenceProbes.Find(x => x.NodeId == request.NodeId).Project(x => x.Lens.Id).ToListAsync(None)).ToHashSet();
+                var deck = (await _lenses.ListAsync(userId)).Where(x => x.Deck == request.Deck).ToList();
+                if (deck.Count == 0) return Bad("这副牌已经不在了，换一副再问");
+                expected = Math.Min(EmergenceProbes.MaxPerDeck, deck.Count(x => !asked.Contains(x.Id)));
+                if (expected == 0) return Bad("这副牌每一张都问过它了，结果在右边");
+                break;
         }
 
         var picked = new List<EmergenceRef>();
@@ -502,7 +535,8 @@ public class EmergenceController : ControllerBase
         {
             TreeId = tree.Id, OwnerId = userId, Kind = kind, Prompt = string.IsNullOrEmpty(prompt) ? null : prompt,
             PromptKind = kind == EmergenceRunKind.Explore && !string.IsNullOrEmpty(prompt) ? request.PromptKind : null,
-            NodeId = kind == EmergenceRunKind.Explore ? request.NodeId : null, Picked = picked, Expected = expected,
+            NodeId = kind is EmergenceRunKind.Explore or EmergenceRunKind.Probe ? request.NodeId : null,
+            LensId = kind == EmergenceRunKind.Probe ? request.LensId : null, Deck = kind == EmergenceRunKind.Probe && request.LensId == null ? request.Deck : null, Picked = picked, Expected = expected,
             EstimateSeconds = await EmergenceRunStore.EstimateSecondsAsync(_db, kind, None),
             TaskPermitId = TaskExecutionContext.Current?.PermitId, DeploymentSlug = DeploymentScope.Current,
         };
@@ -518,6 +552,64 @@ public class EmergenceController : ControllerBase
         if (EmergenceNoteKind.IsKept(run.PromptKind)) await KeepNoteAsync(nodes, nodes.First(x => x.Id == run.NodeId), run.PromptKind!, prompt!);
         _signal.Notify();
         return Ok(ApiResponse<object>.Ok(new { run, treeId = tree.Id }));
+    }
+
+    // ─────────────────────────────────────────────
+    // 论点和追问
+    // ─────────────────────────────────────────────
+
+    /// <summary>自己的论点排在前面，后面是内置的几副</summary>
+    [HttpGet("lenses")]
+    public async Task<IActionResult> ListLenses() => Ok(ApiResponse<object>.Ok(new { items = await _lenses.ListAsync(GetUserId()) }));
+
+    /// <summary>放进自己的论点。文件在浏览器里拆，这里只收用户看过、留下的那些</summary>
+    [HttpPost("lenses")]
+    public async Task<IActionResult> AddLenses([FromBody] AddEmergenceLensesRequest request)
+    {
+        var cards = (request.Items ?? new()).Select(x => new EmergenceLens
+        { Deck = x.Deck ?? string.Empty, Part = x.Part, Code = x.Code, Title = x.Title ?? string.Empty, Ask = x.Ask ?? string.Empty, Breaks = x.Breaks, See = x.See, Fix = x.Fix, Source = x.Source }).ToList();
+        return await _lenses.AddAsync(GetUserId(), cards) is { } problem ? Bad(problem) : await ListLenses();
+    }
+
+    /// <summary>去掉自己放进来的一副。问过的结果留着</summary>
+    [HttpPost("lenses/remove-deck")]
+    public async Task<IActionResult> RemoveLensDeck([FromBody] RemoveEmergenceDeckRequest request)
+    {
+        await _lenses.RemoveDeckAsync(GetUserId(), request.Deck ?? string.Empty);
+        return await ListLenses();
+    }
+
+    /// <summary>问出来的问题怎么处理：firm 加固，grow 单独做一条，drop 不算问题</summary>
+    [HttpPost("probes/{probeId}/settle")]
+    public async Task<IActionResult> SettleProbe(string probeId, [FromBody] SettleEmergenceProbeRequest request)
+    {
+        var userId = GetUserId();
+        var probe = await _db.EmergenceProbes.Find(x => x.Id == probeId && x.OwnerId == userId).FirstOrDefaultAsync(None);
+        var tree = probe == null ? null : await OwnTreeAsync(probe.TreeId);
+        if (probe == null || tree == null) return NotFound(ApiResponse<object>.Fail(ErrorCodes.NOT_FOUND, "这次追问已经不在了，刷新后再看"));
+        var state = request.How switch { "firm" => EmergenceProbeState.Firm, "grow" => EmergenceProbeState.Grown, "drop" => EmergenceProbeState.Dropped, _ => null };
+        if (state == null) return Bad("不认识这种处理方式，刷新页面再试");
+        if (probe.State != EmergenceProbeState.Open) return Ok(ApiResponse<object>.Ok(new { settled = false }));
+        var nodes = await _db.EmergenceNodes.Find(x => x.TreeId == tree.Id).SortBy(x => x.CreatedAt).ToListAsync(None);
+        var target = nodes.FirstOrDefault(x => x.Id == probe.NodeId);
+        if (target == null) return Bad("它问的那一条已经不在了");
+        // 先写要求再标成已加固：写不下时问题还在，不会标了金色却没有要求
+        if (state == EmergenceProbeState.Firm && await KeepNoteAsync(nodes, target, EmergenceNoteKind.Must, probe.Fix) is { } full) return Bad(full);
+        // 连点两次只算一次，不会长出两条
+        var settled = await _db.EmergenceProbes.UpdateOneAsync(x => x.Id == probe.Id && x.State == EmergenceProbeState.Open, Builders<EmergenceProbe>.Update.Set(x => x.State, state), cancellationToken: None);
+        string? nodeId = null;
+        if (state == EmergenceProbeState.Grown && settled.ModifiedCount > 0)
+        {
+            var grown = EmergenceTreeRules.FromProbe(nodes, target, probe);
+            await _db.EmergenceNodes.InsertOneAsync(grown, cancellationToken: None);
+            await _db.EmergenceTrees.UpdateOneAsync(x => x.Id == tree.Id, Builders<EmergenceTree>.Update.Inc(x => x.NodeCount, 1), cancellationToken: None);
+            // 被继续往下想的，就是主方向
+            if (!target.Main && EmergenceTreeRules.CanMove(nodes, target))
+                await _db.EmergenceNodes.UpdateOneAsync(x => x.Id == target.Id, Builders<EmergenceNode>.Update.Set(x => x.Main, true).Set(x => x.Face, target.Face ?? EmergenceTreeRules.NextFace(nodes)), cancellationToken: None);
+            nodeId = grown.Id;
+        }
+        await TouchAsync(tree.Id);
+        return Ok(ApiResponse<object>.Ok(new { settled = settled.ModifiedCount > 0, nodeId }));
     }
 
     /// <summary>带着同样的材料和讨论另开一棵。旧树的种子全文也跟过去，变成一份上传的材料</summary>
@@ -723,6 +815,35 @@ public class AddEmergenceUploadRequest
     public string? Text { get; set; }
 }
 
+public class EmergenceLensRequest
+{
+    public string? Deck { get; set; }
+    public string? Part { get; set; }
+    public string? Code { get; set; }
+    public string? Title { get; set; }
+    public string? Ask { get; set; }
+    public string? Breaks { get; set; }
+    public string? See { get; set; }
+    public string? Fix { get; set; }
+    public string? Source { get; set; }
+}
+
+public class AddEmergenceLensesRequest
+{
+    public List<EmergenceLensRequest>? Items { get; set; }
+}
+
+public class RemoveEmergenceDeckRequest
+{
+    public string? Deck { get; set; }
+}
+
+public class SettleEmergenceProbeRequest
+{
+    /// <summary>firm / grow / drop</summary>
+    public string? How { get; set; }
+}
+
 public class EmergenceParagraphRequest
 {
     public string? MaterialId { get; set; }
@@ -761,6 +882,10 @@ public class CreateEmergenceRunRequest
     /// <summary>往下想时，这句话是 must 要求 / limit 限制 / idea 创意</summary>
     public string? PromptKind { get; set; }
     public string? NodeId { get; set; }
+    /// <summary>追问用的那张论点</summary>
+    public string? LensId { get; set; }
+    /// <summary>追问用的整副，最多挑三张</summary>
+    public string? Deck { get; set; }
     /// <summary>选择台上留下的原文，写成「材料编号:段号」</summary>
     public List<string>? Picked { get; set; }
     /// <summary>我要做什么</summary>

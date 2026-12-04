@@ -10,16 +10,17 @@ import { useIsMobile } from '@/hooks/useBreakpoint';
 import { useHistoryBackedView } from '@/hooks/useHistoryBackedView';
 import { systemDialog } from '@/lib/systemDialog';
 import type { EmergenceTreeSummary } from '@/services/contracts/emergence';
-import { DirectionMap } from './DirectionMap';
+import { DirectionMap, ProbeMark } from './DirectionMap';
 import { DirectionPanel } from './DirectionPanel';
 import { GatherStage, type GatherPhase } from './GatherStage';
+import { LensRail } from './LensRail';
 import { OriginPanel } from './OriginPanel';
 import { ScopePicker } from './ScopePicker';
 import { clip, gathered, halfRead, kidsOf, ORIGIN, paragraphCount, refKey, rootsOf, toneVar, WORK_LABEL, type Direction, type Session } from './model';
 import { CitedText, ExportDialog, QuoteRef, RunClock, SourceReader, tone, toneOf, useOpenWork, WORK_REGISTRY } from './pieces';
 import { Sky } from './FlatArt';
 import { Core, DirectionFace, HistoryCover, Orbits, Planet, planetOf } from './Stars';
-import { growingRun, runningOf, useSession, useWorkbench } from './store';
+import { growingRun, probingRun, runningOf, useSession, useWorkbench } from './store';
 import './workbench.css';
 
 const QUESTIONS = ['几份材料哪里矛盾？', '真正的问题是什么？', '从哪里破局，能产生什么价值？'];
@@ -147,7 +148,7 @@ function DirectionList({ session }: { session: Session }) {
     <li key={d.id} data-planet={planetOf(session, d)} data-depth={depth}>
       <button type="button" data-testid="direction-item" aria-pressed={selected === d.id} onClick={() => patch({ selected: d.id })}>
         <DirectionFace session={session} direction={d} size={depth > 1 ? 30 : 46} />
-        <span><strong>{d.title}</strong><small>{d.description}</small></span><ChevronRight size={16} aria-hidden /></button>
+        <span><strong>{d.title}</strong><small>{d.description}</small><ProbeMark session={session} id={d.id} /></span><ChevronRight size={16} aria-hidden /></button>
       {session.works.filter(w => w.nodeId === d.id).map(w => { const Icon = WORK_REGISTRY[w.kind].icon; return <button type="button" key={w.id} className="emw-list-work" data-testid="list-work" data-kind={w.kind} data-state={w.state} onClick={() => open(w)}><Icon size={15} aria-hidden /><span>{WORK_LABEL[w.kind]}</span><em>{w.stateLabel}</em></button>; })}
     </li>))}</ul>;
   return <div className="emw-list" data-testid="direction-list">
@@ -232,7 +233,7 @@ export function EmergenceWorkbench() {
     const sure = await systemDialog.confirm({ title: `删除「${item.title}」？`, message: '材料清单、讨论和方向都会删掉，不能恢复。已经存进知识库的条目和做好的网页会留着。', confirmText: '删除', cancelText: '留着', tone: 'danger' });
     if (sure) await remove(item.id);
   };
-  const growing = growingRun(session);
+  const growing = growingRun(session), probing = probingRun(session);
 
   return (
     <main className="emw" data-testid="emergence-workbench" data-mode={mode} data-phase={launching ? gatherPhase : undefined} data-setup={setup && mode === 'discussion' ? '' : undefined} data-session-id={session.id}>
@@ -241,8 +242,9 @@ export function EmergenceWorkbench() {
       <header className="emw-top">
         <span className="emw-brand" data-tour-id="emergence-about"><Orbit size={19} strokeWidth={1.5} aria-hidden />涌现探索</span>
         {growing && <span className="emw-top-run" role="status"><MapSpinner size={13} />正在写第 {Math.min(growing.expected, growing.landed + 1)} 条，<RunClock /></span>}
+        {probing && <span className="emw-top-run"><MapSpinner size={13} />{probing.asking ? `正在用「${probing.asking}」追问` : '正在追问'}，<RunClock /></span>}
         <span className="emw-top-actions">
-          {growing && <Button variant="ghost" size="sm" data-testid="stop-growing" onClick={() => void stop()}><Square size={13} fill="currentColor" />停下</Button>}
+          {(growing ?? probing) && <Button variant="ghost" size="sm" data-testid="stop-growing" onClick={() => void stop()}><Square size={13} fill="currentColor" />停下</Button>}
           {inMap && session.canEdit && <Button variant="ghost" size="sm" data-testid="back-to-talk" onClick={() => patch({ view: 'discussion', selected: undefined })}><ArrowLeft size={15} />讨论</Button>}
           {inMap && !isMobile && <Button variant="ghost" size="sm" data-testid="export" onClick={() => setExporting(true)}><Download size={15} />导出</Button>}
           {studio && <Button variant="ghost" size="sm" data-testid="new-session" data-tour-id="emergence-create-tree" onClick={() => { startNew(); void loadHistory(); }}><Plus size={15} />新的涌现</Button>}
@@ -278,6 +280,7 @@ export function EmergenceWorkbench() {
       {mode === 'gather' && <GatherStage key={session.id} session={session} onPhase={onPhase} />}
 
       {mode === 'map' && <div className="emw-canvas">
+        {!isMobile && session.canEdit && <LensRail />}
         {isMobile ? (!picked && !rooted && <DirectionList session={session} />) : <DirectionMap session={session} narrow={Boolean(picked || rooted || reading)} />}
         {reading ? <SourceReader /> : null}
         {/* 手机上方向占一整屏，能做成什么排在最上面一行 */}

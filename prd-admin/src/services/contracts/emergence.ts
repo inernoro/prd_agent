@@ -17,6 +17,19 @@ export type EmergenceNote = { id: string; kind: EmergenceNoteKind; text: string 
 /** 从上面哪一条继承来的 */
 export type InheritedNote = EmergenceNote & { fromId: string; fromTitle: string };
 
+/** 论点：一张牌问一件事。own 是自己放进来的 */
+export type EmergenceLens = {
+  id: string; deck: string; part?: string; code?: string; title: string; ask: string;
+  breaks?: string; see?: string; fix?: string; severe?: boolean; source?: string; own?: boolean;
+};
+/** 没处理、加固过、长成了方向、不算问题、没问出问题 */
+export type EmergenceProbeState = 'open' | 'firm' | 'grown' | 'dropped' | 'clear';
+/** 一次追问的结果。同一张论点对同一条方向只有一份 */
+export type EmergenceProbe = {
+  id: string; treeId: string; nodeId: string; lens: EmergenceLens;
+  title: string; text: string; see: string; fix: string; state: EmergenceProbeState; createdAt: string;
+};
+
 export type EmergenceMaterialKind = 'document' | 'upload' | 'system' | 'seed';
 
 export type EmergenceMaterial = {
@@ -75,6 +88,8 @@ export type EmergenceNode = {
   task?: string;
   audience?: string;
   unknown?: string;
+  /** 原点专用：目标取自哪一段原文 */
+  goalRef?: EmergenceRef | null;
   main?: boolean;
   face?: number;
   wish?: string;
@@ -92,7 +107,7 @@ export type EmergenceMessage = {
   createdAt: string;
 };
 
-export type EmergenceRunKind = 'discuss' | 'launch' | 'explore' | 'root' | 'combine' | 'dream';
+export type EmergenceRunKind = 'discuss' | 'launch' | 'explore' | 'root' | 'combine' | 'dream' | 'probe';
 
 /** 一次生成现在的样子。每次推来的都是完整的，接上就是最新 */
 export type EmergenceRun = {
@@ -105,6 +120,10 @@ export type EmergenceRun = {
   nodeId?: string;
   picked: EmergenceRef[];
   liveText: string;
+  /** 追问时，正在用的那张论点。还在挑的时候是空 */
+  asking?: string;
+  lensId?: string;
+  deck?: string;
   draftTitle?: string;
   draftDescription?: string;
   thinkingTail?: string;
@@ -180,6 +199,9 @@ export type EmergenceDetail = {
   works: EmergenceWork[];
   /** 每条方向从上面继承来的要求和限制 */
   inherited?: Record<string, InheritedNote[]>;
+  probes?: EmergenceProbe[];
+  /** 最近一次追问没问成：原因，和再问一次要用的 */
+  probeFailed?: { nodeId: string; lensId?: string; deck?: string; notice?: string } | null;
   /** 还在跑的那一次 */
   run?: EmergenceRun | null;
 };
@@ -233,6 +255,8 @@ export type StartEmergenceRunInput = {
   prompt?: string;
   promptKind?: EmergenceNoteKind;
   nodeId?: string;
+  lensId?: string;
+  deck?: string;
   /** 选择台上留下的原文，「材料编号:段号」 */
   picked?: string[];
   focus?: string;

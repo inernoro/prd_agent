@@ -53,6 +53,14 @@ public sealed partial class EmergenceObjectStream
         return (Field(tail, "title"), Field(tail, "description"));
     }
 
+    /// <summary>正在写的那一条里，某一栏已经写完的值</summary>
+    public string? Written(string name)
+    {
+        if (_opens.Count == 0) return null;
+        var match = Regex.Match(_text.ToString(_opens.Peek(), _text.Length - _opens.Peek()), "\"" + name + "\"\\s*:\\s*\"([^\"]*)\"");
+        return match.Success ? match.Groups[1].Value : null;
+    }
+
     private static string? Field(string json, string name)
     {
         var match = Regex.Match(json, $"\"{name}\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)", RegexOptions.Singleline);

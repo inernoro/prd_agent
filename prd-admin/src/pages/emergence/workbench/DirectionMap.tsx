@@ -4,11 +4,12 @@ import '@xyflow/react/dist/style.css';
 import { ArrowUpRight, Compass, Maximize, MessagesSquare, Minus, PencilLine, Plus, TriangleAlert } from 'lucide-react';
 import { MapSpinner } from '@/components/ui/VideoLoader';
 import type { EmergenceRef, EmergenceRun, EmergenceWork } from '@/services/contracts/emergence';
-import { growingAt, isMain, kidsOf, openPairs, parentsOf, toneVar, WORK_LABEL, type Direction, type Session } from './model';
-import { growingRun, useSession, useWorkbench } from './store';
+import { cracksOf, goalRefs, growingAt, isMain, kidsOf, openPairs, ORIGIN, parentsOf, toneVar, WORK_LABEL, type Direction, type Session } from './model';
+import { ArmedHint } from './LensRail';
+import { growingRun, probingRun, useSession, useWorkbench } from './store';
 import { Score, StatusChip, useOpenWork, WorkThumb } from './pieces';
 import { NodeBar } from './NodeBar';
-import { Bloom, DreamFace, SplitFace } from './FlatArt';
+import { Bloom, Cracks, DreamFace, SplitFace } from './FlatArt';
 import { DirectionFace, Planet, planetOf } from './Stars';
 import { DREAM_PORT, LANE, layoutTree, shelfOf, type Box } from './treeLayout';
 
@@ -30,6 +31,17 @@ const ShelfNode = memo(function ShelfNode({ data }: NodeProps & { data: { works:
   </div>;
 });
 
+/** 正在问它：哪一张，第几张 */
+function Asking({ id }: { id?: string }) {
+  const run = probingRun(useSession());
+  if (!run || run.nodeId !== id) return null;
+  return <span className="emw-asking" role="status">{run.asking ? `正在用「${run.asking}」追问` : run.lensId ? '正在追问' : '正在挑要紧的问'}{run.expected > 1 && `，第 ${Math.min(run.expected, run.landed + 1)} 张`}</span>;
+}
+/** 没处理的和处理过的，用字说清。缝在小行星上看不出来 */
+export function ProbeMark({ session, id }: { session: Session; id: string }) {
+  const states = cracksOf(session, id);
+  return states.length ? <small className="emw-kid-probe">{states.includes('open') ? '有问题没处理' : '已加固'}</small> : null;
+}
 const toComposer = (id: string) => window.setTimeout(() => document.querySelector<HTMLInputElement>(`[data-testid="${id}"]`)?.focus(), 80);
 /** 最右边：随时再长一个主方向 */
 const SlotNode = memo(function SlotNode() {
@@ -39,9 +51,10 @@ const SlotNode = memo(function SlotNode() {
 
 /** 原点：一直陪着用户的那颗核，停在这里。点花盘看参考的原文，点下面那行回到讨论 */
 const OriginNode = memo(function OriginNode({ data, selected }: NodeProps & { data: { title: string; turns: number; count: number; articles: number; own: boolean } }) {
-  const patch = useWorkbench(state => state.patch);
-  return <div className="emw-origin">
-    <button type="button" className="emw-sun nodrag" data-testid="sun" aria-pressed={Boolean(selected)} aria-label={`目标和参考的 ${data.articles} 份材料`} onClick={event => { event.stopPropagation(); patch({ selected: selected ? undefined : 'origin' }); }}><Bloom /><span><b>{data.articles}</b>份材料</span></button>
+  const patch = useWorkbench(state => state.patch), armed = useWorkbench(state => state.armed);
+  const session = useSession(), states = cracksOf(session, session.origin?.id);
+  return <div className="emw-origin"><Asking id={session.origin?.id} />
+    <button type="button" className="emw-sun nodrag" data-testid="sun" aria-pressed={Boolean(selected)} aria-label={`目标和参考的 ${data.articles} 份材料`} onClick={event => { if (armed) return; event.stopPropagation(); patch({ selected: selected ? undefined : 'origin' }); }}><Bloom />{states.length > 0 && <i className="emw-tree-crack" data-left={states.includes('open') || undefined} aria-hidden="true" />}<span><b>{data.articles}</b>份材料</span></button>
     <h2>{data.title}</h2>
     {data.own && <button type="button" className="emw-origin-back nodrag" onClick={event => { event.stopPropagation(); patch({ view: 'discussion', selected: undefined }); }}><MessagesSquare size={14} aria-hidden />{data.turns ? `来自 ${data.turns} 轮讨论，${data.count} 段原文` : data.count ? `来自 ${data.count} 段原文` : '回到讨论'}</button>}
     <Dock type="source" side={Position.Bottom} />
@@ -58,15 +71,15 @@ const DirectionNode = memo(function DirectionNode({ data, selected }: NodeProps 
   const kids = kidsOf(session, d.id).length;
   const explore = !kids && session.canEdit && <button type="button" className="nodrag" data-tour-id="emergence-explore-btn" disabled={busy || Boolean(run)} onClick={event => { event.stopPropagation(); void grow({ kind: 'explore', nodeId: d.id }); }} aria-label={`继续探索：${d.title}`}>{mine ? <MapSpinner size={13} /> : <Compass size={14} aria-hidden />}{depth === 0 && (mine ? '探索中' : '继续探索')}</button>;
   if (depth > 0) return <article className="emw-kid" data-planet={planetOf(session, d)} data-selected={selected || undefined}>
-    <Dock type="target" side={Position.Left} />
-    <h3>{d.title}</h3><p>{d.description}</p>
+    <Dock type="target" side={Position.Left} /><Asking id={d.id} />
+    <h3>{d.title}</h3><p>{d.description}</p><ProbeMark session={session} id={d.id} />
     <span className="emw-kid-acts">{session.canEdit && <button type="button" className="nodrag" data-testid="kid-promote" aria-label={`升为主方向：${d.title}`} title="升为主方向" onClick={event => { event.stopPropagation(); void move(d.id, true); }}><ArrowUpRight size={15} aria-hidden /></button>}{explore}</span>
     <Dock type="source" side={Position.Bottom} style={spine} />
   </article>;
   return <article className="emw-dir" data-planet={planetOf(session, d)} data-kind={d.kind} data-selected={selected || undefined}>
     <Dock type="target" side={Position.Top} style={d.kind ? { top: -34 } : { left: 50, top: -34 }} />
     {d.kind === 'dream' && <><Dock id="tl" type="target" side={Position.Left} style={{ top: DREAM_PORT }} /><Dock id="tr" type="target" side={Position.Right} style={{ top: DREAM_PORT }} /></>}
-    <DirectionFace session={session} direction={d} />
+    <DirectionFace session={session} direction={d} /><Cracks states={cracksOf(session, d.id)} /><Asking id={d.id} />
     {d.kind ? <small className="emw-kind">{d.kind === 'combo' ? '组合' : '设想'}</small> : <StatusChip direction={d} />}
     <h3>{d.title}</h3><p>{d.description}</p>
     {d.unknown && <p className="emw-need"><TriangleAlert size={13} aria-hidden /><span><b>{d.kind ? '要先成立' : '要先弄清'}</b>{d.unknown}</span></p>}
@@ -125,12 +138,14 @@ function TreeCard() {
   const combos = session.directions.filter(d => d.kind === 'combo').length, dreams = session.directions.filter(d => d.kind === 'dream').length;
   const mains = session.directions.filter(d => isMain(d) && !d.kind).length, pairs = openPairs(session).length;
   const below = session.directions.length - mains - combos - dreams, run = growingRun(session), busy = waiting || Boolean(run), fixed = !session.canEdit;
+  const asked = session.probes.length, left = session.probes.filter(p => p.state === 'open').length;
   return <aside className="emw-tree" aria-label="这棵树" data-testid="tree-card">
     <p><Planet index={0} size={20} /><span><b>主方向</b>{mains} 个{below > 0 && `，往下还有 ${below} 条`}</span></p>
     {run?.kind === 'combine' || fixed || !pairs ? <p data-testid="combo-count"><SplitFace left={0} right={1} size={20} /><span><b>组合</b>{combos || run?.kind !== 'combine' ? `${combos} 个` : '正在想'}</span></p>
       : <button type="button" data-testid="mix-combo" disabled={busy} onClick={() => void grow({ kind: 'combine' })}><SplitFace left={0} right={1} size={20} /><span><b>{combos ? '把新方向也接起来' : '把方向接起来'}</b>{combos ? `已有 ${combos} 个组合` : '两两组合成一件新的事'}</span></button>}
     {dreams || fixed || run?.kind === 'dream' ? <p><DreamFace size={20} /><span><b>设想</b>{dreams || run?.kind !== 'dream' ? `${dreams} 个` : '正在想'}</span></p>
       : <button type="button" data-testid="mix-dream" disabled={busy} onClick={() => void grow({ kind: 'dream' })}><DreamFace size={20} /><span><b>放开了想</b>先不管现在能不能做到</span></button>}
+    {asked > 0 && <p data-testid="asked"><span className="emw-tree-crack" data-left={left || undefined} aria-hidden="true" /><span><b>追问</b>{asked} 次{left ? `，${left} 处没处理` : '，都处理了'}</span></p>}
   </aside>;
 }
 
@@ -160,6 +175,7 @@ function useGlide(target: Map<string, Box>) {
 
 function MapInner({ session, narrow }: { session: Session; narrow: boolean }) {
   const lit = useWorkbench(s => s.lit), selected = useWorkbench(s => s.selected), patch = useWorkbench(s => s.patch);
+  const armed = useWorkbench(s => s.armed), probe = useWorkbench(s => s.probe);
   const flow = useReactFlow();
   /* 画布放不下完整的五列时换成字更大的矮卡，整棵树仍然看得全；细节点开在右侧 */
   const compact = useStore(state => state.width) < 1040 && session.directions.some(d => d.kind === 'combo');
@@ -186,7 +202,7 @@ function MapInner({ session, narrow }: { session: Session; narrow: boolean }) {
       const box = boxes.get(id) ?? { x: 0, y: 0, w: LANE };
       return { id, position: moved.get(id) ?? { x: box.x, y: box.y }, measured: sizes.get(id), className: dark.has(id) ? 'emw-enter emw-dim' : 'emw-enter', style: { width: box.w } };
     };
-    const nodes: Node[] = [{ ...base('origin'), type: 'origin', data: { title: session.origin!.title, turns: session.messages.filter(m => m.role === 'user').length, count: session.fed || session.origin!.refs.length, articles: session.materials.length, own: session.canEdit }, selected: selected === 'origin' }];
+    const nodes: Node[] = [{ ...base('origin'), type: 'origin', ariaLabel: `目标：${session.origin!.title}`, data: { title: session.origin!.title, turns: session.messages.filter(m => m.role === 'user').length, count: session.fed || goalRefs(session).length, articles: session.materials.length, own: session.canEdit }, selected: selected === 'origin' }];
     const edges: Edge[] = [];
     const side = (from: string, to: string) => { const gap = boxes.get(from)!.x - boxes.get(to)!.x; return Math.abs(gap) < LANE / 2 ? {} : { targetHandle: gap < 0 ? 'tl' : 'tr' }; };
     const link = (d: Direction) => {
@@ -198,7 +214,7 @@ function MapInner({ session, narrow }: { session: Session; narrow: boolean }) {
       return edges.push({ id: `${parent.id}>${d.id}`, source: parent.id, ...(depthOf(session, parent) ? {} : { sourceHandle: 'b' }), target: d.id, type: 'twig', data: { color: planetVar(session, parent) } });
     };
     for (const d of session.directions) {
-      nodes.push({ ...base(d.id), type: 'emergence', selected: selected === d.id, data: { direction: d, depth: depthOf(session, d), tones: tonesOf(session, d.refs) } satisfies DirectionData });
+      nodes.push({ ...base(d.id), type: 'emergence', ariaLabel: d.title, selected: selected === d.id, data: { direction: d, depth: depthOf(session, d), tones: tonesOf(session, d.refs) } satisfies DirectionData });
       link(d);
     }
     for (const d of session.directions) {
@@ -248,12 +264,18 @@ function MapInner({ session, narrow }: { session: Session; narrow: boolean }) {
     const timer = window.setTimeout(frame, 120);
     return () => window.clearTimeout(timer);
   }, [scene, frame]);
+  /* 手上拿着论点就追问它，没拿就打开它。点和键盘一样 */
+  const take = (id: string, type?: string) => {
+    if (type !== 'emergence' && type !== 'origin') return;
+    if (armed) void probe(id, armed); else if (type === 'emergence') patch({ selected: id });
+  };
   const tidy = () => { setMoved(new Map()); frame(); };
 
   return (
     <>
-      <ReactFlow data-compact={compact || undefined} nodes={nodes} edges={edges} nodeTypes={nodeTypes} edgeTypes={edgeTypes} onNodesChange={onNodesChange} nodeDragThreshold={5}
-        onNodeClick={(_, node) => { if (node.type === 'emergence') patch({ selected: node.id }); }}
+      <ReactFlow data-armed={armed ? '' : undefined} data-compact={compact || undefined} nodes={nodes} edges={edges} nodeTypes={nodeTypes} edgeTypes={edgeTypes} onNodesChange={onNodesChange} nodeDragThreshold={5}
+        onNodeClick={(_, node) => take(node.id, node.type)}
+        onKeyDown={event => { const el = event.target as HTMLElement; if (event.key !== 'Enter' || !el.classList.contains('react-flow__node') || !el.dataset.id) return; const node = nodes.find(n => n.id === el.dataset.id); if (node?.type === 'origin' && !armed) patch({ selected: ORIGIN }); else take(el.dataset.id, node?.type); }}
         onPaneClick={() => patch({ selected: undefined })}
         minZoom={0.15} maxZoom={2} proOptions={{ hideAttribution: true }} nodesConnectable={false}
         panOnScroll panOnScrollSpeed={0.8} panOnDrag zoomOnScroll={false} zoomOnPinch zoomOnDoubleClick={false}
@@ -262,7 +284,8 @@ function MapInner({ session, narrow }: { session: Session; narrow: boolean }) {
           nodeColor={n => n.type === 'emergence' ? planetVar(session, (n.data as DirectionData).direction) : n.type === 'origin' ? 'var(--emw-core)' : 'var(--text-muted)'} />
       </ReactFlow>
       <TreeCard />
-      {picked && session.canEdit && <NodeBar direction={picked} narrow={compact} />}
+      {picked && session.canEdit && !armed && !probingRun(session) && <NodeBar direction={picked} narrow={compact} />}
+      <ArmedHint />
       <div className="emw-zoom" role="group" aria-label="画布">
         <button type="button" aria-label="缩小" onClick={() => void flow.zoomOut({ duration: 200 })}><Minus size={15} /></button>
         <button type="button" aria-label="放大" onClick={() => void flow.zoomIn({ duration: 200 })}><Plus size={15} /></button>

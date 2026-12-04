@@ -1663,6 +1663,13 @@ export const api = {
       bySite: (siteId: string) => `/api/emergence/works/by-site/${siteId}`,
       store: (workId: string) => `/api/emergence/works/${workId}/store`,
     },
+    lenses: {
+      list: () => '/api/emergence/lenses',
+      removeDeck: () => '/api/emergence/lenses/remove-deck',
+    },
+    probes: {
+      settle: (probeId: string) => `/api/emergence/probes/${probeId}/settle`,
+    },
   },
 
   // ============ 个人任务树 ============

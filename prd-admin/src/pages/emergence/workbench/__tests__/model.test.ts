@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import type { EmergenceDetail, EmergenceMaterial, EmergenceNode, EmergenceRef, EmergenceRun } from '@/services/contracts/emergence';
+import type { EmergenceDetail, EmergenceMaterial, EmergenceNode, EmergenceProbe, EmergenceRef, EmergenceRun } from '@/services/contracts/emergence';
 import { locateParagraph } from '@/components/emergence/paragraph';
-import { gathered, growingAt, moveOf, openPairs, ORIGIN, toSession, treeMarkdown, unusedCount, usesAt } from '../model';
+import { cracksOf, gathered, goalRefs, growingAt, moveOf, openPairs, ORIGIN, toSession, treeMarkdown, unusedCount, usageLine, usesAt } from '../model';
 import { layoutTree, type Box } from '../treeLayout';
 
 const ref = (materialId: string, paragraph: number, quote = `${materialId} 的第 ${paragraph} 段`): EmergenceRef => ({ materialId, paragraph, materialTitle: `材料${materialId}`, quote, hash: `${materialId}${paragraph}` });
@@ -93,6 +93,51 @@ describe('一直带着的话、升降、原文用量', () => {
     const s = toSession(detail([seed, node('1', { refs: [ref('a', 2)] })]));
     expect(usesAt(s, 'a', 3, ['x', 'y', 'a2']).map((d) => d.id)).toEqual(['1']);
     expect(usesAt(s, 'a', 2, ['x', 'y', 'a2'])).toEqual([]);
+  });
+});
+
+describe('论点问出来的', () => {
+  const probe = (id: string, nodeId: string, state: EmergenceProbe['state'], over: Partial<EmergenceProbe['lens']> = {}): EmergenceProbe => ({
+    id, treeId: 't', nodeId, lens: { id, deck: '关键假设', code: 'A-08', title: '值守', ask: '我们默认有人在', ...over }, title: `问题${id}`, text: '周末来问的人没人接', see: '翻上个月周末的咨询', fix: '没人在时页面先给答案。', state, createdAt: '',
+  });
+  it('没处理的是黑缝，处理过的是金缝，没问出问题的没有缝', () => {
+    const s = toSession(detail([seed, node('1')], { probes: [probe('a', '1', 'open'), probe('b', '1', 'firm'), probe('c', '1', 'clear'), probe('d', 'seed', 'grown')] }));
+    expect(cracksOf(s, '1')).toEqual(['open', 'firm']);
+    expect(cracksOf(s, s.origin!.id)).toEqual(['grown']);
+  });
+  it('去掉加固留下的要求，缝和当时的办法都还在', () => {
+    const s = toSession(detail([seed, node('1', { notes: [] })], { probes: [probe('a', '1', 'firm')] }));
+    expect(cracksOf(s, '1')).toEqual(['firm']);
+    expect(s.probes[0].fix).toBe('没人在时页面先给答案。');
+  });
+  it('正在追问不算在长方向', () => {
+    expect(growingAt(toSession(detail([seed, node('1')], { run: run({ kind: 'probe', nodeId: '1' }) })))).toBeUndefined();
+  });
+  it('导出带上问过的和加固过的关键假设，没加固的、别的牌不算', () => {
+    const s = toSession(detail([{ ...seed, notes: [{ id: 'n', kind: 'must', text: '先问人数' }] }, node('1'), node('2')], {
+      probes: [probe('a', '1', 'firm'), probe('b', '2', 'firm'), probe('c', 'seed', 'open', { code: 'A-01' }), probe('d', '1', 'firm', { deck: '加固六问', code: undefined })],
+    }));
+    const text = treeMarkdown(s), json = text.match(/```json\n"assumptions": ([\s\S]+?)\n```/)![1];
+    expect(JSON.parse(json)).toEqual([{ id: 'A-08', if_broken: '没人在时页面先给答案；没人在时页面先给答案' }]);
+    expect(text).toContain('整棵树都带着：\n\n- 要求：先问人数');
+    expect(text).toContain('问「目标」：问题c。周末来问的人没人接。怎么加固：没人在时页面先给答案。（还没处理）');
+  });
+  it('没问过就不多写两节', () => {
+    expect(treeMarkdown(toSession(detail([seed, node('1')])))).not.toMatch(/追问|关键假设/);
+  });
+});
+
+describe('原文用量说成一句话', () => {
+  const m = (paragraphs: number, readTo: number, used: number[]) => ({ materials: [{ ...material('a'), paragraphs, readTo, used }] });
+  it.each([
+    [m(3, 3, [1, 2, 3]), '3 段都用上了。'],
+    [m(3, 3, [1]), '3 段。用上了 1 段，2 段还没人用。'],
+    [m(9, 5, [1, 2, 3, 4, 5]), '9 段。读到的 5 段都用上了，还有 4 段太长这次没读到。'],
+    [m(9, 5, [1]), '9 段。用上了 1 段，4 段还没人用，还有 4 段太长这次没读到。'],
+  ])('%#', (s, line) => { expect(usageLine(s)).toBe(line); });
+  it('目标用到的，是攒下的加上定目标的那一段，不重复算', () => {
+    expect(goalRefs(toSession(detail([{ ...seed, refs: [ref('a', 1)], goalRef: ref('a', 2) }, node('1')]))).map((r) => r.paragraph)).toEqual([1, 2]);
+    expect(goalRefs(toSession(detail([{ ...seed, refs: [ref('a', 1)], goalRef: ref('a', 1) }, node('1')])))).toHaveLength(1);
   });
 });
 

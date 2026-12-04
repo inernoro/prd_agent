@@ -116,6 +116,12 @@ public class EmergenceRun : ITaskAuthorizedRun
     public string? PromptKind { get; set; }
     /// <summary>往下想的那个节点</summary>
     public string? NodeId { get; set; }
+    /// <summary>追问时用的是哪一张论点</summary>
+    public string? LensId { get; set; }
+
+    /// <summary>追问时用的是哪一整副</summary>
+    public string? Deck { get; set; }
+
     /// <summary>用户在选择台上留下的原文</summary>
     public List<EmergenceRef> Picked { get; set; } = new();
 
@@ -125,6 +131,9 @@ public class EmergenceRun : ITaskAuthorizedRun
     /// <summary>正在写的这一条的标题和说明，还没写完</summary>
     public string? DraftTitle { get; set; }
     public string? DraftDescription { get; set; }
+    /// <summary>追问时，正在用的那张论点叫什么。还在挑的时候是空</summary>
+    public string? Asking { get; set; }
+
     /// <summary>模型思考的最后一小段</summary>
     public string? ThinkingTail { get; set; }
     /// <summary>这次打算长几条，已经落了几条</summary>
@@ -169,8 +178,10 @@ public static class EmergenceRunKind
     public const string Combine = "combine";
     /// <summary>放开了想</summary>
     public const string Dream = "dream";
+    /// <summary>用论点追问一条方向或目标</summary>
+    public const string Probe = "probe";
 
-    public static readonly string[] All = { Discuss, Launch, Explore, Root, Combine, Dream };
+    public static readonly string[] All = { Discuss, Launch, Explore, Root, Combine, Dream, Probe };
 }
 
 public static class EmergenceRunPhase
@@ -179,6 +190,91 @@ public static class EmergenceRunPhase
     public const string Think = "think";
     public const string Origin = "origin";
     public const string Spread = "spread";
+}
+
+/// <summary>
+/// 论点：一张牌问一件事。内置的来自公开的标准，不落库；用户自己放进来的跟着人走，换一棵树还在。
+/// </summary>
+public class EmergenceLens
+{
+    public string Id { get; set; } = string.Empty;
+
+    [JsonIgnore]
+    public string OwnerId { get; set; } = string.Empty;
+
+    /// <summary>哪一副牌</summary>
+    public string Deck { get; set; } = string.Empty;
+
+    /// <summary>牌里的小组</summary>
+    public string? Part { get; set; }
+
+    public string? Code { get; set; }
+    public string Title { get; set; } = string.Empty;
+    public string Ask { get; set; } = string.Empty;
+
+    /// <summary>标准或表格里写明的：什么时候不成立、怎么验、靠什么兜住</summary>
+    public string? Breaks { get; set; }
+    public string? See { get; set; }
+    public string? Fix { get; set; }
+
+    public bool Severe { get; set; }
+    public string? Source { get; set; }
+
+    /// <summary>自己放进来的，可以去掉</summary>
+    public bool Own => OwnerId.Length > 0;
+
+    [JsonIgnore]
+    public int Order { get; set; }
+
+    [JsonIgnore]
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+}
+
+/// <summary>
+/// 一次追问的结果。同一张论点对同一条方向只有一份：Id 由两者算出来，再问一次就是打开它，不重复调用模型。
+/// </summary>
+public class EmergenceProbe
+{
+    public string Id { get; set; } = string.Empty;
+    public string TreeId { get; set; } = string.Empty;
+
+    /// <summary>问的是哪一条。问目标时是原点</summary>
+    public string NodeId { get; set; } = string.Empty;
+
+    [JsonIgnore]
+    public string OwnerId { get; set; } = string.Empty;
+
+    /// <summary>问的时候那张牌的样子</summary>
+    public EmergenceLens Lens { get; set; } = new();
+
+    /// <summary>会出什么问题</summary>
+    public string Title { get; set; } = string.Empty;
+    public string Text { get; set; } = string.Empty;
+
+    /// <summary>怎么看出来</summary>
+    public string See { get; set; } = string.Empty;
+
+    /// <summary>怎么加固。点了加固就成为一条要求；之后去掉那条要求，这里仍看得到当时的办法</summary>
+    public string Fix { get; set; } = string.Empty;
+
+    [JsonIgnore]
+    public List<EmergenceRef> Refs { get; set; } = new();
+
+    public string State { get; set; } = EmergenceProbeState.Open;
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+}
+
+public static class EmergenceProbeState
+{
+    public const string Open = "open";
+    /// <summary>加固过，办法成了要求</summary>
+    public const string Firm = "firm";
+    /// <summary>单独长成了一条方向</summary>
+    public const string Grown = "grown";
+    /// <summary>用户说不算问题。再问一次时重新打开</summary>
+    public const string Dropped = "dropped";
+    /// <summary>问过，没有问出问题</summary>
+    public const string Clear = "clear";
 }
 
 /// <summary>

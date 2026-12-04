@@ -13,6 +13,17 @@ public static class EmergenceTreeRules
     public static EmergenceNode? Origin(IEnumerable<EmergenceNode> nodes) =>
         nodes.FirstOrDefault(x => x.NodeType == EmergenceNodeType.Seed);
 
+    /// <summary>方向和目标一共用到了哪些原文</summary>
+    public static List<EmergenceRef> Cited(IEnumerable<EmergenceNode> nodes) =>
+        nodes.SelectMany(x => x.GoalRef == null ? x.Refs : x.Refs.Append(x.GoalRef)).ToList();
+
+    /// <summary>换目标。上一次带进来的那一段跟着撤掉，讨论里攒下的依据不动</summary>
+    public static void Retarget(EmergenceNode origin, string goal, EmergenceRef? from)
+    {
+        origin.Title = goal;
+        origin.GoalRef = from;
+    }
+
     public static bool HasDirections(IEnumerable<EmergenceNode> nodes) => nodes.Any(x => x.NodeType != EmergenceNodeType.Seed);
 
     /// <summary>原点下面的第一排。旧数据里没有种子的，没有父节点的就是第一排</summary>
@@ -60,11 +71,29 @@ public static class EmergenceTreeRules
                 result.AddRange(at.Notes.Where(x => said.Add(x.Text)).Select(x => new CarriedNote(x, at.Id == node.Id ? null : at)));
             level = level.SelectMany(ParentIdsOf).Distinct().Where(seen.Add).Select(x => byId.GetValueOrDefault(x)).OfType<EmergenceNode>().ToList();
         }
+        // 加固过目标的，整棵树都带着。旧数据里有的方向没有指回原点，也要带上
+        if (Origin(nodes) is { } origin && origin.Id != node.Id)
+            result.AddRange(origin.Notes.Where(x => said.Add(x.Text)).Select(x => new CarriedNote(x, origin)));
         return result;
     }
 
     private static IEnumerable<string> ParentIdsOf(EmergenceNode node) =>
         node.ParentId == null ? node.ParentIds : node.ParentIds.Append(node.ParentId);
+
+    /// <summary>追问出来的问题单独做一条。内容就是问出来的那些，不再问一次模型</summary>
+    public static EmergenceNode FromProbe(IReadOnlyCollection<EmergenceNode> nodes, EmergenceNode target, EmergenceProbe probe)
+    {
+        var refs = probe.Refs.Count > 0 ? probe.Refs : target.Refs.Take(2).ToList();
+        var goal = target.NodeType == EmergenceNodeType.Seed;
+        return new EmergenceNode
+        {
+            TreeId = target.TreeId, ParentId = target.Id, ParentIds = new List<string> { target.Id },
+            Title = EmergencePrompts.Clip(probe.Title, 40), Description = probe.Text, Task = probe.Fix, Audience = target.Audience, Refs = refs,
+            GroundingType = EmergenceGroundingType.Document, GroundingContent = refs.Count > 0 ? string.Join("\n", refs.Select(x => x.Quote)) : target.GroundingContent,
+            ValueScore = goal ? 4 : target.ValueScore, DifficultyScore = goal ? 2 : target.DifficultyScore, Tags = new List<string> { probe.Lens.Title },
+            Face = goal ? NextFace(nodes) : null,
+        };
+    }
 
     /// <summary>可以手动升降的：往下拆出来的。原点下面那一排本来就是主方向，组合和设想有自己的位置</summary>
     public static bool CanMove(IReadOnlyCollection<EmergenceNode> nodes, EmergenceNode node) =>

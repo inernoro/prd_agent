@@ -2164,6 +2164,9 @@ db.emergence_materials.createIndex({ TreeId: 1, Order: 1 }, { name: "idx_emergen
 db.emergence_messages.createIndex({ TreeId: 1, CreatedAt: 1 }, { name: "idx_emergence_messages_tree_created" });
 db.emergence_works.createIndex({ TreeId: 1 }, { name: "idx_emergence_works_tree" });
 db.emergence_works.createIndex({ OwnerId: 1, Kind: 1, UpdatedAt: -1 }, { name: "idx_emergence_works_owner_kind" });
+db.emergence_lenses.createIndex({ OwnerId: 1, CreatedAt: -1 }, { name: "idx_emergence_lenses_owner" });
+db.emergence_probes.createIndex({ TreeId: 1, CreatedAt: 1 }, { name: "idx_emergence_probes_tree" });
+db.emergence_runs.createIndex({ TreeId: 1, CreatedAt: -1 }, { name: "idx_emergence_runs_tree" });
 db.emergence_runs.createIndex({ Status: 1, DeploymentSlug: 1, CreatedAt: 1 }, { name: "idx_emergence_runs_queue" });
 db.emergence_runs.createIndex({ Kind: 1, Status: 1, CreatedAt: -1 }, { name: "idx_emergence_runs_timing" });
 db.design_artifact_runs_v2.createIndex({ EmergenceWorkId: 1 }, { name: "idx_design_run_v2_emergence_work", sparse: true });

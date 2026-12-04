@@ -115,7 +115,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
   const text = treeMarkdown(session);
   const save = () => { const url = URL.createObjectURL(new Blob([text], { type: 'text/markdown' })); const a = document.createElement('a'); a.href = url; a.download = `${session.origin?.title ?? session.title}.md`; a.click(); URL.revokeObjectURL(url); };
   return <ResponsiveDialog open onOpenChange={(open) => { if (!open) onClose(); }} title="导出整棵树" maxWidth={720} mobileHeight="full" content={
-    <div className="emw-export"><pre data-testid="export-text" tabIndex={0}>{text}</pre><footer><span>{session.directions.length} 条，含依据和已做成的作品</span><Button variant="primary" size="sm" onClick={save}>下载 Markdown</Button></footer></div>} />;
+    <div className="emw-export"><pre data-testid="export-text" tabIndex={0}>{text}</pre><footer><span>{session.directions.length} 条，含依据、已做成的作品{session.probes.length > 0 && `和 ${session.probes.length} 次追问`}</span><Button variant="primary" size="sm" onClick={save}>下载 Markdown</Button></footer></div>} />;
 }
 
 /** 生成用了多久、通常多久、用的哪个模型 */

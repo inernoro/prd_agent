@@ -71,6 +71,30 @@ public static class EmergencePrompts
         {{sources}}
         """;
 
+    /// <summary>用论点追问。one 是只拿了一张，否则是从一副里挑</summary>
+    public static string Probe(string sources, string cards, bool one) => $$"""
+        你在帮用户用他自己的思考方法，找出一个方向经不起问的地方。下面的牌，每张问一件事。
+        {{(one ? "只用下面这一张来问，写一个对象。" : "从下面挑最多 3 张：要真能问出这个方向自己的问题。按要紧的先后写，一张写一个对象。挑不出 3 张就少写，不凑数。")}}
+
+        每个对象这样写，lens 写在最前面：
+        {"lens":"L1","title":"会出什么问题，10 到 20 个字","text":"在这个方向里，谁、在什么时候、会怎样出问题，50 到 90 个字","see":"怎么看出来：一件马上能做的检查，写清看到什么算有问题，不超过 80 个字","fix":"怎么加固：一条以后一直要守的做法，写成一句话，不超过 60 个字","refs":["M1-2"]}
+        - 说的必须是这个方向：写出它里面的人、步骤、页面或数字。把方向的名字换掉还能用的话，就是空话，不要写。
+        - 牌上写的标准原话只给你参考，不要照抄。
+        - title、text、see、fix 里不要出现材料的名字、段落编号和牌的编号。
+        - refs 写和这个问题有关的段落，没有就写空数组。
+        {{(one ? "- 认真想过，确实问不出问题时，写 {\"lens\":\"L1\",\"title\":\"为什么不是问题，不超过 20 个字\",\"text\":\"理由，不超过 80 个字\",\"clear\":true}。" : string.Empty)}}
+        - 一个对象写一行。只输出对象，不要代码块，不要解释。
+
+        {{Grounding}}
+        {{Plain}}
+
+        牌：
+        {{cards}}
+
+        材料：
+        {{sources}}
+        """;
+
     public static string LaunchRequest(EmergenceTree tree, IReadOnlyList<string> picked, IReadOnlyList<string> questions, int count)
     {
         var sb = new StringBuilder();
