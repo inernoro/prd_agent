@@ -2,12 +2,11 @@ import { expect, test } from '@playwright/test';
 
 // 生产页面的隔离布局回归；存储与 API 均为测试夹具，不作为真实登录或上游验收证据。
 for (const width of [769, 800, 960, 1556]) {
-  for (const collapsed of [true, false]) {
-    test(`百宝箱 ${width}px 侧栏${collapsed ? '收起' : '展开'}后筛选不重叠`, async ({ page }) => {
+  for (const legacyShowcase of [true, false]) {
+    test(`百宝箱 ${width}px 旧偏好为${legacyShowcase ? "作品墙" : "标准"}时筛选不重叠`, async ({ page }) => {
       await page.setViewportSize({ width, height: 1000 });
-      await page.addInitScript(({ collapsed }) => {
-        localStorage.setItem('ai-toolbox.pref.displayMode', collapsed ? 'showcase' : 'standard');
-        sessionStorage.setItem('prd-admin-layout', JSON.stringify({ state: { navCollapsed: collapsed }, version: 0 }));
+      await page.addInitScript(({ legacyShowcase }) => {
+        localStorage.setItem('ai-toolbox.pref.displayMode', legacyShowcase ? 'showcase' : 'standard');
         localStorage.setItem('prd-admin-auth', JSON.stringify({ state: {
           isAuthenticated: true,
           user: { userId: 'qa-toolbox-layout', username: 'qa-toolbox-layout', displayName: '布局回归', role: 'ADMIN' },
@@ -15,7 +14,7 @@ for (const width of [769, 800, 960, 1556]) {
           permissions: ['super'], permissionsLoaded: true, isRoot: true,
           menuCatalog: [], menuCatalogLoaded: true, cdnBaseUrl: '', permFingerprint: 'qa-toolbox',
         }, version: 0 }));
-      }, { collapsed });
+      }, { legacyShowcase });
       await page.route('**/api/**', async route => {
         const path = new URL(route.request().url()).pathname;
         const tool = (id: string, name: string, owner: string, isPublic: boolean) => ({
