@@ -1,3 +1,4 @@
+import { useExperienceReady } from '@/lib/experience-diagnostics';
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import { ChevronLeft, Layers, Maximize, MoreHorizontal, PanelRightOpen, Upload, X } from 'lucide-react';
@@ -109,6 +110,7 @@ export function DesignWorkspacePage() {
     : designPath(project) + '?view=summary';
   const source = usePlanningRead<DesignWorkspace>(loadPath, reload);
   const workspace = source.data?.projectId === project ? source.data : undefined;
+  useExperienceReady('design', `${project}:${draftId ?? 'workspace'}`, Boolean(workspace));
   const coverPending = !draftId && workspace?.coverPending;
   useEffect(() => {
     if (!coverPending || source.loading || source.error) return;
