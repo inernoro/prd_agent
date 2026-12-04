@@ -2,11 +2,12 @@
 // 自包含（自己拉数据），挂在「大模型日志」tab 下。视觉走本系统 token，数据缺失项「—」。
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { ReactNode, CSSProperties } from 'react';
+import type { ReactNode } from 'react';
 import type { EChartsOption } from 'echarts';
 import { EChart } from '@/components/charts/EChart';
 import { Button } from '@/components/design/Button';
 import { GlassCard } from '@/components/design/GlassCard';
+import { SegmentPills } from '@/components/design/SegmentPills';
 import { TabBar } from '@/components/design/TabBar';
 import { MapSectionLoader, MapSpinner } from '@/components/ui/VideoLoader';
 import { getLlmLogs, getLlmLogsMeta, getLlmLogsTimeseries, getLlmLogsSessions, getLlmLogsAppSummary } from '@/services';
@@ -142,14 +143,14 @@ export function LlmGenerationsView() {
   const chartOption = useMemo(() => {
     const dates = series.map((s) => s.date.slice(5)); // MM-DD
     const counts = series.map((s) => s.count);
-    const axis = 'rgba(148,163,184,0.85)';
-    const grid = 'rgba(148,163,184,0.18)';
+    const axis = 'rgba(130,130,130,0.8)';
+    const grid = 'rgba(130,130,130,0.12)';
     return {
       grid: { left: 38, right: 10, top: 14, bottom: 22 },
       tooltip: { trigger: 'axis' as const, axisPointer: { type: 'shadow' as const } },
       xAxis: { type: 'category' as const, data: dates, axisLabel: { color: axis, fontSize: 10 }, axisLine: { lineStyle: { color: grid } }, axisTick: { show: false } },
       yAxis: { type: 'value' as const, axisLabel: { color: axis, fontSize: 10 }, splitLine: { lineStyle: { color: grid } } },
-      series: [{ type: 'bar' as const, data: counts, itemStyle: { color: 'rgba(96,165,250,0.85)', borderRadius: [3, 3, 0, 0] as [number, number, number, number] }, barMaxWidth: 22 }],
+      series: [{ type: 'bar' as const, data: counts, itemStyle: { color: 'rgba(130,130,130,0.42)', borderRadius: [3, 3, 0, 0] as [number, number, number, number] }, barMaxWidth: 18 }],
     };
   }, [series]);
 
@@ -161,7 +162,7 @@ export function LlmGenerationsView() {
       case 'date': {
         const lc = deriveLifecycle(it);
         return (
-          <span className="inline-flex items-center gap-1.5 text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+          <span className="inline-flex items-center gap-1.5 text-[12px]" style={{ color: 'var(--text-secondary)' }}>
             <span title={`生命周期：${lc.label}`} className={`inline-block w-1.5 h-1.5 rounded-full shrink-0 ${lc.pulse ? 'animate-pulse' : ''}`} style={{ background: lc.color }} />
             {fmtShortTime(it.startedAt)}
           </span>
@@ -171,15 +172,14 @@ export function LlmGenerationsView() {
         const proto = getProtocolMeta(it.protocol);
         return <span className="inline-flex items-center gap-1 min-w-0"><span className="truncate text-[11px] font-medium" style={{ color: 'var(--text-primary)' }} title={it.model}>{it.model || DASH}</span>{proto ? <Chip label={proto.label} color={proto.color} bg={proto.bg} /> : null}</span>;
       }
-      case 'provider': return <span className="truncate text-[11px]" style={{ color: 'var(--text-secondary)' }} title={it.platformName || it.provider}>{it.platformName || it.provider || DASH}</span>;
+      case 'provider': return <span className="truncate text-[12px]" style={{ color: 'var(--text-secondary)' }} title={it.platformName || it.provider}>{it.platformName || it.provider || DASH}</span>;
       case 'app': return <span className="truncate text-[11px] font-mono" style={{ color: 'var(--text-muted)' }} title={it.appCallerCode || ''}>{it.appCallerCodeDisplayName || it.appCallerCode || DASH}</span>;
-      case 'input': return <span className="tabular-nums text-[11px]" style={{ color: 'var(--text-secondary)' }}>{fmtCompact(it.inputTokens)}</span>;
-      case 'output': return <span className="tabular-nums text-[11px]" style={{ color: 'var(--text-secondary)' }}>{fmtCompact(it.outputTokens)}</span>;
-      case 'cost': return <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>{DASH}</span>;
+      case 'input': return <span className="tabular-nums text-[12px]" style={{ color: 'var(--text-secondary)' }}>{fmtCompact(it.inputTokens)}</span>;
+      case 'output': return <span className="tabular-nums text-[12px]" style={{ color: 'var(--text-secondary)' }}>{fmtCompact(it.outputTokens)}</span>;
       case 'usage': return <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>{it.requestType || DASH}</span>;
-      case 'speed': { const t = computeTokPerSec(it.outputTokens, it.durationMs); return <span className="tabular-nums text-[11px]" style={{ color: 'var(--text-secondary)' }}>{t == null ? DASH : `${t}`}</span>; }
+      case 'speed': { const t = computeTokPerSec(it.outputTokens, it.durationMs); return <span className="tabular-nums text-[12px]" style={{ color: 'var(--text-secondary)' }}>{t == null ? DASH : `${t}`}</span>; }
       case 'finish': return <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>{it.finishReason || DASH}</span>;
-      case 'user': return <span className="truncate text-[11px]" style={{ color: 'var(--text-secondary)' }} title={userLabel(it)}>{userLabel(it)}</span>;
+      case 'user': return <span className="truncate text-[12px]" style={{ color: 'var(--text-secondary)' }} title={userLabel(it)}>{userLabel(it)}</span>;
       case 'stream': return <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>{it.isStreaming == null ? DASH : (it.isStreaming ? '流式' : '非流')}</span>;
       default: return null;
     }
@@ -187,27 +187,26 @@ export function LlmGenerationsView() {
 
   const renderUpstreamCell = (col: ColumnDef, it: LlmRequestLogListItem) => {
     switch (col.key) {
-      case 'date': return <span className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>{fmtShortTime(it.startedAt)}</span>;
+      case 'date': return <span className="text-[12px]" style={{ color: 'var(--text-secondary)' }}>{fmtShortTime(it.startedAt)}</span>;
       case 'model': return <span className="truncate text-[11px] font-medium" style={{ color: 'var(--text-primary)' }} title={it.model}>{it.model || DASH}</span>;
-      case 'provider': return <span className="truncate text-[11px]" style={{ color: 'var(--text-secondary)' }}>{it.platformName || it.provider || DASH}</span>;
+      case 'provider': return <span className="truncate text-[12px]" style={{ color: 'var(--text-secondary)' }}>{it.platformName || it.provider || DASH}</span>;
       case 'genId': return <span className="truncate text-[11px] font-mono" style={{ color: 'var(--text-muted)' }} title={it.requestId}>{it.requestId || DASH}</span>;
       case 'status': { const s = statusBadgeStyle(it.status, it.statusCode); return <Chip label={s.label} color={s.color} bg={s.bg} />; }
-      case 'attempts': return <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>{DASH}</span>;
       case 'fallback': return it.isFallback ? <Chip label="已降级" color="var(--accent-fg-amber)" bg="rgba(251,191,36,0.16)" title={it.expectedModel ? `期望 ${it.expectedModel}` : undefined} /> : <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>否</span>;
-      case 'latency': return <span className="tabular-nums text-[11px]" style={{ color: 'var(--text-secondary)' }}>{fmtMs(it.durationMs)}</span>;
+      case 'latency': return <span className="tabular-nums text-[12px]" style={{ color: 'var(--text-secondary)' }}>{fmtMs(it.durationMs)}</span>;
       default: return null;
     }
   };
 
   const renderSessionCell = (col: ColumnDef, it: LlmLogsSessionItem) => {
     switch (col.key) {
-      case 'date': return <span className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>{fmtDate(it.start)}{it.end && it.end !== it.start ? ` ~ ${fmtShortTime(it.end)}` : ''}</span>;
+      case 'date': return <span className="text-[12px]" style={{ color: 'var(--text-secondary)' }}>{fmtDate(it.start)}{it.end && it.end !== it.start ? ` ~ ${fmtShortTime(it.end)}` : ''}</span>;
       case 'sessionId': return <span className="truncate text-[11px] font-mono" style={{ color: 'var(--text-secondary)' }} title={it.sessionId || ''}>{it.sessionId || DASH}</span>;
       case 'app': return <span className="truncate text-[11px] font-mono" style={{ color: 'var(--text-muted)' }}>{it.appCallerCode || DASH}</span>;
       case 'primaryModel': return <span className="truncate text-[11px] font-medium" style={{ color: 'var(--text-primary)' }}>{it.primaryModel || DASH}</span>;
-      case 'primaryProvider': return <span className="truncate text-[11px]" style={{ color: 'var(--text-secondary)' }}>{it.primaryProvider || DASH}</span>;
+      case 'primaryProvider': return <span className="truncate text-[12px]" style={{ color: 'var(--text-secondary)' }}>{it.primaryProvider || DASH}</span>;
       case 'supporting': return it.supportingModels.length ? <span className="flex flex-wrap gap-1">{it.supportingModels.slice(0, 3).map((m) => <Chip key={m} label={m} color="var(--text-secondary)" bg="rgba(148,163,184,0.14)" />)}{it.supportingModels.length > 3 ? <Chip label={`+${it.supportingModels.length - 3}`} color="var(--text-muted)" bg="rgba(148,163,184,0.1)" /> : null}</span> : <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>{DASH}</span>;
-      case 'requests': return <span className="tabular-nums text-[11px]" style={{ color: 'var(--text-secondary)' }}>{it.requestCount}</span>;
+      case 'requests': return <span className="tabular-nums text-[12px]" style={{ color: 'var(--text-secondary)' }}>{it.requestCount}</span>;
       default: return null;
     }
   };
@@ -215,11 +214,11 @@ export function LlmGenerationsView() {
   const renderAppCell = (col: ColumnDef, it: LlmLogsAppSummaryItem) => {
     switch (col.key) {
       case 'app': return <span className="truncate text-[11px] font-mono font-medium" style={{ color: 'var(--text-primary)' }} title={it.appPrefix}>{it.appPrefix || DASH}</span>;
-      case 'type': return <span className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>{it.requestType || DASH}</span>;
-      case 'requests': return <span className="tabular-nums text-[11px]" style={{ color: 'var(--text-secondary)' }}>{fmtCompact(it.requestCount)}</span>;
+      case 'type': return <span className="text-[12px]" style={{ color: 'var(--text-secondary)' }}>{it.requestType || DASH}</span>;
+      case 'requests': return <span className="tabular-nums text-[12px]" style={{ color: 'var(--text-secondary)' }}>{fmtCompact(it.requestCount)}</span>;
       case 'successRate': { const s = successRateStyle(it.successRate); return <span className="inline-flex justify-end"><Chip label={fmtRate(it.successRate)} color={s.color} bg={s.bg} title={`成功 ${it.successCount} / 共 ${it.requestCount}`} /></span>; }
-      case 'failCount': return <span className="tabular-nums text-[11px]" style={{ color: it.failCount > 0 ? '#f87171' : 'var(--text-muted)' }}>{it.failCount}</span>;
-      case 'median': return <span className="tabular-nums text-[11px]" style={{ color: 'var(--text-secondary)' }}>{fmtMs(it.medianDurationMs)}</span>;
+      case 'failCount': return <span className="tabular-nums text-[11px]" style={{ color: it.failCount > 0 ? 'var(--semantic-danger-text)' : 'var(--text-muted)' }}>{it.failCount}</span>;
+      case 'median': return <span className="tabular-nums text-[12px]" style={{ color: 'var(--text-secondary)' }}>{fmtMs(it.medianDurationMs)}</span>;
       default: return null;
     }
   };
@@ -237,8 +236,8 @@ export function LlmGenerationsView() {
         <div className="h-full flex flex-col" style={{ minWidth: isMobile ? 0 : Math.max(880, columns.length * 90) }}>
           <div className="grid gap-2 px-3 py-2 shrink-0" style={{ gridTemplateColumns: gridCols, borderBottom: '1px solid var(--border-subtle)' }}>
             {columns.map((c) => (
-              <div key={c.key} title={c.tip} className={`text-[10px] font-semibold uppercase tracking-wide ${c.align === 'right' ? 'text-right' : c.align === 'center' ? 'text-center' : ''}`} style={{ color: 'var(--text-muted)' }}>
-                {c.label}{c.tip ? <span style={{ opacity: 0.6 }}> ⓘ</span> : null}
+              <div key={c.key} title={c.tip} className={`text-[11px] font-medium ${c.align === 'right' ? 'text-right' : c.align === 'center' ? 'text-center' : ''}`} style={{ color: 'var(--text-muted)' }}>
+                {c.label}
               </div>
             ))}
           </div>
@@ -247,8 +246,8 @@ export function LlmGenerationsView() {
               <div
                 key={rowKey(t, idx)}
                 onClick={onRow ? () => onRow(t) : undefined}
-                className={`grid gap-2 px-3 py-2 items-center ${onRow ? 'cursor-pointer hover:bg-[rgba(255,255,255,0.07)]' : ''}`}
-                style={{ gridTemplateColumns: gridCols, borderBottom: '1px solid var(--border-subtle)' }}
+                className={`grid gap-2 px-3 py-2 items-center ${onRow ? 'cursor-pointer hover-bg-soft' : ''}`}
+                style={{ gridTemplateColumns: gridCols, borderBottom: '1px solid var(--border-faint)' }}
               >
                 {columns.map((c) => (
                   <div key={c.key} className={`min-w-0 ${c.align === 'right' ? 'text-right' : c.align === 'center' ? 'text-center' : ''}`}>
@@ -283,69 +282,41 @@ export function LlmGenerationsView() {
     );
   };
 
-  const selectStyle: CSSProperties = { background: 'var(--bg-input, var(--nested-block-bg))', border: '1px solid var(--border-subtle)', color: 'var(--text-secondary)', borderRadius: 8, height: 30, padding: '0 8px', fontSize: 12 };
+  const busy = loading || sessLoading;
+  const selectClass = 'toolbar-fill h-[34px] max-w-[160px] shrink-0 px-3 text-[13px] text-token-secondary';
 
   return (
-    <div className="h-full min-h-0 flex flex-col gap-3">
-      {/* 顶部：标题 + 时间范围 + 刷新。手机端合并成单条横向滚动控制条（mobile-first-density.md：进内容前 ≤1 条控制条）*/}
-      {isMobile ? (
-        <div className="shrink-0 flex items-center gap-2 overflow-x-auto pb-1" style={{ overscrollBehavior: 'contain' }}>
-          <div className="inline-flex rounded-lg overflow-hidden shrink-0" style={{ border: '1px solid var(--border-subtle)' }}>
-            {TIME_RANGE_PRESETS.map((p) => (
-              <button key={p.key} onClick={() => setPresetKey(p.key)} className="px-2.5 h-[30px] text-[11px] font-medium whitespace-nowrap" style={{ background: presetKey === p.key ? 'var(--bg-elevated, var(--nested-block-bg))' : 'transparent', color: presetKey === p.key ? 'var(--text-primary)' : 'var(--text-muted)' }}>{p.label}</button>
-            ))}
-          </div>
-          <select value={filterModel} onChange={(e) => setFilterModel(e.target.value)} style={{ ...selectStyle, maxWidth: 140 }} className="shrink-0">
+    <div className="flex h-full min-h-0 flex-col gap-3">
+      <TabBar
+        items={LOGS_SUBTABS}
+        activeKey={subtab}
+        onChange={(k) => setSubtab(k as LogsSubTab)}
+        actions={<>
+          <select aria-label="模型" value={filterModel} onChange={(e) => setFilterModel(e.target.value)} className={selectClass}>
             <option value="">全部模型</option>
             {meta.models.map((m) => <option key={m} value={m}>{m}</option>)}
           </select>
-          <select value={filterStatus} onChange={(e) => setFilterStatus(e.target.value)} style={selectStyle} className="shrink-0">
+          <select aria-label="状态" value={filterStatus} onChange={(e) => setFilterStatus(e.target.value)} className={selectClass}>
             <option value="">全部状态</option>
-            {meta.statuses.map((s) => <option key={s} value={s}>{s}</option>)}
+            {meta.statuses.map((s) => <option key={s} value={s}>{statusBadgeStyle(s).label}</option>)}
           </select>
-          <Button variant="secondary" size="sm" onClick={refresh} disabled={loading || sessLoading} className="shrink-0">
-            {loading || sessLoading ? <MapSpinner size={14} /> : <RefreshCw size={14} />}
+          <SegmentPills ariaLabel="时间范围" options={TIME_RANGE_PRESETS.map((p) => ({ value: p.key, label: p.label }))} value={presetKey} onChange={setPresetKey} />
+          <Button variant="secondary" size="sm" aria-label="刷新" title="刷新" onClick={refresh} disabled={busy}>
+            {busy ? <MapSpinner size={14} /> : <RefreshCw size={14} />}
           </Button>
-        </div>
-      ) : (
-        <div className="flex items-center justify-between gap-2 flex-wrap shrink-0">
-          <div>
-            <div className="text-[15px] font-semibold" style={{ color: 'var(--text-primary)' }}>Logs</div>
-            <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>查看大模型请求日志与历史 · 窗口内 {totalReq} 次请求</div>
-          </div>
-          <div className="flex items-center gap-2 flex-wrap">
-            <select value={filterModel} onChange={(e) => setFilterModel(e.target.value)} style={selectStyle}>
-              <option value="">全部模型</option>
-              {meta.models.map((m) => <option key={m} value={m}>{m}</option>)}
-            </select>
-            <select value={filterStatus} onChange={(e) => setFilterStatus(e.target.value)} style={selectStyle}>
-              <option value="">全部状态</option>
-              {meta.statuses.map((s) => <option key={s} value={s}>{s}</option>)}
-            </select>
-            <div className="inline-flex rounded-lg overflow-hidden" style={{ border: '1px solid var(--border-subtle)' }}>
-              {TIME_RANGE_PRESETS.map((p) => (
-                <button key={p.key} onClick={() => setPresetKey(p.key)} className="px-2.5 h-[30px] text-[11px] font-medium" style={{ background: presetKey === p.key ? 'var(--bg-elevated, var(--nested-block-bg))' : 'transparent', color: presetKey === p.key ? 'var(--text-primary)' : 'var(--text-muted)' }}>{p.label}</button>
-              ))}
-            </div>
-            <Button variant="secondary" size="sm" onClick={refresh} disabled={loading || sessLoading}>
-              {loading || sessLoading ? <MapSpinner size={14} /> : <RefreshCw size={14} />}刷新
-            </Button>
-          </div>
-        </div>
-      )}
+        </>}
+      />
 
-      {/* 柱状图：手机端隐藏（用户反馈统计图在手机端无必要，只看核心功能）*/}
+      {/* 手机上只看列表，不画统计图 */}
       {!isMobile && (
-        <GlassCard className="p-2 shrink-0">
-          <EChart option={chartOption as EChartsOption} height={140} />
-        </GlassCard>
+        <div className="shrink-0">
+          <div className="px-1 text-[12px] text-token-muted">这段时间共 {totalReq} 次调用</div>
+          <EChart option={chartOption as EChartsOption} height={120} />
+        </div>
       )}
-
-      {/* 4 子 tab */}
-      <TabBar items={LOGS_SUBTABS} activeKey={subtab} onChange={(k) => setSubtab(k as LogsSubTab)} />
 
       {/* 内容 */}
-      <GlassCard className="flex-1 min-h-0 flex flex-col p-0 overflow-hidden">
+      <GlassCard padding="none" className="flex min-h-0 flex-1 flex-col overflow-hidden">
         {subtab === 'generations' && (
           <>
             {loading && rows.length === 0 ? <MapSectionLoader text="正在加载…" /> : (
@@ -395,14 +366,6 @@ export function LlmGenerationsView() {
               <span>按应用前缀 + 类型聚合 · 共 {appRows.length} 组</span>
             </div>
           </>
-        )}
-        {subtab === 'jobs' && (
-          <div className="flex-1 min-h-0 flex flex-col items-center justify-center text-center px-6 py-16">
-            <div className="text-[13px] font-semibold mb-1" style={{ color: 'var(--text-secondary)' }}>Jobs（批处理任务）</div>
-            <div className="text-[12px] max-w-md" style={{ color: 'var(--text-muted)' }}>
-              本系统当前没有 OpenRouter 意义上的批处理（Batch）任务概念，此处不展示占位假数据。待产品定义批任务后接入。
-            </div>
-          </div>
         )}
       </GlassCard>
 

@@ -32,7 +32,7 @@
 | 13 | 运维 辅助 | doc-writer | `/doc` | `doc/` 目录命名 + 表头格式守护，6 种标准模板 |
 | 14 | 运维 辅助 | doc-sync | `/doc-sync` | 扫描 `doc/` 自动对齐 index.yml 和目录文档 |
 | 15 | 运维 辅助 | code-hygiene | `/hygiene` | 10 维度技术债检测（死代码/垫片/残留/冗余等） |
-| 16 | 运维 辅助 | deep-trace | `/deep-trace` | 跨层接缝验证（C#→JSON→Rust→React 字段/类型/序列化） |
+| 16 | 运维 辅助 | deep-trace | `/deep-trace` | 跨层接缝验证（C#→JSON→React 字段/类型/序列化） |
 | 17 | 运维 辅助 | llm-visibility | `/visibility` | LLM 调用点合规扫描（禁止空白等待原则） |
 | 18 | 运维 辅助 | create-skill-file | `/create-skill` | 生成 SKILL.md 文件 + 质量评分 |
 | 19 | 运维 辅助 | cds-project-scan | `/cds-scan` | 检测技术栈 → 生成 CDS docker-compose YAML |

@@ -317,7 +317,7 @@ export default function ReportDetailPage(props: ReportDetailPageProps = {}) {
       {/* Return Dialog */}
       {showReturnDialog && (
         <div className="fixed inset-0 z-50 flex items-center justify-center" style={{ background: 'var(--modal-overlay)', backdropFilter: 'blur(4px)', WebkitBackdropFilter: 'blur(4px)' }}>
-          <GlassCard className="p-6 w-[440px]">
+          <GlassCard floating className="p-6 w-[440px]">
             <div className="text-[16px] font-semibold mb-4" style={{ color: 'var(--text-primary)' }}>退回周报</div>
             <textarea
               className="w-full text-[13px] px-4 py-3 rounded-xl resize-none"

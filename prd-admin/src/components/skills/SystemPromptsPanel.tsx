@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { GlassCard } from '@/components/design/GlassCard';
 import { Button } from '@/components/design/Button';
-import { SegmentedTabs } from '@/components/design/SegmentedTabs';
+import { SegmentPills } from '@/components/design/SegmentPills';
 import { ConfirmTip } from '@/components/ui/ConfirmTip';
 import { getAdminSystemPrompts, putAdminSystemPrompts, resetAdminSystemPrompts } from '@/services';
 import type { SystemPromptEntry, SystemPromptSettings } from '@/services/contracts/systemPrompts';
@@ -330,19 +330,18 @@ export function SystemPromptsPanel() {
                   <div className="text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>
                     编辑器：{roleLabel} · systemPrompt
                   </div>
-                  <SegmentedTabs<'structured' | 'raw'>
-                    items={[
-                      { key: 'structured', label: '结构化' },
-                      { key: 'raw', label: 'Raw' },
+                  <SegmentPills
+                    options={[
+                      { value: 'structured', label: '分段编辑' },
+                      { value: 'raw', label: '原文' },
                     ]}
                     value={editMode}
-                    onChange={setEditMode}
-                    disabled={loading || saving}
+                    onChange={(next) => { if (!loading && !saving) setEditMode(next); }}
                     ariaLabel="切换编辑模式"
                   />
                   {editMode === 'structured' && (
                     <Button variant="primary" size="xs" onClick={generateRawFromStructured} disabled={loading || saving}>
-                      应用到 Raw
+                      写回原文
                     </Button>
                   )}
                 </div>

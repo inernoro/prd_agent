@@ -424,7 +424,7 @@ export default function DefectAgentPage() {
 
       {/* Error */}
       {error && (
-        <Surface variant="raised" className="py-2 px-3 rounded-xl">
+        <Surface variant="inset" className="rounded-xl px-3 py-2">
           <div className="flex items-center justify-between">
             <div className="text-token-error text-[12px]">
               {error}
@@ -439,7 +439,7 @@ export default function DefectAgentPage() {
 
       {/* Loading */}
       {loading && !error && (
-        <Surface variant="raised" className="py-3 px-3 rounded-xl">
+        <Surface variant="inset" className="rounded-xl p-3">
           <div className="text-token-muted text-[12px] flex items-center gap-2">
             <MapSpinner size={12} />
             加载中...
@@ -449,7 +449,7 @@ export default function DefectAgentPage() {
 
       {/* 数据截断提示：服务端总数 > 已加载条数时显式告知用户"还有未显示的数据"，避免"我的缺陷凭空消失"的困惑 */}
       {!loading && !error && defectsTotal > defects.length && (
-        <Surface variant="raised" className="py-2 px-3 rounded-xl">
+        <Surface variant="inset" className="rounded-xl px-3 py-2">
           <div className="text-token-muted text-[12px] flex items-center justify-between gap-2">
             <span>
               已加载最新 {defects.length} 条，共 {defectsTotal} 条。请使用项目/团队/状态筛选缩小范围以查看更多。
