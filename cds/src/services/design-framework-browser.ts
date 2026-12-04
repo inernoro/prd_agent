@@ -8,7 +8,7 @@ import { decorateDesignPrototype, designPrototypeCsp } from './design-prototype.
 import { rejectPlanning } from './engineering-planning-input.js';
 
 const prototypeOrigin = 'https://cds-design-prototype.invalid';
-const pageTimeout = 3500;
+export const designPrototypePageTimeoutMs = 15_000;
 
 const nestedScrollExpression = `(() => {
   const controls = 'nav, form, button, input, select, textarea, a[href], [role="navigation"], [role="toolbar"], [role="tablist"], [role="menu"]';
@@ -86,7 +86,7 @@ async function measureNestedScroll(session: CDPSession): Promise<DesignNestedScr
 }
 
 export async function readPrototypeScreen<T>(browser: Browser, html: string, screen: DesignScreen, theme: DesignTheme,
-  read: (page: Page) => Promise<T>, date?: Date, onFailure?: (message: string) => void): Promise<T | undefined> {
+  read: (page: Page) => Promise<T>, date?: Date, onFailure?: (message: string, timedOut: boolean) => void): Promise<T | undefined> {
   const entry = new URL('/prototype', prototypeOrigin);
   entry.searchParams.set('theme', theme);
   const target = new URL(entry);
@@ -97,7 +97,8 @@ export async function readPrototypeScreen<T>(browser: Browser, html: string, scr
     deviceScaleFactor: 1, offline: true, serviceWorkers: 'block',
   });
   let problem = '无法打开发布原型。';
-  const unavailable = () => { onFailure?.(problem); return undefined; };
+  let timedStep: string | undefined;
+  const unavailable = (timedOut = false) => { onFailure?.(problem, timedOut); return undefined; };
   try {
     const page = await context.newPage();
     if (date) await page.clock.setFixedTime(date);
@@ -110,7 +111,9 @@ export async function readPrototypeScreen<T>(browser: Browser, html: string, scr
       return route.fulfill({ status: 200, contentType: 'text/html; charset=utf-8', body: html,
         headers: { 'Content-Security-Policy': designPrototypeCsp, 'X-Content-Type-Options': 'nosniff' } });
     });
-    await page.goto(target.href, { timeout: pageTimeout, waitUntil: 'load' });
+    timedStep = '打开发布原型';
+    await page.goto(target.href, { timeout: designPrototypePageTimeoutMs, waitUntil: 'load' });
+    timedStep = undefined;
     const deadline = Date.now() + (screen.entryTimeoutMs ?? previewContract.entryTimeoutMs);
     const remaining = () => deadline - Date.now();
     for (const [index, selector] of (screen.entryActions ?? []).entries()) {
@@ -138,15 +141,24 @@ export async function readPrototypeScreen<T>(browser: Browser, html: string, scr
       await (screen.entryReadySelector ? locator : locator.first()).waitFor({ state: 'visible', timeout: Math.max(1, remaining()) });
     }
     const expectedDocument = () => screen.entryReadySelector ? page.url().split('#')[0] === entry.href : page.url() === target.href;
-    await page.waitForFunction(() => document.body && document.fonts.status === 'loaded'
-      && ![...document.querySelectorAll('[data-content-loading], [aria-busy="true"]')].some(element =>
-        element.getClientRects().length > 0 && getComputedStyle(element).visibility !== 'hidden'), undefined, { timeout: pageTimeout });
+    timedStep = '等待发布原型字体和加载状态';
+    await page.waitForFunction(
+      () => document.body && document.fonts.status === 'loaded'
+        && ![...document.querySelectorAll('[data-content-loading], [aria-busy="true"]')].some(element =>
+          element.getClientRects().length > 0 && getComputedStyle(element).visibility !== 'hidden'),
+      undefined, { timeout: designPrototypePageTimeoutMs },
+    );
+    timedStep = undefined;
     problem = '发布原型离开声明的入口。';
     if (!served || !expectedDocument()) return unavailable();
     problem = '发布原型已就绪，读取图证或演示数据失败。';
     const result = await read(page);
     return expectedDocument() ? result : unavailable();
-  } catch {
+  } catch (error) {
+    if (timedStep && error instanceof Error && error.name === 'TimeoutError') {
+      problem = `${timedStep}超时（${designPrototypePageTimeoutMs / 1000} 秒）。`;
+      return unavailable(true);
+    }
     return unavailable();
   } finally {
     await context.close();

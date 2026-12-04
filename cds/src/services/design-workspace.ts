@@ -2512,6 +2512,7 @@ export class DesignWorkspaceService {
         let problem: string | undefined;
         try {
           if (task.scope === 'changed') await this.syncDesignAnswers(projectId, id, run.id, [...(requested ?? waiting.map(item => item.caseId))], retakeOnly);
+          let firstCapture = true;
           for (const capture of captures.values()) {
             const captureId = 'replay-' + designDigest(stableJson([replay.id, capture])).slice(0, 40);
             try {
@@ -2521,8 +2522,11 @@ export class DesignWorkspaceService {
             } catch (error) {
               if (!(error instanceof PlanningError)) throw error;
               problem ??= error.message;
+              if (firstCapture && ['design_capture_reference_timeout', 'design_capture_reference_unavailable',
+                'design_capture_unavailable'].includes(error.code)) return;
               if (error.status === 403 || error.status === 409 || error.status === 503) break;
             }
+            firstCapture = false;
           }
           if (!retakeOnly) {
             const scenes = new Map<string, { scene: DesignHandoffCase; item?: AcceptanceCase }>();
