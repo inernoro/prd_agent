@@ -526,11 +526,11 @@ test.describe('录音连续性发布门禁', () => {
     expect(mobileProfile.width).toBeLessThanOrEqual(480);
     expect(mobileProfile.touchPoints).toBeGreaterThan(0);
 
-    await page.getByRole('button', { name: '快速创建' }).click();
-    const quickRecordAction = page.getByRole('button', { name: /快速录音/ });
+    await page.getByRole('navigation').getByRole('button', { name: '新建', exact: true }).click();
+    const quickRecordAction = page.locator('[data-mobile-entry="record"]');
     await expect(quickRecordAction).toBeVisible();
     await expect(quickRecordAction).toBeInViewport();
-    await expect(quickRecordAction).toContainText('结束后直接查看播放与原文');
+    await expect(quickRecordAction).toHaveText('录音');
     await attachViewport(page, testInfo, '00-quick-create-recording-entry');
     await quickRecordAction.click();
 
@@ -774,7 +774,7 @@ test.describe('录音连续性发布门禁', () => {
       body: JSON.stringify({
         evidenceProvenance: 'deterministic-fixture',
         requirements: [
-          { id: 'recording-entry', result: 'pass', evidence: '快速创建首屏可见快速录音入口' },
+          { id: 'recording-entry', result: 'pass', evidence: '底部「+」首屏可见录音入口' },
           { id: 'long-transcript-layout', result: 'pass', evidence: '18 段原文滚动且波形、结束按钮仍在视口' },
           {
             id: 'live-transcript-midpoint-continuity',
