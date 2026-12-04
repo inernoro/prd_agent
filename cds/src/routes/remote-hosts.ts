@@ -2761,7 +2761,7 @@ async function startCdsManagedRuntimeContainer(
         if (logs.length > 20) logs.splice(0, logs.length - 20);
       },
       stateService.getCustomEnv(project.id),
-      { preserveContainerNames: preserveReplacementNames(branch, target), assertCurrent,
+      { preserveContainerNames: preserveReplacementNames(branch, target), assertCurrent, readinessFollows: true,
         onRuntimeCreated: target !== serviceState ? async runtime => {
           assertCurrent();
           serviceState.pendingRuntime = runtimeRef(runtime); stateService.save([{ kind: 'branches', id: branch.id }]); await stateService.flush();
@@ -2809,7 +2809,8 @@ async function startCdsManagedRuntimeContainer(
 
     serviceState.status = 'running';
     serviceState.errorMessage = undefined;
-    await commitServiceReplacements({ entry: branch, profileIds: [profile.id], state: stateService, container: options.containerService, assertCurrent });
+    await commitServiceReplacements({ entry: branch, profileIds: [profile.id], state: stateService, container: options.containerService, assertCurrent,
+      onCleanupUnconfirmed: error => logs.push(`旧容器暂时没有回收，已原样保留：${error.message}`) });
     branch.status = 'running';
     branch.errorMessage = undefined;
     branch.lastAccessedAt = new Date().toISOString();
