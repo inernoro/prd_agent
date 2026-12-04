@@ -110,7 +110,7 @@ export function DesignWorkspacePage() {
     : designPath(project) + '?view=summary';
   const source = usePlanningRead<DesignWorkspace>(loadPath, reload);
   const workspace = source.data?.projectId === project ? source.data : undefined;
-  useExperienceReady('design', `${project}:${draftId ?? 'workspace'}`, Boolean(workspace));
+  useExperienceReady('design', `${params.get('project') ?? ''}:${draftId ?? 'workspace'}`, Boolean(workspace));
   const coverPending = !draftId && workspace?.coverPending;
   useEffect(() => {
     if (!coverPending || source.loading || source.error) return;
