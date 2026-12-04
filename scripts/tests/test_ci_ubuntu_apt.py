@@ -239,7 +239,7 @@ class WorkflowAptWiring(unittest.TestCase):
 
     def test_all_host_apt_consumers_explicitly_select_the_fixed_backup(self):
         source = WORKFLOW.read_text()
-        self.assertEqual(source.count('scripts/ci/normalize-ubuntu-apt-sources.py" --root / --mirror princeton'), 4)
+        self.assertEqual(source.count('scripts/ci/normalize-ubuntu-apt-sources.py" --root / --mirror princeton'), 3)
 
     def test_all_host_consumers_prepare_sources_before_unchanged_dependency_commands(self):
         source = WORKFLOW.read_text()
@@ -247,7 +247,6 @@ class WorkflowAptWiring(unittest.TestCase):
         steps = {
             'Install video test dependencies': ['sudo apt-get update', 'sudo apt-get install -y ffmpeg'],
             'Install Chromium for recording acceptance': ['pnpm exec playwright install --with-deps chromium'],
-            'Install system dependencies (Linux)': ['sudo apt-get update', 'sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf'],
             'Install browser regression dependencies': ['pnpm --dir cds exec playwright install --with-deps chromium'],
         }
         for name, commands in steps.items():
@@ -275,7 +274,7 @@ class WorkflowAptWiring(unittest.TestCase):
             condition = re.search(r'(?m)^    if: needs\.changes\.outputs\.([a-z_]+)', job[2])
             self.assertIsNotNone(condition, f'APT consumer {job[1]} must declare its change filter')
             consumers.append(condition[1])
-        self.assertEqual(set(consumers), {'server', 'admin', 'desktop', 'release_scripts'})
+        self.assertEqual(set(consumers), {'server', 'admin', 'release_scripts'})
         for section in consumers:
             block = re.search(rf'(?ms)^            {section}:\n(.*?)(?=^            [a-z_]+:)', source)
             self.assertIsNotNone(block)
