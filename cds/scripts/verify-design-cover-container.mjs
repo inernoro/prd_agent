@@ -138,6 +138,11 @@ async function verifyInstalledAcceptance(checkedShell, resolveImage) {
   assert.deepEqual(designPngDimensions(pair.implementation), { width: 1280, height: 800 });
   assert.match(pair.fixtureDigest, /^[a-f0-9]{64}$/);
   assert.ok(Array.isArray(pair.layoutIssues), '隔离取证回执须保留布局检查结果');
+  const phone = { ...fixture.screen, id: 'fixture-library-phone', viewport: 'phone' };
+  const outcomes = await capture.batch([fixture, { ...fixture, screen: phone }, { ...fixture, measureSmoke: true }]);
+  assert.deepEqual(outcomes.map(outcome => outcome?.value && designPngDimensions(outcome.value.implementation)),
+    [{ width: 1280, height: 800 }, { width: 375, height: 812 }, { width: 1280, height: 800 }], '一批画面须在共用浏览器里全部取证');
+  assert.ok(outcomes[0].value.implementation.equals(pair.implementation), '成批取证须和单独取证得到同一张图');
   await assert.rejects(capture({ ...fixture, commit: '0'.repeat(40) }), { code: 'design_capture_commit_changed' });
   const mismatchedBuild = await mkdtemp(path.join(os.tmpdir(), 'cds-evidence-mismatch-'));
   try {

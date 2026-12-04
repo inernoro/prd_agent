@@ -1,10 +1,13 @@
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { gunzipSync } from 'node:zlib';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createDesignAcceptanceContainer, createDesignReferenceContainer } from '../../src/services/design-cover-container.js';
 import { MockShellExecutor } from '../../src/services/shell-executor.js';
-import type { DesignAcceptanceCapture } from '../../src/services/design-acceptance-browser.js';
+import type { DesignAcceptanceCapture, InstalledDesignCaptureBatch, InstalledDesignCaptureJob, ProgramCaptureInput } from '../../src/services/design-acceptance-browser.js';
+import { createDesignCaptureCache } from '../../src/services/design-capture-cache.js';
+import { createSharedDesignBrowser } from '../../src/services/design-shared-browser.js';
 import type { DesignReferenceTarget } from '../../src/services/design-framework-browser.js';
 
 const id = 'a'.repeat(64);
@@ -152,5 +155,106 @@ describe('isolated installed design acceptance', () => {
     } finally {
       await rm(root, { force: true, recursive: true });
     }
+  });
+
+  it('renders a group in shared containers, keeps timed checks apart and reuses results while the page files are unchanged', async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'cds-batch-'));
+    const captures = path.join(root, 'captures'), dist = path.join(root, 'dist');
+    const shell = new MockShellExecutor();
+    const requests: Array<InstalledDesignCaptureBatch> = [];
+    let running = 0, peak = 0;
+    shell.addResponsePattern(/^docker create /, () => ({ stdout: id, stderr: '', exitCode: 0 }));
+    shell.addResponse('docker rm -f ' + id, { stdout: '', stderr: '', exitCode: 0 });
+    const reply = (job: InstalledDesignCaptureJob) => job.screen.id === 'broken'
+      ? { ok: false, code: 'design_capture_implementation_unavailable', message: '实现未到达同数据画面。' }
+      : { ok: true, result: { fixtureDigest: 'c'.repeat(64), reference: thumbnail.toString('base64'), implementation: thumbnail.toString('base64'), checks: {}, rules: {}, readyMs: 80 } };
+    const exec = shell.exec.bind(shell);
+    vi.spyOn(shell, 'exec').mockImplementation(async (command, options) => {
+      if (!command.startsWith('docker start ')) return exec(command, options);
+      const request = JSON.parse(options!.stdin!) as InstalledDesignCaptureBatch;
+      requests.push(request);
+      peak = Math.max(peak, ++running);
+      await new Promise(resolve => setTimeout(resolve, 5));
+      running--;
+      // The last screen of a full group is left for another attempt, as when the time budget ends.
+      return { stdout: JSON.stringify(request.jobs.map((job, index) => index === 5 ? null : reply(job))), stderr: '', exitCode: 0 };
+    });
+    const commit = 'd'.repeat(40);
+    const input = (screenId: string, measureSmoke = false): ProgramCaptureInput => ({
+      prototype: Buffer.from('fixture prototype'), theme: 'light', rules: [], commit, projectId: 'fixture-project', ...(measureSmoke ? { measureSmoke } : {}),
+      screen: { id: screenId, name: screenId, route: '#/design?project=demo', viewport: 'desktop', themes: ['light'], impl: '/design?project=fixture-project' },
+      version: { createdAt: '2026-12-01T00:00:00Z', delivery: { files: [{ path: 'src/fixtures.ts' }, { path: 'src/data-design.ts' }] } },
+    });
+    const inputs = [input('timed', true), ...Array.from({ length: 22 }, (_, index) => input('screen-' + index)), input('broken')];
+    try {
+      await mkdir(dist);
+      await writeFile(path.join(dist, '.build-sha'), commit + '\n');
+      await writeFile(path.join(dist, 'index.html'), '<title>fixture build</title>');
+      const capture = createDesignAcceptanceContainer(shell, async () => image, dist, createDesignCaptureCache(captures));
+      const first = await capture.batch!(inputs);
+      expect(requests.map(request => request.jobs.length)).toEqual([1, 6, 6, 6, 5, 3]);
+      expect(requests[0].jobs[0]).toMatchObject({ screen: { id: 'timed' }, measureSmoke: true });
+      expect(requests.every(request => gunzipSync(Buffer.from(request.prototypeGzip, 'base64')).toString() === 'fixture prototype')).toBe(true);
+      expect(peak).toBe(3);
+      expect(first.every(outcome => outcome !== undefined)).toBe(true);
+      expect(first.at(-1)).toMatchObject({ error: { code: 'design_capture_implementation_unavailable' } });
+
+      // A new commit with the same page files keeps the images. Timed checks and failures run again.
+      const next = 'e'.repeat(40);
+      await writeFile(path.join(dist, '.build-sha'), next + '\n');
+      requests.length = 0;
+      const second = await capture.batch!(inputs.map(row => ({ ...row, commit: next })));
+      expect(requests.flatMap(request => request.jobs.map(job => job.screen.id))).toEqual(['timed', 'broken']);
+      expect(second[1]).toMatchObject({ value: { implementation: thumbnail, takenAt: expect.any(String) } });
+      expect(second[0]).not.toMatchObject({ value: { takenAt: expect.anything() } });
+
+      requests.length = 0;
+      await capture.batch!([{ ...inputs[1], commit: next, fresh: true }]);
+      await writeFile(path.join(dist, 'index.html'), '<title>changed build</title>');
+      await capture.batch!([{ ...inputs[1], commit: next }]);
+      expect(requests).toHaveLength(2);
+    } finally {
+      await rm(root, { force: true, recursive: true });
+    }
+  });
+
+  it('ignores damaged and expired captures', async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'cds-captures-'));
+    let time = Date.parse('2026-12-01T00:00:00Z');
+    const key = 'f'.repeat(64), cache = createDesignCaptureCache(root, { now: () => new Date(time), maxAgeMs: 1000 });
+    try {
+      await cache.write(key, { page: 'fixture' });
+      expect(await cache.read(key)).toEqual({ takenAt: '2026-12-01T00:00:00.000Z', result: { page: 'fixture' } });
+      time += 1001;
+      expect(await cache.read(key)).toBeUndefined();
+      await cache.write(key, { page: 'fixture' });
+      await writeFile(path.join(root, key + '.json.gz'), 'damaged');
+      expect(await cache.read(key)).toBeUndefined();
+    } finally {
+      await rm(root, { force: true, recursive: true });
+    }
+  });
+
+  it('closes only the contexts of one capture and replaces a crashed browser', async () => {
+    const launched: Array<{ alive: boolean; contexts: Array<{ close: ReturnType<typeof vi.fn> }> }> = [];
+    const pool = createSharedDesignBrowser(async () => {
+      const state: (typeof launched)[number] = { alive: true, contexts: [] };
+      launched.push(state);
+      return { isConnected: () => state.alive, close: vi.fn(async () => { state.alive = false; }),
+        newContext: async () => { const context = { close: vi.fn(async () => {}) }; state.contexts.push(context); return context; } } as never;
+    });
+    const first = await pool.launch(), second = await pool.launch();
+    await first.newContext();
+    await second.newContext();
+    await first.close();
+    expect(first.isConnected()).toBe(false);
+    await expect(first.newContext()).rejects.toThrow('closed');
+    expect(launched).toHaveLength(1);
+    expect(launched[0].contexts.map(context => context.close.mock.calls.length)).toEqual([1, 0]);
+    launched[0].alive = false;
+    await pool.launch();
+    expect(launched).toHaveLength(2);
+    await pool.close();
+    expect(launched[1].alive).toBe(false);
   });
 });
