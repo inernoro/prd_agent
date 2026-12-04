@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Check, ChevronRight, Copy, Eye, Globe, Lock, QrCode, Settings2, Share2, Timer, Trash2, Users } from 'lucide-react';
 
 // 加载态一律走 MapSpinner（frontend-architecture 的强制规则）：品牌色与动效语言要统一，
@@ -38,6 +38,7 @@ import { isWideningBeyondCollaborators, runWithPrivateSourceGate } from './priva
 export function QuickSharePopover({
   anchorEl = null,
   inline = false,
+  createOnOpen = false,
   site,
   links,
   onClose,
@@ -46,6 +47,8 @@ export function QuickSharePopover({
 }: {
   anchorEl?: HTMLElement | null;
   inline?: boolean;
+  /** 打开就生成并复制链接：外面那颗按钮已经写着「分享」，不用再点一次 */
+  createOnOpen?: boolean;
   site: { id: string; title: string };
   /** 已加载的全部分享链接（本页 loadShares 的结果），面板自己从里面挑这个站点的那条 */
   links: ShareLinkItem[];
@@ -150,6 +153,16 @@ export function QuickSharePopover({
       setBusy(null);
     }
   };
+
+  const createdOnOpen = useRef(false);
+  useEffect(() => {
+    if (!createOnOpen || createdOnOpen.current) return;
+    createdOnOpen.current = true;
+    if (link) void copy(quickShareUrl(origin, link));
+    else void handleCreate();
+    // 只在打开那一刻做一次
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const patch = async (kind: 'visibility' | 'expiry', body: { visibility?: ShareVisibility; expiresInDays?: number }) => {
     if (!link) return;
