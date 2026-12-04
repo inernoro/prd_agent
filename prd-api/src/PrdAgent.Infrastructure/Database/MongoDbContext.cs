@@ -359,9 +359,6 @@ public class MongoDbContext
     public IMongoCollection<MdToPptRun> MdToPptRuns => _database.GetCollection<MdToPptRun>("md_to_ppt_runs");
     public IMongoCollection<MdToPptTemplate> MdToPptTemplates => _database.GetCollection<MdToPptTemplate>("md_to_ppt_templates");
 
-    // Desktop 更新加速缓存
-    public IMongoCollection<DesktopUpdateCache> DesktopUpdateCaches => _database.GetCollection<DesktopUpdateCache>("desktop_update_caches");
-
     // Web Hosting 网页托管与分享
     public IMongoCollection<HostedCollection> HostedCollections => _database.GetCollection<HostedCollection>("hosted_collections");
 
@@ -1892,23 +1889,6 @@ public class MongoDbContext
             // ignore
         }
         // ShortLinkCounters：仅依赖 _id 唯一（Id="global"），无需额外索引
-
-        // ========== Desktop 更新加速缓存索引 ==========
-
-        // DesktopUpdateCaches：(Version, Target) 唯一
-        try
-        {
-            DesktopUpdateCaches.Indexes.CreateOne(new CreateIndexModel<DesktopUpdateCache>(
-                Builders<DesktopUpdateCache>.IndexKeys.Ascending(x => x.Version).Ascending(x => x.Target),
-                new CreateIndexOptions { Name = "uniq_desktop_update_caches_version_target", Unique = true }));
-        }
-        catch (MongoCommandException ex) when (IsIndexConflict(ex))
-        {
-            // ignore
-        }
-        DesktopUpdateCaches.Indexes.CreateOne(new CreateIndexModel<DesktopUpdateCache>(
-            Builders<DesktopUpdateCache>.IndexKeys.Descending(x => x.CreatedAt),
-            new CreateIndexOptions { Name = "idx_desktop_update_caches_created" }));
 
         // ========== 作品投稿展示索引 ==========
 

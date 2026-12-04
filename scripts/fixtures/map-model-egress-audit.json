@@ -312,14 +312,6 @@
       },
       "purpose": "既有非模型出站集成/读取与网络工厂调用；新增或改变调用须重新审计，模型协议由统一出口拒绝"
     },
-    "prd-api/src/PrdAgent.Api/Services/DesktopUpdateAccelerator.cs": {
-      "calls": {
-        "call:CreateClient:77adf38926908006409526a5": 2,
-        "call:GetAsync:13b3cde5df4f406af6663496": 1,
-        "call:GetAsync:83cf4a217e4d1efce59e07da": 1
-      },
-      "purpose": "既有非模型出站集成/读取与网络工厂调用；新增或改变调用须重新审计，模型协议由统一出口拒绝"
-    },
     "prd-api/src/PrdAgent.Api/Services/DocumentStoreLiveTranscriptionRelay.cs": {
       "calls": {
         "call:SendAsync:39c9a364ff0837621ba3e313": 1,

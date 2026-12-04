@@ -4,14 +4,12 @@
 # 用法:
 #   ./quick.sh          - 启动后端服务（MAP API + 本地 LLM 网关 serving）
 #   ./quick.sh admin    - 启动Web管理后台
-#   ./quick.sh desktop  - 启动桌面客户端
-#   ./quick.sh all      - 同时启动后端 + Web管理后台 + 桌面端（统一输出到同一控制台）
-#   ./quick.sh check    - 桌面端本地 CI 等价检查（对齐 .github/workflows/ci.yml 的 desktop-check；不包含 tag/release 打包与签名）
-#   ./quick.sh ci       - 本地跑一遍 CI（server + admin + desktop），尽量在提交前暴露问题
+#   ./quick.sh all      - 同时启动后端 + Web管理后台（统一输出到同一控制台）
+#   ./quick.sh ci       - 本地跑一遍 CI（server + admin），尽量在提交前暴露问题
 #   ./quick.sh version  - 查看最近 10 个版本（git tags）
-#   ./quick.sh version v1.2.3 - 同步版本号 + git tag + git push origin tag
+#   ./quick.sh version v1.2.3 - git tag + git push origin tag
 #   ./quick.sh release-prepare 1.9.0 --notes-file <path>  - 备料：合并碎片 + 包裹 CHANGELOG + commit（不打 tag、不 push）
-#   ./quick.sh release 1.9.0  - 在备料 commit 之上同步版本号 + commit + tag + push
+#   ./quick.sh release 1.9.0  - 把备料 commit 推送并打 tag
 
 set -e
 
@@ -44,7 +42,6 @@ log_error() {
 ALL_API_PID=""
 ALL_LLMGW_PID=""
 ALL_ADMIN_PID=""
-ALL_DESKTOP_PID=""
 ALL_STOPPING=0
 ALL_EXIT_CODE=0
 
@@ -125,7 +122,7 @@ stop_all_services() {
     # 1) 尽量优雅：SIGINT（并行发送）
     local stop_jobs=""
     local pid
-    for pid in "$ALL_API_PID" "$ALL_LLMGW_PID" "$ALL_ADMIN_PID" "$ALL_DESKTOP_PID"; do
+    for pid in "$ALL_API_PID" "$ALL_LLMGW_PID" "$ALL_ADMIN_PID"; do
         if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
             kill_tree "$pid" INT &
             stop_jobs="$stop_jobs $!"
@@ -135,11 +132,11 @@ stop_all_services() {
         wait "$pid" 2>/dev/null
     done
 
-    if ! wait_pids_exit 8 "$ALL_API_PID" "$ALL_LLMGW_PID" "$ALL_ADMIN_PID" "$ALL_DESKTOP_PID"; then
+    if ! wait_pids_exit 8 "$ALL_API_PID" "$ALL_LLMGW_PID" "$ALL_ADMIN_PID"; then
         # 2) 超时升级：SIGTERM（并行发送）
         log_warn "Graceful stop timed out, sending SIGTERM..."
         stop_jobs=""
-        for pid in "$ALL_API_PID" "$ALL_LLMGW_PID" "$ALL_ADMIN_PID" "$ALL_DESKTOP_PID"; do
+        for pid in "$ALL_API_PID" "$ALL_LLMGW_PID" "$ALL_ADMIN_PID"; do
             if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
                 kill_tree "$pid" TERM &
                 stop_jobs="$stop_jobs $!"
@@ -150,11 +147,11 @@ stop_all_services() {
         done
     fi
 
-    if ! wait_pids_exit 5 "$ALL_API_PID" "$ALL_LLMGW_PID" "$ALL_ADMIN_PID" "$ALL_DESKTOP_PID"; then
+    if ! wait_pids_exit 5 "$ALL_API_PID" "$ALL_LLMGW_PID" "$ALL_ADMIN_PID"; then
         # 3) 继续超时：SIGKILL（并行发送）
         log_warn "Force stop timed out, sending SIGKILL..."
         stop_jobs=""
-        for pid in "$ALL_API_PID" "$ALL_LLMGW_PID" "$ALL_ADMIN_PID" "$ALL_DESKTOP_PID"; do
+        for pid in "$ALL_API_PID" "$ALL_LLMGW_PID" "$ALL_ADMIN_PID"; do
             if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
                 kill_tree "$pid" KILL &
                 stop_jobs="$stop_jobs $!"
@@ -166,7 +163,7 @@ stop_all_services() {
     fi
 
     # 回收 wrapper
-    for pid in "$ALL_API_PID" "$ALL_LLMGW_PID" "$ALL_ADMIN_PID" "$ALL_DESKTOP_PID"; do
+    for pid in "$ALL_API_PID" "$ALL_LLMGW_PID" "$ALL_ADMIN_PID"; do
         if [ -n "$pid" ]; then
             wait "$pid" 2>/dev/null
         fi
@@ -317,51 +314,9 @@ start_admin() {
     pnpm dev
 }
 
-# 启动桌面客户端
-start_desktop() {
-    log_info "Starting desktop client..."
-    cd "$SCRIPT_DIR/prd-desktop"
-    pnpm tauri:dev
-}
-
-# 桌面端本地CI等价检查（避免 CI desktop 才爆）
-check_desktop() {
-    log_info "Running desktop check (CI-equivalent)..."
-
-    # frontend checks (align with .github/workflows/ci.yml desktop-check)
-    cd "$SCRIPT_DIR/prd-desktop"
-    if [ ! -d "node_modules" ]; then
-        log_warn "node_modules not found, running pnpm install..."
-        pnpm install
-    fi
-
-    log_info "Type check frontend (tsc --noEmit)..."
-    pnpm tsc --noEmit
-
-    log_info "Build frontend..."
-    pnpm build
-
-    log_info "Generate Tauri icons..."
-    pnpm tauri:icons
-
-    # rust checks
-    cd "$SCRIPT_DIR/prd-desktop/src-tauri"
-
-    log_info "Cargo check..."
-    cargo check
-
-    log_info "Rust format (cargo fmt)..."
-    cargo fmt
-
-    log_info "Clippy (deny warnings)..."
-    cargo clippy -- -D warnings
-
-    log_success "Desktop check passed!"
-}
-
-# 本地跑一遍 CI（server + admin + desktop）
+# 本地跑一遍 CI（server + admin）
 check_ci() {
-    log_info "Running local CI checks (server + admin + desktop)..."
+    log_info "Running local CI checks (server + admin)..."
 
     # server checks (align with .github/workflows/ci.yml server-build)
     log_info "Server: dotnet restore/build/test..."
@@ -380,24 +335,7 @@ check_ci() {
     pnpm tsc --noEmit
     pnpm build
 
-    # desktop checks (reuse existing)
-    check_desktop
-
     log_success "Local CI checks passed!"
-}
-
-# 同步桌面端版本号（让打包产物文件名跟随版本号）
-# - 支持：./quick.sh version v1.2.4 或 ./quick.sh version 1.2.4
-# - 不传参时：自动从 git tag（git describe --tags --abbrev=0）推断
-sync_desktop_version() {
-    log_info "Syncing desktop version..."
-    cd "$SCRIPT_DIR"
-    if [ ! -f "$SCRIPT_DIR/scripts/sync-desktop-version.sh" ]; then
-        log_error "Missing script: $SCRIPT_DIR/scripts/sync-desktop-version.sh"
-        exit 1
-    fi
-    bash "$SCRIPT_DIR/scripts/sync-desktop-version.sh" "${1:-}"
-    log_success "Desktop version synced!"
 }
 
 # 查看最近 10 个版本
@@ -428,7 +366,7 @@ show_recent_versions() {
     echo "$tags"
 }
 
-# 发布版本：同步版本号 -> tag -> push tag
+# 发布版本：tag -> push tag
 # - 用法：./quick.sh version v1.2.3
 publish_version_tag() {
     local raw_version="${1:-}"
@@ -450,7 +388,7 @@ publish_version_tag() {
         exit 1
     fi
 
-    # 规范化版本号（去掉 v 前缀用于文件，保留用于 tag）
+    # 规范化版本号（tag 统一带 v 前缀）
     local version="$raw_version"
     if [[ "$version" == v* ]]; then
         version="${version:1}"
@@ -469,9 +407,6 @@ publish_version_tag() {
         log_info "To delete it: git tag -d $tag_name && git push origin :refs/tags/$tag_name"
         exit 1
     fi
-
-    log_info "Syncing desktop version to $version..."
-    sync_desktop_version "$version"
 
     if ! git diff --quiet 2>/dev/null; then
         log_warn "Working tree has uncommitted changes; tag will point to current HEAD."
@@ -486,75 +421,28 @@ publish_version_tag() {
     log_success "Version published: $tag_name"
 }
 
-# 发布新版本：同步版本号 -> commit -> tag -> push
+# 发布新版本：推送备料 commit -> tag -> push tag
 # - 用法：./quick.sh release 1.4.32
-# - 一气呵成：同步版本 -> git commit -> git tag -> git push
 release_version() {
-    local raw_version="${1:-}"
-    
-    if [ -z "$raw_version" ]; then
+    if [ -z "${1:-}" ]; then
         log_error "Usage: ./quick.sh release <version>"
         log_error "Example: ./quick.sh release 1.4.32"
         exit 1
     fi
-    
+
     cd "$SCRIPT_DIR"
-    
-    # 规范化版本号（去掉 v 前缀用于文件，保留用于 tag）
-    local version="$raw_version"
-    if [[ "$version" == v* ]]; then
-        version="${version:1}"
-    fi
-    local tag_name="v$version"
-    
-    # 验证版本号格式
-    if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+([\-+][0-9A-Za-z\.\-]+)?$ ]]; then
-        log_error "Invalid version: '$raw_version' (expected like v1.2.3 / 1.2.3)"
-        exit 1
-    fi
-    
-    # 检查是否有未提交的更改（除了即将修改的版本文件）
     if ! git diff --quiet HEAD 2>/dev/null; then
         log_warn "You have uncommitted changes. Please commit or stash them first."
         git status --short
         exit 1
     fi
-    
-    # 检查 tag 是否已存在
-    if git rev-parse "$tag_name" >/dev/null 2>&1; then
-        log_error "Tag '$tag_name' already exists!"
-        log_info "To delete it: git tag -d $tag_name && git push origin :refs/tags/$tag_name"
-        exit 1
-    fi
-    
-    log_info "=== Release $tag_name ==="
-    
-    # Step 1: 同步版本号
-    log_info "[1/4] Syncing version to $version..."
-    bash "$SCRIPT_DIR/scripts/sync-desktop-version.sh" "$version"
-    
-    # Step 2: Git add & commit
-    log_info "[2/4] Committing version changes..."
-    git add prd-desktop/src-tauri/tauri.conf.json \
-            prd-desktop/src-tauri/Cargo.toml \
-            prd-desktop/package.json
-    git commit -m "chore(release): 发布版本 $version"
-    
-    # Step 3: 创建 tag
-    log_info "[3/4] Creating tag $tag_name..."
-    git tag "$tag_name"
-    
-    # Step 4: 推送 commit 和 tag
-    log_info "[4/4] Pushing to remote..."
+
+    log_info "Pushing release commit..."
     git push
-    git push origin "$tag_name"
-    
-    log_success "=== Release $tag_name completed! ==="
-    log_info "GitHub Actions will now build and publish the release."
-    log_info "Check progress at: https://github.com/inernoro/prd_agent/actions"
+    publish_version_tag "$1"
 }
 
-# 同时启动后端 + Web管理后台 + 桌面端
+# 同时启动后端 + Web管理后台
 start_all() {
     log_info "Starting all services..."
 
@@ -562,7 +450,6 @@ start_all() {
     ALL_API_PID=""
     ALL_LLMGW_PID=""
     ALL_ADMIN_PID=""
-    ALL_DESKTOP_PID=""
 
     # 捕获退出信号：同时停止全部进程（并递归清理子进程）
     trap stop_all_services INT TERM
@@ -592,25 +479,6 @@ start_all() {
     ) 2>&1 | prefix_lines "[admin] " ) &
     ALL_ADMIN_PID=$!
 
-    # 3) 并行启动桌面端（不等待启动完成）
-    log_info "Starting desktop client in background..."
-    ( (
-        cd "$SCRIPT_DIR/prd-desktop" || { echo "cd failed: $SCRIPT_DIR/prd-desktop"; exit 1; }
-        NEED_INSTALL=0
-        if [ ! -d "node_modules" ]; then
-            NEED_INSTALL=1
-        fi
-        if [ ! -f "node_modules/@tauri-apps/plugin-shell/package.json" ]; then
-            NEED_INSTALL=1
-        fi
-        if [ "$NEED_INSTALL" -eq 1 ]; then
-            echo "node_modules incomplete, running: pnpm install --frozen-lockfile"
-            pnpm install --frozen-lockfile
-        fi
-        pnpm tauri:dev
-    ) 2>&1 | prefix_lines "[desktop] " ) &
-    ALL_DESKTOP_PID=$!
-
     if ! wait_for_llmgw_ready "$ALL_LLMGW_PID"; then
         ALL_EXIT_CODE=1
         stop_all_services
@@ -624,14 +492,12 @@ start_all() {
     log_info "API PID: $ALL_API_PID"
     log_info "LLM gateway serving PID: $ALL_LLMGW_PID"
     log_info "Admin PID: $ALL_ADMIN_PID"
-    log_info "Desktop PID: $ALL_DESKTOP_PID"
     log_info "Press Ctrl+C to stop all services"
 
-    # 等待三个 wrapper 退出（任一退出不影响其它继续运行）
+    # 等待各个 wrapper 退出（任一退出不影响其它继续运行）
     wait "$ALL_API_PID" 2>/dev/null || true
     wait "$ALL_LLMGW_PID" 2>/dev/null || true
     wait "$ALL_ADMIN_PID" 2>/dev/null || true
-    wait "$ALL_DESKTOP_PID" 2>/dev/null || true
 }
 
 # 显示帮助信息
@@ -643,14 +509,12 @@ show_help() {
     echo "Commands:"
     echo "  (default)  Start backend server (MAP API + local LLM gateway serving)"
     echo "  admin      Start admin panel (prd-admin)"
-    echo "  desktop    Start desktop client (prd-desktop)"
-    echo "  all        Start backend (API + LLM gateway serving) + admin + desktop together (single console output)"
-    echo "  check      Run desktop CI-equivalent checks (same as ci.yml desktop-check; excludes desktop-release packaging/signing)"
-    echo "  ci         Run local CI checks (server + admin + desktop)"
-    echo "  version           Show recent 10 versions; pass a version to sync+tag+push"
+    echo "  all        Start backend (API + LLM gateway serving) + admin together (single console output)"
+    echo "  ci         Run local CI checks (server + admin)"
+    echo "  version           Show recent 10 versions; pass a version to tag+push"
     echo "  release-prepare   Assemble fragments + wrap CHANGELOG version header + commit"
     echo "                    Usage: ./quick.sh release-prepare 1.9.0 --notes-file <path>"
-    echo "  release           One-shot: sync version files + commit + tag + push"
+    echo "  release           Push the prepared commit, then tag + push the tag"
     echo "                    Usage: ./quick.sh release 1.9.0  (run release-prepare first)"
     echo "  help              Show this help message"
     echo ""
@@ -664,14 +528,8 @@ case "${1:-}" in
     "admin")
         start_admin
         ;;
-    "desktop")
-        start_desktop
-        ;;
     "all")
         start_all
-        ;;
-    "check")
-        check_desktop
         ;;
     "ci")
         check_ci

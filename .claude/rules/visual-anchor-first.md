@@ -2,7 +2,6 @@
 paths:
   - "prd-admin/src/**/*.tsx"
   - "prd-admin/src/**/*.css"
-  - "prd-desktop/src/**/*.tsx"
   - "llmgw/web/src/**/*.tsx"
   - "llmgw/web/src/**/*.css"
   - "cds/web/src/**/*.tsx"

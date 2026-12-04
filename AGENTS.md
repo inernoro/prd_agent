@@ -18,7 +18,6 @@ PRD Agent 是工程名称，MAP 是产品平台：围绕产品知识、需求、
 |---|---|
 | `prd-api/` | .NET 8 API 与后台任务；[模块约定](prd-api/CLAUDE.md) |
 | `prd-admin/` | React + Vite Web；[模块约定](prd-admin/CLAUDE.md) |
-| `prd-desktop/` | Tauri 桌面端；[模块约定](prd-desktop/CLAUDE.md) |
 | `llmgw/` | 统一模型网关，含控制台与 serving；[模块约定](llmgw/AGENTS.md) |
 | `cds/` | CDS 控制面与 Web；[模块约定](cds/CLAUDE.md) |
 | `claude-sdk-sidecar/` | Agent SDK 侧车；[说明](claude-sdk-sidecar/README.md) |
@@ -101,8 +100,8 @@ python3 .claude/skills/cds/cli/cdscli.py deployment-run diagnose <runId>
 | 改动 | 最低验证要求 |
 |---|---|
 | `prd-api/**/*.cs` | 有 SDK 时先 build。API 镜像构建成功只证明 API 项目编译；sln 与非集成、非手工 xUnit 以 CI `Server Build & Test` 为远端判据。 |
-| `prd-admin/`、`prd-desktop/` 的 TS/TSX | 在对应模块跑 `pnpm tsc --noEmit`、`pnpm lint`，改动文件零新增告警；改 CSS 另跑 `pnpm build`。 |
-| 含测试的模块 | 跑模块测试套件；Desktop Vitest 用 `pnpm test --run` 避免 watch。C# 常规测试过滤为 `Category!=Integration&Category!=Manual`。 |
+| `prd-admin/` 的 TS/TSX | 在对应模块跑 `pnpm tsc --noEmit`、`pnpm lint`，改动文件零新增告警；改 CSS 另跑 `pnpm build`。 |
+| 含测试的模块 | 跑模块测试套件。C# 常规测试过滤为 `Category!=Integration&Category!=Manual`。 |
 | C# Integration / Manual | 仅按 `FullyQualifiedName` 点名受影响用例，先确认外部依赖和费用，禁止无过滤全跑；模块旧文档中的无过滤示例也须按此收窄。 |
 | `prd-api/tests/PrdAgent.Tests/` | 不引用 API 项目；测试 API 源文件时核对 csproj 的链接编译项，防止只编生产镜像遗漏测试编译错误。 |
 | `llmgw/` | 按 [模块校验表](llmgw/AGENTS.md)；`cds/` 与其他模块以其约定、package scripts 和实际 workflow 为准。 |
