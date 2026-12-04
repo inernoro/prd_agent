@@ -125,7 +125,8 @@ describe('private CDS design workspace', () => {
 
   function openWorkspace(planning?: EngineeringPlanningService, storeDirectory = directory,
     captureCover?: (prototype: Buffer, target: DesignReferenceTarget) => Promise<Buffer | undefined>,
-    referenceCapture?: import('../../src/services/design-framework-browser.js').DesignReferenceCapture) {
+    referenceCapture?: import('../../src/services/design-framework-browser.js').DesignReferenceCapture,
+    shipping?: ConstructorParameters<typeof DesignWorkspaceService>[1]['shipping']) {
     const dependencies = {
       now: () => new Date(clock),
       approvedPlanFor: async (project: string, plan: string) => project === projectId && plan === 'PLN-approved'
@@ -151,6 +152,7 @@ describe('private CDS design workspace', () => {
       ...dependencies,
       ...(captureCover ? { captureCover } : {}),
       ...(referenceCapture ? { referenceCapture } : {}),
+      ...(shipping ? { shipping } : {}),
       ...(planning ? {
         findDebt: async (project, debtId, sourceRef) => await planning.designAcceptanceDebt(project, debtId, sourceRef) === debtId,
         resolveDebtProposal: (project, proposalId, sourceRef) => planning.designAcceptanceDebt(project, proposalId, sourceRef),
@@ -232,6 +234,32 @@ describe('private CDS design workspace', () => {
       body: JSON.stringify({ type, requestId, ...fields }),
     });
   }
+
+  it('returns the design content while the individual shipping lookup is pending', async () => {
+    const uploaded = await publish('content-with-slow-shipping', draft());
+    const { designId, version } = (await uploaded.json()).result;
+    let allowShipping!: () => void;
+    const shippingGate = new Promise<void>(resolve => { allowShipping = resolve; });
+    const shipping = vi.fn(async () => {
+      await shippingGate;
+      return { pullRequests: new Map() };
+    });
+    base = await openApi(openWorkspace(undefined, directory, undefined, undefined, shipping));
+    const query = `designId=${designId}&version=${version}`;
+    const full = get(`?${query}`);
+    try {
+      await vi.waitFor(() => expect(shipping).toHaveBeenCalledTimes(1));
+      const content = await get(`?${query}&view=content`);
+      expect(content.status).toBe(200);
+      const entry = (await content.json()).designs[0];
+      expect(entry).toMatchObject({ id: designId, controlDetailsDeferred: true, versions: [{ version }] });
+      expect(entry).not.toHaveProperty('shipping');
+      expect(entry).not.toHaveProperty('activity');
+      expect(shipping).toHaveBeenCalledTimes(1);
+    } finally { allowShipping(); }
+    expect((await (await full).json()).designs[0]).toHaveProperty('shipping');
+    expect(await (await get(`?view=control&designId=${designId}`)).json()).toMatchObject({ activity: [], shipping: expect.any(Object) });
+  });
 
   it('backfills old preview thumbnails on first authorized read, with the same assets on repeated reads', async () => {
     const uploaded = await publish('thumbnail-old-draft', draft('Preview without screenshots'));

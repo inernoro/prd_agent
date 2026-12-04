@@ -18536,7 +18536,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
             error: { message: inspectResult.stderr || inspectResult.stdout || 'docker inspect failed' },
             details: { hostPort: svc.hostPort, inspectExitCode: inspectResult.exitCode },
           });
-          stateService.save();
+          stateService.save([{ kind: 'global' }]);
           res.json({ logs: message });
           return;
         }
@@ -18572,7 +18572,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
         logs: normalizeLogText(masked, 500),
         details: { masked: mask, hostPort: svc.hostPort },
       });
-      stateService.save();
+      stateService.save([{ kind: 'global' }]);
       res.json(logPayloadForHumanView(req, { logs: masked }));
     } catch (err) {
       res.status(500).json({ error: (err as Error).message });

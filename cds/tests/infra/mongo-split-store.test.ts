@@ -1228,6 +1228,8 @@ describe('MongoSplitStateBackingStore', () => {
     seed.projects = [{ id: 'p', slug: 'p', name: 'P', kind: 'git', createdAt: 't', updatedAt: 't',
       agentKeys: [{ id: 'key', label: 'test', hash: 'unused', createdAt: 't' }] } as Project];
     seed.globalAgentKeys = [{ id: 'global-key', label: 'test', hash: 'unused', createdAt: 't' } as never];
+    seed.cdsConnections = { partner: { id: 'partner', name: 'Partner', partnerKind: 'map', status: 'active', scopes: [], createdAt: 't' } };
+    seed.uptimeMonitors = { monitor: { id: 'monitor', name: 'Monitor', kind: 'functional', enabled: true, createdAt: 't', updatedAt: 't' } };
     seed.deploymentRuns = { unrelated: makeRun('unrelated', 'unused') };
     seed.deploymentRuns.unrelated.events![0].message = 'large-unrelated-log'.repeat(60000);
     store.save(seed); await store.flush();
@@ -1237,8 +1239,9 @@ describe('MongoSplitStateBackingStore', () => {
     return { handle, store, state };
   }
 
-  it.each(['deploy-duration', 'release-duration', 'webhook', 'project-key', 'global-key'])('真实%s调用只保存相关集合且冷读保留结果', async (kind) => {
+  it.each(['deploy-duration', 'release-duration', 'webhook', 'project-key', 'global-key', 'connection', 'monitor', 'legacy-data'])('真实%s调用只保存相关集合且冷读保留结果', async (kind) => {
     const { handle, store, state } = await hotMutatorFixture();
+    const at = '2026-12-04T00:00:00.000Z';
     const cloneSpy = vi.spyOn(globalThis, 'structuredClone');
     try {
       if (kind === 'deploy-duration') state.recordDeployDuration('p', 'release', 1234);
@@ -1246,6 +1249,11 @@ describe('MongoSplitStateBackingStore', () => {
       if (kind === 'webhook') state.recordGithubWebhookDelivery(makeDelivery('new-hook', '2026-10-13T00:00:00Z'));
       if (kind === 'project-key') state.touchAgentKeyLastUsed('p', 'key');
       if (kind === 'global-key') state.touchGlobalAgentKeyLastUsed('global-key');
+      if (kind === 'connection') state.updateCdsConnection('partner', { lastUsedAt: at });
+      if (kind === 'monitor') state.recordMonitorObservation('monitor', { at, ok: true, elapsedMs: 10, results: [] });
+      if (kind === 'legacy-data') state.recordLegacyDataObservations([
+        { projectId: 'p', sourceIdentity: 'source', dataIdentity: 'data', marker: 'test', device: 1, inode: 2 },
+      ], Date.parse(at));
       await state.flush();
       expect(cloneSpy.mock.calls.some(call => call[0] === state.getState())).toBe(false);
       expect(handle.branches.bulkWrites).toHaveLength(0);
@@ -1258,6 +1266,9 @@ describe('MongoSplitStateBackingStore', () => {
     if (kind === 'webhook') expect(cold.getGithubWebhookDeliveries()[0].id).toBe('new-hook');
     if (kind === 'project-key') expect(cold.getState().projects![0].agentKeys![0].lastUsedAt).toBeTruthy();
     if (kind === 'global-key') expect(cold.getState().globalAgentKeys![0].lastUsedAt).toBeTruthy();
+    if (kind === 'connection') expect(cold.getCdsConnection('partner')?.lastUsedAt).toBe(at);
+    if (kind === 'monitor') expect(cold.getUptimeMonitor('monitor')?.observations?.[0].at).toBe(at);
+    if (kind === 'legacy-data') expect(cold.getLegacyDataCases('p')[0].lastObservedAt).toBe(at);
     await reopened.close(); await store.close();
   });
 
