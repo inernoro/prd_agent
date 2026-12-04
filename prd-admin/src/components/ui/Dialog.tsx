@@ -130,7 +130,7 @@ export function Dialog({
 
           {/* px-4 同时兼作 Safari 的 box-shadow 呼吸位——上一版内边距挂在外层容器上，
               滚动容器自身零内边距才需要 -mx-1 px-1 那个补丁，现在内边距就在这里了。 */}
-          <div className="flex-1 min-h-0 overflow-y-auto px-4 pb-4 pt-2 prd-dialog-body">{content}</div>
+          <div className="flex-1 min-h-0 overflow-y-auto px-4 pb-4 pt-2 prd-dialog-body scroll-p-2">{content}</div>
 
           {actions && (
             <div className="shrink-0 flex items-center justify-end gap-2 px-3 py-2.5 prd-dialog-actions">

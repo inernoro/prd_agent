@@ -104,7 +104,9 @@ export function GatherStage({ session, onPhase, lines, flight }: { session: Sess
         const nw = node.offsetWidth, nh = node.offsetHeight;
         /* 左右两列对着核站，中间一行离核最远，形成一个弧 */
         const bow = rows > 1 ? Math.abs(row - (rows - 1) / 2) / ((rows - 1) / 2) : 0;
-        const x = narrow ? w / 2 : left ? cx - Math.max(245, w * 0.225) - nw / 2 + bow * 34 : cx + Math.max(245, w * 0.225) + nw / 2 - bow * 34;
+        /* 窗口窄的时候往里收，句子不伸到画面外面 */
+        const out = Math.min(Math.max(245, w * 0.225) + nw / 2 - bow * 34, cx - nw / 2 - 16);
+        const x = narrow ? w / 2 : left ? cx - out : cx + out;
         const y = narrow ? start + i * rowsOf.step : h * 0.42 + (row - (rows - 1) / 2) * h * 0.215;
         const enter = ease((t - i * 90) / 520), go = ease((t - absorbAt(i)) / 700);
         node.style.opacity = String(flying ? ease((flight.current.at - HAND_OVER.from) / HAND_OVER.for) : enter * (1 - ease((go - 0.1) / 0.5)));

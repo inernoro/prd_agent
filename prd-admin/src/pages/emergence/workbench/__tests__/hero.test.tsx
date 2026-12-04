@@ -136,7 +136,7 @@ it('核摆在文字和卡片中间空出来的地方，各种窗口都不压字�
 });
 it('手机上材料标签和建议各占一行横着滑，矮的手机核和标题一起往上收，「提问」才不会被挤出去', () => {
   const css = readFileSync('src/pages/emergence/workbench/workbench.css', 'utf8'), phone = css.slice(css.indexOf('@media (max-width: 767px)')), low = css.slice(css.indexOf('@media (max-width: 767px) and (max-height: 740px)'));
-  expect(phone).toContain('  .emw-scope { flex-wrap: nowrap; overflow-x: auto;');
+  expect(phone).toMatch(/ {2}\.emw-scope \{ flex-wrap: nowrap;[^}]*overflow-x: auto;/);
   expect(phone).toContain('  .emw-scope > * { flex: none; }');
   expect(css).toMatch(/\.emw-suggest \{ display: flex;[^}]*overflow-x: auto;/);
   const top = (block: string) => Number(block.match(/\.emw-hero \{[^}]*?padding(?:-top)?: (\d+)px/)![1]), at = (y0: number) => heroLayout({ w: 359, h: 539, phone: true, narrow: true }, { x0: 14, y0, x1: 345, y1: y0 + 300 }, { x0: 0, y0: 600, x1: 359, y1: 800 }, { x0: 14, y0: y0 + 100, x1: 345, y1: y0 + 300 });

@@ -279,7 +279,7 @@ export function EmergenceWorkbench() {
         </section>
         <section className="emw-recent" aria-label="最近涌现" data-tour-id="emergence-tree-list"><h2>最近涌现</h2>{historyError ? <ReadAgain text={historyError} onRetry={() => void loadHistory()} /> : !history ? <MapSectionLoader text="正在读取" /> : past.length ? <HistoryGrid items={past.slice(0, 4)} onOpen={pickHistory} /> : <p>做过的涌现会出现在这里。</p>}</section>
       </div>}
-      {mode === 'home' && reading && <SourceReader />}
+      {mode === 'home' && reading && <SourceReader over />}
 
       {mode === 'discussion' && (opening === 'loading' ? <MapSectionLoader text="正在打开这次涌现" /> : <div className="emw-talk" data-reading={reading ? '' : undefined}>
         <div className="emw-talk-main">

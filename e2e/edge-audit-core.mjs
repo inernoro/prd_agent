@@ -9,6 +9,8 @@
 /** 有意这样画的，逐条写明原因。选择器对上「被切的」和「切它的」才算 */
 export const ALLOW = [
   { what: '.emw-cover .emw-planet', by: '.emw-cover', why: '历史封面是一张画，行星有意伸出画框' },
+  { what: '.emw-hero-fx > img', by: '.emw-hero-fx', why: '首页垫底的静态图，四周本来就渐隐到看不见' },
+  { what: '.emw-ignite, .emw-hero-fx', by: '.emw', why: '首页的太阳跟着内容一起滚走' },
 ];
 
 /**
@@ -46,14 +48,16 @@ export const EDGE_FN = (opts) => {
   /* ── 实际画到哪 ── */
   const scaleOf = (el, r) => el.offsetWidth ? r.width / el.offsetWidth : 1;
   /** 阴影往四边伸多远。模糊的那一圈越往外越淡，只算看得出来的一半 */
-  const shadows = (text, k) => {
+  const shadows = (text, k, solidOnly) => {
     const out = { l: 0, t: 0, r: 0, b: 0 };
     if (!text || text === 'none') return out;
     for (const part of text.split(/,(?![^(]*\))/)) {
       if (/inset/.test(part)) continue;
       const color = /(rgba?|color|oklab|oklch|hsla?)\([^)]*\)/.exec(part)?.[0] ?? 'rgb(0,0,0)', n = part.replace(color, '').match(/-?[\d.]+px/g)?.map(num) ?? [];
       if (alphaOf(color) < 0.06 || n.length < 2) continue;
-      const [x, y, blur = 0, spread = 0] = n, reach = spread + blur * 0.45;
+      const [x, y, blur = 0, spread = 0] = n;
+      if (solidOnly && blur > 1) continue;
+      const reach = spread + blur * 0.45;
       out.l = Math.max(out.l, (reach - x) * k); out.r = Math.max(out.r, (reach + x) * k); out.t = Math.max(out.t, (reach - y) * k); out.b = Math.max(out.b, (reach + y) * k);
     }
     return out;
@@ -78,11 +82,12 @@ export const EDGE_FN = (opts) => {
     const s = css(el), r = el.getBoundingClientRect(), k = scaleOf(el, r), o = ring(s) * k;
     let at = box(r);
     const sh = shadows(s.boxShadow, k), drop = /drop-shadow/.test(s.filter) ? shadows([...s.filter.matchAll(/drop-shadow\(((?:[^()]|\([^)]*\))*)\)/g)].map((m) => m[1]).join(','), k) : { l: 0, t: 0, r: 0, b: 0 };
-    const e = { l: 0, t: 0, r: 0, b: 0 };
-    for (const side of ['l', 't', 'r', 'b']) e[side] = Math.max(o, sh[side], drop[side], 0);
+    const solid = shadows(s.boxShadow, k, true), e = { l: 0, t: 0, r: 0, b: 0 }, hard = { l: 0, t: 0, r: 0, b: 0 };
+    for (const side of ['l', 't', 'r', 'b']) { e[side] = Math.max(o, sh[side], drop[side], 0); hard[side] = Math.max(o, solid[side], 0); }
+    const line = grow(at, hard);
     at = grow(at, e);
     if (el.tagName.toLowerCase() === 'svg' && s.overflow === 'visible') { const d = drawn(el); if (d) at = join(at, d); }
-    return { box: box(r), at };
+    return { box: box(r), at, line };
   };
 
   /* ── 谁会切它 ── */
@@ -116,7 +121,7 @@ export const EDGE_FN = (opts) => {
 
   /** 一个元素：往上一层层看，画到的范围有没有超出可见框 */
   const check = (el) => {
-    const { box: own, at } = painted(el);
+    const { box: own, at, line } = painted(el);
     if (empty(own)) return;
     let left = at;
     for (const c of clippers(el)) {
@@ -131,6 +136,9 @@ export const EDGE_FN = (opts) => {
         const fill = /^(img|video|iframe|canvas|svg)$/i.test(el.tagName) ? -TOLERANCE : TOLERANCE;
         if (past(own, c.inner, a) > fill && past(own, c.inner, b) > fill) continue;
         if (c.ellipsis && axis === 'x' || c.clamp && axis === 'y') continue;
+        /* 窗口边上只有一层虚影出去，不算切；画布上的连线和图形跟着画布走 */
+        if (c.el === document.documentElement && past(line, c.inner, side) <= TOLERANCE) continue;
+        if (c.pan && el.tagName.toLowerCase() === 'svg') continue;
         if (c.pan) { if (inside) report('贴着画布边，外圈被切', el, c.el, name, over, left); continue; }
         if (axis === 'x' ? c.scrollX : c.scrollY) {
           /* 滚到头还看不到的才算切掉；键盘聚焦时浏览器刚把它滚进来，外圈就该看得全 */
@@ -140,7 +148,7 @@ export const EDGE_FN = (opts) => {
           else if (opts.focused && inside && el === document.activeElement) report('聚焦时滚进来了，外圈还在外面', el, c.el, name, over, left);
           continue;
         }
-        report(inside ? '外圈被切' : '本身被切', el, c.el, name, over, left);
+        report(!inside ? '本身被切' : past(line, c.inner, side) > TOLERANCE ? '外圈被切' : '阴影被切', el, c.el, name, over, left);
       }
       left = { l: c.x ? Math.max(left.l, c.inner.l) : left.l, r: c.x ? Math.min(left.r, c.inner.r) : left.r, t: c.y ? Math.max(left.t, c.inner.t) : left.t, b: c.y ? Math.min(left.b, c.inner.b) : left.b };
     }
@@ -159,12 +167,13 @@ export const EDGE_FN = (opts) => {
       for (const r of [...range.getClientRects()].slice(0, 40)) {
         if (r.width < 1) continue;
         /* 行框的顶是字体的上沿，字实际画到哪按字形算 */
-        const base = r.top + m.fontBoundingBoxAscent, ink = { l: r.left, r: r.right, t: base - m.actualBoundingBoxAscent, b: base + m.actualBoundingBoxDescent };
+        const base = r.top + m.fontBoundingBoxAscent; let ink = { l: r.left, r: r.right, t: base - m.actualBoundingBoxAscent, b: base + m.actualBoundingBoxDescent };
         for (const c of clippers(el, true)) {
           if (empty(cut(ink, c.inner))) break;
           if (c.y && !c.scrollY && !c.pan) for (const [side, name] of [['t', '上'], ['b', '下']]) { const over = past(ink, c.inner, side); if (over > 1) report(over > (ink.b - ink.t) * 0.3 ? '文字被切掉半行' : '文字的上下沿被切', el, c.el, name, over, ink); }
           if (c.x && !c.scrollX && !c.pan && !c.ellipsis && !c.clamp && past(ink, c.inner, 'r') > 1.5) report('文字横着被切断', el, c.el, '右', past(ink, c.inner, 'r'), ink);
           if (c.scrollX || c.scrollY || c.pan) break;
+          ink = { l: c.x ? Math.max(ink.l, c.inner.l) : ink.l, r: c.x ? Math.min(ink.r, c.inner.r) : ink.r, t: c.y ? Math.max(ink.t, c.inner.t) : ink.t, b: c.y ? Math.min(ink.b, c.inner.b) : ink.b };
         }
       }
     }
@@ -200,9 +209,15 @@ export const EDGE_FN = (opts) => {
     const q = box(r), mid = o / 2, w = r.width, h = r.height;
     const spots = [0.25, 0.5, 0.75].flatMap((f) => [['上', q.l + w * f, q.t - mid], ['下', q.l + w * f, q.b + mid], ['左', q.l - mid, q.t + h * f], ['右', q.r + mid, q.t + h * f]]);
     const hit = {};
+    const clips = [...clippers(el)];
     for (const [name, x, y] of spots) {
+      if (clips.some((c) => c.x && (x < c.inner.l || x > c.inner.r) || c.y && (y < c.inner.t || y > c.inner.b))) continue;   // 这一点已经被切掉，上面报过了
       const top = document.elementsFromPoint(x, y).find((t) => t !== document.documentElement && (paints(t, css(t)) && alphaOf(css(t).backgroundColor) > 0.5 || /^(IMG|VIDEO|IFRAME)$/.test(t.tagName)));
       if (!top || top.contains(el) || el.contains(top)) continue;
+      if (clips.some((c) => c.pan && !c.el.querySelector('.react-flow__viewport')?.contains(top))) continue;                        // 画布拖到了浮着的面板下面
+      /* 连它自己都盖住一大块的，是上面开了一层东西，不是描边被邻居压住 */
+      const over = cut(q, box(top.getBoundingClientRect()));
+      if (!empty(over) && (over.r - over.l) * (over.b - over.t) > w * h * 0.25) continue;
       let root = el.parentElement; while (root && !root.contains(top)) root = root.parentElement;
       const mine = level(el, root), other = level(top, root), later = Boolean(el.compareDocumentPosition(top) & Node.DOCUMENT_POSITION_FOLLOWING);
       if (other > mine || (other === mine && later && (other > -0.5 || !ring(s)))) hit[name] = top;
@@ -232,14 +247,18 @@ export const BOTTOM_FN = (scope) => {
   const out = [], ok = (el) => { const s = getComputedStyle(el), r = el.getBoundingClientRect(); return s.visibility !== 'hidden' && Number(s.opacity) > 0.05 && r.width > 4 && r.height > 4; };
   for (const box of [...document.querySelectorAll(scope)].flatMap((root) => [root, ...root.querySelectorAll('*')])) {
     if (!/auto|scroll/.test(getComputedStyle(box).overflowY) || box.scrollHeight <= box.clientHeight + 4 || box.clientHeight < 40 || !ok(box)) continue;
-    const was = box.scrollTop;
-    box.style.scrollBehavior = 'auto'; box.scrollTop = box.scrollHeight;
+    const frame0 = box.getBoundingClientRect(), mid = document.elementFromPoint(frame0.left + frame0.width / 2, frame0.top + Math.min(frame0.height, innerHeight - frame0.top) / 2);
+    if (!mid || !box.contains(mid)) continue;                       // 上面开着别的东西
+    /* 外面套着的也滚到头：人会接着往下滑 */
+    const outer = []; for (let at = box; at; at = at.parentElement) if (at === box || /auto|scroll/.test(getComputedStyle(at).overflowY)) outer.push([at, at.scrollTop]);
+    box.style.scrollBehavior = 'auto'; for (const [at] of outer) at.scrollTop = at.scrollHeight;
     const frame = box.getBoundingClientRect(), last = [...box.querySelectorAll('button, a[href], input, textarea, p, li, strong')].filter(ok).filter((el) => el.getBoundingClientRect().bottom <= frame.bottom + 1 && el.getBoundingClientRect().top >= frame.top).sort((a, b) => b.getBoundingClientRect().bottom - a.getBoundingClientRect().bottom)[0];
     if (last) {
       const r = last.getBoundingClientRect(), x = r.left + Math.min(r.width / 2, 60), y = r.bottom - Math.min(6, r.height / 3), top = document.elementFromPoint(x, y);
-      if (top && !last.contains(top) && !top.contains(last)) out.push({ rule: '滚到头，最后一项被压住', what: `${last.tagName.toLowerCase()}.${String(last.className).split(' ')[0]}`, words: last.innerText.trim().slice(0, 18), by: `${top.tagName.toLowerCase()}.${String(top.className).split(' ')[0]}`, side: '下', px: Math.round(r.bottom - top.getBoundingClientRect().top), more: '', at: { l: r.left, t: r.top, r: r.right, b: r.bottom } });
+      const floats = (el) => { for (let at = el; at && at !== box; at = at.parentElement) if (/fixed|sticky/.test(getComputedStyle(at).position)) return true; return false; };
+      if (top && !last.contains(top) && !top.contains(last) && (!box.contains(top) || floats(top))) out.push({ rule: '滚到头，最后一项被压住', what: `${last.tagName.toLowerCase()}.${String(last.className).split(' ')[0]}`, words: last.innerText.trim().slice(0, 18), by: `${top.tagName.toLowerCase()}.${String(top.className).split(' ')[0]}`, side: '下', px: Math.round(r.bottom - top.getBoundingClientRect().top), more: '', at: { l: r.left, t: r.top, r: r.right, b: r.bottom } });
     }
-    box.scrollTop = was;
+    for (const [at, was] of outer) at.scrollTop = was;
   }
   return out;
 };

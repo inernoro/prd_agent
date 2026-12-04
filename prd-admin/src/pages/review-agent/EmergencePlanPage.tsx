@@ -92,7 +92,7 @@ export function EmergencePlanPage({ workId, again }: { workId: string; /** 重�
     <PageHeader title={handoff ? `方案：${handoff.work.title}` : '方案'} onBack={back} backLabel="回到方向"
       actions={<Button variant="primary" size="sm" className="h-9 px-5 max-md:min-h-11" data-testid="plan-send" disabled={!plan.markdown || sending || !intake} onClick={() => void send()}>{sending ? <MapSpinner size={14} /> : <Send size={14} />}{again ? '重新送去评审' : '送去评审'}</Button>} />
     {problem ? gone ? <p role="alert" className="text-[14px] text-token-secondary">{problem}</p> : <ReadAgain text={problem} onRetry={reread} /> : !handoff || !plan.markdown ? <MapSectionLoader text="正在把方向排成方案" /> :
-      <div className="grid min-h-0 flex-1 auto-rows-max grid-cols-1 gap-x-10 gap-y-6 overflow-y-auto lg:grid-cols-[minmax(0,1fr)_340px]" style={{ overscrollBehavior: 'contain' }}>
+      <div className="-m-1.5 grid min-h-0 flex-1 scroll-p-2 auto-rows-max grid-cols-1 gap-x-10 gap-y-6 overflow-y-auto p-1.5 lg:grid-cols-[minmax(0,1fr)_340px]" style={{ overscrollBehavior: 'contain' }}>
         <div className="flex min-w-0 flex-col gap-5 pb-8">
           {failed && <p role="alert" className="flex items-center gap-2 text-[13px]" style={{ color: 'var(--semantic-danger-text)' }}><AlertCircle size={14} />{failed}</p>}
           <fieldset className="m-0 grid min-w-0 grid-cols-2 gap-x-3 gap-y-2 border-0 p-0 xl:grid-cols-4" data-testid="plan-head"><legend className="sr-only">系统不知道的几项，可以空着</legend>

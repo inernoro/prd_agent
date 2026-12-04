@@ -45,9 +45,10 @@ const SETTLE = '*, *::before, *::after { transition-duration: 0s !important; tra
  * 查现在这一屏。
  * @param page playwright 的页面
  * @param {{ scope?: string, allow?: typeof ALLOW, states?: string[], limit?: number, onFound?: (item: any) => Promise<void> }} o
+ *   keepMouse 不动鼠标：正拖着东西、正指着东西的时候用
  *   states 默认静止、悬停、聚焦、按下都查；只想看某个特别状态的静止画面就给 ['静止']
  */
-export async function auditScreen(page, { scope = 'body', allow = ALLOW, states = ['静止', '悬停', '聚焦', '按下'], limit = 160, onFound } = {}) {
+export async function auditScreen(page, { scope = 'body', allow = ALLOW, states = ['静止', '悬停', '聚焦', '按下'], limit = 160, onFound, keepMouse } = {}) {
   const style = await page.addStyleTag({ content: SETTLE });
   const all = new Map(), excused = {};
   const add = async (state, list) => {
@@ -64,7 +65,7 @@ export async function auditScreen(page, { scope = 'body', allow = ALLOW, states 
     for (const [why, n] of Object.entries(r.excused)) excused[why] = (excused[why] ?? 0) + n;
     await add(state, r.found);
   };
-  await page.mouse.move(1, 1);
+  if (!keepMouse) await page.mouse.move(1, 1);
   if (states.includes('静止')) { await probe('静止'); await add('滚到头', await page.evaluate(BOTTOM_FN, scope)); }
 
   /* 同一种控件查第一个、最后一个和中间一个：贴边的总在两头 */

@@ -59,8 +59,8 @@ export function Evidence({ session, direction }: { session: Session; direction: 
   ))}</ul>;
 }
 
-/** 原文：整篇都在，被引用的那一段标出来 */
-export function SourceReader() {
+/** 原文：整篇都在，被引用的那一段标出来。讨论和画布旁边有地方，开在右边；首页和手机没有，开成弹窗，不压住太阳和历史 */
+export function SourceReader({ over }: { over?: boolean }) {
   const session = useSession();
   const reading = useWorkbench((s) => s.reading), patch = useWorkbench((s) => s.patch);
   const isMobile = useIsMobile();
@@ -68,11 +68,12 @@ export function SourceReader() {
   if (!reading) return null;
   const material = session.materials.find((m) => m.id === reading.materialId);
   const title = material?.title ?? reading.materialTitle, close = () => patch({ reading: undefined });
-  if (isMobile) return <ResponsiveDialog open onOpenChange={(open) => { if (!open) close(); }} title={title} mobileHeight="full" content={<MaterialReader treeId={session.id} value={reading} style={tone(session, reading.materialId)} />} />;
+  const inStore = material?.entryId && <Button variant="ghost" size="sm" aria-label="在知识库打开" title="在知识库打开" onClick={() => navigate(`/document-store?store=${material.storeId}&entry=${material.entryId}`)}><ExternalLink size={15} /></Button>;
+  if (isMobile || over) return <ResponsiveDialog open onOpenChange={(open) => { if (!open) close(); }} title={title} titleAction={inStore} maxWidth={680} mobileHeight="full" content={<MaterialReader treeId={session.id} value={reading} style={tone(session, reading.materialId)} />} />;
   return (
     <aside className="emw-reader" aria-label="原文">
       <header style={tone(session, reading.materialId)}><i aria-hidden="true" /><div><strong>{title}</strong><small>{material?.storeName ?? (material?.kind === 'upload' ? '本次上传' : material?.kind === 'seed' ? '旧涌现的种子' : material?.kind === 'system' ? 'MAP' : '')}</small></div>
-        {material?.entryId && <Button variant="ghost" size="sm" aria-label="在知识库打开" title="在知识库打开" onClick={() => navigate(`/document-store?store=${material.storeId}&entry=${material.entryId}`)}><ExternalLink size={15} /></Button>}
+        {inStore}
         <Button variant="ghost" size="sm" aria-label="关闭原文" onClick={close}><X size={16} /></Button></header>
       <MaterialReader treeId={session.id} value={reading} style={tone(session, reading.materialId)} />
     </aside>
@@ -90,7 +91,7 @@ export function WorkThumb({ work, description }: { work: EmergenceWork; descript
       : work.imageUrl && !broken ? <WorkPicture src={work.imageUrl} onBroken={() => setBroken(true)} />
         : work.page ? <SitePreview site={work.page} url={work.page.siteUrl} className="emw-thumb-page" decorative />
           : work.state === 'done' && ['web', 'video', 'deck'].includes(work.kind) ? <span className="emw-thumb-made"><Icon size={20} />{work.title}</span>
-            : work.state === 'done' || work.kind === 'plan' ? <span className="emw-paper"><b>{work.title}</b>{description}</span> : <span className="emw-thumb-wait"><Icon size={20} /></span>}
+            : work.state === 'done' || work.kind === 'plan' ? <span className="emw-paper"><b>{work.title}</b><span>{description}</span></span> : <span className="emw-thumb-wait"><Icon size={20} /></span>}
     {(work.page || work.imageUrl || work.kind === 'knowledge' || work.kind === 'plan') && <Icon className="emw-thumb-kind" size={12} />}
   </span>;
 }

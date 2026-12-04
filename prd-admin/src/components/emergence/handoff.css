@@ -50,7 +50,7 @@
 .emw-poster-handoff { margin: 8px 0; border-radius: 12px; background: var(--bg-elevated); color: var(--text-primary); }
 .emw-poster-handoff > button { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 34px; padding: 0 12px; border: 0; background: transparent; color: inherit; font: inherit; font-size: 12.5px; font-weight: 600; text-align: left; cursor: pointer; }
 .emw-poster-handoff > button span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .emw-poster-handoff > button svg { transition: rotate .15s; } .emw-poster-handoff[data-open] > button svg { rotate: 180deg; }
-.emw-poster-handoff > div { max-height: min(38vh, 340px); overflow-y: auto; overscroll-behavior: contain; padding: 0 8px 8px; scrollbar-width: thin; }
+.emw-poster-handoff > div { max-height: min(38vh, 340px); overflow-y: auto; overscroll-behavior: contain; padding: 4px 8px 8px; scroll-padding: 8px; scrollbar-width: thin; }
 @media (max-width: 767px) {
   .emw-again > button { min-height: 44px; } .emw-poster-handoff > button { min-height: 44px; } .emw-poster-handoff > div { max-height: none; }
   .emw-handoff button, .emw-handoff-bar button, .emw-trace button, .emw-store select { min-height: 44px; } .emw-handoff > header button + button, .emw-handoff-bar .emw-handoff-acts button { min-width: 44px; justify-content: flex-end; text-align: right; } .emw-handoff .emw-upstream { min-height: 0; margin-block: -11px; padding-block: 11px; }
