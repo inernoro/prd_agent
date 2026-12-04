@@ -6,7 +6,7 @@ import { designPixelDifference } from '../shared/design-pixels.js';
 import { runDesignHandoffSteps } from './design-handoff-browser.js';
 import type { DesignHandoffCase, DesignHandoffCaseResult } from '../shared/design-handoff.js';
 import previewContract from '../shared/design-preview-contract.json' with { type: 'json' };
-import { designSmokeFailures, designSmokeLimits, designViewports, isDesignRecordDelivery, type DesignRule, type DesignScreen,
+import { designSmokeFailures, designViewports, isDesignRecordDelivery, type DesignRule, type DesignScreen,
   type DesignSmokeEnvironment, type DesignSmokeFailure, type DesignTheme } from '../shared/design-workspace.js';
 import { designBrowserPath, designPrototypePageTimeoutMs, launchDesignBrowser, readPrototypeScreen } from './design-framework-browser.js';
 import { designDigest, localDesignPath } from './design-package.js';
@@ -59,9 +59,11 @@ export type InstalledDesignCaptureReply = { ok: true; result: EncodedCapture }
 
 const renderOrigin = 'https://cds-design-implementation.invalid';
 const snapshotLimit = 2 * 1024 * 1024;
-const captureTimeout = 5500;
-// Allow the reference to load and settle before measuring the implementation separately.
-const captureBrowserLifetimeMs = 2 * designPrototypePageTimeoutMs + 18_000;
+/* How long to wait for a page before giving up on its picture. It is not the speed standard: the measured time is
+ * compared with designSmokeLimits, so a slow host gives a slow answer instead of no picture at all. */
+const captureTimeout = 15_000;
+// The reference and the implementation each load and settle within their own limits.
+const captureBrowserLifetimeMs = 2 * designPrototypePageTimeoutMs + 3 * captureTimeout;
 const fixtureDigestOf = ({ responses, artifacts }: FixtureSnapshot) => designDigest(JSON.stringify({ responses, artifacts }));
 const screenshotOptions = { animations: 'disabled', caret: 'hide', timeout: captureTimeout } as const;
 const sceneParameters = ['tab', 'full', 'check', 'pane', 'panel', 'part', 'view', 'mode', 'side', 'status', 'log', 'demo', 'compare-screen', 'compare-slot'];
@@ -265,7 +267,7 @@ function isPlaywrightServiceWorkerBlockError(error: Error) {
 
 async function readImplementation(browser: Browser, build: DesignBuild, target: URL, project: string,
   runtime: ProgramCaptureInput, fixtures: FixtureSnapshot, reference: Buffer, date: Date, expectRecordDelivery: boolean,
-  environment: DesignSmokeEnvironment, onFailure: (message: string, smokeFailure?: DesignSmokeFailure) => void) {
+  onFailure: (message: string, smokeFailure?: DesignSmokeFailure) => void) {
   const { screen, theme } = runtime;
   const original = fixtures;
   const implementation = prepareDesignFixtureSnapshot(fixtures, project);
@@ -305,10 +307,10 @@ async function readImplementation(browser: Browser, build: DesignBuild, target: 
     });
     await page.clock.setFixedTime(implementation === original || implementation.now === undefined ? date : new Date(implementation.now));
     const loadStarted = performance.now();
-    await page.goto(target.href, { timeout: Math.max(captureTimeout, designSmokeLimits[environment]), waitUntil: 'domcontentloaded' });
+    await page.goto(target.href, { timeout: captureTimeout, waitUntil: 'domcontentloaded' });
     // Reuse the implementation's ordinary entry controls. The browser has no connection to a write API.
     const entered = new URL(target);
-    const deadline = Date.now() + (screen.entryTimeoutMs ?? previewContract.entryTimeoutMs);
+    const deadline = Date.now() + (screen.entryTimeoutMs ?? Math.max(captureTimeout, previewContract.entryTimeoutMs));
     const remaining = () => Math.max(1, deadline - Date.now());
     for (const [index, selector] of (screen.entryActions ?? []).entries()) {
       if (implementation !== original && isRecordedDemoStep(implementation, target, project, selector)) continue;
@@ -474,7 +476,7 @@ export function createDesignAcceptanceBrowser(webDist: string, executablePath?: 
       let implementationFailure = '实现未到达同数据画面。';
       let smokeFailure: DesignSmokeFailure | undefined;
       const actual = await readImplementation(browser, build, target, project, input, prior.fixtures, prior.image, date,
-        expectRecordDelivery, smokeEnvironment, (message, failure) => { implementationFailure = message; smokeFailure = failure; });
+        expectRecordDelivery, (message, failure) => { implementationFailure = message; smokeFailure = failure; });
       if (!await build.current()) return rejectPlanning(409, 'design_capture_commit_changed', '实现提交在截图时变化，请创建新的验收运行。');
       if (!actual) return smokeFailure && input.measureSmoke
         ? rejectPlanning(422, 'design_capture_smoke_' + smokeFailure, designSmokeFailures[smokeFailure])

@@ -87,6 +87,51 @@ type Context = { projectId: string; actor: DesignActor; state: WorkspaceState; n
 type PreparedCapture = { binding: string; outcome: DesignCaptureOutcome;
   alternatives?: Awaited<ReturnType<DesignWorkspaceService['comparisonReferences']>> };
 const captureGroupSize = 18;
+
+/** A renderer that stops answering three times in a row is down and ends the run. One lost container is not:
+ * the remaining rows continue, and the lost ones get one more try at the end. Returns false when the first row shows the renderer cannot start. */
+export async function replayEach<T>(rows: readonly T[], take: (row: T, index: number, retry: boolean) => Promise<void>,
+  fail: (error: PlanningError) => void, gate: readonly string[] = []): Promise<boolean> {
+  const lost: T[] = [];
+  let inARow = 0;
+  const stops = (error: PlanningError) => error.status === 403 || error.status === 409 || error.status === 503;
+  for (const [index, row] of rows.entries()) {
+    try {
+      await take(row, index, false);
+      inARow = 0;
+    } catch (error) {
+      if (!(error instanceof PlanningError)) throw error;
+      if (!index && gate.includes(error.code)) { fail(error); return false; }
+      inARow = error.status === 503 ? inARow + 1 : 0;
+      if (inARow === 1 || inARow === 2) { lost.push(row); continue; }
+      fail(error);
+      if (stops(error)) return true;
+    }
+  }
+  for (const row of lost) {
+    try { await take(row, -1, true); } catch (error) {
+      if (!(error instanceof PlanningError)) throw error;
+      fail(error);
+      if (stops(error)) break;
+    }
+  }
+  return true;
+}
+
+/** Render the next group while the current one is being saved. Groups never render at the same time, so they do not slow each other's timed checks. */
+export function preparedGroups(render: (start: number) => Promise<Map<string, PreparedCapture>>, total: number) {
+  type Group = { prepared: Map<string, PreparedCapture> } | { error: unknown };
+  const begin = (start: number): Promise<Group> => render(start).then(prepared => ({ prepared }),
+    error => error instanceof PlanningError ? { prepared: new Map<string, PreparedCapture>() } : { error });
+  let next: { start: number; group: Promise<Group> } | undefined;
+  return async (start: number) => {
+    const group = await (next?.start === start ? next.group : begin(start));
+    const following = start + captureGroupSize;
+    next = following < total ? { start: following, group: begin(following) } : undefined;
+    if ('error' in group) throw group.error;
+    return group.prepared;
+  };
+}
 const preparedResult = async (outcome: DesignCaptureOutcome) => {
   if ('error' in outcome) throw outcome.error;
   return outcome.value;
@@ -211,7 +256,8 @@ function apply(state: WorkspaceState, commit: DesignWorkspaceCommit) {
     }
     if (update.generatedCover) {
       const { version, cover } = update.generatedCover;
-      design.versions = design.versions.map(row => row.version === version ? { ...row, cover } : row);
+      design.versions = design.versions.map(row => row.version !== version ? row
+        : row.cover ? { ...row, coverDark: cover } : { ...row, cover });
     }
     if (update.generatedRender) {
       const { version, screenId, theme, id, sha256 } = update.generatedRender;
@@ -332,13 +378,19 @@ function designVersionSummary(version: DesignVersion, cover: boolean): DesignVer
     screens: coverScreen ? [{ id: coverScreen.id, name: coverScreen.name, viewport: coverScreen.viewport,
       themes: coverScreen.themes, route: '', impl: null }] : [],
     acceptance: [], ...(cover && version.cover ? { cover: version.cover } : {}),
+    ...(cover && version.coverDark ? { coverDark: version.coverDark } : {}),
     ...(coverScreen ? { renders: { [coverScreen.id]: version.renders![coverScreen.id] } } : {}) };
 }
 
+/** 还缺的下一张封面：先浅色，再同一屏的深色，列表跟着 CDS 的深浅选用。 */
 function coverTarget(version: DesignVersion): DesignReferenceTarget | undefined {
   const firstStep = version.demo?.[0]?.screen;
-  const screen = version.screens.find(row => row.id === firstStep) ?? version.screens[0];
+  const screen = version.screens.find(row => row.id === (version.cover?.screenId ?? firstStep)) ?? version.screens[0];
   if (!screen) return undefined;
+  if (version.cover) {
+    return version.cover.theme === 'light' && !version.coverDark && screen.themes.includes('dark')
+      ? { screen, theme: 'dark' } : undefined;
+  }
   const theme = screen.themes.includes('light') ? 'light' : screen.themes[0];
   return theme ? { screen, theme } : undefined;
 }
@@ -1195,36 +1247,18 @@ export class DesignWorkspaceService {
   private queueCover(projectId: string, id: string, version: DesignVersion): boolean {
     const capture = this.deps.captureCover;
     const target = coverTarget(version);
-    if (!capture || version.cover || !target) return false;
+    if (!capture || !target) return false;
     const key = `${projectId}/${id}/${version.version}`;
     if (this.coverJobs.has(key)) return true;
     if ((this.coverRetryAfter.get(key) ?? 0) > Date.now() || this.coverJobs.size >= 16) return false;
     this.coverJobs.add(key);
     this.coverQueue = this.coverQueue.then(async () => {
-      const entry = (await this.load(projectId)).designs.get(id);
-      if (!entry || versionOf(entry, version.version).cover) return;
-      const prototype = await this.artifact(projectId, coverActor, version.prototypeId);
-      const prototypeSha = designDigest(prototype.bytes);
-      if (version.prototypeSha256 && prototypeSha !== version.prototypeSha256) throw new Error('Cover source digest mismatch');
-      const captureOnce = () => capture(prototype.bytes, target).catch(() => undefined);
-      const bytes = await captureOnce() ?? await captureOnce();
-      const dimensions = bytes && designPngDimensions(bytes);
-      const view = designViewports[target.screen.viewport];
-      if (!bytes || !dimensions || dimensions.width !== view.width || dimensions.height !== view.height) {
-        throw new Error('Cover capture is unavailable');
+      for (;;) {
+        const entry = (await this.load(projectId)).designs.get(id);
+        const next = entry && coverTarget(versionOf(entry, version.version));
+        if (!next) break;
+        if (!await this.generateCover(projectId, id, version, next, capture)) break;
       }
-      const cover = { id: randomUUID(), sha256: designDigest(bytes), screenId: target.screen.id, theme: target.theme };
-      const token = { designId: id, version: version.version, prototypeSha, screenId: cover.screenId, theme: cover.theme };
-      await this.mutate(projectId, coverActor, 'design-cover-' + designDigest(stableJson(token)), token, ({ state }) => {
-        const current = state.designs.get(id) ?? missing('该稿件不存在');
-        const check = versionOf(current, version.version);
-        const result = { type: 'cover.generated', designId: id, version: version.version, screenId: cover.screenId };
-        if (check.cover || check.prototypeId !== version.prototypeId) return { result, changes: {} };
-        return { result, changes: {
-          assets: [{ id: cover.id, mime: 'image/png', base64: bytes.toString('base64') }],
-          design: { id, generatedCover: { version: version.version, cover } },
-        } };
-      });
       this.coverRetryAfter.delete(key);
     }).catch(() => {
       this.coverRetryAfter.delete(key);
@@ -1233,6 +1267,35 @@ export class DesignWorkspaceService {
       console.warn('[design-cover] Could not generate cover', { projectId, designId: id, version: version.version });
     }).finally(() => this.coverJobs.delete(key));
     return true;
+  }
+
+  private async generateCover(projectId: string, id: string, version: DesignVersion, target: DesignReferenceTarget, capture: DesignCoverCapture): Promise<boolean> {
+    const prototype = await this.artifact(projectId, coverActor, version.prototypeId);
+    const prototypeSha = designDigest(prototype.bytes);
+    if (version.prototypeSha256 && prototypeSha !== version.prototypeSha256) throw new Error('Cover source digest mismatch');
+    const captureOnce = () => capture(prototype.bytes, target).catch(() => undefined);
+    const bytes = await captureOnce() ?? await captureOnce();
+    const dimensions = bytes && designPngDimensions(bytes);
+    const view = designViewports[target.screen.viewport];
+    if (!bytes || !dimensions || dimensions.width !== view.width || dimensions.height !== view.height) {
+      throw new Error('Cover capture is unavailable');
+    }
+    const cover = { id: randomUUID(), sha256: designDigest(bytes), screenId: target.screen.id, theme: target.theme };
+    const token = { designId: id, version: version.version, prototypeSha, screenId: cover.screenId, theme: cover.theme };
+    let saved = false;
+    await this.mutate(projectId, coverActor, 'design-cover-' + designDigest(stableJson(token)), token, ({ state }) => {
+      const current = state.designs.get(id) ?? missing('该稿件不存在');
+      const check = versionOf(current, version.version);
+      const result = { type: 'cover.generated', designId: id, version: version.version, screenId: cover.screenId };
+      const wanted = coverTarget(check);
+      saved = wanted?.theme === cover.theme && wanted.screen.id === cover.screenId && check.prototypeId === version.prototypeId;
+      if (!saved) return { result, changes: {} };
+      return { result, changes: {
+        assets: [{ id: cover.id, mime: 'image/png', base64: bytes.toString('base64') }],
+        design: { id, generatedCover: { version: version.version, cover } },
+      } };
+    });
+    return saved;
   }
 
   private queueReferences(projectId: string, actor: DesignActor, id: string, versionNumber: number) {
@@ -2603,45 +2666,32 @@ export class DesignWorkspaceService {
           if (task.scope === 'changed') await this.syncDesignAnswers(projectId, id, run.id, [...(requested ?? waiting.map(item => item.caseId))], retakeOnly);
           // Try one screen before spending time on the rest, then render the others in groups.
           const queue = [...captures.values()];
+          const groups = preparedGroups(start => this.prepareCaptures(projectId, actor, id, run.id, queue.slice(start, start + captureGroupSize),
+            requested && [...requested], retakeOnly), queue.length);
           let prepared = new Map<string, PreparedCapture>();
-          for (const [index, capture] of queue.entries()) {
-            const captureId = 'replay-' + designDigest(stableJson([replay.id, capture])).slice(0, 40);
-            if (index && (index - 1) % captureGroupSize === 0) {
-              prepared = await this.prepareCaptures(projectId, actor, id, run.id, queue.slice(index, index + captureGroupSize), requested && [...requested], retakeOnly)
-                .catch(error => { if (!(error instanceof PlanningError)) throw error; return new Map<string, PreparedCapture>(); });
-            }
-            try {
-              await this.captureProgramAcceptance('acceptance.capture', {
-                type: 'acceptance.capture', requestId: captureId, designId: id, runId: run.id, ...capture,
-              }, projectId, actor, captureId, requested && [...requested], retakeOnly, prepared.get(designVisualKey(capture.screenId, capture.slot)));
-            } catch (error) {
-              if (!(error instanceof PlanningError)) throw error;
-              problem ??= error.message;
-              if (!index && ['design_capture_reference_timeout', 'design_capture_reference_unavailable',
-                'design_capture_unavailable'].includes(error.code)) return;
-              if (error.status === 403 || error.status === 409 || error.status === 503) break;
-            }
-          }
+          const fail = (error: PlanningError) => { problem ??= error.message; };
+          const started = await replayEach(queue, async (capture, index, retry) => {
+            const captureId = 'replay-' + designDigest(stableJson([replay.id, capture, ...(retry ? ['retry'] : [])])).slice(0, 40);
+            if (index > 0 && (index - 1) % captureGroupSize === 0) prepared = await groups(index);
+            await this.captureProgramAcceptance('acceptance.capture', {
+              type: 'acceptance.capture', requestId: captureId, designId: id, runId: run.id, ...capture,
+            }, projectId, actor, captureId, requested && [...requested], retakeOnly,
+            retry ? undefined : prepared.get(designVisualKey(capture.screenId, capture.slot)));
+          }, fail, ['design_capture_reference_timeout', 'design_capture_reference_unavailable', 'design_capture_unavailable']);
+          if (!started) return;
           if (!retakeOnly) {
             const scenes = new Map<string, { scene: DesignHandoffCase; item?: AcceptanceCase }>();
             for (const item of waiting) for (const scene of designComparisonCases(version, item)) scenes.set(scene.id, { scene });
             for (const item of waiting) if (item.programCase) scenes.set(item.programCase.id, { scene: item.programCase, item });
             const rows = [...scenes.values()];
+            const groups = preparedGroups(start => this.prepareCases(projectId, actor, id, run.id,
+              rows.slice(start, start + captureGroupSize).map(row => row.scene)), rows.length);
             let ready = new Map<string, PreparedCapture>();
-            for (const [index, { scene, item }] of rows.entries()) {
-              const caseRequest = 'replay-question-' + designDigest(stableJson([replay.id, scene.id])).slice(0, 40);
-              if (index % captureGroupSize === 0) {
-                ready = await this.prepareCases(projectId, actor, id, run.id, rows.slice(index, index + captureGroupSize).map(row => row.scene))
-                  .catch(error => { if (!(error instanceof PlanningError)) throw error; return new Map<string, PreparedCapture>(); });
-              }
-              try {
-                await this.replayDesignCase(projectId, actor, id, run.id, scene, caseRequest, item, ready.get(scene.id));
-              } catch (error) {
-                if (!(error instanceof PlanningError)) throw error;
-                problem ??= error.message;
-                if (error.status === 403 || error.status === 409 || error.status === 503) break;
-              }
-            }
+            await replayEach(rows, async ({ scene, item }, index, retry) => {
+              const caseRequest = 'replay-question-' + designDigest(stableJson([replay.id, scene.id, ...(retry ? ['retry'] : [])])).slice(0, 40);
+              if (index >= 0 && index % captureGroupSize === 0) ready = await groups(index);
+              await this.replayDesignCase(projectId, actor, id, run.id, scene, caseRequest, item, retry ? undefined : ready.get(scene.id));
+            }, fail);
           }
           await this.syncDesignAnswers(projectId, id, run.id, requested && [...requested], retakeOnly);
         } catch {
