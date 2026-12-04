@@ -791,10 +791,15 @@ jobs:
   # cds.yml still exists for operator familiarity. The jobs are
   # path-filtered so a PR that only touches cds/** doesn't pay the
   # full admin+server price here.
-  cds-build:
-    name: CDS Build & Test
+  # 全量用例一台机器要跑九分钟，三片并行；必过检查仍是下面汇总的「CDS Build & Test」。
+  cds-tests:
+    name: CDS Tests (${{ matrix.shard }}/3)
     needs: changes
     if: needs.changes.outputs.cds == 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     # Playwright 1.59 的系统依赖尚不支持 ubuntu-latest 正在迁移的 Ubuntu 26。
     runs-on: ubuntu-24.04
     defaults:
@@ -845,6 +850,7 @@ jobs:
         run: pnpm -C ../design-runtime/opendesign install --frozen-lockfile
 
       - name: Type check
+        if: matrix.shard == 1
         run: pnpm exec tsc --noEmit
 
       - name: Start isolated loopback OpenSSH for release lifecycle tests
@@ -879,14 +885,19 @@ jobs:
           ssh -i "$cds_ssh_dir/clientkey" -p 2222 -o BatchMode=yes -o UserKnownHostsFile="$cds_ssh_dir/known_hosts" "$(id -un)@127.0.0.1" true
           printf 'CDS_BATCH_E2E=1\nCDS_BATCH_E2E_SSH_KEY=%s\nCDS_RELEASE_E2E_SSH_KEY=%s\nCDS_BATCH_E2E_EVIDENCE_DIR=%s\nCDS_NATIVE_SSH_DIR=%s\n' "$cds_ssh_dir/clientkey" "$cds_ssh_dir/clientkey" "$cds_ssh_dir/evidence" "$cds_ssh_dir" >> "$GITHUB_ENV"
 
+      # 原因同 cds-prebuilt.yml：分片后先碰到浏览器的可能是一条小用例，冷启动不能算在它头上。
+      - name: Start system Chrome once before the suite
+        run: |
+          time timeout 120 google-chrome --headless=new --no-sandbox --disable-gpu --dump-dom about:blank > /dev/null
+
       - name: Run tests
-        run: pnpm test
+        run: pnpm test --shard=${{ matrix.shard }}/3
 
       - name: Retain native SSH lifecycle evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: cds-native-ssh-${{ github.run_id }}
+          name: cds-native-ssh-${{ github.run_id }}-${{ matrix.shard }}
           path: ${{ runner.temp }}/cds-release-e2e/evidence/
           retention-days: 14
 
@@ -897,6 +908,19 @@ jobs:
           if [ -n "${CDS_NATIVE_SSH_DIR:-}" ] && [ -f "$CDS_NATIVE_SSH_DIR/sshd.pid" ]; then
             sudo kill "$(sudo cat "$CDS_NATIVE_SSH_DIR/sshd.pid")"
           fi
+
+  cds-build:
+    name: CDS Build & Test
+    needs: [changes, cds-tests]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Forward CDS test result
+        run: |
+          [[ "${{ needs.changes.result }}" == success &&
+             ( "${{ needs.cds-tests.result }}" == success ||
+               ( "${{ needs.changes.outputs.cds == 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}" == false &&
+                 "${{ needs.cds-tests.result }}" == skipped ) ) ]]
 
   # 设计执行服务（design-runtime/opendesign）—— tsc + vitest。
   # 镜像构建在 branch-image.yml 里，而镜像的构建阶段只跑 `pnpm run build`（不编译测试、不跑 vitest），

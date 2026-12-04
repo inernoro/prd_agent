@@ -22,7 +22,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(here, '../../..');
 
 const WORKFLOWS = [
-  { file: '.github/workflows/ci.yml', job: 'cds-build', name: 'CDS Build & Test' },
+  { file: '.github/workflows/ci.yml', job: 'cds-tests', name: 'CDS Tests' },
 ];
 
 function read(rel: string): string {
