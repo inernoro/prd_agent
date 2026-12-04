@@ -547,7 +547,13 @@ export default function AppShell() {
 
   const activeKey = location.pathname === '/' ? '/' : `/${location.pathname.split('/')[1]}`;
   const activeNavItem = visibleItems.find((it) => it.key === activeKey);
-  const mobileAppName = isHomePage ? 'PRD Agent' : (activeNavItem?.label || 'PRD Agent');
+  // 不在导航里的页面也要写自己的名字：先查全部入口的目录，两个只有手机才有的页面单列
+  const mobileAppName = useMemo(() => {
+    if (isHomePage) return 'PRD Agent';
+    const own: Record<string, string> = { '/notifications': '通知', '/profile': '我的' };
+    return activeNavItem?.label ?? own[activeKey]
+      ?? getLauncherCatalog({ permissions, isRoot }).find((it) => it.route.split(/[?#]/)[0] === activeKey)?.name ?? 'PRD Agent';
+  }, [isHomePage, activeNavItem?.label, activeKey, permissions, isRoot]);
   // 移动端沉浸阅读：DocBrowser 阅读态接管顶栏（文档标题 + 返回），铃铛/汉堡随之隐藏，
   // 返回一步恢复（stores/readerChromeStore.ts）
   const readerOverride = useReaderChromeStore((s) => s.override);
@@ -738,7 +744,7 @@ export default function AppShell() {
           </button>
           <div className="min-w-0 flex items-center justify-center">
             <span
-              className="block max-w-full truncate text-[16px] font-semibold leading-none"
+              className="block max-w-full truncate text-[16px] font-semibold leading-6"
               style={{ color: 'var(--text-primary)', letterSpacing: 0 }}
               title={mobileAppName}
             >
@@ -749,10 +755,7 @@ export default function AppShell() {
             <ChangelogBell size={18} compact />
             <button
               type="button"
-              onClick={() => {
-                setNotificationDialogOpen(true);
-                void loadNotifications({ silent: true });
-              }}
+              onClick={() => navigate('/notifications')}
               className="relative h-11 w-11 shrink-0 inline-flex items-center justify-center rounded-xl"
               style={{ color: 'var(--text-secondary)' }}
               aria-label="通知"

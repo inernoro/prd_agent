@@ -526,11 +526,11 @@ test.describe('录音连续性发布门禁', () => {
     expect(mobileProfile.width).toBeLessThanOrEqual(480);
     expect(mobileProfile.touchPoints).toBeGreaterThan(0);
 
-    await page.getByRole('button', { name: '快速创建' }).click();
-    const quickRecordAction = page.getByRole('button', { name: /快速录音/ });
+    await page.getByRole('navigation').getByRole('button', { name: '新建', exact: true }).click();
+    const quickRecordAction = page.locator('[data-mobile-entry="record"]');
     await expect(quickRecordAction).toBeVisible();
     await expect(quickRecordAction).toBeInViewport();
-    await expect(quickRecordAction).toContainText('结束后直接查看播放与原文');
+    await expect(quickRecordAction).toHaveText('录音');
     await attachViewport(page, testInfo, '00-quick-create-recording-entry');
     await quickRecordAction.click();
 
@@ -649,7 +649,7 @@ test.describe('录音连续性发布门禁', () => {
       const url = new URL(page.url());
       return `${url.searchParams.get('store')}:${url.searchParams.get('entry')}`;
     }).toBe(`${STORE_ID}:${ENTRY_ID}`);
-    if (await page.getByText('页面渲染出错').count()) {
+    if (await page.locator('[data-page-error]').count()) {
       throw new Error(JSON.stringify({ consoleErrors, pageErrors, apiRequests }, null, 2));
     }
     /*
@@ -767,14 +767,14 @@ test.describe('录音连续性发布门禁', () => {
     await attachViewport(page, testInfo, '06-recording-refresh-stable');
 
     const criticalErrors = [...consoleErrors, ...pageErrors].filter(message => (
-      /replaceState|maximum update depth|页面渲染出错|render error/i.test(message)
+      /replaceState|maximum update depth|render error/i.test(message)
     ));
     expect(criticalErrors, criticalErrors.join('\n')).toHaveLength(0);
     await testInfo.attach('recording-requirement-coverage', {
       body: JSON.stringify({
         evidenceProvenance: 'deterministic-fixture',
         requirements: [
-          { id: 'recording-entry', result: 'pass', evidence: '快速创建首屏可见快速录音入口' },
+          { id: 'recording-entry', result: 'pass', evidence: '底部「+」首屏可见录音入口' },
           { id: 'long-transcript-layout', result: 'pass', evidence: '18 段原文滚动且波形、结束按钮仍在视口' },
           {
             id: 'live-transcript-midpoint-continuity',

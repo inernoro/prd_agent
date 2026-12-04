@@ -72,11 +72,14 @@ export function VideoPreview({ runId, onClose }: { runId: string; onClose: () =>
   );
 }
 
-export function VideoShelf({ scope, compact = false, search = '', onWatch }: {
+export function VideoShelf({ scope, compact = false, search = '', onWatch, hideWhenEmpty = false, className = '' }: {
   scope: AssetScope | 'showcase';
   compact?: boolean;
   search?: string;
   onWatch?: (runId: string) => void;
+  /** 放在别的页面里当一段内容时用：读取中、没有或没读到都不占位置 */
+  hideWhenEmpty?: boolean;
+  className?: string;
 }) {
   const [list, setList] = useState<{ items: QcAsset[]; total: number }>();
   const [error, setError] = useState(false);
@@ -97,10 +100,11 @@ export function VideoShelf({ scope, compact = false, search = '', onWatch }: {
 
   const showcase = scope === 'showcase';
   const searchTerm = search.trim().toLocaleLowerCase();
-  const matching = list?.items.filter(asset => !searchTerm || [asset.title, asset.ownerName, asset.templateName]
+  const matching = list?.items?.filter(asset => !searchTerm || [asset.title, asset.ownerName, asset.templateName]
     .some(value => value?.toLocaleLowerCase().includes(searchTerm)));
+  if (hideWhenEmpty && !matching?.length) return null;
   return (
-    <section className="min-w-0 text-token-primary" data-video-shelf={scope}>
+    <section className={`min-w-0 text-token-primary ${className}`} data-video-shelf={scope}>
       <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
         <h2 className="m-0 text-lg font-semibold tracking-tight">{mine ? '我的视频' : '看看别人在做什么'}
           {mine && list && <span className="ml-2 text-sm font-normal tabular-nums text-token-muted">{list.total}</span>}

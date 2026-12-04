@@ -5658,7 +5658,7 @@ function startCiWaitWatchdog(): ReturnType<typeof setInterval> {
             if (patch.ciDiagnosis?.code === 'unknown' && previousStatus === 'failed' && fresh.ciDiagnosis?.code !== 'unknown'
               && fresh.ciWorkflowConclusion !== 'timed_out_no_run' && fresh.ciWorkflowConclusion !== 'status_unknown') continue;
             stateService.updateBranchGithubMeta(b.id, patch);
-            stateService.save();
+            stateService.save([{ kind: 'branches', id: b.id }]);
             branchEvents.emitEvent({ type: 'branch.updated', payload: { branchId: b.id, projectId: b.projectId, patch, ts: nowIso() } });
             if (previousStatus === 'waiting' && patch.ciImageStatus === 'failed') {
               void ciWaitCheckRunRunner?.concludeWithoutDeploy(fresh, { conclusion: 'failure',
@@ -5686,7 +5686,7 @@ function startCiWaitWatchdog(): ReturnType<typeof setInterval> {
           // 没有主动查询权限时，保留当前目标已有入口；新 push 已在 dispatcher 清理旧入口。
           ciWorkflowRunUrl: b.ciWorkflowRunUrl || '',
         });
-        stateService.save();
+        stateService.save([{ kind: 'branches', id: b.id }]);
         activeServerEventLogStore?.record({
           category: 'container',
           severity: 'warn',

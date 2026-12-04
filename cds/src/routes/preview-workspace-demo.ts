@@ -32,7 +32,7 @@ export function createPreviewWorkspaceDemoRouter(enabled: () => boolean): Router
   router.get(`${path}/design`, (req, res, next) => {
     const { view, designId: requestedId, version, fromVersion } = req.query;
     const list = (view === 'summary' || view === undefined) && requestedId === undefined && version === undefined;
-    const detail = view === undefined && requestedId === designId && (version === undefined || version === '1');
+    const detail = (view === undefined || view === 'content') && requestedId === designId && (version === undefined || version === '1');
     if (!enabled() || (!list && !detail) || fromVersion !== undefined) return next();
     const workspace: DesignWorkspace = {
       projectId, frameworks: [],

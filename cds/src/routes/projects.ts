@@ -648,6 +648,15 @@ function toSummary(project: Project, stats: ProjectStats, usage?: ProjectResourc
   return { ...rest, ...stats, resourceUsage: usage ?? null };
 }
 
+function projectActivityOrder(
+  a: Pick<ProjectSummary, 'legacyFlag' | 'runningServiceCount' | 'lastDeployedAt'>,
+  b: Pick<ProjectSummary, 'legacyFlag' | 'runningServiceCount' | 'lastDeployedAt'>,
+): number {
+  return Number(Boolean(b.legacyFlag)) - Number(Boolean(a.legacyFlag))
+    || b.runningServiceCount - a.runningServiceCount
+    || (b.lastDeployedAt || '').localeCompare(a.lastDeployedAt || '');
+}
+
 /** 把最近一次资源采样快照转成 projectId → usage 的查找表（无快照时空表）。 */
 function resourceUsageLookup(): Map<string, ProjectResourceUsage> {
   const snapshot = getLatestResourceUsage();
@@ -1821,6 +1830,19 @@ export function createProjectsRouter(deps: ProjectsRouterDeps): Router {
           ? trustedClusterIdentity(req)!.principalProjects?.includes(project.id) === true
           : hasActiveGrant(grants, principalId, project.id)))
         .filter((project) => !projectIds || projectIds.includes(project.id));
+      const demoId = deps.workspaceDemoProject?.();
+      if (req.query.view === 'workspace-picker') {
+        const options = projects.map(project => {
+          const { id, name, aliasName, legacyFlag } = project;
+          const { runningServiceCount, lastDeployedAt } = statsFor(project);
+          const mirror = project.mirror && (!isScopedHuman(req) || hasOwnerAccess(req, id)) ? true : undefined;
+          return { id, name, aliasName, mirror, legacyFlag, runningServiceCount, lastDeployedAt };
+        }).sort(projectActivityOrder).map(({ id, name, aliasName, mirror }) => ({ id, name, aliasName, mirror }));
+        const workspaceDemoProjectId = demoId === undefined ? undefined
+          : options.some(project => project.id === demoId && !project.mirror) ? demoId : null;
+        res.json({ projects: options, workspaceDemoProjectId });
+        return;
+      }
       const usageMap = resourceUsageLookup();
       // SECURITY P1 (2026-05-09): mask customEnv/defaultEnv for non-owners.
       // Static AI_ACCESS_KEY / cdsg_ global key callers get key names but
@@ -1833,18 +1855,7 @@ export function createProjectsRouter(deps: ProjectsRouterDeps): Router {
       // Sort: legacy pinned first (existing UX), then by runtime liveness
       // so projects with running services bubble up — useful once you
       // have many projects and only a few are active.
-      summaries.sort((a, b) => {
-        if (a.legacyFlag && !b.legacyFlag) return -1;
-        if (!a.legacyFlag && b.legacyFlag) return 1;
-        if (a.runningServiceCount !== b.runningServiceCount) {
-          return b.runningServiceCount - a.runningServiceCount;
-        }
-        const at = a.lastDeployedAt || '';
-        const bt = b.lastDeployedAt || '';
-        if (at !== bt) return bt.localeCompare(at);
-        return 0;
-      });
-      const demoId = deps.workspaceDemoProject?.();
+      summaries.sort(projectActivityOrder);
       const workspaceDemoProjectId = demoId === undefined ? undefined
         : summaries.some(project => project.id === demoId && !project.mirror) ? demoId : null;
       res.json({ projects: summaries, total: summaries.length, canManageProjects: !isScopedHuman(req), workspaceDemoProjectId });

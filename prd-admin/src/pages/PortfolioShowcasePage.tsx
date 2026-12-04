@@ -243,8 +243,8 @@ export default function PortfolioShowcasePage() {
       });
       if (fetchIdRef.current !== myFetchId) return;
       if (res.success) {
-        setItems((prev) => (append ? [...prev, ...res.data.items] : res.data.items));
-        setTotal(res.data.total);
+        setItems((prev) => (append ? [...prev, ...(res.data.items ?? [])] : res.data.items ?? []));
+        setTotal(res.data.total ?? 0);
       }
     } finally {
       if (fetchIdRef.current === myFetchId) {

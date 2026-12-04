@@ -358,7 +358,8 @@ export function SkillContentBrowser({
               无法在线预览该技能包
             </p>
             <p className="text-[12px]" style={{ color: 'var(--text-muted)' }}>
-              {error || '下载或解压失败'}
+              {/* 解压库的原始报错对人没用，留在悬停里给排查的人看 */}
+              <span title={error ?? undefined}>下载或解压没成功，可以先下载到本地打开。</span>
             </p>
             <a
               href={zipUrl}

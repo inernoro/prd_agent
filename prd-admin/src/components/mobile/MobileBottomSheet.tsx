@@ -24,7 +24,6 @@ export interface MobileBottomSheetProps {
 }
 
 export function MobileBottomSheet({ open, onClose, title, note, children }: MobileBottomSheetProps) {
-  const C = useAppStoreColors();
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
@@ -65,7 +64,7 @@ export function MobileBottomSheet({ open, onClose, title, note, children }: Mobi
           left: 0,
           right: 0,
           bottom: 0,
-          background: C.bg,
+          background: 'var(--bg-base)',
           borderRadius: '22px 22px 0 0',
           paddingBottom: 'calc(env(safe-area-inset-bottom, 0px) + 16px)',
           transform: open ? 'translateY(0)' : 'translateY(100%)',
@@ -74,7 +73,6 @@ export function MobileBottomSheet({ open, onClose, title, note, children }: Mobi
           minHeight: 0,
           overflowY: 'auto',
           overscrollBehavior: 'contain',
-          borderTop: `0.5px solid ${C.hairline}`,
         }}
       >
         <div
@@ -82,7 +80,7 @@ export function MobileBottomSheet({ open, onClose, title, note, children }: Mobi
             width: 38,
             height: 5,
             borderRadius: 3,
-            background: C.labelTertiary,
+            background: 'var(--border-strong)',
             margin: '8px auto 6px',
           }}
         />
@@ -90,9 +88,9 @@ export function MobileBottomSheet({ open, onClose, title, note, children }: Mobi
           <h3
             style={{
               fontSize: 20,
-              fontWeight: 800,
+              fontWeight: 600,
               letterSpacing: '-0.02em',
-              color: C.label,
+              color: 'var(--text-primary)',
               padding: '6px 20px 4px',
             }}
           >
@@ -100,7 +98,7 @@ export function MobileBottomSheet({ open, onClose, title, note, children }: Mobi
           </h3>
         )}
         {note && (
-          <p style={{ fontSize: 12, color: C.labelTertiary, padding: '0 20px 10px', lineHeight: 1.4 }}>
+          <p style={{ fontSize: 12, color: 'var(--text-muted)', padding: '0 20px 10px', lineHeight: 1.4 }}>
             {note}
           </p>
         )}

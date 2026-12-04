@@ -19,6 +19,7 @@
  */
 import { PerformanceObserver, constants as perfConstants, performance } from 'node:perf_hooks';
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { streamExperience } from './experience-diagnostics.js';
 
 export const MAIN_THREAD_WINDOW_MS = 60_000;
 export const STALL_TICK_MS = 50;
@@ -411,11 +412,13 @@ export function trackSseResponse(
   diagnostics: MainThreadDiagnostics = singleton,
 ): void {
   if (req.method && req.method.toUpperCase() !== 'GET') return;
+  const experience = streamExperience(req, res);
   let kind: string | null = null;
   const register = (contentType: unknown) => {
     if (kind || !isEventStream(contentType)) return;
     kind = classifySseRequest(req);
     diagnostics.sseOpened(kind);
+    experience?.headers();
     res.once('close', () => {
       if (kind) diagnostics.sseClosed(kind);
     });
@@ -433,7 +436,9 @@ export function trackSseResponse(
       const bytes = typeof chunk === 'string' ? chunk.length : (chunk && typeof (chunk as { length?: number }).length === 'number' ? (chunk as { length: number }).length : 0);
       diagnostics.sseWrote(kind, bytes);
     }
-    return (originalWrite as (...a: unknown[]) => boolean).apply(this, args);
+    const accepted = (originalWrite as (...a: unknown[]) => boolean).apply(this, args);
+    if (kind) experience?.firstWrite(args[0], accepted);
+    return accepted;
   } as ServerResponse['write'];
 }
 

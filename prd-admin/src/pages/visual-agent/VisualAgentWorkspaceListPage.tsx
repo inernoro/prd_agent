@@ -698,7 +698,7 @@ function QuickInputBox(props: {
                 <Image size={16} />
               </span>
               <span style={{ color: 'var(--text-muted)', fontSize: 10, lineHeight: 1.6 }}>
-                点这里选图，或把参考图拖进来 / 按 {isMac ? '⌘V' : 'Ctrl+V'} 粘贴
+                点这里选参考图<span className="hidden md:inline">，或把图拖进来 / 按 {isMac ? '⌘V' : 'Ctrl+V'} 粘贴</span>
               </span>
             </button>
           )}
