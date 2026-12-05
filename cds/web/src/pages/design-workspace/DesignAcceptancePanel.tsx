@@ -13,7 +13,7 @@ import { AcceptanceScreens, AcceptanceTrace, EvidenceCauses, HistoricalAcceptanc
 import { needTrace } from './DesignNeed';
 import { DesignVisualAcceptance } from './DesignVisualAcceptance';
 import { DesignQuestionActions, DesignQuestionView } from './DesignQuestionView';
-import { designQuestionPlanEnabled, designQuestionWays, lockedDesignQuestions, type DesignQuestionWay } from '../../../../src/shared/design-questions';
+import { designActiveQuestionWays, designQuestionPlanEnabled, designQuestionWays, lockedDesignQuestions, type DesignQuestionWay } from '../../../../src/shared/design-questions';
 import { designHandoffQuestionExpectation, type DesignHandoffStep } from '../../../../src/shared/design-handoff';
 import type { AcceptanceTask } from '../../../../src/acceptance-types';
 import { copyTextToClipboard } from '@/lib/clipboard';
@@ -74,6 +74,7 @@ function AddDesignQuestion({ entry, version, method, busy, record, close }: {
   const [ruleId, setRuleId] = useState(initial?.id ?? '');
   const [screenId, setScreenId] = useState(initial?.screenId ?? version.screens[0]?.id ?? '');
   const [kind, setKind] = useState(questionKindIds.find(id => id === method) ?? 'flow');
+  const willEnableKind = !designActiveQuestionWays(entry, version).some(way => way.id === kind);
   const [operation, setOperation] = useState<QuestionOperation>(initial?.interaction ? 'click' : 'open');
   const [sceneId, setSceneId] = useState('');
   const [buttons, setButtons] = useState(['']);
@@ -96,7 +97,7 @@ function AddDesignQuestion({ entry, version, method, busy, record, close }: {
     setOperation(mode); setSceneId(''); setButtons(['']); setExpected('');
   };
   return <Dialog open onOpenChange={open => { if (!open && !busy) close(); }}>
-    <DialogContent className="dw-modal dw-surface dc-add-question" style={{ width: '680px' }} data-design-panel="add-test">
+    <DialogContent className="dw-modal dw-surface dc-add-question" data-design-panel="add-test">
       <DialogTitle>加一题</DialogTitle>
       <DialogDescription>选好三件事：在哪一屏，做什么，应该看到什么。不用写代码。</DialogDescription>
       {screen && rule ? <form onSubmit={async event => {
@@ -121,6 +122,7 @@ function AddDesignQuestion({ entry, version, method, busy, record, close }: {
             <input type="radio" name="method" value={id} checked={kind === id} onChange={() => setKind(id)} />
             <strong>{questionKinds[id][0]}</strong><small>{questionKinds[id][1]}</small>
           </label>)}</div>
+          {willEnableKind && <small>试答通过后将启用「{questionKinds[kind][0]}」，从下一轮开始考。</small>}
         </fieldset>
         <label>1. 在哪一屏<select name="screen" value={screenId} disabled={busy} onChange={event => {
           setScreenId(event.target.value); resetInputs(rule.interaction ? 'click' : 'open');

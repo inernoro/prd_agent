@@ -413,27 +413,31 @@ describe('V37 阶段一', () => {
     });
   }, 20_000);
 
-  it('V41 加一题先定要求和题型，并把同一句话交给智能体或试答', async () => {
-    const withFlow = { ...draft, enabledMethods: { [version.version]: ['flow'] } };
-    await withDesignBrowser(() => ({ ...input, designs: [withFlow] }), async (page, commands) => {
-      await page.goto(browserDesignUrl({ ...location, check: 'flow' }));
+  it.each([
+    { check: 'flow', initial: '流程', choice: '历史易错', target: 'regress' },
+    { check: 'smoke', initial: '冒烟', choice: '流程', target: 'flow' },
+  ])('V41 加一题先定要求和题型，并把同一句话交给智能体或试答（$target）', async ({ check, initial, choice, target }) => {
+    const withMethod = { ...draft, enabledMethods: { [version.version]: [check] } };
+    await withDesignBrowser(() => ({ ...input, designs: [withMethod] }), async (page, commands) => {
+      await page.goto(browserDesignUrl({ ...location, check }));
       await page.getByRole('button', { name: '加一题', exact: true }).click();
       const dialog = page.getByRole('dialog', { name: '加一题', exact: true });
       await dialog.waitFor();
       expect(await dialog.locator('select').first().getAttribute('name')).toBe('rule');
-      expect(await dialog.getByRole('radio', { name: /^流程/ }).isChecked()).toBe(true);
-      await dialog.getByRole('radio', { name: /^历史易错/ }).check();
+      expect(await dialog.getByRole('radio', { name: new RegExp(`^${initial}`) }).isChecked()).toBe(true);
+      await dialog.getByRole('radio', { name: new RegExp(`^${choice}`) }).check();
+      if (target === 'flow') expect(await dialog.getByText('试答通过后将启用「流程」，从下一轮开始考。').isVisible()).toBe(true);
       const submit = dialog.getByRole('button', { name: '加上，先在设计稿上答一遍' });
       expect(await submit.isDisabled()).toBe(true);
       await dialog.locator('[name="expected"]').fill('列表完整可见');
       const sentence = '在「交接列表」，打开这一屏，应该看到「列表完整可见」。';
       expect(await dialog.getByText(sentence, { exact: true }).isVisible()).toBe(true);
       await dialog.getByRole('button', { name: '复制成一句话，让智能体加', exact: true }).click();
-      expect(await page.evaluate(() => navigator.clipboard.readText())).toContain(`A-02 加一道历史易错题：${sentence}`);
+      expect(await page.evaluate(() => navigator.clipboard.readText())).toContain(`A-02 加一道${choice}题：${sentence}`);
       expect(commands).toEqual([]);
       await submit.click();
       await expect.poll(() => commands.length).toBe(1);
-      expect(commands[0]).toMatchObject({ type: 'acceptance.question', method: 'regress', ruleId: 'A-02', screenId: acceptanceScreen.id,
+      expect(commands[0]).toMatchObject({ type: 'acceptance.question', method: target, ruleId: 'A-02', screenId: acceptanceScreen.id,
         expected: '列表完整可见', steps: [{ action: 'expect', check: 'text', equals: '列表完整可见' }] });
     }, { permissions: ['clipboard-read', 'clipboard-write'] });
   }, 20_000);

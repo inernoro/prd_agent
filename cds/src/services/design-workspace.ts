@@ -458,6 +458,12 @@ function expectBaseline(entry: DesignEntry, value: unknown, required = false) {
   if (expected !== (entry.frozen ?? null)) conflict('实施基线已经变化，请回读再操作');
 }
 
+function methodSelection(entry: DesignEntry, version: number, method: string, setting: DesignMethodSetting) {
+  const prior = entry.enabledMethods?.[version] ?? [];
+  const methods = setting.enabled ? [...new Set([...prior, method])] : prior.filter(id => id !== method);
+  return { enabledMethods: { ...entry.enabledMethods, [version]: methods }, methodSetting: { version, method, setting } };
+}
+
 function newUpgrade(entry: DesignEntry, version: number, { actor, now }: Context): DesignUpgrade {
   return { id: `UPG-${randomUUID()}`, targetVersion: version, fromVersion: entry.implementedVersion,
     startedAt: now, startedBy: actor.id, status: 'active' };
@@ -2781,25 +2787,25 @@ export class DesignWorkspaceService {
     if (enabled === active) return { result, changes: {} };
     if (!useQuestions && enabled && legacyMethod && version.acceptancePlan?.[legacyMethod]?.applicable === false) conflict('请先更新稿件中该手段的不适用声明');
     if (currentRun?.signed) conflict('本次运行已签收，请先为该版本开始新的验收运行');
-    const prior = entry.enabledMethods?.[version.version] ?? [];
-    const methods = enabled ? [...new Set([...prior, method])] : prior.filter(id => id !== method);
-    const enabledMethods = { ...entry.enabledMethods, [version.version]: methods };
     const setting = { enabled, at: now, by: identity(actor), ...(reason ? { reason } : {}) };
+    const selection = methodSelection(entry, version.version, method, setting);
     const methodSettings = { ...entry.methodSettings,
       [version.version]: { ...entry.methodSettings?.[version.version], [method]: setting } };
     const run = currentRun && !currentRun.taskId ? structuredClone(currentRun) : undefined;
-    if (run) this.evaluateRun(implementationVersion(entry, version), run, { ...entry, enabledMethods, methodSettings });
-    return { result, changes: { design: { id: entry.id, enabledMethods, methodSetting: { version: version.version, method, setting },
+    if (run) this.evaluateRun(implementationVersion(entry, version), run, { ...entry, enabledMethods: selection.enabledMethods, methodSettings });
+    return { result, changes: { design: { id: entry.id, ...selection,
       ...(run ? { run } : {}) } } };
   }
 
-  private async addDesignQuestion(input: Record<string, unknown>, { actor, projectId }: Context, entry: DesignEntry): Promise<Update> {
+  private async addDesignQuestion(input: Record<string, unknown>, { actor, projectId, now }: Context, entry: DesignEntry): Promise<Update> {
     designRecord(input, '新增验收题', ['type', 'requestId', 'designId', 'version', 'method', 'title', 'path', 'action', 'expected', 'scenarioId', 'screenId', 'ruleId', 'steps']);
     if (actor.gitPublishOnly) forbidden('请使用具备验收写权限的项目凭据');
     const version = versionOf(entry, input.version);
     if (entry.frozen !== version.version) conflict('请选择当前实施版本');
     const method = designId(input.method, '验收方式');
     if (!['smoke', 'flow', 'regress'].includes(method)) invalidDesign('请选择可手写题目的验收方式');
+    const enable = !designActiveQuestionWays(entry, version).some(way => way.id === method);
+    if (enable && !actor.projectCollaborator) review(actor);
     const path = localDesignPath(input.path) ?? invalidDesign('请填写项目内的页面或接口路径');
     const expected = planningText(input.expected, '预期', 1000);
     const title = planningText(input.title, '题目', 200);
@@ -2832,8 +2838,9 @@ export class DesignWorkspaceService {
     const value: DesignQuestion = { id, wayId: method, title, expect: expected, expected, path, type: 'equal', state: 'idle',
       screenId: screen.id, slot: `${screen.viewport}-${programCase.theme}`, ruleIds: programCase.ruleIds, programCase,
       steps: [{ action: planningText(input.action, '操作步骤', 1000), expected }] };
+    const selection = enable ? methodSelection(entry, version.version, method, { enabled: true, at: now, by: identity(actor) }) : undefined;
     return { result: { type: 'acceptance.question', designId: entry.id, version: version.version, id },
-      changes: { design: { id: entry.id, question: { version: version.version, value } } } };
+      changes: { design: { id: entry.id, ...selection, question: { version: version.version, value } } } };
   }
 
   private recordKnownIssue(input: Record<string, unknown>, { actor, now }: Context, entry: DesignEntry): Update {
