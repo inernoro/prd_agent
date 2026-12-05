@@ -979,7 +979,7 @@ export class JanitorService {
     // start() 在 disabled 时直接 return，连带把磁盘检查、悬空镜像清理、per-SHA
     // 镜像回收、孤儿对账这些非破坏性动作一起停掉——dockerPrune 注释里写的
     //「与 enabled 解耦，默认就清」根本没有兑现过。
-    const intervalMs = Math.max(60_000, (this.config.sweepIntervalSeconds || 3600) * 1000);
+    const intervalMs = this.getSweepIntervalMs();
     this.sweepHandle = setInterval(() => {
       this.sourceFollowUpsRemaining = SOURCE_FOLLOW_UPS_PER_CYCLE;
       this.reclaimRechecksRemaining = RECLAIM_RECHECKS_PER_CYCLE;
@@ -1520,6 +1520,15 @@ export class JanitorService {
       failures: report.failed.length,
       estimateNotice: '候选大小是分配块估计，不能相加作为实际收益；硬链接、共享层、打开的文件及并发写入会影响实际释放。执行仍由现有 Janitor 独立复核。' };
     } finally { this.sourcePreviewActive = false; }
+  }
+
+  getSweepIntervalMs(): number {
+    return Math.max(60_000, (this.config.sweepIntervalSeconds || 3600) * 1000);
+  }
+
+  /** 只读最近一次结果，不像 getSnapshot 那样现场扫盘。 */
+  getLastSweep(): JanitorSnapshot['lastSweep'] {
+    return this.lastSweepSummary;
   }
 
   getSnapshot(): JanitorSnapshot {

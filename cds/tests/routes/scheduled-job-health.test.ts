@@ -23,8 +23,8 @@ describe('任务健康真实 HTTP 契约', () => {
     for (const id of ['a', 'b']) state.addProject({ id, name: id, slug: id, kind: 'git', createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() });
     const deny = async (): Promise<never> => { throw Error('禁止执行外部动作'); };
     const service = new ScheduledJobService({ stateService: state, config: { repoRoot: dir, masterPort: 9900 }, shell: { exec: deny }, release: { isTargetBusy: () => ({ busy: false }), preflight: deny, startRelease: deny, startRollback: deny, getRun: () => undefined } });
-    const app = express(); app.use(express.json()); app.use((req, _res, next) => { (req as any).cdsProjectKey = { projectId: req.get('X-Fixture-Project') || 'a', keyId: 'fixture' }; next(); });
-    app.use('/api', createScheduledJobsRouter({ stateService: state, scheduledJobService: service, assertProjectAccess }));
+    const app = express(); app.use(express.json()); app.use((req, _res, next) => { if (!req.get('X-Fixture-Owner')) (req as any).cdsProjectKey = { projectId: req.get('X-Fixture-Project') || 'a', keyId: 'fixture' }; next(); });
+    app.use('/api', createScheduledJobsRouter({ stateService: state, scheduledJobService: service, assertProjectAccess, platformTasks: { list: () => [{ id: 'infra-backup' }] as any } }));
     app.use('/api', createReportsRouter({ stateService: state }));
     server = app.listen(0, '127.0.0.1'); await new Promise<void>(resolve => server.once('listening', resolve)); base = `http://127.0.0.1:${(server.address() as any).port}`;
   });
@@ -46,6 +46,11 @@ describe('任务健康真实 HTTP 契约', () => {
     const report = await post('reports', body, 'a', headers); expect(report.status).toBe(201); expect(report.body.report.scheduledJobRunId).toBe('sjr_fixture');
     const recovered = await post(`scheduled-jobs/${job.id}/recover`, { runId: 'sjr_fixture' }); expect(recovered.status).toBe(200); expect(recovered.body.run.artifacts[0].reportId).toBe(report.body.report.id);
     expect(state.getScheduledJob(job.id)!.enabled).toBe(false);
+  });
+  it('平台任务属于整个实例，项目凭据看不到', async () => {
+    expect((await fetch(`${base}/api/cds-system/platform-tasks`)).status).toBe(403);
+    const owner = await fetch(`${base}/api/cds-system/platform-tasks`, { headers: { 'X-Fixture-Owner': '1' } });
+    expect(await owner.json()).toEqual({ tasks: [{ id: 'infra-backup' }] });
   });
   it('故障走既有通知账本，按任务区分且深链含项目和任务', () => {
     const envelope = (jobId: string) => ({ type: 'scheduled-job.unhealthy' as const, ts: new Date().toISOString(), data: { jobId, projectId: 'a', message: '产物验证失败' } });
