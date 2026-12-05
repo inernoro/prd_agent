@@ -335,6 +335,7 @@ import {
   importMiduoSsoBindingsReal,
   updateMiduoSsoConfigReal,
 } from '@/services/real/adminUsers';
+import { getUserInsightsOverviewReal, getUserInsightsPersonReal, getUserInsightsFeedReal } from '@/services/real/userInsights';
 import { getActiveGroupsReal, getGapStatsReal, getMessageTrendReal, getOverviewStatsReal, getTokenUsageReal } from '@/services/real/adminStats';
 import { getExecutiveOverviewReal, getExecutiveTrendsReal, getExecutiveTeamReal, getExecutiveAgentsReal, getExecutiveModelsReal, getExecutiveLeaderboardReal, getTeamInsightsReal } from '@/services/real/executive';
 import { getPlatformsReal } from '@/services/real/platforms';
@@ -876,6 +877,11 @@ export const updateAdminPushSubscription: UpdateAdminPushSubscriptionContract = 
 export const testAdminPushSubscription: TestAdminPushSubscriptionContract = withAuth(testAdminPushSubscriptionReal);
 
 export const getUsers: GetUsersContract = withAuth(getUsersReal);
+export const getUserInsightsOverview = withAuth(getUserInsightsOverviewReal);
+export const getUserInsightsPerson = withAuth(getUserInsightsPersonReal);
+export const getUserInsightsFeed = withAuth(getUserInsightsFeedReal);
+export type { UserInsightsOverview, UserInsightsPerson, UserInsightsFeed, InsightsPersonRef, InsightsEvent, InsightsFeature } from '@/services/real/userInsights';
+export type { UserScope } from '@/services/contracts/adminUsers';
 export { searchDirectoryUsers } from '@/services/real/directory';
 export type { DirectoryUser } from '@/services/real/directory';
 export const createUser: CreateAdminUserContract = withAuth(createUserReal);

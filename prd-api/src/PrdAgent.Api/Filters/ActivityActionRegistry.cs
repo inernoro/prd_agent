@@ -118,6 +118,12 @@ public static class ActivityActionRegistry
             ["Users.UpdateStatus"] = new("system", "系统管理", "修改了用户状态", "userId", TitleDb: UserTitle),
             ["Users.UpdateRole"] = new("system", "系统管理", "修改了用户角色", "userId", TitleDb: UserTitle),
             ["Users.InitializeUsers"] = new("system", "系统管理", "重新初始化了用户库"),
+            // 用户管理页的「这个人被管理员做过什么」依赖这些记录（TargetId = 被操作的用户）
+            ["Users.CreateUser"] = new("system", "系统管理", "创建了用户", TitleArgs: new[] { "request.Username" }),
+            ["Users.UnlockUser"] = new("system", "系统管理", "解除了用户登录锁定", "userId", TitleDb: UserTitle),
+            ["Users.UpdateDisplayName"] = new("system", "系统管理", "修改了用户姓名", "userId", TitleDb: UserTitle),
+            ["AuthOps.ForceExpire"] = new("system", "系统管理", "让用户下线", "userId", TitleDb: UserTitle),
+            ["UserAuthz.UpdateUserAuthz"] = new("system", "系统管理", "修改了用户后台权限", "userId", TitleDb: UserTitle),
         };
 
     /// <summary>

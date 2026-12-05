@@ -182,6 +182,22 @@ public class UsersController : ControllerBase
     }
 
     /// <summary>
+    /// 用户管理概况里的每个计数都能点进名单，这里是它们共用的筛选口径。
+    /// 口径与 <see cref="UserInsightsController"/> 的计数一致：两处都调用 <see cref="UserScopes"/>。
+    /// </summary>
+    private async Task<FilterDefinition<User>?> BuildUserScopeFilterAsync(string? scope)
+    {
+        var key = (scope ?? string.Empty).Trim();
+        if (key.Length == 0) return null;
+        if (key == UserScopes.Locked)
+        {
+            var usernames = await UserScopes.FindLockedUsernamesAsync(_db, _loginAttemptService, CancellationToken.None);
+            return Builders<User>.Filter.In(u => u.Username, usernames);
+        }
+        return UserScopes.Filter(key, DateTime.UtcNow);
+    }
+
+    /// <summary>
     /// 获取用户列表
     /// </summary>
     [HttpGet]
@@ -190,9 +206,12 @@ public class UsersController : ControllerBase
         [FromQuery] int pageSize = 20,
         [FromQuery] string? role = null,
         [FromQuery] string? status = null,
-        [FromQuery] string? search = null)
+        [FromQuery] string? search = null,
+        [FromQuery] string? scope = null)
     {
         var filter = Builders<User>.Filter.Empty;
+        var scopeFilter = await BuildUserScopeFilterAsync(scope);
+        if (scopeFilter != null) filter &= scopeFilter;
 
         if (!string.IsNullOrEmpty(role) && Enum.TryParse<UserRole>(role, true, out var r))
         {

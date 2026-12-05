@@ -317,6 +317,8 @@ db.llmrequestlogs.createIndex({ "GroupId": 1 })
 db.llmrequestlogs.createIndex({ "SessionId": 1 })
 db.llmrequestlogs.createIndex({ "Provider": 1, "Model": 1 })
 db.llmrequestlogs.createIndex({ "EndedAt": 1 })
+// 用户管理：某个人近 30 天的模型调用（UserId + 时间窗）
+db.llmrequestlogs.createIndex({ "UserId": 1, "StartedAt": -1 }, { name: "idx_llmrequestlogs_user_started" })
 
 // collection: behavior_events
 // 采用度端点（GET /api/executive/adoption）按窗口 + 路由列表查这张表，并取最早一条当采集起点。
@@ -333,6 +335,8 @@ db.apirequestlogs.createIndex({ "Path": 1 })
 db.apirequestlogs.createIndex({ "StatusCode": 1 })
 db.apirequestlogs.createIndex({ "ClientType": 1, "ClientId": 1 })
 db.apirequestlogs.createIndex({ "EndedAt": 1 })
+// 用户管理：某个人近 30 天哪几天有过写操作（UserId + 时间窗）
+db.apirequestlogs.createIndex({ "UserId": 1, "StartedAt": -1 }, { name: "idx_apirequestlogs_user_started" })
 
 // collection: open_api_request_logs
 // 按 Key 拉调试日志（抽屉主查询）
@@ -1461,6 +1465,12 @@ db.activity_logs.createIndex(
 db.activity_logs.createIndex(
   { "Module": 1, "CreatedAt": -1 },
   { name: "idx_activity_logs_module_created" }
+)
+
+// 用户管理 › 某个人：管理员对这个人做过的操作（Module = system 且 TargetId = 这个人）
+db.activity_logs.createIndex(
+  { "TargetId": 1, "Module": 1, "CreatedAt": -1 },
+  { name: "idx_activity_logs_target_module_created" }
 )
 
 // 后台领域事实幂等键 — HTTP 动态不写此字段，sparse 避免影响普通请求留痕

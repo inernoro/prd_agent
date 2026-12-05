@@ -2,24 +2,29 @@ import { useShallow } from 'zustand/react/shallow';
 import { MapSectionLoader } from '@/components/ui/VideoLoader';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from '@/components/design/Button';
-import { TipsEntryButton } from '@/components/daily-tips/TipsEntryButton';
 import { Select } from '@/components/design/Select';
 import { useBreakpoint } from '@/hooks/useBreakpoint';
 import { Dialog } from '@/components/ui/Dialog';
 import { getUsers, createUser, updateUserPassword, updateUserRole, updateUserStatus, unlockUser, forceExpireUser, forceExpireAll, updateUserDisplayName, adminImpersonate, getSystemRoles, getUserAuthz, updateUserAuthz, getAdminPermissionCatalog, getUserRateLimit, updateUserRateLimit, bulkDeleteUsers, getMiduoSsoConfig, importMiduoSsoBindings, updateMiduoSsoConfig } from '@/services';
-import { MoreVertical, Pencil, Search, UserCog, Gauge, Trash2, FolderOpen, Image, Bug, Zap, Link2, RefreshCw } from 'lucide-react';
+import { MoreVertical, Pencil, Search, Trash2, FolderOpen, Image, Bug, Zap, RefreshCw } from 'lucide-react';
 import { getRoleMeta, ALL_ROLES } from '@/lib/roleConfig';
 import { AvatarEditDialog } from '@/components/ui/AvatarEditDialog';
 import { UserProfilePopover } from '@/components/ui/UserProfilePopover';
 import { resolveAvatarUrl, resolveNoHeadAvatarUrl } from '@/lib/avatar';
 import { UserAvatar } from '@/components/ui/UserAvatar';
-import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import { TabBar } from '@/components/design/TabBar';
+import { SegmentPills } from '@/components/design/SegmentPills';
+import { useContextMenu, type ContextMenuItem } from '@/components/ui/ContextMenu';
+import type { UserScope } from '@/services';
+import type { UserInsightsAccount } from '@/services/real/userInsights';
+import { UsersOverviewTab } from '@/pages/users/UsersOverviewTab';
+import { UsersActivityTab } from '@/pages/users/UsersActivityTab';
+import { UserDetailView, type DetailAction } from '@/pages/users/UserDetailView';
 import { systemDialog } from '@/lib/systemDialog';
 import { toast } from '@/lib/toast';
 import { useAuthStore } from '@/stores/authStore';
 import { useThemeStore } from '@/stores/themeStore';
-import { glassPanel } from '@/lib/glassStyles';
 import { useNavOrderStore } from '@/stores/navOrderStore';
 
 type UserRow = {
@@ -84,9 +89,73 @@ function StatCell({ icon: Icon, value }: { icon: typeof FolderOpen; value?: numb
   );
 }
 
+type UsersView = 'overview' | 'members' | 'feed';
+const USERS_VIEWS: Array<{ key: UsersView; label: string }> = [
+  { key: 'overview', label: '概况' },
+  { key: 'members', label: '成员' },
+  { key: 'feed', label: '动态' },
+];
+
+/** 名单范围。常用的几个一直在分段里；从概况点进来的其它口径临时补一段，清掉就回到「全部」。 */
+const SCOPE_LABELS: Record<UserScope, string> = {
+  active7: '7 天内活跃',
+  idle30: '30 天未活跃',
+  disabled: '已禁用',
+  locked: '登录锁定',
+  bot: '机器人',
+  never: '从未登录',
+  noperm: '未分配权限',
+  nosso: '没绑米多 SSO',
+  human: '真人成员',
+};
+const PINNED_SCOPES: UserScope[] = ['active7', 'idle30', 'disabled', 'locked', 'bot'];
+
+function accountToRow(a: UserInsightsAccount): UserRow {
+  return {
+    userId: a.userId,
+    username: a.username,
+    displayName: a.displayName,
+    role: a.role as UserRow['role'],
+    status: a.status,
+    userType: a.userType,
+    botKind: a.botKind ?? undefined,
+    avatarFileName: a.avatarFileName ?? null,
+    avatarUrl: a.avatarUrl ?? null,
+    createdAt: a.createdAt,
+    lastLoginAt: a.lastLoginAt ?? undefined,
+    lastActiveAt: a.lastActiveAt ?? undefined,
+    isLocked: a.isLocked,
+    lockoutRemainingSeconds: a.lockoutRemainingSeconds,
+    systemRoleKey: a.systemRoleKey ?? null,
+    miduoSsoSubjectMasked: a.miduoSsoSubjectMasked ?? null,
+  };
+}
+
 export default function UsersPage() {
   const { isMobile } = useBreakpoint();
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const viewParam = searchParams.get('tab');
+  const view: UsersView = viewParam === 'members' || viewParam === 'feed' ? viewParam : 'overview';
+  const detailUserId = searchParams.get('user');
+  const scopeParam = searchParams.get('scope');
+  const scope: UserScope | '' = scopeParam && scopeParam in SCOPE_LABELS ? (scopeParam as UserScope) : '';
+  const feedModule = searchParams.get('module') ?? '';
+  const [detailReloadKey, setDetailReloadKey] = useState(0);
+  const rowMenu = useContextMenu();
+
+  /** 页面里的位置都记在地址上：刷新、返回、发链接给同事都能回到同一处 */
+  const goTo = useCallback((next: { tab?: UsersView; user?: string | null; scope?: UserScope | ''; module?: string }) => {
+    setSearchParams((prev) => {
+      const p = new URLSearchParams(prev);
+      const set = (k: string, v: string | null | undefined) => { if (v) p.set(k, v); else p.delete(k); };
+      if (next.tab !== undefined) set('tab', next.tab === 'overview' ? null : next.tab);
+      if (next.user !== undefined) set('user', next.user);
+      if (next.scope !== undefined) set('scope', next.scope);
+      if (next.module !== undefined) set('module', next.module);
+      return p;
+    });
+  }, [setSearchParams]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
   const [observedAt, setObservedAt] = useState<number | null>(null);
@@ -97,7 +166,6 @@ export default function UsersPage() {
   const [page, setPage] = useState(1);
   const [search, setSearch] = useState('');
   const [role, setRole] = useState<UserRow['role'] | ''>('');
-  const [status, setStatus] = useState<UserRow['status'] | ''>('');
 
   const [createOpen, setCreateOpen] = useState(false);
   const [createUsername, setCreateUsername] = useState('');
@@ -206,9 +274,10 @@ export default function UsersPage() {
   }, [createPwd]);
 
   const query = useMemo(
-    () => ({ page, pageSize: 50, search: search.trim() || undefined, role: role || undefined, status: status || undefined }),
-    [page, search, role, status]
+    () => ({ page, pageSize: 50, search: search.trim() || undefined, role: role || undefined, scope: scope || undefined }),
+    [page, search, role, scope]
   );
+  const membersVisible = view === 'members' && !detailUserId;
 
   const load = useCallback(async () => {
     const sequence = ++loadSequence.current;
@@ -238,13 +307,21 @@ export default function UsersPage() {
     }
   }, [query]);
 
-  useEffect(() => {
-    const sequence = loadSequence;
-    void load();
-    return () => { ++sequence.current; };
+  /** 改动之后：名单重读，正开着的个人页也重读 */
+  const afterChange = useCallback(async () => {
+    setDetailReloadKey((k) => k + 1);
+    await load();
   }, [load]);
 
   useEffect(() => {
+    if (!membersVisible) return;
+    const sequence = loadSequence;
+    void load();
+    return () => { ++sequence.current; };
+  }, [load, membersVisible]);
+
+  useEffect(() => {
+    if (!membersVisible) return;
     const refresh = () => { if (document.visibilityState === 'visible') void load(); };
     window.addEventListener('focus', refresh);
     document.addEventListener('visibilitychange', refresh);
@@ -252,7 +329,7 @@ export default function UsersPage() {
       window.removeEventListener('focus', refresh);
       document.removeEventListener('visibilitychange', refresh);
     };
-  }, [load]);
+  }, [load, membersVisible]);
 
   const openMiduoConfig = async () => {
     const seq = miduoConfigLoadSeqRef.current + 1;
@@ -384,7 +461,7 @@ export default function UsersPage() {
       } else {
         toast.warning('导入完成', `成功 ${res.data.importedCount} 条，失败 ${res.data.failedCount} 条`);
       }
-      await load();
+      await afterChange();
     } finally {
       setMiduoImportSubmitting(false);
     }
@@ -462,7 +539,7 @@ export default function UsersPage() {
       });
       setAvatarOpen(true);
 
-      await load();
+      await afterChange();
     } finally {
       setCreateSubmitting(false);
     }
@@ -517,7 +594,7 @@ export default function UsersPage() {
         return;
       }
       setNameOpen(false);
-      await load();
+      await afterChange();
     } finally {
       setNameSubmitting(false);
     }
@@ -654,7 +731,7 @@ export default function UsersPage() {
       }
       toast.success('已保存该用户的后台权限');
       setAuthzOpen(false);
-      await load();
+      await afterChange();
     } finally {
       setAuthzSaving(false);
     }
@@ -711,7 +788,7 @@ export default function UsersPage() {
     try {
       const res = await unlockUser(u.userId);
       if (!res.success) return;
-      await load();
+      await afterChange();
     } finally {
       setUnlockingUserId(null);
     }
@@ -747,15 +824,29 @@ export default function UsersPage() {
     const actionLabel = next === 'Disabled' ? '停用' : '启用';
     const ok = await confirmTwice({
       title: '确认修改状态',
-      message: `用户：${u.username}\n操作：${actionLabel}\nuserId：${u.userId}`,
+      message: next === 'Disabled'
+        ? `用户：${u.username}\n操作：停用，并让他在后台网页和桌面端立即下线\nuserId：${u.userId}`
+        : `用户：${u.username}\n操作：${actionLabel}\nuserId：${u.userId}`,
       tone: next === 'Disabled' ? 'danger' : 'neutral',
     });
     if (!ok) return;
 
     setStatusUpdatingUserId(u.userId);
     try {
-      await updateUserStatus(u.userId, next);
-      await load();
+      const res = await updateUserStatus(u.userId, next);
+      if (!res.success) {
+        toast.error(`${actionLabel}失败`, res.error?.message || '请稍后重试');
+        return;
+      }
+      // 停用只拦住新的登录；已经登录的人手里的令牌仍然有效，所以一并让他下线
+      if (next === 'Disabled' && isHumanUser(u)) {
+        const expired = await forceExpireUser(u.userId, ['admin', 'desktop']);
+        if (expired.success) toast.success('已停用', `${u.displayName || u.username} 已被登出`);
+        else toast.warning('已停用，但没能让他下线', expired.error?.message || '可以在「让他下线」里再试一次');
+      } else {
+        toast.success(next === 'Disabled' ? '已停用' : '已启用');
+      }
+      await afterChange();
     } finally {
       setStatusUpdatingUserId(null);
     }
@@ -774,8 +865,12 @@ export default function UsersPage() {
 
     setRoleUpdatingUserId(u.userId);
     try {
-      await updateUserRole(u.userId, nextRole);
-      await load();
+      const res = await updateUserRole(u.userId, nextRole);
+      if (!res.success) {
+        toast.error('修改角色失败', res.error?.message || '请稍后重试');
+        return;
+      }
+      await afterChange();
     } finally {
       setRoleUpdatingUserId(null);
     }
@@ -794,6 +889,8 @@ export default function UsersPage() {
         return;
       }
       setPwdOpen(false);
+      toast.success('密码已重置', '他下次登录时需要改成自己的密码');
+      setDetailReloadKey((k) => k + 1);
     } finally {
       setPwdSubmitting(false);
     }
@@ -826,6 +923,8 @@ export default function UsersPage() {
         return;
       }
       setForceExpireOpen(false);
+      toast.success('已让他下线', '他需要重新登录');
+      setDetailReloadKey((k) => k + 1);
     } finally {
       setForceExpireSubmitting(false);
     }
@@ -911,7 +1010,7 @@ export default function UsersPage() {
       }
       toast.success('批量删除成功', `已删除 ${res.data.deletedCount} 个用户`);
       setSelectedUserIds(new Set());
-      await load();
+      await afterChange();
     } catch (error) {
       toast.error('批量删除失败', error instanceof Error ? error.message : '未知错误');
     } finally {
@@ -919,19 +1018,136 @@ export default function UsersPage() {
     }
   };
 
+  const deleteOne = async (u: UserRow) => {
+    if (u.userId === currentUserId) {
+      toast.warning('不能删除自己');
+      return;
+    }
+    const ok = await confirmTwice({
+      title: '删除用户',
+      message: `删除后无法恢复，他将不能再登录。\n用户：${u.displayName || u.username}（${u.username}）`,
+      tone: 'danger',
+    });
+    if (!ok) return;
+    const res = await bulkDeleteUsers([u.userId]);
+    if (!res.success) {
+      toast.error('删除失败', res.error?.message || '请稍后重试');
+      return;
+    }
+    toast.success('已删除', u.displayName || u.username);
+    if (detailUserId === u.userId) goTo({ user: null });
+    await afterChange();
+  };
+
+  /** 角色单独一个菜单：点「改角色」后在同一位置弹出 */
+  const showRoleMenu = (e: React.MouseEvent, u: UserRow) => {
+    rowMenu.show(e, ALL_ROLES.map((r) => ({
+      key: `role-${r}`,
+      label: getRoleMeta(r).label,
+      checked: u.role === r,
+      disabled: u.role === r || roleUpdatingUserId === u.userId,
+      onClick: () => { void onSetRole(u, r); },
+    })));
+  };
+
+  /** 一个人的全部操作：常用在前，冷门收进「更多」，删除排最后。名单的「⋯」和个人页的「⋯」共用这一份。 */
+  const userMenuItems = (u: UserRow, opts: { includeCommon: boolean }): ContextMenuItem[] => {
+    const human = isHumanUser(u);
+    const items: ContextMenuItem[] = [];
+    if (opts.includeCommon) {
+      items.push({ key: 'detail', label: '查看记录', onClick: () => goTo({ user: u.userId }) });
+      if (isLockedUser(u)) items.push({ key: 'unlock', label: unlockingUserId === u.userId ? '解除中…' : '解除锁定', disabled: unlockingUserId === u.userId, onClick: () => { void onUnlock(u); } });
+      items.push({ key: 'status', label: u.status === 'Active' ? '禁用' : '启用', disabled: statusUpdatingUserId === u.userId, onClick: () => { void onToggleStatus(u); } });
+      if (human) {
+        items.push({ key: 'logout', label: '让他下线', onClick: () => openForceExpire(u) });
+        items.push({ key: 'password', label: '重置密码', onClick: () => openChangePassword(u) });
+      }
+    }
+    if (human) items.push({ key: 'name', label: '修改姓名', onClick: () => openChangeDisplayName(u) });
+    items.push({ key: 'avatar', label: '修改头像', onClick: () => openChangeAvatar(u) });
+    if (canAuthzManage) items.push({ key: 'authz', label: '后台权限', onClick: () => { void openUserAuthz(u); } });
+    items.push({ key: 'ratelimit', label: '限流配置', onClick: () => { void openRateLimitConfig(u); } });
+    items.push({ key: 'llm-logs', label: '调用日志', rare: true, onClick: () => navigate(`/logs?tab=llm&userId=${encodeURIComponent(u.userId)}`) });
+    items.push({ key: 'system-logs', label: '系统日志', rare: true, onClick: () => navigate(`/logs?tab=system&userId=${encodeURIComponent(u.userId)}`) });
+    if (human && u.userId !== currentUserId) items.push({ key: 'impersonate', label: switchingUserId === u.userId ? '切换中…' : '切换为此人登录', rare: true, disabled: switchingUserId === u.userId, onClick: () => { void onSwitchToUser(u); } });
+    if (u.userId !== currentUserId) items.push({ key: 'delete', label: '删除用户', danger: true, onClick: () => { void deleteOne(u); } });
+    return items;
+  };
+
+  const onDetailAction = (action: DetailAction, account: UserInsightsAccount, e?: React.MouseEvent<HTMLElement>) => {
+    const u = accountToRow(account);
+    switch (action) {
+      case 'role': if (e) showRoleMenu(e, u); return;
+      case 'status': void onToggleStatus(u); return;
+      case 'logout': openForceExpire(u); return;
+      case 'password': openChangePassword(u); return;
+      case 'unlock': void onUnlock(u); return;
+      case 'authz': void openUserAuthz(u); return;
+      case 'ratelimit': void openRateLimitConfig(u); return;
+      case 'llm-logs': navigate(`/logs?tab=llm&userId=${encodeURIComponent(u.userId)}`); return;
+      case 'more': if (e) rowMenu.show(e, userMenuItems(u, { includeCommon: false })); return;
+      default: return;
+    }
+  };
+
+  const openUser = (userId: string) => goTo({ user: userId });
+
   // Clear selection when page/filter changes
   useEffect(() => {
     setSelectedUserIds(new Set());
-  }, [page, search, role, status]);
+  }, [page, search, role, scope]);
+
+  const pageMenuItems: ContextMenuItem[] = [
+    { key: 'sso', label: 'SSO 接入', onClick: () => { void openMiduoConfig(); } },
+    { key: 'expire-all', label: '让所有人重新登录', danger: true, onClick: () => { void handleForceExpireAll(); } },
+  ];
+  const scopeOptions: Array<{ value: UserScope | ''; label: string }> = [
+    { value: '', label: '全部' },
+    ...PINNED_SCOPES.map((s) => ({ value: s, label: SCOPE_LABELS[s] })),
+    ...(scope && !PINNED_SCOPES.includes(scope) ? [{ value: scope, label: SCOPE_LABELS[scope] }] : []),
+  ];
 
   return (
-    <div className="h-full min-h-0 flex flex-col gap-5 overflow-x-hidden">
-      {/* 原先顶上单独一条带框的栏只写着「用户管理」，下面才是搜索和动作。标题留给读屏，工具行就是页头。 */}
+    <div className="h-full min-h-0 flex flex-col gap-3 overflow-x-hidden">
       <h1 className="sr-only">用户管理</h1>
+      <TabBar
+        items={USERS_VIEWS}
+        activeKey={detailUserId ? 'members' : view}
+        tabGroupLabel="用户管理分区"
+        onChange={(key) => goTo({ tab: key as UsersView, user: null })}
+        actions={(
+          <>
+            <Button variant="secondary" size="xs" aria-label="更多操作" title="更多操作" onClick={(e) => rowMenu.show(e, pageMenuItems)}>
+              <MoreVertical size={14} />
+            </Button>
+            <Button variant="primary" size="xs" onClick={openCreateUser}>
+              创建用户
+            </Button>
+          </>
+        )}
+      />
+
+      {detailUserId ? (
+        <UserDetailView
+          userId={detailUserId}
+          reloadKey={detailReloadKey}
+          onBack={() => goTo({ user: null })}
+          onAction={onDetailAction}
+          onOpenUser={openUser}
+        />
+      ) : view === 'overview' ? (
+        <UsersOverviewTab
+          onOpenScope={(s) => { setPage(1); goTo({ tab: 'members', scope: s ?? '' }); }}
+          onOpenUser={openUser}
+          onOpenFeed={(m) => goTo({ tab: 'feed', module: m ?? '' })}
+        />
+      ) : view === 'feed' ? (
+        <UsersActivityTab module={feedModule} onModuleChange={(m) => goTo({ module: m })} onOpenUser={openUser} />
+      ) : (
       <div className="flex min-h-0 flex-1 flex-col">
         <div className={`flex ${isMobile ? 'flex-col gap-2.5' : 'flex-wrap items-center gap-2.5'}`}>
           <div className={`flex items-center gap-2.5 ${isMobile ? 'w-full flex-wrap' : 'min-w-0'}`}>
-            <div className={`${isMobile ? 'w-full min-w-0' : 'flex-1 min-w-[200px] max-w-[320px]'}`}>
+            <div className={`${isMobile ? 'w-full min-w-0' : 'flex-1 min-w-[200px] max-w-[280px]'}`}>
               <div className="relative">
                 <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-token-muted" />
                 <input
@@ -961,38 +1177,21 @@ export default function UsersPage() {
                 <option key={r} value={r}>{getRoleMeta(r).label}</option>
               ))}
             </Select>
-
-            <Select
-              value={status}
-              onChange={(e) => {
-                setStatus((e.target.value as UserRow['status'] | '') ?? '');
-                setPage(1);
-              }}
-              uiSize="sm"
-              style={{ background: 'var(--bg-secondary)', borderColor: 'transparent' }}
-              className={`${isMobile ? 'flex-1 min-w-0' : 'min-w-[72px]'} font-medium`}
-            >
-              <option value="">状态</option>
-              <option value="Active">已启用</option>
-              <option value="Disabled">禁用</option>
-            </Select>
           </div>
 
-          <div className={`toolbar-actions ${isMobile ? '' : 'ml-auto'} flex items-center gap-2 shrink-0 flex-wrap justify-end`}>
-            {!isMobile && <TipsEntryButton compact />}
+          <div className="min-w-0 max-w-full overflow-x-auto no-scrollbar">
+            <SegmentPills
+              ariaLabel="名单范围"
+              options={scopeOptions}
+              value={scope}
+              onChange={(v) => { setPage(1); goTo({ scope: v }); }}
+            />
+          </div>
+
+          <div className={`${isMobile ? '' : 'ml-auto'} flex items-center gap-2 shrink-0`}>
             <Button variant="secondary" size="xs" disabled={loading} onClick={() => { void load(); }}>
               <RefreshCw size={12} className="mr-1" />
               {loading ? '读取中...' : '刷新状态'}
-            </Button>
-            <Button variant="secondary" size="xs" onClick={openMiduoConfig}>
-              <Link2 size={12} className="mr-1" />
-              SSO 接入
-            </Button>
-            <Button variant="danger" size="xs" onClick={handleForceExpireAll}>
-              一键过期
-            </Button>
-            <Button variant="primary" size="xs" onClick={openCreateUser}>
-              创建用户
             </Button>
           </div>
         </div>
@@ -1101,8 +1300,14 @@ export default function UsersPage() {
                     return (
                       <tr
                         key={u.userId}
-                        className="group transition-colors hover-bg-soft/[0.03]"
+                        className="group cursor-pointer transition-colors hover-bg-soft/[0.03]"
                         style={{ borderBottom: '1px solid var(--border-primary)' }}
+                        onClick={(e) => {
+                          // 勾选框、头像弹层、操作按钮各管各的，点在其余地方才打开这个人
+                          if ((e.target as HTMLElement).closest('input,button,a,[data-row-stop]')) return;
+                          openUser(u.userId);
+                        }}
+                        onContextMenu={(e) => rowMenu.show(e, userMenuItems(u, { includeCommon: true }))}
                       >
                         {/* 选择框 */}
                         <td className="py-2 px-2">
@@ -1129,7 +1334,7 @@ export default function UsersPage() {
                               role={u.role}
                               onChangeAvatar={() => openChangeAvatar(u)}
                             >
-                              <div className="relative h-8 w-8 rounded-md overflow-hidden shrink-0 cursor-pointer ring-1 ring-white/8 hover:ring-[var(--accent-gold)]/40 transition-all">
+                              <div data-row-stop className="relative h-8 w-8 rounded-md overflow-hidden shrink-0 cursor-pointer ring-1 ring-white/8 hover:ring-[var(--accent-gold)]/40 transition-all">
                                 <UserAvatar
                                   src={resolveAvatarUrl({
                                     username: u.username,
@@ -1269,144 +1474,14 @@ export default function UsersPage() {
 
                         {/* 操作 */}
                         <td className="py-2 px-2 text-right">
-                          <DropdownMenu.Root>
-                            <DropdownMenu.Trigger asChild>
-                              <button
-                                type="button"
-                                className="inline-flex items-center justify-center h-6 w-6 rounded transition-colors opacity-0 group-hover:opacity-100 hover-bg-soft text-token-secondary"
-                                aria-label="更多操作"
-                              >
-                                <MoreVertical size={14} />
-                              </button>
-                            </DropdownMenu.Trigger>
-                            <DropdownMenu.Portal>
-                              <DropdownMenu.Content
-                                side="bottom"
-                                align="end"
-                                sideOffset={4}
-                                className="rounded-lg p-1 min-w-[160px]"
-                                style={{ zIndex: 90, ...glassPanel }}
-                              >
-                                <DropdownMenu.Item
-                                  className="flex items-center gap-2 rounded px-2.5 py-1.5 text-[12px] outline-none cursor-pointer hover-bg-soft"
-                                  style={{ color: u.status === 'Active' ? 'rgba(239,68,68,0.9)' : 'rgba(34,197,94,0.9)' }}
-                                  disabled={statusUpdatingUserId === u.userId}
-                                  onSelect={(e) => { e.preventDefault(); onToggleStatus(u); }}
-                                >
-                                  {statusUpdatingUserId === u.userId ? '处理中...' : u.status === 'Active' ? '停用账户' : '启用账户'}
-                                </DropdownMenu.Item>
-
-                                <DropdownMenu.Separator className="h-px my-1" style={{ background: 'var(--nested-block-border)' }} />
-
-                                <DropdownMenu.Sub>
-                                  <DropdownMenu.SubTrigger
-                                    className="flex items-center justify-between gap-2 rounded px-2.5 py-1.5 text-[12px] outline-none cursor-pointer hover-bg-soft text-token-primary"
-                                  >
-                                    切换角色
-                                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M9 18l6-6-6-6" /></svg>
-                                  </DropdownMenu.SubTrigger>
-                                  <DropdownMenu.Portal>
-                                    <DropdownMenu.SubContent sideOffset={4} className="rounded-lg p-1 min-w-[120px] max-h-[320px] overflow-auto" style={{ zIndex: 91, ...glassPanel }}>
-                                      {ALL_ROLES.map((r) => {
-                                        const meta = getRoleMeta(r);
-                                        const Icon = meta.icon;
-                                        return (
-                                          <DropdownMenu.Item
-                                            key={r}
-                                            className="flex items-center gap-2 rounded px-2.5 py-1.5 text-[12px] outline-none cursor-pointer hover-bg-soft"
-                                            style={{ color: u.role === r ? meta.color : 'var(--text-primary)' }}
-                                            disabled={roleUpdatingUserId === u.userId || u.role === r}
-                                            onSelect={(e) => { e.preventDefault(); onSetRole(u, r); }}
-                                          >
-                                            <Icon size={13} style={{ color: meta.color, flexShrink: 0 }} />
-                                            {meta.label}
-                                            {u.role === r && <span className="w-1.5 h-1.5 rounded-full ml-auto" style={{ background: meta.color }} />}
-                                          </DropdownMenu.Item>
-                                        );
-                                      })}
-                                    </DropdownMenu.SubContent>
-                                  </DropdownMenu.Portal>
-                                </DropdownMenu.Sub>
-
-                                <DropdownMenu.Separator className="h-px my-1" style={{ background: 'var(--nested-block-border)' }} />
-
-                                {isLockedUser(u) && (
-                                  <DropdownMenu.Item
-                                    className="flex items-center gap-2 rounded px-2.5 py-1.5 text-[12px] outline-none cursor-pointer hover-bg-soft text-token-primary"
-                                    disabled={unlockingUserId === u.userId}
-                                    onSelect={(e) => { e.preventDefault(); onUnlock(u); }}
-                                  >
-                                    {unlockingUserId === u.userId ? '解除中...' : '解除锁定'}
-                                  </DropdownMenu.Item>
-                                )}
-                                {isHumanUser(u) && (
-                                  <DropdownMenu.Item
-                                    className="flex items-center gap-2 rounded px-2.5 py-1.5 text-[12px] outline-none cursor-pointer hover-bg-soft text-token-primary"
-                                    onSelect={(e) => { e.preventDefault(); openChangeDisplayName(u); }}
-                                  >
-                                    <Pencil size={12} /> 修改姓名
-                                  </DropdownMenu.Item>
-                                )}
-                                <DropdownMenu.Item
-                                  className="flex items-center gap-2 rounded px-2.5 py-1.5 text-[12px] outline-none cursor-pointer hover-bg-soft text-token-primary"
-                                  onSelect={(e) => { e.preventDefault(); openChangeAvatar(u); }}
-                                >
-                                  修改头像
-                                </DropdownMenu.Item>
-                                <DropdownMenu.Item
-                                  className="flex items-center gap-2 rounded px-2.5 py-1.5 text-[12px] outline-none cursor-pointer hover-bg-soft text-token-primary"
-                                  onSelect={(e) => { e.preventDefault(); openChangePassword(u); }}
-                                >
-                                  修改密码
-                                </DropdownMenu.Item>
-                                <DropdownMenu.Item
-                                  className="flex items-center gap-2 rounded px-2.5 py-1.5 text-[12px] outline-none cursor-pointer hover-bg-soft text-token-primary"
-                                  onSelect={(e) => { e.preventDefault(); openForceExpire(u); }}
-                                >
-                                  一键过期
-                                </DropdownMenu.Item>
-                                {canAuthzManage && (
-                                  <DropdownMenu.Item
-                                    className="flex items-center gap-2 rounded px-2.5 py-1.5 text-[12px] outline-none cursor-pointer hover-bg-soft text-token-primary"
-                                    onSelect={(e) => { e.preventDefault(); void openUserAuthz(u); }}
-                                  >
-                                    后台权限
-                                  </DropdownMenu.Item>
-                                )}
-                                <DropdownMenu.Item
-                                  className="flex items-center gap-2 rounded px-2.5 py-1.5 text-[12px] outline-none cursor-pointer hover-bg-soft text-token-primary"
-                                  onSelect={(e) => { e.preventDefault(); void openRateLimitConfig(u); }}
-                                >
-                                  <Gauge size={12} /> 限流配置
-                                </DropdownMenu.Item>
-
-                                <DropdownMenu.Separator className="h-px my-1" style={{ background: 'var(--nested-block-border)' }} />
-
-                                <DropdownMenu.Item
-                                  className="flex items-center gap-2 rounded px-2.5 py-1.5 text-[12px] outline-none cursor-pointer hover-bg-soft text-token-primary"
-                                  disabled={switchingUserId === u.userId}
-                                  onSelect={(e) => { e.preventDefault(); onSwitchToUser(u); }}
-                                >
-                                  <UserCog size={12} /> {switchingUserId === u.userId ? '切换中...' : '切换登录'}
-                                </DropdownMenu.Item>
-
-                                <DropdownMenu.Separator className="h-px my-1" style={{ background: 'var(--nested-block-border)' }} />
-
-                                <DropdownMenu.Item
-                                  className="flex items-center gap-2 rounded px-2.5 py-1.5 text-[12px] outline-none cursor-pointer hover-bg-soft text-token-primary"
-                                  onSelect={(e) => { e.preventDefault(); navigate(`/logs?tab=llm&userId=${encodeURIComponent(u.userId)}`); }}
-                                >
-                                  LLM 日志
-                                </DropdownMenu.Item>
-                                <DropdownMenu.Item
-                                  className="flex items-center gap-2 rounded px-2.5 py-1.5 text-[12px] outline-none cursor-pointer hover-bg-soft text-token-primary"
-                                  onSelect={(e) => { e.preventDefault(); navigate(`/logs?tab=system&userId=${encodeURIComponent(u.userId)}`); }}
-                                >
-                                  系统日志
-                                </DropdownMenu.Item>
-                              </DropdownMenu.Content>
-                            </DropdownMenu.Portal>
-                          </DropdownMenu.Root>
+                          <button
+                            type="button"
+                            className="inline-flex items-center justify-center h-6 w-6 rounded transition-colors opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover-bg-soft text-token-secondary"
+                            aria-label="更多操作"
+                            onClick={(e) => { e.stopPropagation(); rowMenu.show(e, userMenuItems(u, { includeCommon: true })); }}
+                          >
+                            <MoreVertical size={14} />
+                          </button>
                         </td>
                       </tr>
                     );
@@ -1445,6 +1520,9 @@ export default function UsersPage() {
           </div>
         </div>
       </div>
+      )}
+
+      {rowMenu.Menu}
 
       <Dialog
         open={createOpen}
@@ -1830,7 +1908,7 @@ export default function UsersPage() {
         userType={avatarTargetUser?.userType ?? null}
         avatarFileName={avatarTargetUser?.avatarFileName ?? null}
         onPersisted={() => {
-          void load();
+          void afterChange();
         }}
       />
 

@@ -47,6 +47,7 @@ export const getUsersReal: GetUsersContract = async (params: GetUsersParams): Pr
   if (params.search) q.set('search', params.search);
   if (params.role) q.set('role', params.role);
   if (params.status) q.set('status', params.status);
+  if (params.scope) q.set('scope', params.scope);
 
   const res = await apiRequest<BackendPagedUsers>(`${api.users.list()}?${q.toString()}`);
   if (!res.success) return res as unknown as ApiResponse<PagedResult<AdminUser>>;

@@ -7,7 +7,11 @@ export type GetUsersParams = {
   search?: string;
   role?: UserRole;
   status?: UserStatus;
+  /** 一类人（与后端 UserScopes 同口径）：概况上的计数点进来就是这群人 */
+  scope?: UserScope;
 };
+
+export type UserScope = 'active7' | 'idle30' | 'never' | 'noperm' | 'nosso' | 'bot' | 'human' | 'disabled' | 'locked';
 
 export type GetUsersContract = (params: GetUsersParams) => Promise<ApiResponse<PagedResult<AdminUser>>>;
 export type UpdateUserRoleContract = (userId: string, role: UserRole) => Promise<ApiResponse<true>>;

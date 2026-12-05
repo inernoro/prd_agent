@@ -15,7 +15,8 @@ const user = { userId: 'existing-memory-user', username: 'existing_user', displa
 const response = (patch = {}) => ({ success: true, data: { items: [{ ...user, ...patch }], total: 1 } });
 let host: HTMLDivElement;
 let root: Root;
-async function mount() { await act(async () => { root.render(<MemoryRouter><UsersPage /></MemoryRouter>); }); }
+// 名单在「成员」分区；默认打开的是「概况」
+async function mount() { await act(async () => { root.render(<MemoryRouter initialEntries={['/users?tab=members']}><UsersPage /></MemoryRouter>); }); }
 async function focus() { await act(async () => { window.dispatchEvent(new Event('focus')); }); }
 
 beforeEach(() => {

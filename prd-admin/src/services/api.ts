@@ -64,6 +64,9 @@ export const api = {
     initialize: () => '/api/users/initialize',
     bulk: () => '/api/users/bulk',
     bulkDelete: () => '/api/users/bulk-delete',
+    insightsOverview: () => '/api/users/insights/overview',
+    insightsPerson: (userId: string) => `/api/users/insights/people/${encodeURIComponent(userId)}`,
+    insightsFeed: () => '/api/users/insights/feed',
   },
 
   // ============ Groups 群组管理 ============
