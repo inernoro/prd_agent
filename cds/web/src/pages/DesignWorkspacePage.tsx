@@ -173,6 +173,11 @@ export function DesignWorkspacePage() {
   const recordDelivery = isDesignRecordDelivery(params, hash);
   const tab = requestedTab === 'accept' || requestedTab === 'delivery' && params.get('part') === 'checks' ? 'accept'
     : requestedTab === 'log' || recordDelivery ? 'log' : 'delivery';
+  const roundSwitch = draftVisible && tab === 'accept' && entry && version && activeUpgrade?.targetVersion === version.version
+    && !entry.runs.some(run => run.version === version.version) && activeUpgrade.replaces;
+  const visibleSwitch = currentSwitch ?? (roundSwitch && entry && activeUpgrade ? {
+    designId: entry.id, from: roundSwitch.targetVersion, to: activeUpgrade.targetVersion, upgradeId: activeUpgrade.id, undoing: false,
+  } : undefined);
   const logView = recordDelivery ? 'delivery' : 'versions';
   const comparing = tab === 'delivery' && (requestedTab === 'diff' || params.get('compare') === '1');
   const requestedFull = params.get('full');
@@ -554,14 +559,14 @@ export function DesignWorkspacePage() {
   const messages = <>
     {issue && <div className="dw-message ep-error" role="alert">{issue}</div>}
     {notice && <p className="dw-message" role="status">{notice}</p>}
-    {currentSwitch && <p className="dw-message dw-switch-notice" role="status" tabIndex={-1} ref={switchNoticeRef}>
-      {currentSwitch.undoing ? `已改回实施 V${currentSwitch.to}。`
-        : `已从 V${currentSwitch.from} 改为实施 V${currentSwitch.to}，V${currentSwitch.from} 的验收记录保留。`}
-      {!currentSwitch.undoing && canSwitch && <button className="ep-link dw-switch-undo" type="button" data-action="undo-switch"
-        disabled={busy || activeUpgrade?.id !== currentSwitch.upgradeId}
-        onClick={() => void switchImplementation(currentSwitch.designId,
-          { id: currentSwitch.upgradeId, targetVersion: currentSwitch.to }, currentSwitch.from,
-          `撤回刚才的切换：V${currentSwitch.from} 改为 V${currentSwitch.to}`, true)}>改回 V{currentSwitch.from}</button>}
+    {visibleSwitch && <p className="dw-message dw-switch-notice" role="status" tabIndex={-1} ref={switchNoticeRef}>
+      {visibleSwitch.undoing ? `已改回实施 V${visibleSwitch.to}。`
+        : `已从 V${visibleSwitch.from} 改为实施 V${visibleSwitch.to}，V${visibleSwitch.from} 的验收记录${tab === 'accept' ? '已' : ''}保留。`}
+      {!visibleSwitch.undoing && canSwitch && <button className="ep-link dw-switch-undo" type="button" data-action="undo-switch"
+        disabled={busy || activeUpgrade?.id !== visibleSwitch.upgradeId}
+        onClick={() => void switchImplementation(visibleSwitch.designId,
+          { id: visibleSwitch.upgradeId, targetVersion: visibleSwitch.to }, visibleSwitch.from,
+          `撤回实施切换：V${visibleSwitch.from} 改为 V${visibleSwitch.to}`, true)}>{tab === 'accept' ? '撤回' : '改回'} V{visibleSwitch.from}</button>}
     </p>}
   </>;
   return <AppShell active="design" topbar={breadcrumbs} wide>

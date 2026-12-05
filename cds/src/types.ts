@@ -2895,11 +2895,15 @@ export interface ScheduledJob {
    * 给 http/command 任务加自动停用会改变存量行为，本轮不动它们。
    */
   consecutiveFailureCount?: number;
+  /** 近 30 天每天的结果数，按任务时区的日期。运行记录会裁剪，长期走势看这里。 */
+  dailyStats?: Record<string, ScheduledJobDayStats>;
   /** 因连续失败被系统自动停用的时刻。人工重新启用时应清空。 */
   autoDisabledAt?: string;
   /** 自动停用的原因，供列表页直接展示，不必让用户翻运行记录。 */
   autoDisabledReason?: string;
 }
+
+export interface ScheduledJobDayStats { success: number; failed: number; skipped: number }
 
 export type ScheduledJobRunStatus = 'queued' | 'running' | 'success' | 'failed' | 'skipped';
 

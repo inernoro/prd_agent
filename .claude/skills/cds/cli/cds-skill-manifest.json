@@ -33,8 +33,8 @@
     "cds/reference/drop-in.md": "f4cde6d2f3705d3bea763ffc33f01dbafd48e04afdd52da4e29f3eccd98fcbb4",
     "cds/reference/instance-catalog.json": "ba7e9fe58f72fc6eddd2a016ee15ff4cf09d57b588e017d7e99be2f8272fbb92",
     "cds/reference/maintainer.md": "bc2058e1fcff73be9e0561cd506f7968a3c78cd262cb27c29a81c3dc3955df2e",
-    "cds/reference/menu-intents.json": "4b83aa168d7686ad3d9f66214681f10621a55010c0ca5827becba9dc3786b407",
-    "cds/reference/menu.md": "40b14c103d45e731c036c60815dbf61b49543e00ee049d82499b864da71c1984",
+    "cds/reference/menu-intents.json": "088d9d3292a59058ffef63cf4fc041d018875ef4f503dbd1bbb176c034b7919b",
+    "cds/reference/menu.md": "95502141f740444dcdf8a24114c88f8dad32227239d4f60506f8f06b0b969fbd",
     "cds/reference/scan.md": "caac675caeb87cfa06dd7767926d87a5ba657a9e4739067c889393c8b293b95d",
     "cds/reference/smoke.md": "5bf8b1642555d87ccca5525df7f6250c7848c5a64d1b5c2f5b07b562d8326d44",
     "cds/reference/test-loop.md": "39068274d8a2a2bfd47387867c87f45c347a464eebdf7c587ded6c314a59ea81",
@@ -57,7 +57,7 @@
     "cds/scripts/design/watch.test.mjs": "082258084648a3df269d8d3ba646f42bb6534a2078153d1d79c5bff2c4111207",
     "cds/scripts/refresh_manifest.py": "1f717c0e1643bdd54e5c3c94144dc8cd3e8eebf6a81ebe06287c87b4418d5a06",
     "cds/scripts/skill-fresh.mjs": "c992eae49eeeb442da344b7097c3cf5ee9d0bf492d5b928dd2fcc2e693997968",
-    "cds/SKILL.md": "5f3d33e4b350dd8efb9355b3857dbf2aeaf2946dba0df904d04b1503a9dfa1fa",
+    "cds/SKILL.md": "bbbe15662234c6f85d5c0dca4f46dad6d8d70da499bf789349047775dd110a2c",
     "cds/tests/test_cdscli_acceptance_standard.py": "f9ee68a6c51dd8ff2ffd8f1ab093a84ce1978529fdcaef083acc77bf13fe6a3b",
     "cds/tests/test_cdscli_agent_identity.py": "706e9c146eab1fef080a79380cd8c03b2a5e0a90384ded4587754b77be293434",
     "cds/tests/test_cdscli_code_review.py": "9f4b73be9b267351d0588e96d61c90ebe0b9f5fb742739213d4633eee38b53dd",
@@ -107,5 +107,5 @@
     "cds-release/SKILL.md": "7a80c34792d75c327d360f5c84963de33b78e43b818465cfbe6213db6b70ee90",
     "preview-url/SKILL.md": "cba546b198bc1e0bad384d447078663d0e6906f1d080722dd29db7b14a33f65b"
   },
-  "generatedAt": "2026-12-05T01:51:26.322817+00:00"
+  "generatedAt": "2026-12-05T14:39:49.715202+00:00"
 }

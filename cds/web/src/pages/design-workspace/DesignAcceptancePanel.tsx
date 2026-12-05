@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Check, FileCheck2, RefreshCw, ScrollText } from 'lucide-react';
+import { Check, Copy, FileCheck2, RefreshCw, ScrollText } from 'lucide-react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { ContentLoading } from '@/components/skeletons/ContentLoading';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
@@ -13,7 +13,7 @@ import { AcceptanceScreens, AcceptanceTrace, EvidenceCauses, HistoricalAcceptanc
 import { needTrace } from './DesignNeed';
 import { DesignVisualAcceptance } from './DesignVisualAcceptance';
 import { DesignQuestionActions, DesignQuestionView } from './DesignQuestionView';
-import { designQuestionPlanEnabled, designQuestionWays, lockedDesignQuestions, type DesignQuestionWay } from '../../../../src/shared/design-questions';
+import { designActiveQuestionWays, designQuestionPlanEnabled, designQuestionWays, lockedDesignQuestions, type DesignQuestionWay } from '../../../../src/shared/design-questions';
 import { designHandoffQuestionExpectation, type DesignHandoffStep } from '../../../../src/shared/design-handoff';
 import type { AcceptanceTask } from '../../../../src/acceptance-types';
 import { copyTextToClipboard } from '@/lib/clipboard';
@@ -55,69 +55,120 @@ function BindImplementation({ choices, preferred, busy, close, bind }: {
   </DialogContent></Dialog>;
 }
 
+const questionKinds = {
+  smoke: ['冒烟', '页面能打开，主要内容看得到。'],
+  flow: ['流程', '按步骤走完一件事，结果对不对。'],
+  regress: ['历史易错', '以前坏过的地方，每一版都再查一次。'],
+} as const;
+type QuestionKind = keyof typeof questionKinds;
+type QuestionOperation = 'open' | 'click' | 'scene';
+const questionKindIds = Object.keys(questionKinds) as QuestionKind[];
+
 function AddDesignQuestion({ entry, version, method, busy, record, close }: {
   entry: DesignEntry; version: DesignVersion; method: string; busy: boolean;
   record: (fields: Record<string, unknown>) => Promise<boolean>; close: () => void;
 }) {
-  const scenarios = version.handoffPlan?.cases ?? [];
-  const screens = version.screens.filter(screen => version.acceptance.some(rule => !rule.screenId || rule.screenId === screen.id));
-  const [screenId, pickScreen] = useState(screens[0]?.id ?? '');
-  const rules = version.acceptance.filter(rule => !rule.screenId || rule.screenId === screenId);
-  const [selected, setSelected] = useState('');
-  const [sceneId, pickScene] = useState('');
-  const [operation, setOperation] = useState<'open' | 'click' | 'scene'>('click');
-  const [copied, setCopied] = useState(false);
-  const rule = rules.find(rule => rule.id === selected) ?? rules[0];
-  const choices = scenarios.filter(scene => scene.screenId === screenId && rule && scene.ruleIds.includes(rule.id));
-  const scene = operation === 'scene' ? choices.find(scene => scene.id === sceneId) : undefined;
+  const rules = version.acceptance.filter(rule => version.screens.some(screen => !rule.screenId || rule.screenId === screen.id));
+  const covered = new Set(entry.versionQuestions?.[version.version]?.flatMap(question => question.ruleIds ?? []));
+  const initial = rules.find(rule => !covered.has(rule.id)) ?? rules[0];
+  const [ruleId, setRuleId] = useState(initial?.id ?? '');
+  const [screenId, setScreenId] = useState(initial?.screenId ?? version.screens[0]?.id ?? '');
+  const [kind, setKind] = useState(questionKindIds.find(id => id === method) ?? 'flow');
+  const willEnableKind = !designActiveQuestionWays(entry, version).some(way => way.id === kind);
+  const [operation, setOperation] = useState<QuestionOperation>(initial?.interaction ? 'click' : 'open');
+  const [sceneId, setSceneId] = useState('');
+  const [buttons, setButtons] = useState(['']);
+  const [expectedText, setExpected] = useState('');
+  const [clipboard, setClipboard] = useState<{ prompt: string; copied: boolean }>();
+  const rule = rules.find(row => row.id === ruleId);
+  const screens = version.screens.filter(screen => !rule?.screenId || rule.screenId === screen.id);
+  const screen = screens.find(row => row.id === screenId);
+  const choices = version.handoffPlan?.cases.filter(row => row.screenId === screenId && row.ruleIds.includes(ruleId)) ?? [];
+  const scene = operation === 'scene' ? choices.find(row => row.id === sceneId) : undefined;
   const expectation = designHandoffQuestionExpectation(scene?.steps.at(-1));
-  const screen = screens.find(screen => screen.id === screenId);
-  const prompt = `/cds 给 ${entry.id} V${version.version} 加一题（${designQuestionWays.find(row => row.id === method)?.name ?? method}），记录画面、验收项、操作和预期结果，在原型上试答通过后登记。`;
+  const targets = buttons.map(label => label.trim()).filter(Boolean);
+  const expected = expectedText.trim();
+  const action = operation === 'click' ? targets.map(label => `点「${label}」`).join('，') || '点「……」'
+    : operation === 'scene' ? scene?.title ?? '执行选定的交接场景' : '打开这一屏';
+  const sentence = `在「${screen?.name ?? '……'}」，${action}，应该看到「${expected || '……'}」。`;
+  const prompt = `/cds 给 ${entry.id} V${version.version} 的 ${ruleId} 加一道${questionKinds[kind][0]}题：${sentence}先在设计稿上试答，通过后登记。`;
+  const ready = Boolean(rule && screen && expected && (operation === 'open' || (operation === 'click' ? targets.length : scene)));
+  const resetInputs = (mode: QuestionOperation) => {
+    setOperation(mode); setSceneId(''); setButtons(['']); setExpected('');
+  };
   return <Dialog open onOpenChange={open => { if (!open && !busy) close(); }}>
-    <DialogContent className="dw-modal dw-surface" data-design-panel="add-test">
+    <DialogContent className="dw-modal dw-surface dc-add-question" data-design-panel="add-test">
       <DialogTitle>加一题</DialogTitle>
-      <DialogDescription>CDS 先在当前稿件的原型上试答。试答通过，题目从下一轮开始考。</DialogDescription>
+      <DialogDescription>选好三件事：在哪一屏，做什么，应该看到什么。不用写代码。</DialogDescription>
       {screen && rule ? <form onSubmit={async event => {
         event.preventDefault();
-        const fields = new FormData(event.currentTarget);
-        const expected = String(fields.get('expected') ?? '').trim();
-        const button = String(fields.get('button') ?? '').trim();
-        if (!expected || operation === 'click' && !button || operation === 'scene' && !scene) return;
-        const action = scene?.title ?? (operation === 'click' ? `点击「${button}」` : `打开「${screen.name}」`);
-        const steps: DesignHandoffStep[] = operation === 'click'
-          ? [{ action: 'click', selector: ':is(button, [role="button"]):text-is(' + JSON.stringify(button) + ')' }] : [];
+        if (!ready) return;
+        const steps: DesignHandoffStep[] = operation === 'click' ? targets.map(label => ({
+          action: 'click', selector: ':is(button, [role="button"]):text-is(' + JSON.stringify(label) + ')',
+        })) : [];
         steps.push({ action: 'expect', check: 'text', selector: ':text-is(' + JSON.stringify(expected) + ')', equals: expected });
-        if (await record({ method, version: version.version, ruleId: rule.id, screenId, ...(scene ? { scenarioId: scene.id } : { steps }),
-          path: screen.impl ?? designDemoImplementationPath(screen) ?? '/design',
-          title: String(fields.get('title') ?? '').trim() || action.slice(0, 200), action, expected })) close();
+        if (await record({ method: kind, version: version.version, ruleId, screenId,
+          ...(scene ? { scenarioId: scene.id } : { steps }), path: screen.impl ?? designDemoImplementationPath(screen) ?? '/design',
+          title: (operation === 'open' ? `打开「${screen.name}」` : action).slice(0, 200), action, expected })) close();
       }}>
-        <label>画面<select value={screenId} onChange={event => { pickScreen(event.target.value); setSelected(''); pickScene(''); setOperation('click'); }}>
-          {screens.map(screen => <option key={screen.id} value={screen.id}>{screen.name}</option>)}
-        </select></label>
-        <label>证明哪条要求<select value={rule.id} onChange={event => { setSelected(event.target.value); pickScene(''); setOperation('click'); }}>
-          {rules.map(rule => <option key={rule.id} value={rule.id}>{rule.id} · {rule.rule}</option>)}
-        </select></label>
-        <label>做什么<select value={operation} onChange={event => setOperation(event.target.value as typeof operation)}>
-          <option value="click">点击指定按钮</option>
-          {!rule.interaction && <option value="open">打开画面</option>}
-          {choices.length > 0 && <option value="scene">使用已有交接场景</option>}
-        </select></label>
-        {operation === 'scene' && <label>交接场景<select value={scene?.id ?? ''} required onChange={event => pickScene(event.target.value)}>
-          <option value="">选择场景</option>{choices.map(scene => <option key={scene.id} value={scene.id}>{scene.title}</option>)}
-        </select></label>}
-        <fieldset key={screenId + '/' + operation + '/' + (scene?.id ?? '')} disabled={busy || operation === 'scene' && !scene}>
-          {operation === 'click' && <label>按钮上的文字<input name="button" required maxLength={90} /></label>}
-          <label>应该看到什么<textarea name="expected" required maxLength={scene ? 1000 : 140} rows={2}
-            readOnly={Boolean(scene && !expectation?.editable)} defaultValue={expectation?.value} /></label>
-          <label>题目（可选）<input name="title" maxLength={200} defaultValue={scene?.title} /></label>
+        <label>证明哪条要求<select name="rule" value={ruleId} disabled={busy} onChange={event => {
+          const next = rules.find(row => row.id === event.target.value);
+          if (!next) return;
+          setRuleId(next.id); setScreenId(next.screenId ?? screenId);
+          resetInputs(next.interaction ? 'click' : 'open');
+        }}>{rules.map(row => <option key={row.id} value={row.id}>{row.id} {row.rule}{covered.has(row.id) ? '' : '（还没有题）'}</option>)}</select></label>
+        <fieldset disabled={busy}><legend>属于哪一种</legend>
+          <div className="dc-question-kinds">{questionKindIds.map(id => <label key={id} data-selected={kind === id || undefined}>
+            <input type="radio" name="method" value={id} checked={kind === id} onChange={() => setKind(id)} />
+            <strong>{questionKinds[id][0]}</strong><small>{questionKinds[id][1]}</small>
+          </label>)}</div>
+          {willEnableKind && <small>试答通过后将启用「{questionKinds[kind][0]}」，从下一轮开始考。</small>}
         </fieldset>
-        <footer><button type="button" className="ep-button" disabled={busy} onClick={close}>取消</button>
-          <button type="submit" className="ep-button ep-button--primary" disabled={busy || operation === 'scene' && !scene} data-action="question-save">
-            {busy ? '正在试答' : '试答并保存'}</button></footer>
-      </form> : <p className="dt-read">登记画面和验收项后即可出题。</p>}
-      <button type="button" className="ep-link dc-question-copy" disabled={busy} onClick={async () => {
-        try { await copyTextToClipboard(prompt); setCopied(true); } catch { setCopied(false); }
-      }}>{copied ? '已复制' : '复制智能体提示词'}</button>
+        <label>1. 在哪一屏<select name="screen" value={screenId} disabled={busy} onChange={event => {
+          setScreenId(event.target.value); resetInputs(rule.interaction ? 'click' : 'open');
+        }}>{screens.map(row => <option key={row.id} value={row.id}>{row.name}</option>)}</select></label>
+        <fieldset disabled={busy}><legend>2. 做什么{!rule.interaction && <small>也可以只打开这一屏</small>}</legend>
+          <div className="dc-question-step"><select aria-label="动作" value={operation}
+            onChange={event => resetInputs(event.target.value as QuestionOperation)}>
+            {!rule.interaction && <option value="open">打开</option>}
+            <option value="click">点</option>
+            {choices.length > 0 && <option value="scene">用已有场景</option>}
+          </select>
+            {operation === 'scene' ? <select aria-label="交接场景" value={sceneId} onChange={event => {
+              const next = choices.find(row => row.id === event.target.value);
+              setSceneId(next?.id ?? ''); setExpected(designHandoffQuestionExpectation(next?.steps.at(-1))?.value ?? '');
+            }}><option value="">选择交接场景</option>{choices.map(row => <option key={row.id} value={row.id}>{row.title}</option>)}</select>
+              : <input aria-label="第 1 步点击的文字" value={operation === 'click' ? buttons[0] : ''} maxLength={90}
+                disabled={operation === 'open'} placeholder={operation === 'open' ? '不做' : '照按钮上的字写'}
+                onChange={event => setButtons([event.target.value, ...buttons.slice(1)])} />}
+          </div>
+          {operation === 'click' && buttons.slice(1).map((label, index) => <div className="dc-question-step" key={index}>
+            <input aria-label={`第 ${index + 2} 步点击的文字`} value={label} maxLength={90} placeholder="照按钮上的字写"
+              onChange={event => setButtons(buttons.map((value, i) => i === index + 1 ? event.target.value : value))} />
+            <button type="button" className="ep-link" onClick={() => setButtons(buttons.filter((_, i) => i !== index + 1))}>移除</button>
+          </div>)}
+          {operation !== 'scene' && buttons.length < 7 && <button type="button" className="ep-link" data-action="test-step"
+            onClick={() => operation === 'open' ? setOperation('click') : setButtons([...buttons, ''])}>再加一步</button>}
+        </fieldset>
+        <fieldset disabled={busy}><legend>3. 应该看到什么</legend>
+          <div className="dc-question-step"><span>{scene ? '场景预期' : '出现这些字'}</span>
+            <textarea aria-label="预期出现的文字" name="expected" rows={1} value={expectedText} maxLength={scene ? 1000 : 140}
+              readOnly={Boolean(scene && !expectation?.editable)} placeholder="照页面上的字写" onChange={event => setExpected(event.target.value)} />
+          </div>
+        </fieldset>
+        <p className="dc-question-sentence" aria-live="polite"><small>读一遍</small><span>{sentence}</span></p>
+        <footer>
+          <button type="button" className="ep-link dc-question-copy" disabled={busy} onClick={async () => {
+            try { await copyTextToClipboard(prompt); setClipboard({ prompt, copied: true }); }
+            catch { setClipboard({ prompt, copied: false }); }
+          }}><Copy aria-hidden />{clipboard?.prompt !== prompt ? '复制成一句话，让智能体加'
+            : clipboard.copied ? '已复制，发给智能体就行' : '复制失败，重试'}</button>
+          <button type="button" className="ep-button" disabled={busy} onClick={close}>取消</button>
+          <button type="submit" className="ep-button ep-button--primary" disabled={busy || !ready} data-action="question-save"
+            title="试答通过后，从下一轮开始考">
+            {busy ? '正在试答' : '加上，先在设计稿上答一遍'}</button>
+        </footer>
+      </form> : <p>登记画面和验收项后即可出题。</p>}
     </DialogContent>
   </Dialog>;
 }
@@ -171,9 +222,11 @@ export function DesignAcceptancePanel({ entry, version, busy, canWrite, canRevie
   const installed = run?.target === 'installed';
   const [source, chooseSource] = useState(installedAcceptance && (installed || !entry.pullRequest) ? 'installed' : 'preview');
   const targetInstalled = installedAcceptance && source === 'installed';
-  const previewPath = installed ? `${designPath(entry.projectId)}/installed` : run ? `${planningPath(entry.projectId)}/preview/${run.pullRequest}` : null;
+  const installedPath = `${designPath(entry.projectId)}/installed`;
+  const previewPath = run ? (installed ? installedPath : `${planningPath(entry.projectId)}/preview/${run.pullRequest}`)
+    : targetInstalled ? installedPath : null;
   const preview = usePlanningRead<{ projectId: string; commit?: string; url?: string }>(previewPath, previewRevision);
-  const previewKey = previewPath && run ? run.id + '\n' + previewPath : undefined;
+  const previewKey = previewPath ? (run?.id ?? 'start') + '\n' + previewPath : undefined;
   const settledPreview = useRef<{ key: string; data: typeof preview.data }>();
   useEffect(() => {
     if (previewKey && !preview.loading) settledPreview.current = { key: previewKey, data: preview.data };
@@ -181,6 +234,7 @@ export function DesignAcceptancePanel({ entry, version, busy, canWrite, canRevie
   const cachedPreview = settledPreview.current?.key === previewKey ? settledPreview.current : undefined;
   const previewReady = !preview.loading || Boolean(cachedPreview);
   const previewData = preview.loading ? cachedPreview?.data : preview.data;
+  const startCommit = !run && targetInstalled ? previewData?.commit : undefined;
   useEffect(() => {
     if (!previewPath) return;
     const refresh = () => { if (document.visibilityState === 'visible') refreshPreview(value => value + 1); };
@@ -282,11 +336,12 @@ export function DesignAcceptancePanel({ entry, version, busy, canWrite, canRevie
   const sendEvidence = (action: string, fields: Record<string, unknown>) => run
     ? send(action, { runId: run.id, commit: run.commit, ...fields }) : Promise.resolve(false);
   const start = async (scope?: 'all' | 'changed') => {
-    if (await send('acceptance.start', { version: version.version, ...(scope ? { scope } : {}),
-      ...(targetInstalled ? { target: 'installed' } : { pullRequest: Number(pr) }) })) {
-      selectRun('');
-      refreshPreview(value => value + 1);
-    }
+    if (scope && !run && targetInstalled && !startCommit) return;
+    const started = await send('acceptance.start', { version: version.version, ...(scope ? { scope } : {}),
+      ...(scope && startCommit ? { commit: startCommit } : {}),
+      ...(targetInstalled ? { target: 'installed' } : { pullRequest: Number(pr) }) });
+    if (started) selectRun('');
+    if (started || startCommit) refreshPreview(value => value + 1);
   };
   const sign = async () => {
     if (run && !(await send('acceptance.sign', { runId: run.id }))) refreshPreview(value => value + 1);
@@ -463,7 +518,7 @@ export function DesignAcceptancePanel({ entry, version, busy, canWrite, canRevie
     return <><DesignQuestionView entry={entry} version={version} run={run} active={requestedCheck} busy={busy}
       lockedQuestions={task && run ? lockedDesignQuestions(task, entry, version, run) : undefined}
       availableWays={availableWays} lockedWays={task?.ways} round={task}
-      startAllowed={canWrite && isBaseline && (targetInstalled || Number(pr) > 0)} changeMethod={go}
+      startAllowed={canWrite && isBaseline && (targetInstalled ? Boolean(run || startCommit) : Number(pr) > 0)} changeMethod={go}
       openCompare={openPair} onStart={scope => void start(scope)} onPrepare={!isBaseline ? onSetBaseline : undefined}
       onEnable={canSetMethods ? method => send('acceptance.enable', { version: version.version, method }) : undefined}
       onDisable={canSetMethods ? () => setDisablePanel(true) : undefined}
@@ -486,6 +541,10 @@ export function DesignAcceptancePanel({ entry, version, busy, canWrite, canRevie
       verdict={run?.signed ? '已签收' : signable ? '可以签收' : '还不能签收'}
       actions={canSign && signable ? <button type="button" className="ep-button ep-button--primary" onClick={() => void sign()}>签收</button> : undefined}
       runDetails={run && <span>{installed ? '主用 CDS' : `PR #${run.pullRequest}`} · 提交 <code>{run.commit.slice(0, 8)}</code></span>}
+      roundTarget={targetInstalled ? <p>考主站 {startCommit ? <code>{startCommit.slice(0, 7)}</code>
+        : preview.loading ? '· 正在核对提交' : <>· 暂时无法核对提交 <button className="ep-link" type="button"
+          onClick={() => refreshPreview(value => value + 1)}>重试</button></>}</p>
+        : Number(pr) > 0 ? <p>考 PR #{Number(pr)} 的预览</p> : undefined}
       targetOptions={(!entry.pullRequest || installedAcceptance) && <div className="dc-target">
         {installedAcceptance && <select aria-label="考哪个环境" value={source} onChange={event => chooseSource(event.target.value)}>
           <option value="installed">主用 CDS</option><option value="preview">PR 预览</option></select>}

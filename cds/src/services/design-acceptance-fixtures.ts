@@ -76,6 +76,16 @@ export function prepareDesignFixtureSnapshot(snapshot: DesignFixtureSnapshot, pr
     passed: 'pass', failed: 'fail', judge: 'judging', judging: 'judging', returned: 'returned',
   };
   for (const entry of workspace.designs) {
+    // Legacy prototypes report the old implementation target as fromVersion after a switch.
+    // Its recorded run identifies the replaced upgrade; an initial upgrade has no such transition.
+    const upgrade = entry.upgrade;
+    if (upgrade?.status === 'active' && !upgrade.replaces && upgrade.fromVersion !== entry.implementedVersion
+        && upgrade.fromVersion !== upgrade.targetVersion) {
+      const previous = entry.runs.slice().reverse().find(run => run.version === upgrade.fromVersion && run.upgradeId);
+      if (previous?.upgradeId && previous.upgradeId !== upgrade.id) {
+        upgrade.replaces = { id: previous.upgradeId, targetVersion: previous.version };
+      }
+    }
     const oldTests = (entry as { testResults?: OldDemoTestResult[] }).testResults ?? [];
     entry.feedback = entry.feedback?.map(row => demoFeedback(row as OldDemoFeedback));
     const actorId = workspace.permissions?.actorId ?? 'demo-member';
