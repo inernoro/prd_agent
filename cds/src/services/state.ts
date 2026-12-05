@@ -3323,6 +3323,29 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     await this.flush();
   }
 
+  setIndexPlanSummary(summary: import('../types.js').IndexPlanSummary): void {
+    this.state.indexPlanSummaries = { ...(this.state.indexPlanSummaries ?? {}), [summary.branchId]: structuredClone(summary) };
+    this.save(HINT_GLOBAL);
+  }
+
+  listIndexPlanSummaries(projectId: string): import('../types.js').IndexPlanSummary[] {
+    return Object.values(this.state.indexPlanSummaries ?? {})
+      .filter((s) => s.projectId === projectId && !!this.getBranch(s.branchId))
+      .map((s) => structuredClone(s));
+  }
+
+  /** 按 id 覆盖写入（开始时写一次、结束时再写一次），新的在前，最多 200 条。 */
+  async recordIndexApplyAudit(job: import('./mongo-index-catalog.js').IndexApplyJob): Promise<void> {
+    const rest = (this.state.indexApplyAudits ?? []).filter((j) => j.id !== job.id);
+    this.state.indexApplyAudits = [structuredClone(job), ...rest].slice(0, 200);
+    this.save(HINT_GLOBAL);
+    await this.flush();
+  }
+
+  listIndexApplyAudits(branchId?: string): import('./mongo-index-catalog.js').IndexApplyJob[] {
+    return structuredClone((this.state.indexApplyAudits ?? []).filter((j) => !branchId || j.branchId === branchId));
+  }
+
   listMcpMonitorAudits(): import('./mcp-monitor.js').McpCallEvidence[] {
     return structuredClone(this.state.mcpMonitorAudits ?? []);
   }

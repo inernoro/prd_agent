@@ -218,6 +218,7 @@ const CDS_AGENT_CAPABILITY_SEEDS = [
   ['project-migration', '项目与数据迁移', 'project-migration.ts', 'project', 'project', 'destructive', 'guided', 'cds', '', '迁移需要来源、目标、快照、进度和可回滚证据'],
   ['db-ledger', '数据台账：派生库备份、演练、丢弃、时间点克隆与回写', 'db-ledger.ts', 'project', 'project', 'destructive', 'guided', 'cds', '', '一本血缘台账：查看、扫描补录、预览回写可直接执行；丢弃派生库必须先有演练验证过的备份或用户复述库名强制；回写 / 回退会整库覆盖源库，必须用户复述目标库名，系统先自动备份并演练——不许绕过门禁'],
   ['db-probe', '分支数据库实测', 'db-probe.ts', 'project', 'project', 'read-only', 'direct', 'cds', '', '只读：配置说的 / 容器持有 / 连上的库三列并排，回答「这个分支现在真的连着哪个库」；判定 mismatch 时先看原因再决定重新部署'],
+  ['mongo-indexes', '分支库待建索引', 'mongo-indexes.ts', 'project', 'project', 'write', 'guided', 'cds', '', '检查只读，可直接执行；建索引必须由人在分支详情看过清单后点确定，有重复数据的唯一索引与冲突索引会被拦下，不许绕过'],
   ['project-db-isolation', '项目数据库隔离', 'project-db-isolation.ts', 'project', 'project', 'write', 'direct', 'cds', '', '改的是项目默认（BuildProfile.dbScope），先全量校验再一次落盘；分支覆盖不受影响，重新部署后才生效'],
   ['project-storage', '项目存储占用', 'project-storage.ts', 'project', 'project', 'read-only', 'direct', 'cds', '', '只读容量检查可直接执行，清理必须转入对应破坏性能力'],
   ['projects', '项目、环境变量与 Agent Key', 'projects.ts', 'mixed', 'project', 'write', 'direct', 'cds', 'project / env / key', '所有命令都必须锁定项目 ID，机器凭据不得自行提权'],

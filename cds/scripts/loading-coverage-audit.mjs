@@ -9,6 +9,7 @@ const sourceRoot = path.resolve(here, '../web/src');
 const files = dir => fs.readdirSync(dir, { withFileTypes: true }).flatMap(e => e.isDirectory() ? files(path.join(dir, e.name)) : [path.join(dir, e.name)]);
 const progressOwners = new Map([
   ['DbProbePanel', '真实数据库探测阶段与已等待秒数'],
+  ['IndexCatalogPanel', '索引比对阶段与已等待秒数'],
   ['EnvSetupDialog', '数据库初始化信号扫描阶段'],
   ['ServiceLogsPanel', '已有日志旁的后台读取状态'],
   ['WebEntryConfigDialog', '逐个地址验证状态图标'],
@@ -66,6 +67,7 @@ export function auditLoadingCoverage(root = sourceRoot) {
         else if (/<(?:ContentLoading|LoadingBlock|\w*Skeleton|ConsoleRouteFallback)\b|cds-loading-skeleton-/.test(markup)) { record.category = 'skeleton'; }
         else if (progressOwners.has(record.owner) && (
           record.owner === 'DbProbePanel' && record.condition === "state.status === 'loading'" ||
+          record.owner === 'IndexCatalogPanel' && record.condition === "state.status === 'loading'" ||
           record.owner === 'EnvSetupDialog' && record.condition.includes('databaseInit.status') ||
           record.owner === 'ServiceLogsPanel' && record.condition.includes('isCurrent') ||
           record.owner === 'WebEntryConfigDialog' && record.condition.includes('c.state') ||

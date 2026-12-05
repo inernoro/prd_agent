@@ -395,6 +395,12 @@ const PREFIX = [
       },
     ],
   })],
+  // 发布中心的待建索引提醒：给一条有待建项的分支，窄屏下量到的是提醒真实展开的样子
+  [/^\/api\/projects\/[^/]+\/index-plan-summaries$/, () => ({ summaries: [{
+    branchId: 'fixture-branch', projectId: PROJECT_ID, branch: 'claude/narrow-fixture-long-branch-name', dbName: 'prdagent',
+    checkedAt: '2026-12-05T08:00:00.000Z', missing: 15, ready: 14, blocked: 1, catalogSha: 'fixture00000',
+  }] })],
+  [/^\/api\/branches\/[^/]+\/index-apply-audits$/, () => ({ audits: [] })],
   [/^\/api\/branches\/[^/]+\/resources$/, () => ({ resources: [] })],
   [/^\/api\/branches\/[^/]+\/subdomain-aliases$/, () => ({ aliases: [] })],
   [/^\/api\/branches\/[^/]+$/, () => branches[0]],
