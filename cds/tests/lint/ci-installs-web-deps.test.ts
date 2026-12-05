@@ -22,7 +22,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(here, '../../..');
 
 const WORKFLOWS = [
-  { file: '.github/workflows/ci.yml', job: 'cds-build', name: 'CDS Build & Test' },
+  { file: '.github/workflows/ci.yml', job: 'cds-tests', name: 'CDS Tests' },
 ];
 
 function read(rel: string): string {
@@ -59,7 +59,7 @@ describe('CI 跑 cds 测试前必须装 cds/web 依赖', () => {
     for (const { file, job } of WORKFLOWS) {
       const block = jobBlock(read(file), job);
       const install = block.indexOf('pnpm run install:web');
-      const test = block.indexOf('pnpm test');
+      const test = block.indexOf('pnpm exec vitest run');
       expect(install, file).toBeGreaterThan(-1);
       expect(test, file).toBeGreaterThan(-1);
       expect(install, file).toBeLessThan(test);

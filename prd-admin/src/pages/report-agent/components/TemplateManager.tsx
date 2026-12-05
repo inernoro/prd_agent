@@ -588,8 +588,6 @@ export function TemplateManager() {
                           className="text-[15px] font-semibold truncate"
                           style={{
                             color: 'var(--text-primary)',
-                            fontFamily: isLight ? 'var(--font-serif)' : undefined,
-                            letterSpacing: isLight ? '-0.01em' : undefined,
                           }}
                         >
                           {tpl.name}
@@ -717,15 +715,13 @@ export function TemplateManager() {
               style={{
                 color: 'var(--text-primary)',
                 borderBottom: '1px solid var(--border-primary)',
-                fontFamily: isLight ? 'var(--font-serif)' : undefined,
-                letterSpacing: isLight ? '-0.01em' : undefined,
               }}
             >
               {editingId ? '编辑模板' : '新建模板'}
             </div>
             <div className="flex-1 min-h-0 overflow-auto px-5 py-4 flex flex-col gap-4">
               <input
-                className="w-full px-3 py-2.5 rounded-xl text-[13px]"
+                className="w-full px-3 py-2.5 rounded-3xl text-[13px]"
                 style={{ background: 'var(--bg-secondary)', color: 'var(--text-primary)', border: '1px solid var(--border-primary)' }}
                 placeholder="模板名称"
                 value={name}

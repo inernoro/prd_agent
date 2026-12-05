@@ -95,7 +95,7 @@ export function BottomSheet({
           onTouchMove={handleTouchMove}
           onTouchEnd={handleTouchEnd}
           className={[
-            'surface-popover fixed left-0 right-0 bottom-0 z-210 flex flex-col outline-none rounded-t-[20px] prd-bottom-sheet-content',
+            'surface-popover fixed left-0 right-0 bottom-0 z-210 flex flex-col outline-none rounded-t-2xl prd-bottom-sheet-content',
             className ?? '',
           ].join(' ')}
           style={{

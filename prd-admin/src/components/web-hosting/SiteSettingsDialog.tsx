@@ -21,7 +21,7 @@ export default function SiteSettingsDialog({ siteId, siteTitle, onClose, onSaved
   const [busy, setBusy] = useState(false);
   return <Dialog open onOpenChange={(open) => { if (!open && !busy) onClose(); }} title={<><Settings2 size={13} /><span>设置</span></>}
     titleAction={<span className="truncate text-[11px] text-token-muted" style={{ maxWidth: 'min(180px, 40vw)' }} title={siteTitle}>{siteTitle}</span>}
-    maxWidth={400} contentStyle={{ borderRadius: 10, background: 'var(--bg-elevated)', border: '1px solid var(--border-subtle)' }}
+    maxWidth={400} contentStyle={{ borderRadius: 'var(--radius-control)', background: 'var(--bg-elevated)', border: '1px solid var(--border-subtle)' }}
     content={<div className="flex min-h-0 flex-col" style={{ maxHeight: 'min(72dvh, 620px)' }}>
       <div className="site-settings-tabs shrink-0" aria-label="设置分类">
         {([['page', '网页信息'], ['ask', '提问设置']] as const).map(([value, label]) => <button

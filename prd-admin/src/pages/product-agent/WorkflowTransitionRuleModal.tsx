@@ -47,9 +47,9 @@ export function WorkflowTransitionRuleModal({
 
   return createPortal(
     <div className="fixed inset-0 z-[200] flex items-center justify-center p-4">
-      <div className="absolute inset-0 bg-black/60" onClick={onClose} aria-hidden />
+      <div className="absolute inset-0 bg-[var(--modal-overlay)]" onClick={onClose} aria-hidden />
       <div
-        className="relative z-10 w-full max-w-lg rounded-xl border border-token-subtle bg-[#14161b] shadow-2xl flex flex-col min-h-0"
+        className="relative z-10 w-full max-w-lg rounded-3xl border border-token-subtle bg-[#14161b] shadow-2xl flex flex-col min-h-0"
         style={{ maxHeight: 'min(90vh, 640px)' }}
       >
         <div className="shrink-0 flex items-center justify-between px-4 py-3 border-b border-token-subtle">

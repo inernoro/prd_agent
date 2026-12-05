@@ -1026,7 +1026,7 @@ export function DefectDetailPanel({ onClose }: DefectDetailPanelProps) {
                       {/* 消息气泡 */}
                       {msgSegments.length > 0 && (
                         <div
-                          className={`surface-inset text-token-primary group relative max-w-[90%] rounded-[10px] px-3 py-2 text-[12px] leading-relaxed ${isUser ? 'bg-token-nested' : ''}`}
+                          className={`surface-inset text-token-primary group relative max-w-[90%] rounded-lg px-3 py-2 text-[12px] leading-relaxed ${isUser ? 'bg-token-nested' : ''}`}
                         >
                           {/* 渲染内容，支持 [IMG] */}
                           {msgSegments.map((seg, idx) =>

@@ -118,8 +118,6 @@ export function TeamIssuesPanel({ teamId, weekYear, weekNumber }: TeamIssuesPane
                   className="text-[15px] font-semibold"
                   style={{
                     color: 'var(--text-primary)',
-                    fontFamily: isLight ? 'var(--font-serif)' : undefined,
-                    letterSpacing: isLight ? '-0.005em' : undefined,
                   }}
                 >
                   {grp.userName || grp.userId}

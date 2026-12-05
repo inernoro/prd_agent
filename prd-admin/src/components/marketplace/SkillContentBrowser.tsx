@@ -102,7 +102,7 @@ function FileRow({
         <button
           type="button"
           onClick={() => onToggle(node.path)}
-          className="flex w-full items-center gap-1.5 rounded-[6px] px-2 py-1 text-left text-[12px] transition-colors hover-bg-soft"
+          className="flex w-full items-center gap-1.5 rounded px-2 py-1 text-left text-[12px] transition-colors hover-bg-soft"
           style={{ paddingLeft: 8 + depth * 14, color: 'var(--text-secondary)' }}
         >
           {isOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
@@ -131,7 +131,7 @@ function FileRow({
     <button
       type="button"
       onClick={() => onSelect(node.path)}
-      className="flex w-full items-center gap-1.5 rounded-[6px] px-2 py-1 text-left text-[12px] transition-colors"
+      className="flex w-full items-center gap-1.5 rounded px-2 py-1 text-left text-[12px] transition-colors"
       style={{
         paddingLeft: 8 + depth * 14 + 13,
         // 选中行是实心 accent 面：配 --text-primary 只有 2.92:1（浅色 3.13:1）。
@@ -365,15 +365,10 @@ export function SkillContentBrowser({
               href={zipUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex h-8 items-center gap-1.5 rounded-[8px] px-4 text-[12px] font-semibold transition-colors"
-              style={{
-                background: 'rgba(59,130,246,0.1)',
-                border: '1px solid rgba(59,130,246,0.2)',
-                color: 'var(--accent-fg-blue)',
-              }}
+              className="toolbar-fill inline-flex h-8 items-center gap-1.5 px-4 text-[12px] font-semibold text-token-primary"
             >
               <ExternalLink size={13} />
-              在新标签打开原始 zip
+              下载技能包
             </a>
           </div>
         )}

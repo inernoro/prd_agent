@@ -447,7 +447,7 @@ const PanelCard = ({ className, children }: { className?: string; children: Reac
   <GlassCard
     variant="subtle"
     padding="sm"
-    className={cn('rounded-[16px]', className)}
+    className={cn('rounded-xl', className)}
     style={panelCardStyle}
   >
     {children}
@@ -3068,7 +3068,7 @@ export default function ArticleIllustrationEditorPage({ workspaceId }: { workspa
                                 margin: '12px auto',
                                 background: 'var(--nested-block-bg)',
                                 border: '1px dashed rgba(52,211,153,0.3)',
-                                borderRadius: 8,
+                                borderRadius: 'var(--radius-item)',
                               }}
                             >
                               <div className="flex flex-col items-center gap-1.5" style={{ color: 'var(--accent-fg-emerald)' }}>
@@ -3171,7 +3171,7 @@ export default function ArticleIllustrationEditorPage({ workspaceId }: { workspa
                                   margin: '12px auto',
                                   background: 'var(--nested-block-bg)',
                                   border: '1px dashed rgba(147,197,253,0.3)',
-                                  borderRadius: 8,
+                                  borderRadius: 'var(--radius-item)',
                                 }}
                               >
                                 <div className="flex flex-col items-center gap-1.5" style={{ color: 'var(--accent-fg-blue)' }}>
@@ -3246,7 +3246,7 @@ export default function ArticleIllustrationEditorPage({ workspaceId }: { workspa
                   const isMarkerLine = (l: string) => /^\s*\[插图\]/.test(l);
                   return (
                     <div
-                      className="rounded-[12px] overflow-hidden"
+                      className="rounded-lg overflow-hidden"
                       style={{ border: '1px solid transparent', background: 'var(--bg-secondary)' }}
                       data-testid="literary-ai-output"
                     >
@@ -3416,7 +3416,7 @@ export default function ArticleIllustrationEditorPage({ workspaceId }: { workspa
                             const markerArrayIdx = attr != null && /^\d+$/.test(attr) ? parseInt(attr, 10) : undefined;
                             openInlineImageLightbox(typeof src === 'string' ? src : undefined, markerArrayIdx);
                           }}
-                          style={{ maxWidth: '100%', borderRadius: 8, margin: '8px 0', cursor: 'zoom-in' }}
+                          style={{ maxWidth: '100%', borderRadius: 'var(--radius-item)', margin: '8px 0', cursor: 'zoom-in' }}
                         />
                       ),
                     }}
@@ -3667,7 +3667,7 @@ export default function ArticleIllustrationEditorPage({ workspaceId }: { workspa
                   width={260}
                   open={positionStrategyOpen}
                   onOpenChange={setPositionStrategyOpen}
-                  note={<>想自己指定位置：在预览里右键段落选「在上方 / 下方插入配图」，或悬停段落左侧点 +；也可在文章里单独写一行 <code style={{ background: 'var(--bg-input-hover)', padding: '0 4px', borderRadius: 4 }}>[IMG]</code>。「自动安排」和「尊重用户锚点」都会优先使用这些位置。</>}
+                  note={<>想自己指定位置：在预览里右键段落选「在上方 / 下方插入配图」，或悬停段落左侧点 +；也可在文章里单独写一行 <code style={{ background: 'var(--bg-input-hover)', padding: '0 4px', borderRadius: 'var(--radius-tag)' }}>[IMG]</code>。「自动安排」和「尊重用户锚点」都会优先使用这些位置。</>}
                   trigger={
                     <LiterarySettingsRow
                       icon={<Layers size={16} />}
@@ -3991,7 +3991,7 @@ export default function ArticleIllustrationEditorPage({ workspaceId }: { workspa
                               <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>解析尺寸…</span>
                             </>
                           ) : (
-                            <div className="absolute overflow-hidden" style={{ inset: '6px 6px 0', borderRadius: 8 }}>
+                            <div className="absolute overflow-hidden" style={{ inset: '6px 6px 0', borderRadius: 'var(--radius-item)' }}>
                               <GenDevelopLoader
                                 tone="adaptive"
                                 createdAt={getRunStartedAt(it.markerIndex)}
@@ -4229,7 +4229,7 @@ export default function ArticleIllustrationEditorPage({ workspaceId }: { workspa
                     const v = e.target.value;
                     setMarkerRunItems((prev) => prev.map((x) => (x.markerIndex === editingMarkerIdx ? { ...x, draftText: v, planItem: null } : x)));
                   }}
-                  className="w-full rounded-[14px] px-3 py-2.5 text-[13px] leading-6 outline-none resize-none font-mono prd-field"
+                  className="w-full rounded-xl px-3 py-2.5 text-[13px] leading-6 outline-none resize-none font-mono prd-field"
                   style={{ minHeight: 180 }}
                   placeholder="描述配图内容、风格、构图…"
                   disabled={editItem.status === 'running' || editItem.status === 'parsing'}
@@ -4277,7 +4277,7 @@ export default function ArticleIllustrationEditorPage({ workspaceId }: { workspa
                     value={creatingPrompt.title}
                     onChange={(e) => setCreatingPrompt({ ...creatingPrompt, title: e.target.value })}
                     placeholder="例如：产品介绍"
-                    className="w-full rounded-[14px] px-3 py-2.5 text-sm outline-none prd-field"
+                    className="w-full rounded-xl px-3 py-2.5 text-sm outline-none prd-field"
                     autoFocus
                   />
                 </div>
@@ -4318,14 +4318,14 @@ export default function ArticleIllustrationEditorPage({ workspaceId }: { workspa
                       onChange={(e) => setCreatingPrompt({ ...creatingPrompt, content: e.target.value })}
                       placeholder="描述配图风格偏好，例如：水彩风格、暖色调、注重细节表现、偏向写实..."
                       rows={14}
-                      className="w-full rounded-[14px] px-3 py-2.5 text-[13px] leading-5 outline-none resize-none font-mono select-text prd-field"
+                      className="w-full rounded-xl px-3 py-2.5 text-[13px] leading-5 outline-none resize-none font-mono select-text prd-field"
                     />
                   )}
 
                   {/* 预览模式：显示 markdown 只读 */}
                   {promptPanel === 'preview' && (
                     <div
-                      className="rounded-[14px] px-3 py-2.5 overflow-auto"
+                      className="rounded-xl px-3 py-2.5 overflow-auto"
                       style={{
                         background: 'rgba(0,0,0,0.28)',
                         border: '1px solid var(--border-subtle)',
@@ -4395,7 +4395,7 @@ export default function ArticleIllustrationEditorPage({ workspaceId }: { workspa
                     value={editingPrompt.title}
                     onChange={(e) => setEditingPrompt({ ...editingPrompt, title: e.target.value })}
                     placeholder="输入模板标题..."
-                    className="w-full rounded-[14px] px-3 py-2.5 text-sm outline-none prd-field"
+                    className="w-full rounded-xl px-3 py-2.5 text-sm outline-none prd-field"
                   />
                 </div>
                 <div>
@@ -4435,14 +4435,14 @@ export default function ArticleIllustrationEditorPage({ workspaceId }: { workspa
                       onChange={(e) => setEditingPrompt({ ...editingPrompt, content: e.target.value })}
                       placeholder="描述配图风格偏好，例如：水彩风格、暖色调、注重细节表现、偏向写实..."
                       rows={14}
-                      className="w-full rounded-[14px] px-3 py-2.5 text-[13px] leading-5 outline-none resize-none font-mono select-text prd-field"
+                      className="w-full rounded-xl px-3 py-2.5 text-[13px] leading-5 outline-none resize-none font-mono select-text prd-field"
                     />
                   )}
 
                   {/* 预览模式：显示 markdown 只读 */}
                   {promptPanel === 'preview' && (
                     <div
-                      className="rounded-[14px] px-3 py-2.5 overflow-auto"
+                      className="rounded-xl px-3 py-2.5 overflow-auto"
                       style={{
                         background: 'rgba(0,0,0,0.28)',
                         border: '1px solid var(--border-subtle)',
@@ -4604,7 +4604,7 @@ export default function ArticleIllustrationEditorPage({ workspaceId }: { workspa
                           {/* 中栏：内容预览区（压缩高度以与风格图卡片等高） */}
                           <div className="px-2 pb-1 flex-shrink-0">
                             <div
-                              className="overflow-auto border rounded-[6px]"
+                              className="overflow-auto border rounded"
                               style={{
                                 borderColor: 'var(--border-subtle)',
                                 background: 'var(--bg-card, rgba(255, 255, 255, 0.03))',
@@ -4806,7 +4806,7 @@ export default function ArticleIllustrationEditorPage({ workspaceId }: { workspa
                             <div className="grid gap-2" style={{ gridTemplateColumns: 'minmax(0, 1fr) 100px', height: '100px' }}>
                               {/* 左侧：提示词预览 */}
                               <div
-                                className="overflow-auto border rounded-[6px] p-2"
+                                className="overflow-auto border rounded p-2"
                                 style={{
                                   borderColor: 'var(--border-subtle)',
                                   background: 'var(--bg-card, rgba(255, 255, 255, 0.03))',
@@ -4818,7 +4818,7 @@ export default function ArticleIllustrationEditorPage({ workspaceId }: { workspa
                               </div>
                               {/* 右侧：图片预览（风格图使用简单边框，点击放大） */}
                               <div
-                                className="flex items-center justify-center overflow-hidden rounded-[6px]"
+                                className="flex items-center justify-center overflow-hidden rounded"
                                 style={{
                                   background: 'var(--bg-card, rgba(255, 255, 255, 0.03))',
                                   border: '1px solid var(--border-subtle)',

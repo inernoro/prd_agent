@@ -52,7 +52,7 @@ export function FigureRow({ items }: { items: Array<{ label: string; value: numb
           </>
         );
         return item.onClick
-          ? <button key={item.label} type="button" onClick={item.onClick} className="min-w-[112px] cursor-pointer rounded-[10px] px-3 py-2 text-left hover-bg-soft">{body}</button>
+          ? <button key={item.label} type="button" onClick={item.onClick} className="min-w-[112px] cursor-pointer rounded-lg px-3 py-2 text-left hover-bg-soft">{body}</button>
           : <div key={item.label} className="min-w-[112px] px-3 py-2">{body}</div>;
       })}
     </div>

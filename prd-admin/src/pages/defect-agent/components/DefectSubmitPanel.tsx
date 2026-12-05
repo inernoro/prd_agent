@@ -677,7 +677,7 @@ export function DefectSubmitPanel() {
                         type="button"
                         onClick={() => setSeverity(opt.value)}
                         className={cn(
-                          'px-2 py-1 rounded-[7px] text-[11px] font-medium transition-colors border',
+                          'px-2 py-1 rounded-md text-[11px] font-medium transition-colors border',
                           active
                             ? 'bg-token-nested border-[var(--accent-primary)]/35 text-token-primary'
                             : 'bg-token-nested border-token-subtle text-token-muted hover:text-token-secondary'

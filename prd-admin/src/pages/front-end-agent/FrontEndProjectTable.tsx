@@ -160,14 +160,14 @@ export function FrontEndProjectTableModal({ open, onClose }: { open: boolean; on
 
   const modal = (
     <div
-      className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/60"
+      className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-[var(--modal-overlay)]"
       onClick={onClose}
     >
       <div
         role="dialog"
         aria-modal="true"
         aria-label="前端项目表"
-        className="w-full max-w-4xl rounded-2xl border border-token-subtle bg-[var(--panel-solid)] shadow-2xl flex flex-col"
+        className="w-full max-w-4xl rounded-3xl border border-token-subtle bg-[var(--panel-solid)] shadow-2xl flex flex-col"
         style={{ height: '90vh', maxHeight: '90vh' }}
         onClick={(e) => e.stopPropagation()}
       >

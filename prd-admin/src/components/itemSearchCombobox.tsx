@@ -54,7 +54,7 @@ export function itemComboboxTriggerStyle(open: boolean, extra?: React.CSSPropert
 }
 
 export function comboboxRadius(uiSize: 'sm' | 'md') {
-  return uiSize === 'sm' ? 'rounded-[8px]' : 'rounded-[8px]';
+  return uiSize === 'sm' ? 'rounded-md' : 'rounded-md';
 }
 
 export type ComboboxPanelPos = { top?: number; bottom?: number; left: number; width: number; maxHeight: number };

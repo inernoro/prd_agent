@@ -286,7 +286,7 @@ export function AvatarEditDialog(props: {
             <div className="flex min-h-0 flex-1 flex-col gap-3">
               <div className="min-h-0 flex-1 overflow-y-auto pr-0.5" style={{ overscrollBehavior: 'contain' }}>
                 <div
-                  className="relative mx-auto aspect-square w-full max-w-[500px] overflow-hidden rounded-[22px]"
+                  className="relative mx-auto aspect-square w-full max-w-[500px] overflow-hidden rounded-3xl"
                   style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}
                 >
                   <UserAvatar
@@ -343,7 +343,7 @@ export function AvatarEditDialog(props: {
                     type="button"
                     onClick={() => fileInputRef.current?.click()}
                     disabled={uploading || generating}
-                    className="group relative h-12 w-12 shrink-0 cursor-pointer overflow-hidden rounded-[10px] border transition-colors hover:border-[var(--border-focus)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)] disabled:cursor-not-allowed disabled:opacity-60"
+                    className="group relative h-12 w-12 shrink-0 cursor-pointer overflow-hidden rounded-lg border transition-colors hover:border-[var(--border-focus)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)] disabled:cursor-not-allowed disabled:opacity-60"
                     style={{ borderColor: 'var(--border-subtle)', background: 'var(--nested-block-bg)' }}
                     aria-label="点击当前头像上传图片"
                     title="点击上传新头像"
@@ -355,7 +355,7 @@ export function AvatarEditDialog(props: {
                   </button>
                   {generatedUrl && (
                     <div
-                      className="h-12 w-12 shrink-0 overflow-hidden rounded-[10px] border"
+                      className="h-12 w-12 shrink-0 overflow-hidden rounded-lg border"
                       style={{ borderColor: 'var(--border-focus)', background: 'var(--nested-block-bg)' }}
                       aria-label="生成头像缩略图"
                     >
@@ -366,7 +366,7 @@ export function AvatarEditDialog(props: {
               </div>
 
               {error && (
-                <div className="surface-state-danger shrink-0 rounded-[12px] px-3 py-2 text-[12px]" role="alert">
+                <div className="surface-state-danger shrink-0 rounded-lg px-3 py-2 text-[12px]" role="alert">
                   {error}
                 </div>
               )}
@@ -376,14 +376,14 @@ export function AvatarEditDialog(props: {
                   描述你想要的头像
                 </label>
                 <div
-                  className="flex min-h-14 items-center gap-2 rounded-[18px] px-2"
+                  className="flex min-h-14 items-center gap-2 rounded-2xl px-2"
                   style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}
                 >
                   <button
                     type="button"
                     onClick={() => fileInputRef.current?.click()}
                     disabled={uploading || generating}
-                    className="flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-[13px] text-token-muted transition-colors hover-bg-soft focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)] disabled:cursor-not-allowed disabled:opacity-50"
+                    className="flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-xl text-token-muted transition-colors hover-bg-soft focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)] disabled:cursor-not-allowed disabled:opacity-50"
                     aria-label="上传头像图片"
                     title="上传头像图片"
                   >
@@ -410,7 +410,7 @@ export function AvatarEditDialog(props: {
                   />
                   <Button
                     variant="primary"
-                    className="min-h-11 shrink-0 rounded-[14px] px-4 max-[420px]:px-3"
+                    className="min-h-11 shrink-0 rounded-xl px-4 max-[420px]:px-3"
                     onClick={() => void onGeneratePreview()}
                     disabled={generating || uploading}
                   >
@@ -447,7 +447,7 @@ export function AvatarEditDialog(props: {
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
                 disabled={uploading || (!props.onUpload && !props.userId)}
-                className="group relative h-36 w-36 cursor-pointer overflow-hidden rounded-[24px] border transition-colors hover:border-[var(--border-focus)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)] disabled:cursor-not-allowed disabled:opacity-60"
+                className="group relative h-36 w-36 cursor-pointer overflow-hidden rounded-3xl border transition-colors hover:border-[var(--border-focus)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)] disabled:cursor-not-allowed disabled:opacity-60"
                 style={{ borderColor: 'var(--border-subtle)', background: 'var(--nested-block-bg)' }}
                 aria-label="点击头像上传图片"
               >
@@ -461,7 +461,7 @@ export function AvatarEditDialog(props: {
                 支持 png、jpg、gif、webp，上传后自动保存
               </div>
               {error && (
-                <div className="surface-state-danger rounded-[12px] px-3 py-2 text-[12px]" role="alert">
+                <div className="surface-state-danger rounded-lg px-3 py-2 text-[12px]" role="alert">
                   {error}
                 </div>
               )}

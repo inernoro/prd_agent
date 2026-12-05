@@ -114,7 +114,7 @@ export function SiteSelectionPanel({
               height: 38,
               fontSize: 13,
               fontWeight: 600,
-              borderRadius: 'var(--radius-field)',
+              borderRadius: 'var(--radius-control)',
               background: 'var(--accent-primary)',
               color: 'var(--accent-on-primary)',
             }}
@@ -151,7 +151,7 @@ export function SiteSelectionPanel({
               height: 38,
               fontSize: 13,
               fontWeight: 600,
-              borderRadius: 'var(--radius-field)',
+              borderRadius: 'var(--radius-control)',
               background: 'var(--accent-primary)',
               color: 'var(--accent-on-primary)',
             }}
@@ -232,7 +232,7 @@ export function SiteBatchPanel({
             height: 38,
             fontSize: 13,
             fontWeight: 600,
-            borderRadius: 'var(--radius-field)',
+            borderRadius: 'var(--radius-control)',
             background: 'var(--accent-primary)',
             color: 'var(--accent-on-primary)',
           }}
@@ -251,7 +251,7 @@ export function SiteBatchPanel({
           style={{
             height: 36,
             fontSize: 13,
-            borderRadius: 'var(--radius-field)',
+            borderRadius: 'var(--radius-control)',
             background: 'var(--semantic-danger-soft)',
             color: 'var(--accent-fg-danger)',
           }}

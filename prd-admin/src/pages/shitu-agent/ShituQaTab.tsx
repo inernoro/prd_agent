@@ -206,7 +206,7 @@ export function ShituQaTab({ categoryKey, categoryLabel, storeId, exampleQuestio
       </div>
 
       <div className="shrink-0 pt-3">
-        <div className="rounded-[14px] bg-token-nested">
+        <div className="rounded-xl bg-token-nested">
           <textarea
             value={input}
             onChange={(e) => setInput(e.target.value)}
@@ -260,7 +260,7 @@ function Welcome({
             key={q}
             type="button"
             onClick={() => onPick(q)}
-            className="text-left rounded-[14px] bg-token-nested hover-bg-soft hover-border-token transition px-3 py-2.5"
+            className="text-left rounded-xl bg-token-nested hover-bg-soft hover-border-token transition px-3 py-2.5"
           >
             <div className="text-[12px] text-token-primary line-clamp-2">{q}</div>
           </button>

@@ -104,6 +104,39 @@ describe('纯函数解析', () => {
   });
 });
 
+describe('本地主干引用落后于推送通知', () => {
+  const HEAD = 'd'.repeat(40);
+  /** 本地 origin/main 停在 A；通知说主干已到 HEAD；线上跑的是 A。 */
+  const stale = (known: boolean, ahead = true) => (args: string[]): string | undefined => {
+    if (args.includes(`${HEAD}^{commit}`)) return known ? HEAD : undefined;
+    if (args.includes('--is-ancestor')) return ahead ? '' : undefined;
+    if (args.includes('rev-list')) return args.at(-1) === `${SHA_A}..${HEAD}` ? '3' : '0';
+    if (args.includes('log') && args.at(-1) === HEAD) return railLog([[HEAD, '2026-12-05T00:00:00+00:00', 'feat: 刚合并']]);
+    return defaultReply(args);
+  };
+  const read = (reply: (args: string[]) => string | undefined, headSha = HEAD) => readerFor(reply).reader
+    .read({ projectId: 'p1', branch: 'main', headSha, targets: [{ targetId: 't1', commitSha: SHA_A }] });
+
+  it('通知里的提交已经在本地时，按它算落后数', async () => {
+    const { rail, positions } = await read(stale(true));
+    expect(rail.nodes[0].sha).toBe(HEAD);
+    expect(positions.t1.behindCount).toBe(3);
+    expect(rail.pendingHeadSha).toBeUndefined();
+  });
+
+  it('还没取到那个提交时给 null 和原因，不说已是最新', async () => {
+    const { rail, positions } = await read(stale(false));
+    expect(rail.pendingHeadSha).toBe(HEAD);
+    expect(positions.t1.behindCount).toBeNull();
+    expect(positions.t1.reason).toContain(HEAD.slice(0, 7));
+  });
+
+  it('通知比本地旧，或不是完整提交号时，仍用本地引用', async () => {
+    expect((await read(stale(true, false))).rail.nodes[0].sha).toBe(SHA_A);
+    expect((await read(stale(true), 'ddddddd')).rail.nodes[0].sha).toBe(SHA_A);
+  });
+});
+
 describe('流水轴读取', () => {
   it('正常情况给出节点、refsAsOf 与该环境的落点', async () => {
     const { reader } = readerFor(defaultReply);

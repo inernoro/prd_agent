@@ -354,7 +354,7 @@ export function WorkflowChatPanel({ workflowId, onApplyWorkflow, onClose, initia
               resize: 'vertical',
               background: 'rgba(0,0,0,0.3)',
               border: '1px solid var(--border-subtle)',
-              borderRadius: 8,
+              borderRadius: 'var(--radius-item)',
               padding: 10,
               fontSize: 12,
               fontFamily: 'monospace',
@@ -376,7 +376,7 @@ export function WorkflowChatPanel({ workflowId, onApplyWorkflow, onClose, initia
             style={{
               background: showCodeInput ? 'rgba(139,92,246,0.2)' : 'none',
               border: '1px solid var(--border-subtle)',
-              borderRadius: 8,
+              borderRadius: 'var(--radius-item)',
               padding: '6px 8px',
               cursor: 'pointer',
               color: showCodeInput ? 'rgba(139,92,246,0.9)' : 'var(--text-muted)',
@@ -397,7 +397,7 @@ export function WorkflowChatPanel({ workflowId, onApplyWorkflow, onClose, initia
               resize: 'none',
               background: 'var(--nested-block-bg)',
               border: '1px solid transparent',
-              borderRadius: 8,
+              borderRadius: 'var(--radius-item)',
               padding: '8px 12px',
               fontSize: 13,
               color: 'var(--text-primary)',
@@ -412,7 +412,7 @@ export function WorkflowChatPanel({ workflowId, onApplyWorkflow, onClose, initia
               style={{
                 background: 'rgba(239,68,68,0.2)',
                 border: '1px solid rgba(239,68,68,0.3)',
-                borderRadius: 8,
+                borderRadius: 'var(--radius-item)',
                 padding: '6px 8px',
                 cursor: 'pointer',
                 color: 'var(--accent-fg-danger)',
@@ -428,7 +428,7 @@ export function WorkflowChatPanel({ workflowId, onApplyWorkflow, onClose, initia
               style={{
                 background: input.trim() ? 'rgba(139,92,246,0.3)' : 'var(--nested-block-bg)',
                 border: '1px solid rgba(139,92,246,0.3)',
-                borderRadius: 8,
+                borderRadius: 'var(--radius-item)',
                 padding: '6px 8px',
                 cursor: input.trim() ? 'pointer' : 'default',
                 color: input.trim() ? 'rgba(139,92,246,0.9)' : 'var(--text-muted)',
@@ -473,7 +473,7 @@ function ChatMessage({
         style={{
           background: isUser ? 'rgba(59,130,246,0.1)' : 'var(--nested-block-bg)',
           border: `1px solid ${isUser ? 'rgba(59,130,246,0.15)' : 'var(--border-subtle)'}`,
-          borderRadius: 10,
+          borderRadius: 'var(--radius-control)',
           padding: '10px 12px',
           fontSize: 13,
           lineHeight: 1.7,
@@ -500,7 +500,7 @@ function ChatMessage({
           style={{
             background: 'rgba(34,197,94,0.08)',
             border: '1px solid rgba(34,197,94,0.2)',
-            borderRadius: 10,
+            borderRadius: 'var(--radius-control)',
             padding: '10px 12px',
             fontSize: 12,
           }}
@@ -620,7 +620,7 @@ function ValidationCard({
       style={{
         background: valid ? 'rgba(59,130,246,0.06)' : 'rgba(234,179,8,0.08)',
         border: `1px solid ${valid ? 'rgba(59,130,246,0.18)' : 'rgba(234,179,8,0.25)'}`,
-        borderRadius: 10,
+        borderRadius: 'var(--radius-control)',
         padding: '10px 12px',
         fontSize: 12,
         display: 'flex',
@@ -745,7 +745,7 @@ const fillFieldStyle: CSSProperties = {
   width: '100%',
   background: 'var(--nested-block-bg)',
   border: '1px solid transparent',
-  borderRadius: 6,
+  borderRadius: 'var(--radius-tag)',
   padding: '6px 8px',
   fontSize: 12,
   color: 'rgba(255,255,255,0.9)',

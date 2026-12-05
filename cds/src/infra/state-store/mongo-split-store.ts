@@ -68,6 +68,7 @@ import type {
 import type { StateBackingStore, StateDirtyKind, StateSaveHint } from './backing-store.js';
 import { performance } from 'node:perf_hooks';
 import { pruneWebhookDeliveries } from '../../services/webhook-delivery-retention.js';
+import { isReleaseRunInFlight, isSuccessfulReleaseRun } from '../../services/release-retention.js';
 import { recordMainThreadSection, timeMainThreadSection } from '../../services/main-thread-diagnostics.js';
 import { recordFullSnapshot, snapshotCallers, type FullSnapshotReason } from '../../services/experience-diagnostics.js';
 
@@ -232,15 +233,33 @@ function takeLastRecordEntries<T>(record: Record<string, T> | undefined, maxEntr
   return Object.fromEntries(entries.slice(-maxEntries)) as Record<string, T>;
 }
 
+/** 再怎么压缩也留下的成功记录数：线上这一版，加上能退回去的上一版。 */
+const MIN_SUCCESSFUL_RELEASE_RUNS = 2;
+
+/**
+ * 按发布目标收发布记录：每个目标留最近 `perTarget` 条，外加在途的和最近两次成功的。
+ *
+ * 原来是全局按键顺序取最后 N 条，再把批次记录拼在后面。重启后读回来的顺序就是
+ * 「普通记录在前、批次记录在后」，于是下一次压缩取的「最后 N 条」全是批次记录，
+ * 生产环境刚发的那一条反而被丢掉，线上版本变成「从未发布」，也没有可回滚的版本
+ * （2026-12-05 MAP 正式环境）。时间顺序只认 startedAt，不认键顺序。
+ */
 function compactReleaseRuns(
   runs: Record<string, ReleaseRun> | undefined,
-  maxEntries: number,
+  perTarget: number,
   maxLogsPerRun: number,
   protectedIds: Set<string> = new Set(),
 ): Record<string, ReleaseRun> {
-  const kept = { ...takeLastRecordEntries(runs, maxEntries),
-    ...Object.fromEntries(Object.entries(runs || {}).filter(([id]) => protectedIds.has(id))) };
-  return Object.fromEntries(Object.entries(kept).map(([id, run]) => [
+  const ordered = Object.entries(runs || {}).sort(([, a], [, b]) => b.startedAt.localeCompare(a.startedAt));
+  const seen = new Map<string, { total: number; successful: number }>();
+  const kept = ordered.filter(([id, run]) => {
+    const count = seen.get(run.targetId) || { total: 0, successful: 0 };
+    seen.set(run.targetId, count);
+    const successful = isSuccessfulReleaseRun(run);
+    return count.total++ < perTarget || protectedIds.has(id) || isReleaseRunInFlight(run)
+      || (successful && count.successful++ < MIN_SUCCESSFUL_RELEASE_RUNS);
+  }).reverse();
+  return Object.fromEntries(kept.map(([id, run]) => [
     id,
     {
       ...run,

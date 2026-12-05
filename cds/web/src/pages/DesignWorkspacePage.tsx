@@ -709,7 +709,7 @@ export function DesignWorkspacePage() {
         </>}
       </> : waysLibrary ? <DesignWays workspace={workspace} way={params.get('way') ?? undefined}
         types={params.get('types') === '1'} canWrite={Boolean(permissions?.write)} onChange={fields => onChange(fields, true)} /> : <>
-        <DesignLibrary workspace={workspace} query={query} onChange={changeLibrary} mode={mode} theme={canvasTheme}
+        <DesignLibrary workspace={workspace} query={query} onChange={changeLibrary} mode={mode}
           viewer={viewer} frameworkList={frameworkList} onFramework={selectFramework}
           onReview={openReview} onLarge={openLarge} headerActions={demo ? <span className="ep-caption">只读演示</span> : <>
             <DesignSkillsMenu linked={panel === 'cli' || panel === 'skills'} projectId={workspace.projectId}

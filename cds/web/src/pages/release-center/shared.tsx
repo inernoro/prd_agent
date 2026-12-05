@@ -10,6 +10,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
 import { ArrowDown } from 'lucide-react';
 import { shouldFollowLog } from '@/lib/releaseDialogAddress';
+import { cleanReleaseLog } from '@/lib/releaseActivity';
 
 export type Tone = 'ok' | 'warn' | 'bad' | 'live' | 'muted';
 
@@ -183,7 +184,7 @@ export function ReleaseLogPane({ text, className = '', style }: { text: string; 
         }}
         className="h-full max-w-full overflow-y-auto whitespace-pre-wrap break-all rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))] p-3 font-mono text-[0.7188rem] leading-6"
       >
-        {text || '等待发布日志...'}
+        {cleanReleaseLog(text) || '等待发布日志...'}
       </pre>
       {!following ? (
         <button

@@ -105,7 +105,7 @@ export function OverviewTab({
             {row.currentCommit ? row.currentCommit.slice(0, 7) : '未发布'}
           </div>
           <p className="text-[0.7812rem] leading-relaxed text-muted-foreground">
-            {currentMeta?.subject || (row.currentCommit ? '台账里没有这个提交的说明' : '这个环境还没有成功发布过')}
+            {currentMeta?.subject || (row.currentCommit ? '没有提交说明' : '从未发布')}
           </p>
           <p className="text-[0.75rem] text-muted-foreground">
             {row.currentVersion ? `${row.currentVersion} · ` : ''}
@@ -165,7 +165,7 @@ export function OverviewTab({
             <>
               <div className="text-lg font-medium text-muted-foreground">样本不足</div>
               <p className="text-[0.7812rem] text-muted-foreground">
-                这个 CDS 还没有下发本目标的发布统计，或统计窗口内一次发布都没有。
+                近 30 天没有发布
               </p>
             </>
           )}

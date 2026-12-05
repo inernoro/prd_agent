@@ -131,7 +131,7 @@ export function ReaderPanel({
   return (
     // 悬浮玻璃卡：四周留白 + 全圆角，比贴边硬面板更圆润通透
     <div
-      className="surface-tone-dark border border-token-subtle" style={{ position: 'absolute', top: 12, right: 12, bottom: 12, width: `min(${Math.round(width)}px, 94vw)`, background: 'rgba(17,18,26,0.92)', backdropFilter: 'blur(20px) saturate(130%)', WebkitBackdropFilter: 'blur(20px) saturate(130%)', borderRadius: 18, boxShadow: '0 18px 60px rgba(0,0,0,0.6)', zIndex: 20, display: 'flex', flexDirection: 'column', minHeight: 0, overflow: 'hidden' }}
+      className="surface-tone-dark border border-token-subtle" style={{ position: 'absolute', top: 12, right: 12, bottom: 12, width: `min(${Math.round(width)}px, 94vw)`, background: 'rgba(17,18,26,0.92)', backdropFilter: 'blur(20px) saturate(130%)', WebkitBackdropFilter: 'blur(20px) saturate(130%)', borderRadius: 'var(--radius-panel)', boxShadow: '0 18px 60px rgba(0,0,0,0.6)', zIndex: 20, display: 'flex', flexDirection: 'column', minHeight: 0, overflow: 'hidden' }}
     >
       {/* 左缘拖拽手柄：改阅读面板宽度（投影偏移随之同步，聚焦星保持左半居中）。 */}
       <div
@@ -166,7 +166,7 @@ export function ReaderPanel({
         <button
           onClick={onClose}
           aria-label="关闭"
-          className="bg-token-nested border border-token-subtle" style={{ borderRadius: 9, width: 30, height: 30, display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-secondary)', cursor: 'pointer', flexShrink: 0 }}
+          className="bg-token-nested border border-token-subtle" style={{ borderRadius: 'var(--radius-item)', width: 30, height: 30, display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-secondary)', cursor: 'pointer', flexShrink: 0 }}
         >
           <X size={15} />
         </button>

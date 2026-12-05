@@ -308,7 +308,7 @@ function DropZone({ compact = false, onFile }: { compact?: boolean; onFile: (fil
         onDragLeave={() => setOver(false)}
         onDrop={drop}
         title="HTML、ZIP、Markdown、PDF、图片、视频。单个文件最大 500 MB，ZIP 最大 5000 MB"
-        className={`flex w-full items-center justify-center rounded-[14px] text-token-primary transition-colors ${compact ? 'h-14 gap-2 text-[14px]' : 'h-[210px] flex-col gap-2.5 text-[16px]'}`}
+        className={`flex w-full items-center justify-center rounded-xl text-token-primary transition-colors ${compact ? 'h-14 gap-2 text-[14px]' : 'h-[210px] flex-col gap-2.5 text-[16px]'}`}
         style={{ border: `1px dashed ${over ? 'var(--accent-primary)' : 'var(--border-default)'}`, background: over ? 'var(--nested-block-bg)' : 'transparent' }}
       >
         <UploadCloud size={compact ? 18 : 26} className="text-token-muted" aria-hidden />
@@ -371,7 +371,7 @@ function DoneView({ site, missing, folders, inTeam, shareLinks, onChange, onShar
           <button type="button" onClick={onChangeHomepage} className="ml-2 text-token-secondary underline underline-offset-2">换一页</button>
         </p>
       )}
-      {missing && <p role="status" className="mt-3 rounded-[10px] bg-token-nested px-3 py-2.5 text-[13px] leading-relaxed text-token-secondary [overflow-wrap:anywhere]">{missing}。页面上可能缺图或样式。</p>}
+      {missing && <p role="status" className="mt-3 rounded-lg bg-token-nested px-3 py-2.5 text-[13px] leading-relaxed text-token-secondary [overflow-wrap:anywhere]">{missing}。页面上可能缺图或样式。</p>}
       {sharing ? (
         <div className="mt-4">
           <QuickSharePopover inline createOnOpen site={site} links={shareLinks} onLinksChanged={onSharesChanged} onOpenAdvanced={onOpenShareSettings} />

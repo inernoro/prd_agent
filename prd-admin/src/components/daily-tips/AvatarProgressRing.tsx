@@ -37,8 +37,6 @@ export function AvatarProgressRing({
   const r = (size - stroke) / 2;
   const circ = 2 * Math.PI * r;
   const offset = circ * (1 - pct);
-  // SVG gradient id 必须唯一,避免多处实例(侧栏 + 移动端头部)共用一个 def 时只有一个生效。
-  const gradId = `avatarRingGrad-${size}`;
 
   return (
     <div
@@ -54,20 +52,14 @@ export function AvatarProgressRing({
         height={size}
         style={{ position: 'absolute', inset: 0, transform: 'rotate(-90deg)', pointerEvents: 'none' }}
       >
-        <defs>
-          <linearGradient id={gradId} x1="0" y1="0" x2="1" y2="1">
-            <stop offset="0%" stopColor="#a78bfa" />
-            <stop offset="100%" stopColor="#818cf8" />
-          </linearGradient>
-        </defs>
-        <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke="rgba(255,255,255,0.12)" strokeWidth={stroke} />
+        <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke="var(--border-default)" strokeWidth={stroke} />
         {total > 0 && (
           <circle
             cx={size / 2}
             cy={size / 2}
             r={r}
             fill="none"
-            stroke={complete ? '#34d399' : `url(#${gradId})`}
+            stroke={complete ? 'var(--accent-fg-success)' : 'var(--accent-primary)'}
             strokeWidth={stroke}
             strokeLinecap="round"
             strokeDasharray={circ}
@@ -91,14 +83,8 @@ export function AvatarProgressRing({
             height: 14,
             padding: '0 3px',
             borderRadius: 999,
-            /*
-             * 9px 的等级数字要 4.5:1，而原来的浅底 + 深字实测只有 4.07:1
-             * （全量扫描里横跨 121 个「路由×主题×视口」组合，是最大的一组）。
-             * 原因是底与字各自独立取值、互相不知道对方：底显示成绿色时字仍是
-             * 未满环的深紫 #1a1033。改成「深底 + 白字」，两个分支都不会再漂 ——
-             * 满环 #047857 配白 5.48:1，未满环 #7c3aed→#4f46e5 配白 5.7~6.29:1。
-             */
-            background: complete ? '#047857' : 'linear-gradient(135deg,#7c3aed,#4f46e5)',
+            // 9px 的数字要 4.5:1：只用「实心底 + 白字」成对的值，别让底和字各自取色。
+            background: complete ? '#047857' : 'var(--accent-primary-solid)',
             display: 'inline-flex',
             alignItems: 'center',
             justifyContent: 'center',

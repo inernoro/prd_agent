@@ -939,7 +939,7 @@ export function QuickCreationAgentPage() {
               )}
               {(run.publish.status === 'publishing' || (run.bundleUrl && run.publish.status === 'none')) && <div className="flex h-9 items-center gap-2 text-[12.5px] text-token-secondary"><MapSpinner size={13} />正在保存到网页托管…</div>}
               {run.publish.status === 'failed' && (
-                <div className="rounded-[10px] border p-3" style={{ borderColor: 'var(--semantic-danger-border)', background: 'var(--semantic-danger-soft)' }} role="alert" data-qc="publish-failed">
+                <div className="rounded-lg border p-3" style={{ borderColor: 'var(--semantic-danger-border)', background: 'var(--semantic-danger-soft)' }} role="alert" data-qc="publish-failed">
                   <div className="text-[13px] font-medium" style={{ color: 'var(--accent-fg-error)' }}>网页托管未保存</div>
                   <div className="mt-0.5 text-[12px] leading-5 text-token-secondary">{run.publish.error}。{run.kind === 'video' ? '成片' : '网页'}已保存在作品里，右边照常可看；可以单独重试保存。</div>
                   <Button size="sm" variant="primary" className="mt-2.5 max-md:min-h-11" data-qc="publish-retry" onClick={() => void publishStoredRun(run)}>重试保存</Button>
@@ -949,7 +949,7 @@ export function QuickCreationAgentPage() {
                 <VideoShareCard key={run.publish.siteId} site={{ id: run.publish.siteId, title: run.title }} />
               )}
               {run.publish.status === 'done' && run.kind === 'web' && (
-                <div className="rounded-[10px] border p-3" style={{ borderColor: 'var(--semantic-success-border)', background: 'var(--semantic-success-soft)' }} data-qc="published">
+                <div className="rounded-lg border p-3" style={{ borderColor: 'var(--semantic-success-border)', background: 'var(--semantic-success-soft)' }} data-qc="published">
                   <div className="flex items-center gap-2 text-[13px] font-medium text-token-primary">
                     <Check size={15} className="shrink-0 text-[color:var(--accent-fg-success)]" aria-hidden />已保存到网页托管
                   </div>

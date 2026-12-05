@@ -172,9 +172,9 @@ export function WorkflowTransitionDialog({
   };
 
   return createPortal(
-    <div className="fixed inset-0 z-[120] flex items-center justify-center bg-black/65 p-4">
+    <div className="fixed inset-0 z-[120] flex items-center justify-center bg-[var(--modal-overlay)] p-4">
       <div
-        className="w-full max-w-lg rounded-xl border border-token-subtle bg-[#111319] shadow-2xl flex flex-col"
+        className="w-full max-w-lg rounded-3xl border border-token-subtle bg-[#111319] shadow-2xl flex flex-col"
         style={{ maxHeight: 'min(640px, calc(100vh - 32px))' }}
       >
         <div className="shrink-0 flex items-center justify-between gap-3 px-5 py-4 border-b border-token-subtle">

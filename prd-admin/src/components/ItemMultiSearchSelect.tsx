@@ -59,7 +59,7 @@ export function ItemMultiSearchSelect({
   };
 
   const dropdownPanel = open && pos && !disabled && createPortal(
-    <div ref={panelRef} className="rounded-[8px] flex flex-col overflow-hidden" style={{ position: 'fixed', top: pos.top, bottom: pos.bottom, left: pos.left, width: pos.width, maxHeight: pos.maxHeight, ...itemComboboxPanelStyle }}>
+    <div ref={panelRef} className="rounded-md flex flex-col overflow-hidden" style={{ position: 'fixed', top: pos.top, bottom: pos.bottom, left: pos.left, width: pos.width, maxHeight: pos.maxHeight, ...itemComboboxPanelStyle }}>
       {(panelHeaderRight || (!q && priorityIds.length > 0 && filtered.length > 0)) && (
         <div
           className="flex items-center justify-between gap-2 px-2 py-1.5 shrink-0 border-b border-token-subtle"

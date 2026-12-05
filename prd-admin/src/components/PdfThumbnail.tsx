@@ -58,7 +58,7 @@ export function PdfThumbnail({
         style={{
           width: 44,
           height: 54,
-          borderRadius: 6,
+          borderRadius: 'var(--radius-tag)',
           background: 'var(--bg-secondary)',
           border: '1px solid var(--border-subtle)',
           display: 'flex',

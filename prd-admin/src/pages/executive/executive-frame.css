@@ -38,7 +38,7 @@
 }
 .executive-dashboard .exec-fetch-state {
   margin: 6px 0 0;
-  border-radius: 7px;
+  border-radius: var(--radius-item);
 }
 @media (max-width: 760px) {
   .executive-dashboard {

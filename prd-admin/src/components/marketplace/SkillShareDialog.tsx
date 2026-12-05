@@ -58,7 +58,7 @@ export function SkillShareDialog() {
   const modal = (
     <div
       className="fixed inset-0 z-[100] flex items-center justify-center"
-      style={{ background: 'rgba(0,0,0,0.6)', backdropFilter: 'blur(4px)' }}
+      style={{ background: 'var(--modal-overlay)', backdropFilter: 'blur(4px)' }}
       onClick={(e) => {
         e.stopPropagation();
         if (!sharing) close();
@@ -66,7 +66,7 @@ export function SkillShareDialog() {
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="surface-popover flex flex-col rounded-xl"
+        className="surface-popover flex flex-col rounded-3xl"
         style={{ width: '92vw', maxWidth: '420px', color: 'var(--text-primary)' }}
       >
         {/* Header */}
@@ -86,7 +86,7 @@ export function SkillShareDialog() {
           <button
             type="button"
             onClick={() => { if (!sharing) close(); }}
-            className="flex h-7 w-7 items-center justify-center rounded-[8px] transition-colors hover-bg-soft"
+            className="flex h-7 w-7 items-center justify-center rounded-md transition-colors hover-bg-soft"
             style={{ color: 'var(--text-muted)' }}
             title="关闭 (Esc)"
           >
@@ -106,7 +106,7 @@ export function SkillShareDialog() {
             <select
               value={days}
               onChange={(e) => setDays(Number(e.target.value))}
-              className="h-9 rounded-[8px] px-3 text-[13px] bg-token-nested"
+              className="h-9 rounded-md px-3 text-[13px] bg-token-nested"
               style={{ border: '1px solid var(--border-subtle)', color: 'var(--text-primary)' }}
             >
               {EXPIRY_OPTIONS.map((o) => (

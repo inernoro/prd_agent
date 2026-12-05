@@ -10,12 +10,6 @@ interface Props {
   inputStyle?: React.CSSProperties;
 }
 
-const TYPE_ICONS: Record<string, string> = {
-  tapd: '🐛',
-  yuque: '📝',
-  github: '🐙',
-};
-
 /**
  * 授权选择器组件。
  * 从外部授权中心拉取用户已授权的账号，以下拉框展示。
@@ -37,16 +31,14 @@ export function AuthPicker({ authType, value, onChange, inputStyle }: Props) {
       .finally(() => setLoading(false));
   }, [authType]);
 
-  const typeIcon = TYPE_ICONS[authType] || '🔌';
-
   const options = useMemo(() => items.map(it => ({
     value: it.id,
-    label: `${typeIcon} ${it.name}`,
-  })), [items, typeIcon]);
+    label: it.name,
+  })), [items]);
 
   if (loading) {
     return (
-      <div className="w-full h-9 px-3 flex items-center text-[13px] rounded-[8px]" style={inputStyle}>
+      <div className="w-full h-9 px-3 flex items-center text-[13px] rounded-md" style={inputStyle}>
         加载中…
       </div>
     );
@@ -55,7 +47,7 @@ export function AuthPicker({ authType, value, onChange, inputStyle }: Props) {
   if (items.length === 0) {
     return (
       <div
-        className="w-full p-3 rounded-[8px] text-[12px] flex items-start gap-2 border"
+        className="w-full p-3 rounded-md text-[12px] flex items-start gap-2 border"
         style={{
           ...inputStyle,
           background: 'rgba(59,130,246,0.08)',
@@ -83,7 +75,7 @@ export function AuthPicker({ authType, value, onChange, inputStyle }: Props) {
     <select
       value={value || ''}
       onChange={(e) => onChange(e.target.value)}
-      className="w-full h-9 px-3 rounded-[8px] text-[13px]"
+      className="w-full h-9 px-3 rounded-md text-[13px]"
       style={inputStyle}
     >
       <option value="">请选择已授权的 {authType.toUpperCase()} 账号</option>

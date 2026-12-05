@@ -125,7 +125,7 @@ export function ReleaseGovernancePanel({ projectId, row, targets, onSelectTarget
   };
   return <section aria-label="发布审批与连续调试" className="min-w-0 border-b border-[hsl(var(--hairline))] py-5">
     <div className="flex flex-wrap items-start justify-between gap-3">
-      <div className="min-w-0"><h2 className="text-lg font-semibold">审批与调试</h2><p className="mt-1 text-sm text-muted-foreground">在这里申请和审批；获批后去发布工作台执行。</p>
+      <div className="min-w-0"><h2 className="text-lg font-semibold">审批与调试</h2>
         {targets.length > 1 ? <label className="mt-2 inline-flex flex-wrap items-center gap-2 text-sm text-muted-foreground">审批目标
           <select className="min-h-8 max-w-full rounded-md border border-input bg-background px-2 text-sm text-foreground" value={targetId} onChange={event => onSelectTarget(event.target.value)}>
             {targets.map(item => <option key={item.target.id} value={item.target.id}>{item.target.name}</option>)}
@@ -134,10 +134,9 @@ export function ReleaseGovernancePanel({ projectId, row, targets, onSelectTarget
         {!row.target.governance?.required ? <Button variant="outline" disabled={!!busy} onClick={() => void perform('启用发布审批', () => apiRequest(`${base}/governance/enable`, { method: 'POST' }), '本环境已启用独立审批，所有发布入口均受约束')}><ShieldCheck />启用本环境审批</Button> : <Chip tone="ok">执行审批已启用</Chip>}
         <Button asChild><Link to={releaseApprovalInboxPath(projectId, targetId)}><ClipboardList />审批列表</Link></Button>
         <Button variant="ghost" disabled={!!busy} onClick={() => void perform('刷新审批记录', () => Promise.resolve(), '已刷新审批记录')}><RefreshCw />刷新记录</Button>
-        <Button variant="outline" disabled={!!busy || !loaded || !row.target.governance?.required} onClick={() => { setKind('single'); setAction('release');setDeploymentVersionId(''); setScheduledJobId(''); setBranchId(branches.find(b => b.status === 'running')?.id || branches[0]?.id || ''); setDialog(true); }}><Plus />新建申请</Button>
+        <Button variant="outline" disabled={!!busy || !loaded || !row.target.governance?.required} title={row.target.governance?.required ? undefined : '先启用本环境审批'} onClick={() => { setKind('single'); setAction('release');setDeploymentVersionId(''); setScheduledJobId(''); setBranchId(branches.find(b => b.status === 'running')?.id || branches[0]?.id || ''); setDialog(true); }}><Plus />新建申请</Button>
       </div>
     </div>
-    {!row.target.governance?.required ? <p className="mt-2 text-xs text-muted-foreground">先启用本环境审批，再申请独立批准。</p> : null}
     {busy ? <p role="status" className="mt-3 flex items-center gap-2 text-sm"><RefreshCw className="h-4 w-4 animate-spin" />{busy}，请稍候…</p> : null}
     {error ? <p role="alert" className="mt-3 text-sm text-bad">{error}</p> : null}
     {notice ? <p role="status" className="mt-3 text-sm text-ok">{notice}</p> : null}
@@ -147,7 +146,7 @@ export function ReleaseGovernancePanel({ projectId, row, targets, onSelectTarget
       <div className="max-h-80 space-y-1 overflow-auto lg:border-r lg:border-[hsl(var(--hairline))] lg:pr-4">
         {records.length ? records.map(record => <button key={record.id} className={`w-full rounded-md p-3 text-left ${current?.id === record.id ? 'bg-muted' : 'hover:bg-muted/50'}`} onClick={() => { setSelected(record.id); setDecisionReason(''); }}>
           <span className="block truncate text-sm font-medium">{record.branchName}</span><span className="mt-1 block text-xs text-muted-foreground">{statusLabel(record)} · {formatDateTime(record.expiresAt)}</span>
-        </button>) : <p className="py-5 text-sm text-muted-foreground">{error ? '审批记录未读取，请刷新重试。' : tab === 'debug' ? '尚无调试窗口。限定文件或目录、执行分支和有效期后申请批准。' : '尚无审批申请。请选择已部署分支，申请固定版本的批准。'}</p>}
+        </button>) : <p className="py-5 text-sm text-muted-foreground">{error ? '审批记录未读取，请刷新重试。' : tab === 'debug' ? '没有调试窗口' : '没有审批申请'}</p>}
       </div>
       <div className="min-w-0">
         {current ? <>
@@ -175,11 +174,11 @@ export function ReleaseGovernancePanel({ projectId, row, targets, onSelectTarget
     </details>
     <div className="mt-5 grid min-w-0 gap-5 border-t border-[hsl(var(--hairline))] pt-4 lg:grid-cols-2">
       <div><div className="flex flex-wrap items-center justify-between gap-2"><h3 className="text-sm font-medium">真实合并冲突</h3><Button size="sm" variant="outline" disabled={!!busy || !row.currentCommit} onClick={() => void perform('更新主干并隔离核验', async () => { const generation = scope.current; const result = await apiRequest<{ check: ReleaseConflictCheck }>(`${base}/conflict-check`, { method: 'POST' }); if (scope.current === generation) setCheck(result.check); }, '冲突检查已完成')}><RefreshCw />核验线上与主干</Button></div>
-        <p className="mt-2 text-sm text-muted-foreground">{observedCheck ? observedCheck.status === 'clean' ? '隔离合并通过，未发现文本冲突。' : observedCheck.status === 'conflicts' ? `真实冲突：${observedCheck.conflicts.join('、')}` : observedCheck.reason : '按固定提交执行隔离 Git 合并；文件重叠不等于文本冲突。'}</p>
+        <p className="mt-2 text-sm text-muted-foreground">{observedCheck ? observedCheck.status === 'clean' ? '隔离合并通过，未发现文本冲突。' : observedCheck.status === 'conflicts' ? `真实冲突：${observedCheck.conflicts.join('、')}` : observedCheck.reason : '未核验'}</p>
         {observedCheck ? <p className="mt-1 break-all text-xs text-muted-foreground">main {observedCheck.mainSha.slice(0,12) || '未知'} · 版本 {observedCheck.candidateSha.slice(0,12)} · {formatDateTime(observedCheck.checkedAt)}</p> : null}
       </div>
       <div><h3 className="flex items-center gap-2 text-sm font-medium"><GitPullRequest className="h-4 w-4" />PR 回并</h3>
-        {mergeBack ? <div className="mt-2 text-sm"><a href={mergeBack.url} target="_blank" rel="noreferrer" className="text-primary underline">PR #{mergeBack.number}</a> · {prStates[mergeBack.state]} · 负责人 {mergeBack.owner}<p className="mt-1 text-xs text-muted-foreground">核验于 {formatDateTime(mergeBack.checkedAt)}；Git 历史包含关系另见上方。</p><Button size="sm" variant="ghost" disabled={!!busy} onClick={() => void perform('核对 GitHub PR', () => apiRequest(`/api/releases/merge-backs/${encodeURIComponent(mergeBack.id)}/refresh`, { method: 'POST' }), 'GitHub PR 状态已更新')}>刷新 PR 状态</Button></div> : <p className="mt-2 text-xs text-muted-foreground">关联包含当前线上版本、面向项目主干的真实 PR。</p>}
+        {mergeBack ? <div className="mt-2 text-sm"><a href={mergeBack.url} target="_blank" rel="noreferrer" className="text-primary underline">PR #{mergeBack.number}</a> · {prStates[mergeBack.state]} · 负责人 {mergeBack.owner}<p className="mt-1 text-xs text-muted-foreground">核验于 {formatDateTime(mergeBack.checkedAt)}；Git 历史包含关系另见上方。</p><Button size="sm" variant="ghost" disabled={!!busy} onClick={() => void perform('核对 GitHub PR', () => apiRequest(`/api/releases/merge-backs/${encodeURIComponent(mergeBack.id)}/refresh`, { method: 'POST' }), 'GitHub PR 状态已更新')}>刷新 PR 状态</Button></div> : <p className="mt-2 text-xs text-muted-foreground">未关联</p>}
         <div className="mt-2 flex flex-wrap gap-2"><input aria-label="回并 PR 编号" className={`${inputClass} min-w-0 flex-1`} placeholder="PR 编号" inputMode="numeric" value={prNumber} onChange={e => setPrNumber(e.target.value)} /><input aria-label="回并负责人" className={`${inputClass} min-w-0 flex-1`} placeholder="回并负责人" value={prOwner} onChange={e => setPrOwner(e.target.value)} /><Button size="sm" variant="outline" disabled={!!busy || !row.currentCommit || !/^\d+$/.test(prNumber) || !prOwner.trim()} onClick={() => void perform('核对并关联 GitHub PR', () => apiRequest(`${base}/merge-back`, { method: 'POST', body: { number: Number(prNumber), owner: prOwner, sourceSha: row.currentCommit } }), '回并 PR 与负责人已关联')}>关联 PR</Button></div>
       </div>
     </div>

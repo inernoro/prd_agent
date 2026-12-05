@@ -1143,6 +1143,39 @@ describe('MongoSplitStateBackingStore', () => {
     expect(reopened.load()?.releaseBatches?.batch.status).toBe('interrupted');
   });
 
+  it('keeps what every environment is running, and the version it can return to, across repeated compactions', async () => {
+    const handle = new FakeSplitHandle();
+    const at = (day: number) => new Date(Date.UTC(2026, 10, day)).toISOString();
+    const run = (releaseId: string, targetId: string, status: string, day: number) => [releaseId, {
+      releaseId, projectId: 'p1', targetId, status, startedAt: at(day), commitSha: releaseId, logs: [],
+    }];
+    const state = emptyState();
+    // 事故形状：早先的批次记录受保护、条数多，生产环境的发布晚于它们，但不在任何批次里。
+    const batch = Array.from({ length: 40 }, (_, index) => run(`batch-${index}`, 'batch-target', 'success', 1 + index % 10));
+    state.releaseRuns = Object.fromEntries([...batch,
+      run('prod-old', 'prod', 'success', 11), run('prod-previous', 'prod', 'success', 12),
+      run('prod-current', 'prod', 'success', 13),
+      ...Array.from({ length: 12 }, (_, index) => run(`prod-failed-${index}`, 'prod', 'failed', 14 + index)),
+      run('customer-only', 'customer', 'success', 2), run('in-flight', 'other', 'running', 3)]) as any;
+    state.releaseBatches = { batch: { id: 'batch', status: 'completed', targets: [{ runId: 'batch-0', attempts: batch.map(([id]) => ({ runId: id })) }] } } as any;
+    const fixed = 'x'.repeat(13 * 1024 * 1024);
+    (state as any).customEnv = { _global: { HUGE: fixed } };
+    let current = state;
+    // 丢失发生在「存下来、重启、再存一次」之间，只存一次看不出来。
+    for (let restart = 0; restart < 3; restart++) {
+      const store = new MongoSplitStateBackingStore(handle);
+      await store.init();
+      store.save(current);
+      await store.flush();
+      const reopened = new MongoSplitStateBackingStore(handle);
+      await reopened.init();
+      current = reopened.load()!;
+      const kept = Object.keys(current.releaseRuns || {});
+      expect(kept).toEqual(expect.arrayContaining(['prod-current', 'prod-previous', 'customer-only', 'in-flight']));
+      expect(kept).not.toContain('prod-old');
+    }
+  });
+
   it('moves webhook deliveries and activity logs into split collections and round-trips them on init', async () => {
     const handle = new FakeSplitHandle();
     const store = new MongoSplitStateBackingStore(handle);

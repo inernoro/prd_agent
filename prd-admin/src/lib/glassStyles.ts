@@ -86,13 +86,11 @@ export const glassOverlay: React.CSSProperties = {
  * 正文用的是 --text-primary（浅色主题下是深色字），底层若恒为深色，
  * 浅色主题下就是「深底 + 深字」不可读，且低不透明度会让下层工具栏透上来。
  */
-export const glassToast = (bg: string, borderColor: string): React.CSSProperties => ({
-  background: `linear-gradient(${bg}, ${bg}), linear-gradient(var(--toast-bg-base), var(--toast-bg-base))`,
-  border: `1px solid ${borderColor}`,
-  backdropFilter: 'blur(16px)',
-  WebkitBackdropFilter: 'blur(16px)',
+export const glassToast: React.CSSProperties = {
+  background: 'var(--toast-bg-base)',
+  border: '1px solid var(--glass-border)',
   boxShadow: 'var(--shadow-glass-toast)',
-});
+};
 
 /**
  * 小型状态徽章（DefectCard 状态标签、TabBar indicator 等）

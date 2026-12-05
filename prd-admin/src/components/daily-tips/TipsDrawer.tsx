@@ -348,7 +348,7 @@ export function TipsDrawer() {
           right: 16,
           width: 360,
           maxHeight: 'min(360px, calc(100vh - 120px))',
-          borderRadius: 18,
+          borderRadius: 'var(--radius-panel)',
           background: 'var(--overlay-panel-bg)',
           border: '1px solid rgba(196,181,253,0.20)',
           backdropFilter: 'blur(22px) saturate(140%)',
@@ -436,7 +436,7 @@ export function TipsDrawer() {
                 cursor: 'pointer',
                 padding: 5,
                 display: 'inline-flex',
-                borderRadius: 6,
+                borderRadius: 'var(--radius-tag)',
               }}
             >
               {pinned ? <PinOff size={13} /> : <Pin size={13} />}
@@ -454,7 +454,7 @@ export function TipsDrawer() {
                 cursor: 'pointer',
                 padding: 5,
                 display: 'inline-flex',
-                borderRadius: 6,
+                borderRadius: 'var(--radius-tag)',
               }}
             >
               <X size={13} />
@@ -554,7 +554,7 @@ export function TipsDrawer() {
               return (
                 <div
                   key={t.id}
-                  className="border border-token-subtle bg-token-nested" style={{ position: 'relative', borderRadius: 12, borderLeft: `3px solid ${accentBorder}`, padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: 6 }}
+                  className="border border-token-subtle bg-token-nested" style={{ position: 'relative', borderRadius: 'var(--radius-control)', borderLeft: `3px solid ${accentBorder}`, padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: 6 }}
                 >
                   <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8 }}>
                     <span style={{ color: accentFg, marginTop: 1, flexShrink: 0, display: 'inline-flex' }}>
@@ -610,7 +610,7 @@ export function TipsDrawer() {
                         color: 'var(--accent-fg-violet)',
                         cursor: 'pointer',
                         padding: '6px 10px',
-                        borderRadius: 8,
+                        borderRadius: 'var(--radius-item)',
                         fontSize: 12,
                         fontWeight: 600,
                         display: 'inline-flex',
@@ -627,7 +627,7 @@ export function TipsDrawer() {
                         type="button"
                         onClick={() => handleMarkLearned(t.id)}
                         title="我已学会，停止自动推送新技巧"
-                        style={{ border: 'none', background: 'rgba(52,211,153,0.12)', color: 'var(--accent-fg-emerald)', cursor: 'pointer', padding: '6px 9px', borderRadius: 8, fontSize: 11.5, fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: 3, flexShrink: 0 }}
+                        style={{ border: 'none', background: 'rgba(52,211,153,0.12)', color: 'var(--accent-fg-emerald)', cursor: 'pointer', padding: '6px 9px', borderRadius: 'var(--radius-item)', fontSize: 11.5, fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: 3, flexShrink: 0 }}
                       >
                         <GraduationCap size={12} strokeWidth={2.4} />
                         已会
@@ -638,7 +638,7 @@ export function TipsDrawer() {
                         type="button"
                         onClick={() => handleDismissForever(t.id)}
                         title="不再提示这条"
-                        style={{ border: 'none', background: 'transparent', color: 'var(--text-muted)', cursor: 'pointer', padding: '6px 4px', borderRadius: 8, fontSize: 11, flexShrink: 0 }}
+                        style={{ border: 'none', background: 'transparent', color: 'var(--text-muted)', cursor: 'pointer', padding: '6px 4px', borderRadius: 'var(--radius-item)', fontSize: 11, flexShrink: 0 }}
                       >
                         不再提示
                       </button>

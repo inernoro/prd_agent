@@ -323,7 +323,7 @@ export function NotificationSubscriptionsPanel() {
           <label className="flex min-w-0 flex-col gap-1.5 text-[11px]" style={{ color: 'var(--text-muted)' }}>
             推送方式
             <select
-              className="prd-field h-9 rounded-[8px] px-2 text-[12px] outline-none"
+              className="prd-field h-9 rounded-md px-2 text-[12px] outline-none"
               value={selectedPresetKey}
               onChange={(e) => {
                 const preset = presets.find((item) => item.key === e.target.value);
@@ -339,7 +339,7 @@ export function NotificationSubscriptionsPanel() {
           <label className="flex min-w-0 flex-col gap-1.5 text-[11px]" style={{ color: 'var(--text-muted)' }}>
             请求方式
             <select
-              className="prd-field h-9 rounded-[8px] px-2 text-[12px] outline-none"
+              className="prd-field h-9 rounded-md px-2 text-[12px] outline-none"
               value={draft.method}
               disabled={isBark}
               onChange={(e) => update({ method: e.target.value as 'GET' | 'POST' })}
@@ -351,7 +351,7 @@ export function NotificationSubscriptionsPanel() {
           <label className="flex min-w-0 flex-col gap-1.5 text-[11px]" style={{ color: 'var(--text-muted)' }}>
             Content-Type
             <input
-              className="prd-field h-9 rounded-[8px] px-2 text-[12px] outline-none"
+              className="prd-field h-9 rounded-md px-2 text-[12px] outline-none"
               value={draft.contentType}
               disabled={isBark}
               onChange={(e) => update({ contentType: e.target.value })}
@@ -365,7 +365,7 @@ export function NotificationSubscriptionsPanel() {
               <label className="flex min-w-0 flex-col gap-1.5 text-[11px]" style={{ color: 'var(--text-muted)' }}>
                 Bark Key
                 <input
-                  className="prd-field h-9 rounded-[8px] px-2 font-mono text-[12px] outline-none"
+                  className="prd-field h-9 rounded-md px-2 font-mono text-[12px] outline-none"
                   placeholder="只填写 Bark 推送 Key"
                   value={draft.barkKey || ''}
                   onChange={(e) => update({ barkKey: e.target.value })}
@@ -374,13 +374,13 @@ export function NotificationSubscriptionsPanel() {
               <label className="flex min-w-0 flex-col gap-1.5 text-[11px]" style={{ color: 'var(--text-muted)' }}>
                 Bark 服务地址
                 <input
-                  className="prd-field h-9 rounded-[8px] px-2 font-mono text-[12px] outline-none"
+                  className="prd-field h-9 rounded-md px-2 font-mono text-[12px] outline-none"
                   value={draft.barkServerUrl || 'https://api.day.app'}
                   onChange={(e) => update({ barkServerUrl: e.target.value })}
                 />
               </label>
             </div>
-            <details className="surface-inset rounded-[10px] px-3 py-2">
+            <details className="surface-inset rounded-lg px-3 py-2">
               <summary className="cursor-pointer text-[12px]" style={{ color: 'var(--text-secondary)' }}>
                 高级参数
               </summary>
@@ -389,7 +389,7 @@ export function NotificationSubscriptionsPanel() {
                   <label className="flex min-w-0 flex-col gap-1.5 text-[11px]" style={{ color: 'var(--text-muted)' }}>
                     分组模板
                     <input
-                      className="prd-field h-9 rounded-[8px] px-2 font-mono text-[12px] outline-none"
+                      className="prd-field h-9 rounded-md px-2 font-mono text-[12px] outline-none"
                       value={draft.barkGroup || ''}
                       onChange={(e) => update({ barkGroup: e.target.value })}
                     />
@@ -397,7 +397,7 @@ export function NotificationSubscriptionsPanel() {
                   <label className="flex min-w-0 flex-col gap-1.5 text-[11px]" style={{ color: 'var(--text-muted)' }}>
                     声音
                     <input
-                      className="prd-field h-9 rounded-[8px] px-2 text-[12px] outline-none"
+                      className="prd-field h-9 rounded-md px-2 text-[12px] outline-none"
                       placeholder="默认"
                       value={draft.barkSound || ''}
                       onChange={(e) => update({ barkSound: e.target.value })}
@@ -406,7 +406,7 @@ export function NotificationSubscriptionsPanel() {
                   <label className="flex min-w-0 flex-col gap-1.5 text-[11px]" style={{ color: 'var(--text-muted)' }}>
                     时效级别
                     <select
-                      className="prd-field h-9 rounded-[8px] px-2 text-[12px] outline-none"
+                      className="prd-field h-9 rounded-md px-2 text-[12px] outline-none"
                       value={draft.barkLevel || ''}
                       onChange={(e) => update({ barkLevel: e.target.value })}
                     >
@@ -422,7 +422,7 @@ export function NotificationSubscriptionsPanel() {
                   <label className="flex min-w-0 flex-col gap-1.5 text-[11px]" style={{ color: 'var(--text-muted)' }}>
                     跳转 URL 模板
                     <input
-                      className="prd-field h-9 rounded-[8px] px-2 font-mono text-[12px] outline-none"
+                      className="prd-field h-9 rounded-md px-2 font-mono text-[12px] outline-none"
                       value={draft.barkUrlTemplate || ''}
                       onChange={(e) => update({ barkUrlTemplate: e.target.value })}
                     />
@@ -430,7 +430,7 @@ export function NotificationSubscriptionsPanel() {
                   <label className="flex min-w-0 flex-col gap-1.5 text-[11px]" style={{ color: 'var(--text-muted)' }}>
                     图标 URL 模板
                     <input
-                      className="prd-field h-9 rounded-[8px] px-2 font-mono text-[12px] outline-none"
+                      className="prd-field h-9 rounded-md px-2 font-mono text-[12px] outline-none"
                       value={draft.barkIcon || ''}
                       onChange={(e) => update({ barkIcon: e.target.value })}
                     />
@@ -439,7 +439,7 @@ export function NotificationSubscriptionsPanel() {
                 <label className="flex min-w-0 flex-col gap-1.5 text-[11px]" style={{ color: 'var(--text-muted)' }}>
                   图片 URL 模板
                   <input
-                    className="prd-field h-9 rounded-[8px] px-2 font-mono text-[12px] outline-none"
+                    className="prd-field h-9 rounded-md px-2 font-mono text-[12px] outline-none"
                     value={draft.barkImageTemplate || ''}
                     onChange={(e) => update({ barkImageTemplate: e.target.value })}
                   />
@@ -461,7 +461,7 @@ export function NotificationSubscriptionsPanel() {
             <label className="flex flex-col gap-1.5 text-[11px]" style={{ color: 'var(--text-muted)' }}>
               URL 模板
               <input
-                className="prd-field h-9 rounded-[8px] px-2 font-mono text-[12px] outline-none"
+                className="prd-field h-9 rounded-md px-2 font-mono text-[12px] outline-none"
                 placeholder="https://api.day.app/YOUR_KEY/MAP System-{{appname}}/{{message}}"
                 value={draft.urlTemplate}
                 onChange={(e) => update({ urlTemplate: e.target.value })}
@@ -471,7 +471,7 @@ export function NotificationSubscriptionsPanel() {
               <label className="flex flex-col gap-1.5 text-[11px]" style={{ color: 'var(--text-muted)' }}>
                 Body 模板
                 <textarea
-                  className="prd-field min-h-[82px] resize-y rounded-[8px] px-2 py-2 font-mono text-[12px] leading-relaxed outline-none"
+                  className="prd-field min-h-[82px] resize-y rounded-md px-2 py-2 font-mono text-[12px] leading-relaxed outline-none"
                   value={draft.bodyTemplate || ''}
                   onChange={(e) => update({ bodyTemplate: e.target.value })}
                 />
@@ -515,14 +515,14 @@ export function NotificationSubscriptionsPanel() {
     <div className="flex h-full min-h-0 flex-col gap-3">
       {message && (
         <div
-          className="rounded-[10px] border px-3 py-2 text-[12px]"
+          className="rounded-lg border px-3 py-2 text-[12px]"
           style={{ borderColor: 'rgba(99,102,241,0.35)', background: 'rgba(99,102,241,0.1)', color: 'var(--text-primary)' }}
         >
           {message}
         </div>
       )}
 
-      <section className="surface-inset rounded-[14px] px-4 py-3">
+      <section className="surface-inset rounded-xl px-4 py-3">
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
             <div className="flex items-center gap-2 text-[13px] font-semibold" style={{ color: 'var(--text-primary)' }}>
@@ -547,7 +547,7 @@ export function NotificationSubscriptionsPanel() {
           </div>
           <span className="shrink-0 rounded-full px-2 py-0.5 text-[10px]" style={{ background: 'var(--semantic-info-soft)', color: 'var(--semantic-info-text)' }}>{defaultChannelName}</span>
         </div>
-        <details className="surface-inset mt-3 rounded-[10px] px-3 py-2">
+        <details className="surface-inset mt-3 rounded-lg px-3 py-2">
           <summary className="cursor-pointer text-[12px]" style={{ color: 'var(--text-secondary)' }}>
             配置默认推送通道
           </summary>
@@ -557,7 +557,7 @@ export function NotificationSubscriptionsPanel() {
         </details>
       </section>
 
-      <section className="surface-inset flex min-h-0 flex-1 flex-col rounded-[14px]">
+      <section className="surface-inset flex min-h-0 flex-1 flex-col rounded-xl">
         <div className="shrink-0 border-b border-token-subtle px-4 py-3">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-1.5 text-[13px] font-semibold" style={{ color: 'var(--text-primary)' }}>
@@ -587,7 +587,7 @@ export function NotificationSubscriptionsPanel() {
                   role="button"
                   aria-pressed={draft.enabled}
                   tabIndex={0}
-                  className="hover-bg-soft grid min-h-[86px] min-w-0 cursor-pointer grid-cols-[40px_minmax(0,1fr)] items-center gap-3 rounded-[12px] border px-3 py-3 text-left outline-none transition-all hover:border-indigo-300/50 focus-visible:ring-2 focus-visible:ring-indigo-300/50 active:scale-[0.995]"
+                  className="hover-bg-soft grid min-h-[86px] min-w-0 cursor-pointer grid-cols-[40px_minmax(0,1fr)] items-center gap-3 rounded-lg border px-3 py-3 text-left outline-none transition-all hover:border-indigo-300/50 focus-visible:ring-2 focus-visible:ring-indigo-300/50 active:scale-[0.995]"
                   style={{
                     borderColor: selected ? 'var(--semantic-info-border)' : advancedSelected ? 'var(--border-default)' : 'var(--border-subtle)',
                     background: selected ? 'var(--semantic-info-soft)' : 'var(--bg-nested)',
@@ -601,7 +601,7 @@ export function NotificationSubscriptionsPanel() {
                     }
                   }}
                 >
-                  {resource && <img src={resource.iconUrl} alt="" className="h-10 w-10 rounded-[10px] object-cover" />}
+                  {resource && <img src={resource.iconUrl} alt="" className="h-10 w-10 rounded-lg object-cover" />}
                   <div className="min-w-0 flex-1">
                     <div className="flex min-w-0 items-center justify-between gap-2">
                       <span className="truncate text-[12px] font-medium" style={{ color: 'var(--text-primary)' }}>{topic.label}</span>

@@ -360,7 +360,7 @@ export default function AssetsManagePage() {
 
       {err && (
         <div
-          className="surface-state-danger flex items-center gap-2.5 rounded-[12px] px-4 py-3 text-[13px]"
+          className="surface-state-danger flex items-center gap-2.5 rounded-lg px-4 py-3 text-[13px]"
         >
           <div className="h-1.5 w-1.5 shrink-0 rounded-full bg-current" />
           {err}
@@ -374,7 +374,7 @@ export default function AssetsManagePage() {
             <SectionTitle icon={<User size={16} />} title="无头像兜底" badge="required" />
           </div>
           <p className="mb-5 text-[12px] text-token-muted">
-            固定路径 <code className="surface-inset rounded-[6px] px-1.5 py-0.5 font-mono text-[11px]">/icon/backups/head/nohead.png</code>
+            固定路径 <code className="surface-inset rounded px-1.5 py-0.5 font-mono text-[11px]">/icon/backups/head/nohead.png</code>
             <span className="mt-1 block">这张图由服务端下发给其它客户端；管理端网页已改用随前端打包的同源轻量版，不受这里上传的影响。</span>
           </p>
 
@@ -382,7 +382,7 @@ export default function AssetsManagePage() {
             {/* 预览 */}
             <div
               className={cn(
-                'relative rounded-[14px] overflow-hidden transition-all duration-200 shrink-0',
+                'relative rounded-xl overflow-hidden transition-all duration-200 shrink-0',
                 isNoHeadBroken ? 'ring-2 ring-red-500/30' : 'ring-1 ring-white/8',
                 isMobile && 'mx-auto'
               )}
@@ -418,7 +418,7 @@ export default function AssetsManagePage() {
             <div className="flex-1 min-w-0">
               <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-token-muted">当前地址</div>
               <div
-                className="surface-inset break-all rounded-[10px] p-2.5 font-mono text-[12px] text-token-secondary"
+                className="surface-inset break-all rounded-lg p-2.5 font-mono text-[12px] text-token-secondary"
               >
                 {noHeadPreviewUrl || '-'}
               </div>
@@ -558,7 +558,7 @@ function HomepageAssetsSection({
         </p>
 
         <div className={cn('mb-4 grid gap-3', isMobile ? 'grid-cols-1' : 'grid-cols-[minmax(0,1fr)_280px]')}>
-          <div className="surface-inset rounded-[14px] p-3">
+          <div className="surface-inset rounded-xl p-3">
             <div className="mb-3 flex items-center justify-between gap-3">
               <div className="text-[12px] font-semibold text-token-primary">当前首页展示</div>
               <div className="text-[11px] text-token-muted">按顺序显示，最多 {MAX_HOME_QUICK_LINKS} 个</div>
@@ -568,11 +568,11 @@ function HomepageAssetsSection({
                 {selectedQuickLinks.map((card, index) => (
                   <div
                     key={card.id}
-                    className="group rounded-[12px] border border-token-subtle bg-token-nested px-3 py-2.5"
+                    className="group rounded-lg border border-token-subtle bg-token-nested px-3 py-2.5"
                   >
                     <div className="flex items-start gap-3">
                       <span
-                        className="grid h-9 w-9 shrink-0 place-items-center rounded-[10px]"
+                        className="grid h-9 w-9 shrink-0 place-items-center rounded-lg"
                         style={{
                           color: 'var(--accent-gold)',
                           background: 'rgba(245, 158, 11, 0.14)',
@@ -594,7 +594,7 @@ function HomepageAssetsSection({
                       <button
                         type="button"
                         onClick={() => toggleQuickLink(card.id)}
-                        className="rounded-[8px] px-2 py-1 text-[11px] text-token-muted transition-colors hover-bg-soft hover:text-token-primary"
+                        className="rounded-md px-2 py-1 text-[11px] text-token-muted transition-colors hover-bg-soft hover:text-token-primary"
                       >
                         移除
                       </button>
@@ -604,7 +604,7 @@ function HomepageAssetsSection({
                           onClick={() => moveQuickLink(card.id, -1)}
                           disabled={index === 0}
                           className={cn(
-                            'inline-flex h-7 w-8 items-center justify-center rounded-[8px] transition-colors',
+                            'inline-flex h-7 w-8 items-center justify-center rounded-md transition-colors',
                             index === 0 ? 'cursor-not-allowed opacity-35' : 'hover-bg-soft'
                           )}
                           aria-label={`${card.label} 上移`}
@@ -616,7 +616,7 @@ function HomepageAssetsSection({
                           onClick={() => moveQuickLink(card.id, 1)}
                           disabled={index === selectedQuickLinks.length - 1}
                           className={cn(
-                            'inline-flex h-7 w-8 items-center justify-center rounded-[8px] transition-colors',
+                            'inline-flex h-7 w-8 items-center justify-center rounded-md transition-colors',
                             index === selectedQuickLinks.length - 1 ? 'cursor-not-allowed opacity-35' : 'hover-bg-soft'
                           )}
                           aria-label={`${card.label} 下移`}
@@ -629,13 +629,13 @@ function HomepageAssetsSection({
                 ))}
               </div>
             ) : (
-              <div className="rounded-[12px] border border-dashed border-token-subtle px-4 py-8 text-center text-[12px] text-token-muted">
+              <div className="rounded-lg border border-dashed border-token-subtle px-4 py-8 text-center text-[12px] text-token-muted">
                 尚未选择入口。请在下方入口池中添加。
               </div>
             )}
           </div>
 
-          <div className="surface-inset rounded-[14px] p-3">
+          <div className="surface-inset rounded-xl p-3">
             <div className="mb-2 text-[12px] font-semibold text-token-primary">规则</div>
             <div className="space-y-2 text-[11px] text-token-muted">
               <div className="flex items-center justify-between gap-3">
@@ -676,7 +676,7 @@ function HomepageAssetsSection({
                   toggleQuickLink(card.id);
                 }}
                 className={cn(
-                  'surface-inset flex min-h-[58px] cursor-pointer items-center gap-3 rounded-[12px] px-3 py-2 text-left transition-all duration-150',
+                  'surface-inset flex min-h-[58px] cursor-pointer items-center gap-3 rounded-lg px-3 py-2 text-left transition-all duration-150',
                   active
                     ? 'ring-1 ring-[var(--accent-gold)]/45'
                     : quickLinkIds.length >= MAX_HOME_QUICK_LINKS
@@ -685,7 +685,7 @@ function HomepageAssetsSection({
                 )}
               >
                 <span
-                  className="grid h-8 w-8 shrink-0 place-items-center rounded-[10px]"
+                  className="grid h-8 w-8 shrink-0 place-items-center rounded-lg"
                   style={{
                     color: active ? 'var(--accent-gold)' : 'var(--text-muted)',
                     background: active ? 'rgba(245, 158, 11, 0.14)' : 'var(--nested-block-bg)',
@@ -706,7 +706,7 @@ function HomepageAssetsSection({
                 </span>
                 <span
                   className={cn(
-                    'grid h-7 w-7 shrink-0 place-items-center rounded-[9px]',
+                    'grid h-7 w-7 shrink-0 place-items-center rounded-md',
                     active ? 'bg-[rgba(245,158,11,0.14)] text-[var(--accent-gold)]' : 'text-token-muted'
                   )}
                 >
@@ -742,7 +742,7 @@ function HomepageAssetsSection({
             return (
               <div
                 key={agent.agentKey}
-                className="surface-inset rounded-[12px] p-3"
+                className="surface-inset rounded-lg p-3"
               >
                 <div className="flex items-center gap-2 mb-2">
                   <span className="truncate text-[13px] font-semibold text-token-primary">
@@ -940,7 +940,7 @@ function HomepageSlotTile({
   const statusBadge = hasUpload ? '已替换' : showDefault ? '默认' : '';
 
   return (
-    <div className="surface-inset flex flex-col gap-1.5 rounded-[12px] p-2">
+    <div className="surface-inset flex flex-col gap-1.5 rounded-lg p-2">
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-1.5 min-w-0">
           {icon}
@@ -960,7 +960,7 @@ function HomepageSlotTile({
         onClick={onUpload}
         disabled={uploading}
         className={cn(
-          'surface-inset relative w-full overflow-hidden rounded-[10px] transition-all duration-200',
+          'surface-inset relative w-full overflow-hidden rounded-lg transition-all duration-200',
           'hover:ring-2 hover:ring-[var(--accent-gold)]/40',
           url ? 'ring-1 ring-white/10' : 'ring-1 ring-dashed ring-white/15',
           uploading && 'opacity-60 cursor-wait'
@@ -1081,7 +1081,7 @@ function PosterDesignSection() {
       </Surface>
 
       <div className="grid gap-4 lg:grid-cols-3">
-        <Surface variant="inset" className="rounded-[14px] p-4">
+        <Surface variant="inset" className="rounded-xl p-4">
           <div className="flex items-center gap-2 text-[13px] font-semibold text-token-primary">
             <PanelTop size={16} />
             独立入口
@@ -1091,7 +1091,7 @@ function PosterDesignSection() {
           </div>
         </Surface>
 
-        <Surface variant="inset" className="rounded-[14px] p-4">
+        <Surface variant="inset" className="rounded-xl p-4">
           <div className="flex items-center gap-2 text-[13px] font-semibold text-token-primary">
             <Sparkles size={16} />
             导航顺序可配置
@@ -1101,7 +1101,7 @@ function PosterDesignSection() {
           </div>
         </Surface>
 
-        <Surface variant="inset" className="rounded-[14px] p-4">
+        <Surface variant="inset" className="rounded-xl p-4">
           <div className="flex items-center gap-2 text-[13px] font-semibold text-token-primary">
             <Home size={16} />
             现有能力保留

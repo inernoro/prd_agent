@@ -95,7 +95,7 @@ export function InlineCommentMargin({
         onMouseEnter={() => onHoverKey(g.key)}
         onMouseLeave={() => onHoverKey(null)}
         onClick={() => { if (!dim) onActivate(g.key, g.comments[0].selectedText); }}
-        className="relative rounded-[11px] p-3 pl-3.5 transition-all cursor-pointer"
+        className="relative rounded-lg p-3 pl-3.5 transition-all cursor-pointer"
         style={{
           background: isActive ? withAlpha(col, 0.1) : isHover ? 'var(--nested-block-bg)' : 'var(--nested-block-bg)',
           border: `1px solid ${isActive ? withAlpha(col, 0.5) : 'var(--border-subtle)'}`,
@@ -136,7 +136,7 @@ export function InlineCommentMargin({
         onMouseEnter={() => onHoverKey(g.key)}
         onMouseLeave={() => onHoverKey(null)}
         onClick={() => onActivate(g.key, first.selectedText)}
-        className="flex items-center gap-2 rounded-[10px] px-2.5 py-2 cursor-pointer transition-colors border border-token-subtle"
+        className="flex items-center gap-2 rounded-lg px-2.5 py-2 cursor-pointer transition-colors border border-token-subtle"
         style={{ background: hoveredKey === g.key ? 'var(--nested-block-bg)' : 'var(--nested-block-bg)' }}
         title={first.selectedText}
       >
@@ -164,7 +164,7 @@ export function InlineCommentMargin({
           本页批注 · {total}
         </div>
         {onClose && (
-          <button onClick={onClose} className="w-6 h-6 rounded-[7px] flex items-center justify-center cursor-pointer hover-bg-soft transition-colors flex-none" style={{ color: 'var(--text-muted)' }} title="收起批注栏，显示章节导航">
+          <button onClick={onClose} className="w-6 h-6 rounded-md flex items-center justify-center cursor-pointer hover-bg-soft transition-colors flex-none" style={{ color: 'var(--text-muted)' }} title="收起批注栏，显示章节导航">
             <PanelRightClose size={14} />
           </button>
         )}
@@ -184,7 +184,7 @@ export function InlineCommentMargin({
             {wholeDoc.length > 0 && (
               <div className="pt-1">
                 <div className="text-[10px] font-semibold mb-2 px-0.5" style={{ color: 'var(--accent-fg-blue)' }}>全文评论</div>
-                <div className="p-3 rounded-[11px] space-y-2.5" style={{ background: 'rgba(96,165,250,0.05)', border: '1px solid rgba(96,165,250,0.16)' }}>
+                <div className="p-3 rounded-lg space-y-2.5" style={{ background: 'rgba(96,165,250,0.05)', border: '1px solid rgba(96,165,250,0.16)' }}>
                   {wholeDoc.map((c) => <CommentLine key={c.id} comment={c} canDelete={canDelete?.(c)} onDelete={onDelete} />)}
                   {canCreate && (
                     <ReplyBox placeholder="写对整篇文档的评论…" onSubmit={async (text) => onCreate({ selectedText: '', startOffset: 0, endOffset: 0, content: text }, wholeDoc[0]?.entryId)} />

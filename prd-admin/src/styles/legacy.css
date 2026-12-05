@@ -74,11 +74,7 @@ html[data-material="solid"] .glass-blur-pseudo::after {
    浅色纸面自带墨色氛围，仅停动画。 */
 html[data-material="solid"]:not([data-theme="light"]) .app-aurora {
   animation: none !important;
-  background:
-    radial-gradient(56% 42% at 12% 0%, rgba(99, 102, 241, 0.11) 0%, transparent 62%),
-    radial-gradient(48% 38% at 88% 100%, rgba(56, 189, 248, 0.06) 0%, transparent 60%),
-    var(--bg-base) !important;
-  background-size: 100% 100% !important;
+  background: var(--bg-base) !important;
 }
 html[data-material="solid"][data-theme="light"] .app-aurora {
   animation: none !important;
@@ -201,11 +197,9 @@ html[data-perf-mode="performance"] .blur-text span {
   background: var(--dialog-overlay);
 }
 
-/* 动作条：正文与操作之间有一条实线，操作区自带一层极淡的底。
-   这条线是控制台形态里唯一的结构性分隔——标题与正文之间不再画线，靠间距分。 */
+/* 动作条和正文是同一张纸，靠留白分开，不画线、不换底 */
 .prd-dialog-actions {
-  border-top: 1px solid var(--dialog-divider);
-  background: var(--dialog-footer-bg);
+  background: transparent;
 }
 
 /*
@@ -216,7 +210,7 @@ html[data-perf-mode="performance"] .blur-text span {
  * map-btn-size-md 这个钩子由 design/Button 输出（xs/sm 已经是 28px，不受影响）。
  */
 .prd-dialog-content .map-btn {
-  border-radius: 6px;
+  border-radius: var(--radius-item);
 }
 
 .prd-dialog-content .map-btn-size-md {
@@ -224,29 +218,6 @@ html[data-perf-mode="performance"] .blur-text span {
   padding-left: 14px;
   padding-right: 14px;
   font-size: 12px;
-}
-
-/* 主操作反色：整块弹窗里最亮的一处。次操作只描边不填色——两个都填色就分不出主次。 */
-.prd-dialog-content .map-btn-primary {
-  background: var(--dialog-primary-bg);
-  color: var(--dialog-primary-fg);
-  border-color: transparent;
-  box-shadow: none;
-}
-
-.prd-dialog-content .map-btn-primary:hover:not(:disabled) {
-  background: var(--dialog-primary-bg-hover);
-}
-
-.prd-dialog-content .map-btn-secondary {
-  background: transparent;
-  color: var(--dialog-secondary-fg);
-  border-color: var(--dialog-secondary-border);
-  box-shadow: none;
-}
-
-.prd-dialog-content .map-btn-secondary:hover:not(:disabled) {
-  background: var(--dialog-footer-bg);
 }
 
 /* 危险操作是弹窗里唯一允许填色的语义色：删除这类动作需要在按下之前就被认出来。 */
@@ -370,14 +341,14 @@ html[data-perf-mode="performance"] .blur-text span {
   font-family: 'SF Mono', 'Fira Code', 'Cascadia Code', monospace;
   font-size: 0.88em;
   padding: 0.15em 0.4em;
-  border-radius: 4px;
+  border-radius: var(--radius-tag);
   background: rgba(255,255,255,0.06);
   border: 1px solid rgba(255,255,255,0.08);
 }
 .arena-markdown pre {
   margin: 0.75em 0;
   padding: 0.75em 1em;
-  border-radius: 8px;
+  border-radius: var(--radius-item);
   background: rgba(0,0,0,0.3);
   border: 1px solid rgba(255,255,255,0.06);
   overflow-x: auto;
@@ -468,7 +439,7 @@ html[data-perf-mode="performance"] .blur-text span {
 
 .capsule-running-border {
   position: relative;
-  border-radius: 14px;
+  border-radius: var(--radius-card);
   padding: 2px;
   /* Fallback for browsers that don't support conic-gradient or @property */
   background: linear-gradient(135deg, rgba(99, 102, 241, 0.8), rgba(168, 85, 247, 0.6), rgba(34, 197, 94, 0.5), rgba(250, 204, 21, 0.6), rgba(99, 102, 241, 0.8));
@@ -511,7 +482,7 @@ html[data-perf-mode="performance"] .blur-text span {
 }
 
 .capsule-running-border > * {
-  border-radius: 12px;
+  border-radius: var(--radius-control);
 }
 
 /* ========================================

@@ -305,7 +305,7 @@ export function TeamManager() {
             </div>
             <div className="px-4 py-3 flex flex-col gap-3">
               <input
-                className="w-full px-3 py-2 rounded-lg text-[13px]"
+                className="w-full px-3 py-2 rounded-3xl text-[13px]"
                 style={{ background: 'var(--bg-secondary)', color: 'var(--text-primary)', border: '1px solid var(--border-primary)' }}
                 placeholder="团队名称"
                 value={teamName}
@@ -425,7 +425,7 @@ export function TeamManager() {
                 placeholder="搜索并选择用户..."
               />
               <select
-                className="w-full px-3 py-2 rounded-lg text-[13px]"
+                className="w-full px-3 py-2 rounded-3xl text-[13px]"
                 style={{ background: 'var(--bg-secondary)', color: 'var(--text-primary)', border: '1px solid var(--border-primary)' }}
                 value={memberRole}
                 onChange={(e) => setMemberRole(e.target.value)}
