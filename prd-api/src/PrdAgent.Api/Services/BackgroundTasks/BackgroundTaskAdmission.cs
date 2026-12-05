@@ -116,7 +116,8 @@ public sealed class BackgroundTaskAdmissionRegistry
             typeof(VideoGenRunWorker), typeof(VideoToDocRunWorker), typeof(ArenaRunWorker),
             typeof(TranscriptRunWorker), typeof(DocumentStoreAgentWorker),
             typeof(DocumentRecordingArchiveWorker), typeof(ShortVideoMaterialWorker),
-            typeof(InfraAgentRuntimeWorker), typeof(InfraAgentSessionCleanupWorker), typeof(ChatAgentTurnWorker));
+            typeof(InfraAgentRuntimeWorker), typeof(InfraAgentSessionCleanupWorker), typeof(ChatAgentTurnWorker),
+            typeof(Emergence.EmergenceRunWorker));
         Add(BackgroundTaskKind.SharedAutomatic,
             typeof(TapdModelAdvisoryWorker),
             typeof(ProductAgent.ProductScheduledNotificationWorker),

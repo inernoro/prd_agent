@@ -2,17 +2,27 @@ import { PageHeader } from '@/components/design/PageHeader';
 import { MapSpinner } from '@/components/ui/VideoLoader';
 import { Button } from '@/components/design/Button';
 import { useState, useRef } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { ClipboardCheck, Upload, FileText, AlertCircle } from 'lucide-react';
 import { uploadAttachment } from '@/services/real/aiToolbox';
 import { createReviewSubmission } from '@/services';
+import type { ReviewResendMode } from '@/services/real/reviewAgent';
+import { EmergencePlanPage } from './EmergencePlanPage';
 
 const REVIEW_DIMENSIONS: [string, number][] = [
   ['文档规范完整性', 20], ['内在自洽性', 20], ['问题陈述质量', 15], ['用户价值清晰度', 15],
   ['实现思路可行性', 15], ['需求可测试性', 10], ['表达规范性', 5],
 ];
 
+/** 带着涌现的编号进来，直接看排好的方案；不带编号照旧上传文件 */
 export function ReviewAgentSubmitPage() {
+  const [params] = useSearchParams();
+  const workId = params.get('emergenceWork'), submissionId = params.get('again'), mode = params.get('mode') as ReviewResendMode | null;
+  if (workId) return <EmergencePlanPage key={workId} workId={workId} again={submissionId && mode ? { submissionId, mode } : undefined} />;
+  return <UploadPlanPage />;
+}
+
+function UploadPlanPage() {
   const navigate = useNavigate();
   const fileInputRef = useRef<HTMLInputElement>(null);
 

@@ -137,8 +137,9 @@ html[data-perf-mode="performance"] .blur-text span {
    2026-07-17（Codex P2）：不再顺手清 backdrop-filter——blur 是静态效果，
    不属于「动态效果」；玻璃材质在 reduced-motion 下应保持完整模糊（否则半透
    表面无模糊叠在内容上失焦）。素色材质的 blur 清除由 data-material 规则负责。 */
+/* 涌现页上用户点过「播放动效」就照常动，那一页自己判断（pages/emergence 的 hero/motion.ts） */
 @media (prefers-reduced-motion: reduce) {
-  * {
+  *:not(:where(body[data-emw-motion='on'] :is(.emw, .emw-picker, .emw-trial, .emw-past) *)) {
     animation-duration: 0.01ms !important;
     transition-duration: 0.01ms !important;
   }

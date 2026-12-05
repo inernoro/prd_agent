@@ -59,7 +59,6 @@ public sealed record TaskBusinessIntent(string Key, string Fingerprint, string S
         "PrdAgent.Api.Controllers.Api.PmAgentController|Decompose GoalDecompose AssistantAsk GenerateBriefing GenerateClosureReport GenerateHealthDiagnosis SuggestMilestones RefineBriefing RestyleBriefing",
         "PrdAgent.Api.Controllers.Api.MarketplaceSkillsController|DraftDescription",
         "PrdAgent.Api.Controllers.Api.MarketplaceSkillsController|Upload",
-        "PrdAgent.Api.Controllers.Api.EmergenceController|ExploreNode EmergeTree",
         "PrdAgent.Api.Controllers.Api.PaAgentController|Chat ReviewRun",
         "PrdAgent.Api.Controllers.Api.BookshelfController|StreamDigest",
         "PrdAgent.Api.Controllers.Api.TaskTreeController|ExtractNode",

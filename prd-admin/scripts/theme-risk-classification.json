@@ -115,18 +115,6 @@
       "rationale": "节点、连线和星空背景是数据编码视觉。"
     },
     {
-      "path": "pages/emergence/EmergenceCanvas.tsx",
-      "category": "data-visualization",
-      "scope": "能力涌现关系画布",
-      "rationale": "节点和连线颜色承担数据编码含义。"
-    },
-    {
-      "path": "pages/emergence/EmergenceNode.tsx",
-      "category": "data-visualization",
-      "scope": "能力涌现节点",
-      "rationale": "节点颜色承担状态和分组编码含义。"
-    },
-    {
       "path": "pages/home/components/StaticBackdrop.tsx",
       "category": "marketing-artifact",
       "scope": "首页静态品牌背景",

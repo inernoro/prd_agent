@@ -200,6 +200,8 @@ export interface DesignArtifactRuntimeFailure {
 
 export interface DesignArtifactRunSummary {
   runId: string;
+  /** 从涌现的一条方向带来的；资料由服务端取，不能当成上传的附件回填 */
+  emergenceWorkId?: string | null;
   status: string;
   artifactType: 'web-page' | 'html-ppt';
   operation: 'generate' | 'edit';
@@ -1989,6 +1991,8 @@ export async function createDesignArtifactRun(input: {
   referenceSiteId?: string | null;
   /** 直接上传的文件（POST /api/v1/attachments 返回的 id），最多 5 个。 */
   attachmentIds?: string[];
+  /** 从涌现的一条方向带来的内容；有它就不用再给资料 */
+  emergenceWorkId?: string;
 }): Promise<ApiResponse<DesignArtifactRunSummary>> {
   const resolved = await resolveDesignKnowledgeReferences(input.knowledgeReferences);
   if (!resolved.success) return resolved;

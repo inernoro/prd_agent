@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { videoPath } from '@/components/emergence/Handoff';
 import { Button } from '@/components/design/Button';
 import { ResponsiveDialog } from '@/components/ui/ResponsiveDialog';
 import { MapSpinner } from '@/components/ui/VideoLoader';
 import { createQuickCreationRun, getQuickCreationSourceDefaults, listQuickCreationSourceJobs, listQuickCreationTemplates, getQuickCreationNarration } from '@/services/real/quickCreation';
+import { getEmergenceHandoffByEntry, getEmergenceHandoffBySite } from '@/services';
 import { cn } from '@/lib/cn';
 import { AspectOptions, DurationOptions, TrialToggle } from './Duration';
 import { defaultNarration, NarrationSettings, refreshNarrationChoice } from './NarrationSettings';
@@ -57,8 +59,29 @@ export function QuickVideoJobLink({ job, from, className }: { job: QcSourceVideo
   </Link>;
 }
 
-export function QuickVideoLauncher({ source, onClose, onStarted }: {
+/**
+ * 这个网页或条目是从涌现的一条方向做出来的：任务、读者和依据都在，直接去带着交代的那一页，
+ * 不在这里再做一支没有要求的。别的来源照旧在这个弹窗里开始。
+ */
+function useEmergenceSource({ kind, id }: QcSourceIdentity, onEmergence?: (path: string) => void) {
+  const open = useRef(onEmergence);
+  open.current = onEmergence;
+  const watching = Boolean(onEmergence);
+  useEffect(() => {
+    if (!watching) return;
+    let alive = true;
+    void (kind === 'site' ? getEmergenceHandoffBySite(id) : getEmergenceHandoffByEntry(id)).then(async result => {
+      if (!alive || !result.success || !result.data || result.data.work.kind === 'video') return;
+      const path = await videoPath(result.data.work.nodeId);
+      if (alive && path) open.current?.(path);
+    });
+    return () => { alive = false; };
+  }, [kind, id, watching]);
+}
+
+export function QuickVideoLauncher({ source, onClose, onStarted, onEmergence }: {
   source: QcSourceIdentity; onClose: () => void; onStarted: () => void;
+  /** 来源是从涌现做出来的：带着交代去那一页开始 */ onEmergence?: (path: string) => void;
 }) {
   const [defaults, setDefaults] = useState<QcSourceDefaults>();
   const [template, setTemplate] = useState('');
@@ -78,6 +101,7 @@ export function QuickVideoLauncher({ source, onClose, onStarted }: {
   const [error, setError] = useState('');
   const [reload, setReload] = useState(0);
   const attempt = useRef<{ payload: string; id: string }>();
+  useEmergenceSource(source, onEmergence);
   const { kind, id, storeId } = source;
   const trial = trialOverride ?? (duration === 'auto' ? defaults?.estimate.trialDefault ?? false : duration >= 180);
   useEffect(() => {

@@ -547,6 +547,7 @@ function stableJson(value: unknown): string {
 
 export class DesignWorkspaceService {
   private readonly latest = new Map<string, WorkspaceState>();
+  private readonly coldLoads = new Map<string, Promise<WorkspaceState>>();
   private readonly presentations = new Map<string, Promise<DesignPresentation>>();
   private readonly referenceJobs = new Set<string>();
   private readonly completedReferenceJobs = new Set<string>();
@@ -712,6 +713,23 @@ export class DesignWorkspaceService {
   }
 
   private async load(projectId: string): Promise<WorkspaceState> {
+    if (this.latest.has(projectId)) return this.readHistory(projectId);
+    const pending = this.coldLoads.get(projectId);
+    if (pending) {
+      await pending;
+      // Read from the established revision so this request sees any newer commits.
+      return this.readHistory(projectId);
+    }
+    const load = this.readHistory(projectId);
+    this.coldLoads.set(projectId, load);
+    try {
+      return await load;
+    } finally {
+      this.coldLoads.delete(projectId);
+    }
+  }
+
+  private async readHistory(projectId: string): Promise<WorkspaceState> {
     const base = this.latest.get(projectId);
     const commits = await this.store.read(projectId, base?.revision ?? 0);
     if (base && !commits.length) return base;

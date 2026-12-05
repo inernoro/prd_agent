@@ -42,19 +42,22 @@ public class ReviewAgentController : ControllerBase
     private readonly ILogger<ReviewAgentController> _logger;
     private readonly Services.ReviewAgent.ReviewWebhookService _webhookService;
     private readonly IAssetStorage _assetStorage;
+    private readonly Services.Emergence.EmergenceWorkService? _emergenceWorks;
 
     public ReviewAgentController(
         MongoDbContext db,
         ILlmGateway gateway,
         ILogger<ReviewAgentController> logger,
         Services.ReviewAgent.ReviewWebhookService webhookService,
-        IAssetStorage assetStorage)
+        IAssetStorage assetStorage,
+        Services.Emergence.EmergenceWorkService? emergenceWorks = null)
     {
         _db = db;
         _gateway = gateway;
         _logger = logger;
         _webhookService = webhookService;
         _assetStorage = assetStorage;
+        _emergenceWorks = emergenceWorks;
     }
 
     private string GetUserId() => this.GetRequiredUserId();
@@ -171,6 +174,7 @@ public class ReviewAgentController : ControllerBase
     [HttpPost("submissions")]
     public async Task<IActionResult> CreateSubmission([FromBody] CreateReviewSubmissionRequest req, CancellationToken ct)
     {
+        if (!string.IsNullOrWhiteSpace(req.EmergenceWorkId)) return await CreateFromEmergenceAsync(req);
         if (string.IsNullOrWhiteSpace(req.Title))
             return BadRequest(ApiResponse<object>.Fail(ErrorCodes.INVALID_FORMAT, "方案标题不能为空"));
 
@@ -201,6 +205,33 @@ public class ReviewAgentController : ControllerBase
 
         await _db.ReviewSubmissions.InsertOneAsync(submission, cancellationToken: CancellationToken.None);
 
+        return Ok(ApiResponse<object>.Ok(new { submission }));
+    }
+
+    /// <summary>
+    /// 从涌现直接送一份方案，不用存成文件再上传。编号由作品算出来，
+    /// 连点两次、两个页面同时点，都是同一份评审。
+    /// </summary>
+    private async Task<IActionResult> CreateFromEmergenceAsync(CreateReviewSubmissionRequest req)
+    {
+        if (_emergenceWorks == null) return Conflict(ApiResponse<object>.Fail("EMERGENCE_UNAVAILABLE", "暂时接不住从涌现带来的内容，请稍后再试"));
+        var userId = GetUserId();
+        var workId = req.EmergenceWorkId!.Trim();
+        Task<ReviewSubmission> Existing() => _db.ReviewSubmissions.Find(x => x.EmergenceWorkId == workId && x.SubmitterId == userId).FirstOrDefaultAsync(CancellationToken.None);
+        if (await Existing() is { } sent) return Ok(ApiResponse<object>.Ok(new { submission = sent }));
+        EmergenceWork work;
+        string markdown;
+        int version;
+        try { (work, markdown, version) = await _emergenceWorks.PreparePlanAsync(workId, userId, await ReadPlanChecksAsync(req.Checks), req.Head); }
+        catch (Services.Emergence.EmergenceWorkException ex) { return BadRequest(ApiResponse<object>.Fail(ErrorCodes.INVALID_FORMAT, ex.Message)); }
+        var submission = new ReviewSubmission
+        {
+            Id = Services.Emergence.EmergenceHandoff.WorkId(workId, "review"), SubmitterId = userId, SubmitterName = GetDisplayName() ?? userId, EmergenceWorkId = workId,
+            Title = work.Title, FileName = PlanFileName(work.Title), ExtractedContent = markdown, EmergenceChecks = req.Checks, EmergenceHead = req.Head, EmergenceVersion = version, Status = ReviewStatuses.Queued,
+        };
+        try { await _db.ReviewSubmissions.InsertOneAsync(submission, cancellationToken: CancellationToken.None); }
+        catch (MongoWriteException ex) when (ex.WriteError?.Category == ServerErrorCategory.DuplicateKey)
+        { submission = await _db.ReviewSubmissions.Find(x => x.Id == submission.Id).SingleAsync(CancellationToken.None); }
         return Ok(ApiResponse<object>.Ok(new { submission }));
     }
 
@@ -644,21 +675,18 @@ public class ReviewAgentController : ControllerBase
         if (!CanReuploadAfterError(submission))
             return BadRequest(ApiResponse<object>.Fail(ErrorCodes.INVALID_FORMAT, "仅在评审过程出错时才能重新上传方案"));
 
-        if (string.IsNullOrWhiteSpace(req?.AttachmentId))
-            return BadRequest(ApiResponse<object>.Fail(ErrorCodes.INVALID_FORMAT, "attachmentId 不能为空"));
-
-        var attachment = await FindReviewAttachmentAsync(req.AttachmentId, userId, ct);
-        if (attachment == null)
-            return NotFound(ApiResponse<object>.Fail(ErrorCodes.DOCUMENT_NOT_FOUND, "附件不存在"));
-        if (string.IsNullOrWhiteSpace(attachment.ExtractedText))
-            return BadRequest(ApiResponse<object>.Fail(ErrorCodes.INVALID_FORMAT, "无法从文件中提取文本内容，请确认上传的是有效的 Markdown 文件"));
+        var (plan, refused) = await ReadReuploadAsync(submission, req, userId, ct);
+        if (plan == null || req == null) return refused!;
 
         await _db.ReviewSubmissions.UpdateOneAsync(
             x => x.Id == id,
             Builders<ReviewSubmission>.Update
-                .Set(x => x.AttachmentId, req.AttachmentId)
-                .Set(x => x.FileName, attachment.FileName)
-                .Set(x => x.ExtractedContent, attachment.ExtractedText)
+                .Set(x => x.AttachmentId, plan.AttachmentId)
+                .Set(x => x.FileName, plan.FileName)
+                .Set(x => x.ExtractedContent, plan.Text)
+                .Set(x => x.EmergenceChecks, req.Checks)
+                .Set(x => x.EmergenceHead, req.Head)
+                .Set(x => x.EmergenceVersion, plan.Version ?? submission.EmergenceVersion)
                 .Set(x => x.Status, ReviewStatuses.Queued)
                 .Unset(x => x.ResultId)
                 .Unset(x => x.IsPassed)
@@ -692,22 +720,19 @@ public class ReviewAgentController : ControllerBase
                     ? "本方案的救机会已用完（每个方案仅 1 次）"
                     : "仅在评审完成且未通过时可使用救机会"));
 
-        if (string.IsNullOrWhiteSpace(req?.AttachmentId))
-            return BadRequest(ApiResponse<object>.Fail(ErrorCodes.INVALID_FORMAT, "attachmentId 不能为空"));
-
-        var attachment = await FindReviewAttachmentAsync(req.AttachmentId, userId, ct);
-        if (attachment == null)
-            return NotFound(ApiResponse<object>.Fail(ErrorCodes.DOCUMENT_NOT_FOUND, "附件不存在"));
-        if (string.IsNullOrWhiteSpace(attachment.ExtractedText))
-            return BadRequest(ApiResponse<object>.Fail(ErrorCodes.INVALID_FORMAT, "无法从文件中提取文本内容，请确认上传的是有效的 Markdown 文件"));
+        var (plan, refused) = await ReadReuploadAsync(submission, req, userId, ct);
+        if (plan == null || req == null) return refused!;
 
         // 不删旧 ReviewResult，保留为历史
         await _db.ReviewSubmissions.UpdateOneAsync(
             x => x.Id == id,
             Builders<ReviewSubmission>.Update
-                .Set(x => x.AttachmentId, req.AttachmentId)
-                .Set(x => x.FileName, attachment.FileName)
-                .Set(x => x.ExtractedContent, attachment.ExtractedText)
+                .Set(x => x.AttachmentId, plan.AttachmentId)
+                .Set(x => x.FileName, plan.FileName)
+                .Set(x => x.ExtractedContent, plan.Text)
+                .Set(x => x.EmergenceChecks, req.Checks)
+                .Set(x => x.EmergenceHead, req.Head)
+                .Set(x => x.EmergenceVersion, plan.Version ?? submission.EmergenceVersion)
                 .Set(x => x.Status, ReviewStatuses.Queued)
                 .Unset(x => x.ResultId)
                 .Unset(x => x.IsPassed)
@@ -961,22 +986,19 @@ public class ReviewAgentController : ControllerBase
         if (submission.AppealStatus != AppealStatuses.Approved)
             return BadRequest(ApiResponse<object>.Fail(ErrorCodes.INVALID_FORMAT, "仅在「申诉成功」状态下可重新上传方案"));
 
-        if (string.IsNullOrWhiteSpace(req?.AttachmentId))
-            return BadRequest(ApiResponse<object>.Fail(ErrorCodes.INVALID_FORMAT, "attachmentId 不能为空"));
-
-        var attachment = await FindReviewAttachmentAsync(req.AttachmentId, userId, ct);
-        if (attachment == null)
-            return NotFound(ApiResponse<object>.Fail(ErrorCodes.DOCUMENT_NOT_FOUND, "附件不存在"));
-        if (string.IsNullOrWhiteSpace(attachment.ExtractedText))
-            return BadRequest(ApiResponse<object>.Fail(ErrorCodes.INVALID_FORMAT, "无法从文件中提取文本内容，请确认上传的是有效的 Markdown 文件"));
+        var (plan, refused) = await ReadReuploadAsync(submission, req, userId, ct);
+        if (plan == null || req == null) return refused!;
 
         // 不删旧 ReviewResult，保留为评审历史
         await _db.ReviewSubmissions.UpdateOneAsync(
             x => x.Id == id,
             Builders<ReviewSubmission>.Update
-                .Set(x => x.AttachmentId, req.AttachmentId)
-                .Set(x => x.FileName, attachment.FileName)
-                .Set(x => x.ExtractedContent, attachment.ExtractedText)
+                .Set(x => x.AttachmentId, plan.AttachmentId)
+                .Set(x => x.FileName, plan.FileName)
+                .Set(x => x.ExtractedContent, plan.Text)
+                .Set(x => x.EmergenceChecks, req.Checks)
+                .Set(x => x.EmergenceHead, req.Head)
+                .Set(x => x.EmergenceVersion, plan.Version ?? submission.EmergenceVersion)
                 .Set(x => x.Status, ReviewStatuses.Queued)
                 .Set(x => x.RerunCount, 0)  // 申诉成功后重新上传 = 该方案的"新一轮首次评审"，RerunCount 清零
                 .Unset(x => x.ResultId)
@@ -995,6 +1017,66 @@ public class ReviewAgentController : ControllerBase
     public class ReuploadRequest
     {
         public string AttachmentId { get; set; } = string.Empty;
+
+        /// <summary>从涌现来的方案：不用再传文件，按方向上最新的内容重排一份</summary>
+        public bool FromEmergence { get; set; }
+
+        /// <summary>全局规则逐条勾的结果，键是检查项编号</summary>
+        public Dictionary<string, string>? Checks { get; set; }
+
+        /// <summary>文档头里由用户填的几项</summary>
+        public ReviewPlanHead? Head { get; set; }
+    }
+
+    /// <summary>Version 只有从涌现重排的才有</summary>
+    private sealed record ReuploadedPlan(string AttachmentId, string FileName, string Text, int? Version = null);
+
+    /// <summary>重新送审的内容：传来的文件，或者从涌现重排的方案</summary>
+    private async Task<(ReuploadedPlan? Plan, IActionResult? Refused)> ReadReuploadAsync(ReviewSubmission submission, ReuploadRequest? req, string userId, CancellationToken ct)
+    {
+        if (req?.FromEmergence == true && submission.EmergenceWorkId != null && _emergenceWorks != null)
+        {
+            try
+            {
+                var (work, markdown, version) = await _emergenceWorks.PreparePlanAsync(submission.EmergenceWorkId, userId, await ReadPlanChecksAsync(req.Checks), req.Head);
+                return (new(string.Empty, PlanFileName(work.Title), markdown, version), null);
+            }
+            catch (Services.Emergence.EmergenceWorkException ex) { return (null, BadRequest(ApiResponse<object>.Fail(ErrorCodes.INVALID_FORMAT, ex.Message))); }
+        }
+        if (string.IsNullOrWhiteSpace(req?.AttachmentId))
+            return (null, BadRequest(ApiResponse<object>.Fail(ErrorCodes.INVALID_FORMAT, "attachmentId 不能为空")));
+
+        var attachment = await FindReviewAttachmentAsync(req.AttachmentId, userId, ct);
+        if (attachment == null)
+            return (null, NotFound(ApiResponse<object>.Fail(ErrorCodes.DOCUMENT_NOT_FOUND, "附件不存在")));
+        if (string.IsNullOrWhiteSpace(attachment.ExtractedText))
+            return (null, BadRequest(ApiResponse<object>.Fail(ErrorCodes.INVALID_FORMAT, "无法从文件中提取文本内容，请确认上传的是有效的 Markdown 文件")));
+        return (new(req.AttachmentId, attachment.FileName, attachment.ExtractedText), null);
+    }
+
+    private static string PlanFileName(string title) => string.Concat(title.Select(c => Path.GetInvalidFileNameChars().Contains(c) ? ' ' : c)).Trim() + ".md";
+
+    /// <summary>评审里要方案自己勾的规则，配上用户勾的结果。没勾的照实留空，不替用户判断</summary>
+    private async Task<List<Services.Emergence.EmergenceHandoff.PlanCheck>> ReadPlanChecksAsync(IReadOnlyDictionary<string, string>? answers)
+    {
+        var dims = await _db.ReviewDimensionConfigs.Find(x => x.IsActive).SortBy(x => x.OrderIndex).ToListAsync(CancellationToken.None);
+        if (dims.Count == 0) dims = DefaultReviewDimensions.All;
+        return dims.SelectMany(x => x.Items ?? new()).Select(x => new Services.Emergence.EmergenceHandoff.PlanCheck(x.Category, x.Text, answers?.GetValueOrDefault(x.Id))).ToList();
+    }
+
+    /// <summary>从涌现送方案之前要知道的：评审要勾哪些规则，评完会发到哪些群</summary>
+    [HttpGet("plan-intake")]
+    public async Task<IActionResult> GetPlanIntake()
+    {
+        var dims = await _db.ReviewDimensionConfigs.Find(x => x.IsActive).SortBy(x => x.OrderIndex).ToListAsync(CancellationToken.None);
+        if (dims.Count == 0) dims = DefaultReviewDimensions.All;
+        // 只给名字和渠道，不给地址
+        var hooks = await _db.ReviewWebhookConfigs.Find(x => x.IsEnabled && x.TriggerEvents.Contains(ReviewEventType.ReviewCompleted)).ToListAsync(CancellationToken.None);
+        return Ok(ApiResponse<object>.Ok(new
+        {
+            checks = dims.SelectMany(x => x.Items ?? new()).Select(x => new { x.Id, x.Category, x.Text, x.Note }),
+            notifies = hooks.Select(x => new { name = string.IsNullOrWhiteSpace(x.Name) ? "未命名的群" : x.Name, x.Channel, x.MentionAll }),
+        }));
     }
 
     /// <summary>
@@ -1127,12 +1209,18 @@ public class ReviewAgentController : ControllerBase
         var taskIdentity = await HttpContext.RequestServices.GetRequiredService<TaskAdmissionService>()
             .AdmitAuthenticatedPaidBranchAsync(HttpContext, CancellationToken.None);
         using var task = TaskExecutionContext.Enter(taskIdentity with { RunId = id });
-        await _db.ReviewSubmissions.UpdateOneAsync(
-            x => x.Id == id,
+        // 两个页面同时打开，只有一个真的开始评：评两遍会花两次钱，也会往群里发两次
+        var begun = await _db.ReviewSubmissions.UpdateOneAsync(
+            x => x.Id == id && x.Status == ReviewStatuses.Queued,
             Builders<ReviewSubmission>.Update
                 .Set(x => x.Status, ReviewStatuses.Running)
                 .Set(x => x.StartedAt, DateTime.UtcNow),
             cancellationToken: CancellationToken.None);
+        if (begun.ModifiedCount == 0)
+        {
+            await WriteSseEventAsync("error", new { message = "该方案正在评审中，请勿重复连接" });
+            return;
+        }
 
         try
         {
@@ -2302,7 +2390,7 @@ public class ReviewAgentController : ControllerBase
 // 请求模型
 // ──────────────────────────────────────────────
 
-public record CreateReviewSubmissionRequest(string Title, string AttachmentId);
+public record CreateReviewSubmissionRequest(string? Title, string? AttachmentId, string? EmergenceWorkId = null, Dictionary<string, string>? Checks = null, ReviewPlanHead? Head = null);
 
 public class CreateReviewWebhookRequest
 {

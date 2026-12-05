@@ -170,6 +170,55 @@ describe('V20 验收手段开关', () => {
   });
 });
 
+describe('设计历史冷读', () => {
+  const revision = (number: number): DesignWorkspaceCommit => ({
+    projectId: project, revision: number,
+    request: { key: `cold-${number}`, fingerprint: `cold-${number}`, result: { type: 'fixture' } },
+    design: { id: designId, version: published(number) },
+  });
+
+  it('同项目只做一次全量读取，等待者仍能看见新增修订，其他项目可独立加载', async () => {
+    let complete!: (rows: DesignWorkspaceCommit[]) => void;
+    const cold = new Promise<DesignWorkspaceCommit[]>(resolve => { complete = resolve; });
+    const read = vi.fn<ProjectRevisionStore<DesignWorkspaceCommit>['read']>((id, after) => {
+      if (id !== project) return Promise.resolve([]);
+      return after === 0 ? cold : Promise.resolve(after === 1 ? [revision(2)] : []);
+    });
+    const service = new DesignWorkspaceService({ read, append: async () => true });
+
+    const first = service.planningLinks(project);
+    const second = service.planningLinks(project);
+    const third = service.planningLinks(project);
+    expect(await service.planningLinks('other-project')).toEqual([]);
+    expect(read.mock.calls).toEqual([[project, 0], ['other-project', 0]]);
+
+    complete([revision(1)]);
+    const [initial, ...subsequent] = await Promise.all([first, second, third]);
+    expect(initial).toMatchObject([{ id: designId, version: 1 }]);
+    expect(subsequent).toEqual([
+      [expect.objectContaining({ id: designId, version: 2 })],
+      [expect.objectContaining({ id: designId, version: 2 })],
+    ]);
+    expect(read.mock.calls.filter(([id, after]) => id === project && after === 0)).toHaveLength(1);
+  });
+
+  it('首次加载失败后释放等待中的请求，后续可以重新冷读', async () => {
+    let abort!: (error: Error) => void;
+    const failedLoad = new Promise<DesignWorkspaceCommit[]>((_resolve, reject) => { abort = reject; });
+    const read = vi.fn<ProjectRevisionStore<DesignWorkspaceCommit>['read']>()
+      .mockReturnValueOnce(failedLoad)
+      .mockResolvedValue([revision(1)]);
+    const service = new DesignWorkspaceService({ read, append: async () => true });
+    const result = Promise.allSettled([service.planningLinks(project), service.planningLinks(project)]);
+    expect(read).toHaveBeenCalledTimes(1);
+    const error = new Error('cold read failed');
+    abort(error);
+    expect(await result).toEqual([{ status: 'rejected', reason: error }, { status: 'rejected', reason: error }]);
+    expect(await service.planningLinks(project)).toMatchObject([{ id: designId, version: 1 }]);
+    expect(read.mock.calls).toEqual([[project, 0], [project, 0]]);
+  });
+});
+
 describe('V20 设计工作区投影', () => {
   it('列表只返回各稿件最新摘要，详情只载入被打开和对照的版本', async () => {
     const { service } = fixture();
