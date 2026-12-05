@@ -8,8 +8,9 @@ const load = vi.hoisted(() => ({ value: 0 }));
 vi.mock('node:os', async importOriginal => ({ ...await importOriginal<typeof import('node:os')>(), loadavg: () => [load.value, 0, 0], availableParallelism: () => 4 }));
 
 let browser: Browser;
-beforeAll(async () => { browser = await chromium.launch({ executablePath: designBrowserPath(process.env.CDS_CHROMIUM_PATH) ?? chromium.executablePath() }); });
-afterAll(() => browser.close());
+beforeAll(async () => { browser = await chromium.launch({ executablePath: designBrowserPath(process.env.CDS_CHROMIUM_PATH) ?? chromium.executablePath() }); },
+  120_000); // The first Chrome start on a fresh runner can take far longer than the default hook limit.
+afterAll(() => browser?.close());
 
 const screen = { id: 'main', name: '入口', route: '#/main', viewport: 'desktop' as const, themes: ['light' as const], entryReadySelector: 'main' };
 const prototype = Buffer.from('<!doctype html><main><button id="open" onclick="result.textContent=\'仍待核对\'">核对</button><p id="result"></p></main>');
