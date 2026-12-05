@@ -29,14 +29,18 @@ describe('从真实清单里提取声明的索引（不碰真实库）', () => {
     expect(out.indexes.length).toBeGreaterThan(literal * 0.8);
   });
 
-  it('涌现工作台新增的 15 条索引全部被提取到', () => {
+  it('涌现工作台那一段声明的索引全部被提取到', () => {
     const names = new Set(out.indexes.map((i) => `${i.collection}.${i.options.name}`));
     for (const n of [
       'emergence_trees.idx_emergence_trees_owner_updated', 'emergence_runs.idx_emergence_runs_queue',
       'emergence_runs.idx_emergence_runs_timing', 'design_artifact_runs_v2.idx_design_run_v2_emergence_work',
       'image_gen_runs.idx_image_gen_runs_owner_workspace',
     ]) expect(names.has(n), n).toBe(true);
-    expect(out.indexes.filter((i) => String(i.options.name).includes('emergence')).length).toBeGreaterThanOrEqual(14);
+    // 以清单里涌现那一段的真实声明为准逐条核对，不写死条数（清单会随主干增减）
+    const block = catalog.slice(catalog.indexOf('// collection: emergence_*'), catalog.indexOf('// end collection: emergence_*'));
+    const declared = [...block.matchAll(/db\.(\w+)\.createIndex\(.*?name: "([^"]+)"/g)].map((m) => `${m[1]}.${m[2]}`);
+    expect(declared.length).toBeGreaterThanOrEqual(10);
+    for (const n of declared) expect(names.has(n), n).toBe(true);
   });
 
   it('数据修补与旧索引清理被记为「其他维护步骤」而不是索引', () => {
