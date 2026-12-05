@@ -50,7 +50,7 @@
     "cds/scripts/design/release.mjs": "caebde5bced3ed80357e88386174e699929fd8a1e844ce19612c5643f993cdb2",
     "cds/scripts/design/states-core.mjs": "4f3016f2499cd6b4ccb50c17e00cbb582726f64c5262d84d6b46b183330f66c0",
     "cds/scripts/design/states.mjs": "0e09d788de9b7f1d8d921ae5d3cb46ccc9ee045fc2d68c147acf5fa2a1870d05",
-    "cds/scripts/design/states.test.mjs": "22e4318832cd4438183d962bb49896ff09f2e67f52d1039a74fac325a7bdc4d6",
+    "cds/scripts/design/states.test.mjs": "1c90d6ee8474501b554b40157e82e3d931f8b451a83a42134f223b067d5b0f67",
     "cds/scripts/design/sync.mjs": "126da6171ad7d930859f8f9b4b1b52c3a1ced1a853642a3c18642cffebb6a6d0",
     "cds/scripts/design/sync.test.mjs": "69509501383278c46e79c3090fa968856a56ff7135835d9b8d21b16cbd3a73ac",
     "cds/scripts/design/version-diff.mjs": "b2a0fcd641154e0629e3e757d50a7c0a449be78b2296be55be98a074b0d4ffef",
@@ -108,5 +108,5 @@
     "cds-release/SKILL.md": "7a80c34792d75c327d360f5c84963de33b78e43b818465cfbe6213db6b70ee90",
     "preview-url/SKILL.md": "cba546b198bc1e0bad384d447078663d0e6906f1d080722dd29db7b14a33f65b"
   },
-  "generatedAt": "2026-12-05T21:58:09.669224+00:00"
+  "generatedAt": "2026-12-05T22:11:04.864820+00:00"
 }
