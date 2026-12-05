@@ -1039,6 +1039,29 @@ describe('MongoSplitStateBackingStore', () => {
       '低频活任务的历史在落库时被全局排序抹掉了').toBe(3);
   });
 
+  // 2026-12-05 正式环境：文档里别的内容本来就超限，运行史被一路收到 0 条，
+  // 每次重启后任务页只剩重启之后的那一两条。
+  it('别的内容已经超限时，现存任务仍留下最近 20 次的结果', async () => {
+    const handle = new FakeSplitHandle();
+    const store = new MongoSplitStateBackingStore(handle);
+    await store.init();
+    const state = emptyState();
+    state.customEnv = { _global: { BIG: 'x'.repeat(13 * 1024 * 1024) } } as any;
+    state.scheduledJobs = [{ id: 'live', projectId: 'demo', name: 'live', enabled: true, schedule: { type: 'daily', timeOfDay: '02:00' }, actions: [], createdAt: 't', updatedAt: 't' }] as any;
+    state.scheduledJobRuns = ['live', 'deleted'].flatMap((jobId) => Array.from({ length: 40 }, (_, i) => ({
+      id: `${jobId}-${i}`, jobId, projectId: 'demo', trigger: 'schedule' as const, status: 'failed' as const,
+      queuedAt: new Date(Date.UTC(2026, 0, 1, i)).toISOString(), log: 'L'.repeat(4096), error: 'E'.repeat(2000),
+      steps: [{ index: 1, name: '拉取', type: 'http' as const, status: 'failed' as const, error: 'E'.repeat(2000) }],
+    })));
+    store.save(state);
+    await store.flush();
+    const kept = handle.global.docs.get('global')!.state.scheduledJobRuns || [];
+    expect(kept.map((run: { id: string }) => run.id)).toEqual(Array.from({ length: 20 }, (_, i) => `live-${39 - i}`));
+    expect(kept[0]).toMatchObject({ status: 'failed', steps: [{ name: '拉取', status: 'failed' }] });
+    expect(kept[0].log).toBeUndefined();
+    expect(Buffer.byteLength(JSON.stringify(kept))).toBeLessThan(20 * 1024);
+  });
+
   it('compacts aggregate diagnostic state below the mongo single-document limit', async () => {
     const handle = new FakeSplitHandle();
     const store = new MongoSplitStateBackingStore(handle);

@@ -282,6 +282,7 @@ const EXACT = {
 const DYNAMIC = {
   '/api/scheduled-jobs': () => ({ jobs: scheduledJobs() }),
   '/api/scheduled-jobs/runs': () => ({ runs: scheduledRuns() }),
+  '/api/cds-system/platform-tasks': () => ({ tasks: [{ id: 'infra-backup', name: '基础设施备份', group: '备份', intervalMs: 21_600_000, status: 'success', message: '成功 3 个', nextRunAt: new Date(Date.now() + 3_600_000).toISOString(), runs: 1, failures: 0 }] }),
 };
 
 /*

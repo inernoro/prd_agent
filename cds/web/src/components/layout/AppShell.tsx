@@ -296,7 +296,7 @@ function OwnerPageLoadingTopBar({ route, search, canManageSettings }: { route: s
   const release = route === '/release-center';
   const reports = route === '/reports';
   const reportActions = reports && (params.has('report') || !['templates', 'tasks', 'matrix'].includes(params.get('view') || ''));
-  const label = monitor ? '监控中心' : reports ? '验收中心' : '任务调度';
+  const label = monitor ? '监控中心' : reports ? '验收中心' : '任务中心';
   const refresh = <Button disabled variant="outline" size="sm"><RefreshCw />刷新</Button>;
   return <TopBar
     left={release ? <span className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1">
@@ -313,6 +313,7 @@ function OwnerPageLoadingTopBar({ route, search, canManageSettings }: { route: s
       {monitorHome && canManageSettings ? <Button disabled variant="outline" size="sm">通知设置</Button> : null}
       {monitor ? <Button disabled size="sm"><Plus />{monitorHome ? '接入我的服务' : '添加监控'}</Button> : null}
       {reportActions ? <Button disabled size="sm"><Plus />新建报告</Button> : null}
+      {!monitor && !reports && !release ? <Button disabled size="sm"><Plus />新建任务</Button> : null}
       {release ? <><Button disabled variant="outline" size="sm"><Plus />新建环境</Button><Button disabled variant="outline" size="sm"><Rocket />发布工作台</Button></> : null}
     </>}
   />;
@@ -670,14 +671,14 @@ function RailNav({
           to="/task-schedule"
           className="cds-rail-item"
           data-active={active === 'task-schedule' ? 'true' : 'false'}
-          aria-label="任务调度"
-          title="任务调度（定时任务 / 手动执行 / 运行记录）"
+          aria-label="任务中心"
+          title="任务中心（任务 / 运行记录 / 日程 / 平台任务）"
           onClick={onNavigate}
           onMouseEnter={preloadTaskSchedulePage}
           onFocus={preloadTaskSchedulePage}
         >
           <Clock />
-          <span className="cds-rail-full">任务调度</span>
+          <span className="cds-rail-full">任务中心</span>
           <span className="cds-rail-short">任务</span>
         </Link>
         <Link
