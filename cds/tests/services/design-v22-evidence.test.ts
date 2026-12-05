@@ -1142,7 +1142,7 @@ describe('V37 锁题后的程序取证', () => {
       .rejects.toMatchObject({ status: 409, message: expect.stringContaining('独立复验出现差异') });
   });
 
-  it('原型试答验证真实步骤，锁题后按每次部署的实际结果重放判分', async () => {
+  it.each(['smoke', 'flow'])('原型试答验证真实步骤，锁题后按每次部署的实际结果重放判分（%s）', async method => {
     const repairedCommit = 'e'.repeat(40);
     const scene = `<main data-ready="scene"><button id="check" type="button">核对</button><p id="result">待核对</p></main>
       <script>document.querySelector('#check').onclick = () => { document.querySelector('#result').textContent = '已核对'; };</script>`;
@@ -1161,17 +1161,23 @@ describe('V37 锁题后的程序取证', () => {
     ];
     const addQuestion = (expectedText: string, observed = expectedText) => fixture.service.command(projectId, implementer, {
       type: 'acceptance.question', requestId: 'v37-prototype-trial', designId, version: 37,
-      method: 'smoke', title: '核对后显示结果', action: '打开画面并点击核对', expected: expectedText,
+      method, title: '核对后显示结果', action: '打开画面并点击核对', expected: expectedText,
       path: '/design?project=' + projectId, screenId: 'main', ruleId: 'A-1',
       steps: [steps[0], { ...steps[1], equals: observed }],
     });
 
+    const existing = method === 'flow' ? await startRound(fixture, 'all', 'v41-before-enabling-flow') : undefined;
+    expect(existing?.read().ways?.some(way => way.id === 'flow')).not.toBe(true);
     await expect(addQuestion('页面从未显示这句话', '已核对')).rejects.toMatchObject({ status: 409, message: expect.stringContaining('第 2 步') });
     expect((await fixture.entry()).versionQuestions?.[37] ?? []).toEqual([]);
+    expect((await fixture.entry()).methodSettings?.[37]?.[method]).toBeUndefined();
     const created = await addQuestion('已核对');
     expect(trial).toHaveBeenCalledTimes(2);
     const caseId = created.result.id!;
-    const locked = (await fixture.entry()).versionQuestions?.[37]?.find(question => question.id === caseId);
+    const current = await fixture.entry();
+    const locked = current.versionQuestions?.[37]?.find(question => question.id === caseId);
+    if (method === 'flow') expect(current.methodSettings?.[37]?.flow).toMatchObject({ enabled: true, by: { id: implementer.id } });
+    expect(existing?.read().cases.some(item => item.caseId === caseId)).not.toBe(true);
     expect(locked).toMatchObject({ state: 'idle', programCase: { screenId: 'main', ruleIds: ['A-1'], steps } });
 
     const first = await startRound(fixture);
