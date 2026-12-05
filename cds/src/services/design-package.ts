@@ -9,6 +9,7 @@ import { designSlots, designViewports, type DesignDeliveryFile, type DesignDemoD
 import { designHandoffCaseLimit, designHandoffChecks, type DesignHandoffPlan, type DesignHandoffStep } from '../shared/design-handoff.js';
 import { designDimensions, designObjectiveMethods, type DesignAcceptancePlan, type DesignCoverageRecord, type DesignDimension } from '../shared/design-methods.js';
 import { inspectDesignAcceptance, type DesignAcceptanceIssue } from '../shared/design-acceptance-standard.mjs';
+import { inspectDesignModel } from '../shared/design-publication-rules.mjs';
 import { DesignAcceptanceGateError, rejectDesignGate, validateDesignPublicationGate, type DesignPublicationGateContext } from './design-publication-gate.js';
 import { PlanningError, planningText, rejectPlanning } from './engineering-planning-input.js';
 
@@ -665,6 +666,7 @@ export async function readDesignPackage(bytes: Buffer, options?: { publication?:
       () => parseCoverage(input.risks, acceptance), issue => issue.field.startsWith('risks')),
     frameworkCharter: charter && parseFrameworkCharter(charter),
     checks,
+    modelGaps: inspectDesignModel(input, new Map([...entries].map(([name, content]) => [name.slice(root.length), content]))).gaps,
     validatePublicationGate(context: DesignPublicationGateContext) {
       validateDesignPublicationGate({ manifest: input, archiveBytes: bytes.length,
         files: new Map([...entries].map(([name, content]) => [name.slice(root.length), content])),

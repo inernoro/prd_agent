@@ -33,7 +33,7 @@ node .claude/skills/map-design/scripts/measure.mjs --page <网址或 dist/index.
 
 它在真实浏览器里量电脑和手机、浅色和深色，共四种情况，按规则编号报没过的项：边框嵌套、主按钮个数、对比度、横向溢出、控件等高、闲置重绘、写死的颜色。需要登录的线上页面它打不开，用原型或本地服务量。
 
-选中、聚焦、悬停、按下的外圈有没有被切掉，另用边缘检查：
+选中、聚焦、拖动时有没有被切掉一圈，窄窗口和没有显卡的机器行不行，用 `node .claude/skills/cds/scripts/design/states.mjs --page <网址>` 查；给稿件出稿时 `release.mjs check` 会自动查。改正式页面时，选中、聚焦、悬停、按下的外圈另用边缘检查：
 
 ```bash
 node e2e/edge-audit.mjs --page <网址> --scope "main, [role=dialog]" --out <截图目录>

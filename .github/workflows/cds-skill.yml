@@ -12,6 +12,8 @@ on:
       - ".claude/skills/cds-project-scan/**"
       - ".claude/skills/cds-release/**"
       - ".claude/skills/preview-url/**"
+      - "cds/src/shared/design-*"
+      - "cds/src/services/design-handoff-browser.ts"
       - "cds-instances.json"
       - ".github/workflows/cds-skill.yml"
   pull_request:
@@ -23,6 +25,8 @@ on:
       - ".claude/skills/cds-project-scan/**"
       - ".claude/skills/cds-release/**"
       - ".claude/skills/preview-url/**"
+      - "cds/src/shared/design-*"
+      - "cds/src/services/design-handoff-browser.ts"
       - "cds-instances.json"
       - ".github/workflows/cds-skill.yml"
   workflow_dispatch:
@@ -79,6 +83,26 @@ jobs:
                   if file.is_file():
                       actual[file.relative_to(root).as_posix()] = hashlib.sha256(file.read_bytes()).hexdigest()
           assert manifest['files'] == actual, 'Run the skill receipt refresh script'
-          design_tools = ['release', 'gate', 'changes-index', 'version-diff', 'handoff', 'prototype-build']
+          design_tools = ['release', 'gate', 'changes-index', 'version-diff', 'handoff', 'prototype-build', 'states', 'states-core', 'browser', 'model-run']
           assert all(f'cds/scripts/design/{name}.mjs' in actual for name in design_tools), 'Design publication workflow is incomplete'
           PYCODE
+
+  design-tools:
+    name: Design gate tools in a real browser
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      # The tools run from the repository checkout and use the browser that CDS itself tests with.
+      - name: Install CDS dependencies and Chromium
+        run: |
+          pnpm -C cds install --frozen-lockfile
+          pnpm -C cds exec playwright install --with-deps chromium
+      - name: Good and bad examples, version sync, unattended handover
+        run: node --test .claude/skills/cds/scripts/design/*.test.mjs

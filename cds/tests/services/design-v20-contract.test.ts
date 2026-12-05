@@ -13,7 +13,7 @@ import type { ProjectRevisionStore } from '../../src/services/project-revision-s
 import { designMethodsState } from '../../src/shared/design-methods.js';
 import type { DesignEntry, DesignRun, DesignVersion, DesignWorkspace } from '../../src/shared/design-workspace.js';
 import { buildZip, crc32 } from '../../src/utils/zip.js';
-import { withAcceptanceStandard } from '../helpers/versioned-design-fixture.js';
+import { passedStates, withAcceptanceStandard } from '../helpers/versioned-design-fixture.js';
 
 const project = 'design-v20-fixture';
 const designId = 'DSN-v20';
@@ -321,6 +321,7 @@ function demoBundle(overrides: Record<string, unknown> = {}, media: Buffer | nul
     { name: '思路.md', data: '# 思路（V1）\n按照合成画面核对。' },
     { name: '交付说明.md', data: '# 交付（V1）\n在验收页打开受保护视频。' },
     { name: 'dist/index.html', data: '<!doctype html><html><body><main>合成画面</main></body></html>' },
+    { name: 'checks/states.json', data: JSON.stringify(passedStates(manifest, '<!doctype html><html><body><main>合成画面</main></body></html>')) },
     { name: 'checks/result.json', data: JSON.stringify({ passed: 1, total: 1, items: [{ name: '打开画面', pass: true }] }) },
     { name: 'versions.json', data: JSON.stringify({ versions: [] }) },
     { name: 'changes/index.json', data: JSON.stringify({ to: 1, from: [] }) },

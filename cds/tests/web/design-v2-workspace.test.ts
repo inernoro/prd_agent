@@ -7,6 +7,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { chromium, type Browser, type BrowserContextOptions, type Locator, type Page } from 'playwright';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { DesignComment, DesignEntry, DesignFeedback, DesignRequirement, DesignRun, DesignScreen, DesignThumbnailStatus, DesignVersion, DesignViewerState, DesignWorkspace } from '../../src/shared/design-workspace';
+import { designHandoffFailureMessages } from '../../src/shared/design-handoff';
 import type { PlanningBoard } from '../../src/shared/engineering-planning';
 import { compareDesignObservations, designLayoutIssues, measureDesignPage } from '../../src/services/design-acceptance-observations';
 import { measureDesignTextContrast } from '../../src/services/design-text-contrast';
@@ -767,6 +768,27 @@ describe('V17 交付工作区', () => {
         await page.getByRole('button', { name: '回到画面', exact: true }).click();
         await expect.poll(() => more.evaluate(node => document.activeElement === node)).toBe(true);
       }
+    });
+  }, 30_000);
+
+  it('机器忙的交接检查写明自动再试的时间，不让人点；缺真实模型时写出缺哪几处', async () => {
+    const receipt = { id: 'check', policy: 'prototype-v1' as const, binding: 'f'.repeat(64), checkedAt: '2026-12-05T01:00:00Z' };
+    const row = { caseId: 'open', title: '打开方向', screenId: currentScreen.id, ruleIds: ['A-01'], theme: 'light' as const };
+    const steps = [{ action: 'click' as const, selector: '#open' }];
+    let handoff: NonNullable<DesignVersion['handoff']> = { ...receipt, status: 'unavailable', retryAt: '2026-12-05T01:02:00Z',
+      cases: [{ ...row, status: 'unavailable', code: 'runtime', owner: 'cds', message: designHandoffFailureMessages.runtime }] };
+    const input = () => ({ ...workspace, designs: [{ ...unbound, versions: [{ ...unbound.versions[0], screens: [currentScreen], handoff,
+      handoffPlan: { cases: [{ id: 'open', title: '打开方向', screenId: currentScreen.id, ruleIds: ['A-01'], theme: 'light' as const, steps }] } }] }] });
+    await withDesignBrowser(input, async page => {
+      await page.goto(browserDesignUrl({ design: unbound.id, version: '1', tab: 'delivery', part: 'handoff' }));
+      const panel = page.getByRole('region', { name: '交接检查', exact: true });
+      await panel.getByText('自动再试').waitFor();
+      expect(await panel.innerText()).toMatch(/机器忙，还没查完[\s\S]*\d{2}:\d{2} 自动再试[\s\S]*不算稿件的问题/);
+      expect(await panel.getByRole('button', { name: '重新检查' }).count()).toBe(0);
+      handoff = { ...receipt, status: 'missing-model', gaps: ['三个方向', '放开了想'], cases: [{ ...row, status: 'passed' }] };
+      await page.reload();
+      await panel.getByText('三个方向、放开了想').waitFor();
+      expect(await panel.getByRole('status').innerText()).toBe('还没用真实模型跑过');
     });
   }, 30_000);
 
