@@ -44,6 +44,7 @@
  * 的 fallback 逻辑（见 index.ts）。
  */
 
+import type { StoredAcceptanceTask } from '../../acceptance-types.js';
 import type {
   CdsState,
   BranchEntry,
@@ -99,6 +100,8 @@ export interface ISplitMongoHandle {
   // 单文档拆独立 collection——消灭「每追加一条日志就重写整个 global doc」的写放大。
   webhookDeliveriesCollection(): ISplitMongoCollection<{ _id: string; receivedAt: string; doc: GithubWebhookDelivery; updatedAt: string }>;
   activityLogsCollection(): ISplitMongoCollection<{ _id: string; projectId: string; at: string; doc: ProjectActivityLog; updatedAt: string }>;
+  // 每轮设计验收几百 KB，答一题改一条。放在 global 单文档里，几轮就顶满容量，且每答一题重写全部历史。
+  acceptanceTasksCollection(): ISplitMongoCollection<{ _id: string; projectId: string; doc: StoredAcceptanceTask; updatedAt: string }>;
   close(): Promise<void>;
   ping(): Promise<boolean>;
 }
@@ -368,6 +371,7 @@ function globalRestOf(state: CdsState): GlobalRest {
   delete (restOfState as Partial<CdsState>).activityLogs;
   delete (restOfState as Partial<CdsState>).githubWebhookDeliveries;
   delete (restOfState as Partial<CdsState>).selfUpdateHistory;
+  delete (restOfState as Partial<CdsState>).acceptanceTasks;
   restOfState.serviceDeployments = Object.fromEntries(
     Object.entries(state.serviceDeployments || {}).map(([deploymentId, deployment]) => [
       deploymentId,
@@ -435,6 +439,7 @@ const ENTITY_SCOPED_KINDS: ReadonlySet<StateDirtyKind> = new Set([
   'branches',
   'deploymentRuns',
   'deploymentVersions',
+  'acceptanceTasks',
 ]);
 
 /**
@@ -464,6 +469,7 @@ interface PendingWrite {
   selfUpdateHistory?: SelfUpdateRecord[];
   webhookDeliveries?: GithubWebhookDelivery[];
   activityLogs?: Record<string, ProjectActivityLog[]>;
+  acceptanceTasks?: EntitySlice<StoredAcceptanceTask>;
   globalRest?: GlobalRest;
 }
 
@@ -504,9 +510,13 @@ function mergePendingPartials(target: PendingWrite, next: PendingWrite): Pending
     selfUpdateHistory: next.selfUpdateHistory ?? target.selfUpdateHistory,
     webhookDeliveries: next.webhookDeliveries ?? target.webhookDeliveries,
     activityLogs: next.activityLogs ?? target.activityLogs,
+    acceptanceTasks: mergeSlice(target.acceptanceTasks, next.acceptanceTasks),
     globalRest: next.globalRest ?? target.globalRest,
   };
 }
+
+const acceptanceTaskEntries = (tasks: StoredAcceptanceTask[] | undefined) =>
+  (tasks || []).map((task): [string, StoredAcceptanceTask] => [task.id, task]);
 
 /** self-update 历史 → (docId, 已裁剪/清洗记录) 候选对，与落库口径一致。 */
 function selfUpdateCandidates(list: SelfUpdateRecord[] | undefined): Array<[string, SelfUpdateRecord]> {
@@ -600,6 +610,7 @@ export class MongoSplitStateBackingStore implements StateBackingStore {
     selfUpdateHistory: new Map<string, string>(),
     webhookDeliveries: new Map<string, string>(),
     activityLogs: new Map<string, string>(),
+    acceptanceTasks: new Map<string, string>(),
   };
   private persistedGlobalJson: string | null = null;
   // init() 从 global doc 的 legacy 内嵌字段（selfUpdateHistory / 两类日志）回退读过
@@ -607,6 +618,8 @@ export class MongoSplitStateBackingStore implements StateBackingStore {
   // 字段从 DB 里剥掉——否则 diff 看不到差异（两侧投影都已 delete 这些字段），
   // 陈旧的大日志会永远赖在 global 单文档里。
   private forceGlobalRewrite = false;
+  // init() 从 global doc 读到还没搬家的验收记录：重写 global 之前必须先把它们写进独立 collection。
+  private unsavedAcceptanceTasks = false;
 
   constructor(private readonly handle: ISplitMongoHandle) {}
 
@@ -626,6 +639,7 @@ export class MongoSplitStateBackingStore implements StateBackingStore {
       // 不依赖 DBA 手动执行；guide.platform.mongodb-indexes.md CDS 段仅作记录备查。
       await this.handle.activityLogsCollection().createIndex?.({ projectId: 1, at: -1 }, { name: 'projectId_1_at_-1' });
       await this.handle.webhookDeliveriesCollection().createIndex?.({ receivedAt: -1 }, { name: 'receivedAt_-1' });
+      await this.handle.acceptanceTasksCollection().createIndex?.({ projectId: 1 }, { name: 'projectId_1' });
     } catch {
       // 如果 driver 不支持 createIndex 或权限不足，跳过 — 索引非功能必需。
     }
@@ -639,6 +653,7 @@ export class MongoSplitStateBackingStore implements StateBackingStore {
       selfUpdateDocs,
       deliveryDocs,
       activityDocs,
+      acceptanceTaskDocs,
     ] = await Promise.all([
       this.handle.globalCollection().findOne({ _id: GLOBAL_DOC_ID }),
       this.handle.projectsCollection().find().toArray(),
@@ -648,6 +663,7 @@ export class MongoSplitStateBackingStore implements StateBackingStore {
       this.handle.selfUpdateHistoryCollection().find().toArray(),
       this.handle.webhookDeliveriesCollection().find().toArray(),
       this.handle.activityLogsCollection().find().toArray(),
+      this.handle.acceptanceTasksCollection().find().toArray(),
     ]);
 
     if (
@@ -658,7 +674,8 @@ export class MongoSplitStateBackingStore implements StateBackingStore {
       deploymentVersionDocs.length === 0 &&
       selfUpdateDocs.length === 0 &&
       deliveryDocs.length === 0 &&
-      activityDocs.length === 0
+      activityDocs.length === 0 &&
+      acceptanceTaskDocs.length === 0
     ) {
       // 全空 — fresh mongo, 让 StateService 走 emptyState + 跑 migration。
       this.cache = null;
@@ -704,10 +721,19 @@ export class MongoSplitStateBackingStore implements StateBackingStore {
       if (
         restOfState.selfUpdateHistory !== undefined ||
         restOfState.githubWebhookDeliveries !== undefined ||
-        restOfState.activityLogs !== undefined
+        restOfState.activityLogs !== undefined ||
+        restOfState.acceptanceTasks !== undefined
       ) {
         this.forceGlobalRewrite = true;
       }
+
+      // 独立 collection 里有的以它为准；global 里剩下的是升级前的记录，或回退到旧版本期间新建的，
+      // 按编号并进来，首次落盘时搬家。
+      const splitTasks = new Map(acceptanceTaskDocs.filter((record) => record.doc).map((record) => [record.doc.id, record.doc]));
+      const legacyTasks = (restOfState.acceptanceTasks || []).filter((task) => !splitTasks.has(task.id));
+      const acceptanceTasks = [...splitTasks.values(), ...legacyTasks]
+        .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
+      this.unsavedAcceptanceTasks = legacyTasks.length > 0;
 
       const rebuilt = {
         ...restOfState,
@@ -727,6 +753,7 @@ export class MongoSplitStateBackingStore implements StateBackingStore {
         deploymentRuns: Object.fromEntries(deploymentRunDocs.map((record) => [record.doc.id, sanitizeDeploymentRun(record.doc)])),
         deploymentIntents: Object.fromEntries(deploymentRunDocs.filter((record) => record.executionIntent).map((record) => [record.doc.id, record.executionIntent!])),
         deploymentVersions: Object.fromEntries(deploymentVersionDocs.map((record) => [record.doc.id, record.doc])),
+        ...(acceptanceTasks.length > 0 || restOfState.acceptanceTasks ? { acceptanceTasks } : {}),
       } as CdsState;
       this.cache = rebuilt;
 
@@ -738,6 +765,7 @@ export class MongoSplitStateBackingStore implements StateBackingStore {
         includeSelfUpdate: splitSelfUpdateHistory.length > 0,
         includeDeliveries: splitDeliveries.length > 0,
         includeActivity: activityDocs.length > 0,
+        savedAcceptanceTasks: splitTasks,
       });
       this.initialized = true;
       return;
@@ -753,7 +781,7 @@ export class MongoSplitStateBackingStore implements StateBackingStore {
    */
   private rebuildSerializedCaches(
     state: CdsState,
-    opts: { includeSelfUpdate: boolean; includeDeliveries: boolean; includeActivity: boolean },
+    opts: { includeSelfUpdate: boolean; includeDeliveries: boolean; includeActivity: boolean; savedAcceptanceTasks?: ReadonlyMap<string, StoredAcceptanceTask> },
   ): void {
     this.persistedJson.projects = new Map(
       (state.projects || []).map((project): [string, string] => [project.id, stableJson(project)]),
@@ -786,6 +814,9 @@ export class MongoSplitStateBackingStore implements StateBackingStore {
           ([id, entry]): [string, string] => [id, stableJson(entry.log)],
         ))
       : new Map();
+    this.persistedJson.acceptanceTasks = new Map(
+      [...(opts.savedAcceptanceTasks ?? new Map(acceptanceTaskEntries(state.acceptanceTasks)))].map(([id, task]): [string, string] => [id, stableJson(task)]),
+    );
     this.persistedGlobalJson = stableJson(globalRestOf(state));
   }
 
@@ -910,6 +941,7 @@ export class MongoSplitStateBackingStore implements StateBackingStore {
     // init 从 legacy 内嵌字段回退读过数据时必须尽快重写 global doc 剥离 legacy
     // 字段——哪怕后续 save 全是非 global 的 hint。
     if (this.forceGlobalRewrite) kinds.add('global');
+    if (this.unsavedAcceptanceTasks && kinds.has('global')) { kinds.add('acceptanceTasks'); idMap.set('acceptanceTasks', null); }
     for (const kind of kinds) {
       const dirtyIds = idMap.get(kind) ?? null;
       switch (kind) {
@@ -946,6 +978,9 @@ export class MongoSplitStateBackingStore implements StateBackingStore {
           break;
         case 'activityLogs':
           pending.activityLogs = structuredClone(live.activityLogs || {});
+          break;
+        case 'acceptanceTasks':
+          pending.acceptanceTasks = sliceEntities(Object.fromEntries(acceptanceTaskEntries(live.acceptanceTasks)), dirtyIds);
           break;
         case 'global':
           // globalRestOf 的投影是浅拷贝（与 live 共享深层对象），克隆后才能安全
@@ -1151,6 +1186,20 @@ export class MongoSplitStateBackingStore implements StateBackingStore {
     });
   }
 
+  private async persistAcceptanceTasks(currentIds: ReadonlySet<string>, candidates: Iterable<[string, StoredAcceptanceTask]>, now: string): Promise<void> {
+    await this.syncCollection({
+      label: 'acceptanceTasks',
+      collection: this.handle.acceptanceTasksCollection(),
+      cache: this.persistedJson.acceptanceTasks,
+      currentIds,
+      candidates,
+      serialize: (id, task) => ({
+        json: stableJson(task),
+        replacement: { _id: id, projectId: task.projectId, doc: task, updatedAt: now },
+      }),
+    });
+  }
+
   /** global rest 单文档：字符串级 diff（缓存上次落库的 stableJson），命中即零写。 */
   private async persistGlobalRest(restOfState: GlobalRest, now: string): Promise<void> {
     const json = timeMainThreadSection('state.persist.serialize.global', () => stableJson(restOfState), (out) => out.length);
@@ -1162,6 +1211,7 @@ export class MongoSplitStateBackingStore implements StateBackingStore {
     );
     this.persistedGlobalJson = json;
     this.forceGlobalRewrite = false;
+    this.unsavedAcceptanceTasks = false;
   }
 
   /** 全量快照落库：所有 kind 走同一套「当前侧 stringify vs 序列化缓存」diff。 */
@@ -1192,6 +1242,8 @@ export class MongoSplitStateBackingStore implements StateBackingStore {
     await this.persistSelfUpdateHistory(snapshot.selfUpdateHistory, now);
     await this.persistWebhookDeliveries(snapshot.githubWebhookDeliveries, now);
     await this.persistActivityLogs(snapshot.activityLogs, now);
+    const tasks = acceptanceTaskEntries(snapshot.acceptanceTasks);
+    await this.persistAcceptanceTasks(new Set(tasks.map(([id]) => id)), tasks, now);
     // global 刻意放最后：legacy 迁移首启时先把日志类数据 upsert 进 split
     // collection，再从 global doc 剥离，中途崩溃也不丢。
     await this.persistGlobalRest(globalRestOf(snapshot), now);
@@ -1207,6 +1259,7 @@ export class MongoSplitStateBackingStore implements StateBackingStore {
     if (pending.selfUpdateHistory) await this.persistSelfUpdateHistory(pending.selfUpdateHistory, now);
     if (pending.webhookDeliveries) await this.persistWebhookDeliveries(pending.webhookDeliveries, now);
     if (pending.activityLogs) await this.persistActivityLogs(pending.activityLogs, now);
+    if (pending.acceptanceTasks) await this.persistAcceptanceTasks(pending.acceptanceTasks.ids, pending.acceptanceTasks.entities, now);
     if (pending.globalRest) await this.persistGlobalRest(pending.globalRest, now);
   }
 
@@ -1298,6 +1351,17 @@ export class MongoSplitStateBackingStore implements StateBackingStore {
 
     const snapshot = this.cache;
     const now = new Date().toISOString();
+
+    // 先写验收记录再重写 global：中途失败时，旧 global 里的记录还在。
+    const tasks = acceptanceTaskEntries(snapshot.acceptanceTasks);
+    const newTaskIds = new Set(tasks.map(([id]) => id));
+    const taskOps: unknown[] = tasks.map(([id, task]) => ({
+      replaceOne: { filter: { _id: id }, replacement: { _id: id, projectId: task.projectId, doc: task, updatedAt: now }, upsert: true },
+    }));
+    for (const { _id } of await this.handle.acceptanceTasksCollection().find().toArray()) {
+      if (!newTaskIds.has(_id)) taskOps.push({ deleteOne: { filter: { _id } } });
+    }
+    if (taskOps.length > 0) await this.handle.acceptanceTasksCollection().bulkWrite(taskOps);
 
     await this.handle.globalCollection().replaceOne(
       { _id: GLOBAL_DOC_ID },
@@ -1444,6 +1508,7 @@ export class MongoSplitStateBackingStore implements StateBackingStore {
     if (activityOps.length > 0) await this.handle.activityLogsCollection().bulkWrite(activityOps);
 
     this.forceGlobalRewrite = false; // 全量写已重写 global doc，legacy 剥离完成。
+    this.unsavedAcceptanceTasks = false;
     // 全量写之后序列化缓存与 DB 强一致，按快照重建（口径同持久化路径）。
     this.rebuildSerializedCaches(snapshot, {
       includeSelfUpdate: true,
@@ -1520,6 +1585,7 @@ export class MongoSplitStateBackingStore implements StateBackingStore {
       historyCount,
       deliveriesCount,
       activityCount,
+      acceptanceTaskCount,
     ] = await Promise.all([
       this.handle.globalCollection().countDocuments({ _id: GLOBAL_DOC_ID }),
       this.handle.projectsCollection().countDocuments(),
@@ -1529,6 +1595,7 @@ export class MongoSplitStateBackingStore implements StateBackingStore {
       this.handle.selfUpdateHistoryCollection().countDocuments(),
       this.handle.webhookDeliveriesCollection().countDocuments(),
       this.handle.activityLogsCollection().countDocuments(),
+      this.handle.acceptanceTasksCollection().countDocuments(),
     ]);
     if (
       globalCount > 0 ||
@@ -1538,7 +1605,8 @@ export class MongoSplitStateBackingStore implements StateBackingStore {
       deploymentVersionsCount > 0 ||
       historyCount > 0 ||
       deliveriesCount > 0 ||
-      activityCount > 0
+      activityCount > 0 ||
+      acceptanceTaskCount > 0
     ) return false;
 
     await this.forceFullSave(state);

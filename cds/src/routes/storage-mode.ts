@@ -172,6 +172,12 @@ export function createStorageModeRouter(deps: StorageModeRouterDeps): Router {
               documents: snapshot.selfUpdateHistory?.length || 0,
               note: '独立保存步骤与错误，避免撑大全局文档',
             },
+            {
+              name: 'cds_acceptance_tasks',
+              role: '验收记录',
+              documents: snapshot.acceptanceTasks?.length || 0,
+              note: '每轮验收独立文档，答题只写当前这一轮',
+            },
           ]
         : [];
 
