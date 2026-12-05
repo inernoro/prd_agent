@@ -1,4 +1,4 @@
-import { useId, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { UserAvatar } from '@/components/ui/UserAvatar';
 import { resolveAvatarUrl } from '@/lib/avatar';
 import type { InsightsPersonRef } from '@/services';
@@ -86,7 +86,17 @@ export function CompareArea({ current, previous, labels, unit }: { current: numb
   const tip = useHoverTip();
   const gradientId = useId();
   const [hover, setHover] = useState<number | null>(null);
-  const W = 640, H = 160, L = 28, B = 20, R = 8;
+  // 按容器实际宽度画，字号和线宽不随屏幕放大
+  const boxRef = useRef<HTMLDivElement | null>(null);
+  const [W, setW] = useState(640);
+  useEffect(() => {
+    const el = boxRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(([entry]) => setW(Math.max(280, Math.round(entry.contentRect.width))));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  const H = 180, L = 28, B = 20, R = 8;
   const max = Math.max(5, Math.ceil(Math.max(...current, ...previous, 1) / 5) * 5);
   const x = (i: number) => L + i / Math.max(1, current.length - 1) * (W - L - R);
   const y = (v: number) => 6 + (1 - v / max) * (H - B - 6);
@@ -94,8 +104,8 @@ export function CompareArea({ current, previous, labels, unit }: { current: numb
   const ticks = [0, max / 2, max];
   const step = (W - L - R) / Math.max(1, current.length - 1);
   return (
-    <div className="relative" onMouseLeave={() => { tip.hide(); setHover(null); }}>
-      <svg viewBox={`0 0 ${W} ${H}`} className="block h-auto w-full overflow-visible" role="img" aria-label={`近 ${current.length} 天每天${unit}`}>
+    <div ref={boxRef} className="relative" onMouseLeave={() => { tip.hide(); setHover(null); }}>
+      <svg viewBox={`0 0 ${W} ${H}`} width={W} height={H} className="block max-w-full overflow-visible" role="img" aria-label={`近 ${current.length} 天每天${unit}`}>
         <defs>
           <linearGradient id={gradientId} x1="0" x2="0" y1="0" y2="1">
             <stop offset="0%" stopColor="var(--accent-primary)" stopOpacity={0.18} />

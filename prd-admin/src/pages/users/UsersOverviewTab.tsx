@@ -87,7 +87,7 @@ export function UsersOverviewTab({ onOpenScope, onOpenUser, onOpenFeed }: {
   return (
     <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden pb-6" style={{ overscrollBehavior: 'contain' }}>
       {/* 关键数字：每个都能点进对应名单 */}
-      <div className="grid grid-cols-2 gap-y-3 pt-1 sm:grid-cols-3 xl:grid-cols-5">
+      <div className="grid grid-cols-2 gap-x-5 gap-y-3 pt-1 sm:grid-cols-3 lg:grid-cols-5 lg:gap-x-0">
         {kpis.map((k, i) => {
           const body = (
             <>
@@ -98,7 +98,8 @@ export function UsersOverviewTab({ onOpenScope, onOpenUser, onOpenFeed }: {
               {k.note && <span className="mt-1 block truncate text-[11px] text-token-muted" title={k.note}>{k.note}</span>}
             </>
           );
-          const cls = `min-w-0 px-4 py-1 text-left ${i === 0 ? 'pl-0' : ''} xl:border-l xl:first:border-l-0 border-token-subtle`;
+          // 窄屏两三列时左边齐平；宽屏一行五个时用细线隔开，第一个贴左
+          const cls = `min-w-0 py-1 text-left lg:px-4 lg:border-l border-token-subtle ${i === 0 ? 'lg:pl-0 lg:border-l-0' : ''}`;
           return k.scope
             ? <button key={k.label} type="button" className={`${cls} cursor-pointer rounded-lg hover-bg-soft`} onClick={() => onOpenScope(k.scope!)}>{body}</button>
             : <div key={k.label} className={cls}>{body}</div>;

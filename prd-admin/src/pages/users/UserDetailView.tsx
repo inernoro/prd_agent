@@ -87,7 +87,7 @@ export function UserDetailView({ userId, reloadKey, onBack, onAction, onOpenUser
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="pt-1">{back}</div>
-      <div className="mt-3 grid min-h-0 flex-1 auto-rows-max gap-8 overflow-y-auto lg:auto-rows-auto lg:grid-cols-[300px_minmax(0,1fr)] lg:overflow-hidden" style={{ overscrollBehavior: 'contain' }}>
+      <div className="mt-3 grid min-h-0 flex-1 auto-rows-max gap-8 overflow-y-auto lg:auto-rows-auto lg:grid-cols-[320px_minmax(0,1fr)] lg:overflow-hidden" style={{ overscrollBehavior: 'contain' }}>
         {/* 左：账号与操作 */}
         <aside className="min-w-0 lg:overflow-y-auto lg:pb-6" style={{ overscrollBehavior: 'contain' }}>
           <div className="flex items-center gap-3">
@@ -105,7 +105,7 @@ export function UserDetailView({ userId, reloadKey, onBack, onAction, onOpenUser
             {u.mustResetPassword && <Tag tone="warning">下次登录需改密码</Tag>}
           </div>
 
-          <div className="mt-4 flex flex-wrap gap-1.5">
+          <div className="mt-4 flex flex-wrap gap-1">
             {u.isLocked && <Button variant="secondary" size="xs" onClick={act('unlock')}>解除锁定</Button>}
             <Button variant="secondary" size="xs" onClick={act('role')}>改角色</Button>
             <Button variant="secondary" size="xs" onClick={act('status')}>{u.status === 'Active' ? '禁用' : '启用'}</Button>
@@ -114,12 +114,23 @@ export function UserDetailView({ userId, reloadKey, onBack, onAction, onOpenUser
             <Button variant="secondary" size="xs" onClick={act('more')} aria-label="更多操作" title="更多操作"><MoreHorizontal size={14} /></Button>
           </div>
 
-          <div className="mt-5">
-            <FigureRow items={[
-              { label: '近 30 天来过', value: `${data.activeDays} 天` },
-              { label: '模型调用', value: data.llm.calls, onClick: () => setTab('llm') },
-              { label: '操作', value: data.features.reduce((s, f) => s + f.count, 0), onClick: () => setTab('usage') },
-            ]} />
+          <div className="mt-5 grid grid-cols-3 gap-1">
+            {[
+              { label: '近 30 天来过', value: `${data.activeDays} 天`, tab: null },
+              { label: '模型调用', value: data.llm.calls.toLocaleString(), tab: 'llm' as Tab },
+              { label: '操作', value: data.features.reduce((s, f) => s + f.count, 0).toLocaleString(), tab: 'usage' as Tab },
+            ].map((f) => (
+              <button
+                key={f.label}
+                type="button"
+                disabled={!f.tab}
+                onClick={() => f.tab && setTab(f.tab)}
+                className="min-w-0 rounded-lg px-2 py-1.5 text-left enabled:cursor-pointer enabled:hover-bg-soft disabled:cursor-default"
+              >
+                <span className="block truncate text-[20px] font-semibold leading-7 tabular-nums text-token-primary">{f.value}</span>
+                <span className="block truncate text-[11.5px] text-token-muted">{f.label}</span>
+              </button>
+            ))}
           </div>
 
           <Section className="mt-5" title="账号">
