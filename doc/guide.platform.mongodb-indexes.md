@@ -199,6 +199,7 @@ CDS 的 `cds_state_db` 不属于 PRD API 应用库。其 split store 由
 | 集合 | 索引 |
 |---|---|
 | `cds_activity_logs` | `projectId_1_at_-1` |
+| `cds_acceptance_tasks` | `projectId_1` |
 | `cds_webhook_deliveries` | `receivedAt_-1` |
 
 DBA 不应对这两个索引重复执行应用库脚本。若 CDS 改变索引策略，应在 CDS 源码和对应测试中维护。

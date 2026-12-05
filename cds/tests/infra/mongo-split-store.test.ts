@@ -1,3 +1,8 @@
+import type { StoredAcceptanceTask } from '../../src/acceptance-types.js';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { AcceptanceTaskService } from '../../src/services/acceptance-tasks.js';
 import { describe, expect, it, vi } from 'vitest';
 import { MongoSplitStateBackingStore, type ISplitMongoCollection, type ISplitMongoHandle } from '../../src/infra/state-store/mongo-split-store.js';
 import type { BranchEntry, CdsState, DeploymentRun, DeploymentVersion, GithubWebhookDelivery, Project, ProjectActivityLog, SelfUpdateRecord, PersistedDeploymentIntent } from '../../src/types.js';
@@ -86,6 +91,7 @@ class FakeSplitHandle implements ISplitMongoHandle {
   selfUpdateHistory = new FakeSplitCollection<{ _id: string; ts: string; doc: SelfUpdateRecord; updatedAt: string }>();
   webhookDeliveries = new FakeSplitCollection<{ _id: string; receivedAt: string; doc: GithubWebhookDelivery; updatedAt: string }>();
   activityLogs = new FakeSplitCollection<{ _id: string; projectId: string; at: string; doc: ProjectActivityLog; updatedAt: string }>();
+  acceptanceTasks = new FakeSplitCollection<{ _id: string; projectId: string; doc: StoredAcceptanceTask; updatedAt: string }>();
 
   async connect(): Promise<void> {}
   globalCollection() { return this.global; }
@@ -96,6 +102,7 @@ class FakeSplitHandle implements ISplitMongoHandle {
   selfUpdateHistoryCollection() { return this.selfUpdateHistory; }
   webhookDeliveriesCollection() { return this.webhookDeliveries; }
   activityLogsCollection() { return this.activityLogs; }
+  acceptanceTasksCollection() { return this.acceptanceTasks; }
   async close(): Promise<void> {}
   async ping(): Promise<boolean> { return true; }
 }
@@ -1571,5 +1578,88 @@ describe('MongoSplitStateBackingStore', () => {
     const store2 = new MongoSplitStateBackingStore(handle2);
     await store2.init();
     await expect(store2.seedIfEmpty(emptyState())).resolves.toBe(false);
+  });
+});
+
+describe('验收记录单独存放', () => {
+  const round = (id: string, createdAt: string, extra: Partial<StoredAcceptanceTask> = {}) => ({ id, projectId: 'prd-agent', title: id, createdAt,
+    updatedAt: createdAt, cases: [], results: {}, status: 'pending', leaseGeneration: 0, ...extra }) as unknown as StoredAcceptanceTask;
+  const open = async (handle: FakeSplitHandle) => {
+    const store = new MongoSplitStateBackingStore(handle);
+    await store.init();
+    return { store, state: store.load()! };
+  };
+
+  it('升级后首次保存把旧记录搬出总文档，再次启动读到的内容相同', async () => {
+    const handle = new FakeSplitHandle();
+    const legacy = [round('run-b', '2026-12-02T00:00:00Z'), round('run-a', '2026-12-01T00:00:00Z')];
+    handle.global.docs.set('global', { _id: 'global', state: { ...emptyState(), acceptanceTasks: legacy } as never, updatedAt: '' });
+    const { store, state } = await open(handle);
+    expect(state.acceptanceTasks!.map(task => task.id)).toEqual(['run-a', 'run-b']);
+    // 哪怕先来的是和验收无关的保存，也必须先搬家再重写总文档。
+    const order: string[] = [];
+    const bulk = handle.acceptanceTasks.bulkWrite.bind(handle.acceptanceTasks), replace = handle.global.replaceOne.bind(handle.global);
+    handle.acceptanceTasks.bulkWrite = async operations => { order.push('tasks'); await bulk(operations); };
+    handle.global.replaceOne = async (filter, doc) => { order.push('global'); await replace(filter, doc); };
+    store.save(state, [{ kind: 'selfUpdateHistory' }]);
+    await store.flush();
+    expect(order).toEqual(['tasks', 'global']);
+    expect([...handle.acceptanceTasks.docs.keys()].sort()).toEqual(['run-a', 'run-b']);
+    expect(handle.global.docs.get('global')!.state).not.toHaveProperty('acceptanceTasks');
+    expect((await open(handle)).state.acceptanceTasks).toEqual(state.acceptanceTasks);
+  });
+
+  it('搬家写不进去时总文档里的旧记录原样保留，之后重试成功', async () => {
+    const handle = new FakeSplitHandle();
+    handle.global.docs.set('global', { _id: 'global', state: { ...emptyState(), acceptanceTasks: [round('run-a', '2026-12-01T00:00:00Z')] } as never, updatedAt: '' });
+    const { store, state } = await open(handle);
+    handle.acceptanceTasks.failNextBulkWrite = new Error('fixture outage');
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    store.save(state, [{ kind: 'global' }]);
+    await expect(store.flush()).rejects.toThrow('fixture outage');
+    expect(handle.global.docs.get('global')!.state).toHaveProperty('acceptanceTasks');
+    await store.flush().catch(() => store.flush());
+    expect(handle.acceptanceTasks.docs.has('run-a')).toBe(true);
+    expect(handle.global.docs.get('global')!.state).not.toHaveProperty('acceptanceTasks');
+  });
+
+  it('回退到旧版本期间新建的记录，重新升级后和原有记录合在一起', async () => {
+    const handle = new FakeSplitHandle();
+    handle.acceptanceTasks.docs.set('run-a', { _id: 'run-a', projectId: 'prd-agent', doc: round('run-a', '2026-12-01T00:00:00Z', { status: 'completed' }), updatedAt: '' });
+    handle.global.docs.set('global', { _id: 'global', state: { ...emptyState(),
+      acceptanceTasks: [round('run-a', '2026-12-01T00:00:00Z'), round('run-c', '2026-12-03T00:00:00Z')] } as never, updatedAt: '' });
+    const { state } = await open(handle);
+    expect(state.acceptanceTasks!.map(task => [task.id, task.status])).toEqual([['run-a', 'completed'], ['run-c', 'pending']]);
+  });
+
+  it('答一题只写那一轮，不重写总文档和其他轮；总量超过原来的 4 MB 仍能建轮', async () => {
+    const handle = new FakeSplitHandle();
+    const store = new MongoSplitStateBackingStore(handle);
+    await store.init();
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'cds-acceptance-split-'));
+    try {
+      const state = new StateService(path.join(directory, 'state.json'), undefined, store);
+      state.load();
+      state.addProject({ id: 'p1', slug: 'p1', name: 'Fixture', kind: 'git', createdAt: '', updatedAt: '' });
+      const service = new AcceptanceTaskService(state);
+      const create = (index: number) => service.ensureDesignTask({ id: 'round-' + index, projectId: 'p1', designId: 'DSN-FIXTURE', version: 1, upgradeId: 'UPG-1',
+        commit: 'a'.repeat(40), scope: 'all', title: 'Fixture', actorId: 'implementer', cases: [{ caseId: 'smoke/main', title: 'x'.repeat(1024 * 1024), module: 'design',
+          criticality: 'standard', environments: ['cds'], breadcrumb: [], entryPath: '/', preconditions: [], inputs: [], steps: [],
+          assertions: [{ id: 'observed', description: 'fixture' }], evidenceRequired: true, cleanup: 'not-required', cleanupInstructions: '', owner: 'fixture' }] } as never);
+      for (let index = 0; index < 6; index++) await create(index);
+      expect(handle.acceptanceTasks.docs.size).toBe(6);
+      const globals = handle.global.replaceWrites.length;
+      handle.acceptanceTasks.bulkWrites.length = 0;
+      await service.recordDesignReplay('round-3', { id: 'replay', requested: 1, startedAt: '2026-12-01T00:00:00Z' });
+      expect(handle.acceptanceTasks.bulkWrites.map(operations => operations.map(operation => (operation as { replaceOne: { filter: { _id: string } } }).replaceOne.filter._id)))
+        .toEqual([['round-3']]);
+      expect(handle.global.replaceWrites).toHaveLength(globals);
+      handle.acceptanceTasks.bulkWrites.length = 0;
+      await service.reconcileExpiredLeases();
+      expect(handle.acceptanceTasks.bulkWrites).toEqual([]);
+    } finally {
+      await store.flush();
+      fs.rmSync(directory, { recursive: true, force: true });
+    }
   });
 });
