@@ -136,7 +136,11 @@ export function ShareDock({
       const saved = sessionStorage.getItem(storageKey + ':pos');
       if (saved) {
         const p = JSON.parse(saved);
-        if (typeof p?.left === 'number' && typeof p?.top === 'number') return p;
+        if (typeof p?.left === 'number' && typeof p?.top === 'number') {
+          // 记下的是上次窗口里的位置；窗口宽度变了，靠右放的面板跟着右边走
+          const left = typeof p.vw === 'number' ? followRightEdge(p.left, dockW, p.vw, window.innerWidth) : p.left;
+          return clampPos({ left, top: p.top }, false, dockW);
+        }
       }
     } catch { /* ignore */ }
     return getDefaultPos();
@@ -263,10 +267,13 @@ export function ShareDock({
     };
   }, [mime, slots]);
 
-  // 窗口变化时把 Dock 约束回可视区域
+  // 窗口变化时：靠右放的跟着右边走，再约束回可视区域
   useEffect(() => {
+    let lastW = window.innerWidth;
     const onResize = () => {
-      setPos((p) => clampPos(p, collapsed, dockW));
+      const prevW = lastW;
+      lastW = window.innerWidth;
+      setPos((p) => clampPos({ left: followRightEdge(p.left, dockW, prevW, lastW), top: p.top }, collapsed, dockW));
     };
     window.addEventListener('resize', onResize);
     return () => window.removeEventListener('resize', onResize);
@@ -302,7 +309,7 @@ export function ShareDock({
       setMovingDock(false);
       setPos((p) => {
         if (storageKey) {
-          try { sessionStorage.setItem(storageKey + ':pos', JSON.stringify(p)); } catch { /* ignore */ }
+          try { sessionStorage.setItem(storageKey + ':pos', JSON.stringify({ ...p, vw: window.innerWidth })); } catch { /* ignore */ }
         }
         return p;
       });
@@ -642,6 +649,11 @@ export function ShareDock({
       </div>
     </div>
   );
+}
+
+/** 面板中心在窗口右半边时，窗口宽度变多少，面板就跟着右边挪多少。 */
+export function followRightEdge(left: number, dockW: number, prevW: number, nextW: number) {
+  return left + dockW / 2 > prevW / 2 ? left + nextW - prevW : left;
 }
 
 function clampPos(p: { left: number; top: number }, collapsed: boolean, fullW: number) {
