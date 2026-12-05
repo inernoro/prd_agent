@@ -407,7 +407,7 @@ describe('POST /v1/tasks', () => {
     }
   });
 
-  it('keeps partially written browser scenes editable and protects completed scene/audio pairs', () => {
+  it('drops scene programs that fail the packaging check on resume and protects completed scene/audio pairs', () => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'browser-film-checkpoint-'));
     try {
       const work = path.join(directory, 'work');
@@ -451,9 +451,13 @@ describe('POST /v1/tasks', () => {
       const restored = recoveredStore.restore('first', 'owner', 'inputs', next)!;
       expect(restored.protectedMedia.filter(asset => asset.absolute.endsWith('.mjs'))
         .map(asset => path.basename(asset.absolute))).toEqual(['1.mjs']);
-      const draft = path.join(restored.root, 'scenes', '2.mjs');
-      expect(fs.readFileSync(draft, 'utf8')).toBe(partial);
-      fs.writeFileSync(draft, finished);
+      // A rejected program next to its finished narration would look like a finished scene; it is not restored.
+      expect(fs.existsSync(path.join(restored.root, 'scenes', '2.mjs'))).toBe(false);
+      expect(fs.existsSync(path.join(restored.root, 'voice', 'out', '2.wav'))).toBe(true);
+      expect(restored.rejectedScenes).toEqual([
+        { scene: 2, path: 'scenes/2.mjs', reason: expect.stringMatching(/^the module does not parse \(line 1\): SyntaxError/) },
+      ]);
+      expect(restored.rejectedScenes[0].reason).not.toContain('prepare(');
     } finally {
       fs.rmSync(directory, { recursive: true, force: true });
     }
