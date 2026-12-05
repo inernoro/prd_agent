@@ -3000,15 +3000,17 @@ export class DesignWorkspaceService {
   private async designRoundPreview(context: Context, entry: DesignEntry, version: DesignVersion): Promise<DesignVersion['roundPreview']> {
     if (!designQuestionPlanEnabled(version) || !entry.runs.some(run => run.taskId)) return;
     const { cases } = this.designQuestionContract(entry, version, context.actor.id);
-    const carry = await this.designCarryPlan(context, entry, version, cases);
-    if (!carry) return;
+    const plan = await this.designCarryPlan(context, entry, version, cases);
+    if (!plan) return;
+    const { carry, changedScreens } = plan;
     const proposed = new Set(carry.items);
     const byWay: Record<string, number> = {};
     for (const row of cases) if (!proposed.has(row.caseId) && row.wayId) byWay[row.wayId] = (byWay[row.wayId] ?? 0) + 1;
-    return { total: cases.length, fromVersion: carry.version, proposedReuse: proposed.size, byWay };
+    return { total: cases.length, fromVersion: carry.version, proposedReuse: proposed.size, byWay, changedScreens };
   }
 
-  private async designCarryPlan(context: Pick<Context, 'projectId' | 'state'>, entry: DesignEntry, target: DesignVersion, cases: AcceptanceCase[]): Promise<AcceptanceTask['carryFrom']> {
+  private async designCarryPlan(context: Pick<Context, 'projectId' | 'state'>, entry: DesignEntry, target: DesignVersion,
+    cases: AcceptanceCase[]): Promise<{ carry: NonNullable<AcceptanceTask['carryFrom']>; changedScreens: string[] } | undefined> {
     const priorRun = entry.runs.slice().reverse().find(run => run.taskId && run.version <= target.version);
     const tasks = this.deps.acceptanceTasks;
     if (!priorRun?.taskId || !tasks) return;
@@ -3028,7 +3030,8 @@ export class DesignWorkspaceService {
       for (const id of points?.newScreens ?? []) changed.add(id);
       for (const item of points?.changes ?? []) for (const id of item.screens) changed.add(id);
     }
-    if (target.screens.filter(screen => changed.has(screen.id)).length * 2 > target.screens.length) return;
+    const changedScreens = target.screens.filter(screen => changed.has(screen.id)).map(screen => screen.id);
+    if (changedScreens.length * 2 > target.screens.length) return;
     const signature = (row: AcceptanceCase) => stableJson([row.title, row.wayVersion, row.assertions, row.steps, row.ruleIds, row.screenId, row.slot]);
     const items = cases.filter(item => {
       const former = priorCases.get(item.caseId);
@@ -3040,7 +3043,7 @@ export class DesignWorkspaceService {
       if (item.wayId === 'human') return Boolean(reviewOfProgramImage(result, context.projectId, proof.image, priorRun.commit));
       return ['compare', 'visual'].includes(item.wayId ?? '') && result.submittedBy === 'cds:program';
     }).map(item => item.caseId);
-    return items.length ? { taskId: prior.id, runId: priorRun.id, version: priorRun.version, items } : undefined;
+    return items.length ? { carry: { taskId: prior.id, runId: priorRun.id, version: priorRun.version, items }, changedScreens } : undefined;
   }
 
   private async acceptance(type: string, input: Record<string, unknown>, context: Context, entry: DesignEntry): Promise<Update> {
@@ -3085,7 +3088,7 @@ export class DesignWorkspaceService {
         let cases: AcceptanceCase[] = plan.cases.map(item => ({ ...item, wrongVersion: wrong.get(item.caseId) }));
         if (!cases.length) conflict('这一版还没有可锁定的题目');
         if (ways.some(way => way.project && !cases.some(item => item.wayId === way.id))) conflict('项目验收方式还没有题目，请在方式库补齐后开始');
-        const carryFrom = requestedScope === 'changed' ? await this.designCarryPlan(context, entry, version, cases) : undefined;
+        const carryFrom = requestedScope === 'changed' ? (await this.designCarryPlan(context, entry, version, cases))?.carry : undefined;
         if (carryFrom) {
           const candidates = new Set(carryFrom.items);
           cases = cases.map(item => item.wayId === 'compare' && candidates.has(item.caseId) ? { ...item, versus: 'last' } : item);
