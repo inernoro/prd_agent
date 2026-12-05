@@ -265,6 +265,10 @@ public class DesignArtifactRun : PrdAgent.Core.Interfaces.ITaskAuthorizedRun
 
     public string? LinkedRunId { get; set; }
 
+    /// <summary>从涌现的一条方向带来的。方向下面显示的状态就是按它找到这次任务读出来的</summary>
+    [MongoDB.Bson.Serialization.Attributes.BsonIgnoreIfNull]
+    public string? EmergenceWorkId { get; set; }
+
     /// <summary>服务重启后从哪条历史 Run 的冻结输入重开；历史 Run 本身不改写。</summary>
     [MongoDB.Bson.Serialization.Attributes.BsonIgnoreIfNull]
     public string? RestartedFromRunId { get; set; }

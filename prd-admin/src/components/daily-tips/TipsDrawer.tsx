@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { Sparkles, X, Pin, PinOff, MapPin, GraduationCap } from 'lucide-react';
 import { OPEN_TIPS_DRAWER_EVENT, START_TUTORIAL_EVENT } from './TipsEntryButton';
-import { matchPageGuide, isEditorPageGuide, filterPageTips, isUpdateTip, isUpdateReminderTip, pickAutoOpenUpdateTip, routePathOf } from './pageGuideMatch';
+import { handoffArrival, matchPageGuide, isEditorPageGuide, filterPageTips, isUpdateTip, isUpdateReminderTip, pickAutoOpenUpdateTip, routePathOf } from './pageGuideMatch';
 import { difficultyMeta } from './difficultyMeta';
 import { useAuthStore } from '@/stores/authStore';
 import { useDailyTipsStore } from '@/stores/dailyTipsStore';
@@ -122,7 +122,9 @@ export function TipsDrawer() {
   const dismissed = useDailyTipsStore((s) => s.dismissed);
   const visualAuditMode = isVisualAuditMode(location.search);
   const webPagesEntry = (location.state as { webPagesEntry?: 'library' | 'delivery' | 'tutorial' } | null)?.webPagesEntry;
-  const deferAutomaticTips = visualAuditMode || (location.pathname === '/web-pages'
+  const handoffRef = useRef<string | null>(null);
+  handoffRef.current = handoffArrival(handoffRef.current, location.pathname, location.search);
+  const deferAutomaticTips = visualAuditMode || handoffRef.current !== null || (location.pathname === '/web-pages'
     && (new URLSearchParams(location.search).has('focusSite')
       || webPagesEntry === 'delivery' || webPagesEntry === 'tutorial' || (!location.search && !webPagesEntry)));
 

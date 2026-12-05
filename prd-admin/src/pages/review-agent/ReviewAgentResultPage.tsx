@@ -8,7 +8,8 @@ import { SsePhaseBar } from '@/components/sse/SsePhaseBar';
 import { SseTypingBlock } from '@/components/sse/SseTypingBlock';
 import { getReviewSubmission, getReviewResultStreamUrl, rerunReviewSubmission, getReviewDimensions, reuploadReviewAfterError, reuploadReviewOnFailure, getReviewSubmissionResults } from '@/services';
 import type { ReviewSubmission, ReviewResult, ReviewDimensionScore, ReviewDimensionConfig, DimensionCheckItemResult } from '@/services';
-import { reuploadReviewSubmission } from '@/services/real/reviewAgent';
+import { reuploadReviewSubmission, type ReviewResendMode } from '@/services/real/reviewAgent';
+import { HandoffBar } from '@/components/emergence/Handoff';
 import { uploadAttachment } from '@/services/real/aiToolbox';
 import { useAuthStore } from '@/stores/authStore';
 import { AppealSubmitDialog } from './components/AppealSubmitDialog';
@@ -219,6 +220,7 @@ export function ReviewAgentResultPage() {
     && (submission?.rerunCount ?? 0) === 0;
   const canReuploadAfterError = isOwner && submission?.status === 'Error';
   const hasAppealRecord = !!submission?.latestAppealId;
+  const resendMode: ReviewResendMode | null = canReuploadAfterError ? 'reupload-after-error' : canReupload ? 'reupload' : canReuploadOnFailure ? 'reupload-on-failure' : null;
 
   const loadData = useCallback(async () => {
     if (!id) return;
@@ -594,9 +596,22 @@ export function ReviewAgentResultPage() {
         </div>
       </div>
 
+      {/* 从涌现来的方案：能回到方向，看出处 */}
+      {submission.emergenceWorkId && <div className="mb-6"><HandoffBar key={submission.emergenceWorkId} workId={submission.emergenceWorkId} /></div>}
+
       {/* 申诉操作行（仅在相关状态下展示） */}
       {(canAppeal || canReupload || canReuploadOnFailure || canReuploadAfterError || hasAppealRecord) && (
         <div className="flex flex-wrap items-center gap-2 mb-6">
+          {resendMode && submission.emergenceWorkId && (
+            <button
+              onClick={() => navigate(`/review-agent/submit?emergenceWork=${submission.emergenceWorkId}&again=${submission.id}&mode=${resendMode}`)}
+              data-testid="resend-from-emergence"
+              title="不用传文件，按方向上最新的内容重排一份再评"
+              className="flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-lg button-primary transition-colors"
+            >
+              <Upload className="w-3.5 h-3.5" /> 用方向的最新内容再送一次
+            </button>
+          )}
           {canReuploadAfterError && (
             <>
               <input

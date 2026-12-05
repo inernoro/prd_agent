@@ -5,6 +5,8 @@ import { expect, it, vi } from 'vitest';
 import { createQuickCreationRun, getQuickCreationNarration, sampleQuickCreationNarration } from '@/services/real/quickCreation';
 import { QuickVideoLauncher } from './QuickVideoLauncher';
 
+const emergence = vi.hoisted(() => ({ bySite: vi.fn(), byEntry: vi.fn(), makeWork: vi.fn() }));
+vi.mock('@/services', () => ({ getEmergenceHandoffBySite: emergence.bySite, getEmergenceHandoffByEntry: emergence.byEntry, makeEmergenceWork: emergence.makeWork }));
 vi.mock('@/hooks/useBreakpoint', () => ({ useBreakpoint: () => ({ isMobile: false }) }));
 vi.mock('@/services/real/quickCreation', () => {
   const recommendation = { templateId: 'sketchnote', name: '视觉笔记', posterUrl: '', reason: '文档适用' };
@@ -120,6 +122,31 @@ it('音色查询失败时可以明确选择按系统配音生成', async () => {
     await act(async () => fallback.click());
     expect(createQuickCreationRun).toHaveBeenCalledWith(expect.objectContaining({ narration: undefined }), undefined, expect.any(String));
     expect(started).toHaveBeenCalledOnce();
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('网页是从涌现做出来的，去带着交代的那一页；别的网页照旧在这里开始', async () => {
+  vi.clearAllMocks();
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  emergence.bySite.mockImplementation(async (id: string) => ({ success: true, data: id === 'made' ? { work: { id: 'web', kind: 'web', nodeId: 'n' } } : null }));
+  emergence.makeWork.mockResolvedValue({ success: true, data: { work: { id: 'film', kind: 'video', nodeId: 'n', state: 'draft' } } });
+  const host = document.body.appendChild(document.createElement('div'));
+  const root = createRoot(host);
+  const open = vi.fn();
+  const start = () => [...document.querySelectorAll('button')].find(item => item.textContent?.includes('开始生成') || item.textContent === '按系统配音生成')!;
+  try {
+    await act(async () => root.render(<QuickVideoLauncher key="plain" source={{ kind: 'site', id: 'plain' }} onClose={vi.fn()} onStarted={vi.fn()} onEmergence={open} />));
+    expect(open).not.toHaveBeenCalled();
+    await act(async () => start().click());
+    const body = vi.mocked(createQuickCreationRun).mock.calls[0][0];
+    expect(body.ask).toBe('');
+    expect(body).not.toHaveProperty('emergenceWorkId');
+    await act(async () => root.render(<QuickVideoLauncher key="made" source={{ kind: 'site', id: 'made' }} onClose={vi.fn()} onStarted={vi.fn()} onEmergence={open} />));
+    expect(open).toHaveBeenCalledWith(expect.stringContaining('emergenceWork=film'));
   } finally {
     await act(async () => root.unmount());
     host.remove();

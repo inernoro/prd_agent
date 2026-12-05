@@ -473,6 +473,12 @@ public class MongoDbContext
     // Emergence Explorer 涌现探索器
     public IMongoCollection<EmergenceTree> EmergenceTrees => _database.GetCollection<EmergenceTree>("emergence_trees");
     public IMongoCollection<EmergenceNode> EmergenceNodes => _database.GetCollection<EmergenceNode>("emergence_nodes");
+    public IMongoCollection<EmergenceMaterial> EmergenceMaterials => _database.GetCollection<EmergenceMaterial>("emergence_materials");
+    public IMongoCollection<EmergenceMessage> EmergenceMessages => _database.GetCollection<EmergenceMessage>("emergence_messages");
+    public IMongoCollection<EmergenceRun> EmergenceRuns => _database.GetCollection<EmergenceRun>("emergence_runs");
+    public IMongoCollection<EmergenceLens> EmergenceLenses => _database.GetCollection<EmergenceLens>("emergence_lenses");
+    public IMongoCollection<EmergenceProbe> EmergenceProbes => _database.GetCollection<EmergenceProbe>("emergence_probes");
+    public IMongoCollection<EmergenceWork> EmergenceWorks => _database.GetCollection<EmergenceWork>("emergence_works");
 
 
     // 个人任务树

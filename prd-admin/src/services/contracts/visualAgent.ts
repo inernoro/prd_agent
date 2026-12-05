@@ -60,6 +60,8 @@ export type ArticleIllustrationWorkflow = {
 };
 
 export type VisualAgentWorkspace = {
+  /** 从涌现的一条方向带来的海报 */
+  emergenceWorkId?: string | null;
   id: string;
   ownerUserId: string;
   title: string;

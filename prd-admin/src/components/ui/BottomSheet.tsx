@@ -135,7 +135,7 @@ export function BottomSheet({
           )}
 
           {/* 内容区 */}
-          <div data-bottom-sheet-body="" className="flex-1 min-h-0 overflow-y-auto px-5 pb-4">
+          <div data-bottom-sheet-body="" className="-mt-1.5 flex-1 min-h-0 overflow-y-auto scroll-p-2 px-5 pb-4 pt-1.5">
             {children}
           </div>
           {actions && (

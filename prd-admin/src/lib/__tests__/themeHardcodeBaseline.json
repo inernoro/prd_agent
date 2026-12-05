@@ -695,12 +695,6 @@
     "darkRgbaBg": 0,
     "lightFg": 0
   },
-  "/pages/emergence/EmergenceNode.tsx": {
-    "whiteAlpha": 0,
-    "darkHex": 2,
-    "darkRgbaBg": 0,
-    "lightFg": 0
-  },
   "/pages/home/components/LanguageToggle.tsx": {
     "whiteAlpha": 0,
     "darkHex": 0,

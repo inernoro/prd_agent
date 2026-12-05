@@ -1,6 +1,15 @@
 import type { DailyTip } from '@/services/real/dailyTips';
 
 /**
+ * 带着交接编号（emergenceWork）进到一页，是来接着做一件事的，这一趟不自动弹引导。
+ * 页面读完编号会把它从地址里去掉，所以要记到离开这一页为止。用户自己点「教程」不受影响。
+ */
+export function handoffArrival(previous: string | null, pathname: string, search: string): string | null {
+  if (new URLSearchParams(search).has('emergenceWork')) return pathname;
+  return previous === pathname ? previous : null;
+}
+
+/**
  * sourceId 是否为「编辑器页教程」(*-editor-page-guide)——锚点只在编辑器深层路由
  * (/{agent}/:id、旧版 -fullscreen/) 内存在。统一判定,避免 TipsDrawer 的轮播过滤、
  * handleOpenTip 的导航守卫、matchPageGuide 三处各写各的 includes('editor') 而漂移(Bugbot)。

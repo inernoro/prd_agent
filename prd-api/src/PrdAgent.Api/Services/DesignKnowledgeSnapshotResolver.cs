@@ -49,11 +49,20 @@ public interface IDesignKnowledgeSnapshotResolver
         string userId, IReadOnlyList<DesignKnowledgeSnapshot> snapshots, DesignKnowledgeOriginalSnapshot originals, CancellationToken ct);
 }
 
+/// <summary>按当前用户此刻的权限读一篇知识的全文。和生成网页读的是同一条路，只是不限字数</summary>
+public interface IKnowledgeEntryReader
+{
+    /// <summary>读不到（不存在、没权限、没有正文）时抛 DesignKnowledgeSnapshotException，Code 区分是哪一种</summary>
+    Task<KnowledgeEntryText> ReadEntryAsync(string userId, string entryId, CancellationToken ct);
+}
+
+public sealed record KnowledgeEntryText(string EntryId, string StoreId, string StoreName, string Title, string Content);
+
 /// <summary>
 /// 将客户端提交的知识条目身份与预检 contentHash 解析为服务端权威快照。
 /// 客户端不能提供正文或标题；contentHash 只是乐观锁，服务端仍重新读取权威内容并计算哈希。
 /// </summary>
-public sealed class DesignKnowledgeSnapshotResolver : IDesignKnowledgeSnapshotResolver
+public sealed class DesignKnowledgeSnapshotResolver : IDesignKnowledgeSnapshotResolver, IKnowledgeEntryReader
 {
     public const int MaxReferenceCount = 3;
     public const int MaxTotalContentCharacters = 60_000;
@@ -82,6 +91,22 @@ public sealed class DesignKnowledgeSnapshotResolver : IDesignKnowledgeSnapshotRe
         string userId,
         IReadOnlyList<DesignKnowledgeReferenceIdentity> references,
         CancellationToken ct) => await ResolveInternalAsync(userId, references, requireExpectedHash: false, ct);
+
+    public async Task<KnowledgeEntryText> ReadEntryAsync(string userId, string entryId, CancellationToken ct)
+    {
+        var entry = await _db.DocumentEntries.Find(x => x.Id == entryId && !x.IsFolder).FirstOrDefaultAsync(ct);
+        var store = entry == null ? null : await _db.DocumentStores.Find(x => x.Id == entry.StoreId).FirstOrDefaultAsync(ct);
+        IReadOnlyList<string>? permissions = null;
+        async Task<IReadOnlyList<string>> Permissions() =>
+            permissions ??= await _permissions.GetEffectivePermissionsAsync(userId, false, ct);
+        var teams = await _teams.GetMyTeamIdsAsync(userId, ct);
+        if (entry == null || store == null || !await CanReadAsync(store, userId, teams, ct, Permissions)) throw NotFound();
+        var (content, title, _) = await ReadAuthorizedContentAsync(entry, store, userId, teams, ct, Permissions);
+        if (string.IsNullOrWhiteSpace(content))
+            throw Invalid($"知识「{entry.Title}」没有可读取的正文，请更换条目");
+        return new(entry.Id, store.Id, store.Name, NormalizeTitle(entry.Title, title),
+            EntryContentWriteService.ToIndexableText(content, entry.ContentType));
+    }
 
     public async Task<IReadOnlyList<DesignKnowledgeSnapshot>> ResolveForRunAsync(
         string userId,
