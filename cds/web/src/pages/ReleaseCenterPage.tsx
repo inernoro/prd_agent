@@ -54,6 +54,7 @@ import {
 } from '@/pages/release-center/dialogs';
 import { EnvironmentSidebar } from '@/pages/release-center/EnvironmentSidebar';
 import { ReleaseTraceOverview } from '@/pages/release-center/ReleaseTraceOverview';
+import { RecentReleases, UpcomingReleases } from '@/pages/release-center/ReleaseActivity';
 import { ReleaseGovernancePanel } from '@/pages/release-center/ReleaseGovernancePanel';
 import { OverviewTab } from '@/pages/release-center/OverviewTab';
 import { FleetMatrix } from '@/pages/release-center/FleetMatrix';
@@ -62,10 +63,10 @@ import { AutoRulesSection } from '@/pages/release-center/AutoRulesSection';
 import { EnvConfigSection } from '@/pages/release-center/EnvConfigSection';
 import { HealthSection } from '@/pages/release-center/HealthSection';
 import { EvidenceSection } from '@/pages/release-center/EvidenceSection';
-import { buildFleetMetrics, buildFleetVerdict, toFleetEnv, type FleetSortKey } from '@/lib/releaseFleet';
+import { toFleetEnv, type FleetSortKey } from '@/lib/releaseFleet';
 import { resolveFleetRowAction } from '@/lib/releaseConsoleState';
+import { releaseMoment, scheduledReleases } from '@/lib/releaseActivity';
 import type { TimelineFilter } from '@/pages/release-center/ReleaseTimeline';
-import { formatDateTime } from '@/pages/release-center/shared';
 import {
   SiteWizardDialog,
   applyDiscoveredStrategy,
@@ -83,6 +84,7 @@ import type {
   ReleaseStrategyDiscovery,
   ReleaseTarget,
   RemoteHostOption,
+  ScheduledJobSummary,
   SiteDraft,
   TargetsResponse,
   WizardStep,
@@ -95,18 +97,16 @@ type LoadState =
   | { status: 'ok'; center: CenterResponse; hosts: RemoteHostOption[] };
 
 /**
- * 分区。照设计稿 design_handoff_release_center 的五段式——它与旧的六个 tab 不是
- * 换名字：旧结构是「先选一个目标，再看它的六个页签」（控制台视角），新结构第一屏
- * 是横着比所有环境的矩阵（治理视角），后四段才落到单个环境上。
+ * 分区。第一屏横着比所有环境，下面接全部环境的最近发布和自动发布（一套系统常要发给
+ * 很多客户，谁、什么时候、把哪一版发到了哪里，必须一眼看全）；其余分区落到单个环境上。
  */
 type CenterSection = ReleaseCenterSection;
 
 /**
- * 宽屏判定走**实测宽度**而不是媒体查询：设计稿的阈值是 1264px，来源是
- * 「1280 视口减掉滚动条实测 1271」。媒体查询量的是视口，这里量的是内容区，
- * 左侧还有 72px 图标栏——两者对不上会在 1280 那一档抖动。
+ * 宽屏判定走**实测宽度**而不是媒体查询：阈值是七列环境表放得下的内容区宽度。
+ * 媒体查询量的是视口，这里量的是内容区，左侧还有一条图标栏，两者对不上。
  */
-function useMeasuredWide(threshold = 1264): [React.RefObject<HTMLDivElement>, boolean] {
+function useMeasuredWide(threshold = 1100): [React.RefObject<HTMLDivElement>, boolean] {
   const ref = useRef<HTMLDivElement>(null);
   const [wide, setWide] = useState(true);
   useEffect(() => {
@@ -157,6 +157,9 @@ export function ReleaseCenterPage(): JSX.Element {
   const [fleetSort, setFleetSort] = useState<FleetSortKey>('severity');
   const [rootRef, wide] = useMeasuredWide();
   const configCardRef = useRef<HTMLDivElement>(null);
+  // 各分区共用一个滚动容器：换分区要回到顶部，否则新分区一打开就停在半中间。
+  const bodyRef = useRef<HTMLDivElement>(null);
+  useEffect(() => { if (bodyRef.current) bodyRef.current.scrollTop = 0; }, [section, projectId]);
   const [historyFilter, setHistoryFilter] = useState<TimelineFilter>('all');
   const [toast, setToast] = useState('');
 
@@ -178,6 +181,8 @@ export function ReleaseCenterPage(): JSX.Element {
   const [branches, setBranches] = useState<BranchOption[]>([]);
   const [systemHosts, setSystemHosts] = useState<RemoteHostOption[]>([]);
   const [branchesLoading, setBranchesLoading] = useState(false);
+  const [schedule, setSchedule] = useState<{ projectId: string; jobs: ScheduledJobSummary[]; error: string; loading: boolean }>(
+    { projectId: '', jobs: [], error: '', loading: true });
   const [previewMode, setPreviewMode] = useState<PreviewMode | undefined>(undefined);
   const [previewConfig, setPreviewConfig] = useState<PreviewUrlConfig>({});
 
@@ -300,6 +305,22 @@ export function ReleaseCenterPage(): JSX.Element {
     });
     return () => { cancelled = true; };
   }, [projectId, projectAvailable]);
+
+  // 总览里的「定时与自动发布」。切项目时先清空，不让 B 项目的页面挂着 A 的规则；
+  // 从规则分区改完回来要看到新结果，所以跟着分区重取。
+  useEffect(() => {
+    if (!projectAvailable || section !== 'fleet') return undefined;
+    const controller = new AbortController();
+    setSchedule((current) => current.projectId === projectId
+      ? { ...current, loading: true, error: '' } : { projectId, jobs: [], error: '', loading: true });
+    apiRequest<{ jobs: ScheduledJobSummary[] }>(`/api/scheduled-jobs?project=${encodeURIComponent(projectId)}`, { signal: controller.signal })
+      .then((res) => { if (!controller.signal.aborted) setSchedule({ projectId, jobs: res.jobs || [], error: '', loading: false }); })
+      .catch((err) => {
+        if (controller.signal.aborted) return;
+        setSchedule((current) => ({ ...current, loading: false, error: err instanceof ApiError ? err.message : String(err) }));
+      });
+    return () => controller.abort();
+  }, [projectId, projectAvailable, section, sectionRefresh]);
 
   const center = state.status === 'ok' ? state.center : undefined;
   const rows = useMemo(() => center?.rows ?? [], [center]);
@@ -601,8 +622,13 @@ export function ReleaseCenterPage(): JSX.Element {
   /* ── 全环境矩阵的派生值 ─────────────────────────────────────────── */
 
   const fleetEnvs = useMemo(() => rows.map(toFleetEnv), [rows]);
-  const verdict = useMemo(() => buildFleetVerdict(fleetEnvs, nowMs), [fleetEnvs, nowMs]);
-  const metrics = useMemo(() => buildFleetMetrics(fleetEnvs), [fleetEnvs]);
+  const upcoming = useMemo(() => scheduledReleases(schedule.jobs, rows), [schedule.jobs, rows]);
+  /** 每个环境最早的一次自动发布；scheduledReleases 已按时间排好，取第一条。 */
+  const nextRelease: Record<string, string> = {};
+  for (const entry of upcoming) {
+    if (entry.job.enabled && entry.job.nextRunAt && !nextRelease[entry.targetId]) nextRelease[entry.targetId] = releaseMoment(entry.job.nextRunAt, nowMs);
+  }
+  const commitSubjects: Record<string, string | undefined> = Object.fromEntries(Object.entries(commitMeta).map(([sha, meta]) => [sha, meta.subject]));
 
   /** 分区角标：只显示能算出来的数，算不出就不显示这个角标。 */
   const sectionBadge = (id: CenterSection): string => {
@@ -624,7 +650,7 @@ export function ReleaseCenterPage(): JSX.Element {
    * 3. **提升不跳页**：它带着一个钉死的 commit，只有本页的 StartReleaseDialog
    *    会把它作为 expectedCommitSha 发出去。跳控制台等于把候选版本丢在半路，
    *    控制台按自己默认选中的分支发一版——UI 上写着「提升版本」，发的却是别的东西。
-   * 4. 下钻（点行、点判断句里的环境名）**不跳页**，只切到本页的「环境与配置」——
+   * 4. 下钻（点行）**不跳页**，只切到本页的「环境与配置」——
    *    看配置不该把人甩到另一个页面去。
    *
    * 参数一律走 query，不进路径：控制台是一个页面，不是每个环境一个路由。
@@ -643,6 +669,11 @@ export function ReleaseCenterPage(): JSX.Element {
     setSection('config');
   };
 
+  const openSection = (next: CenterSection, targetId?: string): void => {
+    if (targetId) setSelectedTargetId(targetId);
+    setSection(next);
+  };
+
   const executeRowAction = (envId: string, intent: 'deploy' | 'promote' | 'rollback'): void => {
     const promoteRow = rows.find((item) => item.target.id === envId);
     // 留本页还是跳控制台，判据在 lib/releaseConsoleState，页面只负责执行。
@@ -659,8 +690,7 @@ export function ReleaseCenterPage(): JSX.Element {
         <TopBar
           left={(
             <span className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1">
-              <Crumb items={[{ label: 'CDS', href: '/project-list' }, { label: '发布工作台', href: consoleHref() }, { label: '环境管理' }]} />
-              <span className="cds-ident text-[0.7188rem] text-muted-foreground">release center · 环境生命周期</span>
+              <Crumb items={[{ label: 'CDS', href: '/project-list' }, { label: '发布中心' }]} />
               {/* 项目胶囊：这一页所有数字都在某个项目的语境里，项目必须一眼可见可换。 */}
               {projects.length > 0 ? (
                 <select
@@ -717,7 +747,7 @@ export function ReleaseCenterPage(): JSX.Element {
               导航天然常驻，效果相同而且不会在滚动时抖。 */}
           <ReleaseCenterNavigation section={section} badgeFor={sectionBadge} onSelect={setSection} />
 
-          <div className={RELEASE_CENTER_BODY_CLASS}>
+          <div ref={bodyRef} className={RELEASE_CENTER_BODY_CLASS}>
             {toast ? (
               <div className="mb-4 rounded-[0.625rem] border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))] px-3.5 py-2.5 text-sm">
                 {toast}
@@ -733,96 +763,71 @@ export function ReleaseCenterPage(): JSX.Element {
 
             {projectAvailable && state.status === 'ok' ? (
               <div className={RELEASE_CENTER_SECTIONS_CLASS}>
-                {/* 主页面已在版本追溯里显示健康快照，管理分区保留监控摘要。 */}
-                {section !== 'fleet' && rows.length > 0 ? <section className="cds-surface-raised cds-hairline flex flex-wrap items-start gap-4 rounded-[0.875rem] border px-[1.625rem] py-[1.375rem] max-lg:px-4">
-                  <div className="flex min-w-0 flex-1 basis-[20rem] items-start gap-3">
-                    <span
-                      className={`mt-2 h-[0.5625rem] w-[0.5625rem] shrink-0 rounded-full ${
-                        verdict.tone === 'bad' ? 'bg-bad cds-verdict-pulse'
-                          : verdict.tone === 'warn' ? 'bg-warn cds-verdict-pulse' : 'bg-ok'
-                      }`}
-                    />
-                    <div className="min-w-0">
-                      <p className="text-[1.125rem] font-bold leading-[1.45] max-2xl:text-[1.0312rem] max-lg:text-[0.9375rem]">
-                        {verdict.segments.map((seg, index) => (seg.envId ? (
-                          <button
-                            key={`${seg.text}-${index}`}
-                            type="button"
-                            onClick={() => inspectEnv(seg.envId as string)}
-                            className="text-primary underline decoration-dotted underline-offset-4"
-                          >
-                            {seg.text}
-                          </button>
-                        ) : (
-                          <span key={`${seg.text}-${index}`}>{seg.text}</span>
-                        )))}
-                      </p>
-                      <p className="mt-1.5 cds-ident text-xs text-muted-foreground">
-                        数据截至 {formatDateTime(new Date(nowMs).toISOString())} · {verdict.gap}
-                      </p>
-                    </div>
-                  </div>
-
-                  {/* 四个归因指标。算不出的那一块不会出现在数组里，这里不占位。 */}
-                  {metrics.length > 0 ? (
-                    <div className="flex flex-wrap gap-2 max-lg:basis-full">
-                      {metrics.map((metric) => (
-                        <div
-                          key={metric.key}
-                          className="min-w-[8.25rem] flex-1 rounded-[0.625rem] border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))] px-3 py-2 max-lg:basis-[7.5rem]"
-                        >
-                          <div className="text-[0.6562rem] text-muted-foreground">{metric.label}</div>
-                          <div className={`cds-ident text-base font-bold ${
-                            metric.tone === 'bad' ? 'text-bad'
-                              : metric.tone === 'warn' ? 'text-warn' : ''
-                          }`}>
-                            {metric.value}
-                          </div>
-                          {/* 名字可截、数字不可截：省略号从尾巴吃起，先吃掉的会是
-                              「占 25 次」这半句——而那才是归因句里唯一有信息的部分。 */}
-                          <div
-                            className="flex items-baseline gap-1 text-[0.6562rem] text-muted-foreground"
-                            title={`${metric.attributionName} ${metric.attributionDetail}`.trim()}
-                          >
-                            <span className="min-w-0 truncate">{metric.attributionName}</span>
-                            {metric.attributionDetail
-                              ? <span className="shrink-0">{metric.attributionDetail}</span>
-                              : null}
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  ) : null}
-
-                  {verdict.actionEnvId ? (
-                    <Button
-                      variant="outline"
-                      onClick={() => inspectEnv(verdict.actionEnvId as string)}
-                      className="h-9 shrink-0 border-bad/40 bg-bad-soft text-bad hover:bg-bad-soft max-lg:w-full"
-                    >
-                      去处理 {fleetEnvs.find((env) => env.id === verdict.actionEnvId)?.name || verdict.actionEnvId}
-                    </Button>
-                  ) : null}
-                </section> : null}
-
-                {/* ══ 分区一：全环境矩阵 ══ */}
-                {section === 'fleet' ? <ReleaseGovernancePanel key={`governance:${projectId}`} projectId={projectId} row={selectedRow} targets={rows} onSelectTarget={setSelectedTargetId} refreshVersion={sectionRefresh} onChanged={() => void load({ silent: true })} /> : null}
-                {section === 'fleet' ? <ReleaseTraceOverview rows={rows} rail={rail} commitMeta={commitMeta} selectedTargetId={effectiveTargetId} onSelect={setSelectedTargetId} onOpenLogs={setLogRun} onInspect={inspectEnv} /> : null}
+                {/* ══ 审批与追溯：低频但要完整，从首屏移到这里，内容不变 ══ */}
+                {section === 'trace' ? <ReleaseGovernancePanel key={`governance:${projectId}`} projectId={projectId} row={selectedRow} targets={rows} onSelectTarget={setSelectedTargetId} refreshVersion={sectionRefresh} onChanged={() => void load({ silent: true })} /> : null}
+                {section === 'trace' ? <ReleaseTraceOverview rows={rows} rail={rail} commitMeta={commitMeta} selectedTargetId={effectiveTargetId} onSelect={setSelectedTargetId} onOpenLogs={setLogRun} onInspect={inspectEnv} /> : null}
                 {rows.length === 0 ? <EmptyEnvironmentsState hostCount={hosts.length} onAdd={openCreateWizard} /> : null}
+                {/* ══ 环境总览：全部环境 + 最近发布 + 自动发布 ══ */}
                 {section === 'fleet' ? (
-                  rows.length > 0 ? <FleetMatrix
+                  rows.length > 0 ? <><FleetMatrix
                     envs={fleetEnvs}
                     sort={fleetSort}
                     onSort={setFleetSort}
                     nowMs={nowMs}
                     wide={wide}
+                    subjects={commitSubjects}
+                    nextRelease={nextRelease}
                     onInspect={inspectEnv}
                     onExecute={executeRowAction}
+                    onOpenLogs={(envId) => {
+                      const latest = rows.find((item) => item.target.id === envId)?.latestRun;
+                      if (latest) setLogRun(latest);
+                    }}
+                  />
+                  <div className="grid min-w-0 items-start gap-4 xl:grid-cols-[minmax(0,1fr)_21rem]">
+                    <RecentReleases
+                      runs={runs}
+                      rows={rows}
+                      commitMeta={commitMeta}
+                      dora={center?.dora}
+                      nowMs={nowMs}
+                      onOpenLogs={setLogRun}
+                      onSelect={inspectEnv}
+                      onSeeAll={() => setSection('evidence')}
+                    />
+                    <UpcomingReleases
+                      entries={upcoming}
+                      loading={schedule.loading}
+                      error={schedule.error}
+                      nowMs={nowMs}
+                      onOpen={(targetId) => openSection('rules', targetId)}
+                      onCreate={() => setSection('rules')}
+                    />
+                  </div></> : null
+                ) : null}
+
+                {/* ══ 发布记录：横跨全部环境，整宽；筛选在表头上 ══ */}
+                {section === 'evidence' ? (
+                  selectedRow ? <EvidenceSection
+                    key={projectId}
+                    refreshVersion={sectionRefresh}
+                    row={selectedRow}
+                    rows={rows}
+                    runs={runs}
+                    commitMeta={commitMeta}
+                    nowMs={nowMs}
+                    filter={historyFilter === 'failed' ? 'failed' : 'all'}
+                    onFilter={setHistoryFilter}
+                    onSelectEnv={setSelectedTargetId}
+                    onInspect={inspectEnv}
+                    retryingRunId={retryingRunId}
+                    onRetry={(run) => void retryRelease(run)}
+                    onRollback={(run) => openRollbackForRun(run)}
                   /> : null
                 ) : null}
 
-                {/* ══ 分区二~五：都落到单个环境上，左边一列选环境 ══ */}
-                {section !== 'fleet' && rows.length > 0 ? (
+                {/* ══ 其余分区：都落到单个环境上，左边一列选环境 ══ */}
+                {section !== 'fleet' && section !== 'trace' && section !== 'evidence' && rows.length > 0 ? (
                   <div className={wide ? 'grid grid-cols-[16.25rem_minmax(0,1fr)] items-start gap-4' : 'flex flex-col gap-4'}>
                     <EnvironmentSidebar
                       sections={sections}
@@ -898,25 +903,6 @@ export function ReleaseCenterPage(): JSX.Element {
                         {section === 'health' ? (
                           <HealthSection refreshVersion={sectionRefresh} envs={fleetEnvs} selected={fleetEnvs.find((env) => env.id === selectedRow.target.id)} />
                         ) : null}
-
-                        {/* 稿子 §6 的六列表是唯一的证据表。这里曾经把旧的
-                            ReleaseTimeline 也一起渲染，同一批 run 出现两遍——
-                            两张表比任意一张都糟。时间线独有的能力（仅失败筛选、
-                            看失败原因、回滚到此版本、提交说明）已折进这一张表。 */}
-                        {section === 'evidence' ? (
-                          <EvidenceSection
-                            refreshVersion={sectionRefresh}
-                            row={selectedRow}
-                            rows={rows}
-                            runs={runs}
-                            commitMeta={commitMeta}
-                            filter={historyFilter === 'failed' ? 'failed' : 'all'}
-                            onFilter={setHistoryFilter}
-                            retryingRunId={retryingRunId}
-                            onRetry={(run) => void retryRelease(run)}
-                            onRollback={(run) => openRollbackForRun(run)}
-                          />
-                        ) : null}
                       </div>
                     ) : null}
                   </div>
@@ -986,11 +972,7 @@ function EmptyEnvironmentsState({ hostCount, onAdd }: { hostCount: number; onAdd
       <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-lg border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))] text-primary">
         <Rocket className="h-5 w-5" />
       </div>
-      <h2 className="mt-4 text-base font-semibold">还没有站点发布目标</h2>
-      <p className="mx-auto mt-2 max-w-xl text-sm text-muted-foreground">
-        添加一个环境后，CDS 会自动推断生产目录、发布脚本和健康检查地址，
-        之后就能在这一页直接选分支发布，不用再去分支列表里找。
-      </p>
+      <h2 className="mt-4 text-base font-semibold">没有发布环境</h2>
       <div className="mt-5 flex flex-wrap justify-center gap-2">
         <Button onClick={onAdd}>
           <Plus />
@@ -1001,7 +983,7 @@ function EmptyEnvironmentsState({ hostCount, onAdd }: { hostCount: number; onAdd
             用户 2026-07-29 原话：不允许操作用户跳来跳去。 */}
         {hostCount === 0 ? (
           <Button variant="outline" onClick={onAdd}>
-            还没有服务器？在向导第一步直接加
+            添加服务器
           </Button>
         ) : null}
       </div>

@@ -245,6 +245,20 @@ export function acceptanceSummary(cases: AcceptanceCase[], results: AcceptanceTa
 }
 
 interface Slice { templates: AcceptanceTemplate[]; tasks: StoredAcceptanceTask[] }
+/** 一次修改的草稿：列表是浅拷贝，只有 task() 取过的任务才复制，其余与已提交版本共用，不能直接改。 */
+interface Draft extends Slice { edited: Set<string> }
+// 每轮验收单独存一条，Mongo 单文档上限 16 MiB，留出余量。
+const taskLimit = 8 * 1024 * 1024;
+// 分表存储时只限总量，防止常驻内存无限增长。单文档和文件存储仍和其他配置挤在一起，沿用原来的上限。
+const splitLimit = 256 * 1024 * 1024, sharedLimit = 4 * 1024 * 1024;
+const sizes = new WeakMap<object, number>();
+/** 已提交的任务和清单不会再改，大小按对象记一次即可。 */
+function storedSize(value: object): number {
+  let size = sizes.get(value);
+  if (size === undefined) { size = Buffer.byteLength(JSON.stringify(value)); sizes.set(value, size); }
+  return size;
+}
+const sumSize = (rows: readonly object[]) => rows.reduce((total, row) => total + storedSize(row), 0);
 interface Authority { queue: Promise<unknown>; committed: Slice; persistenceError: boolean; lastReconcileAt?: string; lastReconcileOk?: boolean; reaperStartedAt?: string; reconcileStaleMs?: number }
 const authorities = new WeakMap<StateService, Authority>();
 
@@ -262,24 +276,44 @@ export class AcceptanceTaskService {
     }
     this.authority = authority;
   }
-  private async mutate<T>(fn: (slice: Slice) => T | Promise<T>): Promise<T> {
+  private async mutate<T>(fn: (slice: Draft) => T | Promise<T>): Promise<T> {
     const work = this.authority.queue.then(async () => {
-      const slice = structuredClone(this.authority.committed);
+      const committed = this.authority.committed;
+      const slice: Draft = { templates: [...committed.templates], tasks: [...committed.tasks], edited: new Set() };
       const result = await fn(slice);
-      if (!this.authority.persistenceError && JSON.stringify(slice) === JSON.stringify(this.authority.committed)) return structuredClone(result);
-      if (Buffer.byteLength(JSON.stringify(slice)) > 4 * 1024 * 1024) reject('acceptance_capacity', '验收记录达到当前持久层容量，请由管理员扩容；历史不会自动删除', 503);
-      try { await this.state.persistAcceptanceState(slice.templates, slice.tasks); this.authority.persistenceError = false; }
+      const before = new Map(committed.tasks.map(task => [task.id, task]));
+      const changed = slice.tasks.filter(task => {
+        const previous = before.get(task.id);
+        return previous !== task && (!previous || JSON.stringify(previous) !== JSON.stringify(task));
+      });
+      const templatesChanged = slice.templates.length !== committed.templates.length;
+      const retry = this.authority.persistenceError;
+      if (!retry && !changed.length && !templatesChanged) return structuredClone(result);
+      const full = changed.find(task => storedSize(task) > taskLimit);
+      if (full) reject('acceptance_capacity', '这一轮验收的记录达到单轮上限，请新建一轮；历史不会自动删除', 503);
+      const split = this.state.getBackingStore().kind === 'mongo-split';
+      const templateSize = sumSize(slice.templates), taskSize = sumSize(slice.tasks);
+      if (templateSize > sharedLimit || (split ? taskSize > splitLimit : taskSize + templateSize > sharedLimit)) {
+        reject('acceptance_capacity', '验收记录达到当前持久层容量，请由管理员扩容；历史不会自动删除', 503);
+      }
+      // 上次没存成时范围不可信，整体重写一遍；平时只写变动的那几条。
+      const scope = retry ? undefined : { taskIds: changed.map(task => task.id), templates: templatesChanged };
+      try { await this.state.persistAcceptanceState(slice.templates, slice.tasks, scope); this.authority.persistenceError = false; }
       catch { this.authority.persistenceError = true; reject('acceptance_storage', '验收状态未可靠保存，请恢复持久层后重试；本次未返回领取票据', 503); }
-      this.authority.committed = slice;
+      this.authority.committed = { templates: slice.templates, tasks: slice.tasks };
       return structuredClone(result);
     });
     this.authority.queue = work.catch(() => {});
     return work;
   }
-  private task(slice: Slice, id: string): StoredAcceptanceTask {
-    const t = slice.tasks.find((t) => t.id === id);
-    if (!t) reject('task_not_found', '验收任务不存在', 404);
-    return t;
+  private task(slice: Slice | Draft, id: string): StoredAcceptanceTask {
+    const at = slice.tasks.findIndex((t) => t.id === id);
+    if (at < 0) reject('task_not_found', '验收任务不存在', 404);
+    if ('edited' in slice && !slice.edited.has(id)) {
+      slice.tasks[at] = structuredClone(slice.tasks[at]);
+      slice.edited.add(id);
+    }
+    return slice.tasks[at];
   }
   private publicTask(t: StoredAcceptanceTask): AcceptanceTask {
     const { leaseTokenHash: _hash, leaseActorId: _identity, leaseGeneration: _generation, ...task } = structuredClone(t);
@@ -485,7 +519,7 @@ export class AcceptanceTaskService {
         if (!item || previous && previous.status !== 'not-run' || answer.versus !== previous?.versus) continue;
         const ids = new Set(answer.assertions.map(assertion => assertion.id));
         const source = answer.from && task.carryFrom?.taskId === answer.from.taskId && task.carryFrom.version === answer.from.version
-          && task.carryFrom.items.includes(item.caseId) ? this.task(slice, answer.from.taskId) : undefined;
+          && task.carryFrom.items.includes(item.caseId) ? this.task(this.authority.committed, answer.from.taskId) : undefined;
         const prior = source && source.projectId === task.projectId && source.designId === task.designId
           && item.wayId === 'human' ? ownResult(source.results, item.caseId) : undefined;
         const reviewed = prior?.status === 'pass' && prior.judgedBy && prior.judgedBy !== prior.submittedBy && prior.judgedAt ? prior : undefined;
@@ -646,7 +680,9 @@ export class AcceptanceTaskService {
     try {
       const count = await this.mutate((slice) => {
         let count = 0;
-        for (const t of slice.tasks) if (t.status === 'running' && t.lease && Date.parse(t.lease.expiresAt) <= this.now().getTime()) {
+        const expired = slice.tasks.filter((t) => t.status === 'running' && t.lease && Date.parse(t.lease.expiresAt) <= this.now().getTime());
+        for (const { id } of expired) {
+          const t = this.task(slice, id);
           delete t.lease; delete t.leaseTokenHash; t.status = 'pending'; t.updatedAt = this.now().toISOString(); count++;
         }
         return count;
