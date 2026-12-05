@@ -284,6 +284,7 @@ type Props = {
   verdict?: string;
   actions?: ReactNode;
   targetOptions?: ReactNode;
+  roundTarget?: ReactNode;
   questionDetails?: QuestionDetails;
   showAdd?: boolean;
   onOpenAdd?: (open: boolean) => void;
@@ -296,7 +297,7 @@ type Props = {
 
 export function DesignQuestionView({ entry, version, run, lockedQuestions, lockedWays, availableWays = designQuestionWays, active, busy, startAllowed,
   changeMethod, openCompare, onStart, onPrepare, onEnable, onDisable, onReplay, onAddQuestion, readiness, verdict,
-  actions, targetOptions, questionDetails, children, showAdd, onOpenAdd, replayable, copyHandoff, round, runDetails }: Props) {
+  actions, targetOptions, roundTarget, questionDetails, children, showAdd, onOpenAdd, replayable, copyHandoff, round, runDetails }: Props) {
   const methods = lockedWays ?? designActiveQuestionWays(entry, version, run, availableWays);
   const method = methods.find(way => way.id === active);
   const allItems = useMemo(() => lockedQuestions ?? designQuestions(entry, version, run, undefined, availableWays),
@@ -347,8 +348,12 @@ export function DesignQuestionView({ entry, version, run, lockedQuestions, locke
   const waiting = counts.idle;
   const replay = round?.replay;
   const replayInProgress = Boolean(replay && !replay.finishedAt && Date.now() - Date.parse(replay.startedAt) < 2 * 60 * 60_000);
-  const planned = allItems.length + methods.filter(way => way.project).reduce((sum, way) => sum + (way.questionCount ?? 0), 0);
-  const suggested = scope === 'changed' ? version.roundPreview : undefined;
+  const plan = version.roundPreview;
+  const planned = plan?.total ?? allItems.length + methods.filter(way => way.project).reduce((sum, way) => sum + (way.questionCount ?? 0), 0);
+  const suggested = scope === 'changed' ? plan : undefined;
+  const points = suggested?.fromVersion === version.version - 1 ? version.highlights : undefined;
+  const changed = suggested?.changedScreens ?? (points && [...(points.newScreens ?? []), ...(points.changes ?? []).flatMap(row => row.screens)]);
+  const changedNames = version.screens.filter(screen => changed?.includes(screen.id)).map(screen => screen.name);
   const panel = method?.id ?? 'overview';
   const tabs = [{ id: 'overview', name: '总览' }, ...methods];
   const groupings = [['way', '按方式'], ['screen', '按画面'], ...(goals.length ? [['goal', '按目标']] : [])];
@@ -411,9 +416,15 @@ export function DesignQuestionView({ entry, version, run, lockedQuestions, locke
         <ul className="dc-plan">{methods.map(way => ({ way, count: suggested ? suggested.byWay[way.id] ?? 0
           : way.questionCount ?? allItems.filter(item => item.wayId === way.id).length })).filter(row => row.count > 0)
           .map(({ way, count }) => <li key={way.id}><strong>{way.name}</strong><span>{way.ask}</span><b>{count} 题</b></li>)}</ul>
-        <footer>{readiness}
-          {version.roundPreview && <button type="button" className="ep-link" data-action="round-scope"
-            onClick={() => changeScope(scope === 'all' ? 'changed' : 'all')}>{scope === 'all' ? '改成只答有变化的' : '改成全部重新答'}</button>}
+        {suggested && <ul className="dc-round-reasons">
+          <li>{changedNames.length ? `改到的画面重新答：${changedNames.join('、')}` : '改到的和新加的画面重新答'}</li>
+          <li>冒烟、历史易错和以前答错的题，每一版都重新答</li>
+          <li>没改的画面自动再拍，和上次一致才沿用，画面有变化就重新答</li>
+        </ul>}
+        <footer>{(readiness || roundTarget) && <div className="dc-round-meta">{readiness}{roundTarget}</div>}
+          {plan && <button type="button" className="ep-link" data-action="round-scope"
+            onClick={() => changeScope(scope === 'all' ? 'changed' : 'all')}>{scope === 'all'
+              ? `改成只答有变化的（${plan.total - plan.proposedReuse} 题）` : `改成全部重新答（${plan.total} 题）`}</button>}
           {targetOptions && <details className="dc-target"><summary>更换验收环境</summary>{targetOptions}</details>}
           <button type="button" data-action={onPrepare ? 'round-first' : 'round-start'} className="ep-button ep-button--primary"
             disabled={busy || !(startAllowed || onPrepare)} onClick={onPrepare ?? (() => onStart(suggested ? 'changed' : 'all'))}><Play aria-hidden />
