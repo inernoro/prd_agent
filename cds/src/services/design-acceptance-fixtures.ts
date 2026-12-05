@@ -133,7 +133,7 @@ export function prepareDesignFixtureSnapshot(snapshot: DesignFixtureSnapshot, pr
           ?? (lastStep?.actual && { state: lastStep.status, actual: lastStep.actual, at: flow?.at, by: flow?.by })
           ?? (smoke?.actual && { state: smoke.status, actual: smoke.actual, at: smoke.at, by: smoke.by })
           ?? (coverage && { state: coverage.length ? 'passed' : 'failed', by: 'cds:program',
-            actual: coverage.length ? `本轮有 ${coverage.length} 道题覆盖该风险` : '本轮没有题覆盖该风险' })
+            actual: coverage.length ? `本轮有 ${coverage.length} 项检查覆盖该风险` : '本轮没有检查项覆盖该风险' })
           ?? (legacy && legacy.state !== 'idle' && { state: legacy.state, actual: legacy.actual ?? item.assertions[0].description, image: legacy.image });
         const status = example && Object.hasOwn(statuses, example.state) ? statuses[example.state] : undefined;
         if (!example || !status || !example.image && !example.actual && status !== 'returned') continue;

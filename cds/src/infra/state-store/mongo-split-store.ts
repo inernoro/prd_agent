@@ -100,7 +100,7 @@ export interface ISplitMongoHandle {
   // 单文档拆独立 collection——消灭「每追加一条日志就重写整个 global doc」的写放大。
   webhookDeliveriesCollection(): ISplitMongoCollection<{ _id: string; receivedAt: string; doc: GithubWebhookDelivery; updatedAt: string }>;
   activityLogsCollection(): ISplitMongoCollection<{ _id: string; projectId: string; at: string; doc: ProjectActivityLog; updatedAt: string }>;
-  // 每轮设计验收几百 KB，答一题改一条。放在 global 单文档里，几轮就顶满容量，且每答一题重写全部历史。
+  // 每轮设计验收几百 KB，查一项改一条。放在 global 单文档里，几轮就顶满容量，且每查一项就重写全部历史。
   acceptanceTasksCollection(): ISplitMongoCollection<{ _id: string; projectId: string; doc: StoredAcceptanceTask; updatedAt: string }>;
   close(): Promise<void>;
   ping(): Promise<boolean>;

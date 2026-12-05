@@ -76,7 +76,7 @@ export type DesignShipping = {
   /** 正在实施的版本；没有就是还没定。 */
   version?: number;
   pullRequest?: number;
-  /** 这一版最近一轮验收：还没考 / 还没通过 / 通过。 */
+  /** 这一版最近一轮验收：还没查 / 还没通过 / 通过。 */
   acceptance: 'none' | 'failed' | 'passed';
   /** 没查到不等于没合并。已经上线的一定算已合并。 */
   mergeState: 'merged' | 'open' | 'unknown';
