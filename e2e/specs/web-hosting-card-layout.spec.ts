@@ -464,17 +464,16 @@ test('右侧快捷上传直接提交 ZIP，上传窗口遇到多个网页时先�
     await route.fulfill({ json: { success: true, data, error: null } });
   });
   await page.goto('/web-pages');
-  await page.getByRole('button', { name: '展开投放面板' }).click();
   const dock = page.locator('[data-tour-id="share-dock-panel"]');
   const [chooser] = await Promise.all([
-    page.waitForEvent('filechooser'), dock.getByRole('button', { name: '点击或拖文件到此上传' }).click(),
+    page.waitForEvent('filechooser'), dock.getByRole('button', { name: '拖文件到这里上传，或点这里选择' }).click(),
   ]);
   await chooser.setFiles({ name: 'scan.zip', mimeType: 'application/zip', buffer });
   await expect(dock.getByRole('button', { name: '无密码分享' })).toBeVisible();
   expect(uploadBody).toContain('filename="scan.zip"');
   expect(uploadBody).not.toMatch(/name="(?:entryFile|openAsDirectory)"/);
 
-  await dock.getByRole('button', { name: '收起投放面板' }).click();
+  await dock.getByRole('button', { name: '收起快捷面板' }).click();
   await page.getByRole('button', { name: '上传网页', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: '上传网页' });
   const fileInput = dialog.locator('input[type="file"]');

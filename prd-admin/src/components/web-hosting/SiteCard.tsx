@@ -39,7 +39,7 @@ import { SiteCardMetrics } from './SiteCardMetrics';
 import type { RelatedSummary } from '@/services/real/relatedDocuments';
 import { WEB_HOSTING_UPLOAD_ACCEPT } from '@/lib/webHostingUploadLimits';
 
-/** 网页托管卡片拖进 ShareDock 投放槽时用的 MIME（页面与卡片共用同一个常量，不各写一份）。 */
+/** 网页托管卡片拖进右侧快捷面板与文件夹时用的 MIME（页面与卡片共用同一个常量，不各写一份）。 */
 export const WEB_PAGE_MIME = 'application/x-map-site-id';
 
 /** 卡片尺寸档：宽度是每列的下限（小 176 / 中 264 / 大 360），富余的宽度由整行平分。 */
@@ -122,6 +122,8 @@ export function buildCardActionLayers(args: {
   caps: SiteCaps;
   shared?: boolean;
   linkCount?: number;
+  /** 右栏已经有分享按钮，菜单里不再重复 */
+  omitShare?: boolean;
   onShare: (anchor: HTMLElement) => void;
   onEdit: () => void;
   onQrCode: () => void;
@@ -171,7 +173,7 @@ export function buildCardActionLayers(args: {
   ].filter(Boolean) as CardMoreAction[];
 
   // 分享必须在所有尺寸与触屏的菜单中可达；菜单关闭后仍用常驻的更多按钮锚定分享面板。
-  const share: CardMoreAction[] = c.canShare ? [{
+  const share: CardMoreAction[] = c.canShare && !args.omitShare ? [{
     label: args.shared ? `管理分享${args.linkCount ? ` · ${args.linkCount}` : ''}` : '分享',
     icon: args.shared ? <Link2 size={13} /> : <Share2 size={13} />,
     onClick: args.onShare,
@@ -234,8 +236,8 @@ export function SiteCard({
   const closeRelatedMenu = useCallback(() => setRelatedMenuAnchor(null), []);
   const detailsButton = useRef<HTMLButtonElement>(null);
   const cardRef = useRef<HTMLDivElement>(null);
-  // 拖卡片到 ShareDock 投放槽（把站点投给别的功能用）；与「拖文件进卡片替换内容」是两个方向，互不干扰
-  const { onPointerDown } = useDockDrag({ mime: WEB_PAGE_MIME, id: site.id, label: site.title, icon: 'WEB' });
+  // 拖卡片到右侧快捷面板或文件夹（把站点投给别的功能用）；与「拖文件进卡片替换内容」是两个方向，互不干扰
+  const { onPointerDown } = useDockDrag({ mime: WEB_PAGE_MIME, id: site.id, label: site.title });
 
   // 三档尺寸的规格：圆角、文字区 padding/gap、标题字号
   const SPEC = {

@@ -5,10 +5,11 @@ const source = readFileSync(new URL('./WebPagesPage.tsx', import.meta.url), 'utf
 const panel = readFileSync(new URL('../components/web-hosting/SiteContextPanel.tsx', import.meta.url), 'utf8');
 
 describe('网页托管原版列表布局回归', () => {
-  it('桌面保持原右栏三态，不以站点概览开关隐藏上下文', () => {
+  it('桌面右侧是常驻快捷面板，下层仍按没选中、选中一个、选中多个三态切换', () => {
     expect(source).not.toContain('showDesktopContext');
     expect(source).not.toContain('webpages-context-toggle');
-    expect(source).toMatch(/!isMobile && \(\s*selectedSite \? \(/);
+    expect(source).not.toContain('<ShareDock');
+    expect(source).toMatch(/<QuickRail[\s\S]*?\{selectedSite \? \(/);
     expect(source).toContain('<SiteSelectionPanel');
     expect(source).toContain('<SiteBatchPanel');
     expect(source).toContain('<SiteContextPanel');

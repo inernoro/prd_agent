@@ -179,18 +179,6 @@
     "darkRgbaBg": 0,
     "lightFg": 1
   },
-  "/components/share-dock/ShareDock.css": {
-    "whiteAlpha": 1,
-    "darkHex": 0,
-    "darkRgbaBg": 0,
-    "lightFg": 0
-  },
-  "/components/share-dock/useDockDrag.ts": {
-    "whiteAlpha": 2,
-    "darkHex": 0,
-    "darkRgbaBg": 1,
-    "lightFg": 1
-  },
   "/components/showcase/SubmissionDetailModal.tsx": {
     "whiteAlpha": 1,
     "darkHex": 2,

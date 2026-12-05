@@ -77,7 +77,6 @@ import { SharesWorkspace } from '@/components/web-hosting/SharesWorkspace';
 import { QuickSharePopover } from '@/components/web-hosting/QuickSharePopover';
 import { buildShareLedger } from '@/components/web-hosting/shareLedger';
 import { isLinkActive } from '@/components/web-hosting/shareStatus';
-import { buildWeeklyPulse } from '@/components/web-hosting/weeklyPulse';
 import { SITE_SOURCE_LABELS } from '@/components/web-hosting/siteFormRegistry';
 import {
   buildSiteGroups,
@@ -93,6 +92,7 @@ import { SiteListGroup, SiteListView, formatListDate } from '@/components/web-ho
 import { TipsEntryButton } from '@/components/daily-tips/TipsEntryButton';
 import {
   SiteCard,
+  buildCardActionLayers,
   canDragSiteCard,
   SITE_CARD_SIZES,
   WEB_PAGE_MIME,
@@ -103,7 +103,8 @@ import AskConfigDrawer from '@/components/web-hosting/ask/AskConfigDrawer';
 import { createPortal } from 'react-dom';
 import { AnchoredMenu } from '@/components/ui/AnchoredMenu';
 import type { DocumentStore } from '@/services/contracts/documentStore';
-import { ShareDock, useDockDrag, DOCK_EVENTS, type DockDropDetail, type ShareDockUploadOutcome } from '@/components/share-dock';
+import { useDockDrag, DOCK_EVENTS, type DockDropDetail } from '@/components/share-dock';
+import { QuickRail, QUICK_RAIL_SLOT, type QuickUploadOutcome } from '@/components/web-hosting/QuickRail';
 import { MobileBottomSheet } from '@/components/mobile/MobileBottomSheet';
 import { MobileFab } from '@/components/mobile/MobileFab';
 import SiteWorkbench, { type WorkbenchTarget } from '@/components/web-hosting/workbench/SiteWorkbench';
@@ -129,7 +130,7 @@ import {
   parseWebPageDropSlot,
 } from '@/components/web-hosting/folderDrop';
 
-/** ShareDock MIME 由 SiteCard 组件统一定义（卡片与投放槽必须同一个常量） */
+/** 卡片拖拽的 MIME 由 SiteCard 组件统一定义（卡片与投放槽必须同一个常量） */
 
 // 树导航「未分组」虚拟节点 ID（仅前端过滤用，发往后端前必须还原成 null）
 const UNGROUPED_ID = '__ungrouped__';
@@ -154,7 +155,6 @@ import {
   Sparkles,
   RefreshCw,
   Link2,
-  Link2Off,
   FileCode2,
   UploadCloud,
   QrCode,
@@ -1076,21 +1076,6 @@ export default function WebPagesPage() {
   const siteShareStats = useMemo(() => buildSiteShareStats(shareLinks), [shareLinks]);
   // 顶栏「分享 N」与分享档结论句同一个口径：未过期且未撤销
   const activeShareCount = useMemo(() => buildShareLedger(shareLinks).active.length, [shareLinks]);
-  /**
-   * 右栏讲哪个站点：选中恰好一个就讲它；否则讲列表里排在最前的那个（当前排序下最该被看见的）。
-   * 不选中就空着会让右栏大部分时间是一块废地。
-   */
-  const contextSite = useMemo(() => {
-    if (displaySites.length === 0) return null;
-    // 取真正「最近动过」的那个，而不是当前排序下排第一的那个 —— 眉标写的就是这个口径，
-    // 用户换个排序方式它不该跟着跳到别的站点上去。
-    return displaySites.reduce((best, s) => {
-      const t = new Date(s.updatedAt || s.createdAt).getTime();
-      const bt = new Date(best.updatedAt || best.createdAt).getTime();
-      return Number.isFinite(t) && t > bt ? s : best;
-    });
-  }, [displaySites]);
-
   /** 恰好选中一个站点时的那个站点（右栏切到「选中的站点」态） */
   const selectedSite = useMemo(() => {
     if (selectedIds.size !== 1) return null;
@@ -1098,8 +1083,6 @@ export default function WebPagesPage() {
     return displaySites.find(s => s.id === id) ?? null;
   }, [selectedIds, displaySites]);
 
-  /** 右栏底部的「本周分享动态」：只由当前列表数据算得出来的三件事组成，口径见 weeklyPulse.ts */
-  const weeklyPulse = useMemo(() => buildWeeklyPulse(sites, shareLinks), [sites, shareLinks]);
 
   /**
    * 批量「移入分组」选择器。团队空间才有分组这回事，个人空间那边还没有批量移动文件夹的接口，
@@ -1341,13 +1324,38 @@ export default function WebPagesPage() {
     const onFolderDrop = (event: Event) => {
       const detail = (event as CustomEvent<DockDropDetail>).detail;
       if (!detail || detail.mime !== WEB_PAGE_MIME) return;
+      if (detail.slotKey === QUICK_RAIL_SLOT.share || detail.slotKey === QUICK_RAIL_SLOT.trash) {
+        const site = sites.find(s => s.id === detail.id);
+        if (!site) return;
+        if (detail.slotKey === QUICK_RAIL_SLOT.trash) void handleDropDelete(site);
+        else if (sharedSiteIds.has(site.id)) void cancelShareForSite(site.id);
+        else handleDropShare(site);
+        return;
+      }
       const target = parseWebPageDropSlot(detail.slotKey);
       if (target?.kind === 'folder') void moveSiteIntoPersonalFolder(detail.id, target.value);
       if (target?.kind === 'group') void moveSiteIntoTeamGroup(detail.id, target.value);
     };
     window.addEventListener(DOCK_EVENTS.DROP, onFolderDrop);
     return () => window.removeEventListener(DOCK_EVENTS.DROP, onFolderDrop);
-  }, [moveSiteIntoPersonalFolder, moveSiteIntoTeamGroup]);
+  }, [moveSiteIntoPersonalFolder, moveSiteIntoTeamGroup, sites, sharedSiteIds, cancelShareForSite, handleDropShare, handleDropDelete]);
+
+  /** 卡片「更多」和右栏「⋯」用同一份操作 */
+  const siteActionHandlers = (site: HostedSite) => ({
+    onTogglePublic: () => handleMakePublic(site),
+    onEdit: () => { setEditItem(site); setShowUploadDialog(true); },
+    onDelete: () => handleDelete(site.id),
+    onShare: (anchor: HTMLElement) => handleShare(site.id, anchor),
+    onQrCode: () => setQrSite(site),
+    onTransferToLibrary: () => setLibraryTargetSite(site),
+    onViewers: () => setViewersTarget({ siteId: site.id, siteTitle: site.title }),
+    onMove: () => setMovingSite(site),
+    onComments: () => openSiteComments(site),
+    onAskConfig: siteCaps(site).canEdit ? () => setAskConfigSite(site) : undefined,
+    onAiEdit: () => openSiteEditor(site),
+    onGenerateVideo: videoAction(site.id),
+    videoJob: sourceVideos[site.id],
+  });
 
   // 单组内的卡片/列表渲染，按 viewMode 复用
   const renderGroupItems = (items: HostedSite[]) =>
@@ -1381,19 +1389,8 @@ export default function WebPagesPage() {
               onNavigateRelated={openRelatedSite}
               onVisit={() => handleVisitSite(site)}
               onSelect={() => toggleSelect(site.id)}
-              onTogglePublic={() => handleMakePublic(site)}
-              onEdit={() => { setEditItem(site); setShowUploadDialog(true); }}
-              onDelete={() => handleDelete(site.id)}
-              onShare={(anchor) => handleShare(site.id, anchor)}
-              onQrCode={() => setQrSite(site)}
-              onTransferToLibrary={() => setLibraryTargetSite(site)}
+              {...siteActionHandlers(site)}
               onReplaceFile={(file) => setReplaceTarget({ site, file })}
-              onViewers={() => setViewersTarget({ siteId: site.id, siteTitle: site.title })}
-              onMove={() => setMovingSite(site)}
-              onComments={() => openSiteComments(site)}
-              onAskConfig={siteCaps(site).canEdit ? () => setAskConfigSite(site) : undefined}
-              onAiEdit={() => openSiteEditor(site)}
-              onGenerateVideo={videoAction(site.id)} videoJob={sourceVideos[site.id]}
             />
           </div>
         ))}
@@ -1569,7 +1566,7 @@ export default function WebPagesPage() {
     { key: 'public', label: '已公开', count: scopedSites.filter(site => site.visibility === 'public').length },
     { key: 'restricted', label: '未公开', count: scopedSites.filter(site => site.visibility !== 'public').length },
   ] as const;
-  const handleQuickUpload = async (file: File): Promise<ShareDockUploadOutcome | void> => {
+  const handleQuickUpload = async (file: File): Promise<QuickUploadOutcome | void> => {
     // 在 await 之前快照「发起上传时」的空间：上传期间用户若切换个人/其它团队空间，
     // 仍按发起时的目标投送，避免归属到错误团队（异步竞态防护）
     const targetSpace = currentSpace;
@@ -1655,58 +1652,6 @@ export default function WebPagesPage() {
     >
       {videoSource && <QuickVideoLauncher key={videoSource} source={{ kind: 'site', id: videoSource }}
         onClose={() => setVideoSource(undefined)} onStarted={() => { setVideoSource(undefined); refreshSourceVideos(); }} onEmergence={navigate} />}
-      {/* 右侧投放面板：桌面保留拖拽工作流；手机端用主按钮与分享入口，避免浮层遮挡首屏。 */}
-      {!isMobile && (
-        <ShareDock
-          mime={WEB_PAGE_MIME}
-          // 右栏「站点上下文」常驻在右侧，投放面板默认展开会正好盖住它；
-          // 折叠态仍在屏幕右缘留一条把手，拖卡片时高亮，用户展开过就记住展开
-          defaultCollapsed
-          title="投放面板"
-          badgeCount={sites.filter(s => s.visibility === 'public').length}
-          footerHref={username ? `/u/${encodeURIComponent(username)}` : undefined}
-          footerText={
-            sites.filter(s => s.visibility === 'public').length > 0 && username
-              ? `已公开 ${sites.filter(s => s.visibility === 'public').length} 个 · 查看公开页`
-              : '拖卡片到上方槽位'
-          }
-          persistKey="web-pages"
-          compactSlots
-          dropzone={{
-          hint: '拖文件到此上传',
-          accept: [...WEB_HOSTING_UPLOAD_EXTENSIONS],
-          onFiles: ([file]) => { if (file) return handleQuickUpload(file); },
-        }}
-          slots={[
-          {
-            key: 'share',
-            icon: <Share2 size={18} />,
-            label: '分享',
-            hint: '生成点对点链接',
-            tone: 'violet',
-            onDrop: (id) => {
-              const site = sites.find(s => s.id === id);
-              if (site) handleDropShare(site);
-            },
-            // 读心：拖已分享的站点过来 → 槽位变「取消分享」，落点撤销该站点的单站点分享
-            resolve: (id) => sharedSiteIds.has(id)
-              ? { label: '取消分享', icon: <Link2Off size={18} />, hint: '撤销该站点的分享链接', tone: 'amber', onDrop: (sid) => cancelShareForSite(sid) }
-              : null,
-          },
-          {
-            key: 'delete',
-            icon: <Trash2 size={18} />,
-            label: '回收站',
-            hint: '永久删除',
-            tone: 'rose',
-            onDrop: (id) => {
-              const site = sites.find(s => s.id === id);
-              if (site) handleDropDelete(site);
-            },
-          },
-          ]}
-        />
-      )}
 
       {/* Toolbar（只属于资产库档；分享档有自己的三层切换与搜索）。
           里面每一项都只在手机端渲染，桌面端这层是空的——而空的 flex item 仍然算一个
@@ -2198,43 +2143,63 @@ export default function WebPagesPage() {
       )}
         </div>
         </div>
-        {/* 右栏三态（设计稿屏 1）：没选中 = 讲「最近动过」的那个站点；选中 1 个 = 对它做什么；
-            选中多个 = 批量操作。选中**不是**换上下文的手段，它换的是整块面板的用途。 */}
+        {/* 右侧快捷面板：上层常驻投放（上传、分享、删除），下层按选中状态换内容。 */}
         {!isMobile && (
-          selectedSite ? (
-            <SiteSelectionPanel
-              site={selectedSite}
-              links={shareLinks}
-              visitorCount={siteVisitors[selectedSite.id]}
-              onGuestPreview={(site) => handleVisitSite(site)}
-              onManageShares={(site) => { setShareTargetId(site.id); setShowSharesPanel(true); }}
-              onCreateShare={(site, anchor) => handleShare(site.id, anchor)}
-              onClearSelection={() => setSelectedIds(new Set())}
-            />
-          ) : selectedIds.size > 1 ? (
-            <SiteBatchPanel
-              count={selectedIds.size}
-              canShare={teamScope.scope !== 'team' || canShareInWebHosting(myWebHostingRole)}
-              canDelete={teamScope.scope !== 'team' || myWebHostingRole === 'owner'}
-              groupPicker={batchGroupPicker}
-              onBatchShare={handleBatchShare}
-              onBatchDelete={handleBatchDelete}
-              onClearSelection={() => setSelectedIds(new Set())}
-            />
-          ) : (
-            <SiteContextPanel
-              site={contextSite}
-              pauseLivePreview={searchFocused}
-              links={shareLinks}
-              visitorCount={contextSite ? siteVisitors[contextSite.id] : undefined}
-              pulse={weeklyPulse}
-              onCreateShare={(site, anchor) => handleShare(site.id, anchor)}
-              onManageShares={(site) => { setShareTargetId(site.id); setShowSharesPanel(true); }}
-              onAnalytics={() => setShowAnalytics(true)}
-              onRenew={(link) => { setShareTargetId(link.siteId ?? null); setShowSharesPanel(true); }}
-              onGuestPreview={(site) => handleVisitSite(site)}
-            />
-          )
+          <QuickRail
+            mime={WEB_PAGE_MIME}
+            accept={WEB_HOSTING_UPLOAD_EXTENSIONS}
+            onFiles={([file]) => handleQuickUpload(file)}
+            isShared={(id) => sharedSiteIds.has(id)}
+            shareLabel={selectedIds.size > 1 ? '分享合集' : '分享'}
+            onShareClick={(anchor) => {
+              if (selectedSite) handleShare(selectedSite.id, anchor);
+              else if (selectedIds.size > 1) handleBatchShare();
+              else toast.info('先选中网页', '或把网页卡片拖到「分享」上');
+            }}
+            onTrashClick={() => {
+              if (selectedSite) void handleDropDelete(selectedSite);
+              else if (selectedIds.size > 1) void handleBatchDelete();
+              else toast.info('先选中网页', '或把网页卡片拖到「删除」上');
+            }}
+          >
+            {selectedSite ? (
+              <SiteSelectionPanel
+                site={selectedSite}
+                links={shareLinks}
+                visitorCount={siteVisitors[selectedSite.id]}
+                pauseLivePreview={searchFocused}
+                menuActions={buildCardActionLayers({
+                  site: selectedSite,
+                  caps: siteCaps(selectedSite),
+                  omitShare: true,
+                  ...siteActionHandlers(selectedSite),
+                }).menu}
+                onGuestPreview={(site) => handleVisitSite(site)}
+                onManageShares={(site) => { setShareTargetId(site.id); setShowSharesPanel(true); }}
+                onCreateShare={(site, anchor) => handleShare(site.id, anchor)}
+                onRenew={(link) => { setShareTargetId(link.siteId ?? null); setShowSharesPanel(true); }}
+                onAnalytics={() => setShowAnalytics(true)}
+                onClearSelection={() => setSelectedIds(new Set())}
+              />
+            ) : selectedIds.size > 1 ? (
+              <SiteBatchPanel
+                count={selectedIds.size}
+                canShare={teamScope.scope !== 'team' || canShareInWebHosting(myWebHostingRole)}
+                canDelete={teamScope.scope !== 'team' || myWebHostingRole === 'owner'}
+                groupPicker={batchGroupPicker}
+                onBatchShare={handleBatchShare}
+                onBatchDelete={handleBatchDelete}
+                onClearSelection={() => setSelectedIds(new Set())}
+              />
+            ) : (
+              <SiteContextPanel
+                sites={displaySites}
+                links={shareLinks}
+                onPick={(site) => setSelectedIds(new Set([site.id]))}
+                onRenew={(link) => { setShareTargetId(link.siteId ?? null); setShowSharesPanel(true); }}
+              />
+            )}
+          </QuickRail>
         )}
       </div>
 
@@ -3221,7 +3186,6 @@ export function SiteListItem({ site, showFolder = false, pauseLivePreview, selec
     mime: WEB_PAGE_MIME,
     id: site.id,
     label: site.title,
-    icon: 'WEB',
   });
   // 访问地址与 SiteCard 网格视图一致：统一走 /s/wp/{token}，避免列表/网格切换得到不同 URL
   const handleVisit = () => {
