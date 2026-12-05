@@ -11,6 +11,10 @@ name: CDS Prebuilt (self-update express)
 # 打包先推到 candidate-<sha>，没有任何部署会拉这个标签；publish 之后才有 sha-<sha>，
 # 并额外留一个 verified-<指纹>。以后任何提交的指纹相同（合并 PR 后的 main 几乎总是如此），
 # 就直接拿那份已验证的镜像改写提交号发布，不重测、不重编。要强制重来，手动触发时勾 full_rebuild。
+#
+# cds-design-cover 里安装浏览器和字体的那层有 345 MB。镜像内嵌缓存信息，publish 在全部通过后把
+# layers-<Dockerfile 指纹> 指过来，下次打包从它取回没变的层，摘要不变，主站更新后就不用重新下载。
+# 基础镜像 node:20-slim 更新时这些层仍会重建，浏览器和系统补丁不会一直停在旧版。
 
 on:
   push:
@@ -54,6 +58,7 @@ jobs:
     outputs:
       inputs: ${{ steps.find.outputs.inputs }}
       reuse: ${{ steps.find.outputs.reuse }}
+      layers: ${{ steps.find.outputs.layers }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -91,6 +96,7 @@ jobs:
             done
           fi
           echo "inputs=$inputs" >> "$GITHUB_OUTPUT"
+          echo "layers=layers-$(git rev-parse HEAD:cds/Dockerfile.design-cover)" >> "$GITHUB_OUTPUT"
           echo "reuse=$reuse" >> "$GITHUB_OUTPUT"
           if [ "$reuse" = true ]; then
             echo "这份内容已经测过并打过包，直接改写提交号发布。" >> "$GITHUB_STEP_SUMMARY"
@@ -305,6 +311,9 @@ jobs:
           push: false
           tags: ghcr.io/${{ github.repository_owner }}/${{ github.event.repository.name }}/cds-design-cover:candidate-${{ github.sha }}
           labels: ${{ steps.meta.outputs.labels }}
+          # 标签还不存在时只是没有缓存可用，照常从头打包。
+          cache-from: type=registry,ref=ghcr.io/${{ github.repository_owner }}/${{ github.event.repository.name }}/cds-design-cover:${{ needs.prepare.outputs.layers }}
+          cache-to: type=inline
 
       - name: Verify isolated design cover capture
         run: node cds/scripts/verify-design-cover-container.mjs ghcr.io/${{ github.repository_owner }}/${{ github.event.repository.name }}/cds-design-cover:candidate-${{ github.sha }}
@@ -480,6 +489,7 @@ jobs:
         if: needs.prepare.outputs.reuse != 'true'
         env:
           RUNTIME: ${{ github.event_name == 'workflow_dispatch' && inputs.capacity_standard_runtime }}
+          LAYERS: ${{ needs.prepare.outputs.layers }}
         run: |
           set -euo pipefail
           images="cds-design-cover cds-preview cds-dist"
@@ -490,6 +500,7 @@ jobs:
           for image in cds-design-cover cds-preview cds-dist; do
             docker buildx imagetools create --prefer-index=false -t "$IMAGES/$image:verified-$INPUTS" "$IMAGES/$image:candidate-$GITHUB_SHA"
           done
+          docker buildx imagetools create --prefer-index=false -t "$IMAGES/cds-design-cover:$LAYERS" "$IMAGES/cds-design-cover:candidate-$GITHUB_SHA"
 
       - name: Move the branch tag for troubleshooting
         if: github.ref_type == 'branch'

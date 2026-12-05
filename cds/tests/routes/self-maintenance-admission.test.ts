@@ -1013,4 +1013,58 @@ describe('同实例四入口维护准入与真实请求完成条件', { timeout:
     expect.soft(ownedDeletes.some(receipt => receipt.removed.some(target => path.dirname(target) === web
       && path.basename(target).startsWith('dist.previous.old.')))).toBe(true);
   });
+
+  it.each([
+    { name: '依赖没变且现成产物可用：全程不备份依赖', dependenciesChanged: false, prebuilt: true, saved: [true] },
+    { name: '依赖变了：更新前连依赖一起备份', dependenciesChanged: true, prebuilt: true, saved: [false] },
+    { name: '依赖没变但现成产物拿不到：安装依赖之前先补存', dependenciesChanged: false, prebuilt: false, saved: [true, undefined] },
+  ])('self-update $name', async ({ dependenciesChanged, prebuilt, saved }) => {
+    fullWorkflow = true;
+    vi.stubEnv('CDS_SELFUPDATE_PREBUILT', '1');
+    vi.stubEnv('CDS_SELFUPDATE_PREBUILT_REPO', 'fixture/owned-cds');
+    const cds = path.join(root, 'cds');
+    for (const dir of ['node_modules', 'web/node_modules']) {
+      fs.mkdirSync(path.join(cds, dir), { recursive: true }); fs.writeFileSync(path.join(cds, dir, 'fixture.js'), 'installed');
+    }
+    const cid = 'c'.repeat(64), events: string[] = [], flags: Array<boolean | undefined> = [];
+    const execute = filesPool.execOwnedOperation.bind(filesPool);
+    vi.spyOn(filesPool, 'execOwnedOperation').mockImplementation((cmd, options) => {
+      if (/self-maintenance-files-process/.test(cmd)) {
+        const input = JSON.parse(options.stdin || '{}') as { action: string; withoutDependencies?: boolean };
+        events.push(input.action);
+        flags.push(input.action === 'snapshot' ? input.withoutDependencies === true : undefined);
+      }
+      return execute(cmd, options);
+    });
+    transport = async (cmd, _options, result) => {
+      if (cmd.startsWith('git diff --quiet ')) return { ...ok(), exitCode: dependenciesChanged ? 1 : 0 };
+      if (cmd.startsWith('docker pull ') && !prebuilt) return { ...ok(), exitCode: 1, stderr: 'manifest unknown' };
+      if (cmd.startsWith('docker create ')) return ok(cid);
+      const copied = /^docker cp \S+:(\/\S+) (\S+)$/.exec(cmd);
+      if (copied) {
+        const [, from, to] = copied;
+        if (from === '/manifest.json') fs.writeFileSync(to, JSON.stringify({ schema: 1, sha }));
+        if (from === '/dist/.') fs.writeFileSync(path.join(to, 'index.js'), 'prebuilt backend');
+        if (from === '/web-dist/.') {
+          fs.writeFileSync(path.join(to, 'index.html'), '<script src="/app.js"></script>');
+          fs.writeFileSync(path.join(to, 'app.js'), 'prebuilt web');
+        }
+      }
+      if (cmd.startsWith('pnpm install')) events.push('install');
+      return result;
+    };
+    const { entered, fire } = observeRestartTimers();
+    const first = post('self-update', { branch: 'main', drainTimeoutMs: 0, force: false });
+    await entered; fire(500);
+    const reply = await first;
+    expect(reply.raw).toContain('event: done'); expect(reply.raw).not.toContain('event: error');
+    expect(flags).toEqual(saved);
+    expect(fs.readFileSync(path.join(cds, 'dist/index.js'), 'utf8')).toBe(prebuilt ? 'prebuilt backend' : 'new backend');
+    if (prebuilt) expect(events).toEqual(['snapshot']);
+    else {
+      expect(events.slice(0, 3)).toEqual(['snapshot', 'dependencies', 'install']);
+      expect(reply.raw).toContain('依赖目录已备份');
+    }
+    expect(reply.raw.includes('依赖没有变化，未重复备份')).toBe(!dependenciesChanged);
+  });
 });
