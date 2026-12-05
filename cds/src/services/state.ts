@@ -1333,24 +1333,28 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
 
 
 
-  /** 验收切片在 flush 成功前不对读取发布，失败不留下虚假领取状态。 */
+  /** 验收切片在 flush 成功前不对读取发布，失败不留下虚假领取状态。changed 声明这次改了哪几轮；不给就整体重写。 */
   async persistAcceptanceState(
     templates: import('../acceptance-types.js').AcceptanceTemplate[],
     tasks: import('../acceptance-types.js').StoredAcceptanceTask[],
+    changed?: { taskIds: string[]; templates: boolean },
   ): Promise<void> {
+    const hints: StateSaveHint[] = changed
+      ? [...changed.taskIds.map((id): StateSaveHint => ({ kind: 'acceptanceTasks', id })), ...(changed.templates ? [{ kind: 'global' } as const] : [])]
+      : [{ kind: 'acceptanceTasks' }, { kind: 'global' }];
     const previousTemplates = this.state.acceptanceTemplates;
     const previousTasks = this.state.acceptanceTasks;
     // backingStore.save 可以排队，故必须等待 flush；不能用 save 的返回值冒充落库。
     this.state.acceptanceTemplates = templates;
     this.state.acceptanceTasks = tasks;
     try {
-      this.save([{ kind: 'global' }]);
+      this.save(hints);
       await this.flush();
     } catch (error) {
       this.state.acceptanceTemplates = previousTemplates;
       this.state.acceptanceTasks = previousTasks;
       // 尝试撤回可能已入队的快照；失败仍向调用者报告，不返回租约票据。
-      try { this.save([{ kind: 'global' }]); await this.flush(); } catch { /* 原错误为权威结果 */ }
+      try { this.save(hints); await this.flush(); } catch { /* 原错误为权威结果 */ }
       throw error;
     }
   }
