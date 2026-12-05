@@ -2316,6 +2316,10 @@ export interface CdsState {
   monitorSubscriptions?: Record<string, { subscribed: boolean; updatedAt: string; updatedBy: string }>;
   monitorNotifications?: import('./services/alarm-route.js').MonitorNotificationSettings;
   mcpMonitorAudits?: import('./services/mcp-monitor.js').McpCallEvidence[];
+  /** 待建索引：每条分支最近一次比对的摘要（发布页提醒用），key 为 branchId。旧状态可缺省。 */
+  indexPlanSummaries?: Record<string, IndexPlanSummary>;
+  /** 待建索引执行审计（谁确认、建了哪些、结果），新的在前，最多 200 条。旧状态可缺省。 */
+  indexApplyAudits?: import('./services/mongo-index-catalog.js').IndexApplyJob[];
   /**
    * 落库的发布前检查结论，key 为 ReleasePreflightRecord.id。
    * 存量 state.json / mongo global 文档里**没有这个键**，所有读处必须 `?.` 兜底，
@@ -5538,4 +5542,16 @@ export interface IShellExecutor {
   exec(command: string, options?: ExecOptions): Promise<ExecResult>;
   /** 非紧急纯读取：已有隔离操作池承接，不占健康池或保留清理槽；缺能力时调用方保持未知。 */
   execBackgroundObservation?(command: string, options?: ExecOptions): Promise<ExecResult>;
+}
+
+export interface IndexPlanSummary {
+  branchId: string;
+  projectId: string;
+  branch: string;
+  dbName: string;
+  checkedAt: string;
+  missing: number;
+  ready: number;
+  blocked: number;
+  catalogSha: string;
 }

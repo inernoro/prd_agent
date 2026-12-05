@@ -1,4 +1,5 @@
 import { MotionLink as Link, useSurfaceNavigate as useNavigate } from '@/components/layout/RouteMotion';
+import { PendingIndexReminder } from './release-center/PendingIndexReminder';
 import { RELEASE_CENTER_BODY_CLASS, RELEASE_CENTER_SECTIONS_CLASS, ReleaseCenterNavigation, ReleaseCenterSkeleton } from '@/components/skeletons/ReleaseCenterSkeleton';
 /**
  * 站点发布中心 v2 —— 环境是骨架，不是一堆等权重的配置方框。
@@ -755,6 +756,7 @@ export function ReleaseCenterPage(): JSX.Element {
             ) : null}
 
             {state.status === 'error' ? <ErrorBlock message={state.message} /> : null}
+            {projectAvailable ? <PendingIndexReminder projectId={projectId} /> : null}
             {projectsLoaded && !projectAvailable && state.status !== 'error' ? <div role="alert" className="rounded-md border border-warn/30 bg-warn-soft p-5 text-sm">{projects.length ? '当前链接或上次选择的项目不在此实例中，请从上方重新选择项目。' : '当前实例还没有可用项目，请先创建项目。'}</div> : null}
             {state.status === 'ok' && refreshError ? <div role="alert" className="mb-4 space-y-2 rounded-md border border-destructive/30 p-3 text-sm">
               <p>刷新失败，保留上次结果：{refreshError}</p>

@@ -54,6 +54,7 @@ import { createProjectMigrationRouter } from './routes/project-migration.js';
 import { createProjectStorageRouter } from './routes/project-storage.js';
 import { createProjectDbIsolationRouter } from './routes/project-db-isolation.js';
 import { createDbProbeRouter } from './routes/db-probe.js';
+import { createMongoIndexRouter } from './routes/mongo-indexes.js';
 import { createDbLedgerRouter } from './routes/db-ledger.js';
 import { createCacheRouter } from './routes/cache.js';
 import { createScheduledJobsRouter } from './routes/scheduled-jobs.js';
@@ -1169,6 +1170,11 @@ export function resolveApiLabel(method: string, path: string): string {
     'GET /projects/:id/db-isolation': '查看数据库隔离',
     'PUT /projects/:id/db-isolation': '设置数据库隔离',
     'GET /branches/:id/db-probe': '实测数据库连接',
+    'GET /branches/:id/index-plan': '检查待建索引',
+    'POST /branches/:id/index-plan/apply': '确认建索引',
+    'GET /index-apply-jobs/:jobId': '查看建索引进度',
+    'GET /branches/:id/index-apply-audits': '建索引记录',
+    'GET /projects/:projectId/index-plan-summaries': '待建索引摘要',
     'GET /projects/:id/db-ledger': '查看数据台账',
     'POST /projects/:id/db-ledger/scan': '扫描补录派生库',
     'POST /projects/:id/db-ledger/:entryId/backup': '备份派生库',
@@ -1718,6 +1724,11 @@ export function resolveApiLabel(method: string, path: string): string {
     [/^GET \/projects\/[^/]+\/db-isolation$/, '查看数据库隔离'],
     [/^PUT \/projects\/[^/]+\/db-isolation$/, '设置数据库隔离'],
     [/^GET \/branches\/[^/]+\/db-probe$/, '实测数据库连接'],
+    [/^GET \/branches\/[^/]+\/index-plan$/, '检查待建索引'],
+    [/^POST \/branches\/[^/]+\/index-plan\/apply$/, '确认建索引'],
+    [/^GET \/index-apply-jobs\/[^/]+$/, '查看建索引进度'],
+    [/^GET \/branches\/[^/]+\/index-apply-audits$/, '建索引记录'],
+    [/^GET \/projects\/[^/]+\/index-plan-summaries$/, '待建索引摘要'],
     [/^GET \/projects\/[^/]+\/db-ledger$/, '查看数据台账'],
     [/^POST \/projects\/[^/]+\/db-ledger\/scan$/, '扫描补录派生库'],
     [/^POST \/projects\/[^/]+\/db-ledger\/[^/]+\/backup$/, '备份派生库'],
@@ -5728,6 +5739,11 @@ export function createServer(deps: ServerDeps): express.Express {
   }));
   app.use('/api', createDbProbeRouter({
     stateService: deps.stateService,
+    assertProjectAccess: assertProjectAccess as any,
+  }));
+  app.use('/api', createMongoIndexRouter({
+    stateService: deps.stateService,
+    repoRoot: deps.config.repoRoot,
     assertProjectAccess: assertProjectAccess as any,
   }));
   app.use('/api', createDbLedgerRouter({
