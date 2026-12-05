@@ -22,6 +22,8 @@ const PHASES: { key: GatherPhase; label: string }[] = [
 const REST_MS = 1300;
 /** 句子飞到以后，先站这么久再往里落 */
 const STAND_MS = 700;
+/** 目标定了，还站着的句子先用这么久收掉，再出标题 */
+const CLEAR_MS = 260;
 const ease = (t: number) => t < 0 ? 0 : t > 1 ? 1 : t * t * (3 - 2 * t);
 const rand = (n: number) => { const v = Math.sin(n * 127.1) * 43758.5453; return v - Math.floor(v); };
 const absorbAt = (i: number) => 1500 + i * 420;
@@ -52,6 +54,8 @@ export function GatherStage({ session, onPhase, lines, flight }: { session: Sess
   const model = useRef({ session, strips, phase, count: roots.length });
   model.current = { session, strips, phase, count: roots.length };
   const [arrived, setArrived] = useState(false);
+  /* 句子都收掉了：标题才出来，两样不同时在一个地方 */
+  const [clear, setClear] = useState(false);
 
   useEffect(() => {
     if (!settling || run || !arrived) return;
@@ -65,7 +69,8 @@ export function GatherStage({ session, onPhase, lines, flight }: { session: Sess
     const small = window.matchMedia('(max-width: 767px) and (max-height: 740px)');
     let begin = performance.now();
     const born: number[] = [], flew = flight.current.at < 1;
-    let standUntil = 0;
+    let standUntil = 0, leaving = 0;
+    const stood: number[] = [];
     let frame = 0, last = 0, formed = 0;
     const colors = new Map<string, string>();
     const colorOf = (value: string) => {
@@ -88,7 +93,9 @@ export function GatherStage({ session, onPhase, lines, flight }: { session: Sess
       const flying = flight.current.at < 1;
       if (flying) standUntil = now + STAND_MS;
       if (now < standUntil) begin = now - 1050;
-      if (!waiting && !formed) formed = now;
+      if (!waiting && !flying && !leaving) { leaving = now; rs.forEach((_, i) => { stood[i] = Number(quotes.current[i]?.style.opacity ?? 0); }); }
+      const rest = !leaving ? 1 : still || Math.max(0, ...stood) < 0.02 ? 0 : Math.max(0, 1 - (now - leaving) / CLEAR_MS);
+      if (!rest && !formed) { formed = now; setClear(true); }
       const since = formed ? now - formed : 0;
       /* 还在想的时候，一轮汇完停一停再来一轮 */
       const round = absorbAt(rs.length) + 1600, t = waiting ? (still ? 1200 : (now - begin) % round) : round;
@@ -99,8 +106,8 @@ export function GatherStage({ session, onPhase, lines, flight }: { session: Sess
         if (!node) return;
         if (narrow && i >= rowsOf.fit) { node.style.opacity = '0'; node.dataset.out = ''; return; }
         delete node.dataset.out;
-        /* 方向开始写了：没落完的就在原地淡掉，不往星上跳。静的时候直接收起，不留一层淡字 */
-        if (!waiting && !flying) { node.style.opacity = still ? '0' : String(Math.max(0, Number(node.style.opacity) - 0.08)); return; }
+        /* 目标定了：没落完的就在原地收掉，不往星上跳。静的时候直接收起，不留一层淡字 */
+        if (leaving) { node.style.opacity = String(stood[i] * rest); return; }
         const left = i % 2 === 0, row = Math.floor(i / 2), rows = left ? Math.ceil(rs.length / 2) : Math.floor(rs.length / 2);
         const nw = node.offsetWidth, nh = node.offsetHeight;
         /* 左右两列对着核站，中间一行离核最远，形成一个弧 */
@@ -133,7 +140,7 @@ export function GatherStage({ session, onPhase, lines, flight }: { session: Sess
 
       planets.current.forEach((node, i) => {
         if (!node) return;
-        if (i < count && born[i] === undefined) born[i] = Math.max(now, formed + 620 + i * 160, (born[i - 1] ?? 0) + 320);
+        if (i < count && formed && born[i] === undefined) born[i] = Math.max(now, formed + 620 + i * 160, (born[i - 1] ?? 0) + 320);
         const k = born[i] === undefined ? 0 : still ? 1 : ease((now - born[i]) / 780);
         const tx = w * (narrow ? 0.2 + i * 0.3 : 0.24 + i * 0.26), { y: ty, scale } = planetSpot({ wish: h * (narrow ? 0.8 : 0.82), below, above, tall: node.offsetHeight });
         /* 方向从原点那句话下面走出来，不从字上穿过 */
@@ -167,7 +174,7 @@ export function GatherStage({ session, onPhase, lines, flight }: { session: Sess
           <p>{strip.text}</p><small><i />{strip.from}</small>
         </blockquote>
       ))}
-      <h2 ref={goal} className="emw-gather-origin" data-on={current >= 2 || undefined}>{session.origin?.title ?? (current >= 2 ? session.title : '')}</h2>
+      <h2 ref={goal} className="emw-gather-origin" data-on={(current >= 2 && clear) || undefined}>{session.origin?.title ?? (current >= 2 ? session.title : '')}</h2>
       {[0, 1, 2].map(i => <div key={i} ref={el => { planets.current[i] = el; }} className="emw-gather-planet" style={{ opacity: 0 }}><Planet index={i} size={84} /><strong>{roots[i]?.title}</strong></div>)}
       <div ref={progress} className="emw-progress" role="status">
         <ol className="emw-phases" aria-label="涌现进度">{PHASES.map((p, i) => <li key={p.key} data-state={i < current ? 'done' : i === current ? 'active' : 'todo'}><i aria-hidden />{p.label}</li>)}</ol>

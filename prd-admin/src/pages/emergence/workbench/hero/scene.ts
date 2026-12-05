@@ -42,14 +42,15 @@ export function layoutAt(home: Layout, next: Layout['core'], launch: number): La
   return { ...home, core, quiet, field: mix(home.field, home.field * 0.8, k) };
 }
 
-/** 转场多少秒，走回来多少秒 */
-const GO = 1.9, BACK = 0.9;
+/** 转场多少秒，走回来多少秒。按钟走，不按帧走：帧再少、窗口去后台再回来，也在这个时间里到 */
+export const GO = 1.9;
+const BACK = 0.9;
 
 export function createScene(host: SceneHost): Scene {
   /* 前面垫着同一颗核的静态图，画布直接以完整的样子淡进来，不从暗变亮 */
   const sig: Signals = { time: 0, intro: 1, pointer: { x: 0, y: 0, on: 0 }, near: 0, typing: 0, fed: 0, press: 0, launch: 0, still: host.still };
   const want = { px: 0, py: 0, on: 0, press: 0, hover: false, fed: 0, launch: 0 };
-  let fx: Fx | undefined;
+  let fx: Fx | undefined, clock = 0;
   const layout = () => layoutAt(host.home(), sig.launch > 0 ? host.next() : host.home().core, sig.launch);
   const runner = new Runner({
     canvas: host.canvas, still: host.still, startAt: 23.5, onFirstFrame: host.onFirstFrame, onLost: host.onLost, layout,
@@ -64,7 +65,8 @@ export function createScene(host: SceneHost): Scene {
       sig.fed += (want.fed - sig.fed) * damp(2.2);
       sig.press += (want.press - sig.press) * damp(want.press ? 16 : 6);
       if (sig.launch !== want.launch) {
-        sig.launch = host.still ? want.launch : want.launch > sig.launch ? Math.min(1, sig.launch + dt / GO) : Math.max(0, sig.launch - dt / BACK);
+        const was = clock, gone = ((clock = performance.now()) - was) / 1000;
+        sig.launch = host.still ? want.launch : want.launch > sig.launch ? Math.min(1, sig.launch + gone / GO) : Math.max(0, sig.launch - gone / BACK);
         /* 走回首页以后，落过位的字回到河里 */
         if (sig.launch === 0) fx!.land([]);
         host.onLaunch(sig.launch);
@@ -79,7 +81,7 @@ export function createScene(host: SceneHost): Scene {
     pointer(x, y, on) { want.px = x; want.py = y; want.on = on ? 1 : 0; runner.invalidate(); },
     hover(on) { want.hover = on; runner.invalidate(); },
     press(on) { want.press = on ? 1 : 0; runner.invalidate(); },
-    launch(on) { want.launch = on ? 1 : 0; runner.invalidate(); },
+    launch(on) { want.launch = on ? 1 : 0; clock = performance.now(); runner.invalidate(); },
     land(strips) { fx!.land(strips); },
     redraw() { runner.invalidate(); },
     dispose() { runner.dispose(); },

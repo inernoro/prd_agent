@@ -28,7 +28,9 @@ const show = async () => { await act(async () => root.render(<MemoryRouter initi
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('matchMedia', (q: string) => ({ matches: reduced && q.includes('reduced-motion'), addEventListener: vi.fn(), removeEventListener: vi.fn() }));
-  HTMLCanvasElement.prototype.getContext = vi.fn(() => null) as never; Range.prototype.getBoundingClientRect = () => new DOMRect();
+  /* 这里当作有显卡的电脑；没有显卡的在 motion.test.ts */
+  HTMLCanvasElement.prototype.getContext = ((kind: string) => kind === 'webgl2' ? { RENDERER: 1, getExtension: () => null, getParameter: () => 'ANGLE (NVIDIA GeForce RTX 4060)' } : null) as never;
+  Range.prototype.getBoundingClientRect = () => new DOMRect();
   reduced = false; scene.webgl = true; localStorage.clear();
   scene.create.mockReset().mockImplementation((h: { canvas: HTMLCanvasElement }) => ({ canvas: h.canvas, lines: vi.fn(), typed: vi.fn(), pointer: vi.fn(), hover: vi.fn(), press: vi.fn(), launch: vi.fn(), land: vi.fn(), redraw: vi.fn(), dispose: vi.fn() }));
   api.trees.mockResolvedValue({ success: true, data: { total: 0, items: [] } }); api.material.mockReset();

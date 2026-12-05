@@ -4,11 +4,16 @@ import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
-let reduce = false, renderer: string | undefined;
+let reduce = false, strict = false, drew = 0, renderer: string | undefined;
 beforeEach(() => {
-  vi.resetModules(); localStorage.clear(); reduce = false; renderer = 'ANGLE (NVIDIA GeForce RTX 4060)';
+  vi.resetModules(); localStorage.clear(); reduce = strict = false; renderer = 'ANGLE (NVIDIA GeForce RTX 4060)';
   vi.stubGlobal('matchMedia', () => ({ matches: reduce, addEventListener: vi.fn(), removeEventListener: vi.fn() }));
-  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation((() => renderer && { RENDERER: 1, getExtension: (name: string) => name.includes('debug') ? { UNMASKED_RENDERER_WEBGL: 2 } : { loseContext: vi.fn() }, getParameter: (key: number) => key === 2 ? renderer : 'WebKit WebGL' }) as never);
+  drew = 0;
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(((_: string, o?: { failIfMajorPerformanceCaveat?: boolean }) => {
+    if (!renderer || (o?.failIfMajorPerformanceCaveat && strict)) return null;
+    if (!o?.failIfMajorPerformanceCaveat) drew += 1;
+    return { RENDERER: 1, getExtension: (name: string) => name.includes('debug') ? { UNMASKED_RENDERER_WEBGL: 2 } : { loseContext: vi.fn() }, getParameter: (key: number) => key === 2 ? renderer : 'WebKit WebGL' };
+  }) as never);
 });
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
@@ -16,14 +21,27 @@ it('有显卡、没要求减少动态，就动', async () => {
   const m = await import('../hero/motion');
   expect([m.isStill(), m.hasWebGL()]).toEqual([false, true]);
 });
-it.each(['Google SwiftShader', 'llvmpipe (LLVM 15.0)', 'Microsoft Basic Render Driver'])('靠处理器画的（%s）先给静帧，画面还在，点过就动，下次也记得', async (name) => {
-  renderer = `ANGLE (${name})`;
+it.each(['Google SwiftShader', 'llvmpipe (LLVM 15.0)', 'Microsoft Basic Render Driver'])('靠处理器画的（%s）只放静态图，不去建慢画布；点过才画，下次也记得', async (name) => {
+  for (strict of [true, false]) {
+    vi.resetModules(); localStorage.clear(); drew = 0; renderer = `ANGLE (${name})`;
+    const m = await import('../hero/motion');
+    expect([m.isStill(), m.onlyImage(), drew]).toEqual([true, true, 0]);
+    m.allowMotion();
+    expect([m.isStill(), m.onlyImage(), m.hasWebGL()]).toEqual([false, false, true]);
+    vi.resetModules();
+    expect((await import('../hero/motion')).onlyImage()).toBe(false);
+  }
+});
+it('有显卡但要减少动态：画一张静帧，不是只放图', async () => {
+  reduce = true;
   const m = await import('../hero/motion');
-  expect([m.isStill(), m.hasWebGL()]).toEqual([true, true]);
+  expect([m.isStill(), m.onlyImage()]).toEqual([true, false]);
+});
+it('完全没有 WebGL：只放图，点过也不去画', async () => {
+  renderer = undefined;
+  const m = await import('../hero/motion');
   m.allowMotion();
-  expect(m.isStill()).toBe(false);
-  vi.resetModules();
-  expect((await import('../hero/motion')).isStill()).toBe(false);
+  expect(m.hasWebGL()).toBe(false);
 });
 it('浏览器不让存，点了也管这一次', async () => {
   reduce = true;

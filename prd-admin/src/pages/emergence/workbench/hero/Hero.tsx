@@ -8,7 +8,7 @@ import stillDesk from '@/assets/emergence/river.webp';
 import stillPhone from '@/assets/emergence/river-phone.webp';
 import { useWorkbench } from '../store';
 import type { RiverLine } from './lines';
-import { allowMotion, hasWebGL, useStill } from './motion';
+import { allowMotion, hasWebGL, onlyImage, useStill } from './motion';
 import type { Scene } from './scene';
 import type { LandStrip, Layout, Rect } from './types';
 
@@ -16,6 +16,8 @@ import type { LandStrip, Layout, Rect } from './types';
 const SPAN = 4.3;
 /** 句子站好以后，画布上的字和页面上的字在这一段里交接 */
 export const HAND_OVER = { from: 0.68, for: 0.12 };
+/** 转场最多等这么久，比它自己走完（scene.ts 的 GO）多留一点 */
+const LATE_MS = 2300;
 /** 转场和汇聚那一幕之间传的两样东西：走到哪了，句子站在哪 */
 export interface Flight { at: number; place?: (strips: HTMLElement[]) => void }
 
@@ -98,7 +100,7 @@ export function Hero({ phone, lines, fed, held, flying, flight, onLive, onLanded
 
   useEffect(() => {
     const el = pageOf(), host = root.current;
-    if (!el || !host || !hasWebGL()) return;
+    if (!el || !host || onlyImage() || !hasWebGL()) return;
     let gone = false;
     const canvas = document.createElement('canvas'), off = new AbortController(), on = { signal: off.signal };
     const stop = () => { setReady(false); now.current.onLive(false); if (now.current.flying) now.current.onLanded(); };
@@ -150,12 +152,16 @@ export function Hero({ phone, lines, fed, held, flying, flight, onLive, onLanded
     if (!scene.current) return;
     if (flying) { flight.current = { at: 0, place: strips => scene.current?.land(glyphsOf(strips, root.current!.getBoundingClientRect())) }; }
     scene.current.launch(flying);
+    if (!flying) return;
+    /* 画不动、迟迟没有下一帧的时候，到点也换成页面上的字 */
+    const late = window.setTimeout(() => now.current.onLanded(), LATE_MS);
+    return () => window.clearTimeout(late);
   }, [flying, flight]);
 
   return <>
     <div ref={root} className="emw-hero-fx" data-testid="hero-fx" data-ready={ready || undefined} data-still={still || undefined} aria-hidden="true">
       <img src={phone ? stillPhone : stillDesk} alt="" style={{ '--span': SPAN } as CSSProperties} />
     </div>
-    {still && ready && !flying && <button type="button" className="emw-motion" data-testid="play-motion" onClick={() => { setReady(false); allowMotion(); }}><Play size={13} fill="currentColor" aria-hidden />播放动效</button>}
+    {still && (ready || onlyImage()) && !flying && <button type="button" className="emw-motion" data-testid="play-motion" onClick={() => { setReady(false); allowMotion(); }}><Play size={13} fill="currentColor" aria-hidden />播放动效</button>}
   </>;
 }

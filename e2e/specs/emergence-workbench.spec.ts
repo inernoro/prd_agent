@@ -21,6 +21,23 @@ const watchLanding = () => {
     return r;
   };
 };
+/** 每秒只给 10 帧，标题和句子在不在同一个地方 30 毫秒看一次 */
+const watchOverlap = () => {
+  const seen = { flew: 0, over: [] as string[] }; let from = 0;
+  Object.assign(window, { seen, slow: () => { window.requestAnimationFrame = (f) => window.setTimeout(() => f(performance.now()), 100); window.cancelAnimationFrame = (n) => window.clearTimeout(n); } });
+  window.setInterval(() => {
+    const title = document.querySelector('.emw-gather-origin'), flying = document.querySelector('.emw[data-flying]');
+    if (flying) { from ||= performance.now(); seen.flew = performance.now() - from; }
+    if (!title?.textContent || Number(getComputedStyle(title).opacity) < 0.05) return;
+    if (flying) seen.over.push('还在飞，标题就出来了');
+    const range = document.createRange(); range.selectNodeContents(title);
+    const a = range.getBoundingClientRect();
+    for (const strip of Array.from(document.querySelectorAll<HTMLElement>('.emw-strip'))) {
+      const b = strip.getBoundingClientRect();
+      if (Number(strip.style.opacity) >= 0.05 && Math.min(a.right, b.right) > Math.max(a.left, b.left) && Math.min(a.bottom, b.bottom) > Math.max(a.top, b.top)) seen.over.push(`标题压着「${strip.textContent}」`);
+    }
+  }, 30);
+};
 /** 页面上的句子现在站在哪。放不下、没站出来的不算 */
 const standing = (page: Page) => page.evaluate(() => {
   const core = document.querySelector('.emw-core')!.getBoundingClientRect();
@@ -29,7 +46,7 @@ const standing = (page: Page) => page.evaluate(() => {
     const r = range.getBoundingClientRect(); return { text: p.textContent!, opacity: Number(e.style.opacity), l: r.left, t: r.top, r: r.right, b: r.bottom };
   }) };
 });
-const home = async (page: Page) => { await page.goto('/emergence'); await page.locator(id('launch')).waitFor(); await expect(page.locator(`${id('hero-fx')}[data-ready]`)).toBeAttached({ timeout: 20_000 }); };
+const home = async (page: Page) => { await page.goto('/emergence'); await page.locator(id('launch')).waitFor(); await page.waitForTimeout(600); };
 const stands = (at: Awaited<ReturnType<typeof standing>>, phone: boolean) => {
   expect(at.strips.length, '站出来的句子').toBeGreaterThanOrEqual(phone ? 3 : 6);
   expect(apart(at.strips), '句子互不重叠').toBe(true);
@@ -78,6 +95,50 @@ for (const [name, viewport] of [['桌面', { width: 1440, height: 900 }], ['手�
     });
   });
 }
+
+for (const [name, viewport] of [['桌面', { width: 1440, height: 900 }], ['手机', { width: 390, height: 844 }]] as const) test.describe(`${name}，每秒只有 10 帧`, () => {
+  const phone = name === '手机';
+  test.use({ viewport, hasTouch: phone, isMobile: phone });
+  test('句子两秒左右就到，模型写得再快，标题也等句子收完才出来', async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem('emergence-hero-motion', 'on'));
+    await page.addInitScript(watchOverlap);
+    await installEmergenceFixture(page, { thinkMs: 600 });
+    await page.goto('/emergence');
+    await expect(page.locator(`${id('hero-fx')}[data-ready]`)).toBeAttached({ timeout: 20_000 });
+    await page.evaluate(() => (window as unknown as { slow(): void }).slow());
+    await page.locator(id('launch')).click();
+    await expect(page.locator('.emw[data-flying]')).toBeAttached();
+    await expect(page.locator('.emw-gather-origin[data-on]')).toBeVisible({ timeout: 8000 });
+    await expect(page.locator(id(phone ? 'direction-list' : 'direction-map'))).toBeVisible({ timeout: 40_000 });
+    const seen = await page.evaluate(() => (window as unknown as { seen: { flew: number; over: string[] } }).seen);
+    expect([...new Set(seen.over)]).toEqual([]);
+    expect(seen.flew, '真的飞过').toBeGreaterThan(800);
+    expect(seen.flew, '两秒左右到位').toBeLessThan(2800);
+  });
+});
+
+test('没有显卡：一帧都不画，用静态图，点「播放动效」才画', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.addInitScript(() => {
+    const open = HTMLCanvasElement.prototype.getContext, asked: string[] = [];
+    Object.assign(window, { asked });
+    HTMLCanvasElement.prototype.getContext = function (this: HTMLCanvasElement, kind: string, options?: { failIfMajorPerformanceCaveat?: boolean }) {
+      if (kind !== 'webgl2') return (open as (...a: unknown[]) => unknown).call(this, kind, options);
+      if (options?.failIfMajorPerformanceCaveat) return null;
+      asked.push(kind);
+      return (open as (...a: unknown[]) => unknown).call(this, kind, options);
+    } as never;
+  });
+  await installEmergenceFixture(page); await home(page);
+  await page.waitForTimeout(1500);
+  const fx = page.locator(id('hero-fx'));
+  expect(await page.evaluate(() => (window as unknown as { asked: string[] }).asked)).toEqual([]);
+  await expect(fx.locator('canvas')).toHaveCount(0);
+  expect(await fx.locator('img').evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
+  await page.locator(id('play-motion')).click();
+  await expect(fx.locator('canvas')).toHaveCount(1, { timeout: 20_000 });
+  await expect(page.locator(id('play-motion'))).toHaveCount(0);
+});
 
 test.describe('画布', () => {
   test.use({ viewport: { width: 1280, height: 800 } });
