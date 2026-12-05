@@ -10,7 +10,8 @@ const origin = 'https://cds-design.invalid';
 const host = origin + '/workspace';
 // A busy host needs longer to settle a page after a click. A passing step never waits for this limit.
 const stepMs = 6000;
-// When more work is waiting than the host has cores, a timeout says nothing about the draft. Windows reports no load.
+// When more work is waiting than the host has cores, a page that never opened or a control
+// that never appeared says nothing about the draft. A wrong result that was read is still wrong. Windows reports no load.
 const hostIsBusy = () => loadavg()[0] > availableParallelism() * 1.2;
 const nativeChecks = ['media-playing', 'audio-playing', 'fullscreen'];
 type CheckStep = Extract<DesignHandoffStep, { action: 'expect' | 'remember' }>;
@@ -170,7 +171,7 @@ async function runCase(browser: Browser, html: string, screen: DesignScreen, tes
     if (!served || frame.url().split('#')[0] !== entry.href) return { caseId, status: 'failed', step: 0, code: 'entry' };
 
     const outcome = await runDesignHandoffSteps(page, frame, test);
-    return outcome.status === 'failed' && hostIsBusy() ? { caseId, status: 'unavailable', step: outcome.step, code: 'runtime' } : outcome;
+    return outcome.status === 'failed' && outcome.code === 'control' && hostIsBusy() ? { caseId, status: 'unavailable', step: outcome.step, code: 'runtime' } : outcome;
   } catch {
     if (hostIsBusy()) return { caseId, status: 'unavailable', code: 'runtime' };
     if (!browser.isConnected() || crashed || page?.isClosed()) return { caseId, status: 'unavailable', code: 'runtime' };
