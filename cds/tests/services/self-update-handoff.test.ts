@@ -89,6 +89,9 @@ describe('CDS 可撤销重启交接', () => {
     fs.mkdirSync(activePath, { recursive: true }); // 真实rename拒绝覆盖目录，不伪造active getter。
     fs.writeFileSync(path.join(root, 'cds/exec_cds.sh'), 'printf daemon > invoked.txt\n');
     fs.writeFileSync(path.join(root, 'cds/web/package.json'), '{}');
+    for (const dir of ['cds/node_modules', 'cds/web/node_modules']) {
+      fs.mkdirSync(path.join(root, dir)); fs.writeFileSync(path.join(root, dir, 'fixture.js'), `old:${dir}`);
+    }
     fs.writeFileSync(path.join(root, 'cds/dist/index.js'), 'old backend');
     fs.writeFileSync(path.join(root, 'cds/web/dist/index.html'), 'old web');
     fs.writeFileSync(path.join(root, 'stage/dist/index.js'), 'new backend');
@@ -200,6 +203,9 @@ describe('CDS 可撤销重启交接', () => {
       expect(isSelfUpdateDraining(Date.now())).toBe(false);
       expect(fs.readFileSync(path.join(root, 'cds/dist/index.js'), 'utf8')).toBe('old backend');
       expect(fs.readFileSync(path.join(root, 'cds/web/dist/index.html'), 'utf8')).toBe('old web');
+      for (const dir of ['cds/node_modules', 'cds/web/node_modules']) {
+        expect(fs.readFileSync(path.join(root, dir, 'fixture.js'), 'utf8')).toBe(`old:${dir}`);
+      }
       expect(fs.existsSync(path.join(root, 'cds/invoked.txt'))).toBe(false);
       if (coordinator) expect(lateLease?.isCurrent()).toBe(true);
       head = 'invalid'; expect(await post('self-restart')).toContain('无法读取当前 CDS 完整提交 SHA');
@@ -344,6 +350,100 @@ describe('CDS 可撤销重启交接', () => {
     expect(dispatches.map(job => job.action)).toEqual(['snapshot', 'restore', 'discard']);
     expect(fs.readdirSync(path.join(root, 'cds/.cds'))).toEqual([]);
     expect(runtime.finish(owner)).toBe(true); expect(runtime.observe()).toBeNull();
+  });
+
+  describe('依赖没变就不重复备份依赖', () => {
+    const changes = ['cds/package.json', 'cds/pnpm-lock.yaml', 'cds/web/package.json', 'cds/web/pnpm-lock.yaml'];
+    /** 旧版带齐两份依赖清单；新版改源码，并按需改其中一份清单。 */
+    async function prepare(changed?: string) {
+      const { root, git, oldFiles } = gitFixture(true);
+      for (const file of changes) fs.writeFileSync(path.join(root, file), `old ${file}`);
+      git('add', '.'); git('commit', '-m', '测试旧版依赖清单');
+      const sha = git('rev-parse', 'HEAD');
+      const { runtime, dispatches } = realCheckpointRuntime(root);
+      const owner = runtime.acquire({ source: 'self-update', actor: 'fixture-dependencies' })!;
+      const checkpoint = await createSelfUpdateCheckpoint(runtime, owner, root, { deferArtifacts: true });
+      git('checkout', '-b', 'after'); fs.writeFileSync(path.join(root, 'source.txt'), 'new source');
+      if (changed) fs.writeFileSync(path.join(root, changed), 'new dependency list');
+      git('add', '.'); git('commit', '-m', '测试新版');
+      const base = path.join(root, 'cds/.cds');
+      const saved = () => fs.readdirSync(path.join(base, fs.readdirSync(base).find(name => name.startsWith('restart-rollback-'))!)).sort();
+      const slot = () => JSON.parse(fs.readFileSync(path.join(base, 'checkpoint-retention.json'), 'utf8')).slots[0];
+      const expectRestored = () => {
+        expect(git('rev-parse', 'HEAD')).toBe(sha); expect(git('branch', '--show-current')).toBe('before');
+        expect(fs.readFileSync(path.join(root, 'source.txt'), 'utf8')).toBe('old source');
+        for (const [file, content] of oldFiles) expect(fs.readFileSync(path.join(root, file), 'utf8'), file).toBe(content);
+        expect(fs.readdirSync(base)).toEqual([]);
+        expect(runtime.finish(owner)).toBe(true);
+      };
+      return { root, target: git('rev-parse', 'HEAD'), runtime, dispatches, owner, checkpoint, oldFiles, base, saved, slot, expectRestored };
+    }
+    const artifacts = ['cds/dist/', 'cds/web/dist'];
+    const isArtifact = (file: string) => artifacts.some(prefix => file.startsWith(prefix));
+
+    it('清单没变只存三份产物；更新失败时产物与源码完整恢复，依赖目录原地不动', async () => {
+      const fixture = await prepare();
+      const modules = path.join(fixture.root, 'cds/node_modules'), inode = fs.statSync(modules).ino;
+      expect(await fixture.checkpoint.captureArtifacts(fixture.target)).toEqual({ dependenciesSaved: false });
+      expect(fixture.saved()).toEqual(['0', '1', '2']);
+      expect(fixture.slot()).toMatchObject({ phase: 'complete', existed: [true, true, true, true, true], withoutDependencies: true });
+      for (const [file] of fixture.oldFiles) if (isArtifact(file)) fs.writeFileSync(path.join(fixture.root, file), 'new bytes');
+      await fixture.checkpoint.rollback(); await fixture.checkpoint.rollback();
+      expect(fixture.dispatches.map(job => job.action)).toEqual(['snapshot', 'restore', 'discard']);
+      expect(fs.statSync(modules).ino).toBe(inode);
+      fixture.expectRestored();
+    });
+
+    it.each(changes)('%s变了就照旧连依赖一起存，失败时恢复依赖', async changed => {
+      const fixture = await prepare(changed);
+      expect(await fixture.checkpoint.captureArtifacts(fixture.target)).toEqual({ dependenciesSaved: true });
+      expect(fixture.saved()).toEqual(['0', '1', '2', '3', '4']);
+      expect(fixture.slot()).not.toHaveProperty('withoutDependencies');
+      await fixture.checkpoint.captureDependencies();
+      for (const [file] of fixture.oldFiles) fs.writeFileSync(path.join(fixture.root, file), 'new bytes');
+      await fixture.checkpoint.rollback();
+      expect(fixture.dispatches.map(job => job.action)).toEqual(['snapshot', 'restore', 'discard']);
+      fixture.expectRestored();
+    });
+
+    it.each(['', 'f'.repeat(40)])('目标提交核对不了（%s）时不冒险，照旧全存', async target => {
+      const fixture = await prepare();
+      expect(await fixture.checkpoint.captureArtifacts(target)).toEqual({ dependenciesSaved: true });
+      expect(fixture.saved()).toEqual(['0', '1', '2', '3', '4']);
+      await fixture.checkpoint.rollback(); fixture.expectRestored();
+    });
+
+    it('清单没变但改走本机编译：写依赖前补存一次，之后失败照样恢复全部五个目录', async () => {
+      const fixture = await prepare();
+      await expect(fixture.checkpoint.captureDependencies()).rejects.toThrow('尚未保存');
+      await fixture.checkpoint.captureArtifacts(fixture.target);
+      await Promise.all([fixture.checkpoint.captureDependencies(), fixture.checkpoint.captureDependencies()]);
+      await fixture.checkpoint.captureDependencies();
+      expect(fixture.saved()).toEqual(['0', '1', '2', '3', '4']);
+      expect(fixture.slot()).toMatchObject({ phase: 'complete' });
+      expect(fixture.slot()).not.toHaveProperty('withoutDependencies');
+      for (const [file] of fixture.oldFiles) fs.writeFileSync(path.join(fixture.root, file), 'new bytes');
+      fs.writeFileSync(path.join(fixture.root, 'cds/node_modules/added.js'), 'new dependency');
+      await fixture.checkpoint.rollback();
+      expect(fixture.dispatches.map(job => job.action)).toEqual(['snapshot', 'dependencies', 'restore', 'discard']);
+      expect(fs.existsSync(path.join(fixture.root, 'cds/node_modules/added.js'))).toBe(false);
+      fixture.expectRestored();
+    });
+
+    it('补存依赖失败时不能继续写依赖，且已换的产物仍能恢复', async () => {
+      const fixture = await prepare();
+      await fixture.checkpoint.captureArtifacts(fixture.target);
+      const backup = path.join(fixture.base, fs.readdirSync(fixture.base).find(name => name.startsWith('restart-rollback-'))!);
+      fs.mkdirSync(path.join(backup, '4.partial')); // 第二份依赖真实拒绝，第一份已拷完，恢复时也不能单用半套。
+      for (const [file] of fixture.oldFiles) if (isArtifact(file)) fs.writeFileSync(path.join(fixture.root, file), 'new bytes');
+      await expect(fixture.checkpoint.captureDependencies()).rejects.toThrow('维护文件操作未完成');
+      expect(fs.existsSync(path.join(backup, '3/fixture.js'))).toBe(true);
+      expect(fixture.slot()).toMatchObject({ phase: 'allocated' });
+      expect(fixture.runtime.observe()).toMatchObject({ stopRequested: true, unconfirmedJobCount: 0 });
+      await fixture.checkpoint.rollback();
+      expect(fixture.dispatches.map(job => job.action)).toEqual(['snapshot', 'dependencies', 'restore', 'discard']);
+      fixture.expectRestored();
+    });
   });
 
   it('许可后真实元数据EISDIR只告警保留，不回滚或派发旧owner深删', async () => {

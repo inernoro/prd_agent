@@ -3448,6 +3448,10 @@ export interface SelfUpdateTimingBreakdown {
   fetchMs?: number;
   checkoutMs?: number;
   pullMs?: number;
+  /** 更新前保存当前版本(失败时恢复用)的耗时，含在 pullMs 里。 */
+  backupMs?: number;
+  /** 依赖没变时先不备份；后来走本机编译才补存的耗时。 */
+  dependencyBackupMs?: number;
   resetMs?: number;
   nginxRenderMs?: number;
   analyzeMs?: number;
