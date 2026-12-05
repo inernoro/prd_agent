@@ -10,6 +10,7 @@ import { PrdPetalBreathingLoader } from '@/components/ui/PrdPetalBreathingLoader
 import { GenDevelopLoader } from '@/components/ui/GenDevelopLoader'; // 生图等待动效=显影（进度画在画框上，替换旧流光进度条）
 import { anchorRectOf, FALLBACK_ITEM_SIZE, findAlignedFreeTopLeft, occupiedRects, type PlacementRect } from '@/lib/canvasPlacement';
 import { mergeSendCanvas } from '@/lib/sendCanvasMerge'; // 发送时把「刚加、还没刷」的元素并进画布 // 新图贴着锚点共边落位
+import { PosterHandoff, portraitSize } from '@/components/emergence/PosterHandoff';
 import { parseVisualAgentHandoff } from '@/lib/visualAgentHandoff';
 import { recordGenDurationMs } from '@/lib/genTiming';
 import { TwoPhaseRichComposer, type TwoPhaseRichComposerRef, type ImageOption } from '@/components/RichComposer';
@@ -1435,6 +1436,19 @@ export default function AdvancedVisualAgentTab(props: { workspaceId: string; ini
       }
     }
   }, [allSizeOptions, ratiosByResolution, composerSize, sizeToAspectMap]);
+
+  // 从涌现带来的海报要竖版：每次打开等当前模型的尺寸读到以后放一次，重试也按竖版；之后用户改的不覆盖
+  const [wantsPortrait, setWantsPortrait] = useState(false);
+  const fromEmergence = Boolean(workspace?.emergenceWorkId);
+  useEffect(() => { if (fromEmergence) setWantsPortrait(true); }, [fromEmergence]);
+  useEffect(() => {
+    if (!wantsPortrait || allSizeOptions.length === 0) return;
+    setWantsPortrait(false);
+    const portrait = portraitSize([...sizesByResolution['2k'], ...sizesByResolution['1k'], ...sizesByResolution['4k']]);
+    if (!portrait) return;
+    composerSizeAutoRef.current = false;
+    setComposerSize(portrait);
+  }, [wantsPortrait, allSizeOptions, sizesByResolution]);
 
   // 尺寸联动：当通过智能面板修改 composerSize 时，同步更新画布上选中的 Generator 的尺寸
   // 使用 ref 追踪上一次的 composerSize，避免在 canvas 变化时重复触发
@@ -9296,6 +9310,15 @@ export default function AdvancedVisualAgentTab(props: { workspaceId: string; ini
               <div role="status" className={`mt-2 text-[10px] text-token-muted ${booting ? 'animate-pulse' : ''}`}>
                 {booting ? '画板正在恢复，完成后可编辑与提交；可先准备描述。' : '画板恢复未完成，请重新打开后再编辑；描述草稿仍可继续准备。'}
               </div>
+            ) : null}
+
+            {workspace?.emergenceWorkId ? (
+              <PosterHandoff key={`handoff-${workspace.emergenceWorkId}`} workId={workspace.emergenceWorkId} asked={messages.some((m) => m.role === 'User')} onDraft={(request) => {
+                // 用户已经写了东西就不放，免得把他的话和要求混在一起
+                if (richComposerRef.current?.getPlainText().trim()) return;
+                richComposerRef.current?.focus();
+                window.setTimeout(() => richComposerRef.current?.insertText(request), 80);
+              }} />
             ) : null}
 
             <div

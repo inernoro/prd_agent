@@ -56,7 +56,7 @@ el.addEventListener('wheel', (ev) => {
 
 ### 标准 B：ReactFlow 画布
 
-**参考**：`prd-admin/src/pages/emergence/EmergenceCanvas.tsx`（涌现探索器）
+**参考**：`prd-admin/src/pages/emergence/workbench/DirectionMap.tsx`（涌现探索）
 
 ```tsx
 <ReactFlow

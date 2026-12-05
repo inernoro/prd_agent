@@ -1323,15 +1323,18 @@ export default function AppShell() {
             )}
             style={useCanvasPanel ? { overscrollBehavior: 'contain' } : undefined}
           >
-            <div className="flex-1 min-h-0 relative">
+            <div className={cn('flex-1 min-h-0 relative', isMobile && 'flex flex-col')}>
               {/* 移动端兼容门槛：根据路由显示 banner / 模态，非阻断式 */}
               {isMobile && <MobileCompatGate pathname={location.pathname} />}
+              {/* 提示条占掉一截时，整屏的页面跟着矮下来，不把最后几行顶到底部栏后面。桌面这一层不参与布局 */}
+              <div className={isMobile ? 'relative flex-1 min-h-0' : 'contents'}>
               {/* ErrorBoundary：渲染异常时显示友好错误 + 重试，避免整棵树卸载成纯黑 */}
               <MobileSafeBoundary resetKey={location.pathname}>
                 <Suspense fallback={<InlinePageLoader />}>
                   <Outlet />
                 </Suspense>
               </MobileSafeBoundary>
+              </div>
               {/* SpotlightOverlay 已上移到 App 根挂载(全局唯一,跨任意路由不卸载),此处不再渲染 */}
             </div>
           </div>

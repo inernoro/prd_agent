@@ -7,7 +7,8 @@ import { maintenanceDirectoryIdentity, markRetentionDisposition, forgetRetention
 export { maintenanceDirectoryIdentity, type MaintenanceDirectoryIdentity } from './self-maintenance-retention.js';
 
 const directories = ['dist', 'web/dist', 'web/dist.previous', 'node_modules', 'web/node_modules'] as const;
-export type MaintenanceFilesAction = 'program' | 'snapshot' | 'restore' | 'discard' | 'retire';
+const isDependency = (relative: string) => relative.endsWith('node_modules');
+export type MaintenanceFilesAction = 'program' | 'snapshot' | 'dependencies' | 'restore' | 'discard' | 'retire';
 export interface MaintenanceFilesInput {
   action: MaintenanceFilesAction;
   ownerId: string;
@@ -17,6 +18,8 @@ export interface MaintenanceFilesInput {
   retirement?: MaintenanceRetirement;
   preserveSourceProgram?: true;
   recoveryProgramReady?: true;
+  /** 仅snapshot/restore：依赖目录没有副本。existed仍如实记录原有目录，恢复时整体不碰它们，绝不当作“原来没有”去删。 */
+  withoutDependencies?: true;
 }
 export interface MaintenanceFilesReceipt {
   action: MaintenanceFilesAction;
@@ -31,9 +34,10 @@ function sameIdentity(identity: MaintenanceDirectoryIdentity): boolean {
 }
 
 export function verifyMaintenanceFilesInput(input: MaintenanceFilesInput): void {
-  if (!input || !['program', 'snapshot', 'restore', 'discard', 'retire'].includes(input.action)
+  if (!input || !['program', 'snapshot', 'dependencies', 'restore', 'discard', 'retire'].includes(input.action)
     || input.preserveSourceProgram !== undefined && (input.preserveSourceProgram !== true || input.action !== 'snapshot')
     || input.recoveryProgramReady !== undefined && (input.recoveryProgramReady !== true || input.action !== 'snapshot' || input.preserveSourceProgram)
+    || input.withoutDependencies !== undefined && (input.withoutDependencies !== true || !['snapshot', 'restore'].includes(input.action))
     || !/^[a-f0-9-]{36}$/.test(input.ownerId) || !input.root || !input.backup
     || !path.isAbsolute(input.root.path) || !path.isAbsolute(input.backup.path)) {
     throw new Error('CDS 维护文件请求无效，已停止操作。');
@@ -78,24 +82,36 @@ export async function maintainFiles(input: MaintenanceFilesInput): Promise<Maint
   const copies = directories.map((relative, index) => ({
     currentPath: path.join(cds, relative), nextPath: path.join(input.backup.path, String(index)),
     existed: input.action === 'snapshot' ? fs.existsSync(path.join(cds, relative)) : input.existed![index],
-    preserveLinks: relative.endsWith('node_modules'),
+    preserveLinks: isDependency(relative), dependency: isDependency(relative),
   }));
+  const covered = copies.filter(copy => !(input.withoutDependencies && copy.dependency));
+  const copyDirectory = (copy: typeof copies[number], target: string) => fs.promises.cp(copy.currentPath, target, {
+    recursive: true, dereference: !copy.preserveLinks, verbatimSymlinks: copy.preserveLinks,
+    mode: fs.constants.COPYFILE_FICLONE,
+  });
   if (input.action === 'snapshot') {
     const existing = fs.readdirSync(input.backup.path);
     if (existing.length && (!input.recoveryProgramReady || existing.length !== 1 || existing[0] !== 'maintenance-recovery.mjs')) {
       throw new Error('CDS 维护恢复点并非原准备状态，已停止复制。');
     }
-    for (const copy of copies) if (copy.existed) await fs.promises.cp(copy.currentPath, copy.nextPath, {
-      recursive: true, dereference: !copy.preserveLinks, verbatimSymlinks: copy.preserveLinks,
-      mode: fs.constants.COPYFILE_FICLONE,
-    });
+    for (const copy of covered) if (copy.existed) await copyDirectory(copy, copy.nextPath);
     if (input.preserveSourceProgram) {
       await preserveRecoveryProgram(input);
     }
+  } else if (input.action === 'dependencies') {
+    // 同一恢复点内补存依赖。先写临时名再改名，序号目录出现就代表完整副本。
+    for (const copy of copies.filter(copy => copy.dependency)) {
+      if (fs.existsSync(copy.nextPath) || fs.existsSync(`${copy.nextPath}.partial`) || fs.existsSync(copy.currentPath) !== copy.existed) {
+        throw new Error('CDS 依赖目录已变化或已保存过，已停止补存。');
+      }
+      if (!copy.existed) continue;
+      await copyDirectory(copy, `${copy.nextPath}.partial`);
+      fs.renameSync(`${copy.nextPath}.partial`, copy.nextPath);
+    }
   } else if (input.action === 'restore') {
     markRetentionDisposition(input.root, input.ownerId, 'restoring', input.existed!);
-    replaceDirectoriesAtomically(copies.filter(copy => copy.existed));
-    for (const copy of copies) if (!copy.existed) fs.rmSync(copy.currentPath, { recursive: true, force: true });
+    replaceDirectoriesAtomically(covered.filter(copy => copy.existed));
+    for (const copy of covered) if (!copy.existed) fs.rmSync(copy.currentPath, { recursive: true, force: true });
   } else {
     markRetentionDisposition(input.root, input.ownerId, 'discarding', input.existed!);
     fs.rmSync(input.backup.path, { recursive: true, force: true });

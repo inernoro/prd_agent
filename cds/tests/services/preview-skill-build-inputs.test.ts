@@ -90,4 +90,16 @@ describe('verified build reuse', () => {
     const restamp = workflow.jobs.publish.steps.find(step => step.name === 'Restamp the verified build for this commit')!;
     expect(restamp.run).not.toMatch(/(?:-t|push) "[^"]*:verified-/);
   });
+
+  it('reuses unchanged design cover layers from a cache tag that only a fully passed run moves', () => {
+    const cover = workflow.jobs['build-and-push'].steps.find(step => step.with?.file === './cds/Dockerfile.design-cover')!;
+    expect(cover.with!['cache-to']).toBe('type=inline');
+    expect(cover.with!['cache-from']).toMatch(/^type=registry,ref=ghcr\.io\/.+\/cds-design-cover:\$\{\{ needs\.prepare\.outputs\.layers \}\}$/);
+    expect(run('prepare')).toContain('layers=layers-$(git rev-parse HEAD:cds/Dockerfile.design-cover)');
+    const movers = Object.entries(workflow.jobs).flatMap(([job, { steps }]) =>
+      steps.filter(step => step.run?.includes(':$LAYERS"')).map(step => `${job}: ${step.name}`));
+    expect(movers).toEqual(['publish: Publish the candidate that passed every check']);
+    const full = workflow.jobs.publish.steps.find(step => step.name === 'Publish the candidate that passed every check')!;
+    expect(full.run!.indexOf(':$LAYERS"')).toBeGreaterThan(full.run!.indexOf(':verified-$INPUTS"'));
+  });
 });

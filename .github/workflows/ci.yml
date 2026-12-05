@@ -759,11 +759,16 @@ jobs:
           sudo python3 "${{ github.workspace }}/scripts/ci/normalize-ubuntu-apt-sources.py" --root / --mirror princeton
           pnpm exec playwright install --with-deps chromium
 
+      # 边缘检查自己的检查：故意做坏的例子要报得出来。查页面用 e2e/edge-audit.mjs，要先有打开的页面，不在这里跑。
+      - name: Edge audit self test
+        working-directory: ${{ github.workspace }}/e2e
+        run: pnpm test:edges
+
       - name: Run focused browser acceptance
         working-directory: ${{ github.workspace }}/e2e
         env:
           E2E_LOCAL_SERVER: '1'
-        run: pnpm exec playwright test specs/recording-continuity.spec.ts specs/generation-progress-layout.spec.ts specs/web-hosting-version-touch-target.spec.ts specs/hosted-native-preview.spec.ts specs/web-hosting-card-layout.spec.ts specs/toolbox-toolbar-layout.spec.ts specs/notification-dialog-opacity.spec.ts specs/public-login-entry.spec.ts
+        run: pnpm exec playwright test specs/recording-continuity.spec.ts specs/generation-progress-layout.spec.ts specs/web-hosting-version-touch-target.spec.ts specs/hosted-native-preview.spec.ts specs/web-hosting-card-layout.spec.ts specs/toolbox-toolbar-layout.spec.ts specs/notification-dialog-opacity.spec.ts specs/public-login-entry.spec.ts specs/emergence-workbench.spec.ts
 
       - name: Upload recording acceptance evidence
         if: always()

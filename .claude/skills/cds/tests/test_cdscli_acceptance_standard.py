@@ -1,5 +1,6 @@
 """Exercise design acceptance through the standalone skill and loopback CDS."""
 
+import hashlib
 import io
 import json
 import os
@@ -146,6 +147,7 @@ def test_design_scaffold_marks_known_methods_and_leaves_open_decisions(tmp_path,
     assert {method: entry['applicable'] for method, entry in plan.items()} == expected
     assert all(not entry.get('reason') for entry in plan.values() if entry['applicable'] is None)
     assert manifest['acceptance'] and all(not rule.get('dimension') for rule in manifest['acceptance'])
+    assert manifest['modelOutputs'] is None
     assert not manifest.get('risks')
 
 
@@ -221,21 +223,27 @@ def test_release_check_blocks_missing_plan_and_passes_the_repaired_draft(tmp_pat
                            '<main class="cds-main">示例说明</main>',
         'checks/result.json': json.dumps({'total': 1, 'passed': 1, 'items': [{'name': 'R-01 主区域可见', 'pass': True}]}),
     }
+    # 画面检查要浏览器，本机没有时沿用已有回执；有浏览器时 release.mjs 会真的跑一遍再覆盖它
+    files['checks/states.json'] = json.dumps({
+        'policy': 'states-v1', 'status': 'passed', 'prototype': hashlib.sha256(files['dist/index.html'].encode()).hexdigest(), 'kinds': [], 'allow': [],
+        'screens': {'home': ['1920', '1440', '1000', '375', '减少动态', '慢机器', '手机打字']}})
     for relative, content in files.items():
         file = tmp_path / relative
         file.parent.mkdir(parents=True, exist_ok=True)
-        file.write_text(content, encoding='utf-8')
+        file.write_text(content, encoding='utf-8', newline='\n')
 
     def check():
         manifest_name.write_text(json.dumps(manifest, ensure_ascii=False), encoding='utf-8')
         return subprocess.run(['node', str(RELEASE), 'check', '--dir', str(tmp_path)], cwd=tmp_path,
-                              env=isolated_env(), capture_output=True, text=True, check=False, timeout=15)
+                              env=isolated_env(), capture_output=True, text=True, encoding='utf-8', check=False, timeout=180)
 
     rejected = check()
     assert rejected.returncode == 1, rejected.stdout + rejected.stderr
     assert 'G-11' in rejected.stderr and 'acceptancePlan' in rejected.stderr
+    assert 'G-14' in rejected.stderr and 'modelOutputs' in rejected.stderr
 
     manifest['acceptancePlan'] = completed_plan()
+    manifest['modelOutputs'] = {'none': '静态说明，没有模型写的内容。'}
     repaired = check()
     assert repaired.returncode == 0, repaired.stdout + repaired.stderr
     assert 'G-11' not in repaired.stderr

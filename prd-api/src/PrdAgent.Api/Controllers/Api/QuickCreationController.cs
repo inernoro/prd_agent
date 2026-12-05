@@ -7,6 +7,7 @@ using MongoDB.Driver;
 using PrdAgent.Api.Authentication;
 using PrdAgent.Api.Extensions;
 using PrdAgent.Api.Services;
+using PrdAgent.Api.Services.Emergence;
 using PrdAgent.Core.Services;
 using PrdAgent.Core.Interfaces;
 using PrdAgent.Core.Models;
@@ -300,6 +301,26 @@ public sealed partial class DesignArtifactsController
         if (ids.Any(id => string.IsNullOrWhiteSpace(id) || id.Length > 80))
             return QuickCreationError("有资料无法识别，请重新添加");
         var userId = this.GetRequiredUserId();
+        // 从涌现的一条方向带来的短片：同一件只做一支，已经在做或做好了就回到它
+        var workId = TrimOptional(request.EmergenceWorkId, 64);
+        EmergenceWork? emergence = null;
+        EmergenceUpstream? upstream = null;
+        var carried = new List<string>();
+        await using var emergenceLease = workId == null ? null : await VideoAssetMutationLease.AcquireAsync(_db, $"quick-creation-emergence:{workId}", ct);
+        if (workId != null)
+        {
+            if (_emergenceWorks == null) return Conflict(ApiResponse<object>.Fail("EMERGENCE_UNAVAILABLE", "暂时接不住从涌现带来的内容，请稍后再试"));
+            if (request.Kind != "video" || request.BriefId != null || request.Source != null || filmComparison != null)
+                return QuickCreationError("从涌现带来的内容只能直接做成一支短片");
+            DesignUploadedSource quotes;
+            try { (emergence, quotes) = await _emergenceWorks.PrepareAsync(workId, userId, EmergenceWorkKind.Video); }
+            catch (EmergenceWorkException ex) { return QuickCreationError(ex.Message); }
+            if (await _emergenceWorks.CurrentRunAsync(emergence.Id) is { } making && making.Id != request.ReviseRunId
+                && await FindOwnedQuickRunAsync(making.Id, ct) is { } currentFilm)
+                return Accepted(ApiResponse<object>.Ok(await ToQuickRunAsync(currentFilm, ct)));
+            carried.Add(await SaveQuickCreationTextAsync(userId, $"emergence/{workId}", "带入的原文", quotes.Content, "doc", ct));
+            upstream = await _emergenceWorks.UpstreamAsync(emergence);
+        }
         if (request.BriefId != null && (!Guid.TryParseExact(request.BriefId, "N", out _)
             || request.BriefRevision is null or < 1 || request.BriefMode is not ("confirm" or "skip")))
             return QuickCreationError("请确认当前创作简报");
@@ -360,18 +381,23 @@ public sealed partial class DesignArtifactsController
                         row.UserId == userId && row.ResumeFilmFromRunId == active.Id)).AnyAsync(ct);
                 if (!hasContinuation) return Accepted(ApiResponse<object>.Ok(await ToQuickRunAsync(active, ct)));
             }
-            var key = QuickCreationCatalog.Hash(Encoding.UTF8.GetBytes(
-                $"quick-source/{userId}/{source.Kind}/{source.StoreId}/{source.Id}/{digest}/{source.Title}"))[..32];
-            var attachment = new Attachment
-            {
-                AttachmentId = key, UploaderId = userId, FileName = (TrimOptional(source.Title, 150) ?? "来源正文") + ".md",
-                MimeType = "text/markdown", Size = bytes.Length, Type = AttachmentType.Document,
-                QuickCreationKind = source.Kind == "kb-entry" ? "kb" : "doc", ExtractedText = text,
-            };
-            await _db.Attachments.ReplaceOneAsync(row => row.AttachmentId == key && row.UploaderId == userId,
-                attachment, new ReplaceOptions { IsUpsert = true }, ct);
-            ids.Add(key);
+            ids.Add(await SaveQuickCreationTextAsync(userId, $"{source.Kind}/{source.StoreId}/{source.Id}", TrimOptional(source.Title, 150) ?? "来源正文",
+                text, source.Kind == "kb-entry" ? "kb" : "doc", ct));
         }
+        // 同一条方向已经做好网页：短片照着那一版讲，做好以后关联回它
+        HostedSiteEditableEntry? page = null;
+        if (upstream != null)
+        {
+            try
+            {
+                (source, var text) = await ReadQuickCreationSourceAsync(new QuickCreationSourceRequest("site", upstream.SiteId), userId, ct);
+                page = await _sites.GetRevisionEntryHtmlAsync(upstream.SiteId, userId, ct);
+                carried.Add(await SaveQuickCreationTextAsync(userId, $"{source.Kind}/{source.StoreId}/{source.Id}", TrimOptional(source.Title, 150) ?? "来源正文", text, "doc", ct));
+            }
+            catch (KeyNotFoundException) { return QuickCreationError("上一步的网页刚刚被删除，刷新后再开始"); }
+            catch (InvalidOperationException error) { return QuickCreationError(error.Message); }
+        }
+        ids = carried.Concat(ids).Distinct(StringComparer.Ordinal).ToList();
         if (ids.Count == 0) return QuickCreationError("请放入至少一份可用稿件，或先完成创作简报");
         var rows = await _db.Attachments.Find(item => ids.Contains(item.AttachmentId) && item.UploaderId == userId
                 && item.QuickCreationKind != null).ToListAsync(ct);
@@ -428,6 +454,7 @@ public sealed partial class DesignArtifactsController
             BriefUserRequests = brief == null ? null : FreezeBriefUserRequests(brief.Messages),
             FilmTimeoutSeconds = duration is not null ? Math.Max(duration.GenerateMin[1] * 120,
                 Math.Clamp(_configuration.GetValue<int?>("DesignRuntime:QuickCreation:FilmTimeoutSeconds") ?? 7200, 7200, 14400)) : null,
+            CarriedAttachmentIds = carried.Count > 0 ? carried : null, SourceRevisionId = page?.Site.PublishedRevisionId, SourceVersionAt = page?.ContentVersion,
             TargetDurationSec = duration?.TargetSec, DurationChoiceSec = duration is null ? null : effectiveDurationChoice,
             PlannedScenes = duration?.Scenes, BrowserFilm = browserFilm,
             Trial = browserFilm && (request.Trial ?? duration?.TrialDefault ?? false),
@@ -441,6 +468,8 @@ public sealed partial class DesignArtifactsController
         if (duration is not null)
             instruction += browserFilm ? " 以配音实测时长确定画面和字幕的时间轴。"
                 : $" 成片目标约 {QuickCreationDuration.Label(duration.TargetSec)}，约 {duration.Scenes} 幕。以配音实测时长确定画面和字幕的时间轴。";
+        // 哪些话只用来理解、不能念出来也不能写进画面
+        if (emergence != null) instruction += EmergenceHandoff.Guard(emergence);
         if (input.BriefUserRequests is { Length: > 0 })
             instruction += $" 另请读取 {QuickCreationInput.BriefUserRequestsPath}，里面按顺序保留用户对作品的原话。";
         if (ask.Length > 0)
@@ -456,10 +485,10 @@ public sealed partial class DesignArtifactsController
             ArtifactType = film ? DesignArtifactTypes.CodeFilm : DesignArtifactTypes.WebPage,
             Instruction = instruction,
             Title = ResolveQuickCreationTitle(byId[sourceIds[0]], film ? $"快速创作视频 · {template.Name}" : $"快速创作网页 · {template.Name}",
-                brief?.SourceTitle, brief?.Title, source?.Title, request.Title),
+                brief?.SourceTitle, brief?.Title, emergence?.Title ?? source?.Title, request.Title),
             AttachmentIds = sourceIds,
             DestinationTeamId = film ? null : request.DestinationTeamId,
-        }, input, images, film ? null : QuickCreationCatalog.FreezeWebDirection(template));
+        }, input, images, film ? null : QuickCreationCatalog.FreezeWebDirection(template), emergenceWorkId: emergence?.Id);
     }
 
     [HttpGet("/api/quick-creation/runs/{runId}")]
@@ -963,7 +992,7 @@ public sealed partial class DesignArtifactsController
             ArtifactType = run.ArtifactType, Instruction = run.Instruction, Title = run.Title,
             AttachmentIds = run.UploadedSources?.Select(item => item.AttachmentId).ToList(),
             DestinationTeamId = run.DestinationTeamId,
-        }, revision, run.ReferenceImages, run.DesignDirection, resumeFilm: run);
+        }, revision, run.ReferenceImages, run.DesignDirection, resumeFilm: run, emergenceWorkId: run.EmergenceWorkId);
     }
 
     [HttpPost("/api/quick-creation/runs/{runId}/retry")]
@@ -1017,7 +1046,7 @@ public sealed partial class DesignArtifactsController
             AttachmentIds = run.UploadedSources?.Select(item => item.AttachmentId).ToList(),
             DestinationTeamId = run.DestinationTeamId,
         }, run.QuickCreation, run.ReferenceImages, run.DesignDirection, retryOfRunId: run.Id, resumeFilm: revisionParent ?? (resume ? run : null),
-            retryFilmScene: revisionParent == null ? retryFilmScene : null, quickCreationNotes: notes);
+            retryFilmScene: revisionParent == null ? retryFilmScene : null, quickCreationNotes: notes, emergenceWorkId: run.EmergenceWorkId);
     }
 
     [HttpPost("/api/quick-creation/runs/{runId}/trial/approve")]
@@ -1045,7 +1074,22 @@ public sealed partial class DesignArtifactsController
         {
             ArtifactType = run.ArtifactType, Instruction = run.Instruction, Title = run.Title,
             AttachmentIds = run.UploadedSources?.Select(item => item.AttachmentId).ToList(),
-        }, resumedInput, run.ReferenceImages, run.DesignDirection, retryOfRunId: run.Id, resumeFilm: run, quickCreationNotes: CarryQuickCreationNotes(current ?? run));
+        }, resumedInput, run.ReferenceImages, run.DesignDirection, retryOfRunId: run.Id, resumeFilm: run, quickCreationNotes: CarryQuickCreationNotes(current ?? run), emergenceWorkId: run.EmergenceWorkId);
+    }
+
+    /// <summary>服务端自己读到的正文存成一份资料。同样的内容只有一份，重试和续做都按编号找回它</summary>
+    private async Task<string> SaveQuickCreationTextAsync(string userId, string identity, string title, string text, string kind, CancellationToken ct)
+    {
+        var bytes = Encoding.UTF8.GetBytes(text);
+        var key = QuickCreationCatalog.Hash(Encoding.UTF8.GetBytes(
+            $"quick-source/{userId}/{identity}/{QuickCreationCatalog.Hash(bytes)}/{title}"))[..32];
+        await _db.Attachments.ReplaceOneAsync(row => row.AttachmentId == key && row.UploaderId == userId, new Attachment
+        {
+            AttachmentId = key, UploaderId = userId, FileName = title + ".md",
+            MimeType = "text/markdown", Size = bytes.Length, Type = AttachmentType.Document,
+            QuickCreationKind = kind, ExtractedText = text,
+        }, new ReplaceOptions { IsUpsert = true }, ct);
+        return key;
     }
 
     private FilterDefinition<DesignArtifactRun> QuickCreationScope()
@@ -1192,6 +1236,8 @@ public sealed partial class DesignArtifactsController
             recoveryFromRunId = includePrivate ? run.ResumeFilmFromRunId : null,
             contentSource = includePrivate ? input.BriefContentSource : null,
             source = includePrivate ? input.Source : null,
+            emergenceWorkId = includePrivate ? run.EmergenceWorkId : null,
+            carriedAttachmentIds = includePrivate ? input.CarriedAttachmentIds : null,
             linkedSource = includePrivate && run.QuickCreationSourceLinkedAt.HasValue && input.Source is { } origin ? new
             {
                 origin.Kind, origin.Id, origin.Title,
@@ -1396,7 +1442,8 @@ public sealed record QuickCreationTextRequest(string? Name, string? Text);
 public sealed record QuickCreationEstimateRequest(string? Kind, List<string>? AttachmentIds, JsonElement? Duration);
 public sealed record QuickCreationRunRequest(string? Kind, string? TemplateId, string? Ask, List<string>? AttachmentIds, string? Title,
     string? DestinationTeamId = null, string? BriefId = null, int? BriefRevision = null, string? BriefMode = null, JsonElement? Duration = null, bool? Trial = null,
-    QuickCreationVoiceRequest? Narration = null, string? Aspect = null, QuickCreationSourceRequest? Source = null);
+    QuickCreationVoiceRequest? Narration = null, string? Aspect = null, QuickCreationSourceRequest? Source = null,
+    /* 从涌现带来的；ReviseRunId 是从哪一支改一版，不传时已经做好的直接打开 */ string? EmergenceWorkId = null, string? ReviseRunId = null);
 public sealed record QuickCreationCoverRequest(int Scene);
 public sealed record QuickCreationRevisionRequest(string? Id, int Scene, string? Text);
 public sealed record QuickCreationNoteRequest(string? Id, string? Text);

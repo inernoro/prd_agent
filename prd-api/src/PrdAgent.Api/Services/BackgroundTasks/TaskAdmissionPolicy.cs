@@ -115,7 +115,7 @@ public static class TaskAdmissionPolicies
         Register("MarketplaceSkillsController", "Upload",
             new[] { AppCallerRegistry.MarketplaceSkill.Summary }, false, 128,
             timing: TaskAdmissionTiming.AuthenticatedPaidBranch);
-        Add("EmergenceController", "ExploreNode EmergeTree", new[] { "emergence-explorer." });
+        Add("EmergenceController", "CreateRun", new[] { "emergence-explorer." });
         Add("PaAgentController", "Chat ReviewRun", new[] { "pa-agent." });
         Add("BookshelfController", "StreamDigest", new[] { "prd-agent.bookshelf." });
         Add("TaskTreeController", "ExtractNode", new[] { "task-tree-agent." });

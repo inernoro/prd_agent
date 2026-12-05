@@ -523,14 +523,16 @@ function HandoffCheck({ entry, version, permissions, busy, command, openScreen }
     {status.status === 'missing-plan' && <p>请设计方在同一稿件续版，补上关键任务的操作和预期结果。</p>}
     {status.status === 'pending' && <p>运行检查后，才能从本版开始实施。</p>}
     {status.status === 'running' && <p>CDS 正在打开原型并执行操作。可以继续查看稿件。</p>}
-    {status.status === 'unavailable' && !status.cases && <p>请在主用 CDS 中重试检查。</p>}
+    {status.status === 'unavailable' && !status.cases && !status.retryAt && <p>请在主用 CDS 中重试检查。</p>}
+    {status.retryAt && <p>{new Date(status.retryAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })} 自动再试</p>}
+    {status.status === 'missing-model' && <p>{status.gaps.join('、')}</p>}
     {status.cases && <p>已通过 {status.cases.length - (issues?.length ?? 0)} / {status.cases.length} 个场景 · {designDate(status.checkedAt)}</p>}
     {!!issues?.length && <ul>{issues.map(item => <li key={item.caseId}>
       <button type="button" className="ep-link" onClick={() => openScreen(version.version, item.screenId, 'handoff-' + item.caseId)}>{item.title}</button>
       {' · '}{item.ruleIds.join('、')}{item.step && item.step > 0 ? ` · 第 ${item.step} 步` : ''}
       <p>{item.owner === 'cds' ? 'CDS' : '设计方'} · {item.message}</p>
     </li>)}</ul>}
-    {permissions.handoffCheck && version.handoffPlan && (status.status === 'pending' || status.status === 'unavailable' || status.status === 'failed') &&
+    {permissions.handoffCheck && version.handoffPlan && !status.retryAt && (status.status === 'pending' || status.status === 'unavailable' || status.status === 'failed') &&
       <button type="button" className="ep-button" disabled={busy} onClick={() => void command('handoff.check', {
         designId: entry.id, version: version.version,
       })}>{status.status === 'pending' ? '运行检查' : '重新检查'}</button>}

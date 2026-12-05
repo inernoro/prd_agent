@@ -83,6 +83,43 @@ public class EmergenceNode
     public List<string> Tags { get; set; } = new();
     public Dictionary<string, string> Metadata { get; set; } = new();
 
+    // ── 涌现工作台（旧节点这几项为空）──
+
+    /// <summary>逐段依据。编号由服务端核对过，点开就是那一段</summary>
+    public List<EmergenceRef> Refs { get; set; } = new();
+
+    /// <summary>
+    /// 原点专用：目标取自哪一段原文。和讨论里攒下的依据分开存，换了目标就跟着换，不会留下一段没人认领的依据
+    /// </summary>
+    public EmergenceRef? GoalRef { get; set; }
+
+    /// <summary>做什么：交给下一步的任务，用户可以改</summary>
+    public string? Task { get; set; }
+
+    /// <summary>给谁看，用户可以改</summary>
+    public string? Audience { get; set; }
+
+    /// <summary>材料没写到、要先弄清的事。组合和设想里是「要先成立什么」</summary>
+    public string? Unknown { get; set; }
+
+    /// <summary>升为主方向：有自己的一列</summary>
+    public bool Main { get; set; }
+
+    /// <summary>主方向自己的行星</summary>
+    public int? Face { get; set; }
+
+    /// <summary>让它长出来的那句话</summary>
+    public string? Wish { get; set; }
+
+    /// <summary>那句话是要求、限制还是创意。早先长出来的没有</summary>
+    public string? WishKind { get; set; }
+
+    /// <summary>自己带着的要求和限制。继承来的不存在这里，沿着上级现算</summary>
+    public List<EmergenceNote> Notes { get; set; } = new();
+
+    /// <summary>哪一次生成写的</summary>
+    public string? RunId { get; set; }
+
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 }
 

@@ -172,6 +172,8 @@ export type DesignVersion = {
   coverDark?: DesignCover;
   handoffPlan?: DesignHandoffPlan;
   handoff?: DesignHandoffState;
+  /** 由模型写、但出稿时没有凭据、还没用真实模型跑过的内容。补齐前不能开始实施。 */
+  modelGaps?: string[];
   demo?: DesignDemoStep[];
   goals?: DesignGoal[];
   demoData?: DesignDemoData;

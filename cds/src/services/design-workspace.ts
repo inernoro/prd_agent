@@ -1,4 +1,4 @@
-import { designHandoffCaseLimit, designHandoffFailureMessages, designHandoffPolicy, designHandoffQuestionExpectation, type DesignHandoffCase, type DesignHandoffCaseResult, type DesignHandoffReceipt, type DesignHandoffState } from '../shared/design-handoff.js';
+import { designHandoffCaseLimit, designHandoffFailureMessages, designHandoffPolicy, designHandoffRetryDelays, designHandoffQuestionExpectation, type DesignHandoffCase, type DesignHandoffCaseResult, type DesignHandoffReceipt, type DesignHandoffState } from '../shared/design-handoff.js';
 import type { DesignHandoffExecutor } from './design-handoff-browser.js';
 import { randomUUID } from 'node:crypto';
 import type { AcceptanceCase, AcceptanceTask } from '../acceptance-types.js';
@@ -405,7 +405,7 @@ function handoffBinding(version: DesignVersion) {
 
 function currentHandoff(version: DesignVersion): DesignHandoffReceipt | undefined {
   const result = version.handoff;
-  return result && 'policy' in result && result.policy === designHandoffPolicy && result.binding === handoffBinding(version)
+  return result && 'policy' in result && result.status !== 'missing-model' && result.policy === designHandoffPolicy && result.binding === handoffBinding(version)
     ? result : undefined;
 }
 
@@ -547,6 +547,7 @@ function stableJson(value: unknown): string {
 
 export class DesignWorkspaceService {
   private readonly latest = new Map<string, WorkspaceState>();
+  private readonly coldLoads = new Map<string, Promise<WorkspaceState>>();
   private readonly presentations = new Map<string, Promise<DesignPresentation>>();
   private readonly referenceJobs = new Set<string>();
   private readonly completedReferenceJobs = new Set<string>();
@@ -565,7 +566,7 @@ export class DesignWorkspaceService {
     frameworkProbe?: DesignFrameworkProbe;
     referenceCapture?: DesignReferenceCapture;
     captureCover?: DesignCoverCapture;
-    handoff?: { check?: DesignHandoffExecutor };
+    handoff?: { check?: DesignHandoffExecutor; retryDelays?: readonly number[] };
     captureAcceptance?: DesignAcceptanceCapture;
     acceptanceTasks?: AcceptanceTaskService;
     resolvePreview?: (projectId: string, pullRequest: number, commit?: string) => Promise<Preview | undefined>;
@@ -585,6 +586,7 @@ export class DesignWorkspaceService {
 
   private readonly handoffJobs = new Set<string>();
   private handoffQueue = Promise.resolve();
+  private readonly handoffRetries = new Map<string, { timer: NodeJS.Timeout; at: string }>();
 
   private handoffKey(projectId: string, id: string, version: number) {
     return JSON.stringify([projectId, id, version]);
@@ -597,28 +599,58 @@ export class DesignWorkspaceService {
     }
     if (this.handoffJobs.has(this.handoffKey(projectId, entry.id, version.version))) return { status: 'running' };
     const receipt = currentHandoff(version);
-    if (receipt) return receipt;
+    // A restart loses the timers. The latest version plans its wait again from the stored receipt. Older versions stay as they are.
+    if (receipt?.status === 'unavailable' && version.version === entry.versions.at(-1)!.version && !this.handoffRetries.has(this.handoffKey(projectId, entry.id, version.version))) this.retryHandoff(projectId, entry.id, version);
+    const retry = this.handoffRetries.get(this.handoffKey(projectId, entry.id, version.version));
+    if (receipt?.status === 'passed' && version.modelGaps?.length) return { ...receipt, status: 'missing-model', gaps: version.modelGaps };
+    if (receipt) return retry && receipt.status === 'unavailable' ? { ...receipt, retryAt: retry.at } : receipt;
     if (!version.handoffPlan) return { status: 'missing-plan' };
-    return { status: this.deps.handoff.check ? 'pending' : 'unavailable' };
+    return { status: this.deps.handoff.check ? 'pending' : 'unavailable', ...(retry ? { retryAt: retry.at } : {}) };
+  }
+
+  /** Plans the next automatic run. A busy host, not the draft, kept these scenes from finishing. */
+  private retryHandoff(projectId: string, id: string, version: DesignVersion, checkId?: string): boolean {
+    const key = this.handoffKey(projectId, id, version.version);
+    const receipt = currentHandoff(version);
+    const delays = this.deps.handoff?.retryDelays ?? designHandoffRetryDelays;
+    const delay = delays[receipt?.attempt ?? 0];
+    if (!this.deps.handoff?.check || delay === undefined || this.handoffRetries.has(key) || this.handoffRetries.size >= 200
+      || (receipt && (receipt.status !== 'unavailable' || !receipt.cases.some(row => row.code === 'runtime')))) return false;
+    const timer = setTimeout(() => {
+      this.handoffRetries.delete(key);
+      void this.load(projectId).then(state => {
+        const latest = state.designs.get(id)?.versions.find(row => row.version === version.version);
+        if (latest) this.queueHandoff(projectId, id, latest, checkId, (receipt?.attempt ?? 0) + (receipt ? 1 : 0));
+      }).catch(() => console.warn('[design-handoff] Could not queue the automatic retry'));
+    }, delay);
+    timer.unref();
+    this.handoffRetries.set(key, { timer, at: new Date((this.deps.now ?? (() => new Date()))().getTime() + delay).toISOString() });
+    return true;
   }
 
   private requireHandoff(projectId: string, entry: DesignEntry, number: number) {
     const version = versionOf(entry, number);
     // Baselines established with the previous policy keep their historical eligibility.
     if (entry.frozen === number || (!version.handoffPlan && entry.freezes?.some(record => record.version === number))) return;
+    if (version.modelGaps?.length) rejectPlanning(409, 'design_model_unproven',
+      `${version.modelGaps.join('、')}还没用真实模型跑过。请设计方在同一稿件续版，补上真实模型的样例。`);
     const status = this.handoffStatus(projectId, entry, version)?.status;
     if (status && status !== 'passed' && status !== 'legacy') rejectPlanning(409, 'design_handoff_required',
       status === 'missing-plan' ? '交接检查缺少场景。请设计方在同一稿件发布补充交接场景的版本。'
         : '本版交接检查尚未通过。请查看交付页的检查结果并完成复验。');
   }
 
-  private queueHandoff(projectId: string, id: string, version: DesignVersion, checkId: string = randomUUID()): boolean {
+  private queueHandoff(projectId: string, id: string, version: DesignVersion, checkId: string = randomUUID(), attempt = 0): boolean {
     const execute = this.deps.handoff?.check;
     const plan = version.handoffPlan;
     if (!execute || !plan) return false;
     const key = this.handoffKey(projectId, id, version.version);
     if (this.handoffJobs.has(key) || currentHandoff(version)?.status === 'passed') return true;
-    if (this.handoffJobs.size >= 8) return false;
+    // A full queue waits for its turn by itself. Only an unbounded backlog is refused.
+    if (this.handoffJobs.size >= 8) return this.handoffRetries.has(key) || this.retryHandoff(projectId, id, version, checkId);
+    const planned = this.handoffRetries.get(key);
+    if (planned) clearTimeout(planned.timer);
+    this.handoffRetries.delete(key);
     this.handoffJobs.add(key);
     this.handoffQueue = this.handoffQueue.then(async () => {
       const binding = handoffBinding(version);
@@ -645,13 +677,14 @@ export class DesignWorkspaceService {
       const receipt: DesignHandoffReceipt = { id: checkId, policy: designHandoffPolicy, binding, cases,
         status: cases.some(row => row.status === 'failed') ? 'failed'
           : cases.some(row => row.status === 'unavailable') ? 'unavailable' : 'passed',
-        checkedAt: (this.deps.now ?? (() => new Date()))().toISOString() };
+        checkedAt: (this.deps.now ?? (() => new Date()))().toISOString(), ...(attempt ? { attempt } : {}) };
       await this.mutate(projectId, handoffActor, 'handoff-' + checkId, { id, version: version.version, receipt }, ({ state }) => {
         const current = versionOf(state.designs.get(id) ?? missing('该稿件不存在'), version.version);
         const result = { type: 'handoff.result', designId: id, version: version.version };
         if (handoffBinding(current) !== binding || currentHandoff(current)?.id !== previous?.id) return { result, changes: {} };
         return { result, changes: { design: { id, handoffCheck: { version: version.version, receipt } } } };
       });
+      this.retryHandoff(projectId, id, { ...active, handoff: receipt });
     }).catch(() => console.warn('[design-handoff] Could not store the handoff receipt')).finally(() => this.handoffJobs.delete(key));
     return true;
   }
@@ -680,6 +713,23 @@ export class DesignWorkspaceService {
   }
 
   private async load(projectId: string): Promise<WorkspaceState> {
+    if (this.latest.has(projectId)) return this.readHistory(projectId);
+    const pending = this.coldLoads.get(projectId);
+    if (pending) {
+      await pending;
+      // Read from the established revision so this request sees any newer commits.
+      return this.readHistory(projectId);
+    }
+    const load = this.readHistory(projectId);
+    this.coldLoads.set(projectId, load);
+    try {
+      return await load;
+    } finally {
+      this.coldLoads.delete(projectId);
+    }
+  }
+
+  private async readHistory(projectId: string): Promise<WorkspaceState> {
     const base = this.latest.get(projectId);
     const commits = await this.store.read(projectId, base?.revision ?? 0);
     if (base && !commits.length) return base;
@@ -1216,6 +1266,7 @@ export class DesignWorkspaceService {
           ...(loaded.risks ? { risks: loaded.risks } : {}),
           ...(frameworkCheck ? { frameworkCheck } : {}),
           ...(loaded.handoffPlan ? { handoffPlan: loaded.handoffPlan } : {}),
+          ...(loaded.modelGaps.length ? { modelGaps: loaded.modelGaps } : {}),
           ...(loaded.renders.length ? { renders } : {}) };
         return { result: { type: 'package', designId: id, version: version.version },
           changes: { design: { id, version, reviewers, ...(scope ? { scope } : {}), ...(designKey && !existing?.designKey ? { designKey } : {}),

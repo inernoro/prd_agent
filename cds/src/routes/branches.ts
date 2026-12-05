@@ -11873,6 +11873,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
     res: import('express').Response,
     shell: IShellExecutor,
     maintenanceOwner: SelfMaintenanceOwner,
+    beforeInstall?: () => Promise<void>,
   ): Promise<Partial<SelfUpdateTimingBreakdown>> => {
     const webBuildOverallStartedAt = Date.now();
     const finishWebBuildTiming = (
@@ -11976,6 +11977,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
       try {
         // lockfile-hash fast-path:web/pnpm-lock.yaml + web/package.json 没动
         // 时直接 skip,把"web build"耗时压成只剩 vite build 那段。
+        if (!canSkipPnpmInstall(webDir)) await beforeInstall?.();
         const wInstall = await runPnpmInstallWithCache(shell, webDir);
         if (wInstall.exitCode !== 0) {
           clearInterval(heartbeat);
@@ -25774,9 +25776,26 @@ python3 <项目技能目录>/cds/cli/cdscli.py connect --host https://<cds-host>
         return;
       }
 
-      // noOp已排除；源码身份在首次改源码前保存，五目录在首次产物/依赖写入前保存。
+      // noOp已排除；源码身份在首次改源码前保存，产物在首次写入前保存。
+      // 依赖没变时先不拷node_modules(每次两分钟左右的大头)；后面真要写依赖的路径会先补存。
+      // force一定走本机安装，直接一次存全。
       checkpoint ??= await createSelfUpdateCheckpoint(selfMaintenance, maintenanceOwner, repoRoot, { deferArtifacts: true });
-      await checkpoint.captureArtifacts();
+      const activeCheckpoint = checkpoint;
+      const backupStartedAt = Date.now();
+      const backup = await activeCheckpoint.captureArtifacts(forceMode ? undefined : remoteFullSha);
+      const backupMs = Date.now() - backupStartedAt;
+      timingRecorder.merge({ backupMs, dependenciesBackedUp: backup.dependenciesSaved });
+      send('pull', 'running', `已保存当前版本用于失败恢复，用时 ${Math.round(backupMs / 1000)} 秒`
+        + (backup.dependenciesSaved ? '' : '（依赖没有变化，未重复备份）'));
+      const ensureDependenciesSaved = async (): Promise<void> => {
+        if (backup.dependenciesSaved) return;
+        const startedAt = Date.now();
+        send('dependency-backup', 'running', '接下来会改动依赖，正在先备份依赖目录...');
+        await activeCheckpoint.captureDependencies();
+        backup.dependenciesSaved = true;
+        timingRecorder.merge({ dependencyBackupMs: Date.now() - startedAt, dependenciesBackedUp: true });
+        send('dependency-backup', 'done', '依赖目录已备份');
+      };
       const resetResult = await shell.exec(
         `git reset --hard origin/${targetBranch}`,
         { cwd: repoRoot },
@@ -25792,6 +25811,8 @@ python3 <项目技能目录>/cds/cli/cdscli.py connect --host https://<cds-host>
         failWith('gate', { code: 'self_update_target_changed', message: '目标版本已变化。请刷新 CDS 更新页面后重新确认。' });
         return;
       }
+      // 备份期间远端又前进了：刚才比对的不是这个提交，按依赖可能变化处理。
+      if (newFullHead !== remoteFullSha) await ensureDependenciesSaved();
       const newHead = newFullHead.slice(0, 8);
       send('pull', 'done', `已对齐到 origin/${targetBranch} @ ${newHead}`);
 
@@ -25843,7 +25864,7 @@ python3 <项目技能目录>/cds/cli/cdscli.py connect --host https://<cds-host>
       if (!forceMode && suDiffOk && isWebOnlyChange(suImpact, suChangedPaths)) {
         send('analyze', 'done', `本次改动 ${suChangedPaths.length} 文件全部在 cds/web/src/** — 走零停机前端更新路径(跳过 validate / 后端 build / systemd 重启)`);
         try {
-          timingRecorder.merge(await runInProcessWebBuild(newHead, send, res, shell, maintenanceOwner));
+          timingRecorder.merge(await runInProcessWebBuild(newHead, send, res, shell, maintenanceOwner, ensureDependenciesSaved));
         } catch (webBuildErr) {
           recordFailure(`web-only build 失败: ${(webBuildErr as Error).message}`);
           return;
@@ -25909,6 +25930,8 @@ python3 <项目技能目录>/cds/cli/cdscli.py connect --host https://<cds-host>
       }
 
       if (!prebuiltApplied) {
+      // 本机编译会安装依赖，先补存再动手。
+      await ensureDependenciesSaved();
       // ──────────────────────────────────────────────────────────────
       // Step 3.5: pre-restart validation (P4 Part 18 hardening).
       //

@@ -816,12 +816,12 @@ public sealed class DailyTipsController : ControllerBase
                     },
                 }),
 
-            // 3. 涌现探索器 —— 种下第一颗种子,探索出第一个维度即完成
+            // 3. 涌现探索 —— 放进材料问一句，再涌现出方向
             T("emergence-first-seed", "card",
-                "种下第一颗种子,看 AI 涌现新维度",
-                "把任意主题写到种子里 → 点「探索」→ AI 会从你已有的能力中长出新维度。",
+                "把几份材料放在一起，看方向浮出来",
+                "从知识库选几篇，问一句，再点涌现，得到三个带原文依据的方向。",
                 "/emergence",
-                "种第一颗种子",
+                "去放材料",
                 "[data-tour-id=emergence-seed-input], [data-tour-id=emergence-create-tree]",
                 20,
                 new DailyTipAutoAction
@@ -832,15 +832,15 @@ public sealed class DailyTipsController : ControllerBase
                         new()
                         {
                             Selector = "[data-tour-id=emergence-seed-input], [data-tour-id=emergence-create-tree]",
-                            Title = "第 1 步:写下你的种子",
-                            Body = "点击创建种子，写下一个主题或问题。已有树时，也可以从树列表打开一棵继续探索。",
+                            Title = "第 1 步：放进材料，问一句",
+                            Body = "点「选知识库」挑几篇，或者上传文本，再围绕它们提问。回答里的数字可以点开看原文。",
                             NavigateTo = "/emergence",
                         },
                         new()
                         {
                             Selector = TargetOr("[data-tour-id=emergence-explore-btn]", ":is([data-tour-id=emergence-tree-list], [data-tour-id=emergence-hero-title])"),
-                            Title = "第 2 步:点节点上的「探索」",
-                            Body = "打开一棵树后，选择节点并点击「探索」查看可延伸的方向。首次使用时，先创建种子再打开树。",
+                            Title = "第 2 步：涌现，再往下拆",
+                            Body = "点「涌现」得到三个方向。在一个方向上点「继续探索」，会拆成几件更具体的事。做过的在「最近涌现」里。",
                         },
                     },
                 }),
@@ -1218,15 +1218,14 @@ public sealed class DailyTipsController : ControllerBase
                     },
                 }),
 
-            // 17. 涌现探索器 —— 本页 4 步教程
+            // 17. 涌现探索 —— 本页 4 步教程
             T("emergence-page-guide", "card",
-                "涌现探索器：本页 4 步上手教程",
-                "从一颗种子开始，让 AI 帮你发现下一步做什么。",
+                "涌现探索：本页 4 步上手教程",
+                "把材料问清楚，涌现出有依据的方向，再做成东西。",
                 "/emergence",
                 "开始本页教程",
-                // 锚点用逗号兜底:新用户落在 EmergenceIntroPage(hero-title/steps/seed-input/dimensions),
-                // 有树的老用户落在 EmergenceCanvas 树列表(about/create-tree/tree-list)。两套都给,
-                // querySelector 取首个命中,任一视图都不会留空步骤卡 10 秒超时(Codex P2)。
+                // 锚点用逗号兜底：首页有 hero-title/steps/seed-input/dimensions/tree-list，
+                // 正打开一次涌现时只有 about/create-tree（讨论里还有 steps 和 seed-input）。
                 "[data-tour-id=emergence-hero-title], [data-tour-id=emergence-about]",
                 0,
                 new DailyTipAutoAction
@@ -1234,10 +1233,10 @@ public sealed class DailyTipsController : ControllerBase
                     Scroll = "center",
                     Steps = new List<DailyTipTourStep>
                     {
-                        new() { Selector = "[data-tour-id=emergence-hero-title], [data-tour-id=emergence-about]", Title = "第 1 步：欢迎来到涌现探索器", Body = "从一颗种子开始，AI 帮你长出整棵可能性之树、发现下一步做什么。", NavigateTo = "/emergence" },
-                        new() { Selector = "[data-tour-id=emergence-steps], [data-tour-id=emergence-tree-list]", Title = "第 2 步：三步玩法", Body = "种下种子 → 探索生长 → 涌现组合，完整流程就这三步。" },
-                        new() { Selector = "[data-tour-id=emergence-seed-input], [data-tour-id=emergence-create-tree]", Title = "第 3 步：种下第一颗种子", Body = "点这里上传一段文档 / 方案作为锚点，创建你的第一棵涌现树。" },
-                        new() { Selector = "[data-tour-id=emergence-dimensions], [data-tour-id=emergence-tree-list]", Title = "第 4 步：三个维度", Body = "AI 沿「系统内 → 跨系统 → 幻想未来」生长；进入树后点节点「探索」、多节点还能「涌现」交叉组合。看完点「完成」。" },
+                        new() { Selector = "[data-tour-id=emergence-hero-title], [data-tour-id=emergence-about]", Title = "第 1 步：这里做什么", Body = "把几份材料放在一起问清楚，让方向浮出来。每个方向都能点回原文。", NavigateTo = "/emergence" },
+                        new() { Selector = "[data-tour-id=emergence-steps], [data-tour-id=emergence-create-tree]", Title = "第 2 步：放进材料", Body = "从知识库选几篇，或者上传文本。正打开一次涌现时，点「新的涌现」重新开始。" },
+                        new() { Selector = "[data-tour-id=emergence-seed-input], [data-tour-id=emergence-create-tree]", Title = "第 3 步：问一句", Body = "围绕材料提问。回答引用过的原文会攒起来，涌现时就用它们。" },
+                        new() { Selector = "[data-tour-id=emergence-dimensions], [data-tour-id=emergence-about]", Title = "第 4 步：涌现", Body = "点太阳得到三个方向。方向可以继续探索、两两接起来，也可以存成条目或做成网页。看完点「完成」。" },
                     },
                 }),
 

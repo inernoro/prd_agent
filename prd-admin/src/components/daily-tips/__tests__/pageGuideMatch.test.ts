@@ -8,7 +8,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import type { DailyTip } from '@/services/real/dailyTips';
-import { filterPageTips, matchPageGuide, isUpdateTip, isUpdateReminderTip, pickAutoOpenUpdateTip } from '../pageGuideMatch';
+import { filterPageTips, handoffArrival, matchPageGuide, isUpdateTip, isUpdateReminderTip, pickAutoOpenUpdateTip } from '../pageGuideMatch';
 
 const NONE = new Set<string>();
 
@@ -19,6 +19,17 @@ function tip(partial: Partial<DailyTip> & { id: string; actionUrl: string }): Da
     ...partial,
   } as DailyTip;
 }
+
+describe('从涌现交过来时不自动弹引导', () => {
+  it('编号被页面读掉以后仍然算，离开这一页才作废；直接进来不受影响', () => {
+    expect(handoffArrival(null, '/web-pages', '')).toBeNull();
+    const at = handoffArrival(null, '/web-pages', '?emergenceWork=w1');
+    expect(at).toBe('/web-pages');
+    expect(handoffArrival(at, '/web-pages', '')).toBe('/web-pages');
+    expect(handoffArrival(at, '/document-store', '')).toBeNull();
+    expect(handoffArrival(null, '/document-store', '?store=s&entry=e&emergenceWork=w2')).toBe('/document-store');
+  });
+});
 
 describe('filterPageTips —— 被投递(isTargeted)的页面教程必须按页面限定', () => {
   // 复刻截图场景:两条被投递的别页教程

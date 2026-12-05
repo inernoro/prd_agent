@@ -35,7 +35,7 @@
   },
   "source_refs": {
     "spec": 15,
-    "design": 177,
+    "design": 176,
     "plan": 21,
     "rule": 41,
     "guide": 101,
@@ -202,12 +202,6 @@
       "bare": 0,
       "impl": 0,
       "src": 2
-    },
-    "design.emergence.explorer.md": {
-      "missing": 0,
-      "bare": 0,
-      "impl": 0,
-      "src": 1
     },
     "design.frontend.mobile-refactor.md": {
       "missing": 0,

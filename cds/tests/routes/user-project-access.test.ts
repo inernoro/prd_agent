@@ -24,7 +24,7 @@ import { flushAllJsonStateStores } from '../../src/infra/state-store/json-backin
 import { branchEvents } from '../../src/services/branch-events.js';
 import { ExecutorRegistry } from '../../src/scheduler/executor-registry.js';
 import type { AccessRequest, CdsConfig } from '../../src/types.js';
-import { versionedDesignFixture, withAcceptanceStandard } from '../helpers/versioned-design-fixture.js';
+import { passedStates, versionedDesignFixture, withAcceptanceStandard } from '../helpers/versioned-design-fixture.js';
 
 describe('human project grants through the production server', () => {
   let dir: string;
@@ -1517,6 +1517,7 @@ describe('human project grants through the production server', () => {
       write('思路.md', `# Goal（V${revision}）\nKeep the original design journey.`);
       write('交付说明.md', `# Delivery（V${revision}）\nThe same screen and rule identify the draft across credential renewals.`);
       write('dist/index.html', `<!doctype html><html><body><h1>${title}</h1></body></html>`);
+      writeJson('checks/states.json', passedStates({ screens: [{ id: 'main' }] }, `<!doctype html><html><body><h1>${title}</h1></body></html>`));
       writeJson('checks/result.json', { total: 0, passed: 0, items: [] });
       writeJson('versions.json', { versions: designHistory });
       const history = designHistory.map(previous => {
