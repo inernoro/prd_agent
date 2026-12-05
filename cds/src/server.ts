@@ -1093,6 +1093,7 @@ export function resolveApiLabel(method: string, path: string): string {
     'GET /scheduled-jobs': '列出定时任务',
     'POST /scheduled-jobs': '创建定时任务',
     'GET /scheduled-jobs/runs': '列出任务运行',
+    'GET /cds-system/platform-tasks': '列出平台任务',
     'POST /scheduled-jobs/check-target': '试运行任务动作',
     'PATCH /scheduled-jobs/:id': '更新定时任务',
     'DELETE /scheduled-jobs/:id': '删除定时任务',

@@ -1,7 +1,7 @@
 /**
  * 任务调度页的派生视图逻辑。
  *
- * 抽出来不是为了复用（只有一个调用方），是为了**可测**：结论句的归因判断、
+ * 抽出来不是为了复用（只有一个调用方），是为了**可测**：分组判断、
  * 时间轴的百分比换算、健康度的成功率与 P50，全是算术，写错了页面照样渲染、
  * 类型照样过——只有断言能抓住。见 tests/web/task-schedule-view.test.ts。
  */
@@ -59,10 +59,23 @@ export function runStatusLabel(status: RunStatus): string {
   return '排队中';
 }
 
+/** 整小时、整天用大单位，「每 360 分钟」没人会换算。 */
+export function intervalLabel(minutes: number): string {
+  if (minutes % 1440 === 0) return minutes === 1440 ? '每天' : `每 ${minutes / 1440} 天`;
+  return minutes % 60 === 0 ? `每 ${minutes / 60} 小时` : `每 ${minutes} 分钟`;
+}
+
 export function scheduleLabel(job: ScheduledJob): string {
   if (job.schedule.type === 'manual') return '仅手动';
-  if (job.schedule.type === 'interval') return `每 ${job.schedule.intervalMinutes || 60} 分钟`;
-  return `每天 ${job.schedule.timeOfDay || '02:00'} ${job.schedule.timezone || 'Asia/Shanghai'}`;
+  if (job.schedule.type === 'interval') return intervalLabel(job.schedule.intervalMinutes || 60);
+  if (job.schedule.type === 'push') {
+    const branch = job.schedule.branchPattern || '任意分支';
+    return job.schedule.event === 'pr-open' ? `${branch} 开 PR 时` : `推送 ${branch} 时`;
+  }
+  // 时区和看的人一致时不必每行都写一遍。
+  const timezone = job.schedule.timezone || 'Asia/Shanghai';
+  const local = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  return `每天 ${job.schedule.timeOfDay || '02:00'}${timezone === local ? '' : ` ${timezone}`}`;
 }
 
 export function formatTime(iso?: string | null): string {
@@ -94,7 +107,7 @@ export function msUntil(iso: string | null | undefined, now: number): number | n
 }
 
 
-/** HH:MM:SS 倒计时。超过一天只给天数，免得出现 743:12:05 这种读不出来的数。 */
+/** 倒计时：一小时内到秒，一天内到分钟，更久只给天数。远的时间跳秒只是噪音。 */
 export function countdownTo(iso: string | null | undefined, now: number): string {
   const delta = msUntil(iso, now);
   if (delta === null) return '—';
@@ -102,7 +115,8 @@ export function countdownTo(iso: string | null | undefined, now: number): string
   const total = Math.floor(delta / 1000);
   if (total >= 86400) return `${Math.floor(total / 86400)} 天后`;
   const pad = (n: number) => String(n).padStart(2, '0');
-  return `${pad(Math.floor(total / 3600))}:${pad(Math.floor((total % 3600) / 60))}:${pad(total % 60)}`;
+  if (total >= 3600) return `${Math.floor(total / 3600)} 小时 ${Math.floor((total % 3600) / 60)} 分`;
+  return `00:${pad(Math.floor(total / 60))}:${pad(total % 60)}`;
 }
 
 
@@ -123,7 +137,7 @@ export function formatDuration(ms: number | null | undefined): string {
  * 不显式挑出来就会安静地待在「即将触发」里，倒计时停在 00:00:00。
  * 调度器 tick 是逐个 await 的，前一个跑很久就会把后面的顶过点，这不是罕见路径。
  */
-export type JobGroupKey = 'attention' | 'soon' | 'normal';
+export type JobGroupKey = 'attention' | 'soon' | 'normal' | 'paused';
 
 export function hasTaskHealthFailure(job: ScheduledJob): boolean {
   return Boolean(job.health && ['missed', 'execution', 'timeout', 'artifact-invalid', 'interrupted'].includes(job.health.state));
@@ -137,7 +151,10 @@ export function taskHealthTone(job: ScheduledJob): string {
 
 export function groupKeyOf(job: ScheduledJob, now: number): JobGroupKey {
   if (hasTaskHealthFailure(job)) return 'attention';
-  if (!job.enabled || job.autoDisabledReason || (job.consecutiveFailureCount || 0) > 0) return 'attention';
+  if (job.autoDisabledReason || (job.consecutiveFailureCount || 0) > 0) return 'attention';
+  if (job.enabled && job.unrecovered) return 'attention';
+  // 人主动停的不是问题，单独一组；被系统自动停的才要处理。
+  if (!job.enabled) return 'paused';
   const delta = msUntil(job.nextRunAt, now);
   if (delta === null) return 'normal';
   if (delta < 0) return 'attention';
@@ -145,7 +162,7 @@ export function groupKeyOf(job: ScheduledJob, now: number): JobGroupKey {
 }
 
 export function groupJobs(jobs: ScheduledJob[], now: number): Record<JobGroupKey, ScheduledJob[]> {
-  const out: Record<JobGroupKey, ScheduledJob[]> = { attention: [], soon: [], normal: [] };
+  const out: Record<JobGroupKey, ScheduledJob[]> = { attention: [], soon: [], normal: [], paused: [] };
   for (const job of jobs) out[groupKeyOf(job, now)].push(job);
   const byNext = (a: ScheduledJob, b: ScheduledJob) =>
     (msUntil(a.nextRunAt, now) ?? Infinity) - (msUntil(b.nextRunAt, now) ?? Infinity);
@@ -178,144 +195,22 @@ export function startOfNextDay(now: number): number {
 
 
 /**
- * 结论条。先给一句带数字的判断，再给统计 —— 而不是让人自己读一排数字去算。
- * 失败归因只在「多条任务撞同一个上游」时才敢下，判据是失败记录里的目标是否同源。
+ * 标出「今天挂过、之后还没成功跑过」的任务。只看 consecutiveFailureCount 不够：
+ * 后端对**跳过**也清零，一次失败后面跟一次跳过，计数归零而任务并没跑成功。
+ * 定时失败只有定时成功才算恢复，手动补跑不算。
  */
-export type OverviewState =
-  | 'no-jobs'      // 一个任务都没有
-  | 'failing'      // 有任务处于连续失败（最要紧，优先于其它档）
-  | 'all-disabled' // 有任务，但没有一个是启用的
-  | 'unresolved'   // 今天挂过，计数清零了但没有成功的重跑
-  | 'recovered'    // 今天挂过，之后确有成功的重跑
-  | 'clean';       // 今天没挂过
-
-
-export function buildOverview(jobs: ScheduledJob[], runs: ScheduledJobRun[], now: number) {
+export function markUnrecovered(jobs: ScheduledJob[], runs: ScheduledJobRun[], now: number): ScheduledJob[] {
   const dayStart = startOfToday(now);
   const today = runs.filter((run) => Date.parse(run.queuedAt) >= dayStart);
-  const ok = today.filter((run) => run.status === 'success').length;
-  const failed = today.filter((run) => run.status === 'failed').length;
-  const skipped = today.filter((run) => run.status === 'skipped').length;
-
-  const disabled = jobs.filter((job) => job.autoDisabledReason);
-  const failing = jobs.filter((job) => (job.consecutiveFailureCount || 0) > 0 || (job.enabled && hasTaskHealthFailure(job)));
-
-  let nextJob: ScheduledJob | null = null;
-  let nextDelta = Infinity;
-  for (const job of jobs) {
-    if (!job.enabled) continue;
-    const delta = msUntil(job.nextRunAt, now);
-    if (delta === null || delta < 0) continue;
-    if (delta < nextDelta) { nextDelta = delta; nextJob = job; }
-  }
-
-  const upcoming = jobs.reduce((sum, job) => sum + (job.nextRuns || []).filter((iso) => {
-    const at = Date.parse(iso);
-    return Number.isFinite(at) && at > now && at - now <= 6 * 60 * 60 * 1000;
-  }).length, 0);
-
-  // 结论状态是有限枚举，不是一串越叠越长的 else if。
-  // 前两轮 Review 已经要求往这句话里加过三次条件（今日挂过又恢复 / 被跳过清零 /
-  // 停用的任务不算在跑）；再叠下去就是 CLAUDE.md §5.5 说的「同一个产出口反复被加分支」。
-  // 现在每一档由一个显式判据决定，文案只是它的渲染。
-  const enabled = jobs.filter((job) => job.enabled && !job.autoDisabledReason);
-  const disabledCount = jobs.length - enabled.length;
-
-  // 判「有没有复跑成功」只认还存在的任务。删掉一个任务不会删掉它的运行史
-  // （StateService.deleteScheduledJob 只删任务本身），而一个已经不存在的任务永远
-  // 不可能再跑成功一次——拿它当判据，结论条会一直停在「尚未复跑成功」直到跨零点。
-  // 今日统计（执行/成功/失败）仍算全部记录：那一栏说的是「今天系统干了什么」，
-  // 任务后来被删不改变它今天真的挂过。两个数字不一致时由 orphanTail 说明差在哪。
-  const liveJobIds = new Set(jobs.map((job) => job.id));
-  const todayFailures = today.filter((run) => run.status === 'failed');
-  const liveFailures = todayFailures.filter((run) => liveJobIds.has(run.jobId));
-  const failedLive = liveFailures.length;
-  const orphanFailed = todayFailures.length - failedLive;
-
-  // 「恢复」要有证据：该任务今天挂过之后，确实还有一次成功的重跑。
-  // 光看 consecutiveFailureCount 清零不够——patchJobAfterRun 对**跳过**也清零，
-  // 一次失败的发布后面跟一次「目标忙」的跳过，计数就归零了，但它根本没跑成功过。
-  const failedJobIds = new Set(liveFailures.map((run) => run.jobId));
-  const unrecovered = [...failedJobIds].filter((jobId) => {
-    const lastFail = Math.max(...today.filter((r) => r.jobId === jobId && r.status === 'failed').map((r) => Date.parse(r.queuedAt)));
-    const hadScheduledFailure = liveFailures.some(run => run.jobId === jobId && run.trigger === 'schedule');
-    return !today.some((r) => r.jobId === jobId && r.status === 'success' && (!hadScheduledFailure || r.trigger === 'schedule') && Date.parse(r.queuedAt) > lastFail);
+  return jobs.map((job) => {
+    const own = today.filter((run) => run.jobId === job.id);
+    const failures = own.filter((run) => run.status === 'failed');
+    if (failures.length === 0) return job;
+    const lastFailure = Math.max(...failures.map((run) => Date.parse(run.queuedAt)));
+    const scheduled = failures.some((run) => run.trigger === 'schedule');
+    const recovered = own.some((run) => run.status === 'success' && (!scheduled || run.trigger === 'schedule') && Date.parse(run.queuedAt) > lastFailure);
+    return recovered ? job : { ...job, unrecovered: true };
   });
-
-  const state: OverviewState = jobs.length === 0
-    ? 'no-jobs'
-    : failing.length > 0
-      ? 'failing'
-      : enabled.length === 0
-        ? 'all-disabled'
-        : failedLive === 0
-          ? 'clean'
-          : unrecovered.length > 0
-            ? 'unresolved'
-            : 'recovered';
-
-  const tail = disabledCount > 0 && state !== 'all-disabled' ? `；另有 ${disabledCount} 个任务已停用` : '';
-  // 跳过的成因不止一种（上一轮未结束 / 发布目标忙 / 版本没变 / 等审批 / 任务已停用），
-  // 而这句话此前一律写成「因上一轮未结束」——给的是一个错的诊断和错的下一步
-  // （Codex #1471 P2）。在跳过原因结构化落地之前，这里只报事实、不报成因；
-  // 想知道为什么，展开那条运行记录看它自己的日志。
-  const skipTail = skipped ? `；今日有 ${skipped} 次跳过（原因见运行记录）` : '';
-  const orphanTail = orphanFailed ? `；另有 ${orphanFailed} 次失败来自已删除的任务` : '';
-
-  let headline: string;
-  let detail: string;
-  let tone: 'ok' | 'warn' | 'bad';
-  if (state === 'no-jobs') {
-    tone = 'ok';
-    headline = '这个项目还没有定时任务';
-    detail = '新建一个任务后，可以每天定时调用接口或执行命令，每次结果都会记在运行流里。';
-  } else if (state === 'failing') {
-    tone = disabled.length > 0 ? 'bad' : 'warn';
-    headline = disabled.length > 0
-      ? `${failing.length} 个任务连续失败，其中 ${disabled.length} 个已被自动停用`
-      : `${failing.length} 个任务连续失败`;
-    if (failing.some(job => job.health && ['missed', 'timeout', 'artifact-invalid', 'interrupted'].includes(job.health.state))) headline = `${failing.length} 个任务需要处理`;
-    // 这句此前写成 `今日${failedLive ? '' : '零失败'}`——有别的失败时三元返回空串，
-    // 句子就断在「其余 8 个任务今日。」（2026-09-02 预览域验收时一眼看到）。
-    // 有失败就说清剩下那些各挂了几次，没有才说零失败。
-    const othersFailed = failedLive - today.filter(
-      (run) => run.status === 'failed' && failing.some((job) => job.id === run.jobId),
-    ).length;
-    const othersTail = othersFailed > 0 ? `今日另有 ${othersFailed} 次失败` : '今日零失败';
-    detail = `${failing.map((job) => job.name).slice(0, 3).join('、')}${failing.length > 3 ? ' 等' : ''}；其余 ${jobs.length - failing.length} 个任务${othersTail}${skipTail}${orphanTail}。`;
-  } else if (state === 'all-disabled') {
-    tone = 'warn';
-    headline = `${jobs.length} 个任务全部已停用`;
-    detail = '没有任务会被自动触发。启用其中任意一个，或用「立即执行」手动跑一次。';
-  } else if (state === 'unresolved') {
-    tone = 'warn';
-    headline = `${enabled.length} 个任务已启用，今日 ${failedLive} 次失败尚未复跑成功`;
-    detail = `${unrecovered.length} 个任务挂过之后没有再成功跑过一次${skipTail}${orphanTail}${tail}。`;
-  } else if (state === 'recovered') {
-    tone = 'ok';
-    headline = `${enabled.length} 个任务已启用，今日 ${failedLive} 次失败均已恢复`;
-    detail = `挂过的任务之后都有成功的重跑${skipTail}${orphanTail}${tail}；接下来 6 小时将触发 ${upcoming} 次。`;
-  } else {
-    tone = 'ok';
-    // 有孤儿失败时不能说「今日无失败」——紧挨着的统计段里「失败」那一栏是非零的。
-    headline = orphanFailed
-      ? `${enabled.length} 个任务已启用，现有任务今日无失败`
-      : `${enabled.length} 个任务已启用，今日无失败`;
-    detail = `接下来 6 小时将触发 ${upcoming} 次${skipTail}${orphanTail}${tail}。`;
-  }
-
-  return {
-    state, tone, headline, detail,
-    nextCountdown: nextJob ? countdownTo(nextJob.nextRunAt, now) : '—',
-    nextName: nextJob ? nextJob.name : '无待触发任务',
-    stats: [
-      { label: '今日执行', value: String(today.length), tone: 'text-foreground' },
-      { label: '成功', value: String(ok), tone: 'text-ok' },
-      { label: '失败', value: String(failed), tone: 'text-bad' },
-      { label: '跳过', value: String(skipped), tone: 'text-warn' },
-      { label: '接下来 6H', value: String(upcoming), tone: 'text-foreground' },
-    ],
-  };
 }
 
 

@@ -73,6 +73,7 @@ import {
   shouldSkipOffsiteThisRound, INFRA_BACKUP_HEALTH_FILE, INFRA_BACKUP_INTERVAL_MS, backupFailureReason,
   type BackupOutcome,
 } from './services/infra-backup-schedule.js';
+import { platformTasks } from './services/platform-tasks.js';
 import { BackupRetentionService } from './services/backup-retention.js';
 import { OwnedResourceLifecycle } from './services/owned-resource-task.js';
 import { IMAGE_CACHE_DISK_RESERVE_BYTES, ImageCacheGovernance, collectImageCacheReferences, configureImageCacheGovernance } from './services/image-cache-governance.js';
@@ -439,6 +440,7 @@ function startEntrypointReachabilityWatchdog(store: ServerEventLogSink | null): 
   const run = async () => {
     try {
       const report = await runEntrypointSelfCheck(baseUrl);
+      platformTasks.report('entrypoint-check', report.healthy ? 'success' : 'attention', report.summary);
       const signature = report.blocked.map((b) => `${b.path}:${b.status}`).join(',');
       if (signature === lastBlockedSignature) return;   // 状态没变化就不刷屏
       lastBlockedSignature = signature;
@@ -462,6 +464,7 @@ function startEntrypointReachabilityWatchdog(store: ServerEventLogSink | null): 
       });
     } catch (err) {
       console.warn(`[entrypoint-check] 自检失败: ${(err as Error).message}`);
+      platformTasks.report('entrypoint-check', 'failed', (err as Error).message);
       recordAuditFailure({
         store, liveness: entrypointLiveness, source: 'entrypoint-check',
         reason: (err as Error).message, what: '入口可达性自检',
@@ -469,8 +472,10 @@ function startEntrypointReachabilityWatchdog(store: ServerEventLogSink | null): 
     }
   };
 
-  setTimeout(() => { void run(); }, ENTRYPOINT_SELF_CHECK_STARTUP_DELAY_MS).unref?.();
-  const timer = setInterval(() => { void run(); }, ENTRYPOINT_SELF_CHECK_INTERVAL_MS);
+  const tracked = platformTasks.track({ id: 'entrypoint-check', name: '公网入口可达性', group: '巡检',
+    intervalMs: ENTRYPOINT_SELF_CHECK_INTERVAL_MS, firstDelayMs: ENTRYPOINT_SELF_CHECK_STARTUP_DELAY_MS }, run);
+  setTimeout(() => { void tracked(); }, ENTRYPOINT_SELF_CHECK_STARTUP_DELAY_MS).unref?.();
+  const timer = setInterval(() => { void tracked(); }, ENTRYPOINT_SELF_CHECK_INTERVAL_MS);
   timer.unref?.();
   return timer;
 }
@@ -493,6 +498,7 @@ function startInfraExposureAudit(store: ServerEventLogSink | null): NodeJS.Timeo
   // 面板上「没跑成」和「跑了没问题」长得一模一样（E36，2026-08-18）。
   const liveness = new AuditLiveness(INFRA_EXPOSURE_AUDIT_INTERVAL_MS);
   const fail = (reason: string): void => {
+    platformTasks.report('infra-exposure', 'failed', reason);
     recordAuditFailure({
       store, liveness, source: 'infra-exposure', reason,
       what: '基础设施暴露面自检',
@@ -627,6 +633,7 @@ function startInfraExposureAudit(store: ServerEventLogSink | null): NodeJS.Timeo
 
       const report = auditInfraExposure(inputs, { firewall });
       lastInfraExposureReport = report;
+      platformTasks.report('infra-exposure', report.criticalCount + report.warnCount > 0 ? 'attention' : 'success', report.summary);
       // 走到这里就是**真的跑完了一轮**。成功要打点，否则「多久没成功过」永远算不出来
       // ——去重的 early return 就在下一行，放在它之后会漏掉「状态没变」的那些轮次。
       liveness.markSuccess();
@@ -661,8 +668,10 @@ function startInfraExposureAudit(store: ServerEventLogSink | null): NodeJS.Timeo
     }
   };
 
-  setTimeout(() => { void run(); }, INFRA_EXPOSURE_AUDIT_STARTUP_DELAY_MS).unref?.();
-  const timer = setInterval(() => { void run(); }, INFRA_EXPOSURE_AUDIT_INTERVAL_MS);
+  const tracked = platformTasks.track({ id: 'infra-exposure', name: '数据服务端口暴露检查', group: '安全',
+    intervalMs: INFRA_EXPOSURE_AUDIT_INTERVAL_MS, firstDelayMs: INFRA_EXPOSURE_AUDIT_STARTUP_DELAY_MS }, run);
+  setTimeout(() => { void tracked(); }, INFRA_EXPOSURE_AUDIT_STARTUP_DELAY_MS).unref?.();
+  const timer = setInterval(() => { void tracked(); }, INFRA_EXPOSURE_AUDIT_INTERVAL_MS);
   timer.unref?.();
   return timer;
 }
@@ -744,6 +753,7 @@ function startInfraAutoBackup(store: ServerEventLogSink | null): NodeJS.Timeout 
       if (!dir) {
         const msg = `没有可写的备份目录，本轮跳过。试过：\n${dirErrors.join('\n')}\n`
           + '可用 CDS_BACKUP_DIR 显式指定一个可写目录。';
+        platformTasks.report('infra-backup', 'failed', '没有可写的备份目录');
         console.warn(`[infra-backup] ${msg}`);
         store?.record({
           category: 'system', severity: 'warn', source: 'infra-backup',
@@ -1093,6 +1103,7 @@ function startInfraAutoBackup(store: ServerEventLogSink | null): NodeJS.Timeout 
       const summary = summarizeBackupRound(outcomes, plan.skipped.length);
       const failed = outcomes.filter((o) => !o.ok);
       const coverageComplete = isBackupRoundHealthy(plan, outcomes);
+      platformTasks.report('infra-backup', coverageComplete ? 'success' : 'attention', summary);
       // 缺口有两种来源，落盘时必须合起来：计划阶段就知道备不了的（按服务类型判），
       // 和**跑完才知道只备到一部分**的（导出脚本自己报的范围限制，如 postgres 只导了
       // POSTGRES_DB 那一个库）。后者原来只挂在 outcome.note 上、没有任何判据读它，
@@ -1197,6 +1208,7 @@ function startInfraAutoBackup(store: ServerEventLogSink | null): NodeJS.Timeout 
       }
     } catch (err) {
       console.warn(`[infra-backup] 本轮失败: ${(err as Error).message}`);
+      platformTasks.report('infra-backup', 'failed', (err as Error).message);
       // 整轮炸掉必须留痕：只打 console 的话，「定时备份实际停摆」可以一直没人发现，
       // 而那正是备份这件事最糟的失败方式（E36 同族）。
       recordAuditFailure({
@@ -1210,8 +1222,10 @@ function startInfraAutoBackup(store: ServerEventLogSink | null): NodeJS.Timeout 
     }
   };
 
-  setTimeout(() => { void run(); }, INFRA_BACKUP_STARTUP_DELAY_MS).unref?.();
-  const timer = setInterval(() => { void run(); }, INFRA_BACKUP_INTERVAL_MS);
+  const tracked = platformTasks.track({ id: 'infra-backup', name: '基础设施备份', group: '备份',
+    intervalMs: INFRA_BACKUP_INTERVAL_MS, firstDelayMs: INFRA_BACKUP_STARTUP_DELAY_MS }, run);
+  setTimeout(() => { void tracked(); }, INFRA_BACKUP_STARTUP_DELAY_MS).unref?.();
+  const timer = setInterval(() => { void tracked(); }, INFRA_BACKUP_INTERVAL_MS);
   timer.unref?.();
   return timer;
 }
@@ -1256,11 +1270,14 @@ function startExternalPortAuditWatchdog(store: ServerEventLogSink | null): NodeJ
   const run = async (): Promise<void> => {
     if (running) return;
     running = true;
+    const problems: string[] = [];
+    const failures: string[] = [];
     try {
       for (const family of ['ipv4', 'ipv6'] as const) {
         try {
           const result = await runExternalPortAudit({ config: auditConfig, family });
           lastExternalPortAudits.set(family, { ...result, checkedAt: new Date(result.checkedAt) });
+          if (!result.passed) problems.push(`${family.toUpperCase()} 端口不符合白名单`);
           store?.record({
             category: 'system', severity: result.passed ? 'info' : 'error', source: 'external-port-audit',
             action: result.passed ? 'external.port.audit.passed' : 'external.port.audit.failed',
@@ -1277,6 +1294,7 @@ function startExternalPortAuditWatchdog(store: ServerEventLogSink | null): NodeJ
           });
         } catch (err) {
           const message = (err as Error).message;
+          failures.push(`${family.toUpperCase()} ${message}`);
           lastExternalPortAudits.set(family, {
             family, checkedAt: new Date(), passed: false,
             unexpectedOpenPorts: [], missingRequiredPorts: [], error: message,
@@ -1289,12 +1307,16 @@ function startExternalPortAuditWatchdog(store: ServerEventLogSink | null): NodeJ
           });
         }
       }
+      platformTasks.report('external-port-audit', failures.length ? 'failed' : problems.length ? 'attention' : 'success',
+        [...failures, ...problems].join('；') || undefined);
     } finally {
       running = false;
     }
   };
-  setTimeout(() => { void run(); }, EXTERNAL_PORT_AUDIT_STARTUP_DELAY_MS).unref?.();
-  const timer = setInterval(() => { void run(); }, auditConfig.intervalMs);
+  const tracked = platformTasks.track({ id: 'external-port-audit', name: '公网端口扫描', group: '安全',
+    intervalMs: auditConfig.intervalMs, firstDelayMs: EXTERNAL_PORT_AUDIT_STARTUP_DELAY_MS }, run);
+  setTimeout(() => { void tracked(); }, EXTERNAL_PORT_AUDIT_STARTUP_DELAY_MS).unref?.();
+  const timer = setInterval(() => { void tracked(); }, auditConfig.intervalMs);
   timer.unref?.();
   return timer;
 }
@@ -1430,6 +1452,7 @@ function startPlatformDailyHealthCheck(store: ServerEventLogSink | null): NodeJS
         // 首检还没跑完就不出结论：拿一份空事实去体检，会得出「一切正常」这种
         // 最糟糕的假绿灯。
         console.log('[daily-health] 暴露面自检还没跑过，本轮跳过（下一轮再来）');
+        platformTasks.report('daily-health', 'attention', '端口暴露检查还没跑完，本轮未出结论');
         return;
       }
       // 事实一 b：存量豁免台账。**从配置层取，不从运行态取**——豁免是「这台服务
@@ -1546,6 +1569,7 @@ function startPlatformDailyHealthCheck(store: ServerEventLogSink | null): NodeJS
 
       const body = [verdict.headline, '', ...verdict.findings.map((f) => `- [${f.severity}] ${f.message}`)]
         .join('\n');
+      platformTasks.report('daily-health', verdict.severity === 'ok' ? 'success' : 'attention', verdict.headline);
       if (verdict.severity === 'ok') {
         console.log(`[daily-health] ${verdict.headline}`);
       } else {
@@ -1564,6 +1588,7 @@ function startPlatformDailyHealthCheck(store: ServerEventLogSink | null): NodeJS
       // 体检自己挂了同样要出声：一个静默失败的体检和一个说「没问题」的体检，
       // 在日志里长得一模一样。
       console.warn(`[daily-health] 体检失败: ${(err as Error).message}`);
+      platformTasks.report('daily-health', 'failed', (err as Error).message);
       store?.record({
         category: 'system', severity: 'warn', source: 'daily-health',
         action: 'platform.daily-health.failed',
@@ -1573,8 +1598,10 @@ function startPlatformDailyHealthCheck(store: ServerEventLogSink | null): NodeJS
     }
   };
 
-  setTimeout(run, PLATFORM_DAILY_HEALTH_STARTUP_DELAY_MS).unref?.();
-  const timer = setInterval(run, PLATFORM_DAILY_HEALTH_INTERVAL_MS);
+  const tracked = platformTasks.track({ id: 'daily-health', name: '每日安全体检', group: '安全',
+    intervalMs: PLATFORM_DAILY_HEALTH_INTERVAL_MS, firstDelayMs: PLATFORM_DAILY_HEALTH_STARTUP_DELAY_MS }, run);
+  setTimeout(() => { void tracked(); }, PLATFORM_DAILY_HEALTH_STARTUP_DELAY_MS).unref?.();
+  const timer = setInterval(() => { void tracked(); }, PLATFORM_DAILY_HEALTH_INTERVAL_MS);
   timer.unref?.();
   return timer;
 }
@@ -1600,6 +1627,7 @@ function startInfrastructureHealthWatchdog(store: ServerEventLogSink | null): No
       exposureWarnCount: lastInfraExposureReport?.warnCount ?? null,
       externalPortAudits: [...lastExternalPortAudits.values()],
     });
+    platformTasks.report('infra-health', report.level === 'critical' || report.level === 'warn' ? 'attention' : 'success', report.summary);
     if (report.signature === lastSignature) return;
     lastSignature = report.signature;
     store?.record({
@@ -1612,8 +1640,10 @@ function startInfrastructureHealthWatchdog(store: ServerEventLogSink | null): No
       details: { items: report.items },
     });
   };
-  setTimeout(() => { void run(); }, INFRA_HEALTH_STARTUP_DELAY_MS).unref?.();
-  const timer = setInterval(() => { void run(); }, INFRA_HEALTH_INTERVAL_MS);
+  const tracked = platformTasks.track({ id: 'infra-health', name: '基础设施健康', group: '巡检',
+    intervalMs: INFRA_HEALTH_INTERVAL_MS, firstDelayMs: INFRA_HEALTH_STARTUP_DELAY_MS }, run);
+  setTimeout(() => { void tracked(); }, INFRA_HEALTH_STARTUP_DELAY_MS).unref?.();
+  const timer = setInterval(() => { void tracked(); }, INFRA_HEALTH_INTERVAL_MS);
   timer.unref?.();
   return timer;
 }
@@ -4890,6 +4920,15 @@ janitorService.setRemoveFn(async id => {
     }
     if (config.mode !== 'executor') {
       janitorService.start();
+      platformTasks.observe({ id: 'janitor', name: '磁盘与镜像清理', group: '清理',
+        intervalMs: janitorService.getSweepIntervalMs(), firstDelayMs: 30_000 }, () => {
+        const last = janitorService.getLastSweep();
+        if (!last) return null;
+        const images = last.imageRetention;
+        return { at: last.at, status: last.errors > 0 || (images?.failed || 0) > 0 ? 'attention' : 'success',
+          message: [images ? `镜像回收 ${images.removed} 个，失败 ${images.failed} 个` : '',
+            last.removedBranches ? `清理过期分支 ${last.removedBranches} 个` : '', last.errors ? `${last.errors} 项出错` : ''].filter(Boolean).join('，') || undefined };
+      });
     } else {
       console.log('[janitor] skipped on executor node (cleanup decisions are coordinator-only)');
     }
@@ -4916,8 +4955,9 @@ janitorService.setRemoveFn(async id => {
     // 已删项目 infra 容器仍在跑。启动 2 分钟后首扫（让 startup reconcile 先
     // 收敛 state），此后每小时一轮。详见 services/orphan-container-reaper.ts。
     if (config.mode !== 'executor' && isOrphanReaperEnabled()) {
-      const runOrphanSweep = () => {
-        void sweepOrphanCdsContainers({
+      const runOrphanSweep = platformTasks.track({ id: 'orphan-reaper', name: '无主容器清理', group: '清理',
+        intervalMs: 60 * 60_000, firstDelayMs: 2 * 60_000 }, () => {
+        return sweepOrphanCdsContainers({
           shell,
           state: stateService,
           eventLog: activeServerEventLogStore,
@@ -4938,11 +4978,14 @@ janitorService.setRemoveFn(async id => {
         }).then((result) => {
           if (result.skippedReason) {
             console.log(`[orphan-reaper] 本轮跳过: ${result.skippedReason}`);
+            platformTasks.report('orphan-reaper', 'success', `本轮跳过：${result.skippedReason}`);
             return;
           }
           const stopped = result.actions.filter((a) => a.action === 'stopped');
           const retired = result.actions.filter((a) => a.action === 'retired');
           const failed = result.actions.filter((a) => a.action === 'stop-failed');
+          platformTasks.report('orphan-reaper', failed.length ? 'attention' : 'success',
+            result.actions.length ? `停止 ${stopped.length} 个，退役 ${retired.length} 个，失败 ${failed.length} 个` : '没有无主容器');
           if (stopped.length || retired.length || failed.length) {
             console.warn(
               `[orphan-reaper] 孤儿容器处置: 已停止 ${stopped.length} 个` +
@@ -4953,10 +4996,11 @@ janitorService.setRemoveFn(async id => {
           }
         }).catch((err) => {
           console.warn(`[orphan-reaper] sweep 异常: ${(err as Error).message}`);
+          platformTasks.report('orphan-reaper', 'failed', (err as Error).message);
         });
-      };
-      orphanReaperTimers.push(setTimeout(runOrphanSweep, 2 * 60_000));
-      const interval = setInterval(runOrphanSweep, 60 * 60_000);
+      });
+      orphanReaperTimers.push(setTimeout(() => { void runOrphanSweep(); }, 2 * 60_000));
+      const interval = setInterval(() => { void runOrphanSweep(); }, 60 * 60_000);
       interval.unref?.();
       orphanReaperTimers.push(interval);
     }

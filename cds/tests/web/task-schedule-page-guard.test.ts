@@ -1,7 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { TASK_LAYOUT } from '../../web/src/components/skeletons/TaskScheduleSkeleton';
 
 /**
  * 任务调度页里几处「删掉之后页面照样渲染、所有用例照样绿」的接线。
@@ -95,21 +94,29 @@ describe('任务调度页的接线', () => {
     expect(src).toMatch(/\}, \[mergedRuns\]\);/);
 
     // 今日统计仍然只看全局那份：否则同一屏的数字会随着选中谁而变。
-    const overview = src.slice(src.indexOf('const overview'), src.indexOf('const overview') + 160);
-    expect(overview, '今日统计不能吃 mergedRuns，否则数字随选中项漂移').toContain('buildOverview(jobs, runs, now)');
-    expect(overview).not.toContain('mergedRuns');
+    const today = src.slice(src.indexOf('const today = useMemo'), src.indexOf('const actionText'));
+    expect(today).toContain('runs.filter(');
+    expect(today).not.toContain('mergedRuns');
   });
 
-  /*
-   * Codex #1471 P2。值班条右侧那段统计是固定宽的（5×86 + 188 = 618px）。
-   * 它此前从 md（768px）就露，那一档扣掉左栏与内边距后几乎没有余量，
-   * 结论条被压到接近零并被父级 overflow-hidden 裁掉——而结论条是这一页存在的理由。
-   * 红绿闭环：把 lg:flex 换回 md:flex，本用例立刻红。
-   */
-  it('固定宽的统计段要等到宽度够了才露，不能挤掉结论条', () => {
-    expect(src, '统计段仍从 md 就露，48rem 那一档会挤掉结论条').not.toMatch(/hidden shrink-0 items-stretch md:flex/);
-    expect(src).toContain('className={TASK_LAYOUT.summaryStats}');
-    expect(TASK_LAYOUT.summaryStats).toBe('hidden shrink-0 items-stretch lg:flex');
+  it('四个分区都接上了各自的内容，分区和任务都进地址栏', () => {
+    for (const part of ['<TaskTable', '<RunHistory', '<TaskAgenda', '<PlatformTasks', '<UpcomingTasks', '<TaskTrend', '<TaskFacts']) {
+      expect(src, part).toContain(part);
+    }
+    expect(src).toContain('taskSection(selectionParams)');
+    expect(src).toContain("params.set('section', next)");
+  });
+
+  it('复制出来的任务先停用，动作编号重新生成', () => {
+    const fn = src.slice(src.indexOf('const duplicateJob'), src.indexOf('const toggleJob'));
+    expect(fn).toContain('enabled: false');
+    expect(fn).toContain('id: emptyAction().id');
+  });
+
+  // 这里只能启停推送规则。它没有对应的编辑控件，保存时丢掉原条件就会悄悄变成「每天 02:00」。
+  it('编辑推送触发的任务，保存时带回原来的分支条件', () => {
+    expect(src).toContain("job.schedule.type === 'push' ? { pushSchedule: job.schedule }");
+    expect(src).toMatch(/form\.scheduleType === 'push' && form\.pushSchedule\s*\? form\.pushSchedule/);
   });
 
   /*
