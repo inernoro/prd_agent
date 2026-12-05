@@ -2024,6 +2024,7 @@ if [ "$LLMGW_VERIFY_ONLY" = "1" ]; then
   run_asset_storage_readiness
   activate_pending_static_release
 else
+  release_failure_stage="compose-update"
   # 索引先建、代码后切：此时还没有替换任何容器，拦截项在这里终止发布不影响线上。
   # 回滚不删索引（多一条索引对旧代码无影响）。连接默认沿用 api 容器的 Mongo 配置，见脚本头注释。
   release_failure_stage="mongo-indexes"

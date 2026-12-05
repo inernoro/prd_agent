@@ -157,7 +157,9 @@ class ReleaseMongoIndexesTest(unittest.TestCase):
     def test_exec_dep_creates_indexes_before_switching_code(self):
         src = (ROOT / "exec_dep.sh").read_text(encoding="utf-8")
         hook = src.index("release-mongo-indexes.py apply")
-        self.assertLess(hook, src.index('release_failure_stage="compose-update"'))
+        block = src.index('else' + chr(10) + '  release_failure_stage="compose-update"')
+        self.assertLess(block, hook)
+        self.assertLess(hook, src.index("capture_production_runtime" + chr(10), block))
         self.assertLess(hook, src.index("compose_run up -d --force-recreate $release_services"))
 
     @unittest.skipUnless(shutil.which("node"), "node 不可用，跳过真实清单提取")
