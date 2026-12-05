@@ -33,6 +33,8 @@ node .claude/skills/map-design/scripts/measure.mjs --page <网址或 dist/index.
 
 它在真实浏览器里量电脑和手机、浅色和深色，共四种情况，按规则编号报没过的项：边框嵌套、主按钮个数、对比度、横向溢出、控件等高、闲置重绘、写死的颜色。需要登录的线上页面它打不开，用原型或本地服务量。
 
+选中、聚焦、拖动时有没有被切掉一圈，窄窗口和没有显卡的机器行不行，用 `node .claude/skills/cds/scripts/design/states.mjs --page <网址>` 查；给稿件出稿时 `release.mjs check` 会自动查。
+
 **全部通过不等于好看。** 打开四张截图自己看：内容是不是最大的一块，主次一眼能不能分清，有没有该并排却叠在一起的内容。再按 `rules.md` 里标「人工」的规则逐条看。
 
 改了正式代码还要跑：`pnpm tsc`、`pnpm lint`、`pnpm test`。页头、嵌套卡片、整页背景、写死颜色都有测试守着。

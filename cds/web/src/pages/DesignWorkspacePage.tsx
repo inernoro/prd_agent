@@ -137,10 +137,11 @@ export function DesignWorkspacePage() {
   const handoffBlocks = Boolean(version?.handoff && version.handoff.status !== 'passed' && version.handoff.status !== 'legacy'
     && entry?.frozen !== version.version);
   useEffect(() => {
-    if (version?.handoff?.status !== 'running') return;
-    const timer = window.setTimeout(refreshWorkspace, 1800);
+    const retryAt = version?.handoff?.retryAt;
+    if (version?.handoff?.status !== 'running' && !retryAt) return;
+    const timer = window.setTimeout(refreshWorkspace, retryAt ? 15_000 : 1800);
     return () => window.clearTimeout(timer);
-  }, [version?.handoff?.status, refreshWorkspace, reload]);
+  }, [version?.handoff?.status, version?.handoff?.retryAt, refreshWorkspace, reload]);
   const canFreeze = permissions?.review && (!entry?.reviewers?.length || entry.reviewers.some(reviewer => reviewer.id === permissions.actorId));
   const canSwitch = canFreeze || permissions?.implementation;
   const canUnfreeze = permissions?.review && (permissions.steward || canFreeze);

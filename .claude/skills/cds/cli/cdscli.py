@@ -58,7 +58,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any, Optional
 
-VERSION = "0.26.39"  # ← bundled cli 变更时 bump；服务端自动读这一行
+VERSION = "0.26.40"  # ← bundled cli 变更时 bump；服务端自动读这一行
 
 CDS_SKILLS = ("cds", "cds-design", "cds-build", "cds-project-scan", "cds-deploy-pipeline", "cds-release", "preview-url")
 
@@ -5213,6 +5213,8 @@ def cmd_design_workspace(args: argparse.Namespace) -> None:
             (directory / "src" / "overrides").mkdir(parents=True)
             # 有源码目录就要声明：CDS 按 source 算源码差异，不写时本地和服务端的差异摘要对不上（G-07 拒绝）
             scaffold_manifest["source"] = "src"
+            # 由模型写的内容要拿真实模型跑过。出稿时列出来，没有就写 {"none": "为什么没有"}，G-14 核对
+            scaffold_manifest["modelOutputs"] = None
             try:
                 baseline = subprocess.run(["git", "-C", str(directory), "rev-parse", "HEAD"],
                                           capture_output=True, text=True, check=True).stdout.strip()

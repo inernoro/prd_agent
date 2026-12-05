@@ -3,7 +3,7 @@ import { availableParallelism } from 'node:os';
 import { promisify } from 'node:util';
 import { gzip } from 'node:zlib';
 import type { IShellExecutor } from '../types.js';
-import type { DesignHandoffCaseResult } from '../shared/design-handoff.js';
+import { designHandoffBatchSize, settleDesignHandoff, type DesignHandoffCaseResult } from '../shared/design-handoff.js';
 import type { DesignCoverCapture, DesignReferenceCapture } from './design-framework-browser.js';
 import type { DesignHandoffExecutor } from './design-handoff-browser.js';
 import { fingerprintInstalledDesignBuild, type DesignAcceptanceCapture, type DesignCaptureOutcome, type EncodedCapture,
@@ -80,24 +80,30 @@ export function createDesignCoverContainer(shell: Shell, resolveImage: Image): D
 export function createDesignHandoffContainer(shell: Shell, resolveImage: Image): DesignHandoffExecutor {
   return async ({ prototype, screens, cases }) => {
     const source = prototype.toString('base64');
-    const results: DesignHandoffCaseResult[] = [];
     // Each sandbox has its own deadline. A slow batch must not exhaust the time for the remaining scenes.
-    const batchSize = 6;
-    for (let offset = 0; offset < cases.length; offset += batchSize) {
-      const batch = cases.slice(offset, offset + batchSize);
-      const involved = new Set(batch.map(test => test.screenId));
-      const { output, unavailable } = await runDesignBrowserContainer(shell, resolveImage, {
-        prototype: source, cases: batch, screens: screens.filter(screen => involved.has(screen.id)),
-      }, 75_000);
-      if (unavailable) break;
-      if (!output || output.length > 32_000) continue;
-      try {
-        const rows: unknown = JSON.parse(output);
-        const ids = new Set(batch.map(test => test.id));
-        if (Array.isArray(rows)) results.push(...rows.filter(row => ids.has(row?.caseId)));
-      } catch { /* Invalid output leaves this batch unverified without discarding the other batches. */ }
-    }
-    return results.length ? results : undefined;
+    const run = async (list: typeof cases, batchSize: number) => {
+      const results: DesignHandoffCaseResult[] = [];
+      for (let offset = 0; offset < list.length; offset += batchSize) {
+        const batch = list.slice(offset, offset + batchSize);
+        const involved = new Set(batch.map(test => test.screenId));
+        const { output, unavailable } = await runDesignBrowserContainer(shell, resolveImage, {
+          prototype: source, cases: batch, screens: screens.filter(screen => involved.has(screen.id)),
+        }, 75_000, timedCpu);
+        if (unavailable) break;
+        if (!output || output.length > 32_000) continue;
+        try {
+          const rows: unknown = JSON.parse(output);
+          const ids = new Set(batch.map(test => test.id));
+          if (Array.isArray(rows)) results.push(...rows.filter(row => ids.has(row?.caseId)));
+        } catch { /* Invalid output leaves this batch unverified without discarding the other batches. */ }
+      }
+      return results;
+    };
+    const results = await run(cases, designHandoffBatchSize);
+    const failed = results.filter(row => row.status === 'failed');
+    const again = failed.length ? await run(cases.filter(test => failed.some(row => row.caseId === test.id)), 2) : [];
+    const settled = settleDesignHandoff(results, again);
+    return settled.length ? settled : undefined;
   };
 }
 

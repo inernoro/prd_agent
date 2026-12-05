@@ -2,11 +2,12 @@
 // 设计稿件发布的固定流程（程序串起来，智能体不用记步骤、不用算版本号）。
 //
 //   node release.mjs check    [--dir <稿件目录>] [--full 1,11] [--baseline <实施基线>] [--checkout <CDS 检出>]
-//     有交互验收项或交接场景时，先用 CDS 同一个运行器在本地跑场景（handoff-run.mjs，检出取 --checkout 或 CDS_WEB_CHECKOUT），再跑门禁；门禁 G-12 核对回执。
-//     还会生成 交接清单.md（handoff.mjs）：按目标列验收项、相对实施基线的变化、源码和回复模板。
+//     发布前要过的都在这一条命令里：画面在各种状态和机器上走一遍（states.mjs，G-13）、交接场景用 CDS 同一个运行器在本地跑
+//     （handoff-run.mjs，G-12，检出取 --checkout 或 CDS_WEB_CHECKOUT）、模型写的内容拿真实模型跑（model-run.mjs，G-14），再跑门禁。
+//     没变的画面和没改的提示词沿用上一次的结果。还会生成 交接清单.md（handoff.mjs）：按目标列验收项、相对实施基线的变化、源码和回复模板。
 //     版本号 = versions.json 最后一版 + 1（没有登记过就是 V1；新稿件先写一份空的 versions.json）。
-//     先生成 changes/（每个旧版本到这一版的净变化，V1 时为空索引；--full 列出的起点附完整源码差异），再跑门禁 G-01 到 G-09。
-//     CDS 发布接口按同样的规则复核：版本登记和差异索引必须覆盖 CDS 里的全部历史，并指向这一版。
+//     先生成 changes/（每个旧版本到这一版的净变化，V1 时为空索引；--full 列出的起点附完整源码差异），再跑门禁 G-01 到 G-14。
+//     CDS 发布接口运行同一份判据：本地通过的，不会因为同一条规则再被退回。
 //     通过后打印这次该用的发布命令；驳回就按规则编号修，修完重跑。
 //
 //   node release.mjs sync     [--workspace-credential] [--dir <稿件目录>] [--design <稿件编号>] [--merge]
@@ -17,7 +18,7 @@
 //     发布成功后登记：核对来源提交里的稿件目录和工作区一致，写 versions.json，打本地 tag design/<稿件编号>/v<N>。
 //     登记前由程序确认这一版真的完整（不靠智能体自觉）：
 //       1. 回读：CDS 上这一版的来源提交等于 --commit，交付文件逐个和来源提交里的字节一致（cdscli design delivery）；
-//       2. 交接：有交互验收项或交接场景时，CDS 的交接检查回执是「通过」（cdscli design handoff）。
+//       2. 交接：有交互验收项或交接场景时，CDS 的交接检查回执是「通过」（cdscli design handoff）。没跑完就等它：机器忙时 CDS 自己排队重试。
 //     任何一条不满足就不登记：这一版不算完成。
 //     第一次登记（首发后，或给已有稿件补登记）要带 --design；给已有稿件补登记时再加 --version <已发布的最新版>。
 //
@@ -28,6 +29,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+const started = Date.now();
 const tools = path.dirname(fileURLToPath(import.meta.url));
 const [command, ...argv] = process.argv.slice(2);
 const opt = name => { const i = argv.indexOf(`--${name}`); return i >= 0 ? argv[i + 1] : undefined; };
@@ -50,6 +52,9 @@ if (command === 'sync') {
       { cwd: dir, encoding: 'utf8', maxBuffer: 1 << 28, env: { ...process.env, CDSCLI_NO_DRIFT_CHECK: '1' } });
     let history; try { history = JSON.parse(out.stdout).data.designs.find(row => row.designId === registry.design)?.versionHistory; } catch { /* 读不到就照常往下，发布时 CDS 还会核对 */ }
     const newer = (history ?? []).filter(row => row.version > last).map(row => `V${row.version}`);
+    /* 登记的提交和 CDS 记的不一样，差异摘要就会被 G-07 退回 */
+    const wrong = registry.versions.filter(row => history?.some(known => known.version === row.version && known.sourceCommit && known.sourceCommit !== row.commit)).map(row => `V${row.version}`);
+    if (wrong.length) fail(`versions.json 里 ${wrong.join('、')} 的提交和 CDS 记录的发布提交不一样。改成 CDS 记录的那个，本地快照写在 snapshot 里`, 1);
     if (newer.length) fail(`CDS 上已经有 ${newer.join('、')}，是别人发的，你手上还是 V${last}。先运行：node ${path.join(tools, 'release.mjs').split(path.sep).join('/')} sync --workspace-credential --dir ${path.relative(process.cwd(), dir).split(path.sep).join('/') || '.'}`, 1);
   }
   if (!existsSync(registryPath)) {
@@ -69,7 +74,11 @@ if (command === 'sync') {
     if (!checkout) fail('这份稿件有交互验收项：要用 --checkout <CDS 检出>（或 CDS_WEB_CHECKOUT）在本地跑交接场景，跑通了门禁才放行', 1);
     run('handoff-run.mjs', ['--dir', dir, '--checkout', checkout]);
   }
+  /* 三项检查各写回执，过没过由门禁一次说全。画面检查量处理器占用，不和别的一起跑 */
+  if (Array.isArray(manifest.modelOutputs)) run('model-run.mjs', ['--dir', dir]);
+  run('states.mjs', ['--dir', dir]);
   if (run('gate.mjs', ['--dir', dir, '--expect', String(version)])) process.exit(1);
+  console.log(`发布前检查用了 ${Math.round((Date.now() - started) / 1000)} 秒。`);
   const rel = path.relative(process.cwd(), dir).split(path.sep).join('/') || '.';
   console.log(last
     ? `门禁通过。发布：cdscli --workspace-credential design publish ${registry.design} --private --intent revise --expected-version ${last} --dir ${rel} --note "<本版修改>"`
@@ -144,11 +153,18 @@ if (command === 'sync') {
     if (bad.length) fail(`回读不一致（${bad.length} 处），这一版不算完成：\n  ${bad.slice(0, 12).join('\n  ')}`, 1);
     const manifest = JSON.parse(readFileSync(path.join(dir, 'design.json'), 'utf8'));
     if (manifest.handoff || (manifest.acceptance ?? []).some(rule => rule.interaction)) {
-      const handoff = cds('design', 'handoff', designId, '--version', String(version)).handoff ?? {};
-      if (handoff.status !== 'passed') {
+      const readHandoff = () => cds('design', 'handoff', designId, '--version', String(version)).handoff ?? {};
+      let handoff = readHandoff();
+      const waitMs = Number(process.env.CDS_DESIGN_WAIT_MS ?? 30 * 60_000), until = Date.now() + waitMs;
+      for (let told = false; (['pending', 'running'].includes(handoff.status) || handoff.retryAt) && Date.now() < until; handoff = readHandoff()) {
+        if (!told) console.log('CDS 还在跑交接检查，等它跑完。机器忙时它会自己排队重试。');
+        told = true; Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Math.min(15_000, waitMs));
+      }
+      /* 交接通过、只差真实模型：这一版已经完整发布，可以登记；补上之前 CDS 不让开始实施 */
+      if (handoff.status !== 'passed' && handoff.status !== 'missing-model') {
         const how = ['pending', 'running', 'unavailable'].includes(handoff.status)
-          ? `先运行 cdscli design handoff ${designId} --version ${version} --run，等回执是「通过」再登记`
-          : '在同一稿件续版修好场景或原型，按新版的回执登记';
+          ? `CDS 的检查环境还没跑完，不是稿件的问题。过一会儿再登记；自动重试用完了就运行 cdscli design handoff ${designId} --version ${version} --run`
+          : '同一步连着失败两次，是稿件的问题：在同一稿件续版修好场景或原型，按新版的回执登记';
         fail(`CDS 交接检查是「${handoff.status ?? '没有'}」，这一版不算完成。${how}`, 1);
       }
     }
