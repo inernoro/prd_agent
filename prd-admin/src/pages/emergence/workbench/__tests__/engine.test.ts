@@ -59,8 +59,9 @@ it('一帧画得太久就降分辨率，画得快再升回去', () => {
   expect(dpr()).toBeGreaterThan(low);
   vi.restoreAllMocks(); runner.dispose();
 });
-it('画布的底色就是页面的夜色，拼在一起看不出边', () => {
-  const night = readFileSync('src/styles/tokens.css', 'utf8').match(/--bg-base: #([0-9a-f]{6}); --bg-elevated: #23181a/)![1], want = [0, 2, 4].map(i => parseInt(night.slice(i, i + 2), 16) / 255);
+it('画布的底色就是系统深色的页面底，拼在一起看不出边', () => {
+  /* 涌现页用系统的深色岛，页面底就是 tokens.css 第一处 --bg-base（深色档） */
+  const night = readFileSync('src/styles/tokens.css', 'utf8').match(/--bg-base: #([0-9a-fA-F]{6});/)![1].toLowerCase(), want = [0, 2, 4].map(i => parseInt(night.slice(i, i + 2), 16) / 255);
   const have = GLSL_COMMON.match(/const vec3 BG = vec3\(([^)]+)\)/)![1].split(',').map(Number);
   have.forEach((v, i) => expect(v).toBeCloseTo(want[i], 3));
   expect(readFileSync('scripts/bake-emergence-core.mjs', 'utf8'), '静态图减掉的底色也是它').toContain(`bg = [${want.map(v => Math.round(v * 255)).join(', ')}]`);
