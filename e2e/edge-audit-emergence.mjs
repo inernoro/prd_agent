@@ -16,6 +16,8 @@ export async function screens({ page, check: audit, phone, url }) {
   const go = async (path) => { await page.goto(new URL(path, url).href); await wait(1200); };
   const still = { states: ['静止'] };
   await installEmergenceFixture(page);
+  /* 这里查的是整棵树那张图；方向默认是分栏，先换到「全貌」 */
+  await page.addInitScript(() => localStorage.setItem('emergence.map-layout', 'canvas'));
 
   await group('首页', async (check) => {
     await go('/emergence'); await t('launch').waitFor(); await wait(800);

@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { ArrowLeft, ArrowRight, ArrowUp, BookOpen, Check, ChevronRight, Download, History, Orbit, Paperclip, Plus, Sparkles, Square, X } from 'lucide-react';
+import { ArrowLeft, ArrowRight, ArrowUp, BookOpen, Check, ChevronRight, Columns3, Download, History, Maximize2, Minimize2, Network, Orbit, Paperclip, Plus, Sparkles, Square, X } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
 import { Button } from '@/components/design/Button';
+import { SegmentPills } from '@/components/design/SegmentPills';
 import { StreamingText } from '@/components/streaming/StreamingText';
 import { ReadAgain } from '@/components/emergence/ReadAgain';
 import { whereOf } from '@/components/emergence/paragraph';
@@ -10,9 +11,11 @@ import { MapSectionLoader, MapSpinner } from '@/components/ui/VideoLoader';
 import { useIsMobile } from '@/hooks/useBreakpoint';
 import { useHistoryBackedView } from '@/hooks/useHistoryBackedView';
 import { systemDialog } from '@/lib/systemDialog';
+import { useLayoutStore } from '@/stores/layoutStore';
 import type { EmergenceTreeSummary } from '@/services/contracts/emergence';
 import { DirectionMap, ProbeMark } from './DirectionMap';
 import { DirectionPanel } from './DirectionPanel';
+import { DrillColumns } from './DrillColumns';
 import { HistoryDialog, HistoryGrid } from './HistoryDialog';
 import { GatherStage, type GatherPhase } from './GatherStage';
 import { LensRail } from './LensRail';
@@ -31,6 +34,33 @@ import { useStill } from './hero/motion';
 import { Slide } from './Slide';
 import { useRiverLines } from './hero/useRiverLines';
 import './workbench.css';
+
+/** 方向怎么看：分栏一层一列、层数不限；全貌是整棵树缩在一张图里。只是这台设备上的习惯，记在本地 */
+type MapLayout = 'columns' | 'canvas';
+const LAYOUT_KEY = 'emergence.map-layout';
+const LAYOUTS = [{ value: 'columns', label: '分栏', icon: <Columns3 size={15} aria-hidden /> }, { value: 'canvas', label: '全貌', icon: <Network size={15} aria-hidden /> }] as const;
+function useMapLayout() {
+  const [layout, setLayout] = useState<MapLayout>(() => { try { return localStorage.getItem(LAYOUT_KEY) === 'canvas' ? 'canvas' : 'columns'; } catch { return 'columns'; } });
+  const pick = (next: MapLayout) => { setLayout(next); try { localStorage.setItem(LAYOUT_KEY, next); } catch { /* 记不住就只管这一次 */ } };
+  return [layout, pick] as const;
+}
+/** 全屏：收起左边的系统导航，再请浏览器铺满屏幕。浏览器不肯时至少导航已经收起；按 Esc 退出时导航跟着回来 */
+function useWholeScreen() {
+  const [on, setOn] = useState(false);
+  const bleed = useLayoutStore(s => s.setFullBleedMain);
+  useEffect(() => { bleed(on); }, [on, bleed]);
+  useEffect(() => {
+    const out = () => { if (!document.fullscreenElement) setOn(false); };
+    document.addEventListener('fullscreenchange', out);
+    return () => { document.removeEventListener('fullscreenchange', out); bleed(false); if (document.fullscreenElement) void document.exitFullscreen().catch(() => undefined); };
+  }, [bleed]);
+  const toggle = () => {
+    if (on) { setOn(false); if (document.fullscreenElement) void document.exitFullscreen().catch(() => undefined); return; }
+    setOn(true);
+    void document.documentElement.requestFullscreen?.().catch(() => undefined);
+  };
+  return [on, toggle] as const;
+}
 
 const QUESTIONS = ['几份材料哪里矛盾？', '真正的问题是什么？', '从哪里破局，能产生什么价值？'];
 
@@ -184,6 +214,7 @@ export function EmergenceWorkbench() {
   const { patch, open, startNew, launch, loadHistory, refresh, stop, remove } = useWorkbench.getState();
   const waiting = useWorkbench(s => s.busy);
   const isMobile = useIsMobile();
+  const [layout, setLayout] = useMapLayout(), [whole, toggleWhole] = useWholeScreen();
   const [params] = useSearchParams();
   const [allHistory, setAllHistory] = useState(false);
   const [exporting, setExporting] = useState(false);
@@ -267,11 +298,13 @@ export function EmergenceWorkbench() {
         {growing && <span className="emw-top-run" role="status"><MapSpinner size={13} />正在写第 {Math.min(growing.expected, growing.landed + 1)} 条，<RunClock /></span>}
         {probing && <span className="emw-top-run"><MapSpinner size={13} />{probing.asking ? `正在用「${probing.asking}」追问` : '正在追问'}，<RunClock /></span>}
         <span className="emw-top-actions">
+          {inMap && !isMobile && <SegmentPills ariaLabel="方向的看法" options={LAYOUTS} value={layout} onChange={setLayout} />}
           {(growing ?? probing) && <Button variant="ghost" size="sm" data-testid="stop-growing" onClick={() => void stop()}><Square size={13} fill="currentColor" />停下</Button>}
           {inMap && session.canEdit && <Button variant="ghost" size="sm" data-testid="back-to-talk" onClick={() => patch({ view: 'discussion', selected: undefined })}><ArrowLeft size={15} />讨论</Button>}
           {inMap && !isMobile && <Button variant="ghost" size="sm" data-testid="export" onClick={() => setExporting(true)}><Download size={15} />导出</Button>}
           {studio && <Button variant="ghost" size="sm" data-testid="new-session" data-tour-id="emergence-create-tree" onClick={() => { startNew(); void loadHistory(); }}><Plus size={15} />新的涌现</Button>}
           <Button variant="ghost" size="sm" data-testid="all-history" onClick={() => setAllHistory(true)}><History size={16} />历史</Button>
+          {!isMobile && <Button variant="ghost" size="sm" data-testid="whole-screen" aria-pressed={whole} title={whole ? '退出全屏（Esc）' : '全屏'} onClick={toggleWhole}>{whole ? <Minimize2 size={15} /> : <Maximize2 size={15} />}{whole ? '退出全屏' : '全屏'}</Button>}
         </span>
       </header>
 
@@ -304,7 +337,7 @@ export function EmergenceWorkbench() {
 
       {mode === 'map' && <div className="emw-canvas">
         {!isMobile && session.canEdit && <LensRail />}
-        {isMobile ? (!picked && !rooted && <DirectionList session={session} onScroll={slide} />) : <DirectionMap session={session} narrow={Boolean(picked || rooted || reading)} />}
+        {isMobile ? (!picked && !rooted && <DirectionList session={session} onScroll={slide} />) : layout === 'columns' ? <DrillColumns session={session} /> : <DirectionMap session={session} narrow={Boolean(picked || rooted || reading)} />}
         {reading ? <SourceReader /> : null}
         {/* 手机上方向占一整屏，能做成什么排在最上面一行 */}
         {rooted && <aside className="emw-side" aria-label="参考的原文" hidden={Boolean(reading) && !isMobile}><OriginPanel onClose={() => patch({ selected: undefined })} /></aside>}

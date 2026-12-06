@@ -13,7 +13,7 @@ import { useWorkbench, type LensPick } from './store';
 
 /** 手上拿着的：一张，或者整副 */
 type Held = LensPick & { key: string; title: string; ask: string; lens?: EmergenceLens };
-const DROPPABLE = '.react-flow__node-emergence, .react-flow__node-origin';
+const DROPPABLE = '.react-flow__node-emergence, .react-flow__node-origin, .emw-cc[data-id], .emw-cc-goal';
 const nodeAt = (x: number, y: number) => document.elementFromPoint(x, y)?.closest<HTMLElement>(DROPPABLE) ?? undefined;
 export const pickKey = (p: LensPick) => p.lensId ?? `deck:${p.deck}`;
 const Art = ({ held }: { held: Pick<Held, 'lens'> }) => held.lens ? <LensArt glyph={glyphOf(held.lens)} letter={letterOf(held.lens)} severe={held.lens.severe} /> : <DeckArt />;
