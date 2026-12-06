@@ -2292,7 +2292,8 @@ export class DesignWorkspaceService {
   private async requireCurrentPreview(projectId: string, entry: DesignEntry, run: DesignRun) {
     requireRunTarget(entry, run);
     const current = await this.resolveRunPreview(projectId, run, run.commit);
-    if (!current) return conflict('暂时没核对上这一轮要查的版本，请稍后重试');
+    /* 找不到这一轮提交对应的预览：多半是主站换了提交，也可能是一时没读到。两种都说清楚 */
+    if (!current) return conflict('预览已经变化，请对新提交重跑；主站没换提交的，稍后再点一次');
     if (current.commit !== run.commit || current.url !== run.previewUrl) conflict('预览已经变化，请对新提交重跑');
   }
 
