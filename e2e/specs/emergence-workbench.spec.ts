@@ -145,6 +145,8 @@ test.describe('画布', () => {
   for (const tree of ['t-map', 't-big']) test(`${tree}：点哪条，哪条连外圈和行星整个露出来，不压在浮着的东西下面`, async ({ page }) => {
     await installEmergenceFixture(page);
     await page.goto(`/emergence?tree=${tree}`);
+    /* 进来默认是分栏，整棵树的图在「全貌」 */
+    await page.getByRole('group', { name: '方向的看法' }).getByRole('button', { name: '全貌' }).click();
     await page.locator('.react-flow__node-emergence').first().waitFor();
     await page.waitForTimeout(900);
     const nodes = await page.locator('.react-flow__node-emergence').evaluateAll((list) => list.map((n) => (n as HTMLElement).dataset.id!)), bad: string[] = [];
@@ -165,6 +167,36 @@ test.describe('画布', () => {
     }
     expect(nodes.length).toBeGreaterThan(7);
     expect(bad).toEqual([]);
+  });
+});
+
+test.describe('分栏', () => {
+  test.use({ viewport: { width: 1280, height: 800 } });
+  test('一路往下点，每一层都一样宽、字完整；点路径退回去', async ({ page }) => {
+    await installEmergenceFixture(page);
+    await page.goto('/emergence?tree=t-deep');
+    const cols = page.locator('.emw-drill .emw-col');
+    await expect(cols.first()).toBeVisible({ timeout: 20_000 });
+    /* 每次点最右一列的第一条，直到最右一列是空的（还没往下想） */
+    for (let depth = 0; depth < 12; depth++) {
+      const next = cols.last().locator('[data-testid=direction-card]:not([data-ghost]) .emw-cc-open').first();
+      if (!await next.count()) break;
+      const before = await cols.count();
+      await next.click();
+      await expect(cols).toHaveCount(before + 1);
+    }
+    await expect(cols.last().locator('[data-testid=explore-here]')).toBeVisible();
+    const deep = await cols.count();
+    expect(deep, '七层都排开，最右是第七层下面还没想的那一层').toBe(8);
+    const widths = await cols.evaluateAll((list) => list.map((c) => Math.round(c.getBoundingClientRect().width)));
+    expect(new Set(widths).size, `每层一样宽：${widths.join(',')}`).toBe(1);
+    const clipped = await page.locator('.emw-drill .emw-cc-open > :is(h3, p)').evaluateAll((list) => list.filter((e) => e.scrollHeight > e.clientHeight + 1 || e.scrollWidth > e.clientWidth + 1).map((e) => e.textContent));
+    expect(clipped, '卡里没有被截断的字').toEqual([]);
+    /* 最右一列滑到了眼前 */
+    const lastBox = await cols.last().boundingBox(), pane = await page.locator('.emw-cols').boundingBox();
+    expect(lastBox!.x + lastBox!.width).toBeLessThanOrEqual(pane!.x + pane!.width + 1);
+    await page.locator('.emw-path > span').first().locator('button').click();
+    await expect(cols).toHaveCount(2);
   });
 });
 

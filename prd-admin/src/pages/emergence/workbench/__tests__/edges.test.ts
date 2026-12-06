@@ -12,6 +12,8 @@ const parts = (selector: string) => selector.split(/,(?![^(]*\))/).map((s) => s.
 /** 里面没有能聚焦的东西，或者自己四周就有地方 */
 const QUIET = ['.emw-reader > .emw-reader-body', '.emw-export pre'];
 const SLIDE = '.emw .emw-slide.emw-slide';
+/** 分栏那一整条：不是一行标签，是桌面上一层一列往右排的整块画布，两头的渐隐写在它自己身上 */
+const COLUMNS = '.emw-cols';
 
 it('自己会滚的地方，键盘走进来也会多滚出一圈', () => {
   const room = parts(rules.find((r) => r.body.trim() === 'scroll-padding: 8px;')!.selector);
@@ -22,7 +24,7 @@ it('自己会滚的地方，键盘走进来也会多滚出一圈', () => {
 
 it('横着滑的行只有一种，两头有渐隐、有留位', () => {
   const across = rules.filter((r) => /overflow-x:\s*(auto|scroll)/.test(r.body));
-  expect(across.map((r) => r.selector)).toEqual([SLIDE]);
+  expect(across.map((r) => r.selector)).toEqual([SLIDE, COLUMNS]);
   expect(across[0].body).toContain('scroll-padding-inline: 40px');
   expect(rules.filter((r) => r.selector.startsWith('.emw .emw-slide[data-more')).map((r) => r.body).join()).toContain('mask-image');
 });

@@ -32,6 +32,8 @@ type Workbench = {
   /** 讨论还是画布。有方向时默认看画布 */
   view: 'discussion' | 'map';
   selected?: string;
+  /** 分栏里正往下看的那一条，路径就是它往上一直到主方向 */
+  drill?: string;
   /** 正在看的原文 */
   reading?: EmergenceRef;
   /** 指着一段原文时，用到它的那几条方向。画布据此点亮 */
@@ -191,7 +193,7 @@ export const useWorkbench = create<Workbench>((set, get) => {
     open: async (treeId, at) => {
       const mine = ++generation;
       watching?.abort.abort(); watching = undefined;
-      set({ session: { ...EMPTY, id: treeId }, opening: 'loading', view: 'discussion', selected: undefined, reading: undefined, lit: undefined, setup: undefined, draft: '', note: '', settling: false, armed: undefined, focusProbe: undefined, trying: undefined });
+      set({ session: { ...EMPTY, id: treeId }, opening: 'loading', view: 'discussion', selected: undefined, reading: undefined, lit: undefined, setup: undefined, draft: '', note: '', settling: false, armed: undefined, focusProbe: undefined, trying: undefined, drill: undefined });
       const result = await getEmergenceTree(treeId);
       if (mine !== generation) return;
       if (!result.success) { set({ session: EMPTY, opening: 'missing', missingReason: result.error?.message ?? '这次涌现打不开，请稍后再试', missingId: result.error?.code === 'NOT_FOUND' ? undefined : treeId }); return; }
@@ -201,7 +203,7 @@ export const useWorkbench = create<Workbench>((set, get) => {
     },
     startNew: () => {
       generation += 1; watching?.abort.abort(); watching = undefined;
-      set({ session: EMPTY, opening: 'idle', view: 'discussion', selected: undefined, reading: undefined, lit: undefined, setup: undefined, draft: '', note: '', settling: false, armed: undefined, focusProbe: undefined, trying: undefined });
+      set({ session: EMPTY, opening: 'idle', view: 'discussion', selected: undefined, reading: undefined, lit: undefined, setup: undefined, draft: '', note: '', settling: false, armed: undefined, focusProbe: undefined, trying: undefined, drill: undefined });
     },
 
     addMaterials: async (entryIds) => {
