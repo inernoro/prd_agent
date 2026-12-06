@@ -103,7 +103,7 @@ uniform vec4 uQuietB;
 uniform float uIntro, uNear, uTyping, uPress, uLaunch, uIcon;
 uniform vec3 uPointer;   // x、y、有没有
 uniform float uFed;      // 放进了材料
-const vec3 BG = vec3(0.0824, 0.0510, 0.0588);   // 页面夜色的 --bg-base
+const vec3 BG = vec3(0.0784, 0.0784, 0.0941);   // 系统深色的 --bg-base
 const vec3 GOLD = vec3(1.0, 0.765, 0.361);
 const vec3 CREAM = vec3(1.0, 0.953, 0.886);
 const vec3 CORAL = vec3(1.0, 0.478, 0.404);

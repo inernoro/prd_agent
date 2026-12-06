@@ -65,7 +65,7 @@ const seed = (n: number) => { const v = Math.sin(n * 91.7) * 43758.5453; return 
 export const Sky = memo(function Sky() {
   return <svg className="emw-sky" viewBox="0 0 1600 1000" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
     <rect width="1600" height="1000" fill={INK} />
-    {Array.from({ length: 96 }, (_, i) => <circle key={i} cx={(seed(i) * 1600).toFixed(0)} cy={(90 + seed(i + 200) * 910).toFixed(0)} r={i % 9 === 0 ? 3.2 : i % 3 === 0 ? 2 : 1.3} fill={i % 11 === 0 ? ROSE : i % 13 === 0 ? TEAL : i % 5 === 0 ? GOLD : '#6b5550'} />)}
+    {Array.from({ length: 96 }, (_, i) => <circle key={i} cx={(seed(i) * 1600).toFixed(0)} cy={(90 + seed(i + 200) * 910).toFixed(0)} r={i % 9 === 0 ? 3.2 : i % 3 === 0 ? 2 : 1.3} fill={i % 11 === 0 ? ROSE : i % 13 === 0 ? TEAL : i % 5 === 0 ? GOLD : '#5c5c68'} />)}
     {Array.from({ length: 9 }, (_, i) => { const x = seed(i + 400) * 1600, y = seed(i + 500) * 1000, s = 5 + seed(i + 600) * 6; /* 首页的正文附近不放大星 */ return x < 900 && y > 300 && y < 700 ? null : <path key={i} d={`M${x} ${y - s}L${x + s * 0.28} ${y - s * 0.28}L${x + s} ${y}L${x + s * 0.28} ${y + s * 0.28}L${x} ${y + s}L${x - s * 0.28} ${y + s * 0.28}L${x - s} ${y}L${x - s * 0.28} ${y - s * 0.28}Z`} fill={i % 3 ? '#8a6c5c' : GOLD} />; })}
   </svg>;
 });
