@@ -1233,8 +1233,13 @@
 }
 
 /* 固定暗色可视化表面：容器声明一次，嵌套卡片沿上下文继承。
-   仅用于热力图、趋势图等需要稳定暗色画布的创作型区域。 */
+   仅用于热力图、趋势图等需要稳定暗色画布的创作型区域。
+   涌现页固定深色：页面根节点带这个类；它的弹窗挂在 body 下拿不到类，按 data-emw-night 一并算进暗岛。 */
+:where(html:not([data-product-agent-appearance][data-theme="light"])) body[data-emw-night] [role='dialog'],
 :where(html:not([data-product-agent-appearance][data-theme="light"])) .surface-tone-dark {
+  /* 涌现的弹窗算进暗岛时，弹窗的底和边也要是深色档 */
+  --dialog-surface: #1E1E24;
+  --dialog-border: rgba(255, 255, 255, 0.12);
   --shadow-card-active: 0 1px 2px rgba(0, 0, 0, 0.15), 0 0 0 1px rgba(255, 255, 255, 0.08);
   --segment-selected-bg: rgba(255, 255, 255, 0.18);
   /* 与 :root 同批新增：岛内也要有值，否则浅色页里的暗岛会退回浅色档的描边 */
@@ -1729,26 +1734,15 @@ html[data-perf-mode="performance"] .app-aurora {
 }
 
 /* 涌现。--emw-m0 到 m4 是材料的颜色，接手的页面也用，所以深浅各一组。
-   涌现页自己是一片夜空，两种主题下都保持夜色：在页面里覆盖语义变量，正式按钮会跟着变。 */
-:root, .surface-tone-dark { --emw-m0: #ff8d9a; --emw-m1: #ffc467; --emw-m2: #5fdcc0; --emw-m3: #c7a4ff; --emw-m4: #ff9d62; --emw-core: #ffc467; --emw-sky: #150d0f; }
+   涌现页两种主题下都是深色，用的是系统的深色岛（.surface-tone-dark），底、字、边和按钮都跟系统深色一致；
+   这里只留涌现自己的颜色：材料色、行星和画面用的几样。 */
+:root, .surface-tone-dark { --emw-m0: #ff8d9a; --emw-m1: #ffc467; --emw-m2: #5fdcc0; --emw-m3: #c7a4ff; --emw-m4: #ff9d62; --emw-core: #ffc467; --emw-sky: #141418; }
 [data-theme='light'] { --emw-m0: #b02548; --emw-m1: #8a5600; --emw-m2: #0b6a5b; --emw-m3: #6a3cc0; --emw-m4: #a4450d; --emw-core: #8a5600; }
 
 :is(.emw, body[data-emw-night] [role='dialog']) {
-  color-scheme: dark;
-  --emw-m0: #ff8d9a; --emw-m1: #ffc467; --emw-m2: #5fdcc0; --emw-m3: #c7a4ff; --emw-m4: #ff9d62; --emw-core: #ffc467; --emw-mini-mask: #150d0fa6; --emw-paper: #fff0d8; --emw-ink: #2a1a14;
-  --bg-base: #150d0f; --bg-elevated: #23181a; --bg-card: #ffe8cc0d; --bg-secondary: #ffe8cc12; --bg-tertiary: #352629; --bg-input: #ffe8cc0f; --panel-solid: #23181a; --nested-block-bg: #ffe8cc0a;
-  --text-primary: #fbf3e8; --text-secondary: #d3c5b4; --text-muted: #a89a8b;
-  --border-subtle: #ffe2bb1c; --border-default: #ffe2bb30; --selection-bg: #ffc4671f;
-  --accent-primary: #ffc467; --accent-fg-violet: #ffc467; --semantic-danger-text: #ff9c8f;
-  --button-primary-bg: #ffc467; --button-primary-bg-hover: #ffd58d; --button-primary-fg: #2a1603;
+  --emw-m0: #ff8d9a; --emw-m1: #ffc467; --emw-m2: #5fdcc0; --emw-m3: #c7a4ff; --emw-m4: #ff9d62;
+  --emw-core: var(--accent-primary); --emw-sky: var(--bg-base); --emw-mini-mask: #141418a6; --emw-paper: #f7f7fb; --emw-ink: #000;
 }
-body[data-emw-night] [role='dialog'] { background: #23181a !important; border-color: #ffe2bb30 !important; color: #fbf3e8; }
-:is(.emw, body[data-emw-night] [role='dialog']) .map-btn.map-btn-primary { background: #ffc467 !important; color: #2a1603 !important; border-color: transparent !important; box-shadow: none !important; }
-:is(.emw, body[data-emw-night] [role='dialog']) .map-btn.map-btn-primary:hover:not(:disabled) { background: #ffd58d !important; }
-:is(.emw, body[data-emw-night] [role='dialog']) .map-btn.map-btn-ghost { color: #d3c5b4; }
-:is(.emw, body[data-emw-night] [role='dialog']) .map-btn.map-btn-ghost:hover:not(:disabled) { color: #fbf3e8; background: #ffe8cc14; }
-:is(.emw, body[data-emw-night] [role='dialog']) .map-btn.map-btn-secondary { color: #fbf3e8; background: #ffe8cc12; border-color: #ffe2bb30; }
-:is(.emw, body[data-emw-night] [role='dialog']) .map-btn.map-btn-secondary:hover:not(:disabled) { background: #ffe8cc1f; border-color: #ffe2bb59; }
 /* 五颗行星各自的光，和 FlatArt 里的画面对应 */
 [data-planet='0'] { --planet: #ff7c8c; } [data-planet='1'] { --planet: #ffbd57; } [data-planet='2'] { --planet: #4fd8b9; } [data-planet='3'] { --planet: #bb95ff; } [data-planet='4'] { --planet: #ff8b4a; }
 [data-planet='5'] { --planet: #c3d24e; } [data-planet='6'] { --planet: #ffab92; } [data-planet='7'] { --planet: #dc9a68; }
