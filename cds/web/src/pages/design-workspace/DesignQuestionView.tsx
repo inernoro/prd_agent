@@ -15,7 +15,7 @@ import { designArtifact, designDate, designPublisherLabel, slotNames } from './d
 import './design-question-view.css';
 
 const stateNames: Record<DesignQuestionState, string> = {
-  passed: '通过', failed: '没通过', judging: '等判', idle: '没答', returned: '题目退回', later: '先记着',
+  passed: '通过', failed: '没通过', judging: '等人看', idle: '还没查', returned: '退回改写', later: '先记着',
 };
 const stateOrder: DesignQuestionState[] = ['failed', 'returned', 'judging', 'passed', 'idle', 'later'];
 const summaryOrder: DesignQuestionState[] = ['passed', 'failed', 'judging', 'idle', 'returned', 'later'];
@@ -42,7 +42,7 @@ function QuestionStatus({ state }: { state: DesignQuestionState }) {
 }
 
 function QuestionProgress({ counts, total }: { counts: ReturnType<typeof countQuestions>; total: number }) {
-  return <div className="dc-bar" role="progressbar" aria-label="已判题" aria-valuemin={0}
+  return <div className="dc-bar" role="progressbar" aria-label="已判定" aria-valuemin={0}
     aria-valuemax={Math.max(total, 1)} aria-valuenow={counts.passed + counts.failed}>
     {summaryOrder.filter(state => state !== 'idle' && counts[state] > 0).map(state =>
       <i key={state} data-state={state} style={{ width: (counts[state] / total * 100) + '%' }} />)}
@@ -97,8 +97,8 @@ function QuestionItem({ item, entry, version, way, openCompare, details, editor 
       <span className="dc-when">
         {item.result?.from && <b>沿用 V{item.result.from.version}</b>}
         {item.wrongVersion && <b data-wrong>V{item.wrongVersion} 错过</b>}
-        {answerer && item.state !== 'returned' && <small>{answerer} · {designDate(result?.submittedAt)} 答题</small>}
-        {reviewer && result?.judgedAt && <small>{reviewer} · {designDate(result.judgedAt)} 判题</small>}
+        {answerer && item.state !== 'returned' && <small>{answerer} · {designDate(result?.submittedAt)} 查过</small>}
+        {reviewer && result?.judgedAt && <small>{reviewer} · {designDate(result.judgedAt)} 判定</small>}
       </span>
       <span className="dc-shot" data-empty={!proof && !response || undefined}>{!open && (proof
         ? <img src={proof} alt="" referrerPolicy="no-referrer" loading="lazy" />
@@ -128,14 +128,14 @@ function QuestionItem({ item, entry, version, way, openCompare, details, editor 
           <li key={index}>{step.action}<small>应该看到 {step.expected}</small></li>)}</ol> : null}
         <dl className="dc-facts">
           {!item.steps?.length && <><dt>应该看到</dt><dd>{item.expect}</dd></>}
-          {actual && <><dt>{result?.judgeNote ? '判题理由' : '实际看到'}</dt><dd>{actual}</dd></>}
+          {actual && <><dt>{result?.judgeNote ? '判定理由' : '实际看到'}</dt><dd>{actual}</dd></>}
           <dt>怎么判</dt><dd>{standard}</dd>
         </dl>
         {item.state === 'failed' && failedChecks.length > 0 &&
           <ul className="dc-question-steps" aria-label="未通过的检查">
             {failedChecks.map(row => <li key={row.id} data-state="failed">{row.actual}</li>)}</ul>}
         {Boolean(result?.events?.some(event => event.note !== returned && event.note !== actual)) &&
-          <ol className="dc-question-steps" aria-label="判题和退回记录">
+          <ol className="dc-question-steps" aria-label="判定和退回记录">
             {result?.events?.filter(event => event.note !== returned && event.note !== actual).map((event, index) =>
               <li key={event.at + index}>{event.note}<small>{designDate(event.at)}</small></li>)}
           </ol>}
@@ -157,13 +157,13 @@ function RoundProgress({ entry, task, run, items }: {
     .filter((at): at is string => Boolean(at)).sort().at(-1) ?? run.createdAt;
   const elapsed = Math.max(0, Date.now() - Date.parse(activity));
   const rows = [
-    { id: 'ask', name: '出题', detail: counts.returned ? `${counts.returned} 题被退回` : `${items.length} 题，已锁定`,
-      owner: counts.returned ? task?.startedByLabel ?? '出题方' : '', limit: 48, done: !counts.returned },
-    { id: 'answer', name: '答题', detail: `${answered}/${items.length}`,
+    { id: 'ask', name: '列检查项', detail: counts.returned ? `${counts.returned} 项被退回` : `${items.length} 项，已锁定`,
+      owner: counts.returned ? task?.startedByLabel ?? '列检查项的人' : '', limit: 48, done: !counts.returned },
+    { id: 'answer', name: '查', detail: `${answered}/${items.length}`,
       owner: counts.idle ? task?.lease?.agentName ?? '实现方' : '', limit: 4, done: !counts.idle },
-    { id: 'judge', name: '判题', detail: `${judged}/${answered}`,
+    { id: 'judge', name: '判定', detail: `${judged}/${answered}`,
       owner: counts.judging ? entry.reviewers?.[0]?.label ?? '评审人' : '', limit: 48, done: !counts.judging && answered > 0 },
-    { id: 'wrong', name: '收错题', detail: counts.failed ? `${counts.failed} 题，以后每一版都考` : '没有错题', owner: '', limit: 0,
+    { id: 'wrong', name: '易错清单', detail: counts.failed ? `${counts.failed} 项，以后每一版都查` : '没有易错项', owner: '', limit: 0,
       done: !counts.idle && !counts.judging && !counts.returned },
   ];
   return <ol className="dc-steps" aria-label="走到哪一步">{rows.map((row, index) => <li key={row.id} data-step={row.id}
@@ -202,23 +202,23 @@ export function DesignQuestionActions({ item, actorId, canReview, canWrite, allo
       </select>}</div> : null}
     <div className="dc-judge" data-form={canJudge || canReask || returning || undefined}>
       {(canJudge || canReask || returning) && <label>
-        {returning ? '退回原因' : canReask ? '题目改了什么' : '判题理由'}
+        {returning ? '退回原因' : canReask ? '这项改了什么' : '判定理由'}
         <textarea value={note} rows={2} maxLength={2000}
-          placeholder={returning ? '写明哪处题目需要修改' : canReask ? '写明题目改了什么' : '写明看到了什么和这样判的原因'}
+          placeholder={returning ? '写明这项哪里写得不对' : canReask ? '写明这项改了什么' : '写明看到了什么和这样判定的原因'}
           onChange={event => editor.update({ note: event.target.value })} />
       </label>}
       <div className="dc-act">
       {returning ? <button type="button" className="ep-button" disabled={busy || !note.trim()}
         onClick={() => void perform('acceptance.return', { reason: note.trim() })}>确认退回</button> : canReask
         ? <button type="button" className="ep-button" data-action="reask" disabled={busy || !note.trim()}
-          onClick={() => void perform('acceptance.reask', { note: note.trim() })}>重新答</button> : canJudge ? <>
+          onClick={() => void perform('acceptance.reask', { note: note.trim() })}>重新查</button> : canJudge ? <>
           <button type="button" className="ep-button" data-action="judge-fail" disabled={busy || !note.trim()}
             onClick={() => void perform('acceptance.judge', { actual: note.trim(), state: 'failed' })}>没通过</button>
           <button type="button" className="ep-button ep-button--primary" data-action="judge-pass" disabled={busy || !note.trim()}
             onClick={() => void perform('acceptance.judge', { actual: note.trim(), state: 'passed' })}>{item.result?.comparisonReview ? '接受差异' : '通过'}</button>
         </> : null}
       {canWrite && item.state !== 'returned' && <button type="button" className="ep-link"
-        onClick={() => editor.update({ returning: !returning, note: '' })}>{returning ? '取消' : '题目有问题'}</button>}
+        onClick={() => editor.update({ returning: !returning, note: '' })}>{returning ? '取消' : '这项写得不对'}</button>}
       </div>
     </div>
   </div>;
@@ -234,14 +234,14 @@ function QuestionGroup({ name, hint, items, limit, entry, version, methods, open
   const counts = countQuestions(items);
   const shown = expanded ? items : items.filter((item, index) => index < limit || editorFor(item.id).ui.open);
   return <section className="dc-group" aria-label={name}><header><h4>{name}{hint && <small>{hint}</small>}</h4>
-    <span className="dc-count"><b>{counts.passed}</b>/{items.length} 通过{counts.failed > 0 && <em>{counts.failed} 题没通过</em>}</span>
+    <span className="dc-count"><b>{counts.passed}</b>/{items.length} 通过{counts.failed > 0 && <em>{counts.failed} 项没通过</em>}</span>
     <QuestionProgress counts={counts} total={items.length} />{onOpenWay && <button type="button" className="ep-link" data-action="open-kind"
-      onClick={onOpenWay}>怎么考的<ChevronRight aria-hidden /></button>}</header>
+      onClick={onOpenWay}>怎么查的<ChevronRight aria-hidden /></button>}</header>
     <ul className="dc-list">{shown.map(item =>
       <QuestionItem key={item.id} item={item} entry={entry} version={version} way={methods.find(way => way.id === item.wayId)}
         openCompare={openCompare} details={details} editor={editorFor(item.id)} />)}</ul>
     {(expanded && items.length > limit || shown.length < items.length) && <button type="button" className="ep-link dc-more" aria-expanded={expanded}
-      onClick={() => setExpanded(value => !value)}>{expanded ? '收起' : '再看 ' + (items.length - shown.length) + ' 题'}<ChevronDown aria-hidden /></button>}
+      onClick={() => setExpanded(value => !value)}>{expanded ? '收起' : '再看 ' + (items.length - shown.length) + ' 项'}<ChevronDown aria-hidden /></button>}
   </section>;
 }
 
@@ -251,7 +251,7 @@ function CoverageDimensions({ items }: { items: DesignQuestion[] }) {
     return { id, title, total: rows.length, covered: rows.filter(item => item.state === 'passed').length,
       missing: rows.filter(item => item.state === 'failed').length };
   });
-  const measures = [['total', '可能出的问题'], ['covered', '有题管着'], ['missing', '漏了']] as const;
+  const measures = [['total', '可能出的问题'], ['covered', '有检查项管着'], ['missing', '漏了']] as const;
   return <div className="dc-dims"><table><thead><tr><th>六个方面</th>
     {dimensions.map(row => <th key={row.id} scope="col">{row.title}</th>)}</tr></thead><tbody>
     {measures.map(([key, label]) => <tr key={key}><th scope="row">{label}</th>{dimensions.map(row =>
@@ -265,7 +265,7 @@ type Props = {
   entry: DesignEntry;
   version: DesignVersion;
   run?: DesignRun;
-  /** 已锁题时由任务服务提供正在执行的题。 */
+  /** 检查项锁定后，由任务服务提供正在执行的检查项。 */
   lockedQuestions?: DesignQuestion[];
   lockedWays?: DesignQuestionWay[];
   availableWays?: DesignQuestionWay[];
@@ -332,11 +332,11 @@ export function DesignQuestionView({ entry, version, run, lockedQuestions, locke
   const byScreen = method?.id === 'visual' && inScope.length > 12 || !method && groupBy === 'screen';
   const groups = (byScreen ? [...version.screens.map(screen => ({ id: screen.id, name: screen.name,
     hint: screen.viewport === 'phone' ? '手机' : '桌面', items: visible.filter(item => item.screenId === screen.id) })),
-    { id: 'no-screen', name: '未绑定画面的题', items: visible.filter(item => !item.screenId) }]
+    { id: 'no-screen', name: '未绑定画面的检查项', items: visible.filter(item => !item.screenId) }]
     : method ? [{ id: method.id, name: method.name, items: visible }]
       : groupBy === 'goal' ? [...goals.map(goal => ({ id: goal.id, name: goal.goal, hint: goal.doneWhen,
         items: visible.filter(item => item.wayId !== 'mece' && item.ruleIds?.some(id => goal.items.includes(id))) })),
-      { id: 'no-goal', name: '每一版都考的题', items: visible.filter(item => item.wayId !== 'mece'
+      { id: 'no-goal', name: '每一版都查的检查项', items: visible.filter(item => item.wayId !== 'mece'
         && !goals.some(goal => goal.items.some(id => item.ruleIds?.includes(id)))) }]
         : methods.map(way => ({ id: way.id, name: way.name, hint: way.ask, items: visible.filter(item => item.wayId === way.id) })))
     .filter(group => group.items.length > 0);
@@ -383,7 +383,7 @@ export function DesignQuestionView({ entry, version, run, lockedQuestions, locke
       {onEnable && <button className="ep-link dc-add-way" type="button" data-action="add-way" onClick={() => setAdding(true)}>
         <Plus aria-hidden />加验收方式</button>}
     </div>
-    {round && nextMethod?.taskId === round.id && <p role="status" className="dc-note">下一轮开始考「{nextMethod.name}」。</p>}
+    {round && nextMethod?.taskId === round.id && <p role="status" className="dc-note">下一轮开始查「{nextMethod.name}」。</p>}
     <div className="dc-panel" id="dw-ac-method-panel" role="tabpanel" aria-labelledby={'dw-ac-tab-' + panel}>
       {children ?? (method ? <div className="dc" data-page={method.id}>
         <section className="dc-why" data-kind={method.id}>
@@ -391,40 +391,40 @@ export function DesignQuestionView({ entry, version, run, lockedQuestions, locke
             <ChevronDown aria-hidden className="dc-flip" /><h3>{method.name}：{method.ask}</h3>
             <small>{guideOpen ? '收起原理' : '看原理'}</small>
           </button>{onDisable && <button type="button" className="ep-link" data-action="disable-method"
-            onClick={() => onDisable(method.id)} disabled={busy || !nextWays.some(way => way.id === method.id)}>这一版不考</button>}</header>
+            onClick={() => onDisable(method.id)} disabled={busy || !nextWays.some(way => way.id === method.id)}>这一版不查</button>}</header>
           {guideOpen && <div className="dc-why-body">
             <DesignAcceptanceAnimation title={method.name} compact chapters={videoChapters([{ key: method.id, name: method.name }])} />
-            <dl><dt>考什么</dt><dd>{method.what}</dd>
+            <dl><dt>查什么</dt><dd>{method.what}</dd>
               <dt>怎么做</dt><dd><ol>{method.how.map(step => <li key={step}>{step}</li>)}</ol></dd>
               <dt>怎么算通过</dt><dd>{method.pass}</dd>
-              <dt>谁答谁判</dt><dd>{method.who} <Link className="ep-link" to={designWayLibraryPath(entry.projectId, method.id)}>题型、技能和谁维护</Link></dd>
+              <dt>谁查谁判定</dt><dd>{method.who} <Link className="ep-link" to={designWayLibraryPath(entry.projectId, method.id)}>判法、技能和谁维护</Link></dd>
             </dl>
             {method.id === 'mece' && <CoverageDimensions items={inScope} />}
           </div>}
         </section>
         <div className="dc-tools">{filterButtons}{onAddQuestion && ['smoke', 'flow', 'regress'].includes(method.id)
-          ? <button type="button" className="ep-button ep-button--primary" data-action="test-add" onClick={() => onAddQuestion(method.id)}><Plus aria-hidden />加一题</button>
-          : <small className="dc-made">题从哪来：{method.make}</small>}</div>
+          ? <button type="button" className="ep-button ep-button--primary" data-action="test-add" onClick={() => onAddQuestion(method.id)}><Plus aria-hidden />加一项检查</button>
+          : <small className="dc-made">检查项从哪来：{method.make}</small>}</div>
         {groups.map(group => <QuestionGroup key={panel + '/' + group.id} {...group} limit={byScreen ? 4 : 30}
           entry={entry} version={version} methods={methods} openCompare={openCompare} details={questionDetails} editorFor={editorFor} />)}
-        {!visible.length && <p className="dc-empty">当前筛选没有题。</p>}
+        {!visible.length && <p className="dc-empty">当前筛选没有检查项。</p>}
       </div> : !run ? <section className="dc dc-choose" data-design-panel="round" data-scope={suggested ? 'changed' : 'all'}>
-        <header><h3>V{version.version} 还没考，这一轮答 {suggested ? suggested.total - suggested.proposedReuse : planned} 题</h3>
-          <p>{suggested ? `只答有变化的。其余 ${suggested.proposedReuse} 题会复拍核对，画面相同即可沿用 V${suggested.fromVersion}。`
-            : version.roundPreview ? `全部重新答。V${version.roundPreview.fromVersion} 的截图留在那一版。`
+        <header><h3>V{version.version} 还没查，这一轮查 {suggested ? suggested.total - suggested.proposedReuse : planned} 项</h3>
+          <p>{suggested ? `只查有变化的。其余 ${suggested.proposedReuse} 项会复拍核对，画面相同就沿用 V${suggested.fromVersion}。`
+            : version.roundPreview ? `全部重新查。V${version.roundPreview.fromVersion} 的截图留在那一版。`
               : `已带上 ${methods.length} 种验收方式。`}</p></header>
         <ul className="dc-plan">{methods.map(way => ({ way, count: suggested ? suggested.byWay[way.id] ?? 0
           : way.questionCount ?? allItems.filter(item => item.wayId === way.id).length })).filter(row => row.count > 0)
-          .map(({ way, count }) => <li key={way.id}><strong>{way.name}</strong><span>{way.ask}</span><b>{count} 题</b></li>)}</ul>
+          .map(({ way, count }) => <li key={way.id}><strong>{way.name}</strong><span>{way.ask}</span><b>{count} 项</b></li>)}</ul>
         {suggested && <ul className="dc-round-reasons">
-          <li>{changedNames.length ? `改到的画面重新答：${changedNames.join('、')}` : '改到的和新加的画面重新答'}</li>
-          <li>冒烟、历史易错和以前答错的题，每一版都重新答</li>
-          <li>没改的画面自动再拍，和上次一致才沿用，画面有变化就重新答</li>
+          <li>{changedNames.length ? `改到的画面重新查：${changedNames.join('、')}` : '改到的和新加的画面重新查'}</li>
+          <li>冒烟、历史易错和以前没通过的检查项，每一版都重新查</li>
+          <li>没改的画面自动再拍，和上次一致才沿用，画面有变化就重新查</li>
         </ul>}
         <footer>{(readiness || roundTarget) && <div className="dc-round-meta">{readiness}{roundTarget}</div>}
           {plan && <button type="button" className="ep-link" data-action="round-scope"
             onClick={() => changeScope(scope === 'all' ? 'changed' : 'all')}>{scope === 'all'
-              ? `改成只答有变化的（${plan.total - plan.proposedReuse} 题）` : `改成全部重新答（${plan.total} 题）`}</button>}
+              ? `改成只查有变化的（${plan.total - plan.proposedReuse} 项）` : `改成全部重新查（${plan.total} 项）`}</button>}
           {targetOptions && <details className="dc-target"><summary>更换验收环境</summary>{targetOptions}</details>}
           <button type="button" data-action={onPrepare ? 'round-first' : 'round-start'} className="ep-button ep-button--primary"
             disabled={busy || !(startAllowed || onPrepare)} onClick={onPrepare ?? (() => onStart(suggested ? 'changed' : 'all'))}><Play aria-hidden />
@@ -432,25 +432,25 @@ export function DesignQuestionView({ entry, version, run, lockedQuestions, locke
         </footer>
       </section> : <div className="dc">
         <header className="dc-top">
-          <div className="dc-total"><h3>V{version.version} 一共 {allItems.length} 题</h3>
+          <div className="dc-total"><h3>V{version.version} 一共 {allItems.length} 项检查</h3>
             <p>{summaryOrder.filter(state => ['passed', 'failed', 'idle'].includes(state) || counts[state] > 0)
               .map(state => <span key={state}><QuestionStatus state={state} /> <b>{counts[state]}</b></span>)}</p>
             <QuestionProgress counts={counts} total={allItems.length} />
-            <small className="dc-round">{round?.scope === 'changed' ? `只答有变化的，已沿用 ${Object.keys(round.carried ?? {}).length} 题 · `
-              : '全部重新答，不沿用以前的截图 · '}
+            <small className="dc-round">{round?.scope === 'changed' ? `只查有变化的，已沿用 ${Object.keys(round.carried ?? {}).length} 项 · `
+              : '全部重新查，不沿用以前的截图 · '}
               {round?.startedByLabel ? round.startedByLabel + ' · ' : ''}{designDate(run.createdAt)} 开始</small>
           </div>
           <div className="dc-go"><strong>{verdict}</strong>
-            {replayInProgress && <p role="status">正在取证，答完的题会自动更新</p>}
-            {replay?.finishedAt && !!replay.remaining && <p role="status">{replay.problem ?? `${replay.remaining} 题待补证据，可交给智能体继续处理`}</p>}
+            {replayInProgress && <p role="status">正在取证，查完的检查项会自动更新</p>}
+            {replay?.finishedAt && !!replay.remaining && <p role="status">{replay.problem ?? `${replay.remaining} 项待补证据，可交给智能体继续处理`}</p>}
             <div className="dc-act">{onReplay && (replayable ?? waiting) > 0 && <button type="button" className="ep-button ep-button--primary" data-action="check-auto"
-              disabled={busy || replayInProgress} onClick={onReplay}><Play aria-hidden />让机器答 {replayable ?? waiting} 题</button>}
+              disabled={busy || replayInProgress} onClick={onReplay}><Play aria-hidden />让机器查 {replayable ?? waiting} 项</button>}
             {waiting > 0 && copyHandoff && <button type="button" className="ep-link dc-say" onClick={async () => {
-              try { await copyTextToClipboard('/cds 答 ' + entry.id + ' V' + version.version + ' 没答的题'); setCopied(true); }
+              try { await copyTextToClipboard('/cds 查 ' + entry.id + ' V' + version.version + ' 还没查的检查项'); setCopied(true); }
               catch { setCopied(false); }
-            }}><Copy aria-hidden />{copied ? '已复制' : '交给智能体答'}</button>}</div>
+            }}><Copy aria-hidden />{copied ? '已复制' : '交给智能体查'}</button>}</div>
             {(readiness || counts.failed > 0) && <ul className="dc-left">
-              {readiness && <li>{readiness}</li>}{counts.failed > 0 && <li>{counts.failed} 题没通过</li>}</ul>}
+              {readiness && <li>{readiness}</li>}{counts.failed > 0 && <li>{counts.failed} 项没通过</li>}</ul>}
           </div>
           <RoundProgress entry={entry} task={round} run={run} items={allItems} />
         </header>
@@ -459,7 +459,7 @@ export function DesignQuestionView({ entry, version, run, lockedQuestions, locke
         {groups.map(group => <QuestionGroup key={groupBy + '/' + group.id} {...group} limit={4}
           entry={entry} version={version} methods={methods} openCompare={openCompare} details={questionDetails} editorFor={editorFor}
           onOpenWay={groupBy === 'way' ? () => select(group.id) : undefined} />)}
-        {!visible.length && <p className="dc-empty">当前筛选没有题。</p>}
+        {!visible.length && <p className="dc-empty">当前筛选没有检查项。</p>}
         {round?.summary.gate === 'pass' && onEnable && available.length > 0 && <p className="dc-more-strict">还可以复查更多方面。{' '}
           <button type="button" className="ep-link" onClick={() => setAdding(true)}>加验收方式</button></p>}
         {actions || startAllowed || runDetails ? <details className="dc-rest" open={actions ? true : undefined}>
@@ -467,17 +467,17 @@ export function DesignQuestionView({ entry, version, run, lockedQuestions, locke
           <div className="dc-act">{runDetails}{actions}
             {startAllowed && <details className="dc-target"><summary>开始新一轮</summary>
               {targetOptions}<label>本轮范围<select aria-label="本轮范围" value={scope} onChange={event => changeScope(event.target.value === 'all' ? 'all' : 'changed')}>
-                <option value="changed">只答有变化的</option><option value="all">全部重新答</option>
+                <option value="changed">只查有变化的</option><option value="all">全部重新查</option>
               </select></label><button type="button" className="ep-button" disabled={busy} onClick={() => onStart(scope)}>开始</button></details>}
           </div></details> : null}
       </div>)}
     </div>
     {adding && onEnable && <Dialog open onOpenChange={setAdding}><DialogContent className="dw-modal dw-surface dc-ways-dialog" data-design-panel="add-way">
-      <DialogTitle>加验收方式</DialogTitle><DialogDescription>{round ? '这一轮已锁题，方式变更会在新一轮生效。' : '选择这一版还想考的内容。'}</DialogDescription>
+      <DialogTitle>加验收方式</DialogTitle><DialogDescription>{round ? '这一轮的检查项已锁定，方式变更会在新一轮生效。' : '选择这一版还想查的内容。'}</DialogDescription>
       <ul className="dc-plan">{available.map(way => {
         const count = way.questionCount ?? designQuestions(entry, version, undefined, way.id).length;
         return <li key={way.id}><strong>{way.name}</strong><span>{way.ask}<br />
-          <small>{way.who} · {count > 0 ? `增加 ${count} 题` : '加上后由技能出题'}</small></span>
+          <small>{way.who} · {count > 0 ? `增加 ${count} 项` : '加上后由技能列检查项'}</small></span>
           <button type="button" className="ep-button" disabled={busy} onClick={async () => {
             if (!await onEnable(way.id)) return;
             setAdding(false);
@@ -487,7 +487,7 @@ export function DesignQuestionView({ entry, version, run, lockedQuestions, locke
         </li>;
       })}</ul>
       {available.length === 0 && <p className="dc-empty">所有的验收方式都用上了。</p>}
-      <Link className="ep-link" to={designWayLibraryPath(entry.projectId)}>看全部验收方式和题型</Link>
+      <Link className="ep-link" to={designWayLibraryPath(entry.projectId)}>看全部验收方式和判法</Link>
     </DialogContent></Dialog>}
   </section>;
 }

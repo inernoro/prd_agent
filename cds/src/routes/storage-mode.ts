@@ -176,7 +176,7 @@ export function createStorageModeRouter(deps: StorageModeRouterDeps): Router {
               name: 'cds_acceptance_tasks',
               role: '验收记录',
               documents: snapshot.acceptanceTasks?.length || 0,
-              note: '每轮验收独立文档，答题只写当前这一轮',
+              note: '每轮验收独立文档，查一项只写当前这一轮',
             },
           ]
         : [];

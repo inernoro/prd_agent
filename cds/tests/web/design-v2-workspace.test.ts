@@ -416,24 +416,24 @@ describe('V37 阶段一', () => {
   it.each([
     { check: 'flow', initial: '流程', choice: '历史易错', target: 'regress' },
     { check: 'smoke', initial: '冒烟', choice: '流程', target: 'flow' },
-  ])('V41 加一题先定要求和题型，并把同一句话交给智能体或试答（$target）', async ({ check, initial, choice, target }) => {
+  ])('V41 加一项检查先定要求和判法，并把同一句话交给智能体或试查（$target）', async ({ check, initial, choice, target }) => {
     const withMethod = { ...draft, enabledMethods: { [version.version]: [check] } };
     await withDesignBrowser(() => ({ ...input, designs: [withMethod] }), async (page, commands) => {
       await page.goto(browserDesignUrl({ ...location, check }));
-      await page.getByRole('button', { name: '加一题', exact: true }).click();
-      const dialog = page.getByRole('dialog', { name: '加一题', exact: true });
+      await page.getByRole('button', { name: '加一项检查', exact: true }).click();
+      const dialog = page.getByRole('dialog', { name: '加一项检查', exact: true });
       await dialog.waitFor();
       expect(await dialog.locator('select').first().getAttribute('name')).toBe('rule');
       expect(await dialog.getByRole('radio', { name: new RegExp(`^${initial}`) }).isChecked()).toBe(true);
       await dialog.getByRole('radio', { name: new RegExp(`^${choice}`) }).check();
-      if (target === 'flow') expect(await dialog.getByText('试答通过后将启用「流程」，从下一轮开始考。').isVisible()).toBe(true);
-      const submit = dialog.getByRole('button', { name: '加上，先在设计稿上答一遍' });
+      if (target === 'flow') expect(await dialog.getByText('试查通过后将启用「流程」，从下一轮开始查。').isVisible()).toBe(true);
+      const submit = dialog.getByRole('button', { name: '加上，先在设计稿上查一遍' });
       expect(await submit.isDisabled()).toBe(true);
       await dialog.locator('[name="expected"]').fill('列表完整可见');
       const sentence = '在「交接列表」，打开这一屏，应该看到「列表完整可见」。';
       expect(await dialog.getByText(sentence, { exact: true }).isVisible()).toBe(true);
       await dialog.getByRole('button', { name: '复制成一句话，让智能体加', exact: true }).click();
-      expect(await page.evaluate(() => navigator.clipboard.readText())).toContain(`A-02 加一道${choice}题：${sentence}`);
+      expect(await page.evaluate(() => navigator.clipboard.readText())).toContain(`A-02 加一项${choice}检查：${sentence}`);
       expect(commands).toEqual([]);
       await submit.click();
       await expect.poll(() => commands.length).toBe(1);
@@ -442,7 +442,7 @@ describe('V37 阶段一', () => {
     }, { permissions: ['clipboard-read', 'clipboard-write'] });
   }, 20_000);
 
-  it('V41 换版开考回读换版记录、重答安排和锁定的实际构建', async () => {
+  it('V41 换版开始查时回读换版记录、重查安排和锁定的实际构建', async () => {
     const priorVersion = version.version - 1;
     const next = { ...version, roundPreview: { total: 3, proposedReuse: 1, fromVersion: priorVersion,
       byWay: { smoke: 1, compare: 1 }, changedScreens: [acceptanceScreen.id] } };
@@ -457,24 +457,24 @@ describe('V37 阶段一', () => {
       await round.waitFor();
       expect(await page.getByText(`已从 V${priorVersion} 改为实施 V${version.version}，V${priorVersion} 的验收记录已保留。`).isVisible()).toBe(true);
       expect(await page.getByRole('button', { name: `撤回 V${priorVersion}`, exact: true }).isEnabled()).toBe(true);
-      expect(await round.innerText()).toContain('画面重新答：交接列表');
+      expect(await round.innerText()).toContain('画面重新查：交接列表');
       expect(await round.innerText()).toContain('历史易错');
       expect(await round.innerText()).toContain('和上次一致才沿用');
-      expect(await round.getByText('考 PR #52 的预览', { exact: true }).isVisible()).toBe(true);
-      await round.getByRole('button', { name: /改成全部重新答/ }).click();
+      expect(await round.getByText('查 PR #52 的预览', { exact: true }).isVisible()).toBe(true);
+      await round.getByRole('button', { name: /改成全部重新查/ }).click();
       expect(await round.getAttribute('data-scope')).toBe('all');
-      await round.getByRole('button', { name: /改成只答有变化的/ }).click();
+      await round.getByRole('button', { name: /改成只查有变化的/ }).click();
       expect(await round.getAttribute('data-scope')).toBe('changed');
       await round.getByText('更换验收环境', { exact: true }).click();
-      await round.getByRole('combobox', { name: '考哪个环境' }).selectOption('installed');
-      await round.getByText('考主站 711ff26', { exact: true }).waitFor();
+      await round.getByRole('combobox', { name: '查哪个环境' }).selectOption('installed');
+      await round.getByText('查主站 711ff26', { exact: true }).waitFor();
       await round.getByRole('button', { name: '开始', exact: true }).click();
       await expect.poll(() => commands.length).toBe(1);
       expect(commands[0]).toMatchObject({ type: 'acceptance.start', target: 'installed', scope: 'changed', commit });
     });
   }, 20_000);
 
-  it('A-59 默认三种方式的原理、筛选和题目顺序相同，收起原理后切换方式仍收起', async () => {
+  it('A-59 默认三种方式的原理、筛选和检查项顺序相同，收起原理后切换方式仍收起', async () => {
     await withDesignBrowser(() => input, async page => {
       await page.goto(browserDesignUrl(location));
       const methods = [
@@ -491,7 +491,7 @@ describe('V37 阶段一', () => {
         const guide = panel.locator('.dc-why');
         const tools = panel.locator('.dc-tools');
         const questions = panel.locator('.dc-group').first();
-        for (const label of ['考什么', '怎么做', '怎么算通过', '谁答谁判']) {
+        for (const label of ['查什么', '怎么做', '怎么算通过', '谁查谁判定']) {
           expect(await guide.getByText(label, { exact: true }).isVisible(), method).toBe(true);
         }
         expect(await guide.getByText('怎么做', { exact: true }).locator('xpath=following-sibling::dd[1]').getByRole('listitem').count()).toBe(3);
@@ -509,7 +509,7 @@ describe('V37 阶段一', () => {
       const smoke = page.getByRole('tabpanel', { name: /^冒烟/ });
       const toggle = smoke.getByRole('button', { name: /看原理|展开原理/ });
       expect(await toggle.getAttribute('aria-expanded')).toBe('false');
-      expect(await smoke.getByText('考什么', { exact: true }).isVisible()).toBe(false);
+      expect(await smoke.getByText('查什么', { exact: true }).isVisible()).toBe(false);
 
       for (const check of ['rules', 'debt']) {
         await page.goto(browserDesignUrl({ ...location, check }));

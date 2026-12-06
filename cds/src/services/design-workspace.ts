@@ -1821,7 +1821,7 @@ export class DesignWorkspaceService {
     const facts = numbers.length || installed ? await this.deps.shipping?.(projectId, numbers, installed).catch(() => undefined) : undefined;
     const fact = (number?: number) => number === undefined ? undefined : facts?.pullRequests.get(number);
     const merged = (number?: number) => { const row = fact(number); return row?.state === 'merged' ? row : undefined; };
-    // 关联的 PR 已经随旧版合并，而这一版还没考过，那它不是这一版的 PR。
+    // 关联的 PR 已经随旧版合并，而这一版还没查过，那它不是这一版的 PR。
     const stale = entry.pullRequest !== undefined && [...byVersion].some(([row, number]) => row !== version && number === entry.pullRequest) && Boolean(merged(entry.pullRequest));
     const pullRequest = version === undefined ? undefined : byVersion.get(version) ?? (stale ? undefined : entry.pullRequest);
     const run = version === undefined ? undefined : entry.runs.filter(row => row.version === version).at(-1);
@@ -2292,7 +2292,9 @@ export class DesignWorkspaceService {
   private async requireCurrentPreview(projectId: string, entry: DesignEntry, run: DesignRun) {
     requireRunTarget(entry, run);
     const current = await this.resolveRunPreview(projectId, run, run.commit);
-    if (!current || current.commit !== run.commit || current.url !== run.previewUrl) conflict('预览已经变化，请对新提交重跑');
+    /* 找不到这一轮提交对应的预览：多半是主站换了提交，也可能是一时没读到。两种都说清楚 */
+    if (!current) return conflict('预览已经变化，请对新提交重跑；主站没换提交的，稍后再点一次');
+    if (current.commit !== run.commit || current.url !== run.previewUrl) conflict('预览已经变化，请对新提交重跑');
   }
 
   private async programVersion(projectId: string, state: WorkspaceState, version: DesignVersion): Promise<DesignVersion> {
@@ -2399,7 +2401,7 @@ export class DesignWorkspaceService {
         if (recheck && !previous) conflict('实现方需先生成此画面的程序证据');
         if (recheck && previous?.by === actor.id) forbidden('请由不同身份独立复验');
         if (recheck && previous?.ruleObservations !== 'declared') {
-          conflict('此图证使用历史判题规则。原有取证和判定已保留，请在新一轮复验。');
+          conflict('此图证使用历史判定规则。原有取证和判定已保留，请在新一轮复验。');
         }
         if (!recheck && previous) conflict('此画面已取证，保留原证据供独立复验');
         if (!capture) return rejectPlanning(503, 'design_capture_unavailable', '本实例的程序取证浏览器暂不可用。请在提供取证的 CDS 构建中运行。');
@@ -2575,8 +2577,8 @@ export class DesignWorkspaceService {
   }
 
   private caseScene(version: DesignVersion, programCase: DesignHandoffCase) {
-    const screen = version.screens.find(screen => screen.id === programCase.screenId) ?? missing('题目画面不存在');
-    return { screen, path: screen.impl ?? designDemoImplementationPath(screen) ?? conflict('请补绑定题目的实现画面') };
+    const screen = version.screens.find(screen => screen.id === programCase.screenId) ?? missing('检查项的画面不存在');
+    return { screen, path: screen.impl ?? designDemoImplementationPath(screen) ?? conflict('请补绑定检查项的实现画面') };
   }
 
   private async caseRequest(projectId: string, actor: DesignActor, run: DesignRun, version: DesignVersion,
@@ -2622,7 +2624,7 @@ export class DesignWorkspaceService {
         async ({ state }) => {
           const entry = state.designs.get(designId) ?? missing('该稿件不存在');
           const run = structuredClone(runOf(entry, runId));
-          if (!run.taskId || run.signed) conflict('请选择已锁题的未签收验收运行');
+          if (!run.taskId || run.signed) conflict('请选择检查项已锁定、还没签收的验收运行');
           await this.requireCurrentPreview(projectId, entry, run);
           const existing = run.programCases?.[programCase.id];
           if (existing && !item) return { result: { type: 'program.question', designId, runId, replayed: existing }, changes: {} };
@@ -2640,7 +2642,7 @@ export class DesignWorkspaceService {
           const observed = value?.played;
           const outcome = readHandoffOutcome(observed ? [observed.result] : undefined, programCase.id, programCase.steps.length);
           if (outcome.status === 'unavailable' || !observed || !value) return rejectPlanning(422, 'design_question_unavailable',
-            '隔离环境未能复跑此题，可交给智能体通过真实入口执行并提交证据');
+            '隔离环境未能复跑这项检查，可交给智能体通过真实入口执行并提交证据');
           const actual = outcome.status === 'passed' ? '已重放锁定步骤，结果符合各步断言'
             : `第 ${outcome.step} 步。 ${designHandoffFailureMessages[outcome.code]}`;
           const screenshot = visualImage('data:image/png;base64,' + observed.image, designViewports[screen.viewport]);
@@ -2666,7 +2668,7 @@ export class DesignWorkspaceService {
   }
 
   private async replayDesignQuestions(input: Record<string, unknown>, projectId: string, actor: DesignActor, requestId: string, retakeOnly = false) {
-    designRecord(input, '重放验收题目', ['type', 'requestId', 'designId', 'runId', 'items']);
+    designRecord(input, '重放验收检查项', ['type', 'requestId', 'designId', 'runId', 'items']);
     requireProjectRead(actor);
     write(actor);
     if (actor.gitPublishOnly) forbidden('请使用具备验收写权限的项目凭据');
@@ -2675,15 +2677,15 @@ export class DesignWorkspaceService {
     const entry = state.designs.get(id) ?? missing('该稿件不存在');
     const run = runOf(entry, input.runId);
     const tasks = this.deps.acceptanceTasks;
-    if (!run.taskId || !tasks || run.signed) return conflict('请选择已锁题的未签收验收运行');
+    if (!run.taskId || !tasks || run.signed) return conflict('请选择检查项已锁定、还没签收的验收运行');
     await this.requireCurrentPreview(projectId, entry, run);
     const task = tasks.getTask(run.taskId);
     const version = await this.programVersion(projectId, state, implementationVersion(entry, versionOf(entry, run.version)));
     let requested: Set<string> | undefined;
     if (input.items !== undefined) {
-      if (!Array.isArray(input.items) || !input.items.length || input.items.length > task.cases.length) invalidDesign('请选择本轮要重放的题');
-      requested = new Set((input.items as unknown[]).map(value => planningText(value, '题目编号', 300)));
-      if ([...requested].some(id => !task.cases.some(item => item.caseId === id))) invalidDesign('有题不在本轮范围');
+      if (!Array.isArray(input.items) || !input.items.length || input.items.length > task.cases.length) invalidDesign('请选择本轮要重放的检查项');
+      requested = new Set((input.items as unknown[]).map(value => planningText(value, '检查项编号', 300)));
+      if ([...requested].some(id => !task.cases.some(item => item.caseId === id))) invalidDesign('有检查项不在本轮范围');
     }
     const waiting = task.cases.filter(item => (!requested || requested.has(item.caseId))
       && (!task.results[item.caseId] || task.results[item.caseId].status === 'not-run'));
@@ -2798,19 +2800,19 @@ export class DesignWorkspaceService {
   }
 
   private async addDesignQuestion(input: Record<string, unknown>, { actor, projectId, now }: Context, entry: DesignEntry): Promise<Update> {
-    designRecord(input, '新增验收题', ['type', 'requestId', 'designId', 'version', 'method', 'title', 'path', 'action', 'expected', 'scenarioId', 'screenId', 'ruleId', 'steps']);
+    designRecord(input, '新增验收检查项', ['type', 'requestId', 'designId', 'version', 'method', 'title', 'path', 'action', 'expected', 'scenarioId', 'screenId', 'ruleId', 'steps']);
     if (actor.gitPublishOnly) forbidden('请使用具备验收写权限的项目凭据');
     const version = versionOf(entry, input.version);
     if (entry.frozen !== version.version) conflict('请选择当前实施版本');
     const method = designId(input.method, '验收方式');
-    if (!['smoke', 'flow', 'regress'].includes(method)) invalidDesign('请选择可手写题目的验收方式');
+    if (!['smoke', 'flow', 'regress'].includes(method)) invalidDesign('请选择可以手写检查项的验收方式');
     const enable = !designActiveQuestionWays(entry, version).some(way => way.id === method);
     if (enable && !actor.projectCollaborator) review(actor);
     const path = localDesignPath(input.path) ?? invalidDesign('请填写项目内的页面或接口路径');
     const expected = planningText(input.expected, '预期', 1000);
-    const title = planningText(input.title, '题目', 200);
+    const title = planningText(input.title, '检查项', 200);
     const id = method + '/question-' + designDigest(stableJson([entry.id, actor.id, input.requestId])).slice(0, 24);
-    if ((entry.versionQuestions?.[version.version]?.length ?? 0) >= 200) invalidDesign('自定义验收题最多 200 条');
+    if ((entry.versionQuestions?.[version.version]?.length ?? 0) >= 200) invalidDesign('自定义检查项最多 200 条');
     if (input.scenarioId !== undefined && input.steps !== undefined) invalidDesign('请选择现有场景或提供一组步骤');
     const declared = input.scenarioId !== undefined
       ? version.handoffPlan?.cases.find(row => row.id === input.scenarioId) ?? invalidDesign('该版没有此交接场景') : undefined;
@@ -2819,7 +2821,7 @@ export class DesignWorkspaceService {
     const ruleId = input.ruleId ?? declared?.ruleIds[0];
     const rule = version.acceptance.find(row => row.id === ruleId && (!row.screenId || row.screenId === screenId));
     if (declared && !declared.ruleIds.includes(ruleId as string)) invalidDesign('场景没有覆盖选择的验收项');
-    if (!rule || !screen || !declared && !input.steps) return invalidDesign('请选择画面、验收项和用于试答的原型步骤');
+    if (!rule || !screen || !declared && !input.steps) return invalidDesign('请选择画面、验收项和用于试查的原型步骤');
     const programCase = parseDesignHandoffPlan({ cases: [{
       id: id.split('/').at(-1), title: title.slice(0, 120), screenId: screen.id,
       ruleIds: [rule.id], theme: declared?.theme, steps: declared?.steps ?? input.steps,
@@ -2827,14 +2829,14 @@ export class DesignWorkspaceService {
     const step = programCase.steps.at(-1);
     const assertion = designHandoffQuestionExpectation(step)!;
     if (assertion.editable && step?.action === 'expect') step.equals = expected;
-    else if (assertion.value !== expected) conflict(`请按这组步骤填写可试答的预期「${assertion.value}」`);
+    else if (assertion.value !== expected) conflict(`请按这组步骤填写可试查的预期「${assertion.value}」`);
     const check = this.deps.handoff?.check;
-    if (!check) return rejectPlanning(503, 'design_handoff_unavailable', '试答环境暂不可用，保留原题重试');
+    if (!check) return rejectPlanning(503, 'design_handoff_unavailable', '试查环境暂不可用，保留原检查项重试');
     const prototype = await this.artifact(projectId, actor, version.prototypeId);
     const proof = readHandoffOutcome(await check({ prototype: prototype.bytes, screens: version.screens, cases: [programCase] }),
       programCase.id, programCase.steps.length);
     if (proof.status !== 'passed') return conflict(proof.status === 'failed'
-      ? `原型试答第 ${proof.step} 步未通过，请修正步骤再登记` : '原型试答未完成，请沿用原题重试');
+      ? `原型试查第 ${proof.step} 步未通过，请修正步骤再登记` : '原型试查未完成，请沿用原检查项重试');
     const value: DesignQuestion = { id, wayId: method, title, expect: expected, expected, path, type: 'equal', state: 'idle',
       screenId: screen.id, slot: `${screen.viewport}-${programCase.theme}`, ruleIds: programCase.ruleIds, programCase,
       steps: [{ action: planningText(input.action, '操作步骤', 1000), expected }] };
@@ -3067,7 +3069,7 @@ export class DesignWorkspaceService {
       if (actor.gitPublishOnly) forbidden('请使用具备验收写权限的项目凭据');
       if (!version.acceptance.length && !designMethodPlanEnabled(version)) conflict('这一版尚未声明验收项');
       const requestedScope = input.scope ?? (designQuestionPlanEnabled(version) ? 'changed' : undefined);
-      if (requestedScope !== undefined && requestedScope !== 'all' && requestedScope !== 'changed') return invalidDesign('请选择全部题或有变化的题');
+      if (requestedScope !== undefined && requestedScope !== 'all' && requestedScope !== 'changed') return invalidDesign('请选择全部检查项或有变化的检查项');
       if (input.target !== undefined && input.target !== 'installed') return invalidDesign('请选择主用 CDS 或有效的 PR 预览');
       const installed = input.target === 'installed';
       if (installed && input.pullRequest !== undefined) return invalidDesign('主用 CDS 与 PR 预览只能选择一个');
@@ -3093,8 +3095,8 @@ export class DesignWorkspaceService {
         const { ways } = plan;
         const wrong = tasks.designWrongQuestions(projectId, id, new Set(entry.runs.flatMap(row => row.taskId ? [row.taskId] : [])));
         let cases: AcceptanceCase[] = plan.cases.map(item => ({ ...item, wrongVersion: wrong.get(item.caseId) }));
-        if (!cases.length) conflict('这一版还没有可锁定的题目');
-        if (ways.some(way => way.project && !cases.some(item => item.wayId === way.id))) conflict('项目验收方式还没有题目，请在方式库补齐后开始');
+        if (!cases.length) conflict('这一版还没有可锁定的检查项');
+        if (ways.some(way => way.project && !cases.some(item => item.wayId === way.id))) conflict('项目验收方式还没有检查项，请在方式库补齐后开始');
         const carryFrom = requestedScope === 'changed' ? (await this.designCarryPlan(context, entry, version, cases))?.carry : undefined;
         if (carryFrom) {
           const candidates = new Set(carryFrom.items);
@@ -3114,25 +3116,25 @@ export class DesignWorkspaceService {
       requireRunTarget(entry, run);
       if (type === 'acceptance.judge' || type === 'acceptance.return' || type === 'acceptance.reask' || type === 'acceptance.versus') {
         const tasks = this.deps.acceptanceTasks, taskId = run.taskId;
-        if (!tasks || !taskId) return conflict('请选择已锁题的验收运行');
+        if (!tasks || !taskId) return conflict('请选择检查项已锁定的验收运行');
         if (type === 'acceptance.judge' && !actor.projectCollaborator) review(actor);
         await this.requireCurrentPreview(projectId, entry, run);
-        const itemId = planningText(input.itemId, '题目编号', 300);
+        const itemId = planningText(input.itemId, '检查项编号', 300);
         if (type === 'acceptance.judge') {
-          designRecord(input, '判题请求', ['type', 'requestId', 'designId', 'runId', 'itemId', 'state', 'actual']);
+          designRecord(input, '判定请求', ['type', 'requestId', 'designId', 'runId', 'itemId', 'state', 'actual']);
           if (tasks.getTask(taskId).results[itemId]?.comparisonReview && designProgramStatus(version, run).invalid) {
-            conflict('这次运行的程序图证未通过独立复验，请新建验收运行后再判题');
+            conflict('这次运行的程序图证未通过独立复验，请新建验收运行后再判定');
           }
           const state = input.state === 'passed' ? 'pass' : input.state === 'failed' ? 'fail' : invalidDesign('请选择通过或没通过');
           await tasks.judgeDesignCase(taskId, itemId, actor.id, state, input.actual, String(input.requestId), actor.label);
         } else if (type === 'acceptance.return') {
-          designRecord(input, '退回题目', ['type', 'requestId', 'designId', 'runId', 'itemId', 'reason']);
+          designRecord(input, '退回检查项', ['type', 'requestId', 'designId', 'runId', 'itemId', 'reason']);
           await tasks.returnDesignCase(taskId, itemId, actor.id, input.reason, String(input.requestId));
         } else if (type === 'acceptance.reask') {
-          designRecord(input, '重新答题', ['type', 'requestId', 'designId', 'runId', 'itemId', 'note']);
+          designRecord(input, '重新查', ['type', 'requestId', 'designId', 'runId', 'itemId', 'note']);
           await tasks.reaskDesignCase(taskId, itemId, actor.id, input.note, String(input.requestId));
         } else {
-          designRecord(input, '更换题目对照', ['type', 'requestId', 'designId', 'runId', 'itemId', 'versus']);
+          designRecord(input, '更换检查项对照', ['type', 'requestId', 'designId', 'runId', 'itemId', 'versus']);
           const { versus } = input;
           if (versus !== 'design' && versus !== 'last' && versus !== 'production') return invalidDesign('请选择设计稿、上一版或正式版');
           const item = tasks.getTask(taskId).cases.find(row => row.caseId === itemId);
@@ -3238,7 +3240,7 @@ export class DesignWorkspaceService {
         const task = run.taskId && this.deps.acceptanceTasks ? this.deps.acceptanceTasks.getTask(run.taskId) : undefined;
         if (run.taskId && (!task || task.commit !== run.commit || task.version !== run.version
           || task.upgradeId !== run.upgradeId || task.summary.gate !== 'pass')) {
-          conflict('还有锁定题目未通过，请答题、判题并处理退回后签收');
+          conflict('还有锁定的检查项未通过，请查完、判定并处理退回后签收');
         }
         this.evaluateRun(version, run, entry);
         if (programRequired) {

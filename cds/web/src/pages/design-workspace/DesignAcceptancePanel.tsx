@@ -91,14 +91,14 @@ function AddDesignQuestion({ entry, version, method, busy, record, close }: {
   const action = operation === 'click' ? targets.map(label => `点「${label}」`).join('，') || '点「……」'
     : operation === 'scene' ? scene?.title ?? '执行选定的交接场景' : '打开这一屏';
   const sentence = `在「${screen?.name ?? '……'}」，${action}，应该看到「${expected || '……'}」。`;
-  const prompt = `/cds 给 ${entry.id} V${version.version} 的 ${ruleId} 加一道${questionKinds[kind][0]}题：${sentence}先在设计稿上试答，通过后登记。`;
+  const prompt = `/cds 给 ${entry.id} V${version.version} 的 ${ruleId} 加一项${questionKinds[kind][0]}检查：${sentence}先在设计稿上试查一遍，通过后登记。`;
   const ready = Boolean(rule && screen && expected && (operation === 'open' || (operation === 'click' ? targets.length : scene)));
   const resetInputs = (mode: QuestionOperation) => {
     setOperation(mode); setSceneId(''); setButtons(['']); setExpected('');
   };
   return <Dialog open onOpenChange={open => { if (!open && !busy) close(); }}>
     <DialogContent className="dw-modal dw-surface dc-add-question" data-design-panel="add-test">
-      <DialogTitle>加一题</DialogTitle>
+      <DialogTitle>加一项检查</DialogTitle>
       <DialogDescription>选好三件事：在哪一屏，做什么，应该看到什么。不用写代码。</DialogDescription>
       {screen && rule ? <form onSubmit={async event => {
         event.preventDefault();
@@ -116,13 +116,13 @@ function AddDesignQuestion({ entry, version, method, busy, record, close }: {
           if (!next) return;
           setRuleId(next.id); setScreenId(next.screenId ?? screenId);
           resetInputs(next.interaction ? 'click' : 'open');
-        }}>{rules.map(row => <option key={row.id} value={row.id}>{row.id} {row.rule}{covered.has(row.id) ? '' : '（还没有题）'}</option>)}</select></label>
+        }}>{rules.map(row => <option key={row.id} value={row.id}>{row.id} {row.rule}{covered.has(row.id) ? '' : '（还没有检查项）'}</option>)}</select></label>
         <fieldset disabled={busy}><legend>属于哪一种</legend>
           <div className="dc-question-kinds">{questionKindIds.map(id => <label key={id} data-selected={kind === id || undefined}>
             <input type="radio" name="method" value={id} checked={kind === id} onChange={() => setKind(id)} />
             <strong>{questionKinds[id][0]}</strong><small>{questionKinds[id][1]}</small>
           </label>)}</div>
-          {willEnableKind && <small>试答通过后将启用「{questionKinds[kind][0]}」，从下一轮开始考。</small>}
+          {willEnableKind && <small>试查通过后将启用「{questionKinds[kind][0]}」，从下一轮开始查。</small>}
         </fieldset>
         <label>1. 在哪一屏<select name="screen" value={screenId} disabled={busy} onChange={event => {
           setScreenId(event.target.value); resetInputs(rule.interaction ? 'click' : 'open');
@@ -165,10 +165,10 @@ function AddDesignQuestion({ entry, version, method, busy, record, close }: {
             : clipboard.copied ? '已复制，发给智能体就行' : '复制失败，重试'}</button>
           <button type="button" className="ep-button" disabled={busy} onClick={close}>取消</button>
           <button type="submit" className="ep-button ep-button--primary" disabled={busy || !ready} data-action="question-save"
-            title="试答通过后，从下一轮开始考">
-            {busy ? '正在试答' : '加上，先在设计稿上答一遍'}</button>
+            title="试查通过后，从下一轮开始查">
+            {busy ? '正在试查' : '加上，先在设计稿上查一遍'}</button>
         </footer>
-      </form> : <p>登记画面和验收项后即可出题。</p>}
+      </form> : <p>登记画面和验收项后就能列检查项。</p>}
     </DialogContent>
   </Dialog>;
 }
@@ -503,7 +503,7 @@ export function DesignAcceptancePanel({ entry, version, busy, canWrite, canRevie
     if (run?.taskId && !task) return taskRead.error
       ? <p className="dw-dl-missing" role="alert">{taskRead.error} <button type="button" className="ep-link"
         onClick={() => refreshTask(value => value + 1)}>重试</button></p>
-      : <ContentLoading label="读取已锁定题目" variant="table" />;
+      : <ContentLoading label="读取已锁定的检查项" variant="table" />;
     const sendQuestion = async (type: string, fields: Record<string, unknown>) => {
       if (!run) return false;
       const saved = await send(type, { runId: run.id, ...fields });
@@ -541,19 +541,19 @@ export function DesignAcceptancePanel({ entry, version, busy, canWrite, canRevie
       verdict={run?.signed ? '已签收' : signable ? '可以签收' : '还不能签收'}
       actions={canSign && signable ? <button type="button" className="ep-button ep-button--primary" onClick={() => void sign()}>签收</button> : undefined}
       runDetails={run && <span>{installed ? '主用 CDS' : `PR #${run.pullRequest}`} · 提交 <code>{run.commit.slice(0, 8)}</code></span>}
-      roundTarget={targetInstalled ? <p>考主站 {startCommit ? <code>{startCommit.slice(0, 7)}</code>
+      roundTarget={targetInstalled ? <p>查主站 {startCommit ? <code>{startCommit.slice(0, 7)}</code>
         : preview.loading ? '· 正在核对提交' : <>· 暂时无法核对提交 <button className="ep-link" type="button"
           onClick={() => refreshPreview(value => value + 1)}>重试</button></>}</p>
-        : Number(pr) > 0 ? <p>考 PR #{Number(pr)} 的预览</p> : undefined}
+        : Number(pr) > 0 ? <p>查 PR #{Number(pr)} 的预览</p> : undefined}
       targetOptions={(!entry.pullRequest || installedAcceptance) && <div className="dc-target">
-        {installedAcceptance && <select aria-label="考哪个环境" value={source} onChange={event => chooseSource(event.target.value)}>
+        {installedAcceptance && <select aria-label="查哪个环境" value={source} onChange={event => chooseSource(event.target.value)}>
           <option value="installed">主用 CDS</option><option value="preview">PR 预览</option></select>}
         {!targetInstalled && <label>PR 编号<input type="number" min={1} value={pr} onChange={event => setPr(event.target.value)} /></label>}
       </div>} />
       {disableWay && <Dialog open onOpenChange={open => { if (!open && !busy) setDisablePanel(false); }}>
         <DialogContent className="dw-modal dw-surface dw-disable-dialog">
-          <DialogTitle>这一版不考「{disableWay.name}」</DialogTitle>
-          <DialogDescription>{run?.taskId ? '当前验收已经锁题，下一轮开始不考。' : '确认后，这一版暂不出这类题。'}</DialogDescription>
+          <DialogTitle>这一版不查「{disableWay.name}」</DialogTitle>
+          <DialogDescription>{run?.taskId ? '这一轮的检查项已经锁定，下一轮开始不查。' : '确认后，这一版暂不查这一类。'}</DialogDescription>
           <form onSubmit={async event => {
             event.preventDefault();
             if (disableReason.trim() && await send('acceptance.disable', { version: version.version, method: disableWay.id, reason: disableReason.trim() })) {
@@ -561,9 +561,9 @@ export function DesignAcceptancePanel({ entry, version, busy, canWrite, canRevie
               if (!run?.taskId) go('overview');
             }
           }}>
-            <label>为什么不考<textarea value={disableReason} onChange={event => setDisableReason(event.target.value)} required rows={3} maxLength={1000} /></label>
+            <label>为什么不查<textarea value={disableReason} onChange={event => setDisableReason(event.target.value)} required rows={3} maxLength={1000} /></label>
             <footer><button type="button" className="ep-button" disabled={busy} onClick={() => setDisablePanel(false)}>取消</button>
-              <button type="submit" className="ep-button ep-button--primary" data-action="confirm-disable" disabled={busy || !disableReason.trim()}>不考了</button></footer>
+              <button type="submit" className="ep-button ep-button--primary" data-action="confirm-disable" disabled={busy || !disableReason.trim()}>不查了</button></footer>
           </form>
         </DialogContent>
       </Dialog>}
@@ -729,8 +729,8 @@ export function DesignAcceptancePanel({ entry, version, busy, canWrite, canRevie
       close={() => setBinding(false)} bind={fields => send('implementation.bind', { version: version.version, ...fields })} />}
     {methodToDisable && <Dialog open onOpenChange={open => { if (!open && !busy) setDisablePanel(false); }}>
       <DialogContent className="dw-modal dw-surface dw-disable-dialog">
-        <DialogTitle>这一版不考「{methodToDisable.name}」</DialogTitle>
-        <DialogDescription>{run?.taskId ? '当前验收已经锁题，下一轮开始不考。' : '核对停考影响并填写理由。'}</DialogDescription>
+        <DialogTitle>这一版不查「{methodToDisable.name}」</DialogTitle>
+        <DialogDescription>{run?.taskId ? '这一轮的检查项已经锁定，下一轮开始不查。' : '核对不查的影响并填写理由。'}</DialogDescription>
         <ul className="dw-consequences" aria-label="停用影响">
           <li>该方式的 {methodToDisable.progress?.total ?? 0} 个检查条目暂不计入{run?.taskId ? '下一轮' : '本版'}验收。</li>
           <li>已有证据会保留，重新启用时恢复计入。</li>
@@ -741,9 +741,9 @@ export function DesignAcceptancePanel({ entry, version, busy, canWrite, canRevie
           const reason = disableReason.trim();
           if (reason && await send('acceptance.disable', { version: version.version, method: methodToDisable.id, reason })) setDisablePanel(false);
         }}>
-          <label>为什么不考<textarea value={disableReason} onChange={event => setDisableReason(event.target.value)} required rows={3} maxLength={1000} /></label>
+          <label>为什么不查<textarea value={disableReason} onChange={event => setDisableReason(event.target.value)} required rows={3} maxLength={1000} /></label>
           <footer><button type="button" className="ep-button" disabled={busy} onClick={() => setDisablePanel(false)}>取消</button>
-            <button type="submit" className="ep-button ep-button--primary" data-action="confirm-disable" disabled={busy || !disableReason.trim()}>不考了</button></footer>
+            <button type="submit" className="ep-button ep-button--primary" data-action="confirm-disable" disabled={busy || !disableReason.trim()}>不查了</button></footer>
         </form>
       </DialogContent>
     </Dialog>}

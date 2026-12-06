@@ -86,15 +86,15 @@ export function designActiveQuestionWays(entry: DesignEntry, version: DesignVers
 const questionState = (status?: string): DesignQuestionState =>
   status === 'passed' ? 'passed' : status === 'failed' ? 'failed' : 'idle';
 
-export const uncoveredDesignRisk = '没有一题管它，要加一题';
+export const uncoveredDesignRisk = '没有检查项管它，要加一项检查';
 
 const controlLabels = new Map([
   ['remove', '移除'], ['test-remove', '移除'], ['delete', '删除'], ['save', '保存'], ['done', '完成'], ['cancel', '取消'],
-  ['confirm', '确认'], ['close', '关闭'], ['demo-next', '下一步'], ['demo-restart', '从头开始'], ['check-auto', '让机器答'],
-  ['comment-pin', '在画面上评论'], ['confirm-disable', '不考了'], ['confirm-switch', '确认切换'], ['earlier', '此前往来'],
-  ['guide-toggle', '看原理'], ['judge-pass', '通过'], ['moves-all', '看全部步骤'], ['reask', '重新答'],
-  ['return', '题目有问题'], ['return-send', '确认退回'], ['round-scope', '更改验收范围'], ['round-start', '开始'],
-  ['screen-rules', '全部要求'], ['switch-upgrade', '切换实施版本'], ['test-save', '保存题目'], ['turn-start', '收到，开始做'],
+  ['confirm', '确认'], ['close', '关闭'], ['demo-next', '下一步'], ['demo-restart', '从头开始'], ['check-auto', '让机器查'],
+  ['comment-pin', '在画面上评论'], ['confirm-disable', '不查了'], ['confirm-switch', '确认切换'], ['earlier', '此前往来'],
+  ['guide-toggle', '看原理'], ['judge-pass', '通过'], ['moves-all', '看全部步骤'], ['reask', '重新查'],
+  ['return', '这项写得不对'], ['return-send', '确认退回'], ['round-scope', '更改验收范围'], ['round-start', '开始'],
+  ['screen-rules', '全部要求'], ['switch-upgrade', '切换实施版本'], ['test-save', '保存检查项'], ['turn-start', '收到，开始做'],
   ['undo-switch', '改回'], ['versus', '换一个比'], ['way-add', '加验收方式'], ['way-new', '新建验收方式'],
   ['open-points', '看要点'], ['open-original', '看原文'], ['thread-toggle', '看经过'],
 ]);
@@ -208,7 +208,7 @@ export function designQuestions(entry: DesignEntry, version: DesignVersion, run?
     for (const [index, row] of dimension.risks.entries()) {
       if (!row.risk.trim() || row.status === 'not_applicable') continue;
       items.push({ id: 'mece/' + dimension.id + '/' + index, wayId: 'mece', title: row.risk,
-        expect: '至少一题覆盖', type: 'number', standard: { min: 1 }, dimension: dimension.id,
+        expect: '至少一项检查覆盖', type: 'number', standard: { min: 1 }, dimension: dimension.id,
         ruleIds: row.ruleIds, coveredQuestionIds: row.covers, state: 'idle' });
     }
   }
@@ -275,7 +275,7 @@ export function lockedDesignQuestions(task: AcceptanceTask, entry: DesignEntry, 
     const actual = result?.judgeNote ?? result?.actual;
     return { ...known, id: row.caseId, wayId: row.wayId ?? 'smoke', title: row.title,
       expect: legacyVisualStandard ?? assertion.description, standard: assertion.standard, type: (assertion.scoring ?? assertion.type ?? 'equal') as DesignQuestionType,
-      state, result, actual: row.wayId === 'mece' && actual === '本轮有 0 道题覆盖该风险' ? uncoveredDesignRisk : actual, path: row.entryPath,
+      state, result, actual: row.wayId === 'mece' && actual === '本轮有 0 项检查覆盖该风险' ? uncoveredDesignRisk : actual, path: row.entryPath,
       screenId: row.screenId, slot: row.slot as DesignSlot | undefined, ruleIds: row.ruleIds, steps, comparisons, comparison, reference, image,
       wrongVersion: row.wrongVersion };
   });

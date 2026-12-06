@@ -364,13 +364,13 @@ function parseCoverage(value: unknown, acceptance: DesignRule[]): DesignCoverage
     const dimension = parseDesignDimension(row.dimension);
     const risk = planningText(row.risk, '风险说明', 600);
     const ruleIds = unique(list(row.ruleIds, '覆盖规则编号', 60, value => designId(value, '覆盖规则编号'), true), id => id, '覆盖规则');
-    const covers = row.covers === undefined ? undefined : unique(list(row.covers, '覆盖题目', 60, value =>
-      planningText(value, '覆盖题目编号', 300).split('/').map(part => designId(part, '覆盖题目编号')).join('/')),
-    id => id, '覆盖题目');
+    const covers = row.covers === undefined ? undefined : unique(list(row.covers, '覆盖检查项', 60, value =>
+      planningText(value, '覆盖检查项编号', 300).split('/').map(part => designId(part, '覆盖检查项编号')).join('/')),
+    id => id, '覆盖检查项');
     const reason = row.reason === undefined ? undefined : planningText(row.reason, '不适用原因', 600);
     if (ruleIds.some(id => !known.has(id)) || reason && (ruleIds.length || covers?.length)
       || !reason && !ruleIds.length && covers === undefined) {
-      return invalidDesign('覆盖风险须引用本稿件验收项或题目，或申明尚无覆盖或不适用的原因');
+      return invalidDesign('覆盖风险须引用本稿件验收项或检查项，或申明尚无覆盖或不适用的原因');
     }
     return { dimension, risk, ruleIds, ...(covers ? { covers } : {}), ...(reason ? { reason } : {}) };
   });
