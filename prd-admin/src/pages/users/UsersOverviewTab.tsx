@@ -155,9 +155,11 @@ export function UsersOverviewTab({ onOpenScope, onOpenUser, onOpenFeed }: {
               <ul className="space-y-0.5">
                 {data.topLlmUsers.map((u) => {
                   const max = data.topLlmUsers[0].count || 1;
+                  // 调用记录还在、账号已删的人：照样计数，但没有个人页可开
+                  const gone = !p[u.userId];
                   return (
                     <li key={u.userId}>
-                      <button type="button" onClick={() => onOpenUser(u.userId)} className="flex w-full cursor-pointer items-center gap-2.5 rounded-lg py-1.5 text-left text-[12.5px] hover-bg-soft">
+                      <button type="button" disabled={gone} title={gone ? `账号已删除（${u.userId}）` : undefined} onClick={() => onOpenUser(u.userId)} className="flex w-full cursor-pointer items-center gap-2.5 rounded-lg py-1.5 text-left text-[12.5px] hover-bg-soft disabled:cursor-default">
                         <PersonAvatar person={p[u.userId]} size={22} />
                         <span className="w-16 shrink-0 truncate text-token-primary">{p[u.userId]?.displayName ?? '已删除用户'}</span>
                         <span className="h-1.5 min-w-0 flex-1 overflow-hidden rounded-full bg-token-nested"><i className="block h-full rounded-full" style={{ width: `${u.count / max * 100}%`, background: 'var(--text-muted)' }} /></span>

@@ -34,13 +34,13 @@ export function EventList({ events, people, showActor, subjectId, onOpenUser }: 
                 <li key={e.id} className="flex items-start gap-2.5 border-b border-token-subtle py-2 text-[12.5px] last:border-b-0">
                   <span className="w-10 shrink-0 pt-px text-[11.5px] tabular-nums text-token-muted">{hhmm(e.createdAt)}</span>
                   {showActor && (
-                    <button type="button" className="shrink-0 cursor-pointer" onClick={() => onOpenUser?.(e.actorId)} title={actor?.displayName}>
+                    <button type="button" className="shrink-0 cursor-pointer disabled:cursor-default" disabled={!actor} onClick={() => onOpenUser?.(e.actorId)} title={actor?.displayName ?? '账号已删除'}>
                       <PersonAvatar person={actor} size={22} />
                     </button>
                   )}
                   <span className="min-w-0 flex-1 leading-5">
                     {(showActor || byAdmin) && (
-                      <button type="button" className="mr-1 cursor-pointer font-semibold text-token-primary hover:underline" onClick={() => onOpenUser?.(e.actorId)}>
+                      <button type="button" className="mr-1 cursor-pointer font-semibold text-token-primary enabled:hover:underline disabled:cursor-default" disabled={!actor} onClick={() => onOpenUser?.(e.actorId)}>
                         {actor?.displayName ?? '已删除用户'}
                       </button>
                     )}

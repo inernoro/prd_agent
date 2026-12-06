@@ -26,9 +26,11 @@ const TABS: Array<{ value: Tab; label: string }> = [
  * 某个人：左边是账号和能对他做的事，右边是他最近做了什么。
  * 改动类操作（改角色、禁用、下线…）由上层的用户管理页执行，这里只负责发起；上层改完后递增 reloadKey 让这里重读。
  */
-export function UserDetailView({ userId, reloadKey, onBack, onAction, onOpenUser }: {
+export function UserDetailView({ userId, reloadKey, backLabel = '返回', onBack, onAction, onOpenUser }: {
   userId: string;
   reloadKey: number;
+  /** 从哪一段点进来就回哪一段，按钮写清楚 */
+  backLabel?: string;
   onBack: () => void;
   onAction: (action: DetailAction, account: UserInsightsAccount, e?: MouseEvent<HTMLElement>) => void;
   onOpenUser: (userId: string) => void;
@@ -61,7 +63,7 @@ export function UserDetailView({ userId, reloadKey, onBack, onAction, onOpenUser
 
   const back = (
     <Button variant="ghost" size="xs" onClick={onBack}>
-      <ArrowLeft size={13} className="mr-1" />返回成员
+      <ArrowLeft size={13} className="mr-1" />{backLabel}
     </Button>
   );
 

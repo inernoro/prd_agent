@@ -74,7 +74,8 @@ function fmtRelativeTime(v?: string | null) {
   if (min < 60) return `${min} 分钟${suffix}`;
   if (hr < 24) return `${hr} 小时${suffix}`;
   if (day < 30) return `${day} 天${suffix}`;
-  return '';
+  // 更早的给出日期：「30 天未活跃」名单里人人都超过 30 天，留空就什么都看不出来
+  return d.toLocaleDateString('zh-CN');
 }
 
 /** 统计数字单元格（表格内使用） */
@@ -1112,7 +1113,7 @@ export default function UsersPage() {
       <h1 className="sr-only">用户管理</h1>
       <TabBar
         items={USERS_VIEWS}
-        activeKey={detailUserId ? 'members' : view}
+        activeKey={view}
         tabGroupLabel="用户管理分区"
         onChange={(key) => goTo({ tab: key as UsersView, user: null })}
         actions={(
@@ -1131,6 +1132,7 @@ export default function UsersPage() {
         <UserDetailView
           userId={detailUserId}
           reloadKey={detailReloadKey}
+          backLabel={`返回${USERS_VIEWS.find((v) => v.key === view)?.label ?? ''}`}
           onBack={() => goTo({ user: null })}
           onAction={onDetailAction}
           onOpenUser={openUser}
