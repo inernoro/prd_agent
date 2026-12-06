@@ -1056,6 +1056,33 @@ describe('V17 交付工作区', () => {
     });
   }, 20_000);
 
+  it('大屏是真全屏：画面铺满屏幕，控件停下就收起，动一下回来，Esc 退出', async () => {
+    const input = { ...workspace, designs: [layoutDraft] };
+    /* 弹窗的 Tailwind 类不在静态页里，单独列出来让样式生成 */
+    const dialogClasses = '<div class="fixed left-[50%] top-[50%] z-50 flex w-full max-w-lg translate-x-[-50%] translate-y-[-50%] flex-col border border-border bg-card shadow-lg sm:rounded-lg overflow-hidden absolute right-4 top-4 z-10"></div>';
+    const css = await layoutStyles(design(`&design=${layoutDraft.id}&version=4`, input) + dialogClasses, draftHeaderStyles);
+    await withDesignBrowser(() => input, async page => {
+      await page.goto(browserDesignUrl({ design: layoutDraft.id, version: '4' }));
+      await applyFixtureStyles(page, css);
+      await page.getByRole('button', { name: '大屏', exact: true }).click();
+      const stage = page.getByRole('dialog');
+      await expect.poll(() => page.evaluate(() => Boolean(document.fullscreenElement))).toBe(true);
+      const canvas = (await stage.locator('.dw-canvas').boundingBox())!;
+      expect([canvas.x, canvas.y, canvas.width, canvas.height].map(Math.round)).toEqual([0, 0, 1280, 800]);
+      const exit = stage.getByRole('button', { name: '退出大屏', exact: true });
+      expect(await exit.isVisible()).toBe(true);
+      expect(await stage.getByRole('button', { name: '关闭', exact: true }).isVisible()).toBe(false);
+      await expect.poll(() => stage.getAttribute('data-idle'), { timeout: 5000 }).toBe('true');
+      await expect.poll(() => stage.locator('header').first().evaluate(node => getComputedStyle(node).opacity)).toBe('0');
+      await page.mouse.move(4, 400); await page.mouse.move(6, 420);
+      await expect.poll(() => stage.getAttribute('data-idle')).toBeNull();
+      await expect.poll(() => stage.locator('header').first().evaluate(node => getComputedStyle(node).opacity)).toBe('1');
+      await page.keyboard.press('Escape');
+      await expect.poll(() => page.getByRole('dialog').count()).toBe(0);
+      expect(await page.evaluate(() => Boolean(document.fullscreenElement))).toBe(false);
+    }, { viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
+  }, 25_000);
+
   it('交付、验收和记录切换时可见页签及原有操作保持原位', async () => {
     const input = { ...workspace, designs: [layoutDraft] };
     const details = `&design=${layoutDraft.id}&version=4&tab=`;
