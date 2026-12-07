@@ -47,7 +47,8 @@ export function RunNoteComposer({ run, onSaved, onOpenWebEdit, onChangeNarration
   const failed = run.status === 'failed';
   const [scene, setScene] = useState<number>();
   const canReplaceVoice = run.kind === 'video' && Boolean(run.bundleUrl) && (finished || run.status === 'trial-ready');
-  const placeholder = failed ? '说说怎么处理' : canReplaceVoice ? '想改哪里？也可以说「把配音换成渊博小叔」'
+  const placeholder = failed ? '说说怎么处理' : finished && scene !== undefined ? '说说这幕要改什么'
+    : canReplaceVoice ? '想改哪里？也可以说「把配音换成渊博小叔」'
     : finished ? '想改哪里？说一句会做一个新版本'
     : run.kind === 'video' ? '还想改什么？会用在还没做好的幕' : '补充网页要求';
   const attempt = useRef<{ id: string; text: string }>();
@@ -59,7 +60,7 @@ export function RunNoteComposer({ run, onSaved, onOpenWebEdit, onChangeNarration
     setBusy(true);
     setMessage('');
     try {
-      const narration = onChangeNarration?.(submission.text);
+      const narration = scene === undefined ? onChangeNarration?.(submission.text) : undefined;
       if (narration) {
         setMessage('正在处理配音要求，原影片仍可播放。');
         const result = await narration;

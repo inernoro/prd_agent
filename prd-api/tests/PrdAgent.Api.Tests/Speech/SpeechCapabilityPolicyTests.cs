@@ -22,9 +22,9 @@ public sealed class SpeechCapabilityPolicyTests
     [Fact]
     public void LongCaptionsSplitAtCompleteUnicodeCharactersAndPreviewUsesOneRequest()
     {
-        const string caption = "甲🧪乙丙";
-        Assert.Equal(new[] { "甲🧪", "乙丙" }, SpeechGenerationService.SplitNarrationLine(caption, 2, previewOnly: false));
-        Assert.Equal(new[] { "甲🧪" }, SpeechGenerationService.SplitNarrationLine(caption, 2, previewOnly: true));
+        const string caption = "甲𠮷乙丙";
+        Assert.Equal(new[] { "甲𠮷", "乙丙" }, SpeechGenerationService.SplitNarrationLine(caption, 2, previewOnly: false));
+        Assert.Equal(new[] { "甲𠮷" }, SpeechGenerationService.SplitNarrationLine(caption, 2, previewOnly: true));
     }
 
     [Theory]

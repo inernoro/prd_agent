@@ -1,6 +1,13 @@
-import { describe, expect, it } from 'vitest';
+// @vitest-environment jsdom
+import { act, createElement } from 'react';
+import { createRoot } from 'react-dom/client';
+import { describe, expect, it, vi } from 'vitest';
+import { reviseQuickCreationFilm } from '@/services/real/quickCreation';
 import { readNarrationCommand } from './narrationCommand';
-import type { QcNarrationOptions } from './types';
+import { RunNoteComposer } from './RunNotes';
+import type { QcNarrationOptions, QcRun } from './types';
+
+vi.mock('@/services/real/quickCreation', () => ({ reviseQuickCreationFilm: vi.fn() }));
 
 const options: QcNarrationOptions = {
   profileId: 'doubao', profileRevision: 3, defaultVoiceId: 'xiaohe', minSpeed: 0.5, maxSpeed: 2,
@@ -38,4 +45,37 @@ describe('从任务对话修改整片配音', () => {
     expect(readNarrationCommand('换配音', null)).toMatchObject({ kind: 'message', text: expect.stringContaining('没有可用配音') });
     expect(readNarrationCommand('语速 2.1 倍', options, current)).toMatchObject({ kind: 'message', text: expect.stringContaining('0.5–2 倍') });
   });
+});
+
+it('明确选中一幕后，同样的配音指令只提交单幕修改', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const run: QcRun = {
+    id: 'finished-film', title: '已完成视频', kind: 'video', status: 'done', templateId: 'sketchnote',
+    ask: '', attachments: [], stages: [], elapsedSec: 60, sceneCount: 3, bundleUrl: '/film.json',
+    publish: { status: 'none' }, createdAt: '', updatedAt: '',
+  };
+  vi.mocked(reviseQuickCreationFilm).mockResolvedValue({ success: true, data: run, error: null });
+  const onChangeNarration = vi.fn(async () => ({ applied: true, message: '已换配音' }));
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(createElement(RunNoteComposer, { run, onChangeNarration, onSaved: vi.fn(), onOpenWebEdit: vi.fn() })));
+    const range = host.querySelector('select')!;
+    const input = host.querySelector('textarea')!;
+    const request = '把配音换成渊博小叔';
+    await act(async () => {
+      range.value = '2';
+      range.dispatchEvent(new Event('change', { bubbles: true }));
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, request);
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => host.querySelector('button[type="submit"]')!.dispatchEvent(new MouseEvent('click', { bubbles: true })));
+    expect(onChangeNarration).not.toHaveBeenCalled();
+    expect(reviseQuickCreationFilm).toHaveBeenCalledWith(run.id, expect.objectContaining({ scene: 2, text: request }));
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
 });
