@@ -13,7 +13,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { deflateRawSync } from 'node:zlib';
-import { inspectDesignPublication } from '../../cli/design-publication-rules.mjs';
+import { designAttachmentExtensions, designDemoDataFiles, inspectDesignPublication, isDesignAttachmentName } from '../../cli/design-publication-rules.mjs';
 
 const argv = process.argv.slice(2);
 const opt = name => { const i = argv.indexOf(`--${name}`); return i >= 0 ? argv[i + 1] : undefined; };
@@ -49,7 +49,10 @@ if (!d || typeof d !== 'object') { console.error('驳回：G-01 design.json 无�
   if (d.demoData !== undefined) {
     const demo = d.demoData;
     if (!Array.isArray(demo?.files) || !demo.files.length || typeof demo.sha256 !== 'string') reject('G-01', 'demoData 要写成 { files: [...], sha256, note }');
-    else if (demo.files.some(f => !files.includes(f))) reject('G-01', `demoData 列的文件不存在：${demo.files.filter(f => !files.includes(f)).join('、')}`);
+    /* 文件集合由 CDS 规定（design-publication-rules.mjs 的 designDemoDataFiles，和服务端共用）：多一份、少一份都会在发布时被退回 */
+    else if (demo.files.length !== designDemoDataFiles.length || new Set(demo.files).size !== demo.files.length || !designDemoDataFiles.every(f => demo.files.includes(f))) {
+      reject('G-01', `demoData.files 只能正好是 ${designDemoDataFiles.join('、')} 这 ${designDemoDataFiles.length} 份（现在是 ${demo.files.join('、')}）。别的演示数据并进这两份源码，再按新的文件重算 sha256`);
+    } else if (demo.files.some(f => !files.includes(f))) reject('G-01', `demoData 列的文件不存在：${demo.files.filter(f => !files.includes(f)).join('、')}`);
     else {
       const digest = createHash('sha256').update(Buffer.concat(demo.files.map(f => Buffer.from(read(f).replace(/\r\n/g, '\n'))))).digest('hex');
       if (digest !== demo.sha256) reject('G-01', `demoData.sha256 和文件内容对不上（应为 ${digest}）`);
@@ -204,8 +207,11 @@ if (d?.framework) {
       steps.forEach((s, i) => {
         const at = `${where} 第 ${i + 1} 步`;
         if (typeof s?.selector !== 'string' || !s.selector.trim() || s.selector.length > 240 || css.test(s.selector)) reject('G-12', `${at} 的选择器要是本画面内的 CSS 选择器（不超过 240 字）`);
-        if (['fill', 'select'].includes(s?.action) && (typeof s.value !== 'string' || s.value.length > 1600)) reject('G-12', `${at} 要写不超过 1600 字的值`);
-        else if (s?.action === 'remember') {
+        if (['fill', 'select', 'attach'].includes(s?.action) && (typeof s.value !== 'string' || s.value.length > 1600)) reject('G-12', `${at} 要写不超过 1600 字的值`);
+        /* 附件名规则和 CDS 解析交接计划共用（isDesignAttachmentName）：只收没有目录的文本文件 */
+        if (s?.action === 'attach' && !isDesignAttachmentName(s.name)) {
+          reject('G-12', `${at} 的附件名「${s?.name ?? ''}」CDS 不收：只能是 ${designAttachmentExtensions.join('、')} 结尾、不带目录和冒号的文本文件名（例如 材料.md）。要演示 PDF 等附件，场景里改用文本附件，后面检查文件名的步骤跟着改`);
+        } else if (s?.action === 'remember') {
           if (!reads.includes(s.check)) reject('G-12', `${at} 的 remember 只能读 text、value、attribute`);
           if (!idOk(s.as) || remembered.has(s.as)) reject('G-12', `${at} 的 as 要是本场景里不重复的编号`); else remembered.add(s.as);
         } else if (s?.action === 'expect') {
