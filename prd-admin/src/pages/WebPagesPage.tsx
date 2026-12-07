@@ -4,7 +4,7 @@ import '@/components/web-hosting/web-hosting-toolbar.css';
 import { HostedCollectionEditor, HostedCollectionLibrary } from '@/components/web-hosting/HostedCollectionManager';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type CompositionEvent, type CSSProperties } from 'react';
 import { useHostedSiteSelection } from '@/components/web-hosting/useHostedSiteSelection';
-import { CheckSquare2, Play } from 'lucide-react';
+import { Play } from 'lucide-react';
 import { Button } from '@/components/design/Button';
 import RelatedDocumentsBar from '@/components/web-hosting/RelatedDocumentsBar';
 import { UploadSiteDialog } from '@/components/web-hosting/upload/UploadSiteDialog';
@@ -408,14 +408,8 @@ export default function WebPagesPage() {
   useEffect(() => { writeUiPreference(PREF_KEYS.groupMode, groupMode); }, [groupMode]);
 
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
-  const [selectionMode, setSelectionMode] = useState(false);
+  // 2026-12-07 去掉顶栏「多选」开关：卡片勾选框（悬停出现、触屏常显）、空白处拖框、按住勾选框滑选都不需要先进模式
   const selectionContainer = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!selectionMode) return;
-    const exit = (event: KeyboardEvent) => { if (event.key === 'Escape' && !event.defaultPrevented) setSelectionMode(false); };
-    window.addEventListener('keydown', exit);
-    return () => window.removeEventListener('keydown', exit);
-  }, [selectionMode]);
   // 分享链接原始列表：这一份是唯一事实源，「已分享」标记从它算出来。
   const [shareLinks, setShareLinks] = useState<ShareLinkItem[]>([]);
   // 已分享站点集合（单站点分享）：驱动卡片「已分享」标记 + 分享按钮转「取消分享」 + 投放槽读心。
@@ -1090,7 +1084,7 @@ export default function WebPagesPage() {
     toast.success('已关联', `这 ${ids.length} 个网页互相关联了，卡片左上角会显示「关联」`);
   };
   const selection = useHostedSiteSelection({ container: selectionContainer, enabled: !isMobile && workspaceTab === 'library',
-    mode: selectionMode, selected: selectedIds, onChange: setSelectedIds, visibleIds: displaySites.map(site => site.id) });
+    mode: false, selected: selectedIds, onChange: setSelectedIds, visibleIds: displaySites.map(site => site.id) });
 
   const cardWidth = CARD_SIZE_OPTIONS.find(o => o.value === cardSize)?.width ?? 264;
   const siteShareStats = useMemo(() => buildSiteShareStats(shareLinks), [shareLinks]);
@@ -1416,7 +1410,6 @@ export default function WebPagesPage() {
               pauseLivePreview={searchFocused}
               size={cardSize}
               selected={selectedIds.has(site.id)}
-              selectionMode={selectionMode}
               fresh={freshIds.has(site.id)}
               shared={sharedSiteIds.has(site.id)}
               shareStats={siteShareStats.get(site.id)}
@@ -1448,7 +1441,6 @@ export default function WebPagesPage() {
             key={site.id}
             site={site}
             selected={selectedIds.has(site.id)}
-            selectionMode={selectionMode}
             shared={sharedSiteIds.has(site.id)}
             caps={siteCaps(site)}
             onSelect={() => toggleSelect(site.id)}
@@ -1547,15 +1539,9 @@ export default function WebPagesPage() {
                       onChange={setViewMode}
                     />
                   </div>
-                  {selectionMode && viewMode === 'grid' && (
+                  {selectedIds.size > 0 && viewMode === 'grid' && (
                     <button type="button" className="toolbar-fill h-[34px] px-3 text-[13px] text-token-secondary" onClick={() => setSelectedIds(new Set(displaySites.map(site => site.id)))}>全选当前列表</button>
                   )}
-                  <button type="button" aria-label="批量选择" aria-pressed={selectionMode}
-                    title="从空白处拖框；按住勾选框滑选。多选模式下可直接滑过卡片；Esc 退出"
-                    onClick={() => setSelectionMode(value => !value)}
-                    className="surface-choice surface-segment h-[34px]">
-                    <CheckSquare2 size={14} />{selectionMode ? '结束多选' : '多选'}
-                  </button>
                 </div>
     </div>
   );
@@ -2187,7 +2173,7 @@ export default function WebPagesPage() {
               onSort={setSort}
               total={displaySites.length}
               selectedCount={selectedIds.size}
-              selecting={selectionMode}
+              selecting={false}
               onToggleAll={() => setSelectedIds(selectedIds.size === displaySites.length ? new Set() : new Set(displaySites.map(site => site.id)))}
             >
               {siteGroups.map(group => (
