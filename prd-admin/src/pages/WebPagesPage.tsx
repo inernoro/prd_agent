@@ -1,7 +1,7 @@
 import { useShallow } from 'zustand/react/shallow';
 import '@/components/workspace/workspace.css';
 import '@/components/web-hosting/web-hosting-toolbar.css';
-import { HostedCollectionEditor, HostedCollectionLibrary } from '@/components/web-hosting/HostedCollectionManager';
+import { HostedCollectionEditor, HostedCollectionLibrary, HostedCollectionPanel } from '@/components/web-hosting/HostedCollectionManager';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type CompositionEvent, type CSSProperties } from 'react';
 import { useHostedSiteSelection } from '@/components/web-hosting/useHostedSiteSelection';
 import { Play } from 'lucide-react';
@@ -585,7 +585,8 @@ export default function WebPagesPage() {
    * 访客阅读页**不是**第三档 —— 它在独立域名 /s/wp/{token} 上，访客根本不进后台；
    * 后台只保留一个「以访客身份预览」的动作。
    */
-  const [workspaceTab, setWorkspaceTab] = useState<'library' | 'shares'>('library');
+  // 资产库（含「分享中」筛选）与合集都在左栏切换；shares 是资产库下的一个筛选，右侧换成分享链接列表
+  const [workspaceTab, setWorkspaceTab] = useState<'library' | 'shares' | 'collections'>('library');
   useLayoutEffect(() => {
     // 响应式切换可能直接卸载搜索框，浏览器这时不会派发 blur。
     if (!searchFocused || (workspaceTab === 'library' && searchInputRef.current === document.activeElement)) return;
@@ -1565,17 +1566,9 @@ export default function WebPagesPage() {
     <div
       data-tour-id="webpages-header-actions"
       className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1.5 whitespace-nowrap px-4 py-3"
+      // 看分享链接或合集时这一行只剩教程入口；保住高度，切换时左栏不跳
+      style={{ minHeight: 58 }}
     >
-      <SegmentPills
-        ariaLabel="工作区"
-        options={[
-          { value: 'library', label: '资产库', icon: <FolderOpen size={13} />, dataTourId: 'webpages-tab-library' },
-          // 数字要说清是哪一档，否则用户不知道过期的算不算
-          { value: 'shares', label: '分享', icon: <Link2 size={13} />, badge: `有效 ${activeShareCount}`, dataTourId: 'webpages-tab-shares' },
-        ]}
-        value={workspaceTab}
-        onChange={setWorkspaceTab}
-      />
       {workspaceTab === 'library' && desktopToolbar}
       <div className="ml-auto flex items-center gap-2">
         <TipsEntryButton compact />
@@ -2050,10 +2043,7 @@ export default function WebPagesPage() {
       >
       {!isMobile && desktopTopBar}
 
-      <div
-        className={!isMobile ? 'flex items-stretch flex-1 min-h-0' : 'flex flex-col flex-1 min-h-0'}
-        style={{ display: workspaceTab === 'library' ? undefined : 'none' }}
-      >
+      <div className={!isMobile ? 'flex items-stretch flex-1 min-h-0' : 'flex flex-col flex-1 min-h-0'}>
         {!isMobile && (
           <LibraryRail
             spaceSwitcher={(
@@ -2066,8 +2056,12 @@ export default function WebPagesPage() {
             visibility={visibilityFilter}
             visibilityOptions={visibilityOptions}
             countsReady={!loading}
-            onVisibility={setVisibilityFilter}
-            onOpenCollections={() => setShowCollectionLibrary(true)}
+            onVisibility={value => { setVisibilityFilter(value); setWorkspaceTab('library'); }}
+            section={workspaceTab === 'collections' ? 'collections' : 'library'}
+            onSection={value => setWorkspaceTab(value)}
+            sharesActive={workspaceTab === 'shares'}
+            shareCount={activeShareCount}
+            onShares={() => setWorkspaceTab('shares')}
             folders={currentSpace.kind === 'team' ? undefined : personalFolderOptions}
             activeFolder={activeFolder}
             onFolder={setActiveFolder}
@@ -2106,7 +2100,24 @@ export default function WebPagesPage() {
             ) : undefined}
           />
         )}
-        <div className="relative flex-1 min-w-0 flex flex-col min-h-0">
+        {/* 分享链接列表与合集清单：和资产库共用左栏，只换右侧内容 */}
+        {!isMobile && workspaceTab === 'shares' && (
+          <div className="flex-1 min-w-0 min-h-0 px-5 pb-4 pt-1">
+            <SharesWorkspace
+              sites={sites}
+              links={shareLinks}
+              onLinksChange={setShareLinks}
+              onOpenAnalytics={() => setShowAnalytics(true)}
+              onCreateShare={() => setWorkspaceTab('library')}
+            />
+          </div>
+        )}
+        {!isMobile && workspaceTab === 'collections' && (
+          <div className="flex-1 min-w-0 min-h-0 overflow-y-auto px-5 pb-6 pt-1" style={{ overscrollBehavior: 'contain' }}>
+            <HostedCollectionPanel onChanged={() => void loadShares()} />
+          </div>
+        )}
+        <div className="relative flex-1 min-w-0 flex flex-col min-h-0" style={{ display: workspaceTab === 'library' ? undefined : 'none' }}>
         {!isMobile && desktopBrowse}
         {/* 电脑上快捷面板收起时，批量操作浮在卡片区底部；展开时它们在面板里 */}
         {!isMobile && showBatchBar && (
@@ -2195,8 +2206,8 @@ export default function WebPagesPage() {
       )}
         </div>
         </div>
-        {/* 右侧快捷面板：上面是上传并分享、「分享」「删除」两个落点，下面按选中状态换内容；收起时只剩展开按钮。 */}
-        {!isMobile && (
+        {/* 右侧快捷面板：上面是上传并分享、「分享」「删除」两个落点，下面按选中状态换内容；收起时只剩展开按钮。只属于资产库。 */}
+        {!isMobile && workspaceTab === 'library' && (
           <QuickRail
             mime={WEB_PAGE_MIME}
             accept={WEB_HOSTING_UPLOAD_EXTENSIONS}
@@ -2257,20 +2268,6 @@ export default function WebPagesPage() {
         )}
       </div>
 
-      {/* 分享档：与资产库同处屏框之内，共用上面那条顶栏。
-          它原先渲染在屏框**外面**（顶栏之前），于是切到分享档时，列表出现在顶栏上方、
-          顶栏下方剩一大块空框——两块内容各自成立，摞在一起却是错的。 */}
-      {workspaceTab === 'shares' && (
-        <div className={!isMobile ? 'flex-1 min-h-0 px-5 pb-4 pt-1' : 'flex-1 min-h-0'}>
-          <SharesWorkspace
-            sites={sites}
-            links={shareLinks}
-            onLinksChange={setShareLinks}
-            onOpenAnalytics={() => setShowAnalytics(true)}
-            onCreateShare={() => setWorkspaceTab('library')}
-          />
-        </div>
-      )}
       </div>
 
       {/* Upload / Edit Dialog */}

@@ -615,14 +615,14 @@ public sealed class DailyTipsController : ControllerBase
         static string TargetOr(string primary, string fallback) =>
             $"{primary}, body:not(:has({primary})) {fallback}";
 
-        // 分享页仍挂载隐藏的资产库。只选当前工作区中的目标；
+        // 看分享链接或合集时资产库仍挂载但隐藏。只选当前工作区中的目标；
         // 团队空间的只读成员没有「生成/上传」按钮时，用工具栏说明权限。
         string LibraryTarget(string desktop, string mobile)
         {
             var targets = $":is({desktop}, {mobile})";
             return $"{library} {targets}, "
                 + $"{library}:not(:has({targets})) :is([data-tour-id=webpages-toolbar], {mobileToolbar}), "
-                + $"[data-workspace-tab=shares] {libraryTab}";
+                + $"[data-workspace-tab]:not([data-workspace-tab=library]) {libraryTab}";
         }
 
         DailyTip T(
@@ -671,7 +671,7 @@ public sealed class DailyTipsController : ControllerBase
                     Scroll = "center",
                     Steps = new List<DailyTipTourStep>
                     {
-                        new() { Selector = $":is({libraryTab}, {mobileToolbar})", Title = "第 1 步：打开资产库", Body = "资产库集中存放你的 HTML、ZIP 站点、Markdown、PDF 和视频。电脑上如果正在看「分享」，先点「资产库」回到网页列表。", NavigateTo = "/web-pages" },
+                        new() { Selector = $":is({libraryTab}, {mobileToolbar})", Title = "第 1 步：打开资产库", Body = "资产库集中存放你的 HTML、ZIP 站点、Markdown、PDF 和视频。电脑上如果正在看分享链接或合集，先点左栏的「资产库」回到网页列表。", NavigateTo = "/web-pages" },
                         new() { Selector = $":is([data-tour-id=webpages-team-switcher], {mobileToolbar})", Title = "第 2 步：确认当前空间", Body = "个人空间存放自己的网页，团队空间供成员协作。电脑上从左栏顶部切换，手机上可在搜索栏下方确认当前空间。" },
                         new() { Selector = LibraryTarget("[data-tour-id=webpages-toolbar]", mobileToolbar), Title = "第 3 步：查找网页", Body = "按标题、描述或标签搜索。只想看已公开或未公开的网页时，电脑上在左栏选，手机上点「筛选」。" },
                         new() { Selector = LibraryTarget("[data-tour-id=webpages-new-menu]", "[data-tour-id=webpages-mobile-upload]"), Title = "第 4 步：上传网页", Body = "在资产库右上角点「新建」，选「上传网页」（也可以把文件拖进右侧快捷面板的「上传并分享」），选好文件就开始传，标题传完再改。ZIP 里有好几个网页时，会让你看着预览选首页。上传和生成需要个人空间或团队编辑权限。" },
@@ -679,7 +679,7 @@ public sealed class DailyTipsController : ControllerBase
                         new() { Selector = LibraryTarget("[data-tour-id=webpages-display-popover]", "[data-tour-id=webpages-mobile-filter]"), Title = "第 6 步：排序和切换视图", Body = "电脑上点「显示」可设置排序和卡片尺寸，旁边可切换网格和列表。手机上点「筛选」，在面板内调整排序和显示方式。" },
                         new() { Selector = LibraryTarget("[data-hosted-site-id]", "[data-tour-id=webpages-card]"), Title = "第 7 步：打开或管理网页", Body = "卡片或列表行可以预览和分享网页。打开预览后可看评论，有权限时可在「设置」里开启「显示历史版本」，让读者在阅读页切换版本。" },
                         new() { Selector = $":is([data-tour-id=share-dock-panel], {mobileToolbar})", Title = "第 8 步：快捷面板", Body = "电脑右侧的快捷面板：把文件拖进「上传并分享」，传完就能拿到分享链接；把网页卡片拖到「分享」或「删除」上直接处理，选中网页后也能在这里操作。面板可以收起，收起时拖卡片，这两个落点会浮出来。手机可用上传按钮和网页卡片上的分享操作。" },
-                        new() { Selector = ":is([data-tour-id=webpages-tab-shares], [data-tour-id=webpages-mobile-filter])", Title = "第 9 步：管理分享链接", Body = "电脑上点顶部「分享」，查看有效、已过期和已撤销的链接，按需续期、撤销或查看访问数据。手机点「筛选」里的「分享管理」或「分享统计」。" },
+                        new() { Selector = ":is([data-tour-id=webpages-tab-shares], [data-tour-id=webpages-mobile-filter])", Title = "第 9 步：管理分享链接", Body = "电脑上点左栏的「分享中」，查看有效、已过期和已撤销的链接，按需续期、撤销或查看访问数据。手机点「筛选」里的「分享管理」或「分享统计」。" },
                     },
                 },
                 tier: "basic"),

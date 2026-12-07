@@ -178,11 +178,18 @@ test('网页托管生成入口与 V10 手机输入框', async ({ page }, testInf
   });
   await page.goto('/web-pages');
   const workspace = page.locator('[data-tour-id="webpages-root"]');
-  const workspaceTabs = workspace.getByRole('group', { name: '工作区' });
+  // 左栏：最上面是空间切换，下面是「资产库 | 合集」；分享是资产库里的一个筛选，不再是顶部切换栏
+  const rail = workspace.locator('[data-tour-id="webpages-library-rail"]');
+  const sections = rail.getByRole('group', { name: '资产库或合集' });
+  await expect(workspace.getByRole('group', { name: '工作区' })).toHaveCount(0);
   await expect(workspace).toHaveAttribute('data-workspace-tab', 'library');
-  await workspaceTabs.getByRole('button', { name: /^分享/ }).click();
+  await rail.getByRole('group', { name: '网页筛选' }).getByRole('button', { name: /^分享中/ }).click();
   await expect(workspace).toHaveAttribute('data-workspace-tab', 'shares');
-  await workspaceTabs.getByRole('button', { name: '资产库', exact: true }).click();
+  await expect(sections.getByRole('button', { name: '资产库', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await sections.getByRole('button', { name: '合集', exact: true }).click();
+  await expect(workspace).toHaveAttribute('data-workspace-tab', 'collections');
+  await expect(workspace.getByRole('region', { name: '我的合集' })).toBeVisible();
+  await sections.getByRole('button', { name: '资产库', exact: true }).click();
   await expect(workspace).toHaveAttribute('data-workspace-tab', 'library');
   const toolbar = page.locator('.web-hosting-toolbar-actions');
   await expect(toolbar.getByRole('button', { name: '合集', exact: true })).toHaveCount(0);
@@ -483,7 +490,9 @@ test('右侧快捷面板「上传并分享」直接提交 ZIP，收起后只剩�
   // 收起后只剩一个展开按钮，不占卡片的位置
   await expect(dock.getByRole('button', { name: '展开快捷面板' })).toBeVisible();
   await expect(dock.locator('button')).toHaveCount(1);
-  await page.getByRole('button', { name: '上传网页', exact: true }).click();
+  // 顶栏的上传收进了「新建」菜单
+  await page.locator('[data-tour-id="webpages-new-menu"]').click();
+  await page.getByRole('menuitem', { name: '上传网页' }).click();
   const dialog = page.getByRole('dialog', { name: '上传网页' });
   const fileInput = dialog.locator('input[type="file"]');
   // 上次的检查还没查完，也不挡着人传新文件

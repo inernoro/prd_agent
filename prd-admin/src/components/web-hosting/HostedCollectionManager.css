@@ -84,3 +84,13 @@
 .collection-sharing-details > summary { cursor: pointer; font-weight: 500; }
 .collection-sharing-details > :not(summary) { margin-top: 12px; }
 .collection-lifecycle-shortcut { margin-right: auto; border: 0; background: transparent; color: var(--hosting-danger); padding: 0; font-size: 12px; cursor: pointer; }
+/* 资产库左栏选「合集」后的右侧清单：直接坐在页面上，不再套弹窗 */
+.collection-panel { gap: 12px; max-width: 960px; }
+.collection-panel__head { display: flex; align-items: center; gap: 10px; }
+.collection-panel__head > strong { font-size: 15px; font-weight: 600; }
+.collection-panel__head > span { color: var(--text-muted); font-size: 12px; }
+.collection-panel__head > :last-child { margin-left: auto; }
+.collection-panel .collection-search { border-color: transparent; background: var(--bg-secondary); border-radius: var(--radius-control); }
+.collection-panel .collection-search:focus-within { border-color: var(--border-focus); background: var(--panel-solid); }
+.collection-panel .collection-library-row { border-color: transparent; background: transparent; }
+.collection-panel .collection-library-row:hover { background: var(--bg-secondary); }

@@ -1,5 +1,6 @@
 import { useId, useState } from 'react';
-import { ChevronDown, ChevronUp, Folder, Globe, Hash, LayoutGrid, LibraryBig, Lock, Plus, X } from 'lucide-react';
+import { ChevronDown, ChevronUp, Folder, FolderOpen, Globe, Hash, LayoutGrid, LibraryBig, Link2, Lock, Plus, X } from 'lucide-react';
+import { SegmentPills } from '@/components/design/SegmentPills';
 import { WEB_PAGE_MIME } from './SiteCard';
 import { buildWebPageFolderSlot } from './folderDrop';
 import './LibraryRail.css';
@@ -12,9 +13,12 @@ const VISIBILITY_ICON: Record<SiteVisibilityFilter, React.ReactNode> = {
   restricted: <Lock size={14} aria-hidden />,
 };
 
+export type LibrarySection = 'library' | 'collections';
+
 /**
- * 主控台常驻左栏：先选空间，再由上往下逐级缩小「我在看哪一批」——
- * 可见范围 → 文件夹 / 分组 → 标签。合集也是一批网页，所以跟可见范围排在一起。
+ * 主控台常驻左栏：最上面选空间，下面在「资产库」和「合集」之间切换；
+ * 资产库再由上往下逐级缩小「我在看哪一批」——可见范围（含「分享中」）→ 文件夹 / 分组 → 标签。
+ * 「分享中」是一个筛选，不是另一个工作区：点它右侧换成分享链接列表（2026-12-07 用户要求）。
  *
  * 为什么是常驻栏而不是「筛选」气泡：这几样回答的是「我现在在看哪一批」，
  * 是用户全程都要能看见的定位信息（`.claude/rules/guided-exploration.md`）。移动端仍走筛选抽屉。
@@ -26,7 +30,11 @@ export function LibraryRail({
   visibilityOptions,
   countsReady,
   onVisibility,
-  onOpenCollections,
+  section,
+  onSection,
+  sharesActive,
+  shareCount,
+  onShares,
   folders,
   activeFolder,
   onFolder,
@@ -46,7 +54,13 @@ export function LibraryRail({
   /** 列表还没回来时不报数字 */
   countsReady: boolean;
   onVisibility: (value: SiteVisibilityFilter) => void;
-  onOpenCollections: () => void;
+  section: LibrarySection;
+  onSection: (value: LibrarySection) => void;
+  /** 右侧正在显示分享链接列表 */
+  sharesActive: boolean;
+  /** 有效分享链接数；还没读回来时传 null */
+  shareCount: number | null;
+  onShares: () => void;
   /** 个人空间的文件夹清单；团队空间传 undefined，改用 teamTree */
   folders?: string[];
   activeFolder?: string | null;
@@ -90,18 +104,32 @@ export function LibraryRail({
   return (
     <aside data-tour-id="webpages-library-rail" className="web-library-rail">
       <div className="shrink-0 pb-2">{spaceSwitcher}</div>
+      <SegmentPills
+        ariaLabel="资产库或合集"
+        className="web-library-rail__section"
+        options={[
+          { value: 'library', label: '资产库', icon: <FolderOpen size={13} />, dataTourId: 'webpages-tab-library' },
+          { value: 'collections', label: '合集', icon: <LibraryBig size={13} />, dataTourId: 'webpages-tab-collections' },
+        ]}
+        value={section}
+        onChange={onSection}
+      />
       <div className="web-library-rail__scroll">
-      <div className="side-nav" role="group" aria-label="网页可见范围筛选" title="按已载入的网页统计，筛选不改变分享权限">
+      {section === 'library' && <>
+      <div className="side-nav" role="group" aria-label="网页筛选" title="按已载入的网页统计，筛选不改变分享权限">
         {visibilityOptions.map(({ key, label, count }) => (
-          <button key={key} type="button" className="side-nav-item" aria-pressed={visibility === key} onClick={() => onVisibility(key)}>
+          <button key={key} type="button" className="side-nav-item" aria-pressed={!sharesActive && visibility === key} onClick={() => onVisibility(key)}>
             {VISIBILITY_ICON[key]}
             <span className="truncate">{label}</span>
             <span className="side-nav-count">{countsReady ? count : '—'}</span>
           </button>
         ))}
-        <button type="button" className="side-nav-item" onClick={onOpenCollections}>
-          <LibraryBig size={14} aria-hidden />
-          <span className="truncate">我的合集</span>
+        {/* 数字要说清是哪一档，否则用户不知道过期的算不算 */}
+        <button type="button" className="side-nav-item" aria-pressed={sharesActive} onClick={onShares}
+          data-tour-id="webpages-tab-shares" title="查看有效、已过期和已撤销的分享链接">
+          <Link2 size={14} aria-hidden />
+          <span className="truncate">分享中</span>
+          <span className="side-nav-count">{shareCount === null ? '—' : `有效 ${shareCount}`}</span>
         </button>
       </div>
 
@@ -222,6 +250,7 @@ export function LibraryRail({
       )}
 
       {footer}
+      </>}
       </div>
     </aside>
   );
