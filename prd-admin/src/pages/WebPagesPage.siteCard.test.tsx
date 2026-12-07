@@ -244,12 +244,12 @@ describe('WebPagesPage SiteCard', () => {
     expect(html).not.toContain('aria-label="分享"');
   });
 
-  it('缩略图显示状态图标，HTML 与来源不占卡片空间', () => {
+  it('缩略图显示状态图标，单网页不挂类型图标，来源不占卡片空间', () => {
     const html = renderSiteCard({ ...baseSite, visibility: 'public', sharedTeamIds: ['team-1'] }, ownerCaps, true, 'medium', {
       activeLinks: 3,
     });
 
-    // 形态与来源（缩略图层两角）
+    // 普通单网页不挂类型图标
     expect(html).not.toContain('data-site-card-type');
     expect(html).not.toContain('手动上传');
     // 状态（信息层一行，四种同时成立也不挤进缩略图角落）
@@ -277,6 +277,24 @@ describe('WebPagesPage SiteCard', () => {
     });
     expect(zip).toContain('ZIP 站');
     expect(zip).toContain('2 文件');
+  });
+
+  it('非单网页的类型只在左下角放图标，右上角不再有文字类型标', () => {
+    const forms: Array<[Partial<HostedSite>, string, string]> = [
+      [{ wrappedAssetType: 'video' }, 'video', '视频'],
+      [{ isCodeVideo: true }, 'code-video', '代码视频'],
+      [{ wrappedAssetType: 'markdown' }, 'markdown', 'MD'],
+      [{ wrappedAssetType: 'pdf' }, 'pdf', 'PDF'],
+      [{ contentShape: 'multi-file' }, 'zip', 'ZIP 站'],
+    ];
+    for (const [patch, key, label] of forms) {
+      const html = renderSiteCard({ ...baseSite, coverImageUrl: undefined, ...patch });
+      expect(html).toContain(`data-site-card-type="${key}"`);
+      expect(html).toContain(`aria-label="类型：${label}"`);
+      expect(html).toContain('absolute bottom-2 left-2');
+      // 文字只在悬停说明和读屏标签里，不在卡片上写出来
+      expect(html).not.toMatch(new RegExp(`>${label}</span>`));
+    }
   });
 
   it('小卡保留分享状态与操作入口', () => {

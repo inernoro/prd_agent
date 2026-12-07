@@ -415,15 +415,14 @@ export function SiteCard({
               </button>
             </span>}
           </div>
-          {/* 普通网页不挂类型标：这一页全是网页，每张都标一遍等于没标。只标视频、PDF 这类例外 */}
-          {video && <span className="pointer-events-none absolute bottom-2 left-2 z-10 inline-flex size-6 items-center justify-center rounded-full bg-black/65 text-white" aria-hidden>
-            <FormIcon size={15} />
+          {/* 类型只在左下角放一枚圆形图标，不再写字（2026-12-07 用户要求去掉右上角的文字类型标）。
+              普通单网页不挂：这一页大多是网页，每张都标一遍等于没标；视频、ZIP、PDF、MD、幻灯片、图片才标。
+              悬停看类型名、说明和文件数；hover 操作条出现时会盖住它，不和操作抢位置。 */}
+          {form !== 'html' && <span data-site-card-type={form} role="img" aria-label={`类型：${formConfig.label}`}
+            title={[formConfig.label, formConfig.hint, formBadge].filter(Boolean).join(' · ')}
+            className="absolute bottom-2 left-2 z-10 inline-flex size-6 items-center justify-center rounded-full bg-black/65 text-white">
+            <FormIcon size={video ? 15 : 13} aria-hidden />
           </span>}
-          {form !== 'html' && <span data-site-card-type
-            className={`absolute top-2 z-20 inline-flex items-center gap-[3px] backdrop-blur-md transition-[right] [@media(hover:none)]:right-11 group-hover:right-11 group-focus-within:right-11 ${selected || selectionMode ? 'right-11' : 'right-2'}`}
-            style={{ height: 20, padding: '0 4px', borderRadius: 'var(--radius-tag)', fontFamily: 'var(--font-code)', fontSize: 9,
-              background: 'var(--scrim-badge-bg)', color: 'var(--text-secondary)', border: '1px solid var(--scrim-badge-border)' }}
-            title={[formConfig.hint, formBadge].filter(Boolean).join(' · ')}><FormIcon size={10} />{formConfig.label}</span>}
 
           {/* 触屏没有 hover：中卡和大卡必须另有常驻菜单入口，不能把唯一 kebab 藏在 hover 条里。 */}
           {!isSmall && (
