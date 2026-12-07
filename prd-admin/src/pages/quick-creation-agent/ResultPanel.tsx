@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Captions, Maximize, Monitor, Pause, Play, SkipBack, SkipForward, Smartphone, Volume2, VolumeX } from 'lucide-react';
+import { Captions, Maximize, Monitor, MousePointer2, Pause, Play, SkipBack, SkipForward, Smartphone, Volume2, VolumeX } from 'lucide-react';
+import { Button } from '@/components/design/Button';
 import { cn } from '@/lib/cn';
 import { readQuickCreationFilm, readQuickCreationPage, readQuickCreationScenePreview } from '@/services/real/quickCreation';
 import { StyleFrame, TemplatePageBody } from './TemplateFrames';
@@ -13,15 +14,69 @@ function Wave() {
   return <span className="qc-wave" aria-hidden><i /><i /><i /><i /><i /></span>;
 }
 
-/** 作品形状的骨架：一帧 16:9 的画面在呼吸 */
-function FrameSkeleton({ big, portrait }: { big?: boolean; portrait?: boolean }) {
+function SkeletonPiece({ name, className, assembling }: { name: string; className: string; assembling?: boolean }) {
+  return <div className={cn('qc-skel relative', className)} data-piece={name}>
+    {assembling && <MousePointer2 className="qc-build-pointer" />}
+  </div>;
+}
+
+/** 作品形状的骨架，视频任务首次进入创作阶段时逐块呈现。 */
+function FrameSkeleton({ big, portrait, assembling }: { big?: boolean; portrait?: boolean; assembling?: boolean }) {
   return (
-    <div className={cn("relative flex w-full flex-col justify-center gap-[6%] overflow-hidden rounded-[inherit] bg-[var(--bg-secondary)] px-[8%]", portrait ? "aspect-[9/16]" : "aspect-video")} aria-hidden>
-      <div className="qc-skel h-[9%] w-[46%]" />
+    <div className={cn("relative flex w-full flex-col justify-center gap-[6%] overflow-hidden rounded-[inherit] bg-[var(--bg-secondary)] px-[8%]", portrait ? "aspect-[9/16]" : "aspect-video", assembling && "qc-frame-build")} aria-hidden>
+      {assembling && <MousePointer2 className="qc-build-pointer qc-build-outline-pointer" />}
+      <SkeletonPiece name="title" className="h-[9%] w-[46%]" assembling={assembling} />
       <div className="grid grid-cols-3 gap-[4%]">
-        {[0, 1, 2].map(i => <div key={i} className="qc-skel aspect-[4/3]" style={{ animationDelay: `${i * 0.2}s` }} />)}
+        {['left', 'middle', 'right'].map(name => <SkeletonPiece key={name} name={name} className="aspect-[4/3]" assembling={assembling} />)}
       </div>
-      {big && <div className="qc-skel h-[5%] w-[30%]" />}
+      {big && <SkeletonPiece name="caption" className="h-[5%] w-[30%]" assembling={assembling} />}
+    </div>
+  );
+}
+
+const reducedMotionQuery = '(prefers-reduced-motion: reduce)';
+
+function VideoPreviewEntrance({ portrait }: { portrait: boolean }) {
+  const frame = useRef<HTMLDivElement>(null);
+  const [assembling, setAssembling] = useState(false);
+  const finish = () => setAssembling(false);
+
+  useEffect(() => {
+    const preference = window.matchMedia(reducedMotionQuery);
+    if (preference.matches || !frame.current) return;
+    // 窄屏先显示对话，等用户打开预览时再播放。
+    const observer = new IntersectionObserver(entries => {
+      if (!entries.some(entry => entry.isIntersecting)) return;
+      observer.disconnect();
+      if (!preference.matches) setAssembling(true);
+    });
+    observer.observe(frame.current);
+    return () => observer.disconnect();
+  }, []);
+
+  useEffect(() => {
+    if (!assembling) return;
+    const preference = window.matchMedia(reducedMotionQuery);
+    const stop = () => setAssembling(false);
+    const onPreferenceChange = (event: MediaQueryListEvent) => { if (event.matches) stop(); };
+    const onKeyDown = (event: KeyboardEvent) => { if (event.key === 'Escape') stop(); };
+    const timeout = window.setTimeout(stop, 3200);
+    preference.addEventListener('change', onPreferenceChange);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.clearTimeout(timeout);
+      preference.removeEventListener('change', onPreferenceChange);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [assembling]);
+
+  return (
+    <div ref={frame} data-qc="video-preview-skeleton" onPointerDown={assembling ? finish : undefined}>
+      <FrameSkeleton big portrait={portrait} assembling={assembling} />
+      {assembling && (
+        <Button size="sm" variant="ghost" className="absolute right-2 top-2 max-md:min-h-11"
+          onPointerDown={event => event.stopPropagation()} onClick={finish}>跳过动效</Button>
+      )}
     </div>
   );
 }
@@ -134,7 +189,7 @@ export function ProgressPreview({ run, template }: { run: QcRun; template: QcTem
           focus?.status === 'failed' ? 'border-[color:var(--accent-fg-error)]' : 'border-token-subtle')}>
           {focus ? (
             <div key={focus.index} className={cn('qc-rise', focus.status === 'drawing' && 'qc-shimmer')}><SceneFrame key={`${run.id}-${focus.index}`} runId={run.id} scene={focus} template={template} portrait={portrait} /></div>
-          ) : <FrameSkeleton big portrait={portrait} />}
+          ) : run.status === 'running' ? <VideoPreviewEntrance key={run.id} portrait={portrait} /> : <FrameSkeleton big portrait={portrait} />}
           {focus && (
             <>
               {focus.status !== 'drawing' && focus.caption && (

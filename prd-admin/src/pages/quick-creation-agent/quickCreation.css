@@ -71,9 +71,70 @@
 /* 骨架：作品形状的占位在呼吸 */
 @keyframes qc-breathe { 0%, 100% { opacity: .55; } 50% { opacity: 1; } }
 .qc-skel { background: var(--skeleton-base); border-radius: var(--radius-tag); animation: qc-breathe 1.6s ease-in-out infinite; }
+.qc-skel[data-piece="middle"] { animation-delay: .2s; }
+.qc-skel[data-piece="right"] { animation-delay: .4s; }
+
+/* 等待第一幕时，光标在实际视频骨架内画框、落位，随后退出。 */
+.qc-frame-build::before {
+  content: '';
+  position: absolute;
+  inset: 4%;
+  border: 1px solid color-mix(in srgb, var(--accent-fg-info) 54%, transparent);
+  border-radius: var(--radius-item);
+  pointer-events: none;
+  animation: qc-build-outline 1.6s ease-out both;
+}
+.qc-frame-build .qc-skel { background: none; animation: none; }
+.qc-frame-build .qc-skel::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: var(--skeleton-base);
+  transform-origin: top left;
+  animation: qc-build-place .48s cubic-bezier(.2, .8, .2, 1) calc(var(--build-delay) + .38s) both;
+}
+.qc-frame-build [data-piece="title"] { --build-delay: .23s; --build-color: var(--accent-fg-violet); --build-x: 2rem; --build-y: -2.5rem; }
+.qc-frame-build [data-piece="left"] { --build-delay: .52s; --build-color: var(--accent-fg-success); --build-x: -2.5rem; --build-y: 1.5rem; }
+.qc-frame-build [data-piece="middle"] { --build-delay: .69s; --build-color: var(--accent-fg-warning); --build-x: .8rem; --build-y: 2.5rem; }
+.qc-frame-build [data-piece="right"] { --build-delay: .86s; --build-color: var(--accent-fg-error); --build-x: 1.7rem; --build-y: -2rem; }
+.qc-frame-build [data-piece="caption"] { --build-delay: 1.12s; --build-color: var(--semantic-cyan-text); --build-x: 3rem; --build-y: 1.2rem; }
+.qc-build-pointer {
+  position: absolute;
+  z-index: 1;
+  left: 2px;
+  top: 2px;
+  width: 16px;
+  height: 16px;
+  color: var(--build-color, var(--accent-fg-info));
+  fill: currentColor;
+  stroke: var(--panel-solid);
+  stroke-width: 1.25;
+  pointer-events: none;
+  animation: qc-build-pointer 1.48s cubic-bezier(.22, .8, .25, 1) var(--build-delay, 0s) both;
+}
+.qc-build-outline-pointer { left: 5%; top: 5%; --build-x: 2rem; --build-y: 1.5rem; }
+@keyframes qc-build-outline {
+  0% { opacity: 0; transform: scale(.75, .6); }
+  35% { opacity: 1; transform: scale(1); }
+  100% { opacity: 0; }
+}
+@keyframes qc-build-place {
+  from { opacity: .18; transform: scale(.2, .55); }
+  to { opacity: 1; transform: scale(1); }
+}
+@keyframes qc-build-pointer {
+  0% { opacity: 0; transform: translate(var(--build-x), var(--build-y)); }
+  15% { opacity: 1; }
+  42% { opacity: 1; transform: translate(0, 0); }
+  60% { opacity: 1; transform: translate(12px, 7px); }
+  100% { opacity: 0; transform: translate(24px, 14px); }
+}
 
 @media (prefers-reduced-motion: reduce) {
   .qc-pulse, .qc-rise, .qc-shimmer::after, .qc-bar-live, .qc-wave > i, .qc-skel { animation: none; }
+  .qc-build-pointer, .qc-frame-build::before { display: none; }
+  .qc-frame-build .qc-skel::before { animation: none; }
 }
 
 @media (max-width: 767px) {
