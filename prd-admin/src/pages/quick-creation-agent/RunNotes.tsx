@@ -34,10 +34,11 @@ export function RunNoteHistory({ run }: { run: QcRun }) {
   );
 }
 
-export function RunNoteComposer({ run, onSaved, onOpenWebEdit }: {
+export function RunNoteComposer({ run, onSaved, onOpenWebEdit, onChangeNarration }: {
   run: QcRun;
   onSaved: (updated: QcRun) => void;
   onOpenWebEdit: (text: string, requestId: string) => Promise<string | undefined>;
+  onChangeNarration?: (text: string) => Promise<{ message: string; applied?: boolean }> | undefined;
 }) {
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
@@ -45,7 +46,9 @@ export function RunNoteComposer({ run, onSaved, onOpenWebEdit }: {
   const finished = run.status === 'done';
   const failed = run.status === 'failed';
   const [scene, setScene] = useState<number>();
-  const placeholder = failed ? '说说怎么处理' : finished ? '想改哪里？说一句会做一个新版本'
+  const canReplaceVoice = run.kind === 'video' && Boolean(run.bundleUrl) && (finished || run.status === 'trial-ready');
+  const placeholder = failed ? '说说怎么处理' : canReplaceVoice ? '想改哪里？也可以说「把配音换成渊博小叔」'
+    : finished ? '想改哪里？说一句会做一个新版本'
     : run.kind === 'video' ? '还想改什么？会用在还没做好的幕' : '补充网页要求';
   const attempt = useRef<{ id: string; text: string }>();
   const send = async (event: FormEvent) => {
@@ -56,6 +59,14 @@ export function RunNoteComposer({ run, onSaved, onOpenWebEdit }: {
     setBusy(true);
     setMessage('');
     try {
+      const narration = onChangeNarration?.(submission.text);
+      if (narration) {
+        setMessage('正在处理配音要求，原影片仍可播放。');
+        const result = await narration;
+        if (result.applied) { setText(''); attempt.current = undefined; }
+        setMessage(result.message);
+        return;
+      }
       if (finished && run.kind === 'web') {
         if (!run.publish.siteId) { setMessage('网页保存到网页托管后，就可以从这里修改。'); return; }
         const error = await onOpenWebEdit(submission.text, submission.id);
