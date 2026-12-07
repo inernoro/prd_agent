@@ -817,10 +817,13 @@ describe('V17 交付工作区', () => {
     await withDesignBrowser(() => input, async page => {
       const more = page.getByLabel('更多稿件操作', { exact: true });
       const menu = page.locator('details[data-design-panel="design-info"]');
+      const frame = page.locator('.dw-single .dw-frame');
       for (const [width, height, linked] of [[1280, 800, false], [375, 812, true]] as const) {
         await page.setViewportSize({ width, height });
         await page.goto(browserDesignUrl({ design: draft.id, version: '1', ...(linked ? { panel: 'design-info' } : {}) }));
         await more.waitFor({ state: 'visible' });
+        // 样式加载前，画布也要以自己的容器定位，避免覆盖稿件页头。
+        await expect.poll(() => frame.evaluate((node: HTMLElement) => node.offsetParent === node.parentElement)).toBe(true);
         if (!linked) await more.click();
         await menu.getByRole('button', { name: '查看交接检查' }).click();
         await page.waitForURL(url => url.searchParams.get('part') === 'handoff');

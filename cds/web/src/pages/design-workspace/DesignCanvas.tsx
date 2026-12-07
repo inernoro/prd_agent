@@ -175,7 +175,7 @@ export function DesignFrame({ projectId, version, screen: scene, theme, zoom, co
     const keyboard = event.detail === 0;
     onPin?.({ x: keyboard ? .5 : (event.clientX - rect.left) / rect.width, y: keyboard ? .5 : (event.clientY - rect.top) / rect.height });
   };
-  return <div className="dw-fit" ref={outer} aria-hidden={decorative || undefined}>
+  return <div className="dw-fit" ref={outer} aria-hidden={decorative || undefined} style={fitted ? { position: 'relative' } : undefined}>
     {/* Reserve the frame's layout space when the canvas height depends on its content. */}
     {source && fitted && <div aria-hidden style={{ flex: 'none', width: fitted.flowWidth, height: fitted.flowHeight }} />}
     {source ? <div className="dw-frame" data-screen={screen?.id} data-preview-state={still ? 'screenshot' : failure ? 'failed' : live ? 'ready' : 'loading'}
