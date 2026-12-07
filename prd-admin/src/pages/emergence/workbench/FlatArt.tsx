@@ -104,6 +104,10 @@ const LENS = [
   <><circle cx="20" cy="31" r="11" /><circle cx="20" cy="31" r="4" fill={CREAM} /><path d="M30 28h23v6h-4v7h-6v-7h-3v5h-6v-5h-4Z" fill="#d8503a" /></>,
   <><path d="M10 13h18v8H10ZM32 13h18v8H32ZM10 25h18v8H10ZM10 37h18v8H10ZM32 37h18v8H32Z" /><path d="M32 25h18v8H32Z" fill="none" stroke="#d8503a" strokeWidth="2.500" strokeDasharray="3.500 2.500" /></>,
   <><path d="M30 10a13 13 0 0 0-13 13v12l-5 7h36l-5-7V23a13 13 0 0 0-13-13Z" /><path d="M24 45h12a6 6 0 0 1-12 0Z" fill="#d8503a" /></>,
+  /* 常驻三张：假设崩塌（底下那块歪了）、实时推演（时间轴往前走）、进攻推演（一支箭打在盾上） */
+  <><path d="M19 10h22v10H19Z" /><path d="M16 23h28v10H16Z" /><path d="m13 39 30-5 2.500 11-30 5Z" fill="#d8503a" /></>,
+  <><path d="M21 9v22l18-11Z" /><path d="M7 42h46v4H7Z" /><circle cx="13" cy="44" r="5" /><circle cx="30" cy="44" r="5" /><circle cx="47" cy="44" r="5" fill="#d8503a" /></>,
+  <><path d="M38 11 53 16v11c0 10-6 17-15 21-9-4-15-11-15-21V16Z" /><path d="m5 46 19-13-2.500-3.500 9.500-1-3 9-2.500-3.500L6.500 47.500Z" fill="#d8503a" /></>,
 ];
 export function LensArt({ glyph, letter, severe }: { glyph?: number; letter: string; severe?: boolean }) {
   return <svg className="emw-lens-art" viewBox="0 0 60 62" aria-hidden="true"><rect x="1" y="1" width="58" height="60" rx="11" fill={CREAM} />

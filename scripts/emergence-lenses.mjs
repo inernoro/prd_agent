@@ -35,7 +35,14 @@ const six = [
   ['换成反对者', '最不想要它的人会怎么说？'], ['谁会吃亏', '做成以后，谁的事情反而变麻烦了？'], ['怎么知道错了', '看到什么，就该停下来？'],
 ].map(([title, ask], i) => ({ id: `base-${i}`, title, ask, deck: '加固六问', source: '内置' }));
 
-const items = [...assumptions, ...values, ...layers, ...scenarios, ...six];
+/* 常驻技能：不随换牌消失，左边一直在最上面 */
+const resident = [
+  ['collapse', '假设崩塌', '这条方向最承重的那个假设是什么？让它塌掉，顺着推下去：哪一步最先失效，谁最先发现，损失有多大？'],
+  ['playout', '实时推演', '把它真的跑起来：第一天、第一周、第一个月、规模翻十倍时，每一步是谁在做什么？第一次卡住在哪一步？'],
+  ['attack', '进攻推演', '站到对面全力进攻它：最强的反对理由是什么，哪条证据最能把它驳倒？它答不上来的那一问，就是要补的地方。'],
+].map(([id, title, ask]) => ({ id: 'resident-' + id, title, ask, deck: '常驻技能', source: '内置' }));
+
+const items = [...resident, ...assumptions, ...values, ...layers, ...scenarios, ...six];
 const count = (deck) => items.filter((x) => x.deck === deck).length;
 const bad = items.filter((x) => !x.title || !x.ask || (x.deck === '关键假设' && !(x.breaks && x.see && x.fix)) || (x.deck === '真实场景' && !(x.see && x.fix && x.part)));
 if (bad.length || count('关键假设') < 8 || count('核心价值观') !== 12 || count('五层防线') !== 5 || count('真实场景') < 60) throw new Error(`标准的写法变了，没有认全：${JSON.stringify({ 关键假设: count('关键假设'), 核心价值观: count('核心价值观'), 五层防线: count('五层防线'), 真实场景: count('真实场景'), bad: bad.slice(0, 2) })}`);

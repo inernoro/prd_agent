@@ -1218,14 +1218,15 @@ public sealed class DailyTipsController : ControllerBase
                     },
                 }),
 
-            // 17. 涌现探索 —— 本页 4 步教程
+            // 17. 涌现探索 —— 本页 5 步教程。第一步先讲涌现解决什么，否则用户不知道为什么要用它
             T("emergence-page-guide", "card",
-                "涌现探索：本页 4 步上手教程",
-                "把材料问清楚，涌现出有依据的方向，再做成东西。",
+                "涌现探索：本页 5 步上手教程",
+                "一个大目标拆到能动手：长出有依据的方向，一层层往下拆，再用常驻技能追问。",
                 "/emergence",
                 "开始本页教程",
                 // 锚点用逗号兜底：首页有 hero-title/steps/seed-input/dimensions/tree-list，
-                // 正打开一次涌现时只有 about/create-tree（讨论里还有 steps 和 seed-input）。
+                // 正打开一次涌现时只有 about/create-tree（讨论里还有 steps 和 seed-input），
+                // 画布上还有 explore-btn 和左边的 skills。几处不会同时出现，选到的总是当前这一屏的那个。
                 "[data-tour-id=emergence-hero-title], [data-tour-id=emergence-about]",
                 0,
                 new DailyTipAutoAction
@@ -1233,10 +1234,11 @@ public sealed class DailyTipsController : ControllerBase
                     Scroll = "center",
                     Steps = new List<DailyTipTourStep>
                     {
-                        new() { Selector = "[data-tour-id=emergence-hero-title], [data-tour-id=emergence-about]", Title = "第 1 步：这里做什么", Body = "把几份材料放在一起问清楚，让方向浮出来。每个方向都能点回原文。", NavigateTo = "/emergence" },
-                        new() { Selector = "[data-tour-id=emergence-steps], [data-tour-id=emergence-create-tree]", Title = "第 2 步：放进材料", Body = "从知识库选几篇，或者上传文本。正打开一次涌现时，点「新的涌现」重新开始。" },
-                        new() { Selector = "[data-tour-id=emergence-seed-input], [data-tour-id=emergence-create-tree]", Title = "第 3 步：问一句", Body = "围绕材料提问。回答引用过的原文会攒起来，涌现时就用它们。" },
-                        new() { Selector = "[data-tour-id=emergence-dimensions], [data-tour-id=emergence-about]", Title = "第 4 步：涌现", Body = "点太阳得到三个方向。方向可以继续探索、两两接起来，也可以存成条目或做成网页。看完点「完成」。" },
+                        new() { Selector = "[data-tour-id=emergence-hero-title], [data-tour-id=emergence-about]", Title = "涌现解决什么", Body = "目标很大、不知道从哪下手，或者几份材料各说各的，就来这里。比如「销售额增加 100 万」，会长出开源、节流这样的方向，每个方向还能一层层往下拆，拆到能动手为止。每一条都能点回原文。", NavigateTo = "/emergence" },
+                        new() { Selector = "[data-tour-id=emergence-steps], [data-tour-id=emergence-create-tree]", Title = "第 1 步：放进材料", Body = "从知识库选几篇，或者上传文件；什么都不放，就从系统能力出发。正打开一次涌现时，点「新的涌现」重新开始。" },
+                        new() { Selector = "[data-tour-id=emergence-seed-input], [data-tour-id=emergence-create-tree]", Title = "第 2 步：问一句，可以跳过", Body = "围绕材料提问。回答引用过的原文会攒起来，涌现时就用它们。" },
+                        new() { Selector = "[data-tour-id=emergence-explore-btn], [data-tour-id=emergence-dimensions], [data-tour-id=emergence-about]", Title = "第 3 步：涌现，再往下拆", Body = "点太阳得到三个方向。点方向上的「继续探索」再拆出一层，每一层都是完整的卡，想拆多深就拆多深。" },
+                        new() { Selector = "[data-tour-id=emergence-skills], [data-tour-id=emergence-dimensions], [data-tour-id=emergence-about]", Title = "第 4 步：用常驻技能追问", Body = "画布左边常驻三张：假设崩塌，看最承重的前提塌了会怎样；实时推演，看真跑起来第一次卡在哪；进攻推演，站到对面驳倒它。拖到一个方向上，就写出问题、怎么看出来、怎么加固。方向也能做成网页、方案，或存进知识库。看完点「完成」。" },
                     },
                 }),
 

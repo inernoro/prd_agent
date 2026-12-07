@@ -8,7 +8,7 @@ import { MapSpinner } from '@/components/ui/VideoLoader';
 import { systemDialog } from '@/lib/systemDialog';
 import type { EmergenceLens } from '@/services/contracts/emergence';
 import { DeckArt, LensArt } from './FlatArt';
-import { glyphOf, letterOf, MAX_CARDS, readLensFile, toLenses, type LensDraft } from './lens';
+import { glyphOf, isResident, letterOf, MAX_CARDS, readLensFile, toLenses, type LensDraft } from './lens';
 import { useWorkbench, type LensPick } from './store';
 
 /** 手上拿着的：一张，或者整副 */
@@ -65,7 +65,7 @@ export function LensRail() {
 
   if (!lenses && lensError) return <aside className="emw-lenses" aria-label="我的论点" data-testid="lens-rail"><h2>我的论点</h2><ReadAgain text="没读到" onRetry={() => void loadLenses()} /></aside>;
   if (!lenses) return <aside className="emw-lenses" aria-label="我的论点" data-testid="lens-rail"><h2>我的论点</h2><span className="emw-lenses-wait" role="status"><MapSpinner size={16} /><span className="sr-only">正在读取论点</span></span></aside>;
-  const decks = [...new Set(lenses.map((l) => l.deck))], cards = lenses.filter((l) => l.deck === deck);
+  const decks = [...new Set(lenses.filter((l) => !isResident(l)).map((l) => l.deck))], cards = lenses.filter((l) => l.deck === deck), resident = lenses.filter(isResident);
   const whole: Held = { key: `deck:${deck}`, deck, title: deck, ask: `${cards.length} 张里挑最要紧的，一次最多问三张` };
   const one = (lens: EmergenceLens): Held => ({ key: lens.id, lensId: lens.id, title: lens.title, ask: lens.ask, lens });
   const card = (held: Held) => <button type="button" key={held.key} data-testid="lens" data-lens={held.title} data-whole={!held.lens || undefined} aria-pressed={Boolean(armed) && pickKey(armed!) === held.key} aria-label={`${held.title}：${held.ask}`} data-lifted={drag?.held.key === held.key || undefined}
@@ -82,6 +82,7 @@ export function LensRail() {
 
   return <aside ref={rail} className="emw-lenses" aria-label="我的论点" data-testid="lens-rail" data-count={lenses.length}
     onDragOver={(e) => { if (e.dataTransfer.types.includes('Files')) e.preventDefault(); }} onDrop={(e) => { if (e.dataTransfer.files.length) { e.preventDefault(); setAdding({ files: Array.from(e.dataTransfer.files) }); } }}>
+    {resident.length > 0 && <><h2>常驻</h2><section className="emw-lenses-resident" aria-label="常驻技能" data-testid="resident" data-tour-id="emergence-skills">{resident.map((l) => card(one(l)))}</section></>}
     <h2>我的论点</h2>
     <button type="button" className="emw-deck-pick" data-testid="deck-pick" aria-expanded={choosing} aria-label={`换一副牌，现在是${deck}`} onClick={() => setChoosing((v) => !v)}><span>{deck}</span><ChevronDown size={13} aria-hidden /></button>
     {choosing && <div className="emw-decks" role="menu" aria-label="换一副牌">{decks.map((g) => {

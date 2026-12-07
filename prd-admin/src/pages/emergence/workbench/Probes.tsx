@@ -5,7 +5,7 @@ import { MapSpinner } from '@/components/ui/VideoLoader';
 import { useIsMobile } from '@/hooks/useBreakpoint';
 import type { EmergenceProbe, EmergenceProbeState } from '@/services/contracts/emergence';
 import { LensArt } from './FlatArt';
-import { glyphOf, letterOf } from './lens';
+import { glyphOf, isResident, letterOf } from './lens';
 import { LensDialog } from './LensRail';
 import { probesOf } from './model';
 import { RunClock } from './pieces';
@@ -25,9 +25,11 @@ function MobilePick({ target, asked }: { target: string; asked: EmergenceProbe[]
   useEffect(() => { void loadLenses(); }, [loadLenses]);
   if (!lenses && lensError) return <ReadAgain text={lensError} onRetry={() => void loadLenses()} />;
   if (!lenses) return <div className="emw-thinking"><MapSpinner size={14} />正在读取论点</div>;
-  const left = lenses.filter((l) => l.deck === deck && !asked.some((p) => p.lens.id === l.id));
+  const fresh = (l: { id: string }) => !asked.some((p) => p.lens.id === l.id);
+  const left = lenses.filter((l) => l.deck === deck && fresh(l)), resident = lenses.filter((l) => isResident(l) && fresh(l));
   return <Slide className="emw-lens-row" aria-label="用论点追问">
-    <label><span className="sr-only">哪一副牌</span><select data-testid="deck-select" value={deck} onChange={(e) => setDeck(e.target.value)}>{[...new Set(lenses.map((l) => l.deck))].map((g) => <option key={g}>{g}</option>)}</select></label>
+    {resident.map((l) => <button type="button" key={l.id} data-testid="lens" data-lens={l.title} data-resident disabled={busy} onClick={() => void probe(target, { lensId: l.id })}><LensArt glyph={glyphOf(l)} letter={letterOf(l)} />{l.title}</button>)}
+    <label><span className="sr-only">哪一副牌</span><select data-testid="deck-select" value={deck} onChange={(e) => setDeck(e.target.value)}>{[...new Set(lenses.filter((l) => !isResident(l)).map((l) => l.deck))].map((g) => <option key={g}>{g}</option>)}</select></label>
     {left.length > 1 && <button type="button" data-testid="lens" data-whole disabled={busy} onClick={() => void probe(target, { deck })}>整副问一遍</button>}
     {left.slice(0, 20).map((l) => <button type="button" key={l.id} data-testid="lens" data-lens={l.title} disabled={busy} onClick={() => void probe(target, { lensId: l.id })}><LensArt glyph={glyphOf(l)} letter={letterOf(l)} severe={l.severe} />{l.title}</button>)}
     <button type="button" data-testid="lens-add" onClick={() => setAdding(true)}><Plus size={16} aria-hidden />放进来</button>
