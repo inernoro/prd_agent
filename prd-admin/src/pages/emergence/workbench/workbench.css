@@ -249,6 +249,11 @@
 .emw-map .emw-handle { opacity: 0; pointer-events: none; }
 .emw-origin { position: relative; display: flex; flex-direction: column; align-items: center; width: 430px; padding-top: 176px; text-align: center; }
 .emw-origin h2 { position: relative; margin: 0; font-size: 25px; line-height: 1.35; font-weight: 680; letter-spacing: -.035em; }
+/* 原点前面那个词：目标、想法还是点子。和标题同一行，左边对着标题的第一行 */
+.emw-origin-title { position: relative; display: flex; align-items: flex-start; justify-content: center; gap: 10px; max-width: 100%; }
+.emw .emw-drive { flex: none; margin-top: 5px; padding: 0 10px; min-height: 26px; display: inline-flex; align-items: center; border-radius: 999px; font-size: 13px; font-weight: 620; color: var(--emw-core); background: color-mix(in srgb, var(--emw-core) 12%, transparent); }
+.emw button.emw-drive:hover { background: color-mix(in srgb, var(--emw-core) 20%, transparent); }
+.emw .emw-drive[data-drive=none] { font-weight: 500; color: var(--text-muted); background: var(--bg-secondary); }
 .emw .emw-origin > .emw-origin-back { position: relative; display: inline-flex; align-items: center; gap: 6px; margin-top: 8px; font-size: 13px; color: var(--text-secondary); text-decoration: underline; text-decoration-color: var(--border-default); text-underline-offset: 4px; }
 .emw .emw-origin > .emw-origin-back:hover { color: var(--emw-core); }
 .emw-origin > p { position: relative; margin: 4px 0 0; font-size: 13px; color: var(--emw-core); }
@@ -266,6 +271,8 @@
 .emw-dir[data-kind] { padding-top: 64px; text-align: center; }
 .emw-dir[data-kind] > .emw-planet { left: 50%; margin-left: -35px; }
 .emw-kind { position: absolute; top: 42px; left: 0; right: 0; font-size: 12px; font-weight: 600; color: var(--planet); }
+/* 直接涌现的方向从哪一边入手：支撑、发散、扩张，写在标题上面 */
+.emw-stance { display: block; margin-bottom: 2px; font-size: 12px; font-weight: 620; letter-spacing: .02em; color: var(--planet); }
 .emw-dir[data-kind=combo] { background: var(--bg-elevated); }
 .emw-dir[data-kind=combo]:hover, .emw-dir[data-kind=combo][data-selected] { background: var(--bg-tertiary); }
 .emw-dir[data-kind=dream], .emw-ghost.emw-ghost { background: var(--bg-base); outline: 2px dashed color-mix(in srgb, var(--planet, var(--emw-planet-3)) 70%, transparent); }
@@ -630,7 +637,9 @@
   .emw-gather-origin { top: calc(27% + 140px); font-size: 25px; line-height: 1.32; max-height: 66px; overflow: hidden; }
   .emw-gather-planet { width: 112px; } .emw-gather-planet strong { font-size: 13px; }
   .emw-phases { gap: 6px 12px; font-size: 12px; bottom: 14px; }
-  .emw-list-origin { margin: 82px 0 0; max-width: 250px; font-size: 27px; font-weight: 670; letter-spacing: -.04em; line-height: 1.3; }
+  .emw-list-origin-row { justify-content: flex-start; margin-top: 82px; }
+  .emw-list-origin-row .emw-drive { margin-top: 6px; }
+  .emw-list-origin { margin: 0; max-width: 250px; font-size: 27px; font-weight: 670; letter-spacing: -.04em; line-height: 1.3; }
   .emw .emw-list li > button:first-child { display: grid; grid-template-columns: 46px minmax(0, 1fr) 18px; align-items: center; gap: 11px; width: 100%; min-height: 76px; padding: 12px; border-radius: var(--radius-panel); background: var(--emw-sheet); box-shadow: var(--emw-lift); }
   .emw-list { flex: 1; min-height: 0; overflow-y: auto; padding: 16px 14px 28px; }
   .emw-list > ul { list-style: none; margin: 18px 0 0; padding: 0; display: grid; gap: 10px; }
@@ -646,6 +655,7 @@
   .emw .emw-outlets.emw-outlets { --side: 16px; --below: var(--emw-room); flex: none; margin-top: 0; padding-block: 4px; border-radius: 0; background: var(--bg-tertiary); } .emw-panel .emw-say-box > div .emw-say-go { width: 44px; min-height: 44px; }
   .emw-list > .map-btn[data-testid=open-sources] { margin-top: 12px; }
   .emw-list strong { display: block; font-size: 15px; font-weight: 620; }
+  .emw-list .emw-stance { font-style: normal; }
   .emw-list small { display: block; margin-top: 2px; font-size: 13px; line-height: 1.5; color: var(--text-secondary); }
   .emw .emw-list button.emw-list-work { display: flex; align-items: center; gap: 8px; width: calc(100% - 16px); min-height: 44px; margin: 6px 0 0 16px; padding: 0 12px; border-radius: var(--radius-item); background: var(--bg-card); font-size: 13px; }
   .emw-list-work span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

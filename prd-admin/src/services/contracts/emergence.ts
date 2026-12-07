@@ -101,9 +101,16 @@ export type EmergenceNode = {
   face?: number;
   wish?: string;
   wishKind?: EmergenceNoteKind;
+  /** 原点专用：目标、想法还是点子。早先的没有 */
+  drive?: EmergenceDrive | null;
+  /** 直接涌现的方向从哪一边入手。模型没写或别的方式长出来的没有 */
+  stance?: EmergenceStance | null;
   notes?: EmergenceNote[];
   runId?: string;
 };
+
+export type EmergenceDrive = 'goal' | 'idea' | 'spark';
+export type EmergenceStance = 'support' | 'diverge' | 'expand';
 
 export type EmergenceMessage = {
   id: string;
@@ -277,6 +284,8 @@ export type UpdateEmergenceTreeInput = {
   goal?: string;
   /** 目标取自哪一段原文 */
   goalFrom?: { materialId: string; paragraph: number; hash: string };
+  /** 原点是目标、想法还是点子 */
+  drive?: EmergenceDrive;
 };
 
 export type StartEmergenceRunInput = {

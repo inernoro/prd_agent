@@ -80,6 +80,18 @@ public class EmergenceProbeTests
     }
 
     [Fact]
+    public void Origin_kind_and_direction_side_only_take_known_values()
+    {
+        (EmergenceDrive.Parse(" Idea "), EmergenceDrive.Parse("目标"), EmergenceDrive.Parse(null)).ShouldBe(("idea", (string?)null, (string?)null), "认不出的当没写，不猜");
+        (EmergenceDrive.Label(null), EmergenceDrive.Label("spark")).ShouldBe(("目标", "点子"), "早先的原点没有分类，还叫目标");
+        EmergenceStance.All.Select(EmergenceStance.Parse).ShouldBe(new[] { "support", "diverge", "expand" });
+        EmergenceStance.Parse("support2").ShouldBeNull();
+        var prompt = EmergencePrompts.Launch("材料", 3);
+        prompt.ShouldContain("\"drive\"");
+        prompt.IndexOf("support（支撑）", StringComparison.Ordinal).ShouldBeLessThan(prompt.IndexOf("expand（扩张）", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public void Pins_keep_order_drop_unknown_and_default_to_the_three_playouts()
     {
         var all = EmergenceLensService.Standard;

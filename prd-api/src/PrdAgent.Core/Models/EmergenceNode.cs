@@ -114,6 +114,12 @@ public class EmergenceNode
     /// <summary>那句话是要求、限制还是创意。早先长出来的没有</summary>
     public string? WishKind { get; set; }
 
+    /// <summary>原点是哪一种：目标、想法还是点子。见 <see cref="EmergenceDrive"/>，早先长出来的没有</summary>
+    public string? Drive { get; set; }
+
+    /// <summary>直接涌现的方向从哪一边入手：支撑、发散还是扩张。见 <see cref="EmergenceStance"/>，模型没写或别的方式长出来的没有</summary>
+    public string? Stance { get; set; }
+
     /// <summary>自己带着的要求和限制。继承来的不存在这里，沿着上级现算</summary>
     public List<EmergenceNote> Notes { get; set; } = new();
 
@@ -133,6 +139,31 @@ public static class EmergenceNodeType
 }
 
 /// <summary>节点状态常量</summary>
+/// <summary>原点是哪一种，决定方向往哪儿长：目标要达成、想法要做成、点子要想清楚</summary>
+public static class EmergenceDrive
+{
+    public const string Goal = "goal";
+    public const string Idea = "idea";
+    public const string Spark = "spark";
+    public static readonly IReadOnlyList<string> All = new[] { Goal, Idea, Spark };
+
+    public static string Label(string? drive) => drive switch { Idea => "想法", Spark => "点子", _ => "目标" };
+
+    /// <summary>认不出的一律当没写，不猜</summary>
+    public static string? Parse(string? value) => All.FirstOrDefault(x => string.Equals(x, value?.Trim(), StringComparison.OrdinalIgnoreCase));
+}
+
+/// <summary>直接涌现的几个方向，像人讨论时那样分三边：顺着做、换个角度、往外推</summary>
+public static class EmergenceStance
+{
+    public const string Support = "support";
+    public const string Diverge = "diverge";
+    public const string Expand = "expand";
+    public static readonly IReadOnlyList<string> All = new[] { Support, Diverge, Expand };
+
+    public static string? Parse(string? value) => All.FirstOrDefault(x => string.Equals(x, value?.Trim(), StringComparison.OrdinalIgnoreCase));
+}
+
 public static class EmergenceNodeStatus
 {
     public const string Idea = "idea";

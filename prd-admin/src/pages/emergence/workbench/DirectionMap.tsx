@@ -3,8 +3,9 @@ import { getBezierPath, Handle, MiniMap, Position, ReactFlow, ReactFlowProvider,
 import '@xyflow/react/dist/style.css';
 import { Check, Compass, Maximize, MessagesSquare, Minus, PencilLine, Plus, TriangleAlert } from 'lucide-react';
 import { MapSpinner } from '@/components/ui/VideoLoader';
-import type { EmergenceRef, EmergenceRun, EmergenceWork } from '@/services/contracts/emergence';
-import { cracksOf, foundOf, goalRefs, growingAt, isMain, kidsOf, openPairs, ORIGIN, parentsOf, toneVar, triedOf, WORK_LABEL, type Direction, type Session } from './model';
+import type { EmergenceDrive, EmergenceRef, EmergenceRun, EmergenceWork } from '@/services/contracts/emergence';
+import ContextMenu from '@/components/ui/ContextMenu';
+import { cracksOf, DRIVE_REGISTRY, foundOf, goalRefs, growingAt, isMain, kidsOf, nearestParent, openPairs, ORIGIN, parentsOf, STANCE_REGISTRY, toneVar, triedOf, WORK_LABEL, type Direction, type Session } from './model';
 import { isStill } from './hero/motion';
 import { ArmedHint } from './LensRail';
 import { growingRun, probingRun, useSession, useWorkbench } from './store';
@@ -50,13 +51,27 @@ const SlotNode = memo(function SlotNode() {
   return <button type="button" className="emw-slot nodrag" data-testid="slot" onClick={event => { event.stopPropagation(); patch({ selected: 'origin' }); toComposer('root-wish'); }}><span><Plus size={30} strokeWidth={1.6} aria-hidden /></span>再长一个方向</button>;
 });
 
+/** 原点前面那个词：它是目标、想法还是点子。点开换一个；早先的原点没分过类，自己的写「选类型」 */
+export function DriveChip({ own }: { own: boolean }) {
+  const drive = useSession().origin?.drive, setDrive = useWorkbench(state => state.setDrive);
+  const ref = useRef<HTMLButtonElement>(null), [at, setAt] = useState<{ x: number; y: number }>();
+  const label = drive ? DRIVE_REGISTRY[drive].label : '选类型';
+  if (!own) return drive ? <span className="emw-drive" data-testid="origin-drive" data-drive={drive}>{label}</span> : null;
+  return <>
+    <button ref={ref} type="button" className="emw-drive nodrag" data-testid="origin-drive" data-drive={drive ?? 'none'} aria-haspopup="menu" title={drive ? DRIVE_REGISTRY[drive].hint : '这句话是目标、想法还是点子'}
+      onClick={event => { event.stopPropagation(); const r = event.currentTarget.getBoundingClientRect(); setAt({ x: r.left, y: r.bottom + 6 }); }}>{label}</button>
+    {at && <ContextMenu x={at.x} y={at.y} anchorRef={ref} onClose={() => setAt(undefined)} label="原点是哪一种" minWidth={220}
+      items={(Object.keys(DRIVE_REGISTRY) as EmergenceDrive[]).map(key => ({ key, label: DRIVE_REGISTRY[key].label, hint: DRIVE_REGISTRY[key].hint, checked: key === drive, onClick: () => void setDrive(key) }))} />}
+  </>;
+}
+
 /** 原点：一直陪着用户的那颗核，停在这里。点它看参考的原文，点下面那行回到讨论 */
 const OriginNode = memo(function OriginNode({ data, selected }: NodeProps & { data: { title: string; turns: number; count: number; articles: number; own: boolean } }) {
   const patch = useWorkbench(state => state.patch), armed = useWorkbench(state => state.armed);
   const session = useSession(), states = cracksOf(session, session.origin?.id);
   return <div className="emw-origin"><Asking id={session.origin?.id} />
     <button type="button" className="emw-sun nodrag" data-testid="sun" aria-pressed={Boolean(selected)} aria-label={`目标和参考的 ${data.articles} 份材料`} onClick={event => { if (armed) return; event.stopPropagation(); patch({ selected: selected ? undefined : 'origin' }); }}><Sun large />{states.length > 0 && <i className="emw-tree-crack" data-left={states.includes('open') || undefined} aria-hidden="true" />}<span><b>{data.articles}</b>份材料</span></button>
-    <h2>{data.title}</h2>
+    <div className="emw-origin-title"><DriveChip own={data.own} /><h2>{data.title}</h2></div>
     {data.own && <button type="button" className="emw-origin-back nodrag" onClick={event => { event.stopPropagation(); patch({ view: 'discussion', selected: undefined }); }}><MessagesSquare size={14} aria-hidden />{data.turns ? `来自 ${data.turns} 轮讨论，${data.count} 段原文` : data.count ? `来自 ${data.count} 段原文` : '回到讨论'}</button>}
     <Dock type="source" side={Position.Bottom} />
   </div>;
@@ -82,7 +97,8 @@ const DirectionNode = memo(function DirectionNode({ id, data, selected }: NodePr
   return <article className="emw-dir" data-planet={planetOf(session, d)} data-kind={d.kind} data-selected={selected || undefined} data-path={onPath || undefined}>
     <Dock type="target" side={Position.Top} style={d.kind ? { top: -34 } : { left: 50, top: -34 }} />
     <DirectionFace session={session} direction={d} lit={lit} /><Cracks states={cracksOf(session, d.id)} /><Asking id={d.id} />
-    {d.kind ? <small className="emw-kind">{d.kind === 'combo' ? '组合' : '设想'}</small> : <StatusChip direction={d} />}
+    {d.kind ? <KindLabel session={session} direction={d} /> : <StatusChip direction={d} />}
+    {d.stance && <small className="emw-stance" data-testid="stance" data-stance={d.stance} title={STANCE_REGISTRY[d.stance].hint}>{STANCE_REGISTRY[d.stance].label}</small>}
     <h3>{d.title}</h3><p>{d.description}</p>
     {tried ? <p className="emw-need" data-held={!failed}>{failed ? <TriangleAlert size={13} aria-hidden /> : <Check size={13} aria-hidden />}<span><b>{failed ? '试过，有问题' : '试过，没问题'}</b>{failed ? foundOf(failed) ?? failed.ask : `${tried.length} 件事都试过了`}</span></p>
       : d.unknown && <p className="emw-need"><TriangleAlert size={13} aria-hidden /><span><b>{d.kind ? '要先成立' : '要先弄清'}</b>{d.unknown}</span></p>}
@@ -95,6 +111,14 @@ const DirectionNode = memo(function DirectionNode({ id, data, selected }: NodePr
     <Dock id="c" type="source" side={Position.Bottom} /><Dock id="b" type="source" side={Position.Bottom} style={spine} />
   </article>;
 });
+
+/** 组合、设想从哪几条来：线只连最近的一条，其余的写在这里，悬浮看名字 */
+function KindLabel({ session, direction: d }: { session: Session; direction: Direction }) {
+  const from = parentsOf(session, d);
+  const verb = d.kind === 'combo' ? '接自' : '想自';
+  return <small className="emw-kind" data-testid="kind-label" title={from.length ? `${verb}${from.map(p => `「${p.title}」`).join('、')}` : undefined}>
+    {d.kind === 'combo' ? '组合' : '设想'}{from.length > 1 && ` · ${verb} ${from.length} 条`}</small>;
+}
 
 /** 正在写的这一条：先占好完整的位置，字一个个出来，别的卡不动 */
 const GhostNode = memo(function GhostNode({ data }: NodeProps & { data: { direction: Direction; run: EmergenceRun } }) {
@@ -216,7 +240,11 @@ function MapInner({ session, narrow }: { session: Session; narrow: boolean }) {
     const edges: Edge[] = [];
     const link = (d: Direction) => {
       /* 组合和设想从两条的侧面接过来；没展开的那几条不在画布上，线也不画 */
-      if (d.kind) return parentsOf(session, d).filter(p => boxes.has(p.id)).forEach(p => edges.push({ id: `${p.id}>${d.id}`, source: p.id, sourceHandle: boxes.get(p.id)!.x > boxes.get(d.id)!.x ? 'l' : 'r', target: d.id, type: 'join', data: { color: planetVar(session, p), dashed: d.kind === 'dream' } }));
+      /* 组合和设想只从离它最近的那一条接过来，其余几条写在卡上：一排卡之间拉几条线，必然从别的卡后面穿过去 */
+      if (d.kind) {
+        const at = boxes.get(d.id), p = at && nearestParent(session, d, id => boxes.get(id)?.x, at.x);
+        return p && edges.push({ id: `${p.id}>${d.id}`, source: p.id, sourceHandle: boxes.get(p.id)!.x > at.x ? 'l' : 'r', target: d.id, type: 'join', data: { color: planetVar(session, p), dashed: d.kind === 'dream' } });
+      }
       if (d.parentId === ORIGIN) return edges.push({ id: `origin>${d.id}`, source: 'origin', target: d.id, type: 'strand', data: { tones: tonesOf(session, d.refs) } });
       const parent = session.directions.find(x => x.id === d.parentId)!;
       /* 上一级下面挂着作品，线从作品架底下出来，不从架子上穿过去 */

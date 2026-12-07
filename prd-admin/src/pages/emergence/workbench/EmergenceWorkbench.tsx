@@ -12,14 +12,14 @@ import { useHistoryBackedView } from '@/hooks/useHistoryBackedView';
 import { useLayoutStore } from '@/stores/layoutStore';
 import { systemDialog } from '@/lib/systemDialog';
 import type { EmergenceTreeSummary } from '@/services/contracts/emergence';
-import { DirectionMap, ProbeMark } from './DirectionMap';
+import { DirectionMap, DriveChip, ProbeMark } from './DirectionMap';
 import { DirectionPanel } from './DirectionPanel';
 import { HistoryDialog, HistoryGrid } from './HistoryDialog';
 import { GatherStage, type GatherPhase } from './GatherStage';
 import { LensRail } from './LensRail';
 import { OriginPanel } from './OriginPanel';
 import { ScopePicker } from './ScopePicker';
-import { clip, gathered, halfRead, kidsOf, ORIGIN, paragraphCount, refKey, rootsOf, toneVar, WORK_LABEL, type Direction, type Session } from './model';
+import { clip, gathered, halfRead, kidsOf, ORIGIN, paragraphCount, refKey, rootsOf, STANCE_REGISTRY, toneVar, WORK_LABEL, type Direction, type Session } from './model';
 import { CitedText, ExportDialog, QuoteRef, RunClock, SourceReader, tone, toneOf, useOpenWork } from './pieces';
 import { WORK_REGISTRY } from '@/components/emergence/works';
 import { TrialSheet } from './TrialSheet';
@@ -173,11 +173,11 @@ function DirectionList({ session, onScroll }: { session: Session; onScroll: (top
     <li key={d.id} data-planet={planetOf(session, d)} data-depth={depth}>
       <button type="button" data-testid="direction-item" aria-pressed={selected === d.id} onClick={() => patch({ selected: d.id })}>
         <DirectionFace session={session} direction={d} size={depth > 1 ? 30 : 46} />
-        <span><strong>{d.title}</strong><small>{d.description}</small><ProbeMark session={session} id={d.id} /></span><ChevronRight size={16} aria-hidden /></button>
+        <span>{d.stance && <em className="emw-stance" data-testid="stance" data-stance={d.stance}>{STANCE_REGISTRY[d.stance].label}</em>}<strong>{d.title}</strong><small>{d.description}</small><ProbeMark session={session} id={d.id} /></span><ChevronRight size={16} aria-hidden /></button>
       {session.works.filter(w => w.nodeId === d.id).map(w => { const Icon = WORK_REGISTRY[w.kind].icon; return <button type="button" key={w.id} className="emw-list-work" data-testid="list-work" data-kind={w.kind} data-state={w.state} onClick={() => open(w)}><Icon size={15} aria-hidden /><span>{WORK_LABEL[w.kind]}</span><em>{w.stateLabel}</em></button>; })}
     </li>))}</ul>;
   return <div className="emw-list" data-testid="direction-list" onScroll={e => onScroll(e.currentTarget.scrollTop)}>
-    <h2 className="emw-list-origin">{session.origin?.title}</h2>
+    <div className="emw-origin-title emw-list-origin-row"><DriveChip own={session.canEdit} /><h2 className="emw-list-origin">{session.origin?.title}</h2></div>
     <Button variant="secondary" data-testid="open-sources" onClick={() => patch({ selected: ORIGIN })}><BookOpen size={16} />参考的 {session.materials.length} 份材料，再长一个方向</Button>
     {rows(rootsOf(session))}
     {(combos.length > 0 || session.canEdit) && <h3>组合</h3>}

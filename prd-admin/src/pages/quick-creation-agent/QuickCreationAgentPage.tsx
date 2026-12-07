@@ -29,6 +29,7 @@ import {
   addTextAttachment, getQuickCreationNarration, getQuickCreationPreferences, setQuickCreationPreferences, publishQuickCreationRun, replaceQuickCreationNarration, retryAttachmentRead, retryQuickCreationRun, uploadQuickCreationAttachment,
 } from '@/services/real/quickCreation';
 import { HandoffBar, HandoffStrip } from '@/components/emergence/Handoff';
+import { clearEmergenceReturn, emergenceReturn } from '@/components/emergence/returnTo';
 import { ReadAgain } from '@/components/emergence/ReadAgain';
 import { useEmergenceHandoff } from '@/components/emergence/useHandoff';
 import { AttachmentTray, MaterialsPanel, SentAttachments } from './AttachmentTray';
@@ -581,9 +582,14 @@ export function QuickCreationAgentPage() {
   }, [chatting]);
   const badge = run && view !== 'works' ? runBadge(run) : null;
   const inCreationProject = Boolean(runId || view === 'works' || chatting);
+  const backToEmergence = emergenceReturn(handoff?.work.id ?? workId ?? (runId ? run?.emergenceWorkId : null));
   const header = (
     <header className={`flex min-h-14 shrink-0 items-center gap-2 px-2 py-2 md:gap-3 md:px-5 ${runId || view === 'works' ? 'border-b border-token-subtle' : ''}`}>
-      <button type="button" aria-label={inCreationProject ? '返回快速创作首页' : fromHosting ? '返回网页托管' : fromVideos ? '返回视频库' : '返回百宝箱'} onClick={() => inCreationProject ? startNew() : navigate(fromHosting ? '/web-pages' : fromVideos ? '/videos' : '/ai-toolbox')} className="qc-icon-btn"><ChevronLeft size={18} /></button>
+      <button type="button" aria-label={backToEmergence ? '回到涌现' : inCreationProject ? '返回快速创作首页' : fromHosting ? '返回网页托管' : fromVideos ? '返回视频库' : '返回百宝箱'} title={backToEmergence ? '回到涌现里的这条方向' : undefined} data-testid="qc-back" onClick={() => {
+        /* 从涌现出来做的短片，回到那条方向，不停在快速创作首页 */
+        if (backToEmergence) { clearEmergenceReturn(); navigate(backToEmergence); return; }
+        if (inCreationProject) startNew(); else navigate(fromHosting ? '/web-pages' : fromVideos ? '/videos' : '/ai-toolbox');
+      }} className="qc-icon-btn"><ChevronLeft size={18} /></button>
       <div className="min-w-0 flex-1">
         {runId && <div className="flex items-center gap-2">
           <span className="text-[11px] text-token-muted">快速创作</span>

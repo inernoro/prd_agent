@@ -9,6 +9,7 @@ import { locateParagraph, refKey, whereOf } from './paragraph';
 import { ReadAgain } from './ReadAgain';
 import { toast } from '@/lib/toast';
 import { versionLabel, WORK_REGISTRY } from './works';
+import { emergenceDirectionPath } from './returnTo';
 import type { EmergenceHandoff, EmergenceMaterialText, EmergenceRef } from '@/services/contracts/emergence';
 import './handoff.css';
 
@@ -21,7 +22,7 @@ const TONES = 5;
 const tone = (refs: EmergenceRef[], ref: EmergenceRef) =>
   ({ '--tone': `var(--emw-m${Math.max(0, [...new Set(refs.map((r) => r.materialId))].indexOf(ref.materialId)) % TONES})` }) as CSSProperties;
 
-export const directionPath = (h: EmergenceHandoff) => `/emergence?tree=${h.work.treeId}&node=${h.work.nodeId}`;
+export const directionPath = (h: EmergenceHandoff) => emergenceDirectionPath(h.work);
 
 /** 整篇原文，被引用的那一段标出来。每次打开都重新读，权限也重新核对 */
 export function MaterialReader({ treeId, value, style }: { treeId: string; value: EmergenceRef; style?: CSSProperties }) {

@@ -229,6 +229,9 @@ public class EmergenceController : ControllerBase
     {
         var tree = await OwnTreeAsync(treeId);
         if (tree == null) return TreeMissing();
+        // 原点是目标、想法还是点子，由人定；认不出的值不收，也不先改别的
+        var drive = EmergenceDrive.Parse(request.Drive);
+        if (request.Drive != null && drive == null) return Bad("原点只能是目标、想法或点子");
         var update = Builders<EmergenceTree>.Update.Set(x => x.UpdatedAt, DateTime.UtcNow);
         if (request.UseSystem.HasValue) update = update.Set(x => x.InjectSystemCapabilities, request.UseSystem.Value);
         if (request.Focus != null) update = update.Set(x => x.Focus, EmergencePrompts.Clip(request.Focus.Trim(), 200));
@@ -251,6 +254,11 @@ public class EmergenceController : ControllerBase
                 await _db.EmergenceNodes.UpdateOneAsync(x => x.Id == origin.Id,
                     Builders<EmergenceNode>.Update.Set(x => x.Title, origin.Title).Set(x => x.GoalRef, origin.GoalRef), cancellationToken: None);
             }
+        }
+        if (drive != null)
+        {
+            await _db.EmergenceNodes.UpdateOneAsync(x => x.TreeId == treeId && x.NodeType == EmergenceNodeType.Seed,
+                Builders<EmergenceNode>.Update.Set(x => x.Drive, drive), cancellationToken: None);
         }
         await _db.EmergenceTrees.UpdateOneAsync(x => x.Id == treeId, update, cancellationToken: None);
         return Ok(ApiResponse<object>.Ok(new { updated = true }));
@@ -881,6 +889,8 @@ public class UpdateEmergenceTreeRequest
     public string? Goal { get; set; }
     /// <summary>目标取自哪一段原文</summary>
     public EmergenceParagraphRequest? GoalFrom { get; set; }
+    /// <summary>原点是哪一种：goal / idea / spark。空着不改</summary>
+    public string? Drive { get; set; }
 }
 
 public class AddEmergenceMaterialsRequest

@@ -7,7 +7,7 @@ import {
   addEmergenceLenses, addEmergenceMaterials, getEmergenceSample, addEmergenceUpload, cancelEmergenceRun, createEmergenceTree, deleteEmergenceTree, getEmergenceTree, listEmergenceLenses, listEmergenceTrees, makeEmergenceWork, markEmergenceTrial, pinEmergenceLenses, removeEmergenceDeck, settleEmergenceProbe, settleEmergenceTrial,
   removeEmergenceMaterial, startEmergenceRun, updateEmergenceNode, updateEmergenceTree, watchEmergenceRun,
 } from '@/services';
-import type { EmergenceLens, EmergenceNoteKind, EmergenceSample, EmergenceRef, EmergenceRun, EmergenceTreeSummary, EmergenceWork, EmergenceWorkKind, StartEmergenceRunInput, UpdateEmergenceNodeInput } from '@/services/contracts/emergence';
+import type { EmergenceDrive, EmergenceLens, EmergenceNoteKind, EmergenceSample, EmergenceRef, EmergenceRun, EmergenceTreeSummary, EmergenceWork, EmergenceWorkKind, StartEmergenceRunInput, UpdateEmergenceNodeInput } from '@/services/contracts/emergence';
 import { toast } from '@/lib/toast';
 import type { LensDraft } from './lens';
 import { gathered, ORIGIN, refKey, toSession, type Session } from './model';
@@ -84,6 +84,8 @@ type Workbench = {
   /** 记下或去掉一句一直带着的话 */
   keepNote: (nodeId: string, change: { add: { kind: EmergenceNoteKind; text: string } } | { remove: string }) => Promise<void>;
   setGoal: (goal: string, from?: { materialId: string; paragraph: number; hash: string }) => Promise<void>;
+  /** 原点是目标、想法还是点子 */
+  setDrive: (drive: EmergenceDrive) => Promise<void>;
   loadLenses: () => Promise<void>;
   /** 返回没放进去的原因 */
   addLenses: (cards: LensDraft[]) => Promise<string | undefined>;
@@ -314,6 +316,14 @@ export const useWorkbench = create<Workbench>((set, get) => {
       const { session } = get();
       set({ session: { ...session, title: goal, origin: session.origin && { ...session.origin, title: goal } } });
       const result = await updateEmergenceTree(session.id, { goal, goalFrom: from });
+      if (!result.success) fail(result.error?.message);
+      await refresh();
+    },
+    setDrive: async (drive) => {
+      const { session } = get();
+      if (!session.origin) return;
+      set({ session: { ...session, origin: { ...session.origin, drive } } });
+      const result = await updateEmergenceTree(session.id, { drive });
       if (!result.success) fail(result.error?.message);
       await refresh();
     },
