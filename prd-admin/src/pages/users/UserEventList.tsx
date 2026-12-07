@@ -31,14 +31,14 @@ export function EventList({ events, people, showActor, subjectId, onOpenUser }: 
               const byAdmin = !!subjectId && e.actorId !== subjectId;
               const targetPerson = e.module === 'system' && e.targetId ? people[e.targetId] : undefined;
               return (
-                <li key={e.id} className="flex items-start gap-2.5 border-b border-token-subtle py-2 text-[12.5px] last:border-b-0">
-                  <span className="w-10 shrink-0 pt-px text-[11.5px] tabular-nums text-token-muted">{hhmm(e.createdAt)}</span>
+                <li key={e.id} className="flex items-center gap-2.5 border-b border-token-subtle py-2 text-[12.5px] last:border-b-0">
+                  <span className="w-10 shrink-0 text-[11.5px] tabular-nums text-token-muted">{hhmm(e.createdAt)}</span>
                   {showActor && (
                     <button type="button" className="shrink-0 cursor-pointer disabled:cursor-default" disabled={!actor} onClick={() => onOpenUser?.(e.actorId)} title={actor?.displayName ?? '账号已删除'}>
                       <PersonAvatar person={actor} size={22} />
                     </button>
                   )}
-                  <span className="min-w-0 flex-1 leading-5">
+                  <span className="min-w-0 flex-1 truncate leading-5">
                     {(showActor || byAdmin) && (
                       <button type="button" className="mr-1 cursor-pointer font-semibold text-token-primary enabled:hover:underline disabled:cursor-default" disabled={!actor} onClick={() => onOpenUser?.(e.actorId)}>
                         {actor?.displayName ?? '已删除用户'}
@@ -50,8 +50,9 @@ export function EventList({ events, people, showActor, subjectId, onOpenUser }: 
                     ) : e.targetTitle && !(byAdmin && e.module === 'system') ? (
                       <span className="ml-1 text-token-primary">{e.targetTitle}</span>
                     ) : null}
-                    <span className="block text-[11.5px] text-token-muted">{e.moduleLabel}{byAdmin ? ' · 管理员操作' : ''}</span>
                   </span>
+                  {/* 功能名放在行尾：一行读完，宽屏上也不空着半边 */}
+                  <span className="shrink-0 text-[11.5px] text-token-muted">{e.moduleLabel}{byAdmin ? ' · 管理员操作' : ''}</span>
                 </li>
               );
             })}

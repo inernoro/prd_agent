@@ -166,7 +166,7 @@ export function UserDetailView({ userId, reloadKey, backLabel = '返回', onBack
         <div className="flex min-h-0 min-w-0 flex-col">
           <div className="shrink-0"><SegmentPills dense semantics="tabs" ariaLabel="记录分类" options={TABS} value={tab} onChange={(v) => setTab(v)} /></div>
           <div className="mt-3 min-h-0 flex-1 lg:overflow-y-auto lg:pb-6" style={{ overscrollBehavior: 'contain' }}>
-            <div className="max-w-[760px]">
+            <div>
               {tab === 'events' && (
                 data.events.length === 0
                   ? <p className="py-12 text-center text-[13px] text-token-muted">{isBot ? '机器人账号没有操作记录。' : u.lastActiveAt ? '还没有记录在册的操作。' : '还没登录过。'}</p>

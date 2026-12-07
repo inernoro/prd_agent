@@ -34,14 +34,15 @@ export function AvatarStack({ people, max = 5 }: { people: Array<InsightsPersonR
 }
 
 /** 与上一段相比：大于三倍写成倍数，避免出现 +6864% 这种读不懂的数。 */
-export function Delta({ current, previous, label, format = (v) => v.toLocaleString() }: { current: number; previous: number; label: string; format?: (v: number) => string }) {
+/** neutral：涨跌本身不分好坏（例如花费），只报数不上红绿 */
+export function Delta({ current, previous, label, format = (v) => v.toLocaleString(), neutral }: { current: number; previous: number; label: string; format?: (v: number) => string; neutral?: boolean }) {
   const diff = current - previous;
   let text: string;
   if (diff === 0) text = '持平';
   else if (previous === 0) text = `+${format(current)}`;
   else if (current / previous >= 3) text = `×${(current / previous).toFixed(1)}`;
   else text = `${diff > 0 ? '+' : '-'}${Math.round(Math.abs(diff) / previous * 100)}%`;
-  const color = diff > 0 ? 'var(--semantic-success-text)' : diff < 0 ? 'var(--semantic-danger-text)' : 'var(--text-muted)';
+  const color = neutral ? 'var(--text-secondary)' : diff > 0 ? 'var(--semantic-success-text)' : diff < 0 ? 'var(--semantic-danger-text)' : 'var(--text-muted)';
   return (
     <span className="flex items-center gap-1.5 whitespace-nowrap text-[12px] tabular-nums text-token-muted">
       <span style={{ color }}>{text}</span>

@@ -78,7 +78,7 @@ export function UsersOverviewTab({ onOpenScope, onOpenUser, onOpenFeed }: {
     { label: '近 7 天模型调用', value: data.llm.last7Calls.toLocaleString(), sub: <Delta current={data.llm.last7Calls} previous={data.llm.prev7Calls} label="前 7 天" />, spark: last14(data.llm.dailyCalls) },
     {
       label: '近 7 天花费', value: money(data.llm.last7CostUsd),
-      sub: <Delta current={data.llm.last7CostUsd} previous={data.llm.prev7CostUsd} label="前 7 天" format={money} />,
+      sub: <Delta current={data.llm.last7CostUsd} previous={data.llm.prev7CostUsd} label="前 7 天" format={money} neutral />,
       spark: last14(data.llm.dailyCostUsd),
       note: data.llm.unpricedCalls > 0 ? `${data.llm.unpricedCalls.toLocaleString()} 次缺单价未计入` : undefined,
     },
@@ -99,7 +99,8 @@ export function UsersOverviewTab({ onOpenScope, onOpenUser, onOpenFeed }: {
             </>
           );
           // 窄屏两三列时左边齐平；宽屏一行五个时用细线隔开，第一个贴左
-          const cls = `min-w-0 py-1 text-left lg:px-4 lg:border-l border-token-subtle ${i === 0 ? 'lg:pl-0 lg:border-l-0' : ''}`;
+          // 分隔线画在伪元素上：按钮有圆角（悬停底色），直接用左边框会被圆角弯成弧线
+          const cls = `relative flex min-w-0 flex-col justify-start py-1 text-left lg:px-4 ${i === 0 ? 'lg:pl-0' : 'lg:before:absolute lg:before:inset-y-2 lg:before:left-0 lg:before:w-px lg:before:bg-[var(--border-subtle)]'}`;
           return k.scope
             ? <button key={k.label} type="button" className={`${cls} cursor-pointer rounded-lg hover-bg-soft`} onClick={() => onOpenScope(k.scope!)}>{body}</button>
             : <div key={k.label} className={cls}>{body}</div>;

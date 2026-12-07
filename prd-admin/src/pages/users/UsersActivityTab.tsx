@@ -49,7 +49,7 @@ export function UsersActivityTab({ module, onModuleChange, onOpenUser }: {
         <SegmentPills dense ariaLabel="按功能筛选" options={options} value={module} onChange={(v) => onModuleChange(v)} />
       </div>
       <div className="mt-3 min-h-0 flex-1 overflow-y-auto pb-6" style={{ overscrollBehavior: 'contain' }}>
-        <div className="max-w-[760px]">
+        <div>
           {loading ? <MapSectionLoader text="正在读取动态…" /> : error && items.length === 0 ? (
             <div className="py-16 text-center text-[13px] text-token-muted" role="alert">
               {error}
