@@ -42,6 +42,7 @@ import { BrowserExport, BrowserFilmPlayer } from './BrowserExport';
 import { RunNoteComposer, RunNoteHistory } from './RunNotes';
 import { FilmCoverSettings } from './FilmCoverSettings';
 import { defaultNarration, NarrationSettings, refreshNarrationChoice } from './NarrationSettings';
+import { readNarrationCommand, type NarrationCommand } from './narrationCommand';
 import { StyleLibrary, StylePickerChip } from './StyleLibrary';
 import { AssetLibrary } from './AssetLibrary';
 import { WorksList } from './WorksList';
@@ -311,14 +312,32 @@ export function QuickCreationAgentPage() {
   const changeRunNarration = async (item: QcRun, choice: QcNarrationChoice) => {
     setChangingNarration(true);
     setNarrationChangeError(undefined);
-    const result = await replaceQuickCreationNarration(item.id, narrationOptions ? refreshNarrationChoice(narrationOptions, choice) : choice, item.status === 'trial-ready').finally(() => setChangingNarration(false));
-    if (result.success) {
+    const result = await replaceQuickCreationNarration(item.id, narrationOptions ? refreshNarrationChoice(narrationOptions, choice) : choice, item.status === 'trial-ready')
+      .catch(() => undefined).finally(() => setChangingNarration(false));
+    if (result?.success) {
       setRun(current => current?.id === item.id ? result.data : current);
       setVoiceEditChoice(undefined);
       toast.success('已换配音', '原画面已保留，字幕已对齐');
-    } else {
-      setNarrationChangeError(result.error?.message || '这次配音没有换成功，原影片仍可播放。');
+      return { applied: true, message: `${result.data.voice ? `当前配音为「${result.data.voice}」。` : '配音已更新。'}原画面已保留，字幕已对齐。` };
     }
+    const message = result?.error?.message || '这次配音没有换成功，原影片仍可播放。';
+    setNarrationChangeError(message);
+    return { applied: false, message };
+  };
+  const applyNarrationCommand = async (item: QcRun, command: NarrationCommand) => {
+    if (item.status !== 'trial-ready' && item.status !== 'done') {
+      return { message: '视频还在生成。试看或成片就绪后，可以在这里换配音。' };
+    }
+    if (!item.bundleUrl) return { message: '这条视频暂时无法单独换配音，原影片仍可播放。' };
+    if (approving || changingNarration) return { message: '当前操作还在处理，请完成后再换配音。' };
+    if (command.kind === 'message') return { message: command.text };
+    if (command.kind === 'choose' && narrationOptions) {
+      setNarrationChangeError(undefined);
+      setVoiceEditChoice(item.narration ?? defaultNarration(narrationOptions));
+      return { message: '请在上方选一个音色，再点「只换配音」。' };
+    }
+    return command.kind === 'apply' ? changeRunNarration(item, command.choice)
+      : { message: '当前没有可用的音色。' };
   };
   const startNew = () => {
     speech.cancel();
@@ -978,7 +997,11 @@ export function QuickCreationAgentPage() {
     </>
   );
   const runFooter = run?.isOwner !== false && run && (
-    <RunNoteComposer key={run.id} run={run} onSaved={updated => {
+    <RunNoteComposer key={run.id} run={run} onChangeNarration={text => {
+      if (run.kind !== 'video' || run.status === 'failed') return;
+      const command = readNarrationCommand(text, narrationOptions, run.narration);
+      if (command) return applyNarrationCommand(run, command);
+    }} onSaved={updated => {
       setRun(current => current?.id === run.id ? updated : current);
       if (updated.id !== run.id) showPage({ run: updated.id }, true);
     }} onOpenWebEdit={async (instruction, requestId) => {

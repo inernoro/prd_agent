@@ -1,7 +1,7 @@
 /** 快速创作：一份文档 + 一个模板 → 能播放（视频）或能浏览（网页）、能发布到网页托管的成品。 */
 
 export type OutputKind = 'video' | 'web';
-export type DurationChoice = 'auto' | 60 | 180 | 300 | 600;
+export type DurationChoice = 'auto' | 60 | 120 | 180 | 300 | 600;
 
 export interface QcEstimate {
   choice: DurationChoice;

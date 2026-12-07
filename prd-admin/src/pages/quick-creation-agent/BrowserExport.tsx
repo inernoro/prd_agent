@@ -3,7 +3,7 @@ import { Download } from 'lucide-react';
 import { Button } from '@/components/design/Button';
 import { MapSpinner } from '@/components/ui/VideoLoader';
 import { downloadCloudFilmExport, getCloudFilmExport, queueCloudFilmExport, readQuickCreationBundle, readQuickCreationPlayer } from '@/services/real/quickCreation';
-import { detectBrowserExport, exportFilmInBrowser, type ExportContainer, type ExportProgress } from './browserExport';
+import { detectBrowserExport, exportFilmInBrowser, type ExportContainer, type ExportProgress } from './filmExportRuntime';
 import { formatClock } from './format';
 import type { QcRun } from './types';
 
