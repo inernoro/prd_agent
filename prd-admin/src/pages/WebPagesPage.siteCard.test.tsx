@@ -144,6 +144,18 @@ describe('WebPagesPage SiteCard', () => {
     expect(buildCardActionLayers({ ...args, caps: { ...ownerCaps, canEdit: false } }).menu.map((action) => action.label)).not.toContain('帮我修改');
   });
 
+  it('更多菜单按用途分组：AI 操作连在一起，其余各归一组，删除垫底', () => {
+    const { menu } = buildCardActionLayers({
+      site: { ...baseSite, visibility: 'public' }, caps: ownerCaps, onShare: vi.fn(), onEdit: vi.fn(), onQrCode: vi.fn(),
+      onTogglePublic: vi.fn(), onTransferToLibrary: vi.fn(), onDelete: vi.fn(), onAiEdit: vi.fn(), onGenerateVideo: vi.fn(),
+      onComments: vi.fn(), onAskConfig: vi.fn(), onViewers: vi.fn(), onMove: vi.fn(),
+    });
+    const groups = menu.map(action => action.group ?? (action.danger ? 'danger' : 'top'));
+    // 每个分组只出现一段（同组连续），顺序固定
+    expect(groups.filter((group, index) => group !== groups[index - 1])).toEqual(['top', 'ai', 'share', 'organize', 'danger']);
+    expect(menu.filter(action => action.group === 'ai').map(action => action.label)).toEqual(['帮我修改', '生成视频']);
+  });
+
   it('hover 层不显形时不可点', () => {
     const html = renderSiteCard();
 

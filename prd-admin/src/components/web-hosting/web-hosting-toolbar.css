@@ -54,8 +54,9 @@
   overscroll-behavior: contain;
 }
 
+/* 浅色的 --bg-input 只有 4.5% 不透明，菜单压在网页卡片上会透出缩略图，必须用实底 */
 [data-theme='light'] .surface-popover.web-hosting-card-menu {
-  background: var(--bg-input);
+  background: var(--panel-solid);
 }
 
 .web-hosting-card-menu [role='menuitem'] {

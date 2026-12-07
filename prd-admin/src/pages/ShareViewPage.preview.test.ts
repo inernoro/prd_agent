@@ -106,14 +106,16 @@ describe('分享页预览接线', () => {
     expect(source).not.toMatch(/超时[^\n]*setErrored\(true\)/);
   });
 
-  it('有编辑权的人才看到修改面板，并与提问坞互相让位', () => {
-    expect(source).toContain('ShareSiteEditDock');
-    // 2026-09-15：门从 isOwner（「谁建了这条分享链接」）换成后端给的 viewerCanEdit
-    // （「谁能编辑这个站点」）。后端明确允许团队编辑者建分享，旧判据会同时出两种错。
-    expect(source).toContain('site.viewerCanEdit && !site.wrappedAssetType');
-    expect(source).toContain('<ShareAssistantLauncher hidden={isFullscreen || showComments || review.historical || review.loading || !!annotations.selectionCandidate} isMobile={isMobile}>');
-    expect(source).toContain("hidden={isFullscreen || showComments || review.historical || review.loading || askState !== 'collapsed'}");
-    expect(source).toContain('onPublished={handleOwnerSitePublished}');
+  it('分享页不能修改网页；提问在页头右上角，打开后占右栏而不是浮在右下角', () => {
+    // 2026-12-07：通过预览修改网页不稳定，分享页不再挂编辑坞；右下角的助手气泡一并撤掉
+    expect(source).not.toContain('ShareSiteEditDock');
+    expect(source).not.toContain('ShareAssistantLauncher');
+    expect(source).not.toContain('AskWidget');
+    expect(source).toContain('<AskHeaderButton');
+    expect(source).toContain('embedded />');
+    // 讨论和提问共用右栏，同一时间只开一个
+    expect(source).toContain('(showComments || showAsk) && sideBySide');
+    expect(source).toContain('useEffect(() => { if (showComments) setShowAsk(false); }, [showComments]);');
   });
 });
 

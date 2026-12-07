@@ -101,7 +101,7 @@ import {
 } from '@/components/web-hosting/SiteCard';
 import AskConfigDrawer from '@/components/web-hosting/ask/AskConfigDrawer';
 import { createPortal } from 'react-dom';
-import { AnchoredMenu } from '@/components/ui/AnchoredMenu';
+import { CardMoreButton, type CardMoreAction } from '@/components/web-hosting/SiteCardActions';
 import type { DocumentStore } from '@/services/contracts/documentStore';
 import { useDockDrag, DOCK_EVENTS, type DockDropDetail } from '@/components/share-dock';
 import { QuickRail, QUICK_RAIL_SLOT, useQuickRailState, type QuickUploadOutcome } from '@/components/web-hosting/QuickRail';
@@ -170,10 +170,10 @@ import {
   MessageSquare,
   Plus,
   Settings2,
-  MoreHorizontal,
   MessageCircleQuestion,
   EyeOff,
   WandSparkles,
+  Video,
 } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
 import { UserAvatar } from '@/components/ui/UserAvatar';
@@ -2484,7 +2484,6 @@ export default function WebPagesPage() {
             setSitePreview(prev => prev?.site.id === updated.id ? { ...prev, site: updated } : prev);
             setSites(current => current.map(item => item.id === updated.id ? updated : item));
           }}
-          onEditInWorkbench={() => openSiteEditor(commentSite)}
           onClose={() => { cancelRelatedSite(); setSitePreview(null); }}
           canToggleComments={siteCaps(commentSite).canEdit}
           onCommentsEnabledChange={(sid, enabled) => {
@@ -3146,70 +3145,6 @@ function TransferToLibraryDialog({ site, onClose }: { site: HostedSite; onClose:
 }
 
 
-type MoreAction = {
-  label: string;
-  icon: React.ReactNode;
-  onClick: (anchor: HTMLElement) => void;
-  danger?: boolean;
-  disabled?: boolean;
-  color?: string;
-} | null;
-
-function MoreActionsButton({ actions, className }: { actions: MoreAction[]; className?: string }) {
-  const availableActions = actions.filter((action): action is NonNullable<MoreAction> => Boolean(action));
-  const anchorRef = useRef<HTMLButtonElement | null>(null);
-  const [open, setOpen] = useState(false);
-
-  if (availableActions.length === 0) return null;
-
-  return (
-    <>
-      <button
-        ref={anchorRef}
-        type="button"
-        onClick={(e) => {
-          e.stopPropagation();
-          setOpen((v) => !v);
-        }}
-        aria-expanded={open}
-        className={className ?? "inline-flex h-7 min-h-7 w-7 min-w-7 shrink-0 cursor-pointer items-center justify-center rounded-full bg-black/38 text-token-primary shadow-md backdrop-blur-md transition-colors hover:bg-black/58 max-sm:h-11 max-sm:min-h-11 max-sm:w-11 max-sm:min-w-11"}
-        title="更多设置"
-        aria-label="更多设置"
-        data-no-drag
-      >
-        <MoreHorizontal size={13} />
-      </button>
-      {open && (
-        <AnchoredMenu
-          open={open}
-          onClose={() => setOpen(false)}
-          anchorRef={anchorRef}
-          minWidth={184}
-          align="left"
-          style={{ padding: 6 }}
-        >
-          {availableActions.map((action) => (
-            <button
-              key={action.label}
-              type="button"
-              disabled={action.disabled}
-              className="flex h-8 min-h-8 w-full items-center gap-2 rounded-md px-2.5 text-left text-xs font-medium transition-colors hover-bg-soft max-sm:h-11 max-sm:min-h-11"
-              style={{ color: action.color ?? (action.danger ? 'var(--accent-fg-error)' : 'var(--text-secondary)') }}
-              onClick={() => {
-                setOpen(false);
-                if (anchorRef.current) action.onClick(anchorRef.current);
-              }}
-            >
-              <span className="inline-flex w-4 shrink-0 items-center justify-center">{action.icon}</span>
-              <span className="truncate">{action.label}</span>
-            </button>
-          ))}
-        </AnchoredMenu>
-      )}
-    </>
-  );
-}
-
 // ─── List View ───
 
 export function SiteListItem({ site, showFolder = false, pauseLivePreview, selected, selectionMode = false, shared, caps, activity, traffic, relatedSummary, onNavigateRelated, onVisit, onSelect, onEdit, onDelete, onShare, onQrCode, onTogglePublic, onComments, onAskConfig, onAiEdit, onGenerateVideo, videoJob }: {
@@ -3252,6 +3187,7 @@ export function SiteListItem({ site, showFolder = false, pauseLivePreview, selec
   const shareTitle = isPublic && shared ? '已发布到公开页，另有有效的分享链接' : isPublic ? '已发布到公开页' : shared ? '有有效的分享链接' : '还没有分享';
   const editCount = activity?.editCount ?? 0;
   const video = site.isCodeVideo === true || site.wrappedAssetType === 'video';
+  const videoBusy = Boolean(videoJob && ['queued', 'running', 'trial-ready'].includes(videoJob.status));
   const { onPointerDown } = useDockDrag({
     mime: WEB_PAGE_MIME,
     id: site.id,
@@ -3348,34 +3284,26 @@ export function SiteListItem({ site, showFolder = false, pauseLivePreview, selec
             </button>
           )}
         </div>
-        <MoreActionsButton
-          className="site-list__action"
-          actions={[
-            // 手机和窄屏行里只留「更多」，所以分享和编辑在菜单里也有一份；打开点标题
+        <CardMoreButton
+          triggerClassName="site-list__action"
+          actions={([] as (CardMoreAction | null)[]).concat([
+            // 手机和窄屏行里只留「更多」，所以分享和编辑在菜单里也有一份；打开点标题。分组与卡片菜单一致
             c.canShare ? { label: shared ? '管理分享' : '分享', icon: <Share2 size={13} />, onClick: onShare } : null,
             c.canEdit ? { label: '编辑信息', icon: <Edit3 size={13} />, onClick: onEdit } : null,
-            !relatedSummary?.count ? { label: '关联与合集', icon: <FolderOpen size={13} />, onClick: setRelatedMenuAnchor } : null,
-            c.canEdit && onAiEdit ? { label: '帮我修改', icon: <WandSparkles size={13} />, onClick: onAiEdit } : null,
-            onGenerateVideo ? { label: videoJob && ['queued', 'running', 'trial-ready'].includes(videoJob.status)
-              ? quickVideoJobLabel(videoJob) : '生成视频', icon: <WandSparkles size={13} />,
-              disabled: Boolean(videoJob && ['queued', 'running', 'trial-ready'].includes(videoJob.status)),
-              onClick: onGenerateVideo } : null,
             { label: '二维码', icon: <QrCode size={13} />, onClick: onQrCode },
+            c.canEdit && onAiEdit ? { label: '帮我修改', icon: <WandSparkles size={13} />, onClick: onAiEdit, group: 'ai' } : null,
+            onGenerateVideo ? { label: videoBusy ? quickVideoJobLabel(videoJob!) : '生成视频', icon: <Video size={13} />,
+              disabled: videoBusy, onClick: onGenerateVideo, group: 'ai' } : null,
             c.canSetVisibility
               ? isPublic
-                ? { label: '取消公开', icon: <Lock size={13} />, onClick: onTogglePublic, color: 'var(--accent-fg-error)' }
-                : { label: '发布到公开页', icon: <Globe size={13} />, onClick: onTogglePublic, color: 'var(--semantic-success-text)' }
+                ? { label: '取消公开', icon: <Lock size={13} />, onClick: onTogglePublic, group: 'share' }
+                : { label: '发布到公开页', icon: <Globe size={13} />, onClick: onTogglePublic, group: 'share' }
               : null,
-            onComments
-              ? { label: '评论管理', icon: <MessageSquare size={13} />, onClick: onComments }
-              : null,
-            onAskConfig
-              ? { label: '提问设置', icon: <MessageCircleQuestion size={13} />, onClick: onAskConfig }
-              : null,
-            c.canDelete
-              ? { label: '删除', icon: <Trash2 size={13} />, onClick: onDelete, danger: true }
-              : null,
-          ]}
+            onComments ? { label: '评论管理', icon: <MessageSquare size={13} />, onClick: onComments, group: 'share' } : null,
+            onAskConfig ? { label: '提问设置', icon: <MessageCircleQuestion size={13} />, onClick: onAskConfig, group: 'share' } : null,
+            !relatedSummary?.count ? { label: '关联与合集', icon: <FolderOpen size={13} />, onClick: setRelatedMenuAnchor, group: 'organize' } : null,
+            c.canDelete ? { label: '删除', icon: <Trash2 size={13} />, onClick: onDelete, danger: true } : null,
+          ]).filter((action): action is CardMoreAction => Boolean(action))}
         />
       </div>
     </div>

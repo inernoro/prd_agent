@@ -30,14 +30,12 @@ import { useHostedPackageReader } from '@/components/web-hosting/useHostedPackag
 import { AnnotationModeBar } from '@/components/web-hosting/AnnotationModeBar';
 import { useHostedReview } from '@/components/web-hosting/useHostedReview';
 import { ReviewBubbleToggle, ReviewToolbarControls } from '@/components/web-hosting/ReviewToolbarControls';
-import { ReviewVersionBar } from '@/components/web-hosting/ReviewVersionBar';
+import { ReviewUploadMenuItem, ReviewVersionBar } from '@/components/web-hosting/ReviewVersionBar';
 import { AnnotationBubble } from '@/components/web-hosting/AnnotationBubble';
-import AskWidget from '@/components/web-hosting/ask/AskWidget';
-import ShareAssistantLauncher from '@/components/web-hosting/ShareAssistantLauncher';
-import ShareSiteEditDock from '@/components/web-hosting/ShareSiteEditDock';
+import AskPanel from '@/components/web-hosting/ask/AskPanel';
+import { AskHeaderButton, enableSiteAsk, siteSupportsAsk } from '@/components/web-hosting/ask/AskHeaderButton';
 import { SharePageTitle, SharePageActions } from '@/components/web-hosting/SharePageControls';
 import PrivateSourceConfirmHost from '@/components/web-hosting/PrivateSourceConfirmHost';
-import type { AskDockState } from '@/components/web-hosting/ask/askDockGeometry';
 import { useIsMobile } from '@/hooks/useBreakpoint';
 import {
   getNativeFullscreenElement,
@@ -251,9 +249,13 @@ function ShareViewContent({ tokenOverride, siteIdOverride, passwordOverride, emb
    */
   const [downloadNote, setDownloadNote] = useState<{ text: string; tone: 'info' | 'error'; detail?: string } | null>(null);
   const reviewFrameRef = useRef<HTMLIFrameElement>(null);
+  const replaceInputRef = useRef<HTMLInputElement>(null);
   const [showComments, setShowComments] = useState(() => !embedded && searchParams.has('review'));
-  /** 提问坞现在是哪一态。只用来让底部的浮层互相让位，不参与别的判断 */
-  const [askState, setAskState] = useState<AskDockState>('collapsed');
+  /** 右侧提问面板。和讨论共用右栏，同一时间只开一个 */
+  const [showAsk, setShowAsk] = useState(false);
+  /** 打开过一次之后只藏不卸：卸载会丢掉对话和进行中的回答（见 AskPanel hidden 注释） */
+  const [askEverOpened, setAskEverOpened] = useState(false);
+  useEffect(() => { if (showComments) setShowAsk(false); }, [showComments]);
   const reviewSidebar = useReviewSidebarWidth(readerWidth);
   const [embeddedHtml, setEmbeddedHtml] = useState<{ siteUrl: string; html: string } | null>(null);
   /**
@@ -965,7 +967,7 @@ function ShareViewContent({ tokenOverride, siteIdOverride, passwordOverride, emb
           zIndex: pageFullscreen ? 2147483000 : undefined,
           display: 'grid',
           gridTemplateRows: isFullscreen ? 'minmax(0, 1fr)' : 'auto minmax(0, 1fr)',
-          gridTemplateColumns: !isFullscreen && showComments && sideBySide ? `minmax(0, 1fr) ${reviewSidebar.width}px` : 'minmax(0, 1fr)',
+          gridTemplateColumns: !isFullscreen && (showComments || showAsk) && sideBySide ? `minmax(0, 1fr) ${reviewSidebar.width}px` : 'minmax(0, 1fr)',
           overflow: 'hidden',
         }}
       >
@@ -987,7 +989,7 @@ function ShareViewContent({ tokenOverride, siteIdOverride, passwordOverride, emb
               <RelatedDocumentsBar siteId={liveSite.id} variant="toolbar" reviewReader source={{ token, password: password || undefined }}
                 onNavigate={openRelatedDocument} />
             </div>
-            {token && !liveSite.wrappedAssetType && <ReviewVersionBar review={review} canUpload={liveSite.viewerCanEdit === true} readerToolbar readerStage={reviewFrameRef} />}
+            {token && !liveSite.wrappedAssetType && <ReviewVersionBar review={review} canUpload={liveSite.viewerCanEdit === true} readerToolbar readerStage={reviewFrameRef} inputRef={replaceInputRef} />}
             {/* 常用操作用图标直达；低频操作收进更多，避免挤压网页标题。 */}
             <div className="share-topbar-actions">
               {review.showVersionHistory && !isMobile && historyHint && !review.historical && <ReviewHistoryHint value={historyHint} onOpen={id => review.setVersionPreview({ id })} />}
@@ -1007,6 +1009,17 @@ function ShareViewContent({ tokenOverride, siteIdOverride, passwordOverride, emb
                 </div>} />
               <Dialog open={!!relatedOpenError} onOpenChange={open => { if (!open) setRelatedOpenError(''); }}
                 title="无法打开关联文档" content={<p role="alert">{relatedOpenError}</p>} />
+              {token && readsSingleSite && data.shareType !== 'collection' && siteSupportsAsk(liveSite.wrappedAssetType) && <AskHeaderButton
+                on={!!data.ask?.enabled} active={showAsk} canEnable={isAuthenticated && site.viewerCanEdit === true} disabled={review.historical}
+                onOpen={() => { setAskEverOpened(true); setShowComments(false); setShowAsk(value => !value); }}
+                onEnable={async () => {
+                  const failure = await enableSiteAsk(site.id);
+                  if (failure) return failure;
+                  const refreshed = await viewSiteShare(token, password || undefined, fixedRevisionId);
+                  if (!refreshed.success) return '提问已开启，页面刷新失败，请刷新后再试';
+                  setData(refreshed.data);
+                  return refreshed.data.ask?.enabled ? null : '提问已开启，这条分享链接暂时还看不到，请刷新后再试';
+                }} />}
               {token && !isMobile && <ReviewToolbarControls review={review} canUpload={liveSite.viewerCanEdit === true}
                 onOpen={() => setShowComments(value => !value)} expanded={showComments} count={commentCount} showVersions={false} showBubbleToggle={!liveSite.wrappedAssetType} readerLayout
                 />}
@@ -1016,6 +1029,7 @@ function ShareViewContent({ tokenOverride, siteIdOverride, passwordOverride, emb
                 if (!result.success) throw new Error('refresh failed');
                 setData(result.data);
               }}>
+              {token && !liveSite.wrappedAssetType && liveSite.viewerCanEdit === true && <ReviewUploadMenuItem review={review} inputRef={replaceInputRef} />}
               {isMobile && site.viewerIsOwner && <button type="button" role="menuitem" className="share-topbar-btn" onClick={() => setRenameOpen(true)}>
                 <Pencil size={15} />修改标题
               </button>}
@@ -1239,7 +1253,7 @@ function ShareViewContent({ tokenOverride, siteIdOverride, passwordOverride, emb
             </div>
           )}
           {/* 幻灯片邀请条：这是一套 deck，告诉访客键盘能翻页，几秒后自己淡出不挡内容 */}
-          {isDeck && <SlideKeyboardInvite yield={askState === 'bar'} />}
+          {isDeck && <SlideKeyboardInvite />}
 
           {/* 取回原文失败：不遮住 iframe（页面多半仍能直接加载出来），只在角落把原因说清楚。
               静默吞掉失败正是「明明打不开、却不知道为什么」的来源。 */}
@@ -1283,38 +1297,19 @@ function ShareViewContent({ tokenOverride, siteIdOverride, passwordOverride, emb
           </>
         )}
 
-        <ShareAssistantLauncher hidden={isFullscreen || showComments || review.historical || review.loading || !!annotations.selectionCandidate} isMobile={isMobile}>
-        {/* 右下角「向我提问」。全屏演示态隐藏——PPT 放映时右下角是翻页控件的地盘。
-            开场问题由后端算好（分享自选优先于站点题库），这里直接渲染。 */}
-        {token && data.ask?.enabled && (
-          <AskWidget
-            source={{ mode: 'share', token, siteId: data.ask.siteId, password: password || undefined }}
-            title={site.title || data.title || '这个页面'}
-            welcome={data.ask.welcome}
-            openingQuestions={data.ask.openingQuestions ?? []}
-            allowAnonymous={data.ask.allowAnonymous}
-            hidden={isFullscreen || showComments || review.historical}
-            onStateChange={setAskState}
-          />
+        {/* 提问面板：从页头右上角的「提问」打开，占右栏、不浮在网页上 */}
+        {token && askEverOpened && data.ask?.enabled && (
+          <aside className="review-sidebar review-b-surface" aria-label="提问"
+            style={{ position: 'relative', zIndex: 3, gridColumn: sideBySide ? 2 : 1, gridRow: 2, minHeight: 0, width: isMobile ? '100%' : reviewSidebar.width, justifySelf: 'end', height: '100%',
+              display: showAsk && !isFullscreen && !review.historical ? 'flex' : 'none', flexDirection: 'column' }}>
+            <AskPanel source={{ mode: 'share', token, siteId: data.ask.siteId, password: password || undefined }}
+              title={site.title || data.title || '这个页面'} welcome={data.ask.welcome} openingQuestions={data.ask.openingQuestions ?? []}
+              allowAnonymous={data.ask.allowAnonymous} isMobile={isMobile} onClose={() => setShowAsk(false)} embedded />
+          </aside>
         )}
-        {/*
-          编辑坞的门走后端给的结论，不用 isOwner（那是「谁建了这条分享链接」）。
-          下面「存一份副本」那类提示仍然用 isOwner——在那里它问的正是「这条链接是不是我建的」，
-          两个判据服务的是两个问题，不能互相顶替。
-        */}
-        {site.viewerCanEdit && !site.wrappedAssetType && (
-          <>
-            <ShareSiteEditDock
-              siteId={site.id}
-              isMobile={isMobile}
-              hidden={isFullscreen || showComments || review.historical || review.loading || askState !== 'collapsed'}
-              onPublished={handleOwnerSitePublished}
-            />
-            {/* 分享阅读页不在 AppShell 里，编辑坞发布草稿时的私有资料确认层要自己挂一个宿主 */}
-            <PrivateSourceConfirmHost />
-          </>
-        )}
-        </ShareAssistantLauncher>
+        {/* 网页不在分享页里修改（不稳定）：「帮我修改」只在网页列表的更多菜单里。
+            分享阅读页不在 AppShell 里，合集管理等发布时的私有资料确认层要自己挂一个宿主 */}
+        {site.viewerCanEdit && !site.wrappedAssetType && <PrivateSourceConfirmHost />}
       </div>
     );
   }

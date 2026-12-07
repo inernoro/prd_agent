@@ -6,7 +6,7 @@ import { useHostedPdfDownload, HostedPdfDownloadStatus } from './useHostedPdfDow
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, useId } from 'react';
 import { shouldCloseOnEscape } from '@/lib/escapeLayering';
 import { createPortal } from 'react-dom';
-import { X, ExternalLink, FileWarning, BookOpen, MessageCircleQuestion, Settings2, WandSparkles } from 'lucide-react';
+import { X, ExternalLink, FileWarning, BookOpen, Settings2 } from 'lucide-react';
 import { MapSpinner, MapSectionLoader } from '@/components/ui/VideoLoader';
 import type { HostedSite } from '../../services/real/webPages';
 import { getSite, getSiteAskConfig, setSiteCommentsEnabled } from '../../services/real/webPages';
@@ -16,13 +16,14 @@ import { useHostedPackageReader } from './useHostedPackageReader';
 import { AnnotationModeBar } from './AnnotationModeBar';
 import { useHostedReview } from './useHostedReview';
 import { ReviewBubbleToggle, ReviewToolbarControls } from './ReviewToolbarControls';
-import { ReviewVersionBar } from './ReviewVersionBar';
+import { ReviewUploadMenuItem, ReviewVersionBar } from './ReviewVersionBar';
 import { AnnotationBubble } from './AnnotationBubble';
 import { useIsMobile } from '@/hooks/useBreakpoint';
 import { useResolvedThemeMode } from '@/stores/mobileThemeStore';
 import { ShareMoreMenu } from './SharePageControls';
 import AskPanelInline from './ask/AskPanelInline';
 import AskConfigDrawer from './ask/AskConfigDrawer';
+import { AskHeaderButton, enableSiteAsk, siteSupportsAsk } from './ask/AskHeaderButton';
 import { resolveSitePreviewSource, supportsNativePdfViewer } from './sitePreviewSource';
 import { directPreviewSandbox, SRCDOC_PREVIEW_SANDBOX, canUseSrcDocPreview, shouldFetchPreviewHtml, withPreviewBase } from './previewHtml';
 import { useSitePreviewHtml } from './useSitePreviewHtml';
@@ -50,11 +51,6 @@ interface Props {
   /** 是否可改「允许访客评论」开关（仅 owner/editor）。viewer 角色只读评论、不显示开关 */
   canToggleComments?: boolean;
   initialCommentsOpen?: boolean;
-  /**
-   * 「帮我修改」：交给页面打开生成工作台（一个对话 + 一个预览，历史版本也在那里）。
-   * 2026-09-24 起修改不再挤在预览右侧 440px 的侧栏里——草稿只剩一小块，看不到改了什么。
-   */
-  onEditInWorkbench?: () => void;
 }
 
 /**
@@ -69,12 +65,12 @@ export default function SitePreviewModal({
   onAskEnabledChange,
   canToggleComments = true,
   initialCommentsOpen = false,
-  onEditInWorkbench,
   onSiteVersionChanged,
 }: Props) {
   const viewportMobile = useIsMobile();
   const theme = useResolvedThemeMode();
   const dialogRef = useRef<HTMLDivElement>(null);
+  const replaceInputRef = useRef<HTMLInputElement>(null);
   const readerWidth = useReviewReaderWidth(dialogRef);
   const isMobile = readerWidth < 768;
   const sideBySide = readerWidth >= 1024;
@@ -299,22 +295,22 @@ export default function SitePreviewModal({
             <RelatedDocumentsBar siteId={originalSite.id} variant="toolbar" reviewReader collectionNavigation
               onNavigate={onNavigateRelated ? item => onNavigateRelated(item.id) : undefined} />
           </div>
-          {!originalSite.wrappedAssetType && <ReviewVersionBar review={review} canUpload={canToggleComments} readerToolbar readerStage={iframeRef} />}
+          {!originalSite.wrappedAssetType && <ReviewVersionBar review={review} canUpload={canToggleComments} readerToolbar readerStage={iframeRef} inputRef={replaceInputRef} />}
           <div className="review-reader-actions">
             {review.showVersionHistory && !isMobile && historyHint && !review.historical && <ReviewHistoryHint value={historyHint} onOpen={id => review.setVersionPreview({ id })} />}
+            {siteSupportsAsk(originalSite.wrappedAssetType) && <AskHeaderButton on={askEnabled} active={rightPanel === 'ask'}
+              canEnable={canToggleComments} disabled={review.historical}
+              onOpen={() => { setAskEverOpened(true); setRightPanel(rightPanel === 'ask' ? 'none' : 'ask'); }}
+              onEnable={async () => {
+                const failure = await enableSiteAsk(site.id);
+                if (!failure) { setAskEnabled(true); onAskEnabledChange?.(site.id, true); }
+                return failure;
+              }} />}
             {!isMobile && <ReviewToolbarControls review={review} canUpload={canToggleComments} onOpen={() => setShowComments(value => !value)}
               expanded={showComments} count={commentCount} showVersions={false} showBubbleToggle={!originalSite.wrappedAssetType} readerLayout />}
             <ShareMoreMenu adaptive>
               {review.showVersionHistory && isMobile && historyHint && !review.historical && <ReviewHistoryHint menu value={historyHint} onOpen={id => review.setVersionPreview({ id })} />}
-              {askEnabled && !review.historical && <button type="button" role="menuitem" className="share-topbar-btn" onClick={() => {
-                setAskEverOpened(true);
-                setRightPanel(rightPanel === 'ask' ? 'none' : 'ask');
-              }}><MessageCircleQuestion size={16} />提问</button>}
-              {canToggleComments && !site.wrappedAssetType && onEditInWorkbench &&
-                <button type="button" role="menuitem" className="share-topbar-btn" onClick={onEditInWorkbench}
-                  disabled={review.historical || review.loading} title="在工作台起草新版本">
-                  <WandSparkles size={16} />帮我修改
-                </button>}
+              {canToggleComments && !originalSite.wrappedAssetType && <ReviewUploadMenuItem review={review} inputRef={replaceInputRef} />}
               {canToggleComments && <button type="button" role="menuitem" className="share-topbar-btn" onClick={() => setShowAskConfig(true)}>
                 <Settings2 size={16} />提问设置
               </button>}

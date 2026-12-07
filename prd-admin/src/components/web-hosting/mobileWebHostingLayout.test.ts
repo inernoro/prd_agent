@@ -26,9 +26,9 @@ describe('mobile web hosting layout', () => {
     expect(previewSource).toContain('<ReviewToolbarControls');
     expect(reviewStyles).toMatch(/\.related-trigger\s*\{[^}]*min-width:\s*44px; min-height:\s*44px/);
     expect(reviewStyles).toMatch(/\.share-more-menu\[data-theme\] \.share-topbar-btn\s*\{ min-height:\s*44px/);
-    // 2026-09-24：「帮我修改」进生成工作台，版本记录作为那里的对话显示，预览顶栏只留一个入口。
-    expect(previewSource).toContain('帮我修改');
-    expect(previewSource).toContain('onClick={onEditInWorkbench}');
+    // 2026-12-07：不允许在网页详情里修改网页，「帮我修改」只留在列表的更多菜单
+    expect(previewSource).not.toContain('帮我修改');
+    expect(previewSource).toContain('<AskHeaderButton');
   });
 
   it('keeps the functional page controls at least 44px on mobile', () => {
@@ -93,5 +93,14 @@ describe('mobile web hosting layout', () => {
     expect(previewSource).toContain('aria-labelledby="site-preview-dialog-title"');
     expect(previewSource).toContain("e.key !== 'Tab'");
     expect(previewSource).toContain('previouslyFocused?.focus()');
+  });
+});
+
+describe('网页卡片菜单在浅色下不透底', () => {
+  it('浅色菜单底用实底，不用只有几个百分点不透明的输入框底色', () => {
+    const toolbar = readFileSync(path.resolve(__dirname, 'web-hosting-toolbar.css'), 'utf8');
+    const light = toolbar.match(/\[data-theme='light'\] \.surface-popover\.web-hosting-card-menu \{([^}]*)\}/)?.[1] ?? '';
+    expect(light).toContain('background: var(--panel-solid)');
+    expect(light).not.toContain('--bg-input');
   });
 });

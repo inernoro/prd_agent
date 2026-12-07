@@ -154,22 +154,22 @@ export function buildCardActionLayers(args: {
     { label: '二维码', icon: <QrCode size={13} />, onClick: args.onQrCode },
   ].filter(Boolean) as CardMoreAction[];
 
+  const busyVideo = Boolean(args.videoJob && ['queued', 'running', 'trial-ready'].includes(args.videoJob.status));
+  // 按用途分组，同组连续：AI 操作 → 公开与互动 → 整理，删除由菜单固定垫底
   const lowFrequency: CardMoreAction[] = [
-    c.canEdit && args.onAiEdit ? { label: '帮我修改', icon: <WandSparkles size={13} />, onClick: args.onAiEdit } : null,
-    args.onGenerateVideo ? { label: args.videoJob && ['queued', 'running', 'trial-ready'].includes(args.videoJob.status)
-      ? quickVideoJobLabel(args.videoJob) : '生成视频', icon: <Video size={13} />,
-      disabled: Boolean(args.videoJob && ['queued', 'running', 'trial-ready'].includes(args.videoJob.status)),
-      onClick: args.onGenerateVideo } : null,
+    c.canEdit && args.onAiEdit ? { label: '帮我修改', icon: <WandSparkles size={13} />, onClick: args.onAiEdit, group: 'ai' } : null,
+    args.onGenerateVideo ? { label: busyVideo ? quickVideoJobLabel(args.videoJob!) : '生成视频', icon: <Video size={13} />,
+      disabled: busyVideo, onClick: args.onGenerateVideo, group: 'ai' } : null,
     c.canSetVisibility
       ? isPublic
-        ? { label: '取消公开', icon: <Lock size={13} />, onClick: args.onTogglePublic }
-        : { label: '发布到公开页', icon: <Globe size={13} />, onClick: args.onTogglePublic }
+        ? { label: '取消公开', icon: <Lock size={13} />, onClick: args.onTogglePublic, group: 'share' }
+        : { label: '发布到公开页', icon: <Globe size={13} />, onClick: args.onTogglePublic, group: 'share' }
       : null,
-    isPublic ? { label: '转存到知识库', icon: <BookOpen size={13} />, onClick: args.onTransferToLibrary } : null,
-    args.onComments ? { label: '评论管理', icon: <MessageSquare size={13} />, onClick: args.onComments } : null,
-    args.onAskConfig ? { label: '提问设置', icon: <MessageCircleQuestion size={13} />, onClick: args.onAskConfig } : null,
-    args.onViewers ? { label: '查看访客', icon: <Eye size={13} />, onClick: args.onViewers } : null,
-    c.canEdit && args.onMove ? { label: '移动到空间或文件夹', icon: <FolderInput size={13} />, onClick: args.onMove } : null,
+    args.onComments ? { label: '评论管理', icon: <MessageSquare size={13} />, onClick: args.onComments, group: 'share' } : null,
+    args.onAskConfig ? { label: '提问设置', icon: <MessageCircleQuestion size={13} />, onClick: args.onAskConfig, group: 'share' } : null,
+    args.onViewers ? { label: '查看访客', icon: <Eye size={13} />, onClick: args.onViewers, group: 'share' } : null,
+    c.canEdit && args.onMove ? { label: '移动到空间或文件夹', icon: <FolderInput size={13} />, onClick: args.onMove, group: 'organize' } : null,
+    isPublic ? { label: '转存到知识库', icon: <BookOpen size={13} />, onClick: args.onTransferToLibrary, group: 'organize' } : null,
     c.canDelete ? { label: '删除', icon: <Trash2 size={13} />, onClick: args.onDelete, danger: true } : null,
   ].filter(Boolean) as CardMoreAction[];
 
@@ -295,7 +295,10 @@ export function SiteCard({
     onAiEdit, onGenerateVideo, videoJob,
   });
   if (relatedNavigation === undefined && !relatedSummary?.count) {
-    menuActions.push({ label: '关联与合集', icon: <FolderInput size={13} />, onClick: setRelatedMenuAnchor });
+    // 归进「整理」，放在删除之前
+    const dangerAt = menuActions.findIndex(action => action.danger);
+    menuActions.splice(dangerAt < 0 ? menuActions.length : dangerAt, 0,
+      { label: '关联与合集', icon: <FolderInput size={13} />, onClick: setRelatedMenuAnchor, group: 'organize' });
   }
 
   const statusItems = [

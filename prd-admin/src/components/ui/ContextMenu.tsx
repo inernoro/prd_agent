@@ -9,6 +9,8 @@ export type ContextMenuItem = {
   disabled?: boolean;
   danger?: boolean;
   divider?: boolean;
+  /** 一组操作上方的小标题（如「AI 操作」），不可点 */
+  heading?: boolean;
   /**
    * 一个月也用不到几次的操作。收在「更多」后面，点开才出现，不和常用的抢位置。
    * 危险操作不用标：danger 的项固定排在最后一组。
@@ -27,7 +29,10 @@ export type ContextMenuItem = {
  * 冷门只有一项时不折叠：为一项多点一下不值得。
  */
 export function menuTiers(items: ContextMenuItem[]) {
-  const tail = (list: ContextMenuItem[]) => list.filter((item, index) => !item.divider || (index > 0 && index < list.length - 1 && !list[index - 1].divider));
+  // 去掉打头、收尾和连续的分隔线；标题后面没有操作时也一起去掉
+  const tail = (list: ContextMenuItem[]) => list
+    .filter((item, index) => !item.heading || (index < list.length - 1 && !list[index + 1].divider && !list[index + 1].heading))
+    .filter((item, index, kept) => !item.divider || (index > 0 && index < kept.length - 1 && !kept[index - 1].divider));
   const rare = items.filter(item => item.rare && !item.danger);
   const fold = rare.length > 1;
   return {
@@ -101,7 +106,8 @@ function ContextMenuPortal({ items, x, y, onClose, anchorRef, label = '操作菜
     };
   }, [onClose, anchorRef]);
 
-  const renderItem = (item: ContextMenuItem) => item.divider ? <div key={item.key} className="menu-divider" /> : (
+  const renderItem = (item: ContextMenuItem) => item.divider ? <div key={item.key} className="menu-divider" />
+    : item.heading ? <div key={item.key} className="menu-heading" role="presentation">{item.label}</div> : (
     <button
       key={item.key}
       type="button"
