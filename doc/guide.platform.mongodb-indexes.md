@@ -310,6 +310,7 @@ PRD_GATEWAY_DB=1 mongosh "<connection-uri>/<网关库名>" scripts/mongodb-index
 ## 实现来源
 
 - [模型兼容命名空间维护脚本](../scripts/migrate-gateway-model-identities.js)
+- [发布索引脚本](../scripts/release-mongo-indexes.py)、[比对库](../scripts/lib/mongo-index-plan.js)、[必需索引清单](../scripts/mongodb-indexes.required.json)、[正式发布脚本](../exec_dep.sh)
 
 
 ## 日志冷归档索引
@@ -329,3 +330,19 @@ PRD_GATEWAY_DB=1 mongosh "<connection-uri>/<网关库名>" scripts/mongodb-index
 调用链通过请求、业务运行、逻辑请求、上游回执／作业及逐次尝试编号覆盖保留期内的日志。网关索引清单对 `RequestId`、`RunId`、`LogicalRequestId`、`ProviderRequestId`、`ProviderTaskId`、`ProviderAttempts.AttemptId`、`ProviderAttempts.ProviderRequestId`、`ProviderAttempts.ProviderTaskId` 分别维护 `TenantId + 字段 + StartedAt + _id` 非唯一索引，名字为 `idx_llmgw_trace_` 加字段名。三个数组字段各建独立多键索引，不将多个数组字段放入同一复合索引。必须覆盖所有 `$or` 身份分支，否则连精确业务编号查询也可能扫描租户历史；`_id` 分支使用原生主键索引。控制台启动只巡检，DBA显式执行清单；缺失时查询仍可用，但可能扫描历史日志。
 
 serving 持久化写入实例租约。`idx_llmgw_logs_writer_lifecycle` 限定需收口的实例与进行中记录，`idx_llmgw_writer_lease_scan` 支持过期实例轮转扫描；均为非唯一索引，不修改日志或历史费用，不自动执行。租约不设 TTL，以保留收口依据。
+
+## 正式发布中的索引步骤（2026-12-06）
+
+正式发布脚本在替换任何容器之前调用发布索引脚本的 apply：用本次发布提交里的清单比对目标库，先建缺失索引，再切换代码，新代码上线时即可用上索引。
+
+| 情形 | 处理 |
+|---|---|
+| 没有待建索引 | 输出「结论：无待建索引」，直接进入切换 |
+| 普通索引缺失 | 发布前建好；建失败只告警，发布继续 |
+| 唯一索引，或登记在必需索引清单里的索引 | 有重复数据、查重失败、与现有索引冲突或建失败时终止发布；此时尚未切代码，线上不受影响，输出写明处理方法 |
+| 连不上目标库 | 终止发布并写明原因 |
+| 回滚 | 不删除索引，多一条索引对旧代码没有影响 |
+
+连接默认沿用目标机上运行中 api 容器的 `MongoDB__ConnectionString` 与 `MongoDB__DatabaseName`；配置了 `MAP_INDEX_MONGO_USER` / `MAP_INDEX_MONGO_PASSWORD`（可选 `MAP_INDEX_MONGO_AUTH_DB`）时优先使用这个专用账号，它只需要目标库的读权限与 `createIndex`。输出只写明用了哪一种连接，不打印连接串或口令。大表给出粗估耗时，副本集会说明建索引方式。每次执行把用的连接、执行人、建成与失败的索引写进发布证据目录下与发布记录同名的 `.mongo-indexes.json`。
+
+发布索引脚本的 check 只做比对，不建任何东西，可在发布前单独运行。清单中的数据修补和旧索引迁移不会在发布流程里执行。

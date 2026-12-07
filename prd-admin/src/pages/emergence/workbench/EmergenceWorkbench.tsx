@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { ArrowLeft, ArrowRight, ArrowUp, BookOpen, Check, ChevronRight, Download, History, Orbit, Paperclip, Plus, Sparkles, Square, X } from 'lucide-react';
+import { ArrowLeft, ArrowRight, ArrowUp, BookOpen, Check, ChevronRight, Download, History, Maximize2, Minimize2, Orbit, Paperclip, Plus, Sparkles, Square, X } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
 import { Button } from '@/components/design/Button';
 import { StreamingText } from '@/components/streaming/StreamingText';
@@ -9,6 +9,7 @@ import { whereOf } from '@/components/emergence/paragraph';
 import { MapSectionLoader, MapSpinner } from '@/components/ui/VideoLoader';
 import { useIsMobile } from '@/hooks/useBreakpoint';
 import { useHistoryBackedView } from '@/hooks/useHistoryBackedView';
+import { useLayoutStore } from '@/stores/layoutStore';
 import { systemDialog } from '@/lib/systemDialog';
 import type { EmergenceTreeSummary } from '@/services/contracts/emergence';
 import { DirectionMap, ProbeMark } from './DirectionMap';
@@ -31,6 +32,24 @@ import { useStill } from './hero/motion';
 import { Slide } from './Slide';
 import { useRiverLines } from './hero/useRiverLines';
 import './workbench.css';
+
+/** 全屏：收起左边的系统导航，再请浏览器铺满屏幕。浏览器不肯时至少导航已经收起；按 Esc 退出时导航跟着回来 */
+function useWholeScreen() {
+  const [on, setOn] = useState(false);
+  const bleed = useLayoutStore(s => s.setFullBleedMain);
+  useEffect(() => { bleed(on); }, [on, bleed]);
+  useEffect(() => {
+    const out = () => { if (!document.fullscreenElement) setOn(false); };
+    document.addEventListener('fullscreenchange', out);
+    return () => { document.removeEventListener('fullscreenchange', out); bleed(false); if (document.fullscreenElement) void document.exitFullscreen().catch(() => undefined); };
+  }, [bleed]);
+  const toggle = () => {
+    if (on) { setOn(false); if (document.fullscreenElement) void document.exitFullscreen().catch(() => undefined); return; }
+    setOn(true);
+    void document.documentElement.requestFullscreen?.().catch(() => undefined);
+  };
+  return [on, toggle] as const;
+}
 
 const QUESTIONS = ['几份材料哪里矛盾？', '真正的问题是什么？', '从哪里破局，能产生什么价值？'];
 
@@ -184,6 +203,7 @@ export function EmergenceWorkbench() {
   const { patch, open, startNew, launch, loadHistory, refresh, stop, remove } = useWorkbench.getState();
   const waiting = useWorkbench(s => s.busy);
   const isMobile = useIsMobile();
+  const [whole, toggleWhole] = useWholeScreen();
   const [params] = useSearchParams();
   const [allHistory, setAllHistory] = useState(false);
   const [exporting, setExporting] = useState(false);
@@ -258,7 +278,7 @@ export function EmergenceWorkbench() {
   useLayoutEffect(() => slide(0), [screen, slide]);
 
   return (
-    <main ref={page} className="emw" data-typing={keyboard || undefined} style={keyboard ? { height: `calc(100% - ${keyboard}px)` } : undefined} data-testid="emergence-workbench" data-mode={mode} data-flying={flying || undefined} data-held={held || undefined} data-phase={launching ? gatherPhase : undefined} data-setup={setup && mode === 'discussion' ? '' : undefined} data-session-id={session.id}>
+    <main ref={page} className="emw surface-tone-dark" data-typing={keyboard || undefined} style={keyboard ? { height: `calc(100% - ${keyboard}px)` } : undefined} data-testid="emergence-workbench" data-mode={mode} data-flying={flying || undefined} data-held={held || undefined} data-phase={launching ? gatherPhase : undefined} data-setup={setup && mode === 'discussion' ? '' : undefined} data-session-id={session.id}>
       <Sky />
       {(mode === 'home' || flying) && !arriving && <Hero phone={isMobile} lines={river.lines} fed={river.fed} held={held} flying={flying} flight={flight} onLive={setLive} onLanded={landed} />}
       <Core />
@@ -272,6 +292,7 @@ export function EmergenceWorkbench() {
           {inMap && !isMobile && <Button variant="ghost" size="sm" data-testid="export" onClick={() => setExporting(true)}><Download size={15} />导出</Button>}
           {studio && <Button variant="ghost" size="sm" data-testid="new-session" data-tour-id="emergence-create-tree" onClick={() => { startNew(); void loadHistory(); }}><Plus size={15} />新的涌现</Button>}
           <Button variant="ghost" size="sm" data-testid="all-history" onClick={() => setAllHistory(true)}><History size={16} />历史</Button>
+          {!isMobile && <Button variant="ghost" size="sm" data-testid="whole-screen" aria-pressed={whole} title={whole ? '退出全屏（Esc）' : '全屏'} onClick={toggleWhole}>{whole ? <Minimize2 size={15} /> : <Maximize2 size={15} />}{whole ? '退出全屏' : '全屏'}</Button>}
         </span>
       </header>
 

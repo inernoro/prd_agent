@@ -6,7 +6,7 @@ import bareStar from '@/assets/emergence/star.webp';
 import { SitePreview } from '@/components/SitePreview';
 import type { EmergenceTreeSummary } from '@/services/contracts/emergence';
 import { parentsOf, WORK_LABEL, type Direction, type Tree } from './model';
-import { COVER_FACES, DreamFace, PlanetFace, SplitFace } from './FlatArt';
+import { COVER_FACES, DreamFace, PATTERN_COUNT, PlanetFace, SplitFace } from './FlatArt';
 import { WORK_REGISTRY } from '@/components/emergence/works';
 
 /** 主方向各有一颗自己的行星，挂在下面的跟着它 */
@@ -16,12 +16,39 @@ export const planetOf = (s: Pick<Tree, 'directions'>, d: Direction): number => {
   const up = s.directions.find(x => x.id === (d.kind === 'combo' ? d.parents![0] : d.parentId));
   return up ? planetOf(s, up) : 0;
 };
+/**
+ * 每颗行星的图案。颜色跟着主方向走，看得出是哪一支；图案和上一级不同，和同一层同色的兄弟也不同，一排卡不会长成一样的圆。
+ * 有自己颜色的先用那颗颜色本来的图案，所以主方向还是原来的样子
+ */
+const patterns = new WeakMap<readonly Direction[], Map<string, number>>();
+export const patternOf = (s: Pick<Tree, 'directions'>, d: Direction): number => {
+  let all = patterns.get(s.directions);
+  if (!all) patterns.set(s.directions, all = assignPatterns(s));
+  return all.get(d.id) ?? planetOf(s, d);
+};
+function assignPatterns(s: Pick<Tree, 'directions'>) {
+  const out = new Map<string, number>(), used = new Map<string, Set<string>>(), byId = new Map(s.directions.map(d => [d.id, d]));
+  const pick = (d: Direction, seen = new Set<string>()): number => {
+    const had = out.get(d.id);
+    if (had !== undefined) return had;
+    const parent = d.parentId ? byId.get(d.parentId) : undefined, above = parent && !seen.has(d.id) ? pick(parent, seen.add(d.id)) : -1;
+    const group = d.kind ? `~${d.kind}` : d.parentId ?? '', color = planetOf(s, d), mine = used.get(group) ?? new Set<string>();
+    used.set(group, mine);
+    /* 兄弟之间隔一个换一次深浅底，花样也往下挪一种，一排看过去不会是同一个颜色的圆 */
+    const step = PATTERN_COUNT / 2 + 1, first = d.face ?? ((above < 0 ? 0 : above + step) + mine.size * step) % PATTERN_COUNT;
+    const at = Array.from({ length: PATTERN_COUNT }, (_, i) => (first + i) % PATTERN_COUNT).find(p => p !== above && !mine.has(`${color}:${p}`)) ?? first;
+    mine.add(`${color}:${at}`); out.set(d.id, at);
+    return at;
+  };
+  s.directions.forEach(d => pick(d));
+  return out;
+}
 export const Planet = PlanetFace;
 /** 一条方向的脸：普通方向是一颗行星，组合是两颗各出一半，设想只有一圈轮廓 */
 export function DirectionFace({ session, direction, size, lit }: { session: Pick<Tree, 'directions'>; direction: Direction; size?: number; /** 核在它的哪个方向 */ lit?: number }) {
   if (direction.kind === 'dream') return <DreamFace size={size} />;
-  if (direction.kind === 'combo') { const [a, b] = parentsOf(session, direction); if (a && b) return <SplitFace left={planetOf(session, a)} right={planetOf(session, b)} size={size} lit={lit} />; }
-  return <PlanetFace index={planetOf(session, direction)} size={size} lit={lit} />;
+  if (direction.kind === 'combo') { const [a, b] = parentsOf(session, direction); if (a && b) return <SplitFace left={planetOf(session, a)} right={planetOf(session, b)} patterns={[patternOf(session, a), patternOf(session, b)]} size={size} lit={lit} />; }
+  return <PlanetFace index={planetOf(session, direction)} pattern={patternOf(session, direction)} size={size} lit={lit} />;
 }
 
 /**

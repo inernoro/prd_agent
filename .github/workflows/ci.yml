@@ -187,6 +187,12 @@ jobs:
               - 'scripts/tests/asset-storage-readiness-gate.test.py'
               - 'scripts/tests/release-evidence.test.py'
               - 'scripts/llmgw-prod-preflight.py'
+              # 发布前建索引：被测脚本、比对库、清单与必需清单都要触发，只改清单的 PR 也得跑（形状 7）
+              - 'scripts/release-mongo-indexes.py'
+              - 'scripts/lib/mongo-index-plan.js'
+              - 'scripts/mongodb-indexes.js'
+              - 'scripts/mongodb-indexes.required.json'
+              - 'scripts/tests/release-mongo-indexes.test.py'
               - 'scripts/llmgw-serving-probe.py'
               - 'scripts/tests/llmgw-feature-readiness.test.py'
               - 'scripts/tests/gateway-route-self-test-diagnosis.test.py'
@@ -434,6 +440,9 @@ jobs:
 
       - name: Release evidence ledger
         run: python3 scripts/tests/release-evidence.test.py
+
+      - name: Release MongoDB index step
+        run: python3 scripts/tests/release-mongo-indexes.test.py
 
       - name: Gateway route self-test failure diagnosis
         run: python3 scripts/tests/gateway-route-self-test-diagnosis.test.py
