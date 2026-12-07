@@ -72,7 +72,6 @@ type Workbench = {
   editNode: (nodeId: string, change: UpdateEmergenceNodeInput) => Promise<void>;
   /** 记下或去掉一句一直带着的话 */
   keepNote: (nodeId: string, change: { add: { kind: EmergenceNoteKind; text: string } } | { remove: string }) => Promise<void>;
-  move: (nodeId: string, main: boolean) => Promise<void>;
   setGoal: (goal: string, from?: { materialId: string; paragraph: number; hash: string }) => Promise<void>;
   loadLenses: () => Promise<void>;
   /** 返回没放进去的原因 */
@@ -279,11 +278,6 @@ export const useWorkbench = create<Workbench>((set, get) => {
     /* 这三样会牵动别的方向（继承、排位、依据），存完整份重取，不在页面上猜 */
     keepNote: async (nodeId, change) => {
       const result = await updateEmergenceNode(nodeId, 'add' in change ? { addNote: change.add } : { removeNoteId: change.remove });
-      if (!result.success) fail(result.error?.message);
-      await refresh();
-    },
-    move: async (nodeId, main) => {
-      const result = await updateEmergenceNode(nodeId, { main });
       if (!result.success) fail(result.error?.message);
       await refresh();
     },

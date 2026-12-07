@@ -1,10 +1,9 @@
 import { useState } from 'react';
 import { useReactFlow, useStore } from '@xyflow/react';
-import { ArrowUpRight, CornerLeftUp } from 'lucide-react';
 import { MapSpinner } from '@/components/ui/VideoLoader';
 import { toast } from '@/lib/toast';
 import type { EmergenceWorkKind } from '@/services/contracts/emergence';
-import { moveOf, WORK_LABEL, type Direction } from './model';
+import { WORK_LABEL, type Direction } from './model';
 import { OutletArt } from './FlatArt';
 import { DirectionFace } from './Stars';
 import { OUTLETS, WORK_REGISTRY } from '@/components/emergence/works';
@@ -15,8 +14,7 @@ import { useSession, useWorkbench } from './store';
 /** 一条方向能做成什么。做过的带一个点，再点就是打开它 */
 export function Outlets({ direction: d }: { direction: Direction }) {
   const session = useSession();
-  const make = useWorkbench(s => s.make), move = useWorkbench(s => s.move);
-  const way = moveOf(session, d), up = session.directions.find(x => x.id === d.parentId);
+  const make = useWorkbench(s => s.make);
   const open = useOpenWork();
   const [making, setMaking] = useState<EmergenceWorkKind>();
   const go = async (kind: EmergenceWorkKind) => {
@@ -36,9 +34,6 @@ export function Outlets({ direction: d }: { direction: Direction }) {
       return <button type="button" key={kind} data-testid={`make-${kind}`} data-made={work?.state} disabled={Boolean(making)} title={work ? `打开，${work.stateLabel}` : WORK_REGISTRY[kind].action} onClick={() => void go(kind)}>
         {making === kind ? <MapSpinner size={20} /> : <OutletArt kind={kind} />}{WORK_LABEL[kind]}</button>;
     })}</span>)}
-    {way && up && <span role="group" aria-label="在树上的位置">{way === 'demote'
-      ? <button type="button" data-testid="demote" title={`收回到「${up.title}」下面`} onClick={() => void move(d.id, false)}><CornerLeftUp size={20} aria-hidden />收回</button>
-      : <button type="button" data-testid="promote" title="升为主方向，有自己的一列" onClick={() => void move(d.id, true)}><ArrowUpRight size={20} aria-hidden />升级</button>}</span>}
   </Slide>;
 }
 
@@ -58,11 +53,11 @@ export function NodeBar({ direction }: { direction: Direction }) {
   useStore(s => s.nodes);
   const nodes = flow.getNodes(), me = nodes.find(n => n.id === direction.id);
   const rect = (n: typeof nodes[number]): Rect => {
-    const l = n.position.x * zoom + vx, t = n.position.y * zoom + vy, w = Number(n.style?.width ?? n.measured?.width ?? 0), face = n.type === 'emergence' && (n.data as { depth?: number }).depth === 0 ? FACE : 0;
+    const l = n.position.x * zoom + vx, t = n.position.y * zoom + vy, w = Number(n.style?.width ?? n.measured?.width ?? 0), face = n.type === 'emergence' ? FACE : 0;
     return { l, t: t - face * zoom, r: l + w * zoom, b: t + (n.measured?.height ?? 90) * zoom };
   };
   if (!me?.measured?.height || !width) return null;
-  const own = rect(me), w = BAR_W + (moveOf(session, direction) ? 58 : 0), others = nodes.filter(n => n !== me).map(rect);
+  const own = rect(me), w = BAR_W, others = nodes.filter(n => n !== me).map(rect);
   /* 左上的说明、右上的小地图和「整理」在哪就避开哪：它们随窗口宽窄会挪、会收起 */
   const map = document.querySelector('[data-testid=direction-map]')?.getBoundingClientRect();
   const keep: Rect[] = !map ? [] : [...document.querySelectorAll('.emw-tree, .emw-mini, .emw-zoom')].map(el => el.getBoundingClientRect()).filter(r => r.width > 0)
