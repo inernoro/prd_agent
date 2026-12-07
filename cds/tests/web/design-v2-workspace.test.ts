@@ -1111,6 +1111,71 @@ describe('V17 交付工作区', () => {
 });
 
 describe('已发布的演示、评论和交付布局', () => {
+  it.each(['light', 'dark'] as const)('适应缩放在 %s 主题下对齐像素，三种画布状态重新进入时连拍一致', async theme => {
+    const cases = [
+      { screen: historyScreen('fixture-preview', '画布预览'), query: { tab: 'preview', side: 'off' } },
+      { screen: historyScreen('fixture-points', '画布要点'), query: { tab: 'delivery', pane: 'points' } },
+      { screen: historyScreen('fixture-control', '画布交接'), query: { tab: 'delivery', panel: 'control' } },
+    ];
+    const version = { ...guidedVersion, screens: [...cases.map(scene => scene.screen), ...guidedVersion.screens.slice(1)] };
+    const draft: DesignEntry = { ...guidedDraft, versions: [version], control: { state: 'idle', events: [] } };
+    const input = { ...guidedWorkspace, designs: [draft] };
+    const location = { design: draft.id, version: String(version.version) };
+    const css = await layoutStyles(design('&' + new URLSearchParams(location), input),
+      [...draftHeaderStyles, 'web/src/pages/design-workspace/design-control.css']);
+    // 复现分数尺寸和起点。用生产画布与样式渲染，原型内容来自固定样本。
+    const styles = css + '.dw-canvas-slot { width: calc(100% - .625px); margin: .375px 0 0 .375px; }';
+    await withDesignBrowser(() => input, async page => {
+      await page.clock.setFixedTime(new Date(at));
+      await page.route('**/design/artifacts/' + version.prototypeId + '?*', route => route.fulfill({
+        contentType: 'text/html; charset=utf-8',
+        body: decorateDesignPrototype(`<!doctype html><meta name="color-scheme" content="light dark">
+          <h1>画布截图样例</h1><script>document.body.dataset.screen = location.hash;</script>`),
+      }));
+      const samples = [];
+      for (const { screen, query } of cases) {
+        const capture = async () => {
+          await page.goto(browserDesignUrl({ ...location, ...query, screen: screen.id }));
+          await applyFixtureStyles(page, styles);
+          if (query.pane) await page.getByRole('tab', { name: '要点', exact: true }).and(page.locator('[aria-selected=true]')).waitFor();
+          if (query.panel) await page.getByRole('dialog', { name: '现在谁在做' }).waitFor();
+          const frame = page.locator(`.dw-single .dw-frame[data-screen="${screen.id}"][data-preview-state="ready"]`);
+          const prototype = frame.locator(`iframe[src*="theme=${theme}"]`);
+          await prototype.contentFrame().getByRole('heading', { name: '画布截图样例' }).waitFor();
+          const png = await frame.screenshot({ animations: 'disabled', caret: 'hide' });
+          const rect = await frame.evaluate(node => {
+            const { left, top, width, height } = node.getBoundingClientRect();
+            return { left, top, width, height };
+          });
+          return { rect, png };
+        };
+        const first = await capture();
+        const second = await capture();
+        samples.push({ screen: screen.id, firstFrame: first.rect, secondFrame: second.rect,
+          samePng: first.png.equals(second.png) });
+      }
+      for (const { screen, firstFrame, secondFrame, samePng } of samples) {
+        const coordinates = Object.values(firstFrame);
+        expect(coordinates, screen).toEqual(coordinates.map(Math.round));
+        expect(secondFrame, screen).toEqual(firstFrame);
+        expect(samePng, screen).toBe(true);
+      }
+
+      await page.getByRole('combobox', { name: '缩放', exact: true }).selectOption('125');
+      const frame = page.locator('.dw-single .dw-frame');
+      expect(await frame.evaluate(node => ({ width: node.clientWidth, height: node.clientHeight })))
+        .toEqual({ width: 1600, height: 1000 });
+      await page.getByRole('combobox', { name: '缩放', exact: true }).selectOption('');
+      await page.setViewportSize({ width: 1024, height: 640 });
+      await expect.poll(() => frame.evaluate(node => {
+        const { left, top, width, height } = node.getBoundingClientRect();
+        const canvas = node.parentElement!;
+        return width < 1024 && height < 640 && [left, top, width, height].every(Number.isInteger)
+          && canvas.scrollWidth === canvas.clientWidth && canvas.scrollHeight === canvas.clientHeight;
+      })).toBe(true);
+    }, { viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce', colorScheme: theme });
+  }, 35_000);
+
   it('演示标题较长时两列缩略图和从头开始按钮均留在右栏内', async () => {
     const next = historyScreen('long-demo-step', '在快速创作的输入区域保持当前状态并打开可切换整套网页样式和模板的选择面板');
     const screens = [currentScreen, next, historyScreen('demo-result', '预览生成结果')];
@@ -1730,7 +1795,7 @@ async function withDesignBrowser(input: (url?: URL) => DesignWorkspace,
       if (url.origin !== browserDesignOrigin) return route.abort();
       if (url.pathname === '/fixture-design.js') return route.fulfill({ body: script, contentType: 'text/javascript' });
       if (url.pathname === '/design') return route.fulfill({ contentType: 'text/html', body:
-        '<!doctype html><html data-theme="light"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"></head>' +
+        `<!doctype html><html data-theme="${options?.colorScheme === 'dark' ? 'dark' : 'light'}"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"></head>` +
         '<body><div id="root"></div><script src="/fixture-design.js"></script></body></html>',
       });
       if (url.pathname === '/api/projects') {

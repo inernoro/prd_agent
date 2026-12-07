@@ -197,7 +197,7 @@
 }
 .dw-canvas[data-panel=true] { --dw-panel: 324px; }
 .dw-single, .dw-fit, .dw-compare { height: 100%; min-height: 0; min-width: 0; }
-.dw-fit { display: flex; justify-content: safe center; align-items: safe center; overflow: auto; }
+.dw-fit { position: relative; display: flex; justify-content: safe center; align-items: safe center; overflow: auto; }
 .dw-thumb .dw-fit { overflow: hidden; }
 .dw-workspace--canvas > :not(.dw-canvas) { flex-shrink: 0; }
 .dw-workspace--canvas .dw-canvas { flex: 1 1 auto; height: auto; margin-top: 2px; }
