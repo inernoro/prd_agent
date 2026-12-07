@@ -65,10 +65,18 @@ public class EmergenceProbeTests
     {
         var all = EmergenceLensService.Standard;
         all.GroupBy(x => x.Deck).ToDictionary(x => x.Key, x => x.Count())
-            .ShouldBe(new Dictionary<string, int> { ["关键假设"] = 8, ["核心价值观"] = 12, ["五层防线"] = 5, ["真实场景"] = 60, ["加固六问"] = 6, ["常驻技能"] = 3 }, ignoreOrder: true);
+            .ShouldBe(new Dictionary<string, int> { ["关键假设"] = 8, ["核心价值观"] = 12, ["五层防线"] = 5, ["真实场景"] = 60, ["加固六问"] = 6, ["常用推演"] = 3 }, ignoreOrder: true);
         all.Select(x => x.Id).Distinct().Count().ShouldBe(all.Count);
-        all.Where(x => x.Deck is not ("加固六问" or "常驻技能")).ShouldAllBe(x => x.Source!.StartsWith("《研发质量审查标准》"));
+        all.Where(x => x.Deck is not ("加固六问" or "常用推演")).ShouldAllBe(x => x.Source!.StartsWith("《研发质量审查标准》"));
         all.ShouldAllBe(x => !x.Own);
+    }
+
+    [Fact]
+    public void Pins_keep_order_drop_unknown_and_default_to_the_three_playouts()
+    {
+        var all = EmergenceLensService.Standard;
+        EmergenceLensService.DefaultPins.ShouldAllBe(id => all.Any(x => x.Id == id && x.Deck == "常用推演"));
+        EmergenceLensService.Pinned(new[] { "A-02", "gone", "resident-attack", "A-02" }, all).ShouldBe(new[] { "A-02", "resident-attack" });
     }
 
     [Fact]

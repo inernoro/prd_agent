@@ -8,6 +8,7 @@ import type {
   EmergenceDetail,
   EmergenceHandoff,
   EmergenceLens,
+  EmergenceLensList,
   EmergenceMaterialText,
   EmergenceRun,
   EmergenceTreeSummary,
@@ -94,13 +95,17 @@ export async function watchEmergenceRunReal(runId: string, onSnapshot: (run: Eme
 
 // ── 论点和追问 ──
 
-export const listEmergenceLensesReal = () => need<{ items: EmergenceLens[] }>(api.emergence.lenses.list());
+export const listEmergenceLensesReal = () => need<EmergenceLensList>(api.emergence.lenses.list());
 
 export const addEmergenceLensesReal = (items: Omit<EmergenceLens, 'id' | 'own'>[]) =>
-  need<{ items: EmergenceLens[] }>(api.emergence.lenses.list(), { method: 'POST', body: { items } });
+  need<EmergenceLensList>(api.emergence.lenses.list(), { method: 'POST', body: { items } });
 
 export const removeEmergenceDeckReal = (deck: string) =>
-  need<{ items: EmergenceLens[] }>(api.emergence.lenses.removeDeck(), { method: 'POST', body: { deck } });
+  need<EmergenceLensList>(api.emergence.lenses.removeDeck(), { method: 'POST', body: { deck } });
+
+/** 换一份置顶：传整份，按先后 */
+export const pinEmergenceLensesReal = (lensIds: string[]) =>
+  need<EmergenceLensList>(api.emergence.lenses.pins(), { method: 'POST', body: { lensIds } });
 
 /** firm 加固，grow 单独做一条，drop 不算问题 */
 export const settleEmergenceProbeReal = (probeId: string, how: 'firm' | 'grow' | 'drop') =>

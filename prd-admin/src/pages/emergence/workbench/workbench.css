@@ -12,9 +12,9 @@
    用键盘走到没露出来的一项，也多滚出这一圈 */
 .emw, :is(.emw-picker, .emw-history, .emw-trial, .emw-lens-dialog, .emw-export) { --emw-room: 6px; }
 :is(.emw, .emw-picker, .emw-history, .emw-trial, .emw-lens-dialog, .emw-export) :is(button, textarea, input, select):focus-visible { outline: 2px solid var(--emw-core); outline-offset: 2px; }
-:is(.emw .emw-lenses section > button, .emw .emw-decks button, .emw-lens-dialog li > button, .emw-picker .emw-pick, .emw .emw-root-list li > button, .emw-trial .emw-finding input):focus-visible { outline-offset: -2px; }
+:is(.emw .emw-lenses section button[data-testid=lens], .emw .emw-decks button, .emw-lens-dialog li > button, .emw-picker .emw-pick, .emw .emw-root-list li > button, .emw-trial .emw-finding input):focus-visible { outline-offset: -2px; }
 .emw-dir[data-selected] { outline: 3px solid var(--planet); }
-.emw .emw-lenses section > button[aria-pressed=true] { outline: 2px solid var(--emw-paper); outline-offset: -2px; }
+.emw .emw-lenses section button[data-testid=lens][aria-pressed=true] { outline: 2px solid var(--emw-paper); outline-offset: -2px; }
 .emw-sun[aria-pressed=true] > span:last-child { outline: 3px solid var(--emw-core); outline-offset: 7px; }
 .react-flow .react-flow__node[data-over] > *, [data-armed] .react-flow__node-emergence:hover > * { outline: 4px dashed var(--emw-paper); outline-offset: 5px; border-radius: var(--radius-panel); }
 .emw-probes li[data-focus] { outline: 2px solid var(--emw-core); outline-offset: 2px; }
@@ -371,17 +371,17 @@
 .emw-decks { position: absolute; z-index: 30; left: 14px; top: 66px; width: 268px; padding: 6px; border-radius: var(--radius-panel); background: var(--emw-paper); color: var(--emw-ink); animation: emw-in .16s ease-out; }
 .emw .emw-decks button { display: block; width: 100%; padding: 9px 13px 10px; border-radius: var(--radius-control); color: inherit; } .emw .emw-decks button:hover, .emw .emw-decks button[aria-checked=true] { background: color-mix(in srgb, var(--emw-ink) 10%, transparent); }
 .emw-decks strong { display: flex; justify-content: space-between; font-size: 15px; } .emw-decks em { font-size: 12.5px; font-style: normal; font-weight: 500; opacity: .75; } .emw-decks small { font-size: 12px; opacity: .75; }
-.emw-lenses section > button > span { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+.emw-lenses section button[data-testid=lens] > span { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
 .emw-lens-has { color: var(--emw-core) !important; }
 .emw-lens-row label { flex: none; display: flex; } .emw-lens-row select { min-height: 48px; padding: 0 12px; border: 0; border-radius: var(--radius-control); background: var(--emw-paper); color: var(--emw-ink); font: inherit; font-size: 14px; font-weight: 620; }
 .emw-lenses-list { flex: 0 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; display: grid; gap: 1px; align-content: start; }
 .emw-lenses section { min-width: 0; }
-/* 常驻的几张在最上面，和下面能换的牌隔一条线 */
-.emw-lenses-resident { flex: none; display: grid; gap: 1px; padding-bottom: 6px; margin-bottom: 8px; border-bottom: 1px solid var(--border-subtle); }
+/* 置顶的几张在最上面，和下面能换的牌隔一条线 */
+.emw-lenses-pinned { flex: none; display: grid; gap: 1px; padding-bottom: 6px; margin-bottom: 8px; border-bottom: 1px solid var(--border-subtle); }
 .emw-lenses h3 { margin: 8px 0 4px; font-size: 11.5px; font-weight: 500; text-align: center; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.emw .emw-lenses section > button { display: flex; flex-direction: column; align-items: center; gap: 4px; width: 100%; padding: 5px 2px 5px; border-radius: var(--radius-control); font-size: 12px; line-height: 1.3; text-align: center; text-wrap: balance; color: var(--text-secondary); cursor: grab; user-select: none; touch-action: pan-y; }
-.emw .emw-lenses section > button:hover { background: var(--bg-elevated); color: var(--text-primary); }
-.emw .emw-lenses section > button[aria-pressed=true] { background: var(--bg-tertiary); color: var(--text-primary); }
+.emw .emw-lenses section button[data-testid=lens] { display: flex; flex-direction: column; align-items: center; gap: 4px; width: 100%; padding: 5px 2px 5px; border-radius: var(--radius-control); font-size: 12px; line-height: 1.3; text-align: center; text-wrap: balance; color: var(--text-secondary); cursor: grab; user-select: none; touch-action: pan-y; }
+.emw .emw-lenses section button[data-testid=lens]:hover { background: var(--bg-elevated); color: var(--text-primary); }
+.emw .emw-lenses section button[data-testid=lens][aria-pressed=true] { background: var(--bg-tertiary); color: var(--text-primary); }
 .emw-lenses [data-lifted] { opacity: .25; }
 .emw-lens-art { display: block; flex: none; width: 35px; height: 36px; transition: rotate .2s, translate .2s; pointer-events: none; }
 .emw-lenses button:hover .emw-lens-art { rotate: -5deg; translate: 0 -2px; }
@@ -707,3 +707,16 @@ body[data-emw-motion=still] :is(.emw, .emw-picker, .emw-trial, .emw-past) * { an
   .emw[data-mode=gather]:is([data-phase=origin], [data-phase=spread]) .emw-core { top: calc(20% + 34px); transform: translate(-50%, -50%) scale(.7); }
   .emw-gather-origin { top: calc(20% + 84px); font-size: 22px; max-height: 58px; }
 }
+
+/* 每张牌右上角一枚图钉：移上来才出现，置顶了的一直亮着 */
+.emw-lens-cell { position: relative; }
+.emw .emw-lens-pin { position: absolute; top: 1px; right: -2px; display: grid; place-items: center; width: 24px; height: 24px; border-radius: 999px; color: var(--text-muted); opacity: 0; transition: opacity .12s ease, background-color .12s ease; }
+.emw-lens-cell:hover .emw-lens-pin, .emw .emw-lens-pin:focus-visible, .emw .emw-lens-pin[aria-pressed=true] { opacity: 1; }
+.emw .emw-lens-pin:hover { background: var(--bg-tertiary); color: var(--text-primary); }
+.emw .emw-lens-pin[aria-pressed=true] { color: var(--text-primary); }
+.emw-lenses-pinned .emw-lens-pin[aria-pressed=true] { opacity: 0; }
+.emw-lenses-pinned .emw-lens-cell:hover .emw-lens-pin, .emw-lenses-pinned .emw-lens-pin:focus-visible { opacity: 1; }
+/* 悬浮说明里的出处：出自哪里、是哪一副哪一组里的观点 */
+.emw-lens-from { display: grid; grid-template-columns: auto 1fr; gap: 2px 8px; margin: 0 0 7px; font-size: 12.5px; line-height: 1.45; }
+.emw-lens-from dt { opacity: .6; }
+.emw-lens-from dd { margin: 0; }

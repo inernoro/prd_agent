@@ -2147,6 +2147,7 @@ export {
   listEmergenceLensesReal as listEmergenceLenses,
   addEmergenceLensesReal as addEmergenceLenses,
   removeEmergenceDeckReal as removeEmergenceDeck,
+  pinEmergenceLensesReal as pinEmergenceLenses,
   settleEmergenceProbeReal as settleEmergenceProbe,
   getEmergenceHandoffByEntryReal as getEmergenceHandoffByEntry,
   markEmergenceTrialReal as markEmergenceTrial,

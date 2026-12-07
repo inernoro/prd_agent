@@ -584,7 +584,17 @@ public class EmergenceController : ControllerBase
 
     /// <summary>自己的论点排在前面，后面是内置的几副</summary>
     [HttpGet("lenses")]
-    public async Task<IActionResult> ListLenses() => Ok(ApiResponse<object>.Ok(new { items = await _lenses.ListAsync(GetUserId()) }));
+    public async Task<IActionResult> ListLenses()
+    {
+        var userId = GetUserId();
+        var items = await _lenses.ListAsync(userId);
+        return Ok(ApiResponse<object>.Ok(new { items, pinned = await _lenses.PinsAsync(userId, items) }));
+    }
+
+    /// <summary>置顶哪几张：传整份，按先后</summary>
+    [HttpPost("lenses/pins")]
+    public async Task<IActionResult> PinLenses([FromBody] PinEmergenceLensesRequest request) =>
+        await _lenses.SetPinsAsync(GetUserId(), request.LensIds ?? new()) is { } problem ? Bad(problem) : await ListLenses();
 
     /// <summary>放进自己的论点。文件在浏览器里拆，这里只收用户看过、留下的那些</summary>
     [HttpPost("lenses")]
@@ -900,6 +910,11 @@ public class AddEmergenceLensesRequest
 public class RemoveEmergenceDeckRequest
 {
     public string? Deck { get; set; }
+}
+
+public class PinEmergenceLensesRequest
+{
+    public List<string>? LensIds { get; set; }
 }
 
 public class SettleEmergenceProbeRequest

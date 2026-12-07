@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type PointerEvent } from 'react';
-import { Check, ChevronDown, FileUp, Plus, Trash2, X } from 'lucide-react';
+import { Check, ChevronDown, FileUp, Pin, Plus, Trash2, X } from 'lucide-react';
 import { Button } from '@/components/design/Button';
 import { useIsMobile } from '@/hooks/useBreakpoint';
 import { ResponsiveDialog } from '@/components/ui/ResponsiveDialog';
@@ -8,11 +8,11 @@ import { MapSpinner } from '@/components/ui/VideoLoader';
 import { systemDialog } from '@/lib/systemDialog';
 import type { EmergenceLens } from '@/services/contracts/emergence';
 import { DeckArt, LensArt } from './FlatArt';
-import { glyphOf, isResident, letterOf, MAX_CARDS, readLensFile, toLenses, type LensDraft } from './lens';
+import { glyphOf, letterOf, MAX_CARDS, originOf, readLensFile, toLenses, type LensDraft } from './lens';
 import { useWorkbench, type LensPick } from './store';
 
 /** 手上拿着的：一张，或者整副 */
-type Held = LensPick & { key: string; title: string; ask: string; lens?: EmergenceLens };
+type Held = LensPick & { key: string; title: string; ask: string; lens?: EmergenceLens; from: ReturnType<typeof originOf> };
 const DROPPABLE = '.react-flow__node-emergence, .react-flow__node-origin';
 const nodeAt = (x: number, y: number) => document.elementFromPoint(x, y)?.closest<HTMLElement>(DROPPABLE) ?? undefined;
 export const pickKey = (p: LensPick) => p.lensId ?? `deck:${p.deck}`;
@@ -20,8 +20,8 @@ const Art = ({ held }: { held: Pick<Held, 'lens'> }) => held.lens ? <LensArt gly
 
 /** 左边一排论点。拖到任何一条方向、组合、设想或太阳上，它就替你追问一次；也可以点一张，再点节点 */
 export function LensRail() {
-  const lenses = useWorkbench((s) => s.lenses), deck = useWorkbench((s) => s.deck), armed = useWorkbench((s) => s.armed), lensError = useWorkbench((s) => s.lensError);
-  const { arm, probe, setDeck, loadLenses, removeDeck } = useWorkbench.getState();
+  const lenses = useWorkbench((s) => s.lenses), deck = useWorkbench((s) => s.deck), armed = useWorkbench((s) => s.armed), lensError = useWorkbench((s) => s.lensError), pinned = useWorkbench((s) => s.pinned);
+  const { arm, probe, setDeck, loadLenses, removeDeck, togglePin } = useWorkbench.getState();
   const [choosing, setChoosing] = useState(false);
   const [drag, setDrag] = useState<{ held: Held; x: number; y: number; over?: string }>();
   const [tip, setTip] = useState<{ held: Held; top: number; left: number }>();
@@ -65,15 +65,20 @@ export function LensRail() {
 
   if (!lenses && lensError) return <aside className="emw-lenses" aria-label="我的论点" data-testid="lens-rail"><h2>我的论点</h2><ReadAgain text="没读到" onRetry={() => void loadLenses()} /></aside>;
   if (!lenses) return <aside className="emw-lenses" aria-label="我的论点" data-testid="lens-rail"><h2>我的论点</h2><span className="emw-lenses-wait" role="status"><MapSpinner size={16} /><span className="sr-only">正在读取论点</span></span></aside>;
-  const decks = [...new Set(lenses.filter((l) => !isResident(l)).map((l) => l.deck))], cards = lenses.filter((l) => l.deck === deck), resident = lenses.filter(isResident);
-  const whole: Held = { key: `deck:${deck}`, deck, title: deck, ask: `${cards.length} 张里挑最要紧的，一次最多问三张` };
-  const one = (lens: EmergenceLens): Held => ({ key: lens.id, lensId: lens.id, title: lens.title, ask: lens.ask, lens });
+  const decks = [...new Set(lenses.map((l) => l.deck))], cards = lenses.filter((l) => l.deck === deck);
+  /* 置顶的按置顶的先后排，不跟着换牌走 */
+  const top = pinned.map((id) => lenses.find((l) => l.id === id)).filter((l): l is EmergenceLens => Boolean(l));
+  const whole: Held = { key: `deck:${deck}`, deck, title: deck, ask: `${cards.length} 张里挑最要紧的，一次最多问三张`, from: { ...originOf({ ...cards[0], part: undefined }), view: deck } };
+  const one = (lens: EmergenceLens): Held => ({ key: lens.id, lensId: lens.id, title: lens.title, ask: lens.ask, lens, from: originOf(lens) });
   const card = (held: Held) => <button type="button" key={held.key} data-testid="lens" data-lens={held.title} data-whole={!held.lens || undefined} aria-pressed={Boolean(armed) && pickKey(armed!) === held.key} aria-label={`${held.title}：${held.ask}`} data-lifted={drag?.held.key === held.key || undefined}
     onPointerDown={(e) => { if (e.button) return; press.current = { held, x: e.clientX, y: e.clientY, moved: false }; if (e.pointerType === 'mouse') e.currentTarget.setPointerCapture(e.pointerId); }}
     onPointerMove={(e) => { if (e.pointerType === 'mouse' || e.pointerType === 'pen') move(e); }} onPointerUp={(e) => drop(e)} onPointerCancel={(e) => drop(e, true)}
     onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(held); } }}
     onMouseEnter={(e) => setTip({ held, top: e.currentTarget.getBoundingClientRect().top, left: (rail.current?.getBoundingClientRect().right ?? 0) + 4 })} onMouseLeave={() => setTip(undefined)}>
     <Art held={held} /><span>{held.lens ? held.title : '整副问一遍'}</span></button>;
+  /* 一张牌带一枚图钉：鼠标移上来才出现，置顶了的一直亮着 */
+  const cell = (lens: EmergenceLens) => { const on = pinned.includes(lens.id); return <div className="emw-lens-cell" key={lens.id}>{card(one(lens))}
+    <button type="button" className="emw-lens-pin" data-testid="lens-pin" aria-pressed={on} aria-label={on ? `取消置顶「${lens.title}」` : `置顶「${lens.title}」`} title={on ? '取消置顶' : '置顶'} onClick={() => void togglePin(lens.id)}><Pin size={13} aria-hidden fill={on ? 'currentColor' : 'none'} /></button></div>; };
   const parts = [...new Set(cards.map((l) => l.part))];
   const forget = async (name: string) => {
     setChoosing(false);
@@ -82,7 +87,7 @@ export function LensRail() {
 
   return <aside ref={rail} className="emw-lenses" aria-label="我的论点" data-testid="lens-rail" data-count={lenses.length}
     onDragOver={(e) => { if (e.dataTransfer.types.includes('Files')) e.preventDefault(); }} onDrop={(e) => { if (e.dataTransfer.files.length) { e.preventDefault(); setAdding({ files: Array.from(e.dataTransfer.files) }); } }}>
-    {resident.length > 0 && <><h2>常驻</h2><section className="emw-lenses-resident" aria-label="常驻技能" data-testid="resident" data-tour-id="emergence-skills">{resident.map((l) => card(one(l)))}</section></>}
+    {top.length > 0 && <><h2>置顶</h2><section className="emw-lenses-pinned" aria-label="置顶" data-testid="pinned" data-tour-id="emergence-skills">{top.map(cell)}</section></>}
     <h2>我的论点</h2>
     <button type="button" className="emw-deck-pick" data-testid="deck-pick" aria-expanded={choosing} aria-label={`换一副牌，现在是${deck}`} onClick={() => setChoosing((v) => !v)}><span>{deck}</span><ChevronDown size={13} aria-hidden /></button>
     {choosing && <div className="emw-decks" role="menu" aria-label="换一副牌">{decks.map((g) => {
@@ -92,10 +97,11 @@ export function LensRail() {
     })}</div>}
     <div className="emw-lenses-list" key={deck} onScroll={() => setTip(undefined)}>
       <section aria-label="整副">{card(whole)}</section>
-      {parts.map((p) => <section key={p ?? ''} aria-label={p ?? deck}>{p && <h3 title={p}>{p}</h3>}{cards.filter((l) => l.part === p).map((l) => card(one(l)))}</section>)}
+      {parts.map((p) => <section key={p ?? ''} aria-label={p ?? deck}>{p && <h3 title={p}>{p}</h3>}{cards.filter((l) => l.part === p).map(cell)}</section>)}
     </div>
     <button type="button" className="emw-lens-add" data-testid="lens-add" onClick={() => setAdding({})}><Plus size={17} aria-hidden />放进来</button>
-    {tip && !drag && !armed && <div className="emw-lens-tip" role="tooltip" style={{ top: Math.min(tip.top, window.innerHeight - 150), left: tip.left }}><b>{tip.held.lens?.code && `${tip.held.lens.code} `}{tip.held.title}</b><p>{tip.held.ask}</p><small>拖到一条方向上，或点一下再点方向</small></div>}
+    {tip && !drag && !armed && <div className="emw-lens-tip" role="tooltip" style={{ top: Math.min(tip.top, window.innerHeight - 150), left: tip.left }}><b>{tip.held.lens?.code && `${tip.held.lens.code} `}{tip.held.title}</b><p>{tip.held.ask}</p>
+      <dl className="emw-lens-from"><dt>出自</dt><dd>{tip.held.from.place}</dd>{tip.held.from.view && <><dt>观点</dt><dd>{tip.held.from.view}</dd></>}</dl><small>拖到一条方向上，或点一下再点方向</small></div>}
     {drag && <div className="emw-lens-ghost" style={{ left: drag.x, top: drag.y }} aria-hidden="true"><Art held={drag.held} /><span>{drag.held.title}</span>{drag.over && <em>追问「{drag.over}」</em>}</div>}
     {adding && <LensDialog files={adding.files} onClose={() => setAdding(undefined)} />}
   </aside>;

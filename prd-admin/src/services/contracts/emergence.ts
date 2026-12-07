@@ -22,6 +22,8 @@ export type EmergenceLens = {
   id: string; deck: string; part?: string; code?: string; title: string; ask: string;
   breaks?: string; see?: string; fix?: string; severe?: boolean; source?: string; own?: boolean;
 };
+/** 论点清单。pinned 是置顶的几张，按置顶的先后 */
+export type EmergenceLensList = { items: EmergenceLens[]; pinned: string[] };
 /** 没处理、加固过、长成了方向、不算问题、没问出问题 */
 export type EmergenceProbeState = 'open' | 'firm' | 'grown' | 'dropped' | 'clear';
 /** 一次追问的结果。同一张论点对同一条方向只有一份 */

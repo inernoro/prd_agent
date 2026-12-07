@@ -16,6 +16,10 @@ public sealed class EmergenceLensService(MongoDbContext db)
 {
     public const int MaxPerImport = 120;
     public const int MaxOwned = 600;
+    public const int MaxPinned = 12;
+
+    /// <summary>还没自己挑过时置顶的：三种推演</summary>
+    public static readonly IReadOnlyList<string> DefaultPins = new[] { "resident-collapse", "resident-playout", "resident-attack" };
 
     private static readonly Lazy<IReadOnlyList<EmergenceLens>> BuiltIn = new(Load);
 
@@ -40,6 +44,30 @@ public sealed class EmergenceLensService(MongoDbContext db)
         foreach (var card in ready)
             await db.EmergenceLenses.ReplaceOneAsync(x => x.Id == card.Id, card, new ReplaceOptions { IsUpsert = true }, CancellationToken.None);
         return null;
+    }
+
+    /// <summary>置顶的几张，按置顶的先后。去掉了的牌自动不算</summary>
+    public async Task<List<string>> PinsAsync(string userId, IReadOnlyCollection<EmergenceLens> lenses)
+    {
+        var mine = await db.EmergenceLensPins.Find(x => x.Id == userId).FirstOrDefaultAsync(CancellationToken.None);
+        return Pinned(mine?.LensIds ?? DefaultPins, lenses);
+    }
+
+    /// <summary>换一份置顶。不认识的牌不收，最多 MaxPinned 张。返回没换成的原因</summary>
+    public async Task<string?> SetPinsAsync(string userId, IReadOnlyList<string> lensIds)
+    {
+        var pins = Pinned(lensIds, await ListAsync(userId));
+        if (pins.Count > MaxPinned) return $"最多置顶 {MaxPinned} 张，先取消几张";
+        await db.EmergenceLensPins.ReplaceOneAsync(x => x.Id == userId, new EmergenceLensPins { Id = userId, LensIds = pins, UpdatedAt = DateTime.UtcNow },
+            new ReplaceOptions { IsUpsert = true }, CancellationToken.None);
+        return null;
+    }
+
+    /// <summary>只留还在的牌，去重，保持先后</summary>
+    public static List<string> Pinned(IEnumerable<string> ids, IEnumerable<EmergenceLens> lenses)
+    {
+        var known = lenses.Select(x => x.Id).ToHashSet();
+        return ids.Where(known.Contains).Distinct().ToList();
     }
 
     public Task RemoveDeckAsync(string userId, string deck) =>
