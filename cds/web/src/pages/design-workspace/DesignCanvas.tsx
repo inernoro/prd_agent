@@ -64,10 +64,12 @@ function fitDesignFrame({ box, content }: FrameSpace, width: number, height: num
   const availableHeight = Math.floor(y + content.height) - Math.ceil(y);
   const fittedWidth = Math.max(0, Math.floor(Math.min(width, availableWidth, availableHeight * width / height)));
   const fittedHeight = Math.floor(fittedWidth * height / width);
+  const flowScale = Math.min(1, content.width / width, content.height / height);
   return {
     scale: fittedWidth / width, width: fittedWidth, height: fittedHeight,
     left: Math.round(x + (content.width - fittedWidth) / 2) - box.left,
     top: Math.round(y + (content.height - fittedHeight) / 2) - box.top,
+    flowWidth: width * flowScale, flowHeight: height * flowScale,
   };
 }
 
@@ -174,6 +176,8 @@ export function DesignFrame({ projectId, version, screen: scene, theme, zoom, co
     onPin?.({ x: keyboard ? .5 : (event.clientX - rect.left) / rect.width, y: keyboard ? .5 : (event.clientY - rect.top) / rect.height });
   };
   return <div className="dw-fit" ref={outer} aria-hidden={decorative || undefined}>
+    {/* Reserve the frame's layout space when the canvas height depends on its content. */}
+    {source && fitted && <div aria-hidden style={{ flex: 'none', width: fitted.flowWidth, height: fitted.flowHeight }} />}
     {source ? <div className="dw-frame" data-screen={screen?.id} data-preview-state={still ? 'screenshot' : failure ? 'failed' : live ? 'ready' : 'loading'}
       style={{ width: fitted?.width ?? width * scale, height: fitted?.height ?? height * scale, colorScheme: theme,
         position: fitted && 'absolute', left: fitted?.left, top: fitted?.top }}>
