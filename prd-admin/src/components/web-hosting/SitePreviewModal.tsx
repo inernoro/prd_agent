@@ -295,12 +295,13 @@ export default function SitePreviewModal({
               <h3 id="site-preview-dialog-title" className="review-reader-identity-line"><span>{site.title}</span></h3>
               {site.description && <span className="review-reader-source">{site.description}</span>}
             </div>
+            {/* 关联紧跟标题：这篇有视频、关联了哪些文档和合集，是在说这篇文档本身，不和右侧的工具按钮挤在一起 */}
+            <RelatedDocumentsBar siteId={originalSite.id} variant="toolbar" reviewReader collectionNavigation
+              onNavigate={onNavigateRelated ? item => onNavigateRelated(item.id) : undefined} />
           </div>
           {!originalSite.wrappedAssetType && <ReviewVersionBar review={review} canUpload={canToggleComments} readerToolbar readerStage={iframeRef} />}
           <div className="review-reader-actions">
             {review.showVersionHistory && !isMobile && historyHint && !review.historical && <ReviewHistoryHint value={historyHint} onOpen={id => review.setVersionPreview({ id })} />}
-            <RelatedDocumentsBar siteId={originalSite.id} variant="toolbar" reviewReader
-              onNavigate={onNavigateRelated ? item => onNavigateRelated(item.id) : undefined} />
             {!isMobile && <ReviewToolbarControls review={review} canUpload={canToggleComments} onOpen={() => setShowComments(value => !value)}
               expanded={showComments} count={commentCount} showVersions={false} showBubbleToggle={!originalSite.wrappedAssetType} readerLayout />}
             <ShareMoreMenu adaptive>

@@ -678,7 +678,7 @@ public sealed class DailyTipsController : ControllerBase
                         new() { Selector = LibraryTarget("[data-tour-id=webpages-group-pills]", "[data-tour-id=webpages-mobile-filter]"), Title = "第 5 步：整理网页", Body = "电脑可按时间、文件夹、分组或来源组织，具体选项取决于当前空间。在左栏选择个人文件夹或团队分组。手机从「筛选」调整分组。" },
                         new() { Selector = LibraryTarget("[data-tour-id=webpages-display-popover]", "[data-tour-id=webpages-mobile-filter]"), Title = "第 6 步：排序和切换视图", Body = "电脑上点「显示」可设置排序和卡片尺寸，旁边可切换网格和列表。手机上点「筛选」，在面板内调整排序和显示方式。" },
                         new() { Selector = LibraryTarget("[data-hosted-site-id]", "[data-tour-id=webpages-card]"), Title = "第 7 步：打开或管理网页", Body = "卡片或列表行可以预览和分享网页。打开预览后可看评论，有权限时可在「设置」里开启「显示历史版本」，让读者在阅读页切换版本。" },
-                        new() { Selector = $":is([data-tour-id=share-dock-panel], {mobileToolbar})", Title = "第 8 步：拖放上传或分享", Body = "电脑上右侧的「快捷面板」可拖入文件上传，或把网页卡片拖到「分享」「删除」；选中网页后也能直接点。手机可用上传按钮和网页卡片上的分享操作。" },
+                        new() { Selector = $":is([data-tour-id=share-dock-panel], {mobileToolbar})", Title = "第 8 步：拖放上传或分享", Body = "电脑上把文件拖到页面任意处即可上传；按住网页卡片拖动时，右侧会出现「分享」「删除」两个落点。选中网页后右侧也能直接操作。手机可用上传按钮和网页卡片上的分享操作。" },
                         new() { Selector = ":is([data-tour-id=webpages-tab-shares], [data-tour-id=webpages-mobile-filter])", Title = "第 9 步：管理分享链接", Body = "电脑上点顶部「分享」，查看有效、已过期和已撤销的链接，按需续期、撤销或查看访问数据。手机点「筛选」里的「分享管理」或「分享统计」。" },
                     },
                 },

@@ -184,7 +184,7 @@ describe('确认层文案与宿主', () => {
     expect(run).toHaveBeenCalledWith(undefined);
   });
 
-  it('接线：五个对外发出的入口都走同一个闸，宿主挂在 AppShell 与分享阅读页', () => {
+  it('接线：对外发出的入口都走同一个闸，宿主挂在 AppShell 与分享阅读页', () => {
     // 删掉任何一处接线，页面照常渲染、测试照常绿，而私有资料就会不经确认发出去（形状 2）。
     const read = (rel: string) => fs.readFileSync(path.join(__dirname, rel), 'utf8');
     const session = read('workbench/useSiteEditSession.ts');
@@ -194,7 +194,8 @@ describe('确认层文案与宿主', () => {
     expect(popover.match(/runWithPrivateSourceGate\(/g)?.length).toBe(2);
     // 改可见性那一处必须按「当前 → 目标」判放宽，不能只看目标档位（否则公开改登录可见也会弹确认）。
     expect(popover).toContain('isWideningBeyondCollaborators(link.visibility, body.visibility)');
-    expect(page.match(/runWithPrivateSourceGate\(/g)?.length).toBe(3);
+    // 2026-12-07 右侧快捷上传后的「无密码分享」随快捷上传一起去掉，页面剩「设为公开」和生成分享链接两处。
+    expect(page.match(/runWithPrivateSourceGate\(/g)?.length).toBe(2);
     expect(read('../../layouts/AppShell.tsx')).toContain('<PrivateSourceConfirmHost />');
     expect(read('../../pages/ShareViewPage.tsx')).toContain('<PrivateSourceConfirmHost />');
   });

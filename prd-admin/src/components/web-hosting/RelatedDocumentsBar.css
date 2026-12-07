@@ -230,6 +230,8 @@
 .collection-context-link-status { flex-shrink:0; color:var(--text-muted); font-size:10px; }
 
 [data-site-card-badges] .related-badge-name { display:none; }
+/* 卡片封面上的标要盖住底下的缩略图，和旁边的「视频」标同一种底 */
+[data-site-card-badges] .related-variant-badge .related-trigger { background:var(--scrim-badge-bg); border-color:var(--scrim-badge-border); color:var(--text-primary); -webkit-backdrop-filter:blur(12px); backdrop-filter:blur(12px); }
 
 .related-popover.related-reader-popover {
   background: var(--review-b-popover);
@@ -259,3 +261,12 @@
 .related-reader-actions { display: flex; gap: 4px; }
 .related-reader-actions button { display: grid; place-items: center; width: 26px; height: 26px; border-radius: var(--radius-tag); }
 .related-reader-error { display: flex; align-items: center; gap: 6px; padding: 8px 11px; }
+
+/* 阅读页顶栏：这篇有视频时钉在「关联」前面 */
+.related-variant-toolbar { align-items:center; gap:4px; }
+.related-video-pin { display:inline-flex; align-items:center; gap:5px; height:28px; padding:0 10px; border-radius:var(--radius-control);
+  background:var(--accent-primary-solid); color:var(--accent-on-solid); font-size:12px; font-weight:600; white-space:nowrap; cursor:pointer; text-decoration:none;
+  transition:background 150ms ease; }
+.related-video-pin:hover { background:var(--accent-primary-solid-hover); }
+.related-video-pin:focus-visible { outline:2px solid var(--border-focus); outline-offset:2px; }
+.related-reader-kind { margin-right:6px; padding:0 5px; border-radius:var(--radius-tag); background:var(--selection-bg); color:var(--selection-text); font-size:11px; font-weight:600; }

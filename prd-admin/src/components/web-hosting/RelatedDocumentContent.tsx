@@ -25,20 +25,21 @@ export function RelatedReaderList({ items, data, error, maxHeight, onReload, onM
 }) {
   const { navigate } = useRelatedNavigation(onNavigate, onClose);
   return <section className="related-reader-list" style={{ maxHeight }}>
-    <div className="related-reader-heading"><span>关联文档 · {items.length} 篇</span>
+    <div className="related-reader-heading"><span>关联 · {items.length}</span>
       {data?.canManage && <div className="related-reader-actions">
         {data.version > 0 && <button type="button" title="权限与分享" aria-label="权限与分享" onClick={onPermissions}>{data.hasPermissionDifferences ? <ShieldAlert size={14} /> : <ShieldCheck size={14} />}</button>}
         <button type="button" title="管理关联" aria-label="管理关联" onClick={onManage}><FolderPlus size={14} /></button>
       </div>}
     </div>
     {error ? <div className="related-reader-error" role="alert">{error}<Button size="sm" onClick={onReload}>重新加载</Button></div> : <ul>
-      {items.map(item => {
+      {/* 视频排在最前，并标明是视频 */}
+      {[...items].sort((a, b) => Number(!!b.isVideo) - Number(!!a.isVideo)).map(item => {
         const Link = item.href?.startsWith('/s/') ? 'a' : 'button';
         const date = item.updatedAt && new Date(item.updatedAt);
         const detail = [item.mentions?.[0]?.authorName, date && Number.isFinite(date.getTime()) ? date.toLocaleDateString('zh-CN', { month: 'long', day: 'numeric' }) : undefined].filter(Boolean).join(' · ');
         return <li key={item.id}><Link className="related-reader-link" href={Link === 'a' ? item.href : undefined}
           type={Link === 'button' ? 'button' : undefined} onClick={event => navigate(event, item, Link === 'a')}>
-          <span>{item.title}</span>{(detail || item.description) && <small>{detail || item.description}</small>}
+          <span>{item.isVideo && <b className="related-reader-kind">视频</b>}{item.title}</span>{(detail || item.description) && <small>{detail || item.description}</small>}
         </Link></li>;
       })}
     </ul>}
@@ -99,7 +100,7 @@ export function RelatedDocumentContent({ siteId, data, error = '', loading, sour
                       <span className="related-preview-index">{String(currentPage * 9 + index + 1).padStart(2, '0')}</span>
                       {item.isMain && <span className="related-main-badge"><Star size={10} />主文档</span>}
                     </div>
-                    <div className="related-card-content"><strong title={item.title}>{item.title}</strong>{item.description && <p>{item.description}</p>}
+                    <div className="related-card-content"><strong title={item.title}>{item.isVideo && <b className="related-reader-kind">视频</b>}{item.title}</strong>{item.description && <p>{item.description}</p>}
                       {!!item.mentions?.length && <div className="related-tag-list">
                         {item.mentions?.slice(0, 2).map(mention => <span key={mention.commentId} className="related-mention-tag" title={`${mention.sourceTitle} · ${mention.label}`}>{mention.label}</span>)}
                       </div>}

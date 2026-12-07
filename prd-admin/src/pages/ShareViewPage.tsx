@@ -983,6 +983,9 @@ function ShareViewContent({ tokenOverride, siteIdOverride, passwordOverride, emb
                 {data.documentCollectionId && data.title !== site.title ? <span className="review-reader-source">{data.title}</span>
                   : site.description && <span className="review-reader-source" title={site.description}>{site.description}</span>}
               </div>
+              {/* 关联紧跟标题，和预览窗口同一个位置 */}
+              <RelatedDocumentsBar siteId={liveSite.id} variant="toolbar" reviewReader source={{ token, password: password || undefined }}
+                onNavigate={openRelatedDocument} />
             </div>
             {token && !liveSite.wrappedAssetType && <ReviewVersionBar review={review} canUpload={liveSite.viewerCanEdit === true} readerToolbar readerStage={reviewFrameRef} />}
             {/* 常用操作用图标直达；低频操作收进更多，避免挤压网页标题。 */}
@@ -991,8 +994,6 @@ function ShareViewContent({ tokenOverride, siteIdOverride, passwordOverride, emb
               {!isMobile && !embedded && data.shareType === 'collection' && requestedRelatedSiteId && <a className="share-topbar-btn" href={`/s/wp/${encodeURIComponent(token!)}`}>返回合集</a>}
               {!isMobile && !embedded && isOwner && data.shareType === 'collection' && <button className="share-topbar-btn" onClick={() => openCollectionManager()}>管理合集</button>}
               {collectionManagerOpen && <HostedCollectionEditor shareToken={token} initialSharing={collectionShareFirst} onClose={() => { setCollectionManagerOpen(false); void fetchShare(password || undefined); }} />}
-              <RelatedDocumentsBar siteId={liveSite.id} variant="toolbar" reviewReader source={{ token, password: password || undefined }}
-                onNavigate={openRelatedDocument} />
               {relatedAccountSite && <SitePreviewModal key={relatedAccountSite.id} site={relatedAccountSite}
                 canToggleComments={relatedAccountSite.ownerUserId === currentUserId}
                 onNavigateRelated={relatedPreview.open}

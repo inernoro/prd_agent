@@ -19,6 +19,7 @@ import {
   Video,
   Users,
   MoreHorizontal,
+  Play,
 } from 'lucide-react';
 import { QuickVideoJobLink, quickVideoJobLabel } from '@/pages/quick-creation-agent/QuickVideoLauncher';
 import type { QcSourceVideoJob } from '@/pages/quick-creation-agent/types';
@@ -391,6 +392,15 @@ export function SiteCard({
                 menuAnchor={relatedMenuAnchor} onMenuClose={closeRelatedMenu}
                 onNavigate={onNavigateRelated ? item => onNavigateRelated(item.id) : undefined} />
             </div> : relatedNavigation}
+            {/* 关联里有视频：单独一个「视频」标，点了直接看，不用先展开关联再找 */}
+            {relatedSummary?.video && !video && onNavigateRelated && <button type="button" data-no-drag data-site-card-video
+              className="inline-flex h-5 items-center gap-1 rounded-[var(--radius-tag)] px-1.5 text-[11px] font-medium backdrop-blur-md"
+              style={{ color: 'var(--text-primary)', background: 'var(--scrim-badge-bg)', border: '1px solid var(--scrim-badge-border)' }}
+              title={`看视频：${relatedSummary.video.title}`} aria-label={`看视频：${relatedSummary.video.title}`}
+              onClick={() => onNavigateRelated(relatedSummary.video!.id)}><Play size={10} fill="currentColor" />视频</button>}
+            {/* 视频还在做、或做好了还没挂进关联时才显示进度；挂进关联后由上面的「视频」标接替 */}
+            {videoJob && !(videoJob.status === 'done' && relatedSummary?.video) && <QuickVideoJobLink job={videoJob} from="web-pages"
+              className="h-5 max-w-[160px] truncate !py-0 text-[11px]" />}
             {statusItems.length > 0 && <span data-site-shared-badge={shared ? '' : undefined} className="inline-flex items-center">
               <span className="hidden items-center gap-1 @[235px]:inline-flex" aria-label={statusItems.map(item => item.label).join('、')}>
                 {statusItems.map(item => <span key={item.label} title={item.label} className="inline-flex h-4 w-4 items-center justify-center rounded" style={{ color: 'var(--text-secondary)', background: 'var(--scrim-badge-bg)' }}>{item.icon}</span>)}
@@ -406,8 +416,7 @@ export function SiteCard({
           {video && <span className="pointer-events-none absolute bottom-2 left-2 z-10 inline-flex size-6 items-center justify-center rounded-full bg-black/65 text-white" aria-hidden>
             <FormIcon size={15} />
           </span>}
-          {videoJob ? <QuickVideoJobLink job={videoJob} from="web-pages" className="absolute right-2 top-2 z-20 max-w-[calc(100%-2.75rem)] truncate" />
-            : form !== 'html' && <span data-site-card-type
+          {form !== 'html' && <span data-site-card-type
             className={`absolute top-2 z-20 inline-flex items-center gap-[3px] backdrop-blur-md transition-[right] [@media(hover:none)]:right-11 group-hover:right-11 group-focus-within:right-11 ${selected || selectionMode ? 'right-11' : 'right-2'}`}
             style={{ height: 20, padding: '0 4px', borderRadius: 'var(--radius-tag)', fontFamily: 'var(--font-code)', fontSize: 9,
               background: 'var(--scrim-badge-bg)', color: 'var(--text-secondary)', border: '1px solid var(--scrim-badge-border)' }}

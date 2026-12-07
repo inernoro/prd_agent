@@ -40,6 +40,10 @@ public class HostedSite
     [BsonIgnore]
     public bool IsCodeVideo => SourceRef?.StartsWith("code-film:", StringComparison.Ordinal) == true;
 
+    /// <summary>代码视频或上传的视频包装站；关联里用它把「视频」和普通文档分开显示。</summary>
+    [BsonIgnore]
+    public bool IsVideo => IsCodeVideo || string.Equals(WrappedAssetType, "video", StringComparison.OrdinalIgnoreCase);
+
     /// <summary>最近一次内容重传的幂等引用；普通重传会清空。</summary>
     [JsonIgnore]
     public string? LastReuploadRef { get; set; }
