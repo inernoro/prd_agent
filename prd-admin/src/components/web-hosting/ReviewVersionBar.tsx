@@ -59,7 +59,9 @@ export function ReviewVersionBar({ review, canUpload, renderPreview = true, read
       });
     }} />;
   // 替换入口在「⋯」里：页头只留文件框和进行中 / 失败的提示，不再时有时无地占中间的位置
-  if (!review.showVersionHistory && inputRef) return canUpload ? <div className="review-version-control">
+  // 空闲时这一格只有隐藏的文件框：标 data-idle，页头就不再给它留出中间一栏
+  if (!review.showVersionHistory && inputRef) return canUpload ? <div className="review-version-control"
+    data-idle={review.uploading || replacementFailed ? undefined : ''}>
     {review.uploading && <span className="review-replace-status" role="status"><MapSpinner size={14} />正在替换内容…</span>}
     {uploadInput}
     {replacementFailed && <span className="review-version-error" role="alert">{review.error || '替换未完成，请重试。'}</span>}

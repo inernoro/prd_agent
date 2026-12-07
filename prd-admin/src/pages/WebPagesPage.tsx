@@ -109,7 +109,7 @@ import { MobileBottomSheet } from '@/components/mobile/MobileBottomSheet';
 import { MobileFab } from '@/components/mobile/MobileFab';
 import SiteWorkbench, { type WorkbenchTarget } from '@/components/web-hosting/workbench/SiteWorkbench';
 import { getEmergenceHandoff } from '@/services';
-import GenerateSiteMenu from '@/components/web-hosting/GenerateSiteMenu';
+import NewSiteMenu from '@/components/web-hosting/NewSiteMenu';
 import GenerationSettingsDrawer from '@/components/web-hosting/GenerationSettingsDrawer';
 import { parseDesignArtifactLaunch } from '@/lib/designArtifactLaunch';
 import { listQuickCreationTemplates } from '@/services/real/quickCreation';
@@ -1565,14 +1565,12 @@ export default function WebPagesPage() {
   // 「从个人空间添加」只留左栏底部那一处，不在两个地方各摆一遍。
   const desktopActions = workspaceTab === 'library' && (currentSpace.kind !== 'team' || canEditInWebHosting(myWebHostingRole)) && (
     <div className="web-hosting-toolbar-actions toolbar-actions">
-      <Button size="sm" variant="ghost" onClick={() => navigate("/web-pages/new-document")}>按模版新建文档</Button>
-      <GenerateSiteMenu
+      <NewSiteMenu
         onGenerate={openQuickCreation}
+        onUpload={openCreateUploadDialog}
+        onNewDocument={() => navigate('/web-pages/new-document')}
         onOpenSettings={() => setShowGenerationSettings(true)}
       />
-      <Button data-tour-id="webpages-upload-primary" size="sm" variant="secondary" onClick={openCreateUploadDialog}>
-        <Upload size={14} className="mr-1" /> 上传网页
-      </Button>
     </div>
   );
 

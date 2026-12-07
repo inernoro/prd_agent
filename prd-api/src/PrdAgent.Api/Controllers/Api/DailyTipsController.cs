@@ -674,7 +674,7 @@ public sealed class DailyTipsController : ControllerBase
                         new() { Selector = $":is({libraryTab}, {mobileToolbar})", Title = "第 1 步：打开资产库", Body = "资产库集中存放你的 HTML、ZIP 站点、Markdown、PDF 和视频。电脑上如果正在看「分享」，先点「资产库」回到网页列表。", NavigateTo = "/web-pages" },
                         new() { Selector = $":is([data-tour-id=webpages-team-switcher], {mobileToolbar})", Title = "第 2 步：确认当前空间", Body = "个人空间存放自己的网页，团队空间供成员协作。电脑上从左栏顶部切换，手机上可在搜索栏下方确认当前空间。" },
                         new() { Selector = LibraryTarget("[data-tour-id=webpages-toolbar]", mobileToolbar), Title = "第 3 步：查找网页", Body = "按标题、描述或标签搜索。只想看已公开或未公开的网页时，电脑上在左栏选，手机上点「筛选」。" },
-                        new() { Selector = LibraryTarget("[data-tour-id=webpages-upload-primary]", "[data-tour-id=webpages-mobile-upload]"), Title = "第 4 步：上传网页", Body = "在资产库点「上传网页」，选好文件就开始传，标题传完再改。ZIP 里有好几个网页时，会让你看着预览选首页。上传和生成需要个人空间或团队编辑权限。" },
+                        new() { Selector = LibraryTarget("[data-tour-id=webpages-new-menu]", "[data-tour-id=webpages-mobile-upload]"), Title = "第 4 步：上传网页", Body = "在资产库右上角点「新建」，选「上传网页」（也可以把文件拖进右侧快捷面板的「上传并分享」），选好文件就开始传，标题传完再改。ZIP 里有好几个网页时，会让你看着预览选首页。上传和生成需要个人空间或团队编辑权限。" },
                         new() { Selector = LibraryTarget("[data-tour-id=webpages-group-pills]", "[data-tour-id=webpages-mobile-filter]"), Title = "第 5 步：整理网页", Body = "电脑可按时间、文件夹、分组或来源组织，具体选项取决于当前空间。在左栏选择个人文件夹或团队分组。手机从「筛选」调整分组。" },
                         new() { Selector = LibraryTarget("[data-tour-id=webpages-display-popover]", "[data-tour-id=webpages-mobile-filter]"), Title = "第 6 步：排序和切换视图", Body = "电脑上点「显示」可设置排序和卡片尺寸，旁边可切换网格和列表。手机上点「筛选」，在面板内调整排序和显示方式。" },
                         new() { Selector = LibraryTarget("[data-hosted-site-id]", "[data-tour-id=webpages-card]"), Title = "第 7 步：打开或管理网页", Body = "卡片或列表行可以预览和分享网页。打开预览后可看评论，有权限时可在「设置」里开启「显示历史版本」，让读者在阅读页切换版本。" },
@@ -689,7 +689,7 @@ public sealed class DailyTipsController : ControllerBase
                 "从网页托管打开快速创作，用稿件做成视频，完成后可发布到网页托管。",
                 "/web-pages",
                 "跟我做",
-                LibraryTarget("[data-tour-id=webpages-generate-primary]", "[data-tour-id=webpages-mobile-generate]"),
+                LibraryTarget("[data-tour-id=webpages-new-menu]", "[data-tour-id=webpages-mobile-generate]"),
                 1,
                 new DailyTipAutoAction
                 {
@@ -697,7 +697,7 @@ public sealed class DailyTipsController : ControllerBase
                     Steps = new List<DailyTipTourStep>
                     {
                         new() { Selector = $":is({libraryTab}, {mobileToolbar})", Title = "先准备一份稿件", Body = "进入资产库，选个人空间或有编辑权限的团队空间。可以准备 Markdown、TXT 稿件或知识库文档，也可以进入快速创作后用示例稿件练习。", NavigateTo = "/web-pages" },
-                        new() { Selector = LibraryTarget("[data-tour-id=webpages-generate-primary]", "[data-tour-id=webpages-mobile-generate]"), Title = "打开「生成」，把稿件做成视频", Body = "点资产库右上角「生成」（手机在右下角）。进快速创作后，把输入框下方的「网页」切换为「视频」，再点「+」放进稿件，选好风格后点「生成」。如出现分镜或试看，按提示确认。成片可在「我的作品」回看，也可点「发布到网页托管」。" },
+                        new() { Selector = LibraryTarget("[data-tour-id=webpages-new-menu]", "[data-tour-id=webpages-mobile-generate]"), Title = "打开「生成」，把稿件做成视频", Body = "点资产库右上角「新建」，选「AI 生成网页或视频」（手机在右下角点「生成」）。进快速创作后，把输入框下方的「网页」切换为「视频」，再点「+」放进稿件，选好风格后点「生成」。如出现分镜或试看，按提示确认。成片可在「我的作品」回看，也可点「发布到网页托管」。" },
                     },
                 },
                 recommendFrom: new DateTime(2026, 12, 1, 16, 0, 0, DateTimeKind.Utc)),

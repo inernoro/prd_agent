@@ -186,10 +186,16 @@ test('网页托管生成入口与 V10 手机输入框', async ({ page }, testInf
   await expect(workspace).toHaveAttribute('data-workspace-tab', 'library');
   const toolbar = page.locator('.web-hosting-toolbar-actions');
   await expect(toolbar.getByRole('button', { name: '合集', exact: true })).toHaveCount(0);
-  await expect(toolbar.getByRole('button', { name: '上传网页', exact: true })).toBeVisible();
-  await testInfo.attach('网页托管工具条', { body: await toolbar.screenshot(), contentType: 'image/png' });
-  const desktopGenerate = toolbar.getByRole('button', { name: '生成', exact: true });
-  await expect(desktopGenerate, '视频小技巧的桌面生成按钮需要保留锚点').toHaveAttribute('data-tour-id', 'webpages-generate-primary');
+  // 生成、上传、按模版新建文档与生成设置都收进顶栏唯一的「新建」菜单
+  const newMenu = toolbar.locator('[data-tour-id="webpages-new-menu"]');
+  await expect(newMenu, '教程锚在常驻的「新建」按钮上').toBeVisible();
+  await expect(toolbar.getByRole('button', { name: '上传网页', exact: true })).toHaveCount(0);
+  await newMenu.click();
+  const menu = page.getByRole('menu', { name: '新建' });
+  await expect(menu.getByRole('menuitem')).toHaveText(['AI 生成网页或视频', '上传网页', '按模版新建文档', '生成设置']);
+  await testInfo.attach('网页托管新建菜单', { body: await page.screenshot(), contentType: 'image/png' });
+  const desktopGenerate = menu.getByRole('menuitem', { name: 'AI 生成网页或视频' });
+  await expect(desktopGenerate).toHaveAttribute('data-tour-id', 'webpages-generate-primary');
   await desktopGenerate.click();
   await expect(page.locator('[data-qc-ready=compose]')).toHaveAttribute('data-output', 'web');
   const landingBackground = page.locator('img.qc-landing-background');
