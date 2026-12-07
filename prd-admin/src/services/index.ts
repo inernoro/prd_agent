@@ -2144,6 +2144,7 @@ export {
   cancelEmergenceRunReal as cancelEmergenceRun,
   watchEmergenceRunReal as watchEmergenceRun,
   makeEmergenceWorkReal as makeEmergenceWork,
+  getEmergenceSampleReal as getEmergenceSample,
   listEmergenceLensesReal as listEmergenceLenses,
   addEmergenceLensesReal as addEmergenceLenses,
   removeEmergenceDeckReal as removeEmergenceDeck,

@@ -582,6 +582,11 @@ public class EmergenceController : ControllerBase
     // 论点和追问
     // ─────────────────────────────────────────────
 
+    /// <summary>第一篇材料：什么都没放时，点涌现就从这篇长方向。正文给前端放进范围，段落给首页那条河</summary>
+    [HttpGet("sample")]
+    public IActionResult Sample() =>
+        Ok(ApiResponse<object>.Ok(new { title = EmergenceSample.Title, content = EmergenceSample.Content, paragraphs = EmergenceSources.Read(EmergenceSample.Content, EmergenceSample.Title).Paragraphs }));
+
     /// <summary>自己的论点排在前面，后面是内置的几副</summary>
     [HttpGet("lenses")]
     public async Task<IActionResult> ListLenses()

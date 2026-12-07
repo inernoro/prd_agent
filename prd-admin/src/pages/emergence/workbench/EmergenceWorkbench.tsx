@@ -25,7 +25,7 @@ import { WORK_REGISTRY } from '@/components/emergence/works';
 import { TrialSheet } from './TrialSheet';
 import { Sky } from './FlatArt';
 import { Core, DirectionFace, Orbits, Planet, planetOf } from './Stars';
-import { growingRun, probingRun, runningOf, useSession, useWorkbench } from './store';
+import { growingRun, probingRun, runningOf, sampleOn, useSession, useWorkbench } from './store';
 import { useKeyboardInset } from './useKeyboardInset';
 import { Hero, type Flight } from './hero/Hero';
 import { useStill } from './hero/motion';
@@ -56,8 +56,8 @@ const QUESTIONS = ['几份材料哪里矛盾？', '真正的问题是什么？',
 /* ── 输入框只管提问。涌现是另一件事，有自己的位置：首页在星系核下面，聊天时在右边 ── */
 function Composer({ studio }: { studio: boolean }) {
   const session = useSession();
-  const { draft, note, waiting } = useWorkbench(useShallow(s => ({ draft: s.draft, note: s.note, waiting: s.busy })));
-  const { patch, ask, addFiles, removeMaterial, setSystem } = useWorkbench.getState();
+  const { draft, note, waiting, sample, useSample, withSample } = useWorkbench(useShallow(s => ({ draft: s.draft, note: s.note, waiting: s.busy, sample: s.sample, useSample: s.useSample, withSample: sampleOn(s) })));
+  const { patch, ask, addFiles, removeMaterial, setSystem, setSample } = useWorkbench.getState();
   const [picking, setPicking] = useState(false);
   const [adding, setAdding] = useState(false);
   const file = useRef<HTMLInputElement>(null);
@@ -69,10 +69,14 @@ function Composer({ studio }: { studio: boolean }) {
 
   return (
     <div className="emw-compose" data-studio={studio || undefined} data-tour-id="emergence-seed-input">
-      <Slide className="emw-scope" data-testid="scope" data-count={session.materials.length}>
+      <Slide className="emw-scope" data-testid="scope" data-tour-id="emergence-scope" data-count={session.materials.length}>
         <span>本次范围</span>
-        <button type="button" className="emw-chip" data-testid="scope-system" aria-pressed={session.system} disabled={busy || (session.system && !own.length)}
-          style={session.system ? toneOf(session.materials.length ? toneVar(session, 'system') : 'var(--emw-m0)') : undefined} onClick={() => void setSystem(!session.system)}>
+        {/* 还没放材料：先给一篇示例当边界，点涌现时放进来；放了自己的就让开 */}
+        {sample && !session.id && !own.length && <button type="button" className="emw-chip" data-testid="scope-sample" aria-pressed={useSample} disabled={busy || (useSample && !session.system)}
+          title="示例材料：点涌现或提问时放进范围。放进你自己的材料，它就让开" style={useSample ? toneOf('var(--emw-m0)') : undefined} onClick={() => setSample(!useSample)}>
+          {useSample ? <i aria-hidden /> : <Plus size={12} aria-hidden />}{sample.title}</button>}
+        <button type="button" className="emw-chip" data-testid="scope-system" aria-pressed={session.system} disabled={busy || (session.system && !own.length && !withSample)}
+          style={session.system ? toneOf(session.materials.length ? toneVar(session, 'system') : withSample ? 'var(--emw-m1)' : 'var(--emw-m0)') : undefined} onClick={() => void setSystem(!session.system)}>
           {session.system ? <i aria-hidden /> : <Plus size={12} aria-hidden />}系统能力</button>
         {own.map(m => (
           <span key={m.id} className="emw-chip" data-testid="scope-material" data-state={m.state} title={m.message ?? (m.readTo < m.paragraphs ? `共 ${m.paragraphs} 段，一次只读得完前 ${m.readTo} 段` : undefined)} style={tone(session, m.id)}><i aria-hidden />
@@ -218,7 +222,7 @@ export function EmergenceWorkbench() {
     onExit: () => { startNew(); void loadHistory(); },
     onRestore: id => { void open(id, { node: asked.current }); asked.current = undefined; },
   });
-  useEffect(() => { void loadHistory(); }, [loadHistory]);
+  useEffect(() => { void loadHistory(); void useWorkbench.getState().loadSample(); }, [loadHistory]);
   /* 从网页或条目回来时，那边可能刚做完 */
   useEffect(() => {
     const now = useWorkbench.getState().session;
@@ -258,7 +262,8 @@ export function EmergenceWorkbench() {
   if (from.mode !== mode) setFrom({ mode, home: from.mode === 'home', flying: from.mode === 'home' && mode === 'gather' && live });
   const flying = mode === 'gather' && from.mode === 'gather' && from.flying, flight = useRef<Flight>({ at: 1 });
   const landed = useCallback(() => setFrom(f => ({ ...f, flying: false })), []);
-  const river = useRiverLines(session, mode === 'home', isMobile);
+  const { sample, withSample } = useWorkbench(useShallow(s => ({ sample: s.sample, withSample: sampleOn(s) })));
+  const river = useRiverLines(session, mode === 'home', isMobile, withSample ? sample : undefined);
   /* 地址里写着要打开哪一次，正要去读：不先亮一下首页 */
   const arriving = !session.id && opening === 'idle' && Boolean(params.get('tree'));
   const go = async () => { setHeld(true); await launch(); setHeld(false); };
@@ -299,7 +304,7 @@ export function EmergenceWorkbench() {
       {mode === 'home' && <div className="emw-home" onScroll={e => slide(e.currentTarget.scrollTop)}>
         {opening === 'missing' && (missingId ? <ReadAgain text={missingReason} onRetry={() => void open(missingId)} /> : <p className="emw-error" role="alert">{missingReason}</p>)}
         <section className="emw-hero">
-          <div><h1 data-tour-id="emergence-hero-title"><span>材料放进来，</span><span>方向浮出来。</span></h1><Composer studio={false} /><p>不想提问，就点这颗太阳，从{session.materials.some(m => m.kind !== 'system') ? `这 ${session.materials.length} 份材料` : '系统能力'}里长出三个方向。</p></div>
+          <div><h1 data-tour-id="emergence-hero-title"><span>材料放进来，</span><span>方向浮出来。</span></h1><Composer studio={false} /><p>不想提问，就点这颗太阳，从{session.materials.some(m => m.kind !== 'system') ? `这 ${session.materials.length} 份材料` : withSample && sample ? `《${sample.title}》` : '系统能力'}里长出三个方向。</p></div>
           <div className="emw-ignite" data-tour-id="emergence-dimensions"><button type="button" className="emw-corebtn" data-testid="launch" disabled={waiting} onClick={() => void go()}>{waiting ? <MapSpinner size={22} /> : <>直接<br />涌现</>}</button></div>
         </section>
         <section className="emw-recent" aria-label="最近涌现" data-tour-id="emergence-tree-list"><h2>最近涌现</h2>{historyError ? <ReadAgain text={historyError} onRetry={() => void loadHistory()} /> : !history ? <MapSectionLoader text="正在读取" /> : past.length ? <HistoryGrid row items={past.slice(0, 4)} onOpen={pickHistory} /> : <p>做过的涌现会出现在这里。</p>}</section>

@@ -72,6 +72,14 @@ public class EmergenceProbeTests
     }
 
     [Fact]
+    public void Sample_has_a_title_and_enough_paragraphs_to_be_a_boundary()
+    {
+        EmergenceSample.Title.ShouldStartWith("示例");
+        EmergenceSample.Content.ShouldNotContain("# " + EmergenceSample.Title, customMessage: "标题只给范围那颗胶囊用，正文里不再重复");
+        EmergenceSources.Read(EmergenceSample.Content, EmergenceSample.Title).Paragraphs.Count.ShouldBeGreaterThanOrEqualTo(6);
+    }
+
+    [Fact]
     public void Pins_keep_order_drop_unknown_and_default_to_the_three_playouts()
     {
         var all = EmergenceLensService.Standard;
