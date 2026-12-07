@@ -398,6 +398,7 @@ describe('V37 阶段一', () => {
         elements.map(tab => tab.getAttribute('data-check')).filter(id => id !== 'overview').sort());
       expect(methods).toEqual(human ? ['compare', 'human', 'regress', 'smoke'] : ['compare', 'regress', 'smoke']);
       const overview = page.getByRole('tabpanel', { name: /^总览/ });
+      expect(await page.getByText(/已从 V\d+ 改为实施/).count()).toBe(0);
       expect(await overview.getByRole('spinbutton').count()).toBe(0);
       expect(await overview.getByRole('combobox', { name: /PR|环境/ }).count()).toBe(0);
       const start = overview.getByRole('button', { name: /^(开始|开始验收)$/ });
@@ -409,6 +410,67 @@ describe('V37 阶段一', () => {
       expect(commands[0]).toMatchObject({
         type: 'acceptance.start', designId: draft.id, version: version.version, pullRequest: draft.pullRequest,
       });
+    });
+  }, 20_000);
+
+  it.each([
+    { check: 'flow', initial: '流程', choice: '历史易错', target: 'regress' },
+    { check: 'smoke', initial: '冒烟', choice: '流程', target: 'flow' },
+  ])('V41 加一题先定要求和题型，并把同一句话交给智能体或试答（$target）', async ({ check, initial, choice, target }) => {
+    const withMethod = { ...draft, enabledMethods: { [version.version]: [check] } };
+    await withDesignBrowser(() => ({ ...input, designs: [withMethod] }), async (page, commands) => {
+      await page.goto(browserDesignUrl({ ...location, check }));
+      await page.getByRole('button', { name: '加一题', exact: true }).click();
+      const dialog = page.getByRole('dialog', { name: '加一题', exact: true });
+      await dialog.waitFor();
+      expect(await dialog.locator('select').first().getAttribute('name')).toBe('rule');
+      expect(await dialog.getByRole('radio', { name: new RegExp(`^${initial}`) }).isChecked()).toBe(true);
+      await dialog.getByRole('radio', { name: new RegExp(`^${choice}`) }).check();
+      if (target === 'flow') expect(await dialog.getByText('试答通过后将启用「流程」，从下一轮开始考。').isVisible()).toBe(true);
+      const submit = dialog.getByRole('button', { name: '加上，先在设计稿上答一遍' });
+      expect(await submit.isDisabled()).toBe(true);
+      await dialog.locator('[name="expected"]').fill('列表完整可见');
+      const sentence = '在「交接列表」，打开这一屏，应该看到「列表完整可见」。';
+      expect(await dialog.getByText(sentence, { exact: true }).isVisible()).toBe(true);
+      await dialog.getByRole('button', { name: '复制成一句话，让智能体加', exact: true }).click();
+      expect(await page.evaluate(() => navigator.clipboard.readText())).toContain(`A-02 加一道${choice}题：${sentence}`);
+      expect(commands).toEqual([]);
+      await submit.click();
+      await expect.poll(() => commands.length).toBe(1);
+      expect(commands[0]).toMatchObject({ type: 'acceptance.question', method: target, ruleId: 'A-02', screenId: acceptanceScreen.id,
+        expected: '列表完整可见', steps: [{ action: 'expect', check: 'text', equals: '列表完整可见' }] });
+    }, { permissions: ['clipboard-read', 'clipboard-write'] });
+  }, 20_000);
+
+  it('V41 换版开考回读换版记录、重答安排和锁定的实际构建', async () => {
+    const priorVersion = version.version - 1;
+    const next = { ...version, roundPreview: { total: 3, proposedReuse: 1, fromVersion: priorVersion,
+      byWay: { smoke: 1, compare: 1 }, changedScreens: [acceptanceScreen.id] } };
+    const upgrade = { id: 'UPG-fixture-current-round', targetVersion: version.version, status: 'active' as const,
+      startedAt: at, startedBy: author.id, replaces: { id: 'UPG-fixture-prior-round', targetVersion: priorVersion } };
+    const nextEntry = { ...draft, versions: [{ ...version, version: priorVersion }, next], upgrade };
+    const commit = '711ff2693' + 'a'.repeat(31);
+    await withDesignBrowser(() => ({ ...input, designs: [nextEntry], permissions: { ...workspace.permissions!, installedAcceptance: true } }), async (page, commands) => {
+      await page.route(`**/api/projects/${projectId}/design/installed`, route => route.fulfill({ json: { projectId, commit } }));
+      await page.goto(browserDesignUrl(location));
+      const round = page.locator('[data-design-panel="round"]');
+      await round.waitFor();
+      expect(await page.getByText(`已从 V${priorVersion} 改为实施 V${version.version}，V${priorVersion} 的验收记录已保留。`).isVisible()).toBe(true);
+      expect(await page.getByRole('button', { name: `撤回 V${priorVersion}`, exact: true }).isEnabled()).toBe(true);
+      expect(await round.innerText()).toContain('画面重新答：交接列表');
+      expect(await round.innerText()).toContain('历史易错');
+      expect(await round.innerText()).toContain('和上次一致才沿用');
+      expect(await round.getByText('考 PR #52 的预览', { exact: true }).isVisible()).toBe(true);
+      await round.getByRole('button', { name: /改成全部重新答/ }).click();
+      expect(await round.getAttribute('data-scope')).toBe('all');
+      await round.getByRole('button', { name: /改成只答有变化的/ }).click();
+      expect(await round.getAttribute('data-scope')).toBe('changed');
+      await round.getByText('更换验收环境', { exact: true }).click();
+      await round.getByRole('combobox', { name: '考哪个环境' }).selectOption('installed');
+      await round.getByText('考主站 711ff26', { exact: true }).waitFor();
+      await round.getByRole('button', { name: '开始', exact: true }).click();
+      await expect.poll(() => commands.length).toBe(1);
+      expect(commands[0]).toMatchObject({ type: 'acceptance.start', target: 'installed', scope: 'changed', commit });
     });
   }, 20_000);
 
@@ -993,6 +1055,33 @@ describe('V17 交付工作区', () => {
         expectedBaseline: 2, reason: '复核历史版本的成员列表。' });
     });
   }, 20_000);
+
+  it('大屏是真全屏：画面铺满屏幕，控件停下就收起，动一下回来，Esc 退出', async () => {
+    const input = { ...workspace, designs: [layoutDraft] };
+    /* 弹窗的 Tailwind 类不在静态页里，单独列出来让样式生成 */
+    const dialogClasses = '<div class="fixed left-[50%] top-[50%] z-50 flex w-full max-w-lg translate-x-[-50%] translate-y-[-50%] flex-col border border-border bg-card shadow-lg sm:rounded-lg overflow-hidden absolute right-4 top-4 z-10"></div>';
+    const css = await layoutStyles(design(`&design=${layoutDraft.id}&version=4`, input) + dialogClasses, draftHeaderStyles);
+    await withDesignBrowser(() => input, async page => {
+      await page.goto(browserDesignUrl({ design: layoutDraft.id, version: '4' }));
+      await applyFixtureStyles(page, css);
+      await page.getByRole('button', { name: '大屏', exact: true }).click();
+      const stage = page.getByRole('dialog');
+      await expect.poll(() => page.evaluate(() => Boolean(document.fullscreenElement))).toBe(true);
+      const canvas = (await stage.locator('.dw-canvas').boundingBox())!;
+      expect([canvas.x, canvas.y, canvas.width, canvas.height].map(Math.round)).toEqual([0, 0, 1280, 800]);
+      const exit = stage.getByRole('button', { name: '退出大屏', exact: true });
+      expect(await exit.isVisible()).toBe(true);
+      expect(await stage.getByRole('button', { name: '关闭', exact: true }).isVisible()).toBe(false);
+      await expect.poll(() => stage.getAttribute('data-idle'), { timeout: 5000 }).toBe('true');
+      await expect.poll(() => stage.locator('header').first().evaluate(node => getComputedStyle(node).opacity)).toBe('0');
+      await page.mouse.move(4, 400); await page.mouse.move(6, 420);
+      await expect.poll(() => stage.getAttribute('data-idle')).toBeNull();
+      await expect.poll(() => stage.locator('header').first().evaluate(node => getComputedStyle(node).opacity)).toBe('1');
+      await page.keyboard.press('Escape');
+      await expect.poll(() => page.getByRole('dialog').count()).toBe(0);
+      expect(await page.evaluate(() => Boolean(document.fullscreenElement))).toBe(false);
+    }, { viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
+  }, 25_000);
 
   it('交付、验收和记录切换时可见页签及原有操作保持原位', async () => {
     const input = { ...workspace, designs: [layoutDraft] };

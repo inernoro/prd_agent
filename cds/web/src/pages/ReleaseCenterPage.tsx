@@ -1,4 +1,5 @@
 import { MotionLink as Link, useSurfaceNavigate as useNavigate } from '@/components/layout/RouteMotion';
+import { PendingIndexReminder } from './release-center/PendingIndexReminder';
 import { RELEASE_CENTER_BODY_CLASS, RELEASE_CENTER_SECTIONS_CLASS, ReleaseCenterNavigation, ReleaseCenterSkeleton } from '@/components/skeletons/ReleaseCenterSkeleton';
 /**
  * 站点发布中心 v2 —— 环境是骨架，不是一堆等权重的配置方框。
@@ -24,6 +25,7 @@ import { Plus, RefreshCw, Rocket } from 'lucide-react';
 import { AppShell, Crumb, PaletteHint, TopBar, Workspace, useCanManageConsole } from '@/components/layout/AppShell';
 import { Button } from '@/components/ui/button';
 import { ApiError, apiRequest } from '@/lib/api';
+import { useMeasuredWide } from '@/hooks/useMeasuredWide';
 import { useNowTick } from '@/hooks/useNowTick';
 import {
   initialReleaseCenterProject,
@@ -102,25 +104,6 @@ type LoadState =
  */
 type CenterSection = ReleaseCenterSection;
 
-/**
- * 宽屏判定走**实测宽度**而不是媒体查询：阈值是七列环境表放得下的内容区宽度。
- * 媒体查询量的是视口，这里量的是内容区，左侧还有一条图标栏，两者对不上。
- */
-function useMeasuredWide(threshold = 1100): [React.RefObject<HTMLDivElement>, boolean] {
-  const ref = useRef<HTMLDivElement>(null);
-  const [wide, setWide] = useState(true);
-  useEffect(() => {
-    const node = ref.current;
-    if (!node) return undefined;
-    const apply = (): void => setWide(node.offsetWidth >= threshold);
-    apply();
-    const observer = new ResizeObserver(apply);
-    observer.observe(node);
-    return () => observer.disconnect();
-  }, [threshold]);
-  return [ref, wide];
-}
-
 export function ReleaseCenterPage(): JSX.Element {
   const canManageConsole = useCanManageConsole();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -155,7 +138,7 @@ export function ReleaseCenterPage(): JSX.Element {
   const navigate = useNavigate();
   const [section, setSection] = useState<CenterSection>(() => releaseCenterSection(searchParams));
   const [fleetSort, setFleetSort] = useState<FleetSortKey>('severity');
-  const [rootRef, wide] = useMeasuredWide();
+  const [rootRef, wide] = useMeasuredWide(1100); // 七列环境表放得下的宽度
   const configCardRef = useRef<HTMLDivElement>(null);
   // 各分区共用一个滚动容器：换分区要回到顶部，否则新分区一打开就停在半中间。
   const bodyRef = useRef<HTMLDivElement>(null);
@@ -755,6 +738,7 @@ export function ReleaseCenterPage(): JSX.Element {
             ) : null}
 
             {state.status === 'error' ? <ErrorBlock message={state.message} /> : null}
+            {projectAvailable ? <PendingIndexReminder projectId={projectId} /> : null}
             {projectsLoaded && !projectAvailable && state.status !== 'error' ? <div role="alert" className="rounded-md border border-warn/30 bg-warn-soft p-5 text-sm">{projects.length ? '当前链接或上次选择的项目不在此实例中，请从上方重新选择项目。' : '当前实例还没有可用项目，请先创建项目。'}</div> : null}
             {state.status === 'ok' && refreshError ? <div role="alert" className="mb-4 space-y-2 rounded-md border border-destructive/30 p-3 text-sm">
               <p>刷新失败，保留上次结果：{refreshError}</p>

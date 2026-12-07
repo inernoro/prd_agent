@@ -173,6 +173,11 @@ export function DesignWorkspacePage() {
   const recordDelivery = isDesignRecordDelivery(params, hash);
   const tab = requestedTab === 'accept' || requestedTab === 'delivery' && params.get('part') === 'checks' ? 'accept'
     : requestedTab === 'log' || recordDelivery ? 'log' : 'delivery';
+  const roundSwitch = draftVisible && tab === 'accept' && entry && version && activeUpgrade?.targetVersion === version.version
+    && !entry.runs.some(run => run.version === version.version) && activeUpgrade.replaces;
+  const visibleSwitch = currentSwitch ?? (roundSwitch && entry && activeUpgrade ? {
+    designId: entry.id, from: roundSwitch.targetVersion, to: activeUpgrade.targetVersion, upgradeId: activeUpgrade.id, undoing: false,
+  } : undefined);
   const logView = recordDelivery ? 'delivery' : 'versions';
   const comparing = tab === 'delivery' && (requestedTab === 'diff' || params.get('compare') === '1');
   const requestedFull = params.get('full');
@@ -284,6 +289,27 @@ export function DesignWorkspacePage() {
   const reviewVersion = modalEntry?.versions.find(item => item.version === review?.version);
   const largeEntry = (largeSource.data ?? workspace)?.designs.find(item => item.id === large?.entryId);
   const largeVersion = largeEntry?.versions.find(item => item.version === large?.version);
+  /* 大屏里标题、工具和画面列表浮在画面上，2.5 秒不动就收起；动鼠标、按键、点一下就回来 */
+  const largeFull = useRef(false), largeTimer = useRef<number>();
+  const [largeIdle, setLargeIdle] = useState(false);
+  const wakeLarge = useCallback(() => {
+    setLargeIdle(false); window.clearTimeout(largeTimer.current);
+    largeTimer.current = window.setTimeout(() => setLargeIdle(true), 2500);
+  }, []);
+  const largeOpen = Boolean(large);
+  useEffect(() => {
+    if (!largeOpen) return undefined;
+    wakeLarge();
+    /* 在全屏里按 Esc，浏览器先退出全屏、页面收不到按键：退出全屏就等于退出大屏 */
+    const changed = () => {
+      if (document.fullscreenElement) { largeFull.current = true; return; }
+      if (!largeFull.current) return;
+      largeFull.current = false; setLarge(undefined);
+      window.requestAnimationFrame(() => returnFocus.current?.isConnected && returnFocus.current.focus());
+    };
+    document.addEventListener('fullscreenchange', changed);
+    return () => { document.removeEventListener('fullscreenchange', changed); window.clearTimeout(largeTimer.current); setLargeIdle(false); };
+  }, [largeOpen, wakeLarge]);
   const onChange = (fields: Record<string, string>, replace = false) => {
     const next = new URLSearchParams(params);
     for (const [key, value] of Object.entries(fields)) {
@@ -325,10 +351,16 @@ export function DesignWorkspacePage() {
   };
   const openLarge = (row: DesignEntry, version: DesignVersion) => {
     returnFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    /* 大屏就是真全屏：只能在这次点击里向浏览器要，离开点击就要不到了。浏览器不给（如 iPhone）就铺满窗口 */
+    const root = document.documentElement;
+    if (!document.fullscreenElement && root.requestFullscreen) root.requestFullscreen({ navigationUI: 'hide' }).catch(() => undefined);
     setLarge({ entryId: row.id, version: version.version });
   };
   const replayFocus = () => window.requestAnimationFrame(() => returnFocus.current?.isConnected && returnFocus.current.focus());
-  const closeLarge = () => { setLarge(undefined); replayFocus(); };
+  const closeLarge = () => {
+    if (largeFull.current && document.fullscreenElement) document.exitFullscreen().catch(() => undefined);
+    largeFull.current = false; setLarge(undefined); replayFocus();
+  };
   const closeReview = () => { setReview(undefined); replayFocus(); };
   const openFull = (view: DesignFullView, fields?: Record<string, string>, trigger?: HTMLButtonElement) => {
     const menu = trigger?.closest<HTMLDetailsElement>('details[data-design-panel="design-info"]');
@@ -554,14 +586,14 @@ export function DesignWorkspacePage() {
   const messages = <>
     {issue && <div className="dw-message ep-error" role="alert">{issue}</div>}
     {notice && <p className="dw-message" role="status">{notice}</p>}
-    {currentSwitch && <p className="dw-message dw-switch-notice" role="status" tabIndex={-1} ref={switchNoticeRef}>
-      {currentSwitch.undoing ? `已改回实施 V${currentSwitch.to}。`
-        : `已从 V${currentSwitch.from} 改为实施 V${currentSwitch.to}，V${currentSwitch.from} 的验收记录保留。`}
-      {!currentSwitch.undoing && canSwitch && <button className="ep-link dw-switch-undo" type="button" data-action="undo-switch"
-        disabled={busy || activeUpgrade?.id !== currentSwitch.upgradeId}
-        onClick={() => void switchImplementation(currentSwitch.designId,
-          { id: currentSwitch.upgradeId, targetVersion: currentSwitch.to }, currentSwitch.from,
-          `撤回刚才的切换：V${currentSwitch.from} 改为 V${currentSwitch.to}`, true)}>改回 V{currentSwitch.from}</button>}
+    {visibleSwitch && <p className="dw-message dw-switch-notice" role="status" tabIndex={-1} ref={switchNoticeRef}>
+      {visibleSwitch.undoing ? `已改回实施 V${visibleSwitch.to}。`
+        : `已从 V${visibleSwitch.from} 改为实施 V${visibleSwitch.to}，V${visibleSwitch.from} 的验收记录${tab === 'accept' ? '已' : ''}保留。`}
+      {!visibleSwitch.undoing && canSwitch && <button className="ep-link dw-switch-undo" type="button" data-action="undo-switch"
+        disabled={busy || activeUpgrade?.id !== visibleSwitch.upgradeId}
+        onClick={() => void switchImplementation(visibleSwitch.designId,
+          { id: visibleSwitch.upgradeId, targetVersion: visibleSwitch.to }, visibleSwitch.from,
+          `撤回实施切换：V${visibleSwitch.from} 改为 V${visibleSwitch.to}`, true)}>{tab === 'accept' ? '撤回' : '改回'} V{visibleSwitch.from}</button>}
     </p>}
   </>;
   return <AppShell active="design" topbar={breadcrumbs} wide>
@@ -724,7 +756,8 @@ export function DesignWorkspacePage() {
     {assignment && <DesignReviewerDialog key={`${project}/${assignment.id}`} project={project} entry={assignment} command={command}
       busy={busy} close={() => setAssignReviewers(undefined)} />}
     {large && <Dialog open onOpenChange={open => { if (!open) closeLarge(); }}>
-      <DialogContent className="dw-stage ep-dialog" frame onCloseAutoFocus={event => { event.preventDefault(); replayFocus(); }}>
+      <DialogContent className="dw-stage ep-dialog" frame data-idle={largeIdle || undefined} onPointerMove={wakeLarge} onPointerDown={wakeLarge}
+        onKeyDown={wakeLarge} onCloseAutoFocus={event => { event.preventDefault(); replayFocus(); }}>
         <header><DialogTitle>{largeVersion ? `${largeVersion.title} · V${largeVersion.version}` : '大屏查看'}</DialogTitle><button className="ep-button" type="button" onClick={closeLarge}><X />退出大屏</button></header>
         <DialogDescription className="sr-only">方向键切换画面，按 C 显示评论，按 Esc 退出。</DialogDescription>
         {largeEntry && largeVersion?.prototypeId ? <DesignCanvas {...canvasCommon} entry={largeEntry} version={largeVersion} comparing={false} active={!review} full onEscape={closeLarge}

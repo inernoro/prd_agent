@@ -13,7 +13,7 @@
 .emw, :is(.emw-picker, .emw-history, .emw-trial, .emw-lens-dialog, .emw-export) { --emw-room: 6px; }
 :is(.emw, .emw-picker, .emw-history, .emw-trial, .emw-lens-dialog, .emw-export) :is(button, textarea, input, select):focus-visible { outline: 2px solid var(--emw-core); outline-offset: 2px; }
 :is(.emw .emw-lenses section > button, .emw .emw-decks button, .emw-lens-dialog li > button, .emw-picker .emw-pick, .emw .emw-root-list li > button, .emw-trial .emw-finding input):focus-visible { outline-offset: -2px; }
-:is(.emw-dir, .emw-kid)[data-selected] { outline: 3px solid var(--planet); }
+.emw-dir[data-selected] { outline: 3px solid var(--planet); }
 .emw .emw-lenses section > button[aria-pressed=true] { outline: 2px solid var(--emw-paper); outline-offset: -2px; }
 .emw-sun[aria-pressed=true] > span:last-child { outline: 3px solid var(--emw-core); outline-offset: 7px; }
 .react-flow .react-flow__node[data-over] > *, [data-armed] .react-flow__node-emergence:hover > * { outline: 4px dashed var(--emw-paper); outline-offset: 5px; border-radius: var(--radius-panel); }
@@ -254,10 +254,12 @@
 .emw-origin > p { position: relative; margin: 4px 0 0; font-size: 13px; color: var(--emw-core); }
 .emw-twig { stroke-width: 2; }
 .emw-dashed { stroke: var(--emw-planet-3); stroke-dasharray: 2 8; stroke-linecap: round; animation: none; }
-.emw-dir { position: relative; width: 100%; padding: 46px 17px 10px; border-radius: var(--radius-panel); background: color-mix(in srgb, var(--planet) 18%, var(--bg-base)); transition: background .2s; }
+/* 卡片是一张深色的纸：中性底、顶上一道细亮边、系统的投影；颜色只留给行星 */
+.emw { --emw-sheet: var(--bg-elevated); --emw-sheet-hover: color-mix(in srgb, var(--text-primary) 4%, var(--bg-elevated)); --emw-lift: inset 0 1px 0 color-mix(in srgb, var(--text-primary) 8%, transparent), 0 0 0 1px color-mix(in srgb, var(--text-primary) 6%, transparent), var(--paper-lift-2); }
+.emw-dir { position: relative; width: 100%; padding: 46px 17px 10px; border-radius: var(--radius-panel); background: var(--emw-sheet); box-shadow: var(--emw-lift); transition: background .2s; }
 .emw-dir > .emw-planet { position: absolute; left: 15px; top: -34px; width: 70px; height: 70px; }
-:is(.emw-dir, .emw-kid):hover { background: color-mix(in srgb, var(--planet) 25%, var(--bg-base)); }
-:is(.emw-dir, .emw-kid)[data-selected] { background: color-mix(in srgb, var(--planet) 27%, var(--bg-base)); }
+.emw-dir:hover { background: var(--emw-sheet-hover); }
+.emw-dir[data-selected] { background: var(--emw-sheet-hover); }
 .emw-dir h3 { margin: 0; font-size: 20px; line-height: 1.35; font-weight: 660; letter-spacing: -.03em; }
 .emw-dir > p { margin: 5px 0 0; text-wrap: pretty; font-size: 14px; line-height: 1.55; color: var(--text-secondary); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 /* 组合和设想：脸在正中，字也居中，一眼和方向分开 */
@@ -288,45 +290,27 @@
 .emw .emw-status[data-status=done] { color: var(--emw-planet-2); }
 .emw-dir footer { display: flex; gap: 4px; margin: 8px -8px 0; }
 .emw .emw-dir footer > button { flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 34px; border-radius: 999px; font-size: 13px; color: var(--text-secondary); }
-.emw .emw-dir footer > button + button { color: var(--planet); }
-.emw .emw-dir footer > button:hover:not(:disabled) { background: color-mix(in srgb, var(--planet) 20%, transparent); }
-.emw-kid { position: relative; width: 100%; padding: 11px 14px 12px; border-radius: var(--radius-card); background: color-mix(in srgb, var(--planet) 12%, var(--bg-base)); transition: background .2s; }
-.emw-kid h3 { margin: 0; font-size: 16px; line-height: 1.4; font-weight: 640; letter-spacing: -.02em; }
-.emw-kid p { margin: 2px 0 0; font-size: 12.5px; line-height: 1.5; color: var(--text-secondary); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-.emw-kid h3 { padding-right: 50px; } [data-compact] .emw-kid h3 { padding-right: 0; }
-.emw-kid-acts { position: absolute; top: 6px; right: 6px; display: flex; }
-.emw .emw-kid-acts > button { display: grid; place-items: center; width: 28px; height: 30px; border-radius: 50%; color: var(--planet); }
-.emw .emw-kid-acts > button:hover:not(:disabled) { background: color-mix(in srgb, var(--planet) 22%, transparent); }
-:is(.emw-dir, .emw-kid) button:disabled { opacity: .45; cursor: default; }
+.emw .emw-dir footer > button + button { color: var(--text-primary); }
+.emw .emw-dir footer > button:hover:not(:disabled) { background: var(--bg-secondary); }
+/* 下面还有几条。点卡片就展开，这里只是告诉人还能往下 */
+.emw-down { flex: 1; display: inline-flex; align-items: center; justify-content: center; min-height: 34px; font-size: 13px; color: var(--planet); }
+/* 正展开的那一支：从第一排到正在看的那张，描一圈淡的行星色 */
+.emw-dir[data-path]:not([data-selected]) { outline: 1.5px solid color-mix(in srgb, var(--planet) 55%, transparent); }
+.emw-dir button:disabled { opacity: .45; cursor: default; }
 .emw-ghost [aria-hidden=true]:not(svg) { opacity: 0; }
 .emw-ghost .emw-kind { left: 12px; right: 12px; }
-
-/* 紧凑卡：字大、卡矮，只留标题和一句说明 */
-[data-compact] .emw-dir { padding: 48px 16px 15px; }
-[data-compact] .emw-dir[data-kind] { padding-top: 70px; }
-[data-compact] :is(.emw-dir > p.emw-need, .emw-scores, .emw-dir footer, .emw-kid > p, .emw-kid-acts) { display: none; }
-[data-compact] .emw-dir > p.emw-need[data-held] { display: flex; align-items: center; font-size: 18px; } [data-compact] .emw-need[data-held] svg { width: 18px; height: 18px; margin: 0; } [data-compact] .emw-need[data-held] span { -webkit-line-clamp: 1; }
-[data-compact] .emw-dir h3 { font-size: 25px; }
-[data-compact] .emw-dir > p { font-size: 18.5px; line-height: 1.45; -webkit-line-clamp: 3; }
-[data-compact] .emw-kind { font-size: 17px; }
-.emw [data-compact] .emw-status.emw-status { font-size: 17px; min-height: 32px; }
-[data-compact] .emw-kid { padding: 13px 14px; } [data-compact] .emw-kid h3 { font-size: 21px; }
-[data-compact] .emw-origin h2 { font-size: 30px; white-space: nowrap; } .emw [data-compact] .emw-origin > .emw-origin-back { font-size: 18px; }
-
 
 /* 原点是能点的：正中写着几篇原文 */
 .emw .emw-sun.emw-sun { position: absolute; top: 14px; left: 50%; width: 120px; height: 120px; margin-left: -60px; border-radius: 50%; cursor: pointer; } .emw-sun > .emw-star { position: absolute; inset: 0; margin: auto; width: 92px; }
 .emw-sun > span:last-child { position: absolute; inset: 0; margin: auto; display: grid; place-content: center; width: 92px; height: 92px; border-radius: 50%; color: var(--button-primary-fg); text-align: center; font-size: 11.5px; line-height: 1.25; font-weight: 600; transition: scale .2s; }
 .emw-sun b { display: block; font-size: 22px; line-height: 1; font-weight: 720; }
 .emw-sun:hover > span:last-child { scale: 1.08; }
-[data-compact] .emw-sun > span:last-child { font-size: 16px; } [data-compact] .emw-sun b { font-size: 29px; }
 :is(.react-flow__node, .react-flow__edge) { transition: opacity .2s; }
 .emw-map .emw-dim.emw-dim { opacity: .2; }
 /* 再长一个 */
 .emw .emw-slot.emw-slot { display: flex; flex-direction: column; align-items: center; gap: 10px; width: 100%; font-size: 13.5px; line-height: 1.4; text-align: center; text-wrap: balance; color: var(--text-secondary); }
 .emw-slot > span { display: grid; place-items: center; width: 70px; height: 70px; border-radius: 50%; border: 2px dashed var(--border-default); color: var(--emw-core); transition: background .2s, border-color .2s; }
 .emw-slot:hover > span { background: var(--bg-elevated); border-color: var(--emw-core); } .emw .emw-slot:hover { color: var(--text-primary); }
-[data-compact] .emw-slot.emw-slot.emw-slot { font-size: 19px; }
 
 /* 说一句：固定在右下角，一个框装下话和它的种类。提示点进来才出现 */
 .emw-say { position: relative; flex: none; padding: 8px 14px 14px; background: var(--bg-elevated); }
@@ -353,7 +337,7 @@
 .emw-bar > div { display: flex; justify-content: center; pointer-events: auto; animation: emw-rise .24s cubic-bezier(.2, .9, .3, 1); }
 .emw-bar[data-side=below] > div { animation-name: emw-sink; }
 .emw-bar[data-side=dock] { top: auto; right: 0; bottom: 14px; } .emw-bar[data-side=dock] .emw-outlets { flex: none; } .emw-bar strong { min-width: 0; } .emw-bar strong > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.emw-bar[data-side=dock] > div { width: max-content; max-width: calc(100% - 12px); margin: 0 auto; align-items: center; border-radius: var(--radius-panel); background: var(--bg-tertiary); } .emw-bar strong { display: flex; align-items: center; gap: 9px; padding: 0 14px 0 16px; font-size: 14px; font-weight: 640; } .emw-bar strong + .emw-outlets { box-shadow: inset 1px 0 var(--border-default); border-radius: 0 var(--radius-panel) var(--radius-panel) 0; }
+.emw-bar[data-side=dock] > div { width: max-content; max-width: calc(100% - 12px); margin: 0 auto; align-items: center; border-radius: var(--radius-panel); background: var(--emw-sheet); box-shadow: var(--emw-lift); } .emw-bar strong { display: flex; align-items: center; gap: 9px; padding: 0 14px 0 16px; font-size: 14px; font-weight: 640; } .emw-bar strong + .emw-outlets { box-shadow: inset 1px 0 var(--border-default); border-radius: 0 var(--radius-panel) var(--radius-panel) 0; }
 @keyframes emw-rise { from { opacity: 0; transform: translateY(12px) } } @keyframes emw-sink { from { opacity: 0; transform: translateY(-12px) } }
 .emw-outlets { display: flex; padding: 4px; border-radius: var(--radius-panel); background: var(--bg-tertiary); }
 .emw-outlets > span { display: flex; } .emw-outlets > span + span { margin-left: 5px; padding-left: 5px; box-shadow: inset 1px 0 var(--border-default); }
@@ -409,11 +393,11 @@
 .emw-armed { position: absolute; left: 0; right: 0; bottom: 14px; z-index: 7; width: fit-content; max-width: calc(100% - 24px); display: flex; align-items: center; gap: 8px; margin: 0 auto; padding: 7px 8px 7px 17px; border-radius: 999px; background: var(--emw-paper); color: var(--emw-ink); font-size: 14px; font-weight: 620; line-height: 1.4; }
 .emw .emw-armed button { flex: none; display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; color: var(--emw-ink); }
 .emw-asking { position: absolute; z-index: 3; left: 50%; bottom: calc(100% + 42px); translate: -50% 0; padding: 5px 13px; border-radius: 999px; background: var(--emw-paper); color: var(--emw-ink); font-size: 13px; font-weight: 620; white-space: nowrap; animation: emw-ask .7s ease-in-out infinite alternate; }
-.emw-kid .emw-asking { bottom: calc(100% - 8px); } .emw-origin .emw-asking { bottom: auto; top: 150px; } [data-compact] .emw-asking { font-size: 20px; }
+.emw-origin .emw-asking { bottom: auto; top: 150px; }
 @keyframes emw-ask { to { translate: -50% -4px } }
 .emw-mend { stroke-dasharray: 1; animation: emw-draw .9s cubic-bezier(.4, 0, .2, 1) both; }
 .emw-sun .emw-tree-crack { position: absolute; z-index: 1; right: 47px; top: 45px; width: 25px; height: 25px; border-radius: var(--radius-item); outline: 3px solid var(--bg-base); } .emw-sun .emw-tree-crack::after { left: 11px; top: 4px; height: 17px; }
-.emw-kid-probe { display: block; margin-top: 4px; font-size: 12px; color: var(--emw-core); } .emw-list .emw-kid-probe.emw-kid-probe { font-size: 12.5px; color: var(--emw-core); } [data-compact] .emw-kid-probe { font-size: 16px; }
+.emw-kid-probe { display: block; margin-top: 4px; font-size: 12px; color: var(--emw-core); } .emw-list .emw-kid-probe.emw-kid-probe { font-size: 12.5px; color: var(--emw-core); }
 .emw-tree-crack { width: 20px; height: 20px; border-radius: var(--radius-tag); background: var(--emw-paper); position: relative; } .emw-tree-crack::after { content: ''; position: absolute; left: 9px; top: 3px; width: 3px; height: 14px; rotate: 22deg; background: var(--emw-core); } .emw-tree-crack[data-left]::after { background: var(--emw-ink); }
 /* 拿着论点时整张卡都是落点，卡里的按钮先不接 */
 [data-armed] :is(.react-flow__node-emergence, .react-flow__node-origin) button { pointer-events: none; }
@@ -517,7 +501,6 @@
 .emw-shelf[data-many] strong { margin-top: 3px; font-size: 12.5px; font-weight: 560; text-align: center; white-space: nowrap; }
 .emw-shelf > button { position: relative; }
 .emw-shelf[data-many] :is([data-state=review], [data-state=running], [data-state=failed])::after { content: ''; position: absolute; right: 0; top: 0; width: 11px; height: 11px; border-radius: 50%; background: var(--emw-core); outline: 3px solid var(--bg-elevated); } .emw-shelf[data-many] [data-state=failed]::after { background: var(--emw-planet-0); }
-[data-compact] .emw-shelf strong.strong, [data-compact] .emw-shelf strong { font-size: 19px; } [data-compact] .emw-shelf em { font-size: 16.5px; } [data-compact] .emw-shelf[data-many] strong { font-size: 17.5px; }
 .emw-thumb { position: relative; display: block; overflow: hidden; width: 92px; height: 58px; border-radius: var(--radius-item); background: var(--bg-tertiary); flex: none; }
 .emw-paper-trial { display: grid; align-content: center; gap: 3px; padding: 5px 7px; } .emw-paper-trial i { display: block; height: 8px; padding-left: 11px; font-size: 7px; line-height: 8px; font-style: normal; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; position: relative; } .emw-paper-trial i::before { content: ''; position: absolute; left: 0; top: 0; width: 7px; height: 7px; border-radius: 2px; border: 1px solid currentColor; } .emw-paper-trial i[data-held=true]::before { background: var(--emw-planet-2); border-color: transparent; } .emw-paper-trial i[data-held=false]::before { background: var(--emw-planet-0); border-color: transparent; }
 .emw-thumb-made { display: grid; align-content: center; justify-items: center; gap: 3px; height: 100%; padding: 4px; font-size: 8px; line-height: 1.3; text-align: center; color: var(--emw-paper); background: color-mix(in srgb, var(--emw-planet-0) 46%, var(--bg-base)); } .emw-thumb[data-kind=deck] .emw-thumb-made { background: color-mix(in srgb, var(--emw-planet-4) 46%, var(--bg-base)); } .emw-thumb[data-kind=web] .emw-thumb-made { background: color-mix(in srgb, var(--emw-planet-2) 46%, var(--bg-base)); }
@@ -646,11 +629,11 @@
   .emw-gather-planet { width: 112px; } .emw-gather-planet strong { font-size: 13px; }
   .emw-phases { gap: 6px 12px; font-size: 12px; bottom: 14px; }
   .emw-list-origin { margin: 82px 0 0; max-width: 250px; font-size: 27px; font-weight: 670; letter-spacing: -.04em; line-height: 1.3; }
-  .emw .emw-list li > button:first-child { display: grid; grid-template-columns: 46px minmax(0, 1fr) 18px; align-items: center; gap: 11px; width: 100%; min-height: 76px; padding: 12px; border-radius: var(--radius-panel); background: color-mix(in srgb, var(--planet) 18%, var(--bg-base)); }
+  .emw .emw-list li > button:first-child { display: grid; grid-template-columns: 46px minmax(0, 1fr) 18px; align-items: center; gap: 11px; width: 100%; min-height: 76px; padding: 12px; border-radius: var(--radius-panel); background: var(--emw-sheet); box-shadow: var(--emw-lift); }
   .emw-list { flex: 1; min-height: 0; overflow-y: auto; padding: 16px 14px 28px; }
   .emw-list > ul { list-style: none; margin: 18px 0 0; padding: 0; display: grid; gap: 10px; }
   .emw-list li[data-depth='2'] { margin-left: 16px; } .emw-list li[data-depth='3'] { margin-left: 32px; }
-  .emw .emw-list li:not([data-depth='1']) > button:first-child { grid-template-columns: 30px minmax(0, 1fr) 18px; min-height: 62px; padding: 9px 12px; background: color-mix(in srgb, var(--planet) 11%, var(--bg-base)); }
+  .emw .emw-list li:not([data-depth='1']) > button:first-child { grid-template-columns: 30px minmax(0, 1fr) 18px; min-height: 62px; padding: 9px 12px; background: var(--emw-sheet); }
   .emw-list > h3 { margin: 24px 0 10px; font-size: 15px; font-weight: 640; } .emw-list > h3 + ul { margin-top: 0; } .emw-list > .map-btn { width: 100%; }
   .emw .emw-facts .emw-status.emw-status, .emw-panel .emw-from > button, .emw-panel .emw-say-box > div button, .emw-say input, .emw-panel .emw-tips button, .emw-panel.emw-roots h3 button, .emw-panel .emw-notes li span button, .emw-panel .emw-root-acts button, .emw-panel .emw-more { min-height: 44px; }
   .emw-panel .emw-notes .emw-note-x { width: 44px; height: 44px; } .emw-panel .emw-notes .emw-note-x { margin-top: -11px; } .emw-notes li { grid-template-columns: 14px minmax(0, 1fr) 44px; }

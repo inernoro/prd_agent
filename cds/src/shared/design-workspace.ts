@@ -188,7 +188,7 @@ export type DesignVersion = {
   highlightScreenNames?: Record<string, string>;
   ways?: Array<{ id: string; version: number }>;
   waysOff?: Array<{ id: string; reason: string }>;
-  roundPreview?: { total: number; fromVersion: number; proposedReuse: number; byWay: Record<string, number> };
+  roundPreview?: { total: number; fromVersion: number; proposedReuse: number; byWay: Record<string, number>; changedScreens?: string[] };
 };
 
 export function designAcceptanceTarget(version: DesignVersion, rule: DesignRule, slot: DesignSlot): DesignScreen | undefined {

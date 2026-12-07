@@ -61,7 +61,6 @@
 .dc-detail .dc-judge textarea { min-height: 64px; border-color: var(--dw-control-line); resize: vertical; }
 .dc-detail .dc-judge textarea::placeholder { color: var(--dw-muted); }
 .dc-judge textarea:focus-visible { outline: 2px solid var(--dw-link-ink); outline-offset: 1px; }
-.dc-question-copy { justify-self: start; }
 .dc-facts { display: grid; gap: 12px; align-content: start; font-size: 13.5px; } .dc .dc-facts ol { display: grid; gap: 8px; } .dc-facts li { display: grid; grid-template-columns: 70px minmax(0, 1fr); gap: 10px; } .dc-facts li > span:last-child { display: grid; gap: 2px; } .dc-facts li small { font-size: 13px; color: var(--dw-muted); } .dc-facts li[data-state=failed] small[data-actual] { color: color-mix(in srgb, hsl(var(--destructive)) 72%, hsl(var(--foreground))); }
 .dc-facts dl { margin: 0; display: grid; grid-template-columns: 70px minmax(0, 1fr); gap: 6px 10px; } .dc-facts dt { color: var(--dw-muted); } .dc-facts dd { margin: 0; }
 .dc-act { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; } .dc-judge { display: grid; gap: 8px; } .dc-judge label { display: grid; gap: 4px; font-weight: 600; } .dc-judge textarea { width: 100%; padding: 8px 10px; border: 1px solid var(--dw-line); border-radius: 8px; background: var(--dw-pane); color: var(--dw-ink); font: inherit; font-weight: 400; }
@@ -132,3 +131,35 @@
 .dc-failed-detail, .dc-turn em { color: color-mix(in srgb, var(--dw-danger) 62%, var(--dw-ink)); }
 .dw-disable-dialog form, [data-design-panel="add-test"] fieldset { min-width: 0; }
 .dw-modal.dc-ways-dialog { width: min(640px, calc(100vw - 24px)); max-width: 640px; max-height: min(88vh, 760px); overflow: auto; }
+
+.dw-modal.dc-add-question { max-width: 680px; }
+.dw-modal.dc-add-question form { gap: 14px; }
+.dc-add-question fieldset { display: grid; gap: 6px; min-width: 0; margin: 0; padding: 0; border: 0; }
+.dw-modal.dc-add-question label, .dc-add-question legend { font-size: 13.5px; font-weight: 600; }
+.dc-add-question small { font-size: 12.5px; font-weight: 400; color: var(--dw-muted); }
+.dc-add-question legend small { margin-inline-start: 8px; }
+.dw-modal.dc-add-question :is(select, input:not([type=radio]), textarea) { width: 100%; min-width: 0; min-height: 36px; }
+.dc-add-question > div { padding-block-end: 0; }
+.dc-add-question form > footer { position: sticky; bottom: 0; align-items: center; padding-block: 12px 18px; background: var(--dw-pane); border-top: 1px solid var(--dw-line); }
+.dc-question-kinds { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.dc-add-question .dc-question-kinds label { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 4px 8px; padding: 10px 12px; border: 1px solid var(--dw-line); border-radius: 8px; cursor: pointer; }
+.dc-question-kinds label[data-selected] { border-color: var(--dw-accent); box-shadow: 0 0 0 1px var(--dw-accent); }
+.dc-question-kinds small { grid-column: 1 / -1; }
+.dc-question-step { display: flex; align-items: start; gap: 8px; }
+.dw-modal.dc-add-question .dc-question-step > select:first-child { flex: 0 0 auto; width: auto; min-width: 76px; }
+.dc-question-step > span { flex: 0 0 auto; min-width: 132px; min-height: 36px; padding: 7px 8px; border: 1px solid var(--dw-line); border-radius: 6px; }
+.dc-question-step > button { align-self: center; flex: none; }
+.dc-question-sentence { margin: 0; padding: 10px 12px; border-radius: 8px; background: var(--dw-sunken); overflow-wrap: anywhere; }
+.dc-question-sentence small { display: block; }
+.dc-question-copy { display: inline-flex; align-items: center; gap: 6px; margin-inline-end: auto; }
+.dc-question-copy svg { width: 14px; height: 14px; }
+.dc-add-question fieldset > .ep-link { justify-self: start; }
+.dc .dc-round-reasons { display: grid; gap: 4px; font-size: 13.5px; color: var(--dw-muted); }
+.dc-round-reasons li::before { content: '· '; }
+.dc-round-meta { margin-inline-end: auto; }
+.dc-choose > header > h3 { font-size: 20px; }
+.dc-choose > footer { flex-wrap: wrap; }
+@media (max-width: 640px) {
+  .dc-question-kinds { grid-template-columns: minmax(0, 1fr); }
+  .dc-question-step > span { min-width: 0; }
+}

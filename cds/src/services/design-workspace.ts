@@ -458,6 +458,12 @@ function expectBaseline(entry: DesignEntry, value: unknown, required = false) {
   if (expected !== (entry.frozen ?? null)) conflict('实施基线已经变化，请回读再操作');
 }
 
+function methodSelection(entry: DesignEntry, version: number, method: string, setting: DesignMethodSetting) {
+  const prior = entry.enabledMethods?.[version] ?? [];
+  const methods = setting.enabled ? [...new Set([...prior, method])] : prior.filter(id => id !== method);
+  return { enabledMethods: { ...entry.enabledMethods, [version]: methods }, methodSetting: { version, method, setting } };
+}
+
 function newUpgrade(entry: DesignEntry, version: number, { actor, now }: Context): DesignUpgrade {
   return { id: `UPG-${randomUUID()}`, targetVersion: version, fromVersion: entry.implementedVersion,
     startedAt: now, startedBy: actor.id, status: 'active' };
@@ -2781,25 +2787,25 @@ export class DesignWorkspaceService {
     if (enabled === active) return { result, changes: {} };
     if (!useQuestions && enabled && legacyMethod && version.acceptancePlan?.[legacyMethod]?.applicable === false) conflict('请先更新稿件中该手段的不适用声明');
     if (currentRun?.signed) conflict('本次运行已签收，请先为该版本开始新的验收运行');
-    const prior = entry.enabledMethods?.[version.version] ?? [];
-    const methods = enabled ? [...new Set([...prior, method])] : prior.filter(id => id !== method);
-    const enabledMethods = { ...entry.enabledMethods, [version.version]: methods };
     const setting = { enabled, at: now, by: identity(actor), ...(reason ? { reason } : {}) };
+    const selection = methodSelection(entry, version.version, method, setting);
     const methodSettings = { ...entry.methodSettings,
       [version.version]: { ...entry.methodSettings?.[version.version], [method]: setting } };
     const run = currentRun && !currentRun.taskId ? structuredClone(currentRun) : undefined;
-    if (run) this.evaluateRun(implementationVersion(entry, version), run, { ...entry, enabledMethods, methodSettings });
-    return { result, changes: { design: { id: entry.id, enabledMethods, methodSetting: { version: version.version, method, setting },
+    if (run) this.evaluateRun(implementationVersion(entry, version), run, { ...entry, enabledMethods: selection.enabledMethods, methodSettings });
+    return { result, changes: { design: { id: entry.id, ...selection,
       ...(run ? { run } : {}) } } };
   }
 
-  private async addDesignQuestion(input: Record<string, unknown>, { actor, projectId }: Context, entry: DesignEntry): Promise<Update> {
+  private async addDesignQuestion(input: Record<string, unknown>, { actor, projectId, now }: Context, entry: DesignEntry): Promise<Update> {
     designRecord(input, '新增验收题', ['type', 'requestId', 'designId', 'version', 'method', 'title', 'path', 'action', 'expected', 'scenarioId', 'screenId', 'ruleId', 'steps']);
     if (actor.gitPublishOnly) forbidden('请使用具备验收写权限的项目凭据');
     const version = versionOf(entry, input.version);
     if (entry.frozen !== version.version) conflict('请选择当前实施版本');
     const method = designId(input.method, '验收方式');
     if (!['smoke', 'flow', 'regress'].includes(method)) invalidDesign('请选择可手写题目的验收方式');
+    const enable = !designActiveQuestionWays(entry, version).some(way => way.id === method);
+    if (enable && !actor.projectCollaborator) review(actor);
     const path = localDesignPath(input.path) ?? invalidDesign('请填写项目内的页面或接口路径');
     const expected = planningText(input.expected, '预期', 1000);
     const title = planningText(input.title, '题目', 200);
@@ -2832,8 +2838,9 @@ export class DesignWorkspaceService {
     const value: DesignQuestion = { id, wayId: method, title, expect: expected, expected, path, type: 'equal', state: 'idle',
       screenId: screen.id, slot: `${screen.viewport}-${programCase.theme}`, ruleIds: programCase.ruleIds, programCase,
       steps: [{ action: planningText(input.action, '操作步骤', 1000), expected }] };
+    const selection = enable ? methodSelection(entry, version.version, method, { enabled: true, at: now, by: identity(actor) }) : undefined;
     return { result: { type: 'acceptance.question', designId: entry.id, version: version.version, id },
-      changes: { design: { id: entry.id, question: { version: version.version, value } } } };
+      changes: { design: { id: entry.id, ...selection, question: { version: version.version, value } } } };
   }
 
   private recordKnownIssue(input: Record<string, unknown>, { actor, now }: Context, entry: DesignEntry): Update {
@@ -3000,15 +3007,17 @@ export class DesignWorkspaceService {
   private async designRoundPreview(context: Context, entry: DesignEntry, version: DesignVersion): Promise<DesignVersion['roundPreview']> {
     if (!designQuestionPlanEnabled(version) || !entry.runs.some(run => run.taskId)) return;
     const { cases } = this.designQuestionContract(entry, version, context.actor.id);
-    const carry = await this.designCarryPlan(context, entry, version, cases);
-    if (!carry) return;
+    const plan = await this.designCarryPlan(context, entry, version, cases);
+    if (!plan) return;
+    const { carry, changedScreens } = plan;
     const proposed = new Set(carry.items);
     const byWay: Record<string, number> = {};
     for (const row of cases) if (!proposed.has(row.caseId) && row.wayId) byWay[row.wayId] = (byWay[row.wayId] ?? 0) + 1;
-    return { total: cases.length, fromVersion: carry.version, proposedReuse: proposed.size, byWay };
+    return { total: cases.length, fromVersion: carry.version, proposedReuse: proposed.size, byWay, changedScreens };
   }
 
-  private async designCarryPlan(context: Pick<Context, 'projectId' | 'state'>, entry: DesignEntry, target: DesignVersion, cases: AcceptanceCase[]): Promise<AcceptanceTask['carryFrom']> {
+  private async designCarryPlan(context: Pick<Context, 'projectId' | 'state'>, entry: DesignEntry, target: DesignVersion,
+    cases: AcceptanceCase[]): Promise<{ carry: NonNullable<AcceptanceTask['carryFrom']>; changedScreens: string[] } | undefined> {
     const priorRun = entry.runs.slice().reverse().find(run => run.taskId && run.version <= target.version);
     const tasks = this.deps.acceptanceTasks;
     if (!priorRun?.taskId || !tasks) return;
@@ -3028,7 +3037,8 @@ export class DesignWorkspaceService {
       for (const id of points?.newScreens ?? []) changed.add(id);
       for (const item of points?.changes ?? []) for (const id of item.screens) changed.add(id);
     }
-    if (target.screens.filter(screen => changed.has(screen.id)).length * 2 > target.screens.length) return;
+    const changedScreens = target.screens.filter(screen => changed.has(screen.id)).map(screen => screen.id);
+    if (changedScreens.length * 2 > target.screens.length) return;
     const signature = (row: AcceptanceCase) => stableJson([row.title, row.wayVersion, row.assertions, row.steps, row.ruleIds, row.screenId, row.slot]);
     const items = cases.filter(item => {
       const former = priorCases.get(item.caseId);
@@ -3040,7 +3050,7 @@ export class DesignWorkspaceService {
       if (item.wayId === 'human') return Boolean(reviewOfProgramImage(result, context.projectId, proof.image, priorRun.commit));
       return ['compare', 'visual'].includes(item.wayId ?? '') && result.submittedBy === 'cds:program';
     }).map(item => item.caseId);
-    return items.length ? { taskId: prior.id, runId: priorRun.id, version: priorRun.version, items } : undefined;
+    return items.length ? { carry: { taskId: prior.id, runId: priorRun.id, version: priorRun.version, items }, changedScreens } : undefined;
   }
 
   private async acceptance(type: string, input: Record<string, unknown>, context: Context, entry: DesignEntry): Promise<Update> {
@@ -3085,7 +3095,7 @@ export class DesignWorkspaceService {
         let cases: AcceptanceCase[] = plan.cases.map(item => ({ ...item, wrongVersion: wrong.get(item.caseId) }));
         if (!cases.length) conflict('这一版还没有可锁定的题目');
         if (ways.some(way => way.project && !cases.some(item => item.wayId === way.id))) conflict('项目验收方式还没有题目，请在方式库补齐后开始');
-        const carryFrom = requestedScope === 'changed' ? await this.designCarryPlan(context, entry, version, cases) : undefined;
+        const carryFrom = requestedScope === 'changed' ? (await this.designCarryPlan(context, entry, version, cases))?.carry : undefined;
         if (carryFrom) {
           const candidates = new Set(carryFrom.items);
           cases = cases.map(item => item.wayId === 'compare' && candidates.has(item.caseId) ? { ...item, versus: 'last' } : item);

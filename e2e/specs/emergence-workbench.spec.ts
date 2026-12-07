@@ -147,8 +147,22 @@ test.describe('画布', () => {
     await page.goto(`/emergence?tree=${tree}`);
     await page.locator('.react-flow__node-emergence').first().waitFor();
     await page.waitForTimeout(900);
-    const nodes = await page.locator('.react-flow__node-emergence').evaluateAll((list) => list.map((n) => (n as HTMLElement).dataset.id!)), bad: string[] = [];
-    for (const node of nodes) {
+    /* 一次只展开一支：点到哪条，它下面那一层才出来。边点边把新出来的排进队里，记下它挂在谁下面；轮到它时那支已经收起，就先点开上一级 */
+    const shownNow = () => page.locator('.react-flow__node-emergence').evaluateAll((list) => list.map((n) => (n as HTMLElement).dataset.id!));
+    const up = new Map<string, string>();
+    const learn = async () => { for (const [from, to] of await page.locator('.react-flow__edge').evaluateAll((list) => list.map((e) => ((e as HTMLElement).dataset.id ?? '').split('>')))) if (to && from !== 'origin' && !up.has(to)) up.set(to, from); };
+    const reach = async (id: string): Promise<void> => {
+      if (await page.locator(`.react-flow__node[data-id="${id}"]`).count()) return;
+      const from = up.get(id)!;
+      await reach(from);
+      await page.locator(`.react-flow__node[data-id="${from}"]`).evaluate((n) => (n as HTMLElement).click());
+      await expect(page.locator(`.react-flow__node[data-id="${id}"]`)).toBeAttached();
+    };
+    const nodes = await shownNow(), bad: string[] = [];
+    await learn();
+    for (let i = 0; i < nodes.length; i++) {
+      const node = nodes[i];
+      await reach(node);
       await page.locator(`.react-flow__node[data-id="${node}"]`).evaluate((n) => (n as HTMLElement).click());
       await expect(page.locator(`.react-flow__node[data-id="${node}"] > [data-selected]`)).toBeAttached();
       await page.waitForTimeout(700);
@@ -162,10 +176,44 @@ test.describe('画布', () => {
         }
         return out;
       }, node));
+      await learn();
+      for (const id of await shownNow()) if (!nodes.includes(id)) nodes.push(id);
     }
-    expect(nodes.length).toBeGreaterThan(7);
+    expect(nodes.length).toBe(tree === 't-map' ? 8 : 23);
     expect(bad).toEqual([]);
   });
+});
+
+test('往下拆：每一层都是整卡，横着铺在上一级下面，一排行星各不一样；点哪支展开哪支', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await installEmergenceFixture(page);
+  await page.goto('/emergence?tree=t-deep');
+  const card = (id: string) => page.locator(`.react-flow__node[data-id="${id}"]`);
+  /* 进来展开的是最近拆出来的那一层，一路到第七层 */
+  await expect(card('d6b')).toBeAttached();
+  const rows = await page.evaluate(() => {
+    const box = (id: string) => document.querySelector(`.react-flow__node[data-id="${id}"]`)!.getBoundingClientRect();
+    return [1, 2, 3, 4, 5, 6].map(level => ['a', 'b', 'c'].map(k => {
+      const id = `d${level}${k}`, el = document.querySelector(`.react-flow__node[data-id="${id}"] > article`)!, r = box(id);
+      return { id, y: Math.round(r.top), w: Math.round(r.width), face: el.querySelector('.emw-planet')!.getAttribute('data-face'), full: Boolean(el.querySelector('.emw-need') && el.querySelector('.emw-scores')) };
+    }));
+  });
+  const width = rows[0][0].w;
+  for (const row of rows) {
+    expect(new Set(row.map(c => c.y)).size, `${row[0].id} 那一排在同一高度`).toBe(1);
+    expect(row.every(c => c.full && c.w === width), `${row[0].id} 那一排都是整卡、一样宽`).toBe(true);
+    expect(new Set(row.map(c => c.face)).size, `${row[0].id} 那一排的行星各不一样`).toBe(3);
+  }
+  rows.slice(1).forEach((row, i) => expect(row[0].y, '一层比一层低').toBeGreaterThan(rows[i][0].y));
+  /* 点同一层另一条：原来那支收起，它没有下一层就到它为止 */
+  await card('d1a').evaluate(n => (n as HTMLElement).click());
+  await expect(card('d2a')).toHaveCount(0);
+  await expect(card('d1c')).toBeAttached();
+  /* 再点回来，那一支又展开 */
+  await card('d1b').evaluate(n => (n as HTMLElement).click());
+  await expect(card('d2b')).toBeAttached();
+  await expect(card('d3a')).toHaveCount(0);
+  await expect(card('d1b').locator('[data-testid=kid-count]')).toHaveText('往下 3 条');
 });
 
 const threeSources = async (page: Page) => {
