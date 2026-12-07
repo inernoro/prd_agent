@@ -100,6 +100,11 @@ public class HostedSiteRevision
     /// <summary>经长度限制和敏感信息脱敏后的可选拒绝原因。</summary>
     public string? RejectionReason { get; set; }
 
+    /// <summary>作者给这一轮修改打的分（1 到 5），没评过为空。老文档没有这个字段，不需要迁移。</summary>
+    public int? Rating { get; set; }
+
+    public DateTime? RatedAt { get; set; }
+
     /// <summary>
     /// 把这一版内容对外发出（发布到已分享的站点、新建对外分享、设为公开）之前，
     /// 作者对「本页引用了哪些私有资料」的确认记录：谁、什么时候、为哪个动作、确认了哪些来源。
