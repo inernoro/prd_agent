@@ -23,6 +23,19 @@ public sealed class QuickCreationDurationTests
     }
 
     [Fact]
+    public void TwoMinuteChoiceSetsTheManualTargetAndRelativeAdjustments()
+    {
+        var estimate = QuickCreationDuration.Estimate(1840, 120);
+
+        Assert.Equal(120, estimate.TargetSec);
+        Assert.Equal(180, estimate.AutoSec);
+        Assert.Equal(9, estimate.Scenes);
+        Assert.False(estimate.TrialDefault);
+        Assert.Equal(120, QuickCreationDuration.Adjust(60, longer: true));
+        Assert.Equal(120, QuickCreationDuration.Adjust(180, longer: false));
+    }
+
+    [Fact]
     public void ContinuationEstimateRemovesTrialWorkFromTheGenerationRange()
     {
         Assert.Equal(new[] { 31, 46 }, QuickCreationDuration.EstimateRemainingWorkMinutes(180));
@@ -58,6 +71,7 @@ public sealed class QuickCreationDurationTests
 
     [Theory]
     [InlineData("\"auto\"", true, null)]
+    [InlineData("120", true, 120)]
     [InlineData("300", true, 300)]
     [InlineData("45", false, null)]
     [InlineData("\"180\"", false, null)]
