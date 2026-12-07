@@ -111,9 +111,6 @@ export function rootIndex(s: Pick<Tree, 'directions'>, id: string, depth = 0): n
   if (index >= 0 || !at || depth > 40) return Math.max(0, index);
   return rootIndex(s, at.kind ? at.parents![0] : at.parentId, depth + 1);
 }
-/** 能不能升降，现在该给哪个按钮。原点下面那一排、组合和设想不动；下面还有往下拆的，收不回去 */
-export const moveOf = (s: Pick<Session, 'directions' | 'canEdit'>, d: Direction): 'promote' | 'demote' | undefined =>
-  !s.canEdit || d.kind || d.parentId === ORIGIN ? undefined : !d.main ? 'promote' : kidsOf(s, d.id).length ? undefined : 'demote';
 /** 还没接起来的相邻方向。和服务端的判断一致 */
 export const openPairs = (s: Pick<Tree, 'directions'>) => {
   const roots = rootsOf(s);

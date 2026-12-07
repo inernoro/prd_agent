@@ -2,25 +2,42 @@
  * 平面插画：行星、作品和星点。图案是纯色几何图形；行星上面只叠一层受光和一圈同色的光，和那颗会发光的核放在一起才像一套。
  * 颜色属于画面，和界面隔离在这一个文件里。
  */
-import { memo, useId } from 'react';
+import { memo, useId, type ReactElement } from 'react';
 
 const INK = 'var(--emw-sky)', GOLD = '#ffc467', ORANGE = '#ff8f4d', ROSE = '#ff6f83', TEAL = '#3fcdae', CREAM = '#fff0d8';
 
-/* 五颗行星：同样大的圆，靠图案区分 */
-const FACES = [
-  <><rect width="100" height="100" fill={ROSE} /><path d="M-5 34 Q20 22 48 34 T105 34 V52 Q78 64 50 52 T-5 52Z" fill="#b8304f" /><path d="M-5 70 Q22 60 50 70 T105 70 V80 Q80 90 52 80 T-5 80Z" fill={CREAM} /></>,
-  <><rect width="100" height="100" fill={GOLD} /><circle cx="64" cy="62" r="40" fill={ORANGE} /><circle cx="64" cy="62" r="25" fill={GOLD} /><circle cx="64" cy="62" r="11" fill="#7a3a12" /></>,
-  <><rect width="100" height="100" fill={TEAL} /><path d="M0 0H100V38Q72 52 46 38T0 44Z" fill="#14675a" /><circle cx="32" cy="68" r="10" fill={CREAM} /><circle cx="66" cy="64" r="5.5" fill="#14675a" /><circle cx="54" cy="84" r="4" fill={CREAM} /></>,
-  <><rect width="100" height="100" fill="#bb95ff" /><g transform="rotate(-38 50 50)" fill="#6a3cc0"><rect x="-20" y="24" width="140" height="11" /><rect x="-20" y="46" width="140" height="11" /><rect x="-20" y="68" width="140" height="11" /></g></>,
-  <><rect width="100" height="100" fill={ORANGE} /><path d="M50 0A50 50 0 0 1 50 100Z" fill="#8a2f12" /><circle cx="50" cy="50" r="17" fill={CREAM} /></>,
-  <><rect width="100" height="100" fill="#c9d65a" /><path d="M-4 62 20 34 42 58 64 26 104 66V104H-4Z" fill="#5d7a22" /><circle cx="30" cy="24" r="8" fill={CREAM} /></>,
-  <><rect width="100" height="100" fill="#ffb9a3" /><g fill="#c24a63"><circle cx="26" cy="28" r="9" /><circle cx="58" cy="22" r="6" /><circle cx="76" cy="50" r="11" /><circle cx="40" cy="56" r="7" /><circle cx="22" cy="78" r="6" /><circle cx="60" cy="82" r="9" /></g></>,
-  <><rect width="100" height="100" fill="#e0a070" /><path d="M0 0H50V50H0ZM50 50H100V100H50Z" fill="#7a3a22" /><circle cx="50" cy="50" r="15" fill={GOLD} /></>,
+/* 行星的颜色和图案分开：底色、暗色、亮色、点缀。同一支方向颜色一样，靠图案区分谁是谁 */
+type Paint = { base: string; deep: string; light: string; mid: string };
+const PAINTS: Paint[] = [
+  { base: ROSE, deep: '#b8304f', light: CREAM, mid: '#ffc4b8' },
+  { base: GOLD, deep: '#7a3a12', light: CREAM, mid: ORANGE },
+  { base: TEAL, deep: '#14675a', light: CREAM, mid: '#9ce8d6' },
+  { base: '#bb95ff', deep: '#6a3cc0', light: CREAM, mid: '#e2d1ff' },
+  { base: ORANGE, deep: '#8a2f12', light: CREAM, mid: GOLD },
+  { base: '#c9d65a', deep: '#5d7a22', light: CREAM, mid: '#eef29a' },
+  { base: '#ffb9a3', deep: '#c24a63', light: CREAM, mid: '#ff8a9c' },
+  { base: '#e0a070', deep: '#7a3a22', light: CREAM, mid: GOLD },
 ];
+const PATTERNS: ((p: Paint) => ReactElement)[] = [
+  p => <><rect width="100" height="100" fill={p.base} /><path d="M-5 34 Q20 22 48 34 T105 34 V52 Q78 64 50 52 T-5 52Z" fill={p.deep} /><path d="M-5 70 Q22 60 50 70 T105 70 V80 Q80 90 52 80 T-5 80Z" fill={p.light} /></>,
+  p => <><rect width="100" height="100" fill={p.base} /><circle cx="64" cy="62" r="40" fill={p.mid} /><circle cx="64" cy="62" r="25" fill={p.base} /><circle cx="64" cy="62" r="11" fill={p.deep} /></>,
+  p => <><rect width="100" height="100" fill={p.base} /><path d="M0 0H100V38Q72 52 46 38T0 44Z" fill={p.deep} /><circle cx="32" cy="68" r="10" fill={p.light} /><circle cx="66" cy="64" r="5.5" fill={p.deep} /><circle cx="54" cy="84" r="4" fill={p.light} /></>,
+  p => <><rect width="100" height="100" fill={p.base} /><g transform="rotate(-38 50 50)" fill={p.deep}><rect x="-20" y="24" width="140" height="11" /><rect x="-20" y="46" width="140" height="11" /><rect x="-20" y="68" width="140" height="11" /></g></>,
+  p => <><rect width="100" height="100" fill={p.base} /><path d="M50 0A50 50 0 0 1 50 100Z" fill={p.deep} /><circle cx="50" cy="50" r="17" fill={p.light} /></>,
+  p => <><rect width="100" height="100" fill={p.base} /><path d="M-4 62 20 34 42 58 64 26 104 66V104H-4Z" fill={p.deep} /><circle cx="30" cy="24" r="8" fill={p.light} /></>,
+  p => <><rect width="100" height="100" fill={p.base} /><g fill={p.deep}><circle cx="26" cy="28" r="9" /><circle cx="58" cy="22" r="6" /><circle cx="76" cy="50" r="11" /><circle cx="40" cy="56" r="7" /><circle cx="22" cy="78" r="6" /><circle cx="60" cy="82" r="9" /></g></>,
+  p => <><rect width="100" height="100" fill={p.base} /><path d="M0 0H50V50H0ZM50 50H100V100H50Z" fill={p.deep} /><circle cx="50" cy="50" r="15" fill={p.mid} /></>,
+];
+/** 有几种图案：每种花样各有深底、浅底两版。每张卡挑一种，和上一级、和同一层同色的兄弟都不一样 */
+export const PATTERN_COUNT = PATTERNS.length * 2;
+const faceOf = (index: number, pattern = index) => {
+  const paint = PAINTS[index], light = Math.floor(pattern / PATTERNS.length) % 2 === 1;
+  return PATTERNS[pattern % PATTERNS.length](light ? { ...paint, base: paint.mid, mid: paint.base } : paint);
+};
 /* 历史封面只用前五颗 */
 export const COVER_FACES = 5;
 /* 行星的光：外面一圈同色的晕，球面上朝着核的一侧亮、背着的一侧暗。lit 是核在哪个方向（弧度），没有核的地方当它在左上 */
-const HALO = [ROSE, GOLD, TEAL, '#bb95ff', ORANGE, '#c9d65a', '#ffb9a3', '#e0a070'], UP = -Math.PI * 0.68;
+const UP = -Math.PI * 0.68;
 function Lit({ id, lit = UP }: { id: string; lit?: number }) {
   return <radialGradient id={`${id}s`} cx={50 + Math.cos(lit) * 30} cy={50 + Math.sin(lit) * 30} r="60" gradientUnits="userSpaceOnUse">
     <stop offset="0" stopColor="#fff4dc" stopOpacity=".55" /><stop offset=".45" stopColor="#fff4dc" stopOpacity="0" /><stop offset=".72" stopColor={INK} stopOpacity="0" /><stop offset="1" stopColor={INK} stopOpacity=".62" />
@@ -28,17 +45,17 @@ function Lit({ id, lit = UP }: { id: string; lit?: number }) {
 }
 const Halo = ({ id, color }: { id: string; color: string }) => <><radialGradient id={`${id}h`}><stop offset=".68" stopColor={color} stopOpacity=".42" /><stop offset=".84" stopColor={color} stopOpacity=".1" /><stop offset="1" stopColor={color} stopOpacity="0" /></radialGradient><circle cx="50" cy="50" r="72" fill={`url(#${id}h)`} data-halo="" /></>;
 const Shade = ({ id }: { id: string }) => <circle cx="50" cy="50" r="50" fill={`url(#${id}s)`} data-lit="" />;
-export function PlanetFace({ index, size, lit }: { index: number; size?: number; lit?: number }) {
+export function PlanetFace({ index, pattern, size, lit }: { index: number; /** 不给就用这颗颜色自己的图案 */ pattern?: number; size?: number; lit?: number }) {
   const id = useId();
-  return <svg className="emw-planet" viewBox="0 0 100 100" aria-hidden="true" style={size ? { width: size, height: size } : undefined}><clipPath id={id}><circle cx="50" cy="50" r="50" /></clipPath><Lit id={id} lit={lit} /><Halo id={id} color={HALO[index]} /><g clipPath={`url(#${id})`}>{FACES[index]}<Shade id={id} /></g></svg>;
+  return <svg className="emw-planet" data-face={`${index}-${pattern ?? index}`} viewBox="0 0 100 100" aria-hidden="true" style={size ? { width: size, height: size } : undefined}><clipPath id={id}><circle cx="50" cy="50" r="50" /></clipPath><Lit id={id} lit={lit} /><Halo id={id} color={PAINTS[index].base} /><g clipPath={`url(#${id})`}>{faceOf(index, pattern)}<Shade id={id} /></g></svg>;
 }
 
 /* 组合：左半颗、右半颗，中间留一道缝 */
-export function SplitFace({ left, right, size, lit }: { left: number; right: number; size?: number; lit?: number }) {
+export function SplitFace({ left, right, patterns = [left, right], size, lit }: { left: number; right: number; patterns?: [number, number]; size?: number; lit?: number }) {
   const id = useId();
   return <svg className="emw-planet" viewBox="0 0 100 100" aria-hidden="true" style={size ? { width: size, height: size } : undefined}>
     <Lit id={id} lit={lit} /><clipPath id={`${id}l`}><path d="M48 0A50 50 0 0 0 48 100Z" /></clipPath><clipPath id={`${id}r`}><path d="M52 0A50 50 0 0 1 52 100Z" /></clipPath>
-    <g clipPath={`url(#${id}l)`}>{FACES[left]}<Shade id={id} /></g><g clipPath={`url(#${id}r)`}>{FACES[right]}<Shade id={id} /></g></svg>;
+    <g clipPath={`url(#${id}l)`}>{faceOf(left, patterns[0])}<Shade id={id} /></g><g clipPath={`url(#${id}r)`}>{faceOf(right, patterns[1])}<Shade id={id} /></g></svg>;
 }
 /* 设想：还没长实，只有一圈圆点和一个核 */
 export function DreamFace({ size }: { size?: number }) {
@@ -65,7 +82,7 @@ const seed = (n: number) => { const v = Math.sin(n * 91.7) * 43758.5453; return 
 export const Sky = memo(function Sky() {
   return <svg className="emw-sky" viewBox="0 0 1600 1000" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
     <rect width="1600" height="1000" fill={INK} />
-    {Array.from({ length: 96 }, (_, i) => <circle key={i} cx={(seed(i) * 1600).toFixed(0)} cy={(90 + seed(i + 200) * 910).toFixed(0)} r={i % 9 === 0 ? 3.2 : i % 3 === 0 ? 2 : 1.3} fill={i % 11 === 0 ? ROSE : i % 13 === 0 ? TEAL : i % 5 === 0 ? GOLD : '#6b5550'} />)}
+    {Array.from({ length: 96 }, (_, i) => <circle key={i} cx={(seed(i) * 1600).toFixed(0)} cy={(90 + seed(i + 200) * 910).toFixed(0)} r={i % 9 === 0 ? 3.2 : i % 3 === 0 ? 2 : 1.3} fill={i % 11 === 0 ? ROSE : i % 13 === 0 ? TEAL : i % 5 === 0 ? GOLD : '#5c5c68'} />)}
     {Array.from({ length: 9 }, (_, i) => { const x = seed(i + 400) * 1600, y = seed(i + 500) * 1000, s = 5 + seed(i + 600) * 6; /* 首页的正文附近不放大星 */ return x < 900 && y > 300 && y < 700 ? null : <path key={i} d={`M${x} ${y - s}L${x + s * 0.28} ${y - s * 0.28}L${x + s} ${y}L${x + s * 0.28} ${y + s * 0.28}L${x} ${y + s}L${x - s * 0.28} ${y + s * 0.28}L${x - s} ${y}L${x - s * 0.28} ${y - s * 0.28}Z`} fill={i % 3 ? '#8a6c5c' : GOLD} />; })}
   </svg>;
 });

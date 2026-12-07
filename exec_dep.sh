@@ -49,6 +49,8 @@ fi
 #   - PRD_AGENT_API_SERVICE：正式 Compose 中的 API service 名，默认 api
 #   - PRD_AGENT_ASSET_STORAGE_READINESS_INTERNAL_URL：API 容器内强制存储探针地址
 #   - PRD_AGENT_ASSET_STORAGE_READINESS_ATTEMPTS / INTERVAL_SECONDS / TIMEOUT_SECONDS：存储发布门禁重试参数
+#   - MAP_INDEX_MONGO_USER / MAP_INDEX_MONGO_PASSWORD / MAP_INDEX_MONGO_AUTH_DB：可选的建索引专用受限账号（createIndex + 读）；
+#     不配时沿用运行中 api 容器的 MongoDB__ConnectionString。PRD_AGENT_MONGO_CONTAINER 覆盖 Mongo 容器名（默认 prdagent-mongodb）
 #   - PRD_AGENT_RELEASE_EVIDENCE_DIR：不可覆盖的发布证据目录，默认 $HOME/prd-agent-release-evidence
 #   - GITHUB_TOKEN：仅当 Release 资产为私有时需要（公开 Pages 下载不需要）
 #   - LLMGW_GATE_BASE / GW_BASE：发布后网关探测使用的 serving base URL（形如 https://host/gw/v1）；
@@ -2022,6 +2024,11 @@ if [ "$LLMGW_VERIFY_ONLY" = "1" ]; then
   run_asset_storage_readiness
   activate_pending_static_release
 else
+  release_failure_stage="compose-update"
+  # 索引先建、代码后切：此时还没有替换任何容器，拦截项在这里终止发布不影响线上。
+  # 回滚不删索引（多一条索引对旧代码无影响）。连接默认沿用 api 容器的 Mongo 配置，见脚本头注释。
+  release_failure_stage="mongo-indexes"
+  python3 scripts/release-mongo-indexes.py apply --evidence "${release_evidence_file%.json}.mongo-indexes.json"
   release_failure_stage="compose-update"
   capture_production_runtime
   select_release_features

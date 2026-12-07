@@ -258,9 +258,23 @@
   text-align: center; background: var(--dw-sunken); color: var(--dw-muted); line-height: 1.25; }
 .dw-thumbnail-empty > strong { color: var(--dw-ink); font-size: 12px; text-decoration: underline; text-underline-offset: 2px; }
 .dw-gallery-open:hover, .dw-gallery-open:focus-visible { outline: 1px solid var(--dw-accent); outline-offset: 2px; }
-.dw-stage { max-width: 100vw !important; width: 100vw !important; height: 100dvh; border-radius: 0 !important; padding: 12px 18px; }
-.dw-stage .dw-canvas { flex: 1; }
-.dw-stage .dw-strip { display: flex; gap: 7px; align-items: center; overflow-x: auto; padding-top: 7px; }
+/* 大屏 = 真全屏：画面占满整个屏幕，没有边距、边框和弹窗自带的上限；标题、工具和画面列表浮在画面上，停下不动就收起 */
+.dw-stage { max-width: 100vw !important; width: 100vw !important; height: 100dvh; max-height: 100dvh !important; border: 0 !important; border-radius: 0 !important; padding: 0; }
+.dw-stage .dw-canvas { flex: 1; height: 100%; min-height: 0; margin: 0; border: 0; border-radius: 0; padding: 12px calc(12px + var(--dw-panel)) 12px 12px; }
+.dw-stage > :is(header, .dw-canvas-tools, .dw-strip) { position: absolute; z-index: 6; background: var(--dw-pane); border: 1px solid var(--dw-line);
+  border-radius: 9px; box-shadow: 0 6px 18px #0003; transition: opacity .2s; }
+.dw-stage > header { top: 10px; left: 12px; right: 12px; padding: 5px 5px 5px 12px; }
+.dw-stage > .dw-canvas-tools { top: 62px; right: 12px; min-height: 0; padding: 0 6px; }
+.dw-stage .dw-strip { display: flex; gap: 7px; align-items: center; overflow-x: auto; left: 12px; right: 12px; bottom: 10px; padding: 6px; }
+.dw-stage .dw-strip:empty { display: none; }
+.dw-stage .dw-screen-picker { bottom: 64px; transition: opacity .2s; }
+.dw-stage .dw-screen-nav { transition: opacity .2s; }
+.dw-stage[data-idle] > :is(header, .dw-canvas-tools, .dw-strip), .dw-stage[data-idle] :is(.dw-screen-nav, .dw-screen-picker) { opacity: 0; pointer-events: none; }
+/* 用键盘走到的控件不收起；用鼠标打开时焦点落在「退出大屏」上，不算 */
+.dw-stage[data-idle] > :is(header, .dw-canvas-tools, .dw-strip):has(:focus-visible), .dw-stage[data-idle] .dw-screen-picker:has(:focus-visible) { opacity: 1; pointer-events: auto; }
+/* 弹窗自带的叉和「退出大屏」叠在一起（手机上量到的）：大屏只留「退出大屏」 */
+.dw-stage > button:last-child { display: none; }
+@media (prefers-reduced-motion: reduce) { .dw-stage > :is(header, .dw-canvas-tools, .dw-strip), .dw-stage .dw-canvas :is(.dw-screen-nav, .dw-screen-picker) { transition: none; } }
 .dw-stage .dw-strip button[aria-current=true] { border-color: var(--dw-accent); }
 .dw-stage .dw-strip button { white-space: nowrap; }
 

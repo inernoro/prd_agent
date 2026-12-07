@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import type { EmergenceDetail, EmergenceMaterial, EmergenceNode, EmergenceProbe, EmergenceRef, EmergenceRun } from '@/services/contracts/emergence';
 import { locateParagraph } from '@/components/emergence/paragraph';
-import { cracksOf, gathered, goalRefs, growingAt, moveOf, openPairs, ORIGIN, toSession, treeMarkdown, unusedCount, usageLine, usesAt } from '../model';
-import { BODY, layoutTree, needsCompact, openingView, READABLE, wholeView, type Box } from '../treeLayout';
+import { cracksOf, gathered, goalRefs, growingAt, openPairs, ORIGIN, toSession, treeMarkdown, unusedCount, usageLine, usesAt } from '../model';
+import { BODY, LANE, latestOpen, layoutTree, openingView, pathTo, READABLE, ROW_GAP, wholeView, type Box } from '../treeLayout';
+import { patternOf } from '../Stars';
 
 const ref = (materialId: string, paragraph: number, quote = `${materialId} 的第 ${paragraph} 段`): EmergenceRef => ({ materialId, paragraph, materialTitle: `材料${materialId}`, quote, hash: `${materialId}${paragraph}` });
 const node = (id: string, over: Partial<EmergenceNode> = {}): EmergenceNode => ({
@@ -88,11 +89,6 @@ describe('一直带着的话、升降、原文用量', () => {
     expect(s.directions[1]).toMatchObject({ notes: [], wishKind: 'idea', inherited: [{ fromId: '1' }] });
     expect(treeMarkdown(s).split('限制：不改现有页面')).toHaveLength(2);
   });
-  it('只有往下拆的能升降，下面还有东西时收不回去', () => {
-    const s = toSession(detail([seed, node('1'), node('11', { parentId: '1' }), node('12', { parentId: '1', main: true }), node('13', { parentId: '1', main: true }), node('131', { parentId: '13' })]));
-    expect(s.directions.map((d) => moveOf(s, d))).toEqual([undefined, 'promote', 'demote', undefined, 'promote']);
-    expect(moveOf({ ...s, canEdit: false }, s.directions[1])).toBeUndefined();
-  });
   it('没人用的只算读到的；原文挪了位置，用量跟着走', () => {
     expect(unusedCount({ materials: [{ ...material('a'), paragraphs: 9, readTo: 5, used: [1, 2, 8] }] })).toBe(3);
     const s = toSession(detail([seed, node('1', { refs: [ref('a', 2)] })]));
@@ -153,57 +149,100 @@ describe('树长大以后谁也不压谁', () => {
     return list.flatMap(([a, p], i) => list.slice(i + 1).filter(([b, q]) => p.x < q.x + q.w && q.x < p.x + p.w && p.y < q.y + tall(b) && q.y < p.y + tall(a)).map(([b]) => `${a} 压住 ${b}`));
   };
   const work = (nodeId: string) => ({ id: `w${nodeId}`, treeId: 't', nodeId, kind: 'web' as const, title: '', state: 'done' as const, stateLabel: '', createdAt: '' });
+  const s = toSession(detail([
+    seed, node('1'), node('22'), node('333'),
+    node('1a', { parentId: '1' }), node('1ab', { parentId: '1a' }), node('1abc', { parentId: '1ab' }), node('1abcd', { parentId: '1abc' }),
+    /* 升成主方向的也长在上一级下面 */
+    node('1up', { parentId: '1a', main: true }), node('1up2', { parentId: '1up' }),
+    node('c1', { parentIds: ['1', '22'], nodeType: 'combination' }), node('c22', { parentIds: ['22', '333'], nodeType: 'combination' }),
+    node('c22k', { parentId: 'c22' }), node('f', { parentIds: ['c1', 'c22'], nodeType: 'fantasy' }), node('ff2', { parentIds: ['c1'], nodeType: 'fantasy' }),
+  ], { works: [work('1'), work('1a'), work('c1'), work('f')] }));
 
-  it('拆了几层、做了作品、升了主方向、接了组合和设想', () => {
-    const s = toSession(detail([
-      seed, node('1'), node('22'), node('333'),
-      node('1a', { parentId: '1' }), node('1ab', { parentId: '1a' }), node('1abc', { parentId: '1ab' }), node('1abcd', { parentId: '1abc' }),
-      /* 隔着一层没升级的也要有位置 */
-      node('1up', { parentId: '1a', main: true }), node('1up2', { parentId: '1up' }),
-      node('c1', { parentIds: ['1', '22'], nodeType: 'combination' }), node('c22', { parentIds: ['22', '333'], nodeType: 'combination' }),
-      node('c22k', { parentId: 'c22' }), node('f', { parentIds: ['c1', 'c22'], nodeType: 'fantasy' }), node('ff2', { parentIds: ['c1'], nodeType: 'fantasy' }),
-    ], { works: [work('1'), work('1a'), work('c1'), work('f')] }));
-    const boxes = layoutTree(s, undefined, tall);
-    for (const d of s.directions) expect(boxes.has(d.id), `${d.id} 没有位置`).toBe(true);
-    expect(clash(boxes)).toEqual([]);
+  it('展开任何一支都不压，第一排的每一张都在，那一支一路到底都在', () => {
+    for (const d of [undefined, ...s.directions]) {
+      const boxes = layoutTree(s, undefined, tall, d?.id);
+      for (const band of s.directions.filter(x => x.kind || x.parentId === ORIGIN)) expect(boxes.has(band.id), `${band.id} 没有位置`).toBe(true);
+      for (const id of pathTo(s, d?.id)) for (const kid of s.directions.filter(x => x.parentId === id)) expect(boxes.has(kid.id), `展开 ${d?.id} 时 ${kid.id} 没有位置`).toBe(true);
+      expect(clash(boxes), `展开 ${d?.id}`).toEqual([]);
+    }
+  });
+  it('每一条都有展开得到它的路', () => {
+    for (const d of s.directions) expect(layoutTree(s, undefined, tall, d.parentId).has(d.id) || layoutTree(s, undefined, tall, d.id).has(d.id), d.id).toBe(true);
   });
   it('正在长的那一条也有自己的位置', () => {
-    const s = toSession(detail([seed, node('1'), node('22'), node('333')], { run: run({ kind: 'dream' }) }));
-    const ghost = growingAt(s)!, boxes = layoutTree(s, ghost, tall);
-    expect(boxes.has(ghost.id)).toBe(true);
-    expect(clash(boxes)).toEqual([]);
+    for (const r of [run({ kind: 'dream' }), run({ kind: 'explore', nodeId: '1ab' }), run({ kind: 'root' })]) {
+      const t = toSession(detail([seed, node('1'), node('22'), node('333'), node('1a', { parentId: '1' }), node('1ab', { parentId: '1a' })], { run: r }));
+      const ghost = growingAt(t)!, boxes = layoutTree(t, ghost, tall, r.nodeId);
+      expect(boxes.has(ghost.id), r.kind).toBe(true);
+      expect(clash(boxes)).toEqual([]);
+    }
   });
   it('旧树只有组合没有主方向，也排得开', () => {
-    const s = toSession(detail([seed, node('1'), node('11', { parentId: '1' }), node('12', { parentId: '1' }), node('c', { parentIds: ['11', '12'], nodeType: 'combination' })]));
-    expect(clash(layoutTree(s, undefined, tall))).toEqual([]);
+    const t = toSession(detail([seed, node('1'), node('11', { parentId: '1' }), node('12', { parentId: '1' }), node('c', { parentIds: ['11', '12'], nodeType: 'combination' })]));
+    expect(clash(layoutTree(t, undefined, tall, '11'))).toEqual([]);
   });
 });
 
-describe('缩小以后正文还看得清', () => {
-  const size = (id: string) => id === 'origin' ? 240 : id.startsWith('shelf') ? 150 : /^\d\D/.test(id) ? 92 : 330, card = { width: 190, height: 150 };
-  const few = toSession(detail([seed, node('1'), node('2'), node('3')]));
-  /* 走查那一棵：三个方向、两个组合、一个设想、往下拆的五条 */
-  const eleven = toSession(detail([seed, node('1'), node('2'), node('3'), node('c1', { parentIds: ['1', '2'], nodeType: 'combination' }), node('c2', { parentIds: ['2', '3'], nodeType: 'combination' }),
-    node('f', { parentIds: ['c1', 'c2'], nodeType: 'fantasy' }), ...['1a', '1b', '1c', '2a', '2b'].map((id) => node(id, { parentId: id[0] }))]));
+describe('一直往下拆：每一层都是整卡，横着铺在上一级下面', () => {
+  const size = (id: string) => id === 'origin' ? 240 : id.startsWith('shelf') ? 150 : 330, card = { width: 190, height: 150 };
+  /* 1 往下拆三条，第二条再拆三条，一直到第六层；2 下面也拆了，但没展开 */
+  const nodes = [seed, node('1'), node('2'), node('3'), node('2a', { parentId: '2' }), node('2b', { parentId: '2' })];
+  let up = '1';
+  for (let level = 1; level <= 5; level++) {
+    const ids = ['a', 'b', 'c'].map(k => `${up}${k}`);
+    ids.forEach(id => nodes.push(node(id, { parentId: up })));
+    up = ids[1];
+  }
+  const deep = toSession(detail(nodes)), open = up;
   const room = (width: number, height: number, dense = true) => ({ width, height, card, dense });
-  const px = (zoom: number, compact: boolean) => zoom * BODY[compact ? 'compact' : 'full'];
+  const boxes = layoutTree(deep, undefined, size, open);
 
-  it('三个方向用完整的卡；十一张卡不管右边开没开，都换精简卡', () => {
-    expect(needsCompact(few, size, room(1340, 800, false))).toBe(false);
-    for (const width of [1340, 990]) expect(needsCompact(eleven, size, room(width, 800)), `${width} 宽`).toBe(true);
-    expect(needsCompact(eleven, size, room(3200, 2000)), '屏幕够大就不用换').toBe(false);
-  });
-  it('进来时正文不小于 10 像素；放不下就停在正看的那一条附近，「整理」才看整棵', () => {
-    const small = (id: string) => Math.round((size(id) ?? 0) * 0.8);
-    for (const [w, h] of [[1340, 800], [990, 800], [800, 600]]) {
-      const boxes = layoutTree(eleven, undefined, small, true), at = boxes.get('c2')!, view = openingView(boxes, small, room(w, h), true, 'c2');
-      expect(px(view.zoom, true), `${w}x${h}`).toBeGreaterThanOrEqual(READABLE - 0.3);
-      expect(at.x * view.zoom + view.x, '正看的那一条在画面里').toBeGreaterThanOrEqual(0);
-      expect((at.x + at.w) * view.zoom + view.x).toBeLessThanOrEqual(w);
-      expect(at.y * view.zoom + view.y).toBeGreaterThanOrEqual(0);
-      expect(at.y * view.zoom + view.y).toBeLessThan(h);
+  it('每一张都和第一排一样宽，同一层排在同一高度，在上一级下面', () => {
+    for (const [id, b] of boxes) if (deep.directions.some(d => d.id === id)) expect(b.w, id).toBe(LANE);
+    for (const id of pathTo(deep, open)) {
+      const kids = deep.directions.filter(d => d.parentId === id).map(d => boxes.get(d.id)!), p = boxes.get(id)!;
+      if (!kids.length) continue;
+      expect(new Set(kids.map(k => k.y)).size, `${id} 的下一层在同一高度`).toBe(1);
+      expect(kids[0].y, `${id} 的下一层在它下面`).toBeGreaterThanOrEqual(p.y + size(id) + ROW_GAP);
+      const l = Math.min(...kids.map(k => k.x)), r = Math.max(...kids.map(k => k.x + k.w));
+      expect(p.x + p.w / 2, `${id} 对着它的下一层`).toBeGreaterThanOrEqual(l);
+      expect(p.x + p.w / 2).toBeLessThanOrEqual(r);
     }
-    const tight = layoutTree(eleven, undefined, small, true);
-    expect(wholeView(tight, small, room(800, 500)).zoom).toBeLessThan(openingView(tight, small, room(800, 500), true, 'c2').zoom);
+  });
+  it('只展开正在看的那一支，别的支收着', () => {
+    expect(boxes.has('2a')).toBe(false);
+    expect(boxes.has('1a'), '同一层的兄弟还在').toBe(true);
+    expect(boxes.has('1aa'), '兄弟的下一层收着').toBe(false);
+    expect(layoutTree(deep, undefined, size, '2').has('2a'), '点到哪支展开哪支').toBe(true);
+  });
+  it('一直往下也不往右长：每层都收在第一排的宽度里', () => {
+    const right = Math.max(...['1', '2', '3'].map(id => boxes.get(id)!.x + LANE));
+    for (const [id, b] of boxes) if (deep.directions.some(d => d.id === id)) expect(b.x + b.w, id).toBeLessThanOrEqual(right);
+  });
+  it('进来时展开的是最近拆出来的那一层', () => {
+    expect(latestOpen(deep)).toBe(open.slice(0, -1));
+    expect(latestOpen(toSession(detail([seed, node('1'), node('2')])))).toBeUndefined();
+  });
+  it('一排卡的行星各不一样，也和上一级不一样', () => {
+    for (const id of pathTo(deep, open)) {
+      const kids = deep.directions.filter(d => d.parentId === id), up = deep.directions.find(d => d.id === id)!;
+      const marks = kids.map(k => patternOf(deep, k));
+      expect(new Set(marks).size, `${id} 下面那一排`).toBe(kids.length);
+      expect(marks, `${id} 的下一层不和它一样`).not.toContain(patternOf(deep, up));
+    }
+    expect(['1', '2', '3'].map(id => patternOf(deep, deep.directions.find(d => d.id === id)!)), '主方向还是原来那颗').toEqual([0, 1, 2]);
+  });
+  it('整棵放得下就看整棵；放不下按原大停在正看的那一条，不缩小', () => {
+    const few = toSession(detail([seed, node('1'), node('2'), node('3')]));
+    const whole = layoutTree(few, undefined, size), wide = room(1340, 800, false);
+    expect(openingView(whole, size, wide)).toEqual(wholeView(whole, size, wide));
+    for (const [w, h] of [[1340, 800], [990, 800], [800, 600]]) {
+      const at = boxes.get(open)!, view = openingView(boxes, size, room(w, h), open);
+      expect(view.zoom * BODY, `${w}x${h}`).toBeGreaterThanOrEqual(READABLE);
+      expect(view.zoom, '按原大').toBe(1);
+      expect(at.y * view.zoom + view.y, '正看的那一条在画面里').toBeGreaterThanOrEqual(0);
+      expect(at.y * view.zoom + view.y).toBeLessThan(h);
+      expect(wholeView(boxes, size, room(w, h)).zoom, '整理才看整棵').toBeLessThan(view.zoom);
+    }
   });
 });
