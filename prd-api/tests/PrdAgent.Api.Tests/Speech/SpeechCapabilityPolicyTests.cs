@@ -1,4 +1,7 @@
 using System.Text.Json;
+using PrdAgent.Api.Controllers.Api;
+using PrdAgent.Api.Services.Speech;
+using PrdAgent.Core.LlmGateway;
 using PrdAgent.Core.Models;
 using PrdAgent.Core.Services;
 using Xunit;
@@ -15,6 +18,47 @@ public sealed class SpeechCapabilityPolicyTests
         DefaultVoiceId = "voice-a", Formats = new() { "mp3" }, DefaultFormat = "mp3",
         MinSpeed = 0.5, MaxSpeed = 2,
     };
+
+    [Fact]
+    public void LongCaptionsSplitAtCompleteUnicodeCharactersAndPreviewUsesOneRequest()
+    {
+        const string caption = "甲🧪乙丙";
+        Assert.Equal(new[] { "甲🧪", "乙丙" }, SpeechGenerationService.SplitNarrationLine(caption, 2, previewOnly: false));
+        Assert.Equal(new[] { "甲🧪" }, SpeechGenerationService.SplitNarrationLine(caption, 2, previewOnly: true));
+    }
+
+    [Theory]
+    [InlineData(GatewayBillingFailure.InsufficientBalance, 402, null, "LLM_INSUFFICIENT_BALANCE", "上游配音服务账户余额不足")]
+    [InlineData(GatewayBillingFailure.AccountOverdue, 403, null, "LLM_ACCOUNT_OVERDUE", "上游配音服务账户欠费")]
+    [InlineData("PROVIDER_RATE_LIMIT_EXHAUSTED", 429, null, "NARRATION_GATEWAY_BUSY", "平台到配音服务的线路")]
+    [InlineData("PROVIDER_CONCURRENCY_EXHAUSTED", 429, null, "NARRATION_GATEWAY_BUSY", "平台到配音服务的线路")]
+    [InlineData("LLM_ERROR", 429, "private-upstream-message", "NARRATION_UPSTREAM_LIMIT", "上游配音服务限制了请求频率")]
+    [InlineData("UPSTREAM_OUTCOME_UNKNOWN", 503, "private-upstream-message", "NARRATION_UPSTREAM_UNAVAILABLE", "上游配音服务返回故障")]
+    [InlineData("UPSTREAM_OUTCOME_UNKNOWN", 503, null, "NARRATION_UPSTREAM_UNCONFIRMED", "暂未确认上游配音结果")]
+    [InlineData(GatewayRouteFailure.ProviderUnavailable, 503, null, "NARRATION_UPSTREAM_UNAVAILABLE", "上游配音服务暂时不可用")]
+    [InlineData("TASK_PERMIT_INVALID", 403, null, "NARRATION_TASK_NOT_ADMITTED", "平台未能确认本次配音的执行许可")]
+    [InlineData("UNKNOWN", 403, null, "NARRATION_SYNTHESIS_FAILED", "暂未确认原因")]
+    public void NarrationFailureShowsTheProvenSourceAndKeepsDiagnosticsPrivate(
+        string code, int status, string? body, string expectedCode, string expectedMessage)
+    {
+        var error = SpeechGenerationService.NarrationFailure(new GatewayRawResponse
+        {
+            ErrorCode = code, StatusCode = status, Content = body, ErrorMessage = "private-upstream-message",
+        });
+
+        Assert.Equal(expectedCode, error.Code);
+        Assert.Contains(expectedMessage, error.Message);
+        Assert.DoesNotContain("private-upstream-message", error.Message);
+    }
+
+    [Fact]
+    public void QuickCreationShowsTheReasonForExecutionContractRejection()
+    {
+        Assert.Contains("未通过执行服务校验", DesignArtifactsController.DescribeQuickCreationFailure("task_request_invalid"));
+        Assert.Contains("上游 AI 服务账户余额不足",
+            DesignArtifactsController.DescribeQuickCreationFailure(GatewayBillingFailure.InsufficientBalance));
+        Assert.Null(DesignArtifactsController.DescribeQuickCreationFailure("unknown"));
+    }
 
     [Fact]
     public void OpenAiInstructionsAndDoubaoEmotionRemainDistinct()
