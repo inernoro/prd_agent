@@ -194,8 +194,8 @@ describe('确认层文案与宿主', () => {
     expect(popover.match(/runWithPrivateSourceGate\(/g)?.length).toBe(2);
     // 改可见性那一处必须按「当前 → 目标」判放宽，不能只看目标档位（否则公开改登录可见也会弹确认）。
     expect(popover).toContain('isWideningBeyondCollaborators(link.visibility, body.visibility)');
-    // 2026-12-07 右侧快捷上传后的「无密码分享」随快捷上传一起去掉，页面剩「设为公开」和生成分享链接两处。
-    expect(page.match(/runWithPrivateSourceGate\(/g)?.length).toBe(2);
+    // 页面三处：「设为公开」、生成分享链接、右侧快捷面板「上传并分享」之后的分享。
+    expect(page.match(/runWithPrivateSourceGate\(/g)?.length).toBe(3);
     expect(read('../../layouts/AppShell.tsx')).toContain('<PrivateSourceConfirmHost />');
     expect(read('../../pages/ShareViewPage.tsx')).toContain('<PrivateSourceConfirmHost />');
   });

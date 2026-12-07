@@ -467,7 +467,7 @@ describe('主题系统契约', () => {
     expect(tagPalette).toContain("text: 'var(--semantic-info-text)'");
     expect(tagPalette).toContain("dot: 'var(--tag-blue-solid)'");
     expect(tagPalette).not.toMatch(/text:\s*'rgba\(/);
-    expect(shareDock).toContain('quick-rail__drop-slot');
+    expect(shareDock).toContain('quick-rail__slot');
     expect(shareDock).not.toMatch(/text-white|bg-black|bg-\[#/);
     expect(creatorFilter).toContain('creator-chip');
     expect(creatorFilter).not.toMatch(/rgba\(255\s*,\s*255\s*,\s*255/);

@@ -414,7 +414,7 @@ for (const resume of ['点重试', '读回已保存回复']) {
   });
 }
 
-test('快捷面板平时只有收起按钮，上传窗口遇到多个网页时先看预览再选首页', async ({ page }) => {
+test('右侧快捷面板「上传并分享」直接提交 ZIP，收起后只剩展开按钮；上传窗口遇到多个网页时先看预览再选首页', async ({ page }) => {
   const { ZipWriter, TextReader, Uint8ArrayWriter } = createRequire(new URL('../../prd-admin/package.json', import.meta.url))('@zip.js/zip.js');
   const zip = new ZipWriter(new Uint8ArrayWriter(), { useWebWorkers: false });
   await zip.add('bundle/compare.html', new TextReader('<title>三种对比</title><link rel="stylesheet" href="css/a.css"><h1 id="compare">对比</h1>'));
@@ -428,6 +428,7 @@ test('快捷面板平时只有收起按钮，上传窗口遇到多个网页时�
   for (let index = buffer.indexOf(pathWithSlash); index !== -1; index = buffer.indexOf(pathWithSlash, index + pathWithSlash.length)) {
     buffer.write('bundle\\pages\\detail.html', index);
   }
+  let uploadBody: string | null = null;
   let resumeRequests = 0;
   let finishResume!: () => void;
   const resumeResponse = new Promise<void>(resolve => { finishResume = resolve; });
@@ -445,6 +446,10 @@ test('快捷面板平时只有收起按钮，上传窗口遇到多个网页时�
     const pathname = new URL(request.url()).pathname;
     let data: unknown = { items: [], total: 0, folders: [], tags: [], teams: [] };
     if (pathname === '/api/authz/me') data = { effectivePermissions: ['access', 'web-pages.read'], menuCatalog: [], isRoot: false };
+    if (pathname === '/api/web-pages/upload' && request.method() === 'POST') {
+      uploadBody = request.postData();
+      data = { id: 'published', title: 'scan', entryFile: 'map-directory.html', visibility: 'private' };
+    }
     const optimization = '/api/web-pages/optimization/uploads';
     if (pathname === `${optimization}/previous-upload`) {
       resumeRequests++;
@@ -460,12 +465,18 @@ test('快捷面板平时只有收起按钮，上传窗口遇到多个网页时�
   });
   await page.goto('/web-pages');
   const dock = page.locator('[data-tour-id="share-dock-panel"]');
-  // 不拖卡片时面板里没有上传、分享、删除这些落点，只有收起 / 展开
-  await expect(dock.locator('[data-dock-slot]')).toHaveCount(0);
+  const [chooser] = await Promise.all([
+    page.waitForEvent('filechooser'), dock.getByRole('button', { name: '拖文件到这里上传并分享，或点这里选择' }).click(),
+  ]);
+  await chooser.setFiles({ name: 'scan.zip', mimeType: 'application/zip', buffer });
+  await expect(dock.getByRole('button', { name: '无密码分享' })).toBeVisible();
+  expect(uploadBody).toContain('filename="scan.zip"');
+  expect(uploadBody).not.toMatch(/name="(?:entryFile|openAsDirectory)"/);
+
   await dock.getByRole('button', { name: '收起快捷面板' }).click();
+  // 收起后只剩一个展开按钮，不占卡片的位置
   await expect(dock.getByRole('button', { name: '展开快捷面板' })).toBeVisible();
   await expect(dock.locator('button')).toHaveCount(1);
-
   await page.getByRole('button', { name: '上传网页', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: '上传网页' });
   const fileInput = dialog.locator('input[type="file"]');

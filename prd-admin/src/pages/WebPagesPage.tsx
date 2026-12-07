@@ -10,13 +10,15 @@ import RelatedDocumentsBar from '@/components/web-hosting/RelatedDocumentsBar';
 import { UploadSiteDialog } from '@/components/web-hosting/upload/UploadSiteDialog';
 import { useRelatedSiteOpener } from '@/components/web-hosting/useRelatedSiteOpener';
 import { useRelatedSummaries } from '@/components/web-hosting/useRelatedSummaries';
-import { HOSTED_SITE_PERMISSIONS_CHANGED, type RelatedSummary } from '@/services/real/relatedDocuments';
+import { HOSTED_SITE_PERMISSIONS_CHANGED, getRelatedDocuments, saveRelatedDocuments, type RelatedSummary } from '@/services/real/relatedDocuments';
 import { Badge } from '@/components/design/Badge';
 import { toast } from '@/lib/toast';
 import { SitePreview } from '@/components/SitePreview';
 import { PdfThumbnail, isPdfSite } from '@/components/PdfThumbnail';
 import { Dialog } from '@/components/ui/Dialog';
+import { WEB_HOSTING_UPLOAD_EXTENSIONS } from '@/lib/webHostingUploadLimits';
 import {
+  uploadSite,
   reuploadSite,
   listSites,
   updateSite,
@@ -102,7 +104,7 @@ import { createPortal } from 'react-dom';
 import { AnchoredMenu } from '@/components/ui/AnchoredMenu';
 import type { DocumentStore } from '@/services/contracts/documentStore';
 import { useDockDrag, DOCK_EVENTS, type DockDropDetail } from '@/components/share-dock';
-import { QuickRail, QUICK_RAIL_SLOT } from '@/components/web-hosting/QuickRail';
+import { QuickRail, QUICK_RAIL_SLOT, useQuickRailState, type QuickUploadOutcome } from '@/components/web-hosting/QuickRail';
 import { MobileBottomSheet } from '@/components/mobile/MobileBottomSheet';
 import { MobileFab } from '@/components/mobile/MobileFab';
 import SiteWorkbench, { type WorkbenchTarget } from '@/components/web-hosting/workbench/SiteWorkbench';
@@ -436,6 +438,8 @@ export default function WebPagesPage() {
   const [editItem, setEditItem] = useState<HostedSite | null>(null);
   const [pendingExternalFile, setPendingExternalFile] = useState<File | null>(null);
   const [fileDragOver, setFileDragOver] = useState(false);
+  // 右侧快捷面板开没开：收起时多选的批量操作改到内容区上方，不能跟着面板一起看不见
+  const quickRail = useQuickRailState();
   // 快照「打开新建上传弹窗时」的空间：弹窗内上传期间用户若切换空间，onSaved 仍按打开时的目标归属
   const uploadDialogSpaceRef = useRef<Space>({ kind: 'personal' });
   const openCreateUploadDialog = () => {
@@ -1068,6 +1072,23 @@ export default function WebPagesPage() {
     return m;
   }, [spaceSites, personalFolderCanonicalNames, personalFolderOptions]);
   const relatedSummaries = useRelatedSummaries(displaySites.map(site => site.id));
+
+  // 多选后「关联」：把选中的网页并进同一组关联文档。已有关联组的那一张做基准，其余并进去；
+  // 选中的分属两个不同关联组时，后端会拒绝并说明原因，不在这里替用户决定合并哪组。
+  const handleBatchRelate = async () => {
+    const ids = [...selectedIds];
+    if (ids.length < 2) return;
+    if (ids.length > 90) { toast.error('选得太多了', '一组关联最多 90 个网页'); return; }
+    const base = ids.find(id => (relatedSummaries[id]?.count ?? 0) > 0) ?? ids[0];
+    const current = await getRelatedDocuments(base);
+    if (!current.success || !current.data) { toast.error('关联失败', current.error?.message || '请稍后重试'); return; }
+    if (!current.data.canManage) { toast.error('没法关联', '只能关联你自己上传的网页'); return; }
+    const merged = [...new Set([...current.data.items.map(item => item.id), ...ids])];
+    const saved = await saveRelatedDocuments(base, { siteIds: merged, mainSiteId: current.data.mainSiteId || base, version: current.data.version });
+    if (!saved.success) { toast.error('关联失败', saved.error?.message || '请稍后重试'); return; }
+    window.dispatchEvent(new Event('hosted-relations-changed'));
+    toast.success('已关联', `这 ${ids.length} 个网页互相关联了，卡片左上角会显示「关联」`);
+  };
   const selection = useHostedSiteSelection({ container: selectionContainer, enabled: !isMobile && workspaceTab === 'library',
     mode: selectionMode, selected: selectedIds, onChange: setSelectedIds, visibleIds: displaySites.map(site => site.id) });
 
@@ -1113,6 +1134,25 @@ export default function WebPagesPage() {
       ))}
     </select>
   ) : null;
+
+  const showBatchBar = selectedIds.size > 0 && (isMobile || quickRail.collapsed);
+  const batchBarActions = (
+    <>
+      <span className="text-sm text-token-muted">已选 {selectedIds.size} 项</span>
+      {/* 团队作用域按角色门控批量操作；个人作用域全开（站点都是自己的）。后端是最终权威。 */}
+      {(teamScope.scope !== 'team' || canShareInWebHosting(myWebHostingRole)) && (
+        <Button size="xs" variant="secondary" onClick={handleBatchShare}><Share2 size={12} className="mr-1" /> 创建合集</Button>
+      )}
+      {selectedIds.size > 1 && (
+        <Button size="xs" variant="secondary" onClick={() => void handleBatchRelate()}><Link2 size={12} className="mr-1" /> 关联</Button>
+      )}
+      {batchGroupPicker}
+      {(teamScope.scope !== 'team' || myWebHostingRole === 'owner') && (
+        <Button size="xs" variant="danger" onClick={handleBatchDelete}><Trash2 size={12} className="mr-1" /> 批量删除</Button>
+      )}
+      <Button size="xs" variant="ghost" onClick={() => setSelectedIds(new Set())}>取消选择</Button>
+    </>
+  );
 
   /** 卡片和列表共用访问路径，开窗成功后再记录本人访问。 */
   const handleVisitSite = useCallback((site: HostedSite) => {
@@ -1565,18 +1605,94 @@ export default function WebPagesPage() {
     { key: 'public', label: '已公开', count: scopedSites.filter(site => site.visibility === 'public').length },
     { key: 'restricted', label: '未公开', count: scopedSites.filter(site => site.visibility !== 'public').length },
   ] as const;
-  // 上传只有一个入口：右上角「上传网页」打开的那个窗口。把文件拖到页面任何地方，也是打开同一个窗口并带上这个文件，
-  // 不再在右侧另放一个上传框、走另一套流程。
+  const handleQuickUpload = async (file: File): Promise<QuickUploadOutcome | void> => {
+    // 在 await 之前快照「发起上传时」的空间：上传期间用户若切换个人/其它团队空间，
+    // 仍按发起时的目标投送，避免归属到错误团队（异步竞态防护）
+    const targetSpace = currentSpace;
+    // 同步快照当前选中的分组：正停留在某专题/分类视图里拖拽上传 → 新网页直接归入该分组
+    const targetGroupId = targetSpace.kind === 'team' ? activeRealGroupId : null;
+    // 权限闸门：团队空间内必须有编辑权限才能投放（与上传按钮的显隐条件一致）。
+    // dropzone 始终挂载，不能让只读 viewer 通过拖拽绕过按钮把内容写进团队空间。
+    // 仅在「角色已确切加载（非 null）」时硬拦截：刚切进团队空间 role 尚未就绪（null）时放行，
+    // 由后端 403 + 「归属团队失败」兜底，避免误拦正在加载的编辑者（false 无权限 toast）。
+    if (targetSpace.kind === 'team' && myWebHostingRole !== null && !canEditInWebHosting(myWebHostingRole)) {
+      toast.error('无权限', '你在该团队空间是只读角色，无法上传网页');
+      return;
+    }
+    const up = await uploadSite({ file });
+    if (!up.success || !up.data) {
+      toast.error('上传失败', up.error?.message || '请稍后重试');
+      return;
+    }
+    const site = up.data;
+    // 跟随发起时空间投送：在团队空间内拖拽上传的网页必须归属该团队，
+    // 否则会落到上传者的个人空间（与弹窗上传路径保持一致）
+    if (targetSpace.kind === 'team') {
+      const assigned = await setSiteTeams(site.id, [targetSpace.teamId]);
+      // 归属失败（网络 / 无权限 / 404）时必须告知用户：站点已上传但仍在个人空间，
+      // 不能静默报“上传成功”，否则用户以为投到团队了却找不到
+      if (!assigned.success) {
+        load();
+        loadMeta();
+        toast.error('已上传，但归属团队失败', `${assigned.error?.message || '请稍后在卡片上手动移动到本团队'}（站点暂在个人空间）`);
+        return;
+      }
+      // 正在某专题/分类视图内上传 → 顺手归入该分组（失败不阻断，仅提示）
+      if (targetGroupId) {
+        const grouped = await setSiteGroup(site.id, targetGroupId);
+        if (!grouped.success) toast.error('已上传，但归入分组失败', grouped.error?.message || '可稍后通过批量操作移入分组');
+      }
+    }
+    markSiteAsFresh(site.id);
+    load();
+    loadMeta();
+    return {
+      title: '上传成功',
+      createShare: async (mode) => {
+        const pwd = mode === 'password' ? genPassword() : undefined;
+        // 快速分享的两个选项（无密码 / 有密码）都应产出「永久 + 对大家可见」的链接，
+        // 区别仅在密码。这里必须显式传 visibility:'public'——否则后端兜底成 owner-only（仅我可见），
+        // 快速分享就会错误地显示「仅我可见」。expiresInDays:0 = 永久。
+        const gated = await runWithPrivateSourceGate({
+          inspect: () => getSitesPrivateSources([site.id]),
+          run: (fingerprint) => createSiteShareLink({ siteId: site.id, shareType: 'single', expiresInDays: 0, password: pwd, visibility: 'public', confirmedPrivateSourceFingerprint: fingerprint }),
+          actionLabel: '生成分享',
+        });
+        if (gated.status !== 'done') throw new Error('已取消分享：本页引用的私有资料没有对外发出');
+        const share = gated.res;
+        if (share.success && share.data) {
+          loadShares();
+          return {
+            title: '已生成分享',
+            shareUrl: `${window.location.origin}${share.data.shareUrl}`,
+            password: share.data.password,
+          };
+        }
+        const msg = share.error?.message || '分享码生成失败';
+        toast.error('分享码生成失败', `${msg}，可在卡片上手动分享`);
+        throw new Error(msg);
+      },
+    };
+  };
+
+  // 把文件拖到页面任意处：打开上传窗口并带上这个文件。落在右侧快捷面板上的由面板自己处理（上传后就地分享）。
   const canUploadHere = workspaceTab === 'library' && (currentSpace.kind !== 'team' || canEditInWebHosting(myWebHostingRole));
   const hasFiles = (e: React.DragEvent) => Array.from(e.dataTransfer.types).includes('Files');
+  const inQuickUpload = (e: React.DragEvent) => e.target instanceof Element && e.target.closest('[data-quick-upload]') !== null;
   const pageFileDrop = !isMobile && canUploadHere && !showUploadDialog ? {
-    onDragEnter: (e: React.DragEvent) => { if (hasFiles(e)) { e.preventDefault(); setFileDragOver(true); } },
-    onDragOver: (e: React.DragEvent) => { if (hasFiles(e)) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; } },
+    onDragEnter: (e: React.DragEvent) => { if (hasFiles(e) && !inQuickUpload(e)) { e.preventDefault(); setFileDragOver(true); } },
+    onDragOver: (e: React.DragEvent) => {
+      if (!hasFiles(e)) return;
+      if (inQuickUpload(e)) { setFileDragOver(false); return; }
+      e.preventDefault();
+      e.dataTransfer.dropEffect = 'copy';
+      setFileDragOver(true);
+    },
     onDragLeave: (e: React.DragEvent) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setFileDragOver(false); },
     onDrop: (e: React.DragEvent) => {
-      if (!hasFiles(e)) return;
-      e.preventDefault();
       setFileDragOver(false);
+      if (!hasFiles(e) || inQuickUpload(e)) return;
+      e.preventDefault();
       const file = e.dataTransfer.files[0];
       if (!file) return;
       setPendingExternalFile(file);
@@ -1930,20 +2046,10 @@ export default function WebPagesPage() {
           </MobileBottomSheet>
         )}
 
-        {/* 窄屏（右栏在 xl 以下不渲染）保留这条横条兜底；xl 起批量操作在右栏里，
-            两处同时出现就是同一件事摆两遍。 */}
-        {selectedIds.size > 0 && (
-          <div className="surface-nav-bar flex items-center gap-2 xl:hidden" style={{ overflow: 'visible' }}>
-            <span className="text-sm text-token-muted">已选 {selectedIds.size} 项</span>
-            {/* 团队作用域按角色门控批量操作；个人作用域全开（站点都是自己的）。后端是最终权威。 */}
-            {(teamScope.scope !== 'team' || canShareInWebHosting(myWebHostingRole)) && (
-              <Button size="xs" variant="secondary" onClick={handleBatchShare}><Share2 size={12} className="mr-1" /> 创建合集</Button>
-            )}
-            {batchGroupPicker}
-            {(teamScope.scope !== 'team' || myWebHostingRole === 'owner') && (
-              <Button size="xs" variant="danger" onClick={handleBatchDelete}><Trash2 size={12} className="mr-1" /> 批量删除</Button>
-            )}
-            <Button size="xs" variant="ghost" onClick={() => setSelectedIds(new Set())}>取消选择</Button>
+        {/* 快捷面板收起（或手机）时批量操作放这条横条；面板展开时批量操作在面板里，两处同时出现就是同一件事摆两遍。 */}
+        {isMobile && showBatchBar && (
+          <div className="surface-nav-bar flex items-center gap-2" style={{ overflow: 'visible' }}>
+            {batchBarActions}
           </div>
         )}
       </div>
@@ -2016,8 +2122,14 @@ export default function WebPagesPage() {
             ) : undefined}
           />
         )}
-        <div className="flex-1 min-w-0 flex flex-col min-h-0">
+        <div className="relative flex-1 min-w-0 flex flex-col min-h-0">
         {!isMobile && desktopBrowse}
+        {/* 电脑上快捷面板收起时，批量操作浮在卡片区底部；展开时它们在面板里 */}
+        {!isMobile && showBatchBar && (
+          <div data-web-pages-batch-bar className="web-pages-batch-bar">
+            {batchBarActions}
+          </div>
+        )}
         {!isMobile && currentSpace.kind === 'team' && (
           <div className="shrink-0 px-5 pb-3" data-tour-id="webpages-team-space-header">
             <TeamSpaceHeader teamId={currentSpace.teamId} myWebHostingRole={myWebHostingRole} />
@@ -2099,12 +2211,25 @@ export default function WebPagesPage() {
       )}
         </div>
         </div>
-        {/* 右侧快捷面板：平时按选中状态换内容；拖卡片时才出现「分享」「删除」两个落点。上传走右上角按钮和整页拖放。 */}
+        {/* 右侧快捷面板：上面是上传并分享、「分享」「删除」两个落点，下面按选中状态换内容；收起时只剩展开按钮。 */}
         {!isMobile && (
           <QuickRail
             mime={WEB_PAGE_MIME}
+            accept={WEB_HOSTING_UPLOAD_EXTENSIONS}
+            onFiles={([file]) => handleQuickUpload(file)}
             isShared={(id) => sharedSiteIds.has(id)}
             shareLabel={selectedIds.size > 1 ? '分享合集' : '分享'}
+            state={quickRail}
+            onShareClick={(anchor) => {
+              if (selectedSite) handleShare(selectedSite.id, anchor);
+              else if (selectedIds.size > 1) handleBatchShare();
+              else toast.info('先选中网页', '或把网页卡片拖到「分享」上');
+            }}
+            onTrashClick={() => {
+              if (selectedSite) void handleDropDelete(selectedSite);
+              else if (selectedIds.size > 1) void handleBatchDelete();
+              else toast.info('先选中网页', '或把网页卡片拖到「删除」上');
+            }}
           >
             {selectedSite ? (
               <SiteSelectionPanel
@@ -2132,6 +2257,7 @@ export default function WebPagesPage() {
                 canDelete={teamScope.scope !== 'team' || myWebHostingRole === 'owner'}
                 groupPicker={batchGroupPicker}
                 onBatchShare={handleBatchShare}
+                onBatchRelate={() => void handleBatchRelate()}
                 onBatchDelete={handleBatchDelete}
                 onClearSelection={() => setSelectedIds(new Set())}
               />

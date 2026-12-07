@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { Eye, MoreHorizontal, Plus, Share2, Trash2 } from 'lucide-react';
+import { Eye, Link2, MoreHorizontal, Plus, Share2, Trash2 } from 'lucide-react';
 
 import type { HostedSite, ShareLinkItem } from '@/services/real/webPages';
 import ContextMenu, { type ContextMenuItem } from '@/components/ui/ContextMenu';
@@ -245,7 +245,7 @@ export function SiteSelectionPanel({
 }
 
 /**
- * 选中多个网页时：数量，以及能一次对它们做的事。
+ * 选中多个网页时：数量，以及能一次对它们做的事（分享成合集、互相关联、移入分组、删除）。
  */
 export function SiteBatchPanel({
   count,
@@ -253,6 +253,7 @@ export function SiteBatchPanel({
   canDelete,
   groupPicker,
   onBatchShare,
+  onBatchRelate,
   onBatchDelete,
   onClearSelection,
 }: {
@@ -262,6 +263,8 @@ export function SiteBatchPanel({
   /** 团队空间的「移入分组」选择器（页面传入，个人空间为 null——那边还没有批量移动文件夹的接口） */
   groupPicker?: React.ReactNode;
   onBatchShare: () => void;
+  /** 把选中的网页并进同一组关联文档 */
+  onBatchRelate?: () => void;
   onBatchDelete: () => void;
   onClearSelection: () => void;
 }) {
@@ -275,6 +278,11 @@ export function SiteBatchPanel({
       {canShare && (
         <button type="button" onClick={onBatchShare} className="qr-primary" style={{ flex: 'none' }}>
           <Share2 size={14} /> 分享成一个合集
+        </button>
+      )}
+      {onBatchRelate && (
+        <button type="button" onClick={onBatchRelate} className="qr-ghost" title="把选中的网页互相关联，打开任何一个都能看到其余几个">
+          <Link2 size={14} /> 关联这 {count} 个
         </button>
       )}
       {groupPicker}
