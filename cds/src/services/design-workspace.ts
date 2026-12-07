@@ -3018,7 +3018,8 @@ export class DesignWorkspaceService {
 
   private async designCarryPlan(context: Pick<Context, 'projectId' | 'state'>, entry: DesignEntry, target: DesignVersion,
     cases: AcceptanceCase[]): Promise<{ carry: NonNullable<AcceptanceTask['carryFrom']>; changedScreens: string[] } | undefined> {
-    const priorRun = entry.runs.slice().reverse().find(run => run.taskId && run.version <= target.version);
+    const priorRun = entry.runs.slice().reverse().find(run => run.taskId && run.version <= target.version
+      && Object.keys(run.programEvidence ?? {}).length > 0);
     const tasks = this.deps.acceptanceTasks;
     if (!priorRun?.taskId || !tasks) return;
     const priorVersion = implementationVersion(entry, versionOf(entry, priorRun.version));
@@ -3039,7 +3040,10 @@ export class DesignWorkspaceService {
     }
     const changedScreens = target.screens.filter(screen => changed.has(screen.id)).map(screen => screen.id);
     if (changedScreens.length * 2 > target.screens.length) return;
-    const signature = (row: AcceptanceCase) => stableJson([row.title, row.wayVersion, row.assertions, row.steps, row.ruleIds, row.screenId, row.slot]);
+    // MongoDB can read an unset expected value back as null.
+    const signature = (row: AcceptanceCase) => stableJson([row.title, row.wayVersion,
+      row.assertions.map(assertion => ({ ...assertion, expected: assertion.expected ?? undefined })),
+      row.steps, row.ruleIds, row.screenId, row.slot]);
     const items = cases.filter(item => {
       const former = priorCases.get(item.caseId);
       const result = prior.results[item.caseId];
