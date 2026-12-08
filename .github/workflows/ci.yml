@@ -411,7 +411,7 @@ jobs:
         timeout-minutes: 10
         run: |
           pnpm --dir cds install --frozen-lockfile
-          sudo python3 "${{ github.workspace }}/scripts/ci/normalize-ubuntu-apt-sources.py" --root / --mirror princeton
+          sudo python3 "${{ github.workspace }}/scripts/ci/normalize-ubuntu-apt-sources.py" --root / --mirror canonical
           pnpm --dir cds exec playwright install --with-deps chromium
 
       - name: Static release through nginx worker and browser
@@ -540,7 +540,7 @@ jobs:
       - name: Install video test dependencies
         timeout-minutes: 10
         run: |
-          sudo python3 "${{ github.workspace }}/scripts/ci/normalize-ubuntu-apt-sources.py" --root / --mirror princeton
+          sudo python3 "${{ github.workspace }}/scripts/ci/normalize-ubuntu-apt-sources.py" --root / --mirror canonical
           sudo apt-get update
           sudo apt-get install -y ffmpeg
 

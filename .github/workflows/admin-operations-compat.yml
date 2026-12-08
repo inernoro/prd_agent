@@ -55,7 +55,7 @@ jobs:
           pnpm -C cds/web install --frozen-lockfile
           pnpm -C llmgw/web install --frozen-lockfile
           pnpm -C e2e install --frozen-lockfile
-          sudo python3 "${{ github.workspace }}/scripts/ci/normalize-ubuntu-apt-sources.py" --root / --mirror princeton
+          sudo python3 "${{ github.workspace }}/scripts/ci/normalize-ubuntu-apt-sources.py" --root / --mirror canonical
           if [ "$BROWSER_SCENARIO" = "design" ]; then
             pnpm -C e2e exec playwright install --with-deps webkit
           else
