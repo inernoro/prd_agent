@@ -349,6 +349,7 @@ public static class DataSyncScope
             new DataSyncCollection("ccas_flow_diagrams", System.Array.Empty<string>()),
             new DataSyncCollection("customer_follow_ups", System.Array.Empty<string>()),
             new DataSyncCollection("customers", System.Array.Empty<string>()),
+            new DataSyncCollection("emergence_lens_pins", System.Array.Empty<string>()),
             new DataSyncCollection("emergence_lenses", System.Array.Empty<string>()),
             new DataSyncCollection("emergence_materials", System.Array.Empty<string>()),
             new DataSyncCollection("emergence_messages", System.Array.Empty<string>()),

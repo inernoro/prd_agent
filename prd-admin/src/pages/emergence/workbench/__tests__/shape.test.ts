@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { beforeEach, expect, it, vi } from 'vitest';
 
 const api = vi.hoisted(() => ({ update: vi.fn(), tree: vi.fn() }));
