@@ -1300,6 +1300,32 @@ describe('V37 锁题后的程序取证', () => {
       evidence: expect.arrayContaining([expect.objectContaining({ commit: nextCommit, value: 0 })]),
     });
   });
+
+  it('最近一轮独立复验不一致时，从有效旧轮复拍并保留失败记录', async () => {
+    const scored = { ...observed(), readyMs: 120, pixelDifference: 0, comparisons: { last: 0 }, layoutIssues: [] };
+    const capture = vi.fn<DesignAcceptanceCapture>(async () => scored);
+    const fixture = await setup(37, capture, { privatePreview: true, scoped: true });
+    const older = await startRound(fixture);
+    await fixture.command('acceptance.capture', implementer, older.input);
+    expect(older.read().results[compareId]).toMatchObject({ status: 'pass', submittedBy: 'cds:program' });
+
+    const failed = await startRound(fixture, 'all', 'v37-failed-recheck-round');
+    await fixture.command('acceptance.capture', implementer, failed.input);
+    capture.mockResolvedValueOnce({ ...scored, fixtureDigest: 'd'.repeat(64) });
+    await fixture.command('acceptance.recheck', designer, failed.input);
+    const invalidRun = (await fixture.entry()).runs.find(run => run.id === failed.input.runId);
+    expect(invalidRun?.programEvidence?.['main/desktop-light']?.review).toMatchObject({ matched: false });
+
+    const nextCommit = 'e'.repeat(40);
+    fixture.publishPreview({ commit: nextCommit, url: privatePreview.url });
+    const changed = await startRound(fixture, 'changed', 'v37-after-failed-recheck', nextCommit);
+    expect(changed.read().carryFrom).toMatchObject({ taskId: older.read().id, runId: older.input.runId, items: [compareId] });
+    await vi.waitFor(() => expect(changed.read().replay).toMatchObject({ requested: 1, remaining: 0, finishedAt: expect.any(String) }));
+    expect(changed.read().results[compareId]).toMatchObject({ status: 'pass', from: { taskId: older.read().id },
+      evidence: expect.arrayContaining([expect.objectContaining({ commit: nextCommit })]),
+    });
+    expect((await fixture.entry()).runs.find(run => run.id === failed.input.runId)).toEqual(invalidRun);
+  });
 });
 
 describe('V37 项目验收方式版本', () => {
