@@ -423,7 +423,7 @@ describe('ProxyHandler — HTTP 透传', () => {
     if (header) expect(r.headers[header]).toBe(policy);
   });
 
-  it('只沿用独立分支域上带指纹资源的缓存，保留鉴权、切分支和动态配置约束', async () => {
+  it('独立分支域上的应用资源每次复验，保留鉴权、切分支和动态配置约束', async () => {
     const immutable = 'public, max-age=3600, immutable';
     const u = await startUpstream((req, res) => {
       res.setHeader('Cache-Control', req.url?.includes('runtime-config') ? 'no-store' : immutable);
@@ -434,8 +434,9 @@ describe('ProxyHandler — HTTP 透传', () => {
     const f = await startForwarder(host => ({ _id: 'web', host, upstreamPort: u.port, weight: 100, branchId: 'a' }));
     forwarders.push(f);
     const path = '/assets/index-837b2d9f.js';
-    expect((await clientReq(f.port, { path })).headers['cache-control']).toBe(immutable);
-    expect((await clientReq(f.port, { path: '/assets/index.js' })).headers['cache-control']).toContain('no-cache');
+    for (const asset of [path, '/assets/menu-settings.js', '/assets/index.js']) {
+      expect((await clientReq(f.port, { path: asset })).headers['cache-control']).toBe('no-cache, must-revalidate');
+    }
     expect((await clientReq(f.port, { path: '/runtime-config.js' })).headers['cache-control']).toBe('no-store');
     expect((await clientReq(f.port, { path, headers: { Authorization: 'Bearer test' } })).headers['cache-control']).toContain('private');
     const switched = await clientReq(f.port, { path, headers: { cookie: 'cds_branch=a' } });

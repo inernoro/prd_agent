@@ -561,8 +561,7 @@ export class ProxyHandler {
             delete respHeaders['x-cds-replica'];
             delete respHeaders['x-cds-replica-group'];
           }
-          applyPreviewCachePolicy(req, respHeaders, !!route.branchId && this.isStaticAssetRequest(originalUrl),
-            !route.replicaGroup && route.host.toLowerCase() === host.toLowerCase(), status);
+          applyPreviewCachePolicy(req, respHeaders, !!route.branchId && this.isStaticAssetRequest(originalUrl));
           // 复制集粘性 cookie 合并（Codex P1，2026-07-26）：forwarder-main 在代理前用
           // res.setHeader 种 cds_rs，但 writeHead 的同名头会覆盖 setHeader——上游响应
           // 自己也带 Set-Cookie（登录/会话端点必带）时，浏览器只收到应用 cookie、

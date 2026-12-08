@@ -509,10 +509,10 @@ export class ProxyService {
       const svcTarget = this.resolvePreviewServiceSubdomain(previewSlug);
       if (svcTarget) {
         // 直接传已解析的 entry(forcedEntry),避免 routeToBranch 二次 resolveBranchEntry 命中错分支。
-        this.routeToBranch(svcTarget.previewSlug, svcTarget.entry.branch, req, res, svcTarget.profileId, svcTarget.entry, true);
+        this.routeToBranch(svcTarget.previewSlug, svcTarget.entry.branch, req, res, svcTarget.profileId, svcTarget.entry);
         return;
       }
-      this.routeToBranch(previewSlug, previewSlug, req, res, undefined, undefined, true);
+      this.routeToBranch(previewSlug, previewSlug, req, res);
       return;
     }
 
@@ -628,7 +628,7 @@ export class ProxyService {
     return best;
   }
 
-  private routeToBranch(branchSlug: string, branchRef: string, req: http.IncomingMessage, res: http.ServerResponse, forcedProfileId?: string, forcedEntry?: BranchEntry, dedicatedHost = false): void {
+  private routeToBranch(branchSlug: string, branchRef: string, req: http.IncomingMessage, res: http.ServerResponse, forcedProfileId?: string, forcedEntry?: BranchEntry): void {
     // 命名子域命中时，调用方已解析出确切 entry（resolvePreviewServiceSubdomain 按最长 previewSlug 消歧）；
     // 直接用它，**不再** resolveBranchEntry(slug) 二次解析——多分支共享同一 v3 slug 时二次解析可能命中
     // 另一个 entry，导致 forcedProfileId 被丢、命名 host 路由到错分支（Cursor Bugbot）。
@@ -840,7 +840,7 @@ export class ProxyService {
     if (this.scheduler && !isProbeRequest) {
       try { this.scheduler.touch(branch.id); } catch { /* ignore */ }
     }
-    this.proxyRequest(req, res, upstream, { branchId: branch.id, branchName: branchRef, trackAccess: !isProbeRequest, profileId, dedicatedHost });
+    this.proxyRequest(req, res, upstream, { branchId: branch.id, branchName: branchRef, trackAccess: !isProbeRequest, profileId });
   }
 
   private serveBranchStatusResponse(
@@ -2414,7 +2414,7 @@ ${shouldAutoRefresh ? `;(function(){
     clientReq: http.IncomingMessage,
     clientRes: http.ServerResponse,
     upstream: string,
-    branchCtx?: { branchId: string; branchName: string; trackAccess?: boolean; profileId?: string; dedicatedHost?: boolean },
+    branchCtx?: { branchId: string; branchName: string; trackAccess?: boolean; profileId?: string },
   ): void {
     const proxyStart = Date.now();
     const requestId = String(clientReq.headers['x-cds-request-id'] || '').trim() || createRequestId();
@@ -2580,8 +2580,7 @@ ${shouldAutoRefresh ? `;(function(){
       if (branchCtx?.branchId) proxyRes.headers['x-cds-branch'] = branchCtx.branchId;
       else delete proxyRes.headers['x-cds-branch'];
       const headers = { ...proxyRes.headers };
-      applyPreviewCachePolicy(clientReq, headers, !!branchCtx && this.isStaticAssetRequest(clientReq.url || '/'),
-        branchCtx?.dedicatedHost === true, proxyRes.statusCode || 200);
+      applyPreviewCachePolicy(clientReq, headers, !!branchCtx && this.isStaticAssetRequest(clientReq.url || '/'));
 
       // ── Widget injection: only for HTML 200 responses with branch context ──
       const contentType = proxyRes.headers['content-type'] || '';
