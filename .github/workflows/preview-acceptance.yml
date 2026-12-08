@@ -1,16 +1,10 @@
 name: Preview Acceptance
 
 on:
-  # 合并前由 pull_request 对同一份改动做完整对比；合并到 main 后不再重跑近半小时。
+  # 性能对比一轮要十几到二十分钟，只在 perf/** 分支或手动触发时跑，不再挂在每个 PR 上。
+  # 要测某个分支的性能：推到 perf/<名字>，或在 Actions 里手动运行并填 perf_ref。
   push:
     branches: ['perf/**']
-    paths:
-      - 'prd-api/**'
-      - 'prd-admin/**'
-      - 'e2e/performance/**'
-      - '.github/workflows/preview-acceptance.yml'
-  pull_request:
-    branches: [main, develop]
     paths:
       - 'prd-api/**'
       - 'prd-admin/**'
@@ -77,7 +71,7 @@ env:
 jobs:
   performance-isolated:
     name: MAP Performance (Isolated)
-    if: github.event_name == 'push' || github.event_name == 'pull_request' || github.event.inputs.perf_ref != ''
+    if: github.event_name == 'push' || github.event.inputs.perf_ref != ''
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     permissions:

@@ -1,25 +1,9 @@
 name: Admin Operations Browser Compatibility
 
 on:
-  # 功能分支由 pull_request 覆盖；再按 push 跑一遍，同一提交会占两份十几分钟的三引擎验收。
+  # 三引擎兼容验收一轮十几分钟，不挂在每个 PR 上：合入 main 后跑一遍，功能分支需要时手动触发。
   push:
     branches: [main]
-    paths:
-      - 'cds/web/**'
-      - 'llmgw/web/**'
-      - 'e2e/package.json'
-      - 'e2e/pnpm-lock.yaml'
-      - 'e2e/tsconfig.json'
-      - 'e2e/admin-operations.config.ts'
-      - 'e2e/specs/admin-operations-compat.spec.ts'
-      - 'e2e/specs/branch-release-flow.spec.ts'
-      - 'e2e/specs/gateway-audio.spec.ts'
-      - 'e2e/specs/collection-scroll-compat.spec.ts'
-      - 'e2e/specs/design-prototype-mobile-compat.spec.ts'
-      - 'e2e/fixtures/admin-operations*'
-      - 'cds/scripts/fixtures/mobile-layout-fixtures.mjs'
-      - '.github/workflows/admin-operations-compat.yml'
-  pull_request:
     paths:
       - 'cds/web/**'
       - 'llmgw/web/**'
