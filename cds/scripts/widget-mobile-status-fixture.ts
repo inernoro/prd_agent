@@ -199,8 +199,10 @@ try {
     const update = (patch: Record<string, unknown>) => page.evaluate(patch => window.widgetFixture.updateDelivery(patch), patch);
     const runUrl = 'https://github.com/example/project/actions/runs/123';
     await update({ githubCommitSha: target, targetCommitSha: target, ciTargetSha: target, ciImageStatus: 'failed', ciWorkflowConclusion: 'failure', ciWorkflowRunUrl: runUrl,
+      ciRunTiming: { targetSha: target, receivedAt: '2026-01-01T00:00:00Z' },
       previewDeployment: { id: 'fixture-run', commitSha: target, status: 'failed', phases: [] } });
-    const widget = page.locator('#cds-v13-widget[data-cds-stage="build_failed"]');
+    const widget = page.locator('#cds-v13-widget');
+    await page.locator('#cds-v13-widget[data-cds-stage="build_failed"]').waitFor({ state: 'attached' });
     await widget.locator('.cds-open').click();
     const panel = widget.getByRole('dialog', { name: 'CDS 操纵面板' });
     assert.equal(await panel.locator('.cds-head').innerText(), '构建失败');
@@ -230,7 +232,16 @@ try {
       assert.ok(box.y >= 0 && box.y + box.height <= 260, `面板应完整显示在 ${anchor} 锚点的视口内`);
       assert.ok(await panel.evaluate(el => el.scrollHeight > el.clientHeight && getComputedStyle(el).overflowY === 'auto'));
     }
-    await update({ githubCommitSha: null, targetCommitSha: null, ciTargetSha: null, ciImageStatus: null, previewDeployment: null });
+    const retry = { id: 'fixture-run', commitSha: target, status: 'starting', phases: [{ status: 'starting', at: '2026-01-01T00:01:00Z' }] };
+    await update({ previewDeployment: retry });
+    await page.locator('#cds-v13-widget[data-cds-stage="deploying"]').waitFor({ state: 'attached' });
+    await page.evaluate(({ target, retry }) => {
+      window.widgetFixture.runningSha = target;
+      window.widgetFixture.updateDelivery({ previewDeployment: { ...retry, status: 'running' } });
+    }, { target, retry });
+    await page.locator('#cds-v13-widget[data-cds-stage="deployed"]').waitFor({ state: 'attached' });
+    assert.equal(await panel.locator('.cds-from').innerText(), 'bbbbbbb');
+    await update({ githubCommitSha: null, targetCommitSha: null, ciTargetSha: null, ciImageStatus: null, ciRunTiming: null, previewDeployment: null });
     await widget.waitFor({ state: 'detached' });
   }, false, 390, [], 4);
   for (const width of [390, 1440]) await check(`hollow-ring-collapse-${width}`, async page => {

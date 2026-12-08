@@ -1019,11 +1019,13 @@ ${v13PanelSource}
     var diagnosis=facts.ciDiagnosis&&facts.ciDiagnosis.targetSha===target?facts.ciDiagnosis:null;
     var deployment=facts.previewDeployment&&facts.previewDeployment.commitSha===target?facts.previewDeployment.status:'';
     var dispatch=facts.lastDeployDispatchCommitSha===target?facts.lastDeployDispatchStatus:'';
+    var ciReceipt=facts.ciRunTiming?.targetSha===target?facts.ciRunTiming.receivedAt:'';
+    var deploymentStartedAfterCiFailure=deployment&&Date.parse(facts.previewDeployment.phases?.[0]?.at)>=Date.parse(ciReceipt||diagnosis?.checkedAt);
     var ciLink=ci?(facts.ciWorkflowRunUrl||(diagnosis&&diagnosis.actionUrl))||'':'';
     function stage(phase,label,chip,tone,message){return {phase:phase,label:label,chip:chip,tone:tone,target:target,message:message||'',ciLink:ciLink};}
 
     if(runtimeStatus==='restarting')return stage('restarting','正在重启预览','正在重启','active');
-    if(ci==='failed'){
+    if(ci==='failed'&&!deploymentStartedAfterCiFailure){
       var failureLabel=diagnosis&&diagnosis.title;
       if(!failureLabel){
         if(facts.ciWorkflowConclusion==='cancelled')failureLabel='CI 构建已取消';
