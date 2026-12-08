@@ -4,6 +4,11 @@ import { readFileSync } from 'node:fs';
 const v13PanelSource = readFileSync(new URL('./widget-v13/cds-panel.js', import.meta.url), 'utf8');
 const v13HoleSource = readFileSync(new URL('./widget-v13/cds-hole.js', import.meta.url), 'utf8');
 const v13Styles = readFileSync(new URL('./widget-v13/cds-panel.css', import.meta.url), 'utf8');
+const v13IntegrationStyles = `
+.cds-panel { overflow-y: auto; overscroll-behavior: contain; }
+.cds-log-source { max-width: 100%; padding: 4px 8px; margin: 2px 0; color: var(--ink); background: var(--bg);
+  border: 1px solid var(--line); border-radius: 6px; font: inherit; }
+`;
 
 /** API HTML 是应用产物，fetch 正文也可能进入 srcDoc 或离线文件，均保持原字节。 */
 export function isPreviewWidgetNavigation(req: Pick<IncomingMessage, 'method' | 'headers' | 'url'>): boolean {
@@ -295,6 +300,7 @@ ${v13PanelSource}
   var v13Host=null;
   var v13Panel=null;
   var v13Root=null;
+  var v13Dispose=null;
   var v13Log='';
   var v13DeployNotice='';
   var v13RollbackPending=false;
@@ -307,7 +313,7 @@ ${v13PanelSource}
   var v13PushTimer=null;
   var v13RetryTarget='';
   var v13LogSequence=0;
-  var v13LogRunId='';
+  var v13LogKey='';
   var v13LastFrame=null;
   var deliveryFacts={};
   var liveDeliverySnapshot=null;
@@ -1078,12 +1084,11 @@ ${v13PanelSource}
     return candidate;
   }
 
-  function readV13Log(){
+  function readV13Log(runId,profileId){
     var sequence=++v13LogSequence;
-    var runId=v13VisibleDelivery?.runId;
-    v13Log='正在读取服务日志…';render();
+    v13Log=runId?'正在读取部署记录…':'正在读取容器日志…';
     var request=runId?fetch(API+'/deployment-runs/'+encodeURIComponent(runId)):fetch(API+'/branches/'+encodeURIComponent(BRANCH_ID)+'/container-logs',{
-      method:'POST',headers:{'Content-Type':'application/json'},body:'{}'
+      method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(profileId?{profileId:profileId}:{})
     });
     request.then(function(response){
       if(!response.ok)throw new Error('log unavailable');
@@ -1095,6 +1100,57 @@ ${v13PanelSource}
         :typeof data.logs==='string'?data.logs:'';
     }).catch(function(){if(sequence===v13LogSequence)v13Log='无法读取日志，重新展开可重试。';})
       .finally(function(){if(sequence===v13LogSequence)render();});
+  }
+
+  function syncV13Log(visible,facts){
+    var select=v13Root.querySelector('.cds-log-source');
+    var details=select.closest('details');
+    if(!details.open)return;
+    var serviceIds=Object.keys(facts.services||{});
+    if(!serviceIds.length)serviceIds=profiles.map(function(profile){return profile.id;});
+    var sources=serviceIds.map(function(id){
+      var name=profiles.find(function(profile){return profile.id===id;})?.name||id;
+      return ['service:'+id,'容器日志 · '+name];
+    });
+    if(!sources.length)sources.push(['service:','容器日志']);
+    if(visible.runId)sources.push(['run','部署记录']);
+    var source=select.dataset.selected;
+    if(!sources.some(function(option){return option[0]===source;})){
+      source=visible.runId&&visible.phase!=='deployed'?'run':sources[0][0];
+    }
+    var optionsKey=JSON.stringify(sources);
+    if(select.dataset.options!==optionsKey){
+      select.replaceChildren(...sources.map(function(option){return new Option(option[1],option[0]);}));
+      select.dataset.options=optionsKey;
+    }
+    select.value=source;
+    select.hidden=sources.length===1;
+    var key=source==='run'?'run:'+visible.runId:source+':'+visible.running;
+    if(key===v13LogKey)return;
+    v13LogKey=key;
+    readV13Log(source==='run'?visible.runId:'',source==='run'?'':source.slice(8));
+  }
+
+  function fitV13Panel(root){
+    var panel=root.querySelector('.cds-panel');
+    var viewport=window.visualViewport;
+    function fit(){
+      var bounds=root.getBoundingClientRect();
+      var top=viewport?.offsetTop||0;
+      var bottom=top+(viewport?.height||window.innerHeight);
+      var space=root.dataset.v==='top'?bottom-bounds.bottom:bounds.top-top;
+      panel.style.maxHeight=Math.max(0,Math.floor(space-18))+'px';
+    }
+    var resize=new ResizeObserver(fit);
+    var move=new MutationObserver(fit);
+    var cleanup=new AbortController();
+    resize.observe(root);
+    move.observe(root,{attributes:true,attributeFilter:['style','data-v']});
+    window.addEventListener('resize',fit,{signal:cleanup.signal});
+    viewport?.addEventListener('resize',fit,{signal:cleanup.signal});
+    viewport?.addEventListener('scroll',fit,{signal:cleanup.signal});
+    fit();
+    return function(){cleanup.abort();resize.disconnect();move.disconnect();};
   }
 
   function v13PhaseTiming(facts,visible){
@@ -1168,16 +1224,26 @@ ${v13PanelSource}
       v13Host.id='cds-v13-widget';
       var shadow=v13Host.attachShadow({mode:'open'});
       var style=document.createElement('style');
-      style.textContent=${JSON.stringify(v13Styles)};
+      style.textContent=${JSON.stringify(v13Styles + v13IntegrationStyles)};
       var mount=document.createElement('div');
       shadow.append(style,mount);
       shadow.addEventListener('pointerdown',function(event){event.stopPropagation();});
       document.body.appendChild(v13Host);
       v13Panel=mountCdsPanel(mount,{hole:mountCdsHole,login:signInToPreview,action:deployFromV13});
       v13Root=mount.firstElementChild;
+      v13Dispose=fitV13Panel(v13Root);
       v13Root.querySelector('.cds-seg').addEventListener('click',setV13Links);
-      var logDetails=v13Root.querySelector('.cds-log').closest('details');
-      logDetails.addEventListener('toggle',function(){if(logDetails.open)readV13Log();});
+      var log=v13Root.querySelector('.cds-log');
+      var logDetails=log.closest('details');
+      var logSource=document.createElement('select');
+      logSource.className='cds-log-source';logSource.hidden=true;
+      logSource.setAttribute('aria-label','日志来源');
+      log.before(logSource);
+      logSource.addEventListener('change',function(){logSource.dataset.selected=logSource.value;render();});
+      logDetails.addEventListener('toggle',function(){
+        if(!logDetails.open){delete logSource.dataset.selected;v13LogKey=v13Log='';v13LogSequence++;}
+        render();
+      });
       var recover=document.createElement('button');
       recover.type='button';recover.className='cds-act';recover.textContent='手动恢复部署';
       recover.setAttribute('data-cds-recovery','');recover.hidden=true;
@@ -1208,11 +1274,7 @@ ${v13PanelSource}
       runId:facts.previewDeployment?.commitSha===delivery.target?facts.previewDeployment.id:'',
       fast:facts.ciTargetSha===delivery.target&&Boolean(facts.ciImageStatus),
       since:delivery.phase==='pushed'?Date.parse(facts.lastPushAt):delivery.phase==='ci_wait'?Date.parse(facts.ciWaitingSince):undefined});
-    if(v13LogRunId!==visible.runId){
-      v13LogRunId=visible.runId;
-      v13LogSequence++;
-      v13Log='';
-    }
+    syncV13Log(visible,facts);
     var phase=visible.phase;
     var ciUrl='';
     if(visible.ciLink){
@@ -1326,11 +1388,13 @@ ${v13PanelSource}
       renderV13(delivery,facts,runningSha);return;
     }
     if(v13Panel){
+      v13Dispose();
       v13Panel.destroy();v13Host.remove();
       clearTimeout(v13StageTimer);
       clearTimeout(v13PushTimer);
-      v13Panel=v13Host=v13Root=v13VisibleDelivery=v13StageTimer=v13LastFrame=null;
+      v13Panel=v13Host=v13Root=v13VisibleDelivery=v13StageTimer=v13LastFrame=v13Dispose=null;
       v13Payload=v13LastPush=v13PushNotice=v13RetryTarget='';
+      v13LogKey=v13Log='';v13LogSequence++;
       root.hidden=false;
     }
     var showSync=syncState.visible&&!delivery;

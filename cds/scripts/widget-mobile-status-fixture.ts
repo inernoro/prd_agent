@@ -67,7 +67,7 @@ async function fixture(hosted = false, width = 390, tags: string[] = [], profile
         }));
       },
     };
-    window.fetch = async input => {
+    window.fetch = async (input, init) => {
       const url = String(input);
       window.widgetFixture.calls.push(url);
       let body;
@@ -80,8 +80,12 @@ async function fixture(hosted = false, width = 390, tags: string[] = [], profile
       }] };
       else if (url === '/_cds/api/build-profiles?project=fixture-project') body = { profiles: Array.from({ length: profileCount }, (_, index) => ({ id: `service-${index}`, name: `合成服务 ${index}`, projectId: 'fixture-project' })) };
       else if (url === '/_cds/api/hosted-sso/panel/status') body = { enabled: false };
-      else if (url === '/_cds/api/branches/fixture-branch/container-logs') body = { logs: '服务 ready\n当前路由 <root>' };
-      else { window.widgetFixture.unknown.push(url); throw new Error(`未登记的夹具请求：${url}`); }
+      else if (url === '/_cds/api/branches/fixture-branch/container-logs') {
+        const profileId = JSON.parse(typeof init?.body === 'string' ? init.body : '{}').profileId;
+        body = { logs: profileId === 'service-1' ? '第二个容器的日志' : '服务 ready\n当前路由 <root>' };
+      } else if (url === '/_cds/api/deployment-runs/fixture-run') {
+        body = { run: { id: 'fixture-run', branchId: 'fixture-branch', events: [{ at: new Date().toISOString(), message: '部署记录回执' }] } };
+      } else { window.widgetFixture.unknown.push(url); throw new Error(`未登记的夹具请求：${url}`); }
       return new Response(JSON.stringify(body), { headers: { 'Content-Type': 'application/json' } });
     };
   }, { tags, profileCount });
@@ -191,7 +195,8 @@ try {
     const target = 'b'.repeat(40);
     const update = (patch: Record<string, unknown>) => page.evaluate(patch => window.widgetFixture.updateDelivery(patch), patch);
     const runUrl = 'https://github.com/example/project/actions/runs/123';
-    await update({ githubCommitSha: target, targetCommitSha: target, ciTargetSha: target, ciImageStatus: 'failed', ciWorkflowConclusion: 'failure', ciWorkflowRunUrl: runUrl });
+    await update({ githubCommitSha: target, targetCommitSha: target, ciTargetSha: target, ciImageStatus: 'failed', ciWorkflowConclusion: 'failure', ciWorkflowRunUrl: runUrl,
+      previewDeployment: { id: 'fixture-run', commitSha: target, status: 'failed', phases: [] } });
     const widget = page.locator('#cds-v13-widget[data-cds-stage="build_failed"]');
     await widget.locator('.cds-open').click();
     const panel = widget.getByRole('dialog', { name: 'CDS 操纵面板' });
@@ -204,9 +209,25 @@ try {
     await panel.getByRole('button', { name: '全部', exact: true }).click();
     assert.equal(await panel.getByRole('link', { name: '监控' }).getAttribute('href'), 'https://cds.example.test/status/fixture-project');
     await panel.getByText('服务日志', { exact: true }).click();
-    await panel.getByText('当前路由 <root>', { exact: false }).waitFor();
+    await panel.getByText('部署记录回执', { exact: false }).waitFor();
+    const logSource = panel.getByRole('combobox', { name: '日志来源' });
+    await logSource.selectOption('service:service-1');
+    await panel.getByText('第二个容器的日志', { exact: false }).waitFor();
+    assert.equal(await panel.getByText('部署记录回执', { exact: false }).count(), 0);
     await page.screenshot({ path: path.join(output, 'ci-failure-running-previous-version.png') });
-    await update({ githubCommitSha: null, targetCommitSha: null, ciTargetSha: null, ciImageStatus: null });
+    await page.setViewportSize({ width: 680, height: 260 });
+    for (const anchor of ['bottom', 'top']) {
+      await widget.locator('.cds').evaluate((root: HTMLElement, side) => {
+        root.dataset.v = side;
+        root.style.top = side === 'top' ? '18px' : 'auto';
+        root.style.bottom = side === 'bottom' ? '18px' : 'auto';
+      }, anchor);
+      await settle(page);
+      const box = (await panel.boundingBox())!;
+      assert.ok(box.y >= 0 && box.y + box.height <= 260, `面板应完整显示在 ${anchor} 锚点的视口内`);
+      assert.ok(await panel.evaluate(el => el.scrollHeight > el.clientHeight && getComputedStyle(el).overflowY === 'auto'));
+    }
+    await update({ githubCommitSha: null, targetCommitSha: null, ciTargetSha: null, ciImageStatus: null, previewDeployment: null });
     await widget.waitFor({ state: 'detached' });
   }, false, 390, [], 4);
   for (const width of [390, 1440]) await check(`hollow-ring-collapse-${width}`, async page => {
