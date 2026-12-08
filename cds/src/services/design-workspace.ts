@@ -3018,13 +3018,16 @@ export class DesignWorkspaceService {
 
   private async designCarryPlan(context: Pick<Context, 'projectId' | 'state'>, entry: DesignEntry, target: DesignVersion,
     cases: AcceptanceCase[]): Promise<{ carry: NonNullable<AcceptanceTask['carryFrom']>; changedScreens: string[] } | undefined> {
-    const priorRun = entry.runs.slice().reverse().find(run => run.taskId && run.version <= target.version
-      && Object.keys(run.programEvidence ?? {}).length > 0);
     const tasks = this.deps.acceptanceTasks;
-    if (!priorRun?.taskId || !tasks) return;
+    if (!tasks) return;
+    const priorRun = entry.runs.slice().reverse().find(run => {
+      if (!run.taskId || run.version > target.version || !Object.keys(run.programEvidence ?? {}).length) return false;
+      const version = implementationVersion(entry, versionOf(entry, run.version));
+      return !designProgramStatus(version, run).invalid;
+    });
+    if (!priorRun?.taskId) return;
     const priorVersion = implementationVersion(entry, versionOf(entry, priorRun.version));
-    if (priorVersion.framework !== target.framework || priorVersion.frameworkVersion !== target.frameworkVersion
-      || designProgramStatus(priorVersion, priorRun).invalid) return;
+    if (priorVersion.framework !== target.framework || priorVersion.frameworkVersion !== target.frameworkVersion) return;
     const prior = tasks.getTask(priorRun.taskId);
     const wrong = tasks.designWrongQuestions(context.projectId, entry.id, new Set(entry.runs.flatMap(row => row.taskId ? [row.taskId] : [])));
     const priorCases = new Map(prior.cases.map(item => [item.caseId, item]));
