@@ -10,6 +10,7 @@ using PrdAgent.Api.Services;
 using PrdAgent.Api.Services.Emergence;
 using PrdAgent.Core.Services;
 using PrdAgent.Core.Interfaces;
+using PrdAgent.Core.LlmGateway;
 using PrdAgent.Core.Models;
 using PrdAgent.Core.Security;
 using PrdAgent.Infrastructure.Database;
@@ -22,6 +23,11 @@ namespace PrdAgent.Api.Controllers.Api;
 
 public sealed partial class DesignArtifactsController
 {
+    internal static string? DescribeQuickCreationFailure(string? code)
+        => code == "task_request_invalid"
+            ? "平台提交的任务未通过执行服务校验，生成还没开始。请联系管理员核对生成设置，处理后可用原稿重试。"
+            : GatewayBillingFailure.FromCode(code)?.UserMessage;
+
     [HttpGet("/api/quick-creation/preferences")]
     public async Task<IActionResult> GetQuickCreationPreferences(CancellationToken ct) =>
         Ok(ApiResponse<object>.Ok(new { aspect = await ReadQuickCreationAspectAsync(this.GetRequiredUserId(), ct) }));
@@ -808,7 +814,12 @@ public sealed partial class DesignArtifactsController
             if (updated == null) return Conflict(ApiResponse<object>.Fail("NARRATION_SAVE_FAILED", "配音没有保存，旧版本仍可播放。"));
             return Ok(ApiResponse<object>.Ok(await ToQuickRunAsync(updated, CancellationToken.None)));
         }
-        catch (SpeechException error) { return StatusCode(error.StatusCode, ApiResponse<object>.Fail(error.Code, error.Message)); }
+        catch (SpeechException error)
+        {
+            var message = error.Message.Contains("原配音", StringComparison.Ordinal) ? error.Message
+                : $"当前仍可播放原配音。{error.Message}";
+            return StatusCode(error.StatusCode, ApiResponse<object>.Fail(error.Code, message));
+        }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
             return StatusCode(504, ApiResponse<object>.Fail("NARRATION_TIMEOUT", "这次配音没有及时完成，原配音仍可播放。可以重试。"));
@@ -1203,6 +1214,7 @@ public sealed partial class DesignArtifactsController
         var hostedSiteId = run.QuickCreationPublishedSiteId
             ?? (status == "done" && run.ArtifactType == DesignArtifactTypes.WebPage ? run.ArtifactSiteId : null);
         var failureCode = run.RuntimeFailure?.Code;
+        var classifiedFailure = DescribeQuickCreationFailure(failureCode);
         object? failure = status == "failed" ? new
         {
             stageKey = incompleteScene.HasValue ? "scene" : run.PhaseCode,
@@ -1219,9 +1231,8 @@ public sealed partial class DesignArtifactsController
                     ? "取回成品时校验没有通过。可用原稿重新排队"
                 : run.RuntimeFailure?.Code == "code_film_checkpoint_unavailable" ? "没能取回上次保留的分镜或配音"
                 : run.RuntimeFailure?.Code == "code_film_checkpoint_changed" ? "这次恢复改动了已完成的部分，原检查点仍保留"
-                : incompleteScene.HasValue ? $"第 {incompleteScene} 幕没有完成"
-                : failureCode != null ? "生成服务没有完成这次任务。可用原稿重试，连续失败时可提供本次任务链接供排查"
-                : "任务未完成，系统未能确认原因。稿件仍保留，可用原稿重新排队",
+                : classifiedFailure ?? (incompleteScene.HasValue ? $"第 {incompleteScene} 幕没有完成"
+                    : "任务未完成，暂未确认原因。可用原稿重试，持续失败请提供任务链接供排查"),
             saved,
             actions = run.Status != RunStatuses.Error ? Array.Empty<string>()
                 : incompleteScene.HasValue ? new[] { "retry-unit", "requeue" }

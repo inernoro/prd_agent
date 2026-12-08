@@ -140,7 +140,18 @@ export async function closeUp(page, item, file) {
   if (w > 4 && h > 4) await page.screenshot({ path: file, clip: { x, y, width: w, height: h } }).catch(() => {});
 }
 
-const line = f => `${f.rule}：${f.what}${f.words ? `「${f.words}」` : ''}，${f.states.join('、')}，${f.by ? `被 ${f.by} ` : ''}${f.side ? `${f.side}边 ` : ''}${f.px}${/^(ms|%)$/.test(f.more) ? f.more : `px${f.more ? `（${f.more}）` : ''}`}${f.count > 1 ? `，同类 ${f.count} 处` : ''}`;
+/**
+ * CDS 生成缩略图时按严格模式等 entryReadySelector（cds/src/services/design-framework-browser.ts 的 readPrototypeScreen，
+ * 不取 first）：匹配到不止一个元素就等不到，这一屏没有缩略图。本地打开画面时用同一条：在稿件声明的那种屏上必须正好一个。
+ * （2026-12-03 DSN-1B2D3594 V3「围绕材料提问」的就绪选择器匹配三个元素，线上一直缺缩略图，只好再发 V4）
+ */
+export async function entryReadyProblem(page, screen) {
+  const count = await page.locator(screen.entryReadySelector).count();
+  return count === 1 ? undefined
+    : `${screen.id} 的 entryReadySelector「${screen.entryReadySelector}」匹配到 ${count} 个元素，CDS 按严格模式等它，生成不了缩略图。改成只指向这一屏独有的一个元素（例如给它加一个 data- 属性再选它）`;
+}
+
+const line = f => `${f.rule}：${f.what}${f.words ? `「${f.words}」` : ''}，${f.states.join('、')}，${f.by ? `被 ${f.by} ` : ''}${f.side ? `${f.side}边 ` : ''}${!f.px && !f.more ? '' : `${f.px}${/^(ms|%)$/.test(f.more) ? f.more : `px${f.more ? `（${f.more}）` : ''}`}`}${f.count > 1 ? `，同类 ${f.count} 处` : ''}`;
 const viewport = width => ({ width, height: width < 768 ? 812 : width >= 1900 ? 1080 : width <= 1100 ? 760 : 900 });
 const kindsOf = report => {
   const kinds = new Map();
@@ -199,6 +210,8 @@ async function checkPrototype({ dir, only, all, out }) {
       await page.goto(`${origin}/prototype?theme=${s.themes[0]}${s.route}`, { waitUntil: 'load', timeout: 20_000 });
       for (const action of s.entryActions ?? []) await page.locator(action).first().click({ timeout: 8000 });
       await page.locator(s.entryReadySelector).first().waitFor({ timeout: 12_000 }); await page.waitForTimeout(500);
+      /* 就绪选择器不唯一的画面不沿用上一版，要走一遍，好在回执里报出来 */
+      if (await entryReadyProblem(page, s)) return Symbol('就绪选择器不唯一');
       const scope = await page.evaluate(SCOPE), has = selector => page.evaluate(([scope, selector]) => [...document.querySelectorAll(scope)].some(el => el.querySelector(selector)), [scope, selector]);
       if (await has(`.react-flow, [data-pannable], ${DRAG}`)) moving.add(s.id);
       if (await has('canvas')) painting.add(s.id);
@@ -221,6 +234,7 @@ async function checkPrototype({ dir, only, all, out }) {
       const declared = own && (phone || width >= 1440);
       await page.locator(own ? s.entryReadySelector : 'body').first().waitFor(declared ? { timeout: slow ? limitMs * 2 : limitMs } : { state: 'attached', timeout: 2000 }).catch(error => { if (declared) throw error; });
       const took = Date.now() - at;
+      if (declared) { const problem = await entryReadyProblem(page, s); if (problem) throw Object.assign(new Error(problem), { notReady: true }); }
       if (!slow) await page.waitForTimeout(900);
       return took;
     };
@@ -255,8 +269,9 @@ async function checkPrototype({ dir, only, all, out }) {
       if (errors.length) simple('页面报错', { what: errors[0] });
       for (const each of list) (runs[each.id] ??= new Set()).add(run);
     } catch (error) {
-      if (slow && !job.again) { job.again = true; await context.close(); return 'again'; }
-      simple(slow ? '慢机器上打开太久' : '这一屏没走完', { more: String(error.message).split('\n')[0].slice(0, 200), what: s.name });
+      if (error.notReady) simple('就绪选择器不唯一，CDS 生成不了缩略图', { what: error.message });
+      else if (slow && !job.again) { job.again = true; await context.close(); return 'again'; }
+      else simple(slow ? '慢机器上打开太久' : '这一屏没走完', { more: String(error.message).split('\n')[0].slice(0, 200), what: s.name });
     }
     await context.close(); report.push(row);
   };

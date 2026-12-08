@@ -442,7 +442,8 @@ public sealed class HostedSiteEditRunWorker : BackgroundService
                     }
                     catch (Exception error) when (!executionCts.IsCancellationRequested)
                     {
-                        _logger.LogWarning("快速创作配音失败 run={RunId} kind={ErrorType}", run.Id, error.GetType().Name);
+                        _logger.LogWarning("快速创作配音未替换 run={RunId} code={Code}", run.Id,
+                            (error as SpeechException)?.Code ?? error.GetType().Name);
                         narrationError = error is SpeechException speechError ? speechError.Message
                             : "所选豆包配音暂未生成成功，当前播放的是原配音。";
                     }

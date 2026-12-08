@@ -72,6 +72,10 @@ it('等音色就绪后提交，试听所选配音，并在配置更新后保留�
       voice.value = JSON.stringify(['doubao', 'brayan']);
       voice.dispatchEvent(new Event('change', { bubbles: true }));
     });
+    const twoMinutes = button('约 2 分钟')!;
+    await act(async () => twoMinutes.click());
+    expect(twoMinutes.getAttribute('aria-checked')).toBe('true');
+
     await act(async () => button('试听')!.click());
     expect(sampleQuickCreationNarration).toHaveBeenCalledWith(chosen);
     expect(document.querySelector('audio[aria-label="配音试听"]')).not.toBeNull();
@@ -86,7 +90,7 @@ it('等音色就绪后提交，试听所选配音，并在配置更新后保留�
     });
     await act(async () => button('开始生成')!.click());
     expect(createQuickCreationRun).toHaveBeenLastCalledWith(expect.objectContaining({
-      templateId: 'ink', narration: chosen, source: { kind: 'site', id: 'source', contentHash: 'source-hash' },
+      templateId: 'ink', duration: 120, trial: false, narration: chosen, source: { kind: 'site', id: 'source', contentHash: 'source-hash' },
     }), undefined, expect.any(String));
     expect(started).not.toHaveBeenCalled();
     expect(document.body.textContent).toContain('音色配置已更新，请确认配音后再生成。');
@@ -95,7 +99,7 @@ it('等音色就绪后提交，试听所选配音，并在配置更新后保留�
 
     await act(async () => button('开始生成')!.click());
     expect(createQuickCreationRun).toHaveBeenLastCalledWith(expect.objectContaining({
-      templateId: 'ink', narration: { ...chosen, profileRevision: 4 },
+      templateId: 'ink', duration: 120, narration: { ...chosen, profileRevision: 4 },
     }), undefined, expect.any(String));
     expect(started).toHaveBeenCalledOnce();
   } finally {

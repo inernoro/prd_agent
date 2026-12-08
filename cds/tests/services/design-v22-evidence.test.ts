@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { deflateSync } from 'node:zlib';
 import express from 'express';
+import { BSON } from 'mongodb';
 import { chromium, errors, type Browser, type Page } from 'playwright';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createDesignWorkspaceRouter } from '../../src/routes/design-workspace.js';
@@ -1264,6 +1265,41 @@ describe('V37 锁题后的程序取证', () => {
     expect(answered[compareId]).toEqual(retaken[compareId]);
     expect(priorRound.read().results).toEqual(earlier.results);
   }, 60_000);
+
+  it.each([
+    { name: '旧断言的空预期经 MongoDB 保存为 null', persisted: true, emptyRound: false },
+    { name: '最近一轮还没有程序取证', persisted: false, emptyRound: true },
+  ])('$name 时仍沿用同条件、已通过的对照', async ({ persisted, emptyRound }) => {
+    const nextCommit = 'e'.repeat(40);
+    const capture = vi.fn<DesignAcceptanceCapture>(async () => ({
+      ...observed(), readyMs: 120, pixelDifference: 0, comparisons: { last: 0 }, layoutIssues: [],
+    }));
+    const fixture = await setup(37, capture, { privatePreview: true, scoped: true });
+    const prior = await startRound(fixture);
+    await fixture.command('acceptance.capture', implementer, prior.input);
+    const source = prior.read();
+    expect(source.results[compareId]).toMatchObject({ status: 'pass' });
+
+    if (persisted) {
+      const stored = BSON.deserialize(BSON.serialize(source, { ignoreUndefined: false })) as typeof source;
+      expect(stored.cases.find(item => item.caseId === compareId)?.assertions[0].expected).toBeNull();
+      const getTask = prior.tasks.getTask.bind(prior.tasks);
+      vi.spyOn(prior.tasks, 'getTask').mockImplementation(id => id === source.id ? stored : getTask(id));
+    }
+
+    fixture.publishPreview({ commit: nextCommit, url: privatePreview.url });
+    if (emptyRound) {
+      const empty = await startRound(fixture, 'all', 'v37-empty-redeployed-round', nextCommit);
+      expect(empty.read().results).toEqual({});
+    }
+
+    const changed = await startRound(fixture, 'changed', 'v37-changed-redeployed-round', nextCommit);
+    expect(changed.read().carryFrom).toMatchObject({ taskId: source.id, runId: prior.input.runId, items: [compareId] });
+    await vi.waitFor(() => expect(changed.read().replay).toMatchObject({ requested: 1, remaining: 0, finishedAt: expect.any(String) }));
+    expect(changed.read().results[compareId]).toMatchObject({ status: 'pass', from: { taskId: source.id },
+      evidence: expect.arrayContaining([expect.objectContaining({ commit: nextCommit, value: 0 })]),
+    });
+  });
 });
 
 describe('V37 项目验收方式版本', () => {

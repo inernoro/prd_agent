@@ -375,18 +375,13 @@ db.image_master_messages.createIndex({ "WorkspaceId": 1, "CreatedAt": 1 })
 db.image_assets.createIndex({ "OwnerUserId": 1, "CreatedAt": -1 })
 db.image_assets.createIndex({ "WorkspaceId": 1, "CreatedAt": -1 })
 
-// Workspace 内按 sha256 去重（仅对 WorkspaceId 为字符串的文档生效）
-ensureTightenedUniqueIndex("image_assets",
+// 文件可按 SHA 复用。资产记录各自保留画布、封面和历史配图引用，同一工作区可以重复使用同一文件。
+db.image_assets.createIndex(
   { "WorkspaceId": 1, "Sha256": 1 },
   {
-    name: "uniq_image_assets_workspace_sha256",
-    unique: true,
+    name: "idx_image_assets_workspace_sha256",
     partialFilterExpression: { "WorkspaceId": { $type: "string" } }
-  },
-  [{
-    keys: { "WorkspaceId": 1, "Sha256": 1 },
-    partialFilterExpression: { "workspaceId": { $type: "string" } }
-  }]
+  }
 )
 
 // collection: image_master_canvases

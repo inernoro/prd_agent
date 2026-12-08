@@ -16,6 +16,27 @@ public sealed class OpenDesignFailureMessageTests
     /// 已登记的错误码换成稳定的人话原因；原文不丢，挂在异常链里进日志。
     /// 此前这里断言的恰恰是「原文必须出现在用户文案里」——那条断言锁死的正是被评审指出的缺陷。
     /// </summary>
+    /// <summary>
+    /// 视频的某一幕没过打包检查时，用户要知道「从这里继续」会重做那一幕，而不是被告知「页面没过校验」。
+    /// 哪一幕、违反哪条限制只进异常链。把视频专用行删掉，这里会红。
+    /// </summary>
+    [Fact]
+    public void 视频分幕代码没过打包检查时指向从这里继续且不露原文()
+    {
+        const string raw = "Scene 1 has invalid browser animation code: the source contains forbidden identifiers: requestAnimationFrame";
+        var error = OpenDesignFailureMessage.Failure(OpenDesignFailureStage.RemoteRun, raw, "design_output_invalid", codeFilm: true);
+
+        Assert.StartsWith("视频生成失败：", error.Message);
+        Assert.Contains("动画代码没有通过打包检查", error.Message);
+        Assert.Contains("从这里继续", error.Message);
+        Assert.DoesNotContain("页面", error.Message);
+        Assert.DoesNotContain("requestAnimationFrame", error.Message);
+        Assert.Contains(raw, error.InnerException!.Message);
+
+        var page = OpenDesignFailureMessage.Failure(OpenDesignFailureStage.RemoteRun, raw, "design_output_invalid");
+        Assert.Contains("没有通过发布前的校验", page.Message);
+    }
+
     [Fact]
     public void 已登记的远端错误码换成人话原因且原文只进异常链()
     {

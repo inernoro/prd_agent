@@ -125,7 +125,7 @@ export function normalizeTaskRequest(body: unknown, trustedLlmGwBaseUrl = 'http:
   let browserFilm: DesignTaskInput['browserFilm'];
   if (envelope.browserFilm != null) {
     const raw = record(envelope.browserFilm, 'browserFilm');
-    if (!codeFilm || ![60, 180, 300, 600].includes(Number(raw.target)) || typeof raw.target !== 'number'
+    if (!codeFilm || typeof raw.target !== 'number' || ![60, 120, 180, 300, 600].includes(raw.target)
         || typeof raw.scenes !== 'number' || !Number.isInteger(raw.scenes) || raw.scenes < 4 || raw.scenes > 40
         || typeof raw.trial !== 'boolean'
         || (raw.defaultCaptions != null && typeof raw.defaultCaptions !== 'boolean')

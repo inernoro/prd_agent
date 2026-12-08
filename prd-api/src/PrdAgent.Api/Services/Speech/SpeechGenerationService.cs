@@ -48,9 +48,9 @@ public sealed class SpeechGenerationService(
     internal async Task<SpeechProfile?> GetQuickCreationProfileAsync(string? profileId = null)
         => (await GetQuickCreationProfilesAsync()).FirstOrDefault(p => profileId == null || p.Id == profileId);
 
-    internal async Task<(List<byte[]> Clips, string Format, List<string> LogIds)> SynthesizeNarrationAsync(
+    internal async Task<(List<List<byte[]>> Clips, string Format, List<string> LogIds)> SynthesizeNarrationAsync(
         string owner, string businessId, QuickCreationNarrationChoice choice, IReadOnlyList<string> lines, CancellationToken ct,
-        bool waitForProviderWindow = false)
+        bool previewOnly = false)
     {
         var profile = await GetQuickCreationProfileAsync(choice.ProfileId)
             ?? throw new SpeechException("VOICE_UNAVAILABLE", "当前环境的豆包配音暂不可用。", 503);
@@ -59,9 +59,9 @@ public sealed class SpeechGenerationService(
             ProfileRevision = choice.ProfileRevision, VoiceId = choice.VoiceId, Speed = choice.Speed,
             Format = profile.Formats.Contains("pcm") ? "pcm" : "mp3",
         });
-        var prepared = lines.Select(line => line.Trim()).ToList();
-        if (prepared.Count == 0 || prepared.Any(line => line.Length == 0 || SpeechCapabilityPolicy.CountCharacters(line) > profile.MaxTextChars))
-            throw new SpeechException("NARRATION_TEXT_UNAVAILABLE", "当前字幕中存在无法合成的段落。原配音仍可播放。", 409);
+        if (lines.Count == 0 || lines.Any(string.IsNullOrWhiteSpace))
+            throw new SpeechException("NARRATION_TEXT_UNAVAILABLE", "没有读到可配音的字幕，请检查稿件与字幕后再试。", 409);
+        var prepared = lines.Select(line => SplitNarrationLine(line, profile.MaxTextChars, previewOnly)).ToArray();
         var remainingCalls = GatewayTaskPermitRecord.MaximumCalls;
         if (gatewayData != null && TaskExecutionContext.Current is { } execution)
         {
@@ -70,42 +70,100 @@ public sealed class SpeechGenerationService(
                 .Project(permit => new { permit.MaxCalls, permit.CallCount }).FirstOrDefaultAsync(ct);
             if (budget != null) remainingCalls = budget.MaxCalls - budget.CallCount;
         }
-        if (prepared.Count > remainingCalls)
-            throw new SpeechException("NARRATION_CALL_BUDGET", "当前任务剩余配音额度不足以覆盖全部字幕。原配音仍可播放。", 409);
+        if (prepared.Sum(line => line.Length) > remainingCalls)
+            throw new SpeechException("NARRATION_CALL_BUDGET", "这次任务的配音处理次数已达上限。请分段制作，或稍后单独换配音。", 409);
         var resolution = await gateway.ResolveModelMetadataAsync(AppCallerRegistry.McpSpeech.Synthesize, ModelTypes.Tts, profile.ModelPoolId, ct: ct);
+        if (!resolution.Success)
+            throw NarrationFailure(GatewayRawResponse.Fail(resolution.FailureCode ?? "MODEL_UNAVAILABLE", "",
+                GatewayRouteFailure.HttpStatusCode(resolution.FailureCode)));
         ValidateResolution(profile, resolution);
-        if (string.IsNullOrEmpty(resolution.OfferingId))
-            throw new SpeechException("ROUTE_NOT_PINNABLE", "当前配音音色没有绑定可验证的豆包资源。", 503);
         var quotaRun = new SpeechRun { OwnerUserId = owner, Environment = EnvironmentId, ProfileId = profile.Id,
-            ProfileSnapshot = profile, CharacterCount = prepared.Sum(SpeechCapabilityPolicy.CountCharacters),
+            ProfileSnapshot = profile,
             VoiceId = options.VoiceId!, Speed = options.Speed!.Value, Format = options.Format! };
+        var originalToken = ct;
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         deadline.CancelAfter(TimeSpan.FromMinutes(20));
         ct = deadline.Token;
-        if (!await quota.ReserveAsync(quotaRun, DateTime.UtcNow.AddMinutes(21)))
-            throw new SpeechException("SPEECH_QUOTA_EXCEEDED", "配音额度或并发已达上限，请稍后重试。", 429);
-        var sent = false;
+        if (!await quota.ReserveNarrationSlotAsync(quotaRun, DateTime.UtcNow.AddMinutes(21)))
+            throw new SpeechException("NARRATION_CONCURRENCY_LIMIT", "正在处理的语音任务已达到并发上限，请等当前语音任务结束后再试。", 429);
         try
         {
-            var clips = new List<byte[]>(prepared.Count);
-            var logIds = new List<string>(prepared.Count);
+            var clips = new List<List<byte[]>>(prepared.Length);
+            var logIds = new List<string>();
             foreach (var line in prepared)
             {
-                quotaRun.Text = line;
-                sent = true;
-                // The gateway rejects exhausted minute windows before reaching the provider.
-                // Keep completed clips and wait for a fresh window on this segment only.
-                var result = await SendNarrationLineAsync(quotaRun, owner, businessId, resolution, waitForProviderWindow, ct);
-                if (result.ErrorCode == "PROVIDER_RATE_LIMIT_EXHAUSTED" && result.StatusCode == 429)
-                    throw new SpeechException("NARRATION_PROVIDER_RATE_LIMIT", "配音服务持续繁忙，影片可用原配音播放。", 429);
-                if (!result.Success || result.BinaryContent is not { Length: > 0 and <= SpeechCapabilityPolicy.MaxAudioBytes } audio)
-                    throw new SpeechException("NARRATION_SYNTHESIS_FAILED", "这次配音没能生成完整。原配音仍可播放。", 502);
-                clips.Add(audio);
-                if (result.LogId is { Length: > 0 } logId) logIds.Add(logId);
+                var lineClips = new List<byte[]>(line.Length);
+                foreach (var part in line)
+                {
+                    quotaRun.Text = part;
+                    // 网关分钟限流发生在发送前，成片只等待被拒的这一段。
+                    var result = await SendNarrationLineAsync(quotaRun, owner, businessId, resolution, !previewOnly, ct);
+                    if (!result.Success || result.BinaryContent is not { Length: > 0 and <= SpeechCapabilityPolicy.MaxAudioBytes } audio)
+                    {
+                        var failure = NarrationFailure(result);
+                        logger.LogWarning("快速创作配音失败 run={RunId} gatewayLogId={GatewayLogId} sourceCode={SourceCode} code={Code}",
+                            businessId, result.LogId, result.ErrorCode, failure.Code);
+                        throw failure;
+                    }
+                    lineClips.Add(audio);
+                    if (result.LogId is { Length: > 0 } logId) logIds.Add(logId);
+                }
+                clips.Add(lineClips);
             }
             return (clips, quotaRun.Format, logIds);
         }
-        finally { await quota.ReleaseAsync(quotaRun, refund: !sent); }
+        catch (OperationCanceledException) when (deadline.IsCancellationRequested && !originalToken.IsCancellationRequested)
+        {
+            throw new SpeechException("NARRATION_TIMEOUT", "平台等待配音超时，请稍后再试。", 504);
+        }
+        finally { await quota.ReleaseAsync(quotaRun, refund: false); }
+    }
+
+    internal static string[] SplitNarrationLine(string text, int segmentSize, bool previewOnly)
+    {
+        // 各段仍属于原字幕条目，汇总音频后按整条字幕重新对齐。
+        var segments = text.Trim().EnumerateRunes().Chunk(segmentSize)
+            .Select(part => string.Concat(part.Select(rune => rune.ToString())))
+            .Where(part => !string.IsNullOrWhiteSpace(part));
+        return (previewOnly ? segments.Take(1) : segments).ToArray();
+    }
+
+    internal static SpeechException NarrationFailure(GatewayRawResponse result)
+    {
+        if (GatewayBillingFailure.FromCode(result.ErrorCode) is { } billing)
+            return new SpeechException(billing.Code, $"上游配音服务{billing.Reason}。{billing.RecoveryAction}处理完成后再试。",
+                result.StatusCode is 402 or 403 or 429 ? result.StatusCode : 503);
+
+        return result.ErrorCode switch
+        {
+            "PROVIDER_RATE_LIMIT_EXHAUSTED" or "PROVIDER_CONCURRENCY_EXHAUSTED" =>
+                new("NARRATION_GATEWAY_BUSY", "平台到配音服务的线路暂时忙，请稍后重试。", 429),
+            GatewayRouteFailure.ProviderQuotaExceeded =>
+                new("NARRATION_UPSTREAM_LIMIT", "上游配音服务已达到使用上限，请稍后再试。持续出现时请联系管理员。", 429),
+            GatewayRouteFailure.ProviderUnavailable =>
+                new("NARRATION_UPSTREAM_UNAVAILABLE", "上游配音服务暂时不可用，请稍后再试。", 503),
+            "TASK_ADMISSION_UNAVAILABLE" =>
+                new("NARRATION_ADMISSION_UNAVAILABLE", "平台暂时无法核验配音任务，请稍后重试。", 503),
+            var code when code?.StartsWith("TASK_", StringComparison.Ordinal) == true =>
+                new("NARRATION_TASK_NOT_ADMITTED", "平台未能确认本次配音的执行许可，请查看任务状态后再重试。", 409),
+            GatewayRouteFailure.GatewayConfigUnavailable =>
+                new("NARRATION_CONFIG_UNAVAILABLE", "平台暂时无法读取配音线路设置，请稍后再试。", 503),
+            GatewayRouteFailure.ModelPoolAllUnavailable =>
+                new("NARRATION_ROUTE_UNAVAILABLE", "当前没有可用配音线路，请稍后再试。持续出现时请联系管理员。", 503),
+            "MODEL_UNAVAILABLE" or "MODEL_NOT_FOUND" =>
+                new("NARRATION_CONFIG_UNAVAILABLE", "当前音色的配音线路还没配置好，请联系管理员处理。", 503),
+            var code when GatewayRouteFailure.IsConfigurationFault(code) =>
+                new("NARRATION_CONFIG_UNAVAILABLE", "当前音色的配音线路还没配置好，请联系管理员处理。", 503),
+            "LLM_ERROR" when result.StatusCode == 429 && result.Content != null =>
+                new("NARRATION_UPSTREAM_LIMIT", "上游配音服务限制了请求频率，请稍后再试。", 429),
+            "LLM_ERROR" or "UPSTREAM_OUTCOME_UNKNOWN" when result.StatusCode >= 500 && result.Content != null =>
+                new("NARRATION_UPSTREAM_UNAVAILABLE", "上游配音服务返回故障，请稍后再试。", 503),
+            "UPSTREAM_OUTCOME_UNKNOWN" =>
+                new("NARRATION_UPSTREAM_UNCONFIRMED", "暂未确认上游配音结果，请稍后查看。持续出现时请联系管理员。", 503),
+            _ when result.Success =>
+                new("NARRATION_AUDIO_INVALID", "配音服务没有返回可播放的音频，请稍后重试。", 502),
+            _ => new("NARRATION_SYNTHESIS_FAILED", "配音未完成，暂未确认原因。请联系管理员排查本次任务。", 502),
+        };
     }
 
     private async Task<GatewayRawResponse> SendNarrationLineAsync(SpeechRun run, string owner, string businessId,

@@ -1,7 +1,7 @@
 /**
  * 成片时长：开工前就让人知道「大概多长」，也能自己定。
  * - 自动：服务端按内容估算（稿件全文照念多长、取多少讲重点），选项上直接写出估算值，不写空泛的「自动」；
- * - 指定：约 1 / 3 / 5 / 10 分钟。服务端按目标决定幕数与旁白字数，并校验脚本总时长落在目标的 ±15%。
+ * - 指定：约 1 / 2 / 3 / 5 / 10 分钟。服务端按目标决定幕数与旁白字数，并校验脚本总时长落在目标的 ±15%。
  * 估算值来自 POST /api/quick-creation/estimate，前端只显示。
  * 产出类型、时长和试看放在「做成什么」面板，风格单独选择。
  */
@@ -12,6 +12,7 @@ import type { DurationChoice, QcAspect, QcEstimate } from './types';
 const OPTIONS: { value: DurationChoice; label: string; hint: string }[] = [
   { value: 'auto', label: '自动', hint: '按内容估算' },
   { value: 60, label: '约 1 分钟', hint: '讲重点' },
+  { value: 120, label: '约 2 分钟', hint: '多讲一点' },
   { value: 180, label: '约 3 分钟', hint: '讲清楚' },
   { value: 300, label: '约 5 分钟', hint: '一步步教' },
   { value: 600, label: '约 10 分钟', hint: '完整课程' },
@@ -28,7 +29,7 @@ export function durationShort(value: DurationChoice, estimate?: QcEstimate | nul
 export function DurationOptions({ value, estimate, onChange, compact }: { value: DurationChoice; estimate?: QcEstimate | null; onChange: (v: DurationChoice) => void; compact?: boolean }) {
   return (
     <div>
-      <div role="radiogroup" aria-label="成片时长" className={cn(compact ? 'flex gap-1.5 overflow-x-auto pb-0.5' : 'flex flex-col gap-0.5')} style={compact ? { scrollbarWidth: 'none' } : undefined}>
+      <div role="radiogroup" aria-label="成片时长" className={cn('flex', compact ? 'flex-wrap gap-1.5' : 'flex-col gap-0.5')}>
         {OPTIONS.map(o => {
           const on = o.value === value;
           const label = o.value === 'auto' && estimate ? `自动 · 约 ${minutesLabel(estimate.autoSec)}` : o.label;

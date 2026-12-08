@@ -195,6 +195,41 @@ class ReleaseMongoIndexesTest(unittest.TestCase):
         for entry in data["required"]:
             self.assertIn(entry.split(".", 1)[1], catalog, entry)
 
+    @unittest.skipUnless(shutil.which("node"), "node 不可用，跳过真实清单提取")
+    def test_image_assets_use_a_new_non_unique_lookup_alongside_the_legacy_index(self):
+        fixture = """
+globalThis.print = console.log;
+globalThis.printjson = () => {};
+const db = {
+    getName: () => 'prdagent',
+    getCollectionInfos: ({ name }) => name === 'image_assets' ? [{}] : [],
+    getCollection: () => ({
+        getIndexes: () => [{
+            name: 'uniq_image_assets_workspace_sha256',
+            key: { WorkspaceId: 1, Sha256: 1 },
+            partialFilterExpression: { workspaceId: { $type: 'string' } },
+        }],
+        estimatedDocumentCount: () => 92,
+        aggregate: () => { throw new Error('图片资产不是按文件哈希判重'); },
+    }),
+};
+"""
+        source = rmi.build_plan_script(rmi.CATALOG.read_text(encoding="utf-8"), rmi.PLAN_LIB.read_text(encoding="utf-8"))
+        result = subprocess.run(["node", "-"], input=fixture + source, capture_output=True, text=True, check=True)
+        plan_line = next(line for line in result.stdout.splitlines() if line.startswith("RMI_PLAN "))
+        plan = json.loads(plan_line.removeprefix("RMI_PLAN "))
+        self.assertIsNone(plan["catalogError"])
+        asset_indexes = [entry for entry in plan["items"] if entry["collection"] == "image_assets"]
+        self.assertNotIn("uniq_image_assets_workspace_sha256", {entry["name"] for entry in asset_indexes})
+        lookup = next(entry for entry in asset_indexes if entry["name"] == "idx_image_assets_workspace_sha256")
+        self.assertEqual(lookup["keys"], {"WorkspaceId": 1, "Sha256": 1})
+        self.assertEqual(lookup["options"]["partialFilterExpression"], {"WorkspaceId": {"$type": "string"}})
+        self.assertFalse(lookup["unique"])
+        self.assertNotIn("duplicateCheck", lookup)
+        verdict = rmi.judge({"items": [lookup]}, rmi.load_required())
+        self.assertEqual(verdict["blocking"], [])
+        self.assertTrue(verdict["pending"][0]["required"])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=1)
