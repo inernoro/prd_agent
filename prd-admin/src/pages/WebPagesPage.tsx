@@ -1078,7 +1078,8 @@ export default function WebPagesPage() {
     const current = await getRelatedDocuments(base);
     if (!current.success || !current.data) { toast.error('关联失败', current.error?.message || '请稍后重试'); return; }
     if (!current.data.canManage) { toast.error('没法关联', '只能关联你自己上传的网页'); return; }
-    const merged = [...new Set([...current.data.items.map(item => item.id), ...ids])];
+    // 只沿用已有的手动成员：评论引用（isManual === false）是自动发现的，用户没选过，不能借批量关联写成成员
+    const merged = [...new Set([...current.data.items.filter(item => item.isManual !== false).map(item => item.id), ...ids])];
     const saved = await saveRelatedDocuments(base, { siteIds: merged, mainSiteId: current.data.mainSiteId || base, version: current.data.version });
     if (!saved.success) { toast.error('关联失败', saved.error?.message || '请稍后重试'); return; }
     window.dispatchEvent(new Event('hosted-relations-changed'));
@@ -1652,7 +1653,8 @@ export default function WebPagesPage() {
     };
   };
 
-  // 把文件拖到页面任意处：打开上传窗口并带上这个文件。落在右侧快捷面板上的由面板自己处理（上传后就地分享）。
+  // 把文件拖到页面任意处：打开上传窗口并带上这个文件。落在右侧快捷面板上的由面板自己处理（上传后就地分享）；
+  // 落在网页卡片上的由卡片处理成「替换内容」并 preventDefault，这里看到 defaultPrevented 就不再新建上传。
   const canUploadHere = workspaceTab === 'library' && (currentSpace.kind !== 'team' || canEditInWebHosting(myWebHostingRole));
   const hasFiles = (e: React.DragEvent) => Array.from(e.dataTransfer.types).includes('Files');
   const inQuickUpload = (e: React.DragEvent) => e.target instanceof Element && e.target.closest('[data-quick-upload]') !== null;
@@ -1660,7 +1662,7 @@ export default function WebPagesPage() {
     onDragEnter: (e: React.DragEvent) => { if (hasFiles(e) && !inQuickUpload(e)) { e.preventDefault(); setFileDragOver(true); } },
     onDragOver: (e: React.DragEvent) => {
       if (!hasFiles(e)) return;
-      if (inQuickUpload(e)) { setFileDragOver(false); return; }
+      if (inQuickUpload(e) || e.defaultPrevented) { setFileDragOver(false); return; }
       e.preventDefault();
       e.dataTransfer.dropEffect = 'copy';
       setFileDragOver(true);
@@ -1668,7 +1670,7 @@ export default function WebPagesPage() {
     onDragLeave: (e: React.DragEvent) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setFileDragOver(false); },
     onDrop: (e: React.DragEvent) => {
       setFileDragOver(false);
-      if (!hasFiles(e) || inQuickUpload(e)) return;
+      if (!hasFiles(e) || inQuickUpload(e) || e.defaultPrevented) return;
       e.preventDefault();
       const file = e.dataTransfer.files[0];
       if (!file) return;

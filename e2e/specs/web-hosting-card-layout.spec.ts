@@ -1351,3 +1351,63 @@ test('单篇分享的标题与说明保持紧凑且底边留空', async ({ page 
   expect.soft(geometry.gap, '标题到说明的间距').toBeLessThanOrEqual(5);
   expect.soft(geometry.bottom, '说明到工具栏底边的间距').toBeGreaterThanOrEqual(7);
 });
+
+test('文件拖到网页卡片上只走替换不新建上传；批量关联不把评论引用写成成员', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const date = new Date().toISOString();
+  const sites = ['drop-a', 'drop-b'].map((id, i) => ({
+    id, title: `拖放验证 ${i + 1}`, sourceType: 'upload', cosPrefix: '', entryFile: 'index.html', siteUrl: '',
+    files: [{ path: 'index.html', cosKey: '', size: 1024, mimeType: 'text/html' }], totalSize: 1024, tags: [],
+    folderCanonicalName: '', ownerUserId: 'qa-drop-user', viewCount: 0, visibility: 'private', description: '',
+    createdAt: date, updatedAt: date,
+  }));
+  const uploads: string[] = [];
+  const saved: unknown[] = [];
+  await page.addInitScript(() => {
+    localStorage.setItem('webpages.pref.viewMode', 'grid');
+    localStorage.setItem('prd-admin-auth', JSON.stringify({ state: {
+      isAuthenticated: true, user: { userId: 'qa-drop-user', username: 'qa-drop-user', displayName: '拖放验收', role: 'ADMIN' },
+      token: 'qa-drop-token', refreshToken: 'qa-drop-refresh', sessionKey: 'qa-drop-session',
+      permissions: ['access', 'web-pages.read'], permissionsLoaded: true, isRoot: false,
+      menuCatalog: [], menuCatalogLoaded: true, cdnBaseUrl: '', permFingerprint: 'qa-drop',
+    }, version: 0 }));
+  });
+  await page.route('**/api/**', async route => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    if (request.method() === 'POST' && /upload/.test(path)) uploads.push(path);
+    let data: unknown = { items: [], total: 0, folders: [], tags: [], teams: [] };
+    if (path === '/api/web-pages') data = { items: sites, total: sites.length };
+    else if (path === '/api/web-pages/related-documents/summaries') data = { items: {} };
+    else if (path.endsWith('/related-documents') && request.method() === 'GET') data = { canManage: true, version: 3, mainSiteId: 'drop-a',
+      items: [{ id: 'drop-a', title: '拖放验证 1', isManual: true }, { id: 'mentioned-elsewhere', title: '评论里提到的文档', isManual: false }] };
+    else if (path.endsWith('/related-documents')) { saved.push(request.postDataJSON()); data = { version: 4, items: [] }; }
+    else if (path === '/api/authz/me') data = { effectivePermissions: ['access', 'web-pages.read'], menuCatalog: [], isRoot: false };
+    await route.fulfill({ json: { success: true, data, error: null } });
+  });
+  await page.goto('/web-pages');
+  const cards = page.locator('[data-tour-id="webpages-card"]');
+  await expect(cards).toHaveCount(2);
+
+  // 卡片处理了 drop（替换内容）就不该再冒泡成页面级「新建上传」
+  await cards.first().evaluate(card => {
+    const transfer = new DataTransfer();
+    transfer.items.add(new File(['<h1>new</h1>'], 'replace.html', { type: 'text/html' }));
+    for (const type of ['dragenter', 'dragover', 'drop']) {
+      card.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: transfer }));
+    }
+  });
+  await expect(page.getByRole('dialog', { name: '替换网页内容' })).toBeVisible();
+  await expect(page.getByRole('dialog', { name: '上传网页' })).toHaveCount(0);
+  expect(uploads).toEqual([]);
+  await page.getByRole('dialog', { name: '替换网页内容' }).getByRole('button', { name: '取消' }).click();
+
+  // 批量关联：沿用已有手动成员，评论引用不写进去
+  for (const card of [cards.nth(0), cards.nth(1)]) {
+    await card.hover();
+    await card.getByRole('button', { name: '选择', exact: true }).click();
+  }
+  await page.getByRole('button', { name: '关联这 2 个' }).click();
+  await expect.poll(() => saved.length).toBe(1);
+  expect(saved[0]).toEqual({ siteIds: ['drop-a', 'drop-b'], mainSiteId: 'drop-a', version: 3 });
+});
