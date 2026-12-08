@@ -39,6 +39,19 @@ describe('完整预构建产物准入', () => {
     expect(await inspectDeploymentArtifacts(shell,[profile('api')],target)).toMatchObject({state:'waiting'});
     expect(settle).toHaveBeenCalledWith('owned-pin');
   });
+  it.each([target, 'a'.repeat(40)])('拉取结清已现场观察的内容仍须核对目标，不重复调用 Docker（%s）', async revision => {
+    const shell = fixture();
+    const cache = new ImageCacheGovernance({ shell, catalog: '/unused', instanceId: 'current', budgetBytes: 1, protectedReferences: () => [] });
+    configureImageCacheGovernance(cache);
+    vi.spyOn(cache, 'prepare').mockResolvedValue({ token: 'owned-pin' });
+    vi.spyOn(cache, 'executePull').mockResolvedValue({ outcome: 'success', recorded: true });
+    vi.spyOn(cache, 'settlePulls').mockResolvedValue([{ identity: 'pull:fixture', outcome: 'success', source: 'caller', reservedBytesEstimate: 0,
+      freshImage: { Id: id, RepoDigests: [digest], Os: 'linux', Architecture: 'amd64', Config: { Labels: { 'org.opencontainers.image.revision': revision } } } }]);
+    const result = await inspectDeploymentArtifacts(shell, [profile('api')], target);
+    expect(result).toMatchObject(revision === target ? { state: 'ready', artifacts: [{ image: digest, revision }] }
+      : { state: 'waiting', reason: 'revision-mismatch' });
+    expect(shell.commands.filter(command => command.startsWith('docker image inspect'))).toHaveLength(0);
+  });
   it.each([0, 1])('原生拉取已完成时，即使全轮校验到期也结清预留（退出码 %i）', async exitCode => {
     const shell = fixture();
     const cache = new ImageCacheGovernance({ shell, catalog: '/unused', instanceId: 'pull-deadline', budgetBytes: 1, protectedReferences: () => [] });

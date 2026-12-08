@@ -739,8 +739,28 @@ export class ReleaseService {
       if (!host) {
         push({ id: 'ssh', label: '目标主机可连接', status: 'fail', message: `服务器凭据不存在: ${target.ssh.privateKeyRef}`, blocking: true });
       } else {
+        const expectedRepository = normalizeRepositoryIdentity(project
+          ? releaseProjectIdentity(project).repository
+          : undefined);
+        const strategyCheck = buildStrategyPreflightCommand(target);
+        const scriptCheck = strategyCheck || (deployScripts.length ? buildScriptCheckCommand(target, deployScripts) : '');
+        // These checks use the same credentials and directory. One successful SSH command
+        // proves connectivity, repository identity (checked below), and the read-only tools check.
+        // generated-static can create a directory, so always run that check on its original path.
+        const batchScriptCheck = strategy.mode !== 'generated-static' && scriptCheck;
+        let repositoryOutput: string | undefined;
         try {
-          await this.sshExec(target, 'echo cds-release-connect-ok');
+          if (expectedRepository && !isLocalProdReleaseCommand(deployCommand)) {
+            const repositoryCheck = buildRemoteRepositoryCheckCommand(target);
+            const command = batchScriptCheck ? `(${repositoryCheck}) && (${batchScriptCheck})` : repositoryCheck;
+            try {
+              repositoryOutput = await this.sshExec(target, command);
+            } catch {
+              // A nonzero compound exit cannot distinguish the connection, repository, and tools.
+              // Repeat the separate probes only on failure to retain their individual diagnostics.
+            }
+          }
+          if (repositoryOutput === undefined) await this.sshExec(target, 'echo cds-release-connect-ok');
           push({ id: 'ssh', label: '目标主机可连接', status: 'pass', message: `fingerprint=${host.sshPrivateKeyFingerprint}`, blocking: false });
         } catch (err) {
           push({ id: 'ssh', label: '目标主机可连接', status: 'fail', message: (err as Error).message, blocking: true });
@@ -756,9 +776,6 @@ export class ReleaseService {
               blocking: false,
             });
           } else {
-            const expectedRepository = normalizeRepositoryIdentity(project
-              ? releaseProjectIdentity(project).repository
-              : undefined);
             if (!expectedRepository) {
               push({
                 id: 'remote-repository',
@@ -769,7 +786,7 @@ export class ReleaseService {
               });
             } else {
               try {
-                const output = await this.sshExec(target, buildRemoteRepositoryCheckCommand(target));
+                const output = repositoryOutput ?? await this.sshExec(target, buildRemoteRepositoryCheckCommand(target));
                 const remoteRepository = parseRemoteRepositoryIdentity(output);
                 if (remoteRepository !== expectedRepository) {
                   push({
@@ -799,7 +816,6 @@ export class ReleaseService {
               }
             }
           }
-          const strategyCheck = buildStrategyPreflightCommand(target);
           if (mapRelease && checks.some((check) => check.id === 'remote-repository' && check.status === 'pass')) {
             try {
               const output = await this.sshExec(target, buildMapReadinessCheck(target));
@@ -815,14 +831,14 @@ export class ReleaseService {
           }
           if (strategyCheck) {
             try {
-              await this.sshExec(target, strategyCheck);
+              if (repositoryOutput === undefined || !batchScriptCheck) await this.sshExec(target, strategyCheck);
               push({ id: 'scripts', label: '动态发布依赖可用', status: 'pass', message: strategy.mode, blocking: false });
             } catch (err) {
               push({ id: 'scripts', label: '动态发布依赖可用', status: 'fail', message: (err as Error).message, blocking: true });
             }
           } else if (deployScripts.length > 0) {
             try {
-              await this.sshExec(target, buildScriptCheckCommand(target, deployScripts));
+              if (repositoryOutput === undefined) await this.sshExec(target, scriptCheck);
               push({ id: 'scripts', label: '发布脚本可执行', status: 'pass', message: deployScripts.join('、'), blocking: false });
             } catch (err) {
               push({ id: 'scripts', label: '发布脚本可执行', status: 'fail', message: (err as Error).message, blocking: true });

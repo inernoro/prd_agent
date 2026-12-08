@@ -92,7 +92,10 @@ jobs:
           if [ "$FULL" != true ]; then
             reuse=true
             for image in cds-design-cover cds-preview cds-dist; do
-              docker manifest inspect "$IMAGES/$image:verified-$inputs" > /dev/null 2>&1 || reuse=false
+              if ! docker manifest inspect "$IMAGES/$image:verified-$inputs" > /dev/null 2>&1; then
+                reuse=false
+                break
+              fi
             done
           fi
           echo "inputs=$inputs" >> "$GITHUB_OUTPUT"
@@ -159,7 +162,7 @@ jobs:
         run: pnpm -C cds exec vitest run --shard=${{ matrix.shard }}/3
 
   web-verification:
-    name: Type-check & loading continuity
+    name: Type-check CDS and web
     needs: prepare
     if: needs.prepare.outputs.reuse != 'true'
     runs-on: ubuntu-24.04
@@ -190,7 +193,6 @@ jobs:
         run: |
           pnpm -C cds install --frozen-lockfile
           pnpm -C cds/web install --frozen-lockfile
-          pnpm -C cds exec playwright install --with-deps chromium
 
       # 类型门：把 self-update 现有的 tsc --noEmit 校验挪到 CI。两端都过才出产物，
       # 等于「预构建产物天生已通过类型检查」，本机自更新不必再花 52s 跑 tsc。
@@ -198,33 +200,6 @@ jobs:
         run: |
           pnpm -C cds exec tsc --noEmit
           pnpm -C cds/web exec tsc --noEmit
-
-      - name: Build web (vite → cds/web/dist)
-        run: pnpm -C cds/web build
-
-      - name: Verify loading continuity in a real browser
-        timeout-minutes: 10
-        run: |
-          pnpm -C cds/web exec vite preview --host 127.0.0.1 --port 8870 --strictPort > "$RUNNER_TEMP/cds-loading-preview.log" 2>&1 &
-          CDS_LOADING_PREVIEW_PID=$!
-          trap 'kill "$CDS_LOADING_PREVIEW_PID" 2>/dev/null || true' EXIT
-          for attempt in $(seq 1 30); do
-            if curl -fsS http://127.0.0.1:8870/ > /dev/null; then break; fi
-            sleep 1
-          done
-          pnpm -C cds exec node scripts/notification-classification-smoke.mjs http://127.0.0.1:8870
-          pnpm -C cds smoke:branch-picker-motion http://127.0.0.1:8870
-          pnpm -C cds smoke:loading http://127.0.0.1:8870 --out "$RUNNER_TEMP/cds-loading-continuity"
-          CDS_LOADING_EVIDENCE="$RUNNER_TEMP/cds-loading-neighbors" node cds/scripts/loading-coverage-smoke.mjs http://127.0.0.1:8870
-          CDS_SKELETON_EVIDENCE="$RUNNER_TEMP/cds-loading-lists" node cds/scripts/list-loading-smoke.mjs http://127.0.0.1:8870
-
-      - name: Archive loading acceptance failure
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: cds-loading-failure-${{ github.sha }}
-          path: ${{ runner.temp }}/cds-loading-*
-          retention-days: 7
 
   build-and-push:
     name: Build CDS Prebuilt candidate
@@ -350,9 +325,16 @@ jobs:
           load: true
           tags: ghcr.io/${{ github.repository_owner }}/${{ github.event.repository.name }}/cds-preview:candidate-${{ github.sha }}
           labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=registry,ref=ghcr.io/${{ github.repository_owner }}/${{ github.event.repository.name }}/cds-preview:verified-layers
+          cache-to: type=inline
 
       - name: Smoke CDS preview runtime
         run: |
+          # Both checks run against these exact build outputs. Start the web smoke
+          # alongside container readiness, then require both exit codes before pushing.
+          timeout -k 5s 10m bash cds/scripts/verify-prebuilt-web.sh > "$RUNNER_TEMP/cds-web-smoke.log" 2>&1 &
+          web_check=$!
+          trap 'kill "$web_check" 2>/dev/null || true; wait "$web_check" 2>/dev/null || true' EXIT
           docker run --pull=never --rm -i --entrypoint sh \
             ghcr.io/${{ github.repository_owner }}/${{ github.event.repository.name }}/cds-preview:candidate-${{ github.sha }} -e <<'OPENSSL_SMOKE'
           set -eu
@@ -369,6 +351,12 @@ jobs:
             ghcr.io/${{ github.repository_owner }}/${{ github.event.repository.name }}/cds-preview:candidate-${{ github.sha }}
           python3 cds/scripts/smoke-preview-runtime.py http://127.0.0.1:19900
           node cds/scripts/smoke-preview-workspaces.mjs http://127.0.0.1:19900
+          if ! wait "$web_check"; then
+            cat "$RUNNER_TEMP/cds-web-smoke.log"
+            exit 1
+          fi
+          trap - EXIT
+
 
       - name: Push CDS preview candidate
         if: success()
@@ -377,6 +365,16 @@ jobs:
       - name: Preview smoke logs
         if: failure()
         run: docker logs cds-preview-smoke 2>&1 || true
+
+      - name: Archive loading acceptance failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cds-loading-failure-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/cds-loading-*
+            ${{ runner.temp }}/cds-web-smoke.log
+          retention-days: 7
 
       - name: Remove preview smoke container
         if: always()
@@ -501,6 +499,8 @@ jobs:
             docker buildx imagetools create --prefer-index=false -t "$IMAGES/$image:verified-$INPUTS" "$IMAGES/$image:candidate-$GITHUB_SHA"
           done
           docker buildx imagetools create --prefer-index=false -t "$IMAGES/cds-design-cover:$LAYERS" "$IMAGES/cds-design-cover:candidate-$GITHUB_SHA"
+          docker buildx imagetools create --prefer-index=false -t "$IMAGES/cds-preview:verified-layers" "$IMAGES/cds-preview:candidate-$GITHUB_SHA" \
+            || echo "::warning::Could not update the preview build cache"
 
       - name: Move the branch tag for troubleshooting
         if: github.ref_type == 'branch'

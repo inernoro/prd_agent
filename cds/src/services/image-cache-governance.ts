@@ -22,11 +22,20 @@ const NATIVE_PULL_LIMIT_MS = 90_000;
 const NATIVE_PULL_STARTUP_WINDOW_MS = 9_000;
 
 type NativePullOutcome = 'success' | 'missing' | 'access-denied' | 'verification-unavailable';
+export interface ObservedImageMetadata {
+  Id: string;
+  RepoDigests: string[];
+  Os: string;
+  Architecture: string;
+  Config: { Labels: Record<string, string> };
+}
 interface PullSettlement {
   identity: string;
   outcome: NativePullOutcome | 'never-started' | 'host-reboot-ended-write';
   source: 'caller' | 'scheduled';
   reservedBytesEstimate: number;
+  /** Only the caller settling its own successful pull may receive this current Docker observation. */
+  freshImage?: ObservedImageMetadata;
 }
 interface PullBudget {
   reservedBytes: number;

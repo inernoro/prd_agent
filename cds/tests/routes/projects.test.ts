@@ -199,8 +199,10 @@ describe('Projects router (P4 Part 2)', () => {
 
   describe('GET /api/projects', () => {
     it('returns an empty list for a fresh install', async () => {
+      const branchScan = vi.spyOn(stateService, 'getAllBranches');
       const res = await request(server, 'GET', '/api/projects');
 
+      expect(branchScan).not.toHaveBeenCalled();
       expect(res.status).toBe(200);
       expect(res.body).toHaveProperty('total', 0);
       expect(res.body.projects).toHaveLength(0);
@@ -304,8 +306,16 @@ describe('Projects router (P4 Part 2)', () => {
       stateService.addBranch({ id: 'legacy-1', name: 'main', ...baseBranch });
       stateService.addBranch({ id: 'alt-1', name: 'feat/a', projectId: 'alt', ...baseBranch });
       stateService.addBranch({ id: 'alt-2', name: 'feat/b', projectId: 'alt', ...baseBranch });
+      stateService.addBranch({
+        id: 'alt-archived', projectId: 'alt', branch: 'archived', status: 'idle', services: {}, worktreePath: '/tmp/alt-archived', createdAt: now,
+        archive: { archivedAt: now, retireAt: now, reason: 'test', actor: 'tester' },
+      });
+      const branchScan = vi.spyOn(stateService, 'getAllBranches');
+      const projectScan = vi.spyOn(stateService, 'getBranchesForProject');
 
       const res = await request(server, 'GET', '/api/projects');
+      expect(branchScan).toHaveBeenCalledTimes(1);
+      expect(projectScan).not.toHaveBeenCalled();
       expect(res.status).toBe(200);
 
       const byId = Object.fromEntries(res.body.projects.map((p: any) => [p.id, p]));

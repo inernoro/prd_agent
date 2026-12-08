@@ -1491,7 +1491,7 @@ export class ContainerService {
       ].join('|');
 
       for (const name of list.stdout.trim().split('\n').map((line) => line.trim()).filter(Boolean)) {
-        if (name === service.containerName) continue;
+        if (name === service.containerName || context.preserveContainerNames?.includes(name)) continue;
         const inspect = await shell.exec(
           `docker inspect --format=${this.shellQuote(format)} ${this.shellQuote(name)}`,
         );
@@ -1512,8 +1512,11 @@ export class ContainerService {
       }
     }
 
+    // An unlabeled candidate must have this literal service prefix. Let Docker narrow
+    // the shared-network inventory before inspecting the remaining IDs and aliases.
+    const serviceNamePattern = service.containerName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const networkContainers = await shell.exec(
-      `docker ps -aq --filter ${this.shellQuote(`network=${network}`)}`,
+      `docker ps -aq --filter ${this.shellQuote(`network=${network}`)} --filter ${this.shellQuote(`name=^/${serviceNamePattern}-`)}`,
     );
     if (networkContainers.exitCode === 0 && networkContainers.stdout.trim()) {
       const format = [

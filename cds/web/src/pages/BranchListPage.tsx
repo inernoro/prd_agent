@@ -1686,6 +1686,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
   const account = authStatus?.enabled === false ? 'local' : authStatus?.user?.githubLogin || authStatus?.user?.username;
   const viewPreferencesKey = account ? branchViewsStorageKey(`${authStatus?.mode ?? 'local'}:${account}`, projectId) : null;
   const [state, setState] = useState<LoadState>({ status: 'loading' });
+  const refreshVersion = useRef(0);
   useExperienceReady('branches', projectId, state.status === 'ok');
   const canOpenPreview = canUseConsolePreview(state.status === 'ok' ? state.previewMode : undefined, canManageConsole);
   const [selectedBranchIds, setSelectedBranchIds] = useState<string[]>(() => [...(restoredRelationTask?.selectedBranchIds || [])]);
@@ -2109,6 +2110,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
 
   const refresh = useCallback(async (showLoading = false, forceLive = false, fresh = false) => {
     if (!projectId) return;
+    const version = ++refreshVersion.current;
     if (showLoading) {
       setState((prev) => prev.status === 'ok' ? prev : { status: 'loading' });
     }
@@ -2116,14 +2118,16 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
       const branchUrl = `/api/branches?project=${encodeURIComponent(projectId)}&live=${forceLive ? 'true' : 'false'}&fresh=${fresh ? '1' : '0'}`;
       const infraUrl = `/api/infra?project=${encodeURIComponent(projectId)}&live=${forceLive ? 'true' : 'false'}`;
       const profilesUrl = `/api/build-profiles?project=${encodeURIComponent(projectId)}`;
-      const [projectResult, branchesResult, previewModeResult, configResult, infraResult, profilesResult] = await Promise.allSettled([
+      const infraRequest = canManageConsole ? apiRequest<{ services: InfraServiceSummary[] }>(infraUrl)
+        .catch(() => null) : null;
+      const [projectResult, branchesResult, previewModeResult, configResult, profilesResult] = await Promise.allSettled([
         apiRequest<ProjectSummary>(`/api/projects/${encodeURIComponent(projectId)}`),
         apiRequest<BranchesResponse>(branchUrl),
         apiRequest<PreviewModeResponse>(`/api/projects/${encodeURIComponent(projectId)}/preview-mode`),
         apiRequest<CdsConfigResponse>('/api/config'),
-        canManageConsole ? apiRequest<{ services: InfraServiceSummary[] }>(infraUrl) : Promise.resolve({ services: [] }),
         apiRequest<{ profiles: BuildProfileSummary[] }>(profilesUrl),
       ]);
+      if (version !== refreshVersion.current) return;
       const unavailable = projectResult.status === 'rejected' ? projectUnavailable(projectResult.reason) : null;
       if (unavailable) {
         setState({ status: 'unavailable', message: unavailable });
@@ -2153,16 +2157,8 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
         ? previewModeResult.value
         : { mode: 'multi' as const };
       const config = configResult.status === 'fulfilled' ? configResult.value : {};
-      const infraRes = infraResult.status === 'fulfilled' ? infraResult.value : { services: [] };
       const buildProfiles = profilesResult.status === 'fulfilled' ? (profilesResult.value.profiles || []) : [];
       const buildProfilesLoaded = profilesResult.status === 'fulfilled';
-      // Codex review(PR #590):banner 显示条件来自 infra dockerImage,不是 branch.services key。
-      // 兜底也看 id(用户用 'db' 等命名,但 image 字段是真实信号)。
-      // Bugbot review(PR #590):**不**含 mongo。banner 文案专写 "schema.sql / mysql / postgres",
-      // MongoDB 的 init 走 .js/.sh 不走 SQL,放进来会误导用户上传 SQL。
-      const hasSchemafulInfra = (infraRes.services || []).some((s) =>
-        /(mysql|mariadb|postgres)/i.test(`${s.dockerImage || ''} ${s.id || ''}`),
-      );
       let needsEmptyRecheck = false;
       setState((prev) => {
         if (prev.status !== 'ok' && projectResult.status === 'rejected' && branchesRes.branches.length === 0) {
@@ -2180,10 +2176,10 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
             config,
             buildProfiles,
             buildProfilesLoaded,
-            infraServices: infraRes.services || [],
+            infraServices: [],
             capacity: branchesRes.capacity,
             projectWarning,
-            hasSchemafulInfra,
+            hasSchemafulInfra: false,
           };
         const applied = applyBranchListAction(base, {
           type: 'authoritativeLoaded',
@@ -2202,15 +2198,25 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
           config,
           buildProfiles,
           buildProfilesLoaded,
-          infraServices: infraRes.services || [],
+          infraServices: canManageConsole ? base.infraServices : [],
           capacity: branchesRes.capacity,
           projectWarning: applied.state.projectWarning || projectWarning,
-          hasSchemafulInfra,
+          hasSchemafulInfra: canManageConsole && base.hasSchemafulInfra,
         };
       });
       if (needsEmptyRecheck) void confirmEmptyBranchList('分支列表刷新');
       if (showLoading) window.setTimeout(() => { void refreshLiveBranches(); }, 0);
+      if (infraRequest) {
+        const infra = await infraRequest;
+        if (version !== refreshVersion.current) return;
+        const infraServices = infra?.services || [];
+        // 只有 SQL 类型的服务才需要显示 schema.sql 初始化提示。
+        const hasSchemafulInfra = infraServices.some(service =>
+          /(mysql|mariadb|postgres)/i.test(`${service.dockerImage || ''} ${service.id || ''}`));
+        setState(previous => previous.status === 'ok' ? { ...previous, infraServices, hasSchemafulInfra } : previous);
+      }
     } catch (err) {
+      if (version !== refreshVersion.current) return;
       const message = err instanceof ApiError ? err.message : String(err);
       setState({ status: 'error', message });
     }
@@ -2238,6 +2244,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
 
   useEffect(() => {
     void refresh(true);
+    return () => { refreshVersion.current++; };
   }, [refresh]);
 
   // 主 refresh 完成后再异步拉远程分支,首次用 ?nofetch=true 走 cache

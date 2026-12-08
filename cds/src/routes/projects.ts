@@ -82,7 +82,7 @@ import * as nodeFs from 'node:fs';
 import * as nodePath from 'node:path';
 import * as nodeOs from 'node:os';
 import { spawn } from 'node:child_process';
-import type { IShellExecutor, Project, ProjectAgentProfile, CdsConfig, AgentKey, AgentKeyAccess, BuildProfile, InfraService } from '../types.js';
+import type { IShellExecutor, Project, BranchEntry, ProjectAgentProfile, CdsConfig, AgentKey, AgentKeyAccess, BuildProfile, InfraService } from '../types.js';
 import { isAgentKeyExpiryDays, isLegacyProjectAgentKey, type ProjectAgentKeyIssuer, type ProjectAgentKeyPermissions } from '../shared/project-agent-key.js';
 import { combinedOutput } from '../types.js';
 import { workloadCgroupFlags } from '../services/workload-cgroup.js';
@@ -866,14 +866,9 @@ export function createProjectsRouter(deps: ProjectsRouterDeps): Router {
     };
   }
 
-  function statsFor(project: Project): ProjectStats {
-    // P4 Part 17 (G9 fix): use the project-scoped helper so non-legacy
-    // projects show their real branch count instead of always 0. The
-    // helper treats branches without a projectId as belonging to the
-    // legacy 'default' project, which preserves the pre-P4 rollup
-    // behaviour for the legacy project.
-    const isSharedService = project.kind === 'shared-service';
-    const branches = isSharedService ? [] : stateService.getBranchesForProject(project.id).filter(branch => !branch.archive);
+  function statsFor(project: Project, projectBranches?: readonly BranchEntry[]): ProjectStats {
+    const branches = project.kind === 'shared-service' ? []
+      : (projectBranches ?? stateService.getBranchesForProject(project.id)).filter(branch => !branch.archive);
     let runningBranchCount = 0;
     let appServiceCount = 0;
     let runningServiceCount = 0;
@@ -1830,11 +1825,22 @@ export function createProjectsRouter(deps: ProjectsRouterDeps): Router {
           ? trustedClusterIdentity(req)!.principalProjects?.includes(project.id) === true
           : hasActiveGrant(grants, principalId, project.id)))
         .filter((project) => !projectIds || projectIds.includes(project.id));
+      // A project detail needs one scoped lookup. A list would otherwise scan all
+      // branches for each project. Only keep entries for projects visible to this caller.
+      const branchesByProject = new Map<string, BranchEntry[]>();
+      for (const project of projects) {
+        if (project.kind !== 'shared-service') branchesByProject.set(project.id, []);
+      }
+      if (branchesByProject.size > 0) {
+        for (const branch of stateService.getAllBranches()) {
+          branchesByProject.get(branch.projectId || LEGACY_PROJECT_ID)?.push(branch);
+        }
+      }
       const demoId = deps.workspaceDemoProject?.();
       if (req.query.view === 'workspace-picker') {
         const options = projects.map(project => {
           const { id, name, aliasName, legacyFlag } = project;
-          const { runningServiceCount, lastDeployedAt } = statsFor(project);
+          const { runningServiceCount, lastDeployedAt } = statsFor(project, branchesByProject.get(id));
           const mirror = project.mirror && (!isScopedHuman(req) || hasOwnerAccess(req, id)) ? true : undefined;
           return { id, name, aliasName, mirror, legacyFlag, runningServiceCount, lastDeployedAt };
         }).sort(projectActivityOrder).map(({ id, name, aliasName, mirror }) => ({ id, name, aliasName, mirror }));
@@ -1848,7 +1854,7 @@ export function createProjectsRouter(deps: ProjectsRouterDeps): Router {
       // Static AI_ACCESS_KEY / cdsg_ global key callers get key names but
       // not values. cdsp_ project key (matching) and cookie auth bypass.
       const summaries = projects.map((p) => {
-        const summary = maskProjectSummary(req, toSummary(p, statsFor(p), usageMap.get(p.id) || null));
+        const summary = maskProjectSummary(req, toSummary(p, statsFor(p, branchesByProject.get(p.id)), usageMap.get(p.id) || null));
         summary.repoSharing = repoSharingFor(req, p);
         return summary;
       });

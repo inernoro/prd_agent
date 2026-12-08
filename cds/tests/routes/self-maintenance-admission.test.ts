@@ -8,7 +8,7 @@ import { execFileSync, type ChildProcess } from 'node:child_process';
 import { Writable } from 'node:stream';
 import express from 'express';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createBranchRouter, WEB_DIST_BUILD_COMMAND } from '../../src/routes/branches.js';
+import { readWebBuildInputKey, createBranchRouter, WEB_DIST_BUILD_COMMAND } from '../../src/routes/branches.js';
 import { StateService } from '../../src/services/state.js';
 import { WorktreeService } from '../../src/services/worktree.js';
 import { ContainerService } from '../../src/services/container.js';
@@ -944,6 +944,95 @@ describe('同实例四入口维护准入与真实请求完成条件', { timeout:
     // 主流程和真实产物先硬确认；旧生产应只在以下来源/归属谓词语义变红。
     expect.soft(masterRemovals).toEqual([]);
     assertOwnedDeletes(owner.id, [next, orphan]);
+  });
+
+  it.each([true, false])('后端提交切换时按完整前端输入决定是否构建 (共享输入变化=%s)', async changed => {
+    fullWorkflow = true;
+    const web = path.join(root, 'cds/web'), previous = new MockShellExecutor();
+    const tree = (backend: string) => `040000 tree ${backend.repeat(40)}\tcds/src\n040000 tree ${'c'.repeat(40)}\tcds/web\n`;
+    previous.addResponsePattern(/^git ls-tree /, () => ok(tree('b')));
+    fs.writeFileSync(path.join(web, 'package.json'), '{}');
+    fs.writeFileSync(path.join(web, 'dist/.web-input-sha'), await readWebBuildInputKey(previous, root));
+    fs.writeFileSync(path.join(web, 'dist/.build-sha'), 'b'.repeat(40));
+    fs.writeFileSync(path.join(web, 'dist/index.html'), '<script src="/app.js"></script>');
+    fs.writeFileSync(path.join(web, 'dist/app.js'), 'previous');
+    transport = async (cmd, _options, result) => {
+      if (cmd.startsWith('git diff --name-only')) return ok(changed ? 'cds/src/shared/instance-catalog.ts' : 'cds/exec_cds.sh');
+      if (cmd.startsWith('git ls-tree ')) return ok(tree(changed ? 'd' : 'b'));
+      if (cmd === WEB_DIST_BUILD_COMMAND) {
+        const next = path.join(web, 'dist.next');
+        fs.mkdirSync(next, { recursive: true });
+        fs.writeFileSync(path.join(next, 'index.html'), '<script src="/app.js"></script>');
+        fs.writeFileSync(path.join(next, 'app.js'), 'rebuilt');
+      }
+      return result;
+    };
+    const { entered, fire } = observeRestartTimers();
+    const update = post('self-update', { branch: 'main', drainTimeoutMs: 0, force: false });
+    await entered; fire(500);
+    const reply = await update;
+    expect(reply.raw).toContain('event: done');
+    expect(ownedCommands.includes(WEB_DIST_BUILD_COMMAND)).toBe(changed);
+    expect(fs.readFileSync(path.join(web, 'dist/app.js'), 'utf8')).toBe(changed ? 'rebuilt' : 'previous');
+    expect(fs.readFileSync(path.join(web, 'dist/.build-sha'), 'utf8').trim()).toBe(sha);
+    expect(fs.readFileSync(path.join(web, 'dist/.web-input-sha'), 'utf8').trim()).toBe(await readWebBuildInputKey(shell, root));
+  });
+
+  it.each(['hit', 'wrong-sha', 'unavailable', 'copy-timeout', 'cleanup-unconfirmed', 'host-env', 'host-file', 'host-removed'] as const)('纯 Web 自更新沿用同提交产物，缺失或提交不符时本机重建 (%s)', async mode => {
+    fullWorkflow = true;
+    vi.stubEnv('CDS_SELFUPDATE_PREBUILT', '1');
+    vi.stubEnv('CDS_SELFUPDATE_PREBUILT_REPO', 'fixture/owned-cds');
+    const web = path.join(root, 'cds/web');
+    fs.writeFileSync(path.join(web, 'package.json'), '{}');
+    fs.writeFileSync(path.join(web, 'dist/index.html'), '<script src="/old.js"></script>');
+    fs.writeFileSync(path.join(web, 'dist/old.js'), 'previous');
+    const writeWeb = (directory: string, source: string) => {
+      fs.mkdirSync(directory, { recursive: true });
+      fs.writeFileSync(path.join(directory, 'index.html'), '<script src="/app.js"></script>');
+      fs.writeFileSync(path.join(directory, 'app.js'), source);
+    };
+    if (mode.startsWith('host-')) {
+      fs.writeFileSync(path.join(web, 'dist/.build-sha'), sha);
+      fs.writeFileSync(path.join(web, 'dist/.web-input-sha'), mode === 'host-removed' ? 'local-vite-config-v1' : 'tree-v1:previous');
+      if (mode === 'host-env') vi.stubEnv('VITE_CDS_PUBLIC_BASE_URL', 'https://fixture.invalid/custom');
+      if (mode === 'host-file') fs.writeFileSync(path.join(web, '.env.production.local'), 'VITE_SKILL_MARKETPLACE_URL=https://fixture.invalid/custom');
+      if (mode === 'host-removed') vi.stubEnv('CDS_SELFUPDATE_PREBUILT', '0');
+    }
+    let created = false, resetDone = false;
+    transport = async (raw, _options, result) => {
+      const cmd = raw.replace(/^timeout -k 2s \d+s /, '');
+      if (cmd.startsWith('git reset --hard ')) resetDone = true;
+      if (mode.startsWith('host-') && cmd === 'git rev-parse HEAD' && !resetDone) return ok('b'.repeat(40));
+      if (cmd.startsWith('git diff --name-only')) return ok('cds/web/src/App.tsx');
+      if (cmd.includes('docker pull ') && mode === 'unavailable') return { ...ok(), exitCode: 124 };
+      if (cmd.startsWith('docker create ')) { created = true; return ok('c'.repeat(64)); }
+      if (created && mode === 'cleanup-unconfirmed' && cmd.startsWith('docker rm -f ')) return { ...ok(), exitCode: 124 };
+      const copy = /^docker cp \S+:(\/\S+) (\S+)$/.exec(cmd);
+      if (copy?.[1] === '/manifest.json') fs.writeFileSync(copy[2], JSON.stringify({ schema: 1, sha }));
+      if (copy?.[1] === '/web-dist/.') {
+        if (mode === 'copy-timeout') return { ...ok(), exitCode: 124 };
+        writeWeb(copy[2], 'prebuilt');
+        fs.writeFileSync(path.join(copy[2], '.build-sha'), mode === 'wrong-sha' ? 'b'.repeat(40) : sha);
+      }
+      if (cmd === WEB_DIST_BUILD_COMMAND) writeWeb(path.join(web, 'dist.next'), 'local');
+      return result;
+    };
+    const reply = await post('self-update', { branch: 'main', drainTimeoutMs: 0 });
+    expect(reply.raw).toContain('event: done');
+    expect(reply.raw).toContain('"mode":"web-only"');
+    expect(reply.raw).not.toContain('event: error');
+    if (mode.startsWith('host-')) {
+      expect(ownedCommands.some(cmd => cmd.includes('docker pull '))).toBe(false);
+      if (mode !== 'host-removed') expect(fs.readFileSync(path.join(web, 'dist/.web-input-sha'), 'utf8').trim()).toBe('local-vite-config-v1');
+    }
+    expect(ownedCommands.includes(WEB_DIST_BUILD_COMMAND)).toBe(mode !== 'hit');
+    expect(ownedCommands.some(cmd => /docker cp \S+:\/dist\//.test(cmd))).toBe(false);
+    expect(fs.readFileSync(path.join(web, 'dist/app.js'), 'utf8')).toBe(mode === 'hit' ? 'prebuilt' : 'local');
+    expect(fs.readFileSync(path.join(web, 'dist/.build-sha'), 'utf8').trim()).toBe(sha);
+    expect(fs.readFileSync(path.join(web, 'dist.previous/old.js'), 'utf8')).toBe('previous');
+    expect(fs.readFileSync(path.join(root, 'cds/dist/index.js'), 'utf8')).toBe('old backend');
+    expect(restartSpawn).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(maintenance.observe()).toBeNull(), { timeout: 15_000 });
   });
 
   it('self-update真实预构建失败暂存与web换代收尾经同票归属，不在Master递归删除', async () => {

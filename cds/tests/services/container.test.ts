@@ -559,6 +559,7 @@ describe('ContainerService', () => {
         stdout: [
           'cds-feature-a-api',
           'cds-feature-a-api-old',
+          'cds-feature-a-api-serving',
           'cds-other-branch-api',
         ].join('\n'),
         stderr: '',
@@ -580,6 +581,7 @@ describe('ContainerService', () => {
       await service.runService({ ...makeEntry(), projectId: 'default' }, makeProfile(), makeService(), undefined, undefined, {
         requestId: 'req-stale',
         operationId: 'op-stale',
+        preserveContainerNames: ['cds-feature-a-api-serving'],
         actor: 'system:webhook',
         trigger: 'webhook',
       });
@@ -587,6 +589,7 @@ describe('ContainerService', () => {
       const staleListCommand = mock.commands.find(c => c.startsWith('docker ps -a --filter "label=cds.managed=true"'));
       expect(staleListCommand).toContain("--filter 'label=cds.branch.id=feature-a'");
       expect(staleListCommand).toContain("--filter 'label=cds.profile.id=api'");
+      expect(mock.commands.some(c => c.startsWith('docker inspect') && c.includes('cds-feature-a-api-serving'))).toBe(false);
       const rmCommands = mock.commands.filter(c => c.includes('docker rm -f'));
       expect(rmCommands.some(c => c.includes("'cds-feature-a-api-old'"))).toBe(true);
       expect(rmCommands.some(c => c.includes("'cds-other-branch-api'"))).toBe(false);
@@ -653,6 +656,7 @@ describe('ContainerService', () => {
 
       await service.runService(makeEntry(), makeProfile(), makeService());
 
+      expect(mock.commands).toContain("docker ps -aq --filter 'network=cds-network' --filter 'name=^/cds-feature-a-api-'");
       const rmCommands = mock.commands.filter(c => c.includes('docker rm -f'));
       expect(rmCommands.some(c => c.includes("'stale-id'"))).toBe(true);
       expect(rmCommands.some(c => c.includes("'other-branch-id'"))).toBe(false);

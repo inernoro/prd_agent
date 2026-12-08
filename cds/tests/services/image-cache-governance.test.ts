@@ -454,10 +454,13 @@ with socketserver.ThreadingUnixStreamServer(${JSON.stringify(socket)},Handler) a
     const input = { action: 'prepare', image, forceNew: true, nativePull: true, peakBytes: 1024 };
     const expected = { ...f.image([image]), Config: { Labels: { 'org.opencontainers.image.revision': commit } } };
     const pin = f.request(input);
-    f.values.pullImage = expected;
+    f.values.pullImage = { ...expected, Config: { Env: ['PRIVATE=value'], Labels: { ...expected.Config.Labels, private: 'value' } } };
     f.save();
     f.request({ action: 'execute-pull', token: pin.token, image, pullTimeoutMs: 1_000 });
-    f.request({ action: 'settle-pulls', token: pin.token });
+    const settlements = f.request({ action: 'settle-pulls', token: pin.token }).settled;
+    expect(settlements[0].freshImage).toEqual({ Id: id, RepoDigests: [digest], Os: 'linux', Architecture: 'amd64',
+      Config: { Labels: { 'org.opencontainers.image.revision': commit } } });
+    expect(f.request({ action: 'settle-pulls', token: pin.token }).settled[0]).not.toHaveProperty('freshImage');
     const reuse = { ...input, budgetBytes: 1, reuseVerifiedRevision: commit, nowMs: now + 500_000 };
     expect(f.request(reuse)).toMatchObject({ confirmedImage: { Id: id, RepoDigests: [digest] } });
     f.request({ action: 'publish', nowMs: now + 610_000, references: [] });

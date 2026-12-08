@@ -1,7 +1,7 @@
 import type { BuildProfile, IShellExecutor } from '../types.js';
 import type { WorktreeService } from './worktree.js';
 import { shellQuoteArg } from './secure-database-cli.js';
-import { configuredImageCacheGovernance, ImageCacheBudgetError, ImageCachePullSlotLimitError } from './image-cache-governance.js';
+import { configuredImageCacheGovernance, ImageCacheBudgetError, ImageCachePullSlotLimitError, type ObservedImageMetadata } from './image-cache-governance.js';
 import type { ArtifactVerificationStep, ArtifactWaitReason } from '../shared/artifact-verification-metrics.js';
 import type { ArtifactVerificationAttempt } from './artifact-verification-probe.js';
 import {
@@ -47,9 +47,24 @@ export function artifactInspectionContext(shell: IShellExecutor, worktree: Pick<
     return remaining;
   };
   const compare = componentInputComparator(shell, repoRoot, () => { remainingMs(); }, remainingMs);
+  // Several service roles may use the same immutable build inputs. Keep
+  // successful proofs only for this repository, owner and verification round.
+  const availableCommits = new Set<string>();
+  const unchangedInputs = new Set<string>();
   return { remainingMs, measurement, isComponentUnchangedSince: async (from, to, scope) => {
-    if (worktree) for (const sha of [from, to]) await worktree.ensureCommitAvailable(repoRoot, sha, assertCurrent, remainingMs);
-    return compare(from, to, scope);
+    remainingMs();
+    const key = JSON.stringify([from, to, scope]);
+    if (unchangedInputs.has(key)) return true;
+    if (worktree) {
+      for (const sha of [from, to]) {
+        if (availableCommits.has(sha)) continue;
+        await worktree.ensureCommitAvailable(repoRoot, sha, assertCurrent, remainingMs);
+        availableCommits.add(sha);
+      }
+    }
+    const unchanged = await compare(from, to, scope);
+    if (unchanged) unchangedInputs.add(key);
+    return unchanged;
   } };
 }
 
@@ -157,7 +172,7 @@ export async function inspectDeploymentArtifacts(
     const cached = inspections.get(key); if (cached) return cached;
     const promise = (async (): Promise<Inspection> => {
       const cache = configuredImageCacheGovernance();let pin: { token: string } | undefined;
-      let confirmedImage: { Id: string; RepoDigests: string[]; Os: string; Architecture: string; Config: { Labels: Record<string, string> } } | undefined;
+      let confirmedImage: ObservedImageMetadata | undefined;
       const digestPinned = /^.+@sha256:[0-9a-f]{64}$/.test(image);
       const storagePinned = !needsPull && options.localStorageImageId &&
         (digestPinned || /^sha256:[0-9a-f]{64}$/.test(image));
@@ -202,11 +217,12 @@ export async function inspectDeploymentArtifacts(
         // this caller's deadline. The scheduled pass can finish without it.
         if (pull.outcome === 'success') measurement?.succeedPull();
         const settlements = await time('receipt', () => cache.settlePulls(token)).catch(() => []);
+        const settled = settlements.find(row => row.outcome === 'success');
         if (pull.outcome !== 'success') failure = pull.outcome;
-        else if (!settlements.some(row => row.outcome === 'success')) {
+        else if (!settled) {
           measurement?.signal('receipt-unconfirmed');
           assertCurrent();return { reason: 'verification-unavailable' };
-        }
+        } else confirmedImage = settled.freshImage;
         pin = undefined;
       } else if (needsPull && !cache) {
         measurement?.requestPull();

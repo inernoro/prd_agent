@@ -572,7 +572,7 @@ def settle_preboot_capacity(pull,boot):
  pull['capacitySettledAt']=now
  return {'outcome':'host-reboot-ended-write','completedAt':boot,'referenceRetained':True}
 
-def settle_pull(token,pull,release_unstarted=False):
+def settle_pull(token,pull,release_unstarted=False,fresh=None):
  if not pull or pull['instanceId']!=instance or not pull.get('nativePull') or pull.get('confirmed'):
   return None
  if 'startedAt' not in pull:
@@ -590,6 +590,13 @@ def settle_pull(token,pull,release_unstarted=False):
   receipt={**receipt,'observation':'present','observedId':current_id,'reobserved':True}
  if receipt['outcome']=='success' and receipt['exitCode']==0 and row:
   confirm_pull(pull,row)
+  if fresh is not None:
+   # Expose only the fields used for admission. Never persist this observation:
+   # a caller replaying an existing receipt must inspect its current Docker image.
+   revision=((row.get('Config') or {}).get('Labels') or {}).get('org.opencontainers.image.revision')
+   labels={'org.opencontainers.image.revision':revision.strip()} if isinstance(revision,str) and re.fullmatch(r'[0-9a-fA-F]{40}',revision.strip()) else {}
+   digests=[ref for ref in row.get('RepoDigests') or [] if isinstance(ref,str) and repository(ref)==repository(pull['image'])]
+   fresh['freshImage']={'Id':row['Id'],'RepoDigests':digests,'Os':row.get('Os'),'Architecture':row.get('Architecture'),'Config':{'Labels':labels}}
  elif receipt['exitCode']<=0 or receipt['outcome'] not in ('missing','access-denied') or (row and current_id!=pull['beforeId']):
   return None
  return receipt
@@ -608,9 +615,10 @@ if action=='settle-pulls':
     settled.append(prior);continue
   if not pull or pull['instanceId']!=instance or pull.get('confirmed') or pull.get('capacitySettledAt'):continue
   if time.monotonic()>deadline-4:break
+  fresh={} if specific else None
   try:
    cache_token(token)
-   receipt=settle_preboot_capacity(pull,boot) or settle_pull(token,pull,bool(specific) and req.get('releaseUnstarted') is True)
+   receipt=settle_preboot_capacity(pull,boot) or settle_pull(token,pull,bool(specific) and req.get('releaseUnstarted') is True,fresh)
   except (OSError,ValueError,KeyError,TypeError):
    pending.append(pull_public_id(token));continue
   if not receipt:
@@ -622,7 +630,7 @@ if action=='settle-pulls':
   history[token]=entry
   if receipt.get('referenceRetained'):pull['reserveBytes']=0
   elif not pull.get('confirmed'):del state['pulls'][token]
-  settled.append(entry);written.append(token)
+  settled.append({**entry,**(fresh or {})});written.append(token)
  if written or client_stops:
   while len(history)>64:del history[next(iter(history))]
   save()

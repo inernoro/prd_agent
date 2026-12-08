@@ -161,6 +161,9 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          sparse-checkout-cone-mode: false
+          sparse-checkout: /prd-api/
 
       - name: Setup Docker Buildx
         uses: docker/setup-buildx-action@v3
@@ -215,6 +218,9 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          sparse-checkout-cone-mode: false
+          sparse-checkout: /prd-admin/
 
       - name: Setup Docker Buildx
         uses: docker/setup-buildx-action@v3
@@ -264,6 +270,12 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.dockerignore
+            /llmgw/console-api/
+            /prd-api/src/LlmGateway.Transport/
 
       - name: Validate console API project
         id: probe
@@ -330,6 +342,9 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          sparse-checkout-cone-mode: false
+          sparse-checkout: /llmgw/web/
 
       - name: Validate web project
         id: probe
@@ -390,6 +405,15 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.dockerignore
+            /.editorconfig
+            /llmgw/serving/
+            /prd-api/src/LlmGateway.Transport/
+            /prd-api/src/PrdAgent.Core/
+            /prd-api/src/PrdAgent.Infrastructure/
 
       - name: Setup Docker Buildx
         uses: docker/setup-buildx-action@v3
@@ -447,6 +471,9 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          sparse-checkout-cone-mode: false
+          sparse-checkout: /design-runtime/opendesign/
 
       - name: Setup Docker Buildx
         uses: docker/setup-buildx-action@v3

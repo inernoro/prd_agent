@@ -26,7 +26,9 @@ import zlib from 'node:zlib';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Socket } from 'node:net';
 import type { ProxyStats, RouteRecord } from './types.js';
-import { buildWidgetScript, isPreviewWidgetNavigation } from '../widget-script.js';
+import { isPreviewWidgetNavigation } from '../widget-script.js';
+import { applyPreviewCachePolicy } from '../services/preview-cache-policy.js';
+import { buildPreviewWidgetTag, servePreviewWidgetAsset } from '../services/preview-widget-asset.js';
 import { buildForwarderWaitingPageHtml } from './waiting-page.js';
 import { PROBE_MARKER_HEADER } from '../services/probe-marker.js';
 import { PreviewActivityCollector, type PreviewActivitySnapshot } from './preview-activity.js';
@@ -186,6 +188,7 @@ export class ProxyHandler {
     res: ServerResponse,
     route: RouteRecord | null,
   ): Promise<void> {
+    if (servePreviewWidgetAsset(req, res)) return;
     const t0 = Date.now();
     const host = (req.headers.host ?? '').split(':')[0];
     const requestId = String(req.headers['x-cds-request-id'] || '').trim() || createRequestId();
@@ -558,15 +561,8 @@ export class ProxyHandler {
             delete respHeaders['x-cds-replica'];
             delete respHeaders['x-cds-replica-group'];
           }
-          // Cookie cache control:cookie 含 cds_branch 时禁缓存(对齐 master proxy.ts:971-973)。
-          // 防止浏览器在 cookie 路由场景下混用不同分支的 disk cache。
-          if (req.headers.cookie?.includes('cds_branch')) {
-            respHeaders['cache-control'] = 'no-store, must-revalidate';
-            respHeaders['vary'] = 'Cookie';
-          }
-          if (route.branchId && this.isStaticAssetRequest(req.url || '/')) {
-            respHeaders['cache-control'] = 'no-cache, must-revalidate';
-          }
+          applyPreviewCachePolicy(req, respHeaders, !!route.branchId && this.isStaticAssetRequest(originalUrl),
+            !route.replicaGroup && route.host.toLowerCase() === host.toLowerCase(), status);
           // 复制集粘性 cookie 合并（Codex P1，2026-07-26）：forwarder-main 在代理前用
           // res.setHeader 种 cds_rs，但 writeHead 的同名头会覆盖 setHeader——上游响应
           // 自己也带 Set-Cookie（登录/会话端点必带）时，浏览器只收到应用 cookie、
@@ -977,7 +973,7 @@ export class ProxyHandler {
           bodyPreview: suppressPreviewBody ? undefined : body.slice(0, 8 * 1024),
           bodyBytes: Buffer.byteLength(body, 'utf8'),
         };
-        const widget = buildWidgetScript(route.branchId ?? '', route.branchName ?? '');
+        const widget = buildPreviewWidgetTag(body, headers, route.branchId ?? '', route.branchName ?? '');
         const idx = body.lastIndexOf('</body>');
         if (idx !== -1) {
           body = body.slice(0, idx) + widget + body.slice(idx);

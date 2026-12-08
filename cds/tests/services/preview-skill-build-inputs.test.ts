@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import yaml from 'js-yaml';
@@ -83,12 +84,52 @@ describe('verified build reuse', () => {
     expect(publish.steps.some(step => step['continue-on-error'])).toBe(false);
   });
 
+  it.each([
+    ['cds-design-cover', 'false:1'], ['cds-preview', 'false:2'], ['cds-dist', 'false:3'], ['none', 'true:3'],
+  ])('stops the registry probe at the first missing image (%s)', (missing, expected) => {
+    const loop = run('prepare').match(/for image in cds-design-cover cds-preview cds-dist; do[\s\S]*?\bdone\b/)?.[0];
+    expect(loop).toBeDefined();
+    const script = `set -eu
+      IMAGES=registry/fixture
+      inputs=test
+      calls=0
+      reuse=true
+      docker() { calls=$((calls + 1)); [[ "$3" != "$IMAGES/$MISSING_TEST_IMAGE:verified-$inputs" ]]; }
+      ${loop}
+      printf '%s:%s' "$reuse" "$calls"`;
+    const output = execFileSync('bash', ['-c', script], {
+      env: { ...process.env, MISSING_TEST_IMAGE: missing }, encoding: 'utf8',
+    });
+    expect(output).toBe(expected);
+  });
+
+  it('checks the locally built web bytes in a browser before promoting the candidate', () => {
+    const builders = Object.keys(workflow.jobs).filter(job => run(job).includes('pnpm -C cds/web build'));
+    expect(builders).toEqual(['build-and-push']);
+    const steps = workflow.jobs['build-and-push'].steps;
+    const smoke = steps.find(step => step.name === 'Smoke CDS preview runtime')!;
+    expect(steps.findIndex(step => step.run?.includes('pnpm -C cds/web build'))).toBeLessThan(steps.indexOf(smoke));
+    expect(smoke.run).toContain('bash cds/scripts/verify-prebuilt-web.sh');
+    expect(smoke.run).toContain('if ! wait "$web_check"');
+    expect(smoke['continue-on-error']).not.toBe(true);
+  });
+
   it('marks inputs as verified only from a full run, after the commit tags exist', () => {
     const full = workflow.jobs.publish.steps.find(step => step.name === 'Publish the candidate that passed every check')!;
     expect(full.if).toBe("needs.prepare.outputs.reuse != 'true'");
     expect(full.run!.indexOf(':verified-$INPUTS" "')).toBeGreaterThan(full.run!.indexOf(':sha-$GITHUB_SHA"'));
     const restamp = workflow.jobs.publish.steps.find(step => step.name === 'Restamp the verified build for this commit')!;
     expect(restamp.run).not.toMatch(/(?:-t|push) "[^"]*:verified-/);
+  });
+
+  it('seeds preview build layers only from a candidate that passed the release gates', () => {
+    const build = workflow.jobs['build-and-push'].steps.find(step => step.with?.file === './cds/Dockerfile.preview')!;
+    expect(build.with!['cache-from']).toMatch(/^type=registry,ref=ghcr\.io\/.+\/cds-preview:verified-layers$/);
+    expect(build.with!['cache-to']).toBe('type=inline');
+    const writers = Object.values(workflow.jobs).flatMap(job =>
+      job.steps.filter(step => step.run?.includes('cds-preview:verified-layers')));
+    expect(writers.map(step => step.name)).toEqual(['Publish the candidate that passed every check']);
+    expect(writers[0].run).toContain('-t "$IMAGES/cds-preview:verified-layers" "$IMAGES/cds-preview:candidate-$GITHUB_SHA"');
   });
 
   it('reuses unchanged design cover layers from a cache tag that only a fully passed run moves', () => {

@@ -45,7 +45,7 @@ async function fixture(hosted = false, width = 390, tags: string[] = [], profile
     window.EventSource = class extends EventTarget {
       constructor(public url: string) {
         super(); streams.push(this);
-        if (!['/_cds/api/branches/stream', '/_cds/api/activity-stream'].includes(url)) window.widgetFixture.unknown.push(url);
+        if (!['/_cds/api/branches/stream?branch=fixture-branch', '/_cds/api/activity-stream'].includes(url)) window.widgetFixture.unknown.push(url);
       }
       close() {}
     } as unknown as typeof EventSource;
@@ -71,7 +71,7 @@ async function fixture(hosted = false, width = 390, tags: string[] = [], profile
       const url = String(input);
       window.widgetFixture.calls.push(url);
       let body;
-      if (url === '/_cds/api/branches') body = { consoleOrigin: 'https://cds.example.test', tabTitleEnabled: false, branches: [{ id: 'fixture-branch', projectId: 'fixture-project', branch: 'fixture/mobile', status: window.widgetFixture.status, runningCommitSha: window.widgetFixture.runningSha, tags, ...window.widgetFixture.delivery,
+      if (url === '/_cds/api/branches?branch=fixture-branch') body = { consoleOrigin: 'https://cds.example.test', tabTitleEnabled: false, branches: [{ id: 'fixture-branch', projectId: 'fixture-project', branch: 'fixture/mobile', status: window.widgetFixture.status, runningCommitSha: window.widgetFixture.runningSha, tags, ...window.widgetFixture.delivery,
         previewEntries: profileCount ? [
           { name: 'MAP 工作台', url: 'https://preview.example.test/workspace' },
           { name: '模型网关', url: 'https://gateway.example.test/' },

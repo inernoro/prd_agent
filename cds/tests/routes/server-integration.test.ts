@@ -448,7 +448,8 @@ describe('Server route ordering (regression)', () => {
       const download = await request(server, new URL(asset.url, 'http://localhost').pathname);
       expect(download.status).toBe(200);
       expect(download.contentType).toContain('image/png');
-      expect(fs.readFileSync(path.join(tmpDir, 'report-assets', asset.name))).toEqual(png);
+      const savedPng = fs.readFileSync(path.join(tmpDir, 'report-assets', asset.name));
+      expect(savedPng.equals(png)).toBe(true);
       const log = logs.find((row) => row.path === '/api/reports/assets');
       expect(log?.status).toBe(201);
       expect(log?.request?.bodyBytes).toBe(png.length);

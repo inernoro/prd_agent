@@ -9,7 +9,9 @@ import { StateService } from './state.js';
 import { servingRuntime } from './service-runtime.js';
 import type { WorktreeService } from './worktree.js';
 import type { SchedulerService } from './scheduler.js';
-import { buildWidgetScript, isPreviewWidgetNavigation } from '../widget-script.js';
+import { isPreviewWidgetNavigation } from '../widget-script.js';
+import { applyPreviewCachePolicy } from './preview-cache-policy.js';
+import { buildPreviewWidgetTag, servePreviewWidgetAsset } from './preview-widget-asset.js';
 import { profileHostsPreviewInstance } from './preview-instance.js';
 import { computePreviewSlug, previewProjectSlugCandidates } from './preview-slug.js';
 import { classifyDeployRuntime } from './deploy-runtime.js';
@@ -459,6 +461,7 @@ export class ProxyService {
   handleRequest(req: http.IncomingMessage, res: http.ServerResponse): void {
     const host = req.headers.host || '';
     const url = req.url || '/';
+    if (servePreviewWidgetAsset(req, res)) return;
     const handleStart = Date.now();
 
     if (url.startsWith('/_cds/waiting-status')) {
@@ -506,10 +509,10 @@ export class ProxyService {
       const svcTarget = this.resolvePreviewServiceSubdomain(previewSlug);
       if (svcTarget) {
         // 直接传已解析的 entry(forcedEntry),避免 routeToBranch 二次 resolveBranchEntry 命中错分支。
-        this.routeToBranch(svcTarget.previewSlug, svcTarget.entry.branch, req, res, svcTarget.profileId, svcTarget.entry);
+        this.routeToBranch(svcTarget.previewSlug, svcTarget.entry.branch, req, res, svcTarget.profileId, svcTarget.entry, true);
         return;
       }
-      this.routeToBranch(previewSlug, previewSlug, req, res);
+      this.routeToBranch(previewSlug, previewSlug, req, res, undefined, undefined, true);
       return;
     }
 
@@ -625,7 +628,7 @@ export class ProxyService {
     return best;
   }
 
-  private routeToBranch(branchSlug: string, branchRef: string, req: http.IncomingMessage, res: http.ServerResponse, forcedProfileId?: string, forcedEntry?: BranchEntry): void {
+  private routeToBranch(branchSlug: string, branchRef: string, req: http.IncomingMessage, res: http.ServerResponse, forcedProfileId?: string, forcedEntry?: BranchEntry, dedicatedHost = false): void {
     // 命名子域命中时，调用方已解析出确切 entry（resolvePreviewServiceSubdomain 按最长 previewSlug 消歧）；
     // 直接用它，**不再** resolveBranchEntry(slug) 二次解析——多分支共享同一 v3 slug 时二次解析可能命中
     // 另一个 entry，导致 forcedProfileId 被丢、命名 host 路由到错分支（Cursor Bugbot）。
@@ -837,7 +840,7 @@ export class ProxyService {
     if (this.scheduler && !isProbeRequest) {
       try { this.scheduler.touch(branch.id); } catch { /* ignore */ }
     }
-    this.proxyRequest(req, res, upstream, { branchId: branch.id, branchName: branchRef, trackAccess: !isProbeRequest, profileId });
+    this.proxyRequest(req, res, upstream, { branchId: branch.id, branchName: branchRef, trackAccess: !isProbeRequest, profileId, dedicatedHost });
   }
 
   private serveBranchStatusResponse(
@@ -2411,7 +2414,7 @@ ${shouldAutoRefresh ? `;(function(){
     clientReq: http.IncomingMessage,
     clientRes: http.ServerResponse,
     upstream: string,
-    branchCtx?: { branchId: string; branchName: string; trackAccess?: boolean; profileId?: string },
+    branchCtx?: { branchId: string; branchName: string; trackAccess?: boolean; profileId?: string; dedicatedHost?: boolean },
   ): void {
     const proxyStart = Date.now();
     const requestId = String(clientReq.headers['x-cds-request-id'] || '').trim() || createRequestId();
@@ -2577,15 +2580,8 @@ ${shouldAutoRefresh ? `;(function(){
       if (branchCtx?.branchId) proxyRes.headers['x-cds-branch'] = branchCtx.branchId;
       else delete proxyRes.headers['x-cds-branch'];
       const headers = { ...proxyRes.headers };
-      // When routing via cookie (same URL serves different branches), prevent
-      // browser disk-cache from mixing assets across branch switches.
-      if (clientReq.headers.cookie?.includes('cds_branch')) {
-        headers['cache-control'] = 'no-store, must-revalidate';
-        headers['vary'] = 'Cookie';
-      }
-      if (branchCtx && this.isStaticAssetRequest(clientReq.url || '/')) {
-        headers['cache-control'] = 'no-cache, must-revalidate';
-      }
+      applyPreviewCachePolicy(clientReq, headers, !!branchCtx && this.isStaticAssetRequest(clientReq.url || '/'),
+        branchCtx?.dedicatedHost === true, proxyRes.statusCode || 200);
 
       // ── Widget injection: only for HTML 200 responses with branch context ──
       const contentType = proxyRes.headers['content-type'] || '';
@@ -2638,7 +2634,8 @@ ${shouldAutoRefresh ? `;(function(){
           const hostedCds = this.stateService.getBuildProfiles()
             .filter((p) => p.projectId === entry?.projectId)
             .some((p) => profileHostsPreviewInstance(p, this.stateService.getCustomEnv(entry?.projectId)));
-          const widget = buildWidgetScript(
+          const widget = buildPreviewWidgetTag(
+            body, headers,
             branchCtx.branchId,
             branchCtx.branchName,
             badgeSha,

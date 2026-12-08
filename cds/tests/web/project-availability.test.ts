@@ -48,6 +48,7 @@ async function runLoad(name: 'refresh' | 'confirmEmptyBranchList', project: unkn
   const requests: string[] = [];
   const ctx: any = {
     ApiError, projectUnavailable, reduceBranchListState, projectId: 'current-project', canManageConsole: false,
+    refreshVersion: { current: 0 },
     setState: (next: any) => { state = typeof next === 'function' ? next(state) : next; },
     apiRequest: async (url: string) => {
       requests.push(url);
