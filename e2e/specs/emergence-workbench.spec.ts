@@ -149,19 +149,20 @@ test.describe('画布', () => {
     await page.waitForTimeout(900);
     /* 一次只展开一支：点到哪条，它下面那一层才出来。边点边把新出来的排进队里，记下它挂在谁下面；轮到它时那支已经收起，就先点开上一级 */
     const shownNow = () => page.locator('.react-flow__node-emergence').evaluateAll((list) => list.map((n) => (n as HTMLElement).dataset.id!));
-    const up = new Map<string, string>();
-    const learn = async () => { for (const [from, to] of await page.locator('.react-flow__edge').evaluateAll((list) => list.map((e) => ((e as HTMLElement).dataset.id ?? '').split('>')))) if (to && from !== 'origin' && !up.has(to)) up.set(to, from); };
+    const up = new Map<string, string>(), top = new Set<string>();
+    const learn = async () => { for (const [from, to] of await page.locator('.react-flow__edge').evaluateAll((list) => list.map((e) => ((e as HTMLElement).dataset.id ?? '').split('>')))) if (to && from === 'origin') top.add(to); else if (to && !up.has(to)) up.set(to, from); };
+    /* 连线要等两头的卡量好尺寸才画，可能比卡晚一拍；这一支收起后连线也跟着没了，所以要趁它还开着，等每张露出来的卡都登记上挂在谁下面 */
+    const settle = async () => expect.poll(async () => { await learn(); return (await shownNow()).filter((id) => !top.has(id) && !up.has(id)); }, { message: '这些卡露出来了，连向它们的线一直没画' }).toEqual([]);
     const reach = async (id: string): Promise<void> => {
       if (await page.locator(`.react-flow__node[data-id="${id}"]`).count()) return;
-      /* 节点可能比它那条连线先画出来：等连线也登记上，再找上一级；等不到就直说，不要拿 undefined 往上找到超时 */
-      await expect.poll(async () => { await learn(); return up.has(id); }, { message: `${id} 找不到挂在谁下面` }).toBe(true);
-      const from = up.get(id)!;
+      const from = up.get(id);
+      if (!from) throw new Error(`${id} 找不到挂在谁下面`);
       await reach(from);
       await page.locator(`.react-flow__node[data-id="${from}"]`).evaluate((n) => (n as HTMLElement).click());
       await expect(page.locator(`.react-flow__node[data-id="${id}"]`)).toBeAttached();
     };
+    await settle();
     const nodes = await shownNow(), bad: string[] = [];
-    await learn();
     for (let i = 0; i < nodes.length; i++) {
       const node = nodes[i];
       await reach(node);
@@ -178,7 +179,7 @@ test.describe('画布', () => {
         }
         return out;
       }, node));
-      await learn();
+      await settle();
       for (const id of await shownNow()) if (!nodes.includes(id)) nodes.push(id);
     }
     expect(nodes.length).toBe(tree === 't-map' ? 8 : 23);
