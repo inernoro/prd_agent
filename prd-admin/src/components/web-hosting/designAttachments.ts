@@ -138,8 +138,9 @@ export function sentDesignAttachments(items: readonly DesignAttachmentItem[]): D
     .map(({ thumbnailUrl: _thumbnailUrl, ...item }) => item);
 }
 
-export function recordedDesignAttachments(items?: ReadonlyArray<{ attachmentId: string; fileName: string; size?: number | null }> | null): DesignAttachmentItem[] {
-  return (items ?? []).map((item) => ({ ...item, key: item.attachmentId, size: item.size ?? 0, status: 'ready', progress: 100 }));
+export function recordedDesignAttachments(items?: ReadonlyArray<{ attachmentId: string; fileName: string; size?: number | null; textPreview?: string | null; previewTruncated?: boolean }> | null): DesignAttachmentItem[] {
+  /* 记录里带着生成时用的正文就直接预览：从涌现带入的原文不是上传的附件，按编号取不到 */
+  return (items ?? []).map(({ textPreview, ...item }) => ({ ...item, ...(textPreview ? { textPreview } : {}), key: item.attachmentId, size: item.size ?? 0, status: 'ready', progress: 100 }));
 }
 
 export function useDesignAttachmentUploads(kind: DesignAttachmentKind, max: number) {

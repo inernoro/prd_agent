@@ -1379,7 +1379,7 @@ public sealed partial class DesignArtifactsController : ControllerBase
             run.DesignContextProvenance.ParentDesignBriefFingerprint,
             run.DesignContextProvenance.ParentBrandPackageFingerprint,
         },
-        uploadedSources = run.UploadedSources?.Select(x => new { x.AttachmentId, x.FileName, x.ContentHash }),
+        uploadedSources = run.UploadedSources?.Select(x => { var (text, cut) = x.Preview(); return new { x.AttachmentId, x.FileName, x.ContentHash, textPreview = text, previewTruncated = cut }; }),
         run.Title,
         run.Progress,
         run.PhaseCode,

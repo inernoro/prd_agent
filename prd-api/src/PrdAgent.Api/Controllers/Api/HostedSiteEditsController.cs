@@ -759,6 +759,7 @@ public sealed class HostedSiteEditsController : ControllerBase
                 .Include(x => x.DesignDirection!.ReferenceSiteId)
                 .Include($"{nameof(DesignArtifactRun.UploadedSources)}.{nameof(DesignUploadedSource.AttachmentId)}")
                 .Include($"{nameof(DesignArtifactRun.UploadedSources)}.{nameof(DesignUploadedSource.FileName)}")
+                .Include($"{nameof(DesignArtifactRun.UploadedSources)}.{nameof(DesignUploadedSource.Content)}")
                 .Include($"{nameof(DesignArtifactRun.ReferenceImages)}.{nameof(DesignReferenceImage.AttachmentId)}")
                 .Include($"{nameof(DesignArtifactRun.ReferenceImages)}.{nameof(DesignReferenceImage.FileName)}")
                 .Include($"{nameof(DesignArtifactRun.ReferenceImages)}.{nameof(DesignReferenceImage.Size)}")
@@ -935,6 +936,36 @@ public sealed class HostedSiteEditsController : ControllerBase
         }
     }
 
+    /// <summary>作者给这一轮修改打分。只记分，不改版本状态；能看这一版的人才能评</summary>
+    [HttpPut("revisions/{revisionId}/rating")]
+    public async Task<IActionResult> RateRevision(string siteId, string revisionId, [FromBody] RateHostedSiteRevisionRequest? request)
+    {
+        if (request?.Rating is not (>= 1 and <= 5))
+            return BadRequest(ApiResponse<object>.Fail(ErrorCodes.INVALID_FORMAT, "请选择 1 到 5 分。"));
+        try
+        {
+            var revision = await _revisions.GetAsync(siteId, revisionId, this.GetRequiredUserId(), CancellationToken.None);
+            if (revision == null)
+                return NotFound(ApiResponse<object>.Fail(ErrorCodes.NOT_FOUND, "这一版已经不在了，刷新后再评。"));
+            await _db.HostedSiteRevisions.UpdateOneAsync(x => x.Id == revision.Id && x.SiteId == siteId,
+                Builders<HostedSiteRevision>.Update.Set(x => x.Rating, request.Rating).Set(x => x.RatedAt, DateTime.UtcNow),
+                cancellationToken: CancellationToken.None);
+            return Ok(ApiResponse<object>.Ok(new { rating = request.Rating }));
+        }
+        catch (KeyNotFoundException)
+        {
+            return NotFound(ApiResponse<object>.Fail(ErrorCodes.NOT_FOUND, "版本或站点不存在"));
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return StatusCode(403, ApiResponse<object>.Fail(ErrorCodes.PERMISSION_DENIED, "只有能修改这个网页的人可以评价"));
+        }
+        catch (InvalidOperationException ex)
+        {
+            return Conflict(ApiResponse<object>.Fail("REVISION_CONFLICT", ex.Message));
+        }
+    }
+
     private async Task<IActionResult> MutateRevisionAsync(
         string siteId,
         string revisionId,
@@ -1019,6 +1050,7 @@ public sealed class HostedSiteEditsController : ControllerBase
         item.RejectedAt,
         item.RejectedByUserId,
         item.RejectionReason,
+        item.Rating,
         isCurrent = currentContentVersion.HasValue && item.PublishedContentVersion == currentContentVersion,
         sourceInputs = sourceRun == null ? null : ToSourceInputs(sourceRun),
     };
@@ -1028,12 +1060,13 @@ public sealed class HostedSiteEditsController : ControllerBase
         instruction = PrdAgent.Api.Services.Emergence.EmergenceHandoff.Visible(run.Instruction),
         referenceStyleCheck = run.BrowserQuality?.ReferenceStyleCheck
             ?? (run.DesignDirection?.ReferenceSiteId == null ? null : "unavailable"),
-        attachments = (run.UploadedSources ?? []).Select(file => new
+        attachments = (run.UploadedSources ?? []).Select(file =>
         {
-            file.AttachmentId, file.FileName, Size = (long?)null,
+            var (text, cut) = file.Preview();
+            return new { file.AttachmentId, file.FileName, Size = (long?)null, TextPreview = text, PreviewTruncated = cut };
         }).Concat((run.ReferenceImages ?? []).Select(image => new
         {
-            image.AttachmentId, image.FileName, Size = (long?)image.Size,
+            image.AttachmentId, image.FileName, Size = (long?)image.Size, TextPreview = (string?)null, PreviewTruncated = false,
         })),
         chips = run.KnowledgeReferences.Select(item => $"知识库 · {item.Title}").Concat(
             run.DesignDirection?.ReferenceSiteTitle is { Length: > 0 } title ? [$"风格参考 · {title}"] : Array.Empty<string>()),
@@ -1112,7 +1145,7 @@ public sealed class HostedSiteEditsController : ControllerBase
             run.DesignContextProvenance.ParentDesignBriefFingerprint,
             run.DesignContextProvenance.ParentBrandPackageFingerprint,
         },
-        uploadedSources = run.UploadedSources?.Select(item => new { item.AttachmentId, item.FileName, item.ContentHash }),
+        uploadedSources = run.UploadedSources?.Select(item => { var (text, cut) = item.Preview(); return new { item.AttachmentId, item.FileName, item.ContentHash, textPreview = text, previewTruncated = cut }; }),
         referenceImages = run.ReferenceImages?.Select(item => new { item.AttachmentId, item.FileName, item.MimeType, item.Size }),
         knowledgeReferences = run.KnowledgeReferences.Select(item => new
         {
@@ -1195,6 +1228,11 @@ public sealed class HostedSiteKnowledgeReference
     public string? EntryId { get; set; }
     public string? StoreId { get; set; }
     public string? ContentHash { get; set; }
+}
+
+public sealed class RateHostedSiteRevisionRequest
+{
+    public int? Rating { get; set; }
 }
 
 public sealed class RejectHostedSiteRevisionRequest

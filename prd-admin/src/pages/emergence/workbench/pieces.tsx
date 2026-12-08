@@ -7,6 +7,7 @@ import { MaterialReader } from '@/components/emergence/Handoff';
 import { refKey, whereOf } from '@/components/emergence/paragraph';
 import { SitePreview } from '@/components/SitePreview';
 import { WORK_REGISTRY } from '@/components/emergence/works';
+import { leaveEmergence } from '@/components/emergence/returnTo';
 import { useIsMobile } from '@/hooks/useBreakpoint';
 import type { EmergenceRef, EmergenceWork } from '@/services/contracts/emergence';
 import { clip, STATUS_LABEL, STATUS_ORDER, toneVar, treeMarkdown, type Direction, type Session } from './model';
@@ -24,7 +25,10 @@ export function useOpenWork() {
     const at = work.kind === 'poster' && !work.workspaceId ? await make(work.nodeId, work.kind) : work;
     if (!at) return;
     const { path } = WORK_REGISTRY[at.kind];
-    if (path) navigate(path(at)); else patch({ trying: at.id });
+    if (!path) return patch({ trying: at.id });
+    /* 做完关掉回到这条方向，不停在接手页面的列表上 */
+    leaveEmergence(at);
+    navigate(path(at));
   };
 }
 

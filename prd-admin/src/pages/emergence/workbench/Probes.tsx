@@ -18,15 +18,19 @@ const words = (p: EmergenceProbe) => p.lens.code?.startsWith('S-') ? ['怎么做
 
 /** 手机上没有左边那一排，论点直接列在面板里，点一下就追问 */
 function MobilePick({ target, asked }: { target: string; asked: EmergenceProbe[] }) {
-  const lenses = useWorkbench((s) => s.lenses), deck = useWorkbench((s) => s.deck), lensError = useWorkbench((s) => s.lensError), waiting = useWorkbench((s) => s.busy);
+  const lenses = useWorkbench((s) => s.lenses), deck = useWorkbench((s) => s.deck), lensError = useWorkbench((s) => s.lensError), waiting = useWorkbench((s) => s.busy), pinned = useWorkbench((s) => s.pinned);
   const { setDeck, probe, loadLenses } = useWorkbench.getState();
   const busy = Boolean(runningOf(useSession())) || waiting;
   const [adding, setAdding] = useState(false);
   useEffect(() => { void loadLenses(); }, [loadLenses]);
   if (!lenses && lensError) return <ReadAgain text={lensError} onRetry={() => void loadLenses()} />;
   if (!lenses) return <div className="emw-thinking"><MapSpinner size={14} />正在读取论点</div>;
-  const left = lenses.filter((l) => l.deck === deck && !asked.some((p) => p.lens.id === l.id));
+  const fresh = (l: { id: string }) => !asked.some((p) => p.lens.id === l.id);
+  /* 置顶的排最前面，下面这一副里就不再重复 */
+  const top = pinned.map((id) => lenses.find((l) => l.id === id)).filter((l): l is NonNullable<typeof l> => Boolean(l) && fresh(l!));
+  const left = lenses.filter((l) => l.deck === deck && fresh(l) && !pinned.includes(l.id));
   return <Slide className="emw-lens-row" aria-label="用论点追问">
+    {top.map((l) => <button type="button" key={l.id} data-testid="lens" data-lens={l.title} data-pinned disabled={busy} onClick={() => void probe(target, { lensId: l.id })}><LensArt glyph={glyphOf(l)} letter={letterOf(l)} />{l.title}</button>)}
     <label><span className="sr-only">哪一副牌</span><select data-testid="deck-select" value={deck} onChange={(e) => setDeck(e.target.value)}>{[...new Set(lenses.map((l) => l.deck))].map((g) => <option key={g}>{g}</option>)}</select></label>
     {left.length > 1 && <button type="button" data-testid="lens" data-whole disabled={busy} onClick={() => void probe(target, { deck })}>整副问一遍</button>}
     {left.slice(0, 20).map((l) => <button type="button" key={l.id} data-testid="lens" data-lens={l.title} disabled={busy} onClick={() => void probe(target, { lensId: l.id })}><LensArt glyph={glyphOf(l)} letter={letterOf(l)} severe={l.severe} />{l.title}</button>)}

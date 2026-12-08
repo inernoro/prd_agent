@@ -11,9 +11,15 @@ export type LensDraft = Omit<EmergenceLens, 'own'>;
 const GLYPHS: Record<string, number> = {
   'base-0': 0, 'base-1': 1, 'base-2': 2, 'base-3': 3, 'base-4': 4, 'base-5': 5,
   'A-01': 6, 'A-02': 7, 'A-03': 8, 'A-04': 9, 'A-05': 10, 'A-06': 11, 'A-07': 12, 'A-08': 13,
+  'resident-collapse': 14, 'resident-playout': 15, 'resident-attack': 16,
 };
 export const glyphOf = (l: Pick<EmergenceLens, 'id'>): number | undefined => GLYPHS[l.id];
 export const letterOf = (l: Pick<EmergenceLens, 'code' | 'title'>) => l.code?.replace(/^.*-/, '') ?? l.title[0];
+/** 悬浮时说清这张牌出自哪里、是哪一副哪一组里的观点 */
+export function originOf(l: Pick<EmergenceLens, 'source' | 'deck' | 'part' | 'own'>) {
+  const place = l.own ? (l.source ? `你放进来的《${l.source}》` : '你自己写的') : !l.source || l.source === '内置' ? 'MAP 内置' : l.source;
+  return { place, view: [l.deck, l.part].filter(Boolean).join(' · ') };
+}
 /** 能直接抄进项目约定的那一类 */
 export const isAssumption = (l: Pick<EmergenceLens, 'deck' | 'code'>) => l.deck === '关键假设' && Boolean(l.code);
 
