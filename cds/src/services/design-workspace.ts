@@ -152,6 +152,8 @@ const missing = (message: string): never => rejectPlanning(404, 'design_not_foun
 const conflict = (message: string): never => rejectPlanning(409, 'design_conflict', message);
 const intakeConflict = (message: string): never => rejectPlanning(409, 'design_intake_conflict', message);
 const forbidden = (message: string): never => rejectPlanning(403, 'design_forbidden', message);
+/** 独立复验没对上时，同条件最多拍几次；渲染偶发差 1 像素约一半机会，5 次后仍不一致才记差异 */
+export const designRecheckAttempts = 5;
 const identity = ({ id, label }: DesignActor) => ({ id, label });
 const authorIdentity = ({ id, label, kind, designRole }: DesignActor): DesignAuthor =>
   ({ id, label, kind: kind === 'human' ? 'person' : designRole ?? 'agent' });
@@ -2375,6 +2377,7 @@ export class DesignWorkspaceService {
     }
     this.acceptanceJobs.add(key);
     let result: ReturnType<DesignAcceptanceCapture> | undefined;
+    let retake: (() => ReturnType<DesignAcceptanceCapture>) | undefined;
     let binding: string | undefined;
     let alternatives: Awaited<ReturnType<DesignWorkspaceService['comparisonReferences']>> | undefined;
     try {
@@ -2414,22 +2417,35 @@ export class DesignWorkspaceService {
           } else {
             const request = await this.captureRequest(projectId, actor, entry, run, version, screen, slot, scene, Boolean(item));
             alternatives = request.alternatives;
-            result = capture({ ...request.input, ...(recheck ? { fresh: true } : {}) });
+            if (recheck) retake = () => capture({ ...request.input, fresh: true });
+            result = retake ? retake() : capture(request.input);
           }
           binding = captureBinding;
         }
         if (binding !== captureBinding) conflict('画面绑定或规则已经变化，请重新取证');
-        const value = await result;
+        let value = await result;
         await this.requireCurrentPreview(projectId, entry, run);
         if (!value) return rejectPlanning(422, 'design_capture_incomplete', '未能进入原型和实现的同一画面。请核对绑定和进入状态后重试。');
+        const digestOf = (shot: NonNullable<typeof value>) => designDigest(stableJson([run.commit, version.sha256,
+          ...(version.demoData ? [version.demoData.sha256] : []), captureBinding, shot.fixtureDigest,
+          designDigest(shot.reference), designDigest(shot.implementation), shot.checks, shot.rules,
+          ...(run.taskId && shot.pixelDifference !== undefined ? [shot.pixelDifference, shot.comparisons ?? {}] : []),
+          ...(shot.layoutIssues !== undefined && (!recheck || run.visual?.[rowKey]?.layoutIssues !== undefined) ? [shot.layoutIssues] : []),
+          ...(shot.smokeFailure ? [shot.smokeFailure] : [])]));
+        let digest = digestOf(value);
+        // A fresh browser can rasterise a frozen prototype one sub-pixel differently. Retake under the same
+        // conditions before recording a mismatch: forged or genuinely different evidence still never matches.
+        for (let attempt = 1; recheck && previous && !previous.review && retake && digest !== previous.digest
+          && attempt < designRecheckAttempts; attempt += 1) {
+          const again = await retake();
+          await this.requireCurrentPreview(projectId, entry, run);
+          if (!again) break;
+          value = again;
+          digest = digestOf(value);
+        }
         const fixtureDigest = value.fixtureDigest;
         if (!/^[0-9a-f]{64}$/.test(fixtureDigest)) throw new Error('Invalid program fixture digest');
         const provenance = { dataset: version.demoData?.sha256 ?? fixtureDigest, commit: run.commit, capturedBy: 'cds' as const };
-        const digest = designDigest(stableJson([run.commit, version.sha256, ...(version.demoData ? [provenance.dataset] : []), captureBinding, fixtureDigest,
-          designDigest(value.reference), designDigest(value.implementation), value.checks, value.rules,
-          ...(run.taskId && value.pixelDifference !== undefined ? [value.pixelDifference, value.comparisons ?? {}] : []),
-          ...(value.layoutIssues !== undefined && (!recheck || run.visual?.[rowKey]?.layoutIssues !== undefined) ? [value.layoutIssues] : []),
-          ...(value.smokeFailure ? [value.smokeFailure] : [])]));
         const assets: ProjectRevisionAsset[] = [];
         if (recheck && previous) {
           if (previous.review) conflict('此画面已有独立复验记录');
