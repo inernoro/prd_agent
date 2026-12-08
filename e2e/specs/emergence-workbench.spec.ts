@@ -153,6 +153,8 @@ test.describe('画布', () => {
     const learn = async () => { for (const [from, to] of await page.locator('.react-flow__edge').evaluateAll((list) => list.map((e) => ((e as HTMLElement).dataset.id ?? '').split('>')))) if (to && from !== 'origin' && !up.has(to)) up.set(to, from); };
     const reach = async (id: string): Promise<void> => {
       if (await page.locator(`.react-flow__node[data-id="${id}"]`).count()) return;
+      /* 节点可能比它那条连线先画出来：等连线也登记上，再找上一级；等不到就直说，不要拿 undefined 往上找到超时 */
+      await expect.poll(async () => { await learn(); return up.has(id); }, { message: `${id} 找不到挂在谁下面` }).toBe(true);
       const from = up.get(id)!;
       await reach(from);
       await page.locator(`.react-flow__node[data-id="${from}"]`).evaluate((n) => (n as HTMLElement).click());

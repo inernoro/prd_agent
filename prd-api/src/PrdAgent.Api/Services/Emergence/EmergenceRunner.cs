@@ -165,19 +165,20 @@ public sealed class EmergenceRunner(
         {
             if (EmergenceTreeRules.IsOrigin(item))
             {
-                if (!placed) await PutOriginAsync(EmergenceTreeRules.Text(item, "title", 60)!, sources.ResolveAll(EmergenceTreeRules.Strings(item, "refs")));
+                if (!placed) await PutOriginAsync(EmergenceTreeRules.Text(item, "title", 60)!, sources.ResolveAll(EmergenceTreeRules.Strings(item, "refs")), EmergenceDrive.Parse(EmergenceTreeRules.Text(item, "drive", 10)));
                 return;
             }
             if (Landed().Count >= run.Expected || EmergenceTreeRules.ReadDirection(item, sources) is not { } direction) return;
             // 模型漏写原点时，用目标或最后问的那句顶上，不让方向没有来处
-            if (!placed) await PutOriginAsync(questions.LastOrDefault() ?? direction.Title, direction.Refs);
+            if (!placed) await PutOriginAsync(questions.LastOrDefault() ?? direction.Title, direction.Refs, null);
+            direction.Stance = EmergenceStance.Parse(EmergenceTreeRules.Text(item, "stance", 10));
             direction.ParentId = origin!.Id;
             direction.ParentIds = new List<string> { origin.Id };
             direction.Face = Landed().Count;
             await LandAsync(run, tree, direction, nodes);
         }
 
-        async Task PutOriginAsync(string title, List<EmergenceRef> refs)
+        async Task PutOriginAsync(string title, List<EmergenceRef> refs, string? drive)
         {
             placed = true;
             // 用户说了要做什么，太阳就是它；没说，就是从材料里看出来的那句话
@@ -187,7 +188,7 @@ public sealed class EmergenceRunner(
             {
                 origin = new EmergenceNode
                 {
-                    TreeId = tree.Id, Title = title, NodeType = EmergenceNodeType.Seed, Refs = refs, RunId = run.Id,
+                    TreeId = tree.Id, Title = title, Drive = drive, NodeType = EmergenceNodeType.Seed, Refs = refs, RunId = run.Id,
                     GroundingType = EmergenceGroundingType.Document, GroundingContent = string.Join("\n", refs.Select(x => x.Quote)),
                     ValueScore = 5, DifficultyScore = 1, Status = EmergenceNodeStatus.Done,
                 };
@@ -199,8 +200,10 @@ public sealed class EmergenceRunner(
             {
                 // 旧入口先建好种子、还没长出方向的树，接着用那个种子
                 EmergenceTreeRules.Retarget(origin, title, null); origin.Refs = refs;
+                // 用户自己定过分类的不覆盖
+                origin.Drive ??= drive;
                 await db.EmergenceNodes.UpdateOneAsync(x => x.Id == origin.Id,
-                    Builders<EmergenceNode>.Update.Set(x => x.Title, title).Set(x => x.Refs, refs).Set(x => x.GoalRef, null), cancellationToken: CancellationToken.None);
+                    Builders<EmergenceNode>.Update.Set(x => x.Title, title).Set(x => x.Refs, refs).Set(x => x.GoalRef, null).Set(x => x.Drive, origin.Drive), cancellationToken: CancellationToken.None);
             }
             await db.EmergenceTrees.UpdateOneAsync(x => x.Id == tree.Id,
                 Builders<EmergenceTree>.Update.Set(x => x.Title, title).Set(x => x.FedCount, pickedRefs.Count), cancellationToken: CancellationToken.None);
@@ -223,7 +226,7 @@ public sealed class EmergenceRunner(
             EmergenceRunKind.Combine => Combine(run, nodes),
             _ => Dream(nodes),
         };
-        var goal = EmergenceTreeRules.Origin(nodes) is { } origin ? $"目标：{origin.Title}\n" : string.Empty;
+        var goal = EmergenceTreeRules.Origin(nodes) is { } origin ? $"{EmergenceDrive.Label(origin.Drive)}：{origin.Title}\n" : string.Empty;
         var repeated = new List<string>();
         await WriteObjectsAsync(run, tree, _ => EmergencePrompts.Grow(sources.ToPrompt(), plan.Job),
             count => $"{goal}{plan.Ask}\n已经有的，不要重复：{exists}\n{string.Concat(repeated.Select(x => $"刚才写的不能用：{x}。换一件完全不同的。\n"))}写出 {count} 条。", plan.Caller, plan.Temperature,
@@ -340,7 +343,7 @@ public sealed class EmergenceRunner(
         // 一副里挑得出几张就是几张，不凑数；一张都没写成，再问一次
         for (var round = 0; round < 2 && landed.Count == 0; round++)
         {
-            var goal = EmergenceTreeRules.Origin(nodes) is { } origin && origin.Id != target.Id ? $"目标：{origin.Title}\n" : string.Empty;
+            var goal = EmergenceTreeRules.Origin(nodes) is { } origin && origin.Id != target.Id ? $"{EmergenceDrive.Label(origin.Drive)}：{origin.Title}\n" : string.Empty;
             var quotes = EmergenceTreeRules.Cited(new[] { target }).Select(x => $"- {x.Quote}\n").ToList();
             var ask = goal + EmergencePrompts.Describe(target, target.NodeType == EmergenceNodeType.Seed ? "要追问的目标" : "要追问的方向") + Notes(nodes, target)
                 + (quotes.Count > 0 ? $"它依据的原文：\n{string.Concat(quotes)}" : string.Empty)

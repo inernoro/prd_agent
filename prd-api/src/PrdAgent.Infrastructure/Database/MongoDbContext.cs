@@ -477,6 +477,7 @@ public class MongoDbContext
     public IMongoCollection<EmergenceMessage> EmergenceMessages => _database.GetCollection<EmergenceMessage>("emergence_messages");
     public IMongoCollection<EmergenceRun> EmergenceRuns => _database.GetCollection<EmergenceRun>("emergence_runs");
     public IMongoCollection<EmergenceLens> EmergenceLenses => _database.GetCollection<EmergenceLens>("emergence_lenses");
+    public IMongoCollection<EmergenceLensPins> EmergenceLensPins => _database.GetCollection<EmergenceLensPins>("emergence_lens_pins");
     public IMongoCollection<EmergenceProbe> EmergenceProbes => _database.GetCollection<EmergenceProbe>("emergence_probes");
     public IMongoCollection<EmergenceWork> EmergenceWorks => _database.GetCollection<EmergenceWork>("emergence_works");
 

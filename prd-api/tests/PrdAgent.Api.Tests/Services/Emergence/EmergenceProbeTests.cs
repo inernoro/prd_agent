@@ -65,10 +65,38 @@ public class EmergenceProbeTests
     {
         var all = EmergenceLensService.Standard;
         all.GroupBy(x => x.Deck).ToDictionary(x => x.Key, x => x.Count())
-            .ShouldBe(new Dictionary<string, int> { ["关键假设"] = 8, ["核心价值观"] = 12, ["五层防线"] = 5, ["真实场景"] = 60, ["加固六问"] = 6 }, ignoreOrder: true);
+            .ShouldBe(new Dictionary<string, int> { ["关键假设"] = 8, ["核心价值观"] = 12, ["五层防线"] = 5, ["真实场景"] = 60, ["加固六问"] = 6, ["常用推演"] = 3 }, ignoreOrder: true);
         all.Select(x => x.Id).Distinct().Count().ShouldBe(all.Count);
-        all.Where(x => x.Deck != "加固六问").ShouldAllBe(x => x.Source!.StartsWith("《研发质量审查标准》"));
+        all.Where(x => x.Deck is not ("加固六问" or "常用推演")).ShouldAllBe(x => x.Source!.StartsWith("《研发质量审查标准》"));
         all.ShouldAllBe(x => !x.Own);
+    }
+
+    [Fact]
+    public void Sample_has_a_title_and_enough_paragraphs_to_be_a_boundary()
+    {
+        EmergenceSample.Title.ShouldStartWith("示例");
+        EmergenceSample.Content.ShouldNotContain("# " + EmergenceSample.Title, customMessage: "标题只给范围那颗胶囊用，正文里不再重复");
+        EmergenceSources.Read(EmergenceSample.Content, EmergenceSample.Title).Paragraphs.Count.ShouldBeGreaterThanOrEqualTo(6);
+    }
+
+    [Fact]
+    public void Origin_kind_and_direction_side_only_take_known_values()
+    {
+        (EmergenceDrive.Parse(" Idea "), EmergenceDrive.Parse("目标"), EmergenceDrive.Parse(null)).ShouldBe(("idea", (string?)null, (string?)null), "认不出的当没写，不猜");
+        (EmergenceDrive.Label(null), EmergenceDrive.Label("spark")).ShouldBe(("目标", "点子"), "早先的原点没有分类，还叫目标");
+        EmergenceStance.All.Select(EmergenceStance.Parse).ShouldBe(new[] { "support", "diverge", "expand" });
+        EmergenceStance.Parse("support2").ShouldBeNull();
+        var prompt = EmergencePrompts.Launch("材料", 3);
+        prompt.ShouldContain("\"drive\"");
+        prompt.IndexOf("support（支撑）", StringComparison.Ordinal).ShouldBeLessThan(prompt.IndexOf("expand（扩张）", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Pins_keep_order_drop_unknown_and_default_to_the_three_playouts()
+    {
+        var all = EmergenceLensService.Standard;
+        EmergenceLensService.DefaultPins.ShouldAllBe(id => all.Any(x => x.Id == id && x.Deck == "常用推演"));
+        EmergenceLensService.Pinned(new[] { "A-02", "gone", "resident-attack", "A-02" }, all).ShouldBe(new[] { "A-02", "resident-attack" });
     }
 
     [Fact]

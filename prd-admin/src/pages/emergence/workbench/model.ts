@@ -6,10 +6,22 @@ import { WORK_REGISTRY } from '@/components/emergence/works';
 import { isAssumption } from './lens';
 import { locateParagraph, placeOf, refKey } from '@/components/emergence/paragraph';
 import type {
-  EmergenceDetail, EmergenceMaterial, EmergenceNode, EmergenceNodeStatus, EmergenceNote, EmergenceNoteKind, EmergenceProbe, EmergenceRef, EmergenceRun, EmergenceTrialRow, EmergenceWork, EmergenceWorkKind, InheritedNote,
+  EmergenceDetail, EmergenceDrive, EmergenceMaterial, EmergenceNode, EmergenceNodeStatus, EmergenceNote, EmergenceNoteKind, EmergenceProbe, EmergenceRef, EmergenceRun, EmergenceStance, EmergenceTrialRow, EmergenceWork, EmergenceWorkKind, InheritedNote,
 } from '@/services/contracts/emergence';
 
 export const ORIGIN = 'origin';
+/** 原点是哪一种。顺序就是选的时候的顺序 */
+export const DRIVE_REGISTRY: Record<EmergenceDrive, { label: string; hint: string }> = {
+  goal: { label: '目标', hint: '要达成的一个结果，做到没有能看出来' },
+  idea: { label: '想法', hint: '想好了要用的一个做法' },
+  spark: { label: '点子', hint: '还没成形的一个念头或疑问' },
+};
+/** 直接涌现的方向，像人讨论那样分三边 */
+export const STANCE_REGISTRY: Record<EmergenceStance, { label: string; hint: string }> = {
+  support: { label: '支撑', hint: '顺着原点往下做，让它最直接地成立' },
+  diverge: { label: '发散', hint: '换个角度或反过来想，另找一条路' },
+  expand: { label: '扩张', hint: '做成以后还能延伸到哪里、放大到多大' },
+};
 export type Direction = {
   id: string;
   /** 'origin'、另一条方向的编号，或者 'mix'（由几条合起来的） */
@@ -32,13 +44,15 @@ export type Direction = {
   /** 主方向：有自己的一列、自己的行星和完整的卡 */
   main?: boolean;
   face?: number;
+  /** 直接涌现的方向从哪一边入手 */
+  stance?: EmergenceStance;
 };
 export type Tree = { directions: Direction[]; works: EmergenceWork[] };
 export type Session = Tree & {
   id: string; title: string; focus: string; fed: number; system: boolean; legacy: boolean; canEdit: boolean;
   materials: EmergenceMaterial[];
   messages: EmergenceDetail['messages'];
-  origin?: { id?: string; title: string; refs: EmergenceRef[]; /** 目标取自哪一段 */ goalRef?: EmergenceRef; /** 加固目标留下的，整棵树都带着 */ notes: EmergenceNote[] };
+  origin?: { id?: string; title: string; refs: EmergenceRef[]; /** 目标取自哪一段 */ goalRef?: EmergenceRef; /** 目标、想法还是点子；早先的没有 */ drive?: EmergenceDrive; /** 加固目标留下的，整棵树都带着 */ notes: EmergenceNote[] };
   probes: EmergenceProbe[];
   probeFailed?: NonNullable<EmergenceDetail['probeFailed']>;
   run?: EmergenceRun;
@@ -72,7 +86,7 @@ export function toSession(detail: EmergenceDetail): Session {
     materials: detail.materials, messages: detail.messages, works: detail.works, run: detail.run ?? undefined,
     probes: detail.probes ?? [], probeFailed: detail.probeFailed ?? undefined,
     directions,
-    origin: directions.length ? { id: seed?.id, title: seed?.title ?? detail.tree.title, refs: seed?.refs ?? [], goalRef: seed?.goalRef ?? undefined, notes: seed?.notes ?? [] } : undefined,
+    origin: directions.length ? { id: seed?.id, title: seed?.title ?? detail.tree.title, refs: seed?.refs ?? [], goalRef: seed?.goalRef ?? undefined, drive: seed?.drive ?? undefined, notes: seed?.notes ?? [] } : undefined,
   };
 }
 
@@ -83,7 +97,7 @@ function toDirection(n: EmergenceNode, byId: Map<string, EmergenceNode>, nextFac
     task: n.task || n.techPlan || n.description, audience: n.audience ?? '',
     unknown: n.unknown || [...n.bridgeAssumptions, ...n.missingCapabilities].join('；'),
     ...(n.refs?.length ? {} : { grounding: n.groundingContent }),
-    value: n.valueScore, difficulty: n.difficultyScore, status: n.status, wish: n.wish || undefined, wishKind: n.wishKind,
+    value: n.valueScore, difficulty: n.difficultyScore, status: n.status, wish: n.wish || undefined, wishKind: n.wishKind, stance: n.stance ?? undefined,
     notes: n.notes ?? [], inherited,
   };
   if (n.nodeType === 'fantasy' && parents.length) return { ...base, parentId: 'mix', kind: 'dream', parents };
@@ -104,6 +118,10 @@ export const rootsOf = (s: Pick<Tree, 'directions'>) => s.directions.filter((d) 
 export const kidsOf = (s: Pick<Tree, 'directions'>, id: string) => s.directions.filter((d) => d.parentId === id);
 export const parentsOf = (s: Pick<Tree, 'directions'>, d: Direction) =>
   (d.parents ?? []).map((id) => s.directions.find((x) => x.id === id)).filter((x): x is Direction => Boolean(x));
+/** 组合、设想只连一条线：在画布上、横向离它最近的那一条上级。都不在画布上就不连 */
+export const nearestParent = (s: Pick<Tree, 'directions'>, d: Direction, xOf: (id: string) => number | undefined, x: number) =>
+  parentsOf(s, d).map((p) => ({ p, at: xOf(p.id) })).filter((c): c is { p: Direction; at: number } => c.at !== undefined)
+    .sort((a, b) => Math.abs(a.at - x) - Math.abs(b.at - x))[0]?.p;
 export const isMain = (d: Direction) => Boolean(d.kind || d.main || d.parentId === ORIGIN);
 /** 一条方向在第几个主列下面。组合和设想跟着它的第一个来处 */
 export function rootIndex(s: Pick<Tree, 'directions'>, id: string, depth = 0): number {

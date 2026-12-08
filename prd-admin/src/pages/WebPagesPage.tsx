@@ -109,6 +109,7 @@ import { MobileBottomSheet } from '@/components/mobile/MobileBottomSheet';
 import { MobileFab } from '@/components/mobile/MobileFab';
 import SiteWorkbench, { type WorkbenchTarget } from '@/components/web-hosting/workbench/SiteWorkbench';
 import { getEmergenceHandoff } from '@/services';
+import { clearEmergenceReturn, emergenceReturn } from '@/components/emergence/returnTo';
 import NewSiteMenu from '@/components/web-hosting/NewSiteMenu';
 import GenerationSettingsDrawer from '@/components/web-hosting/GenerationSettingsDrawer';
 import { parseDesignArtifactLaunch } from '@/lib/designArtifactLaunch';
@@ -490,8 +491,20 @@ export default function WebPagesPage() {
     }
   };
 
+  /** 从涌现出来做的网页：关掉工作台回到那条方向，不停在列表上 */
+  const emergenceWorkRef = useRef<string | null>(null);
+  const backToEmergence = () => {
+    const back = emergenceReturn(emergenceWorkRef.current);
+    emergenceWorkRef.current = null;
+    if (!back) return false;
+    clearEmergenceReturn();
+    navigate(back);
+    return true;
+  };
+
   /** 从涌现的一条方向来：做好过就打开那一张，没做过就带着要求和原文打开工作台 */
   const openFromEmergence = async (workId: string) => {
+    emergenceWorkRef.current = workId;
     const handoff = await getEmergenceHandoff(workId);
     if (!handoff.success) { toast.error('从涌现带来的内容打不开', handoff.error?.message); return; }
     const { siteId } = handoff.data.work;
@@ -2311,9 +2324,10 @@ export default function WebPagesPage() {
         // 团队归属随请求冻结到服务端，由它建站时应用——用户中途离开时这条回调不会执行。
         // 传实时值即可：工作台在打开那一刻自己冻结一次，与上传弹窗快照空间的口径一致。
         destinationTeamId={currentSpace.kind === 'team' ? currentSpace.teamId : null}
-        onClose={() => { setWorkbenchTarget(null); void load(); }}
+        onClose={() => { setWorkbenchTarget(null); if (!backToEmergence()) void load(); }}
         onLocateSaved={(siteId) => {
           setWorkbenchTarget(null);
+          if (backToEmergence()) return;
           const query = new URLSearchParams({ focusSite: siteId });
           navigate({ pathname: location.pathname, search: query.toString() }, { state: { webPagesEntry: 'library' } });
         }}

@@ -2,6 +2,15 @@
  * 涌现的固定数据：全部接口被截获，不连后端、不调模型、不写任何真实数据。
  * 几次涌现各停在一种样子：t-talk 在聊，t-run 正在汇聚，t-map 有完整的一棵树，t-big 主方向多到一屏放不下，t-deep 每层拆三条、一路往下想了七层。
  */
+import { readFileSync } from 'node:fs';
+
+/* 什么都没放时首页用的示例文章：读服务端同一份文件，和线上一致。段落按空行切，标题行不算 */
+const SAMPLE = (() => {
+  const [head, ...rest] = readFileSync(new URL('../../prd-api/src/PrdAgent.Api/Resources/emergence-sample.md', import.meta.url), 'utf8').replace(/\r\n/g, '\n').trim().split('\n');
+  const content = rest.join('\n').trim();
+  return { title: head.replace(/^#+/, '').trim(), content, paragraphs: content.split(/\n\s*\n/).map((x) => x.trim()).filter((x) => x && !x.startsWith('#')) };
+})();
+let pinned = [];
 const AT = '2026-12-04T10:00:00Z';
 const TEXT = {
   talk: ['受访者甲：价目表我看过，列了十几行功能，我不知道哪一行跟我有关。', '受访者乙：我们三个人一起审稿，买完才发现基础套餐没有审阅。', '受访者丙：要是一开始就问我几个人用，我十秒就能选好。'],
@@ -77,7 +86,8 @@ export async function installEmergenceFixture(target, { thinkMs = 5000 } = {}) {
         if (method === 'GET') return send(t);
         return send({ updated: true });
       }
-      if (kind === 'lenses') return send({ items: LENSES });
+      if (kind === 'sample') return send(SAMPLE);
+      if (kind === 'lenses') { if (id === 'pins') pinned = body().lensIds ?? []; return send({ items: LENSES, pinned }); }
       if (kind === 'runs' && id.startsWith('go-')) {
         const t = trees[id.slice(3)], past = Date.now() - launched - thinkMs, landed = Math.max(0, Math.min(3, Math.floor(past / 900)));
         if (past > 0) { t.nodes = [seed, ...ROOTS.slice(0, landed)]; t.run = { ...(t.run ?? run({ id, treeId: id.slice(3) })), phase: past < 900 ? 'origin' : 'spread', landed, revision: 2 + landed + (past < 900 ? 0 : 1) }; }

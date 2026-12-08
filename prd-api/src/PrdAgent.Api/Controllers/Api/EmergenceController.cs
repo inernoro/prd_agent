@@ -229,6 +229,9 @@ public class EmergenceController : ControllerBase
     {
         var tree = await OwnTreeAsync(treeId);
         if (tree == null) return TreeMissing();
+        // 原点是目标、想法还是点子，由人定；认不出的值不收，也不先改别的
+        var drive = EmergenceDrive.Parse(request.Drive);
+        if (request.Drive != null && drive == null) return Bad("原点只能是目标、想法或点子");
         var update = Builders<EmergenceTree>.Update.Set(x => x.UpdatedAt, DateTime.UtcNow);
         if (request.UseSystem.HasValue) update = update.Set(x => x.InjectSystemCapabilities, request.UseSystem.Value);
         if (request.Focus != null) update = update.Set(x => x.Focus, EmergencePrompts.Clip(request.Focus.Trim(), 200));
@@ -251,6 +254,11 @@ public class EmergenceController : ControllerBase
                 await _db.EmergenceNodes.UpdateOneAsync(x => x.Id == origin.Id,
                     Builders<EmergenceNode>.Update.Set(x => x.Title, origin.Title).Set(x => x.GoalRef, origin.GoalRef), cancellationToken: None);
             }
+        }
+        if (drive != null)
+        {
+            await _db.EmergenceNodes.UpdateOneAsync(x => x.TreeId == treeId && x.NodeType == EmergenceNodeType.Seed,
+                Builders<EmergenceNode>.Update.Set(x => x.Drive, drive), cancellationToken: None);
         }
         await _db.EmergenceTrees.UpdateOneAsync(x => x.Id == treeId, update, cancellationToken: None);
         return Ok(ApiResponse<object>.Ok(new { updated = true }));
@@ -582,9 +590,24 @@ public class EmergenceController : ControllerBase
     // 论点和追问
     // ─────────────────────────────────────────────
 
+    /// <summary>第一篇材料：什么都没放时，点涌现就从这篇长方向。正文给前端放进范围，段落给首页那条河</summary>
+    [HttpGet("sample")]
+    public IActionResult Sample() =>
+        Ok(ApiResponse<object>.Ok(new { title = EmergenceSample.Title, content = EmergenceSample.Content, paragraphs = EmergenceSources.Read(EmergenceSample.Content, EmergenceSample.Title).Paragraphs }));
+
     /// <summary>自己的论点排在前面，后面是内置的几副</summary>
     [HttpGet("lenses")]
-    public async Task<IActionResult> ListLenses() => Ok(ApiResponse<object>.Ok(new { items = await _lenses.ListAsync(GetUserId()) }));
+    public async Task<IActionResult> ListLenses()
+    {
+        var userId = GetUserId();
+        var items = await _lenses.ListAsync(userId);
+        return Ok(ApiResponse<object>.Ok(new { items, pinned = await _lenses.PinsAsync(userId, items) }));
+    }
+
+    /// <summary>置顶哪几张：传整份，按先后</summary>
+    [HttpPost("lenses/pins")]
+    public async Task<IActionResult> PinLenses([FromBody] PinEmergenceLensesRequest request) =>
+        await _lenses.SetPinsAsync(GetUserId(), request.LensIds ?? new()) is { } problem ? Bad(problem) : await ListLenses();
 
     /// <summary>放进自己的论点。文件在浏览器里拆，这里只收用户看过、留下的那些</summary>
     [HttpPost("lenses")]
@@ -866,6 +889,8 @@ public class UpdateEmergenceTreeRequest
     public string? Goal { get; set; }
     /// <summary>目标取自哪一段原文</summary>
     public EmergenceParagraphRequest? GoalFrom { get; set; }
+    /// <summary>原点是哪一种：goal / idea / spark。空着不改</summary>
+    public string? Drive { get; set; }
 }
 
 public class AddEmergenceMaterialsRequest
@@ -900,6 +925,11 @@ public class AddEmergenceLensesRequest
 public class RemoveEmergenceDeckRequest
 {
     public string? Deck { get; set; }
+}
+
+public class PinEmergenceLensesRequest
+{
+    public List<string>? LensIds { get; set; }
 }
 
 public class SettleEmergenceProbeRequest
