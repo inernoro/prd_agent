@@ -36,7 +36,7 @@ function shipSteps(ship: DesignShipping) {
   const steps: Array<{ key: string; name: string; done: boolean; note: string; unknown?: boolean }> = [
     { key: 'pick', name: '定版本', done: ship.version !== undefined, note: ship.version === undefined ? '还没定' : `实施 V${ship.version}` },
     { key: 'code', name: '写代码', done: ship.pullRequest !== undefined, note: ship.pullRequest === undefined ? '还没开始' : `PR #${ship.pullRequest}` },
-    { key: 'check', name: '验收', done: ship.acceptance === 'passed', note: { none: '还没考', failed: '还没通过', passed: '通过' }[ship.acceptance] },
+    { key: 'check', name: '验收', done: ship.acceptance === 'passed', note: { none: '还没查', failed: '还没通过', passed: '通过' }[ship.acceptance] },
     { key: 'merge', name: '合并', done: ship.mergeState === 'merged', unknown: ship.mergeState === 'unknown',
       note: ship.merged ? at(ship.merged.at) : { merged: '合并了', open: '还没合并', unknown: '没查到' }[ship.mergeState] },
     { key: 'live', name: '上线', done: Boolean(live?.done), unknown: !live,

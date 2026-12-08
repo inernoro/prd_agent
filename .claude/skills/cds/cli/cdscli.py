@@ -3815,7 +3815,7 @@ def _acceptance_id(value: str) -> str:
 
 def _acceptance_case_id(value: str) -> str:
     if len(value) > 300:
-        die("题目编号超出长度限制", code=1)
+        die("检查项编号超出长度限制", code=1)
     return "%2F".join(_acceptance_id(segment) for segment in value.split("/"))
 
 
@@ -5323,7 +5323,7 @@ def cmd_design_workspace(args: argparse.Namespace) -> None:
             required = {"title", "path", "action", "expected"}
             allowed = required | {"scenarioId", "screenId", "ruleId", "steps"}
             if not isinstance(value, dict) or not required <= set(value) <= allowed:
-                die("题目文件须包含 title、path、action 和 expected，以及适用的原型试答步骤")
+                die("检查项文件须包含 title、path、action 和 expected，以及适用的原型试查步骤")
             command.update(version=args.version, method=args.method, **value)
         else:
             command["runId"] = args.run
@@ -5342,7 +5342,7 @@ def cmd_design_workspace(args: argparse.Namespace) -> None:
         receipt = send(command)
         result = receipt.get("result") or {}
         if any(result.get(key) != command[key] for key in ("type", "designId", "runId", "version") if key in command):
-            die("CDS 返回的题目回执与本次操作不符")
+            die("CDS 返回的检查项回执与本次操作不符")
         ok(receipt)
 
     if action in ("coverage", "regress", "known-create"):
@@ -5628,7 +5628,7 @@ def _register_design_parser(sub: Any) -> None:
                 target.add_argument("--installed", action="store_true", help="锁定当前主用 CDS 构建，只创建验收运行")
                 parser.add_argument("--commit")
                 parser.add_argument("--start-only", action="store_true", help="只创建验收运行，后续由人工补充证据")
-                parser.add_argument("--scope", choices=("all", "changed"), help="当前轮全部重新答，或复拍后沿用未变化的已通过题")
+                parser.add_argument("--scope", choices=("all", "changed"), help="当前轮全部重新查，或复拍后沿用未变化的已通过检查项")
             if action in ("answer", "judge", "return-question", "reask", "versus", "question"):
                 parser.add_argument("--request-id")
                 if action == "question":
