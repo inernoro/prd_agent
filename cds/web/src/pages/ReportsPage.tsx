@@ -505,14 +505,17 @@ export function ReportsPage(): JSX.Element {
   const allReports = state.status === 'ok' ? state.reports : [];
   // 监控告警是系统自动写的，没有验收结论；和验收报告混排时，一次抖动就能把真正的报告挤出首屏。
   const eventsSection = !showOverview && (searchParams.get('view') === 'events' || Boolean(monitorTarget) || Boolean(selected?.monitorEvent));
-  const sectionReports = useMemo(() => allReports.filter((r) => Boolean(r.monitorEvent) === eventsSection), [allReports, eventsSection]);
-  const projectFilteredReports = useMemo(() => {
-    if (branchScoped) return sectionReports.filter((report) => report.projectId === projectId
+  const sectionReports = useMemo(() => {
+    const reports = allReports.filter((r) => Boolean(r.monitorEvent) === eventsSection);
+    if (!branchScoped) return reports;
+    return reports.filter((report) => report.projectId === projectId
       && (branchId && report.branchId ? report.branchId === branchId : Boolean(branchName && report.branch === branchName)));
+  }, [allReports, eventsSection, projectId, branchScoped, branchId, branchName]);
+  const projectFilteredReports = useMemo(() => {
     if (activeProjectFilter === 'all') return sectionReports;
     if (activeProjectFilter === 'self') return sectionReports.filter((r) => !r.projectId);
     return sectionReports.filter((r) => r.projectId === activeProjectFilter);
-  }, [sectionReports, activeProjectFilter, projectId, branchScoped, branchId, branchName]);
+  }, [sectionReports, activeProjectFilter]);
 
   // 文件夹与项目筛选联动（与 CreateReportDialog 同一防御）：全局页加载的是所有项目的
   // 文件夹，若不按当前项目筛选过滤，切到某个项目后仍会渲染其它项目的文件夹树
