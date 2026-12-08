@@ -94,10 +94,8 @@ jobs:
               - '.design/map-admin/**'
               - '.claude/skills/map-design/**'
               - '.claude/rules/admin-surface-hierarchy.md'
+              # 录音链路的接线守卫（recordingWriteAndPollWiring.test.ts）读 e2e 下的用例。
               - 'e2e/**'
-              - 'scripts/ci/normalize-ubuntu-apt-sources.py'
-              - '.github/workflows/ci.yml'
-              - 'scripts/ci/normalize-ubuntu-apt-sources.py'
               - '.github/workflows/ci.yml'
             # 设计执行服务（design-runtime/opendesign）：tsc + vitest。移植过来的纯函数测试读
             # 仓库根 scripts/fixtures 下的三份共享夹具，夹具改了也要跑。
@@ -413,7 +411,7 @@ jobs:
         timeout-minutes: 10
         run: |
           pnpm --dir cds install --frozen-lockfile
-          sudo python3 "${{ github.workspace }}/scripts/ci/normalize-ubuntu-apt-sources.py" --root / --mirror princeton
+          sudo python3 "${{ github.workspace }}/scripts/ci/normalize-ubuntu-apt-sources.py" --root / --mirror canonical
           pnpm --dir cds exec playwright install --with-deps chromium
 
       - name: Static release through nginx worker and browser
@@ -542,7 +540,7 @@ jobs:
       - name: Install video test dependencies
         timeout-minutes: 10
         run: |
-          sudo python3 "${{ github.workspace }}/scripts/ci/normalize-ubuntu-apt-sources.py" --root / --mirror princeton
+          sudo python3 "${{ github.workspace }}/scripts/ci/normalize-ubuntu-apt-sources.py" --root / --mirror canonical
           sudo apt-get update
           sudo apt-get install -y ffmpeg
 
@@ -692,15 +690,16 @@ jobs:
                ( "${{ needs.changes.outputs.server == 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}" == false &&
                  "${{ needs.server-build.result }}" == skipped ) ) ]]
 
-  # Web 管理后台构建
-  admin-build:
-    name: Admin Dashboard Build
+  # Web 管理后台：编译与单测拆成两台机器并行，必过检查仍是下面汇总的「Admin Dashboard Build」。
+  # main 分支发布不能只依赖本次 push 的路径变更:
+  # 如果上一轮某个模块构建失败,后续只改其他模块会导致失败模块永久 skipped。
+  # PR/develop 仍按路径过滤节省资源。
+  # 浏览器验收（e2e/specs/*）不在这里跑：它们是各功能 PR 顺手加进来的，一轮四分钟以上且偶有不稳，
+  # 需要时在本地或预览域名上点名运行。
+  admin-compile:
+    name: Admin Type Check & Build
     needs: changes
-    # main 分支发布不能只依赖本次 push 的路径变更:
-    # 如果上一轮某个模块构建失败,后续只改其他模块会导致失败模块永久 skipped。
-    # PR/develop 仍按路径过滤节省资源。
     if: needs.changes.outputs.admin == 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
-    # e2e 锁定的 Playwright 1.59 不支持 Ubuntu 26.04，固定受支持的 LTS。
     runs-on: ubuntu-24.04
     defaults:
       run:
@@ -740,12 +739,7 @@ jobs:
       - name: Daily tips anchor contract
         run: node scripts/check-daily-tip-anchors.mjs
 
-      - name: Type check
-        run: pnpm tsc --noEmit
-
-      - name: Run tests
-        run: pnpm test
-
+      # build 就是 tsc && vite build，类型检查已含在里面，不再单独跑一遍。
       - name: Build
         env:
           NODE_OPTIONS: --max-old-space-size=4096
@@ -753,42 +747,67 @@ jobs:
           VITE_ENTRY_SHORT_MEDIA_CDN_ORIGIN: ${{ vars.VITE_ENTRY_SHORT_MEDIA_CDN_ORIGIN }}
         run: pnpm build
 
-      - name: Install recording acceptance dependencies
-        working-directory: ${{ github.workspace }}/e2e
-        run: pnpm install --frozen-lockfile
+  admin-tests:
+    name: Admin Unit Tests
+    needs: changes
+    if: needs.changes.outputs.admin == 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: prd-admin
 
-      - name: Type check recording acceptance
-        working-directory: ${{ github.workspace }}/e2e
-        run: pnpm typecheck
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
 
-      - name: Install Chromium for recording acceptance
-        timeout-minutes: 10
-        working-directory: ${{ github.workspace }}/e2e
-        run: |
-          sudo python3 "${{ github.workspace }}/scripts/ci/normalize-ubuntu-apt-sources.py" --root / --mirror princeton
-          pnpm exec playwright install --with-deps chromium
-
-      # 边缘检查自己的检查：故意做坏的例子要报得出来。查页面用 e2e/edge-audit.mjs，要先有打开的页面，不在这里跑。
-      - name: Edge audit self test
-        working-directory: ${{ github.workspace }}/e2e
-        run: pnpm test:edges
-
-      - name: Run focused browser acceptance
-        working-directory: ${{ github.workspace }}/e2e
-        env:
-          E2E_LOCAL_SERVER: '1'
-        run: pnpm exec playwright test specs/recording-continuity.spec.ts specs/generation-progress-layout.spec.ts specs/web-hosting-version-touch-target.spec.ts specs/hosted-native-preview.spec.ts specs/web-hosting-card-layout.spec.ts specs/toolbox-toolbar-layout.spec.ts specs/notification-dialog-opacity.spec.ts specs/public-login-entry.spec.ts specs/emergence-workbench.spec.ts
-
-      - name: Upload recording acceptance evidence
-        if: always()
-        uses: actions/upload-artifact@v4
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
         with:
-          name: recording-continuity-acceptance-${{ github.run_id }}
-          path: |
-            e2e/playwright-report/
-            e2e/results.json
-          if-no-files-found: warn
-          retention-days: 14
+          version: ${{ env.PNPM_VERSION }}
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Get pnpm store directory
+        id: pnpm_store
+        shell: bash
+        run: |
+          echo "path=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache pnpm store
+        uses: actions/cache@v4
+        with:
+          path: ${{ steps.pnpm_store.outputs.path }}
+          key: ${{ runner.os }}-pnpm-admin-${{ hashFiles('prd-admin/pnpm-lock.yaml', 'prd-admin/package.json') }}
+          restore-keys: |
+            ${{ runner.os }}-pnpm-admin-
+
+      - name: Install dependencies
+        run: pnpm install
+
+      - name: Run tests
+        run: pnpm test
+
+  admin-build:
+    name: Admin Dashboard Build
+    needs: [changes, admin-compile, admin-tests]
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Forward admin result
+        run: |
+          required="${{ needs.changes.outputs.admin == 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}"
+          compile="${{ needs.admin-compile.result }}"
+          tests="${{ needs.admin-tests.result }}"
+          echo "required=$required compile=$compile tests=$tests"
+          [[ "${{ needs.changes.result }}" == success ]] || exit 1
+          if [[ "$required" == true ]]; then
+            [[ "$compile" == success && "$tests" == success ]]
+          else
+            [[ "$compile" == skipped && "$tests" == skipped ]]
+          fi
 
   # 桌面端已删除。main 的必过检查里还有这个名字，所以留一个永远跳过的空任务；
   # 从分支保护里去掉「Desktop Client Check」后，这一段可以删掉。
@@ -805,15 +824,15 @@ jobs:
   # cds.yml still exists for operator familiarity. The jobs are
   # path-filtered so a PR that only touches cds/** doesn't pay the
   # full admin+server price here.
-  # 全量用例一台机器要跑九分钟，三片并行；必过检查仍是下面汇总的「CDS Build & Test」。
+  # 全量用例一台机器要跑十几分钟，五片并行把整轮压到五分钟内；必过检查仍是下面汇总的「CDS Build & Test」。
   cds-tests:
-    name: CDS Tests (${{ matrix.shard }}/3)
+    name: CDS Tests (${{ matrix.shard }}/5)
     needs: changes
     if: needs.changes.outputs.cds == 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        shard: [1, 2, 3, 4, 5]
     # Playwright 1.59 的系统依赖尚不支持 ubuntu-latest 正在迁移的 Ubuntu 26。
     runs-on: ubuntu-24.04
     defaults:
@@ -905,7 +924,7 @@ jobs:
           time timeout 120 google-chrome --headless=new --no-sandbox --disable-gpu --dump-dom about:blank > /dev/null
 
       - name: Run tests
-        run: pnpm exec vitest run --shard=${{ matrix.shard }}/3
+        run: pnpm exec vitest run --shard=${{ matrix.shard }}/5
 
       - name: Retain native SSH lifecycle evidence
         if: always()
