@@ -1,7 +1,10 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import * as DialogPrimitive from '@radix-ui/react-dialog';
-import { Copy, Lock, Plus, RotateCcw, Settings2, Trash2, X } from 'lucide-react';
+import { ChevronRight, Copy, Plus, RotateCcw, Trash2, X } from 'lucide-react';
+import { Button } from '@/components/design/Button';
+import { SegmentPills } from '@/components/design/SegmentPills';
 import { MapSectionLoader, MapSpinner } from '@/components/ui/VideoLoader';
+import './GenerationSettingsDrawer.css';
 import { toast } from '@/lib/toast';
 import {
   getDesignGenerationSettings,
@@ -37,12 +40,6 @@ function toDraft(settings: DesignGenerationSettings): GenerationSettingsDraft {
   };
 }
 
-function formatUpdatedAt(value: string | null) {
-  if (!value) return '尚未修改过';
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? value : date.toLocaleString('zh-CN', { hour12: false });
-}
-
 async function copyText(text: string, label: string) {
   try {
     await navigator.clipboard.writeText(text);
@@ -52,49 +49,8 @@ async function copyText(text: string, label: string) {
   }
 }
 
-function Section({ title, hint, children, action }: {
-  title: string;
-  hint?: string;
-  children: ReactNode;
-  action?: ReactNode;
-}) {
-  return (
-    <section className="flex flex-col gap-3 rounded-2xl p-4" style={{ background: 'var(--bg-card)', border: '1px solid var(--border-subtle)' }}>
-      <div className="flex flex-wrap items-start justify-between gap-2">
-        <div className="min-w-0">
-          <h3 className="text-[15px] font-bold text-token-primary">{title}</h3>
-          {hint && <p className="mt-0.5 text-[12px] leading-relaxed text-token-muted">{hint}</p>}
-        </div>
-        {action}
-      </div>
-      {children}
-    </section>
-  );
-}
-
-function SmallButton({ children, onClick, disabled, danger }: {
-  children: ReactNode;
-  onClick: () => void;
-  disabled?: boolean;
-  danger?: boolean;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      disabled={disabled}
-      className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-2.5 text-[12px] transition-colors hover-bg-soft disabled:cursor-not-allowed disabled:opacity-45"
-      style={{ border: '1px solid var(--border-default)', color: danger ? 'var(--semantic-danger-text)' : 'var(--text-secondary)' }}
-    >
-      {children}
-    </button>
-  );
-}
-
-const fieldStyle = { background: 'var(--bg-input)', border: '1px solid var(--border-default)' } as const;
-
 /**
- * 网页生成设置（从网页托管顶部「生成」旁的齿轮进入）。
+ * 网页生成设置（从网页托管顶栏「新建」菜单的「生成设置」进入）。
  *
  * 管理员在这里改自查强度、风格预设与三段提示词；改完下一次运行生效，
  * 已经在跑的任务不受影响（运行时冻结进任务书）。canEdit=false 时整页只读，但复制照样可用——
@@ -201,161 +157,96 @@ export default function GenerationSettingsDrawer({ open, onClose }: Props) {
     onClose();
   };
 
+  // 只给管理员看他能拿主意的东西：提示词版本号、修改人、设计系统编号、只读的平台契约都不展示（2026-12-07 用户要求）。
+  // 平台契约仍会进「复制全部」，搭自己的智能体时用得上。
   const body = () => {
-    if (loading && !settings) return <MapSectionLoader text="正在读取网页生成设置" />;
+    if (loading && !settings) return <MapSectionLoader text="正在读取生成设置" />;
     if (loadError || !settings || !draft) {
       return (
         <div className="flex flex-col items-center gap-3 p-8 text-center">
-          <p className="text-[13px]" style={{ color: 'var(--semantic-danger-text)' }}>{loadError || '网页生成设置暂时读不到'}</p>
-          <SmallButton onClick={() => void load()}>重新读取</SmallButton>
+          <p className="text-[13px]" style={{ color: 'var(--semantic-danger-text)' }}>{loadError || '生成设置暂时读不到'}</p>
+          <Button size="sm" onClick={() => void load()}>重新读取</Button>
         </div>
       );
     }
     return (
-      <div className="flex flex-col gap-4">
-        <Section title="自查强度" hint="只对精细设计（OpenDesign）生效：写完页面后要自查几轮。">
-          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3" role="radiogroup" aria-label="自查强度">
-            {(Object.keys(REVIEW_MODE_REGISTRY) as DesignReviewMode[]).map((mode) => {
-              const item = REVIEW_MODE_REGISTRY[mode];
-              const active = draft.reviewMode === mode;
-              return (
-                <button
-                  key={mode}
-                  type="button"
-                  role="radio"
-                  aria-checked={active}
-                  disabled={readOnly}
-                  onClick={() => updateDraft((current) => ({ ...current, reviewMode: mode }))}
-                  className="flex flex-col gap-1 rounded-xl px-3.5 py-3 text-left transition-colors disabled:cursor-not-allowed"
-                  style={active
-                    ? { border: '1.5px solid var(--accent-primary)', background: 'var(--selection-bg)' }
-                    : { border: '1px solid var(--border-default)' }}
-                >
-                  <span className="text-[14px] font-bold text-token-primary">{item.label}</span>
-                  <span className="text-[12px] leading-relaxed text-token-muted">{item.description}</span>
-                </button>
-              );
-            })}
-          </div>
-        </Section>
+      <div className="gen-settings">
+        <section className="gen-settings__section" aria-labelledby="gen-settings-review">
+          <h3 id="gen-settings-review" className="gen-settings__title">自查强度</h3>
+          <SegmentPills
+            ariaLabel="自查强度"
+            options={(Object.keys(REVIEW_MODE_REGISTRY) as DesignReviewMode[]).map((mode) => ({ value: mode, label: REVIEW_MODE_REGISTRY[mode].label }))}
+            value={draft.reviewMode}
+            onChange={(mode) => { if (!readOnly) updateDraft((current) => ({ ...current, reviewMode: mode })); }}
+          />
+          <p className="gen-settings__hint">{REVIEW_MODE_REGISTRY[draft.reviewMode].description}</p>
+        </section>
 
-        <Section
-          title="风格预设"
-          hint="生成弹窗里能选的风格。每项对应 OpenDesign 的一套设计系统，色块取自它的真实配色，只读。"
-          action={!readOnly && <SmallButton onClick={addStyle}><Plus size={13} />新增风格</SmallButton>}
-        >
-          <div className="flex flex-col gap-2.5">
+        <section className="gen-settings__section" aria-labelledby="gen-settings-styles">
+          <div className="gen-settings__head">
+            <h3 id="gen-settings-styles" className="gen-settings__title">风格</h3>
+            {!readOnly && <Button size="xs" variant="ghost" onClick={addStyle}><Plus size={13} />新增风格</Button>}
+          </div>
+          <div className="gen-settings__styles">
             {draft.styles.map((style) => (
-              <div key={style.id} className="flex flex-col gap-2.5 rounded-xl p-3" style={{ border: '1px solid var(--border-subtle)', opacity: style.enabled ? 1 : 0.65 }}>
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="flex h-7 w-20 shrink-0 overflow-hidden rounded-md" style={{ border: '1px solid var(--border-subtle)' }} aria-hidden>
-                    {style.swatches.slice(0, 3).map((swatch, index) => (
-                      <span key={index} className="flex-1" style={{ background: swatch }} />
-                    ))}
-                  </span>
-                  <input
-                    aria-label="风格名称"
-                    value={style.name}
-                    disabled={readOnly}
-                    maxLength={40}
+              <div key={style.id} className="gen-style-row" data-disabled={!style.enabled || undefined}>
+                <span className="gen-style-row__swatch" aria-hidden>
+                  {(style.swatches.length ? style.swatches.slice(0, 3) : ['var(--bg-tertiary)']).map((swatch, index) => (
+                    <span key={index} style={{ background: swatch }} />
+                  ))}
+                </span>
+                <div className="gen-style-row__text">
+                  <input aria-label="风格名称" value={style.name} disabled={readOnly} maxLength={40}
                     onChange={(event) => updateStyle(style.id, { name: event.target.value })}
-                    className="h-8 min-w-0 flex-1 rounded-lg px-2.5 text-[13px] font-semibold text-token-primary outline-none disabled:opacity-80"
-                    style={fieldStyle}
-                  />
-                  {style.builtIn && <span className="rounded-md px-1.5 py-0.5 text-[11px] text-token-muted" style={{ background: 'var(--bg-tertiary)' }}>内置</span>}
-                  <label className="flex items-center gap-1.5 text-[12px] text-token-secondary">
-                    <input
-                      type="checkbox"
-                      checked={style.enabled}
-                      disabled={readOnly || style.isDefault}
-                      onChange={(event) => updateStyle(style.id, { enabled: event.target.checked })}
-                      style={{ accentColor: 'var(--accent-primary)' }}
-                    />
+                    className="gen-style-row__name" />
+                  <input aria-label="风格描述" value={style.description} disabled={readOnly} maxLength={200}
+                    placeholder="一句话描述，显示在生成时的风格卡片上"
+                    onChange={(event) => updateStyle(style.id, { description: event.target.value })}
+                    className="gen-style-row__desc" />
+                </div>
+                <div className="gen-style-row__actions">
+                  {style.isDefault
+                    ? <span className="gen-style-row__default">默认</span>
+                    : !readOnly && style.enabled && <Button size="xs" variant="ghost" onClick={() => setDefaultStyle(style.id)}>设为默认</Button>}
+                  <label className="gen-style-row__toggle" title={style.isDefault ? '默认风格不能停用' : undefined}>
+                    <input type="checkbox" checked={style.enabled} disabled={readOnly || style.isDefault}
+                      onChange={(event) => updateStyle(style.id, { enabled: event.target.checked })} />
                     启用
                   </label>
-                  <label className="flex items-center gap-1.5 text-[12px] text-token-secondary">
-                    <input
-                      type="radio"
-                      name="design-default-style"
-                      checked={style.isDefault}
-                      disabled={readOnly}
-                      onChange={() => setDefaultStyle(style.id)}
-                      style={{ accentColor: 'var(--accent-primary)' }}
-                    />
-                    默认
-                  </label>
                   {!readOnly && !style.builtIn && (
-                    <button type="button" aria-label={`删除风格 ${style.name}`} onClick={() => removeStyle(style.id)} className="flex h-8 w-8 items-center justify-center rounded-lg hover-bg-soft" style={{ color: 'var(--semantic-danger-text)' }}>
+                    <button type="button" aria-label={`删除风格 ${style.name}`} onClick={() => removeStyle(style.id)} className="gen-style-row__delete">
                       <Trash2 size={14} />
                     </button>
                   )}
                 </div>
-                <input
-                  aria-label="风格描述"
-                  value={style.description}
-                  disabled={readOnly}
-                  maxLength={200}
-                  placeholder="一句话描述，会显示在生成弹窗的风格卡片上"
-                  onChange={(event) => updateStyle(style.id, { description: event.target.value })}
-                  className="h-8 rounded-lg px-2.5 text-[12px] text-token-primary outline-none placeholder:text-token-muted disabled:opacity-80"
-                  style={fieldStyle}
-                />
-                <div className="flex flex-wrap items-center gap-2 text-[12px] text-token-secondary">
-                  <label className="flex items-center gap-1.5">
-                    设计系统编号
-                    <input
-                      value={style.designSystemId}
-                      disabled={readOnly}
-                      maxLength={80}
-                      onChange={(event) => updateStyle(style.id, { designSystemId: event.target.value })}
-                      className="h-8 w-44 rounded-lg px-2.5 font-mono text-[12px] text-token-primary outline-none disabled:opacity-80"
-                      style={fieldStyle}
-                    />
-                  </label>
-                  <span className="ml-1 text-token-muted">
-                    {style.swatches.length > 0
-                      ? '色块取自该设计系统的真实配色，随设计系统自动更新'
-                      : '保存后按设计系统的真实配色显示色块；不在 OpenDesign 目录里的设计系统没有色块'}
-                  </span>
-                </div>
               </div>
             ))}
           </div>
-        </Section>
+        </section>
 
-        <Section
-          title="提示词"
-          hint="这三段接在平台契约之后，只影响「怎么设计」，不影响「能不能发布」，可以整段复制拿去搭自己的智能体。"
-          action={(
-            <SmallButton onClick={() => void copyText(composePromptBundle(settings.platformContract, draft.prompts), '平台契约与三段提示词')}>
+        <details className="gen-settings__section gen-settings__advanced">
+          <summary className="gen-settings__head">
+            <span className="gen-settings__title"><ChevronRight size={14} aria-hidden className="gen-settings__chevron" />提示词</span>
+            <Button size="xs" variant="ghost" onClick={(event) => { event.preventDefault(); void copyText(composePromptBundle(settings.platformContract, draft.prompts), '全部提示词'); }}>
               <Copy size={13} />复制全部
-            </SmallButton>
-          )}
-        >
+            </Button>
+          </summary>
           {(Object.keys(PROMPT_SECTION_REGISTRY) as DesignPromptKind[]).map((kind) => {
             const meta = PROMPT_SECTION_REGISTRY[kind];
             const prompt = settings.prompts[kind];
             const value = draft.prompts[kind];
             const isDefault = value === prompt.defaultValue;
             return (
-              <div key={kind} className="flex flex-col gap-2">
-                <div className="flex flex-wrap items-center gap-2">
-                  <label htmlFor={`design-prompt-${kind}`} className="text-[13px] font-semibold text-token-primary">{meta.label}</label>
-                  <span
-                    className="rounded-md px-1.5 py-0.5 text-[11px]"
-                    style={isDefault
-                      ? { background: 'var(--bg-tertiary)', color: 'var(--text-muted)' }
-                      : { background: 'var(--semantic-warning-soft)', color: 'var(--semantic-warning-text)' }}
-                  >
-                    {isDefault ? '默认' : '已自定义'}
-                  </span>
-                  <span className="text-[11px] text-token-muted">{meta.hint}</span>
-                  <span className="ml-auto flex gap-1.5">
-                    <SmallButton onClick={() => void copyText(value, meta.label)}><Copy size={13} />复制</SmallButton>
-                    {!readOnly && (
-                      <SmallButton disabled={isDefault} onClick={() => updateDraft((current) => ({ ...current, prompts: { ...current.prompts, [kind]: prompt.defaultValue } }))}>
+              <div key={kind} className="gen-prompt">
+                <div className="gen-prompt__head">
+                  <label htmlFor={`design-prompt-${kind}`} className="gen-prompt__label">{meta.label}</label>
+                  {!isDefault && <span className="gen-prompt__custom">已改</span>}
+                  <span className="gen-prompt__actions">
+                    <Button size="xs" variant="ghost" onClick={() => void copyText(value, meta.label)}><Copy size={13} />复制</Button>
+                    {!readOnly && !isDefault && (
+                      <Button size="xs" variant="ghost" onClick={() => updateDraft((current) => ({ ...current, prompts: { ...current.prompts, [kind]: prompt.defaultValue } }))}>
                         <RotateCcw size={13} />恢复默认
-                      </SmallButton>
+                      </Button>
                     )}
                   </span>
                 </div>
@@ -364,28 +255,14 @@ export default function GenerationSettingsDrawer({ open, onClose }: Props) {
                   value={value}
                   readOnly={readOnly}
                   onChange={(event) => updateDraft((current) => ({ ...current, prompts: { ...current.prompts, [kind]: event.target.value } }))}
-                  rows={8}
+                  rows={7}
                   spellCheck={false}
-                  className="min-h-[160px] resize-y rounded-xl px-3 py-2.5 font-mono text-[12px] leading-relaxed text-token-primary outline-none"
-                  style={fieldStyle}
+                  className="gen-prompt__text"
                 />
               </div>
             );
           })}
-        </Section>
-
-        <Section
-          title="平台契约（只读）"
-          hint="发布闸门的硬规矩：链接、按钮、占位、事实来源。改坏了页面会在最后一步被拒收，所以这里不开放编辑。"
-          action={<SmallButton onClick={() => void copyText(settings.platformContract, '平台契约')}><Copy size={13} />复制</SmallButton>}
-        >
-          <pre
-            className="max-h-72 whitespace-pre-wrap break-words rounded-xl px-3 py-2.5 font-mono text-[12px] leading-relaxed text-token-secondary"
-            style={{ background: 'var(--bg-secondary)', border: '1px solid transparent', overflowY: 'auto' }}
-          >
-            {settings.platformContract || '（后端没有返回平台契约）'}
-          </pre>
-        </Section>
+        </details>
       </div>
     );
   };
@@ -396,58 +273,26 @@ export default function GenerationSettingsDrawer({ open, onClose }: Props) {
         <DialogPrimitive.Overlay className="fixed inset-0" style={{ background: 'var(--modal-overlay)', zIndex: 110 }} />
         <DialogPrimitive.Content
           aria-describedby={undefined}
-          className="fixed right-0 top-0 flex flex-col shadow-2xl outline-none"
-          style={{
-            zIndex: 111,
-            width: 'min(760px, 100vw)',
-            height: '100vh',
-            maxHeight: '100vh',
-            background: 'var(--bg-elevated)',
-            borderLeft: '1px solid var(--border-default)',
-            color: 'var(--text-primary)',
-          }}
+          className="surface-popover fixed right-0 top-0 flex flex-col outline-none"
+          style={{ zIndex: 111, width: 'min(640px, 100vw)', height: '100vh', maxHeight: '100vh', color: 'var(--text-primary)' }}
         >
-          <div className="shrink-0 border-b px-5 py-4" style={{ borderColor: 'var(--border-subtle)' }}>
-            <div className="flex items-center gap-3">
-              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg" style={{ background: 'var(--selection-bg)', color: 'var(--accent-primary)' }}>
-                <Settings2 size={18} />
-              </span>
-              <DialogPrimitive.Title className="min-w-0 flex-1 text-[17px] font-bold">网页生成设置</DialogPrimitive.Title>
-              {settings && !settings.canEdit && (
-                <span className="flex items-center gap-1 rounded-md px-2 py-1 text-[12px] text-token-muted" style={{ background: 'var(--bg-tertiary)' }}>
-                  <Lock size={12} />只读，需要网页托管管理权限才能修改
-                </span>
-              )}
-              <DialogPrimitive.Close aria-label="关闭" className="flex h-8 w-8 items-center justify-center rounded-lg text-token-muted hover-bg-soft">
-                <X size={16} />
-              </DialogPrimitive.Close>
-            </div>
-            {settings && (
-              <p className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-[12px] text-token-muted">
-                <span>当前提示词版本 <span className="font-mono text-token-secondary">{settings.promptFingerprint.slice(0, 12) || '—'}</span></span>
-                <span>最后修改：{settings.updatedBy || '系统默认'} · {formatUpdatedAt(settings.updatedAt)}</span>
-                <span>改动从下一次生成起生效，正在跑的任务不受影响</span>
-              </p>
-            )}
+          <div className="flex shrink-0 items-center gap-2 px-6 pb-2 pt-5">
+            <DialogPrimitive.Title className="min-w-0 flex-1 text-[16px] font-semibold">生成设置</DialogPrimitive.Title>
+            {settings && !settings.canEdit && <span className="text-[12px] text-token-muted" title="需要网页托管管理权限才能修改">只读</span>}
+            <DialogPrimitive.Close aria-label="关闭" className="flex h-8 w-8 items-center justify-center rounded-md text-token-muted hover-bg-soft">
+              <X size={16} />
+            </DialogPrimitive.Close>
           </div>
-          <div className="flex-1 px-5 py-4" style={{ minHeight: 0, overflowY: 'auto', overscrollBehavior: 'contain' }}>
+          <div className="flex-1 px-6 pb-6 pt-2" style={{ minHeight: 0, overflowY: 'auto', overscrollBehavior: 'contain' }}>
             {body()}
           </div>
           {settings?.canEdit && (
-            <div className="flex shrink-0 items-center gap-3 border-t px-5 py-3" style={{ borderColor: 'var(--border-subtle)' }}>
-              <span className="min-w-0 flex-1 text-[12px] text-token-muted">
-                {dirty ? `有 ${Object.keys(patch).length} 类改动未保存` : '没有未保存的改动'}
-              </span>
-              <SmallButton disabled={!dirty || saving} onClick={() => settings && setDraft(toDraft(settings))}>放弃改动</SmallButton>
-              <button
-                type="button"
-                onClick={() => void save()}
-                disabled={!dirty || saving}
-                className="inline-flex h-9 items-center gap-2 rounded-lg px-4 text-[13px] font-bold disabled:cursor-not-allowed disabled:opacity-45"
-                style={{ background: 'var(--accent-primary)', color: 'var(--accent-on-primary)' }}
-              >
+            <div className="flex shrink-0 items-center gap-2 px-6 py-4">
+              <span className="min-w-0 flex-1 text-[12px] text-token-muted">{dirty ? '保存后从下一次生成起生效' : ''}</span>
+              {dirty && <Button size="sm" variant="ghost" disabled={saving} onClick={() => settings && setDraft(toDraft(settings))}>放弃改动</Button>}
+              <Button size="sm" variant="primary" disabled={!dirty || saving} onClick={() => void save()}>
                 {saving && <MapSpinner size={13} />}保存
-              </button>
+              </Button>
             </div>
           )}
         </DialogPrimitive.Content>

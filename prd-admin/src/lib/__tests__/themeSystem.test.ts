@@ -35,7 +35,7 @@ const REPORT_AGENT_DIR = path.resolve(TEST_DIR, '../../pages/report-agent');
 const CHANGELOG_PAGE_PATH = path.resolve(TEST_DIR, '../../pages/changelog/ChangelogPage.tsx');
 const DOC_BROWSER_PATH = path.resolve(TEST_DIR, '../../components/doc-browser/DocBrowser.tsx');
 const BACKLINKS_PANEL_PATH = path.resolve(TEST_DIR, '../../components/doc-browser/BacklinksPanel.tsx');
-const SHARE_DOCK_PATH = path.resolve(TEST_DIR, '../../components/share-dock/ShareDock.tsx');
+const SHARE_DOCK_PATH = path.resolve(TEST_DIR, '../../components/web-hosting/QuickRail.tsx');
 const CREATOR_FILTER_PATH = path.resolve(TEST_DIR, '../../components/showcase/CreatorFilterRow.tsx');
 const TAG_PALETTE_PATH = path.resolve(TEST_DIR, '../tagPalette.ts');
 const MOBILE_TAB_BAR_PATH = path.resolve(TEST_DIR, '../../components/ui/MobileTabBar.tsx');
@@ -467,7 +467,7 @@ describe('主题系统契约', () => {
     expect(tagPalette).toContain("text: 'var(--semantic-info-text)'");
     expect(tagPalette).toContain("dot: 'var(--tag-blue-solid)'");
     expect(tagPalette).not.toMatch(/text:\s*'rgba\(/);
-    expect(shareDock).toContain('share-dock__panel');
+    expect(shareDock).toContain('quick-rail__slot');
     expect(shareDock).not.toMatch(/text-white|bg-black|bg-\[#/);
     expect(creatorFilter).toContain('creator-chip');
     expect(creatorFilter).not.toMatch(/rgba\(255\s*,\s*255\s*,\s*255/);

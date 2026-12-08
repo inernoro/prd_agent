@@ -54,8 +54,9 @@
   overscroll-behavior: contain;
 }
 
+/* 浅色的 --bg-input 只有 4.5% 不透明，菜单压在网页卡片上会透出缩略图，必须用实底 */
 [data-theme='light'] .surface-popover.web-hosting-card-menu {
-  background: var(--bg-input);
+  background: var(--panel-solid);
 }
 
 .web-hosting-card-menu [role='menuitem'] {
@@ -85,3 +86,14 @@
   from { opacity: 0; transform: translateY(-3px); }
   to { opacity: 1; transform: translateY(0); }
 }
+
+/* 把文件拖到网页页任何位置时的提示；松手后打开「上传网页」窗口 */
+.web-pages-file-drop {
+  position: fixed; inset: 16px; z-index: 70; display: grid; place-content: center; justify-items: center; gap: 6px;
+  border: 2px dashed var(--accent-primary); border-radius: var(--radius-dialog);
+  background: color-mix(in srgb, var(--bg-base) 82%, transparent); color: var(--text-secondary); font-size: 13px;
+  pointer-events: none; animation: web-pages-file-drop-in 140ms ease-out;
+}
+.web-pages-file-drop b { color: var(--text-primary); font-size: 18px; font-weight: 600; }
+@keyframes web-pages-file-drop-in { from { opacity: 0; } to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .web-pages-file-drop { animation: none; } }

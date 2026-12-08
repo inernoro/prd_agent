@@ -93,3 +93,15 @@
   outline: 2px solid var(--border-focus);
   outline-offset: -2px;
 }
+
+/* 资产库 | 合集：占满左栏宽度，两段等分 */
+.web-library-rail__section {
+  display: flex;
+  width: 100%;
+  margin-bottom: 12px;
+}
+
+.web-library-rail__section > .surface-segment {
+  flex: 1;
+  justify-content: center;
+}

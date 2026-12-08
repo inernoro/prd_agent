@@ -258,12 +258,19 @@ test('网页设置默认隐藏版本切换，开关可反复保存并看到原�
   const reader = page.getByRole('dialog', { name: '临时预览测试', exact: true });
   const version = reader.getByRole('button', { name: '网页版本：V2', exact: true });
   await expect(version).toHaveCount(0);
-  const replace = reader.getByRole('button', { name: '替换内容', exact: true });
+  // 替换内容固定在「⋯」里，页头中间不再单独放按钮
+  await expect(reader.getByRole('button', { name: '替换内容', exact: true })).toHaveCount(0);
+  const more = reader.getByRole('button', { name: '更多', exact: true });
+  await more.click();
+  const replace = reader.getByRole('menuitem', { name: '替换内容', exact: true });
   const [chooser] = await Promise.all([page.waitForEvent('filechooser'), replace.click()]);
   const uploaded = page.waitForResponse(response => response.url().endsWith('/api/web-pages/qa-native/reupload') && response.request().method() === 'POST');
   await chooser.setFiles({ name: '替换.html', mimeType: 'text/html', buffer: Buffer.from('<h1>替换正文</h1>') });
   expect((await uploaded).ok()).toBe(true);
+  await expect(reader.getByRole('status').filter({ hasText: '正在替换内容' })).toHaveCount(0);
+  await more.click();
   await expect(replace).toBeEnabled();
+  await page.keyboard.press('Escape');
   await expect(version).toHaveCount(0);
 
   async function setHistory(enabled: boolean) {
@@ -280,14 +287,20 @@ test('网页设置默认隐藏版本切换，开关可反复保存并看到原�
 
   await setHistory(true);
   await expect(version).toBeVisible();
+  // 开了历史版本，同一个菜单项改叫「上传新版本」，位置不变
+  await more.click();
+  await expect(reader.getByRole('menuitem', { name: '上传新版本', exact: true })).toBeEnabled();
   await expect(replace).toHaveCount(0);
+  await page.keyboard.press('Escape');
   await version.click();
   const history = page.getByRole('dialog', { name: '历史版本', exact: true });
   await expect(history.frameLocator('iframe').getByText('仅保留 HTML 的旧版正文', { exact: true })).toBeVisible();
   await history.getByRole('button', { name: '关闭历史版本' }).click();
   await setHistory(false);
   await expect(version).toHaveCount(0);
+  await more.click();
   await expect(replace).toBeEnabled();
+  await page.keyboard.press('Escape');
   await setHistory(true);
   await expect(version).toBeVisible();
   await version.click();
@@ -599,14 +612,18 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       await expect(page.locator('body')).not.toHaveAttribute('data-compromised');
     });
 
-    for (const wrapper of ['pdf', 'video']) {
-      test(`${wrapper} 包装页不等待版本记录，仍可打开向我提问`, async ({ page }) => {
-        await serve(page, { shape: 'multi-file', wrapper, ask: true });
-        await page.getByRole('button', { name: '向我提问', exact: true }).click();
-        await expect(page.getByRole('dialog', { name: '向我提问', exact: true })).toBeVisible();
-        await expect(page.getByRole('textbox', { name: '就这一页提个问题', exact: true })).toBeVisible();
-      });
-    }
+    test('pdf 包装页不等待版本记录，页头右上角「提问」打开右侧提问栏', async ({ page }) => {
+      await serve(page, { shape: 'multi-file', wrapper: 'pdf', ask: true });
+      await page.getByRole('button', { name: '提问', exact: true }).click();
+      await expect(page.getByRole('complementary', { name: '提问', exact: true })).toBeVisible();
+      await expect(page.getByRole('textbox', { name: '就这一页提个问题', exact: true })).toBeVisible();
+    });
+
+    test('视频包装页没有正文可读，页头不出现提问', async ({ page }) => {
+      await serve(page, { shape: 'multi-file', wrapper: 'video', ask: true });
+      await expect(page.getByRole('button', { name: '更多', exact: true }).first()).toBeVisible();
+      await expect(page.getByRole('button', { name: /提问/ })).toHaveCount(0);
+    });
 
     test('PDF 课程保留真实点击下载，未登记附件仍被拒绝', async ({ page }) => {
       const html = '<html><body><a href="lesson.pdf">下载课件</a><a href="missing.pdf">未登记课件</a></body></html>';

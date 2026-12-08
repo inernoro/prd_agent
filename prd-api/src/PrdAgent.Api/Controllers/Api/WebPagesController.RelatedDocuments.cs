@@ -81,6 +81,8 @@ public partial class WebPagesController
                 preview = new { x.Id, x.SiteUrl, x.EntryFile, x.WrappedAssetType,
                     contentShape = HostedSiteContentShapeRules.Resolve(x), x.RequiresPreviewBridge,
                     useShareAccess = shareToken != null && sharedIds.Contains(x.Id) },
+                // 视频单独标出来：阅读页把它钉在标题旁，列表不再拿文档名当视频的标签。
+                isVideo = x.IsVideo,
                 isMain = x.Id == mainSiteId,
                 // 不创建公开便捷链，不向其它页面传播当前分享凭证。
                 href = shareToken != null && sharedIds.Contains(x.Id)

@@ -36,6 +36,8 @@
 .review-version-error { display: flex; gap: 8px; padding: 10px; color: var(--accent-fg-error); font-size: 11px; line-height: 1.6; }
 .review-version-error > span { flex: 1; }
 .review-version-error button { padding: 4px; }
+/* 从「⋯」里替换内容时，页头中间只在进行中出现这一行状态 */
+.review-replace-status { display: inline-flex; align-items: center; gap: 6px; color: var(--text-secondary); font-size: 12px; white-space: nowrap; }
 .review-menu-empty { color: var(--text-muted); padding: 16px 12px; font-size: 12px; }
 /* 批注靠近正文，以排版和选中细线区分，不再层层套卡片。 */
 .review-sidebar { border-left: 1px solid var(--border-subtle); }

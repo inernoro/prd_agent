@@ -9,7 +9,13 @@ export interface CardMoreAction {
   onClick: (anchor: HTMLElement) => void;
   disabled?: boolean;
   danger?: boolean;
+  /** 所在分组；同组连续排列，组首带小标题。不填的是最常用的那组，排在最上面不加标题 */
+  group?: SiteMenuGroup;
 }
+
+/** 网页「更多」菜单的分组。AI 生成和改写的都归「AI 操作」，其余按用途分开；删除由菜单固定垫底。 */
+export const SITE_MENU_GROUPS = { ai: 'AI 操作', share: '公开与互动', organize: '整理' } as const;
+export type SiteMenuGroup = keyof typeof SITE_MENU_GROUPS;
 
 /** 卡片底部的常驻操作条。分享/预览靠左，hover 层与 kebab 靠右。 */
 export function CardActionBar({ children }: { children: React.ReactNode }) {
@@ -99,8 +105,10 @@ export function CardIconAction({
  * 在菜单里仍然保留并置顶，触屏与键盘用户才有等价可达路径（设计稿屏 2 的操作分层要求）。
  * 置顶那几项与其余低频配置之间画一条分隔线，避免读成同一组。
  */
-export function CardMoreButton({ actions, touchActions = 0, onScrim, contextTargetRef }: {
+export function CardMoreButton({ actions, touchActions = 0, onScrim, contextTargetRef, triggerClassName }: {
   actions: CardMoreAction[]; touchActions?: number; onScrim?: boolean; contextTargetRef?: RefObject<HTMLElement | null>;
+  /** 列表行等别处复用时换掉触发按钮的样式，菜单本身不变 */
+  triggerClassName?: string;
 }) {
   const anchorRef = useRef<HTMLButtonElement | null>(null);
   const [point, setPoint] = useState<{ x: number; y: number } | null>(null);
@@ -116,7 +124,10 @@ export function CardMoreButton({ actions, touchActions = 0, onScrim, contextTarg
   }, [contextTargetRef, actions.length]);
   if (!actions.length) return null;
   const items: ContextMenuItem[] = actions.flatMap((action, index) => [
-    ...(touchActions > 0 && index === touchActions ? [{ key: '__divider', label: '', divider: true }] : []),
+    ...(index > 0 && ((touchActions > 0 && index === touchActions) || action.group !== actions[index - 1].group)
+      ? [{ key: `__divider-${index}`, label: '', divider: true }] : []),
+    ...(action.group && action.group !== actions[index - 1]?.group
+      ? [{ key: `__group-${action.group}`, label: SITE_MENU_GROUPS[action.group], heading: true }] : []),
     { key: action.label, label: action.label, icon: action.icon, danger: action.danger, disabled: action.disabled, onClick: () => {
       const anchor = anchorRef.current && (anchorRef.current.getClientRects().length || !contextTargetRef)
         ? anchorRef.current : contextTargetRef?.current?.querySelector<HTMLElement>('[aria-label="更多设置"]') ?? contextTargetRef?.current;
@@ -130,7 +141,7 @@ export function CardMoreButton({ actions, touchActions = 0, onScrim, contextTarg
         const rect = event.currentTarget.getBoundingClientRect();
         setPoint(current => current ? null : { x: rect.left, y: rect.bottom + 4 });
       }}
-      className="web-hosting-card-more-trigger pointer-events-auto inline-flex h-7 min-h-7 w-[26px] min-w-[26px] shrink-0 cursor-pointer items-center justify-center rounded-md transition-colors hover-bg-soft max-sm:h-11 max-sm:min-h-11 max-sm:w-11 max-sm:min-w-11"
+      className={triggerClassName ?? 'web-hosting-card-more-trigger pointer-events-auto inline-flex h-7 min-h-7 w-[26px] min-w-[26px] shrink-0 cursor-pointer items-center justify-center rounded-md transition-colors hover-bg-soft max-sm:h-11 max-sm:min-h-11 max-sm:w-11 max-sm:min-w-11'}
       data-scrim={onScrim || undefined}>
       <MoreHorizontal size={14} />
     </button>
