@@ -11,11 +11,13 @@
  * 一处）：
  *   - 不在 SUPPORTED_EVENTS 里的事件（workflow_job / check_suite / status …）；
  *   - check_run 只有 `rerequested` 会触发重部署，其它 action 一律 ack；
- *   - workflow_run 只有 `completed` 才可能触发预构建镜像部署，其它 action 一律 ack。
+ *   - workflow_run 的完成回执触发预构建镜像部署，已识别的构建中回执更新用户进度。
  *
  * 噪声只在内存里计数，按需聚合成一条服务器事件（默认每 10 分钟至多一条），
  * 让「CI 噪声有多少、被压掉多少」仍然可观测，而不是每条都写一次库。
  */
+
+import { isPrebuiltWorkflowProgress } from './github-webhook-dispatcher.js';
 
 export interface WebhookNoiseVerdict {
   noise: boolean;
@@ -53,8 +55,8 @@ export function classifyWebhookNoise(
   if (eventName === 'check_run' && action !== 'rerequested') {
     return { noise: true, reason: `check_run.${action || '?'} 不触发动作（只有 rerequested 会重部署）` };
   }
-  if (eventName === 'workflow_run' && action !== 'completed') {
-    return { noise: true, reason: `workflow_run.${action || '?'} 不触发动作（只处理 completed）` };
+  if (eventName === 'workflow_run' && action !== 'completed' && !isPrebuiltWorkflowProgress(payload)) {
+    return { noise: true, reason: `workflow_run.${action || '?'} 没有可同步的预构建进度` };
   }
   return { noise: false, reason: null };
 }

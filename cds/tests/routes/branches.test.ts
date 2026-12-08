@@ -5278,7 +5278,8 @@ describe('Branch Routes', () => {
         expect(branchOperationCoordinator.getArtifactWaiters()).toEqual([]);
         expect(stateService.getBranch(id)?.services.cds).toMatchObject({ containerName: 'old-cds', status: 'running' });
         const branchResponse = await request(server, 'GET', `/api/branches/${id}`);
-        expect(branchResponse.body.branch.previewDeployment).toEqual({ commitSha: target, status: 'failed' });
+        expect(branchResponse.body.branch.previewDeployment).toMatchObject({ commitSha: target, status: 'failed',
+          failure: { owner: 'external' }, phases: expect.arrayContaining([expect.objectContaining({ status: 'failed' })]) });
         expect(branchResponse.body.branch.lastDeploymentCiFailure).toMatchObject({
           title, actionUrl: `https://github.com/${repository}/actions/runs/10`,
         });

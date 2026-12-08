@@ -420,6 +420,22 @@ describe('极速版 — dispatcher', () => {
     expect(stateService.getBranch(result.branchId!)?.ciImageStatus).toBe('waiting');
   });
 
+  it('极速版构建中回执更新同分支与提交的进度和计时，但不派发部署', async () => {
+    const pushed = await pushOnce();
+    const run = { id: 93, status: 'in_progress', path: '.github/workflows/branch-image.yml', head_sha: FULL_SHA,
+      head_branch: 'feature', created_at: '2026-12-07T00:00:00Z', run_started_at: '2026-12-07T00:00:05Z' };
+    const repository = { full_name: 'octocat/repo' };
+    await dispatcher.handle('workflow_run', { action: 'in_progress', workflow_run: { ...run, head_branch: 'other' }, repository });
+    expect(stateService.getBranch(pushed.branchId!)?.ciRunTiming).toBeUndefined();
+    const progress = await dispatcher.handle('workflow_run', { action: 'in_progress', workflow_run: run, repository });
+    expect(progress.deployRequest).toBeUndefined();
+    expect(stateService.getBranch(pushed.branchId!)).toMatchObject({ ciImageStatus: 'waiting', ciDiagnosis: { code: 'building' },
+      ciRunTiming: { targetSha: FULL_SHA, runId: 93, queuedAt: run.created_at, startedAt: run.run_started_at } });
+    const done = await dispatcher.handle('workflow_run', { action: 'completed', workflow_run: { ...run, status: 'completed', conclusion: 'success' }, repository });
+    expect(done.deployRequest).toEqual({ branchId: pushed.branchId, commitSha: FULL_SHA });
+    expect(stateService.getBranch(pushed.branchId!)?.ciRunTiming).toMatchObject({ startedAt: run.run_started_at, receivedAt: expect.any(String) });
+  });
+
   it('workflow_run(branch-image.yml, success) → ci-image-ready + deployRequest', async () => {
     const pushed = await pushOnce();
     const result = await dispatcher.handle('workflow_run', {

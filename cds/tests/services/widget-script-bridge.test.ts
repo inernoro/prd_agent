@@ -102,7 +102,7 @@ describe('widget bridge polling gate', () => {
     expect(script).toContain("if(action==='close-panel'||action==='toggle'||action==='expand-compact'){");
     expect(script).toContain('type="button" data-action="expand-compact" aria-label="展开 CDS 操纵面板"');
     expect(script).toContain('  render();\n  scheduleMobileCompact(4000);');
-    expect(script).toContain('if(!isMobileViewport()||expanded||compact)return;');
+    expect(script).toContain('if(!isMobileViewport()||expanded||compact||v13Panel)return;');
   });
 
   it('把生产徽标浏览器夹具接在已安装 Chromium 的既有离线入口', () => {
