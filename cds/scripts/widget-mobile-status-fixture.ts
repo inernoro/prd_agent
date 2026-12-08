@@ -164,7 +164,10 @@ try {
     assert.equal(await badge.evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(41, 41, 41)');
     await page.locator('button[data-action="toggle"]').click();
     const panel = page.getByRole('region', { name: 'CDS 操纵面板' });
-    assert.equal(await panel.evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(28, 28, 28)');
+    await page.waitForFunction(() => {
+      const pane = document.getElementById('cds-widget-panel');
+      return pane?.isConnected && getComputedStyle(pane).backgroundColor === 'rgb(28, 28, 28)';
+    });
     assert.equal(await panel.getByText('运行中', { exact: true }).isVisible(), true);
     const shortcuts = panel.getByRole('navigation', { name: '项目快捷入口' });
     assert.equal(await shortcuts.getByRole('link', { name: '监控', exact: true }).getAttribute('href'),
