@@ -121,6 +121,7 @@ import { workloadCgroupFlags } from '../services/workload-cgroup.js';
 import { isHumanSystemOwner } from '../services/human-auth.js';
 import { branchPinActor, createBranchPin, mayChangePin } from '../services/branch-pin.js';
 import { branchVersionFacts, confirmedRunningRevisionSha } from '../services/running-version.js';
+import { trustedAuthOrigin } from './passkeys.js';
 import { buildStandbyBranchConfiguration } from '../services/standby-mirror.js';
 import { canHumanAccessProject, isScopedHuman, profileForHumanView, branchForHumanView, resourceForHumanView, logPayloadForHumanView } from '../services/human-project-access.js';
 import { EVENT_LOOP_LAG_CRITICAL_MS, EVENT_LOOP_LAG_WARN_MS } from '../services/control-plane-pressure.js';
@@ -4760,7 +4761,20 @@ export function createBranchRouter(deps: RouterDeps): Router {
       && failure?.owner === 'external' && failure.code.startsWith('upstream.ci.')
       ? { title: failure.summary, message: failure.suggestedAction, actionUrl: failure.evidenceRefs[0], checkedAt: run.updatedAt }
       : null;
-    return maskBranchExtraProfilesEnv({ ...branch, lastDeploymentCiFailure,
+    let previewDeployment = null;
+    if (run?.branchId === branch.id && run.projectId === (branch.projectId || 'default') && run.commitSha) {
+      const phases = new Map<string, string>();
+      const timedStatuses = new Set(['pending', 'queued', 'preparing', 'building', 'starting', 'verifying', 'running', 'failed', 'cancelled']);
+      for (const event of run.events) {
+        if (timedStatuses.has(event.status) && !phases.has(event.status)) phases.set(event.status, event.at);
+      }
+      previewDeployment = {
+        id: run.id, commitSha: run.commitSha, status: run.status,
+        phases: Array.from(phases, ([status, at]) => ({ status, at })),
+        failure: failure ? { code: failure.code, owner: failure.owner, retryable: failure.retryable, suggestedAction: failure.suggestedAction } : null,
+      };
+    }
+    return maskBranchExtraProfilesEnv({ ...branch, lastDeploymentCiFailure, previewDeployment,
       ...branchVersionFacts(branch, branch.currentVersionId ? stateService.getDeploymentVersion(branch.currentVersionId) : undefined) });
   }
 
@@ -5809,6 +5823,8 @@ export function createBranchRouter(deps: RouterDeps): Router {
     const payload = {
       // 列表序列化同样给 extraProfiles env 脱敏（Codex P1），避免分支列表泄露额外服务原始密钥。
       branches: branchesWithSubject.map(branchForView),
+      consoleOrigin: trustedAuthOrigin(config.publicBaseUrl)?.origin
+        ?? trustedAuthOrigin(`https://${config.dashboardDomain || config.mainDomain || ''}`)?.origin,
       defaultBranch: state.defaultBranch,
       capacity: { maxContainers, runningContainers, totalMemGB },
       tabTitleEnabled: stateService.isTabTitleEnabled(),
@@ -16731,13 +16747,20 @@ export function createBranchRouter(deps: RouterDeps): Router {
     const requestId = String((req as any).cdsRequestId || req.headers['x-cds-request-id'] || '').trim() || null;
     const actor = resolveActorFromRequest(req);
     const trigger = triggerFromRequest(req);
+    const emitRestartStatus = (previousStatus: BranchEntry['status']) => branchEvents.emitEvent({
+      type: 'branch.status', payload: { branchId: id, projectId: entry.projectId, status: entry.status, previousStatus, ts: nowIso() },
+    });
+    let restartBegan = false;
     try {
       assertBranchOperationCurrent(branchOperationLease, 'restart before state write');
       const restartStartedAt = new Date().toISOString();
+      const previousStatus = entry.status;
       entry.status = 'restarting';
       entry.lastDeployStartedAt = restartStartedAt;
       for (const svc of services) svc.status = 'starting';
       stateService.save();
+      restartBegan = true;
+      emitRestartStatus(previousStatus);
 
       const failed: string[] = [];
       for (const svc of services) {
@@ -16906,6 +16929,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
       } catch { /* 状态恢复尽力而为，不掩盖原始错误 */ }
       res.status(branchOperationFinalStatus === 'cancelled' ? 409 : 500).json({ error: (err as Error).message });
     } finally {
+      if (restartBegan && branchOperationFinalStatus !== 'cancelled' && ['running', 'error'].includes(entry.status)) emitRestartStatus('restarting');
       completeBranchOperation(branchOperationLease, branchOperationFinalStatus);
     }
   });

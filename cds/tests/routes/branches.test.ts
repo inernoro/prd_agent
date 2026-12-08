@@ -3071,6 +3071,7 @@ describe('Branch Routes', () => {
       const now = new Date().toISOString();
       config.rootDomains = ['hidden-backup.example.test', 'example.test'];
       config.previewDomain = 'example.test';
+      config.publicBaseUrl = 'https://cds.example.test';
       stateService.addBuildProfile({
         id: 'admin',
         projectId: 'default',
@@ -3136,6 +3137,7 @@ describe('Branch Routes', () => {
 
       const res = await request(server, 'GET', '/api/branches?project=default');
       const branch = (res.body as any).branches.find((item: any) => item.id === 'dual-entry');
+      expect((res.body as any).consoleOrigin).toBe('https://cds.example.test');
 
       expect(res.status).toBe(200);
       expect(branch.previewUrl).toBe('https://dual-entry-feature-default.example.test');
@@ -5277,6 +5279,8 @@ describe('Branch Routes', () => {
         expect(branchOperationCoordinator.getArtifactWaiters()).toEqual([]);
         expect(stateService.getBranch(id)?.services.cds).toMatchObject({ containerName: 'old-cds', status: 'running' });
         const branchResponse = await request(server, 'GET', `/api/branches/${id}`);
+        expect(branchResponse.body.branch.previewDeployment).toMatchObject({ commitSha: target, status: 'failed',
+          failure: { owner: 'external' }, phases: expect.arrayContaining([expect.objectContaining({ status: 'failed' })]) });
         expect(branchResponse.body.branch.lastDeploymentCiFailure).toMatchObject({
           title, actionUrl: `https://github.com/${repository}/actions/runs/10`,
         });

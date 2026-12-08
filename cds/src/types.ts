@@ -1206,6 +1206,8 @@ export interface BranchEntry {
   ciImageStatus?: 'waiting' | 'ready' | 'failed';
   /** 对账原因绑定到目标 SHA；新 push/完成回执时清空，避免旧原因覆盖新状态。 */
   ciDiagnosis?: CiImageDiagnosis | null;
+  /** 同提交、同次 GitHub 工作流的回执时间。receivedAt 是 CDS 收到终态的时间。 */
+  ciRunTiming?: { targetSha: string; runId: number; attempt: number; queuedAt?: string; startedAt?: string; receivedAt?: string };
   /** 极速版正在等待 CI 构建的目标 commit SHA（用于 workflow_run 的 head_sha 匹配）。 */
   ciTargetSha?: string;
   /** 最近一次匹配到的 CI workflow_run 结论（success / failure / cancelled / timed_out …）。 */

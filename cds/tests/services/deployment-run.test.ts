@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { BranchOperationCoordinator } from '../../src/services/branch-operation-coordinator.js';
+import { branchEvents } from '../../src/services/branch-events.js';
 import { DeploymentRunService } from '../../src/services/deployment-run.js';
 import { StateService } from '../../src/services/state.js';
 
@@ -146,6 +147,26 @@ describe('DeploymentRunService', () => {
     reloadedState.load();
     expect(reloadedState.getDeploymentRun('dr_test')?.commitSha).toBe('abc123');
     expect(reloadedState.getBranch('b1')?.lastDeploymentRunId).toBe('dr_test');
+  });
+
+  it('发布当前部署的排队、执行和终态变更，旧任务收尾时不刷新分支', async () => {
+    const runs = new DeploymentRunService(stateService);
+    const stages: string[] = [];
+    const readCurrent = () => {
+      const id = stateService.getBranch('b1')?.lastDeploymentRunId;
+      if (id) stages.push(runs.get(id)!.status);
+    };
+    branchEvents.on('branch.updated', readCurrent);
+    try {
+      const first = await runs.begin({ projectId: 'p1', branchId: 'b1', trigger: 'webhook', initialStatus: 'queued', commitSha: 'a'.repeat(40) });
+      runs.transition(first.id, 'preparing', { phase: 'prepare', message: '准备部署' });
+      const next = await runs.begin({ projectId: 'p1', branchId: 'b1', trigger: 'webhook', initialStatus: 'queued', commitSha: 'b'.repeat(40) });
+      runs.cancel(first.id, '被新提交替代');
+      runs.cancel(next.id, '已取消');
+      expect(stages).toEqual(['queued', 'preparing', 'queued', 'cancelled']);
+    } finally {
+      branchEvents.off('branch.updated', readCurrent);
+    }
   });
 
   it('enforces legal transitions and keeps terminal runs immutable', async () => {
