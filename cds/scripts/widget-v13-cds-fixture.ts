@@ -103,7 +103,7 @@ try {
     const asset = readFileSync(new URL('../src/widget-v13/' + name, import.meta.url));
     assert.equal(createHash('sha256').update(asset).digest('hex'), expected);
     if (name.endsWith('.js')) assert.ok(buildWidgetScript(branchId, branchName).includes(asset.toString()));
-    else assert.equal(await widget.locator('style').textContent(), asset.toString());
+    else assert.equal(await widget.locator('style[data-cds-v13-template]').textContent(), asset.toString());
   }
   publish({ ciTargetSha: target, ciImageStatus: 'waiting', ciWaitingSince: nowIso(), ciDiagnosis: diagnosis('queued', 'CI 等待执行') });
   await wait('ci_wait', '等待 CI');

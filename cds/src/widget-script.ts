@@ -1224,9 +1224,12 @@ ${v13PanelSource}
       v13Host.id='cds-v13-widget';
       var shadow=v13Host.attachShadow({mode:'open'});
       var style=document.createElement('style');
-      style.textContent=${JSON.stringify(v13Styles + v13IntegrationStyles)};
+      style.setAttribute('data-cds-v13-template','');
+      style.textContent=${JSON.stringify(v13Styles)};
+      var integrationStyle=document.createElement('style');
+      integrationStyle.textContent=${JSON.stringify(v13IntegrationStyles)};
       var mount=document.createElement('div');
-      shadow.append(style,mount);
+      shadow.append(style,integrationStyle,mount);
       shadow.addEventListener('pointerdown',function(event){event.stopPropagation();});
       document.body.appendChild(v13Host);
       v13Panel=mountCdsPanel(mount,{hole:mountCdsHole,login:signInToPreview,action:deployFromV13});
