@@ -14,7 +14,7 @@ import { AcceptanceTaskService } from '../../src/services/acceptance-tasks.js';
 import { createDesignAcceptanceBrowser, takeScreenshot, type DesignAcceptanceCapture, type OpenDesignPreviewBuild } from '../../src/services/design-acceptance-browser.js';
 import { designBrowserPath, readPrototypeScreen } from '../../src/services/design-framework-browser.js';
 import { runDesignHandoff, type DesignHandoffExecutor } from '../../src/services/design-handoff-browser.js';
-import { DesignWorkspaceService, type DesignActor, type DesignWorkspaceCommit } from '../../src/services/design-workspace.js';
+import { DesignWorkspaceService, designRecheckAttempts, type DesignActor, type DesignWorkspaceCommit } from '../../src/services/design-workspace.js';
 import { PlanningError } from '../../src/services/engineering-planning-input.js';
 import { FileProjectRevisionStore } from '../../src/services/project-revision-store.js';
 import { StateService } from '../../src/services/state.js';
@@ -590,14 +590,29 @@ describe('程序验收的签收门槛', () => {
     expect(await fixture.store.read(projectId, 1)).toEqual([]);
   });
 
+  it('独立复验偶发渲染差 1 像素时同条件重拍，对上就算一致，不作废整轮', async () => {
+    const result = observed();
+    const noisy = { ...result, reference: Buffer.concat([result.reference, Buffer.from([0])]) };
+    const capture = vi.fn(async () => result).mockImplementationOnce(async () => result)
+      .mockImplementationOnce(async () => noisy);
+    const fixture = await setup(22, capture);
+    await fixture.command('acceptance.capture', implementer, comparison);
+    await fixture.command('acceptance.recheck', designer, comparison);
+    expect(capture).toHaveBeenCalledTimes(3);
+    expect(capture.mock.calls.slice(1).map(([row]) => (row as { fresh?: boolean }).fresh)).toEqual([true, true]);
+    expect((await fixture.entry()).runs[0]).toMatchObject({
+      programEvidence: { 'main/desktop-light': { review: { by: designer.id, matched: true } } },
+    });
+    await expect(fixture.command('acceptance.recheck', designer, comparison)).rejects.toMatchObject({ status: 409 });
+  });
+
   it.each([
     ['演示数据指纹不同', () => ({ ...observed(), fixtureDigest: 'e'.repeat(64) })],
     ['逐项测量不同', () => ({
       ...observed(), rules: { 'A-1': { status: 'passed' as const, actual: '实际宽度 1279 px，横向溢出 0 px。' } },
     })],
   ] as const)('独立复验发现%s时记下差异，整次运行不能签收', async (_difference, changed) => {
-    const capture = vi.fn(async () => observed()).mockImplementationOnce(async () => observed())
-      .mockImplementationOnce(async () => changed());
+    const capture = vi.fn(async () => changed()).mockImplementationOnce(async () => observed());
     const fixture = await setup(22, capture);
     await fixture.command('acceptance.capture', implementer, comparison);
     await fixture.command('acceptance.recheck', designer, comparison);
@@ -605,7 +620,7 @@ describe('程序验收的签收门槛', () => {
       programEvidence: { 'main/desktop-light': { review: { by: designer.id, matched: false } } },
     });
     await expect(fixture.command('acceptance.recheck', designer, comparison)).rejects.toMatchObject({ status: 409 });
-    expect(capture).toHaveBeenCalledTimes(2);
+    expect(capture).toHaveBeenCalledTimes(1 + designRecheckAttempts);
     await expect(fixture.command('acceptance.sign')).rejects.toMatchObject({ status: 409 });
     expect((await fixture.entry()).implementedVersion).toBeUndefined();
   });
@@ -1311,7 +1326,7 @@ describe('V37 锁题后的程序取证', () => {
 
     const failed = await startRound(fixture, 'all', 'v37-failed-recheck-round');
     await fixture.command('acceptance.capture', implementer, failed.input);
-    capture.mockResolvedValueOnce({ ...scored, fixtureDigest: 'd'.repeat(64) });
+    for (let attempt = 0; attempt < designRecheckAttempts; attempt += 1) capture.mockResolvedValueOnce({ ...scored, fixtureDigest: 'd'.repeat(64) });
     await fixture.command('acceptance.recheck', designer, failed.input);
     const invalidRun = (await fixture.entry()).runs.find(run => run.id === failed.input.runId);
     expect(invalidRun?.programEvidence?.['main/desktop-light']?.review).toMatchObject({ matched: false });
