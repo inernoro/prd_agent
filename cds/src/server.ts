@@ -176,9 +176,8 @@ import { createAccountProposalsRouter } from './routes/account-proposals.js';
 import { AccountActionError } from './services/account-actions.js';
 import { githubAccountOAuth, googleAccountOAuth, type AccountOAuthDriver } from './services/account-oauth.js';
 import { authCookie, createPasskeyRouter, isRecentAuthentication, readAuthCookie, trustedAuthOrigin } from './routes/passkeys.js';
-import { createHostedSsoRouter } from './routes/hosted-sso.js';
+import { createHostedSsoRouter, protectHostedSsoControlBrowser } from './routes/hosted-sso.js';
 import { HostedSso } from './services/hosted-sso.js';
-import { protectControlBrowser } from './middleware/browser-origin.js';
 import { buildAccountSignoutCookie } from './services/account-signout-proof.js';
 import { ACCOUNT_SIGNOUT_PROOF_COOKIE, LEGACY_SESSION_COOKIE, readBrowserCookie, sessionCookieName } from './services/browser-session-cookies.js';
 import { toPublicUser, type CdsUser } from './domain/auth.js';
@@ -2498,7 +2497,8 @@ export function createServer(deps: ServerDeps): express.Express {
     }
     next();
   });
-  if (passkeyOrigin && hostSessionCookies) app.use(protectControlBrowser(passkeyOrigin));
+  let resolvePanelSso: () => HostedSso | undefined = () => undefined;
+  if (passkeyOrigin && hostSessionCookies) app.use(protectHostedSsoControlBrowser(passkeyOrigin, () => resolvePanelSso()));
   // SSE 长连接计数（2026-10-08 卡顿复盘，药方第 1 步）：挂在所有路由之前，一处覆盖
   // 全部 text/event-stream 端点；非 SSE 响应只多两个闭包。数据见
   // GET /api/cds-system/diagnostics/main-thread 的 mainThread.sseOpen / sse。
@@ -3243,6 +3243,9 @@ export function createServer(deps: ServerDeps): express.Express {
     }));
     const sso = new HostedSso(passkeyOrigin, deps.stateService, authService,
       () => deps.getPublishedRoutes?.() ?? [], authStore.oidcArtifacts);
+    if (authStore.oidcArtifacts && Number(process.versions.node.split('.')[0]) >= 22) {
+      resolvePanelSso = () => acceptingPasskeys() ? sso : undefined;
+    }
     app.use('/api', createHostedSsoRouter({
       sso, auth: authService, state: deps.stateService, accepting: acceptingPasskeys, oidcStore: authStore.oidcArtifacts,
     }));

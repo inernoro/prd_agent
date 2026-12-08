@@ -6,7 +6,7 @@ import { describe, it, expect } from 'vitest';
 import { MemoryAuthStore } from '../../src/infra/auth-store/memory-store.js';
 import { AuthService } from '../../src/services/auth-service.js';
 import { HostedSso } from '../../src/services/hosted-sso.js';
-import { createHostedSsoRouter } from '../../src/routes/hosted-sso.js';
+import { createHostedSsoRouter, protectHostedSsoControlBrowser } from '../../src/routes/hosted-sso.js';
 import type { BranchEntry } from '../../src/types.js';
 import type { StateService } from '../../src/services/state.js';
 
@@ -31,6 +31,7 @@ describe('hosted SSO administration', () => {
     const routes = [{ _id: 'a', branchId: branch.id, host: 'preview.example.net', upstreamPort: 9000, weight: 100 }];
     const sso = new HostedSso(origin, state, auth, () => routes);
     const app = express();
+    app.use(protectHostedSsoControlBrowser(origin, () => sso));
     app.use(express.json());
     app.use('/api', createHostedSsoRouter({
       auth, state, sso, accepting: () => true, oidcStore: {} as Collection<OidcArtifact>,
@@ -54,12 +55,19 @@ describe('hosted SSO administration', () => {
       const sites = '/api/hosted-sso/sites';
       const payload = { origin: siteAddress, deniedUserIds: [], application: { loginPath: '/auth/start', callbackPath: '/auth/callback' } };
       const panel = '/api/hosted-sso/panel';
+      const session = panel + '/session';
+      const previewOrigin = { Origin: siteAddress, 'Sec-Fetch-Mode': 'cors', 'Sec-Fetch-Site': 'same-site' };
       const projectProxy = { 'X-CDS-Internal': '1', 'X-CDS-Source-Host': 'preview.example.net' };
       expect((await request(sites + '/site-a', ordinary.token, payload)).status).toBe(403);
       if (Number(process.versions.node.split('.')[0]) < 22) {
         expect((await request(sites + '/site-a', verified.token, payload)).status).toBe(400);
         expect(branch.hostedSso).toBeUndefined();
         expect(JSON.parse((await request(panel + '/status', '', undefined, projectProxy)).body)).toEqual({ enabled: false });
+        branch.hostedSso = sso.configure(branch.id, new URL(siteAddress), [], payload.application);
+        const guarded = await request(session, ordinary.token, undefined, previewOrigin);
+        expect(guarded.status).toBe(403);
+        expect(guarded.body).toBe('Forbidden'); // Reached the route; this runtime does not provide OIDC.
+        expect(JSON.parse((await request(sites, ordinary.token, undefined, previewOrigin)).body).code).toBe('cds_browser_origin_required');
         return;
       }
       expect((await request(sites + '/site-a', verified.token, { ...payload, origin: 'https://unpublished.example.net' })).status).toBe(409);
@@ -71,8 +79,6 @@ describe('hosted SSO administration', () => {
         enabled: true, sessionCheckUrl: `${origin.origin}${panel}/session`,
       });
       expect(JSON.parse((await request(panel + '/status', '')).body)).toEqual({ enabled: false });
-      const session = panel + '/session';
-      const previewOrigin = { Origin: siteAddress };
       const allowed = await request(session, ordinary.token, undefined, previewOrigin);
       expect(allowed.status).toBe(200);
       expect(JSON.parse(allowed.body)).toEqual({ ready: true });
@@ -81,9 +87,12 @@ describe('hosted SSO administration', () => {
       expect(allowed.headers['cache-control']).toBe('no-store');
       const anonymous = await request(session, '', undefined, previewOrigin);
       expect(JSON.parse(anonymous.body)).toEqual({ ready: false });
-      const unregistered = await request(session, ordinary.token, undefined, { Origin: 'https://unpublished.example.net' });
+      const unregistered = await request(session, ordinary.token, undefined, { ...previewOrigin, Origin: 'https://unpublished.example.net' });
       expect(unregistered.status).toBe(403);
       expect(unregistered.headers['access-control-allow-origin']).toBeUndefined();
+      expect((await request(session, ordinary.token, {}, previewOrigin)).status).toBe(403);
+      expect((await request(sites, ordinary.token, undefined, previewOrigin)).status).toBe(403);
+      expect((await request(session, ordinary.token, undefined, { ...previewOrigin, 'Sec-Fetch-Mode': 'no-cors' })).status).toBe(403);
       expect((await request(session, ordinary.token, undefined, { ...previewOrigin, ...projectProxy })).status).toBe(403);
       expect((await request(panel + '/start?returnUrl=/work&switchAccount=true', '', undefined, projectProxy)).status).toBe(303);
       expect((await request(sites + '/site-a', verified.token, { ...payload, deniedUserIds: [owner.id] })).status).toBe(200);

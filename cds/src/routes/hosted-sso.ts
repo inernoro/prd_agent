@@ -1,4 +1,4 @@
-import { Router, urlencoded, type Request, type Response } from 'express';
+import { Router, urlencoded, type Request, type RequestHandler, type Response } from 'express';
 import { GH_SESSION_COOKIE, sessionCookieName } from './auth.js';
 import { isRecentAuthentication, readAuthCookie, trustedAuthOrigin } from './passkeys.js';
 import { isApplicationPath, preferenceKey, siteReturnPath, type HostedSso, type Site } from '../services/hosted-sso.js';
@@ -8,6 +8,7 @@ import type { CdsUser } from '../domain/auth.js';
 import type { Collection } from 'mongodb';
 import type Provider from 'oidc-provider';
 import { loadOidcSigningMaterial, mongoOidcAdapter, type OidcArtifact } from '../infra/auth-store/oidc-store.js';
+import { protectControlBrowser } from '../middleware/browser-origin.js';
 
 function escape(value: string): string {
   return value.replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]!);
@@ -43,6 +44,31 @@ const INTERACTION_PATH = '/api/hosted-sso/interaction/';
 const PANEL_SESSION_PATH = '/hosted-sso/panel/session';
 const CURRENT_ACCOUNT_HINT = 'cds-current-account';
 const OIDC_SESSION_MS = 8 * 60 * 60_000;
+
+function panelSessionSite(req: Request, sso: HostedSso): Site | undefined {
+  if (req.get('x-cds-internal') === '1' || req.get('host')?.toLowerCase() !== sso.authority.host) return;
+  const origin = trustedAuthOrigin(req.get('origin'));
+  const site = origin && sso.siteForHost(origin.host);
+  if (site && req.get('origin') === site.origin.origin) return site;
+}
+
+export function protectHostedSsoControlBrowser(authority: URL, resolveSso: () => HostedSso | undefined): RequestHandler {
+  const protect = protectControlBrowser(authority);
+  return (req, res, next) => {
+    // The registered preview can read this one boolean via CORS. All other
+    // requests retain the control-plane origin and cookie boundary.
+    if (req.method === 'GET' && req.path === `/api${PANEL_SESSION_PATH}`
+      && req.get('sec-fetch-mode') === 'cors' && req.get('sec-fetch-site') === 'same-site') {
+      const sso = resolveSso();
+      if (sso && panelSessionSite(req, sso)) {
+        res.set({ 'X-Frame-Options': 'SAMEORIGIN', 'X-Content-Type-Options': 'nosniff', 'Cross-Origin-Resource-Policy': 'same-origin' });
+        next();
+        return;
+      }
+    }
+    protect(req, res, next);
+  };
+}
 
 async function createOidcProvider(sso: HostedSso, auth: AuthService, store: Collection<OidcArtifact>): Promise<Provider> {
   const { default: Provider, interactionPolicy } = await import('oidc-provider');
@@ -137,9 +163,8 @@ export function createHostedSsoRouter(deps: {
 
   router.get(PANEL_SESSION_PATH, (req, res, next) => { void (async () => {
     res.vary('Origin');
-    const origin = trustedAuthOrigin(req.get('origin'));
-    const site = origin && sso.siteForHost(origin.host);
-    if (!oidcStore || !primaryHost(req) || !site || req.get('origin') !== site.origin.origin) {
+    const site = panelSessionSite(req, sso);
+    if (!oidcStore || !deps.accepting() || !site) {
       res.sendStatus(403);
       return;
     }
