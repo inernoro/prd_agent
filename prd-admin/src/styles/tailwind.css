@@ -25,4 +25,21 @@
     'PingFang SC', 'HarmonyOS Sans SC', 'Source Han Sans SC', 'Noto Sans SC',
     'Microsoft YaHei UI', 'Microsoft YaHei', ui-sans-serif, system-ui, sans-serif,
     'Apple Color Emoji', 'Segoe UI Emoji', 'Segoe UI Symbol', 'Noto Color Emoji';
+
+  /* rounded-* 直接落在 tokens.css 的六档圆角上，页面里不再写像素值 */
+  --radius: var(--radius-tag);
+  --radius-xs: var(--radius-tag);
+  --radius-sm: var(--radius-tag);
+  --radius-md: var(--radius-item);
+  --radius-lg: var(--radius-control);
+  --radius-xl: var(--radius-card);
+  --radius-2xl: var(--radius-panel);
+  --radius-3xl: var(--radius-dialog);
+
+  /* shadow-* 同一种投影：颜色跟着主题，散得开、压得低，像纸离开桌面一点 */
+  --shadow-sm: var(--paper-lift-1);
+  --shadow-md: var(--paper-lift-1);
+  --shadow-lg: var(--paper-lift-2);
+  --shadow-xl: var(--paper-lift-2);
+  --shadow-2xl: var(--paper-lift-3);
 }

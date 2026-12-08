@@ -23,7 +23,7 @@ import type { ExecResult, IShellExecutor } from '../../src/types.js';
 
 function fakeMongoForRestart(seed?: Map<string, any>[]) {
   const names = ['globalCollection', 'projectsCollection', 'branchesCollection', 'deploymentRunsCollection',
-    'deploymentVersionsCollection', 'selfUpdateHistoryCollection', 'webhookDeliveriesCollection', 'activityLogsCollection'];
+    'deploymentVersionsCollection', 'selfUpdateHistoryCollection', 'webhookDeliveriesCollection', 'activityLogsCollection', 'acceptanceTasksCollection'];
   const collections = names.map((_, index) => {
     const docs = structuredClone(seed?.[index] ?? new Map<string, any>());
     return {

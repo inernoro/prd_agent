@@ -52,7 +52,7 @@ export function ItemSearchSelect({
   // 复用菜单的弹窗内 portal 与定位校正，避免 body 下的列表被模态滚动锁拦截。
   const dropdownPanel = open && pos && !disabled && (
     <AnchoredMenu open onClose={closePanel} anchorRef={triggerRef} align="left" gap={4} minWidth={pos.width}
-      className="rounded-[8px]"
+      className="rounded-md"
       style={{ width: pos.width, maxHeight: pos.maxHeight, padding: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden', ...itemComboboxPanelStyle }}>
       <div ref={panelRef} className="flex flex-col" style={{ minHeight: 0 }}>
         <div className="flex-1 py-1" style={{ minHeight: 0, overflowY: 'auto', overscrollBehavior: 'contain' }}>

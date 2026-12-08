@@ -5,6 +5,13 @@ import type { DebtStatus, PlanningCommand, PlanningEventKind, PlanningSource } f
 type WithoutRequest<C> = C extends PlanningCommand ? Omit<C, 'requestId'> : never;
 export type PlanningInput = WithoutRequest<PlanningCommand>;
 export type PlanningProject = { id: string; name: string; aliasName?: string; mirror?: unknown };
+export type WorkspaceProjectList = { projects: PlanningProject[]; workspaceDemoProjectId?: string | null };
+
+export function workspaceProjects(data?: WorkspaceProjectList): PlanningProject[] {
+  return (data?.projects ?? []).filter(project => !project.mirror
+    && (data?.workspaceDemoProjectId === undefined || project.id === data.workspaceDemoProjectId));
+}
+
 export type PlanningView = 'plan' | 'timeline' | 'debts' | 'map' | 'evolution';
 
 export const views: readonly PlanningView[] = ['plan', 'timeline', 'debts', 'map', 'evolution'];
@@ -38,12 +45,13 @@ export const dateLabel = (at: string) => new Intl.DateTimeFormat('zh-CN', {
 }).format(new Date(at));
 
 export function planningError(error: unknown) {
+  if (error instanceof ApiError && error.status === 404) return '无法读取此项目或记录，请确认链接或选择已获授权的项目。';
   if (error instanceof ApiError && error.status === 409) return error.message || '记录已经变化，请刷新后重试';
   return error instanceof ApiError ? error.message : '暂时无法连接工程规划，请检查连接后重试';
 }
 
 type Read<T> = { key: string; data?: T; error?: string };
-export function usePlanningRead<T>(path: string | null, reload: number): Omit<Read<T>, 'key'> & { loading: boolean } {
+export function usePlanningRead<T>(path: string | null, reload: number | string): Omit<Read<T>, 'key'> & { loading: boolean } {
   const [state, setState] = useState<Read<T>>({ key: '' });
   const key = `${path ?? ''}\n${reload}`;
   useEffect(() => {

@@ -22,7 +22,7 @@ import { designViewports, type DesignScreen, type DesignVersion, type DesignWork
 import { buildZip, crc32 } from '../../src/utils/zip.js';
 import { DesignFrame } from '../../web/src/pages/design-workspace/DesignCanvas';
 import { listenLoopbackFixture } from '../helpers/loopback-http-fixture.js';
-import { withAcceptanceStandard } from '../helpers/versioned-design-fixture.js';
+import { passedStates, withAcceptanceStandard } from '../helpers/versioned-design-fixture.js';
 
 const projectId = 'fixture-prototype-host';
 const api = `/api/projects/${projectId}/design`;
@@ -194,6 +194,7 @@ describe('prototype host in Chromium', () => {
       { name: 'versions.json', data: JSON.stringify({ versions: [] }) },
       { name: 'changes/index.json', data: JSON.stringify({ to: 1, from: [] }) },
       { name: 'dist/index.html', data: prototype },
+      { name: 'checks/states.json', data: JSON.stringify(passedStates({ screens: scenes }, prototype)) },
       { name: 'screens/prototype-error.light.png', data: fixtureScreenshot() },
     ]);
     const published = await fetch(`${origin}${api}/packages?sourceMode=private&intent=create&designKey=fixture/prototype-host&sourcePath=design/fixture&requestId=fixture-host&sourceCommit=${'a'.repeat(40)}`, {

@@ -37,8 +37,10 @@ import {
   type DesignAttachmentItem,
 } from '../designAttachments';
 import { runtimeCardTitle, titleFromFileName } from '../siteGenerateOptions';
+import { HandoffStrip } from '@/components/emergence/Handoff';
+import type { EmergenceHandoff } from '@/services/contracts/emergence';
 import { useSiteGenerationRun } from './useSiteGenerationRun';
-import { missingRuntimeBlocker } from './outputForm';
+import { missingRuntimeBlocker } from './missingRuntimeBlocker';
 import { PersonalStyleDialog } from './PersonalStyleDialog';
 import { DESIGN_SYSTEM_KEY_PREFIX, presetSelection, selectionStyleId, type StyleGallerySelection } from './StyleGallery';
 import { StyleThumbnail } from './StyleThumbnail';
@@ -89,6 +91,7 @@ const frozenMaterials = (record?: DesignArtifactRunSummary | null) => [
 
 export default function NewSiteStage({
   source,
+  emergence,
   destinationTeamId,
   pane,
   onPaneChange,
@@ -96,13 +99,15 @@ export default function NewSiteStage({
   onBusyChange,
 }: {
   source?: WorkbenchSource | null;
+  /** 从涌现的一条方向带来的：资料已经有了，要求也写好了 */
+  emergence?: EmergenceHandoff | null;
   destinationTeamId?: string | null;
   pane: WorkbenchPane;
   onPaneChange: (pane: WorkbenchPane) => void;
   onGenerated: (siteId: string, intro: GenerationIntro) => void;
   onBusyChange?: (busy: boolean) => void;
 }) {
-  const [instruction, setInstruction] = useState('');
+  const [instruction, setInstruction] = useState(emergence?.request ?? '');
   const modelPicker = useWorkbenchModelPicker('generate');
   const [recentKnowledge, setRecentKnowledge] = useState<RecentDocumentEntry[]>([]);
   const [loadingKnowledge, setLoadingKnowledge] = useState(true);
@@ -138,8 +143,9 @@ export default function NewSiteStage({
   const handedOffRef = useRef(false);
   const run = useSiteGenerationRun({
     destinationTeamId,
-    hasInitialSource: Boolean(source),
+    hasInitialSource: Boolean(source || emergence),
     initialEntryId: source?.entryId,
+    emergence: emergence ? { workId: emergence.work.id, runId: emergence.work.runId } : undefined,
     onCreated: () => { /* 完成后由下面的 effect 交给修改阶段 */ },
   });
   const { reset: resetRun } = run;
@@ -240,10 +246,10 @@ export default function NewSiteStage({
     ? styles.find((style) => style.id === styleSelection.styleId) ?? null
     : null;
   /** 样张标题：资料放进来后先换成资料的标题，让用户预判成品。 */
-  const sampleTitle = selectedKnowledge[0]?.title
+  const sampleTitle = emergence?.work.title || selectedKnowledge[0]?.title
     || titleFromFileName(uploads.items.find((item) => item.status !== 'failed')?.fileName ?? '')
     || undefined;
-  const hasSources = selectedKnowledge.length > 0 || uploads.readyIds.length > 0;
+  const hasSources = Boolean(emergence) || selectedKnowledge.length > 0 || uploads.readyIds.length > 0;
   const failedRun = run.failedRun;
   const savedRequest = failedRun?.retryInstruction;
   const failedMaterials = frozenMaterials(failedRun);
@@ -358,7 +364,7 @@ export default function NewSiteStage({
   const send = () => {
     if (!requestRuntime || sendBlocker || run.generating) return;
     const text = instruction.trim() || DEFAULT_REQUEST;
-    const title = selectedKnowledge[0]?.title
+    const title = emergence?.work.title || selectedKnowledge[0]?.title
       || titleFromFileName(uploads.items.find((item) => item.status === 'ready')?.fileName ?? '');
     const chips = [
       ...selectedKnowledge.map((entry) => `知识库 · ${entry.title}`),
@@ -376,6 +382,7 @@ export default function NewSiteStage({
       referenceSiteId: referenceSite?.id,
       designSystemId: styleSelection?.kind === 'design-system' ? styleSelection.designSystemId : null,
       attachmentIds: uploads.readyIds,
+      ...(emergence ? { emergenceWorkId: emergence.work.id } : {}),
     });
     onPaneChange('preview');
   };
@@ -393,7 +400,7 @@ export default function NewSiteStage({
     conversationEndRef.current?.scrollIntoView({ block: 'end', behavior: 'smooth' });
   }, [run.generating, steps.length, run.notice, sent]);
   const styleName = styleSelection?.name ?? '默认风格';
-  const canLoadOriginalInputs = !instruction && uploads.items.length === 0 && !referenceSite
+  const canLoadOriginalInputs = !failedRun?.emergenceWorkId && !instruction && uploads.items.length === 0 && !referenceSite
     && selectedKnowledge.length === (source ? 1 : 0)
     && (!source || selectedKnowledge[0]?.entryId === source.entryId);
   const retry = () => {
@@ -411,7 +418,8 @@ export default function NewSiteStage({
 
   const conversation = (
     <>
-      {composing && (
+      {emergence && <HandoffStrip handoff={emergence} />}
+      {composing && !emergence && (
         <div className="space-y-2">
           <p className="text-[13px] font-semibold text-[var(--accent-primary)]">网页生成助手</p>
           <p className="text-[14px] leading-relaxed text-token-primary">
@@ -419,7 +427,7 @@ export default function NewSiteStage({
           </p>
         </div>
       )}
-      {composing && (
+      {composing && !emergence && (
         <div className="flex flex-wrap gap-1.5" aria-label="常用要求">
           <button
             type="button"
@@ -575,7 +583,7 @@ export default function NewSiteStage({
               onChange={(event) => setNotesDraft(event.target.value)}
               placeholder="例如：9 月 23 日客户沟通纪要……"
               className="min-h-0 flex-1 resize-none rounded-xl p-3 text-base leading-relaxed text-token-primary outline-none sm:text-[13px]"
-              style={{ background: 'var(--bg-input)', border: '1px solid var(--border-default)' }}
+              style={{ background: 'var(--bg-secondary)', border: '1px solid transparent' }}
             />
           </div>
         </ComposerSheet>

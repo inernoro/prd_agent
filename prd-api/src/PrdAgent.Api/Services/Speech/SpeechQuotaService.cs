@@ -9,7 +9,14 @@ public sealed class SpeechQuotaService(MongoDbContext db)
 {
     public static string LedgerId(SpeechRun run) => SpeechCapabilityPolicy.Hash($"{run.Environment}:{run.OwnerUserId}:{run.ProfileId}");
 
-    public async Task<bool> ReserveAsync(SpeechRun run, DateTime? expiresAt = null)
+    public Task<bool> ReserveAsync(SpeechRun run, DateTime? expiresAt = null)
+        => ReserveAsync(run, expiresAt, meterCharacters: true);
+
+    // 快速创作和基础语音共用并发槽位，快速创作配音不扣每日字符额度。
+    internal Task<bool> ReserveNarrationSlotAsync(SpeechRun run, DateTime expiresAt)
+        => ReserveAsync(run, expiresAt, meterCharacters: false);
+
+    private async Task<bool> ReserveAsync(SpeechRun run, DateTime? expiresAt, bool meterCharacters)
     {
         var id = LedgerId(run);
         var day = DateTime.UtcNow.ToString("yyyy-MM-dd");
@@ -42,11 +49,13 @@ public sealed class SpeechQuotaService(MongoDbContext db)
         if (prior?.Reservations.ContainsKey(run.Id) == true) return !prior.Reservations[run.Id].Refunded;
         var filter = Builders<SpeechQuotaLedger>.Filter.Eq(x => x.Id, id)
             & Builders<SpeechQuotaLedger>.Filter.Eq(x => x.Day, day)
-            & Builders<SpeechQuotaLedger>.Filter.Lte(x => x.Characters, run.ProfileSnapshot.DailyCharacterQuota - run.CharacterCount)
             & Builders<SpeechQuotaLedger>.Filter.Lt(x => x.ActiveRuns, run.ProfileSnapshot.MaxConcurrentRuns)
             & Builders<SpeechQuotaLedger>.Filter.Exists($"Reservations.{run.Id}", false);
-        var update = Builders<SpeechQuotaLedger>.Update.Inc(x => x.Characters, run.CharacterCount).Inc(x => x.ActiveRuns, 1)
-            .Set($"Reservations.{run.Id}", new SpeechQuotaReservation { Day = day, Characters = run.CharacterCount, ExpiresAt = expiresAt });
+        var characters = meterCharacters ? run.CharacterCount : 0;
+        if (meterCharacters)
+            filter &= Builders<SpeechQuotaLedger>.Filter.Lte(x => x.Characters, run.ProfileSnapshot.DailyCharacterQuota - characters);
+        var update = Builders<SpeechQuotaLedger>.Update.Inc(x => x.Characters, characters).Inc(x => x.ActiveRuns, 1)
+            .Set($"Reservations.{run.Id}", new SpeechQuotaReservation { Day = day, Characters = characters, ExpiresAt = expiresAt });
         var result = await db.SpeechQuotaLedgers.UpdateOneAsync(filter, update, cancellationToken: CancellationToken.None);
         return result.ModifiedCount == 1;
     }

@@ -1,4 +1,4 @@
-import { ReviewHistoryHint, ReviewReaderTabs, ReviewUnavailableNotice, reviewReaderTint, useReviewReaderWidth, type ReviewHistoryHintValue } from '@/components/web-hosting/ReviewReaderChrome';
+import { ReviewHistoryHint, ReviewReaderTabs, reviewReaderTint, useReviewReaderWidth, type ReviewHistoryHintValue } from '@/components/web-hosting/ReviewReaderChrome';
 import { ReviewSidebarResizeHandle, useReviewSidebarWidth } from '@/components/web-hosting/ReviewSidebarResizeHandle';
 import { HostedCollectionEditor } from '@/components/web-hosting/HostedCollectionManager';
 import HostedShareCollection from '@/components/web-hosting/HostedShareCollection';
@@ -26,6 +26,7 @@ import { SHARE_FAILURE_REGISTRY, resolveShareFailure } from '@/components/web-ho
 import { detectSlideDeck } from '@/components/web-hosting/slideDeck';
 import CommentsSection from '@/components/web-hosting/CommentsSection';
 import { withAnnotationRuntime } from '@/components/web-hosting/useHostedAnnotations';
+import { useHostedPackageReader } from '@/components/web-hosting/useHostedPackageReader';
 import { AnnotationModeBar } from '@/components/web-hosting/AnnotationModeBar';
 import { useHostedReview } from '@/components/web-hosting/useHostedReview';
 import { ReviewBubbleToggle, ReviewToolbarControls } from '@/components/web-hosting/ReviewToolbarControls';
@@ -75,7 +76,7 @@ function SlideKeyboardInvite({ yield: stepAside }: { yield?: boolean }) {
 
   const key: React.CSSProperties = {
     display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
-    minWidth: 20, height: 20, padding: '0 5px', borderRadius: 5,
+    minWidth: 20, height: 20, padding: '0 5px', borderRadius: 'var(--radius-tag)',
     background: 'var(--bg-tertiary)', border: '1px solid var(--border-default)',
     fontSize: 11, fontFamily: 'ui-monospace, monospace', lineHeight: 1,
   };
@@ -149,7 +150,7 @@ export const LATE_SWAP_GUARD_MS = 6000;
 const OVERLAY_CHIP: React.CSSProperties = {
   position: 'absolute',
   padding: '7px 11px',
-  borderRadius: 8,
+  borderRadius: 'var(--radius-item)',
   background: 'rgba(17,17,17,0.82)',
   color: 'rgba(255,255,255,0.86)',
   fontSize: 12,
@@ -494,6 +495,11 @@ function ShareViewContent({ tokenOverride, siteIdOverride, passwordOverride, emb
     if (!target || !await tryEnterNativeFullscreen(target)) setPageFullscreen(true);
   }, [pageFullscreen, setShowComments]);
 
+  const packageReader = useHostedPackageReader(
+    readsSingleSite && !review.historical && token ? data?.sites[0] : null,
+    token ? { token, password } : undefined,
+  );
+
   // 取回入口 HTML 走**服务端同源代理**（getShareSiteContent），不是浏览器直接 fetch(site.siteUrl)。
   // 托管内容在独立域名且不返回 Access-Control-Allow-Origin，浏览器侧跨域 fetch 一律被拦，
   // 于是 srcDoc 分支永远拿不到内容、静默退化成「Chrome 里只绘制空白」的直链 iframe——
@@ -648,7 +654,7 @@ function ShareViewContent({ tokenOverride, siteIdOverride, passwordOverride, emb
               style={{
                 marginTop: 20,
                 padding: '10px 24px',
-                borderRadius: 10,
+                borderRadius: 'var(--radius-control)',
                 border: '1px solid rgba(96, 165, 250, 0.5)',
                 background: 'rgba(96, 165, 250, 0.18)',
                 color: '#fff',
@@ -738,7 +744,7 @@ function ShareViewContent({ tokenOverride, siteIdOverride, passwordOverride, emb
             <div
               className="surface-tone-dark"
               style={{
-                margin: '0 0 20px', padding: '10px 14px', borderRadius: 10, textAlign: 'left',
+                margin: '0 0 20px', padding: '10px 14px', borderRadius: 'var(--radius-control)', textAlign: 'left',
                 background: 'var(--semantic-warning-soft)', border: '1px solid var(--semantic-warning-border)',
                 color: 'var(--text-secondary)', fontSize: 13, lineHeight: 1.65,
               }}
@@ -761,7 +767,7 @@ function ShareViewContent({ tokenOverride, siteIdOverride, passwordOverride, emb
                 autoFocus
                 style={{
                   padding: '10px 40px 10px 16px',
-                  borderRadius: 10,
+                  borderRadius: 'var(--radius-control)',
                   border: `1px solid ${wrongPassword ? 'rgba(239, 68, 68, 0.5)' : 'var(--border-subtle)'}`,
                   background: 'var(--nested-block-bg)',
                   color: '#fff',
@@ -791,7 +797,7 @@ function ShareViewContent({ tokenOverride, siteIdOverride, passwordOverride, emb
               disabled={submitting || !password.trim()}
               style={{
                 padding: '10px 20px',
-                borderRadius: 10,
+                borderRadius: 'var(--radius-control)',
                 border: 'none',
                 background: wrongPassword
                   ? 'linear-gradient(135deg, rgba(239, 68, 68, 0.8), rgba(239, 68, 68, 0.6))'
@@ -904,7 +910,7 @@ function ShareViewContent({ tokenOverride, siteIdOverride, passwordOverride, emb
      * 判据本体在 previewHtml.ts 的 resolvePreviewSource（那里有完整缘由）。
      */
     const previewSource = review.historical ? (review.loading ? 'pending' : iframeHtml ? 'srcdoc' : 'direct')
-      : managedCodeVideo ? (iframeHtml ? 'srcdoc' : 'pending') : resolvePreviewSource({
+      : managedCodeVideo ? (iframeHtml ? 'srcdoc' : 'pending') : packageReader.pending ? 'pending' : resolvePreviewSource({
       fetchable: shouldFetchPreviewHtml(site),
       inlineHtml: iframeHtml,
       // 对不上 siteUrl 就当这一趟还没开始，绝不拿上一趟的结论去判 direct
@@ -1125,7 +1131,6 @@ function ShareViewContent({ tokenOverride, siteIdOverride, passwordOverride, emb
         <div id={documentPanelId} role={isMobile && token ? 'tabpanel' : undefined} aria-labelledby={isMobile && token ? `${documentPanelId}-tab` : undefined}
           aria-hidden={isMobile && showComments && !isFullscreen ? true : undefined}
           className="review-document-stage" style={{ position: 'relative', minHeight: 0, minWidth: 0, gridColumn: 1, gridRow: isFullscreen ? 1 : 2, background: 'var(--review-b-paper)' }}>
-          {!isFullscreen && !review.loading && (site.wrappedAssetType === 'pdf' || (annotations.connectionChecked && !annotations.ready)) && <ReviewUnavailableNotice />}
           <AnnotationModeBar annotations={annotations} onCancel={() => setShowComments(true)} />
           {pageFullscreen && (
             <button
@@ -1143,7 +1148,7 @@ function ShareViewContent({ tokenOverride, siteIdOverride, passwordOverride, emb
                 height: 38,
                 display: 'grid',
                 placeItems: 'center',
-                borderRadius: 10,
+                borderRadius: 'var(--radius-control)',
                 background: 'var(--panel-solid)',
                 color: 'var(--text-primary)',
                 boxShadow: '0 6px 18px rgba(0,0,0,0.24)',
@@ -1162,10 +1167,13 @@ function ShareViewContent({ tokenOverride, siteIdOverride, passwordOverride, emb
           <iframe
             ref={pdfDownload.iframeRef}
             key={`${review.historical ? review.selected?.id : 'live'}:${previewSource === 'srcdoc' ? 'srcdoc' : 'direct'}`}
-            onLoad={() => { pdfDownload.notifyFrame(); annotations.notifyFrame(); }}
+            onLoad={() => {
+              pdfDownload.notifyFrame();
+              if (previewSource !== 'pending') annotations.notifyFrame();
+            }}
             // siteUrl 为空时必须给 undefined 而不是 ''：空串在 HTML 里是「相对当前文档」，
             // iframe 会把分享页自己再加载一遍。下面那块空态提示正是为这种站点准备的。
-            src={previewSource === 'direct' && site.siteUrl ? site.siteUrl : undefined}
+            src={previewSource === 'direct' ? packageReader.url || site.siteUrl || undefined : undefined}
             srcDoc={previewSource === 'srcdoc' && iframeHtml ? pdfDownload.decorateHtml(withAnnotationRuntime(iframeHtml)) : undefined}
             title={site.title}
             style={{ border: 'none', height: '100%', minHeight: 0, display: 'block', background: '#fff' }}
@@ -1339,7 +1347,7 @@ const styles: Record<string, React.CSSProperties> = {
     zIndex: 2,
     maxWidth: 440,
     width: '90%',
-    borderRadius: 20,
+    borderRadius: 'var(--radius-panel)',
     // 素色材质会全局清除 backdrop-filter：底色必须自身够不透明（承载密码表单），不能靠 blur 救可读性
     background: 'rgba(14, 15, 20, 0.92)',
     backdropFilter: 'blur(40px) saturate(130%)',

@@ -1,23 +1,21 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { MapBrandMark } from './MapBrandMark';
+import { MAP_MARK, MapBrandMark } from './MapBrandMark';
 
 describe('MapBrandMark', () => {
-  it('使用可缩放的路径节点标识，不回退到文字 favicon 图片', () => {
+  it('画折页标志，不回退到图片，也不在标志里混第二种颜色', () => {
     const html = renderToStaticMarkup(<MapBrandMark />);
-
-    expect(html).toContain('data-testid="map-brand-mark"');
     expect(html).toContain('aria-label="MAP"');
-    expect(html).toContain('<title>MAP</title>');
-    expect(html.match(/<circle/g)).toHaveLength(3);
-    expect(html).not.toContain('<img');
-    expect(html).not.toContain('favicon.png');
+    expect(html).toContain(MAP_MARK.front);
+    expect(html).not.toMatch(/<img|<circle|semantic-/);
   });
 
-  it('展开侧栏时显示完整品牌文字', () => {
-    const html = renderToStaticMarkup(<MapBrandMark expanded />);
-
-    expect(html).toContain('>MAP</span>');
-    expect(html).toContain('智能体平台');
+  it('浏览器标签页图标和站内是同一枚', () => {
+    const favicon = readFileSync(resolve(process.cwd(), 'public/favicon.svg'), 'utf8');
+    expect(favicon).toContain(MAP_MARK.front);
+    expect(favicon).toContain(MAP_MARK.back);
+    expect(readFileSync(resolve(process.cwd(), 'index.html'), 'utf8')).toContain('/favicon.svg');
   });
 });

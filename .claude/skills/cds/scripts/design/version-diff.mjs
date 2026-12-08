@@ -64,7 +64,8 @@ function materialize(ref, dir) {
   try { git(['read-tree', `${commit}:${repoPath()}`], { env }); } catch { fail(`git 里找不到 ${ref}（${commit}）。如果这一版是别人发的，先运行 release.mjs sync 从 CDS 取回`); }
   /* 原样检出：不让 Windows 的 core.autocrlf 把换行改成 CRLF，否则每个文本文件都像改过 */
   git(['-c', 'core.autocrlf=false', '-c', 'core.eol=lf', 'checkout-index', '-a', `--prefix=${dest.split(path.sep).join('/')}/`], { env, cwd: top() }); rmSync(index);
-  return { label: hit ? `V${hit.version}` : ref, version: hit?.version, commit, dir: dest };
+  // 差异用本地快照算，但摘要里写的必须是 CDS 记录的发布提交：G-07 按它核对（2026-12-05 DSN-1B2D3594 V13 因写了快照号被拒）
+  return { label: hit ? `V${hit.version}` : ref, version: hit?.version, commit: hit?.commit ?? commit, dir: dest };
 }
 
 const walk = (root, rel = '') => readdirSync(path.join(root, rel), { withFileTypes: true }).flatMap(entry => {

@@ -3,11 +3,10 @@
  *
  * 判定标准：手机竖屏（<768px）上访问时，能达到什么体验。
  *  - `full`    : 完整可用（阅读、文本交互为主的页面）
- *  - `limited` : 基本可用，但部分能力受限（宽表格、多列面板、复杂图表）—— 顶部显示黄色 banner
+ *  - `limited` : 基本可用，但部分能力受限（宽表格、多列面板、复杂图表）—— 不提示，页面自己保证能横滑、能看全
  *  - `pc-only` : 移动端几乎不可用（大型画布、拖拽编辑器、并排多栏），打开时弹"建议 PC"门槛提示
  *
- * 注册键使用 **路由前缀**（路径最长匹配优先）。未注册的路由默认 `unknown`，
- * MobileCompatGate 会显示一条非常轻量的「未做移动端专项适配」提示。
+ * 注册键使用 **路由前缀**（路径最长匹配优先）。未注册的路由不提示。
  *
  * 新增一个 Agent 或页面时，按「移动端实际能用到什么程度」填一行即可。
  */
@@ -42,7 +41,6 @@ export const MOBILE_COMPAT_REGISTRY: Record<string, MobileCompatEntry> = {
   '/marketplace':             { level: 'full' },
   '/library':                 { level: 'full' },
   '/shortcuts-agent':         { level: 'full' },
-  '/md-to-ppt-agent':         { level: 'full' },
 
   // ── 受限：可以用但体验降级 ──
   '/executive':               { level: 'limited', note: '图表较宽，横屏查看更佳' },
@@ -58,10 +56,9 @@ export const MOBILE_COMPAT_REGISTRY: Record<string, MobileCompatEntry> = {
 
   // ── PC 专属：画布 / 拖拽 / 大屏复杂交互 ──
   '/visual-agent-fullscreen': { level: 'limited', note: '全屏画布在手机上可查看，精细编辑建议横屏' },
-  '/workflow-agent':          { level: 'pc-only', note: '工作流画布需要桌面端鼠标操作' },
-  '/video-agent':             { level: 'pc-only', note: '视频生成需要大屏预览' },
-  '/transcript-agent':        { level: 'pc-only', note: '转录工作台信息密度高' },
-  '/showcase':                { level: 'pc-only', note: '瀑布流展示专为宽屏设计' },
+  '/workflow-agent':          { level: 'pc-only', note: '搭工作流要在大画布上连线。' },
+  '/video-agent':             { level: 'pc-only', note: '做视频要边看大画面边改。' },
+  '/transcript-agent':        { level: 'pc-only', note: '转录要同时看声音和文字。' },
 };
 
 /**

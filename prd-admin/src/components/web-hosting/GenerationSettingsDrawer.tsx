@@ -381,7 +381,7 @@ export default function GenerationSettingsDrawer({ open, onClose }: Props) {
         >
           <pre
             className="max-h-72 whitespace-pre-wrap break-words rounded-xl px-3 py-2.5 font-mono text-[12px] leading-relaxed text-token-secondary"
-            style={{ background: 'var(--bg-sunken)', border: '1px solid var(--border-subtle)', overflowY: 'auto' }}
+            style={{ background: 'var(--bg-secondary)', border: '1px solid transparent', overflowY: 'auto' }}
           >
             {settings.platformContract || '（后端没有返回平台契约）'}
           </pre>
@@ -393,7 +393,7 @@ export default function GenerationSettingsDrawer({ open, onClose }: Props) {
   return (
     <DialogPrimitive.Root open={open} onOpenChange={(next) => { if (!next) requestClose(); }}>
       <DialogPrimitive.Portal>
-        <DialogPrimitive.Overlay className="fixed inset-0" style={{ background: 'var(--dialog-overlay)', zIndex: 110 }} />
+        <DialogPrimitive.Overlay className="fixed inset-0" style={{ background: 'var(--modal-overlay)', zIndex: 110 }} />
         <DialogPrimitive.Content
           aria-describedby={undefined}
           className="fixed right-0 top-0 flex flex-col shadow-2xl outline-none"
@@ -409,7 +409,7 @@ export default function GenerationSettingsDrawer({ open, onClose }: Props) {
         >
           <div className="shrink-0 border-b px-5 py-4" style={{ borderColor: 'var(--border-subtle)' }}>
             <div className="flex items-center gap-3">
-              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px]" style={{ background: 'var(--selection-bg)', color: 'var(--accent-primary)' }}>
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg" style={{ background: 'var(--selection-bg)', color: 'var(--accent-primary)' }}>
                 <Settings2 size={18} />
               </span>
               <DialogPrimitive.Title className="min-w-0 flex-1 text-[17px] font-bold">网页生成设置</DialogPrimitive.Title>

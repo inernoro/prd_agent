@@ -154,6 +154,18 @@ internal static class OpenDesignFailureMessage
             "重新发起一次；仍然失败说明执行器版本与 MAP 不匹配，需要管理员处理"),
     ];
 
+    /// <summary>
+    /// 视频任务对同一个码有更准确的说法时，先查这张表。design_output_invalid 在视频里指某一幕的动画代码
+    /// 没过打包检查（执行器已经自动让智能体重写过）；续跑会丢掉没过检查的那一幕、保留其余画面和配音。
+    /// 具体是哪一幕、违反哪条限制，留在远端原文里进日志。
+    /// </summary>
+    private static readonly (string[] Codes, string Reason, string NextStep)[] KnownCodeFilmRemoteCodes =
+    [
+        (["design_output_invalid"],
+            "有一幕的动画代码没有通过打包检查，自动重写后仍未通过",
+            "点「重新排队，从这里继续」，没通过的那一幕会重新生成，已完成的画面和配音保留"),
+    ];
+
     /// <summary>远端给了诊断、但不在上表里：说清有原因、原因在哪，不把原文端给用户。</summary>
     internal const string UnmappedReason = "远端回传了一条技术诊断（原文已记入服务端日志）";
 
@@ -189,7 +201,7 @@ internal static class OpenDesignFailureMessage
             return $"{failure}：{stage.Happened}，而且远端没有回传原因。下一步：{OpenDesignFailureStage.NextStepWithoutReason}。";
 
         var code = remoteCode?.Trim();
-        foreach (var (codes, reason, nextStep) in KnownRemoteCodes)
+        foreach (var (codes, reason, nextStep) in codeFilm ? KnownCodeFilmRemoteCodes.Concat(KnownRemoteCodes) : KnownRemoteCodes)
         {
             if (code != null && codes.Contains(code, StringComparer.Ordinal))
                 return $"{failure}：{stage.Happened}——{reason}。下一步：{nextStep}。";

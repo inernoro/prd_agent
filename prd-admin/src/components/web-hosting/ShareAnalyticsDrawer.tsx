@@ -200,11 +200,11 @@ export function ShareAnalyticsDrawer({
   const modal = (
     <div
       className="fixed inset-0 z-[10000] flex items-center justify-center p-4"
-      style={{ background: 'rgba(0,0,0,0.55)' }}
+      style={{ background: 'var(--modal-overlay)' }}
       onClick={onClose}
     >
       <div
-        className="w-full max-w-5xl rounded-2xl border flex flex-col border-token-subtle"
+        className="w-full max-w-5xl rounded-3xl border flex flex-col border-token-subtle"
         style={{ height: '85vh', maxHeight: '85vh', background: 'var(--bg-elevated)', color: 'var(--text-primary)', boxShadow: '0 24px 64px rgba(0,0,0,0.35)' }}
         onClick={(e) => e.stopPropagation()}
       >
@@ -232,9 +232,9 @@ export function ShareAnalyticsDrawer({
               onChange={(e) => setRangeDays(Number(e.target.value) as 7 | 30 | 90)}
               className="ml-2 rounded-md px-2 py-1 text-xs outline-none cursor-pointer"
               style={{
-                background: 'var(--bg-sunken)',
+                background: 'var(--bg-secondary)',
                 color: 'var(--text-primary)',
-                border: '1px solid var(--border-default)',
+                border: '1px solid transparent',
               }}
             >
               <option value={7}>最近 7 天</option>
@@ -283,9 +283,9 @@ export function ShareAnalyticsDrawer({
                 onClick={onClose}
                 className="mt-2 px-4 py-1.5 rounded-lg text-xs font-medium transition-colors"
                 style={{
-                  background: 'var(--bg-sunken)',
+                  background: 'var(--bg-secondary)',
                   color: 'var(--text-secondary)',
-                  border: '1px solid var(--border-default)',
+                  border: '1px solid transparent',
                 }}
               >
                 关闭去创建分享

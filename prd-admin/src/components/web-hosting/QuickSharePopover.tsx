@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Check, ChevronRight, Copy, Eye, Globe, Lock, QrCode, Settings2, Share2, Timer, Trash2, Users } from 'lucide-react';
 
 // 加载态一律走 MapSpinner（frontend-architecture 的强制规则）：品牌色与动效语言要统一，
 // 各处自己拿个图标转圈就会散。这个文件此前三处都是自己转的。
 import { QRCodeSVG } from 'qrcode.react';
 
+import { Button } from '@/components/design/Button';
 import { MapSpinner } from '@/components/ui/VideoLoader';
 import { AnchoredMenu } from '@/components/ui/AnchoredMenu';
 import { toast } from '@/lib/toast';
@@ -38,6 +39,7 @@ import { isWideningBeyondCollaborators, runWithPrivateSourceGate } from './priva
 export function QuickSharePopover({
   anchorEl = null,
   inline = false,
+  createOnOpen = false,
   site,
   links,
   onClose,
@@ -46,6 +48,8 @@ export function QuickSharePopover({
 }: {
   anchorEl?: HTMLElement | null;
   inline?: boolean;
+  /** 打开就生成并复制链接：外面那颗按钮已经写着「分享」，不用再点一次 */
+  createOnOpen?: boolean;
   site: { id: string; title: string };
   /** 已加载的全部分享链接（本页 loadShares 的结果），面板自己从里面挑这个站点的那条 */
   links: ShareLinkItem[];
@@ -151,6 +155,18 @@ export function QuickSharePopover({
     }
   };
 
+  // 外面点过「分享」的人要的就是链接：先只说结果，想改再展开
+  const [brief, setBrief] = useState(createOnOpen);
+  const createdOnOpen = useRef(false);
+  useEffect(() => {
+    if (!createOnOpen || createdOnOpen.current) return;
+    createdOnOpen.current = true;
+    if (link) void copy(quickShareUrl(origin, link));
+    else void handleCreate();
+    // 只在打开那一刻做一次
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const patch = async (kind: 'visibility' | 'expiry', body: { visibility?: ShareVisibility; expiresInDays?: number }) => {
     if (!link) return;
     setBusy(kind);
@@ -210,6 +226,19 @@ export function QuickSharePopover({
   // 存量链接没有这个字段，按后端读路径的口径当 public——不是当 owner-only（见 resolveVisibility）
   const visibility: ShareVisibility = link ? resolveVisibility(link) : 'public';
 
+  if (brief && !busy && link) {
+    return (
+      <div className="flex items-center gap-3">
+        <p className="min-w-0 flex-1 text-[13px] leading-relaxed text-token-secondary">{describeQuickShare(link)}</p>
+        <button type="button" onClick={() => setBrief(false)} className="h-9 shrink-0 text-[13px] text-token-secondary underline underline-offset-2">改一下</button>
+        <Button variant="primary" onClick={() => { void copy(url); }}><Copy size={14} />复制链接</Button>
+      </div>
+    );
+  }
+  if (brief) {
+    return <Button variant="primary" className="w-full" disabled={busy !== null} onClick={() => { void handleCreate(); }}>{busy ? <><MapSpinner size={14} />正在生成链接</> : '分享'}</Button>;
+  }
+
   const content = (
     <>
       <div className="flex items-center gap-2 pb-2.5">
@@ -225,20 +254,20 @@ export function QuickSharePopover({
             {describeQuickShare(link)}
           </p>
 
-          <div className="rounded-[10px] p-2.5" style={{ background: 'var(--selection-bg)', border: '1px solid var(--selection-border)' }}>
+          <div className="rounded-lg p-2.5" style={{ background: 'var(--selection-bg)', border: '1px solid var(--selection-border)' }}>
             <div className="flex items-center gap-1.5">
               <input
                 value={url}
                 aria-label="分享链接"
                 readOnly
                 onFocus={(e) => e.currentTarget.select()}
-                className="h-8 min-w-0 flex-1 rounded-[8px] px-2 font-mono text-[11px] outline-none"
-                style={{ background: 'var(--bg-input)', border: '1px solid var(--border-subtle)', color: 'var(--text-primary)' }}
+                className="h-8 min-w-0 flex-1 rounded-md px-2 font-mono text-[11px] outline-none"
+                style={{ background: 'var(--bg-secondary)', border: '1px solid transparent', color: 'var(--text-primary)' }}
               />
               <button
                 type="button"
                 onClick={() => copy(url)}
-                className="flex h-8 shrink-0 cursor-pointer items-center gap-1 rounded-[8px] px-2.5 text-[11.5px] font-semibold"
+                className="flex h-8 shrink-0 cursor-pointer items-center gap-1 rounded-md px-2.5 text-[11.5px] font-semibold"
                 style={{ background: 'var(--accent-primary)', color: 'var(--accent-on-solid)' }}
               >
                 <Copy size={11} /> 复制
@@ -247,7 +276,7 @@ export function QuickSharePopover({
                 type="button"
                 onClick={() => setShowQr((v) => !v)}
                 title="二维码 — 手机扫一扫直接打开"
-                className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-[8px]"
+                className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-md"
                 style={{
                   background: showQr ? 'var(--accent-primary)' : 'var(--bg-tertiary)',
                   color: showQr ? 'var(--accent-on-solid)' : 'var(--text-secondary)',
@@ -258,13 +287,13 @@ export function QuickSharePopover({
               </button>
             </div>
             {showQr && (
-              <div className="mt-2.5 flex justify-center rounded-[8px] bg-white p-2.5">
+              <div className="mt-2.5 flex justify-center rounded-md bg-white p-2.5">
                 <QRCodeSVG value={url} size={132} level="M" />
               </div>
             )}
           </div>
 
-          <div className="mt-2.5 overflow-hidden rounded-[10px]" style={{ border: '1px solid var(--border-subtle)' }}>
+          <div className="mt-2.5 overflow-hidden rounded-lg" style={{ border: '1px solid var(--border-subtle)' }}>
             <SettingRow
               icon={visibility === 'public' ? <Globe size={12} /> : visibility === 'logged-in' ? <Users size={12} /> : <Lock size={12} />}
               label="谁能打开"
@@ -280,7 +309,7 @@ export function QuickSharePopover({
                     key={v}
                     type="button"
                     onClick={() => patch('visibility', { visibility: v })}
-                    className="hover-bg-soft flex w-full cursor-pointer items-center gap-2 rounded-[8px] px-2 py-1.5 text-left"
+                    className="hover-bg-soft flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-left"
                   >
                     <span className="text-[11.5px] font-medium" style={{ color: 'var(--text-primary)' }}>{VISIBILITY_LABEL[v]}</span>
                     <span className="truncate text-[10.5px]" style={{ color: 'var(--text-muted)' }}>{VISIBILITY_HINT[v]}</span>
@@ -306,7 +335,7 @@ export function QuickSharePopover({
                     key={o.days}
                     type="button"
                     onClick={() => patch('expiry', { expiresInDays: o.days })}
-                    className="cursor-pointer rounded-[7px] px-2.5 py-1 text-[11.5px]"
+                    className="cursor-pointer rounded-md px-2.5 py-1 text-[11.5px]"
                     style={{ background: 'var(--bg-tertiary)', border: '1px solid var(--border-subtle)', color: 'var(--text-secondary)' }}
                   >
                     {o.label}
@@ -361,7 +390,7 @@ export function QuickSharePopover({
             type="button"
             onClick={handleCreate}
             disabled={busy === 'create'}
-            className="flex h-9 w-full cursor-pointer items-center justify-center gap-1.5 rounded-[9px] text-[12.5px] font-semibold disabled:opacity-70"
+            className="flex h-9 w-full cursor-pointer items-center justify-center gap-1.5 rounded-md text-[12.5px] font-semibold disabled:opacity-70"
             style={{ background: 'var(--accent-primary)', color: 'var(--accent-on-solid)' }}
           >
             {busy === 'create' ? <MapSpinner size={13} /> : <Share2 size={13} />}
@@ -370,7 +399,7 @@ export function QuickSharePopover({
           <button
             type="button"
             onClick={onOpenAdvanced}
-            className="hover-bg-soft mt-1.5 flex h-8 w-full cursor-pointer items-center justify-center gap-1.5 rounded-[9px] text-[11.5px]"
+            className="hover-bg-soft mt-1.5 flex h-8 w-full cursor-pointer items-center justify-center gap-1.5 rounded-md text-[11.5px]"
             style={{ color: 'var(--text-secondary)' }}
           >
             <Settings2 size={12} /> 想先设密码 / 短链 / 开场问题？走完整配置

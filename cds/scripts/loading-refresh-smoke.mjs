@@ -126,19 +126,19 @@ export async function verifyLoadingRefresh(browser, base, out) {
     assert(await page.locator('[data-testid="relation-workspace"]').isVisible());
     failRelation = false; await page.getByRole('button', { name: '刷新', exact: true }).click(); await page.getByRole('alert').filter({ hasText: '合成：关系读取失败' }).waitFor({ state: 'hidden' });
     await page.goto(base + '/release-center?project=fixture-project');
-    await page.getByRole('button',{name:/^全环境矩阵/}).waitFor();
+    await page.getByRole('button',{name:/^全部环境/}).waitFor();
     // 分区导航先于首次数据就绪；先确认可用，再挂起下一次刷新请求，避免把首次请求一起冻结。
     await page.waitForFunction(() => Array.from(document.querySelectorAll('button')).some(button => button.textContent?.trim() === '刷新' && !button.disabled));
     centerRequested = new Promise(r=>centerRequestSeen=r); centerGate = new Promise(r=>releaseCenter=r);
     await page.getByRole('button',{name:'刷新',exact:true}).first().click(); await centerRequested;
     assert.equal(await page.locator('[data-release-center-skeleton]').count(),0);
-    assert(await page.getByRole('button',{name:/^全环境矩阵/}).isVisible());
+    assert(await page.getByRole('button',{name:/^全部环境/}).isVisible());
     releaseCenter(); centerGate=null;
     await page.getByRole('button',{name:'刷新',exact:true}).first().waitFor({state:'visible'});
     failCenter=true; await page.getByRole('button',{name:'刷新',exact:true}).first().click();
     await page.getByRole('alert').filter({hasText:'合成：发布中心刷新失败'}).waitFor();
     // 环境选择器也包含同名 option；必须验证可见矩阵行，而不是第一个同名文本。
-    const retainedTargetRow = page.getByRole('button', { name: /^fixture-release-target / })
+    const retainedTargetRow = page.getByRole('region', { name: '全部环境', exact: true }).getByRole('button', { name: /^fixture-release-target / })
       .filter({ has: page.getByText('fixture-release-target', { exact: true }) });
     assert(await retainedTargetRow.isVisible(), '刷新失败后仍保留目标环境的矩阵行');
     assert.equal(await page.locator('[data-release-center-skeleton]').count(),0);
@@ -157,7 +157,7 @@ export async function verifyLoadingRefresh(browser, base, out) {
     failHealth=false; await page.getByRole('button',{name:'刷新',exact:true}).first().click();
     await page.getByText(/合成：健康刷新失败/).waitFor({state:'hidden'});
 
-    await page.getByRole('button',{name:/^自动发布规则/}).click();
+    await page.getByRole('button',{name:/^定时与自动发布/}).click();
     await page.getByText('合成定时规则 1',{exact:true}).waitFor();
     failRuns=true; await page.locator('summary').filter({hasText:'运行记录'}).click();
     await page.getByRole('alert').filter({hasText:'合成：运行记录读取失败'}).waitFor();
@@ -177,7 +177,7 @@ export async function verifyLoadingRefresh(browser, base, out) {
     releaseSection(); sectionGate=null; await page.getByText('合成定时规则 2',{exact:true}).waitFor(); await page.getByText(/合成运行记录 2/).waitFor();
     assert.equal(await draft.inputValue(),'wip/unsaved'); assert(await draft.evaluate(e=>e===document.activeElement));
 
-    await page.getByRole('button',{name:/^证据归档/}).click();
+    await page.getByRole('button',{name:/^发布记录/}).click();
     await page.getByText(/合成配置记录 2/).waitFor();
     const beforeChanges=changesCount;
     const changesRequested = new Promise(resolve=>sectionRequestSeen=()=>{if(changesCount>beforeChanges)resolve();});
@@ -204,7 +204,7 @@ export async function verifyLoadingRefresh(browser, base, out) {
     const pendingApproval = { id:'fixture-approval',projectId:'fixture-project',targetId:'fixture-release-target',branchId:'fixture-branch-alpha',branchName:'feature/approval',kind:'single',action:'release',candidateSha:'0'.repeat(40),mainSha:'0'.repeat(40),basisSha:'0'.repeat(40),requestedBy:'ai:key:fixture',reason:'独立审批响应先后顺序验收',createdAt:new Date().toISOString(),expiresAt:new Date(Date.now()+3_600_000).toISOString(),status:'pending' };
     governanceRecords = [pendingApproval];
     await page.clock.resume();
-    await page.goto(base + '/release-center?project=fixture-project');
+    await page.goto(base + '/release-center?project=fixture-project&section=trace');
     const governance = page.getByRole('region',{name:'发布审批与连续调试',exact:true});
     await governance.getByRole('link',{name:'审批列表',exact:true}).click();
     const row = page.getByRole('link').filter({hasText:'独立审批响应先后顺序验收'});

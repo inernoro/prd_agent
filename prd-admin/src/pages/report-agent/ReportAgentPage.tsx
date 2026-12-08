@@ -1,3 +1,4 @@
+import { useShallow } from 'zustand/react/shallow';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useSearchParams } from 'react-router-dom';
 import { FileText, Users, Settings, RefreshCw, CalendarCheck, CalendarRange } from 'lucide-react';
@@ -52,7 +53,7 @@ export default function ReportAgentPage() {
     showReportEditor,
     loadAll,
     teams,
-  } = useReportAgentStore();
+  } = useReportAgentStore(useShallow((s) => ({ loading: s.loading, teamsLoaded: s.teamsLoaded, error: s.error, activeTab: s.activeTab, setActiveTab: s.setActiveTab, setSelectedReportId: s.setSelectedReportId, setShowReportEditor: s.setShowReportEditor, showReportEditor: s.showReportEditor, loadAll: s.loadAll, teams: s.teams })));
 
   const userId = useAuthStore((s) => s.user?.userId);
   const isMobile = useIsMobile();
@@ -91,7 +92,7 @@ export default function ReportAgentPage() {
   }, []);
   useEffect(() => {
     // 通知的明确目标优先于用户的通用落地偏好，已有报告编辑器由 report query 恢复。
-    if (requestedTab === 'report' || requestedTab === 'team') {
+    if (requestedTab === 'report' || requestedTab === 'team' || requestedTab === 'dailyLog') {
       const previous = appliedTarget.current;
       if (!previous || previous.tab !== requestedTab || (notificationId && previous.key !== location.key)) {
         appliedTarget.current = { tab: requestedTab, key: location.key };
@@ -195,7 +196,7 @@ export default function ReportAgentPage() {
       />
 
       {error && (
-        <GlassCard glow className="py-2 px-3">
+        <GlassCard className="py-2 px-3">
           <div className="flex items-center justify-between">
             <div className="text-[12px]" style={{ color: 'var(--text-secondary)' }}>{error}</div>
             <Button variant="secondary" size="sm" onClick={() => loadAll()}>
@@ -206,7 +207,7 @@ export default function ReportAgentPage() {
       )}
 
       {loading && !error && (
-        <GlassCard glow className="py-3 px-3">
+        <GlassCard className="py-3 px-3">
           <div className="text-[12px] flex items-center gap-2" style={{ color: 'var(--text-secondary)' }}>
             <MapSpinner size={12} />
             加载中...

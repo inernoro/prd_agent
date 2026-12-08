@@ -42,6 +42,7 @@ import { createPortal } from 'react-dom';
 import { EffectiveConfigPanel } from '@/components/branch/EffectiveConfigPanel';
 import { BranchDbKeepList, type BranchDbChoice } from '@/components/branch/BranchDbKeepList';
 import { DbProbePanel } from '@/components/branch/DbProbePanel';
+import { IndexCatalogPanel } from '@/components/branch/IndexCatalogPanel';
 import { ReferencesPanel } from '@/components/branch/ReferencesPanel';
 import { RelationCard } from '@/components/branch/RelationCard';
 import { findCurrentDeploymentRunId } from '@/lib/deploymentMeta';
@@ -7439,7 +7440,10 @@ export function SettingsPanel({
             ) : null}
             {profileState.profiles.length > 0 ? (
               /* 收敛 0：档位是「配置说的」，紧挨着给「容器持有 / 连上的库」实测值，切完档位重新部署后在这里核对 */
-              <DbProbePanel branchId={branch.id} onToast={onToast} />
+              <>
+                <DbProbePanel branchId={branch.id} onToast={onToast} />
+                <IndexCatalogPanel branchId={branch.id} onToast={onToast} />
+              </>
             ) : null}
           </div>
         ) : null}

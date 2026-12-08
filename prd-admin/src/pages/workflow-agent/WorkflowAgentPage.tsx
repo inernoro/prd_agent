@@ -1,3 +1,4 @@
+import { useShallow } from 'zustand/react/shallow';
 import { useEffect, useRef, useState } from 'react';
 import {
   Play, History, CheckCircle2, AlertCircle,
@@ -201,7 +202,7 @@ function HelpTip({ text }: { text: string }) {
       </span>
       {show && (
         <span
-          className="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 px-3 py-2.5 text-[11px] rounded-[10px] w-72 z-50 leading-relaxed pointer-events-none"
+          className="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 px-3 py-2.5 text-[11px] rounded-lg w-72 z-50 leading-relaxed pointer-events-none"
           style={{ ...glassTooltip, color: 'var(--text-secondary)' }}
         >
           {text}
@@ -295,7 +296,7 @@ function ExecutionLogPanel({ entries, onClear }: { entries: LogEntry[]; onClear:
         {entries.length > 0 && (
           <button
             onClick={onClear}
-            className="p-1 rounded-[6px] text-token-muted transition-colors hover-bg-soft"
+            className="p-1 rounded text-token-muted transition-colors hover-bg-soft"
             title="清空日志"
           >
             <Trash2 className="w-3 h-3" />
@@ -321,7 +322,7 @@ function ExecutionLogPanel({ entries, onClear }: { entries: LogEntry[]; onClear:
         {entries.map((entry) => (
           <div
             key={entry.id}
-            className={`flex items-start gap-1.5 px-2 py-1 rounded-[6px] transition-colors ${entry.level === 'error' ? 'workflow-log-row-error' : ''}`}
+            className={`flex items-start gap-1.5 px-2 py-1 rounded transition-colors ${entry.level === 'error' ? 'workflow-log-row-error' : ''}`}
           >
             {/* Level dot */}
             <span
@@ -334,7 +335,7 @@ function ExecutionLogPanel({ entries, onClear }: { entries: LogEntry[]; onClear:
                   {entry.ts}
                 </span>
                 {entry.nodeName && (
-                  <span className="surface-action surface-action-accent text-[9px] px-1.5 py-0 rounded-[4px] font-medium">
+                  <span className="surface-action surface-action-accent text-[9px] px-1.5 py-0 rounded font-medium">
                     {entry.nodeName}
                   </span>
                 )}
@@ -407,7 +408,7 @@ function ArtifactCard({ artifact, isExpanded, onToggle, onPreview }: {
 
   return (
     <div
-      className="surface-inset rounded-[10px] overflow-hidden"
+      className="surface-inset rounded-lg overflow-hidden"
     >
       <div
         className="flex items-center gap-2 px-3 py-2 surface-row cursor-pointer"
@@ -424,7 +425,7 @@ function ArtifactCard({ artifact, isExpanded, onToggle, onPreview }: {
         {hasContent && onPreview && (
           <button
             onClick={(e) => { e.stopPropagation(); onPreview(); }}
-            className="surface-row p-1 rounded-[6px] flex-shrink-0 text-token-accent transition-colors"
+            className="surface-row p-1 rounded flex-shrink-0 text-token-accent transition-colors"
             title="预览"
           >
             <Eye className="w-3 h-3" />
@@ -436,7 +437,7 @@ function ArtifactCard({ artifact, isExpanded, onToggle, onPreview }: {
             href={artifact.cosUrl || '#'}
             download={downloadName}
             onClick={handleDownload}
-            className="surface-row p-1 rounded-[6px] flex-shrink-0 text-token-accent transition-colors"
+            className="surface-row p-1 rounded flex-shrink-0 text-token-accent transition-colors"
             title={`下载 ${downloadName}`}
           >
             <Download className="w-3 h-3" />
@@ -451,7 +452,7 @@ function ArtifactCard({ artifact, isExpanded, onToggle, onPreview }: {
       {isExpanded && artifact.inlineContent && (
         <div className="px-3 pb-2.5 border-t border-token-nested">
           <pre
-            className="surface-code text-token-secondary text-[11px] rounded-[8px] p-2.5 mt-2 max-h-64 overflow-auto whitespace-pre-wrap font-mono leading-relaxed"
+            className="surface-code text-token-secondary text-[11px] rounded-md p-2.5 mt-2 max-h-64 overflow-auto whitespace-pre-wrap font-mono leading-relaxed"
           >
             {artifact.inlineContent}
           </pre>
@@ -487,9 +488,6 @@ function StepCard({ meta, nodeExec, output, expandedArtifacts, onToggleArtifact,
   return (
     <div>
       <GlassCard
-        animated
-        accentHue={meta.accentHue}
-        glow={isActive}
         padding="md"
         className={isActive ? 'ring-1 ring-white/10' : ''}
       >
@@ -580,7 +578,7 @@ function StepCard({ meta, nodeExec, output, expandedArtifacts, onToggleArtifact,
               <div>
                 <span className="text-[10px] font-medium text-token-muted">执行日志</span>
                 <pre
-                  className="surface-code text-token-secondary text-[10px] rounded-[8px] p-2.5 mt-1 max-h-28 overflow-auto whitespace-pre-wrap font-mono leading-relaxed"
+                  className="surface-code text-token-secondary text-[10px] rounded-md p-2.5 mt-1 max-h-28 overflow-auto whitespace-pre-wrap font-mono leading-relaxed"
                 >
                   {output.logs.slice(0, 800)}
                   {output.logs.length > 800 ? '\n...(更多日志请查看完整详情)' : ''}
@@ -594,7 +592,7 @@ function StepCard({ meta, nodeExec, output, expandedArtifacts, onToggleArtifact,
 
             {nodeExec?.errorMessage && (
               <div
-                className="surface-state-danger text-[11px] rounded-[8px] px-3 py-2 leading-relaxed"
+                className="surface-state-danger text-[11px] rounded-md px-3 py-2 leading-relaxed"
               >
                 {nodeExec.errorMessage}
               </div>
@@ -713,10 +711,10 @@ function CapsuleCatalogPanel({ onBack }: { onBack: () => void }) {
                   const Icon = getIconForCapsule(meta.icon);
                   const emoji = getEmojiForCapsule(meta.typeKey);
                   return (
-                    <GlassCard key={meta.typeKey} animated accentHue={meta.accentHue} padding="sm">
+                    <GlassCard key={meta.typeKey} padding="sm">
                       <div className="flex items-start gap-3">
                         <div
-                          className="w-9 h-9 rounded-[10px] flex items-center justify-center flex-shrink-0"
+                          className="w-9 h-9 rounded-lg flex items-center justify-center flex-shrink-0"
                           style={{
                             background: `hsla(${meta.accentHue}, 60%, 55%, 0.12)`,
                             color: `hsla(${meta.accentHue}, 60%, var(--workflow-accent-text-lightness), 0.95)`,
@@ -738,7 +736,7 @@ function CapsuleCatalogPanel({ onBack }: { onBack: () => void }) {
                             <button
                               onClick={() => handleTestRun(meta.typeKey)}
                               disabled={testingType === meta.typeKey}
-                              className="surface-row mt-2 inline-flex items-center gap-1 text-[10px] px-2 py-1 rounded-[6px] font-medium transition-all"
+                              className="surface-row mt-2 inline-flex items-center gap-1 text-[10px] px-2 py-1 rounded font-medium transition-all"
                               style={{
                                 background: `hsla(${meta.accentHue}, 60%, 55%, 0.08)`,
                                 color: `hsla(${meta.accentHue}, 60%, var(--workflow-accent-text-lightness), 0.9)`,
@@ -766,7 +764,7 @@ function CapsuleCatalogPanel({ onBack }: { onBack: () => void }) {
 
         {/* 测试结果：执行结果 */}
         {testResult && (
-          <GlassCard animated accentHue={testResult.status === 'completed' ? 150 : 0} padding="sm">
+          <GlassCard padding="sm">
             <div className="flex items-center gap-2 mb-2">
               <FlaskConical className={`w-4 h-4 ${testResult.status === 'completed' ? 'text-token-success' : 'text-token-error'}`} />
               <span className="text-[12px] font-medium text-token-primary">
@@ -778,7 +776,7 @@ function CapsuleCatalogPanel({ onBack }: { onBack: () => void }) {
             </div>
             {testResult.logs && (
               <pre
-                className="surface-code text-token-secondary text-[10px] rounded-[8px] p-2 ml-6 max-h-28 overflow-auto whitespace-pre-wrap font-mono leading-relaxed"
+                className="surface-code text-token-secondary text-[10px] rounded-md p-2 ml-6 max-h-28 overflow-auto whitespace-pre-wrap font-mono leading-relaxed"
               >
                 {testResult.logs}
               </pre>
@@ -786,7 +784,7 @@ function CapsuleCatalogPanel({ onBack }: { onBack: () => void }) {
             {testResult.artifacts && testResult.artifacts.length > 0 && (
               <div className="space-y-1 ml-6 mt-2">
                 {testResult.artifacts.map((art, idx) => (
-                  <div key={idx} className="surface-inset rounded-[8px] overflow-hidden">
+                  <div key={idx} className="surface-inset rounded-md overflow-hidden">
                     <div className="flex items-center gap-2 px-3 py-1.5 text-[11px]">
                       <span className="text-token-primary">{art.name}</span>
                       <span className="text-token-muted">{art.sizeBytes} bytes</span>
@@ -807,7 +805,7 @@ function CapsuleCatalogPanel({ onBack }: { onBack: () => void }) {
           </GlassCard>
         )}
         {testError && (
-          <GlassCard animated accentHue={0} padding="sm">
+          <GlassCard padding="sm">
             <div className="flex items-center gap-2">
               <AlertCircle className="w-4 h-4 text-token-error" />
               <span className="text-[12px] text-token-error">测试失败: {testError}</span>
@@ -829,7 +827,7 @@ interface NodeOutput {
 }
 
 export function WorkflowAgentPage() {
-  const { viewMode, setViewMode, setSelectedWorkflow, setSelectedExecution } = useWorkflowStore();
+  const { viewMode, setViewMode, setSelectedWorkflow, setSelectedExecution } = useWorkflowStore(useShallow((s) => ({ viewMode: s.viewMode, setViewMode: s.setViewMode, setSelectedWorkflow: s.setSelectedWorkflow, setSelectedExecution: s.setSelectedExecution })));
 
   // 数据状态
   const [tapdWorkflow, setTapdWorkflow] = useState<Workflow | null>(null);
@@ -1250,7 +1248,7 @@ export function WorkflowAgentPage() {
         {!pageLoading && (
           <>
             {/* ──── 数据源配置 ──── */}
-            <GlassCard animated>
+            <GlassCard>
               <h2 className="text-[14px] font-semibold flex items-center gap-2 mb-4 text-token-primary">
                 <Settings2 className="w-4 h-4 text-token-muted" />
                 数据源配置
@@ -1269,7 +1267,7 @@ export function WorkflowAgentPage() {
                       onChange={(e) => setVars((prev) => ({ ...prev, [vc.key]: e.target.value }))}
                       placeholder={vc.placeholder}
                       disabled={!!isRunning}
-                      className="prd-field w-full h-[36px] px-3 rounded-[10px] text-[12px] outline-none disabled:opacity-50 transition-all"
+                      className="prd-field w-full h-[36px] px-3 rounded-lg text-[12px] outline-none disabled:opacity-50 transition-all"
                     />
                   </div>
                 ))}
@@ -1280,7 +1278,7 @@ export function WorkflowAgentPage() {
             <div className="flex items-center gap-3">
               {isRunning ? (
                 <>
-                  <GlassCard animated padding="none" className="flex-1" accentHue={234} glow>
+                  <GlassCard padding="none" className="flex-1">
                     <div className="flex items-center gap-3 px-4 py-3">
                       <MapSpinner size={16} color="var(--accent-gold)" />
                       <span className="text-[12px] font-medium text-token-accent">
@@ -1341,9 +1339,6 @@ export function WorkflowAgentPage() {
             {/* ──── 执行完成总结 ──── */}
             {isTerminal && latestExec && (
               <GlassCard
-                animated
-                accentHue={latestExec.status === 'completed' ? 150 : 0}
-                glow={latestExec.status === 'completed'}
               >
                 <div className="flex items-center gap-2">
                   {latestExec.status === 'completed'
@@ -1409,7 +1404,7 @@ export function WorkflowAgentPage() {
                           setSelectedExecution(run);
                           setViewMode('execution-detail');
                         }}
-                        className="surface-row bg-token-card border border-token-nested flex items-center gap-3 rounded-[10px] px-3 py-2.5 cursor-pointer transition-all"
+                        className="surface-row bg-token-card border border-token-nested flex items-center gap-3 rounded-lg px-3 py-2.5 cursor-pointer transition-all"
                       >
                         {si && <Badge variant={si.variant} size="sm">{si.label}</Badge>}
                         <span className="text-[11px] text-token-muted">

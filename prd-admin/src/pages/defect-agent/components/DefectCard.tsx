@@ -1,3 +1,4 @@
+import { useShallow } from 'zustand/react/shallow';
 import { useState } from 'react';
 import * as DialogPrimitive from '@radix-ui/react-dialog';
 import { glassBadge } from '@/lib/glassStyles';
@@ -77,7 +78,7 @@ function isImageAttachment(att: DefectAttachment): boolean {
 }
 
 export function DefectCard({ defect }: DefectCardProps) {
-  const { selectedDefectId, setSelectedDefectId, removeDefectFromList, updateDefectInList, loadStats } = useDefectStore();
+  const { selectedDefectId, setSelectedDefectId, removeDefectFromList, updateDefectInList, loadStats } = useDefectStore(useShallow((s) => ({ selectedDefectId: s.selectedDefectId, setSelectedDefectId: s.setSelectedDefectId, removeDefectFromList: s.removeDefectFromList, updateDefectInList: s.updateDefectInList, loadStats: s.loadStats })));
   const userId = useAuthStore((s) => s.user?.userId);
   const [deleting, setDeleting] = useState(false);
   const [completing, setCompleting] = useState(false);
@@ -250,7 +251,7 @@ export function DefectCard({ defect }: DefectCardProps) {
 
   return (
     <>
-      <GlassCard glow={isSelected} animated className="p-0 overflow-hidden">
+      <GlassCard className="p-0 overflow-hidden">
         <div
           role="button"
           tabIndex={0}

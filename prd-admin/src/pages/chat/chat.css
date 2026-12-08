@@ -7,7 +7,7 @@
 .chat-page {
   display: grid;
   grid-template-columns: 232px 1fr;
-  gap: 12px;
+  gap: 28px;
   height: 100%;
   min-height: 0;
 }
@@ -17,15 +17,11 @@
   .chat-sidebar { display: none; }
 }
 
-/* ── 左：会话列表 ─────────────────────────────── */
+/* ── 左：会话列表。和正文同一个面，不画框也不画底 ── */
 .chat-sidebar {
   display: flex;
   flex-direction: column;
   min-height: 0;
-  border: 1px solid var(--border-faint);
-  border-radius: 14px;
-  background: var(--bg-card);
-  padding: 10px;
 }
 
 .chat-new {
@@ -37,7 +33,7 @@
   padding: 8px;
   margin-bottom: 10px;
   border: 0;
-  border-radius: 9px;
+  border-radius: var(--radius-item);
   cursor: pointer;
   font: inherit;
   font-size: 12.5px;
@@ -61,15 +57,13 @@
   align-items: center;
   gap: 6px;
   padding: 8px 9px;
-  border-radius: 9px;
+  border-radius: var(--radius-item);
   margin-bottom: 3px;
   cursor: pointer;
-  border: 1px solid transparent;
 }
 .chat-session:hover { background: var(--bg-card-hover); }
 .chat-session.is-active {
-  background: var(--bg-card-hover);
-  border-color: var(--border-subtle);
+  background: var(--bg-tertiary);
 }
 
 .chat-session-main { flex: 1; min-width: 0; }
@@ -93,7 +87,7 @@
   color: var(--text-muted);
   cursor: pointer;
   padding: 3px;
-  border-radius: 6px;
+  border-radius: var(--radius-tag);
   display: grid;
   place-items: center;
 }
@@ -106,7 +100,7 @@
   font: inherit;
   font-size: 12.4px;
   padding: 4px 7px;
-  border-radius: 7px;
+  border-radius: var(--radius-item);
   border: 1px solid var(--border-subtle);
   background: var(--bg-input);
   color: var(--text-primary);
@@ -127,9 +121,6 @@
   display: flex;
   flex-direction: column;
   min-height: 0;
-  border: 1px solid var(--border-faint);
-  border-radius: 14px;
-  background: var(--bg-card);
   overflow: hidden;
 }
 
@@ -137,9 +128,8 @@
   display: flex;
   align-items: center;
   gap: 9px;
-  padding: 11px 16px;
-  border-bottom: 1px solid var(--border-faint);
-  color: var(--accent-primary);
+  padding: 4px 0 12px;
+  color: var(--text-muted);
 }
 .chat-title {
   font-size: 13.6px;
@@ -160,9 +150,9 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  margin: 10px 16px 0;
+  margin: 0;
   padding: 8px 11px;
-  border-radius: 9px;
+  border-radius: var(--radius-item);
   font-size: 12.4px;
   background: var(--bg-input);
   color: var(--text-secondary);
@@ -181,7 +171,7 @@
   flex: 1;
   min-height: 0;
   overflow: auto;
-  padding: 18px 16px;
+  padding: 12px 0;
   display: flex;
   flex-direction: column;
   gap: 14px;
@@ -200,16 +190,16 @@
 .chat-starters { display: flex; flex-direction: column; gap: 7px; }
 .chat-starters button {
   padding: 9px 12px;
-  border-radius: 10px;
-  border: 1px solid var(--border-subtle);
-  background: var(--bg-input);
+  border-radius: var(--radius-control);
+  border: 0;
+  background: var(--nested-block-bg);
   color: var(--text-secondary);
   font: inherit;
   font-size: 12.5px;
   text-align: left;
   cursor: pointer;
 }
-.chat-starters button:hover { border-color: var(--accent-primary); color: var(--text-primary); }
+.chat-starters button:hover { background: var(--bg-card-hover); color: var(--text-primary); }
 
 .chat-msg { display: flex; gap: 11px; animation: chat-rise 0.3s cubic-bezier(0.2, 0.7, 0.3, 1) both; }
 @keyframes chat-rise {
@@ -220,7 +210,7 @@
 .chat-avatar {
   flex: 0 0 27px;
   height: 27px;
-  border-radius: 8px;
+  border-radius: var(--radius-item);
   display: grid;
   place-items: center;
   font-size: 10.5px;
@@ -234,9 +224,9 @@
 .chat-body { flex: 1; min-width: 0; }
 
 .chat-bubble {
-  border: 1px solid var(--border-faint);
-  border-radius: 12px;
-  padding: 10px 13px;
+  border: 0;
+  border-radius: var(--radius-card);
+  padding: 10px 14px;
   font-size: 13.6px;
   line-height: 1.75;
   white-space: pre-wrap;
@@ -244,7 +234,8 @@
   background: var(--bg-input);
   color: var(--text-primary);
 }
-.chat-msg.is-assistant .chat-bubble { background: var(--bg-nested, var(--bg-input)); }
+/* 回答直接铺在页面上，只有提问带浅底：一眼分得出谁在说，也不用再画框 */
+.chat-msg.is-assistant .chat-bubble:not(.is-failed) { padding: 2px 0 0; background: transparent; }
 
 .chat-bubble.is-failed {
   border-color: transparent;
@@ -266,7 +257,7 @@
   align-items: center;
   gap: 5px;
   padding: 4px 9px;
-  border-radius: 7px;
+  border-radius: var(--radius-item);
   border: 1px solid var(--border-subtle);
   background: transparent;
   color: var(--text-secondary);
@@ -293,7 +284,7 @@
   align-items: center;
   gap: 9px;
   padding: 9px 13px;
-  border-radius: 12px;
+  border-radius: var(--radius-control);
   font-size: 12.9px;
   color: var(--text-muted);
   background: var(--bg-input);
@@ -326,13 +317,13 @@
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 12.2px;
   padding: 1px 5px;
-  border-radius: 4px;
+  border-radius: var(--radius-tag);
   background: var(--bg-card-hover);
 }
 .chat-markdown pre {
   overflow-x: auto;
   padding: 11px 13px;
-  border-radius: 9px;
+  border-radius: var(--radius-item);
   background: var(--bg-card-hover);
   margin: 0 0 10px;
 }
@@ -349,17 +340,18 @@
   display: flex;
   align-items: flex-end;
   gap: 9px;
-  padding: 11px 16px 14px;
-  border-top: 1px solid var(--border-faint);
+  width: min(100%, 860px);
+  margin: 0 auto;
+  padding: 12px 0 4px;
 }
 .chat-composer textarea {
   flex: 1;
   resize: none;
   max-height: 160px;
   padding: 10px 13px;
-  border-radius: 11px;
-  border: 1px solid var(--border-subtle);
-  background: var(--bg-input);
+  border-radius: var(--radius-control);
+  border: 1px solid transparent;
+  background: var(--nested-block-bg);
   color: var(--text-primary);
   font: inherit;
   font-size: 13.8px;
@@ -375,7 +367,7 @@
   width: 36px;
   height: 36px;
   border: 0;
-  border-radius: 10px;
+  border-radius: var(--radius-control);
   background: var(--accent-primary);
   color: #fff;
   display: grid;
@@ -388,7 +380,7 @@
 /* ── 工具卡：等待期有阶段推进，完成后产物就地可见 ────────── */
 .chat-tool {
   border: 1px solid var(--border-subtle);
-  border-radius: 12px;
+  border-radius: var(--radius-control);
   overflow: hidden;
   background: var(--bg-input);
   margin-bottom: 8px;
@@ -420,7 +412,7 @@
 .chat-tool-steps s {
   text-decoration: none;
   padding: 2px 7px;
-  border-radius: 6px;
+  border-radius: var(--radius-tag);
   background: var(--bg-card);
   border: 1px solid var(--border-faint);
 }
@@ -479,7 +471,7 @@
   flex-wrap: wrap;
   margin: 0 12px 11px;
   padding: 9px 11px;
-  border-radius: 9px;
+  border-radius: var(--radius-item);
   font-size: 12.4px;
   background: rgba(95, 191, 127, 0.14);
   color: var(--text-secondary);
@@ -502,3 +494,7 @@
   color: var(--text-muted);
 }
 .chat-tool-note.is-bad { color: #d96a6a; }
+
+.chat-msg { width: min(100%, 860px); margin-inline: auto; }
+/* 正文居中后宽屏碰不到右下角的通知按钮，中等宽度要给它让位 */
+@media (min-width: 768px) and (max-width: 1359px) { .chat-composer { padding-right: 68px; } }

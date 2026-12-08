@@ -154,14 +154,14 @@ export function GitHubSyncWizard({ storeId, onClose, onFinished }: {
     // 底部那排「上一步 / 开启同步」正好落在 tab bar 的位置上，点不到。
     <div className="surface-backdrop fixed inset-0 z-[200] flex items-center justify-center"
       onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className="surface-popover rounded-[16px] p-6 flex flex-col"
+      <div className="surface-popover rounded-xl p-6 flex flex-col"
         style={{ width: 720, maxWidth: '94vw', maxHeight: '88vh', minHeight: 0 }}>
         <Header step={step} onClose={onClose} connectionLabel={connectionHeaderLabel(auth)}
           onSwitchAccount={reconnect} switching={switchingAccount}
           onDisconnect={() => void disconnect()} disconnecting={disconnecting} />
 
         {error && (
-          <div className="flex items-start gap-2 mb-3 px-3 py-2 rounded-[10px]"
+          <div className="flex items-start gap-2 mb-3 px-3 py-2 rounded-lg"
             style={{ background: 'rgba(239,68,68,0.08)', border: '1px solid rgba(239,68,68,0.16)' }}>
             <AlertCircle size={14} style={{ color: 'var(--accent-fg-error)', marginTop: 1 }} />
             <div className="flex-1 min-w-0">
@@ -241,7 +241,7 @@ function Header({ step, connectionLabel, onClose, onSwitchAccount, switching, on
     <div className="mb-4">
       <div className="flex items-center justify-between mb-3">
         <div className="flex items-center gap-2.5">
-          <div className="w-8 h-8 rounded-[10px] flex items-center justify-center"
+          <div className="w-8 h-8 rounded-lg flex items-center justify-center"
             style={{ background: `rgba(${ACCENT},0.08)`, border: `1px solid rgba(${ACCENT},0.12)` }}>
             <Github size={15} style={{ color: 'var(--accent-fg-violet)' }} />
           </div>
@@ -269,7 +269,7 @@ function Header({ step, connectionLabel, onClose, onSwitchAccount, switching, on
           </div>
         </div>
         <button onClick={onClose} aria-label="关闭"
-          className="hover-bg-soft w-7 h-7 rounded-[8px] flex items-center justify-center cursor-pointer transition-colors duration-200"
+          className="hover-bg-soft w-7 h-7 rounded-md flex items-center justify-center cursor-pointer transition-colors duration-200"
           style={{ color: 'var(--text-muted)' }}>
           <X size={15} />
         </button>
@@ -278,7 +278,7 @@ function Header({ step, connectionLabel, onClose, onSwitchAccount, switching, on
       <div className="flex items-center gap-1.5">
         {steps.map((s, i) => (
           <div key={s.key} className="flex items-center gap-1.5 flex-1">
-            <div className="flex items-center gap-1.5 flex-1 py-1.5 px-2 rounded-[8px] text-[11px] font-semibold transition-all duration-300"
+            <div className="flex items-center gap-1.5 flex-1 py-1.5 px-2 rounded-md text-[11px] font-semibold transition-all duration-300"
               style={{
                 background: i <= activeIndex ? `rgba(${ACCENT},0.1)` : 'var(--bg-nested)',
                 border: i <= activeIndex ? `1px solid rgba(${ACCENT},0.2)` : '1px solid var(--border-subtle)',
@@ -394,12 +394,12 @@ function ConnectStep({ oauthConfigured, replacing, onConnected, onError }: {
       </p>
 
       {phase === 'waiting' && flow ? (
-        <div className="rounded-[12px] p-4" style={{ background: 'var(--bg-nested)', border: '1px solid var(--border-subtle)' }}>
+        <div className="rounded-lg p-4" style={{ background: 'var(--bg-nested)', border: '1px solid var(--border-subtle)' }}>
           <div className="text-[12px] mb-2" style={{ color: 'var(--text-muted)' }}>
             在打开的 GitHub 页面粘贴这个配对码（没自动打开就点下面的「重新打开授权页」）：
           </div>
           <div className="flex items-center gap-2 mb-3">
-            <code className="text-[20px] font-mono font-bold tracking-[0.2em] px-3 py-2 rounded-[10px]"
+            <code className="text-[20px] font-mono font-bold tracking-[0.2em] px-3 py-2 rounded-lg"
               style={{ background: `rgba(${ACCENT},0.08)`, color: 'var(--accent-fg-violet)' }}>
               {flow.userCode}
             </code>
@@ -418,7 +418,7 @@ function ConnectStep({ oauthConfigured, replacing, onConnected, onError }: {
           </div>
         </div>
       ) : phase === 'denied' || phase === 'expired' ? (
-        <div className="rounded-[12px] p-4 mb-3"
+        <div className="rounded-lg p-4 mb-3"
           style={{ background: 'rgba(239,68,68,0.06)', border: '1px solid rgba(239,68,68,0.14)' }}>
           <div className="text-[12px] mb-2" style={{ color: 'var(--accent-fg-error)' }}>
             {phase === 'denied' ? '你在 GitHub 页面拒绝了授权。' : '配对码已超时失效。'}
@@ -426,7 +426,7 @@ function ConnectStep({ oauthConfigured, replacing, onConnected, onError }: {
           <Button variant="primary" size="xs" onClick={() => { setPhase('idle'); void start(); }}>重新发起授权</Button>
         </div>
       ) : !oauthConfigured ? (
-        <div className="rounded-[12px] p-4"
+        <div className="rounded-lg p-4"
           style={{ background: 'var(--bg-nested)', border: '1px solid var(--border-subtle)' }}>
           <div className="flex items-center gap-1.5 text-[12px] font-semibold mb-1.5" style={{ color: 'var(--text-primary)' }}>
             <AlertCircle size={13} style={{ color: 'var(--accent-fg-warning)' }} />
@@ -549,10 +549,10 @@ function RepoStep({ onSelected, onError }: {
       <div className="relative mb-3">
         <Search size={13} className="absolute left-3 top-1/2 -translate-y-1/2" style={{ color: 'var(--text-muted)' }} />
         <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="搜索仓库名"
-          className="prd-field w-full h-9 pl-8 pr-3 rounded-[10px] text-[13px] outline-none" />
+          className="prd-field w-full h-9 pl-8 pr-3 rounded-lg text-[13px] outline-none" />
       </div>
 
-      <div className="flex-1 rounded-[12px]"
+      <div className="flex-1 rounded-lg"
         style={{
           border: '1px solid var(--border-subtle)', minHeight: 0, maxHeight: '46vh',
           overflowY: 'auto', overscrollBehavior: 'contain',
@@ -609,7 +609,7 @@ function RepoStep({ onSelected, onError }: {
             </div>
           ) : (
             <select value={branch} onChange={(e) => setBranch(e.target.value)}
-              className="prd-field w-full h-9 px-3 rounded-[10px] text-[13px] outline-none">
+              className="prd-field w-full h-9 px-3 rounded-lg text-[13px] outline-none">
               {(branches.length > 0 ? branches.map((b) => b.name) : [branch]).map((name) => (
                 <option key={name} value={name}>{name}</option>
               ))}
@@ -788,7 +788,7 @@ function DirectoriesStep({ storeId, repo, branch, onBack, onDone, onCommitted, o
         <div className="relative flex-1">
           <Search size={13} className="absolute left-3 top-1/2 -translate-y-1/2" style={{ color: 'var(--text-muted)' }} />
           <input value={keyword} onChange={(e) => setKeyword(e.target.value)} placeholder="过滤目录路径"
-            className="prd-field w-full h-8 pl-8 pr-3 rounded-[10px] text-[12px] outline-none" />
+            className="prd-field w-full h-8 pl-8 pr-3 rounded-lg text-[12px] outline-none" />
         </div>
         <Button variant="ghost" size="xs" onClick={() => setSelected((prev) => setSelection(prev, visiblePaths, true))}>
           全选
@@ -801,7 +801,7 @@ function DirectoriesStep({ storeId, repo, branch, onBack, onDone, onCommitted, o
         </Button>
       </div>
 
-      <div className="flex-1 rounded-[12px] py-1"
+      <div className="flex-1 rounded-lg py-1"
         style={{
           border: '1px solid var(--border-subtle)', minHeight: 0, maxHeight: '46vh',
           overflowY: 'auto', overscrollBehavior: 'contain',
@@ -868,7 +868,7 @@ function DirectoryRow({ node, depth, selected, expanded, onToggle, onExpand }: {
         </button>
       <button onClick={() => onToggle(node.path)}
         className="flex-1 min-w-0 flex items-center gap-2 py-1.5 text-left cursor-pointer">
-        <span className="w-[14px] h-[14px] rounded-[4px] flex items-center justify-center shrink-0 transition-all duration-200"
+        <span className="w-[14px] h-[14px] rounded flex items-center justify-center shrink-0 transition-all duration-200"
           style={{
             background: checked ? `rgba(${ACCENT},0.9)` : 'transparent',
             border: checked ? `1px solid rgba(${ACCENT},0.9)` : '1px solid var(--border-strong)',
@@ -880,7 +880,7 @@ function DirectoryRow({ node, depth, selected, expanded, onToggle, onExpand }: {
           {directoryLabel(node)}
         </span>
         {node.recommended && (
-          <span className="text-[10px] px-1.5 py-0.5 rounded-[6px] shrink-0"
+          <span className="text-[10px] px-1.5 py-0.5 rounded shrink-0"
             style={{ background: `rgba(${ACCENT},0.1)`, color: 'var(--accent-fg-violet)' }}>
             默认同步
           </span>
@@ -923,7 +923,7 @@ function DoneStep({ result, repoFullName, branch, onClose }: {
         ：过一会儿手动刷新一下，就能看到条目从「同步中」变成拉好的文档。
       </p>
 
-      <div className="rounded-[12px] overflow-hidden mb-3" style={{ border: '1px solid var(--border-subtle)' }}>
+      <div className="rounded-lg overflow-hidden mb-3" style={{ border: '1px solid var(--border-subtle)' }}>
         {result.created.map((item) => (
           <div key={item.id} className="flex items-center gap-2 px-3 py-2"
             style={{ borderBottom: '1px solid var(--border-subtle)' }}>

@@ -121,7 +121,7 @@ export function SummaryPanel({ itemId, cached }: Props) {
   // ========== 空态 ==========
   if (!localResult && !isRunning && !finalError) {
     return (
-      <div className="rounded-lg border border-sky-500/20 bg-sky-500/[0.04] p-4">
+      <div className="rounded-lg bg-sky-500/[0.04] p-4">
         <div className="flex items-start gap-3">
           <div className="w-9 h-9 rounded-lg bg-sky-500/15 flex items-center justify-center shrink-0">
             <ScrollText size={18} className="text-sky-300" />
@@ -134,7 +134,7 @@ export function SummaryPanel({ itemId, cached }: Props) {
             <button
               type="button"
               onClick={handleStart}
-              className="mt-3 flex items-center gap-2 px-3 py-2 rounded-lg bg-sky-500 text-white text-xs font-semibold hover:bg-sky-400 transition"
+              className="mt-3 flex items-center gap-2 px-3 py-2 rounded-lg button-primary text-xs font-semibold transition"
             >
               <Wand2 size={14} />
               生成摘要
@@ -150,7 +150,7 @@ export function SummaryPanel({ itemId, cached }: Props) {
     const phaseText = sse.phaseMessage || '正在准备...';
     const preview = sse.typing; // 正文累积
     return (
-      <div className="rounded-lg border border-sky-500/30 bg-sky-500/[0.06] p-4 space-y-3">
+      <div className="rounded-lg bg-sky-500/[0.06] p-4 space-y-3">
         {liveModel?.model && <ModelBadge model={liveModel} />}
         <div className="flex items-center gap-2 text-sm text-sky-200">
           <MapSpinner size={16} />
@@ -181,7 +181,7 @@ export function SummaryPanel({ itemId, cached }: Props) {
   // ========== 错误 ==========
   if (finalError && !localResult) {
     return (
-      <div className="rounded-lg border border-red-500/30 bg-red-500/10 p-4 space-y-3">
+      <div className="rounded-lg bg-red-500/10 p-4 space-y-3">
         <div className="flex items-start gap-2 text-red-200 text-sm">
           <AlertTriangle size={16} className="mt-0.5 shrink-0" />
           <div>
@@ -223,7 +223,7 @@ function SummaryResult({ report, onRerun, error }: ResultProps) {
   const sections = useMemo(() => parseSections(report.markdown), [report.markdown]);
 
   return (
-    <div className="rounded-lg border border-sky-500/20 bg-sky-500/[0.04] p-4 space-y-4">
+    <div className="rounded-lg bg-sky-500/[0.04] p-4 space-y-4">
       {/* 模型信息横幅（rule.platform.ai-model-visibility）*/}
       {report.model && <ModelBadge model={{ model: report.model }} />}
 
@@ -263,14 +263,14 @@ function SummaryResult({ report, onRerun, error }: ResultProps) {
       </div>
 
       {error && (
-        <div className="text-xs text-[color:var(--accent-fg-amber)] bg-amber-500/10 border border-amber-500/30 rounded-lg px-3 py-2">
+        <div className="text-xs text-[color:var(--accent-fg-amber)] bg-amber-500/10 rounded-lg px-3 py-2">
           上次重跑出现问题：{error}。展示的是之前缓存的结果。
         </div>
       )}
 
       {/* 关键改动 */}
       {sections.keyChanges.length > 0 && (
-        <div className="rounded-lg border border-sky-500/20 bg-sky-500/5 p-3">
+        <div className="rounded-lg bg-sky-500/5 p-3">
           <div className="flex items-center gap-1.5 text-xs font-semibold text-sky-200 mb-2">
             <ListChecks size={14} />
             <span>关键改动</span>
@@ -304,7 +304,7 @@ function SummaryResult({ report, onRerun, error }: ResultProps) {
 
       {/* 审查建议 */}
       {sections.reviewAdvice && (
-        <div className="rounded-lg border border-violet-500/20 bg-violet-500/5 p-3">
+        <div className="rounded-lg bg-violet-500/5 p-3">
           <div className="flex items-center gap-1.5 text-xs font-semibold text-violet-200 mb-1.5">
             <Telescope size={14} />
             <span>审查建议</span>
@@ -346,7 +346,7 @@ function ThinkingBlock({ text, done }: ThinkingBlockProps) {
   }, [done]);
 
   return (
-    <div className="rounded-lg border border-violet-500/20 bg-violet-500/[0.04]">
+    <div className="rounded-lg bg-violet-500/[0.04]">
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}

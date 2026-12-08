@@ -38,6 +38,7 @@ import { branchAppNetworkName, branchNetworkIsolationEnabled, resolveAppNetworkP
 import { buildInfraPublishFlags, infraPublishBindHint, resolveInfraPublishHosts } from './infra-publish.js';
 import { evaluateInfraAuthentication } from './infra-auth-policy.js';
 import { applyMysqlConnectionDefaults, isMysqlFamilyImage, parseDeclaredMaxConnections, resolveConfiguredMysqlMaxConnections } from './infra-connection-defaults.js';
+import { execDeploymentCheck, isObservationUnknown } from './observation-recheck.js';
 import { admittedArtifactProfile, inspectDeploymentArtifacts, type ArtifactInspectionOptions } from './artifact-admission.js';
 import { configuredImageCacheGovernance } from './image-cache-governance.js';
 import { computeDeploymentConfigHash } from './deployment-version.js';
@@ -847,7 +848,7 @@ export class ContainerService {
       return { ...runtimeRef(runtime), aliasNetworks: [], connectedNetworks: [], networkName: undefined };
     }
     const format = '{"id":{{json .Id}},"running":{{json .State.Running}},"project":{{json (index .Config.Labels "cds.project.id")}},"branch":{{json (index .Config.Labels "cds.branch.id")}},"profile":{{json (index .Config.Labels "cds.profile.id")}},"networks":{{json .NetworkSettings.Networks}}}';
-    const result = await this.shell.exec(`docker inspect --format ${this.shellQuote(format)} ${this.shellQuote(runtime.containerId || runtime.containerName)}`, { timeout: 5000, executionLane: 'observation' });
+    const result = await execDeploymentCheck(this.shell, `docker inspect --format ${this.shellQuote(format)} ${this.shellQuote(runtime.containerId || runtime.containerName)}`, { timeout: 5000 });
     if (result.exitCode !== 0) {
       if (/No such (?:container|object)/i.test(combinedOutput(result))) return null;
       throw new Error('旧服务运行身份读取失败，保持旧入口');
@@ -888,8 +889,7 @@ export class ContainerService {
     }
     await this.remove(owned.containerId!, context);
     context.assertCurrent?.('after runtime retirement remove');
-    const after = await this.shell.exec(`docker inspect --format ${this.shellQuote('{{.Id}}')} ${this.shellQuote(owned.containerId!)}`,
-      { timeout: 5000, executionLane: 'observation' });
+    const after = await execDeploymentCheck(this.shell, `docker inspect --format ${this.shellQuote('{{.Id}}')} ${this.shellQuote(owned.containerId!)}`, { timeout: 5000 });
     if (after.exitCode === 0 || !/No such (?:container|object):/i.test(combinedOutput(after))) throw new Error('旧运行身份回收未确认，保留责任及容量占用');
     releaseMemory();
   }
@@ -1023,7 +1023,8 @@ export class ContainerService {
   ) {}
 
   inspectDeploymentArtifacts(profiles: readonly BuildProfile[], targetCommitSha: string, assertCurrent: () => void, options: ArtifactInspectionOptions = {}) {
-    return inspectDeploymentArtifacts(this.qualifiedShell(assertCurrent), profiles, targetCommitSha, assertCurrent, options);
+    // 等待产物的核验自带总预算和周期重试，超时按「继续等」处理；启动阶段的核验没有，才在这里重查。
+    return inspectDeploymentArtifacts(this.qualifiedShell(assertCurrent, !options.remainingMs), profiles, targetCommitSha, assertCurrent, options);
   }
 
   /**
@@ -1068,7 +1069,12 @@ export class ContainerService {
     logs?: ServerEventRecord['logs'];
     error?: { message: string };
   }> {
-    return collectContainerDiagnostics(this.shell, containerName, tailLines);
+    try { return await collectContainerDiagnostics(this.shell, containerName, tailLines); }
+    catch (error) {
+      // 诊断只是附带证据：查不到就如实写明，不能拦住回收，也不能盖掉原来的失败原因。
+      if (isObservationUnknown(error)) return { error: { message: `容器诊断没有查到：${error.message}` } };
+      throw error;
+    }
   }
 
   private noteLifecycleIntent(
@@ -1080,11 +1086,15 @@ export class ContainerService {
     return recordContainerLifecycleIntent({ containerName, kind, reason, ...context });
   }
 
-  private qualifiedShell(assertCurrent?: (step: string) => void): IShellExecutor {
-    if (!assertCurrent) return this.shell;
-    return { exec: (command, options) => this.shell.exec(command, {
-      ...options, beforeStart: () => { options?.beforeStart?.(); assertCurrent('执行槽就绪，重新检查部署资格'); },
-    }) };
+  private qualifiedShell(assertCurrent?: (step: string) => void, recheckObservations = true): IShellExecutor {
+    const exec: IShellExecutor['exec'] = (command, options) => {
+      const qualified = assertCurrent ? {
+        ...options, beforeStart: () => { options?.beforeStart?.(); assertCurrent('执行槽就绪，重新检查部署资格'); },
+      } : options;
+      return recheckObservations && options?.executionLane === 'observation'
+        ? execDeploymentCheck(this.shell, command, qualified!, assertCurrent) : this.shell.exec(command, qualified);
+    };
+    return { exec };
   }
 
   private async cleanupTemporaryContainer(containerName: string, entry: BranchEntry, profileId: string): Promise<void> {
@@ -1348,14 +1358,14 @@ export class ContainerService {
 
     const ffmpegPaths = ['/opt/ffmpeg-static/ffmpeg', '/usr/local/bin/ffmpeg', '/usr/bin/ffmpeg'];
     const ffprobePaths = ['/opt/ffmpeg-static/ffprobe', '/usr/local/bin/ffprobe', '/usr/bin/ffprobe'];
-    const findResult = await this.shell.exec(
+    const findResult = await execDeploymentCheck(this.shell,
       `for p in ${ffmpegPaths.join(' ')}; do [ -f "$p" ] && echo "$p" && break; done`,
       { timeout: 5000, executionLane: 'observation' }
     );
     const ffmpegPath = findResult.stdout?.trim();
     if (ffmpegPath) {
       plan = withReadOnlyTools(plan, [{source: ffmpegPath, target: '/usr/local/bin/ffmpeg'}]);
-      const findProbe = await this.shell.exec(
+      const findProbe = await execDeploymentCheck(this.shell,
         `for p in ${ffprobePaths.join(' ')}; do [ -f "$p" ] && echo "$p" && break; done`,
         { timeout: 5000, executionLane: 'observation' }
       );
@@ -1691,6 +1701,8 @@ export class ContainerService {
        * 失败风暴让编译绕过闸门（2026-07-16 队列堵死复盘）。
        */
       onSourceCompileFallback?: () => Promise<void>;
+      /** 调用方随后会做 waitForReadiness，存活检查查不到状态时可以留给它确认。 */
+      readinessFollows?: boolean;
       sourceStartAdmission?: SourceStartAdmission;
       /**
        * 版本台账里该分支该服务的历史构建镜像（由新到旧）。预构建镜像拉不到时，
@@ -2462,7 +2474,7 @@ export class ContainerService {
       // docker run -d returns immediately; the process inside may crash shortly after.
       // Poll a few times to catch early exits (e.g., ENOSPC, missing deps, syntax errors).
       try {
-        await this.waitForContainerAlive(service.containerName, onOutput);
+        await this.waitForContainerAlive(service.containerName, onOutput, { readinessFollows: context.readinessFollows, assertCurrent: context.assertCurrent });
         phaseCheck();
       } catch (err) {
         phaseCheck();
@@ -2683,6 +2695,7 @@ export class ContainerService {
   private async waitForContainerAlive(
     containerName: string,
     onOutput?: (chunk: string) => void,
+    options: { readinessFollows?: boolean; assertCurrent?: (step: string) => void } = {},
   ): Promise<void> {
     const CHECKS = 3;
     const INTERVAL_MS = 2000;
@@ -2690,10 +2703,16 @@ export class ContainerService {
     for (let i = 0; i < CHECKS; i++) {
       await new Promise(r => setTimeout(r, INTERVAL_MS));
 
-      const inspect = await this.shell.exec(
-        `docker inspect --format="{{.State.Status}}|{{.State.ExitCode}}" ${containerName}`,
-        { timeout: 5000, executionLane: 'observation' },
-      );
+      let inspect: ExecResult;
+      try {
+        inspect = await execDeploymentCheck(this.shell,
+          `docker inspect --format="{{.State.Status}}|{{.State.ExitCode}}" ${containerName}`, { timeout: 5000 }, options.assertCurrent);
+      } catch (error) {
+        // 查不到不等于容器退出。后面还有直连端口的就绪探测时由它下结论；没有就如实报「未确认」。
+        if (!options.readinessFollows || !isObservationUnknown(error)) throw error;
+        onOutput?.('── 存活检查没有查到容器状态，不按失败处理，交给就绪探测确认 ──\n');
+        return;
+      }
       if (inspect.exitCode !== 0) {
         throw new Error(`容器 "${containerName}" 已消失`);
       }
@@ -2706,7 +2725,8 @@ export class ContainerService {
       }
 
       if (status === 'exited' || status === 'dead') {
-        const logs = await this.getLogs(containerName, 30);
+        // 日志查不到也要如实报退出，不能被查询超时盖掉真正的失败。
+        const logs = await this.getLogs(containerName, 30).catch(() => '（容器日志暂时没有查到）');
         throw new Error(
           `容器 "${containerName}" 启动后退出 (exit code: ${exitCode}):\n${logs}`,
         );
@@ -2870,16 +2890,23 @@ export class ContainerService {
     const containerGaveUp = async (attempt: number): Promise<boolean> => {
       if (!containerName || attempt % 5 !== 0) return false;
       if (this.staticWebLogMessage(containerName) !== undefined) return !this.staticSites?.has(containerName);
-      const inspect = await this.shell.exec(
-        `docker inspect --format="{{.State.Status}}|{{.State.ExitCode}}" ${containerName}`,
-        { timeout: 5000, executionLane: 'observation' },
-      );
+      let inspect: ExecResult;
+      try {
+        inspect = await this.shell.exec(
+          `docker inspect --format="{{.State.Status}}|{{.State.ExitCode}}" ${containerName}`,
+          { timeout: 5000, executionLane: 'observation', executionPurpose: 'deployment-check' },
+        );
+      } catch (error) {
+        // 早退只是省时间；这次没查到就继续探测端口，下一轮再查。
+        if (isObservationUnknown(error)) return false;
+        throw error;
+      }
       const gone = inspect.exitCode !== 0;
       const [status, exitCode] = gone ? ['missing', ''] : inspect.stdout.trim().split('|');
       if (gone || status === 'exited' || status === 'dead') {
         consecutiveDead += 1;
         if (consecutiveDead >= 2) {
-          const logs = gone ? '' : await this.getLogs(containerName, 30);
+          const logs = gone ? '' : await this.getLogs(containerName, 30).catch(() => '');
           onOutput?.(`── 容器已退出 (status=${status}${exitCode ? `, exit ${exitCode}` : ''})，提前终止就绪等待 ──\n${logs ? logs + '\n' : ''}`);
           return true;
         }
@@ -3096,7 +3123,7 @@ export class ContainerService {
       return false;
     }
     try {
-      await this.waitForContainerAlive(containerName, onOutput);
+      await this.waitForContainerAlive(containerName, onOutput, { assertCurrent: context.assertCurrent });
       context.assertCurrent?.('after restart liveness');
       const diagnostics = await this.captureContainerDiagnostics(containerName, 80);
       context.assertCurrent?.('after restart diagnostics');
@@ -3701,12 +3728,12 @@ export class ContainerService {
       if (!(error instanceof UnsafeDeploymentStorageError)) throw error;
       storageRecreationError = error;
       if (!/^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/.test(service.containerName)) throw error;
-      const original = await this.shell.exec(identityQuery, {executionLane:'observation'});
+      const original = await execDeploymentCheck(this.shell, identityQuery, {});
       if (original.exitCode !== 0) throw error;
       storageReuseInspect = acceptExistingIdentity(original);
     }
     if (storageAdmission && !storageAdmission.originalContainerId && (!acceptedStoragePlan || storageAdmission.planDigest !== acceptedStoragePlan.digest || storageAdmission.imageReference !== service.dockerImage)) throw new UnsafeDeploymentStorageError(service.id, 'storage-admission-changed');
-    if (acceptedStoragePlan) await this.inspectAcceptedStorage(this.shell, acceptedStoragePlan);
+    if (acceptedStoragePlan) await this.inspectAcceptedStorage(this.qualifiedShell(), acceptedStoragePlan);
     const network = this.getNetworkForProject(service.projectId);
     await this.ensureNetwork(network);
 
@@ -3822,7 +3849,7 @@ export class ContainerService {
     if (!/^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/.test(service.containerName)) {
       throw new Error(`Infra service container name 含非法字符: ${JSON.stringify(service.containerName).slice(0, 80)}`);
     }
-    const observed = storageReuseInspect || await this.shell.exec(identityQuery, {executionLane:'observation'});
+    const observed = storageReuseInspect || await execDeploymentCheck(this.shell, identityQuery, {});
     const inspect = storageReuseInspect || (observed.exitCode === 0 ? acceptExistingIdentity(observed) : observed);
     if (inspect.exitCode !== 0) {
       const missing = ['Error: No such object: ', 'Error: no such object: ', 'error: no such object: ', 'Error response from daemon: No such container: '].map(prefix => prefix + service.containerName);
@@ -4337,7 +4364,7 @@ export class ContainerService {
   async getInfraHealth(containerName: string): Promise<'healthy' | 'unhealthy' | 'starting' | 'none'> {
     const result = await this.shell.exec(
       `docker inspect --format="{{.State.Health.Status}}" ${containerName} 2>/dev/null || echo none`,
-      { timeout: 5000, executionLane: 'observation' },
+      { timeout: 5000, executionLane: 'observation', executionPurpose: 'deployment-check' },
     );
     const status = result.stdout.trim();
     if (['healthy', 'unhealthy', 'starting'].includes(status)) {
@@ -4354,7 +4381,7 @@ export class ContainerService {
    */
   private async ensureNetwork(network?: string): Promise<void> {
     const target = network || this.config.dockerNetwork;
-    await ensureDockerNetworkWithReclaim(this.shell, target);
+    await ensureDockerNetworkWithReclaim(this.shell, target, { deploymentCheck: true });
   }
 
   /**

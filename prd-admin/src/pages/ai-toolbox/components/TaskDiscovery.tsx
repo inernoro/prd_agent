@@ -1,6 +1,5 @@
-import { useMemo, useState } from 'react';
+import { useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { DesktopDownloadDialog } from '@/components/ui/DesktopDownloadDialog';
 import { useToolboxStore } from '@/stores/toolboxStore';
 import type { ToolboxItem } from '@/services';
 import '@/components/workspace/workspace.css';
@@ -9,22 +8,21 @@ import '@/components/workspace/workspace.css';
 export function TaskDiscovery({
   items,
   compact = false,
+  recentOnly = false,
 }: {
   items: ToolboxItem[];
+  /** 只出任务下拉，住在工具行里 */
   compact?: boolean;
+  /** 只出「最近使用」；没有访问记录时整段不出，不留一条空行 */
+  recentOnly?: boolean;
 }) {
   const navigate = useNavigate();
-  const [downloadOpen, setDownloadOpen] = useState(false);
   const track = useToolboxStore((s) => s.trackRecentlyUsed);
   const activeTag = useToolboxStore((s) => s.activeTagFilter);
   const setTag = useToolboxStore((s) => s.setActiveTagFilter);
   const recent = useToolboxStore((s) => s.recentlyUsedIds);
   const select = useToolboxStore((s) => s.selectItem);
   function openRecent(item: ToolboxItem) {
-    if (item.agentKey === 'prd-agent') {
-      setDownloadOpen(true);
-      return;
-    }
     track(item.id);
     if (item.routePath) {
       if (item.agentKey === 'cds-agent') window.location.assign(item.routePath);
@@ -49,7 +47,7 @@ export function TaskDiscovery({
   if (compact)
     return (
       <select
-        className="workspace-select shrink-0"
+        className="toolbar-fill shrink-0"
         aria-label="按任务发现工具"
         value={activeTag || ''}
         onChange={(event) => setTag(event.target.value || null)}
@@ -62,13 +60,14 @@ export function TaskDiscovery({
         ))}
       </select>
     );
+  if (recentOnly && recentItems.length === 0) return null;
   return (
     <>
       <section
-        className="map-workspace task-discovery"
-        aria-label="按任务发现工具"
+        className={`map-workspace task-discovery${recentOnly ? ' recent-only' : ''}`}
+        aria-label={recentOnly ? '最近使用的工具' : '按任务发现工具'}
       >
-        <div className="task-discovery-tags">
+        {!recentOnly && <div className="task-discovery-tags">
           <strong>按任务发现</strong>
           <div className="ws-tabs">
             <button
@@ -90,7 +89,7 @@ export function TaskDiscovery({
               </button>
             ))}
           </div>
-        </div>
+        </div>}
         {recentItems.length > 0 && (
           <div className="task-discovery-recent">
             <span>最近使用</span>
@@ -106,10 +105,6 @@ export function TaskDiscovery({
           </div>
         )}
       </section>
-      <DesktopDownloadDialog
-        open={downloadOpen}
-        onOpenChange={setDownloadOpen}
-      />
     </>
   );
 }

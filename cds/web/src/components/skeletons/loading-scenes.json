@@ -113,10 +113,10 @@
   },
   {
     "route": "/task-schedule",
-    "name": "任务调度",
+    "name": "任务中心",
     "page": "pages/TaskSchedulePage.tsx",
     "kind": "rows",
-    "workspace": "fill"
+    "workspace": "bleed"
   },
   {
     "route": "/settings/:projectId",

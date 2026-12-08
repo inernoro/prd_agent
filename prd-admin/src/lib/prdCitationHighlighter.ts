@@ -1,6 +1,6 @@
 /**
  * PRD 引用高亮工具：在 PRD 预览内容中标记 AI 引用的文本片段。
- * 从 prd-desktop 移植，去除 Tauri 依赖。
+ * PRD 引用高亮。
  */
 import type { DocCitation } from '@/stores/prdPreviewNavStore';
 

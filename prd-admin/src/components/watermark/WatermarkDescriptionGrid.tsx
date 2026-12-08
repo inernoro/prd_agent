@@ -58,7 +58,7 @@ export const WatermarkDescriptionGrid: React.FC<WatermarkDescriptionGridProps> =
 
   return (
     <div
-      className={`surface-inset overflow-auto rounded-[6px] ${className}`}
+      className={`surface-inset overflow-auto rounded ${className}`}
     >
       <div className="grid grid-cols-2 gap-x-2 gap-y-0 p-1.5 text-[10px] text-token-muted">
         <InfoRow label="文本" value={data.text || '无'} />

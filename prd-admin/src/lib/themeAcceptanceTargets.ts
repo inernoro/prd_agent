@@ -34,7 +34,6 @@ export const THEME_ACCEPTANCE_TARGETS: readonly ThemeAcceptanceTarget[] = [
   { id: 'voc', path: '/team-activity', themes: BOTH_THEMES, states: ['default', 'populated-state'] },
   { id: 'command-palette', path: '/', themes: BOTH_THEMES, states: ['keyboard-overlay-open'] },
   { id: 'emergence', path: '/emergence', themes: BOTH_THEMES, states: ['default', 'hover-primary-card', 'empty-state', 'populated-state'] },
-  { id: 'project-route-agent', path: '/project-route-agent', themes: BOTH_THEMES, states: ['default', 'selected-tab', 'populated-state'] },
   { id: 'weekly-poster', path: '/weekly-poster', themes: BOTH_THEMES, states: ['populated-state', 'selected-page', 'dialog-open'] },
   { id: 'changelog', path: '/changelog', themes: BOTH_THEMES, states: ['default', 'selected-tab', 'populated-state'] },
   { id: 'document-store', path: '/document-store', themes: BOTH_THEMES, states: ['default', 'selected-page', 'populated-state'] },
@@ -53,7 +52,6 @@ export const THEME_ACCEPTANCE_TARGETS: readonly ThemeAcceptanceTarget[] = [
   settingsTarget('authz'),
   settingsTarget('data'),
   settingsTarget('infra-services'),
-  settingsTarget('update-accel'),
   settingsTarget('short-links'),
   settingsTarget('peer-sync'),
 ];

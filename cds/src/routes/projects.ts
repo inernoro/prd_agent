@@ -90,6 +90,7 @@ import { isAuthenticatedHuman, isHumanSystemOwner, verifiedHumanAccountId, type 
 import { buildAgentKeyCatalog, deriveAgentKeySource, parseRequestedKeyExpiry } from '../services/agent-key-catalog.js';
 import { canHumanAccessProject, isScopedHuman } from '../services/human-project-access.js';
 import { dtsCredentialAllowed } from '../services/dts-access.js';
+import type { AgentActivityStore } from '../services/agent-activity-store.js';
 
 type OnboardingRuntime = NonNullable<Project['onboardingRuntime']>;
 type OnboardingService = NonNullable<Project['onboardingServices']>[number];
@@ -116,6 +117,7 @@ function requestUserId(req: unknown): string | undefined {
 }
 
 export interface ProjectsRouterDeps {
+  workspaceDemoProject?: () => string | undefined;
   stateService: StateService;
   /** Shell for docker network create/inspect/rm. Injectable for tests. */
   shell: IShellExecutor;
@@ -123,6 +125,7 @@ export interface ProjectsRouterDeps {
   config?: CdsConfig;
   /** GitHub App client for project-scoped installation tokens during private-repo clone. */
   githubApp?: GitHubAppClient | null;
+  agentActivity?: Pick<AgentActivityStore, 'recent'>;
   /** Kept for backward compat with P1 callers; ignored. */
   legacyProjectName?: string;
 }
@@ -643,6 +646,15 @@ function toSummary(project: Project, stats: ProjectStats, usage?: ProjectResourc
   // 会让多项目列表膨胀到几 MB（Codex P2，PR #1647）。
   const { branchGroups: _branchGroups, ...rest } = projectIdentityResponse(project);
   return { ...rest, ...stats, resourceUsage: usage ?? null };
+}
+
+function projectActivityOrder(
+  a: Pick<ProjectSummary, 'legacyFlag' | 'runningServiceCount' | 'lastDeployedAt'>,
+  b: Pick<ProjectSummary, 'legacyFlag' | 'runningServiceCount' | 'lastDeployedAt'>,
+): number {
+  return Number(Boolean(b.legacyFlag)) - Number(Boolean(a.legacyFlag))
+    || b.runningServiceCount - a.runningServiceCount
+    || (b.lastDeployedAt || '').localeCompare(a.lastDeployedAt || '');
 }
 
 /** 把最近一次资源采样快照转成 projectId → usage 的查找表（无快照时空表）。 */
@@ -1818,6 +1830,19 @@ export function createProjectsRouter(deps: ProjectsRouterDeps): Router {
           ? trustedClusterIdentity(req)!.principalProjects?.includes(project.id) === true
           : hasActiveGrant(grants, principalId, project.id)))
         .filter((project) => !projectIds || projectIds.includes(project.id));
+      const demoId = deps.workspaceDemoProject?.();
+      if (req.query.view === 'workspace-picker') {
+        const options = projects.map(project => {
+          const { id, name, aliasName, legacyFlag } = project;
+          const { runningServiceCount, lastDeployedAt } = statsFor(project);
+          const mirror = project.mirror && (!isScopedHuman(req) || hasOwnerAccess(req, id)) ? true : undefined;
+          return { id, name, aliasName, mirror, legacyFlag, runningServiceCount, lastDeployedAt };
+        }).sort(projectActivityOrder).map(({ id, name, aliasName, mirror }) => ({ id, name, aliasName, mirror }));
+        const workspaceDemoProjectId = demoId === undefined ? undefined
+          : options.some(project => project.id === demoId && !project.mirror) ? demoId : null;
+        res.json({ projects: options, workspaceDemoProjectId });
+        return;
+      }
       const usageMap = resourceUsageLookup();
       // SECURITY P1 (2026-05-09): mask customEnv/defaultEnv for non-owners.
       // Static AI_ACCESS_KEY / cdsg_ global key callers get key names but
@@ -1830,18 +1855,10 @@ export function createProjectsRouter(deps: ProjectsRouterDeps): Router {
       // Sort: legacy pinned first (existing UX), then by runtime liveness
       // so projects with running services bubble up — useful once you
       // have many projects and only a few are active.
-      summaries.sort((a, b) => {
-        if (a.legacyFlag && !b.legacyFlag) return -1;
-        if (!a.legacyFlag && b.legacyFlag) return 1;
-        if (a.runningServiceCount !== b.runningServiceCount) {
-          return b.runningServiceCount - a.runningServiceCount;
-        }
-        const at = a.lastDeployedAt || '';
-        const bt = b.lastDeployedAt || '';
-        if (at !== bt) return bt.localeCompare(at);
-        return 0;
-      });
-      res.json({ projects: summaries, total: summaries.length, canManageProjects: !isScopedHuman(req) });
+      summaries.sort(projectActivityOrder);
+      const workspaceDemoProjectId = demoId === undefined ? undefined
+        : summaries.some(project => project.id === demoId && !project.mirror) ? demoId : null;
+      res.json({ projects: summaries, total: summaries.length, canManageProjects: !isScopedHuman(req), workspaceDemoProjectId });
     } catch (err) {
       const msg = (err as Error)?.message || String(err);
       // eslint-disable-next-line no-console
@@ -4724,6 +4741,21 @@ export function createProjectsRouter(deps: ProjectsRouterDeps): Router {
         status: e.revokedAt ? 'revoked' : 'active',
       })),
     });
+  });
+
+  router.get('/projects/:id/agent-keys/:keyId/activity', async (req, res) => {
+    const project = stateService.getProject(req.params.id);
+    const key = project && stateService.getAgentKeys(project.id).find(row => row.id === req.params.keyId);
+    if (!project || !key) return res.status(404).json({ error: 'key_not_found', message: '这个项目没有这把 Key' });
+    const mismatch = assertProjectAccess(req as unknown as { cdsProjectKey?: { projectId: string; keyId: string } }, project.id);
+    if (mismatch) return res.status(mismatch.status).json(mismatch.body);
+    try {
+      const items = await deps.agentActivity?.recent(project.id, key.id, 50) ?? [];
+      return res.set('Cache-Control', 'private, no-store').json({ keyId: key.id,
+        items: items.map(({ id, kind, text, object, ok, at, firstAt, count }) => ({ id, kind, text, object, ok, at, firstAt, count })) });
+    } catch {
+      return res.status(503).json({ error: 'activity_unavailable', message: '暂时读不到读写记录，请稍后重试' });
+    }
   });
 
   router.delete('/projects/:id/agent-keys/:keyId', (req, res) => {

@@ -184,11 +184,20 @@ async function responseJson(response) {
   catch { throw new Error(`CDS 返回非 JSON 响应（HTTP ${response.status}）`); }
 }
 
+/** 与 cdscli 共用本工作区收到控制权时留下的会话标识；没有收到过就不带。 */
+async function designSession(root) {
+  try {
+    const { session } = JSON.parse(await fs.readFile(path.join(root, '.cds', 'design-control.json'), 'utf8'));
+    return typeof session === 'string' && /^[A-Za-z0-9_-]{16,128}$/.test(session) ? session : undefined;
+  } catch { return undefined; }
+}
+
 export function createProjectApiClient(credentials, { fetchImpl = fetch, dispatcher } = {}) {
   const ownedDispatcher = dispatcher ?? new EnvHttpProxyAgent();
   async function request(method, endpoint, body) {
     const multipart = body instanceof FormData;
     const zip = Buffer.isBuffer(body);
+    const session = credentials.root && /^\/api\/projects\/[^/]+\/design(?:[/?]|$)/.test(endpoint) ? await designSession(credentials.root) : undefined;
     let response;
     try {
       response = await fetchImpl(`${credentials.host}${endpoint}`, {
@@ -196,6 +205,7 @@ export function createProjectApiClient(credentials, { fetchImpl = fetch, dispatc
         headers: {
           'Accept': 'application/json', 'User-Agent': 'curl/8.5.0 cds-code-review-mcp/1.0.0',
           'X-AI-Access-Key': credentials.projectKey, 'X-CDS-Agent': 'mcp',
+          ...(session ? { 'X-CDS-Design-Session': session } : {}),
           ...(body && !multipart ? { 'Content-Type': zip ? 'application/zip' : 'application/json' } : {}),
         },
         body: body ? (multipart || zip ? body : JSON.stringify(body)) : undefined,
@@ -210,6 +220,9 @@ export function createProjectApiClient(credentials, { fetchImpl = fetch, dispatc
       // audit log rather than being forwarded into the MCP conversation.
       if (response.status === 409 && parsed.error === 'plan_debt_closed') throw new Error('CDS HTTP 409: 请重新读取债务并选择仍未偿还的记录');
       if (response.status === 409 && parsed.error === 'design_intake_conflict') throw new Error('CDS HTTP 409: 请重新读取设计接入 intake，核对稿件、Git 目录和最新版本后再决定续版或新建');
+      if (response.status === 409 && ['design_control_lost', 'design_control_held', 'design_control_changed'].includes(parsed.error)) {
+        throw new Error('CDS HTTP 409: 这份稿件的控制权不在当前会话手上。先停下，不要接着写，用 cdscli design control 查看现在在谁手上');
+      }
       if (response.status === 409 && parsed.error === 'design_git_source_required') throw new Error('CDS HTTP 409: 项目 Git 尚找不到该稿件的提交与目录，请同步提交后重试');
       if (response.status === 403 && parsed.error === 'design_project_credential_required') {
         throw new Error('CDS HTTP 403: CDS 收到的是实例凭据。请用工作区凭据自检并核对代理配置');

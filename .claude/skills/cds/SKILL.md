@@ -1,13 +1,13 @@
 ---
 name: cds
 metadata:
-  version: 0.26.36
+  version: 0.26.41
 description: CDS (Cloud Dev Space) 的唯一入口：用户说「/cds <一句话>」，按 CDS 左侧菜单路由到对应任务，例如 /cds 建项目、/cds 部署这个分支、/cds 发布到 xx 环境、/cds 回滚、/cds 添加一个任务调度、/cds 加一个 xx 的监控、/cds 审查这次改动、/cds 记下这个决策、/cds 记一笔债、/cds 改 xx 模块的设计、/cds 领一个验收任务、/cds 给智能体授权、/cds 更新 CDS。也用于 CDS 授权接入、cdscli 命令、预览地址、部署记录和版本回滚。页面验收和验收报告的取证仍用 create-visual-test-to-kb；报告上传只是传输，不等于验收执行。
 ---
 
 # CDS — 核心技能：安全接入 / cdscli / 托管交付 / self-update / 分诊器
 
-> **版本**：v0.26.36 | **状态**：已落地 | **触发**：`/cds <一句话>`（按菜单路由，见下表）、`/cds`、`/cds-auth`、"接入 CDS"、"CDS 授权"、"部署记录"、"版本回滚"、"预览地址"、"工程规划"、"CDS 设计接入"
+> **版本**：v0.26.41 | **状态**：已落地 | **触发**：`/cds <一句话>`（按菜单路由，见下表）、`/cds`、`/cds-auth`、"接入 CDS"、"CDS 授权"、"部署记录"、"版本回滚"、"预览地址"、"工程规划"、"CDS 设计接入"
 
 > **冷热分离**：
 > - 接入新项目、生成 compose、上传 YAML → **`cds-project-scan`**（冷路径）
@@ -19,6 +19,7 @@ description: CDS (Cloud Dev Space) 的唯一入口：用户说「/cds <一句话
 用户只说 `/cds <一句话>`，按 CDS 左侧菜单找到对应的任务，照「先读」加载技能和文档再做。CDS 的每一环都从这里进：建项目、部署、发布、任务调度、监控、审查、规划和债务、设计、验收。
 
 - **`/cds` 是范围技能，精准技能各管一段**。出稿、修订或发布框架用 [cds-design](../cds-design/SKILL.md)。`/cds 帮我实现 DSN-xxx` 或按交接清单实现时，先读 [cds-build](../cds-build/SKILL.md)。
+- **设计验收**。答题、复验走 [cds-build](../cds-build/SKILL.md)。用户要求「加验收方式、加一题、登记题型」时，先按 [验收题目](reference/design-intake.md#验收题目)读取当前稿件和项目方式，再登记到已有稿件或验收中心模板。
 - **开工前先确认技能是最新的**：`node <技能根>/cds/scripts/skill-fresh.mjs`。用户说「获取最新代码」时也要跑：拉代码不会更新已经加载的技能（项目技能从主检出读，主检出可能落后）。返回过期（退出码 1）就按它给的路径改读最新的 SKILL.md 和 reference/，有归档地址时按接入说明下载、验包并更新当前工作区。已有授权可复用后再次自检。
 - 一句话能对上下表就直接做，**不要再问**；对不上时列出菜单名问一次。
 - 单独 `/cds` 或「帮我看看 cds」：先读当前仓库绑定的项目和页面，再按菜单问一句要做什么。
@@ -31,7 +32,7 @@ description: CDS (Cloud Dev Space) 的唯一入口：用户说「/cds <一句话
 | --- | --- |
 | 项目列表 | `/cds 建项目`、`/cds 接入一个仓库`、`/cds 有哪些项目`、`/cds 看项目状态` |
 | 发布中心 | `/cds 发布到 xx 环境`、`/cds 上线`、`/cds 回滚到上一个版本` |
-| 任务调度 | `/cds 添加一个任务调度`、`/cds 每天 9 点跑 xx` |
+| 任务中心 | `/cds 添加一个任务调度`、`/cds 每天 9 点跑 xx` |
 | 验收中心 | `/cds 跑 DSN-xxx 的验收`、`/cds 领一个验收任务` |
 | 监控中心 | `/cds 加一个 xx 的监控`、`/cds CDS 健康吗`、`/cds 看慢请求和错误` |
 | 代码审查报告 | `/cds 审查这次改动`、`/cds 上传审查报告` |
@@ -432,21 +433,7 @@ $CLI debt stats
 
 收到「请阅读 CDS 设计接入并按规范提交」或 `/cds 改 xx 模块的设计` 时，先读 [CDS 设计接入](reference/design-intake.md)。通过已绑定项目的 MCP 读取接入清单，确认同一稿件的最新版本、稳定标识和来源。首发、同稿续版和新模块按同一协议操作。能回读的先查，仍有歧义时在动笔前一次澄清。
 
-发布只走两条程序命令：先 `node scripts/design/release.mjs check --dir design/<目录>`，生成版本差异并运行 G-01 至 G-11，被驳回就按规则编号修改；发布成功后运行 `release.mjs register --commit <来源提交>` 登记版本。详见[程序做门禁](reference/design-intake.md#程序做门禁智能体只做输入)。
-
-发布前必须按 [出稿与发布前自查](reference/design-intake.md#出稿与发布前自查) 执行，结果写进交付说明：
-- 逐画面和实施基线对比，每处差异写明有意改动还是回退；
-- 在 CDS 预览容器里自检，零报错（CSP 不允许嵌套 `data:` 页面，原型是不透明源，没有存储）；
-- 按角色和任务亲自走查。
-
-自检通过不代表稿件可用，问题要在用户发现之前由设计方找出。
-
-发布前必须按 [出稿与发布前自查](reference/design-intake.md#出稿与发布前自查) 执行，结果写进交付说明：
-- 逐画面对照实施基线，首稿或尚无基线时记录已确认需求、采用框架及对应正式页面；
-- 用 `cdscli design preview` 在 CDS 预览容器里自检，核对嵌套画面和全部控制台记录；
-- 按角色和任务亲自走查。
-
-自检通过不代表稿件可用，问题要在用户发现之前由设计方找出。
+出稿按 [设计闭环](reference/design-loop.md#三出稿)：先分大小，重大视觉给几套能玩的样张挑一次，先打通最短的真实路径。发布只走两条程序命令：`node scripts/design/release.mjs check --dir design/<目录>` 查完全部规则（G-01 至 G-14），被驳回就按编号修改；发布成功后 `release.mjs register --commit <来源提交>`。没过检查之前不请用户看。
 
 从 CDS「设计」页的「接入 Agent」复制设计发布口令。用 `cdscli --workspace-credential setup-check --host <CDS 地址> --project <项目 ID> --design-access publish` 验证并复用当前工作区的设计发布授权。缺少权限时，由智能体用 `cdscli --workspace-credential connect --host <CDS 地址> --project <项目 ID> --design-access publish --agent <智能体名称>` 发起申请。系统所有者在「项目」页右下角「授权申请」核对项目和智能体，点击「批准设计发布」。等待中断时，在同一工作区用原命令继续领取。保存后再次自检。已有普通项目绑定且需要设计授权时，在独立工作区接入。实施反馈和只读任务可分别申请 `feedback` 与 `read`。
 

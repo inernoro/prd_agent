@@ -169,10 +169,6 @@ export const api = {
       timeseries: () => '/api/logs/llm/timeseries',
       sessions: () => '/api/logs/llm/sessions',
     },
-    desktopPresence: {
-      list: () => '/api/logs/desktop-presence',
-      byUserId: (userId: string) => `/api/logs/desktop-presence/${userId}`,
-    },
     settings: {
       llm: () => '/api/logs/settings/llm',
     },
@@ -201,23 +197,6 @@ export const api = {
     byKey: (skillKey: string) => `/api/skills/${encodeURIComponent(skillKey)}`,
   },
 
-  // ============ Skill Agent 技能引导创建 ============
-  skillAgent: {
-    createSession: () => '/api/skill-agent/sessions',
-    session: (sessionId: string) => `/api/skill-agent/sessions/${sessionId}`,
-    sendMessage: (sessionId: string) => `/api/skill-agent/sessions/${sessionId}/messages`,
-    save: (sessionId: string) => `/api/skill-agent/sessions/${sessionId}/save`,
-    autoTest: (sessionId: string) => `/api/skill-agent/sessions/${sessionId}/auto-test`,
-    exportMd: (sessionId: string) => `/api/skill-agent/sessions/${sessionId}/export/md`,
-    exportZip: (sessionId: string) => `/api/skill-agent/sessions/${sessionId}/export/zip`,
-    testSkill: (skillKey: string) => `/api/skill-agent/test/${encodeURIComponent(skillKey)}`,
-    skillMd: (skillKey: string) => `/api/skill-agent/skills/${encodeURIComponent(skillKey)}/md`,
-    exportSkillZip: (skillKey: string) => `/api/skill-agent/skills/${encodeURIComponent(skillKey)}/export/zip`,
-    drafts: () => '/api/skill-agent/sessions/drafts',
-    publish: (skillKey: string) => `/api/skill-agent/skills/${encodeURIComponent(skillKey)}/publish`,
-    unpublish: (skillKey: string) => `/api/skill-agent/skills/${encodeURIComponent(skillKey)}/unpublish`,
-    plaza: () => '/api/skill-agent/plaza',
-  },
 
   // ============ Prompts (系统提示词 + 覆盖) ============
   prompts: {
@@ -264,19 +243,6 @@ export const api = {
 
   // ============ Assets 资源管理 ============
   assets: {
-    desktop: {
-      skins: {
-        list: () => '/api/assets/desktop/skins',
-        byId: (id: string) => `/api/assets/desktop/skins/${id}`,
-      },
-      keys: {
-        list: () => '/api/assets/desktop/keys',
-        byId: (id: string) => `/api/assets/desktop/keys/${id}`,
-      },
-      upload: () => '/api/assets/desktop/upload',
-      matrix: () => '/api/assets/desktop/matrix',
-    },
-    desktopBranding: () => '/api/assets/desktop-branding',
     avatars: {
       nohead: () => '/api/assets/avatars/nohead',
     },
@@ -412,7 +378,6 @@ export const api = {
       /** 仅文生图(text2img)可用的模型池——分镜台关键帧等纯文生图场景用，避免选到 img2img/vision-only 池 */
       modelsText2Img: () => '/api/visual-agent/image-gen/models/text2img',
       /** 视觉分镜台：把想法/文章拆成镜头（含每镜关键帧图 prompt + 运动 prompt） */
-      storyboardScript: () => '/api/visual-agent/image-gen/storyboard-script',
       /** 根据平台侧模型ID获取适配信息（尺寸选项等） */
       adapterInfo: (modelId: string) => `/api/visual-agent/image-gen/adapter-info?modelId=${encodeURIComponent(modelId)}`,
       /** Visual Agent 域内日志查询（避免跨权限调用 /api/logs/llm） */
@@ -887,6 +852,8 @@ export const api = {
     list: () => '/api/marketplace/skills',
     favorites: () => '/api/marketplace/skills/favorites',
     tags: () => '/api/marketplace/skills/tags',
+    picks: () => '/api/marketplace/skills/picks',
+    pick: (id: string) => `/api/marketplace/skills/${id}/pick`,
     upload: () => '/api/marketplace/skills/upload',
     fork: (id: string) => `/api/marketplace/skills/${id}/fork`,
     favorite: (id: string) => `/api/marketplace/skills/${id}/favorite`,
@@ -1332,6 +1299,7 @@ export const api = {
     revisionPrivateSources: (siteId: string, revisionId: string) => `/api/web-pages/${siteId}/edits/revisions/${revisionId}/private-sources`,
     rollbackRevision: (siteId: string, revisionId: string) => `/api/web-pages/${siteId}/edits/revisions/${revisionId}/rollback`,
     rejectRevision: (siteId: string, revisionId: string) => `/api/web-pages/${siteId}/edits/revisions/${revisionId}/reject`,
+    rateRevision: (siteId: string, revisionId: string) => `/api/web-pages/${siteId}/edits/revisions/${revisionId}/rating`,
   },
   designArtifacts: {
     runtimeCapabilities: () => '/api/design-artifacts/runtime-capabilities',
@@ -1391,8 +1359,6 @@ export const api = {
     visibility: (id: string) => `/api/submissions/${id}/visibility`,
     delete: (id: string) => `/api/submissions/${id}`,
     like: (id: string) => `/api/submissions/${id}/likes`,
-    migrate: () => '/api/submissions/migrate',
-    migrateLiterary: () => '/api/submissions/migrate-literary',
     adminWithdraw: (id: string) => `/api/submissions/${id}/admin-withdraw`,
   },
 
@@ -1642,15 +1608,37 @@ export const api = {
       list: () => '/api/emergence/trees',
       create: () => '/api/emergence/trees',
       detail: (treeId: string) => `/api/emergence/trees/${treeId}`,
-      delete: (treeId: string) => `/api/emergence/trees/${treeId}`,
-      emerge: (treeId: string) => `/api/emergence/trees/${treeId}/emerge`,
-      export: (treeId: string) => `/api/emergence/trees/${treeId}/export`,
       unpublish: (treeId: string) => `/api/emergence/trees/${treeId}/unpublish`,
+      materials: (treeId: string) => `/api/emergence/trees/${treeId}/materials`,
+      material: (treeId: string, materialId: string) => `/api/emergence/trees/${treeId}/materials/${materialId}`,
+      uploads: (treeId: string) => `/api/emergence/trees/${treeId}/uploads`,
+      runs: (treeId: string) => `/api/emergence/trees/${treeId}/runs`,
     },
     nodes: {
       update: (nodeId: string) => `/api/emergence/nodes/${nodeId}`,
-      delete: (nodeId: string) => `/api/emergence/nodes/${nodeId}`,
-      explore: (nodeId: string) => `/api/emergence/nodes/${nodeId}/explore`,
+      works: (nodeId: string) => `/api/emergence/nodes/${nodeId}/works`,
+    },
+    runs: {
+      cancel: (runId: string) => `/api/emergence/runs/${runId}/cancel`,
+      stream: (runId: string) => `/api/emergence/runs/${runId}/stream`,
+    },
+    works: {
+      detail: (workId: string) => `/api/emergence/works/${workId}`,
+      bySite: (siteId: string) => `/api/emergence/works/by-site/${siteId}`,
+      store: (workId: string) => `/api/emergence/works/${workId}/store`,
+      byEntry: (entryId: string) => `/api/emergence/works/by-entry/${entryId}`,
+      trial: (workId: string) => `/api/emergence/works/${workId}/trial`,
+      settleTrial: (workId: string) => `/api/emergence/works/${workId}/trial/settle`,
+      plan: (workId: string) => `/api/emergence/works/${workId}/plan`,
+    },
+    sample: () => '/api/emergence/sample',
+    lenses: {
+      list: () => '/api/emergence/lenses',
+      removeDeck: () => '/api/emergence/lenses/remove-deck',
+      pins: () => '/api/emergence/lenses/pins',
+    },
+    probes: {
+      settle: (probeId: string) => `/api/emergence/probes/${probeId}/settle`,
     },
   },
 

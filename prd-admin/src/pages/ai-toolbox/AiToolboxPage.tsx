@@ -1,11 +1,11 @@
+import { useShallow } from 'zustand/react/shallow';
 import { TaskDiscovery } from './components/TaskDiscovery';
 import { useEffect, useMemo, useState } from 'react';
 import { useHistoryBackedView } from '@/hooks/useHistoryBackedView';
 import { Surface } from '@/components/design/Surface';
-import { useToolboxStore, type ToolboxCategory } from '@/stores/toolboxStore';
+import { useToolboxStore, BUILTIN_TOOLS, type ToolboxCategory } from '@/stores/toolboxStore';
 import {
   Package,
-  Boxes,
   Search,
   Plus,
   User,
@@ -14,9 +14,7 @@ import {
   X,
   LayoutGrid,
   List,
-  ChevronDown,
 } from 'lucide-react';
-import { MapSectionLoader } from '@/components/ui/VideoLoader';
 import { Button } from '@/components/design/Button';
 import { useBreakpoint } from '@/hooks/useBreakpoint';
 import { ToolCard } from './components/ToolCard';
@@ -25,8 +23,8 @@ import { ToolEditor } from './components/ToolEditor';
 import { ToolRunner } from './components/ToolRunner';
 import { BasicCapabilities } from './components/BasicCapabilities';
 import { QuickCreateWizard } from './components/QuickCreateWizard';
-import { ToolboxPageShell, ToolboxSegmentedControl, type ToolboxSegmentedItem } from './components/ToolboxShell';
-import { MobileToolboxView } from './MobileToolboxView';
+import { ToolboxPageShell, type ToolboxSegmentedItem } from './components/ToolboxShell';
+import { SegmentPills } from '@/components/design/SegmentPills';
 import {
   readToolboxDisplayMode,
   writeToolboxDisplayMode,
@@ -70,8 +68,7 @@ export default function AiToolboxPage() {
     pageTab,
     category,
     searchQuery,
-    items,
-    itemsLoading,
+    items: loadedItems,
     selectedItem,
     favoriteIds,
     funcKindFilter,
@@ -83,7 +80,10 @@ export default function AiToolboxPage() {
     setActiveTagFilter,
     loadItems,
     startCreate,
-  } = useToolboxStore();
+  } = useToolboxStore(useShallow((s) => ({ view: s.view, pageTab: s.pageTab, category: s.category, searchQuery: s.searchQuery, items: s.items, selectedItem: s.selectedItem, favoriteIds: s.favoriteIds, funcKindFilter: s.funcKindFilter, activeTagFilter: s.activeTagFilter, setPageTab: s.setPageTab, setCategory: s.setCategory, setSearchQuery: s.setSearchQuery, setFuncKindFilter: s.setFuncKindFilter, setActiveTagFilter: s.setActiveTagFilter, loadItems: s.loadItems, startCreate: s.startCreate })));
+
+  // 接口返回前先用内置清单：首屏立刻有内容，自建和公开的到了再并进来
+  const items = loadedItems.length > 0 ? loadedItems : BUILTIN_TOOLS;
 
   useEffect(() => {
     loadItems();
@@ -137,7 +137,16 @@ export default function AiToolboxPage() {
     return searchToolboxItems(result, searchQuery);
   }, [items, category, searchQuery, favoriteIds, funcKindFilter, activeTagFilter]);
 
-  const gridLoading = itemsLoading;
+  // 能直接用的排前面，还在开发的单独一组。搜索时按相关度排，不拆组。
+  const groups = useMemo(() => {
+    const ready = filteredItems.filter((item) => !item.wip);
+    const wip = filteredItems.filter((item) => item.wip);
+    if (searchQuery.trim() || ready.length === 0 || wip.length === 0) return [{ key: 'all', title: '', note: '', items: filteredItems }];
+    return [
+      { key: 'ready', title: '可以直接用', note: '', items: ready },
+      { key: 'wip', title: '开发中', note: '可以打开试用，功能还会变', items: wip },
+    ];
+  }, [filteredItems, searchQuery]);
 
   // Render based on current view
   if (view === 'detail' && selectedItem) {
@@ -189,86 +198,68 @@ export default function AiToolboxPage() {
     );
   };
 
-  // 移动端「发现」：原生手机浏览体验（首屏即时出内容，不卡加载动画）
-  if (isMobile) {
-    return <MobileToolboxView />;
-  }
+  const search = (
+    <div className="toolbox-discovery-search">
+      <Search size={15} aria-hidden />
+      <input
+        type="search"
+        aria-label="搜索工具"
+        data-tour-id="toolbox-search"
+        placeholder="搜索工具"
+        value={searchQuery}
+        onChange={(e) => setSearchQuery(e.target.value)}
+      />
+      {searchQuery && (
+        <button type="button" onClick={() => setSearchQuery('')} aria-label="清空搜索"><X size={13} /></button>
+      )}
+    </div>
+  );
+  const createButton = <Button variant="primary" size="sm" onClick={startCreate} aria-label="创建智能体"><Plus size={14} />{!isMobile && '创建智能体'}</Button>;
 
-  // Grid view (default, 桌面)
   return (
     <ToolboxPageShell
       pageTab={pageTab}
-      onPageTabChange={setPageTab}
+      onPageTabChange={isMobile ? undefined : setPageTab}
       contentClassName="overflow-auto"
       className="toolbox-gallery"
       primaryAction={
-        <div className="toolbox-header-actions">
-          <div className="toolbox-discovery-search">
-            <Search size={15} aria-hidden />
-            <input
-              type="search"
-              aria-label="搜索工具"
-              data-tour-id="toolbox-search"
-              placeholder="搜索工具"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-            />
-            {searchQuery && (
-              <button type="button" onClick={() => setSearchQuery('')} aria-label="清空搜索"><X size={13} /></button>
-            )}
-          </div>
-          <Button variant="primary" size="sm" onClick={startCreate}>
-            <Plus size={14} />创建智能体
-          </Button>
+        <div className={isMobile ? "toolbox-mobile-head" : "toolbox-header-actions"}>
+          {search}
+          {createButton}
         </div>
       }
       controls={
         <div className="toolbox-gallery-toolbar">
-          <ToolboxSegmentedControl
-            items={CATEGORY_TABS}
-            activeKey={category}
-            label="工具分类"
-            compact
+          <SegmentPills
+            semantics="tabs"
+            ariaLabel="工具分类"
+            options={CATEGORY_TABS.map(({ key, ...tab }) => ({ ...tab, value: key }))}
+            value={category}
             onChange={(key) => setCategory(key as ToolboxCategory)}
           />
           <div className="toolbox-gallery-options">
-            <div className="toolbox-kind-select">
-              <Boxes size={13} className="toolbox-kind-icon" aria-hidden />
-              <select
-                aria-label="工具类型"
-                value={funcKindFilter}
-                onChange={(e) => setFuncKindFilter(e.target.value as 'all' | 'agent' | 'tool')}
-              >
-                {KIND_TABS.map((kind) => <option key={kind.key} value={kind.key}>{kind.label}</option>)}
-              </select>
-              <ChevronDown size={13} aria-hidden />
-            </div>
-            <div className="toolbox-display-switch" role="group" aria-label="展示方式">
-              {DISPLAY_MODES.map((mode) => {
-                const Icon = mode.icon;
-                const active = mode.key === displayMode;
-                return (
-                  <button
-                    key={mode.key}
-                    type="button"
-                    className="toolbox-display-option"
-                    data-active={active}
-                    aria-pressed={active}
-                    aria-label={mode.label}
-                    title={mode.description}
-                    onClick={() => handleDisplayModeChange(mode.key)}
-                  >
-                    <Icon size={15} aria-hidden />
-                  </button>
-                );
-              })}
-            </div>
-            <span className="toolbox-gallery-count" role="status" aria-live="polite">{filteredItems.length} 个工具</span>
+            {/* 按任务筛选与「类型」是同一类动作，收成同一排的下拉；原先单独占一整行 */}
+            <TaskDiscovery items={items} compact />
+            <select
+              className="toolbar-fill"
+              aria-label="工具类型"
+              value={funcKindFilter}
+              onChange={(e) => setFuncKindFilter(e.target.value as 'all' | 'agent' | 'tool')}
+            >
+              {KIND_TABS.map((kind) => <option key={kind.key} value={kind.key}>{kind.label}</option>)}
+            </select>
+            <SegmentPills
+              ariaLabel="展示方式"
+              options={DISPLAY_MODES.map((mode) => ({ value: mode.key, label: mode.label, icon: <mode.icon size={15} aria-hidden />, iconOnly: true }))}
+              value={displayMode}
+              onChange={handleDisplayModeChange}
+            />
+            <span className="sr-only" role="status" aria-live="polite">{filteredItems.length} 个工具</span>
           </div>
         </div>
       }
     >
-      <TaskDiscovery items={items} />
+      <TaskDiscovery items={items} recentOnly />
       {hasActiveFilters && (
         <div className="toolbox-results-heading">
           <div className="toolbox-results-title">
@@ -283,11 +274,7 @@ export default function AiToolboxPage() {
         </div>
       )}
 
-      {gridLoading ? (
-        <div className="flex items-center justify-center h-48">
-          <MapSectionLoader text="加载中..." />
-        </div>
-      ) : filteredItems.length === 0 ? (
+      {filteredItems.length === 0 ? (
         <Surface variant="inset" className="toolbox-discovery-empty flex flex-col items-center justify-center gap-4 rounded-xl">
           <div className="toolbox-empty-icon">
             {category === 'favorite' && !hasActiveFilters ? <Star size={25} /> : <Package size={25} />}
@@ -305,16 +292,22 @@ export default function AiToolboxPage() {
           )}
         </Surface>
       ) : (
-        <div className="toolbox-card-grid" data-display-mode={displayMode}>
-          {filteredItems.map((item) => (
-            <ToolCard
-              key={item.id}
-              item={item}
-              source={item.ownership === 'others' ? 'marketplace' : 'mine'}
-              displayMode={displayMode}
-            />
-          ))}
-        </div>
+        groups.map((group) => (
+          <section key={group.key} className="toolbox-group" aria-label={group.title}>
+            {group.title && <h2 className="toolbox-group-heading">{group.title}<span>{group.items.length}</span>{group.note && <small>{group.note}</small>}</h2>}
+            <div className="toolbox-card-grid" data-display-mode={displayMode}>
+              {group.items.map((item) => (
+                <ToolCard
+                  key={item.id}
+                  item={item}
+                  source={item.ownership === 'others' ? 'marketplace' : 'mine'}
+                  displayMode={displayMode}
+                  showWip={groups.length === 1}
+                />
+              ))}
+            </div>
+          </section>
+        ))
       )}
     </ToolboxPageShell>
   );

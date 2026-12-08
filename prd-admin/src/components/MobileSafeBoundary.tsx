@@ -1,5 +1,7 @@
 import React from 'react';
-import { RefreshCw, Home, Copy, ChevronDown, ChevronUp } from 'lucide-react';
+import { RefreshCw } from 'lucide-react';
+import { Button } from '@/components/design/Button';
+import { EmptyState } from '@/components/design/ListPage';
 import { recordClientError } from '@/lib/clientErrorReporter';
 
 interface Props {
@@ -11,36 +13,55 @@ interface Props {
 interface State {
   error: Error | null;
   errorInfo: React.ErrorInfo | null;
-  expanded: boolean;
+  /** 变一次就把整页重新挂载一次 */
+  attempt: number;
 }
 
-const ASSET_RELOAD_KEY = 'prd-admin:asset-load-reload-once';
+const ASSET_RELOAD_KEY = 'prd-admin:asset-load-reloaded-at';
+/** 两次自动刷新至少隔这么久，文件真的缺了也不会一直刷 */
+const ASSET_RELOAD_INTERVAL_MS = 60_000;
 
 export function isRecoverableAssetLoadError(error: Error): boolean {
   const message = error.message || '';
   return message.includes('Failed to fetch dynamically imported module')
     || message.includes('Importing a module script failed')
     || message.includes('error loading dynamically imported module')
+    || message.includes('is not a valid JavaScript MIME type')
     || message.includes('Loading chunk')
     || message.includes('ChunkLoadError')
     || (message.includes('Unable to preload CSS') && message.includes('.css'));
 }
 
 /**
- * 全局错误边界 —— 专门防止「某个页面渲染抛错 → 整个 App 卸载 → 黑屏」。
+ * 发布新版后，开着的旧页面再进一个没打开过的页面，会去取已经不存在的旧文件。刷新一次就好。
+ * 以前整个标签页只许自动刷新一次，当天第二次发布起就停在出错页上；改成按时间隔开。
+ */
+export function claimAssetReload(storage: Pick<Storage, 'getItem' | 'setItem'>, now = Date.now()): boolean {
+  try {
+    const last = Number(storage.getItem(ASSET_RELOAD_KEY)) || 0;
+    if (now - last < ASSET_RELOAD_INTERVAL_MS) return false;
+    storage.setItem(ASSET_RELOAD_KEY, String(now));
+    return true;
+  } catch {
+    return false; // 存不下时间就不自动刷，避免反复刷新
+  }
+}
+
+/**
+ * 全局错误边界：某个页面渲染抛错时只影响这一页，不让整个应用变成黑屏。
  *
- * 触发时展示：错误标题 + 一键重试 / 回首页 / 展开技术细节 / 复制堆栈。
- * 同时把错误转发给 clientErrorReporter，进入 sessionStorage 环形缓冲（供 /_dev/mobile-audit 读取）。
+ * 先自己救一次：旧文件取不到就刷新；其他错误多半是数据到得不齐，把这一页重新挂载一次。
+ * 救不回来才显示出错页。每次错误都进 clientErrorReporter，自动恢复的也会留下记录。
  */
 export class MobileSafeBoundary extends React.Component<Props, State> {
-  state: State = { error: null, errorInfo: null, expanded: false };
+  state: State = { error: null, errorInfo: null, attempt: 0 };
+  private retried = false;
 
   static getDerivedStateFromError(error: Error): Partial<State> {
     return { error };
   }
 
   componentDidCatch(error: Error, errorInfo: React.ErrorInfo): void {
-    this.setState({ errorInfo });
     recordClientError({
       kind: 'render',
       message: error.message,
@@ -52,145 +73,68 @@ export class MobileSafeBoundary extends React.Component<Props, State> {
     });
 
     if (isRecoverableAssetLoadError(error)) {
-      const reloadKey = `${ASSET_RELOAD_KEY}:${window.location.origin}`;
-      if (sessionStorage.getItem(reloadKey) !== '1') {
-        sessionStorage.setItem(reloadKey, '1');
-        window.location.reload();
-      }
+      if (claimAssetReload(sessionStorage)) window.location.reload();
+      else this.setState({ errorInfo });
+    } else if (this.retried) {
+      this.setState({ errorInfo });
+    } else {
+      this.retried = true;
+      this.remount();
     }
   }
 
   componentDidUpdate(prevProps: Props): void {
-    if (prevProps.resetKey !== this.props.resetKey && this.state.error) {
-      this.setState({ error: null, errorInfo: null, expanded: false });
-    }
+    if (prevProps.resetKey === this.props.resetKey) return;
+    this.retried = false;
+    if (this.state.error) this.remount();
   }
 
-  reset = () => {
-    if (this.state.error && isRecoverableAssetLoadError(this.state.error)) {
-      window.location.reload();
-      return;
-    }
-    this.setState({ error: null, errorInfo: null, expanded: false });
+  remount = () => this.setState(({ attempt }) => ({ error: null, errorInfo: null, attempt: attempt + 1 }));
+
+  retry = () => {
+    if (this.state.error && isRecoverableAssetLoadError(this.state.error)) window.location.reload();
+    else this.remount();
   };
 
-  goHome = () => {
-    this.reset();
-    window.location.hash = '';
-    window.location.pathname = '/';
-  };
-
-  copyStack = async () => {
+  details(): string {
     const { error, errorInfo } = this.state;
-    const text = [
+    return [
       `URL: ${window.location.href}`,
       `UA: ${navigator.userAgent}`,
       `Viewport: ${window.innerWidth}x${window.innerHeight}`,
       `Error: ${error?.message}`,
       '',
-      'Stack:',
-      error?.stack ?? '(无)',
-      '',
-      'Component Stack:',
-      errorInfo?.componentStack ?? '(无)',
+      error?.stack ?? '(无 stack)',
+      errorInfo?.componentStack ?? '',
     ].join('\n');
-    try {
-      await navigator.clipboard.writeText(text);
-    } catch {
-      // fallback: 选中文本区供手动复制
-      const ta = document.createElement('textarea');
-      ta.value = text;
-      document.body.appendChild(ta);
-      ta.select();
-      document.execCommand('copy');
-      document.body.removeChild(ta);
-    }
-  };
+  }
 
   render() {
-    if (!this.state.error) return this.props.children;
+    const { error, errorInfo, attempt } = this.state;
+    if (!error) return <React.Fragment key={attempt}>{this.props.children}</React.Fragment>;
+    // 正在自动恢复：不闪一下出错页
+    if (!errorInfo) return null;
 
-    const { error, errorInfo, expanded } = this.state;
+    const outdated = isRecoverableAssetLoadError(error);
     return (
-      <div
-        className="h-full w-full flex items-center justify-center overflow-auto"
-        style={{ background: 'var(--bg-base, #141418)', padding: 16 }}
-      >
-        <div
-          className="w-full max-w-lg rounded-2xl p-5"
-          style={{
-            background: 'var(--overlay-panel-solid)',
-            border: '1px solid rgba(255, 80, 80, 0.25)',
-            color: 'var(--text-primary, #f7f7fb)',
-          }}
-        >
-          <div className="flex items-start gap-3 mb-3">
-            <div
-              className="h-10 w-10 rounded-xl flex items-center justify-center shrink-0"
-              style={{ background: 'rgba(248, 113, 113, 0.18)' }}
-            >
-              <span style={{ color: 'var(--accent-fg-danger)', fontSize: 20 }}>!</span>
-            </div>
-            <div className="min-w-0 flex-1">
-              <div className="text-base font-semibold mb-1">页面渲染出错</div>
-              <div className="text-[13px] opacity-70 break-all">
-                {error.message || '未知错误'}
+      // 登录页、全屏页外面没有页面外壳，不自带底色就会露出启动时的黑底，浅色下字看不见
+      <div className="flex h-full w-full overflow-auto" style={{ background: 'var(--bg-base)' }} role="alert" data-page-error>
+        <EmptyState
+          title={outdated ? '页面有新版本' : '这一页没能打开'}
+          description={outdated ? '刷新后就能继续，已保存的内容不受影响。' : '其他页面可以照常使用。重试还不行的话，把技术信息复制给管理员。'}
+          action={(
+            <div className="flex flex-col items-center gap-4">
+              <div className="flex gap-2">
+                <Button variant="primary" size="sm" onClick={this.retry}><RefreshCw size={14} />{outdated ? '刷新' : '重试'}</Button>
+                <Button variant="secondary" size="sm" onClick={() => window.location.assign('/')}>回首页</Button>
               </div>
+              <details className="max-w-[min(640px,86vw)] text-left text-[12px] text-token-muted">
+                <summary className="cursor-pointer text-center">技术信息</summary>
+                <pre className="mt-2 max-h-[280px] select-all overflow-auto whitespace-pre-wrap break-words rounded-lg bg-token-nested p-3 text-[11px] leading-[1.5]">{this.details()}</pre>
+              </details>
             </div>
-          </div>
-
-          <div className="flex flex-wrap gap-2 mb-3">
-            <button
-              type="button"
-              onClick={this.reset}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-[13px] transition-all active:scale-95"
-              style={{ background: 'rgba(129, 140, 248, 0.18)', color: 'var(--accent-fg-blue)' }}
-            >
-              <RefreshCw size={14} /> 重试
-            </button>
-            <button
-              type="button"
-              onClick={this.goHome}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-[13px] transition-all active:scale-95 bg-token-nested"
-              style={{ color: 'var(--text-primary)' }}
-            >
-              <Home size={14} /> 回首页
-            </button>
-            <button
-              type="button"
-              onClick={this.copyStack}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-[13px] transition-all active:scale-95 bg-token-nested"
-              style={{ color: 'var(--text-secondary, #cfd0d7)' }}
-            >
-              <Copy size={14} /> 复制错误
-            </button>
-            <button
-              type="button"
-              onClick={() => this.setState({ expanded: !expanded })}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-[13px] transition-all active:scale-95 bg-token-nested"
-              style={{ color: 'var(--text-muted, #8c8d99)' }}
-            >
-              {expanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
-              {expanded ? '收起细节' : '展开细节'}
-            </button>
-          </div>
-
-          {expanded && (
-            <pre
-              className="text-[11px] leading-[1.5] rounded-lg p-3 overflow-auto"
-              style={{
-                background: 'rgba(0, 0, 0, 0.35)',
-                maxHeight: 280,
-                whiteSpace: 'pre-wrap',
-                wordBreak: 'break-word',
-                color: 'var(--text-muted, #8c8d99)',
-              }}
-            >
-              {error.stack ?? '(无 stack)'}
-              {errorInfo?.componentStack ? `\n\n-- Component stack --${errorInfo.componentStack}` : ''}
-            </pre>
           )}
-        </div>
+        />
       </div>
     );
   }

@@ -23,12 +23,15 @@ export interface SubmissionItem {
 export async function listPublicSubmissions(params?: {
   contentType?: string;
   ownerUserId?: string;
+  /** 按作品名或作者找 */
+  keyword?: string;
   skip?: number;
   limit?: number;
 }) {
   const query = new URLSearchParams();
   if (params?.contentType) query.set('contentType', params.contentType);
   if (params?.ownerUserId) query.set('ownerUserId', params.ownerUserId);
+  if (params?.keyword) query.set('keyword', params.keyword);
   if (params?.skip != null) query.set('skip', String(params.skip));
   if (params?.limit != null) query.set('limit', String(params.limit));
   const qs = query.toString();
@@ -195,33 +198,5 @@ export async function adminWithdrawSubmission(id: string) {
   return apiRequest<{ deleted: boolean; submissionId: string }>(
     api.submissions.adminWithdraw(id),
     { method: 'DELETE' },
-  );
-}
-
-/** 迁移：批量将指定用户的视觉创作素材投稿 */
-export async function migrateVisualSubmissions(username = 'admin') {
-  return apiRequest<{
-    username: string;
-    userId: string;
-    totalAssets: number;
-    alreadySubmitted: number;
-    newlySubmitted: number;
-  }>(
-    api.submissions.migrate() + `?username=${encodeURIComponent(username)}`,
-    { method: 'POST' },
-  );
-}
-
-/** 迁移：批量将指定用户的文学创作 workspace 投稿 */
-export async function migrateLiterarySubmissions(username = 'admin') {
-  return apiRequest<{
-    username: string;
-    userId: string;
-    totalWorkspaces: number;
-    alreadySubmitted: number;
-    newlySubmitted: number;
-  }>(
-    api.submissions.migrateLiterary() + `?username=${encodeURIComponent(username)}`,
-    { method: 'POST' },
   );
 }

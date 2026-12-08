@@ -110,14 +110,14 @@ public sealed class BackgroundTaskAdmissionRegistry
             typeof(DataSync.DataSyncRunWorker), typeof(Toolbox.ToolboxRunWorker),
             typeof(ImageGenRunWorker), typeof(ProfileAvatarGenerationCleanupService),
             typeof(DocumentAssetCleanupService), typeof(ChatRunWorker),
-            typeof(MdToPpt.HtmlPptDesignArtifactRecoveryWorker), typeof(MdToPpt.HtmlPptPublishRecoveryWorker),
             typeof(HostedSiteEditRunWorker), typeof(QuickCreationExportWorker), typeof(QuickCreationHostingWorker),
             typeof(HostedCommentReplyWorker), typeof(WorkflowRunWorker),
             typeof(HostedSiteDeletionCleanupService), typeof(HostedSiteOptimizationCleanupService),
             typeof(VideoGenRunWorker), typeof(VideoToDocRunWorker), typeof(ArenaRunWorker),
             typeof(TranscriptRunWorker), typeof(DocumentStoreAgentWorker),
             typeof(DocumentRecordingArchiveWorker), typeof(ShortVideoMaterialWorker),
-            typeof(InfraAgentRuntimeWorker), typeof(InfraAgentSessionCleanupWorker), typeof(ChatAgentTurnWorker));
+            typeof(InfraAgentRuntimeWorker), typeof(InfraAgentSessionCleanupWorker), typeof(ChatAgentTurnWorker),
+            typeof(Emergence.EmergenceRunWorker));
         Add(BackgroundTaskKind.SharedAutomatic,
             typeof(TapdModelAdvisoryWorker),
             typeof(ProductAgent.ProductScheduledNotificationWorker),

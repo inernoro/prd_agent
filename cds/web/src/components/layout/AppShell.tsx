@@ -12,7 +12,7 @@ import type { ReactNode } from 'react';
 import { Outlet, useLocation } from 'react-router-dom';
 import { Activity, Check, CircleAlert, Clock, Contrast, Database, Expand, FileText, Gauge, KeyRound, Layers, LayoutGrid,
   LogOut, Menu, Monitor, Moon, MoreVertical, Plus, RefreshCw, Rocket, Scaling, Search, SearchCode, Settings, ShieldCheck,
-  Shrink, SlidersHorizontal, SquareTerminal, Sun, Target, Upload, UserRound, X } from 'lucide-react';
+  ChartColumn, ClipboardList, Shrink, SlidersHorizontal, SquareTerminal, Sun, Target, Upload, UserRound, X } from 'lucide-react';
 import { CommandPalette } from '@/components/CommandPalette';
 import { BugReportDialog, OPEN_BUG_REPORT_EVENT } from '@/components/BugReportDialog';
 import { OperatorApprovalModal } from '@/components/OperatorApprovalModal';
@@ -255,7 +255,9 @@ function ConsoleRouteFallback(): JSX.Element {
   const { pathname, search, hash } = useLocation();
   const scene = loadingSceneForPath(pathname);
   const monitoringHome = pathname === '/status' && readStatusLocation(new URLSearchParams(search)).view === 'home';
-  const workspace = monitoringHome ? 'bleed' : scene?.workspace;
+  // 验收清单贴边铺满；同一路由下的概况与巡检仍是普通页面。
+  const reportLedger = scene?.route === '/reports' && (new URLSearchParams(search).has('report') || !['overview', 'templates', 'tasks', 'matrix'].includes(new URLSearchParams(search).get('view') || ''));
+  const workspace = monitoringHome || reportLedger ? 'bleed' : scene?.workspace;
   const canManageProjects = useCanShowProjectActions();
   const canManageSettings = useCanManageConsole();
   const branchList = pathname.startsWith('/branches/') || pathname === '/branch-list';
@@ -274,7 +276,9 @@ function ConsoleRouteFallback(): JSX.Element {
           chunk 到了、页面挂上、开始等数据——这三步之间轮廓不变，用户只看到一副骨架被填上。
           此前这里是固定的「标题 + 六块方块」，页面挂上后再换成卡片网格，就是被反馈的「两幅骨架」。
         */}
-        <div className={cn('cds-workspace cds-workspace--fluid', scene?.kind === 'code-reviews' && 'cr-ui', workspace === 'fill' && 'cds-workspace--fill', workspace === 'bleed' && 'cds-workspace--fill cds-workspace--bleed')} role="status" aria-label="页面加载中">
+        <div className={cn('cds-workspace cds-workspace--fluid', scene?.kind === 'code-reviews' && 'cr-ui',
+          scene?.kind === 'engineering-planning' && 'ep-workspace', scene?.kind === 'design' && 'ep-workspace dw-workspace',
+          workspace === 'fill' && 'cds-workspace--fill', workspace === 'bleed' && 'cds-workspace--fill cds-workspace--bleed')} role="status" aria-label="页面加载中">
           {monitoringHome ? <div className="monitor-page-shell flex min-h-0 flex-1 flex-col">
             {pageSkeletonForPath(pathname, { canManageProjects, monitoringHome, search })}
           </div> : pageSkeletonForPath(pathname, { canManageProjects, canManageSettings, search, hash })}
@@ -292,12 +296,11 @@ function OwnerPageLoadingTopBar({ route, search, canManageSettings }: { route: s
   const release = route === '/release-center';
   const reports = route === '/reports';
   const reportActions = reports && (params.has('report') || !['templates', 'tasks', 'matrix'].includes(params.get('view') || ''));
-  const label = monitor ? '监控中心' : reports ? '验收中心' : '任务调度';
+  const label = monitor ? '监控中心' : reports ? '验收中心' : '任务中心';
   const refresh = <Button disabled variant="outline" size="sm"><RefreshCw />刷新</Button>;
   return <TopBar
     left={release ? <span className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1">
-      <Crumb items={[{ label: 'CDS', href: '/project-list' }, { label: '发布工作台', href: '/release-console' }, { label: '环境管理' }]} />
-      <span className="cds-ident text-[0.7188rem] text-muted-foreground">release center · 环境生命周期</span>
+      <Crumb items={[{ label: 'CDS', href: '/project-list' }, { label: '发布中心' }]} />
       <span className="cds-loading-skeleton-panel h-7 w-[12.75rem] max-w-full rounded-full" aria-hidden="true" />
     </span> : <Crumb items={[{ label: 'CDS', href: '/project-list' }, { label }]} />}
     center={monitor ? <MonitorViewNav /> : undefined}
@@ -305,10 +308,12 @@ function OwnerPageLoadingTopBar({ route, search, canManageSettings }: { route: s
     right={<>
       {monitorHome ? <span className="cds-loading-skeleton-panel h-8 w-40 rounded-md" aria-hidden="true" /> : null}
       <PaletteHint />
+      {reportActions && !params.has('report') ? <>{params.get('view') === 'overview' ? null : <Button disabled variant="ghost" size="sm"><ChartColumn />验收概况</Button>}<Button disabled variant="ghost" size="sm"><ClipboardList />功能巡检</Button></> : null}
       {!reports || reportActions ? refresh : null}
       {monitorHome && canManageSettings ? <Button disabled variant="outline" size="sm">通知设置</Button> : null}
       {monitor ? <Button disabled size="sm"><Plus />{monitorHome ? '接入我的服务' : '添加监控'}</Button> : null}
       {reportActions ? <Button disabled size="sm"><Plus />新建报告</Button> : null}
+      {!monitor && !reports && !release ? <Button disabled size="sm"><Plus />新建任务</Button> : null}
       {release ? <><Button disabled variant="outline" size="sm"><Plus />新建环境</Button><Button disabled variant="outline" size="sm"><Rocket />发布工作台</Button></> : null}
     </>}
   />;
@@ -653,7 +658,7 @@ function RailNav({
           className="cds-rail-item"
           data-active={active === 'release-center' ? 'true' : 'false'}
           aria-label="发布中心"
-          title="发布中心（线上版本 / 操作追溯 / 主干差异）"
+          title="发布中心（环境 / 发布记录 / 定时发布）"
           onClick={onNavigate}
           onMouseEnter={preloadReleaseCenterPage}
           onFocus={preloadReleaseCenterPage}
@@ -666,14 +671,14 @@ function RailNav({
           to="/task-schedule"
           className="cds-rail-item"
           data-active={active === 'task-schedule' ? 'true' : 'false'}
-          aria-label="任务调度"
-          title="任务调度（定时任务 / 手动执行 / 运行记录）"
+          aria-label="任务中心"
+          title="任务中心（任务 / 运行记录 / 日程 / 平台任务）"
           onClick={onNavigate}
           onMouseEnter={preloadTaskSchedulePage}
           onFocus={preloadTaskSchedulePage}
         >
           <Clock />
-          <span className="cds-rail-full">任务调度</span>
+          <span className="cds-rail-full">任务中心</span>
           <span className="cds-rail-short">任务</span>
         </Link>
         <Link
@@ -681,7 +686,7 @@ function RailNav({
           className="cds-rail-item"
           data-active={active === 'reports' ? 'true' : 'false'}
           aria-label="验收中心"
-          title="测试清单 / 执行任务 / 历史矩阵 / 验收报告"
+          title="验收中心（验收报告 / 功能巡检）"
           onClick={onNavigate}
           onMouseEnter={preloadReportsPage}
           onFocus={preloadReportsPage}
@@ -1152,6 +1157,9 @@ export function TopBar({ left, center, right, centerWide = false, actionsPending
   // 导致全屏 backdrop 只盖住顶栏(Bugbot #741 Medium「Sheet backdrop clipped」)。
   const sheetPosition = useAnchoredPosition({ open: actionsOpen, anchorRef: kebabRef, panelRef: sheetRef, widthRem: 18, align: 'end' });
   const toggleSheet = (): void => setActionsOpen(value => !value);
+  // 菜单里的动作把页面切走（含同一路由换视图）后就收起，否则遮罩会盖住刚打开的内容。
+  const { pathname, search } = useLocation();
+  useEffect(() => setActionsOpen(false), [pathname, search]);
   // ⋮ 动作 sheet 打开:锁背景滚动(否则触屏下背景仍可滚)+ 焦点陷阱(下方 useFocusTrap)。
   useEffect(() => {
     if (!actionsOpen) return undefined;
@@ -1257,6 +1265,10 @@ export function TopBar({ left, center, right, centerWide = false, actionsPending
 export interface CrumbItem {
   label: string;
   href?: string;
+  /** 同一路由内的上级（如报告所在的文件夹）没有独立地址，点击由页面自己回到那一层。 */
+  onSelect?: () => void;
+  /** 层级深时手机放不下，中间几级让位给首尾两级。 */
+  desktopOnly?: boolean;
   /**
    * Optional inline dropdown attached AFTER the label (Week 4.8 Round 4d).
    * Used for the "项目" segment so users can switch projects in 1 click
@@ -1281,10 +1293,12 @@ export function Crumb({ items }: CrumbProps): JSX.Element {
     <nav className="cds-crumb min-w-0" aria-label="面包屑">
       {items.map((item, idx) => {
         const isLast = idx === items.length - 1;
-        const className = cn('truncate', isLast ? 'cds-crumb-active' : 'transition-colors hover:text-foreground');
+        const className = cn('truncate', isLast && !item.onSelect ? 'cds-crumb-active' : 'transition-colors hover:text-foreground');
         return (
-          <span key={`${item.label}-${idx}`} className="inline-flex min-w-0 items-center gap-1.5">
-            {item.href && !isLast ? (
+          <span key={`${item.label}-${idx}`} className={cn('min-w-0 items-center gap-1.5', item.desktopOnly ? 'hidden md:inline-flex' : 'inline-flex')}>
+            {item.onSelect ? (
+              <button type="button" className={className} onClick={item.onSelect}>{item.label}</button>
+            ) : item.href && !isLast ? (
               item.href.startsWith('/') && !item.href.startsWith('//') ? <Link to={item.href} className={className}>
                 {item.label}
               </Link> : <a href={item.href} className={className}>

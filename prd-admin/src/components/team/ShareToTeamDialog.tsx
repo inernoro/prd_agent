@@ -1,3 +1,4 @@
+import { useShallow } from 'zustand/react/shallow';
 import { useEffect, useState } from 'react';
 import { Dialog } from '@/components/ui/Dialog';
 import { Button } from '@/components/design/Button';
@@ -18,7 +19,7 @@ export function ShareToTeamDialog({
   onConfirm: (teamIds: string[]) => void | Promise<void>;
   onClose: () => void;
 }) {
-  const { teams, loadTeams } = useTeamStore();
+  const { teams, loadTeams } = useTeamStore(useShallow((s) => ({ teams: s.teams, loadTeams: s.loadTeams })));
   const [picked, setPicked] = useState<Set<string>>(new Set(initialTeamIds ?? []));
   const [saving, setSaving] = useState(false);
 

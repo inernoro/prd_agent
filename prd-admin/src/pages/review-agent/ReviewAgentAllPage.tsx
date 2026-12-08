@@ -1,7 +1,10 @@
+import { SegmentPills } from '@/components/design/SegmentPills';
+import { PageHeader } from '@/components/design/PageHeader';
+import { EmptyState, ListRow, Pager, SearchField } from '@/components/design/ListPage';
 import { useSmartBack } from '@/hooks/useSmartBack';
 import { useState, useEffect, useCallback } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { ClipboardList, Search, ChevronLeft, ChevronRight, ArrowLeft, ChevronDown, ChevronUp, CheckCircle, XCircle, Clock, List, Trophy } from 'lucide-react';
+import { CheckCircle, XCircle, Clock, List, Trophy } from 'lucide-react';
 import { MapSpinner, MapSectionLoader } from '@/components/ui/VideoLoader';
 import { getAllReviewSubmissions, getReviewSubmitters } from '@/services';
 import type { ReviewSubmission } from '@/services';
@@ -59,7 +62,6 @@ export function ReviewAgentAllPage() {
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [selectedSubmitterId, setSelectedSubmitterId] = useState('');
   const [submitters, setSubmitters] = useState<Submitter[]>([]);
-  const [tagsExpanded, setTagsExpanded] = useState(false);
 
   const pageSize = 20;
 
@@ -92,206 +94,53 @@ export function ReviewAgentAllPage() {
 
   const totalPages = Math.ceil(total / pageSize);
 
-  const TAG_COLLAPSED_COUNT = 10;
-  const visibleSubmitters = tagsExpanded ? submitters : submitters.slice(0, TAG_COLLAPSED_COUNT);
-  const hasMoreTags = submitters.length > TAG_COLLAPSED_COUNT;
-
   return (
-    <div className="h-full min-h-0 flex flex-col">
-      <div
-        className="flex-1 min-h-0 overflow-y-auto"
-        style={{ overscrollBehavior: 'contain' }}
-      >
-        <div className="max-w-5xl mx-auto px-4 py-6">
-          {/* 返回按钮 */}
-          <button
-            onClick={goBack}
-            className="flex items-center gap-1.5 text-sm text-token-muted hover-text-primary mb-5 transition-colors"
-          >
-            <ArrowLeft className="w-4 h-4" />
-            返回
-          </button>
-
-          <div className="flex items-center gap-3 mb-5">
-            <div className="w-9 h-9 rounded-lg bg-indigo-500/10 flex items-center justify-center">
-              <ClipboardList className="w-4 h-4 text-[color:var(--accent-fg-blue)]" />
-            </div>
-            <div>
-              <h1 className="text-lg font-semibold text-token-primary">全部评审提交</h1>
-              <p className="text-xs text-token-muted mt-0.5">
-                {view === 'list' ? `共 ${total} 条提交记录` : '按自然月维度查看排行'}
-              </p>
-            </div>
+    <div className="flex h-full min-h-0 flex-col gap-4">
+      <PageHeader
+        title="全部评审提交"
+        onBack={goBack}
+        tabs={VIEW_TABS}
+        activeTab={view}
+        onTabChange={(key) => setView(key as typeof view)}
+      />
+      {view === 'leaderboard-user' && (
+        <div className="min-h-0 flex-1 overflow-y-auto" style={{ overscrollBehavior: 'contain' }}><ReviewLeaderboardView groupBy="submitter" /></div>
+      )}
+      {view === 'list' && (
+        <>
+          <div className="flex shrink-0 flex-wrap items-center gap-3">
+            <SegmentPills ariaLabel="评审状态" options={STATUS_TABS.map(({ key, label }) => ({ value: key, label }))} value={statusFilter} onChange={(key) => { setStatusFilter(key); setPage(1); }} />
+            {submitters.length > 0 && (
+              <select aria-label="提交人" value={selectedSubmitterId} onChange={(event) => { setSelectedSubmitterId(event.target.value); setPage(1); }} className="toolbar-fill h-[34px] px-3 text-[13px] text-token-primary">
+                <option value="">全部提交人</option>
+                {submitters.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
+              </select>
+            )}
+            <SearchField value={search} onChange={setSearch} placeholder="搜索方案标题或提交人" />
+            <span className="ml-auto text-[12px] tabular-nums text-token-muted">共 {total} 条</span>
           </div>
-
-          {/* 视图切换器 */}
-          <div className="flex gap-1 mb-5 border-b border-token-subtle pb-3">
-            {VIEW_TABS.map(tab => (
-              <button
-                key={tab.key}
-                onClick={() => setView(tab.key)}
-                className={`flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-lg border transition-colors ${
-                  view === tab.key
-                    ? 'bg-indigo-600 border-indigo-600 text-white'
-                    : 'bg-token-nested border-token-subtle text-token-secondary hover-text-primary hover-border-token'
-                }`}
-              >
-                {tab.icon}
-                {tab.label}
-              </button>
-            ))}
-          </div>
-
-          {view === 'leaderboard-user' && <ReviewLeaderboardView groupBy="submitter" />}
-
-          {view === 'list' && (
-            <>
-              {/* 搜索框 */}
-              <div className="relative mb-3">
-                <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-token-muted" />
-                <input
-                  type="text"
-                  value={search}
-                  onChange={e => setSearch(e.target.value)}
-                  placeholder="搜索方案标题或提交人..."
-                  className="w-full bg-token-nested border border-token-subtle rounded-lg pl-9 pr-4 py-2.5 text-sm text-token-primary placeholder-white/30 focus:outline-none focus:border-indigo-500/50 transition-colors"
+          <div className="flex min-h-0 flex-1 flex-col overflow-y-auto" style={{ overscrollBehavior: 'contain' }}>
+            {loading ? <MapSectionLoader /> : filtered.length === 0 ? <EmptyState title="暂无提交记录" /> : filtered.map(item => {
+              const status = getStatusInfo(item);
+              return (
+                <ListRow
+                  key={item.id}
+                  title={item.title}
+                  meta={[item.submitterName, item.fileName, new Date(item.submittedAt).toLocaleDateString('zh-CN')]}
+                  trailing={(
+                    <>
+                      {item.appealStatus && <span className="text-token-secondary">{item.appealStatus === 'Pending' ? '申诉中' : item.appealStatus === 'Approved' ? '申诉成功' : '申诉驳回'}</span>}
+                      <span className={`flex items-center gap-1.5 ${status.color}`}>{status.icon}{status.label}</span>
+                    </>
+                  )}
+                  onClick={() => navigate(`/review-agent/submissions/${item.id}`)}
                 />
-              </div>
-
-              {/* 状态筛选 Tabs */}
-              <div className="flex gap-1 mb-3">
-                {STATUS_TABS.map(tab => (
-                  <button
-                    key={tab.key}
-                    onClick={() => { setStatusFilter(tab.key); setPage(1); }}
-                    className={`text-xs px-3 py-1.5 rounded-lg border transition-colors ${
-                      statusFilter === tab.key
-                        ? 'bg-indigo-600 border-indigo-600 text-white'
-                        : 'bg-token-nested border-token-subtle text-token-secondary hover-text-primary hover-border-token'
-                    }`}
-                  >
-                    {tab.label}
-                  </button>
-                ))}
-              </div>
-
-              {/* 用户标签筛选 */}
-              {submitters.length > 0 && (
-                <div className="mb-5">
-                  <div className="flex flex-wrap gap-1.5">
-                    <button
-                      onClick={() => { setSelectedSubmitterId(''); setPage(1); }}
-                      className={`text-xs px-2.5 py-1 rounded-full border transition-colors ${
-                        !selectedSubmitterId
-                          ? 'bg-indigo-500/20 border-indigo-500/40 text-[color:var(--accent-fg-blue)]'
-                          : 'bg-token-nested border-token-subtle text-token-secondary hover-border-token hover-text-primary'
-                      }`}
-                    >
-                      全部
-                    </button>
-                    {visibleSubmitters.map(s => (
-                      <button
-                        key={s.id}
-                        onClick={() => { setSelectedSubmitterId(prev => prev === s.id ? '' : s.id); setPage(1); }}
-                        className={`text-xs px-2.5 py-1 rounded-full border transition-colors ${
-                          selectedSubmitterId === s.id
-                            ? 'bg-indigo-500/20 border-indigo-500/40 text-[color:var(--accent-fg-blue)]'
-                            : 'bg-token-nested border-token-subtle text-token-secondary hover-border-token hover-text-primary'
-                        }`}
-                      >
-                        {s.name}
-                      </button>
-                    ))}
-                    {hasMoreTags && (
-                      <button
-                        onClick={() => setTagsExpanded(v => !v)}
-                        className="text-xs px-2.5 py-1 rounded-full border border-token-subtle text-token-muted hover-text-primary transition-colors flex items-center gap-0.5"
-                      >
-                        {tagsExpanded ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
-                        {tagsExpanded ? '收起' : `+${submitters.length - TAG_COLLAPSED_COUNT} 人`}
-                      </button>
-                    )}
-                  </div>
-                </div>
-              )}
-
-              {/* 列表 */}
-              {loading ? (
-                <MapSectionLoader />
-              ) : filtered.length === 0 ? (
-                <div className="text-center py-16 text-token-muted text-sm">暂无提交记录</div>
-              ) : (
-                <div className="space-y-2">
-                  {filtered.map(item => {
-                    const statusInfo = getStatusInfo(item);
-                    return (
-                      <button
-                        key={item.id}
-                        onClick={() => navigate(`/review-agent/submissions/${item.id}`)}
-                        className="w-full flex items-center gap-4 bg-token-nested hover-bg-soft border border-token-subtle rounded-lg px-5 py-4 text-left transition-colors"
-                      >
-                        <div className="flex-1 min-w-0">
-                          <div className="flex items-center gap-2 mb-1">
-                            <span className="text-sm font-medium text-token-primary truncate">{item.title}</span>
-                          </div>
-                          <div className="flex items-center gap-3 text-xs text-token-muted">
-                            <span>{item.submitterName}</span>
-                            <span>·</span>
-                            <span>{item.fileName}</span>
-                            <span>·</span>
-                            <span>{new Date(item.submittedAt).toLocaleDateString('zh-CN')}</span>
-                          </div>
-                        </div>
-                        <div className="flex items-center gap-2 flex-shrink-0">
-                          {item.appealStatus && (
-                            <span
-                              className={
-                                'inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded-full border ' +
-                                (item.appealStatus === 'Pending'
-                                  ? 'bg-blue-500/15 text-blue-300 border-blue-500/30'
-                                  : item.appealStatus === 'Approved'
-                                    ? 'bg-violet-500/15 text-[color:var(--accent-fg-violet)] border-violet-500/30'
-                                    : 'bg-rose-900/30 text-rose-300 border-rose-700/40')
-                              }
-                            >
-                              {item.appealStatus === 'Pending' ? '申诉中' : item.appealStatus === 'Approved' ? '申诉成功' : '申诉驳回'}
-                            </span>
-                          )}
-                          <div className={`flex items-center gap-1.5 text-xs ${statusInfo.color}`}>
-                            {statusInfo.icon}
-                            {statusInfo.label}
-                          </div>
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-
-              {/* 分页 */}
-              {totalPages > 1 && (
-                <div className="flex items-center justify-center gap-3 mt-6">
-                  <button
-                    disabled={page <= 1}
-                    onClick={() => setPage(p => p - 1)}
-                    className="p-2 rounded-lg bg-token-nested border border-token-subtle disabled:opacity-30 hover-bg-soft transition-colors"
-                  >
-                    <ChevronLeft className="w-4 h-4 text-token-secondary" />
-                  </button>
-                  <span className="text-sm text-token-secondary">第 {page} / {totalPages} 页</span>
-                  <button
-                    disabled={page >= totalPages}
-                    onClick={() => setPage(p => p + 1)}
-                    className="p-2 rounded-lg bg-token-nested border border-token-subtle disabled:opacity-30 hover-bg-soft transition-colors"
-                  >
-                    <ChevronRight className="w-4 h-4 text-token-secondary" />
-                  </button>
-                </div>
-              )}
-            </>
-          )}
-        </div>
-      </div>
+              );
+            })}
+            <Pager page={page} totalPages={totalPages} onChange={setPage} />
+          </div>
+        </>
+      )}
     </div>
   );
 }

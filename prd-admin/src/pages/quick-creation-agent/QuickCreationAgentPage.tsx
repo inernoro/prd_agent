@@ -26,8 +26,12 @@ import type { RecentDocumentEntry } from '@/services/contracts/documentStore';
 import { PaneTabs, Segmented, WorkbenchLayout, WorkbenchPreview, fitComposerHeight, type WorkbenchPane } from '@/components/web-hosting/workbench/WorkbenchParts';
 import {
   addKnowledgeAttachment, approveQuickCreationTrial, createQuickCreationRun, estimateQuickCreation, getQuickCreationRun, listQuickCreationAssets, listQuickCreationTemplates, listQuickCreationWorks,
-  addTextAttachment, getQuickCreationNarration, getQuickCreationPreferences, setQuickCreationPreferences, publishQuickCreationRun, replaceQuickCreationTrialNarration, retryAttachmentRead, retryQuickCreationRun, uploadQuickCreationAttachment,
+  addTextAttachment, getQuickCreationNarration, getQuickCreationPreferences, setQuickCreationPreferences, publishQuickCreationRun, replaceQuickCreationNarration, retryAttachmentRead, retryQuickCreationRun, uploadQuickCreationAttachment,
 } from '@/services/real/quickCreation';
+import { HandoffBar, HandoffStrip } from '@/components/emergence/Handoff';
+import { clearEmergenceReturn, emergenceReturn } from '@/components/emergence/returnTo';
+import { ReadAgain } from '@/components/emergence/ReadAgain';
+import { useEmergenceHandoff } from '@/components/emergence/useHandoff';
 import { AttachmentTray, MaterialsPanel, SentAttachments } from './AttachmentTray';
 import { AgentTurn, UserTurn } from './Conversation';
 import { BriefConversation, BriefStrip } from './BriefChat';
@@ -39,6 +43,7 @@ import { BrowserExport, BrowserFilmPlayer } from './BrowserExport';
 import { RunNoteComposer, RunNoteHistory } from './RunNotes';
 import { FilmCoverSettings } from './FilmCoverSettings';
 import { defaultNarration, NarrationSettings, refreshNarrationChoice } from './NarrationSettings';
+import { readNarrationCommand, type NarrationCommand } from './narrationCommand';
 import { StyleLibrary, StylePickerChip } from './StyleLibrary';
 import { AssetLibrary } from './AssetLibrary';
 import { WorksList } from './WorksList';
@@ -72,6 +77,10 @@ export function QuickCreationAgentPage() {
   const fromHosting = params.get('from') === 'web-pages';
   const fromVideos = params.get('from') === 'videos';
   const requestedTeam = params.get('destTeam');
+  /* 从涌现的一条方向来：做什么、给谁看、依据哪几段都带着，放不放稿件都能开始 */
+  const workId = runId ? null : params.get('emergenceWork');
+  const { handoff, error: handoffError, gone: handoffGone, loading: handoffLoading, retry: readHandoff } = useEmergenceHandoff(workId);
+  const [revisingRunId, setRevisingRunId] = useState<string>();
   const destinationTeamId = fromHosting && requestedTeam && TEAM_ID_PATTERN.test(requestedTeam) ? requestedTeam : undefined;
 
   const [templates, setTemplates] = useState<QcTemplate[]>([]);
@@ -121,7 +130,7 @@ export function QuickCreationAgentPage() {
   const [trialApprovalError, setTrialApprovalError] = useState<{ runId: string; message: string; notRetained: boolean }>();
   const [narrationOptions, setNarrationOptions] = useState<QcNarrationOptions | null>();
   const [narrationChoice, setNarrationChoice] = useState<QcNarrationChoice>();
-  const [trialVoiceChoice, setTrialVoiceChoice] = useState<QcNarrationChoice>();
+  const [voiceEditChoice, setVoiceEditChoice] = useState<QcNarrationChoice>();
   const [changingNarration, setChangingNarration] = useState(false);
   const [narrationChangeError, setNarrationChangeError] = useState<string>();
   const [attachments, setAttachments] = useState<QcAttachment[]>([]);
@@ -193,7 +202,7 @@ export function QuickCreationAgentPage() {
       if (options) setNarrationChoice(current => current ?? defaultNarration(options));
     });
   }, [browserFilm]);
-  useEffect(() => { setTrialVoiceChoice(undefined); setNarrationChangeError(undefined); }, [runId]);
+  useEffect(() => { setVoiceEditChoice(undefined); setNarrationChangeError(undefined); }, [runId]);
   const refreshWorks = useCallback(() => {
     void listQuickCreationWorks().then(res => {
       if (res.success) {
@@ -280,27 +289,56 @@ export function QuickCreationAgentPage() {
     else setTrialApprovalError({ runId: item.id, message: result.error?.message ?? '试看仍可播放，可以重试续做',
       notRetained: result.error?.code === 'FILM_CHECKPOINT_NOT_RETAINED' });
   };
+  /* 已经在做或做过的，回到那一支；还没开始的，把写好的要求放进输入框 */
+  const prefilled = useRef<string>();
+  useEffect(() => {
+    if (!handoff || revisingRunId) return;
+    if (handoff.work.runId) { showPage({ run: handoff.work.runId }, true); return; }
+    if (prefilled.current === handoff.work.id) return;
+    prefilled.current = handoff.work.id;
+    setKind('video'); setAsk(handoff.request); setAttachments([]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 只在交接内容读到的时候放一次，之后用户改的不覆盖
+  }, [handoff, revisingRunId]);
   const reviseRun = (item: QcRun) => {
-    showPage({}); setKind(item.kind); setTemplateId(item.templateId); setStylePicked(true);
+    setRevisingRunId(item.emergenceWorkId ? item.id : undefined);
+    showPage(item.emergenceWorkId ? { emergenceWork: item.emergenceWorkId } : {}); setKind(item.kind); setTemplateId(item.templateId); setStylePicked(true);
     setAspectOverride(item.aspect ?? 'landscape');
     setDuration(item.durationChoice ?? 'auto'); setTrialChoice(item.status === 'trial-ready' ? true : null); setAsk(item.briefUserRequests ?? item.ask);
-    setAttachments(item.attachments); setPane('chat'); setPanel(null); setRightTab('select');
+    setAttachments(item.attachments.filter(a => !item.carriedAttachmentIds?.includes(a.id))); setPane('chat'); setPanel(null); setRightTab('select');
     const choice = item.narration;
     setNarrationChoice(narrationOptions
       ? choice ? refreshNarrationChoice(narrationOptions, choice) : defaultNarration(narrationOptions)
       : undefined);
   };
-  const changeTrialNarration = async (item: QcRun, choice: QcNarrationChoice) => {
+  const changeRunNarration = async (item: QcRun, choice: QcNarrationChoice) => {
     setChangingNarration(true);
     setNarrationChangeError(undefined);
-    const result = await replaceQuickCreationTrialNarration(item.id, narrationOptions ? refreshNarrationChoice(narrationOptions, choice) : choice).finally(() => setChangingNarration(false));
-    if (result.success) {
+    const result = await replaceQuickCreationNarration(item.id, narrationOptions ? refreshNarrationChoice(narrationOptions, choice) : choice, item.status === 'trial-ready')
+      .catch(() => undefined).finally(() => setChangingNarration(false));
+    if (result?.success) {
       setRun(current => current?.id === item.id ? result.data : current);
-      setTrialVoiceChoice(undefined);
+      setVoiceEditChoice(undefined);
       toast.success('已换配音', '原画面已保留，字幕已对齐');
-    } else {
-      setNarrationChangeError(result.error?.message || '这次配音没有换成功，原试看仍可播放。');
+      return { applied: true, message: `${result.data.voice ? `当前配音为「${result.data.voice}」。` : '配音已更新。'}原画面已保留，字幕已对齐。` };
     }
+    const message = result?.error?.message || '这次配音没有换成功，原影片仍可播放。';
+    setNarrationChangeError(message);
+    return { applied: false, message };
+  };
+  const applyNarrationCommand = async (item: QcRun, command: NarrationCommand) => {
+    if (item.status !== 'trial-ready' && item.status !== 'done') {
+      return { message: '视频还在生成。试看或成片就绪后，可以在这里换配音。' };
+    }
+    if (!item.bundleUrl) return { message: '这条视频暂时无法单独换配音，原影片仍可播放。' };
+    if (approving || changingNarration) return { message: '当前操作还在处理，请完成后再换配音。' };
+    if (command.kind === 'message') return { message: command.text };
+    if (command.kind === 'choose' && narrationOptions) {
+      setNarrationChangeError(undefined);
+      setVoiceEditChoice(item.narration ?? defaultNarration(narrationOptions));
+      return { message: '请在上方选一个音色，再点「只换配音」。' };
+    }
+    return command.kind === 'apply' ? changeRunNarration(item, command.choice)
+      : { message: '当前没有可用的音色。' };
   };
   const startNew = () => {
     speech.cancel();
@@ -390,13 +428,13 @@ export function QuickCreationAgentPage() {
     if (pasted.length < PASTE_AS_DOC || adding || addingFiles.current) return;
     event.preventDefault();
     setAdding(true);
-    const res = await addTextAttachment({ name: '粘贴的正文.md', text: pasted });
+    const res = await addTextAttachment({ text: pasted });
     setAdding(false);
     if (res.success) { setAttachments(list => [...list, res.data]); toast.info('已作为稿件附件', `粘贴的 ${pasted.length.toLocaleString('zh-CN')} 字已放进附件，输入框留给要求`); }
     else { setAsk(value => value ? value + '\n' + pasted : pasted); toast.error('没能转成附件', `${res.error?.message || '请稍后重试'}，正文暂时留在输入框里`); }
   };
   const sum = summarizeAttachments(attachments);
-  const hasText = attachments.some(a => a.status === 'ready' && a.kind !== 'image');
+  const hasText = !!handoff || attachments.some(a => a.status === 'ready' && a.kind !== 'image');
   const attachmentBlockReason = adding || sum.reading ? '还有附件在读取，读完即可生成' : null;
   const blockReason = attachmentBlockReason ?? (!hasText ? '放进稿件才能生成，或者直接说想做什么' : null);
   const draftTitle = attachments.find(a => a.status === 'ready' && a.kind !== 'image')?.name.replace(/\.(md|markdown|txt)$/i, '') ?? (template ? `未命名 · ${template.name}` : '未命名');
@@ -452,6 +490,7 @@ export function QuickCreationAgentPage() {
       aspect: output === 'video' && browserFilm ? aspect : undefined,
       trial: browserFilm && output === 'video' ? (filmComparison ? false : trialChoice ?? undefined) : undefined,
       narration: browserFilm && output === 'video' && !filmComparison ? narrationChoice : undefined,
+      ...(handoff && !fromBrief ? { title: handoff.work.title, emergenceWorkId: handoff.work.id, reviseRunId: revisingRunId } : {}),
       ...(fromBrief ? { briefId: fromBrief.id, briefRevision: fromBrief.revision, briefMode: mode } : {}),
     }, filmComparison).finally(() => { submitLock.current = false; setSubmitting(false); });
     if (!res.success) { toast.error('没有提交成功', `${res.error?.message || '请稍后重试'}，稿件仍在输入框里`); return; }
@@ -562,9 +601,14 @@ export function QuickCreationAgentPage() {
   }, [chatting]);
   const badge = run && view !== 'works' ? runBadge(run) : null;
   const inCreationProject = Boolean(runId || view === 'works' || chatting);
+  const backToEmergence = emergenceReturn(handoff?.work.id ?? workId ?? (runId ? run?.emergenceWorkId : null));
   const header = (
     <header className={`flex min-h-14 shrink-0 items-center gap-2 px-2 py-2 md:gap-3 md:px-5 ${runId || view === 'works' ? 'border-b border-token-subtle' : ''}`}>
-      <button type="button" aria-label={inCreationProject ? '返回快速创作首页' : fromHosting ? '返回网页托管' : fromVideos ? '返回视频库' : '返回百宝箱'} onClick={() => inCreationProject ? startNew() : navigate(fromHosting ? '/web-pages' : fromVideos ? '/videos' : '/ai-toolbox')} className="qc-icon-btn"><ChevronLeft size={18} /></button>
+      <button type="button" aria-label={backToEmergence ? '回到涌现' : inCreationProject ? '返回快速创作首页' : fromHosting ? '返回网页托管' : fromVideos ? '返回视频库' : '返回百宝箱'} title={backToEmergence ? '回到涌现里的这条方向' : undefined} data-testid="qc-back" onClick={() => {
+        /* 从涌现出来做的短片，回到那条方向，不停在快速创作首页 */
+        if (backToEmergence) { clearEmergenceReturn(); navigate(backToEmergence); return; }
+        if (inCreationProject) startNew(); else navigate(fromHosting ? '/web-pages' : fromVideos ? '/videos' : '/ai-toolbox');
+      }} className="qc-icon-btn"><ChevronLeft size={18} /></button>
       <div className="min-w-0 flex-1">
         {runId && <div className="flex items-center gap-2">
           <span className="text-[11px] text-token-muted">快速创作</span>
@@ -641,7 +685,7 @@ export function QuickCreationAgentPage() {
         <Popover.Content side="top" align="start" sideOffset={8} collisionPadding={12} data-qc="output-popover" aria-label="做成什么"
           className="qc-menu-surface max-h-[var(--radix-popover-content-available-height)] overflow-y-auto z-[110] w-[360px] max-w-[calc(100vw-24px)] rounded-2xl border border-[var(--border-default)] p-4 shadow-lg">
           <div className="text-[12.5px] text-token-muted">做成什么</div>
-          <div className="mt-2">{outputSwitch}</div>
+          <div className="mt-2">{handoff ? <span className="text-[13px] text-token-primary">视频</span> : outputSwitch}</div>
           {kind === 'video' ? (
             <>
               <div className="mt-4 text-[12.5px] text-token-muted">多长</div>
@@ -691,10 +735,10 @@ export function QuickCreationAgentPage() {
           onKeyDown={e => {
             if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing) return;
             e.preventDefault();
-            if (e.metaKey || e.ctrlKey) quickSubmit();
+            if (e.metaKey || e.ctrlKey || handoff) quickSubmit();
             else void sendToBrief(ask);
           }}
-          title={`Enter 发给快速创作；Ctrl / ⌘ + Enter ${submitLabel}`}
+          title={handoff ? `Enter ${submitLabel}` : `Enter 发给快速创作；Ctrl / ⌘ + Enter ${submitLabel}`}
           placeholder={placeholder}
           className="block w-full resize-none overflow-y-auto bg-transparent px-4 pb-1 pt-3.5 text-base leading-relaxed text-token-primary outline-none placeholder:text-token-muted sm:text-[15px]" />
         <div className="flex min-w-0 items-center gap-0.5 px-2 pb-2 pt-1" data-qc="composer-tools">
@@ -750,14 +794,28 @@ export function QuickCreationAgentPage() {
     </div>
   );
 
+  /* 从涌现来的：先看清带来了什么，再挑风格开始。不要求放稿件 */
+  const handoffBody = (
+    <div className="h-full overflow-y-auto" data-qc="handoff">
+      <div className="mx-auto flex w-full max-w-[780px] flex-col gap-5 px-4 pb-24 pt-8 max-md:pt-4">
+        {handoffLoading ? <div role="status" className="flex items-center gap-2 text-[13px] text-token-muted"><MapSpinner size={14} />正在读取从涌现带来的内容…</div>
+          : handoffError && !handoffGone ? <ReadAgain text={handoffError} onRetry={readHandoff} /> : handoffError ? <p role="alert" className="m-0 text-[13px] text-token-secondary">{handoffError}</p>
+            : handoff && <HandoffStrip handoff={handoff} />}
+        {composer}
+        <StyleInspiration templates={templates} selectedId={template?.id} onSelect={selectStyle} onBrowseAll={() => setStyleSheetOpen(true)} />
+      </div>
+    </div>
+  );
   const landingBody = (
     <div className="qc-landing relative isolate h-full overflow-y-auto" data-qc="landing">
+      <img src="/quick-creation/landing-background.webp" alt="" aria-hidden="true" decoding="async"
+        className="qc-landing-background pointer-events-none absolute inset-x-0 top-0 -z-10 w-full object-cover object-center" />
       <div className="mx-auto w-full max-w-[780px] px-4 pb-24 pt-[min(13vh,112px)] max-md:pt-8">
         <h1 className="m-0 text-center text-[34px] font-semibold leading-tight tracking-[-0.02em] text-token-primary max-md:text-[24px]">把一份文档，变成视频或网页</h1>
         <div className="mt-8 max-md:mt-6">{composer}</div>
         <Starters onSample={() => void addKnowledge(SAMPLE_KB_ENTRY)} onKnowledge={openKnowledge} onSay={t => void sendToBrief(t)} showSay={!attachments.length && !!template} />
         {fromHosting && <div className="mt-3 text-center">
-          <Button variant="ghost" size="sm" onClick={() => navigate('/web-pages?legacyCreate=1')}>参考网页或制作网页 PPT</Button>
+          <Button variant="ghost" size="sm" onClick={() => navigate('/web-pages?legacyCreate=1')}>照着一个网页来做</Button>
         </div>}
         <StyleInspiration templates={templates} selectedId={template?.id} onSelect={selectStyle} onBrowseAll={() => setStyleSheetOpen(true)} />
         {browserFilm && <div className="mt-12"><VideoShelf scope="team" compact /></div>}
@@ -797,6 +855,18 @@ export function QuickCreationAgentPage() {
   const approvalIssue = trialApprovalError?.runId === run?.id ? trialApprovalError : undefined;
   const agentStatus = run?.status === 'failed' ? '需要你处理'
     : run?.status === 'trial-ready' ? (approvalIssue?.notRetained ? '试看可播放' : '等你确认试看') : null;
+  const narrationEditor = run && voiceEditChoice && narrationOptions ? (
+    <div className="max-w-sm space-y-2 rounded-lg border border-token-subtle p-3">
+      <NarrationSettings options={narrationOptions} value={voiceEditChoice} onChange={setVoiceEditChoice} disabled={changingNarration} />
+      <div className="flex flex-wrap gap-2">
+        <Button size="sm" disabled={changingNarration || approving} onClick={() => void changeRunNarration(run, voiceEditChoice)}>只换配音</Button>
+        <Button size="sm" variant="secondary" disabled={changingNarration} onClick={() => { setVoiceEditChoice(undefined); setNarrationChangeError(undefined); }}>取消</Button>
+      </div>
+      {changingNarration && <p role="status" className="flex items-center gap-2 text-xs"><MapSpinner size={14} />正在换配音和对齐字幕</p>}
+      {narrationChangeError && <p role="alert" className="text-xs">{narrationChangeError}</p>}
+    </div>
+  ) : null;
+  const runVoiceChoice = run?.narration ?? (narrationOptions ? defaultNarration(narrationOptions) : undefined);
   const runConversation = run && (
     <>
       <UserTurn meta={<>{run.kind === 'video' ? <Video size={12} aria-hidden /> : <Globe size={12} aria-hidden />}{OUTPUT_LABEL[run.kind]}{run.targetDurationSec ? ` · 约 ${minutesLabel(run.targetDurationSec)}` : ''} · {runTemplate?.name}{run.aspect === 'portrait' ? ' · 竖屏' : ''}{run.revision ? ` · 第 ${run.revision.number} 版` : ''}</>}>
@@ -834,31 +904,38 @@ export function QuickCreationAgentPage() {
             <div className="text-[13px] text-token-secondary">片头和第 1 幕{run.trial.seconds ? `，约 ${Math.round(run.trial.seconds)} 秒` : ''}</div>
             {!approvalIssue?.notRetained && <p className="m-0 text-xs text-token-secondary">可以先在右侧看画面和配音。等你确认时，任务暂停。</p>}
             {run.trial.restScenes > 0 && <p className="m-0 text-xs text-token-secondary" data-qc="trial-remaining">
-              确认后还要做 {run.trial.restScenes} 幕{run.targetDurationSec && run.trial.seconds
-                ? `，约 ${minutesLabel(Math.max(0, run.targetDurationSec - run.trial.seconds))}画面` : '。'}
+              剩下 {run.trial.restScenes} 幕{run.trial.remainingWorkMinutes
+                ? `预计制作 ${run.trial.remainingWorkMinutes.join('–')} 分钟` : ''}，确认前不占排队名额。
             </p>}
             <div className="flex flex-wrap gap-2">
               {!approvalIssue?.notRetained && <Button size="sm" variant="primary" className="max-md:min-h-11" data-qc="trial-approve" disabled={approving || changingNarration}
                 onClick={() => void approveTrial(run)}>{approvalIssue ? '重试续做' : '满意，继续做完'}</Button>}
-              {run.bundleUrl && narrationOptions && !trialVoiceChoice && <Button size="sm" variant="secondary" className="max-md:min-h-11" disabled={approving}
-                onClick={() => setTrialVoiceChoice(run.narration ?? defaultNarration(narrationOptions))}>换配音</Button>}
+              {run.bundleUrl && narrationOptions && !voiceEditChoice && <Button size="sm" variant="secondary" className="max-md:min-h-11" disabled={approving}
+                onClick={() => setVoiceEditChoice(run.narration ?? defaultNarration(narrationOptions))}>换配音</Button>}
               <Button size="sm" variant="ghost" className="max-md:min-h-11" data-qc="trial-revise" disabled={approving || changingNarration} onClick={() => reviseRun(run)}>
                 {approvalIssue?.notRetained ? (run.attachments.some(item => item.status === 'ready') ? '回去用原稿重新开始' : '回去添加原稿') : '不满意，回去改'}
               </Button>
             </div>
             {approvalIssue && <p role="alert" className="m-0 text-xs text-token-secondary">{approvalIssue.message}</p>}
-            {trialVoiceChoice && narrationOptions && <div className="max-w-sm space-y-2 rounded-lg border border-token-subtle p-3">
-              <NarrationSettings options={narrationOptions} value={trialVoiceChoice} onChange={setTrialVoiceChoice} disabled={changingNarration} />
-              <div className="flex flex-wrap gap-2">
-                <Button size="sm" disabled={changingNarration || approving} onClick={() => void changeTrialNarration(run, trialVoiceChoice)}>只换配音</Button>
-                <Button size="sm" variant="secondary" disabled={changingNarration} onClick={() => { setTrialVoiceChoice(undefined); setNarrationChangeError(undefined); }}>取消</Button>
-              </div>
-              {changingNarration && <p role="status" className="flex items-center gap-2 text-xs"><MapSpinner size={14} />正在换配音和对齐字幕</p>}
-              {narrationChangeError && <p role="alert" className="text-xs">{narrationChangeError}</p>}
-            </div>}
+            {narrationEditor}
           </section>
         )}
-        {run.narrationError && <div role="status" className="text-xs text-token-secondary"><p>{run.narrationError}{/原配音|原音轨/.test(run.narrationError) ? '' : ' 当前可播放原配音。'}</p></div>}
+        {(run.narrationError || (run.status === 'done' && run.isOwner !== false && run.bundleUrl && runVoiceChoice)) && (
+          <section className="space-y-2 text-xs text-token-secondary">
+            {run.narrationError && <p role="status">{run.narrationError}{/原配音|原音轨/.test(run.narrationError) ? '' : ' 当前可播放原配音。'}</p>}
+            {run.status === 'done' && run.isOwner !== false && run.bundleUrl && runVoiceChoice && !voiceEditChoice && <>
+              <div className="flex flex-wrap gap-2">
+                {run.narrationError && <Button size="sm" disabled={changingNarration}
+                  onClick={() => void changeRunNarration(run, runVoiceChoice)}>重试配音</Button>}
+                {narrationOptions && <Button size="sm" variant="secondary" disabled={changingNarration}
+                  onClick={() => { setNarrationChangeError(undefined); setVoiceEditChoice(runVoiceChoice); }}>换音色</Button>}
+              </div>
+              {changingNarration && <p role="status">正在重试配音和对齐字幕</p>}
+              {narrationChangeError && <p role="alert">{narrationChangeError}</p>}
+            </>}
+            {run.status === 'done' && narrationEditor}
+          </section>
+        )}
         {run.trial?.status === 'approved' && run.status !== 'done' && <p className="m-0 text-xs" data-qc="trial-approved">试看已确认，接着做剩下的 {run.trial.restScenes} 幕。</p>}
         {run.status === 'done' && (
           <section className="qc-rise" data-qc="done-card">
@@ -887,7 +964,7 @@ export function QuickCreationAgentPage() {
               )}
               {(run.publish.status === 'publishing' || (run.bundleUrl && run.publish.status === 'none')) && <div className="flex h-9 items-center gap-2 text-[12.5px] text-token-secondary"><MapSpinner size={13} />正在保存到网页托管…</div>}
               {run.publish.status === 'failed' && (
-                <div className="rounded-[10px] border p-3" style={{ borderColor: 'var(--semantic-danger-border)', background: 'var(--semantic-danger-soft)' }} role="alert" data-qc="publish-failed">
+                <div className="rounded-lg border p-3" style={{ borderColor: 'var(--semantic-danger-border)', background: 'var(--semantic-danger-soft)' }} role="alert" data-qc="publish-failed">
                   <div className="text-[13px] font-medium" style={{ color: 'var(--accent-fg-error)' }}>网页托管未保存</div>
                   <div className="mt-0.5 text-[12px] leading-5 text-token-secondary">{run.publish.error}。{run.kind === 'video' ? '成片' : '网页'}已保存在作品里，右边照常可看；可以单独重试保存。</div>
                   <Button size="sm" variant="primary" className="mt-2.5 max-md:min-h-11" data-qc="publish-retry" onClick={() => void publishStoredRun(run)}>重试保存</Button>
@@ -897,7 +974,7 @@ export function QuickCreationAgentPage() {
                 <VideoShareCard key={run.publish.siteId} site={{ id: run.publish.siteId, title: run.title }} />
               )}
               {run.publish.status === 'done' && run.kind === 'web' && (
-                <div className="rounded-[10px] border p-3" style={{ borderColor: 'var(--semantic-success-border)', background: 'var(--semantic-success-soft)' }} data-qc="published">
+                <div className="rounded-lg border p-3" style={{ borderColor: 'var(--semantic-success-border)', background: 'var(--semantic-success-soft)' }} data-qc="published">
                   <div className="flex items-center gap-2 text-[13px] font-medium text-token-primary">
                     <Check size={15} className="shrink-0 text-[color:var(--accent-fg-success)]" aria-hidden />已保存到网页托管
                   </div>
@@ -926,7 +1003,11 @@ export function QuickCreationAgentPage() {
     </>
   );
   const runFooter = run?.isOwner !== false && run && (
-    <RunNoteComposer key={run.id} run={run} onSaved={updated => {
+    <RunNoteComposer key={run.id} run={run} onChangeNarration={text => {
+      if (run.kind !== 'video' || run.status === 'failed') return;
+      const command = readNarrationCommand(text, narrationOptions, run.narration);
+      if (command) return applyNarrationCommand(run, command);
+    }} onSaved={updated => {
       setRun(current => current?.id === run.id ? updated : current);
       if (updated.id !== run.id) showPage({ run: updated.id }, true);
     }} onOpenWebEdit={async (instruction, requestId) => {
@@ -1050,10 +1131,11 @@ export function QuickCreationAgentPage() {
           <div role="status" className="flex h-full items-center justify-center gap-2 text-[13px] text-token-muted"><MapSpinner size={14} />{reconnecting ? '任务状态暂时没有读到，正在重新连接…' : '正在打开任务…'}</div>
         ) : runId ? (
           <div className="flex h-full min-h-0 flex-col">
+            {run?.emergenceWorkId && <HandoffBar key={run.emergenceWorkId} workId={run.emergenceWorkId} />}
             {reconnecting && <p role="status" data-qc="reconnecting" className="m-0 shrink-0 px-3 py-2 text-[13px] text-token-secondary">连接暂时中断，正在恢复状态。这里保留了上一次读到的进度。</p>}
             <div className="min-h-0 flex-1"><WorkbenchLayout pane={runError ? 'preview' : pane} conversation={runConversation} composer={runFooter} preview={preview} /></div>
           </div>
-        ) : chatting ? chatBody : landingBody}
+        ) : workId ? handoffBody : chatting ? chatBody : landingBody}
       </div>
       {!runId && composeSheets}
     </div>

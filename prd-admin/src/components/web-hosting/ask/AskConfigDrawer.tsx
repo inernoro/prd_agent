@@ -189,7 +189,7 @@ export default function AskConfigDrawer({ siteId, siteTitle, onClose, onSaved, e
             <div style={{ fontSize: 14, fontWeight: 600 }}>提问设置</div>
             <div style={{ fontSize: 12, color: 'var(--text-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{siteTitle}</div>
           </div>
-          <button onClick={onClose} autoFocus={!embedded} aria-label="关闭" style={{ width: 30, height: 30, borderRadius: 8, border: 'none', background: 'transparent', color: 'var(--text-muted)', cursor: 'pointer' }}>
+          <button onClick={onClose} autoFocus={!embedded} aria-label="关闭" style={{ width: 30, height: 30, borderRadius: 'var(--radius-item)', border: 'none', background: 'transparent', color: 'var(--text-muted)', cursor: 'pointer' }}>
             <X size={16} />
           </button>
         </div>
@@ -228,7 +228,7 @@ export default function AskConfigDrawer({ siteId, siteTitle, onClose, onSaved, e
                     {/* 来源标签：自动填的东西不能是黑箱，用户得看得出这几句是谁写的 */}
                     <span
                       style={{
-                        fontSize: 10.5, padding: '2px 7px', borderRadius: 5, flexShrink: 0,
+                        fontSize: 10.5, padding: '2px 7px', borderRadius: 'var(--radius-tag)', flexShrink: 0,
                         fontFamily: 'var(--font-code, ui-monospace, monospace)',
                         background: questionsSource === 'manual' ? 'var(--bg-tertiary)' : 'var(--semantic-info-soft)',
                         color: 'var(--text-muted)',
@@ -242,7 +242,7 @@ export default function AskConfigDrawer({ siteId, siteTitle, onClose, onSaved, e
                       title={generationBlockedReason ?? "重新读一遍这一页的正文，写一批新的开场问题；会覆盖现在这几条"}
                       style={{
                         marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 5, flexShrink: 0,
-                        height: 26, padding: '0 9px', borderRadius: 7,
+                        height: 26, padding: '0 9px', borderRadius: 'var(--radius-item)',
                         border: '1px solid var(--border-subtle)', background: 'transparent',
                         color: 'var(--text-muted)', fontSize: 11.5,
                         cursor: regenerating || generationBlockedReason ? 'default' : 'pointer',
@@ -263,7 +263,7 @@ export default function AskConfigDrawer({ siteId, siteTitle, onClose, onSaved, e
                   )}
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                     {questions.map((q, i) => (
-                      <div key={q} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '7px 10px', borderRadius: 9, background: 'var(--bg-card)', border: '1px solid var(--border-faint)' }}>
+                      <div key={q} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '7px 10px', borderRadius: 'var(--radius-item)', background: 'var(--bg-card)', border: '1px solid var(--border-faint)' }}>
                         <span style={{ flex: 1, fontSize: 13, color: 'var(--text-secondary)', wordBreak: 'break-word' }}>{q}</span>
                         <button
                           onClick={() => {
@@ -300,7 +300,7 @@ export default function AskConfigDrawer({ siteId, siteTitle, onClose, onSaved, e
                       disabled={!draft.trim() || atLibraryCap}
                       aria-label="添加"
                       style={{
-                        width: 38, height: 38, borderRadius: 9, border: 'none', flexShrink: 0,
+                        width: 38, height: 38, borderRadius: 'var(--radius-item)', border: 'none', flexShrink: 0,
                         display: 'flex', alignItems: 'center', justifyContent: 'center',
                         background: draft.trim() && !atLibraryCap ? 'var(--button-primary-bg)' : 'var(--bg-tertiary)',
                         color: draft.trim() && !atLibraryCap ? 'var(--button-primary-fg)' : 'var(--text-muted)',
@@ -353,9 +353,9 @@ export default function AskConfigDrawer({ siteId, siteTitle, onClose, onSaved, e
 const inputStyle: React.CSSProperties = {
   width: '100%',
   padding: '8px',
-  borderRadius: 8,
-  border: '1px solid var(--border-subtle)',
-  background: 'var(--bg-input)',
+  borderRadius: 'var(--radius-item)',
+  border: '1px solid transparent',
+  background: 'var(--bg-secondary)',
   color: 'var(--text-primary)',
   fontSize: 12,
   outline: 'none',

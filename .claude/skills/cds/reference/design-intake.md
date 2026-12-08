@@ -34,6 +34,10 @@
 
 1. 从接入清单的 `frameworks` 查重。首发选一个稳定的框架编号，`expectedVersion` 填 `0`。后续沿用原编号，`expectedVersion` 填刚回读的 `latestVersion`。
 2. 准备 JSON 材料，包含 `tokens`、`components`、`rules` 或 `skeleton`。可附 `charter` 说明初衷、适用范围、维护人及示意稿编号和版本。材料来自稿件时，先按固定版号读取规范与素材。
+   `tokens.build` 说明这套框架对应的正式前端，脚手架和门禁 G-10 会读它，没写时按 CDS 前端处理：
+   - `web`（前端目录）、`shellFile`、`shared`、`lazyPlaceholders`、`omitAssets` 写进新稿的 `prototype.json`；
+   - `shellMarker` 是正式壳体在构建产物里的标记，`readySelector` 是首画面的就绪选择器；
+   - `starter` 是仓库内的起步页面目录，新稿的 `src/` 从它复制。
 3. 运行 `cdscli --workspace-credential framework publish <框架编号> --title <名称> --file <材料.json> --source-commit <提交> --expected-version <版本>`。提供仓库相对 `--source-path` 后，CDS 在已同步项目 Git 中能找到对应提交和目录时会核验材料。
 4. MCP 使用 `cds_design_framework_publish`，提交 `frameworkId`、`title`、`material`、`sourceCommit`、`expectedVersion` 和 `requestId`，可另附 `sourcePath`、`charter` 和 `note`。接口为 `POST /api/projects/:projectId/design/frameworks/publish`，额外传 `type: "framework.publish"`。
 5. 用 `cdscli --workspace-credential framework show <框架编号>` 或 `cds_design_read` 的 `framework` 固定版回读，核对项目、版本和来源提交。网络中断时复用同一请求编号和内容。版本冲突时回读最新框架再提交。
@@ -42,29 +46,18 @@
 
 ## 出稿与发布前自查
 
-自检全部通过不代表稿件可用。每次新稿和续版都按下面的原则自查，发布前逐条回答，结果写进交付说明。问题要由设计方在发布前发现，不能留给用户。
+出稿的顺序在 [设计闭环](design-loop.md#三出稿)。这里是稿件本身的要求。每次新稿和大改发布前逐条回答，结果写进交付说明；小改只答被改动碰到的。问题由设计方在发布前发现，不留给用户。
 
 | 原则 | 发布前要回答的问题 |
 | --- | --- |
-| 基线即约束 | 逐画面对照登记的实施基线，记录每处有意改动和回退。首稿或撤销定稿后，以确认的需求、项目采用的框架和可用的正式页面为依据，并在交付说明记录来源。基线和当前线上实现各自核对 |
-| 宿主一致 | 是否在 CDS 的预览容器里测过？检查 375 CSS 像素的触控视口、桌面和 Windows 100%、125%、150% 的等效视口，记录实际浏览器、视口和深浅主题。控制台是否零报错？ |
+| 基线即约束 | 逐画面对照实施基线，每处差异写明有意改动还是回退。首稿以确认的需求、采用的框架和正式页面为依据 |
 | 重点优先 | 谁来这一页、第一件事做什么？首屏是否先给这件事？顺序：等我处理 → 新变化 → 进行中 → 参考资料 |
-| 每样东西有根 | 需求和稿件是否归到所属模块，框架是否标明系统或模块适用范围？写明负责人、状态和下一步 |
+| 每样东西有根 | 需求和稿件归到哪个模块？写明负责人、状态和下一步 |
 | 变化可见 | 新稿、新版本、新反馈是否有「新」标记，看过之后是否消失？ |
 | 动作可预期 | 每个按钮做的是不是它写的事？一页是否只有一个主动作？不可逆操作是否放在次要位置并二次确认？ |
 | 一个状态一种写法 | 阶段和待办是否分开？同一件事是否只出现一次？ |
 
-流程：
-
-1. 出稿前，按可用对照依据列出已确认决定，从需求列出「角色 × 任务」。
-2. 每改一处，按原则把同类问题一起修掉，不只修被指出的那一处。
-3. 发布前：
-   - 在预览容器里自检，零报错；
-   - 逐画面做基线差异表，写明有意改动还是回退；
-   - 按角色和任务亲自点一遍，记下步数、卡住和看不懂的地方，每条标上原则和级别；
-   - 阻断、误导、数据错这类高优先级问题清零。
-4. 交付说明附走查记录和基线差异表。
-5. 验收项写意图和可测量的结果，例如「页头第一行在 1024 宽下不折行」，不要把布局细节写死。写死的布局会被实现方照做，问题会带进正式页面。
+每改一处，按原则把同类问题一起修掉。验收项写意图和可测量的结果，例如「页头第一行在 1024 宽下不折行」，不写死布局细节：写死的布局会被实现方照做。
 
 ### 角色与注意力
 
@@ -101,31 +94,16 @@
 
 ### 程序做门禁，智能体只做输入
 
-能用程序完成的，就不交给智能体。门禁、约束、规则、版本差异都由程序判定；智能体只负责程序做不了的输入，例如设计内容、文案和取舍。不满足程序要求的输入，程序直接驳回，智能体按规则编号修改后重跑，直到通过。这样多轮输入之后，结果仍然稳定、可以复现。
-
-- **发布门禁**：稿件包里带门禁程序，规则编号固定。例如：
-  - 清单能解析；
-  - 画面和验收项编号唯一、互相指得上；
-  - 验收项不超过 60 条，测量项写了「检查：」；
-  - 自检没通过的项都登记了负责人和理由；
-  - 标题版本号一致；
-  - 不含真实站点、邮箱、密钥；
-  - 压缩后小于 3.8 MiB。
-
-  门禁不通过就不发布。例外只能登记在例外文件里，并且由人确认。
-- **版本差异由程序算**：任意两个版本之间只给净变化，中间加了又删的不出现；升级和回退用同一个算法。源码差异用标准的 `a/`、`b/` 文件头，能直接 `git apply`。稿件包里带上从每个旧版本到这一版的结构化差异，实现方停在哪一版，就从哪一版一步升级到最新。
-- **版本登记由程序写**：每次发布后，由程序登记版本号和来源提交，并打本地 tag（`design/<稿件编号>/v<N>`）。不手工维护版本对照。
-- **没有 git 也能算**：从 CDS 下载两个版本的归档后直接比较，结果和用 git 算的一样。
+能用程序判的不交给智能体。智能体只负责内容、文案和取舍；不满足规则，程序按编号驳回，修改后重跑，直到通过。例外只能登记在例外文件里，由人确认。版本差异和版本登记也由程序写，不手工维护；没有 git 时，从 CDS 下载两版归档比较，结果一样。
 
 程序在本技能的 `scripts/design/` 里，对任何稿件目录都适用，不用复制进稿件包。发布只走固定命令，版本号由程序推算：
 
 ```bash
 # 续版动手前先对齐：别人在你之前发过版本时，从 CDS 取回缺的版本、逐文件核对、登记，再和你手上的稿子合并
 node <技能根>/cds/scripts/design/release.mjs sync --workspace-credential --dir design/<目录> [--merge]
-# 发布前生成 changes/（有旧版本时），有交互验收项时先在本地跑交接场景，再运行门禁。通过后打印发布命令
+# 发布前：版本差异、交接场景、真实模型、各种状态和机器，再运行门禁。通过后打印发布命令
 node <技能根>/cds/scripts/design/release.mjs check --dir design/<目录> [--full <实现所在版本>] [--checkout <CDS 检出>]
-# 发布成功后（有交互验收项时先 cdscli design handoff <稿件> --version <版号> --run，等回执「通过」）：
-# 回读逐文件比对、确认交接回执通过，再核对来源提交和工作区一致，写 versions.json，打本地 tag
+# 发布成功后：回读逐文件比对，等 CDS 的交接检查跑完，写 versions.json，打本地 tag
 node <技能根>/cds/scripts/design/release.mjs register --dir design/<目录> --commit <来源提交> [--design <稿件编号>]
 ```
 
@@ -134,12 +112,11 @@ node <技能根>/cds/scripts/design/release.mjs register --dir design/<目录> -
   - 合并以你出发的那一版为共同起点：只有一边改了就用那一边；两边都改了按行合并；同一处都改了才算冲突，列出来给人定。
   - 原型、自检、截图和版本差异不合并，合并后重新生成。
   - 不覆盖、不删除别人已经发布的版本，也不跳号。合并后你发的就是 V10，V9 的内容已经在里面。
-- 驳回时退出码为 1，逐条列出规则编号。按编号修改，修完重跑，不跳过、不手改结果。
 - **完成由程序判定**：`register` 成功才算这一版完成。它先回读 CDS 上这一版的交付文件，逐个和来源提交比对；有交互验收项时再确认 CDS 交接回执是「通过」。任何一条不满足就不登记，不能对用户说做完了。已发布的版本不能原地改，补救是下一版只补缺的部分。
-- 本地跑交接场景要 CDS 检出（`--checkout` 或 `CDS_WEB_CHECKOUT`）里的运行器和 playwright（检出的 `cds/node_modules`，或用 `CDS_PLAYWRIGHT` 指向 playwright / playwright-core 目录）；浏览器用 playwright 自带的 Chromium 或 `CHROME_PATH`。
+- 本地检查要检出里的运行器和 playwright（`--checkout` 或 `CDS_WEB_CHECKOUT`，检出的 `cds` 里装好依赖；也可用 `CDS_PLAYWRIGHT`、`CHROME_PATH` 指定）。
 - 首发后第一次登记要带 `--design`。已经发布过、但还没有 `versions.json` 的稿件，先用 `--version <已发布的最新版>` 补登记，再出下一版。
 - 自检没通过（包括未验证）的项，登记在稿件目录的 `tools/gate-allow.json` 里，写负责人和理由。新增例外要人确认。
-- CDS 发布接口复核 G-01 至 G-09 和 G-11。本地 G-10 核对应用框架，G-11 与发布接口使用同一个校验程序。
+- 本地和 CDS 运行同一份判据（`cli/design-publication-rules.mjs`）。G-10 和 G-12 只在本地查。
 - 不能出现在包里的真实站点，用环境变量 `CDS_DESIGN_FORBIDDEN_HOSTS` 传入，不写进稿件包。
 - 单独算两个版本的差异：`version-diff.mjs --dir <目录> --from v<旧> --to v<新>`。交换两个参数就是回退方向。
 - **交接清单由程序生成**：`check` 同时按目标生成稿件根目录的 `交接清单.md`（`handoff.mjs`），起点是实现方的实施基线（`--baseline`，没给就取 `--full` 的第一个起点）。它是交给实现方的唯一一份清单：
@@ -272,7 +249,7 @@ node <技能根>/cds/scripts/design/release.mjs register --dir design/<目录> -
 **通用视觉检查**：每个画面都查。
 - V-01 位置
 - V-02 对齐（≤ 1px）
-- V-03 遮挡与裁切
+- V-03 遮挡与裁切（边缘由 G-13 的 `states.mjs` 查，线上页面用 `--page <地址>`）
 - V-04 溢出与滚动
 - V-05 原样内容（Markdown 符号、JSON、内部编号、凭据串）
 - V-06 一种写法
@@ -345,7 +322,7 @@ node <技能根>/cds/scripts/design/release.mjs register --dir design/<目录> -
 - `expect` 用 `text`、`value`、`attribute`、`visible` 或 `enabled` 核对页面结果。恢复操作先用 `remember` 读取已完成的状态，再用 `sameAs` 核对保留情况。界面能打开的各种输入方式都要能独立到达结果。
 - `media-playing` 检查实际媒体在播放，`audio-playing` 还检查音轨已解码、可听。嵌入的媒体可使用 `data:` 或 `blob:`。内嵌原型使用 CDS 的同一沙箱策略，浏览器级全屏由 CDS 的大屏入口提供。在内嵌交互中请求不受支持的能力时，回执标明宿主限制。
 - CDS 对发布的固定版本执行步骤。原型自检和平台交接回执在页面各有入口。截图、说明和预期可随包提交，交接结论由服务端按实际运行写入。
-- 读取本版用 `cdscli design handoff <稿件> --version <版号>` 或 `cds_design_read {view:"handoff",id,version}`。需要启动或重试时带 `--run`，或调 `cds_design_acceptance {type:"handoff.check",designId,version,requestId}`。平台异常沿用本版重试，同一版已经通过的场景可沿用。稿件行为失败时在同一稿件续版，按新版回执交接。
+- 读取本版用 `cdscli design handoff <稿件> --version <版号>` 或 `cds_design_read {view:"handoff",id,version}`。机器忙没跑完的场景（`unavailable`）不算稿件失败，CDS 按 `retryAt` 自己重试，通过的场景沿用。`failed` 是换了沙箱再跑、同一步又失败，在同一稿件续版。重试用完后可带 `--run` 或调 `cds_design_acceptance {type:"handoff.check",designId,version,requestId}`。
 - HTTP 检查请求发往 `/api/projects/<项目>/design/handoff/check`。设计发布凭据可重跑自己发布的版本，项目成员按现有项目授权操作。
 - 实现方从已登记基线开始，按真实入口和同一提交走验收。验收页的「全部验收项」列出本版声明，画廊缩略图用于选择画面，真实截图和签收结果看对应的验收运行。
 
@@ -372,12 +349,14 @@ CDS 按以下规则校验稿件。驳回回执返回规则编号。用 `intake` 
 | G-04 | 清单引用的思路、原型、自检和文档都在包内。 |
 | G-05 | 自检总数和通过数与条目结果一致。未通过的条目在 `tools/gate-allow.json` 写负责人和理由。 |
 | G-06 | 思路和交付说明的标题注明待发布版本，交付说明填写完整。 |
-| G-07 | `versions.json` 和 `changes/index.json` 覆盖 CDS 已存历史，索引及差异摘要与实际清单一致。 |
+| G-07 | `versions.json` 和 `changes/index.json` 覆盖 CDS 已存历史，提交号是 CDS 记录的发布提交，差异摘要与实际清单一致。 |
 | G-08 | 包中使用虚构数据，移除敏感站点、真实邮箱与凭据。 |
 | G-09 | ZIP 不超过 3.8 MiB。 |
 | G-10 | 本地检查正式应用壳、构建指纹和框架规则自检。 |
 | G-11 | 所有新发布版本明确八种验收手段与适用理由，验收项标注维度，覆盖空缺说明原因。回执提供出错字段、规则编号和修复说明。 |
-| G-12 | 本地门禁：每条 `interaction: true` 的验收项都有 `handoff.cases` 覆盖，场景结构和 CDS 一致；并已用 CDS 同一个运行器在本地跑通（`handoff-run.mjs` 写的 `checks/handoff.json`，绑定这份原型和这组场景）。缺了场景，CDS 判「缺交接计划」，实施目标切不过去。 |
+| G-12 | 本地检查：每条 `interaction: true` 的验收项都有 `handoff.cases` 覆盖，并用 CDS 同一个运行器跑通（回执 `checks/handoff.json`）。 |
+| G-13 | 每个画面走过全部状态和机器，一处问题都没有（`states.mjs` 写的 `checks/states.json`）。状态是静止、悬停、聚焦、按下、选中、拖动、滚到头；机器是四种宽、深浅、减少动态、没有显卡加处理器慢四倍、手机打字。和上一版一模一样的画面沿用。 |
+| G-14 | `modelOutputs` 列出由模型写的内容，每处有平常、很短、很长三种材料的真实模型样例，断言全部通过（`model-run.mjs` 写的 `checks/model/<编号>.json`）。没有模型写 `{"none": "原因"}`。没有凭据记为缺项，能发布，不能开始实施。 |
 
 ## 双向反馈
 
@@ -494,3 +473,48 @@ node <技能根>/cds/scripts/design/watch.mjs check --design <稿件> --side <de
 稿件未指定框架时沿用原稿框架；新稿依次查模块和系统的默认框架，使用 `intake.frameworks[].adoptedVersion` 对应的可用版本并在发布时锁定。设计方先读该版框架的范围、示意稿和源码，属于模块的局部差异写在已有稿件反馈或接入需求线程。
 
 首稿可以先用 `cdscli design brief-claim <接入标识> --expected-version <计划版号>` 认领，也可调用 MCP 的 `brief.claim`。接入清单回读实际出稿人，写作权限沿用现有项目授权。原出稿人和项目管理者可在未发布首稿时用 `design brief-release` 或 `brief.release` 交回。需要澄清的事项继续回复同一个需求线程。
+
+## 验收题目
+
+发布新稿后回读默认方式和题数。冒烟、对照图和历史易错默认启用。有明确人工要求时自动加入人工。项目成员可以随后追加方式。实施轮次锁住题目、方式版本、稿件版本和已部署提交。
+
+- 在当前目标发起轮次用 `cdscli design accept <稿件> --version <版本> --scope changed --installed`。PR 预览用 `--pr <编号>`。完整重做用 `--scope all`。回读 `cdscli design result <稿件> --run <运行>` 得到 `taskId`，再读 `cdscli acceptance get <任务>`。MCP 用 `cds_design_acceptance` 的 `acceptance.start` 和 `cds_design_read` 的 `{view:"run",task:true}`。
+- 用 `cdscli design answer <稿件> --run <运行>` 请求程序重放，重复的 `--item <题号>` 可限定范围。等待 `task.replay.finishedAt`，再回读逐项结果。原型进入失败、运行提交已变、缺实际截图等情形按反馈归属登记。程序产出的结论来自本轮锁定阈值和测量。
+- 智能体先用 `cdscli acceptance claim <任务>`。对每个断言记录观测值、证据和本轮提交，用 `cdscli acceptance result <任务> --case '<方式/题号>' --file <证据.json>` 提交，再用 `complete` 或 `release`。证据文件只含 `submissionId` 和 `evidence`。证据项含 `assertionId`、`kind`、`caption`、`commit`，按题声明附 `text`、`value` 或截图 `url` 与 `marks`。圈注使用 0 到 1 的 `{x,y,w,h}`。分数由 CDS 计算。人工判题由不同身份提交理由。
+- 用 `design judge`、`design return-question`、`design reask` 和 `design versus` 处理判题、退回、重新答与根据实拍切换对照源。命令需要运行和题号。理由用 `--reason`，切换来源用 `--versus design|last|production`。
+- 对照题先检查布局和可读性。裁切、遮挡或文字对比度不足等缺陷会直接判为没通过。程序用稿件显式声明的通用探针测量，或执行同画面、同主题、关联该规则的交接场景。只有同条件双图、仍需独立确认条款，或像素差超过 1% 时，题目进入等判。独立评审查看两张图和画面要求，写明接受或拒绝的理由。已接受的程序实拍可作为之后同条件的对照。已有图证和判定在对应历史轮次可读。
+- 新轮次冒烟题按实际取证浏览器锁定时限，隔离环境 6 秒，普通浏览器 3 秒。主要内容未加载或实现页面脚本报错时，程序登记失败。页面就绪超时用程序记录，成功进入的画面用当前轮次的程序取证。
+- 用 `design enable-method|disable-method <稿件> --version <实施版> --method <方式>` 设置下一轮。停用加 `--reason`。添加一题用 `design question <稿件> --version <实施版> --method smoke|flow|regress --file <题目.json>`，提供 `title`、`path`、`action` 和 `expected`。已锁题保持原样。
+- 从项目的「设计 → 验收方式」或 MCP `{view:"ways"}` 读方式和题型。项目方式、题型用 `cdscli acceptance publish --file <模板.json>` 登记，可在同模板传 `templateId` 和 `expectedVersion` 续版。模板可含 `designWay`（`id,name,ask,what,how,pass,who,make,types,skills,standard,on`）和 `judgeTypes`（`id,name,skill,evidence,description`）。`evidence` 选择 `equal`、`number` 或 `review`。技能提交结构化实际证据，CDS 依照锁定的预期或范围判题。用例沿用验收中心的 `cases`，每个断言声明 `type`，以及对应的 `expected` 或 `standard.min/max`。维护人由会话身份记入。
+
+在验收方式的「加一题」中可直接选择画面、操作和预期结果，也可复用已有交接场景。通过 CLI 或 MCP 追加时带 `scenarioId` 和关联的 `ruleId`。需要新步骤时带 `screenId`、`ruleId` 和同交接场景格式的 `steps`。文字、值或属性的 `expected` 会作为最后一步实测预期，其他检查使用步骤声明的结果。程序在当版原型试答通过后才保存。实际重放使用同一部署的隔离环境，遇到无法隔离执行的业务写入时保留待答，并返回处理原因。
+
+人工题可以圈注本轮的 CDS 程序实拍，`url` 使用项目内的 `/api/projects/<项目>/design/artifacts/<图证>`。跨版时，CDS 核对题目、框架和同条件新图。前一轮有独立判题且原圈注对应同一张程序图，才沿用判定并引用本轮实拍。真机等独立证据继续按题目要求提供。
+
+MECE 风险可以通过 `ruleIds` 关联稿件验收项，或通过 `covers` 关联题号。程序核对本轮锁定的题目。尚无覆盖时用 `covers: []` 明确标记，验收中会显示缺口。
+
+## 反馈处理步骤
+
+`design inbox` 带回轮到当前身份的反馈及步骤编号。有步骤编号的条目先用 `design turn-start <稿件> --feedback-id <反馈> --turn <步骤>` 开始，接手时附一句 `--body`。处理后用 `design turn-finish`，附同一步骤编号、`--action` 和一句 `--body`。交付和复验附运行、画面和视口主题。退回或改交给出未满足的验收项 `--rule`。在原步原样重试时复用请求编号。项目确认人可以用 `design turn-assign` 给旧反馈补上交接人。
+
+## 控制权：谁在做，收到没有
+
+一份稿件同一时间只有一个人拿着控制权。交出之后，对方点了收到才算开始；没收到之前，CDS 一直显示「等对方收到」。状态由 CDS 计算，智能体不自己填。
+
+| 动作 | 命令 |
+|---|---|
+| 看现在在谁手上、停没停、到哪一步了 | `cdscli design control [稿件]` |
+| 收到，开始做 | `cdscli design control-accept <稿件>`。做什么默认用对方交代的，预计默认 2 小时（人 2 天），要改用 `--doing "改记录页" --expect 3h`。对应一条反馈时加 `--feedback-id`，会同时开始处理它 |
+| 续上（长任务每完成一步） | `cdscli design control-beat <稿件>` |
+| 时间不够，再要 1 小时 | `cdscli design control-extend <稿件>` |
+| 交给下一个人 | `cdscli design control-give <稿件> --to <接手人编号> --note "请复验"`，编号从 `design feedback-assignees` 回读 |
+| 做完，不再交出 | `cdscli design control-finish <稿件>`，可加 `--note "记录页改完"` |
+| 收回 | `cdscli design control-reclaim <稿件> --note "原因" [--to <改交给谁>]` |
+
+- 预计用时已过，而且 45 分钟没有续上也没有任何写入，显示「可能停了」。只读查询不算动静。
+- 拿着控制权的一方之外，其他智能体不能发布或修改这份稿件。读取和反馈往来不受影响，项目成员不受影响。从来没有人交接过的稿件照旧。
+- 交出的人和项目负责人可以收回，要写原因，默认先回到自己手上。交出的是智能体时，只能撤回对方还没收到的，或收回已经停了的；对方正在做时由交出的人或项目负责人收回。
+- 「交给谁」优先显示项目成员与近 14 天成功写入或报到的设计、实现智能体。其他有效接手人放在「更多」。CLI 用 `design feedback-assignees` 回读接手人的编号。交接后以服务端回执和对方的「收到」状态为准。
+- 单份稿件的 `shipping` 给出实施版本、PR、验收、合并和上线。查看 `deployments` 核对 PR 影响的每个应用。CDS 使用自己的主站构建，其他应用使用各自的正式部署证据。所有受影响应用都包含合并提交时才设置 `live.done` 为真。缺少证据时界面显示「没查到」。`mergeState` 为 `unknown` 时等待合并回读。
+- 命令返回控制权已被收回或已换手时，立即停下，不要换编号重试。
+- 会话标识存在工作区 `.cds/design-control.json`，不进版本库。同一把 Key 在另一个工作区不能接着写。

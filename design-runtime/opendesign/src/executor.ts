@@ -32,7 +32,10 @@ import {
 } from './artifact/public-package.js';
 import { runtimeDiagnosticPreview } from './diagnostics.js';
 import { OpenDesignClient, signalForDeadline, type OpenDesignRunOutcome } from './engine/client.js';
-import { BrowserFilmProgress, findBrowserFilm, makeBrowserFilmContract, packageBrowserFilm } from './engine/browser-film.js';
+import {
+  BrowserFilmProgress, browserSceneRepairMessage, describeBrowserSceneRejections, findBrowserFilm, findBrowserSceneRejections,
+  makeBrowserFilmContract, packageBrowserFilm,
+} from './engine/browser-film.js';
 import { codeFilmDefaultAnswers, collectCodeFilm, collectCodeFilmMetadata, registerCodeFilmSkill, verifyCodeFilmInput } from './engine/code-film.js';
 import { observeCodeFilmWork } from './engine/code-film-timing.js';
 import type { FilmRecoveryStore } from './engine/film-recovery.js';
@@ -130,6 +133,9 @@ const DELIVERABLE_ENTRY_PATH = /^[A-Za-z0-9_-][A-Za-z0-9._-]*\.html$/;
 // 1/30 才值得启动。默认 900 秒对应 90 秒收尾、30–60 秒单轮质量工作。短任务按同一比例缩放，
 // 因硬编码分钟数失去全部执行时间。
 const FINALIZATION_RESERVE_RATIO = 0.1;
+/** Repair turns for scene modules that would fail packaging, and the time one needs to be worth starting. */
+const MAX_BROWSER_SCENE_REPAIRS = 2;
+const MIN_BROWSER_SCENE_REPAIR_MS = 3 * 60_000;
 const MIN_MODEL_QUALITY_PASS_RATIO = 1 / 30;
 const MAX_MODEL_QUALITY_PASS_RATIO = 1 / 15;
 
@@ -445,10 +451,16 @@ export class DesignTaskExecutor {
           ? 'Recreate only the requested scene program and WAV. Keep the order and all other scenes. Realign subtitle timing after the changed scene.'
           : undefined,
         retainedMedia: restoredFilm.protectedMedia.map(file => ({ path: path.relative(restoredFilm.root, file.absolute), sha256: file.sha })),
+        ...(restoredFilm.rejectedScenes.length ? {
+          rejectedScenes: restoredFilm.rejectedScenes.map(({ scene, path: file, reason }) => ({ scene, path: file, reason })),
+          rejectedSceneDelivery: 'These scene modules failed the packaging check and were not restored. Write them again within'
+            + ' sceneLimits from brief/film-delivery.json; keep their narration WAVs.',
+        } : {}),
       }), { flag: 'wx', mode: 0o644 });
       this.chownForEngine(checkpointFile);
       onStage('code_film_workspace_restored', {
         previousTaskId: task.resumeFilmFrom, completedScenes: restoredFilm.completedScenes, narrationClips: restoredFilm.narrationClips,
+        ...(restoredFilm.rejectedScenes.length ? { rejectedScenes: restoredFilm.rejectedScenes.map(({ scene, reason }) => ({ scene, reason })) } : {}),
       });
     }
     const designContext = collectDesignTaskContext(workspaceDir);
@@ -720,6 +732,23 @@ export class DesignTaskExecutor {
               film = task.browserFilm ? undefined : getFilm();
               browserProject = getBrowserProject();
             }
+          }
+          // A scene that would fail packaging goes back to the agent while the run can still fix it,
+          // instead of failing the whole film after every other scene and narration finished.
+          for (let attempt = 1; task.browserFilm && browserProject && attempt <= MAX_BROWSER_SCENE_REPAIRS; attempt++) {
+            const rejections = findBrowserSceneRejections(browserProject);
+            if (!rejections.length) break;
+            const diagnostic = describeBrowserSceneRejections(rejections);
+            this.options.log?.(`[code-film] ${sessionId} scene check failed before packaging (attempt ${attempt}): ${diagnostic}`);
+            if (budget.finalizationDeadline - Date.now() < MIN_BROWSER_SCENE_REPAIR_MS) {
+              onStage('code_film_scene_repair_skipped', { attempt, reason: 'deadline', rejections });
+              break;
+            }
+            const previousRunId = finalRunId;
+            finalRunId = await startFilmTurn(browserSceneRepairMessage(rejections), randomUUID(), []);
+            onStage('code_film_scene_repair_requested', { attempt, runId: finalRunId, previousRunId, rejections });
+            await client.waitForRun(finalRunId, budget.finalizationDeadline, signal, onStage, pollFilmNotes);
+            browserProject = getBrowserProject();
           }
           // Packaging runs with the daemon frozen, so periodic work must stop before entering it.
           if (checkpointTimer) clearInterval(checkpointTimer);

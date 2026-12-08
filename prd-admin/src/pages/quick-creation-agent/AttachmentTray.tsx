@@ -62,9 +62,9 @@ function Tile({ item, onRemove, onOpen }: { item: QcAttachment; onRemove?: () =>
   );
   return (
     <span title={`${item.name} · ${item.meta}`} data-att-tile={item.status}
-      className="relative flex h-11 min-w-0 flex-1 basis-0 items-center rounded-[10px] border border-token-subtle bg-[var(--bg-card)] max-w-[220px] max-md:h-auto">
+      className="relative flex h-11 min-w-0 flex-1 basis-0 items-center rounded-lg border border-token-subtle bg-[var(--bg-card)] max-w-[220px] max-md:h-auto">
       {onOpen ? (
-        <button type="button" onClick={onOpen} className="flex h-full min-w-0 flex-1 items-center gap-2 rounded-[10px] pl-1.5 pr-2 hover-bg-soft max-md:min-h-11">{body}</button>
+        <button type="button" onClick={onOpen} className="flex h-full min-w-0 flex-1 items-center gap-2 rounded-lg pl-1.5 pr-2 hover-bg-soft max-md:min-h-11">{body}</button>
       ) : (
         <span className="flex h-full min-w-0 flex-1 items-center gap-2 pl-1.5 pr-1 max-md:min-h-11">{body}</span>
       )}
@@ -109,7 +109,7 @@ export function AttachmentTray({ items, onRemove, onManage, onOpen, managing }: 
         {visible.map(a => <Tile key={a.id} item={a} onRemove={() => onRemove(a.id)} onOpen={() => onOpen(a.id)} />)}
         {hidden > 0 && (
           <button type="button" onClick={onManage} aria-label={`查看另外 ${hidden} 份资料`}
-            className="inline-flex h-11 shrink-0 flex-col items-center justify-center rounded-[10px] border border-dashed border-[var(--border-default)] px-3 text-[12px] font-medium leading-4 text-token-primary hover-bg-soft">
+            className="inline-flex h-11 shrink-0 flex-col items-center justify-center rounded-lg border border-dashed border-[var(--border-default)] px-3 text-[12px] font-medium leading-4 text-token-primary hover-bg-soft">
             +{hidden}<span className="text-[10.5px] font-normal text-token-muted">更多</span>
           </button>
         )}
@@ -129,7 +129,7 @@ function Row({ item, active, onRemove, onRetry, onOpen }: { item: QcAttachment; 
   const failed = item.status === 'failed';
   return (
     <li data-att-id={item.id} data-att-status={item.status}
-      className={cn('rounded-[10px] px-2.5 py-2 transition-colors', active && 'bg-[var(--selection-bg)]', !active && onOpen && 'hover-bg-soft')}>
+      className={cn('rounded-lg px-2.5 py-2 transition-colors', active && 'bg-[var(--selection-bg)]', !active && onOpen && 'hover-bg-soft')}>
       <div className="flex items-start gap-2.5">
       <KindSquare item={item} size={32} />
       <div className="min-w-0 flex-1">
@@ -177,7 +177,7 @@ function GroupedList({ items, activeId, onRemove, onRetry, onOpen }: {
   return (
     <div className="space-y-2">
       {failed.length > 0 && (
-        <section aria-label="读取失败" className="rounded-[12px] p-1" style={{ background: 'var(--semantic-danger-soft)' }}>
+        <section aria-label="读取失败" className="rounded-lg p-1" style={{ background: 'var(--semantic-danger-soft)' }}>
           {head('读取失败', failed.length, true)}
           <ul className="space-y-0.5">{failed.map(a => <Row key={a.id} item={a} active={a.id === activeId} onRemove={onRemove && (() => onRemove(a.id))} onRetry={onRetry && (() => onRetry(a.id))} />)}</ul>
         </section>
@@ -288,7 +288,7 @@ export function SentAttachments({ items, onOpenAll, onOpen }: { items: QcAttachm
     <div className="flex w-full items-center gap-1.5" data-qc="sent-attachments">
       {first.map(a => <Tile key={a.id} item={a} onOpen={() => onOpen(a.id)} />)}
       <button type="button" data-qc="open-all-attachments" onClick={onOpenAll}
-        className="inline-flex h-11 shrink-0 flex-col items-center justify-center rounded-[10px] border border-dashed border-[var(--border-default)] px-2.5 text-[12px] font-medium leading-4 text-token-primary hover-bg-soft">
+        className="inline-flex h-11 shrink-0 flex-col items-center justify-center rounded-lg border border-dashed border-[var(--border-default)] px-2.5 text-[12px] font-medium leading-4 text-token-primary hover-bg-soft">
         全部<span className="text-[10.5px] font-normal text-token-muted">{used.length} 份</span>
       </button>
     </div>

@@ -7,6 +7,8 @@ description: Use when migrating prd-admin React/Tailwind styles to the unified S
 
 Use this skill to make `prd-admin` visually cleaner and more consistent without breaking complex interactive pages.
 
+The visual standard is `.design/map-admin/rules.md`; read it through the `map-design` skill before choosing a replacement. This skill only covers how to migrate safely in small slices. When the two disagree, the standard wins.
+
 ## First Checks
 
 Run these before editing:

@@ -1,0 +1,10 @@
+.person-line { display: flex; align-items: center; gap: 9px; width: 100%; min-width: 0; height: 32px; padding: 0 6px; border-radius: var(--radius-item); text-align: left; cursor: pointer; transition: background-color 160ms; }
+.person-line:hover { background: var(--bg-card-hover); }
+.person-line:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--selection-bg); }
+.person-line-text { flex: 1; min-width: 0; overflow: hidden; color: var(--text-secondary); font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
+.person-line-text b { color: var(--text-primary); font-weight: 600; }
+.person-line time { flex-shrink: 0; color: var(--text-muted); font-size: 12px; }
+@media (max-width: 767px) {
+  .person-line { gap: 10px; height: 44px; padding: 0; }
+  .person-line-text { font-size: 14px; }
+}

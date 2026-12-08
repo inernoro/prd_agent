@@ -32,7 +32,7 @@ export function useCreatorFilter(): CreatorFilter {
     try {
       const res = await listSubmissionCreators({ contentType: contentType || undefined });
       if (creatorsFetchIdRef.current !== myFetchId) return;
-      if (res.success) setCreators(res.data.creators);
+      if (res.success) setCreators(res.data?.creators ?? []);
     } finally {
       if (creatorsFetchIdRef.current === myFetchId) setCreatorsLoading(false);
     }

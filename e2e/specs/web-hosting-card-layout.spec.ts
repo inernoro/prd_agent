@@ -193,7 +193,8 @@ test('网页托管生成入口与 V10 手机输入框', async ({ page }, testInf
   await desktopGenerate.click();
   await expect(page.locator('[data-qc-ready=compose]')).toHaveAttribute('data-output', 'web');
   const landingBackground = page.locator('img.qc-landing-background');
-  await expect(landingBackground).toHaveCount(0);
+  await expect(landingBackground).toBeVisible();
+  await expect.poll(() => landingBackground.evaluate((image: HTMLImageElement) => image.complete && image.naturalWidth > 0)).toBe(true);
   await expect(page.getByRole('heading', { name: '把一份文档，变成视频或网页' })).toBeInViewport();
   await testInfo.attach('快速创作首页', { body: await page.screenshot(), contentType: 'image/png' });
   await page.getByRole('button', { name: '返回网页托管', exact: true }).click();
@@ -203,7 +204,11 @@ test('网页托管生成入口与 V10 手机输入框', async ({ page }, testInf
   await expect(mobileGenerate, '视频小技巧的手机生成按钮需要保留锚点').toHaveAttribute('data-tour-id', 'webpages-mobile-generate');
   await mobileGenerate.click();
   await expect(page.locator('[data-qc-ready=compose]')).toHaveAttribute('data-output', 'web');
-  await expect(landingBackground).toHaveCount(0);
+  await expect(landingBackground).toBeInViewport();
+  await expect.poll(() => landingBackground.evaluate((image: HTMLImageElement) => {
+    const { width, height } = image.getBoundingClientRect();
+    return image.naturalWidth > 0 && Math.abs(height - width * image.naturalHeight / image.naturalWidth) < 1;
+  })).toBe(true);
   const tools = page.locator('[data-qc=composer-tools]');
   await expect(tools.getByRole('button')).toHaveCount(5);
   const submit = tools.locator('[data-qc=submit]');
@@ -409,22 +414,19 @@ for (const resume of ['点重试', '读回已保存回复']) {
   });
 }
 
-test('右侧快捷上传直接提交 ZIP，普通上传仍可搜索并指定首页', async ({ page }) => {
+test('右侧快捷上传直接提交 ZIP，上传窗口遇到多个网页时先看预览再选首页', async ({ page }) => {
   const { ZipWriter, TextReader, Uint8ArrayWriter } = createRequire(new URL('../../prd-admin/package.json', import.meta.url))('@zip.js/zip.js');
   const zip = new ZipWriter(new Uint8ArrayWriter(), { useWebWorkers: false });
-  await zip.add('bundle/report.md', new TextReader('# Report'));
-  await zip.add('bundle/manifest.json', new TextReader('{}'));
+  await zip.add('bundle/compare.html', new TextReader('<title>三种对比</title><link rel="stylesheet" href="css/a.css"><h1 id="compare">对比</h1>'));
+  await zip.add('bundle/pages/detail.html', new TextReader('<title>详情页</title><h1>详情</h1>'));
   await zip.add('bundle/run.sh', new TextReader('echo sample'));
-  const longPath = `bundle/checkpoints/${'a'.repeat(112)}.json`;
-  await zip.add(longPath, new TextReader('{}'));
-  for (let index = 0; index < 8; index++) {
-    await zip.add(`bundle/checkpoints/result-${index}.json`, new TextReader('{}'));
-  }
+  await zip.add('bundle/scan.html', new TextReader('<title>扫描报告</title><h1>报告</h1>'));
+  await zip.add('bundle/css/a.css', new TextReader('h1{color:rgb(1,2,3)}'));
   const buffer = Buffer.from(await zip.close());
   // Simulate a legacy ZIP with backslashes in both its local header and its central directory.
-  const pathWithSlash = 'bundle/manifest.json';
+  const pathWithSlash = 'bundle/pages/detail.html';
   for (let index = buffer.indexOf(pathWithSlash); index !== -1; index = buffer.indexOf(pathWithSlash, index + pathWithSlash.length)) {
-    buffer.write('bundle\\manifest.json', index);
+    buffer.write('bundle\\pages\\detail.html', index);
   }
   let uploadBody: string | null = null;
   let resumeRequests = 0;
@@ -469,52 +471,32 @@ test('右侧快捷上传直接提交 ZIP，普通上传仍可搜索并指定首�
   ]);
   await chooser.setFiles({ name: 'scan.zip', mimeType: 'application/zip', buffer });
   await expect(dock.getByRole('button', { name: '无密码分享' })).toBeVisible();
-  await expect(dock.getByRole('combobox', { name: '打开站点时' })).toHaveCount(0);
   expect(uploadBody).toContain('filename="scan.zip"');
   expect(uploadBody).not.toMatch(/name="(?:entryFile|openAsDirectory)"/);
 
   await dock.getByRole('button', { name: '收起投放面板' }).click();
   await page.getByRole('button', { name: '上传网页', exact: true }).click();
-  const dialog = page.getByRole('dialog', { name: '上传站点' });
+  const dialog = page.getByRole('dialog', { name: '上传网页' });
   const fileInput = dialog.locator('input[type="file"]');
-  try {
-    await expect.poll(() => resumeRequests).toBe(1);
-    await expect(page.getByText('正在恢复上次文件检查', { exact: true })).toBeVisible();
-    await expect(fileInput).toHaveCount(0);
-  } finally {
-    finishResume();
-  }
-  await expect(fileInput).toBeEnabled();
+  // 上次的检查还没查完，也不挡着人传新文件
+  await expect.poll(() => resumeRequests).toBe(1);
   await fileInput.setInputFiles({ name: 'scan.zip', mimeType: 'application/zip', buffer });
-  const mode = dialog.getByRole('combobox', { name: '打开站点时' });
-  await expect(mode).toHaveValue('auto');
-  await expect(mode.locator('option')).toHaveText(['系统查找', '文件目录', '手动选择']);
-  const files = dialog.getByRole('group', { name: '选择首页文件' });
-  await expect(files).toHaveCount(0);
-  await mode.selectOption('directory');
-  await expect(files).toHaveCount(0);
-  await mode.selectOption('manual');
-  const list = files.getByRole('list', { name: 'ZIP 文件列表' });
-  await expect(list.getByRole('radio')).toHaveCount(11);
-  await expect(list.getByRole('radio', { name: 'run.sh' })).toHaveCount(0);
-  await page.setViewportSize({ width: 1024, height: 500 });
-  expect(await list.getByText(longPath.replace('bundle/', ''), { exact: true }).evaluate(node =>
-    node.clientHeight > 18 && node.scrollWidth === node.clientWidth)).toBe(true);
-  const submit = dialog.getByRole('button', { name: '开始上传' });
-  await expect(submit).toBeDisabled();
-  const search = files.getByRole('searchbox', { name: '搜索文件名或路径' });
-  await search.fill('manifest');
-  await expect(list.getByRole('radio')).toHaveCount(1);
-  await list.getByRole('radio', { name: 'manifest.json' }).check();
-  await search.fill('report');
-  await expect(files.getByText('已选 manifest.json')).toBeVisible();
+  finishResume();
+  const picker = page.getByRole('dialog', { name: '哪个是首页？' });
+  const pages = picker.getByRole('radio');
+  await expect(pages).toHaveCount(3);
+  await expect(pages.first()).toBeChecked();
+  await expect(picker.getByText('扫描报告')).toBeVisible();
+  // 预览真的渲染出来，样式也从包里带上了
+  await expect(picker.frameLocator('iframe[title="compare.html 预览"]').locator('#compare')).toHaveCSS('color', 'rgb(1, 2, 3)');
+  await picker.getByText('三种对比').click();
   const request = page.waitForRequest(req => new URL(req.url()).pathname === '/api/web-pages/optimization/uploads'
     && req.method() === 'POST');
-  await submit.click();
+  await picker.getByRole('button', { name: '用这一页' }).click();
   const payload = (await request).postDataJSON();
-  expect(payload).toMatchObject({ entryIndex: 1 });
+  expect(payload).toMatchObject({ entryIndex: 0 });
   expect(payload).not.toHaveProperty('entryFile');
-  await expect(page.getByRole('dialog', { name: '上传完成' })).toBeVisible();
+  await expect(page.getByRole('dialog', { name: '可以打开了' })).toBeVisible();
   expect(resumeRequests).toBe(1);
 });
 
@@ -599,10 +581,11 @@ for (const width of [390, 1440]) {
         const counts = [3, 0, 987654321, 0];
         const views = [8, 0, 987654321, 1];
         const cover = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="360" height="190"><rect width="360" height="190" fill="#e1e8ef"/></svg>');
+        const portraitCover = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="90" height="160"><rect width="90" height="160" fill="#e1e8ef"/></svg>');
         const sites = titles.map((title, i) => ({
           id: `layout-${i}`, title, sourceType: 'upload', cosPrefix: '', entryFile: 'index.html', siteUrl: '',
           files: Array.from({ length: i === 2 ? 103 : 1 }, (_, n) => ({ path: n ? `page-${n}.html` : 'index.html', cosKey: '', size: 1024, mimeType: 'text/html' })),
-          coverImageUrl: cover, totalSize: [349901, 242278, 591872, 45056][i], tags: ['产品', '验收', '网页', '第四个标签'], folderCanonicalName: '',
+          isCodeVideo: i === 1, coverImageUrl: i === 1 ? portraitCover : cover, totalSize: [349901, 242278, 591872, 45056][i], tags: ['产品', '验收', '网页', '第四个标签'], folderCanonicalName: '',
           ownerUserId: 'qa-layout-user', viewCount: views[i], visibility: 'private',
           description: i === 2 ? '用于检查长描述的底部统计是否和短描述对齐。'.repeat(5) : '测试描述',
           createdAt: date, updatedAt: date,
@@ -669,6 +652,12 @@ for (const width of [390, 1440]) {
         await manager.getByRole('button', { name: '取消', exact: true }).click();
         await page.mouse.move(0, 0);
         await expect(unlinkedCard.locator('.related-trigger')).toHaveCount(0);
+        const portrait = page.locator('[data-hosted-site-id="layout-1"] [data-site-card-thumbnail]');
+        await expect(portrait).toHaveAttribute('data-card-aspect', 'portrait');
+        // 缩略图固定 16:10，高度跟着列宽走；竖版封面在同一高度里完整显示
+        expect(await portrait.evaluate(el => { const box = el.getBoundingClientRect(); return box.width / box.height; })).toBeCloseTo(1.6, 1);
+        const posterBounds = await portrait.locator('img').boundingBox();
+        expect(posterBounds!.width / posterBounds!.height).toBeCloseTo(9 / 16, 2);
         const metrics = await cards.evaluateAll(elements => elements.map(card => {
           const bounds = card.getBoundingClientRect();
           const stats = card.querySelector<HTMLElement>('[data-site-card-stats]')!;
@@ -700,7 +689,12 @@ for (const width of [390, 1440]) {
           };
         }));
         for (const metric of metrics) {
-          if (width === 1440) expect(metric.cardWidth, JSON.stringify(metric)).toBe(({ small: 176, medium: 264, large: 360 })[size]);
+          // 尺寸档是每列的下限，富余的宽度由整行平分；不能窄过这一档，也不能宽到本该多放一列
+          if (width === 1440) {
+            const min = ({ small: 176, medium: 264, large: 360 })[size];
+            expect(metric.cardWidth, JSON.stringify(metric)).toBeGreaterThanOrEqual(min);
+            expect(metric.cardWidth, JSON.stringify(metric)).toBeLessThan(min * 1.5);
+          }
           expect(metric.overflow, JSON.stringify(metric)).toBe(false);
           expect(metric.wrapped, JSON.stringify(metric)).toBe(false);
           expect(metric.metricCount).toBe(3);
@@ -722,6 +716,10 @@ for (const width of [390, 1440]) {
         await expect(page.getByLabel('已编辑 0 次', { exact: true })).toHaveCount(2);
         // 与 Demo 一样按自身内容定高，不为同行长描述或选中边框补空白；统计相对位置保持一致。
         expect(Math.max(...metrics.map(metric => metric.metaTop)) - Math.min(...metrics.map(metric => metric.metaTop))).toBeLessThan(1);
+        // Compare cards with the same description. Large cards still honor the body content height.
+        const portraitCardHeight = await page.locator('[data-hosted-site-id="layout-1"]').evaluate(el => el.getBoundingClientRect().height);
+        const standardCardHeight = await unlinkedCard.evaluate(el => el.getBoundingClientRect().height);
+        expect(Math.abs(portraitCardHeight - standardCardHeight)).toBeLessThan(1);
         const shortTitle = cards.filter({ hasText: '活动指南' });
         await shortTitle.scrollIntoViewIfNeeded();
         const rightGap = await shortTitle.evaluate(card => card.getBoundingClientRect().right - card.querySelector('[aria-label="新创建，尚未打开"]')!.getBoundingClientRect().right);
@@ -818,7 +816,7 @@ for (const width of [390, 1440]) {
                 nowrap: getComputedStyle(name).whiteSpace };
             }));
             for (const row of rows) {
-              expect(row.height).toBe(28);
+              expect(row.height).toBe(32);
               expect(row.overflow).toBe(false);
               expect(row.nowrap).toBe('nowrap');
               expect(row.nameRight).toBeLessThanOrEqual(row.countLeft - 7);
@@ -1280,7 +1278,7 @@ test('首页作品广场和视频资产都能预览团队发布的成片', async
 
   await homeVideos.getByRole('link', { name: '查看广场视频' }).click();
   await expect(page).toHaveURL(/\/showcase\?type=video$/);
-  await expect(page.getByRole('tab', { name: '视频', exact: true })).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByRole('button', { name: '视频', exact: true })).toHaveAttribute('aria-pressed', 'true');
   await page.locator('[data-video-shelf=showcase]').getByRole('button', { name: '预览 团队分享的成片' }).click();
   preview = page.getByRole('dialog', { name: '团队分享的成片' });
   await expect(preview.frameLocator('iframe').getByRole('button', { name: '播放团队成片' })).toBeVisible();
@@ -1294,4 +1292,45 @@ test('首页作品广场和视频资产都能预览团队发布的成片', async
   await expect(page).toHaveURL(new RegExp(`/videos\\?watch=${teamRunId}`));
   preview = page.getByRole('dialog', { name: '团队分享的成片' });
   await expect(preview.frameLocator('iframe').getByRole('button', { name: '播放团队成片' })).toBeVisible();
+});
+
+test('单篇分享的标题与说明保持紧凑且底边留空', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const token = 'standalone-review';
+  const site = { id: 'standalone', title: '单篇网页', description: '由知识驱动设计生成',
+    siteUrl: 'https://hosting.example/standalone/index.html', entryFile: 'index.html', viewerIsOwner: true, contentShape: 'multi-file' };
+  const sharePath = `/api/web-pages/shares/view/${token}`;
+  const contextsPath = `/api/web-pages/${site.id}/collection-contexts`;
+  await page.addInitScript(() => {
+    localStorage.setItem('prd-admin-auth', JSON.stringify({ state: {
+      isAuthenticated: true, user: { userId: 'author', username: 'author' },
+      token: 'author-session', permissions: [], permissionsLoaded: true,
+      menuCatalog: [], menuCatalogLoaded: true,
+    }, version: 0 }));
+  });
+  await page.route('https://hosting.example/**', route => route.fulfill({ contentType: 'text/html; charset=utf-8', body: '<!doctype html><h1>单篇正文</h1>' }));
+  await page.route('**/api/**', route => {
+    const { pathname } = new URL(route.request().url());
+    let data: unknown = { items: [] };
+    if (pathname === sharePath) {
+      data = { title: site.title, shareType: 'single', sites: [site], createdBy: 'author', createdAt: '2026-11-26T12:00:00Z' };
+    }
+    if (pathname === contextsPath) data = { items: [], total: 0, totalContexts: 0, page: 1, pageSize: 20 };
+    if (pathname === `${sharePath}/revisions`) data = [{ id: 'current', siteId: site.id, versionLabel: 'V1',
+      contentVersionKey: '2026-11-26T12:00:00Z', canPreview: true, isCurrent: true, siteUrl: site.siteUrl }];
+    if (pathname.endsWith('/comments')) data = { comments: [], commentsEnabled: true, canComment: true };
+    return route.fulfill({ json: { success: true, data, error: null } });
+  });
+  await page.goto(`/s/wp/${token}`);
+  await expect(page.frameLocator('iframe[title="单篇网页"]').getByRole('heading', { name: '单篇正文' })).toBeVisible();
+  const toolbar = page.locator('.review-reader-toolbar');
+  await expect(toolbar.getByRole('button', { name: '修改标题' })).toBeVisible();
+  await expect(toolbar.getByText(site.description, { exact: true })).toBeVisible();
+  const geometry = await toolbar.evaluate(bar => {
+    const title = bar.querySelector('.review-reader-identity-line > span')!.getBoundingClientRect();
+    const description = bar.querySelector('.review-reader-source')!.getBoundingClientRect();
+    return { gap: description.top - title.bottom, bottom: bar.getBoundingClientRect().bottom - description.bottom };
+  });
+  expect.soft(geometry.gap, '标题到说明的间距').toBeLessThanOrEqual(5);
+  expect.soft(geometry.bottom, '说明到工具栏底边的间距').toBeGreaterThanOrEqual(7);
 });

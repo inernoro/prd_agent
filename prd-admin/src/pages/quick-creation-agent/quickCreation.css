@@ -9,7 +9,7 @@
   height: 32px;
   flex: none;
   border: 0;
-  border-radius: 9px;
+  border-radius: var(--radius-item);
   background: transparent;
   color: var(--text-secondary);
   cursor: pointer;
@@ -22,7 +22,7 @@
 /* 卡片：左栏对话里的过程卡、右栏的面板。浅色主题带一层很轻的投影，深色主题靠边框 */
 .qc-card {
   border: 1px solid var(--border-subtle);
-  border-radius: 14px;
+  border-radius: var(--radius-card);
   background: var(--bg-input);
   box-shadow: var(--shadow-site-card);
 }
@@ -70,7 +70,7 @@
 
 /* 骨架：作品形状的占位在呼吸 */
 @keyframes qc-breathe { 0%, 100% { opacity: .55; } 50% { opacity: 1; } }
-.qc-skel { background: var(--skeleton-base); border-radius: 6px; animation: qc-breathe 1.6s ease-in-out infinite; }
+.qc-skel { background: var(--skeleton-base); border-radius: var(--radius-tag); animation: qc-breathe 1.6s ease-in-out infinite; }
 
 @media (prefers-reduced-motion: reduce) {
   .qc-pulse, .qc-rise, .qc-shimmer::after, .qc-bar-live, .qc-wave > i, .qc-skel { animation: none; }
@@ -137,7 +137,7 @@
 /* V10 输入框：一块面，不套框；靠一圈极淡的轮廓和柔和的投影浮起来，聚焦时轮廓变成主色 */
 .qc-composer {
   background: var(--bg-input);
-  border-radius: 22px;
+  border-radius: var(--radius-dialog);
   box-shadow: 0 0 0 1px var(--border-subtle), 0 16px 40px -24px var(--border-default);
   transition: box-shadow .2s;
 }
@@ -171,10 +171,25 @@
   color: var(--text-primary);
 }
 .qc-menu-surface { background: var(--qc-surface); }
-.qc-scope { background: var(--qc-bg); }
 .qc-scope [data-workbench-pane="preview"] { background: var(--qc-bg); }
 .qc-scope .qc-composer, .qc-composer { background: var(--qc-surface); box-shadow: 0 0 0 1px var(--qc-border), 0 24px 48px -28px var(--qc-scrim); }
 .qc-scope .qc-composer:focus-within, .qc-composer:focus-within { box-shadow: 0 0 0 1.5px var(--accent-primary), 0 24px 48px -28px var(--qc-scrim); }
+
+.qc-landing-background {
+  height: clamp(10rem, 24vw, 20rem);
+  mix-blend-mode: screen;
+  opacity: .65;
+  /* 图从上往下化进页面，不留一条硬边 */
+  mask-image: linear-gradient(to bottom, #000 45%, transparent);
+}
+[data-theme="light"] .qc-landing-background {
+  filter: grayscale(1) invert(1);
+  mix-blend-mode: multiply;
+  opacity: .25;
+}
+@media (max-width: 767px) {
+  .qc-landing-background { height: auto; }
+}
 
 /* ---------- 字重 ----------
  * 600 只给页面标题、状态标题与分区标题；500 给卡片标题、名字与按钮；正文与说明 400。

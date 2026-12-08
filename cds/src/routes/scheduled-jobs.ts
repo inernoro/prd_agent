@@ -3,11 +3,13 @@ import crypto from 'node:crypto';
 import type { StateService } from '../services/state.js';
 import type { ReleaseJobSource, ScheduledJob, ScheduledJobAction, ScheduledJobSchedule, ScheduledJobTarget } from '../types.js';
 import type { ScheduledJobService } from '../services/scheduled-job-service.js';
+import { platformTasks, type PlatformTaskRegistry } from '../services/platform-tasks.js';
 
 export interface ScheduledJobsRouterDeps {
   stateService: StateService;
   scheduledJobService: ScheduledJobService;
   assertProjectAccess: (req: any, projectId: string) => { status: number; body: unknown } | null;
+  platformTasks?: Pick<PlatformTaskRegistry, 'list'>;
 }
 
 export function createScheduledJobsRouter(deps: ScheduledJobsRouterDeps): Router {
@@ -68,6 +70,16 @@ export function createScheduledJobsRouter(deps: ScheduledJobsRouterDeps): Router
     res.json({ runs: hasInstanceRunnerAccess(req) ? runs : runs.map(run =>
       run.steps?.length && run.steps.every(step => step.type === 'release') ? run
         : { ...run, log: undefined, error: undefined, recovery: undefined, steps: undefined }) });
+  });
+
+  // CDS 自己的定时工作属于整个实例，不属于任何项目；项目级凭据看不到。
+  router.get('/cds-system/platform-tasks', (req, res) => {
+    const scoped = req as { cdsProjectKey?: unknown; cdsAccess?: { access: { projects: unknown } } };
+    if (scoped.cdsProjectKey || (scoped.cdsAccess && scoped.cdsAccess.access.projects !== 'all')) {
+      res.status(403).json({ error: 'system_access_required', message: '平台任务属于整个 CDS 实例，项目凭据无法查看' });
+      return;
+    }
+    res.json({ tasks: (deps.platformTasks || platformTasks).list() });
   });
 
   router.post('/scheduled-jobs/check-target', async (req, res) => {

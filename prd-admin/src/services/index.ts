@@ -78,7 +78,6 @@ import type {
   PlanImageGenContract,
   RunImageGenBatchStreamContract,
   RunImageGenRunStreamContract,
-  ScriptStoryboardContract,
   StreamImageGenRunWithRetryContract,
 } from '@/services/contracts/imageGen';
 import type { DeleteModelLabGroupContract, ListModelLabGroupsContract, UpsertModelLabGroupContract } from '@/services/contracts/modelLabGroups';
@@ -131,17 +130,6 @@ import type {
   CreateWorkspaceImageGenRunContract,
   ReconcileWorkspaceCanvasContract,
 } from '@/services/contracts/visualAgent';
-import type {
-  CreateDesktopAssetKeyContract,
-  CreateDesktopAssetSkinContract,
-  DeleteDesktopAssetKeyContract,
-  DeleteDesktopAssetSkinContract,
-  ListDesktopAssetKeysContract,
-  ListDesktopAssetSkinsContract,
-  UpdateDesktopAssetSkinContract,
-  UploadDesktopAssetContract,
-} from '@/services/contracts/desktopAssets';
-import type { GetDesktopBrandingSettingsContract, UpdateDesktopBrandingSettingsContract } from '@/services/contracts/desktopBranding';
 import type {
   AdoptHomepageAssetContract,
   DeleteHomepageAssetContract,
@@ -395,7 +383,6 @@ import {
   getImageGenRunReal,
   getImageGenSizeCapsReal,
   planImageGenReal,
-  scriptStoryboardReal,
   runImageGenBatchStreamReal,
   runImageGenRunStreamReal,
   streamImageGenRunWithRetryReal,
@@ -467,17 +454,6 @@ import {
   updateAdminGapStatusReal,
   updateAdminGroupReal,
 } from '@/services/real/adminGroups';
-import {
-  createDesktopAssetKey as createDesktopAssetKeyReal,
-  createDesktopAssetSkin as createDesktopAssetSkinReal,
-  deleteDesktopAssetSkin as deleteDesktopAssetSkinReal,
-  listDesktopAssetKeys as listDesktopAssetKeysReal,
-  deleteDesktopAssetKey as deleteDesktopAssetKeyReal,
-  listDesktopAssetSkins as listDesktopAssetSkinsReal,
-  updateDesktopAssetSkin as updateDesktopAssetSkinReal,
-  uploadDesktopAsset as uploadDesktopAssetReal,
-  getDesktopAssetsMatrix as getDesktopAssetsMatrixReal,
-} from '@/services/real/desktopAssets';
 import { uploadNoHeadAvatar as uploadNoHeadAvatarReal } from '@/services/real/avatarAssets';
 import { uploadUserAvatar as uploadUserAvatarReal } from '@/services/real/userAvatarUpload';
 import {
@@ -489,7 +465,6 @@ import {
   uploadMyAvatar as uploadMyAvatarReal,
   updateMyAvatar as updateMyAvatarReal,
 } from '@/services/real/profile';
-import { getDesktopBrandingSettings as getDesktopBrandingSettingsReal, updateDesktopBrandingSettings as updateDesktopBrandingSettingsReal } from '@/services/real/desktopBranding';
 import {
   listHomepageAssets as listHomepageAssetsReal,
   uploadHomepageAsset as uploadHomepageAssetReal,
@@ -1005,7 +980,6 @@ export const upsertModelLabModelSet: UpsertModelLabModelSetContract = withAuth(u
 export const runModelLabStream: RunModelLabStreamContract = withAuth(runModelLabStreamReal);
 
 export const planImageGen: PlanImageGenContract = withAuth(planImageGenReal);
-export const scriptStoryboard: ScriptStoryboardContract = withAuth(scriptStoryboardReal);
 export const clarifyImageGenPrompt: ClarifyImageGenPromptContract = withAuth(clarifyImageGenPromptReal);
 export const generateImageGen: GenerateImageGenContract = withAuth(generateImageGenReal);
 export const runImageGenBatchStream: RunImageGenBatchStreamContract = withAuth(runImageGenBatchStreamReal);
@@ -1027,15 +1001,6 @@ export const removeDocumentFromSession = withAuth(removeDocumentFromSessionReal)
 
 export const suggestGroupName: SuggestGroupNameContract = withAuth(suggestGroupNameReal);
 
-export const listDesktopAssetSkins: ListDesktopAssetSkinsContract = withAuth(listDesktopAssetSkinsReal);
-export const createDesktopAssetSkin: CreateDesktopAssetSkinContract = withAuth(createDesktopAssetSkinReal);
-export const updateDesktopAssetSkin: UpdateDesktopAssetSkinContract = withAuth(updateDesktopAssetSkinReal);
-export const deleteDesktopAssetSkin: DeleteDesktopAssetSkinContract = withAuth(deleteDesktopAssetSkinReal);
-export const listDesktopAssetKeys: ListDesktopAssetKeysContract = withAuth(listDesktopAssetKeysReal);
-export const createDesktopAssetKey: CreateDesktopAssetKeyContract = withAuth(createDesktopAssetKeyReal);
-export const deleteDesktopAssetKey: DeleteDesktopAssetKeyContract = withAuth(deleteDesktopAssetKeyReal);
-export const uploadDesktopAsset: UploadDesktopAssetContract = withAuth(uploadDesktopAssetReal);
-export const getDesktopAssetsMatrix = withAuth(getDesktopAssetsMatrixReal);
 
 export const uploadNoHeadAvatar: UploadNoHeadAvatarContract = withAuth(uploadNoHeadAvatarReal);
 export const uploadUserAvatar: UploadUserAvatarContract = withAuth(uploadUserAvatarReal);
@@ -1047,8 +1012,6 @@ export const getPendingMyAvatarGenerationRunId = getPendingMyAvatarGenerationRun
 export const hasRecoverableMyAvatarGeneration = hasRecoverableMyAvatarGenerationReal;
 export const applyGeneratedMyAvatar = withAuth(applyGeneratedMyAvatarReal);
 
-export const getDesktopBrandingSettings: GetDesktopBrandingSettingsContract = withAuth(getDesktopBrandingSettingsReal);
-export const updateDesktopBrandingSettings: UpdateDesktopBrandingSettingsContract = withAuth(updateDesktopBrandingSettingsReal);
 
 export const listHomepageAssets: ListHomepageAssetsContract = withAuth(listHomepageAssetsReal);
 export const uploadHomepageAsset: UploadHomepageAssetContract = withAuth(uploadHomepageAssetReal);
@@ -1481,13 +1444,19 @@ import {
   favoriteMarketplaceSkillReal,
   forkMarketplaceSkillReal,
   getMarketplaceSkillTagsReal,
+  listMarketplaceSkillPicksReal,
   listMarketplaceSkillsReal,
   listMyFavoriteSkillsReal,
+  pickMarketplaceSkillReal,
   unfavoriteMarketplaceSkillReal,
+  unpickMarketplaceSkillReal,
   updateMarketplaceSkillReal,
   uploadMarketplaceSkillReal,
 } from '@/services/real/marketplaceSkills';
 export const listMarketplaceSkills: ListMarketplaceSkillsContract = withAuth(listMarketplaceSkillsReal);
+export const listMarketplaceSkillPicks = withAuth(listMarketplaceSkillPicksReal);
+export const pickMarketplaceSkill = withAuth(pickMarketplaceSkillReal);
+export const unpickMarketplaceSkill = withAuth(unpickMarketplaceSkillReal);
 export const listMyFavoriteSkills: ListMyFavoriteSkillsContract = withAuth(listMyFavoriteSkillsReal);
 export const getMarketplaceSkillTags: GetMarketplaceSkillTagsContract = withAuth(getMarketplaceSkillTagsReal);
 export const uploadMarketplaceSkill: UploadMarketplaceSkillContract = withAuth(uploadMarketplaceSkillReal);
@@ -1956,6 +1925,9 @@ export {
   getDimensions as getReviewDimensions,
   updateDimensions as updateReviewDimensions,
   createSubmission as createReviewSubmission,
+  createSubmissionFromEmergence as createReviewSubmissionFromEmergence,
+  getPlanIntake as getReviewPlanIntake,
+  resendFromEmergence as resendReviewFromEmergence,
   getMySubmissions as getMyReviewSubmissions,
   getAllSubmissions as getAllReviewSubmissions,
   getSubmission as getReviewSubmission,
@@ -2163,14 +2135,36 @@ export {
   getEmergenceTreeReal as getEmergenceTree,
   deleteEmergenceTreeReal as deleteEmergenceTree,
   updateEmergenceNodeReal as updateEmergenceNode,
-  deleteEmergenceNodeReal as deleteEmergenceNode,
-  exportEmergenceTreeReal as exportEmergenceTree,
+  updateEmergenceTreeReal as updateEmergenceTree,
+  addEmergenceMaterialsReal as addEmergenceMaterials,
+  addEmergenceUploadReal as addEmergenceUpload,
+  removeEmergenceMaterialReal as removeEmergenceMaterial,
+  readEmergenceMaterialReal as readEmergenceMaterial,
+  startEmergenceRunReal as startEmergenceRun,
+  cancelEmergenceRunReal as cancelEmergenceRun,
+  watchEmergenceRunReal as watchEmergenceRun,
+  makeEmergenceWorkReal as makeEmergenceWork,
+  getEmergenceSampleReal as getEmergenceSample,
+  listEmergenceLensesReal as listEmergenceLenses,
+  addEmergenceLensesReal as addEmergenceLenses,
+  removeEmergenceDeckReal as removeEmergenceDeck,
+  pinEmergenceLensesReal as pinEmergenceLenses,
+  settleEmergenceProbeReal as settleEmergenceProbe,
+  getEmergenceHandoffByEntryReal as getEmergenceHandoffByEntry,
+  markEmergenceTrialReal as markEmergenceTrial,
+  settleEmergenceTrialReal as settleEmergenceTrial,
+  getEmergencePlanReal as getEmergencePlan,
+  getEmergenceHandoffReal as getEmergenceHandoff,
+  getEmergenceHandoffBySiteReal as getEmergenceHandoffBySite,
+  changeEmergenceStoreReal as changeEmergenceStore,
 } from '@/services/real/emergence';
 export type {
-  EmergenceTree,
+  EmergenceDetail,
+  EmergenceHandoff,
   EmergenceNode,
-  CreateEmergenceTreeInput,
-  UpdateEmergenceNodeInput,
+  EmergenceRef,
+  EmergenceRun,
+  EmergenceWork,
 } from '@/services/contracts/emergence';
 
 // ── 个人任务树 ──

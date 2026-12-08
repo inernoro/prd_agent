@@ -43,13 +43,16 @@ type Endpoint = typeof endpoints[number];
 type Reply = { status: number; raw: string };
 const ok = (stdout = ''): ExecResult => ({ stdout, stderr: '', exitCode: 0 });
 const sha = 'a'.repeat(40);
+const DRAIN_POLL_MS = 2_000; // drainInFlightDeploys 的默认轮询间隔；改了那边，用例会停在首个等待上而不是误绿。
 function deferred() {
   let resolve!: () => void;
   const promise = new Promise<void>((done) => { resolve = done; });
   return { promise, resolve };
 }
 
-describe('同实例四入口维护准入与真实请求完成条件', () => {
+// 每条用例拉起多个真实worker进程，等待都基于事件。这个上限只兜底卡死，不参与任何断言；
+// 默认五秒在慢机器满载时小于真实进程的启动耗时。
+describe('同实例四入口维护准入与真实请求完成条件', { timeout: 20_000 }, () => {
   let root: string, state: StateService, server: http.Server, shell: MockShellExecutor;
   let maintenance: SelfMaintenanceRuntime, filesPool: IsolatedShellExecutor;
   let coordinator: BranchOperationCoordinator;
@@ -541,17 +544,20 @@ describe('同实例四入口维护准入与真实请求完成条件', () => {
       commitSha: sha, artifact: { commitSha: sha } as never, status: 'running', startedAt, heartbeatAt: startedAt,
       logs: [], seq: 0,
     });
-    const { waitForDelay, fire } = observeRestartTimers();
-    const first = post('self-update', { branch: 'main', drainTimeoutMs: 5_000, force: true });
-    await vi.waitFor(() => expect(getRestartWait()).toMatchObject({
-      phase: 'draining-deploys', pendingRuns: ['live-release'],
-    }));
+    // 排空轮询由用例推进，不等真实的两秒：它和真实文件worker快照共用等待预算时，负载稍高就会误报。
+    const { scheduledDelay, fire } = observeRestartTimers(DRAIN_POLL_MS);
+    const polling = scheduledDelay(DRAIN_POLL_MS), handoff = scheduledDelay(500);
+    const first = post('self-update', { branch: 'main', drainTimeoutMs: 60_000, force: true });
+    const ended = first.then(reply => { throw new Error(`更新请求提前结束：${reply.raw}`); });
+    await Promise.race([polling, ended]);
+    expect(getRestartWait()).toMatchObject({ phase: 'draining-deploys', pendingRuns: ['live-release'] });
     expect(selfUpdateDrainBlockReason(Date.now())).toBeNull();
     expect(ownedCommands.some(command => /^git (checkout|reset)/.test(command))).toBe(false);
     expect(state.getReleaseRun('live-release')?.status).toBe('running');
     expect(restartSpawn).not.toHaveBeenCalled();
     state.patchReleaseRun('live-release', { status: 'success', finishedAt: new Date().toISOString() });
-    await waitForDelay(500);
+    fire(DRAIN_POLL_MS);
+    await Promise.race([handoff, ended]);
     fire(500);
     expect((await first).raw).toContain('event: done');
     expect(permitWrites).toEqual(['restart\n']);
@@ -683,19 +689,20 @@ describe('同实例四入口维护准入与真实请求完成条件', () => {
   });
 
   // 只观察原delay/剩余一秒/15000ms回调；不把手动回调冒充真实elapsed或进程退出。
-  function observeRestartTimers() {
+  function observeRestartTimers(drainPollMs?: number) {
     const scheduled: Array<{ ms: number; run: () => void; handle: NodeJS.Timeout; live: boolean; exit: boolean }> = [];
-    const entered = gate();
+    const entered = gate(), arrivals = new Map<number, ReturnType<typeof deferred>>();
     const realSet = global.setTimeout, realClear = global.clearTimeout;
     vi.spyOn(global, 'setTimeout').mockImplementation(((fn: (...args: unknown[]) => void, ms?: number, ...args: unknown[]) => {
       const exit = String(fn).includes('process.exit(0)');
-      const delay = !exit && (ms === 0 || ms === 500);
+      const drainPoll = drainPollMs !== undefined && ms === drainPollMs;
+      const delay = !exit && (ms === 0 || ms === 500 || drainPoll);
       if (delay || exit || ms === 1000 || ms === 15_000) {
         const handle = { unref: () => handle } as unknown as NodeJS.Timeout;
         const entry = { ms: ms!, run: () => fn(...args), handle, live: true, exit };
-        scheduled.push(entry);
+        scheduled.push(entry); arrivals.get(ms!)?.resolve();
         if (delay) {
-          entered.resolve();
+          if (!drainPoll) entered.resolve();
           const resume = () => { if (entry.live) { entry.live = false; entry.run(); } };
           pendingDelays.push(resume);
           if (tearingDown) queueMicrotask(resume);
@@ -720,9 +727,12 @@ describe('同实例四入口维护准入与真实请求完成条件', () => {
       }
       entry.live = false; entry.run();
     };
-    const waitForDelay = (ms: number) => vi.waitFor(() => expect(scheduled.some(entry => entry.live && entry.ms === ms)).toBe(true),
-      { timeout: 4_000 });
-    return { entered: entered.promise, fire, waitForDelay };
+    // 回调一被安排就兑现，不设等待预算；流程卡住由用例自身超时暴露，提前结束由调用方并行观察请求。
+    const scheduledDelay = (ms: number) => {
+      if (!arrivals.has(ms)) arrivals.set(ms, gate());
+      return arrivals.get(ms)!.promise;
+    };
+    return { entered: entered.promise, fire, scheduledDelay };
   }
 
   it.each(['self-update', 'self-force-sync', 'self-restart'] as const)('%s响应须等严格交接，child close、退出与原存活回收窗口仍占用', async endpoint => {
@@ -1002,5 +1012,59 @@ describe('同实例四入口维护准入与真实请求完成条件', () => {
     assertOwnedDeletes(owner.id, [next, staging]);
     expect.soft(ownedDeletes.some(receipt => receipt.removed.some(target => path.dirname(target) === web
       && path.basename(target).startsWith('dist.previous.old.')))).toBe(true);
+  });
+
+  it.each([
+    { name: '依赖没变且现成产物可用：全程不备份依赖', dependenciesChanged: false, prebuilt: true, saved: [true] },
+    { name: '依赖变了：更新前连依赖一起备份', dependenciesChanged: true, prebuilt: true, saved: [false] },
+    { name: '依赖没变但现成产物拿不到：安装依赖之前先补存', dependenciesChanged: false, prebuilt: false, saved: [true, undefined] },
+  ])('self-update $name', async ({ dependenciesChanged, prebuilt, saved }) => {
+    fullWorkflow = true;
+    vi.stubEnv('CDS_SELFUPDATE_PREBUILT', '1');
+    vi.stubEnv('CDS_SELFUPDATE_PREBUILT_REPO', 'fixture/owned-cds');
+    const cds = path.join(root, 'cds');
+    for (const dir of ['node_modules', 'web/node_modules']) {
+      fs.mkdirSync(path.join(cds, dir), { recursive: true }); fs.writeFileSync(path.join(cds, dir, 'fixture.js'), 'installed');
+    }
+    const cid = 'c'.repeat(64), events: string[] = [], flags: Array<boolean | undefined> = [];
+    const execute = filesPool.execOwnedOperation.bind(filesPool);
+    vi.spyOn(filesPool, 'execOwnedOperation').mockImplementation((cmd, options) => {
+      if (/self-maintenance-files-process/.test(cmd)) {
+        const input = JSON.parse(options.stdin || '{}') as { action: string; withoutDependencies?: boolean };
+        events.push(input.action);
+        flags.push(input.action === 'snapshot' ? input.withoutDependencies === true : undefined);
+      }
+      return execute(cmd, options);
+    });
+    transport = async (cmd, _options, result) => {
+      if (cmd.startsWith('git diff --quiet ')) return { ...ok(), exitCode: dependenciesChanged ? 1 : 0 };
+      if (cmd.startsWith('docker pull ') && !prebuilt) return { ...ok(), exitCode: 1, stderr: 'manifest unknown' };
+      if (cmd.startsWith('docker create ')) return ok(cid);
+      const copied = /^docker cp \S+:(\/\S+) (\S+)$/.exec(cmd);
+      if (copied) {
+        const [, from, to] = copied;
+        if (from === '/manifest.json') fs.writeFileSync(to, JSON.stringify({ schema: 1, sha }));
+        if (from === '/dist/.') fs.writeFileSync(path.join(to, 'index.js'), 'prebuilt backend');
+        if (from === '/web-dist/.') {
+          fs.writeFileSync(path.join(to, 'index.html'), '<script src="/app.js"></script>');
+          fs.writeFileSync(path.join(to, 'app.js'), 'prebuilt web');
+        }
+      }
+      if (cmd.startsWith('pnpm install')) events.push('install');
+      return result;
+    };
+    const { entered, fire } = observeRestartTimers();
+    const first = post('self-update', { branch: 'main', drainTimeoutMs: 0, force: false });
+    await entered; fire(500);
+    const reply = await first;
+    expect(reply.raw).toContain('event: done'); expect(reply.raw).not.toContain('event: error');
+    expect(flags).toEqual(saved);
+    expect(fs.readFileSync(path.join(cds, 'dist/index.js'), 'utf8')).toBe(prebuilt ? 'prebuilt backend' : 'new backend');
+    if (prebuilt) expect(events).toEqual(['snapshot']);
+    else {
+      expect(events.slice(0, 3)).toEqual(['snapshot', 'dependencies', 'install']);
+      expect(reply.raw).toContain('依赖目录已备份');
+    }
+    expect(reply.raw.includes('依赖没有变化，未重复备份')).toBe(!dependenciesChanged);
   });
 });

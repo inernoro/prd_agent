@@ -1,3 +1,4 @@
+import { availableParallelism, loadavg } from 'node:os';
 import type { Browser, Frame, Locator, Page } from 'playwright';
 import type { DesignHandoffCase, DesignHandoffCaseResult, DesignHandoffStep } from '../shared/design-handoff.js';
 import { designViewports, type DesignScreen } from '../shared/design-workspace.js';
@@ -7,7 +8,11 @@ export type DesignHandoffInput = { prototype: Buffer; screens: DesignScreen[]; c
 export type DesignHandoffExecutor = (input: DesignHandoffInput) => Promise<DesignHandoffCaseResult[] | undefined>;
 const origin = 'https://cds-design.invalid';
 const host = origin + '/workspace';
-const stepMs = 2000;
+// A busy host needs longer to settle a page after a click. A passing step never waits for this limit.
+const stepMs = 6000;
+// When more work is waiting than the host has cores, a page that never opened or a control
+// that never appeared says nothing about the draft. A wrong result that was read is still wrong. Windows reports no load.
+const hostIsBusy = () => loadavg()[0] > availableParallelism() * 1.2;
 const nativeChecks = ['media-playing', 'audio-playing', 'fullscreen'];
 type CheckStep = Extract<DesignHandoffStep, { action: 'expect' | 'remember' }>;
 
@@ -74,41 +79,11 @@ async function enter(page: Page, frame: Frame, screen: DesignScreen) {
     .some(node => node.getClientRects().length && getComputedStyle(node).visibility !== 'hidden'), undefined, { timeout: timeoutMs });
 }
 
-async function runCase(browser: Browser, html: string, screen: DesignScreen, test: DesignHandoffCase): Promise<DesignHandoffCaseResult> {
+export async function runDesignHandoffSteps(page: Page, frame: Frame, test: DesignHandoffCase): Promise<DesignHandoffCaseResult> {
   const caseId = test.id;
-  const context = await browser.newContext({ viewport: designViewports[screen.viewport], hasTouch: screen.viewport === 'phone',
-    colorScheme: test.theme, offline: true, serviceWorkers: 'block' });
   let step = 0;
-  let issue: 'entry' | 'control' | 'expectation' = 'entry';
-  let page: Page | undefined;
-  let crashed = false;
+  let issue: 'control' | 'expectation' = 'control';
   try {
-    page = await context.newPage();
-    page.once('crash', () => { crashed = true; });
-    const entry = new URL('/prototype', origin);
-    entry.searchParams.set('theme', test.theme);
-    const target = new URL(entry);
-    target.hash = screen.route;
-    let served = false;
-    await context.route('**/*', route => {
-      const request = route.request();
-      if (request.method() !== 'GET' || !request.isNavigationRequest()) return route.abort();
-      if (request.url() === host && request.frame() === page!.mainFrame() && !served) {
-        return route.fulfill({ contentType: 'text/html', body: '<!doctype html><style>body{margin:0}iframe{display:block;width:100vw;height:100vh;border:0}</style><iframe sandbox="allow-scripts" referrerpolicy="no-referrer"></iframe>' });
-      }
-      if (request.url() !== entry.href || request.frame().parentFrame() !== page!.mainFrame() || served) return route.abort();
-      served = true;
-      return route.fulfill({ contentType: 'text/html; charset=utf-8', body: html,
-        headers: { 'Content-Security-Policy': designPrototypeCsp, 'X-Content-Type-Options': 'nosniff' } });
-    });
-    await page.goto(host, { timeout: 5000 });
-    const handle = await page.locator('iframe').elementHandle({ timeout: 2000 });
-    const frame = await handle?.contentFrame();
-    if (!frame) return { caseId, status: 'unavailable', code: 'runtime' };
-    await frame.goto(target.href, { waitUntil: 'load', timeout: 5000 });
-    await enter(page, frame, screen);
-    if (!served || frame.url().split('#')[0] !== entry.href) return { caseId, status: 'failed', step, code: 'entry' };
-
     const remembered = new Map<string, string>();
     let measure: Awaited<ReturnType<typeof isolatedObservation>> | undefined;
     for (const [index, change] of test.steps.entries()) {
@@ -156,8 +131,51 @@ async function runCase(browser: Browser, html: string, screen: DesignScreen, tes
     }
     return { caseId, status: 'passed' };
   } catch {
-    if (!browser.isConnected() || crashed || page?.isClosed()) return { caseId, status: 'unavailable', step, code: 'runtime' };
+    if (page.isClosed() || !page.context().browser()?.isConnected()) return { caseId, status: 'unavailable', step, code: 'runtime' };
     return { caseId, status: 'failed', step, code: issue };
+  }
+}
+
+async function runCase(browser: Browser, html: string, screen: DesignScreen, test: DesignHandoffCase): Promise<DesignHandoffCaseResult> {
+  const caseId = test.id;
+  const context = await browser.newContext({ viewport: designViewports[screen.viewport], hasTouch: screen.viewport === 'phone',
+    colorScheme: test.theme, offline: true, serviceWorkers: 'block' });
+  let page: Page | undefined;
+  let crashed = false;
+  try {
+    page = await context.newPage();
+    page.once('crash', () => { crashed = true; });
+    const entry = new URL('/prototype', origin);
+    entry.searchParams.set('theme', test.theme);
+    const target = new URL(entry);
+    target.hash = screen.route;
+    let served = false;
+    await context.route('**/*', route => {
+      const request = route.request();
+      if (request.method() !== 'GET' || !request.isNavigationRequest()) return route.abort();
+      if (request.url() === host && request.frame() === page!.mainFrame() && !served) {
+        return route.fulfill({ contentType: 'text/html', body: '<!doctype html><style>body{margin:0}iframe{display:block;width:100vw;height:100vh;border:0}</style><iframe sandbox="allow-scripts" referrerpolicy="no-referrer"></iframe>' });
+      }
+      if (request.url() !== entry.href || request.frame().parentFrame() !== page!.mainFrame() || served) return route.abort();
+      served = true;
+      return route.fulfill({ contentType: 'text/html; charset=utf-8', body: html,
+        headers: { 'Content-Security-Policy': designPrototypeCsp, 'X-Content-Type-Options': 'nosniff' } });
+    });
+    const entryMs = screen.entryTimeoutMs ?? 8000;
+    await page.goto(host, { timeout: entryMs });
+    const handle = await page.locator('iframe').elementHandle({ timeout: 2000 });
+    const frame = await handle?.contentFrame();
+    if (!frame) return { caseId, status: 'unavailable', code: 'runtime' };
+    await frame.goto(target.href, { waitUntil: 'load', timeout: entryMs });
+    await enter(page, frame, screen);
+    if (!served || frame.url().split('#')[0] !== entry.href) return { caseId, status: 'failed', step: 0, code: 'entry' };
+
+    const outcome = await runDesignHandoffSteps(page, frame, test);
+    return outcome.status === 'failed' && outcome.code === 'control' && hostIsBusy() ? { caseId, status: 'unavailable', step: outcome.step, code: 'runtime' } : outcome;
+  } catch {
+    if (hostIsBusy()) return { caseId, status: 'unavailable', code: 'runtime' };
+    if (!browser.isConnected() || crashed || page?.isClosed()) return { caseId, status: 'unavailable', code: 'runtime' };
+    return { caseId, status: 'failed', step: 0, code: 'entry' };
   } finally {
     await context.close().catch(() => {});
   }

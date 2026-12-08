@@ -296,7 +296,7 @@ export default function AppsPanel({ onActionsReady }: AppsPanelProps) {
 
   return (
     <div className="h-full overflow-hidden p-1">
-      <GlassCard animated glow className="h-full flex flex-col">
+      <GlassCard className="h-full flex flex-col">
         {/* ============ 顶部统计栏 ============ */}
         <div className="p-4 border-b border-token-subtle flex-shrink-0 bg-token-nested" >
           <div className="flex items-center justify-between mb-4">
@@ -311,7 +311,7 @@ export default function AppsPanel({ onActionsReady }: AppsPanelProps) {
 
           {/* 统计卡片 - 横向排列 */}
           <div className="grid grid-cols-4 gap-3">
-            <div className="p-3 rounded-lg flex items-center gap-3" style={{ background: 'var(--nested-block-bg)', border: '1px solid var(--nested-block-border)' }}>
+            <div className="p-3 rounded-lg flex items-center gap-3" style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}>
               <div className="w-9 h-9 rounded-lg flex items-center justify-center" style={{ background: 'rgba(59,130,246,0.1)' }}>
                 <Layers size={16} className="text-blue-400" />
               </div>
@@ -321,7 +321,7 @@ export default function AppsPanel({ onActionsReady }: AppsPanelProps) {
               </div>
             </div>
 
-            <div className="p-3 rounded-lg flex items-center gap-3" style={{ background: 'var(--nested-block-bg)', border: '1px solid var(--nested-block-border)' }}>
+            <div className="p-3 rounded-lg flex items-center gap-3" style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}>
               <div className="w-9 h-9 rounded-lg flex items-center justify-center" style={{ background: 'rgba(34,197,94,0.1)' }}>
                 <Activity size={16} className="text-green-400" />
               </div>
@@ -331,7 +331,7 @@ export default function AppsPanel({ onActionsReady }: AppsPanelProps) {
               </div>
             </div>
 
-            <div className="p-3 rounded-lg flex items-center gap-3" style={{ background: 'var(--nested-block-bg)', border: '1px solid var(--nested-block-border)' }}>
+            <div className="p-3 rounded-lg flex items-center gap-3" style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}>
               <div className="w-9 h-9 rounded-lg flex items-center justify-center" style={{ background: 'rgba(251,191,36,0.1)' }}>
                 <Zap size={16} className="text-amber-400" />
               </div>
@@ -341,7 +341,7 @@ export default function AppsPanel({ onActionsReady }: AppsPanelProps) {
               </div>
             </div>
 
-            <div className="p-3 rounded-lg flex items-center gap-3" style={{ background: 'var(--nested-block-bg)', border: '1px solid var(--nested-block-border)' }}>
+            <div className="p-3 rounded-lg flex items-center gap-3" style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}>
               <div className="w-9 h-9 rounded-lg flex items-center justify-center" style={{ background: 'rgba(168,85,247,0.1)' }}>
                 <TrendingUp size={16} className="text-purple-400" />
               </div>
@@ -385,7 +385,7 @@ export default function AppsPanel({ onActionsReady }: AppsPanelProps) {
                     value={search}
                     onChange={(e) => setSearch(e.target.value)}
                     className="h-8 pl-8 pr-3 text-sm rounded-lg outline-none"
-                    style={{ background: 'var(--bg-card-hover)', border: '1px solid var(--border-default)', width: '160px' }}
+                    style={{ background: 'var(--bg-card-hover)', border: '1px solid transparent', width: '160px' }}
                   />
                 </div>
                 <Button variant="secondary" size="sm" onClick={() => setCreateDialogOpen(true)} className="whitespace-nowrap">
@@ -531,7 +531,7 @@ export default function AppsPanel({ onActionsReady }: AppsPanelProps) {
               {endpointStats.map((ep, idx) => {
                 const Icon = ep.icon;
                 return (
-                  <div key={idx} className="p-3 rounded-lg" style={{ background: 'var(--nested-block-bg)', border: '1px solid var(--nested-block-border)' }}>
+                  <div key={idx} className="p-3 rounded-lg" style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}>
                     <div className="flex items-center gap-2 mb-2">
                       <div className="w-7 h-7 rounded flex items-center justify-center" style={{ background: colorMap[ep.color] }}>
                         <Icon size={14} className={textColorMap[ep.color]} />
@@ -903,7 +903,7 @@ function ApiKeyDialog({ open, onClose, apiKey }: { open: boolean; onClose: () =>
           <div className="flex gap-2">
             <code
               className="flex-1 px-3 py-2 rounded-lg text-sm break-all font-mono"
-              style={{ background: 'var(--bg-card-hover)', border: '1px solid var(--border-default)' }}
+              style={{ background: 'var(--bg-card-hover)', border: '1px solid transparent' }}
             >
               {apiKey}
             </code>
@@ -957,7 +957,7 @@ function CurlCommandDialog({ open, onClose, curlCommand }: { open: boolean; onCl
 
           <pre
             className="p-4 rounded-lg text-xs overflow-x-auto font-mono"
-            style={{ background: 'var(--nested-block-bg)', border: '1px solid var(--border-subtle)' }}
+            style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}
           >
             <code>{curlCommand}</code>
           </pre>

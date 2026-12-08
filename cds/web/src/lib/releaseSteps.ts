@@ -92,7 +92,7 @@ function legacySteps(run: ReleaseRunLike): ReleaseStepView[] {
   const failed = run.status.includes('failed');
   const success = run.status === 'success' || run.status === 'rollback_success';
   const skeleton: ReleaseStepView[] = [
-    { id: 'connect', label: '连接服务器', state: phases.has('connect') ? 'done' : 'pending' },
+    { id: 'connect', label: '连接服务器', state: phases.has('connect') || phases.has('prepare') || seenDeploy || seenHealth || success ? 'done' : 'pending' },
     {
       id: 'prepare',
       label: '进入站点目录',
@@ -106,7 +106,7 @@ function legacySteps(run: ReleaseRunLike): ReleaseStepView[] {
     {
       id: 'healthcheck',
       label: '检查上线地址',
-      state: seenHealth ? (failed ? 'failed' : 'done') : 'pending',
+      state: success ? 'done' : seenHealth ? (failed ? 'failed' : 'done') : 'pending',
     },
     { id: 'record', label: '标记完成', state: success ? 'done' : 'pending' },
   ];

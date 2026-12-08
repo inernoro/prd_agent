@@ -8,7 +8,6 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link2, ExternalLink, Copy, X, RefreshCw, Wrench, Search } from 'lucide-react';
-import { GlassCard } from '@/components/design/GlassCard';
 import { Button } from '@/components/design/Button';
 import { Badge } from '@/components/design/Badge';
 import { MapSectionLoader, MapSpinner } from '@/components/ui/VideoLoader';
@@ -140,7 +139,7 @@ export function ShortLinksAdminSettings() {
 
   return (
     <div className="flex flex-col gap-4 h-full min-h-0">
-      <GlassCard className="p-4">
+      <div>
         <div className="flex items-center gap-3 flex-wrap">
           <Link2 size={18} style={{ color: 'var(--text-primary)' }} />
           <h2 className="text-base font-semibold m-0" style={{ color: 'var(--text-primary)' }}>分享短链</h2>
@@ -161,8 +160,7 @@ export function ShortLinksAdminSettings() {
           <select
             value={targetType}
             onChange={e => { setTargetType(e.target.value); setSkip(0); }}
-            className="rounded px-2 py-1 text-sm"
-            style={{ background: 'var(--bg-input)', color: 'var(--text-primary)', border: '1px solid var(--border-default)' }}
+            className="toolbar-fill h-[34px] px-2.5 text-[13px] text-token-primary"
           >
             <option value="">全部类型</option>
             {targetTypeOptions.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
@@ -172,8 +170,7 @@ export function ShortLinksAdminSettings() {
             value={searchInput}
             onChange={e => setSearchInput(e.target.value)}
             placeholder="按 seq（数字）或 token 关键字搜索"
-            className="rounded px-2 py-1 text-sm min-w-[260px]"
-            style={{ background: 'var(--bg-input)', color: 'var(--text-primary)', border: '1px solid var(--border-default)' }}
+            className="toolbar-fill h-[34px] min-w-[280px] px-3 text-[13px] text-token-primary"
           />
           <Button size="xs" type="submit"><Search size={12} /> 搜索</Button>
           {(search || targetType) && (
@@ -185,9 +182,9 @@ export function ShortLinksAdminSettings() {
             共 {total} 条
           </span>
         </form>
-      </GlassCard>
+      </div>
 
-      <GlassCard className="p-0 flex-1 min-h-0 overflow-hidden flex flex-col">
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
         <div className="flex-1 min-h-0 overflow-y-auto" style={{ overscrollBehavior: 'contain' }}>
           {loading ? (
             <MapSectionLoader text="加载中..." />
@@ -197,7 +194,7 @@ export function ShortLinksAdminSettings() {
             </div>
           ) : (
             <table className="w-full text-sm" style={{ color: 'var(--text-primary)' }}>
-              <thead className="text-xs" style={{ background: 'var(--bg-sunken)', color: 'var(--text-muted)' }}>
+              <thead className="text-xs" style={{ background: 'var(--bg-elevated)', color: 'var(--text-muted)' }}>
                 <tr>
                   <th className="px-3 py-2 text-left w-16">#Seq</th>
                   <th className="px-3 py-2 text-left">类型 / 标题</th>
@@ -281,7 +278,7 @@ export function ShortLinksAdminSettings() {
             </div>
           </div>
         )}
-      </GlassCard>
+      </div>
 
       {toast && (
         <div className="fixed bottom-6 left-1/2 -translate-x-1/2 px-4 py-2 rounded-lg text-sm z-[100]"

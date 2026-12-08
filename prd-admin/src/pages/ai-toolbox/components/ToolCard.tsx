@@ -1,194 +1,71 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
+import { useShallow } from 'zustand/react/shallow';
+import { useNavigate } from 'react-router-dom';
+import { Copy, Edit, ExternalLink, GitFork, Globe2, MoreHorizontal, Star, Trash2 } from 'lucide-react';
 import type { ToolboxItem } from '@/services';
 import { useToolboxStore, NEW_BADGE_WINDOW_MS } from '@/stores/toolboxStore';
-import { useNavigate } from 'react-router-dom';
-import { DesktopDownloadDialog } from '@/components/ui/DesktopDownloadDialog';
-import { Badge } from '@/components/design/Badge';
-import { useAuthStore } from '@/stores/authStore';
+import ContextMenu, { type ContextMenuItem } from '@/components/ui/ContextMenu';
+import { AgentCardArtwork, getAgentCardTask, hasAgentCardArtwork } from '@/components/agent-shell/AgentCardArtwork';
+import { useIsMobile } from '@/hooks/useBreakpoint';
+import { resolveMobileCompat } from '@/lib/mobileCompatibility';
 import { toast } from '@/lib/toast';
 import { systemDialog } from '@/lib/systemDialog';
-import { resolveAvatarUrl } from '@/lib/avatar';
-import { cn } from '@/lib/cn';
-import { getAccent, glassTileStyle } from '@/lib/tileAccent';
-import {
-  ArrowUpRight,
-  FileText,
-  Palette,
-  PenTool,
-  Bug,
-  Code2,
-  Languages,
-  FileSearch,
-  BarChart3,
-  Bot,
-  Lightbulb,
-  Target,
-  Wrench,
-  Sparkles,
-  Rocket,
-  MessageSquare,
-  Zap,
-  Brain,
-  Cpu,
-  Database,
-  Globe,
-  Globe2,
-  GitFork,
-  Edit,
-  Copy,
-  Trash2,
-  Image,
-  Music,
-  Video,
-  BookOpen,
-  GraduationCap,
-  Briefcase,
-  Heart,
-  Star,
-  Shield,
-  Lock,
-  Search,
-  Layers,
-  Swords,
-  HardHat,
-  FolderKanban,
-  Mail,
-  AudioLines,
-  Blocks,
-  Clapperboard,
-  ClipboardCheck,
-  Factory,
-  FileBarChart,
-  GitPullRequest,
-  Link2,
-  ListTree,
-  Mic,
-  Route,
-  Share2,
-  Terminal,
-  Workflow,
-  ScanSearch,
-  Wand2,
-} from 'lucide-react';
-import type { LucideIcon } from 'lucide-react';
-import { PaSecretary } from '@/lib/paSecretaryIconRegistry';
-import { AgentCardArtwork, AgentCardFrame, getAgentCardTask, hasAgentCardArtwork } from '@/components/agent-shell/AgentCardArtwork';
+import { getAccent } from '@/lib/tileAccent';
 import type { ToolboxDisplayMode } from '../toolboxDisplayMode';
+import { getToolIcon } from './toolIcons';
 
 interface ToolCardProps {
   item: ToolboxItem;
   /**
    * 卡片来源：
-   * - 'mine'（默认）：BUILTIN 或用户自己的条目，点击进入详情；自定义工具支持快捷"编辑"
-   * - 'marketplace'：他人公开的条目，点击**打开详情抽屉**（不直接 Fork！）
-   *   用户必须在详情里显式点【创建副本】才会生成 Fork；平时只是"使用别人公开的原件"。
+   * - 'mine'（默认）：BUILTIN 或用户自己的条目；自建的能编辑、公开、删除
+   * - 'marketplace'：他人公开的条目，点击直接用原件，创建副本要在菜单里显式选
    */
   source?: 'mine' | 'marketplace';
   displayMode?: ToolboxDisplayMode;
+  /** 不按「开发中」分组时（搜索、筛选），在名称旁写明还在开发 */
+  showWip?: boolean;
 }
 
-// 图标组件映射
-const ICON_MAP: Record<string, LucideIcon> = {
-  FileText, Palette, PenTool, Bug, Code2, Languages, FileSearch, BarChart3,
-  Bot, Lightbulb, Target, Wrench, Sparkles, Rocket, MessageSquare, Zap,
-  Brain, Cpu, Database, Globe, Image, Music, Video, BookOpen,
-  GraduationCap, Briefcase, Heart, Star, Shield, Lock, Search, Layers, Swords,
-  FolderKanban, Mail,
-  // 内置工具图标（toolboxStore BUILTIN_TOOLS 用到,与首页启动器覆盖面对齐;
-  // 瓦片化后图标是主视觉,缺失会整排回退成 Bot —— Codex P2）
-  AudioLines, Blocks, Clapperboard, ClipboardCheck, Factory, FileBarChart,
-  GitPullRequest, Link2, ListTree, Mic, Route, Share2, Terminal, Workflow, ScanSearch, Wand2,
-  PaSecretary,
-};
-
-function getIconComponent(iconName: string): LucideIcon {
-  return ICON_MAP[iconName] || Bot;
-}
-
-/** 图文分区画廊卡：复用工具路由、管理、标签筛选、复制与收藏行为。 */
-export function ToolCard({ item, source = 'mine', displayMode = 'compact' }: ToolCardProps) {
+/**
+ * 画廊里的一格：插画就是卡片，名称和用途写在下面，不再套面板和描边。
+ * 平时只有这两样；收藏和「⋯」移上去才出现，已收藏的星标一直亮着。管理操作都在「⋯」和右键里。
+ */
+export function ToolCard({ item, source = 'mine', displayMode = 'compact', showWip = false }: ToolCardProps) {
   const {
-    selectItem,
-    toggleFavorite,
-    isFavorite,
-    startEdit,
-    forkItem,
-    setCategory,
-    togglePublish,
-    deleteItem,
-    newUnpublishedIds,
-    dismissNewUnpublished,
-    activeTagFilter,
-    setActiveTagFilter,
-    trackRecentlyUsed,
-  } = useToolboxStore();
+    selectItem, toggleFavorite, favorited, startEdit, forkItem, setCategory, togglePublish, deleteItem,
+    awaitingPublish, dismissNewUnpublished, trackRecentlyUsed,
+  } = useToolboxStore(useShallow((s) => ({
+    selectItem: s.selectItem, toggleFavorite: s.toggleFavorite, favorited: s.favoriteIds.has(item.id), startEdit: s.startEdit,
+    forkItem: s.forkItem, setCategory: s.setCategory, togglePublish: s.togglePublish, deleteItem: s.deleteItem,
+    awaitingPublish: s.newUnpublishedIds.has(item.id), dismissNewUnpublished: s.dismissNewUnpublished, trackRecentlyUsed: s.trackRecentlyUsed,
+  })));
   const navigate = useNavigate();
-  const accent = getAccent(item.icon);
-  const IconComponent = getIconComponent(item.icon);
-  const hasArtwork = hasAgentCardArtwork(item.agentKey);
-  const isCompact = displayMode === 'compact';
-  const visibleTagCount = isCompact ? 2 : 3;
-  const isCustomized = !!item.routePath;
-  const favorited = isFavorite(item.id);
-  const [downloadDialogOpen, setDownloadDialogOpen] = useState(false);
+  const isMobile = useIsMobile();
+  const moreRef = useRef<HTMLButtonElement>(null);
+  const [menuAt, setMenuAt] = useState<{ x: number; y: number } | null>(null);
   const [forking, setForking] = useState(false);
   const [togglingPublish, setTogglingPublish] = useState(false);
 
-  const isMarketplaceCard = source === 'marketplace';
+  const accent = getAccent(item.icon);
+  const ToolIcon = getToolIcon(item.icon);
+  const hasArtwork = hasAgentCardArtwork(item.agentKey);
+  const isCustomized = !!item.routePath;
+  const isShared = source === 'marketplace';
   const isBuiltin = item.type === 'builtin';
-  // "我自建的"严格判定：必须不是 BUILTIN，且满足 custom/或有后端返回的创建者 id 字段。
-  // 不能再用 createdByName 兜底 —— BUILTIN普通版（如代码审查员）硬编码 createdByName='官方'，
-  // 如果走 createdByName 兜底就会被误判成"自建草稿"，进而错挂「施工中」徽章给所有用户看。
-  const isOwnCustomCard =
-    source === 'mine' &&
-    !isBuiltin &&
-    (item.type === 'custom' || !!item.createdByUserId || !!item.createdBy);
-  /** 新创建但还没公开发布的工具 — 脉动高亮「公开发布」按钮，引导用户完成发布动作 */
-  const needsPublishHint = isOwnCustomCard && !item.isPublic && newUnpublishedIds.has(item.id);
-  /** 内置但非"定制版"（无独立路由页），可以被克隆为我的副本 */
-  const isForkableBuiltin =
-    source === 'mine' &&
-    item.type === 'builtin' &&
-    !isOwnCustomCard &&
-    !item.routePath &&
-    item.agentKey !== 'prd-agent';
-  /** 别人公开 ≤ 7 天内 → 卡片右上角红底 NEW 徽章，帮助用户发现新发布 */
-  const isNewByOthers =
-    isMarketplaceCard &&
-    !!item.createdAt &&
-    Date.now() - new Date(item.createdAt).getTime() < NEW_BADGE_WINDOW_MS;
-
-  // 作者名 fallback 策略：
-  // 1) 后端返回的 createdByName 优先（后端已在 /marketplace + GetItem 上按 User 表回填）
-  // 2) 我自己创建的 → 用当前登录用户的 displayName/username（JWT name claim 兜底）
-  // 3) BUILTIN → "官方"
-  // 4) 其它（公开条目但后端也查不到作者）→ 根据 createdByUserId 末 6 位生成"用户 #xxxxxx"，而不是误导性的"匿名用户"
-  const currentUser = useAuthStore((s) => s.user);
-  const authorName =
-    item.createdByName ||
-    (isBuiltin
-      ? '官方'
-      : isOwnCustomCard
-      ? currentUser?.displayName || currentUser?.username || '我'
-      : (item.createdByUserId || item.createdBy)
-      ? `用户 #${(item.createdByUserId || item.createdBy || '').slice(-6)}`
-      : '官方');
-
-  // 后端返回的字段是 createdByUserId（PascalCase→camelCase），历史代码里的 createdBy 是未被后端填充过的残留字段。
-  // 两个都对比，确保与当前用户对照能正确判断 isMe。
-  const isMe =
-    !!currentUser?.userId &&
-    (item.createdByUserId === currentUser.userId ||
-      item.createdBy === currentUser.userId ||
-      (isOwnCustomCard && !item.createdByUserId && !item.createdBy));
-  // 头像 URL — BUILTIN官方 走首字母圆标，不走 img 通道
-  const authorAvatarUrl = isBuiltin
-    ? null
-    : item.createdByAvatarFileName
-    ? resolveAvatarUrl({ avatarFileName: item.createdByAvatarFileName })
-    : isMe
-    ? currentUser?.avatarUrl || null
-    : null;
+  // 「我自建的」严格判定：不是 BUILTIN，且是 custom 或有后端返回的创建者 id。
+  // 不能拿 createdByName 兜底：内置的代码审查员写着「官方」，会被误判成自建草稿。
+  const isOwn = source === 'mine' && !isBuiltin && (item.type === 'custom' || !!item.createdByUserId || !!item.createdBy);
+  /** 内置但没有独立页面的普通版，可以复制一份自己改 */
+  const isForkableBuiltin = source === 'mine' && isBuiltin && !item.routePath;
+  const isNewShared = isShared && !!item.createdAt && Date.now() - new Date(item.createdAt).getTime() < NEW_BADGE_WINDOW_MS;
+  const authorId = item.createdByUserId || item.createdBy;
+  // 后端查不到作者时写「用户 #末六位」，不写会误导人的「匿名用户」
+  const authorName = item.createdByName || (authorId ? `用户 #${authorId.slice(-6)}` : '官方');
+  const pcOnly = !!item.routePath && resolveMobileCompat(item.routePath)?.level === 'pc-only';
+  /** 用途前面的一个词：谁做的，或者谁看得见。内置的不写。 */
+  const origin = isMobile && pcOnly ? '建议用电脑' : isShared ? authorName : isOwn ? (item.isPublic ? '已公开' : '仅自己可见') : '';
+  const purpose = getAgentCardTask(item.agentKey) ?? item.description;
 
   const handleFork = async () => {
     if (forking) return;
@@ -218,10 +95,6 @@ export function ToolCard({ item, source = 'mine', displayMode = 'compact' }: Too
   };
 
   const handleClick = () => {
-    if (item.agentKey === 'prd-agent') {
-      setDownloadDialogOpen(true);
-      return;
-    }
     trackRecentlyUsed(item.id);
     if (isCustomized && item.routePath) {
       if (item.agentKey === 'cds-agent') {
@@ -234,31 +107,8 @@ export function ToolCard({ item, source = 'mine', displayMode = 'compact' }: Too
     }
   };
 
-  const handleToggleFavorite = (e: React.MouseEvent) => {
-    e.stopPropagation();
-    toggleFavorite(item.id);
-  };
-
-  const handleQuickEdit = (e: React.MouseEvent) => {
-    e.stopPropagation();
-    startEdit(item);
-  };
-
-  const handleCopyBuiltin = (e: React.MouseEvent) => {
-    e.stopPropagation();
-    // 与 ToolDetail 的「复制并编辑」逻辑一致
-    startEdit({
-      ...item,
-      id: '', // 空 id = 新建
-      name: `${item.name}（我的副本）`,
-      category: 'custom',
-      type: 'custom',
-      prompt: item.systemPrompt,
-    } as ToolboxItem);
-  };
-
-  const handleTogglePublish = async (e: React.MouseEvent) => {
-    e.stopPropagation();
+  const handleTogglePublish = async () => {
+    dismissNewUnpublished(item.id);
     if (togglingPublish) return;
     const newValue = !item.isPublic;
     if (newValue) {
@@ -266,7 +116,7 @@ export function ToolCard({ item, source = 'mine', displayMode = 'compact' }: Too
         title: '确认公开发布',
         message:
           '公开发布后，其他用户会在百宝箱首页的「全部 / 别人的」里看到这个智能体' +
-          '（包含名称、描述、提示词、标签；7 天内带 NEW 徽章）。\n\n' +
+          '（包含名称、描述、提示词、标签；7 天内标「新」）。\n\n' +
           '其他用户默认使用原版（数据存自己名下）；显式「创建副本」才会复制一份。',
         confirmText: '公开发布',
         cancelText: '取消',
@@ -283,8 +133,7 @@ export function ToolCard({ item, source = 'mine', displayMode = 'compact' }: Too
     }
   };
 
-  const handleDelete = async (e: React.MouseEvent) => {
-    e.stopPropagation();
+  const handleDelete = async () => {
     const ok = await systemDialog.confirm({
       title: `删除「${item.name}」？`,
       message: '此操作不可恢复。该智能体下你自己的所有会话与消息也会失去入口（数据会短暂保留但无法继续对话）。',
@@ -298,358 +147,74 @@ export function ToolCard({ item, source = 'mine', displayMode = 'compact' }: Too
     else toast.error('删除失败');
   };
 
+  const copyBuiltin = () => startEdit({
+    ...item,
+    id: '', // 空 id = 新建
+    name: `${item.name}（我的副本）`,
+    category: 'custom',
+    type: 'custom',
+    prompt: item.systemPrompt,
+  } as ToolboxItem);
+
+  const menuItems: ContextMenuItem[] = [
+    { key: 'open', label: '打开', icon: <ExternalLink size={15} />, onClick: handleClick },
+    { key: 'favorite', label: favorited ? '取消收藏' : '收藏', icon: <Star size={15} />, onClick: () => toggleFavorite(item.id) },
+    ...(isOwn ? [
+      { key: 'edit', label: '编辑', icon: <Edit size={15} />, onClick: () => startEdit(item) },
+      { key: 'publish', label: item.isPublic ? '取消公开' : '公开发布', icon: <Globe2 size={15} />, disabled: togglingPublish, onClick: () => { void handleTogglePublish(); } },
+      { key: 'delete', label: '删除', icon: <Trash2 size={15} />, danger: true, onClick: () => { void handleDelete(); } },
+    ] : []),
+    ...(isForkableBuiltin ? [{ key: 'copy', label: '复制并编辑', icon: <Copy size={15} />, onClick: copyBuiltin }] : []),
+    ...(isShared ? [{ key: 'fork', label: forking ? '复制中…' : '创建副本', icon: <GitFork size={15} />, disabled: forking, onClick: () => { void handleFork(); } }] : []),
+  ];
+  const facts = [
+    item.description,
+    item.tags.length > 0 && `标签：${item.tags.join('、')}`,
+    item.usageCount > 0 && `用过 ${item.usageCount} 次`,
+    isShared && (item.forkCount ?? 0) > 0 && `被复制 ${item.forkCount} 次`,
+  ].filter(Boolean).join('\n');
+
   return (
-    <>
-      <div
-        role="button"
-        data-display-mode={displayMode}
-        data-has-artwork={hasArtwork}
-        data-has-footer-details={isOwnCustomCard || isMarketplaceCard}
-        tabIndex={0}
-        onClick={handleClick}
-        onKeyDown={(e) => {
-          // 只在焦点落在卡片本体时接管;子操作按钮(收藏/编辑/公开/删除/复制)的
-          // Enter/Space 冒泡到这里若被 preventDefault 会变成"打开卡片"(Codex P2)
-          if (e.target !== e.currentTarget) return;
-          if (e.key === 'Enter' || e.key === ' ') {
-            e.preventDefault();
-            handleClick();
-          }
-        }}
-        className="toolbox-tool-card group relative w-full h-full overflow-hidden text-left cursor-pointer transition-all duration-200 hover:-translate-y-0.5 flex flex-col"
-        style={{
-          ...glassTileStyle(accent),
-          background: hasArtwork ? 'var(--media-card-base)' : 'var(--bg-card)',
-          border: hasArtwork ? 'none' : undefined,
-        }}
-      >
-        {hasArtwork && (
-          <div className="toolbox-card-visual">
-            <AgentCardArtwork agentKey={item.agentKey} tint={accent.color} layout="gallery" />
-          </div>
-        )}
-        {hasArtwork ? (
-          <AgentCardFrame hoverBorder="var(--media-card-border-hover)" />
-        ) : (
-          <div
-            className="absolute inset-0 rounded-xl opacity-0 group-hover:opacity-100 transition-opacity duration-200 pointer-events-none"
-            style={{ boxShadow: `inset 0 0 0 1px ${accent.border}, 0 12px 32px -16px ${accent.glow}` }}
-          />
-        )}
-
-        {/* 管理操作浮在插画上，名称与用途始终在独立文字区。 */}
-        <div className="toolbox-card-heading relative z-10 flex items-start justify-between gap-2">
-          {!hasArtwork && (
-            <div
-              className="toolbox-custom-icon shrink-0 w-10 h-10 rounded-[10px] flex items-center justify-center"
-              style={{ background: accent.soft, border: `1px solid ${accent.border}` }}
-            >
-              <IconComponent size={19} style={{ color: accent.color }} />
-            </div>
-          )}
-          <div className="flex flex-col items-end gap-2 shrink-0">
-            <div className="flex items-center gap-1">
-            {/* NEW 徽章 — 别人 7 天内发布的公开条目 */}
-            {isNewByOthers && (
-              <span
-                className="text-[10px] font-bold px-1.5 py-0.5 rounded-md inline-flex items-center gap-0.5 animate-pulse"
-                style={{
-                  background: 'linear-gradient(135deg, #ef4444, #dc2626)',
-                  color: '#fff',
-                  letterSpacing: '0.05em',
-                  boxShadow: '0 2px 8px rgba(239, 68, 68, 0.55), 0 0 0 1px rgba(255,255,255,0.2) inset',
-                }}
-                title={`这是一个 ${Math.max(
-                  1,
-                  Math.round((Date.now() - new Date(item.createdAt).getTime()) / 86400000)
-                )} 天内新发布的公开智能体`}
-              >
-                <Sparkles size={9} />
-                NEW
-              </span>
-            )}
-
-            {/* 操作浮条 — hover 时显示核心操作：编辑/公开/删除 或 复制 */}
-            {(isOwnCustomCard || isForkableBuiltin) && (
-              <div
-                data-publish-hint={needsPublishHint}
-                className={`toolbox-card-actions flex items-center gap-0.5 transition-opacity duration-200 ${
-                  needsPublishHint ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100'
-                }`}
-              >
-                {isOwnCustomCard && (
-                  <>
-                    <button
-                      onClick={handleQuickEdit}
-                      title="编辑此智能体"
-                      className="toolbox-card-icon-button w-6 h-6 rounded-md flex items-center justify-center transition-all duration-150 hover:scale-110"
-                    >
-                      <Edit size={12} className="text-token-secondary" />
-                    </button>
-                    <button
-                      onClick={(e) => {
-                        // 用户已经注意到按钮，清除脉动标记（无论点后是否确认）
-                        dismissNewUnpublished(item.id);
-                        void handleTogglePublish(e);
-                      }}
-                      disabled={togglingPublish}
-                      title={
-                        item.isPublic
-                          ? '已公开 — 他人可在「公开市场」Tab 看到并 Fork；点击取消公开'
-                          : needsPublishHint
-                          ? '点击公开发布，让同事也能看到这个智能体（否则只有你自己可见）'
-                          : '公开发布到「公开市场」，让所有用户都能看到并 Fork'
-                      }
-                      data-active={item.isPublic}
-                      className="toolbox-card-icon-button relative w-6 h-6 rounded-md flex items-center justify-center transition-all duration-150 hover:scale-110 disabled:opacity-50"
-                    >
-                      {needsPublishHint && (
-                        <span
-                          className="absolute inset-[-4px] rounded-lg animate-ping pointer-events-none"
-                          style={{
-                            background: 'rgba(16, 185, 129, 0.35)',
-                            border: '1px solid rgba(16, 185, 129, 0.8)',
-                          }}
-                        />
-                      )}
-                      <Globe2
-                        size={12}
-                        className={cn('relative', (item.isPublic || needsPublishHint) ? 'text-token-success' : 'text-token-secondary')}
-                      />
-                    </button>
-                    <button
-                      onClick={handleDelete}
-                      title="删除此智能体"
-                      className="toolbox-card-icon-button toolbox-card-danger-button w-6 h-6 rounded-md flex items-center justify-center transition-all duration-150 hover:scale-110"
-                    >
-                      <Trash2 size={12} className="text-token-error" />
-                    </button>
-                  </>
-                )}
-                {isForkableBuiltin && (
-                  <button
-                    onClick={handleCopyBuiltin}
-                    title="复制一份到我的百宝箱（可自由修改提示词、模型等参数）"
-                    className="toolbox-card-copy-action text-token-primary flex items-center gap-1 h-6 px-2 rounded-md transition-all duration-150 text-[10px] font-medium"
-                  >
-                    <Copy size={11} />
-                    复制并编辑
-                  </button>
-                )}
-              </div>
-            )}
-
-            <ArrowUpRight
-              size={15}
-              className="shrink-0 opacity-0 -translate-x-1 group-hover:opacity-[0.45] group-hover:translate-x-0 transition-all duration-200"
-              style={{ color: hasArtwork ? 'var(--media-card-task-muted)' : 'var(--text-muted)' }}
-            />
-            </div>
-          </div>
+    <article
+      className="tool-tile"
+      data-display-mode={displayMode}
+      data-has-artwork={hasArtwork}
+      title={facts}
+      onClick={handleClick}
+      onContextMenu={(event) => { event.preventDefault(); setMenuAt({ x: event.clientX, y: event.clientY }); }}
+    >
+      <div className="tool-tile-art" data-plain={hasArtwork ? undefined : ''}>
+        {hasArtwork ? <AgentCardArtwork agentKey={item.agentKey} tint={accent.color} /> : <ToolIcon size={34} strokeWidth={1.6} />}
+      </div>
+      <div className="tool-tile-body">
+        <div className="min-w-0 flex-1">
+          <h3 className="tool-tile-title">
+            <button type="button" className="tool-tile-name" onClick={(event) => { event.stopPropagation(); handleClick(); }}>{item.name}</button>
+            {isNewShared && <span className="tool-tile-mark" data-kind="new" title="七天内新公开">新</span>}
+            {showWip && isBuiltin && item.wip && <span className="tool-tile-mark">开发中</span>}
+          </h3>
+          <p className="tool-tile-desc">{origin && <span>{origin}</span>}{purpose}</p>
         </div>
-
-        <div className="toolbox-gallery-caption relative z-10 min-w-0">
-          <div className="flex min-w-0 items-center gap-1.5">
-            <div className="toolbox-gallery-name" title={item.name}>{item.name}</div>
-            {isBuiltin && item.wip && <Badge variant="warning" size="sm" className="shrink-0">开发中</Badge>}
-          </div>
-          <p className="toolbox-gallery-description" title={item.description}>
-            {getAgentCardTask(item.agentKey) ?? item.description}
-          </p>
-        </div>
-
-        {/* Tags — 可点击进行过滤 */}
-        {item.tags.length > 0 && (
-          <div className={`toolbox-card-tags relative z-10 flex flex-wrap gap-1 ${hasArtwork ? 'mt-auto' : ''}`}>
-            {item.tags.slice(0, visibleTagCount).map((tag) => {
-              const isActive = !!activeTagFilter && activeTagFilter.toLowerCase() === tag.toLowerCase();
-              return (
-                <button
-                  key={tag}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setActiveTagFilter(tag);
-                  }}
-                  title={isActive ? `已按「${tag}」过滤，点击取消` : `按「${tag}」过滤`}
-                  className={`toolbox-card-tag text-[10px] px-1.5 py-0.5 rounded transition-colors duration-300 ${isActive ? 'toolbox-card-tag-active' : 'toolbox-card-tag-clickable'}`}
-                  style={hasArtwork ? {
-                    color: 'var(--media-card-tag-text)',
-                    background: 'var(--media-card-tag-bg)',
-                    borderColor: 'var(--media-card-tag-border)',
-                  } : undefined}
-                >
-                  {tag}
-                </button>
-              );
-            })}
-            {item.tags.length > visibleTagCount && (
-              <span className="text-token-muted-faint text-[10px] px-0.5 font-medium">
-                +{item.tags.length - visibleTagCount}
-              </span>
-            )}
-          </div>
-        )}
-
-        {/* Footer —
-         * 规则：只有"用户创建的通用智能体"（我的 + 别人公开的）才显示作者头像。
-         * BUILTIN（含定制版 + 普通版）一律按"默认智能体样子"处理，不加特殊标记 —
-         *   - 我的未公开 → 橙色「施工中」
-         *   - 我的已公开 → 绿色「已公开」
-         *   - 别人公开   → 右侧 Fork 数 +「创建副本」按钮（NEW 徽章在头行渲染）
-         */}
-        <div
-          className={`toolbox-card-footer relative z-10 flex items-center justify-between gap-1 pt-1.5 border-t ${hasArtwork ? 'mt-0' : 'mt-auto'}`}
-          style={{ borderColor: hasArtwork ? 'var(--media-card-border)' : 'var(--border-faint)' }}
-        >
-          {(isOwnCustomCard || isMarketplaceCard) ? (
-            <>
-              {/* 用户创建的智能体：左侧 头像 + 名字 + 状态徽章 */}
-              <div className="flex items-center gap-1 min-w-0">
-                {isOwnCustomCard && !item.isPublic && (
-                  <span
-                    className="shrink-0 text-[10px] px-1.5 py-0.5 rounded font-medium inline-flex items-center gap-1"
-                    style={{
-                      background: 'rgba(245, 158, 11, 0.18)',
-                      color: '#fcd34d',
-                      border: '1px solid rgba(245, 158, 11, 0.45)',
-                    }}
-                    title="未公开 — 仅自己可见；点卡片右上角公开发布即可让同事看到"
-                  >
-                    <HardHat size={10} />
-                    施工中
-                  </span>
-                )}
-                {item.isPublic && !isMarketplaceCard && (
-                  <span
-                    className="shrink-0 text-[10px] px-1.5 py-0.5 rounded font-medium inline-flex items-center gap-1"
-                    style={{
-                      background: 'rgba(16, 185, 129, 0.18)',
-                      color: '#6ee7b7',
-                      border: '1px solid rgba(16, 185, 129, 0.45)',
-                    }}
-                    title="已公开到市场，他人可使用或 Fork"
-                  >
-                    <Globe2 size={10} />
-                    已公开
-                  </span>
-                )}
-                {authorAvatarUrl ? (
-                  <img
-                    src={authorAvatarUrl}
-                    alt={authorName}
-                    className="toolbox-card-avatar w-4 h-4 rounded-full shrink-0 object-cover"
-                    title={authorName}
-                    draggable={false}
-                  />
-                ) : (
-                  <div
-                    className="w-4 h-4 rounded-full shrink-0 flex items-center justify-center text-[9px] font-bold"
-                    style={{
-                      background: accent.color,
-                      color: 'rgba(0, 0, 0, 0.7)',
-                    }}
-                    title={authorName}
-                  >
-                    {authorName[0]}
-                  </div>
-                )}
-                <span className="text-token-muted text-[10px] truncate">
-                  {authorName}
-                </span>
-              </div>
-              {/* 右侧：别人公开的 → Fork 数 +「创建副本」按钮；自己的 → 使用次数 + 收藏 */}
-              <div className="flex items-center gap-1.5 shrink-0">
-                {isMarketplaceCard ? (
-                  <>
-                    {(item.forkCount ?? 0) > 0 && (
-                      <span
-                        className="text-token-muted flex items-center gap-0.5 text-[10px]"
-                        title="被复制成副本的次数"
-                      >
-                        <GitFork size={10} style={{ color: accent.color }} />
-                        {item.forkCount}
-                      </span>
-                    )}
-                    <button
-                      onClick={(e) => {
-                        // 显式按钮 + handleFork 自带二次 confirm —— 避免"点一下就偷偷复制"的反人类流程
-                        e.stopPropagation();
-                        void handleFork();
-                      }}
-                      disabled={forking}
-                      className="flex items-center gap-0.5 text-[10px] px-1.5 py-0.5 rounded font-medium transition-all duration-300 hover:scale-105 disabled:opacity-50"
-                      style={{
-                        background: accent.soft,
-                        color: accent.color,
-                        border: `1px solid ${accent.border}`,
-                      }}
-                      title="显式创建副本到我的百宝箱（会弹窗确认）；只想使用原版的话直接点卡片主体即可"
-                    >
-                      <GitFork size={11} />
-                      {forking ? '复制中…' : '创建副本'}
-                    </button>
-                  </>
-                ) : (
-                  <>
-                    {item.usageCount > 0 && (
-                      <span className="text-token-muted flex items-center gap-0.5 text-[10px]">
-                        <Zap size={10} style={{ color: accent.color }} />
-                        {item.usageCount >= 1000 ? `${(item.usageCount / 1000).toFixed(1)}k` : item.usageCount}
-                      </span>
-                    )}
-                    <button
-                      onClick={handleToggleFavorite}
-                      className="flex items-center justify-center transition-all duration-300 hover:scale-125"
-                      title={favorited ? '取消收藏' : '收藏'}
-                      aria-label={`${favorited ? '取消收藏' : '收藏'}${item.name}`}
-                      aria-pressed={favorited}
-                    >
-                      <Star
-                        size={12}
-                        fill={favorited ? '#FBBF24' : 'none'}
-                        style={{
-                          color: favorited ? '#FBBF24' : 'var(--text-muted)',
-                          filter: favorited ? 'drop-shadow(0 0 4px rgba(251, 191, 36, 0.5))' : 'none',
-                        }}
-                      />
-                    </button>
-                  </>
-                )}
-              </div>
-            </>
-          ) : (
-            // BUILTIN（定制版或普通版）：默认智能体样子，仅使用次数 + 收藏，无作者无徽章
-            <>
-              <div className="flex items-center gap-1 min-w-0">
-                {item.usageCount > 0 && (
-                  <span className="text-token-muted flex items-center gap-0.5 text-[10px]">
-                    <Zap size={10} style={{ color: accent.color }} />
-                    {item.usageCount >= 1000 ? `${(item.usageCount / 1000).toFixed(1)}k` : item.usageCount}
-                  </span>
-                )}
-              </div>
-              <button
-                onClick={handleToggleFavorite}
-                className="flex items-center justify-center transition-all duration-300 hover:scale-125"
-                title={favorited ? '取消收藏' : '收藏'}
-                aria-label={`${favorited ? '取消收藏' : '收藏'}${item.name}`}
-                aria-pressed={favorited}
-              >
-                <Star
-                  size={12}
-                  fill={favorited ? '#FBBF24' : 'none'}
-                  style={{
-                    color: favorited ? '#FBBF24' : 'var(--text-muted)',
-                    filter: favorited ? 'drop-shadow(0 0 4px rgba(251, 191, 36, 0.5))' : 'none',
-                  }}
-                />
-              </button>
-            </>
+        <div className="tool-tile-actions" onClick={(event) => event.stopPropagation()}>
+          {/* 刚建好还没公开的，把「公开发布」直接摆出来，点过一次就收回菜单 */}
+          {isOwn && !item.isPublic && awaitingPublish && (
+            <button type="button" className="tool-tile-publish" disabled={togglingPublish} onClick={() => { void handleTogglePublish(); }}>公开发布</button>
           )}
+          <button type="button" className="tool-tile-action" data-quiet={favorited ? undefined : true} aria-pressed={favorited}
+            aria-label={`${favorited ? '取消收藏' : '收藏'}${item.name}`} title={favorited ? '取消收藏' : '收藏'} onClick={() => toggleFavorite(item.id)}>
+            <Star size={16} fill={favorited ? 'currentColor' : 'none'} />
+          </button>
+          <button ref={moreRef} type="button" className="tool-tile-action" data-quiet={menuAt ? undefined : true} aria-haspopup="menu" aria-expanded={!!menuAt}
+            aria-label={`${item.name}的更多操作`} title="更多操作"
+            onClick={(event) => { const box = event.currentTarget.getBoundingClientRect(); setMenuAt(menuAt ? null : { x: box.left, y: box.bottom + 4 }); }}>
+            <MoreHorizontal size={16} />
+          </button>
         </div>
       </div>
-
-      <DesktopDownloadDialog open={downloadDialogOpen} onOpenChange={setDownloadDialogOpen} />
-    </>
+      {/* 菜单挂在 body 上，但点击仍会沿组件树冒泡回卡片，在这里拦住 */}
+      <div className="contents" onClick={(event) => event.stopPropagation()} onContextMenu={(event) => event.stopPropagation()}>
+        {menuAt && <ContextMenu items={menuItems} x={menuAt.x} y={menuAt.y} anchorRef={moreRef} onClose={() => setMenuAt(null)} label={`${item.name}的操作`} />}
+      </div>
+    </article>
   );
 }

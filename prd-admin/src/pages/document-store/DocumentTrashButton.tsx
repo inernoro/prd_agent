@@ -6,8 +6,23 @@ import { MapSpinner } from '@/components/ui/VideoLoader';
 import { listDocumentTrash, restoreDocumentTrash, resumeDocumentTrash, type DocumentTrashItem } from '@/services/real/documentStore';
 import { toast } from '@/lib/toast';
 
-export function DocumentTrashButton({ storeId, onRestored }: { storeId?: string; onRestored: () => void | Promise<void> }) {
-  const [open, setOpen] = useState(false);
+export function DocumentTrashButton({ storeId, onRestored, open: controlledOpen, onOpenChange }: {
+  storeId?: string;
+  onRestored: () => void | Promise<void>;
+  /**
+   * 受控形态：入口收进「更多」菜单时用，本组件只出弹窗、不出按钮。
+   * 弹窗不能跟着菜单项一起挂——菜单一收起它就被卸载了。
+   */
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+}) {
+  const [innerOpen, setInnerOpen] = useState(false);
+  const controlled = controlledOpen !== undefined;
+  const open = controlled ? controlledOpen : innerOpen;
+  const setOpen = useCallback((next: boolean) => {
+    if (controlled) onOpenChange?.(next);
+    else setInnerOpen(next);
+  }, [controlled, onOpenChange]);
   const [items, setItems] = useState<DocumentTrashItem[]>([]);
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
@@ -28,7 +43,7 @@ export function DocumentTrashButton({ storeId, onRestored }: { storeId?: string;
     const handleKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false); };
     window.addEventListener('keydown', handleKey);
     return () => window.removeEventListener('keydown', handleKey);
-  }, [open, load]);
+  }, [open, load, setOpen]);
 
   const restore = async (item: DocumentTrashItem) => {
     setBusy(item.id);
@@ -44,10 +59,10 @@ export function DocumentTrashButton({ storeId, onRestored }: { storeId?: string;
   };
 
   return <>
-    <Button variant="secondary" size="xs" onClick={() => setOpen(true)}><Trash2 size={14} /> 回收站</Button>
+    {!controlled && <Button variant="secondary" size="xs" onClick={() => setOpen(true)}><Trash2 size={14} /> 回收站</Button>}
     {open && createPortal(
-      <div className="fixed inset-0 z-[100] flex items-center justify-center p-4" style={{ background: 'var(--dialog-overlay)' }} onClick={() => setOpen(false)}>
-        <section role="dialog" aria-modal="true" aria-label="知识库回收站" className="prd-dialog-content w-full max-w-2xl rounded-2xl border flex flex-col p-5 gap-4" style={{ height: 'min(80vh, 640px)', background: 'var(--bg-elevated)', borderColor: 'var(--border-default)', color: 'var(--text-primary)' }} onClick={e => e.stopPropagation()}>
+      <div className="fixed inset-0 z-[100] flex items-center justify-center p-4" style={{ background: 'var(--modal-overlay)' }} onClick={() => setOpen(false)}>
+        <section role="dialog" aria-modal="true" aria-label="知识库回收站" className="prd-dialog-content w-full max-w-2xl rounded-3xl border flex flex-col p-5 gap-4" style={{ height: 'min(80vh, 640px)', background: 'var(--bg-elevated)', borderColor: 'var(--border-default)', color: 'var(--text-primary)' }} onClick={e => e.stopPropagation()}>
           <div className="flex items-center justify-between shrink-0"><h2 className="text-lg font-semibold">知识库回收站</h2><Button variant="ghost" size="xs" onClick={() => setOpen(false)} aria-label="关闭回收站"><X size={18} /></Button></div>
           <p className="text-xs shrink-0" style={{ color: 'var(--text-secondary)' }}>删除后 30 天内可恢复。条目由当前可编辑此库的成员恢复，整库仅创建者可恢复。恢复前请先恢复原目录。本期不提供永久删除或到期自动清理。</p>
           {error && <div role="alert" className="text-sm shrink-0" style={{ color: 'var(--text-primary)' }}>{error}</div>}

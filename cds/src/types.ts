@@ -2318,6 +2318,10 @@ export interface CdsState {
   monitorSubscriptions?: Record<string, { subscribed: boolean; updatedAt: string; updatedBy: string }>;
   monitorNotifications?: import('./services/alarm-route.js').MonitorNotificationSettings;
   mcpMonitorAudits?: import('./services/mcp-monitor.js').McpCallEvidence[];
+  /** 待建索引：每条分支最近一次比对的摘要（发布页提醒用），key 为 branchId。旧状态可缺省。 */
+  indexPlanSummaries?: Record<string, IndexPlanSummary>;
+  /** 待建索引执行审计（谁确认、建了哪些、结果），新的在前，最多 200 条。旧状态可缺省。 */
+  indexApplyAudits?: import('./services/mongo-index-catalog.js').IndexApplyJob[];
   /**
    * 落库的发布前检查结论，key 为 ReleasePreflightRecord.id。
    * 存量 state.json / mongo global 文档里**没有这个键**，所有读处必须 `?.` 兜底，
@@ -2893,11 +2897,15 @@ export interface ScheduledJob {
    * 给 http/command 任务加自动停用会改变存量行为，本轮不动它们。
    */
   consecutiveFailureCount?: number;
+  /** 近 30 天每天的结果数，按任务时区的日期。运行记录会裁剪，长期走势看这里。 */
+  dailyStats?: Record<string, ScheduledJobDayStats>;
   /** 因连续失败被系统自动停用的时刻。人工重新启用时应清空。 */
   autoDisabledAt?: string;
   /** 自动停用的原因，供列表页直接展示，不必让用户翻运行记录。 */
   autoDisabledReason?: string;
 }
+
+export interface ScheduledJobDayStats { success: number; failed: number; skipped: number }
 
 export type ScheduledJobRunStatus = 'queued' | 'running' | 'success' | 'failed' | 'skipped';
 
@@ -3450,6 +3458,10 @@ export interface SelfUpdateTimingBreakdown {
   fetchMs?: number;
   checkoutMs?: number;
   pullMs?: number;
+  /** 更新前保存当前版本(失败时恢复用)的耗时，含在 pullMs 里。 */
+  backupMs?: number;
+  /** 依赖没变时先不备份；后来走本机编译才补存的耗时。 */
+  dependencyBackupMs?: number;
   resetMs?: number;
   nginxRenderMs?: number;
   analyzeMs?: number;
@@ -5503,8 +5515,11 @@ export interface ExecOptions {
   beforeStart?: () => void;
   /** Qualified private executor assignment; callback remains in the control process. Unknown identities stay null. */
   onAssigned?: (assignment: ExecAssignment) => void;
-  /** 仅用于已确认创建且按本次调用独立命名的临时容器回收，占用保留清理槽。 */
-  executionPurpose?: 'temporary-cleanup';
+  /**
+   * temporary-cleanup：仅用于已确认创建且按本次调用独立命名的临时容器回收，占用保留清理槽。
+   * deployment-check：部署、换版与回收过程中的只读核对，查不到会影响结论，优先出队并可用保留槽。
+   */
+  executionPurpose?: 'temporary-cleanup' | 'deployment-check';
   cwd?: string;
   /** timeout=0仅用于关闭全文捕获且提供AbortSignal和消费回调的持续流；其他调用使用有限预算。 */
   timeout?: number;
@@ -5533,4 +5548,16 @@ export interface IShellExecutor {
   exec(command: string, options?: ExecOptions): Promise<ExecResult>;
   /** 非紧急纯读取：已有隔离操作池承接，不占健康池或保留清理槽；缺能力时调用方保持未知。 */
   execBackgroundObservation?(command: string, options?: ExecOptions): Promise<ExecResult>;
+}
+
+export interface IndexPlanSummary {
+  branchId: string;
+  projectId: string;
+  branch: string;
+  dbName: string;
+  checkedAt: string;
+  missing: number;
+  ready: number;
+  blocked: number;
+  catalogSha: string;
 }

@@ -4,7 +4,7 @@ import path from 'node:path';
 import { readRegularFileNoFollow } from '../workspace/output-preflight.js';
 import { sha256 } from '../workspace/primitives.js';
 import { hasCompletedMovie } from './film-recovery.js';
-import { isValidBrowserSceneProgram, parseBrowserFilmSceneIndexes } from './browser-film.js';
+import { describeBrowserSceneProblem, inspectBrowserSceneProgram, parseBrowserFilmSceneIndexes } from './browser-film.js';
 
 const MIB = 1024 * 1024;
 // A project retains separate scene encodes and uncompressed narration. Its
@@ -65,17 +65,34 @@ function decode(file: CheckpointFile): Buffer {
   return bytes;
 }
 
-function completedAssets(checkpoint: ProjectCheckpoint): CheckpointFile[] {
+type SceneAudit = { completed: CheckpointFile[]; rejected: Array<{ scene: number; path: string; reason: string }> };
+
+/**
+ * Splits a checkpoint into finished assets and browser scene programs that failed the packaging
+ * check. A rejected program is never handed back to a resumed run: left in place, it looks like a
+ * finished scene next to its narration and the resumed run packages the same failure again.
+ */
+function auditAssets(checkpoint: ProjectCheckpoint): SceneAudit {
   const saved = checkpoint.files.filter(file => (isNarration(file.path) || isSceneVideo(file.path))
     && isCompletedAsset(file.path, decode(file)));
   const manifest = checkpoint.files.find(file => file.path === 'browser-film.json');
   const indexes = manifest ? parseBrowserFilmSceneIndexes(decode(manifest).toString('utf8')) : undefined;
-  if (!indexes) return saved;
+  if (!indexes) return { completed: saved, rejected: [] };
   const finishedPaths = new Set(saved.map(file => file.path));
-  const declaredPaths = new Set(indexes.filter(index => finishedPaths.has(`voice/out/${index}.wav`))
-    .map(index => `scenes/${index}.mjs`));
-  return saved.concat(checkpoint.files.filter(file => declaredPaths.has(file.path)
-    && isValidBrowserSceneProgram(decode(file))));
+  const rejected: SceneAudit['rejected'] = [];
+  const programs: CheckpointFile[] = [];
+  for (const scene of indexes) {
+    const program = checkpoint.files.find(file => file.path === `scenes/${scene}.mjs`);
+    if (!program) continue;
+    const problem = inspectBrowserSceneProgram(decode(program));
+    if (problem) rejected.push({ scene, path: program.path, reason: describeBrowserSceneProblem(problem) });
+    else if (finishedPaths.has(`voice/out/${scene}.wav`)) programs.push(program);
+  }
+  return { completed: saved.concat(programs), rejected };
+}
+
+function completedAssets(checkpoint: ProjectCheckpoint): CheckpointFile[] {
+  return auditAssets(checkpoint).completed;
 }
 
 function summarize(checkpoint: ProjectCheckpoint, saved = completedAssets(checkpoint)) {
@@ -225,12 +242,14 @@ export class FilmProjectCheckpointStore {
     if (!checkpoint || checkpoint.owner !== owner || checkpoint.inputHash !== inputHash || !SLUG.test(checkpoint.project)) return undefined;
     const root = path.join(workspace, checkpoint.project);
     const protectedMedia: Array<{ absolute: string; sha: string; size: number }> = [];
-    const completed = completedAssets(checkpoint);
+    const { completed, rejected } = auditAssets(checkpoint);
     const completedPaths = new Set(completed.map(file => file.path));
+    const rejectedPaths = new Set(rejected.map(scene => scene.path));
     if (revisionScene !== undefined && !completedPaths.has(`scenes/${revisionScene}.mjs`)) return undefined;
     fs.mkdirSync(root, { mode: 0o755 });
     for (const file of checkpoint.files) {
       if (file.path === `scenes/${revisionScene}.mjs` || file.path === `voice/out/${revisionScene}.wav`) continue;
+      if (rejectedPaths.has(file.path)) continue;
       if (file.path.split('/').some(segment => !FILE_SEGMENT.test(segment))) throw new Error('Invalid film checkpoint path');
       const destination = path.join(root, file.path);
       const bytes = decode(file);
@@ -238,7 +257,7 @@ export class FilmProjectCheckpointStore {
       fs.writeFileSync(destination, bytes, { flag: 'wx', mode: 0o644 });
       if (completedPaths.has(file.path)) protectedMedia.push({ absolute: destination, sha: file.sha, size: bytes.length });
     }
-    return { root, protectedMedia, ...summarize(checkpoint, completed) };
+    return { root, protectedMedia, rejectedScenes: rejected, ...summarize(checkpoint, completed) };
   }
 
   static hasCompletedScene(root: string, index: number): boolean {

@@ -1,6 +1,8 @@
+import { SearchField } from '@/components/design/ListPage';
+import { PageHeader } from '@/components/design/PageHeader';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  Mail, User, Search, Plus, Copy, Check, Sparkles, Pencil, Trash2, Files,
+  Mail, User, Plus, Copy, Check, Sparkles, Pencil, Trash2, Files,
   AlertCircle, Star, HelpCircle, X,
 } from 'lucide-react';
 import { createPortal } from 'react-dom';
@@ -127,59 +129,27 @@ export function EmailAgentPage() {
   };
 
   return (
-    <div className="h-full min-h-0 flex flex-col gap-4 px-6 py-5 overflow-hidden">
-      {/* Header */}
-      <header className="shrink-0 flex items-center gap-3">
-        <div className="w-10 h-10 rounded-lg bg-sky-500/10 border border-sky-400/20 flex items-center justify-center">
-          <Mail className="w-5 h-5 text-[color:var(--accent-fg-blue)]" />
-        </div>
-        <div className="flex-1 min-w-0">
-          <h1 className="text-xl font-semibold text-token-primary truncate">邮件模板智能体</h1>
-          <p className="text-xs text-token-secondary truncate">常用流程邮件模板库：内容 / 发送 / 抄送对象一键复制，填几个变量即可用，还能让 AI 起草润色</p>
-          {meta?.authorName && (
-            <p className="text-[11px] text-token-muted-faint mt-0.5 inline-flex items-center gap-1">
-              <User className="w-3 h-3" /> 作者：{meta.authorName}
-            </p>
+    <div className="flex h-full min-h-0 flex-col gap-4">
+      <PageHeader
+        title="邮件模板"
+        description={`填几个变量就能用，也可以让 AI 起草润色${meta?.authorName ? `。作者 ${meta.authorName}` : ''}`}
+        actions={(
+          <>
+            <Button variant="secondary" size="sm" onClick={() => setHelpOpen(true)}><HelpCircle size={14} />使用帮助</Button>
+            <Button variant="primary" size="sm" onClick={() => { setEditing(null); setEditorOpen(true); }}><Plus size={14} />新建模板</Button>
+          </>
+        )}
+      />
+      <div className="flex min-h-0 flex-1 flex-col gap-8 overflow-y-auto md:flex-row md:overflow-hidden">
+        <div className="flex w-full shrink-0 flex-col gap-3 md:min-h-0 md:w-[300px]">
+          <SearchField value={keyword} onChange={setKeyword} placeholder="搜索模板" className="sm:w-full" />
+          {categories.length > 0 && (
+            <select aria-label="模板分类" value={category} onChange={(e) => setCategory(e.target.value)} className="toolbar-fill h-[34px] px-3 text-[13px] text-token-primary">
+              <option value="">全部分类</option>
+              {categories.map((c) => <option key={c.key} value={c.key}>{c.label}</option>)}
+            </select>
           )}
-        </div>
-        <button
-          type="button"
-          onClick={() => setHelpOpen(true)}
-          className="shrink-0 h-8 px-3 rounded-lg border border-token-subtle bg-token-nested hover-bg-soft text-xs text-token-primary inline-flex items-center gap-1.5 transition"
-        >
-          <HelpCircle className="w-3.5 h-3.5 text-[color:var(--accent-fg-blue)]" /> 使用帮助
-        </button>
-      </header>
-
-      {/* Body: 左列表 + 右详情 */}
-      <div className="flex-1 min-h-0 flex gap-4">
-        {/* 左侧：筛选 + 列表 */}
-        <div className="w-[300px] shrink-0 flex flex-col gap-3 min-h-0">
-          <div className="shrink-0 flex items-center gap-2">
-            <div className="relative flex-1">
-              <Search className="w-3.5 h-3.5 text-token-muted-faint absolute left-2.5 top-1/2 -translate-y-1/2" />
-              <input
-                value={keyword}
-                onChange={(e) => setKeyword(e.target.value)}
-                placeholder="搜索模板"
-                className="w-full h-9 rounded-lg border border-token-subtle bg-token-nested pl-8 pr-3 text-sm text-token-primary placeholder-token-muted outline-none focus:border-sky-400/40"
-              />
-            </div>
-            <Button variant="primary" size="sm" onClick={() => { setEditing(null); setEditorOpen(true); }}>
-              <Plus className="w-3.5 h-3.5" /> 新建
-            </Button>
-          </div>
-
-          <div className="shrink-0 flex flex-wrap gap-1.5">
-            <CatChip active={category === ''} onClick={() => setCategory('')}>全部</CatChip>
-            {categories.map((c) => (
-              <CatChip key={c.key} active={category === c.key} onClick={() => setCategory(c.key)}>
-                {c.label}
-              </CatChip>
-            ))}
-          </div>
-
-          <div className="flex-1 min-h-0 overflow-auto rounded-xl border border-token-subtle bg-token-nested">
+          <div className="min-h-0 flex-1 overflow-auto">
             {loading ? (
               <div className="h-full flex items-center justify-center"><MapSectionLoader /></div>
             ) : error ? (
@@ -195,15 +165,14 @@ export function EmailAgentPage() {
                 </Button>
               </div>
             ) : (
-              <ul className="divide-y divide-token-subtle">
+              <ul className="side-nav">
                 {templates.map((t) => (
                   <li key={t.id}>
                     <button
                       type="button"
                       onClick={() => setSelectedId(t.id)}
-                      className={`w-full text-left px-3 py-2.5 transition ${
-                        selectedId === t.id ? 'bg-sky-500/15' : 'hover-bg-soft'
-                      }`}
+                      aria-pressed={selectedId === t.id}
+                      className="side-nav-item !block !h-auto py-2"
                     >
                       <div className="flex items-center gap-2">
                         <span className="text-sm text-token-primary truncate flex-1">{t.title}</span>
@@ -212,7 +181,7 @@ export function EmailAgentPage() {
                         )}
                       </div>
                       <div className="mt-1 flex items-center gap-2 text-[11px] text-token-muted">
-                        <span className="px-1.5 py-0.5 rounded bg-sky-500/10 text-[color:var(--accent-fg-blue)]">{catLabel(t.category)}</span>
+                        <span>{catLabel(t.category)}</span>
                         {t.usageCount > 0 && (
                           <span className="inline-flex items-center gap-0.5"><Star className="w-2.5 h-2.5" /> {t.usageCount}</span>
                         )}
@@ -227,7 +196,7 @@ export function EmailAgentPage() {
         </div>
 
         {/* 右侧：详情 */}
-        <div className="flex-1 min-h-0 rounded-xl border border-token-subtle bg-token-nested overflow-auto">
+        <div className="min-h-0 flex-1 overflow-auto">
           {selected ? (
             <EmailTemplateDetail
               tpl={selected}
@@ -279,20 +248,6 @@ export function EmailAgentPage() {
 
       <EmailHelpDrawer open={helpOpen} onClose={() => setHelpOpen(false)} />
     </div>
-  );
-}
-
-function CatChip({ active, onClick, children }: { active: boolean; onClick: () => void; children: React.ReactNode }) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      className={`h-7 px-2.5 rounded-full text-xs border transition ${
-        active ? 'border-sky-400/50 bg-sky-500/20 text-[color:var(--accent-fg-blue)]' : 'border-token-subtle bg-token-nested text-token-secondary hover-text-primary'
-      }`}
-    >
-      {children}
-    </button>
   );
 }
 
@@ -355,7 +310,7 @@ function EmailTemplateDetail({
               <Button variant="secondary" size="sm" onClick={onDuplicate}>
                 <Files className="w-3.5 h-3.5" />
               </Button>
-              <button type="button" onClick={onDelete} className="h-[28px] px-2 rounded-[9px] text-token-muted hover:text-red-300 hover-bg-soft inline-flex items-center">
+              <button type="button" onClick={onDelete} className="h-[28px] px-2 rounded-md text-token-muted hover:text-red-300 hover-bg-soft inline-flex items-center">
                 <Trash2 className="w-3.5 h-3.5" />
               </button>
             </>
@@ -456,7 +411,7 @@ function EmailHelpDrawer({ open, onClose }: { open: boolean; onClose: () => void
   if (!open) return null;
 
   const drawer = (
-    <div className="fixed inset-0 z-[100] flex justify-end" style={{ background: 'rgba(0,0,0,0.55)' }} onClick={onClose}>
+    <div className="fixed inset-0 z-[100] flex justify-end" style={{ background: 'var(--modal-overlay)' }} onClick={onClose}>
       <aside
         className="h-full border-l border-token-subtle bg-token-card shadow-2xl flex flex-col"
         style={{ width: 'min(92vw, 480px)', maxHeight: '100vh' }}

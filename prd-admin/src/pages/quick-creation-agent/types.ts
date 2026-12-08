@@ -1,7 +1,7 @@
 /** 快速创作：一份文档 + 一个模板 → 能播放（视频）或能浏览（网页）、能发布到网页托管的成品。 */
 
 export type OutputKind = 'video' | 'web';
-export type DurationChoice = 'auto' | 60 | 180 | 300 | 600;
+export type DurationChoice = 'auto' | 60 | 120 | 180 | 300 | 600;
 
 export interface QcEstimate {
   choice: DurationChoice;
@@ -184,6 +184,7 @@ export interface QcTrial {
   scenes: number;
   seconds?: number;
   restScenes: number;
+  remainingWorkMinutes?: [number, number] | null;
 }
 
 export interface QcRunNote {
@@ -224,6 +225,10 @@ export interface QcSourceVideoJob {
 }
 
 export interface QcRun {
+  /** 从涌现的一条方向带来的 */
+  emergenceWorkId?: string | null;
+  /** 服务端替这条方向放进来的资料，改一版时会重新放 */
+  carriedAttachmentIds?: string[] | null;
   source?: QcSource;
   linkedSource?: QcSource & { href: string };
   aspect?: QcAspect;
@@ -357,6 +362,10 @@ export interface CreateRunInput {
   duration?: DurationChoice;
   trial?: boolean;
   narration?: QcNarrationChoice;
+  /** 从涌现的一条方向带来的。材料由服务端取，同一条方向只做一支 */
+  emergenceWorkId?: string;
+  /** 从哪一支改一版。不传时，已经做好的直接打开 */
+  reviseRunId?: string;
 }
 
 export interface QcBriefContext {

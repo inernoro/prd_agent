@@ -8,6 +8,7 @@
 import { useMemo, useState, type ReactNode } from 'react';
 import * as Popover from '@radix-ui/react-popover';
 import { Check, ChevronDown, PanelRight, Search, X } from 'lucide-react';
+import { Button } from '@/components/design/Button';
 import { cn } from '@/lib/cn';
 import { StyleFrame } from './TemplateFrames';
 import type { OutputKind, QcTemplate, QcTemplateCategory, QcTemplateSource } from './types';
@@ -15,7 +16,7 @@ import { formatClock } from './format';
 
 const ALL = 'all';
 
-function useStyleFilter(templates: QcTemplate[], categories: QcTemplateCategory[]) {
+export function useStyleFilter(templates: QcTemplate[], categories: QcTemplateCategory[]) {
   const [category, setCategory] = useState<string>(ALL);
   const [query, setQuery] = useState('');
   const catName = useMemo(() => new Map(categories.map(c => [c.id, c.name])), [categories]);
@@ -58,12 +59,46 @@ function CategoryRow({ categories, counts, total, value, onChange }: {
     </button>
   );
   return (
-    <div role="radiogroup" aria-label="风格类别" className="flex gap-1.5 overflow-x-auto pb-1 pr-6"
-      style={{ scrollbarWidth: 'thin', maskImage: 'linear-gradient(to right, black calc(100% - 28px), transparent)', WebkitMaskImage: 'linear-gradient(to right, black calc(100% - 28px), transparent)' }}>
+    <div role="radiogroup" aria-label="风格类别" className="flex items-start gap-1.5">
       {item(ALL, '全部', total)}
-      {categories.map(c => item(c.id, c.name, counts.get(c.id) ?? 0))}
+      <div className="flex min-w-0 gap-1.5 overflow-x-auto pb-1 pr-6"
+        style={{ scrollbarWidth: 'thin', maskImage: 'linear-gradient(to right, black calc(100% - 28px), transparent)', WebkitMaskImage: 'linear-gradient(to right, black calc(100% - 28px), transparent)' }}>
+        {categories.map(c => item(c.id, c.name, counts.get(c.id) ?? 0))}
+      </div>
     </div>
   );
+}
+
+export function CompactStyleBrowser({ filter: f, templates, categories, selectedId, onSelect, searchId }: {
+  filter: ReturnType<typeof useStyleFilter>;
+  templates: QcTemplate[];
+  categories: QcTemplateCategory[];
+  selectedId?: string;
+  onSelect: (id: string) => void;
+  searchId: string;
+}) {
+  return <div className="flex min-h-0 flex-1 flex-col">
+    <div className="flex items-center gap-1.5"><SearchBox id={searchId} value={f.query} onChange={f.setQuery} /></div>
+    <div className="mt-2"><CategoryRow categories={categories} counts={f.counts} total={templates.length} value={f.category} onChange={f.setCategory} /></div>
+    <div role="radiogroup" aria-label="选择风格" className="mt-1.5 grid min-h-0 flex-1 grid-cols-2 content-start gap-1 overflow-y-auto pr-0.5" style={{ overscrollBehavior: 'contain' }}>
+      {f.list.map(t => {
+        const on = t.id === selectedId;
+        return (
+          <button key={t.id} type="button" role="radio" aria-checked={on} data-style={t.id}
+            onClick={() => onSelect(t.id)}
+            className={cn('flex min-w-0 items-center gap-2 rounded-lg p-1.5 text-left max-md:min-h-11', on ? 'bg-[var(--selection-bg)]' : 'hover-bg-soft')}>
+            <span className="w-14 shrink-0 overflow-hidden rounded"><StyleFrame template={{ ...t, frame: undefined }} /></span>
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-[12.5px] font-medium text-token-primary">{t.name}</span>
+              <span className="block truncate text-[11px] text-token-muted">{f.catName.get(t.categoryId)}</span>
+            </span>
+            {on && <Check size={13} className="shrink-0 text-[color:var(--accent-primary)]" aria-hidden />}
+          </button>
+        );
+      })}
+      {!f.list.length && <div className="col-span-2 p-4 text-center text-[12.5px] text-token-muted">没有匹配的风格，换个词或选「全部」</div>}
+    </div>
+  </div>;
 }
 
 /** 输入框里的风格按钮 + 就地弹出的选择面板 */
@@ -78,13 +113,18 @@ export function StylePickerChip({ templates, categories, selected, onSelect, onB
   durationControl?: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
-  const f = useStyleFilter(templates, categories);
+  const [draftId, setDraftId] = useState<string>();
+  const draft = templates.find(template => template.id === draftId);
+  const filter = useStyleFilter(templates, categories);
   return (
-    <Popover.Root open={open} onOpenChange={setOpen}>
+    <Popover.Root open={open} onOpenChange={next => {
+      if (next) setDraftId(selected?.id);
+      setOpen(next);
+    }}>
       <Popover.Trigger asChild>
         <button type="button" data-qc="style-chip" data-template={selected?.id ?? ''} aria-label={`${outputLabel ? outputLabel + ' · ' : ''}风格：${selected?.name ?? '未选'}，点此更换`}
           className="inline-flex h-8 min-w-0 max-w-full items-center gap-1.5 rounded-lg pl-1 pr-1.5 text-[12px] text-token-primary hover-bg-soft max-md:h-11 max-md:w-11 max-md:justify-center max-md:px-0">
-          {selected && <span className="w-7 shrink-0 overflow-hidden rounded-[4px]"><StyleFrame template={{ ...selected, frame: undefined }} /></span>}
+          {selected && <span className="w-7 shrink-0 overflow-hidden rounded"><StyleFrame template={{ ...selected, frame: undefined }} /></span>}
           <span className="min-w-0 truncate max-md:sr-only">{outputLabel && `${outputLabel} · `}{selected?.name ?? '选风格'}</span>
           <ChevronDown size={13} className="shrink-0 text-token-muted max-md:hidden" aria-hidden />
         </button>
@@ -99,30 +139,20 @@ export function StylePickerChip({ templates, categories, selected, onSelect, onB
           </div>
           {outputControl && <div className="pb-2">{outputControl}</div>}
           {durationControl && <div className="mb-2 border-b border-token-subtle pb-2">{durationControl}</div>}
-          <div className="flex items-center gap-1.5"><SearchBox id="qc-style-search-pop" value={f.query} onChange={f.setQuery} /></div>
-          <div className="mt-2"><CategoryRow categories={categories} counts={f.counts} total={templates.length} value={f.category} onChange={f.setCategory} /></div>
-          <div role="radiogroup" aria-label="选择风格" className="mt-1.5 grid min-h-0 flex-1 grid-cols-2 content-start gap-1 overflow-y-auto pr-0.5" style={{ overscrollBehavior: 'contain' }}>
-            {f.list.map(t => {
-              const on = t.id === selected?.id;
-              return (
-                <button key={t.id} type="button" role="radio" aria-checked={on} data-style={t.id}
-                  onClick={() => { onSelect(t.id); setOpen(false); }}
-                  className={cn('flex min-w-0 items-center gap-2 rounded-lg p-1.5 text-left max-md:min-h-11', on ? 'bg-[var(--selection-bg)]' : 'hover-bg-soft')}>
-                  <span className="w-14 shrink-0 overflow-hidden rounded-[5px]"><StyleFrame template={{ ...t, frame: undefined }} /></span>
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate text-[12.5px] font-medium text-token-primary">{t.name}</span>
-                    <span className="block truncate text-[11px] text-token-muted">{f.catName.get(t.categoryId)}</span>
-                  </span>
-                  {on && <Check size={13} className="shrink-0 text-[color:var(--accent-primary)]" aria-hidden />}
-                </button>
-              );
-            })}
-            {!f.list.length && <div className="col-span-2 p-4 text-center text-[12.5px] text-token-muted">没有匹配的风格，换个词或选「全部」</div>}
+          <CompactStyleBrowser filter={filter} templates={templates} categories={categories} selectedId={draftId} searchId="qc-style-search-pop"
+            onSelect={setDraftId} />
+          <div className="mt-2 flex shrink-0 items-center gap-2 border-t border-token-subtle pt-2">
+            <Button type="button" size="sm" variant="ghost" className="mr-auto max-md:min-h-11"
+              onClick={() => { setOpen(false); onBrowse(); }}>
+              <PanelRight size={13} aria-hidden />看大图和样片说明
+            </Button>
+            <Button type="button" size="sm" variant="ghost" className="max-md:min-h-11" onClick={() => setOpen(false)}>取消</Button>
+            <Button type="button" size="sm" variant="primary" className="max-md:min-h-11" disabled={!draft} onClick={() => {
+              if (!draft) return;
+              onSelect(draft.id);
+              setOpen(false);
+            }}>确定风格</Button>
           </div>
-          <button type="button" onClick={() => { setOpen(false); onBrowse(); }}
-            className="mt-2 inline-flex h-8 items-center justify-center gap-1.5 rounded-lg border-t border-token-subtle pt-1 text-[12px] text-token-secondary hover:text-token-primary max-md:h-11">
-            <PanelRight size={13} aria-hidden />看大图和样片说明
-          </button>
         </Popover.Content>
       </Popover.Portal>
     </Popover.Root>
@@ -142,7 +172,7 @@ export function StyleLibrary({ templates, categories, source, selected, onSelect
   return (
     <div className="h-full overflow-y-auto" style={{ overscrollBehavior: 'contain' }} data-qc="template-preview">
       <section className="grid gap-4 p-2.5 sm:p-4 lg:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)] lg:p-5" aria-label="当前风格">
-        <div key={selected.id} className="qc-rise self-start overflow-hidden rounded-[12px] border border-token-subtle shadow-[var(--shadow-card-sm)]">
+        <div key={selected.id} className="qc-rise self-start overflow-hidden rounded-lg border border-token-subtle shadow-[var(--shadow-card-sm)]">
           <StyleFrame template={{ ...selected, frame: undefined }} />
         </div>
         <div className="flex min-w-0 flex-col">
@@ -156,7 +186,7 @@ export function StyleLibrary({ templates, categories, source, selected, onSelect
             <span className="font-medium text-token-primary">样片《{selected.film}》</span> · {formatClock(selected.durationSec)}
             <p className="m-0 mt-1">{selected.line}</p>
           </div>
-          <div className="mt-3 rounded-[10px] bg-[var(--bg-secondary)] px-3 py-2.5 text-[12.5px] leading-5 text-token-secondary">
+          <div className="mt-3 rounded-lg bg-[var(--bg-secondary)] px-3 py-2.5 text-[12.5px] leading-5 text-token-secondary">
             {kind === 'video'
               ? '生成时，智能体按这个风格的风格说明用代码逐帧画出成片；内容、配音和字幕来自你的稿件。'
               : '生成网页时，按这个风格的配色、字体与版式出页面；内容来自你的稿件。'}
@@ -177,7 +207,7 @@ export function StyleLibrary({ templates, categories, source, selected, onSelect
           const on = t.id === selected.id;
           return (
             <button key={t.id} type="button" role="radio" aria-checked={on} onClick={() => onSelect(t.id)} data-template={t.id}
-              className={cn('group flex flex-col overflow-hidden rounded-[12px] border bg-[var(--bg-input)] text-left transition-[border-color,box-shadow]',
+              className={cn('group flex flex-col overflow-hidden rounded-lg border bg-[var(--bg-input)] text-left transition-[border-color,box-shadow]',
                 on ? 'border-[color:var(--accent-primary)] shadow-[0_0_0_1px_var(--accent-primary)]' : 'border-token-subtle hover:border-[var(--border-default)]')}>
               <span className="relative block"><StyleFrame template={{ ...t, frame: undefined }} />
                 {on && <span className="absolute right-1.5 top-1.5 inline-flex h-5 w-5 items-center justify-center rounded-full bg-[color:var(--accent-primary)] text-[color:var(--accent-on-primary)]"><Check size={12} strokeWidth={3} aria-hidden /></span>}

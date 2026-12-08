@@ -100,9 +100,9 @@ export function ReviewAgentWebhookModal({ open, onClose }: Props) {
   if (!open) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--modal-overlay)] backdrop-blur-sm">
       <div
-        className="relative w-full max-w-lg mx-4 rounded-2xl border border-token-subtle shadow-2xl"
+        className="relative w-full max-w-lg mx-4 rounded-3xl border border-token-subtle shadow-2xl"
         style={{ background: 'var(--bg-primary, #1a1a2e)' }}
       >
         {/* Header */}
@@ -236,7 +236,7 @@ export function ReviewAgentWebhookModal({ open, onClose }: Props) {
                 <button
                   onClick={handleCreate}
                   disabled={creating}
-                  className="flex items-center gap-1 text-xs px-3 py-1.5 rounded-md bg-indigo-600 hover:bg-indigo-500 text-white disabled:opacity-50 cursor-pointer"
+                  className="flex items-center gap-1 text-xs px-3 py-1.5 rounded-md button-primary disabled:opacity-50 cursor-pointer"
                 >
                   <Check className="w-3 h-3" /> 创建
                 </button>

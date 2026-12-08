@@ -26,14 +26,12 @@ const TEAM_ACTIVITY_DIR = path.resolve(TEST_DIR, '../../pages/team-activity');
 const SETTINGS_PAGE_PATH = path.resolve(TEST_DIR, '../../pages/SettingsPage.tsx');
 const PEER_NODES_PATH = path.resolve(TEST_DIR, '../../pages/settings/PeerNodesSettings.tsx');
 const INFRA_SERVICES_PATH = path.resolve(TEST_DIR, '../../pages/infra-services/InfraServicesPage.tsx');
-const EMERGENCE_CARD_PATH = path.resolve(TEST_DIR, '../../pages/emergence/EmergenceTreeCard.tsx');
 const CDS_AGENT_PATH = path.resolve(TEST_DIR, '../../pages/cds-agent/CdsAgentPage.tsx');
 const PROJECT_ROUTE_PATH = path.resolve(TEST_DIR, '../../pages/project-route-agent/ProjectRouteAgentPage.tsx');
 const WEEKLY_POSTER_PATH = path.resolve(TEST_DIR, '../../pages/weekly-poster/PosterDesignerPage.tsx');
 const STYLE_DEBT_REPORT_PATH = path.resolve(TEST_DIR, '../../../scripts/style-debt-report.mjs');
 const REPORT_COLORS_PATH = path.resolve(TEST_DIR, '../../pages/report-agent/hooks/lightModeColors.ts');
 const REPORT_AGENT_DIR = path.resolve(TEST_DIR, '../../pages/report-agent');
-const CHANGELOG_DYNAMIC_PATH = path.resolve(TEST_DIR, '../../pages/changelog/changelog-dynamic.css');
 const CHANGELOG_PAGE_PATH = path.resolve(TEST_DIR, '../../pages/changelog/ChangelogPage.tsx');
 const DOC_BROWSER_PATH = path.resolve(TEST_DIR, '../../components/doc-browser/DocBrowser.tsx');
 const BACKLINKS_PANEL_PATH = path.resolve(TEST_DIR, '../../components/doc-browser/BacklinksPanel.tsx');
@@ -390,7 +388,7 @@ describe('主题系统契约', () => {
     expect(docBrowser).not.toContain('group-hover/resize:bg-[rgba(59,130,246');
   });
 
-  it('知识库卡片的迷你目录在明暗主题下都使用可见的嵌套面和分隔线', () => {
+  it('知识库卡片里不再套第二层框，且不绕过主题 token', () => {
     const tokens = fs.readFileSync(TOKENS_PATH, 'utf8');
     const themeBlocks = [
       tokens.slice(0, tokens.indexOf('[data-theme="light"]')),
@@ -402,9 +400,14 @@ describe('主题系统契约', () => {
       expect(parseCssColor(tokenValue(block, 'border-subtle')).a).toBeGreaterThanOrEqual(0.1);
       expect(parseCssColor(tokenValue(block, 'nested-block-border')).a).toBeGreaterThanOrEqual(0.08);
     }
-    expect(documentStore).toContain('className="surface-inset rounded-[9px] overflow-hidden"');
-    expect(documentStore).toContain("'border-t border-token-subtle'");
-    expect(documentStore).toContain('hover:bg-[var(--bg-card-hover)]');
+    // 2026-12-03 用户：「列表页也是圈圈套圈圈」。卡片本身就是那个框，里面的最近三篇直接列，
+    // 不再住进带边框、带序号、带「还有 N 篇」脚注的内嵌表格。
+    const cardStart = documentStore.indexOf('data-store-card={s.id}');
+    const card = documentStore.slice(cardStart, documentStore.indexOf('</GlassCard>', cardStart));
+    expect(cardStart).toBeGreaterThan(-1);
+    expect(card).toContain('s.recentEntries.slice(0, 3)');
+    expect(card).not.toContain('surface-inset');
+    expect(card).not.toContain('border-t border-token-subtle');
     expect(documentStore).not.toMatch(/\bhover:bg-white(?:\/|\b)/);
     expect(documentStore).not.toMatch(/(?:border(?:Color)?|background)\s*:\s*['"`]rgba\(\s*255\s*,\s*255\s*,\s*255/);
     expect(documentStore).not.toContain("background: 'rgba(255,255,255,0.025)'");
@@ -422,28 +425,20 @@ describe('主题系统契约', () => {
   });
 
   it('更新中心和文档目录只消费共享阴影与选择态契约', () => {
-    const changelog = fs.readFileSync(CHANGELOG_DYNAMIC_PATH, 'utf8');
     const changelogPage = fs.readFileSync(CHANGELOG_PAGE_PATH, 'utf8');
     const docBrowser = fs.readFileSync(DOC_BROWSER_PATH, 'utf8');
     const backlinksPanel = fs.readFileSync(BACKLINKS_PANEL_PATH, 'utf8');
-    const registryStart = changelogPage.indexOf('const TYPE_BADGE_REGISTRY');
-    const registryEnd = changelogPage.indexOf('const CHANGELOG_TYPE_ORDER', registryStart);
-    const typeBadgeRegistry = changelogPage.slice(registryStart, registryEnd);
 
-    expect(changelog).toContain('var(--shadow-floating-badge)');
-    expect(changelog).toContain('var(--shadow-floating-badge-hot)');
-    expect(changelog).toContain('color: var(--bg-base)');
-    expect(changelog).not.toMatch(/box-shadow:\s*0\s+\d+px\s+\d+px\s+rgba/);
-    expect(typeBadgeRegistry).toContain("color: 'var(--semantic-orange-text)'");
-    expect(typeBadgeRegistry).toContain("color: 'var(--semantic-indigo-text)'");
-    expect(typeBadgeRegistry).not.toMatch(/#[0-9a-f]{3,8}|rgba\(/i);
+    // 每条更新只写改了什么；类型是灰色旁注，不给每种类型配一套颜色
+    expect(changelogPage).toContain('const TYPE_LABELS');
+    expect(changelogPage).not.toMatch(/TYPE_LABELS[^;]*(?:#[0-9a-f]{3,8}|rgba\(|var\(--)/i);
     expect(changelogPage).not.toMatch(/color:\s*'(?:#86efac|#fdba74|#fca5a5|#fcd34d|#cbd5e1|#f0abfc|#bfdbfe|#7dd3fc|#dbeafe|#a5b4fc)'/i);
     expect(changelogPage).not.toMatch(/rgba\(255\s*,\s*255\s*,\s*255/);
     expect(changelogPage).not.toContain("background: 'rgba(30, 30, 40, 0.98)'");
     expect(changelogPage).toContain('className="surface-popover');
-    expect(docBrowser).toContain("'var(--selection-bg)'");
-    expect(docBrowser).toContain("'var(--selection-text)'");
-    expect(docBrowser).toContain("'var(--selection-checkbox-bg)'");
+    // 目录行的底色、选中和勾选框都在 surface.css 的 doc-row 里，组件内不再写颜色
+    expect(docBrowser).toContain('className="doc-row group"');
+    expect(fs.readFileSync(SURFACE_PATH, 'utf8')).toMatch(/\.doc-row\[data-active\][^{]*\{[^}]*var\(--/s);
     expect(docBrowser).not.toContain("'rgba(18,18,24,0.96)'");
     expect(backlinksPanel).toContain("color: 'var(--text-muted)'");
     expect(backlinksPanel).toContain("background: 'var(--semantic-info-bg)'");
@@ -474,7 +469,7 @@ describe('主题系统契约', () => {
     expect(tagPalette).not.toMatch(/text:\s*'rgba\(/);
     expect(shareDock).toContain('share-dock__panel');
     expect(shareDock).not.toMatch(/text-white|bg-black|bg-\[#/);
-    expect(creatorFilter).toContain("'var(--text-secondary)'");
+    expect(creatorFilter).toContain('creator-chip');
     expect(creatorFilter).not.toMatch(/rgba\(255\s*,\s*255\s*,\s*255/);
   });
 
@@ -741,7 +736,10 @@ describe('主题系统契约', () => {
       tokens.indexOf('/* 固定暗色可视化表面'),
     );
 
-    ['accent', 'status-done', 'status-going', 'status-idle'].forEach((name) => {
+    // 周报不再另立一套浅色品牌色，强调色在两个主题里都跟随全站
+    expect(darkBlock).toContain('--report-accent: var(--accent-primary);');
+    expect(lightBlock).not.toContain('--report-accent:');
+    ['status-done', 'status-going', 'status-idle'].forEach((name) => {
       expect(darkBlock).toContain(`--report-${name}:`);
       expect(lightBlock).toContain(`--report-${name}:`);
     });
@@ -782,27 +780,22 @@ describe('主题系统契约', () => {
   it('设置子页、固定文字与动态文字色都服从自适应表面契约', () => {
     const peerNodes = fs.readFileSync(PEER_NODES_PATH, 'utf8');
     const infraServices = fs.readFileSync(INFRA_SERVICES_PATH, 'utf8');
-    const emergenceCard = fs.readFileSync(EMERGENCE_CARD_PATH, 'utf8');
 
-    expect(peerNodes).toContain('className="surface-raised relative overflow-hidden');
+    expect(peerNodes).not.toContain('surface-raised');
     expect(peerNodes).not.toMatch(/linear-gradient\([^\n]*(?:22,\s*27,\s*36|34,\s*42,\s*55)/);
     expect(peerNodes).not.toMatch(/rgba\(255\s*,\s*255\s*,\s*255/);
 
     expect(infraServices).toContain('text-token-primary');
-    expect(infraServices).toContain('className="surface rounded-xl p-5"');
+    expect(infraServices).toContain('<PageHeader');
     expect(infraServices).not.toMatch(/text-white(?:\/\d+)?\b/);
     expect(infraServices).not.toMatch(/rgba\(255\s*,\s*255\s*,\s*255|rgba\(0\s*,\s*0\s*,\s*0/);
-
-    expect(emergenceCard).toContain("color: 'var(--text-secondary)'");
-    expect(emergenceCard).toContain("background: 'linear-gradient(180deg, transparent, var(--bg-card-hover))'");
-    expect(emergenceCard).not.toMatch(/color:\s*hsla?\(/);
   });
 
-  it('有意固定暗色的体验页必须显式声明暗色 scope', () => {
+  it('CDS Agent 跟随主题，不再固定暗色', () => {
     const cdsAgent = fs.readFileSync(CDS_AGENT_PATH, 'utf8');
 
-    expect(cdsAgent.match(/surface-tone-dark/g)?.length).toBeGreaterThanOrEqual(2);
-    expect(cdsAgent.match(/data-surface-tone="dark"/g)?.length).toBeGreaterThanOrEqual(2);
+    expect(cdsAgent).not.toContain('surface-tone-dark');
+    expect(cdsAgent).not.toMatch(/text-white(?![\w-])/);
   });
 
   it('局部暗色 scope 不得豁免整份文件的主题风险', () => {
@@ -827,7 +820,7 @@ describe('主题系统契约', () => {
   it('周报海报工作台的普通文字随主题切换，固定暗色仅保留在创建弹窗与媒体内容', () => {
     const weeklyPoster = fs.readFileSync(WEEKLY_POSTER_PATH, 'utf8');
 
-    expect(weeklyPoster).toContain('className={`${rootClass} relative overflow-hidden text-token-primary');
+    expect(weeklyPoster).toContain('className="flex h-full min-h-0 flex-col gap-4 text-token-primary"');
     expect(weeklyPoster).toContain('className="surface-tone-dark fixed inset-0');
     expect(weeklyPoster).toContain("color: 'var(--semantic-success-text)'");
     expect(weeklyPoster).not.toMatch(/text-white\/\d+/);
@@ -879,12 +872,10 @@ describe('主题系统契约', () => {
     ]).size);
   });
 
-  it('移动端兼容提示复用跨主题语义色与固定暗色表面契约', () => {
+  it('手机提示跟着当前主题走，不钉死深色', () => {
     const gate = fs.readFileSync(MOBILE_COMPAT_GATE_PATH, 'utf8');
 
-    expect(gate).toContain("color: 'var(--semantic-warning-text)'");
-    expect(gate).toContain('className="surface-tone-dark w-full max-w-md rounded-2xl p-5 border border-token-subtle"');
-    expect(gate).toContain('data-surface-tone="dark"');
-    expect(gate).not.toContain("color: 'rgba(255, 236, 179");
+    expect(gate).toContain('surface-popover');
+    expect(gate).not.toMatch(/surface-tone-dark|rgba\(|#[0-9a-f]{3,8}\b/i);
   });
 });

@@ -58,6 +58,12 @@ export interface ReviewDimensionScore {
 }
 
 export interface ReviewSubmission {
+  /** 从涌现的一条方向写成的方案 */
+  emergenceWorkId?: string | null;
+  /** 送的时候勾的规则 */
+  emergenceChecks?: Record<string, string> | null;
+  /** 送的时候填的文档头 */
+  emergenceHead?: ReviewPlanHead | null;
   id: string;
   submitterId: string;
   submitterName: string;
@@ -121,6 +127,31 @@ export async function createSubmission(
     method: 'POST',
     body: { title, attachmentId },
   });
+}
+
+/** 从涌现送方案之前要知道的：评审要勾哪些规则，评完会发到哪些群 */
+/** 方案文档头里系统不知道的几项，都可以空着 */
+export interface ReviewPlanHead { product?: string; iteration?: string; approver?: string; place?: string }
+
+export interface ReviewPlanIntake {
+  checks: DimensionCheckItem[];
+  notifies: { name: string; channel: string; mentionAll: boolean }[];
+}
+
+export async function getPlanIntake(): Promise<ApiResponse<ReviewPlanIntake>> {
+  return apiRequest('/api/review-agent/plan-intake');
+}
+
+/** 从涌现直接送一份方案，不用上传文件。已经送过的返回那一份 */
+export async function createSubmissionFromEmergence(emergenceWorkId: string, checks: Record<string, string>, head: ReviewPlanHead): Promise<ApiResponse<{ submission: ReviewSubmission }>> {
+  return apiRequest('/api/review-agent/submissions', { method: 'POST', body: { title: '', attachmentId: '', emergenceWorkId, checks, head } });
+}
+
+export type ReviewResendMode = 'reupload' | 'reupload-on-failure' | 'reupload-after-error';
+
+/** 用方向上最新的内容重新送一次，仍是同一份评审。什么时候能重送和上传文件一样 */
+export async function resendFromEmergence(submissionId: string, mode: ReviewResendMode, checks: Record<string, string>, head: ReviewPlanHead): Promise<ApiResponse<{ message: string }>> {
+  return apiRequest(`/api/review-agent/submissions/${encodeURIComponent(submissionId)}/${mode}`, { method: 'POST', body: { attachmentId: '', fromEmergence: true, checks, head } });
 }
 
 export async function getMySubmissions(

@@ -64,4 +64,12 @@ describe('buildDisplayItems', () => {
       .map(i => (i.kind === 'header' ? i.count : -1));
     expect(todayCounts).toEqual([1, 1]);
   });
+
+  it('置顶和主文档自成一组放最前，不再出现在时间桶里', () => {
+    const roots = [entry('new', new Date(NOW).toISOString()), entry('old', new Date(NOW - 100 * DAY).toISOString())];
+    const keys = (groupByTime: boolean) => buildDisplayItems(roots, { groupByTime, timeField: 'createdAt', now: NOW, pinnedIds: new Set(['old']) })
+      .map(i => i.kind === 'header' ? `#${i.bucketKey}` : i.entry.id);
+    expect(keys(true)).toEqual(['#pinned', 'old', '#today', 'new']);
+    expect(keys(false)).toEqual(['#pinned', 'old', '#rest', 'new']);
+  });
 });

@@ -55,6 +55,24 @@ type FrameProps = {
   staticOnly?: boolean; referenceId?: string;
 };
 
+type FrameSpace = { box: DOMRectReadOnly; content: DOMRectReadOnly };
+
+function fitDesignFrame({ box, content }: FrameSpace, width: number, height: number) {
+  const x = box.left + content.x, y = box.top + content.y;
+  // Reserve only whole pixels inside the canvas so snapping cannot introduce scrollbars.
+  const availableWidth = Math.floor(x + content.width) - Math.ceil(x);
+  const availableHeight = Math.floor(y + content.height) - Math.ceil(y);
+  const fittedWidth = Math.max(0, Math.floor(Math.min(width, availableWidth, availableHeight * width / height)));
+  const fittedHeight = Math.floor(fittedWidth * height / width);
+  const flowScale = Math.min(1, content.width / width, content.height / height);
+  return {
+    scale: fittedWidth / width, width: fittedWidth, height: fittedHeight,
+    left: Math.round(x + (content.width - fittedWidth) / 2) - box.left,
+    top: Math.round(y + (content.height - fittedHeight) / 2) - box.top,
+    flowWidth: width * flowScale, flowHeight: height * flowScale,
+  };
+}
+
 type PreviewReport = { runtime: number; blocked: number; console: number; directives: string[] };
 const entryFailures = {
   'control-unavailable': '找不到设定的入口控件',
@@ -99,14 +117,14 @@ export function DesignFrame({ projectId, version, screen: scene, theme, zoom, co
   const peers = screen && version?.screens.filter(row => row.route === screen.route && row.viewport === screen.viewport);
   const legacyLabel = !screen?.entryReadySelector && peers && peers.length > 1 && peers[0].id !== screen?.id ? screen?.name : undefined;
   const needsEntry = Boolean(screen?.entryActions?.length || screen?.entryReadySelector || legacyLabel);
-  const [space, setSpace] = useState({ width: 0, height: 0 });
+  const [space, setSpace] = useState<FrameSpace>();
   const { width, height } = designViewports[screen?.viewport ?? 'desktop'];
-  const fit = space.width ? Math.min(1, space.width / width, space.height ? space.height / height : 1) : .5;
-  const scale = zoom === null ? fit : zoom / 100;
+  const fitted = zoom === null && space?.content.width && space.content.height ? fitDesignFrame(space, width, height) : undefined;
+  const scale = zoom === null ? fitted?.scale ?? .5 : zoom / 100;
   useEffect(() => {
     if (!outer.current) return;
     const box = outer.current;
-    const observer = new ResizeObserver(entries => setSpace({ width: entries[0].contentRect.width, height: entries[0].contentRect.height }));
+    const observer = new ResizeObserver(([entry]) => setSpace({ box: box.getBoundingClientRect(), content: entry.contentRect }));
     observer.observe(box);
     return () => observer.disconnect();
   }, []);
@@ -157,9 +175,12 @@ export function DesignFrame({ projectId, version, screen: scene, theme, zoom, co
     const keyboard = event.detail === 0;
     onPin?.({ x: keyboard ? .5 : (event.clientX - rect.left) / rect.width, y: keyboard ? .5 : (event.clientY - rect.top) / rect.height });
   };
-  return <div className="dw-fit" ref={outer} aria-hidden={decorative || undefined}>
+  return <div className="dw-fit" ref={outer} aria-hidden={decorative || undefined} style={fitted ? { position: 'relative' } : undefined}>
+    {/* Reserve the frame's layout space when the canvas height depends on its content. */}
+    {source && fitted && <div aria-hidden style={{ flex: 'none', width: fitted.flowWidth, height: fitted.flowHeight }} />}
     {source ? <div className="dw-frame" data-screen={screen?.id} data-preview-state={still ? 'screenshot' : failure ? 'failed' : live ? 'ready' : 'loading'}
-      style={{ width: width * scale, height: height * scale, colorScheme: theme }}>
+      style={{ width: fitted?.width ?? width * scale, height: fitted?.height ?? height * scale, colorScheme: theme,
+        position: fitted && 'absolute', left: fitted?.left, top: fitted?.top }}>
       {displayed && <img className="dw-frame-png" src={displayed} alt={screen!.name + ' · V' + version!.version} />}
       {showFrame && <iframe key={identity} ref={frame} title={screen!.name + ' · V' + version!.version} loading="eager" src={source}
           tabIndex={live ? undefined : -1} aria-hidden={!live || undefined} data-concealed={!live || undefined} hidden={Boolean(failure && !live)}
@@ -225,6 +246,7 @@ type CanvasProps = {
   commandBusy: boolean; initialScreenId?: string; initialCommentId?: string; initialComparisonVersion?: number; selectedTheme?: DesignTheme; onThemeChange?: (theme: DesignTheme) => void; onEscape?: () => void; onReview: (comment: DesignComment, version: DesignVersion) => void;
   cornerTools?: boolean;
   galleryOpen?: boolean;
+  orderedScreenIds?: string[];
   onGalleryChange?: (open: boolean) => void;
   onThumbnailsUpdated?: () => void;
   onSceneChange?: (screen?: DesignScreen) => void;
@@ -236,7 +258,7 @@ type CanvasProps = {
 
 export type SidePin = { placing: boolean; point?: Point; screenId?: string };
 
-export function DesignCanvas({ entry, version, comparing, active, full, command, canComment, canWrite, actorId, steward, commandBusy, initialScreenId, initialCommentId, initialComparisonVersion, selectedTheme, onThemeChange, onReview, onEscape, cornerTools, galleryOpen, onGalleryChange, onThumbnailsUpdated, onSceneChange, onSelectScreen, onModeChange, sideComments, sidePin, onSidePin, onCommentOpen, revision = 0 }: CanvasProps) {
+export function DesignCanvas({ entry, version, comparing, active, full, command, canComment, canWrite, actorId, steward, commandBusy, initialScreenId, initialCommentId, initialComparisonVersion, selectedTheme, onThemeChange, onReview, onEscape, cornerTools, galleryOpen, orderedScreenIds, onGalleryChange, onThumbnailsUpdated, onSceneChange, onSelectScreen, onModeChange, sideComments, sidePin, onSidePin, onCommentOpen, revision = 0 }: CanvasProps) {
   const [localTheme, setLocalTheme] = useState<DesignTheme>('light');
   const theme = selectedTheme ?? localTheme;
   const setTheme = onThemeChange ?? setLocalTheme;
@@ -293,7 +315,8 @@ export function DesignCanvas({ entry, version, comparing, active, full, command,
     && (entry.upgrade?.status !== 'active' || left !== implementationTarget || row.upgradeId === entry.upgrade.id)) : [];
   const run = matchingRuns.find(item => item.id === implementationRun) ?? matchingRuns.at(-1);
   const screens = real ? leftVersion?.screens ?? [] : compare ? Array.from(new Map([...(leftVersion?.screens ?? []), ...(rightVersion?.screens ?? version.screens)]
-    .map(screen => [screen.id, screen] as const)).values()) : version.screens;
+    .map(screen => [screen.id, screen] as const)).values())
+    : orderedScreenIds ? orderedScreenIds.flatMap(id => version.screens.find(screen => screen.id === id) ?? []) : version.screens;
   const defaultScreen = real && leftVersion ? defaultDesignScreen(leftVersion) : defaultDesignScreen(version);
   const screen = screens.find(row => row.id === selected) ?? screens.find(row => row.id === defaultScreen?.id) ?? screens[0];
   const index = Math.max(0, screens.indexOf(screen));

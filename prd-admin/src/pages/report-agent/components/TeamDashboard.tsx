@@ -1,3 +1,4 @@
+import { useShallow } from 'zustand/react/shallow';
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import {
@@ -95,7 +96,7 @@ function getMemberPriority(status?: string): number {
 type ViewMode = 'report_list' | 'ai_summary' | 'issues';
 
 export function TeamDashboard() {
-  const { teams, teamsLoaded, loadTeams } = useReportAgentStore();
+  const { teams, teamsLoaded, loadTeams } = useReportAgentStore(useShallow((s) => ({ teams: s.teams, teamsLoaded: s.teamsLoaded, loadTeams: s.loadTeams })));
   const userId = useAuthStore((s) => s.user?.userId);
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -653,11 +654,11 @@ export function TeamDashboard() {
             className="absolute inset-0 backdrop-blur-sm transition-opacity duration-200"
             style={{
               opacity: memberDrawerOpen ? 1 : 0,
-              background: isLight ? 'var(--modal-overlay)' : 'rgba(0, 0, 0, 0.5)',
+              background: isLight ? 'var(--modal-overlay)' : 'var(--modal-overlay)',
             }}
           />
           <div
-            className="relative h-full flex-none surface p-0 overflow-y-auto overflow-x-hidden"
+            className="surface-popover relative h-full flex-none p-0 overflow-y-auto overflow-x-hidden"
             style={{
               width: 'min(560px, 92vw)',
               minWidth: 'min(560px, 92vw)',
@@ -679,7 +680,7 @@ export function TeamDashboard() {
               <div>
                 <div
                   className="text-[15px] font-semibold"
-                  style={{ fontFamily: isLight ? 'var(--font-serif)' : undefined, letterSpacing: isLight ? '-0.01em' : undefined }}
+                  style={{ letterSpacing: isLight ? '-0.01em' : undefined }}
                 >
                   团队成员
                 </div>
@@ -889,7 +890,7 @@ export function TeamDashboard() {
             <div>
               <div
                 className="text-[16px] font-semibold mb-1"
-                style={{ fontFamily: isLight ? 'var(--font-serif)' : undefined, letterSpacing: isLight ? '-0.01em' : undefined }}
+                style={{ letterSpacing: isLight ? '-0.01em' : undefined }}
               >
                 {selectedTeam.name}
               </div>
@@ -909,14 +910,14 @@ export function TeamDashboard() {
       )}
 
       {hasScopedTeams && selectedTeamId && (viewMode === 'report_list' || viewMode === 'issues') && (
-        <GlassCard variant="subtle" className="surface-raised p-0 overflow-hidden flex-1 min-h-0 flex flex-col">
+        <GlassCard variant="subtle" className="p-0 overflow-hidden flex-1 min-h-0 flex flex-col">
           <div className="px-5 py-4 flex items-center justify-between gap-3 flex-wrap" style={{ borderBottom: '1px solid var(--border-primary)' }}>
             <div className="min-w-0">
               <div className="flex items-center gap-2.5">
                 {viewMode === 'issues' ? <AlertCircle size={16} /> : <FileText size={16} />}
                 <span
                   className="text-[16px] font-semibold tracking-tight"
-                  style={{ fontFamily: isLight ? 'var(--font-serif)' : undefined, letterSpacing: isLight ? '-0.01em' : undefined }}
+                  style={{ letterSpacing: isLight ? '-0.01em' : undefined }}
                 >
                   {viewMode === 'issues' ? '团队问题视图' : '团队周报列表'}
                 </span>
@@ -1058,14 +1059,14 @@ export function TeamDashboard() {
       )}
 
       {hasScopedTeams && selectedTeamId && viewMode === 'ai_summary' && canAccessTeamAiSummary && (
-        <GlassCard variant="subtle" className="surface-raised p-0 overflow-hidden">
+        <GlassCard variant="subtle" className="p-0 overflow-hidden">
           <div className="px-5 py-4 flex items-center justify-between gap-3" style={{ borderBottom: '1px solid var(--border-primary)' }}>
             <div className="min-w-0">
               <div className="flex items-center gap-2.5">
                 <Sparkles size={16} />
                 <span
                   className="text-[16px] font-semibold tracking-tight"
-                  style={{ fontFamily: isLight ? 'var(--font-serif)' : undefined, letterSpacing: isLight ? '-0.01em' : undefined }}
+                  style={{ letterSpacing: isLight ? '-0.01em' : undefined }}
                 >
                   团队周报AI分析
                 </span>
@@ -1146,7 +1147,7 @@ export function TeamDashboard() {
       </div>
       {overduePopoverOpen && overduePopoverPos && reportsView?.submissionDeadline && createPortal(
         <div
-          className={`surface rounded-xl ${isLight ? '' : 'shadow-xl'}`}
+          className={"surface-popover rounded-xl"}
           style={{
             position: 'fixed',
             left: overduePopoverPos.left,
@@ -1229,7 +1230,7 @@ export function TeamDashboard() {
       )}
       {pendingPopoverOpen && pendingPopoverPos && pendingMembers.length > 0 && createPortal(
         <div
-          className={`surface rounded-xl ${isLight ? '' : 'shadow-xl'}`}
+          className={"surface-popover rounded-xl"}
           style={{
             position: 'fixed',
             left: pendingPopoverPos.left,

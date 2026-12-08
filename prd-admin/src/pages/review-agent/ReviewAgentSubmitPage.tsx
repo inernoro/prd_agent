@@ -1,10 +1,28 @@
+import { PageHeader } from '@/components/design/PageHeader';
+import { MapSpinner } from '@/components/ui/VideoLoader';
+import { Button } from '@/components/design/Button';
 import { useState, useRef } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { ClipboardCheck, Upload, FileText, X, AlertCircle } from 'lucide-react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import { ClipboardCheck, Upload, FileText, AlertCircle } from 'lucide-react';
 import { uploadAttachment } from '@/services/real/aiToolbox';
 import { createReviewSubmission } from '@/services';
+import type { ReviewResendMode } from '@/services/real/reviewAgent';
+import { EmergencePlanPage } from './EmergencePlanPage';
 
+const REVIEW_DIMENSIONS: [string, number][] = [
+  ['文档规范完整性', 20], ['内在自洽性', 20], ['问题陈述质量', 15], ['用户价值清晰度', 15],
+  ['实现思路可行性', 15], ['需求可测试性', 10], ['表达规范性', 5],
+];
+
+/** 带着涌现的编号进来，直接看排好的方案；不带编号照旧上传文件 */
 export function ReviewAgentSubmitPage() {
+  const [params] = useSearchParams();
+  const workId = params.get('emergenceWork'), submissionId = params.get('again'), mode = params.get('mode') as ReviewResendMode | null;
+  if (workId) return <EmergencePlanPage key={workId} workId={workId} again={submissionId && mode ? { submissionId, mode } : undefined} />;
+  return <UploadPlanPage />;
+}
+
+function UploadPlanPage() {
   const navigate = useNavigate();
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -77,122 +95,56 @@ export function ReviewAgentSubmitPage() {
   const loadingText = uploading ? '正在上传文件...' : submitting ? '正在创建评审任务...' : '';
 
   return (
-    <div className="max-w-2xl mx-auto px-4 py-8">
-      {/* 页头 */}
-      <div className="flex items-center gap-3 mb-8">
-        <div className="w-10 h-10 rounded-xl bg-indigo-500/10 flex items-center justify-center">
-          <ClipboardCheck className="w-5 h-5 text-[color:var(--accent-fg-blue)]" />
-        </div>
-        <div>
-          <h1 className="text-xl font-semibold text-token-primary">提交方案评审</h1>
-          <p className="text-sm text-token-secondary mt-0.5">上传 .md 格式的产品方案，AI 将从 7 个维度评审打分</p>
-        </div>
-      </div>
-
-      <div className="space-y-6">
-        {/* 方案标题 */}
-        <div>
-          <label className="block text-sm font-medium text-token-secondary mb-2">
-            方案标题 <span className="text-red-400">*</span>
+    <div className="flex h-full min-h-0 flex-col gap-4">
+      <PageHeader title="提交方案评审" onBack={() => navigate('/review-agent')} backLabel="返回产品评审" />
+      <div className="grid min-h-0 flex-1 grid-cols-1 gap-x-10 gap-y-6 overflow-y-auto lg:grid-cols-[minmax(0,1fr)_300px]" style={{ overscrollBehavior: 'contain' }}>
+        <div className="flex min-h-0 flex-col gap-5">
+          <label className="flex flex-col gap-2 text-[13px] text-token-secondary">
+            方案标题
+            <input
+              type="text"
+              value={title}
+              onChange={e => setTitle(e.target.value)}
+              placeholder="例如：用户反馈模块 v2.0"
+              disabled={isLoading}
+              className="toolbar-fill h-10 px-3 text-[14px] text-token-primary"
+            />
           </label>
-          <input
-            type="text"
-            value={title}
-            onChange={e => setTitle(e.target.value)}
-            placeholder="输入方案标题（如：用户反馈模块 v2.0）"
-            className="w-full bg-token-nested border border-token-subtle rounded-lg px-4 py-3 text-token-primary placeholder-white/30 focus:outline-none focus:border-indigo-500/50 focus:bg-token-nested transition-colors"
-            disabled={isLoading}
-          />
-        </div>
-
-        {/* 文件上传 */}
-        <div>
-          <label className="block text-sm font-medium text-token-secondary mb-2">
-            方案文件 (.md) <span className="text-red-400">*</span>
-          </label>
-          {file ? (
-            <div className="flex items-center gap-3 bg-token-nested border border-indigo-500/30 rounded-lg px-4 py-3">
-              <FileText className="w-5 h-5 text-[color:var(--accent-fg-blue)] flex-shrink-0" />
-              <div className="flex-1 min-w-0">
-                <p className="text-sm text-token-primary truncate">{file.name}</p>
-                <p className="text-xs text-token-muted mt-0.5">{(file.size / 1024).toFixed(1)} KB</p>
-              </div>
-              {!isLoading && (
-                <button onClick={() => setFile(null)} className="text-token-muted hover-text-primary transition-colors">
-                  <X className="w-4 h-4" />
-                </button>
-              )}
-            </div>
-          ) : (
-            <div
-              className="border-2 border-dashed border-token-subtle rounded-lg p-8 text-center hover:border-indigo-500/40 hover-bg-soft transition-colors cursor-pointer"
+          <div className="flex min-h-[220px] flex-1 flex-col gap-2 text-[13px] text-token-secondary">
+            方案文件
+            <button
+              type="button"
+              disabled={isLoading}
               onClick={() => fileInputRef.current?.click()}
               onDragOver={e => e.preventDefault()}
               onDrop={handleDrop}
+              className="flex flex-1 cursor-pointer flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-token-default text-center hover-bg-soft"
             >
-              <Upload className="w-8 h-8 text-token-muted mx-auto mb-3" />
-              <p className="text-sm text-token-secondary">拖拽文件到此处，或点击选择</p>
-              <p className="text-xs text-token-muted mt-1">支持 .md 格式，文件大小不超过 20MB</p>
-            </div>
-          )}
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept=".md,text/markdown"
-            className="hidden"
-            onChange={handleFileChange}
-          />
-        </div>
-
-        {/* 错误提示 */}
-        {error && (
-          <div className="flex items-center gap-2 bg-red-500/10 border border-red-500/20 rounded-lg px-4 py-3">
-            <AlertCircle className="w-4 h-4 text-red-400 flex-shrink-0" />
-            <p className="text-sm text-red-300">{error}</p>
+              {file ? <FileText size={26} className="text-token-secondary" /> : <Upload size={26} className="text-token-muted" />}
+              <span className="text-[14px] font-medium text-token-primary">{file ? file.name : '拖到这里，或点击选择'}</span>
+              <span className="text-[12px] text-token-muted">{file ? `${(file.size / 1024).toFixed(1)} KB，点击可换一份` : '.md 文件，不超过 20MB'}</span>
+            </button>
+            <input ref={fileInputRef} type="file" accept=".md,text/markdown" className="hidden" onChange={handleFileChange} />
           </div>
-        )}
-
-        {/* 评审维度说明 */}
-        <div className="bg-token-nested border border-token-subtle rounded-lg p-4">
-          <p className="text-xs font-medium text-token-muted uppercase tracking-wider mb-3">AI 将从以下 7 个维度评审（共 100 分，≥80 分通过）</p>
-          <div className="grid grid-cols-2 gap-2 text-xs text-token-secondary">
-            <span>• 文档规范完整性（20分）</span>
-            <span>• 内在自洽性（20分）</span>
-            <span>• 问题陈述质量（15分）</span>
-            <span>• 用户价值清晰度（15分）</span>
-            <span>• 实现思路可行性（15分）</span>
-            <span>• 需求可测试性（10分）</span>
-            <span>• 表达规范性（5分）</span>
+          {error && <p role="alert" className="flex items-center gap-2 text-[13px]" style={{ color: 'var(--semantic-danger-text)' }}><AlertCircle size={14} />{error}</p>}
+          <div className="flex items-center gap-2 pb-2">
+            <Button variant="primary" size="sm" className="h-9 px-5" onClick={handleSubmit} disabled={isLoading || !file || !title.trim()}>
+              {isLoading ? <MapSpinner size={14} /> : <ClipboardCheck size={14} />}{isLoading ? loadingText : '提交评审'}
+            </Button>
+            <Button variant="ghost" size="sm" className="h-9" onClick={() => navigate('/review-agent')} disabled={isLoading}>取消</Button>
           </div>
         </div>
-
-        {/* 操作按钮 */}
-        <div className="flex items-center gap-3">
-          <button
-            onClick={() => navigate('/review-agent')}
-            disabled={isLoading}
-            className="flex-1 bg-token-nested hover-bg-soft disabled:opacity-50 border border-token-subtle rounded-lg py-3 text-sm text-token-secondary transition-colors"
-          >
-            取消
-          </button>
-          <button
-            onClick={handleSubmit}
-            disabled={isLoading || !file || !title.trim()}
-            className="flex-1 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 disabled:cursor-not-allowed rounded-lg py-3 text-sm font-medium text-white transition-colors flex items-center justify-center gap-2"
-          >
-            {isLoading ? (
-              <>
-                <div className="w-4 h-4 border-2 border-token-subtle border-t-token-subtle rounded-full animate-spin" />
-                {loadingText}
-              </>
-            ) : (
-              <>
-                <ClipboardCheck className="w-4 h-4" />
-                提交评审
-              </>
-            )}
-          </button>
-        </div>
+        <aside>
+          <h2 className="text-[14px] font-semibold text-token-primary">评分维度</h2>
+          <p className="mt-1 text-[12px] text-token-muted">满分 100，80 分通过</p>
+          <dl className="mt-3 flex flex-col text-[13px]">
+            {REVIEW_DIMENSIONS.map(([name, score]) => (
+              <div key={name} className="flex items-center justify-between py-2" style={{ boxShadow: 'inset 0 -1px 0 var(--border-faint)' }}>
+                <dt className="text-token-secondary">{name}</dt><dd className="tabular-nums text-token-primary">{score}</dd>
+              </div>
+            ))}
+          </dl>
+        </aside>
       </div>
     </div>
   );

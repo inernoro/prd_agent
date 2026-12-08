@@ -983,7 +983,7 @@
       "name": "frontend-architecture",
       "title": "前端架构规则",
       "oneLine": "前端只发指令、只展示后端结果，不维护业务中间态；类型到图标或组件的映射一律走注册表，不写 switch。",
-      "whenHit": "写 prd-admin 或 prd-desktop 的任何 TypeScript 代码。",
+      "whenHit": "写 prd-admin 的任何 TypeScript 代码。",
       "history": "```tsx\n// 错误：在组件中硬编码类型判断\nfunction FileIcon({ mimeType }: Props) {\n  if (mimeType === 'text/markdown') return <FileText />;\n  if (mimeType === 'application/pdf') return <FileText color=\"red\" />;\n  if (mimeType.includes('presentation')) return <Presentation />;\n  return <File />;\n}\n```\n\n**问题**：新增类型要改这个组件 + 可能还有其他地方在做同样的判断。无法复用、无法统一维护。"
     },
     {
@@ -1017,7 +1017,7 @@
     {
       "name": "no-auto-index",
       "title": "禁止自动创建 MongoDB 索引",
-      "oneLine": "应用启动时禁止自动建 MongoDB 索引，索引需求写进文档交给 DBA 手动执行。",
+      "oneLine": "应用启动时禁止自动建 MongoDB 索引；索引登记进可执行索引清单，由人在 CDS「MongoDB 待建索引」里看清单、点确定后由 CDS 代为执行。",
       "whenHit": "想给新集合加索引，或看到启动路径上有建索引的代码。",
       "history": ""
     },

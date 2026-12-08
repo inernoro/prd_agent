@@ -20,9 +20,9 @@ import {
   FolderOpen, FolderClosed, Star, Rss, Github,
   Search, ChevronRight, ChevronDown, Pin, PinOff,
   Trash2, FilePlus, FolderPlus,
-  Upload, Pencil, Save, X,
+  Pencil, Save, X,
   Sparkles, Wand2, Tags, Replace, BookOpen, SlidersHorizontal, Share2, ExternalLink, Copy,
-  ClipboardCheck, Globe, Maximize2, Minimize2, Video, AudioLines, FileUp, FileText, MoreHorizontal,
+  Globe, Maximize2, Minimize2, Video, AudioLines, FileUp, FileText, MoreHorizontal,
   ZoomIn, ZoomOut,
 } from 'lucide-react';
 import { parseFrontmatter } from '@/lib/frontmatter';
@@ -33,6 +33,9 @@ import { MarkdownViewer } from '@/components/file-preview/MarkdownViewer';
 
 // Markdown 所见即所得编辑器（懒加载独立 chunk）。富文本仅对 markdown 类型启用，源码模式仍为 textarea。
 const MDEditor = lazy(() => import('@uiw/react-md-editor'));
+import { SegmentPills } from '@/components/design/SegmentPills';
+import ActionMenu, { type ContextMenuItem as MenuItem } from '@/components/ui/ContextMenu';
+import { commonIconKind, folderDisplayName, resolveRowSlot, rowIconKind, rowTooltip, soleFolderId, splitDocType, type RowSlot } from './docBrowserRow';
 import { getVerdictConfig } from '@/lib/acceptanceVerdictRegistry';
 import { getTagColor, truncateTagDisplay, TAG_PALETTE, type TagColorKey } from '@/lib/tagPalette';
 import { useReaderChromeStore } from '@/stores/readerChromeStore';
@@ -116,7 +119,7 @@ function TagPickerChip({ tag, onRemove }: { tag: string; onRemove: () => void })
     <span ref={pickerRef} className="relative inline-flex items-center">
       <span
         onClick={(e) => { e.stopPropagation(); setPicking(v => !v); }}
-        className="inline-flex h-6 items-center gap-1 rounded-[6px] px-2 text-[11px] font-medium cursor-pointer"
+        className="inline-flex h-6 items-center gap-1 rounded px-2 text-[11px] font-medium cursor-pointer"
         style={{ background: c.bg, color: c.text, border: `1px solid ${c.border}` }}
         title="点击换颜色"
       >
@@ -213,7 +216,6 @@ import { MapSpinner, MapSectionLoader } from '@/components/ui/VideoLoader';
 import { VersionHistoryModal, type VersionApi } from './VersionHistoryModal';
 import { RelativeTime } from '@/components/ui/RelativeTime';
 import { motion } from 'motion/react';
-import ShinyText from '@/components/reactbits/ShinyText';
 import { systemDialog } from '@/lib/systemDialog';
 import { useViewTracking } from '@/lib/useViewTracking';
 import { useContentSelection, type ContentSelectionInfo } from '@/lib/useContentSelection';
@@ -326,17 +328,15 @@ export type DocBrowserEntry = {
 };
 
 /**
- * 阅读区工具栏的尺寸规矩（唯一来源，新增控件一律引用这三个常量）：
+ * 阅读区工具栏的尺寸规矩（唯一来源，新增控件一律引用这两个常量）：
  * - 带文字的按钮：28px 高（h-7）、圆角 8、字号 11、图标 12
  * - 纯图标按钮：28x28（手机端 32x32，保证点得中）
- * - 状态药丸（README / 置顶 / 标签 / new / 验收结论）：22px 高，比按钮矮一档，形成两级节奏
  * 历史教训（2026-07-31 用户反馈「按钮忽大忽小，没有任何规矩」）：这一排原本混着
  * h-6 / h-7 / h-8 与 py-0.5 药丸，同一行里三四种高度，看上去毫无章法。
  */
-const TOOLBAR_BTN = 'h-7 px-2.5 rounded-[8px] text-[11px] font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors flex-shrink-0';
-const TOOLBAR_ICON_BTN = 'h-7 w-7 rounded-[8px] inline-flex items-center justify-center cursor-pointer transition-colors flex-shrink-0';
-const TOOLBAR_ICON_BTN_MOBILE = 'h-8 w-8 rounded-[9px] inline-flex items-center justify-center cursor-pointer transition-colors flex-shrink-0';
-const TOOLBAR_CHIP = 'h-[22px] px-2 rounded-full text-[10px] inline-flex items-center gap-1 flex-shrink-0';
+const TOOLBAR_BTN = 'h-7 px-2.5 rounded-md text-[11px] font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors flex-shrink-0';
+const TOOLBAR_ICON_BTN = 'h-7 w-7 rounded-md inline-flex items-center justify-center cursor-pointer transition-colors flex-shrink-0';
+const TOOLBAR_ICON_BTN_MOBILE = 'h-8 w-8 rounded-md inline-flex items-center justify-center cursor-pointer transition-colors flex-shrink-0';
 
 /** 阅读区「更多」菜单项：图标 + 文字，比一排彩色图标钮更好认。 */
 function ReaderMoreItem({ icon, label, onClick }: { icon: ReactNode; label: string; onClick: () => void }) {
@@ -344,9 +344,9 @@ function ReaderMoreItem({ icon, label, onClick }: { icon: ReactNode; label: stri
     <button
       type="button"
       onClick={onClick}
-      className="hover-bg-soft flex w-full cursor-pointer items-center gap-2 rounded-[7px] px-2.5 py-1.5 text-left text-[12px] text-token-secondary transition-colors"
+      className="menu-item"
     >
-      <span className="flex-shrink-0 text-token-muted">{icon}</span>
+      <span className="menu-item-icon">{icon}</span>
       <span className="truncate">{label}</span>
     </button>
   );
@@ -506,6 +506,19 @@ export type DocBrowserProps = {
    */
   appearance?: 'inset' | 'cards';
   /**
+   * 桌面「单行头部」形态：标题、元信息、文档动作合成阅读区唯一的一行，外层不再套圆角框。
+   *
+   * 传了它，调用方就不该再在外面摆页头 / 文档上下文条 / 状态条——那几条说的是同一件事。
+   * 知识库曾经在正文前叠了五层横条（页头、上下文条、索引条、标题行、工具行），第一行正文
+   * 在 900px 高的屏上要到 63% 处才出现。移动端不受影响（那边已有沉浸单行顶栏）。
+   */
+  unifiedHeader?: {
+    /** 标题右侧的安静元信息（来源、索引状态…），宽度不够时先让它们收缩 */
+    meta?: React.ReactNode;
+    /** 行尾动作（分享、智能生成…）；没有选中文档时这一行仍在，只剩这些动作 */
+    actions?: React.ReactNode;
+  };
+  /**
    * 自定义"新鲜"判定（控制条目右侧 NEW 徽章）。
    * 不传时走默认规则（lastChangedAt < 24h）。
    * 更新中心-周报传入「自上次查看以来 cutoff」规则。
@@ -563,15 +576,27 @@ export function timeBucket(iso: string | undefined, now: number): { key: string;
 
 // 列表渲染项（条目 / 时间分组头）
 export type DocBrowserDisplayItem =
-  | { kind: 'entry'; entry: DocBrowserEntry }
+  | { kind: 'entry'; entry: DocBrowserEntry; pinned?: boolean }
   | { kind: 'header'; bucketKey: string; label: string; count: number };
 
 // 把根级条目构造为渲染项序列：groupByTime 时按时间桶插入分组头（文件夹不参与分组，遇文件夹重置桶边界）。
 // 纯函数便于单测；传 now 固定"今天"基准。
 export function buildDisplayItems(
   roots: DocBrowserEntry[],
-  opts: { groupByTime: boolean; timeField: 'createdAt' | 'updatedAt'; now?: number },
+  opts: { groupByTime: boolean; timeField: 'createdAt' | 'updatedAt'; now?: number; pinnedIds?: ReadonlySet<string> },
 ): DocBrowserDisplayItem[] {
+  // 置顶和主文档自成一组放最前：它们的日期与排序无关，混进时间桶会先冒出一个「更早」
+  const pinned = opts.pinnedIds?.size ? roots.filter(e => !e.isFolder && opts.pinnedIds!.has(e.id)) : [];
+  if (pinned.length > 0) {
+    const rest = roots.filter(e => !pinned.includes(e));
+    return [
+      { kind: 'header', bucketKey: 'pinned', label: '置顶', count: 0 },
+      ...pinned.map(entry => ({ kind: 'entry' as const, entry, pinned: true })),
+      // 不按时间分组时，用一个没有数字的小标题把后面的目录隔开
+      ...(!opts.groupByTime && rest.length > 0 ? [{ kind: 'header' as const, bucketKey: 'rest', label: '全部', count: 0 }] : []),
+      ...buildDisplayItems(rest, { ...opts, pinnedIds: undefined }),
+    ];
+  }
   if (!opts.groupByTime) return roots.map(e => ({ kind: 'entry', entry: e }));
   const now = opts.now ?? Date.now();
   const items: DocBrowserDisplayItem[] = [];
@@ -596,62 +621,25 @@ export function buildDisplayItems(
 
 // ── 文件图标（所有类型映射通过 FILE_TYPE_REGISTRY 注册表） ──
 
-function isAcceptanceEntry(entry: DocBrowserEntry): boolean {
-  if (entry.isFolder) return false;
-  const metadata = entry.metadata ?? {};
-  if (metadata.kind === 'acceptance-report' || metadata.type === 'acceptance-report') return true;
-  if (getVerdictConfig(metadata.verdict)) return true;
-  return (entry.tags ?? []).some(tag => tag === '视觉验收' || tag === '验收报告');
+function EntryIcon({ entry, isOpen }: { entry: DocBrowserEntry; isOpen?: boolean }) {
+  if (entry.sourceType === GITHUB_DIRECTORY_SOURCE) return <Github size={14} aria-label={githubDirectoryStatusLabel(subscriptionSyncTone(entry))} />;
+  if (entry.isFolder) return isOpen ? <FolderOpen size={14} /> : <FolderClosed size={14} />;
+  const Icon = getFileTypeConfig(entry.title, entry.contentType).icon;
+  return <Icon size={14} />;
 }
 
-function EntryIcon({ entry, isPrimary, isPinned, isOpen }: { entry: DocBrowserEntry; isPrimary: boolean; isPinned: boolean; isOpen?: boolean }) {
-  if (entry.isFolder) {
-    return isOpen
-      ? <FolderOpen size={14} style={{ color: 'var(--semantic-warning-text)' }} />
-      : <FolderClosed size={14} style={{ color: 'var(--semantic-warning-text)' }} />;
-  }
-  if (isAcceptanceEntry(entry)) {
-    return (
-      <ClipboardCheck size={14} style={{ color: 'rgba(45,212,191,0.95)' }} aria-label="验收报告">
-        <title>验收报告</title>
-      </ClipboardCheck>
-    );
-  }
-  if (isPrimary) return <Star size={14} style={{ color: 'var(--semantic-warning-text)' }} />;
-  if (isPinned) return <Pin size={14} style={{ color: 'var(--selection-text)' }} />;
-  // GitHub 目录订阅：沿用下面订阅源同一套「用图标颜色表达同步状态」的约定。
-  // 之前这里恒为紫色，后台同步失败在文件树里完全看不出来（验收 P2）。
-  if (entry.sourceType === GITHUB_DIRECTORY_SOURCE) {
-    const ghTone = subscriptionSyncTone(entry);
-    const ghColor = ghTone === 'error' ? 'rgba(248,113,113,0.95)'
-      : ghTone === 'paused' ? 'var(--semantic-warning-text)'
-      : ghTone === 'syncing' ? 'rgba(96,165,250,0.95)'
-      : 'rgba(130,80,223,0.7)';
-    const ghLabel = githubDirectoryStatusLabel(ghTone);
-    return (
-      <Github size={14} style={{ color: ghColor }} aria-label={ghLabel}>
-        <title>{ghLabel}</title>
-      </Github>
-    );
-  }
-  // 订阅源：用 Rss 图标本身的颜色表达同步状态（替代此前会独占一行徽章行的状态小圆点）。
-  // 健康=中性灰（不啰嗦），出错=红，暂停=琥珀，同步中=蓝；让异常状态在文档树里直接可见。
-  if (entry.sourceType === 'subscription') {
-    const color = entry.syncStatus === 'error' ? 'rgba(248,113,113,0.95)'
-      : entry.isPaused ? 'var(--semantic-warning-text)'
-      : entry.syncStatus === 'syncing' ? 'rgba(96,165,250,0.95)'
-      : 'var(--text-muted)';
-    const title = entry.syncStatus === 'error' ? '订阅同步出错'
-      : entry.isPaused ? '订阅已暂停'
-      : entry.syncStatus === 'syncing' ? '订阅同步中'
-      : '订阅源';
-    return <Rss size={14} style={{ color }} aria-label={title}><title>{title}</title></Rss>;
-  }
-
-  // 通过注册表按文件名/MIME 类型查找对应图标
-  const cfg = getFileTypeConfig(entry.title, entry.contentType);
-  const Icon = cfg.icon;
-  return <Icon size={14} style={{ color: cfg.color }} />;
+/** 行尾那一格。内容由 resolveRowSlot 决定，这里只负责画。 */
+function RowSlotView({ slot, entry }: { slot: RowSlot; entry: DocBrowserEntry }) {
+  if (slot.kind === 'progress') return <span className="doc-row-slot" data-tone="info" title="智能体处理中"><MapSpinner size={10} />{Math.round(slot.percent)}%</span>;
+  if (slot.kind === 'state') return <span className="doc-row-slot" data-tone={slot.tone}>{slot.label}</span>;
+  if (slot.kind === 'match') return <span className="doc-row-slot" title="标题里没有关键词，是正文内容命中的">内容包含</span>;
+  if (slot.kind === 'fresh') return <span className="doc-row-fresh" role="img" aria-label="新" title={`最近更新${entry.lastChangedAt ? `：${new Date(entry.lastChangedAt).toLocaleString('zh-CN')}` : ''}`} />;
+  if (slot.kind === 'primary') return <span className="doc-row-slot" title="打开这个知识库时默认显示的文档">主文档</span>;
+  if (slot.kind === 'type') return <span className="doc-row-slot">{slot.label}</span>;
+  const verdict = getVerdictConfig(entry.metadata?.verdict);
+  if (!verdict) return null;
+  const tier = entry.metadata?.tier;
+  return <span className="doc-row-slot" style={{ color: verdict.color }} title={`验收结论：${verdict.label}${tier ? ` · 档位 ${tier}` : ''}`}>{verdict.label}{tier ? ` ${tier}` : ''}</span>;
 }
 
 // ── 获取文档显示标题 ──
@@ -742,176 +730,36 @@ function ContextMenu({
   onSetCategory?: (entryId: string, category: string | null) => void;
   onClose: () => void;
 }) {
-  const menuRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    const handleClick = (e: MouseEvent) => {
-      if (menuRef.current && !menuRef.current.contains(e.target as Node)) onClose();
-    };
-    document.addEventListener('mousedown', handleClick);
-    return () => document.removeEventListener('mousedown', handleClick);
-  }, [onClose]);
-
-  const showSubtitle = canGenerateSubtitle(entry) && !!onGenerateSubtitle;
-  const showTranscribe = canTranscribe(entry) && !!onTranscribe;
-  const showReprocess = canReprocess(entry) && !!onReprocess;
-  const showShare = !entry.isFolder && !!onShareEntry;
-
-  // 只读项（即使所有写回调都为空也始终可用）：
-  // - 在新窗口打开（只有非文件夹有效）
-  // - 复制条目链接（带 ?entry=ID 高亮）
-  // 这两条在 share readonly 模式下也保证菜单有内容,不再是空壳。
-  const showOpenInNewWindow = !entry.isFolder;
-  const showCopyEntryLink = !entry.isFolder;
-
-  // createPortal 挂 body + z-[10000]：合规 frontend-modal 规则;
-  // 旧版 z-50 会被 modal/drawer (z-[100]~z-[10000]) 盖住;且祖先 overflow:hidden 会裁剪。
-  const menu = (
-    <div ref={menuRef} className="surface-popover fixed z-[10000] min-w-[170px] rounded-[10px] py-1" style={{ left: x, top: y }}>
-      {showOpenInNewWindow && (
-        <button
-          className="flex w-full cursor-pointer items-center gap-2 px-3 py-1.5 text-left text-[12px] text-token-secondary transition-colors hover-bg-soft"
-          onClick={() => {
-            // 当前页 URL 上换 ?entry={id}，方便对方/自己分享/记忆条目锚点
-            const u = new URL(window.location.href);
-            u.searchParams.set('entry', entry.id);
-            window.open(u.toString(), '_blank', 'noopener');
-            onClose();
-          }}>
-          <ExternalLink size={12} />
-          在新窗口打开
-        </button>
-      )}
-      {showCopyEntryLink && (
-        <button
-          className="flex w-full cursor-pointer items-center gap-2 px-3 py-1.5 text-left text-[12px] text-token-secondary transition-colors hover-bg-soft"
-          onClick={() => {
-            const u = new URL(window.location.href);
-            u.searchParams.set('entry', entry.id);
-            navigator.clipboard.writeText(u.toString()).catch(() => {});
-            onClose();
-          }}>
-          <Copy size={12} />
-          复制条目链接
-        </button>
-      )}
-      {(showOpenInNewWindow || showCopyEntryLink) && (showSubtitle || showTranscribe || showReprocess || showShare || onRename || onTogglePin || onEditTags || onSetPrimary || onReplaceFile || onDelete) && (
-        <div className="my-1 border-t border-token-subtle" />
-      )}
-      {showTranscribe && (
-        <button
-          className="flex w-full cursor-pointer items-center gap-2 px-3 py-1.5 text-left text-[12px] text-token-accent transition-colors hover-bg-soft"
-          onClick={() => { onTranscribe!(entry.id); onClose(); }}>
-          <AudioLines size={12} />
-          转录并生成摘要
-        </button>
-      )}
-      {showSubtitle && (
-        <button
-          className="flex w-full cursor-pointer items-center gap-2 px-3 py-1.5 text-left text-[12px] text-token-accent transition-colors hover-bg-soft"
-          onClick={() => { onGenerateSubtitle!(entry.id); onClose(); }}>
-          <Sparkles size={12} />
-          生成字幕
-        </button>
-      )}
-      {showReprocess && (
-        <button
-          className="flex w-full cursor-pointer items-center gap-2 px-3 py-1.5 text-left text-[12px] text-token-accent transition-colors hover-bg-soft"
-          onClick={() => { onReprocess!(entry.id); onClose(); }}>
-          <Wand2 size={12} />
-          智能体
-        </button>
-      )}
-      {showShare && (
-        <button
-          className="flex w-full cursor-pointer items-center gap-2 px-3 py-1.5 text-left text-[12px] text-token-accent transition-colors hover-bg-soft"
-          onClick={() => { onShareEntry!(entry.id); onClose(); }}>
-          <Share2 size={12} />
-          分享
-        </button>
-      )}
-      {(showSubtitle || showReprocess || showShare) && (
-        <div className="my-1 border-t border-token-subtle" />
-      )}
-      {onRename && (
-        <button
-          className="flex w-full cursor-pointer items-center gap-2 px-3 py-1.5 text-left text-[12px] text-token-secondary transition-colors hover-bg-soft"
-          onClick={() => { onRename(entry); onClose(); }}>
-          <Pencil size={12} />
-          重命名
-        </button>
-      )}
-      {!entry.isFolder && onSetCategory && categories && categories.length > 0 && (
-        <div className="px-3 py-1.5">
-          <div className="text-[11px] text-token-muted mb-1">分类</div>
-          <div className="flex flex-wrap gap-1">
-            <button
-              onClick={() => { onSetCategory(entry.id, null); onClose(); }}
-              className={`px-1.5 py-0.5 rounded text-[11px] border ${!entry.category ? 'bg-cyan-500/15 text-cyan-300 border-cyan-500/30' : 'text-token-secondary border-token-subtle hover-bg-soft'}`}>
-              无分类
-            </button>
-            {categories.map((c) => (
-              <button
-                key={c}
-                onClick={() => { onSetCategory(entry.id, c); onClose(); }}
-                className={`px-1.5 py-0.5 rounded text-[11px] border ${entry.category === c ? 'bg-cyan-500/15 text-cyan-300 border-cyan-500/30' : 'text-token-secondary border-token-subtle hover-bg-soft'}`}>
-                {c}
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
-      {!entry.isFolder && onTogglePin && (
-        <button
-          className="flex w-full cursor-pointer items-center gap-2 px-3 py-1.5 text-left text-[12px] text-token-secondary transition-colors hover-bg-soft"
-          onClick={() => { onTogglePin(entry.id, !isPinned); onClose(); }}>
-          {isPinned ? <PinOff size={12} /> : <Pin size={12} />}
-          {isPinned ? '取消置顶' : '置顶文档'}
-        </button>
-      )}
-      {!entry.isFolder && onEditTags && (
-        <button
-          className="flex w-full cursor-pointer items-center gap-2 px-3 py-1.5 text-left text-[12px] text-token-secondary transition-colors hover-bg-soft"
-          onClick={() => { onEditTags(entry); onClose(); }}>
-          <Tags size={12} />
-          打标签
-        </button>
-      )}
-      {!entry.isFolder && onSetPrimary && !isPrimary && (
-        <button
-          className="flex w-full cursor-pointer items-center gap-2 px-3 py-1.5 text-left text-[12px] text-token-secondary transition-colors hover-bg-soft"
-          onClick={() => { onSetPrimary(entry.id); onClose(); }}>
-          <Star size={12} />
-          设为主文档
-        </button>
-      )}
-      {!entry.isFolder
-        && entry.sourceType !== 'subscription'
-        && entry.sourceType !== 'github_directory'
-        && onReplaceFile && (
-        <button
-          className="flex w-full cursor-pointer items-center gap-2 px-3 py-1.5 text-left text-[12px] text-token-secondary transition-colors hover-bg-soft"
-          onClick={() => { onReplaceFile(entry.id); onClose(); }}>
-          <Replace size={12} />
-          替换文件
-        </button>
-      )}
-      {onDelete && (
-        <>
-          <div className="my-1 border-t border-token-subtle" />
-          <button
-            className="flex w-full cursor-pointer items-center gap-2 px-3 py-1.5 text-left text-[12px] text-token-error transition-colors hover-bg-soft"
-            onClick={() => { onDelete(entry.id); onClose(); }}>
-            <Trash2 size={12} />
-            删除
-          </button>
-        </>
-      )}
-    </div>
-  );
-
-  // createPortal 到 document.body,避免被祖先 overflow:hidden 裁剪 / 被低 z-index 容器盖住
-  return createPortal(menu, document.body);
+  const editable = !entry.isFolder;
+  const entryLink = () => {
+    // 当前页地址换上 ?entry={id}，给自己或别人定位到这一篇
+    const url = new URL(window.location.href);
+    url.searchParams.set('entry', entry.id);
+    return url.toString();
+  };
+  // 常用的排前面；新窗口、主文档、换文件这些偶尔才用的收进「更多」；删除固定垫底
+  const items: Array<MenuItem | false | undefined> = [
+    editable && !!onShareEntry && { key: 'share', label: '分享', icon: <Share2 size={15} />, onClick: () => onShareEntry(entry.id) },
+    !!onRename && { key: 'rename', label: '重命名', icon: <Pencil size={15} />, onClick: () => onRename(entry) },
+    editable && !!onTogglePin && { key: 'pin', label: isPinned ? '取消置顶' : '置顶', icon: isPinned ? <PinOff size={15} /> : <Pin size={15} />, onClick: () => onTogglePin(entry.id, !isPinned) },
+    editable && !!onEditTags && { key: 'tags', label: '标签', icon: <Tags size={15} />, onClick: () => onEditTags(entry) },
+    { key: 'ai', label: '', divider: true },
+    canTranscribe(entry) && !!onTranscribe && { key: 'transcribe', label: '转录并生成摘要', icon: <AudioLines size={15} />, onClick: () => onTranscribe(entry.id) },
+    canGenerateSubtitle(entry) && !!onGenerateSubtitle && { key: 'subtitle', label: '生成字幕', icon: <Sparkles size={15} />, onClick: () => onGenerateSubtitle(entry.id) },
+    canReprocess(entry) && !!onReprocess && { key: 'reprocess', label: '交给智能体处理', icon: <Wand2 size={15} />, onClick: () => onReprocess(entry.id) },
+    editable && { key: 'copy', label: '复制链接', icon: <Copy size={15} />, rare: true, onClick: () => { navigator.clipboard.writeText(entryLink()).catch(() => {}); } },
+    editable && { key: 'open', label: '在新窗口打开', icon: <ExternalLink size={15} />, rare: true, onClick: () => { window.open(entryLink(), '_blank', 'noopener'); } },
+    editable && !!onSetPrimary && !isPrimary && { key: 'primary', label: '设为主文档', icon: <Star size={15} />, rare: true, onClick: () => onSetPrimary(entry.id) },
+    editable && entry.sourceType !== 'subscription' && entry.sourceType !== 'github_directory' && !!onReplaceFile
+      && { key: 'replace', label: '替换文件', icon: <Replace size={15} />, rare: true, onClick: () => onReplaceFile(entry.id) },
+    ...(editable && onSetCategory && categories?.length ? [undefined, ...categories].map(category => ({
+      key: `category-${category ?? ''}`, label: category ? `分类：${category}` : '不分类', rare: true,
+      checked: (entry.category ?? undefined) === category, icon: (entry.category ?? undefined) === category ? <Check size={15} /> : <span />,
+      onClick: () => onSetCategory(entry.id, category ?? null),
+    })) : []),
+    !!onDelete && { key: 'delete', label: '删除', icon: <Trash2 size={15} />, danger: true, onClick: () => onDelete(entry.id) },
+  ];
+  return <ActionMenu x={x} y={y} onClose={onClose} label={`${entry.title} 的操作`} items={items.filter((item): item is MenuItem => !!item)} />;
 }
 
 function EntryTagEditor({
@@ -973,10 +821,10 @@ function EntryTagEditor({
   return (
     <div className="surface-backdrop fixed inset-0 z-[60] flex items-center justify-center"
       onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className="surface-popover w-[440px] max-w-[92vw] rounded-[16px] p-6">
+      <div className="surface-popover w-[440px] max-w-[92vw] rounded-xl p-6">
         <div className="flex items-center justify-between mb-5">
           <div className="flex items-center gap-2.5 min-w-0">
-            <div className="surface-action-accent flex h-8 w-8 items-center justify-center rounded-[10px]">
+            <div className="surface-action-accent flex h-8 w-8 items-center justify-center rounded-lg">
               <Tags size={14} />
             </div>
             <div className="min-w-0">
@@ -989,7 +837,7 @@ function EntryTagEditor({
             </div>
           </div>
           <button onClick={onClose}
-            className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-[8px] text-token-muted transition-colors duration-200 hover-bg-soft">
+            className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-token-muted transition-colors duration-200 hover-bg-soft">
             <X size={15} />
           </button>
         </div>
@@ -999,7 +847,7 @@ function EntryTagEditor({
             标签 <span className="text-[10px] text-token-muted">（回车或逗号分隔，最多 10 个；点击标签可换颜色）</span>
           </label>
           <div
-            className="prd-field flex min-h-9 flex-wrap items-center gap-1.5 rounded-[10px] px-2 py-1.5">
+            className="prd-field flex min-h-9 flex-wrap items-center gap-1.5 rounded-lg px-2 py-1.5">
             {tags.map(tag => (
               <TagPickerChip key={tag} tag={tag} onRemove={() => removeTag(tag)} />
             ))}
@@ -1019,13 +867,13 @@ function EntryTagEditor({
         <div className="flex justify-end gap-2">
           <button
             onClick={onClose}
-            className="surface-action h-8 cursor-pointer rounded-[8px] px-3 text-[12px] font-semibold">
+            className="surface-action h-8 cursor-pointer rounded-md px-3 text-[12px] font-semibold">
             取消
           </button>
           <button
             onClick={handleSave}
             disabled={saving}
-            className="surface-action-accent h-8 cursor-pointer rounded-[8px] px-3 text-[12px] font-semibold disabled:opacity-60">
+            className="surface-action-accent h-8 cursor-pointer rounded-md px-3 text-[12px] font-semibold disabled:opacity-60">
             {saving ? '保存中…' : '保存'}
           </button>
         </div>
@@ -1089,10 +937,10 @@ function EntryRenameDialog({
   return (
     <div className="surface-backdrop fixed inset-0 z-[60] flex items-center justify-center"
       onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className="surface-popover w-[440px] max-w-[92vw] rounded-[16px] p-6">
+      <div className="surface-popover w-[440px] max-w-[92vw] rounded-xl p-6">
         <div className="flex items-center justify-between mb-5">
           <div className="flex items-center gap-2.5 min-w-0">
-            <div className="surface-action-accent flex h-8 w-8 items-center justify-center rounded-[10px]">
+            <div className="surface-action-accent flex h-8 w-8 items-center justify-center rounded-lg">
               <Pencil size={14} />
             </div>
             <div className="min-w-0">
@@ -1101,14 +949,14 @@ function EntryRenameDialog({
             </div>
           </div>
           <button onClick={onClose}
-            className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-[8px] text-token-muted transition-colors duration-200 hover-bg-soft">
+            className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-token-muted transition-colors duration-200 hover-bg-soft">
             <X size={15} />
           </button>
         </div>
 
         <div className="mb-4">
           <label className="mb-1.5 block text-[12px] text-token-muted">新标题</label>
-          <div className="prd-field flex items-center rounded-[10px] px-3 py-1.5">
+          <div className="prd-field flex items-center rounded-lg px-3 py-1.5">
             <input
               ref={inputRef}
               type="text"
@@ -1125,13 +973,13 @@ function EntryRenameDialog({
 
         <div className="flex items-center justify-end gap-2">
           <button onClick={onClose}
-            className="h-8 px-4 rounded-[8px] text-[12px] text-token-secondary transition-colors duration-200 hover-bg-soft">
+            className="h-8 px-4 rounded-md text-[12px] text-token-secondary transition-colors duration-200 hover-bg-soft">
             取消
           </button>
           <button
             onClick={handleSave}
             disabled={saving || !title.trim()}
-            className="h-8 px-4 rounded-[8px] text-[12px] font-medium surface-action-primary inline-flex items-center gap-1.5 disabled:opacity-50">
+            className="h-8 px-4 rounded-md text-[12px] font-medium surface-action-primary inline-flex items-center gap-1.5 disabled:opacity-50">
             {saving ? <MapSpinner size={12} /> : <Save size={12} />}
             保存
           </button>
@@ -1156,6 +1004,9 @@ function TreeNode({
   expandedFolders,
   useContentTitle,
   showUpdatedTime,
+  showTags,
+  hiddenIconKind,
+  inPinnedGroup,
   timeField,
   contentFirstLines,
   contentMatchIds,
@@ -1194,6 +1045,12 @@ function TreeNode({
   expandedFolders: Set<string>;
   useContentTitle: boolean;
   showUpdatedTime: boolean;
+  /** 「筛选」里打开「显示标签」后，有标签的行多占一行 */
+  showTags: boolean;
+  /** 整库大多数文档共有的图标种类，不逐行重复 */
+  hiddenIconKind?: string;
+  /** 已经在「置顶」分组里，行内不再放图钉 */
+  inPinnedGroup?: boolean;
   timeField: 'createdAt' | 'updatedAt';
   contentFirstLines: Map<string, string>;
   contentMatchIds: Set<string>;
@@ -1231,23 +1088,24 @@ function TreeNode({
   const reprocessing = !isFolder ? reprocessingMap?.[entry.id] : undefined;
   const isChecked = !isFolder && (selectedIds?.has(entry.id) ?? false);
   const isShared = !isFolder && (sharedEntryIds?.has(entry.id) ?? false);
-  const reserveSelectSpace = isChecked || !!selectionActive;
   const [dragOver, setDragOver] = useState(false);
   // 排序放置提示：拖到本行上半 = 插到前面（顶部指示线），下半 = 插到后面（底部指示线）
   const [reorderHint, setReorderHint] = useState<'before' | 'after' | null>(null);
 
-  // 是否需要渲染右上角徽章行
-  const verdictForRow = !isFolder ? getVerdictConfig(entry.metadata?.verdict) : null;
-  const isFreshForRow = !isFolder && (isEntryFresh ? isEntryFresh(entry) : isRecentlyChanged(entry.lastChangedAt));
-  const isContentMatch = !isFolder && contentMatchIds.has(entry.id);
-  const hasTags = !isFolder && (entry.tags?.length ?? 0) > 0;
-  const hasBadgeRow =
-    !isFolder && (
-      isShared || reprocessing !== undefined || !!verdictForRow ||
-      hasTags || isContentMatch ||
-      isPrimary
-    );
-
+  const { name, type } = isFolder ? { name: folderDisplayName(entry), type: undefined } : splitDocType(displayTitle);
+  const slot = isFolder ? undefined : resolveRowSlot(entry, {
+    percent: reprocessing,
+    contentMatch: contentMatchIds.has(entry.id),
+    fresh: isEntryFresh ? isEntryFresh(entry) : isRecentlyChanged(entry.lastChangedAt),
+    verdict: !!getVerdictConfig(entry.metadata?.verdict),
+    primary: isPrimary,
+    type,
+  });
+  // 类型挪到右边时才从标题里去掉；右边被别的信息占了，标题保持完整
+  const label = slot?.kind === 'type' ? name : isFolder ? name : type ? `${name} · ${type}` : name;
+  const iconKind = rowIconKind(entry);
+  const showIcon = isFolder || (iconKind !== undefined && iconKind !== hiddenIconKind);
+  const rowTags = showTags && !isFolder ? entry.tags ?? [] : [];
 
   return (
     <>
@@ -1321,90 +1179,25 @@ function TreeNode({
           setReorderHint(null);
           if (draggedId && draggedId !== entry.id) onReorderDrop(draggedId, entry.id, position);
         }}
-        className={`relative flex flex-col justify-center text-left cursor-pointer transition-all duration-150 group ${isFolder ? 'py-[7px] hover-bg-soft' : 'gap-1 py-[8px] hover-bg-soft'}`}
-        style={{
-          // 整块圆角高亮：左右留 6px 内缩，hover/选中不贴边。
-          // 宽度扣掉左右 12px 外边距，避免 w-full(100%)+margin 超出容器、撑出横向滚动条。
-          width: 'calc(100% - 12px)',
-          paddingLeft: `${10 + depth * 14}px`,
-          paddingRight: '10px',
-          marginLeft: '6px',
-          marginRight: '6px',
-          // 非文件夹条目固定 minHeight，避免「有 badges 的两层 vs 无 badges 的单行」导致列表高度跳变
-          minHeight: isFolder ? undefined : 44,
-          // 仅在拖拽/选中时显式给背景，未高亮时留空让 hover-bg-soft 类的 :hover 生效
-          background: dragOver
-            ? 'var(--accent-soft, rgba(99,102,241,0.14))'
-            : (isSelected && !isFolder
-                ? 'var(--selection-bg)'
-                : isReturnContext && !isFolder
-                  ? 'rgba(99,102,241,0.08)'
-                  : undefined),
-          outline: dragOver ? '1px dashed var(--accent-primary, var(--accent-gold))' : 'none',
-          // 排序放置指示线：目标行顶/底一条 2px 主题色插入线（Notion/语雀式拖拽换位反馈）
-          boxShadow: reorderHint === 'before'
-            ? 'inset 0 2px 0 0 var(--accent-primary, #818cf8)'
-            : reorderHint === 'after'
-              ? 'inset 0 -2px 0 0 var(--accent-primary, #818cf8)'
-              : (isSelected && !isFolder
-                  ? 'inset 0 0 0 1px var(--selection-border)'
-                  : isReturnContext && !isFolder
-                    ? 'inset 0 0 0 1px rgba(99,102,241,0.22)'
-                    : undefined),
-          // 文件夹「章节分组」标题：上方单条细分隔线 + 克制留白，更接近文档站目录观感
-          ...(isFolder
-            ? {
-                marginTop: depth === 0 ? '8px' : '4px',
-                borderTop: '1px solid var(--border-faint)',
-                borderRadius: 0,
-              }
-            : {
-                borderRadius: '9px',
-                // 条目之间一条淡分隔线（内缩对齐圆角块），让两行布局下相邻条目不糊在一起
-                borderBottom: '1px solid var(--border-faint)',
-              }),
-        }}
-        title={isFolder ? '点击展开/折叠（可拖拽文件到此）' : isPrimary ? '主文档' : '右键打开菜单'}
+        className="doc-row group"
+        data-folder={isFolder || undefined}
+        data-active={(isSelected && !isFolder) || undefined}
+        data-return={(isReturnContext && !isFolder) || undefined}
+        data-drop={dragOver ? 'into' : reorderHint ?? undefined}
+        aria-expanded={isFolder ? isOpen : undefined}
+        style={{ paddingLeft: 10 + depth * 14 }}
+        title={isFolder ? `${entry.title}\n点击展开或收起，可把文件拖进来` : rowTooltip(entry, displayTitle, timeField)}
       >
-        {/* 第一行：图标 + 标题独占整行（标题增强：更亮更粗略放大），徽章移到第二行，避免挤占标题宽度 */}
-        <div className="flex items-center gap-2 w-full min-w-0">
-          {/* 图标位 = 勾选框位：hover（或已勾选）时勾选框顶掉文件图标，二者共用同一个 15px 槽。
-              2026-07-31 用户反馈「行首出现一个黑方块」：旧实现是把不透明近黑的勾选框 absolute
-              盖在图标上、再加一圈近黑 ring，暗色下就成了一块挖空似的黑疙瘩，还把图标糊住。
-              改成同槽互斥后既没有黑块，也不产生布局跳动（槽宽恒定）。 */}
-          <span className="relative flex-shrink-0 inline-flex items-center justify-center" style={{ width: 15, height: 15 }}>
-            <span
-              className={`inline-flex items-center justify-center transition-opacity ${!isFolder && onToggleSelect && !reserveSelectSpace ? (isChecked ? 'opacity-0' : 'group-hover:opacity-0') : ''}`}
-              style={{ width: 14, height: 14 }}
-            >
-              <EntryIcon entry={entry} isPrimary={isPrimary} isPinned={isPinned} isOpen={isOpen} />
-            </span>
-            {!isFolder && onToggleSelect && (
-              <span
-                role="checkbox"
-                aria-checked={isChecked}
-                onClick={(e) => { e.stopPropagation(); onToggleSelect(entry.id); }}
-                className={`absolute inset-0 inline-flex items-center justify-center cursor-pointer transition-opacity ${reserveSelectSpace || isChecked ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'}`}
-                style={{
-                  borderRadius: 4,
-                  border: `1.5px solid ${isChecked ? 'var(--accent-primary, #818cf8)' : 'var(--border-strong)'}`,
-                  background: isChecked ? 'var(--accent-primary, #818cf8)' : 'var(--selection-checkbox-bg)',
-                }}
-                title={isChecked ? '取消选择' : '选择（批量操作）'}
-              >
-                {isChecked && <Check size={10} style={{ color: '#fff' }} />}
-              </span>
-            )}
-          </span>
+        <span className="flex w-full min-w-0 items-center gap-2">
+          {showIcon && <span className="doc-row-icon"><EntryIcon entry={entry} isOpen={isOpen} /></span>}
 
-          {/* 非文件夹标题不再 flex-1 撑满：取自然宽度，让 NEW 紧贴标题末尾（时间靠 ml-auto 顶右）。
-              双击进入行内重命名（原地 input，Enter 保存 / Esc 取消，不弹框） */}
+          {/* 双击进入行内重命名（原地 input，Enter 保存 / Esc 取消，不弹框） */}
           {!isFolder && inlineRenameId === entry.id ? (
             <input
               autoFocus
               defaultValue={entry.title}
-              className="flex-1 min-w-0 text-[13px] rounded-[6px] px-1.5 py-0.5 outline-none"
-              style={{ background: 'var(--bg-input)', border: '1px solid var(--accent-primary, #818cf8)', color: 'var(--text-primary)' }}
+              className="min-w-0 flex-1 rounded px-1.5 py-0.5 text-[13px] outline-none"
+              style={{ background: 'var(--bg-input)', border: '1px solid var(--border-focus)', color: 'var(--text-primary)' }}
               onClick={(e) => e.stopPropagation()}
               onDoubleClick={(e) => e.stopPropagation()}
               onKeyDown={(e) => {
@@ -1421,145 +1214,48 @@ function TreeNode({
               }}
             />
           ) : (
-          <span className={`${isFolder ? 'flex-1 ' : ''}truncate min-w-0`}
-            style={{
-              color: isFolder ? 'var(--text-muted)' : (isSelected ? 'var(--selection-text)' : 'var(--text-primary)'),
-              fontWeight: isFolder ? 600 : (isSelected ? 700 : 600),
-              fontSize: isFolder ? '10.5px' : '13px',
-              letterSpacing: isFolder ? '0.06em' : '-0.01em',
-              textTransform: isFolder ? 'uppercase' : 'none',
-            }}>
-            {displayTitle}
-          </span>
+            <span className="min-w-0 flex-1 truncate">{label}</span>
           )}
 
-          {/* NEW 与标题同行、贴标题末尾：标题过长截断时与标题一起省略，并与右侧时间归为"近期"信号 */}
-          {isFreshForRow && (
+          {/* 已分享关系到谁能看到，始终保留；点它直接看链接 */}
+          {isShared && (
             <span
-              className="text-[9px] px-1.5 rounded-full flex-shrink-0 font-bold"
-              style={{ height: 15, lineHeight: '15px', background: 'rgba(34,197,94,0.12)', letterSpacing: '0.3px' }}
-              title={`最近更新: ${entry.lastChangedAt ? new Date(entry.lastChangedAt).toLocaleString('zh-CN') : ''}`}
+              onClick={onShareEntry ? (e) => { e.stopPropagation(); onShareEntry(entry.id); } : undefined}
+              className="doc-row-icon"
+              role="img"
+              aria-label="已分享"
+              title="已分享，点击查看或复制链接"
             >
-              <ShinyText text="NEW" speed={2.4} color="rgba(74,222,128,0.95)" shineColor="rgba(255,255,255,0.95)" spread={120} />
+              <Share2 size={12} />
             </span>
           )}
-
-          {/* 文件夹的计数 + 折叠箭头（第一行右侧） */}
+          {showUpdatedTime && !isFolder && entry[timeField] && (
+            <RelativeTime value={entry[timeField]!} refreshIntervalMs={0} mode="compact" className="doc-row-slot" />
+          )}
+          {slot && <RowSlotView slot={slot} entry={entry} />}
+          {!slot && isPinned && !inPinnedGroup && <span className="doc-row-icon" role="img" aria-label="已置顶"><Pin size={12} /></span>}
+          {!isFolder && onToggleSelect && (
+            <span
+              role="checkbox"
+              aria-checked={isChecked}
+              onClick={(e) => { e.stopPropagation(); onToggleSelect(entry.id); }}
+              className="doc-row-check"
+              data-visible={isChecked || selectionActive || undefined}
+              title={isChecked ? '取消选择' : '选择（批量操作）'}
+            >
+              {isChecked && <Check size={10} />}
+            </span>
+          )}
           {isFolder && (
-            <span className="flex items-center gap-1.5 flex-shrink-0">
-              <span className="text-[10px] tabular-nums" style={{ color: 'var(--text-muted)', opacity: 0.7 }}>
-                {children.length}
-              </span>
-              {isOpen
-                ? <ChevronDown size={13} style={{ color: 'var(--text-muted)' }} />
-                : <ChevronRight size={13} style={{ color: 'var(--text-muted)' }} />}
-            </span>
+            <>
+              <span className="doc-row-slot">{children.length}</span>
+              {isOpen ? <ChevronDown size={13} className="doc-row-icon" /> : <ChevronRight size={13} className="doc-row-icon" />}
+            </>
           )}
+        </span>
 
-          {/* 无徽章行时：时间紧贴标题右侧，避免出现空旷的第二行 */}
-          {!isFolder && !hasBadgeRow && showUpdatedTime && entry[timeField] && (
-            <span className="flex-shrink-0 ml-auto" style={{ paddingLeft: '6px', opacity: 0.6 }}>
-              <RelativeTime
-                value={entry[timeField]!}
-                refreshIntervalMs={0}
-                mode="compact"
-                className="text-[9.5px] tabular-nums text-token-muted"
-                title={`${timeField === 'createdAt' ? '创建于' : '最后更新'}：${new Date(entry[timeField]!).toLocaleString('zh-CN')}${timeField === 'updatedAt' && entry.updatedByName ? ` · ${entry.updatedByName}` : ''}`}
-              />
-            </span>
-          )}
-        </div>
-
-        {/* 第二行：徽章（左对齐，tag 按名字排序）+ 时间（右对齐）。仅非文件夹且有徽章时渲染，缩进对齐标题下方 */}
-        {hasBadgeRow && (
-        <div className="flex items-center gap-1.5 w-full" style={{ paddingLeft: '22px' }}>
-        {/* 已分享：icon-only 节省宽度，hover/点击复用原行为 */}
-        {isShared && (
-          <span
-            onClick={onShareEntry ? (e) => { e.stopPropagation(); onShareEntry(entry.id); } : undefined}
-            className="flex-shrink-0 cursor-pointer"
-            style={{ color: 'var(--semantic-warning-text)' }}
-            title="已分享 · 点击查看或复制链接"
-          >
-            <Share2 size={11} />
-          </span>
-        )}
-
-        {/* 再加工进行中：保留文字让用户看进度 */}
-        {!isFolder && reprocessing !== undefined && (
-          <span
-            className="inline-flex items-center gap-1 text-[9px] px-1.5 rounded-full flex-shrink-0 font-semibold tabular-nums"
-            style={{
-              height: 15,
-              lineHeight: '15px',
-              background: 'rgba(59,130,246,0.12)',
-              color: 'var(--accent-fg-blue)',
-            }}
-            title="智能体处理中"
-          >
-            <MapSpinner size={9} />
-            {Math.round(reprocessing)}%
-          </span>
-        )}
-
-        {/* 验收结论：保留小药丸（"通过 L1" 是关键扫读信号） */}
-        {!isFolder && (() => {
-          const vc = getVerdictConfig(entry.metadata?.verdict);
-          if (!vc) return null;
-          const tier = entry.metadata?.tier;
-          return (
-            <span
-              className="text-[9px] px-1.5 rounded-full flex-shrink-0 font-bold tabular-nums"
-              style={{ height: 15, lineHeight: '15px', background: vc.background, color: vc.color, border: vc.border }}
-              title={`验收结论：${vc.label}${tier ? ` · 档位 ${tier}` : ''}`}
-            >
-              {vc.label}{tier ? ` ${tier}` : ''}
-            </span>
-          );
-        })()}
-
-        {/* tag：每个 tag 一个小药丸，颜色走 tagPalette + 用户覆盖；点击按该标签筛选 */}
-        {!isFolder && (entry.tags?.length ?? 0) > 0 && (
-          <TagRowChips tags={entry.tags!} onToggleTag={onToggleTag} activeTags={activeTags} max={tagMax} />
-        )}
-
-        {/* 内容命中标记 */}
-        {!isFolder && contentMatchIds.has(entry.id) && (
-          <span
-            className="text-[9px] px-1.5 rounded-full flex-shrink-0"
-            style={{
-              height: 15,
-              lineHeight: '15px',
-              background: 'var(--bg-tertiary)',
-              color: 'var(--text-muted)',
-              letterSpacing: '0.2px',
-            }}
-            title="该文件因正文内容命中而被搜出（标题未含关键词）"
-          >
-            内容包含
-          </span>
-        )}
-
-        {/* README 保留为文字徽章；置顶状态已由行首 Pin 图标表达，避免重复。 */}
-        {!isFolder && isPrimary && (
-          <span className="flex-shrink-0" title="主文档（README）" style={{ color: 'var(--semantic-warning-text)', fontSize: 9, fontWeight: 700, letterSpacing: '0.04em' }}>
-            README
-          </span>
-        )}
-        {/* 时间：第二行右对齐，跟随排序键显示 createdAt 或 updatedAt */}
-        {showUpdatedTime && entry[timeField] && (
-          <span className="ml-auto flex-shrink-0" style={{ opacity: 0.65 }}>
-            <RelativeTime
-              value={entry[timeField]!}
-              refreshIntervalMs={0}
-              mode="compact"
-              className="text-[9.5px] tabular-nums text-token-muted"
-              title={`${timeField === 'createdAt' ? '创建于' : '最后更新'}：${new Date(entry[timeField]!).toLocaleString('zh-CN')}${timeField === 'updatedAt' && entry.updatedByName ? ` · ${entry.updatedByName}` : ''}`}
-            />
-          </span>
-        )}
-        </div>
-        )}
+        {/* 标签默认不占列表，在「筛选」里打开后才单独占一行 */}
+        {rowTags.length > 0 && <TagRowChips tags={rowTags} onToggleTag={onToggleTag} activeTags={activeTags} max={tagMax} />}
       </button>
 
       {/* 子节点 */}
@@ -1580,6 +1276,8 @@ function TreeNode({
           expandedFolders={expandedFolders}
           useContentTitle={useContentTitle}
           showUpdatedTime={showUpdatedTime}
+          showTags={showTags}
+          hiddenIconKind={hiddenIconKind}
           timeField={timeField}
           contentFirstLines={contentFirstLines}
           contentMatchIds={contentMatchIds}
@@ -1675,6 +1373,7 @@ export function DocBrowser({
   sidebarFilters,
   onSelectedEntryChange,
   appearance = 'inset',
+  unifiedHeader,
   isEntryFresh,
   sidebarHeader,
   defaultUseContentTitle,
@@ -1752,6 +1451,7 @@ export function DocBrowser({
     if (saved === '0') return false;
     return showUpdatedTimeDefault; // 用户未显式选择时走调用方默认（默认关；验收库可显式打开）
   });
+  const [showTags, setShowTags] = useState(() => sessionStorage.getItem('doc-browser-show-tags') === '1');
   // 列表时间显示哪个字段：跟随排序键，避免"按创建排序却显更新时间"的错位。
   const timeField: 'createdAt' | 'updatedAt' = sortMode === 'created-desc' ? 'createdAt' : 'updatedAt';
   const [readerMoreOpen, setReaderMoreOpen] = useState(false);
@@ -1807,8 +1507,8 @@ export function DocBrowser({
       return saved ? new Set(JSON.parse(saved) as string[]) : new Set();
     } catch { return new Set(); }
   });
-  // 筛选按钮高亮条件：有标签在筛，或打开了更新时间（默认关）——让「我改过设置」这件事看得见
-  const filtersDirty = selectedTags.size > 0 || showUpdatedTime;
+  // 只有真的在筛才高亮：显示偏好不影响看到哪些文档，不该一直亮着
+  const filtersDirty = selectedTags.size > 0;
   useEffect(() => {
     sessionStorage.setItem('doc-browser-selected-tags', JSON.stringify([...selectedTags]));
   }, [selectedTags]);
@@ -1859,7 +1559,7 @@ export function DocBrowser({
   sidebarWidthRef.current = sidebarWidth;
 
   // ── 移动端主从布局：正文为主，目录用左侧抽屉承载。桌面端 isMobile=false 时不改动原布局。──
-  const { isMobile } = useBreakpoint();
+  const { isMobile, isDesktop } = useBreakpoint();
   // 沉浸阅读是调用方显式开启的能力：未开启的嵌入式消费方在移动端保持原工具栏行为
   const immersiveActive = !!immersiveOnMobile && isMobile;
   const [mobileDetail, setMobileDetail] = useState(false);
@@ -2607,7 +2307,7 @@ export function DocBrowser({
   }, [entries]);
 
   // 构建树结构
-  const { rootEntries, childrenMap, fileCount } = useMemo(() => {
+  const { rootEntries, childrenMap } = useMemo(() => {
     const roots = [...navigationTree.rootEntries];
     const cMap = new Map([...navigationTree.childrenMap].map(([id, children]) => [id, [...children]]));
 
@@ -2620,10 +2320,8 @@ export function DocBrowser({
     roots.sort(sortFn);
     for (const [, children] of cMap) children.sort(sortFn);
 
-    const fCount = entries.filter(e => !e.isFolder && e.sourceType !== 'github_directory').length;
-
-    return { rootEntries: roots, childrenMap: cMap, fileCount: fCount };
-  }, [entries, navigationTree, primaryEntryId, pinnedSet, sortMode]);
+    return { rootEntries: roots, childrenMap: cMap };
+  }, [navigationTree, primaryEntryId, pinnedSet, sortMode]);
 
   // 拖拽自定义排序：仅书籍顺序（消费 SortOrder 的模式）+ 非后端搜索态启用。
   // 时间排序下位置由时间决定，拖了也会弹回，不如不给放置目标（预期管理）。
@@ -2737,9 +2435,23 @@ export function DocBrowser({
 
   // 列表渲染项：chronological 排序（created/updated-desc）且非搜索态时按时间桶插入分组小标题；
   // 否则纯条目列表（default 文件夹树 / 搜索结果保持原序）。逻辑提取为 buildDisplayItems 便于单测。
+  // 整个库只有一个顶层文件夹时直接展开它：那一层只是仓库路径，不帮人找东西
+  const soleFolder = useMemo(() => {
+    const id = soleFolderId(rootEntries, childrenMap);
+    return id ? rootEntries.find(e => e.id === id) : undefined;
+  }, [rootEntries, childrenMap]);
+  const visibleRoots = useMemo(() => {
+    if (!soleFolder || searchResults !== null) return filteredRoots;
+    const source = search.trim() || selectedTags.size > 0 ? filteredChildrenMap : childrenMap;
+    const inside = source.get(soleFolder.id) ?? [];
+    return [...filteredRoots.filter(e => e.id !== soleFolder.id), ...inside]
+      .sort((a, b) => compareDocBrowserEntries(a, b, { mode: sortMode, primaryEntryId, pinnedEntryIds: pinnedSet }));
+  }, [soleFolder, searchResults, filteredRoots, filteredChildrenMap, childrenMap, search, selectedTags, sortMode, primaryEntryId, pinnedSet]);
+  const hiddenIconKind = useMemo(() => commonIconKind(entries), [entries]);
+  const frontIds = useMemo(() => new Set([...pinnedSet, ...(primaryEntryId ? [primaryEntryId] : [])]), [pinnedSet, primaryEntryId]);
   const displayItems = useMemo(
-    () => buildDisplayItems(filteredRoots, { groupByTime: sortMode !== 'default' && !search.trim(), timeField }),
-    [filteredRoots, sortMode, search, timeField],
+    () => buildDisplayItems(visibleRoots, { groupByTime: sortMode !== 'default' && !search.trim(), timeField, pinnedIds: search.trim() ? undefined : frontIds }),
+    [visibleRoots, sortMode, search, timeField, frontIds],
   );
 
   // 行内标签可见数随侧栏宽度自适应：侧栏越宽展示越多标签（拖宽后不再压缩成 +N）
@@ -3074,6 +2786,19 @@ export function DocBrowser({
   }
 
   const isCards = appearance === 'cards';
+  const unified = !!unifiedHeader && !isMobile;
+  /*
+   * 录音工作台：有音频、有逐句原文、宽屏。这一形态里原文与右栏各自滚动、播放条停靠在底部，
+   * 所以阅读区必须把确定高度一路交下去，自己不再滚（外层一滚，里面的两栏就都塌成内容高度，
+   * 播放条跟着滚走——这正是录音页「又矮又乱」的根因）。
+   */
+  const recordingReader = !editMode && !contentLoading
+    && !!selectedEntryData && !selectedEntryData.isFolder
+    && (selectedEntryData.contentType ?? '').toLowerCase().startsWith('audio/')
+    && !!preview?.fileUrl
+    && !!(transcriptNoteMd?.trim() || selectedEntryData.metadata?.liveTranscript?.trim());
+  const recordingWorkbench = isDesktop && recordingReader;
+  const quietToolStyle: React.CSSProperties = { background: 'transparent', border: '1px solid transparent', color: 'var(--text-secondary)' };
   const mobileHasSelectedEntry = Boolean(selectedEntryId);
   const sidebarAsMobileDrawer = isMobile && mobileDetail && mobileDirectoryOpen && mobileHasSelectedEntry;
   const sidebarHiddenForMobileDetail = isMobile && mobileDetail && !mobileDirectoryOpen && mobileHasSelectedEntry;
@@ -3084,11 +2809,13 @@ export function DocBrowser({
   // cards 模式不再用 gap-3，改由两卡片之间的 ResizeHandle（宽 12px）承担间距 + 拖拽调宽
   const rootClass = isCards
     ? (mobileDetailChromeless ? 'flex flex-1 overflow-hidden' : 'flex flex-1 overflow-hidden p-3 rounded-2xl surface-raised')
-    : (mobileDetailChromeless ? 'surface-inset flex flex-1 gap-0 overflow-hidden' : 'surface-inset flex flex-1 gap-0 overflow-hidden rounded-[12px]');
+    : unified
+      ? 'flex flex-1 gap-0 overflow-hidden'
+      : (mobileDetailChromeless ? 'surface-inset flex flex-1 gap-0 overflow-hidden' : 'surface-inset flex flex-1 gap-0 overflow-hidden rounded-lg');
   // cards 模式下左右各自包圆角卡片；inset 模式下走原生分隔线
   const sidebarClass = isCards
     ? 'surface-reading relative flex flex-shrink-0 flex-col rounded-xl overflow-hidden'
-    : 'bg-token-nested relative flex flex-shrink-0 flex-col border-r border-token-subtle';
+    : 'relative flex flex-shrink-0 flex-col';
 
   // ── 沉浸阅读单行顶栏（移动端）：返回 + 标题 + 字号 + 全屏 + 更多合成一行，
   //    替代「AppShell 顶栏 + 阅读工具栏」两行（2026-08-10 用户「还有这么多空间没有利用到」）──
@@ -3159,8 +2886,14 @@ export function DocBrowser({
     const isReadme = sel.id === primaryEntryId;
     const isPinnedItem = pinnedSet.has(sel.id) && !isReadme;
     const infoTags = sel.tags ?? [];
-    const recentlyChanged = isRecentlyChanged(sel.lastChangedAt);
-    const infoAny = !!vc || isReadme || isPinnedItem || infoTags.length > 0 || recentlyChanged;
+    // 这几样是说明不是操作：菜单顶上一行小字说完，不再各画一颗彩色标签
+    const infoNotes = [
+      isReadme && '主文档',
+      isPinnedItem && '已置顶',
+      sel.lastChangedAt && isRecentlyChanged(sel.lastChangedAt) && `更新于 ${new Date(sel.lastChangedAt).toLocaleString('zh-CN')}`,
+      infoTags.length > 0 && `标签：${infoTags.join('、')}`,
+    ].filter(Boolean);
+    const infoAny = !!vc || infoNotes.length > 0;
     const any = showSubtitle || showTranscribe || showReprocess || showEvidence || showVersions
       || showSubscription || showDirectoryItem || showCommentsItem || showEditItem || infoAny || !!readerMenuExtra;
     if (!any) return null;
@@ -3175,48 +2908,13 @@ export function DocBrowser({
         </button>
         <AnchoredMenu open={readerMoreOpen} onClose={() => setReaderMoreOpen(false)}
           anchorRef={readerMoreRef} minWidth={190}
-          className="surface-popover rounded-[10px] p-1.5"
+          className="surface-popover rounded-lg p-1.5"
           style={{ maxHeight: 'min(70vh, 480px)', overflowY: 'auto', overscrollBehavior: 'contain' }}>
           {infoAny && (
-            <div
-              className="flex flex-wrap items-center gap-1.5 px-2 pt-1.5 pb-2 mb-1"
-              style={{ borderBottom: '1px solid var(--border-faint)' }}
-            >
-              {vc && (
-                <span className={`${TOOLBAR_CHIP} font-bold tabular-nums`}
-                  style={{ background: vc.background, color: vc.color, border: vc.border }}
-                  title={`验收结论：${vc.label}${tier ? ` · 档位 ${tier}` : ''}`}>
-                  {vc.label}{tier ? ` ${tier}` : ''}
-                </span>
-              )}
-              {isReadme && (
-                <span className={TOOLBAR_CHIP}
-                  style={{ background: 'var(--semantic-warning-soft)', color: 'var(--semantic-warning-text)', border: '1px solid var(--semantic-warning-border)' }}>
-                  README
-                </span>
-              )}
-              {isPinnedItem && (
-                <span className={TOOLBAR_CHIP}
-                  style={{ background: 'var(--selection-bg)', color: 'var(--selection-text)', border: '1px solid var(--selection-border)' }}>
-                  置顶
-                </span>
-              )}
-              {recentlyChanged && (
-                <span className={`${TOOLBAR_CHIP} font-bold`}
-                  style={{ background: 'var(--semantic-success-soft)', color: 'var(--semantic-success-text)', border: '1px solid var(--semantic-success-border)', letterSpacing: '0.3px' }}
-                  title={sel.lastChangedAt ? `最近更新: ${new Date(sel.lastChangedAt).toLocaleString('zh-CN')}` : ''}>
-                  new
-                </span>
-              )}
-              {infoTags.map(tag => {
-                const c = getTagColor(tag, tagColorMap);
-                return (
-                  <span key={tag} className={TOOLBAR_CHIP}
-                    style={{ background: c.bg, color: c.text, border: `1px solid ${c.border}` }}>
-                    #{tag}
-                  </span>
-                );
-              })}
+            <div className="menu-note max-w-[260px] whitespace-normal">
+              {vc && <b style={{ color: vc.color }} title="验收结论">{vc.label}{tier ? ` ${tier}` : ''}</b>}
+              {vc && infoNotes.length > 0 && ' · '}
+              {infoNotes.join(' · ')}
             </div>
           )}
           {readerMenuExtra != null && (
@@ -3318,7 +3016,7 @@ export function DocBrowser({
       {sidebarAsMobileDrawer && (
         <div
           className="fixed inset-0 z-[130]"
-          style={{ background: 'rgba(0,0,0,0.48)', backdropFilter: 'blur(8px)', WebkitBackdropFilter: 'blur(8px)' }}
+          style={{ background: 'var(--modal-overlay)', backdropFilter: 'blur(8px)', WebkitBackdropFilter: 'blur(8px)' }}
           onClick={() => setMobileDirectoryOpen(false)}
           aria-hidden
         />
@@ -3350,7 +3048,7 @@ export function DocBrowser({
             <button
               type="button"
               onClick={() => setMobileDirectoryOpen(false)}
-              className="surface-action flex h-8 w-8 cursor-pointer items-center justify-center rounded-[9px]"
+              className="surface-action flex h-8 w-8 cursor-pointer items-center justify-center rounded-md"
               aria-label="关闭目录"
               title="关闭目录"
             >
@@ -3374,7 +3072,7 @@ export function DocBrowser({
             2026-07-31 用户要求「折叠成一个高级筛选，但尽量减少点击次数，最好一次性完成」——
             所以面板是一屏平铺（不再套二级菜单），点开即可把所有选项一次调完。
             已选中的标签仍在外面留一行 chip，保证「当前正被筛选」这件事不会藏起来。 */}
-        <div className="surface-panel-header px-3 py-3">
+        <div className="px-3 pb-2 pt-3">
           {/* 常驻头部内容（分类 chip / 列表标题 / 快速新建等动作）——不属于筛选，不进面板 */}
           {sidebarHeader && <div className="mb-2">{sidebarHeader}</div>}
           <div className="flex items-center gap-1.5">
@@ -3382,13 +3080,8 @@ export function DocBrowser({
               <Search size={13} className="absolute left-3 top-1/2 -translate-y-1/2 text-token-muted" />
               <input
                 value={search} onChange={e => handleSearchChange(e.target.value)}
-                placeholder="搜索标题或内容…"
-                className="h-8 w-full rounded-[9px] pl-8 pr-3 text-[11.5px] outline-none transition-colors"
-                style={{
-                  background: 'var(--bg-input)',
-                  border: '1px solid var(--border-faint)',
-                  color: 'var(--text-primary)',
-                }}
+                placeholder="搜索标题或内容"
+                className="toolbar-fill h-[34px] w-full pl-8 pr-3 text-[13px] text-token-primary"
               />
               {searching && (
                 <span className="absolute right-3 top-1/2 -translate-y-1/2">
@@ -3398,14 +3091,14 @@ export function DocBrowser({
             </div>
             <div ref={filterAnchorRef} className="shrink-0">
               <button
+                type="button"
                 onClick={() => setShowFilterPanel(v => !v)}
-                className="flex h-8 cursor-pointer items-center gap-1 rounded-[9px] px-2.5 text-[11px] font-semibold transition-colors"
-                style={filtersDirty
-                  ? { background: 'var(--selection-bg)', border: '1px solid var(--selection-border)', color: 'var(--selection-text)' }
-                  : { background: 'var(--bg-input)', border: '1px solid var(--border-faint)', color: 'var(--text-muted)' }}
-                title="筛选与显示：排序 / 标题显示 / 更新时间 / 标签">
-                <SlidersHorizontal size={12} />
-                筛选{selectedTags.size > 0 ? ` · ${selectedTags.size}` : ''}
+                aria-label={selectedTags.size > 0 ? `筛选与显示，已选 ${selectedTags.size} 个标签` : '筛选与显示'}
+                aria-expanded={showFilterPanel}
+                className="toolbar-fill inline-flex h-[34px] w-[34px] cursor-pointer items-center justify-center text-token-secondary"
+                style={filtersDirty ? { background: 'var(--selection-bg)', color: 'var(--selection-text)' } : undefined}
+                title="筛选与显示：排序、标题、时间、标签">
+                <SlidersHorizontal size={15} />
               </button>
             </div>
           </div>
@@ -3413,104 +3106,68 @@ export function DocBrowser({
           {/* 已选标签：留在外面，避免「筛着却看不出在筛」 */}
           {selectedTags.size > 0 && (
             <div className="mt-2 flex items-center gap-1 overflow-x-auto" style={{ paddingBottom: 2 }}>
-              {[...selectedTags].map(tag => {
-                const c = getTagColor(tag, tagColorMap);
-                return (
-                  <button key={tag} onClick={() => toggleTag(tag)}
-                    className="flex-shrink-0 cursor-pointer rounded-full px-2 text-[10px] font-medium"
-                    style={{ height: 20, lineHeight: '20px', color: 'white', background: c.dot, border: `1px solid ${c.dot}` }}
-                    title="点击取消该标签筛选">
-                    {truncateTagDisplay(tag)} ×
-                  </button>
-                );
-              })}
-              <button onClick={() => setSelectedTags(new Set())}
-                className="flex-shrink-0 cursor-pointer rounded-full px-1.5 text-[9.5px]"
-                style={{ height: 18, lineHeight: '18px', color: 'var(--text-muted)', background: 'var(--bg-input)', border: '1px solid var(--border-faint)' }}
-                title="清空标签筛选">
-                清空
-              </button>
+              {[...selectedTags].map(tag => (
+                <button key={tag} type="button" onClick={() => toggleTag(tag)} aria-pressed className="filter-chip" title={`取消按「${tag}」筛选`}>
+                  <span className="max-w-[160px] truncate">{tag}</span><X size={11} />
+                </button>
+              ))}
+              <button type="button" onClick={() => setSelectedTags(new Set())} className="shrink-0 cursor-pointer px-1.5 text-[12px] text-token-muted hover-text-primary">清空</button>
             </div>
           )}
 
           <AnchoredMenu open={showFilterPanel} onClose={() => setShowFilterPanel(false)}
-            anchorRef={filterAnchorRef} minWidth={260}
-            className="surface-popover max-h-[70vh] w-[300px] max-w-[92vw] overflow-y-auto rounded-[12px] p-3">
+            anchorRef={filterAnchorRef} minWidth={256}
+            className="surface-popover max-h-[70vh] w-[256px] max-w-[92vw] overflow-y-auto rounded-lg p-3">
             {sidebarFilters && (
               <div className="mb-3">
-                <div className="mb-1.5 text-[11px] font-semibold text-token-primary">排序</div>
+                <div className="mb-1.5 text-[12px] font-medium text-token-muted">排序</div>
                 {sidebarFilters}
               </div>
             )}
 
             <div className="mb-3">
-              <div className="mb-1.5 text-[11px] font-semibold text-token-primary">标题显示</div>
-              {/* 段控尺寸与排序段控严格一致（p-0.5 容器 + px-2 py-1 + 11px 字），
-                  2026-07-31 用户：「这些大小应该一致吧，我偏向小的那个」 */}
-              <div className="inline-flex items-center gap-0.5 rounded-[8px] p-0.5" style={{ background: 'rgba(148,163,184,0.10)' }}>
-                <button onClick={() => setUseContentTitle(true)}
-                  className="cursor-pointer whitespace-nowrap rounded-[6px] px-2 py-1 text-[11px] transition-colors"
-                  style={useContentTitle
-                    ? { background: 'var(--selection-bg)', color: 'var(--selection-text)', fontWeight: 600 }
-                    : { color: 'var(--text-muted)' }}
-                  title="用正文第一行作为列表标题">正文标题</button>
-                <button onClick={() => setUseContentTitle(false)}
-                  className="cursor-pointer whitespace-nowrap rounded-[6px] px-2 py-1 text-[11px] transition-colors"
-                  style={!useContentTitle
-                    ? { background: 'var(--selection-bg)', color: 'var(--selection-text)', fontWeight: 600 }
-                    : { color: 'var(--text-muted)' }}
-                  title="用文件名作为列表标题">文件名</button>
-              </div>
+              <div className="mb-1.5 text-[12px] font-medium text-token-muted">标题</div>
+              <SegmentPills dense ariaLabel="标题显示"
+                options={[
+                  { value: 'content', label: '正文标题', title: '用正文第一行作为列表标题' },
+                  { value: 'file', label: '文件名', title: '用文件名作为列表标题' },
+                ]}
+                value={useContentTitle ? 'content' : 'file'}
+                onChange={(value) => setUseContentTitle(value === 'content')} />
             </div>
 
-            <label className="mb-3 flex cursor-pointer items-start gap-2 text-[11px] text-token-secondary">
-              <input
-                type="checkbox"
-                checked={showUpdatedTime}
-                onChange={(e) => {
-                  const next = e.target.checked;
-                  setShowUpdatedTime(next);
-                  sessionStorage.setItem('doc-browser-show-updated-time', next ? '1' : '0');
-                }}
-                className="mt-0.5 h-3 w-3 cursor-pointer accent-current"
-              />
-              <span>
-                <span className="block font-semibold text-token-primary">显示更新时间</span>
-                <span className="block text-[10px] text-token-muted">默认关闭：时间会占掉标题的可见宽度，需要时再打开。</span>
-              </span>
-            </label>
+            <div className="mb-3 flex flex-col gap-2">
+              {[
+                { key: 'doc-browser-show-updated-time', label: '每行显示时间', checked: showUpdatedTime, set: setShowUpdatedTime, show: true },
+                { key: 'doc-browser-show-tags', label: '每行显示标签', checked: showTags, set: setShowTags, show: allTagsRanked.length > 0 },
+              ].filter(item => item.show).map(item => (
+                <label key={item.key} className="flex cursor-pointer items-center gap-2 text-[13px] text-token-secondary">
+                  <input
+                    type="checkbox"
+                    checked={item.checked}
+                    onChange={(e) => { item.set(e.target.checked); sessionStorage.setItem(item.key, e.target.checked ? '1' : '0'); }}
+                    className="h-3.5 w-3.5 cursor-pointer accent-current"
+                  />
+                  {item.label}
+                </label>
+              ))}
+            </div>
 
             {allTagsRanked.length > 0 && (
               <div>
                 <div className="mb-1.5 flex items-center gap-2">
-                  <span className="text-[11px] font-semibold text-token-primary">标签</span>
+                  <span className="text-[12px] font-medium text-token-muted">标签</span>
                   {selectedTags.size > 0 && (
                     <button onClick={() => setSelectedTags(new Set())}
-                      className="ml-auto cursor-pointer text-[10px] text-token-muted hover-text-primary">清空</button>
+                      className="ml-auto cursor-pointer text-[12px] text-token-muted hover-text-primary">清空</button>
                   )}
                 </div>
                 <div className="flex flex-wrap gap-1">
-                  {allTagsRanked.map(tag => {
-                    const c = getTagColor(tag, tagColorMap);
-                    const active = selectedTags.has(tag);
-                    return (
-                      <button
-                        key={tag}
-                        onClick={() => toggleTag(tag)}
-                        className="cursor-pointer rounded-full px-2 text-[10px] font-medium transition-all"
-                        style={{
-                          height: 20,
-                          lineHeight: '20px',
-                          color: active ? 'white' : c.text,
-                          background: active ? c.dot : c.bg,
-                          border: `1px solid ${active ? c.dot : c.border}`,
-                        }}
-                        title={`#${tag}`}
-                      >
-                        {truncateTagDisplay(tag)}
-                      </button>
-                    );
-                  })}
+                  {allTagsRanked.map(tag => (
+                    <button key={tag} type="button" onClick={() => toggleTag(tag)} aria-pressed={selectedTags.has(tag)} className="filter-chip" title={tag}>
+                      <span className="max-w-[200px] truncate">{tag}</span>
+                    </button>
+                  ))}
                 </div>
               </div>
             )}
@@ -3524,11 +3181,11 @@ export function DocBrowser({
                 onKeyDown={e => e.key === 'Enter' && handleCreateFolder()}
                 placeholder="文件夹名称..."
                 autoFocus
-                className="flex-1 h-7 px-2.5 rounded-[8px] text-[11px] outline-none"
-                style={{ background: 'var(--bg-input)', border: '1px solid var(--border-subtle)', color: 'var(--text-primary)' }}
+                className="flex-1 h-7 px-2.5 rounded-md text-[11px] outline-none"
+                style={{ background: 'var(--bg-secondary)', border: '1px solid transparent', color: 'var(--text-primary)' }}
               />
               <button onClick={handleCreateFolder}
-                className="h-7 px-2.5 rounded-[8px] text-[10px] font-semibold cursor-pointer"
+                className="h-7 px-2.5 rounded-md text-[10px] font-semibold cursor-pointer"
                 style={{ background: 'var(--semantic-warning-soft)', color: 'var(--semantic-warning-text)', border: '1px solid var(--semantic-warning-border)' }}>
                 创建
               </button>
@@ -3541,7 +3198,7 @@ export function DocBrowser({
           className="flex-1 py-1"
           style={{ minHeight: 0, overflowY: 'auto', overflowX: 'hidden' }}
         >
-          {filteredRoots.length === 0 ? (
+          {visibleRoots.length === 0 ? (
             <div className="px-3 py-10 flex flex-col items-center gap-3 text-center">
               {search ? (
                 <>
@@ -3556,7 +3213,7 @@ export function DocBrowser({
               ) : (
                 <>
                   {/* 空状态引导 — 符合 guided-exploration.md 原则 */}
-                  <div className="h-12 w-12 rounded-[14px] flex items-center justify-center relative"
+                  <div className="h-12 w-12 rounded-xl flex items-center justify-center relative"
                     style={{
                       background: 'linear-gradient(135deg, rgba(168,85,247,0.12), rgba(59,130,246,0.10))',
                       border: '1px solid rgba(168,85,247,0.18)',
@@ -3575,7 +3232,7 @@ export function DocBrowser({
                     <div className="flex items-center gap-1.5 mt-1">
                       {onUploadFile && (
                         <button onClick={onUploadFile}
-                          className="text-[10.5px] px-2.5 py-1 rounded-[8px] cursor-pointer transition-all"
+                          className="text-[10.5px] px-2.5 py-1 rounded-md cursor-pointer transition-all"
                           style={{
                             background: 'rgba(168,85,247,0.14)',
                             border: '1px solid rgba(168,85,247,0.25)',
@@ -3586,7 +3243,7 @@ export function DocBrowser({
                       )}
                       {onCreateDocument && (
                         <button onClick={onCreateDocument}
-                          className="text-[10.5px] px-2.5 py-1 rounded-[8px] cursor-pointer text-token-muted hover-text-primary"
+                          className="text-[10.5px] px-2.5 py-1 rounded-md cursor-pointer text-token-muted hover-text-primary"
                           style={{ background: 'var(--bg-card)', border: '1px solid var(--border-subtle)' }}>
                           新建文档
                         </button>
@@ -3601,17 +3258,9 @@ export function DocBrowser({
             revealIndex={displayItems.findIndex(item => item.kind === 'entry' && revealPath.has(item.entry.id))}
             render={(item, idx) => (
             item.kind === 'header' ? (
-              <div
-                key={`grp-${item.bucketKey}-${idx}`}
-                className="flex items-center justify-between"
-                style={{
-                  fontSize: '10px', fontWeight: 600, letterSpacing: '0.08em', textTransform: 'uppercase',
-                  color: 'var(--text-muted)', padding: '12px 12px 5px',
-                  borderTop: idx === 0 ? 'none' : '1px solid var(--border-faint)',
-                }}
-              >
+              <div key={`grp-${item.bucketKey}-${idx}`} className="doc-group-heading">
                 <span>{item.label}</span>
-                <span style={{ fontWeight: 500, letterSpacing: 0, opacity: 0.8 }}>{item.count} 篇</span>
+                {item.count > 0 && <span className="doc-row-slot">{item.count}</span>}
               </div>
             ) : (
             <motion.div
@@ -3642,6 +3291,9 @@ export function DocBrowser({
               expandedFolders={expandedFolders}
               useContentTitle={useContentTitle}
               showUpdatedTime={showUpdatedTime}
+              showTags={showTags}
+              hiddenIconKind={hiddenIconKind}
+              inPinnedGroup={item.pinned}
               timeField={timeField}
               contentFirstLines={contentFirstLines}
               contentMatchIds={contentMatchIds}
@@ -3679,7 +3331,7 @@ export function DocBrowser({
           </button>}
         </div>
         {/* 根级放置区域 - 允许拖到根级别 */}
-        {onMoveEntry && (
+        {onMoveEntry && !soleFolder && (
           <div
             className="h-2"
             onDragOver={(e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; }}
@@ -3691,15 +3343,23 @@ export function DocBrowser({
           />
         )}
 
-        {/* 底部统计 */}
-        <div
-          className="flex items-center gap-1.5 px-3.5 py-2.5 text-[10px]"
-          style={{ borderTop: '1px solid var(--border-faint)', color: 'var(--text-muted)' }}
-        >
-          <FolderOpen size={11} style={{ opacity: 0.7 }} />
-          <span className="tabular-nums">{fileCount}</span>
-          <span style={{ opacity: 0.8 }}>个文件</span>
-        </div>
+        {/* 顶层那个文件夹被直接展开后，它自己的来源、状态和操作放在这里 */}
+        {soleFolder && (
+          <button type="button" className="doc-source-line"
+            onClick={(e) => {
+              if (onOpenSubscription && canOpenSubscriptionPanel(soleFolder)) onOpenSubscription(soleFolder.id);
+              else handleContextMenu(e, soleFolder);
+            }}
+            onContextMenu={(e) => { e.preventDefault(); handleContextMenu(e, soleFolder); }}
+            title={`${soleFolder.title}\n右键可管理这个文件夹`}>
+            <span className="doc-row-icon"><EntryIcon entry={soleFolder} isOpen /></span>
+            <span className="min-w-0 flex-1 truncate text-left">{soleFolder.title}</span>
+            {(() => {
+              const slot = resolveRowSlot(soleFolder, { contentMatch: false, fresh: false, verdict: false, primary: false });
+              return slot && <RowSlotView slot={slot} entry={soleFolder} />;
+            })()}
+          </button>
+        )}
 
         {/* 拖拽调整宽度的把手（仅 inset 模式）。cards 模式下双卡片有 12px gap，
             把手挂在 sidebar 内部右边缘会被 overflow-hidden + rounded-xl 剪成孤立小方块，
@@ -3768,7 +3428,7 @@ export function DocBrowser({
                 全屏阅读 = 整页只留内容：整块隐藏，退出走半透明浮动钮；编辑态例外（保存/取消在行2上）。 */}
             {(!readerFullscreen || editMode) && (
             <>
-            {!isMobile && selectedEntryData && (
+            {!isMobile && !unified && selectedEntryData && (
               <div
                 className="flex items-center gap-2 py-2 px-5"
                 style={{ borderBottom: '1px solid var(--border-faint)' }}
@@ -3818,7 +3478,10 @@ export function DocBrowser({
                 （2026-08-10 用户「还有这么多空间没有利用到」）；编辑态保留（保存/取消在此）。 */}
             {(!immersiveActive || editMode) && (
             <div
-              className={`flex items-center gap-2 py-2.5 ${isMobile ? 'px-3 flex-nowrap overflow-x-auto' : 'px-5 flex-wrap'}`}
+              className={unified
+                ? 'flex h-12 shrink-0 flex-nowrap items-center gap-1 px-4'
+                : `flex items-center gap-2 py-2.5 ${isMobile ? 'px-3 flex-nowrap overflow-x-auto' : 'px-5 flex-wrap'}`}
+              data-reader-header={unified ? 'unified' : undefined}
               style={{
                 borderBottom: '1px solid var(--border-subtle)',
                 scrollbarWidth: isMobile ? 'none' : undefined,
@@ -3831,7 +3494,7 @@ export function DocBrowser({
                 <button
                   onClick={() => setMobileDirectoryOpen(true)}
                   className={`${TOOLBAR_ICON_BTN_MOBILE} hover:opacity-80`}
-                  style={{ background: 'var(--bg-input)', border: '1px solid var(--border-faint)', color: 'var(--text-secondary)' }}
+                  style={{ background: 'var(--bg-secondary)', border: '1px solid transparent', color: 'var(--text-secondary)' }}
                   aria-label="打开目录"
                   title="打开目录"
                 >
@@ -3842,20 +3505,51 @@ export function DocBrowser({
               {onBackToList && !isMobile && (
                 <button
                   onClick={onBackToList}
-                  className={`${TOOLBAR_BTN} hover:opacity-80`}
-                  style={{ background: 'var(--bg-input)', border: '1px solid var(--border-faint)', color: 'var(--text-secondary)' }}
+                  aria-label="返回列表"
+                  className={unified ? `${TOOLBAR_ICON_BTN} hover-bg-soft` : `${TOOLBAR_BTN} hover:opacity-80`}
+                  style={unified ? quietToolStyle : { background: 'var(--bg-input)', border: '1px solid var(--border-faint)', color: 'var(--text-secondary)' }}
                   title="返回文档列表"
                 >
-                  <ChevronLeft size={12} /> 返回列表
+                  <ChevronLeft size={unified ? 16 : 12} />{unified ? null : ' 返回列表'}
                 </button>
+              )}
+              {/* 单行头部：标题 + 元信息就住在这一行里，占掉剩余宽度，把动作推到行尾 */}
+              {unified && selectedEntryData && (
+                <div className="mr-3 flex min-w-0 flex-1 items-center gap-2.5">
+                  {(() => {
+                    const parent = selectedEntryData.parentId
+                      ? entries.find(e => e.id === selectedEntryData.parentId)
+                      : undefined;
+                    const title = getDisplayTitle(selectedEntryData, useContentTitle, contentFirstLines);
+                    return (
+                      <h1
+                        className="m-0 min-w-0 truncate text-[15px] font-semibold text-token-primary"
+                        title={parent ? `${parent.title} / ${title}` : title}
+                      >
+                        {title}
+                      </h1>
+                    );
+                  })()}
+                  {!selectedEntryData.isFolder && (
+                    <div className="hidden min-w-0 shrink-[4] items-center gap-2.5 overflow-hidden whitespace-nowrap text-[12px] text-token-muted xl:flex">
+                      {unifiedHeader?.meta}
+                      <span className="shrink-0">
+                        更新于 <RelativeTime value={selectedEntryData.updatedAt} fallback="未知时间" title={`最后更新时间：${formatMetaTime(selectedEntryData.updatedAt)}`} />
+                      </span>
+                      {selectedEntryData.updatedByName && (
+                        <span className="truncate" title={`更新者：${selectedEntryData.updatedByName}`}>{selectedEntryData.updatedByName}</span>
+                      )}
+                    </div>
+                  )}
+                </div>
               )}
               {/* 批次 D：划词评论开关按钮（移动端折进「更多」菜单，不占工具栏位） */}
               {trackedEntryForComments && !isMobile && (
                 <button
                   onClick={() => setInlineCommentsOpen(true)}
                   // 图标化：无评论时纯图标方钮；有评论时图标 + 数字（数字是关键信息，不能丢）
-                  className={commentCount > 0 ? TOOLBAR_BTN : TOOLBAR_ICON_BTN}
-                  style={{
+                  className={`${commentCount > 0 ? TOOLBAR_BTN : TOOLBAR_ICON_BTN}${unified ? ' hover-bg-soft' : ''}`}
+                  style={unified ? quietToolStyle : {
                     background: 'rgba(168,85,247,0.08)',
                     border: '1px solid rgba(168,85,247,0.18)',
                     color: 'var(--accent-fg-violet)',
@@ -3870,14 +3564,16 @@ export function DocBrowser({
               {selectedEntryId && !entries.find(e => e.id === selectedEntryId)?.isFolder && tocContent && !isMobile && (
                 <button
                   onClick={toggleRightPanel}
-                  className={TOOLBAR_BTN}
-                  style={{
+                  className={unified ? `${TOOLBAR_ICON_BTN} hover-bg-soft` : TOOLBAR_BTN}
+                  aria-pressed={!rightPanelCollapsed}
+                  aria-label={rightPanelCollapsed ? '显示本页章节' : '收起本页章节'}
+                  style={unified ? (rightPanelCollapsed ? quietToolStyle : { ...quietToolStyle, color: 'var(--text-primary)', background: 'var(--bg-card-hover)' }) : {
                     background: rightPanelCollapsed ? 'var(--nested-block-bg)' : 'var(--selection-bg)',
                     border: `1px solid ${rightPanelCollapsed ? 'var(--nested-block-border)' : 'var(--selection-border)'}`,
                     color: rightPanelCollapsed ? 'var(--text-muted)' : 'var(--selection-text)',
                   }}
                   title={rightPanelCollapsed ? '显示本页章节 / 批注栏' : '收起本页章节 / 批注栏'}>
-                  <PanelRight size={12} /> {rightPanelCollapsed ? '章节' : '收起'}
+                  <PanelRight size={unified ? 14 : 12} />{unified ? null : ` ${rightPanelCollapsed ? '章节' : '收起'}`}
                 </button>
               )}
               {/* 非沉浸移动端：字号控件仍在工具栏行 */}
@@ -3886,8 +3582,9 @@ export function DocBrowser({
               {selectedEntryId && (!isMobile || !immersiveActive) && !entries.find(e => e.id === selectedEntryId)?.isFolder && (
                 <button
                   onClick={toggleReaderFullscreen}
-                  className={isMobile ? TOOLBAR_ICON_BTN_MOBILE : TOOLBAR_ICON_BTN}
-                  style={{
+                  className={isMobile ? TOOLBAR_ICON_BTN_MOBILE : `${TOOLBAR_ICON_BTN}${unified ? ' hover-bg-soft' : ''}`}
+                  aria-label={readerFullscreen ? '退出全屏' : '全屏阅读'}
+                  style={unified && !readerFullscreen ? quietToolStyle : {
                     background: readerFullscreen ? 'var(--selection-bg)' : 'var(--bg-card)',
                     border: `1px solid ${readerFullscreen ? 'var(--selection-border)' : 'var(--border-subtle)'}`,
                     color: readerFullscreen ? 'var(--selection-text)' : 'var(--text-muted)',
@@ -3943,8 +3640,9 @@ export function DocBrowser({
                     ) : !isMobile ? (
                       <button
                         onClick={() => { setEditContent(preview?.text ?? ''); setEditMode(true); }}
-                        className={TOOLBAR_ICON_BTN}
-                        style={{ background: 'var(--selection-bg)', border: '1px solid var(--selection-border)', color: 'var(--selection-text)' }}
+                        className={`${TOOLBAR_ICON_BTN}${unified ? ' hover-bg-soft' : ''}`}
+                        aria-label="编辑文档"
+                        style={unified ? quietToolStyle : { background: 'var(--selection-bg)', border: '1px solid var(--selection-border)', color: 'var(--selection-text)' }}
                         title="编辑文档">
                         <Pencil size={13} />
                       </button>
@@ -3953,6 +3651,9 @@ export function DocBrowser({
                 );
               })()}
               {/* 「更多」置尾（沉浸态移动端渲染在沉浸顶栏，共享同一节点） */}
+              {unified && !editMode && unifiedHeader?.actions && (
+                <div className="ml-2 flex shrink-0 items-center gap-1.5">{unifiedHeader.actions}</div>
+              )}
               {(!isMobile || !immersiveActive) && readerMoreNode}
             </div>
             )}
@@ -3983,11 +3684,15 @@ export function DocBrowser({
               </button>
             )}
             {/* 内容区 + 右侧本页章节导航（F1）。 */}
-            <div className="flex-1 flex min-w-0 relative" style={{ minHeight: 0, background: 'var(--bg-card)' }}>
+            <div className="flex-1 flex min-w-0 relative" style={{
+              minHeight: 0,
+              // 录音自带一套配色（recording-design-palette），底下再垫一层半透明灰，两套灰叠在一起就脏了
+              background: unified || recordingReader ? 'transparent' : 'var(--bg-card)',
+            }}>
               {/* 内容列包裹：让进度条 absolute 限定在本列宽度内，不跨到右侧 TOC 列（Bugbot Low） */}
               <div className="flex-1 min-w-0 relative flex flex-col" style={{ minHeight: 0 }}>
               {/* 阅读进度条（仅正文预览态）；切文档时按 key 重挂归零 */}
-              {!editMode && !contentLoading && (
+              {!editMode && !contentLoading && !recordingWorkbench && (
                 <ReadingProgressBar key={selectedEntryId} scrollRef={contentAreaRef} />
               )}
               {/* 订阅/同步文档警示：该文档由外部源定期自动拉取，手动修改可能被下次同步覆盖。
@@ -4003,7 +3708,7 @@ export function DocBrowser({
                 const src = isGithub ? '每日从 GitHub 仓库自动同步' : '定期从订阅源自动拉取更新';
                 return (
                   <div
-                    className="shrink-0 flex items-start gap-2 mx-6 mt-3 px-3 py-2 rounded-[8px] text-[11.5px] leading-relaxed"
+                    className="shrink-0 flex items-start gap-2 mx-6 mt-3 px-3 py-2 rounded-md text-[11.5px] leading-relaxed"
                     style={{ background: 'var(--semantic-warning-soft)', border: '1px solid var(--semantic-warning-border)', color: 'var(--semantic-warning-text)' }}>
                     <AlertTriangle size={14} className="shrink-0 mt-0.5" />
                     <span>
@@ -4015,7 +3720,7 @@ export function DocBrowser({
               })()}
               <div
                 ref={contentAreaRef}
-                className={`flex-1 min-w-0 ${isMobile ? 'px-4' : 'px-6'} py-4 relative`
+                className={`flex-1 min-w-0 relative ${recordingWorkbench ? 'flex flex-col' : `${isMobile ? 'px-4' : 'px-6'} py-4`}`
                   // 就地 diff 的着色挂在容器类上：正文里的 <ins>/<del> 会被 sanitize 剥掉 class，
                   // 只能由容器按标签选择（styles/doc-diff.css）。
                   // 流式期间额外挂 --streaming：原文只是「正在被替换」，还没被删掉，
@@ -4023,7 +3728,7 @@ export function DocBrowser({
                   // 那一档按 ChatGPT canvas 的做法：原文整体压灰，新内容照常蓝色长出来。
                   + (rewriteDiff ? ' doc-inline-diff' : '')
                   + (rewrite?.phase === 'streaming' ? ' doc-inline-diff--streaming' : '')}
-                style={{ minHeight: 0, overflowY: 'auto', overscrollBehavior: 'contain' }}
+                style={{ minHeight: 0, overflowY: recordingWorkbench ? 'hidden' : 'auto', overscrollBehavior: 'contain' }}
               >
                 {/* 生成产物（转录笔记/字幕/再加工）→ 来源文件快速跳转：
                     从笔记一键回到源音频/源文档（2026-07-13 用户确认交互） */}
@@ -4055,7 +3760,10 @@ export function DocBrowser({
                     未转录时给「开始转录」主按钮，已转录时给「查看转录笔记」直达 */}
                 {!contentLoading && !editMode && selectedEntryData && canTranscribe(selectedEntryData)
                   && (onTranscribe || selectedEntryData.metadata?.transcribe_entry_id) && (
+                  /* 工作台里这张卡不参与滚动：封顶高度，别让一张状态卡把原文挤没 */
+                  <div className={recordingWorkbench ? 'max-h-[40%] shrink-0 overflow-y-auto px-5 empty:hidden [&>*]:mb-0! [&>*]:mt-3!' : 'contents'}>
                   <TranscribeStatusCard
+                    hideWhenSettled={recordingWorkbench}
                     currentEntryId={selectedEntryData.id}
                     noteEntryId={selectedEntryData.metadata?.transcribe_entry_id}
                     subtitleEntryId={selectedEntryData.metadata?.subtitle_entry_id}
@@ -4116,6 +3824,7 @@ export function DocBrowser({
                     onOpenNote={(noteId) => handleSelectEntry(noteId)}
                     onRestyle={onRestyleTranscribe ? () => onRestyleTranscribe(selectedEntryData.id) : undefined}
                   />
+                  </div>
                 )}
                 {contentLoading ? (
                   <MapSectionLoader text="加载文档内容…" />
@@ -4151,8 +3860,8 @@ export function DocBrowser({
                       spellCheck={false}
                       className="w-full h-full min-h-[400px] resize-none outline-none text-[13px] font-mono leading-relaxed"
                       style={{
-                        background: 'var(--bg-input)',
-                        border: '1px solid var(--border-subtle)',
+                        background: 'var(--bg-secondary)',
+                        border: '1px solid transparent',
                         borderRadius: '8px',
                         padding: '12px 16px',
                         color: 'var(--text-primary)',
@@ -4193,6 +3902,9 @@ export function DocBrowser({
                     // 会放大后无处重置（Codex P2）——桌面恒传 1
                     htmlZoom={isMobile ? htmlZoom : 1}
                     transcriptNoteMd={transcriptNoteMd}
+                    fillHeight={recordingWorkbench}
+                    // 工作台里外层不滚，底部插槽（反向链接等）得跟着原文那一列一起滚
+                    transcriptFooter={recordingWorkbench && contentFooter && selectedEntryId ? contentFooter(selectedEntryId) : undefined}
                     onSaveTranscriptNote={audioNoteId && onSaveContent ? async (nextNoteMd) => {
                       const saved = audioNoteId === selectedEntryData?.id
                         ? await commitLocalSave(audioNoteId, nextNoteMd)
@@ -4214,7 +3926,7 @@ export function DocBrowser({
                   </div>
                 )}
                 {/* 内容底部插槽：阅读态 + 非文件夹 + 选中条目 时挂载（如反向链接面板） */}
-                {!editMode && !contentLoading && contentFooter && selectedEntryId && !selectedEntryData?.isFolder && (
+                {!editMode && !contentLoading && !recordingWorkbench && contentFooter && selectedEntryId && !selectedEntryData?.isFolder && (
                   <div style={{ marginTop: 8 }}>
                     {contentFooter(selectedEntryId)}
                   </div>
@@ -4402,12 +4114,12 @@ export function DocBrowser({
                       <>
                         <div
                           className="fixed inset-0 z-[150]"
-                          style={{ background: 'rgba(0,0,0,0.46)', backdropFilter: 'blur(8px)', WebkitBackdropFilter: 'blur(8px)' }}
+                          style={{ background: 'var(--modal-overlay)', backdropFilter: 'blur(8px)', WebkitBackdropFilter: 'blur(8px)' }}
                           onClick={() => { setCommentPanelOpen(false); setActiveCommentKey(null); }}
                           aria-hidden
                         />
                         <div
-                          className="fixed inset-x-0 bottom-0 z-[151] overflow-hidden rounded-t-[22px]"
+                          className="fixed inset-x-0 bottom-0 z-[151] overflow-hidden rounded-t-3xl"
                           style={{
                             height: 'min(76dvh, 620px)',
                             border: '1px solid var(--border-subtle)',
@@ -4462,6 +4174,13 @@ export function DocBrowser({
             </div>
           </>
         ) : (
+          <>
+          {/* 没选文档时头部仍在原位：动作不该随选中状态跳来跳去 */}
+          {unified && unifiedHeader?.actions && (
+            <div className="flex h-12 shrink-0 items-center justify-end gap-1.5 px-4" style={{ borderBottom: '1px solid var(--border-subtle)' }}>
+              {unifiedHeader.actions}
+            </div>
+          )}
           <div className="flex-1 flex items-center justify-center">
             {entries.length === 0 ? (
               /* 空知识库：宽阔的右栏放完整首访引导（左侧 sidebar 太窄放不下） */
@@ -4483,34 +4202,29 @@ export function DocBrowser({
               </div>
             )}
           </div>
+          </>
         )}
       </div>
       </ReaderColumnFrame>
 
       {/* 库内唯一「新增」入口：右下角竖排 FAB 菜单（有任一写回调才渲染；只读调用方自动无 FAB）。
-          上传/导入类动作归入「上传与导入」分组，点分组展开子项、再点收起（2026-07-12 用户确认）。 */}
+          偶尔才用的收在「更多」后面。 */}
       {(onCreateDocument || onUploadAudio || onUploadFile || onOpenVideoParser || onCreateFolder || onImportFromHosting)
+        && !(isMobile && editMode) /* 手机上正在写字，悬浮按钮会压在正文上 */
         && !(isMobile && selectedEntryData
           && (selectedEntryData.contentType ?? '').toLowerCase().startsWith('audio/')
           && transcriptNoteMd) && (
         <CreatePaletteFab
+          inlineCorner={recordingWorkbench}
           onDoubleActivation={onQuickRecord ?? onUploadAudio}
-          actions={[
-            ...(onCreateWriting ? [{ key: 'writing', label: '按模版成文', icon: FilePlus, onClick: onCreateWriting }] : []),
-            ...(onCreateDocument ? [{ key: 'doc', label: '写文章', icon: FilePlus, onClick: onCreateDocument }] : []),
-            ...(onUploadAudio ? [{ key: 'audio', label: '录音转笔记', icon: AudioLines, onClick: onUploadAudio, hue: 'rgba(34,197,94,0.92)' }] : []),
-            ...((onUploadFile || onOpenVideoParser || onImportFromHosting) ? [{
-              key: 'import-group',
-              label: '上传与导入',
-              icon: Upload,
-              hue: 'rgba(14,165,233,0.92)',
-              children: [
-                ...(onUploadFile ? [{ key: 'upload', label: '上传文件', icon: FileUp, onClick: onUploadFile }] : []),
-                ...(onOpenVideoParser ? [{ key: 'video', label: '解析短视频', icon: Video, onClick: onOpenVideoParser, hue: 'rgba(168,85,247,0.92)' }] : []),
-                ...(onImportFromHosting ? [{ key: 'hosting', label: '从网页托管导入', icon: Globe, onClick: onImportFromHosting }] : []),
-              ],
-            }] : []),
-            ...(onCreateFolder ? [{ key: 'folder', label: '新建文件夹', icon: FolderPlus, onClick: () => setCreatingFolder(true), hue: 'rgba(234,179,8,0.92)' }] : []),
+          items={[
+            ...(onCreateDocument ? [{ key: 'doc', label: '写文章', icon: <FilePlus size={15} />, onClick: onCreateDocument }] : []),
+            ...(onUploadAudio ? [{ key: 'audio', label: '录音转笔记', icon: <AudioLines size={15} />, hint: '双击 +', onClick: onUploadAudio }] : []),
+            ...(onUploadFile ? [{ key: 'upload', label: '上传文件', icon: <FileUp size={15} />, onClick: onUploadFile }] : []),
+            ...(onCreateFolder ? [{ key: 'folder', label: '新建文件夹', icon: <FolderPlus size={15} />, onClick: () => setCreatingFolder(true) }] : []),
+            ...(onCreateWriting ? [{ key: 'writing', label: '按模版成文', icon: <FilePlus size={15} />, rare: true, onClick: onCreateWriting }] : []),
+            ...(onOpenVideoParser ? [{ key: 'video', label: '解析短视频', icon: <Video size={15} />, rare: true, onClick: onOpenVideoParser }] : []),
+            ...(onImportFromHosting ? [{ key: 'hosting', label: '从网页托管导入', icon: <Globe size={15} />, rare: true, onClick: onImportFromHosting }] : []),
           ]}
         />
       )}
@@ -4734,7 +4448,7 @@ function SelectionActionPopover({
           {i > 0 && <span className="w-px h-4 mx-0.5" style={{ background: 'var(--border-subtle)' }} />}
           <button
             onClick={a.onClick}
-            className="h-6.5 px-2 rounded-[8px] flex items-center gap-1.5 cursor-pointer hover-bg-soft transition-colors"
+            className="h-6.5 px-2 rounded-md flex items-center gap-1.5 cursor-pointer hover-bg-soft transition-colors"
             style={{ color: SELECTION_OVERLAY_LABEL }}
           >
             {a.icon}

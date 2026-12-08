@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { Sparkles, X, Pin, PinOff, MapPin, GraduationCap } from 'lucide-react';
 import { OPEN_TIPS_DRAWER_EVENT, START_TUTORIAL_EVENT } from './TipsEntryButton';
-import { matchPageGuide, isEditorPageGuide, filterPageTips, isUpdateTip, isUpdateReminderTip, pickAutoOpenUpdateTip, routePathOf } from './pageGuideMatch';
+import { handoffArrival, matchPageGuide, isEditorPageGuide, filterPageTips, isUpdateTip, isUpdateReminderTip, pickAutoOpenUpdateTip, routePathOf } from './pageGuideMatch';
 import { difficultyMeta } from './difficultyMeta';
 import { useAuthStore } from '@/stores/authStore';
 import { useDailyTipsStore } from '@/stores/dailyTipsStore';
@@ -27,7 +27,7 @@ import { trackTip, dismissTipForever } from '@/services/real/dailyTips';
  */
 
 const PIN_KEY = 'tipsBookPinned';
-const HIDDEN_KEY = 'tipsBookHidden';
+
 /** 已自动弹过的 tip id 集合(按 id 记忆,新推送的 tip 还能再弹)。
  *  2026-07-12 用户反馈「教程有点烦人,不要反复弹出」:从 sessionStorage 升级为 localStorage——
  *  每条更新教程每台设备只自动展开一次,跨 session 不再重弹。属 no-localstorage.md 例外清单
@@ -70,13 +70,6 @@ function markAutoOpenedToday() {
     /* noop */
   }
 }
-/** 悬浮组整体折叠(书 + AppShell toast 铃铛联动):由任一端写,另一端订阅事件。
- *  AppShell 通过 import 这个常量读同一 key,避免字符串字面量漂移。 */
-export const FLOATING_DOCK_COLLAPSED_KEY = 'floatingDockCollapsed';
-/** 折叠状态变更事件名(同 tab 内 storage 事件不触发,必须用 CustomEvent) */
-export const FLOATING_DOCK_EVENT = 'floating-dock-collapsed-changed';
-/** dock 总高度变更事件:TipsDrawer 在抽屉展开/收起时广播,AppShell 通知卡据此动态定位避免重叠 */
-export const FLOATING_DOCK_HEIGHT_EVENT = 'floating-dock-height-changed';
 const AUTO_COLLAPSE_MS = 5000;
 
 function isVisualAuditMode(search: string): boolean {
@@ -129,7 +122,9 @@ export function TipsDrawer() {
   const dismissed = useDailyTipsStore((s) => s.dismissed);
   const visualAuditMode = isVisualAuditMode(location.search);
   const webPagesEntry = (location.state as { webPagesEntry?: 'library' | 'delivery' | 'tutorial' } | null)?.webPagesEntry;
-  const deferAutomaticTips = visualAuditMode || (location.pathname === '/web-pages'
+  const handoffRef = useRef<string | null>(null);
+  handoffRef.current = handoffArrival(handoffRef.current, location.pathname, location.search);
+  const deferAutomaticTips = visualAuditMode || handoffRef.current !== null || (location.pathname === '/web-pages'
     && (new URLSearchParams(location.search).has('focusSite')
       || webPagesEntry === 'delivery' || webPagesEntry === 'tutorial' || (!location.search && !webPagesEntry)));
 
@@ -173,14 +168,6 @@ export function TipsDrawer() {
       return false;
     }
   });
-  const [hiddenByUser, setHiddenByUser] = useState<boolean>(() => {
-    try {
-      return sessionStorage.getItem(HIDDEN_KEY) === '1';
-    } catch {
-      return false;
-    }
-  });
-
   useEffect(() => {
     try {
       if (pinned) sessionStorage.setItem(PIN_KEY, '1');
@@ -189,37 +176,6 @@ export function TipsDrawer() {
       /* noop */
     }
   }, [pinned]);
-
-  useEffect(() => {
-    try {
-      if (hiddenByUser) {
-        sessionStorage.setItem(HIDDEN_KEY, '1');
-        sessionStorage.setItem(FLOATING_DOCK_COLLAPSED_KEY, '1');
-      } else {
-        sessionStorage.removeItem(HIDDEN_KEY);
-        sessionStorage.removeItem(FLOATING_DOCK_COLLAPSED_KEY);
-      }
-      window.dispatchEvent(new CustomEvent(FLOATING_DOCK_EVENT, {
-        detail: { collapsed: hiddenByUser },
-      }));
-    } catch {
-      /* noop */
-    }
-  }, [hiddenByUser]);
-
-  // ── 订阅 dock 事件:AppShell 的铃铛召回时通知 TipsDrawer 同步 hidden state ──
-  // 避免只单向广播(书 → 铃铛)导致铃铛召回后书仍然贴边,两个元素失步
-  useEffect(() => {
-    const onDockChange = (e: Event) => {
-      const detail = (e as CustomEvent<{ collapsed: boolean }>).detail;
-      if (detail == null) return;
-      // 只处理外部发起的变更(值不同 = 别人广播的),避免自己 useEffect dispatch
-      // 触发自己的监听器形成循环
-      setHiddenByUser((prev) => (prev === detail.collapsed ? prev : detail.collapsed));
-    };
-    window.addEventListener(FLOATING_DOCK_EVENT, onDockChange);
-    return () => window.removeEventListener(FLOATING_DOCK_EVENT, onDockChange);
-  }, []);
 
   // ── expanded 临时状态 ────────────────────────
   const [expanded, setExpanded] = useState<boolean>(false);
@@ -230,8 +186,6 @@ export function TipsDrawer() {
 
   // 注:右下角「教程小书」入口已删除(改为各页头部内嵌 TipsEntryButton),
   // 本组件只剩「展开后的教程抽屉气泡」一种可见形态——展开 = 渲染抽屉,未展开 = 不渲染。
-  // 原先的 collapsed/hidden/edge-peek 状态机随小书一并移除;hiddenByUser 仅保留
-  // 用于与 AppShell 通知铃铛的「整组贴边」联动(铃铛自带 edge-peek + 召回,见 AppShell)。
 
   // ── 本页相关教程子集 ──────────────────────────────────
   // 与 TipsEntryButton 共用 filterPageTips(SSOT):只展示属于本页的教程,
@@ -262,7 +216,6 @@ export function TipsDrawer() {
       writeSpotlightPayload(reminder);
       void markLearned(reminder.id);
     } else {
-      setHiddenByUser(false);
       setShowAllPages(false);
       setExpanded(true);
     }
@@ -280,13 +233,6 @@ export function TipsDrawer() {
   useEffect(() => {
     if (!expanded) setShowAllPages(false);
   }, [expanded]);
-
-  // ── dock 总高度广播:小书移除后底部不再有悬浮组,抽屉也改到右上角,dockBottom 恒为 20 ──
-  // 不再随 expanded 变化、也不需要 ResizeObserver(它过去测书的高度,现在恒定 20,纯属空转,Bugbot)。
-  // 只需在挂载时广播一次,把 AppShell 通知卡从书时代的默认底距(136)纠正到 20。
-  useEffect(() => {
-    window.dispatchEvent(new CustomEvent(FLOATING_DOCK_HEIGHT_EVENT, { detail: { dockBottom: 20 } }));
-  }, []);
 
   // ── 自动收起:expanded 5s 内无 hover / 点击就 collapsed ──────
   const drawerHoveredRef = useRef(false);
@@ -402,7 +348,7 @@ export function TipsDrawer() {
           right: 16,
           width: 360,
           maxHeight: 'min(360px, calc(100vh - 120px))',
-          borderRadius: 18,
+          borderRadius: 'var(--radius-panel)',
           background: 'var(--overlay-panel-bg)',
           border: '1px solid rgba(196,181,253,0.20)',
           backdropFilter: 'blur(22px) saturate(140%)',
@@ -490,7 +436,7 @@ export function TipsDrawer() {
                 cursor: 'pointer',
                 padding: 5,
                 display: 'inline-flex',
-                borderRadius: 6,
+                borderRadius: 'var(--radius-tag)',
               }}
             >
               {pinned ? <PinOff size={13} /> : <Pin size={13} />}
@@ -499,9 +445,8 @@ export function TipsDrawer() {
               type="button"
               onClick={() => {
                 setExpanded(false);
-                if (!pinned) setHiddenByUser(true); // 非锁定时收到边缘
               }}
-              title={pinned ? '关闭(锁定中,书继续显示)' : '关闭并收起到边缘'}
+              title={'关闭'}
               style={{
                 border: 'none',
                 background: 'transparent',
@@ -509,7 +454,7 @@ export function TipsDrawer() {
                 cursor: 'pointer',
                 padding: 5,
                 display: 'inline-flex',
-                borderRadius: 6,
+                borderRadius: 'var(--radius-tag)',
               }}
             >
               <X size={13} />
@@ -609,7 +554,7 @@ export function TipsDrawer() {
               return (
                 <div
                   key={t.id}
-                  className="border border-token-subtle bg-token-nested" style={{ position: 'relative', borderRadius: 12, borderLeft: `3px solid ${accentBorder}`, padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: 6 }}
+                  className="border border-token-subtle bg-token-nested" style={{ position: 'relative', borderRadius: 'var(--radius-control)', borderLeft: `3px solid ${accentBorder}`, padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: 6 }}
                 >
                   <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8 }}>
                     <span style={{ color: accentFg, marginTop: 1, flexShrink: 0, display: 'inline-flex' }}>
@@ -665,7 +610,7 @@ export function TipsDrawer() {
                         color: 'var(--accent-fg-violet)',
                         cursor: 'pointer',
                         padding: '6px 10px',
-                        borderRadius: 8,
+                        borderRadius: 'var(--radius-item)',
                         fontSize: 12,
                         fontWeight: 600,
                         display: 'inline-flex',
@@ -682,7 +627,7 @@ export function TipsDrawer() {
                         type="button"
                         onClick={() => handleMarkLearned(t.id)}
                         title="我已学会，停止自动推送新技巧"
-                        style={{ border: 'none', background: 'rgba(52,211,153,0.12)', color: 'var(--accent-fg-emerald)', cursor: 'pointer', padding: '6px 9px', borderRadius: 8, fontSize: 11.5, fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: 3, flexShrink: 0 }}
+                        style={{ border: 'none', background: 'rgba(52,211,153,0.12)', color: 'var(--accent-fg-emerald)', cursor: 'pointer', padding: '6px 9px', borderRadius: 'var(--radius-item)', fontSize: 11.5, fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: 3, flexShrink: 0 }}
                       >
                         <GraduationCap size={12} strokeWidth={2.4} />
                         已会
@@ -693,7 +638,7 @@ export function TipsDrawer() {
                         type="button"
                         onClick={() => handleDismissForever(t.id)}
                         title="不再提示这条"
-                        style={{ border: 'none', background: 'transparent', color: 'var(--text-muted)', cursor: 'pointer', padding: '6px 4px', borderRadius: 8, fontSize: 11, flexShrink: 0 }}
+                        style={{ border: 'none', background: 'transparent', color: 'var(--text-muted)', cursor: 'pointer', padding: '6px 4px', borderRadius: 'var(--radius-item)', fontSize: 11, flexShrink: 0 }}
                       >
                         不再提示
                       </button>

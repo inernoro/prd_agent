@@ -1,0 +1,34 @@
+{
+  "status": "draft",
+  "intent": "让 MAP 的每个后台页面像同一个产品：一个连续的面，一行页头，最多一圈边，把空间留给用户要用的内容。",
+  "problems": [
+    "各页自己写页签、查找框和列表行，用户换一个页面就像换了一个产品。",
+    "常用的、偶尔用的和冷门工具挤在同一排，通知随时弹出来，用户分不清该看哪。",
+    "页头套横条、卡片套卡片、控件各描一圈边，内容被挤到屏幕中间的小块里。",
+    "页面自带背景和画布动画，停着不动也在重绘。",
+    "新页面没有可以照着做的起步代码，每次从头猜样式。"
+  ],
+  "nonGoals": [
+    "公开的品牌页、阅读页、刊物版面和视觉创作画布保留各自的样子。",
+    "业务规则、权限和信息架构由各模块维护。",
+    "CDS 自己的界面用 FW-CDS-UI。"
+  ],
+  "scope": {
+    "system": "MAP",
+    "modules": ["prd-admin 后台页面", "百宝箱里的智能体", "设置与管理页"]
+  },
+  "owner": "MAP 前端维护",
+  "ruleSources": [
+    { "rule": "R-11、R-12、R-13、R-14", "from": "2026-12-03 全站界面改版，用户以知识库页头为基准确认", "evidence": "prd-admin/src/components/design/SegmentPills.tsx 与 GlassCard 的守卫测试" },
+    { "rule": "R-16", "from": "非常用页面统一改版", "evidence": "prd-admin/src/components/design/ListPage.tsx" },
+    { "rule": "R-24 到 R-28", "from": "2026-12-04 用户指出手机首页图标像安卓，要求常用功能一到三步到位、手机有自己的规范", "evidence": "prd-admin/src/lib/mobileEntries.test.ts 与 .claude/skills/map-design/scripts/measure.mjs" },
+    { "rule": "R-19 到 R-23", "from": "2026-12-04 知识库目录、菜单和通知改版，用户要求分清重点、次重点和冷门工具", "evidence": "prd-admin/src/components/ui/__tests__/ContextMenu.test.tsx 与 docBrowserRow.test.ts" },
+    { "rule": "R-17", "from": "闲置重绘实测，两页停着不动每秒仍画 64 帧", "evidence": "prd-admin/src/lib/__tests__/pageSurfaceGuard.test.ts" },
+    { "rule": "R-01 到 R-10", "from": "FW-MAP-ADMIN v1", "evidence": "编号和含义沿用，R-05、R-06 写得更具体" },
+    { "rule": "R-02、R-03", "from": "双主题棘轮测试", "evidence": "prd-admin/src/lib/__tests__/themeHardcodeRatchet.test.ts" }
+  ],
+  "moduleDiffs": [
+    { "module": "视觉创作", "diff": "画布铺满整屏，工具浮在画布上", "reason": "画布本身就是内容，需要全部空间。", "decision": "module" },
+    { "module": "产品智能体", "diff": "保留自己的导航和配色", "reason": "已有独立确认过的整套设计。", "decision": "module" }
+  ]
+}

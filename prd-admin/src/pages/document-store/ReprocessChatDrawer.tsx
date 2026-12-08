@@ -78,7 +78,7 @@ function ToolboxIcon({ name, size = 14 }: { name?: string; size?: number }) {
   const hue = (name && TOOLBOX_ICON_HUE[name]) ?? 210;
   return (
     <span
-      className="inline-flex items-center justify-center rounded-[6px]"
+      className="inline-flex items-center justify-center rounded"
       style={{
         width: size + 12,
         height: size + 12,
@@ -1927,7 +1927,7 @@ export function ReprocessChatDrawer({
       className="surface-backdrop fixed inset-0 z-[1200] flex justify-end"
       data-drawer="reprocess-chat"
       initial={{ backgroundColor: 'rgba(0,0,0,0)' }}
-      animate={{ backgroundColor: 'rgba(0,0,0,0.45)' }}
+      animate={{ backgroundColor: 'var(--modal-overlay)' }}
       exit={{ backgroundColor: 'rgba(0,0,0,0)' }}
       transition={{ duration: 0.2 }}
       onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}
@@ -1943,7 +1943,7 @@ export function ReprocessChatDrawer({
         {/* Header */}
         <div className="surface-panel-header flex items-center justify-between px-5 py-4 shrink-0 border-b border-token-subtle">
           <div className="flex items-center gap-2.5 min-w-0">
-            <div className="surface-action-accent flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-[10px]">
+            <div className="surface-action-accent flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-lg">
               <Wand2 size={16} />
             </div>
             <div className="min-w-0">
@@ -1966,14 +1966,14 @@ export function ReprocessChatDrawer({
                 onClick={handleNewConversation}
                 disabled={isBusy}
                 title="清空当前对话，开启全新 AI 对话"
-                className="flex h-7 items-center gap-1 rounded-[8px] px-2 text-[11px] text-token-muted hover-bg-soft transition-colors disabled:opacity-50"
+                className="flex h-7 items-center gap-1 rounded-md px-2 text-[11px] text-token-muted hover-bg-soft transition-colors disabled:opacity-50"
               >
                 <Plus size={13} /> 新对话
               </button>
             )}
             <button
               onClick={onClose}
-              className="flex h-7 w-7 items-center justify-center rounded-[8px] text-token-muted hover-bg-soft transition-colors"
+              className="flex h-7 w-7 items-center justify-center rounded-md text-token-muted hover-bg-soft transition-colors"
             >
               <X size={16} />
             </button>
@@ -1996,7 +1996,7 @@ export function ReprocessChatDrawer({
             ref={pickerBtnRef}
             onClick={() => dispatchLayer('toggle-picker')}
             disabled={loadingAgents || docGateBlocksInput}
-            className="w-full flex items-center gap-2.5 rounded-[10px] px-3 py-2.5 transition-all disabled:opacity-60"
+            className="w-full flex items-center gap-2.5 rounded-lg px-3 py-2.5 transition-all disabled:opacity-60"
             style={{
               background: active
                 ? 'rgba(168,85,247,0.12)'
@@ -2011,7 +2011,7 @@ export function ReprocessChatDrawer({
                 <ToolboxIcon name={activeLabel.icon} size={13} />
               ) : activeLabel.kind === 'general' ? (
                 <span
-                  className="inline-flex items-center justify-center rounded-[6px]"
+                  className="inline-flex items-center justify-center rounded"
                   style={{
                     width: 25, height: 25,
                     background: 'rgba(217,119,87,0.18)',
@@ -2023,7 +2023,7 @@ export function ReprocessChatDrawer({
                 </span>
               ) : (
                 <span
-                  className="inline-flex items-center justify-center rounded-[6px]"
+                  className="inline-flex items-center justify-center rounded"
                   style={{
                     width: 25, height: 25,
                     background: 'rgba(34,197,94,0.18)',
@@ -2035,7 +2035,7 @@ export function ReprocessChatDrawer({
                 </span>
               )
             ) : (
-              <span className="inline-flex items-center justify-center rounded-[6px]"
+              <span className="inline-flex items-center justify-center rounded"
                 style={{
                   width: 25, height: 25,
                   background: 'var(--nested-block-bg)',
@@ -2077,7 +2077,7 @@ export function ReprocessChatDrawer({
                  * 浅色主题下 token 解析成深色档，深字压深底（实测约 2.8:1）。
                  * 标成暗岛让区域内 token 翻回暗色档。
                  */
-                className="surface-tone-dark absolute left-5 right-5 mt-1.5 rounded-[12px] shadow-2xl overflow-hidden"
+                className="surface-tone-dark absolute left-5 right-5 mt-1.5 rounded-lg shadow-2xl overflow-hidden"
                 style={{
                   background: 'rgba(20, 18, 26, 0.98)',
                   border: '1px solid var(--border-subtle)',
@@ -2144,7 +2144,7 @@ export function ReprocessChatDrawer({
                         key={agent.id}
                         icon={
                           <span
-                            className="inline-flex items-center justify-center rounded-[6px]"
+                            className="inline-flex items-center justify-center rounded"
                             style={{
                               width: 26, height: 26,
                               background: 'rgba(34,197,94,0.18)',
@@ -2172,7 +2172,7 @@ export function ReprocessChatDrawer({
 
                     >
                       <span
-                        className="inline-flex items-center justify-center rounded-[6px]"
+                        className="inline-flex items-center justify-center rounded"
                         style={{
                           width: 26, height: 26,
                           background: 'rgba(96,165,250,0.18)',
@@ -2209,7 +2209,7 @@ export function ReprocessChatDrawer({
         {activeCapability && !docLoadError && (
           <div className="px-5 pb-2 shrink-0">
             <div
-              className="rounded-[8px] px-2.5 py-1.5 text-[10px] flex items-start gap-1.5"
+              className="rounded-md px-2.5 py-1.5 text-[10px] flex items-start gap-1.5"
               style={{
                 background: 'rgba(168,85,247,0.10)',
                 border: '1px solid rgba(168,85,247,0.22)',
@@ -2309,7 +2309,7 @@ export function ReprocessChatDrawer({
             ))
           )}
           {error && (
-            <div className="rounded-[10px] p-3 text-[11px] flex items-start gap-2"
+            <div className="rounded-lg p-3 text-[11px] flex items-start gap-2"
               style={{
                 background: 'rgba(239,68,68,0.10)',
                 border: '1px solid rgba(239,68,68,0.25)',
@@ -2342,7 +2342,7 @@ export function ReprocessChatDrawer({
                     value={selectedParams[p.key] ?? p.default ?? ''}
                     onChange={(e) => setSelectedParams((prev) => ({ ...prev, [p.key]: e.target.value }))}
                     disabled={isBusy}
-                    className="prd-field rounded-[8px] px-2 py-1 text-[11px] text-token-primary outline-none disabled:opacity-60"
+                    className="prd-field rounded-md px-2 py-1 text-[11px] text-token-primary outline-none disabled:opacity-60"
                   >
                     {p.options.map((o) => (
                       <option key={o.value} value={o.value}>{o.label}</option>
@@ -2388,7 +2388,7 @@ export function ReprocessChatDrawer({
               }
               disabled={isBusy || docGateBlocksInput}
               rows={2}
-              className="prd-field flex-1 resize-none rounded-[10px] px-3 py-2 text-[12px] outline-none disabled:opacity-60"
+              className="prd-field flex-1 resize-none rounded-lg px-3 py-2 text-[12px] outline-none disabled:opacity-60"
             />
             <Button
               variant="primary"
@@ -2483,7 +2483,7 @@ export function AgentDelegateBar({
                 // 悬浮就能看懂它是干嘛的 + 通用体什么时候会自己找它
                 title={`${d.name}\n${d.description}\n${d.hint}${item ? '' : '\n（当前不可用）'}`}
                 aria-label={`${d.name}：${d.hint}`}
-                className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-[8px] transition-all disabled:opacity-40"
+                className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md transition-all disabled:opacity-40"
                 style={{
                   background: picked ? `${d.accent}2E` : 'var(--nested-block-bg)',
                   border: `1px solid ${picked ? d.accent : 'var(--border-faint)'}`,
@@ -2576,7 +2576,7 @@ function EmptyState({ loadingDoc, entryTitle, hasAgent, docLoadError, mode }: {
   if (loadingDoc) {
     return (
       <div className="flex flex-col items-center justify-center h-full text-center gap-3 py-12">
-        <div className="surface-action-accent flex h-12 w-12 items-center justify-center rounded-[14px] animate-pulse">
+        <div className="surface-action-accent flex h-12 w-12 items-center justify-center rounded-xl animate-pulse">
           <FileText size={20} />
         </div>
         <div>
@@ -2593,7 +2593,7 @@ function EmptyState({ loadingDoc, entryTitle, hasAgent, docLoadError, mode }: {
   if (docLoadError) {
     return (
       <div className="flex flex-col items-center justify-center h-full text-center gap-3 py-12">
-        <div className="flex h-12 w-12 items-center justify-center rounded-[14px]"
+        <div className="flex h-12 w-12 items-center justify-center rounded-xl"
           style={{
             background: 'rgba(239,68,68,0.12)',
             border: '1px solid rgba(239,68,68,0.25)',
@@ -2616,7 +2616,7 @@ function EmptyState({ loadingDoc, entryTitle, hasAgent, docLoadError, mode }: {
   if (mode === 'short-video') {
     return (
       <div className="flex flex-col items-center justify-center h-full text-center gap-3 py-12">
-        <div className="surface-action-accent flex h-12 w-12 items-center justify-center rounded-[14px]">
+        <div className="surface-action-accent flex h-12 w-12 items-center justify-center rounded-xl">
           <Video size={20} />
         </div>
         <div>
@@ -2635,7 +2635,7 @@ function EmptyState({ loadingDoc, entryTitle, hasAgent, docLoadError, mode }: {
   }
   return (
     <div className="flex flex-col items-center justify-center h-full text-center gap-3 py-12">
-      <div className="surface-action-accent flex h-12 w-12 items-center justify-center rounded-[14px]">
+      <div className="surface-action-accent flex h-12 w-12 items-center justify-center rounded-xl">
         <Wand2 size={20} />
       </div>
       <div>
@@ -2728,7 +2728,7 @@ function MessageBubble({
     return (
       <div className="flex justify-end">
         <div
-          className="rounded-[14px] px-3.5 py-2 text-[12px] max-w-[80%] break-words whitespace-pre-wrap"
+          className="rounded-xl px-3.5 py-2 text-[12px] max-w-[80%] break-words whitespace-pre-wrap"
           style={{
             background: 'linear-gradient(135deg, rgba(96,165,250,0.18), rgba(168,85,247,0.14))',
             border: '1px solid rgba(96,165,250,0.25)',
@@ -2736,7 +2736,7 @@ function MessageBubble({
           }}
         >
           {msg.invoker && (
-            <span className="inline-flex items-center gap-1 mr-2 mb-1 px-1.5 py-0.5 rounded-[5px] text-[9.5px] font-semibold"
+            <span className="inline-flex items-center gap-1 mr-2 mb-1 px-1.5 py-0.5 rounded text-[9.5px] font-semibold"
               style={{ background: 'var(--nested-block-bg)' }}
             >
               {msg.invoker.kind === 'toolbox' ? <Sparkles size={9} /> : <Bot size={9} />}
@@ -2759,10 +2759,10 @@ function MessageBubble({
   return (
     <div className="flex">
       <div
-        className="rounded-[14px] p-3 text-[12px] max-w-[88%] w-full"
+        className="rounded-xl p-3 text-[12px] max-w-[88%] w-full"
         style={{
           background: 'var(--nested-block-bg)',
-          border: '1px solid var(--border-subtle)',
+          border: '1px solid transparent',
         }}
       >
         <div className="text-[10px] text-token-muted mb-1.5 flex items-center gap-1.5">
@@ -2790,7 +2790,7 @@ function MessageBubble({
             正文一来就收起——它是过程不是产物，不该跟答案抢主视觉。 */}
         {msg.thinking && !msg.content && (
           <div
-            className="mb-2 rounded-[9px] px-2.5 py-1.5 text-[11px] whitespace-pre-wrap"
+            className="mb-2 rounded-md px-2.5 py-1.5 text-[11px] whitespace-pre-wrap"
             style={{
               background: 'var(--bg-elevated)',
               border: '1px solid var(--border-faint)',
@@ -2809,7 +2809,7 @@ function MessageBubble({
             {(msg.tools ?? []).map((card, index) => (
               <div
                 key={card.toolUseId ?? `${card.tool}-${index}`}
-                className="flex items-center gap-2 rounded-[9px] px-2.5 py-1.5 text-[11px]"
+                className="flex items-center gap-2 rounded-md px-2.5 py-1.5 text-[11px]"
                 style={{
                   background: 'var(--bg-elevated)',
                   border: '1px solid var(--border-faint)',
@@ -2852,8 +2852,8 @@ function MessageBubble({
               return (
                 <div
                   key={`${art.url}-${i}`}
-                  className="rounded-[10px] overflow-hidden"
-                  style={{ border: '1px solid var(--border-subtle)', background: 'var(--nested-block-bg)' }}
+                  className="rounded-lg overflow-hidden"
+                  style={{ border: '1px solid transparent', background: 'var(--nested-block-bg)' }}
                 >
                   <img
                     src={art.url ?? ''}
@@ -3019,7 +3019,7 @@ function ApplyBtn({
       onClick={onClick}
       disabled={disabled || busy}
       title={title ?? label}
-      className="inline-flex items-center gap-1 rounded-[7px] px-2.5 py-1.5 text-[10px] font-medium hover-bg-soft disabled:opacity-50 disabled:cursor-not-allowed transition-colors whitespace-nowrap"
+      className="inline-flex items-center gap-1 rounded-md px-2.5 py-1.5 text-[10px] font-medium hover-bg-soft disabled:opacity-50 disabled:cursor-not-allowed transition-colors whitespace-nowrap"
       style={{ background: bg, color, border }}
     >
       {busy ? <RotateCw size={10} className="animate-spin" /> : icon}
@@ -3055,13 +3055,13 @@ function CreateAgentModal({
     <motion.div
       className="surface-backdrop fixed inset-0 z-[1210] flex items-center justify-center px-4"
       initial={{ backgroundColor: 'rgba(0,0,0,0)' }}
-      animate={{ backgroundColor: 'rgba(0,0,0,0.55)' }}
+      animate={{ backgroundColor: 'var(--modal-overlay)' }}
       exit={{ backgroundColor: 'rgba(0,0,0,0)' }}
       transition={{ duration: 0.18 }}
       onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}
     >
       <motion.div
-        className="surface-popover flex flex-col rounded-[14px] border border-token-subtle"
+        className="surface-popover flex flex-col rounded-3xl border border-token-subtle"
         style={{ width: 'min(560px, 96vw)', maxHeight: '85vh', minHeight: 0 }}
         initial={{ scale: 0.96, opacity: 0 }}
         animate={{ scale: 1, opacity: 1 }}
@@ -3069,7 +3069,7 @@ function CreateAgentModal({
       >
         <div className="flex items-center justify-between px-5 py-4 border-b border-token-subtle shrink-0">
           <div className="flex items-center gap-2">
-            <div className="surface-action-accent flex h-7 w-7 items-center justify-center rounded-[8px]">
+            <div className="surface-action-accent flex h-7 w-7 items-center justify-center rounded-md">
               <Bot size={14} />
             </div>
             <div>
@@ -3080,7 +3080,7 @@ function CreateAgentModal({
             </div>
           </div>
           <button onClick={onClose}
-            className="flex h-7 w-7 items-center justify-center rounded-[8px] text-token-muted hover-bg-soft"
+            className="flex h-7 w-7 items-center justify-center rounded-md text-token-muted hover-bg-soft"
           >
             <X size={14} />
           </button>
@@ -3096,7 +3096,7 @@ function CreateAgentModal({
               onChange={(e) => setLabel(e.target.value)}
               maxLength={30}
               placeholder="例如：高级摘要 / 故事改写 / 风险扫描"
-              className="prd-field w-full rounded-[8px] px-3 py-2 text-[12px] outline-none"
+              className="prd-field w-full rounded-md px-3 py-2 text-[12px] outline-none"
             />
           </div>
           <div>
@@ -3106,7 +3106,7 @@ function CreateAgentModal({
               onChange={(e) => setDescription(e.target.value)}
               maxLength={200}
               placeholder="一句话说明这个智能体擅长什么"
-              className="prd-field w-full rounded-[8px] px-3 py-2 text-[12px] outline-none"
+              className="prd-field w-full rounded-md px-3 py-2 text-[12px] outline-none"
             />
           </div>
           <div>
@@ -3119,7 +3119,7 @@ function CreateAgentModal({
               maxLength={8000}
               rows={10}
               placeholder={'例：你是文档质量审计员。任务：把用户给的文档输出 Markdown 报告 ...'}
-              className="prd-field w-full resize-y rounded-[8px] px-3 py-2 text-[12px] outline-none font-mono leading-relaxed"
+              className="prd-field w-full resize-y rounded-md px-3 py-2 text-[12px] outline-none font-mono leading-relaxed"
               style={{ minHeight: 200 }}
             />
             <p className="mt-1 text-[10px] text-token-muted">

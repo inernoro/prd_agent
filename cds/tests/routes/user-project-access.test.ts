@@ -24,7 +24,7 @@ import { flushAllJsonStateStores } from '../../src/infra/state-store/json-backin
 import { branchEvents } from '../../src/services/branch-events.js';
 import { ExecutorRegistry } from '../../src/scheduler/executor-registry.js';
 import type { AccessRequest, CdsConfig } from '../../src/types.js';
-import { versionedDesignFixture, withAcceptanceStandard } from '../helpers/versioned-design-fixture.js';
+import { passedStates, versionedDesignFixture, withAcceptanceStandard } from '../helpers/versioned-design-fixture.js';
 
 describe('human project grants through the production server', () => {
   let dir: string;
@@ -156,18 +156,51 @@ describe('human project grants through the production server', () => {
     vi.unstubAllEnvs();
   });
 
+  it('accepts browser timing from a member through the real access middleware', async () => {
+    const view = '4d'.repeat(16);
+    const response = await fetch(base + '/api/client-performance', { method: 'POST',
+      headers: { Cookie: member, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ kind: 'page', view, route: 'design', phase: 'waiting', from: 'navigation',
+        elapsedMs: 5300, browserAt: Date.now(), resources: [], path: '/private/suppressed' }) });
+    expect(response.status).toBe(204);
+    expect((await call('GET', '/api/cds-system/diagnostics/main-thread', member)).status).toBe(403);
+    const diagnostic = await call('GET', '/api/cds-system/diagnostics/main-thread');
+    expect(diagnostic.body.experience).toEqual(expect.arrayContaining([expect.objectContaining({ view, elapsedMs: 5300 })]));
+    expect(JSON.stringify(diagnostic.body.experience)).not.toContain('/private/suppressed');
+  });
+
   it('isolates project, cached branch and build-profile lists; old owner keeps global access', async () => {
     expect((await call('GET', '/api/projects', member)).body).toMatchObject({ projects: [], canManageProjects: false });
+    expect((await call('GET', '/api/projects?view=workspace-picker', member)).body.projects).toEqual([]);
     // Warm the all-project cache as owner before the member request.
     expect((await call('GET', '/api/branches')).body.branches).toHaveLength(2);
     expect((await grant(['project-a'])).status).toBe(200);
     expect((await call('GET', '/api/projects', member)).body.projects.map((p: any) => p.id)).toEqual(['project-a']);
+    expect((await call('GET', '/api/projects?view=workspace-picker', member)).body.projects.map((p: { id: string }) => p.id)).toEqual(['project-a']);
     const branches = await call('GET', '/api/branches', member);
     expect(branches.body.branches.map((b: any) => b.projectId)).toEqual(['project-a']);
     expect(branches.body.capacity).toBeUndefined();
     expect((await call('GET', '/api/build-profiles', member)).body.profiles.map((p: any) => p.projectId)).toEqual(['project-a']);
     expect((await call('GET', '/api/projects')).body.projects).toHaveLength(2);
     expect((await call('GET', '/api/projects')).body.canManageProjects).toBe(true);
+  });
+
+  it('keeps normal workspace authorization even in an authenticated preview with a demo project', async () => {
+    const id = 'preview-demo';
+    const at = new Date().toISOString();
+    state.addProject({ id, slug: id, name: '演示项目', kind: 'git', createdAt: at, updatedAt: at });
+    for (const previewMode of ['0', '1']) {
+      vi.stubEnv('CDS_PREVIEW_INSTANCE', previewMode);
+      expect((await call('GET', '/api/projects')).body.workspaceDemoProjectId).toBeUndefined();
+      const planning = await call('GET', `/api/projects/${id}/planning?timeline=1`);
+      const design = await call('GET', `/api/projects/${id}/design?view=summary`);
+      expect(planning.status).toBe(200);
+      expect(planning.body).toMatchObject({ projectId: id, decisions: [] });
+      expect(planning.body.permissions).toContain('write');
+      expect(design).toMatchObject({ status: 200, body: { projectId: id, designs: [], permissions: { write: true } } });
+      expect((await call('GET', `/api/projects/${id}/planning`, member)).status).toBe(404);
+      expect((await call('GET', `/api/projects/${id}/design`, member)).status).toBe(404);
+    }
   });
 
   it('returns only public preview inputs to members, preserving the owner config', async () => {
@@ -1484,6 +1517,7 @@ describe('human project grants through the production server', () => {
       write('思路.md', `# Goal（V${revision}）\nKeep the original design journey.`);
       write('交付说明.md', `# Delivery（V${revision}）\nThe same screen and rule identify the draft across credential renewals.`);
       write('dist/index.html', `<!doctype html><html><body><h1>${title}</h1></body></html>`);
+      writeJson('checks/states.json', passedStates({ screens: [{ id: 'main' }] }, `<!doctype html><html><body><h1>${title}</h1></body></html>`));
       writeJson('checks/result.json', { total: 0, passed: 0, items: [] });
       writeJson('versions.json', { versions: designHistory });
       const history = designHistory.map(previous => {

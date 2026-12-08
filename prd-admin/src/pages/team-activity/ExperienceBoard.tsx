@@ -7,7 +7,7 @@
  */
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Activity, Megaphone, Bug, Users, Clock } from 'lucide-react';
+import { Bug, Users, Clock } from 'lucide-react';
 import { GlassCard } from '@/components/design';
 import { MapSpinner } from '@/components/ui/VideoLoader';
 import { listDefects } from '@/services';
@@ -16,15 +16,15 @@ import type { BehaviorInsight } from '@/services/contracts/teamActivity';
 import { getInsightKindMeta } from './insightKinds';
 import { ActivitySectionState } from './ActivitySectionState';
 
-const RED = '#f8717a';
-const AMBER = '#fbbf24';
+const RED = 'var(--semantic-danger-text)';
+const AMBER = 'var(--semantic-warning-text)';
 
 /** 真实缺陷严重度 → 标签 + 色（与缺陷管理一致口径） */
 const SEVERITY_META: Record<string, { label: string; color: string }> = {
   critical: { label: '致命', color: RED },
   major: { label: '严重', color: RED },
   minor: { label: '一般', color: AMBER },
-  trivial: { label: '轻微', color: 'rgba(94,234,212,0.7)' },
+  trivial: { label: '轻微', color: 'var(--text-muted)' },
 };
 
 /** 严重度近似：报错 > 秒退 > 慢/横跳 > 停留；同档按影响人数 × log(频次) */
@@ -122,7 +122,6 @@ export function ExperienceBoard({
       <GlassCard className="overflow-hidden h-full flex flex-col voc-board-card" style={{ padding: 0, minHeight: 0 }}>
         <Header />
         <div className="flex-1 min-h-0 flex flex-col items-center justify-center gap-2.5 text-center">
-          <span className="w-3 h-3 rounded-full" style={{ background: '#34d399', boxShadow: '0 0 0 5px rgba(52,211,153,0.16)' }} />
           <span className="text-sm text-semantic-success">两个声道都很安静</span>
           <span className="text-[12px] text-token-muted">既无遥测痛点也无用户提交的缺陷。可换时间范围，或</span>
           {onSwitchHeatmap ? (
@@ -146,21 +145,20 @@ export function ExperienceBoard({
         {/* 左声道：行为之声 = 遥测自动发现的痛点 */}
         {loading || error ? <ActivitySectionState title="行为之声" loading={loading} error={error} onRetry={onRetry} /> : <BehaviorChannel items={behaviorVoice} onSelectTarget={onSelectTarget} />}
         {/* 右声道：用户之声 = 用户主动提交的真实缺陷 */}
-        <UserChannel defects={windowedDefects} error={defectsErr} startIdx={behaviorVoice.length} onOpenDefect={() => navigate('/defect-agent')} />
+        <UserChannel defects={windowedDefects} error={defectsErr} onOpenDefect={() => navigate('/defect-agent')} />
       </div>
       <style>{`
         /* Bento 桌面：本格 row-span-1（≈220px），卡撑满格高、内容区内部滚动，不给硬 min-height 撑破矮格；
            窄屏单图视图无 grid 撑高，给 min-height 让声道看板有足够展开高度。 */
         @media (max-width: 1023px) { .voc-board-card { min-height: 320px; } }
-        @keyframes voc-board-in { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }`}</style>
+        `}</style>
     </GlassCard>
   );
 }
 
-function ChannelHead({ icon: Icon, tint, title, subtitle }: { icon: typeof Activity; tint: string; title: string; subtitle: string }) {
+function ChannelHead({ title, subtitle }: { title: string; subtitle: string }) {
   return (
     <div className="viz-sticky-surface flex items-center gap-2 px-1 sticky top-0 z-[1] py-1.5">
-      <Icon size={14} className="shrink-0" style={{ color: tint }} />
       {/* 标题不折叠（如「行为之声」四字），副标过窄时截断让位 */}
       <span className="text-[12.5px] font-semibold text-token-primary whitespace-nowrap shrink-0">{title}</span>
       <span className="text-[10.5px] text-token-muted truncate min-w-0">{subtitle}</span>
@@ -178,13 +176,13 @@ function BehaviorChannel({
 }) {
   return (
     <div className="flex flex-col gap-2 min-w-0">
-      <ChannelHead icon={Activity} tint="rgba(94,234,212,0.85)" title="行为之声" subtitle={`遥测自动发现 · ${items.length} 项`} />
+      <ChannelHead title="行为之声" subtitle={`遥测自动发现 · ${items.length} 项`} />
       {items.length === 0 ? (
-        <div className="text-[11px] text-token-muted px-2 py-4 text-center border border-dashed border-token-subtle rounded-lg">
+        <div className="text-[11px] text-token-muted px-2 py-4 text-center">
           遥测暂无痛点
         </div>
       ) : (
-        items.map((it, i) => {
+        items.map((it) => {
           const meta = getInsightKindMeta(it.kind);
           const KIcon = meta.icon;
           const clickable = (it.kind === 'api-error' || it.kind === 'slow-endpoint') && !!onSelectTarget;
@@ -195,19 +193,13 @@ function BehaviorChannel({
               disabled={!clickable}
               onClick={clickable ? () => onSelectTarget!(it.target, { label: `${it.kindLabel} · ${it.target}`, metric: it.metric, kind: it.kind }) : undefined}
               title={clickable ? `下钻 ${it.target}` : it.target}
-              className="surface-row flex flex-col gap-1.5 rounded-lg px-2.5 py-2 text-left border border-token-subtle transition-colors hover-border-token"
-              style={{
-                cursor: clickable ? 'pointer' : 'default',
-                animation: 'voc-board-in .35s ease both',
-                animationDelay: `${i * 35}ms`,
-              }}
+              className="flex flex-col gap-0.5 rounded-lg px-2 py-1.5 text-left transition-colors hover-bg-soft"
+              style={{ cursor: clickable ? 'pointer' : 'default' }}
             >
               <div className="flex items-center gap-1.5 min-w-0">
-                <span className="w-5 h-5 rounded flex items-center justify-center shrink-0" style={{ background: meta.soft }}>
-                  <KIcon size={11} style={{ color: meta.accent }} />
-                </span>
-                <span className="text-[11px] font-semibold shrink-0" style={{ color: meta.text }}>{it.kindLabel}</span>
-                <span className="text-[11px] text-token-muted font-mono truncate">{it.target}</span>
+                <KIcon size={12} className="shrink-0" style={{ color: meta.accent }} />
+                <span className="shrink-0 text-[13px] text-token-primary">{it.kindLabel}</span>
+                <span className="truncate text-[12px] text-token-muted">{it.target}</span>
               </div>
               <div className="flex items-center gap-2 flex-wrap">
                 <span className="text-[10.5px] text-semantic-warning font-mono tabular-nums">{it.metric}</span>
@@ -234,32 +226,30 @@ function BehaviorChannel({
 function UserChannel({
   defects,
   error,
-  startIdx,
   onOpenDefect,
 }: {
   defects: DefectReport[] | null;
   error: string | null;
-  startIdx: number;
   onOpenDefect: () => void;
 }) {
   return (
     <div className="flex flex-col gap-2 min-w-0">
-      <ChannelHead icon={Megaphone} tint="rgba(167,139,250,0.85)" title="用户之声" subtitle={`真实缺陷 · ${defects?.length ?? 0} 条`} />
+      <ChannelHead title="用户之声" subtitle={`真实缺陷 · ${defects?.length ?? 0} 条`} />
       {defects === null ? (
         <div className="flex items-center justify-center gap-2 py-6 text-[11px] text-token-muted">
           <MapSpinner size={12} />
           正在拉取用户提交的缺陷…
         </div>
       ) : error ? (
-        <div className="text-[11px] text-semantic-warning px-2 py-4 text-center border border-dashed border-token-subtle rounded-lg">
+        <div className="text-[11px] text-semantic-warning px-2 py-4 text-center">
           需接入缺陷数据源（{error}）
         </div>
       ) : defects.length === 0 ? (
-        <div className="text-[11px] text-token-muted px-2 py-4 text-center border border-dashed border-token-subtle rounded-lg">
+        <div className="text-[11px] text-token-muted px-2 py-4 text-center">
           暂无用户提交的缺陷
         </div>
       ) : (
-        defects.map((d, i) => {
+        defects.map((d) => {
           const sev = SEVERITY_META[d.severity] ?? { label: d.severity, color: AMBER };
           const title = d.title || d.rawContent?.split('\n').find((l) => l.trim())?.trim() || d.defectNo;
           return (
@@ -268,21 +258,13 @@ function UserChannel({
               type="button"
               onClick={onOpenDefect}
               title={`在缺陷管理中查看 ${d.defectNo}`}
-              className="surface-row flex flex-col gap-1.5 rounded-lg px-2.5 py-2 text-left border border-token-subtle transition-colors hover-border-token cursor-pointer"
-              style={{
-                animation: 'voc-board-in .35s ease both',
-                animationDelay: `${(startIdx + i) * 35}ms`,
-              }}
+              className="flex cursor-pointer flex-col gap-0.5 rounded-lg px-2 py-1.5 text-left transition-colors hover-bg-soft"
             >
               <div className="flex items-center gap-1.5 min-w-0">
-                <span className="w-5 h-5 rounded flex items-center justify-center shrink-0" style={{ background: `${sev.color}1f` }}>
-                  <Bug size={11} style={{ color: sev.color }} />
-                </span>
-                <span className="text-[11px] font-semibold shrink-0" style={{ color: sev.color }}>{sev.label}</span>
-                <span className="text-[11.5px] text-token-primary truncate">{title}</span>
+                <span aria-hidden className="h-2 w-2 shrink-0 rounded-full" style={{ background: sev.color }} title={sev.label} />
+                <span className="truncate text-[13px] text-token-primary">{title}</span>
               </div>
               <div className="flex items-center gap-2 flex-wrap text-[10.5px] text-token-muted tabular-nums">
-                <span className="font-mono text-token-muted">{d.defectNo}</span>
                 {d.reporterName ? (
                   <span className="inline-flex items-center gap-1">
                     <Users size={10} />
@@ -308,8 +290,7 @@ function Header() {
       <span className="text-[13px] font-semibold text-token-primary inline-flex items-center gap-2.5 min-w-0 flex-wrap">
         <span className="whitespace-nowrap">声道看板</span>
         <span className="hidden sm:inline-flex text-[11px] text-token-muted font-normal items-center gap-1.5 whitespace-nowrap">
-          <Megaphone size={12} className="text-semantic-cyan" />
-          行为之声（遥测痛点）+ 用户之声（真实缺陷）
+          系统测到的，和同事提的
         </span>
       </span>
     </div>

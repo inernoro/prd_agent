@@ -228,6 +228,19 @@ describe('Projects router (P4 Part 2)', () => {
       expect(typeof project.updatedAt).toBe('string');
     });
 
+    it('workspace picker preserves project order and sends only picker fields', async () => {
+      ensureLegacyProject(stateService);
+      stateService.addProject({ id: 'second', slug: 'second', name: 'Second', aliasName: 'Second alias', kind: 'git',
+        customEnv: { INTERNAL_TOKEN: 'fixture' }, createdAt: 't', updatedAt: 't' });
+      const full = await request(server, 'GET', '/api/projects');
+      const picker = await request(server, 'GET', '/api/projects?view=workspace-picker');
+      expect(picker.status).toBe(200);
+      expect(picker.body.projects).toEqual(full.body.projects.map(({ id, name, aliasName }: Record<string, string>) => ({
+        id, name, ...(aliasName ? { aliasName } : {}),
+      })));
+      expect(picker.body.projects).toHaveLength(2);
+    });
+
     it('reflects the current branch count from state.json', async () => {
       ensureLegacyProject(stateService);
       const now = new Date().toISOString();

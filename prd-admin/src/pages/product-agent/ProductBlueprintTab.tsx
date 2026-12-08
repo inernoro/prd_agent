@@ -194,8 +194,8 @@ function StructureNodeModal({ productId, node, parentId, siblingCount, onClose, 
   };
 
   return createPortal(
-    <div className="fixed inset-0 z-[10000] flex items-center justify-center bg-black/55 p-4" onClick={onClose}>
-      <div className="flex w-full max-w-md flex-col rounded-xl border border-token-subtle bg-token-card" onClick={(e) => e.stopPropagation()}>
+    <div className="fixed inset-0 z-[10000] flex items-center justify-center bg-[var(--modal-overlay)] p-4" onClick={onClose}>
+      <div className="flex w-full max-w-md flex-col rounded-3xl border border-token-subtle bg-token-card" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-center justify-between border-b border-token-subtle px-4 py-3">
           <h3 className="text-sm font-semibold text-token-primary">{isNew ? (parentId ? '添加子节点' : '添加根节点') : '编辑节点'}</h3>
           <button onClick={onClose} className="text-token-muted hover-text-primary"><X size={18} /></button>
@@ -419,8 +419,8 @@ function RuleModal({ productId, rule, siblingCount, onClose, onSaved }: { produc
   };
 
   return createPortal(
-    <div className="fixed inset-0 z-[10000] flex items-center justify-center bg-black/55 p-4" onClick={onClose}>
-      <div className="flex w-full max-w-2xl flex-col rounded-xl border border-token-subtle bg-token-card" style={{ maxHeight: '88vh' }} onClick={(e) => e.stopPropagation()}>
+    <div className="fixed inset-0 z-[10000] flex items-center justify-center bg-[var(--modal-overlay)] p-4" onClick={onClose}>
+      <div className="flex w-full max-w-2xl flex-col rounded-3xl border border-token-subtle bg-token-card" style={{ maxHeight: '88vh' }} onClick={(e) => e.stopPropagation()}>
         <div className="flex items-center justify-between border-b border-token-subtle px-4 py-3"><h3 className="text-sm font-semibold text-token-primary">{rule ? '编辑规则' : '添加规则'}</h3><button onClick={onClose} className="text-token-muted hover-text-primary"><X size={18} /></button></div>
         <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4" style={{ overscrollBehavior: 'contain' }}>
           <div className="flex gap-3">
@@ -526,8 +526,8 @@ function TermModal({ productId, term, siblingCount, onClose, onSaved }: { produc
   };
 
   return createPortal(
-    <div className="fixed inset-0 z-[10000] flex items-center justify-center bg-black/55 p-4" onClick={onClose}>
-      <div className="flex w-full max-w-2xl flex-col rounded-xl border border-token-subtle bg-token-card" style={{ maxHeight: '88vh' }} onClick={(e) => e.stopPropagation()}>
+    <div className="fixed inset-0 z-[10000] flex items-center justify-center bg-[var(--modal-overlay)] p-4" onClick={onClose}>
+      <div className="flex w-full max-w-2xl flex-col rounded-3xl border border-token-subtle bg-token-card" style={{ maxHeight: '88vh' }} onClick={(e) => e.stopPropagation()}>
         <div className="flex items-center justify-between border-b border-token-subtle px-4 py-3"><h3 className="text-sm font-semibold text-token-primary">{term ? '编辑术语' : '添加术语'}</h3><button onClick={onClose} className="text-token-muted hover-text-primary"><X size={18} /></button></div>
         <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4" style={{ overscrollBehavior: 'contain' }}>
           <div className="flex gap-3">

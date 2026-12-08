@@ -224,9 +224,9 @@
   transition: opacity 0.15s ease;
 }
 .defect-md a:hover { opacity: 0.8; }
-.defect-md img { max-width: 100%; height: auto; border-radius: 8px; }
-.defect-md code { background: rgba(255,255,255,0.06); border-radius: 4px; padding: 1px 4px; font-size: 0.9em; overflow-wrap: anywhere; }
-.defect-md pre { background: var(--nested-block-bg); border: 1px solid var(--border-subtle); border-radius: 8px; padding: 10px; overflow: auto; margin: 0.5em 0; max-width: 100%; }
+.defect-md img { max-width: 100%; height: auto; border-radius: var(--radius-item); }
+.defect-md code { background: rgba(255,255,255,0.06); border-radius: var(--radius-tag); padding: 1px 4px; font-size: 0.9em; overflow-wrap: anywhere; }
+.defect-md pre { background: var(--nested-block-bg); border: 1px solid var(--border-subtle); border-radius: var(--radius-item); padding: 10px; overflow: auto; margin: 0.5em 0; max-width: 100%; }
 .defect-md pre code { background: transparent; border: 0; padding: 0; overflow-wrap: normal; word-break: normal; }
 .defect-md blockquote { border-left: 3px solid rgba(255,255,255,0.15); padding-left: 12px; margin: 0.5em 0; color: var(--text-muted); }
 .defect-md h1, .defect-md h2, .defect-md h3, .defect-md h4 { color: var(--text-primary); margin: 0.6em 0 0.3em; }
@@ -402,7 +402,7 @@
 
 .model-map-stage {
   position: relative;
-  border-radius: 18px;
+  border-radius: var(--radius-panel);
   border: 1px solid var(--border-subtle);
   background:
     radial-gradient(520px 360px at 50% 46%, rgba(250, 204, 21, 0.07) 0%, rgba(255,255,255,0.02) 44%, rgba(0,0,0,0) 74%),
@@ -500,7 +500,7 @@
   transform: translate(-50%, -50%);
   width: min(240px, 62%);
   padding: 12px 14px;
-  border-radius: 16px;
+  border-radius: var(--radius-card);
   background: rgba(15, 15, 18, 1);
   border: 1px solid rgba(255,255,255,0.14);
   box-shadow: 0 18px 60px rgba(0,0,0,0.42);
@@ -709,29 +709,6 @@
   100% { background-position: 0% 50%; }
 }
 
-/* 缺陷提交按钮呼吸动画（侧边栏常驻按钮用） */
-@keyframes defectSubmitBreath {
-  0%, 100% {
-    opacity: 0.4;
-    transform: scale(1);
-  }
-  50% {
-    opacity: 0.8;
-    transform: scale(1.08);
-  }
-}
-
-.defect-submit-breath {
-  animation: defectSubmitBreath 2.5s ease-in-out infinite;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .defect-submit-breath {
-    animation: none !important;
-    opacity: 0.6 !important;
-  }
-}
-
 /* 缺陷提交按钮持续闪烁动画（生图失败时触发，持续闪烁直到用户点击） */
 @keyframes defectSubmitFlash {
   0% {
@@ -776,7 +753,7 @@
   100% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0); }
 }
 .defect-field-flash {
-  border-radius: 12px;
+  border-radius: var(--radius-control);
   animation: defectFieldFlash 0.9s ease-in-out 1;
   pointer-events: none;
 }
@@ -1164,43 +1141,6 @@
 @media (prefers-reduced-motion: reduce) {
   .site-card-fresh,
   .site-card-fresh::before {
-    animation: none;
-  }
-}
-
-/* ── 作品广场：增强极光渐变背景（柔和漂移 + 呼吸） ── */
-.showcase-aurora {
-  position: absolute;
-  inset: -25%;
-  pointer-events: none;
-  background:
-    radial-gradient(ellipse 55% 45% at 22% 32%, rgba(99, 102, 241, 0.30) 0%, transparent 60%),
-    radial-gradient(ellipse 50% 55% at 78% 26%, rgba(168, 85, 247, 0.26) 0%, transparent 58%),
-    radial-gradient(ellipse 60% 45% at 60% 78%, rgba(236, 72, 153, 0.18) 0%, transparent 55%),
-    radial-gradient(ellipse 70% 40% at 38% 68%, rgba(59, 130, 246, 0.22) 0%, transparent 55%);
-  filter: blur(44px);
-  animation: showcaseAuroraDrift 26s ease-in-out infinite alternate;
-}
-.showcase-aurora::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  background:
-    radial-gradient(ellipse 45% 50% at 70% 40%, rgba(129, 140, 248, 0.22) 0%, transparent 60%),
-    radial-gradient(ellipse 55% 45% at 30% 60%, rgba(192, 132, 252, 0.18) 0%, transparent 58%);
-  animation: showcaseAuroraBreathe 18s ease-in-out infinite alternate;
-}
-@keyframes showcaseAuroraDrift {
-  0%   { transform: translate3d(-3%, -2%, 0) scale(1.05) rotate(0deg); }
-  100% { transform: translate3d(3%, 2%, 0) scale(1.15) rotate(4deg); }
-}
-@keyframes showcaseAuroraBreathe {
-  0%   { opacity: 0.55; transform: scale(1); }
-  100% { opacity: 1; transform: scale(1.12); }
-}
-@media (prefers-reduced-motion: reduce) {
-  .showcase-aurora,
-  .showcase-aurora::after {
     animation: none;
   }
 }

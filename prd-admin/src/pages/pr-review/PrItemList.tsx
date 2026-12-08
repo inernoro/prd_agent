@@ -17,7 +17,7 @@ export function PrItemList() {
 
   if (!authStatus?.connected) {
     return (
-      <div className="rounded-xl border border-token-subtle bg-token-nested p-10 flex flex-col items-center gap-3 text-token-secondary text-sm">
+      <div className="flex min-h-[280px] flex-col items-center justify-center gap-3 text-[13px] text-token-muted">
         <Inbox size={32} className="text-token-muted" />
         <div>请先连接 GitHub 账号，然后即可添加并审查任意有访问权限的 PR</div>
       </div>
@@ -26,7 +26,7 @@ export function PrItemList() {
 
   if (listLoading && items.length === 0) {
     return (
-      <div className="rounded-xl border border-token-subtle bg-token-nested">
+      <div>
         <MapSectionLoader text="加载列表..." />
       </div>
     );
@@ -34,7 +34,7 @@ export function PrItemList() {
 
   if (items.length === 0) {
     return (
-      <div className="rounded-xl border border-token-subtle bg-token-nested p-10 flex flex-col items-center gap-3 text-token-secondary text-sm">
+      <div className="flex min-h-[280px] flex-col items-center justify-center gap-3 text-[13px] text-token-muted">
         <Inbox size={32} className="text-token-muted" />
         <div>还没有添加任何 PR——在左侧粘贴 GitHub PR 链接即可开始</div>
       </div>

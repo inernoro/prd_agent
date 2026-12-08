@@ -96,12 +96,12 @@ export function ChecklistTab() {
   const doneCount = checkedSet.size;
 
   return (
-    <div className="h-full min-h-0 flex">
+    <div className="flex h-full min-h-0 flex-col gap-8 overflow-y-auto lg:flex-row lg:overflow-hidden">
       {/* 左：清单列表 */}
-      <div className="w-[320px] shrink-0 flex flex-col border-r border-token-subtle">
-        <div className="shrink-0 px-4 pt-5 pb-3 flex items-center gap-2">
+      <div className="flex w-full shrink-0 flex-col lg:w-[320px]">
+        <div className="shrink-0 pb-3 flex items-center gap-2">
           <div className="text-sm font-medium text-token-primary inline-flex items-center gap-1.5 flex-1">
-            <ListChecks className="w-4 h-4 text-emerald-400" />
+            <ListChecks className="w-4 h-4 text-token-muted" />
             排查清单
           </div>
           <button
@@ -157,14 +157,14 @@ export function ChecklistTab() {
       </div>
 
       {/* 右：清单详情 + 勾选运行 */}
-      <div className="flex-1 min-w-0 flex flex-col">
+      <div className="flex min-h-[420px] min-w-0 flex-col lg:min-h-0 lg:flex-1">
         {!selected ? (
           <div className="flex-1 flex items-center justify-center text-sm text-token-muted-faint">
             选择左侧清单查看排查步骤，逐项勾选完成排查。
           </div>
         ) : (
           <>
-            <div className="shrink-0 px-6 pt-5 pb-3 border-b border-token-subtle">
+            <div className="shrink-0 pb-3">
               <div className="flex items-start gap-2">
                 <div className="flex-1 min-w-0">
                   <div className="text-base font-medium text-token-primary">{selected.title}</div>
@@ -243,7 +243,7 @@ export function ChecklistTab() {
                     <span
                       className={`shrink-0 mt-0.5 w-5 h-5 rounded border flex items-center justify-center text-[11px] ${
                         isDone
-                          ? 'bg-emerald-500/30 border-emerald-400/50 text-emerald-200'
+                          ? 'bg-emerald-500/30 border-emerald-400/50 text-[color:var(--accent-fg-success)]'
                           : 'border-token-subtle text-token-muted'
                       }`}
                     >
@@ -394,15 +394,15 @@ function ChecklistEditorModal({
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 px-4"
+      className="fixed inset-0 z-[100] flex items-center justify-center bg-[var(--modal-overlay)] px-4"
       onClick={onClose}
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-2xl rounded-xl border border-token-subtle bg-token-card flex flex-col"
+        className="w-full max-w-2xl rounded-3xl border border-token-subtle bg-token-card flex flex-col"
         style={{ maxHeight: '85vh' }}
       >
-        <div className="shrink-0 flex items-center justify-between px-5 py-3.5 border-b border-token-subtle">
+        <div className="shrink-0 flex items-center justify-between px-5 py-3.5">
           <div className="text-sm font-medium text-token-primary">
             {initial ? '编辑排查清单' : '新建排查清单'}
           </div>
@@ -444,7 +444,7 @@ function ChecklistEditorModal({
               <label className="text-xs text-token-secondary">排查步骤</label>
               <button
                 onClick={addStep}
-                className="inline-flex items-center gap-1 text-xs text-emerald-300/80 hover:text-emerald-300"
+                className="inline-flex items-center gap-1 text-xs text-[color:var(--accent-fg-success)] hover:text-emerald-300"
               >
                 <Plus className="w-3 h-3" />
                 添加一步
@@ -480,14 +480,14 @@ function ChecklistEditorModal({
           </div>
           {error && <div className="text-xs text-rose-400">{error}</div>}
         </div>
-        <div className="shrink-0 flex justify-end gap-2 px-5 py-3.5 border-t border-token-subtle">
+        <div className="shrink-0 flex justify-end gap-2 px-5 py-3.5">
           <button onClick={onClose} className="px-3.5 py-1.5 rounded-lg text-sm text-token-secondary hover-bg-soft">
             取消
           </button>
           <button
             onClick={save}
             disabled={saving}
-            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-emerald-500/15 text-[color:var(--accent-fg-success)] border border-emerald-500/30 text-sm hover:bg-emerald-500/25 disabled:opacity-40"
+            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-emerald-500/15 text-[color:var(--accent-fg-success)] text-sm hover:bg-emerald-500/25 disabled:opacity-40"
           >
             {saving && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
             保存

@@ -80,7 +80,7 @@ for (const width of [1440, 390]) {
           expect(metrics.bodyOverflow).toBe(false);
         }
         await testInfo.attach('真实CSS逐帧计算值', { body: JSON.stringify(frames, null, 2), contentType: 'application/json' });
-        await expect(page.getByRole('button', { name: '收缩通知', exact: true })).toHaveCount(0);
+        await expect(page.getByRole('button', { name: '关闭提醒', exact: true })).toHaveCount(0);
         await testInfo.attach('通知列表', { body: await page.screenshot(), contentType: 'image/png' });
         const last = dialog.getByText('验收供应商甲 / 线路甲 / 模型甲：最近观测余额不足 105', { exact: true });
         await last.scrollIntoViewIfNeeded();
@@ -91,7 +91,7 @@ for (const width of [1440, 390]) {
         await testInfo.attach('推送订阅', { body: await page.screenshot(), contentType: 'image/png' });
         await page.keyboard.press('Escape');
         await expect(dialog).toHaveCount(0);
-        if (width === 1440) await expect(page.getByRole('button', { name: '收缩通知', exact: true })).toBeVisible();
+        if (width === 1440) await expect(page.getByRole('button', { name: '关闭提醒', exact: true })).toBeVisible();
         await page.emulateMedia({ reducedMotion: 'reduce' });
         await page.goto('/web-pages?panel=notifications');
         await expect(dialog).toBeVisible();

@@ -375,18 +375,13 @@ db.image_master_messages.createIndex({ "WorkspaceId": 1, "CreatedAt": 1 })
 db.image_assets.createIndex({ "OwnerUserId": 1, "CreatedAt": -1 })
 db.image_assets.createIndex({ "WorkspaceId": 1, "CreatedAt": -1 })
 
-// Workspace 内按 sha256 去重（仅对 WorkspaceId 为字符串的文档生效）
-ensureTightenedUniqueIndex("image_assets",
+// 文件可按 SHA 复用。资产记录各自保留画布、封面和历史配图引用，同一工作区可以重复使用同一文件。
+db.image_assets.createIndex(
   { "WorkspaceId": 1, "Sha256": 1 },
   {
-    name: "uniq_image_assets_workspace_sha256",
-    unique: true,
+    name: "idx_image_assets_workspace_sha256",
     partialFilterExpression: { "WorkspaceId": { $type: "string" } }
-  },
-  [{
-    keys: { "WorkspaceId": 1, "Sha256": 1 },
-    partialFilterExpression: { "workspaceId": { $type: "string" } }
-  }]
+  }
 )
 
 // collection: image_master_canvases
@@ -1416,22 +1411,6 @@ db.submission_likes.createIndex(
   { name: "uniq_submission_likes_sid_uid", unique: true }
 )
 
-// collection: skill_agent_sessions
-// (Id + UserId) 用于上层查询（Id 即 _id，自动索引；UserId 复合加速跨用户隔离校验）
-db.skill_agent_sessions.createIndex(
-  { "UserId": 1, "LastActiveAt": -1 },
-  { name: "ix_skill_agent_sessions_user_recent" }
-)
-
-// LastActiveAt 上 7 天 TTL，用户超过 7 天无活动的会话自动清理
-db.skill_agent_sessions.createIndex(
-  { "LastActiveAt": 1 },
-  {
-    name: "ttl_skill_agent_sessions_7d",
-    expireAfterSeconds: 604800
-  }
-)
-
 // collection: pa_user_profiles
 // UserId 唯一 — 每个用户最多一条 profile，重复插入应被 unique 索引拦截
 db.pa_user_profiles.createIndex(
@@ -1534,13 +1513,6 @@ const designRunV2Indexes = [
 for (const [keys, options] of designRunV2Indexes) {
   ensureCatalogIndex("design_artifact_runs_v2", keys, options)
 }
-
-// HTML PPT 专用 Run 与公共账本的中断恢复。合同版本和同步标记先做等值过滤，
-// UpdatedAt 直接提供最旧优先顺序，避免恢复 worker 周期性全表扫描。
-ensureCatalogIndex("md_to_ppt_runs",
-  { "ArtifactContractVersion": 1, "ArtifactContractSynchronizedAt": 1, "UpdatedAt": 1 },
-  { name: "idx_md_to_ppt_runs_contract_recovery" }
-)
 
 // collection: document_entry_versions
 // (EntryId, VersionNumber) 唯一 — 同一文档版本号不重复，并发重复分配被 unique 索引拦截
@@ -1746,11 +1718,6 @@ verifyCatalogIndex(
       "PublishedActivityProjectionCompletedAt": null
     }
   }
-)
-verifyCatalogIndex(
-  "md_to_ppt_runs",
-  "idx_md_to_ppt_runs_contract_recovery",
-  { "ArtifactContractVersion": 1, "ArtifactContractSynchronizedAt": 1, "UpdatedAt": 1 }
 )
 for (const [keys, options] of designRunV2Indexes) {
   verifyCatalogIndex("design_artifact_runs_v2", options.name, keys, options)
@@ -2155,3 +2122,21 @@ db.hosted_site_comments.createIndex(
   { AiReplyDeployment: 1, AiReplyDueAt: 1 },
   { name: "idx_hosted_comment_ai_reply_due", partialFilterExpression: { AiReplyDueAt: { $type: "date" } } }
 );
+
+// collection: emergence_*
+// 涌现探索：按一次涌现取材料、讨论、方向和作品；执行器按部署作用域领取排队中的生成。仅 DBA 手动执行。
+db.emergence_trees.createIndex({ OwnerId: 1, UpdatedAt: -1 }, { name: "idx_emergence_trees_owner_updated" });
+db.emergence_nodes.createIndex({ TreeId: 1, CreatedAt: 1 }, { name: "idx_emergence_nodes_tree_created" });
+db.emergence_materials.createIndex({ TreeId: 1, Order: 1 }, { name: "idx_emergence_materials_tree_order" });
+db.emergence_messages.createIndex({ TreeId: 1, CreatedAt: 1 }, { name: "idx_emergence_messages_tree_created" });
+db.emergence_works.createIndex({ TreeId: 1 }, { name: "idx_emergence_works_tree" });
+db.emergence_works.createIndex({ OwnerId: 1, Kind: 1, UpdatedAt: -1 }, { name: "idx_emergence_works_owner_kind" });
+db.emergence_lenses.createIndex({ OwnerId: 1, CreatedAt: -1 }, { name: "idx_emergence_lenses_owner" });
+db.emergence_probes.createIndex({ TreeId: 1, CreatedAt: 1 }, { name: "idx_emergence_probes_tree" });
+db.emergence_runs.createIndex({ TreeId: 1, CreatedAt: -1 }, { name: "idx_emergence_runs_tree" });
+db.emergence_runs.createIndex({ Status: 1, DeploymentSlug: 1, CreatedAt: 1 }, { name: "idx_emergence_runs_queue" });
+db.emergence_runs.createIndex({ Kind: 1, Status: 1, CreatedAt: -1 }, { name: "idx_emergence_runs_timing" });
+db.design_artifact_runs_v2.createIndex({ EmergenceWorkId: 1 }, { name: "idx_design_run_v2_emergence_work", sparse: true });
+db.review_submissions.createIndex({ EmergenceWorkId: 1 }, { name: "idx_review_submission_emergence_work", sparse: true });
+db.image_gen_runs.createIndex({ OwnerAdminId: 1, WorkspaceId: 1, CreatedAt: -1 }, { name: "idx_image_gen_runs_owner_workspace" });
+// end collection: emergence_*

@@ -32,8 +32,8 @@ export function VideoPreview({ runId, onClose }: { runId: string; onClose: () =>
   return (
     <Dialog.Root open onOpenChange={open => { if (!open) onClose(); }}>
       <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-[100] bg-black/65" />
-        <Dialog.Content aria-describedby={undefined} data-video-preview className="fixed left-1/2 top-1/2 z-[101] flex max-h-[calc(100dvh-24px)] w-[min(960px,calc(100vw-24px))] -translate-x-1/2 -translate-y-1/2 flex-col rounded-2xl border border-token-subtle bg-[var(--bg-secondary)] text-token-primary shadow-2xl">
+        <Dialog.Overlay className="fixed inset-0 z-[100] bg-[var(--modal-overlay)]" />
+        <Dialog.Content aria-describedby={undefined} data-video-preview className="fixed left-1/2 top-1/2 z-[101] flex max-h-[calc(100dvh-24px)] w-[min(960px,calc(100vw-24px))] -translate-x-1/2 -translate-y-1/2 flex-col rounded-3xl border border-token-subtle bg-[var(--bg-secondary)] text-token-primary shadow-2xl">
           <div className="flex items-center justify-between gap-3 border-b border-token-subtle p-4">
             <Dialog.Title className="m-0 min-w-0 truncate text-base font-semibold">{run?.title ?? '视频预览'}</Dialog.Title>
             <Dialog.Close aria-label="关闭预览" className="inline-flex size-9 shrink-0 items-center justify-center rounded-lg hover-bg-soft"><X size={18} /></Dialog.Close>
@@ -72,11 +72,14 @@ export function VideoPreview({ runId, onClose }: { runId: string; onClose: () =>
   );
 }
 
-export function VideoShelf({ scope, compact = false, search = '', onWatch }: {
+export function VideoShelf({ scope, compact = false, search = '', onWatch, hideWhenEmpty = false, className = '' }: {
   scope: AssetScope | 'showcase';
   compact?: boolean;
   search?: string;
   onWatch?: (runId: string) => void;
+  /** 放在别的页面里当一段内容时用：读取中、没有或没读到都不占位置 */
+  hideWhenEmpty?: boolean;
+  className?: string;
 }) {
   const [list, setList] = useState<{ items: QcAsset[]; total: number }>();
   const [error, setError] = useState(false);
@@ -97,10 +100,11 @@ export function VideoShelf({ scope, compact = false, search = '', onWatch }: {
 
   const showcase = scope === 'showcase';
   const searchTerm = search.trim().toLocaleLowerCase();
-  const matching = list?.items.filter(asset => !searchTerm || [asset.title, asset.ownerName, asset.templateName]
+  const matching = list?.items?.filter(asset => !searchTerm || [asset.title, asset.ownerName, asset.templateName]
     .some(value => value?.toLocaleLowerCase().includes(searchTerm)));
+  if (hideWhenEmpty && !matching?.length) return null;
   return (
-    <section className="min-w-0 text-token-primary" data-video-shelf={scope}>
+    <section className={`min-w-0 text-token-primary ${className}`} data-video-shelf={scope}>
       <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
         <h2 className="m-0 text-lg font-semibold tracking-tight">{mine ? '我的视频' : '看看别人在做什么'}
           {mine && list && <span className="ml-2 text-sm font-normal tabular-nums text-token-muted">{list.total}</span>}

@@ -94,7 +94,7 @@ export default function AskThread({
               type="button"
               onClick={() => onPick(q)}
               style={{
-                textAlign: 'left', padding: '9px 12px', borderRadius: 10,
+                textAlign: 'left', padding: '9px 12px', borderRadius: 'var(--radius-control)',
                 border: '1px solid var(--border-subtle)', background: 'var(--bg-card)',
                 color: 'var(--text-secondary)', fontSize: 13, cursor: 'pointer', lineHeight: 1.5,
               }}
@@ -122,7 +122,7 @@ export default function AskThread({
             <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
               <div
                 style={{
-                  maxWidth: '85%', padding: '8px 12px', borderRadius: 12,
+                  maxWidth: '85%', padding: '8px 12px', borderRadius: 'var(--radius-control)',
                   background: 'var(--bg-tertiary)', color: 'var(--text-primary)',
                   fontSize: 13, lineHeight: 1.6, whiteSpace: 'pre-wrap', wordBreak: 'break-word',
                 }}

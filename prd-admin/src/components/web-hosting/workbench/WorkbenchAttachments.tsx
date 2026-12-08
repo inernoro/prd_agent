@@ -121,7 +121,7 @@ export function WorkbenchAttachments({ items, disabled, onRemove, onRetry, onRep
                   aria-label={`预览 ${item.fileName}`}
                   title={item.fileName}
                   onClick={(event) => { triggerRef.current = event.currentTarget; setPreviewKey(item.key); }}
-                  className="block w-full overflow-hidden rounded-[9px] border border-[color:var(--border-subtle)] bg-[var(--bg-card)] text-left transition-colors hover:border-[color:var(--accent-primary)] focus-visible:outline-none focus-visible:ring-2"
+                  className="block w-full overflow-hidden rounded-md border border-[color:var(--border-subtle)] bg-[var(--bg-card)] text-left transition-colors hover:border-[color:var(--accent-primary)] focus-visible:outline-none focus-visible:ring-2"
                 >
                   <span
                     aria-hidden

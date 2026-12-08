@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
+import { SegmentPills } from '@/components/design/SegmentPills';
 import { TipsEntryButton } from '@/components/daily-tips/TipsEntryButton';
 import { useIsMobile } from '@/hooks/useBreakpoint';
 
@@ -19,23 +20,18 @@ interface TabBarProps {
   items?: TabBarItem[];
   activeKey?: string;
   onChange?: (key: string) => void;
-  /** 用带名称的分段控件呈现当前分区。 */
+  /** 这组分区的名称，给读屏用 */
   tabGroupLabel?: string;
   /** 右侧操作按钮 */
   actions?: React.ReactNode;
   /** 操作按钮在窄屏也能完整排下时，关闭右侧滚动和渐隐。 */
   actionsFit?: boolean;
-  variant?: 'default' | 'gold' | 'plain';
 }
 
-export function TabBar({ title, icon, items, activeKey, onChange, tabGroupLabel, actions, actionsFit, variant = 'default' }: TabBarProps) {
+export function TabBar({ title, icon, items, activeKey, onChange, tabGroupLabel, actions, actionsFit }: TabBarProps) {
   const isMobile = useIsMobile();
   const [internalKey, setInternalKey] = useState(items?.[0]?.key ?? '');
   const currentKey = activeKey ?? internalKey;
-  const [indicatorStyle, setIndicatorStyle] = useState({ left: 0, width: 0, opacity: 0 });
-  const tabsRef = useRef<HTMLDivElement | null>(null);
-  const buttonsRef = useRef<Map<string, HTMLButtonElement>>(new Map());
-  const [isReady, setIsReady] = useState(false);
 
   const handleChange = (key: string) => {
     setInternalKey(key);
@@ -45,92 +41,23 @@ export function TabBar({ title, icon, items, activeKey, onChange, tabGroupLabel,
   // 是否为切换模式
   const hasTabs = items && items.length > 0;
 
-  useEffect(() => {
-    if (!tabGroupLabel) return;
-    buttonsRef.current.get(currentKey)?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
-  }, [currentKey, tabGroupLabel]);
-
-  // 更新滑块位置
-  const updateIndicator = useCallback(() => {
-    if (!hasTabs || tabGroupLabel) return;
-    const activeButton = buttonsRef.current.get(currentKey);
-    const tabs = tabsRef.current;
-    if (activeButton && tabs) {
-      if (isMobile) {
-        activeButton.scrollIntoView({ block: 'nearest', inline: 'center', behavior: 'auto' });
-      }
-      const buttonRect = activeButton.getBoundingClientRect();
-      const tabsRect = tabs.getBoundingClientRect();
-      setIndicatorStyle({
-        left: tabs.scrollLeft + buttonRect.left - tabsRect.left,
-        width: activeButton.offsetWidth,
-        opacity: 1,
-      });
-      setIsReady(true);
-    }
-  }, [currentKey, hasTabs, isMobile, tabGroupLabel]);
-
-  // 初始化和 currentKey 变化时更新
-  useEffect(() => {
-    // 使用 requestAnimationFrame 确保 DOM 已完成布局
-    const raf = requestAnimationFrame(() => {
-      updateIndicator();
-    });
-    return () => cancelAnimationFrame(raf);
-  }, [items, updateIndicator]);
-
-  // 监听字体加载完成后重新计算
-  useEffect(() => {
-    if (!hasTabs) return;
-    if (document.fonts?.ready) {
-      document.fonts.ready.then(() => {
-        requestAnimationFrame(updateIndicator);
-      });
-    }
-  }, [hasTabs, updateIndicator]);
-
   return (
     <div
       className="surface-nav-bar shrink-0"
-      data-variant={variant}
+      // 一律不套框：页签自己已经有一条底槽，外面再来一圈边框和底色，
+      // 用户看到的就是「圈套圈」，首行内容也白白往下掉一截。
+      data-variant="plain"
     >
       <div className="surface-nav-content">
         {/* 左侧：标题或切换栏 */}
         {hasTabs ? (
-          <div
-            ref={tabsRef}
-            className={tabGroupLabel ? 'surface-nav-tabs surface-choice-group' : 'surface-nav-tabs'}
-            role={tabGroupLabel ? 'group' : undefined}
-            aria-label={tabGroupLabel}
-            onScroll={tabGroupLabel ? undefined : updateIndicator}
-          >
-            {!tabGroupLabel && <div className="surface-nav-indicator" data-ready={isReady} style={indicatorStyle} />}
-            {/* Tab 按钮 */}
-            {items.map((item) => {
-              const isActive = item.key === currentKey;
-              return (
-                <button
-                  key={item.key}
-                  ref={(el) => {
-                    if (el) {
-                      buttonsRef.current.set(item.key, el);
-                    } else {
-                      buttonsRef.current.delete(item.key);
-                    }
-                  }}
-                  type="button"
-                  onClick={() => handleChange(item.key)}
-                  data-active={isActive}
-                  data-tour-id={item.dataTourId}
-                  aria-pressed={tabGroupLabel ? isActive : undefined}
-                  className={tabGroupLabel ? 'surface-nav-button surface-choice' : 'surface-nav-button'}
-                >
-                  {item.icon}
-                  {item.label}
-                </button>
-              );
-            })}
-          </div>
+          <SegmentPills
+            className="surface-nav-tabs"
+            ariaLabel={tabGroupLabel ?? '页面分区'}
+            options={items.map(({ key, ...item }) => ({ ...item, value: key }))}
+            value={currentKey}
+            onChange={handleChange}
+          />
         ) : (
           // 标题模式
           <div className="surface-nav-title">

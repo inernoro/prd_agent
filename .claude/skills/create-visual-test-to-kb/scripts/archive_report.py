@@ -995,20 +995,25 @@ def _supervisor_report_errors(target, body, manifest):
 
 
 def _warning_evidence_errors(verdict, shot):
-    """Allow runtime-warning screenshots only when they explicitly prove a failed report."""
+    """Apply the evidence contract even when the browser emitted no warning."""
     warnings = shot.get("warnings") or []
-    if not warnings:
-        return []
     name = shot.get("name", shot.get("path", "未命名"))
-    failure_evidence = shot.get("failureEvidence") is True
-    failure_reason = str(shot.get("failureReason") or "").strip()
-    if failure_evidence and verdict == "pass":
-        return [f"[证据] pass 报告不能包含失败证据：{name}"]
-    if failure_evidence and len(failure_reason) < 8:
-        return [f"[证据] 失败证据缺具体 failureReason：{name}"]
-    if failure_evidence:
-        return []
-    return [f"[证据] 截图未就绪/有问题：{name} → {' | '.join(warnings)}"]
+    if shot.get("failureEvidence") is True:
+        reason = str(shot.get("failureReason") or "").strip()
+        severity = shot.get("failureSeverity")
+        errors = []
+        if len(reason) < 8:
+            errors.append(f"[证据] 失败证据缺具体 failureReason：{name}")
+        if severity is not None and severity not in ("P0", "P1", "P2", "P3"):
+            errors.append(f"[证据] failureSeverity 必须是 P0/P1/P2/P3：{name}")
+        if verdict == "pass":
+            errors.append(f"[证据] pass 报告不能包含失败证据：{name}")
+        elif verdict == "conditional" and severity not in ("P2", "P3"):
+            errors.append(f"[证据] 阻断或未分级失败证据必须判 fail：{name}")
+        return errors
+    if warnings:
+        return [f"[证据] 截图未就绪/有问题：{name} → {' | '.join(warnings)}"]
+    return []
 
 
 ZERO_COVERAGE_GAP_PAT = re.compile(
@@ -1120,7 +1125,7 @@ def _daily_fact_signals(values, body):
         (
             index
             for index, header in enumerate(defect_headers)
-            if re.search(r"严重(?:级|程度)|severity", header, re.I)
+            if re.search(r"严重(?:级|程度)|^分级$|severity", header, re.I)
         ),
         -1,
     )
@@ -1211,6 +1216,41 @@ def _daily_fact_signals(values, body):
         "incomplete": incomplete,
         "claims_complete": claims_complete,
     }
+
+
+def _blocking_verdict_errors(verdict, body):
+    """Apply the same blocking facts to visual, daily and other acceptance reports."""
+    if verdict not in {"pass", "conditional"}:
+        return []
+    values = {
+        _plain_cell(row[0]): row[1]
+        for section in ("验收速览卡", "结论分层")
+        for row in _section_table_rows(body, section)
+        if len(row) >= 2
+    }
+    facts = _daily_fact_signals(values, body)
+    failure_types = ("blocking_product_failure", "core_failure", "root_core_failure",
+        "root_product_failure", "chain_failure", "hard_gate_failure")
+    if any(facts[key] for key in failure_types):
+        return ["[事实一致性] 已记录阻断失败，综合结论必须为 fail"]
+
+    headers, rows = _section_table(body, "验收用例")
+    columns = {_plain_cell(name): index for index, name in enumerate(headers)}
+    status_index = columns.get("状态", columns.get("结果"))
+    severity_index = columns.get("严重级", columns.get("分级"))
+    kind_index = columns.get("类型", columns.get("用例类型"))
+    if status_index is None:
+        return []
+
+    def cell(row, index):
+        return _plain_cell(row[index]).lower() if index is not None and index < len(row) else ""
+
+    for row in rows:
+        if cell(row, status_index) not in {"fail", "failed", "失败", "不通过"}:
+            continue
+        if verdict == "pass" or cell(row, severity_index) not in {"p2", "p3"} or cell(row, kind_index) in {"核心", "核心用例"}:
+            return [f"[事实一致性] 验收用例「{_plain_cell(row[0])}」已失败，综合结论必须为 fail"]
+    return []
 
 
 def _daily_severity_summary_errors(values, body):
@@ -2313,11 +2353,265 @@ def _wrap_body_figures(body_html, manifest, figure_srcs=None):
     return body_html
 
 
-# ── 米多刊系刊徽（SSOT 见 .claude/rules/report-design-system.md）──
-# 模板必须自包含，无法 import 共享，故靠 data-emblem 标记 +
-# scripts/tests/test_report_emblems.py 防止各处拷贝漂移。
-_EMBLEM_POLARIS = '''<svg viewBox="0 0 120 120" fill="none" data-emblem="polaris" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><defs><clipPath id="emb-polaris-c"><path d="M60 6 L69 51 L114 60 L69 69 L60 114 L51 69 L6 60 L51 51 Z"/></clipPath></defs><path d="M60 6 L69 51 L114 60 L69 69 L60 114 L51 69 L6 60 L51 51 Z" fill="currentColor" fill-opacity="0.16"/><g clip-path="url(#emb-polaris-c)" stroke="currentColor" stroke-width="1.8" opacity="0.7"><path d="M10 30 L96 116 M28 12 L114 98 M4 52 L74 122 M50 -6 L120 64"/></g><path d="M60 6 L69 51 L114 60 L69 69 L60 114 L51 69 L6 60 L51 51 Z" stroke="currentColor" stroke-width="3" stroke-linejoin="round"/><g stroke="currentColor" stroke-width="2" opacity="0.8"><path d="M98 20 L104 34 L118 40 L104 46 L98 60 L92 46 L78 40 L92 34 Z"/></g><circle cx="24" cy="96" r="3.5" fill="currentColor" fill-opacity="0.8"/></svg>'''
-_EMBLEM_COMET = '''<svg viewBox="0 0 120 120" fill="none" data-emblem="comet" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><defs><clipPath id="emb-comet-c"><circle cx="82" cy="38" r="20"/></clipPath></defs><g stroke="currentColor" stroke-linecap="round" opacity="0.75"><path d="M66 54 L14 106" stroke-width="3"/><path d="M72 62 L28 106" stroke-width="2.4" opacity="0.8"/><path d="M60 46 L8 98" stroke-width="2.4" opacity="0.8"/><path d="M78 68 L44 102" stroke-width="1.8" opacity="0.55"/><path d="M54 38 L6 86" stroke-width="1.8" opacity="0.55"/><path d="M84 76 L60 100" stroke-width="1.4" opacity="0.35"/></g><circle cx="82" cy="38" r="20" fill="currentColor" fill-opacity="0.18"/><g clip-path="url(#emb-comet-c)" stroke="currentColor" stroke-width="1.6" opacity="0.75"><path d="M58 26 L106 26 M58 36 L106 36 M58 46 L106 46"/></g><circle cx="82" cy="38" r="20" stroke="currentColor" stroke-width="3"/></svg>'''
+# ── 看图优先的报告样式 ──
+# 首屏只有两样：结论和一张大图。右侧切图，其余内容往下放，完整记录默认收起。
+# 颜色跟随系统深浅，不引外部资源。
+_REPORT_CSS = """
+:root{color-scheme:light dark;
+--bg:#f5f4f1;--surface:#fff;--soft:rgba(28,27,26,.05);--soft-2:rgba(28,27,26,.09);
+--ink:#1c1b1a;--ink-2:#4d4a46;--ink-3:#6b6761;--line:rgba(28,27,26,.11);
+--accent:#2f6b4f;--pass:#1a7f37;--warn:#8a5b00;--fail:#b42318;
+--pass-soft:rgba(26,127,55,.10);--warn-soft:rgba(154,103,0,.12);--fail-soft:rgba(180,35,24,.10);
+--shade:0 12px 32px rgba(28,27,26,.14);
+--sans:-apple-system,"PingFang SC","HarmonyOS Sans SC","Microsoft YaHei","Helvetica Neue",sans-serif;
+--mono:"SF Mono","JetBrains Mono",Consolas,monospace}
+@media(prefers-color-scheme:dark){:root{
+--bg:#17171b;--surface:#1f1f25;--soft:rgba(255,255,255,.06);--soft-2:rgba(255,255,255,.11);
+--ink:#f2f1ef;--ink-2:#c9c6c1;--ink-3:#9c9891;--line:rgba(255,255,255,.11);
+--accent:#7fc4a0;--pass:#63c98a;--warn:#e0b04d;--fail:#f08a7c;
+--pass-soft:rgba(99,201,138,.14);--warn-soft:rgba(224,176,77,.14);--fail-soft:rgba(240,138,124,.15);
+--shade:0 12px 32px rgba(0,0,0,.5)}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.7 var(--sans);-webkit-font-smoothing:antialiased}
+a{color:var(--accent)}
+button{border:0;border-radius:8px;background:var(--soft);padding:7px 12px;font:500 13px/1.4 var(--sans);color:var(--ink-2);cursor:pointer}
+button:hover{background:var(--soft-2);color:var(--ink)}
+button:focus-visible,input:focus-visible,a:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+/* 布局：左边看内容，右边切截图和目录 */
+.layout{display:grid;grid-template-columns:minmax(0,1fr) 272px;max-width:1560px;min-height:100vh;margin:0 auto}
+main{display:flex;flex-direction:column;grid-column:1;grid-row:1;min-width:0;padding:0 20px 0 32px}
+aside{position:sticky;top:0;grid-column:2;grid-row:1;height:100vh;overflow:auto;overscroll-behavior:contain;padding:24px 20px 24px 8px}
+.side-drawer-toggle,.side-panel{display:none}
+.side-panel.active{display:block}
+.side-tabs{position:sticky;top:0;z-index:1;display:flex;gap:2px;margin:0 0 10px;padding:3px;border-radius:10px;background:color-mix(in srgb,var(--ink) 7%,var(--bg))}
+.side-tab{flex:1;background:transparent;color:var(--ink-3)}
+.side-tab.active{background:var(--surface);color:var(--ink);font-weight:600}
+.side-tab small{margin-left:5px;font:inherit;font-weight:400;color:var(--ink-3)}
+.nav-empty,.section-nav-empty{color:var(--ink-3);font-size:13px}
+.evidence-nav,.section-nav{display:flex;flex-direction:column;gap:4px}
+.evidence-nav a{display:grid;grid-template-columns:92px minmax(0,1fr);gap:10px;align-items:center;padding:6px;border-radius:10px;color:var(--ink-2);text-decoration:none}
+.evidence-nav a:hover,.section-nav-item:hover{background:var(--soft)}
+.evidence-nav a.is-current{background:var(--soft-2);color:var(--ink)}
+.evidence-nav .nav-thumb{display:block;width:92px;height:58px;border-radius:6px;background:var(--soft);object-fit:cover;object-position:top}
+.nav-copy span{display:block;font-size:12px;color:var(--ink-3)}
+.nav-copy small{display:-webkit-box;overflow:hidden;font-size:12.5px;line-height:1.45;-webkit-box-orient:vertical;-webkit-line-clamp:2}
+.evidence-nav a.is-fail .nav-copy span::after{content:" · 不通过";color:var(--fail)}
+.evidence-nav a.is-risk .nav-copy span::after{content:" · 有问题";color:var(--warn)}
+.section-nav-item{display:flex;gap:8px;align-items:baseline;justify-content:space-between;padding:7px 10px;border-radius:8px;color:var(--ink-2);font-size:13px;line-height:1.5;text-decoration:none}
+.section-nav-item.is-current{background:var(--soft-2);color:var(--ink);font-weight:600}
+.section-nav-item>span small{display:none}
+.section-nav-badge{flex-shrink:0;font-size:12px;font-style:normal;color:var(--fail)}
+.section-nav-badge.risk{color:var(--warn)}
+.section-nav-badge.gap{color:var(--ink-3)}
+/* 首屏：结论一行，大图一张 */
+.hero{padding:22px 0 14px}
+.hero-top{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center}
+.badge{padding:3px 12px;border-radius:8px;font-size:15px;font-weight:700;background:var(--soft-2)}
+.badge.pass{background:var(--pass-soft);color:var(--pass)}
+.badge.conditional{background:var(--warn-soft);color:var(--warn)}
+.badge.fail{background:var(--fail-soft);color:var(--fail)}
+.hero-top time,.hero-kind{font-size:13px;color:var(--ink-3)}
+.title{margin:8px 0 0;font-size:22px;font-weight:700;line-height:1.4;text-wrap:balance}
+.lead{max-width:none;margin:4px 0 0;font-size:15px;line-height:1.6;color:var(--ink-2)}
+.lead b{margin-right:8px;color:var(--ink)}
+.metric-grid{display:flex;flex-wrap:wrap;gap:2px 4px;margin:6px -8px 0}
+.metric{display:inline-flex;gap:6px;align-items:baseline;padding:3px 8px;border-radius:8px;color:var(--ink-3);font-size:13px;text-decoration:none}
+.metric:hover{background:var(--soft);color:var(--ink)}
+.metric strong{font-size:15px;font-variant-numeric:tabular-nums;color:var(--ink)}
+.metric.is-fail strong{color:var(--fail)}
+.metric.is-risk strong{color:var(--warn)}
+.metric small,.metric em{display:none}
+.view-switch{display:flex;gap:2px;margin-left:auto;padding:3px;border-radius:10px;background:var(--soft)}
+.view-switch button{background:transparent;padding:5px 12px}
+.view-switch button.active{background:var(--surface);color:var(--ink);font-weight:600}
+.viewer{flex-shrink:0;margin:0 0 28px;border-radius:14px;background:var(--surface);overflow:hidden}
+.vw-stage{position:relative;display:grid;place-items:center;height:clamp(280px,calc(100vh - 250px),920px);background:var(--soft)}
+.vw-stage img{display:block;width:100%;height:100%;min-height:0;object-fit:contain;cursor:zoom-in}
+.vw-arrow{position:absolute;top:50%;display:grid;place-items:center;width:44px;height:44px;padding:0 0 3px;border-radius:50%;background:color-mix(in srgb,var(--surface) 88%,transparent);color:var(--ink);font-size:24px;line-height:1;transform:translateY(-50%);opacity:0;transition:opacity .15s ease}
+.vw-arrow:hover{background:var(--surface)}
+.viewer:hover .vw-arrow,.vw-arrow:focus-visible{opacity:1}
+.vw-arrow[data-vw-prev]{left:14px}
+.vw-arrow[data-vw-next]{right:14px}
+.vw-bar{display:flex;gap:10px;align-items:center;min-height:52px;padding:8px 16px}
+.vw-no{flex-shrink:0;color:var(--ink-3);font-size:13px}
+.vw-cap{min-width:0;flex:1;font-size:15px;font-weight:600;line-height:1.45}
+.vw-flag{flex-shrink:0;padding:2px 9px;border-radius:6px;background:var(--warn-soft);color:var(--warn);font-size:12px;font-weight:600}
+.vw-flag.fail{background:var(--fail-soft);color:var(--fail)}
+.vw-flag:empty{display:none}
+.vw-count{flex-shrink:0;color:var(--ink-3);font-size:13px;font-variant-numeric:tabular-nums}
+/* 重点：失败、要处理的事 */
+.failure-focus,.executive-focus,.business-decision{margin:0 0 28px}
+.focus-kicker{display:none}
+.failure-focus h2,.executive-focus h2,.business-decision h2{margin:0 0 12px;font-size:18px}
+.business-decision h3{margin:20px 0 10px;font-size:15px}
+.executive-summary,.decision-lead{max-width:none;margin:0 0 12px;color:var(--ink-2);font-size:14px}
+.problem-grid,.executive-grid,.business-failure-grid,.environment-coverage{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:12px}
+.problem-card,.executive-item,.business-failure-card,.environment-coverage-card,.evidence-meaning{padding:14px 16px;border-radius:12px;background:var(--surface)}
+.problem-card strong,.executive-item strong,.environment-coverage-card strong,.evidence-meaning strong{display:block;font-size:14.5px;line-height:1.5}
+.problem-card strong span{margin-right:8px;color:var(--fail)}
+.problem-card.is-risk strong span{color:var(--warn)}
+.problem-card.is-gap strong span{display:none}
+.problem-card p,.executive-item p,.business-failure-card p{max-width:none;margin:6px 0;font-size:13px;line-height:1.65;color:var(--ink-2)}
+.problem-card a,.executive-item a,.executive-matrix-link,.business-detail-links a,.business-failure-card a{font-size:13px;font-weight:600;text-decoration:none}
+.problem-card a:hover,.executive-matrix-link:hover,.business-detail-links a:hover{text-decoration:underline}
+.executive-item span,.environment-coverage-card span,.environment-coverage-card small,.evidence-meaning span,.evidence-meaning small{display:block;font-size:13px;color:var(--ink-3)}
+.evidence-meaning .coincidence-warning{color:var(--warn)}
+.executive-matrix-link{display:inline-block;margin-top:12px}
+.executive-clear{color:var(--pass)}
+.environment-coverage,.evidence-meaning{margin:0 0 12px}
+.business-failure-card header{display:flex;gap:10px;justify-content:space-between;margin-bottom:6px;font-size:14.5px}
+.business-failure-card header span{flex:none;color:var(--fail);font-size:13px}
+.business-detail-links{display:flex;flex-wrap:wrap;gap:16px;margin-top:14px}
+.decision-steps{display:flex;flex-wrap:wrap;gap:8px 24px;margin:0 0 14px}
+.decision-steps a{display:flex;gap:8px;align-items:baseline;color:var(--ink);font-size:13px;text-decoration:none}
+.decision-steps b{color:var(--ink-3)}
+.decision-steps small{display:block;color:var(--ink-3);font-size:12px}
+/* 完整记录 */
+.toolbar{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:0 0 12px}
+.toolbar input{min-width:200px;flex:1;padding:8px 12px;border:0;border-radius:8px;background:var(--soft);font:inherit;font-size:14px;color:var(--ink)}
+.toolbar button.active{background:var(--soft-2);color:var(--ink);font-weight:600}
+.filter-count{margin-left:auto;color:var(--ink-3);font-size:12px}
+#reportBody{display:block;margin:0 0 28px}
+#reportBody>h1{display:none}
+h1,h2,h3{scroll-margin-top:20px}
+#reportBody h2{display:flex;gap:12px;align-items:center;margin:0;padding:13px 0;border-top:1px solid var(--line);font-size:17px;font-weight:600;line-height:1.5;cursor:pointer}
+body[data-view="brief"] #reportBody h2{border-top:0;font-size:18px;cursor:default}
+#reportBody h2.collapsed{color:var(--ink-2);font-size:15px;font-weight:500}
+#reportBody h3{margin:18px 0 8px;font-size:15px}
+.section-toggle{margin-left:auto;flex-shrink:0;background:transparent;color:var(--ink-3);font-weight:400}
+body[data-view="brief"] .section-toggle{display:none}
+p,ul,ol{margin:0 0 12px;font-size:14.5px;line-height:1.85;color:var(--ink-2)}
+#reportBody>p,#reportBody>ul,#reportBody>ol,#reportBody>blockquote{max-width:760px}
+ul,ol{padding-left:1.5em}
+li{margin:3px 0}
+b,strong{color:var(--ink)}
+blockquote{margin:0 0 13px;padding:10px 14px;border-radius:10px;background:var(--soft);color:var(--ink-2)}
+code{padding:1px 5px;border-radius:5px;background:var(--soft);font-family:var(--mono);font-size:.9em}
+pre{margin:0 0 13px;padding:12px 14px;border-radius:10px;background:var(--soft);overflow:auto;font-size:12.5px;line-height:1.7}
+pre code{padding:0;background:transparent}
+.table-wrap{overflow-x:auto;margin:0 0 18px}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th{padding:8px 16px 8px 0;color:var(--ink-3);font-size:12.5px;font-weight:500;text-align:left;white-space:nowrap}
+td{padding:10px 16px 10px 0;border-top:1px solid var(--line);color:var(--ink-2);text-align:left;vertical-align:top}
+td:first-child{color:var(--ink)}
+tr.row-fail td:first-child{color:var(--fail);font-weight:600}
+tr.row-risk td:first-child{color:var(--warn);font-weight:600}
+tr.row-gap td{color:var(--ink-3)}
+tr.is-hidden,tr.filter-empty-row,.evidence-card.is-hidden,.problem-card.is-hidden{display:none}
+tr.filter-empty-row td{color:var(--ink-3)}
+.table-wrap.has-filter-empty tr.filter-empty-row{display:table-row}
+.method-note{margin:0 0 14px;color:var(--ink-3);font-size:13px}
+.method-note strong{color:var(--ink-2);font-weight:500}
+.evidence-action{display:grid;gap:4px;margin:0;padding:12px 16px;background:var(--warn-soft);font-size:13px;line-height:1.6}
+.evidence-action strong{font-size:14px}
+.evidence-action span{display:block;color:var(--ink-2)}
+img{max-width:100%;height:auto;display:block}
+.shot{margin:12px 0 24px;border-radius:12px;background:var(--surface);overflow:hidden}
+.shot-head{display:flex;flex-wrap:wrap;gap:10px;align-items:center;padding:10px 16px}
+.shot-no{flex-shrink:0;color:var(--ink-3);font-size:13px}
+.shot-cap{min-width:0;flex:1;font-size:14px;font-weight:600}
+.shot-zoom,.figure-back-link{flex-shrink:0;color:var(--ink-3);font-size:13px;text-decoration:none}
+.shot-zoom:hover,.figure-back-link:hover{color:var(--ink)}
+.shot-frame{display:flex;justify-content:center;background:var(--soft)}
+.shot-frame p{margin:0;max-width:none}
+.shot-frame img{max-height:min(80vh,860px);width:auto;cursor:zoom-in}
+.shot-foot{padding:8px 16px}
+.figure-problem-banner{flex-shrink:0;padding:2px 9px;border-radius:6px;background:var(--fail-soft);color:var(--fail);font-size:12px;font-weight:600}
+.figure-problem-banner.is-risk{background:var(--warn-soft);color:var(--warn)}
+.figure-anchor{display:block;height:1px;scroll-margin-top:20px}
+#evidence-gallery{margin:0 0 28px;scroll-margin-top:20px}
+.evidence-gallery-wrap h2{margin:0 0 12px;font-size:17px;font-weight:600}
+.evidence-gallery{display:grid;grid-template-columns:repeat(auto-fill,minmax(248px,1fr));gap:16px}
+.evidence-card{position:relative;display:block;color:var(--ink);text-decoration:none}
+.evidence-card img{width:100%;aspect-ratio:16/10;border-radius:10px;background:var(--soft);object-fit:cover;object-position:top}
+.evidence-card strong{display:block;margin-top:8px;color:var(--ink-3);font-size:12px;font-weight:400}
+.evidence-card span{display:block;font-size:13px;line-height:1.5}
+.card-badge{position:absolute;top:8px;left:8px;padding:2px 8px;border-radius:6px;background:var(--fail);color:var(--bg);font-size:12px;font-style:normal;font-weight:600}
+.card-badge.risk{background:var(--warn)}
+.empty-note{max-width:none;color:var(--fail)}
+.colophon{margin-top:auto;padding:20px 0 32px;color:var(--ink-3);font-size:12px}
+.edition-version{margin-left:6px;font-size:12px;font-weight:400;color:var(--ink-3)}
+.to-top{position:fixed;right:24px;bottom:20px;z-index:20;display:none;background:var(--surface);box-shadow:var(--shade)}
+.to-top.is-on{display:block}
+/* 看结论：只留结论、操作入口、问题和大图 */
+body[data-view="brief"] .rb-hidden,body[data-view="brief"] .toolbar,body[data-view="brief"] #evidence-gallery{display:none}
+.lightbox{position:fixed;inset:0;z-index:300;display:flex;align-items:center;justify-content:center}
+.lightbox[hidden]{display:none}
+.lb-backdrop,.lb-backdrop:hover{position:absolute;inset:0;border-radius:0;background:rgba(12,12,14,.94)}
+.lb-frame{position:relative;display:flex;flex-direction:column;width:100%;height:100%;min-height:0;margin:0;pointer-events:none}
+.lb-bar{display:flex;flex-wrap:wrap;gap:12px;align-items:center;flex-shrink:0;order:2;padding:10px 20px;color:#f2f1ef;pointer-events:auto}
+.lb-no,.lb-count{color:#a8a49d;font-size:13px}
+.lb-cap{min-width:0;flex:1;color:#f2f1ef;font-size:15px;font-weight:600}
+.lb-bar button{background:rgba(255,255,255,.12);color:#f2f1ef}
+.lb-bar button:hover{background:rgba(255,255,255,.22);color:#fff}
+.lb-stage{display:flex;align-items:center;justify-content:center;flex:1;min-height:0;padding:16px 16px 0;overflow:auto;overscroll-behavior:contain}
+.lb-stage img{max-width:100%;max-height:100%;width:auto;height:auto;pointer-events:auto}
+@media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important;transition:none!important}}
+@media print{.layout{display:block}aside,.toolbar,.to-top,.vw-arrow{display:none}}
+@media(hover:none){.vw-arrow{opacity:1}}
+@media(max-width:980px){
+.layout{display:block}
+main{padding:0 16px}
+aside{position:sticky;top:0;z-index:20;height:auto;max-height:214px;padding:8px 16px;background:var(--bg)}
+.side-tabs{margin:0}
+.side-panel{max-height:120px;margin-top:8px;overflow:auto}
+.evidence-nav{flex-direction:row}
+.evidence-nav a{flex:0 0 220px}
+.vw-stage{height:clamp(220px,52vh,640px)}
+.figure-anchor,#evidence-gallery,h1,h2,h3{scroll-margin-top:210px}
+}
+@media(max-width:640px){
+html,body{overflow-x:clip}
+aside{max-height:none;padding:8px 12px;overflow:visible}
+.side-controls{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:center}
+.side-drawer-toggle{display:block;min-height:44px}
+.side-tab{min-height:38px}
+.side-drawer{display:none;max-height:min(56vh,440px);margin-top:8px;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
+aside.mobile-nav-open .side-drawer{display:block}
+.side-panel{max-height:none;margin:0;overflow:visible}
+.evidence-nav,.section-nav{display:flex;flex-direction:column;gap:4px}
+.evidence-nav a,.section-nav-item{flex:none;min-height:44px}
+.figure-anchor,#evidence-gallery,h1,h2,h3{scroll-margin-top:118px}
+.hero{padding-top:10px}
+.title{font-size:19px}
+.view-switch{margin-left:0}
+.viewer{margin:0 -16px 24px;border-radius:0}
+.vw-stage{height:auto;min-height:200px}
+.vw-stage img{height:auto;max-height:68vh}
+.vw-bar{flex-wrap:wrap}
+.vw-cap{flex-basis:100%;order:3}
+.vw-no{margin-right:auto}
+.evidence-gallery{grid-template-columns:1fr 1fr;gap:12px}
+.filter-count{width:100%;margin-left:0}
+.to-top{right:12px;bottom:12px}
+.vw-arrow{width:36px;height:36px;font-size:20px;background:color-mix(in srgb,var(--surface) 72%,transparent)}
+.vw-arrow[data-vw-prev]{left:6px}
+.vw-arrow[data-vw-next]{right:6px}
+td,th{min-width:88px}
+}
+"""
+
+
+def _report_lead(markdown_content):
+    """首屏那句话：优先取一页结论的前两件事，没有就取结论引用块的正文。"""
+    answers = {
+        _plain_cell(row[0]): _plain_cell(row[1])
+        for row in _section_table_rows(markdown_content, PLAIN_SUMMARY_SECTION)
+        if len(row) >= 2
+    }
+    usable = answers.get("产品能不能用", "")
+    if usable:
+        decision = answers.get("需要你决定什么", "")
+        lines = [("", usable)]
+        if decision and PLAIN_NO_DECISION not in decision:
+            lines.append(("需要你决定", decision))
+        return lines
+    for match in re.finditer(r"^>\s*(.+)$", markdown_content or "", re.M):
+        text = _plain_cell(match.group(1))
+        if text and not re.match(r"Verdict\b", text, re.I):
+            return [("", text)]
+    return []
+
 
 def build_interactive_html(
     title,
@@ -2330,35 +2624,13 @@ def build_interactive_html(
     video_src="",
     video_note="",
 ):
-    """交互式验收 HTML（模板契约 interactive-html-v2 不变，皮肤为「米多刊系」检验档案风）。
+    """交互式验收 HTML（模板契约 interactive-html-v2 不变，首屏是结论加一张大图）。
 
-    flavor 决定刊头身份（.claude/rules/report-design-system.md）：
-      - acceptance（默认）：单次验收 =「MAP 验收档案」，身份色青碧
-      - daily：每日视觉验收 =「每日巡检特刊」，身份色钢蓝
-    结构性 class（layout/hero/evidence-nav/reportBody 等）与模板标记保持逐字节兼容，
+    flavor 只决定报告叫什么：acceptance 是单次验收，daily 是每日巡检。
+    结构性 class（layout/hero/evidence-nav/reportBody 等）与模板标记保持兼容，
     CDS reports.ts 的 validateAcceptanceHtmlTemplate 与 gate 测试依赖它们。
     """
-    _FLAVORS = {
-        "acceptance": {
-            "cn": "MAP 验收档案", "en": "ACCEPTANCE DOSSIER",
-            "accent": "#0f766e", "accent_soft": "rgba(15,118,110,0.08)",
-            "byline": "验收智能体 · 自动编档",
-            "section_label": "档案",
-            "emblem": _EMBLEM_POLARIS,   # 北极星 = 基准/标尺
-        },
-        "daily": {
-            "cn": "每日巡检特刊", "en": "DAILY PATROL EDITION",
-            "accent": "#3b5f8a", "accent_soft": "rgba(59,95,138,0.08)",
-            "byline": "每日全量巡检 · 自动编档",
-            "section_label": "巡检",
-            "emblem": _EMBLEM_COMET,     # 彗星 = 每天扫过全站一圈
-        },
-    }
-    fl = _FLAVORS.get(flavor) or _FLAVORS["acceptance"]
-    flavor_cn, flavor_en = fl["cn"], fl["en"]
-    accent, accent_soft, byline = fl["accent"], fl["accent_soft"], fl["byline"]
-    emblem_svg = fl["emblem"]
-    section_label = fl["section_label"]
+    report_kind_name = {"daily": "每日巡检"}.get(flavor, "验收报告")
     report_version = (report_version or "v0.9").strip()
     if not re.fullmatch(r"v\d+\.\d+", report_version):
         raise RuntimeError(f"报告版本号格式非法：{report_version!r}，应为 v<主版本>.<次版本>")
@@ -2429,11 +2701,11 @@ def build_interactive_html(
     business_summary = _business_decision_summary(markdown_content)
     report_time = _extract_report_time(markdown_content)
     report_time_html = (
-        f'<time class="dl-item">报告时间 · {html.escape(report_time)}</time>' if report_time else ""
+        f'<time>报告时间 · {html.escape(report_time)}</time>' if report_time else ""
     )
-    table_count = len(re.findall(r"^\|.+\|$", markdown_content, re.M))
     figures = []
     gallery_cards = []
+    stage_shots = []
     for shot in manifest:
         key = _figure_key(shot.get("name"))
         anchor = _figure_anchor(key)
@@ -2455,12 +2727,33 @@ def build_interactive_html(
         card_class = f"evidence-card is-{status_class}" if status_class else "evidence-card"
         badge = f'<em class="card-badge {status_class}">{html.escape(severity)}</em>' if severity else ""
         figures.append(
-            f'<a{nav_class} href="#{anchor}" title="{cap}">{nav_thumb}'
+            f'<a{nav_class} href="#{anchor}" data-stage-link title="{cap}">{nav_thumb}'
             f'<div class="nav-copy"><span>{label}</span><small>{cap}</small></div></a>'
         )
+        stage_shots.append({"src": src, "cap": cap, "label": label, "status": status_class})
         gallery_cards.append(
             f'<a class="{card_class}" href="#{anchor}">{badge}'
             f'{thumb}<strong>{label}</strong><span>{cap}</span></a>'
+        )
+    # 首屏默认放第一张有问题的图；都没问题就放第一张。没有脚本时也能看到它。
+    viewer_html = ""
+    if stage_shots:
+        start = min(
+            range(len(stage_shots)),
+            key=lambda index: ({"fail": 0, "risk": 1}.get(stage_shots[index]["status"], 2), index),
+        )
+        first = stage_shots[start]
+        flag = {"fail": "不通过", "risk": "有问题"}.get(first["status"], "")
+        viewer_html = (
+            f'<section class="viewer" data-viewer data-vw-start="{start}" aria-label="验收截图">'
+            f'<div class="vw-stage"><img data-vw-image src="{first["src"]}" alt="{first["cap"]}"/>'
+            '<button type="button" class="vw-arrow" data-vw-prev aria-label="上一张">&#8249;</button>'
+            '<button type="button" class="vw-arrow" data-vw-next aria-label="下一张">&#8250;</button></div>'
+            f'<div class="vw-bar"><span class="vw-no" data-vw-no>{first["label"]}</span>'
+            f'<span class="vw-cap" data-vw-cap>{first["cap"]}</span>'
+            f'<span class="vw-flag {first["status"]}" data-vw-flag>{flag}</span>'
+            f'<span class="vw-count" data-vw-count>{start + 1} / {len(stage_shots)}</span>'
+            '<button type="button" data-vw-zoom>放大</button></div></section>'
         )
     directory_items = []
     indexed_sections = list(enumerate(section_navigation, start=1))
@@ -2517,11 +2810,9 @@ def build_interactive_html(
         ]
     else:
         summary_cards = [
-            ("已采集截图", str(len(manifest)), "可审核不等于通过", "accent" if manifest else "gap", metric_target("evidence-gallery")),
-            ("P0 定位项", str(row_fail_count), "阻断证据", "fail" if row_fail_count else "pass", metric_target(defect_section_anchor or "reportBody")),
+            ("P0 问题", str(row_fail_count), "阻断证据", "fail" if row_fail_count else "pass", metric_target(defect_section_anchor or "reportBody")),
             ("P1-P2 风险", str(row_risk_count), "风险定位", "risk" if row_risk_count else "pass", metric_target(defect_section_anchor or "reportBody")),
             ("缺口", str(row_gap_count), "未覆盖与弱相关", "gap" if row_gap_count else "pass", metric_target(gap_section_anchor or "reportBody")),
-            ("表格行", str(table_count), "原始审计数据", "", metric_target("reportBody")),
         ]
     summary_fragments = []
     for card in summary_cards:
@@ -2760,12 +3051,15 @@ def build_interactive_html(
     default_view = "brief" if has_plain_summary else "full"
     view_switch_html = (
         '<div class="view-switch" data-view-switch>'
-        '<button type="button" class="active" data-view-mode="brief">简版<small>给你看</small></button>'
-        '<button type="button" data-view-mode="full">完整版<small>给工程师看</small></button>'
-        '<span class="vs-hint">简版保留结论、操作入口、缺陷和截图；完整版是全部取证过程</span>'
+        '<button type="button" class="active" data-view-mode="brief">看结论</button>'
+        '<button type="button" data-view-mode="full">完整记录</button>'
         '</div>'
         if has_plain_summary
         else ""
+    )
+    lead_html = "".join(
+        f'<p class="lead">{"<b>" + html.escape(name) + "</b>" if name else ""}{html.escape(text)}</p>'
+        for name, text in _report_lead(markdown_content)
     )
     brief_sections_json = json.dumps(
         [PLAIN_SUMMARY_SECTION, "操作入口", "验收地址与操作入口", "验收地址", "执行覆盖账本", "昨日工作总结", "缺陷清单"],
@@ -2773,370 +3067,21 @@ def build_interactive_html(
     )
     result = f"""<!doctype html>
 <!-- map-acceptance-template: interactive-html-v2 -->
-<html lang="zh-CN" data-template="map-acceptance-interactive-html-v2" data-skin="miduo-press-dossier">
+<html lang="zh-CN" data-template="map-acceptance-interactive-html-v2" data-skin="picture-first">
 <head>
 <meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width,initial-scale=1"/>
 <meta name="map-acceptance-template" content="interactive-html-v2"/>
 <title>{html.escape(title)}</title>
-<style>
-:root{{color-scheme:light;
---paper:#f7f1e8;--paper-2:#fffdf8;--ink:#211d18;
---ink-2:rgba(33,29,24,.74);--ink-3:rgba(33,29,24,.48);
---line:rgba(33,29,24,.14);--line-2:rgba(33,29,24,.30);
---accent:{accent};--accent-soft:{accent_soft};
---pass:#1a7f37;--warn:#9a6700;--fail:#b42318;
---side:#211d18;--side-text:#f3ead9;--side-muted:rgba(243,234,217,.55);--side-line:rgba(243,234,217,.16);
---serif:"Source Serif 4","Songti SC","Noto Serif SC","STSong",Georgia,serif;
---sans:-apple-system,"PingFang SC","HarmonyOS Sans SC","Microsoft YaHei","Helvetica Neue",sans-serif;
---mono:"SF Mono","JetBrains Mono",Consolas,monospace}}
-*{{box-sizing:border-box}}
-body{{margin:0;background:var(--paper);color:var(--ink);font:15px/1.78 var(--sans);-webkit-font-smoothing:antialiased;
-background-image:radial-gradient(ellipse 80% 40% at 50% -6%,{accent_soft},transparent),repeating-linear-gradient(0deg,rgba(33,29,24,.016) 0 1px,transparent 1px 3px)}}
-.layout{{display:grid;grid-template-columns:minmax(232px,288px) minmax(0,1fr);min-height:100vh}}
-aside{{position:sticky;top:0;height:100vh;overflow:auto;border-right:2px solid var(--ink);background:var(--side);color:var(--side-text);padding:18px}}
-.side-mast{{display:flex;align-items:center;gap:10px;padding-bottom:12px;margin-bottom:12px;border-bottom:1px solid var(--side-line)}}
-.side-mast .side-stamp{{width:34px;height:34px;flex-shrink:0;background:var(--accent);color:#fff7ee;border-radius:3px;display:grid;place-items:center;font-family:var(--serif);font-weight:700;font-size:12px;box-shadow:2px 2px 0 rgba(0,0,0,.5)}}
-.side-mast b{{font-family:var(--serif);font-size:14.5px;font-weight:700;display:block;letter-spacing:.02em;color:var(--side-text)}}
-.edition-version{{display:inline-block;margin-left:6px;padding:1px 5px;border:1px solid currentColor;border-radius:2px;font-family:var(--mono);font-size:9px;font-weight:700;vertical-align:2px;letter-spacing:.04em}}
-aside p{{color:var(--side-muted);margin:0;font-size:12.5px}}
-.side-mast i{{font-style:normal;font-family:var(--mono);font-size:8.5px;letter-spacing:.22em;color:var(--side-muted);display:block;margin-top:2px}}
-.side-verdict{{display:flex;align-items:baseline;gap:8px;margin:0 0 12px;padding:8px 10px;border:1px solid var(--side-line);border-left:4px solid var(--side-muted);border-radius:2px;background:rgba(255,255,255,.04)}}
-.side-verdict b{{font-family:var(--serif);font-size:14px;color:#fff}}
-.side-verdict small{{font-family:var(--mono);font-size:9px;letter-spacing:.16em;color:var(--side-muted)}}
-.side-verdict.is-pass{{border-left-color:#4fb477}}
-.side-verdict.is-conditional{{border-left-color:#d5a03f}}
-.side-verdict.is-fail{{border-left-color:#e0604c}}
-.nav-title{{font-family:var(--mono);font-size:10px;letter-spacing:.24em;color:var(--side-muted);margin:0 0 10px}}
-.side-tabs{{display:grid;grid-template-columns:1fr 1fr;gap:4px;margin:0 0 12px;padding:3px;border:1px solid var(--side-line);border-radius:3px;background:rgba(0,0,0,.22)}}
-.side-tab{{min-width:0;border:0;background:transparent;color:var(--side-muted);padding:8px 6px;text-align:left;box-shadow:none}}
-.side-tab:hover{{background:rgba(255,255,255,.06);color:var(--side-text)}}
-.side-tab.active{{background:var(--accent);color:#fff7ee}}
-.side-tab span{{display:block;font-size:11px;font-weight:700;line-height:1.25}}
-.side-tab small{{display:block;margin-top:2px;font-size:8px;letter-spacing:.12em;opacity:.72}}
-.side-drawer-toggle{{display:none}}
-.side-panel{{display:none}}
-.side-panel.active{{display:block}}
-.nav-empty{{color:var(--side-muted);font-size:12px}}
-.evidence-nav{{display:flex;flex-direction:column;gap:8px;margin-bottom:18px}}
-.evidence-nav a{{display:grid;grid-template-columns:76px minmax(0,1fr);gap:9px;align-items:start;text-decoration:none;color:var(--side-text);border:1px solid var(--side-line);background:rgba(255,255,255,.03);border-radius:3px;padding:7px;min-height:64px;transition:border-color .15s ease,background .15s ease}}
-.evidence-nav a.is-fail{{border:2px solid #e0604c;background:rgba(180,35,24,.20);box-shadow:0 0 0 1px rgba(224,96,76,.25)}}
-.evidence-nav a.is-risk{{border-color:#d5a03f;background:rgba(154,103,0,.16)}}
-.evidence-nav a:hover{{border-color:rgba(243,234,217,.55);background:rgba(255,255,255,.08)}}
-.evidence-nav a.is-current{{border-color:var(--accent);background:rgba(255,255,255,.10)}}
-.evidence-nav .nav-thumb{{width:76px;aspect-ratio:16/9;object-fit:cover;border:1px solid var(--side-line);border-radius:2px;background:rgba(0,0,0,.35)}}
-.nav-copy{{min-width:0}}
-.evidence-nav span{{display:block;font-family:var(--mono);font-size:11px;font-weight:700;margin:0 0 3px;color:#fff}}
-.evidence-nav small{{display:block;color:var(--side-muted);font-size:12px;line-height:1.4;margin-top:0;overflow:hidden;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical}}
-.section-nav{{display:flex;flex-direction:column;gap:5px;margin-bottom:18px}}
-.section-nav-item{{display:flex;gap:8px;align-items:flex-start;justify-content:space-between;text-decoration:none;color:var(--side-text);border:1px solid transparent;border-left:3px solid var(--side-line);border-radius:2px;padding:8px;background:rgba(255,255,255,.025)}}
-.section-nav-item:hover{{border-color:rgba(243,234,217,.45)}}
-.section-nav-item.is-current{{border-left-color:var(--accent);background:rgba(255,255,255,.10)}}
-.section-nav-item.is-fail{{border:2px solid #e0604c;background:rgba(180,35,24,.20)}}
-.section-nav-item.is-risk{{border-color:#d5a03f;border-left-width:4px;background:rgba(154,103,0,.18)}}
-.section-nav-item.is-gap{{border-color:rgba(243,234,217,.28);border-left-width:4px;background:rgba(255,255,255,.06)}}
-.section-nav-item>span{{min-width:0;font-size:12px;line-height:1.45}}
-.section-nav-item>span small{{display:inline-block;margin-right:6px;color:var(--side-muted);font-family:var(--mono);font-size:9px}}
-.section-nav-badge{{flex-shrink:0;max-width:78px;padding:2px 5px;border-radius:2px;background:var(--fail);color:#fff7ee;font-family:var(--mono);font-size:9px;font-style:normal;line-height:1.35;text-align:center}}
-.section-nav-badge.risk{{background:var(--warn)}}
-.section-nav-badge.gap{{background:rgba(243,234,217,.30);color:var(--side-text)}}
-.section-nav-empty{{color:var(--side-muted);font-size:12px}}
-main{{min-width:0;width:100%;max-width:1520px;margin:0 auto;padding:0 clamp(18px,3vw,40px) 0}}
-.hero{{padding:26px 0 0}}
-.masthead{{display:flex;align-items:center;gap:14px;padding-bottom:12px;border-bottom:3px solid var(--ink);position:relative}}
-.masthead::after{{content:"";position:absolute;left:0;right:0;bottom:-6px;height:1px;background:var(--ink)}}
-/* 刊徽水印（衬字板式）：垫在右侧 mono 小字背后，只做刊物区分，不承载信息。
-   验收=北极星 / 巡检=彗星，见 .claude/rules/report-design-system.md。
-   结构性 class 未动，模板契约 map-acceptance-interactive-html-v2 不受影响。 */
-.masthead .emblem{{position:absolute;top:-12px;right:-6px;width:86px;height:86px;color:var(--accent);opacity:.13;z-index:0;pointer-events:none}}
-.masthead .emblem svg{{display:block;width:100%;height:100%}}
-.masthead .t,.masthead .r,.masthead .stamp{{position:relative;z-index:1}}
-.masthead .stamp{{width:44px;height:44px;flex-shrink:0;background:var(--accent);color:#fff7ee;border-radius:3px;display:grid;place-items:center;font-family:var(--serif);font-weight:700;font-size:14px;box-shadow:3px 3px 0 rgba(33,29,24,.82)}}
-.masthead .t b{{font-family:var(--serif);font-size:clamp(19px,2.2vw,24px);font-weight:700;display:block;letter-spacing:.02em}}
-.masthead .t span{{font-family:var(--mono);font-size:9.5px;color:var(--ink-3);letter-spacing:.3em}}
-.masthead .r{{margin-left:auto;text-align:right;font-family:var(--mono);font-size:10px;color:var(--ink-3);letter-spacing:.12em;line-height:1.8}}
-.masthead .r span{{display:block}}
-.dateline{{display:flex;flex-wrap:wrap;align-items:center;gap:0 18px;margin:14px 0 0;padding:7px 0;border-bottom:1px solid var(--line-2);font-family:var(--mono);font-size:10.5px;letter-spacing:.1em;color:var(--ink-3)}}
-.dl-item{{font-style:normal;white-space:nowrap}}
-.dateline time{{color:var(--ink-2);font-weight:600}}
-.dl-verdict{{margin-left:auto;padding:2px 8px;border:1px solid currentColor;border-radius:2px;font-weight:700;letter-spacing:.12em}}
-.dl-verdict.pass{{color:var(--pass)}}.dl-verdict.conditional{{color:var(--warn)}}.dl-verdict.fail{{color:var(--fail)}}
-.title-row{{display:flex;align-items:flex-start;gap:20px;flex-wrap:wrap;margin:22px 0 4px}}
-.title{{margin:0;font-family:var(--serif);font-size:clamp(23px,3.1vw,33px);line-height:1.4;font-weight:650;flex:1;min-width:min(100%,300px);text-wrap:balance}}
-.badge{{flex-shrink:0;align-self:flex-start;display:inline-flex;flex-direction:column;align-items:center;gap:2px;padding:10px 18px;border:2.5px solid currentColor;border-radius:4px;background:var(--paper-2);color:var(--ink-3);font-family:var(--serif);font-weight:700;font-size:17px;letter-spacing:.18em;transform:rotate(-4deg);box-shadow:3px 3px 0 rgba(33,29,24,.16);position:relative;margin-top:6px}}
-.badge::after{{content:"";position:absolute;inset:3px;border:1px solid currentColor;border-radius:2px;opacity:.55}}
-.badge i{{font-style:normal;font-family:var(--mono);font-size:8px;letter-spacing:.3em;opacity:.75;font-weight:700}}
-.badge.pass{{color:var(--pass)}}.badge.conditional{{color:var(--warn)}}.badge.fail{{color:var(--fail)}}
-.metric-grid{{display:flex;flex-wrap:wrap;margin:22px 0 0;border:1.5px solid var(--ink);border-radius:3px;background:var(--paper-2);overflow:hidden;box-shadow:4px 4px 0 rgba(33,29,24,.10)}}
-.metric{{flex:1 1 118px;padding:13px 8px 12px;text-align:center;border-right:1px solid var(--line);position:relative;color:inherit;text-decoration:none;cursor:pointer;transition:background-color .18s ease,box-shadow .18s ease}}
-.metric:last-child{{border-right:none}}
-.metric:hover{{background:rgba(9,124,111,.065);box-shadow:inset 0 -3px 0 var(--accent)}}
-.metric:focus-visible{{z-index:2;outline:3px solid var(--accent);outline-offset:-4px}}
-.metric span{{display:block;font-family:var(--mono);font-size:10px;letter-spacing:.08em;color:var(--ink-3)}}
-.metric strong{{display:block;font-family:var(--serif);font-size:30px;line-height:1.1;margin:5px 0 3px;color:var(--ink)}}
-.metric small{{display:block;font-size:10.5px;color:var(--ink-3)}}
-.metric em{{display:inline-block;margin-top:6px;font:700 9.5px var(--mono);font-style:normal;color:var(--accent);border-bottom:1px solid currentColor}}
-.metric.is-accent strong{{color:var(--accent)}}
-.metric.is-pass strong{{color:var(--pass)}}
-.metric.is-risk strong{{color:var(--warn)}}
-.metric.is-fail strong{{color:var(--fail)}}
-.metric.is-fail::before,.metric.is-risk::before{{content:"";position:absolute;left:0;right:0;top:0;height:3px;background:var(--fail)}}
-.metric.is-risk::before{{background:var(--warn)}}
-.failure-focus{{margin:24px 0 18px;border:1.5px solid var(--fail);border-radius:3px;background:var(--paper-2);box-shadow:6px 6px 0 rgba(180,35,24,.14);padding:16px 18px}}
-.executive-focus{{margin:24px 0 18px;border:2px solid var(--ink);border-radius:3px;background:var(--paper-2);box-shadow:7px 7px 0 rgba(33,29,24,.13);padding:17px 18px}}
-.executive-focus h2{{margin:6px 0 8px;font-family:var(--serif);font-size:22px}}
-.executive-summary{{max-width:none;margin-bottom:12px;color:var(--ink-2)}}
-.executive-grid{{display:grid;grid-template-columns:repeat(auto-fit,minmax(270px,1fr));gap:11px}}
-.executive-item{{border:1px solid var(--line-2);border-left:5px solid var(--warn);padding:11px 12px;background:rgba(154,103,0,.045)}}
-.executive-item strong,.executive-item span{{display:block}}
-.executive-item span{{margin-top:3px;color:var(--warn);font-family:var(--mono);font-size:11px;font-weight:700}}
-.executive-item p{{margin:7px 0 6px;font-size:12.5px;line-height:1.55}}
-.executive-item nav{{display:flex;flex-wrap:wrap;gap:5px 10px;font-size:11.5px}}
-.executive-item nav a,.executive-matrix-link{{font-weight:700;text-decoration:none;border-bottom:1px solid currentColor}}
-.executive-clear{{grid-column:1/-1;margin:0;padding:11px 12px;border-left:5px solid var(--pass);background:rgba(26,127,55,.05);color:var(--pass)}}
-.executive-matrix-link{{display:inline-block;margin-top:13px}}
-.business-detail-links{{display:flex;flex-wrap:wrap;gap:8px;margin-top:13px}}
-.business-detail-links a{{min-height:40px;padding:9px 12px;border:1px solid var(--accent);background:var(--paper-1);color:var(--accent);font-weight:700;text-decoration:none;cursor:pointer;transition:background-color .18s ease,color .18s ease}}
-.business-detail-links a:hover{{background:var(--accent);color:#fff}}
-.business-detail-links a:focus-visible{{outline:3px solid var(--accent);outline-offset:2px}}
-.business-decision{{margin:24px 0 18px;border:2px solid var(--ink);border-radius:3px;background:var(--paper-2);box-shadow:7px 7px 0 rgba(33,29,24,.12);padding:18px}}
-.business-decision h2{{margin:5px 0 8px;font-family:var(--serif);font-size:27px;line-height:1.35}}
-.business-decision h3{{margin:18px 0 10px;font-family:var(--serif);font-size:18px}}
-.decision-lead{{max-width:none;margin:0;padding:11px 13px;border-left:5px solid var(--fail);background:rgba(180,35,24,.055);font-size:15.5px;line-height:1.75;color:var(--ink)}}
-.decision-steps{{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin:12px 0 0}}
-.decision-steps a{{display:flex;gap:9px;align-items:flex-start;min-height:58px;padding:9px 10px;border:1px solid var(--line-2);background:var(--paper-1);color:inherit;text-decoration:none;cursor:pointer;transition:border-color .18s ease,background-color .18s ease}}
-.decision-steps a:hover{{border-color:var(--accent);background:var(--accent-soft)}}
-.decision-steps a:focus-visible{{outline:3px solid var(--accent);outline-offset:2px}}
-.decision-steps b{{display:grid;place-items:center;flex:none;width:24px;height:24px;border-radius:50%;background:var(--accent);color:#fff;font:700 11px var(--mono)}}
-.decision-steps span{{font-size:12.5px;font-weight:700}}
-.decision-steps small{{display:block;margin-top:3px;color:var(--ink-3);font-size:10.5px;font-weight:400;line-height:1.4}}
-.environment-coverage{{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:10px;margin:12px 0 0}}
-.environment-coverage-card{{display:grid;gap:4px;padding:10px 12px;border:1px solid var(--line-2);background:var(--paper-1)}}
-.environment-coverage-card strong{{font-size:14px}}
-.environment-coverage-card span{{font-family:var(--mono);font-size:11.5px;color:var(--ink-2)}}
-.environment-coverage-card small{{font-size:11.5px;color:var(--fail)}}
-.evidence-meaning{{display:grid;grid-template-columns:auto 1fr;gap:3px 14px;align-items:baseline;margin:14px 0 0;padding:11px 13px;border:1px solid var(--line-2);background:var(--accent-soft)}}
-.evidence-meaning strong{{font-size:14px}}
-.evidence-meaning span{{color:var(--ink-2)}}
-.evidence-meaning small{{grid-column:1/-1;color:var(--ink-3);font-size:12px}}
-.evidence-meaning .coincidence-warning{{color:var(--fail);font-weight:700}}
-.business-failure-grid{{display:grid;grid-template-columns:repeat(auto-fit,minmax(310px,1fr));gap:12px}}
-.business-failure-card{{border:1px solid var(--line-2);border-left:5px solid var(--fail);background:rgba(180,35,24,.035);padding:12px 13px}}
-.business-failure-card header{{display:flex;gap:10px;justify-content:space-between;align-items:flex-start;border-bottom:1px solid var(--line);padding-bottom:8px;margin-bottom:8px}}
-.business-failure-card header strong{{font-size:14px;line-height:1.5}}
-.business-failure-card header span{{flex:none;padding:2px 7px;background:var(--fail);color:#fff;border-radius:2px;font:700 11px var(--mono)}}
-.business-failure-card p{{max-width:none;margin:4px 0;padding:0;font-size:12.5px;line-height:1.65}}
-.business-failure-card nav{{margin-top:8px;font-size:12px;font-weight:700}}
-.evidence-action{{display:grid;gap:6px;margin:10px 0 0;padding:11px 13px;border-left:5px solid var(--warn);background:rgba(154,103,0,.065);font-size:12.5px;line-height:1.6}}
-.evidence-action strong{{font-family:var(--serif);font-size:16px}}
-.evidence-action span{{display:block;color:var(--ink-2)}}
-.evidence-action b{{color:var(--ink)}}
-.failure-focus.is-conditional{{border-color:var(--warn);background:rgba(154,103,0,.045);box-shadow:6px 6px 0 rgba(154,103,0,.16)}}
-.focus-kicker{{font-family:var(--mono);font-size:10.5px;letter-spacing:.22em;color:var(--fail);font-weight:600}}
-.failure-focus.is-conditional .focus-kicker{{color:var(--warn)}}
-.failure-focus h2{{margin:6px 0 12px;padding:0;border:none;font-family:var(--serif);font-size:21px;color:var(--ink)}}
-.problem-grid{{display:grid;grid-template-columns:repeat(auto-fit,minmax(268px,1fr));gap:12px}}
-.problem-card{{position:relative;border:1px solid var(--line-2);border-left:5px solid var(--ink-3);border-radius:3px;background:var(--paper-2);padding:12px 13px;box-shadow:2px 2px 0 rgba(33,29,24,.07)}}
-.problem-card.is-fail{{border-left-color:var(--fail);background:rgba(180,35,24,.05)}}
-.problem-card.is-risk{{border-left-color:var(--warn);background:rgba(154,103,0,.06)}}
-.problem-card.is-gap{{border-left-color:var(--ink-3);background:rgba(33,29,24,.04)}}
-.problem-card strong{{display:block;font-size:14.5px;line-height:1.5;color:var(--ink)}}
-.problem-card strong span{{display:inline-block;margin-right:7px;padding:2px 7px;border-radius:2px;background:var(--fail);color:#fff7ee;font-family:var(--mono);font-size:11px;font-weight:700;box-shadow:2px 2px 0 rgba(33,29,24,.22)}}
-.problem-card.is-risk strong span{{background:var(--warn)}}
-.problem-card.is-gap strong span{{background:var(--ink-3)}}
-.problem-card p{{border:0;box-shadow:none;background:transparent;margin:8px 0 9px;padding:0;color:var(--ink-2);font-size:13px;line-height:1.6;max-width:none}}
-.problem-card a{{font-family:var(--mono);font-size:11.5px;font-weight:700;text-decoration:none;border-bottom:1px solid currentColor;padding-bottom:1px}}
-.method-note{{margin:14px 0 0;border:1px solid var(--line-2);border-left:4px solid var(--accent);border-radius:3px;background:var(--accent-soft);color:var(--ink-2);padding:10px 12px;font-size:13px;line-height:1.6}}
-.method-note strong{{color:var(--ink)}}
-.method-note a{{font-weight:700;text-decoration:none}}
-.method-note span{{color:var(--ink-3)}}
-.view-switch{{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:18px 0 0}}
-.view-switch .vs-hint{{font-family:var(--mono);font-size:10.5px;letter-spacing:.06em;color:var(--ink-3)}}
-.view-switch button small{{display:block;font-size:9.5px;letter-spacing:.12em;opacity:.72;font-weight:400}}
-body[data-view="brief"] .rb-hidden{{display:none}}
-body[data-view="brief"] .toolbar{{display:none}}
-/* 简版把正文提到刊头正下方：结论要是第一眼看到的东西，
-   指标条、风险块和证据版面往后排，否则「给你的一页结论」被推到一千像素以下。 */
-body[data-view="brief"] main{{display:flex;flex-direction:column}}
-body[data-view="brief"] main>*{{order:2}}
-body[data-view="brief"] main>.hero{{order:0}}
-body[data-view="brief"] main>#reportBody{{order:1}}
-body[data-view="brief"] main>.colophon{{order:3}}
-body[data-view="brief"] #reportBody h2::before{{content:none}}
-.toolbar{{position:sticky;top:0;z-index:14;background:var(--paper-2);border:1.5px solid var(--ink);border-radius:3px;padding:9px 10px;margin:20px 0;display:flex;gap:8px;flex-wrap:wrap;align-items:center;box-shadow:4px 4px 0 rgba(33,29,24,.10)}}
-.toolbar input{{min-width:200px;flex:1;border:1px solid var(--line-2);border-radius:2px;padding:8px 10px;font:inherit;background:#fff;color:var(--ink)}}
-.filter-count{{font-family:var(--mono);font-size:10.5px;color:var(--ink-3);letter-spacing:.06em;margin-left:auto;white-space:nowrap}}
-button{{border:1px solid var(--ink);background:var(--paper-2);border-radius:2px;padding:7px 12px;font-family:var(--mono);font-size:12px;color:var(--ink-2);cursor:pointer;transition:background .16s ease,border-color .16s ease,color .16s ease}}
-button:hover{{background:var(--ink);color:var(--paper)}}
-button.active{{background:var(--accent);border-color:var(--accent);color:#fff7ee;font-weight:700}}
-button:focus-visible,input:focus-visible,a:focus-visible{{outline:2px solid var(--accent);outline-offset:2px}}
-.gallery-head{{margin:26px 0 0;padding-bottom:10px;border-bottom:2px solid var(--ink);display:flex;align-items:baseline;gap:12px;flex-wrap:wrap}}
-.gallery-kicker{{display:block;font-family:var(--mono);font-size:10px;letter-spacing:.24em;color:var(--accent);font-weight:600;width:100%}}
-.gallery-title{{font-family:var(--serif);font-size:19px;font-weight:700;margin:0}}
-.gallery-hint{{font-size:12px;color:var(--ink-3);margin-left:auto}}
-#evidence-gallery{{scroll-margin-top:82px}}
-.evidence-gallery{{display:grid;grid-template-columns:repeat(auto-fill,minmax(248px,1fr));gap:16px;margin:18px 0 24px}}
-.evidence-card{{position:relative;display:block;text-decoration:none;color:var(--ink);background:var(--paper-2);border:1.5px solid var(--ink);border-radius:3px;overflow:hidden;box-shadow:5px 5px 0 rgba(33,29,24,.12);transition:transform .15s ease,box-shadow .15s ease}}
-.evidence-card:hover{{transform:translate(-2px,-2px);box-shadow:7px 7px 0 rgba(33,29,24,.18)}}
-.evidence-card.is-hidden{{display:none}}
-.evidence-card.is-fail{{border-color:var(--fail);box-shadow:5px 5px 0 rgba(180,35,24,.28)}}
-.evidence-card.is-risk{{border-color:var(--warn);box-shadow:5px 5px 0 rgba(154,103,0,.24)}}
-.evidence-card img,.thumb-placeholder{{width:100%;aspect-ratio:16/9;object-fit:cover;object-position:top center;border:0;border-radius:0;border-bottom:1.5px solid var(--ink);background:rgba(33,29,24,.05)}}
-.thumb-placeholder{{display:grid;place-items:center;color:var(--ink-3);font-size:13px}}
-.card-badge{{position:absolute;top:8px;left:8px;z-index:2;padding:2px 8px;border-radius:2px;background:var(--fail);color:#fff7ee;font-style:normal;font-family:var(--mono);font-size:11px;font-weight:700;box-shadow:2px 2px 0 rgba(33,29,24,.4)}}
-.card-badge.risk{{background:var(--warn)}}
-.card-badge.gap{{background:var(--ink-3)}}
-.evidence-card strong,.evidence-card span{{display:block;padding:0 11px}}
-.evidence-card strong{{padding-top:10px;font-family:var(--mono);font-size:11.5px;color:var(--accent)}}
-.evidence-card span{{font-size:12.5px;color:var(--ink-2);line-height:1.5;padding-top:3px;padding-bottom:11px}}
-.empty-note{{border:1px dashed var(--line-2);border-radius:3px;background:var(--paper-2);padding:14px 16px;color:var(--ink-3);font-size:13px;max-width:none}}
-#reportBody{{display:block;counter-reset:sec}}
-#reportBody>h1{{display:none}}
-h1,h2,h3{{scroll-margin-top:82px}}
-#reportBody h2{{font-family:var(--serif);font-size:21px;font-weight:700;line-height:1.4;margin:38px 0 14px;padding:0 0 10px;border-bottom:2px solid var(--ink);color:var(--ink)}}
-#reportBody h2::before{{counter-increment:sec;content:"{section_label} " counter(sec,decimal-leading-zero);display:block;margin-bottom:5px;font-family:var(--mono);font-size:10px;font-weight:600;letter-spacing:.24em;color:var(--accent)}}
-#reportBody h3{{font-family:var(--serif);font-size:17px;font-weight:700;margin:22px 0 8px}}
-p,ul,ol{{background:transparent;border:0;box-shadow:none;margin:0 0 13px;padding:0;font-size:14.5px;line-height:1.95;color:var(--ink-2)}}
-#reportBody>p,#reportBody>ul,#reportBody>ol,#reportBody>blockquote{{max-width:76ch}}
-ul,ol{{padding-left:1.5em}}
-li{{margin:3px 0}}
-b,strong{{color:var(--ink)}}
-blockquote{{margin:0 0 13px;padding:11px 15px;border:0;border-left:3px solid var(--accent);border-radius:0 3px 3px 0;background:var(--accent-soft);color:var(--ink-2);box-shadow:none}}
-a{{color:var(--accent)}}
-code{{background:rgba(33,29,24,.07);border:1px solid var(--line);border-radius:2px;padding:1px 5px;font-family:var(--mono);font-size:.9em}}
-pre{{margin:0 0 13px;padding:12px 14px;background:#241f19;color:#efe6d8;border:1px solid var(--ink);border-radius:3px;overflow:auto;box-shadow:3px 3px 0 rgba(33,29,24,.12);font-size:12.5px;line-height:1.7}}
-pre code{{background:transparent;border:0;padding:0;color:inherit}}
-.table-wrap{{overflow-x:auto;margin:0 0 18px;border:1.5px solid var(--ink);border-radius:3px;background:var(--paper-2);box-shadow:4px 4px 0 rgba(33,29,24,.08)}}
-table{{border-collapse:collapse;width:100%;font-size:13.5px;background:transparent}}
-th{{background:var(--ink);color:#f3ead9;font-family:var(--mono);font-size:10.5px;letter-spacing:.06em;font-weight:600;padding:10px 12px;text-align:left;white-space:nowrap}}
-td{{border-bottom:1px dotted var(--line);padding:10px 12px;text-align:left;vertical-align:top;color:var(--ink-2)}}
-tr:last-child td{{border-bottom:0}}
-tbody tr:hover td{{background:rgba(33,29,24,.03)}}
-tr.row-fail td{{background:rgba(180,35,24,.06)}}
-tr.row-risk td{{background:rgba(154,103,0,.07)}}
-tr.row-gap td{{background:rgba(33,29,24,.04);color:var(--ink-3)}}
-tr.is-hidden{{display:none}}
-tr.filter-empty-row{{display:none}}
-tr.filter-empty-row td{{background:rgba(33,29,24,.035);color:var(--ink-3);font-style:italic}}
-.table-wrap.has-filter-empty tr.filter-empty-row{{display:table-row}}
-figure{{margin:18px 0 28px}}
-.shot{{margin:16px 0 30px;border:1.5px solid var(--ink);border-radius:3px;background:var(--paper-2);box-shadow:6px 6px 0 rgba(33,29,24,.12);overflow:hidden}}
-.shot.is-fail{{border-color:var(--fail);box-shadow:6px 6px 0 rgba(180,35,24,.22)}}
-.shot.is-risk{{border-color:var(--warn);box-shadow:6px 6px 0 rgba(154,103,0,.20)}}
-.shot-head{{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:9px 12px;background:var(--ink);color:#f3ead9;border-bottom:1.5px solid var(--ink)}}
-.shot.is-fail .shot-head{{background:var(--fail)}}
-.shot.is-risk .shot-head{{background:var(--warn)}}
-.shot-no{{flex-shrink:0;font-family:var(--mono);font-size:11px;font-weight:700;letter-spacing:.12em;color:#fff;padding:2px 8px;border:1px solid rgba(255,255,255,.42);border-radius:2px}}
-.shot-cap{{min-width:0;flex:1;font-size:13px;line-height:1.5;color:#f3ead9}}
-.shot-zoom{{flex-shrink:0;font-family:var(--mono);font-size:11px;font-weight:700;color:#fff;text-decoration:none;border:1px solid rgba(255,255,255,.5);border-radius:2px;padding:3px 9px}}
-.shot-zoom:hover{{background:rgba(255,255,255,.16)}}
-.shot-frame{{display:flex;justify-content:center;padding:14px;background:repeating-linear-gradient(135deg,rgba(33,29,24,.045) 0 8px,rgba(33,29,24,.02) 8px 16px)}}
-.shot-frame p{{margin:0;max-width:none}}
-.shot-frame img{{display:block;margin:0 auto;max-width:100%;max-height:min(76vh,780px);width:auto;height:auto;border:1px solid var(--line-2);border-radius:2px;box-shadow:4px 4px 0 rgba(33,29,24,.14);cursor:zoom-in;background:#fff}}
-.shot-foot{{display:flex;align-items:center;gap:10px;padding:8px 12px;border-top:1px dotted var(--line-2);background:var(--paper-2)}}
-img{{max-width:100%;height:auto;border:1.5px solid var(--ink);border-radius:3px;display:block;box-shadow:4px 4px 0 rgba(33,29,24,.10)}}
-figcaption{{color:var(--ink-3);font-size:12.5px;margin-top:8px;line-height:1.7}}
-.shot figcaption{{color:inherit;font-size:inherit;margin-top:0}}
-.figure-problem-banner{{flex-shrink:0;display:inline-block;padding:2px 9px;border:1px solid rgba(255,255,255,.7);border-radius:2px;background:rgba(0,0,0,.28);color:#fff;font-family:var(--mono);font-size:11px;font-weight:700;letter-spacing:.06em}}
-.figure-back-link{{display:inline-flex;align-items:center;color:var(--accent);font-family:var(--mono);font-size:11.5px;font-weight:700;text-decoration:none}}
-.figure-back-link::before{{content:"";display:inline-block;width:14px;height:1px;background:currentColor;margin-right:7px}}
-.figure-back-link:hover{{color:var(--ink)}}
-.section-toggle{{float:right;font-size:10.5px;padding:2px 8px;border-color:var(--line-2);color:var(--ink-3);background:transparent;box-shadow:none}}
-.figure-anchor{{display:block;scroll-margin-top:96px;height:1px}}
-.colophon{{margin:44px 0 0;padding:18px 0 40px;border-top:3px solid var(--ink);text-align:center;font-family:var(--mono);font-size:10.5px;letter-spacing:.14em;color:var(--ink-3);line-height:2}}
-.colophon::before{{content:"";display:block;height:1px;background:var(--ink);margin:-14px 0 14px}}
-.colophon b{{color:var(--ink);font-family:var(--serif);letter-spacing:.04em}}
-.colophon p{{margin:0;font-size:10.5px;color:var(--ink-3);max-width:none}}
-.to-top{{position:fixed;right:20px;bottom:20px;z-index:120;display:none;align-items:center;background:var(--ink);color:var(--paper);border-color:var(--ink);box-shadow:3px 3px 0 rgba(33,29,24,.30)}}
-.to-top:hover{{background:var(--accent);border-color:var(--accent);color:#fff7ee}}
-.to-top.is-on{{display:inline-flex}}
-.lightbox{{position:fixed;inset:0;z-index:300;display:flex;align-items:center;justify-content:center;padding:18px}}
-.lightbox[hidden]{{display:none}}
-.lb-backdrop{{position:absolute;inset:0;background:rgba(20,17,13,.86);border:0}}
-.lb-frame{{position:relative;display:flex;flex-direction:column;min-height:0;width:min(1280px,96vw);margin:0;border:2px solid var(--ink);border-radius:3px;background:var(--paper-2);box-shadow:8px 8px 0 rgba(0,0,0,.45);overflow:hidden}}
-.lb-bar{{display:flex;align-items:center;gap:10px;flex-wrap:wrap;flex-shrink:0;margin:0;padding:9px 12px;background:var(--ink);color:#f3ead9}}
-.lb-no{{font-family:var(--mono);font-size:11px;font-weight:700;letter-spacing:.12em;padding:2px 8px;border:1px solid rgba(255,255,255,.42);border-radius:2px;color:#fff}}
-.lb-cap{{min-width:0;flex:1;color:#f3ead9;font-size:13px;font-weight:400;line-height:1.5}}
-.lb-count{{font-family:var(--mono);font-size:10.5px;color:rgba(243,234,217,.66);letter-spacing:.1em}}
-.lb-bar button{{background:transparent;color:#f3ead9;border-color:rgba(243,234,217,.42);padding:4px 10px}}
-.lb-bar button:hover{{background:#f3ead9;color:var(--ink)}}
-.lb-stage{{min-height:0;flex:1;display:flex;align-items:center;justify-content:center;padding:16px;background:repeating-linear-gradient(135deg,rgba(33,29,24,.06) 0 8px,rgba(33,29,24,.02) 8px 16px);overflow:auto;overscroll-behavior:contain}}
-.lb-stage img{{max-width:100%;max-height:100%;width:auto;height:auto;border:1px solid var(--line-2);border-radius:2px;box-shadow:4px 4px 0 rgba(33,29,24,.22);background:#fff}}
-:target{{outline:3px solid var(--accent);outline-offset:3px;border-radius:3px}}
-@media(prefers-reduced-motion:reduce){{*{{scroll-behavior:auto!important;transition:none!important}}}}
-@media(max-width:980px){{
-.layout{{display:block}}
-aside{{position:sticky;top:0;z-index:20;height:auto;max-height:214px;padding:12px 16px;border-right:0;border-bottom:2px solid var(--ink);box-shadow:0 6px 18px rgba(33,29,24,.16)}}
-.side-mast{{margin-bottom:8px}}
-.side-verdict{{margin-bottom:8px;padding:6px 9px}}
-.side-tabs{{margin-bottom:8px}}
-.side-panel{{max-height:116px;overflow:auto}}
-.evidence-nav small{{-webkit-line-clamp:2}}
-.evidence-nav{{flex-direction:row;overflow-x:auto;padding-bottom:6px;-webkit-overflow-scrolling:touch}}
-.evidence-nav a{{flex:0 0 210px}}
-.section-nav{{display:flex;gap:7px;overflow-x:auto;padding-bottom:6px;-webkit-overflow-scrolling:touch}}
-.section-nav-item{{flex:0 0 220px;margin:0}}
-main{{padding:0 16px 0}}
-.hero{{padding-top:18px}}
-.metric{{flex:1 1 32%;border-bottom:1px solid var(--line)}}
-.toolbar{{position:static}}
-.figure-anchor,#evidence-gallery,h1,h2,h3{{scroll-margin-top:226px}}
-}}
-@media(max-width:640px){{
-html,body{{overflow-x:clip}}
-aside{{max-height:none;padding:8px 10px;overflow:visible}}
-.side-mast{{gap:8px;padding-bottom:6px;margin-bottom:6px}}
-.side-mast .side-stamp{{width:28px;height:28px;font-size:10px}}
-.side-mast b{{font-size:12.5px}}
-.side-mast i{{display:none}}
-.side-verdict{{display:none}}
-.side-controls{{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px;align-items:stretch}}
-.side-tabs{{margin:0}}
-.side-tab{{padding:6px 7px}}
-.side-tab span{{font-size:10.5px}}
-.side-drawer-toggle{{display:flex;align-items:center;justify-content:center;min-width:68px;border-color:var(--side-line);background:rgba(255,255,255,.04);color:var(--side-text);padding:5px 8px}}
-.side-drawer-toggle:hover{{background:rgba(255,255,255,.10);color:var(--side-text)}}
-.side-drawer-toggle[aria-expanded="true"]{{border-color:var(--accent);background:var(--accent);color:#fff7ee}}
-.side-drawer{{display:none;max-height:min(52vh,420px);overflow-y:auto;overscroll-behavior:contain;margin-top:8px;padding:8px 2px 2px;border-top:1px solid var(--side-line);-webkit-overflow-scrolling:touch}}
-aside.mobile-nav-open .side-drawer{{display:block}}
-.side-panel{{max-height:none;overflow:visible}}
-.evidence-nav,.section-nav{{display:flex;flex-direction:column;gap:6px;overflow:visible;padding:0;margin:0}}
-.evidence-nav a,.section-nav-item{{flex:none;width:100%;margin:0}}
-.evidence-nav a{{grid-template-columns:68px minmax(0,1fr);min-height:58px}}
-.figure-anchor,#evidence-gallery,h1,h2,h3{{scroll-margin-top:118px}}
-.masthead .r{{display:none}}
-.masthead .stamp{{width:36px;height:36px;font-size:12px}}
-.masthead .emblem{{width:60px;height:60px;top:-8px;right:-2px}}
-.dateline{{gap:0 12px;font-size:9.5px}}
-.dl-verdict{{margin-left:0}}
-.title-row{{gap:12px}}
-.badge{{font-size:14px;padding:8px 13px}}
-.metric{{flex:1 1 48%}}
-.metric strong{{font-size:25px}}
-.business-failure-grid{{grid-template-columns:1fr}}
-.evidence-meaning{{grid-template-columns:1fr}}
-.evidence-meaning small{{grid-column:auto}}
-.evidence-gallery{{grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:12px}}
-.shot-frame{{padding:9px}}
-.shot-frame img{{max-height:none}}
-.filter-count{{margin-left:0;width:100%}}
-.to-top{{right:12px;bottom:12px}}
-.lightbox{{padding:8px}}
-.lb-frame{{width:100%}}
-}}
-@media(max-width:900px){{.decision-steps{{grid-template-columns:repeat(2,minmax(0,1fr))}}}}
-@media(max-width:520px){{.decision-steps{{grid-template-columns:1fr}}}}
-</style>
+<style>{_REPORT_CSS}</style>
 </head>
 <body data-view="{default_view}">
 <div class="layout">
 <aside id="report-navigation">
-  <div class="side-mast"><span class="side-stamp">MAP</span><div><b>{flavor_cn}<small class="edition-version">{html.escape(report_version)}</small></b><i>{flavor_en}</i></div></div>
-  <div class="side-verdict is-{verdict_class}"><b>{html.escape(verdict_cn)}</b><small>VERDICT · 证据 {evidence_count}</small></div>
   <div class="side-controls">
     <div class="side-tabs" role="tablist" aria-label="报告导航">
-      <button class="side-tab active" type="button" role="tab" aria-selected="true" aria-controls="side-panel-evidence" data-side-tab="evidence"><span>证据导航</span><small>EVIDENCE</small></button>
-      <button class="side-tab" type="button" role="tab" aria-selected="false" aria-controls="side-panel-contents" data-side-tab="contents"><span>报告目录</span><small>CONTENTS</small></button>
+      <button class="side-tab active" type="button" role="tab" aria-selected="true" aria-controls="side-panel-evidence" data-side-tab="evidence">截图<small>{evidence_count}</small></button>
+      <button class="side-tab" type="button" role="tab" aria-selected="false" aria-controls="side-panel-contents" data-side-tab="contents">目录</button>
     </div>
     <button class="side-drawer-toggle" type="button" aria-expanded="false" aria-controls="mobile-nav-drawer" data-mobile-nav-toggle>展开导航</button>
   </div>
@@ -3147,23 +3092,13 @@ aside.mobile-nav-open .side-drawer{{display:block}}
 </aside>
 <main>
   <header class="hero">
-    <div class="masthead">
-      <div class="emblem">{emblem_svg}</div>
-      <div class="stamp">MAP</div>
-      <div class="t"><b>{flavor_cn}<small class="edition-version">{html.escape(report_version)}</small></b><span>{flavor_en}</span></div>
-      <div class="r"><span>MAP 验收标准 v2 · 真人路径取证</span><span>{byline}</span></div>
-    </div>
-    <div class="dateline">
-      <i class="dl-item">{flavor_en}</i>
-      <i class="dl-item">证据 {evidence_count} 张</i>
-      <i class="dl-item">表格 {table_count} 行</i>
-      {report_time_html}
-      <i class="dl-verdict {verdict_class}">判定 · {html.escape(verdict_cn)}</i>
-    </div>
-    <div class="title-row"><h1 class="title">{html.escape(title)}</h1><span class="badge {verdict_class}"><i>VERDICT</i>{html.escape(verdict_cn)}</span></div>
+    <div class="hero-top"><span class="badge {verdict_class}">{html.escape(verdict_cn)}</span><span class="hero-kind">{report_kind_name}<small class="edition-version">{html.escape(report_version)}</small></span>{report_time_html}{view_switch_html}</div>
+    <h1 class="title">{html.escape(title)}</h1>
+    {lead_html}
     <div class="metric-grid">{summary_html}</div>
-    {view_switch_html}
   </header>
+  {viewer_html}
+  {video_html}
   {reviewer_focus_html}
   {problem_html}
   <div class="toolbar">
@@ -3174,14 +3109,9 @@ aside.mobile-nav-open .side-drawer{{display:block}}
     <button data-filter="gap">未覆盖</button>
     <span class="filter-count" id="filterCount"></span>
   </div>
-  {video_html}
-  <section id="evidence-gallery" class="evidence-gallery-wrap"><div class="gallery-head"><span class="gallery-kicker">证据版面 · EVIDENCE PLATES</span><div class="gallery-title">证据缩略图</div><span class="gallery-hint">点缩略图跳到正文对应位置，点正文图片可放大查看</span></div><div class="evidence-gallery">{gallery_html}</div></section>
   <article id="reportBody">{body_html}</article>
-  <footer class="colophon">
-    <p><b>{flavor_cn}</b> · {flavor_en} · {html.escape(report_version)}</p>
-    <p>{byline} · 证据 {evidence_count} 张 · 表格 {table_count} 行 · 判定 {html.escape(verdict_cn)}</p>
-    <p>MIDUO PRESS · 归档于 CDS 验收中心 · 证据链与结论一一对应</p>
-  </footer>
+  <section id="evidence-gallery" class="evidence-gallery-wrap"><h2>全部截图</h2><div class="evidence-gallery">{gallery_html}</div></section>
+  <footer class="colophon">{report_kind_name}<small class="edition-version">{html.escape(report_version)}</small> · 截图 {evidence_count} 张 · 归档于 CDS 验收中心</footer>
 </main>
 </div>
 <button class="to-top" type="button" data-to-top>回到顶部</button>
@@ -3204,18 +3134,21 @@ aside.mobile-nav-open .side-drawer{{display:block}}
   // 简版/完整版：把正文按 H2 分段，简版只留决策读者需要的几段。
   // 不改 DOM 结构，只加 class —— 模板契约（layout/hero/evidence-nav/reportBody）逐字节不变。
   var viewSwitch=document.querySelector('[data-view-switch]');
+  var briefSections={brief_sections_json};
+  var squeeze=function(text){{return (text||'').replace(/\\s+/g,'');}};
+  var briefKeys=briefSections.map(squeeze);
+  var isBriefHeading=function(heading){{
+    var title=squeeze(heading.textContent);
+    return briefKeys.some(function(name){{return title.indexOf(name)>=0;}});
+  }};
   if(viewSwitch){{
-    var briefSections={brief_sections_json};
-    var squeeze=function(text){{return (text||'').replace(/\\s+/g,'');}};
-    var briefKeys=briefSections.map(squeeze);
     var keep=false;
     var kept=0;
     var hidden=[];
     Array.prototype.slice.call(document.querySelectorAll('#reportBody>*')).forEach(function(node){{
       if(node.tagName==='H1'){{return;}}
       if(node.tagName==='H2'){{
-        var title=squeeze(node.textContent);
-        keep=briefKeys.some(function(name){{return title.indexOf(name)>=0;}});
+        keep=isBriefHeading(node);
       }}
       if(keep){{kept++;}}else{{hidden.push(node);}}
     }});
@@ -3238,7 +3171,8 @@ aside.mobile-nav-open .side-drawer{{display:block}}
     document.addEventListener('click',function(event){{
       if(document.body.getAttribute('data-view')!=='brief'){{return;}}
       var link=event.target.closest?event.target.closest('a[href^="#"]'):null;
-      if(!link){{return;}}
+      // 换大图和点图号都留在当前位置，不切到完整记录
+      if(!link||link.hasAttribute('data-stage-link')||link.getAttribute('href').indexOf('#fig-')===0){{return;}}
       var target=document.getElementById(decodeURIComponent(link.getAttribute('href').slice(1)));
       if(target&&target.offsetParent===null){{setView('full');}}
     }},true);
@@ -3356,7 +3290,18 @@ aside.mobile-nav-open .side-drawer{{display:block}}
         :('命中 '+visibleRows+'/'+totalRows+' 行 · 证据 '+visibleCards+'/'+totalCards+' 张'+(metricFilter?' · 数字卡片筛选已生效':''));
     }}
   }}
-  filterInput.addEventListener('input', function(){{metricFilter='';applyFilter();}});
+  // 筛选命中的行可能在收起的章节里：有命中就摊开那一节
+  function revealMatches(){{
+    if(!filterInput.value&&mode==='all') return;
+    document.querySelectorAll('#reportBody h2.collapsed').forEach(function(h){{
+      var n=h.nextElementSibling;
+      while(n&&n.tagName!=='H2'){{
+        if(n.querySelector&&n.querySelector('tbody tr:not(.is-hidden):not(.filter-empty-row)')){{setSectionCollapsed(h,false);return;}}
+        n=n.nextElementSibling;
+      }}
+    }});
+  }}
+  filterInput.addEventListener('input', function(){{metricFilter='';applyFilter();revealMatches();}});
   document.querySelectorAll('button[data-filter]').forEach(function(btn){{
     btn.addEventListener('click', function(){{
       mode=btn.getAttribute('data-filter');
@@ -3364,22 +3309,26 @@ aside.mobile-nav-open .side-drawer{{display:block}}
       document.querySelectorAll('button[data-filter]').forEach(function(b){{b.classList.remove('active')}});
       btn.classList.add('active');
       applyFilter();
+      revealMatches();
     }});
   }});
   applyFilter();
-  function expandSectionForTarget(target){{
-    if(!target) return;
-    var h=target.previousElementSibling;
-    while(h&&h.tagName!=='H2') h=h.previousElementSibling;
-    if(!h||!h.classList.contains('collapsed')) return;
-    h.classList.remove('collapsed');
-    var btn=h.querySelector('.section-toggle');
-    if(btn) btn.textContent='收起';
+  function setSectionCollapsed(h,collapsed){{
+    h.classList.toggle('collapsed',collapsed);
+    var toggle=h.querySelector('.section-toggle');
+    if(toggle){{toggle.textContent=collapsed?'展开':'收起';toggle.setAttribute('aria-expanded',collapsed?'false':'true');}}
     var n=h.nextElementSibling;
     while(n&&n.tagName!=='H2'){{
-      n.style.display='';
+      n.style.display=collapsed?'none':'';
       n=n.nextElementSibling;
     }}
+  }}
+  function expandSectionForTarget(target){{
+    if(!target||!target.closest('#reportBody')) return;
+    var h=target;
+    while(h.parentElement&&h.parentElement.id!=='reportBody') h=h.parentElement;
+    while(h&&h.tagName!=='H2') h=h.previousElementSibling;
+    if(h&&h.classList.contains('collapsed')) setSectionCollapsed(h,false);
   }}
   function targetForHash(hash){{
     if(!hash||hash.charAt(0)!=='#') return null;
@@ -3393,17 +3342,14 @@ aside.mobile-nav-open .side-drawer{{display:block}}
     b.type='button';
     b.textContent='收起';
     h.appendChild(b);
-    b.addEventListener('click', function(ev){{
-      ev.preventDefault();
-      var collapsed=h.classList.toggle('collapsed');
-      b.textContent=collapsed?'展开':'收起';
-      var n=h.nextElementSibling;
-      while(n&&n.tagName!=='H2'){{
-        n.style.display=collapsed?'none':'';
-        n=n.nextElementSibling;
-      }}
+    h.addEventListener('click', function(){{
+      if(document.body.getAttribute('data-view')==='brief') return;
+      setSectionCollapsed(h,!h.classList.contains('collapsed'));
     }});
   }});
+  // 完整记录默认只摊开结论和问题这几节，其余收成一行标题，点一下再看。
+  var bodyHeadings=Array.prototype.slice.call(document.querySelectorAll('#reportBody h2'));
+  if(bodyHeadings.length>3) bodyHeadings.forEach(function(h){{if(!isBriefHeading(h)) setSectionCollapsed(h,true);}});
   function jumpToTarget(hash){{
     var t=targetForHash(hash);
     if(!t) return;
@@ -3429,6 +3375,15 @@ aside.mobile-nav-open .side-drawer{{display:block}}
     var t=targetForHash(hash);
     if(!t) return;
     ev.preventDefault();
+    if(a.hasAttribute('data-stage-link')){{
+      showStage(stageLinks.indexOf(a),true);
+      if(isMobileNavigation()) setMobileNavOpen(false);
+      return;
+    }}
+    if(hash.indexOf('#fig-')===0&&!a.classList.contains('evidence-card')){{
+      var plateIndex=plates.indexOf(t.nextElementSibling);
+      if(plateIndex>=0){{openLightbox(plateIndex);return;}}
+    }}
     if(a.hasAttribute('data-report-filter')){{
       metricFilter=a.getAttribute('data-report-filter')||'';
       filterInput.value='';
@@ -3451,13 +3406,58 @@ aside.mobile-nav-open .side-drawer{{display:block}}
     var t=targetForHash(location.hash);
     expandSectionForTarget(t);
   }});
+  // 首屏大图：右侧点一张换一张，左右方向键也行；默认停在第一张有问题的图上。
+  var viewer=document.querySelector('[data-viewer]');
+  var stageLinks=Array.prototype.slice.call(document.querySelectorAll('.evidence-nav a[data-stage-link]'));
+  var stageIndex=-1;
+  function showStage(index,reveal){{
+    if(!viewer||!stageLinks.length) return;
+    stageIndex=(index+stageLinks.length)%stageLinks.length;
+    var link=stageLinks[stageIndex];
+    var part=function(name){{return viewer.querySelector('[data-vw-'+name+']');}};
+    var caption=link.querySelector('small').textContent;
+    var failed=link.classList.contains('is-fail');
+    part('image').src=link.querySelector('img').src;
+    part('image').alt=caption;
+    part('no').textContent=link.querySelector('.nav-copy span').textContent;
+    part('cap').textContent=caption;
+    part('flag').textContent=failed?'不通过':link.classList.contains('is-risk')?'有问题':'';
+    part('flag').className='vw-flag'+(failed?' fail':'');
+    part('count').textContent=(stageIndex+1)+' / '+stageLinks.length;
+    stageLinks.forEach(function(item){{item.classList.toggle('is-current',item===link);}});
+    if(!reveal) return;
+    // 只滚右侧这一列，不带动整页
+    var panel=document.getElementById('report-navigation');
+    var box=link.getBoundingClientRect(),frame=panel.getBoundingClientRect();
+    if(box.top<frame.top+60) panel.scrollTop-=frame.top+60-box.top;
+    else if(box.bottom>frame.bottom-12) panel.scrollTop+=box.bottom-frame.bottom+12;
+    if(viewer.getBoundingClientRect().top<0) viewer.scrollIntoView({{block:'start'}});
+  }}
+  if(viewer){{
+    viewer.querySelector('[data-vw-prev]').addEventListener('click',function(){{showStage(stageIndex-1,true);}});
+    viewer.querySelector('[data-vw-next]').addEventListener('click',function(){{showStage(stageIndex+1,true);}});
+    viewer.querySelector('[data-vw-zoom]').addEventListener('click',function(){{openLightbox(stageIndex);}});
+    viewer.querySelector('[data-vw-image]').addEventListener('click',function(){{openLightbox(stageIndex);}});
+    // 手机上左右滑动换图
+    var stage=viewer.querySelector('.vw-stage'),touchX=null;
+    stage.addEventListener('touchstart',function(ev){{touchX=ev.touches.length===1?ev.touches[0].clientX:null;}},{{passive:true}});
+    stage.addEventListener('touchend',function(ev){{
+      var moved=touchX===null?0:ev.changedTouches[0].clientX-touchX;
+      if(Math.abs(moved)>48) showStage(stageIndex+(moved<0?1:-1),true);
+    }},{{passive:true}});
+    showStage(Number(viewer.getAttribute('data-vw-start'))||0,false);
+  }}
   // 证据大图：正文图版点击即放大，禁用 JS 时「放大查看」退化为直接打开原图链接。
   var lightbox=document.getElementById('evidence-lightbox');
   var lbImage=lightbox.querySelector('[data-lb-image]');
   var lbNo=lightbox.querySelector('[data-lb-no]');
   var lbCap=lightbox.querySelector('[data-lb-cap]');
   var lbCount=lightbox.querySelector('[data-lb-count]');
-  var plates=Array.prototype.slice.call(document.querySelectorAll('.shot[data-lb-src]'));
+  // 按截图清单的顺序翻页，和右侧那一列一致；正文里的先后可能不同
+  var plates=stageLinks.map(function(link){{
+    var anchor=targetForHash(link.getAttribute('href'));
+    return anchor&&anchor.nextElementSibling;
+  }}).filter(function(plate){{return plate&&plate.hasAttribute('data-lb-src');}});
   var lbIndex=-1;
   var lastFocus=null;
   function renderLightbox(){{
@@ -3505,18 +3505,23 @@ aside.mobile-nav-open .side-drawer{{display:block}}
   if(prevBtn) prevBtn.addEventListener('click',function(){{stepLightbox(-1);}});
   if(nextBtn) nextBtn.addEventListener('click',function(){{stepLightbox(1);}});
   document.addEventListener('keydown',function(ev){{
-    if(lightbox.hidden) return;
+    if(lightbox.hidden){{
+      if(/^(INPUT|TEXTAREA|SELECT)$/.test(ev.target.tagName||'')||ev.altKey||ev.ctrlKey||ev.metaKey) return;
+      if(ev.key==='ArrowLeft') showStage(stageIndex-1,true);
+      else if(ev.key==='ArrowRight') showStage(stageIndex+1,true);
+      return;
+    }}
     if(ev.key==='Escape'){{ev.preventDefault();closeLightbox();}}
     else if(ev.key==='ArrowLeft') stepLightbox(-1);
     else if(ev.key==='ArrowRight') stepLightbox(1);
   }});
   // 回到顶部与「读到哪一段」高亮：长档案不必回侧栏找位置。
   var toTop=document.querySelector('[data-to-top]');
-  var navLinks=Array.prototype.slice.call(document.querySelectorAll('.section-nav-item,.evidence-nav a'));
+  var navLinks=Array.prototype.slice.call(document.querySelectorAll('.section-nav-item'));
   function syncReadingState(){{
     if(toTop) toTop.classList.toggle('is-on',window.scrollY>560);
     var current='';
-    document.querySelectorAll('#reportBody h2,.figure-anchor').forEach(function(node){{
+    document.querySelectorAll('#reportBody h2').forEach(function(node){{
       if(node.getBoundingClientRect().top<=140&&node.id) current=node.id;
     }});
     navLinks.forEach(function(link){{
@@ -4516,6 +4521,7 @@ def validate_inputs(a, body, manifest, cfg=None):
             if section not in body:
                 errs.append(f"[结构] 复杂验收缺「{section}」：必须先完成验收测试设计，再进入视觉截图和归档")
     errs.extend(_coverage_ledger_errors(body))
+    errs.extend(_blocking_verdict_errors(a.verdict, body))
     errs.extend(_supervisor_report_errors(a.target, body, manifest))
     if daily_acceptance_claim:
         errs.extend(_daily_conclusion_contract_errors(a.verdict, body))

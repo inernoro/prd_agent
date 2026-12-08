@@ -149,7 +149,7 @@ export function PermissionMatrix({
             {/* 空白角落 */}
             <th
               className="sticky left-0 z-20 p-3 text-left border-b border-b-token-subtle"
-              style={{ background: 'var(--bg-card)', width: 168, minWidth: 168, maxWidth: 168 }}
+              style={{ background: 'color-mix(in srgb, var(--bg-base) 50%, var(--bg-elevated))', width: 168, minWidth: 168, maxWidth: 168 }}
             >
               <span
                 className="text-[11px] font-medium px-2 py-1 rounded-md"
@@ -217,7 +217,7 @@ export function PermissionMatrix({
                 {/* 菜单行头 - 可点击查看权限详情 */}
                 <td
                   className="sticky left-0 z-10 px-3 py-2 transition-all duration-250 ease-out border-b border-b-token-subtle"
-                  style={{ background: hoveredRow === menu.appKey ? 'rgba(38, 38, 44, 0.98)' : 'var(--bg-card)', borderRight: hoveredRow === menu.appKey ? '2px solid rgba(99, 102, 241, 0.35)' : '1px solid transparent', width: 168, minWidth: 168, maxWidth: 168 }}
+                  style={{ background: hoveredRow === menu.appKey ? 'var(--bg-elevated)' : 'color-mix(in srgb, var(--bg-base) 50%, var(--bg-elevated))', borderRight: hoveredRow === menu.appKey ? '2px solid rgba(99, 102, 241, 0.35)' : '1px solid transparent', width: 168, minWidth: 168, maxWidth: 168 }}
                 >
                   <button
                     type="button"
@@ -226,7 +226,7 @@ export function PermissionMatrix({
                     title="点击查看权限详情"
                   >
                     <div
-                      className="w-8 h-8 rounded-[10px] flex items-center justify-center transition-all duration-250 ease-out shrink-0"
+                      className="w-8 h-8 rounded-lg flex items-center justify-center transition-all duration-250 ease-out shrink-0"
                       style={{
                         background: hoveredRow === menu.appKey ? 'rgba(99, 102, 241, 0.18)' : 'var(--bg-card-hover)',
                         transform: hoveredRow === menu.appKey ? 'scale(1.08)' : 'scale(1)',
@@ -293,8 +293,8 @@ export function PermissionMatrix({
 
       {/* 底部图例 */}
       <div
-        className="shrink-0 flex items-center gap-6 px-5 py-3 text-xs rounded-b-2xl border-t border-t-token-subtle"
-        style={{ color: 'var(--text-muted)', background: 'linear-gradient(180deg, rgba(0, 0, 0, 0.15) 0%, rgba(0, 0, 0, 0.25) 100%)' }}
+        className="flex shrink-0 items-center gap-6 px-3 py-3 text-xs"
+        style={{ color: 'var(--text-muted)' }}
       >
         <span className="flex items-center gap-2">
           <span

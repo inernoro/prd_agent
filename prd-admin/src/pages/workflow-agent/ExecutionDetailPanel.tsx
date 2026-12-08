@@ -1,3 +1,4 @@
+import { useShallow } from 'zustand/react/shallow';
 import { useEffect, useRef, useState, useCallback } from 'react';
 import {
   ArrowLeft, RefreshCw, RotateCcw, Share2, XCircle,
@@ -61,7 +62,7 @@ const FINAL_STATUS_LOG: Record<string, { level: LogEntry['level']; label: string
 type TabType = 'nodes' | 'logs';
 
 export function ExecutionDetailPanel() {
-  const { selectedExecution, setViewMode, setSelectedExecution, loadExecution } = useWorkflowStore();
+  const { selectedExecution, setViewMode, setSelectedExecution, loadExecution } = useWorkflowStore(useShallow((s) => ({ selectedExecution: s.selectedExecution, setViewMode: s.setViewMode, setSelectedExecution: s.setSelectedExecution, loadExecution: s.loadExecution })));
   const [expandedNodeId, setExpandedNodeId] = useState<string | null>(null);
   const [nodeLogs, setNodeLogs] = useState<string>('');
   const [nodeArtifacts, setNodeArtifacts] = useState<ExecutionArtifact[]>([]);
@@ -536,7 +537,7 @@ export function ExecutionDetailPanel() {
           {isPaused && (
             <button
               onClick={handleContinue}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm rounded-md bg-amber-500/10 text-amber-500 hover:bg-amber-500/20 border border-amber-500/20"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm rounded-md bg-amber-500/10 text-amber-500 hover:bg-amber-500/20"
               title={isWaitingApproval ? '审批通过并继续执行' : '继续执行'}
             >
               <PlayCircle className="w-4 h-4" />
@@ -546,7 +547,7 @@ export function ExecutionDetailPanel() {
           {isWaitingApproval && (
             <button
               onClick={handleRejectApproval}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm rounded-md bg-red-500/10 text-red-500 hover:bg-red-500/20 border border-red-500/20"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm rounded-md bg-red-500/10 text-red-500 hover:bg-red-500/20"
               title="拒绝审批并结束工作流"
             >
               <XCircle className="w-4 h-4" />
@@ -860,7 +861,7 @@ export function ExecutionDetailPanel() {
                   <div className="text-sm font-medium truncate flex items-center gap-1.5">
                     {art.name}
                     {art.tags?.includes('auto-generated') && (
-                      <span className="text-[9px] px-1.5 py-0.5 rounded-full bg-purple-500/10 text-purple-400 border border-purple-500/20">透传</span>
+                      <span className="text-[9px] px-1.5 py-0.5 rounded-full bg-purple-500/10 text-purple-400">透传</span>
                     )}
                   </div>
                   <div className="text-[10px] text-muted-foreground">{art.mimeType} - {formatBytes(art.sizeBytes)}</div>

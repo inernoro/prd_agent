@@ -282,6 +282,7 @@ const EXACT = {
 const DYNAMIC = {
   '/api/scheduled-jobs': () => ({ jobs: scheduledJobs() }),
   '/api/scheduled-jobs/runs': () => ({ runs: scheduledRuns() }),
+  '/api/cds-system/platform-tasks': () => ({ tasks: [{ id: 'infra-backup', name: '基础设施备份', group: '备份', intervalMs: 21_600_000, status: 'success', message: '成功 3 个', nextRunAt: new Date(Date.now() + 3_600_000).toISOString(), runs: 1, failures: 0 }] }),
 };
 
 /*
@@ -394,6 +395,12 @@ const PREFIX = [
       },
     ],
   })],
+  // 发布中心的待建索引提醒：给一条有待建项的分支，窄屏下量到的是提醒真实展开的样子
+  [/^\/api\/projects\/[^/]+\/index-plan-summaries$/, () => ({ summaries: [{
+    branchId: 'fixture-branch', projectId: PROJECT_ID, branch: 'claude/narrow-fixture-long-branch-name', dbName: 'prdagent',
+    checkedAt: '2026-12-05T08:00:00.000Z', missing: 15, ready: 14, blocked: 1, catalogSha: 'fixture00000',
+  }] })],
+  [/^\/api\/branches\/[^/]+\/index-apply-audits$/, () => ({ audits: [] })],
   [/^\/api\/branches\/[^/]+\/resources$/, () => ({ resources: [] })],
   [/^\/api\/branches\/[^/]+\/subdomain-aliases$/, () => ({ aliases: [] })],
   [/^\/api\/branches\/[^/]+$/, () => branches[0]],

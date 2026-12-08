@@ -20,16 +20,13 @@ description: CDS 设计（精准技能）。用户说「/cds-design」、「发�
    - 缺少权限时按 [设计接入](../cds/reference/design-intake.md#开工前) 在同一工作区申请。已有原申请时，用原接入命令继续领取。已有可用的普通项目绑定时，在独立工作区接入设计。
    - 用脱敏回执核对项目、角色和凭据编号。CDS 地址以接入页面为准。
 
+3. **读目标系统自己的设计标准**。仓库里有对应的设计技能时先加载它，例如 MAP 后台页面用 [`map-design`](../map-design/SKILL.md)。没有时读该系统采用的框架：`cdscli --workspace-credential framework show <框架编号>`。出稿用这套标准的骨架和共用件，不另起风格。
+
 ## 二、硬规则：这一轮的结果是 CDS 稿件地址
 
-- 用户说设计（不管怎么说），结果必须是发布到 CDS 的私有稿件，并把稿件地址交给用户。
-- 稿件发布之前不改正式代码。Artifact、本地 HTML 这些原型只是出稿过程，不能代替稿件。
-- **应用框架是硬性条件，由门禁 G-10 判定**：
-  - 原型用 `node <技能根>/cds/scripts/design/prototype-build.mjs --dir design/<目录> --checkout <正式仓库检出>` 在正式代码上构建：要演示的页面挂在正式的 AppShell 里，框架的壳、组件和令牌都来自正式代码；
-  - 改动的正式文件放在 `src/overrides/`，在 `prototype.json` 登记；改动副本和原文件的差异就是交给实现方的源码差异；
-  - 不手写 HTML，不自己抄一份令牌；
-  - `spec/rules.md` 里的每条框架规则（R-xx）都要有通过的自检项，不能登记为例外。
-- 用户同时要求实现时，先发布稿件，再按这份稿件的 `交接清单.md` 实现（见第四节）。
+- 用户说设计（不管怎么说），结果必须是发布到 CDS 的私有稿件，并把稿件地址交给用户。发布之前不改正式代码；样张和本地 HTML 只是出稿过程。
+- **使用者只做三件事**：说目标，在能玩的样张里挑一次（有重大视觉时），最后点头。其余的错由程序和你自己在给他看之前发现。
+- **应用框架是硬性条件**（门禁 G-10）：用 `prototype-build.mjs --dir design/<目录> --checkout <正式仓库检出>` 在正式代码上构建，页面挂在正式的 AppShell 里，不手写 HTML，不抄令牌。前端和起步页面由 `cdscli design scaffold` 按框架写好；改动的正式文件放 `src/overrides/` 并在 `prototype.json` 登记。`spec/rules.md` 的每条框架规则都要有通过的自检项。
 
 ## 发布框架
 
@@ -44,17 +41,11 @@ description: CDS 设计（精准技能）。用户说「/cds-design」、「发�
 1. **找到稿件**：读设计接入清单，按 `designKey`（`<模块>/<稿件>`）匹配。匹配到就同稿续版，没有就新建（`cdscli design scaffold`）。
 2. **从 CDS 读上下文**：未关闭的评论、实施反馈、验收结果、实施基线。续版先读原稿「记录 → 反馈和资料」，包括已结案的业务变更。将已确认的实施行为沿用到原型和验收项，交付说明引用原反馈编号。需要改动已确认的行为时，先在原线程澄清并记录结论。
    - 续版动手前先对齐：`node <技能根>/cds/scripts/design/release.mjs sync --workspace-credential --dir design/<目录>`。别人（包括实现方）在你之前发过版本时，它从 CDS 取回缺的版本并登记；加 `--merge` 合并进你手上的稿子。不跳号，不覆盖别人的版本。
-3. **出稿**：
-   - 原型用 `prototype-build.mjs` 在正式代码上构建（见第二节），新稿件从 `cdscli design scaffold` 开始，它会生成 `prototype.json` 和入口；
-   - `design.json` 写 `goals`（每个目标写「怎么算做到」和它的验收项）、验收项（带 `slots`）、画面清单（真实页面的 `impl` 地址）、演示数据（`demoData`）；
-   - 从接入清单的 `acceptancePolicy` 读取方法和维度。填完 `acceptancePlan`、每条规则的 `dimension`，为没有规则的维度说明不适用理由。脚手架里的待定选项须根据稿件内容确认。
-   - 源码差异要能在正式基线上直接编译。
-4. **门禁**：`node <技能根>/cds/scripts/design/release.mjs check --workspace-credential --dir design/<目录>`。CDS 上已有更新的版本时会停下，先 `sync`。
-   - 跑门禁 G-01 到 G-11，同时生成 `交接清单.md`；
-   - G-11 回执给出缺项字段和规则编号。按业务依据补齐后重新预检，随后用同一稿件身份发布。
+3. **出稿**：按 [设计闭环](../cds/reference/design-loop.md#三出稿) 先分大小。小改直接改；大改先定下五件事，重大视觉给 2 到 4 套能玩的样张挑一次，再打通一条最短的真实路径，走通了才铺开。`design.json` 写目标、验收项、画面、演示数据和 `modelOutputs`，验收计划按接入清单的 `acceptancePolicy` 填。
+4. **门禁**：`node <技能根>/cds/scripts/design/release.mjs check --workspace-credential --dir design/<目录> --checkout <检出>`。一条命令查完画面的各种状态和机器、交接场景、真实模型和全部规则，并生成 `交接清单.md`。被驳回就按编号改完重跑，**没过之前不请用户看**。
 5. **私有发布**：`cdscli --workspace-credential design publish --private`，回读核对版本和来源提交。
 6. **登记**：`release.mjs register --workspace-credential --dir design/<目录> --commit <来源提交>`。用自检通过的主机和项目核对稿件地址。使用已通过默认 CLI 自检的环境授权时，在同一环境省略该标志。
-7. **程序交接检查**：`cdscli --workspace-credential design handoff <稿件编号> --version <版号>`。按接入清单的 `handoffCaseLimit` 编排场景。记录固定版本回执，平台中断时重跑本版缺项，稿件的入口或关键交互失败时在同稿修正。设计库封面由 CDS 从原型生成，交付包省略封面截图。
+7. **程序交接检查**：`register` 会等 CDS 跑完。机器忙时 CDS 自己排队重试，不用点；同一步连着失败两次才是稿件的问题，在同稿修正。
 8. **交接**：在实施反馈线程回复，指向 `交接清单.md`，请实现方按验收项编号逐条回复。交接只走 CDS，不让用户转述。
 
 ## 四、交给实现方
@@ -74,7 +65,7 @@ description: CDS 设计（精准技能）。用户说「/cds-design」、「发�
 ## 五、告诉用户（最多五行）
 
 1. 稿件地址；
-2. 版本和门禁结果；
+2. 版本和门禁结果，有意留下的和还没用真实模型跑过的，直接说；
 3. 这一版解决了什么（来自目标）；
 4. 交接清单是否已在 CDS 上交给实现方；
 5. 仍需用户决定的事项。已具备项目实施权限且用户明确要换版时，沿用现有凭据完成「改为实施」并回读结果。

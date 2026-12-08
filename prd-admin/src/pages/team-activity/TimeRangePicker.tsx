@@ -12,6 +12,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { CalendarRange, X } from 'lucide-react';
+import { SegmentPills } from '@/components/design/SegmentPills';
 import { useIsMobile } from '@/hooks/useBreakpoint';
 import { getTeamActivityExperienceTrend } from '@/services';
 import type { ExperienceTrendBucket } from '@/services/contracts/teamActivity';
@@ -228,38 +229,22 @@ export function TimeRangePicker({ value, onChange }: { value: TeamRange; onChang
 
   return (
     <div className="flex items-center gap-1.5 flex-wrap">
-      {PRESET_OPTIONS.map((p) => {
-        const active = activePreset === p.key;
-        return (
-          <button
-            key={p.key}
-            type="button"
-            onClick={() => onChange({ kind: 'preset', preset: p.key })}
-            onMouseEnter={(e) => !isMobile && openHover(p.key, e.currentTarget)}
-            onMouseLeave={() => !isMobile && closeHover()}
-            onFocus={(e) => openHover(p.key, e.currentTarget)}
-            onBlur={closeHover}
-            className={`px-2.5 h-[26px] rounded-md text-[12px] border transition-colors cursor-pointer ${
-              active
-                ? 'bg-cyan-500/15 text-semantic-cyan border-cyan-500/35'
-                : 'bg-token-nested text-token-secondary border-token-subtle hover-text-primary hover-border-token'
-            }`}
-          >
-            {p.label}
-          </button>
-        );
-      })}
+      <SegmentPills
+        ariaLabel="时间范围"
+        options={PRESET_OPTIONS.map((p) => ({ value: p.key, label: p.label }))}
+        value={activePreset}
+        onChange={(preset) => onChange({ kind: 'preset', preset })}
+        onOptionEnter={(key, event) => { if (!isMobile || event.type === 'focus') openHover(key, event.currentTarget); }}
+        onOptionLeave={closeHover}
+      />
 
       <button
         ref={customBtnRef}
         type="button"
         onClick={openBrush}
         title="活动密度刷选条：拖动两个把手刷选任意窗口"
-        className={`inline-flex items-center gap-1.5 px-2.5 h-[26px] rounded-md text-[12px] border transition-colors cursor-pointer ${
-          customDisplay
-            ? 'bg-cyan-500/15 text-semantic-cyan border-cyan-500/35'
-            : 'bg-token-nested text-token-secondary border-token-subtle hover-text-primary hover-border-token'
-        }`}
+        aria-pressed={customDisplay !== null}
+        className="surface-choice surface-segment"
       >
         <CalendarRange size={13} />
         {customDisplay ?? '自定义范围'}
@@ -327,7 +312,7 @@ function MicroPreview({
   const { line, area } = sparkPath(seg, 160, 26);
   return (
     <div
-      className="surface-popover rounded-[11px] px-3 py-3 pointer-events-none"
+      className="surface-popover rounded-lg px-3 py-3 pointer-events-none"
       style={{
         position: 'fixed',
         left,
@@ -544,7 +529,7 @@ function BrushPopover({
         top: popPos.top,
         width: popPos.width,
         zIndex: 10030,
-        borderRadius: 13,
+        borderRadius: 'var(--radius-card)',
         minHeight: 0,
         overscrollBehavior: 'contain',
         animation: 'voc-brush-in .2s ease both',
@@ -646,7 +631,7 @@ function BrushPopover({
             type="button"
             onClick={apply}
             disabled={n === 0}
-            className="ml-auto inline-flex items-center px-3 h-[28px] rounded-md text-[12px] font-semibold border border-cyan-500/35 bg-cyan-500/15 text-semantic-cyan hover:bg-cyan-500/25 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+            className="ml-auto inline-flex items-center px-3 h-[28px] rounded-md text-[12px] font-semibold bg-cyan-500/15 text-semantic-cyan hover:bg-cyan-500/25 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
           >
             应用范围
           </button>
@@ -669,7 +654,7 @@ function BrushHandle({ side, onStart }: { side: 'left' | 'right'; onStart: (clie
         transform: 'translate(-50%,-50%)',
         width: 16,
         height: 32,
-        borderRadius: 5,
+        borderRadius: 'var(--radius-tag)',
         background: TEAL,
         cursor: 'ew-resize',
         boxShadow: '0 2px 8px rgba(0,0,0,0.4), 0 0 0 1px rgba(0,0,0,0.2)',

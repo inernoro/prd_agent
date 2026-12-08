@@ -93,7 +93,7 @@ export function AiPreviewModal({
   const modal = (
     <div
       className="fixed inset-0 z-[210] flex items-center justify-center"
-      style={{ background: 'rgba(0,0,0,0.55)', backdropFilter: 'blur(4px)' }}
+      style={{ background: 'var(--modal-overlay)', backdropFilter: 'blur(4px)' }}
       onClick={(event) => {
         // Portal 仍按 React 组件树冒泡，预览遮罩不能关闭底层表单。
         event.stopPropagation();
@@ -102,7 +102,7 @@ export function AiPreviewModal({
       }}
     >
       <div
-        className="flex flex-col rounded-xl border border-token-subtle"
+        className="flex flex-col rounded-3xl border border-token-subtle"
         onClick={(e) => e.stopPropagation()}
         role="dialog"
         aria-modal="true"

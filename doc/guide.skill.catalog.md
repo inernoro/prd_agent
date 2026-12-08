@@ -32,13 +32,13 @@
 | 13 | 运维 辅助 | doc-writer | `/doc` | `doc/` 目录命名 + 表头格式守护，6 种标准模板 |
 | 14 | 运维 辅助 | doc-sync | `/doc-sync` | 扫描 `doc/` 自动对齐 index.yml 和目录文档 |
 | 15 | 运维 辅助 | code-hygiene | `/hygiene` | 10 维度技术债检测（死代码/垫片/残留/冗余等） |
-| 16 | 运维 辅助 | deep-trace | `/deep-trace` | 跨层接缝验证（C#→JSON→Rust→React 字段/类型/序列化） |
+| 16 | 运维 辅助 | deep-trace | `/deep-trace` | 跨层接缝验证（C#→JSON→React 字段/类型/序列化） |
 | 17 | 运维 辅助 | llm-visibility | `/visibility` | LLM 调用点合规扫描（禁止空白等待原则） |
 | 18 | 运维 辅助 | create-skill-file | `/create-skill` | 生成 SKILL.md 文件 + 质量评分 |
 | 19 | 运维 辅助 | cds-project-scan | `/cds-scan` | 检测技术栈 → 生成 CDS docker-compose YAML |
 | 20 | 运维 辅助 | theme-transition | `/theme-transition` | 添加 View Transition API 圆形水波纹主题切换动效 |
 | 21 | 运维 辅助 | agent-guide | `/help` | Agent 开发新手引导（阶段跟踪 + 技能推荐） |
-| 22 |  专项修复 | fix-surface-styles | `/fix-surface` | 扫描修复 CSS 偏差，统一到 Surface System |
+| 22 |  专项修复 | map-design | `/map-design` | MAP 后台页面的唯一设计标准：选骨架、用共用件、自动测量，也给 cds-design 出稿用 |
 | 23 |  专项修复 | add-agent-permission | `加权限` | 新增权限：自动同步后端枚举 + 前端类型 + 角色分配 |
 | 24 |  专项修复 | add-image-gen-model | `添加生图模型` | 注册新图片生成模型到后端 Config + 前端 Adapter |
 | 25 |  专项修复 | update-model-size | `更新模型尺寸` | 对比官方 API 文档更新模型尺寸配置 |

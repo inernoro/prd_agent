@@ -1,3 +1,4 @@
+import { useShallow } from 'zustand/react/shallow';
 import { useState, useMemo, useEffect, useRef } from 'react';
 import { TabBar } from '@/components/design/TabBar';
 import { Button } from '@/components/design/Button';
@@ -123,7 +124,7 @@ interface FormState {
 }
 
 export function ToolEditor() {
-  const { view, editingItem, saveItem, backToGrid } = useToolboxStore();
+  const { view, editingItem, saveItem, backToGrid } = useToolboxStore(useShallow((s) => ({ view: s.view, editingItem: s.editingItem, saveItem: s.saveItem, backToGrid: s.backToGrid })));
 
   const [form, setForm] = useState<FormState>({
     name: editingItem?.name || '',

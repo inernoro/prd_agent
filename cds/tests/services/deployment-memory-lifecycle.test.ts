@@ -529,6 +529,7 @@ describe('原冷恢复预约合同在当前异步入口', () => {
         : kind === 'unavailable' ? { stdout: '', stderr: 'daemon unavailable', exitCode: 1 }
           : { stdout: JSON.stringify({ id: kind === 'wrong-id' ? 'c'.repeat(64) : runtime.containerId,
             status: kind === 'exited' ? 'exited' : kind === 'created' ? 'created' : 'running',
+            running: kind !== 'exited' && kind !== 'created', restarting: false,
             project: kind === 'foreign' ? 'p-other' : 'p1', branch: 'b1', profile: 'api' }), stderr: '', exitCode: 0 });
       await restoreDeploymentMemoryReservations([entry], () => [profile], { budget, shell });
       expect(budget.memorySnapshot().map(item => item.key)).toEqual(['absent', 'exited'].includes(kind) ? [] : [runtime.containerName]);
@@ -564,7 +565,7 @@ describe('原有界冷盘点与不可变身份回归', () => {
     expect(mock.commands.every(command => command.startsWith('docker inspect'))).toBe(true);
   });
 
-  it.each(['unknown-create', 'created', 'exited', 'absent'] as const)('冷恢复实际接线按确认事实收敛%s的预约', async state => {
+  it.each(['unknown-create', 'created', 'exited', 'absent'] as const)('冷恢复后台盘点按确认事实收敛%s的预约', async state => {
     const source = ts.createSourceFile('index.ts', readFileSync(path.resolve('src/index.ts'), 'utf8'), ts.ScriptTarget.Latest);
     let predicate: string | undefined;
     const visit = (node: ts.Node) => {
@@ -572,7 +573,7 @@ describe('原有界冷盘点与不可变身份回归', () => {
       ts.forEachChild(node, visit);
     };
     visit(source); expect(predicate).toBeTruthy();
-    const creationSettled = new Function(`return (${predicate});`)() as NonNullable<Parameters<ContainerService['reconcileDeploymentMemoryReservations']>[1]>['creationSettled'];
+    const creationSettled = new Function('shutdownInProgress', `return (${predicate});`)(false) as NonNullable<Parameters<ContainerService['reconcileDeploymentMemoryReservations']>[1]>['creationSettled'];
     const entry = branch(); if (state === 'unknown-create') entry.services.api.containerId = undefined;
     await restoreDeploymentMemoryReservations([entry], () => [profile]);
     mock.addResponsePattern(/docker inspect/, () => state === 'absent' || state === 'unknown-create' ? absent()

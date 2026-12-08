@@ -17,7 +17,7 @@ export default function GenerateSiteMenu({ onGenerate, onOpenSettings }: {
         data-tour-id="webpages-generate-primary"
         onClick={onGenerate}
         title="用资料生成网页或视频"
-        className="inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-[13px] font-bold transition-shadow focus-visible:outline-none focus-visible:ring-2"
+        className="inline-flex h-[34px] cursor-pointer items-center gap-1.5 rounded-md px-3.5 text-[13px] font-semibold transition-shadow focus-visible:outline-none focus-visible:ring-2"
         style={{ background: 'var(--accent-primary)', color: 'var(--accent-on-primary)' }}
       >
         <Sparkles size={15} />
@@ -29,8 +29,7 @@ export default function GenerateSiteMenu({ onGenerate, onOpenSettings }: {
         aria-label="网页生成设置"
         data-tour-id="webpages-generate-settings"
         onClick={onOpenSettings}
-        className="inline-flex h-8 w-8 items-center justify-center rounded-lg transition-colors hover-bg-soft"
-        style={{ border: '1px solid var(--border-default)', color: 'var(--text-secondary)' }}
+        className="toolbar-fill inline-flex h-[34px] w-[34px] cursor-pointer items-center justify-center text-token-secondary transition-colors"
       >
         <Settings2 size={15} />
       </button>

@@ -213,8 +213,8 @@ export function AnchoredMenu({
     <div
       ref={menuRef}
       data-theme={theme}
-      className={`fixed z-[9999] rounded-[10px] py-1 ${className} border border-token-subtle`}
-      style={{ top: pos?.top ?? 0, left: pos?.left ?? 0, minWidth: `min(${minWidth}px, calc(100vw - 16px))`, maxWidth: 'calc(100vw - 16px)', maxHeight: 'calc(100dvh - 16px)', minHeight: 0, overflowY: 'auto', overscrollBehavior: 'contain', visibility: pos ? 'visible' : 'hidden', background: 'var(--overlay-panel-solid)', boxShadow: 'var(--shadow-glass-dropdown)', ...style }}
+      className={`fixed z-[9999] rounded-lg py-1 ${className} border border-token-subtle`}
+      style={{ top: pos?.top ?? 0, left: pos?.left ?? 0, minWidth: `min(${minWidth}px, calc(100vw - 16px))`, maxWidth: 'calc(100vw - 16px)', maxHeight: 'calc(100dvh - 16px)', minHeight: 0, overflowY: 'auto', overscrollBehavior: 'contain', visibility: pos ? 'visible' : 'hidden', background: 'linear-gradient(var(--overlay-panel-solid), var(--overlay-panel-solid)), var(--bg-base)', boxShadow: 'var(--shadow-glass-dropdown)', ...style }}
       // portal 的 React 事件仍按组件树冒泡：挡住 mousedown/click，避免落到下层卡片的
       // onClick（导航）或触发其它点外关闭逻辑
       onMouseDown={(e) => e.stopPropagation()}

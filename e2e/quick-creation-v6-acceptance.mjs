@@ -311,8 +311,8 @@ async function verifyBriefJourney(page, api) {
     await page.reload();
     await page.locator('[data-qc=script-draft] [data-qc=script-confirm]').waitFor();
     assert.equal(new URL(page.url()).searchParams.get('brief'), briefId);
-    // 只收起测试账号的全局提醒，保留通知列表和确认状态。
-    const collapseNotices = page.getByRole('button', { name: /^收起 \d+ 条弹窗$/ });
+    // 只关掉测试账号弹出的提醒，保留通知列表和确认状态。
+    const collapseNotices = page.getByRole('button', { name: '关闭提醒', exact: true });
     if (await collapseNotices.isVisible()) await collapseNotices.click();
     await page.screenshot({ path: join(out, '13-brief-script-restored.png') });
     receipt.brief = { id: briefId, model: planned.messages.at(-1)?.model, selectedStyle: planned.styleId,
@@ -497,6 +497,7 @@ try {
   const popover = page.locator('[data-qc=style-popover]');
   await popover.getByRole('textbox').fill('水墨');
   await popover.getByRole('radio', { name: /中国水墨/ }).click();
+  await popover.getByRole('button', { name: '确定风格', exact: true }).click();
   assert.match(await chip.getAttribute('aria-label'), /中国水墨/);
   await pickOutput(page, '视频');
   await pickOutput(page, '网页');

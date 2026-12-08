@@ -1,10 +1,10 @@
+import { useShallow } from 'zustand/react/shallow';
 import { Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
   LayoutDashboard,
   Users,
   Cpu,
   LogOut,
-  PanelLeftClose,
   Users2,
   ScrollText,
   FlaskConical,
@@ -19,9 +19,6 @@ import {
   Settings,
   Bell,
   BellOff,
-  Moon,
-  CheckCircle2,
-  X,
   Bug,
   Zap,
   Crown,
@@ -29,7 +26,6 @@ import {
   Workflow,
   Swords,
   Menu,
-  Download,
   Globe,
   Smartphone,
   FolderOpen,
@@ -54,7 +50,7 @@ import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { cn } from '@/lib/cn';
 import { PA_SECRETARY_ICON, PaSecretary } from '@/lib/paSecretaryIconRegistry';
-import { glassPanel, glassSidebar, glassFloatingButton, glassMobileHeader } from '@/lib/glassStyles';
+import { glassPanel, glassMobileHeader } from '@/lib/glassStyles';
 import { useAuthStore } from '@/stores/authStore';
 import { useAgentSwitcherStore } from '@/stores/agentSwitcherStore';
 import { useThemeStore } from '@/stores/themeStore';
@@ -77,7 +73,7 @@ import { useReaderChromeStore } from '@/stores/readerChromeStore';
 import { MobileSafeBoundary } from '@/components/MobileSafeBoundary';
 import { MobileCompatGate } from '@/components/MobileCompatGate';
 import { resolveAvatarUrl } from '@/lib/avatar';
-import { isMenuKeyboardActivation, resolveAccountAvatarAction } from './accountAvatarAction';
+import { resolveAccountAvatarAction } from './accountAvatarAction';
 import { UserAvatar } from '@/components/ui/UserAvatar';
 import { AvatarProgressRing } from '@/components/daily-tips/AvatarProgressRing';
 import { LearningCenterMenuHint } from '@/components/daily-tips/LearningCenterTeaser';
@@ -91,19 +87,20 @@ import {
   AccountMenuSectionLabel,
 } from '@/components/nav/AccountMenuRow';
 import { createLlmGatewaySsoTicket, getAdminNotifications, uploadMyAvatar } from '@/services';
-import type { AdminNotificationItem, GetAdminNotificationsResponse } from '@/services/contracts/notifications';
-import { NotificationFacts } from '@/components/notifications/NotificationFacts';
+import type { AdminNotificationItem } from '@/services/contracts/notifications';
+import { SegmentPills } from '@/components/design/SegmentPills';
+import { NotificationList } from '@/components/notifications/NotificationList';
+import { NotificationToast } from '@/components/notifications/NotificationToast';
 import { useNotificationActions } from '@/components/notifications/useNotificationActions';
 import { finishEntryArrival, useEntryArrival } from '@/components/effects/entryArrival';
 import { useNotificationToast } from '@/components/notifications/useNotificationToast';
-import { notificationToastKey } from '@/lib/notificationPresentation';
-import { getNotificationType, isEscalationNotification } from '@/lib/notificationTypeRegistry';
-import { GlobalDefectSubmitDialog, DefectSubmitButton } from '@/components/ui/GlobalDefectSubmitDialog';
+import { needsAttention, notificationToastKey } from '@/lib/notificationPresentation';
+import { isEscalationNotification } from '@/lib/notificationTypeRegistry';
+import { GlobalDefectSubmitDialog } from '@/components/ui/GlobalDefectSubmitDialog';
 import { useGlobalDefectStore } from '@/stores/globalDefectStore';
 import { NotificationSubscriptionsPanel } from '@/components/notifications/NotificationSubscriptionsPanel';
 import { ChangelogBell } from '@/components/changelog/ChangelogBell';
 import { useChangelogStore, selectUnreadCount } from '@/stores/changelogStore';
-import { FLOATING_DOCK_COLLAPSED_KEY, FLOATING_DOCK_EVENT } from '@/components/daily-tips/TipsDrawer';
 import { getSidebarMenuItems, SIDEBAR_HIDDEN_APPKEYS } from '@/lib/adminMenuCatalog';
 import { resolveLlmGatewaySso } from '@/lib/llmGatewaySso';
 import { canOpenLlmGateway } from '@/lib/llmGatewayAccess';
@@ -114,6 +111,16 @@ import { applyDocumentThemeMode, transitionThemeMode } from '@/lib/themeTransiti
 
 type NavItem = { key: string; appKey: string; label: string; shortLabel: string; icon: React.ReactNode; description?: string; group?: string | null };
 
+/** 左侧导航的一行：图标在上、短名在下。首页和其余导航共用，选中只用一块浅底，不描边 */
+function RailItem({ label, title, icon, active, onClick }: { label: string; title: string; icon: React.ReactNode; active: boolean; onClick: () => void }) {
+  return (
+    <button type="button" className="rail-item" onClick={onClick} title={title} aria-current={active ? 'page' : undefined}>
+      <span className="rail-item-icon">{icon}</span>
+      {label}
+    </button>
+  );
+}
+
 /** 侧边栏分组定义 */
 const NAV_GROUPS: { key: string; label: string }[] = [
   { key: 'tools', label: '效率工具' },
@@ -121,40 +128,6 @@ const NAV_GROUPS: { key: string; label: string }[] = [
   { key: 'admin', label: '系统管理' },
 ];
 
-
-/** 根据 mimeType 推断扩展名，确保下载文件名带后缀 */
-function ensureDownloadName(name: string | undefined | null, mimeType?: string | null): string {
-  const n = name || 'output';
-  if (/\.\w{1,5}$/.test(n)) return n;
-  if (!mimeType) return n + '.txt';
-  if (mimeType.includes('markdown')) return n + '.md';
-  if (mimeType.includes('json')) return n + '.json';
-  if (mimeType.includes('csv')) return n + '.csv';
-  if (mimeType.includes('html')) return n + '.html';
-  if (mimeType.includes('xml')) return n + '.xml';
-  if (mimeType.includes('javascript')) return n + '.js';
-  return n + '.txt';
-}
-
-/** 轻量 Markdown → HTML（仅用于通知摘要：标题、粗体、列表） */
-function renderNotificationMarkdown(text: string): string {
-  return text
-    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-    .replace(/^### (.+)$/gm, '<strong style="font-size:11px">$1</strong>')
-    .replace(/^## (.+)$/gm, '<strong style="font-size:12px">$1</strong>')
-    .replace(/^# (.+)$/gm, '<strong style="font-size:13px">$1</strong>')
-    .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
-    .replace(/^- (.+)$/gm, '• $1')
-    .replace(/\|[^\n]+\|/g, (m) => m.replace(/\|/g, ' ').trim())
-    .replace(/^[\s|:-]+$/gm, '')
-    .replace(/\n\n+/g, '<br/>')
-    .replace(/\n/g, '<br/>');
-}
-
-/** 判断文本是否包含 Markdown 特征 */
-function looksLikeMarkdown(text: string): boolean {
-  return /^#{1,3}\s/m.test(text) || /\*\*.+\*\*/.test(text) || /^\|.+\|$/m.test(text);
-}
 
 // 图标映射：后端下发的图标名称 → Lucide 图标组件
 const iconMap: Record<string, LucideIcon> = {
@@ -195,26 +168,6 @@ const iconMap: Record<string, LucideIcon> = {
   [PA_SECRETARY_ICON]: PaSecretary,
 };
 
-/*
- * 底与描边保持淡色调（两个主题都成立），字必须走双写 token。
- * 原来 text 写死同色 300 档，浅色档下与 8% 淡底一起被暖纸稀释 —— 实测 1.51:1。
- * 通知条挂在 AppShell 上，36 条路由全渲染，一处错就是 36 处糊。
- */
-/** 通知卡片 / 铃铛的底边：默认贴底 20px，页面声明了右下角主操作按钮时再让出那块高度。 */
-const NOTIFICATION_DOCK_BOTTOM = 'calc(20px + var(--page-fab-clearance, 0px))';
-
-const notificationTone = {
-  info: { border: 'rgba(59, 130, 246, 0.4)', bg: 'rgba(59, 130, 246, 0.08)', text: 'var(--accent-fg-blue)' },
-  warning: { border: 'rgba(251, 146, 60, 0.45)', bg: 'rgba(251, 146, 60, 0.1)', text: 'var(--accent-fg-warning)' },
-  error: { border: 'rgba(248, 113, 113, 0.45)', bg: 'rgba(248, 113, 113, 0.08)', text: 'var(--accent-fg-danger)' },
-  success: { border: 'rgba(34, 197, 94, 0.45)', bg: 'rgba(34, 197, 94, 0.08)', text: 'var(--accent-fg-success)' },
-};
-
-function getNotificationTone(level?: string) {
-  const key = (level ?? '').toLowerCase() as keyof typeof notificationTone;
-  return notificationTone[key] ?? notificationTone.info;
-}
-
 export default function AppShell() {
   const entryActive = useEntryArrival();
   const navigate = useNavigate();
@@ -231,8 +184,8 @@ export default function AppShell() {
   const isRoot = useAuthStore((s) => s.isRoot);
   const hasLlmGatewayAccess = canOpenLlmGateway(permissions, isRoot);
   const canAiEditAvatar = isRoot || permissions.includes('super') || permissions.includes('visual-agent.use');
-  const collapsed = useLayoutStore((s) => s.navCollapsed);
   const fullBleedMain = useLayoutStore((s) => s.fullBleedMain);
+  const edgeToEdgeMain = useLayoutStore((s) => s.edgeToEdgeMain);
   const mobileDrawerOpen = useLayoutStore((s) => s.mobileDrawerOpen);
   const setMobileDrawerOpen = useLayoutStore((s) => s.setMobileDrawerOpen);
   const { isMobile } = useBreakpoint();
@@ -286,7 +239,7 @@ export default function AppShell() {
     defaultNavHidden,
     loaded: navOrderLoaded,
     loadFromServer: loadNavOrder,
-  } = useNavOrderStore();
+  } = useNavOrderStore(useShallow((s) => ({ navOrder: s.navOrder, navHidden: s.navHidden, defaultNavOrder: s.defaultNavOrder, defaultNavHidden: s.defaultNavHidden, loaded: s.loaded, loadFromServer: s.loadFromServer })));
   // 判断用户是否有自定义导航顺序（只看 navOrder，不看 navHidden）
   // 这样当用户只有隐藏项但没有自定义顺序时，仍然使用管理员默认顺序
   const hasCustomNavOrder = navOrder.length > 0;
@@ -329,23 +282,9 @@ export default function AppShell() {
     }
     handleUserMenuOpenChange(true);
   }, [handleUserMenuOpenChange]);
-  // 展开态的用户名按钮：纯 toggle，不再是 Trigger（一个 Root 只能有一个锚点，锚点归头像）。
-  const handleUserMenuTogglePointerDown = useCallback((event: React.PointerEvent<HTMLButtonElement>) => {
-    if (event.button !== 0) return;
-    event.preventDefault();
-    handleUserMenuOpenChange(!userMenuOpenRef.current);
-  }, [handleUserMenuOpenChange]);
-  // 不再是 Trigger 就没有它自带的键盘激活；Enter / Space 不发 pointerdown，
-  // 必须自己补，否则这个按钮对键盘用户是死的。
-  const handleUserMenuToggleKeyDown = useCallback((event: React.KeyboardEvent<HTMLButtonElement>) => {
-    if (!isMenuKeyboardActivation(event.key)) return;
-    event.preventDefault();
-    handleUserMenuOpenChange(!userMenuOpenRef.current);
-  }, [handleUserMenuOpenChange]);
   const [notificationDialogOpen, setNotificationDialogOpen] = useState(false);
   const [notificationDialogTab, setNotificationDialogTab] = useState<'list' | 'subscriptions'>('list');
   const [notifications, setNotifications] = useState<AdminNotificationItem[]>([]);
-  const [notificationSummary, setNotificationSummary] = useState<GetAdminNotificationsResponse['summary']>();
   const [notificationsHaveMore, setNotificationsHaveMore] = useState(false);
   const [gatewayOpening, setGatewayOpening] = useState(false);
   const [notificationsLoading, setNotificationsLoading] = useState(false);
@@ -399,45 +338,6 @@ export default function AppShell() {
     setSnoozeUntil(0);
     try { sessionStorage.removeItem('notifSnoozeUntil'); } catch { /* noop */ }
   }, []);
-
-  // ── 悬浮组整体折叠(联动 TipsDrawer 的「收起书 + 铃铛」把手) ──
-  // TipsDrawer 通过 sessionStorage(FLOATING_DOCK_COLLAPSED_KEY) + FLOATING_DOCK_EVENT
-  // 自定义事件广播状态;AppShell 订阅后把通知铃铛移到右边缘(只露半个,鼠标 hover 时滑回)。
-  // 常量从 TipsDrawer 导入,避免两边字符串字面量漂移。
-  const [dockCollapsed, setDockCollapsed] = useState<boolean>(() => {
-    try {
-      return sessionStorage.getItem(FLOATING_DOCK_COLLAPSED_KEY) === '1';
-    } catch {
-      return false;
-    }
-  });
-  const [dockEdgeHover, setDockEdgeHover] = useState(false);
-  useEffect(() => {
-    const onChange = (e: Event) => {
-      const detail = (e as CustomEvent<{ collapsed: boolean }>).detail;
-      setDockCollapsed(!!detail?.collapsed);
-    };
-    window.addEventListener(FLOATING_DOCK_EVENT, onChange);
-    return () => window.removeEventListener(FLOATING_DOCK_EVENT, onChange);
-  }, []);
-  useEffect(() => {
-    if (!dockCollapsed) {
-      setDockEdgeHover(false);
-      return;
-    }
-    const onMove = (e: MouseEvent) => {
-      const inZone =
-        window.innerWidth - e.clientX < 140 &&
-        window.innerHeight - e.clientY < 200;
-      setDockEdgeHover(inZone);
-    };
-    window.addEventListener('mousemove', onMove);
-    return () => window.removeEventListener('mousemove', onMove);
-  }, [dockCollapsed]);
-
-  // 注:旧版右下角有「教程小书」悬浮组,通知卡曾按其高度上移避让(notifCardBottom + FLOATING_DOCK_HEIGHT_EVENT)。
-  // 小书早已移除(改为各页头部 TipsEntryButton),那套避让逻辑成了"为不存在的元素预留空位"——
-  // 导致通知卡停在 bottom:136 的半空中而非真正的右下角。已彻底删除,通知卡固定贴底(bottom:20),与收缩铃铛同一角落。
 
   // 导航滚动状态：用于显示渐变阴影指示器
   const navRef = useRef<HTMLElement>(null);
@@ -633,7 +533,13 @@ export default function AppShell() {
 
   const activeKey = location.pathname === '/' ? '/' : `/${location.pathname.split('/')[1]}`;
   const activeNavItem = visibleItems.find((it) => it.key === activeKey);
-  const mobileAppName = isHomePage ? 'PRD Agent' : (activeNavItem?.label || 'PRD Agent');
+  // 不在导航里的页面也要写自己的名字：先查全部入口的目录，两个只有手机才有的页面单列
+  const mobileAppName = useMemo(() => {
+    if (isHomePage) return 'MAP';
+    const own: Record<string, string> = { '/notifications': '通知', '/profile': '我的' };
+    return activeNavItem?.label ?? own[activeKey]
+      ?? getLauncherCatalog({ permissions, isRoot }).find((it) => it.route.split(/[?#]/)[0] === activeKey)?.name ?? 'MAP';
+  }, [isHomePage, activeNavItem?.label, activeKey, permissions, isRoot]);
   // 移动端沉浸阅读：DocBrowser 阅读态接管顶栏（文档标题 + 返回），铃铛/汉堡随之隐藏，
   // 返回一步恢复（stores/readerChromeStore.ts）
   const readerOverride = useReaderChromeStore((s) => s.override);
@@ -645,15 +551,10 @@ export default function AppShell() {
   const setThemeConfig = useThemeStore((s) => s.setConfig);
   const materialChoice = useThemeStore((s) => s.config.material ?? 'solid');
   const glassOn = materialChoice === 'glass';
-  // 侧边栏玻璃恒开：sidebarGlass 已归一化为系统预设 always（素色材质下由 token 自动压平）。
-  // 不再读存量 config.sidebarGlass——旧值 never/auto 的用户已无 UI 可改，读原始值会让
-  // 侧栏永远丢玻璃处理（Codex P2）。
-  const useSidebarGlass = true;
-
-  const asideWidth = collapsed ? 68 : 176;
+  const asideWidth = 68;
   // 专注模式（fullBleedMain）、移动端下隐藏侧栏，主区最大化
   const focusHideAside = fullBleedMain || isMobile;
-  // 侧栏为全高贴边直边栏（flush rail），主区只需让出栏宽本身
+  // 主区只需让出导航的宽度
   const mainPadLeft = focusHideAside ? 0 : asideWidth;
   // 桌面端（非专注模式）内容区渲染为全屏画布面板；移动端与 fullBleed 保持原结构
   const useCanvasPanel = !isMobile && !fullBleedMain;
@@ -676,34 +577,6 @@ export default function AppShell() {
     [notifications]
   );
   const notificationCount = activeNotifications.length;
-  const personalNotifications = useMemo(
-    () => activeNotifications.filter((n) => (n.section ?? 'personal') !== 'admin'),
-    [activeNotifications]
-  );
-  const adminNotifications = useMemo(
-    () => activeNotifications.filter((n) => n.section === 'admin'),
-    [activeNotifications]
-  );
-  const notificationSections = useMemo(
-    () => [
-      {
-        key: 'personal',
-        title: '个人通知',
-        description: '周报月报、缺陷协作、语音转文字和个人待处理事项',
-        empty: '暂无个人通知',
-        items: personalNotifications,
-      },
-      {
-        key: 'admin',
-        title: '管理员通知',
-        description: '额度、服务器、VOC、API 请求和系统运营告警',
-        empty: '暂无管理员通知',
-        items: adminNotifications,
-      },
-    ],
-    [adminNotifications, personalNotifications]
-  );
-
   const resolveLlmGatewayHref = useCallback(async (returnTo?: string) => {
     if (gatewayOpening) return null;
     if (!hasLlmGatewayAccess) { toast.error('无权打开模型网关', '请联系管理员核对访问权限。'); return null; }
@@ -738,7 +611,6 @@ export default function AppShell() {
   const pendingToastNotification = useNotificationToast({ notifications: activeNotifications, dismissed: dismissedToastIds,
     paused: entryActive || toastHovering || notificationDialogOpen, snoozed: isSnoozed, collapsed: toastCollapsed,
     onDismiss: dismissToastKey, onCollapsedChange: setToastCollapsed });
-  const toastNotification = pendingToastNotification ?? (toastCollapsed ? activeNotifications[0] : undefined);
 
   const loadNotifications = useCallback(async (opts?: { silent?: boolean }) => {
     if (!opts?.silent) setNotificationsLoading(true);
@@ -746,7 +618,6 @@ export default function AppShell() {
       const res = await getAdminNotifications();
       if (res.success) {
         setNotifications(res.data.items ?? []);
-        setNotificationSummary(res.data.summary);
         setNotificationsHaveMore(Boolean(res.data.hasMore));
       } else if (!opts?.silent) toast.error('通知读取失败', res.error?.message ?? '请稍后刷新重试。');
     } catch {
@@ -769,40 +640,28 @@ export default function AppShell() {
   }, [activeNotifications, confirmNotifications, openNotification]);
   const handleAllNotifications = useCallback(() => confirmNotifications(activeNotifications, true), [activeNotifications, confirmNotifications]);
 
-  // 收起当前弹窗：不改变通知确认状态或故障状态
-  const dismissAllToasts = useCallback(() => {
-    setToastCollapsed(true);
-    setDismissedToastIds((prev) => {
-      const next = new Set(prev);
-      for (const n of activeNotifications) next.add(notificationToastKey(n));
-      try {
-        sessionStorage.setItem('dismissedToastIds', JSON.stringify(Array.from(next)));
-      } catch { /* noop */ }
-      return next;
-    });
-  }, [activeNotifications]);
+  // 打开列表就取最新的，不用再放一颗刷新按钮
+  useEffect(() => {
+    if (notificationDialogOpen) void loadNotifications();
+  }, [notificationDialogOpen, loadNotifications]);
 
-  const dismissToast = useCallback((id: string) => {
+  const notificationTabs = (
+    <SegmentPills ariaLabel="通知分区"
+      options={[{ value: 'list', label: '通知', badge: notificationCount || undefined }, { value: 'subscriptions', label: '推送订阅' }]}
+      value={notificationDialogTab} onChange={setNotificationDialogTab} />
+  );
+
+  // 关掉弹出的那一张：只收起提醒，通知仍在列表里，故障状态不变
+  const dismissToast = useCallback((item: AdminNotificationItem) => {
     setToastCollapsed(true);
-    setDismissedToastIds((prev) => {
-      const next = new Set(prev);
-      const item = activeNotifications.find(notification => notification.id === id);
-      if (item) next.add(notificationToastKey(item));
-      try {
-        sessionStorage.setItem('dismissedToastIds', JSON.stringify(Array.from(next)));
-      } catch {
-        // sessionStorage 不可用时静默降级（保持内存态黑名单）
-      }
-      return next;
-    });
-  }, [activeNotifications]);
+    dismissToastKey(notificationToastKey(item));
+  }, [dismissToastKey]);
 
   useEffect(() => {
     if (activeNotifications.length > 0) return;
     setToastCollapsed(false);
     setToastHovering(false);
   }, [activeNotifications.length]);
-
 
   useEffect(() => {
     if (!user?.userId) return;
@@ -829,297 +688,18 @@ export default function AppShell() {
       <PrivateSourceConfirmHost />
       <GlobalDefectSubmitDialog />
       {/* TipsDrawer 已上移到 App 根挂载(全局唯一,跨路由不卸载),此处不再渲染 */}
-      {/* 移动端顶栏已有 Bell 按钮，隐藏右下浮球避免和 MobileTabBar "+" 重叠 */}
-      {!entryActive && !suppressFloatingDock && !isMobile && !notificationDialogOpen && toastNotification && (() => {
-        const tone = getNotificationTone(toastNotification.level);
-        // 通知类型注册表：不同类型（缺陷协作 / 周报 / 系统告警 …）展示不同图标、强调色与弹窗气质
-        const variant = getNotificationType(toastNotification);
-        const TypeIcon = variant.icon;
-        // 免打扰时强制走「安静铃铛」分支:不自动弹卡片打断,只保留入口
-        const showCollapsed = toastCollapsed || isSnoozed;
-        return showCollapsed ? (
-          // 收缩 / 免打扰状态：浮动按钮;如果悬浮组整体折叠了,这个按钮会跟着贴到屏幕右边缘
-          <button
-            type="button"
-            className="fixed z-[120] h-12 w-12 rounded-full flex items-center justify-center transition-all duration-200 hover:scale-105"
-            style={{
-              ...glassFloatingButton,
-              // 页面右下角有主操作按钮（如知识库「+」）时，它会声明 --page-fab-clearance，这里上移让位
-              bottom: NOTIFICATION_DOCK_BOTTOM,
-              right: dockCollapsed ? (dockEdgeHover ? 12 : -20) : 20,
-              opacity: dockCollapsed && !dockEdgeHover ? 0.6 : isSnoozed ? 0.7 : 1,
-              background: 'var(--panel-solid, rgba(18, 18, 22, 0.92))',
-              border: `1px solid ${isSnoozed ? 'var(--border-subtle, rgba(127,127,127,0.25))' : tone.border}`,
-              transition: 'right 240ms cubic-bezier(.2,.8,.2,1), bottom 240ms cubic-bezier(.2,.8,.2,1), opacity 240ms ease-out, transform 180ms ease-out',
-            }}
-            onClick={() => {
-              if (dockCollapsed) {
-                // 用户点到贴边的铃铛 → 把整组召回(TipsDrawer 订阅该事件后会把
-                // hiddenByUser 置 false,对应的 useEffect 会清理 sessionStorage)
-                window.dispatchEvent(new CustomEvent(FLOATING_DOCK_EVENT, {
-                  detail: { collapsed: false },
-                }));
-              }
-              if (isSnoozed) clearSnooze(); // 点安静铃铛 = 立即结束免打扰并查看
-              if (pendingToastNotification) setToastCollapsed(false);
-              else setNotificationDialogOpen(true);
-            }}
-            onMouseEnter={() => setToastHovering(true)}
-            onMouseLeave={() => setToastHovering(false)}
-            aria-label={isSnoozed ? '免打扰中,点击恢复通知' : pendingToastNotification ? '展开通知' : '查看通知列表'}
-            title={isSnoozed ? '免打扰中,点击恢复通知' : pendingToastNotification ? '展开通知' : '查看通知列表'}
-          >
-            {isSnoozed
-              ? <BellOff size={18} style={{ color: 'var(--text-muted)' }} />
-              : <Bell size={18} style={{ color: variant.fg }} />}
-            {/* 未读数徽章 */}
-            <span
-              className="absolute -top-1 -right-1 min-w-5 h-5 px-1 rounded-full flex items-center justify-center text-[10px] font-bold"
-              style={{ background: 'var(--accent-gold)', color: 'var(--accent-on-gold)' }}
-            >
-              {activeNotifications.length > 999 ? '999+' : activeNotifications.length}
-            </span>
-          </button>
-        ) : (
-          // 展开状态：完整通知卡片(重设计:左侧色条 + 图标徽章 + 两段式底部操作,避免按钮换行错乱)
-          <div
-            className="fixed right-5 z-[120] w-[372px] overflow-hidden"
-            style={{
-              ...glassFloatingButton,
-              bottom: NOTIFICATION_DOCK_BOTTOM,
-              minHeight: 112,
-              borderRadius: 16,
-              background: 'var(--panel-solid, rgba(18, 18, 22, 0.94))',
-              border: `1px solid ${variant.accent}55`,
-              // 弹窗气质：庆祝（成功完成）加一圈柔和强调光晕，告警加更实的边框，让不同类型一眼可辨
-              boxShadow: variant.popupStyle === 'celebrate'
-                ? `0 18px 48px -12px rgba(0,0,0,0.55), 0 0 0 1px ${variant.accent}33 inset, 0 0 26px -6px ${variant.accent}66`
-                : variant.popupStyle === 'alert'
-                  ? `0 18px 48px -12px rgba(0,0,0,0.55), 0 0 0 1px ${variant.accent}40 inset`
-                  : '0 18px 48px -12px rgba(0,0,0,0.55), 0 0 0 1px rgba(255,255,255,0.02) inset',
-              animation: 'notifToastIn 240ms cubic-bezier(.2,.8,.2,1)',
-            }}
-            onMouseEnter={() => setToastHovering(true)}
-            onMouseLeave={() => setToastHovering(false)}
-          >
-            {/* 左侧类型色条：颜色由通知类型决定 */}
-            <div style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: 3, background: variant.accent, opacity: 0.9 }} />
-            {/* 头部:类型图标徽章 + 标题 + 类型标签 + 条数 + 右侧操作 */}
-            <div className="flex items-start gap-2.5 pl-4 pr-3 pt-3.5">
-              <div
-                className="mt-0.5 h-7 w-7 shrink-0 rounded-[9px] flex items-center justify-center"
-                style={{ background: `${variant.accent}22`, border: `1px solid ${variant.accent}55` }}
-              >
-                <TypeIcon size={15} style={{ color: variant.fg }} />
-              </div>
-              <div className="flex-1 min-w-0 pt-0.5">
-                <div className="flex items-center gap-2">
-                  <span
-                    className="shrink-0 text-[10px] font-medium px-1.5 py-0.5 rounded-full leading-none"
-                    style={{ background: `${variant.accent}1f`, color: variant.fg }}
-                  >
-                    {variant.label}
-                  </span>
-                  <span className="text-[13px] font-semibold leading-snug break-words" style={{ color: 'var(--text-primary)' }}>
-                    {toastNotification.title}
-                  </span>
-                  {notificationCount > 0 && (
-                    <span
-                      className="shrink-0 text-[10px] font-bold px-1.5 py-0.5 rounded-full leading-none"
-                      style={{ background: tone.bg, color: tone.text }}
-                    >
-                      {notificationCount > 999 ? '999+' : notificationCount} 条通知
-                    </span>
-                  )}
-                </div>
-              </div>
-              {/* 收缩按钮 */}
-              <button
-                type="button"
-                className="h-7 w-7 shrink-0 inline-flex items-center justify-center rounded-full transition-colors hover-bg-soft"
-                style={{ color: 'var(--text-muted)' }}
-                onClick={() => setToastCollapsed(true)}
-                aria-label="收缩通知"
-                title="收缩为浮动按钮"
-              >
-                <PanelLeftClose size={14} style={{ transform: 'rotate(90deg)' }} />
-              </button>
-              {/* 关闭按钮 */}
-              <button
-                type="button"
-                className="h-7 w-7 shrink-0 inline-flex items-center justify-center rounded-full transition-colors hover-bg-soft"
-                style={{ color: 'var(--text-muted)' }}
-                onClick={() => dismissToast(toastNotification.id)}
-                aria-label="收起本次弹窗"
-                title="仅收起本次弹窗；通知保留在列表中"
-              >
-                <X size={14} />
-              </button>
-            </div>
-            {/* 消息 + 附件区域:固定 maxHeight 防止批量切换时面板高度跳变 */}
-            <div className="pl-[58px] pr-4 mt-1.5" style={{ maxHeight: 84, overflowY: 'auto', overscrollBehavior: 'contain' }}>
-              {toastNotification.message && (
-                looksLikeMarkdown(toastNotification.message) ? (
-                  <div
-                    className="text-[12px] leading-relaxed"
-                    style={{ color: 'var(--text-muted)' }}
-                    dangerouslySetInnerHTML={{ __html: renderNotificationMarkdown(toastNotification.message) }}
-                  />
-                ) : (
-                  <div className="text-[12px] leading-relaxed" style={{ color: 'var(--text-muted)' }}>
-                    {toastNotification.message}
-                  </div>
-                )
-              )}
-              {toastNotification.attachments && toastNotification.attachments.length > 0 && (
-                <div className="mt-2 flex flex-col gap-1">
-                  {toastNotification.attachments.map((att, i) => (
-                    <a
-                      key={i}
-                      href={att.url}
-                      download={ensureDownloadName(att.name, att.mimeType)}
-                      onClick={async (e) => {
-                        e.preventDefault();
-                        try {
-                          const resp = await fetch(att.url);
-                          const blob = await resp.blob();
-                          const blobUrl = URL.createObjectURL(blob);
-                          const link = document.createElement('a');
-                          link.href = blobUrl;
-                          link.download = ensureDownloadName(att.name, att.mimeType);
-                          link.click();
-                          URL.revokeObjectURL(blobUrl);
-                        } catch {
-                          window.open(att.url, '_blank');
-                        }
-                      }}
-                      className="inline-flex items-center gap-1.5 text-[11px] px-2 py-1 rounded-[6px] transition-colors hover-bg-soft cursor-pointer no-underline"
-                      style={{ color: 'var(--accent-gold)' }}
-                    >
-                      <Download size={12} />
-                      <span>{ensureDownloadName(att.name, att.mimeType)}</span>
-                      {att.sizeBytes > 0 && (
-                        <span style={{ color: 'var(--text-muted)' }}>
-                          ({(att.sizeBytes / 1024).toFixed(1)} KB)
-                        </span>
-                      )}
-                    </a>
-                  ))}
-                </div>
-              )}
-            </div>
-            <div className="pl-[58px] pr-4 mt-2"><NotificationFacts item={toastNotification} /></div>
-            {/* 底部操作:两段式 —— 批量行(多条时) + 单条行,避免 4 个按钮挤在一行换行错乱 */}
-            <div className="pl-[58px] pr-4 pt-2.5 pb-3.5 flex flex-col gap-2">
-              {notificationCount > 1 && (
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    disabled={handlingAll || Boolean(handlingId)}
-                    className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-[12px] font-medium rounded-[9px] transition-all duration-100 hover:brightness-110 active:scale-[0.97] active:brightness-90 disabled:opacity-60 disabled:cursor-not-allowed"
-                    style={{ background: 'rgba(255,165,0,0.16)', color: 'var(--accent-gold)', border: '1px solid rgba(255,165,0,0.28)' }}
-                    onClick={handleAllNotifications}
-                  >
-                    {handlingAll ? <MapSpinner size={12} /> : null}
-                    确认当前 {notificationCount} 条通知
-                  </button>
-                  <button
-                    type="button"
-                    className="shrink-0 px-3 py-1.5 text-[12px] rounded-[9px] transition-all duration-100 hover-bg-soft active:scale-[0.97]"
-                    style={{ background: 'var(--nested-block-bg)', color: 'var(--text-muted)' }}
-                    onClick={dismissAllToasts}
-                    title="仅收起当前列表中通知的弹窗，通知仍保留在列表；不会改变故障状态"
-                  >
-                    收起 {notificationCount} 条弹窗
-                  </button>
-                </div>
-              )}
-              <div className="flex items-center gap-2">
-                {/* 免打扰(防打扰机制):snooze 一段时间,期间不再自动弹出 */}
-                <DropdownMenu.Root>
-                  <DropdownMenu.Trigger asChild>
-                    <button
-                      type="button"
-                      className="inline-flex items-center gap-1 px-2 py-1.5 text-[12px] rounded-[9px] transition-colors hover-bg-soft"
-                      style={{ color: 'var(--text-muted)' }}
-                      title="免打扰:暂停通知自动弹出"
-                    >
-                      <Moon size={13} />
-                      免打扰
-                    </button>
-                  </DropdownMenu.Trigger>
-                  <DropdownMenu.Portal>
-                    <DropdownMenu.Content
-                      className="min-w-[168px] rounded-[12px] p-1.5 z-[130]"
-                      style={glassPanel}
-                      sideOffset={8}
-                      align="start"
-                      side="top"
-                    >
-                      <div className="px-2.5 py-1.5 text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                        免打扰时段内不自动弹出
-                      </div>
-                      {[
-                        { label: '1 小时', ms: 60 * 60 * 1000 },
-                        { label: '4 小时', ms: 4 * 60 * 60 * 1000 },
-                      ].map((opt) => (
-                        <DropdownMenu.Item
-                          key={opt.label}
-                          className="flex items-center gap-2 px-2.5 py-2 rounded-[8px] cursor-pointer outline-none transition-colors hover-bg-soft text-[13px]"
-                          style={{ color: 'var(--text-secondary)' }}
-                          onSelect={() => snooze(opt.ms)}
-                        >
-                          <Moon size={14} className="shrink-0" />
-                          <span>{opt.label}</span>
-                        </DropdownMenu.Item>
-                      ))}
-                      <DropdownMenu.Item
-                        className="flex items-center gap-2 px-2.5 py-2 rounded-[8px] cursor-pointer outline-none transition-colors hover-bg-soft text-[13px]"
-                        style={{ color: 'var(--text-secondary)' }}
-                        onSelect={() => {
-                          const end = new Date();
-                          end.setHours(23, 59, 59, 999);
-                          snooze(Math.max(60 * 1000, end.getTime() - Date.now()));
-                        }}
-                      >
-                        <Moon size={14} className="shrink-0" />
-                        <span>今天剩余时间</span>
-                      </DropdownMenu.Item>
-                    </DropdownMenu.Content>
-                  </DropdownMenu.Portal>
-                </DropdownMenu.Root>
-                <div className="flex-1" />
-                {toastNotification.actionUrl && (
-                  <button
-                    type="button"
-                    disabled={handlingAll || Boolean(handlingId)}
-                    className="px-3 py-1.5 text-[12px] rounded-[9px] transition-all duration-100 hover-bg-soft active:scale-[0.97] disabled:opacity-60"
-                    style={{ background: 'var(--nested-block-bg)', color: 'var(--text-primary)' }}
-                    onClick={() => handleNotification(toastNotification.id, toastNotification.actionUrl)}
-                  >
-                    {toastNotification.actionLabel || '查看对应对象'}
-                  </button>
-                )}
-                <button
-                  type="button"
-                  disabled={handlingAll || Boolean(handlingId)}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-[12px] font-medium rounded-[9px] transition-all duration-100 hover:brightness-110 active:scale-[0.97] active:brightness-90 disabled:opacity-60 disabled:cursor-not-allowed"
-                  style={{ background: 'var(--accent-gold)', color: 'var(--accent-on-gold)' }}
-                  onClick={() => handleNotification(toastNotification.id)}
-                  title="仅确认通知，不会修复故障；共享通知的确认对所有有权查看者生效"
-                >
-                  {handlingId === toastNotification.id ? <MapSpinner size={12} color="var(--accent-on-gold)" /> : null}
-                  确认通知
-                </button>
-              </div>
-            </div>
-            <style>{`@keyframes notifToastIn {
-              from { opacity: 0; transform: translateY(12px) scale(0.98); }
-              to   { opacity: 1; transform: translateY(0) scale(1); }
-            }`}</style>
-          </div>
-        );
-      })()}
+      {/* 只弹需要动手的事，一次一张；其余只在左侧铃铛上计数。手机顶栏自带铃铛，不弹 */}
+      {!entryActive && !suppressFloatingDock && !isMobile && !notificationDialogOpen && !isSnoozed && !toastCollapsed && pendingToastNotification && (
+        <NotificationToast
+          item={pendingToastNotification}
+          others={notificationCount - 1}
+          busy={handlingAll || Boolean(handlingId)}
+          onOpen={() => { if (pendingToastNotification.actionUrl) void handleNotification(pendingToastNotification.id, pendingToastNotification.actionUrl); else setNotificationDialogOpen(true); }}
+          onShowAll={() => setNotificationDialogOpen(true)}
+          onDismiss={() => dismissToast(pendingToastNotification)}
+          onHover={setToastHovering}
+        />
+      )}
       {/* ── 移动端: 全局顶部导航栏 ── */}
       {/* 沉浸阅读态（readerOverride 激活）：顶栏由 DocBrowser 自绘的单行阅读栏接管
           （返回 + 标题 + 字号/全屏/更多同一行），AppShell 不再渲染自己的顶栏。 */}
@@ -1145,7 +725,7 @@ export default function AppShell() {
           </button>
           <div className="min-w-0 flex items-center justify-center">
             <span
-              className="block max-w-full truncate text-[16px] font-semibold leading-none"
+              className="block max-w-full truncate text-[16px] font-semibold leading-6"
               style={{ color: 'var(--text-primary)', letterSpacing: 0 }}
               title={mobileAppName}
             >
@@ -1156,10 +736,7 @@ export default function AppShell() {
             <ChangelogBell size={18} compact />
             <button
               type="button"
-              onClick={() => {
-                setNotificationDialogOpen(true);
-                void loadNotifications({ silent: true });
-              }}
+              onClick={() => navigate('/notifications')}
               className="relative h-11 w-11 shrink-0 inline-flex items-center justify-center rounded-xl"
               style={{ color: 'var(--text-secondary)' }}
               aria-label="通知"
@@ -1306,15 +883,9 @@ export default function AppShell() {
 
       {/* 主体容器（背景动画已临时移除以消除渲染卡顿） */}
       <div className="relative h-full w-full">
-        {/* 侧边栏：全高贴边直边栏 + 右侧发丝分隔线（移动端隐藏）。
-            2026-07-08 由"12px 悬浮圆角浮岛"改为业界主流的 flush rail
-            （Linear/Slack/Notion/Arc 均此做法）：首页画布全出血后，
-            浮岛侧栏与贴边内容不成对，通到顶底的直边栏两种画布都协调。 */}
+        {/* 左侧导航（手机隐藏）：比页面退后一层，正文像一张纸压在上面；栏内不画线，只有当前页浮起一小块 */}
         <aside
-          className={cn(
-            'entry-shell-chrome absolute flex flex-col p-2 transition-[width] duration-220 ease-out',
-            collapsed ? 'gap-1.5 items-center' : 'gap-1.5'
-          )}
+          className="app-rail entry-shell-chrome absolute flex flex-col items-center gap-1.5 p-2"
           style={{
             display: focusHideAside ? 'none' : undefined,
             left: 0,
@@ -1323,19 +894,6 @@ export default function AppShell() {
             width: focusHideAside ? 0 : asideWidth,
             zIndex: 12,
             opacity: focusHideAside ? 0 : 1,
-            // 根据主题配置决定是否使用液态玻璃效果
-            // 强制创建持久的 GPU 合成层，避免状态变化时频繁创建/销毁合成层导致闪烁
-            transform: 'translateZ(0)',
-            willChange: 'transform',
-            ...(useSidebarGlass ? glassSidebar : {
-              backgroundColor: 'var(--bg-elevated, #1e1e24)',
-              backgroundImage: 'linear-gradient(180deg, rgba(36,38,44,1) 0%, rgba(20,24,28,1) 100%)',
-            }),
-            // flush rail：无圆角，只保留右侧发丝分隔线（覆盖 glassSidebar 的四边 border/浮岛投影）
-            borderRadius: 0,
-            border: 'none',
-            borderRight: '1px solid var(--border-faint)',
-            boxShadow: 'none',
             pointerEvents: focusHideAside ? 'none' : 'auto',
           }}
         >
@@ -1345,137 +903,34 @@ export default function AppShell() {
             onClick={() => navigate('/')}
             aria-label="返回首页"
             title="MAP 智能体平台"
-            className={cn(
-              'shrink-0 flex items-center transition-opacity hover:opacity-90',
-              collapsed ? 'justify-center py-2' : 'px-3 py-2'
-            )}
+            className="flex shrink-0 items-center justify-center py-2 transition-opacity hover:opacity-80"
           >
-            <MapBrandMark expanded={!collapsed} />
+            <MapBrandMark />
           </button>
 
-          {/* ── 首页按钮 ── */}
+          {/* 首页固定在最上面，和下面的导航同一种行、同一个间距，读起来是一列 */}
           {homeItem && (
-            <div className="flex justify-center px-1">
-              <button
-                type="button"
-                onClick={() => navigate(homeItem.key)}
-                className={cn(
-                  'group/nav relative flex flex-col items-center justify-center gap-0 w-full',
-                  'transition-all duration-200 ease-out rounded-[14px]',
-                  activeKey !== '/' && 'nav-item-hover'
-                )}
-                style={{
-                  color: activeKey === '/' ? 'var(--text-primary)' : 'var(--text-secondary)',
-                  width: 56,
-                  padding: '6px 0 4px',
-                  background: activeKey === '/' ? 'var(--launcher-control-bg)' : 'transparent',
-                  border: activeKey === '/' ? '1px solid var(--launcher-control-border)' : '1px solid transparent',
-                }}
-                title={homeItem.label}
-              >
-                <span
-                  className={cn(
-                    'inline-flex items-center justify-center shrink-0 transition-all duration-200 group-hover/nav:scale-105',
-                  )}
-                  style={{
-                    width: 28,
-                    height: 28,
-                    color: activeKey === '/' ? 'var(--text-primary)' : undefined,
-                  }}
-                >
-                  {homeItem.icon}
-                </span>
-                <span className="text-[10px] leading-tight mt-0.5" style={{ color: activeKey === '/' ? 'var(--text-primary)' : 'var(--text-muted)' }}>
-                  首页
-                </span>
-              </button>
+            <div className="-mb-0.5 flex shrink-0 justify-center px-1">
+              <RailItem label="首页" title={homeItem.label} icon={homeItem.icon} active={activeKey === '/'} onClick={() => navigate(homeItem.key)} />
             </div>
           )}
 
           {/* 导航区域容器：包含滚动指示器 */}
           <div className="relative flex-1 min-h-0">
-            {/* 顶部渐变阴影：提示可向上滚动 */}
-            <div
-              className="pointer-events-none absolute top-0 left-0 right-0 z-10 transition-opacity duration-200"
-              style={{
-                height: 32,
-                background: 'linear-gradient(to bottom, var(--bg-elevated, #1e1e24) 0%, transparent 100%)',
-                opacity: !isHomePage && navScrollState.canScroll && !navScrollState.atTop ? 0.95 : 0,
-              }}
-            />
-
             <nav
               ref={navRef}
-              className={cn(
-                'h-full flex flex-col overflow-y-auto overflow-x-hidden nav-scroll-hidden',
-                collapsed ? 'items-center' : ''
-              )}
-              style={{ paddingTop: 4, paddingRight: collapsed ? 0 : 2, paddingBottom: 8 }}
+              className="rail-scroll nav-scroll-hidden flex h-full flex-col items-center overflow-y-auto overflow-x-hidden pb-2"
+              data-more-above={navScrollState.canScroll && !navScrollState.atTop || undefined}
+              data-more-below={navScrollState.canScroll && !navScrollState.atBottom || undefined}
             >
               {groupedNav.map((group, gi) => (
-                <div key={group.key}>
-                  {/* 分组分隔线（非首组）— 组间距比组内间距更大 */}
-                  {gi > 0 && (
-                    <div
-                      className={cn('mx-auto', collapsed ? 'my-4' : 'my-5 mx-3')}
-                      style={{
-                        height: 1,
-                        background: 'var(--border-faint)',
-                        width: collapsed ? 24 : undefined,
-                      }}
-                    />
-                  )}
-
-                  {/* 分组标题（仅展开时显示；自定义导航模式下 group.label 为空，不渲染） */}
-                  {!collapsed && group.label && (
-                    <div
-                      className="px-2.5 pt-1 pb-1 text-[10px] font-semibold tracking-[0.08em] uppercase select-none"
-                      style={{ color: 'var(--text-muted, var(--text-muted))' }}
-                    >
-                      {group.label}
-                    </div>
-                  )}
-
-                  {/* 分组内的导航项 */}
-                  <div className="flex flex-col gap-0.5 items-center px-1">
+                // 分组只靠留白，不画线
+                <div key={group.key} className={gi > 0 ? 'mt-4' : undefined}>
+                  <div className="flex flex-col gap-1 items-center px-1">
                     {group.items.map((it) => {
-                      const active = it.key === activeKey;
                       return (
-                        <button
-                          key={it.key}
-                          type="button"
-                          onClick={() => navigate(it.key)}
-                          className={cn(
-                            'group/nav relative flex flex-col items-center justify-center gap-0 w-full',
-                            'transition-all duration-200 ease-out rounded-[14px]',
-                            !active && 'nav-item-hover'
-                          )}
-                          style={{
-                            color: active ? 'var(--text-primary)' : 'var(--text-secondary)',
-                            width: 56,
-                            padding: '6px 0 4px',
-                            background: active ? 'var(--launcher-control-bg)' : 'transparent',
-                            border: active ? '1px solid var(--launcher-control-border)' : '1px solid transparent',
-                          }}
-                          title={it.description ? `${it.label} - ${it.description}` : it.label}
-                        >
-                          {/* 图标容器 */}
-                          <span
-                            className={cn(
-                              'inline-flex items-center justify-center shrink-0 transition-all duration-200 group-hover/nav:scale-105',
-                            )}
-                            style={{
-                              width: 28,
-                              height: 28,
-                              color: active ? 'var(--text-primary)' : undefined,
-                            }}
-                          >
-                            {it.icon}
-                          </span>
-                          <span className="text-[10px] leading-tight text-center mt-0.5" style={{ color: active ? 'var(--text-primary)' : 'var(--text-muted)' }}>
-                            {it.shortLabel}
-                          </span>
-                        </button>
+                        <RailItem key={it.key} label={it.shortLabel} title={it.description ? `${it.label} - ${it.description}` : it.label}
+                          icon={it.icon} active={it.key === activeKey} onClick={() => navigate(it.key)} />
                       );
                     })}
                   </div>
@@ -1483,44 +938,28 @@ export default function AppShell() {
               ))}
             </nav>
 
-            {/* 底部渐变阴影：提示可向下滚动 */}
-            <div
-              className="pointer-events-none absolute bottom-0 left-0 right-0 z-10 transition-opacity duration-200"
-              style={{
-                height: 40,
-                background: 'linear-gradient(to top, var(--bg-elevated, #1e1e24) 0%, transparent 100%)',
-                opacity: !isHomePage && navScrollState.canScroll && !navScrollState.atBottom ? 0.95 : 0,
-              }}
-            />
           </div>
 
           {/* ── 底部用户区域 ── */}
           <div
             data-app-sidebar-account
-            className={cn(
-              'shrink-0',
-              collapsed ? 'flex flex-col items-center gap-1 py-1' : 'px-1 py-1'
-            )}
+            className="flex shrink-0 flex-col items-center gap-1 py-1"
           >
+            <button type="button" className="rail-bell" onClick={() => setNotificationDialogOpen(true)}
+              aria-label={notificationCount > 0 ? `通知，${notificationCount} 条未处理` : '通知'}
+              title={isSnoozed ? '通知（已暂停弹出）' : '通知'}>
+              {isSnoozed ? <BellOff size={18} /> : <Bell size={18} />}
+              {notificationCount > 0 && <span className="rail-bell-count" data-urgent={activeNotifications.some(needsAttention) || undefined}>{notificationCount > 99 ? '99+' : notificationCount}</span>}
+            </button>
             {/* 皮肤切换已挪进用户菜单（横排三选项），侧栏底部只留头像，让它真正贴底 */}
             <div
-              className={cn(
-                'group relative shrink-0 rounded-[10px]',
-                collapsed ? 'w-[38px] flex justify-center' : 'px-2 py-1.5'
-              )}
-              style={{ background: 'transparent' }}
+              className="flex w-[38px] shrink-0 justify-center rounded-lg"
             >
-              {/* 悬停背景效果 */}
-              <div
-                className="absolute inset-0 rounded-[10px] opacity-0 group-hover:opacity-100 transition-opacity duration-200"
-                style={{ background: 'var(--nested-block-bg)' }}
-              />
-
-              <div className={cn('relative flex items-center', collapsed ? 'flex-col justify-center gap-1' : 'gap-3')}>
+              <div className="flex flex-col items-center justify-center gap-1">
                 {/* 头像是唯一的用户菜单入口：点一次开菜单，菜单开着时再点一次进「修改我的头像」。
                     原来的「···」按钮已移除，头像因此落到侧栏最底部。 */}
                 <DropdownMenu.Root open={userMenuOpen} onOpenChange={handleUserMenuOpenChange} modal={false}>
-                  <div className={cn('flex items-center', collapsed ? 'flex-col gap-1' : 'gap-3 flex-1 min-w-0')}>
+                  <div className="flex flex-col items-center gap-1">
                     <DropdownMenu.Trigger asChild>
                       <button
                         type="button"
@@ -1546,29 +985,11 @@ export default function AppShell() {
                       </button>
                     </DropdownMenu.Trigger>
 
-                    {/* 用户信息（仅展开时显示，点击后打开用户菜单） */}
-                    {!collapsed && (
-                      <button
-                        type="button"
-                        onPointerDown={handleUserMenuTogglePointerDown}
-                        onKeyDown={handleUserMenuToggleKeyDown}
-                        className="min-w-0 flex-1 cursor-pointer rounded-[8px] text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)]"
-                        aria-haspopup="menu"
-                        aria-expanded={userMenuOpen}
-                        title="用户菜单"
-                      >
-                        <div className="min-w-0 flex-1">
-                          <div className="text-[12px] font-semibold truncate" style={{ color: 'var(--text-primary)', letterSpacing: '-0.01em' }}>
-                            {user?.displayName || 'Admin'}
-                          </div>
-                        </div>
-                      </button>
-                    )}
                   </div>
 
             <DropdownMenu.Portal>
               <DropdownMenu.Content
-                className="rounded-[14px] p-1.5 z-50"
+                className="rounded-xl p-1.5 z-50"
                 style={{ ...glassPanel, width: 280 }}
                 sideOffset={8}
                 side="top"
@@ -1589,7 +1010,7 @@ export default function AppShell() {
                       <button
                         type="button"
                         className="h-10 w-10 shrink-0 cursor-pointer overflow-hidden rounded-full outline-none transition-opacity hover:opacity-85 focus-visible:ring-2 focus-visible:ring-[var(--border-focus)]"
-                        style={{ background: 'var(--nested-block-bg)', border: '1px solid var(--border-subtle)' }}
+                        style={{ background: 'var(--nested-block-bg)', border: '1px solid transparent' }}
                         aria-label="修改我的头像"
                         title="点头像即可修改头像"
                       >
@@ -1629,7 +1050,7 @@ export default function AppShell() {
                 <DropdownMenu.RadioGroup
                   value={mobileThemeMode}
                   aria-label="外观"
-                  className="mx-1 mb-1 flex items-stretch gap-1 rounded-[10px] p-0.5"
+                  className="mx-1 mb-1 flex items-stretch gap-1 rounded-lg p-0.5"
                   style={{ background: 'var(--bg-input-hover)' }}
                 >
                   {THEME_MODE_OPTIONS.map((option) => {
@@ -1646,7 +1067,7 @@ export default function AppShell() {
                           type="button"
                           title={option.description}
                           onClick={(event) => handleThemeModeSelect(option.value, event)}
-                          className="flex h-8 flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-[8px] px-2 outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-[var(--border-focus)]"
+                          className="flex h-8 flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-md px-2 outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-[var(--border-focus)]"
                           // 分段控件的选中态：抬起的实心面 + 正文色（Apple segmented control 写法）
                           style={
                             selected
@@ -1795,10 +1216,6 @@ export default function AppShell() {
             </DropdownMenu.Portal>
                 </DropdownMenu.Root>
 
-                {/* 提交缺陷按钮（仅展开时显示，在 DropdownMenu 外部） */}
-                {!collapsed && (
-                  <DefectSubmitButton collapsed={collapsed} />
-                )}
               </div>
             </div>
           </div>
@@ -1840,199 +1257,20 @@ export default function AppShell() {
             contentStyle={{ height: 'min(860px, calc(100vh - 48px))' }}
             content={
               <div className="flex h-full min-h-0 flex-col gap-3">
-                <div
-                  className="grid grid-cols-2 rounded-[12px] p-1"
-                  style={{ background: 'var(--nested-block-bg)' }}
-                >
-                  {[
-                    { key: 'list' as const, label: '通知列表' },
-                    { key: 'subscriptions' as const, label: '推送订阅' },
-                  ].map((tab) => (
-                    <button
-                      key={tab.key}
-                      type="button"
-                      className="rounded-[9px] px-3 py-1.5 text-[12px] transition-all"
-                      style={
-                        notificationDialogTab === tab.key
-                          ? { background: 'var(--accent-gold)', color: 'var(--accent-on-gold)' }
-                          : { color: 'var(--text-muted)' }
-                      }
-                      onClick={() => setNotificationDialogTab(tab.key)}
-                    >
-                      {tab.label}
-                    </button>
-                  ))}
-                </div>
-
-                {notificationDialogTab === 'subscriptions' ? (
-                  <NotificationSubscriptionsPanel />
-                ) : (
-                  <>
-                <div className="flex items-center justify-between">
-                  <div className="text-[12px]" style={{ color: 'var(--text-muted)' }}>
-                    {notificationsLoading ? '加载中...' : `待确认 ${notificationCount} 条通知`}
-                  </div>
-                  <button
-                    type="button"
-                    className="inline-flex items-center gap-2 rounded-full px-3 py-1.5 text-[12px] transition-all hover-bg-soft active:scale-[0.97]"
-                    style={{ background: 'var(--nested-block-bg)', color: 'var(--text-primary)' }}
-                    onClick={() => handleAllNotifications()}
-                    disabled={notificationCount === 0 || handlingAll || Boolean(handlingId)}
-                  >
-                    <CheckCircle2 size={14} />
-                    确认当前 {notificationCount} 条通知
-                  </button>
-                </div>
-
-                <div className="text-[11px] leading-relaxed" style={{ color: 'var(--text-muted)' }}>
-                  {notificationSummary && <div>{notificationSummary.independentIncidentCount} 个已识别独立故障 · {notificationSummary.unclassifiedCount} 条未分类通知</div>}
-                  <div>确认只更新通知处理状态，不代表故障已修复。共享通知的确认对所有有权查看者生效。</div>
-                  {notificationsHaveMore && <div>当前只显示最近一批通知；批量确认只作用于当前列表。</div>}
-                  <button type="button" className="mt-1 underline" disabled={notificationsLoading} onClick={() => void loadNotifications()}>刷新通知列表</button>
-                </div>
-                <div className="flex-1 overflow-auto pr-2 space-y-4">
-                  {notificationSections.map((section) => (
-                    <section key={section.key} className="space-y-2">
-                      <div className="flex items-end justify-between gap-3">
-                        <div className="min-w-0">
-                          <div className="text-[13px] font-semibold" style={{ color: 'var(--text-primary)' }}>
-                            {section.title}
-                          </div>
-                          <div className="mt-0.5 text-[11px] leading-relaxed" style={{ color: 'var(--text-muted)' }}>
-                            {section.description}
-                          </div>
-                        </div>
-                        <div className="shrink-0 text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                          {section.items.length} 条
-                        </div>
-                      </div>
-
-                      {section.items.length === 0 && !notificationsLoading && (
-                        <div className="rounded-[12px] border border-dashed border-token-subtle px-4 py-4 text-center text-[12px]" style={{ color: 'var(--text-muted)' }}>
-                          {section.empty}
-                        </div>
-                      )}
-
-                      {section.items.map((item) => {
-                        const tone = getNotificationTone(item.level);
-                        // 通知类型注册表：按类型给出图标 + 强调色 + 类型标签
-                        const variant = getNotificationType(item);
-                        const ItemTypeIcon = variant.icon;
-                        return (
-                          <div
-                            key={item.id}
-                            className="rounded-[16px] border px-4 py-3"
-                            style={{ borderColor: `${variant.accent}55`, background: tone.bg }}
-                          >
-                            <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
-                              <div className="min-w-0 flex-1">
-                                <div className="flex flex-wrap items-center gap-2">
-                                  <span
-                                    className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-medium"
-                                    style={{ background: `${variant.accent}1f`, color: variant.fg }}
-                                  >
-                                    <ItemTypeIcon size={11} />
-                                    {variant.label}
-                                  </span>
-                                  <div className="text-[13px] font-semibold" style={{ color: 'var(--text-primary)' }}>
-                                    {item.title}
-                                  </div>
-                                  {item.sourceLabel && item.sourceLabel !== variant.label && (
-                                    <span
-                                      className="rounded-full px-2 py-0.5 text-[10px]"
-                                      style={{ background: 'var(--nested-block-bg)', color: tone.text }}
-                                    >
-                                      {item.sourceLabel}
-                                    </span>
-                                  )}
-                                </div>
-                                {item.message && (
-                                  looksLikeMarkdown(item.message) ? (
-                                    <div
-                                      className="mt-1 text-[12px] leading-relaxed"
-                                      style={{ color: 'var(--text-muted)' }}
-                                      dangerouslySetInnerHTML={{ __html: renderNotificationMarkdown(item.message) }}
-                                    />
-                                  ) : (
-                                    <div className="mt-1 text-[12px] leading-relaxed" style={{ color: 'var(--text-muted)' }}>
-                                      {item.message}
-                                    </div>
-                                  )
-                                )}
-                                {item.attachments && item.attachments.length > 0 && (
-                                  <div className="mt-2 flex flex-wrap gap-1.5">
-                                    {item.attachments.map((att, i) => (
-                                      <a
-                                        key={i}
-                                        href={att.url}
-                                        download={ensureDownloadName(att.name, att.mimeType)}
-                                        onClick={async (e) => {
-                                          e.preventDefault();
-                                          try {
-                                            const resp = await fetch(att.url);
-                                            const blob = await resp.blob();
-                                            const blobUrl = URL.createObjectURL(blob);
-                                            const link = document.createElement('a');
-                                            link.href = blobUrl;
-                                            link.download = ensureDownloadName(att.name, att.mimeType);
-                                            link.click();
-                                            URL.revokeObjectURL(blobUrl);
-                                          } catch {
-                                            window.open(att.url, '_blank');
-                                          }
-                                        }}
-                                        className="inline-flex items-center gap-1.5 text-[11px] px-2.5 py-1 rounded-[6px] transition-colors hover-bg-soft cursor-pointer no-underline"
-                                        style={{
-                                          background: 'var(--nested-block-bg)',
-                                          border: '1px solid var(--border-subtle)',
-                                          color: 'var(--accent-gold)',
-                                        }}
-                                      >
-                                        <Download size={12} />
-                                        <span>{ensureDownloadName(att.name, att.mimeType)}</span>
-                                        {att.sizeBytes > 0 && (
-                                          <span style={{ color: 'var(--text-muted)' }}>
-                                            ({(att.sizeBytes / 1024).toFixed(1)} KB)
-                                          </span>
-                                        )}
-                                      </a>
-                                    ))}
-                                  </div>
-                                )}
-                                <div className="mt-2 text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                                  <NotificationFacts item={item} />
-                                </div>
-                              </div>
-                              <div className="shrink-0 flex flex-row sm:flex-col items-stretch sm:items-end gap-2">
-                                {item.actionUrl && (
-                                  <button
-                                    type="button"
-                                    className="rounded-full px-3 py-1.5 text-[12px] whitespace-nowrap transition-all hover-bg-soft active:scale-[0.97]"
-                                    style={{ background: 'var(--nested-block-bg)', color: 'var(--text-primary)' }}
-                                    onClick={() => handleNotification(item.id, item.actionUrl)}
-                                  >
-                                    {item.actionLabel || '查看对应对象'}
-                                  </button>
-                                )}
-                                <button
-                                  type="button"
-                                  className="rounded-full px-3 py-1.5 text-[12px] whitespace-nowrap transition-all hover:brightness-110 active:scale-[0.97]"
-                                  style={{ background: 'var(--accent-gold)', color: 'var(--accent-on-gold)' }}
-                                  onClick={() => handleNotification(item.id)}
-                                  disabled={handlingAll || Boolean(handlingId)}
-                                  title="仅确认通知，不会修复故障；共享通知的确认对所有有权查看者生效"
-                                >
-                                  确认通知
-                                </button>
-                              </div>
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </section>
-                  ))}
-                </div>
-                  </>
+                {notificationDialogTab === 'subscriptions' ? <><div className="shrink-0">{notificationTabs}</div><NotificationSubscriptionsPanel /></> : (
+                  <NotificationList
+                    tabs={notificationTabs}
+                    items={activeNotifications}
+                    loading={notificationsLoading}
+                    hasMore={notificationsHaveMore}
+                    snoozed={isSnoozed}
+                    onSnooze={ms => (ms > 0 ? snooze(ms) : clearSnooze())}
+                    onConfirmAll={() => void handleAllNotifications()}
+                    busyId={handlingId}
+                    busyAll={handlingAll}
+                    onOpen={item => void handleNotification(item.id, item.actionUrl)}
+                    onConfirm={item => void handleNotification(item.id)}
+                  />
                 )}
               </div>
             }
@@ -2074,6 +1312,8 @@ export default function AppShell() {
                 ? (readerOverride ? 'p-0' : 'px-[var(--mobile-padding,16px)] py-3')
                 : fullBleedMain
                   ? 'p-0'
+                  // 自带左右分栏、自己就是一整屏的工作区（知识库库内）
+                  : edgeToEdgeMain ? 'p-0'
                   : isHomePage
                     ? 'p-0'
                     // 四边同宽：原来是 px-4 py-3（左右 16、上下 12），用户 2026-09-15
@@ -2083,15 +1323,18 @@ export default function AppShell() {
             )}
             style={useCanvasPanel ? { overscrollBehavior: 'contain' } : undefined}
           >
-            <div className="flex-1 min-h-0 relative">
+            <div className={cn('flex-1 min-h-0 relative', isMobile && 'flex flex-col')}>
               {/* 移动端兼容门槛：根据路由显示 banner / 模态，非阻断式 */}
               {isMobile && <MobileCompatGate pathname={location.pathname} />}
+              {/* 提示条占掉一截时，整屏的页面跟着矮下来，不把最后几行顶到底部栏后面。桌面这一层不参与布局 */}
+              <div className={isMobile ? 'relative flex-1 min-h-0' : 'contents'}>
               {/* ErrorBoundary：渲染异常时显示友好错误 + 重试，避免整棵树卸载成纯黑 */}
               <MobileSafeBoundary resetKey={location.pathname}>
                 <Suspense fallback={<InlinePageLoader />}>
                   <Outlet />
                 </Suspense>
               </MobileSafeBoundary>
+              </div>
               {/* SpotlightOverlay 已上移到 App 根挂载(全局唯一,跨任意路由不卸载),此处不再渲染 */}
             </div>
           </div>

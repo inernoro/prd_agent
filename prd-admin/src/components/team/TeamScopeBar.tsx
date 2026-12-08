@@ -1,3 +1,4 @@
+import { useShallow } from 'zustand/react/shallow';
 import { useEffect, useRef, useState } from 'react';
 import { Activity, FolderPlus, Plus, Search, Settings, UserPlus, Users, X } from 'lucide-react';
 import { useTeamStore } from '@/stores/teamStore';
@@ -61,7 +62,7 @@ export function TeamScopeBar({
    *  调用方已通过外部 tab 控制作用域时（如 DocumentStorePage 顶部 tab），传 true 避免重复入口。 */
   hideScopeToggle?: boolean;
 }) {
-  const { teams, loadTeams, setScope } = useTeamStore();
+  const { teams, loadTeams, setScope } = useTeamStore(useShallow((s) => ({ teams: s.teams, loadTeams: s.loadTeams, setScope: s.setScope })));
   const { isMobile } = useBreakpoint();
   const [managerOpen, setManagerOpen] = useState(false);
   const [panel, setPanel] = useState<Panel>(null);
@@ -211,8 +212,8 @@ export function TeamScopeBar({
     }
   };
 
-  const pillBase = 'px-3 h-8 rounded-[8px] text-[13px] font-medium transition-colors flex items-center gap-1.5';
-  const actionBtn = 'h-8 px-2.5 rounded-[8px] text-[12px] flex items-center gap-1 shrink-0 whitespace-nowrap transition-colors';
+  const pillBase = 'px-3 h-8 rounded-md text-[13px] font-medium transition-colors flex items-center gap-1.5';
+  const actionBtn = 'h-8 px-2.5 rounded-md text-[12px] flex items-center gap-1 shrink-0 whitespace-nowrap transition-colors';
   const actionStyle = { background: 'transparent', border: '1px solid var(--border-subtle)', color: 'var(--text-muted)' };
   const popStyle = {
     background: 'var(--bg-elevated)',
@@ -229,7 +230,7 @@ export function TeamScopeBar({
         {/* 我的 / 团队空间 双 pill（外部 tab 接管作用域切换时由 hideScopeToggle 隐藏） */}
         {!hideScopeToggle && (
           <div
-            className="flex items-center gap-1 p-1 rounded-[10px] border border-token-subtle"
+            className="flex items-center gap-1 p-1 rounded-lg border border-token-subtle"
             style={{ background: 'var(--bg-input)' }}
           >
             <button
@@ -326,7 +327,7 @@ export function TeamScopeBar({
 
         {/* ── Popovers ── */}
         {panel === 'members' && (
-          <div className="absolute left-0 top-[40px] z-[130] w-[320px] rounded-[12px] p-2" style={popStyle}>
+          <div className="absolute left-0 top-[40px] z-[130] w-[320px] rounded-lg p-2" style={popStyle}>
             <div className="flex items-center justify-between px-2 py-1.5">
               <span className="text-[12px] font-medium text-token-primary">成员（{members.length}）</span>
               <button type="button" onClick={() => setPanel(null)} className="text-token-muted"><X size={14} /></button>
@@ -345,7 +346,7 @@ export function TeamScopeBar({
             {isAdmin && (
               <button
                 type="button"
-                className="mt-1 w-full h-8 rounded-[8px] text-[12px] flex items-center justify-center gap-1.5 border border-token-subtle"
+                className="mt-1 w-full h-8 rounded-md text-[12px] flex items-center justify-center gap-1.5 border border-token-subtle"
                 style={{ background: 'var(--bg-input)', color: 'var(--text-primary)' }}
                 onClick={() => { setPanel(null); setManagerOpen(true); }}
               >
@@ -356,7 +357,7 @@ export function TeamScopeBar({
         )}
 
         {panel === 'invite' && (
-          <div className="absolute left-0 top-[40px] z-[130] w-[340px] rounded-[12px] p-3 space-y-2" style={popStyle}>
+          <div className="absolute left-0 top-[40px] z-[130] w-[340px] rounded-lg p-3 space-y-2" style={popStyle}>
             <div className="flex items-center justify-between">
               <span className="text-[12px] font-medium text-token-primary">添加成员</span>
               <button type="button" onClick={() => setPanel(null)} className="text-token-muted"><X size={14} /></button>
@@ -372,12 +373,12 @@ export function TeamScopeBar({
                     value={inviteQuery}
                     onChange={(e) => setInviteQuery(e.target.value)}
                     placeholder="搜索用户昵称 / 用户名"
-                    className="w-full h-8 pl-8 pr-3 rounded-[8px] text-[13px] outline-none border border-token-subtle"
+                    className="w-full h-8 pl-8 pr-3 rounded-md text-[13px] outline-none border border-token-subtle"
                     style={{ background: 'var(--bg-input)', color: 'var(--text-primary)' }}
                   />
                 </div>
                 {inviteResults.length > 0 && (
-                  <div className="rounded-[8px] py-1 max-h-[220px] overflow-auto border border-token-subtle" style={{ background: 'var(--bg-base)' }}>
+                  <div className="rounded-md py-1 max-h-[220px] overflow-auto border border-token-subtle" style={{ background: 'var(--bg-base)' }}>
                     {inviteResults.map((u) => (
                       <button
                         key={u.userId}
@@ -405,7 +406,7 @@ export function TeamScopeBar({
         )}
 
         {panel === 'activity' && (
-          <div className="absolute left-0 top-[40px] z-[130] w-[360px] rounded-[12px] p-2" style={popStyle}>
+          <div className="absolute left-0 top-[40px] z-[130] w-[360px] rounded-lg p-2" style={popStyle}>
             <div className="flex items-center justify-between px-2 py-1.5">
               <span className="text-[12px] font-medium text-token-primary">活动日志</span>
               <button type="button" onClick={() => setPanel(null)} className="text-token-muted"><X size={14} /></button>
@@ -429,7 +430,7 @@ export function TeamScopeBar({
         )}
 
         {panel === 'create' && (
-          <div className="absolute left-0 top-[40px] z-[130] w-[320px] rounded-[12px] p-3 space-y-3" style={popStyle}>
+          <div className="absolute left-0 top-[40px] z-[130] w-[320px] rounded-lg p-3 space-y-3" style={popStyle}>
             <div className="flex items-center justify-between">
               <span className="text-[12px] font-medium text-token-primary">新建 / 加入团队空间</span>
               <button type="button" onClick={() => setPanel(null)} className="text-token-muted"><X size={14} /></button>
@@ -440,11 +441,11 @@ export function TeamScopeBar({
                 value={newName}
                 onChange={(e) => setNewName(e.target.value)}
                 placeholder="团队空间名称"
-                className="flex-1 h-8 px-2 rounded-[8px] text-[13px] outline-none border border-token-subtle"
+                className="flex-1 h-8 px-2 rounded-md text-[13px] outline-none border border-token-subtle"
                 style={{ background: 'var(--bg-input)', color: 'var(--text-primary)' }}
                 onKeyDown={(e) => e.key === 'Enter' && handleCreate()}
               />
-              <button type="button" className="px-3 h-8 rounded-[8px] text-[12px] flex items-center gap-1" style={{ background: 'var(--accent-gold, #d4af37)', color: 'var(--accent-on-gold)' }} onClick={handleCreate}>
+              <button type="button" className="px-3 h-8 rounded-md text-[12px] flex items-center gap-1" style={{ background: 'var(--accent-gold, #d4af37)', color: 'var(--accent-on-gold)' }} onClick={handleCreate}>
                 <Plus size={12} /> 创建
               </button>
             </div>
@@ -453,11 +454,11 @@ export function TeamScopeBar({
                 value={joinCode}
                 onChange={(e) => setJoinCode(e.target.value)}
                 placeholder="或输入邀请码加入"
-                className="flex-1 h-8 px-2 rounded-[8px] text-[12px] outline-none border border-token-subtle"
+                className="flex-1 h-8 px-2 rounded-md text-[12px] outline-none border border-token-subtle"
                 style={{ background: 'var(--bg-input)', color: 'var(--text-primary)' }}
                 onKeyDown={(e) => e.key === 'Enter' && handleJoin()}
               />
-              <button type="button" className="px-3 h-8 rounded-[8px] text-[12px] border border-token-subtle" style={{ background: 'var(--bg-input)', color: 'var(--text-muted)' }} onClick={handleJoin}>
+              <button type="button" className="px-3 h-8 rounded-md text-[12px] border border-token-subtle" style={{ background: 'var(--bg-input)', color: 'var(--text-muted)' }} onClick={handleJoin}>
                 加入
               </button>
             </div>

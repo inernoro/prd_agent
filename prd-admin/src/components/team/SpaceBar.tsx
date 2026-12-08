@@ -1,3 +1,4 @@
+import { useShallow } from 'zustand/react/shallow';
 import { useEffect, useState } from 'react';
 import { ChevronDown, Plus, Settings, User, UserPlus, Users, X } from 'lucide-react';
 import { useTeamStore } from '@/stores/teamStore';
@@ -50,7 +51,7 @@ export function SpaceBar({
   current: Space;
   onChange: (s: Space) => void;
 }) {
-  const { teams, loadTeams, renameTeamLocal } = useTeamStore();
+  const { teams, loadTeams, renameTeamLocal } = useTeamStore(useShallow((s) => ({ teams: s.teams, loadTeams: s.loadTeams, renameTeamLocal: s.renameTeamLocal })));
   // 行内新建/加入：单输入框，输名称回车创建，粘贴 INV- 邀请码回车加入（无浮层，零布局跳动）
   const [adding, setAdding] = useState(false);
   const [addValue, setAddValue] = useState('');
@@ -122,7 +123,7 @@ export function SpaceBar({
       key={key}
       type="button"
       onClick={onClick}
-      className="h-8 px-3 rounded-[8px] text-[13px] flex items-center gap-1.5 shrink-0 whitespace-nowrap transition-colors"
+      className="h-8 px-3 rounded-md text-[13px] flex items-center gap-1.5 shrink-0 whitespace-nowrap transition-colors"
       style={on
         ? { background: 'var(--accent-primary-solid)', color: 'var(--accent-on-solid)' }
         : { background: 'var(--bg-input)', border: '1px solid var(--border-subtle)', color: 'var(--text-muted)' }}
@@ -143,7 +144,7 @@ export function SpaceBar({
           data-tour-id="webpages-space-add"
           title="新建 / 加入团队空间"
           onClick={() => { setAdding((o) => !o); setAddValue(''); }}
-          className="h-8 w-8 rounded-[8px] flex items-center justify-center shrink-0"
+          className="h-8 w-8 rounded-md flex items-center justify-center shrink-0"
           style={{ background: 'var(--bg-input)', border: '1px dashed var(--border-subtle)', color: 'var(--text-muted)' }}
         >
           {adding ? <X size={15} /> : <Plus size={15} />}
@@ -157,7 +158,7 @@ export function SpaceBar({
               onChange={(e) => setAddValue(e.target.value)}
               placeholder="输入团队空间名称"
               title="输入名称回车或点「创建」；粘贴 INV- 邀请码可直接加入"
-              className="h-8 px-3 rounded-[8px] text-[13px] outline-none shrink-0 w-[240px]"
+              className="h-8 px-3 rounded-md text-[13px] outline-none shrink-0 w-[240px]"
               style={{ background: 'var(--bg-input)', border: '1px solid rgba(212,175,55,0.5)', color: 'var(--text-primary)', opacity: addBusy ? 0.6 : 1 }}
               onKeyDown={(e) => {
                 if (e.key === 'Enter') void submitAdd();
@@ -168,7 +169,7 @@ export function SpaceBar({
               type="button"
               disabled={!addValue.trim() || addBusy}
               onClick={() => void submitAdd()}
-              className="h-8 px-3 rounded-[8px] text-[13px] shrink-0"
+              className="h-8 px-3 rounded-md text-[13px] shrink-0"
               style={addValue.trim() && !addBusy
                 ? { background: 'var(--accent-primary-solid)', color: 'var(--accent-on-solid)' }
                 : { background: 'var(--nested-block-bg)', color: 'var(--text-muted)', cursor: 'not-allowed' }}
@@ -230,10 +231,7 @@ export function SpaceBar({
 }
 
 /**
- * 顶栏的空间/团队切换器（设计稿屏 1·A 顶栏中段）：
- * `[人形] 团队 · PRD Agent [OWNER] [头像堆叠] ˅`，点开是空间列表 + 成员管理入口。
- *
- * 左栏「空间」节只放两行聚合（个人 / 团队），具体是哪个团队在这里换 —— 设计稿就是这么分工的。
+ * 左栏顶部的空间切换器：个人空间与每个团队都在这一处换，点开是空间列表 + 成员管理入口。
  */
 export function TeamSwitcher({
   current,
@@ -245,7 +243,7 @@ export function TeamSwitcher({
   /** 当前团队里我的网页托管角色，深色小徽章；个人空间不显示 */
   roleLabel?: string | null;
 }) {
-  const { teams, loadTeams } = useTeamStore();
+  const { teams, loadTeams } = useTeamStore(useShallow((s) => ({ teams: s.teams, loadTeams: s.loadTeams })));
   const [open, setOpen] = useState(false);
   const [members, setMembers] = useState<TeamMember[]>([]);
   const [managerOpen, setManagerOpen] = useState(false);
@@ -259,7 +257,7 @@ export function TeamSwitcher({
     return () => { alive = false; };
   }, [current]);
 
-  const label = current.kind === 'team' ? `团队 · ${team?.team.name ?? '团队空间'}` : '个人空间';
+  const label = current.kind === 'team' ? (team?.team.name ?? '团队空间') : '个人空间';
 
   return (
     <div className="relative">
@@ -267,15 +265,13 @@ export function TeamSwitcher({
         type="button"
         data-tour-id="webpages-team-switcher"
         onClick={() => setOpen((o) => !o)}
-        className="flex h-8 items-center gap-2 rounded-[9px] px-2.5 text-[12.5px] transition-colors"
-        style={{ background: 'var(--bg-secondary)', border: '1px solid var(--border-subtle)', color: 'var(--text-primary)' }}
+        className="toolbar-fill flex h-[34px] w-full cursor-pointer items-center gap-2 px-2.5 text-[13px] font-semibold text-token-primary transition-colors"
       >
         {current.kind === 'team' ? <Users size={13} /> : <User size={13} />}
-        <span className="max-w-[180px] truncate">{label}</span>
+        <span className="min-w-0 flex-1 truncate text-left">{label}</span>
         {roleLabel && (
           <span
-            className="rounded-[4px] px-1 text-[10px] uppercase"
-            style={{ fontFamily: 'var(--font-code)', color: 'var(--accent-fg-success)', border: '1px solid rgba(34,197,94,0.35)' }}
+            className="shrink-0 text-[11px] font-normal text-token-muted"
           >
             {roleLabel}
           </span>
@@ -307,13 +303,13 @@ export function TeamSwitcher({
         <>
           <div className="fixed inset-0 z-[60]" onClick={() => setOpen(false)} />
           <div
-            className="absolute left-0 top-[36px] z-[61] w-[240px] rounded-[12px] p-1.5"
-            style={{ background: 'var(--bg-elevated)', border: '1px solid var(--border-default)', boxShadow: '0 18px 40px rgba(0,0,0,0.5)' }}
+            className="absolute left-0 top-[38px] z-[61] w-[240px] rounded-3xl p-1.5"
+            style={{ background: 'var(--bg-elevated)', border: '1px solid var(--border-default)', boxShadow: '0 18px 40px var(--modal-overlay)' }}
           >
             <button
               type="button"
               onClick={() => { onChange({ kind: 'personal' }); setOpen(false); }}
-              className="flex h-8 w-full items-center gap-2 rounded-[8px] px-2 text-[12.5px]"
+              className="flex h-8 w-full items-center gap-2 rounded-md px-2 text-[12.5px]"
               style={current.kind === 'personal'
                 ? { background: 'var(--selection-bg)', color: 'var(--selection-text)' }
                 : { color: 'var(--text-primary)' }}
@@ -325,7 +321,7 @@ export function TeamSwitcher({
                 key={t.team.id}
                 type="button"
                 onClick={() => { onChange({ kind: 'team', teamId: t.team.id }); setOpen(false); }}
-                className="flex h-8 w-full items-center gap-2 rounded-[8px] px-2 text-[12.5px]"
+                className="flex h-8 w-full items-center gap-2 rounded-md px-2 text-[12.5px]"
                 style={current.kind === 'team' && current.teamId === t.team.id
                   ? { background: 'var(--selection-bg)', color: 'var(--selection-text)' }
                   : { color: 'var(--text-primary)' }}
@@ -341,7 +337,7 @@ export function TeamSwitcher({
                 <button
                   type="button"
                   onClick={() => { setManagerOpen(true); setOpen(false); }}
-                  className="flex h-8 w-full items-center gap-2 rounded-[8px] px-2 text-[12.5px]"
+                  className="flex h-8 w-full items-center gap-2 rounded-md px-2 text-[12.5px]"
                   style={{ color: 'var(--text-secondary)' }}
                 >
                   <UserPlus size={13} /> 成员与角色
@@ -360,94 +356,6 @@ export function TeamSwitcher({
 }
 
 /**
- * 空间切换的竖排形态（设计稿屏 1·A 左栏「空间」节）：个人空间 + 每个团队各占一行，
- * 右侧带成员数，行内「+」新建/加入。与横排 SpaceBar 同一套 createTeam/joinTeam 行为，
- * 只是换了摆法 —— 桌面走这一份（常驻左栏），移动端筛选抽屉仍用横排那份。
- */
-export function SpaceRailSection({
-  current,
-  onChange,
-  personalCount,
-  teamCount,
-  hint,
-}: {
-  current: Space;
-  onChange: (s: Space) => void;
-  /** 个人空间的站点数；拿不到就不显示数字，不编 */
-  personalCount?: number | null;
-  /** 团队空间的站点数（当前团队）；拿不到就不显示 */
-  teamCount?: number | null;
-  hint?: string;
-}) {
-  const { teams, loadTeams } = useTeamStore();
-
-  useEffect(() => { void loadTeams(); }, [loadTeams]);
-
-  // 设计稿左栏只有两行聚合：团队空间 / 个人空间，数字都是站点数。
-  // 具体切到哪个团队走顶栏的 TeamSwitcher —— 设计稿就是这么分工的。
-  const enterTeam = () => {
-    if (current.kind === 'team') return;
-    const remembered = sessionStorage.getItem(LAST_TEAM_KEY);
-    const target = teams.find((t) => t.team.id === remembered) ?? teams[0];
-    if (target) onChange({ kind: 'team', teamId: target.team.id });
-  };
-
-  const row = (opts: { key: string; on: boolean; icon: React.ReactNode; label: string; count?: number | null; disabled?: boolean; onClick: () => void }) => (
-    <button
-      key={opts.key}
-      type="button"
-      disabled={opts.disabled}
-      onClick={opts.onClick}
-      className="flex w-full items-center gap-2.5 transition-colors"
-      style={{
-        height: 34,
-        padding: '0 8px',
-        borderRadius: 'var(--radius-control)',
-        fontSize: 13,
-        cursor: opts.disabled ? 'not-allowed' : 'pointer',
-        ...(opts.on
-          ? { background: 'var(--selection-bg)', border: '1px solid var(--selection-border)', color: 'var(--selection-text)' }
-          : { background: 'transparent', border: '1px solid transparent', color: opts.disabled ? 'var(--text-disabled)' : 'var(--text-primary)' }),
-      }}
-    >
-      <span className="shrink-0 opacity-80">{opts.icon}</span>
-      <span className="flex-1 truncate text-left">{opts.label}</span>
-      {typeof opts.count === 'number' && (
-        <span className="shrink-0 tabular-nums" style={{ fontFamily: 'var(--font-code)', fontSize: 11, color: 'var(--text-tertiary)' }}>
-          {opts.count.toLocaleString()}
-        </span>
-      )}
-    </button>
-  );
-
-  return (
-    <div data-tour-id="webpages-space-bar" className="space-y-0.5">
-      <div className="px-2 pb-1.5" style={{ fontFamily: 'var(--font-code)', fontSize: 10, letterSpacing: 'var(--tracking-eyebrow)', color: 'var(--text-tertiary)' }}>空间</div>
-      {row({
-        key: 'team',
-        on: current.kind === 'team',
-        icon: <Users size={13} />,
-        label: '团队空间',
-        count: current.kind === 'team' ? teamCount ?? null : null,
-        disabled: teams.length === 0,
-        onClick: enterTeam,
-      })}
-      {row({
-        key: 'personal',
-        on: current.kind === 'personal',
-        icon: <User size={13} />,
-        label: '个人空间',
-        count: current.kind === 'personal' ? personalCount ?? null : null,
-        onClick: () => onChange({ kind: 'personal' }),
-      })}
-      {hint && (
-        <div className="px-2 pt-2" style={{ fontSize: 11, lineHeight: 1.6, color: 'var(--text-tertiary)' }}>{hint}</div>
-      )}
-    </div>
-  );
-}
-
-/**
  * 团队空间协作头部：成员头像 + 一键邀请链接 + 管理（成员/角色/重命名/删除）+ viewer 只读提示。
  * 由页面放在搜索行下方，避免它出现/消失时把搜索框顶上顶下（保证切换统一性）。
  */
@@ -458,7 +366,7 @@ export function TeamSpaceHeader({
   teamId: string;
   myWebHostingRole: WebHostingRole | null;
 }) {
-  const { teams, loadTeams } = useTeamStore();
+  const { teams, loadTeams } = useTeamStore(useShallow((s) => ({ teams: s.teams, loadTeams: s.loadTeams })));
   const team = teams.find((t) => t.team.id === teamId) ?? null;
   const [members, setMembers] = useState<TeamMember[]>([]);
   const [managerOpen, setManagerOpen] = useState(false);
@@ -484,7 +392,7 @@ export function TeamSpaceHeader({
         )}
       </button>
       {team.myRole === 'admin' && (
-        <button type="button" className="h-8 px-3 rounded-[8px] text-[12px] flex items-center gap-1.5 border border-token-subtle"
+        <button type="button" className="h-8 px-3 rounded-md text-[12px] flex items-center gap-1.5 border border-token-subtle"
           style={{ background: 'var(--bg-input)', color: 'var(--text-primary)' }}
           onClick={() => { setManagerInitialTab('invite'); setManagerOpen(true); }} title="搜索用户并直接添加为成员">
           <UserPlus size={13} />
@@ -495,7 +403,7 @@ export function TeamSpaceHeader({
         <span className="text-[11px] px-1.5 py-0.5 rounded bg-token-nested" style={{ color: 'var(--text-muted)' }}>你是查看者（只读）</span>
       )}
       {team.myRole === 'admin' && (
-        <button type="button" className="h-8 w-8 rounded-[8px] flex items-center justify-center ml-auto border border-token-subtle"
+        <button type="button" className="h-8 w-8 rounded-md flex items-center justify-center ml-auto border border-token-subtle"
           style={{ background: 'transparent', color: 'var(--text-muted)' }}
           title="成员与角色 / 重命名 / 删除空间" onClick={() => { setManagerInitialTab(null); setManagerOpen(true); }}>
           <Settings size={15} />

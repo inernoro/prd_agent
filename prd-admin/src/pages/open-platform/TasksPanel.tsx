@@ -130,7 +130,7 @@ export default function TasksPanel({ onActionsReady }: TasksPanelProps) {
 
   return (
     <div className="h-full overflow-auto p-1">
-      <GlassCard animated glow className="min-h-full">
+      <GlassCard className="min-h-full">
         {/* 顶部提示栏 */}
         <div className="p-4 border-b border-token-subtle bg-token-nested" >
           <div className="flex items-center justify-between">
@@ -206,7 +206,7 @@ export default function TasksPanel({ onActionsReady }: TasksPanelProps) {
                     value={search}
                     onChange={(e) => setSearch(e.target.value)}
                     className="h-8 pl-8 pr-3 text-sm rounded-lg outline-none"
-                    style={{ background: 'var(--bg-card-hover)', border: '1px solid var(--border-default)', width: '160px' }}
+                    style={{ background: 'var(--bg-card-hover)', border: '1px solid transparent', width: '160px' }}
                   />
                 </div>
                 <Select value={channelTypeFilter} onChange={(e) => setChannelTypeFilter(e.target.value)} uiSize="sm">

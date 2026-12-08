@@ -50,23 +50,19 @@ const registry = new Map(BUILTIN_TOOLS.map((t) => [t.name, t]));
 describe('首页百宝箱那一幕的名单', () => {
   /**
    * 文案里报了三个数，这里按数断言，不用「不小于」糊过去：
-   *   「不是六个 Agent，是三十几个」 → 注册表 30-39 条
+   *   「不是六个 Agent，是三十来个」 → 注册表 28-39 条
    *   「这里列了 16 个」            → 名单正好 16 条
-   *   「注册表里还有二十来个」      → 注册表减去这 16 条，余 20-29
-   *     （英文那句是 "another twenty or so"，与中文同一个量级）
-   * 三条合起来把注册表钉在 36-39。下限式的写法（≥20）在名单缩到 12 条、或注册表
-   * 掉到 20 条时照样绿，而页面还在说十六个、三十几个——这一支从头到尾防的就是这种
-   * 「守卫绿着、文案已经不成立」。
-   *
-   * 2026-09-03：注册表加到第 36 条（接入台进百宝箱），这条按预期变红，文案从
-   * 「还有十几个」改成「还有二十来个」，判据跟着抬。下一次红在第 46 条。
+   *   「百宝箱里还有十几个」        → 注册表减去这 16 条，余 11-19
+   *     （英文那句是 "another dozen or so"，与中文同一个量级）
+   * 三条合起来把注册表钉在 28-35：下限式的写法（≥20）在名单缩短、注册表变少时照样绿，
+   * 而页面还在报旧数。条数出了这个范围，连同文案一起改。
    */
   it('文案报的三个数与真实数据对得上（也保证下面几条不恒真）', () => {
     expect(zhItems.length).toBe(16);
-    expect(registry.size).toBeGreaterThanOrEqual(30);
+    expect(registry.size).toBeGreaterThanOrEqual(28);
     expect(registry.size).toBeLessThanOrEqual(39);
-    expect(registry.size - zhItems.length).toBeGreaterThanOrEqual(20);
-    expect(registry.size - zhItems.length).toBeLessThanOrEqual(29);
+    expect(registry.size - zhItems.length).toBeGreaterThanOrEqual(11);
+    expect(registry.size - zhItems.length).toBeLessThanOrEqual(19);
   });
 
   it('每个列出的名字都在注册表里，一个例外都没有', () => {

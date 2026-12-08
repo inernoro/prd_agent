@@ -88,7 +88,7 @@ describe('Agent public bootstrap through the real auth gate', () => {
     expect(command).toMatch(/--design-access (?:publish|'publish'|"publish")(?=\s|$)/);
     expect(guide).toContain('右下角');
     expect(guide).toContain('批准');
-    expect(guide).toContain('0.26.27');
+    expect(guide).toContain('0.26.40');
     expect(guide).toContain('0.26.31');
     expect(guide).toContain('等待中断时，运行同一条命令继续领取原申请');
     expect(guide).toContain('同稿发布或回填反馈');
@@ -102,7 +102,7 @@ describe('Agent public bootstrap through the real auth gate', () => {
     expect(manifest.status).toBe(200);
     const body = await manifest.json();
     expect(body).toMatchObject({ target: { kind: 'existing', projectId: 'proj-a' }, mission: 'design-publish',
-      designAccess: 'publish', minCliVersion: '0.26.27', cliVersion: shippedCliVersion, authentication: 'existing-page-approval' });
+      designAccess: 'publish', minCliVersion: '0.26.40', cliVersion: shippedCliVersion, authentication: 'existing-page-approval' });
     expect(body.skills).toEqual(['cds-design']);
     expect(body).not.toHaveProperty('authorizationKey');
 
@@ -453,12 +453,12 @@ describe('setup version follows the actual distributed skill bundle', () => {
     expect(await general.json()).toMatchObject({ minCliVersion: '0.17.5', cliVersion: '0.26.26' });
     const scoped = await fetch(`${entry}&mission=design-publish`);
     expect(scoped.status).toBe(503);
-    expect(await scoped.json()).toMatchObject({ error: 'skill_bundle_incompatible', minCliVersion: '0.26.27', cliVersion: '0.26.26' });
+    expect(await scoped.json()).toMatchObject({ error: 'skill_bundle_incompatible', minCliVersion: '0.26.40', cliVersion: '0.26.26' });
   });
 
-  it.each(['0.26.27', '0.26.28', '0.26.29'])('%s 回源包仍可设计发布，同项目实施接入要求更新包', async version => {
+  it.each(['0.26.29', '0.26.30', '0.26.39'])('%s 回源包没有画面和真实模型检查，设计发布要求更新包，实施接入按自己的最低版本', async version => {
     const root = tempRoot();
-    for (const skill of distributedSkills.filter(skill => version !== '0.26.27' || skill !== 'cds-build')) {
+    for (const skill of distributedSkills) {
       const directory = path.join(root, 'skills', skill);
       fs.mkdirSync(directory, { recursive: true });
       fs.writeFileSync(path.join(directory, 'SKILL.md'), `name: ${skill}\n`);
@@ -474,10 +474,10 @@ describe('setup version follows the actual distributed skill bundle', () => {
     const entry = `${origin}/api/agent/setup.json?target=existing&project=proj-a`;
 
     const publish = await fetch(`${entry}&mission=design-publish`);
-    expect(publish.status).toBe(200);
-    expect(await publish.json()).toMatchObject({ minCliVersion: '0.26.27', cliVersion: version });
+    expect(publish.status).toBe(503);
+    expect(await publish.json()).toMatchObject({ error: 'skill_bundle_incompatible', minCliVersion: '0.26.40', cliVersion: version });
     const build = await fetch(`${entry}&skills=cds-build`);
-    expect(build.status).toBe(503);
-    expect(await build.json()).toMatchObject({ error: 'skill_bundle_incompatible', minCliVersion: '0.26.30', cliVersion: version });
+    expect(build.status).toBe(version === '0.26.29' ? 503 : 200);
+    expect(await build.json()).toMatchObject({ minCliVersion: '0.26.30', cliVersion: version });
   });
 });

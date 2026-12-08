@@ -26,7 +26,7 @@ export function Card({
   return (
     <div
       className={cn(
-        'relative rounded-[20px] p-6 transition-all duration-200 overflow-hidden',
+        'relative rounded-2xl p-6 transition-all duration-200 overflow-hidden',
         className
       , "border-r border-r-token-subtle border-b border-b-token-subtle")}
       style={{ ...glassPanel, background: `${variant === 'gold' ? goldGlow : defaultSheen}, ${glassPanel.background}`, borderTop: variant === 'gold'

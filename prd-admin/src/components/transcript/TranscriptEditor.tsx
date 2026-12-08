@@ -1,3 +1,4 @@
+import { useShallow } from 'zustand/react/shallow';
 import { useState, useCallback, useEffect, useRef } from 'react';
 import { Mic, Trash2, Download, AlertCircle, CheckCircle2, ArrowLeft, Copy, Save } from 'lucide-react';
 import { MapSpinner } from '@/components/ui/VideoLoader';
@@ -19,7 +20,7 @@ interface TranscriptEditorProps {
 }
 
 export function TranscriptEditor({ item, selectedRunId, onItemDeleted, onCloseRun }: TranscriptEditorProps) {
-  const { deleteItem, updateSegments, runs, refreshItems, renameItem, saveRunResult } = useTranscriptStore();
+  const { deleteItem, updateSegments, runs, refreshItems, renameItem, saveRunResult } = useTranscriptStore(useShallow((s) => ({ deleteItem: s.deleteItem, updateSegments: s.updateSegments, runs: s.runs, refreshItems: s.refreshItems, renameItem: s.renameItem, saveRunResult: s.saveRunResult })));
   const [exportFormats, setExportFormats] = useState<Set<string>>(new Set(['timestamped']));
   const [exporting, setExporting] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);

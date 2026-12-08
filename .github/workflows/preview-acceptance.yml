@@ -1,8 +1,9 @@
 name: Preview Acceptance
 
 on:
+  # 合并前由 pull_request 对同一份改动做完整对比；合并到 main 后不再重跑近半小时。
   push:
-    branches: [main, develop, 'perf/**']
+    branches: ['perf/**']
     paths:
       - 'prd-api/**'
       - 'prd-admin/**'
@@ -63,6 +64,12 @@ on:
         options: [normal, all]
         default: normal
 
+# 同一个 PR 又推了新提交时，旧提交那一轮已没人需要，直接取消。
+# 其他触发方式以 run_id 独占分组，互不取消：main 的每个提交都要有自己的结论。
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 env:
   NODE_VERSION: '20'
   PNPM_VERSION: '9'
@@ -77,7 +84,7 @@ jobs:
       contents: read
     env:
       PERF_REF: ${{ github.event.inputs.perf_ref || github.event.pull_request.head.sha || github.sha }}
-      PERF_BASE_REF: ${{ github.event.inputs.perf_base_ref || github.event.pull_request.base.sha || ((github.ref == 'refs/heads/main' || github.ref == 'refs/heads/develop') && github.event.before != '0000000000000000000000000000000000000000' && github.event.before) || 'origin/main' }}
+      PERF_BASE_REF: ${{ github.event.inputs.perf_base_ref || github.event.pull_request.base.sha || 'origin/main' }}
       PERF_PROFILE: ${{ github.event.inputs.perf_profile || 'normal' }}
     steps:
       - uses: actions/checkout@v4
@@ -111,7 +118,20 @@ jobs:
         run: node e2e/performance/run.mjs --ref "$PERF_REF" --profile "$PERF_PROFILE" --baseline work/performance/baseline.json --out work/performance/candidate
       - name: Verify actual core write workload and raw accounting
         run: node e2e/performance/prove-write.mjs work/performance/candidate
+      # 下面三步证明的是「判定器自己会拒绝退化」，和候选提交写了什么无关，一轮约九分钟。
+      # 判定器、它的依赖或本工作流变了才需要重新证明；手动触发时总是证明。
+      - name: Decide whether the judge itself needs to be proven again
+        id: judge
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" != workflow_dispatch ]] && git diff --quiet "$PERF_BASE_REF...$PERF_REF" -- \
+            e2e/performance e2e/package.json e2e/pnpm-lock.yaml .github/workflows/preview-acceptance.yml; then
+            echo "prove=false" >> "$GITHUB_OUTPUT"
+            echo '判定器未改动，本轮不重复证明它会拒绝退化。' >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "prove=true" >> "$GITHUB_OUTPUT"
+          fi
       - name: Prove injected application regression is rejected
+        if: steps.judge.outputs.prove == 'true'
         run: |
           set +e
           node e2e/performance/run.mjs --ref "$PERF_REF" --profile normal --inject-ms 350 --baseline work/performance/baseline.json --out work/performance/injected
@@ -120,6 +140,7 @@ jobs:
           test "$status" -eq 1
           node e2e/performance/prove.mjs work/performance/injected/result.json
       - name: Prove user-visible homepage regression is rejected with healthy API
+        if: steps.judge.outputs.prove == 'true'
         run: |
           set +e
           node e2e/performance/run.mjs --ref "$PERF_REF" --profile normal --inject-browser-ms 10000 --baseline work/performance/baseline.json --out work/performance/injected-browser
@@ -128,6 +149,7 @@ jobs:
           test "$status" -eq 1
           node e2e/performance/prove-browser.mjs work/performance/injected-browser/result.json
       - name: Verify recovery without injected delay in a clean environment
+        if: steps.judge.outputs.prove == 'true'
         run: node e2e/performance/run.mjs --ref "$PERF_REF" --profile normal --baseline work/performance/baseline.json --out work/performance/recovered
       - name: Accept real local pages across themes and mobile viewport
         env:

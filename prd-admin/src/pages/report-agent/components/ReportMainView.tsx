@@ -1,12 +1,13 @@
+import { useShallow } from 'zustand/react/shallow';
 import { useState, useMemo, useCallback, useEffect, useRef } from 'react';
 import { useLocation, useSearchParams } from 'react-router-dom';
+import { SegmentPills } from '@/components/design/SegmentPills';
 import { useHistoryBackedView } from '@/hooks/useHistoryBackedView';
 import {
   Plus, Calendar, FileText,
   CheckCircle2, Clock, AlertCircle, Send, Pencil,
   ArrowRight, LayoutGrid, CalendarDays, ChevronRight,
 } from 'lucide-react';
-import { GlassCard } from '@/components/design/GlassCard';
 import { Button } from '@/components/design/Button';
 import { useIsMobile } from '@/hooks/useBreakpoint';
 import { useReportAgentStore } from '@/stores/reportAgentStore';
@@ -77,10 +78,8 @@ export function ReportMainView() {
     showReportEditor, setShowReportEditor,
     setSelectedReportId, loadReports,
     setActiveTab,
-  } = useReportAgentStore();
+  } = useReportAgentStore(useShallow((s) => ({ reports: s.reports, teams: s.teams, templates: s.templates, showReportEditor: s.showReportEditor, setShowReportEditor: s.setShowReportEditor, setSelectedReportId: s.setSelectedReportId, loadReports: s.loadReports, setActiveTab: s.setActiveTab })));
 
-  const dataTheme = useDataTheme();
-  const isLight = dataTheme === 'light';
   const isMobile = useIsMobile();
 
   const now = useMemo(() => getISOWeek(new Date()), []);
@@ -250,7 +249,7 @@ export function ReportMainView() {
   // ── Main workspace ──
   return (
     <div data-tour-id="report-overview" className="flex flex-col gap-4 h-full overflow-y-auto pb-6" style={{ scrollbarWidth: 'thin' }}>
-      <GlassCard variant="subtle" className={isMobile ? 'px-3 py-3' : 'px-5 py-4'}>
+      <div className={isMobile ? 'px-3 py-3' : 'pt-1'}>
         <div className={isMobile ? 'flex flex-col gap-2.5' : 'flex items-start justify-between flex-wrap gap-3'}>
           <div className={isMobile ? 'flex flex-col gap-2.5 min-w-0' : 'flex flex-col gap-3'}>
             <div>
@@ -258,8 +257,6 @@ export function ReportMainView() {
                 className="text-[20px] font-semibold"
                 style={{
                   color: 'var(--text-primary)',
-                  fontFamily: isLight ? 'var(--font-serif)' : undefined,
-                  letterSpacing: isLight ? '-0.01em' : undefined,
                   lineHeight: 1.2,
                 }}
               >
@@ -285,38 +282,18 @@ export function ReportMainView() {
               }
               style={isMobile ? { scrollbarWidth: 'none', WebkitOverflowScrolling: 'touch' } : undefined}
             >
-              {/* Segmented control — 一个 track 内嵌 3 个 seg,选中为白 thumb */}
-              <div
-                className="inline-flex items-center p-0.5 rounded-lg shrink-0"
-                style={{
-                  background: isLight ? 'rgba(15, 23, 42, 0.05)' : 'var(--bg-tertiary)',
-                  border: isLight ? '1px solid var(--hairline)' : '1px solid var(--border-primary)',
+              <SegmentPills
+                ariaLabel="周次范围"
+                options={[{ value: 'all', label: '全部' }, { value: 'now', label: '本周' }, { value: 'prev', label: '上周' }]}
+                value={weekFilterMode === 'all' ? 'all' : selectedWeekKey === getWeekKey(now) ? 'now' : selectedWeekKey === getWeekKey(prevWeek) ? 'prev' : null}
+                onChange={(next) => {
+                  if (next === 'all') { setWeekFilterMode('all'); return; }
+                  setWeekFilterMode('specific');
+                  setSelectedWeekKey(getWeekKey(next === 'now' ? now : prevWeek));
                 }}
-              >
-                {([
-                  { key: 'all', label: '全部', active: weekFilterMode === 'all', onClick: () => setWeekFilterMode('all') },
-                  { key: 'now', label: '本周', active: weekFilterMode === 'specific' && selectedWeekKey === getWeekKey(now), onClick: () => { setWeekFilterMode('specific'); setSelectedWeekKey(getWeekKey(now)); } },
-                  { key: 'prev', label: '上周', active: weekFilterMode === 'specific' && selectedWeekKey === getWeekKey(prevWeek), onClick: () => { setWeekFilterMode('specific'); setSelectedWeekKey(getWeekKey(prevWeek)); } },
-                ] as const).map((seg) => (
-                  <button
-                    key={seg.key}
-                    className="whitespace-nowrap px-3 py-1 rounded-md text-[12px] font-medium transition-all duration-200"
-                    style={{
-                      color: seg.active ? 'var(--text-primary)' : 'var(--text-muted)',
-                      background: seg.active
-                        ? (isLight ? 'var(--bg-card)' : 'var(--nested-block-bg)')
-                        : 'transparent',
-                      boxShadow: seg.active && isLight ? 'var(--shadow-card-active)' : 'none',
-                    }}
-                    onClick={seg.onClick}
-                  >
-                    {seg.label}
-                  </button>
-                ))}
-              </div>
+              />
               <div
-                className={isMobile ? 'flex items-center gap-1.5 px-2 py-1 rounded-lg shrink-0' : 'flex items-center gap-2 px-2.5 py-1.5 rounded-lg shrink-0'}
-                style={{ background: 'var(--bg-secondary)', border: '1px solid var(--border-primary)' }}
+                className="toolbar-fill flex h-[34px] shrink-0 items-center gap-2 px-2.5"
               >
                 <Calendar size={13} className="shrink-0" style={{ color: 'var(--text-muted)' }} />
                 <select
@@ -337,40 +314,15 @@ export function ReportMainView() {
               </div>
               {/* 视图切换：卡片 / 时间树（手机端隐藏,固定卡片视图,见 effectiveViewMode） */}
               {!isMobile && (
-              <div
-                className="inline-flex items-center p-0.5 rounded-lg shrink-0"
-                style={{
-                  background: isLight ? 'rgba(15, 23, 42, 0.05)' : 'var(--bg-tertiary)',
-                  border: isLight ? '1px solid var(--hairline)' : '1px solid var(--border-primary)',
-                }}
-              >
-                {([
-                  { key: 'cards', icon: LayoutGrid, title: '卡片视图' },
-                  { key: 'timeline', icon: CalendarDays, title: '时间树视图（按年/月/周展开）' },
-                ] as const).map((v) => {
-                  const Icon = v.icon;
-                  const active = viewMode === v.key;
-                  return (
-                    <button
-                      key={v.key}
-                      className="px-2 py-1 rounded-md transition-all duration-200 flex items-center justify-center"
-                      style={{
-                        color: active ? 'var(--text-primary)' : 'var(--text-muted)',
-                        background: active
-                          ? (isLight ? 'var(--bg-card)' : 'var(--nested-block-bg)')
-                          : 'transparent',
-                        boxShadow: active && isLight ? 'var(--shadow-card-active)' : 'none',
-                      }}
-                      onClick={() => setViewMode(v.key)}
-                      title={v.title}
-                      aria-label={v.title}
-                      aria-pressed={active}
-                    >
-                      <Icon size={14} />
-                    </button>
-                  );
-                })}
-              </div>
+              <SegmentPills
+                ariaLabel="视图"
+                options={[
+                  { value: 'cards', label: '卡片视图', icon: <LayoutGrid size={14} />, iconOnly: true },
+                  { value: 'timeline', label: '时间树视图（按年/月/周展开）', icon: <CalendarDays size={14} />, iconOnly: true },
+                ]}
+                value={viewMode}
+                onChange={setViewMode}
+              />
               )}
               {/* 手机端：写周报按钮并入横滚条尾部 */}
               {isMobile && writeReportControl}
@@ -383,7 +335,7 @@ export function ReportMainView() {
             </div>
           )}
         </div>
-      </GlassCard>
+      </div>
 
       {!hasTeam && !hasTemplate && (
         <OnboardingGuide hasTeam={hasTeam} hasTemplate={hasTemplate} />
@@ -554,7 +506,6 @@ function MiniReportCard({
           className="text-[12px] font-medium truncate leading-snug"
           style={{
             color: 'var(--text-secondary)',
-            fontFamily: isLight ? 'var(--font-serif)' : undefined,
           }}
         >
           {report.teamName || '未知团队'}
@@ -880,8 +831,6 @@ function ReportTimelineView({
                   className="text-[20px] font-semibold leading-tight"
                   style={{
                     color: 'var(--text-primary)',
-                    fontFamily: isLight ? 'var(--font-serif)' : undefined,
-                    letterSpacing: isLight ? '-0.015em' : undefined,
                   }}
                 >
                   {formatWeekDateRange(selectedWeekGroup)}
@@ -974,7 +923,6 @@ function TimelineReportItem({
           className="text-[15px] font-semibold truncate"
           style={{
             color: 'var(--text-primary)',
-            fontFamily: isLight ? 'var(--font-serif)' : undefined,
           }}
         >
           {report.teamName || '未知团队'}
@@ -1098,9 +1046,7 @@ function getISOWeekStartLocal(weekYear: number, weekNumber: number): Date {
 // ────── Onboarding Guide ──────
 
 function OnboardingGuide({ hasTeam, hasTemplate }: { hasTeam: boolean; hasTemplate: boolean }) {
-  const { setActiveTab } = useReportAgentStore();
-  const dataTheme = useDataTheme();
-  const isLight = dataTheme === 'light';
+  const { setActiveTab } = useReportAgentStore(useShallow((s) => ({ setActiveTab: s.setActiveTab })));
 
   const steps = [
     {
@@ -1124,19 +1070,16 @@ function OnboardingGuide({ hasTeam, hasTemplate }: { hasTeam: boolean; hasTempla
   ];
 
   return (
-    <GlassCard variant="subtle" className="p-6">
+    <div className="flex flex-1 flex-col justify-center p-6">
       <div className="flex flex-col items-center text-center mb-6">
         <FileText
           size={32}
-          style={{ color: 'var(--accent-fg-blue)' }}
-          className="mb-3"
+          className="mb-3 text-token-muted"
         />
         <div
           className="text-[18px] font-semibold mb-1"
           style={{
             color: 'var(--text-primary)',
-            fontFamily: isLight ? 'var(--font-serif)' : undefined,
-            letterSpacing: isLight ? '-0.01em' : undefined,
           }}
         >
           快速开始
@@ -1153,12 +1096,8 @@ function OnboardingGuide({ hasTeam, hasTemplate }: { hasTeam: boolean; hasTempla
             <button
               onClick={step.action}
               disabled={!step.action}
-              className="flex flex-col items-center gap-2 p-4 rounded-xl w-[140px] transition-all duration-200 cursor-pointer hover:scale-[1.02]"
-              style={{
-                background: step.done ? 'var(--semantic-success-bg)' : 'var(--bg-secondary)',
-                border: `1px solid ${step.done ? 'var(--semantic-success-border)' : 'var(--border-primary)'}`,
-                opacity: step.action ? 1 : 0.5,
-              }}
+              className="flex w-[140px] cursor-pointer flex-col items-center gap-2 rounded-xl p-4 transition-colors hover-bg-soft disabled:cursor-default"
+              style={{ background: step.done ? 'var(--semantic-success-soft)' : 'var(--bg-secondary)', opacity: step.action ? 1 : 0.5 }}
             >
               <div
                 className="w-8 h-8 rounded-full flex items-center justify-center text-[14px] font-bold"
@@ -1183,6 +1122,6 @@ function OnboardingGuide({ hasTeam, hasTemplate }: { hasTeam: boolean; hasTempla
         ))}
       </div>
 
-    </GlassCard>
+    </div>
   );
 }

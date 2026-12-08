@@ -21,9 +21,10 @@ public sealed class QuickCreationNarrationService(
 
     public async Task<object?> GetOptionsAsync()
     {
-        var profiles = (await speech.GetQuickCreationProfilesAsync()).Select(profile => new
+        var profiles = (await ReadProfilesAsync()).Select(profile => new
         {
-            profileId = profile.Id, profileRevision = profile.Revision, profileName = profile.Name, profile.DefaultVoiceId,
+            profileId = profile.Id, profileRevision = profile.Revision, profileName = profile.Name,
+            DefaultVoiceId = PreferredVoiceId(profile),
             profile.MinSpeed, profile.MaxSpeed,
             voices = profile.Voices.OrderByDescending(voice => voice.Id == RecommendedVoiceId).Select(voice => new
             {
@@ -40,7 +41,7 @@ public sealed class QuickCreationNarrationService(
 
     internal async Task<QuickCreationNarrationChoice?> ResolveAsync(QuickCreationVoiceRequest? request, bool required)
     {
-        var profile = await speech.GetQuickCreationProfileAsync(request?.ProfileId);
+        var profile = (await ReadProfilesAsync()).FirstOrDefault(item => request?.ProfileId is not { } profileId || item.Id == profileId);
         if (profile == null)
         {
             if (required || request != null) throw new SpeechException("VOICE_UNAVAILABLE", "当前环境暂未配置豆包配音。", 503);
@@ -48,19 +49,27 @@ public sealed class QuickCreationNarrationService(
         }
         var options = SpeechCapabilityPolicy.ResolveOptions(profile, new SpeechOptions
         {
-            ProfileRevision = request?.ProfileRevision, VoiceId = request?.VoiceId, Speed = request?.Speed,
+            ProfileRevision = request?.ProfileRevision, VoiceId = request?.VoiceId ?? PreferredVoiceId(profile), Speed = request?.Speed,
             Format = profile.Formats.Contains("pcm") ? "pcm" : "mp3",
         });
         var voice = profile.Voices.Single(item => item.Id == options.VoiceId);
         return new(profile.Id, profile.Revision, voice.Id, voice.Name, options.Speed!.Value);
     }
 
+    private async Task<IReadOnlyList<SpeechProfile>> ReadProfilesAsync() =>
+        (await speech.GetQuickCreationProfilesAsync()).OrderByDescending(HasRecommendedVoice).ToArray();
+
+    private static bool HasRecommendedVoice(SpeechProfile profile) => profile.Voices.Any(voice => voice.Id == RecommendedVoiceId);
+
+    private static string PreferredVoiceId(SpeechProfile profile) =>
+        HasRecommendedVoice(profile) ? RecommendedVoiceId : profile.DefaultVoiceId;
+
     internal async Task<(byte[] Audio, string Mime)> PreviewAsync(string owner, QuickCreationNarrationChoice choice, CancellationToken ct)
     {
-        var sample = await speech.SynthesizeNarrationAsync(owner, Guid.NewGuid().ToString("N"), choice, [SampleText], ct);
+        var sample = await speech.SynthesizeNarrationAsync(owner, Guid.NewGuid().ToString("N"), choice, [SampleText], ct, previewOnly: true);
         return sample.Format == "pcm"
-            ? (SpeechAudioMedia.WrapPcm16(sample.Clips[0], SampleRate, channels: 1), "audio/wav")
-            : (sample.Clips[0], "audio/mpeg");
+            ? (SpeechAudioMedia.WrapPcm16(sample.Clips[0][0], SampleRate, channels: 1), "audio/wav")
+            : (sample.Clips[0][0], "audio/mpeg");
     }
 
     internal async Task<QuickCreationNarrationMix> CreateMixAsync(DesignArtifactRun run, byte[] original,
@@ -70,8 +79,7 @@ public sealed class QuickCreationNarrationService(
         var scenes = film["scenes"]!.AsArray();
         var captions = film["captions"]!.Deserialize<List<QuickCreationCaption>>(Json)!
             .Where(cue => !string.IsNullOrWhiteSpace(cue.Text)).OrderBy(cue => cue.FromSec).ToArray();
-        var narration = await speech.SynthesizeNarrationAsync(run.UserId, run.Id, choice, captions.Select(cue => cue.Text).ToArray(), ct,
-            waitForProviderWindow: true);
+        var narration = await speech.SynthesizeNarrationAsync(run.UserId, run.Id, choice, captions.Select(cue => cue.Text).ToArray(), ct);
         var mix = new QuickCreationNarrationMix { Choice = choice, SceneSourcesSha256 = SceneHash(scenes), SpeechLogIds = narration.LogIds };
         var workspace = Directory.CreateTempSubdirectory("map-quick-voice-");
         try
@@ -98,10 +106,13 @@ public sealed class QuickCreationNarrationService(
                         var localTo = Math.Clamp(Math.Min(cue.ToSec - sourceStart, nextStart), localFrom, sourceDuration);
                         samples += WriteSilence(pcm, localFrom - previousEnd);
                         anchors.Add(new((samples - sceneStart) / (double)SampleRate, localFrom));
-                        var audio = await NormalizeAsync(narration.Clips[cueIndex++], narration.Format, workspace.FullName, ct);
                         var subtitleFrom = samples / (double)SampleRate;
-                        await pcm.WriteAsync(audio, ct);
-                        samples += audio.Length / 2;
+                        foreach (var clip in narration.Clips[cueIndex++])
+                        {
+                            var audio = await NormalizeAsync(clip, narration.Format, workspace.FullName, ct);
+                            await pcm.WriteAsync(audio, ct);
+                            samples += audio.Length / 2;
+                        }
                         mix.Captions.Add(new(subtitleFrom, samples / (double)SampleRate, cue.Text));
                         anchors.Add(new((samples - sceneStart) / (double)SampleRate, localTo));
                         previousEnd = localTo;

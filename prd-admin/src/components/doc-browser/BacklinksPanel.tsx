@@ -165,7 +165,7 @@ export function BacklinksPanel({ entryId, onLoaded, onJumpToEntry }: Props) {
         */}
         <span style={{ lineHeight: 1.7 }}>
           还没有文档引用这篇，也没有指向其他文档的链接。在正文里输入{' '}
-          <code style={{ background: 'var(--bg-nested)', border: '1px solid var(--border-faint)', color: 'var(--text-secondary)', padding: '1px 6px', borderRadius: 3, whiteSpace: 'nowrap' }}>[[标题]]</code>{' '}
+          <code style={{ background: 'var(--bg-nested)', border: '1px solid transparent', color: 'var(--text-secondary)', padding: '1px 6px', borderRadius: 3, whiteSpace: 'nowrap' }}>[[标题]]</code>{' '}
           试试。
         </span>
       </div>
@@ -208,7 +208,7 @@ export function BacklinksPanel({ entryId, onLoaded, onJumpToEntry }: Props) {
                 background: 'var(--selection-bg)',
                 color: 'var(--selection-text)',
                 padding: '2px 8px',
-                borderRadius: 10,
+                borderRadius: 'var(--radius-control)',
                 fontSize: 11,
                 fontWeight: 500,
               }}
@@ -225,8 +225,8 @@ export function BacklinksPanel({ entryId, onLoaded, onJumpToEntry }: Props) {
                   onClick={() => handleJump(bl.fromEntryId, bl.fromTitle)}
                   style={{
                     background: 'var(--bg-nested)',
-                    border: '1px solid var(--border-faint)',
-                    borderRadius: 8,
+                    border: '1px solid transparent',
+                    borderRadius: 'var(--radius-item)',
                     padding: '14px 16px',
                     cursor: 'pointer',
                     textAlign: 'left',
@@ -265,7 +265,7 @@ export function BacklinksPanel({ entryId, onLoaded, onJumpToEntry }: Props) {
                           color: 'var(--semantic-purple-text)',
                           background: 'var(--semantic-purple-bg)',
                           padding: '1px 6px',
-                          borderRadius: 8,
+                          borderRadius: 'var(--radius-item)',
                           fontWeight: 500,
                         }}
                       >
@@ -326,7 +326,7 @@ export function BacklinksPanel({ entryId, onLoaded, onJumpToEntry }: Props) {
                 background: 'var(--bg-nested)',
                 color: 'var(--text-muted)',
                 padding: '1px 6px',
-                borderRadius: 8,
+                borderRadius: 'var(--radius-item)',
                 fontSize: 10,
                 fontWeight: 500,
               }}
@@ -344,7 +344,7 @@ export function BacklinksPanel({ entryId, onLoaded, onJumpToEntry }: Props) {
                   style={{
                     background: 'var(--semantic-info-bg)',
                     border: '1px solid var(--semantic-info-border)',
-                    borderRadius: 6,
+                    borderRadius: 'var(--radius-tag)',
                     padding: '4px 10px',
                     cursor: 'pointer',
                     fontSize: 12,

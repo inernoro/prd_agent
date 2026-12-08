@@ -126,6 +126,21 @@ export function scheduledReleaseOperator(jobId: string): string {
   return `system:scheduled-job:${jobId}`;
 }
 
+const DAILY_STATS_DAYS = 30;
+
+/** 把一次有结论的运行计入当天，只留最近 30 天。同一次运行重复落库不重复计数由调用点保证。 */
+export function countRunByDay(
+  stats: ScheduledJob['dailyStats'],
+  run: Pick<ScheduledJobRun, 'status' | 'queuedAt'>,
+  timezone = 'Asia/Shanghai',
+): ScheduledJob['dailyStats'] {
+  if (run.status !== 'success' && run.status !== 'failed' && run.status !== 'skipped') return stats;
+  const day = new Intl.DateTimeFormat('en-CA', { timeZone: timezone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(run.queuedAt));
+  const current = stats?.[day] || { success: 0, failed: 0, skipped: 0 };
+  const next = { ...stats, [day]: { ...current, [run.status]: current[run.status] + 1 } };
+  return Object.fromEntries(Object.entries(next).sort(([a], [b]) => a.localeCompare(b)).slice(-DAILY_STATS_DAYS));
+}
+
 export class ScheduledJobService {
   private timer: ReturnType<typeof setInterval> | null = null;
   private running = new Set<string>();
@@ -593,6 +608,7 @@ export class ScheduledJobService {
       lastRunStatus: run.status,
       lastRunId: run.id,
       consecutiveFailureCount: failures,
+      dailyStats: countRunByDay(latest.dailyStats, run, latest.schedule.timezone),
       ...(shouldAutoDisable
         ? { enabled: false, autoDisabledAt: new Date().toISOString(), autoDisabledReason: reason }
         : {}),

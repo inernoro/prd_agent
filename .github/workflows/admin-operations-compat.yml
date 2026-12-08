@@ -1,8 +1,9 @@
 name: Admin Operations Browser Compatibility
 
 on:
+  # 功能分支由 pull_request 覆盖；再按 push 跑一遍，同一提交会占两份十几分钟的三引擎验收。
   push:
-    branches: ['**']
+    branches: [main]
     paths:
       - 'cds/web/**'
       - 'llmgw/web/**'
@@ -41,6 +42,12 @@ on:
         type: choice
         options: [all, audio, entry, design]
         default: all
+
+# 同一个 PR 又推了新提交时，旧提交那一轮已没人需要，直接取消。
+# 其他触发方式以 run_id 独占分组，互不取消：main 的每个提交都要有自己的结论。
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
 
 permissions:
   contents: read

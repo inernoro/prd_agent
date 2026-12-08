@@ -1,4 +1,5 @@
 import express, { type NextFunction, type Request, type Response, type Router } from 'express';
+import { AcceptanceError } from '../services/acceptance-tasks.js';
 import { designId, designPackageLimit, invalidDesign } from '../services/design-package.js';
 import { DesignAcceptanceGateError } from '../services/design-publication-gate.js';
 import { decorateDesignPrototype, designPrototypeCsp } from '../services/design-prototype.js';
@@ -28,7 +29,7 @@ export function createDesignWorkspaceRouter(deps: {
 }): Router {
   const router = express.Router();
   function failure(error: unknown, res: Response) {
-    if (error instanceof PlanningError) {
+    if (error instanceof PlanningError || error instanceof AcceptanceError) {
       res.status(error.status).json({ error: error.code, message: error.message,
         ...(error instanceof DesignAcceptanceGateError ? { issues: error.issues } : {}) });
     } else {
@@ -41,8 +42,10 @@ export function createDesignWorkspaceRouter(deps: {
     try {
       const selector = planningId(req.params.projectId, 'projectId');
       const projectId = deps.resolveProjectId?.(selector) ?? selector;
-      const actor = await deps.resolveAccess(req, projectId);
-      if (!actor?.permissions.includes('read')) return rejectPlanning(404, 'design_not_found', '没有可访问的设计项目');
+      const access = await deps.resolveAccess(req, projectId);
+      if (!access?.permissions.includes('read')) return rejectPlanning(404, 'design_not_found', '没有可访问的设计项目');
+      const session = req.get('x-cds-design-session');
+      const actor = session ? { ...access, controlSession: session } : access;
       res.locals.designAccess = { actor, projectId };
       next();
     } catch (error) { failure(error, res); }
@@ -56,9 +59,12 @@ export function createDesignWorkspaceRouter(deps: {
 
   router.get(route, authorized, handle(async (req, res, projectId, actor) => {
     const { view, designId: id, version, fromVersion } = req.query;
+    if (view === 'control' && version === undefined && fromVersion === undefined) {
+      return res.json(await deps.service.controls(projectId, actor, id === undefined ? undefined : designId(id, '稿件编号')));
+    }
     if (id === undefined && version === undefined && fromVersion === undefined) {
       if (view === 'inbox') return res.json(await deps.service.feedbackInbox(projectId, actor));
-      if (view === 'assignees') return res.json(await deps.service.feedbackAssignees(projectId, actor));
+      if (view === 'assignees') return res.json(await deps.service.feedbackAssignees(projectId, actor, true));
     }
     if (view === 'thumbnails' && fromVersion === undefined) {
       res.json(await deps.service.thumbnailStatus(projectId, actor, designId(id, '稿件编号'), readVersion(version)));
@@ -66,7 +72,8 @@ export function createDesignWorkspaceRouter(deps: {
     }
     let projection: DesignWorkspaceRead | undefined;
     if (view === 'summary' && id === undefined && version === undefined && fromVersion === undefined) projection = { summary: true };
-    else if (view === undefined && id !== undefined) projection = { designId: designId(id, '稿件编号'),
+    else if ((view === undefined || view === 'content') && id !== undefined) projection = { designId: designId(id, '稿件编号'),
+      ...(view === 'content' ? { contentOnly: true } : {}),
       ...(version === undefined ? {} : { version: readVersion(version) }),
       ...(fromVersion === undefined ? {} : { fromVersion: readVersion(fromVersion) }) };
     else if (view !== undefined || version !== undefined || fromVersion !== undefined) return invalidDesign('请指定稿件和需要读取的版本');

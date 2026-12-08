@@ -1,3 +1,4 @@
+import { useShallow } from 'zustand/react/shallow';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useHistoryBackedView } from '@/hooks/useHistoryBackedView';
@@ -57,7 +58,7 @@ export default function DefectAgentPage() {
     setProjectFilter,
     setTeamFilter,
     searchQuery,
-  } = useDefectStore();
+  } = useDefectStore(useShallow((s) => ({ defects: s.defects, defectsTotal: s.defectsTotal, loading: s.loading, error: s.error, filter: s.filter, setFilter: s.setFilter, selectedDefectId: s.selectedDefectId, setSelectedDefectId: s.setSelectedDefectId, addDefectToList: s.addDefectToList, showSubmitPanel: s.showSubmitPanel, setShowSubmitPanel: s.setShowSubmitPanel, showTemplateDialog: s.showTemplateDialog, setShowTemplateDialog: s.setShowTemplateDialog, viewMode: s.viewMode, setViewMode: s.setViewMode, loadAll: s.loadAll, projects: s.projects, teams: s.teams, projectFilter: s.projectFilter, teamFilter: s.teamFilter, setProjectFilter: s.setProjectFilter, setTeamFilter: s.setTeamFilter, searchQuery: s.searchQuery })));
 
   const userId = useAuthStore((s) => s.user?.userId);
   const [showProjectDialog, setShowProjectDialog] = useState(false);
@@ -74,6 +75,8 @@ export default function DefectAgentPage() {
   // 先把分享暂存的截图读进内存 stash，再拉起提交面板（面板挂载时同步领取注入）
   useEffect(() => {
     if (!querySubmitAction) return;
+    // 专门来提缺陷的，这次不弹待处理提醒：条子会盖住填写页的标题和关闭按钮
+    notifiedRef.current = true;
     setSearchParams(clearDefectSubmitActionParams(searchParams), { replace: true });
     void consumeSharedDefectPayload().finally(() => {
       setShowSubmitPanel(true);
@@ -186,7 +189,7 @@ export default function DefectAgentPage() {
 
   // 显示待处理缺陷的通知（每次会话显示一次）
   useEffect(() => {
-    if (loading || notifiedRef.current) return;
+    if (loading || notifiedRef.current || showSubmitPanel) return;
     if (filter !== 'assigned') return;
 
     // 获取已通知的缺陷 ID（使用 sessionStorage，每次登录清空）
@@ -214,7 +217,7 @@ export default function DefectAgentPage() {
       pendingDefects.forEach((d) => notifiedIds.add(d.id));
       sessionStorage.setItem(NOTIFICATION_STORAGE_KEY, JSON.stringify([...notifiedIds]));
     }
-  }, [defects, loading, filter]);
+  }, [defects, loading, filter, showSubmitPanel]);
 
   const tabItems = useMemo(
     () => [
@@ -237,7 +240,7 @@ export default function DefectAgentPage() {
         <button
           key={key}
           type="button"
-          className="surface-choice grid h-7 w-7 place-items-center rounded-md"
+          data-icon-only="true" className="surface-choice surface-segment"
           onClick={() => setViewMode(key)}
           title={title}
           aria-label={title}
@@ -262,7 +265,7 @@ export default function DefectAgentPage() {
                   key={item.key}
                   type="button"
                   onClick={() => setFilter(item.key as 'submitted' | 'assigned')}
-                  className="surface-choice h-7 flex-1 rounded-md text-[13px]"
+                  className="surface-choice surface-segment flex-1"
                   aria-pressed={item.key === filter}
                 >
                   {item.label}
@@ -279,7 +282,7 @@ export default function DefectAgentPage() {
               data-tour-id="defect-project-filter"
               value={projectFilter}
               onChange={(e) => setProjectFilter(e.target.value)}
-              className={cn('prd-field h-8 min-w-[112px] rounded-full px-3 text-[13px]', !projectFilter && 'text-token-muted')}
+              className={cn('toolbar-fill h-8 min-w-[112px] px-3 text-[13px]', !projectFilter && 'text-token-muted')}
             >
               <option value="">全部项目</option>
               {projects.filter(p => !p.isArchived).map((p) => (
@@ -290,7 +293,7 @@ export default function DefectAgentPage() {
               <select
                 value={teamFilter}
                 onChange={(e) => setTeamFilter(e.target.value)}
-                className={cn('prd-field h-8 min-w-[112px] rounded-full px-3 text-[13px]', !teamFilter && 'text-token-muted')}
+                className={cn('toolbar-fill h-8 min-w-[112px] px-3 text-[13px]', !teamFilter && 'text-token-muted')}
               >
                 <option value="">全部团队</option>
                 {teams.map((t) => (
@@ -359,7 +362,7 @@ export default function DefectAgentPage() {
                 data-tour-id="defect-project-filter"
                 value={projectFilter}
                 onChange={(e) => setProjectFilter(e.target.value)}
-                className={cn('prd-field h-7 px-2 rounded-lg text-[12px]', !projectFilter && 'text-token-muted')}
+                className={cn('toolbar-fill h-[34px] px-3 text-[13px]', !projectFilter && 'text-token-muted')}
               >
                 <option value="">全部项目</option>
                 {projects.filter(p => !p.isArchived).map((p) => (
@@ -370,7 +373,7 @@ export default function DefectAgentPage() {
                 <select
                   value={teamFilter}
                   onChange={(e) => setTeamFilter(e.target.value)}
-                  className={cn('prd-field h-7 px-2 rounded-lg text-[12px]', !teamFilter && 'text-token-muted')}
+                  className={cn('toolbar-fill h-[34px] px-3 text-[13px]', !teamFilter && 'text-token-muted')}
                 >
                   <option value="">全部团队</option>
                   {teams.map((t) => (
@@ -421,7 +424,7 @@ export default function DefectAgentPage() {
 
       {/* Error */}
       {error && (
-        <Surface variant="raised" className="py-2 px-3 rounded-xl">
+        <Surface variant="inset" className="rounded-xl px-3 py-2">
           <div className="flex items-center justify-between">
             <div className="text-token-error text-[12px]">
               {error}
@@ -436,7 +439,7 @@ export default function DefectAgentPage() {
 
       {/* Loading */}
       {loading && !error && (
-        <Surface variant="raised" className="py-3 px-3 rounded-xl">
+        <Surface variant="inset" className="rounded-xl p-3">
           <div className="text-token-muted text-[12px] flex items-center gap-2">
             <MapSpinner size={12} />
             加载中...
@@ -446,7 +449,7 @@ export default function DefectAgentPage() {
 
       {/* 数据截断提示：服务端总数 > 已加载条数时显式告知用户"还有未显示的数据"，避免"我的缺陷凭空消失"的困惑 */}
       {!loading && !error && defectsTotal > defects.length && (
-        <Surface variant="raised" className="py-2 px-3 rounded-xl">
+        <Surface variant="inset" className="rounded-xl px-3 py-2">
           <div className="text-token-muted text-[12px] flex items-center justify-between gap-2">
             <span>
               已加载最新 {defects.length} 条，共 {defectsTotal} 条。请使用项目/团队/状态筛选缩小范围以查看更多。
@@ -472,11 +475,9 @@ export default function DefectAgentPage() {
         </div>
       ) : (
         /* 卡片/列表视图 */
-        <Surface data-tour-id="defect-list-container" variant="raised" className="flex-1 min-h-0 rounded-xl">
-          <div className="h-full min-h-0 overflow-auto">
-            <DefectList />
-          </div>
-        </Surface>
+        <div data-tour-id="defect-list-container" className="min-h-0 flex-1 overflow-auto">
+          <DefectList />
+        </div>
       )}
 
       {/* Detail Modal：关闭时 useHistoryBackedView 负责弹栈/清理 ?defectId，不再需要 onClose 手动清参 */}

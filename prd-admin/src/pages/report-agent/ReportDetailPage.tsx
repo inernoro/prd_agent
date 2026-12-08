@@ -317,10 +317,10 @@ export default function ReportDetailPage(props: ReportDetailPageProps = {}) {
       {/* Return Dialog */}
       {showReturnDialog && (
         <div className="fixed inset-0 z-50 flex items-center justify-center" style={{ background: 'var(--modal-overlay)', backdropFilter: 'blur(4px)', WebkitBackdropFilter: 'blur(4px)' }}>
-          <GlassCard className="p-6 w-[440px]">
+          <GlassCard floating className="p-6 w-[440px]">
             <div className="text-[16px] font-semibold mb-4" style={{ color: 'var(--text-primary)' }}>退回周报</div>
             <textarea
-              className="w-full text-[13px] px-4 py-3 rounded-xl resize-none"
+              className="w-full text-[13px] px-4 py-3 rounded-3xl resize-none"
               style={{ background: 'var(--bg-secondary)', color: 'var(--text-primary)', border: '1px solid var(--border-primary)', minHeight: 100 }}
               placeholder="请输入退回原因（必填）..."
               value={returnReason}
@@ -347,8 +347,6 @@ export default function ReportDetailPage(props: ReportDetailPageProps = {}) {
                 className="text-[20px] font-semibold"
                 style={{
                   color: 'var(--text-primary)',
-                  fontFamily: isLight ? 'var(--font-serif)' : undefined,
-                  letterSpacing: isLight ? '-0.01em' : undefined,
                   lineHeight: 1.2,
                 }}
               >
@@ -361,7 +359,7 @@ export default function ReportDetailPage(props: ReportDetailPageProps = {}) {
                       style={{
                         color: 'var(--accent-fg-danger)',
                         background: 'var(--bg-tertiary)',
-                        border: '1px solid var(--border-subtle)',
+                        border: '1px solid transparent',
                         fontFamily: 'inherit',
                         letterSpacing: 0,
                         lineHeight: 1.4,
@@ -475,7 +473,6 @@ export default function ReportDetailPage(props: ReportDetailPageProps = {}) {
                         background: badgeBg,
                         color: '#FFFFFF',
                         boxShadow: badgeGlow,
-                        fontFamily: isLight ? 'var(--font-serif)' : undefined,
                       }}
                     >
                       {idx + 1}
@@ -484,8 +481,6 @@ export default function ReportDetailPage(props: ReportDetailPageProps = {}) {
                       className="text-[16px] font-semibold"
                       style={{
                         color: 'var(--text-primary)',
-                        fontFamily: isLight ? 'var(--font-serif)' : undefined,
-                        letterSpacing: isLight ? '-0.005em' : undefined,
                       }}
                     >
                       {section.templateSection.title}

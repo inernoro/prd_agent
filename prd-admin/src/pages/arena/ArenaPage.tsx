@@ -34,14 +34,13 @@ import { ModelReferenceStatus } from '@/components/model/ModelReferenceStatus';
 import type { ArenaSlot, ArenaGroup } from '@/services/contracts/arena';
 import type { Platform } from '@/types/admin';
 import {
-  Eye, Send, Plus, Search, MessageSquare, Clock, Swords, ChevronDown, ChevronRight, Brain,
+  Eye, Send, Plus, Clock, ChevronDown, ChevronRight, Brain,
   Edit3, Trash2, Settings, Power, RefreshCw, Download, Copy, Check,
   Image as ImageIcon, X, FileText, Paperclip,
 } from 'lucide-react';
 import { MapSpinner, MapSectionLoader } from '@/components/ui/VideoLoader';
-import { StaticBackdrop } from '@/pages/home/components/StaticBackdrop';
-import { Reveal } from '@/pages/home/components/Reveal';
-import { HERO_GRADIENT, HERO_GRADIENT_FG } from '@/pages/home/sections/HeroSection';
+import { PageHeader } from '@/components/design/PageHeader';
+import { SearchField } from '@/components/design/ListPage';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -241,8 +240,7 @@ function ThinkingBlock({ thinking, color, streaming }: { thinking: string; color
         <div
           className="mt-1 px-3 py-2 rounded-lg text-[12px] leading-[1.6] max-h-[200px] overflow-y-auto"
           style={{
-            background: 'rgba(255,255,255,0.03)',
-            border: '1px solid rgba(255,255,255,0.06)',
+            background: 'var(--nested-block-bg)',
             color: 'var(--text-muted)',
             whiteSpace: 'pre-wrap',
             wordBreak: 'break-word',
@@ -293,7 +291,7 @@ export function ArenaPage() {
   const [activeBattleId, setActiveBattleId] = useState<string | null>(null);
 
   // --- Sidebar ---
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
 
   // --- Group management state ---
   const [manageMode, setManageMode] = useState(false);
@@ -1189,209 +1187,110 @@ export function ArenaPage() {
 
   // surface-tone-dark：本页是钉死的暗色画布，但内部文字走全局 token，
   // 浅色主题下变成深字压深底（实测 1.01:1）。
-  return (
+  const composer = (
     <div
-      className="relative flex h-full text-token-primary surface-tone-dark"
-      style={{ minHeight: 0, fontFamily: 'var(--font-body)' }}
+      className={cn('relative rounded-[16px] bg-token-nested p-3', dragOver && 'ring-2 ring-[color:var(--accent-primary)]')}
+      onDragOver={handleDragOver}
+      onDragLeave={handleDragLeave}
+      onDrop={handleDrop}
     >
-      {/* Layer 0 · StaticBackdrop（absolute 模式，局限在 AppShell 主内容区） */}
-      <StaticBackdrop mode="absolute" />
-
-      {/* ===================== Sidebar ===================== */}
-      <div
-        className={cn(
-          'relative z-10 flex flex-col transition-all duration-300',
-          sidebarCollapsed ? 'w-0 overflow-hidden opacity-0' : 'w-[280px] min-w-[280px]'
-        )}
-        style={{
-          background: 'rgba(10, 14, 22, 0.90)',
-          backdropFilter: 'blur(12px)',
-          WebkitBackdropFilter: 'blur(12px)',
-          borderRight: '1px solid rgba(255, 255, 255, 0.06)',
-        }}
-      >
-        {/* New Battle Button — HERO_GRADIENT pill */}
-        <div className="p-3 flex-shrink-0">
+      <input
+        ref={fileInputRef}
+        type="file"
+        multiple
+        accept="image/png,image/jpeg,image/gif,image/webp,image/svg+xml,text/plain,text/markdown,text/csv,text/html,text/xml,application/pdf,application/json,application/xml,.md,.txt,.csv,.json,.pdf,.xml,.html"
+        className="hidden"
+        onChange={handleFileInputChange}
+      />
+      {(attachments.length > 0 || isUploading) && (
+        <div className="flex flex-wrap gap-2 px-2 pb-2">
+          {attachments.map((att) => (
+            <div key={att.attachmentId} className="group relative h-16 w-16 flex-shrink-0 overflow-hidden rounded-lg bg-token-nested" title={att.fileName}>
+              {IMAGE_TYPES.has(att.mimeType) ? (
+                <img src={att.url} alt={att.fileName} className="h-full w-full object-cover" />
+              ) : (
+                <div className="flex h-full w-full items-center justify-center"><FileText size={20} className="text-token-muted" /></div>
+              )}
+              <button
+                type="button"
+                aria-label={`移除 ${att.fileName}`}
+                onClick={() => handleRemoveAttachment(att.attachmentId)}
+                className="absolute right-0.5 top-0.5 flex h-5 w-5 cursor-pointer items-center justify-center rounded-full opacity-0 transition-opacity focus-visible:opacity-100 group-hover:opacity-100"
+                style={{ background: 'rgba(0,0,0,0.7)', color: '#fff' }}
+              >
+                <X size={11} />
+              </button>
+            </div>
+          ))}
+          {isUploading && <div className="flex h-16 w-16 items-center justify-center rounded-lg bg-token-nested"><MapSpinner size={16} /></div>}
+        </div>
+      )}
+      <textarea
+        ref={textareaRef}
+        value={prompt}
+        onChange={handleTextareaInput}
+        onKeyDown={handleKeyDown}
+        onPaste={handlePaste}
+        placeholder={
+          lineupLoading
+            ? '正在加载阵容…'
+            : slots.length === 0
+              ? '先在右上角选一个有模型的阵容'
+              : hasBattle ? '换一个问题再比一轮，每轮独立，不带上文' : '输入你的问题，多个模型会同时匿名回答'
+        }
+        disabled={isStreaming || slots.length === 0}
+        rows={hasBattle ? 1 : 3}
+        className="no-focus-ring w-full resize-none border-none bg-transparent px-2 py-1 text-[14px] leading-relaxed text-token-primary outline-none disabled:cursor-not-allowed disabled:opacity-60"
+        style={{ minHeight: hasBattle ? '40px' : '72px', maxHeight: '200px', border: 'none', boxShadow: 'none' }}
+      />
+      <div className="toolbar-actions mt-1 flex items-center justify-between gap-2 px-1">
+        <div className="flex min-w-0 items-center gap-2 text-[12px] text-token-muted">
           <button
             type="button"
-            onClick={handleNewBattle}
-            className="group relative inline-flex w-full items-center justify-center gap-2 h-10 px-4 rounded-full text-[13px] font-medium transition-all duration-200 hover:scale-[1.01] active:scale-[0.98]"
-            style={{
-              background: HERO_GRADIENT,
-              color: HERO_GRADIENT_FG,
-              boxShadow:
-                '0 0 28px rgba(124, 58, 237, 0.32), 0 0 64px rgba(0, 240, 255, 0.18), 0 6px 20px rgba(0, 0, 0, 0.45)',
-              fontFamily: 'var(--font-display)',
-              letterSpacing: '0.01em',
-            }}
+            aria-label="添加附件"
+            onClick={handleAttachmentClick}
+            disabled={isStreaming || slots.length === 0 || attachments.length >= MAX_ATTACHMENTS}
+            className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg hover-bg-soft disabled:cursor-not-allowed disabled:opacity-40"
+            title={`添加附件 (${attachments.length}/${MAX_ATTACHMENTS})`}
           >
-            <Plus className="w-4 h-4" />
-            <span>新建对战</span>
+            <Paperclip size={16} />
           </button>
-        </div>
-
-        {/* Search */}
-        <div className="px-3 pb-2 flex-shrink-0">
-          <div
-            className="flex items-center gap-2 h-9 px-3 rounded-[10px]"
-            style={{ background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.06)' }}
-          >
-            <Search className="w-3.5 h-3.5 flex-shrink-0" style={{ color: 'var(--text-muted)' }} />
-            <input
-              type="text"
-              placeholder="搜索历史对战..."
-              value={historySearch}
-              onChange={(e) => setHistorySearch(e.target.value)}
-              className="flex-1 bg-transparent border-none outline-none text-[13px]"
-              style={{ color: 'var(--text-primary)' }}
-            />
-          </div>
-        </div>
-
-        {/* History List */}
-        <div className="flex-1 overflow-y-auto px-2 pb-2" style={{ minHeight: 0 }}>
-          {historyLoading ? (
-            <div className="flex items-center justify-center py-8">
-              <MapSpinner size={16} color="var(--text-muted)" />
-            </div>
-          ) : filteredHistory.length === 0 ? (
-            <div className="text-center py-8 text-[13px]" style={{ color: 'var(--text-muted)' }}>
-              暂无对战记录
-            </div>
-          ) : (
-            Array.from(groupedHistory.entries()).map(([dateLabel, items]) => (
-              <div key={dateLabel} className="mb-3">
-                <div
-                  className="text-[11px] px-2 py-1.5 uppercase"
-                  style={{
-                    color: 'rgba(255, 255, 255, 0.45)',
-                    fontFamily: 'var(--font-terminal)',
-                    letterSpacing: '0.2em',
-                  }}
-                >
-                  {dateLabel}
-                </div>
-                {items.map((item) => (
-                  <button
-                    key={item.id}
-                    onClick={() => handleLoadBattle(item.id)}
-                    className={cn(
-                      'w-full text-left px-3 py-2.5 rounded-[10px] mb-0.5',
-                      'transition-colors duration-150 group',
-                      activeBattleId === item.id ? 'bg-token-nested' : 'hover-bg-soft'
-                    )}
-                  >
-                    <div className="flex items-start gap-2">
-                      <MessageSquare className="w-3.5 h-3.5 mt-0.5 flex-shrink-0" style={{ color: 'var(--text-muted)' }} />
-                      <div className="flex-1 min-w-0">
-                        <div className="text-[13px] leading-snug truncate" style={{ color: 'var(--text-primary)' }}>
-                          {truncate(item.prompt, 30)}
-                        </div>
-                        <div className="text-[11px] mt-0.5 flex items-center gap-1" style={{ color: 'var(--text-muted)' }}>
-                          <span>{item.responseCount} 个模型</span>
-                          {item.hasAttachments && (
-                            <ImageIcon className="w-3 h-3 ml-0.5" style={{ color: 'var(--accent-fg-violet)' }} />
-                          )}
-                          {item.revealed && (
-                            <span
-                              className="ml-1 text-[10px] px-1 py-0.5 rounded"
-                              style={{ background: 'rgba(99,102,241,0.15)', color: 'var(--accent-fg-violet)' }}
-                            >
-                              已揭晓
-                            </span>
-                          )}
-                        </div>
-                      </div>
-                    </div>
-                  </button>
-                ))}
-              </div>
-            ))
+          {hasActiveProgress ? (
+            <span className="truncate">{completedCount}/{totalCount} {completedCount === totalCount && !isStreaming ? '已全部答完' : '正在回答'}</span>
+          ) : slots.length > 0 && (
+            <span className="truncate">{slots.length} 个模型参与</span>
           )}
         </div>
+        <div className="flex shrink-0 items-center gap-2">
+          {canReveal && (
+            <Button size="sm" onClick={handleReveal} disabled={revealLoading}>
+              {revealLoading ? <MapSpinner size={14} /> : <Eye size={14} />}揭晓身份
+            </Button>
+          )}
+          <Button size="sm" variant="primary" onClick={handleSend} disabled={isStreaming || lineupBlocked || !prompt.trim() || slots.length === 0}>
+            {isStreaming ? <MapSpinner size={14} /> : <Send size={14} />}发送
+          </Button>
+        </div>
       </div>
+    </div>
+  );
 
-      {/* ===================== Main Area ===================== */}
-      <div className="relative z-10 flex-1 flex flex-col min-w-0" style={{ minHeight: 0 }}>
-        {/* Top Bar — glass + HUD chip status */}
-        <div
-          className="flex items-center justify-between px-5 h-14 flex-shrink-0"
-          style={{
-            background: 'rgba(10, 14, 22, 0.88)',
-            backdropFilter: 'blur(10px)',
-            WebkitBackdropFilter: 'blur(10px)',
-            borderBottom: '1px solid rgba(255, 255, 255, 0.06)',
-          }}
-        >
-          <div className="flex items-center gap-3">
-            <button
-              className="lg:hidden p-1.5 rounded-lg hover-bg-soft"
-              onClick={() => setSidebarCollapsed(!sidebarCollapsed)}
-            >
-              <Swords className="w-4 h-4 text-token-secondary" />
-            </button>
-            <div className="flex items-center gap-3">
-              {/* Gradient icon badge */}
-              <div
-                className="relative flex items-center justify-center w-8 h-8 rounded-[10px]"
-                style={{
-                  background: HERO_GRADIENT,
-                  boxShadow:
-                    '0 0 24px rgba(124, 58, 237, 0.28), 0 0 48px rgba(0, 240, 255, 0.12)',
-                }}
-              >
-                {/* 压在 HERO_GRADIENT 上必须用它配套的前景色：这条渐变对白字只有 2.23~3.62:1
-                    （越往右越亮越糟），用 --text-primary 实测 2.82:1，图标线要求 3:1。 */}
-                <Swords className="w-4 h-4 drop-shadow" style={{ color: HERO_GRADIENT_FG }} />
-              </div>
-              <h1
-                className="text-[17px] font-medium text-token-primary"
-                style={{
-                  fontFamily: 'var(--font-display)',
-                  letterSpacing: '-0.015em',
-                }}
-              >
-                AI 竞技场
-              </h1>
-              {/* HUD chip — live status */}
-              <div
-                className="hidden md:inline-flex items-center gap-2 ml-1 px-2.5 py-1 rounded-md"
-                style={{
-                  fontFamily: 'var(--font-terminal)',
-                  background: 'rgba(16, 185, 129, 0.06)',
-                  border: '1px solid rgba(16, 185, 129, 0.28)',
-                  boxShadow: '0 0 16px rgba(16, 185, 129, 0.16), inset 0 0 8px rgba(16, 185, 129, 0.04)',
-                }}
-              >
-                <span className="relative flex h-1.5 w-1.5">
-                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-70" />
-                  <span
-                    className="relative inline-flex h-1.5 w-1.5 rounded-full bg-emerald-400"
-                    style={{ boxShadow: '0 0 6px #34d399' }}
-                  />
-                </span>
-                <span
-                  className="text-[10.5px] text-emerald-300 uppercase"
-                  style={{ letterSpacing: '0.2em', textShadow: '0 0 8px rgba(52, 211, 153, 0.55)' }}
-                >
-                  BLIND · LIVE
-                </span>
-              </div>
-            </div>
-          </div>
-
-          {/* Group Selector + Manage */}
-          <div className="flex items-center gap-2">
+  return (
+    <div className="flex h-full min-h-0 flex-col gap-4 text-token-primary">
+      <PageHeader
+        title="AI 竞技场"
+        description="同一个问题，多个模型匿名作答，读完再揭晓是谁"
+        actions={(
+          <>
+            <Button size="sm" className="lg:hidden" onClick={() => setHistoryOpen((open) => !open)}>{historyOpen ? '收起历史' : '历史'}</Button>
             <div className="relative" ref={groupDropdownRef}>
               <button
                 onClick={() => { setGroupDropdownOpen(!groupDropdownOpen); if (!groupDropdownOpen && manageMode) loadAdminGroups(); }}
                 disabled={lineupLoading || isStreaming}
                 className={cn(
-                  'flex items-center gap-2 h-9 px-3 rounded-[10px] text-[13px] transition-colors',
-                  'disabled:opacity-50 disabled:cursor-not-allowed',
-                  'hover-bg-soft'
+                  'toolbar-fill flex items-center gap-2 h-[34px] px-3 text-[13px] text-token-primary',
+                  'disabled:opacity-50 disabled:cursor-not-allowed'
                 )}
-                style={{ background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.08)', color: 'var(--text-primary)' }}
               >
                 {lineupLoading ? (
                   <MapSpinner size={14} />
@@ -1406,9 +1305,9 @@ export function ArenaPage() {
                 <div
                   className="absolute right-0 top-full mt-1 z-50 rounded-[12px] py-1 min-w-[200px]"
                   style={{
-                    background: 'var(--bg-elevated, #1a1a1e)',
-                    border: '1px solid rgba(255,255,255,0.1)',
-                    boxShadow: '0 8px 32px rgba(0,0,0,0.4)',
+                    background: 'var(--bg-elevated)',
+                    border: '1px solid var(--border-subtle)',
+                    boxShadow: 'var(--shadow-popover, 0 8px 32px rgba(0,0,0,0.3))',
                   }}
                 >
                   {groups.length === 0 ? (
@@ -1443,7 +1342,7 @@ export function ArenaPage() {
                           <div className="text-[11px] mt-0.5" style={{ color: 'var(--text-muted)' }}>{g.slots.length} 个模型</div>
                         </button>
                       ))}
-                      <div className="mx-2 my-1" style={{ borderTop: '1px solid rgba(255,255,255,0.06)' }} />
+                      <div className="mx-2 my-1" style={{ borderTop: '1px solid var(--border-subtle)' }} />
                       <button
                         onClick={enterManageMode}
                         className="w-full text-left px-3 py-2 text-[12px] transition-colors hover-bg-soft flex items-center gap-1.5"
@@ -1461,9 +1360,9 @@ export function ArenaPage() {
                 <div
                   className="absolute right-0 top-full mt-1 z-50 rounded-[12px] min-w-[360px] max-h-[480px] flex flex-col"
                   style={{
-                    background: 'var(--bg-elevated, #1a1a1e)',
-                    border: '1px solid rgba(255,255,255,0.1)',
-                    boxShadow: '0 8px 32px rgba(0,0,0,0.4)',
+                    background: 'var(--bg-elevated)',
+                    border: '1px solid var(--border-subtle)',
+                    boxShadow: 'var(--shadow-popover, 0 8px 32px rgba(0,0,0,0.3))',
                   }}
                 >
                   {/* Manage header */}
@@ -1472,7 +1371,7 @@ export function ArenaPage() {
                     <button
                       onClick={openCreateGroup}
                       className="h-7 px-2 rounded-md text-[11px] flex items-center gap-1 hover-bg-soft transition-colors"
-                      style={{ color: 'rgba(99,102,241,0.9)' }}
+                      style={{ color: 'var(--accent-primary)' }}
                     >
                       <Plus className="w-3 h-3" />
                       新建分组
@@ -1490,7 +1389,7 @@ export function ArenaPage() {
                       </div>
                     ) : (
                       adminGroups.map((ag) => (
-                        <div key={ag.key} className="mb-2 rounded-[10px] overflow-hidden" style={{ background: ag.key === selectedGroupKey ? 'rgba(99,102,241,0.08)' : 'rgba(255,255,255,0.03)', border: ag.key === selectedGroupKey ? '1px solid rgba(99,102,241,0.2)' : '1px solid transparent' }}>
+                        <div key={ag.key} className="mb-2 rounded-[10px] overflow-hidden" style={{ background: ag.key === selectedGroupKey ? 'var(--bg-tertiary)' : 'var(--nested-block-bg)' }}>
                           {/* Group row */}
                           <div className="flex items-center justify-between px-3 py-2">
                             <button
@@ -1501,7 +1400,7 @@ export function ArenaPage() {
                               <div className="flex items-center gap-1.5">
                                 <div className="text-[13px] font-medium truncate" style={{ color: 'var(--text-primary)' }}>{ag.name}</div>
                                 {ag.key === selectedGroupKey && (
-                                  <Check className="w-3 h-3 flex-shrink-0" style={{ color: 'rgba(99,102,241,0.8)' }} />
+                                  <Check className="w-3 h-3 flex-shrink-0" style={{ color: 'var(--accent-primary)' }} />
                                 )}
                               </div>
                               <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>{ag.slots.length} 个模型</div>
@@ -1569,7 +1468,7 @@ export function ArenaPage() {
                               <button
                                 onClick={() => openAddSlots(ag.key)}
                                 className="w-full flex items-center justify-center gap-1.5 mt-1 py-1.5 rounded-md text-[11px] transition-colors hover-bg-soft"
-                                style={{ color: 'rgba(99,102,241,0.8)', border: '1px dashed rgba(99,102,241,0.25)' }}
+                                style={{ color: 'var(--accent-primary)', border: '1px dashed var(--border-default)' }}
                               >
                                 <Plus className="w-3 h-3" />
                                 添加模型
@@ -1581,374 +1480,114 @@ export function ArenaPage() {
                   </div>
                   {/* Full-width bottom bar — "完成" */}
                   <div className="flex-shrink-0 px-2 pb-2 pt-1">
-                    <button
-                      onClick={exitManageMode}
-                      className="w-full h-9 rounded-lg text-[13px] font-medium transition-colors"
-                      style={{
-                        background: 'rgba(99,102,241,0.15)',
-                        color: 'var(--accent-fg-violet)',
-                        border: '1px solid rgba(99,102,241,0.2)',
-                      }}
-                      onMouseEnter={(e) => { e.currentTarget.style.background = 'rgba(99,102,241,0.25)'; }}
-                      onMouseLeave={(e) => { e.currentTarget.style.background = 'rgba(99,102,241,0.15)'; }}
-                    >
-                      完成
-                    </button>
+                    <Button size="sm" className="w-full" onClick={exitManageMode}>完成</Button>
                   </div>
                 </div>
               )}
             </div>
-          </div>
-        </div>
+            <Button size="sm" variant="primary" onClick={() => { setHistoryOpen(false); handleNewBattle(); }}><Plus size={14} />新建对战</Button>
+          </>
+        )}
+      />
 
-        {/* ===================== Content ===================== */}
-        <ArenaLineupNotice slots={slots} error={lineupError} checking={checkingLineup} onRefresh={() => void loadLineup()} onRepair={() => { enterManageMode(); setGroupDropdownOpen(true); }} />
-
-        {!hasBattle ? (
-          /* Empty State — hero-style welcome with Reveal stagger */
-          <div className="flex-1 flex flex-col items-center justify-center px-4" style={{ minHeight: 0 }}>
-            <div className="w-full" style={{ maxWidth: '720px' }}>
-              {/* Welcome hero — eyebrow / title / subtitle */}
-              <div className="text-center mb-8">
-                <Reveal delay={0}>
-                  <div
-                    className="inline-flex items-center gap-2 mb-6 px-3.5 py-1.5 rounded-md"
-                    style={{
-                      fontFamily: 'var(--font-terminal)',
-                      background: 'rgba(148, 163, 184, 0.06)',
-                      border: '1px solid rgba(148, 163, 184, 0.30)',
-                      boxShadow:
-                        '0 0 20px rgba(148, 163, 184, 0.18), inset 0 0 10px rgba(148, 163, 184, 0.04)',
-                    }}
-                  >
-                    <Swords className="w-3.5 h-3.5 text-token-secondary" />
-                    <span
-                      className="text-[12px] text-token-secondary uppercase"
-                      style={{
-                        letterSpacing: '0.22em',
-                        textShadow: '0 0 10px rgba(203, 213, 225, 0.45)',
-                      }}
-                    >
-                      BLIND · ARENA
-                    </span>
-                  </div>
-                </Reveal>
-
-                <Reveal delay={80}>
-                  <h2
-                    data-arena-pulse
-                    className="text-token-primary font-medium"
-                    style={{
-                      fontFamily: 'var(--font-display)',
-                      fontSize: 'clamp(1.875rem, 3.6vw, 2.75rem)',
-                      lineHeight: 1.06,
-                      letterSpacing: '-0.03em',
-                      animation: 'arena-title-pulse 5s ease-in-out infinite',
-                    }}
-                  >
-                    AI 盲评竞技场
-                  </h2>
-                </Reveal>
-
-                <Reveal delay={160}>
-                  <p
-                    className="mt-5 text-[14.5px] leading-[1.7] mx-auto"
-                    style={{ color: 'rgba(255, 255, 255, 0.58)', maxWidth: '44ch' }}
-                  >
-                    提出问题，多个模型匿名作答。阅读回答后揭晓真实身份，公平评估模型能力。
-                  </p>
-                </Reveal>
-              </div>
-
-              {lineupLoading ? (
-                <div className="mb-4">
-                  <MapSectionLoader text="加载阵容中..." />
+      <div className="grid min-h-0 flex-1 grid-cols-1 gap-8 lg:grid-cols-[240px_minmax(0,1fr)]">
+        <aside className={cn('min-h-0 flex-col gap-2 lg:flex', historyOpen ? 'flex' : 'hidden')}>
+          <SearchField className="sm:w-full" value={historySearch} onChange={setHistorySearch} placeholder="搜索历史对战" />
+        {/* History List */}
+        <div className="min-h-0 flex-1 overflow-y-auto" style={{ overscrollBehavior: 'contain' }}>
+          {historyLoading ? (
+            <div className="flex items-center justify-center py-8">
+              <MapSpinner size={16} color="var(--text-muted)" />
+            </div>
+          ) : filteredHistory.length === 0 ? (
+            <div className="text-center py-8 text-[13px]" style={{ color: 'var(--text-muted)' }}>
+              暂无对战记录
+            </div>
+          ) : (
+            Array.from(groupedHistory.entries()).map(([dateLabel, items]) => (
+              <div key={dateLabel} className="mb-3">
+                <div className="px-3 py-1.5 text-[12px] text-token-muted">
+                  {dateLabel}
                 </div>
-              ) : lineupError ? (
-                <div className="text-center mb-4">
-                  <div
-                    className="text-[13px] mb-2 px-3 py-2 rounded-lg inline-block"
-                    style={{ background: 'rgba(239,68,68,0.08)', color: 'var(--accent-fg-danger)', border: '1px solid rgba(239,68,68,0.15)' }}
-                  >
-                    加载阵容失败: {lineupError}
-                  </div>
-                  <div><Button variant="secondary" size="sm" onClick={loadLineup}>重新加载</Button></div>
-                </div>
-              ) : groups.length === 0 ? (
-                <div
-                  className="text-[13px] px-4 py-3 rounded-xl text-center mx-auto max-w-sm mb-4"
-                  style={{ background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.06)', color: 'var(--text-muted)' }}
-                >
-                  暂无可用阵容，请先在后台管理页面配置竞技场分组和模型
-                </div>
-              ) : null}
-
-              {/* Centered input box */}
-              {/* Hidden file input */}
-              <input
-                ref={fileInputRef}
-                type="file"
-                multiple
-                accept="image/png,image/jpeg,image/gif,image/webp,image/svg+xml,text/plain,text/markdown,text/csv,text/html,text/xml,application/pdf,application/json,application/xml,.md,.txt,.csv,.json,.pdf,.xml,.html"
-                className="hidden"
-                onChange={handleFileInputChange}
-              />
-              <Reveal delay={240}>
-                <div
-                  className={cn(
-                    'rounded-[18px] p-[1.5px] transition-all duration-300',
-                    dragOver && 'ring-2 ring-cyan-400/50'
-                  )}
-                  style={{
-                    background: dragOver
-                      ? HERO_GRADIENT
-                      : 'linear-gradient(135deg, rgba(0, 240, 255, 0.28) 0%, rgba(124, 58, 237, 0.22) 50%, rgba(244, 63, 94, 0.28) 100%)',
-                    boxShadow: dragOver
-                      ? '0 0 48px rgba(124, 58, 237, 0.35), 0 0 100px rgba(0, 240, 255, 0.2)'
-                      : '0 0 32px rgba(124, 58, 237, 0.12), 0 8px 28px rgba(0, 0, 0, 0.5)',
-                    position: 'relative',
-                    overflow: 'hidden',
-                  }}
-                  onDragOver={handleDragOver}
-                  onDragLeave={handleDragLeave}
-                  onDrop={handleDrop}
-                >
-                  <div
-                    className="rounded-[16.5px] p-3"
-                    style={{
-                      background: 'rgba(10, 14, 22, 0.82)',
-                      backdropFilter: 'blur(14px)',
-                      WebkitBackdropFilter: 'blur(14px)',
-                      position: 'relative',
-                      zIndex: 1,
-                    }}
-                  >
-                    {/* Attachment preview strip */}
-                    {attachments.length > 0 && (
-                      <div className="flex gap-2 px-2 pb-2 flex-wrap">
-                        {attachments.map((att) => (
-                          <div
-                            key={att.attachmentId}
-                            className="relative group rounded-lg overflow-hidden flex-shrink-0"
-                            style={{
-                              width: '64px',
-                              height: '64px',
-                              background: 'rgba(255,255,255,0.04)',
-                              border: '1px solid rgba(255,255,255,0.08)',
-                            }}
-                          >
-                            {IMAGE_TYPES.has(att.mimeType) ? (
-                              <img src={att.url} alt={att.fileName} className="w-full h-full object-cover" />
-                            ) : (
-                              <div className="w-full h-full flex items-center justify-center">
-                                <FileText className="w-5 h-5 text-token-muted" />
-                              </div>
-                            )}
-                            <button
-                              onClick={() => handleRemoveAttachment(att.attachmentId)}
-                              className="absolute top-0.5 right-0.5 w-4 h-4 rounded-full flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity"
-                              style={{ background: 'rgba(0,0,0,0.7)' }}
-                            >
-                              <X className="w-2.5 h-2.5 text-token-primary" />
-                            </button>
-                            <div
-                              className="absolute bottom-0 left-0 right-0 px-1 py-0.5 text-[9px] truncate"
-                              style={{ background: 'rgba(0,0,0,0.6)', color: '#fff' }}
-                            >
-                              {att.fileName}
-                            </div>
-                          </div>
-                        ))}
-                        {isUploading && (
-                          <div
-                            className="flex items-center justify-center rounded-lg flex-shrink-0"
-                            style={{
-                              width: '64px',
-                              height: '64px',
-                              background: 'rgba(255,255,255,0.04)',
-                              border: '1px dashed rgba(255,255,255,0.15)',
-                            }}
-                          >
-                            <MapSpinner size={16} color="rgba(255,255,255,0.45)" />
-                          </div>
-                        )}
-                      </div>
+                {items.map((item) => (
+                  <button
+                    key={item.id}
+                    onClick={() => { setHistoryOpen(false); handleLoadBattle(item.id); }}
+                    className={cn(
+                      'w-full text-left px-3 py-2.5 rounded-[10px] mb-0.5',
+                      'transition-colors duration-150 group',
+                      activeBattleId === item.id ? 'bg-token-nested' : 'hover-bg-soft'
                     )}
-                    <textarea
-                      ref={textareaRef}
-                      value={prompt}
-                      onChange={handleTextareaInput}
-                      onKeyDown={handleKeyDown}
-                      onPaste={handlePaste}
-                      placeholder={
-                        lineupLoading
-                          ? '阵容加载中...'
-                          : groups.length === 0
-                            ? '请先在管理页配置竞技场阵容...'
-                            : slots.length === 0
-                              ? '请先选择一个有模型的阵容...'
-                              : '输入你的问题，让多个模型匿名回答...'
-                      }
-                      disabled={isStreaming || slots.length === 0}
-                      rows={3}
-                      className={cn(
-                        'w-full bg-transparent border-none outline-none ring-0 focus:ring-0 focus:outline-none resize-none text-[14.5px] leading-relaxed',
-                        'placeholder:text-token-primary/30 disabled:opacity-50 disabled:cursor-not-allowed',
-                        'px-2 py-1 no-focus-ring text-token-primary'
-                      )}
-                      style={{ minHeight: '72px', maxHeight: '200px', border: 'none', boxShadow: 'none', fontFamily: 'var(--font-body)' }}
-                    />
-                    {/* Toolbar row */}
-                    <div className="flex items-center justify-between mt-1 px-1">
-                      <div className="flex items-center gap-1">
-                        {/* Attachment button */}
-                        <button
-                          onClick={handleAttachmentClick}
-                          disabled={isStreaming || slots.length === 0 || attachments.length >= MAX_ATTACHMENTS}
-                          className={cn(
-                            'flex items-center justify-center w-8 h-8 rounded-lg transition-colors text-token-muted',
-                            'disabled:opacity-30 disabled:cursor-not-allowed',
-                            'hover-bg-soft hover:text-token-secondary'
+                  >
+                    <div className="flex items-start gap-2">
+                      <div className="flex-1 min-w-0">
+                        <div className="text-[13px] leading-snug truncate" style={{ color: 'var(--text-primary)' }}>
+                          {truncate(item.prompt, 30)}
+                        </div>
+                        <div className="text-[11px] mt-0.5 flex items-center gap-1" style={{ color: 'var(--text-muted)' }}>
+                          <span>{item.responseCount} 个模型</span>
+                          {item.hasAttachments && (
+                            <ImageIcon className="w-3 h-3 ml-0.5"  />
                           )}
-                          title={`添加附件 (${attachments.length}/${MAX_ATTACHMENTS})`}
-                        >
-                          <Paperclip className="w-4 h-4" />
-                        </button>
-                      </div>
-                      <div className="flex items-center gap-3">
-                        <span
-                          className="text-[11px] text-token-muted"
-                          style={{ fontFamily: 'var(--font-terminal)', letterSpacing: '0.08em' }}
-                        >
-                          {slots.length > 0
-                            ? `${selectedGroup?.name?.toUpperCase()} · ${slots.length} 个模型`
-                            : groups.length === 0 ? '未配置阵容' : '请选择阵容'}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={handleSend}
-                          disabled={isStreaming || lineupBlocked || !prompt.trim() || slots.length === 0}
-                          className="group inline-flex items-center gap-1.5 h-9 px-5 rounded-full text-[13px] font-medium transition-all duration-200 hover:scale-[1.02] active:scale-[0.97] disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:scale-100"
-                          style={{
-                            background: HERO_GRADIENT,
-                            color: HERO_GRADIENT_FG,
-                            boxShadow:
-                              '0 0 24px rgba(124, 58, 237, 0.32), 0 0 54px rgba(0, 240, 255, 0.18), 0 4px 16px rgba(0, 0, 0, 0.45)',
-                            fontFamily: 'var(--font-display)',
-                          }}
-                        >
-                          <Send className="w-3.5 h-3.5" />
-                          <span>发送</span>
-                        </button>
+                          {item.revealed && (
+                            <span
+                              className="ml-1 text-[10px] px-1 py-0.5 rounded"
+                              style={{ color: 'var(--accent-fg-success)' }}
+                            >
+                              已揭晓
+                            </span>
+                          )}
+                        </div>
                       </div>
                     </div>
-                  </div>
-                </div>
-              </Reveal>
+                  </button>
+                ))}
+              </div>
+            ))
+          )}
+        </div>
+        </aside>
 
-              {/* Hint text — VT323 mono */}
-              <Reveal delay={320}>
-                <div className="text-center mt-3">
-                  <span
-                    className="text-[11px] text-token-muted"
-                    style={{ fontFamily: 'var(--font-terminal)', letterSpacing: '0.1em' }}
-                  >
-                    DRAG · PASTE · FILES · ENTER 发送 · SHIFT+ENTER 换行
-                  </span>
-                </div>
-              </Reveal>
+        <div className={cn('min-h-0 min-w-0 flex-col gap-4 lg:flex', historyOpen ? 'hidden' : 'flex')}>
+        <ArenaLineupNotice slots={slots} error={lineupError} checking={checkingLineup} onRefresh={() => void loadLineup()} onRepair={() => { enterManageMode(); setGroupDropdownOpen(true); }} />
+        {!hasBattle ? (
+          <div className="flex min-h-0 flex-1 flex-col items-center justify-center">
+            <div className="w-full max-w-[760px]">
+              <h2 className="mb-5 text-center text-[24px] font-semibold text-token-primary">想比较哪个问题？</h2>
+              {lineupLoading ? (
+                <MapSectionLoader text="正在加载阵容…" />
+              ) : lineupError ? null : groups.length === 0 ? (
+                <p className="mb-4 text-center text-[13px] text-token-muted">还没有阵容，先在右上角新建分组并添加模型。</p>
+              ) : null}
+              {composer}
+              <p className="mt-3 text-center text-[12px] text-token-muted">可以拖入或粘贴文件，回车发送，Shift 加回车换行</p>
             </div>
           </div>
         ) : (
-          /* Battle View — horizontal card layout */
-          <div className="flex-1 flex flex-col min-h-0">
-            {/* Prompt Bar — subtle gradient accent */}
-            <div
-              className="flex-shrink-0 px-5 py-2.5"
-              style={{
-                background: 'rgba(10, 14, 22, 0.86)',
-                backdropFilter: 'blur(8px)',
-                WebkitBackdropFilter: 'blur(8px)',
-                borderBottom: '1px solid rgba(255, 255, 255, 0.05)',
-              }}
-            >
-              <div className="flex items-center gap-2.5">
-                <div
-                  className="w-5 h-5 rounded flex items-center justify-center flex-shrink-0"
-                  style={{
-                    background: HERO_GRADIENT,
-                    boxShadow: '0 0 12px rgba(124, 58, 237, 0.35)',
-                  }}
-                >
-                  <MessageSquare className="w-3 h-3 text-token-primary" />
-                </div>
-                <p
-                  className="text-[13px] truncate flex-1 text-token-primary/92"
-                  title={currentPrompt}
-                >
-                  {currentPrompt}
-                </p>
-                <span
-                  className="hidden sm:inline-flex items-center px-2 h-5 rounded-full text-[10px] flex-shrink-0 text-token-muted"
-                  style={{
-                    border: '1px solid rgba(255, 255, 255, 0.14)',
-                    fontFamily: 'var(--font-terminal)',
-                    letterSpacing: '0.12em',
-                  }}
-                  title="盲评模式：每个模型独立作答，不带历史上下文。这样比较的是模型本身的能力，不掺杂记忆/缓存差异。如需多轮追问，请揭晓后到对应 Agent 对话页面继续。"
-                >
-                  盲评 · 单轮
-                </span>
-                {allDone && !isStreaming && (
-                  <button
-                    disabled={lineupBlocked || isStreaming}
-                    onClick={handleRetry}
-                    className="flex items-center gap-1.5 px-3 h-7 rounded-full text-[11px] transition-colors hover-bg-soft flex-shrink-0 text-token-secondary"
-                    style={{
-                      border: '1px solid rgba(255, 255, 255, 0.16)',
-                      fontFamily: 'var(--font-terminal)',
-                      letterSpacing: '0.14em',
-                    }}
-                    title="使用相同问题重新对战（盲评模式：每轮独立，不带历史上下文）"
-                  >
-                    <RefreshCw className="w-3 h-3" />
-                    RETRY
-                  </button>
+          <>
+            <div className="flex shrink-0 items-start justify-between gap-3">
+              <div className="min-w-0">
+                <p className="line-clamp-2 text-[16px] font-semibold leading-6 text-token-primary" title={currentPrompt}>{currentPrompt}</p>
+                {currentAttachments.length > 0 && (
+                  <div className="mt-2 flex flex-wrap gap-1.5">
+                    {currentAttachments.map((att) => (
+                      <div key={att.attachmentId} className="h-10 w-10 overflow-hidden rounded bg-token-nested" title={att.fileName}>
+                        {IMAGE_TYPES.has(att.mimeType)
+                          ? <img src={att.url} alt={att.fileName} className="h-full w-full object-cover" />
+                          : <div className="flex h-full w-full items-center justify-center"><FileText size={16} className="text-token-muted" /></div>}
+                      </div>
+                    ))}
+                  </div>
                 )}
               </div>
-              {/* Attachment thumbnails in prompt bar */}
-              {currentAttachments.length > 0 && (
-                <div className="flex gap-1.5 mt-2 ml-7">
-                  {currentAttachments.map((att) => (
-                    <div
-                      key={att.attachmentId}
-                      className="rounded overflow-hidden flex-shrink-0"
-                      style={{
-                        width: '40px',
-                        height: '40px',
-                        background: 'rgba(255,255,255,0.04)',
-                        border: '1px solid rgba(255,255,255,0.08)',
-                      }}
-                      title={att.fileName}
-                    >
-                      {IMAGE_TYPES.has(att.mimeType) ? (
-                        <img src={att.url} alt={att.fileName} className="w-full h-full object-cover" />
-                      ) : (
-                        <div className="w-full h-full flex items-center justify-center">
-                          <FileText className="w-4 h-4" style={{ color: 'var(--text-muted)' }} />
-                        </div>
-                      )}
-                    </div>
-                  ))}
-                  <span className="self-center text-[11px] ml-1" style={{ color: 'var(--text-muted)' }}>
-                    {currentAttachments.length} 个附件
-                  </span>
-                </div>
+              {allDone && !isStreaming && (
+                <Button size="sm" disabled={lineupBlocked || isStreaming} onClick={handleRetry} title="用同一个问题重新对战，每轮独立，不带上文">
+                  <RefreshCw size={14} />再比一次
+                </Button>
               )}
             </div>
-
             {/* Panels Row — horizontal scroll, each card 1/3 width, sorted by activity */}
-            <div className="flex-1 min-h-0 flex gap-3 overflow-x-auto px-4 py-4">
+            <div className="flex min-h-0 flex-1 gap-3 overflow-x-auto">
               {sortedPanels.map((panel) => {
                 const info = revealedInfos.get(panel.slotId);
                 const letter = getLabel(panel.labelIndex);
@@ -1969,17 +1608,10 @@ export function ArenaPage() {
                   >
                     <div
                       className={cn(
-                        'flex flex-col h-full rounded-[14px] overflow-hidden transition-transform duration-500',
+                        'flex h-full flex-col overflow-hidden rounded-[14px] bg-token-nested transition-transform duration-500',
                         revealAnimating && 'scale-[0.98]',
                         justCompleted && 'arena-panel-done-pulse'
                       )}
-                      style={{
-                        background: 'rgba(10, 14, 22, 0.90)',
-                        border: `1px solid ${labelColor}33`,
-                        backdropFilter: 'blur(12px)',
-                        WebkitBackdropFilter: 'blur(12px)',
-                        boxShadow: `0 0 24px ${labelColor}1a, 0 10px 32px rgba(0, 0, 0, 0.45), inset 0 0 14px ${labelColor}08`,
-                      }}
                     >
                       {/* Header */}
                       <div
@@ -1990,7 +1622,7 @@ export function ArenaPage() {
                           {revealed && info && avatarUrl ? (
                             <div
                               className="w-7 h-7 rounded-full flex items-center justify-center overflow-hidden flex-shrink-0"
-                              style={{ background: isSvg ? 'rgba(255,255,255,0.06)' : 'transparent' }}
+                              style={{ background: isSvg ? 'var(--bg-tertiary)' : 'transparent' }}
                             >
                               <img
                                 src={avatarUrl}
@@ -2001,16 +1633,8 @@ export function ArenaPage() {
                             </div>
                           ) : (
                             <div
-                              className="w-7 h-7 rounded-full flex items-center justify-center text-[12px] flex-shrink-0"
-                              style={{
-                                background: `${labelColor}22`,
-                                color: labelColor,
-                                border: `1px solid ${labelColor}55`,
-                                boxShadow: `0 0 10px ${labelColor}44, inset 0 0 6px ${labelColor}1f`,
-                                fontFamily: 'var(--font-display)',
-                                fontWeight: 700,
-                                letterSpacing: '-0.02em',
-                              }}
+                              className="flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-full text-[12px] font-semibold text-token-primary"
+                              style={{ background: `${labelColor}33` }}
                             >
                               {letter}
                             </div>
@@ -2018,7 +1642,6 @@ export function ArenaPage() {
                           <div className="min-w-0">
                             <div
                               className="text-[13px] font-medium truncate text-token-primary"
-                              style={{ fontFamily: 'var(--font-display)', letterSpacing: '-0.005em' }}
                             >
                               {revealed && info ? info.displayName : panel.label}
                             </div>
@@ -2068,7 +1691,7 @@ export function ArenaPage() {
                             )}
                             <div
                               className="text-[13px] px-3 py-2 rounded-lg break-all"
-                              style={{ background: 'rgba(239,68,68,0.08)', color: 'var(--accent-fg-danger)', border: '1px solid rgba(239,68,68,0.15)' }}
+                              style={{ background: 'rgba(239,68,68,0.08)', color: 'var(--accent-fg-danger)' }}
                             >
                               {panel.errorMessage ?? '响应异常'}
                             </div>
@@ -2149,214 +1772,10 @@ export function ArenaPage() {
                 );
               })}
             </div>
-          </div>
+            <div className="mx-auto w-full max-w-[900px] shrink-0">{composer}</div>
+          </>
         )}
-
-        {/* ===================== Bottom Bar (only when in battle) ===================== */}
-        {hasBattle && (
-        <div
-          className="flex-shrink-0 px-6 py-3"
-          style={{
-            background: 'rgba(10, 14, 22, 0.88)',
-            backdropFilter: 'blur(10px)',
-            WebkitBackdropFilter: 'blur(10px)',
-            borderTop: '1px solid rgba(255, 255, 255, 0.06)',
-          }}
-        >
-          <div className="mx-auto" style={{ maxWidth: '900px' }}>
-            {/* Hidden file input */}
-            <input
-              ref={fileInputRef}
-              type="file"
-              multiple
-              accept="image/png,image/jpeg,image/gif,image/webp,image/svg+xml,text/plain,text/markdown,text/csv,text/html,text/xml,application/pdf,application/json,application/xml,.md,.txt,.csv,.json,.pdf,.xml,.html"
-              className="hidden"
-              onChange={handleFileInputChange}
-            />
-            {/* Rotating progress ring wrapper */}
-            <div
-              className={cn(
-                'rounded-[18px] p-[1.5px] transition-all duration-300',
-                dragOver && 'ring-2 ring-cyan-400/50'
-              )}
-              style={{
-                background: hasActiveProgress
-                  ? completedCount === totalCount && !isStreaming
-                    ? 'linear-gradient(135deg, #10b981 0%, #14b8a6 50%, #06b6d4 100%)'
-                    : 'linear-gradient(135deg, rgba(0, 240, 255, 0.28) 0%, rgba(124, 58, 237, 0.22) 50%, rgba(244, 63, 94, 0.28) 100%)'
-                  : dragOver
-                    ? HERO_GRADIENT
-                    : 'linear-gradient(135deg, rgba(0, 240, 255, 0.22) 0%, rgba(124, 58, 237, 0.18) 50%, rgba(244, 63, 94, 0.22) 100%)',
-                boxShadow:
-                  '0 0 26px rgba(124, 58, 237, 0.12), 0 6px 22px rgba(0, 0, 0, 0.45)',
-                position: 'relative',
-                overflow: 'hidden',
-              }}
-              onDragOver={handleDragOver}
-              onDragLeave={handleDragLeave}
-              onDrop={handleDrop}
-            >
-              {/* Spinning arc overlay — only visible during streaming */}
-              {hasActiveProgress && !(completedCount === totalCount && !isStreaming) && (
-                <div
-                  style={{
-                    position: 'absolute',
-                    top: '-50%',
-                    right: '-50%',
-                    bottom: '-50%',
-                    left: '-50%',
-                    background: `conic-gradient(from 0deg, transparent 0deg, #00f0ff 40deg, #7c3aed 120deg, #f43f5e 200deg, transparent 240deg)`,
-                    animation: 'arena-ring-spin 2.5s linear infinite',
-                    borderRadius: 'inherit',
-                  }}
-                />
-              )}
-              <div
-                className="rounded-[16.5px] p-3"
-                style={{
-                  background: 'rgba(10, 14, 22, 0.86)',
-                  backdropFilter: 'blur(14px)',
-                  WebkitBackdropFilter: 'blur(14px)',
-                  position: 'relative',
-                  zIndex: 1,
-                }}
-              >
-                {/* Attachment preview strip */}
-                {attachments.length > 0 && (
-                  <div className="flex gap-2 px-2 pb-2 flex-wrap">
-                    {attachments.map((att) => (
-                      <div
-                        key={att.attachmentId}
-                        className="relative group rounded-lg overflow-hidden flex-shrink-0"
-                        style={{
-                          width: '64px',
-                          height: '64px',
-                          background: 'rgba(255,255,255,0.04)',
-                          border: '1px solid rgba(255,255,255,0.08)',
-                        }}
-                      >
-                        <img src={att.url} alt={att.fileName} className="w-full h-full object-cover" />
-                        <button
-                          onClick={() => handleRemoveAttachment(att.attachmentId)}
-                          className="absolute top-0.5 right-0.5 w-4 h-4 rounded-full flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity"
-                          style={{ background: 'rgba(0,0,0,0.7)' }}
-                        >
-                          <X className="w-2.5 h-2.5" style={{ color: '#fff' }} />
-                        </button>
-                        <div
-                          className="absolute bottom-0 left-0 right-0 px-1 py-0.5 text-[9px] truncate"
-                          style={{ background: 'rgba(0,0,0,0.6)', color: '#fff' }}
-                        >
-                          {att.fileName}
-                        </div>
-                      </div>
-                    ))}
-                    {isUploading && (
-                      <div
-                        className="flex items-center justify-center rounded-lg flex-shrink-0"
-                        style={{
-                          width: '64px',
-                          height: '64px',
-                          background: 'rgba(255,255,255,0.04)',
-                          border: '1px dashed rgba(255,255,255,0.15)',
-                        }}
-                      >
-                        <MapSpinner size={16} color="var(--text-muted)" />
-                      </div>
-                    )}
-                  </div>
-                )}
-                <textarea
-                  ref={textareaRef}
-                  value={prompt}
-                  onChange={handleTextareaInput}
-                  onKeyDown={handleKeyDown}
-                  onPaste={handlePaste}
-                  placeholder="提出新问题（盲评模式 · 每轮独立、不带历史）"
-                  disabled={isStreaming || slots.length === 0}
-                  rows={1}
-                  className={cn(
-                    'w-full bg-transparent border-none outline-none ring-0 focus:ring-0 focus:outline-none resize-none text-[14.5px] leading-relaxed text-token-primary',
-                    'placeholder:text-token-primary/30 disabled:opacity-50 disabled:cursor-not-allowed',
-                    'px-2 py-1 no-focus-ring'
-                  )}
-                  style={{ minHeight: '40px', maxHeight: '200px', border: 'none', boxShadow: 'none', fontFamily: 'var(--font-body)' }}
-                />
-                {/* Toolbar row */}
-                <div className="flex items-center justify-between mt-1 px-1">
-                  <div className="flex items-center gap-2">
-                    {/* Attachment button */}
-                    <button
-                      onClick={handleAttachmentClick}
-                      disabled={isStreaming || slots.length === 0 || attachments.length >= MAX_ATTACHMENTS}
-                      className={cn(
-                        'flex items-center justify-center w-8 h-8 rounded-lg transition-colors text-token-muted',
-                        'disabled:opacity-30 disabled:cursor-not-allowed',
-                        'hover-bg-soft hover:text-token-secondary'
-                      )}
-                      title={`添加附件 (${attachments.length}/${MAX_ATTACHMENTS})`}
-                    >
-                      <Paperclip className="w-4 h-4" />
-                    </button>
-                    {/* Status info — VT323 mono */}
-                    {hasActiveProgress && (
-                      <span
-                        className="text-[11px] ml-1"
-                        style={{
-                          fontFamily: 'var(--font-terminal)',
-                          letterSpacing: '0.12em',
-                          color: completedCount === totalCount ? '#34d399' : 'rgba(255,255,255,0.5)',
-                          textShadow: completedCount === totalCount ? '0 0 8px rgba(52, 211, 153, 0.5)' : 'none',
-                        }}
-                      >
-                        {completedCount}/{totalCount}{completedCount === totalCount && !isStreaming ? ' · 完成' : ' · 进行中'}
-                      </span>
-                    )}
-                  </div>
-                  <div className="flex items-center gap-2">
-                    {canReveal && (
-                      <button
-                        type="button"
-                        onClick={handleReveal}
-                        disabled={revealLoading}
-                        className="inline-flex items-center gap-1.5 h-9 px-4 rounded-full text-[12.5px] font-medium text-token-primary/90 transition-all duration-200 hover:scale-[1.02] active:scale-[0.97] disabled:opacity-40 disabled:cursor-not-allowed"
-                        style={{
-                          background: 'rgba(10, 14, 22, 0.90)',
-                          border: '1px solid rgba(255, 255, 255, 0.24)',
-                          boxShadow: '0 0 14px rgba(255, 255, 255, 0.06), inset 0 0 8px rgba(255, 255, 255, 0.03)',
-                          fontFamily: 'var(--font-display)',
-                        }}
-                      >
-                        {revealLoading ? <MapSpinner size={14} /> : <Eye className="w-3.5 h-3.5" />}
-                        <span>揭晓身份</span>
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={handleSend}
-                      disabled={isStreaming || lineupBlocked || !prompt.trim() || slots.length === 0}
-                      className="inline-flex items-center justify-center gap-1.5 h-9 min-w-[44px] px-4 rounded-full text-[13px] font-medium transition-all duration-200 hover:scale-[1.02] active:scale-[0.97] disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:scale-100"
-                      style={{
-                        background: HERO_GRADIENT,
-                        color: HERO_GRADIENT_FG,
-                        boxShadow:
-                          '0 0 22px rgba(124, 58, 237, 0.3), 0 0 48px rgba(0, 240, 255, 0.16), 0 4px 14px rgba(0, 0, 0, 0.45)',
-                        fontFamily: 'var(--font-display)',
-                      }}
-                    >
-                      {isStreaming ? (
-                        <MapSpinner size={14} />
-                      ) : (
-                        <Send className="w-3.5 h-3.5" />
-                      )}
-                    </button>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
         </div>
-        )}
       </div>
 
       {/* ===================== Group Create/Edit Dialog ===================== */}
@@ -2376,8 +1795,7 @@ export function ArenaPage() {
                   value={groupForm.key}
                   onChange={(e) => setGroupForm((f) => ({ ...f, key: e.target.value }))}
                   placeholder="如 global-frontier"
-                  className="w-full h-9 px-3 rounded-[8px] text-[13px] bg-transparent outline-none"
-                  style={{ border: '1px solid rgba(255,255,255,0.1)', color: 'var(--text-primary)' }}
+                  className="toolbar-fill h-9 w-full px-3 text-[13px] text-token-primary"
                 />
               </div>
             )}
@@ -2390,8 +1808,7 @@ export function ArenaPage() {
                 value={groupForm.name}
                 onChange={(e) => setGroupForm((f) => ({ ...f, name: e.target.value }))}
                 placeholder="如 世界顶尖"
-                className="w-full h-9 px-3 rounded-[8px] text-[13px] bg-transparent outline-none"
-                style={{ border: '1px solid rgba(255,255,255,0.1)', color: 'var(--text-primary)' }}
+                className="toolbar-fill h-9 w-full px-3 text-[13px] text-token-primary"
               />
             </div>
             <div>
@@ -2401,8 +1818,7 @@ export function ArenaPage() {
                 value={groupForm.description}
                 onChange={(e) => setGroupForm((f) => ({ ...f, description: e.target.value }))}
                 placeholder="可选"
-                className="w-full h-9 px-3 rounded-[8px] text-[13px] bg-transparent outline-none"
-                style={{ border: '1px solid rgba(255,255,255,0.1)', color: 'var(--text-primary)' }}
+                className="toolbar-fill h-9 w-full px-3 text-[13px] text-token-primary"
               />
             </div>
             <div className="flex justify-end gap-2 pt-2">
@@ -2421,26 +1837,6 @@ export function ArenaPage() {
         group={adminGroups.find(group => group.key === modelPickerTargetGroup)} repairingSlot={repairingSlot}
         onSaved={async () => { await loadAdminGroups(); await loadLineup(); }} />
 
-      {/* Scoped keyframes — Arena neon pulse on title */}
-      <style>{`
-        @keyframes arena-title-pulse {
-          0%, 100% {
-            text-shadow:
-              0 0 28px rgba(203, 213, 225, 0.30),
-              0 0 80px rgba(0, 240, 255, 0.20),
-              0 0 120px rgba(124, 58, 237, 0.10);
-          }
-          50% {
-            text-shadow:
-              0 0 38px rgba(226, 232, 240, 0.44),
-              0 0 100px rgba(0, 240, 255, 0.28),
-              0 0 150px rgba(124, 58, 237, 0.16);
-          }
-        }
-        @media (prefers-reduced-motion: reduce) {
-          [data-arena-pulse] { animation: none !important; }
-        }
-      `}</style>
     </div>
   );
 }

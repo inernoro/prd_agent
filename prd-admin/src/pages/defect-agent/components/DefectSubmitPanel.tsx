@@ -1,3 +1,4 @@
+import { useShallow } from 'zustand/react/shallow';
 import { useState, useRef, useCallback, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { GlassCard } from '@/components/design/GlassCard';
@@ -74,7 +75,7 @@ export function DefectSubmitPanel() {
     addDefectToList,
     updateDefectInList,
     loadStats,
-  } = useDefectStore();
+  } = useDefectStore(useShallow((s) => ({ templates: s.templates, users: s.users, projects: s.projects, setShowSubmitPanel: s.setShowSubmitPanel, addDefectToList: s.addDefectToList, updateDefectInList: s.updateDefectInList, loadStats: s.loadStats })));
 
   // 从 sessionStorage 读取上次选择
   const [selectedTemplateId, setSelectedTemplateId] = useState<string>(() => {
@@ -347,8 +348,7 @@ export function DefectSubmitPanel() {
       onClick={closeIfIdle}
     >
       <GlassCard
-        glow
-        animated
+        floating
         variant="default"
         className={cn(
           'w-full flex flex-col',
@@ -524,7 +524,7 @@ export function DefectSubmitPanel() {
               onPaste={handlePaste}
               onFocus={() => setFocused(true)}
               onBlur={() => setFocused(false)}
-              placeholder={'描述您发现的问题...\n\n第一行建议写清问题标题\n\n支持粘贴截图或拖拽文件\n\n提示：点击右下角 AI 按钮可自动润色内容'}
+              placeholder={isMobile ? '写清楚哪里不对，第一行当标题' : '描述您发现的问题...\n\n第一行建议写清问题标题\n\n支持粘贴截图或拖拽文件\n\n提示：点击右下角 AI 按钮可自动润色内容'}
               className={cn(
                 'text-token-primary flex-1 shrink-0 text-[16px] sm:text-[13px] resize-none outline-none no-focus-ring bg-transparent',
                 isMobile ? 'p-3' : 'p-4'
@@ -677,7 +677,7 @@ export function DefectSubmitPanel() {
                         type="button"
                         onClick={() => setSeverity(opt.value)}
                         className={cn(
-                          'px-2 py-1 rounded-[7px] text-[11px] font-medium transition-colors border',
+                          'px-2 py-1 rounded-md text-[11px] font-medium transition-colors border',
                           active
                             ? 'bg-token-nested border-[var(--accent-primary)]/35 text-token-primary'
                             : 'bg-token-nested border-token-subtle text-token-muted hover:text-token-secondary'

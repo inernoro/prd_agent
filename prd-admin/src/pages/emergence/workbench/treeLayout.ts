@@ -1,0 +1,138 @@
+/**
+ * 整棵树的排法。第一排是主方向，组合夹在它的两条中间、低一些，设想排在最右。
+ * 往下拆的不往右长：点开哪一张，它的下一层就在它下面横着铺开，每一张都是同样的整卡。一次只展开正在看的那一支，别的支写着「往下 N 条」，点到哪支展开哪支。
+ * 高度用画布真实量到的数，所以文字多几行、作品多几件，都只会把下面的往下推，不会压住。
+ */
+import { getViewportForBounds, type Viewport } from '@xyflow/react';
+import { kidsOf, ORIGIN, rootIndex, rootsOf, type Direction, type Tree } from './model';
+
+export type Box = { x: number; y: number; w: number };
+export const LANE = 248, SLOT = 100;
+const GAP = 22, STACK = 12, TWIG = 30, ORIGIN_W = 430, STEP = 152;
+/** 上下两层之间：下一层的行星伸出卡片上沿，再留出画线的地方 */
+export const ROW_GAP = 96;
+export const shelfOf = (id: string) => `shelf-${id}`;
+/** 卡片上最小的正文字号，和 workbench.css 里的一致 */
+export const BODY = 12.5;
+/** 缩小以后，正文至少还要有这么多像素 */
+export const READABLE = 10;
+const legible = (zoom: number) => zoom * BODY >= READABLE - 0.25;
+/** 排在第一排的：主方向、组合、设想。往下拆出来的，哪怕升成了主方向，也长在上一级下面 */
+export const inBand = (d: Direction) => Boolean(d.kind) || d.parentId === ORIGIN;
+
+/** 从第一排一直到它，一路经过的方向。断了的（上一级找不到）当作没有 */
+export function pathTo(s: Pick<Tree, 'directions'>, id: string | undefined): string[] {
+  const out: string[] = [];
+  for (let d = s.directions.find(x => x.id === id); d && !out.includes(d.id); d = s.directions.find(x => x.id === d!.parentId)) {
+    out.unshift(d.id);
+    if (inBand(d)) return out;
+  }
+  return [];
+}
+/** 进来时展开哪一支：最近拆出来的那一条所在的那一层 */
+export const latestOpen = (s: Pick<Tree, 'directions'>) => [...s.directions].reverse().find(d => !inBand(d))?.parentId;
+
+const FIT = { top: '14px', bottom: '22px', left: '20px', right: '20px' } as const;
+/* 卡片密的时候，底部留给停靠的操作条 */
+const DOCKED = { ...FIT, bottom: '88px' } as const;
+type Room = { width: number; height: number; /** 左上角那块说明 */ card: { width: number; height: number }; dense: boolean };
+
+/** 正好放下整棵树的镜头。第一排和它的连线要落在左上说明的下面 */
+export function wholeView(boxes: Map<string, Box>, size: (id: string) => number | undefined, { width, height, card, dense }: Room): Viewport {
+  const all = [...boxes], left = Math.min(...all.map(([, b]) => b.x)), right = Math.max(...all.map(([, b]) => b.x + b.w)), bottom = Math.max(...all.map(([id, b]) => b.y + (size(id) ?? 90)));
+  const bounds = { x: left, y: 0, width: right - left, height: bottom }, fit = dense ? DOCKED : FIT;
+  const first = getViewportForBounds(bounds, width, height, 0.15, 1.25, fit);
+  /* 太阳旁边放得下说明，只让第一排避开；放不下，整棵树都往下挪 */
+  const sun = boxes.get('origin')!, beside = (sun.x + 40) * first.zoom + first.x > card.width + 24;
+  const top = Math.round(card.height + 14 - (beside ? (size('origin') ?? GUESS.origin) * first.zoom : -18));
+  return first.y >= top ? first : getViewportForBounds(bounds, width, height, 0.15, 1.25, { ...fit, top: `${top}px` });
+}
+
+/**
+ * 进来时镜头停在哪。整棵放进来字还看得清就看整棵；看不清不缩小，按原大停在正看着的那一条附近，往下拖着看，其余靠小地图。
+ */
+export function openingView(boxes: Map<string, Box>, size: (id: string) => number | undefined, room: Room, focus?: string): Viewport {
+  const whole = wholeView(boxes, size, room), at = boxes.get(focus ?? '') ?? boxes.get('origin')!;
+  if (legible(whole.zoom)) return whole;
+  const { width, height, card } = room, all = [...boxes], zoom = 1;
+  const left = Math.min(...all.map(([, b]) => b.x)), right = Math.max(...all.map(([, b]) => b.x + b.w)), bottom = Math.max(...all.map(([id, b]) => b.y + (size(id) ?? 90)));
+  return {
+    /* 横向放得下就整棵居中，放不下才跟着正看的那一条 */
+    zoom, x: (right - left) * zoom <= width - 40 ? (width - (left + right) * zoom) / 2 : Math.min(20 - left * zoom, Math.max(width - 20 - right * zoom, width / 2 - (at.x + at.w / 2) * zoom)),
+    /* 在上面几排就从头看起，在下面就把它放到中间 */
+    y: at.y * zoom + card.height > height * 0.72 ? Math.max(height - 22 - bottom * zoom, height * 0.42 - at.y * zoom) : card.height + 22,
+  };
+}
+
+type Frame = { l: number; t: number; r: number; b: number };
+/**
+ * 选中哪条、键盘走到哪条，镜头就把它整个露出来：连外圈和伸出去的行星在内，离画布的边都有空，也不压在左上的说明、右上的小地图和底部的操作条下面。
+ * 只挪够用的那一点，不改缩放。比画布还大的，先保证左上看得见。
+ */
+export function reveal(view: Viewport, card: Frame, room: { width: number; height: number; /** 底部留给停靠的操作条 */ below: number; /** 浮在上面的东西 */ over: Frame[] }): Viewport {
+  const pad = 14, z = view.zoom, at = (dx: number, dy: number): Frame => ({ l: card.l * z + view.x + dx, t: card.t * z + view.y + dy, r: card.r * z + view.x + dx, b: card.b * z + view.y + dy });
+  const fit = (lo: number, hi: number, min: number, max: number) => lo < min || hi - lo > max - min ? min - lo : hi > max ? max - hi : 0;
+  const now = at(0, 0), max = { r: room.width - pad, b: room.height - Math.max(pad, room.below) };
+  let dx = fit(now.l, now.r, pad, max.r), dy = fit(now.t, now.b, pad, max.b);
+  for (const o of room.over) {
+    const c = at(dx, dy), w = Math.min(c.r, o.r) - Math.max(c.l, o.l), h = Math.min(c.b, o.b) - Math.max(c.t, o.t);
+    if (w <= 0 || h <= 0) continue;
+    /* 往下让，或者往旁边让，挑动得少又放得下的 */
+    const down = o.b + 8 - c.t, side = o.l < room.width / 2 ? o.r + 8 - c.l : o.l - 8 - c.r;
+    if (c.b + down <= max.b && (Math.abs(down) <= Math.abs(side) || c.l + side < pad || c.r + side > max.r)) dy += down; else dx += side;
+  }
+  return dx || dy ? { zoom: z, x: view.x + dx, y: view.y + dy } : view;
+}
+
+/* 还没量到时的估计值，第一帧以后就换成真实高度 */
+const GUESS = { origin: 236, card: 300, work: 70 };
+
+/** open 是正在看的那一条：从第一排到它一路展开，每一层在上一层下面横着排 */
+export function layoutTree(s: Tree, ghost: Direction | undefined, size: (id: string) => number | undefined, open?: string) {
+  const boxes = new Map<string, Box>();
+  const all: Tree = ghost ? { ...s, directions: [...s.directions, ghost] } : s;
+  const h = (id: string, kind: keyof typeof GUESS) => size(id) ?? GUESS[kind];
+  /** 一张卡和它的作品架，返回占到多低 */
+  const place = (id: string, x: number, y: number) => {
+    boxes.set(id, { x, y, w: LANE });
+    let bottom = y + h(id, 'card');
+    if (all.works.some(w => w.nodeId === id)) {
+      boxes.set(shelfOf(id), { x: x + TWIG, y: bottom + STACK, w: LANE - TWIG });
+      bottom += STACK + h(shelfOf(id), 'work');
+    }
+    return bottom;
+  };
+
+  const roots = rootsOf(all), combos = all.directions.filter(d => d.kind === 'combo'), dreams = all.directions.filter(d => d.kind === 'dream');
+  /* 旧树里的组合可以接自任何一条，按它们各在哪一列算 */
+  const gapOf = (d: Direction) => Math.min(...d.parents!.map(id => rootIndex(all, id)));
+  /* 原点下面留出操作条的位置 */
+  const top = h('origin', 'origin') + 128;
+  let x = 0, floor = top;
+  const column = (d: Direction, y: number) => { floor = Math.max(floor, place(d.id, x, y)); x += LANE + GAP; };
+  roots.forEach((r, i) => {
+    column(r, top);
+    combos.filter(c => gapOf(c) === i).forEach(c => column(c, top + STEP));
+  });
+  /* 一个主方向都没有的旧树，组合自己排成一排 */
+  if (!roots.length) combos.forEach(c => column(c, top + STEP));
+  dreams.forEach(d => column(d, top + STEP));
+  boxes.set('slot', { x, y: top + 34, w: SLOT });
+  /* 原点对着第一排的正中，不被右边的「再长一个」拉偏 */
+  const first = boxes.get(roots[0]?.id ?? ''), last = boxes.get(roots.at(-1)?.id ?? '');
+  const middle = first && last ? (first.x + last.x + LANE) / 2 : LANE / 2;
+  boxes.set('origin', { x: middle - ORIGIN_W / 2, y: 0, w: ORIGIN_W });
+
+  /* 往下的每一层对着上一级居中，靠边时收在第一排的宽度里，太多才往右伸 */
+  const right = Math.max(LANE, x - GAP);
+  let y = floor + ROW_GAP;
+  for (const id of pathTo(all, open)) {
+    const kids = kidsOf(all, id);
+    if (!kids.length) break;
+    const w = kids.length * (LANE + GAP) - GAP, at = boxes.get(id)!, left = Math.max(0, Math.min(right - w, at.x + LANE / 2 - w / 2));
+    let bottom = y;
+    kids.forEach((k, i) => { bottom = Math.max(bottom, place(k.id, left + i * (LANE + GAP), y)); });
+    y = bottom + ROW_GAP;
+  }
+  return boxes;
+}

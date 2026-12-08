@@ -44,7 +44,7 @@ export function AssetLibrary({ assets, loading, scope, onScopeChange, templates,
     <div className="h-full overflow-y-auto" style={{ overscrollBehavior: 'contain' }} data-qc="asset-library" data-scope={scope}>
       {selected && selectedStyle ? (
         <section className="grid gap-4 p-2.5 sm:p-4 lg:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)] lg:p-5" aria-label="选中的产物" data-qc="asset-detail" data-asset-id={selected.id}>
-          <div key={selected.id} className="qc-rise relative self-start overflow-hidden rounded-[12px] border border-token-subtle shadow-[var(--shadow-card-sm)]">
+          <div key={selected.id} className="qc-rise relative self-start overflow-hidden rounded-lg border border-token-subtle shadow-[var(--shadow-card-sm)]">
             <StyleFrame template={selectedStyle} scene={2} />
           </div>
           <div className="flex min-w-0 flex-col">
@@ -58,7 +58,7 @@ export function AssetLibrary({ assets, loading, scope, onScopeChange, templates,
               {selected.kind === 'video' ? <Video size={13} aria-hidden /> : <Globe size={13} aria-hidden />}{selected.kind === 'video' ? '视频' : '网页'} · {assetSize(selected)}
             </div>
             <div className="mt-2 flex items-center gap-2 text-[13px] text-token-secondary">
-              <span className="w-12 shrink-0 overflow-hidden rounded-[4px]"><StyleFrame template={{ ...selectedStyle, frame: undefined }} /></span>
+              <span className="w-12 shrink-0 overflow-hidden rounded"><StyleFrame template={{ ...selectedStyle, frame: undefined }} /></span>
               <span className="min-w-0 truncate">风格 · {selectedStyle.name}</span>
               {currentStyleId === selectedStyle.id && <span className="shrink-0 text-[11.5px] text-[color:var(--accent-primary)]">当前正在用</span>}
             </div>
@@ -104,7 +104,7 @@ export function AssetLibrary({ assets, loading, scope, onScopeChange, templates,
           const on = a.id === selected?.id;
           return (
             <button key={a.id} type="button" role="radio" aria-checked={on} onClick={() => setSelectedId(a.id)} data-asset={a.id}
-              className={cn('flex flex-col overflow-hidden rounded-[12px] border bg-[var(--bg-input)] text-left transition-[border-color,box-shadow]',
+              className={cn('flex flex-col overflow-hidden rounded-lg border bg-[var(--bg-input)] text-left transition-[border-color,box-shadow]',
                 on ? 'border-[color:var(--accent-primary)] shadow-[0_0_0_1px_var(--accent-primary)]' : 'border-token-subtle hover:border-[var(--border-default)]')}>
               <span className="block">
                 {st ? <StyleFrame template={st} scene={2} /> : <span className="block aspect-video bg-[var(--bg-secondary)]" />}

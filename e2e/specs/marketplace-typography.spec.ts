@@ -21,32 +21,24 @@ for (const scale of [1, 0.75]) {
           body: JSON.stringify({ success: true, data: { items: [], tags: [] } }),
         }));
         await page.goto('/_dev/marketplace-card-demo');
-        await expect(page.locator('.mkt-card')).toHaveCount(3, { timeout: 30_000 });
+        await expect(page.locator('.mkt-tile')).toHaveCount(3, { timeout: 30_000 });
         await page.evaluate(value => { document.documentElement.dataset.theme = value; }, theme);
         for (const density of ['小', '中', '大']) {
           await page.getByRole('button', { name: /^显示/ }).click();
           await page.getByRole('button', { name: density, exact: true }).click();
           await page.keyboard.press('Escape');
-          for (const card of await page.locator('.mkt-card').all()) {
-            const title = card.locator('.mkt-card-title');
+          for (const card of await page.locator('.mkt-tile').all()) {
+            const title = card.locator('.mkt-tile-name');
             await expect(title).toHaveCSS('text-shadow', 'none');
-            await expect(card.locator('.mkt-card-title-type-icon')).toBeHidden();
             const style = await title.evaluate(el => {
               const c = getComputedStyle(el);
               return { size: parseFloat(c.fontSize), weight: Number(c.fontWeight) };
             });
             expect(style.size).toBeGreaterThanOrEqual(14);
             expect(style.weight).toBeLessThanOrEqual(500);
-            for (const tag of await card.locator('.mkt-card-tag:visible').all()) {
-              await expect(tag).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
-              await expect(tag).toHaveCSS('border-top-width', '0px');
-              await expect(tag).toHaveCSS('text-shadow', 'none');
-              expect(await tag.evaluate(el => parseFloat(getComputedStyle(el).fontSize)))
-                .toBeGreaterThanOrEqual(11);
-            }
             const overlaps = await card.evaluate(el => {
-              const footer = el.querySelector('.mkt-card-glass-footer')!.getBoundingClientRect();
-              return Array.from(el.querySelectorAll('.mkt-card-title, .mkt-card-desc, .mkt-card-tag, .mkt-card-release-meta'))
+              const footer = el.querySelector('.mkt-tile-actions')!.getBoundingClientRect();
+              return Array.from(el.querySelectorAll('.mkt-tile-name, .mkt-tile-desc, .mkt-tile-meta'))
                 .filter(node => node.getBoundingClientRect().height > 0)
                 .filter(node => node.getBoundingClientRect().bottom > footer.top + 1)
                 .map(node => node.className);

@@ -45,6 +45,52 @@ it('query failures report unknown and preserve every requested object',()=>{
  const out=execFileSync('bash',['-e','-c',command],{encoding:'utf8',env:{...process.env,PATH:bin+':'+process.env.PATH}});const r=parseRemoteReclaimOutcome(out);
  expect(r.queryError).toBeTruthy();expect(r.removedWorktrees).toEqual([]);expect(fs.existsSync(f.old)).toBe(true);
 });
+// 宿主上的容器随时在增删。桩只改写清单或在两次查询之间动手，其余命令原样交给真实 Docker。
+function runWithDockerShim(f:ReturnType<typeof fixture>,body:string){
+ const bin=path.join(f.root,'bin');fs.mkdirSync(bin,{recursive:true});const real=execute('command -v docker').trim();
+ fs.writeFileSync(path.join(bin,'docker'),`#!/bin/bash\nreal=${real}\ncalls=${path.join(f.root,'docker-calls')}\necho "$1" >> "$calls"\nnth=$(grep -cx "$1" "$calls")\n${body}\nexec "$real" "$@"\n`);fs.chmodSync(path.join(bin,'docker'),0o755);
+ const command=buildReleaseReclaimCommand(f.target,f.strategy,{removeWorktrees:[f.ids[2]],removeVersions:[]},f.proof)!;
+ return parseRemoteReclaimOutcome(execFileSync('bash',['-e','-c',command],{encoding:'utf8',env:{...process.env,PATH:bin+':'+process.env.PATH}}));
+}
+it('an unrelated container that exits between listing and inspection does not block reclamation',()=>{
+ const f=fixture(),gone='f'.repeat(64);
+ const result=runWithDockerShim(f,`if [ "$1" = ps ] && [ "$nth" = 1 ]; then "$real" "$@"; echo ${gone}; exit 0; fi`);
+ expect(result.queryError).toBeUndefined();expect(result.removedWorktrees).toEqual([f.ids[2]]);
+});
+it('a container that stays listed but cannot be inspected keeps every requested object',()=>{
+ const f=fixture(),unreadable='f'.repeat(64);
+ const result=runWithDockerShim(f,`if [ "$1" = ps ]; then "$real" "$@"; echo ${unreadable}; exit 0; fi`);
+ expect(result.queryError).toBe('container-query-incomplete');expect(result.removedWorktrees).toEqual([]);expect(fs.existsSync(f.old)).toBe(true);
+});
+it('a container created while the first listing is inspected still protects its source',()=>{
+ const f=fixture(),name='owned-remote-'+randomUUID(),gone='f'.repeat(64);docker('pull','-q','alpine:3.21');containers.push(name);
+ const result=runWithDockerShim(f,`if [ "$1" = ps ] && [ "$nth" = 1 ]; then "$real" "$@"; echo ${gone}; exit 0; fi
+if [ "$1" = inspect ] && [ "$nth" = 1 ]; then "$real" create --name ${name} --mount type=bind,src=${f.old},dst=/source,readonly alpine:3.21 true >/dev/null; fi`);
+ expect(result.heldReasons?.['worktree:'+f.ids[2]]).toBe('running-or-stopped-container');expect(fs.existsSync(f.old)).toBe(true);
+});
+it('a host that keeps starting short-lived containers does not starve reclamation',()=>{
+ const f=fixture();
+ const result=runWithDockerShim(f,`if [ "$1" = ps ]; then "$real" "$@"; printf '%064x\n' "$nth"; exit 0; fi`);
+ expect(result.queryError).toBeUndefined();expect(result.removedWorktrees).toEqual([f.ids[2]]);
+});
+it('a container whose bind source is gone only protects the tree that source belonged to',()=>{
+ const f=fixture(),elsewhere=path.join(f.root,'elsewhere'),inside=path.join(f.old,'.mounted');
+ for(const source of [elsewhere,inside]){fs.mkdirSync(source);const id=docker('create','--name','owned-remote-'+randomUUID(),'--mount',`type=bind,src=${source},dst=/source,readonly`,'alpine:3.21','true');containers.push(id);fs.rmdirSync(source);}
+ expect(f.run().heldReasons?.['worktree:'+f.ids[2]]).toBe('running-or-stopped-container');
+ docker('rm',containers.pop()!);expect(f.run().removedWorktrees).toEqual([f.ids[2]]);
+});
+it('an unrelated named volume does not block reclamation',()=>{
+ const f=fixture(),volume='owned-remote-'+randomUUID();const id=docker('create','--name',volume,'--mount',`type=volume,src=${volume},dst=/data`,'alpine:3.21','true');containers.push(id);
+ try{const result=f.run();expect(result.queryError).toBeUndefined();expect(result.removedWorktrees).toEqual([f.ids[2]]);}
+ finally{docker('rm','-f',containers.pop()!);docker('volume','rm',volume);}
+});
+it('a named volume that aliases the release tree protects it',()=>{
+ const f=fixture(),volume='owned-remote-'+randomUUID();docker('volume','create','--driver','local','--opt','type=none','--opt','o=bind','--opt','device='+f.old,volume);
+ try{
+  const id=docker('create','--name',volume,'--mount',`type=volume,src=${volume},dst=/data,volume-nocopy`,'alpine:3.21','true');containers.push(id);
+  expect(f.run().heldReasons?.['worktree:'+f.ids[2]]).toBe('running-or-stopped-container');expect(fs.existsSync(f.old)).toBe(true);
+ }finally{for(const id of containers.splice(0))docker('rm','-f',id);docker('volume','rm',volume);}
+});
 it('an active native release lock prevents reclamation until the physical holder finishes',()=>{
  const f=fixture();const command=buildReleaseReclaimCommand(f.target,f.strategy,{removeWorktrees:[f.ids[2]],removeVersions:[]},f.proof)!;
  const output=execFileSync('flock',['-x',path.join(f.wt,'../.retention.lock'),'bash','-e','-c',command],{encoding:'utf8'});

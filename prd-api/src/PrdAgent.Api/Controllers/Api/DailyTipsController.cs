@@ -596,6 +596,8 @@ public sealed class DailyTipsController : ControllerBase
     /// </summary>
     internal static readonly string[] RetiredSeedSourceIds =
     {
+        // 作品广场不再有大标题、返回按钮和排序说明，旧教程的落点都已不在
+        "showcase-page-guide",
         "webpages-basics", "visual-first-image", "library-publish",
         // 网页托管「本周改动」碎片教程已退役:其内容(排序/分组 pill、视图切换、整页提亮)
         // 已并入网页托管的本页上手教程。
@@ -670,9 +672,9 @@ public sealed class DailyTipsController : ControllerBase
                     Steps = new List<DailyTipTourStep>
                     {
                         new() { Selector = $":is({libraryTab}, {mobileToolbar})", Title = "第 1 步：打开资产库", Body = "资产库集中存放你的 HTML、ZIP 站点、Markdown、PDF 和视频。电脑上如果正在看「分享」，先点「资产库」回到网页列表。", NavigateTo = "/web-pages" },
-                        new() { Selector = $":is([data-tour-id=webpages-team-switcher], {mobileToolbar})", Title = "第 2 步：确认当前空间", Body = "个人空间存放自己的网页，团队空间供成员协作。电脑上可从顶部空间菜单或左栏切换，手机上可在搜索栏下方确认当前空间。" },
-                        new() { Selector = LibraryTarget("[data-tour-id=webpages-toolbar]", mobileToolbar), Title = "第 3 步：查找网页", Body = "按标题、描述或标签搜索。列表上方的「当前范围」可以筛选全部网页、已公开或未公开的网页。" },
-                        new() { Selector = LibraryTarget("[data-tour-id=webpages-upload-primary]", "[data-tour-id=webpages-mobile-upload]"), Title = "第 4 步：上传网页", Body = "在资产库点「上传网页」，选择文件并填写标题。也可上传整个 ZIP 站点。上传和生成需要个人空间或团队编辑权限。" },
+                        new() { Selector = $":is([data-tour-id=webpages-team-switcher], {mobileToolbar})", Title = "第 2 步：确认当前空间", Body = "个人空间存放自己的网页，团队空间供成员协作。电脑上从左栏顶部切换，手机上可在搜索栏下方确认当前空间。" },
+                        new() { Selector = LibraryTarget("[data-tour-id=webpages-toolbar]", mobileToolbar), Title = "第 3 步：查找网页", Body = "按标题、描述或标签搜索。只想看已公开或未公开的网页时，电脑上在左栏选，手机上点「筛选」。" },
+                        new() { Selector = LibraryTarget("[data-tour-id=webpages-upload-primary]", "[data-tour-id=webpages-mobile-upload]"), Title = "第 4 步：上传网页", Body = "在资产库点「上传网页」，选好文件就开始传，标题传完再改。ZIP 里有好几个网页时，会让你看着预览选首页。上传和生成需要个人空间或团队编辑权限。" },
                         new() { Selector = LibraryTarget("[data-tour-id=webpages-group-pills]", "[data-tour-id=webpages-mobile-filter]"), Title = "第 5 步：整理网页", Body = "电脑可按时间、文件夹、分组或来源组织，具体选项取决于当前空间。在左栏选择个人文件夹或团队分组。手机从「筛选」调整分组。" },
                         new() { Selector = LibraryTarget("[data-tour-id=webpages-display-popover]", "[data-tour-id=webpages-mobile-filter]"), Title = "第 6 步：排序和切换视图", Body = "电脑上点「显示」可设置排序和卡片尺寸，旁边可切换网格和列表。手机上点「筛选」，在面板内调整排序和显示方式。" },
                         new() { Selector = LibraryTarget("[data-hosted-site-id]", "[data-tour-id=webpages-card]"), Title = "第 7 步：打开或管理网页", Body = "卡片或列表行可以预览和分享网页。打开预览后可看评论，有权限时可在「设置」里开启「显示历史版本」，让读者在阅读页切换版本。" },
@@ -814,12 +816,12 @@ public sealed class DailyTipsController : ControllerBase
                     },
                 }),
 
-            // 3. 涌现探索器 —— 种下第一颗种子,探索出第一个维度即完成
+            // 3. 涌现探索 —— 放进材料问一句，再涌现出方向
             T("emergence-first-seed", "card",
-                "种下第一颗种子,看 AI 涌现新维度",
-                "把任意主题写到种子里 → 点「探索」→ AI 会从你已有的能力中长出新维度。",
+                "把几份材料放在一起，看方向浮出来",
+                "从知识库选几篇，问一句，再点涌现，得到三个带原文依据的方向。",
                 "/emergence",
-                "种第一颗种子",
+                "去放材料",
                 "[data-tour-id=emergence-seed-input], [data-tour-id=emergence-create-tree]",
                 20,
                 new DailyTipAutoAction
@@ -830,15 +832,15 @@ public sealed class DailyTipsController : ControllerBase
                         new()
                         {
                             Selector = "[data-tour-id=emergence-seed-input], [data-tour-id=emergence-create-tree]",
-                            Title = "第 1 步:写下你的种子",
-                            Body = "点击创建种子，写下一个主题或问题。已有树时，也可以从树列表打开一棵继续探索。",
+                            Title = "第 1 步：放进材料，问一句",
+                            Body = "点「选知识库」挑几篇，或者上传文本，再围绕它们提问。回答里的数字可以点开看原文。",
                             NavigateTo = "/emergence",
                         },
                         new()
                         {
                             Selector = TargetOr("[data-tour-id=emergence-explore-btn]", ":is([data-tour-id=emergence-tree-list], [data-tour-id=emergence-hero-title])"),
-                            Title = "第 2 步:点节点上的「探索」",
-                            Body = "打开一棵树后，选择节点并点击「探索」查看可延伸的方向。首次使用时，先创建种子再打开树。",
+                            Title = "第 2 步：涌现，再往下拆",
+                            Body = "点「涌现」得到三个方向。在一个方向上点「继续探索」，会拆成几件更具体的事。做过的在「最近涌现」里。",
                         },
                     },
                 }),
@@ -1010,8 +1012,8 @@ public sealed class DailyTipsController : ControllerBase
                         new() { Selector = TargetOr(":is([data-tour-id=library-tag-filter], [data-tour-id=library-mobile-filter])", "[data-tour-id=library-tabs]"), Title = "第 4 步：标签筛选", Body = "给知识库打标签后，可在这里按标签多选过滤。" },
                         new() { Selector = TargetOr(":is([data-tour-id=library-sort], [data-tour-id=library-mobile-filter])", "[data-tour-id=library-tabs]"), Title = "第 5 步：排序", Body = "按最近更新 / 创建时间 / 名称 / 文章数切换列表顺序。" },
                         new() { Selector = TargetOr("[data-tour-id=document-store-create]", "[data-tour-id=library-tabs]"), Title = "第 6 步：新建知识库", Body = "点「新建知识库」取个名字，这就是你的第一个库。" },
-                        new() { Selector = TargetOr("[data-tour-id=document-store-create]", "[data-tour-id=library-tabs]"), Title = "第 7 步：进库后点右下角「+」新增", Body = "点卡片「打开」进入空间，右下角有一颗悬浮「+」，点开是一列新增菜单：写文章、录音转笔记（支持现场录音）、新建文件夹；上传文件、解析短视频、从网页托管导入收在「上传与导入」分组里，点分组展开、再点收起；也支持直接拖文件进页面上传。" },
-                        new() { Selector = TargetOr("[data-tour-id=document-store-create]", "[data-tour-id=library-tabs]"), Title = "第 8 步：发布到智识殿堂", Body = "空间里点「发布」，勾选公开后就能被全平台搜到、收藏、点赞。看完点「完成」" },
+                        new() { Selector = TargetOr("[data-tour-id=document-store-create]", "[data-tour-id=library-tabs]"), Title = "第 7 步：进库后点右下角「+」新增", Body = "点卡片「打开」进入空间，右下角有一颗「+」，点开能写文章、录音转笔记、上传文件、新建文件夹；按模版成文、解析短视频、从网页托管导入在菜单的「更多」里。双击「+」直接开始录音，也可以把文件拖进页面上传。" },
+                        new() { Selector = TargetOr("[data-tour-id=document-store-create]", "[data-tour-id=library-tabs]"), Title = "第 8 步：发布到智识殿堂", Body = "进库后点左上角库名旁边的「⋯」，选「发布到智识殿堂」，就能被全平台搜到、收藏、点赞。看完点「完成」" },
                     },
                 }),
 
@@ -1033,7 +1035,7 @@ public sealed class DailyTipsController : ControllerBase
                     // 这样即使用户当前正在某个知识库详情里开讲，也能落到同步页签而不卡在找不到锚点（Bugbot: detail fallback）。
                     Steps = new List<DailyTipTourStep>
                     {
-                        new() { Selector = "[data-tour-id=sync-toolbar]", Title = "第 1 步：进入旧版同步配对管理", Body = "这里保留本环境两个库之间的同步配对管理。跨环境同步请优先使用知识库列表右上角「发送到」，由「设置 → 系统互联」配置对端节点。", NavigateTo = "/document-store?tab=sync" },
+                        new() { Selector = "[data-tour-id=sync-toolbar]", Title = "第 1 步：进入旧版同步配对管理", Body = "这里保留本环境两个库之间的同步配对管理。跨环境同步请优先使用知识库列表右上角「更多」里的「批量同步」，由「设置 → 系统互联」配置对端节点。", NavigateTo = "/document-store?tab=sync" },
                         new() { Selector = "[data-tour-id=sync-toolbar]", Title = "第 2 步：查看已有配对", Body = "可在此查看已建立的本地配对，运行同步、调整方向或撤销。" },
                         new() { Selector = "[data-tour-id=sync-toolbar]", Title = "第 3 步：同步工具栏", Body = "这里有本地库配对入口和刷新按钮，下面列出你所有的同步配对。" },
                         new() { Selector = "[data-tour-id=sync-start-link]", Title = "第 4 步：建立本地配对", Body = "本环境两个库可直接选 A、B 建立配对，还能选方向：双向 / 只推 / 只拉。" },
@@ -1113,24 +1115,21 @@ public sealed class DailyTipsController : ControllerBase
                 }),
 
             // 12. 作品广场 —— 本页教程
-            T("showcase-page-guide", "card",
-                "作品广场：本页 6 步上手教程",
-                "浏览全平台 AI 生成的优秀作品（视觉 + 文学），发现灵感。",
+            T("showcase-gallery-page-guide", "card",
+                "作品广场：本页 3 步上手教程",
+                "看看大家公开的图、文章和视频。",
                 "/showcase",
                 "开始本页教程",
-                "[data-tour-id=showcase-hero-title]",
+                "[data-tour-id=showcase-search]",
                 0,
                 new DailyTipAutoAction
                 {
                     Scroll = "center",
                     Steps = new List<DailyTipTourStep>
                     {
-                        new() { Selector = "[data-tour-id=showcase-hero-title]", Title = "第 1 步：欢迎来到作品广场", Body = "这里展示全平台由 AI 生成的优秀作品（视觉创作 + 文学创作），逛一逛找灵感。", NavigateTo = "/showcase" },
-                        new() { Selector = "[data-tour-id=showcase-tabs]", Title = "第 2 步：按类型筛选", Body = "全部 / 视觉创作 / 文学创作 三个 tab 切换。" },
-                        new() { Selector = "[data-tour-id=showcase-sort]", Title = "第 3 步：排序", Body = "默认按「最受欢迎」展示，热门作品靠前。" },
-                        new() { Selector = "[data-tour-id=showcase-search]", Title = "第 4 步：搜索作品", Body = "顶部搜索框按关键词找作品。" },
-                        new() { Selector = "[data-tour-id=showcase-gallery]", Title = "第 5 步：浏览作品墙", Body = "瀑布流展示作品，点开看大图和作者主页。" },
-                        new() { Selector = "[data-tour-id=showcase-back]", Title = "第 6 步：返回首页", Body = "左上角返回按钮回到首页。看完点「完成」" },
+                        new() { Selector = "[data-tour-id=showcase-search]", Title = "第 1 步：找作品", Body = "按作品名或作者查找；左边的分区可以只看图、文章或视频。", NavigateTo = "/showcase" },
+                        new() { Selector = "[data-tour-id=showcase-creators]", Title = "第 2 步：只看某个人", Body = "点一个头像，只看这位同事的作品，再点一次恢复。" },
+                        new() { Selector = "[data-tour-id=showcase-gallery]", Title = "第 3 步：打开作品", Body = "点开看大图和创作过程，喜欢就点个赞。看完点「完成」" },
                     },
                 }),
 
@@ -1219,15 +1218,15 @@ public sealed class DailyTipsController : ControllerBase
                     },
                 }),
 
-            // 17. 涌现探索器 —— 本页 4 步教程
+            // 17. 涌现探索 —— 本页 3 步教程。先讲涌现解决什么、范围就是边界，最后一步就是点太阳用示例跑一次
             T("emergence-page-guide", "card",
-                "涌现探索器：本页 4 步上手教程",
-                "从一颗种子开始，让 AI 帮你发现下一步做什么。",
+                "涌现探索：本页 3 步上手教程",
+                "一个大目标拆到能动手。首页放好了一篇示例材料，教程的最后一步就是点太阳，用它跑一次。",
                 "/emergence",
                 "开始本页教程",
-                // 锚点用逗号兜底:新用户落在 EmergenceIntroPage(hero-title/steps/seed-input/dimensions),
-                // 有树的老用户落在 EmergenceCanvas 树列表(about/create-tree/tree-list)。两套都给,
-                // querySelector 取首个命中,任一视图都不会留空步骤卡 10 秒超时(Codex P2)。
+                // 锚点用逗号兜底：首页有 hero-title/scope/dimensions，
+                // 正打开一次涌现时只有 about/create-tree（讨论里还有 scope），画布上还有左边置顶的那一组（skills）。
+                // 几处不会同时出现，选到的总是当前这一屏的那个。
                 "[data-tour-id=emergence-hero-title], [data-tour-id=emergence-about]",
                 0,
                 new DailyTipAutoAction
@@ -1235,10 +1234,9 @@ public sealed class DailyTipsController : ControllerBase
                     Scroll = "center",
                     Steps = new List<DailyTipTourStep>
                     {
-                        new() { Selector = "[data-tour-id=emergence-hero-title], [data-tour-id=emergence-about]", Title = "第 1 步：欢迎来到涌现探索器", Body = "从一颗种子开始，AI 帮你长出整棵可能性之树、发现下一步做什么。", NavigateTo = "/emergence" },
-                        new() { Selector = "[data-tour-id=emergence-steps], [data-tour-id=emergence-tree-list]", Title = "第 2 步：三步玩法", Body = "种下种子 → 探索生长 → 涌现组合，完整流程就这三步。" },
-                        new() { Selector = "[data-tour-id=emergence-seed-input], [data-tour-id=emergence-create-tree]", Title = "第 3 步：种下第一颗种子", Body = "点这里上传一段文档 / 方案作为锚点，创建你的第一棵涌现树。" },
-                        new() { Selector = "[data-tour-id=emergence-dimensions], [data-tour-id=emergence-tree-list]", Title = "第 4 步：三个维度", Body = "AI 沿「系统内 → 跨系统 → 幻想未来」生长；进入树后点节点「探索」、多节点还能「涌现」交叉组合。看完点「完成」。" },
+                        new() { Selector = "[data-tour-id=emergence-hero-title], [data-tour-id=emergence-about]", Title = "涌现解决什么", Body = "目标很大、不知道从哪下手，或者几份材料各说各的，就来这里。比如「销售额多做 100 万」，会长出开源、节流这样的方向，每个方向还能一层层往下拆，拆到能动手为止。每一条都能点回原文。", NavigateTo = "/emergence" },
+                        new() { Selector = "[data-tour-id=emergence-scope], [data-tour-id=emergence-create-tree]", Title = "第一篇材料就是边界", Body = "涌现只从「本次范围」里的材料长方向，不凭空想。什么都还没放时，这里放好了一篇示例《明年销售额多做 100 万》。换成你自己的：从知识库选几篇或上传文件，示例会自动让开。正打开一次涌现时，点「新的涌现」重新开始。" },
+                        new() { Selector = "[data-tour-id=emergence-dimensions], [data-tour-id=emergence-skills], [data-tour-id=emergence-about]", Title = "点太阳，用示例跑一次", Body = "点「完成」，再点这颗「直接涌现」，就从这篇示例长出三个方向。长出来以后：点方向上的「继续探索」再拆一层；画布左边置顶着假设崩塌、实时推演、进攻推演，拖到方向上就能追问；鼠标停在牌上看它出自哪里，点图钉把常用的置顶。" },
                     },
                 }),
 

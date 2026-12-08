@@ -298,7 +298,7 @@ export function WeekNavRail({
     // 手机端全宽紧凑卡：年/周下拉承担导航，周树默认收起（可展开）；lg 起恢复 280px 侧栏 + 常驻周树。
     // 曾因固定 280px 宽把手机端团队内容挤成竖条（2026-07-12 用户真机截图），禁止再回定宽。
     <aside
-      className="flex-none flex flex-col min-h-0 surface rounded-2xl overflow-hidden w-full lg:w-[280px]"
+      className="flex-none flex flex-col min-h-0 overflow-hidden w-full lg:w-[280px]"
       style={{ border: '1px solid var(--border-primary)' }}
     >
       {/* 顶部：年/周选择器 */}

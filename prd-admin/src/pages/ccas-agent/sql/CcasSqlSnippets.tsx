@@ -192,7 +192,7 @@ export function CcasSqlSnippets() {
                 <button
                   type="button"
                   onClick={() => handleCopy(selected)}
-                  className="shrink-0 inline-flex items-center gap-1 h-7 px-3 rounded-md text-xs text-[color:var(--accent-fg-amber)] border border-amber-300/35 bg-amber-300/10 hover:bg-amber-300/20 hover:border-amber-300/55 transition"
+                  className="shrink-0 inline-flex items-center gap-1 h-7 px-3 rounded-md text-xs text-[color:var(--accent-fg-amber)] bg-amber-300/10 hover:bg-amber-300/20 hover:border-amber-300/55 transition"
                   title="复制 SQL 到剪贴板"
                 >
                   <Copy className="w-3 h-3" />

@@ -125,7 +125,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     await page.route('**/api/releases/approval-inbox?*', route => route.fulfill({json:{
       target:{name:targetName},records:records.map(record=>({...record,purpose:record.reason,applicant:true,mayReview:false})),
     }}));
-    await page.goto(`http://127.0.0.1:5273/release-center?project=${target.projectId}`);
+    await page.goto(`http://127.0.0.1:5273/release-center?project=${target.projectId}&section=trace`);
     const panel=page.getByRole('region',{name:'发布审批与连续调试'});await panel.getByRole('button',{name:'新建申请',exact:true}).click();
     const dialog=page.getByRole('dialog',{name:'申请发布批准',exact:true});
     await expect(dialog.getByRole('combobox',{name:'申请分支',exact:true})).toContainText(b.slice(0,12));
@@ -157,7 +157,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       authorization = {...authorization,status:'revoked'};
       await route.fulfill({json:{authorization}});
     });
-    await page.goto(`http://127.0.0.1:5273/release-center?project=${target.projectId}`);
+    await page.goto(`http://127.0.0.1:5273/release-center?project=${target.projectId}&section=trace`);
     const panel=page.getByRole('region',{name:'发布审批与连续调试'});
     await panel.getByText('查看审批历史与撤销',{exact:true}).click();
     await expect(panel.getByText('本次批准已使用',{exact:true})).toBeVisible();
@@ -463,7 +463,7 @@ for (const viewport of [
         await page.getByLabel("打开导航菜单").click();
       await page.getByRole("link", { name: "发布中心", exact: true }).first().click();
       await expect(page).toHaveURL(/\/release-center/);
-      await expect(page.getByRole('region', { name: '线上版本与主干追溯' })).toBeVisible();
+      await expect(page.getByRole('region', { name: '全部环境', exact: true })).toBeVisible();
       if (!await page.getByRole('link', { name: '发布工作台', exact: true }).filter({ visible: true }).last().isVisible()) {
         await page.getByRole('button', { name: '更多操作', exact: true }).click();
       }
@@ -702,7 +702,7 @@ for (const theme of ["light", "dark"]) {
     await page.getByLabel("打开导航菜单").click();
     await page.getByRole("link", { name: "发布中心", exact: true }).click();
     await expect(page).toHaveURL(/\/release-center/);
-    await expect(page.getByRole('region', { name: '线上版本与主干追溯' })).toBeVisible();
+    await expect(page.getByRole('region', { name: '全部环境', exact: true })).toBeVisible();
     if (!await page.getByRole('link', { name: '发布工作台', exact: true }).filter({ visible: true }).last().isVisible()) {
       await page.getByRole('button', { name: '更多操作', exact: true }).click();
     }
@@ -772,7 +772,7 @@ test("390 隔离发布成功闭环", async ({ page }) => {
   await page.getByLabel("打开导航菜单").click();
   await page.getByRole("link", { name: "发布中心", exact: true }).click();
   await expect(page).toHaveURL(/\/release-center/);
-  await expect(page.getByRole('region', { name: '线上版本与主干追溯' })).toBeVisible();
+  await expect(page.getByRole('region', { name: '全部环境', exact: true })).toBeVisible();
   if (!await page.getByRole('link', { name: '发布工作台', exact: true }).filter({ visible: true }).last().isVisible()) {
     await page.getByRole('button', { name: '更多操作', exact: true }).click();
   }

@@ -5,10 +5,10 @@ const hasSyntheticLogin = Boolean(
   && process.env.STABLE_SMOKE_USER?.trim(),
 );
 
-test.describe('请求日志分页与通知浮标', () => {
+test.describe('请求日志分页与通知', () => {
   test.skip(!hasSyntheticLogin, '需要专用合成验收账号');
 
-  test('普通鼠标可以点击下一页且热区不被通知浮标覆盖', async ({ page, request }) => {
+  test('不用动手的通知不弹出、不占右下角，普通鼠标可以点击下一页', async ({ page, request }) => {
     await page.route('**/api/logs/llm*', async (route) => {
       const url = new URL(route.request().url());
       if (route.request().method() !== 'GET') return route.continue();
@@ -108,16 +108,17 @@ test.describe('请求日志分页与通知浮标', () => {
     const pagerLabel = page.getByText('共 60 条 · 第 1/2 页', { exact: true });
     await expect(pagerLabel).toBeVisible();
 
-    await page.getByRole('button', { name: '收缩通知' }).click();
-    const notification = page.getByRole('button', { name: '展开通知' });
+    const bell = page.getByRole('button', { name: '通知，1 条未处理', exact: true });
     const next = pagerLabel.locator('..').getByRole('button').nth(1);
-    await expect(notification).toBeVisible();
+    await expect(bell).toBeVisible();
+    await expect(page.getByRole('button', { name: '关闭提醒', exact: true })).toHaveCount(0);
     await expect(next).toBeEnabled();
 
-    const [notificationBox, nextBox] = await Promise.all([notification.boundingBox(), next.boundingBox()]);
-    expect(notificationBox).not.toBeNull();
+    // 铃铛在左侧导航里，和分页不在同一侧
+    const [bellBox, nextBox] = await Promise.all([bell.boundingBox(), next.boundingBox()]);
+    expect(bellBox).not.toBeNull();
     expect(nextBox).not.toBeNull();
-    expect(nextBox!.x + nextBox!.width).toBeLessThanOrEqual(notificationBox!.x);
+    expect(bellBox!.x + bellBox!.width).toBeLessThan(nextBox!.x);
 
     await next.click();
     await expect(page.getByText('共 60 条 · 第 2/2 页', { exact: true })).toBeVisible();

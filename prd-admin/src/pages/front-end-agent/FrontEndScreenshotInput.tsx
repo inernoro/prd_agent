@@ -106,7 +106,7 @@ export function FrontEndScreenshotInput({
   return (
     <label className="block">
       <span className="text-xs font-medium text-token-secondary">截图现象 / 设计稿差异描述</span>
-      <p className="mt-1 text-[11px] text-violet-200/75">
+      <p className="mt-1 text-[11px] text-token-muted">
         支持 Ctrl+V 直接粘贴截图，也可上传图片；可叠加文字说明差异点。
       </p>
       <textarea
@@ -114,7 +114,7 @@ export function FrontEndScreenshotInput({
         onChange={(e) => onNotesChange(e.target.value)}
         onPaste={handlePaste}
         placeholder={placeholder}
-        className="mt-2 w-full min-h-[100px] rounded-xl border border-token-subtle bg-token-nested px-3 py-2 text-sm text-token-primary placeholder:text-token-muted outline-none focus:border-violet-300/35 transition-colors duration-200"
+        className="mt-2 w-full min-h-[100px] rounded-xl bg-token-nested px-3 py-2 text-sm text-token-primary placeholder:text-token-muted outline-none transition-colors duration-200"
       />
 
       {screenshots.length > 0 && (
@@ -122,7 +122,7 @@ export function FrontEndScreenshotInput({
           {screenshots.map((shot) => (
             <div
               key={shot.id}
-              className="relative rounded-xl border border-violet-400/20 bg-token-nested overflow-hidden group"
+              className="relative rounded-xl bg-token-nested overflow-hidden group"
             >
               <img
                 src={shot.dataUrl}
@@ -135,7 +135,7 @@ export function FrontEndScreenshotInput({
               <button
                 type="button"
                 onClick={() => removeScreenshot(shot.id)}
-                className="fea-btn absolute top-1.5 right-1.5 h-6 w-6 rounded-md border border-token-subtle bg-black/55 text-white/70 opacity-0 group-hover:opacity-100 hover:bg-black/75 inline-flex items-center justify-center transition-opacity duration-200"
+                className="absolute top-1.5 right-1.5 h-6 w-6 rounded-md border border-token-subtle bg-black/55 text-white/70 opacity-0 group-hover:opacity-100 hover:bg-black/75 inline-flex items-center justify-center transition-opacity duration-200"
                 aria-label="移除截图"
               >
                 <X className="w-3.5 h-3.5" />
@@ -156,7 +156,7 @@ export function FrontEndScreenshotInput({
       <button
         type="button"
         onClick={() => imageInputRef.current?.click()}
-        className="fea-btn mt-2 h-8 px-3 rounded-lg border border-violet-400/20 bg-violet-500/10 hover:bg-violet-500/15 text-xs text-[color:var(--accent-fg-violet)] inline-flex items-center gap-1.5"
+        className="mt-2 h-8 px-3 rounded-lg bg-token-nested hover-bg-soft text-xs text-token-secondary inline-flex items-center gap-1.5"
       >
         <ImageIcon className="w-3.5 h-3.5" />
         上传截图

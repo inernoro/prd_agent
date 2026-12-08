@@ -29,12 +29,11 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 GUARD = "scripts/tests/test_report_emblems.py"
 DAILY = ".claude/skills/daily-report-summary/reference/report-template-html.html"
 WEEKLY = ".claude/skills/weekly-update-summary/reference/report-template-html.html"
-ARCHIVE = ".claude/skills/create-visual-test-to-kb/scripts/archive_report.py"
 RULE = ".claude/rules/report-design-system.md"
 CI = ".github/workflows/ci.yml"
 
 # 守卫运行所需的全部输入（它会读规则表、读 ci.yml 自查 path filter）
-NEEDED = [GUARD, DAILY, WEEKLY, ARCHIVE, RULE, CI]
+NEEDED = [GUARD, DAILY, WEEKLY, RULE, CI]
 
 
 def sub_after(text, anchor, insert):
@@ -54,10 +53,6 @@ CASES = [
     # ── 刊徽本体与归属 ──────────────────────────────────────────────
     ("R1-缺徽", "刊徽整个删掉", DAILY,
      lambda t: re.sub(r'<div class="emblem">.*?</div>\n', "", t, count=1, flags=re.S)),
-    ("R6-flavor对调", "验收/巡检两枚刊徽映射对调", ARCHIVE,
-     lambda t: t.replace('"emblem": _EMBLEM_POLARIS', '"emblem": _TMP')
-                .replace('"emblem": _EMBLEM_COMET', '"emblem": _EMBLEM_POLARIS')
-                .replace('"emblem": _TMP', '"emblem": _EMBLEM_COMET')),
     ("R8-混装未注册", "混入未在注册表登记的刊徽", DAILY,
      lambda t: t.replace('<div class="emblem"><svg ',
                          '<div class="emblem"><svg data-emblem="asteroid-2" ', 1)),
@@ -111,8 +106,8 @@ CASES = [
      lambda t: t.replace("width: 92px; height: 92px;", "width: 120px; height: 92px;", 1)),
     ("R8-窄屏尺寸", "窄屏尺寸与规则表不符", DAILY,
      lambda t: t.replace("width: 70px; height: 70px", "width: 71px; height: 70px", 1)),
-    ("R8-窄屏偏移", "窄屏偏移把刊徽推出屏幕", ARCHIVE,
-     lambda t: t.replace("top:-8px;right:-2px", "top:-8px;right:-200px", 1)),
+    ("R8-窄屏偏移", "窄屏偏移把刊徽推出屏幕", DAILY,
+     lambda t: t.replace("top: -8px; right: -4px", "top: -8px; right: -200px", 1)),
 
     # ── 依赖的上下文：定位祖先 / 前景层级 / 结构性选择器 ───────────
     ("R9-祖先定位", "报头不再是已定位祖先", DAILY,
@@ -186,9 +181,6 @@ CASES = [
     ("R24-变量透明", "把 --terra 定义成 transparent，currentColor 解析成透明", DAILY,
      lambda t: sub_after(t, "  .emblem svg { display: block; width: 100%; height: 100%; }",
                          "\n  .emblem { --terra: transparent; }")),
-    ("R24-变量透明-档案", "验收生成器把 --accent 定义成 transparent（走渲染产物才看得到）",
-     ARCHIVE,
-     lambda t: t.replace('"accent": "#0f766e"', '"accent": "transparent"', 1)),
     ("R23-后代隐藏", ".emblem svg{display:none} 把水印整个抹掉", DAILY,
      lambda t: t.replace("  .emblem svg { display: block;",
                          "  .emblem svg { display: none;", 1)),

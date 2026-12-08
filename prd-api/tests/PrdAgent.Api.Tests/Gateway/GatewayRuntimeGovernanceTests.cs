@@ -20,7 +20,6 @@ using Shouldly;
 using Xunit;
 using PrdAgent.Core.LlmGateway;
 using PrdAgent.Api.Controllers.Api;
-using PrdAgent.Api.Services.MdToPpt;
 
 namespace PrdAgent.Api.Tests.Gateway;
 
@@ -88,62 +87,6 @@ public sealed class GatewayRuntimeGovernanceTests
         var temporaryIndexes = await (await temporary.Indexes.ListAsync()).ToListAsync();
         temporaryIndexes.ShouldContain(index => index.GetValue("name", "") == "ttl_llmgw_provider_concurrency_slot"
             && index.GetValue("expireAfterSeconds", -1).ToInt64() == 0);
-    }
-
-    [Fact]
-    public async Task TaskBudget_ActivationRejectsOrdinaryCallerBeforeDatabaseAccess()
-    {
-        var controller = new DesignArtifactRuntimeBudgetController(
-            null!,
-            new ConfigurationBuilder().Build(),
-            NullLogger<DesignArtifactRuntimeBudgetController>.Instance)
-        {
-            ControllerContext = new ControllerContext
-            {
-                HttpContext = new DefaultHttpContext
-                {
-                    User = new ClaimsPrincipal(new ClaimsIdentity(
-                        [new Claim(ClaimTypes.NameIdentifier, "user-a")],
-                        "test")),
-                },
-            },
-        };
-
-        var result = await controller.Activate(new ActivateDesignArtifactRuntimeBudgetRequest(), CancellationToken.None);
-
-        result.ShouldBeOfType<ForbidResult>();
-    }
-
-    [Fact]
-    public void TaskBudget_ActivationRequiresFrozenRouteTieredRatesAndExactOutputCap()
-    {
-        var request = new ActivateDesignArtifactRuntimeBudgetRequest
-        {
-            SourcePlanHash = new string('a', 64), ImmutableCarryUsd = 34.493745m, AuthorizedLimitUsd = 50m,
-            InputUsdPerMillion = 4m, OutputUsdPerMillion = 20m,
-            LongContextThresholdTokens = 272_000, LongContextInputUsdPerMillion = 8m,
-            LongContextOutputUsdPerMillion = 30m, MaxOutputTokens = 8192,
-            ExpectedLogicalModelPublicId = "default-chat-curated", ExpectedProvider = "apiyi-openai",
-            ExpectedModel = "gpt-5.6-sol", ExpiresAt = DateTime.UtcNow.AddDays(1),
-            PptCompletion = CompletionRequest(),
-        };
-
-        DesignArtifactRuntimeBudgetController.Validate(request).ShouldBeNull();
-        request.MaxOutputTokens = 8193;
-        DesignArtifactRuntimeBudgetController.Validate(request).ShouldBe("输出硬上限必须为 8192");
-        request.MaxOutputTokens = 8192;
-        request.LongContextThresholdTokens = 0;
-        DesignArtifactRuntimeBudgetController.Validate(request).ShouldBe("长上下文估算费率无效");
-        request.LongContextThresholdTokens = 272_000;
-        request.ExpectedProvider = string.Empty;
-        DesignArtifactRuntimeBudgetController.Validate(request).ShouldBe("任务物理路由无效");
-        request.ExpectedProvider = "apiyi-openai";
-        request.PptCompletion = null;
-        DesignArtifactRuntimeBudgetController.Validate(request).ShouldBe("PPT 完成阶段预算合同不能为空");
-        request.PptCompletion = CompletionRequest();
-        request.ImmutableCarryUsd = 49m;
-        DesignArtifactRuntimeBudgetController.Validate(request)
-            .ShouldBe("PPT 完成阶段联合包络超过授权总额");
     }
 
     [Fact]
@@ -445,121 +388,6 @@ public sealed class GatewayRuntimeGovernanceTests
     }
 
     [Fact]
-    public async Task TaskBudget_FreshOutlineClaimsExactSourceAndRejectsMismatchBeforeGatewayRequest()
-    {
-        var testDatabase = await TryCreateDatabaseAsync();
-        if (testDatabase is null) return;
-        await using var scope = testDatabase;
-        var now = DateTime.UtcNow;
-        var budgets = scope.Context.Database.GetCollection<GatewayRuntimeBudgetScopeRecord>("llmgw_runtime_budget_scopes");
-        var exact = Plan("# 发布资料\n\n必须保留完整条件。");
-        var other = Plan("# 另一份资料\n\n不得认领本任务额度。");
-        var expiredPlan = Plan("# 已过期资料\n\n额度作用域已过期。");
-        var closedPlan = Plan("# 已关闭资料\n\n历史任务已关闭。");
-        await budgets.InsertManyAsync(new[]
-        {
-            PendingScope("scope-exact", "owner-a", exact.Fingerprint, now.AddHours(1)),
-            PendingScope("scope-other", "owner-a", other.Fingerprint, now.AddHours(1)),
-            PendingScope("scope-expired", "owner-b", expiredPlan.Fingerprint, now.AddMinutes(-1)),
-            PendingScope("scope-closed", "owner-c", closedPlan.Fingerprint, now.AddHours(1), "closed"),
-        });
-
-        var outline = Outline("outline-a", "owner-a", exact.Json);
-        (await MdToPptController.ClaimPendingTaskBudgetAsync(
-            budgets, "tenant-a", outline, now, CancellationToken.None)).ShouldBe("scope-exact");
-        // 同一 run 在进程重启后重进认领逻辑仍返回原 scope，不会退成无保护发送。
-        (await MdToPptController.ClaimPendingTaskBudgetAsync(
-            budgets, "tenant-a", outline, now, CancellationToken.None)).ShouldBe("scope-exact");
-
-        var mismatch = await Should.ThrowAsync<MdToPptSourcePlanException>(() =>
-            MdToPptController.ClaimPendingTaskBudgetAsync(
-                budgets,
-                "tenant-a",
-                Outline("outline-mismatch", "owner-a", Plan("# 未授权资料\n\n指纹必须不一致。").Json),
-                now,
-                CancellationToken.None));
-        mismatch.Code.ShouldBe("task_budget_source_mismatch");
-
-        var expired = await Should.ThrowAsync<MdToPptSourcePlanException>(() =>
-            MdToPptController.ClaimPendingTaskBudgetAsync(
-                budgets,
-                "tenant-a",
-                Outline("outline-expired", "owner-b", expiredPlan.Json),
-                now,
-                CancellationToken.None));
-        expired.Code.ShouldBe("task_budget_inactive");
-
-        // 已显式关闭的旧 scope 不会永久挂住同一用户的以后任务；其他 owner 也不受影响。
-        (await MdToPptController.ClaimPendingTaskBudgetAsync(
-            budgets,
-            "tenant-a",
-            Outline("outline-closed", "owner-c", closedPlan.Json),
-            now,
-            CancellationToken.None)).ShouldBeNull();
-        (await MdToPptController.ClaimPendingTaskBudgetAsync(
-            budgets,
-            "tenant-a",
-            Outline("outline-unrelated", "owner-z", Plan("# 普通未绑定任务\n\n保持既有路径。").Json),
-            now,
-            CancellationToken.None)).ShouldBeNull();
-
-        var invalid = await Should.ThrowAsync<MdToPptSourcePlanException>(() =>
-            MdToPptController.ClaimPendingTaskBudgetAsync(
-                budgets,
-                "tenant-a",
-                new MdToPptRun
-                {
-                    Id = "outline-invalid", UserId = "owner-a", Op = "outline",
-                    SourcePlanVersion = MdToPptSourcePlan.Version,
-                    SourcePlanHash = MdToPptSourcePlan.Hash("{}"), SourcePlanJson = "{}",
-                },
-                now,
-                CancellationToken.None));
-        invalid.Code.ShouldBe("source_plan_invalid");
-
-        var missing = await Should.ThrowAsync<MdToPptSourcePlanException>(() =>
-            MdToPptController.ClaimPendingTaskBudgetAsync(
-                budgets,
-                "tenant-a",
-                new MdToPptRun
-                {
-                    Id = "outline-missing", UserId = "owner-a", Op = "outline",
-                    SourcePlanVersion = MdToPptSourcePlan.Version,
-                    SourcePlanHash = new string('f', 64), SourcePlanJson = null,
-                },
-                now,
-                CancellationToken.None));
-        missing.Code.ShouldBe("source_plan_missing");
-
-        var tampered = Outline("outline-tampered", "owner-a", exact.Json);
-        tampered.SourcePlanHash = new string('0', 64);
-        var bindingMismatch = await Should.ThrowAsync<MdToPptSourcePlanException>(() =>
-            MdToPptController.ClaimPendingTaskBudgetAsync(
-                budgets, "tenant-a", tampered, now, CancellationToken.None));
-        bindingMismatch.Code.ShouldBe("source_plan_binding_mismatch");
-        (await scope.Context.LlmRequestLogs.CountDocumentsAsync(_ => true)).ShouldBe(0);
-
-        static (string Json, string Fingerprint) Plan(string markdown)
-        {
-            var plan = MdToPptSourcePlan.Create(markdown, Array.Empty<DesignKnowledgeSnapshot>());
-            return (plan.SerializeCatalog(), plan.Fingerprint);
-        }
-
-        static MdToPptRun Outline(string id, string owner, string json) => new()
-        {
-            Id = id, UserId = owner, Op = "outline", SourcePlanVersion = MdToPptSourcePlan.Version,
-            SourcePlanHash = MdToPptSourcePlan.Hash(json), SourcePlanJson = json,
-        };
-
-        static GatewayRuntimeBudgetScopeRecord PendingScope(
-            string id, string owner, string hash, DateTime expiry, string status = "active") => new()
-        {
-            Id = id, TenantId = "tenant-a", UserId = owner, SourcePlanHash = hash,
-            RootOutlineRunId = string.Empty, Status = status, ExpiresAt = expiry,
-        };
-    }
-
-    [Fact]
     public async Task TaskBudget_LongContextUsesHigherTierAndTrustedUsageSettlesWithoutCacheDiscount()
     {
         var testDatabase = await TryCreateDatabaseAsync();
@@ -713,68 +541,6 @@ public sealed class GatewayRuntimeGovernanceTests
         (await grants.Find(item => item.Id == grant.Id).SingleAsync()).CallCount.ShouldBe(0);
     }
 
-    [Fact]
-    public async Task TaskBudget_CloseRefusesInflightAndPreservesSpentAndUnknownSettlements()
-    {
-        var testDatabase = await TryCreateDatabaseAsync();
-        if (testDatabase is null) return;
-        await using var scope = testDatabase;
-        var budgets = scope.Context.Database.GetCollection<GatewayRuntimeBudgetScopeRecord>("llmgw_runtime_budget_scopes");
-        var record = BudgetScope("scope-close", authorized: 50m);
-        record.ReservedUsd = 1.25m;
-        record.Reservations.Add(new GatewayRuntimeBudgetReservationRecord
-        {
-            RequestId = "request-running", GrantId = "grant", Status = "reserved", ReservedUsd = 1.25m,
-        });
-        await budgets.InsertOneAsync(record);
-
-        (await DesignArtifactRuntimeBudgetController.CloseScopeAsync(
-            budgets, "scope-close", "user-a", DateTime.UtcNow, CancellationToken.None)).ShouldBeNull();
-        await budgets.UpdateOneAsync(
-            item => item.Id == "scope-close",
-            Builders<GatewayRuntimeBudgetScopeRecord>.Update
-                .Set(item => item.ReservedUsd, 0m)
-                .Set("Reservations.0.Status", "settled-unknown")
-                .Set("Reservations.0.SettledUsd", 1.25m)
-                .Set(item => item.SpentUsd, 35.25m));
-
-        var closedAt = DateTime.UtcNow;
-        var closed = await DesignArtifactRuntimeBudgetController.CloseScopeAsync(
-            budgets, "scope-close", "user-a", closedAt, CancellationToken.None);
-
-        closed.ShouldNotBeNull();
-        closed!.Status.ShouldBe("closed");
-        closed.SpentUsd.ShouldBe(35.25m);
-        closed.PptCompletion!.FutureHeldUsd.ShouldBe(0m);
-        closed.PptCompletion.Status.ShouldBe(GatewayPptCompletionStatuses.Closed);
-        closed.Reservations.Single().Status.ShouldBe("settled-unknown");
-        closed.Reservations.Single().SettledUsd.ShouldBe(1.25m);
-        closed.ClosedByUserId.ShouldBe("user-a");
-        (await DesignArtifactRuntimeBudgetController.CloseScopeAsync(
-            budgets, "scope-close", "other-user", DateTime.UtcNow, CancellationToken.None)).ShouldBeNull();
-    }
-
-    [Fact]
-    public async Task TaskBudget_CloseLegacyNullCompletionDoesNotWriteChildPath()
-    {
-        var testDatabase = await TryCreateDatabaseAsync();
-        if (testDatabase is null) return;
-        await using var scope = testDatabase;
-        var budgets = scope.Context.Database.GetCollection<GatewayRuntimeBudgetScopeRecord>("llmgw_runtime_budget_scopes");
-        var legacy = BudgetScope("scope-legacy-close", authorized: 50m);
-        legacy.PptCompletion = null;
-        legacy.SpentUsd = 41.25m;
-        await budgets.InsertOneAsync(legacy);
-
-        var closed = await DesignArtifactRuntimeBudgetController.CloseScopeAsync(
-            budgets, legacy.Id, legacy.UserId, DateTime.UtcNow, CancellationToken.None);
-
-        closed.ShouldNotBeNull();
-        closed!.Status.ShouldBe("closed");
-        closed.PptCompletion.ShouldBeNull();
-        closed.SpentUsd.ShouldBe(41.25m);
-    }
-
     private static GatewayRuntimeBudgetScopeRecord BudgetScope(
         string id,
         decimal authorized,
@@ -830,21 +596,8 @@ public sealed class GatewayRuntimeGovernanceTests
         PptCompletionPhase = GatewayPptCompletionPhases.Generation,
     };
 
-    private static ActivatePptCompletionBudgetRequest CompletionRequest() => new()
-    {
-        CandidateCommit = TrustedCommit(),
-        GenerationAndRepairs = new ActivatePptCompletionStageBudgetRequest
-        {
-            MaxPhysicalCalls = 2, MaxBodyUtf8Bytes = 300_000, MaxOutputTokens = 8192,
-        },
-        ManualSave = new ActivatePptCompletionStageBudgetRequest
-        {
-            MaxPhysicalCalls = 1, MaxBodyUtf8Bytes = 200_000, MaxOutputTokens = 8192,
-        },
-    };
-
     private static string TrustedCommit()
-        => DesignArtifactRuntimeBudgetController.ActualRuntimeCommit() ?? new string('a', 40);
+        => new string('a', 40);
     [Fact]
     public void PromptPolicy_MergesPrefixRequestAndSuffixInFixedOrder()
     {

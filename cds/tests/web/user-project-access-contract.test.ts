@@ -103,9 +103,12 @@ describe('human project access UI wiring', () => {
   });
   it('opens the global activity stream only after the owner capability is confirmed', () => {
     const branches = read('pages/BranchListPage.tsx');
-    const effect = branches.slice(branches.lastIndexOf('useEffect(() => {', branches.indexOf("new EventSource(apiUrl('/api/activity-stream'))")));
-    expect(effect).toMatch(/if \(!canManageConsole\) return;\s*const source = new EventSource/);
-    expect(effect.slice(0, effect.indexOf('const branches ='))).toContain('}, [canManageConsole]);');
+    const activity = branches.indexOf("observeExperienceStream(apiUrl('/api/activity-stream'))");
+    expect(activity).toBeGreaterThan(-1);
+    const effect = branches.slice(branches.lastIndexOf('useEffect(() => {', activity), branches.indexOf('const branches =', activity));
+    expect(effect).toMatch(/if \(!canManageConsole\) return;\s*const diagnostics = observeExperienceStream/);
+    expect(effect).toContain('const source = new EventSource(diagnostics.url);');
+    expect(effect).toContain('}, [canManageConsole]);');
   });
   it('passes the owner capability through stable card handlers to the cooling editor entry and mount', () => {
     const branches = read('pages/BranchListPage.tsx');

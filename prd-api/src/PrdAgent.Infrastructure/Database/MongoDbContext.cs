@@ -201,6 +201,7 @@ public class MongoDbContext
 
     // 海鲜市场「技能」条目（用户上传的 zip 技能包）
     public IMongoCollection<MarketplaceSkill> MarketplaceSkills => _database.GetCollection<MarketplaceSkill>("marketplace_skills");
+    public IMongoCollection<MarketplaceSkillPick> MarketplaceSkillPicks => _database.GetCollection<MarketplaceSkillPick>("marketplace_skill_picks");
     public IMongoCollection<MarketplaceSkillShareLink> MarketplaceSkillShareLinks => _database.GetCollection<MarketplaceSkillShareLink>("marketplace_skill_share_links");
 
     // Literary Agent 文学创作配置
@@ -319,8 +320,6 @@ public class MongoDbContext
     public IMongoCollection<Skill> Skills => _database.GetCollection<Skill>("skills");
 
     // 技能生成 Agent 会话持久化：保证刷新 / 重启 / 2h 后不丢失中间态
-    // 建议由 DBA 手动添加 LastActiveAt TTL 索引（7 天），见 doc/guide.platform.mongodb-indexes.md
-    public IMongoCollection<SkillAgentSession> SkillAgentSessions => _database.GetCollection<SkillAgentSession>("skill_agent_sessions");
 
     // Workflow Agent 工作流引擎
     public IMongoCollection<Workflow> Workflows => _database.GetCollection<Workflow>("workflows");
@@ -355,13 +354,6 @@ public class MongoDbContext
     public IMongoCollection<VideoGenRun> VideoGenRuns => _database.GetCollection<VideoGenRun>("video_gen_runs");
     public IMongoCollection<VideoExportTask> VideoExportTasks => _database.GetCollection<VideoExportTask>("video_export_tasks");
     public IMongoCollection<DirectVideoJobOwnership> DirectVideoJobOwnerships => _database.GetCollection<DirectVideoJobOwnership>("direct_video_job_ownerships");
-
-    // MD 转网页 PPT 生成运行记录（server-authority：刷新可重连/查看）
-    public IMongoCollection<MdToPptRun> MdToPptRuns => _database.GetCollection<MdToPptRun>("md_to_ppt_runs");
-    public IMongoCollection<MdToPptTemplate> MdToPptTemplates => _database.GetCollection<MdToPptTemplate>("md_to_ppt_templates");
-
-    // Desktop 更新加速缓存
-    public IMongoCollection<DesktopUpdateCache> DesktopUpdateCaches => _database.GetCollection<DesktopUpdateCache>("desktop_update_caches");
 
     // Web Hosting 网页托管与分享
     public IMongoCollection<HostedCollection> HostedCollections => _database.GetCollection<HostedCollection>("hosted_collections");
@@ -481,10 +473,14 @@ public class MongoDbContext
     // Emergence Explorer 涌现探索器
     public IMongoCollection<EmergenceTree> EmergenceTrees => _database.GetCollection<EmergenceTree>("emergence_trees");
     public IMongoCollection<EmergenceNode> EmergenceNodes => _database.GetCollection<EmergenceNode>("emergence_nodes");
+    public IMongoCollection<EmergenceMaterial> EmergenceMaterials => _database.GetCollection<EmergenceMaterial>("emergence_materials");
+    public IMongoCollection<EmergenceMessage> EmergenceMessages => _database.GetCollection<EmergenceMessage>("emergence_messages");
+    public IMongoCollection<EmergenceRun> EmergenceRuns => _database.GetCollection<EmergenceRun>("emergence_runs");
+    public IMongoCollection<EmergenceLens> EmergenceLenses => _database.GetCollection<EmergenceLens>("emergence_lenses");
+    public IMongoCollection<EmergenceLensPins> EmergenceLensPins => _database.GetCollection<EmergenceLensPins>("emergence_lens_pins");
+    public IMongoCollection<EmergenceProbe> EmergenceProbes => _database.GetCollection<EmergenceProbe>("emergence_probes");
+    public IMongoCollection<EmergenceWork> EmergenceWorks => _database.GetCollection<EmergenceWork>("emergence_works");
 
-    // Speech Agent 演讲智能体（首期 mode=mindmap：思维导图演讲）
-    public IMongoCollection<PrdAgent.Core.Models.SpeechAgent.SpeechDeck> SpeechDecks => _database.GetCollection<PrdAgent.Core.Models.SpeechAgent.SpeechDeck>("speech_decks");
-    public IMongoCollection<PrdAgent.Core.Models.SpeechAgent.SpeechNode> SpeechNodes => _database.GetCollection<PrdAgent.Core.Models.SpeechAgent.SpeechNode>("speech_nodes");
 
     // 个人任务树
     public IMongoCollection<TaskTree> TaskTrees => _database.GetCollection<TaskTree>("task_trees");
@@ -856,25 +852,16 @@ public class MongoDbContext
         ImageAssets.Indexes.CreateOne(new CreateIndexModel<ImageAsset>(
             Builders<ImageAsset>.IndexKeys.Ascending(x => x.OwnerUserId).Descending(x => x.CreatedAt)));
 
-        // ImageAssets（Workspace 场景）：按 workspace + createdAt；按 workspace + sha256 去重（仅对存在 workspaceId 的文档生效）
+        // ImageAssets：按工作区查历史和相同文件。文件相同的资产记录仍有各自的引用。
         ImageAssets.Indexes.CreateOne(new CreateIndexModel<ImageAsset>(
             Builders<ImageAsset>.IndexKeys.Ascending(x => x.WorkspaceId).Descending(x => x.CreatedAt)));
-        try
-        {
-            ImageAssets.Indexes.CreateOne(new CreateIndexModel<ImageAsset>(
-                Builders<ImageAsset>.IndexKeys.Ascending(x => x.WorkspaceId).Ascending(x => x.Sha256),
-                new CreateIndexOptions<ImageAsset>
-                {
-                    Name = "uniq_image_assets_workspace_sha256",
-                    // 兼容旧 Mongo：partial index 不支持 $ne（会被解析成 $not/$eq 导致 createIndexes 失败）
-                    // 约束由业务保证：workspaceId 必须是非空字符串；legacy 数据应清空（你已选择清库）。
-                    PartialFilterExpression = new BsonDocument("workspaceId", new BsonDocument("$type", "string"))
-                }));
-        }
-        catch (MongoCommandException ex) when (IsIndexConflict(ex))
-        {
-            // ignore：可能已存在 unique 版本
-        }
+        ImageAssets.Indexes.CreateOne(new CreateIndexModel<ImageAsset>(
+            Builders<ImageAsset>.IndexKeys.Ascending(x => x.WorkspaceId).Ascending(x => x.Sha256),
+            new CreateIndexOptions<ImageAsset>
+            {
+                Name = "idx_image_assets_workspace_sha256",
+                PartialFilterExpression = new BsonDocument(nameof(ImageAsset.WorkspaceId), new BsonDocument("$type", "string"))
+            }));
 
         // ImageMasterCanvases：按 owner + session 查询（不做唯一约束，避免历史脏数据/字段缺失导致启动失败或写入冲突）
         ImageMasterCanvases.Indexes.CreateOne(new CreateIndexModel<ImageMasterCanvas>(
@@ -1896,23 +1883,6 @@ public class MongoDbContext
             // ignore
         }
         // ShortLinkCounters：仅依赖 _id 唯一（Id="global"），无需额外索引
-
-        // ========== Desktop 更新加速缓存索引 ==========
-
-        // DesktopUpdateCaches：(Version, Target) 唯一
-        try
-        {
-            DesktopUpdateCaches.Indexes.CreateOne(new CreateIndexModel<DesktopUpdateCache>(
-                Builders<DesktopUpdateCache>.IndexKeys.Ascending(x => x.Version).Ascending(x => x.Target),
-                new CreateIndexOptions { Name = "uniq_desktop_update_caches_version_target", Unique = true }));
-        }
-        catch (MongoCommandException ex) when (IsIndexConflict(ex))
-        {
-            // ignore
-        }
-        DesktopUpdateCaches.Indexes.CreateOne(new CreateIndexModel<DesktopUpdateCache>(
-            Builders<DesktopUpdateCache>.IndexKeys.Descending(x => x.CreatedAt),
-            new CreateIndexOptions { Name = "idx_desktop_update_caches_created" }));
 
         // ========== 作品投稿展示索引 ==========
 

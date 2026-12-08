@@ -49,7 +49,7 @@ public static class TaskAdmissionPolicies
             timing: TaskAdmissionTiming.AuthenticatedPaidBranch);
         Add("GapsController", "GenerateSummaryReport", new[] { "prd-agent-desktop.gap." }, root: true);
         Add("PrdAgentSkillsController", "Execute GenerateFromMessage GenerateFromConversation", new[] { "prd-agent." }, root: true);
-        Add("ImageGenController", "StoryboardScript Plan ClarifyPrompt Generate Compose BatchStream CreateRun", new[] { "visual-agent." });
+        Add("ImageGenController", "Plan ClarifyPrompt Generate Compose BatchStream CreateRun", new[] { "visual-agent." });
         Add("ImageMasterController", "GenerateWorkspaceTitle CreateWorkspaceImageGenRun AddMessage AddWorkspaceMessage DescribeAsset", new[] { "visual-agent." });
         Register("ImageMasterController", "GenerateArticleMarkers",
             new[] { AppCallerRegistry.LiteraryAgent.Content.Chat }, false, 128);
@@ -68,14 +68,14 @@ public static class TaskAdmissionPolicies
         Register("DocumentStoreController", "UpdateEntryContent",
             new[] { AppCallerRegistry.Admin.KnowledgeBase.Index }, false, 1, 1,
             timing: TaskAdmissionTiming.AuthenticatedPaidBranch);
-        Add("DocumentStoreController", "CreativePublishEntry SelectionRewrite GenerateSubtitle TranscribeEntry RestyleTranscribeRun Reprocess SendReprocessChat GenerateWritingDraft StartRecordingUpload CompleteRecordingUpload RetryRecordingArchive LiveTranscription StartAutoLink", new[] { "document-store.", "transcript-agent.", "prd-agent-web.web-hosting.", "md-to-ppt-agent." });
+        Add("DocumentStoreController", "CreativePublishEntry SelectionRewrite GenerateSubtitle TranscribeEntry RestyleTranscribeRun Reprocess SendReprocessChat GenerateWritingDraft StartRecordingUpload CompleteRecordingUpload RetryRecordingArchive LiveTranscription StartAutoLink", new[] { "document-store.", "transcript-agent.", "prd-agent-web.web-hosting." });
         Add("ShortVideoMaterialController", "CreateRun", new[] { "video-agent.", "workflow-agent.", "transcript-agent.", "document-store." });
-        Add("DesignArtifactsController", "CreateRun", new[] { "prd-agent-web.web-hosting.", "md-to-ppt-agent." }, maxCalls: 256);
+        Add("DesignArtifactsController", "CreateRun", new[] { "prd-agent-web.web-hosting." }, maxCalls: 256);
         Register("DesignArtifactsController", "CreateQuickCreationRun RetryQuickCreationRun ApproveQuickCreationTrial ReviseQuickCreationFilm",
             new[] { AppCallerRegistry.Admin.WebHosting.GenerateHtml, AppCallerRegistry.McpSpeech.Synthesize }, false, 256);
         Register("DesignArtifactsController", "PreviewQuickCreationNarration",
             new[] { AppCallerRegistry.McpSpeech.Synthesize }, false, 1, 1);
-        Register("DesignArtifactsController", "ReplaceQuickCreationTrialNarration",
+        Register("DesignArtifactsController", "ReplaceQuickCreationTrialNarration ReplaceQuickCreationCompletedNarration",
             new[] { AppCallerRegistry.McpSpeech.Synthesize }, false, 256);
         Register("DesignArtifactsController", "StreamQuickCreationBrief",
             new[] { AppCallerRegistry.Admin.WebHosting.QuickCreationBrief }, false, 3);
@@ -84,10 +84,8 @@ public static class TaskAdmissionPolicies
             {
                 AppCallerRegistry.Admin.WebHosting.GenerateHtml,
                 AppCallerRegistry.Admin.WebHosting.EditHtml,
-                AppCallerRegistry.MdToPptAgent.Generation.HtmlGenerate,
-                AppCallerRegistry.MdToPptAgent.Generation.Patch,
             }, false, 256);
-        Add("HostedSiteEditsController", "CreateRun", new[] { "prd-agent-web.web-hosting.", "md-to-ppt-agent." }, maxCalls: 256);
+        Add("HostedSiteEditsController", "CreateRun", new[] { "prd-agent-web.web-hosting." }, maxCalls: 256);
         Add("WebPageAskController", "RegenerateAskQuestions AskStream AskStreamByShare", new[] { "prd-agent-web.web-hosting." });
         Add("WeeklyPosterController", "Autopilot AutopilotStream GeneratePageImage GenerateImagesRun", new[] { "report-agent.", "visual-agent." });
         Add("ReportAgentController", "GenerateReport GenerateTeamSummary ImportReportFromMarkdown PolishDailyLogItem RunTeamWorkflow", new[] { "report-agent.", "workflow-agent." });
@@ -112,17 +110,12 @@ public static class TaskAdmissionPolicies
         Add("TutorialEmailController", "GenerateTemplate", new[] { "tutorial-email." });
         Add("EmailAgentController", "DraftStream PolishStream", new[] { "email-agent." });
         Add("FrontEndAgentController", "AssistStream", new[] { "front-end-agent." });
-        Add("MdToPptController", "Convert Outline OutlineStream ConfirmOutline Patch Publish", new[] { "md-to-ppt-agent.", "prd-agent-web.web-hosting." }, maxCalls: 256);
-        Register("MdToPptController", "CreateTemplate",
-            new[] { AppCallerRegistry.MdToPptAgent.Template.Extract }, false, 128);
-        Add("SpeechAgentController", "GenerateMindmap GenerateNodeImage GenerateNodeNotes GenerateNotesBatch RewriteNode CreateFromDocument", new[] { "speech-agent.", "document-store." });
         Add("PmAgentController", "Decompose GoalDecompose AssistantAsk GenerateBriefing GenerateClosureReport GenerateHealthDiagnosis SuggestMilestones RefineBriefing RestyleBriefing", new[] { "pm-agent." });
-        Add("SkillAgentController", "SendMessage TestSkill AutoTest ExportSkillZip", new[] { "skill-agent.", "prd-agent." });
         Add("MarketplaceSkillsController", "DraftDescription", new[] { "marketplace-skill." });
         Register("MarketplaceSkillsController", "Upload",
             new[] { AppCallerRegistry.MarketplaceSkill.Summary }, false, 128,
             timing: TaskAdmissionTiming.AuthenticatedPaidBranch);
-        Add("EmergenceController", "ExploreNode EmergeTree", new[] { "emergence-explorer." });
+        Add("EmergenceController", "CreateRun", new[] { "emergence-explorer." });
         Add("PaAgentController", "Chat ReviewRun", new[] { "pa-agent." });
         Add("BookshelfController", "StreamDigest", new[] { "prd-agent.bookshelf." });
         Add("TaskTreeController", "ExtractNode", new[] { "task-tree-agent." });

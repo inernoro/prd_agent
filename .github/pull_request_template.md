@@ -12,7 +12,7 @@ GitHub 网页或 `gh pr create` 新建 PR 时会自动用本文件预填描述�
 
 
 ## 改动 diff
-<!-- 按 后端(prd-api) / 前端(prd-admin) / 桌面(prd-desktop) / 视频(prd-video) / CDS / 文档 分组；
+<!-- 按 后端(prd-api) / 前端(prd-admin) / 视频(prd-video) / CDS / 文档 分组；
      每条「文件或模块：一句话变更说明」。禁止只写一行。 -->
 - `路径或模块`：变更说明
 

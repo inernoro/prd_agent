@@ -54,6 +54,7 @@ import { createProjectMigrationRouter } from './routes/project-migration.js';
 import { createProjectStorageRouter } from './routes/project-storage.js';
 import { createProjectDbIsolationRouter } from './routes/project-db-isolation.js';
 import { createDbProbeRouter } from './routes/db-probe.js';
+import { createMongoIndexRouter } from './routes/mongo-indexes.js';
 import { createDbLedgerRouter } from './routes/db-ledger.js';
 import { createCacheRouter } from './routes/cache.js';
 import { createScheduledJobsRouter } from './routes/scheduled-jobs.js';
@@ -61,6 +62,11 @@ import { createReportsRouter, createPublicReportShareRouter } from './routes/rep
 import { createCodeReviewsRouter } from './routes/code-reviews.js';
 import { createEngineeringPlanningRouter, normalizedPlanningPath } from './routes/engineering-planning.js';
 import { designProjectKeyAuthor, resolveEngineeringPlanningAccess } from './services/engineering-planning-access.js';
+import { createPullRequestMerges } from './services/pull-request-merges.js';
+import { createCommitContainment } from './services/commit-containment.js';
+import { createDesignGitHubAncestry, createDesignPullRequestPaths, createDesignShippingLookup, readDesignProductionRelease } from './services/design-shipping.js';
+import { createAgentActivityMiddleware } from './middleware/agent-activity.js';
+import { MemoryAgentActivityStore, type AgentActivityStore } from './services/agent-activity-store.js';
 import { environmentAuditFacts } from './services/environment-audit.js';
 import { createPlanningPreviewAccessRouter, createPreviewTokenRouter, normalizedPreviewAccessPath, previewAccessPerson } from './routes/planning-preview-access.js';
 import { PlanningPreviewAccess, previewPolicyReturnUrl, previewReturnPath, resolvePreviewClientSettings, type PreviewAccessCommit, type PreviewAccessClient } from './services/planning-preview-access.js';
@@ -75,6 +81,7 @@ import { createDesignFrameworkBrowser, createDesignReferenceBrowser } from './se
 import { createDesignAcceptanceContainer, createDesignCoverContainer, createDesignHandoffContainer, createDesignReferenceContainer } from './services/design-cover-container.js';
 import { computeCdsPrebuiltImageRef } from './services/cds-prebuilt.js';
 import { createDesignAcceptanceBrowser } from './services/design-acceptance-browser.js';
+import { createDesignCaptureCache } from './services/design-capture-cache.js';
 import { createDesignPreviewBuild } from './services/design-preview-build.js';
 import { computePublishedBranchWebEntries, publicPreviewHost } from './services/branch-web-entrypoints.js';
 import { servingRuntime } from './services/service-runtime.js';
@@ -237,6 +244,8 @@ import {
   StateInfraCredentialRotationStore,
 } from './services/infra-credential-rotation-runtime.js';
 import { isPreviewInstance } from './services/preview-instance.js';
+import { PREVIEW_DEMO_PROJECT_ID } from './services/preview-instance-seed.js';
+import { createPreviewWorkspaceDemoRouter } from './routes/preview-workspace-demo.js';
 import { loadedPreviewMirrorSummary } from './services/preview-mirror.js';
 import { readBundledCdsCliVersion } from './services/cdscli-version.js';
 import {
@@ -663,6 +672,8 @@ export interface ServerDeps {
   /** 最近一次发布给 forwarder 的路由表（路由判定查询用） */
   getPublishedRoutes?: () => import('./forwarder/types.js').RouteRecord[];
   httpLogStore?: HttpLogSink | null;
+  /** 按 Agent Key 记录的读写；没有传入时只留在内存。 */
+  agentActivityStore?: AgentActivityStore;
   /** Optional persistent diagnostics logger for container/docker/system events. */
   serverEventLogStore?: ServerEventLogSink | null;
   /** Serializes/fences branch container lifecycle writes. */
@@ -1083,6 +1094,7 @@ export function resolveApiLabel(method: string, path: string): string {
     'GET /scheduled-jobs': '列出定时任务',
     'POST /scheduled-jobs': '创建定时任务',
     'GET /scheduled-jobs/runs': '列出任务运行',
+    'GET /cds-system/platform-tasks': '列出平台任务',
     'POST /scheduled-jobs/check-target': '试运行任务动作',
     'PATCH /scheduled-jobs/:id': '更新定时任务',
     'DELETE /scheduled-jobs/:id': '删除定时任务',
@@ -1159,6 +1171,11 @@ export function resolveApiLabel(method: string, path: string): string {
     'GET /projects/:id/db-isolation': '查看数据库隔离',
     'PUT /projects/:id/db-isolation': '设置数据库隔离',
     'GET /branches/:id/db-probe': '实测数据库连接',
+    'GET /branches/:id/index-plan': '检查待建索引',
+    'POST /branches/:id/index-plan/apply': '确认建索引',
+    'GET /index-apply-jobs/:jobId': '查看建索引进度',
+    'GET /branches/:id/index-apply-audits': '建索引记录',
+    'GET /projects/:projectId/index-plan-summaries': '待建索引摘要',
     'GET /projects/:id/db-ledger': '查看数据台账',
     'POST /projects/:id/db-ledger/scan': '扫描补录派生库',
     'POST /projects/:id/db-ledger/:entryId/backup': '备份派生库',
@@ -1330,6 +1347,7 @@ export function resolveApiLabel(method: string, path: string): string {
     'GET /host-stats': '获取主机状态',
     'GET /cds-system/perf-health': '运维健康观测',
     'GET /cds-system/diagnostics/main-thread': '主线程诊断',
+    'POST /client-performance': '页面性能观测',
     'POST /cds-system/diagnostics/cpu-profile': '采样主线程CPU',
     'GET /state-stream': '订阅状态流',
     'GET /activity-stream': '订阅活动流',
@@ -1682,6 +1700,7 @@ export function resolveApiLabel(method: string, path: string): string {
     [/^POST \/projects\/(.+)\/scope-options\/apply$/, '采纳构建范围建议'],
     [/^GET \/projects\/(.+)\/agent-keys$/, '列出项目 Agent Keys'],
     [/^POST \/projects\/(.+)\/agent-keys$/, '创建项目 Agent Key'],
+    [/^GET \/projects\/(.+)\/agent-keys\/(.+)\/activity$/, '查看 Agent Key 读写'],
     [/^DELETE \/projects\/(.+)\/agent-keys\/(.+)$/, '删除项目 Agent Key'],
     // 项目级 Agent 会话
     [/^GET \/projects\/[^/]+\/agent-requests$/, '列出 Agent 请求'],
@@ -1707,6 +1726,11 @@ export function resolveApiLabel(method: string, path: string): string {
     [/^GET \/projects\/[^/]+\/db-isolation$/, '查看数据库隔离'],
     [/^PUT \/projects\/[^/]+\/db-isolation$/, '设置数据库隔离'],
     [/^GET \/branches\/[^/]+\/db-probe$/, '实测数据库连接'],
+    [/^GET \/branches\/[^/]+\/index-plan$/, '检查待建索引'],
+    [/^POST \/branches\/[^/]+\/index-plan\/apply$/, '确认建索引'],
+    [/^GET \/index-apply-jobs\/[^/]+$/, '查看建索引进度'],
+    [/^GET \/branches\/[^/]+\/index-apply-audits$/, '建索引记录'],
+    [/^GET \/projects\/[^/]+\/index-plan-summaries$/, '待建索引摘要'],
     [/^GET \/projects\/[^/]+\/db-ledger$/, '查看数据台账'],
     [/^POST \/projects\/[^/]+\/db-ledger\/scan$/, '扫描补录派生库'],
     [/^POST \/projects\/[^/]+\/db-ledger\/[^/]+\/backup$/, '备份派生库'],
@@ -2484,6 +2508,10 @@ export function createServer(deps: ServerDeps): express.Express {
   // 让请求内容绕过路由级保护。匹配语义与 Express 默认的大小写/尾斜杠一致。
   app.use((req, res, next) => {
     if (/^\/(?:login|preview-access|auth\/sso)\/?$/i.test(req.path)) res.setHeader('Referrer-Policy', 'no-referrer');
+    if (req.method === 'POST' && req.path === '/api/client-performance') {
+      res.locals.cdsSkipHttpLog = true;
+      res.locals.cdsSuppressActivity = true;
+    }
     if (isAccountCredentialRequest(req) || isSealedStorageRequest(req) || isDatabasePassCredentialRequest(req) || normalizedPrivateWorkspacePath(req.path) || /^\/api\/cluster\/identity\//i.test(req.path)) {
       (res.locals as { cdsSuppressRequestBodyLog?: boolean }).cdsSuppressRequestBodyLog = true;
       (res.locals as { cdsSuppressRequestDetails?: boolean }).cdsSuppressRequestDetails = true;
@@ -4486,7 +4514,7 @@ export function createServer(deps: ServerDeps): express.Express {
       members: async projectId => (await projectMemberDirectory(projectId))
         .map(user => ({ id: user.id, name: user.name || user.username || user.githubLogin })),
     } : undefined));
-  app.use(createHumanProjectAccessMiddleware(deps.stateService));
+  app.use(createHumanProjectAccessMiddleware(deps.stateService, id => acceptanceTaskService.designTaskProject(id)));
   if (authService) app.use('/api', createUserProjectAccessRouter({ stateService: deps.stateService, authService,
     canApprovePreviewRequest: async (req, requestId, projectId, subject) => {
       if (isPreviewInstance() || clusterIdentity.getConfig()?.role === 'member') return false;
@@ -5609,6 +5637,9 @@ export function createServer(deps: ServerDeps): express.Express {
       })
     : undefined;
 
+  const agentActivity = deps.agentActivityStore ?? new MemoryAgentActivityStore();
+  app.use('/api', createAgentActivityMiddleware(deps.stateService, agentActivity, resolveApiLabel));
+
   // API routes
   app.use('/api/bridge', createBridgeRouter({
     bridgeService: deps.bridgeService,
@@ -5617,11 +5648,20 @@ export function createServer(deps: ServerDeps): express.Express {
   // Multi-project router. P4 Part 2 wires up real create/delete, so the
   // router now needs shell (for docker network commands) and config.
   // See doc/design.cds.multi-project.md.
+  const publicWorkspacePreview = () => isPreviewInstance() && authMode === 'disabled'
+    && !publicTicketSsoConfig(resolveSsoConfig()).enabled;
+  const workspaceDemoEnabled = () => {
+    const demo = deps.stateService.getProject(PREVIEW_DEMO_PROJECT_ID);
+    return publicWorkspacePreview() && demo?.id === PREVIEW_DEMO_PROJECT_ID && !demo.mirror;
+  };
+  app.use('/api', createPreviewWorkspaceDemoRouter(workspaceDemoEnabled));
   app.use('/api', createProjectsRouter({
+    workspaceDemoProject: () => publicWorkspacePreview() ? PREVIEW_DEMO_PROJECT_ID : undefined,
     stateService: deps.stateService,
     shell: deps.shell,
     config: deps.config,
     githubApp: githubAppClient,
+    agentActivity,
     legacyProjectName: deps.config.repoRoot ? path.basename(deps.config.repoRoot) : 'prd_agent',
   }));
   // Pending imports — agent-authored CDS compose awaiting operator approval.
@@ -5701,6 +5741,11 @@ export function createServer(deps: ServerDeps): express.Express {
   }));
   app.use('/api', createDbProbeRouter({
     stateService: deps.stateService,
+    assertProjectAccess: assertProjectAccess as any,
+  }));
+  app.use('/api', createMongoIndexRouter({
+    stateService: deps.stateService,
+    repoRoot: deps.config.repoRoot,
     assertProjectAccess: assertProjectAccess as any,
   }));
   app.use('/api', createDbLedgerRouter({
@@ -6062,8 +6107,45 @@ export function createServer(deps: ServerDeps): express.Express {
     const image = origin.exitCode === 0 && computeCdsPrebuiltImageRef(parseGitHubRepoFullName(origin.stdout), sha);
     return image ? image.replace('/cds-dist:', '/cds-design-cover:') : undefined;
   };
+  const siteContains = new Map<string, ReturnType<typeof createCommitContainment>>();
+  const remoteSiteContains = createDesignGitHubAncestry(deps.stateService, githubAppClient, undefined, deps.serverEventLogStore);
+  const pullRequestMerges = createPullRequestMerges({ recorded: (projectId, numbers) => planning.mergedPullRequests(projectId, numbers),
+    read: releaseMergeBackReader(deps.stateService, githubAppClient, undefined, deps.serverEventLogStore) });
   designWorkspace = new DesignWorkspaceService(designStore, {
+    activity: agentActivity,
+    shipping: createDesignShippingLookup({
+      merges: pullRequestMerges,
+      paths: createDesignPullRequestPaths(deps.stateService, githubAppClient, undefined, deps.serverEventLogStore),
+      cdsAt: sha => {
+        const update = deps.stateService.getSelfUpdateHistory(20)
+          .find(row => row.status === 'success' && row.toSha && sha.startsWith(row.toSha.toLowerCase()));
+        return update ? new Date(Date.parse(update.ts) + (update.totalElapsedMs ?? 0)).toISOString() : undefined;
+      },
+      production: projectId => readDesignProductionRelease(deps.stateService, projectId),
+      applicationRoots: projectId => deps.stateService.getBuildProfiles().filter(profile => profile.projectId === projectId)
+        .flatMap(profile => [profile.workDir, ...(profile.buildScope ?? [])])
+        .map(scope => scope.replace(/^\.\//, '').split('/')[0]).filter(root => /^[a-z0-9][a-z0-9_-]*$/i.test(root)),
+      contains: async (projectId, commit, deployed, mergedAt) => {
+        const cwd = resolveReleaseRepository(projectId) ?? deps.config.repoRoot;
+        const project = deps.stateService.getProject(projectId);
+        const repo = parseGitHubRepoFullName(project?.githubRepoFullName ?? project?.gitRepoUrl);
+        if (repo) {
+          const remote = await deps.shell.exec('git remote get-url origin', { cwd, timeout: 3000 }).catch(() => undefined);
+          if (remote?.exitCode === 0 && parseGitHubRepoFullName(remote.stdout)?.toLowerCase() === repo.toLowerCase()) {
+            let compare = siteContains.get(cwd);
+            if (!compare) {
+              compare = createCommitContainment(deps.shell, cwd);
+              siteContains.set(cwd, compare);
+            }
+            const included = await compare(commit, deployed, mergedAt);
+            if (included !== undefined) return included;
+          }
+        }
+        return remoteSiteContains(projectId, commit, deployed);
+      },
+    }),
     publicBaseUrl,
+    acceptanceTasks: acceptanceTaskService,
     approvedPlanFor: (projectId, planId) => planning.approvedDesignRequirement(projectId, planId),
     frameworkProbe: createDesignFrameworkBrowser(process.env.CDS_DESIGN_BROWSER_EXECUTABLE),
     referenceCapture: isolatedDesignBrowser ? createDesignReferenceContainer(deps.shell, resolveDesignBrowserImage)
@@ -6082,7 +6164,8 @@ export function createServer(deps: ServerDeps): express.Express {
         const primary = computePublishedBranchWebEntries(deps.stateService, branch, host)[0];
         if (!primary?.serviceId) return undefined;
         return servingRuntime(branch.services[primary.serviceId])?.containerId;
-      }, deps.shell)) ?? (isolatedDesignBrowser ? createDesignAcceptanceContainer(deps.shell, resolveDesignBrowserImage, installedWebDist) : undefined),
+      }, deps.shell)) ?? (isolatedDesignBrowser ? createDesignAcceptanceContainer(deps.shell, resolveDesignBrowserImage, installedWebDist,
+        createDesignCaptureCache(path.join(deps.config.repoRoot, '.cds', 'design-captures'))) : undefined),
     reviewer: async (projectId, id) => {
       const user = await authService?.findUserById(id);
       return user && activeProjectMember(user, projectId) ? { id, label: user.name || user.username || user.githubLogin } : undefined;
@@ -6090,12 +6173,20 @@ export function createServer(deps: ServerDeps): express.Express {
     feedbackAssignees: async projectId => {
       const state = deps.stateService;
       const collaboration = state.getProject(projectId)?.agentKeyCollaboration;
-      const people = (await projectMemberDirectory(projectId))
-        .map(user => ({ id: user.id, label: user.name || user.username || user.githubLogin, kind: 'person' as const }));
+      const users = await authService?.listUsers() ?? [];
+      const people = users.filter(user => user.status === 'active' && (user.isSystemOwner || activeProjectMember(user, projectId)))
+        .map(user => ({ id: user.id, label: user.name || user.username || user.githubLogin || user.id, kind: 'person' as const }));
+      if (systemAccount && authMode === 'basic') {
+        people.push({ id: systemAccount.id, label: systemAccount.name || systemAccount.username || '系统所有者', kind: 'person' });
+      }
       const agents = state.getAgentKeys(projectId)
         .filter(key => (collaboration || key.designAccess === 'feedback' || key.designAccess === 'publish')
           && dtsCredentialAllowed(state, { kind: 'project-key', id: key.id }, projectId, 'design'))
-        .map(designProjectKeyAuthor);
+        .map(key => {
+          const author = designProjectKeyAuthor(key);
+          const requestLabel = author.label.match(/^授权密钥\s*\(申请\s+[^·)]+(?:·\s*(.+))?\)$/);
+          return requestLabel ? { ...author, label: key.requesterAgentName?.trim() || requestLabel[1]?.trim() || '旧授权' } : author;
+        });
       return [...new Map([...agents, ...people].map(person => [person.id, person])).values()];
     },
     sourcePackage: (projectId, commit, sourcePath) => {
@@ -6246,7 +6337,13 @@ export function createServer(deps: ServerDeps): express.Express {
   deps.registerResourceShutdown?.(stopDts);
 
   void reviews.start().catch((error: Error) => console.error('[code-review] recovery failed:', error.message));
-  app.use('/api/acceptance', createAcceptanceTasksRouter({ service: acceptanceTaskService }));
+  app.use('/api/acceptance', createAcceptanceTasksRouter({ service: acceptanceTaskService,
+    designActor(req, projectId, writable) {
+      const actor = resolveEngineeringPlanningAccess(req, deps.stateService, projectId, 'design');
+      return actor && (!writable || !actor.gitPublishOnly && actor.permissions.includes('write')) ? { id: actor.id, label: actor.label } : undefined;
+    },
+    verifyDesignTask: (task, writable) => designWorkspace.verifyAcceptanceTask(task, writable),
+  }));
 
   // 快捷提 bug（Ctrl+B）：转发凭据只在服务端读取，前端只调本端点。
   // 数据目录与验收报告同级（cache 的父目录），未配置转发时退化为本地留存。

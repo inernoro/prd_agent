@@ -138,7 +138,7 @@ describe('热点组件结构基线', () => {
           { key: 'new-sites', text: '本周新增 2 个站点', tone: 'success' },
           { key: 'new-links', text: '本周新建 4 条分享链接', tone: 'success' },
         ]}
-        onCreateShare={noop} onManageShares={noop} onAnalytics={noop} onRenew={noop}
+        onCreateShare={noop} onManageShares={noop} onAnalytics={noop} onRenew={noop} onGuestPreview={noop}
       />,
     )).toMatchFileSnapshot('./rail-context.snap');
   });
@@ -147,7 +147,7 @@ describe('热点组件结构基线', () => {
     await expect(snap(
       <SiteContextPanel
         site={null} links={[]} pulse={[]}
-        onCreateShare={noop} onManageShares={noop} onAnalytics={noop} onRenew={noop}
+        onCreateShare={noop} onManageShares={noop} onAnalytics={noop} onRenew={noop} onGuestPreview={noop}
       />,
     )).toMatchFileSnapshot('./rail-context-empty.snap');
   });

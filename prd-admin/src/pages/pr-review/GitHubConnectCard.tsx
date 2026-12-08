@@ -30,7 +30,7 @@ export function GitHubConnectCard() {
 
   if (authLoading && !authStatus) {
     return (
-      <div className="rounded-xl border border-token-subtle bg-token-nested p-5 flex items-center gap-3 text-token-secondary">
+      <div className="flex items-center gap-3 text-[13px] text-token-secondary">
         <MapSpinner size={18} />
         检查 GitHub 连接状态...
       </div>
@@ -41,11 +41,11 @@ export function GitHubConnectCard() {
 
   if (!authStatus.oauthConfigured) {
     return (
-      <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-5 flex items-start gap-3 text-sm text-[color:var(--accent-fg-amber)]">
-        <AlertTriangle size={18} className="mt-0.5 shrink-0" />
+      <div className="flex items-start gap-3 text-[13px] text-token-secondary">
+        <AlertTriangle size={16} className="mt-1 shrink-0" style={{ color: 'var(--semantic-warning-text)' }} />
         <div>
-          <div className="font-semibold mb-1">尚未配置 GitHub OAuth App</div>
-          <div className="text-amber-200/80 leading-relaxed">
+          <div className="mb-1 text-[14px] font-semibold text-token-primary">尚未配置 GitHub OAuth App</div>
+          <div className="leading-6 text-token-muted">
             管理员需要先在 GitHub 创建 OAuth App，勾选{' '}
             <code className="px-1 rounded bg-token-nested">Enable Device Flow</code>，然后在宿主机（运行
             docker compose 的机器）设置环境变量{' '}
@@ -63,7 +63,7 @@ export function GitHubConnectCard() {
 
   if (authStatus.connected) {
     return (
-      <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-5 flex items-center gap-4">
+      <div className="flex items-center gap-3">
         {authStatus.avatarUrl ? (
           <img
             src={authStatus.avatarUrl}
@@ -71,7 +71,7 @@ export function GitHubConnectCard() {
             className="w-10 h-10 rounded-full border border-token-subtle"
           />
         ) : (
-          <Github size={32} className="text-emerald-300" />
+          <Github size={32} className="text-[color:var(--accent-fg-success)]" />
         )}
         <div className="flex-1 min-w-0">
           <div className="text-sm text-token-secondary">已连接 GitHub 账号</div>
@@ -103,7 +103,7 @@ export function GitHubConnectCard() {
 
   // 初始：未连接，未开始 flow
   return (
-    <div className="rounded-xl border border-token-subtle bg-token-nested p-5 flex items-center gap-4">
+    <div className="flex items-center gap-3">
       <div className="w-12 h-12 rounded-xl bg-token-nested flex items-center justify-center">
         <Github size={24} className="text-token-primary" />
       </div>
@@ -164,13 +164,13 @@ function DeviceFlowProgress({ deviceFlow, onCancel }: DeviceFlowProgressProps) {
   const isPolling = deviceFlow.status === 'polling';
 
   return (
-    <div className="rounded-xl border border-violet-500/30 bg-violet-500/5 p-5 space-y-4">
+    <div className="space-y-4">
       <div className="flex items-start justify-between gap-3">
         <div className="flex items-center gap-3">
           {isPolling ? (
             <MapSpinner size={22} color="#c4b5fd" />
           ) : (
-            <Github size={22} className="text-violet-300" />
+            <Github size={22} className="text-token-secondary" />
           )}
           <div>
             <div className="text-base font-semibold text-token-primary">
@@ -203,7 +203,7 @@ function DeviceFlowProgress({ deviceFlow, onCancel }: DeviceFlowProgressProps) {
             onClick={() => void copyCode()}
             className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-token-nested text-token-primary text-xs hover-bg-soft transition shrink-0"
           >
-            {copied ? <CheckCircle2 size={14} className="text-emerald-300" /> : <Copy size={14} />}
+            {copied ? <CheckCircle2 size={14} className="text-[color:var(--accent-fg-success)]" /> : <Copy size={14} />}
             {copied ? '已复制' : '复制'}
           </button>
         </div>
@@ -237,17 +237,17 @@ function DeviceFlowProgress({ deviceFlow, onCancel }: DeviceFlowProgressProps) {
 
       {/* 终态错误 */}
       {!isPolling && deviceFlow.status === 'expired' && (
-        <div className="text-xs text-[color:var(--accent-fg-amber)] bg-amber-500/10 border border-amber-500/30 rounded-lg px-3 py-2">
+        <div className="text-xs text-[color:var(--accent-fg-amber)] bg-amber-500/10 rounded-lg px-3 py-2">
           授权已超时，请点击取消后重新发起。
         </div>
       )}
       {!isPolling && deviceFlow.status === 'denied' && (
-        <div className="text-xs text-[color:var(--accent-fg-danger)] bg-red-500/10 border border-red-500/30 rounded-lg px-3 py-2">
+        <div className="text-xs text-[color:var(--accent-fg-danger)] bg-red-500/10 rounded-lg px-3 py-2">
           你在 GitHub 页面拒绝了授权。
         </div>
       )}
       {!isPolling && deviceFlow.status === 'failed' && (
-        <div className="text-xs text-[color:var(--accent-fg-danger)] bg-red-500/10 border border-red-500/30 rounded-lg px-3 py-2">
+        <div className="text-xs text-[color:var(--accent-fg-danger)] bg-red-500/10 rounded-lg px-3 py-2">
           授权轮询失败：{deviceFlow.errorDetail ?? '未知错误'}
         </div>
       )}

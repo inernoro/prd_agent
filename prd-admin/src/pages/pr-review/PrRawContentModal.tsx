@@ -60,12 +60,12 @@ export function PrRawContentModal({ itemId, onClose }: Props) {
 
   const modal = (
     <div
-      className="fixed inset-0 z-[100] flex items-center justify-center bg-black/70 backdrop-blur-sm"
+      className="fixed inset-0 z-[100] flex items-center justify-center bg-[var(--modal-overlay)] backdrop-blur-sm"
       style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, padding: '16px' }}
       onClick={onClose}
     >
       <div
-        className="surface-tone-dark relative w-full max-w-4xl mx-4 rounded-xl border border-token-subtle bg-[#0f1014] shadow-2xl flex flex-col overflow-hidden"
+        className="surface-tone-dark relative w-full max-w-4xl mx-4 rounded-3xl border border-token-subtle bg-[#0f1014] shadow-2xl flex flex-col overflow-hidden"
         style={{ height: '90vh', maxHeight: '90vh' }}
         onClick={(e) => e.stopPropagation()}
       >
@@ -110,7 +110,7 @@ export function PrRawContentModal({ itemId, onClose }: Props) {
           {loading && <MapSectionLoader text="加载中..." />}
 
           {error && !loading && (
-            <div className="flex items-start gap-2 p-4 rounded-lg border border-red-500/30 bg-red-500/10 text-sm text-[color:var(--accent-fg-danger)]">
+            <div className="flex items-start gap-2 p-4 rounded-lg bg-red-500/10 text-sm text-[color:var(--accent-fg-danger)]">
               <AlertTriangle size={16} className="shrink-0 mt-0.5" />
               <div>
                 <div className="font-semibold">加载失败</div>

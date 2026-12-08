@@ -113,7 +113,7 @@ export interface HostedSiteRevision {
   knowledgeEntryIds: string[];
   sourceInputs?: {
     instruction: string;
-    attachments: Array<{ attachmentId: string; fileName: string; size?: number | null }>;
+    attachments: Array<{ attachmentId: string; fileName: string; size?: number | null; textPreview?: string | null; previewTruncated?: boolean }>;
     chips: string[];
     referenceStyleCheck?: 'matched' | 'mismatch' | 'unavailable' | null;
   } | null;
@@ -124,6 +124,8 @@ export interface HostedSiteRevision {
   rejectedAt?: string | null;
   rejectedByUserId?: string | null;
   rejectionReason?: string | null;
+  /** 作者给这一轮修改打的分，1 到 5；没评过为空 */
+  rating?: number | null;
   isCurrent: boolean;
 }
 
@@ -200,6 +202,8 @@ export interface DesignArtifactRuntimeFailure {
 
 export interface DesignArtifactRunSummary {
   runId: string;
+  /** 从涌现的一条方向带来的；资料由服务端取，不能当成上传的附件回填 */
+  emergenceWorkId?: string | null;
   status: string;
   artifactType: 'web-page' | 'html-ppt';
   operation: 'generate' | 'edit';
@@ -261,7 +265,7 @@ export interface DesignArtifactRunSummary {
   failureCode?: string | null;
   /** Present only when the server can retry this failed generation with its original inputs. */
   retryInstruction?: string | null;
-  uploadedSources?: Array<{ attachmentId: string; fileName: string; contentHash: string }> | null;
+  uploadedSources?: Array<{ attachmentId: string; fileName: string; contentHash: string; /** 生成时用的正文开头，点开直接看，不再按附件编号去取 */ textPreview?: string | null; previewTruncated?: boolean }> | null;
   runtimeFailure?: DesignArtifactRuntimeFailure | null;
   cancelRequested?: boolean;
   cancelRequestedAt?: string | null;
@@ -1344,6 +1348,7 @@ export interface SharedSiteInfo {
   entryFile: string;
   /** 与站内预览共用服务端文件结构分类；旧服务端缺字段时沿用原策略。 */
   contentShape?: HostedSite['contentShape'];
+  packageAnnotationCandidate?: boolean;
   requiresPreviewBridge?: boolean;
   isCodeVideo?: boolean;
   showVersionHistory?: boolean;
@@ -1988,6 +1993,8 @@ export async function createDesignArtifactRun(input: {
   referenceSiteId?: string | null;
   /** 直接上传的文件（POST /api/v1/attachments 返回的 id），最多 5 个。 */
   attachmentIds?: string[];
+  /** 从涌现的一条方向带来的内容；有它就不用再给资料 */
+  emergenceWorkId?: string;
 }): Promise<ApiResponse<DesignArtifactRunSummary>> {
   const resolved = await resolveDesignKnowledgeReferences(input.knowledgeReferences);
   if (!resolved.success) return resolved;
@@ -2184,6 +2191,11 @@ export async function rollbackHostedSiteRevision(
     method: 'POST',
     headers: { 'Idempotency-Key': idempotencyKey },
   });
+}
+
+/** 给这一轮修改打分（1 到 5），只记分，不改版本状态 */
+export async function rateHostedSiteRevision(siteId: string, revisionId: string, rating: number): Promise<ApiResponse<{ rating: number }>> {
+  return apiRequest(api.webPages.rateRevision(siteId, revisionId), { method: 'PUT', body: { rating } });
 }
 
 export async function rejectHostedSiteRevision(

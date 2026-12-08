@@ -3,38 +3,68 @@ import { readFile, readdir, realpath } from 'node:fs/promises';
 import { extname, resolve, sep } from 'node:path';
 import type { Browser, Page, Route } from 'playwright';
 import { designPixelDifference } from '../shared/design-pixels.js';
+import { runDesignHandoffSteps } from './design-handoff-browser.js';
+import type { DesignHandoffCase, DesignHandoffCaseResult } from '../shared/design-handoff.js';
 import previewContract from '../shared/design-preview-contract.json' with { type: 'json' };
-import { designViewports, isDesignRecordDelivery, type DesignRule, type DesignScreen, type DesignTheme } from '../shared/design-workspace.js';
-import { designBrowserPath, launchDesignBrowser, readPrototypeScreen } from './design-framework-browser.js';
+import { designSmokeFailures, designViewports, isDesignRecordDelivery, type DesignRule, type DesignScreen,
+  type DesignSmokeEnvironment, type DesignSmokeFailure, type DesignTheme } from '../shared/design-workspace.js';
+import { designBrowserPath, designPrototypePageTimeoutMs, launchDesignBrowser, readPrototypeScreen } from './design-framework-browser.js';
 import { designDigest, localDesignPath } from './design-package.js';
 import { decorateDesignPrototype, designPrototypeCsp } from './design-prototype.js';
-import { compareDesignObservations, measureDesignPage, observeDesignRules } from './design-acceptance-observations.js';
+import { compareDesignObservations, designLayoutIssues, measureDesignPage, observeDesignRules } from './design-acceptance-observations.js';
 import { rejectPlanning } from './engineering-planning-input.js';
+import { isRecordedDemoStep, prepareDesignFixtureSnapshot, type DesignFixtureSnapshot as FixtureSnapshot } from './design-acceptance-fixtures.js';
 
 type PreviewBuildInput = { projectId: string; commit: string; preview: { pullRequest: number; url: string } };
 type DesignBuild = { read: (file: string) => Promise<Buffer | undefined>; current: () => Promise<boolean> };
 export type OpenDesignPreviewBuild = (input: PreviewBuildInput) => Promise<DesignBuild | undefined>;
 
-type ProgramCaptureInput = {
+export type ProgramCaptureInput = {
   prototype: Buffer; screen: DesignScreen; theme: DesignTheme; rules: DesignRule[];
   commit: string; projectId: string; preview?: PreviewBuildInput['preview'];
   version: { createdAt: string; delivery?: { files: Array<{ path: string }> } };
+  comparisonImages?: Array<{ source: 'last' | 'production'; png: string; fixtureDigest: string }>;
+  programCase?: DesignHandoffCase;
+  measureSmoke?: boolean;
+  /** Independent rechecks must render again instead of reading an earlier capture. */
+  fresh?: boolean;
 };
-type ProgramCapture = {
+export type ProgramCapture = {
   fixtureDigest: string; reference: Buffer; implementation: Buffer;
   checks: ReturnType<typeof compareDesignObservations>; rules: ReturnType<typeof observeDesignRules>;
+  readyMs?: number;
+  smokeFailure?: DesignSmokeFailure;
+  pixelDifference?: number;
+  layoutIssues?: string[];
+  comparisons?: Partial<Record<'last' | 'production', number>>;
+  played?: { result: DesignHandoffCaseResult; image: string };
+  /** Set when identical inputs were captured earlier and that result was used. */
+  takenAt?: string;
 };
-export type DesignAcceptanceCapture = (input: ProgramCaptureInput) => Promise<ProgramCapture | undefined>;
-export type InstalledDesignCaptureRequest = Omit<ProgramCaptureInput, 'prototype' | 'preview'> & {
-  kind: 'installed-acceptance'; prototype: string; buildDigest: string;
+export type DesignCaptureOutcome = { value: ProgramCapture | undefined } | { error: unknown };
+export type DesignAcceptanceCapture = ((input: ProgramCaptureInput) => Promise<ProgramCapture | undefined>) & {
+  readonly smokeEnvironment?: DesignSmokeEnvironment;
+  /** Render several screens in a few shared browsers. A missing outcome was not attempted. */
+  readonly batch?: (inputs: readonly ProgramCaptureInput[]) => Promise<Array<DesignCaptureOutcome | undefined>>;
 };
-type EncodedCapture = Omit<ProgramCapture, 'reference' | 'implementation'> & { reference: string; implementation: string };
+type InstalledCaptureShared = { prototype: string; buildDigest: string } & Pick<ProgramCaptureInput, 'commit' | 'projectId' | 'version'>;
+export type InstalledDesignCaptureRequest = InstalledCaptureShared & Omit<ProgramCaptureInput, 'prototype' | 'preview' | 'fresh'> & { kind: 'installed-acceptance' };
+export type InstalledDesignCaptureJob = Pick<ProgramCaptureInput, 'screen' | 'theme' | 'rules' | 'comparisonImages' | 'programCase' | 'measureSmoke'>;
+/** The prototype is compressed because several batches share one command pool with a fixed input budget. */
+export type InstalledDesignCaptureBatch = Omit<InstalledCaptureShared, 'prototype'> & { kind: 'installed-acceptance-batch'; prototypeGzip: string;
+  jobs: InstalledDesignCaptureJob[]; budgetMs: number };
+export type EncodedCapture = Omit<ProgramCapture, 'reference' | 'implementation' | 'takenAt'> & { reference: string; implementation: string };
 export type InstalledDesignCaptureReply = { ok: true; result: EncodedCapture }
   | { ok: false; code: string; message: string };
 
 const renderOrigin = 'https://cds-design-implementation.invalid';
 const snapshotLimit = 2 * 1024 * 1024;
-const captureTimeout = 5500;
+/* How long to wait for a page before giving up on its picture. It is not the speed standard: the measured time is
+ * compared with designSmokeLimits, so a slow host gives a slow answer instead of no picture at all. */
+const captureTimeout = 15_000;
+// The reference and the implementation each load and settle within their own limits.
+const captureBrowserLifetimeMs = 2 * designPrototypePageTimeoutMs + 3 * captureTimeout;
+const fixtureDigestOf = ({ responses, artifacts }: FixtureSnapshot) => designDigest(JSON.stringify({ responses, artifacts }));
 const screenshotOptions = { animations: 'disabled', caret: 'hide', timeout: captureTimeout } as const;
 const sceneParameters = ['tab', 'full', 'check', 'pane', 'panel', 'part', 'view', 'mode', 'side', 'status', 'log', 'demo', 'compare-screen', 'compare-slot'];
 const recordDeliveryParameters = [...sceneParameters, 'fb', 'file', 'about'];
@@ -44,7 +74,9 @@ const evidenceRenderArgs = [
   '--disable-gpu', '--disable-gpu-compositing', '--disable-partial-raster',
   '--disable-skia-runtime-opts', '--force-color-profile=srgb', '--run-all-compositor-stages-before-draw',
 ];
-type FixtureSnapshot = { responses: Array<[string, unknown]>; artifacts: Record<string, string> };
+// Waiting for every compositor stage makes pixels repeatable, but a page that swaps an embedded prototype can wait for ever:
+// the page then draws no more frames and the next click never lands. Flows are judged by their steps, not by pixels.
+const flowRenderArgs = evidenceRenderArgs.filter(arg => arg !== '--run-all-compositor-stages-before-draw');
 const mimeTypes: Record<string, string> = {
   '.js': 'text/javascript', '.css': 'text/css', '.woff': 'font/woff', '.woff2': 'font/woff2',
   '.png': 'image/png', '.svg': 'image/svg+xml', '.webp': 'image/webp', '.ico': 'image/x-icon',
@@ -59,6 +91,8 @@ function acceptanceSceneQuery(url: URL) {
     if (query.get('full') === 'delivery') query.delete('full');
   } else if (tab === 'preview' || tab === null) {
     query.set('tab', 'delivery');
+  } else if (tab === 'rationale' || tab === 'spec') {
+    query.set('tab', 'notes');
   } else if (tab === 'delivery' && query.has('part') && !query.has('full')) {
     query.set('full', 'delivery');
   }
@@ -137,7 +171,8 @@ async function readDemoFixtures(page: Page, project: string): Promise<FixtureSna
       const value = await reader.read(path + '?view=text&offset=0');
       if (value !== undefined) responses.push([path + '?view=text&offset=0', value]);
     }
-    const snapshot = { responses, artifacts };
+    const demoTime = (window as { __CDS_NOW__?: number }).__CDS_NOW__;
+    const snapshot = { responses, artifacts, ...(typeof demoTime === 'number' && Number.isFinite(demoTime) ? { now: demoTime } : {}) };
     if (Object.keys(artifacts).length > 240 || JSON.stringify(snapshot).length > snapshotLimit) {
       throw new Error('Fixture exceeds size limit');
     }
@@ -223,30 +258,65 @@ async function serveImplementation(route: Route, target: URL, build: DesignBuild
   return body ? route.fulfill({ body, contentType: type }) : route.abort();
 }
 
+function isPlaywrightServiceWorkerBlockError(error: Error) {
+  const message = "Failed to read the 'serviceWorker' property from 'Navigator': "
+    + "Service worker is disabled because the context is sandboxed and lacks the 'allow-same-origin' flag.";
+  if (error.name !== 'SecurityError' || error.message !== message) return false;
+  // Playwright 1.61.0 injects its Service Worker guard without a source URL.
+  // Page scripts can produce the same message, so also require the guard's exact call sites.
+  const frames = error.stack?.split('\n').slice(1).map(line => line.trim());
+  return frames?.length === 2 && frames[0] === 'at <anonymous>:3:15' && frames[1] === 'at <anonymous>:5:7';
+}
+
 async function readImplementation(browser: Browser, build: DesignBuild, target: URL, project: string,
   runtime: ProgramCaptureInput, fixtures: FixtureSnapshot, reference: Buffer, date: Date, expectRecordDelivery: boolean,
-  onFailure: (message: string) => void) {
+  onFailure: (message: string, smokeFailure?: DesignSmokeFailure) => void) {
   const { screen, theme } = runtime;
+  const original = fixtures;
+  const implementation = prepareDesignFixtureSnapshot(fixtures, project);
   const context = await browser.newContext({
     viewport: designViewports[screen.viewport], hasTouch: screen.viewport === 'phone', colorScheme: theme,
     locale: 'zh-CN', timezoneId: 'Asia/Shanghai', reducedMotion: 'reduce',
     offline: true, serviceWorkers: 'block', deviceScaleFactor: 1,
   });
   let problem = '无法打开已部署的实现页面。';
-  const unavailable = () => { onFailure(problem); return undefined; };
+  let mainPending = true;
+  let scriptError = false;
+  let page: Page | undefined;
+  const unavailable = (smokeFailure?: DesignSmokeFailure) => { onFailure(problem, smokeFailure); return undefined; };
   try {
-    await context.route('**/*', route => serveImplementation(route, target, build, project, fixtures).catch(() => route.abort()));
+    let blockedMutation = false;
+    await context.route('**/*', route => {
+      const request = route.request();
+      const method = request.method();
+      if (method !== 'GET') {
+        const url = new URL(request.url());
+        const path = url.pathname.replace(/^\/_cds(?=\/api\/)/, '');
+        if (method === 'POST' && url.origin === renderOrigin && !url.search && path === `/api/projects/${project}/design/viewed`) {
+          // Acknowledge the read marker inside the isolated browser without storing it.
+          return route.fulfill({ status: 204 });
+        }
+        blockedMutation = true;
+        return route.abort();
+      }
+      return serveImplementation(route, target, build, project, implementation).catch(() => route.abort());
+    });
     await context.addInitScript(value => {
       try { localStorage.setItem('cds_theme', value); } catch { /* sandboxed documents have no storage */ }
     }, theme);
-    const page = await context.newPage();
-    await page.clock.setFixedTime(date);
+    page = await context.newPage();
+    page.on('pageerror', error => {
+      if (!isPlaywrightServiceWorkerBlockError(error)) scriptError = true;
+    });
+    await page.clock.setFixedTime(implementation === original || implementation.now === undefined ? date : new Date(implementation.now));
+    const loadStarted = performance.now();
     await page.goto(target.href, { timeout: captureTimeout, waitUntil: 'domcontentloaded' });
     // Reuse the implementation's ordinary entry controls. The browser has no connection to a write API.
     const entered = new URL(target);
-    const deadline = Date.now() + (screen.entryTimeoutMs ?? previewContract.entryTimeoutMs);
+    const deadline = Date.now() + (screen.entryTimeoutMs ?? Math.max(captureTimeout, previewContract.entryTimeoutMs));
     const remaining = () => Math.max(1, deadline - Date.now());
     for (const [index, selector] of (screen.entryActions ?? []).entries()) {
+      if (implementation !== original && isRecordedDemoStep(implementation, target, project, selector)) continue;
       problem = `实现页面第 ${index + 1} 步进入动作未完成。请核对控件、遮挡和稿件的进入时限。`;
       const control = page.locator('css=' + selector);
       const transition = await control.evaluate(node => {
@@ -295,8 +365,8 @@ async function readImplementation(browser: Browser, build: DesignBuild, target: 
     const view = target.searchParams.has('design') ? selectedView
       : target.searchParams.has('framework') ? '.dw-fw-head'
         : target.searchParams.has('brief') ? '.dw-brief' : '.dw-library';
-    const ready = screen.entryReadySelector
-      && !screen.entryReadySelector.startsWith('[data-cds-design-ready=') ? screen.entryReadySelector : view;
+    const ready = screen.readySelector ?? (screen.entryReadySelector
+      && !screen.entryReadySelector.startsWith('[data-cds-design-ready=') ? screen.entryReadySelector : view);
     problem = '实现页面在稿件的进入时限内未显示声明的就绪状态。';
     await page.locator('css=' + ready).first().waitFor({ state: 'visible', timeout: remaining() });
     if (expectRecordDelivery) {
@@ -312,13 +382,16 @@ async function readImplementation(browser: Browser, build: DesignBuild, target: 
       && !Array.from(document.querySelectorAll('[data-content-loading],.dw-frame[data-preview-state="loading"]'))
         .some(element => element.getClientRects().length > 0), undefined, { timeout: captureTimeout });
     entered.searchParams.sort();
+    const implementationPage = page;
     const samePage = () => {
-      const current = new URL(page.url());
+      const current = new URL(implementationPage.url());
       current.searchParams.sort();
       return current.href === entered.href;
     };
     problem = '实现页面的实际地址或预览状态与稿件声明的画面不一致。';
-    if (!samePage() || await page.locator('.dw-frame[data-preview-state="failed"]').count()) return unavailable();
+    if (!samePage() || await page.locator('.dw-frame[data-preview-state="failed"]').count()) return unavailable('content');
+    mainPending = false;
+    const readyMs = Math.round(performance.now() - loadStarted);
     problem = '已进入目标实现画面，截图或测量未完成。';
     const image = await takeScreenshot(page);
     const difference = await page.evaluate(designPixelDifference, {
@@ -326,19 +399,41 @@ async function readImplementation(browser: Browser, build: DesignBuild, target: 
     });
     const observed = await measureDesignPage(page, theme);
     problem = '取证期间实现页面离开了目标地址。';
-    return samePage() ? { observed, image, pixelDifference: difference.area } : unavailable();
-  } catch {
-    return unavailable();
+    const comparisons: ProgramCapture['comparisons'] = {};
+    const fixtureDigest = fixtureDigestOf(fixtures);
+    for (const { source, png, fixtureDigest: beforeDigest } of runtime.comparisonImages ?? []) {
+      if (fixtureDigest !== beforeDigest) continue;
+      const measured = await page.evaluate(designPixelDifference, {
+        before: 'data:image/png;base64,' + png, after: 'data:image/png;base64,' + image.toString('base64'),
+      }).catch(() => undefined);
+      if (measured) comparisons[source] = measured.area;
+    }
+    if (!samePage()) return unavailable();
+    const smokeFailure = scriptError ? 'script' as const : undefined;
+    let played: ProgramCapture['played'];
+    if (runtime.programCase) {
+      blockedMutation = false;
+      const outcome = await runDesignHandoffSteps(page, page.mainFrame(), runtime.programCase);
+      const result = blockedMutation ? { caseId: runtime.programCase.id, status: 'unavailable' as const, code: 'host-capability' as const } : outcome;
+      const screenshot = await takeScreenshot(page).catch(() => undefined);
+      if (screenshot && screenshot.length <= 1536 * 1024) played = { result, image: screenshot.toString('base64') };
+    }
+    return { observed, image, pixelDifference: difference.area, readyMs, comparisons, played, smokeFailure };
+  } catch (error) {
+    const onImplementation = browser.isConnected() && page && !page.isClosed() && page.url().startsWith(renderOrigin + '/');
+    const smokeFailure = onImplementation && (scriptError ? 'script' : mainPending && (error as Error)?.name === 'TimeoutError' ? 'content' : undefined);
+    return unavailable(smokeFailure || undefined);
   } finally {
     await context.close();
   }
 }
 
 export function createDesignAcceptanceBrowser(webDist: string, executablePath?: string,
-  openPreviewBuild?: OpenDesignPreviewBuild, launchBrowser = launchDesignBrowser): DesignAcceptanceCapture | undefined {
+  openPreviewBuild?: OpenDesignPreviewBuild, launchBrowser = launchDesignBrowser,
+  smokeEnvironment: DesignSmokeEnvironment = 'browser'): DesignAcceptanceCapture | undefined {
   const executable = designBrowserPath(executablePath);
   if (!executable) return undefined;
-  return async input => {
+  const capture: DesignAcceptanceCapture = async input => {
     const { prototype, screen, theme, version, projectId, commit, rules, preview } = input;
     const accepted = new Set(version.delivery?.files.map(file => file.path));
     if (!accepted.has('src/fixtures.ts') || !accepted.has('src/data-design.ts')) {
@@ -366,30 +461,38 @@ export function createDesignAcceptanceBrowser(webDist: string, executablePath?: 
       if (preview) return rejectPlanning(409, 'design_capture_preview_build_unavailable', '当前 PR 预览的 CDS 构建无法核对。请从同一提交部署受管的 CDS 预览后重试。');
       return undefined;
     }
-    const browser = await launchBrowser(executable, evidenceRenderArgs);
-    const expires = setTimeout(() => { void browser.close().catch(() => {}); }, 24_000);
+    const browser = await launchBrowser(executable, input.programCase ? flowRenderArgs : evidenceRenderArgs);
+    const expires = setTimeout(() => { void browser.close().catch(() => {}); }, captureBrowserLifetimeMs);
     try {
       let referenceFailure = '原型未到达声明画面。';
+      let referenceTimedOut = false;
       const prior = await readPrototypeScreen(browser, decorateDesignPrototype(prototype.toString('utf8')), screen, theme,
         async page => {
           const fixtures = await readDemoFixtures(page, project);
           const image = await takeScreenshot(page);
           return { fixtures, observed: await measureDesignPage(page), image };
-        }, date, message => { referenceFailure = message; });
-      if (!prior) return rejectPlanning(422, 'design_capture_reference_unavailable', referenceFailure);
+        }, date, (message, timedOut) => { referenceFailure = message; referenceTimedOut = timedOut; });
+      if (!prior) return rejectPlanning(422, referenceTimedOut ? 'design_capture_reference_timeout'
+        : 'design_capture_reference_unavailable', referenceFailure);
       // An explicit record entry must render the embedded panel. Older bindings can still use the original overlay.
       const expectRecordDelivery = recordDelivery && [target, bound].some(url => url.searchParams.get('tab') === 'log');
       let implementationFailure = '实现未到达同数据画面。';
+      let smokeFailure: DesignSmokeFailure | undefined;
       const actual = await readImplementation(browser, build, target, project, input, prior.fixtures, prior.image, date,
-        expectRecordDelivery, message => { implementationFailure = message; });
+        expectRecordDelivery, (message, failure) => { implementationFailure = message; smokeFailure = failure; });
       if (!await build.current()) return rejectPlanning(409, 'design_capture_commit_changed', '实现提交在截图时变化，请创建新的验收运行。');
-      if (!actual) return rejectPlanning(422, 'design_capture_implementation_unavailable', implementationFailure);
-      return { fixtureDigest: designDigest(JSON.stringify(prior.fixtures)), reference: prior.image, implementation: actual.image,
+      if (!actual) return smokeFailure && input.measureSmoke
+        ? rejectPlanning(422, 'design_capture_smoke_' + smokeFailure, designSmokeFailures[smokeFailure])
+        : rejectPlanning(422, 'design_capture_implementation_unavailable', implementationFailure);
+      return { fixtureDigest: fixtureDigestOf(prior.fixtures), reference: prior.image, implementation: actual.image,
         checks: compareDesignObservations(prior.observed, actual.observed, actual.pixelDifference, theme === 'light' && screen.themes.includes('dark')),
-        rules: observeDesignRules(rules, actual.observed) };
+        rules: observeDesignRules(rules, actual.observed), readyMs: actual.readyMs, pixelDifference: actual.pixelDifference,
+        layoutIssues: designLayoutIssues(actual.observed, prior.observed),
+        comparisons: actual.comparisons, played: actual.played, smokeFailure: actual.smokeFailure };
     } finally {
       clearTimeout(expires);
       await browser.close().catch(() => {});
     }
   };
+  return Object.assign(capture, { smokeEnvironment });
 }

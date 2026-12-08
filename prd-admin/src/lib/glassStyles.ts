@@ -39,28 +39,6 @@ export const glassBar: React.CSSProperties = {
 };
 
 /**
- * 金色变体横条（TabBar/PageHeader variant='gold'）
- */
-export const glassBarGold: React.CSSProperties = {
-  ...glassBar,
-  background:
-    'var(--glass-bg-start, rgba(255, 255, 255, 0.08))',
-  boxShadow: 'var(--shadow-glass-bar-gold)',
-};
-
-/**
- * 侧边栏玻璃（AppShell 侧边栏启用玻璃模式时）
- */
-export const glassSidebar: React.CSSProperties = {
-  background:
-    'var(--glass-bg-start, rgba(255, 255, 255, 0.06))',
-  border: '1px solid var(--glass-border, rgba(255, 255, 255, 0.12))',
-  backdropFilter: 'blur(40px) saturate(200%)',
-  WebkitBackdropFilter: 'blur(40px) saturate(200%)',
-  boxShadow: 'var(--shadow-glass-sidebar)',
-};
-
-/**
  * Tooltip — 紧凑、高不透明度、小模糊
  */
 export const glassTooltip: React.CSSProperties = {
@@ -93,31 +71,10 @@ export const glassPopoverCompact: React.CSSProperties = {
 };
 
 /**
- * 切换开关容器（GlassSwitch 外框）
- */
-export const glassSwitchTrack: React.CSSProperties = {
-  background: 'var(--nested-block-bg, rgba(255, 255, 255, 0.04))',
-  border: '1px solid var(--glass-border, rgba(255, 255, 255, 0.1))',
-  backdropFilter: 'blur(12px) saturate(150%)',
-  WebkitBackdropFilter: 'blur(12px) saturate(150%)',
-};
-
-/**
  * 全屏遮罩（MaskPaintCanvas 等全屏遮罩层）
  */
 export const glassOverlay: React.CSSProperties = {
   background: 'rgba(0,0,0,0.85)',
-  backdropFilter: 'blur(8px)',
-  WebkitBackdropFilter: 'blur(8px)',
-};
-
-/**
- * Tab 内嵌容器（PageHeader 中的 tab 按钮组）
- */
-export const glassTabContainer: React.CSSProperties = {
-  background: 'var(--tab-container-bg)',
-  border: '1px solid var(--glass-border, rgba(255, 255, 255, 0.12))',
-  boxShadow: 'var(--shadow-glass-tab)',
   backdropFilter: 'blur(8px)',
   WebkitBackdropFilter: 'blur(8px)',
 };
@@ -129,13 +86,11 @@ export const glassTabContainer: React.CSSProperties = {
  * 正文用的是 --text-primary（浅色主题下是深色字），底层若恒为深色，
  * 浅色主题下就是「深底 + 深字」不可读，且低不透明度会让下层工具栏透上来。
  */
-export const glassToast = (bg: string, borderColor: string): React.CSSProperties => ({
-  background: `linear-gradient(${bg}, ${bg}), linear-gradient(var(--toast-bg-base), var(--toast-bg-base))`,
-  border: `1px solid ${borderColor}`,
-  backdropFilter: 'blur(16px)',
-  WebkitBackdropFilter: 'blur(16px)',
+export const glassToast: React.CSSProperties = {
+  background: 'var(--toast-bg-base)',
+  border: '1px solid var(--glass-border)',
   boxShadow: 'var(--shadow-glass-toast)',
-});
+};
 
 /**
  * 小型状态徽章（DefectCard 状态标签、TabBar indicator 等）

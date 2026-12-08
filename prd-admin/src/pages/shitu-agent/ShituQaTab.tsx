@@ -174,14 +174,14 @@ export function ShituQaTab({ categoryKey, categoryLabel, storeId, exampleQuestio
   };
 
   return (
-    <div className="flex-1 min-h-0 flex flex-col rounded-lg border border-token-subtle bg-token-nested">
-      <div className="shrink-0 px-4 py-2 border-b border-token-subtle flex items-center gap-2 text-[11px] text-token-secondary">
-        <Sparkles className="w-3.5 h-3.5 text-sky-300/70" />
+    <div className="flex-1 min-h-0 flex flex-col">
+      <div className="shrink-0 py-2 flex items-center gap-2 text-[11px] text-token-secondary">
+        <Sparkles className="w-3.5 h-3.5 text-token-muted" />
         <span>{categoryLabel} · 严格 RAG 问答</span>
         {phaseHint && (
           <>
             <span className="opacity-40">·</span>
-            <span className="text-sky-200/75 inline-flex items-center gap-1">
+            <span className="text-[color:var(--accent-fg-blue)] inline-flex items-center gap-1">
               <Loader2 className="w-3 h-3 animate-spin" />
               {phaseHint}
             </span>
@@ -205,8 +205,8 @@ export function ShituQaTab({ categoryKey, categoryLabel, storeId, exampleQuestio
         )}
       </div>
 
-      <div className="shrink-0 border-t border-token-subtle bg-token-nested px-4 py-3">
-        <div className="rounded-xl border border-token-subtle bg-token-nested focus-within:border-sky-400/50 transition">
+      <div className="shrink-0 pt-3">
+        <div className="rounded-xl bg-token-nested">
           <textarea
             value={input}
             onChange={(e) => setInput(e.target.value)}
@@ -247,8 +247,8 @@ function Welcome({
   const samples = exampleQuestions.length > 0 ? exampleQuestions : [`${categoryLabel}有哪些要点？`];
   return (
     <div className="flex-1 flex flex-col items-center justify-center text-center max-w-xl mx-auto px-4 py-8">
-      <div className="w-12 h-12 rounded-full bg-sky-500/10 border border-sky-400/25 flex items-center justify-center mb-4">
-        <Sparkles className="w-6 h-6 text-sky-300" />
+      <div className="w-12 h-12 rounded-full bg-sky-500/10 flex items-center justify-center mb-4">
+        <Sparkles className="w-6 h-6 text-[color:var(--accent-fg-blue)]" />
       </div>
       <h2 className="text-lg font-semibold text-token-primary mb-1.5">识途 · {categoryLabel}</h2>
       <p className="text-sm text-token-secondary mb-6 leading-relaxed">
@@ -260,7 +260,7 @@ function Welcome({
             key={q}
             type="button"
             onClick={() => onPick(q)}
-            className="text-left rounded-lg border border-token-subtle bg-token-nested hover-bg-soft hover-border-token transition px-3 py-2.5"
+            className="text-left rounded-xl bg-token-nested hover-bg-soft hover-border-token transition px-3 py-2.5"
           >
             <div className="text-[12px] text-token-primary line-clamp-2">{q}</div>
           </button>
@@ -277,7 +277,7 @@ function MessageBubble({ msg }: { msg: ChatMessage }) {
       <div
         className={`max-w-[85%] rounded-2xl px-4 py-2.5 ${
           isUser
-            ? 'bg-sky-500/15 border border-sky-400/25 text-white/95'
+            ? 'bg-sky-500/15 text-white/95'
             : 'bg-token-nested border border-token-subtle text-token-primary'
         }`}
       >
@@ -286,7 +286,7 @@ function MessageBubble({ msg }: { msg: ChatMessage }) {
         ) : (
           <>
             {msg.errorMsg ? (
-              <div className="text-sm text-red-300/90 flex items-start gap-1.5">
+              <div className="text-sm text-[color:var(--accent-fg-danger)] flex items-start gap-1.5">
                 <AlertCircle className="w-3.5 h-3.5 mt-0.5 shrink-0" />
                 <span>{msg.errorMsg}</span>
               </div>
@@ -300,7 +300,7 @@ function MessageBubble({ msg }: { msg: ChatMessage }) {
             )}
 
             {msg.streaming && msg.content && (
-              <div className="mt-1 text-[10px] text-sky-300/70 inline-flex items-center gap-1">
+              <div className="mt-1 text-[10px] text-[color:var(--accent-fg-blue)] inline-flex items-center gap-1">
                 <Loader2 className="w-2.5 h-2.5 animate-spin" />
                 生成中…
               </div>

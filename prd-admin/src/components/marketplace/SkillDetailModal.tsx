@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { X, Share2 } from 'lucide-react';
 import { Button } from '@/components/design/Button';
+import { useIsMobile } from '@/hooks/useBreakpoint';
 import type { MarketplaceSkillDto } from '@/services/contracts/marketplaceSkills';
 import { SkillContentBrowser } from './SkillContentBrowser';
 import { skillShareDialog, useSkillShareDialogStore } from './skillShareDialogStore';
@@ -19,6 +20,7 @@ export function SkillDetailModal({
   skill: MarketplaceSkillDto;
   onClose: () => void;
 }) {
+  const isMobile = useIsMobile();
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
@@ -37,7 +39,7 @@ export function SkillDetailModal({
   const modal = (
     <div
       className="fixed inset-0 z-[100] flex items-center justify-center"
-      style={{ background: 'rgba(0,0,0,0.6)', backdropFilter: 'blur(4px)' }}
+      style={{ background: 'var(--modal-overlay)', backdropFilter: 'blur(4px)' }}
       onClick={(e) => {
         // createPortal 下 React 合成事件仍沿组件树冒泡回卡片 onClick，
         // 不 stop 的话点遮罩关闭后会立刻被卡片 onClick 重新打开
@@ -47,12 +49,13 @@ export function SkillDetailModal({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="surface-popover flex flex-col rounded-xl"
+        className="surface-popover flex flex-col md:rounded-3xl"
         style={{
-          width: '82vw',
+          // 手机上占满整屏，不做四边留缝的小弹窗
+          width: isMobile ? '100vw' : '82vw',
           maxWidth: '1400px',
-          height: '85vh',
-          maxHeight: '85vh',
+          height: isMobile ? '100dvh' : '85vh',
+          maxHeight: isMobile ? '100dvh' : '85vh',
           color: 'var(--text-primary)',
         }}
       >
@@ -82,7 +85,7 @@ export function SkillDetailModal({
           <button
             type="button"
             onClick={onClose}
-            className="flex h-7 w-7 items-center justify-center rounded-[8px] transition-colors hover-bg-soft"
+            className="flex h-7 w-7 items-center justify-center rounded-md transition-colors hover-bg-soft"
             style={{ color: 'var(--text-muted)' }}
             title="关闭 (Esc)"
           >

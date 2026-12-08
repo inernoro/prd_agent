@@ -3,7 +3,7 @@ import { Check, ExternalLink, FileDown, ImagePlus, Library, RefreshCw, RotateCcw
 import { MapSpinner } from '@/components/ui/VideoLoader';
 import { toast } from '@/lib/toast';
 import { listSiteShares } from '@/services';
-import { downloadSiteOfflineHtml } from '@/services/real/webPages';
+import { downloadSiteOfflineHtml, rateHostedSiteRevision } from '@/services/real/webPages';
 import type { HostedSite, HostedSiteRevision, ShareLinkItem } from '@/services/real/webPages';
 import KnowledgeInlineBrowser from '../KnowledgeInlineBrowser';
 import { QuickSharePopover } from '../QuickSharePopover';
@@ -31,7 +31,8 @@ import {
 } from './useSiteEditSession';
 import type { GenerationIntro } from './NewSiteStage';
 import { RevisionRunRecord } from './RevisionRunRecord';
-import { missingRuntimeBlocker } from './outputForm';
+import { EditRoundFooter, nextDirections } from './EditRoundFooter';
+import { missingRuntimeBlocker } from './missingRuntimeBlocker';
 import {
   AssistantBubble,
   PageSkeleton,
@@ -117,7 +118,7 @@ export default function SiteEditStage({
     if (!outcome.ok) {
       toast.error('离线版网页没有下载成功', outcome.failure.detail
         ? `${outcome.failure.text}（${outcome.failure.detail}）`
-        : outcome.failure.text, 8000);
+        : outcome.failure.text);
       return;
     }
     const result = describeOfflineExportResult(outcome.summary);
@@ -137,6 +138,28 @@ export default function SiteEditStage({
     [revisions],
   );
   const liveRevision = revisions.find((item) => item.isCurrent) ?? null;
+  // 评分先在页面上换过来，保存失败再退回；版本列表刷新后以服务端为准
+  const [ratings, setRatings] = useState<Record<string, number>>({});
+  const rateRound = async (revisionId: string, rating: number) => {
+    const before = ratings[revisionId];
+    setRatings((prev) => ({ ...prev, [revisionId]: rating }));
+    const res = await rateHostedSiteRevision(site.id, revisionId, rating);
+    if (!res.success) {
+      setRatings((prev) => { const next = { ...prev }; if (before) next[revisionId] = before; else delete next[revisionId]; return next; });
+      throw new Error(res.error?.message || '评分没有保存，请重试。');
+    }
+  };
+  const pickDirection = (direction: string) => {
+    setInstruction(direction);
+    onPaneChange('chat');
+    requestAnimationFrame(() => {
+      const box = document.getElementById(`workbench-edit-instruction-${site.id}`) as HTMLTextAreaElement | null;
+      box?.focus();
+      box?.setSelectionRange(direction.length, direction.length);
+    });
+  };
+  const sentInstructions = ordered.map((revision, index) =>
+    (index === 0 ? intro?.request : null) ?? completedRounds[revision.id]?.text ?? revision.sourceInputs?.instruction ?? revision.instruction);
   const pendingDraft = [...ordered].reverse().find((item) => item.status === 'draft' || item.status === 'publishing') ?? null;
   const view: 'live' | 'draft' = pendingDraft && previewedRevision?.id === pendingDraft.id ? 'draft' : 'live';
   const shareLink = pickQuickShareLink(shareLinks, site.id);
@@ -309,6 +332,16 @@ export default function SiteEditStage({
             </button>
           ))}
         </AssistantBubble>
+        {index === ordered.length - 1 && !generating && !sentRound && (
+          <EditRoundFooter
+            key={revision.id}
+            rating={ratings[revision.id] ?? revision.rating}
+            directions={nextDirections(sentInstructions, ordered.length)}
+            blocked={mutatingId !== null}
+            onRate={(value) => rateRound(revision.id, value)}
+            onPick={pickDirection}
+          />
+        )}
       </div>
     );
   });

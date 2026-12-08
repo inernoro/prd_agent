@@ -1,5 +1,5 @@
-aside .flex-col.hidden.overflow-y-auto.shrink-0.xl:flex {gap:12px;overscroll-behavior:contain;padding:14px;width:300px}
-  div
-    "站点上下文"
+aside .flex-col.hidden.overflow-y-auto.shrink-0.xl:flex {gap:14px;overscroll-behavior:contain;padding:4px 20px 24px 8px;width:296px}
+  h2
+    "还没有网页"
   p
-    "选中一张卡片，这里会告诉你它对外是什么样：还有几条链接活着、快过期了没、有没有人在看。"
+    "上传或生成第一个网页后，这里会说明它对外的样子：还有几条链接有效、快过期了没、有没有人在看。"

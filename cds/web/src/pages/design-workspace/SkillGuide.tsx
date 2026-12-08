@@ -54,6 +54,7 @@ export function CopyDesignBuildPrompt({ prompt, compact = false }: {
     <button type="button" className={compact ? 'ep-button ep-icon-button' : 'ep-button dw-copy-build'}
       data-action={compact ? 'copy-skill' : 'copy-build-prompt'} data-copied={copied || undefined}
       aria-label={compact && prompt ? `复制「${prompt.command}」` : '复制实现提示词'}
+      aria-description={prompt ? `实施 V${prompt.version}` : undefined}
       title={prompt ? `${copied ? '已复制' : '复制'} V${prompt.version} 实现提示词` : pendingBuildHint}
       disabled={prompt === null} onClick={() => void copy()}>
       <Icon aria-hidden="true" />
@@ -92,7 +93,7 @@ export const lifecycle: Stage[] = [
     result: { title: 'PLN-0007 成员批量导出', badge: '截止 12-03', lines: ['挡住：ADR-021 待定', '关联：ATL-0270'] },
     done: ['时间线上能看到这条计划', '和决策、债务有编号关联'], ifNot: '没有编号关联，就不会出现在因果里', where: '工程规划' },
   { key: 'design', stage: '设计', icon: PenTool, who: '设计方', say: prompts.design,
-    steps: ['读设计接入清单和框架', '出原型，写目标和验收项', '运行发布门禁 G-01 至 G-11，通过后私有发布'],
+    steps: ['读设计接入清单和框架', '出原型，写目标和验收项', '运行发布门禁 G-01 至 G-14，通过后私有发布'],
     result: { title: 'DSN-0043 · V1', badge: '私有', lines: ['目标 6 条 · 验收项 24 条', '交接清单.md 已生成'] },
     done: ['设计库出现这份稿件', '门禁通过，验收计划与覆盖已校验', '交接清单按目标生成'], ifNot: '门禁不过不发布，按规则编号修完再发', where: '设计' },
   { key: 'build', stage: '实现', icon: Code2, who: '实现方', say: prompts.build,
@@ -192,7 +193,7 @@ export function SkillGuide(props: SkillGuideProps) {
   const Icon = stage.icon;
   const buildAccess = stage.key === 'build';
   const buildSetupQuery = new URLSearchParams({ target: 'existing', project: props.projectId, skills: 'cds-build' });
-  return <div className="dw-skill-guide" data-stage={stage.key}>
+  return <div className="dw-skill-guide" data-stage={stage.key} role="dialog" aria-label="用技能">
     <header><strong>用 /cds 走完整个开发流程</strong><small>在 Claude Code 或接入的智能体里说一句话；每一步做什么、得到什么、怎么算完成都在这里</small></header>
     <ol className="dw-sg-flow" aria-label="开发流程">{lifecycle.map((row, i) => { const RowIcon = row.icon;
       return <li key={row.key} data-state={i < index ? 'past' : i === index ? 'current' : 'next'}>

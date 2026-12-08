@@ -17,7 +17,7 @@ const skillNames = [
 
 const forbiddenCoupling = [
   /prd[-_]agent/i,
-  /prd-api|prd-admin|prd-desktop|prd-video/i,
+  /prd-api|prd-admin|prd-video/i,
   /review-agent|ReviewAgent/,
   /toolboxStore|AdminMenuCatalog|QUICK_AGENTS/,
   /百宝箱/,

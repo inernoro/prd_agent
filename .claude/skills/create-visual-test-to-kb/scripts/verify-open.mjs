@@ -170,6 +170,29 @@ async function auditEvidenceCards(frame) {
   }
 }
 
+/** 首屏大图：右侧每点一张，大图就换成同一张。旧报告没有大图，不检查。 */
+async function auditStage(frame) {
+  const links = frame.locator('.evidence-nav a[data-stage-link]');
+  const count = await links.count();
+  if (!count) return [];
+  // 窄屏把这一列收在「展开导航」里；放大看时大图一样能换，只在这一列看得见时逐张点
+  if (!(await links.first().isVisible())) return [];
+  const image = frame.locator('[data-viewer] [data-vw-image]');
+  const errors = [];
+  for (let index = 0; index < count; index += 1) {
+    const link = links.nth(index);
+    const label = (await link.getAttribute('href')) || `第 ${index + 1} 张`;
+    try {
+      const expected = await readEvidenceImageSource(link.locator('img'));
+      await link.click({ timeout: 5000 });
+      if (await readEvidenceImageSource(image) !== expected) throw new Error('首屏大图没有换成这一张');
+    } catch (error) {
+      errors.push(`${label}: ${String(error.message || error).split('\n')[0]}`);
+    }
+  }
+  return errors;
+}
+
 async function auditVideo(frame) {
   const video = frame.locator('video[data-acceptance-video]');
   if (!await video.count()) return false;
@@ -229,6 +252,8 @@ async function auditInteractiveReports() {
         const link = links.nth(index);
         const href = await link.getAttribute('href');
         if (!href || href.length <= 1 || !(await link.isVisible())) continue;
+        // 这一列换的是首屏大图，由 auditStage 逐张核对
+        if (await link.getAttribute('data-stage-link') !== null) continue;
         let targetId = href.slice(1);
         try { targetId = decodeURIComponent(targetId); } catch {
           clickErrors.push(`${href}: 锚点编码无效`);
@@ -249,6 +274,13 @@ async function auditInteractiveReports() {
           const targetVisible = await frame.evaluate((id) => {
             const target = document.getElementById(id);
             if (!target) return false;
+            // 点正文里的图号是就地放大，不滚走：核对放大的是不是这张图，再关掉
+            const lightbox = document.getElementById('evidence-lightbox');
+            if (lightbox && !lightbox.hidden) {
+              const same = lightbox.querySelector('[data-lb-image]')?.getAttribute('src') === target.nextElementSibling?.getAttribute('data-lb-src');
+              lightbox.querySelector('.lb-bar [data-lb-close]')?.click();
+              return same;
+            }
             const rect = target.getBoundingClientRect();
             return rect.top >= -2 && rect.top < window.innerHeight;
           }, targetId);
@@ -258,6 +290,7 @@ async function auditInteractiveReports() {
         }
       }
       const standard = await frame.locator('meta[name="map-acceptance-template"][content="interactive-html-v2"]').count();
+      if (standard) clickErrors.push(...await auditStage(frame));
       const evidence = standard ? await auditEvidenceCards(frame) : undefined;
       const video = await auditVideo(frame).catch((error) => {
         clickErrors.push(`录屏验证失败：${String(error.message || error).split('\n')[0]}`);

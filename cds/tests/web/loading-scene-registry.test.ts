@@ -69,17 +69,16 @@ describe('加载场景登记由真实路由约束', () => {
     expect(render(pageSkeletonForPath('/status/fixture'))).toContain('data-project-status-skeleton');
   });
 
-  it('验收中心代码等待保留导航槽，按真实 URL 选择页签且未就绪时不可操作', () => {
-    for (const [search, selected] of [['', '验收报告'], ['?view=templates', '测试清单'], ['?view=tasks', '执行任务'], ['?view=matrix', '历史矩阵'], ['?view=overview', '验收报告'], ['?view=tasks&report=report-1', '验收报告']]) {
+  it('验收中心代码等待：报告页只画报告骨架，巡检页保留页头且未就绪时不可操作', () => {
+    for (const [search, inspection] of [['', false], ['?view=overview', false], ['?view=tasks&report=report-1', false], ['?view=templates', true], ['?view=tasks', true], ['?view=matrix', true]] as const) {
       const html = render(pageSkeletonForPath('/reports', { search }));
-      expect(html).toContain('aria-label="验收中心导航"');
-      const buttons = [...html.matchAll(/<button\b([^>]*)>([\s\S]*?)<\/button>/g)];
-      expect(buttons).toHaveLength(4);
+      expect(html.includes('aria-label="功能巡检"')).toBe(inspection);
+      const buttons = [...html.matchAll(/<button\b([^>]*)>/g)];
+      expect(buttons).toHaveLength(inspection ? 1 : 0);
       expect(buttons.every(([, attrs]) => attrs.includes('disabled'))).toBe(true);
-      expect(buttons.filter(([, attrs]) => attrs.includes('aria-current="page"')).map(([, , label]) => label)).toEqual([selected]);
       expect(html).toContain('aria-busy="true"');
     }
-    expect(render(pageSkeletonForPath('/task-schedule'))).not.toContain('验收中心导航');
+    expect(render(pageSkeletonForPath('/task-schedule'))).not.toContain('功能巡检');
     expect(fs.readFileSync(path.join(src, 'components/skeletons/PageSkeletons.tsx'), 'utf8')).not.toContain('pages/reports/AcceptanceWorkspace');
   });
 
@@ -88,11 +87,40 @@ describe('加载场景登记由真实路由约束', () => {
     expect(pageSkeletonForPath('/login').type).toBe(AuthPageSkeleton);
     expect(render(createElement(MemoryRouter,null,pageSkeletonForPath('/login')))).toContain('data-auth-form-skeleton');
     expect(render(pageSkeletonForPath('/s/fixture-token'))).toBe(render(createElement(PublicStatusSkeleton)));
-    expect(render(pageSkeletonForPath('/preview-access'))).toContain('aria-label="正在核对预览访问权限"');
+    const preview = (search?: string) => render(createElement(MemoryRouter, null, pageSkeletonForPath('/preview-access', { search })));
+    expect(preview()).toContain('aria-label="正在读取访问申请"');
+    expect(preview('?client=fixture')).toContain('aria-label="正在核对预览访问权限"');
+    expect(preview('?request=fixture')).toContain('class="pv-access"');
     const login = fs.readFileSync(path.join(src,'pages/LoginPage.tsx'),'utf8');
     expect(login).not.toMatch(/function AuthFormSkeleton/);
     expect(login).toContain('!loginMethodsReady || !bootstrapReady');
     expect(render(createElement(AuthFormSkeleton))).not.toMatch(/<(?:input|button)\b/);
+  });
+
+  it('根据新菜单的深链选择符合首屏结构的骨架', () => {
+    const fallback = (route: string, search?: string, hash?: string) => render(pageSkeletonForPath(route, { search, hash }));
+    const designLibrary = fallback('/design');
+    expect(designLibrary).toContain('dw-card-grid');
+    expect(designLibrary).toMatch(/aria-label="等你处理"[\s\S]*aria-label="最近更新"[\s\S]*aria-label="文件夹"/);
+    expect(designLibrary).toContain('dw-folder-art');
+    const designList = fallback('/design', '?mode=list');
+    expect(designList).toContain('dw-list');
+    expect(designList).toContain('dw-folder-art');
+    const designSearch = fallback('/design', '?q=导航&mode=list');
+    expect(designSearch).toContain('dw-list');
+    expect(designSearch).not.toContain('aria-label="最近更新"');
+    expect(designSearch).not.toContain('dw-folder-art');
+    const designDraft = fallback('/design', '?design=fixture');
+    expect(designDraft).toContain('data-design-detail-skeleton');
+    expect(designDraft).toContain('dw-draft-loading-canvas');
+    expect(designDraft).toContain('dw-draft-loading-side');
+    expect(fallback('/design', '?design=fixture&side=off')).not.toContain('dw-draft-loading-side');
+    expect(fallback('/engineering-planning')).not.toContain('ep-debt-scope');
+    expect(fallback('/engineering-planning', '?view=debts')).toContain('ep-debt-scope');
+    expect(fallback('/cds-settings', '', '#access-keys')).toContain('data-agent-key-list-skeleton');
+    expect(fallback('/cds-settings', '', '#users')).toContain('data-account-members-skeleton');
+    expect(fallback('/cds-settings', '?accountView=approvals', '#users')).not.toContain('data-account-members-skeleton');
+    expect(render(pageSkeletonForPath('/cds-settings', { hash: '#my-account', canManageSettings: false }))).toContain('data-my-account-skeleton');
   });
 
   it('二级页按入口和查询参数选择相同的页面与数据骨架', () => {

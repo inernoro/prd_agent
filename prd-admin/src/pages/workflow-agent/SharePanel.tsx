@@ -1,3 +1,4 @@
+import { useShallow } from 'zustand/react/shallow';
 import { MapSectionLoader } from '@/components/ui/VideoLoader';
 import { useEffect } from 'react';
 import { ArrowLeft, Link2, Copy, Trash2, Eye, RefreshCw } from 'lucide-react';
@@ -5,7 +6,7 @@ import { useWorkflowStore } from '@/stores/workflowStore';
 import { revokeShare } from '@/services';
 
 export function SharePanel() {
-  const { shares, loading, setViewMode, loadShares } = useWorkflowStore();
+  const { shares, loading, setViewMode, loadShares } = useWorkflowStore(useShallow((s) => ({ shares: s.shares, loading: s.loading, setViewMode: s.setViewMode, loadShares: s.loadShares })));
 
   useEffect(() => {
     loadShares();

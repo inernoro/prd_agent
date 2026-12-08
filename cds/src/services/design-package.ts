@@ -5,10 +5,11 @@ import { fromBuffer, type Entry, type ZipFile } from 'yauzl';
 import previewContract from '../shared/design-preview-contract.json' with { type: 'json' };
 import { crc32 } from '../utils/zip.js';
 import { designSlots, designViewports, type DesignDeliveryFile, type DesignDemoData, type DesignDemoStep, type DesignFrameworkCharter, type DesignGoal, type DesignMaterial,
-  type DesignRule, type DesignScope, type DesignScreen, type DesignTheme, type DesignVideo } from '../shared/design-workspace.js';
+  type DesignHighlights, type DesignHighlightSource, type DesignRule, type DesignScope, type DesignScreen, type DesignTheme, type DesignVideo } from '../shared/design-workspace.js';
 import { designHandoffCaseLimit, designHandoffChecks, type DesignHandoffPlan, type DesignHandoffStep } from '../shared/design-handoff.js';
 import { designDimensions, designObjectiveMethods, type DesignAcceptancePlan, type DesignCoverageRecord, type DesignDimension } from '../shared/design-methods.js';
 import { inspectDesignAcceptance, type DesignAcceptanceIssue } from '../shared/design-acceptance-standard.mjs';
+import { designDemoDataFiles, inspectDesignModel, isDesignAttachmentName } from '../shared/design-publication-rules.mjs';
 import { DesignAcceptanceGateError, rejectDesignGate, validateDesignPublicationGate, type DesignPublicationGateContext } from './design-publication-gate.js';
 import { PlanningError, planningText, rejectPlanning } from './engineering-planning-input.js';
 
@@ -139,6 +140,42 @@ function parseDesignPresentation(input: Record<string, unknown>, screens: Design
   return { demo, videos };
 }
 
+function parseHighlights(value: unknown, screens?: readonly DesignScreen[]): DesignHighlights {
+  const data = designRecord(value, '版本要点', ['why', 'changes', 'newScreens', 'sources', 'late']);
+  const screenIds = screens && new Set(screens.map(screen => screen.id));
+  const ids = (value: unknown, allowRemoved: boolean) => unique(list(value, '关联画面', 80, value => {
+    const id = designId(value, '画面编号');
+    if (screenIds && !screenIds.has(id) && !allowRemoved) invalidDesign(`版本要点引用了不存在的画面 ${id}`);
+    return id;
+  }, true), id => id, '关联画面');
+  const changes = list(data.changes, '版本变化', 60, (value): DesignHighlights['changes'][number] => {
+    const row = designRecord(value, '版本变化', ['kind', 'text', 'screens']);
+    if (row.kind !== 'add' && row.kind !== 'improve' && row.kind !== 'remove') return invalidDesign('请选择新增、改善或移除');
+    return { kind: row.kind, text: planningText(row.text, '变化说明', 1000), screens: ids(row.screens, row.kind === 'remove') };
+  });
+  const sources = list(data.sources, '讨论来源', 40, (value): DesignHighlightSource => {
+    const source = designRecord(value, '讨论来源', ['kind', 'id', 'at', 'by', 'quote', 'excerpt']);
+    if (source.kind === 'feedback' || source.kind === 'comment') return { kind: source.kind, id: designId(source.id, '讨论编号') };
+    if (source.kind !== 'said') return invalidDesign('请选择反馈、评论或原话作为讨论来源');
+    const at = planningText(source.at, '原话时间', 60);
+    if (!Number.isFinite(Date.parse(at))) return invalidDesign('原话时间无效');
+    return { kind: 'said', at, by: planningText(source.by, '发言人', 120), quote: planningText(source.quote, '原话', 8000),
+      ...(source.excerpt === true ? { excerpt: true } : {}) };
+  }, true);
+  return { why: planningText(data.why, '发版目的', 1000), changes, newScreens: ids(data.newScreens, false), sources,
+    ...(data.late === true ? { late: true } : {}) };
+}
+
+function parseHighlightsHistory(value: unknown) {
+  const rows = Object.entries(designRecord(value, '历史版本要点'));
+  if (rows.length > 120) return invalidDesign('历史版本要点最多包含 120 版');
+  return Object.fromEntries(rows.map(([version, row]) => {
+    const number = Number(version);
+    if (String(number) !== version || !Number.isSafeInteger(number) || number < 1) invalidDesign('历史版本要点编号须为正整数');
+    return [number, { ...parseHighlights(row), late: true }];
+  }));
+}
+
 function parseDesignGoals(value: unknown, acceptance: DesignRule[]): DesignGoal[] | undefined {
   if (value === undefined) return undefined;
   const available = new Set(acceptance.map(rule => rule.id));
@@ -156,8 +193,8 @@ function parseDesignGoals(value: unknown, acceptance: DesignRule[]): DesignGoal[
 function parseDesignDemoData(value: unknown, read: (name: string) => string | undefined): DesignDemoData | undefined {
   if (value === undefined) return undefined;
   const data = designRecord(value, '演示数据', ['files', 'sha256', 'note']);
-  const files = unique(list(data.files, '演示数据文件', 2, relativeFile), file => file, '演示数据文件');
-  if (files.length !== 2 || !['src/fixtures.ts', 'src/data-design.ts'].every(file => files.includes(file))) {
+  const files = unique(list(data.files, '演示数据文件', designDemoDataFiles.length, relativeFile), file => file, '演示数据文件');
+  if (files.length !== designDemoDataFiles.length || !designDemoDataFiles.every(file => files.includes(file))) {
     return invalidDesign('演示数据应声明 fixtures.ts 和 data-design.ts 两份源码');
   }
   const sources = files.map(name => read(name) ?? invalidDesign('请在稿件包内提供演示数据源码'));
@@ -323,15 +360,19 @@ function parseAcceptancePlan(value: unknown): DesignAcceptancePlan {
 function parseCoverage(value: unknown, acceptance: DesignRule[]): DesignCoverageRecord[] {
   const known = new Set(acceptance.map(item => item.id));
   const rows = list(value, '覆盖风险', 60, item => {
-    const row = designRecord(item, '覆盖风险', ['dimension', 'risk', 'ruleIds', 'reason']);
+    const row = designRecord(item, '覆盖风险', ['dimension', 'risk', 'ruleIds', 'covers', 'reason']);
     const dimension = parseDesignDimension(row.dimension);
     const risk = planningText(row.risk, '风险说明', 600);
     const ruleIds = unique(list(row.ruleIds, '覆盖规则编号', 60, value => designId(value, '覆盖规则编号'), true), id => id, '覆盖规则');
+    const covers = row.covers === undefined ? undefined : unique(list(row.covers, '覆盖题目', 60, value =>
+      planningText(value, '覆盖题目编号', 300).split('/').map(part => designId(part, '覆盖题目编号')).join('/')),
+    id => id, '覆盖题目');
     const reason = row.reason === undefined ? undefined : planningText(row.reason, '不适用原因', 600);
-    if (Boolean(ruleIds.length) === Boolean(reason) || ruleIds.some(id => !known.has(id))) {
-      return invalidDesign('覆盖风险须引用本稿件验收项或填写不适用原因');
+    if (ruleIds.some(id => !known.has(id)) || reason && (ruleIds.length || covers?.length)
+      || !reason && !ruleIds.length && covers === undefined) {
+      return invalidDesign('覆盖风险须引用本稿件验收项或题目，或申明尚无覆盖或不适用的原因');
     }
-    return { dimension, risk, ruleIds, ...(reason ? { reason } : {}) };
+    return { dimension, risk, ruleIds, ...(covers ? { covers } : {}), ...(reason ? { reason } : {}) };
   });
   return unique(rows, row => `${row.dimension}/${row.risk}`, '覆盖风险');
 }
@@ -389,7 +430,7 @@ function parseHandoffStep(value: unknown, remembered: Set<string>): DesignHandof
   if (step.action === 'attach') {
     designRecord(value, '添加文本附件', ['action', 'selector', 'name', 'value']);
     const name = planningText(step.name, '虚构附件名称', 120);
-    if (/[\u0000-\u001f\\/:]/.test(name) || !/\.(txt|md|markdown)$/i.test(name)) {
+    if (!isDesignAttachmentName(name)) {
       invalidDesign('请提供没有目录的文本附件名称');
     }
     return { action: step.action, selector, name, value: handoffValue(step.value) };
@@ -581,6 +622,19 @@ export async function readDesignPackage(bytes: Buffer, options?: { publication?:
   const presentation = parseDesignPresentation(input, screens, file);
   const goals = parseDesignGoals(input.goals, acceptance);
   const demoData = parseDesignDemoData(input.demoData, name => utf8(name, 512 * 1024));
+  const highlights = input.highlights === undefined ? undefined : parseHighlights(input.highlights, screens);
+  const highlightsHistory = input.highlightsHistory === undefined ? undefined : parseHighlightsHistory(json(input.highlightsHistory));
+  const ways = input.ways === undefined ? undefined : unique(list(input.ways, '本版验收方式', 60, value => {
+    const data = designRecord(value, '验收方式', ['id', 'version']);
+    const version = data.version;
+    if (typeof version !== 'number' || !Number.isSafeInteger(version) || version < 1) return invalidDesign('请选择验收方式的有效版本');
+    return { id: designScopeId(data.id, '方式编号'), version };
+  }), row => row.id, '验收方式');
+  const waysOff = input.waysOff === undefined ? undefined : unique(list(input.waysOff, '停用方式', 60, value => {
+    const data = designRecord(value, '停用方式', ['id', 'reason']);
+    return { id: designScopeId(data.id, '方式编号'), reason: planningText(data.reason, '停用理由', 1000) };
+  }), row => row.id, '停用方式');
+  if (ways?.some(way => waysOff?.some(row => row.id === way.id))) invalidDesign('同一验收方式只能加入或停用一次');
   const spec: DesignMaterial = { tokens: json('spec/tokens.json'), rules: utf8('spec/rules.md', 64 * 1024),
     components: utf8('spec/components.md', 64 * 1024), skeleton: utf8('spec/skeleton.html', 64 * 1024) };
   const charter = json('spec/charter.json') ?? json('charter.json');
@@ -603,7 +657,7 @@ export async function readDesignPackage(bytes: Buffer, options?: { publication?:
     packageId: input.id === undefined ? undefined : designId(input.id, '稿件编号'),
     project: planningText(input.project, '项目', 160), title: planningText(input.title, '稿件标题', 180), rationale,
     sha256: designDigest(bytes), filesSha256: designDigest(JSON.stringify(delivery.index.map(file => [file.path, file.sha256]))),
-    prototype: Buffer.from(html), screens, acceptance, spec, renders, delivery, ...presentation, goals, demoData, handoffPlan,
+    prototype: Buffer.from(html), screens, acceptance, spec, renders, delivery, ...presentation, goals, demoData, handoffPlan, highlights, highlightsHistory, ways, waysOff,
     acceptancePlan: input.acceptancePlan === undefined ? undefined : acceptanceField(
       () => parseAcceptancePlan(input.acceptancePlan), issue => issue.field.startsWith('acceptancePlan')),
     acceptanceMode: acceptanceMode === 'objective' ? 'objective' as const : undefined,
@@ -612,6 +666,7 @@ export async function readDesignPackage(bytes: Buffer, options?: { publication?:
       () => parseCoverage(input.risks, acceptance), issue => issue.field.startsWith('risks')),
     frameworkCharter: charter && parseFrameworkCharter(charter),
     checks,
+    modelGaps: inspectDesignModel(input, new Map([...entries].map(([name, content]) => [name.slice(root.length), content]))).gaps,
     validatePublicationGate(context: DesignPublicationGateContext) {
       validateDesignPublicationGate({ manifest: input, archiveBytes: bytes.length,
         files: new Map([...entries].map(([name, content]) => [name.slice(root.length), content])),

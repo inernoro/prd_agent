@@ -1,3 +1,4 @@
+import { useShallow } from 'zustand/react/shallow';
 import { MapSectionLoader } from '@/components/ui/VideoLoader';
 import { useMemo, useState } from 'react';
 import { useDefectStore } from '@/stores/defectStore';
@@ -8,7 +9,7 @@ import { DefectListRow } from './DefectListRow';
 import { Bug, ChevronRight, ChevronDown, Archive, Search, X } from 'lucide-react';
 
 export function DefectList() {
-  const { defects, loading, filter, viewMode, readIds, searchQuery, setSearchQuery } = useDefectStore();
+  const { defects, loading, filter, viewMode, readIds, searchQuery, setSearchQuery } = useDefectStore(useShallow((s) => ({ defects: s.defects, loading: s.loading, filter: s.filter, viewMode: s.viewMode, readIds: s.readIds, searchQuery: s.searchQuery, setSearchQuery: s.setSearchQuery })));
   const userId = useAuthStore((s) => s.user?.userId);
   const [archivedCollapsed, setArchivedCollapsed] = useState(true);
 
@@ -77,20 +78,21 @@ export function DefectList() {
 
   // 搜索栏
   const searchBar = (
-    <div className="relative px-3 py-2" style={{ borderBottom: '1px solid var(--border-subtle)' }}>
-      <Search size={14} className="absolute left-5 top-1/2 -translate-y-1/2" style={{ color: 'var(--text-muted)' }} />
+    <div className="relative mb-2 w-full sm:max-w-[420px]">
+      <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2" style={{ color: 'var(--text-muted)' }} />
       <input
         type="text"
         value={searchQuery}
         onChange={(e) => setSearchQuery(e.target.value)}
         placeholder="搜索编号、标题或内容..."
-        className="w-full h-7 pl-7 pr-7 rounded-lg text-[12px] outline-none bg-token-nested border border-token-subtle"
+        className="toolbar-fill h-[34px] w-full pl-8 pr-8 text-[13px]"
         style={{ color: 'var(--text-primary)' }}
       />
       {searchQuery && (
         <button
           onClick={() => setSearchQuery('')}
-          className="absolute right-5 top-1/2 -translate-y-1/2 hover:opacity-80"
+          aria-label="清空搜索"
+          className="absolute right-3 top-1/2 -translate-y-1/2 cursor-pointer hover:opacity-80"
           style={{ color: 'var(--text-muted)' }}
         >
           <X size={14} />
@@ -104,20 +106,13 @@ export function DefectList() {
     return (
       <div className="flex flex-col">
         {searchBar}
-        {/* 列表头部 */}
-        <div
-          className="flex items-center gap-3 px-3 py-2 text-[10px] font-medium select-none sticky top-0 z-10 surface-inset"
-          style={{ color: 'var(--text-muted)' }}
-        >
-          <div className="w-1 flex-shrink-0" />
-          <div className="w-2 flex-shrink-0" />
-          <span className="w-[46px] flex-shrink-0">严重性</span>
-          <span className="flex-1 min-w-0">标题</span>
-          <span className="w-[52px] flex-shrink-0">状态</span>
-          <span className="w-[26px] flex-shrink-0" />
-          <span className="w-[58px] flex-shrink-0">人员</span>
-          <span className="w-[64px] flex-shrink-0 text-right">时间</span>
-          <span className="w-5 flex-shrink-0" />
+        <div className="hidden select-none items-center gap-3 px-3 py-2 text-[12px] text-token-muted md:flex">
+          <span className="w-12 shrink-0">级别</span>
+          <span className="min-w-0 flex-1">标题</span>
+          <span className="w-[76px] shrink-0 text-right">状态</span>
+          <span className="w-[92px] shrink-0">处理人</span>
+          <span className="w-[72px] shrink-0 text-right">时间</span>
+          <span className="w-5 shrink-0" />
         </div>
 
         {/* 进行中的缺陷 */}

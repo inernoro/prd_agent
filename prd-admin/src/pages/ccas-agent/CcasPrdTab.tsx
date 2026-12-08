@@ -256,10 +256,10 @@ export function CcasPrdTab({ meta }: Props) {
   }
 
   return (
-    <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-2 gap-4 overflow-hidden">
+    <div className="grid min-h-0 flex-1 grid-cols-1 auto-rows-max content-start gap-8 overflow-y-auto lg:grid-cols-2 lg:auto-rows-auto lg:content-stretch lg:overflow-hidden">
       {/* 左：表单 + 控制 */}
-      <div className="flex flex-col gap-3 min-h-0 overflow-y-auto pr-1" style={{ overscrollBehavior: 'contain' }}>
-        <section className="rounded-lg border border-token-subtle bg-token-nested p-4">
+      <div className="flex flex-col gap-3 pr-1 lg:min-h-0 lg:overflow-y-auto" style={{ overscrollBehavior: 'contain' }}>
+        <section className="rounded-xl bg-token-nested p-4">
           <h2 className="text-sm font-medium text-token-primary mb-3">1. 选择文档模板</h2>
           <div className="grid grid-cols-1 gap-2">
             {meta.templates.map((t) => (
@@ -267,7 +267,7 @@ export function CcasPrdTab({ meta }: Props) {
                 key={t.key}
                 className={`block cursor-pointer rounded-md border px-3 py-2 transition ${
                   templateKey === t.key
-                    ? 'border-amber-400/60 bg-amber-500/10'
+                    ? 'border-transparent bg-token-card-hover'
                     : 'border-token-subtle bg-token-nested hover-bg-soft'
                 }`}
               >
@@ -286,7 +286,7 @@ export function CcasPrdTab({ meta }: Props) {
           </div>
         </section>
 
-        <section className="rounded-lg border border-token-subtle bg-token-nested p-4">
+        <section className="rounded-xl bg-token-nested p-4">
           <h2 className="text-sm font-medium text-token-primary mb-3">2. 填写产品/项目描述</h2>
           <textarea
             value={input}
@@ -297,7 +297,7 @@ export function CcasPrdTab({ meta }: Props) {
           />
         </section>
 
-        <section className="rounded-lg border border-token-subtle bg-token-nested p-4">
+        <section className="rounded-xl bg-token-nested p-4">
           <div className="flex items-center justify-between mb-3">
             <h2 className="text-sm font-medium text-token-primary">
               3. 已有 Markdown（可选，AI 会在此基础上补全/优化）
@@ -339,10 +339,10 @@ export function CcasPrdTab({ meta }: Props) {
           )}
         </section>
 
-        <section className="rounded-lg border border-token-subtle bg-token-nested p-4">
+        <section className="rounded-xl bg-token-nested p-4">
           <div className="flex items-center justify-between mb-2">
             <h2 className="text-sm font-medium text-token-primary flex items-center gap-1.5">
-              <BookOpen className="w-4 h-4 text-amber-300" />
+              <BookOpen className="w-4 h-4 text-token-muted" />
               4. 引用知识库（可选）
             </h2>
             <Button variant="ghost" onClick={() => setPickerOpen(true)} className="!h-7 !px-2 !text-[11px]">
@@ -358,9 +358,9 @@ export function CcasPrdTab({ meta }: Props) {
               {referenceSelected.map((s) => (
                 <div
                   key={referenceKey(s)}
-                  className="flex items-center gap-2 text-[11px] bg-amber-500/8 border border-amber-400/15 rounded px-2 py-1"
+                  className="flex items-center gap-2 text-[11px] bg-amber-500/8 rounded px-2 py-1"
                 >
-                  <span className="text-amber-200/85 flex-1 min-w-0 truncate">
+                  <span className="text-[color:var(--accent-fg-amber)] flex-1 min-w-0 truncate">
                     <span className="opacity-60">{s.storeName}</span>
                     <span className="opacity-40 mx-1">/</span>
                     {s.kind === 'store' ? `整库：${s.title}` : s.title}
@@ -379,7 +379,7 @@ export function CcasPrdTab({ meta }: Props) {
           )}
           {referenceInfo && (referenceInfo.requested > 0) && (
             <div className="mt-2 text-[10px] text-token-muted">
-              本次生成已实际注入 <span className="text-amber-300/85">{referenceInfo.included}</span>{' '}
+              本次生成已实际注入 <span className="text-[color:var(--accent-fg-amber)]">{referenceInfo.included}</span>{' '}
               条文档 · 共 {referenceInfo.totalChars.toLocaleString()} 字符
               {referenceInfo.skipped.length > 0 && (
                 <span className="text-orange-300/65 ml-1">（{referenceInfo.skipped.length} 条被跳过）</span>
@@ -388,7 +388,7 @@ export function CcasPrdTab({ meta }: Props) {
           )}
         </section>
 
-        <section className="rounded-lg border border-token-subtle bg-token-nested p-4 flex flex-col gap-2">
+        <section className="rounded-xl bg-token-nested p-4 flex flex-col gap-2">
           <h2 className="text-sm font-medium text-token-primary">5. 生成</h2>
           <div className="flex flex-wrap gap-2">
             <Button
@@ -441,7 +441,7 @@ export function CcasPrdTab({ meta }: Props) {
             </div>
           )}
           {errorMsg && (
-            <div className="mt-1 text-xs text-red-300/90 flex items-center gap-1.5">
+            <div className="mt-1 text-xs text-[color:var(--accent-fg-danger)] flex items-center gap-1.5">
               <AlertCircle className="w-3.5 h-3.5" /> {errorMsg}
             </div>
           )}
@@ -481,8 +481,8 @@ export function CcasPrdTab({ meta }: Props) {
         </div>
 
         {previewMode === 'merged' ? (
-          <section className="flex-1 min-h-0 flex flex-col rounded-lg border border-token-subtle bg-token-nested">
-            <div className="shrink-0 px-4 py-2 border-b border-token-subtle flex items-center justify-between">
+          <section className="flex-1 min-h-0 flex flex-col">
+            <div className="shrink-0 py-2 flex items-center justify-between">
               <h2 className="text-sm font-medium text-token-primary">整篇文档</h2>
               <div className="text-[11px] text-token-muted">
                 {mergedMarkdown.length.toLocaleString()} 字
@@ -497,8 +497,8 @@ export function CcasPrdTab({ meta }: Props) {
           </section>
         ) : (
           <>
-            <section className="flex-1 min-h-0 flex flex-col rounded-lg border border-token-subtle bg-token-nested">
-              <div className="shrink-0 px-4 py-2 border-b border-token-subtle flex items-center justify-between">
+            <section className="flex-1 min-h-0 flex flex-col">
+              <div className="shrink-0 py-2 flex items-center justify-between">
                 <h2 className="text-sm font-medium text-token-primary">Part A · 价值层</h2>
                 <div className="text-[11px] text-token-muted">
                   {phase === 'A-streaming' && '生成中…'}
@@ -512,8 +512,8 @@ export function CcasPrdTab({ meta }: Props) {
                 {partA || <span className="text-token-muted">点击左侧"生成 Part A"开始</span>}
               </div>
             </section>
-            <section className="flex-1 min-h-0 flex flex-col rounded-lg border border-token-subtle bg-token-nested">
-              <div className="shrink-0 px-4 py-2 border-b border-token-subtle flex items-center justify-between">
+            <section className="flex-1 min-h-0 flex flex-col">
+              <div className="shrink-0 py-2 flex items-center justify-between">
                 <h2 className="text-sm font-medium text-token-primary">Part B · 设计层 / 全局规范层</h2>
                 <div className="text-[11px] text-token-muted">
                   {phase === 'B-streaming' && '生成中…'}

@@ -1,3 +1,4 @@
+import { SegmentPills } from '@/components/design/SegmentPills';
 import { WorkspaceSearch } from '@/components/workspace/Workspace';
 /**
  * 团队动态 — 团队脉搏 + 全员工作日志时间线（仅管理员，team-activity.read）。
@@ -199,7 +200,7 @@ export default function TeamActivityPage() {
     // 控制台三栏：左成员统计 / 中时间线 / 右分类统计。限一个上限宽避免巨幕下三栏间距失衡。
     // 高度约束只给 lg+：手机端单列堆叠靠页面自然滚动——曾因 h-full + 定高网格把三块统计压进一屏，
     // 内容互相渗透重叠（2026-07-12 用户真机截图），mobile-first-density 场景下禁止再引入定高。
-    <div className="flex flex-col gap-4 lg:h-full min-h-0 w-full mx-auto" style={{ maxWidth: 1840 }}>
+    <div className="flex flex-col gap-3 lg:h-full min-h-0 w-full mx-auto" style={{ maxWidth: 1840 }}>
       {/* 页头：视图切换用全项目统一的 TabBar（与「应用模型池管理」完全同款 surface-nav 顶栏 +
           滑块指示 + hover），时间范围筛选放 actions（保留悬浮密度预览/自定义刷选，比纯分段更强）。 */}
       <TabBar
@@ -212,15 +213,15 @@ export default function TeamActivityPage() {
         actions={<TimeRangePicker value={timeRange} onChange={setTimeRange} />}
       />
 
-      {view === 'feed' && <div className="map-workspace">
-        <div className="ws-toolbar"><WorkspaceSearch value={feedQuery} onChange={setFeedQuery} placeholder="搜索已载入动态的标题或操作"/><span>已载入 {items.length} / {total} 条 · 支持继续加载</span></div>
-      </div>}
-
       {/* 下方筛选栏：仅动态流视图保留（成员 / 模块 / 隐私脱敏）。行为洞察视图时间已上移页头，无需此栏。
           手机端合并为一条横滚条（成员选择 + 模块 chips + 匿名开关同行，禁换行），sm 起恢复 wrap。 */}
       {view === 'feed' ? (
         <div className="flex items-center gap-2 sm:gap-3 flex-nowrap overflow-x-auto sm:flex-wrap sm:overflow-visible shrink-0" style={{ overscrollBehavior: 'contain' }}>
-          <div className="w-40 sm:w-52 shrink-0">
+          {/* 搜索与成员、模块是同一组筛选，住同一行；此前搜索单独占一行，中间空着半屏 */}
+          <div className="map-workspace shrink-0">
+            <WorkspaceSearch value={feedQuery} onChange={setFeedQuery} placeholder="搜索已载入动态" />
+          </div>
+          <div className="w-40 shrink-0">
             <UserSearchSelect
               value={filterUserId}
               onChange={setFilterUserId}
@@ -228,23 +229,24 @@ export default function TeamActivityPage() {
               allOptionLabel="全部成员"
               placeholder="按成员筛选"
               uiSize="sm"
+              style={{ background: 'var(--bg-secondary)', borderColor: 'transparent' }}
             />
           </div>
-          <div className="flex items-center gap-1.5 flex-nowrap sm:flex-wrap">
-            <FilterChip active={filterModule === ''} label="全部模块" onClick={() => setFilterModule('')} />
-            {modules.map((m) => (
-              <FilterChip key={m.key} active={filterModule === m.key} label={m.label} onClick={() => setFilterModule(m.key)} />
-            ))}
-          </div>
+          <SegmentPills
+            ariaLabel="模块"
+            options={[{ value: '', label: '全部模块' }, ...modules.map((m) => ({ value: m.key, label: m.label }))]}
+            value={filterModule}
+            onChange={setFilterModule}
+          />
+          <span className="ml-auto hidden shrink-0 whitespace-nowrap text-[12px] tabular-nums text-token-muted xl:inline" title="搜索只在已载入的动态里找，往下可继续加载">
+            已载入 {items.length} / {total} 条
+          </span>
           <button
             type="button"
             onClick={togglePrivacy}
             title={privacy ? '匿名模式：隐藏成员姓名（文档标题保持明文），点击切换实名' : '实名模式：点击切换匿名（隐藏成员姓名）'}
-            className={`ml-auto inline-flex items-center gap-1.5 px-2.5 h-[26px] rounded-md text-[12px] border transition-colors shrink-0 whitespace-nowrap ${
-              privacy
-                ? 'bg-violet-500/15 text-semantic-purple border-violet-500/35'
-                : 'bg-token-nested text-token-secondary border-token-subtle hover-text-primary hover-border-token'
-            }`}
+            aria-pressed={privacy}
+            className="surface-choice surface-segment ml-auto xl:ml-0"
           >
             {privacy ? <EyeOff size={13} /> : <Eye size={13} />}
             {privacy ? '匿名' : '实名'}
@@ -354,22 +356,6 @@ export default function TeamActivityPage() {
       </div>
       )}
     </div>
-  );
-}
-
-function FilterChip({ active, label, onClick }: { active: boolean; label: string; onClick: () => void }) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      className={`px-2.5 h-[26px] rounded-md text-[12px] border transition-colors shrink-0 whitespace-nowrap ${
-        active
-          ? 'bg-cyan-500/15 text-semantic-cyan border-cyan-500/35'
-          : 'bg-token-nested text-token-secondary border-token-subtle hover-text-primary hover-border-token'
-      }`}
-    >
-      {label}
-    </button>
   );
 }
 
